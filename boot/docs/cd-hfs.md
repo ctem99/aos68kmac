@@ -10,7 +10,8 @@ of a CD with an Apple partition map (the install CD, install.md "Install CD"); a
 discs.
 
 - Units: 0-6 = SCSI IDs; unit 7 = the first CD-ROM drive on the bus (lowest ID). Without a CD-ROM
-  drive unit 7 opens as an empty drive, so a mounted CD0: stays empty and silent.
+  drive unit 7 opens as an empty drive, so a mounted CD0: stays empty and silent. Units 8-15: "Mac
+  volumes" below; units 16-19: disk image files (drives.md).
 - Removable media: 2048-byte logical blocks from READ CAPACITY; medium state from TEST UNIT READY and
   the sense data; TD_CHANGENUM, TD_CHANGESTATE, TD_PROTSTATUS (CD-ROM: write protected), TD_EJECT
   (io_Length 1 = eject, 0 = load), TD_ADDCHANGEINT/TD_REMCHANGEINT (medium checked every 2 s while a

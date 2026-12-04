@@ -35,7 +35,7 @@ AMIGA_PART ?= $(HOME)/Documents/WınUAE/HDF/WB31-CLEAN.hdf
 SINGLE  = $(O)/HD0_512-single.hda
 
 all: $(OUT) $(O)/vecs.elf
-	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(HWT) $(OUT)
+	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(HWT) $(OUT)
 
 ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
@@ -107,7 +107,7 @@ DEVFLAGS ?=
 DEVSRC  = cart/devices/romdev.c cart/devices/battclock.c cart/devices/romtags.S cart/devices/devs.h \
           cart/devices/audio.c cart/devices/serial.c cart/devices/parallel.c cart/devices/selftest.c \
           cart/bootmenu/bm_stub.c cart/bootmenu/bm_calls.h cart/bootmenu/bm_lvo.h cart/bootmenu/bm_tag.S \
-          cart/bootlog.c
+          cart/bootlog.c drives.h
 # floppy drives without floppy hardware (cart/floppy/): trackdisk.device, drive lines, disk DMA, MFM
 FDOBJ   = fd_drive.o fd_mfm.o fd_td.o fd_adf.o fd_tag.o
 FDSRC   = cart/floppy/fd.h cart/floppy/fdf.h cart/floppy/drive.c cart/floppy/mfm.c cart/floppy/trackdisk.c cart/floppy/adffile.c cart/floppy/fd_tag.S
@@ -156,13 +156,25 @@ $(O)/cart.bin: cart/cart.S cart/vecs.c cart/chip.c cart/sprite.c cart/paula.c ca
 # -fno-auto-inc-dec: the m68k-elf-gcc 16.2 -O2 auto-increment miscompile (net/chkautoinc.py) showed up
 # in EventLoop of the release build
 BMSRC = cart/bootmenu/bootmenu.c cart/bootmenu/bm_gcc.h cart/bootmenu/bm_lvo.h cart/bootmenu/bm_calls.h \
-        cart/bootmenu/bm_mod.S cart/bootmenu/bm_mod.ld cart/floppy/fdf.h caps.h autocfg.h bootcfg.h memmap.h p96/elf2hunk.py
+        cart/bootmenu/bm_mod.S cart/bootmenu/bm_mod.ld cart/floppy/fdf.h caps.h autocfg.h bootcfg.h memmap.h p96/elf2hunk.py \
+        drives.h drives/hfscat.h
 $(O)/bootmenu.mod: $(BMSRC) | $(O)
 	$(CC) $(CFLAGS) $(BMFLAGS) -fno-auto-inc-dec -c cart/bootmenu/bootmenu.c -o $(O)/bootmenu.o
 	$(CC) $(CFLAGS) -c cart/bootmenu/bm_mod.S -o $(O)/bm_mod.o
 	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/bootmenu.elf $(O)/bootmenu.o $(O)/bm_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKAI) $(O)/bootmenu.elf
 	$(PY) p96/elf2hunk.py $(O)/bootmenu.elf $@ > /dev/null
+
+# Drives module (drives/, docs/drives.md): disk image files as macscsi.device units before DOS; a load
+# file of one hunk on the payload partition (mkimage.py --drives), loaded by the stub (bm_stub.c dv_stub_init)
+DVSRC = drives/drives.c drives/hfscat.h drives.h cart/bootmenu/bm_gcc.h cart/bootmenu/bm_lvo.h cart/bootmenu/bm_calls.h \
+        cart/bootmenu/bm_mod.S cart/bootmenu/bm_mod.ld cart/floppy/fdf.h p96/elf2hunk.py
+$(O)/drives.mod: $(DVSRC) | $(O)
+	$(CC) $(CFLAGS) $(BMFLAGS) -fno-auto-inc-dec -c drives/drives.c -o $(O)/drives.o
+	$(CC) $(CFLAGS) -c cart/bootmenu/bm_mod.S -o $(O)/dv_mod.o
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/drives.elf $(O)/drives.o $(O)/dv_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKAI) $(O)/drives.elf
+	$(PY) p96/elf2hunk.py $(O)/drives.elf $@ > /dev/null
 
 # qemu -kernel bench ELF of the same cartridge (no Mac ROM boot; bootinfo path)
 $(O)/vecs.elf: $(O)/cart.bin cart/link_kernel.ld
@@ -194,13 +206,14 @@ $(HWT): $(HWT_OBJ) hwtest/hwtest.ld hwtest/mkimg.py
 	$(CHKAI) $(O)/hwtest/hwtest.elf
 	$(PY) hwtest/mkimg.py $(O)/hwtest/hwtest.elf $@
 
-$(OUT): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(DRIVER) cart/ks.rom mkimage.py $(HWT)
-	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin cart/ks.rom $$(cat $(O)/alloc.txt) $@ $(MKREL) --menu $(O)/bootmenu.mod --hwtest $(HWT)
+MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod
+$(OUT): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(DRIVER) cart/ks.rom mkimage.py $(HWT)
+	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin cart/ks.rom $$(cat $(O)/alloc.txt) $@ $(MKREL) $(MODS) --hwtest $(HWT)
 
 single: $(SINGLE)
 	$(SCAN) $(SINGLE)
-$(SINGLE): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(DRIVER) cart/ks.rom mkimage.py $(HWT)
-	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin cart/ks.rom $$(cat $(O)/alloc.txt) $@ "$(AMIGA_PART)" $(MKREL) --menu $(O)/bootmenu.mod --hwtest $(HWT)
+$(SINGLE): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(DRIVER) cart/ks.rom mkimage.py $(HWT)
+	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin cart/ks.rom $$(cat $(O)/alloc.txt) $@ "$(AMIGA_PART)" $(MKREL) $(MODS) --hwtest $(HWT)
 
 # Install CD (mkcd.py, docs/install.md "Install CD"): the boot pieces of this build, Workbench 3.1 from the six ADFs in
 # CD_ADFS, ClassicWB ADVSP and ClassicWB OS 3.9 from the volume images CD_ADVSP and CD_OS39 when given;
@@ -234,7 +247,7 @@ MKREL = $(if $(filter 1,$(RELEASE)),--release)
 release: all p96 macfs
 	$(MAKE) scan
 scan:
-	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
+	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
 	  $(wildcard $(O)/macfs/MacFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 

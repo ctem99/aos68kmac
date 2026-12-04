@@ -1,8 +1,8 @@
 /* Files on the boot partitions before DOS runs (cart/floppy/fd.h), through macscsi.device without a
  * filesystem: found for the Early Startup Control's file picker (cart/bootmenu/: ADF files for the
  * floppy drives), loaded into a drive's image, written back in place.
- *  - AmigaDOS (OFS or FFS, 512-byte blocks): the first macscsi.device partition on expansion's
- *    eb_MountList (the boot partition, DH0:), its root block at (blocks + 1) / 2 (Reserved 2); the
+ *  - AmigaDOS (OFS or FFS, 512-byte blocks): the first macscsi.device partition of a drive (units 0-6) on
+ *    expansion's eb_MountList (the boot partition, DH0:), its root block at (blocks + 1) / 2 (Reserved 2); the
  *    block layout as in the ROM filesystem: hash table longs 6-77, name at +432, hash chain +496,
  *    parent +500, secondary type +508 (2 drawer, -3 file), file size +324, data block table longs
  *    6-77 from the end, high_seq +8, extension block +504; OFS data blocks carry a 24-byte header.
@@ -122,7 +122,7 @@ static int ffs_part(void)
 		fssm = L32(dn + 28) << 2; d = L32(fssm + 4) << 2; env = L32(fssm + 8) << 2;
 		if (!d || !env || (B8(d) != 14 && !(B8(d) == 15 && !B8(d + 15)))) continue;   /* MakeDosNode counts the NUL */
 		for (i = 0; i < 14 && B8(d + 1 + i) == (u8)dev[i]; i++) ;
-		if (i < 14 || L32(env + 4) != 128) continue;
+		if (i < 14 || L32(env + 4) != 128 || L32(fssm) > 6) continue;   /* a partition of a drive: not one inside an image file (unit 16 up) */
 		ffs_id = (int)L32(fssm);
 		ffs_start = L32(env + 36) * L32(env + 12) * L32(env + 20);
 		count = (L32(env + 40) - L32(env + 36) + 1) * L32(env + 12) * L32(env + 20);

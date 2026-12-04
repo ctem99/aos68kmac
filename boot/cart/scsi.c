@@ -11,7 +11,8 @@
  * Selection is "select without ATN" (no IDENTIFY), so targets never disconnect mid-command.
  *
  * Exec side: units 0-6 = SCSI IDs, unit 7 = first CD-ROM drive, units 8-15 = Mac HFS and HFS+ volumes
- * (partition views, see make_pm; writes only inside the volume); CMD_READ/CMD_WRITE and TD_READ64/
+ * (partition views, see make_pm; writes only inside the volume), units 16-19 = disk image files (a file
+ * of a volume on a drive, block for block through its block list: scsi_file_unit, rw_file); CMD_READ/CMD_WRITE and TD_READ64/
  * TD_WRITE64 (high part of the byte offset in io_Actual, up to 2 TB) in units of the drive's logical
  * block size, TD_GETGEOMETRY, HD_SCSICMD,
  * TD_CHANGENUM/TD_CHANGESTATE/TD_PROTSTATUS/TD_EJECT, TD_ADDCHANGEINT/
@@ -291,12 +292,15 @@ struct unit {
 	u32 changenum, notified;
 	u32 chgint[NCHGINT];       /* pending TD_ADDCHANGEINT requests */
 	u32 hstart, hcount;        /* Mac partition unit: the Apple_HFS partition shown in its map */
-	u8 macpart, polled, pad3[2];   /* polled: a blind transfer failed on this drive (rw_unit) */
+	u8 macpart, polled, wprot, pad3;   /* polled: a blind transfer failed on this drive (rw_unit) */
+	const u32 *runs;           /* file unit: pairs (first block of the file, block on the drive), ascending; */
+	u32 nruns;                 /* pair nruns ends the list with the file's block count */
 	char vendor[29];
 };
 
-#define NUNITS 16              /* 0-6 = IDs, 7 = no-drive stand-in, 8-15 = Mac partition units */
+#define NUNITS 20              /* 0-6 = IDs, 7 = no-drive stand-in, 8-15 = Mac partition units, 16-19 = file units */
 #define NMACPART 8
+#define NFILE 4
 struct dev {
 	u8 lib[34];                /* struct Library */
 	u8 sem[46];                /* struct SignalSemaphore */
@@ -315,7 +319,7 @@ struct dev {
 #define CHG_POLL_SECS 2
 static struct dev *devb;
 static const char devname[] = "macscsi.device";
-static const char devid[] = "macscsi.device 40.3 (4.12.2026) Quadra 53C96\r\n";
+static const char devid[] = "macscsi.device 40.4 (4.12.2026) Quadra 53C96\r\n";
 
 static void set_media(struct unit *u, int m)
 {
@@ -442,9 +446,43 @@ static void probe(int id)
 	else read_capacity(u);
 }
 
+static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act);
+
+/* A file unit: blocks [lba, lba + count) of the file, run by run on its drive (binary search for the
+ * run of lba, then the runs in order). */
+static int rw_file(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act)
+{
+	const u32 *r = u->runs;
+	u32 lo = 0, hi = u->nruns;
+	if (count > u->blocks || lba > u->blocks - count) return 26;      /* TDERR_SeekError */
+	while (hi - lo > 1) { u32 m = (lo + hi) / 2; if (r[2 * m] <= lba) lo = m; else hi = m; }
+	for (r += 2 * lo; count; r += 2) {
+		u32 n = r[2] - lba;
+		int e;
+		if (n > count) n = count;
+		if ((e = rw_unit(&devb->u[u->id], write, r[1] + (lba - r[0]), n, buf, act)) != 0) return e;
+		lba += n; count -= n; buf += n << 9;
+	}
+	return 0;
+}
+
+/* Unit 16 + k for a file on drive id (512-byte blocks): runs as in struct unit, kept by the caller for as
+ * long as the system runs; the unit number, or -1 (no free unit, no such drive). */
+int scsi_file_unit(int id, const u32 *runs, u32 nruns, u32 blocks, int wprot)
+{
+	struct unit *p = &devb->u[16];
+	int k;
+	for (k = 0; k < NFILE && p->present; k++, p++) ;
+	if (k == NFILE || id < 0 || id > 6 || !devb->u[id].present || devb->u[id].bsize != 512) return -1;
+	p->id = (s8)id; p->bsize = 512; p->bshift = 9; p->media = 1; p->blocks = blocks; p->wprot = (u8)wprot;
+	p->runs = runs; p->nruns = nruns; p->present = 1;
+	return 16 + k;
+}
+
 static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act)
 {
 	u32 done = 0, bs = u->bsize;
+	if (u->runs) return rw_file(u, write, lba, count, buf, act);
 	while (done < count) {
 		u32 n = count - done, a = 0, l = u->start + lba + done;
 		u8 cdb[10], st;
@@ -526,6 +564,7 @@ static struct unit *unit_for(u32 unit)
 	if (unit < 7) return devb->u[unit].present ? &devb->u[unit] : 0;
 	if (unit == 7) return &devb->u[(int)devb->cdunit];
 	if (unit < 8 + NMACPART) return unit - 8 < devb->nmac ? &devb->u[unit] : &devb->u[7];
+	if (unit < NUNITS) return devb->u[unit].present ? &devb->u[unit] : 0;
 	return 0;
 }
 
@@ -698,7 +737,7 @@ static void perform(u32 io)
 		if ((hi >> 9) || ((IO_OFFSET(io) | IO_LENGTH(io)) & 511)) { err = 26 /* TDERR_SeekError */; break; }
 		/* a Mac partition unit takes writes inside its volume only, and never to block 1, which it shows
 		 * as a partition map (make_pm) */
-		if (wr && (u->type == 5 || (u->macpart && (b512 < 2 || b512 < u->hstart || (IO_LENGTH(io) >> 9) > u->hcount ||
+		if (wr && (u->type == 5 || u->wprot || (u->macpart && (b512 < 2 || b512 < u->hstart || (IO_LENGTH(io) >> 9) > u->hcount ||
 		    b512 - u->hstart > u->hcount - (IO_LENGTH(io) >> 9))))) { err = 28 /* TDERR_WriteProt */; break; }
 		if (u->removable && !u->media) check_media(u);
 		if (u->removable && !u->media) { err = 29 /* TDERR_DiskChanged */; break; }
@@ -752,7 +791,7 @@ static void perform(u32 io)
 		u8 st = 0xff, fl, sense[18], *sb = 0;
 		int r;
 		if (!sc || IO_LENGTH(io) < 30 || (clen = W16(sc + 16)) == 0 || clen > 16) { err = -4 /* IOERR_BADLENGTH */; break; }
-		if (u->macpart) { err = -3 /* IOERR_NOCMD */; break; }   /* the view of one volume of a disk: no raw commands */
+		if (u->macpart || u->runs) { err = -3 /* IOERR_NOCMD */; break; }   /* the view of one volume or file of a disk: no raw commands */
 		fl = B8(sc + 20);
 		slen = W16(sc + 26);
 		if (slen > 255) slen = 255;
@@ -808,7 +847,7 @@ static void perform(u32 io)
 		check_media(u);
 		act = (u->removable && !u->media) ? 1 : 0;
 		break;
-	case 15: act = u->type == 5 ? 1 : 0; break;       /* TD_PROTSTATUS: a CD-ROM is write protected */
+	case 15: act = u->type == 5 || u->wprot ? 1 : 0; break;   /* TD_PROTSTATUS: a CD-ROM, a write-protected image file */
 	case 17:                                          /* TD_EJECT: io_Length != 0 eject, 0 load (START STOP UNIT LoEj) */
 		if (u->removable) {
 			u8 cdb[6] = { 0x1B, 0, 0, 0, 0, 0 }, st;
@@ -982,7 +1021,7 @@ void scsi_init(void)
 	B8(base + 8) = 3;                                     /* NT_DEVICE */
 	L32(base + 10) = (u32)devname;
 	B8(base + 14) = 6;                                    /* LIBF_SUMUSED | LIBF_CHANGED */
-	W16(base + 20) = 40; W16(base + 22) = 3;
+	W16(base + 20) = 40; W16(base + 22) = 4;
 	L32(base + 24) = (u32)devid;
 	call(SYSBASE, -558, 0, 0, (u32)devb->sem, 0, 0);      /* InitSemaphore */
 	esp_init();

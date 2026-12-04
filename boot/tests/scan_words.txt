@@ -48,3 +48,4 @@ RTGINFO
 [fs]
 fstest
 fstool
+[hdf]

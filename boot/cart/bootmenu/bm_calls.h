@@ -9,7 +9,7 @@
 #define BM_CALLS_H
 struct fdfile;
 #define BMC_MAGIC   0x424D4354              /* 'BMCT' */
-#define BMC_VERSION 4                       /* 4: cpu_attn (m68k.c); struct mem_info with the physical parts (vecs.c) */
+#define BMC_VERSION 5                       /* 5: fdf_blocks, file_unit, diag_area, mod_load (the drives module) */
 struct bm_calls {
 	unsigned int   magic;
 	unsigned short version, size;
@@ -42,13 +42,26 @@ struct bm_calls {
 	unsigned int chip_default;              /* the chip set of this cartridge build: 0 OCS, 2 AGA */
 	/* version 4 */
 	const unsigned int *cpu_attn;           /* m68k.c: exec's AttnFlags as it found them (the CPU equipped) */
+	/* version 5 */
+	int  (*fdf_blocks)(const struct fdfile *f, int (*fn)(unsigned int i, unsigned int blk, void *arg), void *arg,
+	                   int *unit, unsigned int *start);                             /* floppy/fdf.h */
+	int  (*file_unit)(int id, const unsigned int *runs, unsigned int nruns, unsigned int blocks, int wprot);
+	                                        /* scsi.c scsi_file_unit: a macscsi.device unit on a file's blocks */
+	void *diag_area;                        /* cart.S: the DiagArea whose BootPoint starts dos.library (boot nodes) */
+	unsigned int *(*mod_load)(int index, unsigned int *size, const char **why);
+	                                        /* bm_stub.c: module index of the module table, relocated into
+	                                         * allocated memory of *size bytes; 0 and *why when not loaded */
 };
 
-/* the menu module on the boot disk (mkimage.py): an AmigaDOS load file of one HUNK_CODE with
+/* the modules on the boot disk (mkimage.py): each an AmigaDOS load file of one HUNK_CODE with
  * HUNK_RELOC32 (p96/elf2hunk.py), its entry at the start; the module table block two blocks before
- * the settings block (HWINFO[23] - 2) says where: longs [0] 'BMOD', [1] version 1, [2] first block
- * (absolute LBA), [3] block count, [4] bytes, [5] ~(sum of the file's longs, zero-padded to a
- * block), [127] ~(sum of [0..126]) */
+ * the settings block (HWINFO[23] - 2) says where: longs [0] 'BMOD', [1] version 1, then four longs per
+ * module from [2 + 4 * index]: first block (absolute LBA), block count, bytes, ~(sum of the file's longs,
+ * zero-padded to a block); [BMOD_DRV] the number of drives record blocks reserved (drives.h; 0 on an
+ * image without them), [127] ~(sum of [0..126]). A module that is not on the disk has four zero longs. */
 #define BMOD_MAGIC  0x424D4F44              /* 'BMOD' */
 #define BMOD_TABLE  2                       /* blocks before the settings block */
+enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_N = 4 };   /* module indices: the Early Startup Control, the
+                                             * drives module (drives/drives.c), the folder filesystem (folderfs/) */
+#define BMOD_DRV    18                      /* table long: drives record blocks (9: the settings' and 8 profiles') */
 #endif

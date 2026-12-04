@@ -9,13 +9,14 @@ Layout (absolute blocks):
            copy of stage 2 alone, read by stage 1 through the boot drive's driver when the SCSI Manager
            read of the payload fails)
   ...      "aosmac68k payload" (stage2 + cartridge + Kickstart), read by stage 1 with SCSI READ(10);
-           then the Early Startup Control module (--menu); its last eleven blocks are 8 profile blocks
-           (zero = empty; written by the Early Startup Control's Profiles page), the module table,
-           the report table and the boot settings block (bootcfg.h; zero = nothing saved), written
-           only by "Save" in the Early Startup Control (cart/bootmenu/)
+           then the Early Startup Control module (--menu) and the other modules (--drives, --folder);
+           its last twenty blocks are 9 drives record blocks (drives.h: profiles 8-1, then the saved
+           settings'), 8 profile blocks (zero = empty; written by the Early Startup Control's Profiles
+           page), the module table, the report table and the boot settings block (bootcfg.h; zero =
+           nothing saved), written only by "Save" in the Early Startup Control (cart/bootmenu/)
 
 usage: mkimage.py driver stage1.bin stage2.bin cart.bin ks.rom alloc_bytes out.hda [amiga_partition.hdf] [--release]
-                  [--menu bootmenu.mod] [--hwtest hwtest.img]
+                  [--menu bootmenu.mod] [--drives drives.mod] [--folder FolderFileSystem] [--hwtest hwtest.img]
 
 driver: the driver binary (out/macdrv.bin); or a disk image with a driver descriptor map whose driver
 partition starts at block 64 (a donor disk, e.g. the A/UX 3.1 disk), copied with its map entry.
@@ -30,6 +31,10 @@ area of the write tests after it (report.h RPT_SCRATCH_BLOCKS).
 into the payload partition after the part stage 1 loads; the module table block (BMOD_TABLE = 2 blocks
 before the settings block) records its blocks for the cartridge's stub. Without it the table block is
 zero and the menu does not open.
+
+--drives, --folder: the drives module (drives/drives.c) and the folder filesystem (folderfs/), load files
+of the same form, after the menu module; the module table records each (bm_calls.h BMOD_DRIVES,
+BMOD_FOLDER) and the number of drives record blocks.
 
 --release (make RELEASE=1): partition and HFS volume names without working names ("AmigaOS", "AmigaOS
 Boot"); the partition types stay, macscsi.device and stage 1 look for them.
@@ -47,7 +52,8 @@ B = 512
 HFS_START, HFS_BLOCKS = 96, 8192          # 4 MB HFS partition
 DRV_START, DRV_BLOCKS = 64, 32            # driver partition
 PROFILE_ROOM = 0x18000      # after the payload: buffers of the Mac profile (s2prof.c), part of stage 1's allocation
-RESERVED = 11               # 8 profiles, module table, report table, boot settings
+RESERVED = 20               # 9 drives records, 8 profiles, module table, report table, boot settings
+DRV_RECORDS = 9             # drives.h: the saved settings' record and one per profile
 SCRATCH_BLOCKS = 1024       # report.h RPT_SCRATCH_BLOCKS: the write tests' scratch area
 
 
@@ -267,15 +273,19 @@ def loader_file(s2):
     return bytes(s2) + bytes(-len(s2) % B)
 
 
-def payload_part(pay, menu, pay_start, align=2048, end_align=None, hw=b''):
-    """payload partition contents from pay_start: payload, menu module, hardware test image hw and the
-    scratch area of the write tests (with hw), module table, report table and settings block in its last
-    three blocks; its size a multiple of align blocks, or (end_align) its end on a multiple of end_align
-    blocks. Returns (bytearray of the partition, dict of block numbers)."""
+def payload_part(pay, menu, pay_start, align=2048, end_align=None, hw=b'', mods=()):
+    """payload partition contents from pay_start: payload, menu module, the modules mods (module table
+    indices 1 up; None or empty = not on the disk), hardware test image hw and the scratch area of the
+    write tests (with hw), module table, report table and settings block in its last three blocks; its
+    size a multiple of align blocks, or (end_align) its end on a multiple of end_align blocks. Returns
+    (bytearray of the partition, dict of block numbers)."""
     file_len = len(pay)
     pay_blocks = (file_len + B - 1) // B
-    menu_len = len(menu or b'')
-    menu = (menu or b'') + b'\0' * (-menu_len % B)
+    files = [menu or b''] + [m or b'' for m in mods]
+    assert len(files) <= 4, 'module table: at most 4 modules'
+    padded = [m + b'\0' * (-len(m) % B) for m in files]
+    menu_len = len(files[0])
+    menu = b''.join(padded)
     mod_blocks = len(menu) // B
     hw_blocks = (len(hw) + B - 1) // B
     scratch = SCRATCH_BLOCKS if hw else 0
@@ -292,9 +302,15 @@ def payload_part(pay, menu, pay_start, align=2048, end_align=None, hw=b''):
                alloc=struct.unpack_from('>I', pay, 8)[0])
     modt = bytearray(B)
     if menu:
-        assert menu[:4] == struct.pack('>I', 0x3F3), 'menu module: not an AmigaDOS load file'
-        struct.pack_into('>6I', modt, 0, 0x424D4F44, 1, lay['mod'], mod_blocks, menu_len,
-                         ~sum(struct.unpack('>%dI' % (len(menu) // 4), menu)) & 0xFFFFFFFF)
+        struct.pack_into('>2I', modt, 0, 0x424D4F44, 1)
+        at = lay['mod']
+        for k, (m, p) in enumerate(zip(files, padded)):
+            if m:
+                assert m[:4] == struct.pack('>I', 0x3F3), 'module %d: not an AmigaDOS load file' % k
+                struct.pack_into('>4I', modt, 8 + 16 * k, at, len(p) // B, len(m),
+                                 ~sum(struct.unpack('>%dI' % (len(p) // 4), p)) & 0xFFFFFFFF)
+            at += len(p) // B
+        struct.pack_into('>I', modt, 4 * 18, DRV_RECORDS)          # bm_calls.h BMOD_DRV
         struct.pack_into('>I', modt, 508, ~sum(struct.unpack('>127I', modt[:508])) & 0xFFFFFFFF)
     p = bytearray(pay)
     struct.pack_into('>I', p, 32, cfg)
@@ -340,14 +356,14 @@ def stage1_alloc(file_len, alloc=0):
 
 
 def build_image(driver, s1, s2, cart, ks, alloc, out=None, amiga=None, release=False, menu=None,
-                profile_always=False, amiga_name=b'WB31', hw=b''):
+                profile_always=False, amiga_name=b'WB31', hw=b'', mods=()):
     """the boot disk (README.md): returns (image bytes without the Amiga partition, layout dict); written to
     out (followed by the Amiga partition image file amiga) when out is given"""
     hfs_name, pay_name = (b'AmigaOS', b'AmigaOS Boot') if release else (b'aosmac68k', b'aosmac68k payload')
     drv_part, drv_entry, ddm_blk = load_driver(driver)
     pay, cart_off, ks_off = payload(bytearray(s2), cart, ks, alloc, hw)
     pay_start = HFS_START + HFS_BLOCKS
-    part, lay = payload_part(pay, menu, pay_start, hw=hw)
+    part, lay = payload_part(pay, menu, pay_start, hw=hw, mods=mods)
     total = pay_start + lay['blocks']
     ami_start = ami_blocks = 0
     if amiga:
@@ -398,6 +414,13 @@ def main(argv):
         i = argv.index('--menu')
         menu = rd(argv[i + 1])
         del argv[i:i + 2]
+    mods = []
+    for opt in ('--drives', '--folder'):
+        mods.append(None)
+        if opt in argv:
+            i = argv.index(opt)
+            mods[-1] = rd(argv[i + 1])
+            del argv[i:i + 2]
     hw = b''
     if '--hwtest' in argv:
         i = argv.index('--hwtest')
@@ -408,7 +431,7 @@ def main(argv):
     driver, s1p, s2p, cartp, ksp, alloc_s, out = argv[1:8]
     amiga = argv[8] if len(argv) > 8 and argv[8] else None
     img, lay = build_image(driver, rd(s1p), rd(s2p), rd(cartp), rd(ksp), int(alloc_s, 0), out, amiga, release,
-                           menu, profile_always, hw=hw)
+                           menu, profile_always, hw=hw, mods=mods)
     print('image %s: %d blocks (%.1f MB); HFS %d+%d; payload LBA %d, %d blocks, %d bytes; cart %d bytes at +%#x, ks at +%#x; menu module LBA %d, %d blocks; hwtest LBA %d, %d bytes; scratch LBA %d; report table LBA %d; settings LBA %d%s'
           % (out, lay['total'], lay['total'] * B / 1048576, HFS_START, HFS_BLOCKS, lay['start'], lay['pay_blocks'], lay['file_len'],
              lay['cart_len'], lay['cart_off'], lay['ks_off'], lay['mod'], lay['mod_blocks'], lay['hw'], lay['hw_len'], lay['scratch'], lay['rpt'], lay['cfg'],

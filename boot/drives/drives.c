@@ -1,0 +1,644 @@
+/* Drives module: disk image files as hard disks before DOS starts. An AmigaDOS load file of one hunk on
+ * the boot disk (mkimage.py --drives; module table index BMOD_DRIVES), loaded and called at cold start
+ * by the Kickstart extension's stub (cart/bootmenu/bm_stub.c dv_stub_init, RomTag "disk image units",
+ * priority 4: after macscsi.device has mounted the drives, before the strap). Everything it takes from
+ * the extension goes through the call table (cart/bootmenu/bm_calls.h).
+ *
+ * The drives record (../drives.h) names up to four image files, each on the AmigaDOS boot partition
+ * (FFS) or on the Mac's HFS boot partition. For each file:
+ *  - the file is found again: AmigaDOS by its header block (type, own key, secondary type, name), HFS by
+ *    its parent directory ID and name in the catalog (hfscat.h);
+ *  - its block list (cart/floppy/adffile.c fdf_blocks) becomes a list of runs, and macscsi.device
+ *    gets a unit on them (cart/scsi.c scsi_file_unit, units 16-19): reads and writes go to the file's
+ *    own blocks, and the file stays where it is;
+ *  - block 0 'DOS': the image is one partition, mounted whole as the next free DHn;
+ *    a Rigid Disk Block in blocks 0-15 (devices/hardblocks.h): each partition block is mounted under
+ *    its drive name (made unique), with the filesystem of its DosType from FileSystem.resource or,
+ *    when the image's own (FileSysHeaderBlock, LoadSegBlocks) is newer or the only one, loaded from
+ *    the image and added to the resource, as scsi.device does (scsidisk/mountstuff.asm);
+ *  - boot priority: with the record's Boot flag the image's first bootable partition gets
+ *    DRV_BOOTPRI (above the hard disk's 0, below the floppy drive's 5); every other partition
+ *    stays below the hard disks of the bus (-11 and down), still listed in Boot Options. */
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <exec/io.h>
+#include <exec/execbase.h>
+#include <exec/resident.h>
+#include <intuition/intuition.h>
+#include <libraries/expansion.h>
+#include <devices/hardblocks.h>
+#include <resources/filesysres.h>
+#include <libraries/expansionbase.h>
+#include <libraries/configvars.h>
+#include <dos/dosextens.h>
+#include <dos/filehandler.h>
+#include <dos/doshunks.h>
+#include "../cart/bootmenu/bm_gcc.h"
+#include "../cart/floppy/fdf.h"
+#include "../cart/bootmenu/bm_calls.h"
+#include "../drives.h"
+#include "hfscat.h"
+
+#define HW_MAGIC    0x414F5348
+#define HWINFO      (bmc->hwinfo)
+#define DRVREC      ((struct drv_rec *)DRV_ADDR)
+#define DRV_BOOTPRI 2
+#define RUNS_FIRST  4096                    /* runs of the first allocation; doubled when full */
+
+static const struct bm_calls *bmc;
+static struct ExecBase       *SysBase;
+static struct ExpansionBase  *ExpansionBase;
+static struct ConfigDev      *bootCD;       /* the ConfigDev of every boot node made here */
+static const char             devName[] = "macscsi.device";
+
+#ifdef RELEASE
+#define LOGF(...) ((void)0)
+#else
+#define LOGF(...) do { char _l[160]; sprintf(_l,__VA_ARGS__); bmc->puts(_l); } while (0)
+#endif
+
+/* ---------------- blocks of a macscsi.device unit ---------------- */
+static struct MsgPort  *ioPort;
+static struct IOStdReq *ioReq;
+static LONG             ioUnit = -1;
+
+static VOID BlkClose(VOID)
+{
+    if (ioUnit >= 0)
+        CloseDevice((struct IORequest *)ioReq);
+    ioUnit = -1;
+}
+
+/* n blocks from block lba of unit (TD_READ64: the byte offset's high part in io_Actual); 0 = read */
+static LONG BlkRead(LONG unit, ULONG lba, ULONG n, APTR buf)
+{
+    if (ioUnit != unit)
+    {
+        BlkClose();
+        if (!ioPort && !(ioPort = CreateMsgPort()))
+            return -1;
+        if (!ioReq && !(ioReq = (struct IOStdReq *)CreateIORequest(ioPort,sizeof(struct IOStdReq))))
+            return -1;
+        if (OpenDevice((STRPTR)devName,unit,(struct IORequest *)ioReq,0))
+            return -1;
+        ioUnit = unit;
+    }
+    ioReq->io_Command = 24;                 /* TD_READ64 */
+    ioReq->io_Data    = buf;
+    ioReq->io_Length  = n << 9;
+    ioReq->io_Offset  = lba << 9;
+    ioReq->io_Actual  = lba >> 23;
+    return DoIO((struct IORequest *)ioReq);
+}
+
+static int HcRead(void *ctx, unsigned int lba, void *buf)
+{
+    return BlkRead((LONG)ctx,lba,1,buf) != 0;
+}
+
+/* ---------------- the file and its runs ---------------- */
+struct Runs
+{
+    ULONG *r_Runs;                          /* pairs: first block of the file, block on the drive */
+    ULONG  r_Count, r_Max, r_Blocks, r_Start, r_Last;
+    BOOL   r_Failed;
+};
+
+static int NoBlock(unsigned int i, unsigned int blk, void *arg)
+{
+    return 1;
+}
+
+/* fdf_blocks: block i of the file is block blk of the partition; a block that follows the one before
+ * it extends the run */
+static int RunBlock(unsigned int i, unsigned int blk, void *arg)
+{
+struct Runs *r = arg;
+ULONG       *n, phys = r->r_Start + blk;
+
+    if (i != r->r_Blocks)
+        return 1;
+    r->r_Blocks++;
+    if (r->r_Count && phys == r->r_Last + 1)
+    {
+        r->r_Last = phys;
+        return 0;
+    }
+    if (r->r_Count + 2 > r->r_Max)          /* room for this run and the end pair */
+    {
+        if (!(n = AllocMem(r->r_Max * 16,MEMF_PUBLIC)))
+        {
+            r->r_Failed = TRUE;
+            return 1;
+        }
+        CopyMem(r->r_Runs,n,r->r_Count * 8);
+        FreeMem(r->r_Runs,r->r_Max * 8);
+        r->r_Runs = n;
+        r->r_Max *= 2;
+    }
+    r->r_Runs[2 * r->r_Count]     = i;
+    r->r_Runs[2 * r->r_Count + 1] = phys;
+    r->r_Count++;
+    r->r_Last = phys;
+    return 0;
+}
+
+static UBYTE Upper(UBYTE c)
+{
+    return (UBYTE)(c >= 'a' && c <= 'z' ? c - 32 : c);
+}
+
+static BOOL NameIs(const char *a, const UBYTE *b, ULONG n)     /* a = the n bytes at b, ASCII case folded */
+{
+ULONG i;
+
+    for (i = 0; i < n; i++)
+        if (!a[i] || Upper((UBYTE)a[i]) != Upper(b[i]))
+            return FALSE;
+    return (BOOL)!a[n];
+}
+
+/* the image file of slot h: found again on its partition, its runs made; the macscsi.device unit on
+ * them, or -1 and *why */
+static LONG Attach(const struct drv_hdf *h, ULONG *blocks, const char **why)
+{
+struct fdfile f;
+struct Runs   r;
+struct hcat  *hc;
+ULONG        *b, *final;
+int           unit = -1;
+unsigned int  start = 0;
+LONG          u = -1;
+
+    memset(&f,0,sizeof(f));
+    f.kind = h->kind;
+    *why = h->kind == DRV_HFS ? "no HFS partition on the boot disk" : "no FFS boot partition";
+    if (bmc->fdf_blocks(&f,NoBlock,NULL,&unit,&start) || unit < 0)
+        return -1;
+    *why = "no memory";
+    if (!(b = AllocMem(512 + sizeof(*hc),MEMF_PUBLIC)))
+        return -1;
+    hc = (struct hcat *)(b + 128);
+    *why = "file not found";
+    if (h->kind == DRV_HFS)
+    {
+        hc->rd = HcRead; hc->ctx = (void *)unit; hc->start = start;
+        if (hcat_open(hc) || hcat_file(hc,h->key,h->name,f.ext,&f.size))
+            unit = -1;
+        else if (((ULONG)f.ext[1] + f.ext[3] + f.ext[5]) * (hc->ab >> 9) < (f.size + 511) >> 9)
+        {
+            *why = "file in more than 3 extents";
+            unit = -1;
+        }
+        f.key = h->key;
+    }
+    else
+    {
+        /* file header block (AmigaDOS): type T_SHORT 2, own key, name at +432, size +324, secondary type ST_FILE -3 */
+        if (BlkRead(unit,start + h->key,1,b) || b[0] != 2 || b[1] != h->key || b[127] != (ULONG)-3 ||
+            !NameIs(h->name,(UBYTE *)b + 433,((UBYTE *)b)[432]))
+            unit = -1;
+        f.key  = h->key;
+        f.size = b[81];
+    }
+    FreeMem(b,512 + sizeof(*hc));
+    if (unit < 0)
+        return -1;
+    *why = "no memory";
+    memset(&r,0,sizeof(r));
+    r.r_Max   = RUNS_FIRST;
+    r.r_Start = start;
+    if (!(r.r_Runs = AllocMem(r.r_Max * 8,MEMF_PUBLIC)))
+        return -1;
+    if (bmc->fdf_blocks(&f,RunBlock,&r,&unit,&start) || r.r_Failed || !r.r_Blocks)
+    {
+        if (!r.r_Failed)
+            *why = "block list not read";
+    }
+    else if (final = AllocMem((r.r_Count + 1) * 8,MEMF_PUBLIC))
+    {
+        if (r.r_Blocks > f.size >> 9)       /* whole blocks of the file only */
+            r.r_Blocks = f.size >> 9;
+        CopyMem(r.r_Runs,final,r.r_Count * 8);
+        final[2 * r.r_Count]     = r.r_Blocks;
+        final[2 * r.r_Count + 1] = 0;
+        *why = "no free unit";
+        if ((u = bmc->file_unit(unit,final,r.r_Count,r.r_Blocks,(h->flags & DRVF_WPROT) != 0)) < 0)
+            FreeMem(final,(r.r_Count + 1) * 8);
+        else
+            LOGF("[hdf] %s%s%s%s: unit %ld, %ld blocks in %ld run%s on unit %ld\n",(ULONG)(h->kind == DRV_HFS ? "Mac:" : ""),
+                 (ULONG)h->dir,(ULONG)(h->dir[0] ? "/" : ""),(ULONG)h->name,u,r.r_Blocks,r.r_Count,(ULONG)(r.r_Count == 1 ? "" : "s"),(LONG)unit);
+        *blocks = r.r_Blocks;
+    }
+    FreeMem(r.r_Runs,r.r_Max * 8);
+    return u;
+}
+
+/* ---------------- device nodes ---------------- */
+static BOOL NameUsed(const char *name)
+{
+struct BootNode *bn;
+
+    for (bn = (struct BootNode *)ExpansionBase->MountList.lh_Head; bn->bn_Node.ln_Succ; bn = (struct BootNode *)bn->bn_Node.ln_Succ)
+    {
+        struct DeviceNode *dn = bn->bn_DeviceNode;
+        UBYTE *bs = dn ? (UBYTE *)BADDR(dn->dn_Name) : NULL;
+        if (bs && NameIs(name,bs + 1,bs[0] && !bs[bs[0]] ? bs[0] - 1 : bs[0]))    /* MakeDosNode counts the NUL */
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* name made unique on the mount list: a trailing number counted up, or 1 appended (30 characters) */
+static VOID FreeName(char *name)
+{
+ULONG n = strlen(name), d, v, tries;
+
+    for (tries = 0; tries < 100 && NameUsed(name); tries++)
+    {
+        for (d = n; d > 0 && name[d - 1] >= '0' && name[d - 1] <= '9'; d--) ;
+        for (v = 0, n = d; name[n]; n++)
+            v = v * 10 + (name[n] - '0');
+        if (d > 26)
+            d = 26;
+        sprintf(name + d,"%ld",v + 1);
+        n = strlen(name);
+    }
+}
+
+/* MakeDosNode with the environment env (de_TableSize, then that many longs); boot priority pri with a
+ * ConfigDev whose DiagArea's BootPoint starts dos.library, or -128 (mounted, not bootable) */
+static struct DeviceNode *AddNode(const char *name, LONG unit, ULONG flags, const ULONG *env, LONG pri,
+                                  const struct FileSysEntry *fse)
+{
+ULONG              pkt[4 + 21], i, n = env[DE_TABLESIZE] > 20 ? 20 : env[DE_TABLESIZE];
+struct DeviceNode *dn;
+
+    pkt[0] = (ULONG)name; pkt[1] = (ULONG)devName; pkt[2] = unit; pkt[3] = flags;
+    for (i = 0; i <= n; i++)
+        pkt[4 + i] = env[i];
+    pkt[4] = n;
+    if (!(dn = (struct DeviceNode *)MakeDosNode(pkt)))
+        return NULL;
+    if (fse)                                /* fse_PatchFlags bit n: DeviceNode long n from dn_Type on */
+    {
+        const ULONG *from = &fse->fse_Type;
+        ULONG       *to = &dn->dn_Type, pf = fse->fse_PatchFlags;
+        for (i = 0; i < 9; i++)
+            if (pf & (1 << i))
+                to[i] = from[i];
+    }
+    if (pri != -128 && !bootCD && (bootCD = AllocConfigDev()))
+    {
+        bootCD->cd_Rom.er_Type       = ERTF_DIAGVALID;
+        *(ULONG *)&bootCD->cd_Rom.er_Reserved0c = (ULONG)bmc->diag_area;     /* the four reserved bytes: the DiagArea's address */
+    }
+    if (pri != -128 && bootCD)
+        AddBootNode(pri,ADNF_STARTPROC,dn,bootCD);
+    else
+        AddBootNode(-128,ADNF_STARTPROC,dn,NULL);
+    return dn;
+}
+
+/* ---------------- filesystems of a Rigid Disk Block ---------------- */
+static BOOL SumOK(const ULONG *b)           /* a hard block: its longs sum to 0 */
+{
+ULONG i, s = 0, n = b[1];
+
+    if (n < 5 || n > 128)
+        return FALSE;
+    for (i = 0; i < n; i++)
+        s += b[i];
+    return (BOOL)!s;
+}
+
+/* A load file in memory (dos/doshunks.h) into a segment list: HUNK_HEADER without resident libraries;
+ * HUNK_CODE, HUNK_DATA, HUNK_BSS; HUNK_RELOC32, HUNK_RELOC32SHORT and HUNK_DREL32 (the short form in a
+ * load file, as dos.library reads it from V37); HUNK_SYMBOL and HUNK_DEBUG skipped. Each segment: its
+ * byte length, the BPTR to the next, the hunk. Returns the BPTR of the first segment, or 0. */
+static BPTR SegLoad(const ULONG *p, const ULONG *end)
+{
+ULONG  first, last, n, i, k, t, *seg[32], size[32], cur = 0;
+BPTR   list = 0;
+BOOL   ok = FALSE;
+
+    if (p + 5 > end || p[0] != HUNK_HEADER || p[1])
+        return 0;
+    first = p[3]; last = p[4];
+    n = last - first + 1;
+    if (first || n < 1 || n > 32 || p + 5 + n > end)
+        return 0;
+    p += 5;
+    for (i = 0; i < n; i++)
+        seg[i] = NULL;
+    for (i = 0; i < n; i++)
+    {
+        ULONG flags = MEMF_PUBLIC | MEMF_CLEAR | ((p[i] & 0x40000000) ? MEMF_CHIP : 0);
+        if ((p[i] & 0xC0000000) == 0xC0000000)
+            goto done;                      /* an attribute long follows: no filesystem has one */
+        size[i] = (p[i] & 0x3FFFFFFF) * 4 + 8;
+        if (!(seg[i] = AllocMem(size[i],flags)))
+            goto done;
+        seg[i][0] = size[i];
+    }
+    for (i = 0; i + 1 < n; i++)
+        seg[i][1] = MKBADDR(&seg[i + 1][1]);
+    p += n;
+    while (p < end && cur < n)
+    {
+        t = *p++ & 0x3FFFFFFF;
+        switch (t)
+        {
+            case HUNK_CODE:
+            case HUNK_DATA:  k = *p++ & 0x3FFFFFFF;
+                             if (p + k > end || k * 4 + 8 > size[cur])
+                                 goto done;
+                             CopyMem((APTR)p,&seg[cur][2],k * 4);
+                             p += k;
+                             break;
+
+            case HUNK_BSS:   p++;
+                             break;
+
+            case HUNK_RELOC32:
+                             while (p < end && (k = *p++))
+                             {
+                                 if (p + 1 + k > end || *p >= n)
+                                     goto done;
+                                 t = *p++;
+                                 for (i = 0; i < k; i++, p++)
+                                     if (*p + 12 <= size[cur])
+                                         *(ULONG *)((UBYTE *)&seg[cur][2] + *p) += (ULONG)&seg[t][2];
+                             }
+                             break;
+
+            case HUNK_RELOC32SHORT:
+            case HUNK_DREL32:
+                             {
+                                 const UWORD *w = (const UWORD *)p;
+                                 while ((const ULONG *)(w + 2) <= end && (k = *w++))
+                                 {
+                                     t = *w++;
+                                     if ((const ULONG *)(w + k) > end || t >= n)
+                                         goto done;
+                                     for (i = 0; i < k; i++, w++)
+                                         if (*w + 12 <= size[cur])
+                                             *(ULONG *)((UBYTE *)&seg[cur][2] + *w) += (ULONG)&seg[t][2];
+                                 }
+                                 p = (const ULONG *)(((ULONG)w + 3) & ~3);
+                             }
+                             break;
+
+            case HUNK_SYMBOL:
+                             while (p < end && (k = *p++ & 0xFFFFFF))
+                                 p += k + 1;
+                             break;
+
+            case HUNK_DEBUG: k = *p++;
+                             p += k;
+                             break;
+
+            case HUNK_END:   cur++;
+                             break;
+
+            default:         goto done;
+        }
+    }
+    ok = cur == n || (cur + 1 == n && p >= end);     /* the last HUNK_END may be missing */
+done:
+    if (!ok)
+    {
+        for (i = 0; i < n; i++)
+            if (seg[i])
+                FreeMem(seg[i],size[i]);
+        return 0;
+    }
+    CacheClearU();
+    return MKBADDR(&seg[0][1]);
+}
+
+/* the filesystem for DosType dt of the image on unit: the FileSystem.resource entry, after loading the
+ * image's own when it is the only one or the newer one (FileSysHeaderBlock chain from block fshd) */
+static struct FileSysEntry *FileSys(LONG unit, ULONG fshd, ULONG dt, ULONG *b)
+{
+struct FileSysResource *fsr = OpenResource(FSRNAME);
+struct FileSysEntry    *fse, *best = NULL;
+ULONG                   guard, lseg, count, *data, pos, hdr[12], i;
+
+    if (!fsr)
+        return NULL;
+    Forbid();
+    for (fse = (struct FileSysEntry *)fsr->fsr_FileSysEntries.lh_Head; fse->fse_Node.ln_Succ; fse = (struct FileSysEntry *)fse->fse_Node.ln_Succ)
+        if (fse->fse_DosType == dt && (!best || fse->fse_Version > best->fse_Version))
+            best = fse;
+    Permit();
+    for (guard = 0; fshd != 0xFFFFFFFF && guard < 16; guard++, fshd = b[4])
+    {
+        if (BlkRead(unit,fshd,1,b) || b[0] != IDNAME_FILESYSHEADER || !SumOK(b))
+            break;
+        if (b[8] != dt || (best && b[9] <= best->fse_Version))
+            continue;
+        for (i = 0; i < 12; i++)                /* fhb_DosType .. fhb_GlobalVec = fse_DosType .. fse_GlobalVec */
+            hdr[i] = b[8 + i];
+        for (count = 0, lseg = hdr[10]; lseg != 0xFFFFFFFF && count < 4096; count++, lseg = b[4])
+            if (BlkRead(unit,lseg,1,b) || b[0] != IDNAME_LOADSEG || !SumOK(b))
+                break;
+        if (lseg != 0xFFFFFFFF || !count || !(data = AllocMem(count * 123 * 4,MEMF_PUBLIC)))
+            break;
+        for (pos = 0, lseg = hdr[10]; lseg != 0xFFFFFFFF; lseg = b[4])
+        {
+            if (BlkRead(unit,lseg,1,b))
+                break;
+            CopyMem(&b[5],&data[pos],(b[1] - 5) * 4);
+            pos += b[1] - 5;
+        }
+        hdr[10] = lseg == 0xFFFFFFFF ? SegLoad(data,data + pos) : 0;
+        FreeMem(data,count * 123 * 4);
+        if (hdr[10] && (fse = AllocMem(sizeof(*fse) + sizeof(devName),MEMF_PUBLIC | MEMF_CLEAR)))
+        {
+            CopyMem(hdr,&fse->fse_DosType,sizeof(hdr));
+            CopyMem((APTR)devName,fse + 1,sizeof(devName));      /* the entry outlives this module */
+            fse->fse_Node.ln_Name = (char *)(fse + 1);
+            Forbid();
+            AddHead(&fsr->fsr_FileSysEntries,&fse->fse_Node);
+            Permit();
+            best = fse;
+            LOGF("[hdf] filesystem %08lx version %ld.%ld from the image, %ld bytes\n",dt,hdr[1] >> 16,hdr[1] & 0xFFFF,pos * 4);
+        }
+        else
+            LOGF("[hdf] Not loaded: filesystem %08lx of the image\n",dt);
+        break;
+    }
+    return best;
+}
+
+/* the partitions of the Rigid Disk Block in b (devices/hardblocks.h); boot: DRV_BOOTPRI for the first
+ * bootable one. Returns the number mounted. */
+static ULONG MountRDB(LONG unit, ULONG *b, BOOL boot, ULONG slot)
+{
+ULONG  part = b[7], fshd = b[8], guard, n = 0, env[21], i, flags, pflags;
+char   name[32];
+
+    for (guard = 0; part != 0xFFFFFFFF && guard < 32; guard++)
+    {
+        const struct FileSysEntry *fse;
+        UBYTE *bs;
+        LONG   pri;
+        ULONG  dt;
+
+        if (BlkRead(unit,part,1,b) || b[0] != IDNAME_PARTITION || !SumOK(b))
+            break;
+        part   = b[4];
+        pflags = b[5];
+        flags  = b[8];
+        bs     = (UBYTE *)b + 36;
+        for (i = 0; i < bs[0] && i < 30; i++)
+            name[i] = bs[1 + i];
+        name[i] = 0;
+        for (i = 0; i < 21; i++)
+            env[i] = b[32 + i];
+        if (env[DE_TABLESIZE] > 20)
+            env[DE_TABLESIZE] = 20;
+        if ((pflags & PBFF_NOMOUNT) || env[DE_TABLESIZE] < DE_DOSTYPE || !name[0])
+            continue;
+        dt  = env[DE_DOSTYPE];
+        fse = FileSys(unit,fshd,dt,b);
+        if (!fse && (dt >> 8) != 0x444F53)      /* 'DOS': the ROM filesystem */
+        {
+            LOGF("[hdf] Not mounted: %s (no filesystem for DosType %08lx)\n",(ULONG)name,dt);
+            continue;
+        }
+        pri = (pflags & PBFF_BOOTABLE) && (BYTE)env[DE_BOOTPRI] != -128 ? -11 - (LONG)slot : -128;
+        if (pri != -128 && boot)
+        {
+            pri  = DRV_BOOTPRI;
+            boot = FALSE;
+        }
+        env[DE_BOOTPRI] = pri;
+        FreeName(name);
+        if (AddNode(name,unit,flags,env,pri,fse))
+        {
+            n++;
+            LOGF("[hdf] %s: unit %ld, cylinders %ld-%ld, DosType %08lx, boot priority %ld\n",(ULONG)name,unit,
+                 env[DE_LOWCYL],env[DE_UPPERCYL],dt,pri);
+        }
+    }
+    return n;
+}
+
+/* an image that is one AmigaDOS partition: cylinders of a power of two blocks that divides the block
+ * count, tracks of up to 32 blocks (as cart/scsi.c mount_part1) */
+static ULONG MountPart(LONG unit, ULONG blocks, ULONG dt, BOOL boot, ULONG slot)
+{
+ULONG env[21], cyl = 2048, bpt, i;
+LONG  pri = boot ? DRV_BOOTPRI : -11 - (LONG)slot;
+char  name[32];
+
+    while (cyl > 1 && (blocks % cyl))
+        cyl >>= 1;
+    bpt = cyl > 32 ? 32 : cyl;
+    for (i = 0; i < 21; i++)
+        env[i] = 0;
+    env[DE_TABLESIZE]    = DE_DOSTYPE;
+    env[DE_SIZEBLOCK]    = 128;
+    env[DE_NUMHEADS]     = cyl / bpt;
+    env[DE_SECSPERBLK]   = 1;
+    env[DE_BLKSPERTRACK] = bpt;
+    env[DE_RESERVEDBLKS] = 2;
+    env[DE_UPPERCYL]     = blocks / cyl - 1;
+    env[DE_NUMBUFFERS]   = 30;
+    env[DE_MEMBUFTYPE]   = MEMF_PUBLIC;
+    env[DE_MAXTRANSFER]  = 0x00FE00;
+    env[DE_MASK]         = 0x7FFFFFFE;
+    env[DE_BOOTPRI]      = pri;
+    env[DE_DOSTYPE]      = dt;
+    strcpy(name,"DH0");
+    FreeName(name);
+    if (!AddNode(name,unit,0,env,pri,NULL))
+        return 0;
+    LOGF("[hdf] %s: unit %ld, %ld blocks, DosType %08lx, boot priority %ld\n",(ULONG)name,unit,blocks,dt,pri);
+    return 1;
+}
+
+static VOID Image(const struct drv_hdf *h, ULONG slot)
+{
+const char *why = "";
+ULONG       blocks = 0, *b, i, n = 0;
+LONG        unit;
+
+    if ((unit = Attach(h,&blocks,&why)) < 0)
+    {
+        LOGF("[hdf] Not attached: %s (%s)\n",(ULONG)h->name,(ULONG)why);
+        return;
+    }
+    if (!(b = AllocMem(512,MEMF_PUBLIC)))
+        return;
+    if (!BlkRead(unit,0,1,b))
+    {
+        if ((b[0] >> 8) == 0x444F53)            /* 'DOS' */
+            n = MountPart(unit,blocks,b[0],(h->flags & DRVF_BOOT) != 0,slot);
+        else
+        {
+            for (i = 0; i < RDB_LOCATION_LIMIT; i++)
+                if (!BlkRead(unit,i,1,b) && b[0] == IDNAME_RIGIDDISK && SumOK(b))
+                    break;
+            if (i < RDB_LOCATION_LIMIT && b[4] == 512)
+                n = MountRDB(unit,b,(h->flags & DRVF_BOOT) != 0,slot);
+        }
+    }
+    if (!n)
+        LOGF("[hdf] Not mounted: %s (no AmigaDOS partition, no Rigid Disk Block with one)\n",(ULONG)h->name);
+    FreeMem(b,512);
+}
+
+/* the drives record: the handoff page's when valid, else the boot disk's (first cold start after a Mac
+ * startup), else an empty one */
+static VOID Record(VOID)
+{
+struct drv_rec *r = DRVREC;
+ULONG          *t;
+
+    if (drv_valid(r))
+        return;
+    if (t = AllocMem(1024,MEMF_PUBLIC))
+    {
+        if (!bmc->disk_io(0,HWINFO[23] - BMOD_TABLE,1,t) && t[0] == BMOD_MAGIC && t[BMOD_DRV] &&
+            !bmc->disk_io(0,HWINFO[23] - DRV_BLOCK,1,t + 128) && drv_valid((struct drv_rec *)(t + 128)))
+        {
+            CopyMem(t + 128,r,512);
+            FreeMem(t,1024);
+            return;
+        }
+        FreeMem(t,1024);
+    }
+    memset(r,0,512);
+    r->magic   = DRV_MAGIC;
+    r->version = DRV_VERSION;
+    r->sum     = drv_sum(r);
+}
+
+/* the module's entry (bm_mod.ld puts .text.entry first); 0: the stub frees the module */
+__attribute__((section(".text.entry"))) ULONG dv_main(const struct bm_calls *t)
+{
+ULONG i;
+
+    if (t->magic != BMC_MAGIC || t->version < BMC_VERSION)
+        return 0;
+    bmc     = t;
+    SysBase = *(struct ExecBase **)4;
+    if (HWINFO[0] != HW_MAGIC || !HWINFO[23])
+        return 0;
+    Record();
+    if (!drv_used(DRVREC) || !(ExpansionBase = (struct ExpansionBase *)OpenLibrary("expansion.library",0)))
+        return 0;
+    for (i = 0; i < DRV_HDF; i++)
+        if (DRVREC->hdf[i].kind)
+            Image(&DRVREC->hdf[i],i);
+    BlkClose();
+    if (ioReq)
+        DeleteIORequest((struct IORequest *)ioReq);
+    if (ioPort)
+        DeleteMsgPort(ioPort);
+    CloseLibrary((struct Library *)ExpansionBase);
+    return 0;
+}

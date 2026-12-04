@@ -17,6 +17,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | macdrv/ | Mac disk driver of the driver partition |
 | cart/ | the cartridge at $F00000: virtual chips, MMU tables, devices, diagnostics |
 | cart/bootmenu/ | Early Startup Control (menu module and resident stub) |
+| drives/, drives.h | drives module (disk image files as hard disks before DOS), drives record |
 | cart/floppy/ | trackdisk.device, drive lines, disk DMA, image file reader |
 | cart/devices/ | audio.device, serial.device and other devices of the cartridge |
 | p96/ | Mac.card, the Picasso96 board driver |
@@ -76,6 +77,7 @@ A release build scans what it produces; a hit fails the build (docs/release.md).
 | docs/devices.md | ADB keyboard and mouse, SCSI block transfers of macscsi.device, diskimage.device | cart/adb.c, cart/scsi.c transfers, disk image files |
 | docs/cd-hfs.md | CD-ROM units, CD32 programs (cd.device, Akiko trace), Mac volumes, the filesystem handler (HFS read/write, HFS+, ISO 9660) | cart/scsi.c units, macfs/, cdfs/, cd32/ |
 | docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits | cart/floppy/, amiga/floppy.c, Floppy Options, trackloaders |
+| docs/drives.md | disk image files as hard disks, drives record, drives module | drives/, drives.h, cart/scsi.c file units, Hard Disk Options |
 | docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, SLIP, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
 | docs/install.md | install CD layout (mkcd.py), installer, OS 3.9 | mkcd.py, amiga/installer.c |
 | docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, RAM log | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py |

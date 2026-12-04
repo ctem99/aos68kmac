@@ -59,6 +59,7 @@
 #include "bm_calls.h"
 #include "../../caps.h"
 #include "../../autocfg.h"
+#include "../../drives.h"
 typedef unsigned int u32;
 #include "../../memmap.h"
 
@@ -357,6 +358,15 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_FD_WPROT           "Write Protected"
 #define MSG_FD_INFO            "(Drives: used at the next start)"
 #define MSG_FD_IMAGE           "Image File..."
+#define MSG_HW_HDISK           "Hard Disk Options..."
+#define MSG_HD_TITLE           "Hard Disk Options"
+#define MSG_HD_DISK1           "Disk 1"
+#define MSG_HD_DISK2           "Disk 2"
+#define MSG_HD_DISK3           "Disk 3"
+#define MSG_HD_DISK4           "Disk 4"
+#define MSG_HD_BOOTDEV         "Boot Device"
+#define MSG_HD_HARDDISK        "Hard Disk"
+#define MSG_PK_HDF             "Hard Disk Images"
 #define MSG_PK_ADF             "Floppy Disk Images"
 #define MSG_PK_SEARCH          "Search"
 #define MSG_PK_WHOLE           "Whole Disk"
@@ -540,6 +550,13 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define HW_PAULA_ID           110     /* Hardware Options: Paula */
 #define SER_MIDICLK_ID        160     /* Serial Options: MIDI Clock, Paula Serial (160-169) */
 #define SER_PAULA_ID          161
+#define HD_USE_ID             170     /* Hard Disk Options; Use, Save, Cancel: consecutive (OurButtons) */
+#define HD_SAVE_ID            171
+#define HD_CANCEL_ID          172
+#define HD_DISK_ID            173     /* 173-176: Disk 1-4 */
+#define HD_WPROT_ID           177
+#define HD_BOOT_ID            178
+#define HD_HW_ID              179     /* Hardware Options: Hard Disk Options... */
 
 
 /*****************************************************************************/
@@ -1950,7 +1967,7 @@ char  sum[AUTO_TEXT];
     ng.ng_Flags      = 0;
     ng.ng_LeftEdge   = 200;
     ng.ng_TopEdge    = 61;
-    ng.ng_Width      = 150;
+    ng.ng_Width      = 168;
     ng.ng_GadgetText = MSG_HW_MEMOPT;
     ng.ng_GadgetID   = HW_MEMOPT_ID;
     ourGad[1] = NULL;
@@ -1958,6 +1975,10 @@ char  sum[AUTO_TEXT];
     ng.ng_TopEdge    = 80;
     ng.ng_GadgetText = MSG_HW_FLOPPY;
     ng.ng_GadgetID   = FD_HW_ID;
+    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+    ng.ng_TopEdge    = 99;
+    ng.ng_GadgetText = MSG_HW_HDISK;
+    ng.ng_GadgetID   = HD_HW_ID;
     gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
     ng.ng_Width      = 87;
     ng.ng_TopEdge    = 44;
@@ -2513,6 +2534,237 @@ ULONG u;
         fdHasPick[u] = FALSE;
 }
 
+/* Hard Disk Options (docs/drives.md): disk image files as hard disks. Up to DRV_HDF files, each an image
+ * of one AmigaDOS partition or of a disk with a Rigid Disk Block, chosen with the file picker ("Hard Disk
+ * Images": files named .hdf, default folder HDF) on the boot partition or on the Mac's HFS boot
+ * partition; Write Protected per image; Boot Device: the hard disk, or the image whose bootable
+ * partition boots before it. The choices go into the drives record (drives.h) in the handoff page;
+ * the drives module (drives/drives.c) attaches the images at the next start. Save also writes the record
+ * to its block on the boot disk. */
+#define DRVREC ((struct drv_rec *)((ULONG)HWINFO + (DRV_ADDR & 0xFFF)))
+#define HD_ENTRIES 5                        /* the image in it, No Disk, the file chosen, Image File..., NULL */
+static STRPTR         hdLabels[DRV_HDF][HD_ENTRIES];
+static WORD           hdChoice[DRV_HDF][HD_ENTRIES];   /* per entry: -2 the image in it, -1 No Disk, FD_PICKED, FD_PICKER */
+static STRPTR         hdDiskLabels[DRV_HDF] = { MSG_HD_DISK1, MSG_HD_DISK2, MSG_HD_DISK3, MSG_HD_DISK4 };
+static STRPTR         hdBootLabels[] = { MSG_HD_HARDDISK, MSG_HD_DISK1, MSG_HD_DISK2, MSG_HD_DISK3, MSG_HD_DISK4, NULL };
+static struct Gadget *hdGad[2 * DRV_HDF + 1];           /* the images, their Write Protected, Boot Device */
+static struct fdfile  hdPicked[DRV_HDF];                /* the file chosen with Image File... (not yet in the record) */
+static BOOL           hdHasPick[DRV_HDF];
+static ULONG          hdActive[DRV_HDF];                /* the cycles' entries before Image File... */
+static ULONG          hdKeep[2 * DRV_HDF + 1];          /* the page's choices across the picker */
+static BOOL           hdKept;
+
+/* Hard disk images: ".hdf" */
+static int HdfTest(const char *name, int n, unsigned int size)
+{
+    return size >= 512 && n > 4 && name[n - 4] == '.' && (name[n - 3] | 0x20) == 'h' &&
+           (name[n - 2] | 0x20) == 'd' && (name[n - 1] | 0x20) == 'f';
+}
+static const struct PickSpec hdfPick = { 1, MSG_PK_HDF, "HDF", HdfTest };
+
+static VOID DrvClear(struct drv_rec *r)
+{
+    memset(r,0,512);
+    r->magic   = DRV_MAGIC;
+    r->version = DRV_VERSION;
+    r->sum     = drv_sum(r);
+}
+
+/* the drives record of the handoff page; an empty one when none is there */
+static struct drv_rec *DrvRecord(VOID)
+{
+struct drv_rec *r = DRVREC;
+
+    if (!drv_valid(r))
+        DrvClear(r);
+    return r;
+}
+
+/* the drives record block of the saved settings (n = 0) or of profile n: read or written; -1 on a boot
+ * disk without these blocks (module table, bm_calls.h BMOD_DRV) */
+static LONG DrvIO(BOOL write, ULONG n, struct drv_rec *r)
+{
+static BYTE have;                           /* 1: the blocks are reserved, -1: they are not */
+ULONG      *t;
+struct GlobalData  global;
+struct GlobalData *gd = &global;
+
+    SysBase = (*((struct ExecBase **) 4));
+    if (!hwValid() || !HWINFO[23])
+        return -1;
+    if (!have)
+    {
+        have = -1;
+        if (t = AllocMem(512,MEMF_PUBLIC))
+        {
+            if (!bmc->disk_io(0,HWINFO[23] - BMOD_TABLE,1,t) && t[0] == BMOD_MAGIC && t[BMOD_DRV] >= 9)
+                have = 1;
+            FreeMem(t,512);
+        }
+    }
+    if (have < 0)
+        return -1;
+    return bmc->disk_io(write,HWINFO[23] - DRV_BLOCK - n,1,r);
+}
+
+/* profile n's drives record in effect; Automatic (0) and a profile without one: an empty record */
+static VOID DrvApply(ULONG n)
+{
+struct drv_rec    *r = DrvRecord(), *t;
+struct GlobalData  global;
+struct GlobalData *gd = &global;
+
+    SysBase = (*((struct ExecBase **) 4));
+    if (!(t = AllocMem(512,MEMF_PUBLIC | MEMF_CLEAR)))
+        return;
+    if (n && !DrvIO(FALSE,n,t) && drv_valid(t))
+        CopyMem(t,r,512);
+    else
+        DrvClear(r);
+    FreeMem(t,512);
+}
+
+static VOID HdPage(struct GlobalData *gd)
+{
+struct NewGadget ng;
+struct drv_rec  *r = DrvRecord();
+ULONG            u, n, boot = 0;
+
+    PreparePage(gd,&ng,MSG_HD_TITLE);
+    OurButtons(gd,&ng,HD_USE_ID);
+    for (u = 0; u < DRV_HDF; u++)
+    {
+        ULONG act = 0;
+        n = 0;
+        if (r->hdf[u].kind)
+        {
+            hdLabels[u][n] = r->hdf[u].name; hdChoice[u][n++] = -2;
+            if (r->hdf[u].flags & DRVF_BOOT)
+                boot = u + 1;
+        }
+        hdLabels[u][n] = MSG_FD_NODISK; hdChoice[u][n++] = -1;
+        if (hdHasPick[u])
+        {
+            if (hdKept && hdKeep[u] == (ULONG)FD_PICKED)
+                act = n;
+            hdLabels[u][n] = hdPicked[u].name; hdChoice[u][n++] = FD_PICKED;
+        }
+        hdLabels[u][n] = MSG_FD_IMAGE; hdChoice[u][n++] = FD_PICKER;
+        hdLabels[u][n] = NULL;
+        if (hdKept && hdKeep[u] < n && hdChoice[u][hdKeep[u]] != FD_PICKER)
+            act = hdKeep[u];
+        hdActive[u] = act;
+
+        ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
+        ng.ng_LeftEdge   = 120;
+        ng.ng_TopEdge    = 44 + u * 18;
+        ng.ng_Width      = 280;
+        ng.ng_GadgetText = hdDiskLabels[u];
+        ng.ng_GadgetID   = HD_DISK_ID + u;
+        hdGad[u] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
+                                      GTCY_Labels,     hdLabels[u],
+                                      GTCY_Active,     act,
+                                      TAG_DONE);
+
+        ng.ng_Flags      = PLACETEXT_RIGHT;
+        ng.ng_LeftEdge   = 412;
+        ng.ng_Width      = 26;
+        ng.ng_GadgetText = MSG_FD_WPROT;
+        ng.ng_GadgetID   = HD_WPROT_ID;
+        hdGad[DRV_HDF + u] = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
+                                      GTCB_Checked,    hdKept ? hdKeep[DRV_HDF + u] : (r->hdf[u].flags & DRVF_WPROT) != 0,
+                                      TAG_DONE);
+    }
+    ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
+    ng.ng_LeftEdge   = 120;
+    ng.ng_TopEdge    = 122;
+    ng.ng_Width      = 280;
+    ng.ng_GadgetText = MSG_HD_BOOTDEV;
+    ng.ng_GadgetID   = HD_BOOT_ID;
+    hdGad[2 * DRV_HDF] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
+                                      GTCY_Labels,     hdBootLabels,
+                                      GTCY_Active,     hdKept ? hdKeep[2 * DRV_HDF] : boot,
+                                      TAG_DONE);
+    hdKept = FALSE;
+    PutText(gd,MSG_CPU_INFO,0,165,WIDTH,1);
+    DrawBevelBox(&screen->RastPort,8,34,624,122,
+                                    GT_VisualInfo,  visualInfo,
+                                    GTBB_Recessed,  TRUE,
+                                    GTBB_FrameType, BBFT_RIDGE,
+                                    TAG_DONE);
+    CompletePage(gd);
+}
+
+/* Use: the page's choices into the drives record */
+static VOID HdUse(struct GlobalData *gd)
+{
+struct drv_rec *r = DrvRecord();
+ULONG           u, c, w, boot = 0;
+
+    GT_GetGadgetAttrs(hdGad[2 * DRV_HDF],window,NULL,GTCY_Active,&boot,TAG_DONE);
+    for (u = 0; u < DRV_HDF; u++)
+    {
+        struct drv_hdf *h = &r->hdf[u];
+        c = 0; w = 0;
+        GT_GetGadgetAttrs(hdGad[u],window,NULL,GTCY_Active,&c,TAG_DONE);
+        GT_GetGadgetAttrs(hdGad[DRV_HDF + u],window,NULL,GTCB_Checked,&w,TAG_DONE);
+        if (c < HD_ENTRIES && hdChoice[u][c] == -1)
+            memset(h,0,sizeof(*h));
+        else if (c < HD_ENTRIES && hdChoice[u][c] == FD_PICKED)
+        {
+            const struct fdfile *f = &hdPicked[u];
+            memset(h,0,sizeof(*h));
+            h->kind = f->kind;
+            h->key  = f->key;
+            h->size = f->size;
+            strcpy(h->name,f->name);
+            strcpy(h->dir,f->dir);
+        }
+        if (h->kind)
+        {
+            h->flags = (w ? DRVF_WPROT : 0) | (boot == u + 1 ? DRVF_BOOT : 0);
+            LOGF("[bootmenu] disk %ld: %s%s/%s, flags %ld\n",u + 1,(ULONG)(h->kind == DRV_HFS ? "Mac:" : ""),(ULONG)h->dir,(ULONG)h->name,(ULONG)h->flags);
+        }
+    }
+    r->sum = drv_sum(r);
+}
+
+/* an image's cycle: Image File... opens the file picker; the page comes back with the file chosen */
+static VOID HdCycle(struct GlobalData *gd, ULONG u, UWORD code)
+{
+ULONG i;
+
+    if (u >= DRV_HDF || code >= HD_ENTRIES || hdChoice[u][code] != FD_PICKER)
+    {
+        if (u < DRV_HDF)
+            hdActive[u] = code;
+        return;
+    }
+    for (i = 0; i < DRV_HDF; i++)
+    {
+        hdKeep[i] = hdActive[i];
+        hdKeep[DRV_HDF + i] = 0;
+        GT_GetGadgetAttrs(hdGad[DRV_HDF + i],window,NULL,GTCB_Checked,&hdKeep[DRV_HDF + i],TAG_DONE);
+    }
+    hdKeep[2 * DRV_HDF] = 0;
+    GT_GetGadgetAttrs(hdGad[2 * DRV_HDF],window,NULL,GTCY_Active,&hdKeep[2 * DRV_HDF],TAG_DONE);
+    if (FilePick(gd,&hdfPick,&hdPicked[u]))
+    {
+        hdHasPick[u] = TRUE;
+        hdKeep[u]    = (ULONG)FD_PICKED;
+    }
+    hdKept = TRUE;
+    HdPage(gd);
+}
+
+static VOID HdDone(VOID)
+{
+ULONG u;
+
+    for (u = 0; u < DRV_HDF; u++)
+        hdHasPick[u] = FALSE;
+}
+
 /* CPU Options (cart/m68k.c, HWINFO[17] bits 24-27 and HWX[6], autocfg.h AUTO_CPUSEL/CACHES/COMPAT):
  * the CPU programs are told of (exec AttnFlags; the CPUs above the one equipped ghosted), CPU Caches
  * and 68000 Compatibility, each with Automatic (the CPU equipped; the chosen CPU's caches: 68000/
@@ -3059,6 +3311,8 @@ LONG   err = -1;
     if (BuildSettings(gd,b))
         err = SettingsIO(gd,CMD_WRITE,b);
     FreeMem(b,512);
+    if (!err)
+        DrvIO(TRUE,0,DrvRecord());           /* the drives record next to it (drives.h) */
     puts_(err ? "[bootmenu] settings not saved, error " : "[bootmenu] settings saved to block ");
     dec_(err ? (ULONG)-err : lba);
     puts_("\n");
@@ -3113,6 +3367,7 @@ static VOID ProfileApply(const ULONG *b, ULONG n)
     HWINFO[17] = (HWINFO[17] & ~0x30000) | 0x20000;
     AutoResolve();
     HWX[4] = n;
+    DrvApply(n);
 }
 
 /* the profiles of the disk and the default's number */
@@ -3288,6 +3543,7 @@ STRPTR name = ((struct StringInfo *)profGad[1]->SpecialInfo)->Buffer;
                                   ((UBYTE *)b)[PROF_NAME + i] = name[i];
                               if (!(err = bmc->disk_io(1,ProfLba(n),1,b)))
                               {
+                                  DrvIO(TRUE,n,DrvRecord());
                                   LOGF("[bootmenu] profile %ld saved: %s\n",n,name);
                                   profSel = n;
                               }
@@ -3329,6 +3585,10 @@ STRPTR name = ((struct StringInfo *)profGad[1]->SpecialInfo)->Buffer;
                               b[51] = n; b[52] = ~n;
                               if (!(err = SettingsIO(gd,CMD_WRITE,b)))
                               {
+                                  struct drv_rec *dr = (struct drv_rec *)b;      /* the profile's drives record with it */
+                                  if (!n || DrvIO(FALSE,n,dr) || !drv_valid(dr))
+                                      DrvClear(dr);
+                                  DrvIO(TRUE,0,dr);
                                   LOGF("[bootmenu] default: profile %ld\n",n);
                               }
                               break;
@@ -3536,6 +3796,27 @@ STRPTR               state;
                     case FD_DISK_ID + 1  :
                     case FD_DISK_ID + 2  :
                     case FD_DISK_ID + 3  : FdCycle(gd,gad->GadgetID - FD_DISK_ID,icode);
+                                           break;
+
+                    case HD_HW_ID        : HwKeep(gd);
+                                           HdPage(gd);
+                                           break;
+
+                    case HD_SAVE_ID      : HdUse(gd);
+                                           SaveSettings(gd);
+                                           HdDone();
+                                           HwPage(gd);
+                                           break;
+
+                    case HD_USE_ID       : HdUse(gd);
+                    case HD_CANCEL_ID    : HdDone();
+                                           HwPage(gd);
+                                           break;
+
+                    case HD_DISK_ID      :
+                    case HD_DISK_ID + 1  :
+                    case HD_DISK_ID + 2  :
+                    case HD_DISK_ID + 3  : HdCycle(gd,gad->GadgetID - HD_DISK_ID,icode);
                                            break;
 
                     case MEM_SAVE_ID     : MemUse(gd);

@@ -16,6 +16,7 @@
 #include "../floppy/fdf.h"
 #include "../../caps.h"
 #include "../../autocfg.h"
+#include "../../drives.h"
 
 #define HWINFO   ((volatile ULONG *)0x00F7F000)
 #define HW_MAGIC 0x414F5348
@@ -40,6 +41,9 @@ extern void fd_menu_eject(int u);
 extern void fd_menu_protect(int u, int wp);
 extern int  fd_load_scsi(int u, int id, int wp);
 extern unsigned int fd_scsi_images(void);
+extern int  scsi_file_unit(int id, const unsigned int *runs, unsigned int nruns, unsigned int blocks, int wprot);   /* scsi.c */
+extern UBYTE diag_area[];                    /* cart.S */
+static ULONG *load(int index, ULONG *size, const char **why);
 
 static const char title[] = "Amiga Early Startup Control";    /* bootmenu.c MSG_MAIN_TITLE */
 
@@ -86,6 +90,7 @@ static const struct bm_calls calls = {
 	0,
 #endif
 	&cpu_attn_real,
+	fdf_blocks, scsi_file_unit, diag_area, (unsigned int *(*)(int, unsigned int *, const char **))load,
 };
 
 static ULONG sum(const ULONG *l, ULONG n)
@@ -97,8 +102,8 @@ ULONG s = 0;
 	return s;
 }
 
-/* the module, relocated into allocated memory: its entry, or 0 and *why */
-static ULONG *load(ULONG *size, const char **why)
+/* module index of the module table (bm_calls.h), relocated into allocated memory: its entry, or 0 and *why */
+static ULONG *load(int index, ULONG *size, const char **why)
 {
 ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 
@@ -108,13 +113,14 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 	*why = "no module table on the boot disk";
 	lba = HWINFO[23] - BMOD_TABLE;
 	if (!disk_io(0, lba, 1, t) && t[0] == BMOD_MAGIC && t[1] == 1 && t[127] == ~sum(t, 127)) {
-		lba = t[2]; blocks = t[3]; bytes = t[4];
-		*why = "no memory";
+		ULONG *e = t + 4 * index, want = e[5];
+		lba = e[2]; blocks = e[3]; bytes = e[4];
+		*why = blocks ? "no memory" : "not on the boot disk";
 		if (blocks && bytes <= blocks * 512 && (f = AllocMem(blocks * 512, MEMF_PUBLIC))) {
 			*why = "read error";
 			if (!disk_io(0, lba, blocks, f)) {
 				*why = "checksum";
-				if (~sum(f, blocks * 128) == t[5]) {
+				if (~sum(f, blocks * 128) == want) {
 					/* HUNK_HEADER, no names, one hunk; HUNK_CODE; HUNK_RELOC32 groups; HUNK_END */
 					*why = "not a load file of one hunk";
 					end = f + bytes / 4;
@@ -136,7 +142,7 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 								FreeMem(m, *size);
 								m = 0;
 							} else {
-								puts_("[bootmenu] menu module: "); dec_(bytes); puts_(" bytes from block ");
+								puts_(index ? "[bootmenu] module " : "[bootmenu] menu module: "); if (index) { dec_(index); puts_(": "); } dec_(bytes); puts_(" bytes from block ");
 								dec_(lba); puts_("\n");
 								CacheClearU();
 							}
@@ -196,11 +202,32 @@ int          held = !(*(volatile UBYTE *)0xBFE001 & (1 << 6)), key = 0;
 	}
 	if (!held && !key && !FindResident((STRPTR)title))
 		return 0;
-	if (!(m = load(&size, &why))) {
+	if (!(m = load(BMOD_MENU, &size, &why))) {
 		puts_("[bootmenu] Not loaded: menu module ("); puts_(why); puts_(")\n");
 		return 0;
 	}
 	((ULONG (*)(const struct bm_calls *))m)(&calls);
 	FreeMem(m, size);
+	return 0;
+}
+
+/* RomTag "disk image units" (bm_tag.S; after macscsi.device, before the strap): the drives module
+ * (drives/drives.c) attaches the disk image files and the system folder of the drives record (drives.h).
+ * It is loaded at the first cold start after a Mac startup, when the record is still to be read from
+ * the boot disk, and afterwards only while the record names something. A module that returns nonzero
+ * stays in memory. */
+ULONG dv_stub_init(void)
+{
+ULONG       *m, size = 0;
+const char  *why;
+
+	if (HWINFO[0] != HW_MAGIC || !HWINFO[23] || (drv_valid((const struct drv_rec *)DRV_ADDR) && !drv_used((const struct drv_rec *)DRV_ADDR)))
+		return 0;
+	if (!(m = load(BMOD_DRIVES, &size, &why))) {
+		puts_("[bootmenu] Not loaded: drives module ("); puts_(why); puts_(")\n");
+		return 0;
+	}
+	if (!((ULONG (*)(const struct bm_calls *))m)(&calls))
+		FreeMem(m, size);
 	return 0;
 }

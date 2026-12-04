@@ -88,6 +88,10 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   fdmenu     rom: Early Startup Control, Floppy Options: 4 Drives, file picker (Folder, Subdirectories,
              Whole Disk; saved), DF0: an ADF of DH0:Floppies (boots, written back in place across a
              restart), DF1: an ADF of the HFS boot partition's Floppies
+  hdf        rom: Early Startup Control, Hard Disk Options: image files of DH0:HDF (one FFS partition; a Rigid
+             Disk Block with FFS and PFS3 partitions) and of the HFS boot partition's HDF as Disk 1-3, Boot
+             Device Disk 1, saved; the system starts from the image, writes go into the files in place
+             (checked on the host), the saved record is used at the next Mac startup, Write Protected
   fpu        rom: stage 2's FSAVE check: in the FPU reset state FSAVE writes a null frame, as on a
              68040 (qemu with tests/qemu-m68k-fsave.patch)
   traps      rom: bench/traptest: on VBR 0 an instruction that traps twice in the write trap leaves
@@ -102,7 +106,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   cpu        bench: bench/cputest from S:User-Startup: MOVE from SR in user mode, 68000 RTE after a
              format error, vectors written at VBR, a program's own level-4 autovector
 """
-import argparse, random, unicodedata, zlib, gzip, os, shutil, socket, struct, subprocess, sys, threading, time
+import argparse, random, re, unicodedata, zlib, gzip, os, shutil, socket, struct, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -1405,6 +1409,165 @@ def t_fdmenu(args, d):
     return '4 Drives; picker: Folder 2, Subdirectories 3, Whole Disk 4 files, saved; DF0: DH0:Floppies/hw.adf booted, written back in place; DF1: HFS'
 
 
+PFS3AIO = os.environ.get('PFS3AIO', '/Volumes/osport/resources/tools/amiga/AmiFUSE/amitools/test/progs/pfs3aio')
+RDBTOOL = os.path.join(os.path.dirname(XDF), 'rdbtool')
+
+
+def hfs_edit(img, d, cmds):
+    """hfsutils commands on the HFS partition of a boot image (blocks 96 to 8287, mkimage.py)"""
+    hfs = os.path.join(d, 'hfs.img')
+    with open(img, 'rb') as f:
+        f.seek(96 * 512); part = f.read(8192 * 512)
+    with open(hfs, 'wb') as f: f.write(part)
+    env = dict(os.environ, HOME=d)
+    out = []
+    for c in [['hmount', hfs]] + cmds + [['humount']]:
+        r = subprocess.run(c, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        check(r.returncode == 0, 'Not done: %s (%s)' % (' '.join(c[:2]), r.stdout.strip()))
+        out.append(r.stdout)
+    with open(hfs, 'rb') as f: part = f.read()
+    with open(img, 'r+b') as f:
+        f.seek(96 * 512); f.write(part)
+    return hfs, out
+
+
+def t_hdf(args, d):
+    """Disk image files as hard disks (drives/drives.c, docs/drives.md). DH0:HDF holds boot.hdf (one FFS
+    partition with a Startup-Sequence) and rdb.hdf (a Rigid Disk Block with an FFS partition RDH0 and a
+    PFS3 partition PDH0, pfs3aio 19.2 in its LoadSegBlocks); the HFS boot partition's HDF holds mac.hdf
+    (one FFS partition). Early Startup Control, Hardware Options, Hard Disk Options...: Disk 1-3 from the
+    file picker, Boot Device Disk 1, Save, Use, Boot. After the ColdReboot the three files are units 16-18,
+    their partitions are mounted, and the system starts from boot.hdf: its Startup-Sequence lists itself,
+    writes to RDH0:, formats PDH0: and writes to it, and writes to the image on HFS. A second Mac startup
+    on the same disks attaches and boots the image from the saved record. The files are then read back on
+    the host: through the FFS volume and the HFS partition that hold them. A third start with Disk 3
+    write protected in the record leaves the HFS partition as it was."""
+    fst = os.path.join(OUT, 'fstest')
+    hdf = prep_hdf(args, d)
+    fmt = os.path.join(d, 'Format')
+    sh([XDF, hdf, 'read', 'System/Format', fmt])
+    ss = os.path.join(d, 'ss')
+    with open(ss, 'w') as f:
+        f.write('\n'.join(['C:fstest TREE SYS: SYS:tree.txt', 'echo "written on the image" >RDH0:on-rdb.txt',
+                           'C:Format DRIVE PDH0: NAME PFSVol QUICK NOICONS <NIL:', 'echo "written on PFS3" >PDH0:on-pfs.txt',
+                           'C:fstest TREE PDH0: SYS:pfs.txt', 'echo "written on HFS" >MacImage:on-mac.txt',
+                           'C:fstest TREE MacImage: SYS:mac.txt', '']))
+    boot, rdb, mac = (os.path.join(d, n) for n in ('boot.hdf', 'rdb.hdf', 'mac.hdf'))
+    sh([XDF, boot, 'create', 'size=4M', '+', 'format', 'ImageBoot', 'ffs', '+', 'makedir', 's', '+', 'makedir', 'c', '+',
+        'write', ss, 's/startup-sequence', '+', 'write', fst, 'c/fstest', '+', 'write', fmt, 'c/Format'])
+    sh([RDBTOOL, rdb, 'create', 'size=12M', '+', 'init', 'rdb_cyls=8', '+', 'fsadd', PFS3AIO, 'dostype=PFS3', 'version=19.2', '+',
+        'add', 'size=4MiB', 'name=RDH0', 'dostype=DOS1', 'bootable=true', 'pri=0', '+', 'add', 'size=7MiB', 'name=PDH0', 'dostype=PFS3'])
+    sh([XDF, rdb, 'open', 'part=0', '+', 'format', 'RdbFFS', 'ffs'])
+    sh([XDF, mac, 'create', 'size=1M', '+', 'format', 'MacImage', 'ffs'])
+    sh([XDF, hdf, 'makedir', 'HDF', '+', 'write', boot, 'HDF/boot.hdf', '+', 'write', rdb, 'HDF/rdb.hdf'])
+    img = boot_copy(d)
+    part, _ = hfs_edit(img, d, [['hmkdir', ':HDF'], ['hcopy', '-r', mac, ':HDF:mac.hdf']])
+    with open(part, 'rb') as f: before = f.read()
+    with open(mac, 'rb') as f: at = before.find(f.read())      # the file's one extent in the partition
+    check(at > 0 and at % 512 == 0, 'Not found: mac.hdf as one extent of the HFS partition')
+    size = os.path.getsize(mac)
+    for f in (boot, rdb, mac, part): os.remove(f)
+    shot = os.path.join(d, 'p.ppm')
+    disks = scsi(0, img, snapshot=False) + scsi(1, hdf, snapshot=False)
+    mounted = ((r'\[hdf\] HDF/boot\.hdf: unit 16, 7808 blocks', 'boot.hdf as unit 16'),
+               (r'\[hdf\] DH1: unit 16, 7808 blocks, DosType 444F5301, boot priority 2\n', 'boot.hdf as DH1 at boot priority 2'),
+               (r'\[hdf\] RDH0: unit 17, cylinders 8-263, DosType 444F5301, boot priority -12\n', 'RDH0 of rdb.hdf'),
+               (r'\[hdf\] filesystem 50465303 version 19\.2 from the image, \d+ bytes\n', 'the PFS3 filesystem of rdb.hdf'),
+               (r'\[hdf\] PDH0: unit 17, cylinders 264-711, DosType 50465303, boot priority -128\n', 'PDH0 of rdb.hdf'),
+               (r'\[hdf\] Mac:HDF/mac\.hdf: unit 18, \d+ blocks in 1 run ', 'mac.hdf as unit 18'),
+               (r'\[hdf\] DH2: unit 18, \d+ blocks, DosType 444F5301, boot priority -13\n', 'mac.hdf as DH2'))
+    ran = ((r'\[fstest\] tree SYS:: \d+ objects, \d+ bytes, 0 problems', 'boot.hdf (its Startup-Sequence)'),
+           (r'\[fstest\] tree PDH0:: 1 objects, \d+ bytes, 0 problems', 'the PFS3 partition after Format'),
+           (r'\[fstest\] tree MacImage:: 1 objects, \d+ bytes, 0 problems', 'the image on the HFS partition'))
+    with Q.Qemu('hdf', d, disks) as q:
+        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
+        q.mouse_button(1)
+        check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
+        q.mouse_button(0); time.sleep(2)
+        check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
+        time.sleep(1)
+        check(q.click(284, 204, shot), 'Not clicked: Hard Disk Options...')
+        time.sleep(2)
+        for k, (y, row, name) in enumerate(((92, 69, 'boot.hdf'), (128, 84, 'rdb.hdf'), (164, 100, 'mac.hdf'))):
+            n = len(q.log())
+            check(q.click(260, y, shot), 'Not clicked: Disk %d cycle (Image File...)' % (k + 1))
+            check(q.wait_log(r'\[fd\] search HDF: 3 files\n', 30, start=n), 'Not found: Folder HDF, 3 files')
+            time.sleep(1)
+            if not k: q.screendump(os.path.join(d, 'picker.ppm'))
+            check(q.click(100, row, shot), 'Not clicked: %s in the list' % name)
+            n = len(q.log())
+            check(q.click(111, 355, shot), 'Not clicked: Use (file picker)')
+            check(q.wait_log(r'picked ' + re.escape(name), 10, start=n), 'Not chosen: ' + name)
+            time.sleep(1)
+        check(q.click(260, 248, shot), 'Not clicked: Boot Device cycle (Disk 1)')
+        q.screendump(os.path.join(d, 'hard_disk_options.ppm'))
+        n = len(q.log())
+        check(q.click(319, 355, shot), 'Not clicked: Save (Hard Disk Options)')
+        for line in (r'disk 1: HDF/boot\.hdf, flags 1\n', r'disk 2: HDF/rdb\.hdf, flags 0\n', r'disk 3: Mac:HDF/mac\.hdf, flags 0\n'):
+            check(q.wait_log(r'\[bootmenu\] ' + line, 10, start=n), 'Not taken: ' + line[:6])
+        check(q.wait_log(r'settings saved to block', 20, start=n), 'Not saved: settings')
+        time.sleep(1)
+        check(q.click(111, 355, shot), 'Not clicked: Use (Hardware Options)')
+        time.sleep(1)
+        start = len(q.log())
+        check(q.click(165, 355, shot), 'Not clicked: Boot')
+        m = q.wait_log(r'boot #02', 60, start=start)
+        check(m, 'Not rebooted: no second boot')
+        for rx, what in mounted: check(q.wait_log(rx, 30, start=m.start()), 'Not attached: ' + what)
+        for rx, what in ran: check(q.wait_log(rx, 120, start=m.start()), 'Not run: ' + what)
+        time.sleep(3)
+        no_bad(q)
+    with Q.Qemu('hdf-saved', os.path.join(d, 'saved'), disks) as q:
+        for rx, what in mounted: check(q.wait_log(rx, 90), 'Not attached at the next Mac startup: ' + what)
+        for rx, what in ran: check(q.wait_log(rx, 120), 'Not run at the next Mac startup: ' + what)
+        time.sleep(3)
+        no_bad(q)
+    back = os.path.join(d, 'back.hdf')
+    def image(path):
+        if os.path.exists(back): os.remove(back)
+        sh([XDF, hdf, 'read', path, back])
+    image('HDF/boot.hdf')
+    names = sh([XDF, back, 'list'])
+    check(all(n in names for n in ('tree.txt', 'pfs.txt', 'mac.txt')), 'Not written: the listings on boot.hdf (%s)' % names[:200])
+    for n in ('pfs.txt', 'mac.txt'):
+        p = os.path.join(d, n)
+        if os.path.exists(p): os.remove(p)
+        sh([XDF, back, 'read', n, p])
+    check(list(fs_listing(os.path.join(d, 'pfs.txt'))) == ['on-pfs.txt'], 'Not written: on-pfs.txt on the PFS3 partition')
+    check(list(fs_listing(os.path.join(d, 'mac.txt'))) == ['on-mac.txt'], 'Not written: on-mac.txt on the image of the HFS partition')
+    image('HDF/rdb.hdf')
+    check(sh([XDF, back, 'open', 'part=0', '+', 'type', 'on-rdb.txt']).strip() == 'written on the image', 'Not written: RDH0:on-rdb.txt in rdb.hdf')
+    with open(back, 'rb') as f:
+        f.seek(264 * 32 * 512); sig = f.read(4)
+    check(sig == b'PFS\x01', 'Not formatted: the PFS3 partition of rdb.hdf (%s)' % sig.hex())
+    part, out = hfs_edit(img, d, [['hcopy', '-r', ':HDF:mac.hdf', back]])
+    with open(part, 'rb') as f: after = f.read()
+    changed = [i for i in range(0, len(after), 512) if after[i:i + 512] != before[i:i + 512]]
+    check(changed and all(at <= i < at + size for i in changed),
+          'Not in place: %d changed blocks of the HFS partition, %d outside mac.hdf' % (len(changed), sum(1 for i in changed if not at <= i < at + size)))
+    check(sh([XDF, back, 'type', 'on-mac.txt']).strip() == 'written on HFS', 'Not written: on-mac.txt in mac.hdf on the HFS partition')
+    os.remove(back); os.remove(part)
+    # Write Protected for Disk 3 in the saved record (drives.h: the block 11 before the settings block, the
+    # payload partition's last; slot 3's flags, DRVF_WPROT 2; the sum ~(longs 3-127)): the next start writes
+    # nothing to the HFS partition
+    start, count = apm_partition(img, b'AOS31_Payload')
+    with open(img, 'r+b') as f:
+        f.seek((start + count - 12) * 512); rec = bytearray(f.read(512))
+        check(rec[:4] == b'DRVS' and rec[12 + 96 + 2 * 68] == 4, 'Not saved: the drives record (%s)' % rec[:16].hex())
+        rec[12 + 96 + 2 * 68 + 1] |= 2
+        struct.pack_into('>I', rec, 8, ~sum(struct.unpack('>125I', rec[12:])) & 0xFFFFFFFF)
+        f.seek((start + count - 12) * 512); f.write(rec)
+    with Q.Qemu('hdf-wprot', os.path.join(d, 'wprot'), disks) as q:
+        check(q.wait_log(ran[1][0], 180), 'Not run with Disk 3 write protected: ' + ran[1][1])
+        time.sleep(8)
+        check('tree MacImage:' not in q.log(), 'Not refused: the write to the write-protected image')
+        no_bad(q)
+    with open(img, 'rb') as f:
+        f.seek(96 * 512)
+        check(f.read(8192 * 512) == after, 'Not protected: the HFS partition changed with Disk 3 write protected')
+    return 'boot.hdf (FFS), rdb.hdf (RDB: FFS and PFS3 19.2 from its LoadSegBlocks) and mac.hdf on HFS chosen in the picker, saved; booted from boot.hdf, written in place (HFS: %d blocks changed, all inside the file), again at the next Mac startup; Write Protected: nothing written' % len(changed)
+
+
 def t_cpu(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'cputest'), 'c/cputest')], ['cputest'])
     with Q.Qemu('cpu', d, bench_args(hdf), bios=False, console='A') as q:
@@ -1933,7 +2096,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('multiview', 'rom', t_multiview), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites),
          ('release', 'rom', t_release), ('hwprobe', 'rom', t_hwprobe), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
-         ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
+         ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('hdf', 'rom', t_hdf), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
          ('profiles', 'rom', t_profiles), ('paula', 'rom', t_paula),
          ('fpu', 'rom', t_fpu), ('traps', 'rom', t_traps),
          ('cpu', 'bench', t_cpu), ('cpumenu', 'rom', t_cpumenu),

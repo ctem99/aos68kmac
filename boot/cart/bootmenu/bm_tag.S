@@ -28,3 +28,22 @@ bm_init:
 	jsr	bm_stub_init
 	movem.l	(%sp)+, %d2-%d7/%a2-%a6
 	rts
+
+/* RomTag of the drives module's stub (bm_stub.c dv_stub_init): priority 4, after macscsi.device (10) and
+ * "trackdisk images" (5), before the strap mounts and boots (-60) */
+	.even
+dv_romtag:
+	.word	0x4AFC
+	.long	dv_romtag
+	.long	dv_romtag_end
+	.byte	1, 40, 0, 4		/* RTF_COLDSTART, version, NT_UNKNOWN, priority */
+	.long	dv_name, dv_name, dv_init
+dv_romtag_end:
+dv_name:	.asciz	"disk image units"
+	.even
+dv_init:
+	movem.l	%d2-%d7/%a2-%a6, -(%sp)
+	jsr	dv_stub_init
+	movem.l	(%sp)+, %d2-%d7/%a2-%a6
+	moveq	#0, %d0
+	rts
