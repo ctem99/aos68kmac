@@ -35,7 +35,7 @@ AMIGA_PART ?= $(HOME)/Documents/WınUAE/HDF/WB31-CLEAN.hdf
 SINGLE  = $(O)/HD0_512-single.hda
 
 all: $(OUT) $(O)/vecs.elf
-	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(HWT) $(OUT)
+	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(HWT) $(OUT)
 
 ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
@@ -206,13 +206,28 @@ $(HWT): $(HWT_OBJ) hwtest/hwtest.ld hwtest/mkimg.py
 	$(CHKAI) $(O)/hwtest/hwtest.elf
 	$(PY) hwtest/mkimg.py $(O)/hwtest/hwtest.elf $@
 
-MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod
-$(OUT): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(DRIVER) cart/ks.rom mkimage.py $(HWT)
+# Folder filesystem (folderfs/, docs/drives.md "Folder disks"): a drawer as a volume of its own;
+# $(O)/folderfs/FolderFileSystem, one hunk with RELOC32: L:FolderFileSystem of a mount entry
+# (folderfs/install.py) and module 2 of the boot disk (mkimage.py --folder) for a system folder
+FOLDERFS = $(O)/folderfs/FolderFileSystem
+folderfs: $(FOLDERFS)
+$(FOLDERFS): folderfs/handler.c folderfs/start.S folderfs/folderfs.ld p96/elf2hunk.py Makefile | $(O)
+	mkdir -p $(O)/folderfs
+	$(CC) $(CFLAGS) -fno-auto-inc-dec -fomit-frame-pointer -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign \
+	  -Wno-incompatible-pointer-types -c folderfs/handler.c -o $(O)/folderfs/handler.o
+	$(CC) $(CFLAGS) -c folderfs/start.S -o $(O)/folderfs/start.o
+	$(LD) -q -T folderfs/folderfs.ld -o $(O)/folderfs/folderfs.elf $(O)/folderfs/start.o $(O)/folderfs/handler.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKAI) $(O)/folderfs/folderfs.elf
+	$(PY) p96/elf2hunk.py $(O)/folderfs/folderfs.elf $@ > /dev/null
+.PHONY: folderfs
+
+MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS)
+$(OUT): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(DRIVER) cart/ks.rom mkimage.py $(HWT)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin cart/ks.rom $$(cat $(O)/alloc.txt) $@ $(MKREL) $(MODS) --hwtest $(HWT)
 
 single: $(SINGLE)
 	$(SCAN) $(SINGLE)
-$(SINGLE): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(DRIVER) cart/ks.rom mkimage.py $(HWT)
+$(SINGLE): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(DRIVER) cart/ks.rom mkimage.py $(HWT)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin cart/ks.rom $$(cat $(O)/alloc.txt) $@ "$(AMIGA_PART)" $(MKREL) $(MODS) --hwtest $(HWT)
 
 # Install CD (mkcd.py, docs/install.md "Install CD"): the boot pieces of this build, Workbench 3.1 from the six ADFs in
@@ -247,7 +262,7 @@ MKREL = $(if $(filter 1,$(RELEASE)),--release)
 release: all p96 macfs
 	$(MAKE) scan
 scan:
-	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
+	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
 	  $(wildcard $(O)/macfs/MacFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 

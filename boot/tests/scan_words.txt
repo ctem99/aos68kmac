@@ -49,3 +49,4 @@ RTGINFO
 fstest
 fstool
 [hdf]
+[folder]

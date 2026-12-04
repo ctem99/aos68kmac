@@ -89,9 +89,12 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              Whole Disk; saved), DF0: an ADF of DH0:Floppies (boots, written back in place across a
              restart), DF1: an ADF of the HFS boot partition's Floppies
   hdf        rom: Early Startup Control, Hard Disk Options: image files of DH0:HDF (one FFS partition; a Rigid
-             Disk Block with FFS and PFS3 partitions) and of the HFS boot partition's HDF as Disk 1-3, Boot
+             Disk Block with FFS, PFS3 and SFS partitions) and of the HFS boot partition's HDF as Disk 1-3, Boot
              Device Disk 1, saved; the system starts from the image, writes go into the files in place
              (checked on the host), the saved record is used at the next Mac startup, Write Protected
+  folder     rom: folder disks (folderfs/): drawers on FFS, PFS3, SFS and HFS as FD1: to FD4:; Copy, Rename,
+             Delete, Protect, Filenote through them, equal to the drawer's own path; notification and random
+             operations as on the filesystem underneath; then Workbench started from a system folder
   fpu        rom: stage 2's FSAVE check: in the FPU reset state FSAVE writes a null frame, as on a
              68040 (qemu with tests/qemu-m68k-fsave.patch)
   traps      rom: bench/traptest: on VBR 0 an instruction that traps twice in the write trap leaves
@@ -1410,7 +1413,71 @@ def t_fdmenu(args, d):
 
 
 PFS3AIO = os.environ.get('PFS3AIO', '/Volumes/osport/resources/tools/amiga/AmiFUSE/amitools/test/progs/pfs3aio')
+SFS_LHA = os.environ.get('SFS_LHA', '/Volumes/osport/resources/soft/amigaos/m68k/aminet/SFS.lha')
 RDBTOOL = os.path.join(os.path.dirname(XDF), 'rdbtool')
+
+
+def sfs_file(d):
+    """SmartFilesystem 1.279 from the Aminet archive disk/misc/SFS.lha, unpacked into a new directory of d"""
+    x = os.path.join(d, 'sfs')
+    os.makedirs(x)
+    name = 'Smartfilesystem/AmigaOS3.x/L/SmartFilesystem'
+    sh(['lha', '-xqw=' + x, SFS_LHA, name])
+    return os.path.join(x, name)
+
+
+def rdb_image(path, sfs):
+    """a 22 MB disk image with a Rigid Disk Block (rdbtool of amitools; 32 blocks a cylinder, 16 cylinders
+    for the block lists): RDH0 (FFS, bootable, formatted, cylinders 16-271), PDH0 (PFS3, 272-719) and SDH0
+    (SFS, 720-1231), with pfs3aio 19.2 and SmartFilesystem 1.279 in LoadSegBlocks"""
+    sh([RDBTOOL, path, 'create', 'size=22M', '+', 'init', 'rdb_cyls=16', '+', 'fsadd', PFS3AIO, 'dostype=PFS3', 'version=19.2', '+',
+        'fsadd', sfs, 'dostype=SFS0', 'version=1.279', '+', 'add', 'size=4MiB', 'name=RDH0', 'dostype=DOS1', 'bootable=true', 'pri=0', '+',
+        'add', 'size=7MiB', 'name=PDH0', 'dostype=PFS3', '+', 'add', 'size=8MiB', 'name=SDH0', 'dostype=SFS0'])
+    sh([XDF, path, 'open', 'part=0', '+', 'format', 'RdbFFS', 'ffs'])
+
+
+def ffs_key(img, path):
+    """header block of a file or drawer of an FFS volume image (512-byte blocks, 2 reserved blocks, the root
+    block in the middle; hash table longs 6-77, name at +432, hash chain +496, as cart/floppy/adffile.c)"""
+    with open(img, 'rb') as f:
+        blk = (os.path.getsize(img) // 512 + 1) // 2
+        for name in path.split('/'):
+            want = name.upper().encode('latin-1')
+            h = len(want)
+            for c in want: h = (h * 13 + c) & 0x7FF
+            f.seek(blk * 512 + 24 + 4 * (h % 72))
+            k = struct.unpack('>I', f.read(4))[0]
+            while k:
+                f.seek(k * 512); e = f.read(512)
+                if e[433:433 + e[432]].upper() == want: break
+                k = struct.unpack_from('>I', e, 496)[0]
+            check(k, 'Not found: %s in %s' % (path, os.path.basename(img)))
+            blk = k
+    return blk
+
+
+def drives_record(hdfs=(), sys_kind=0, sys_path=''):
+    """a drives record (drives.h): hdfs = (kind, flags, key, size, name, drawer) per disk; kind 3 the AmigaDOS
+    boot partition, 4 the HFS boot partition; flags 1 Boot Device, 2 Write Protected"""
+    r = bytearray(512)
+    struct.pack_into('>II', r, 0, 0x44525653, 1)
+    r[12] = sys_kind
+    p = sys_path.encode('latin-1')
+    r[14:14 + len(p)] = p
+    for i, (kind, flags, key, size, name, drawer) in enumerate(hdfs):
+        o = 12 + 96 + 68 * i
+        struct.pack_into('>BBHII', r, o, kind, flags, 0, key, size)
+        r[o + 12:o + 12 + len(name)] = name.encode('latin-1')
+        r[o + 44:o + 44 + len(drawer)] = drawer.encode('latin-1')
+    struct.pack_into('>I', r, 8, ~sum(struct.unpack('>125I', r[12:])) & 0xFFFFFFFF)
+    return bytes(r)
+
+
+def put_drives_record(img, rec, n=0):
+    """the saved drives record of a boot image (n = 0), or profile n's: block 11 + n before the settings block"""
+    start, count = apm_partition(img, b'AOS31_Payload')
+    with open(img, 'r+b') as f:
+        f.seek((start + count - 12 - n) * 512); f.write(rec)
 
 
 def hfs_edit(img, d, cmds):
@@ -1433,12 +1500,13 @@ def hfs_edit(img, d, cmds):
 
 def t_hdf(args, d):
     """Disk image files as hard disks (drives/drives.c, docs/drives.md). DH0:HDF holds boot.hdf (one FFS
-    partition with a Startup-Sequence) and rdb.hdf (a Rigid Disk Block with an FFS partition RDH0 and a
-    PFS3 partition PDH0, pfs3aio 19.2 in its LoadSegBlocks); the HFS boot partition's HDF holds mac.hdf
+    partition with a Startup-Sequence) and rdb.hdf (a Rigid Disk Block with an FFS partition RDH0, a PFS3
+    partition PDH0 and an SFS partition SDH0, pfs3aio 19.2 and SmartFilesystem 1.279 in its LoadSegBlocks);
+    the HFS boot partition's HDF holds mac.hdf
     (one FFS partition). Early Startup Control, Hardware Options, Hard Disk Options...: Disk 1-3 from the
     file picker, Boot Device Disk 1, Save, Use, Boot. After the ColdReboot the three files are units 16-18,
     their partitions are mounted, and the system starts from boot.hdf: its Startup-Sequence lists itself,
-    writes to RDH0:, formats PDH0: and writes to it, and writes to the image on HFS. A second Mac startup
+    writes to RDH0:, formats PDH0: and SDH0: and writes to them, and writes to the image on HFS. A second Mac startup
     on the same disks attaches and boots the image from the saved record. The files are then read back on
     the host: through the FFS volume and the HFS partition that hold them. A third start with Disk 3
     write protected in the record leaves the HFS partition as it was."""
@@ -1446,18 +1514,19 @@ def t_hdf(args, d):
     hdf = prep_hdf(args, d)
     fmt = os.path.join(d, 'Format')
     sh([XDF, hdf, 'read', 'System/Format', fmt])
+    sfs = sfs_file(d)
     ss = os.path.join(d, 'ss')
     with open(ss, 'w') as f:
         f.write('\n'.join(['C:fstest TREE SYS: SYS:tree.txt', 'echo "written on the image" >RDH0:on-rdb.txt',
                            'C:Format DRIVE PDH0: NAME PFSVol QUICK NOICONS <NIL:', 'echo "written on PFS3" >PDH0:on-pfs.txt',
-                           'C:fstest TREE PDH0: SYS:pfs.txt', 'echo "written on HFS" >MacImage:on-mac.txt',
+                           'C:fstest TREE PDH0: SYS:pfs.txt', 'C:Format DRIVE SDH0: NAME SFSVol QUICK NOICONS <NIL:',
+                           'echo "written on SFS" >SDH0:on-sfs.txt', 'C:fstest TREE SDH0: SYS:sfs.txt',
+                           'echo "written on HFS" >MacImage:on-mac.txt',
                            'C:fstest TREE MacImage: SYS:mac.txt', '']))
     boot, rdb, mac = (os.path.join(d, n) for n in ('boot.hdf', 'rdb.hdf', 'mac.hdf'))
     sh([XDF, boot, 'create', 'size=4M', '+', 'format', 'ImageBoot', 'ffs', '+', 'makedir', 's', '+', 'makedir', 'c', '+',
         'write', ss, 's/startup-sequence', '+', 'write', fst, 'c/fstest', '+', 'write', fmt, 'c/Format'])
-    sh([RDBTOOL, rdb, 'create', 'size=12M', '+', 'init', 'rdb_cyls=8', '+', 'fsadd', PFS3AIO, 'dostype=PFS3', 'version=19.2', '+',
-        'add', 'size=4MiB', 'name=RDH0', 'dostype=DOS1', 'bootable=true', 'pri=0', '+', 'add', 'size=7MiB', 'name=PDH0', 'dostype=PFS3'])
-    sh([XDF, rdb, 'open', 'part=0', '+', 'format', 'RdbFFS', 'ffs'])
+    rdb_image(rdb, sfs)
     sh([XDF, mac, 'create', 'size=1M', '+', 'format', 'MacImage', 'ffs'])
     sh([XDF, hdf, 'makedir', 'HDF', '+', 'write', boot, 'HDF/boot.hdf', '+', 'write', rdb, 'HDF/rdb.hdf'])
     img = boot_copy(d)
@@ -1471,13 +1540,16 @@ def t_hdf(args, d):
     disks = scsi(0, img, snapshot=False) + scsi(1, hdf, snapshot=False)
     mounted = ((r'\[hdf\] HDF/boot\.hdf: unit 16, 7808 blocks', 'boot.hdf as unit 16'),
                (r'\[hdf\] DH1: unit 16, 7808 blocks, DosType 444F5301, boot priority 2\n', 'boot.hdf as DH1 at boot priority 2'),
-               (r'\[hdf\] RDH0: unit 17, cylinders 8-263, DosType 444F5301, boot priority -12\n', 'RDH0 of rdb.hdf'),
+               (r'\[hdf\] RDH0: unit 17, cylinders 16-271, DosType 444F5301, boot priority -12\n', 'RDH0 of rdb.hdf'),
                (r'\[hdf\] filesystem 50465303 version 19\.2 from the image, \d+ bytes\n', 'the PFS3 filesystem of rdb.hdf'),
-               (r'\[hdf\] PDH0: unit 17, cylinders 264-711, DosType 50465303, boot priority -128\n', 'PDH0 of rdb.hdf'),
+               (r'\[hdf\] PDH0: unit 17, cylinders 272-719, DosType 50465303, boot priority -128\n', 'PDH0 of rdb.hdf'),
+               (r'\[hdf\] filesystem 53465300 version 1\.279 from the image, \d+ bytes\n', 'the SFS filesystem of rdb.hdf'),
+               (r'\[hdf\] SDH0: unit 17, cylinders 720-1231, DosType 53465300, boot priority -128\n', 'SDH0 of rdb.hdf'),
                (r'\[hdf\] Mac:HDF/mac\.hdf: unit 18, \d+ blocks in 1 run ', 'mac.hdf as unit 18'),
                (r'\[hdf\] DH2: unit 18, \d+ blocks, DosType 444F5301, boot priority -13\n', 'mac.hdf as DH2'))
     ran = ((r'\[fstest\] tree SYS:: \d+ objects, \d+ bytes, 0 problems', 'boot.hdf (its Startup-Sequence)'),
            (r'\[fstest\] tree PDH0:: 1 objects, \d+ bytes, 0 problems', 'the PFS3 partition after Format'),
+           (r'\[fstest\] tree SDH0:: \d+ objects, \d+ bytes, 0 problems', 'the SFS partition after Format'),
            (r'\[fstest\] tree MacImage:: 1 objects, \d+ bytes, 0 problems', 'the image on the HFS partition'))
     with Q.Qemu('hdf', d, disks) as q:
         check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
@@ -1528,18 +1600,21 @@ def t_hdf(args, d):
         sh([XDF, hdf, 'read', path, back])
     image('HDF/boot.hdf')
     names = sh([XDF, back, 'list'])
-    check(all(n in names for n in ('tree.txt', 'pfs.txt', 'mac.txt')), 'Not written: the listings on boot.hdf (%s)' % names[:200])
-    for n in ('pfs.txt', 'mac.txt'):
+    check(all(n in names for n in ('tree.txt', 'pfs.txt', 'sfs.txt', 'mac.txt')), 'Not written: the listings on boot.hdf (%s)' % names[:200])
+    for n in ('pfs.txt', 'sfs.txt', 'mac.txt'):
         p = os.path.join(d, n)
         if os.path.exists(p): os.remove(p)
         sh([XDF, back, 'read', n, p])
     check(list(fs_listing(os.path.join(d, 'pfs.txt'))) == ['on-pfs.txt'], 'Not written: on-pfs.txt on the PFS3 partition')
+    check('on-sfs.txt' in fs_listing(os.path.join(d, 'sfs.txt')), 'Not written: on-sfs.txt on the SFS partition')
     check(list(fs_listing(os.path.join(d, 'mac.txt'))) == ['on-mac.txt'], 'Not written: on-mac.txt on the image of the HFS partition')
     image('HDF/rdb.hdf')
     check(sh([XDF, back, 'open', 'part=0', '+', 'type', 'on-rdb.txt']).strip() == 'written on the image', 'Not written: RDH0:on-rdb.txt in rdb.hdf')
     with open(back, 'rb') as f:
-        f.seek(264 * 32 * 512); sig = f.read(4)
+        f.seek(272 * 32 * 512); sig = f.read(4)
+        f.seek(720 * 32 * 512); sig2 = f.read(4)
     check(sig == b'PFS\x01', 'Not formatted: the PFS3 partition of rdb.hdf (%s)' % sig.hex())
+    check(sig2 == b'SFS\x00', 'Not formatted: the SFS partition of rdb.hdf (%s)' % sig2.hex())
     part, out = hfs_edit(img, d, [['hcopy', '-r', ':HDF:mac.hdf', back]])
     with open(part, 'rb') as f: after = f.read()
     changed = [i for i in range(0, len(after), 512) if after[i:i + 512] != before[i:i + 512]]
@@ -1565,7 +1640,124 @@ def t_hdf(args, d):
     with open(img, 'rb') as f:
         f.seek(96 * 512)
         check(f.read(8192 * 512) == after, 'Not protected: the HFS partition changed with Disk 3 write protected')
-    return 'boot.hdf (FFS), rdb.hdf (RDB: FFS and PFS3 19.2 from its LoadSegBlocks) and mac.hdf on HFS chosen in the picker, saved; booted from boot.hdf, written in place (HFS: %d blocks changed, all inside the file), again at the next Mac startup; Write Protected: nothing written' % len(changed)
+    return 'boot.hdf (FFS), rdb.hdf (RDB: FFS, PFS3 19.2 and SFS 1.279 from its LoadSegBlocks) and mac.hdf on HFS chosen in the picker, saved; booted from boot.hdf, written in place (HFS: %d blocks changed, all inside the file), again at the next Mac startup; Write Protected: nothing written' % len(changed)
+
+
+def t_folder(args, d):
+    """Folder disks (folderfs/handler.c, docs/drives.md "Folder disks"). Mount entries FD1: to FD4: show a
+    drawer on FFS (DH0:Folders/One), on PFS3 and on SFS (partitions of an image file with a Rigid Disk
+    Block, formatted in the run) and on HFS (the filesystem handler with WRITE, a volume at SCSI ID 2).
+    Through each: Copy SYS:C ALL CLONE, Rename into the root, Delete, Protect, Filenote, MakeDir,
+    a step above the root refused; the tree read through the folder disk equals the tree read through the
+    drawer's own path, and its files equal SYS:C with the changes made. Notification (bench/fstest NOTIFY)
+    and 150 random operations (STRESS) give through the folder disk what they give on a drawer next to it
+    (the model of STRESS is the Mac filesystem handler's: no mismatch on HFS). On the host: the FFS drawer through xdftool, fsck_hfs on the HFS
+    volume. A second Mac startup with the system folder DH0:Folders/Sys in the drives record (a copy of
+    the volume's own system): the folder is the boot volume, Workbench starts from it."""
+    fst = os.path.join(OUT, 'fstest')
+    hdf = prep_hdf(args, d, [(fst, 'c/fstest')])
+    sfs = sfs_file(d)
+    tree = os.path.join(d, 'tree')
+    sh([XDF, hdf, 'unpack', tree])                      # the volume's system as a drawer of its own
+    us2 = os.path.join(d, 'us2')
+    with open(us2, 'w') as f: f.write('echo "from the folder" >SYS:folder.txt\nC:fstest TREE SYS:S SYS:tree.txt\n')
+    sh([XDF, hdf, 'makedir', 'Folders', '+', 'makedir', 'Folders/One', '+', 'write', tree, 'Folders/Sys'])
+    subprocess.run([XDF, hdf, 'delete', 'Folders/Sys/S/User-Startup'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sh([XDF, hdf, 'write', us2, 'Folders/Sys/S/User-Startup'])
+    shutil.rmtree(tree)
+    for x in ('tree.xdfmeta', 'tree.blkdev', 'tree.bootcode'):
+        if os.path.exists(os.path.join(d, x)): os.remove(os.path.join(d, x))
+    rdb, mac = os.path.join(d, 'rdb.hdf'), os.path.join(d, 'mac.hda')
+    rdb_image(rdb, sfs)
+    hfs_image(mac, 10, 'MacVol')
+    sh([XDF, hdf, 'makedir', 'HDF', '+', 'write', rdb, 'HDF/rdb.hdf'])
+    size = os.path.getsize(rdb)
+    os.remove(rdb)
+    fs_install(hdf, '--write')
+    disks_ = (('FD1', 'DH0:Folders/One', 'One'), ('FD2', 'PDH0:Deep/Two', 'Two'), ('FD3', 'SDH0:Three', 'Three'), ('FD4', 'MAC1:Four', 'Four'))
+    sh(PY + [os.path.join(BOOT, 'folderfs', 'install.py'), hdf] + ['%s=%s' % (n, p) for n, p, _ in disks_])
+    lines = ['FailAt 21', 'SYS:System/Format DRIVE PDH0: NAME PFSVol QUICK NOICONS <NIL:', 'SYS:System/Format DRIVE SDH0: NAME SFSVol QUICK NOICONS <NIL:',
+             'MakeDir PDH0:Deep', 'MakeDir PDH0:Deep/Two', 'MakeDir SDH0:Three', 'MakeDir MAC1:Four', 'fstest TREE SYS:C SYS:c.txt']
+    for k, (n, p, _) in enumerate(disks_):
+        lines += ['Copy SYS:C %s:C ALL CLONE QUIET' % n, 'Rename %s:C/Type %s:Typ2' % (n, n), 'Delete %s:C/Sort QUIET' % n,
+                  'Protect %s:C/Dir +s' % n, 'Filenote %s:C/List "a comment"' % n, 'MakeDir %s:Empty' % n,
+                  'fstest NOTIFY %s:C' % n, 'fstest STRESS %s:stress %d 150' % (n, 5 + k),
+                  'List >NIL: %s:/' % n, 'IF NOT WARN', '  echo "%s" >>SYS:escaped.txt' % n, 'ENDIF',
+                  'fstest TREE %s: SYS:%s.txt' % (n, n), 'fstest TREE %s SYS:%s-under.txt' % (p, n)]
+    lines += ['List >SYS:updown.txt FD1:C//', 'Info >SYS:info.txt']
+    # notification and the random operations once more on a drawer next to each folder: the filesystem's
+    # own answer (bench/fstest's model is the Mac filesystem handler's). STRESS leaves its volume inhibited,
+    # so these runs come last, the boot volume's at the end (it stays in use and is not inhibited).
+    for k, (n, p, _) in reversed(list(enumerate(disks_))):
+        lines += ['MakeDir %s-direct' % p, 'fstest NOTIFY %s-direct' % p, 'fstest STRESS %s-direct/stress %d 150' % (p, 5 + k)]
+    lines += ['fstest TREE SYS:S SYS:done.txt']
+    us = os.path.join(d, 'us')
+    with open(us, 'w') as f: f.write(''.join(l + '\n' for l in lines))
+    sh([XDF, hdf, 'write', us, 's/User-Startup'])
+    img = boot_copy(d)
+    image = (3, 0, ffs_key(hdf, 'HDF/rdb.hdf'), size, 'rdb.hdf', 'HDF')
+    put_drives_record(img, drives_record([image]))
+    disks = scsi(0, img, snapshot=False) + scsi(1, hdf, snapshot=False) + scsi(2, mac, snapshot=False)
+    with Q.Qemu('folder', d, disks) as q:
+        check(q.wait_log(r'\[fstest\] tree SYS:S: \d+ objects', 900), 'Not completed: the folder disk script (%s)' %
+              ' / '.join(re.findall(r'\[fstest\] (?:MISMATCH|not|stress|notify)[^\n]*', q.log())[-3:]))
+        log = q.log()
+        time.sleep(3)
+        no_bad(q)
+    for n, p, _ in disks_:
+        check(re.search(r'\[folder\] %s: volume made' % re.escape(p), log), 'Not attached: %s on %s' % (n, p))
+    # per disk two answers, the filesystem's own and the one through the folder disk: they are to be equal
+    notes = re.findall(r'\[fstest\] notify (passed|FAILED)', log)
+    runs = re.findall(r'\[fstest\] stress: (\d+ operations, \d+ mismatches, \d+ files, \d+ directories, \d+ bytes)', log)
+    check(len(notes) == 8 and len(runs) == 8, 'Not run: notification and random operations, twice per disk (%d and %d of 8)' % (len(notes), len(runs)))
+    for k, (n, p, _) in enumerate(disks_):                 # log order: FD1-FD4, then the drawers next to FD4-FD1
+        check(notes[k] == notes[7 - k], 'Not equal: notification through %s: (%s) and on %s (%s)' % (n, notes[k], p, notes[7 - k]))
+        check(runs[k] == runs[7 - k], 'Not equal: random operations through %s: (%s) and on %s (%s)' % (n, runs[k], p, runs[7 - k]))
+    check(notes[1:4] == ['passed'] * 3, 'Not notified: through the folder disks on PFS3, SFS and HFS (%s)' % ' '.join(notes))
+    check(' 0 mismatches' in runs[3] and len(re.findall(r'\[fstest\] stress passed', log)) == 2, 'Not passed: random operations on HFS, through FD4: and directly (%s)' % runs[3])
+    c = fs_listing(fs_get(hdf, d, 'c.txt'), full=True)
+    nobj = []
+    for n, p, vol in disks_:
+        a, b = fs_listing(fs_get(hdf, d, n + '.txt'), full=True), fs_listing(fs_get(hdf, d, n + '-under.txt'), full=True)
+        check(a == b, 'Not equal: %s: read through the folder disk and through %s (%d and %d objects, first difference %s)' %
+              (n, p, len(a), len(b), sorted(set(a.items()) ^ set(b.items()))[:1]))
+        check('Typ2' in a and 'C/Type' not in a and 'C/Sort' not in a and a.get('Empty', ('',))[0] == 'D', 'Not as changed: the tree of %s' % n)
+        for k, v in c.items():
+            if k in ('Type', 'Sort'): continue
+            w = list(v)
+            if k == 'Dir': w[3] |= 0x40
+            if k == 'List': w[5] = 'a comment'
+            check(a.get('C/' + k) == tuple(w), 'Not equal to SYS:C after Copy CLONE: %s:C/%s (%s, %s)' % (n, k, tuple(w), a.get('C/' + k)))
+        nobj.append(len(a))
+    check(not os.path.exists(os.path.join(d, 'escaped.txt')) and subprocess.run([XDF, hdf, 'read', 'escaped.txt', os.path.join(d, 'escaped.txt')],
+          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0, 'Not refused: a step above the root of a folder disk')
+    check('Typ2' in open(fs_get(hdf, d, 'updown.txt'), 'rb').read().decode('latin-1'), 'Not listed: FD1:C// (the root)')
+    info = open(fs_get(hdf, d, 'info.txt'), 'rb').read().decode('latin-1')
+    for n, p, vol in disks_:
+        check(re.search(r'^%s:.* %s\s*$' % (n, vol), info, re.M), 'Not shown by Info: %s: as volume %s (%s)' % (n, vol, info[:300]))
+    one = sh([XDF, hdf, 'list', 'Folders/One']) + sh([XDF, hdf, 'list', 'Folders/One/C'])
+    check(re.search(r'^\s+Typ2\s', one, re.M) and not re.search(r'^\s+Sort\s', one, re.M) and re.search(r'^\s+Dir\s+\d+\s+-s', one, re.M),
+          'Not in the drawer on the host: the changes made through FD1: (%s)' % ' / '.join(l.strip() for l in one.split('\n') if re.search(r'Typ2|Sort| Dir ', l)))
+    fsck_hfs(mac)
+    env = dict(os.environ, HOME=d)
+    sh(['hmount', mac], env=env)
+    ls = sh(['hls', ':Four'], env=env)
+    sh(['humount'], env=env)
+    check('Typ2' in ls and 'Empty' in ls, 'Not in the drawer on the HFS volume: the changes made through FD4: (%s)' % ls[:200])
+    # the system folder: the drives record names DH0:Folders/Sys; the folder is the boot volume
+    put_drives_record(img, drives_record([image], 3, 'Folders/Sys'))
+    with Q.Qemu('folder-boot', os.path.join(d, 'boot'), disks) as q:
+        check(q.wait_log(r'\[hdf\] FD0: system folder DH0:Folders/Sys, boot priority 3\n', 90), 'Not made: the device node of the system folder')
+        check(q.wait_log(r'\[folder\] DH0:Folders/Sys: volume made', 60), 'Not attached: the system folder')
+        check(q.wait_log(r'\[fstest\] tree SYS:S: \d+ objects, \d+ bytes, 0 problems', 120), 'Not run: the Startup-Sequence of the system folder')
+        check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench from the system folder')
+        time.sleep(10)
+        check('[fstest] stress' not in q.log(), 'Run: the Startup-Sequence of the partition instead of the folder')
+        no_bad(q)
+    got = os.path.join(d, 'folder.txt')
+    sh([XDF, hdf, 'read', 'Folders/Sys/folder.txt', got])
+    check(open(got).read().strip() == 'from the folder', 'Not written: SYS:folder.txt into the system folder')
+    return 'FFS, PFS3, SFS and HFS drawers as FD1-FD4: (%s objects): Copy CLONE, Rename, Delete, Protect, Filenote equal through both paths; notification and 150 random operations as on the filesystem itself (HFS: no mismatch); step above the root refused; fsck_hfs clean; Workbench started from the system folder DH0:Folders/Sys' % ', '.join(str(x) for x in nobj)
 
 
 def t_cpu(args, d):
@@ -2096,7 +2288,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('multiview', 'rom', t_multiview), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites),
          ('release', 'rom', t_release), ('hwprobe', 'rom', t_hwprobe), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
-         ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('hdf', 'rom', t_hdf), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
+         ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('hdf', 'rom', t_hdf), ('folder', 'rom', t_folder), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
          ('profiles', 'rom', t_profiles), ('paula', 'rom', t_paula),
          ('fpu', 'rom', t_fpu), ('traps', 'rom', t_traps),
          ('cpu', 'bench', t_cpu), ('cpumenu', 'rom', t_cpumenu),

@@ -43,6 +43,7 @@
 #define HWINFO      (bmc->hwinfo)
 #define DRVREC      ((struct drv_rec *)DRV_ADDR)
 #define DRV_BOOTPRI 2
+#define DRV_SYSPRI  3                       /* the system folder's boot priority */
 #define RUNS_FIRST  4096                    /* runs of the first allocation; doubled when full */
 
 static const struct bm_calls *bmc;
@@ -591,6 +592,72 @@ LONG        unit;
     FreeMem(b,512);
 }
 
+/* The system folder of the record: a device node FD0 on the folder filesystem (folderfs/handler.c; module
+ * BMOD_FOLDER of the boot disk, whose hunk is the handler's segment: its first long is the link to the
+ * next segment), with the folder's DOS path in the environment's de_Control. The path names the boot
+ * partition by its device name, so DOS mounts that partition when the handler first asks for the folder.
+ * Boot priority DRV_SYSPRI: the folder is the boot volume. */
+static VOID Folder(const struct drv_rec *r)
+{
+struct fdfile        f;
+struct FileSysEntry  fse;
+const char          *why = "", *dev;
+ULONG               *seg, size = 0, env[21], i, n;
+UBYTE               *ctl;
+char                 name[32];
+int                  unit = -1;
+unsigned int         start;
+
+    if (r->sys_kind != DRV_FFS)
+    {
+        LOGF("[hdf] Not started: system folder %s (on the Mac's partition)\n",(ULONG)r->sys_path);
+        return;
+    }
+    memset(&f,0,sizeof(f));
+    f.kind = DRV_FFS;
+    if (bmc->fdf_blocks(&f,NoBlock,NULL,&unit,&start) || unit < 0)
+    {
+        LOGF("[hdf] Not started: system folder %s (no boot partition)\n",(ULONG)r->sys_path);
+        return;
+    }
+    dev = bmc->fdf_volume(&f);              /* "DH0:" */
+    n   = strlen(dev) + strlen(r->sys_path);
+    if (!(ctl = AllocMem(n + 2,MEMF_PUBLIC)))
+        return;
+    sprintf(ctl + 1,"%s%s",(ULONG)dev,(ULONG)r->sys_path);
+    ctl[0] = (UBYTE)n;
+    if (!(seg = bmc->mod_load(BMOD_FOLDER,&size,&why)))
+    {
+        LOGF("[hdf] Not started: system folder %s (folder filesystem: %s)\n",(ULONG)r->sys_path,(ULONG)why);
+        FreeMem(ctl,n + 2);
+        return;
+    }
+    for (i = 0; i < 21; i++)
+        env[i] = 0;
+    env[DE_TABLESIZE]    = DE_CONTROL;
+    env[DE_SIZEBLOCK]    = 128;
+    env[DE_NUMHEADS]     = 1;
+    env[DE_SECSPERBLK]   = 1;
+    env[DE_BLKSPERTRACK] = 1;
+    env[DE_NUMBUFFERS]   = 1;
+    env[DE_MEMBUFTYPE]   = MEMF_PUBLIC;
+    env[DE_MAXTRANSFER]  = 0x00FE00;
+    env[DE_MASK]         = 0x7FFFFFFE;
+    env[DE_BOOTPRI]      = DRV_SYSPRI;
+    env[DE_DOSTYPE]      = 0x464F4C44;      /* 'FOLD' */
+    env[DE_CONTROL]      = MKBADDR(ctl);
+    memset(&fse,0,sizeof(fse));
+    fse.fse_PatchFlags = 0x1B0;             /* stack size, priority, segment list, global vector */
+    fse.fse_StackSize  = 16384;
+    fse.fse_Priority   = 10;
+    fse.fse_SegList    = MKBADDR(seg);
+    fse.fse_GlobalVec  = -1;
+    strcpy(name,"FD0");
+    FreeName(name);
+    if (AddNode(name,0,0,env,DRV_SYSPRI,&fse))
+        LOGF("[hdf] %s: system folder %s, boot priority %ld\n",(ULONG)name,(ULONG)(ctl + 1),(LONG)DRV_SYSPRI);
+}
+
 /* the drives record: the handoff page's when valid, else the boot disk's (first cold start after a Mac
  * startup), else an empty one */
 static VOID Record(VOID)
@@ -634,6 +701,8 @@ ULONG i;
     for (i = 0; i < DRV_HDF; i++)
         if (DRVREC->hdf[i].kind)
             Image(&DRVREC->hdf[i],i);
+    if (DRVREC->sys_kind && DRVREC->sys_path[0])
+        Folder(DRVREC);
     BlkClose();
     if (ioReq)
         DeleteIORequest((struct IORequest *)ioReq);

@@ -1,7 +1,8 @@
 # Drives and folders
 
-Disk image files as hard disks before DOS starts, the drives record, the drives module. Early Startup
-Control pages: bootmenu.md. Floppy disk images and the file picker: floppy.md. Index: ../README.md.
+Disk image files as hard disks before DOS starts, the drives record, the drives module, folder disks.
+Early Startup Control pages: bootmenu.md. Floppy disk images and the file picker: floppy.md. Index:
+../README.md.
 
 ## Disk image files
 
@@ -31,7 +32,7 @@ disk of its own: a macscsi.device unit whose blocks are the file's blocks, read 
   FileSystem.resource by DosType; the image's own (FileSysHeaderBlock with LoadSegBlocks) is loaded and
   added to the resource when it is the only one or the newer one, and its patch flags are applied to the
   device node, as Kickstart's scsi.device does (scsidisk/mountstuff.asm). A partition whose DosType has no
-  filesystem is not mounted. Tested with FFS and with PFS3 (pfs3aio 19.2 in the image).
+  filesystem is not mounted. Tested with FFS, PFS3 (pfs3aio 19.2) and SFS (SmartFilesystem 1.279) in one image.
 - Boot priority: the first bootable partition of the Boot Device image gets 2 (the hard disk's
   partitions have 0, the floppy drive 5). Every other bootable partition of an image gets -11 minus its
   disk number (0-3), below every drive of the bus, and stays in Kickstart's Boot Options list. A partition
@@ -40,8 +41,8 @@ disk of its own: a macscsi.device unit whose blocks are the file's blocks, read 
 ### Drives record
 
 The choices are one 512-byte record (drives.h): per disk the partition kind (AmigaDOS or HFS), the file's
-header block (AmigaDOS) or parent directory ID (HFS), its name and flags; a field for the system folder
-(PLAN.md "Drives and folders").
+header block (AmigaDOS) or parent directory ID (HFS), its name and flags; the system folder ("Folder
+disks" below): the partition kind and the folder's path from the partition's root.
 
 | Place | Use |
 |---|---|
@@ -64,7 +65,7 @@ drives/drives.c, `$(O)/drives.mod`: an AmigaDOS load file of one hunk, module 1 
   parent directory ID and name in the catalog, drives/hfscat.h), reads its block list through the
   extension (cart/floppy/adffile.c fdf_blocks), makes the runs, gets the unit and mounts the partitions.
 - Call table version 5 (bm_calls.h): fdf_blocks, file_unit, diag_area (the boot nodes' DiagArea) and
-  mod_load.
+  mod_load (the folder filesystem, module 2).
 - Console lines: `[hdf] <file>: unit <n>, <blocks> blocks in <runs> runs on unit <id>`, one line per
   partition, `[hdf] Not attached: <file> (<reason>)`, `[hdf] Not mounted: <name> (<reason>)`.
 
@@ -78,3 +79,48 @@ drives/drives.c, `$(O)/drives.mod`: an AmigaDOS load file of one hunk, module 1 
 - An image that is a copy of a mounted volume (same name and creation date) is mounted as it is; DOS then
   asks for one of the two.
 - The block list is read at every cold start: one block read per 72 blocks of an FFS file.
+
+## Folder disks
+
+A drawer of a mounted volume as a volume of its own: its device name, its volume name and its disk icon on
+Workbench. The folder filesystem (folderfs/handler.c, `$(O)/folderfs/FolderFileSystem`, `make folderfs`)
+passes every packet on to the filesystem that holds the drawer, so the drawer can lie on any filesystem
+DOS has mounted, and protection bits, dates, comments and links are that filesystem's own.
+
+- Mount entry (folderfs/install.py `<hdf> NAME=PATH ...`: L:FolderFileSystem and DEVS:DOSDrivers/NAME):
+  FileSystem = L:FolderFileSystem, GlobVec = -1, Control = "PATH" or "PATH|Volume". PATH is the drawer's
+  DOS path with a device name (DH0:Work/Disk, MAC1:Drawer). The volume has the drawer's name unless one is
+  given. The partition underneath is mounted when the folder disk is first used.
+- Before DOS: the drives module makes the device node FD0 for the system folder of the drives record
+  (drives.c Folder: module 2 of the boot disk is the handler, mkimage.py --folder; boot priority 3, above
+  an image file's 2 and the hard disk's 0). The folder is then the boot volume: SYS: and the assigns of
+  the start are locks on it, its S:Startup-Sequence runs, and the partition appears as a second disk.
+  The system folder is on the AmigaDOS boot partition; one on the Mac's HFS partition is not started
+  (the filesystem handler for it is loaded by DOS).
+- Ports: clients send to a port of the handler's own (dn_Task, fl_Task), so the process's port stays free
+  for the handler's own dos.library calls; packets for the filesystem underneath go out from the
+  handler's own packet and come back at a third port. One packet is carried out at a time.
+- Locks: a client's lock holds the lock of the filesystem underneath. The zero lock and the root are the
+  drawer; ACTION_PARENT of the root is zero; the root's FileInfoBlock has ST_ROOT and the volume's name.
+- Names: passed on as they are, without the part before ":". A name that steps to a parent ("/" at its
+  start, "//") is walked step by step, and a step above the root gives ERROR_OBJECT_NOT_FOUND.
+- Files: each open file has a FileHandle of the handler's own, which the filesystem underneath fills.
+- Volume: ACTION_INFO and ACTION_DISK_INFO give the figures of the volume underneath with the folder's
+  volume node. ACTION_INHIBIT is answered without effect. ACTION_FORMAT, ACTION_SERIALIZE_DISK,
+  ACTION_WRITE_PROTECT and ACTION_DIE are refused: they would act on the whole volume underneath.
+  ACTION_RENAME_DISK renames the volume entry until the next start; the drawer keeps its name.
+- Notification: for each request of a client the handler starts one of its own on the same object below
+  the drawer and passes its messages on as the client asked (signal or message).
+- Start as the boot volume: dos.library gives the device nodes of the boot list their default filesystem
+  only after the boot volume's handler runs (dos cli_init.c startup()), and the first packets for the
+  boot volume come before that. The handler applies the same rule to the device node its drawer is on
+  (handler.c default_fs) before it asks for the drawer.
+- Console lines: `[folder] <path>: volume made`, `[folder] <path>: not locked`,
+  `[hdf] FD0: system folder <path>, boot priority 3`, `[hdf] Not started: system folder <path> (<reason>)`.
+
+Limits:
+
+- The volume underneath stays mounted and shows the same files under the drawer's path.
+- A link that leads out of the drawer is followed by the filesystem underneath.
+- The folder volume's creation date is the time of its mount.
+- A folder volume and another volume of the same name are told apart by DOS only through their dates.
