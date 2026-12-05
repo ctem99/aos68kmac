@@ -15,8 +15,10 @@ struct fdfile {
 enum { FDF_DONE, FDF_STOP_TIME, FDF_STOP_READS, FDF_STOP_FULL };
 #define FDF_READS 50000            /* block reads of one search */
 #define FDF_SECS  10               /* seconds of one search */
+#define FDF_SUB    1               /* fdf_search sub: with the drawer's subdrawers */
+#define FDF_ANYEXT 2               /* HFS files in more than 3 extents as well (their ext: the first 3) */
 /* the files that pass test: on the whole partitions (path 0) or in the drawer path (names with "/"
- * between, from the root; "" = the root; sub: with its subdrawers); at most max in list, FDF_SECS
+ * between, from the root; "" = the root; sub: FDF_SUB, FDF_ANYEXT); at most max in list, FDF_SECS
  * and FDF_READS; progress(found) every 32 block reads; number found */
 int  fdf_search(const char *path, int sub, int (*test)(const char *name, int n, unsigned int size),
                 struct fdfile *list, int max, void (*progress)(int found));
@@ -24,7 +26,8 @@ int  fdf_stopped(void);                                  /* why the last search 
 const char *fdf_volume(const struct fdfile *f);          /* "DH0:" (the boot partition's name) or "Mac:" */
 /* the blocks of file f in file order (partition-relative 512-byte blocks) to fn(index, block), with
  * the partition's macscsi.device unit and first block, for block I/O on the file in place; AmigaDOS
- * FFS and HFS files (OFS data blocks carry headers); 0 = done */
+ * FFS files (OFS data blocks carry headers) and HFS files in up to 3 extents (more: drives/hfscat.h
+ * hcat_fork); 0 = done */
 int  fdf_blocks(const struct fdfile *f, int (*fn)(unsigned int i, unsigned int blk, void *arg), void *arg,
                 int *unit, unsigned int *start);
 int  fdf_load(int u, const struct fdfile *f, int wp);   /* an ADF file (901120 bytes) into drive u; 0 = done */

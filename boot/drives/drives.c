@@ -8,7 +8,8 @@
  * (FFS) or on the Mac's HFS boot partition. For each file:
  *  - the file is found again: AmigaDOS by its header block (type, own key, secondary type, name), HFS by
  *    its parent directory ID and name in the catalog (hfscat.h);
- *  - its block list (cart/floppy/adffile.c fdf_blocks) becomes a list of runs, and macscsi.device
+ *  - its block list (AmigaDOS: cart/floppy/adffile.c fdf_blocks; HFS: its extents, hfscat.h hcat_fork,
+ *    the extents overflow file included) becomes a list of runs, and macscsi.device
  *    gets a unit on them (cart/scsi.c scsi_file_unit, units 16-19): reads and writes go to the file's
  *    own blocks, and the file stays where it is;
  *  - block 0 'DOS': the image is one partition, mounted whole as the next free DHn;
@@ -144,6 +145,31 @@ ULONG       *n, phys = r->r_Start + blk;
     return 0;
 }
 
+/* the runs of an HFS file's data fork: one per extent (the three of its catalog record, then those of
+ * the extents overflow file); FALSE = an extent not found, or no memory (r_Failed) */
+static BOOL HfsRuns(struct hcat *hc, unsigned int fid, const unsigned short *ext3, ULONG size, struct Runs *r)
+{
+unsigned int ext[6], per = hc->ab >> 9, a = 0, blk, left, k;
+ULONG        total = (size + 511) >> 9, n;
+
+    for (k = 0; k < 6; k++)
+        ext[k] = ext3[k];
+    while (r->r_Blocks < total)
+    {
+        if (hcat_fork(hc,fid,ext,a,&blk,&left) || !left)
+            return FALSE;
+        n = left * per;
+        if (n > total - r->r_Blocks)
+            n = total - r->r_Blocks;
+        if (RunBlock(r->r_Blocks,hc->abst + blk * per,r))
+            return FALSE;
+        r->r_Blocks += n - 1;               /* the extent's other blocks follow the first */
+        r->r_Last   += n - 1;
+        a += left;
+    }
+    return TRUE;
+}
+
 static UBYTE Upper(UBYTE c)
 {
     return (UBYTE)(c >= 'a' && c <= 'z' ? c - 32 : c);
@@ -168,8 +194,9 @@ struct Runs   r;
 struct hcat  *hc;
 ULONG        *b, *final;
 int           unit = -1;
-unsigned int  start = 0;
+unsigned int  start = 0, fid = 0;
 LONG          u = -1;
+BOOL          ok;
 
     memset(&f,0,sizeof(f));
     f.kind = h->kind;
@@ -184,13 +211,8 @@ LONG          u = -1;
     if (h->kind == DRV_HFS)
     {
         hc->rd = HcRead; hc->ctx = (void *)unit; hc->start = start;
-        if (hcat_open(hc) || hcat_file(hc,h->key,h->name,f.ext,&f.size))
+        if (hcat_open(hc) || hcat_file(hc,h->key,h->name,f.ext,&f.size,&fid))
             unit = -1;
-        else if (((ULONG)f.ext[1] + f.ext[3] + f.ext[5]) * (hc->ab >> 9) < (f.size + 511) >> 9)
-        {
-            *why = "file in more than 3 extents";
-            unit = -1;
-        }
         f.key = h->key;
     }
     else
@@ -202,16 +224,23 @@ LONG          u = -1;
         f.key  = h->key;
         f.size = b[81];
     }
-    FreeMem(b,512 + sizeof(*hc));
-    if (unit < 0)
-        return -1;
-    *why = "no memory";
     memset(&r,0,sizeof(r));
     r.r_Max   = RUNS_FIRST;
     r.r_Start = start;
-    if (!(r.r_Runs = AllocMem(r.r_Max * 8,MEMF_PUBLIC)))
+    if (unit < 0 || !(r.r_Runs = AllocMem(r.r_Max * 8,MEMF_PUBLIC)))
+    {
+        if (unit >= 0)
+            *why = "no memory";
+        FreeMem(b,512 + sizeof(*hc));
         return -1;
-    if (bmc->fdf_blocks(&f,RunBlock,&r,&unit,&start) || r.r_Failed || !r.r_Blocks)
+    }
+    *why = "no memory";
+    if (h->kind == DRV_HFS)
+        ok = HfsRuns(hc,fid,f.ext,f.size,&r);
+    else
+        ok = !bmc->fdf_blocks(&f,RunBlock,&r,&unit,&start);
+    FreeMem(b,512 + sizeof(*hc));
+    if (!ok || r.r_Failed || !r.r_Blocks)
     {
         if (!r.r_Failed)
             *why = "block list not read";
@@ -592,11 +621,83 @@ LONG        unit;
     FreeMem(b,512);
 }
 
+/* The Mac's HFS boot partition (first block start of the disk at SCSI ID disk) as a device node MACn on
+ * the filesystem handler for Mac volumes (macfs/; module BMOD_MACFS of the boot disk, whose hunk is the
+ * handler's segment), mounted by DOS when it is first used; the mount entry of cdfs/install.py --write
+ * (Control "HFSFIRST WRITE": the system writes to its folder). macscsi.device shows each Mac volume as a
+ * unit 8-15, a view of its disk whose block 1 is a partition map entry for that volume (cart/scsi.c;
+ * Inside Macintosh: Devices, pmSig 'PM' +0, pmPyPartStart +8): the unit whose entry starts at start and
+ * whose master directory block is the partition's. dev: the node's name with ":" (8 bytes). */
+static BOOL MacNode(LONG disk, ULONG start, char *dev, const char **why)
+{
+static const char    control[] = "HFSFIRST WRITE";
+struct FileSysEntry  fse;
+ULONG               *b, *seg, size = 0, env[21], i;
+UBYTE               *ctl;
+LONG                 u;
+char                 name[32];
+
+    *why = "no memory";
+    if (!(b = AllocMem(1024,MEMF_PUBLIC)))
+        return FALSE;
+    *why = "no macscsi.device unit of the Mac volume";
+    for (u = 8; u < 16; u++)
+        if (!BlkRead(u,1,1,b) && (b[0] >> 16) == 0x504D && b[2] == start &&
+            !BlkRead(u,start + 2,1,b) && !BlkRead(disk,start + 2,1,b + 128))
+        {
+            for (i = 0; i < 128 && b[i] == b[128 + i]; i++) ;
+            if (i == 128)
+                break;
+        }
+    FreeMem(b,1024);
+    if (u == 16)
+        return FALSE;
+    *why = "no memory";
+    if (!(ctl = AllocMem(sizeof(control),MEMF_PUBLIC)))     /* the BSTR of de_Control stays with the node */
+        return FALSE;
+    ctl[0] = sizeof(control) - 1;
+    CopyMem((APTR)control,ctl + 1,sizeof(control) - 1);
+    *why = "";
+    if (!(seg = bmc->mod_load(BMOD_MACFS,&size,why)))
+    {
+        FreeMem(ctl,sizeof(control));
+        return FALSE;
+    }
+    for (i = 0; i < 21; i++)
+        env[i] = 0;
+    env[DE_TABLESIZE]    = DE_CONTROL;
+    env[DE_SIZEBLOCK]    = 128;
+    env[DE_NUMHEADS]     = 1;
+    env[DE_SECSPERBLK]   = 1;
+    env[DE_BLKSPERTRACK] = 1;
+    env[DE_NUMBUFFERS]   = 5;
+    env[DE_MAXTRANSFER]  = 0x00FE00;
+    env[DE_MASK]         = 0x7FFFFFFE;
+    env[DE_BOOTPRI]      = (ULONG)-128;
+    env[DE_DOSTYPE]      = 0x4D414300;      /* 'MAC\0' */
+    env[DE_CONTROL]      = MKBADDR(ctl);
+    memset(&fse,0,sizeof(fse));
+    fse.fse_PatchFlags = 0x1B0;             /* stack size, priority, segment list, global vector */
+    fse.fse_StackSize  = 8192;
+    fse.fse_Priority   = 5;
+    fse.fse_SegList    = MKBADDR(seg);
+    fse.fse_GlobalVec  = -1;
+    sprintf(name,"MAC%ld",u - 8);
+    FreeName(name);
+    *why = "no device node";
+    if (!AddNode(name,u,0,env,-128,&fse))
+        return FALSE;
+    LOGF("[hdf] %s: unit %ld, the Mac volume at block %ld, filesystem handler of %ld bytes from the boot disk\n",(ULONG)name,u,start,size);
+    sprintf(dev,"%s:",(ULONG)name);
+    return TRUE;
+}
+
 /* The system folder of the record: a device node FD0 on the folder filesystem (folderfs/handler.c; module
  * BMOD_FOLDER of the boot disk, whose hunk is the handler's segment: its first long is the link to the
  * next segment), with the folder's DOS path in the environment's de_Control. The path names the boot
- * partition by its device name, so DOS mounts that partition when the handler first asks for the folder.
- * Boot priority DRV_SYSPRI: the folder is the boot volume. */
+ * partition by its device name (the Mac's HFS partition: the node MacNode makes), so DOS mounts that
+ * partition when the handler first asks for the folder. Boot priority DRV_SYSPRI: the folder is the boot
+ * volume. */
 static VOID Folder(const struct drv_rec *r)
 {
 struct fdfile        f;
@@ -604,23 +705,28 @@ struct FileSysEntry  fse;
 const char          *why = "", *dev;
 ULONG               *seg, size = 0, env[21], i, n;
 UBYTE               *ctl;
-char                 name[32];
+char                 name[32], mac[40];
 int                  unit = -1;
 unsigned int         start;
 
-    if (r->sys_kind != DRV_FFS)
-    {
-        LOGF("[hdf] Not started: system folder %s (on the Mac's partition)\n",(ULONG)r->sys_path);
-        return;
-    }
     memset(&f,0,sizeof(f));
-    f.kind = DRV_FFS;
-    if (bmc->fdf_blocks(&f,NoBlock,NULL,&unit,&start) || unit < 0)
+    f.kind = r->sys_kind;
+    if ((r->sys_kind != DRV_FFS && r->sys_kind != DRV_HFS) || bmc->fdf_blocks(&f,NoBlock,NULL,&unit,&start) || unit < 0)
     {
-        LOGF("[hdf] Not started: system folder %s (no boot partition)\n",(ULONG)r->sys_path);
+        LOGF("[hdf] Not started: system folder %s (%s)\n",(ULONG)r->sys_path,
+             (ULONG)(r->sys_kind == DRV_HFS ? "no HFS partition on the boot disk" : "no boot partition"));
         return;
     }
     dev = bmc->fdf_volume(&f);              /* "DH0:" */
+    if (r->sys_kind == DRV_HFS)
+    {
+        if (!MacNode(unit,start,mac,&why))
+        {
+            LOGF("[hdf] Not started: system folder Mac:%s (filesystem handler for Mac volumes: %s)\n",(ULONG)r->sys_path,(ULONG)why);
+            return;
+        }
+        dev = mac;                          /* "MAC0:" */
+    }
     n   = strlen(dev) + strlen(r->sys_path);
     if (!(ctl = AllocMem(n + 2,MEMF_PUBLIC)))
         return;

@@ -76,7 +76,8 @@ volume stay empty. HFS volumes are read, and written when the mount entry has th
 ## Filesystem handler
 
 L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 136 KB, loaded from the disk: nothing of it
-is in the cartridge) is one AmigaDOS handler for CD-ROMs and Mac volumes on macscsi.device units (and on any
+is in the cartridge; the same file is module 3 of the boot disk, loaded before DOS for a system folder on
+the Mac's HFS partition, drives.md "System folders") is one AmigaDOS handler for CD-ROMs and Mac volumes on macscsi.device units (and on any
 device with CMD_READ and TD_GETGEOMETRY: diskimage.device's ICD0:). It is built on ported code:
 
 | Volume | Code | Access |

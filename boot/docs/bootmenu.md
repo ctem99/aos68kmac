@@ -40,7 +40,8 @@ The menu is a module on the boot disk, not part of the cartridge:
 - `mkimage.py --menu` puts the module into the payload partition after the part stage 1 loads. The
   module table block, 2 blocks before the settings block, records first block, block count, length
   and checksum of each module (cart/bootmenu/bm_calls.h: index 0 the menu, 1 the drives module of
-  drives.md, loaded by the same stub code). A disk without the module boots on, with the log line
+  drives.md, loaded by the same stub code, 2 the folder filesystem and 3 the filesystem handler for Mac
+  volumes, both loaded by the drives module when a system folder needs them). A disk without the module boots on, with the log line
   `[bootmenu] Not loaded: menu module (no module table on the boot disk)`.
 - Call table (struct bm_calls, bm_calls.h): everything the menu uses from the cartridge goes through it,
   so the module and the cartridge are built separately. It holds the handoff page (HWINFO), the

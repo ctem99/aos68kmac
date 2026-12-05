@@ -64,7 +64,8 @@ Before DOS runs there is no filesystem, so an image reaches the drives in one of
   the page says so ("choose a Folder"). The search choice stays across ColdReboot and Save writes it
   into the settings block (bootcfg.h). The cartridge reads the partitions itself (cart/floppy/
   adffile.c: AmigaDOS root block, hash tables and drawers; HFS master directory block and catalog leaf
-  nodes; an HFS file in at most 3 extents). The picker (FilePick in cart/bootmenu/bootmenu.c) takes a
+  nodes, the catalog file in any number of extents (drives/hfscat.h); an ADF file on HFS in at most 3
+  extents, a file in more is not listed). The picker (FilePick in cart/bootmenu/bootmenu.c) takes a
   title, a default folder and a file test, for other lists of files later. Write Protected. A disk
   from a file that was written to goes back into its file in place (the same blocks): on HFS whenever
   it leaves the drive, on FFS while DOS does not run (Floppy Options, the next start after a

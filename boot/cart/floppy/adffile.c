@@ -10,7 +10,9 @@
  *    master directory block at +2 and the catalog B*-tree's leaf nodes (Inside Macintosh: Files,
  *    "Data Organization on Volumes": MDB drAlBlkSiz +20, drAlBlSt +28, drCTExtRec +150; node
  *    descriptor ndFLink +0, ndType +8, ndNRecs +10; catalog key length, parent ID, name; directory
- *    record dirDirID +6; file record filLgLen +26, filExtRec +74); data forks in up to 3 extents.
+ *    record dirDirID +6; file record filLgLen +26, filExtRec +74). The catalog file is read in any
+ *    number of extents (drives/hfscat.h: the extents overflow file); a file's data fork here in up to 3
+ *    extents (the drives module reads an image file's further extents itself).
  * Search (fdf_search): the whole partitions, or a drawer (a path from the root, "/" between names)
  * with or without its subdrawers; it ends early at the caller's list size, after about 10 s (frames_c,
  * 50 Hz) or FDF_READS block reads. AmigaDOS drawers are walked from the root block down; the HFS
@@ -20,6 +22,10 @@
  * while DOS does not run (C:Floppy writes through DOS later, the disk's name is its DOS path), on
  * HFS whenever the disk leaves the drive. fdf_blocks() gives a file's blocks for block I/O in place. */
 #include "fd.h"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "../../drives/hfscat.h"
+#pragma GCC diagnostic pop
 
 #define L32(a) (*(volatile u32 *)(a))
 #define B8(a)  (*(volatile u8 *)(a))
@@ -28,7 +34,7 @@
 
 extern volatile u32 frames_c;
 static struct fdfile *lst;                                    /* the search: the caller's list */
-static int nff, maxn, stop_;
+static int nff, maxn, stop_, anyext;
 static u32 reads, t0;
 static void (*prog)(int found);
 static int (*ftest)(const char *name, int n, unsigned int size);
@@ -267,7 +273,9 @@ static void ffs_path(u32 key, char *out, int len)
 
 /* ---------------- HFS ---------------- */
 static int hfs_id;
-static u32 hfs_start, hfs_ab, hfs_abst, hfs_cat[6];
+static u32 hfs_start, hfs_ab, hfs_abst;
+static struct hcat hfs_c;                                     /* the catalog reader (drives/hfscat.h) */
+static int hfs_rd(void *ctx, unsigned int lba, void *buf) { (void)ctx; return rd(hfs_id, lba, buf, 1); }
 static int hfs_part(void)
 {
 	volatile u32 *hw = (volatile u32 *)0x00F7F000;
@@ -279,10 +287,10 @@ static int hfs_part(void)
 		nmap = bl(blkbuf + 4);
 		if (ieq("Apple_HFS", blkbuf + 48, 9) && !blkbuf[57]) { hfs_start = bl(blkbuf + 8); break; }
 	}
-	if (hfs_start == 0xFFFFFFFF || rd(hfs_id, hfs_start + 2, blkbuf, 1) || blkbuf[0] != 'B' || blkbuf[1] != 'D') return 0;
-	hfs_ab = bl(blkbuf + 20); hfs_abst = bw(blkbuf + 28);
-	if (!hfs_ab || hfs_ab % 512) return 0;
-	for (k = 0; k < 3; k++) { hfs_cat[2 * k] = bw(blkbuf + 150 + 4 * k); hfs_cat[2 * k + 1] = bw(blkbuf + 152 + 4 * k); }
+	if (hfs_start == 0xFFFFFFFF) return 0;
+	hfs_c.rd = hfs_rd; hfs_c.start = hfs_start;
+	if (hcat_open(&hfs_c)) return 0;
+	hfs_ab = hfs_c.ab; hfs_abst = hfs_c.abst;
 	return 1;
 }
 static u32 hfs_sector(const u32 *ext, u32 off, u32 *left)    /* sector of byte off of a fork, sectors left in its extent */
@@ -300,12 +308,12 @@ static u32 hfs_sector(const u32 *ext, u32 off, u32 *left)    /* sector of byte o
 /* every catalog leaf record to f(key, data) until f returns 1 or the search ends */
 static void hfs_leaves(int (*f)(const u8 *key, const u8 *data))
 {
-	static u8 lb[512];
+	const u8 *lb = hfs_c.nb;
 	u32 node, guard = 0;
-	if (rd(hfs_id, hfs_sector(hfs_cat, 0, 0), lb, 1)) return;
+	if (hcat_node(&hfs_c, 0)) return;
 	for (node = bl(lb + 24); node && guard++ < 65536 && !limit(); ) {   /* header node bthFNode, then ndFLink */
 		u32 r, nrec;
-		if (rd(hfs_id, hfs_sector(hfs_cat, node * 512, 0), lb, 1) || (s8)lb[8] != -1) return;
+		if (hcat_node(&hfs_c, node) || (s8)lb[8] != -1) return;
 		nrec = bw(lb + 10);
 		for (r = 0; r < nrec; r++) {
 			u32 o = bw(lb + 510 - 2 * r), d = o + 1 + lb[o];
@@ -316,7 +324,8 @@ static void hfs_leaves(int (*f)(const u8 *key, const u8 *data))
 		node = bl(lb);
 	}
 }
-/* directory records into wk->hd, files that pass ftest into the list (key: parent directory ID) */
+/* directory records into wk->hd, files that pass ftest into the list (key: parent directory ID); a file
+ * in more than 3 extents only for a search with FDF_ANYEXT */
 static int hfs_rec(const u8 *k, const u8 *d)
 {
 	if (d[0] == 1) {
@@ -324,7 +333,7 @@ static int hfs_rec(const u8 *k, const u8 *d)
 	} else if (d[0] == 2 && k[6] <= 31 && ftest((const char *)k + 7, k[6], bl(d + 26))) {
 		u32 e[6], j, size = bl(d + 26);
 		for (j = 0; j < 6; j++) e[j] = bw(d + 74 + 2 * j);
-		if (size && hfs_sector(e, size - 1, 0))                /* the data fork in 3 extents */
+		if (size && (anyext || hfs_sector(e, size - 1, 0)))
 			add((const char *)k + 7, k[6], "", FD_SRC_HFS, bl(k + 2), size, d + 74);
 	}
 	return stop_ != 0;
@@ -380,6 +389,8 @@ int fdf_search(const char *path, int sub, int (*test)(const char *name, int n, u
                struct fdfile *list, int max, void (*progress)(int found))
 {
 	int whole = !path;
+	anyext = (sub & FDF_ANYEXT) != 0;
+	sub &= FDF_SUB;
 	lst = list; maxn = max; nff = 0; stop_ = FDF_DONE; reads = 0; t0 = frames_c; prog = progress; ftest = test;
 	wk = (struct work *)ex(-198, sizeof *wk, 1, 0, 0);             /* AllocMem, MEMF_PUBLIC */
 	if (wk) {
@@ -410,7 +421,10 @@ int fdf_blocks(const struct fdfile *f, int (*fn)(u32 i, u32 blk, void *arg), voi
 		for (k = 0; k < 6; k++) x[k] = f->ext[k];
 		if (hfs_part()) {
 			*unit = hfs_id; *start = hfs_start;
-			for (e = 0, k = 0, off = 0; off < f->size && !e; off += 512) e = fn(k++, hfs_sector(x, off, 0) - hfs_start, arg);
+			for (e = 0, k = 0, off = 0; off < f->size && !e; off += 512) {
+				u32 s = hfs_sector(x, off, 0);
+				e = s ? fn(k++, s - hfs_start, arg) : -1;       /* past the 3 extents: not done */
+			}
 		}
 	} else if (ffs_part() && (ffs_dostype & 1)) {
 		*unit = ffs_id; *start = ffs_start;

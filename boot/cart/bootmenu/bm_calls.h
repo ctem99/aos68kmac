@@ -61,7 +61,8 @@ struct bm_calls {
  * image without them), [127] ~(sum of [0..126]). A module that is not on the disk has four zero longs. */
 #define BMOD_MAGIC  0x424D4F44              /* 'BMOD' */
 #define BMOD_TABLE  2                       /* blocks before the settings block */
-enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_N = 4 };   /* module indices: the Early Startup Control, the
-                                             * drives module (drives/drives.c), the folder filesystem (folderfs/) */
+enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_N = 4 };   /* module indices: the Early Startup
+                                             * Control, the drives module (drives/drives.c), the folder
+                                             * filesystem (folderfs/), the filesystem handler for Mac volumes (macfs/) */
 #define BMOD_DRV    18                      /* table long: drives record blocks (9: the settings' and 8 profiles') */
 #endif

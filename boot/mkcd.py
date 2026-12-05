@@ -227,7 +227,7 @@ def scan_own(out, layout, work):
 
 def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=None, pre=None, autorun=None):
     """the CD image at out. build: a release build directory (macdrv.bin, stage1.bin, stage2.bin, cart.bin,
-    bootmenu.mod, drives.mod and folderfs/FolderFileSystem when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built); ks: the Kickstart ROM file; systems: keys of SYSTEMS in partition
+    bootmenu.mod, drives.mod, folderfs/FolderFileSystem and macfs/MacFileSystem when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built); ks: the Kickstart ROM file; systems: keys of SYSTEMS in partition
     order; images: {key: volume image} for the systems not built from ADFs; adfs: the ADF drawer for wb31 (and
     the install system); installer: the installer program or None. Returns the layout."""
     images = images or {}
@@ -236,7 +236,8 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
     drv = rd(os.path.join(build, 'macdrv.bin'))
     s1, s2, cart = rd(os.path.join(build, 'stage1.bin')), rd(os.path.join(build, 'stage2.bin')), rd(os.path.join(build, 'cart.bin'))
     menu = rd(os.path.join(build, 'bootmenu.mod'))
-    mods = [rd(p) if os.path.exists(p) else None for p in (os.path.join(build, 'drives.mod'), os.path.join(build, 'folderfs', 'FolderFileSystem'))]
+    mods = [rd(p) if os.path.exists(p) else None for p in (os.path.join(build, 'drives.mod'), os.path.join(build, 'folderfs', 'FolderFileSystem'),
+                                                           os.path.join(build, 'macfs', 'MacFileSystem'))]
     hwp = os.path.join(build, 'hwtest', 'hwtest.img')
     hw = rd(hwp) if os.path.exists(hwp) else b''
     alloc = int(open(os.path.join(build, 'alloc.txt')).read().strip(), 0)

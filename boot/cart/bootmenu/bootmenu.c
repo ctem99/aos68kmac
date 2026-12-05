@@ -60,6 +60,7 @@
 #include "../../caps.h"
 #include "../../autocfg.h"
 #include "../../drives.h"
+#include "../../drives/hfscat.h"
 typedef unsigned int u32;
 #include "../../memmap.h"
 
@@ -366,6 +367,10 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_HD_DISK4           "Disk 4"
 #define MSG_HD_BOOTDEV         "Boot Device"
 #define MSG_HD_HARDDISK        "Hard Disk"
+#define MSG_HD_SYSTEM          "System Folder"
+#define MSG_HD_FOLDER          "Folder..."
+#define MSG_PK_SYS             "System Folders"
+#define MSG_PK_SYSHEAD         "Name                                    Drawer"
 #define MSG_PK_HDF             "Hard Disk Images"
 #define MSG_PK_ADF             "Floppy Disk Images"
 #define MSG_PK_SEARCH          "Search"
@@ -557,6 +562,7 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define HD_WPROT_ID           177
 #define HD_BOOT_ID            178
 #define HD_HW_ID              179     /* Hardware Options: Hard Disk Options... */
+#define HD_SYS_ID             180     /* System Folder */
 
 
 /*****************************************************************************/
@@ -2055,7 +2061,8 @@ static LONG SettingsIO(struct GlobalData *gd, UWORD cmd, ULONG *b)
  * page at $F7F700 across ColdReboot and saved by "Save" in the settings block from byte 256: [0]
  * 'PICK', [1] ~(sum of the scope longs), then PICK_SLOTS scopes of 32 bytes: flags (bit 7 set, bit 0
  * Folder, bit 1 Subdirectories), a pad byte, the folder (30 bytes, NUL-terminated). Slots: 0 floppy
- * disk images. */
+ * disk images, 1 hard disk images, 2 system folders. A list with a search of its own (ps_Search: system
+ * folders) is searched in the Folder only; its entries are shown under its own header (ps_Head). */
 #define PICK_MAX    500
 #define PICK_SLOTS  4
 #define PICK_MAGIC  0x5049434B             /* 'PICK' */
@@ -2069,6 +2076,9 @@ struct PickSpec
     STRPTR  ps_Title;
     STRPTR  ps_Folder;                     /* the default folder */
     int   (*ps_Test)(const char *name, int n, unsigned int size);
+    LONG  (*ps_Search)(struct GlobalData *gd, const char *folder, struct fdfile *list, LONG max);
+    STRPTR  ps_Head;
+    BOOL    ps_AnyExt;                     /* HFS files in more than 3 extents are listed too (fdf.h FDF_ANYEXT) */
 };
 
 static ULONG PickSum(const struct PickRec *pr)
@@ -2146,15 +2156,12 @@ int         k;
     return 0;
 }
 
-static VOID PickSearch(struct GlobalData *gd, const struct PickSpec *ps, const struct PickScope *sc)
+/* a scope's folder as a path from the root: no device name, no "/" at its ends (30 bytes) */
+static VOID PickPath(const struct PickScope *sc, char *path)
 {
-char   t[80], path[30];
-LONG   n, i, j, st;
-UWORD  x;
 const char *f = sc->ps_Folder;
+LONG        i;
 
-    GT_SetGadgetAttrs(pickGad[0],window,NULL,GTLV_Labels,~0,TAG_DONE);
-    NewList(&pickLabels);
     for (i = 0; f[i] && f[i] != ':'; i++) ;                /* "DH0:Floppies" = "Floppies" */
     if (f[i] == ':')
         f += i + 1;
@@ -2165,10 +2172,30 @@ const char *f = sc->ps_Folder;
     while (i > 0 && path[i - 1] == '/')
         i--;
     path[i] = 0;
+}
+
+static VOID PickSearch(struct GlobalData *gd, const struct PickSpec *ps, const struct PickScope *sc)
+{
+char   t[80], path[30];
+LONG   n, i, j, st;
+UWORD  x;
+
+    GT_SetGadgetAttrs(pickGad[0],window,NULL,GTLV_Labels,~0,TAG_DONE);
+    NewList(&pickLabels);
+    PickPath(sc,path);
     pickGD = gd;
     PickStatus(gd,"Searching...");
-    n  = fdf_search((sc->ps_Flags & 1) ? path : NULL,(sc->ps_Flags & 2) != 0,ps->ps_Test,pickFiles,PICK_MAX,PickProgress);
-    st = fdf_stopped();
+    if (ps->ps_Search)
+    {
+        n  = ps->ps_Search(gd,path,pickFiles,PICK_MAX);
+        st = FDF_DONE;
+    }
+    else
+    {
+        n  = fdf_search((sc->ps_Flags & 1) ? path : NULL,((sc->ps_Flags & 2) ? FDF_SUB : 0) | (ps->ps_AnyExt ? FDF_ANYEXT : 0),
+                        ps->ps_Test,pickFiles,PICK_MAX,PickProgress);
+        st = fdf_stopped();
+    }
     for (i = 0; i < n; i++)                                /* sorted: insertion into pickOrder */
     {
         for (j = i; j > 0 && PickCmp(&pickFiles[pickOrder[j - 1]],&pickFiles[i]) > 0; j--)
@@ -2179,7 +2206,10 @@ const char *f = sc->ps_Folder;
     {
         const struct fdfile *e = &pickFiles[x = pickOrder[i]];
         char *s = pickText + i * PICK_TEXT;
-        sprintf(s,"%-30s%8ld KB  %s%s",(ULONG)e->name,(LONG)((e->size + 1023) >> 10),(ULONG)fdf_volume(e),(ULONG)e->dir);
+        if (ps->ps_Search)
+            sprintf(s,"%-40s%s%s",(ULONG)e->name,(ULONG)fdf_volume(e),(ULONG)e->dir);
+        else
+            sprintf(s,"%-30s%8ld KB  %s%s",(ULONG)e->name,(LONG)((e->size + 1023) >> 10),(ULONG)fdf_volume(e),(ULONG)e->dir);
         pickNodes[i].ln_Name = s;
         AddTail(&pickLabels,&pickNodes[i]);
     }
@@ -2219,6 +2249,8 @@ UBYTE               *mem;
         sc.ps_Flags = 0x81;
         strcpy(sc.ps_Folder,ps->ps_Folder);
     }
+    if (ps->ps_Search)
+        sc.ps_Flags = 0x81;                                /* a search of its own: the Folder, no Subdirectories */
     size = PICK_MAX * (sizeof(struct fdfile) + sizeof(struct Node) + PICK_TEXT + sizeof(UWORD));
     if (!(mem = AllocMem(size,MEMF_PUBLIC | MEMF_CLEAR)))
         return FALSE;
@@ -2238,7 +2270,7 @@ UBYTE               *mem;
     ng.ng_GadgetID   = PICK_CANCEL_ID;
     gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
 
-    PutText(gd,MSG_PK_HEAD,24,28,-1,2);
+    PutText(gd,ps->ps_Head ? ps->ps_Head : MSG_PK_HEAD,24,28,-1,2);
     ng.ng_LeftEdge   = 20;
     ng.ng_TopEdge    = 31;
     ng.ng_Width      = 600;
@@ -2262,6 +2294,7 @@ UBYTE               *mem;
                                       GTMX_TitlePlace, PLACETEXT_ABOVE,
                                       GTMX_Spacing,    5,
                                       GTMX_Active,     sc.ps_Flags & 1,
+                                      GA_Disabled,     ps->ps_Search != NULL,
                                       TAG_DONE);
 
     ng.ng_LeftEdge   = 330;
@@ -2284,7 +2317,7 @@ UBYTE               *mem;
     ng.ng_GadgetID   = PICK_SUBDIRS_ID;
     pickGad[3] = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
                                       GTCB_Checked,    (sc.ps_Flags & 2) != 0,
-                                      GA_Disabled,     !(sc.ps_Flags & 1),
+                                      GA_Disabled,     !(sc.ps_Flags & 1) || ps->ps_Search,
                                       TAG_DONE);
     ng.ng_Width      = 87;
     ng.ng_Height     = 14;
@@ -2534,25 +2567,245 @@ ULONG u;
         fdHasPick[u] = FALSE;
 }
 
+/* System folders (docs/drives.md "System folders"): the drawers of a folder that hold S/Startup-Sequence,
+ * on the AmigaDOS boot partition and on the Mac's HFS boot partition, for the file picker "System
+ * Folders". The partitions are read block by block through macscsi.device:
+ *  - AmigaDOS: the first macscsi.device partition of a drive on expansion's mount list, as cart/floppy/
+ *    adffile.c takes it (512-byte blocks, the root block in the middle); the folder's hash table (longs
+ *    6-77, chain +496), each drawer (secondary type 2, +508) looked up for "S" and that for
+ *    "Startup-Sequence" (a file, -3); names hashed as the ROM filesystem does (international from DOS\2);
+ *  - HFS: the directories of the folder from the catalog (drives/hfscat.h), each looked up the same way.
+ * An entry is the drawer's name with the folder it is in; its path from the root goes into the drives
+ * record (drives.h sys_path). */
+#define SYS_DIRS 48                         /* HFS directories of the folder that are looked at */
+static struct MsgPort  *sysPort;
+static struct IOStdReq *sysReq;
+static LONG             sysUnit = -1;
+
+static VOID SysClose(struct GlobalData *gd)
+{
+    if (sysUnit >= 0)
+        CloseDevice((struct IORequest *)sysReq);
+    if (sysReq)
+        DeleteIORequest((struct IORequest *)sysReq);
+    if (sysPort)
+        DeleteMsgPort(sysPort);
+    sysUnit = -1; sysReq = NULL; sysPort = NULL;
+}
+
+/* one block of a macscsi.device unit; 0 = read */
+static LONG SysBlock(struct GlobalData *gd, LONG unit, ULONG lba, APTR buf)
+{
+    if (sysUnit != unit)
+    {
+        if (sysUnit >= 0)
+            CloseDevice((struct IORequest *)sysReq);
+        sysUnit = -1;
+        if (!sysPort && !(sysPort = CreateMsgPort()))
+            return -1;
+        if (!sysReq && !(sysReq = (struct IOStdReq *)CreateIORequest(sysPort,sizeof(struct IOStdReq))))
+            return -1;
+        if (OpenDevice("macscsi.device",unit,(struct IORequest *)sysReq,0))
+            return -1;
+        sysUnit = unit;
+    }
+    sysReq->io_Command = 24;                /* TD_READ64 */
+    sysReq->io_Data    = buf;
+    sysReq->io_Length  = 512;
+    sysReq->io_Offset  = lba << 9;
+    sysReq->io_Actual  = lba >> 23;
+    return DoIO((struct IORequest *)sysReq);
+}
+
+struct SysCtx { struct GlobalData *sc_GD; LONG sc_Unit; };
+static int SysHcRead(void *ctx, unsigned int lba, void *buf)
+{
+struct SysCtx *c = ctx;
+
+    return SysBlock(c->sc_GD,c->sc_Unit,lba,buf) != 0;
+}
+
+static int SysNoBlock(unsigned int i, unsigned int blk, void *arg)
+{
+    return 1;
+}
+
+/* the AmigaDOS boot partition: its unit, first block, root block and whether names hash internationally */
+static BOOL SysFfsPart(struct GlobalData *gd, LONG *unit, ULONG *start, ULONG *root, BOOL *intl, ULONG *b)
+{
+struct BootNode *bn;
+
+    for (bn = (struct BootNode *)ExpansionBase->MountList.lh_Head; bn->bn_Node.ln_Succ; bn = (struct BootNode *)bn->bn_Node.ln_Succ)
+    {
+        struct DeviceNode        *dn = bn->bn_DeviceNode;
+        struct FileSysStartupMsg *fssm;
+        struct DosEnvec          *env;
+        UBYTE                    *dev;
+        ULONG                     spc;
+
+        if (!dn || (ULONG)dn->dn_Startup < 0x40)
+            continue;
+        fssm = (struct FileSysStartupMsg *)((ULONG)dn->dn_Startup * 4);
+        dev  = (UBYTE *)((ULONG)fssm->fssm_Device * 4);
+        env  = (struct DosEnvec *)((ULONG)fssm->fssm_Environ * 4);
+        if (!dev || !env || Strnicmp(dev + 1,"macscsi.device",14) || dev[0] < 14 || dev[0] > 15 ||
+            env->de_SizeBlock != 128 || fssm->fssm_Unit > 6)
+            continue;
+        spc    = env->de_Surfaces * env->de_BlocksPerTrack;
+        *unit  = fssm->fssm_Unit;
+        *start = env->de_LowCyl * spc;
+        *root  = ((env->de_HighCyl - env->de_LowCyl + 1) * spc + 1) / 2;
+        if (SysBlock(gd,*unit,*start,b) || (b[0] >> 8) != 0x444F53)
+            return FALSE;
+        *intl = (b[0] & 0xFF) >= 2;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* the header block of name (n characters) in the drawer whose block is dir, read into b; 0 = none */
+static ULONG SysFfsFind(struct GlobalData *gd, LONG unit, ULONG start, const ULONG *dir, const char *name, ULONG n, BOOL intl, ULONG *b)
+{
+ULONG h = n, i, k;
+
+    for (i = 0; i < n; i++)
+    {
+        ULONG c = (UBYTE)name[i];
+        if ((c >= 'a' && c <= 'z') || (intl && c >= 0xE0 && c <= 0xFE && c != 0xF7))
+            c -= 32;
+        h = (h * 13 + c) & 0x7FF;
+    }
+    for (k = dir[6 + h % 72]; k; k = b[124])
+    {
+        if (SysBlock(gd,unit,start + k,b))
+            return 0;
+        if (((UBYTE *)b)[432] == n && !Strnicmp((UBYTE *)b + 433,(STRPTR)name,n))
+            return k;
+    }
+    return 0;
+}
+
+static LONG SysAdd(struct fdfile *list, LONG n, const UBYTE *name, ULONG len, const char *folder, UBYTE kind, ULONG key)
+{
+struct fdfile *e = &list[n];
+ULONG          i;
+
+    memset(e,0,sizeof(*e));
+    for (i = 0; i < len && i < 31; i++)
+        e->name[i] = name[i];
+    for (i = 0; folder[i] && i < 23; i++)
+        e->dir[i] = folder[i];
+    e->kind = kind;
+    e->key  = key;
+    return n + 1;
+}
+
+/* the picker's search: the system folders in folder (a path from the root, "" = the root) */
+static LONG SysSearch(struct GlobalData *gd, const char *folder, struct fdfile *list, LONG max)
+{
+struct fdfile   f;
+struct SysCtx   ctx;
+struct hcat    *hc;
+struct hc_ent  *ents;
+ULONG          *d, *b, *e, size, start = 0, root = 0, i, k;
+LONG            unit = -1, n = 0, m, j;
+BOOL            intl = FALSE, ok;
+const char     *p;
+int             hunit = -1;
+unsigned int    hstart = 0;
+
+    size = 3 * 512 + sizeof(*hc) + SYS_DIRS * sizeof(*ents);
+    if (!(d = AllocMem(size,MEMF_PUBLIC)))
+        return 0;
+    b    = d + 128;
+    e    = d + 256;
+    hc   = (struct hcat *)(d + 384);
+    ents = (struct hc_ent *)(hc + 1);
+    memset(&f,0,sizeof(f));
+    f.kind = DRV_FFS;
+    bmc->fdf_blocks(&f,SysNoBlock,NULL,&hunit,&hstart);          /* the reader's name of the boot partition (fdf_volume) */
+    if (SysFfsPart(gd,&unit,&start,&root,&intl,b) && !SysBlock(gd,unit,start + root,d))
+    {
+        for (ok = TRUE, p = folder; ok && *p; )
+        {
+            for (i = 0; p[i] && p[i] != '/'; i++) ;
+            ok = SysFfsFind(gd,unit,start,d,p,i,intl,b) && b[127] == 2;
+            CopyMem(b,d,512);
+            p += i;
+            if (*p == '/')
+                p++;
+        }
+        for (i = 0; ok && i < 72; i++)
+            for (k = d[6 + i]; k && n < max; k = e[124])
+            {
+                if (SysBlock(gd,unit,start + k,e))
+                    break;
+                if (e[127] == 2 && SysFfsFind(gd,unit,start,e,"S",1,intl,b) && b[127] == 2 &&
+                    SysFfsFind(gd,unit,start,b,"Startup-Sequence",16,intl,b) && b[127] == (ULONG)-3)
+                    n = SysAdd(list,n,(UBYTE *)e + 433,((UBYTE *)e)[432],folder,DRV_FFS,k);
+            }
+    }
+    f.kind = DRV_HFS;
+    hunit  = -1;
+    if (!bmc->fdf_blocks(&f,SysNoBlock,NULL,&hunit,&hstart) && hunit >= 0)
+    {
+        unsigned int   id = 2, sid, fsize;
+        unsigned short ext[6];
+        char           name[32];
+
+        ctx.sc_GD = gd; ctx.sc_Unit = hunit;
+        hc->rd = SysHcRead; hc->ctx = &ctx; hc->start = hstart;
+        ok = !hcat_open(hc);
+        for (p = folder; ok && *p; )
+        {
+            for (i = 0; p[i] && p[i] != '/' && i < 31; i++)
+                name[i] = p[i];
+            name[i] = 0;
+            ok = !hcat_dir(hc,id,name,&id);
+            p += i;
+            if (*p == '/')
+                p++;
+        }
+        m = ok ? hcat_dirs(hc,id,ents,SYS_DIRS) : 0;
+        for (j = 0; j < m && n < max; j++)
+            if (!hcat_dir(hc,ents[j].id,"S",&sid) && !hcat_file(hc,sid,"Startup-Sequence",ext,&fsize,NULL))
+                n = SysAdd(list,n,ents[j].name,strlen(ents[j].name),folder,DRV_HFS,ents[j].id);
+    }
+    SysClose(gd);
+    FreeMem(d,size);
+    LOGF("[bootmenu] system folders in %s: %ld\n",(ULONG)(*folder ? folder : "the root"),n);
+    return n;
+}
+static const struct PickSpec sysPick = { 2, MSG_PK_SYS, "Storage", NULL, SysSearch, MSG_PK_SYSHEAD };
+
 /* Hard Disk Options (docs/drives.md): disk image files as hard disks. Up to DRV_HDF files, each an image
  * of one AmigaDOS partition or of a disk with a Rigid Disk Block, chosen with the file picker ("Hard Disk
  * Images": files named .hdf, default folder HDF) on the boot partition or on the Mac's HFS boot
  * partition; Write Protected per image; Boot Device: the hard disk, or the image whose bootable
- * partition boots before it. The choices go into the drives record (drives.h) in the handoff page;
- * the drives module (drives/drives.c) attaches the images at the next start. Save also writes the record
- * to its block on the boot disk. */
+ * partition boots before it. System Folder: None (the system of the boot partition's root), or a drawer
+ * that holds a system, chosen with the picker "System Folders"; it is then the boot volume, above every
+ * disk. The choices go into the drives record (drives.h) in the handoff page; the drives module (drives/
+ * drives.c) attaches the images and the folder at the next start. Save also writes the record to its block
+ * on the boot disk. */
 #define DRVREC ((struct drv_rec *)((ULONG)HWINFO + (DRV_ADDR & 0xFFF)))
 #define HD_ENTRIES 5                        /* the image in it, No Disk, the file chosen, Image File..., NULL */
 static STRPTR         hdLabels[DRV_HDF][HD_ENTRIES];
 static WORD           hdChoice[DRV_HDF][HD_ENTRIES];   /* per entry: -2 the image in it, -1 No Disk, FD_PICKED, FD_PICKER */
 static STRPTR         hdDiskLabels[DRV_HDF] = { MSG_HD_DISK1, MSG_HD_DISK2, MSG_HD_DISK3, MSG_HD_DISK4 };
 static STRPTR         hdBootLabels[] = { MSG_HD_HARDDISK, MSG_HD_DISK1, MSG_HD_DISK2, MSG_HD_DISK3, MSG_HD_DISK4, NULL };
-static struct Gadget *hdGad[2 * DRV_HDF + 1];           /* the images, their Write Protected, Boot Device */
+#define HD_SYS (2 * DRV_HDF + 1)
+static struct Gadget *hdGad[2 * DRV_HDF + 2];           /* the images, their Write Protected, Boot Device, System Folder */
 static struct fdfile  hdPicked[DRV_HDF];                /* the file chosen with Image File... (not yet in the record) */
 static BOOL           hdHasPick[DRV_HDF];
 static ULONG          hdActive[DRV_HDF];                /* the cycles' entries before Image File... */
-static ULONG          hdKeep[2 * DRV_HDF + 1];          /* the page's choices across the picker */
+static ULONG          hdKeep[2 * DRV_HDF + 2];          /* the page's choices across the picker */
 static BOOL           hdKept;
+static STRPTR         hdSysLabels[5];                   /* the folder in the record, None, the folder chosen, Folder..., NULL */
+static WORD           hdSysChoice[5];
+static char           hdSysText[2][36];
+static struct { UBYTE kind; char path[94]; } hdSysPick; /* the folder chosen with Folder... (not yet in the record) */
+static BOOL           hdSysHasPick;
+static ULONG          hdSysActive;
 
 /* Hard disk images: ".hdf" */
 static int HdfTest(const char *name, int n, unsigned int size)
@@ -2560,7 +2813,7 @@ static int HdfTest(const char *name, int n, unsigned int size)
     return size >= 512 && n > 4 && name[n - 4] == '.' && (name[n - 3] | 0x20) == 'h' &&
            (name[n - 2] | 0x20) == 'd' && (name[n - 1] | 0x20) == 'f';
 }
-static const struct PickSpec hdfPick = { 1, MSG_PK_HDF, "HDF", HdfTest };
+static const struct PickSpec hdfPick = { 1, MSG_PK_HDF, "HDF", HdfTest, NULL, NULL, TRUE };
 
 static VOID DrvClear(struct drv_rec *r)
 {
@@ -2624,11 +2877,24 @@ struct GlobalData *gd = &global;
     FreeMem(t,512);
 }
 
+/* a system folder as shown: the partition's name and the path, its end when it is longer than the gadget */
+static VOID SysText(char *out, UBYTE kind, const char *path)
+{
+struct fdfile f;
+char          t[112];
+ULONG         n;
+
+    f.kind = kind;
+    sprintf(t,"%s%s",(ULONG)fdf_volume(&f),(ULONG)path);
+    n = strlen(t);
+    strcpy(out,n > 33 ? t + n - 33 : t);
+}
+
 static VOID HdPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
 struct drv_rec  *r = DrvRecord();
-ULONG            u, n, boot = 0;
+ULONG            u, n, boot = 0, act = 0;
 
     PreparePage(gd,&ng,MSG_HD_TITLE);
     OurButtons(gd,&ng,HD_USE_ID);
@@ -2656,9 +2922,9 @@ ULONG            u, n, boot = 0;
         hdActive[u] = act;
 
         ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
-        ng.ng_LeftEdge   = 120;
+        ng.ng_LeftEdge   = 136;
         ng.ng_TopEdge    = 44 + u * 18;
-        ng.ng_Width      = 280;
+        ng.ng_Width      = 264;
         ng.ng_GadgetText = hdDiskLabels[u];
         ng.ng_GadgetID   = HD_DISK_ID + u;
         hdGad[u] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -2676,18 +2942,44 @@ ULONG            u, n, boot = 0;
                                       TAG_DONE);
     }
     ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
-    ng.ng_LeftEdge   = 120;
+    ng.ng_LeftEdge   = 136;
     ng.ng_TopEdge    = 122;
-    ng.ng_Width      = 280;
+    ng.ng_Width      = 264;
     ng.ng_GadgetText = MSG_HD_BOOTDEV;
     ng.ng_GadgetID   = HD_BOOT_ID;
     hdGad[2 * DRV_HDF] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
                                       GTCY_Labels,     hdBootLabels,
                                       GTCY_Active,     hdKept ? hdKeep[2 * DRV_HDF] : boot,
                                       TAG_DONE);
+    n = 0;
+    if (r->sys_kind)
+    {
+        SysText(hdSysText[0],r->sys_kind,r->sys_path);
+        hdSysLabels[n] = hdSysText[0]; hdSysChoice[n++] = -2;
+    }
+    hdSysLabels[n] = MSG_SER_NONE; hdSysChoice[n++] = -1;
+    if (hdSysHasPick)
+    {
+        if (hdKept && hdKeep[HD_SYS] == (ULONG)FD_PICKED)
+            act = n;
+        SysText(hdSysText[1],hdSysPick.kind,hdSysPick.path);
+        hdSysLabels[n] = hdSysText[1]; hdSysChoice[n++] = FD_PICKED;
+    }
+    hdSysLabels[n] = MSG_HD_FOLDER; hdSysChoice[n++] = FD_PICKER;
+    hdSysLabels[n] = NULL;
+    if (hdKept && hdKeep[HD_SYS] < n && hdSysChoice[hdKeep[HD_SYS]] != FD_PICKER)
+        act = hdKeep[HD_SYS];
+    hdSysActive      = act;
+    ng.ng_TopEdge    = 140;
+    ng.ng_GadgetText = MSG_HD_SYSTEM;
+    ng.ng_GadgetID   = HD_SYS_ID;
+    hdGad[HD_SYS] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
+                                      GTCY_Labels,     hdSysLabels,
+                                      GTCY_Active,     act,
+                                      TAG_DONE);
     hdKept = FALSE;
-    PutText(gd,MSG_CPU_INFO,0,165,WIDTH,1);
-    DrawBevelBox(&screen->RastPort,8,34,624,122,
+    PutText(gd,MSG_CPU_INFO,0,168,WIDTH,1);
+    DrawBevelBox(&screen->RastPort,8,34,624,126,
                                     GT_VisualInfo,  visualInfo,
                                     GTBB_Recessed,  TRUE,
                                     GTBB_FrameType, BBFT_RIDGE,
@@ -2726,20 +3018,27 @@ ULONG           u, c, w, boot = 0;
             LOGF("[bootmenu] disk %ld: %s%s/%s, flags %ld\n",u + 1,(ULONG)(h->kind == DRV_HFS ? "Mac:" : ""),(ULONG)h->dir,(ULONG)h->name,(ULONG)h->flags);
         }
     }
+    c = 0;
+    GT_GetGadgetAttrs(hdGad[HD_SYS],window,NULL,GTCY_Active,&c,TAG_DONE);
+    if (c < 4 && hdSysChoice[c] != -2)
+    {
+        memset(r->sys_path,0,sizeof(r->sys_path));
+        r->sys_kind = 0;
+        if (hdSysChoice[c] == FD_PICKED)
+        {
+            r->sys_kind = hdSysPick.kind;
+            strcpy(r->sys_path,hdSysPick.path);
+        }
+    }
+    LOGF("[bootmenu] system folder: %s%s\n",(ULONG)(r->sys_kind == DRV_HFS ? "Mac:" : ""),(ULONG)(r->sys_kind ? r->sys_path : "None"));
     r->sum = drv_sum(r);
 }
 
-/* an image's cycle: Image File... opens the file picker; the page comes back with the file chosen */
-static VOID HdCycle(struct GlobalData *gd, ULONG u, UWORD code)
+/* the page's choices kept for its return from a picker */
+static VOID HdKeepAll(struct GlobalData *gd)
 {
 ULONG i;
 
-    if (u >= DRV_HDF || code >= HD_ENTRIES || hdChoice[u][code] != FD_PICKER)
-    {
-        if (u < DRV_HDF)
-            hdActive[u] = code;
-        return;
-    }
     for (i = 0; i < DRV_HDF; i++)
     {
         hdKeep[i] = hdActive[i];
@@ -2748,12 +3047,49 @@ ULONG i;
     }
     hdKeep[2 * DRV_HDF] = 0;
     GT_GetGadgetAttrs(hdGad[2 * DRV_HDF],window,NULL,GTCY_Active,&hdKeep[2 * DRV_HDF],TAG_DONE);
+    hdKeep[HD_SYS] = hdSysActive;
+    hdKept = TRUE;
+}
+
+/* an image's cycle: Image File... opens the file picker; the page comes back with the file chosen */
+static VOID HdCycle(struct GlobalData *gd, ULONG u, UWORD code)
+{
+    if (u >= DRV_HDF || code >= HD_ENTRIES || hdChoice[u][code] != FD_PICKER)
+    {
+        if (u < DRV_HDF)
+            hdActive[u] = code;
+        return;
+    }
+    HdKeepAll(gd);
     if (FilePick(gd,&hdfPick,&hdPicked[u]))
     {
         hdHasPick[u] = TRUE;
         hdKeep[u]    = (ULONG)FD_PICKED;
     }
-    hdKept = TRUE;
+    HdPage(gd);
+}
+
+/* the System Folder cycle: Folder... opens the picker "System Folders"; the folder chosen is the picker's
+ * folder and the drawer's name */
+static VOID HdSysCycle(struct GlobalData *gd, UWORD code)
+{
+struct fdfile f;
+char          folder[30];
+
+    if (code >= 4 || hdSysChoice[code] != FD_PICKER)
+    {
+        hdSysActive = code;
+        return;
+    }
+    HdKeepAll(gd);
+    if (FilePick(gd,&sysPick,&f))
+    {
+        PickPath(&PickRecord(gd)->pr_Scope[sysPick.ps_Slot],folder);
+        sprintf(hdSysPick.path,"%s%s%s",(ULONG)folder,(ULONG)(folder[0] ? "/" : ""),(ULONG)f.name);
+        hdSysPick.kind = f.kind;
+        hdSysHasPick   = TRUE;
+        hdKeep[HD_SYS] = (ULONG)FD_PICKED;
+    }
     HdPage(gd);
 }
 
@@ -2763,6 +3099,7 @@ ULONG u;
 
     for (u = 0; u < DRV_HDF; u++)
         hdHasPick[u] = FALSE;
+    hdSysHasPick = FALSE;
 }
 
 /* CPU Options (cart/m68k.c, HWINFO[17] bits 24-27 and HWX[6], autocfg.h AUTO_CPUSEL/CACHES/COMPAT):
@@ -3817,6 +4154,9 @@ STRPTR               state;
                     case HD_DISK_ID + 1  :
                     case HD_DISK_ID + 2  :
                     case HD_DISK_ID + 3  : HdCycle(gd,gad->GadgetID - HD_DISK_ID,icode);
+                                           break;
+
+                    case HD_SYS_ID       : HdSysCycle(gd,icode);
                                            break;
 
                     case MEM_SAVE_ID     : MemUse(gd);

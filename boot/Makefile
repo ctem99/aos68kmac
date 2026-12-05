@@ -35,7 +35,7 @@ AMIGA_PART ?= $(HOME)/Documents/WınUAE/HDF/WB31-CLEAN.hdf
 SINGLE  = $(O)/HD0_512-single.hda
 
 all: $(OUT) $(O)/vecs.elf
-	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(HWT) $(OUT)
+	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
 
 ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
@@ -221,13 +221,23 @@ $(FOLDERFS): folderfs/handler.c folderfs/start.S folderfs/folderfs.ld p96/elf2hu
 	$(PY) p96/elf2hunk.py $(O)/folderfs/folderfs.elf $@ > /dev/null
 .PHONY: folderfs
 
-MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS)
-$(OUT): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(DRIVER) cart/ks.rom mkimage.py $(HWT)
+# Filesystem handler for Mac volumes as module 3 of the boot disk (mkimage.py --macfs; drives/drives.c MacNode:
+# a system folder on the Mac's HFS partition, docs/drives.md "System folders")
+MACFS = $(O)/macfs/MacFileSystem
+$(MACFS): $(shell find macfs -type f -not -path 'macfs/host/*') p96/elf2hunk.py net/chkautoinc.py | $(O)
+	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
+
+MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS)
+IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(MACFS) $(DRIVER) cart/ks.rom mkimage.py $(HWT)
+$(OUT): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin cart/ks.rom $$(cat $(O)/alloc.txt) $@ $(MKREL) $(MODS) --hwtest $(HWT)
+# the boot disk with an Apple_HFS partition of N MB (4 to 31) in place of 4: make out/HD00_512-hfs16.hda
+$(O)/HD00_512-hfs%.hda: $(IMGDEPS)
+	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin cart/ks.rom $$(cat $(O)/alloc.txt) $@ $(MKREL) $(MODS) --hwtest $(HWT) --hfs-mb $*
 
 single: $(SINGLE)
 	$(SCAN) $(SINGLE)
-$(SINGLE): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(DRIVER) cart/ks.rom mkimage.py $(HWT)
+$(SINGLE): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin cart/ks.rom $$(cat $(O)/alloc.txt) $@ "$(AMIGA_PART)" $(MKREL) $(MODS) --hwtest $(HWT)
 
 # Install CD (mkcd.py, docs/install.md "Install CD"): the boot pieces of this build, Workbench 3.1 from the six ADFs in
@@ -267,8 +277,9 @@ scan:
 .PHONY: release scan
 
 # Test suite (tests/run.py; docs/tests.md "Test suite"): make test TEST_HDF=<Workbench 3.1 + Picasso96 2.0 hdf>
+# [TEST_ADVSP=<ClassicWB ADVSP hdf>, TEST_OS39=<OS 3.9 hdf>: test sysfolder also starts these systems from a folder]
 test:
-	$(PY) tests/run.py $(if $(TEST_HDF),--hdf "$(TEST_HDF)")
+	$(PY) tests/run.py $(if $(TEST_HDF),--hdf "$(TEST_HDF)") $(if $(TEST_ADVSP),--advsp "$(TEST_ADVSP)") $(if $(TEST_OS39),--os39 "$(TEST_OS39)")
 .PHONY: test
 
 # Layout test (tests/layout.py; docs/tests.md "Test suite"): tests of the suite (serial by default) on cartridges
@@ -429,6 +440,17 @@ out/Floppy: amiga/floppy.c bench/mkhunk.py stage2.ld | out
 	$(PY) bench/mkhunk.py out/floppy.bin $@
 .PHONY: floppy
 
+# amiga/sysfolder.c: the SystemFolder command (the system folder by assigns when the folder filesystem is
+# not there; docs/drives.md "System folders"); amiga/sysfolder_install.py <hdf> puts it on a volume
+sysfolder: out/SystemFolder
+out/SystemFolder: amiga/sysfolder.c drives.h bench/mkhunk.py stage2.ld | out
+	$(CC) $(CFLAGS) -mpcrel -fomit-frame-pointer -c amiga/sysfolder.c -o out/sysfolder.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/sysfolder.elf out/sysfolder.o
+	$(CHKAI) out/sysfolder.elf
+	$(OBJCOPY) -O binary out/sysfolder.elf out/sysfolder.bin
+	$(PY) bench/mkhunk.py out/sysfolder.bin $@
+.PHONY: sysfolder
+
 # bench/fdhw/: floppy hardware test disks (out/fdhw/fdhw.adf, fdhw2.adf, blank.adf; tests/run.py "floppy")
 fdhw: out/fdhw/fdhw.adf
 out/fdhw/fdhw.adf: bench/fdhw/bb.S bench/fdhw/fdhw.c bench/fdhw/mkadf.py stage2.ld | out
@@ -511,6 +533,14 @@ out/reboot: bench/reboot.c bench/mkhunk.py stage2.ld | out
 chkautoinc-test:
 	$(PY) net/test_chkautoinc.py
 .PHONY: chkautoinc-test
+
+# drives/hfscat.h on the host (tests/hfscat_test.c, tests/hfscat_test.py): files and a catalog file in more
+# than 3 extents on a volume made by hfsutils are found and read through the extents overflow file
+hfscat-test: out/hfscat_test
+	$(PY) tests/hfscat_test.py out/hfscat_test
+out/hfscat_test: tests/hfscat_test.c drives/hfscat.h | out
+	cc -O2 -Wall -Wno-unused-function -o $@ tests/hfscat_test.c
+.PHONY: hfscat-test
 
 # bench/wintest: a frame of two display windows (a DIWHIGH bar, then a view) for the renderer's
 # vertical scaling; run it from S:User-Startup (one-hunk build as agatest)

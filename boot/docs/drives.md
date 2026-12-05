@@ -1,6 +1,7 @@
 # Drives and folders
 
-Disk image files as hard disks before DOS starts, the drives record, the drives module, folder disks.
+Disk image files as hard disks before DOS starts, the drives record, the drives module, folder disks,
+system folders.
 Early Startup Control pages: bootmenu.md. Floppy disk images and the file picker: floppy.md. Index:
 ../README.md.
 
@@ -62,10 +63,11 @@ drives/drives.c, `$(O)/drives.mod`: an AmigaDOS load file of one hunk, module 1 
   macscsi.device and "trackdisk images", before the strap) loads it at the first cold start after a Mac
   startup and, after that, only while the record names something. The module is freed when it returns.
 - Per image file it finds the file again (AmigaDOS: header block with the file's key, type and name; HFS:
-  parent directory ID and name in the catalog, drives/hfscat.h), reads its block list through the
-  extension (cart/floppy/adffile.c fdf_blocks), makes the runs, gets the unit and mounts the partitions.
+  parent directory ID and name in the catalog, drives/hfscat.h), reads its block list (AmigaDOS: through
+  the extension, cart/floppy/adffile.c fdf_blocks; HFS: the file's extents, hfscat.h hcat_fork), makes the
+  runs, gets the unit and mounts the partitions.
 - Call table version 5 (bm_calls.h): fdf_blocks, file_unit, diag_area (the boot nodes' DiagArea) and
-  mod_load (the folder filesystem, module 2).
+  mod_load (the folder filesystem, module 2; the filesystem handler for Mac volumes, module 3).
 - Console lines: `[hdf] <file>: unit <n>, <blocks> blocks in <runs> runs on unit <id>`, one line per
   partition, `[hdf] Not attached: <file> (<reason>)`, `[hdf] Not mounted: <name> (<reason>)`.
 
@@ -73,8 +75,9 @@ drives/drives.c, `$(O)/drives.mod`: an AmigaDOS load file of one hunk, module 1 
 
 - An image file is not to be changed through the volume that holds it while it is attached (deleted,
   written, copied over): the unit keeps the block list it read at the start.
-- AmigaDOS: FFS partitions only (OFS data blocks carry headers). HFS: a file in at most 3 extents; a file
-  copied to a volume with enough free space in one piece is one extent.
+- AmigaDOS: FFS partitions only (OFS data blocks carry headers). HFS: a file in any number of extents
+  (the three of its catalog record, the further ones from the extents overflow file: drives/hfscat.h
+  hcat_fork), one run each; the catalog file itself is read the same way.
 - Sizes: whole 512-byte blocks; the bytes after the last whole block are not part of the disk.
 - An image that is a copy of a mounted volume (same name and creation date) is mounted as it is; DOS then
   asks for one of the two.
@@ -95,8 +98,8 @@ DOS has mounted, and protection bits, dates, comments and links are that filesys
   (drives.c Folder: module 2 of the boot disk is the handler, mkimage.py --folder; boot priority 3, above
   an image file's 2 and the hard disk's 0). The folder is then the boot volume: SYS: and the assigns of
   the start are locks on it, its S:Startup-Sequence runs, and the partition appears as a second disk.
-  The system folder is on the AmigaDOS boot partition; one on the Mac's HFS partition is not started
-  (the filesystem handler for it is loaded by DOS).
+  The system folder is on the AmigaDOS boot partition or on the Mac's HFS boot partition ("System
+  folders" below: "On the Mac's partition").
 - Ports: clients send to a port of the handler's own (dn_Task, fl_Task), so the process's port stays free
   for the handler's own dos.library calls; packets for the filesystem underneath go out from the
   handler's own packet and come back at a third port. One packet is carried out at a time.
@@ -116,7 +119,8 @@ DOS has mounted, and protection bits, dates, comments and links are that filesys
   boot volume come before that. The handler applies the same rule to the device node its drawer is on
   (handler.c default_fs) before it asks for the drawer.
 - Console lines: `[folder] <path>: volume made`, `[folder] <path>: not locked`,
-  `[hdf] FD0: system folder <path>, boot priority 3`, `[hdf] Not started: system folder <path> (<reason>)`.
+  `[hdf] FD0: system folder <path>, boot priority 3`, `[hdf] Not started: system folder <path> (<reason>)`,
+  `[hdf] MAC<n>: unit <n>, the Mac volume at block <n>, filesystem handler of <n> bytes from the boot disk`.
 
 Limits:
 
@@ -124,3 +128,59 @@ Limits:
 - A link that leads out of the drawer is followed by the filesystem underneath.
 - The folder volume's creation date is the time of its mount.
 - A folder volume and another volume of the same name are told apart by DOS only through their dates.
+
+## System folders
+
+Several systems on one partition, each a drawer with a full system tree (C, S, L, Libs, Devs, Fonts,
+Prefs, System, ...), for example DH0:Storage/WB31, DH0:Storage/CWB-ADVSP and DH0:Storage/OS39. The system
+folder chosen is started as a folder disk ("Folder disks" above: "Before DOS"), so each system is a disk
+of its own: its volume has the drawer's name, SYS: and the assigns of the start are locks on it, and
+Workbench shows it as the disk, with the partition as a second disk.
+
+- Early Startup Control ▸ Hardware Options ▸ Hard Disk Options... ▸ System Folder: None (the system in the
+  partition's root), or Folder..., which opens the picker "System Folders". Use keeps the choice for the
+  start after Boot, Save also writes it to the boot disk, and a profile holds it with the other settings
+  (bootmenu.md "Profiles"): a profile's number key held at startup starts its system.
+- Picker "System Folders": the drawers of one folder (default Storage; the text field takes another
+  path, empty for the root) that hold S/Startup-Sequence, on the AmigaDOS boot partition and on the Mac's
+  HFS boot partition, each with the partition and folder it is in. Whole Disk and Subdirectories are
+  ghosted. The folder typed is kept with the other pickers' folders (bootmenu.c "File picker": slot 2).
+- Search (bootmenu.c SysSearch): the partitions are read block by block through macscsi.device. AmigaDOS:
+  the folder's hash table, each drawer looked up for S and S for Startup-Sequence, names hashed as the ROM
+  filesystem does (international from DOS\2 on). HFS: the folder's directories from the catalog
+  (drives/hfscat.h hcat_dirs, the first 48), each looked up the same way.
+- Record: the partition kind and the folder's path from the partition's root (drives.h sys_kind,
+  sys_path: up to 93 characters).
+- A partition whose root holds no system starts as well: the folder disk is the boot volume, and the
+  partition's own Startup-Sequence is not needed.
+- On the Mac's partition: for a system folder on the Mac's HFS boot partition the drives module (drives.c
+  MacNode) first makes the device node MAC<n> for that partition: macscsi.device's unit of the volume
+  (8-15, cd-hfs.md "Mac volumes"), the filesystem handler for Mac volumes from the boot disk (module 3,
+  mkimage.py --macfs; cd-hfs.md "Filesystem handler") and the mount entry of cdfs/install.py --write
+  (Control "HFSFIRST WRITE"); FD0 is then on MAC<n>:<path>, and DOS starts the handler when the folder
+  filesystem asks for the folder. The system reads and writes its files on the HFS volume; protection
+  bits and comments are in the handler's metadata files, so a system is to be copied there through the
+  handler (Copy ... ALL CLONE), which writes them. A mount entry MAC<n> of the started system finds the
+  device mounted. The handler is loaded only for such a folder (a segment of 127 KB).
+- Room: the boot disk's HFS partition has 4 MB; `make out/HD00_512-hfs<N>.hda` (mkimage.py --hfs-mb N, 4 to
+  31) builds the boot disk with N MB.
+- Without the folder filesystem (a boot disk without module 2, or the handler not started): C:SystemFolder
+  (amiga/sysfolder.c, `make sysfolder`; amiga/sysfolder_install.py `<hdf>` puts it on a volume image as the
+  first line of S/Startup-Sequence). When the partition's root is the boot volume and the record names a
+  folder on it, the command assigns SYS:, C:, S:, L:, LIBS:, DEVS:, FONTS:, LOCALE:, HELP: and ENVARC: to
+  the folder's drawers that exist and makes the folder's S:Startup-Sequence the Shell's command file
+  (return code 0). Without a folder to start it returns 5 and the Startup-Sequence that called it goes
+  on; the same, without a message, when a folder's own Startup-Sequence calls it with the folder disk as
+  the boot volume (SYS: on a device node with the DosType 'FOLD') or after the assigns (SYS: is the
+  folder).
+- Console lines: `[bootmenu] system folders in <folder>: <n>`, `[bootmenu] system folder: <path>` (or
+  None), the folder disk's lines ("Folder disks"), `Not found: system folder <path>` in the Shell.
+- Tested (tests.md "Test suite"): Workbench 3.1, ClassicWB ADVSP and ClassicWB OS 3.9, each started from
+  its folder on the AmigaDOS partition (sysfolder); Workbench 3.1 from a folder on the Mac's HFS partition
+  (macfolder).
+
+Limits:
+
+- Through C:SystemFolder the partition is the disk on Workbench and SYS: an assign; programs that ask for
+  the boot volume's name get the partition's. The command serves folders of the AmigaDOS partition only.
+- A system that names its own volume in its scripts (not SYS:) needs the drawer named like that volume.

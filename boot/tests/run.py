@@ -2,8 +2,10 @@
 """run.py: build everything and run the standard checks in qemu (visible windows), each against its
 expected result; summary table; exit status 1 on any failure.
 
-usage: python3 -I tests/run.py --hdf WB.hdf [-j N] [--only a,b] [--no-build] [--keep] [--update-refs]
+usage: python3 -I tests/run.py --hdf WB.hdf [--advsp CWB.hdf] [--os39 OS39.hdf] [-j N] [--only a,b] [--no-build] [--keep] [--update-refs]
   --hdf          Workbench 3.1 volume image with Picasso96 2.0 (env TEST_HDF); copied, never modified
+  --advsp        ClassicWB ADVSP volume image (env TEST_ADVSP): test sysfolder also starts it from a folder
+  --os39         OS 3.9 volume image (env TEST_OS39): test sysfolder also starts it from a folder
   -j N           qemu runs at the same time (default 3)
   --only         comma-separated test names (see --list)
   --update-refs  store this run's screenshots as the references (tests/ref/*.ppm.gz)
@@ -1481,10 +1483,11 @@ def put_drives_record(img, rec, n=0):
 
 
 def hfs_edit(img, d, cmds):
-    """hfsutils commands on the HFS partition of a boot image (blocks 96 to 8287, mkimage.py)"""
+    """hfsutils commands on the HFS partition of a boot image (the first Apple_HFS entry of its map)"""
     hfs = os.path.join(d, 'hfs.img')
+    first, count = apm_partition(img, b'Apple_HFS')
     with open(img, 'rb') as f:
-        f.seek(96 * 512); part = f.read(8192 * 512)
+        f.seek(first * 512); part = f.read(count * 512)
     with open(hfs, 'wb') as f: f.write(part)
     env = dict(os.environ, HOME=d)
     out = []
@@ -1494,7 +1497,7 @@ def hfs_edit(img, d, cmds):
         out.append(r.stdout)
     with open(hfs, 'rb') as f: part = f.read()
     with open(img, 'r+b') as f:
-        f.seek(96 * 512); f.write(part)
+        f.seek(first * 512); f.write(part)
     return hfs, out
 
 
@@ -1503,7 +1506,8 @@ def t_hdf(args, d):
     partition with a Startup-Sequence) and rdb.hdf (a Rigid Disk Block with an FFS partition RDH0, a PFS3
     partition PDH0 and an SFS partition SDH0, pfs3aio 19.2 and SmartFilesystem 1.279 in its LoadSegBlocks);
     the HFS boot partition's HDF holds mac.hdf
-    (one FFS partition). Early Startup Control, Hardware Options, Hard Disk Options...: Disk 1-3 from the
+    (one FFS partition), written into the holes of a full volume: more than 3 extents, the further ones in
+    the extents overflow file. Early Startup Control, Hardware Options, Hard Disk Options...: Disk 1-3 from the
     file picker, Boot Device Disk 1, Save, Use, Boot. After the ColdReboot the three files are units 16-18,
     their partitions are mounted, and the system starts from boot.hdf: its Startup-Sequence lists itself,
     writes to RDH0:, formats PDH0: and SDH0: and writes to them, and writes to the image on HFS. A second Mac startup
@@ -1530,12 +1534,30 @@ def t_hdf(args, d):
     sh([XDF, mac, 'create', 'size=1M', '+', 'format', 'MacImage', 'ffs'])
     sh([XDF, hdf, 'makedir', 'HDF', '+', 'write', boot, 'HDF/boot.hdf', '+', 'write', rdb, 'HDF/rdb.hdf'])
     img = boot_copy(d)
-    part, _ = hfs_edit(img, d, [['hmkdir', ':HDF'], ['hcopy', '-r', mac, ':HDF:mac.hdf']])
+    # mac.hdf in more than 3 extents: files of 100 KB until less than 150 KB are free (master directory
+    # block: drAlBlkSiz +20, drFreeBks +34), every second of the first 24 deleted, mac.hdf into the holes
+    with open(img, 'rb') as f:
+        f.seek(96 * 512 + 1024); m = f.read(64)
+    nfill = (struct.unpack_from('>H', m, 34)[0] * struct.unpack_from('>I', m, 20)[0] - 150 * 1024) // (100 * 1024)
+    check(nfill >= 24, 'Not made: 24 files of 100 KB on the HFS partition (room for %d)' % nfill)
+    fill = os.path.join(d, 'fill')
+    with open(fill, 'wb') as f: f.write(b'\x55' * (100 * 1024))
+    part, _ = hfs_edit(img, d, [['hmkdir', ':HDF'], ['hmkdir', ':Fill']] + [['hcopy', '-r', fill, ':Fill:f%02d' % i] for i in range(nfill)] +
+                       [['hdel'] + [':Fill:f%02d' % i for i in range(0, 24, 2)], ['hcopy', '-r', mac, ':HDF:mac.hdf']])
     with open(part, 'rb') as f: before = f.read()
-    with open(mac, 'rb') as f: at = before.find(f.read())      # the file's one extent in the partition
-    check(at > 0 and at % 512 == 0, 'Not found: mac.hdf as one extent of the HFS partition')
+    lst = os.path.join(d, 'list')
+    with open(lst, 'w') as f: f.write('HDF/mac.hdf\n')
+    w = sh([os.path.join(OUT, 'hfscat_test'), part, '0', lst]).strip().split('\t')
     size = os.path.getsize(mac)
-    for f in (boot, rdb, mac, part): os.remove(f)
+    with open(mac, 'rb') as f: crc = zlib.crc32(f.read())
+    check(len(w) == 5 and int(w[1]) == size and int(w[3], 16) == crc, 'Not found: mac.hdf on the HFS partition (%s)' % ' '.join(w)[:120])
+    nruns = int(w[2])
+    check(nruns > 3, 'Not made: mac.hdf in more than 3 extents (%d)' % nruns)
+    inside = set()                                             # the file's blocks in the partition, as byte offsets
+    for run in w[4].split(','):
+        b, n = (int(x) for x in run.split(':'))
+        inside.update(range(b * 512, (b + n) * 512, 512))
+    for f in (boot, rdb, mac, part, fill): os.remove(f)
     shot = os.path.join(d, 'p.ppm')
     disks = scsi(0, img, snapshot=False) + scsi(1, hdf, snapshot=False)
     mounted = ((r'\[hdf\] HDF/boot\.hdf: unit 16, 7808 blocks', 'boot.hdf as unit 16'),
@@ -1545,7 +1567,7 @@ def t_hdf(args, d):
                (r'\[hdf\] PDH0: unit 17, cylinders 272-719, DosType 50465303, boot priority -128\n', 'PDH0 of rdb.hdf'),
                (r'\[hdf\] filesystem 53465300 version 1\.279 from the image, \d+ bytes\n', 'the SFS filesystem of rdb.hdf'),
                (r'\[hdf\] SDH0: unit 17, cylinders 720-1231, DosType 53465300, boot priority -128\n', 'SDH0 of rdb.hdf'),
-               (r'\[hdf\] Mac:HDF/mac\.hdf: unit 18, \d+ blocks in 1 run ', 'mac.hdf as unit 18'),
+               (r'\[hdf\] Mac:HDF/mac\.hdf: unit 18, %d blocks in %d runs ' % (size // 512, nruns), 'mac.hdf as unit 18 in %d runs' % nruns),
                (r'\[hdf\] DH2: unit 18, \d+ blocks, DosType 444F5301, boot priority -13\n', 'mac.hdf as DH2'))
     ran = ((r'\[fstest\] tree SYS:: \d+ objects, \d+ bytes, 0 problems', 'boot.hdf (its Startup-Sequence)'),
            (r'\[fstest\] tree PDH0:: 1 objects, \d+ bytes, 0 problems', 'the PFS3 partition after Format'),
@@ -1618,8 +1640,8 @@ def t_hdf(args, d):
     part, out = hfs_edit(img, d, [['hcopy', '-r', ':HDF:mac.hdf', back]])
     with open(part, 'rb') as f: after = f.read()
     changed = [i for i in range(0, len(after), 512) if after[i:i + 512] != before[i:i + 512]]
-    check(changed and all(at <= i < at + size for i in changed),
-          'Not in place: %d changed blocks of the HFS partition, %d outside mac.hdf' % (len(changed), sum(1 for i in changed if not at <= i < at + size)))
+    check(changed and all(i in inside for i in changed),
+          'Not in place: %d changed blocks of the HFS partition, %d outside mac.hdf' % (len(changed), sum(1 for i in changed if i not in inside)))
     check(sh([XDF, back, 'type', 'on-mac.txt']).strip() == 'written on HFS', 'Not written: on-mac.txt in mac.hdf on the HFS partition')
     os.remove(back); os.remove(part)
     # Write Protected for Disk 3 in the saved record (drives.h: the block 11 before the settings block, the
@@ -1640,7 +1662,7 @@ def t_hdf(args, d):
     with open(img, 'rb') as f:
         f.seek(96 * 512)
         check(f.read(8192 * 512) == after, 'Not protected: the HFS partition changed with Disk 3 write protected')
-    return 'boot.hdf (FFS), rdb.hdf (RDB: FFS, PFS3 19.2 and SFS 1.279 from its LoadSegBlocks) and mac.hdf on HFS chosen in the picker, saved; booted from boot.hdf, written in place (HFS: %d blocks changed, all inside the file), again at the next Mac startup; Write Protected: nothing written' % len(changed)
+    return 'boot.hdf (FFS), rdb.hdf (RDB: FFS, PFS3 19.2 and SFS 1.279 from its LoadSegBlocks) and mac.hdf on HFS (%d extents) chosen in the picker, saved; booted from boot.hdf, written in place (HFS: %d blocks changed, all inside the file), again at the next Mac startup; Write Protected: nothing written' % (nruns, len(changed))
 
 
 def t_folder(args, d):
@@ -1758,6 +1780,329 @@ def t_folder(args, d):
     sh([XDF, hdf, 'read', 'Folders/Sys/folder.txt', got])
     check(open(got).read().strip() == 'from the folder', 'Not written: SYS:folder.txt into the system folder')
     return 'FFS, PFS3, SFS and HFS drawers as FD1-FD4: (%s objects): Copy CLONE, Rename, Delete, Protect, Filenote equal through both paths; notification and 150 random operations as on the filesystem itself (HFS: no mismatch); step above the root refused; fsck_hfs clean; Workbench started from the system folder DH0:Folders/Sys' % ', '.join(str(x) for x in nobj)
+
+
+def folder_copy(src, dst, path, d):
+    """the tree of the volume image src as the drawer path of the volume image dst: xdftool unpack and
+    write, then the script and pure bits of the files that have them (the unpack's metadata file:
+    "name:protection,date,comment" a line)"""
+    tree = os.path.join(d, 'tree')
+    def clean():
+        for x in ('', '.xdfmeta', '.blkdev', '.bootcode'):
+            if os.path.isdir(tree + x): shutil.rmtree(tree + x)
+            elif os.path.exists(tree + x): os.remove(tree + x)
+    clean()
+    sh([XDF, src, 'unpack', tree])
+    sh([XDF, dst, 'write', tree, path])
+    cmds = []
+    with open(tree + '.xdfmeta', 'rb') as f:
+        for line in f.read().decode('latin-1').split('\n')[1:]:
+            name, _, rest = line.partition(':')
+            prot = rest.split(',')[0]
+            if name and ('s' in prot or 'p' in prot): cmds.append(['protect', path + '/' + name, prot])
+    for i in range(0, len(cmds), 100):
+        sh([XDF, dst] + [w for c in cmds[i:i + 100] for w in c + ['+']][:-1])
+    clean()
+
+
+def folder_move(hdf, path):
+    """every object of the root of the volume image hdf into the new drawer path of that volume (xdftool
+    rename: the objects change their directory, no file is copied); the number of objects moved"""
+    import re
+    names = re.findall(r'^  (\S.*?) +(?:DIR|\d+)  [-hsparwed]{8}  \d\d\.\d\d\.\d{4} ', sh([XDF, hdf, 'list', '/']), re.M)
+    check(names, 'Not listed: the root of %s' % hdf)
+    tmp = 'folder-move.tmp'
+    sh([XDF, hdf, 'makedir', tmp])
+    for i in range(0, len(names), 50):
+        sh([XDF, hdf] + [w for n in names[i:i + 50] for w in ('rename', n, tmp + '/' + n, '+')][:-1])
+    parts = path.split('/')
+    for i in range(1, len(parts)): sh([XDF, hdf, 'makedir', '/'.join(parts[:i])])
+    sh([XDF, hdf, 'rename', tmp, path])
+    return len(names)
+
+
+def t_sysfolder(args, d):
+    """System folders (docs/drives.md "System folders"). DH0:Storage holds WB31 (a copy of the volume's own
+    system), Mini (a Startup-Sequence and one command) and, with --advsp, CWB-ADVSP (the tree of a
+    ClassicWB ADVSP volume image). Early Startup Control, Hardware Options, Hard Disk Options..., System
+    Folder, Folder...: the picker "System Folders" lists them; Mini, Use; Profiles..., Save As "mini";
+    System Folder WB31, Save, Boot: Workbench 3.1 starts from the folder disk FD0: on DH0:Storage/WB31. A
+    Mac startup with key 1 held: profile 1, Mini's Startup-Sequence. A boot disk without the folder
+    filesystem (module table entry cleared): the partition's Startup-Sequence starts with C:SystemFolder
+    (amiga/sysfolder_install.py), which assigns the system to the folder and goes on in its
+    Startup-Sequence: Workbench again. The folder's own Startup-Sequence calls C:SystemFolder as well, with
+    its output in SYS:SystemFolder.out: empty as the boot volume of the folder disk and after the assigns.
+    With --advsp: the record names Storage/CWB-ADVSP, ClassicWB
+    starts from the folder disk (its S:User-Startup runs; a screen is kept). With --os39: a copy of that
+    volume image with every object of its root moved into Storage/OS39 (no system in the root) is the only
+    AmigaDOS disk, the record names Storage/OS39 and OS 3.9 starts from the folder disk."""
+    fst = os.path.join(OUT, 'fstest')
+    hdf = prep_hdf(args, d, [(fst, 'c/fstest')], ['C:fstest TREE SYS:Devs RAM:root.txt'])
+    us = os.path.join(d, 'us2')
+    with open(us, 'w') as f: f.write('echo "from WB31" >SYS:folder.txt\nC:fstest TREE SYS:S RAM:wb31.txt\n')
+    folder_copy(hdf, hdf, 'Storage/WB31', d)
+    sh([XDF, hdf, 'delete', 'Storage/WB31/S/User-Startup', '+', 'write', us, 'Storage/WB31/S/User-Startup'])
+    # the folder's system runs the command as well, its output kept: none when SYS: is the folder already
+    fss = os.path.join(d, 'folder-ss')
+    sh([XDF, hdf, 'read', 'Storage/WB31/S/Startup-Sequence', fss])
+    old = open(fss, 'rb').read()
+    with open(fss, 'wb') as f: f.write(b'C:SystemFolder >SYS:SystemFolder.out\n' + old)
+    sh([XDF, hdf, 'delete', 'Storage/WB31/S/Startup-Sequence', '+', 'write', fss, 'Storage/WB31/S/Startup-Sequence', '+',
+        'write', os.path.join(OUT, 'SystemFolder'), 'Storage/WB31/C/SystemFolder'])
+    def quiet(what):
+        """the command's output in the folder: an empty file"""
+        p = os.path.join(d, 'SystemFolder.out')
+        if os.path.exists(p): os.remove(p)
+        sh([XDF, hdf, 'read', 'Storage/WB31/SystemFolder.out', p])
+        check(os.path.getsize(p) == 0, 'Not silent: C:SystemFolder in the folder %s (%s)' % (what, open(p, 'rb').read()[:80]))
+        sh([XDF, hdf, 'delete', 'Storage/WB31/SystemFolder.out'])
+    ss = os.path.join(d, 'ss')
+    with open(ss, 'w') as f: f.write('C:fstest TREE SYS:C RAM:mini.txt\n')
+    sh([XDF, hdf, 'makedir', 'Storage/Mini', '+', 'makedir', 'Storage/Mini/S', '+', 'makedir', 'Storage/Mini/C', '+',
+        'write', ss, 'Storage/Mini/S/Startup-Sequence', '+', 'write', fst, 'Storage/Mini/C/fstest'])
+    names = ['Mini', 'WB31']
+    def system_copy(src):
+        """a copy of a system's volume image with this build's Mac.card"""
+        tmp = os.path.join(d, 'system.hdf')
+        clone(src, tmp)
+        sh(PY + [os.path.join(BOOT, 'p96', 'install.py'), tmp])
+        return tmp
+    def marked(vol, folder):
+        """C:fstest in the system of that folder, and its line at the start of the system's S:User-Startup"""
+        cu = os.path.join(d, 'us-folder')
+        r = subprocess.run([XDF, vol, 'read', folder + '/S/User-Startup', cu], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        old = open(cu, 'rb').read() if r.returncode == 0 else b''
+        with open(cu, 'wb') as f: f.write(b'C:fstest TREE SYS:Prefs/Env-Archive RAM:folder.txt\n' + old)
+        subprocess.run([XDF, vol, 'delete', folder + '/S/User-Startup'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sh([XDF, vol, 'write', cu, folder + '/S/User-Startup', '+', 'write', fst, folder + '/C/fstest'])
+        os.remove(cu)
+    if args.advsp:
+        tmp = system_copy(args.advsp)
+        folder_copy(tmp, hdf, 'Storage/CWB-ADVSP', d)
+        os.remove(tmp)
+        marked(hdf, 'Storage/CWB-ADVSP')
+        names = ['CWB-ADVSP'] + names
+    sh(PY + [os.path.join(BOOT, 'amiga', 'sysfolder_install.py'), hdf])
+    img = boot_copy(d)
+    shot = os.path.join(d, 'p.ppm')
+    disks = scsi(0, img, snapshot=False) + scsi(1, hdf, snapshot=False)
+    row = lambda name: 69 + 16 * names.index(name)
+    def started(q, folder, start, what):
+        check(q.wait_log(r'\[hdf\] FD0: system folder DH0:Storage/%s, boot priority 3\n' % folder, 90, start=start), 'Not made: the device node of %s' % what)
+        check(q.wait_log(r'\[folder\] DH0:Storage/%s: volume made' % folder, 60, start=start), 'Not attached: %s' % what)
+    with Q.Qemu('sysfolder', d, disks) as q:
+        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
+        q.mouse_button(1)
+        check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
+        q.mouse_button(0); time.sleep(2)
+        def pick(name, clicks):
+            check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
+            time.sleep(1)
+            check(q.click(284, 204, shot), 'Not clicked: Hard Disk Options...')
+            time.sleep(2)
+            n = len(q.log())
+            for _ in range(clicks):
+                check(q.click(260, 284, shot), 'Not clicked: System Folder cycle')
+                time.sleep(0.5)
+            check(q.wait_log(r'\[bootmenu\] system folders in Storage: %d\n' % len(names), 30, start=n), 'Not found: %d system folders in Storage' % len(names))
+            time.sleep(1)
+            q.screendump(os.path.join(d, 'picker_%s.ppm' % name))
+            check(q.click(100, row(name), shot), 'Not clicked: %s in the list' % name)
+            n = len(q.log())
+            check(q.click(111, 355, shot), 'Not clicked: Use (picker)')
+            check(q.wait_log(r'picked ' + re.escape(name), 10, start=n), 'Not chosen: ' + name)
+            time.sleep(1)
+        pick('Mini', 1)                                # None -> Folder...
+        n = len(q.log())
+        check(q.click(111, 355, shot), 'Not clicked: Use (Hard Disk Options)')
+        check(q.wait_log(r'\[bootmenu\] system folder: Storage/Mini\n', 10, start=n), 'Not taken: system folder Mini')
+        time.sleep(1)
+        check(q.click(111, 355, shot), 'Not clicked: Use (Hardware Options)')
+        time.sleep(1)
+        check(q.click(465, 214, shot), 'Not clicked: Profiles...')
+        time.sleep(2)
+        check(q.click(250, 276, shot), 'Not clicked: Name')
+        for ch in 'mini': q.sendkey(ch); time.sleep(0.2)
+        n = len(q.log())
+        check(q.click(510, 96, shot), 'Not clicked: Save As')
+        check(q.wait_log(r'\[bootmenu\] profile 1 saved: mini\n', 10, start=n), 'Not saved: profile 1 mini')
+        check(q.click(527, 355, shot), 'Not clicked: Cancel (Profiles)')
+        time.sleep(1)
+        pick('WB31', 2)                                # the folder in the record -> None -> Folder...
+        q.screendump(os.path.join(d, 'hard_disk_options.ppm'))
+        n = len(q.log())
+        check(q.click(319, 355, shot), 'Not clicked: Save (Hard Disk Options)')
+        check(q.wait_log(r'\[bootmenu\] system folder: Storage/WB31\n', 10, start=n), 'Not taken: system folder WB31')
+        check(q.wait_log(r'settings saved to block', 20, start=n), 'Not saved: settings')
+        time.sleep(1)
+        check(q.click(111, 355, shot), 'Not clicked: Use (Hardware Options)')
+        time.sleep(1)
+        start = len(q.log())
+        check(q.click(165, 355, shot), 'Not clicked: Boot')
+        m = q.wait_log(r'boot #02', 60, start=start)
+        check(m, 'Not rebooted: no second boot')
+        started(q, 'WB31', m.start(), 'the system folder WB31')
+        check(q.wait_log(r'\[fstest\] tree SYS:S: \d+ objects', 120, start=m.start()), 'Not run: the Startup-Sequence of WB31')
+        check(q.wait_log(r'SetSwitch on', 120, start=m.start()), 'Not reached: Workbench from WB31')
+        time.sleep(10)
+        check('tree SYS:Devs' not in q.log(), 'Run: the Startup-Sequence of the partition instead of the folder')
+        no_bad(q)
+    got = os.path.join(d, 'folder.txt')
+    sh([XDF, hdf, 'read', 'Storage/WB31/folder.txt', got])
+    check(open(got).read().strip() == 'from WB31', 'Not written: SYS:folder.txt into Storage/WB31')
+    os.remove(got)
+    sh([XDF, hdf, 'delete', 'Storage/WB31/folder.txt'])
+    quiet('as the boot volume')
+    with Q.Qemu('sysfolder-key', os.path.join(d, 'key'), disks) as q:
+        check(q.wait_log(r'taking over', 90), 'Not reached: stage 2 countdown (key 1)')
+        q.sendkey('1', 5000)
+        m = q.wait_log(r'\[bootmenu\] profile 1: mini \(number key\), ColdReboot', 60)
+        check(m, 'Not started: profile 1 by its number key')
+        started(q, 'Mini', m.end(), 'the system folder Mini of profile 1')
+        check(q.wait_log(r'\[fstest\] tree SYS:C: 1 objects', 90, start=m.end()), 'Not run: the Startup-Sequence of Mini')
+        time.sleep(3)
+        check('tree SYS:S:' not in q.log() and 'tree SYS:Devs' not in q.log(), 'Run: another Startup-Sequence than Mini\'s')
+        no_bad(q)
+    # a boot disk without the folder filesystem: module table entry 2 cleared (bm_calls.h: four longs from
+    # long 2 + 4 * 2; long 127 the sum), two blocks before the settings block
+    alone = os.path.join(d, 'nofolder.hda')
+    clone(img, alone)
+    start, count = apm_partition(alone, b'AOS31_Payload')
+    with open(alone, 'r+b') as f:
+        f.seek((start + count - 3) * 512); t = bytearray(f.read(512))
+        check(t[:4] == b'BMOD' and struct.unpack_from('>I', t, 44)[0], 'Not found: the folder filesystem in the module table')
+        t[40:56] = bytes(16)
+        struct.pack_into('>I', t, 508, ~sum(struct.unpack('>127I', t[:508])) & 0xFFFFFFFF)
+        f.seek((start + count - 3) * 512); f.write(t)
+    with Q.Qemu('sysfolder-assign', os.path.join(d, 'assign'), scsi(0, alone, snapshot=False) + scsi(1, hdf, snapshot=False)) as q:
+        check(q.wait_log(r'\[hdf\] Not started: system folder Storage/WB31 \(folder filesystem: not on the boot disk\)', 90), 'Not logged: no folder filesystem')
+        check(q.wait_log(r'\[fstest\] tree SYS:S: \d+ objects', 120), 'Not run: the Startup-Sequence of WB31 through C:SystemFolder')
+        check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench from WB31 through C:SystemFolder')
+        time.sleep(10)
+        check('tree SYS:Devs' not in q.log(), 'Run: the rest of the partition\'s Startup-Sequence')
+        no_bad(q)
+    sh([XDF, hdf, 'read', 'Storage/WB31/folder.txt', got])
+    check(open(got).read().strip() == 'from WB31', 'Not assigned: SYS: to Storage/WB31 (SYS:folder.txt)')
+    quiet('after the assigns')
+    os.remove(alone)
+    def folder_start(tag, folder, what, disks, shot_name, wait):
+        """a Mac startup with the saved record naming Storage/<folder>: the system's S:User-Startup runs
+        from the folder disk; its screen once it stays the same for 45 s below the title bar (within wait
+        seconds), the number of its colours"""
+        put_drives_record(img, drives_record([], 3, 'Storage/' + folder))
+        with Q.Qemu(tag, os.path.join(d, tag), disks) as q:
+            started(q, folder, 0, 'the system folder ' + folder)
+            check(q.wait_log(r'\[fstest\] tree SYS:Prefs/Env-Archive: \d+ objects', 300), 'Not run: S:User-Startup of %s in the folder' % what)
+            path, last, same, t0 = os.path.join(d, shot_name), None, 0, time.time()
+            while same < 3:                            # the desktop: the same screen for 45 s below the title
+                time.sleep(15)                         # bar and its clock (a program that loads for the
+                w, h, rgb = q.screendump(path)         # desktop stands still for less)
+                n = Q.colours((w, h, rgb))
+                now = rgb[3 * w * 16:]
+                same = same + 1 if now == last and n >= 4 else 0
+                check(time.time() - t0 < wait, 'Not settled: the screen of %s within %d s (%d colours)' % (what, wait, n))
+                last = now
+            check('tree SYS:Devs' not in q.log(), 'Run: the Startup-Sequence of the partition instead of the one of %s' % what)
+            no_bad(q)
+        return n
+    notes = []
+    if args.advsp:
+        n = folder_start('sysfolder-cwb', 'CWB-ADVSP', 'ClassicWB', disks, 'classicwb.ppm', 300)
+        notes.append('ClassicWB ADVSP started from Storage/CWB-ADVSP (%d colours on its screen)' % n)
+    else: notes.append('ClassicWB not started (no --advsp image)')
+    if args.os39:
+        os39 = system_copy(args.os39)
+        moved = folder_move(os39, 'Storage/OS39')
+        marked(os39, 'Storage/OS39')
+        n = folder_start('sysfolder-os39', 'OS39', 'OS 3.9', scsi(0, img, snapshot=False) + scsi(1, os39, snapshot=False), 'os39.ppm', 480)
+        os.remove(os39)
+        notes.append('OS 3.9 started from Storage/OS39 of a partition without a system in its root (%d objects moved, %d colours on its screen)' % (moved, n))
+    else: notes.append('OS 3.9 not started (no --os39 image)')
+    return '%d system folders listed; Workbench 3.1 from Storage/WB31 (chosen in the menu, saved), Mini by profile 1 (key 1), WB31 by C:SystemFolder without the folder filesystem; %s' % (len(names), '; '.join(notes))
+
+
+def t_macfolder(args, d):
+    """A system folder on the Mac's HFS partition (docs/drives.md "System folders"). The boot disk has an HFS
+    partition of 16 MB (make out/HD00_512-hfs16.hda). First start, from DH0: with MAC0: writable
+    (cdfs/install.py --write): S:User-Startup copies the system into MAC0:Storage/WB31 (Copy SYS: ALL CLONE:
+    the protection bits go into the handler's metadata files). Second start: Early Startup Control,
+    Hardware Options, Hard Disk Options..., System Folder, Folder...: the picker lists WB31 of Mac:Storage;
+    Use, Save, Boot. After the ColdReboot the drives module makes MAC0 on the filesystem handler of the boot
+    disk (module 3, with WRITE) and FD0 on MAC0:Storage/WB31; the folder's Startup-Sequence runs, its
+    User-Startup writes SYS:folder.txt, Workbench opens with Mac.card. Third start: a Mac startup, the
+    folder from the saved record. On the host: folder.txt in the folder (hfsutils), none on DH0:, the HFS
+    volume clean (fsck_hfs)."""
+    fst = os.path.join(OUT, 'fstest')
+    sh(['make', '-s', '-C', BOOT, 'out/HD00_512-hfs16.hda'])
+    hdf = prep_hdf(args, d, [(fst, 'c/fstest')],
+                   ['IF EXISTS MAC0:Storage/WB31/S/Startup-Sequence', '  echo "on the Mac volume" >SYS:folder.txt',
+                    '  C:fstest TREE SYS:S RAM:s.txt', 'ELSE', '  MakeDir MAC0:Storage', '  MakeDir MAC0:Storage/WB31',
+                    '  Copy SYS: MAC0:Storage/WB31 ALL CLONE QUIET', '  C:fstest TREE MAC0:Storage/WB31/S RAM:copy.txt', 'ENDIF'])
+    sh(PY + [os.path.join(BOOT, 'cdfs', 'install.py'), hdf, '--write'])
+    img = os.path.join(d, 'HD00_512.hda')
+    clone(os.path.join(OUT, 'HD00_512-hfs16.hda'), img)
+    shot = os.path.join(d, 'p.ppm')
+    disks = scsi(0, img, snapshot=False) + scsi(1, hdf, snapshot=False)
+    with Q.Qemu('macfolder-copy', os.path.join(d, 'copy'), disks) as q:
+        m = q.wait_log(r'\[fstest\] tree MAC0:Storage/WB31/S: (\d+) objects, \d+ bytes, 0 problems', 900)
+        check(m, 'Not copied: the system into MAC0:Storage/WB31')
+        nobj = int(m.group(1))
+        time.sleep(5)
+        no_bad(q)
+    part, out = hfs_edit(img, d, [['hls', ':Storage:WB31:S']])
+    check('Startup-Sequence' in out[1], 'Not found: S/Startup-Sequence in the folder on the HFS partition')
+    os.remove(part)
+    def started(q, start):
+        check(q.wait_log(r'\[hdf\] MAC0: unit 8, the Mac volume at block 96, filesystem handler of \d+ bytes from the boot disk\n', 90, start=start), 'Not made: the device node MAC0')
+        check(q.wait_log(r'\[hdf\] FD0: system folder MAC0:Storage/WB31, boot priority 3\n', 30, start=start), 'Not made: the device node of the system folder')
+        check(q.wait_log(r'\[folder\] MAC0:Storage/WB31: volume made', 90, start=start), 'Not attached: the system folder on the Mac volume')
+        check(q.wait_log(r'\[fstest\] tree SYS:S: %d objects' % nobj, 300, start=start), 'Not run: the Startup-Sequence of the folder on the Mac volume')
+        check(q.wait_log(r'SetSwitch on', 300, start=start), 'Not reached: Workbench from the folder on the Mac volume')
+        time.sleep(10)
+        check('tree MAC0:Storage/WB31/S' not in q.log()[start:], 'Run: the Startup-Sequence of DH0: instead of the folder')
+        no_bad(q, start)
+    with Q.Qemu('macfolder', d, disks) as q:
+        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
+        q.mouse_button(1)
+        check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
+        q.mouse_button(0); time.sleep(2)
+        check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
+        time.sleep(1)
+        check(q.click(284, 204, shot), 'Not clicked: Hard Disk Options...')
+        time.sleep(2)
+        n = len(q.log())
+        check(q.click(260, 284, shot), 'Not clicked: System Folder cycle (Folder...)')
+        check(q.wait_log(r'\[bootmenu\] system folders in Storage: 1\n', 30, start=n), 'Not found: 1 system folder in Storage')
+        time.sleep(1)
+        q.screendump(os.path.join(d, 'picker.ppm'))
+        check(q.click(100, 69, shot), 'Not clicked: WB31 in the list')
+        n = len(q.log())
+        check(q.click(111, 355, shot), 'Not clicked: Use (picker)')
+        check(q.wait_log(r'picked WB31', 10, start=n), 'Not chosen: WB31')
+        time.sleep(1)
+        q.screendump(os.path.join(d, 'hard_disk_options.ppm'))
+        n = len(q.log())
+        check(q.click(319, 355, shot), 'Not clicked: Save (Hard Disk Options)')
+        check(q.wait_log(r'\[bootmenu\] system folder: Mac:Storage/WB31\n', 10, start=n), 'Not taken: system folder Mac:Storage/WB31')
+        check(q.wait_log(r'settings saved to block', 20, start=n), 'Not saved: settings')
+        time.sleep(1)
+        check(q.click(111, 355, shot), 'Not clicked: Use (Hardware Options)')
+        time.sleep(1)
+        start = len(q.log())
+        check(q.click(165, 355, shot), 'Not clicked: Boot')
+        m = q.wait_log(r'boot #02', 60, start=start)
+        check(m, 'Not rebooted: no second boot')
+        started(q, m.start())
+        colours = Q.colours(q.screendump(os.path.join(d, 'workbench.ppm')))
+    with Q.Qemu('macfolder-saved', os.path.join(d, 'saved'), disks) as q:
+        started(q, 0)
+    got = os.path.join(d, 'folder.txt')
+    part, _ = hfs_edit(img, d, [['hcopy', '-r', ':Storage:WB31:folder.txt', got]])
+    check(open(got).read().strip() == 'on the Mac volume', 'Not written: SYS:folder.txt into the folder on the HFS partition')
+    check('folder.txt' not in sh([XDF, hdf, 'list', '/']), 'Written: folder.txt on DH0:')
+    fsck_hfs(part)
+    os.remove(part)
+    return 'system copied to MAC0:Storage/WB31 (S: %d objects); chosen in the picker (Mac:Storage), saved; Workbench from the folder disk on the Mac volume (filesystem handler from the boot disk, %d colours), again at the next Mac startup; SYS:folder.txt in the folder, fsck_hfs clean' % (nobj, colours)
 
 
 def t_cpu(args, d):
@@ -2288,7 +2633,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('multiview', 'rom', t_multiview), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites),
          ('release', 'rom', t_release), ('hwprobe', 'rom', t_hwprobe), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
-         ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('hdf', 'rom', t_hdf), ('folder', 'rom', t_folder), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
+         ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('hdf', 'rom', t_hdf), ('folder', 'rom', t_folder), ('sysfolder', 'rom', t_sysfolder), ('macfolder', 'rom', t_macfolder), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
          ('profiles', 'rom', t_profiles), ('paula', 'rom', t_paula),
          ('fpu', 'rom', t_fpu), ('traps', 'rom', t_traps),
          ('cpu', 'bench', t_cpu), ('cpumenu', 'rom', t_cpumenu),
@@ -2303,6 +2648,8 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
 def main():
     ap = argparse.ArgumentParser(description='Builds and runs the qemu test suite.')
     ap.add_argument('--hdf', default=os.environ.get('TEST_HDF'))
+    ap.add_argument('--advsp', default=os.environ.get('TEST_ADVSP'), help='ClassicWB ADVSP volume image (test sysfolder; copied, never modified)')
+    ap.add_argument('--os39', default=os.environ.get('TEST_OS39'), help='OS 3.9 volume image (test sysfolder; copied, never modified)')
     ap.add_argument('-j', type=int, default=3)
     ap.add_argument('--only')
     ap.add_argument('--list', action='store_true')
@@ -2319,9 +2666,12 @@ def main():
     if not args.hdf or not os.path.exists(args.hdf):
         print('Not started: no Workbench volume image (--hdf or TEST_HDF)'); return 2
     tests = [t for t in TESTS if not args.only or t[0] in args.only.split(',')]
+    # macOS: no idle sleep and no system sleep while the suite runs (docs/tests.md "Test suite": Host)
+    if sys.platform == 'darwin' and shutil.which('caffeinate'):
+        subprocess.Popen(['caffeinate', '-i', '-s', '-w', str(os.getpid())], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest paulatest traptest cputest shutdown installer wintest vbrtest chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest paulatest traptest cputest shutdown installer wintest vbrtest sysfolder chkautoinc-test hfscat-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'sysfolder', 'chkautoinc-test', 'hfscat-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

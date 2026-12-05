@@ -592,11 +592,12 @@ static void make_pm(u8 *p, u32 start, u32 count)
 static void patch_map(struct unit *u, u32 off, u32 len, u8 *buf)
 {
 	u8 *p, *q;
-	if (off > 512 || off + len < 1026) return;
+	if (off > 512 || off + len < 1024) return;                /* block 1 is not in the read */
 	p = buf + (512 - off);
+	if (u->macpart) { make_pm(p, u->hstart, u->hcount); return; }
+	if (off + len < 1026) return;                             /* a bare HFS disc is known by block 2 */
 	q = buf + (1024 - off);
-	if (u->macpart) make_pm(p, u->hstart, u->hcount);
-	else if (u->type == 5 && !(p[0] == 'P' && p[1] == 'M') && q[0] == 'B' && q[1] == 'D')
+	if (u->type == 5 && !(p[0] == 'P' && p[1] == 'M') && q[0] == 'B' && q[1] == 'D')
 		make_pm(p, 0, u->blocks << (u->bshift - 9));
 }
 
