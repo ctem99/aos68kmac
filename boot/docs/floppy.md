@@ -15,7 +15,10 @@ There is no floppy hardware; DF0:-DF3: are disk images of 880 KB (ADF, 901120 by
   NSCMD_DEVICEQUERY). Sector I/O is a copy from or to the image. A disk change (insert, eject, write
   protection) counts the change counter and runs the change interrupts at once.
 - Kickstart's disk.resource stays. It reads the drive IDs from the emulated lines, strap mounts DFn:
-  for each drive, and trackdisk.device allocates a unit with AllocUnit as Kickstart's does.
+  for each drive, and trackdisk.device allocates a unit with AllocUnit as Kickstart's does. Under the
+  AROS ROM, whose own trackdisk.device mounts them (no strap does), stage 2 turns that device's RomTag
+  into "dfmount", which mounts DFn: for each drive its disk.resource finds, with AROS's values
+  (stage2.c aros_patch, stage2.S dfm_init).
 - Drives: DF0: and DF1: unless Floppy Options says otherwise (HWINFO[17] bits 20-22: 1-4 drives;
   0 = 2; settings block version 3 [14] bits 4-6).
 - Programs that drive the hardware themselves (trackloaders) find the lines and Paula's disk DMA

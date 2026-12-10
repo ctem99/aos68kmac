@@ -1399,7 +1399,7 @@ def aros_screen(img):
 def t_aros(args, d):
     """the public build's ROM: built without cart/ks.rom (KSROM=rom/aros/aros-rom.bin, its extension image at
     $E00000; out/aros), the test volume at SCSI ID 1: AROS runs its Startup-Sequence; each system requester on the
-    way (DF0 from AddBuffers, IPrefs's screen resets: 3 or 4) answered with Left Amiga (F11) + B, the negative gadget
+    way (IPrefs's screen resets: 2 or 3; analysis/aros-rom.md) answered with Left Amiga (F11) + B, the negative gadget
     (AROS rom/intuition/sysrequest_intern.c: LCOMMAND + IControl ic_ReqFalse); AROS's Workbook with no window,
     screen against tests/ref/aros.ppm.gz (title bar masked: memory figures), no [alert]/[exc]"""
     ao = os.path.join(OUT, 'aros')
@@ -1417,7 +1417,7 @@ def t_aros(args, d):
             if seen == 'req':
                 check(answered < 8, 'Not ending: system requesters (%d answered)' % answered)
                 q.screendump(os.path.join(d, 'req%d.ppm' % (answered + 1)))
-                q.sendkey('f11-b', 100); answered += 1     # held 300 ms: B repeated into the shell (analysis/aros-rom.md)
+                q.sendkey('f11-b', 300); answered += 1     # held as a hand does: no repeat into the shell (analysis/aros-rom.md)
                 time.sleep(3)
             elif seen == 'workbook':
                 break

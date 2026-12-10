@@ -127,7 +127,9 @@ table", at address 0 as on a 68000.
   master enable, WR1 of both channels) before exec lowers the IPL: exec's own level 4 handler cannot clear an SCC
   interrupt that Paula's serial port or serial.device left on.
 - Amiga interrupt level n: while the Amiga table holds exec's handler at $60 + 4n, the interrupt goes
-  through exec's IntVects; when a program put its own handler there, that handler is entered as the
+  through exec's IntVects under Kickstart; under the AROS ROM, whose level handlers clear INTREQ themselves
+  (its server chains do not), its level handler is entered as a program's (vecs.c disp_set); when a
+  program put its own handler there, that handler is entered as the
   CPU enters an autovector (format 0 frame, vector offset $60 + 4n, the SR of the interrupted code
   stacked, the level's IPL; EXTER at IPL 5 so the VIA1 tick can nest, except a program's own level 6
   handler on VBR 0, entered at IPL 6 as on an Amiga: see the stack note below).

@@ -168,16 +168,48 @@ static const u16 aros_fix[] = {
  * its own MMU tables, which replaced the cartridge's: double fault), and in the extension image audio.device and
  * battclock.resource, which the cartridge's replace (trackdisk.device: romdev.c's list) */
 static const char aros_off[][20] = { "mmu", "audio.device", "battclock.resource", "" };   /* no pointers: position independent */
+/* stage2.S aros_blob: the DFn: mount (dfm_init) and the ICR read stubs (aicr_d0, aicr_d1), copied into the free space
+ * (all $FF) at the end of the ROM's 512 KB, in front of its footer at $7FFE8. Returns its address at $F80000, 0 when it
+ * does not fit. Only RomTags must lie in AROS's scanned range (arch/m68k-amiga/boot/start.c: _rom_start to _rom_end, the
+ * end of the code): dfmount's stays where AROS's trackdisk.device had its own. */
+extern const u8 aros_blob[], dfm_init[], dfm_name[], dfm_id[], aicr_d0[], aicr_d1[], aros_blob_end[];
+#define BLOB(sym) (blob + (u32)((sym) - aros_blob))
+static u32 aros_code(u8 *rom)
+{
+	u32 n = (u32)(aros_blob_end - aros_blob), at = 0x7FFE8, i;
+	while (at > 0 && rom[at - 1] == 0xFF) at--;
+	at = (at + 15) & ~15u;
+	if (at + n > 0x7FFE8) return 0;
+	for (i = 0; i < n; i++) rom[at + i] = aros_blob[i];
+	return 0x00F80000u + at;
+}
+/* AROS's trackdisk.device RomTag t (the cartridge's trackdisk.device replaces the device, romdev.c) becomes "dfmount", a
+ * plain RTF_COLDSTART RomTag at its priority whose rt_Init adds DF0:-DF3: as AROS's trackdisk does */
+static void aros_dfmount(u16 *t, u32 blob)
+{
+	u32 v[4];
+	v[0] = (((u32)t[1] << 16) | t[2]) + 26;                      /* rt_EndSkip: behind the tag */
+	v[1] = BLOB(dfm_name); v[2] = BLOB(dfm_id); v[3] = BLOB(dfm_init);   /* rt_Name, rt_IdString, rt_Init */
+	t[3] = (u16)(v[0] >> 16); t[4] = (u16)v[0];
+	t[5] = (u16)(0x0100 | (t[5] & 0xFF));                        /* rt_Flags RTF_COLDSTART, rt_Version kept */
+	t[6] = (u16)(t[6] & 0x00FF);                                 /* rt_Type NT_UNKNOWN, rt_Pri kept */
+	t[7] = (u16)(v[1] >> 16); t[8] = (u16)v[1];
+	t[9] = (u16)(v[2] >> 16); t[10] = (u16)v[2];
+	t[11] = (u16)(v[3] >> 16); t[12] = (u16)v[3];
+}
 
 /* rom: the payload's ROM, 512 KB for $F80000 then the extension image's 512 KB for $E00000. Returns the changes made:
- * 4 bits per aros_fix entry from bit 0, 1 << 20 per RomTag disabled; 0 for a ROM that is not AROS's. */
+ * 4 bits per aros_fix entry from bit 0, 1 << 20 per RomTag disabled, 1 << 24 per ICR read, 1 << 28 for dfmount; 0
+ * for a ROM that is not AROS's. */
 static u32 aros_patch(u8 *rom)
 {
 	const u16 *e;
 	u32 n = 0, sh = 0, half, i;
 	int k, len, nr;
 	u16 *w = (u16 *)rom;
+	u32 blob;
 	if (rom[0x18] != 'A' || rom[0x19] != 'R' || rom[0x1A] != 'O' || rom[0x1B] != 'S') return 0;
+	if (!(blob = aros_code(rom))) puts_("[s2] AROS ROM: no room for its code (DFn: mount, ICR reads)\n");
 	for (e = aros_fix; *e; e += len + 2 + 2 * nr, sh += 4) {
 		const u16 *pat = e + 1, *rep;
 		len = *e & 0xFF; nr = e[len + 1]; rep = e + len + 2;
@@ -189,6 +221,14 @@ static u32 aros_patch(u8 *rom)
 			if (!(*e & AF_ALL)) break;
 		}
 	}
+	/* cia.resource's two ICR reads ("move.b $D00(a0),dN; andi.b #$1F,dN", N = 0, 1): "jsr aicr_dN.l; nop" */
+	for (i = 0; blob && i + 4 <= 0x40000; i++)
+		if ((w[i] & 0xFDFF) == 0x1028 && w[i + 1] == 0x0D00 && w[i + 2] == (0x0200 | ((w[i] >> 9) & 1)) && w[i + 3] == 0x001F) {
+			u32 s = (w[i] & 0x0200) ? BLOB(aicr_d1) : BLOB(aicr_d0);
+			w[i] = 0x4EB9; w[i + 1] = (u16)(s >> 16); w[i + 2] = (u16)s; w[i + 3] = 0x4E71;
+			n += 1u << 24;
+			kv("[s2] AROS ROM: ICR read at ", 0x00F80000u + 2 * i); kv(" -> read-clear stub at ", s); puts_("\n");
+		}
 	for (half = 0; half < 2; half++) {
 		u32 at = half ? 0x00E00000u : 0x00F80000u;
 		u16 *h = w + half * 0x40000;
@@ -204,6 +244,15 @@ static u32 aros_patch(u8 *rom)
 				h[i] = 0;
 				n += 1u << 20;
 				puts_("[s2] AROS ROM: "); puts_(aros_off[k]); kv(" at ", at + 2 * i); puts_(" disabled (cartridge replacement)\n");
+			}
+			if (!half && blob) {
+				const char *a = "trackdisk.device", *b = (const char *)h + (name - at);
+				while (*a && *a == *b) a++, b++;
+				if (*a || *b) continue;
+				aros_dfmount(h + i, blob);
+				n += 1u << 28;
+				kv("[s2] AROS ROM: trackdisk.device RomTag at ", at + 2 * i);
+				kv(" -> dfmount (DFn: mount) at ", BLOB(dfm_init)); puts_("\n");
 			}
 		}
 	}
