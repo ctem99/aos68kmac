@@ -547,8 +547,16 @@ static int on0;                     /* the tick found VBR 0 (vecs_service1): cus
 static void heartbeat(u32 pc, u32 ipl);
 static int fv_seen;
 static volatile u8 in_render, render_due;
-static u16 render_wait, render_gap;
-static u16 render_line;              /* vecs_render: the last frame's first display line (0: none) */
+static u32 render_wait;
+static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
+/* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"), lines: the lines this tick
+ * moved the beam on */
+static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 lines)
+{
+	if ((intreq & intena & 0x0020) && (intena & 0x4000)) ipl = 3;      /* VERTB not taken yet: not now */
+	else render_gap += lines;
+	return render_due && !in_render && ((ipl < 3 && render_gap >= render_line) || ++render_wait > 80);
+}
 
 /* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6, run at 5
  * here so the VIA tick (IPL 6) can always nest; alev: the level of the Amiga vector table's slot */
@@ -723,7 +731,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	 * pace with the wall clock whatever the tick rate: PAL lines 15625/s (783360/15625 = 50.1 VIA
 	 * clocks per line), CIA E-clock 709379 Hz (= 0.9056 VIA clocks, 59347/65536). */
 	{
-		u32 d = via_elapsed(), lines, render = 0, vb;
+		u32 d = via_elapsed(), lines, render = 0;
 		if (d >= 400) ticks_lost_c += d / 200 - 1;      /* held off past the next period: those periods had no tick */
 		/* T2 is 16 bits (83.7 ms): deltas up to 60000 (76 ms) are real time. The old 25 ms clamp
 		 * dropped time whenever a tick was held off longer (e.g. a full redraw in the tick). */
@@ -767,9 +775,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * (cart/vecs.c "Scrolling"). So: a tick that interrupted code below Amiga level 3 with
 		 * VERTB taken and render_line lines gone by since, or one frame (80 ticks) of waiting
 		 * later at the latest (render_wait counts from the frame that made the render due). */
-		vb = (intreq & intena & 0x0020) && (intena & 0x4000);              /* VERTB not taken yet */
-		if (!vb && render_gap < 312) render_gap = (u16)(render_gap + lines);
-		if (render_due && !in_render && ((ipl < 3 && !vb && render_gap >= render_line) || ++render_wait > 80)) {
+		if (render_ok(ipl, lines)) {
 			/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
 			 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
 			 * going; in_render stops a nested tick from rendering. No Amiga interrupt is dispatched
@@ -2520,21 +2526,19 @@ static void ecs_shres_pal(u32 *d, const u32 *s)  /* d[64..127] from the colour r
 }
 /* A line of playfield pixels (0-3; w a multiple of 4, L long aligned) to those colour indexes, a lores
  * pixel (4 bytes) at a time through a table of its 256 pixel combinations. half: the line is shown
- * 2:1 and only the pixels p0 and p2 are made, w / 2 of them. */
+ * 2:1 and only the pixels p0 and p2 are made, w / 2 of them (bytes 0 and 2 of the table's long). */
 static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
 {
 	static u32 t4[256];
-	static u16 t2[256];
 	const u32 *s = (const u32 *)(const void *)L;
 	u32 i, v;
-	if (!t2[0]) for (i = 0; i < 256; i++) {
+	if (!t4[0]) for (i = 0; i < 256; i++) {
 		u32 a = 64 + (((i >> 4) & 3) << 2 | (i & 3)), b = 64 + ((i >> 6) << 2 | ((i >> 2) & 3));
 		t4[i] = a << 24 | b << 16 | (a + 16) << 8 | (b + 16);
-		t2[i] = (u16)(a << 8 | (a + 16));
 	}
 	if (half) {
 		u16 *d = (u16 *)(void *)L;
-		for (; w > 0; w -= 4) { v = *s++; *d++ = t2[(v >> 24 & 0x03) | (v >> 14 & 0x0C) | (v >> 4 & 0x30) | (v << 6 & 0xC0)]; }
+		for (; w > 0; w -= 4) { v = *s++; v = t4[(v >> 24 & 0x03) | (v >> 14 & 0x0C) | (v >> 4 & 0x30) | (v << 6 & 0xC0)]; *d++ = (u16)((v >> 16 & 0xFF00) | (v >> 8 & 0xFF)); }
 	} else {
 		u32 *d = (u32 *)(void *)L;
 		for (; w > 0; w -= 4) { v = *s; *d++ = t4[(v >> 24 & 0x03) | (v >> 14 & 0x0C) | (v >> 4 & 0x30) | (v << 6 & 0xC0)]; s++; }
@@ -3069,7 +3073,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		clut_chk = 1;
 	}
 	firstp = s_firstp; lastp = s_lastp;
-	render_line = firstp > 0 ? (u16)firstp : 0;       /* the tick's wait for the copper's display start */
+	render_line = firstp > 0 ? (u32)firstp : 0;       /* the tick's wait for the copper's display start */
 	renders++;
 	if (!fb || !rgbl) { rec_ok = 0; return; }
 	direct = !clut_own || s_ham ? 0 : !s_multi ? 1 : s_xm ? 2 : 0;          /* 2: the frame CLUT */
