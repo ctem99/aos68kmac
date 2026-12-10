@@ -24,6 +24,8 @@ cart_start:
 	.org	cart_start + 8
 aros_putc_slot:				/* $F00008: the AROS ROM's DebugPutChar jumps here (stage2.c aros_fix) */
 	jmp	aros_putc
+icr_stubs_slot:				/* $F0000E: the ICR read-clear stubs (icr_stubs_a, icr_stubs_b behind it) for the */
+	.long	icr_stubs_a		/* AROS ROM's two ICR reads (stage2.S aicr_d0, aicr_d1) */
 
 	.even
 romtag:

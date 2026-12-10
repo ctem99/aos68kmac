@@ -16,8 +16,9 @@
  *    SCC; 5; 6; and, on the real Mac, 1-3). Every other slot is a stub that jumps to the same slot of the Amiga
  *    table, with the exception frame as the CPU made it.
  *  - Amiga interrupt level n (vecs_service, cart.S l6_handler): while the Amiga table holds at
- *    $60 + 4n the handler it had at start (exec's), the interrupt goes into exec's IntVects as
- *    exec's handler would take it; when a program put its own handler there, that handler is
+ *    $60 + 4n the handler it had at start (exec's) and the ROM is Kickstart, the interrupt goes into
+ *    exec's IntVects as exec's handler would take it; when a program put its own handler there (or the
+ *    ROM is AROS's, whose level handlers clear INTREQ: vecs.c disp_set), that handler is
  *    entered as the CPU would enter it: the exception frame with vector offset $60 + 4n, the SR of
  *    the interrupted code stacked, the IPL of the level.
  *  - Writes into vbr_tab (a program that reads VBR with MOVEC and writes $6C(VBR)): the page is

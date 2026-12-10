@@ -561,14 +561,22 @@ static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
  * stack). Turrican 3's level 6 handler runs on its sound mixer's stack (cart.S ISTACKM), whose 148
  * bytes then ran out: qemu stopped with "DOUBLE MMU FAULT" (2 of 8 runs). On VBR 0 the custom page
  * traps reads, so a raster wait in the handler still sees the beam move (beam_live); on vbr_tab its
- * cells change only in the tick, and the level stays at 5. */
+ * cells change only in the tick, and the level stays at 5.
+ * IntVects directly only under Kickstart (ivec_ks): its level handlers (exec IFINT/DOINT) leave INTREQ to
+ * the handler or to exec's server chain, which clears it after the chain. The AROS ROM's level handlers
+ * (arch/m68k-amiga/kernel/amiga_irq.c Amiga_Level_n, rev 79f9976d5b1a) clear INTREQ themselves around
+ * core_Cause, and its server chain (rom/exec/intservers.c IntServer) does not: entered through IntVects,
+ * VERTB stayed set, the vertical blank servers ran at nearly every tick (about 3700 a second) and the
+ * never-cleared check dropped the bit every 2000 dispatches. There the ROM's own level handler is entered, as a
+ * program's (the line "level n interrupts to a program's handler" names it once per level). */
+static u8 ivec_ks;
 static int disp_set(int b)
 {
 	u32 slot = 24u + alev[b], h = vbr_get((int)slot);
 	static u32 said[8];
 	static u8 said_n;                          /* a program that switches handlers all the time: 16 lines */
 	disp_vec = (u16)(slot * 4);
-	disp_prog = h == vbr_exec_tab[slot] ? 0 : h;
+	disp_prog = h == vbr_exec_tab[slot] && ivec_ks ? 0 : h;
 	disp_sr = (u16)(0x2000 | ((disp_prog && alev[b] == 6 && on0 ? 6 : lev[b]) << 8));
 	if (h & 1) return -1;                      /* no handler a CPU could enter */
 	if (disp_prog && said[alev[b]] != h) {
@@ -1399,6 +1407,7 @@ static COLD void install_diag(void)
 	static const u8 vecs[] = { 2, 3, 4, 5, 6, 7, 8, 10, 11, 14, 24, 31 };
 	u32 i, eb = *(volatile u32 *)4;
 	vbr_init();
+	ivec_ks = *(volatile u32 *)(MM_KS + 0x18) != 0x41524F53u;   /* not "AROS" (disp_set) */
 	for (i = 0; i < sizeof vecs; i++) vbr_set(vecs[i], (u32)exc_hook);
 	vbr_set(4, (u32)movec_hook);     /* illegal instruction: the rerouted MOVEC VBR first (vbr.c vbr_movec) */
 	vbr_set(10, (u32)aline_hook);    /* Line-A: the sites of vbr.c aline_site first, any other A-line word to exc_hook */

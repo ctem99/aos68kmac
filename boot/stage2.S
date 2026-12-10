@@ -226,3 +226,121 @@ mmu_switch:
 	bne.s	9b
 	jmp	0x00F800D2		/* exec ColdStart (coldstart.asm: must be $xx00D2) */
 mmu_switch_end:
+
+/* Code for the AROS ROM (stage2.c aros_patch), copied into the free space at the end of its first 512 KB.
+ * The DFn: mount (dfm_init), entered by AROS's trackdisk.device RomTag, which aros_patch makes a plain RTF_COLDSTART
+ * RomTag "dfmount" (priority 35 kept) with its rt_Init here. AROS's trackdisk.device adds DF0:-DF3: itself
+ * (arch/m68k-amiga/devs/trackdisk/trackdisk_device.c TD_BootNode, rev 79f9976d5b1a), Kickstart's strap does it for its
+ * trackdisk; the cartridge's trackdisk.device (cart/floppy/) replaces AROS's and relies on strap, so under the AROS
+ * ROM there was no DF0: and the Startup-Sequence's "AddBuffers DF0: 15" asked for a volume DF0. This adds one for each unit disk.resource
+ * finds (GetUnitID not DRT_EMPTY) with TD_BootNode's values: 2 heads, 11 blocks per track, 2 reserved, cylinders
+ * 0-79, 10 buffers, boot priority 5 - 10 x unit, DosType 0. Position independent, 68000 code; LVOs from the 3.1
+ * fd files (exec OpenResource -498, OpenLibrary -552, CloseLibrary -414; expansion MakeDosNode -144, AddBootNode
+ * -36; disk GetUnitID -30); the packet as dos/filehandler.h (4 longs, then DosEnvec up to DE_BOOTBLOCKS 19). */
+	.globl	aros_blob, dfm_init, dfm_name, dfm_id, aicr_d0, aicr_d1, aros_blob_end
+	.even
+aros_blob:
+dfm_init:
+	movem.l	%d2-%d3/%a4-%a6, -(%sp)
+	move.l	4.w, %a6
+	lea	dfm_disk(%pc), %a1
+	jsr	-498(%a6)		/* OpenResource("disk.resource") */
+	move.l	%d0, %a5
+	tst.l	%d0
+	beq.w	9f
+	lea	dfm_exp(%pc), %a1
+	moveq	#0, %d0
+	jsr	-552(%a6)		/* OpenLibrary("expansion.library", 0) */
+	move.l	%d0, %a4
+	tst.l	%d0
+	beq.w	9f
+	lea	-96(%sp), %sp		/* the parameter packet: 24 longs */
+	moveq	#0, %d2			/* unit */
+1:	move.l	%d2, %d0
+	move.l	%a5, %a6
+	jsr	-30(%a6)		/* GetUnitID(unit) */
+	addq.l	#1, %d0			/* DRT_EMPTY $FFFFFFFF: no drive */
+	beq.s	3f
+	lea	dfm_pp(%pc), %a0
+	move.l	%sp, %a1
+	moveq	#23, %d0
+2:	move.l	(%a0)+, (%a1)+
+	dbra	%d0, 2b
+	lea	dfm_dfn(%pc), %a0
+	move.l	%d2, %d0
+	lsl.l	#2, %d0
+	add.l	%d0, %a0
+	move.l	%a0, (%sp)		/* "DFn" */
+	lea	dfm_td(%pc), %a0
+	move.l	%a0, 4(%sp)		/* "trackdisk.device" */
+	move.l	%d2, 8(%sp)		/* unit */
+	moveq	#5, %d3
+	move.l	%d2, %d0
+	mulu.w	#10, %d0
+	sub.l	%d0, %d3
+	move.l	%d3, (4 + 15) * 4(%sp)	/* DE_BOOTPRI */
+	move.l	%sp, %a0
+	move.l	%a4, %a6
+	jsr	-144(%a6)		/* MakeDosNode(packet) */
+	tst.l	%d0
+	beq.s	3f
+	move.l	%d0, %a0
+	move.l	%d3, %d0
+	moveq	#0, %d1
+	sub.l	%a1, %a1
+	jsr	-36(%a6)		/* AddBootNode(pri, 0, node, NULL) */
+3:	addq.l	#1, %d2
+	cmp.l	#4, %d2
+	bne.s	1b
+	lea	96(%sp), %sp
+	move.l	%a4, %a1
+	move.l	4.w, %a6
+	jsr	-414(%a6)		/* CloseLibrary(expansion) */
+9:	movem.l	(%sp)+, %d2-%d3/%a4-%a6
+	moveq	#0, %d0
+	rts
+	.even
+dfm_pp:	.long	0, 0, 0, 0		/* DOS name, device name, unit, flags: set per unit */
+	.long	19, 128, 0, 2, 1, 11, 2, 0, 0, 0, 79, 10, 1, 0x00200000, 0x7FFFFFFE, 0, 0, 0, 0, 2
+dfm_dfn:	.asciz	"DF0"
+	.asciz	"DF1"
+	.asciz	"DF2"
+	.asciz	"DF3"
+dfm_td:	.asciz	"trackdisk.device"
+dfm_disk:	.asciz	"disk.resource"
+dfm_exp:	.asciz	"expansion.library"
+dfm_name:	.asciz	"dfmount"
+dfm_id:	.asciz	"dfmount 1.0 (11.12.2026) DFn: for the cartridge's trackdisk.device\r\n"
+	.even
+/* The AROS ROM's ICR reads (stage2.c aros_patch): cia.resource reads ICR through its CIABase hw pointer, Cia_Handler
+ * ("move.b $D00(a0),d0; andi.b #$1F,d0") and SetICR (the same into d1), arch/m68k-amiga/cia/cia_interrupt.c and
+ * seticr.c. An 8520 clears the flags it returns; the cartridge's ICR cell is RAM, so Kickstart's reads become calls
+ * of the cartridge's read-clear stubs (cart.S ICRSTUB, vecs.c patch_icr_reads), and these two do the same: "jsr
+ * aicr_dN.l; nop" in place of the 8 bytes, the stub for the CIA a0 points to (CIA-A $BFE001, else CIA-B $BFD000)
+ * from the table at $F0000E (cart.S icr_stubs_slot: icr_stubs_a, 8 longs, then icr_stubs_b), then the andi.b.
+ * Before, the flags stayed set until the cartridge dropped them after 8 dispatches of the level-2 or level-6
+ * interrupt, and each dispatch ran their handlers again: every key arrived several times, and each CIA-A timer B
+ * underflow (timer.device's E-clock counter) counted several periods. */
+aicr_d0:
+	move.l	%a1, -(%sp)
+	move.l	0x00F0000E, %a1
+	cmpa.l	#0x00BFE001, %a0
+	beq.s	1f
+	lea	32(%a1), %a1
+1:	move.l	(%a1), %a1		/* icr_rd_a_d0 or icr_rd_b_d0 */
+	jsr	(%a1)
+	move.l	(%sp)+, %a1
+	andi.b	#0x1F, %d0
+	rts
+aicr_d1:
+	move.l	%a1, -(%sp)
+	move.l	0x00F0000E, %a1
+	cmpa.l	#0x00BFE001, %a0
+	beq.s	1f
+	lea	32(%a1), %a1
+1:	move.l	4(%a1), %a1		/* icr_rd_a_d1 or icr_rd_b_d1 */
+	jsr	(%a1)
+	move.l	(%sp)+, %a1
+	andi.b	#0x1F, %d1
+	rts
+aros_blob_end:

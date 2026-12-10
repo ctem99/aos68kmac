@@ -31,9 +31,9 @@ executables, unmodified, as the AROS project published them.
 ## What aosmac68k does with them at run time
 
 The files stay unmodified. When aosmac68k starts the AROS ROM on a Macintosh, its loader reads the two
-images into RAM, changes these words of that copy (boot/stage2.c aros_patch, in this repository) and copies
-it to the ROM's addresses; its cartridge (boot/cart/devices/romdev.c) disables trackdisk.device there. The
-changes are made because the Mac has no Amiga chipset:
+images into RAM, changes these words of that copy (boot/stage2.c aros_patch, in this repository), adds code
+in the free space at the end of the main ROM (boot/stage2.S aros_blob) and copies it to the ROM's addresses.
+The changes are made because the Mac has no Amiga chipset:
 
 - arch/m68k-amiga/boot/cpu_detect.S: the four MOVECs to the transparent translation registers become
   NOPs (the cartridge's MMU set-up keeps its own);
@@ -41,8 +41,11 @@ changes are made because the Mac has no Amiga chipset:
 - arch/m68k-amiga/kernel debug output: its character routine jumps to the cartridge's console;
 - arch/m68k-amiga/expansion/configchain.c: no Zorro III configuration read at $FF000000 and no
   motherboard RAM scan above 16 MB;
-- the RomTags of mmu, trackdisk.device, audio.device and battclock.resource are disabled; the
-  cartridge's own modules replace the last three.
+- arch/m68k-amiga/cia (cia_interrupt.c, seticr.c): the two reads of the CIA interrupt control register
+  call the cartridge's routine that clears the flags read, as the chip does;
+- the RomTags of mmu, audio.device and battclock.resource are disabled, and the cartridge's own modules
+  replace the last two; trackdisk.device's RomTag starts the added code that mounts DF0:-DF3: for the
+  cartridge's own trackdisk.device (as AROS's trackdisk.device does).
 
 The code that makes these changes is in this repository (first written 2026-12-10).
 
