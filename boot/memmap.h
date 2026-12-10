@@ -153,10 +153,12 @@ struct mm_rec {
 	u32 n;                        /* extents */
 	u32 nck;                      /* physical RAM ranges below */
 	u32 p96;                      /* bytes of Picasso96 board memory at MM_P96_WIN (0: none) */
-	u32 res[1];
+	u32 ksfree[4];                /* Kickstart pages given to fast RAM (mm_ksgive): bit i of [i / 32], $F80000 + 4 KB * i */
 	u32 ck[16];                   /* the Mac's physical RAM ranges: start, size (ascending) */
 	struct mm_ext x[MM_MAXX];     /* by kind, then ascending logical address */
 };
+
+#define MM_BPHYS(r, log) ((r)->block + ((log) - MM_BLOCK))     /* physical address of logical log in the block */
 
 struct mm_par {
 	u32 chip;                     /* chip RAM bytes (512 KB to 8 MB) */
@@ -235,6 +237,7 @@ MM_FN int mm_layout(struct mm_rec *r, const u32 *ck, int nck, const struct mm_pa
 	u32 p[32], area[4][2], chip = par->chip, b, lo, hi, a, j, k, na = 0, cs, view;
 	int n = 0, i;
 	r->magic = MM_MAGIC; r->version = 1; r->n = 0; r->ext = 0; r->alias = 0;
+	r->ksfree[0] = r->ksfree[1] = r->ksfree[2] = r->ksfree[3] = 0;
 	r->chip = chip; r->fb_lo = par->fb_lo; r->fb_hi = par->fb_hi;
 	r->nck = (u32)(nck > 8 ? 8 : nck);
 	for (i = 0; i < (int)r->nck; i++) { r->ck[2 * i] = ck[2 * i]; r->ck[2 * i + 1] = ck[2 * i + 1]; }
@@ -313,6 +316,34 @@ MM_FN int mm_layout(struct mm_rec *r, const u32 *ck, int nck, const struct mm_pa
 		if (s < e) mm_take(r, p, &n, s, e - s, kind);
 	}
 	return MME_OK;
+}
+
+/* Kickstart pages given to fast RAM (cart/devices/romdev.c: pages wholly inside the modules the port switches off;
+ * cart/vecs.c ks_free at the first start of a Mac boot, relayout at a ColdReboot that lays out again; once per layout):
+ * left out of the block's extent, so that the tables map the zero page there (mm_void: read only in the full tables),
+ * and their physical pages added as fast RAM where the last fast extent ends, or at 16 MB when that is below it, unless
+ * an extent lies there (then they stay unused). Returns the pages, or MM_KSFULL: no room for the extents, r unchanged. */
+#define MM_KSFREE(r, i) ((r)->ksfree[(i) >> 5] >> ((i) & 31) & 1u)
+#define MM_KSFULL 0xFFFFFFFFu
+MM_FN __attribute__((cold)) u32 mm_ksgive(struct mm_rec *r)
+{
+	u32 i, n = 0, log = MM_LOW16, e, a;
+	struct mm_ext *x, *end = r->x + r->n;
+	for (i = 0; i < 128; i++) n += MM_KSFREE(r, i);
+	if (!n) return 0;
+	if (r->n + 2 * n + 1 > MM_MAXX) return MM_KSFULL;
+	for (x = r->x; x < end; x++) {
+		if (x->kind == MMX_BLOCK) x->len = MM_KS - MM_BLOCK;      /* the cartridge's half; Kickstart's pages below */
+		if (x->kind == MMX_FAST && x->log + x->len > log) log = x->log + x->len;
+	}
+	e = log + (n << 12);
+	for (x = r->x; x < end; x++) if (x->log < e && x->log + x->len > log) log = 0;
+	for (a = MM_KS, i = 0; i < 128; i++, a += 0x1000) {
+		e = MM_BPHYS(r, a);
+		if (!MM_KSFREE(r, i)) mm_add(r, a, e, 0x1000, MMX_BLOCK);
+		else if (log) { mm_add(r, log, e, 0x1000, MMX_FAST); log += 0x1000; }
+	}
+	return n;
 }
 
 /* physical address of logical a, 0xFFFFFFFF when nothing is behind it */
@@ -418,8 +449,6 @@ MM_FN int mm_void(struct mm_tab *t, u32 lo, u32 hi, u32 zero, u32 attr)
 	}
 	return MME_OK;
 }
-
-#define MM_BPHYS(r, log) ((r)->block + ((log) - MM_BLOCK))
 
 /* Build the tables of layout r: boot tables (full 0: no write protection, nothing above 16 MB,
  * the alias page, empty pages writable) or full tables (every extent; empty pages read only; the

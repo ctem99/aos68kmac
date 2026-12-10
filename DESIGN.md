@@ -37,8 +37,10 @@ Each entry states what holds now and why. How it works in detail: the code named
   (coldstart.asm 428-441). The Mac layer needs no change to exec: it is $1111, a JMP to the early hook and
   residents with RomTags (boot/cart/cart.S).
 - Kickstart is the stock 3.1 image (40.063), copied to RAM at $F80000. Changes at load time only: the
-  RomTags of modules replaced by Mac-native ones are disabled by name (boot/cart/devices/romdev.c:
-  battclock.resource, audio.device, bootmenu, trackdisk.device), exec's MOVECs to the TT registers are made
+  RomTags of modules replaced by Mac-native ones (battclock.resource, audio.device, bootmenu,
+  trackdisk.device) and of modules for hardware a Mac lacks (scsi.device, card.resource, carddisk.device) are
+  disabled by name (boot/cart/devices/romdev.c), the 4 KB pages wholly inside them become fast RAM (40.063: 3,
+  12 KB; boot/docs/memory.md), exec's MOVECs to the TT registers are made
   NOPs by the early hook, register write sites are rewritten (D4), and the checksum is refitted at a ColdReboot.
 - Mac-native modules are residents of the cartridge (boot/cart/devices/, scsi.c, floppy/), under the
   Kickstart module's name where they replace one.
@@ -65,11 +67,11 @@ Each entry states what holds now and why. How it works in detail: the code named
 - Kickstart's write sites are rewritten at load time by the early hook (boot/cart/vecs.c vecs_early), so that
   they take no trap (D2). Stock Kickstart 40.063 holds 171 `move.w #imm,$DFF09A` sites: the 75 DISABLE
   (`33FC 4000 00DF F09A`) and 86 ENABLE (`33FC C000 00DF F09A`) become `jsr intena_off.l` or
-  `jsr intena_on.l` and a NOP (cart.S). 221 MOVE and CLR sites to plain registers (those custom_write only
+  `jsr intena_on.l` and a NOP (cart.S). 219 MOVE and CLR sites to plain registers (those custom_write only
   stores: chip.c cus_plain) write through the register cells' alias $DFE000 instead, one word changed each: 75
-  with an absolute address, 146 through an address register that holds $DFF000 on every path to them
-  (boot/tests/kssites.py). 134 other MOVE sites to the custom page (83 with an absolute address to a register with
-  side effects, among them the other INTENA writes and the $DFF09C sites, and 51 through an address register)
+  with an absolute address, 144 through an address register that holds $DFF000 on every path to them
+  (boot/tests/kssites.py). 106 other MOVE sites to the custom page (61 with an absolute address to a register with
+  side effects, among them the other INTENA writes and the $DFF09C sites, and 45 through an address register)
   become Line-A sites at each start (vecs.c ks_aline, cart.S aline_hook): one word each. The A-line exception
   carries the write out. Kickstart's CLR sites to such registers and a "(An)"
   source stay on the trap.

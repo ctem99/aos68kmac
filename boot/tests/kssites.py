@@ -25,9 +25,11 @@ write out): "move.w/move.l Dn/An/#imm/d16(As),..." (cart/vbr.c al_word) that the
 - to d16(An), a custom register, An unchanged from a root: in the REGIONS and CALLS the registers with side effects,
   from AL_ROOTS every register. The handler takes the address at each write and completes a write elsewhere too, so
   these need no proof of An, only the evidence that the writes go to the custom page.
-Not taken: an opcode word that is the last word of a page (aline_site refuses it), the other forms (CLR, (An) source).
+Not taken: an opcode word that is the last word of a page (aline_site refuses it), the other forms (CLR, (An) source),
+and every site in a module that cart/devices/romdev.c hides (its hidden[] names; from the RomTag to its rt_EndSkip): its
+code never runs, and the pages wholly inside it read zeros once they are fast RAM (vecs.c ks_free).
 Needs m68k-elf-objdump."""
-import argparse, re, subprocess, sys
+import argparse, os, re, subprocess, sys
 
 BASE = 0x00F80000
 SIDE = {0x024, 0x030, 0x032, 0x058, 0x05A, 0x05E, 0x096, 0x09A, 0x09C, 0x09E,
@@ -40,7 +42,6 @@ REGIONS = {
     0xF88038: 'blitter, sites before the calls', 0xF8FF82: 'vertical blank server (beam registers, COP2LC), sites before A0 becomes a list pointer',
     0xF9BE2E: 'blitter', 0xF9BEE6: 'blitter', 0xF9C334: 'blitter (A4); the branches in end at its RTS',
     0xF9C436: 'blitter (A4)', 0xF9C522: 'blitter (A4)', 0xF9C588: 'blitter (A4)',
-    0xFC53B2: 'trackdisk DSKPT', 0xFC54A6: 'trackdisk DSKPT',
 }
 # calls to a subroutine that returns with An the custom base (sets()): the code after them, as read in the disassembly
 CALLS = {0xF9C2AC: 'bsr $F9C51E (A4)', 0xF9C3A6: 'bsr $F9C584 (A4)', 0xF9C4BE: 'bsr $F9C51E (A4)', 0xF9C4F0: 'bsr $F9C584 (A4)'}
@@ -318,6 +319,21 @@ def al_sites(d, roots, seen, g4):
     return {a: v for a, v in out.items() if a & 0xFFE != 0xFFE}
 
 
+def hidden(rom):
+    """[tag, rt_EndSkip) of each RomTag in the image named in cart/devices/romdev.c hidden[] (exec/resident.h: rt_MatchTag
+    +2, rt_EndSkip +6, rt_Name +14)"""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cart', 'devices', 'romdev.c')).read()
+    names = set(re.findall(r'"([^"]+)"', re.search(r'hidden\[\] = \{(.*?)\};', src, re.S).group(1)))
+    L = lambda x: int.from_bytes(rom[x:x + 4], 'big')
+    out = []
+    for x in range(0, len(rom) - 26, 2):
+        if rom[x:x + 2] == b'\x4a\xfc' and L(x + 2) == BASE + x and BASE <= L(x + 14) < BASE + len(rom):
+            n = L(x + 14) - BASE
+            if rom[n:rom.index(b'\0', n)].decode('latin-1') in names: out.append((BASE + x, L(x + 6)))
+    if not out: raise SystemExit('kssites: none of the modules romdev.c hides found')
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description='Kickstart plain-register write sites for cart/vecs.c patch_plain')
     ap.add_argument('--rom', default='cart/ks.rom')
@@ -383,7 +399,10 @@ def main():
             raise SystemExit('kssites: Line-A root $%X: %s' % (r, i and i[1] + ' ' + i[2]))
         alroots.append((r, r + i[0], An, True))
     al = al_sites(d, alroots, seen, set(order))
-    alo = sorted(al)
+    dead = hidden(rom)
+    live = lambda w: not any(lo <= w < hi for lo, hi in dead)
+    order = [w for w in order if live(w)]
+    alo = sorted(w for w in al if live(w))
     if a.list:
         rows = [(w, sites[w][3], sites[w][1], sites[w][2]) for w in order] + [(w, 'al', al[w][0], al[w][1]) for w in alo]
         text = ''.join('%06X %-4s %-6s %s\n' % (w - BASE, k, mn, ops) for w, k, mn, ops in sorted(rows))

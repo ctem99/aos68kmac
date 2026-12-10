@@ -43,8 +43,8 @@ The changes are made because the Mac has no Amiga chipset:
   motherboard RAM scan above 16 MB;
 - arch/m68k-amiga/cia (cia_interrupt.c, seticr.c): the two reads of the CIA interrupt control register
   call the cartridge's routine that clears the flags read, as the chip does;
-- the RomTags of mmu, audio.device and battclock.resource are disabled, and the cartridge's own modules
-  replace the last two; trackdisk.device's RomTag starts the added code that mounts DF0:-DF3: for the
+- the RomTags of mmu, audio.device, battclock.resource and card.resource are disabled, and the cartridge's own
+  modules replace audio.device and battclock.resource; trackdisk.device's RomTag starts the added code that mounts DF0:-DF3: for the
   cartridge's own trackdisk.device (as AROS's trackdisk.device does).
 
 The code that makes these changes is in this repository (first written 2026-12-10).

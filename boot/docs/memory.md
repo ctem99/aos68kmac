@@ -14,6 +14,7 @@ bench):
 | $000000 | $000000-$1FFFFF | chip RAM (2 MB) |
 | $300000 | $F00000-$FFFFFF, and $300000-$3FFFFF read only | the block: cartridge $F00000, custom chip cells $F4E000, CIA-A cells $F4F000, CIA-B cells $F50000, zero page $F51000, scratch page $F52000, boot tables $F53000, full tables $F57000-$F7EFFF, handoff page $F7F000, Kickstart $F80000 |
 | $200000, $400000 up | $200000-$2FFFFF and $400000-$9FFFFF, then $C00000-$DBFFFF, then 16 MB up | fast RAM; the second range is exec's $C00000 memory (whole 256 KB blocks), only when RAM is left after the first |
+| $3B6000-$3B7FFF, $3C5000-$3C5FFF | after the last fast RAM (64 MB: $4440000-$4442FFF) | fast RAM: the Kickstart pages of the modules switched off (below) |
 
 - The custom chip page $DFF000 and the CIA pages $BFE000/$BFD000 map the cells in the block, with
   writable aliases $DFE000, $DFD000, $DFC000 ($DFA000: page 0; $DFB000: the cartridge's vector table).
@@ -31,6 +32,18 @@ bench):
   decodes (CIA-A is selected while A12 is low, CIA-B while A13 is low), is a page of RAM in the block
   (cart/link.ld cia_none_page): a supervisor stack that reaches it (Turrican 3 under WHDLoad 18.2,
   SSP $BFF008) takes exception frames there.
+- Kickstart pages given to fast RAM: cart/devices/romdev.c switches Kickstart modules off by name (the ones
+  the cartridge replaces, and scsi.device, card.resource and carddisk.device, for hardware a Mac does not have).
+  Every 4 KB page lying wholly inside one of them, from its RomTag to its rt_EndSkip (and its rt_Init there;
+  no other module's RomTag or rt_Init in the page), is left out of the block's extent and its physical page
+  added to fast RAM after the end of the last fast extent (memmap.h mm_ksgive; the layout record keeps the
+  pages, ksfree, for every later layout). The Kickstart address of such a page then maps the zero page and reads
+  as 0, which is what the checksum is refitted with. Found by a RomTag scan of the running ROM at the first
+  start of a Mac boot (vecs.c ks_free, which also builds the boot tables again), so it holds for any 3.1
+  ROM; not under the AROS ROM. 40.063: 3 pages, 12288 bytes ($FB6000-$FB7FFF in scsi.device,
+  $FC5000-$FC5FFF in trackdisk.device; the other modules hold no whole page); the same rule on the 40.068
+  ROM file: 3 pages too ($F88000-$F89FFF, $FCC000-$FCCFFF). Kickstart's write sites inside these modules are not rewritten
+  (tests/kssites.py leaves them out).
 - The cold start: stage 2 builds the layout record (handoff page $F7FC00) and the boot tables, and
   takeover copies cartridge, tables, handoff page and Kickstart into the block (the payload buffer
   first moves out of the way when it overlaps the block), switches translation on from the handoff
