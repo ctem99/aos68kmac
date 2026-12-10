@@ -560,7 +560,7 @@ static void rnd_nocache(u32 scr, int nm)
  * frames down a line each and back up, then 24 sideways a pixel each and back, then the first again with bit 1 of
  * the rolling band cell set (diag.h D_RND_BAND: no reuse, each frame a full redraw on the M bits; the A/B); the
  * renderer's time per frame (not per render: a costly frame takes fewer renders), the median of three groups of
- * eight, and of the first two the renders the extension reused (diag.h D_RND_SCROLL), the rows it moved
+ * eight (the three also on a line of their own, which tests/run.py does not take as a value), and of the first two the renders the extension reused (diag.h D_RND_SCROLL), the rows it moved
  * (D_RND_SCRROWS) and the rows drawn. Then the offset (4, 2), then (5, 2) and (5, 3) a frame each (reused: sideways,
  * then down) against a full redraw of (5, 3) (bit 0 of the cell set, the rolling band, which turns the reuse off; the
  * offset moved to (5, 4) and back): the Mac screen's rows whose sums differ, 0 when the reused rows are right. */
@@ -600,6 +600,8 @@ static void rnd_scroll(u32 id, u32 depth, u32 w, u32 h, int nm)
 		}
 		if (k == 2) band_on(0);
 		else { if (a_sc) reused += R32(a_sc) - s0; if (a_mv) moved += R32(a_mv) - m0; }
+		if (ng == 3)                                                    /* the groups in their order (not a value) */
+			P(S_SP_RNDGRP, T(nm), T(k == 2 ? S_SPK_SCROLLNO : k ? S_SPK_SCROLLX : S_SPK_SCROLL), c2us(gv[0]), c2us(gv[1]), c2us(gv[2]), T(S_SPU_US_F));
 		if (ng) P(S_SP_RND, T(nm), T(k == 2 ? S_SPK_SCROLLNO : k ? S_SPK_SCROLLX : S_SPK_SCROLL), c2us(median(gv, ng)), T(S_SPU_US_F));
 	}
 	P(S_SP_RNDREUSE, T(nm), T(S_SPK_SCROLL), reused, rend, moved, drawn);

@@ -547,7 +547,8 @@ static int on0;                     /* the tick found VBR 0 (vecs_service1): cus
 static void heartbeat(u32 pc, u32 ipl);
 static int fv_seen;
 static volatile u8 in_render, render_due;
-static u16 render_wait;
+static u16 render_wait, render_gap;
+static u16 render_line;              /* vecs_render: the last frame's first display line (0: none) */
 
 /* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6, run at 5
  * here so the VIA tick (IPL 6) can always nest; alev: the level of the Amiga vector table's slot */
@@ -722,7 +723,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	 * pace with the wall clock whatever the tick rate: PAL lines 15625/s (783360/15625 = 50.1 VIA
 	 * clocks per line), CIA E-clock 709379 Hz (= 0.9056 VIA clocks, 59347/65536). */
 	{
-		u32 d = via_elapsed(), lines, render = 0;
+		u32 d = via_elapsed(), lines, render = 0, vb;
 		if (d >= 400) ticks_lost_c += d / 200 - 1;      /* held off past the next period: those periods had no tick */
 		/* T2 is 16 bits (83.7 ms): deltas up to 60000 (76 ms) are real time. The old 25 ms clamp
 		 * dropped time whenever a tick was held off longer (e.g. a full redraw in the tick). */
@@ -752,15 +753,23 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			if (frames_c % render_div == 0) render = 1;
 		}
 		ci_apply(vpos_c);
-		if (render) { render_due = 1; render_wait = 0; }
+		if (render) { if (!render_due) render_wait = 0; render_due = 1; render_gap = 0; }
 		/* Draw after graphics' VBlank server has run, not in the frame's first tick: for an
 		 * interlaced view it loads COP2LC (LOF/SHF list) only while the beam is still above the
 		 * display's top line (graphics/c/misc.asm _vbasm, "too far?": ~21 lines, 1.3 ms), and a
 		 * redraw in front of it took longer than that at 68040 speed, so laced screens never came
-		 * up. So: a tick that interrupted code below Amiga level 3 with VERTB no longer pending,
-		 * or one frame (80 ticks) later at the latest. */
-		if (render_due && !in_render &&
-		    ((ipl < 3 && !((intreq & intena & 0x0020) && (intena & 0x4000))) || ++render_wait > 80)) {
+		 * up. And only as many lines after VERTB was taken as the frame's display starts below the
+		 * top (render_line): on an Amiga the copper reads the plane pointers there, and a program
+		 * woken by the vertical blank (WaitTOF) changes its copper list before that. The renderer
+		 * reads the copper list when it draws; drawn in the middle of such a change (graphics'
+		 * ScrollVPort writes the planes' pointer moves one by one, $F86162-$F86208 in 40.063) it
+		 * showed a frame with half the planes moved, whose lines no scroll reuse could match
+		 * (cart/vecs.c "Scrolling"). So: a tick that interrupted code below Amiga level 3 with
+		 * VERTB taken and render_line lines gone by since, or one frame (80 ticks) of waiting
+		 * later at the latest (render_wait counts from the frame that made the render due). */
+		vb = (intreq & intena & 0x0020) && (intena & 0x4000);              /* VERTB not taken yet */
+		if (!vb && render_gap < 312) render_gap = (u16)(render_gap + lines);
+		if (render_due && !in_render && ((ipl < 3 && !vb && render_gap >= render_line) || ++render_wait > 80)) {
 			/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
 			 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
 			 * going; in_render stops a nested tick from rendering. No Amiga interrupt is dispatched
@@ -2942,7 +2951,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * when it is switched back out, force one full redraw (background fill and CLUT included). */
 	{
 		static u32 rtg_was;
-		if (RTGINFO[6]) { rtg_shadow(!rtg_was); rtg_was = 1; rec_ok = 0; return; }
+		if (RTGINFO[6]) { rtg_shadow(!rtg_was); rtg_was = 1; rec_ok = 0; render_line = 0; return; }
 		if (rtg_was) { rtg_was = 0; last_sig = 0; lastbg = 0xffffffff; clut_valid = 0; }   /* new signature -> full redraw */
 	}
 	/* the status overlay switched on or off: the screen filled with the background (also rows the picture leaves, which
@@ -3060,6 +3069,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		clut_chk = 1;
 	}
 	firstp = s_firstp; lastp = s_lastp;
+	render_line = firstp > 0 ? (u16)firstp : 0;       /* the tick's wait for the copper's display start */
 	renders++;
 	if (!fb || !rgbl) { rec_ok = 0; return; }
 	direct = !clut_own || s_ham ? 0 : !s_multi ? 1 : s_xm ? 2 : 0;          /* 2: the frame CLUT */
