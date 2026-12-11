@@ -135,17 +135,17 @@ RELEASE=1 (nm):
 
 | Address | Part | Development | RELEASE=1 |
 |---|---|---|---|
-| $F00000 | cartridge code and constants (cart_start to ks_data) | 180,644 | 160,304 |
+| $F00000 | cartridge code and constants (cart_start to ks_data) | 182,352 | 162,008 |
 | | the ROM data area (ks_data, filled at image time) | 480 | 480 |
 | | data (cart_data to cart_data_end, .cartbss with it) | 400 | 376 |
-| | bss (to cart_bss_end) | 44,104 | 42,288 |
+| | bss (to cart_bss_end) | 44,108 | 42,296 |
 | | data copy for ColdReboot (cart_copy) | 400 | 376 |
 | | RAM log ring (blog_buf, vecs.h BLOG_SIZE) | 32,768 | 32,768 |
 | | crash record (crash_buf, crash.c struct crec) | 16,448 | 16,448 |
-| | alignment (16-byte steps, then to the page) | 3,284 | 912 |
-| $F44000 (RELEASE=1 $F3E000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
-| $F45000 (RELEASE=1 $F3F000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
-| $F46000 (RELEASE=1 $F40000) | pages holding nothing, up to $F4D000 | 28,672 (7 pages) | 53,248 (13 pages) |
+| | alignment (16-byte steps, then to the page) | 1,572 | 3,288 |
+| $F44000 (RELEASE=1 $F3F000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
+| $F45000 (RELEASE=1 $F40000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
+| $F46000 (RELEASE=1 $F41000) | pages holding nothing, up to $F4D000 | 28,672 (7 pages) | 49,152 (12 pages) |
 | $F4D000 | .hibss (vecs.h HIBSS), of 3,072 | 2,988 | 2,988 |
 | $F4DC00 | the Mac ROM's exception vectors (memmap.h MM_ROMVEC) | 1,024 | 1,024 |
 | $F4E000 | custom chip cells, CIA-A cells, CIA-B cells, zero page, scratch page | 20,480 | 20,480 |
@@ -154,7 +154,7 @@ RELEASE=1 (nm):
 | $F7F000 | handoff page | 4,096 | 4,096 |
 | $F80000 | Kickstart (12,288 of it, 3 pages, given to fast RAM: "Memory layout") | 524,288 | 524,288 |
 
-The cartridge's room (cart_room, the build's "bytes free" line): 31,952 bytes, RELEASE=1 54,144. None of the
+The cartridge's room (cart_room, the build's "bytes free" line): 30,240 bytes, RELEASE=1 52,432. None of the
 block is in exec's lists but the 3 Kickstart pages.
 
 ### Kickstart, the extension and the boot shell
