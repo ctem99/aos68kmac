@@ -2276,7 +2276,15 @@ static u32 exec_alloc(u32 size, u32 req)
 }
 static COLD void rnd_alloc(void)
 {
-	u32 m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP, 0x0005), t, n = sizeof(struct rtab);
+	u32 m, t, n = sizeof(struct rtab);
+#ifdef BLITCHECK
+	{
+		extern u32 bc_buf, bc_size;                      /* chip.c blit_check: the cross-check build's copies of D */
+		bc_buf = exec_alloc(0x00100000u, 0x0001); bc_size = bc_buf ? 0x00100000u : 0;
+		puts_("[blitcheck] cross-check build: "); dec_(bc_size); puts_(" bytes for the copies at $"); hex(bc_buf, 8); puts_("\n");
+	}
+#endif
+	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP, 0x0005);
 	t = exec_alloc(n + (m ? sizeof(struct xmt) : EV_OWN), 0x10001);
 	if (!t) {
 		puts_("[vecs] no memory for the renderer's tables: nothing drawn\n");
