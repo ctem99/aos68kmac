@@ -129,11 +129,11 @@ changed HWProbe leaves the figures as they are; what the measurement holds besid
 
 | Image | Free chip | Free fast | Largest fast block | Spread (chip, fast) |
 |---|---|---|---|---|
-| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,209,864 | 54,800,352 | 0, 512 |
-| bench: -kernel (as wb_bench) | 2,078,904 | 62,209,896 | 53,751,776 | 0, 512 |
-| release: RELEASE=1, single image | 2,078,904 | 62,212,248 | 54,800,352 | 0, 0 |
+| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,226,728 | 54,800,352 | 0, 512 |
+| bench: -kernel (as wb_bench) | 2,078,904 | 62,226,760 | 53,751,776 | 0, 512 |
+| release: RELEASE=1, single image | 2,078,904 | 62,228,600 | 54,800,352 | 0, 0 |
 | aros: the AROS ROM (Workbook) | 2,043,688 | 62,789,528 | 54,263,776 | 0, 1,792 |
-| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,858,936 | 54,800,352 | 0, 0 |
+| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,875,288 | 54,800,352 | 0, 0 |
 
 Taken after the renderer's tables moved into exec memory (cart/vecs.c rnd_alloc: 18,592 bytes of fast RAM
 at resident init), RAM 2, RAM 4 (MacFileSystem's smaller code: the macfs image), RAM 7 (no change at the
