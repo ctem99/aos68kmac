@@ -1712,6 +1712,8 @@ enum {
 	S_DX_MOVE16, S_SPK_FULL_NOM16, S_SPI_R_FILL_NOM16, S_SPI_R_COPY_NOM16,
 	/* G11: the c2p shortcut (diag.h D_FN_C2P; SPEED's c2p frames on the lores 256-colour screen) */
 	S_DX_FN_C2P, S_SPK_C2P, S_SPK_C2P_SC, S_SPI_C2P, S_SPK_C2P_PROG, S_SPK_C2P_SHORT, S_SP_C2PCHK, S_SP_R_NOC2P,
+	/* RAM 1: WAITTASK and ECHO (tests/run.py ramfree: waits for the desktop's process, says it is done) */
+	K_WAITTASK, S_WT_TASK, S_WT_LATE, S_WT_FOUND, K_ECHO,
 	S__COUNT
 };
 extern const char *const str_tab[S__COUNT];
