@@ -8,8 +8,18 @@ bench command. Index: ../README.md.
     make test TEST_HDF=<hdf>              # = python3 -I tests/run.py --hdf <hdf>
     python3 -I tests/run.py --list        # tests and their boot path
     python3 -I tests/run.py --hdf <hdf> --mem 8 --only wb_rom   # every qemu run with that many MB of RAM (default 64)
+    python3 -I tests/run.py --hdf <hdf> --chip 4          # every boot with 4 MB of chip RAM (1, 2, 4 or 8; default Automatic, 2 MB)
 
 <hdf>: a Workbench 3.1 volume image with Picasso96 2.0 (copied for each test, never modified).
+
+--chip MB: on the Mac ROM path every settings block a test writes holds that chip RAM size, manual (block [14]
+bits 13-15, AUTO_CHIPRAM out of the automatic mask; a test that checks the mask stage 2 prints expects it so), and
+an image without a block gets one with every other setting Automatic (out/tests/chip<MB>/: copies of the boot
+images; the single images get the block after make single); on the -kernel bench qemu's command line gets
+`-append chipram=<MB>` (see "Bench"). A test passes only when every serial log's first cartridge layout line shows
+the size ("chip RAM 4096 KB (exec: 4096 KB)", cart/vecs.c add_fast_ram; release builds print none). A boot that
+chooses Optimal Settings or another size afterwards (auto, profiles) lays out again at its ColdReboot, as it
+should. Results: memory.md "Memory Options".
 
 ### Test volume
 
@@ -225,4 +235,6 @@ The same image on qemu with the real ROM:
 
 On the -kernel bench (`-kernel out/vecs.elf`, no Mac ROM, no boot settings) the chip set presented is the
 build's; `-append chipset=ocs`, `chipset=ecs` or `chipset=aga` presents that one (cart/vecs.c bootinfo), as
-the Early Startup Control's Chip Set entry does on a Mac.
+the Early Startup Control's Chip Set entry does on a Mac. `chipram=1`, `2`, `4` or `8` lays out that many MB of chip
+RAM instead of 2 (cart/vecs.c kernel_layout; 2 MB when it does not fit the RAM, with a console line), as the
+Memory Options' Chip RAM entry does; several keys are separated by a space (`-append "chipset=ecs chipram=4"`).
