@@ -163,7 +163,7 @@ RELEASE=1 (nm):
 
 The cartridge's room (cart_room, the build's "bytes free" line): 37,296 bytes, RELEASE=1 59,104 (the
 renderer's tables are in exec memory, cart/vecs.c rnd_alloc; the Hardware Diagnostic and the file
-search are the menu module's, docs/bootmenu.md; the blitter's copy fast path, CN1, takes 1,712). None of the
+search are the menu module's, docs/bootmenu.md; the blitter's copy fast path, CN1, about 1.7 KB). None of the
 block is in exec's lists but the 3 Kickstart pages.
 
 ### Kickstart, the extension and the boot shell
