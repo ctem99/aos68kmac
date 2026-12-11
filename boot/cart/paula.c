@@ -15,11 +15,15 @@
  *    again and raises the interrupt again, so a player writes the next buffer (or the loop) in the
  *    interrupt or after the start (WinUAE does both one word earlier, at the fetch of the last word).
  *    1->0 stops the channel.
- *  - manual (DMA off): an AUDxDAT write to an idle channel whose interrupt request is clear starts it
- *    and raises the interrupt; each time the channel takes a word it raises the interrupt again, and
- *    it takes the next word once the CPU has written AUDxDAT and cleared the request (in either
- *    order). Out of words with the request clear it plays AUDxDAT again, as Paula does; with the
- *    request still set it waits, and goes idle after 20 ms (WinUAE states 0, 2, 3: at once).
+ *  - manual (DMA off): an AUDxDAT write to an idle channel starts it and raises the interrupt, at
+ *    once with the request clear, else when the CPU clears the request; each time the channel takes a
+ *    word it raises the interrupt again, and it takes the next word once the CPU has written AUDxDAT
+ *    and cleared the request (in either order). Out of words with the request clear it plays AUDxDAT
+ *    again, as Paula does; with the request still set it waits, and goes idle after 20 ms (WinUAE
+ *    states 0, 2, 3: at once). The write is remembered (dw), as WinUAE's dat_written starts state 0
+ *    only with no request (audio.cpp audio_state_channel2 case 0, b6d970ca435f): a program that writes
+ *    the word and then clears the request (bench/paulatest C2) and answered after the channel had gone
+ *    idle found it idle with the request set, its clear started nothing, and no request came again.
  *  - AUDxVOL: bits 0-6, above 64 = 64. AUDxPER and AUDxVOL apply from the next output sample.
  *  - ADKCON attach (USExVy bit x, USExPy bit x+4): channel x is silent and its DMA words set channel
  *    x+1's volume (bits 0-6) or period, one word per 2 periods; with both bits the words alternate
@@ -119,6 +123,15 @@ static void man_take(struct pch *p, int c)
 	}
 }
 
+/* manual mode: an idle channel starts with the word the CPU wrote to AUDxDAT once the request is clear */
+static void man_start(struct pch *p, int c)
+{
+	if (!p->dw || (intreq & (0x80 << c))) return;
+	p->mode = P_MAN; p->dw = 0; p->starved = 0; p->idle_clk = 0;
+	mq_push(p, CR(0x0AA + c * 16));
+	raise_irq(c);
+}
+
 /* ---- custom_write (CPU context, called at IPL 7) ---- */
 void paula_dmacon(u16 old, u16 now)
 {
@@ -126,6 +139,7 @@ void paula_dmacon(u16 old, u16 now)
 	for (c = 0; c < 4; c++) {
 		struct pch *p = &pc[c];
 		int was = (old & 0x200) && (old & (1 << c)), is = (now & 0x200) && (now & (1 << c));
+		p->dw = 0;                              /* a manual word from before DMA starts nothing (paula_ack) */
 		if (is && !was) {
 			p->mode = P_DMA; p->mq_r = p->mq_w; p->mrun = 0; p->mb = 0;
 			p->frac = 0; p->alt = 0; p->mlast = 0;
@@ -142,18 +156,21 @@ void paula_reg(u32 off, u16 v)          /* AUDxPER, AUDxVOL, AUDxDAT; the cell i
 	case 6: p->per = v ? v : 65536; break;
 	case 8: v &= 127; p->vol = v > 64 ? 64 : v; break;
 	case 10:
-		if (p->mode == P_IDLE && !(intreq & (0x80 << c))) {
-			p->mode = P_MAN; p->dw = 0; p->starved = 0; p->idle_clk = 0;
-			mq_push(p, v);
-			raise_irq(c);
-		} else if (p->mode == P_MAN) { p->dw = 1; man_take(p, c); }
+		if (p->mode == P_DMA) break;
+		p->dw = 1;
+		if (p->mode == P_IDLE) man_start(p, c);
+		else man_take(p, c);
 		break;
 	}
 }
 void paula_ack(u16 v)                   /* INTREQ write clearing AUDx requests */
 {
 	int c;
-	for (c = 0; c < 4; c++) if ((v & (0x80 << c)) && pc[c].mode == P_MAN) man_take(&pc[c], c);
+	for (c = 0; c < 4; c++)
+		if (v & (0x80 << c)) {
+			if (pc[c].mode == P_MAN) man_take(&pc[c], c);
+			else if (pc[c].mode == P_IDLE) man_start(&pc[c], c);
+		}
 }
 static inline int busy_now(void)
 {
