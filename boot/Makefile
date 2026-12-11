@@ -31,6 +31,10 @@ CFLAGS += $(if $(filter 1,$(KEYLOG)),-DKEYLOG)
 # every access to the CD32 Akiko registers at $B80000 on the console (cart/akiko.c)
 AKIKO ?=
 CFLAGS += $(if $(AKIKO),-DAKIKO=$(AKIKO))
+# make RNDLAPS=1: test build whose renderer clocks its line loop's parts as well (cart/diag.h D_RND_LPARTS; HWProbe SPEED
+# prints them; about 1.8 us a lap in qemu, three to ten a line; run as docs/diagnostics.md "Speed set" says, then make)
+RNDLAPS ?=
+CFLAGS += $(if $(filter 1,$(RNDLAPS)),-DRNDLAPS)
 # Output directory and chip set. "make" = $(O)/ with the AGA chip set presented (Alice/Lisa ids,
 # -DCHIPSET_AGA); "make ocs" = the same sources with the OCS chip set: a separate BlueSCSI image,
 # out/ocs/HD00_512.hda (and out/ocs/vecs.elf).
@@ -602,6 +606,17 @@ out/vbrtest: bench/vbrtest.c bench/mkhunk.py stage2.ld out/vbrtest.cmd | out
 	$(OBJCOPY) -O binary out/vbrtest.elf out/vbrtest.bin
 	$(PY) bench/mkhunk.py out/vbrtest.bin $@
 .PHONY: vbrtest
+
+# bench/beamtest: the programmable beam (cart/vecs.c beam_set): BEAMCON0, HTOTAL, VTOTAL; run by tests/run.py beam
+beamtest: out/beamtest
+out/beamtest: CF = -mpcrel -fomit-frame-pointer
+out/beamtest: bench/beamtest.c bench/mkhunk.py stage2.ld out/beamtest.cmd | out
+	$(CCMD) $(DEP) -c bench/beamtest.c -o out/beamtest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/beamtest.elf out/beamtest.o
+	$(CHKBIN) out/beamtest.elf
+	$(OBJCOPY) -O binary out/beamtest.elf out/beamtest.bin
+	$(PY) bench/mkhunk.py out/beamtest.bin $@
+.PHONY: beamtest
 
 # bench/traptest: an instruction that traps twice in the write trap (cart/chip.c trace_one) on VBR 0;
 # run it from S:User-Startup (one-hunk build as crashtest)
