@@ -1895,12 +1895,17 @@ static COLD void boot_settings(void)
 }
 
 /* chip set changed while programs run (vbr.c rec_take: a program record's Chip Set at the takeover, the boot's at the
- * return): what a start derives from the chip set follows (vecs_init): DENISEID, Lisa's BPLCON3/BPLCON4 when AGA comes
+ * return): what a start derives from the chip set follows (vecs_init): the beam (beam_set), DENISEID, Lisa's BPLCON3/BPLCON4 when AGA comes
  * in, and on 8-bit DAFB video who loads the CLUT (clut_own), with the RGB332 CLUT back for OCS and ECS */
 void chip_live(int set)
 {
 	int was = chip_aga;
+	u16 sr;
 	chip_select(set);
+	/* the beam: OCS has no BEAMCON0 (PAL), ECS and AGA take the BEAMCON0 written last (the Workbench's may be NTSC) */
+	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
+	beam_set();
+	__asm__ volatile("move.w %0,%%sr" :: "d"(sr) : "memory");
 	CW(0x07C) = chip_aga ? 0x00F8 : chip_ecs ? 0xFFFC : 0x0009;
 	if (chip_aga && !was) { CW(0x106) = 0x0C00; CW(0x10C) = 0x0011; }
 	if (clut_dafb) { clut_own = chip_aga; if (!clut_own) clut_rgb332(); }
