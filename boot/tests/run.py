@@ -112,7 +112,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              puts no more than its 60-byte frame below sp; an ICR read clears CIA-B TB; a level 6
              handler written at $78 runs at IPL 6; CIA-B TB polled at IPL 6 (ICR) and 7
              (INTREQR) underflows; a one-shot polled after a 52 ms gap is
-             seen in its window; MOVE16 and TAS into the custom page and page 0, a long
+             seen in its window; CIA-B's TOD read across carries never below the read before (the
+             8520's read latch); MOVE16 and TAS into the custom page and page 0, a long
              across the custom page's start, TAS there on VBR 0 and MOVEM.W of ICR write
              and read the bytes expected; after a
              SERPER write the program goes on (no SCC interrupt storm)
@@ -1086,7 +1087,9 @@ def t_traps(args, d):
     (analysis/gap-plan.md G5a, cart/cart.S aline_hook): eight writes made sites, each right by the cells it wrote (a plain
     register, INTENA through custom_write, word, long, immediate, an address register, a d16(As) source word and long
     (G5b), the CCR, RAM, supervisor mode),
-    counted, on VBR 0 too (slot $28 guarded) with another A-line word passed on to the handler at $28, put back; after a SERPER write on the Mac ROM start (console on
+    counted, on VBR 0 too (slot $28 guarded) with another A-line word passed on to the handler at $28, put back; CIA-B's TOD read
+    HI, MID, LO across 16 carries on the Amiga table and on VBR 0 at IPL 5 and 7: no value below the one before (the 8520's read
+    latch, vecs.c tod_hi; analysis/gap-plan.md P10); after a SERPER write on the Mac ROM start (console on
     SCC channel B) the program goes on (devices/serial.c macser_irq, Tx IP reset by RR0)"""
     import re
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'traptest'), 'c/traptest')], ['traptest'])
@@ -1119,6 +1122,14 @@ def t_traps(args, d):
         check(m, 'Not run: traptest CIA-B TB poll after a gap')
         check(m.group(1) != '-', 'Not timed: traptest busy loop (CIA-B TB did not count at IPL 7)')
         check(m.group(1) == 'y', 'Not seen: CIA-B TB below $3000 after a 52 ms gap (the gap counted in one step past 0)')
+        m = q.wait_log(r'\[traptest\] TOD read across carries \(CIA-B HI, MID, LO\): Amiga table at IPL 5 (\d+) carries, (\d+) below the read before; '
+                       r'VBR 0 at IPL 5 (\d+) carries, (\d+) below; VBR 0 at IPL 7 (\d+) carries, (\d+) below', 60)
+        check(m, 'Not run: traptest TOD read across carries')
+        tod = [(w, int(m.group(2 * i + 1)), int(m.group(2 * i + 2))) for i, w in enumerate(('on the Amiga table', 'on VBR 0 at IPL 5', 'on VBR 0 at IPL 7'))]
+        bad = ['%s %d carries' % (w, c) for w, c, n in tod if c < 16]
+        check(not bad, 'Not counted: CIA-B TOD %s (16 wanted)' % ', '.join(bad))
+        bad = ['%s %d' % (w, n) for w, c, n in tod if n]
+        check(not bad, 'Not latched: CIA-B TOD values below the read before (a carry between the reads; vecs.c tod_hi) %s' % ', '.join(bad))
         m = q.wait_log(r'\[traptest\] MOVE16 into the custom page: (\w), TAS there: (\w); into page 0: (\w), TAS there: (\w); long across into the custom page: (\w); TAS on the custom page on VBR 0: (\w); MOVEM.W of ICR: TB seen (\w), cleared (\w)', 30)
         check(m, 'Not run: traptest fault contract steps (MOVE16, TAS, misaligned, MOVEM)')
         p1 = ['MOVE16 into the custom page', 'TAS on the custom page', 'MOVE16 into page 0', 'TAS on page 0',
@@ -1146,7 +1157,7 @@ def t_traps(args, d):
         time.sleep(3)
         no_bad(q)
         use = istack_use(q)
-    return ('interrupt stack deepest %s bytes; ' % use) + 'IPL after the instruction that trapped twice: 0; LOF with LACE: both values; %d bytes below sp for a trapped write; ICR cleared by a read; level 6 handler at IPL 6; CIA timers count at IPL 6-7; timer window seen after a gap; MOVE16, TAS, a long across a page start, MOVEM.W of ICR right; M bit right at the start and in user mode (16 of 16); Line-A sites right (16 checks)' % below
+    return ('interrupt stack deepest %s bytes; ' % use) + 'IPL after the instruction that trapped twice: 0; LOF with LACE: both values; %d bytes below sp for a trapped write; ICR cleared by a read; level 6 handler at IPL 6; CIA timers count at IPL 6-7; timer window seen after a gap; MOVE16, TAS, a long across a page start, MOVEM.W of ICR right; M bit right at the start and in user mode (16 of 16); Line-A sites right (16 checks); TOD read across 16 carries in each of three modes: none below the read before' % below
 
 
 def wt_grad(over):

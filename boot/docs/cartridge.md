@@ -323,6 +323,17 @@ chunky display (about 14,000 colour moves a frame), puts each move on the line i
 10,880 moves a frame (64 KB of fast RAM, else 2048). A trapped read costs an access fault and a trace exception, as does a write into
 page 0 on qemu; on a 68040 the handler completes a write from the write-back buffer.
 
+The TOD counters have the 8520's read latch (HRM appendix F, "Time of Day Clock": a read of TODHI latches
+all three until TODLO is read; the count goes on). timer.device reads TODHI, TODMID, TODLO under
+Disable(), which does not hold the VIA1 tick that counts the TODs, and a carry between two of its reads
+gave the system time a value 256 counts (5.12 s) short. On VBR 0 every read traps, so a TODHI read
+latches the cells and a TODLO read frees them (chip.c cia_rd_regs, vecs.c tod_hi, tod_free). Elsewhere
+the cells are read as memory: a tick whose count carries into TODMID or TODHI leaves the cells as
+they were and makes the CIA's page trap reads until a TODHI read (the new count, latched), a TODLO read,
+a write to the TOD, or 8 ticks of Amiga time (2 ms; ticks inside a redraw not counted) later, so a
+reader that read TODHI before that tick gets the old count whole. CIA-B's TOD carries every 256 lines
+(16.4 ms), CIA-A's every 5.12 s; while the page traps, a read of it costs what a trapped read costs.
+
 Not covered: WHDLoad without these options; WHDLoad's MMU features (Snoop, memory protection,
 ChipNoCache); programs that poll the beam with interrupts masked without setting VBR 0; programs
 other than WHDLoad that set VBR 0 themselves and keep code or their supervisor stack in page 0.
