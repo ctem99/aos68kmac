@@ -48,13 +48,13 @@ static int tab_load(void)
 	if (e) { tab_reason = e == -100 ? T(S_RP_R_NOHW) : ioerr_text(e); return -1; }
 	if ((e = bd_io(2, HWINFO[23] - 1, 1, tab)) != 0) { tab_reason = ioerr_text(e); return -1; }
 	for (i = 0; i < 127; i++) s += tab[i];
-	if (tab[0] != RPT_MAGIC || tab[127] != ~s) { tab_reason = T(S_RP_R_NOTAB); return -1; }
+	if (tab[0] != RPT_MAGIC || tab[127] != ~s || !RPT_TAB_OK(tab)) { tab_reason = T(S_RP_R_NOTAB); return -1; }
 	return 0;
 }
 static struct rpt_ent *ent(u32 kind)
 {
 	u32 i;
-	for (i = 0; i < tab[2] && i < RPT_MAXF; i++) if (RPT_ENT(tab, i)->kind == kind) return RPT_ENT(tab, i);
+	for (i = 0; i < tab[2]; i++) if (RPT_ENT(tab, i)->kind == kind) return RPT_ENT(tab, i);
 	return 0;
 }
 /* a reserved file into a new buffer (AllocMem); *n = its bytes */
@@ -113,7 +113,7 @@ static void reports_set(int to_probe)
 	head(S_H_RPT);
 	if (tab_load()) { notdone(S_NOT_READ, S_RP_O_TAB, tab_reason); return; }
 	P(S_RP_TAB, HWINFO[16], HWINFO[23] - 1, tab[2], T(tab[3] & RPT_F_PROFILE_ALWAYS ? S_RP_ALWAYS : S_RP_KEY));
-	for (i = 0; i < tab[2] && i < RPT_MAXF; i++) {
+	for (i = 0; i < tab[2]; i++) {
 		struct rpt_ent *e = RPT_ENT(tab, i);
 		char nm[33];
 		scpy(nm, e->name, sizeof nm);

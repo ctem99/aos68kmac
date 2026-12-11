@@ -3031,7 +3031,7 @@ LONG  l;
     AutoResolve();
 }
 
-/* the settings in effect as a settings block (bootcfg.h, version 6): the settings block and profiles */
+/* the settings in effect as a settings block (bootcfg.h, version 7): the settings block and profiles */
 static BOOL BuildSettings(struct GlobalData *gd, ULONG *b)
 {
 static const char tag[] = "Boot settings (Early Startup Control)";
@@ -3042,8 +3042,8 @@ struct PickRec   *pr;
         return FALSE;
     pr = PickRecord(gd);                     /* the file pickers' search choices (read first) */
     memset(b,0,512);
-    b[0] = 0x414F5343;                     /* 'AOSC', version 6 (bootcfg.h) */
-    b[1] = 6;
+    b[0] = 0x414F5343;                     /* 'AOSC', version 7 (bootcfg.h CFG_VERSION) */
+    b[1] = 7;
     b[2] = hwChip() + 1;
     l    = HWINFO[18];                     /* bootcfg.h: 0 all, 1 8 MB, 2 chip only, else the limit in bytes */
     b[3] = l == 0xFFFFFFFF ? 0 : l == 0 ? 2 : l == 0x00800000 ? 1 : l;
@@ -3064,7 +3064,7 @@ struct PickRec   *pr;
     for (s2 = 0, i = 0; i < 15; i++)
         s2 += b[i];
     b[15] = ~s2;
-    b[48] = AutoMask();                      /* versions 4 to 6: automatic mask, Paula level (autocfg.h) */
+    b[48] = AutoMask();                      /* from version 4: automatic mask, Paula level (autocfg.h) */
     b[49] = hwxValid() ? HWX[3] : PAULA_MINIMUM;
     b[50] = ~(b[48] + b[49]);
     CopyMem((APTR)tag,(UBYTE *)b + 64,sizeof(tag));
@@ -3073,6 +3073,8 @@ struct PickRec   *pr;
     b[52] = ~b[51];
     b[53] = hwxValid() ? HWX[7] & 0x107 : 0; /* the RAM layout's word (boot/memmap.h) */
     b[54] = ~b[53];
+    b[55] = 512;                             /* version 7: the record's length (bootcfg.h CFG_LEN) */
+    b[56] = ~b[55];
     return TRUE;
 }
 
@@ -3093,7 +3095,7 @@ LONG   err = -1;
 }
 
 /* aosmac68k: profiles (docs/bootmenu.md "Profiles"). Up to 8 named full configurations per disk, each a
- * settings block (bootcfg.h, version 4 to 6) with its name at byte 128, profile n at the settings
+ * settings block (bootcfg.h, version 4 or later) with its name at byte 128, profile n at the settings
  * block's LBA - 2 - n; "Automatic" is built in (every setting automatic) and cannot be renamed or
  * deleted. Set As Default writes the profile into the settings block ([51] = n). A number key 1-8
  * held at startup chooses a profile without the menu (ProfileKey). */
@@ -3108,7 +3110,7 @@ static char         profText[PROF_N + 1][56];
 static struct Gadget *profGad[6];           /* list, name, Save As, Rename, Delete, Set As Default */
 
 static ULONG ProfLba(ULONG n) { return HWINFO[23] - BMOD_TABLE - n; }
-static BOOL  ProfValid(const ULONG *b) { return b[0] == 0x414F5343 && b[1] >= 4 && b[1] <= 6 && b[50] == ~(b[48] + b[49]); }
+static BOOL  ProfValid(const ULONG *b) { return b[0] == 0x414F5343 && b[1] >= 4 && (b[1] < 7 || (b[56] == ~b[55] && b[55] >= 512)) && b[50] == ~(b[48] + b[49]); }   /* bootcfg.h CFG_LEN_OK: later versions too */
 
 /* a profile's RAM layout settings: chip RAM size, Picasso96 memory, 24-bit addressing (boot/memmap.h) */
 static VOID __attribute__((noinline)) ProfLayout(const ULONG *b)
