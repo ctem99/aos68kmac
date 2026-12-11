@@ -966,7 +966,7 @@ static void ks_sum_fix(u32 o, u32 v)
  * G5b; out/kssites.h ks_al, made by tests/kssites.py from cart/ks.rom; vbr.c al_word, cart.S aline_hook): "move.w/move.l
  * Dn/An/#imm/d16(As),$00DFFxxx" to a register with side effects (INTREQ, INTENA but DISABLE and ENABLE, DMACON, BLTSIZE,
  * BLTSIZH, ADKCON, SERDAT, SERPER, DSKLEN, COLOR00), and "...,d16(An)" with An the custom base (graphics.library's
- * blitter code, the ROM's trackdisk.device) or loaded from a structure (graphics.library's display and sprite setup,
+ * blitter code) or loaded from a structure (graphics.library's display and sprite setup,
  * a blitter loop whose A4 a call may leave unset): the handler takes the address at each write and completes one
  * elsewhere too. They have no entry in the site set: aline_hook takes an A-line word in the image as a site (Kickstart
  * holds none of its own), so the set stays for programs. make 1 (vecs_init, at every start once the handler, its slot
@@ -1070,7 +1070,7 @@ static int patch_extmem(u32 limit)
 /* ---- hooks ---- */
 /* Mac-native replacements for Kickstart modules (cart/devices/): disable the ROM module of the same
  * name in the RAM copy of Kickstart before exec scans for RomTags. Weak: absent until implemented. */
-extern void romdev_patch(void) __attribute__((weak));
+extern void romdev_patch(u32 *pages) __attribute__((weak));
 
 /* ColdReboot: the cartridge rebuilds its writable state on every exec cold start. The first start
  * of a Mac boot keeps a copy of its initial .data (link.ld cart_data..cart_data_end, including
@@ -1133,6 +1133,46 @@ static void kernel_layout(void)
 	mmu_boot(MM_BOOT_TAB);
 }
 
+/* The boot tables of layout r built and switched to: first in the full tables' area, which nothing uses before
+ * resident init, then in their own: the tables in use are never written. 1: no room (the tables in use stay). */
+static COLD int boot_tables(struct mm_rec *r)
+{
+	struct mm_tab t;
+	u32 k, at, root = 0;
+	for (k = 0; k < 2; k++) {
+		at = k ? MM_BOOT_TAB : MM_FULL_TAB;
+		root = MM_BPHYS(r, at);
+		mm_tab_init(&t, at, root, k ? MM_FULL_TAB - MM_BOOT_TAB : MM_TAB_END - MM_FULL_TAB);
+		if (mm_build(&t, r, 0, 0, MM_CB) && !k) return 1;
+		mmu_boot(root);
+	}
+	r->boot_root = root;
+	return 0;
+}
+
+/* The Kickstart pages of the modules romdev.c switches off (romdev_patch's pages), given to fast RAM at the first
+ * start of a Mac boot (memmap.h mm_ksgive): the layout record takes them, from which resident init builds the full
+ * tables and fast RAM (add_fast_ram) and a relayout its boot tables; the boot tables are built again from it at once,
+ * with the zero page there, so that a ColdReboot, which goes back to them, reads zeros there and not the fast RAM. The
+ * record keeps them across a ColdReboot. Kickstart's checksum (ks_checksum) and exec's sum at a ColdReboot read those
+ * zeros: the zero page is clear then (stage 2 clears the block, mmu_enable the page, which the full tables keep read
+ * only up to the reset; exec's first write to a page with nothing behind it, "move.b #1,$DA8000", comes after the
+ * sum and after this hook). */
+static const char ks_noroom[] = "[vecs] Kickstart pages kept: no extent left";
+static COLD void ks_free(const u32 *pages)
+{
+	struct mm_rec *r = MREC;
+	u32 i, n;
+	for (i = 0; i < 4; i++) r->ksfree[i] = pages[i];
+	if ((n = mm_ksgive(r)) == MM_KSFULL) {
+		for (i = 0; i < 4; i++) r->ksfree[i] = 0;
+		puts_(ks_noroom); puts_("\n");
+		return;
+	}
+	boot_tables(r);          /* fits: stage 2 built this layout's boot tables but for these pages, in the smaller area */
+	puts_("[vecs] Kickstart pages given to fast RAM: "); dec_(n); puts_("\n");
+}
+
 /* A ColdReboot after the chip RAM size or the Picasso96 memory changed (Memory Options, HWINFO[17]
  * bits 29-31, HWX[7] bits 0-2): the same
  * RAM laid out again around the block where it is (memmap.h MMP_FIXED). The new boot tables are
@@ -1141,31 +1181,25 @@ static void kernel_layout(void)
  * so floppy images kept across the ColdReboot are not kept (they come back from their SCSI disks). */
 /* the RAM layout's word of HWX (memmap.h MM_HWX7; 0 without HWX: the -kernel bench) */
 static u32 hwx7(void) { return *MM_HWX_MAGIC == 0x414F5358 ? *MM_HWX7 : 0; }
-static struct mm_rec relaid;
+static struct mm_rec relaid HIBSS;
 static void relayout(u32 chip, u32 p96)
 {
 	struct mm_rec *r = MREC;
 	struct mm_par par;
-	struct mm_tab t;
 	u32 i;
 	if (p96) p96 += HWINFO[1] >= 4 && HWINFO[43] > HWINFO[3] ? HWINFO[43] - HWINFO[3] : MM_BLOCK_SIZE;   /* with the video RAM's share */
 	if (chip == r->chip && p96 == r->p96) return;
 	par.chip = chip; par.p96 = p96; par.place = MMP_FIXED; par.arg = r->block; par.rlo = r->rlo; par.rhi = r->rhi;
 	par.fb_lo = r->fb_lo; par.fb_hi = r->fb_hi; par.romx = (r->flags & MMF_ROMX) != 0;
 	if (mm_layout(&relaid, r->ck, (int)r->nck, &par)) { puts_("[vecs] chip RAM size does not fit this RAM: layout kept\n"); return; }
-	relaid.boot_root = MM_BPHYS(&relaid, MM_FULL_TAB);
-	mm_tab_init(&t, MM_FULL_TAB, relaid.boot_root, MM_TAB_END - MM_FULL_TAB);
-	if (mm_build(&t, &relaid, 0, 0, MM_CB)) return;
-	mmu_boot(relaid.boot_root);
-	relaid.boot_root = MM_BPHYS(&relaid, MM_BOOT_TAB);
-	mm_tab_init(&t, MM_BOOT_TAB, relaid.boot_root, MM_FULL_TAB - MM_BOOT_TAB);
-	mm_build(&t, &relaid, 0, 0, MM_CB);
+	for (i = 0; i < 4; i++) relaid.ksfree[i] = r->ksfree[i];    /* the Kickstart pages given to fast RAM stay given */
+	if (mm_ksgive(&relaid) == MM_KSFULL) { puts_(ks_noroom); puts_(": layout kept\n"); return; }
+	if (boot_tables(&relaid)) return;
 	for (i = 0; i < sizeof relaid / 4; i++) {        /* through a register: chkautoinc.py */
 		u32 v = ((u32 *)&relaid)[i];
 		__asm__ volatile("" : "+d"(v));
 		((volatile u32 *)r)[i] = v;
 	}
-	mmu_boot(r->boot_root);
 	*(volatile u32 *)0x00F7F400 = 0;                 /* floppy/drive.c FDINFO: no kept images */
 	if (!r->p96 && *MM_HWX_MAGIC == 0x414F5358) *MM_HWX7 &= ~MM_X7_P96;   /* no Picasso96 memory laid out: the setting with it */
 	puts_("[vecs] chip RAM "); dec_(chip >> 10); puts_(" KB, Picasso96 memory "); dec_(relaid.p96 >> 10); puts_(" KB: memory laid out again\n");
@@ -1233,7 +1267,7 @@ COLD void vecs_early(void)
 		puts_("\n[vecs] cartridge early hook (exec coldstart)\n");
 	}
 	{
-		int n, ni, np;
+		int n, ni, np, aros = *(volatile u32 *)(MM_KS + 0x18) == 0x41524F53u;   /* the AROS ROM ("AROS" at $F80018) */
 		u32 na;
 		/* Start exec the way a cold boot does: on the boot tables (no write protection: custom-chip
 		 * writes are trapped only from vecs_init's mmu_enable), VBR 0 (above). ColdReboot's RESET
@@ -1275,12 +1309,16 @@ COLD void vecs_early(void)
 			ASC[0x801] = 0;
 			(void)ASC[0x804];
 		}
-		if (romdev_patch) romdev_patch();
+		if (romdev_patch) {
+			u32 pg[4] = { 0, 0, 0, 0 };
+			romdev_patch(cart_restart || aros || MREC->magic != MM_MAGIC ? 0 : pg);
+			if (pg[0] | pg[1] | pg[2] | pg[3]) ks_free(pg);
+		}
 		cpu_rom_restore();       /* CPU Options: exec's AttnFlags reads as Kickstart has them (m68k.c) */
 		if (patch_goaway()) puts_("[vecs] ColdReboot/CrashReset: IPL 7, data cache pushed and off before RESET\n");
 		/* the AROS ROM ("AROS" at $F80018; stage 2 changed its code, stage2.c aros_fix): SERDATR with TBE and TSRE (Paula
 		 * at rest), as its DebugPutChar polls TBE before each character from its first line on */
-		if (*(volatile u32 *)(MM_KS + 0x18) == 0x41524F53u) *(volatile u16 *)0x00DFF018 = 0x3800;
+		if (aros) *(volatile u16 *)0x00DFF018 = 0x3800;
 		else if (!patch_ttregs()) puts_("[vecs] TypeOfCPU's TT register setup not found\n");
 		{
 			/* exec sizes no more of $C00000 than the layout put RAM behind (memmap.h), nor more than
@@ -1613,10 +1651,13 @@ static void add_fast_ram(void)
 		if (r->x[i].kind == MMX_CHIP) mi_part(r->x[i].phys, r->x[i].phys + r->x[i].len, MI_CHIP);
 		else if (r->x[i].kind == MMX_FB) mi_part(r->x[i].phys, r->x[i].phys + r->x[i].len, MI_FB);
 		else if (r->x[i].kind == MMX_P96) mi_part(r->x[i].phys, r->x[i].phys + mmu_mapped[i], MI_P96);
+		else if (r->x[i].kind == MMX_BLOCK && r->x[i].log + r->x[i].len > MM_KS) {      /* Kickstart, but the pages given to fast RAM */
+			u32 s = r->x[i].log > MM_KS ? r->x[i].log : MM_KS;
+			mi_part(r->x[i].phys + (s - r->x[i].log), r->x[i].phys + r->x[i].len, MI_KICKSTART);
+		}
 	mi_part(b, MM_BPHYS(r, MM_BOOT_TAB), MI_EXTENSION);
 	mi_part(MM_BPHYS(r, MM_BOOT_TAB), MM_BPHYS(r, MM_HANDOFF), MI_MMU);
 	mi_part(MM_BPHYS(r, MM_HANDOFF), MM_BPHYS(r, MM_KS), MI_HANDOFF);
-	mi_part(MM_BPHYS(r, MM_KS), b + MM_BLOCK_SIZE, MI_KICKSTART);
 	mi_phys(EXT_LO, EXT_LO + ext, MI_FAST);
 	mi_phys(EXT_LO + ext, EXT_HI, MI_NOTUSED);
 	mi_unmapped();
@@ -2193,7 +2234,7 @@ _Static_assert(RGBL_N == MAXW + 16 && (EV_BIG * 6) % 4 == 0 && (MAXEV * 6) % 4 =
  * have room for it). */
 #define C2P_MRG(a, b, s, m) do { u32 t_ = (((a) >> (s)) ^ (b)) & (m); (b) ^= t_; (a) ^= t_ << (s); } while (0)
 #define C2P_SPL(a, b, s, m) do { (b) = ((a) >> (s)) & (m); (a) &= ~((m) << (s)); } while (0)
-static u32 c2p_zero[64];                         /* the planes not taken: never written */
+static u32 c2p_zero[64] HIBSS;                   /* the planes not taken: never written */
 static void c2p_line(u32 *out, const u32 *base, int p0, int step, int planes, int n8, u32 x32)
 {
 	const volatile u32 *q[8];

@@ -11,22 +11,30 @@ the 68000 rules and CPU Options. Index: ../README.md.
 | macscsi.device | Second RomTag in the cartridge: 53C96 driver (block data by blind transfer, the rest polled), device task, mounts "DOS" disks as DHn for booting; CD-ROM units (unit 7 = first CD-ROM drive) for a CD filesystem | cart/scsi.c |
 | cartridge | $F00000: virtual ECS/CIA (VIA1 T1 tick, T2 real-time clock), 040 MMU tables of the memory layout (memmap.h), all fast RAM of the layout on exec's list, custom-page write trap through the 040 MMU, blitter, copper interpreter and renderer, diagnostics (exceptions, Alert(), Mac interrupts, 5 s heartbeat) | cart/ (vecs.c, chip.c, cart.S) |
 
+Kickstart modules switched off (cart/devices/romdev.c hidden[]; RT_MATCHWORD cleared at the first start, before
+exec scans for RomTags): battclock.resource, audio.device, bootmenu and trackdisk.device, which the cartridge
+replaces under the same name, and scsi.device (the A600/A1200/A4000 IDE driver; disks: macscsi.device),
+card.resource and carddisk.device (PCMCIA), for hardware a Mac does not have: opening one of these three fails
+as it does on an Amiga without that hardware (nothing of the port opens them; the self test build,
+DEVFLAGS=-DDEV_SELFTEST, reports card.resource and carddisk.device as not found). Their whole pages become fast
+RAM (memory.md "Kickstart pages given to fast RAM").
+
 Kickstart's register writes rewritten at load time (cart/vecs.c vecs_early, before exec goes on; found again
 rewritten at a ColdReboot, the checksum refitted): its ICR reads to read-clear stubs, DISABLE and ENABLE to the stubs
 intena_off and intena_on (cart.S), and its writes to plain custom registers, the ones custom_write only stores
-(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 221 sites, of graphics.library (blitter,
-line drawing, display and beam setup, the vertical blank server), potgo.resource (POTGO), syscheck (BEAMCON0) and the
-ROM's trackdisk.device (DSKPT; the cartridge's own replaces it), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
+(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 219 sites, of graphics.library (blitter,
+line drawing, display and beam setup, the vertical blank server), potgo.resource (POTGO) and syscheck (BEAMCON0), none
+in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
 becomes the displacement - $1000). The sites are made by tests/kssites.py from cart/ks.rom (out/kssites.h); the hook
 rewrites them at the first start of a Mac boot, only in the image whose checksum longword ($FFFFE8) they were found
 with, and keeps a site whose register is not plain. The serial line "plain-register writes to the alias" gives the
 sites rewritten (00 at a ColdReboot, -- for another image).
 
 Kickstart's writes to the custom page that this leaves on the trap become Line-A sites (below;
-cart/vecs.c ks_aline): 134 MOVE.W/MOVE.L of the forms the handler takes (a source register, an immediate or
-d16(As); the destination $00DFFxxx or d16(An)), 83 with an absolute address to a register with side effects (INTREQ,
+cart/vecs.c ks_aline): 106 MOVE.W/MOVE.L of the forms the handler takes (a source register, an immediate or
+d16(As); the destination $00DFFxxx or d16(An)), 61 with an absolute address to a register with side effects (INTREQ,
 INTENA other than DISABLE and ENABLE, DMACON, BLTSIZE, BLTSIZH, ADKCON, SERDAT, SERPER, DSKLEN, COLOR00; exec's
-interrupt server dispatch "move.w $E(a1),$DFF09C" among them) and 51 through an address register: the registers with
+interrupt server dispatch "move.w $E(a1),$DFF09C" among them) and 45 through an address register: the registers with
 side effects in the regions above, and every custom register where the address register is loaded from a structure
 or kept from a call that can leave it unset (graphics.library's display and sprite setup, a blitter loop), as the trap's
 site log (cart/chip.c trap_note) found them writing the custom page. Made by tests/kssites.py with the alias sites (out/kssites.h ks_al). They
