@@ -120,6 +120,10 @@ changed HWProbe leaves the figures as they are; what the measurement holds besid
 | aros: the AROS ROM (Workbook) | 2,043,688 | 62,789,528 | 54,263,776 | 0, 1,792 |
 | macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,858,936 | 54,800,352 | 0, 0 |
 
+Taken after the renderer's tables moved into exec memory (cart/vecs.c rnd_alloc: 18,592 bytes of fast RAM
+at resident init), RAM 2 and RAM 7 (no change at the desktop). The figures below were taken before the tables
+moved: the desktop and the boot shell each hold 18,592 bytes more fast RAM now.
+
 The Mac's 64 MB in the rom image (ramfree, Memory section): chip RAM $001000-$1FFFFF, exec's list from
 $1020 (2,093,024 bytes; below $1000 the CPU's exception vectors and exec's start); the 1 MB block (below);
 fast RAM in four lists, 63,975,296 bytes: $200020-$2FFFFF, $400020-$9FFFFF, $1000020-$4442FFF (the
@@ -137,17 +141,17 @@ RELEASE=1 (nm):
 
 | Address | Part | Development | RELEASE=1 |
 |---|---|---|---|
-| $F00000 | cartridge code and constants (cart_start to ks_data) | 180,644 | 160,304 |
+| $F00000 | cartridge code and constants (cart_start to ks_data) | 171,972 | 152,316 |
 | | the ROM data area (ks_data, filled at image time) | 480 | 480 |
 | | data (cart_data to cart_data_end, .cartbss with it) | 400 | 376 |
-| | bss (to cart_bss_end) | 44,104 | 42,288 |
+| | bss (to cart_bss_end) | 41,444 | 39,632 |
 | | data copy for ColdReboot (cart_copy) | 400 | 376 |
 | | RAM log ring (blog_buf, vecs.h BLOG_SIZE) | 32,768 | 32,768 |
 | | crash record (crash_buf, crash.c struct crec) | 16,448 | 16,448 |
-| | alignment (16-byte steps, then to the page) | 3,284 | 912 |
-| $F44000 (RELEASE=1 $F3E000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
-| $F45000 (RELEASE=1 $F3F000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
-| $F46000 (RELEASE=1 $F40000) | pages holding nothing, up to $F4D000 | 28,672 (7 pages) | 53,248 (13 pages) |
+| | alignment (16-byte steps, then to the page) | 2,328 | 3,364 |
+| $F41000 (RELEASE=1 $F3C000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
+| $F42000 (RELEASE=1 $F3D000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
+| $F43000 (RELEASE=1 $F3E000) | pages holding nothing, up to $F4D000 | 40,960 (10 pages) | 61,440 (15 pages) |
 | $F4D000 | .hibss (vecs.h HIBSS), of 3,072 | 2,988 | 2,988 |
 | $F4DC00 | the Mac ROM's exception vectors (memmap.h MM_ROMVEC) | 1,024 | 1,024 |
 | $F4E000 | custom chip cells, CIA-A cells, CIA-B cells, zero page, scratch page | 20,480 | 20,480 |
@@ -156,7 +160,9 @@ RELEASE=1 (nm):
 | $F7F000 | handoff page | 4,096 | 4,096 |
 | $F80000 | Kickstart (12,288 of it, 3 pages, given to fast RAM: "Memory layout") | 524,288 | 524,288 |
 
-The cartridge's room (cart_room, the build's "bytes free" line): 31,952 bytes, RELEASE=1 54,144. None of the
+The cartridge's room (cart_room, the build's "bytes free" line): 43,280 bytes, RELEASE=1 64,784 (the
+renderer's tables are in exec memory, cart/vecs.c rnd_alloc; the Hardware Diagnostic and the file
+search are the menu module's, docs/bootmenu.md). None of the
 block is in exec's lists but the 3 Kickstart pages.
 
 ### Kickstart, the extension and the boot shell
