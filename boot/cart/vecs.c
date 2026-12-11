@@ -501,7 +501,7 @@ void cia_write(int b, u32 reg, u8 v)
 }
 
 void vecs_render(void);
-static void ev_alloc(void), sig_alloc(void);
+static void rnd_alloc(void), sig_alloc(void);
 static void fill_screen(u16 c12);
 static void clut_rgb332(void);
 static int clut_own;                /* AGA build, 8-bit DAFB video: the cartridge loads the CLUT itself */
@@ -1398,9 +1398,58 @@ COLD void vecs_early(void)
 extern void exc_hook(void), movec_hook(void), alert_hook(void), macirq_hook(void), scc_irq(void), l5_handler(void), super_flush(void), super_vbr(u32 v);
 extern void aline_hook(void);
 u32 super_fn(u32 (*fn)(u32), u32 arg);   /* cart.S: fn(arg) in supervisor mode */
-extern u32 alert_orig, super_orig, super_probe_c;
-extern void super_hook(void);
-static u32 exc_count, macirq_count[8];
+extern u32 alert_orig, super_orig, super_probe_c, ires_orig;
+extern void super_hook(void), ires_hook(void);
+static u32 exc_count, macirq_count[8], ires_refused_c;
+
+/* exec InitResident() hook (cart.S ires_hook), for a module loaded from disk (res its Resident, seg its
+ * seglist): 1 = refused. Refused is a module whose code writes TC, URP, SRP, ITT0/1 or DTT0/1 by MOVEC
+ * ($4E7B, control register $003-$007, $806, $807: M68000 Family Programmer's Reference Manual, MOVEC,
+ * page 6-24) and has no copy of the probe super_hook answers (4E7A 1007 C23C 009F):
+ * the MMU tables, the TT registers and with them the Mac I/O mapping are the cartridge's. Found so:
+ * MMULib's 68040.library 47.1 and mmu.library, Phase 5's 68040new.library 43.1 (no probe); 68040.library
+ * 37.30 and 44.2 carry the probe and pass. Segments (LoadSeg): the length at -4, the next BPTR at 0,
+ * the hunk's bytes from 4. The message: a recoverable alert for 10 s (intuition TimedDisplayAlert,
+ * LVO -822: 3.1 NDK intuition_lib.fd; time in display frames) naming the module. */
+extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);        /* cart.S: regs d0, d1, a0, a1, a2, a3 */
+/* the alert's lines after the module's own (DisplayAlert: x word, y byte, text, 0, 1 = another line) */
+static const char ires_txt[] = "\0\x10\x1c" "takes over the MMU and was not started: the Mac's I/O needs the MMU." "\0\1"
+                               "\0\x10\x2a" "68040.library 37.30 (Workbench 3.1) and 44.2 (OS 3.5, 3.9) work.";
+COLD int ires_check(u32 res, u32 seg)
+{
+	u32 s, a, end, hits = 0, probe = 0, r[6], ib, eb = *(volatile u32 *)4, i;
+	const char *id;
+	char *m;
+	for (s = seg << 2; s && ram_addr(s); s = *(volatile u32 *)s << 2) {
+		end = s + *(volatile u32 *)(s - 4) - 8;
+		for (a = s + 4; a < end; a += 2) {
+			u16 w = *(volatile u16 *)a, x = *(volatile u16 *)(a + 2) & 0xFFF;
+			if (w == 0x4E7B && ((x >= 0x003 && x <= 0x007) || x == 0x806 || x == 0x807)) hits++;
+			if (w == 0x4E7A && *(volatile u32 *)(a + 2) == 0x1007C23Cu && *(volatile u16 *)(a + 6) == 0x009F) probe++;
+		}
+	}
+	if (!hits || probe) return 0;
+	ires_refused_c++;
+	id = *(const char **)(res + 18);                    /* rt_IdString (exec/resident.h) */
+	if (!id) id = *(const char **)(res + 14);           /* rt_Name */
+	puts_("[mmu] not started, writes the MMU registers: "); puts_(id); puts_("\n");
+	r[0] = 256; r[1] = 1; r[2] = r[3] = r[4] = r[5] = 0;   /* MEMF_PUBLIC */
+	m = (char *)lvo_call(eb, -198, r);                  /* AllocMem */
+	r[3] = (u32)"intuition.library"; r[0] = 39;         /* a1 name, d0 version */
+	ib = lvo_call(eb, -552, r);                         /* OpenLibrary */
+	if (m && ib) {
+		m[0] = 0; m[1] = 0x10; m[2] = 0x0E;
+		for (i = 0; i < 76 && id[i] >= ' '; )          /* name, version and date: up to the first ')' */
+			if ((m[3 + i] = id[i++]) == ')') break;
+		m[3 + i] = 0; m[4 + i] = 1;
+		for (a = 0; a < sizeof ires_txt; a++) m[5 + i + a] = ires_txt[a];
+		r[0] = 0; r[1] = 52; r[2] = (u32)m; r[3] = 500;   /* RECOVERY_ALERT, height, display frames */
+		lvo_call(ib, -822, r);                          /* TimedDisplayAlert */
+	}
+	if (ib) { r[3] = ib; lvo_call(eb, -414, r); }       /* CloseLibrary */
+	if (m) { r[0] = 256; r[3] = (u32)m; lvo_call(eb, -210, r); }   /* FreeMem */
+	return 1;
+}
 
 static void put_name(u32 task)
 {
@@ -1483,7 +1532,7 @@ int scc_service(int ipl)
 	return -1;
 }
 
-static void heartbeat(u32 pc, u32 ipl)
+static COLD __attribute__((noinline)) void heartbeat(u32 pc, u32 ipl)
 {
 	u32 eb = *(volatile u32 *)4, i;
 	puts_("[hb] t "); hex(ticks_c, 8); puts_(" frame "); hex(frames_c, 6); puts_(" pc "); hex(pc, 8);
@@ -1502,6 +1551,7 @@ static void heartbeat(u32 pc, u32 ipl)
 	if (rdfaults_c) { puts_(" rd "); hex(rdfaults_c, 6); }
 	if (ciardfaults_c) { puts_(" ciard "); hex(ciardfaults_c, 6); }
 	if (super_probe_c) { puts_(" mmuprobe "); hex(super_probe_c, 2); }
+	if (ires_refused_c) { puts_(" mmuref "); hex(ires_refused_c, 2); }
 	puts_(" is "); hex(ist_deep, 4);     /* vbr.c: the interrupt stack's deepest use, bytes */
 	if (ist_over_c) { puts_(" isover "); hex(ist_over_c, 2); }
 	{ u32 cacr; __asm__ volatile("movec %%cacr, %0" : "=d"(cacr)); puts_(" cacr "); hex(cacr, 8); }   /* tick: supervisor */
@@ -1537,6 +1587,10 @@ static COLD void install_diag(void)
 	if (eb && ram_addr(eb) && *(volatile u16 *)(eb - 30) == 0x4EF9) {    /* Supervisor LVO -30 */
 		super_orig = *(volatile u32 *)(eb - 28);
 		*(volatile u32 *)(eb - 28) = (u32)super_hook;
+	}
+	if (eb && ram_addr(eb) && *(volatile u16 *)(eb - 102) == 0x4EF9) {   /* InitResident LVO -102 */
+		ires_orig = *(volatile u32 *)(eb - 100);
+		*(volatile u32 *)(eb - 100) = (u32)ires_hook;
 	}
 	if (eb && ram_addr(eb)) cpu_apply(eb);   /* CPU Options: AttnFlags, CacheControl (m68k.c) */
 	super_flush();
@@ -1842,7 +1896,7 @@ COLD void vecs_init(void)
 	mmu_enable();                  /* full tables: custom page read-only from here; writes trap into custom_write() */
 	puts_("[vecs] MMU on: custom-chip writes trapped (D2), blitter emulated\n");
 	add_fast_ram();                /* fast RAM is mapped now */
-	ev_alloc();                    /* room for the copper's moves of a frame */
+	rnd_alloc();                   /* room for the copper's moves of a frame, the renderer's tables */
 	sig_alloc();                   /* the renderer's row signatures */
 	joy_hook();                    /* joystick layer: lowlevel.library ReadJoyPort (adb.c) */
 	vbr_set(30, (u32)l6_handler);            /* level-6 autovector (VIA1 in GLUE A/UX mode) */
@@ -1917,26 +1971,24 @@ static u32 pix(u16 c)                                      /* 12-bit Amiga colou
 #define DAFB_LUT   (*(volatile u8 *)0xF9800213)
 static u32 clut_cur[256];
 static int clut_valid, clut_direct;
+static u8 clut_332;                     /* clut_cur holds RGB332 (clut_load(0)) */
+static __attribute__((noinline)) u32 rgb332(u32 i) { return ((i >> 5) * 255 / 7) << 16 | (((i >> 2) & 7) * 255 / 7) << 8 | ((i & 3) * 85); }
+/* rgb: the 256 colours; 0: RGB332, made here (clut_rgb332 runs before rtab exists, vecs_init) */
 static void clut_load(const u32 *rgb)
 {
 	u32 i, n = 256;
-	if (clut_valid) while (n && clut_cur[n - 1] == rgb[n - 1]) n--;
+	clut_332 = !rgb;
+	if (clut_valid) while (n && clut_cur[n - 1] == (rgb ? rgb[n - 1] : rgb332(n - 1))) n--;
 	if (!n) return;
 	DAFB_RESET = 0;
 	for (i = 0; i < n; i++) {
-		u32 c = rgb[i];
+		u32 c = rgb ? rgb[i] : rgb332(i);
 		DAFB_LUT = (u8)(c >> 16); DAFB_LUT = (u8)(c >> 8); DAFB_LUT = (u8)c;
 		clut_cur[i] = c;
 	}
 	clut_valid = 1;
 }
-static void clut_rgb332(void)
-{
-	static u32 t[256];
-	u32 i;
-	if (!t[255]) for (i = 0; i < 256; i++) t[i] = ((i >> 5) * 255 / 7) << 16 | (((i >> 2) & 7) * 255 / 7) << 8 | ((i & 3) * 85);
-	clut_load(t);
-}
+static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
 
 /* The frame CLUT (above): clut its entries, ht a hash from a colour to its entry + 1 (0: none), m0 the index -> entry
  * map at the first display line, map the one of the line being drawn (xm_nd: its indexes that differ from their own;
@@ -1944,7 +1996,7 @@ static void clut_rgb332(void)
  * map was made (db: as bits), made when a line is drawn (xm_line; xm_fresh: map made this frame); xum the indexes the
  * frame's lines can show (xm_used) */
 struct xmt { u32 clut[256]; u16 ht[512]; u8 m0[256], map[256], fl[256], dl[256], db[32]; };
-static struct xmt *xm;                  /* in ev_own, which the moves leave to it when they are in fast RAM (ev_alloc); else none */
+static struct xmt *xm;                  /* behind rtab when the moves are in fast RAM (rnd_alloc); else none */
 static u8 xum[32];
 static int xm_nd, xm_nd0, xm_ehb, xm_dn, xm_fresh;
 static u32 xm_key;                      /* xm_used: the setup of the line before (~0: none) */
@@ -1968,10 +2020,27 @@ static void put_px(u32 row, u32 x, u32 v)
 	}
 }
 #define MAXROWS 1024
-/* The columns of each row of the Mac screen that hold a display line. A line drawn narrower than the
- * one before in its row (a display window that shrinks, the screen behind a dragged one) gets the
- * background beside it, not what the wider line left there. */
-static u16 row_x0[MAXROWS], row_x1[MAXROWS];
+#define MAXW 2048                               /* pixels in one fetched line (super-hires overscan is < 1500) */
+#define MAXSP 1024                              /* visible sprite pixels in one line (8 sprites x 64 x 2 hires pixels) */
+#define EV_OWN 12288                            /* the moves' fallback without fast RAM (rnd_alloc): 501 moves; one 256-colour
+                                                 * AGA viewport alone is ~530 */
+/* The renderer's tables, in exec memory (rnd_alloc at resident init, cleared; the cartridge has no room for them).
+ * None before that, at every start (cart_state clears rtab), and none when there is no memory: the renderer then
+ * draws nothing (vecs_render). Behind them, with fast RAM for the moves, the frame CLUT (struct xmt, xm), else the
+ * moves themselves (EV_OWN bytes, with rgbl and spc at their end). Users with a per-pixel loop take a table's address
+ * into a local first (a global pointer is loaded again after every byte store). */
+struct rtab {
+	u32 fpal[256], refpal[256];             /* vecs_render: the palette along the frame; at its first display line */
+	u32 pal0[256], pal[256];                /* vecs_render: the frame's palette at its top; the line palette's pixels */
+	u32 t4[256];                            /* ecs_shres_line: a lores pixel's 4 playfield pixels to colour indexes */
+	u16 row_x0[MAXROWS], row_x1[MAXROWS];   /* row_span (below) */
+	u16 spx[MAXSP];                         /* vecs_render: the line's sprite pixels' positions (spc: colours) */
+	u16 sv[MAXW + 64];                      /* sprite.c spr_sv */
+};
+static struct rtab *rtab;
+/* row_x0/row_x1: the columns of each row of the Mac screen that hold a display line. A line drawn narrower than
+ * the one before in its row (a display window that shrinks, the screen behind a dragged one) gets the background
+ * beside it, not what the wider line left there. */
 static void fill_span(u32 row, u32 xa, u32 xb, u32 v)
 {
 	u32 x;
@@ -1979,17 +2048,19 @@ static void fill_span(u32 row, u32 xa, u32 xb, u32 v)
 	else if (fbdepth >= 24) { volatile u32 *d = (volatile u32 *)row; for (x = xa; x < xb; x++) d[x] = v; }
 	else for (x = xa; x < xb; x++) put_px(row, x, v);
 }
-static __attribute__((noinline)) void row_span(u32 rr, u32 row, u32 xa, u32 xb, u32 bg)   /* rr < MAXROWS */
+static __attribute__((noinline)) void row_span(u32 rr, u32 row, u32 xa, u32 xb, u32 bg)   /* rr < MAXROWS; rtab */
 {
+	struct rtab *const T = rtab;
 	u32 a, b;
-	a = row_x0[rr]; b = row_x1[rr];
+	a = T->row_x0[rr]; b = T->row_x1[rr];
 	if (a < xa) fill_span(row, a, xa < b ? xa : b, bg);
 	if (b > xb) fill_span(row, xb > a ? xb : a, b, bg);
-	row_x0[rr] = (u16)xa; row_x1[rr] = (u16)xb;
+	T->row_x0[rr] = (u16)xa; T->row_x1[rr] = (u16)xb;
 }
 static u8 ovl_dirty;                    /* the status overlay's rows were filled: drawn whole again (ovl_draw) */
 static __attribute__((optimize("Os"))) void fill_rows(u32 y0, u32 y1, u32 v)
 {
+	struct rtab *const T = rtab;                     /* none before rnd_alloc (vecs_init's fill): its rows clear */
 	u32 y, b = fbdepth >> 3;                          /* bytes a pixel (24 bits: 4), 0 below 8 bits */
 	if (!fb || !fbrow) return;
 	ovl_dirty = 1;
@@ -1997,7 +2068,7 @@ static __attribute__((optimize("Os"))) void fill_rows(u32 y0, u32 y1, u32 v)
 	if (b == 3) b = 4;
 	if (b == 1) v = (v & 0xFF) * 0x01010101u;          /* v as a long of whole pixels (fill_span takes its low pixel) */
 	if (b == 2) v = (v & 0xFFFF) * 0x10001u;
-	for (y = y0; y < y1; y++) if (y < MAXROWS) row_x0[y] = row_x1[y] = 0;
+	if (T) for (y = y0; y < y1 && y < MAXROWS; y++) T->row_x0[y] = T->row_x1[y] = 0;
 	/* whole rows by MOVE16 lines (move16.h), else pixel by pixel */
 	if (y0 < y1 && b && m16_fill(fb + y0 * fbrow, v, fbw * b, y1 - y0, fbrow)) return;
 	for (y = y0; y < y1; y++) fill_span(fb + y * fbrow, 0, fbw, v);
@@ -2027,23 +2098,22 @@ static int nplanes(u16 c0, u16 fm);
  * coppermover.asm do_wait, the extra WAIT(255, hwait)). A WAIT passed at once leaves the beam where
  * it was. Every instruction moves the beam on by its time (cop_lines): a list without WAITs (copper
  * chunky) reaches the line each of its moves is made on, and an instruction loop ends at line 312. */
-#define MAXEV 2048                      /* one 256-colour AGA viewport alone is ~530 moves */
-#define EV_BIG 10880                    /* moves in fast RAM (ev_alloc): 64 KB */
+#define EV_BIG 10880                    /* moves in fast RAM (rnd_alloc): 64 KB */
 struct cev { u16 line, reg, val; };
-static struct cev ev_own[MAXEV] __attribute__((aligned(4)));
-static struct cev *ev_buf = ev_own;   /* read into a local (ev) by its users: a global pointer is loaded again at every use */
-static u32 ev_max = MAXEV, cop_c2;
+static struct cev *ev_buf;            /* read into a local (ev) by its users: a global pointer is loaded again at every use */
+static u32 ev_max, cop_c2;            /* none (0) before rnd_alloc */
 /* the renderer's line of 24-bit pixels (vecs_render, MAXW + 16 longs) and its line's sprite pixel colours (spc, MAXSP
- * bytes): behind the moves in the fast RAM of ev_alloc, else at the end of ev_own (fewer moves then); none before
- * ev_alloc, when there is no frame buffer to draw into */
+ * bytes): behind the moves in the fast RAM of rnd_alloc, else at the end of the EV_OWN bytes behind rtab (fewer moves
+ * then); none before rnd_alloc */
 #define RGBL_N 2064
-#define MAXSP 1024                              /* visible sprite pixels in one line (8 sprites x 64 x 2 hires pixels) */
 static u32 *rgbl;
 static u8 *spc;
 
-/* The copper's moves of a frame. A list that races the beam without WAITs (copper chunky: Alien
- * Breed 3D's view, 8438 moves a frame) needs more room than the cartridge has: 64 KB of fast RAM
- * (exec AllocMem, LVO -198: d0 size, d1 MEMF_PUBLIC | MEMF_FAST), else the cartridge's own array. */
+/* The copper's moves of a frame and the renderer's tables (rtab). A list that races the beam without WAITs (copper
+ * chunky: Alien Breed 3D's view, 8438 moves a frame) needs more room than the cartridge has: 64 KB of fast RAM (exec
+ * AllocMem, LVO -198: d0 size, d1 MEMF_PUBLIC | MEMF_FAST), else EV_OWN bytes behind the tables. The tables
+ * (MEMF_PUBLIC | MEMF_CLEAR: fast RAM first, else chip RAM, as rsig) with the frame CLUT behind them, or the moves'
+ * EV_OWN bytes without fast RAM (Memory Options Chip Only). */
 static u32 exec_alloc(u32 size, u32 req)
 {
 	register u32 d0 __asm__("d0") = size;
@@ -2052,11 +2122,20 @@ static u32 exec_alloc(u32 size, u32 req)
 	__asm__ volatile("jsr -198(%%a6)" : "+d"(d0), "+d"(d1) : "a"(a6) : "a0", "a1", "memory", "cc");
 	return d0;
 }
-static void ev_alloc(void)
+static COLD void rnd_alloc(void)
 {
-	u32 m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP, 0x0005);
-	if (m) { ev_buf = (struct cev *)m; ev_max = EV_BIG; m += EV_BIG * sizeof(struct cev); xm = (struct xmt *)(void *)ev_own; }
-	else { ev_max = (sizeof ev_own - RGBL_N * 4 - MAXSP) / sizeof(struct cev); m = (u32)ev_own + sizeof ev_own - RGBL_N * 4 - MAXSP; }
+	u32 m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP, 0x0005), t, n = sizeof(struct rtab);
+	t = exec_alloc(n + (m ? sizeof(struct xmt) : EV_OWN), 0x10001);
+	if (!t) {
+		puts_("[vecs] no memory for the renderer's tables: nothing drawn\n");
+		ev_buf = (struct cev *)m; ev_max = m ? EV_BIG : 0;      /* the moves of copper interrupts stay */
+		return;
+	}
+	puts_("[vecs] renderer's tables: "); dec_(n + (m ? sizeof(struct xmt) : EV_OWN)); puts_(" bytes at $"); hex(t, 8);
+	puts_(m ? ", moves in fast RAM\n" : ", the moves with them\n");
+	rtab = (struct rtab *)t; spr_sv = rtab->sv;
+	if (m) { ev_buf = (struct cev *)m; ev_max = EV_BIG; m += EV_BIG * sizeof(struct cev); xm = (struct xmt *)(t + n); }
+	else { ev_buf = (struct cev *)(t + n); ev_max = (EV_OWN - RGBL_N * 4 - MAXSP) / sizeof(struct cev); m = t + n + EV_OWN - RGBL_N * 4 - MAXSP; }
 	rgbl = (u32 *)m; spc = (u8 *)(m + RGBL_N * 4);
 }
 
@@ -2096,6 +2175,7 @@ static u32 copper_run(void)
 	u16 line = 0, c0 = CR(0x100), fm = CR(0x1FC), ds = CR(0x092), de = CR(0x094), ws = CR(0x08E), we = CR(0x090), dm = dmacon;
 	const struct cop_ln *L;
 	struct cev *const ev = ev_buf;
+	if (!ev) return 0;                          /* before rnd_alloc */
 	/* sl: copper cycles of the line gone; L: the line's figures (cop_lines) */
 #define COP_L() (L = &cop_l[line >= cop_vs && line < cop_ve])
 	cop_lines(c0, fm, ds, de, ws, we, dm);
@@ -2210,7 +2290,15 @@ static __attribute__((noinline)) int line_px(u8 *buf, int cap, int wd, int xs, c
 	if (b == 1 && !rgb) {
 		if (xs == 2) {
 			u16 *d = (u16 *)(void *)buf;
-			if (clut_direct) for (x = 0; x < wd; x++) { u32 c = idx[x]; d[x] = (u16)(c | c << 8); }
+			if (clut_direct) {
+				/* four pixels a long: ABCD -> AABB CCDD (a long at any address: M68040 UM 7.3) */
+				for (x = 0; x + 4 <= wd; x += 4) {
+					u32 v = *(const u32 *)(const void *)(idx + x), h = v >> 16, l = v & 0xFFFFu;
+					h = (h | h << 8) & 0x00FF00FFu; l = (l | l << 8) & 0x00FF00FFu;
+					((u32 *)(void *)(d + x))[0] = h | h << 8; ((u32 *)(void *)(d + x))[1] = l | l << 8;
+				}
+				for (; x < wd; x++) { u32 c = idx[x]; d[x] = (u16)(c | c << 8); }
+			}
 			else for (x = 0; x < wd; x++) { u32 c = (u8)pal[idx[x]]; d[x] = (u16)(c | c << 8); }
 		} else for (x = 0; x < wd; x++) buf[x] = (u8)pal[idx[x]];
 		return n;
@@ -2271,8 +2359,8 @@ static void ham_line(const u8 *idx, int n, int ham8, const u32 *p24, u32 *out)
 	}
 }
 
-#define MAXW 2048                                /* pixels in one fetched line (super-hires overscan is < 1500) */
-_Static_assert(RGBL_N == MAXW + 16 && (EV_BIG * 6) % 4 == 0 && (MAXEV * 6) % 4 == 0 && sizeof(struct xmt) <= sizeof ev_own, "rgbl, xm (ev_alloc)");
+_Static_assert(RGBL_N == MAXW + 16 && (EV_BIG * 6) % 4 == 0 && EV_OWN % 4 == 0 && sizeof(struct rtab) % 4 == 0,
+               "rgbl, xm, the moves behind rtab (rnd_alloc)");
 
 /* Planar -> chunky, 32 pixels at a time: a long of each plane (planes p0, p0 + step, ... below
  * planes; the others 0), transposed as a bit matrix by 5 rounds of merges. A merge swaps a bit of
@@ -2313,6 +2401,59 @@ static void c2p_line(u32 *out, const u32 *base, int p0, int step, int planes, in
 		out[4] = a5 ^ x32; out[5] = a1 ^ x32; out[6] = a4 ^ x32; out[7] = a0 ^ x32;
 		out += 8;
 	}
+}
+
+/* The c2p shortcut (analysis/gap-plan.md G11, diag.h struct dx_c2p, docs/cartridge.md "c2p shortcut"): a program's
+ * chunky-to-planar routine made a Line-A site ($A800, cart.S aline_hook) hands its chunky buffer here instead of
+ * writing the planes. c2p_call copies it into the record of the planes it was given (the oldest record when none has
+ * them) at the interrupted IPL, then numbers the copy; the renderer takes a line's pixels from the copy of the record
+ * whose planes the line's plane pointers lie in at one offset (c2p_at), and draws such a line when the copy is newer
+ * than the one it drew. The planes keep what they held: a program that draws into them after the routine is not
+ * for this (the lines of the copy show the copy). */
+static struct dx_c2p *c2p_t;
+static u32 c2p_gen, c2p_n;
+static u8 c2p_fresh;
+COLD u32 c2p_site(u32 pc, struct dx_c2p *t)
+{
+	c2p_t = 0;
+	if ((t && ((u8)(t->depth - 1) > 7 || (u8)(t->nrec - 1) >= DX_C2P_REC)) || !aline_site(pc, t ? 0xA800 : 0)) return 0;
+	c2p_t = t;
+	return 1;
+}
+static u32 c2p_pl(const struct dx_c2p *t, u32 s, u32 p) { return (t->pstep ? s + p * t->pstep : ((const u32 *)s)[p]) & chip_mask; }
+__attribute__((optimize("Os"))) void c2p_call(u32 sr, const u32 *r)
+{
+	struct dx_c2p *t = c2p_t;
+	struct dx_c2p_rec *q, *o;
+	u32 s, d, y, p;
+	if (!t) return;
+	s = r[t->rpl]; d = c2p_pl(t, s, 0);
+	for (q = o = t->rec; q < t->rec + t->nrec && q->pl[0] != d; q++) if (q->gen < o->gen) o = q;
+	if (q == t->rec + t->nrec) q = o;
+	for (p = 0; p < t->depth; p++) q->pl[p] = c2p_pl(t, s, p);
+	__asm__ volatile("move.w %0, %%sr" :: "d"((u16)((sr & 0x0700) | 0x2000)) : "memory");
+	for (y = 0, s = r[t->rck], d = (u32)q->buf; y < t->h; y++, s += t->cmod, d += t->w)
+		if (!m16_copy(d, s, t->w)) for (p = 0; p < t->w; p += 4) *(volatile u32 *)(d + p) = *(const volatile u32 *)(s + p);
+	q->gen = ++c2p_gen;
+	t->calls++;
+}
+/* the copy's pixels from a line's first fetched one (c2p_n bytes up to the row's end), 0: no record holds the line */
+static __attribute__((noinline, optimize("Os"))) const u8 *c2p_at(const u32 *pt, int planes)
+{
+	const struct dx_c2p *t = c2p_t;
+	const struct dx_c2p_rec *q;
+	u32 o, c;
+	int p;
+	if (!t || planes != t->depth) return 0;
+	for (q = t->rec; q < t->rec + t->nrec; q++) {
+		o = (pt[0] & chip_mask) - q->pl[0];
+		for (p = 1; p < planes && (pt[p] & chip_mask) - q->pl[p] == o; p++) ;
+		if (p < planes || o >= (u32)t->h * t->bpr || (c = (o % t->bpr) * 8) >= t->w) continue;
+		c2p_fresh = q->gen != q->shown;
+		c2p_n = t->w - c;
+		return q->buf + o / t->bpr * t->w + c;
+	}
+	return 0;
 }
 
 /* Dual playfield (HRM "Dual-Playfield Mode"; AGA: BPLCON3 PF2OF; WinUAE drawing.cpp gen_pfield_tables,
@@ -2628,7 +2769,7 @@ static void ecs_shres_pal(u32 *d, const u32 *s)  /* d[64..127] from the colour r
  * 2:1 and only the pixels p0 and p2 are made, w / 2 of them (bytes 0 and 2 of the table's long). */
 static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
 {
-	static u32 t4[256];
+	u32 *const t4 = rtab->t4;
 	const u32 *s = (const u32 *)(const void *)L;
 	u32 i, v;
 	if (!t4[0]) for (i = 0; i < 256; i++) {
@@ -2665,7 +2806,6 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
 /* renderer decisions of the last frame (file scope for the diagnostic table, diag.h) */
 static u32 lastcop, lastc2, lastcon, lastn;
 static int last_direct = -1, s_firstp, s_lastp, s_ham, s_multi, s_xm, pal_ehb;
-static u32 fpal[256], refpal[256];          /* vecs_render: the palette along the frame; at its first display line */
 static u32 xm_k0;                           /* the frame scan: the first move after the first display line, */
 static u16 xm_c2, xm_c3;                    /* BPLCON2 and BPLCON3 there (xm_build) */
 static u16 s_sfm;
@@ -2885,8 +3025,8 @@ static __attribute__((noinline, optimize("Os"))) int xm_build(u32 nev)
 {
 	struct xmt *x = xm;
 	const struct cev *ev = ev_buf;
-	const u32 *p = refpal;
-	u32 *f = fpal, n, nf = 0, nd = 0, k = xm_k0;
+	const u32 *p = rtab->refpal;
+	u32 *f = rtab->fpal, n, nf = 0, nd = 0, k = xm_k0;
 	u16 c2 = xm_c2, c3 = xm_c3;
 	int last = s_lastp, ehb = xm_ehb;
 	u16 *h;
@@ -3029,8 +3169,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	static u32 last_esig, last_gen, last_dsig, dsig, s_bg24, pal_key;
 	static int pal_valid, clut_chk;
 	static u32 raw32[MAXW / 4 + 8] HIBSS;   /* one line of chunky pixels (colour indexes), 32-bit aligned */
-	static u32 pal0[256], pal[256];
-	static u16 spx[MAXSP];
 	u8 *raw = (u8 *)raw32;
 	static u32 last_ssig, scan_ssig;
 	static int rec_ok, lr_cur, lmap[6];        /* Scrolling (scr_move): records of the last recorded frame, which; its row mapping */
@@ -3076,6 +3214,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 	}
 
+	if (!rtab) { rec_ok = 0; return; }                /* no tables: nothing drawn (rnd_alloc) */
+	struct rtab *const T = rtab;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 	nev = copper_run();
 	const struct cev *const ev = ev_buf;
@@ -3127,15 +3267,15 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		last_esig = esig; scan_ssig = ssig;
 		s_firstp = s_lastp = -1; s_ham = 0; s_sfm = r[0x1FC >> 1]; s_bg24 = aga_pal[0];
 		dsig = 2166136261u;
-		for (i = 0; i < 256; i++) fpal[i] = pal0[i] = aga_pal[i];
+		for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i] = aga_pal[i];
 		for (yy = 0; yy < 312; yy++) {
 			int vs, ve, np;
-			if (yy == 0x20) s_bg24 = fpal[0];
+			if (yy == 0x20) s_bg24 = T->fpal[0];
 			while (k < nev && ev[k].line <= (u16)yy) {
 				u16 reg = ev[k].reg, v = ev[k].val;
 				if (reg >= 0x180 && reg < 0x1C0) {
 					colev = 1;
-					if (aga_setcol(fpal, (u32)(reg - 0x180) >> 1, v, c3, c2) && s_firstp >= 0 && chg < 0) chg = yy;
+					if (aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, v, c3, c2) && s_firstp >= 0 && chg < 0) chg = yy;
 					if (s_firstp >= 0) { dsig = sig_add(dsig, ((u32)yy << 16) ^ reg); dsig = sig_add(dsig, ((u32)c3 << 16) ^ v); }
 				}
 				else if (reg == 0x100) c0 = v; else if (reg == 0x104) c2 = v; else if (reg == 0x106) c3 = v; else if (reg == 0x10C) c4 = v;
@@ -3149,23 +3289,23 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			np = nplanes(c0, s_sfm);
 			if (yy >= vs && yy < ve && np) {
 				int eh = is_ehb(c0, c2, np);
-				if (s_firstp < 0) { s_firstp = yy; ehb0 = eh; shr0 = (c0 & 0x0040) != 0; for (i = 0; i < 256; i++) refpal[i] = fpal[i]; xm_k0 = k; xm_c2 = c2; xm_c3 = c3; }
+				if (s_firstp < 0) { s_firstp = yy; ehb0 = eh; shr0 = (c0 & 0x0040) != 0; for (i = 0; i < 256; i++) T->refpal[i] = T->fpal[i]; xm_k0 = k; xm_c2 = c2; xm_c3 = c3; }
 				else if (eh != ehb0) ehbm = 1;
 				s_lastp = yy;
 				if (is_ham(c0, np)) s_ham = 1;
 				if (xm) xm_used(c0, c2, c3, c4, np);           /* the frame CLUT's shown indexes */
 			}
 		}
-		if (s_firstp < 0) for (i = 0; i < 256; i++) refpal[i] = fpal[i];
+		if (s_firstp < 0) for (i = 0; i < 256; i++) T->refpal[i] = T->fpal[i];
 		s_multi = ehbm || (chg >= 0 && chg <= s_lastp);
-		for (i = 0; i < 256; i++) dsig = sig_add(dsig, refpal[i]);
+		for (i = 0; i < 256; i++) dsig = sig_add(dsig, T->refpal[i]);
 		/* ECS Denise shows the border of a super-hires display in the lower two bits of each gun of
 		 * COLOR00 (WinUAE drawing.cpp update_bordercolor, lts_ecs_shres_dshres) */
 		if (shr0 && chip_ecs && !chip_aga) s_bg24 = ecs_shres24(s_bg24, 1);
 		dsig = sig_add(dsig, s_bg24);
-		if (ehb0 && !ehbm) for (i = 0; i < 32; i++) refpal[32 + i] = half24(refpal[i]);    /* for the CLUT */
-		if (chip_ecs && !chip_aga) ecs_shres_pal(refpal, refpal);                                  /* ECS super-hires */
-		if (colev) for (i = 0; i < 256; i++) if (aga_pal[i] != fpal[i]) { aga_pal[i] = fpal[i]; pal_gen++; }
+		if (ehb0 && !ehbm) for (i = 0; i < 32; i++) T->refpal[32 + i] = half24(T->refpal[i]);    /* for the CLUT */
+		if (chip_ecs && !chip_aga) ecs_shres_pal(T->refpal, T->refpal);                                  /* ECS super-hires */
+		if (colev) for (i = 0; i < 256; i++) if (aga_pal[i] != T->fpal[i]) { aga_pal[i] = T->fpal[i]; pal_gen++; }
 		/* a palette that changes down the frame: the frame CLUT when its colours fit (fpal free from here) */
 		xm_ehb = ehb0;
 		s_xm = clut_own && xm && s_multi && !s_ham && !ehbm && xm_build(nev);
@@ -3178,7 +3318,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (!fb || !rgbl) { rec_ok = 0; return; }
 	direct = !clut_own || s_ham ? 0 : !s_multi ? 1 : s_xm ? 2 : 0;          /* 2: the frame CLUT */
 	if (clut_own && (clut_chk || direct != last_direct || !clut_valid)) {
-		if (direct == 2) clut_load(xm->clut); else if (direct) clut_load(refpal); else clut_rgb332();
+		if (direct == 2) clut_load(xm->clut); else if (direct) clut_load(T->refpal); else clut_rgb332();
 		clut_chk = 0;
 	}
 	clut_direct = direct;
@@ -3212,9 +3352,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	spr_frame(r, swb);
 	dmac = dmacon;
 	/* line palette: one for the frame (refpal), or replayed from the frame's start when it changes */
-	lp = refpal;
-	if (s_multi) { for (i = 0; i < 256; i++) fpal[i] = pal0[i]; lp = fpal; pal_valid = 0; }
-	if (direct == 2) xm_line(fpal, 1);
+	lp = T->refpal;
+	if (s_multi) { for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i]; lp = T->fpal; pal_valid = 0; }
+	if (direct == 2) xm_line(T->fpal, 1);
 	palok = !s_multi && pal_valid && pal_key == dsig;
 	lay = 0;
 	rnd_copclk += clk_since(tc, kc);
@@ -3227,6 +3367,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	kd = 1; scx = lw || sc; pfl = pass; pfq = 0;
 	for (y = 0; y < 312; y++) {
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
+		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
 		u32 lsig;
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
@@ -3234,7 +3375,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			r[reg >> 1] = ev[e].val;
 			if (reg >= 0xE0 && reg < 0x100) { p = (reg - 0xE0) >> 2; pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p]; }
 			else if (reg >= 0x180 && reg < 0x1C0) {
-				if (s_multi && aga_setcol(fpal, (u32)(reg - 0x180) >> 1, ev[e].val, r[0x106 >> 1], r[0x104 >> 1])) {
+				if (s_multi && aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, ev[e].val, r[0x106 >> 1], r[0x104 >> 1])) {
 					palok = 0;
 					if (direct == 2 && (int)y > firstp) xm_mark(reg, r[0x106 >> 1]);     /* the frame CLUT's map */
 				}
@@ -3388,6 +3529,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				for (k = 0; k < (u32)nd; k++) if (a < dhi[k] && b > dlo[k]) { draw = 1; break; }
 			}
 		if (mq) draw = line_m(rsg, (int)y, draw, pt, planes, words, mod1, mod2, adv1, adv2, ys, shf, cs);
+		cl = c2p_t ? c2p_at(pt, planes) : 0;
+		if (cl && c2p_fresh) draw = 1;                   /* a newer copy than the one drawn */
 		lsig = sm ? spr_sig(sm) : 0;                     /* what the sprites show on this line */
 		sp = lsig != spr_lsig[y];
 		if (sp) spr_lsig[y] = lsig;
@@ -3443,12 +3586,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				pa = dec ? 2 * (cx + jx) : cx + jx; pb = dec ? 2 * (cx + jx + jn) : cx + jx + jn;
 			}
 			if (out && !direct && !ham && (!palok || pal_ehb != ehb)) {
-				for (i = 0; i < 256; i++) pal[i] = pix24(lp[i]);
-				if (ehb) for (i = 0; i < 32; i++) pal[32 + i] = pix24(half24(lp[i]));
+				for (i = 0; i < 256; i++) T->pal[i] = pix24(lp[i]);
+				if (ehb) for (i = 0; i < 32; i++) T->pal[32 + i] = pix24(half24(lp[i]));
 				if (chip_ecs && !chip_aga)                  /* ECS super-hires (ecs_shres_pal) */
 					for (i = 0; i < 16; i++) {
-						pal[64 + i] = pix24(ecs_shres24(lp[i], 0)); pal[80 + i] = pix24(ecs_shres24(lp[i], 1));
-						pal[96 + i] = pix24(ecs_shres24(lp[16 + i], 0)); pal[112 + i] = pix24(ecs_shres24(lp[16 + i], 1));
+						T->pal[64 + i] = pix24(ecs_shres24(lp[i], 0)); T->pal[80 + i] = pix24(ecs_shres24(lp[i], 1));
+						T->pal[96 + i] = pix24(ecs_shres24(lp[16 + i], 0)); T->pal[112 + i] = pix24(ecs_shres24(lp[16 + i], 1));
 					}
 				palok = 1; pal_ehb = ehb;
 				if (!s_multi) { pal_valid = 1; pal_key = dsig; }
@@ -3470,7 +3613,16 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						s32 off = nh == 1 ? 0 : shf ? (half ? 0 : -bpr) : (half ? bpr : 0);
 						base[p] = (pt[p] + (u32)off + (u32)i0 * 4) & chip_mask;
 					}
-					if (skip2 == skip || planes < 2) c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32);
+					if (skip2 == skip || planes < 2) {
+						/* from a c2p copy: the bytes it has of the fetch (the rest from the planes) */
+						u32 nb = (u32)((n8 + 3) >> 2) * 32, o = (u32)i0 * 32, *dq = raw32 + 8 * i0, k2;
+						if (!cl || nh != 1 || c2p_n < o + nb) c2p_line(dq, base, 0, 1, planes, n8, x32);
+						if (cl && nh == 1 && c2p_n > o) {
+							const u32 *sq = (const u32 *)(cl + o);
+							if (nb > c2p_n - o) nb = c2p_n - o;
+							for (k2 = 0; k2 < nb / 4; k2++) dq[k2] = sq[k2] ^ x32;
+						}
+					}
 					else {
 						/* PF1H != PF2H: odd and even planes fetched apart, the even ones shifted */
 						const u8 *e2 = (const u8 *)rgbl;    /* free until ham_line, after the merge */
@@ -3488,11 +3640,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				if (eshr) {
 					/* the sprites first: they clear playfield pixels, which then count as 0 in CLXDAT
 					 * bit 0; that bit sees the first pixel of each lores pixel (sprite.c spr_ecs_shres) */
-					if (sm) nsp = spr_ecs_shres(sm, need ? raw + skip : 0, w, g0, g1, x0, c2, clx, half == 0, spx, spc, MAXSP);
+					if (sm) nsp = spr_ecs_shres(sm, need ? raw + skip : 0, w, g0, g1, x0, c2, clx, half == 0, T->spx, spc, MAXSP);
 					if (half == 0) { if (need) spr_bplcol(raw + skip, w, 0, clx, clx2, 4); else spr_clx |= 1; if (pfq && rsg) rsg->pfk[y] = pf_pk | (u32)(spr_clx & 1) << 1; }
 				} else {
 					if (half == 0) { if (need) spr_bplcol(raw + skip + pa, pb - pa, am, clx, clx2, 1); else spr_clx |= 1; if (pfq && rsg) rsg->pfk[y] = pf_pk | (u32)(spr_clx & 1) << 1; }
-					if (sm) nsp = spr_pixels(sm, need ? raw + skip : 0, w, g0, g1, x0, res, pw, c2, c4, clx, clx2, dpf, need ? am : 0, half == 0, spx, spc, MAXSP);
+					if (sm) nsp = spr_pixels(sm, need ? raw + skip : 0, w, g0, g1, x0, res, pw, c2, c4, clx, clx2, dpf, need ? am : 0, half == 0, T->spx, spc, MAXSP);
 				}
 				if (!out) break;
 				if (nh == 2) {
@@ -3509,41 +3661,41 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				if (ham) {
 					Lh = rgbl + skip;
 					ham_line(raw, skip + w, planes == 8, lp, rgbl);
-					for (k = 0; k < nsp; k++) Lh[spx[k]] = lp[spc[k]];
+					for (k = 0; k < nsp; k++) Lh[T->spx[k]] = lp[spc[k]];
 					if (dec) dec32(Lh, w >> 1);
 					Lh += cx;
 					src = raw;                                              /* done with: ham_line read it */
 					if (r1 - r0 >= 2) {
 						u32 o = M16_AT(raw);
 						src = raw + o;
-						nb = line_px(raw + o, (int)sizeof raw32 - 16, wd, xs, 0, Lh, pal);
+						nb = line_px(raw + o, (int)sizeof raw32 - 16, wd, xs, 0, Lh, T->pal);
 					}
 				} else {
 					u8 *L = raw + skip;
 					if (eshr) {
 						ecs_shres_line(L, w, dec);
-						if (!dec) for (k = 0; k < nsp; k++) L[spx[k]] = spc[k];
-						else for (k = 0; k < nsp; k++) if (!(spx[k] & 1)) L[spx[k] >> 1] = spc[k];
+						if (!dec) for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
+						else for (k = 0; k < nsp; k++) if (!(T->spx[k] & 1)) L[T->spx[k] >> 1] = spc[k];
 					} else {
 						if (dpf) { const u8 *t = dpf_map(c2, c3); for (k = pa; k < pb; k++) L[k] = t[L[k]]; }
 						else if (swiv) for (k = pa; k < pb; k++) if (L[k] & 0x10) L[k] = 0x10;
-						for (k = 0; k < nsp; k++) L[spx[k]] = spc[k];
-						if (direct == 2) { xm_line(fpal, 0); if (xm_nd) map8(L + pa, pb - pa, xm->map); }     /* the frame CLUT: the line's colours */
+						for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
+						if (direct == 2) { xm_line(T->fpal, 0); if (xm_nd) map8(L + pa, pb - pa, xm->map); }     /* the frame CLUT: the line's colours */
 						if (dec) dec8(L, w >> 1);
 					}
 					Li = L + cx + jx;
 					if (r1 - r0 >= 2) {                                     /* rgbl: free outside HAM */
 						if (fbdepth == 8 && clut_direct && xs == 1) { src = Li; nb = jn; }
-						else { src = (const u8 *)rgbl + M16_AT(rgbl); nb = line_px((u8 *)src, RGBL_N * 4 - 16, jn, xs, Li, 0, pal); }
+						else { src = (const u8 *)rgbl + M16_AT(rgbl); nb = line_px((u8 *)src, RGBL_N * 4 - 16, jn, xs, Li, 0, T->pal); }
 					}
 				}
 				for (rr = r0; rr < r1; rr++) {
 					u32 ra = fb + (u32)rr * fbrow;
-					if ((u32)rr < MAXROWS && (row_x0[rr] != (u16)ox || row_x1[rr] != (u16)(ox + wd * xs)))
+					if ((u32)rr < MAXROWS && (T->row_x0[rr] != (u16)ox || T->row_x1[rr] != (u16)(ox + wd * xs)))
 						row_span((u32)rr, ra, (u32)ox, (u32)(ox + wd * xs), bgpx);
 					if (nb) { row_put(ra + (u32)((ox + jx * xs) * bpp), src, nb); rnd_rows++; }
 					else if (ham) out_rgb(ra, ox, wd, xs, Lh);
-					else out_line(ra, ox + jx * xs, jn, xs, Li, pal);
+					else out_line(ra, ox + jx * xs, jn, xs, Li, T->pal);
 					ROW_MARK(rr);
 				}
 #undef M16_AT
@@ -3575,6 +3727,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	}
 	}
 	rnd_lineclk += clk_since(tc, kc);
+	if (c2p_t) for (i = 0; i < c2p_t->nrec; i++) c2p_t->rec[i].shown = c2p_t->rec[i].gen;    /* the copies drawn */
 	if (mb && rsg->rec) rsg->pl_ok = rsg->pl_n <= PL_MAX;       /* the layout's pages listed */
 	if (recd) lr_cur ^= 1;
 	rec_ok = recd || (!full && rec_ok);
@@ -3615,9 +3768,10 @@ static const struct dx_ent dx_vecs[] = {
 	DX_V(D_HAVE_HW, have_hw, DG_SYS), DX_V(D_DUAL_SCC, dual_scc, DG_SYS), DX_V(D_CONS_OFF, cons_off, DG_SYS),
 	DX_V(D_SCC_BASE, scc, DG_SYS), DX_V(D_RAM_SIZE, ram_size, DG_SYS), DX_V(D_FAST_LIMIT, fast_limit, DG_SYS),
 	DX_V(D_EXC_COUNT, exc_count, DG_SYS), DX_A(D_MACIRQ, macirq_count, DG_SYS), DX_V(D_L5, l5_c, DG_SYS),
-	DX_A(D_IRQ_UNEXP, irq_unexp, DG_SYS), DX_V(D_VBR_AMIGA, vbr_amiga, DG_SYS),
+	DX_A(D_IRQ_UNEXP, irq_unexp, DG_SYS), DX_V(D_VBR_AMIGA, vbr_amiga, DG_SYS), DX_V(D_RECORDS, rec_tab, DG_SYS),
 	DX_P(D_ISTACK, istack, DG_SYS), DX_V(D_ISTACK_DEEP, ist_deep, DG_SYS), DX_V(D_ISTACK_OVER, ist_over_c, DG_SYS),
 	DX_V(D_ALINE_N, aline_n, DG_SYS), DX_V(D_ALINE_SITES, aline_sites, DG_SYS), DX_P(D_FN_ALINE, aline_site, DG_FUNC),
+	DX_P(D_FN_C2P, c2p_site, DG_FUNC),
 #ifndef RELEASE
 	DX_A(D_ISTACKM_REENT, ist_reent, DG_SYS),
 #endif
