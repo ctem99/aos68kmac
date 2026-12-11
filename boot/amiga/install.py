@@ -8,12 +8,14 @@
                              left out when not built)
   Tools/Floppy, Tools/Floppy.info  Floppy as a Workbench tool with the same icon: icons selected with it
                              go into DF0:, DF1:, ...; started alone it opens a file requester for DF0:
+Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I install.py work/test.hdf"""
-import os, platform, struct, subprocess, sys, tempfile
+import os, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
-XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
+sys.path.append(os.path.dirname(HERE))
+import amivol
+
 TEMPLATE = 'System/NoFastMem.info'
 
 def tool_icon(d):
@@ -34,25 +36,28 @@ def tool_icon(d):
     struct.pack_into('>I', out, 74, 8192)                # do_StackSize
     return bytes(out)
 
-def main():
-    hdf = sys.argv[1]
-    prog = os.path.join(HERE, '../out/ShutDown')
-    floppy = os.path.join(HERE, '../out/Floppy')
-    t = tempfile.mkdtemp(prefix='sdinst')
-    def x(*a, ok=False):
-        r = subprocess.run([XDF, hdf] + list(a), capture_output=True, text=True)
-        if r.returncode and not ok: sys.exit('Not written: %s (xdftool: %s%s)' % (a[-1], r.stdout, r.stderr))
-        return r.returncode == 0
-    tpl = os.path.join(t, 'template.info')
-    x('read', TEMPLATE, tpl)
-    icon = os.path.join(t, 'icon.info')
-    open(icon, 'wb').write(tool_icon(open(tpl, 'rb').read()))
-    files = [(prog, 'C/ShutDown'), (prog, 'Shut Down'), (icon, 'Shut Down.info')]
+def install(vol, prog=os.path.join(HERE, '../out/ShutDown'), floppy=os.path.join(HERE, '../out/Floppy')):
+    """vol: an open amivol.Volume (or an object with its methods); raises amivol.VolError"""
+    icon = tool_icon(vol.read(TEMPLATE))
+    shutdown = open(prog, 'rb').read()
+    files = [(shutdown, 'C/ShutDown'), (shutdown, 'Shut Down'), (icon, 'Shut Down.info')]
     if os.path.exists(floppy):
-        files += [(floppy, 'C/Floppy'), (floppy, 'Tools/Floppy'), (icon, 'Tools/Floppy.info')]
-    for src, dst in files:
-        x('delete', dst, ok=True)
-        x('write', src, dst)
+        fl = open(floppy, 'rb').read()
+        files += [(fl, 'C/Floppy'), (fl, 'Tools/Floppy'), (icon, 'Tools/Floppy.info')]
+    for data, dst in files:
+        vol.delete(dst)
+        vol.write(dst, data)
         print('  %s' % dst)
 
-main()
+def main():
+    if len(sys.argv) != 2 or sys.argv[1].startswith('-'): sys.exit(__doc__)
+    try:
+        with amivol.Volume(sys.argv[1]) as vol:
+            install(vol)
+    except amivol.VolError as e:
+        sys.exit(str(e))
+    except FileNotFoundError as e:
+        sys.exit('Not found: %s (make shutdown)' % e.filename)
+
+if __name__ == '__main__':
+    main()

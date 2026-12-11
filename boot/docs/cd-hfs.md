@@ -155,7 +155,9 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   does the same through dos.library on the Amiga side: STRESS (random create, write, append, SetFileSize,
   rename, delete, CreateDir, SetProtection, SetComment, SetFileDate against a model in memory, every object
   verified at the end, a manifest written), TREE (every object with CRC-32, size, protection bits, date and
-  comment), READ (timing), WAIT, NOTIFY. Suite tests cdfs and macvol ("Test suite").
+  comment), READ (timing), WAIT, NOTIFY. Suite tests cdfs and macvol ("Test suite"). fstool is a test tool
+  only: tests/run.py macvol runs it; no image build (mkimage.py, mkcd.py, the install scripts, the Makefile's
+  image targets) does.
 - Write test: a round is a new HFS volume (hformat), some thousand random operations on it, then on the
   host fsck_hfs (the volume attached with hdiutil, not mounted), a listing by hfsutils, the manifest
   against the volume as machfs reads it (a Python HFS reader independent of libhfs: content, dates, and
