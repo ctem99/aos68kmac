@@ -60,10 +60,12 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              image boots to Workbench (screen against tests/ref/release) with no serial output
   hwprobe    rom: bench/hwprobe SYSTEM, CART, TEST, SCSI, DAFB and DISPLAY50 reports in S:Probe
   profile    rom: P held during the stage 2 countdown: Mac profile.txt/.bin on the HFS partition
-  crash      rom: bench/crashtest: four crash report entries (two at once, one an access fault loop given
-             up; one after 10 s; one at the next start)
+  crash      rom: bench/crashtest: six crash report entries (four at once, one an access fault loop given
+             up; one after 10 s; one at the next start), on a report table of a later version (longer header
+             and entries)
   diag       rom: Early Startup Control, Hardware Diagnostic...: Diagnostics.txt/.bin on the HFS partition
-  snapshot   rom: HWProbe SOFTWARE, REPORTS, SNAPSHOT, PROFILE: S:Probe and Snapshot.txt on the HFS partition
+  snapshot   rom: HWProbe SOFTWARE, REPORTS, SNAPSHOT, PROFILE: S:Probe and Snapshot.txt on the HFS partition,
+             on a report table of a later version (its unknown words kept)
   floppy     rom: boot block of an ADF on SCSI ID 4 runs bench/fdhw (drive lines, disk DMA reads and
              writes); then C:Floppy, bench/fdtest (trackdisk.device commands, DOS on DF1:), the disk
              written back to its file, Floppy ... BOOT: the kept image boots after the ColdReboot
@@ -82,8 +84,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   hwtest     rom: D held: the hardware test without AmigaOS (hwtest/), Hardware test.txt, tones per channel,
              a key restarts the Mac
   auto       rom: a settings block from another machine (memory and display mode do not fit: Automatic),
-             the resolved Automatic entries, a manual choice undone by Optimal Settings; a version 6 block
-             with Display Updates Every Second Frame
+             the resolved Automatic entries, a manual choice undone by Optimal Settings; a block of a later
+             version (an unknown setting) with Display Updates Every Second Frame
   profiles   rom: Profiles page (Save As, Delete, Rename), Optimal Settings; a Mac restart with key 1
              held: profile 1 without the menu (its joystick layer and Display Updates)
   paula      rom: Paula Disabled, Minimum, Standard, Maximum (one boot each): bench/paulatest's segment A
@@ -165,6 +167,7 @@ OUT = os.path.join(BOOT, 'out')
 TOUT = os.path.join(OUT, 'tests')
 REF = os.path.join(HERE, 'ref')
 CFG_VERSION = int(re.search(r'#define CFG_VERSION (\d+)', open(os.path.join(BOOT, 'bootcfg.h')).read()).group(1))
+RPT_BIN_VERSION = int(re.search(r'#define RPT_BIN_VERSION +(\d+)', open(os.path.join(BOOT, 'report.h')).read()).group(1))
 VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
 XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
 PY = [sys.executable, '-I']
@@ -490,11 +493,12 @@ def t_ghost(args, d):
 
 
 def settings_block(img, words, version=4):
-    """write a settings block (bootcfg.h, version 4, 5 or 6) into the image: words = {index: value}"""
+    """write a settings block (bootcfg.h, version 4 or later) into the image: words = {index: value}"""
     start, count = apm_partition(img, b'AOS31_Payload')
     b = [0] * 128
     for k, v in words.items(): b[k] = v & 0xFFFFFFFF
     b[0], b[1] = 0x414F5343, version
+    if version >= 7: b[55], b[56] = 512, ~512 & 0xFFFFFFFF      # the record's length (bootcfg.h CFG_LEN)
     b[10] = ~sum(b[:10]) & 0xFFFFFFFF
     b[13] = ~sum(b[:13]) & 0xFFFFFFFF
     b[15] = ~sum(b[:15]) & 0xFFFFFFFF
@@ -512,9 +516,10 @@ def t_auto(args, d):
     block ($3000, $4000).
     The menu shows the resolved entries (Automatic (AGA), (Enabled), (Mac Default), (Maximum)); a manual
     choice (Joystick Options, Layer Enabled, Use), then Optimal Settings and Boot: after the ColdReboot
-    the joystick layer is off again and every setting is automatic. Then a version 6 block with Display Updates
-    Every Second Frame ([14] bit 16) and every setting manual: stage 2 keeps it manual (mask $0A, the two that
-    do not fit), and the cartridge draws every second frame"""
+    the joystick layer is off again and every setting is automatic. Then a block of a later version than
+    stage 2 knows (CFG_VERSION + 1, with a setting it does not know in [57]/[58]; bootcfg.h "Later versions")
+    with Display Updates Every Second Frame ([14] bit 16) and every setting manual: stage 2 reads it as its own
+    version and keeps it manual (mask $0A, the two that do not fit), and the cartridge draws every second frame"""
     hdf = prep_hdf(args, d)
     img = boot_copy(d)
     dm = (1024 << 20) | (768 << 8) | 8
@@ -563,16 +568,16 @@ def t_auto(args, d):
     os.remove(img)
     img = boot_copy(d)
     settings_block(img, {2: 3, 3: 0x20000000, 4: 0, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0,
-                         11: dm, 14: 0x10000, 48: 0, 49: 3}, version=6)
-    with Q.Qemu('auto-v6', os.path.join(d, 'v6'), scsi(0, img) + scsi(1, hdf)) as q:
+                         11: dm, 14: 0x10000, 48: 0, 49: 3, 57: 0x5A5A0001, 58: ~0x5A5A0001}, version=CFG_VERSION + 1)
+    with Q.Qemu('auto-later', os.path.join(d, 'later'), scsi(0, img) + scsi(1, hdf)) as q:
         m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 60)
-        check(m and m.group(1) == '0000000a', 'Not kept: Display Updates of a version 6 block (%s)' % (m.group(0) if m else 'no line'))
+        check(m and m.group(1) == '0000000a', 'Not kept: Display Updates of a version %d block (%s)' % (CFG_VERSION + 1, m.group(0) if m else 'no line'))
         m2 = q.wait_log(r'\[vecs\] boot settings[^\n]*', 60, start=m.end())
         check(m2 and 'display every second frame' in m2.group(0), 'Not applied: Display Updates Every Second Frame (%s)' % (m2.group(0) if m2 else 'no settings line'))
         check(q.wait_log(r'SetSwitch on', 120, start=m2.end()), 'Not reached: Workbench drawn every second frame')
         no_bad(q)
     os.remove(img)
-    return 'memory and display mode fell back to Automatic; entries resolved; Optimal Settings applied; version 6 block: every second frame'
+    return 'memory and display mode fell back to Automatic; entries resolved; Optimal Settings applied; version %d block: every second frame' % (CFG_VERSION + 1)
 
 
 def t_profiles(args, d):
@@ -1807,6 +1812,35 @@ def boot_copy(d):
     return img
 
 
+def later_table(img):
+    """the report table of img rewritten as a later version would write it (report.h "Later versions"):
+    version 3, a 48-byte header and 56-byte entries, each with words this build does not know; the files
+    but the last (Hardware test.txt: 9 entries of 56 bytes do not fit the block). Returns the block."""
+    start, count = apm_partition(img, b'AOS31_Payload')
+    with open(img, 'r+b') as f:
+        f.seek((start + count - 2) * 512); t = f.read(512)
+        w = struct.unpack('>128I', t)
+        check(w[0] == 0x52505454 and w[1] == 2 and w[8] == 40 and w[9] == 48, 'Not a version 2 report table: %08X %d' % (w[0], w[1]))
+        hl, el, n = 48, 56, w[2] - 1
+        b = bytearray(512)
+        struct.pack_into('>12I', b, 0, w[0], 3, n, w[3], w[4], w[5], w[6], w[7], hl, el, 0x4C415445, 0x52484452)  # 'LATERHDR'
+        for i in range(n):
+            b[hl + el * i:hl + el * i + 48] = t[w[8] + w[9] * i:w[8] + w[9] * i + 48]
+            b[hl + el * i + 48:hl + el * i + 56] = b'LATERENT'
+        struct.pack_into('>I', b, 508, ~sum(struct.unpack('>127I', b[:508])) & 0xFFFFFFFF)
+        f.seek((start + count - 2) * 512); f.write(b)
+    return bytes(b)
+
+
+def later_kept(img, before):
+    """check: the later version's report table of later_table still there, unknown words and all (flags and
+    sum may change)"""
+    start, count = apm_partition(img, b'AOS31_Payload')
+    with open(img, 'rb') as f:
+        f.seek((start + count - 2) * 512); t = f.read(512)
+    check(t[:12] + t[16:508] == before[:12] + before[16:508], 'Not kept: the later report table (%s)' % t[:48].hex())
+
+
 def t_profile(args, d):
     """P held during stage 2's countdown: the Mac profile (level 1) written through the Mac ROM's File
     Manager to Mac profile.txt/.bin; its sections read back from the image, the HFS volume readable by
@@ -1828,7 +1862,7 @@ def t_profile(args, d):
     miss = [w for w in want if w not in text]
     check(not miss, 'Not in the Mac profile: %s' % miss)
     dump = reports(img, '--dump', 'Mac profile.bin')
-    check('MPRF version 1' in dump and 'PRAM: 256 bytes' in dump and 'LOWM: 8192 bytes' in dump, 'Not complete: Mac profile.bin (%s)' % dump[:200])
+    check('MPRF version %d, ' % RPT_BIN_VERSION in dump and ', header 16 bytes' in dump and 'PRAM: 256 bytes' in dump and 'LOWM: 8192 bytes' in dump, 'Not complete: Mac profile.bin (%s)' % dump[:200])
     hfs = os.path.join(d, 'hfs.img')
     start, count = 96, 8192
     with open(img, 'rb') as f, open(hfs, 'wb') as o:
@@ -1853,6 +1887,7 @@ def t_crash(args, d):
     Alert() with the bus held (written at the next start)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'crashtest'), 'c/crashtest')], ['Run >NIL: crashtest'])
     img = boot_copy(d)
+    later = later_table(img)
     with Q.Qemu('crash', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
         check(q.wait_log(r'\[crash\] report 1 written', 150), 'Not written: crash report 1 (illegal instruction)')
         check(q.wait_log(r'\[exc\] vector 0[aA] ', 60), 'Not reported: the A-line word of step 1a ("[exc] vector 0A")')
@@ -1870,6 +1905,7 @@ def t_crash(args, d):
         time.sleep(10)
         q.mouse_button(1); time.sleep(0.3); q.mouse_button(0)      # the alert shown after the reset
         check(q.wait_log(r'\[crashtest\] later boot', 120, start=m.start()), 'Not booted: Workbench after the reset')
+    later_kept(img, later)
     text = reports(img, '--crash')
     with open(os.path.join(d, 'crash.txt'), 'w') as f: f.write(text)
     ents = text.split('---- entry ')[1:]
@@ -1887,7 +1923,9 @@ def t_crash(args, d):
     for k, (e, w) in enumerate(zip(ents, want)):
         miss = [x for x in w if x not in e]
         check(not miss, 'Not in crash report entry %d: %s' % (k + 1, miss))
-    return '6 entries: written at once (an A-line word passed on, a fault loop and an interrupt stack overflow among them), after 10 s, at the next start'
+    dump = reports(img, '--dump', 'Crash report.bin')
+    check(dump.count('CRSD version %d, ' % RPT_BIN_VERSION) == 6 and dump.count(', header 16 bytes') == 6, 'Not 6 CRSD headers of version %d: Crash report.bin (%s)' % (RPT_BIN_VERSION, dump[:200]))
+    return '6 entries: written at once (an A-line word passed on, a fault loop and an interrupt stack overflow among them), after 10 s, at the next start; report table of version 3 read and kept'
 
 
 def t_diag(args, d):
@@ -1915,18 +1953,20 @@ def t_diag(args, d):
     miss = [w for w in want if w not in text]
     check(not miss, 'Not in Diagnostics.txt: %s' % miss)
     dump = reports(img, '--dump', 'Diagnostics.bin')
-    check('DIAG version 1' in dump and 'HWIN: 256 bytes' in dump and 'DXCE' in dump, 'Not complete: Diagnostics.bin (%s)' % dump[:200])
+    check('DIAG version %d, ' % RPT_BIN_VERSION in dump and ', header 16 bytes' in dump and 'HWIN: 256 bytes' in dump and 'DXCE' in dump, 'Not complete: Diagnostics.bin (%s)' % dump[:200])
     return 'Diagnostics.txt %d lines, page shown' % text.count('\n')
 
 
 def t_snapshot(args, d):
     """level 3: HWProbe SOFTWARE, REPORTS, SNAPSHOT and PROFILE from S:User-Startup (P held during the countdown,
     so the Mac profile exists); S:Probe/Software.txt and Snapshot.txt, the copies of the level 1 files, and
-    Snapshot.txt on the HFS partition of the boot disk"""
+    Snapshot.txt on the HFS partition of the boot disk; the report table is one of a later version (later_table:
+    HWProbe, stage 2 and reports.py skip its unknown words, and PROFILE's rewrite keeps them)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
                    ['MakeDir S:Probe', 'HWProbe SOFTWARE', 'HWProbe REPORTS', 'HWProbe SNAPSHOT QUIET', 'HWProbe PROFILE',
-                    'Echo >SER: done'])
+                    'HWProbe PROFILE ALWAYS WRITE', 'HWProbe PROFILE KEY WRITE', 'Echo >SER: done'])
     img = boot_copy(d)
+    later = later_table(img)
     with Q.Qemu('snapshot', d, scsi(0, img, snapshot=False) + scsi(1, hdf, snapshot=False)) as q:
         check(q.wait_log(r'taking over', 90), 'Not reached: stage 2 countdown')
         q.sendkey('p', 2500)
@@ -1950,7 +1990,10 @@ def t_snapshot(args, d):
     check('Machine: Macintosh Quadra 800' in reps['Mac profile.txt'], 'Not copied: Mac profile.txt by REPORTS')
     hfs = reports(img, '--show', 'Snapshot.txt')
     check('Snapshot (level 3' in hfs and 'Level 3: probe sets' in hfs, 'Not written: Snapshot.txt on the HFS partition')
-    return 'Software.txt, Snapshot.txt (%d KB, also on the HFS partition), level 1 copied' % (len(reps['Snapshot.txt']) >> 10)
+    check('Report table: 8 files' in reports(img, '--list'), 'Not read: the later report table by reports.py')
+    check(', 8 files;' in reps['Reports.txt'] and 'LATER' not in reps['Reports.txt'], 'Not read: the later report table by HWProbe REPORTS (%s)' % reps['Reports.txt'][:300])
+    later_kept(img, later)
+    return 'Software.txt, Snapshot.txt (%d KB, also on the HFS partition), level 1 copied; report table of version 3 read and kept' % (len(reps['Snapshot.txt']) >> 10)
 
 
 def t_floppy(args, d):
