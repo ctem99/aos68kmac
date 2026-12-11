@@ -117,6 +117,9 @@ void crash_super(void (*fn)(void));              /* crash.c: fn in supervisor mo
 extern u8 vbr_virt0;                             /* vbr.c: a program runs on the virtual VBR 0 (WHDLoad) */
 extern volatile u32 *vbr_os;
 int vbr_whd_enter(u32 anchor);                   /* vbr.c: WHDLoad's MOVEC VBR rerouted, VBR 0 virtual */
+void rec_take(int on, u32 anchor);               /* vbr.c: program records at the takeover (1) and the return (0) */
+extern u8 rec_on;                                /* vbr.c: a takeover is going on */
+void chip_live(int set);                         /* vecs.c: chip set changed while programs run (program records) */
 int vbr_whd_patch(u32 anchor);
 int  vecs_disp(int ipl, int bit);                /* vecs.c: INTREQ bit set up for cart.S l6_disp from another interrupt, or -1 */
 void beam_live(void);                            /* vecs.c: VPOSR/VHPOSR cells from the VIA clock now */

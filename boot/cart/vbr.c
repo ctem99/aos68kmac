@@ -49,6 +49,8 @@
  * the $C00000 memory, so page 0 holds the vectors only; the test suite's runs (Workbench, MultiView,
  * serial transfer, HWProbe) take one fault there, exec's clear of $0 at boot. */
 #include "vecs.h"
+#include "diag.h"
+extern struct dx_tab dx_tab;
 
 /* vbr_tab: a page placed by cart/link.ld (outside .bss), write protected as a whole, filled by vbr_init at each
  * cold start: the 256 slots (bytes 0-1023), the Line-A site set (AL_SET, 2 KB, below) and vbr_exec_tab (VBR_EXEC,
@@ -165,12 +167,18 @@ static int ends_whd(const volatile u8 *s, u32 n)
 	for (i = 0; i < 7; i++) if ((s[n - 7 + i] | 0x20) != w[i]) return 0;
 	return 1;
 }
-static int is_whdload(void)
+/* exec's running task (ExecBase ThisTask, exec/execbase.i $114), 0 when ExecBase or the task lies outside RAM */
+static u32 this_task(void)
 {
-	u32 eb = *(volatile u32 *)4, t, s, n, cli;
+	u32 eb = *(volatile u32 *)4, t;
 	if (!vecs_ram_addr(eb)) return 0;
 	t = *(volatile u32 *)(eb + 0x114);
-	if (!vecs_ram_addr(t)) return 0;
+	return vecs_ram_addr(t) ? t : 0;
+}
+static int task_whd(u32 t)
+{
+	u32 s, n, cli;
+	if (!t) return 0;
 	s = *(volatile u32 *)(t + 10);
 	if (vecs_ram_addr(s)) { for (n = 0; n < 64 && *(volatile u8 *)(s + n); n++) ; if (ends_whd((volatile u8 *)s, n)) return 1; }
 	if (*(volatile u8 *)(t + 8) != 13) return 0;
@@ -179,6 +187,7 @@ static int is_whdload(void)
 	s = *(volatile u32 *)(cli + 16) << 2;
 	return s && vecs_ram_addr(s) && ends_whd((volatile u8 *)(s + 1), *(volatile u8 *)s);
 }
+static int is_whdload(void) { return task_whd(this_task()); }
 int vbr_whd_patch(u32 anchor)
 {
 	u32 a, lo, hi, ok = 0;
@@ -203,13 +212,14 @@ int vbr_whd_patch(u32 anchor)
 	vbr_patched_c += (u32)n;
 	return n;
 }
-static void virt_on(void)
+static void virt_on(u32 anchor)
 {
 	if (vbr_amiga) vbr_os = vbr_amiga;
 	vbr_amiga = 0;
 	vbr_virt0 = 1;
 	low_open();
 	custom_rmode(1);
+	rec_take(1, anchor);
 }
 /* VBR is 0 (a MOVEC not patched yet); anchor: an address in the code that set it. 1 when the
  * program now runs on the virtual VBR 0, with VBR on vbr_tab. */
@@ -221,7 +231,7 @@ int vbr_whd_enter(u32 anchor)
 	for (i = 0; i < low_n; i++)                      /* the program's values of the guarded cells */
 		if (vbr_ours(low_slot[i], vbr_low_w[low_slot[i]])) vbr_low_w[low_slot[i]] = vbr_low[1][i];
 	__asm__ volatile("movec %0, %%vbr" :: "d"((u32)vbr_tab));
-	virt_on();
+	virt_on(anchor);
 	puts_("[vecs] VBR 0 virtual: "); dec_((u32)n); puts_(" MOVEC to/from VBR rerouted near $"); hex(anchor, 8); puts_("\n");
 	return 1;
 }
@@ -237,13 +247,173 @@ void vbr_movec(u32 *regs)
 		if (rn < 15) regs[rn] = vbr_virt0 ? 0 : v;
 	} else {                                         /* MOVEC Rn,VBR */
 		v = rn < 15 ? regs[rn] : frame + 8;
-		if (!v) { if (!vbr_virt0) virt_on(); }
+		if (!v) { if (!vbr_virt0) virt_on(pc); }
 		else {
-			if (vbr_virt0) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); }
+			if (vbr_virt0) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); }
 			if (v != (u32)vbr_tab) __asm__ volatile("movec %0, %%vbr" :: "d"(v));   /* adopted by the next tick */
 		}
 	}
 	*(volatile u32 *)(frame + 2) = pc + 4;
+}
+
+/* Program records at the takeover (docs/bootmenu.md "Program records"; diag.h struct rc_tab). The takeover: a program
+ * starts running on VBR 0, the virtual one (virt_on: WHDLoad) or the real one (the tick finds VBR 0: vecs.c on0); its
+ * return: VBR set back from 0 (vbr_movec; the tick). At the takeover the running task's key is found (rec_key) and
+ * the record with that key in the table at rec_tab (C:LoadRecords) is applied: each setting's cell (its entry of the
+ * diagnostic table, diag.h) written with the size of the entry, the value it had kept in rec_old; at the return the
+ * kept values go back, the last set first. A ColdReboot builds every cell again from the first start's .data and the
+ * boot settings (vecs.c cart_state, vecs_init), so the boot's values hold after it with no step here. The table is
+ * read at the takeover only: nothing here points into it afterwards (a second LoadRecords frees it). */
+static struct { u32 addr, old; u16 id; u8 size; } rec_old[RC_SETS];
+static u8 rec_n;
+u8 rec_on;                              /* a takeover is going on (vecs.c checks it at every tick) */
+static u8 fold(u8 c) { return (c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7) ? (u8)(c - 32) : c; }
+/* name [s, s + n) without its path (up to the last ':' or '/') and without double quotes into k: 0 when it is empty
+ * or longer than a key can be (diag.h RC_KEY) */
+static COLD u32 put_key(char *k, const volatile u8 *s, u32 n)
+{
+	u32 i, b = 0, m = 0;
+	for (i = 0; i < n; i++) if (s[i] == ':' || s[i] == '/') b = i + 1;
+	for (i = b; i < n; i++) {
+		if (s[i] == '"') continue;
+		if (m == RC_KEY - 1) return 0;
+		k[m++] = (char)s[i];
+	}
+	k[m] = 0;
+	return m;
+}
+/* WHDLoad's Slave from its command line (pr_Arguments, dos/dosextens.h $CC: the line after the command name, ending
+ * in a line feed; dos RunCommand sets it, v40_src/kickstart/dos/doslib.asm 2649-2652): the value of the keyword
+ * SLAVE (SLAVE=x or SLAVE x), else the first argument ending in ".slave", else the first argument (the Slave's place
+ * in WHDLoad's usage: "WHDLoad SuperGame.Slave Preload", WHDLoad docs/en/opt.html) */
+#define ARGS_MAX 256
+static int is_w(const volatile u8 *a, const char *w)      /* a starts with w (lower case), case aside */
+{
+	while (*w) if ((*a++ | 0x20) != (u8)*w++) return 0;
+	return 1;
+}
+static COLD u32 whd_slave(char *k, u32 args)
+{
+	const volatile u8 *a = (const volatile u8 *)args;
+	u32 i = 0, s, e, n, kw = 0, fs = 0, fe = 0;
+	if (!args || !vecs_ram_addr(args)) return 0;
+	for (;;) {
+		int q = 0;
+		while (i < ARGS_MAX && (a[i] == ' ' || a[i] == '\t')) i++;
+		if (i == ARGS_MAX || a[i] < ' ') break;
+		for (s = i; i < ARGS_MAX && a[i] >= ' ' && (q || a[i] != ' '); i++) if (a[i] == '"') q ^= 1;
+		e = i;
+		n = e - s;
+		if (kw) return put_key(k, a + s, n);
+		if (n == 5 && is_w(a + s, "slave")) { kw = 1; continue; }
+		if (n > 6 && is_w(a + s, "slave=")) return put_key(k, a + s + 6, n - 6);
+		if (a[e - 1] == '"') e--;
+		if (e >= s + 6 && is_w(a + e - 6, ".slave")) return put_key(k, a + s, n);
+		if (!fe) { fs = s; fe = s + n; }
+	}
+	return fe ? put_key(k, a + fs, fe - fs) : 0;
+}
+/* WHDLoad started from Workbench has no command line: its Slave comes from the icon's Slave tooltype, and WHDLoad keeps
+ * a copy of the name in its resident part, the memory its MOVEC to VBR lies in (WHDLoad 20.1 on the test volume, the
+ * Turrican 2 install of the WHDownload archive started from WBStartup: the MOVEC at $9EF7BA, "Turrican2.slave" with a
+ * 0 byte on each side at $9F75B0, the long at $9F745C pointing to it as the first of WHDLoad's option values: the
+ * QuitKey default $59 at $9F74E4, the SplashDelay default 200 at $9F7584; started from a Shell the same place holds the
+ * name as typed). Found by that form: in the window vbr_whd_patch searches around the anchor, a name ending in
+ * ".slave" (any case) between 0 bytes, with a long pointing to it in the 4 KB below it. */
+static COLD u32 whd_kept(char *k, u32 anchor)
+{
+	u32 lo, hi, a, s, r, ok = 0;
+	if (anchor < 0x1000 || anchor >= 0x00F00000) return 0;
+	lo = (anchor > 0x19000 ? anchor - 0x18000 : 0x1000) & ~1u;
+	hi = anchor + 0x18000 < 0x00F00000 ? anchor + 0x18000 : 0x00F00000;
+	for (a = lo; a + 7 <= hi; a++) {
+		const volatile u8 *p = (const volatile u8 *)a;
+		if (a == lo || !(a & 0xFFF)) ok = vecs_prog_ram(a) && vecs_prog_ram((a + 7) | 0xFFF);
+		if (!ok || p[0] != '.' || p[6] || !is_w(p + 1, "slave") || !vecs_prog_ram(a - RC_KEY > lo ? a - RC_KEY : lo)) continue;
+		for (s = a; s > lo && a - s < RC_KEY && *(const volatile u8 *)(s - 1) >= ' '; s--) ;
+		if (s == a || s == lo || *(const volatile u8 *)(s - 1) || !vecs_prog_ram(s - 0x1000 > lo ? s - 0x1000 : lo)) continue;
+		for (r = s - 4; r >= lo && r + 0x1000 >= s; r -= 2)
+			if (*(const volatile u32 *)r == s) return put_key(k, (const volatile u8 *)s, a + 6 - s);
+	}
+	return 0;
+}
+/* the running program's key: for WHDLoad its Slave (from its command line, else its resident copy: whd_kept), else
+ * its command name (a CLI process: pr_CLI $AC, cli_CommandName $10, a BSTR) or its task name (ln_Name; a Workbench
+ * start names the process after the program); anchor: an address in the code that set VBR 0 */
+static COLD u32 rec_key(char *k, u32 anchor)
+{
+	u32 t = this_task(), s, cli;
+	if (!t) return 0;
+	if (task_whd(t))
+		return (*(volatile u8 *)(t + 8) == 13 && *(volatile u32 *)(t + 0xAC) && whd_slave(k, *(volatile u32 *)(t + 0xCC)))
+		       || whd_kept(k, anchor);
+	if (*(volatile u8 *)(t + 8) == 13 && (cli = *(volatile u32 *)(t + 0xAC) << 2) && vecs_ram_addr(cli)) {
+		s = *(volatile u32 *)(cli + 16) << 2;
+		if (s && vecs_ram_addr(s) && *(volatile u8 *)s) return put_key(k, (const volatile u8 *)s + 1, *(volatile u8 *)s);
+	}
+	s = *(volatile u32 *)(t + 10);
+	if (s && vecs_ram_addr(s)) { u32 n = 0; while (n < 64 && *(volatile u8 *)(s + n)) n++; return put_key(k, (const volatile u8 *)s, n); }
+	return 0;
+}
+/* a setting a record may carry: amiga/records.h's cells with their values */
+static COLD int rec_ok(u32 id, u32 v)
+{
+	return id == D_RENDER_DIV ? v - 1 < 2 : id == D_PAULA_LEVEL ? v < 4 : id == D_CHIPSET ? v < 3 : id == D_MOVE16;
+}
+static COLD void cell_put(u32 id, u32 a, u32 size, u32 v)
+{
+	if (id == D_CHIPSET) chip_live((int)v);
+	else if (size == 1) *(volatile u8 *)a = (u8)v;
+	else if (size == 2) *(volatile u16 *)a = (u16)v;
+	else *(volatile u32 *)a = v;
+}
+static COLD u32 cell_get(u32 a, u32 size)
+{
+	return size == 1 ? *(volatile u8 *)a : size == 2 ? *(volatile u16 *)a : *(volatile u32 *)a;
+}
+static COLD const struct dx_ent *dx_cell(u32 id)
+{
+	u32 p, i;
+	for (p = 0; p < dx_tab.nparts && p < 8; p++)
+		for (i = 0; i < dx_tab.part[p].n; i++)
+			if (dx_tab.part[p].ent[i].id == id) return &dx_tab.part[p].ent[i];
+	return 0;
+}
+/* on = 1: the takeover, 0: the return (vbr.c virt_on and vbr_movec, vecs.c vecs_service1 with on0); anchor: an address
+ * in the code that set VBR (the MOVEC, or the interrupted PC) */
+COLD void rec_take(int on, u32 anchor)
+{
+	const struct rc_tab *t = (const struct rc_tab *)rec_tab;
+	u32 i, j, n, m;
+	char k[RC_KEY];
+	if (on == rec_on) return;
+	rec_on = (u8)on;
+	if (!on) {
+		if (!rec_n) return;
+		while (rec_n) { rec_n--; cell_put(rec_old[rec_n].id, rec_old[rec_n].addr, rec_old[rec_n].size, rec_old[rec_n].old); }
+		puts_("[vecs] program record: the boot's values back at the return\n");
+		return;
+	}
+	if (!t || ((u32)t & 3) || !vecs_ram_addr((u32)t) || t->magic != RC_MAGIC || t->version != RC_VERSION || t->size < sizeof *t
+	    || !vecs_ram_addr((u32)t + t->size - 1) || !rec_key(k, anchor))
+		return;
+	n = t->n;
+	if (n > (t->size - sizeof *t) / sizeof(struct rc_ent)) n = (t->size - sizeof *t) / sizeof(struct rc_ent);
+	for (i = 0; i < n; i++) {
+		const struct rc_ent *r = &t->ent[i];
+		for (j = 0; j < RC_KEY && fold((u8)r->key[j]) == fold((u8)k[j]) && k[j]; j++) ;
+		if (j < RC_KEY && fold((u8)r->key[j]) != fold((u8)k[j])) continue;
+		for (m = 0; m < r->n && m < RC_SETS; m++) {
+			const struct dx_ent *e = dx_cell(r->set[m].id);
+			if (!e || !rec_ok(r->set[m].id, r->set[m].val) || e->count != 1 || (e->size != 1 && e->size != 2 && e->size != 4)) continue;
+			rec_old[rec_n].id = e->id; rec_old[rec_n].addr = e->addr; rec_old[rec_n].size = e->size;
+			rec_old[rec_n++].old = cell_get(e->addr, e->size);
+			cell_put(e->id, e->addr, e->size, r->set[m].val);
+		}
+		puts_("[vecs] program record "); puts_(k); puts_(" (ENV:Records line "); dec_(r->line); puts_("): ");
+		dec_(rec_n); puts_(" settings at the takeover\n");
+		return;
+	}
 }
 
 void vbr_init(void)
