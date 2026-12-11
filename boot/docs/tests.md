@@ -151,6 +151,19 @@ addresses of cart_data, vbr_tab, istack and cart_bss_end per layout. A result th
 points at a memory fault (a variable on a write-protected page, a stack running into its neighbour, a read
 of memory never written) rather than at timing.
 
+Python writes: `python3 -I tests/pyio.py --hdf <hdf> [part ...]` checks the image build's volume writes done in
+Python (PLAN.md "Preview release" step 3) against the host programs they replace; out/tests/pyio holds its
+volumes (--keep keeps them). Part install: amiga/install.py, p96/install.py and cdfs/install.py write through
+amitools' Python modules in their own process (amivol.py; a python without amitools, such as macOS's
+/usr/bin/python3 3.9, starts the script again under the amitools venv's). They run, as mkcd.py add_tools runs
+them, on copies of the test volume and of the wb31.hdf beside it (the first install: Picasso96 drawers made,
+picture.datatype.old), once through their command lines with no xdftool or icontool on PATH and XDFTOOL,
+ICONTOOL naming a missing file, once through their install() with every operation an xdftool or icontool run,
+as before. Both volumes hold the same files byte for byte (protection bits and comments too), the same free
+blocks, and every block equal apart from the dates and checksums of header blocks (amivol.py starts each
+search for free blocks where a fresh open does, as every xdftool run did); xdftool fsck finds the volume
+clean. Needs `make shutdown floppy p96 macfs` (tests/run.py's build).
+
 Model test bed: `python3 -I tests/models.py [--sys <Mac OS disk>] [--hdf <hdf>] [--db]` boots the image on every
 68k Mac ROM in qemu's q800 machine and on every 68k Mac set of MAME 0.289 (tests/models_mame.lua reads
 the status long and takes the screens), three at a time in visible windows, with the report table's
