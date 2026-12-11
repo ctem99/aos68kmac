@@ -15,11 +15,20 @@ Layout (absolute blocks):
            only by "Save" in the Early Startup Control (cart/bootmenu/)
 
 usage: mkimage.py driver stage1.bin stage2.bin cart.bin ks.rom alloc_bytes out.hda [amiga_partition.hdf] [--release]
-                  [--menu bootmenu.mod] [--hwtest hwtest.img]
+                  [--menu bootmenu.mod] [--hwtest hwtest.img] [--ext ext.rom]
+       mkimage.py --romdata ks.rom out.bin [--ext ext.rom]
 
 driver: the driver binary (out/macdrv.bin); or a disk image with a driver descriptor map whose driver
 partition starts at block 64 (a donor disk, e.g. the A/UX 3.1 disk), copied with its map entry.
 Python: build_image() and the helpers below take the same inputs (mkcd.py uses them).
+
+ROM data (rom_data): what the cartridge takes from the ROM is made here, at image time, from the ROM given, so
+that cart.bin is the same whatever ROM it is built with (tests/romfree.py): the Kickstart write sites of vecs.c
+patch_plain and ks_aline (tests/kssites.py tables: none for a ROM other than Kickstart 40.063, the AROS ROM) and
+where topaz 8 lies for the status overlay (fontgen.py location). They go into the cartridge's ROM data area
+(cart/link.ld ks_data, named by the cartridge's header at +$12: its start and end, cart.S ks_data_slot; zeros in
+cart.bin) in the payload; stage 2 copies them with the cartridge into the block. --romdata writes the same bytes
+to a file: the -kernel bench (out/vecs.elf, cart/link_kernel.ld), which has no payload, links them in.
 
 --hwtest: the hardware test program (hwtest/, image made by hwtest/mkimg.py) after the menu module in
 the AOS31_Payload partition; stage 2 reads it from there when D or F is held at the Mac startup or the
@@ -43,7 +52,8 @@ pmPartStatus 88). DDM: sbSig 'ER', sbBlkSize 2, sbBlkCount 4.
 """
 import os, struct, sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import hfswrite as HW
 
 B = 512
@@ -52,6 +62,8 @@ DRV_START, DRV_BLOCKS = 64, 32            # driver partition
 PROFILE_ROOM = 0x18000      # after the payload: buffers of the Mac profile (s2prof.c), part of stage 1's allocation
 RESERVED = 11               # 8 profiles, module table, report table, boot settings
 SCRATCH_BLOCKS = 1024       # report.h RPT_SCRATCH_BLOCKS: the write tests' scratch area
+KSD_SLOT = 0x12             # cart.S ks_data_slot: the ROM data area's start and end ($F00012, $F00016)
+CART = 0x00F00000           # the cartridge's address (cart/link.ld)
 
 
 def rd(p):
@@ -236,11 +248,38 @@ def hw_room(hw):
     return (32 + code + max(4 * nrel, bss) + 4095) & ~4095
 
 
+def rom_data(ks):
+    """the cartridge's ROM data from the ROM image ks (512K; 1M: with the extension image after it), as cart/vecs.c
+    struct ks_data: topaz 8's TextFont, tf_CharData and tf_Modulo (fontgen.py location); the sites' count and the
+    image's checksum longword, the Line-A sites' count and KS_AL_SUM, the offset of ks_al in tab (tests/kssites.py
+    tables); then tab: ks_site, ks_al"""
+    sys.path.insert(1, os.path.join(HERE, 'tests'))
+    import fontgen, kssites
+    rom, ext = bytes(ks[:0x80000]), bytes(ks[0x80000:]) or None
+    tf, data, mod = fontgen.location(rom, ext)
+    sn, ssum, site, an, asum, al = kssites.tables(rom)
+    return struct.pack('>IIIIIHHHH', tf, data, mod, ssum, asum, sn, an, len(site), 0) + site + al
+
+
+def cart_rom_data(cart, ks):
+    """cart with the ROM data of ks in its ROM data area (cart.S ks_data_slot), which cart.bin holds as zeros"""
+    a, e = struct.unpack_from('>II', cart, KSD_SLOT)
+    o, n = a - CART, e - a
+    assert KSD_SLOT + 8 <= o and 0 < n and o + n <= len(cart) and not any(cart[o:o + n]), \
+        'cartridge: no empty ROM data area at the start and end its header names at +$12 (cart.S ks_data_slot)'
+    d = rom_data(ks)
+    assert len(d) <= n, 'ROM data %d bytes, the cartridge has room for %d (cart/link.ld ks_data)' % (len(d), n)
+    c = bytearray(cart)
+    c[o:o + len(d)] = d
+    return c
+
+
 def payload(s2, cart, ks, alloc, hw=b''):
     """stage 2, then the cartridge and Kickstart after stage 2's bss (so stage 2's variables never overlap
     them); the header fields of stage2.S filled (cfg_lba and the hardware test's block later). Stage 1's
     allocation (header +8) holds the payload, the Mac profile's buffers after it and the room of the
-    hardware test image hw after those. Returns (bytearray, cart_off, ks_off)."""
+    hardware test image hw after those. The cartridge gets the ROM data of ks (cart_rom_data). Returns (bytearray,
+    cart_off, ks_off)."""
     assert s2[4:8] == b'AOSB', 'stage2 header magic'
     # 512K, or 1M: a ROM with an extension image (the AROS ROM: aros-rom.bin, then aros-ext.bin, which stage 2 maps at
     # $E00000; mkimage.py --ext)
@@ -250,7 +289,7 @@ def payload(s2, cart, ks, alloc, hw=b''):
     assert len(s2) <= cart_off
     p = bytearray(cart_off)
     p[:len(s2)] = s2
-    p += pad4(cart)
+    p += pad4(cart_rom_data(cart, ks))
     ks_off = len(p)
     p += ks
     hw_off = ((len(p) + 15) & ~15) + PROFILE_ROOM
@@ -400,6 +439,13 @@ def build_image(driver, s1, s2, cart, ks, alloc, out=None, amiga=None, release=F
 def main(argv):
     release = '--release' in argv
     argv = list(argv)
+    if argv[1:2] == ['--romdata']:
+        ext = rd(argv[argv.index('--ext') + 1]) if '--ext' in argv else b''
+        d = rom_data(rd(argv[2]) + ext)
+        with open(argv[3], 'wb') as f: f.write(d)
+        print('ROM data %s: %d bytes, %d sites, %d Line-A sites' % (argv[3], len(d), struct.unpack_from('>H', d, 20)[0],
+                                                                     struct.unpack_from('>H', d, 22)[0]))
+        return
     menu = None
     if '--menu' in argv:
         i = argv.index('--menu')

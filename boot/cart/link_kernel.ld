@@ -3,7 +3,9 @@ ENTRY(_ks_reset)
 _ks_reset = 0x00F800D2;
 SECTIONS {
   . = 0x00F00000;
-  .cart : { cart.o(.cart) *(.text*) *(.rodata*) . = ALIGN(4); cart_data = .; EXCLUDE_FILE(ks.o) *(.data*) cart.o(.cartbss)
+  /* ks_data: the ROM data (link.ld), here from the file mkimage.py --romdata made (Makefile), padded to the same size */
+  .cart : { cart.o(.cart) *(.text*) *(.rodata*) . = ALIGN(4); ks_data = .; romdata.o(.data) . = ks_data + 480; ks_data_end = .;
+            cart_data = .; EXCLUDE_FILE(ks.o romdata.o) *(.data*) cart.o(.cartbss)
             . = ALIGN(4); cart_data_end = .; *(.bss*) *(COMMON) . = ALIGN(4); cart_bss_end = .; }
   cart_end = .;
   cart_copy = ALIGN(cart_end, 16);   /* link.ld */
