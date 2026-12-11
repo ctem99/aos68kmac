@@ -100,7 +100,7 @@ static u32 sum(int n) { u32 s = 0; int i; for (i = 0; i < n; i++) s += blk[i]; r
 
 int cfg_mark(u32 scsi_id, u32 lba, u32 disp_try)
 {
-	if (!lba || blk_io(scsi_id, lba, 0) || blk[0] != CFG_MAGIC || blk[1] < 2 || blk[1] > CFG_VERSION || blk[13] != ~sum(13)) return -1;
+	if (!lba || blk_io(scsi_id, lba, 0) || blk[0] != CFG_MAGIC || blk[1] < 2 || !CFG_LEN_OK(blk) || blk[13] != ~sum(13)) return -1;
 	if (blk[1] >= 3 && blk[15] != ~sum(15)) return -1;
 	blk[12] = disp_try;
 	blk[13] = ~sum(13);
@@ -113,7 +113,7 @@ int cfg_load(u32 scsi_id, u32 lba, struct cfg *c)
 	int i;
 	if (!lba) return 0;
 	if (blk_io(scsi_id, lba, 0)) return -1;
-	if (blk[0] != CFG_MAGIC || blk[1] < 1 || blk[1] > CFG_VERSION || blk[10] != ~sum(10)) return 0;
+	if (blk[0] != CFG_MAGIC || blk[1] < 1 || !CFG_LEN_OK(blk) || blk[10] != ~sum(10)) return 0;   /* later versions too */
 	if (blk[1] >= 2 && blk[13] != ~sum(13)) return 0;
 	if (blk[1] >= 3 && blk[15] != ~sum(15)) return 0;
 	if (blk[1] >= 4 && blk[50] != ~(blk[48] + blk[49])) return 0;
