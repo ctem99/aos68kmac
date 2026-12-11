@@ -25,6 +25,9 @@ SCAN     = $(if $(filter 1,$(RELEASE)),$(PY) tests/scan.py,@true)
 CFLAGS += $(RELFLAGS)
 # make KEYLOG=1 O=out/keylog: test build that logs every ADB key and mouse-button change (cart/adb.c)
 CFLAGS += $(if $(filter 1,$(KEYLOG)),-DKEYLOG)
+# make BLITCHECK=1 O=out/blitcheck: test build that runs every blit a fast path takes also through the general loop
+# and compares the two (cart/chip.c blit_check; test blitcheck)
+CFLAGS += $(if $(filter 1,$(BLITCHECK)),-DBLITCHECK)
 # make AKIKO=1 O=out/akiko1 (no Akiko) or AKIKO=2 O=out/akiko2 (Akiko ID and C2P): test build that traces
 # every access to the CD32 Akiko registers at $B80000 on the console (cart/akiko.c)
 AKIKO ?=
@@ -548,6 +551,18 @@ chkautoinc-test:
 	$(PY) net/test_chkautoinc.py
 	$(PY) net/test_chkops.py
 .PHONY: chkautoinc-test
+
+# bench/blitpat: the blitter's copy shapes (fast paths of cart/chip.c and the blits beside them) against a model of
+# the general loop; run by test blitcheck
+blitpat: out/blitpat
+out/blitpat: CF = -mpcrel -fomit-frame-pointer
+out/blitpat: bench/blitpat.c bench/mkhunk.py stage2.ld out/blitpat.cmd | out
+	$(CCMD) $(DEP) -c bench/blitpat.c -o out/blitpat.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/blitpat.elf out/blitpat.o
+	$(CHKBIN) out/blitpat.elf
+	$(OBJCOPY) -O binary out/blitpat.elf out/blitpat.bin
+	$(PY) bench/mkhunk.py out/blitpat.bin $@
+.PHONY: blitpat
 
 # bench/wintest: a frame of two display windows (a DIWHIGH bar, then a view) for the renderer's
 # vertical scaling; run it from S:User-Startup (one-hunk build as agatest)

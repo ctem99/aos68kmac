@@ -42,6 +42,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   chiponly   rom: Memory Options Chip Only and Picasso96 Disabled in the boot disk's settings block: fast RAM
              total 0, the renderer's tables and the copper's moves in chip RAM, MultiView's picture on the chip
              set display, no Alert or exception
+  blitcheck  rom: the cross-check build (make BLITCHECK=1 O=out/blitcheck), Picasso96 Disabled: bench/blitpat (copy
+             shapes against a model of the general loop), sprtest, wintest, shrtest and MultiView's picture; every
+             blit a fast path takes compared with the general loop on a copy: no "[blitcheck] mismatch" line
   reboot     rom: bench/reboot calls ColdReboot from S:User-Startup; the second boot reaches Workbench;
              no menu module is loaded on either start
   sprites    bench: bench/sprtest draws all 8 sprites (DMA and manual mode, attached pairs,
@@ -1137,6 +1140,58 @@ def t_chiponly(args, d):
     os.remove(img)
     return "renderer's tables %s bytes in chip RAM at $%s; picture shown (rows with its black bar %d, white bar %d)" % (
         t.group(1), t.group(2), black, white)
+
+
+def t_blitcheck(args, d):
+    """the blitter's cross-check build (make BLITCHECK=1 O=out/blitcheck; cart/chip.c blit_check): every blit a fast path
+    takes (plain copies, fast_plan) also runs the general loop on a copy of D, and the two results (D's memory with 64
+    bytes on each side, the pointer cells, BZERO, the dirty range) are compared, a difference logged as "[blitcheck]
+    mismatch". Picasso96 Disabled in the boot disk's settings block, so the Workbench and MultiView draw on the chip set
+    display through the blitter; S:User-Startup runs bench/blitpat (copy shapes against its model of the general loop:
+    every case equal), bench/sprtest, bench/wintest, bench/shrtest and MultiView's IFF ILBM picture one after the other.
+    Fails on a mismatch line, a blitpat case that differs, no fast blit checked, the picture not shown, [alert]/[exc]"""
+    bo = os.path.join(OUT, 'blitcheck')
+    with BUILD_LOCK:
+        sh(['make', '-s', '-C', BOOT, '-j8', 'O=' + bo, 'BLITCHECK=1', os.path.join(bo, 'HD00_512.hda')])
+    pic = os.path.join(d, 'bars.iff')
+    ilbm(pic)
+    script = os.path.join(d, 'blitcheck')
+    with open(script, 'w') as f:
+        f.write('Wait 5\nblitpat\nsprtest\nwintest\nshrtest\nRun >NIL: SYS:Utilities/MultiView SYS:bars.iff\n')
+    hdf = prep_hdf(args, d, [(pic, 'bars.iff'), (script, 's/blitcheck')] +
+                   [(os.path.join(OUT, n), 'c/' + n) for n in ('blitpat', 'sprtest', 'wintest', 'shrtest')],
+                   ['Run >NIL: Execute S:blitcheck'])
+    img = os.path.join(d, 'HD00_512.hda')
+    clone(os.path.join(bo, 'HD00_512.hda'), img)
+    settings_block(img, {2: 3, 3: 0, 4: 1, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 11: 0, 14: 0,
+                         48: 0x00FF03FF & ~0x0006, 49: 0})
+    with Q.Qemu('blitcheck', d, scsi(0, img) + scsi(1, hdf)) as q:
+        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*', 90)
+        check(m and 'Mac.card off' in m.group(0), 'Not applied: Picasso96 Disabled (%s)' % (m.group(0) if m else 'no settings line'))
+        m = q.wait_log(r'\[blitcheck\] cross-check build: (\d+) bytes', 60)
+        check(m and int(m.group(1)) > 0, 'Not a cross-check build with its buffer (%s)' % (m.group(0) if m else 'no "[blitcheck]" line'))
+        m = q.wait_log(r'\[blitpat\] done: ([0-9a-fA-F]+) cases, ([0-9a-fA-F]+) differ', 240)
+        check(m, 'Not completed: blitpat')
+        cases, differ = int(m.group(1), 16), int(m.group(2), 16)
+        check(not differ, 'Not equal: blitpat, %d of %d cases (%s)' % (differ, cases, '; '.join(re.findall(r'\[blitpat\] case [^\n]*', q.log())[:3])))
+        for prog, t in (('sprtest', 240), ('wintest', 240), ('shrtest', 300)):
+            check(q.wait_log(r'\[%s\] done' % prog, t), 'Not completed: %s' % prog)
+        end = time.time() + 150
+        while True:
+            time.sleep(5)
+            w, h, px = q.screendump(os.path.join(d, 'blitcheck.ppm'))
+            black = runs(w, h, px, b'\x00\x00\x00')
+            white = runs(w, h, px, b'\xff\xff\xff')
+            if black >= 100 and white >= 100 or time.time() > end: break
+        check(black >= 100 and white >= 100, 'Not shown: picture (%d rows with its black bar, %d with its white bar)' % (black, white))
+        no_bad(q)
+        log = q.log()
+    bad = re.findall(r'\[blitcheck\] mismatch[^\n]*', log)
+    check(not bad, 'Not equal: %d fast-path blit(s) against the general loop (first: %s)' % (len(bad), bad[0] if bad else ''))
+    n = re.findall(r'\[blitcheck\] (\d+) fast blits checked, (\d+) mismatches, (\d+) too large', log)
+    check(n and int(n[-1][0]) > 0, 'Not checked: no fast-path blit')
+    return 'blitpat %d cases equal; %s fast-path blits or more checked against the general loop, no mismatch, %s too large; picture shown' % (
+        cases, n[-1][0], n[-1][2])
 
 
 def runs(w, h, px, rgb, n=32):
@@ -2977,7 +3032,7 @@ def t_ramfree(args, d):
 
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
-         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('vram512', 'rom', t_vram512), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
+         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
          ('release', 'rom', t_release), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
@@ -3024,8 +3079,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest paulatest traptest cputest shutdown installer wintest vbrtest p96swap chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'p96swap', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest p96swap chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'p96swap', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

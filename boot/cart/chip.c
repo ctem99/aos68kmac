@@ -164,7 +164,10 @@ static void build_filltab(void)
  * IPL 7 here, and a long one drains them every 32 lines (3 characters last 0.5 ms at 57600 baud) */
 extern void macser_rx(void) __attribute__((weak));
 
-static void blit_copy(u16 con0, u16 con1, int h, int w)
+/* What a blit leaves besides D's memory: the pointer cells, BZERO and the dirty range (blit_copy sets them). */
+struct bres { u32 apt, bpt, cpt, dpt, dlo, dhi; int zero, dirty; };
+
+static __attribute__((noinline)) void blit_gen(u16 con0, u16 con1, int h, int w, struct bres *o)
 {
 	u32 apt = CRL(0x050), bpt = CRL(0x04C), cpt = CRL(0x048), dpt = CRL(0x054), dstp = 0;
 	s16 amod = (s16)CR(0x064), bmod = (s16)CR(0x062), cmod = (s16)CR(0x060), dmod = (s16)CR(0x066);
@@ -209,9 +212,184 @@ static void blit_copy(u16 con0, u16 con1, int h, int w)
 		if ((y & 31) == 31 && macser_rx) macser_rx();
 	}
 	if (dodst) WR16(dstp, ddat);
-	if (used) dirty_add(CHIP(CRL(0x054)), CHIP(dstp) + 2);
-	CWL(0x050, apt); CWL(0x04C, bpt); CWL(0x048, cpt); CWL(0x054, dpt);
-	dmacon = zero ? (u16)(dmacon | 0x2000) : (u16)(dmacon & ~0x2000);
+	o->dirty = used != 0; o->dlo = CHIP(CRL(0x054)); o->dhi = CHIP(dstp) + 2;
+	o->apt = apt; o->bpt = bpt; o->cpt = cpt; o->dpt = dpt; o->zero = zero;
+}
+
+/* Fast path for plain copies (analysis/possibilities.md CN1): D = A (minterm $F0, A on, no A shift, both A masks
+ * $FFFF) or D = B (minterm $CC, B on, no B shift), D on, no line mode, no fill, ascending or descending. The other
+ * minterm's channels do not reach D: a channel that is on but unused only moves its pointer (its reads change
+ * nothing). Taken only where the result is the general loop's, which writes D one word late (the read of word k
+ * comes after the writes of words 0 to k-2), as these copies show it:
+ * - every address of the source and D lies in chip RAM with CHIP() the identity over the range (pointers and
+ *   modulos even, nothing below or above the chip RAM window), and D not in page 0 (write protected while VBR is
+ *   0: vbr.c vbr_guard_low), so the addresses are the general loop's;
+ * - the source and D ranges apart: no read sees a write, and the writes go in the general loop's order;
+ * - or overlapping with the same modulo, not negative (each row starts above the last word of the one before in
+ *   the blit's direction: the addresses run one way), and D behind the source in the blit's direction (ascending:
+ *   D at or below the source; descending: at or above): a word is read before the write that lands on it, in the
+ *   general loop and in a copy that runs the same way (rows in order, a row upward or, descending, downward).
+ * The rows go by MOVE16 lines (boot/move16.h m16_copy: rows of 48 bytes or more, source and D the same distance
+ * from a 16-byte line) or longs. BZERO: the source rows are looked at until the first word that is not 0. The pointer
+ * cells, BZERO, the dirty range and macser_rx every 32 rows as the general loop (blit_gen). */
+struct fplan { u32 s, d, n, dl, dh; s32 sts, std; int h, down; };
+
+/* extent of a channel's words relative to its first word: rows of w words st bytes apart */
+static void ch_ext(s32 st, int h, int w, int desc, s32 *lo, s32 *hi)
+{
+	s32 r = (s32)(h - 1) * st, rw = 2 * (w - 1);
+	*lo = (r < 0 ? r : 0) - (desc ? rw : 0);
+	*hi = (r > 0 ? r : 0) + (desc ? 0 : rw);
+}
+
+static int fast_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct bres *o)
+{
+	u8 mt = (u8)con0;
+	int desc = con1 & 2;
+	u32 sp, dp, lim = chip_mask + 2;
+	s32 smod, dmod, sts, std, inc = desc ? -2 : 2, sl, sh, dl, dh, s, d, am, bm, cm;
+	if (mt == 0xF0) {
+		if (!(con0 & 0x800) || (con0 & 0xF000) || CRL(0x044) != 0xFFFFFFFFu) return 0;
+		sp = CRL(0x050); smod = (s16)CR(0x064);
+	} else if (mt == 0xCC) {
+		if (!(con0 & 0x400) || (con1 & 0xF000)) return 0;
+		sp = CRL(0x04C); smod = (s16)CR(0x062);
+	} else return 0;
+	if ((con1 & 0x19) || !(con0 & 0x100)) return 0;                 /* line mode, fill, no D */
+	dp = CRL(0x054); dmod = (s16)CR(0x066);
+	if ((sp | dp | (u32)smod | (u32)dmod) & 1) return 0;
+	sts = desc ? -(2 * w + smod) : 2 * w + smod;
+	std = desc ? -(2 * w + dmod) : 2 * w + dmod;
+	ch_ext(sts, h, w, desc, &sl, &sh);
+	ch_ext(std, h, w, desc, &dl, &dh);
+	s = (s32)(sp & chip_mask); d = (s32)(dp & chip_mask);
+	if (s + sl < 0 || (u32)(s + sh) + 2 > lim || d + dl < 0x1000 || (u32)(d + dh) + 2 > lim) return 0;
+	p->down = 0;
+	if (s + sh + 2 > d + dl && d + dh + 2 > s + sl) {                /* the ranges overlap */
+		if (smod != dmod || smod < 0 || (desc ? d < s : d > s)) return 0;
+		p->down = desc;
+	}
+	p->s = (u32)(s + (desc ? -2 * (w - 1) : 0)); p->d = (u32)(d + (desc ? -2 * (w - 1) : 0));
+	p->sts = sts; p->std = std; p->n = 2 * (u32)w; p->h = h;
+	p->dl = (u32)(d + dl); p->dh = (u32)(d + dh) + 2;
+	am = desc ? -(2 * w + (s16)CR(0x064)) : 2 * w + (s16)CR(0x064);
+	bm = desc ? -(2 * w + (s16)CR(0x062)) : 2 * w + (s16)CR(0x062);
+	cm = desc ? -(2 * w + (s16)CR(0x060)) : 2 * w + (s16)CR(0x060);
+	o->apt = CRL(0x050) + ((con0 & 0x800) ? (u32)(h * am) : 0);
+	o->bpt = CRL(0x04C) + ((con0 & 0x400) ? (u32)(h * bm) : 0);
+	o->cpt = CRL(0x048) + ((con0 & 0x200) ? (u32)(h * cm) : 0);
+	o->dpt = dp + (u32)(h * std);
+	o->dirty = 1; o->dlo = CHIP(dp); o->dhi = CHIP(dp + (u32)((h - 1) * std + (w - 1) * inc)) + 2;
+	return 1;
+}
+
+/* a row of n bytes (even) from s to d, upward (d below s or the two apart) or downward (d above s) */
+static void row_up(u32 d, u32 s, u32 n)
+{
+	u32 k;
+	if (m16_copy(d, s, n)) return;
+	if (d & 2) { *(volatile u16 *)d = *(const volatile u16 *)s; d += 2; s += 2; n -= 2; }
+	k = n >> 2;
+	if (k) __asm__ volatile("subq.w #1,%2\n1:\tmove.l (%0)+,(%1)+\n\tdbra %2,1b" : "+a"(s), "+a"(d), "+d"(k) :: "memory", "cc");
+	if (n & 2) *(volatile u16 *)d = *(const volatile u16 *)s;
+}
+static void row_down(u32 d, u32 s, u32 n)
+{
+	u32 k;
+	d += n; s += n;
+	if (d & 2) { d -= 2; s -= 2; *(volatile u16 *)d = *(const volatile u16 *)s; n -= 2; }
+	k = n >> 2;
+	if (k) __asm__ volatile("subq.w #1,%2\n1:\tmove.l -(%0),-(%1)\n\tdbra %2,1b" : "+a"(s), "+a"(d), "+d"(k) :: "memory", "cc");
+	if (n & 2) *(volatile u16 *)(d - 2) = *(const volatile u16 *)(s - 2);
+}
+/* 1 when a word of the n bytes (even) at s is not 0 */
+static int row_nz(u32 s, u32 n)
+{
+	u32 k = n >> 2;
+	const volatile u32 *q = (const volatile u32 *)s;
+	for (; k; k--, q++) if (*q) return 1;
+	return (n & 2) && *(const volatile u16 *)q;
+}
+
+static void fast_run(const struct fplan *p, struct bres *o)
+{
+	u32 s = p->s, d = p->d, n = p->n;
+	int y, zero = 1;
+	for (y = 0; y < p->h; y++, s += (u32)p->sts, d += (u32)p->std) {
+		if (zero && row_nz(s, n)) zero = 0;
+		if (d != s) { if (p->down) row_down(d, s, n); else row_up(d, s, n); }
+		if ((y & 31) == 31 && macser_rx) macser_rx();
+	}
+	o->zero = zero;
+}
+
+#ifdef BLITCHECK
+/* Cross-check build (make BLITCHECK=1 O=out/blitcheck; test blitcheck): every blit a fast path takes runs the general
+ * loop first; the range of D (with 64 bytes on each side, in chip RAM) is saved before, the general loop's result
+ * kept and the range put back, then the fast path runs, and its memory, pointer cells, BZERO and dirty range are
+ * compared with the general loop's. A difference is logged ("[blitcheck] mismatch", the first 32), the counts at
+ * the 1st, 2nd, 4th ... and every 256th blit checked. bc_buf: 1 MB of exec memory (vecs.c rnd_alloc); a blit whose
+ * two copies do not fit there runs the fast path unchecked (counted as "too large"). */
+u32 bc_buf, bc_size;
+static u32 bc_checked, bc_bad, bc_big;
+/* no-auto-inc-dec: m68k-elf-gcc 16.2 -O2 made "move.l (a2)+,(0,a2,d0.l)" of these loops (net/chkautoinc.py) */
+#define BC_FN __attribute__((noinline, noclone, optimize("no-auto-inc-dec")))
+static BC_FN void bc_copy(u32 d, u32 s, u32 n)
+{
+	for (; n >= 4; n -= 4, d += 4, s += 4) *(volatile u32 *)d = *(const volatile u32 *)s;
+	if (n) *(volatile u16 *)d = *(const volatile u16 *)s;
+}
+static void bc_field(const char *name, u32 g, u32 f)
+{
+	puts_(" "); puts_(name); puts_(" $"); hex(g, 8); puts_("/$"); hex(f, 8);
+}
+static BC_FN void blit_check(u16 con0, u16 con1, int h, int w, const struct fplan *p, struct bres *o)
+{
+	struct bres g;
+	u32 lo = p->dl > 64 ? p->dl - 64 : 0, hi = p->dh + 64 <= chip_mask + 2 ? p->dh + 64 : chip_mask + 2, n = hi - lo, i, bad = ~0u;
+	int diff;
+	if (!bc_buf || 2 * n > bc_size) { bc_big++; fast_run(p, o); return; }
+	bc_copy(bc_buf, lo, n);
+	blit_gen(con0, con1, h, w, &g);
+	bc_copy(bc_buf + n, lo, n);
+	bc_copy(lo, bc_buf, n);
+	fast_run(p, o);
+	for (i = 0; i < n; i += 2) if (*(volatile u16 *)(lo + i) != *(volatile u16 *)(bc_buf + n + i)) { bad = lo + i; break; }
+	diff = bad != ~0u || g.apt != o->apt || g.bpt != o->bpt || g.cpt != o->cpt || g.dpt != o->dpt || g.zero != o->zero ||
+	       g.dirty != o->dirty || g.dlo != o->dlo || g.dhi != o->dhi;
+	bc_checked++;
+	if (diff && ++bc_bad <= 32) {
+		puts_("[blitcheck] mismatch con0 $"); hex(con0, 4); puts_(" con1 $"); hex(con1, 4); puts_(" h "); dec_((u32)h);
+		puts_(" w "); dec_((u32)w); puts_(" (general/fast):");
+		if (bad != ~0u) { puts_(" D at $"); hex(bad, 8); puts_(" $"); hex(*(volatile u16 *)(bc_buf + n + bad - lo), 4); puts_("/$"); hex(*(volatile u16 *)bad, 4); }
+		if (g.apt != o->apt) bc_field("APT", g.apt, o->apt);
+		if (g.bpt != o->bpt) bc_field("BPT", g.bpt, o->bpt);
+		if (g.cpt != o->cpt) bc_field("CPT", g.cpt, o->cpt);
+		if (g.dpt != o->dpt) bc_field("DPT", g.dpt, o->dpt);
+		if (g.zero != o->zero) bc_field("BZERO", (u32)g.zero, (u32)o->zero);
+		if (g.dlo != o->dlo || g.dhi != o->dhi || g.dirty != o->dirty) { bc_field("dirty from", g.dlo, o->dlo); bc_field("to", g.dhi, o->dhi); }
+		puts_("\n");
+	}
+	if (!(bc_checked & (bc_checked - 1)) || !(bc_checked & 255)) {
+		puts_("[blitcheck] "); dec_(bc_checked); puts_(" fast blits checked, "); dec_(bc_bad); puts_(" mismatches, ");
+		dec_(bc_big); puts_(" too large\n");
+	}
+}
+#endif
+
+static void blit_copy(u16 con0, u16 con1, int h, int w)
+{
+	struct bres o;
+	struct fplan p;
+	if (!fast_plan(con0, con1, h, w, &p, &o)) blit_gen(con0, con1, h, w, &o);
+#ifdef BLITCHECK
+	else blit_check(con0, con1, h, w, &p, &o);
+#else
+	else fast_run(&p, &o);
+#endif
+	if (o.dirty) dirty_add(o.dlo, o.dhi);
+	CWL(0x050, o.apt); CWL(0x04C, o.bpt); CWL(0x048, o.cpt); CWL(0x054, o.dpt);
+	dmacon = o.zero ? (u16)(dmacon | 0x2000) : (u16)(dmacon & ~0x2000);
 }
 
 static void blit_line(u16 con0, u16 con1, int len)

@@ -57,6 +57,20 @@ cart/vecs.c reads it as struct ks_data. The -kernel bench (out/vecs.elf), which 
 bytes (mkimage.py --romdata, cart/link_kernel.ld). 40.063 takes 470 of the 480 bytes; a ROM whose tables do not fit
 stops mkimage.py.
 
+Blitter: a blit runs inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU time.
+The general loop (blit_gen) takes every blit word by word, the minterm worked out per word. Plain copies take a fast
+path (fast_plan, fast_run): D = A (minterm $F0, no A shift, both A masks $FFFF) or D = B (minterm $CC, no B shift), no
+fill, ascending or descending, with the source and D apart in chip RAM, or overlapping with the same modulo and D
+behind the source in the blit's direction (the scrolls a copy keeps); the rows go by MOVE16 lines (move16.h) or longs.
+It leaves what the general loop leaves, which writes D one word late: memory, the pointer cells, BZERO, the dirty range
+and the serial drain every 32 rows. HWProbe SPEED "Blitter copy, A to D": 3203 -> 79 ns per word (qemu -icount); the
+cookie-cut stays on the general loop (3819 ns per word). In the test runs neither the Workbench, MultiView nor the
+native-screen benches start such a copy (graphics.library's blits use other minterms or masks; test blitcheck): the
+gain is for programs that copy with the blitter themselves. The cross-check build (make BLITCHECK=1
+O=out/blitcheck) runs every blit a fast path takes through the general loop as well, on a copy of D, and logs a
+difference ("[blitcheck] mismatch"); test blitcheck boots it through bench/blitpat (26 copy shapes against a model
+of the general loop) and the native-screen benches.
+
 ## Vector table and interrupts of programs
 
 The CPU runs on the cartridge's own vector table (VBR = vbr_tab, cart/vbr.c); programs see "the Amiga
