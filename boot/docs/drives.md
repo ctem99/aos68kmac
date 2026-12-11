@@ -59,8 +59,8 @@ the menu writes no record to a boot disk without them.
 drives/drives.c, `$(O)/drives.mod`: an AmigaDOS load file of one hunk, module 1 of the module table
 (mkimage.py --drives), built and loaded like the menu module (bootmenu.md).
 
-- The extension's RomTag "disk image units" (cart/bootmenu/bm_stub.c dv_stub_init; priority 4: after
-  macscsi.device and "trackdisk images", before the strap) loads it at the first cold start after a Mac
+- The extension's stub (cart/bootmenu/bm_stub.c dv_stub_init), called by the RomTag "trackdisk images"
+  (cart/floppy/fd_tag.S; priority 5: after macscsi.device, before the strap) after its own work, loads it at the first cold start after a Mac
   startup and, after that, only while the record names something. The module is freed when it returns.
 - Per image file it finds the file again (AmigaDOS: header block with the file's key, type and name; HFS:
   parent directory ID and name in the catalog, drives/hfscat.h), reads its block list (AmigaDOS: through

@@ -241,7 +241,7 @@ int          held = !(*(volatile UBYTE *)0xBFE001 & (1 << 6)), key = 0;
 	return 0;
 }
 
-/* RomTag "disk image units" (bm_tag.S; after macscsi.device, before the strap): the drives module
+/* From the RomTag "trackdisk images" (floppy/fd_tag.S; after macscsi.device, before the strap): the drives module
  * (drives/drives.c) attaches the disk image files and the system folder of the drives record (drives.h).
  * It is loaded at the first cold start after a Mac startup, when the record is still to be read from
  * the boot disk, and afterwards only while the record names something. A module that returns nonzero

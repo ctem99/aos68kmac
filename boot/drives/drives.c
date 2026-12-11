@@ -1,7 +1,7 @@
 /* Drives module: disk image files as hard disks before DOS starts. An AmigaDOS load file of one hunk on
  * the boot disk (mkimage.py --drives; module table index BMOD_DRIVES), loaded and called at cold start
- * by the Kickstart extension's stub (cart/bootmenu/bm_stub.c dv_stub_init, RomTag "disk image units",
- * priority 4: after macscsi.device has mounted the drives, before the strap). Everything it takes from
+ * by the Kickstart extension's stub (cart/bootmenu/bm_stub.c dv_stub_init, from the RomTag "trackdisk
+ * images", priority 5: after macscsi.device has mounted the drives, before the strap). Everything it takes from
  * the extension goes through the call table (cart/bootmenu/bm_calls.h).
  *
  * The drives record (../drives.h) names up to four image files, each on the AmigaDOS boot partition

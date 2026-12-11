@@ -26,9 +26,13 @@ tdltag:
 	.byte	1, 40, 0, 5		/* after macscsi.device (10), before romboot (-40) mounts DFn: */
 	.long	tdl_name, tdl_name, tdltag_init
 tdltag_end:
+/* then the drives module's stub (bm_stub.c dv_stub_init: disk image units, the system folder), before the
+ * strap; from this RomTag, not one of its own: one RomTag more made exec take 16 bytes more of fast RAM
+ * in the release build (tests/run.py ramfree) */
 tdltag_init:
 	movem.l	%d2-%d7/%a2-%a6, -(%sp)
 	jsr	tdl_init
+	jsr	dv_stub_init
 	movem.l	(%sp)+, %d2-%d7/%a2-%a6
 	moveq	#0, %d0
 	rts
