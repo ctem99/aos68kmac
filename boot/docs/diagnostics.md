@@ -27,6 +27,7 @@ Monitor:
 | `SCRIPT <file>` | Runs the commands of a file, one per line (`;` starts a comment line) |
 | `WAITTASK <name> [SECS=n]` | Waits until a task of that name exists (FindTask, once a second; at most n seconds, 300): return code 0, or 5 and "Not found" (tests/run.py ramfree waits for "Workbench") |
 | `ECHO <text>` | Shows the text, and on the extension's console in development builds (RTGINFO[8]) |
+| `RECORDS` | Shows the program records the extension holds (diag.h D_RECORDS: the table C:LoadRecords built from ENV:Records), each as a line of ENV:Records reads, with the lines read and not taken (S:Probe/Records.txt; bootmenu.md "Program records") |
 
 Addresses and values: decimal, `$hex` or `0xhex`. Every access goes through an access-fault trap
 (tc_TrapCode): an address without a device reads as "Not read: $address (access fault)". Registers

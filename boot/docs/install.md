@@ -37,7 +37,7 @@ installer=...)` returns the layout; `mkcd.repack()` makes a volume of a system's
   so DH0:, the install system, boots.
 - Systems: Workbench 3.1 installed from the six ADFs (tools/wb31_hdf_install.py, as on the test volume),
   ClassicWB ADVSP and ClassicWB OS 3.9 from volume images (volume name System). Each gets Picasso96 2.0
-  with the build's Mac.card, ShutDown and Floppy; Workbench 3.1 also the CD filesystems and
+  with the build's Mac.card, ShutDown, Floppy and LoadRecords (bootmenu.md "Program records"); Workbench 3.1 also the CD filesystems and
   diskimage.device. The install system is Workbench 3.1 with the drawer Install (the installer, Mac Boot,
   Systems) and the installer in WBStartup (tool type DONOTWAIT). Every partition is the system copied file
   by file (amitools Repacker: names, protection bits, comments and dates) into a volume of its used size
