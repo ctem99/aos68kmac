@@ -127,6 +127,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              cputest INFO), then 68040 (Equipped) again (68040 AttnFlags, both caches on)
   cpu        bench: bench/cputest from S:User-Startup: MOVE from SR in user mode, 68000 RTE after a
              format error, vectors written at VBR, a program's own level-4 autovector
+  lib040     bench: LIBS:68040.library 44.2 of the OS 3.9 CD: its MMU probe answered once, loaded (HWProbe FPU);
+             MMULib's 68040.library 47.1 and mmu.library: both refused at InitResident with the alert on screen,
+             no 68040.library loaded; the Workbench up in both runs, no Alert or exception
   speed      bench with qemu -icount: HWProbe SPEED (tick, trapped writes, blitter, exceptions, flushes,
              VIA, renderer per mode, Mac.card, macscsi.device, Paula mixer per level, Workbench drag and
              drawer, trapped writes per second, write forms (FORCE; all right), reads on VBR 0); every value within 15 % of tests/ref/speed.txt,
@@ -140,7 +143,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              L:MacFileSystem on CD0, MAC0-MAC3 and ICD0; a value below tests/ref/ram.txt by more than its spread
              fails (--update-refs: three runs per image, the smallest value and the spread stored)
 """
-import argparse, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
+import argparse, collections, hashlib, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -1998,6 +2001,100 @@ def t_cpu(args, d):
     return 'MOVE from SR, 68000 RTE, writes at VBR, program autovector, A-line word passed on'
 
 
+OS39_CD = os.environ.get('OS39_CD', '/Volumes/osport/resources/os/install/amigaos/AmigaOS-3.9/AmigaOS3.9_InstallCD.img')
+MMULIB_LHA = os.environ.get('MMULIB_LHA', '/Volumes/osport/resources/soft/amigaos/m68k/MMULib/MMULib.lha')
+LIB040_442 = 'f8334ed95af147e422a7d5c242ff0f52693c69e139d6c4f367ced0b91ab1225f'   # sha256: OS 3.9 CD Extras/Libs (OS 3.5's the same)
+
+
+def iso_raw_file(img, path, dst):
+    """a file of the ISO 9660 track of a raw CD image (2352-byte MODE1 sectors, the user data at +16), found by
+    its primary directory names (compared without case and version ";1")"""
+    with open(img, 'rb') as f:
+        def sec(n, k=1):
+            out = b''
+            for i in range(k):
+                f.seek((n + i) * 2352 + 16); out += f.read(2048)
+            return out
+        rec = sec(16)[156:190]
+        for part in path.upper().split('/'):
+            lba, size = struct.unpack_from('<I', rec, 2)[0], struct.unpack_from('<I', rec, 10)[0]
+            data, o, rec = sec(lba, (size + 2047) // 2048), 0, None
+            while o < size:
+                if not data[o]: o = (o // 2048 + 1) * 2048; continue
+                n = data[o + 33:o + 33 + data[o + 32]].split(b';')[0].decode('latin-1').upper()
+                if n == part: rec = data[o:o + data[o]]; break
+                o += data[o]
+            check(rec, 'Not found: %s on %s' % (path, img))
+        lba, size = struct.unpack_from('<I', rec, 2)[0], struct.unpack_from('<I', rec, 10)[0]
+        with open(dst, 'wb') as o: o.write(sec(lba, (size + 2047) // 2048)[:size])
+
+
+def t_lib040(args, d):
+    """68040.library versions other than the test volume's 37.30 (cart/cart.S super_hook, ires_hook; docs/memory.md
+    "Programs that take the MMU"). Run 1: LIBS:68040.library 44.2 of the OS 3.9 CD (Extras/Libs): its MMU probe
+    answered once (heartbeat "mmuprobe 01"), nothing refused, HWProbe FPU finds it loaded, the Workbench up.
+    Run 2: MMULib's 68040.library 47.1 and mmu.library (MMULib.lha): SetPatch's 68040.library and mmu.library
+    (opened by a program, C:OpenMMU) refused ("[mmu] not started" twice, heartbeat "mmuref 02") with the alert on screen, HWProbe FPU
+    finds no 68040.library, the Workbench up; no Alert or exception in either run"""
+    l442, l471, lmmu = (os.path.join(d, n) for n in ('68040_44.2.library', '68040_47.1.library', 'mmu.library'))
+    iso_raw_file(OS39_CD, 'OS-Version3.9/Extras/Libs/68040.library', l442)
+    check(hashlib.sha256(open(l442, 'rb').read()).hexdigest() == LIB040_442, 'Not matched: sha256 of the OS 3.9 68040.library')
+    t = os.path.join(d, 'mmulib')
+    os.makedirs(t, exist_ok=True)
+    sh(['lha', 'xqw=' + t, MMULIB_LHA, 'MMULib/Libs/68040.library', 'MMULib/Libs/mmu.library'])
+    shutil.copyfile(os.path.join(t, 'MMULib', 'Libs', '68040.library'), l471)
+    shutil.copyfile(os.path.join(t, 'MMULib', 'Libs', 'mmu.library'), lmmu)
+    check(b'68040.library 47.1' in open(l471, 'rb').read(), 'Not found: 68040.library 47.1 in MMULib.lha')
+    hwp = (os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')
+    # C:OpenMMU: OpenLibrary("mmu.library", 0) and CloseLibrary, as a program that uses mmu.library does first
+    # (exec LVOs -552, -414; checked with m68k-elf-objdump)
+    om = os.path.join(d, 'OpenMMU')
+    with open(om + '.bin', 'wb') as f:
+        f.write(bytes.fromhex('2C78000443FA00167000' '4EAEFDD84A8067062240' '4EAEFE6270004E75') + b'mmu.library\0')
+    sh(PY + [os.path.join(BOOT, 'bench', 'mkhunk.py'), om + '.bin', om])
+    notes = []
+    for run, files, extra in (('44', [(l442, 'libs/68040.library')], []),
+                              ('47', [(l471, 'libs/68040.library'), (lmmu, 'libs/mmu.library'), (om, 'c/OpenMMU')], ['OpenMMU'])):
+        rd = os.path.join(d, run)
+        os.makedirs(rd, exist_ok=True)
+        hdf = prep_hdf(args, rd, [hwp], ['MakeDir S:Probe'] + extra + ['HWProbe FPU', 'Echo >SER: lib040 done'])
+        sh([XDF, hdf, 'delete', 'libs/68040.library'])
+        for local, path in files:
+            sh([XDF, hdf, 'write', local, path])
+        sargs = ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False)
+        with Q.Qemu('lib040_' + run, rd, sargs, bios=False, console='A') as q:
+            if run == '47':
+                m = q.wait_log(r'\[mmu\] not started, writes the MMU registers: ([^\n]*)', 120)
+                check(m and '68040.library 47.1' in m.group(1), 'Not refused: MMULib\'s 68040.library (%s)' % (m.group(0) if m else 'no "[mmu]" line'))
+                time.sleep(3)
+                w, h, px = q.screendump(os.path.join(rd, 'alert.ppm'))
+                cols = collections.Counter(bytes(px[i:i + 3]) for i in range(0, len(px), 3))
+                amber = cols.get(bytes((255, 170, 34)), 0)     # 3.1 intuition alert.c 198, 208: colour 0 = 1,1,1, colour 1 = 15,10,2 (amber: recoverable)
+                check(len(cols) == 2 and amber > w * h // 10, 'Not on screen: the recoverable alert (colours %s)' % cols.most_common(3))
+            check(q.wait_log(r'lib040 done', 300), 'Not finished: HWProbe FPU (no "lib040 done")')
+            check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench (no "SetSwitch on", run %s)' % run)
+            check(q.wait_log(r'\[hb\] ', 30, start=q.log().index('lib040 done')), 'Not found: a heartbeat after the run')
+            hb = re.findall(r'\[hb\] [^\n]*', q.log())[-1]
+            no_bad(q)
+            refused = re.findall(r'\[mmu\] not started, writes the MMU registers: ([^\n]*)', q.log())
+        fpu = os.path.join(rd, 'FPU.txt')
+        subprocess.run([XDF, hdf, 'read', 's/Probe/FPU.txt', fpu], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        check(os.path.exists(fpu), 'Not written: S:Probe/FPU.txt (run %s)' % run)
+        fp = open(fpu, encoding='latin-1').read()
+        os.remove(hdf)
+        if run == '44':
+            check(' mmuprobe 01 ' in hb and ' mmuref ' not in hb and not refused, 'Not answered once: the 44.2 probe (%s; refused %s)' % (hb[:60], refused))
+            check('68040.library: version 44.2 ' in fp, 'Not loaded: 68040.library 44.2 (FPU.txt: %s)' % fp.split('\n')[1:3])
+            notes.append('44.2: probe answered once, loaded')
+        else:
+            check(len(refused) == 2 and ' mmuref 02 ' in hb and ' mmuprobe ' not in hb,
+                  'Not refused twice: %s (%s)' % (refused, hb[:60]))
+            check(any('mmu.library' in r for r in refused), 'Not refused: mmu.library (%s)' % refused)
+            check('68040.library: not loaded' in fp, 'Loaded: a 68040.library under MMULib (FPU.txt)')
+            notes.append('MMULib 47.1: 68040.library and mmu.library refused')
+    return ', '.join(notes)
+
+
 def t_cpumenu(args, d):
     """Early Startup Control, CPU Options...: 68000 (caches Disabled and 68000 Compatibility Enabled
     by its defaults), Use, Boot. After the ColdReboot the cartridge reports the settings and
@@ -2837,7 +2934,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
          ('profiles', 'rom', t_profiles), ('paula', 'rom', t_paula),
          ('fpu', 'rom', t_fpu), ('traps', 'rom', t_traps),
-         ('cpu', 'bench', t_cpu), ('cpumenu', 'rom', t_cpumenu),
+         ('cpu', 'bench', t_cpu), ('cpumenu', 'rom', t_cpumenu), ('lib040', 'bench', t_lib040),
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
