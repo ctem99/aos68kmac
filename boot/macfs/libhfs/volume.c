@@ -809,24 +809,14 @@ int v_resolve(hfsvol **vol, const char *path,
     }
   else
     {
-      hfsvol *check;
-
       dirid = HFS_CNID_ROOTPAR;  /* absolute path */
 
       if (nptr - path > HFS_MAX_VLEN)
 	ERROR(ENAMETOOLONG, 0);
 
-      strncpy(name, path, nptr - path);
-      name[nptr - path] = 0;
-
-      for (check = hfs_mounts; check; check = check->next)
-	{
-	  if (d_relstring(check->mdb.drVN, name) == 0)
-	    {
-	      *vol = check;
-	      break;
-	    }
-	}
+      /* aosmac68k: the path stays on the volume it was given for. hfsutils took the volume of that name
+       * from hfs_mounts, which holds the volumes of every unit the handler process serves (macfs/handler.c
+       * "Process-wide state") */
     }
 
   while (1)
