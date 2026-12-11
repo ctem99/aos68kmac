@@ -15,7 +15,8 @@ frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default o
 video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM), Memory Options
 (reached from Hardware Options; Use and Save return there), Joystick Options (keyboard joystick on port 2:
 layer, Layout 1 Button/2 Buttons/CD32, keys, presets; Command-Control-J toggles it in AmigaOS;
-lowlevel.library ReadJoyPort is redirected for port 1) and Serial Options (debug console, default
+lowlevel.library ReadJoyPort is redirected for port 1; in layout CD32 the pad's serial protocol answers
+programs that clock the pad themselves, cart/adb.c) and Serial Options (debug console, default
 baud, MIDI Clock, Paula Serial: serial-midi.md "MIDI and the serial ports"). Use keeps them in the handoff page HWINFO; Boot ends with ColdReboot, which applies
 them. Full Check... (left column) opens the Full Check page, whose Restart restarts the Mac into the
 Full Check (diagnostics.md "Full check"). Save also writes them to the reserved last block of the AOS31_Payload partition (bootcfg.h),
@@ -36,7 +37,12 @@ The menu is a module on the boot disk, not part of the cartridge:
   menu code is loaded.
 - Otherwise it reads the module through macscsi.device (no DOS) and relocates it into allocated memory.
   The module is `$(O)/bootmenu.mod`: bootmenu.c linked at 0 (bm_mod.ld), an AmigaDOS load file of one
-  HUNK_CODE with HUNK_RELOC32 (p96/elf2hunk.py), about 37 KB with its zeroed data.
+  HUNK_CODE with HUNK_RELOC32 (p96/elf2hunk.py), 72,980 bytes with its zeroed data (RELEASE=1 70,520).
+- Code that only the menu runs is built into the module, not the cartridge (Makefile BMCOBJ): the
+  Hardware Diagnostic (cart/diagrun.c) and the file picker's search (cart/floppy/adfsearch.c). They
+  reach the extension through the call table (bm_calls.h version 5, bm_cart.h), so a menu that is
+  not opened costs the cartridge nothing for them. A reboot into the menu (the button held, or the
+  menu's own ColdReboot) loads the module with them.
 - The stub then calls the module's entry (bm_main, the first byte) with a call table and frees the
   module when it returns. The menu's own path ends with ColdReboot.
 - `mkimage.py --menu` puts the module into the payload partition after the part stage 1 loads. The
@@ -116,10 +122,13 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
   read and written back); [25..26] the clock on the TRxC pin of the modem and the printer port in kHz
   (sccclk.h, before the first console text; a port with a MIDI interface gets no console text from
   stage 2).
-- Settings block version 6 (bootcfg.h): [48] automatic mask, [49] Paula level, [50] their check sum
-  (version 4), [9] bits 16-20, MIDI Clock and Paula Serial (version 5), and [14] bit 16, Display Updates
-  Every Second Frame (version 6). Versions 1-5 stay valid;
-  their settings are manual choices, and the settings added since are Automatic.
+- Settings block version 7 (bootcfg.h): [48] automatic mask, [49] Paula level, [50] their check sum
+  (version 4), [9] bits 16-20, MIDI Clock and Paula Serial (version 5), [14] bit 16, Display Updates
+  Every Second Frame (version 6), and [55] the record's length in bytes, 512, with [56] its complement
+  (version 7). Versions 1-6 stay valid; their settings are manual choices, and the settings added since
+  are Automatic. A later version keeps every field and adds only where the earlier ones hold 0: stage 2
+  and the Early Startup Control read it (version 7 or later with a valid length) as the version they
+  know, and leave what they do not know.
 
 | Helper (bootmenu.c, "aosmac68k: Automatic") | Use |
 |---|---|
@@ -171,7 +180,7 @@ Early Startup Control ▸ Profiles...: up to 8 named full configurations per dis
 every page, the automatic mask and the Paula level included), stored next to the settings block.
 
 - Disk: profile n (1-8) is the block at the settings block's LBA - 2 - n (mkimage.py reserves 8 blocks
-  before the module table). Each is a settings block of version 4, 5 or 6 with its name at byte 128 (the settings a
+  before the module table). Each is a settings block of version 4 or later with its name at byte 128 (the settings a
   version does not hold are Automatic, as stage 2 reads the settings block); a block
   without 'AOSC' is an empty slot.
 - The list shows "Automatic" (built in: every setting automatic; it cannot be renamed or deleted, so

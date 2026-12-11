@@ -101,7 +101,11 @@ band cell set) and the CPU share lost while 32 of its lines change each frame (t
 Disable(), the VIA1 tick and the renderer, over 6 frames against the loop at IPL 7), with Display Updates every frame
 and every second frame (diag.h D_RENDER_DIV set for the measurement), last a lores screen with a copper gradient (a graphics.library user copper list: colour 0 every
 second line to one of 128 colours, colour 1 every fourth line to one of 64; the renderer's frame CLUT in the 8-bit
-mode) with its unchanged frame and parts, a redrawn row and a full frame; on the lores screen
+mode) with its unchanged frame and parts, a redrawn row and a full frame, then the c2p frames (the lores 256-colour
+screen drawn each frame by a merge chunky-to-planar routine of the probe's: the renderer's time per render and the
+routine's call, with the extension's c2p shortcut, diag.h D_FN_C2P and docs/cartridge.md "c2p shortcut", and
+without; the line "c2p shortcut, Mac screen" gives the Mac screen's rows that equal those the program's own c2p gave
+for the same pictures, the planes holding a third one meanwhile); on the lores screen
 also a full frame with the extension's MOVE16 cell set (diag.h D_MOVE16: rows copied and filled by longs instead of
 MOVE16 lines, for the comparison of both), Mac.card
 fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB and 512 bytes, the
@@ -239,21 +243,30 @@ traced on a machine that does not reach AmigaOS as well as under it.
 |---|---|---|---|
 | 1: Mac profile | stage 2 under the Mac ROM (s2prof.c), through the ROM File Manager | P held at the Mac startup or during the 3 s countdown; every Mac startup when the report table's flag is set | Mac profile.txt, Mac profile.bin |
 | 2: crash capture | Kickstart extension (cart/crash.c), block writes straight to the 53C96 | every exception that ends a program or the system, every dead-end Alert(), every access fault the extension's fault-loop guard gives up (cart/chip.c acc_fault_c: the same fault 16 times in a row without its instruction completing; recorded whatever handles it, with a "Fault loop" line), every interrupt stack overflow the VIA1 tick finds (cart/vbr.c istack_check: the canary at the bottom of the extension's interrupt stack written over; an "Interrupt stack overflow" event without registers, once per 2 s) | Crash report.txt, Crash report.bin |
-| 2: diagnostic run | Kickstart extension (cart/diagrun.c), before DOS | Early Startup Control ▸ Hardware Diagnostic... | Diagnostics.txt, Diagnostics.bin |
+| 2: diagnostic run | the Early Startup Control's module (cart/diagrun.c), before DOS | Early Startup Control ▸ Hardware Diagnostic... | Diagnostics.txt, Diagnostics.bin |
 | 3: snapshot | HWProbe under AmigaOS | `HWProbe SNAPSHOT` | Snapshot.txt (and S:Probe/Snapshot.txt) |
 | Full check, Mac part | the hardware test program (hwtest/check.c) under the Mac ROM | F held at the Mac startup; Early Startup Control ▸ Full Check... | Full check.txt, slot 0 |
 | Full check, AmigaOS part | HWProbe under AmigaOS | `HWProbe VALIDATE` | Full check.txt, slot 1 (and S:Probe/Validate.txt) |
 | hardware test | the hardware test program (hwtest/), without AmigaOS | D held at the Mac startup | Hardware test.txt |
 
 Files. mkimage.py reserves the nine files (contiguous, fixed length) and writes their table into the
-block before the boot settings block (report.h: magic `RPTT`, flags (bit 0 Mac profile at every
+block before the boot settings block (report.h: magic `RPTT`, version 2, flags (bit 0 Mac profile at every
 startup, bit 1 Full Check at the next startup), the scratch area (1024 blocks of the AOS31_Payload
-partition, written only by the write tests of VALIDATE WRITE and the hardware test), then per file its
-first block, block count, slots, kind and name). No writer changes a file's length, so its blocks stay where the
-table says, and the Kickstart extension and HWProbe write them by block. Text files are Mac text (CR
+partition, written only by the write tests of VALIDATE WRITE and the hardware test), the header's and an
+entry's length in bytes, then per file its first block, block count, slots, kind and name). No writer
+changes a file's length, so its blocks stay where the table says, and the Kickstart extension and
+HWProbe write them by block. Text files are Mac text (CR
 line ends, type TEXT, creator ttxt), padded with spaces; their first line names the level, sections
-start with `== Name ==`. A .bin file holds a 16-byte header (`MPRF`, `CRSD` or `DIAG`, version 1,
-bytes used) and records: tag (4 bytes), length (4 bytes), data padded to a long; `END ` ends.
+start with `== Name ==`. A .bin file holds a 16-byte header (`MPRF`, `CRSD` or `DIAG`, version 2,
+bytes used, the header's length) and records: tag (4 bytes), length (4 bytes), data padded to a long;
+`END ` ends.
+
+Later versions of these formats (report.h; the settings block likewise, bootcfg.h) keep every field
+where it is and add only at the end of a header or an entry (or a record with a new tag), saying so in
+the lengths; the readers (the Kickstart extension, stage 2, the hardware test, HWProbe, reports.py)
+take any later version, read the fields they know and skip the rest by the lengths. The table of
+version 1 (images built before version 2: entries of 48 bytes from byte 32) is read by reports.py
+only; the other readers take it as no table, and the image is built again.
 
 Level 1 (Mac profile). Boot blocks run before the file system is set up (the ROM reads them through
 the driver), so stage 2 calls InitFS and MountVol as the System's boot blocks do (Boot1.a), writes the
@@ -282,7 +295,9 @@ waits in RAM outside the image (link.ld crash_buf, kept by ColdReboot and by the
 alert) and the VIA1 tick writes it when the bus is free, after 10 s by force (the holder is taken as
 dead), or at the next start; the entry says which.
 
-Level 2 (diagnostic run). Early Startup Control ▸ Hardware Diagnostic... runs, without DOS:
+Level 2 (diagnostic run). Early Startup Control ▸ Hardware Diagnostic... runs, without DOS, from the
+menu's module (cart/diagrun.c is built into it, docs/bootmenu.md; it reads the extension's cells
+through the call table):
 Hand-off (HWINFO), CPU and MMU registers, Mac chips (SCC RR0, VIA1/VIA2 registers and timer 2, sound
 chip version), Memory list (free chunks by size), RAM test (the largest free fast RAM block, up to
 8 MB: address in address, $AAAAAAAA, $55555555, caches pushed in between), Timer (VIA1 ticks per
