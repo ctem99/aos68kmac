@@ -341,8 +341,9 @@ gave the system time a value 256 counts (5.12 s) short. On VBR 0 every read trap
 latches the cells and a TODLO read frees them (chip.c cia_rd_regs, vecs.c tod_hi, tod_free). Elsewhere
 the cells are read as memory: a tick whose count carries into TODMID or TODHI leaves the cells as
 they were and makes the CIA's page trap reads until a TODHI read (the new count, latched), a TODLO read,
-a write to the TOD, or 8 ticks of Amiga time (2 ms; ticks inside a redraw not counted) later, so a
-reader that read TODHI before that tick gets the old count whole. CIA-B's TOD carries every 256 lines
+a write to the TOD, or the third tick after it (0.77 ms; ticks inside a redraw not counted), so a
+reader that read TODHI before that tick gets the old count whole (timer.device's, under Disable(), goes on
+right after the tick). CIA-B's TOD carries every 256 lines
 (16.4 ms), CIA-A's every 5.12 s; while the page traps, a read of it costs what a trapped read costs.
 
 Not covered: WHDLoad without these options; WHDLoad's MMU features (Snoop, memory protection,

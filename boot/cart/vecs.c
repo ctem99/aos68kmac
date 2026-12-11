@@ -375,13 +375,16 @@ void pra_apply(void)
  * frees the latch after it (tod_free). Elsewhere reads are plain RAM reads: a count that carries into
  * TODMID or TODHI is held back instead (lat 1) and the CIA's page made to trap reads (chip.c
  * cia_restore) until a TODHI read (the count shown, latched), a TODLO read, a write to the TOD, or
- * TOD_AGE ticks of Amiga time later; a reader that read TODHI before that tick gets the old count
- * whole. Changes of TODLO alone are shown at once: any mix of the reads is one count then. */
+ * TOD_AGE + 1 ticks later (ticks inside a redraw not counted); a reader that read TODHI before that
+ * tick gets the old count whole. Changes of TODLO alone are shown at once: any mix of the reads is
+ * one count then. The hold is short because each one moves the frame's timing a little: the speed
+ * set's copper gradient frames (HWProbe SPEED) came in 37-41 renders instead of 46-48 with 8 ticks,
+ * 43 with 2 (11520 rows each time, the phase not longer); bugs with a 77 us loop at each carry gave 45. */
 struct ciatod { u32 cnt, alarm, room; u8 halt, age, pad[2]; };
 static struct ciatod tod[2];
 u8 tod_lat[2];                                    /* the read latch: 1 a carry held back, 2 TODHI read (chip.c traps reads) */
 static u32 toda_acc;
-#define TOD_AGE 8                                 /* ticks a held-back carry waits for a read (2 ms) */
+#define TOD_AGE 2                                 /* freed at the third tick after the carry (0.77 ms) */
 #define TOD_FN __attribute__((noinline, optimize("Os")))
 void cia_tod_page(int b);                         /* chip.c: the CIA page as rmode and the latch have it */
 extern int rmode;                                 /* chip.c: a program runs on VBR 0 */
