@@ -1,7 +1,8 @@
-/* Filesystem handler for Mac and CD volumes: the AmigaDOS side. One handler process per mount entry; it
- * serves the packets of dos/dosextens.h on the volume layer (vfs.c) and keeps the volume's entry in the
- * DOS list. What belongs to the mount entry is held in its struct unit, which every function that uses it
- * is given; what the process holds for every unit is listed under "Process-wide state".
+/* Filesystem handler for Mac and CD volumes: the AmigaDOS side. One process and one copy of the code serve
+ * every mount entry of DosType 0x4D414300 (the server, below); for each it serves the packets of
+ * dos/dosextens.h on the volume layer (vfs.c) and keeps the volume's entry in the DOS list. What belongs
+ * to the mount entry is held in its struct unit, which every function that uses it is given; what the
+ * process holds for every unit is listed under "Process-wide state".
  *
  * Mount entry: FileSystem = this file, Device and Unit = the disk (macscsi.device: 7 = the first CD-ROM
  * drive, 8-15 = the Mac volumes, 0-6 = a disk by SCSI ID), Control = options (macfs.h O_; PART=n chooses
@@ -32,6 +33,7 @@
 #include <dos/exall.h>
 #include <dos/notify.h>
 #include <libraries/locale.h>
+#include <resources/filesysres.h>
 #include <stdlib.h>
 #include <string.h>
 #include "macfs.h"
@@ -83,15 +85,15 @@ struct notify { struct notify *next; struct NotifyRequest *nr; };
 
 /* One mount entry: its device unit, its volumes, locks, files and notification requests */
 struct unit {
-	struct MsgPort *port;            /* where its packets arrive and where its locks and volumes point */
-	struct MsgPort *ioport, *tport, *nport;
+	struct unit *next;               /* the server's units */
+	struct MsgPort *port;            /* where its packets arrive and where its locks and volumes point: mport */
+	struct MsgPort mport;            /* on the server's signal; returned as the DeviceNode's dn_Task */
 	struct DeviceNode *devnode;
 	struct FileSysStartupMsg *startup;
 	struct IOStdReq *io, *chgio, *inio;
 	struct timerequest *tio;
 	struct Interrupt chgint;         /* given to the device (TD_ADDCHANGEINT): public memory */
-	u32 chgdata[2], chgsig;
-	s32 sig;                         /* chgsig's signal number, -1 = none */
+	u32 chgdata[3];                  /* for chg_stub (start.S): signal mask, task, medium changed (set by it) */
 	struct bdev bdev;                /* bdev.priv = the unit */
 	struct mvol *vols, *cur;         /* every volume with a lock left; the one in the drive */
 	struct mlock *locks;
@@ -102,8 +104,10 @@ struct unit {
 };
 
 /* Process-wide state, shared by every unit the process serves; the process runs one packet or event at a
- * time, so each holds for several units:
+ * time, so each holds for several units. Only the server sets it: a later process on the same code touches
+ * no static (handler_entry).
  * - g_sys, g_dos, g_pool (amiga.h): the libraries and the memory pool, one per process.
+ * - the server's ports (pub, ioport, tport, nport), its units and the code it runs (below).
  * - gmtoff: the system's offset from GMT, read from the Locale preferences when the process starts.
  * - errno (libc.c) and libhfs's hfs_error: the last error, set and read within one call of one unit.
  * - libhfs's hfs_mounts and curvol: the HFS volumes of every unit. hfs_mount's same-volume search compares
@@ -115,6 +119,17 @@ struct unit {
  *   at every HFS+ mount (be_hfsp.c p_mount) to the same callbacks and keys.
  * vfs.c keeps no state of its own: its lookup cache is in struct vol. */
 static s32 gmtoff;
+
+/* The server: the first process started on this code. Its public port (the name below) takes the startup
+ * packets of later mount entries; each unit gets a port of its own; every port but ioport signals the one
+ * bit of pub. ioport takes the replies of the synchronous device requests (DoIO) of every unit; tport the
+ * replies of every unit's timer request; nport the notification messages that come back. */
+static const char server_name[] = "MacFileSystem";
+#define DOSTYPE_MACFS 0x4D414300
+static struct MsgPort *pub, *ioport, *tport, *nport;
+static struct unit *units;
+static struct Message *first;    /* the server's own startup packet */
+static BPTR own_seg, shared_seg; /* the seglist the server runs on; the one FileSystem.resource gives Mount */
 
 /* ---- console text of development builds (cart/vecs.c: RTGINFO[8] = puts, 0 in a release build) ---- */
 #ifndef RELEASE
@@ -409,7 +424,7 @@ static void notify_send(struct unit *u, struct notify *nf)
 		struct NotifyMessage *m;
 		if ((nr->nr_Flags & NRF_WAIT_REPLY) && nr->nr_MsgCount) { nr->nr_Flags |= NRF_MAGIC; return; }
 		if (!(m = AllocVec(sizeof *m, MEMF_PUBLIC | MEMF_CLEAR))) return;
-		m->nm_ExecMessage.mn_ReplyPort = u->nport;
+		m->nm_ExecMessage.mn_ReplyPort = nport;
 		m->nm_ExecMessage.mn_Length = sizeof *m;
 		m->nm_Class = NOTIFY_CLASS; m->nm_Code = NOTIFY_CODE; m->nm_NReq = nr;
 		nr->nr_MsgCount++;
@@ -924,13 +939,31 @@ static void close_dev(void *r)
 	if (r) { CloseDevice(r); DeleteIORequest(r); }
 }
 
+/* A message port on the server's signal (exec/ports.h; not in the public list) */
+static void port_init(struct MsgPort *p)
+{
+	struct List *l = &p->mp_MsgList;
+	p->mp_Node.ln_Type = NT_MSGPORT;
+	p->mp_Flags = PA_SIGNAL;
+	p->mp_SigBit = pub->mp_SigBit;
+	p->mp_SigTask = pub->mp_SigTask;
+	l->lh_Head = (struct Node *)&l->lh_Tail; l->lh_Tail = 0; l->lh_TailPred = (struct Node *)&l->lh_Head;
+	l->lh_Type = NT_MESSAGE;
+}
+
+static struct MsgPort *port_new(void)
+{
+	struct MsgPort *p = AllocVec(sizeof *p, MEMF_PUBLIC | MEMF_CLEAR);
+	if (p) port_init(p);
+	return p;
+}
+
 /* Ends a unit whose volume has left (unmount): the change interrupt removed (TD_REMCHANGEINT with the
- * request given to TD_ADDCHANGEINT, trackdisk.device autodoc), the timer stopped, the devices closed,
- * notification messages that came back freed, the volumes freed. A volume whose entry the DOS list still
- * holds (the list was busy) keeps it, without a handler port. */
+ * request given to TD_ADDCHANGEINT, trackdisk.device autodoc), the timer stopped, the devices closed, the
+ * volumes freed. A volume whose entry the DOS list still holds (the list was busy) keeps it, without a
+ * handler port. */
 static void unit_close(struct unit *u)
 {
-	struct Message *msg;
 	struct mvol *mv, *nx;
 	if (u->chgio) {
 		u->chgio->io_Command = TD_REMCHANGEINT; u->chgio->io_Flags = 0;
@@ -938,12 +971,8 @@ static void unit_close(struct unit *u)
 		(void)DoIO(u->chgio);
 		close_dev(u->chgio);
 	}
-	if (u->sig >= 0) FreeSignal(u->sig);
 	if (u->timer_on) { AbortIO(u->tio); WaitIO(u->tio); }
 	close_dev(u->tio); close_dev(u->inio); close_dev(u->io);
-	if (u->nport) { while ((msg = GetMsg(u->nport))) FreeVec(msg); DeleteMsgPort(u->nport); }
-	if (u->tport) DeleteMsgPort(u->tport);
-	if (u->ioport) DeleteMsgPort(u->ioport);
 	for (mv = u->vols; mv; mv = nx) {
 		nx = mv->next;
 		if (mv->dl && !mv->listed) FreeDosEntry(mv->dl);
@@ -952,9 +981,10 @@ static void unit_close(struct unit *u)
 	FreeVec(u);
 }
 
-/* The unit of a startup packet (dp_Arg2: its FileSysStartupMsg, dp_Arg3: its DeviceNode), packets to come
- * at port; the packet is replied to. 0: the unit was not opened (the packet failed). */
-static struct unit *unit_open(struct DosPacket *dp, struct MsgPort *port, struct Process *me)
+/* The unit of a startup packet (dp_Arg2: its FileSysStartupMsg, dp_Arg3: its DeviceNode); its packets come
+ * to a port of its own, returned in dp_Arg4 and dn_Task (dos.library takes dp_Arg4 over the process's port:
+ * 3.1 source blib.c 977-991). The packet is replied to. 0: the unit was not opened (the packet failed). */
+static struct unit *unit_open(struct DosPacket *dp, struct Process *me)
 {
 	struct FileSysStartupMsg *fssm = BADDR_(dp->dp_Arg2);
 	struct unit *u = 0;
@@ -962,41 +992,40 @@ static struct unit *unit_open(struct DosPacket *dp, struct MsgPort *port, struct
 	control[0] = 0;
 	/* the unit is not taken from the pool: a pool's first allocation takes a whole 64 KB puddle, which a unit
 	 * without a medium otherwise never needs (test ramfree, 2026-12-11: 5 x 64 KB with the six mounts) */
-	if (g_dos && g_pool && (u32)dp->dp_Arg2 > 0x40 && (u = AllocVec(sizeof *u, MEMF_PUBLIC | MEMF_CLEAR))) {
+	if (g_dos && g_pool && ioport && tport && nport && (u32)dp->dp_Arg2 > 0x40 && dp->dp_Arg3 &&
+	    (u = AllocVec(sizeof *u, MEMF_PUBLIC | MEMF_CLEAR))) {
 		struct DosEnvec *de = BADDR_(fssm->fssm_Environ);
-		u->port = port; u->sig = -1; u->disktype = ID_NO_DISK_PRESENT;
+		port_init(&u->mport);
+		u->port = &u->mport; u->disktype = ID_NO_DISK_PRESENT;
 		u->devnode = BADDR_(dp->dp_Arg3); u->startup = fssm;
 		bstr_get((u32)fssm->fssm_Device, devname, sizeof devname);
 		u->unit = fssm->fssm_Unit;
 		if (de && de->de_TableSize >= DE_CONTROL && de->de_Control) bstr_get((u32)de->de_Control, control, sizeof control);
 		u->opts = parse_opts(control, &u->part);
-		u->ioport = CreateMsgPort(); u->tport = CreateMsgPort(); u->nport = CreateMsgPort();
-		if (u->ioport && u->tport && u->nport) {
-			u->io = open_dev(devname, u->unit, fssm->fssm_Flags, u->ioport, sizeof(struct IOStdReq));
-			u->tio = open_dev("timer.device", UNIT_VBLANK, 0, u->tport, sizeof(struct timerequest));
-			u->inio = open_dev("input.device", 0, 0, u->ioport, sizeof(struct IOStdReq));
-		}
+		u->io = open_dev(devname, u->unit, fssm->fssm_Flags, ioport, sizeof(struct IOStdReq));
+		u->tio = open_dev("timer.device", UNIT_VBLANK, 0, tport, sizeof(struct timerequest));
+		u->inio = open_dev("input.device", 0, 0, ioport, sizeof(struct IOStdReq));
 	}
 	if (!u || !u->io || !u->tio) {
-		dp->dp_Res1 = DOSFALSE; dp->dp_Res2 = E_NOTMOUNTED;
-		reply(port, dp);
+		dp->dp_Res1 = DOSFALSE; dp->dp_Res2 = u ? E_NOTMOUNTED : E_NOMEM;
+		reply(pub, dp);
 		if (u) unit_close(u);
 		return 0;
 	}
-	u->devnode->dn_Task = port;
+	u->devnode->dn_Task = u->port;
+	dp->dp_Arg4 = (s32)u->port;
 	dp->dp_Res1 = DOSTRUE; dp->dp_Res2 = 0;
-	reply(port, dp);
+	reply(u->port, dp);
 
-	/* a removable unit reports medium changes through a software interrupt that signals this task */
+	/* a removable unit reports medium changes through a software interrupt that marks the unit and signals
+	 * the server */
 	{
 		struct DriveGeometry g;
 		memset(&g, 0, sizeof g);
 		u->removable = !dev_cmd(u, TD_GETGEOMETRY, 0, 0, sizeof g, &g) ? (g.dg_Flags & DGF_REMOVABLE) != 0 : 1;
 	}
-	u->sig = AllocSignal(-1);
-	if (u->removable && u->sig >= 0 && (u->chgio = open_dev(devname, u->unit, fssm->fssm_Flags, u->ioport, sizeof(struct IOStdReq)))) {
-		u->chgsig = 1u << u->sig;
-		u->chgdata[0] = u->chgsig; u->chgdata[1] = (u32)me;
+	if (u->removable && (u->chgio = open_dev(devname, u->unit, fssm->fssm_Flags, ioport, sizeof(struct IOStdReq)))) {
+		u->chgdata[0] = 1u << pub->mp_SigBit; u->chgdata[1] = (u32)me;
 		u->chgint.is_Node.ln_Type = NT_INTERRUPT;
 		u->chgint.is_Node.ln_Name = "disk change";
 		u->chgint.is_Data = u->chgdata;
@@ -1008,69 +1037,228 @@ static struct unit *unit_open(struct DosPacket *dp, struct MsgPort *port, struct
 	return u;
 }
 
+/* A unit that took ACTION_DIE: its volume unmounted, its DeviceNode without a handler (the next use starts
+ * a process again, which hands its startup packet to this server), packets that came after ACTION_DIE
+ * failed, the unit closed */
+static void unit_end(struct unit *u)
+{
+	struct Message *msg;
+	unmount(u);
+	Forbid();
+	u->devnode->dn_Task = 0;
+	while ((msg = GetMsg(u->port))) {
+		struct DosPacket *dp = (struct DosPacket *)msg->mn_Node.ln_Name;
+		dp->dp_Res1 = DOSFALSE; dp->dp_Res2 = E_NOTMOUNTED;
+		reply(u->port, dp);
+	}
+	Permit();
+	unit_close(u);
+}
+
+/* The FileSystem.resource entry of DosType 0x4D414300 (resources/filesysres.h; made, and the resource with
+ * it, when there is none): fse_PatchFlags $180 gives every later Mount of that DosType this seglist and
+ * GlobVec -1 (3.1 source mount.c 539-570, with ForceLoad 0), so dos.library starts each such handler on
+ * this code instead of loading a copy (blib.c 894-913) */
+static void fsres_entry(BPTR seg)
+{
+	struct FileSysResource *fsr;
+	struct FileSysEntry *fse;
+	int made = 0;
+	own_seg = shared_seg = seg;
+	Forbid();
+	if (!(fsr = OpenResource(FSRNAME))) {
+		struct { struct FileSysResource r; char name[sizeof FSRNAME]; } *m = AllocVec(sizeof *m, MEMF_PUBLIC | MEMF_CLEAR);
+		if (m) {
+			fsr = &m->r;
+			strcpy(m->name, FSRNAME);
+			fsr->fsr_Node.ln_Type = NT_RESOURCE;
+			fsr->fsr_Node.ln_Name = fsr->fsr_Creator = m->name;
+			fsr->fsr_FileSysEntries.lh_Head = (struct Node *)&fsr->fsr_FileSysEntries.lh_Tail;
+			fsr->fsr_FileSysEntries.lh_TailPred = (struct Node *)&fsr->fsr_FileSysEntries.lh_Head;
+			AddResource(fsr);
+			made = 1;
+		}
+	}
+	if (fsr) {
+		for (fse = (struct FileSysEntry *)fsr->fsr_FileSysEntries.lh_Head; fse->fse_Node.ln_Succ; fse = (struct FileSysEntry *)fse->fse_Node.ln_Succ)
+			if (fse->fse_DosType == DOSTYPE_MACFS) break;
+		if (fse->fse_Node.ln_Succ) {
+			if ((fse->fse_PatchFlags & 0x80) && fse->fse_SegList) shared_seg = fse->fse_SegList;      /* a server before this one */
+		} else if (seg) {
+			struct { struct FileSysEntry e; char name[sizeof server_name]; } *m = AllocVec(sizeof *m, MEMF_PUBLIC | MEMF_CLEAR);
+			if (m) {
+				strcpy(m->name, server_name);
+				m->e.fse_Node.ln_Name = m->name;
+				m->e.fse_DosType = DOSTYPE_MACFS;
+				m->e.fse_Version = 1 << 16;
+				m->e.fse_PatchFlags = 0x180;
+				m->e.fse_SegList = seg;
+				m->e.fse_GlobalVec = -1;
+				AddTail(&fsr->fsr_FileSysEntries, &m->e.fse_Node);
+			}
+		}
+	}
+	Permit();
+	if (made) sys_log("FileSystem.resource made");
+	if (!fsr) sys_log("no FileSystem.resource");
+}
+
+/* A mount entry whose handler loaded a copy of this code (mounted before the FileSystem.resource entry
+ * existed, or with ForceLoad): its process has handed its startup packet over and ended (handler_entry,
+ * in Forbid until it left the copy), so its DeviceNode takes the shared seglist and the copy is unloaded
+ * unless another DeviceNode still names it */
+static void seg_take(struct DeviceNode *dn)
+{
+	BPTR old = dn->dn_SegList;
+	struct DosList *d;
+	u32 dl;
+	if (!old || old == own_seg || old == shared_seg) return;
+	if ((dl = AttemptLockDosList(LDF_DEVICES | LDF_READ)) < 2) return;     /* busy: the copy stays */
+	for (d = (struct DosList *)dl; (d = NextDosEntry(d, LDF_DEVICES)); )
+		if ((struct DeviceNode *)d != dn && d->dol_Type == DLT_DEVICE && d->dol_misc.dol_handler.dol_SegList == old) break;
+	if (!d) {
+		Forbid();
+		dn->dn_SegList = shared_seg;
+		Permit();
+	}
+	UnLockDosList(LDF_DEVICES | LDF_READ);
+	if (!d) { UnLoadSeg(old); sys_log("copy of the code unloaded"); }
+}
+
+/* A startup packet: the unit opened, mounted and served from now on */
+static void start(struct Message *msg, struct Process *me)
+{
+	struct DosPacket *dp = (struct DosPacket *)msg->mn_Node.ln_Name;
+	struct unit *u;
+	if (dp->dp_Arg3 && g_dos) seg_take(BADDR_(dp->dp_Arg3));
+	if ((u = unit_open(dp, me))) {
+		u->next = units; units = u;
+		mount(u);
+	}
+}
+
+/* A notification message back from its receiver: a request that waits for it (NRF_WAIT_REPLY) is served */
+static void notify_back(struct NotifyMessage *m)
+{
+	struct NotifyRequest *nr = m->nm_NReq;
+	struct unit *u;
+	struct notify *nf;
+	FreeVec(m);
+	for (u = units; u; u = u->next)
+		for (nf = u->notifies; nf; nf = nf->next) if (nf->nr == nr) {
+			if (nr->nr_MsgCount) nr->nr_MsgCount--;
+			if (nr->nr_Flags & NRF_MAGIC) { nr->nr_Flags &= ~NRF_MAGIC; notify_send(u, nf); }
+			return;
+		}
+}
+
+/* The server's loop: every port is emptied in each pass, and the process waits only after a pass that found
+ * nothing (a WaitIO of a timer request can take the shared signal of a message still queued). It ends when
+ * no unit is left and no startup packet waits: the public port is removed in Forbid, which is kept until
+ * the process has left this code, so a process that becomes the next server finds it ended. */
 static void handler_main(void)
 {
 	struct Process *me = FindTask(0);
-	struct MsgPort *port = &me->pr_MsgPort;
 	struct Message *msg;
 	struct DosPacket *dp;
-	struct unit *u;
+	struct unit *u, **pp;
 
-	WaitPort(port);
-	msg = GetMsg(port);
-	dp = (struct DosPacket *)msg->mn_Node.ln_Name;
 	g_dos = OpenLibrary("dos.library", 37);
 	g_pool = CreatePool(MEMF_PUBLIC, 65536, 16384);
-	if ((u = unit_open(dp, port, me))) {
-		read_gmtoff();
-		mount(u);
-		while (!u->dying) {
-			u32 got = Wait((1u << port->mp_SigBit) | (1u << u->tport->mp_SigBit) | (1u << u->nport->mp_SigBit) | u->chgsig);
-			if (got & u->chgsig) media_change(u);
-			if (got & (1u << u->tport->mp_SigBit)) {
-				if (GetMsg(u->tport)) {
-					u->timer_on = 0;
-					if (u->pending) doslist_sync(u);
-					if (u->cur && u->cur->v.dirty && vol_flush(&u->cur->v)) sys_log("volume not flushed");
-				}
-			}
-			while ((msg = GetMsg(u->nport))) {
-				struct NotifyMessage *m = (struct NotifyMessage *)msg;
-				struct NotifyRequest *nr = m->nm_NReq;
-				struct notify *nf;
-				FreeVec(m);
-				for (nf = u->notifies; nf; nf = nf->next) if (nf->nr == nr) {
-					if (nr->nr_MsgCount) nr->nr_MsgCount--;
-					if (nr->nr_Flags & NRF_MAGIC) { nr->nr_Flags &= ~NRF_MAGIC; notify_send(u, nf); }
-					break;
-				}
-			}
-			while (!u->dying && (msg = GetMsg(port))) {
+	ioport = CreateMsgPort(); tport = port_new(); nport = port_new();
+	dp = (struct DosPacket *)first->mn_Node.ln_Name;
+	if (dp->dp_Arg3) fsres_entry(((struct DeviceNode *)BADDR_(dp->dp_Arg3))->dn_SegList);
+	read_gmtoff();
+	start(first, me);
+	for (;;) {
+		int work = 0;
+		while ((msg = GetMsg(pub))) { start(msg, me); work = 1; }
+		for (u = units; u; u = u->next) {
+			if (u->chgdata[2]) { u->chgdata[2] = 0; media_change(u); work = 1; }
+			while (!u->dying && (msg = GetMsg(u->port))) {
 				dp = (struct DosPacket *)msg->mn_Node.ln_Name;
 				packet(u, dp);
-				reply(port, dp);
+				reply(u->port, dp);
+				work = 1;
 			}
 		}
-		unmount(u);
-		u->devnode->dn_Task = 0;
-		unit_close(u);
+		if (tport) while ((msg = GetMsg(tport))) {
+			for (u = units; u && (void *)u->tio != (void *)msg; u = u->next) ;
+			if (u) {
+				u->timer_on = 0;
+				if (u->pending) doslist_sync(u);
+				if (u->cur && u->cur->v.dirty && vol_flush(&u->cur->v)) sys_log("volume not flushed");
+			}
+			work = 1;
+		}
+		if (nport) while ((msg = GetMsg(nport))) { notify_back((struct NotifyMessage *)msg); work = 1; }
+		for (pp = &units; (u = *pp); ) {
+			if (u->dying) { *pp = u->next; unit_end(u); work = 1; }
+			else pp = &u->next;
+		}
+		if (!units) {
+			Forbid();
+			if (pub->mp_MsgList.lh_TailPred == (struct Node *)&pub->mp_MsgList) { RemPort(pub); break; }
+			Permit();
+			continue;
+		}
+		if (!work) Wait(1u << pub->mp_SigBit);
 	}
+	/* in Forbid from here to the end of the process */
+	if (nport) { while ((msg = GetMsg(nport))) FreeVec(msg); FreeVec(nport); }
+	FreeVec(tport);
+	if (ioport) DeleteMsgPort(ioport);
 	if (g_pool) DeletePool(g_pool);
 	if (g_dos) CloseLibrary(g_dos);
 }
 
+/* The process dos.library starts for a mount entry, at the first byte of the code (start.S; GlobVec -1: a
+ * C process, the startup packet at its process port). The first becomes the server: under Forbid it finds
+ * no public port of the name, adds its own and runs handler_main on a stack of its own. A later one (on
+ * the seglist the FileSystem.resource entry gave its mount entry, or a copy loaded for it) touches no
+ * static: on the stack it was started with, it passes its startup packet to the server's port (the
+ * packet's dp_Port, set by dos.library's qpkt, still names the sender: 3.1 source doslib.asm 1880-1890)
+ * and ends without leaving Forbid, so the server runs only after it has left this code. */
+#define XS(lvo, a0, a1) X(sys, lvo, 0, 0, 0, (u32)(a0), (u32)(a1))
 void handler_entry(void)
 {
-	/* libhfs keeps B*-tree nodes and block runs on the stack (8 KB in b_readlb alone): the handler runs
-	 * on 64 KB of its own, whatever StackSize the mount entry gives. The StackSwapStruct stays on the
-	 * process's own stack, which is not touched until the swap back (exec.library StackSwap autodoc). */
+	void *sys = *(void **)4;
+	struct Process *me = (struct Process *)XS(-294, 0, 0);             /* FindTask(0) */
+	struct MsgPort *srv;
+	struct Message *msg;
 	struct StackSwapStruct sss;
 	u8 *stack;
-	g_sys = *(void **)4;
-	if (!(stack = AllocVec(65536, MEMF_PUBLIC))) return;
+	XS(-384, &me->pr_MsgPort, 0);                                      /* WaitPort */
+	msg = (struct Message *)XS(-372, &me->pr_MsgPort, 0);              /* GetMsg */
+	XS(-132, 0, 0);                                                    /* Forbid */
+	if ((srv = (struct MsgPort *)XS(-390, 0, server_name))) {          /* FindPort */
+		XS(-366, srv, msg);                                            /* PutMsg */
+		return;
+	}
+	/* the server. libhfs keeps B*-tree nodes and block runs on the stack (8 KB in b_readlb alone): it runs on
+	 * 64 KB of its own, whatever StackSize the mount entry gives. The StackSwapStruct stays on the
+	 * process's own stack, which is not touched until the swap back (exec.library StackSwap autodoc). */
+	g_sys = sys;
+	stack = AllocVec(65536, MEMF_PUBLIC);
+	if (stack && (pub = CreateMsgPort())) {
+		pub->mp_Node.ln_Name = (char *)server_name;
+		AddPort(pub);
+		me->pr_Task.tc_Node.ln_Name = (char *)server_name;     /* task lists: it serves every mount entry */
+	}
+	Permit();
+	if (!pub) {
+		struct DosPacket *dp = (struct DosPacket *)msg->mn_Node.ln_Name;
+		dp->dp_Res1 = DOSFALSE; dp->dp_Res2 = E_NOMEM;
+		reply(&me->pr_MsgPort, dp);
+		FreeVec(stack);
+		return;
+	}
+	first = msg;
 	sss.stk_Lower = stack;
 	sss.stk_Upper = (ULONG)(stack + 65536);
 	sss.stk_Pointer = stack + 65536 - 16;
 	run_on_stack(handler_main, &sss);
+	/* in Forbid (handler_main) */
 	FreeVec(stack);
+	DeleteMsgPort(pub);
 }

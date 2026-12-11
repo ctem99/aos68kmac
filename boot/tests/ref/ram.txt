@@ -1,7 +1,8 @@
 # commit: 4b64d8845792
 # mem: 64
 # per image and item: the smallest value of 3 runs and their spread (largest - smallest); the spreads of rom and bench
-# free fast (512) and the aros line kept from the reference before (eec23a1: 6 runs; the lent boot tables leave aros alone)
+# free fast (512) and the aros line kept from the reference before (eec23a1: 6 runs; the lent boot tables leave aros alone);
+# the macfs lines retaken (3 runs) with one MacFileSystem process for all mounts (RAM 3)
 rom free chip: 2078904 0
 rom free fast: 62226728 512
 rom largest fast: 54800352 0
@@ -15,5 +16,5 @@ aros free chip: 2043688 0
 aros free fast: 62789528 1792
 aros largest fast: 54263776 0
 macfs free chip: 2078696 0
-macfs free fast: 60875288 0
+macfs free fast: 61713424 0
 macfs largest fast: 54800352 0
