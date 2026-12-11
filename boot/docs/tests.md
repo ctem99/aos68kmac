@@ -13,6 +13,11 @@ bench command. Index: ../README.md.
 <hdf>: a Workbench 3.1 volume image with Picasso96 2.0 (copied for each test, never modified).
 TEST_ADVSP, TEST_OS39: volume images of an installed ClassicWB ADVSP and of an installed OS 3.9 (one AmigaDOS
 partition each, copied, never modified); without them test sysfolder starts Workbench 3.1 only.
+The System.hdf of the ClassicWB packages (resources/os/hddump/amigaos/ClassicWB_*_v28) is not installed: it
+stops at its installer's "Press RETURN to continue." and the test fails ("Not run: S:User-Startup").
+Installed ones are the AOS31_FFS partitions of the local release images (boot/release/, not in the
+repository): v0.10.1-cwb-advsp-pristine/HD20_CWB-ADVSP-CLEAN.hda from block 14336, 1024000 blocks, and
+v0.9-cwb-os39-exp/HD00_512.hda from block 12288, 1331200 blocks (`dd bs=512 skip=<first> count=<blocks>`).
 
 ### Test volume
 
