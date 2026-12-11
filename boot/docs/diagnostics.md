@@ -25,6 +25,8 @@ Monitor:
 | `REGS VIA1|VIA2|SCC|ASC|SWIM|SCSI|DAFB|ALL` | Shows named registers |
 | `CPU` | Shows CACR, TC, ITT0/1, DTT0/1, URP/SRP, VBR, MMUSR, the stack pointers and SR, decoded |
 | `SCRIPT <file>` | Runs the commands of a file, one per line (`;` starts a comment line) |
+| `WAITTASK <name> [SECS=n]` | Waits until a task of that name exists (FindTask, once a second; at most n seconds, 300): return code 0, or 5 and "Not found" (tests/run.py ramfree waits for "Workbench") |
+| `ECHO <text>` | Shows the text, and on the extension's console in development builds (RTGINFO[8]) |
 
 Addresses and values: decimal, `$hex` or `0xhex`. Every access goes through an access-fault trap
 (tc_TrapCode): an address without a device reads as "Not read: $address (access fault)". Registers
@@ -474,9 +476,9 @@ the cartridge's own counters on and off over the chipset display (cart/vecs.c ov
 in every build, off at each start; the console says "[vecs] status overlay on" or "off". It is the bottom 10 rows
 of the Mac screen: while it is shown the renderer and its scrolling moves write only the rows above them, so the
 display lines there are not shown, and switching it on or off fills the screen with the background and draws the
-frame whole. Nothing is written to chip RAM. Characters of Kickstart's topaz 8, read from the ROM where `fontgen.py
---where` found them in cart/ks.rom (out/topaz8.h; with another Kickstart image, whose TextFont lies elsewhere, the
-overlay shows nothing); background the frame's colour 0, text the colour farthest from it in brightness (black or
+frame whole. Nothing is written to chip RAM. Characters of Kickstart's topaz 8, read from the ROM where fontgen.py
+found them in the ROM the image was made with (cartridge.md "ROM data"; with another Kickstart image, whose TextFont
+lies elsewhere, the overlay shows nothing); background the frame's colour 0, text the colour farthest from it in brightness (black or
 white; in the 8-bit mode whose CLUT holds the Amiga palette, the palette entry farthest from entry 0). Only the
 characters that changed are drawn.
 

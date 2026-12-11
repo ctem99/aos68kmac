@@ -1,7 +1,7 @@
 # Memory: layout and Memory Options
 
-Where AmigaOS's memory lies in the Mac's RAM, the MMU tables, ColdReboot, and the Memory Options page (fast
-RAM limit, chip RAM size, 24-bit addressing). Index: ../README.md.
+Where AmigaOS's memory lies in the Mac's RAM, the MMU tables, ColdReboot, what takes the RAM part by part,
+and the Memory Options page (fast RAM limit, chip RAM size, 24-bit addressing). Index: ../README.md.
 
 ## Memory layout
 
@@ -65,6 +65,172 @@ ColdReboot: the early hook enters exec like a cold boot and refits the Kickstart
 the cartridge rebuilds its own data (vecs.c cart_state). Not covered: starting Mac OS from another
 disk (would need the Mac's SCSI probing and xPRAM startup device written from the Amiga side, then
 a jump back into the Mac ROM), CD32 pad serial protocol (programs clocking the pad themselves).
+
+### Programs that take the MMU
+
+The MMU tables, the TT registers and with them the Mac I/O mapping and the custom-page traps belong to
+the cartridge. Two hooks keep them:
+
+- exec Supervisor() (cart.S super_hook): the MMU probe of 68040.library 37.30 (Workbench 3.1) and 44.2
+  (OS 3.5 and 3.9, Extras/Libs; one file, sha256 f8334ed9…), a supervisor routine that starts
+  `movec dtt1,d1; and.b #$9f,d1` (4E7A 1007 C23C 009F; 37.30 at $5EE, 44.2 at $5F8), is answered 0 ("no
+  MMU"), so the library never installs its own tables (37.30 at $646, 44.2 at $650) and runs as on a
+  68EC040 with its FPU emulation. The heartbeat's `mmuprobe` counts the answers: 1 per start with such a
+  library.
+- exec InitResident() (cart.S ires_hook, vecs.c ires_check): a module loaded from disk (a seglist given,
+  ramlib's path for every library and device opened from LIBS: or DEVS:) whose code writes TC, URP, SRP,
+  ITT0/1 or DTT0/1 by MOVEC and has no copy of that probe is not started: InitResident returns 0, ramlib
+  unloads it and the open fails, as with a missing file. A recoverable alert names it for 10 s (intuition
+  TimedDisplayAlert, 500 frames; either mouse button ends it earlier), the console logs
+  `[mmu] not started, writes the MMU registers: <its id string>`, the heartbeat's `mmuref` counts them.
+  Such modules: MMULib's 68040.library 47.1 (its own MMU set-up clears the TT registers itself) and
+  mmu.library 47.12 (21.11.2026) of MMULib.lha (Picasso96 uses mmu.library when it is present, MMULib ReadMe),
+  Phase 5's 68040new.library 43.1 (P5 system disk 4.31). A Supervisor() routine alone could not be
+  checked: mmu.library writes the registers in subroutines its supervisor routines call.
+- The check reads every even-aligned word of the segments, data included: $4E7B followed by a word whose
+  low 12 bits name one of those registers counts wherever it lies. Of the test volume's load files only 68040.library 37.30 (with the probe) has such words;
+  of the project's own, the menu module (loaded by the stub, not by InitResident) and HWProbe (a
+  program; two data words of a table at $3AA42 and $3AAE6 of the file, no such instruction). Programs that
+  are not resident modules (Enforcer, MuForce, WHDLoad without NoMMU) are not checked.
+
+## RAM use
+
+What takes the Mac's RAM, part by part, at 64 MB in qemu with Kickstart 40.063 and the test volume
+(tests.md "Test volume"), measured 2026-12-11 (tests/ref/ram.txt names the commit). Sources: "ramfree" =
+S:Probe/System.txt of test ramfree (tests.md "ramfree": the Memory, Tasks and Libraries sections of HWProbe SYSTEM at the
+desktop; out/tests/ramfree/<image><run>/); "nm" = m68k-elf-nm on out/cart.elf (development build) and
+out/release/cart.elf (RELEASE=1), the cart/link.ld symbols; "hunks" = the hunk header of the file on the
+test volume or in out/: LoadSeg takes each hunk's size plus 8 bytes, in exec's 8-byte steps (tests/run.py
+hunk_mem). A figure from one run of an image
+that is not a suite test names the run.
+
+### Free at the desktop
+
+tests/ref/ram.txt (test ramfree, the smallest of three runs; the spread is the largest minus the smallest).
+Free fast is given with HWProbe's code added back (284,520 bytes in memory, hunks of out/hwp/HWProbe), so a
+changed HWProbe leaves the figures as they are; what the measurement holds besides stays in them: HWProbe's
+32 KB stack (bench/hwprobe/rt.S STK) and the background shell running S:RamFree.
+
+| Image | Free chip | Free fast | Largest fast block | Spread (chip, fast) |
+|---|---|---|---|---|
+| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,228,968 | 54,800,352 | 0, 0 |
+| bench: -kernel (as wb_bench) | 2,078,904 | 62,228,488 | 53,751,776 | 0, 512 |
+| release: RELEASE=1, single image | 2,078,904 | 62,230,840 | 54,800,352 | 0, 0 |
+| aros: the AROS ROM (Workbook) | 2,034,392 | 62,804,640 | 54,263,776 | 9,296, 3,552 |
+| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,677,568 | 54,800,352 | 0, 512 |
+
+The Mac's 64 MB in the rom image (ramfree, Memory section): chip RAM $001000-$1FFFFF, exec's list from
+$1020 (2,093,024 bytes; below $1000 the CPU's exception vectors and exec's start); the 1 MB block (below);
+fast RAM in four lists, 63,975,296 bytes: $200020-$2FFFFF, $400020-$9FFFFF, $1000020-$4442FFF (the
+3 Kickstart pages of "Memory layout" at its end) and exec's $C00000 memory $C00020-$DBFFFF (priority -5).
+At the desktop 14,120 bytes of chip RAM and 2,030,848 bytes of fast RAM are in use, HWProbe's code and stack
+among them (System.txt as it is; rom and bench alike; release 2,028,976). The memory in use lies in the
+first two lists; the top list is free as a whole and is the largest fast block (54,800,352 bytes; bench
+53,751,776, where the block lies where qemu loaded it, at $F00000, and the first list runs $200020-$9FFFFF).
+
+### The 1 MB block
+
+The block's parts (memory.md "Memory layout"; memmap.h; cart/link.ld), in bytes, development build and
+RELEASE=1 (nm):
+
+| Address | Part | Development | RELEASE=1 |
+|---|---|---|---|
+| $F00000 | cartridge code and constants (cart_start to ks_data) | 179,248 | 159,156 |
+| | the ROM data area (ks_data, filled at image time) | 480 | 480 |
+| | data (cart_data to cart_data_end, .cartbss with it) | 408 | 384 |
+| | bss (to cart_bss_end) | 72,864 | 71,056 |
+| | data copy for ColdReboot (cart_copy) | 408 | 384 |
+| | RAM log ring (blog_buf, vecs.h BLOG_SIZE) | 32,768 | 32,768 |
+| | crash record (crash_buf, crash.c struct crec) | 16,448 | 16,448 |
+| | alignment (16-byte steps, then to the page) | 480 | 1,948 |
+| $F4A000 (RELEASE=1 $F45000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
+| $F4B000 (RELEASE=1 $F46000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
+| $F4C000 (RELEASE=1 $F47000) | pages holding nothing, up to $F4D000 | 4,096 (1 page) | 24,576 (6 pages) |
+| $F4D000 | .hibss (vecs.h HIBSS), of 3,072 | 2,988 | 2,988 |
+| $F4DC00 | the Mac ROM's exception vectors (memmap.h MM_ROMVEC) | 1,024 | 1,024 |
+| $F4E000 | custom chip cells, CIA-A cells, CIA-B cells, zero page, scratch page | 20,480 | 20,480 |
+| $F53000 | boot tables (MM_BOOT_TAB to MM_FULL_TAB) | 16,384 | 16,384 |
+| $F57000 | full tables, 163,840 reserved; used at 64 MB (the console's "[mmu] full tables" line): rom, macfs 69,632, bench 68,608, aros 69,376 (release: no console) | 163,840 | 163,840 |
+| $F7F000 | handoff page | 4,096 | 4,096 |
+| $F80000 | Kickstart (12,288 of it, 3 pages, given to fast RAM: "Memory layout") | 524,288 | 524,288 |
+
+The cartridge's room (cart_room, the build's "bytes free" line): 4,560 bytes, RELEASE=1 26,512. None of the
+block is in exec's lists but the 3 Kickstart pages.
+
+### Kickstart, the extension and the boot shell
+
+One run of the rom image whose S:Startup-Sequence holds only `MakeDir S:Probe` and HWProbe SYSTEM and
+SOFTWARE (no SetPatch, Picasso96, IPrefs or Workbench; a scratch run of 2026-12-11, not a suite test):
+free fast 63,376,480, chip 2,041,656 bytes, so 598,816 bytes of fast RAM and 51,368 of chip RAM in use
+(37,248 bytes of chip RAM more than at the desktop: the boot shell's screen is a native one here).
+Without HWProbe (284,520 bytes of code, 32,768 of stack) about 281,500 bytes of fast RAM remain for exec,
+the Kickstart modules, the extension's devices, dos.library with its handlers and the boot shell; of them
+32,928 bytes are the tasks' stacks (Tasks section: console.device and input.device 4,096 each,
+macscsi.device 8,192, DF0, DF1 and DH0 2,400 each, ramlib 2,048, CON 3,200, and in development builds the
+process "Boot log" of cart/bootlog.c 4,096, which ends 10-12 s after the Workbench process exists). exec
+keeps no owner per allocation, so the rest is not split further.
+
+### Loaded from disk at the desktop
+
+The rom image's desktop holds 1,432,032 bytes of fast RAM more than that shell (2,030,848 - 598,816).
+Of it, code loaded from the test volume (hunks; the files the Libraries and Tasks sections name, which the
+ROM's resident list in Software.txt does not hold; the volume's S:Startup-Sequence runs C:SetPatch, the
+monitor files of DEVS:Monitors (p96/install.py adds Mac), C:IPrefs and C:ConClip before LoadWB):
+
+| Part | Bytes in memory |
+|---|---|
+| LIBS:68040.library 37.30 | 41,240 |
+| LIBS:locale.library 40.4 | 17,448 |
+| LIBS:iffparse.library 40.1 | 6,680 |
+| LIBS:Picasso96/rtg.library 40.3945 | 204,400 |
+| LIBS:Picasso96/emulation.library 40.389 | 37,824 |
+| LIBS:Picasso96/fastlayers.library 40.48 | 1,344 |
+| LIBS:Picasso96/Mac.card 1.0 (this build, out/p96/Mac.card) | 19,256 |
+| C:IPrefs | 13,456 |
+| C:ConClip | 2,384 |
+| sum | 344,032 |
+
+cybergraphics.library 41.4, cgxvideo.library 41.6 and vilintuisup.library 2.9 are in the Libraries list
+without a file of those names on the volume (which file adds them is not determined). Process stacks the
+desktop adds (Tasks section, the size each was given): Picasso96 4,000, ConClip 3,000, IPrefs 3,500,
+Workbench 6,000 (the ROM's workbench.library); the rom image's 13 tasks hold 76,100 bytes of stack in all,
+HWProbe's 32,768 among them. The rest, about 1,071,500 bytes, is allocated at run time by these programs, the
+Startup-Sequence's commands (ENV: and T: in the RAM disk) and the Workbench; exec keeps no owner per
+allocation, so it is not split further. Picasso96 board memory: with Picasso96 Memory Automatic
+(the default) the board's memory is the video RAM (1,966,080 bytes on qemu's Quadra 800: System.txt
+"Picasso96", Board 0), none of it system RAM; each "+ n MB" choice puts the video RAM's size plus n MB in system RAM at
+MM_P96_WIN (p96.md "Picasso96 Memory", memmap.h mm_p96_bytes).
+
+The release image has 1,872 bytes more fast RAM free than rom (2,028,976 in use); its block parts differ
+as the table above shows, none of which is in exec's lists. The AROS ROM: its extension image takes 512 KB
+of RAM after chip RAM (memmap.h MM_ROMX, MM_ROMX_SIZE; stage 2 copies aros-ext.bin there), and no
+Kickstart pages are given to fast RAM there: its top fast list ends at $43BFFFF against $4442FFF, 536,576
+bytes (the 512 KB and the 3 pages) less; in use at its Workbook in one run 915,080 bytes of fast RAM and
+49,368 of chip RAM, 18 tasks with 161,796 bytes of stack (the spread above: AROS's figures vary).
+
+### MacFileSystem per mount
+
+dos.library loads a handler for each DeviceNode without a seglist (3.1 source v40_src/kickstart/dos/blib.c
+894-913), so each mount entry naming L:MacFileSystem has its own process and its own copy of the code:
+
+| Part | Bytes | Source |
+|---|---|---|
+| code, data and bss, one hunk (macfs.ld) | 127,256 | hunks (out/macfs/macfs.elf .text 127,244) |
+| the handler's own stack | 65,536 (AllocVec) | macfs/handler.c 990 |
+| the process's stack from the mount entry | 8,192 | cdfs/install.py macfs() StackSize |
+| its memory pool | puddles of 65,536 bytes, taken as malloc needs them; requests above 16,384 bytes on their own | handler.c 907 CreatePool, libc.c 20 |
+| per mounted volume of a read-only back end: the read cache | up to 8 chunks of 32 KB, 262,144 bytes, each taken when first read | macfs.h 133-135 NCHUNK, CH_SIZE; vfs.c 37 |
+| per mounted HFS volume: libhfs's block cache | 69,776 (one bcache: 128 buckets of 32 bytes, 32 hash slots, 128 blocks of 512 bytes; sizeof with m68k-elf-gcc) | libhfs/libhfs.h 76-90, block.c 49 |
+
+Measured with no medium in any drive (ramfree): the macfs image, six mounts (CD0, MAC0-MAC3, ICD0) with
+diskimage.device, has 1,550,888 bytes less fast RAM free than rom in two of the three reference runs
+(1,551,400 in the third); one run of the same image
+without diskimage/install.py, five mounts (a scratch run of 2026-12-11, not a suite test),
+1,146,936 bytes less: 229,387 bytes per mount, of which code and the two stacks make 200,984; the other
+28,403 bytes of each mount are not split further. The sixth mount with
+diskimage.device (26,400 bytes of code, hunks of the Aminet archive's Devs/diskimage.device), its two
+unit processes (32,768-byte stacks each) and IDF0 (DosType DOS\0, a 4,096-byte stack) take the other
+403,952 bytes.
 
 ## Memory Options
 
