@@ -2246,7 +2246,15 @@ static __attribute__((noinline)) int line_px(u8 *buf, int cap, int wd, int xs, c
 	if (b == 1 && !rgb) {
 		if (xs == 2) {
 			u16 *d = (u16 *)(void *)buf;
-			if (clut_direct) for (x = 0; x < wd; x++) { u32 c = idx[x]; d[x] = (u16)(c | c << 8); }
+			if (clut_direct) {
+				/* four pixels a long: ABCD -> AABB CCDD (a long at any address: M68040 UM 7.3) */
+				for (x = 0; x + 4 <= wd; x += 4) {
+					u32 v = *(const u32 *)(const void *)(idx + x), h = v >> 16, l = v & 0xFFFFu;
+					h = (h | h << 8) & 0x00FF00FFu; l = (l | l << 8) & 0x00FF00FFu;
+					((u32 *)(void *)(d + x))[0] = h | h << 8; ((u32 *)(void *)(d + x))[1] = l | l << 8;
+				}
+				for (; x < wd; x++) { u32 c = idx[x]; d[x] = (u16)(c | c << 8); }
+			}
 			else for (x = 0; x < wd; x++) { u32 c = (u8)pal[idx[x]]; d[x] = (u16)(c | c << 8); }
 		} else for (x = 0; x < wd; x++) buf[x] = (u8)pal[idx[x]];
 		return n;
@@ -2349,6 +2357,59 @@ static void c2p_line(u32 *out, const u32 *base, int p0, int step, int planes, in
 		out[4] = a5 ^ x32; out[5] = a1 ^ x32; out[6] = a4 ^ x32; out[7] = a0 ^ x32;
 		out += 8;
 	}
+}
+
+/* The c2p shortcut (analysis/gap-plan.md G11, diag.h struct dx_c2p, docs/cartridge.md "c2p shortcut"): a program's
+ * chunky-to-planar routine made a Line-A site ($A800, cart.S aline_hook) hands its chunky buffer here instead of
+ * writing the planes. c2p_call copies it into the record of the planes it was given (the oldest record when none has
+ * them) at the interrupted IPL, then numbers the copy; the renderer takes a line's pixels from the copy of the record
+ * whose planes the line's plane pointers lie in at one offset (c2p_at), and draws such a line when the copy is newer
+ * than the one it drew. The planes keep what they held: a program that draws into them after the routine is not
+ * for this (the lines of the copy show the copy). */
+static struct dx_c2p *c2p_t;
+static u32 c2p_gen, c2p_n;
+static u8 c2p_fresh;
+COLD u32 c2p_site(u32 pc, struct dx_c2p *t)
+{
+	c2p_t = 0;
+	if ((t && ((u8)(t->depth - 1) > 7 || (u8)(t->nrec - 1) >= DX_C2P_REC)) || !aline_site(pc, t ? 0xA800 : 0)) return 0;
+	c2p_t = t;
+	return 1;
+}
+static u32 c2p_pl(const struct dx_c2p *t, u32 s, u32 p) { return (t->pstep ? s + p * t->pstep : ((const u32 *)s)[p]) & chip_mask; }
+__attribute__((optimize("Os"))) void c2p_call(u32 sr, const u32 *r)
+{
+	struct dx_c2p *t = c2p_t;
+	struct dx_c2p_rec *q, *o;
+	u32 s, d, y, p;
+	if (!t) return;
+	s = r[t->rpl]; d = c2p_pl(t, s, 0);
+	for (q = o = t->rec; q < t->rec + t->nrec && q->pl[0] != d; q++) if (q->gen < o->gen) o = q;
+	if (q == t->rec + t->nrec) q = o;
+	for (p = 0; p < t->depth; p++) q->pl[p] = c2p_pl(t, s, p);
+	__asm__ volatile("move.w %0, %%sr" :: "d"((u16)((sr & 0x0700) | 0x2000)) : "memory");
+	for (y = 0, s = r[t->rck], d = (u32)q->buf; y < t->h; y++, s += t->cmod, d += t->w)
+		if (!m16_copy(d, s, t->w)) for (p = 0; p < t->w; p += 4) *(volatile u32 *)(d + p) = *(const volatile u32 *)(s + p);
+	q->gen = ++c2p_gen;
+	t->calls++;
+}
+/* the copy's pixels from a line's first fetched one (c2p_n bytes up to the row's end), 0: no record holds the line */
+static __attribute__((noinline, optimize("Os"))) const u8 *c2p_at(const u32 *pt, int planes)
+{
+	const struct dx_c2p *t = c2p_t;
+	const struct dx_c2p_rec *q;
+	u32 o, c;
+	int p;
+	if (!t || planes != t->depth) return 0;
+	for (q = t->rec; q < t->rec + t->nrec; q++) {
+		o = (pt[0] & chip_mask) - q->pl[0];
+		for (p = 1; p < planes && (pt[p] & chip_mask) - q->pl[p] == o; p++) ;
+		if (p < planes || o >= (u32)t->h * t->bpr || (c = (o % t->bpr) * 8) >= t->w) continue;
+		c2p_fresh = q->gen != q->shown;
+		c2p_n = t->w - c;
+		return q->buf + o / t->bpr * t->w + c;
+	}
+	return 0;
 }
 
 /* Dual playfield (HRM "Dual-Playfield Mode"; AGA: BPLCON3 PF2OF; WinUAE drawing.cpp gen_pfield_tables,
@@ -3262,6 +3323,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	kd = 1; scx = lw || sc; pfl = pass; pfq = 0;
 	for (y = 0; y < 312; y++) {
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
+		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
 		u32 lsig;
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
@@ -3423,6 +3485,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				for (k = 0; k < (u32)nd; k++) if (a < dhi[k] && b > dlo[k]) { draw = 1; break; }
 			}
 		if (mq) draw = line_m(rsg, (int)y, draw, pt, planes, words, mod1, mod2, adv1, adv2, ys, shf, cs);
+		cl = c2p_t ? c2p_at(pt, planes) : 0;
+		if (cl && c2p_fresh) draw = 1;                   /* a newer copy than the one drawn */
 		lsig = sm ? spr_sig(sm) : 0;                     /* what the sprites show on this line */
 		sp = lsig != spr_lsig[y];
 		if (sp) spr_lsig[y] = lsig;
@@ -3505,7 +3569,16 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						s32 off = nh == 1 ? 0 : shf ? (half ? 0 : -bpr) : (half ? bpr : 0);
 						base[p] = (pt[p] + (u32)off + (u32)i0 * 4) & chip_mask;
 					}
-					if (skip2 == skip || planes < 2) c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32);
+					if (skip2 == skip || planes < 2) {
+						/* from a c2p copy: the bytes it has of the fetch (the rest from the planes) */
+						u32 nb = (u32)((n8 + 3) >> 2) * 32, o = (u32)i0 * 32, *dq = raw32 + 8 * i0, k2;
+						if (!cl || nh != 1 || c2p_n < o + nb) c2p_line(dq, base, 0, 1, planes, n8, x32);
+						if (cl && nh == 1 && c2p_n > o) {
+							const u32 *sq = (const u32 *)(cl + o);
+							if (nb > c2p_n - o) nb = c2p_n - o;
+							for (k2 = 0; k2 < nb / 4; k2++) dq[k2] = sq[k2] ^ x32;
+						}
+					}
 					else {
 						/* PF1H != PF2H: odd and even planes fetched apart, the even ones shifted */
 						const u8 *e2 = (const u8 *)rgbl;    /* free until ham_line, after the merge */
@@ -3610,6 +3683,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	}
 	}
 	rnd_lineclk += clk_since(tc, kc);
+	if (c2p_t) for (i = 0; i < c2p_t->nrec; i++) c2p_t->rec[i].shown = c2p_t->rec[i].gen;    /* the copies drawn */
 	if (mb && rsg->rec) rsg->pl_ok = rsg->pl_n <= PL_MAX;       /* the layout's pages listed */
 	if (recd) lr_cur ^= 1;
 	rec_ok = recd || (!full && rec_ok);
@@ -3650,9 +3724,10 @@ static const struct dx_ent dx_vecs[] = {
 	DX_V(D_HAVE_HW, have_hw, DG_SYS), DX_V(D_DUAL_SCC, dual_scc, DG_SYS), DX_V(D_CONS_OFF, cons_off, DG_SYS),
 	DX_V(D_SCC_BASE, scc, DG_SYS), DX_V(D_RAM_SIZE, ram_size, DG_SYS), DX_V(D_FAST_LIMIT, fast_limit, DG_SYS),
 	DX_V(D_EXC_COUNT, exc_count, DG_SYS), DX_A(D_MACIRQ, macirq_count, DG_SYS), DX_V(D_L5, l5_c, DG_SYS),
-	DX_A(D_IRQ_UNEXP, irq_unexp, DG_SYS), DX_V(D_VBR_AMIGA, vbr_amiga, DG_SYS),
+	DX_A(D_IRQ_UNEXP, irq_unexp, DG_SYS), DX_V(D_VBR_AMIGA, vbr_amiga, DG_SYS), DX_V(D_RECORDS, rec_tab, DG_SYS),
 	DX_P(D_ISTACK, istack, DG_SYS), DX_V(D_ISTACK_DEEP, ist_deep, DG_SYS), DX_V(D_ISTACK_OVER, ist_over_c, DG_SYS),
 	DX_V(D_ALINE_N, aline_n, DG_SYS), DX_V(D_ALINE_SITES, aline_sites, DG_SYS), DX_P(D_FN_ALINE, aline_site, DG_FUNC),
+	DX_P(D_FN_C2P, c2p_site, DG_FUNC),
 #ifndef RELEASE
 	DX_A(D_ISTACKM_REENT, ist_reent, DG_SYS),
 #endif

@@ -145,6 +145,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              block) of five images: Mac ROM path, -kernel bench, RELEASE=1, the AROS ROM, the Mac ROM path with
              L:MacFileSystem on CD0, MAC0-MAC3 and ICD0; a value below tests/ref/ram.txt by more than its spread
              fails (--update-refs: three runs per image, the smallest value and the spread stored)
+  records    bench: amiga/install.py's C:LoadRecords and its S:Startup-Sequence line; ENVARC:Records with three
+             records and a bad line: the bad line named on the console with its number, HWProbe RECORDS lists the
+             three as written; a second LoadRecords from S:User-Startup replaces the table
 """
 import argparse, collections, hashlib, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
@@ -2752,7 +2755,8 @@ def t_speed(args, d):
     the Workbench is quiet: tick, trapped writes, renderer per display mode, Mac.card, macscsi.device
     on a scratch disk at SCSI ID 2 (reads and writes), Paula mixer per level, Workbench window drag and
     drawer opening (the volume icon at 52,72 as in tests/ref/wb_bench), blitter, exceptions, flushes, VIA, the write
-    forms (FORCE: all 15, each "right"), reads on VBR 0. qemu runs with
+    forms (FORCE: all 15, each "right"), reads on VBR 0, the c2p frames (the shortcut's Mac screen as the program's own
+    c2p gave it). qemu runs with
     -icount SPEED_ICOUNT. Each value of S:Probe/Speed.txt against tests/ref/speed.txt, SPEED_HOST_ITEMS against
     tests/ref/speed-<arch>.txt (speed_reference): a cost more than SPEED_MARGIN (15 %) above its reference,
     or a rate that far below, fails; out/tests/speed/compare.txt holds both columns"""
@@ -2788,6 +2792,11 @@ def t_speed(args, d):
     forms = [l for l in text.split('\n') if l.startswith('Write form, ')]
     wrong = [l for l in forms if ': right, ' not in l]
     check(len(forms) == 15 and not wrong, 'Write forms: %d of 15 right%s' % (len(forms) - len(wrong), ('; ' + wrong[0]) if wrong else ''))
+    # the c2p shortcut (HWProbe rnd_c2p; docs/cartridge.md "c2p shortcut"): every Mac screen row as the program's own c2p
+    # gave it, for the call from user and from supervisor mode, with the planes holding a third picture that differs
+    m = re.search(r'^c2p shortcut, Mac screen: (\d+) of (\d+) rows .*?, (\d+) of (\d+) \(supervisor call\), (\d+) of (\d+) rows apart', text, re.M)
+    check(m and m.group(1) == m.group(2) and m.group(3) == m.group(4) and 2 * int(m.group(5)) > int(m.group(6)),
+          'c2p shortcut: %s' % (m.group(0) if m else 'no "c2p shortcut, Mac screen" line'))
     # the trapped writes' sites since the start (tests/sites.py; a development build writes them)
     sl, nsites = SITES.site_list([text], open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read())
     with open(os.path.join(d, 'sites.txt'), 'w') as f: f.write(sl)
@@ -2836,6 +2845,65 @@ RAM_SETTLE = 20           # seconds from the Workbench process to the measuremen
 # RELEASE=1 (as release), the AROS ROM (as aros), the Mac ROM path with the filesystem for CD-ROMs and Mac volumes
 # (cdfs/install.py, diskimage/install.py: L:MacFileSystem on CD0, MAC0-MAC3 and ICD0)
 RAM_IMAGES = ('rom', 'bench', 'release', 'aros', 'macfs')
+
+
+RECORDS = ('; program records of the records test (tests/run.py t_records)\n'
+           'Turrican2.slave   Display Updates=Every Second Frame, Paula=Minimum ; a comment\n'
+           '"Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled\n'
+           'vbrtest  paula = maximum,  display   updates=every frame, chip set=aga, move16=enabled\r\n'
+           'Speedball.slave Display Updates=Every Third Frame\n')
+RECORDS_WANT = ['Line 2: Turrican2.slave Display Updates=Every Second Frame, Paula=Minimum',
+                'Line 3: "Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled',
+                'Line 4: vbrtest Paula=Maximum, Display Updates=Every Frame, Chip Set=AGA, MOVE16=Enabled']
+RECORDS_BAD = 'Not taken: ENV:Records line 5 (unknown value "Every Third Frame" of Display Updates (Every Frame, Every Second Frame))'
+
+
+def t_records(args, d):
+    """program records (docs/bootmenu.md "Program records"): amiga/install.py puts C:LoadRecords on the test volume and
+    its line into S:Startup-Sequence after the Assign of ENV:; ENVARC:Records with three records (a comment, a key in
+    quotes, words in any case with runs of spaces, a CR LF line end) and a bad line; after the boot LoadRecords has
+    named the bad line on the extension's console and HWProbe RECORDS lists the three as written; then from
+    S:User-Startup an ENV:Records of one record and LoadRecords again: HWProbe RECORDS lists that one (the table
+    replaced, the old one freed); Workbench, no [alert]/[exc]"""
+    us = ['MakeDir S:Probe', 'HWProbe RECORDS QUIET', 'Echo >ENV:Records "Other.slave Paula=Disabled"', 'C:LoadRecords',
+          'HWProbe RECORDS TO=S:Probe/Records2.txt QUIET', 'HWProbe ECHO records done']
+    rec = os.path.join(d, 'Records')
+    with open(rec, 'w', newline='') as f: f.write(RECORDS)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records')], us)
+    sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
+    ss = os.path.join(d, 'Startup-Sequence')
+    sh([XDF, hdf, 'read', 's/Startup-Sequence', ss])
+    lines = [l.strip() for l in open(ss, encoding='latin-1')]
+    check(lines.count('C:LoadRecords') == 1, 'Not once: the C:LoadRecords line in S:Startup-Sequence (%d)' % lines.count('C:LoadRecords'))
+    at = lines.index('C:LoadRecords')
+    check(at > 0 and lines[at - 1].lower().startswith('assign >nil: env:'), 'Not after the Assign of ENV:: C:LoadRecords (after %r)' % lines[at - 1])
+    qargs = bench_args(hdf)[:4] + scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False)
+    with Q.Qemu('records', d, qargs, bios=False, console='A') as q:
+        check(q.wait_log(r'records done', 150), 'Not run: S:User-Startup of the records test (no "records done")')
+        check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench (no "SetSwitch on")')
+        time.sleep(5)                          # the FFS writes its buffers back
+        no_bad(q)
+        log = q.log('A')
+    check(RECORDS_BAD in log, 'Not named on the console: the bad line (%r)' % RECORDS_BAD)
+    check(log.count('Not taken: ENV:Records') == 1, 'Not one: "Not taken" lines on the console (%d)' % log.count('Not taken: ENV:Records'))
+    rep = {}
+    for n in ('Records.txt', 'Records2.txt'):
+        p = os.path.join(d, n)
+        sh([XDF, hdf, 'read', 's/Probe/' + n, p])
+        rep[n] = [l.rstrip('\n') for l in open(p, encoding='latin-1')]
+    r1, r2 = rep['Records.txt'], rep['Records2.txt']
+    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 1: 3 records from 5 lines, 1 line not taken$', l) for l in r1),
+          'Not listed: 3 records from 5 lines, 1 not taken (S:Probe/Records.txt: %s)' % ' | '.join(r1[-5:]))
+    got = [l for l in r1 if l.startswith('Line ')]
+    check(got == RECORDS_WANT, 'Not as written: the records (%s)' % ' | '.join(got))
+    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 1: 1 record from 1 line, 0 lines not taken$', l) for l in r2),
+          'Not replaced: the table after the second LoadRecords (S:Probe/Records2.txt: %s)' % ' | '.join(r2[-3:]))
+    check([l for l in r2 if l.startswith('Line ')] == ['Line 1: Other.slave Paula=Disabled'],
+          'Not listed: the second table\'s record (%s)' % ' | '.join(r2[-3:]))
+    lr = open(os.path.join(OUT, 'LoadRecords'), 'rb').read()
+    check(b'aosmac' not in lr.lower(), 'Found: "aosmac" in C:LoadRecords')
+    os.remove(hdf)
+    return '3 records listed as written, the bad line named (line 5), the table replaced by a second run'
 
 
 def hunk_mem(path):
@@ -2999,7 +3067,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol),
          ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
-         ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree)]
+         ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records)]
 
 
 def main():
@@ -3033,8 +3101,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest paulatest traptest cputest shutdown installer wintest vbrtest p96swap chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'p96swap', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest paulatest traptest cputest shutdown installer wintest vbrtest p96swap loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'p96swap', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1
