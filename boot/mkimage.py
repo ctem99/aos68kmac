@@ -253,7 +253,7 @@ def rom_data(ks):
     struct ks_data: topaz 8's TextFont, tf_CharData and tf_Modulo (fontgen.py location); the sites' count and the
     image's checksum longword, the Line-A sites' count and KS_AL_SUM, the offset of ks_al in tab (tests/kssites.py
     tables); then tab: ks_site, ks_al"""
-    sys.path.insert(1, os.path.join(HERE, 'tests'))
+    if os.path.join(HERE, 'tests') not in sys.path: sys.path.insert(1, os.path.join(HERE, 'tests'))
     import fontgen, kssites
     rom, ext = bytes(ks[:0x80000]), bytes(ks[0x80000:]) or None
     tf, data, mod = fontgen.location(rom, ext)
