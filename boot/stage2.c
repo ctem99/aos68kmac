@@ -404,6 +404,13 @@ static void vm_scan(u8 slot)
 		id = spb[0x32]; rs = SPL(4);
 		spb[0x32] = 11;                                    /* MinorLength: the video RAM */
 		if (!slot_call(0x02)) minor = SPL(0);              /* sReadLong */
+#ifdef VRAMCAP
+		/* test builds (make S2FLAGS=-DVRAMCAP=n): the video RAM cut to n bytes from the minor base, as
+		 * a machine with less video RAM than qemu's macfb reports it (VRAMCAP=0x7F000: a 512 KB DAFB,
+		 * whose video RAM from $F9000000 ends $7F000 after qemu's frame buffer at $F9001000). The
+		 * modes that fit, Mac.card's board memory (HWINFO[43]) and the Picasso96 Memory share follow */
+		if (!minor || minor > VRAMCAP) minor = VRAMCAP;
+#endif
 		for (m = 0x80; m < 0x88 && vm_n < MAXVM; m++) {
 			struct vmode *v = &vm[vm_n];
 			const u8 *p = vpb + 4;                     /* sBlock: size long, then the VPBlock */
@@ -938,6 +945,9 @@ void stage2_main(u32 base, u32 scsi_id)
 	caps[CAPS_EXTCLK] = extclk[0]; caps[CAPS_EXTCLK + 1] = extclk[1];
 #ifdef CAPS_FAKE
 	{ u32 *c = caps; CAPS_FAKE; }   /* test builds (make S2FLAGS=-DCAPS_FAKE=...): capabilities changed, e.g. c[CAPS_SERIAL]=0 */
+#endif
+#ifdef VRAMCAP
+	if (!caps[CAPS_VRAM] || caps[CAPS_VRAM] > VRAMCAP) caps[CAPS_VRAM] = VRAMCAP;   /* as vm_scan */
 #endif
 	kv("[s2] capabilities: machine ", caps[CAPS_MACH]); kv(" cpu ", caps[CAPS_CPU]); kv(" fpu ", caps[CAPS_FPU]);
 	kv(" mmu ", caps[CAPS_MMU]); kv(" sound ", caps[CAPS_SND]); kv(" bits ", caps[CAPS_SNDBITS]);
