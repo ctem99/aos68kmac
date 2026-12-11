@@ -88,7 +88,12 @@ measurement; cartridge.md "Line-A sites"), the CPU time per word of an emulated 
 exception with RTE through a private vector table, PFLUSHA and PFLUSH (An) each with the table walk after it, CPUSHA BC
 with clean caches and after 4 KB written, a VIA1 register read and write, the
 renderer per display mode (an unchanged frame with its copper run and signatures, its rolling band and the band's
-rows, 0 while the renderer reads the M bits; a redrawn row, a full frame; on the lores screen an unchanged and a full
+rows, 0 while the renderer reads the M bits, and its parts without the interrupts nested in it, cart/diag.h D_RND_PART:
+the registers and copper run, the signatures and frame scan, the frame setup, the line loop, after the lines, and the
+VIA ticks nested in the renders, with a line "parts: <sum> of <render> us per render" that is not a value; a build of
+`make RNDLAPS=1` (diag.h D_RND_LPARTS) adds the line loop's parts, each with its laps per render and the laps' own cost
+in it, about 1.8 us a lap in qemu, for analysis/possibilities.md CN4: `make RNDLAPS=1`, `tests/run.py --only speed
+--no-build` (out/tests/speed/Speed.txt; the comparison fails on the laps' cost), `make` again; a redrawn row, a full frame; on the lores screen an unchanged and a full
 frame with both caches off, an unchanged frame with the extension's rolling band cell set, diag.h D_RND_BAND, and the
 M-bit scan of its five planes through the extension's collector, with no page written since the last scan and with
 every page written before it; per mode a scrolling frame (a bitmap 64 pixels wider and

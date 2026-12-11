@@ -489,7 +489,7 @@ static u16 t2_now(void)
 __attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
 /* the render's parts without the interrupts nested in it (diag.h D_RND_PART, RP_*): VIA clocks into each and the laps
  * that closed each (D_RND_PARTN); the line loop's parts only in a test build (make RNDLAPS=1: D_RND_LPARTS 1), whose laps
- * cost about 2 us each, at two or three a line */
+ * cost about 1.8 us each in qemu, three to ten a line */
 #ifdef RNDLAPS
 u32 rnd_part[RP_N], rnd_partn[RP_N];
 static const u32 rnd_lparts = 1;

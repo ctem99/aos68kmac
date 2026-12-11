@@ -17,7 +17,8 @@
  *   drawn into a buffer and then shown, as chunky-to-planar games do, costs). Of an unchanged frame also its
  *   parts (D_RND_COPCLK, D_RND_BANDCLK, D_RND_BANDROWS): the copper run and the signatures, and the rolling
  *   band (every 64th line redrawn each frame; 0 rows when the renderer reads the M bits, analysis/gap-plan.md G3b)
- *   with its rows. On the lores screen last: the frames until a change drawn by the CPU into a bitplane shows on the
+ *   with its rows, and the render's parts without the interrupts nested in it (D_RND_PART, D_RND_PARTN; rnd_parts,
+ *   analysis/possibilities.md CN4): of the median group, the line loop's parts too from a make RNDLAPS=1 build. On the lores screen last: the frames until a change drawn by the CPU into a bitplane shows on the
  *   Mac screen (cpu_shown); both also with the extension's rolling band cell set (diag.h D_RND_BAND: the A/B of G3b).
  *   A full frame also with the extension's MOVE16 cell set (diag.h D_MOVE16: the A/B of G8, rows copied and filled by
  *   longs instead of MOVE16 lines; Mac.card's fill and copy below likewise).
