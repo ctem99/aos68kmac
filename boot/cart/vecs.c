@@ -1508,11 +1508,7 @@ static COLD void install_diag(void)
  * (LVO -618: d0 size, d1 attributes, d2 pri, a0 base, a1 name) per contiguous range. Reserved: every
  * MemHeader exec already has (header through mh_Upper) and the floppy images kept across a
  * ColdReboot. */
-#ifdef RELEASE
 static const char fast_name[] = "Fast Memory";
-#else
-static const char fast_name[] = "aosmac68k fast memory";
-#endif
 #define MAXRES 24
 static u32 res_lo[MAXRES], res_hi[MAXRES];
 static int res_n;

@@ -3025,11 +3025,7 @@ LONG  l;
 /* the settings in effect as a settings block (bootcfg.h, version 6): the settings block and profiles */
 static BOOL BuildSettings(struct GlobalData *gd, ULONG *b)
 {
-#ifdef RELEASE
 static const char tag[] = "Boot settings (Early Startup Control)";
-#else
-static const char tag[] = "aosmac68k boot settings (Early Startup Control)";
-#endif
 ULONG            i, l, s = 0, s2 = 0;
 struct PickRec   *pr;
 
