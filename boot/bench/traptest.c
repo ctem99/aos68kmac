@@ -26,7 +26,9 @@
  * 6-7). Then at IPL 7, CIA-B timer B one-shot from $6000, 52 ms without a CIA read (a loop timed
  * against TB first), then TBHI read until it is below $30: the counts of a gap reach the timers in
  * steps of at most CIA_STEP (vecs.c cia_count), so the poll finds the counter in its window, as
- * graphics.library's TOD test (Kickstart 40.063, $F8C4B8) finds TAHI below $80. Then p1a, the fault contract's
+ * graphics.library's TOD test (Kickstart 40.063, $F8C4B8) finds TAHI below $80. Then CIA-B's TOD read across 16
+ * carries into TODMID, on the Amiga table and on VBR 0 at IPL 5 and 7 (todrd: the 8520's read latch, analysis/gap-plan.md
+ * P10). Then p1a, the fault contract's
  * cases (cart/chip.c acc_fault_c; analysis/gap-plan.md P1a, [PIT] X1-X4), each checked by its bytes (qemu has no
  * write-back slots, MA or LK, so there they check the data; the real 68040's frames are the Quadra's, HWProbe
  * SPEED FORMS): at IPL 7, MOVE16 into the custom page (COLOR24-31, sprites 4-7) and TAS on its last cell, MOVE16
@@ -294,6 +296,79 @@ __asm__(
 extern volatile u32 l6_c, l6_sr;
 extern volatile unsigned short l6_fv;
 extern volatile unsigned char cl_res[4];
+
+/* TOD read across carries (analysis/gap-plan.md P10; [PIT] K3): CIA-B's TOD (lines) read HI, MID, LO in a loop until
+ * its count has carried into TODMID 16 times (256 lines, 16.4 ms each), at IPL 5 (the VIA1 tick counts it, no Amiga
+ * interrupt, so graphics' vertical blank does not set it), mode 0 on the Amiga table, 1 on VBR 0 (every read trapped),
+ * 2 on VBR 0 at IPL 7 (no tick: each read counts, vecs.c cia_live). A BRA after the TODHI read and a DBF loop of 1000
+ * passes after the TODMID read end qemu's translation blocks there, so the tick can come between the reads, most
+ * often before the TODLO read (with 16 passes, 3 of 69 carries on the Amiga table came there in qemu; with 1000, 16
+ * of 16). The 8520 latches the three on the TODHI read until TODLO is read
+ * (HRM appendix F, "Time of Day Clock"), so no value is below the one before; without it a carry between the TODMID
+ * and the TODLO read gives one 256 counts short. Result: carries | values below the one before << 16. */
+u32 todrd(u32 mode);
+__asm__(
+"	.globl	todrd\n"
+"todrd:	movem.l	%d2-%d7/%a2, -(%sp)\n"
+"	move.l	32(%sp), %d7\n"
+"	move.w	%sr, %d6\n"
+"	ori.w	#0x0700, %sr\n"
+"	movec	%vbr, %a2\n"
+"	tst.l	%d7\n"
+"	beq.s	1f\n"
+"	moveq	#0, %d0\n"
+"	movec	%d0, %vbr\n"
+"1:	move.w	#0x2500, %sr\n"			/* ticks run; Amiga interrupts wait */
+"	tst.l	%d7\n"
+"	beq.s	3f\n"
+"	move.w	0xDFF006, %d1\n"			/* VBR 0: the tick has set the read trap once VHPOSR moved */
+"2:	cmp.w	0xDFF006, %d1\n"
+"	beq.s	2b\n"
+"	cmp.l	#2, %d7\n"
+"	bne.s	3f\n"
+"	move.w	#0x2700, %sr\n"
+"3:	lea	0xBFDA00, %a0\n"			/* CIA-B TODHI */
+"	moveq	#0, %d2\n"
+"	moveq	#0, %d3\n"
+"	bsr.s	7f\n"
+"	move.l	%d0, %d4\n"
+"	move.l	#40000000, %d1\n"			/* passes at most: about 10 s on the Amiga table */
+"	tst.l	%d7\n"
+"	beq.s	4f\n"
+"	move.l	#200000, %d1\n"			/* on VBR 0, three trapped reads a pass: about 5 s */
+"4:	bsr.s	7f\n"
+"	cmp.l	%d4, %d0\n"
+"	bcc.s	5f\n"
+"	addq.l	#1, %d3\n"				/* below the value before */
+"5:	move.l	%d0, %d5\n"
+"	eor.l	%d4, %d5\n"
+"	and.l	#0xFFFF00, %d5\n"
+"	beq.s	6f\n"
+"	addq.l	#1, %d2\n"				/* a carry into TODMID */
+"6:	move.l	%d0, %d4\n"
+"	cmp.l	#16, %d2\n"
+"	bcc.s	9f\n"
+"	subq.l	#1, %d1\n"
+"	bne.s	4b\n"
+"	bra.s	9f\n"
+"7:	moveq	#0, %d0\n"
+"	move.b	(%a0), %d0\n"			/* TODHI */
+"	bra.w	8f\n"
+"8:	lsl.w	#8, %d0\n"
+"	move.b	-0x100(%a0), %d0\n"			/* TODMID */
+"	move.w	#999, %d5\n"				/* most of the pass between the TODMID and the TODLO read */
+"10:	dbf	%d5, 10b\n"
+"	lsl.l	#8, %d0\n"
+"	move.b	-0x200(%a0), %d0\n"			/* TODLO */
+"	rts\n"
+"9:	ori.w	#0x0700, %sr\n"
+"	movec	%a2, %vbr\n"
+"	move.w	%d6, %sr\n"
+"	move.l	%d3, %d0\n"
+"	swap	%d0\n"
+"	move.w	%d2, %d0\n"
+"	movem.l	(%sp)+, %d2-%d7/%a2\n"
+"	rts\n");
 
 u32 p1a(void);                          /* bit 0 MOVE16 into the custom page right, 1 TAS on it, 2 MOVE16 into page 0,
                                          * 3 TAS on it, 4 long across into the custom page, 5 TAS on the custom page on
@@ -666,6 +741,22 @@ int _start(void)
 		static char cg[] = "[traptest] CIA-B TB one-shot polled after 52 ms without a read: window seen ?\n";
 		cg[76] = cl_res[2] == 1 ? 'y' : cl_res[2] == 2 ? '-' : 'n';
 		say(cg);
+	}
+	{
+		static char td[] = "[traptest] TOD read across carries (CIA-B HI, MID, LO): Amiga table at IPL 5 ?? carries, ????? below the read before; VBR 0 at IPL 5 ?? carries, ????? below; VBR 0 at IPL 7 ?? carries, ????? below\n";
+		char *p = td;
+		u32 m, v, k;
+		for (m = 0; m < 3; m++) {
+			sc_arg[0] = (u32)todrd; sc_arg[1] = m; sc_arg[2] = 0; sc_arg[3] = 0;
+			r = supcall();
+			while (*p != '?') p++;
+			v = r & 0xFFFF; p[0] = (char)('0' + v / 10 % 10); p[1] = (char)('0' + v % 10); p += 2;
+			while (*p != '?') p++;
+			v = r >> 16; if (v > 99999) v = 99999;
+			for (k = 5; k--; v /= 10) p[k] = (char)('0' + v % 10);
+			p += 5;
+		}
+		say(td);
 	}
 	{
 		static char p1[] = "[traptest] MOVE16 into the custom page: ?, TAS there: ?; into page 0: ?, TAS there: ?; long across into the custom page: ?; TAS on the custom page on VBR 0: ?; MOVEM.W of ICR: TB seen ?, cleared ?\n";
