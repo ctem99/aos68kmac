@@ -19,7 +19,9 @@ images; the single images get the block after make single); on the -kernel bench
 `-append chipram=<MB>` (see "Bench"). A test passes only when every serial log's first cartridge layout line shows
 the size ("chip RAM 4096 KB (exec: 4096 KB)", cart/vecs.c add_fast_ram; release builds print none). A boot that
 chooses Optimal Settings or another size afterwards (auto, profiles) lays out again at its ColdReboot, as it
-should. Results: memory.md "Memory Options".
+should. ramfree compares free chip RAM with its reference plus the chip RAM added above 2 MB and free fast RAM with
+its reference minus it (the references are taken without --chip; --update-refs refuses --chip). Results: memory.md
+"Memory Options".
 
 ### Test volume
 

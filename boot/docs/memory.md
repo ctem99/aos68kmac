@@ -262,7 +262,18 @@ of fast RAM are ghosted. The next ColdReboot lays the memory out again around th
 a saved size places the block above it at the next Mac startup. Below 2 MB chip RAM is mirrored up to
 2 MB, as Agnus wraps chip addresses, and exec's sizing stops at the mirror; above 2 MB the cartridge
 raises exec's sizing bound (coldstart.asm LOC_MEM_UPPER) and the custom chips' DMA pointers address
-the whole chip RAM (vecs.h chip_mask). Test build: `make S2FLAGS=-DMMCHIP=<bytes>`.
+the whole chip RAM (vecs.h chip_mask). The AROS ROM tests chip RAM up to 2 MB as well (arch/m68k-amiga/boot/
+rom_init.S, after its call of the cartridge at $F00000); the cartridge raises that bound too (cart/vecs.c
+patch_locmem). Test build: `make S2FLAGS=-DMMCHIP=<bytes>`; the suite with every boot at one size:
+`tests/run.py --chip <MB>` (tests.md "Test suite"; on the -kernel bench `-append chipram=<MB>`).
+
+With 4 MB of chip RAM (tests/run.py --chip 4, 64 MB of RAM, qemu, 2026-12-11) the suite passes 48 of 49; paula
+fails at the default size as well (its pitch checks follow the host's load: 33-70 Hz against 554 Hz in three runs
+at the default size, with load averages of 16-40 on the host). Exec's MaxLocMem is $00400000 and every boot's layout
+line reads "chip RAM 4096 KB (exec: 4096 KB)". Free chip RAM at the Workbench is 4,176,056 bytes, 4 MB minus the
+18,248 bytes the system holds there, as with 2 MB (2,078,904); free fast RAM is 2,097,152 bytes less, the largest
+fast block unchanged (ramfree, all five images; AROS's free chip varies by up to 9,296 bytes from boot to boot,
+as at 2 MB). Found on the way and fixed: the AROS ROM's bound above (AROS saw 2048 KB of a 4096 KB layout).
 
 The limit counts exec's $C00000 memory first: below the size of that memory the extension sets the
 upper bound of exec's sizing of it to the limit in whole 256 KB blocks, and Chip Only skips the
