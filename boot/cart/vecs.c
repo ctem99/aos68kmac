@@ -532,7 +532,41 @@ static u16 t2_now(void)
 	if (h1 != h2) l = VIA1[vT2CL];
 	return (u16)((h2 << 8) | l);
 }
-u16 vecs_t2(void) { return t2_now(); }
+__attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
+/* the render's parts without the interrupts nested in it (diag.h D_RND_PART, RP_*): VIA clocks into each and the laps
+ * that closed each (D_RND_PARTN); the line loop's parts only in a test build (make RNDLAPS=1: D_RND_LPARTS 1), whose laps
+ * cost about 1.8 us each in qemu, three to ten a line */
+#ifdef RNDLAPS
+u32 rnd_part[RP_N], rnd_partn[RP_N];
+static const u32 rnd_lparts = 1;
+#define LLAP(n) rnd_lap(n)
+#else
+u32 rnd_part[RP_LEND], rnd_partn[RP_LEND];         /* the frame's parts only */
+#define LLAP(n) ((void)0)
+#endif
+static u16 lap_t;                                   /* the last lap of vecs_render: VIA T2, */
+static u32 lap_k, lap_nest;                         /* tick count, rnd_part[RP_NEST] */
+/* a lap of vecs_render: the VIA clocks since the last one into part n, less the nested ticks' clocks since (read with
+ * the interrupts held, so that a tick falls wholly into one lap) */
+static __attribute__((noinline, optimize("Os"))) void rnd_lap(int n)
+{
+	u16 sr, now;
+	u32 kn, ns, d16, d;
+	__asm__ volatile ("move.w %%sr,%0; ori.w #0x0700,%%sr" : "=d"(sr) :: "memory", "cc");
+	now = t2_now(); kn = ticks_c; ns = rnd_part[RP_NEST];
+	__asm__ volatile ("move.w %0,%%sr" :: "d"(sr) : "memory", "cc");
+	d16 = (u16)(lap_t - now);
+	d = d16 + (((kn - lap_k) * 200 - d16 + 32768) & 0xFFFF0000u);
+	ns -= lap_nest; lap_nest += ns;
+	rnd_part[n] += d > ns ? d - ns : 0; rnd_partn[n]++;
+	lap_t = now; lap_k = kn;
+}
+/* a VIA tick nested in a render (vecs_service): its clocks since T2 t0 at tick count k0 */
+static __attribute__((noinline, optimize("Os"))) void rnd_nest(u16 t0, u32 k0)
+{
+	u32 d16 = (u16)(t0 - t2_now());
+	rnd_part[RP_NEST] += d16 + (((ticks_c - k0) * 200 - d16 + 32768) & 0xFFFF0000u);
+}
 static u32 via_elapsed(void)
 {
 	u8 h1, l, h2;
@@ -722,10 +756,13 @@ static int vecs_service1(int ipl, u32 pc, u32 fv);
 static u16 lof = 0x8000;
 int vecs_service(int ipl, u32 pc, u32 fv)
 {
-	int r;
+	int r, nest = in_render;
+	u16 t0 = nest ? vecs_t2() : 0;
+	u32 k0 = ticks_c;
 	in_tick++;
 	r = vecs_service1(ipl, pc, fv);
 	in_tick--;
+	if (nest) rnd_nest(t0, k0);                      /* a tick nested in a render (diag.h RP_NEST) */
 	return r;
 }
 static int vecs_service1(int ipl, u32 pc, u32 fv)
@@ -3223,6 +3260,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u16 dmac, tc = t2_now(), tb = 0;
 	u32 kc = ticks_c, kb = 0;
 
+	lap_t = tc; lap_k = kc; lap_nest = rnd_part[RP_NEST];
 	/* P96 Mac.card: while its RTG screen is switched in, the framebuffer (and the CLUT) is not ours;
 	 * when it is switched back out, force one full redraw (background fill and CLUT included). */
 	{
@@ -3252,6 +3290,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	struct rtab *const T = rtab;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 	nev = copper_run();
+	rnd_lap(RP_COPPER);
 	const struct cev *const ev = ev_buf;
 	for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
 	/* signatures: sig = the display setup, esig = the colour moves (with pal_gen: the palette), ssig = sig without the
@@ -3349,6 +3388,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	firstp = s_firstp; lastp = s_lastp;
 	render_line = firstp > 0 ? (u32)firstp : 0;       /* the tick's wait for the copper's display start */
 	renders++;
+	rnd_lap(RP_SIG);
 	if (!fb || !rgbl) { rec_ok = 0; return; }
 	direct = !clut_own || s_ham ? 0 : !s_multi ? 1 : s_xm ? 2 : 0;          /* 2: the frame CLUT */
 	if (clut_own && (clut_chk || direct != last_direct || !clut_valid)) {
@@ -3392,6 +3432,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	palok = !s_multi && pal_valid && pal_key == dsig;
 	lay = 0;
 	rnd_copclk += clk_since(tc, kc);
+	rnd_lap(RP_SETUP);
 	tc = t2_now(); kc = ticks_c;
 	/* a reused frame (sc) goes through its lines twice: the first pass records them, scr_move moves their rows, the
 	 * second draws what is left */
@@ -3420,7 +3461,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			else if (reg == 0x096) dmac = (ev[e].val & 0x8000) ? (u16)(dmac | (ev[e].val & 0x7FFF)) : (u16)(dmac & ~ev[e].val);
 			e++;
 		}
+		LLAP(RP_LEND);
 		sm = pass ? spr_dma((int)y, (dmac & 0x0220) == 0x0220) : 0;          /* DMACON DMAEN + SPREN */
+		LLAP(RP_LSPR);
 		if (!lay) {
 			/* the line's layout from the registers: it holds until the copper's next write */
 			diwstrt = r[0x8E >> 1]; diwstop = r[0x90 >> 1]; dh = r[0x1E4 >> 1];
@@ -3496,9 +3539,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				kd = 1;
 			}
 		}
+		LLAP(RP_LLAY);
 		if ((int)y < vstart || (int)y >= vstop || lay == 2) continue;
 		if (w <= 0) { for (p = 0; p < (u32)planes; p++) pt[p] += (p & 1) ? adv2 : adv1; continue; }
 		if (vfirst < 0) {
+			LLAP(RP_LMAP);
 			/* Non-interlaced: stretch the display window to the full Mac screen height (PAL 256 ->
 			 * 480 lines: also the right aspect for 1:2 hires pixels on a 4:3 screen). Interlaced:
 			 * 2 x the field lines; 1:1 and centred when they fit (NTSC 400 in 480), else scaled. */
@@ -3530,6 +3575,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				}
 			}
 			}
+			LLAP(RP_LFIRST);
 		}
 		row = (((int)y - vfirst) * (int)fbh) / hfirst;
 		rowe = (((int)y - vfirst + 1) * (int)fbh) / hfirst;
@@ -3556,6 +3602,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (!pass) goto next;
 		if (sc) { int a = rsg->act[y] & 15; if (a == SA_DRAW) draw = 1; else if (a == SA_STRIP) st = 1; }
 		}
+		LLAP(RP_LMAP);
 		if (!draw && nd)
 			for (p = 0; p < (u32)planes && !draw; p++) {
 				u32 a = pt[p] & chip_mask, b = a + (u32)words * 2, k;
@@ -3564,10 +3611,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			}
 		if (mq) draw = line_m(rsg, (int)y, draw, pt, planes, words, mod1, mod2, adv1, adv2, ys, shf, cs);
 		cl = c2p_t ? c2p_at(pt, planes) : 0;
+		LLAP(RP_LDIRTY);
 		if (cl && c2p_fresh) draw = 1;                   /* a newer copy than the one drawn */
 		lsig = sm ? spr_sig(sm) : 0;                     /* what the sprites show on this line */
 		sp = lsig != spr_lsig[y];
 		if (sp) spr_lsig[y] = lsig;
+		LLAP(RP_LSSIG);
 		band = !mb && !draw && !sp && (y & 63) == roll;  /* the rolling band alone */
 		sp = sp && !draw;                                /* the sprites alone */
 		draw = draw || sp || band;
@@ -3587,6 +3636,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		if ((out && sp) || (!out && sm)) rnd_sprlines++;
 		if (band && out) { tb = t2_now(); kb = ticks_c; }
+		LLAP(RP_LSEL);
 		/* a line with sprites is gone through even when it is not redrawn: their collisions */
 		if (out || sm || pfq) {
 			int eshr = res == 2 && chip_ecs && !chip_aga;     /* ECS Denise super-hires (ecs_shres_line) */
@@ -3671,6 +3721,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					}
 					for (k = g0 < 0 ? 0 : g0; k < g1 && k < w; k++) raw[skip + k] = 0;     /* the window's closed part */
 				}
+				LLAP(RP_LPF);
 				if (eshr) {
 					/* the sprites first: they clear playfield pixels, which then count as 0 in CLXDAT
 					 * bit 0; that bit sees the first pixel of each lores pixel (sprite.c spr_ecs_shres) */
@@ -3680,6 +3731,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (half == 0) { if (need) spr_bplcol(raw + skip + pa, pb - pa, am, clx, clx2, 1); else spr_clx |= 1; if (pfq && rsg) rsg->pfk[y] = pf_pk | (u32)(spr_clx & 1) << 1; }
 					if (sm) nsp = spr_pixels(sm, need ? raw + skip : 0, w, g0, g1, x0, res, pw, c2, c4, clx, clx2, dpf, need ? am : 0, half == 0, T->spx, spc, MAXSP);
 				}
+				LLAP(RP_LSP);
 				if (!out) break;
 				if (nh == 2) {
 					if (oy >= 0) { r0 = row + half; r1 = r0 + 1; }
@@ -3735,6 +3787,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 #undef M16_AT
 			}
 			pfq = 0;                                         /* set only in the test above (pfl) */
+			LLAP(RP_LPIX);
 		}
 		if (band && out) { rnd_bandclk += clk_since(tb, kb); rnd_bandrows += (u32)(rowe - row); }
 	next:
@@ -3761,6 +3814,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	}
 	}
 	rnd_lineclk += clk_since(tc, kc);
+	rnd_lap(RP_LOOP);
 	if (c2p_t) for (i = 0; i < c2p_t->nrec; i++) c2p_t->rec[i].shown = c2p_t->rec[i].gen;    /* the copies drawn */
 	if (mb && rsg->rec) rsg->pl_ok = rsg->pl_n <= PL_MAX;       /* the layout's pages listed */
 	if (recd) lr_cur ^= 1;
@@ -3774,6 +3828,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	}
 	if (ovl_on) ovl_draw(bgpx, s_bg24);
 	CW(0x00E) = (u16)(spr_clx | 0x8000);             /* CLXDAT: this frame's collisions (sprite.c) */
+	rnd_lap(RP_END);
 	(void)ys; (void)oy;
 }
 
@@ -3791,6 +3846,10 @@ static const struct dx_ent dx_vecs[] = {
 	DX_V(D_RND_BANDROWS, rnd_bandrows, DG_RENDER), DX_V(D_RND_BANDCLK, rnd_bandclk, DG_RENDER), DX_V(D_RND_SPRLINES, rnd_sprlines, DG_RENDER),
 	DX_V(D_RND_BAND, rnd_band, DG_RENDER), DX_V(D_RND_MPAGES, rnd_mpages, DG_RENDER), DX_V(D_RND_MLINES, rnd_mlines, DG_RENDER),
 	DX_V(D_RND_SCROLL, rnd_scroll, DG_RENDER), DX_V(D_RND_SCRROWS, rnd_scrrows, DG_RENDER),
+	DX_A(D_RND_PART, rnd_part, DG_RENDER), DX_A(D_RND_PARTN, rnd_partn, DG_RENDER),
+#ifdef RNDLAPS
+	DX_V(D_RND_LPARTS, rnd_lparts, DG_RENDER),
+#endif
 	{ D_MOVE16, 4, 1, (unsigned int)&M16_OFF, 0, DG_RENDER }, DX_V(D_RENDER_DIV, render_div, DG_RENDER), DX_V(D_CLUT_MODE, clut_mode, DG_RENDER),
 	DX_V(D_CLUT_OWN, clut_own, DG_RENDER), DX_V(D_CLUT_DIRECT, clut_direct, DG_RENDER), DX_V(D_FB, fb, DG_RENDER),
 	DX_V(D_FBROW, fbrow, DG_RENDER), DX_V(D_FBW, fbw, DG_RENDER), DX_V(D_FBH, fbh, DG_RENDER), DX_V(D_FBDEPTH, fbdepth, DG_RENDER),

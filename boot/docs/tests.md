@@ -202,7 +202,7 @@ reaches, and the code after it is decoded from there. Self tests: `make chkautoi
 suite's build): a table word $2060 ("movea.l -(a0),a0") is not reported, the same pattern in real code is;
 net/test_chkops.py: one function per rule is reported, a RomTag word $4AFC in data is not. The cartridge
 build prints its room (cart/link.ld cart_room): the bytes the end of the crash record can still move before
-the pages at $BFF000 and vbr_tab reach $F4DC00: 38,720 bytes (RELEASE=1: 60,352), after the renderer's tables
+the pages at $BFF000 and vbr_tab reach $F4DC00: 38,208 bytes (RELEASE=1: 59,888), after the renderer's tables
 moved to exec memory (cart/vecs.c rnd_alloc; 4,512 and 27,296 before) and the Hardware Diagnostic and the
 file search into the menu module (docs/bootmenu.md; 12,464 and 11,776 bytes of it) and the program records applied at the takeover (cart/vbr.c rec_take; 2,864 and 2,704 bytes) and the blitter's copy fast path (cart/chip.c fast_plan; 1,712 and 1,712), against make layouttest's floor of 4,096 (its text4096 and bss4096 layouts). The rest of vbr_tab's last page up to $F4DC00 (3 KB) holds .hibss
 (cart/vecs.h HIBSS): zeroed buffers outside the image, which take none of the room.
