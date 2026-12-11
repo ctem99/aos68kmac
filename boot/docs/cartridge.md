@@ -77,6 +77,17 @@ table", at address 0 as on a 68000.
   of [lo, hi), marks the pages whose M was set in a bitmap, clears M and flushes those pages (more than 8 at once:
   PFLUSHA), so that the next write sets M again; bench/traptest and HWProbe SPEED reach it through the diagnostic
   table (D_FN_MOD_PAGES).
+- When a frame is drawn (cart/vecs.c render_ok, the VIA1 tick): once a frame (Display Updates), at a tick that
+  interrupted code below Amiga level 3 with VERTB taken (after graphics' VBlank server: laced views), and only once
+  the program the vertical blank woke has changed its copper list: the CPU waits in STOP (exec's idle loop; the word
+  before the stacked PC is $4E72) or as many lines have gone by since VERTB was taken as the last frame's display
+  starts below the top (on an Amiga the copper reads the plane pointers there); a frame whose wait passed undrawn
+  (code at level 3 or above to its end) lets the next one draw without it. The renderer reads the copper list when
+  it draws: drawn at the first tick after VERTB it caught graphics' ScrollVPort writing the plane pointer moves one
+  by one ($F86162-$F86208 in 40.063) and showed some planes moved and the others not, a frame whose lines no scroll
+  reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe
+  SPEED's hires HAM8 scrolling frame 31085-35429 or 93817-97023 us at 56-128 MB). Since, 31007-31092 us at
+  56-128 MB, and every render of a line scroll is reused in every mode (a record of each render's reuse decision).
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when a blit wrote its rows (dr_lo/dr_hi), its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame and that row's 32-bit signature changed. Each page is looked

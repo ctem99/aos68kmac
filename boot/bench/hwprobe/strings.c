@@ -1982,6 +1982,7 @@ const char *const str_tab[S__COUNT] = {
 	[S_SPK_SCROLLOFF] = "scrolling frame, rows unlike a full redraw", [S_SPU_ROWS] = "rows",
 	[S_SP_RNDREUSE] = "Renderer, %s, %s: %u of %u renders reused, %u rows moved, %u rows drawn\n",
 	[S_SPU_US_F] = "us per frame", [S_SPK_SCROLLNO] = "scrolling frame, no reuse",
+	[S_SP_RNDGRP] = "Renderer, %s, %s, groups: %u, %u, %u %s\n",
 	[S_D5_NOCON] = "No interactive console to confirm from: shown for %u s, then the previous timing back; frame period %u us (%q Hz)\n",
 };
 

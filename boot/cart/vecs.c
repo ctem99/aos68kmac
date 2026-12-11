@@ -546,8 +546,20 @@ static int on0;                     /* the tick found VBR 0 (vecs_service1): cus
 
 static void heartbeat(u32 pc, u32 ipl);
 static int fv_seen;
-static volatile u8 in_render, render_due;
+static volatile u8 in_render, render_due, render_late;
 static u16 render_wait;
+static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
+/* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
+ * moved the beam on, pc: where it interrupted the Amiga's code. That code waits in STOP ($4E72 #imm, 4 bytes: exec's
+ * idle loop, $F81472 in 40.063) when the stacked pc follows one; read only within pc's own page, which held the
+ * instruction before it. */
+static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 lines, u32 pc)
+{
+	if ((intreq & intena & 0x0020) && (intena & 0x4000)) ipl = 3;      /* VERTB not taken yet: not now */
+	else render_gap += lines;
+	return render_due && !in_render && ((ipl < 3 && (render_late || render_gap >= render_line
+	        || ((pc & 0xFFF) >= 4 && *(volatile u16 *)(pc - 4) == 0x4E72))) || ++render_wait > 80);
+}
 
 /* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6, run at 5
  * here so the VIA tick (IPL 6) can always nest; alev: the level of the Amiga vector table's slot */
@@ -752,22 +764,34 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			if (frames_c % render_div == 0) render = 1;
 		}
 		ci_apply(vpos_c);
-		if (render) { render_due = 1; render_wait = 0; }
+		if (render) {
+			if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
+			render_due = 1; render_wait = 0; render_gap = 0;
+		}
 		/* Draw after graphics' VBlank server has run, not in the frame's first tick: for an
 		 * interlaced view it loads COP2LC (LOF/SHF list) only while the beam is still above the
 		 * display's top line (graphics/c/misc.asm _vbasm, "too far?": ~21 lines, 1.3 ms), and a
 		 * redraw in front of it took longer than that at 68040 speed, so laced screens never came
-		 * up. So: a tick that interrupted code below Amiga level 3 with VERTB no longer pending,
-		 * or one frame (80 ticks) later at the latest. */
-		if (render_due && !in_render &&
-		    ((ipl < 3 && !((intreq & intena & 0x0020) && (intena & 0x4000))) || ++render_wait > 80)) {
+		 * up. And only once the program woken by the vertical blank (WaitTOF) has had its time to
+		 * change its copper list: the renderer reads the list when it draws, and drawn in the middle
+		 * of such a change (graphics' ScrollVPort writes the planes' pointer moves one by one,
+		 * $F86162-$F86208 in 40.063, from a task) it showed a frame with some planes moved and the
+		 * others not; after a long render, which holds VERTB back, the program runs just when the
+		 * next render is due. So: a tick that interrupted code below Amiga level 3 with VERTB taken
+		 * and either the CPU waiting in STOP (the program done: exec's idle loop) or as many lines
+		 * gone by since VERTB was taken as the frame's display starts below the top (render_line:
+		 * on an Amiga the copper reads the plane pointers there; a program that never waits), or
+		 * without either when the frame before passed its wait undrawn (render_late: code at level
+		 * 3 or above from there to its end); or after 80 ticks of waiting (render_wait; it restarts
+		 * at each frame, 78 ticks, so only with Display Updates every second frame). */
+		if (render_ok(ipl, lines, pc)) {
 			/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
 			 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
 			 * going; in_render stops a nested tick from rendering. No Amiga interrupt is dispatched
 			 * meanwhile (vecs_service1 and serial.device's interrupt check in_render). */
 			u16 t0 = t2_now();
 			u32 k0 = ticks_c;
-			render_due = 0;
+			render_due = 0; render_late = 0;
 			in_render = 1;
 			__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
 			vecs_render();
@@ -2552,21 +2576,19 @@ static void ecs_shres_pal(u32 *d, const u32 *s)  /* d[64..127] from the colour r
 }
 /* A line of playfield pixels (0-3; w a multiple of 4, L long aligned) to those colour indexes, a lores
  * pixel (4 bytes) at a time through a table of its 256 pixel combinations. half: the line is shown
- * 2:1 and only the pixels p0 and p2 are made, w / 2 of them. */
+ * 2:1 and only the pixels p0 and p2 are made, w / 2 of them (bytes 0 and 2 of the table's long). */
 static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
 {
 	static u32 t4[256];
-	static u16 t2[256];
 	const u32 *s = (const u32 *)(const void *)L;
 	u32 i, v;
-	if (!t2[0]) for (i = 0; i < 256; i++) {
+	if (!t4[0]) for (i = 0; i < 256; i++) {
 		u32 a = 64 + (((i >> 4) & 3) << 2 | (i & 3)), b = 64 + ((i >> 6) << 2 | ((i >> 2) & 3));
 		t4[i] = a << 24 | b << 16 | (a + 16) << 8 | (b + 16);
-		t2[i] = (u16)(a << 8 | (a + 16));
 	}
 	if (half) {
 		u16 *d = (u16 *)(void *)L;
-		for (; w > 0; w -= 4) { v = *s++; *d++ = t2[(v >> 24 & 0x03) | (v >> 14 & 0x0C) | (v >> 4 & 0x30) | (v << 6 & 0xC0)]; }
+		for (; w > 0; w -= 4) { v = *s++; v = t4[(v >> 24 & 0x03) | (v >> 14 & 0x0C) | (v >> 4 & 0x30) | (v << 6 & 0xC0)]; *d++ = (u16)((v >> 16 & 0xFF00) | (v >> 8 & 0xFF)); }
 	} else {
 		u32 *d = (u32 *)(void *)L;
 		for (; w > 0; w -= 4) { v = *s; *d++ = t4[(v >> 24 & 0x03) | (v >> 14 & 0x0C) | (v >> 4 & 0x30) | (v << 6 & 0xC0)]; s++; }
@@ -2983,7 +3005,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * when it is switched back out, force one full redraw (background fill and CLUT included). */
 	{
 		static u32 rtg_was;
-		if (RTGINFO[6]) { rtg_shadow(!rtg_was); rtg_was = 1; rec_ok = 0; return; }
+		if (RTGINFO[6]) { rtg_shadow(!rtg_was); rtg_was = 1; rec_ok = 0; render_line = 0; return; }
 		if (rtg_was) { rtg_was = 0; last_sig = 0; lastbg = 0xffffffff; clut_valid = 0; }   /* new signature -> full redraw */
 	}
 	/* the status overlay switched on or off: the screen filled with the background (also rows the picture leaves, which
@@ -3101,6 +3123,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		clut_chk = 1;
 	}
 	firstp = s_firstp; lastp = s_lastp;
+	render_line = firstp > 0 ? (u32)firstp : 0;       /* the tick's wait for the copper's display start */
 	renders++;
 	if (!fb || !rgbl) { rec_ok = 0; return; }
 	direct = !clut_own || s_ham ? 0 : !s_multi ? 1 : s_xm ? 2 : 0;          /* 2: the frame CLUT */
