@@ -20,6 +20,13 @@
  *     436 channel-1 interrupts = 999 ms.
  *  E2 attach, period: channel 2 modulates channel 3's period (USE2P3): words 254, 508 at period 65535
  *     (37 ms each) on channel 3's 32-sample sine (left): 436.4 / 218.2 Hz alternating, 1000 ms.
+ *  F  a period below the real chip's DMA limit of 124: DMA channel 0 (left), volume 64, period 80
+ *     (3546895 / 80 = 44336.2 samples/s), the 1024-word attack buffer (64-sample sine, 692.8 Hz),
+ *     150 buffer ends polled after the start interrupt and timed by ReadEClock (timer.device):
+ *     6928 ms, 21.65 interrupts/s; logged as "[pt] F done, <ends> buffer ends in E-clock <start> to
+ *     <end> at <rate> Hz" (hex). Periods raised to 124 would give 13.97 interrupts/s and 447.0 Hz.
+ *     Buffers of 46 ms: the channel renders up to 30 ms at once when it catches up with the wall
+ *     clock (cart/paula.c audio_tick), so no two buffer ends share one interrupt.
  * "paulatest dev" runs only the audio.device write of D, 1800 cycles (6.5 s), without Paula and with
  * allocation precedence 127: for running beside a player that has allocated the channels.
  * Built by "make paulatest" (bench/), position independent, one hunk, no relocations. */
@@ -188,6 +195,30 @@ __attribute__((section(".text.entry"))) int _start(void)
 	call(dos, -198, 0, 50, 0, 0);
 	REG(0x096) = 0x000C; REG(0x09E) = 0x0040;
 	say("[pt] E2 done\n");
+	call(dos, -198, 0, 25, 0, 0);
+
+	say("[pt] F dma ch0 period 80\n");
+	{
+		u8 *tio = mem + 2700;                                     /* struct timerequest, 40 bytes */
+		u32 *ev = (u32 *)(mem + 2744), ef, n;                     /* two EClockVals */
+		for (i = 0; i < 40; i++) tio[i] = 0;
+		if (call(exec, -444, 0, 0, (u32)"timer.device", (u32)tio)) { say("[pt] F no timer.device\n"); fails++; }
+		else {
+			void *tb = *(void **)(tio + 20);                  /* io_Device: ReadEClock's base */
+			REG(0x09C) = 0x0080;
+			chan(0, atk, 1024, 80, 64);
+			REG(0x096) = 0x8201;
+			wait_irq(0x80);                                   /* the start */
+			ef = call(tb, -60, 0, 0, (u32)ev, 0);             /* ReadEClock: E-clock rate in d0 */
+			for (n = 0; n < 150 && wait_irq(0x80); n++) ;
+			call(tb, -60, 0, 0, (u32)(ev + 2), 0);
+			REG(0x096) = 0x0001;
+			call(dos, -198, 0, 10, 0, 0);                     /* the cartridge's cost line first */
+			say("[pt] F done, "); hx(n, 8); say(" buffer ends in E-clock "); hx(ev[0], 8); hx(ev[1], 8);
+			say(" to "); hx(ev[2], 8); hx(ev[3], 8); say(" at "); hx(ef, 8); say(" Hz\n");
+			call(exec, -450, 0, 0, 0, (u32)tio);              /* CloseDevice */
+		}
+	}
 
 	say(fails ? "[pt] paulatest end, with failures\n" : "[pt] paulatest end\n");
 	call(exec, -210, 0, 4096, 0, (u32)mem);                               /* FreeMem(a1, d0) */
