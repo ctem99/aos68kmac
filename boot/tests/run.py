@@ -1596,11 +1596,18 @@ def t_beam(args, d):
     frame, and the highest line VPOSR/VHPOSR showed the last; the frame rate and the lines a second against timer.device's E-clock
     within 1 % (a colour clock 50/227 VIA clocks, 783360 Hz; under qemu -icount, two runs within 0.02 %); VERTB once a
     frame; V9 and V10 where the frame reaches them. The copper list of the Multiscan phase waits past line 255 for line
-    $40 there (320) and raises COPER: seen there in at least 50 frames, never elsewhere in a frame"""
+    $40 there (320) and raises COPER: seen there in at least 50 frames, never elsewhere in a frame. First the beam
+    the system sets, as found, on the test volume with Devs/Monitors/NTSC: the Workbench on the Mac.card has the
+    View's monitor Mac:640x480 (rtg.library's, BeamCon0 $0000) and NTSC's 262 lines, as WinUAE 6.1.0 gives for
+    Picasso96 2.0 with an RTG screen in front (docs/cartridge.md "The beam"); a default-monitor screen in front has
+    pal.monitor and 312 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'beamtest'), 'c/beamtest')], ['Run >NIL: beamtest'])
+    check(re.search(r'(?m)^\s*NTSC\s', sh([XDF, hdf, 'list', 'Devs/Monitors'])), 'Not on the volume: Devs/Monitors/NTSC')
     # phase: (lines a frame, colour clocks a line, the highest line at least (V9, V10))
     want = {'pal': (312, 227, 0), 'ms': (525, 114, 512), 'aa': (506, 122, 256), 'v10': (1101, 114, 1024),
-            'ntsc': (262, 227, 0), 'lace': (263, 227, 0), 'back': (312, 227, 0)}
+            'ntsc': (262, 227, 0), 'lace': (263, 227, 0), 'back': (312, 227, 0), 'wb': (262, 227, 0), 'chip': (312, 227, 0)}
+    # the phases measured as found: graphics' VERTB server takes VERTB, so it is not counted there
+    mon = {'wb': ('Mac:640x480', 0x0000), 'chip': ('pal.monitor', 0x0020)}
     rx = r'\[beamtest\] (\w+): E-clock (\d+) of (\d+) Hz, lines (\d+) in (\d+) new frames, VERTB (\d+), highest line (\d+)'
     # qemu -icount as the speed test (SPEED_ICOUNT): virtual time from the instructions run, so a host busy with other
     # qemu runs holds no tick back (on the host clock the E-clock rates came out 18-23 % off beside other runs)
@@ -1609,18 +1616,29 @@ def t_beam(args, d):
         log = q.log()
         got = {m.group(1): [int(x) for x in m.groups()[1:]] for m in re.finditer(rx, log)}
         check(set(got) == set(want), 'Not measured: phases %s' % sorted(set(want) - set(got)))
+        m = re.search(r'\[beamtest\] start: BEAMCON0 \$(\w+), DisplayFlags \$(\w+), system_bplcon0 \$(\w+)', log)
+        check(m, 'Not printed: the start line')
+        check(m.group(2) == '0014' and m.group(3) == '0200', 'Not $0014 and $0200: DisplayFlags and system_bplcon0 '
+              '($%s, $%s; GENLOC $0002 and ERSY $0002: a genlock found; TODA_SAFE $0008: CIA-A TOD ran with ERSY set)'
+              % (m.group(2), m.group(3)))
+        for ph, (mn, bc) in mon.items():
+            mm = re.search(r'\[beamtest\] %s: monitor (.*), BeamCon0 \$(\w+)' % ph, log)
+            check(mm and mm.group(1) == mn and int(mm.group(2), 16) == bc, 'Not %s with BeamCon0 $%04X: the View\'s monitor '
+                  'in phase %s (%s)' % (mn, bc, ph, mm.group(0) if mm else 'not printed'))
         out = []
         for ph, (lines, hcc, vmin) in want.items():
             e, hz, tod, n, vb, top = got[ph]
             lq = hcc * 12800 // 227                       # VIA clocks x 256 a line (vecs.c beam_set)
             secs = e / hz
             rate, rate_want, lpf = n / secs, 783360 * 256 / (lines * lq), tod / max(n, 1)
-            check(n >= 50 and abs(lpf - lines) <= 0.5, 'Not %d: lines a frame in phase %s by CIA-B TOD (%d in %d frames)' % (lines, ph, tod, n))
+            # as found, graphics' vertical blank server sets CIA-B TOD to the line each frame (graphics/c/misc.asm
+            # _vbasm, "start timer"): the lines come from the highest line and the frame rate there
+            check(n >= 50 and (ph in mon or abs(lpf - lines) <= 0.5), 'Not %d: lines a frame in phase %s by CIA-B TOD (%d in %d frames)' % (lines, ph, tod, n))
             check(top == lines - 1 and top >= vmin, 'Not %d: the highest line in phase %s (%d)' % (lines - 1, ph, top))
             check(abs(rate / rate_want - 1) <= 0.01, 'Not %.2f Hz: frames in phase %s (%.2f Hz by the E-clock)' % (rate_want, ph, rate))
-            check(abs(tod / secs / (rate_want * lines) - 1) <= 0.01, 'Not %.0f: lines a second by CIA-B TOD in phase %s (%.0f)' % (rate_want * lines, ph, tod / secs))
-            check(n - 2 <= vb <= n + 1, 'Not one a frame: VERTB in phase %s (%d times in %d new frames)' % (ph, vb, n))
-            out.append('%s %.2f lines %.2f Hz top %d' % (ph, lpf, rate, top))
+            check(ph in mon or abs(tod / secs / (rate_want * lines) - 1) <= 0.01, 'Not %.0f: lines a second by CIA-B TOD in phase %s (%.0f)' % (rate_want * lines, ph, tod / secs))
+            check(ph in mon or n - 2 <= vb <= n + 1, 'Not one a frame: VERTB in phase %s (%d times in %d new frames)' % (ph, vb, n))
+            out.append('%s %s %.2f Hz top %d' % (ph, 'as found' if ph in mon else '%.2f lines' % lpf, rate, top))
         m = re.search(r'\[beamtest\] copper: COPER at line 320 (\d+) times, elsewhere (\d+), across frames (\d+)', log)
         check(m, 'Not run: the copper phase')
         cin, cout, cx = (int(x) for x in m.groups())
