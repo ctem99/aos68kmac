@@ -1389,6 +1389,10 @@ def t_reboot(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'reboot'), 'c/reboot')], ['reboot'])
     with Q.Qemu('reboot', d, rom_args(hdf)) as q:
         check(q.wait_log(r'\[reboot\] calling ColdReboot', 120), 'Not called: ColdReboot')
+        # the boot tables lent to fast RAM (cart/vecs.c add_fast_ram, priority -6), written over by bench/reboot.c before
+        # the ColdReboot: the second start runs on them only when goaway built them again (vecs.c boot_rebuild)
+        lent = re.search(r"\[reboot\] lent boot tables' memory overwritten: \$(\w+), \$(\w+) bytes", q.log())
+        check(lent and int(lent.group(2), 16) >= 0x3000, 'Not overwritten: the lent boot tables\' memory list (bench/reboot.c)')
         m = q.wait_log(r'boot #02', 60)
         check(m, 'Not rebooted: no second boot')
         check(q.wait_log(r'\[reboot\] later boot', 120, start=m.start()), 'Not run: reboot on the second boot')
@@ -1402,7 +1406,7 @@ def t_reboot(args, d):
         back = re.findall(r'Line-A words put back: (\S+)', q.log())
         check(len(made) >= 2 and made[0] == made[1] and made[0] not in ('00', '--'), 'Not made at both starts: Kickstart Line-A sites %s' % made)
         check(len(back) >= 2 and back[0] == '00' and back[1] == made[0], 'Not put back at the second start: Line-A words %s (sites %s)' % (back, made))
-    return 'second boot reached Workbench, no menu module loaded, %d Kickstart Line-A sites made at both starts, put back at the second' % int(made[0], 16)
+    return 'the lent boot tables\' %d bytes written over, second boot reached Workbench, no menu module loaded, %d Kickstart Line-A sites made at both starts, put back at the second' % (int(lent.group(2), 16), int(made[0], 16))
 
 
 def t_sprites(args, d):
