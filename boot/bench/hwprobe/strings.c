@@ -1976,6 +1976,8 @@ const char *const str_tab[S__COUNT] = {
 	[S_SPM_GRAD] = "lores 32 colours with a copper gradient",
 	[S_SPK_SHARE1] = "CPU share, 32 lines changed each frame, updates every frame",
 	[S_SPK_SHARE2] = "CPU share, 32 lines changed each frame, updates every second frame",
+	[S_SPI_V_LINE] = "Line wait on VBR 0", [S_SPI_T_LINE] = "Line wait on the extension's table", [S_SPK_LSKIP] = "lines skipped",
+	[S_SPU_RPL] = "reads per line", [S_SPU_LPF] = "lines per frame", [S_SPI_T_CUS] = "VHPOSR read on the extension's table",
 	[S_DX_MOVE16] = "MOVE16 off (A/B)", [S_SPK_FULL_NOM16] = "full frame, MOVE16 off",
 	[S_SPI_R_FILL_NOM16] = "Mac.card fill 256 x 256, MOVE16 off", [S_SPI_R_COPY_NOM16] = "Mac.card copy 256 x 256, MOVE16 off",
 	[S_SPK_SCROLL] = "scrolling frame", [S_SPK_SCROLLX] = "scrolling frame, sideways",

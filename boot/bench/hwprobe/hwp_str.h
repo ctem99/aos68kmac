@@ -1710,6 +1710,8 @@ enum {
 	S_SPK_SHARE1, S_SPK_SHARE2,
 	/* G8: MOVE16 (diag.h D_MOVE16; SPEED's lores full frame and Mac.card fill and copy again with it off) */
 	S_DX_MOVE16, S_SPK_FULL_NOM16, S_SPI_R_FILL_NOM16, S_SPI_R_COPY_NOM16,
+	/* G9: polling waits, VHPOSR live on the extension's table (SPEED's VHPOSR read and raster wait on both tables) */
+	S_SPI_V_LINE, S_SPI_T_LINE, S_SPK_LSKIP, S_SPU_RPL, S_SPU_LPF, S_SPI_T_CUS,
 	S__COUNT
 };
 extern const char *const str_tab[S__COUNT];
