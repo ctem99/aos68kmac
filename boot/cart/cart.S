@@ -586,7 +586,10 @@ trace_hook:
  * no entry: an A-line word $A000-$A7FF there is one of vecs.c ks_aline's sites (analysis/gap-plan.md G5b). A plain register (chip.c cus_plain) at an even
  * address of the custom page is written through the cells' alias $DFE000, the whole write; one with side effects
  * goes to custom_write (a long as two words); any other write to chip.c aline_wb, which completes it as the trap
- * completes a write-back. An A-line word that is not a site goes on to exc_hook as it came, at the IPL it came with. IPL 7 from
+ * completes a write-back. A site whose word is $A800 (bit 11) is the entry of a program's chunky-to-planar routine
+ * (analysis/gap-plan.md G11, vecs.c c2p_site): vecs.c c2p_call takes the call, then the routine's RTS is carried out
+ * here (the return address popped from the program's stack; from supervisor mode the frame moves up by its 4 bytes),
+ * every register as it was. An A-line word that is not a site goes on to exc_hook as it came, at the IPL it came with. IPL 7 from
  * the first instruction, as acc_fault; the registers on istack (ISTACKM, slot 4). */
 	.equ	AL_SET, 1024			/* vbr.c AL_SET: the site set's byte offset in vbr_tab */
 	.equ	AL_N, 256			/* vbr.c AL_N: entries of 8 bytes */
@@ -637,7 +640,9 @@ aline_hook:
 	move.l	%a3, 60(%sp)
 	bra.s	2f
 1:	addq.l	#8, 60(%sp)			/* the sp before the frame (format 0: 8 bytes) */
-2:	btst	#10, %d1
+2:	btst	#11, %d1			/* $A800: a c2p routine's entry (vecs.c c2p_site) */
+	bne.w	.Lal_c2p
+	btst	#10, %d1
 	bne.s	.Lal_mem
 	btst	#7, %d1
 	bne.s	3f
@@ -753,6 +758,27 @@ aline_hook:
 	jsr	aline_wb			/* (address, value, size, sr) */
 	lea	16(%sp), %sp
 	bra.s	.Lal_done
+.Lal_c2p:					/* vecs.c c2p_call(stacked SR, r[0-15]), then the routine's RTS */
+	move.l	%sp, -(%sp)
+	moveq	#0, %d0
+	move.w	(%a0), %d0
+	move.l	%d0, -(%sp)
+	jsr	c2p_call			/* lowers the IPL to the stacked one for its copy */
+	addq.l	#8, %sp
+	ori.w	#0x0700, %sr
+	move.l	64(%sp), %a0			/* the frame */
+	move.l	60(%sp), %a1			/* the program's a7: the return address */
+	btst	#5, (%a0)
+	bne.s	1f
+	move.l	(%a1)+, 2(%a0)
+	move.l	%a1, %usp
+	bra.w	.Lal_done
+1:	move.l	(%a1), %d0			/* from supervisor mode: the frame moves up over the return address */
+	move.w	(%a0), 4(%a0)
+	move.l	%d0, 6(%a0)
+	move.w	#0x0028, 10(%a0)		/* format 0, vector 10 */
+	addq.l	#4, 64(%sp)
+	bra.w	.Lal_done
 .Lal_pass:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	addq.l	#4, %sp

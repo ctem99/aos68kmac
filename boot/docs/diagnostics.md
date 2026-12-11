@@ -98,7 +98,11 @@ band cell set) and the CPU share lost while 32 of its lines change each frame (t
 Disable(), the VIA1 tick and the renderer, over 6 frames against the loop at IPL 7), with Display Updates every frame
 and every second frame (diag.h D_RENDER_DIV set for the measurement), last a lores screen with a copper gradient (a graphics.library user copper list: colour 0 every
 second line to one of 128 colours, colour 1 every fourth line to one of 64; the renderer's frame CLUT in the 8-bit
-mode) with its unchanged frame and parts, a redrawn row and a full frame; on the lores screen
+mode) with its unchanged frame and parts, a redrawn row and a full frame, then the c2p frames (the lores 256-colour
+screen drawn each frame by a merge chunky-to-planar routine of the probe's: the renderer's time per render and the
+routine's call, with the extension's c2p shortcut, diag.h D_FN_C2P and docs/cartridge.md "c2p shortcut", and
+without; the line "c2p shortcut, Mac screen" gives the Mac screen's rows that equal those the program's own c2p gave
+for the same pictures, the planes holding a third one meanwhile); on the lores screen
 also a full frame with the extension's MOVE16 cell set (diag.h D_MOVE16: rows copied and filled by longs instead of
 MOVE16 lines, for the comparison of both), Mac.card
 fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB and 512 bytes, the

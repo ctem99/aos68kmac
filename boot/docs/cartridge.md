@@ -250,6 +250,38 @@ the program's stack) instead of the write trap's access fault (format 7, 60 byte
   four instructions more (2.82 and 4.85 us); a Kickstart site skips the set. The figures of a real 68040
   are to be measured.
 
+### c2p shortcut
+
+A program's chunky-to-planar routine can be made a site of its own (analysis/gap-plan.md G11; cart/vecs.c
+c2p_site, c2p_call, c2p_at; diag.h struct dx_c2p): its first word becomes the A-line word $A800 (bit 11 of the
+Line-A forms above), so a call of the routine lands in the extension instead of converting.
+
+- c2p_site(pc, t), supervisor mode, through the diagnostic table (diag.h D_FN_C2P): t is a table in the program's
+  memory, kept until it is taken back with t = 0 (which puts the routine's word back): the registers that hold the
+  chunky buffer and the planes at the routine's entry (the planes as the first plane and the bytes from plane to
+  plane, or as the address of 8 plane pointers, struct BitMap's Planes), the planes (1-8), the width in pixels (a
+  multiple of 32), rows, chunky and plane bytes from row to row, and 1 to 4 records, each with a buffer of
+  width x rows bytes (16-byte aligned) of the program's. One table at a time; refused for a depth or record count
+  out of range, and as aline_site refuses (the word the last of a page, outside a program's RAM, the set full).
+- A call (cart.S aline_hook, then vecs.c c2p_call): the record whose first plane is the one given (else the record
+  with the oldest copy) takes the planes and a copy of the chunky buffer, row by row (MOVE16 lines when buffer and
+  record lie a multiple of 16 bytes apart, move16.h), at the IPL the program ran at; the copy is numbered. Then the
+  routine's RTS: the return address popped from the program's stack (USP, or the supervisor stack under the frame,
+  which moves up by its 4 bytes), every register as at the entry. The planes are not written.
+- The renderer (vecs_render): a line whose plane pointers lie in one record's planes at one offset, at or past the
+  record's first byte and inside its rows and width, takes its pixels from that record's copy instead of converting
+  the planes (c2p_line), the fetch past the copy's width from the planes; such a line is drawn when its record holds
+  a copy newer than the one the renderer last drew (each drawn frame marks the copies drawn), else as any line (a
+  changed display setup draws it whole, from the copy). Not from the copy: the two fields of an interlaced line
+  shown on two rows, and a line whose odd and even planes are fetched apart (dual playfield scrolling); those show
+  the planes.
+- What the planes do not get: a program that draws into the planes after the routine (a status panel over the
+  view), reads them back, or blits from them gets what the planes held before. Lines that start left of a record's
+  first byte show the planes. Such a program is not for this shortcut (analysis/possibilities.md A7: recognition per
+  game).
+- HWProbe SPEED (bench/hwprobe/speed.c rnd_c2p) measures it on the lores 256-colour screen with a merge c2p of its
+  own, and checks that the Mac screen shows the shortcut's pictures (docs/diagnostics.md "Speed set").
+
 ### Interrupt stack
 
 The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACK and ISTACKM) is checked in every build:

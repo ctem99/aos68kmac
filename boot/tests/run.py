@@ -2489,7 +2489,8 @@ def t_speed(args, d):
     the Workbench is quiet: tick, trapped writes, renderer per display mode, Mac.card, macscsi.device
     on a scratch disk at SCSI ID 2 (reads and writes), Paula mixer per level, Workbench window drag and
     drawer opening (the volume icon at 52,72 as in tests/ref/wb_bench), blitter, exceptions, flushes, VIA, the write
-    forms (FORCE: all 15, each "right"), reads on VBR 0. qemu runs with
+    forms (FORCE: all 15, each "right"), reads on VBR 0, the c2p frames (the shortcut's Mac screen as the program's own
+    c2p gave it). qemu runs with
     -icount SPEED_ICOUNT. Each value of S:Probe/Speed.txt against tests/ref/speed.txt, SPEED_HOST_ITEMS against
     tests/ref/speed-<arch>.txt (speed_reference): a cost more than SPEED_MARGIN (15 %) above its reference,
     or a rate that far below, fails; out/tests/speed/compare.txt holds both columns"""
@@ -2525,6 +2526,11 @@ def t_speed(args, d):
     forms = [l for l in text.split('\n') if l.startswith('Write form, ')]
     wrong = [l for l in forms if ': right, ' not in l]
     check(len(forms) == 15 and not wrong, 'Write forms: %d of 15 right%s' % (len(forms) - len(wrong), ('; ' + wrong[0]) if wrong else ''))
+    # the c2p shortcut (HWProbe rnd_c2p; docs/cartridge.md "c2p shortcut"): every Mac screen row as the program's own c2p
+    # gave it, for the call from user and from supervisor mode, with the planes holding a third picture that differs
+    m = re.search(r'^c2p shortcut, Mac screen: (\d+) of (\d+) rows .*?, (\d+) of (\d+) \(supervisor call\), (\d+) of (\d+) rows apart', text, re.M)
+    check(m and m.group(1) == m.group(2) and m.group(3) == m.group(4) and 2 * int(m.group(5)) > int(m.group(6)),
+          'c2p shortcut: %s' % (m.group(0) if m else 'no "c2p shortcut, Mac screen" line'))
     # the trapped writes' sites since the start (tests/sites.py; a development build writes them)
     sl, nsites = SITES.site_list([text], open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read())
     with open(os.path.join(d, 'sites.txt'), 'w') as f: f.write(sl)

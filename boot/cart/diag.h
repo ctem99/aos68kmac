@@ -121,7 +121,29 @@ enum dx_id {
 	/* move16.h: not 0 = no MOVE16 in the renderer's row copies and fills, rtg_shadow and Mac.card (analysis/gap-plan.md
 	 * G8: the A/B; HWProbe SPEED measures both); the cell is RTGINFO[16] ($00F7F140), which Mac.card reads too */
 	D_MOVE16,
+	/* vecs.c: the c2p shortcut (analysis/gap-plan.md G11): u32 c2p_site(u32 pc, struct dx_c2p *t), supervisor mode */
+	D_FN_C2P,
 	D_COUNT
+};
+
+/* The c2p shortcut (analysis/gap-plan.md G11; docs/cartridge.md "c2p shortcut"). c2p_site(pc, t) makes the first word of
+ * a program's chunky-to-planar routine at pc the A-line word $A800 (a Line-A site, cart.S aline_hook): a call of the
+ * routine then copies the chunky buffer into one of the program's record buffers and returns to the caller as its
+ * RTS would, without writing the planes; the renderer shows that copy on the lines whose plane pointers lie in the
+ * record's planes. t = 0 puts the routine's word back. One table at a time, in the program's memory until it is
+ * taken back. Registers: 0-7 d0-d7, 8-15 a0-a7, as they are at the routine's entry. */
+#define DX_C2P_REC 4
+struct dx_c2p_rec {
+	unsigned int pl[8];                 /* the planes the routine was last given (masked to chip RAM) */
+	unsigned int gen, shown;            /* the copy's number (cartridge), the number the renderer last drew */
+	unsigned char *buf;                 /* w * h bytes, 16-byte aligned (the program's) */
+};
+struct dx_c2p {
+	unsigned char rck, rpl, depth, nrec;     /* register of the chunky buffer, of the planes; planes (1-8); records (1-DX_C2P_REC) */
+	unsigned short w, h, cmod, bpr;          /* pixels a row (a multiple of 32), rows, chunky bytes from row to row, plane bytes from row to row */
+	unsigned int pstep;                      /* bytes from plane to plane; 0: register rpl holds the address of the plane pointers */
+	unsigned int calls;                      /* calls the cartridge took */
+	struct dx_c2p_rec rec[DX_C2P_REC];
 };
 
 /* entry initialisers: a variable, an array, a field of a struct array, a function or buffer address */
