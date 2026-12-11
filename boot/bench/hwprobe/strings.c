@@ -1994,6 +1994,19 @@ const char *const str_tab[S__COUNT] = {
 	[S_RC_REC1] = "record", [S_RC_RECN] = "records", [S_RC_LINE1] = "line", [S_RC_LINEN] = "lines",
 	[S_RC_ENT] = "Line %u: %s %s\n", [S_RC_SET] = "%s=%s", [S_RC_CELL] = "cell %u=%u", [S_RC_SEP] = ", ",
 	[S_DX_RECORDS] = "Program records table (C:LoadRecords)",
+	[S_DX_RND_PART] = "Render parts, nested interrupts apart (VIA clocks)", [S_DX_RND_PARTN] = "Render part laps",
+	[S_DX_RND_LPARTS] = "Line loop parts clocked (make RNDLAPS=1)",
+	[S_SPK_P_COPPER] = "unchanged, registers and copper run", [S_SPK_P_SIG] = "unchanged, signatures and frame scan",
+	[S_SPK_P_SETUP] = "unchanged, frame setup", [S_SPK_P_LOOP] = "unchanged, line loop",
+	[S_SPK_P_END] = "unchanged, after the lines", [S_SPK_P_NEST] = "unchanged, nested ticks",
+	[S_SP_RNDPARTS] = "Renderer, %s, unchanged, parts: %u of %u us per render\n",
+	[S_SPK_P_LEND] = "unchanged, lines: line before's end, copper moves", [S_SPK_P_LSPR] = "unchanged, lines: sprite DMA",
+	[S_SPK_P_LLAY] = "unchanged, lines: layout", [S_SPK_P_LMAP] = "unchanged, lines: window test, row mapping",
+	[S_SPK_P_LFIRST] = "unchanged, lines: first display line", [S_SPK_P_LDIRTY] = "unchanged, lines: dirty ranges, M bits, c2p",
+	[S_SPK_P_LSSIG] = "unchanged, lines: sprite signature", [S_SPK_P_LSEL] = "unchanged, lines: band, collision test",
+	[S_SPK_P_LPF] = "unchanged, lines gone through: playfield", [S_SPK_P_LSP] = "unchanged, lines gone through: sprites",
+	[S_SPK_P_LPIX] = "unchanged, lines gone through: output",
+	[S_SP_RNDLAPS] = "Renderer, %s, %s, laps: %u per render\n",
 	[S_SPK_SCROLL] = "scrolling frame", [S_SPK_SCROLLX] = "scrolling frame, sideways",
 	[S_SPK_SCROLLOFF] = "scrolling frame, rows unlike a full redraw", [S_SPU_ROWS] = "rows",
 	[S_SP_RNDREUSE] = "Renderer, %s, %s: %u of %u renders reused, %u rows moved, %u rows drawn\n",
@@ -2199,6 +2212,7 @@ const unsigned short dx_label[D_COUNT] = {
 	[D_MOVE16] = S_DX_MOVE16,
 	[D_RECORDS] = S_DX_RECORDS,
 	[D_FN_C2P] = S_DX_FN_C2P,
+	[D_RND_PART] = S_DX_RND_PART, [D_RND_PARTN] = S_DX_RND_PARTN, [D_RND_LPARTS] = S_DX_RND_LPARTS,
 };
 
 /* custom register names by offset / 2 (hardware/custom.h) */
