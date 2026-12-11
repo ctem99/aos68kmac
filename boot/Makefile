@@ -632,6 +632,16 @@ out/beamtest: bench/beamtest.c bench/mkhunk.py stage2.ld out/beamtest.cmd | out
 	$(OBJCOPY) -O binary out/beamtest.elf out/beamtest.bin
 	$(PY) bench/mkhunk.py out/beamtest.bin $@
 .PHONY: beamtest
+# bench/copdma: copper moves to the blitter and to Paula's audio registers (cart/vecs.c ci_apply); run by tests/run.py copdma
+copdma: out/copdma
+out/copdma: CF = -mpcrel -fomit-frame-pointer
+out/copdma: bench/copdma.c bench/mkhunk.py stage2.ld out/copdma.cmd | out
+	$(CCMD) $(DEP) -c bench/copdma.c -o out/copdma.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/copdma.elf out/copdma.o
+	$(CHKBIN) out/copdma.elf
+	$(OBJCOPY) -O binary out/copdma.elf out/copdma.bin
+	$(PY) bench/mkhunk.py out/copdma.bin $@
+.PHONY: copdma
 
 # bench/traptest: an instruction that traps twice in the write trap (cart/chip.c trace_one) on VBR 0;
 # run it from S:User-Startup (one-hunk build as crashtest)

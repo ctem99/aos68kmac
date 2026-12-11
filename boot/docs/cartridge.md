@@ -138,6 +138,15 @@ table", at address 0 as on a 68000.
   blank server has set ntsc.monitor's BeamCon0 ($0000); LoadView(NULL) sets PAL again (graphics defras:
   beamconpal()). The Early Startup Control's NTSC/PAL key (bootmenu.c) now changes the beam as well. bench/beamtest
   and the suite's test beam measure it (tests.md).
+- The copper's moves that act (cart/vecs.c ci_apply): the display model reads the list once a frame (copper_run) and
+  keeps the moves to INTREQ, INTENA, DMACON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 128
+  a frame, each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
+  beam reaches their line, in the tick or at a read of the custom page, with the list's words of that moment (a move
+  whose instruction word changed meanwhile is left out); so a BLTSIZE or BLTSIZH there starts the blit at that line
+  and AUDxLC/LEN/PER/VOL with a DMACON move start a channel. The blitter's range goes by COPCON CDANG: OCS only with
+  it set ([HRM] hard_2 "Control Register"), ECS and AGA also with it clear ([HRM] hard_c 663-668); WinUAE and MAME
+  stop the copper below $080 without CDANG on ECS too (vecs.c says where), the manual is followed here. A frame
+  that starts with another COP1LC reads the new list in the tick. bench/copdma and the suite's test copdma check it.
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when a blit wrote its rows (dr_lo/dr_hi), its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame and that row's 32-bit signature changed. Each page is looked
