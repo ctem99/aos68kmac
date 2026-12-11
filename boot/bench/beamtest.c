@@ -78,10 +78,10 @@ static __attribute__((noinline)) char *hex4(char *p, u32 v)
 
 /* the beam's line: V10-V8 from VPOSR, V7-V0 from VHPOSR (read as one long) */
 static u32 vline(void) { u32 l = CUSTL(0x004); return ((l >> 16) & 7) << 8 | ((l >> 8) & 0xFF); }
+/* CIA-B TOD read HI, MID, LO: reading HI latches all three until LO is read (8520; HRM appendix F; cart/vecs.c) */
 static u32 tod_b(void)
 {
-	u32 h, m, l;
-	do { h = CIAB(0xA00); m = CIAB(0x900); l = CIAB(0x800); } while (h != CIAB(0xA00) || m != CIAB(0x900));
+	u32 h = CIAB(0xA00), m = CIAB(0x900), l = CIAB(0x800);
 	return h << 16 | m << 8 | l;
 }
 /* A sample: TOD-B, the line and INTREQR read with no tick between (TOD-B read again unchanged). The tick moves TOD-B and
