@@ -133,8 +133,13 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 - Packets: locks, Examine, ExNext and ExAll (from a snapshot of the directory, so deleting while listing
   loses no entry), files (read, write, seek, SetFileSize, the lock and handle conversions, ChangeMode),
   delete, rename (across directories, case changes), CreateDir, SetProtect, SetComment, SetDate, Info,
-  Relabel, Flush, Inhibit, notification (StartNotify on a file or a directory), ACTION_GET_DISK_FSSM.
+  Relabel, Flush, Inhibit, notification (StartNotify on a file or a directory), ACTION_GET_DISK_FSSM,
+  ACTION_DIE (refused while a lock, a file or a notification request is open; the handler gives back its
+  change interrupt, devices and memory and ends, and the next use of the device starts it again).
   Links and record locks are not served.
+- Processes: one handler process per mount entry. What belongs to the entry (its device, volumes, locks,
+  files, notification requests) is held per entry (macfs/handler.c struct unit); what is held for the
+  whole process, and why it holds for several entries, is listed in handler.c "Process-wide state".
 - Medium changes: the volume leaves the DOS list with its medium; while locks refer to it, its entry stays
   and its locks are valid again when the same volume (name and creation date) returns. A symbolic link of a
   Rock Ridge disc is an empty file with its target in the comment.
@@ -157,7 +162,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   does the same through dos.library on the Amiga side: STRESS (random create, write, append, SetFileSize,
   rename, delete, CreateDir, SetProtection, SetComment, SetFileDate against a model in memory, every object
   verified at the end, a manifest written), TREE (every object with CRC-32, size, protection bits, date and
-  comment), READ (timing), WAIT, NOTIFY. Suite tests cdfs and macvol ("Test suite"). fstool is a test tool
+  comment), READ (timing), WAIT, NOTIFY, DIE (ACTION_DIE to a device's handler). Suite tests cdfs and macvol ("Test suite"). fstool is a test tool
   only: tests/run.py macvol runs it; no image build (mkimage.py, mkcd.py, the install scripts, the Makefile's
   image targets) does.
 - Write test: a round is a new HFS volume (hformat), some thousand random operations on it, then on the
