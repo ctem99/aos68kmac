@@ -86,7 +86,7 @@ extern u32 aud_irqs_c, paula_under_c;
 extern u32 vbr_tab[], vbr_init_tab[], vbr_fault_c;
 #define VBR_EXEC 768                             /* vbr_exec_tab: the Amiga table's handlers at start (exec's), in */
 #define vbr_exec_tab (vbr_tab + VBR_EXEC)        /* vbr_tab's page behind the Line-A sites (vbr.c) */
-extern volatile u32 *vbr_w, *vbr_amiga;
+extern volatile u32 *vbr_w, *vbr_amiga, rec_tab;
 extern volatile u16 disp_sr, disp_vec;
 extern u32 disp_prog;
 void vbr_init(void);

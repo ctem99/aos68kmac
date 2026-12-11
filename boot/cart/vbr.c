@@ -55,6 +55,7 @@
  * the last 1 KB), so that nothing but the cartridge, through vbr_w, writes them */
 volatile u32 *vbr_w = vbr_tab;          /* writable view: vbr_tab, or its alias once the MMU is on (chip.c) */
 volatile u32 *vbr_amiga = 0;            /* the Amiga table */
+volatile u32 rec_tab;                   /* program records (diag.h D_RECORDS, struct rc_tab): C:LoadRecords sets it */
 u32 vbr_init_tab[256];                  /* the Amiga table's handlers at start, then at adoption */
 u32 vbr_fault_c;
 u32 istack[IST_SIZE / 4] __attribute__((aligned(16)));   /* the handlers' own stack (cart.S ISTACK) */
