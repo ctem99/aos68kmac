@@ -56,6 +56,19 @@ ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
 .PHONY: ocs
 
+# The compiled parts: what an image and the Amiga volume take from this build, none of it made from a ROM, so they
+# build with no ROM file present and are the same whatever ROM is selected (tests/romfree.py). mkimage.py makes an
+# image from them and the ROM (and the AROS extension image), its only ROM input: what the image takes from the ROM
+# (the cartridge's ROM data, the fonts of stage 2's gate and of the hardware test) it makes at image time.
+# "make RELEASE=1 parts": the shipped parts (docs/release.md), in out/release, scanned.
+PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img \
+        $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
+parts: $(PARTS)
+	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
+	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
+	$(SCAN) $(PARTS) $(O)/p96/Mac.card $(O)/macfs/MacFileSystem
+.PHONY: parts
+
 $(O):
 	mkdir -p $(O)
 
@@ -97,7 +110,8 @@ $(O)/stage2s.o: stage2.S $(O)/stage2s.o.cmd | $(O)
 M68000  = -mcpu=68000 -fno-merge-constants
 # The ROM: your Kickstart 3.1 (40.063) as cart/ks.rom; without it the AROS ROM of rom/aros/ (rom/aros/NOTICE.md), whose
 # aros-rom.bin goes to $F80000 and its extension image aros-ext.bin to $E00000 (KSEXT; stage 2 maps it, memmap.h
-# MMX_ROMX). topaz.font may lie in the extension image (fontgen.py --ext).
+# MMX_ROMX). topaz.font may lie in the extension image (mkimage.py --ext). Only mkimage.py reads it (the images and
+# the -kernel bench's vecs.elf): no compiled part is made from a ROM ("make parts", tests/romfree.py).
 KSROM   ?= $(if $(wildcard cart/ks.rom),cart/ks.rom,rom/aros/aros-rom.bin)
 KSEXT   ?= $(if $(filter rom/aros/aros-rom.bin,$(KSROM)),rom/aros/aros-ext.bin)
 KSEXTARG = $(if $(KSEXT),--ext $(KSEXT))
@@ -105,11 +119,9 @@ KSEXTARG = $(if $(KSEXT),--ext $(KSEXT))
 KSSEL    = $(O)/rom.sel
 $(KSSEL): FORCE | $(O)
 	@c='$(KSROM) $(KSEXT)'; [ "$$(cat $@ 2>/dev/null)" = "$$c" ] || printf '%s\n' "$$c" > $@
-# the message font: Kickstart's topaz 8 (fontgen.py)
-$(O)/gatefont.h: fontgen.py $(KSROM) $(KSEXT) $(KSSEL) | $(O)
-	$(PY) fontgen.py $(KSROM) $@ $(KSEXTARG)
-$(O)/gate.o: CF = $(M68000) -Os -mpcrel -I$(O)
-$(O)/gate.o: gate.c $(O)/gatefont.h $(O)/gate.o.cmd | $(O)
+# the message font (gate.c gate_font, Kickstart's topaz 8) is filled by mkimage.py at image time
+$(O)/gate.o: CF = $(M68000) -Os -mpcrel
+$(O)/gate.o: gate.c $(O)/gate.o.cmd | $(O)
 	$(CCMD) $(DEP) -c gate.c -o $@
 $(O)/divmul.o: CF = $(M68000) -O2 -mpcrel
 $(O)/divmul.o: divmul.c $(O)/divmul.o.cmd | $(O)
@@ -214,16 +226,11 @@ $(O)/vecs.elf: $(O)/cart.bin cart/link_kernel.ld $(KSROM) $(KSEXT) $(KSSEL) mkim
 	  $(LD) -T $(CURDIR)/cart/link_kernel.ld -o vecs.elf $(CARTOBJ) romdata.o ks.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 
 # hardware test (hwtest/, docs/diagnostics.md "Hardware test"): linked at 0, relocated and started by stage 2 when D
-# or F is held at the Mac startup; placed after the payload in the AOS31_Payload partition (mkimage.py)
+# or F is held at the Mac startup; placed after the payload in the AOS31_Payload partition (mkimage.py); its font
+# (hwtest/out.c ht_font, Kickstart's topaz 8) is filled by mkimage.py at image time
 HWT_SRC = $(wildcard hwtest/*.c) hwtest/hwtest.S
-HWT_OBJ = $(patsubst hwtest/%,$(O)/hwtest/%.o,$(HWT_SRC)) $(O)/hwtest/font.o
+HWT_OBJ = $(patsubst hwtest/%,$(O)/hwtest/%.o,$(HWT_SRC))
 HWT     = $(O)/hwtest/hwtest.img
-$(O)/hwtest/font.c: hwtest/mkfont.py $(KSROM) $(KSEXT) $(KSSEL)
-	@mkdir -p $(O)/hwtest
-	$(PY) hwtest/mkfont.py $(KSROM) $@ $(KSEXTARG)
-$(O)/hwtest/font.o: CF = -Os
-$(O)/hwtest/font.o: $(O)/hwtest/font.c $(O)/hwtest/font.o.cmd
-	$(CCMD) $(DEP) -c $< -o $@
 # make HTFLAGS=-DHT_ONLY=0x3FFF O=out/htq: test build of the hardware test with a subset of its part-2 tests
 # (hwtest/main.c run_test: bit 14 = RAM)
 HTFLAGS ?=
@@ -436,15 +443,16 @@ out/cdtest: bench/cdtest.c bench/mkhunk.py stage2.ld out/cdtest.cmd | out
 .PHONY: cd32
 
 # amiga/shutdown.c: the ShutDown command (flush and inhibit every disk filesystem, switch the Mac off
-# through VIA2; same one-hunk build as agatest). amiga/install.py <hdf> puts it on a Workbench volume.
-shutdown: out/ShutDown
-out/ShutDown: CF = -mpcrel -fomit-frame-pointer
-out/ShutDown: amiga/shutdown.c bench/mkhunk.py stage2.ld out/ShutDown.cmd | out
-	$(CCMD) $(DEP) -c amiga/shutdown.c -o out/shutdown.o
-	$(LD) --defsym BASE=0 -T stage2.ld -o out/shutdown.elf out/shutdown.o
-	$(CHKBIN) out/shutdown.elf
-	$(OBJCOPY) -O binary out/shutdown.elf out/shutdown.bin
-	$(PY) bench/mkhunk.py out/shutdown.bin $@
+# through VIA2; same one-hunk build as agatest), in $(O) as the other parts. amiga/install.py <hdf> puts it on a
+# Workbench volume.
+shutdown: $(O)/ShutDown
+$(O)/ShutDown: CF = -mpcrel -fomit-frame-pointer
+$(O)/ShutDown: amiga/shutdown.c bench/mkhunk.py stage2.ld $(O)/ShutDown.cmd | $(O)
+	$(CCMD) $(DEP) -c amiga/shutdown.c -o $(O)/shutdown.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o $(O)/shutdown.elf $(O)/shutdown.o
+	$(CHKBIN) $(O)/shutdown.elf
+	$(OBJCOPY) -O binary $(O)/shutdown.elf $(O)/shutdown.bin
+	$(PY) bench/mkhunk.py $(O)/shutdown.bin $@
 .PHONY: shutdown
 
 # amiga/macmidi.c: CAMD driver for MIDI interfaces on the Mac serial ports (DEVS:Midi/macmidi; one hunk
@@ -460,26 +468,26 @@ out/macmidi: amiga/macmidi.c amiga/macmidi.ld p96/elf2hunk.py out/macmidi.cmd | 
 
 # amiga/floppy.c: the Floppy command (disk images into the floppy drives DF0:-DF3:, cart/floppy/);
 # amiga/install.py <hdf> puts it on a Workbench volume
-floppy: out/Floppy
-out/Floppy: CF = -mpcrel -fomit-frame-pointer
-out/Floppy: amiga/floppy.c bench/mkhunk.py stage2.ld out/Floppy.cmd | out
-	$(CCMD) $(DEP) -c amiga/floppy.c -o out/floppy.o
-	$(LD) --defsym BASE=0 -T stage2.ld -o out/floppy.elf out/floppy.o
-	$(CHKBIN) out/floppy.elf
-	$(OBJCOPY) -O binary out/floppy.elf out/floppy.bin
-	$(PY) bench/mkhunk.py out/floppy.bin $@
+floppy: $(O)/Floppy
+$(O)/Floppy: CF = -mpcrel -fomit-frame-pointer
+$(O)/Floppy: amiga/floppy.c bench/mkhunk.py stage2.ld $(O)/Floppy.cmd | $(O)
+	$(CCMD) $(DEP) -c amiga/floppy.c -o $(O)/floppy.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o $(O)/floppy.elf $(O)/floppy.o
+	$(CHKBIN) $(O)/floppy.elf
+	$(OBJCOPY) -O binary $(O)/floppy.elf $(O)/floppy.bin
+	$(PY) bench/mkhunk.py $(O)/floppy.bin $@
 .PHONY: floppy
 
 # amiga/loadrecords.c: the LoadRecords command (ENV:Records into the extension's program records table, cart/diag.h
 # D_RECORDS; docs/bootmenu.md "Program records"); NDK v40 headers for the structures, one HUNK_CODE with RELOC32
 # (p96/elf2hunk.py); amiga/install.py <hdf> puts it on a Workbench volume with its S:Startup-Sequence line
-loadrecords: out/LoadRecords
-out/LoadRecords: CF = $(BMFLAGS) -fno-auto-inc-dec
-out/LoadRecords: amiga/loadrecords.c amiga/records.h cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/LoadRecords.cmd | out
-	$(CCMD) $(DEP) -c amiga/loadrecords.c -o out/loadrecords.o
-	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/loadrecords.elf out/loadrecords.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
-	$(CHKBIN) out/loadrecords.elf
-	$(PY) p96/elf2hunk.py out/loadrecords.elf $@ > /dev/null
+loadrecords: $(O)/LoadRecords
+$(O)/LoadRecords: CF = $(BMFLAGS) -fno-auto-inc-dec
+$(O)/LoadRecords: amiga/loadrecords.c amiga/records.h cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/LoadRecords.cmd | $(O)
+	$(CCMD) $(DEP) -c amiga/loadrecords.c -o $(O)/loadrecords.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o $(O)/loadrecords.elf $(O)/loadrecords.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/loadrecords.elf
+	$(PY) p96/elf2hunk.py $(O)/loadrecords.elf $@ > /dev/null
 .PHONY: loadrecords
 
 # bench/fdhw/: floppy hardware test disks (out/fdhw/fdhw.adf, fdhw2.adf, blank.adf; tests/run.py "floppy")

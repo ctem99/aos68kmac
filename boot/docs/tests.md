@@ -85,7 +85,7 @@ Per test: out/tests/<test>/ with A.log, B.log, cmdline.txt, qemu.txt and screens
 | chiponly | Mac ROM | a settings block with Memory Options Chip Only and Picasso96 Disabled: settings line "fast RAM 0 KB max", "fast RAM total 0 KB", the renderer's tables (cart/vecs.c rnd_alloc) "the moves with them" below $200000 (chip RAM), then multiview's check on the chip set display |
 | blitcheck | Mac ROM | the cross-check build (make BLITCHECK=1 O=out/blitcheck; cart/chip.c blit_check: every blit a fast path takes also runs the general loop on a copy of D, and D's memory with 64 bytes on each side, the pointer cells, BZERO and the dirty range are compared), Picasso96 Disabled in a settings block (the Workbench and MultiView on the chip set display); S:User-Startup runs bench/blitpat (26 copy shapes: ascending and descending, apart and overlapping both ways, MOVE16 rows, D = B, zeros, a big blit, and blits beside the fast paths; blit and model equal in memory, pointer cells and BZERO), sprtest, wintest, shrtest, MultiView's IFF ILBM: no "[blitcheck] mismatch" line, fast-path blits checked, the picture's black and white bars shown, no [alert]/[exc] |
 | vram512 | Mac ROM | 512 KB of video RAM: a boot image whose stage 2 cuts the video sResource's MinorLength to $7F000 bytes (make O=out/vram512 S2FLAGS=-DVRAMCAP=0x7F000; qemu's is 1920 KB from the frame buffer at $F9001000, so the video RAM ends at $F9080000, 512 KB from $F9000000) and a saved settings block (version 6) with Picasso96 Enabled, every other setting Automatic (Automatic is Disabled below 1 MB): capabilities vram $7F000, 640x480x32 "does not fit", 640x480x8 kept, the automatic mask without AUTO_P96 ($00FF7FFB), Mac.card's board memory $7F000; bench/p96swap from S:User-Startup: its three screens, of which one fits the board memory, each shown when in front, the one filled while behind too (6 of 6 ok, errors 0); Workbench afterwards = tests/ref/vram512.ppm.gz; once more with Picasso96 Memory + 1 MB saved ([53] = 2, mask $00FF77FB): board memory in RAM $17F000, the same checks; no [alert]/[exc] |
-| reboot | Mac ROM | bench/reboot: ColdReboot, boot #02, "[reboot] later boot", Workbench; Kickstart's Line-A sites (cart/vecs.c ks_aline) made at both starts, the same number, and their words put back by the early hook at the second ("Line-A words put back": 00 at the first) |
+| reboot | Mac ROM | bench/reboot: the free memory of the memory list at priority -6 (the boot tables lent to fast RAM, memory.md "Memory layout") taken and written over with $FFFFFFFF, at least 12 KB of it, then ColdReboot, boot #02, "[reboot] later boot", Workbench; Kickstart's Line-A sites (cart/vecs.c ks_aline) made at both starts, the same number, and their words put back by the early hook at the second ("Line-A words put back": 00 at the first) |
 | sprites | -kernel | bench/sprtest: all 8 sprites with DMA (reuse in one list) and in manual mode (copper and CPU writes), an attached pair, BPLCON2 priorities in single and dual playfield (PF2H scroll), AGA BPLCON4 colour banks and 32-pixel sprites; every display pixel of each phase and the CLXDAT values equal bench/check_sprtest.py's model; the status overlay (Command-Control-O, diagnostics.md "Status overlay") on in phases 3 and 4: its line in the bottom 10 rows read back cell by cell against Kickstart's topaz 8 (fontgen.py glyphs; the labels, 40-50 renders a second, a render time from 1 to 19999 us), the pixels above it as the model; off again in phase 4: every pixel as the model |
 | shres | -kernel | bench/shrtest on the ECS chip set (qemu `-append chipset=ecs`, see "Bench") and on the AGA chip set, super-hires: known colour registers in a 512-pixel window shown 1:1 (ECS Denise: one register for two pixels, upper and lower bits of the guns); sprites 0-3 with 70 ns pixels, an attached pair, BPLCON2 priorities, sprites across the window's edges, sprites 4-7 (ECS Denise: not shown, playfield cleared); the border (ECS Denise: lower bits of COLOR00); a 1264-pixel window shown 2:1 with the registers in graphics.library's super-hires encoding; DBLPF, 3 planes and hires with 5 planes (no bitplane DMA), 1 plane; AGA also 8 planes with 64-bit fetches, BPLAM, 256 colours and 35 ns sprites. Every pixel of the Mac screen of each phase and the CLXDAT values equal bench/check_shrtest.py's model. The model equals WinUAE's ECS Denise and Lisa (mainline of 2026-11-29) in every pixel of the display window, the border beside it and CLXDAT: bench/shrtest_winuae.py runs `shrtest SER` there |
 | release | Mac ROM, single image | make RELEASE=1 with the trace scan clean (binaries and image), Workbench screen = tests/ref/release.ppm.gz, no serial output |
@@ -215,9 +215,9 @@ reaches, and the code after it is decoded from there. Self tests: `make chkautoi
 suite's build): a table word $2060 ("movea.l -(a0),a0") is not reported, the same pattern in real code is;
 net/test_chkops.py: one function per rule is reported, a RomTag word $4AFC in data is not. The cartridge
 build prints its room (cart/link.ld cart_room): the bytes the end of the crash record can still move before
-the pages at $BFF000 and vbr_tab reach $F4DC00: 37,296 bytes (RELEASE=1: 59,104), after the renderer's tables
+the pages at $BFF000 and vbr_tab reach $F4DC00: 35,648 bytes (RELEASE=1: 57,616), after the renderer's tables
 moved to exec memory (cart/vecs.c rnd_alloc; 4,512 and 27,296 before) and the Hardware Diagnostic and the
-file search into the menu module (docs/bootmenu.md; 12,464 and 11,776 bytes of it) and the program records applied at the takeover (cart/vbr.c rec_take; 2,864 and 2,704 bytes) and the blitter's copy fast path (cart/chip.c fast_plan; about 1.7 KB), against make layouttest's floor of 4,096 (its text4096 and bss4096 layouts). The rest of vbr_tab's last page up to $F4DC00 (3 KB) holds .hibss
+file search into the menu module (docs/bootmenu.md; 12,464 and 11,776 bytes of it) and the program records applied at the takeover (cart/vbr.c rec_take; 2,864 and 2,704 bytes) and the blitter's copy fast path (cart/chip.c fast_plan; about 1.7 KB) and the M-bit collector (cart/chip.c mb_take; 1,200 and 1,056 bytes), against make layouttest's floor of 4,096 (its text4096 and bss4096 layouts). The rest of vbr_tab's last page up to $F4DC00 (3 KB) holds .hibss
 (cart/vecs.h HIBSS): zeroed buffers outside the image, which take none of the room.
 
 Kickstart sites check: `python3 -I tests/kssites.py --check` makes the site tables (as C tables) a second time with
@@ -225,10 +225,23 @@ m68k-elf-objdump 2.47 in place of tests/m68kdis.py, the image build's Python 680
 2.47 opcodes/m68k-dis.c with its m68k-opc.c table, printing what objdump -D prints): the tables and the --list are
 identical, and at every address either run decoded (14459 on 40.063) the length, mnemonic and operands are the same.
 
-ROM-free check: `python3 -I tests/romfree.py` builds cart.bin with the reference 40.063 (cart/ks.rom, sha256 of
-tests/pins.py) in out/romfree/ks and with the AROS ROM selected in out/romfree/aros: the two must be byte for byte
-the same, with the ROM data area (cartridge.md "ROM data") zeros; mkimage.py's ROM data of 40.063 have sites, the
-AROS ROM's none. About 30 s.
+ROM-free check: `python3 -I tests/romfree.py [--amiga <hdf>]` builds the compiled parts (`make parts`: macdrv.bin,
+stage1.bin, stage2.bin with alloc.txt, cart.bin, bootmenu.mod, hwtest.img, ShutDown, Floppy, LoadRecords, Mac.card,
+MacFileSystem)
+as the dev build and with RELEASE=1, each with the reference 40.063 (cart/ks.rom, sha256 of tests/pins.py), with the
+AROS ROM selected and with no ROM file present (a copy of boot/'s files without cart/ks.rom and rom/aros/*.bin, checked
+to hold no Kickstart image), in out/romfree/<dev|release>/<ks|aros|none>: every part must be byte for byte the same in
+the three. The areas mkimage.py fills at image time are zeros in the parts: the cartridge's ROM data area
+(cartridge.md "ROM data"), stage 2's message font (loader.md "Other Macs") and the hardware test's font. mkimage.py's
+ROM data of 40.063 have sites, the AROS ROM's none; both fonts have pixels for $21-$7E. Then mkimage.py run on the
+parts built with no ROM file and each ROM gives the image make builds with it (dev and release, 40.063 and AROS; with
+--amiga also make single with that volume as AMIGA_PART), equal by tests/imgcmp.py. About 2 minutes.
+
+Image comparison: `python3 -I tests/imgcmp.py <a.hda> <b.hda> [-q]` compares two boot disk images byte for byte
+apart from the dates of their HFS volumes (hfswrite.py gives them the time of the run): the master directory block's
+and its copy's drCrDate, drLsMod and drVolBkUp, each catalog directory record's and file record's creation,
+modification and backup dates, found through the partition map and the volume's own structures. It lists the
+offsets it skips (39 in the boot disk's HFS volume) unless -q; exit 1 with the first differing offsets otherwise.
 
 ## Bench
 
