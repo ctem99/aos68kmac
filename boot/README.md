@@ -26,11 +26,11 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
 | tests/ | test suite, qemu helpers and patches, trace scan, model test bed, Python write check (pyio.py) |
-| mkimage.py, mkcd.py, reports.py, serialcap.py, amivol.py | boot disk image, install CD, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (amiga/, p96/, cdfs/install.py) |
+| mkimage.py, hfswrite.py, mkcd.py, reports.py, serialcap.py, amivol.py | boot disk image, its HFS volume written in Python, install CD, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (amiga/, p96/, cdfs/install.py) |
 
 ## Build
 
-    make            # needs m68k-elf-gcc/binutils and hfsutils (hformat); AGA chip set (Alice/Lisa)
+    make            # needs m68k-elf-gcc/binutils (hfsutils only for tests); AGA chip set (Alice/Lisa)
     make ocs        # the same with the OCS chip set: out/ocs/HD00_512.hda, out/ocs/vecs.elf
     make p96        # out/p96/Mac.card (install: p96/install.py <hdf>)
     make net        # out/net/daynaport.device, dhcpc, httpget (install: net/install.py <hdf> --id <SCSI ID>)
