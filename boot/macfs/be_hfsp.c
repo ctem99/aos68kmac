@@ -170,13 +170,15 @@ static int p_info(struct vol *v, u32 *total, u32 *used, u32 *bsize)
  * wrapper has 'BD' there and drEmbedSigWord 'H+' at offset $7C of its master directory block */
 static int p_mount(struct vol *v, struct ent *root)
 {
-	static hfs_callbacks cbs = { cb_error, cb_alloc, cb_realloc, cb_free, cb_open, cb_close, cb_read };
+	static const hfs_callbacks cbs = { cb_error, cb_alloc, cb_realloc, cb_free, cb_open, cb_close, cb_read };
 	struct pdata *p;
 	u8 b[512];
 	if (v->pcount < 6 || v->dev->rw(v->dev, 0, v->pstart + 2, 1, b)) return E_NOTDOS;
 	if (!((b[0] == 'H' && (b[1] == '+' || b[1] == 'X')) || (b[0] == 'B' && b[1] == 'D' && b[0x7C] == 'H' && b[0x7D] == '+'))) return E_NOTDOS;
 	if (!(p = calloc(1, sizeof *p))) return E_NOMEM;
-	hfslib_init(&cbs);
+	/* the library's callbacks and the keys of its private files are process-wide (hfs_gcb): set again at
+	 * each mount, to the same values (handler.c "Process-wide state") */
+	hfslib_init((hfs_callbacks *)&cbs);
 	hfslib_init_cbargs(&p->cb);
 	v->fsdata = p;
 	if (hfslib_open_volume((const char *)v, 1, &p->vol, &p->cb)) { free(p); v->fsdata = 0; return E_NOTDOS; }
