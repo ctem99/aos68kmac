@@ -103,7 +103,8 @@ enum dx_id {
 	D_FLUSH_ALL,
 	/* chip.c: the M bit self-check at the start (mbit_check: 1 right, 2 M clear after a write that followed a read, 3
 	 * M set by a read, 0 not run) and the modified-page collector u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm),
-	 * supervisor mode (analysis/gap-plan.md G3a) */
+	 * supervisor mode (analysis/gap-plan.md G3a): the pages written since its last call, a user of its own of the
+	 * M-bit collector (chip.c mb_take), so that it takes no page from the renderer or rtg_shadow */
 	D_MBIT_SELF, D_FN_MOD_PAGES,
 	/* vecs.c: the renderer on the M bits (analysis/gap-plan.md G3b): bit 0 the rolling band instead (A/B), bit 1 no
 	 * frame reuse for scrolling (A/B); the written pages it found and the lines it drew for a changed row signature */

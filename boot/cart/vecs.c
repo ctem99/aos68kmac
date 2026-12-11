@@ -503,7 +503,7 @@ void cia_write(int b, u32 reg, u8 v)
 }
 
 void vecs_render(void);
-static void rnd_alloc(void), sig_alloc(void);
+static void rnd_alloc(void), sig_alloc(void), mb_alloc(void);
 static void fill_screen(u16 c12);
 static void clut_rgb332(void);
 static int clut_own;                /* AGA build, 8-bit DAFB video: the cartridge loads the CLUT itself */
@@ -2050,6 +2050,7 @@ COLD void vecs_init(void)
 	add_fast_ram();                /* fast RAM is mapped now */
 	rnd_alloc();                   /* room for the copper's moves of a frame, the renderer's tables */
 	sig_alloc();                   /* the renderer's row signatures */
+	mb_alloc();                    /* the M-bit collector's regions (chip.c mb_take) */
 	joy_hook();                    /* joystick layer: lowlevel.library ReadJoyPort (adb.c) */
 	vbr_set(30, (u32)l6_handler);            /* level-6 autovector (VIA1 in GLUE A/UX mode) */
 	if (have_hw) vbr_set(25, (u32)l6_handler);   /* level 1: VIA1 if GLUE stayed in classic mode */
@@ -2648,8 +2649,8 @@ static const u8 *dpf_map(u16 c2, u16 c3)
  * from chip.c), the rows under the pointer's old and new position, and the lines whose bitplane
  * bytes the CPU changed (analysis/gap-plan.md G3b): the 68040 sets M in a page descriptor at the
  * first write through the page (M68040 UM 3.2.2.3), so each frame the M bits of the chip RAM pages
- * under the displayed plane rows are read and cleared (chip.c chip_mod_pages, every page once a
- * frame, and its mirrors below 2 MB), and a line with a plane row in a written page is drawn when
+ * under the displayed plane rows are taken through the M-bit collector (chip.c mb_take, user MBU_RND, every page once
+ * a frame, and its mirrors below 2 MB), and a line with a plane row in a written page is drawn when
  * that row's signature (struct rsig, 32 bits per line and plane) changed: a page of a 40-byte plane
  * holds 102 lines, one CPU-drawn byte redraws one. A line drawn for another reason, or in a full
  * frame, takes no signature: its signatures are marked unknown (rsig ok) when its page was
@@ -2706,15 +2707,36 @@ static COLD void sig_alloc(void)
 	if (!rsg) puts_("[vecs] no memory for the row signatures: rolling band\n");
 	else { u32 i; for (i = 0; i < 312; i++) rsg->pfk[i] = 0; }
 }
-/* chip RAM page k (a page number below the chip RAM size) written since the renderer looked at it last: its M bit
- * and those of its mirrors (chip RAM below 2 MB, memmap.h: separate descriptors) read and cleared; noted in chk and
- * mod, listed while g->rec */
+/* The M-bit collector's regions (chip.c mb_take; analysis/possibilities.md CN8): a byte per page, a bit per user, in
+ * exec memory (MEMF_PUBLIC | MEMF_CLEAR; the cartridge has no room for it): chip RAM with its mirrors below 2 MB (512
+ * bytes at 2 MB of chip RAM, 2048 at 8 MB) and the Picasso96 board memory in system RAM (RTGINFO[11], [12]: a byte
+ * per 4 KB), and the chip RAM's page tables (a pointer per 256 KB). Without it every user reads and clears M alone,
+ * as before the collector. */
+static COLD void mb_alloc(void)
+{
+	u32 top = MREC->chip < 0x00200000u ? 0x00200000u : MREC->chip, t, nr = RTGINFO[11] ? (RTGINFO[12] + 0xFFFu) >> 12 : 0;
+	struct mb_set *s;
+	mb_set = 0;
+	u32 sz = sizeof(struct mb_set) + (top >> 18) * 4 + (top >> 12) + nr;
+	t = exec_alloc(sz, 0x10001);
+	if (!t) { puts_("[vecs] no memory for the M-bit collector: each user clears M alone\n"); return; }
+	s = (struct mb_set *)t;
+	s->pt = (volatile u32 **)(s + 1);
+	s->r[0].lo = 0; s->r[0].n = top >> 12; s->r[0].b = (u8 *)(s->pt + (top >> 18)); s->cend = top;
+	s->r[1].lo = RTGINFO[11]; s->r[1].n = nr; s->r[1].b = s->r[0].b + s->r[0].n;
+	mb_tables(s);
+	mb_set = s;
+	puts_("[vecs] M-bit collector: "); dec_(sz); puts_(" bytes at $"); hex(t, 8); puts_("\n");
+}
+/* chip RAM page k (a page number below the chip RAM size) written since the renderer looked at it last: it and its
+ * mirrors (chip RAM below 2 MB, memmap.h: separate descriptors) taken through the M-bit collector (chip.c mb_take,
+ * user MBU_RND); noted in chk and mod, listed while g->rec */
 static __attribute__((optimize("Os"))) void pg_look(struct rsig *g, u32 k, u32 cs)
 {
 	u32 b = 1u << (k & 31), top = cs < 0x00200000u ? 0x00200000u : cs, al;
 	g->chk[k >> 5] |= b;
 	for (al = k << 12; al < top; al += cs)
-		if (chip_mod_pages(al, al + 1, 0)) g->mod[k >> 5] |= b;
+		if (mb_take(MBU_RND, al, al + 1, 0)) g->mod[k >> 5] |= b;
 	if (g->mod[k >> 5] & b) rnd_mpages++;
 	if (g->rec) { if (g->pl_n < PL_MAX) g->pl[g->pl_n] = (u16)k; g->pl_n++; }
 }
