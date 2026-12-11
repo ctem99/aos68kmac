@@ -473,7 +473,8 @@ static void rnd_m16(u32 scr, int nm)
  * second frame (analysis/gap-plan.md G7: the extension's render divisor, diag.h D_RENDER_DIV, set for the measurement
  * and put back): the counting loop of the tick part under Disable() (the VIA1 tick only, which holds the renderer)
  * over 6 frames, writing the frame number (diag.h D_FRAMES) into the first long of SH_LINES lines in the middle of
- * plane 0 at each new frame (their signatures change from one render to the next with either divisor; a whole frame
+ * plane 0 at its start and at each new frame (so that every frame of the window has its write, whichever frame a
+ * render falls in; their signatures change from one render to the next with either divisor; a whole frame
  * redrawn takes the renderer longer than a frame in qemu, which would leave no time to share), against the same loop at IPL 7 (no interrupt and no new frame: nothing written) over 3 frames,
  * doubled; the share lost, per mille, the median of REPS windows; the rows and renders of the windows beside it.
  * BitMap (graphics/gfx.h): BytesPerRow +0, Rows +2, Planes +8; RastPort BitMap +4. */
@@ -482,7 +483,7 @@ static u32 sh_fr, sh_bm;
 static u32 spin_chg(u32 clk)
 {
 	struct clk c;
-	u32 n = 0, x = 1, y = 3, i, f = R32(sh_fr), o, bpr = R16(sh_bm), rows = R16(sh_bm + 2), pl = R32(sh_bm + 8) + (rows - SH_LINES) / 2 * bpr;
+	u32 n = 0, x = 1, y = 3, i, f = ~R32(sh_fr), o, bpr = R16(sh_bm), rows = R16(sh_bm + 2), pl = R32(sh_bm + 8) + (rows - SH_LINES) / 2 * bpr;
 	clk_start(&c);
 	while (clk_poll(&c) < clk) {
 		for (i = 0; i < 64; i++) { x += y; y ^= x >> 3; }
@@ -560,7 +561,7 @@ static void rnd_nocache(u32 scr, int nm)
  * frames down a line each and back up, then 24 sideways a pixel each and back, then the first again with bit 1 of
  * the rolling band cell set (diag.h D_RND_BAND: no reuse, each frame a full redraw on the M bits; the A/B); the
  * renderer's time per frame (not per render: a costly frame takes fewer renders), the median of three groups of
- * eight, and of the first two the renders the extension reused (diag.h D_RND_SCROLL), the rows it moved
+ * eight (the three also on a line of their own, which tests/run.py does not take as a value), and of the first two the renders the extension reused (diag.h D_RND_SCROLL), the rows it moved
  * (D_RND_SCRROWS) and the rows drawn. Then the offset (4, 2), then (5, 2) and (5, 3) a frame each (reused: sideways,
  * then down) against a full redraw of (5, 3) (bit 0 of the cell set, the rolling band, which turns the reuse off; the
  * offset moved to (5, 4) and back): the Mac screen's rows whose sums differ, 0 when the reused rows are right. */
@@ -600,6 +601,8 @@ static void rnd_scroll(u32 id, u32 depth, u32 w, u32 h, int nm)
 		}
 		if (k == 2) band_on(0);
 		else { if (a_sc) reused += R32(a_sc) - s0; if (a_mv) moved += R32(a_mv) - m0; }
+		if (ng == 3)                                                    /* the groups in their order (not a value) */
+			P(S_SP_RNDGRP, T(nm), T(k == 2 ? S_SPK_SCROLLNO : k ? S_SPK_SCROLLX : S_SPK_SCROLL), c2us(gv[0]), c2us(gv[1]), c2us(gv[2]), T(S_SPU_US_F));
 		if (ng) P(S_SP_RND, T(nm), T(k == 2 ? S_SPK_SCROLLNO : k ? S_SPK_SCROLLX : S_SPK_SCROLL), c2us(median(gv, ng)), T(S_SPU_US_F));
 	}
 	P(S_SP_RNDREUSE, T(nm), T(S_SPK_SCROLL), reused, rend, moved, drawn);

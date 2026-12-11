@@ -90,7 +90,8 @@ frame with both caches off, an unchanged frame with the extension's rolling band
 M-bit scan of its five planes through the extension's collector, with no page written since the last scan and with
 every page written before it; per mode a scrolling frame (a bitmap 64 pixels wider and
 32 lines taller than the display: its display window's stop lies past $1FF), ScrollVPort a line and
-a pixel each frame, and the first without the frame reuse, bit 1 of D_RND_BAND, with the renders reused, the rows
+a pixel each frame, and the first without the frame reuse, bit 1 of D_RND_BAND, each also with its three groups of
+eight frames (the value is their median), with the renders reused, the rows
 moved and the rows of a reused frame unlike a full redraw), on the
 lores screen the frames until a change the CPU draws into a bitplane shows on the Mac screen (again with the rolling
 band cell set) and the CPU share lost while 32 of its lines change each frame (the tick part's counting loop under
