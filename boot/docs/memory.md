@@ -15,6 +15,7 @@ bench):
 | $300000 | $F00000-$FFFFFF, and $300000-$3FFFFF read only | the block: cartridge $F00000, custom chip cells $F4E000, CIA-A cells $F4F000, CIA-B cells $F50000, zero page $F51000, scratch page $F52000, boot tables $F53000, full tables $F57000-$F7EFFF, handoff page $F7F000, Kickstart $F80000 |
 | $200000, $400000 up | $200000-$2FFFFF and $400000-$9FFFFF, then $C00000-$DBFFFF, then 16 MB up | fast RAM; the second range is exec's $C00000 memory (whole 256 KB blocks), only when RAM is left after the first |
 | $3B6000-$3B7FFF, $3C5000-$3C5FFF | after the last fast RAM (64 MB: $4440000-$4442FFF) | fast RAM: the Kickstart pages of the modules switched off (below) |
+| $353000-$356FFF | after those (64 MB: $4443000-$4446FFF) | fast RAM: the boot tables, lent from resident init up to the next ColdReboot (below) |
 
 - The custom chip page $DFF000 and the CIA pages $BFE000/$BFD000 map the cells in the block, with
   writable aliases $DFE000, $DFD000, $DFC000 ($DFA000: page 0; $DFB000: the cartridge's vector table).
@@ -36,10 +37,10 @@ bench):
   the cartridge replaces, and scsi.device, card.resource and carddisk.device, for hardware a Mac does not have).
   Every 4 KB page lying wholly inside one of them, from its RomTag to its rt_EndSkip (and its rt_Init there;
   no other module's RomTag or rt_Init in the page), is left out of the block's extent and its physical page
-  added to fast RAM after the end of the last fast extent (memmap.h mm_ksgive; the layout record keeps the
-  pages, ksfree, for every later layout). The Kickstart address of such a page then maps the zero page and reads
+  added to fast RAM after the end of the last fast extent (memmap.h mm_give; the layout record keeps the
+  pages, give[], for every later layout). The Kickstart address of such a page then maps the zero page and reads
   as 0, which is what the checksum is refitted with. Found by a RomTag scan of the running ROM at the first
-  start of a Mac boot (vecs.c ks_free, which also builds the boot tables again), so it holds for any 3.1
+  start of a Mac boot (vecs.c give_pages, which also builds the boot tables again), so it holds for any 3.1
   ROM; not under the AROS ROM. 40.063: 3 pages, 12288 bytes ($FB6000-$FB7FFF in scsi.device,
   $FC5000-$FC5FFF in trackdisk.device; the other modules hold no whole page); the same rule on the 40.068
   ROM file: 3 pages too ($F88000-$F89FFF, $FCC000-$FCCFFF). Kickstart's write sites inside these modules are not rewritten
@@ -53,6 +54,20 @@ bench):
 - The boot tables (no write protection) run exec's cold start up to the cartridge's resident init,
   which builds the full tables and switches to them. A ColdReboot goes back to the boot tables
   (cart.S goaway), so the mapping stays.
+- Boot tables lent to fast RAM: in between nothing uses the boot tables, so from the full tables on their 4
+  pages are fast RAM (memmap.h mm_give, extent MMX_LENT: after the Kickstart pages, mapped first above
+  16 MB so that the table room always holds them; vecs.c add_fast_ram: a memory list of its own at
+  priority -6, below every other fast RAM list and above chip RAM's -10, so taken last of the fast RAM).
+  The full tables map the zero page at $F53000-$F56FFF then. Every switch back builds them again first,
+  through their fast RAM address: exec's GoAway, where ColdReboot and CrashReset (a dead-end Alert()) end,
+  is cart.S goaway, which on the cartridge's own stack (the caller's may lie in those pages), with the
+  data cache pushed and off and the full tables' root loaded, calls vecs.c boot_rebuild; the Early Startup
+  Control's Full Check builds its tables there in supervisor mode (bootmenu.c bm_tables: the 24-bit user
+  tables do not map them). Lent at the first start of a Mac boot and of the -kernel bench when goaway is
+  in place (vecs.c patch_goaway found exec's GoAway: not under the AROS ROM); the record keeps them across
+  a ColdReboot and a relayout (Memory Options). A floppy image kept across a ColdReboot (floppy/drive.c)
+  never lies there: an image does not fit in their 16 KB list. Test reboot writes $FFFFFFFF over that
+  list before its ColdReboot.
 - Placement is a parameter of memmap.h mm_layout: low (above), top of RAM (chip RAM, the block and the
   fast RAM asked for at the top of the highest RAM range; test build `make S2FLAGS=-DMMTOP=<fast
   bytes>`), or fixed (the block where it is: a ColdReboot, and the -kernel bench, where qemu loads it at
@@ -149,13 +164,13 @@ RELEASE=1 (nm):
 | $F4D000 | .hibss (vecs.h HIBSS), of 3,072 | 2,988 | 2,988 |
 | $F4DC00 | the Mac ROM's exception vectors (memmap.h MM_ROMVEC) | 1,024 | 1,024 |
 | $F4E000 | custom chip cells, CIA-A cells, CIA-B cells, zero page, scratch page | 20,480 | 20,480 |
-| $F53000 | boot tables (MM_BOOT_TAB to MM_FULL_TAB) | 16,384 | 16,384 |
+| $F53000 | boot tables (MM_BOOT_TAB to MM_FULL_TAB), lent to fast RAM ("Memory layout") | 16,384 | 16,384 |
 | $F57000 | full tables, 163,840 reserved; used at 64 MB (the console's "[mmu] full tables" line): rom, macfs 69,632, bench 68,608, aros 69,376 (release: no console) | 163,840 | 163,840 |
 | $F7F000 | handoff page | 4,096 | 4,096 |
 | $F80000 | Kickstart (12,288 of it, 3 pages, given to fast RAM: "Memory layout") | 524,288 | 524,288 |
 
 The cartridge's room (cart_room, the build's "bytes free" line): 4,560 bytes, RELEASE=1 26,512. None of the
-block is in exec's lists but the 3 Kickstart pages.
+block is in exec's lists but the 3 Kickstart pages and the 4 pages of the boot tables.
 
 ### Kickstart, the extension and the boot shell
 
