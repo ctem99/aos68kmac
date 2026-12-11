@@ -610,6 +610,11 @@ static u32 via_elapsed(void)
 static u16 ci_line[MAXCI], ci_val[MAXCI], ci_reg[MAXCI];
 static int ci_n, ci_next;
 static u32 ci_lc = 1;                 /* COP1LC of the list the moves come from (1: none parsed) */
+/* the frame (vbl_n) whose moves ci_next counts. A read can find the beam in the next frame before the tick has
+ * ended this one (beam_live: the VIA clock since the tick); whichever comes first finishes the frame's moves and
+ * starts the next frame's, once. Before, both did: the read set ci_next to 0 and the tick's end of the frame then
+ * carried out every move of the list again at line 0 (bench/beamtest: COPER raised twice a frame). */
+static u32 ci_frame;
 static void ci_apply(u32 v)
 {
 	int any = 0;
@@ -626,13 +631,11 @@ static u32 copper_run(void);
 static volatile u8 in_render;
 void beam_live(void)
 {
-	static u32 last_v;
-	u32 acc = t2_acc + ((u32)(u16)(t2_last - t2_now()) << 8), n = acc / beam_lq, v = vpos_c + n;
-	while (v >= frame_lines) v -= frame_lines;
+	u32 acc = t2_acc + ((u32)(u16)(t2_last - t2_now()) << 8), n = acc / beam_lq, v = vpos_c + n, f = vbl_n;
+	while (v >= frame_lines) { v -= frame_lines; f++; }
 	CW(0x004) = (u16)((CR(0x004) & 0xFFF8) | ((v >> 8) & 7));
 	CW(0x006) = (u16)((v << 8) | ((acc - n * beam_lq) * beam_hcc / beam_lq));
-	if (v < last_v) ci_next = 0;                      /* a new frame: the list runs again */
-	last_v = v;
+	if (f != ci_frame) { ci_apply(frame_lines - 1u); ci_next = 0; ci_frame = f; }   /* a new frame: the list runs again */
 	if (!in_render && ci_lc != CRL(0x080)) copper_run();
 	ci_apply(v);
 }
@@ -855,8 +858,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * the frames of the fixed PAL beam, else VIA time (312 x 50 = 15600 VIA clocks) */
 		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15600) { rt_acc -= 15600; frames_c++; } }
 		while (vpos_c >= frame_lines) {
-			ci_apply(frame_lines - 1u);                /* the rest of the frame's copper moves */
-			ci_next = 0;
+			if (ci_frame == vbl_n) { ci_apply(frame_lines - 1u); ci_next = 0; ci_frame = vbl_n + 1; }   /* the rest of the frame's moves, unless a read did it */
 			vpos_c -= frame_lines;
 			if (beam_pal) frames_c++;
 			lof = (on0 && (CR(0x100) & 4)) ? (u16)(lof ^ 0x8000) : 0x8000;

@@ -106,7 +106,9 @@ table", at address 0 as on a 68000.
   lines a field (up to 2048), one more in a long interlaced field, re-read at each frame's start (graphics' vertical
   blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. The beam
   sets VPOSR (V8-V10) and VHPOSR, the VERTB rate, the copper's lines (it runs over the whole frame, WAITs past lines
-  255 and 511 keep the high bits) and CIA-B TOD (one count a line). frames_c stays a 50 Hz count of real time (crash
+  255 and 511 keep the high bits) and CIA-B TOD (one count a line). A custom-page read that finds the beam in the next
+  frame before the tick has ended this one finishes the frame's copper moves itself, and the tick then does not
+  again (vecs.c ci_frame: before, both did, and a copper MOVE to INTREQ came twice a frame). frames_c stays a 50 Hz count of real time (crash
   records, the heartbeat, the overlay's rates). The renderer still draws lines 0-311 (row "Programmable beam:
   renderer and mapping"). Graphics writes BEAMCON0 from the View's monitor: on the test volume, whose Devs/Monitors
   holds NTSC (tools/wb31_hdf_install.py), the Workbench runs on an NTSC beam (59.8 Hz) once graphics' vertical

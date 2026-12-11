@@ -1,10 +1,9 @@
 /* beamtest: the programmable beam (cart/vecs.c beam_set; HRM hard_c "New BEAMCON0 Register", "Multi-Sync and
  * Bi-Sync Monitors"). After 5 s (the Workbench up), LoadView(NULL), Forbid, VERTB and COPER off in INTENA (polled;
  * graphics' vertical blank server, which writes VTOTAL every frame, does not run), the copper DMA on. Each phase sets
- * the beam registers and samples the beam (measure: CIA-B TOD, which counts one per line, less the line VPOSR and
- * VHPOSR show stays the same through a frame and grows by its lines at each new frame), for 2-4 s of timer.device's
- * E-clock (ReadEClock) from the second new frame on, and prints "[beamtest] <phase>: E-clock E of Q Hz, lines T,
- * frames by lines W, new frames N of A to B lines, K not whole frames, VERTB V, highest line M". Phases:
+ * the beam registers and samples the beam (measure: CIA-B TOD, which counts one per line, the line from VPOSR and
+ * VHPOSR, INTREQR) for 2-4 s of timer.device's E-clock (ReadEClock) from the second new frame on, and prints
+ * "[beamtest] <phase>: E-clock E of Q Hz, lines T in N new frames, VERTB V, highest line M". Phases:
  *   pal     BEAMCON0 $0020: 312 lines
  *   ms      the 3.1 Multiscan driver's totals ([V40] workbench/monitors/multiscan.h, kickstart/graphics/
  *           monitor.h:105-106): BEAMCON0 $1B88, HTOTAL 113 (VGA_COLORCLOCKS), VTOTAL 524 (VGA_TOTAL_ROWS): 525
@@ -84,30 +83,26 @@ static u32 tod_b(void)
 	u32 h = CIAB(0xA00), m = CIAB(0x900), l = CIAB(0x800);
 	return h << 16 | m << 8 | l;
 }
-/* A sample: TOD-B, the line and INTREQR read with no tick between (TOD-B read again unchanged). The tick moves TOD-B and
- * the line on together, so d = TOD-B - line stays the same through a frame and grows by the frame's lines at each new
- * frame: frames and their lines are counted from d, whatever ticks or frames the program does not see (a long redraw,
- * a stalled host). */
-struct smp { u32 t, v, d, ir; };
-static void sample(struct smp *s)
-{
-	do { s->t = tod_b(); s->v = vline(); s->ir = CUST(0x01E); } while (tod_b() != s->t);
-	s->d = (s->t - s->v) & 0xFFFFFF;
-}
+/* A sample: TOD-B, the line (a), INTREQR, the line again (v). A read of the custom page traps and gives the line as
+ * the beam stands, and carries out the copper's moves up to it (cart/chip.c, vecs.c beam_live); CIA-B TOD moves at
+ * the tick. A new frame: the line lower than the sample before. COPER first seen in a sample was raised by one of
+ * the reads from the sample before's INTREQR read on, so at a line from that sample's a to this one's v. */
+struct smp { u32 t, a, ir, v; };
+static void sample(struct smp *s) { s->t = tod_b(); s->a = vline(); s->ir = CUST(0x01E); s->v = vline(); }
 static u32 cop_in, cop_out, cop_x;                        /* COPER: raised between lines below and from 320 of one frame;
                                                            * elsewhere in one frame; across frames (not placed) */
-/* secs seconds of E-clock from the second new frame on; L: the lines a frame should have. The E-clock is read in the
- * middle of a frame (the first sample at line L / 2 or later), each time with the sample just taken: the virtual CIAs
- * count nothing while the cartridge draws, which it does at the start of a frame here (no bitplanes: the render
- * waits for no display line), and catch up in the ticks after (vecs.c cia_count); read at a frame's start, the
- * E-clock lagged by up to a redraw and the rate came out up to 6 % wrong. */
+/* secs seconds of E-clock from the second new frame on; L: the lines a frame should have. Run under qemu -icount
+ * (tests/run.py test beam), so no host load holds a tick back. The E-clock is read in the middle of a frame (the first
+ * sample at line L / 2 or later), each time with the sample just taken: the virtual CIAs count nothing while the
+ * cartridge draws, which it does at the start of a frame here (no bitplanes: the render waits for no display line),
+ * and catch up in the ticks after (vecs.c cia_count). */
 static void measure(const char *name, u32 secs, u32 L)
 {
 	struct smp a, s, z, m;
-	u32 e0, e1 = 0, q = 0, top = 0, dmin = 0, dmax = 0, odd = 0, vb = 0, n = 0, dd, mid = 0;
+	u32 e0, e1 = 0, q = 0, top = 0, vb = 0, n = 0, nm = 0, mid;
 	char b[200], *p = b;
 	sample(&a);
-	while (n < 2) { sample(&s); if (s.d != a.d) n++; a = s; }          /* past the frame the registers changed in */
+	while (n < 2) { sample(&s); if (s.v < a.v) n++; a = s; }            /* past the frame the registers changed in */
 	do sample(&a); while (a.v < L / 2);
 	e1 = e0 = eclock(&q);
 	CUST(0x09C) = 0x0030;
@@ -115,29 +110,20 @@ static void measure(const char *name, u32 secs, u32 L)
 	do {
 		sample(&s);
 		if (s.v > top) top = s.v;
-		if (s.d != z.d) {
-			dd = (s.d - z.d) & 0xFFFFFF;
-			if (!n || dd < dmin) dmin = dd;
-			if (dd > dmax) dmax = dd;
-			if (dd % L) odd++;
-			n++;
-			mid = 0;
-		}
+		if (s.v < z.v) { n++; mid = 0; }
 		if (s.ir & 0x0010) {
 			CUST(0x09C) = 0x0010;
-			if (s.d != z.d) cop_x++;
-			else if (z.v < 320 && s.v >= 320) cop_in++;
+			if (s.v < z.v) cop_x++;
+			else if (z.a < 320 && s.v >= 320) cop_in++;
 			else cop_out++;
 		}
 		if (s.ir & 0x0020) { CUST(0x09C) = 0x0020; vb++; }
-		if (!mid && s.v >= L / 2) { e1 = eclock(0); m = s; mid = 1; }   /* once a frame: ReadEClock runs Disable()d */
+		if (!mid && s.v >= L / 2) { e1 = eclock(0); m = s; nm = n; mid = 1; }   /* once a frame: ReadEClock runs Disable()d */
 		z = s;
 	} while (e1 - e0 < secs * q);
 	p = str(p, "[beamtest] "); p = str(p, name); p = str(p, ": E-clock "); p = dec(p, e1 - e0); p = str(p, " of "); p = dec(p, q);
-	p = str(p, " Hz, lines "); p = dec(p, (m.t - a.t) & 0xFFFFFF); p = str(p, ", frames by lines "); p = dec(p, (m.d - a.d) & 0xFFFFFF);
-	p = str(p, ", new frames "); p = dec(p, n); p = str(p, " of "); p = dec(p, dmin); p = str(p, " to "); p = dec(p, dmax);
-	p = str(p, " lines, "); p = dec(p, odd); p = str(p, " not whole frames, VERTB "); p = dec(p, vb);
-	p = str(p, ", highest line "); p = dec(p, top); p = str(p, "\n"); *p = 0;
+	p = str(p, " Hz, lines "); p = dec(p, (m.t - a.t) & 0xFFFFFF); p = str(p, " in "); p = dec(p, nm);
+	p = str(p, " new frames, VERTB "); p = dec(p, vb); p = str(p, ", highest line "); p = dec(p, top); p = str(p, "\n"); *p = 0;
 	say(b);
 }
 
