@@ -26,6 +26,8 @@ aros_putc_slot:				/* $F00008: the AROS ROM's DebugPutChar jumps here (stage2.c 
 	jmp	aros_putc
 icr_stubs_slot:				/* $F0000E: the ICR read-clear stubs (icr_stubs_a, icr_stubs_b behind it) for the */
 	.long	icr_stubs_a		/* AROS ROM's two ICR reads (stage2.S aicr_d0, aicr_d1) */
+ks_data_slot:				/* $F00012: the ROM data area, zeros in cart.bin, filled at image time from the ROM */
+	.long	ks_data, ks_data_end	/* (mkimage.py cart_rom_data; vecs.c struct ks_data; link.ld) */
 
 	.even
 romtag:
@@ -65,13 +67,8 @@ scsi_rtinit:
 	moveq	#0, %d0
 	rts
 
-#ifdef RELEASE
 rt_name: .asciz	"machw"
 rt_id:	 .asciz	"machw 0.3 (30.11.2026)\r\n"
-#else
-rt_name: .asciz	"aosmac68k.vecs"
-rt_id:	 .asciz	"aosmac68k.vecs 0.3 (30.11.2026) virtual ECS/CIA v0, real-Mac handoff\r\n"
-#endif
 	.even
 
 cart_early:

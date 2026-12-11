@@ -5,7 +5,7 @@ configuration files on a volume image (xdftool), for a release image without wor
                                                                     (net/install.py STARTNET and its db files)
   AmiTCP/db/interfaces             the "#" line above the "dayna" entry (net/install.py)
   S/User-Startup                   the ";BEGIN"/";END" marker lines of the network block (net/install.py
-                                   MARK_B, MARK_E); the block itself stays
+                                   MARK_B, MARK_E, and those of earlier versions); the block itself stays
 The commands are left as they are. A file missing on the volume is skipped. After this, net/install.py no
 longer finds its block in S:User-Startup, so it is to be run on the volume before this script, not after.
 Usage: python3 -I amiga/release_strip.py work/test.hdf"""
@@ -13,7 +13,7 @@ import os, platform, subprocess, sys, tempfile
 
 VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
 XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
-MARKS = (';BEGIN aosmac68k-net', ';END aosmac68k-net')
+MARKS = (';BEGIN network', ';END network', ';BEGIN aosmac68k-net', ';END aosmac68k-net')   # the second pair: earlier versions
 
 
 def all_comments(lines):

@@ -965,26 +965,35 @@ static int patch_intena(void)
 	return n;
 }
 
+/* The ROM data (link.ld ks_data; cart.S ks_data_slot): made at image time from the ROM the image is made with
+ * (mkimage.py rom_data), so that the cartridge itself holds nothing of a ROM; stage 2 copies them with the cartridge.
+ * tf, data, mod: topaz 8's TextFont, tf_CharData and tf_Modulo (fontgen.py location; ovl_draw). site_sum, site_n: the
+ * image's checksum longword and the sites of patch_plain, in tab from 0. al_sum, al_n: the hash of the Line-A sites'
+ * original words and their count for ks_aline, in tab from al_off. The encodings: tests/kssites.py (tables, and the
+ * header text it prints). A ROM other than Kickstart 40.063 has no sites (n 0, sums 0); all zeros, an image without
+ * the data, change nothing either. */
+struct ks_data { u32 tf, data, mod, site_sum, al_sum; u16 site_n, al_n, al_off, pad; u8 tab[]; };
+extern const struct ks_data ks_data;
+
 /* Kickstart's writes to plain custom registers (vecs.h CUS_PLAIN: custom_write only stores the cell) -> the same
  * write through the cells' writable alias $DFE000 (analysis/gap-plan.md G4): the cell is the whole write, so the
  * access fault and, on qemu, the trace exception of the trapped write go (on qemu 15.7-18.6 us a write). The sites
- * (out/kssites.h, made by tests/kssites.py from cart/ks.rom): "move/clr ...,$00DFFxxx", whose address word $Fxxx
+ * (ks_data ks_site, from tests/kssites.py at image time): "move/clr ...,$00DFFxxx", whose address word $Fxxx
  * becomes $Exxx, and "move/clr ...,d16(An)" with An the custom base on every path to it (graphics.library's blitter,
  * line and vertical blank code), whose displacement becomes d16 - $1000: one word each, the instruction's length and
  * flags kept, no stub. Only at the first start of a Mac boot (restart: a ColdReboot finds them rewritten) and only for
- * the image they were found in: its checksum longword at $FFFFE8 as cart/ks.rom has it (ks_checksum refits it after
- * the patches). A site whose register is not plain (any more) is kept. Returns the sites rewritten, -1 for another
- * image. */
-#include "kssites.h"
+ * the image they were found in: its checksum longword at $FFFFE8 as the ROM the image was made with has it
+ * (ks_checksum refits it after the patches). A site whose register is not plain (any more) is kept. Returns the sites
+ * rewritten, -1 for another image. */
 static COLD int patch_plain(int restart)
 {
 	volatile u16 *w = (volatile u16 *)0x00F80000;
-	const u8 *p = ks_site;
-	u32 i, k = 0, b, r;
+	const u8 *p = ks_data.tab;
+	u32 i, k = 0, b, r, m = ks_data.site_n;
 	int n = 0;
 	if (restart) return 0;
-	if (*(volatile u32 *)0x00FFFFE8 != KS_SITE_SUM) return -1;
-	for (i = 0; i < KS_SITE_N; i++) {
+	if (*(volatile u32 *)0x00FFFFE8 != ks_data.site_sum) return -1;
+	for (i = 0; i < m; i++) {
 		b = *p++;
 		if (b < 2) { b |= (u32)(p[0] << 8 | p[1]) << 1; p += 2; }    /* far: the distance in two bytes */
 		k += b >> 1;
@@ -1004,7 +1013,7 @@ static void ks_sum_fix(u32 o, u32 v)
 }
 
 /* Kickstart's writes to the custom page that the alias rewrite leaves on the trap, as Line-A sites (analysis/gap-plan.md
- * G5b; out/kssites.h ks_al, made by tests/kssites.py from cart/ks.rom; vbr.c al_word, cart.S aline_hook): "move.w/move.l
+ * G5b; ks_data ks_al, from tests/kssites.py at image time; vbr.c al_word, cart.S aline_hook): "move.w/move.l
  * Dn/An/#imm/d16(As),$00DFFxxx" to a register with side effects (INTREQ, INTENA but DISABLE and ENABLE, DMACON, BLTSIZE,
  * BLTSIZH, ADKCON, SERDAT, SERPER, DSKLEN, COLOR00), and "...,d16(An)" with An the custom base (graphics.library's
  * blitter code) or loaded from a structure (graphics.library's display and sprite setup,
@@ -1015,16 +1024,16 @@ static void ks_sum_fix(u32 o, u32 v)
  * A-line word, both caches pushed. make 0 (vecs_early, at every start): the original words back where a start before
  * left A-line words (ColdReboot, CrashReset, a jump to ColdStart): exec runs on VBR 0 with its own Line-A handler until
  * vecs_init. Only in the image the sites were found in: the original words, read back through vbr.c al_orig where an
- * A-line word stands, hash to KS_AL_SUM. The checksum longword follows each changed long. Returns the words changed,
+ * A-line word stands, hash to ks_data.al_sum. The checksum longword follows each changed long. Returns the words changed,
  * ~0 for another image. */
 static COLD u32 ks_aline(u32 make)
 {
-	const u8 *p;
-	u32 i, k, a, d, h = 0, v, n = 0;
+	const u8 *p, *t = ks_data.tab + ks_data.al_off;
+	u32 i, k, a, d, h = 0, v, n = 0, m = ks_data.al_n;
 	volatile u16 *w;
 	for (k = 0; k < 2; k++) {
-		if (k && h != KS_AL_SUM) return ~0u;
-		for (p = ks_al, a = MM_KS, i = 0; i < KS_AL_N; i++) {
+		if (k && h != ks_data.al_sum) return ~0u;
+		for (p = t, a = MM_KS, i = 0; i < m; i++) {
 			if (!(d = *p++)) { d = (u32)p[0] << 16 | (u32)p[1] << 8 | p[2]; p += 3; }
 			a += d * 2;
 			w = (volatile u16 *)a;
@@ -1540,11 +1549,7 @@ static COLD void install_diag(void)
  * (LVO -618: d0 size, d1 attributes, d2 pri, a0 base, a1 name) per contiguous range. Reserved: every
  * MemHeader exec already has (header through mh_Upper) and the floppy images kept across a
  * ColdReboot. */
-#ifdef RELEASE
 static const char fast_name[] = "Fast Memory";
-#else
-static const char fast_name[] = "aosmac68k fast memory";
-#endif
 #define MAXRES 24
 static u32 res_lo[MAXRES], res_hi[MAXRES];
 static int res_n;
@@ -2952,11 +2957,11 @@ static __attribute__((noinline)) void map8(u8 *p, int n, const u8 *t) { for (; n
  * SPEED's "Trapped writes per second"); per render: the floppy drive whose motor runs and its cylinder
  * (floppy/drive.c fd_lamp), the target ID of a SCSI bus command in the last quarter second (scsi.c scsi_act); "-"
  * for none. Characters of
- * Kickstart's topaz 8, read from the ROM where fontgen.py --where found them (none with another image); background
+ * Kickstart's topaz 8, read from the ROM where fontgen.py found them (ks_data tf, data, mod; none with another image
+ * or without the data); background
  * the frame's colour 0, text the colour farthest from it (the CLUT's when it holds the Amiga palette). Only the cells
  * whose character changed are drawn, all of them after a fill of the rows. Not over an RTG display (vecs_render
  * returns before). */
-#include "topaz8.h"
 #define OVL_H 10
 volatile u8 ovl_on;
 static const char ovl_tpl[] = "Lost ticks #####  Render ##/s ##### us  Traps ######/s  DF# ##  SCSI #";
@@ -2969,7 +2974,8 @@ static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 	static u32 t_fr, t_lost, t_clk, t_rn, t_wf, t_scsi, s_till, last_fg, last_bg, v[7];
 	u32 i, j, m, x, r, g, fg, fl = fd_lamp ? fd_lamp() : 0, ra = fb + rlim * fbrow;
 	char t[sizeof ovl_tpl];
-	if (*(volatile u32 *)(TOPAZ8_TF + 34) != TOPAZ8_DATA) return;      /* tf_CharData: another Kickstart image */
+	const u8 *fd = (const u8 *)ks_data.data;
+	if (!fd || *(volatile u32 *)(ks_data.tf + 34) != (u32)fd) return;   /* tf_CharData: another Kickstart image */
 	if ((x = frames_c - t_fr) >= 50) {                   /* a window of a second or a little more (none after a pause) */
 		u32 n = renders - t_rn;
 		if (x < 100) {
@@ -3004,7 +3010,7 @@ static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 		if (!ovl_dirty && t[i] == ovl_txt[i]) continue;
 		ovl_txt[i] = t[i];
 		for (r = 0; r < OVL_H; r++) {
-			g = r - 1 < 8 ? *(const volatile u8 *)(TOPAZ8_DATA + (r - 1) * TOPAZ8_MOD + (u8)t[i] - 32) : 0;
+			g = r - 1 < 8 ? *(const volatile u8 *)(fd + (r - 1) * ks_data.mod + (u8)t[i] - 32) : 0;
 			for (x = 0; x < 8; x++, g <<= 1) put_px(ra + r * fbrow, 8 + i * 8 + x, g & 0x80 ? fg : bg);
 		}
 	}

@@ -14,7 +14,9 @@ onto an AmigaOS 3.1 / 3.9 system volume image (an HDF / partition image):
   SYS:Libs/usergroup.library, SYS:Devs/netinfo.device
   SYS:Devs/Networks/daynaport.device  ours (make -C net): SANA-II driver for the DaynaPORT on macscsi.device,
                                       unit = SCSI ID
-  S:User-Startup                      block between ;BEGIN/;END aosmac68k-net: assign, path, run startnet
+  S:User-Startup                      block between ;BEGIN/;END network: assign, path, run startnet (a block
+                                      between the markers of earlier versions, ;BEGIN/;END aosmac68k-net, is
+                                      replaced too)
 The AmiTCP interface is dayna<id> (db/interfaces "dayna", unit = SCSI ID of the DaynaPORT).
 BlueSCSI side: NE<id>.hda (empty file) and the Wi-Fi keys of bluescsi.ini.example on the SD card.
 
@@ -33,9 +35,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
 XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
 LHA = os.environ.get('LHA', 'lha')
-MARK_B, MARK_E = ';BEGIN aosmac68k-net', ';END aosmac68k-net'
+MARK_B, MARK_E = ';BEGIN network', ';END network'
+OLD_MARKS = ((';BEGIN aosmac68k-net', ';END aosmac68k-net'),)   # written by earlier versions, still replaced
 
-STARTNET = r'''; AmiTCP:bin/startnet (aosmac68k, net/install.py): AmiTCP/IP 3.0b2 on the BlueSCSI DaynaPORT
+STARTNET = r'''; AmiTCP:bin/startnet (net/install.py): AmiTCP/IP 3.0b2 on the BlueSCSI DaynaPORT
 ; (daynaport.device over macscsi.device). DHCP with dhcpc, else AmiTCP:db/static-net. Messages: @LOG@
 ; Interface names are name+unit (AmiTCP 3.0b2 new style): lo0, dayna@ID@ (db/interfaces "dayna", unit = SCSI ID).
 ; DHCP before an address is known: the interface gets 0.0.0.0 and a host route for 255.255.255.255 straight
@@ -114,6 +117,7 @@ def main():
     def tmp(name, data):
         p = os.path.join(t, name); open(p, 'wb').write(data.encode('latin-1') if isinstance(data, str) else data); return p
     def x(*cmds, ok=False):
+        if not cmds: return None           # nothing to do (a second run: every directory is there)
         args = [XDF, hdf]
         for k, c in enumerate(cmds):
             if k: args.append('+')
@@ -122,13 +126,17 @@ def main():
         if r.returncode and not ok: sys.exit('xdftool: %s%s' % (r.stdout, r.stderr))
         return r
     def listing():
-        """every path on the volume (lower case: AmigaDOS names are case-insensitive)"""
+        """every path on the volume (lower case: AmigaDOS names are case-insensitive); xdftool list indents
+        the volume's top level by 2 spaces and each level below by 2 more (the volume's own line has no
+        DIR or size column)"""
         out, st = set(), []
         for l in subprocess.run([XDF, hdf, 'list'], capture_output=True, text=True).stdout.splitlines():
             m = re.match(r'^(\s*)(.*?)\s{2,}(DIR|\d+)\s+\S+', l)
             if not m or l.startswith(('total', 'used', 'free')): continue
-            st = st[:len(m.group(1)) // 2] + [m.group(2)]
-            if len(st) > 1: out.add('/'.join(st[1:]).lower())
+            k = len(m.group(1)) // 2 - 1
+            if k < 0: continue
+            st = st[:k] + [m.group(2)]
+            out.add('/'.join(st).lower())
         return out
     have = listing()
     def exists(p):
@@ -145,13 +153,13 @@ def main():
             files.append((os.path.join(root, f), 'AmiTCP/' + (f if rel == '.' else rel.replace(os.sep, '/') + '/' + f)))
     ifs = open(os.path.join(src, 'db/interfaces'), 'rb').read().decode('latin-1')
     if 'daynaport.device' not in ifs:
-        ifs = ifs.rstrip('\n') + '\n# BlueSCSI DaynaPORT (Wi-Fi), aosmac68k: unit = SCSI ID\ndayna dev=DEVS:Networks/daynaport.device\n'
+        ifs = ifs.rstrip('\n') + '\n# BlueSCSI DaynaPORT (Wi-Fi): unit = SCSI ID\ndayna dev=DEVS:Networks/daynaport.device\n'
     files += [
         (tools[0], 'AmiTCP/bin/dhcpc'), (tools[1], 'AmiTCP/bin/httpget'),
         (tmp('startnet', STARTNET.replace('@ID@', str(devid)).replace('@OUT@', '>SER:' if opts.get('test') else '>>T:startnet.log')
               .replace('@LOG@', 'serial port A (SER:)' if opts.get('test') else 'T:startnet.log')), 'AmiTCP/bin/startnet'),
         (tmp('interfaces', ifs), 'AmiTCP/db/interfaces'),
-        (tmp('netdb-myhost', '; netdb-myhost (aosmac68k): name servers come from dhcpc (T:dhcp-net) or db/static-net\n'),
+        (tmp('netdb-myhost', '; netdb-myhost (net/install.py): name servers come from dhcpc (T:dhcp-net) or db/static-net\n'),
          'AmiTCP/db/netdb-myhost'),
         (tmp('static-net', static_net(opts.get('static'), devid)), 'AmiTCP/db/static-net'),
         (os.path.join(src, 'db/passwd-example'), 'AmiTCP/db/passwd'),
@@ -178,7 +186,8 @@ def main():
     r = x(('read', 'S/User-Startup', os.path.join(t, 'us.old')), ok=True)
     if r.returncode == 0:
         us = open(os.path.join(t, 'us.old'), 'rb').read().decode('latin-1')
-    us = re.sub(re.escape(MARK_B) + r'.*?' + re.escape(MARK_E) + r'\n?', '', us, flags=re.S)
+    for b, e in ((MARK_B, MARK_E),) + OLD_MARKS:
+        us = re.sub(re.escape(b) + r'.*?' + re.escape(e) + r'\n?', '', us, flags=re.S)
     if not opts.get('nostart'):
         blk = MARK_B + ' (net/install.py)\nAssign AmiTCP: SYS:AmiTCP\nPath AmiTCP:bin ADD\n'
         if test:

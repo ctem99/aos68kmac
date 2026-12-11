@@ -55,7 +55,7 @@ after a qemu build change the other host's file stays "Not comparable" until tha
 A missing file for this host fails "Not compared: no reference tests/ref/speed-<arch>.txt".
 A qemu patch changed in place (patched into the build tree by hand) fails the BUILD.txt check; the build is
 then to be made again with `sh tests/build_qemu.sh`.
-tests/run.py builds everything (make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest paulatest traptest cputest shutdown installer wintest vbrtest chkautoinc-test; the release test also
+tests/run.py builds everything (make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest paulatest traptest cputest shutdown installer wintest vbrtest p96swap chkautoinc-test; the release test also
 make RELEASE=1), runs the tests in qemu without a window (QEMU_DISPLAY=cocoa: with one) and with the sound to a WAV file or to none (3 at a time, -j), compares each with its
 expected result, prints a summary table (also out/tests/summary.txt) and exits 1 on a failure (START
 results included, below).
@@ -70,6 +70,7 @@ Per test: out/tests/<test>/ with A.log, B.log, cmdline.txt, qemu.txt and screens
 | serial | Mac ROM | bench/sertest (task priority 5) + bench/sertest_host.py (modem port on TCP, bytes to the Mac paced at the baud rate), scenario main: every check PASS; a quarter of the characters or more taken by the receive interrupt (the rest by the VIA tick), fewer interrupts than twice the characters |
 | joystick | -kernel | bench/joytest; Command-Control-J; keypad 8/5/4/6 and Space: ReadJoyPort(1) up, down, left, right, red |
 | multiview | Mac ROM | MultiView with an IFF ILBM (generated) from S:User-Startup: its green and blue bars on the screen, no [alert]/[exc] |
+| vram512 | Mac ROM | 512 KB of video RAM: a boot image whose stage 2 cuts the video sResource's MinorLength to $7F000 bytes (make O=out/vram512 S2FLAGS=-DVRAMCAP=0x7F000; qemu's is 1920 KB from the frame buffer at $F9001000, so the video RAM ends at $F9080000, 512 KB from $F9000000) and a saved settings block (version 6) with Picasso96 Enabled, every other setting Automatic (Automatic is Disabled below 1 MB): capabilities vram $7F000, 640x480x32 "does not fit", 640x480x8 kept, the automatic mask without AUTO_P96 ($00FF7FFB), Mac.card's board memory $7F000; bench/p96swap from S:User-Startup: its three screens, of which one fits the board memory, each shown when in front, the one filled while behind too (6 of 6 ok, errors 0); Workbench afterwards = tests/ref/vram512.ppm.gz; once more with Picasso96 Memory + 1 MB saved ([53] = 2, mask $00FF77FB): board memory in RAM $17F000, the same checks; no [alert]/[exc] |
 | reboot | Mac ROM | bench/reboot: ColdReboot, boot #02, "[reboot] later boot", Workbench; Kickstart's Line-A sites (cart/vecs.c ks_aline) made at both starts, the same number, and their words put back by the early hook at the second ("Line-A words put back": 00 at the first) |
 | sprites | -kernel | bench/sprtest: all 8 sprites with DMA (reuse in one list) and in manual mode (copper and CPU writes), an attached pair, BPLCON2 priorities in single and dual playfield (PF2H scroll), AGA BPLCON4 colour banks and 32-pixel sprites; every display pixel of each phase and the CLXDAT values equal bench/check_sprtest.py's model; the status overlay (Command-Control-O, diagnostics.md "Status overlay") on in phases 3 and 4: its line in the bottom 10 rows read back cell by cell against Kickstart's topaz 8 (fontgen.py glyphs; the labels, 40-50 renders a second, a render time from 1 to 19999 us), the pixels above it as the model; off again in phase 4: every pixel as the model |
 | shres | -kernel | bench/shrtest on the ECS chip set (qemu `-append chipset=ecs`, see "Bench") and on the AGA chip set, super-hires: known colour registers in a 512-pixel window shown 1:1 (ECS Denise: one register for two pixels, upper and lower bits of the guns); sprites 0-3 with 70 ns pixels, an attached pair, BPLCON2 priorities, sprites across the window's edges, sprites 4-7 (ECS Denise: not shown, playfield cleared); the border (ECS Denise: lower bits of COLOR00); a 1264-pixel window shown 2:1 with the registers in graphics.library's super-hires encoding; DBLPF, 3 planes and hires with 5 planes (no bitplane DMA), 1 plane; AGA also 8 planes with 64-bit fetches, BPLAM, 256 colours and 35 ns sprites. Every pixel of the Mac screen of each phase and the CLXDAT values equal bench/check_shrtest.py's model. The model equals WinUAE's ECS Denise and Lisa (mainline of 2026-11-29) in every pixel of the display window, the border beside it and CLXDAT: bench/shrtest_winuae.py runs `shrtest SER` there |
@@ -151,6 +152,30 @@ addresses of cart_data, vbr_tab, istack and cart_bss_end per layout. A result th
 points at a memory fault (a variable on a write-protected page, a stack running into its neighbour, a read
 of memory never written) rather than at timing.
 
+Python writes: `python3 -I tests/pyio.py --hdf <hdf> [part ...]` checks the image build's volume writes done in
+Python (PLAN.md "Preview release" step 3) against the host programs they replace; out/tests/pyio holds its
+volumes (--keep keeps them). Part install: amiga/install.py, p96/install.py and cdfs/install.py write through
+amitools' Python modules in their own process (amivol.py; a python without amitools, such as macOS's
+/usr/bin/python3 3.9, starts the script again under the amitools venv's). They run, as mkcd.py add_tools runs
+them, on copies of the test volume and of the wb31.hdf beside it (the first install: Picasso96 drawers made,
+picture.datatype.old), once through their command lines with no xdftool or icontool on PATH and XDFTOOL,
+ICONTOOL naming a missing file, once through their install() with every operation an xdftool or icontool run,
+as before. Both volumes hold the same files byte for byte (protection bits and comments too), the same free
+blocks, and every block equal apart from the dates and checksums of header blocks (amivol.py starts each
+search for free blocks where a fresh open does, as every xdftool run did); xdftool fsck finds the volume
+clean. Needs `make shutdown floppy p96 macfs` (tests/run.py's build). Part hfs: the boot disk's HFS volume
+(mkimage.py hfs_volume) is written by hfswrite.py inside the process, laid out as libhfs formats a volume and
+hcopy fills it (the B-trees, then the files in order, each in one extent: the report files' blocks and
+"Loader" where hfsutils put them); filStBlk stays 0 and the last allocation block free. It is checked
+against the same files written by hfsutils (hformat, hcopy -r, hattrib, as mkimage.py did before): fsck_hfs
+-n finds the partition of out/HD00_512.hda and the Python volume clean; hls lists the same files, IDs,
+types, creators, flags and sizes on all three; hcopy reads every file back as written; the two volumes
+differ only in the master directory block, its copy and the catalog; catalog nodes of 512 bytes; the report
+table equal. This host's fsck_hfs (macOS 27.0.1, hfs-751) dies on HFS volumes holding a file, so fsck.hfs of
+Ubuntu 24.04's hfsprogs (Apple's fsck_hfs 540.1, ported) runs in a container (docker, image built once);
+it finds hfsutils' own volume not clean ("Reserved fields in the catalog record have incorrect data":
+filStBlk). Needs `make` and hfsutils (test time only).
+
 Model test bed: `python3 -I tests/models.py [--sys <Mac OS disk>] [--hdf <hdf>] [--db]` boots the image on every
 68k Mac ROM in qemu's q800 machine and on every 68k Mac set of MAME 0.289 (tests/models_mame.lua reads
 the status long and takes the screens), three at a time in visible windows, with the report table's
@@ -173,6 +198,16 @@ net/test_chkops.py: one function per rule is reported, a RomTag word $4AFC in da
 build prints its room (cart/link.ld cart_room): the bytes the end of the crash record can still move before
 the pages at $BFF000 and vbr_tab reach $F4DC00. The rest of vbr_tab's last page up to $F4DC00 (3 KB) holds .hibss
 (cart/vecs.h HIBSS): zeroed buffers outside the image, which take none of the room.
+
+Kickstart sites check: `python3 -I tests/kssites.py --check` makes the site tables (as C tables) a second time with
+m68k-elf-objdump 2.47 in place of tests/m68kdis.py, the image build's Python 68040 disassembler (a port of binutils
+2.47 opcodes/m68k-dis.c with its m68k-opc.c table, printing what objdump -D prints): the tables and the --list are
+identical, and at every address either run decoded (14459 on 40.063) the length, mnemonic and operands are the same.
+
+ROM-free check: `python3 -I tests/romfree.py` builds cart.bin with the reference 40.063 (cart/ks.rom, sha256 of
+tests/pins.py) in out/romfree/ks and with the AROS ROM selected in out/romfree/aros: the two must be byte for byte
+the same, with the ROM data area (cartridge.md "ROM data") zeros; mkimage.py's ROM data of 40.063 have sites, the
+AROS ROM's none. About 30 s.
 
 ## Bench
 

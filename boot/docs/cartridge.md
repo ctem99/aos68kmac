@@ -25,7 +25,8 @@ intena_off and intena_on (cart.S), and its writes to plain custom registers, the
 (cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 219 sites, of graphics.library (blitter,
 line drawing, display and beam setup, the vertical blank server), potgo.resource (POTGO) and syscheck (BEAMCON0), none
 in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
-becomes the displacement - $1000). The sites are made by tests/kssites.py from cart/ks.rom (out/kssites.h); the hook
+becomes the displacement - $1000). The sites are made by tests/kssites.py at image time from the ROM the image is made
+with ("ROM data" below); the hook
 rewrites them at the first start of a Mac boot, only in the image whose checksum longword ($FFFFE8) they were found
 with, and keeps a site whose register is not plain. The serial line "plain-register writes to the alias" gives the
 sites rewritten (00 at a ColdReboot, -- for another image).
@@ -37,7 +38,7 @@ INTENA other than DISABLE and ENABLE, DMACON, BLTSIZE, BLTSIZH, ADKCON, SERDAT, 
 interrupt server dispatch "move.w $E(a1),$DFF09C" among them) and 45 through an address register: the registers with
 side effects in the regions above, and every custom register where the address register is loaded from a structure
 or kept from a call that can leave it unset (graphics.library's display and sprite setup, a blitter loop), as the trap's
-site log (cart/chip.c trap_note) found them writing the custom page. Made by tests/kssites.py with the alias sites (out/kssites.h ks_al). They
+site log (cart/chip.c trap_note) found them writing the custom page. Made by tests/kssites.py with the alias sites (ROM data ks_al). They
 are made at every start in vecs_init, once the handler, its slot $28 on VBR 0 and the trap are in place (until then
 exec runs on its own Line-A handler), and the A-line words a start before left are put back in the early hook first;
 both only in the image whose original words hash to the table's value, the checksum longword following each change.
@@ -45,6 +46,16 @@ The serial lines "Line-A words put back" (the early hook: 00 at the first start,
 "Kickstart writes made Line-A sites" give the counts. They have no entry in the site set: an A-line word in the
 Kickstart image is taken as one of them (Kickstart holds no A-line instruction of its own), so the set stays for
 programs. Not taken: CLR to a register with side effects, a source "(An)" (graphics.library's "move.l (a5),$40(a4)").
+
+ROM data: cart.bin holds nothing of a ROM, so it is the same whatever ROM it is built with (tests/romfree.py). What
+the cartridge takes from the ROM, the two site tables above and where topaz 8 lies for the status overlay
+(diagnostics.md "Status overlay"), is made by mkimage.py at image time from the ROM the image is made with
+(rom_data: tests/kssites.py tables, fontgen.py location; with the AROS ROM no sites) and written into the payload's
+copy of the cartridge, in its ROM data area (cart/link.ld ks_data, 480 bytes, zeros in cart.bin; the cartridge's
+header names its start and end at $F00012, cart.S ks_data_slot). Stage 2 copies it into the block with the cartridge;
+cart/vecs.c reads it as struct ks_data. The -kernel bench (out/vecs.elf), which has no payload, links in the same
+bytes (mkimage.py --romdata, cart/link_kernel.ld). 40.063 takes 470 of the 480 bytes; a ROM whose tables do not fit
+stops mkimage.py.
 
 ## Vector table and interrupts of programs
 
