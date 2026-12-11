@@ -122,6 +122,10 @@ Renderer, lores 32 colours with a copper gradient, band: 0 us per render
 Renderer, lores 32 colours with a copper gradient, band rows: 0 rows per render
 Renderer, lores 32 colours with a copper gradient, redrawn row: 151396 ns per row
 Renderer, lores 32 colours with a copper gradient, full frame: 42786 us per render
+Renderer, lores 256 colours, c2p frame: 25436 us per render
+Renderer, lores 256 colours, c2p frame, shortcut: 21592 us per render
+c2p call, lores 256 colours, program: 17721 us
+c2p call, lores 256 colours, shortcut: 899 us
 Mac.card fill 256 x 256: 826 us per operation
 Mac.card copy 256 x 256: 818 us per operation
 Mac.card fill 256 x 256, MOVE16 off: 932 us per operation

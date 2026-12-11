@@ -33,6 +33,9 @@
  *   and the rows of a reused frame unlike a full redraw of it. Last a lores screen with a copper gradient (rnd_grad: 192
  *   colours down the frame, which the extension's 8-bit mode shows through its frame CLUT, analysis/gap-plan.md G6):
  *   the unchanged and the moved frames.
+ *   Then the c2p frames (rnd_c2p, analysis/gap-plan.md G11): the lores 256-colour screen drawn each frame by a chunky-to-
+ *   planar routine of the probe's own, the renderer's time per render and the call's, with the extension's c2p shortcut
+ *   (diag.h D_FN_C2P) and without; with a check that the Mac screen shows the shortcut's pictures.
  * - Tick: also its cost with both caches off.
  * - Write forms (FORMS): one write of each form into the custom page (BLTCON0-BLTBPTL cells, $DFF040-$DFF04F) and
  *   into page 0 (vectors 252-255, $3F0-$3FF), with every other interrupt held (Disable): the bytes against the
@@ -728,6 +731,134 @@ static void rnd_grad(void)
 	INTU(-66, [XA0] = scr);
 }
 
+/* ---- c2p shortcut (analysis/gap-plan.md G11) ----
+ * The lores 256-colour screen drawn as a chunky-to-planar game draws it: a chunky buffer of the screen's size, filled
+ * each frame, converted into the screen's 8 planes by c2p_e, a merge c2p (the extension's planar-to-chunky, cart/vecs.c
+ * c2p_line, in reverse order: each merge is its own inverse). Each frame: fill, c2p_e (timed at IPL 7 in supervisor mode,
+ * so that no render falls into it), WaitTOF; three groups of eight frames, the renderer's time per render (median
+ * group) and the call's (median call). First with c2p_e made a c2p site (diag.h D_FN_C2P, struct dx_c2p: a0 the chunky
+ * buffer, a1 the screen's plane pointers, two records): the extension copies the buffer and its renderer shows the copy,
+ * the planes left as they were; then with the program's c2p. Check before: pictures P and Q by the program's c2p, the
+ * Mac screen's rows (a hash of each) taken; picture R by the program's c2p; then with the site, P by a call in user
+ * mode and Q by one in supervisor mode, the planes holding R: each one's rows against those taken. */
+#define CP_MRG(a, b, s, m) do { u32 t_ = (((a) >> (s)) ^ (b)) & (m); (b) ^= t_; (a) ^= t_ << (s); } while (0)
+static u32 cp_w, cp_h, cp_bpr, cp_ck, cp_pl, cp_fn, cp_t;
+void c2p_prog(const u8 *ck, const u32 *pl);
+void c2p_prog(const u8 *ck, const u32 *pl)
+{
+	u32 y, i, n = cp_w / 32;
+	for (y = 0; y < cp_h; y++) {
+		const u32 *s = (const u32 *)(ck + y * cp_w);
+		u32 o = y * cp_bpr;
+		for (i = 0; i < n; i++, s += 8, o += 4) {
+			u32 a7 = s[0], a3 = s[1], a6 = s[2], a2 = s[3], a5 = s[4], a1 = s[5], a4 = s[6], a0 = s[7];
+			CP_MRG(a0, a1, 8, 0x00FF00FFu); CP_MRG(a2, a3, 8, 0x00FF00FFu); CP_MRG(a4, a5, 8, 0x00FF00FFu); CP_MRG(a6, a7, 8, 0x00FF00FFu);
+			CP_MRG(a0, a2, 16, 0x0000FFFFu); CP_MRG(a1, a3, 16, 0x0000FFFFu); CP_MRG(a4, a6, 16, 0x0000FFFFu); CP_MRG(a5, a7, 16, 0x0000FFFFu);
+			CP_MRG(a0, a4, 4, 0x0F0F0F0Fu); CP_MRG(a1, a5, 4, 0x0F0F0F0Fu); CP_MRG(a2, a6, 4, 0x0F0F0F0Fu); CP_MRG(a3, a7, 4, 0x0F0F0F0Fu);
+			CP_MRG(a4, a6, 2, 0x33333333u); CP_MRG(a5, a7, 2, 0x33333333u); CP_MRG(a4, a5, 1, 0x55555555u); CP_MRG(a6, a7, 1, 0x55555555u);
+			CP_MRG(a0, a2, 2, 0x33333333u); CP_MRG(a1, a3, 2, 0x33333333u); CP_MRG(a0, a1, 1, 0x55555555u); CP_MRG(a2, a3, 1, 0x55555555u);
+			R32(pl[0] + o) = a0; R32(pl[1] + o) = a1; R32(pl[2] + o) = a2; R32(pl[3] + o) = a3;
+			R32(pl[4] + o) = a4; R32(pl[5] + o) = a5; R32(pl[6] + o) = a6; R32(pl[7] + o) = a7;
+		}
+	}
+}
+/* the routine's entry, a0 the chunky buffer, a1 the plane pointers' address; on a 16-byte boundary (cart/vbr.c
+ * aline_site: not the last word of a page) */
+extern char c2p_e[];
+__asm__(".text\n\t.balignw 16,0x4E71\n\t.globl c2p_e\nc2p_e:\tmove.l %a1,-(%sp)\n\tmove.l %a0,-(%sp)\n\tjsr c2p_prog\n\taddq.l #8,%sp\n\trts\n");
+static void c2p_go(void)
+{
+	register u32 a0 __asm__("a0") = cp_ck;
+	register u32 a1 __asm__("a1") = cp_pl;
+	__asm__ volatile("jsr c2p_e" : "+a"(a0), "+a"(a1) : : "d0", "d1", "cc", "memory");
+}
+static u32 c2p_sv(u32 x) { (void)x; c2p_go(); return 0; }
+static u32 c2p_tm(u32 x) { struct clk c; (void)x; clk_start(&c); c2p_go(); cp_t = clk_poll(&c); return 0; }
+static struct dx_c2p cp_tab;
+static u32 cp_reg(u32 on) { return ((u32 (*)(u32, u32))cp_fn)((u32)c2p_e, on ? (u32)&cp_tab : 0); }
+/* picture f: rows of steps of 20 with a frame-dependent start, every fourth long of a row inverted in its top bits */
+static void cp_fill(u32 f)
+{
+	u32 x, y;
+	for (y = 0; y < cp_h; y++) {
+		u32 *d = (u32 *)(cp_ck + y * cp_w), v = (y * 3 + f * 17) * 0x01010101u + 0x00050A0Fu;
+		for (x = 0; x < cp_w / 4; x++) d[x] = (v + x * 0x14141414u) ^ (((x ^ y) & 4) ? 0x80808080u : 0);
+	}
+}
+static void cp_wait(void) { u32 i; for (i = 0; i < 6; i++) GFX(-270); }
+/* the Mac screen's rows (RTGINFO[1] framebuffer, [2] bytes per row, [4] height), a hash of each: into h, or the count
+ * of rows equal to h's */
+#define CP_ROWS 1024
+static u32 cp_hp[CP_ROWS], cp_hq[CP_ROWS], cp_fbh;
+static u32 cp_rows(u32 *h, int cmp)
+{
+	u32 fb = RTGINFO[1], fbrow = RTGINFO[2], i, j, n = 0;
+	cp_fbh = RTGINFO[4] < CP_ROWS ? RTGINFO[4] : CP_ROWS;
+	for (i = 0; i < cp_fbh; i++) {
+		u32 s = 2166136261u;
+		for (j = 0; j < fbrow; j += 4) s = (s ^ R32(fb + i * fbrow + j)) * 16777619u;
+		if (!cmp) h[i] = s; else if (h[i] == s) n++;
+	}
+	return n;
+}
+/* three groups of eight frames: the renderer's time per render (median group), the c2p call's (median call) */
+static void cp_run(u32 *rv, u32 *cv)
+{
+	u32 g, i, gv[3], ng = 0, ct[24], nc = 0;
+	u16 keep = sv_set;
+	for (g = 0; g < 3; g++) {
+		struct rc a, b;
+		rc_get(&a);
+		for (i = 0; i < 8; i++) {
+			cp_fill(g * 8 + i);
+			sv_set = 0x2700; sv(c2p_tm, 0); sv_set = keep;
+			ct[nc++] = cp_t;
+			GFX(-270);
+		}
+		rc_get(&b);
+		if (b.n != a.n) gv[ng++] = (b.clk - a.clk) / (b.n - a.n);
+	}
+	*rv = ng ? median(gv, ng) : 0; *cv = median(ct, nc);
+}
+static void rnd_c2p(void)
+{
+	u32 scr, bm, i, sz, mem[3] = { 0, 0, 0 }, rv[2] = { 0, 0 }, cv[2] = { 0, 0 }, np, nq, nd, ok = 0;
+	static u32 pal[1 + 3 * 256 + 1];
+	cp_fn = dx_addr(D_FN_C2P);
+	scr = rnd_open(0, 8, S_SPM_AGA8);
+	if (!scr) return;
+	bm = R32(scr + 84 + 4);
+	cp_w = R16(scr + 12) & ~31u; cp_h = R16(scr + 14); cp_bpr = R16(bm); sz = cp_w * cp_h;
+	for (i = 0; i < 3; i++) if (!(mem[i] = AllocMem(sz + 16, MEMF_PUBLIC))) break;
+	if (i < 3 || R8(bm + 5) != 8 || !cp_w) { notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NOSCREEN), T(S_SPK_C2P)); goto out; }
+	cp_ck = (mem[0] + 15) & ~15u; cp_pl = bm + 8;
+	pal[0] = 256u << 16;
+	for (i = 0; i < 256; i++) { pal[1 + 3 * i] = ((i * 0x9Du) & 255) << 24; pal[2 + 3 * i] = ((i * 0x3Bu + 0x40) & 255) << 24; pal[3 + 3 * i] = i << 24; }
+	GFX(-882, [XA0] = scr + 44, [XA1] = (u32)pal);                                         /* LoadRGB32 */
+	cp_tab.rck = 8; cp_tab.rpl = 9; cp_tab.depth = 8; cp_tab.nrec = 2;
+	cp_tab.w = (u16)cp_w; cp_tab.h = (u16)cp_h; cp_tab.cmod = (u16)cp_w; cp_tab.bpr = (u16)cp_bpr; cp_tab.pstep = 0;
+	for (i = 0; i < 2; i++) cp_tab.rec[i].buf = (u8 *)((mem[1 + i] + 15) & ~15u);
+	cp_fill(1000); c2p_go(); cp_wait(); cp_rows(cp_hp, 0);
+	cp_fill(2000); c2p_go(); cp_wait(); cp_rows(cp_hq, 0);
+	cp_fill(3000); c2p_go(); cp_wait(); nd = cp_fbh - cp_rows(cp_hp, 1);
+	if (cp_fn && sv(cp_reg, 1)) {
+		cp_fill(1000); c2p_go(); cp_wait(); np = cp_rows(cp_hp, 1);
+		cp_fill(2000); sv(c2p_sv, 0); cp_wait(); nq = cp_rows(cp_hq, 1);
+		P(S_SP_C2PCHK, np, cp_fbh, nq, cp_fbh, nd, cp_fbh, cp_tab.calls);
+		cp_run(&rv[1], &cv[1]);
+		(void)sv(cp_reg, 0);
+		ok = 1;
+	} else notdone(S_NOT_MEASURED, S_FMT_S, T(cp_fn ? S_SP_R_NOC2P : S_R_NODIAG), T(S_SPK_C2P_SC));
+	cp_run(&rv[0], &cv[0]);
+	if (rv[0]) P(S_SP_RND, T(S_SPM_AGA8), T(S_SPK_C2P), c2us(rv[0]), T(S_SPU_US_R));
+	if (ok && rv[1]) P(S_SP_RND, T(S_SPM_AGA8), T(S_SPK_C2P_SC), c2us(rv[1]), T(S_SPU_US_R));
+	val2(S_SPI_C2P, S_SPK_C2P_PROG, c2us(cv[0]), S_SPU_US);
+	if (ok) val2(S_SPI_C2P, S_SPK_C2P_SHORT, c2us(cv[1]), S_SPU_US);
+out:
+	for (i = 0; i < 3; i++) if (mem[i]) FreeMem(mem[i], sz + 16);
+	INTU(-66, [XA0] = scr);
+}
+
 static void sp_render(void)
 {
 	static const u32 id[8] = { 0x00000000, 0x00008000, 0x00008004, 0x00008020, 0x00000000, 0x00000800, 0x00008800, 0x00000080 };
@@ -764,6 +895,7 @@ static void sp_render(void)
 		INTU(-66, [XA0] = scr);
 	}
 	if (!brk()) rnd_grad();
+	if (!brk()) rnd_c2p();
 }
 
 /* ---- Mac.card ---- */
