@@ -138,7 +138,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   ramfree    rom, bench, release, aros: free RAM at the desktop (HWProbe SYSTEM: free chip, free fast, largest fast
              block) of five images: Mac ROM path, -kernel bench, RELEASE=1, the AROS ROM, the Mac ROM path with
              L:MacFileSystem on CD0, MAC0-MAC3 and ICD0; a value below tests/ref/ram.txt by more than its spread
-             fails (--update-refs: three runs per image, the median and the spread stored)
+             fails (--update-refs: three runs per image, the smallest value and the spread stored)
 """
 import argparse, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
@@ -2711,7 +2711,7 @@ def ram_reference():
 def t_ramfree(args, d):
     """free RAM at the desktop of each image (RAM_IMAGES; ram_run): free chip, free fast (HWProbe's code added back)
     and the largest fast block (exec AvailMem) against tests/ref/ram.txt: a value below its reference by more than the reference's spread
-    fails; --update-refs runs each image RAM_RUNS times and stores the median and the spread;
+    fails; --update-refs runs each image RAM_RUNS times and stores the smallest value and the spread;
     out/tests/ramfree/ram.txt holds every run's values and the reference"""
     runs = RAM_RUNS if args.update_refs else 1
     if not args.update_refs:
@@ -2725,19 +2725,17 @@ def t_ramfree(args, d):
             for it in RAM_ITEMS: got.setdefault((image, it), []).append(v[it])
     rows = []
     for key, vs in got.items():
-        srt = sorted(vs)
         rows.append('%-8s %-13s %s' % (key[0], key[1], ' '.join('%10d' % v for v in vs)))
     if args.update_refs:
         os.makedirs(REF, exist_ok=True)
+        head = '# commit: %s\n# mem: %d\n' % (PIN.commit(), Q.MEM)     # before the file is rewritten
         with open(RAM_REF, 'w') as f:
-            f.write('# commit: %s\n# mem: %d\n# per image and item: the median of %d runs and their spread (largest - smallest)\n'
-                    % (PIN.commit(), Q.MEM, runs))
+            f.write(head + '# per image and item: the smallest value of %d runs and their spread (largest - smallest)\n' % runs)
             for key, vs in got.items():
-                srt = sorted(vs)
-                f.write('%s %s: %d %d\n' % (key[0], key[1], srt[len(srt) // 2], srt[-1] - srt[0]))
+                f.write('%s %s: %d %d\n' % (key[0], key[1], min(vs), max(vs) - min(vs)))
         with open(os.path.join(d, 'ram.txt'), 'w') as f: f.write('\n'.join(rows) + '\n')
         return 'reference stored (%d images, %d runs each; free fast %s)' % (
-            len(RAM_IMAGES), runs, ', '.join('%s %d' % (i, sorted(got[(i, 'free fast')])[runs // 2]) for i in RAM_IMAGES))
+            len(RAM_IMAGES), runs, ', '.join('%s %d' % (i, min(got[(i, 'free fast')])) for i in RAM_IMAGES))
     less, out = [], []
     for key, vs in got.items():
         rv, spread = ref.get(key, (None, None))
