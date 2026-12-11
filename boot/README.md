@@ -77,7 +77,7 @@ A release build scans what it produces; a hit fails the build (docs/release.md).
 |---|---|---|
 | docs/loader.md | boot path (ROM, stage 1, gate, stage 2), use and requirements, other Macs, disk driver, expected serial output, Shut Down | stage1.S, gate.c, stage2.*, macdrv/, startup keys, startup failures |
 | docs/cartridge.md | parts of the cartridge, vector table and interrupts of programs, WHDLoad, 68000 compatibility, CPU Options | cart/vbr.c, cart/m68k.c, cart.S, exceptions, games and WHDLoad |
-| docs/memory.md | memory layout, MMU tables, ColdReboot, Memory Options, chip RAM size, 24-bit addressing | memmap.h, the MMU, the handoff page, RAM sizes |
+| docs/memory.md | memory layout, MMU tables, ColdReboot, RAM use by part, Memory Options, chip RAM size, 24-bit addressing | memmap.h, the MMU, the handoff page, RAM sizes, cutting RAM use |
 | docs/bootmenu.md | Early Startup Control, menu module and call table, capability table, ghosting, Automatic, settings block, Paula levels, profiles | cart/bootmenu/, autocfg.h, bootcfg.h, caps.h, a new setting or page, sound output |
 | docs/p96.md | Picasso96 Memory, board memory, DAFB video base | p96/, RTG display |
 | docs/devices.md | ADB keyboard and mouse, SCSI block transfers of macscsi.device, diskimage.device | cart/adb.c, cart/scsi.c transfers, disk image files |

@@ -80,6 +80,8 @@ $(O)/stage1.bin: stage1.S $(O)/stage1.bin.cmd | $(O)
 # make S2FLAGS=-DHWINFO48=0x0101 O=out/s48: test build, the loader hands over a serial configuration
 # word (HWINFO[48], layout in cart/devices/serial.c) whatever the saved settings say;
 # make S2FLAGS=-DRAMCAP=0x01400000 O=out/r20: the loader hands over that many bytes of RAM (stage2.c)
+# make S2FLAGS=-DVRAMCAP=0x7F000 O=out/vram512: the video RAM cut to that many bytes from the video
+# sResource's minor base, a 512 KB DAFB (stage2.c vm_scan; test vram512)
 S2FLAGS ?=
 $(O)/stage2.o: CF = $(CHIPFLAGS) $(S2FLAGS) -mpcrel
 $(O)/stage2.o: stage2.c $(O)/stage2.o.cmd | $(O)
