@@ -8,7 +8,8 @@ usage: python3 -I tests/run.py --hdf WB.hdf [-j N] [--only a,b] [--no-build] [--
   --only         comma-separated test names (see --list)
   --update-refs  store this run's screenshots as the references (tests/ref/*.ppm.gz) and the speed values
                  with this checkout's commit and qemu build (tests/ref/speed.txt; the host-dependent ones,
-                 SPEED_HOST_ITEMS, in this host's tests/ref/speed-<arch>.txt only); only with every pin matching
+                 SPEED_HOST_ITEMS, in this host's tests/ref/speed-<arch>.txt only), and the free RAM of
+                 three runs per image (tests/ref/ram.txt); only with every pin matching
   --unpinned     run although a pinned version differs (the start check of tests/pins.py: qemu build and
                  patches, gcc, Kickstart and Mac ROM checksums, 68040.library, Picasso96, WHDLoad); without
                  it such a run stops before the build (exit 2)
@@ -137,6 +138,10 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   aros       rom: the public build's ROM, built without cart/ks.rom (make O=out/aros KSROM=rom/aros/aros-rom.bin):
              AROS boots the test volume; its system requesters answered with Left Amiga (F11) + B; AROS's
              Workbook against tests/ref/aros (title bar masked), no Alert or exception
+  ramfree    rom, bench, release, aros: free RAM at the desktop (HWProbe SYSTEM: free chip, free fast, largest fast
+             block) of five images: Mac ROM path, -kernel bench, RELEASE=1, the AROS ROM, the Mac ROM path with
+             L:MacFileSystem on CD0, MAC0-MAC3 and ICD0; a value below tests/ref/ram.txt by more than its spread
+             fails (--update-refs: three runs per image, the smallest value and the spread stored)
 """
 import argparse, collections, hashlib, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
@@ -154,6 +159,8 @@ CFG_VERSION = int(re.search(r'#define CFG_VERSION (\d+)', open(os.path.join(BOOT
 VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
 XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
 PY = [sys.executable, '-I']
+# the RELEASE=1 and AROS builds: tests release, aros and ramfree make them, one make at a time per output
+BUILD_LOCK = threading.Lock()
 BAD = r'\[alert\]|\[exc\]|\[istack\]'      # [istack]: cart/vbr.c istack_check (an overflow, an ISTACKM slot in use)
 
 
@@ -230,6 +237,19 @@ def read_amiga_file(img, path, dst, d):
     r = subprocess.run([XDF, part, 'read', path, dst], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     os.remove(part)
     return r.returncode == 0 and os.path.exists(dst)
+
+
+def write_amiga_files(img, files, d):
+    """files (local, path) written into the AOS31_FFS partition of a single image, in place (after its trace scan)"""
+    start, count = apm_partition(img, b'AOS31_FFS')
+    part = os.path.join(d, 'part.hdf')
+    with open(img, 'rb') as f, open(part, 'wb') as o:
+        f.seek(start * 512); o.write(f.read(count * 512))
+    for local, path in files:
+        sh([XDF, part, 'write', local, path])
+    with open(part, 'rb') as f, open(img, 'r+b') as o:
+        o.seek(start * 512); o.write(f.read())
+    os.remove(part)
 
 
 # ---- screens
@@ -1429,14 +1449,22 @@ def t_shres(args, d):
     return '%s: every pixel and CLXDAT as expected' % '; '.join(notes)
 
 
-def t_release(args, d):
+def release_image(args, d):
+    """make RELEASE=1 (binaries and Mac.card) and its single image of the test volume, trace scan clean"""
     rel = os.path.join(OUT, 'release')
-    sh(['make', '-s', '-C', BOOT, '-j8', 'RELEASE=1', 'all', 'p96'])
+    with BUILD_LOCK:
+        sh(['make', '-s', '-C', BOOT, '-j8', 'RELEASE=1', 'all', 'p96'])
     hdf = prep_hdf(args, d, card=os.path.join(rel, 'p96', 'Mac.card'))
     img = os.path.join(d, 'HD0_512-single.hda')
-    scan = sh(['make', '-s', '-C', BOOT, 'RELEASE=1', 'single', 'AMIGA_PART=' + hdf, 'SINGLE=' + img])
+    with BUILD_LOCK:
+        scan = sh(['make', '-s', '-C', BOOT, 'RELEASE=1', 'single', 'AMIGA_PART=' + hdf, 'SINGLE=' + img])
     check('clean' in scan, 'Not scanned: release image')
     os.remove(hdf)
+    return img
+
+
+def t_release(args, d):
+    img = release_image(args, d)
     with Q.Qemu('release', d, scsi(0, img)) as q:
         time.sleep(45)
         note = screen_check(args, q, d, 'release')
@@ -1464,34 +1492,49 @@ def aros_screen(img):
     return 'workbook' if white >= w // 2 and other <= 400 else None
 
 
+def aros_build():
+    """the public build's boot image, out/aros/HD00_512.hda, and its ROM selection (out/aros/rom.sel)"""
+    ao = os.path.join(OUT, 'aros')
+    with BUILD_LOCK:
+        sh(['make', '-s', '-C', BOOT, '-j8', 'O=' + ao, 'KSROM=rom/aros/aros-rom.bin', os.path.join(ao, 'HD00_512.hda')])
+    sel = open(os.path.join(ao, 'rom.sel')).read().split()
+    check(sel == ['rom/aros/aros-rom.bin', 'rom/aros/aros-ext.bin'], 'Not the AROS ROM: out/aros/rom.sel %s' % sel)
+    return sel
+
+
+def aros_workbook(q, d):
+    """the AROS ROM's way to its Workbook: started, DH0 mounted, each system requester answered with Left Amiga
+    (F11) + B; returns the number answered"""
+    shot = os.path.join(d, 'aros_poll.ppm')
+    check(q.wait_log(r"\[s2\] AROS ROM patched", 90), 'Not started: the AROS ROM (no "[s2] AROS ROM patched")')
+    check(q.wait_log(r'\[scsi\] DH0: unit 1', 60), 'Not mounted: DH0 (the test volume)')
+    answered, seen, end = 0, None, time.time() + 300
+    while time.time() < end and q.alive():
+        seen = aros_screen(q.screendump(shot))
+        if seen == 'req':
+            check(answered < 8, 'Not ending: system requesters (%d answered)' % answered)
+            q.screendump(os.path.join(d, 'req%d.ppm' % (answered + 1)))
+            q.sendkey('f11-b', 300); answered += 1     # held as a hand does: no repeat into the shell (analysis/aros-rom.md)
+            time.sleep(3)
+        elif seen == 'workbook':
+            break
+        else:
+            time.sleep(2)
+    check(seen == 'workbook', 'Not reached: AROS Workbook (%d requester(s) answered; last screen %s)' % (answered, shot))
+    return answered
+
+
 def t_aros(args, d):
     """the public build's ROM: built without cart/ks.rom (KSROM=rom/aros/aros-rom.bin, its extension image at
     $E00000; out/aros), the test volume at SCSI ID 1: AROS runs its Startup-Sequence; each system requester on the
     way (IPrefs's screen resets: 2 or 3; analysis/aros-rom.md) answered with Left Amiga (F11) + B, the negative gadget
     (AROS rom/intuition/sysrequest_intern.c: LCOMMAND + IControl ic_ReqFalse); AROS's Workbook with no window,
     screen against tests/ref/aros.ppm.gz (title bar masked: memory figures), no [alert]/[exc]"""
-    ao = os.path.join(OUT, 'aros')
-    sh(['make', '-s', '-C', BOOT, '-j8', 'O=' + ao, 'KSROM=rom/aros/aros-rom.bin', os.path.join(ao, 'HD00_512.hda')])
-    sel = open(os.path.join(ao, 'rom.sel')).read().split()
-    check(sel == ['rom/aros/aros-rom.bin', 'rom/aros/aros-ext.bin'], 'Not the AROS ROM: out/aros/rom.sel %s' % sel)
+    sel = aros_build()
     hdf = prep_hdf(args, d)
     shot = os.path.join(d, 'aros_poll.ppm')
-    with Q.Qemu('aros', d, scsi(0, os.path.join(ao, 'HD00_512.hda')) + scsi(1, hdf)) as q:
-        check(q.wait_log(r"\[s2\] AROS ROM patched", 90), 'Not started: the AROS ROM (no "[s2] AROS ROM patched")')
-        check(q.wait_log(r'\[scsi\] DH0: unit 1', 60), 'Not mounted: DH0 (the test volume)')
-        answered, seen, end = 0, None, time.time() + 300
-        while time.time() < end and q.alive():
-            seen = aros_screen(q.screendump(shot))
-            if seen == 'req':
-                check(answered < 8, 'Not ending: system requesters (%d answered)' % answered)
-                q.screendump(os.path.join(d, 'req%d.ppm' % (answered + 1)))
-                q.sendkey('f11-b', 300); answered += 1     # held as a hand does: no repeat into the shell (analysis/aros-rom.md)
-                time.sleep(3)
-            elif seen == 'workbook':
-                break
-            else:
-                time.sleep(2)
-        check(seen == 'workbook', 'Not reached: AROS Workbook (%d requester(s) answered; last screen %s)' % (answered, shot))
+    with Q.Qemu('aros', d, scsi(0, os.path.join(OUT, 'aros', 'HD00_512.hda')) + scsi(1, hdf)) as q:
+        answered = aros_workbook(q, d)
         time.sleep(10)
         check(aros_screen(q.screendump(shot)) == 'workbook', 'Not kept: AROS Workbook (10 s after)')
         no_bad(q)
@@ -2726,6 +2769,163 @@ def t_speed(args, d):
     return '%d values within %d %% of tests/ref/speed.txt and %s; %d trap sites (sites.txt)' % (len(ref), round(SPEED_MARGIN * 100), aname, nsites)
 
 
+RAM_REF = os.path.join(REF, 'ram.txt')
+RAM_RUNS = 3              # runs per image with --update-refs: their spread (largest - smallest) is the tolerance
+RAM_ITEMS = ('free chip', 'free fast', 'largest fast')
+RAM_FREE = re.compile(r'Free: chip (\d+) \(largest (\d+)\), fast (\d+) \(largest (\d+)\), total (\d+)')   # strings.c S_OS_AVAIL
+RAM_SETTLE = 20           # seconds from the Workbench process to the measurement (cart/bootlog.c ends 10-12 s after it)
+# the images (docs/tests.md "ramfree"): the Mac ROM path (single image as wb_rom), the -kernel bench (as wb_bench),
+# RELEASE=1 (as release), the AROS ROM (as aros), the Mac ROM path with the filesystem for CD-ROMs and Mac volumes
+# (cdfs/install.py, diskimage/install.py: L:MacFileSystem on CD0, MAC0-MAC3 and ICD0)
+RAM_IMAGES = ('rom', 'bench', 'release', 'aros', 'macfs')
+
+
+def hunk_mem(path):
+    """the memory LoadSeg takes for an AmigaDOS load file (dos/doshunks.h HUNK_HEADER $3F3): per hunk its size plus 8
+    bytes (length and next-segment BPTR), rounded up to exec's 8-byte steps (HWProbe 283,900 -> 284,508 bytes of code
+    took 608 bytes more in ramfree)"""
+    b = open(path, 'rb').read()
+    check(struct.unpack('>I', b[:4])[0] == 0x3F3, 'Not a load file: %s' % path)
+    i = 4
+    while True:                                  # resident library names
+        n, = struct.unpack('>I', b[i:i + 4]); i += 4
+        if not n: break
+        i += 4 * n
+    first, last = struct.unpack('>II', b[i + 4:i + 12]); i += 12
+    total = 0
+    for k in range(last - first + 1):
+        v, = struct.unpack('>I', b[i:i + 4]); i += 4
+        if v >> 30 == 3: i += 4
+        total += ((v & 0x3FFFFFFF) * 4 + 8 + 7) & ~7
+    return total
+
+
+def ram_run(args, d, image):
+    """one boot of the image to its desktop; S:RamFree (Run from S:User-Startup) waits for the process "Workbench"
+    (HWProbe WAITTASK; under the AROS ROM the Workbook's process has that name too), RAM_SETTLE s more, then HWProbe
+    SYSTEM and SOFTWARE (S:Probe/System.txt: memory lists and AvailMem, strings.c S_OS_AVAIL; Software.txt:
+    fragmentation, residents) and "ramfree done" on the extension's console (HWProbe ECHO; development builds) and on
+    SER: (the release build; under the AROS ROM SER: does not reach qemu's serial port); returns the values"""
+    os.makedirs(d, exist_ok=True)
+    script = os.path.join(d, 'RamFree')
+    with open(script, 'w') as f:
+        f.write('HWProbe WAITTASK Workbench\nWait %d\nHWProbe SYSTEM QUIET\nHWProbe SOFTWARE QUIET\n'
+                'HWProbe ECHO ramfree done\nEcho >SER: "ramfree done"\n' % RAM_SETTLE)
+    files = [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (script, 's/RamFree')]
+    startup = ['MakeDir S:Probe', 'Run >NIL: Execute S:RamFree']
+    single = image in ('rom', 'release', 'macfs')
+    if image == 'release':
+        img = release_image(args, d)
+        us = os.path.join(d, 'User-Startup')
+        with open(us, 'w') as f: f.write(''.join(l + '\n' for l in startup))
+        write_amiga_files(img, files + [(us, 's/User-Startup')], d)
+    else:
+        hdf = prep_hdf(args, d, files, startup)
+        if image == 'macfs':
+            fs_install(hdf)
+            sh([VENV_PY, '-I', os.path.join(BOOT, 'diskimage', 'install.py'), hdf])   # tarfile's filter: Python 3.12 and up
+        if single:
+            img = os.path.join(d, 'HD0_512-single.hda')
+            sh(['make', '-s', '-C', BOOT, 'single', 'AMIGA_PART=' + hdf, 'SINGLE=' + img])
+            os.remove(hdf)
+    if single:
+        qargs, kw = scsi(0, img, snapshot=False), {}
+    elif image == 'bench':
+        qargs, kw = bench_args(hdf)[:4] + scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False), dict(bios=False, console='A')
+    else:
+        aros_build()
+        qargs, kw = scsi(0, os.path.join(OUT, 'aros', 'HD00_512.hda')) + scsi(1, hdf, snapshot=False), {}
+    with Q.Qemu('ramfree-' + image, d, qargs, **kw) as q:
+        if image == 'aros': aros_workbook(q, d)
+        end = time.time() + 300
+        while time.time() < end and q.alive() and 'ramfree done' not in q.log('A') + q.log('B'):
+            time.sleep(1)
+        check('ramfree done' in q.log('A') + q.log('B'), 'Not finished: S:RamFree on %s (no "ramfree done" on the serial port)' % image)
+        time.sleep(5)                          # the FFS writes its buffers back
+        no_bad(q)
+    rep = {}
+    for n in ('System.txt', 'Software.txt'):
+        p = os.path.join(d, n)
+        if os.path.exists(p): os.remove(p)
+        if single: read_amiga_file(img, 's/Probe/' + n, p, d)
+        else: subprocess.run([XDF, hdf, 'read', 's/Probe/' + n, p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        check(os.path.exists(p), 'Not written: S:Probe/%s on %s' % (n, image))
+        rep[n] = open(p, encoding='latin-1').read()
+    m = RAM_FREE.search(rep['System.txt'])
+    check(m, 'Not found: the free memory line in S:Probe/System.txt of %s' % image)
+    os.remove(img if single else hdf)
+    # free fast with HWProbe's own code added back (it lies in fast RAM while it measures), so a changed HWProbe
+    # leaves the figure as it was; its 32 KB stack (rt.S STK) and the background shell stay counted
+    return {'free chip': int(m.group(1)), 'free fast': int(m.group(3)) + hunk_mem(os.path.join(OUT, 'hwp', 'HWProbe')),
+            'largest fast': int(m.group(4))}
+
+
+def ram_reference():
+    """tests/ref/ram.txt: '# mem: <MB>', then '<image> <item>: <value> <spread>' per line"""
+    ref, mem = {}, None
+    for l in open(RAM_REF, encoding='latin-1'):
+        if l.startswith('# mem:'): mem = int(l.split(':')[1])
+        m = re.match(r'(\w+) ([a-z ]+): (\d+) (\d+)$', l.strip())
+        if m: ref[(m.group(1), m.group(2))] = (int(m.group(3)), int(m.group(4)))
+    return ref, mem
+
+
+def t_ramfree(args, d):
+    """free RAM at the desktop of each image (RAM_IMAGES; ram_run): free chip, free fast (HWProbe's code added back)
+    and the largest fast block (exec AvailMem) against tests/ref/ram.txt: a value below its reference by more than the reference's spread
+    fails (an image below boots again, at most RAM_RUNS boots, its largest values counting); --update-refs runs each
+    image RAM_RUNS times and stores the smallest value and the spread;
+    out/tests/ramfree/ram.txt holds every run's values and the reference"""
+    runs = RAM_RUNS if args.update_refs else 1
+    if not args.update_refs:
+        check(os.path.exists(RAM_REF), 'Not compared: no reference tests/ref/ram.txt (--update-refs)')
+        ref, mem = ram_reference()
+        check(mem == Q.MEM, 'Not comparable: tests/ref/ram.txt taken at %s MB, this run %d MB' % (mem, Q.MEM))
+    got, again = {}, []
+    for image in RAM_IMAGES:
+        for k in range(runs):
+            v = ram_run(args, os.path.join(d, '%s%d' % (image, k + 1)), image)
+            for it in RAM_ITEMS: got.setdefault((image, it), []).append(v[it])
+        # boots of one image differ now and then by 512 bytes of free fast RAM that stay taken (the allocation order at
+        # the desktop: Software.txt fragmentation), which three reference runs may not show: an image with a value
+        # below its reference boots again, at most RAM_RUNS boots, and its largest values count
+        k = 1
+        while not args.update_refs and k < RAM_RUNS and any(
+                got[(image, it)][-1] < ref.get((image, it), (0, 0))[0] - ref.get((image, it), (0, 0))[1] for it in RAM_ITEMS):
+            k += 1
+            v = ram_run(args, os.path.join(d, '%s%d' % (image, k)), image)
+            for it in RAM_ITEMS: got[(image, it)][-1] = max(got[(image, it)][-1], v[it])
+            again.append(image)
+    rows = []
+    for key, vs in got.items():
+        rows.append('%-8s %-13s %s' % (key[0], key[1], ' '.join('%10d' % v for v in vs)))
+    if args.update_refs:
+        os.makedirs(REF, exist_ok=True)
+        head = '# commit: %s\n# mem: %d\n' % (PIN.commit(), Q.MEM)     # before the file is rewritten
+        with open(RAM_REF, 'w') as f:
+            f.write(head + '# per image and item: the smallest value of %d runs and their spread (largest - smallest)\n' % runs)
+            for key, vs in got.items():
+                f.write('%s %s: %d %d\n' % (key[0], key[1], min(vs), max(vs) - min(vs)))
+        with open(os.path.join(d, 'ram.txt'), 'w') as f: f.write('\n'.join(rows) + '\n')
+        return 'reference stored (%d images, %d runs each; free fast %s)' % (
+            len(RAM_IMAGES), runs, ', '.join('%s %d' % (i, min(got[(i, 'free fast')])) for i in RAM_IMAGES))
+    less, out = [], []
+    for key, vs in got.items():
+        rv, spread = ref.get(key, (None, None))
+        v = vs[0]
+        bad = rv is None or v < rv - spread
+        out.append('%-8s %-13s %10d %10s %+9s%s' % (key[0], key[1], v, '-' if rv is None else rv,
+                   '' if rv is None else '%+d' % (v - rv), '  <-' if bad else ''))
+        if bad: less.append('%s %s %d (reference %s, spread %s)' % (key[0], key[1], v, rv, spread))
+    with open(os.path.join(d, 'ram.txt'), 'w') as f:
+        f.write('%-8s %-13s %10s %10s %9s\n' % ('image', 'item', 'this run', 'reference', 'change') + '\n'.join(out) + '\n')
+    check(not less, 'Less free RAM than tests/ref/ram.txt: %s' % '; '.join(less[:3]))
+    return 'free fast %s (bytes; change from tests/ref/ram.txt %s)%s' % (
+        ', '.join('%s %d' % (i, got[(i, 'free fast')][0]) for i in RAM_IMAGES),
+        ', '.join('%+d' % (got[(i, 'free fast')][0] - ref[(i, 'free fast')][0]) for i in RAM_IMAGES if (i, 'free fast') in ref),
+        '; booted again: %s' % ', '.join(again) if again else '')
+
+
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
          ('multiview', 'rom', t_multiview), ('vram512', 'rom', t_vram512), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
@@ -2741,7 +2941,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol),
          ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
-         ('aros', 'rom', t_aros)]
+         ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree)]
 
 
 def main():
