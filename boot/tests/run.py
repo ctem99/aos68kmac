@@ -89,7 +89,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   profiles   rom: Profiles page (Save As, Delete, Rename), Optimal Settings; a Mac restart with key 1
              held: profile 1 without the menu (its joystick layer and Display Updates)
   paula      rom: Paula Disabled, Minimum, Standard, Maximum (one boot each): bench/paulatest's segment A
-             in qemu's WAV output (silent; 554.2 Hz; the filters' effect) and each level's CPU cost
+             in qemu's WAV output (silent; 554.2 Hz; the filters' effect) and each level's CPU cost;
+             segment F at period 80, below the DMA limit: 44336 samples/s (10 %) from its buffer ends
+             timed by ReadEClock, 692.8 Hz (2 %) in the WAV
   midi       rom: Serial Options: MIDI Clock and Paula Serial Automatic (None, Modem Port); MIDI Clock
              1 MHz saved; after the ColdReboot bench/sertest_host.py scenario midi (31250 baud through
              the TRxC clock setting; qemu ignores the clock: the data path at the nominal rate); the
@@ -153,7 +155,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              fails (--update-refs: three runs per image, the smallest value and the spread stored)
   records    bench: amiga/install.py's C:LoadRecords and its S:Startup-Sequence line; ENVARC:Records with three
              records and a bad line: the bad line named on the console with its number, HWProbe RECORDS lists the
-             three as written; a second LoadRecords from S:User-Startup replaces the table
+             three as written; the takeover: bench/vbrtest as C:WHDLoad given a Slave that has a record, and as
+             C:vbrtest (a command name that has one): the record's values in the cells during VBR 0, the boot's
+             after the return; a second LoadRecords from S:User-Startup replaces the table
 """
 import argparse, collections, hashlib, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
@@ -697,7 +701,8 @@ def t_profiles(args, d):
 
 
 def wav_left(path):
-    """(rate, left channel samples) of a 16-bit PCM WAV (RIFF sizes not used, as in tone)"""
+    """(rate, left channel samples, right channel samples) of a 16-bit PCM WAV (RIFF sizes not used, as
+    in tone)"""
     d = open(path, 'rb').read()
     check(d[:4] == b'RIFF' and d[8:12] == b'WAVE', 'Not analysed: no WAV header')
     _, ch, rate, _, _, bits = struct.unpack('<HHIIHH', d[20:36])
@@ -706,26 +711,67 @@ def wav_left(path):
         p += 8 + struct.unpack('<I', d[p + 4:p + 8])[0]
     raw = d[p + 8:]
     raw = raw[:len(raw) // (2 * ch) * 2 * ch]
-    return rate, struct.unpack('<%dh' % (len(raw) // 2), raw)[::ch]
+    a = struct.unpack('<%dh' % (len(raw) // 2), raw)
+    return rate, a[::ch], a[ch - 1::ch]
 
 
-def segment_a(rate, x, skip):
-    """bench/paulatest segment A on the left channel: the first stretch louder than 1000 after skip
-    seconds; its loop part (0.3 s to 3.3 s after the onset) -> (frequency, high-frequency ratio): the
+def peaks(rate, x, y, skip):
+    """(start sample, left peak, right peak) of each 10 ms window from skip seconds on"""
+    w = rate // 100
+    return [(i, max(abs(v) for v in x[i:i + w]), max(abs(v) for v in y[i:i + w]))
+            for i in range(int(skip * rate), min(len(x), len(y)) - w, w)]
+
+
+def played(seg):
+    """per sample: False inside a run of 20 or more equal samples (qemu's WAV holds such gaps when the
+    host is loaded: 0.27 s of one second beside other qemu runs, 2026-12-11)"""
+    p = [True] * len(seg)
+    i = 0
+    while i < len(seg):
+        j = i
+        while j + 1 < len(seg) and seg[j + 1] == seg[i]: j += 1
+        if j - i + 1 >= 20: p[i:j + 1] = [False] * (j - i + 1)
+        i = j + 1
+    return p
+
+
+def segment_a(rate, x, y, skip):
+    """bench/paulatest segment A on the left channel x: the first stretch louder than 1000 after skip
+    seconds, in a 10 ms window with the right channel y below 300 (the Mac's startup sounds, on both,
+    end later than skip when the host is loaded: at 4.75-8.5 s beside other qemu runs, 2026-12-11); its
+    loop part (0.3 s to 3.3 s after the onset) -> (frequency, high-frequency ratio): the
     energy of the first difference against the signal's, divided by that of a pure sine of the same
-    frequency (1.0 = a clean sine; resampling images and noise raise it, filters lower it)"""
+    frequency (1.0 = a clean sine; resampling images and noise raise it, filters lower it); both over
+    the samples played (played)"""
     import math
-    on = next((i for i in range(int(skip * rate), len(x)) if abs(x[i]) > 1000), None)
+    on = next((i for i, pl, pr in peaks(rate, x, y, skip) if pl > 1000 and pr < 300), None)
+    on = on if on is None else next(i for i in range(on, len(x)) if abs(x[i]) > 1000)
     check(on is not None, 'Not heard: segment A (left channel silent)')
     seg = x[on + int(0.3 * rate):on + int(3.3 * rate)]
     check(len(seg) > rate, 'Not complete: segment A in the WAV')
-    m = sum(seg) / len(seg)
+    p = played(seg)
+    n = sum(p)
+    check(n > rate, 'Not complete: segment A in the WAV, %d samples played' % n)
+    m = sum(v for v, q in zip(seg, p) if q) / n
     seg = [v - m for v in seg]
-    cross = sum(1 for i in range(1, len(seg)) if seg[i - 1] < 0 <= seg[i])
-    f = cross / (len(seg) / rate)
-    e = sum(v * v for v in seg)
-    ed = sum((seg[i] - seg[i - 1]) ** 2 for i in range(1, len(seg)))
+    pairs = [i for i in range(1, len(seg)) if p[i - 1] and p[i]]
+    f = sum(1 for i in pairs if seg[i - 1] < 0 <= seg[i]) / (n / rate)
+    e = sum(v * v for v, q in zip(seg, p) if q)
+    ed = sum((seg[i] - seg[i - 1]) ** 2 for i in pairs)
     return f, (ed / e) / (2 - 2 * math.cos(2 * math.pi * f / rate))
+
+
+def segment_f(rate, x):
+    """bench/paulatest segment F, the last sound on the left channel: its frequency in the second that
+    ends 0.5 s before its last sample louder than 1000, over the samples played (played)"""
+    last = next((i for i in range(len(x) - 1, -1, -1) if abs(x[i]) > 1000), None)
+    check(last is not None and last > int(2 * rate), 'Not heard: segment F (left channel silent)')
+    seg = x[last - int(1.5 * rate):last - int(0.5 * rate)]
+    p = played(seg)
+    n = sum(p)
+    check(n > 0.3 * rate, 'Not played: segment F, %d of %d samples in its last second' % (n, len(seg)))
+    m = sum(v for v, q in zip(seg, p) if q) / n
+    return sum(1 for i in range(1, len(seg)) if p[i - 1] and p[i] and seg[i - 1] - m < 0 <= seg[i] - m) / (n / rate)
 
 
 # seconds of the WAV before bench/paulatest: the Mac startup sounds end by 4.1 s; segment A starts once
@@ -739,7 +785,12 @@ def t_paula(args, d):
     S:User-Startup with qemu's WAV output. Segment A (channel 0, left, 554.2 Hz loop): Disabled silent
     on the left (audio.device in segment D still heard on the right); Minimum, Standard and Maximum at
     554.2 Hz (2 %), Maximum's filters lowering the high-frequency ratio below Minimum's; the CPU cost of
-    each level from the cartridge's log"""
+    each level from the cartridge's log. Segment F (channel 0 at period 80, below the real chip's DMA
+    limit of 124): 150 buffer ends of 2048 samples timed by ReadEClock give 3546895 / 80 = 44336 samples/s
+    at every level (10 %: the channel follows the wall clock within 50 ms, and a catch-up after a stall
+    of qemu's sound chip can join two buffer ends into one interrupt, -5.7 % seen beside other qemu runs),
+    its tone 692.8 Hz (2 %) in the WAV at Minimum, Standard and Maximum (a period raised to 124: 28604
+    samples/s, 447.0 Hz)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'paulatest'), 'c/paulatest')], ['paulatest'])
     names = ['Disabled', 'Minimum', 'Standard', 'Maximum']
     res = {}
@@ -756,26 +807,38 @@ def t_paula(args, d):
             m = q.wait_log(r'boot settings[^\n]*Paula (\w+)', 90)
             check(m and m.group(1) == names[lvl], 'Not set: Paula %s (%s)' % (names[lvl], m.group(0) if m else 'no line'))
             check(q.wait_log(r'\[pt\] E2 done', 180), 'Not played: paulatest (%s)' % names[lvl])
+            fm = q.wait_log(r'\[pt\] F done, ([0-9a-f]{8}) buffer ends in E-clock ([0-9a-f]{16}) to ([0-9a-f]{16}) at ([0-9a-f]{8}) Hz', 30)
+            check(fm, 'Not played: paulatest segment F (%s)' % names[lvl])
             c = q.wait_log(r'\[paula\] level %s: (\d+) per mille' % names[lvl], 10)
             check(c, 'Not measured: CPU cost of %s' % names[lvl])
             time.sleep(1)
             no_bad(q)
         os.remove(img)
-        rate, x = wav_left(wav)
+        rate, x, y = wav_left(wav)
         cost = int(c.group(1))
+        ends = int(fm.group(1), 16)
+        et = int(fm.group(3), 16) - int(fm.group(2), 16)
+        check(ends == 150 and et > 0, 'Not timed: segment F (%s), %d buffer ends in %d E-clocks' % (names[lvl], ends, et))
+        sps = ends * 2048 * int(fm.group(4), 16) / et
+        check(abs(sps - 44336.2) <= 44336.2 * 0.1, 'Not matched: %s period 80 at %.0f samples/s (44336)' % (names[lvl], sps))
         if lvl == 0:
-            late = x[int(PAULA_SKIP * rate):]
-            peak = max((abs(v) for v in late), default=0)
-            check(peak < 300, 'Not silent: Paula Disabled, left channel peak %d' % peak)
-            res[lvl] = (0, 0, cost)
+            # left alone (Paula's segments A, E2, F), or left at all once segment D's audio.device
+            # sound has begun on the right (the startup sounds, on both channels, are over by then)
+            pk = peaks(rate, x, y, PAULA_SKIP)
+            d0 = next((i for i, pl, pr in pk if pr > 300 and pl < 300), len(x))
+            peak = max((pl for i, pl, pr in pk if pr < 300 or i >= d0), default=0)
+            check(peak < 300, 'Not silent: Paula Disabled, left channel peak %d (sounds on both channels before segment D left out)' % peak)
+            res[lvl] = (0, 0, cost, sps, 0)
         else:
-            f, hf = segment_a(rate, x, PAULA_SKIP)
+            f, hf = segment_a(rate, x, y, PAULA_SKIP)
             check(abs(f - 554.2) <= 554.2 * 0.02, 'Not matched: %s pitch %.1f Hz (554.2 Hz)' % (names[lvl], f))
-            res[lvl] = (f, hf, cost)
+            ff = segment_f(rate, x)
+            check(abs(ff - 692.8) <= 692.8 * 0.02, 'Not matched: %s period 80 pitch %.1f Hz (692.8 Hz)' % (names[lvl], ff))
+            res[lvl] = (f, hf, cost, sps, ff)
     check(res[2][1] < res[1][1], 'Not resampled cleanly: Standard high-frequency ratio %.3f, Minimum %.3f' % (res[2][1], res[1][1]))
     check(res[3][1] < res[2][1], 'Not filtered: Maximum high-frequency ratio %.3f, Standard %.3f' % (res[3][1], res[2][1]))
-    return '; '.join('%s %s%d per mille' % (names[l], ('%.1f Hz hf %.3f, ' % res[l][:2]) if l else 'silent, ', res[l][2])
-                     for l in range(4))
+    return '; '.join('%s %s%d per mille, period 80 %.0f samples/s%s' % (names[l], ('%.1f Hz hf %.3f, ' % res[l][:2]) if l else 'silent, ',
+                     res[l][2], res[l][3], (' %.1f Hz' % res[l][4]) if l else '') for l in range(4))
 
 
 def tone(path):
@@ -1449,6 +1512,10 @@ def t_vbr0(args, d):
         check(m.group(1) == 'y', 'Not 0: VBR read back after MOVEC 0')
         check(m.group(2) == 'y', 'Not taken: TRAP #0 with the supervisor stack in page 0')
         check(m.group(4) == 'y', 'Not passed on: an A-line word that is no Line-A site, to the handler written at $28 (cart/cart.S aline_hook)')
+        c = q.wait_log(VBRTEST_CELLS, 30)
+        check(c, 'Not shown: the cells vbrtest reads')
+        before, during, after = vbrtest_cells(c)
+        check(before == during == after, 'Changed with no program records: the cells during VBR 0 (%s, %s, %s)' % (before, during, after))
         check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench after vbrtest')
         time.sleep(3)
         no_bad(q)
@@ -2966,13 +3033,25 @@ RAM_IMAGES = ('rom', 'bench', 'release', 'aros', 'macfs')
 
 
 RECORDS = ('; program records of the records test (tests/run.py t_records)\n'
-           'Turrican2.slave   Display Updates=Every Second Frame, Paula=Minimum ; a comment\n'
+           'Turrican2.slave   Display Updates=Every Second Frame, Paula=Maximum ; a comment\n'
            '"Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled\n'
-           'vbrtest  paula = maximum,  display   updates=every frame, chip set=aga, move16=enabled\r\n'
+           'vbrtest  paula = disabled,  display   updates=every frame, chip set=ocs, move16=disabled\r\n'
            'Speedball.slave Display Updates=Every Third Frame\n')
-RECORDS_WANT = ['Line 2: Turrican2.slave Display Updates=Every Second Frame, Paula=Minimum',
+RECORDS_WANT = ['Line 2: Turrican2.slave Display Updates=Every Second Frame, Paula=Maximum',
                 'Line 3: "Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled',
-                'Line 4: vbrtest Paula=Maximum, Display Updates=Every Frame, Chip Set=AGA, MOVE16=Enabled']
+                'Line 4: vbrtest Paula=Disabled, Display Updates=Every Frame, Chip Set=OCS, MOVE16=Disabled']
+# the takeover (cart/vbr.c rec_take): the cells bench/vbrtest reads (Display Updates, Paula, Chip Set, MOVE16) at the
+# -kernel bench's boot (render_div 1, Paula Minimum, the AGA build, MOVE16 on) and with each record
+RECORDS_BOOT = [1, 1, 2, 0]
+RECORDS_TAKE = [('WHDLoad Turrican2.Slave PRELOAD NoVBRMove', 'y', 'Turrican2.Slave', 2, 2, [2, 3, 2, 0]),
+                ('vbrtest', 'n', 'vbrtest', 4, 4, [1, 0, 0, 1])]
+VBRTEST_CELLS = r'\[vbrtest\] cells before (\w+) (\w+) (\w+) (\w+), during (\w+) (\w+) (\w+) (\w+), after (\w+) (\w+) (\w+) (\w+)'
+
+
+def vbrtest_cells(m):
+    """the cells of a "[vbrtest] cells" line: before, during VBR 0, after the return"""
+    v = [int(x, 16) for x in m.groups()]
+    return v[0:4], v[4:8], v[8:12]
 RECORDS_BAD = 'Not taken: ENV:Records line 5 (unknown value "Every Third Frame" of Display Updates (Every Frame, Every Second Frame))'
 
 
@@ -2981,13 +3060,18 @@ def t_records(args, d):
     its line into S:Startup-Sequence after the Assign of ENV:; ENVARC:Records with three records (a comment, a key in
     quotes, words in any case with runs of spaces, a CR LF line end) and a bad line; after the boot LoadRecords has
     named the bad line on the extension's console and HWProbe RECORDS lists the three as written; then from
-    S:User-Startup an ENV:Records of one record and LoadRecords again: HWProbe RECORDS lists that one (the table
-    replaced, the old one freed); Workbench, no [alert]/[exc]"""
-    us = ['MakeDir S:Probe', 'HWProbe RECORDS QUIET', 'Echo >ENV:Records "Other.slave Paula=Disabled"', 'C:LoadRecords',
+    S:User-Startup the takeover (cart/vbr.c rec_take): bench/vbrtest as C:WHDLoad with a Slave name that has a
+    record (its MOVEC rerouted, VBR 0 virtual) and as C:vbrtest, the command name of a record (VBR 0 for the CPU,
+    found by the tick): the cells hold the record's values during VBR 0 and the boot's after the return, the console
+    names each record applied and the return; then an ENV:Records of one record and LoadRecords again: HWProbe RECORDS
+    lists that one (the table replaced, the old one freed); Workbench, no [alert]/[exc]"""
+    us = ['MakeDir S:Probe', 'HWProbe RECORDS QUIET'] + [c for c, *_ in RECORDS_TAKE] + [
+          'Echo >ENV:Records "Other.slave Paula=Disabled"', 'C:LoadRecords',
           'HWProbe RECORDS TO=S:Probe/Records2.txt QUIET', 'HWProbe ECHO records done']
     rec = os.path.join(d, 'Records')
     with open(rec, 'w', newline='') as f: f.write(RECORDS)
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records')], us)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records'),
+                             (os.path.join(OUT, 'vbrtest'), 'c/WHDLoad'), (os.path.join(OUT, 'vbrtest'), 'c/vbrtest')], us)
     sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
     ss = os.path.join(d, 'Startup-Sequence')
     sh([XDF, hdf, 'read', 's/Startup-Sequence', ss])
@@ -3003,6 +3087,21 @@ def t_records(args, d):
         no_bad(q)
         log = q.log('A')
     check(RECORDS_BAD in log, 'Not named on the console: the bad line (%r)' % RECORDS_BAD)
+    runs = list(re.finditer(r'\[vbrtest\] VBR read 0: \w, trap on a page-0 stack: \w, MOVEC rerouted: (\w)', log))
+    cells = [vbrtest_cells(m) for m in re.finditer(VBRTEST_CELLS, log)]
+    check(len(runs) == len(RECORDS_TAKE) and len(cells) == len(RECORDS_TAKE),
+          'Not run: vbrtest %d times (%d results, %d cell lines)' % (len(RECORDS_TAKE), len(runs), len(cells)))
+    took = []
+    for (cmd, rer, key, line, n, want), m, (before, during, after) in zip(RECORDS_TAKE, runs, cells):
+        check(m.group(1) == rer, 'Not %s: the MOVEC to VBR of "%s"' % ('rerouted' if rer == 'y' else 'left to the CPU', cmd))
+        check(before == RECORDS_BOOT, 'Not the boot\'s: the cells before "%s" (%s)' % (cmd, before))
+        check(during == want, 'Not the record\'s: the cells during VBR 0 of "%s" (%s, want %s)' % (cmd, during, want))
+        check(after == RECORDS_BOOT, 'Not the boot\'s again: the cells after the return of "%s" (%s)' % (cmd, after))
+        said = '[vecs] program record %s (ENV:Records line %d): %d settings at the takeover' % (key, line, n)
+        check(said in log, 'Not on the console: %r' % said)
+        took.append('%s %s' % (key, '/'.join(map(str, during))))
+    check(log.count("[vecs] program record: the boot's values back at the return") == len(RECORDS_TAKE),
+          'Not %d: "the boot\'s values back" lines on the console' % len(RECORDS_TAKE))
     check(log.count('Not taken: ENV:Records') == 1, 'Not one: "Not taken" lines on the console (%d)' % log.count('Not taken: ENV:Records'))
     rep = {}
     for n in ('Records.txt', 'Records2.txt'):
@@ -3021,7 +3120,9 @@ def t_records(args, d):
     lr = open(os.path.join(OUT, 'LoadRecords'), 'rb').read()
     check(b'aosmac' not in lr.lower(), 'Found: "aosmac" in C:LoadRecords')
     os.remove(hdf)
-    return '3 records listed as written, the bad line named (line 5), the table replaced by a second run'
+    return ('3 records listed as written, the bad line named (line 5); at the takeover %s (cells Display Updates/Paula/'
+            'Chip Set/MOVE16), the boot\'s %s after each return; the table replaced by a second run'
+            % (', '.join(took), '/'.join(map(str, RECORDS_BOOT))))
 
 
 def hunk_mem(path):
