@@ -1710,6 +1710,8 @@ enum {
 	S_SPK_SHARE1, S_SPK_SHARE2,
 	/* G8: MOVE16 (diag.h D_MOVE16; SPEED's lores full frame and Mac.card fill and copy again with it off) */
 	S_DX_MOVE16, S_SPK_FULL_NOM16, S_SPI_R_FILL_NOM16, S_SPI_R_COPY_NOM16,
+	/* RAM 1: WAITTASK and ECHO (tests/run.py ramfree: waits for the desktop's process, says it is done) */
+	K_WAITTASK, S_WT_TASK, S_WT_LATE, S_WT_FOUND, K_ECHO,
 	S__COUNT
 };
 extern const char *const str_tab[S__COUNT];
