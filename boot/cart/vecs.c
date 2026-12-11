@@ -507,6 +507,7 @@ static void rnd_alloc(void), sig_alloc(void);
 static void fill_screen(u16 c12);
 static void clut_rgb332(void);
 static int clut_own;                /* AGA build, 8-bit DAFB video: the cartridge loads the CLUT itself */
+static u8 clut_dafb;                /* 8-bit DAFB video: clut_own follows the chip set (vecs_init, chip_live) */
 
 /* ---- per-tick service, called from l6_handler at IPL 6 ----
  * Returns the INTREQ bit to dispatch into exec now (5 VERTB, 3 PORTS, 13 EXTER), or -1. */
@@ -794,6 +795,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (vbr == 0 && vbr_whd_enter(pc)) vbr = (u32)vbr_tab;   /* WHDLoad: VBR 0 virtual (vbr.c) */
 		custom_rmode(vbr == 0 || vbr_virt0);
 		on0 = vbr == 0 || vbr_virt0;
+		if (on0 != rec_on) rec_take(on0, pc);   /* program records: a takeover on the real VBR 0 begins or ends (vbr.c) */
 		if (vbr == 0) { if (vbr_amiga) vbr_os = vbr_amiga; vbr_amiga = 0; }
 		else if (vbr != (u32)vbr_tab) {
 			vbr_adopt(vbr);
@@ -1892,6 +1894,18 @@ static COLD void boot_settings(void)
 	cpu_settings(f);
 }
 
+/* chip set changed while programs run (vbr.c rec_take: a program record's Chip Set at the takeover, the boot's at the
+ * return): what a start derives from the chip set follows (vecs_init): DENISEID, Lisa's BPLCON3/BPLCON4 when AGA comes
+ * in, and on 8-bit DAFB video who loads the CLUT (clut_own), with the RGB332 CLUT back for OCS and ECS */
+void chip_live(int set)
+{
+	int was = chip_aga;
+	chip_select(set);
+	CW(0x07C) = chip_aga ? 0x00F8 : chip_ecs ? 0xFFFC : 0x0009;
+	if (chip_aga && !was) { CW(0x106) = 0x0C00; CW(0x10C) = 0x0011; }
+	if (clut_dafb) { clut_own = chip_aga; if (!clut_own) clut_rgb332(); }
+}
+
 COLD void vecs_init(void)
 {
 	u32 i;
@@ -1925,7 +1939,7 @@ COLD void vecs_init(void)
 			 * HardwarePrivateEqu.a DAFB_VidBaseHi/Lo). */
 			*(volatile u32 *)0xF9800000 = ((fb - 0xF9000000u) >> 9) & 0xFFF;
 			*(volatile u32 *)0xF9800004 = ((fb - 0xF9000000u) >> 5) & 15;
-			if (fbdepth == 8) { clut_own = chip_aga; clut_mode = 1; clut_rgb332(); }
+			if (fbdepth == 8) { clut_dafb = 1; clut_own = chip_aga; clut_mode = 1; clut_rgb332(); }
 		}
 	}
 	RTGINFO[1] = fb; RTGINFO[2] = fbrow; RTGINFO[3] = fbw; RTGINFO[4] = fbh; RTGINFO[5] = fbdepth;   /* P96 Mac.card */
