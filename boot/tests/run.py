@@ -2618,6 +2618,26 @@ RAM_SETTLE = 20           # seconds from the Workbench process to the measuremen
 RAM_IMAGES = ('rom', 'bench', 'release', 'aros', 'macfs')
 
 
+def hunk_mem(path):
+    """the memory LoadSeg takes for an AmigaDOS load file (dos/doshunks.h HUNK_HEADER $3F3): per hunk its size plus 8
+    bytes (length and next-segment BPTR), rounded up to exec's 8-byte steps (HWProbe 283,900 -> 284,508 bytes of code
+    took 608 bytes more in ramfree)"""
+    b = open(path, 'rb').read()
+    check(struct.unpack('>I', b[:4])[0] == 0x3F3, 'Not a load file: %s' % path)
+    i = 4
+    while True:                                  # resident library names
+        n, = struct.unpack('>I', b[i:i + 4]); i += 4
+        if not n: break
+        i += 4 * n
+    first, last = struct.unpack('>II', b[i + 4:i + 12]); i += 12
+    total = 0
+    for k in range(last - first + 1):
+        v, = struct.unpack('>I', b[i:i + 4]); i += 4
+        if v >> 30 == 3: i += 4
+        total += ((v & 0x3FFFFFFF) * 4 + 8 + 7) & ~7
+    return total
+
+
 def ram_run(args, d, image):
     """one boot of the image to its desktop; S:RamFree (Run from S:User-Startup) waits for the process "Workbench"
     (HWProbe WAITTASK; under the AROS ROM the Workbook's process has that name too), RAM_SETTLE s more, then HWProbe
@@ -2672,7 +2692,10 @@ def ram_run(args, d, image):
     m = RAM_FREE.search(rep['System.txt'])
     check(m, 'Not found: the free memory line in S:Probe/System.txt of %s' % image)
     os.remove(img if single else hdf)
-    return {'free chip': int(m.group(1)), 'free fast': int(m.group(3)), 'largest fast': int(m.group(4))}
+    # free fast with HWProbe's own code added back (it lies in fast RAM while it measures), so a changed HWProbe
+    # leaves the figure as it was; its 32 KB stack (rt.S STK) and the background shell stay counted
+    return {'free chip': int(m.group(1)), 'free fast': int(m.group(3)) + hunk_mem(os.path.join(OUT, 'hwp', 'HWProbe')),
+            'largest fast': int(m.group(4))}
 
 
 def ram_reference():
@@ -2686,8 +2709,8 @@ def ram_reference():
 
 
 def t_ramfree(args, d):
-    """free RAM at the desktop of each image (RAM_IMAGES; ram_run): free chip, free fast and the largest fast block
-    (exec AvailMem) against tests/ref/ram.txt: a value below its reference by more than the reference's spread
+    """free RAM at the desktop of each image (RAM_IMAGES; ram_run): free chip, free fast (HWProbe's code added back)
+    and the largest fast block (exec AvailMem) against tests/ref/ram.txt: a value below its reference by more than the reference's spread
     fails; --update-refs runs each image RAM_RUNS times and stores the median and the spread;
     out/tests/ramfree/ram.txt holds every run's values and the reference"""
     runs = RAM_RUNS if args.update_refs else 1
