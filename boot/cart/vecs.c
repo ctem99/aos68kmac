@@ -1114,7 +1114,7 @@ static void cart_state(void)
 /* qemu -kernel bench, first start: qemu loaded the block at $F00000 and runs with the MMU off. The
  * bootinfo goes into the handoff page (its RAM at $1000000 becomes fast RAM), the layout keeps the
  * block where it is (memmap.h MMP_FIXED), and the boot tables at $F53000 map it at its own address. */
-static void kernel_layout(void)
+static COLD void kernel_layout(void)
 {
 	struct mm_par par;
 	struct mm_tab t;
@@ -1169,12 +1169,11 @@ static COLD int boot_tables(struct mm_rec *r)
  * read those zeros: the zero page is clear then (stage 2 clears the block, mmu_enable the page, which the full tables
  * keep read only up to the reset; exec's first write to a page with nothing behind it, "move.b #1,$DA8000", comes
  * after the sum and after this hook). */
-static const char give_noroom[] = "[vecs] pages of the block kept: no extent left";
+static const char give_noroom[] = "[vecs] no extent left: pages kept";
 static COLD void give_pages(const u32 *pages)
 {
 	struct mm_rec *r = MREC;
 	u32 i, n;
-	for (i = 0; i < 8; i++) if (r->give[i]) return;          /* given already (the record of an earlier start) */
 	for (i = 0; i < 8; i++) r->give[i] = pages[i];
 	if (!(n = mm_give(r))) return;
 	if (n == MM_GIVEFULL) {
@@ -1189,17 +1188,17 @@ static COLD void give_pages(const u32 *pages)
 /* cart.S goaway (ColdReboot, CrashReset): IPL 7, the data cache pushed and off, on istack (the stack of the caller may
  * lie in the lent pages). The boot tables lent to fast RAM (memmap.h mm_give, MMX_LENT) built again in their pages,
  * through the full tables (their root loaded: a program may have put tables of its own in, which map goaway's code but
- * need not map the lent pages), their root left in the record for goaway; the tables in use are never written.
- * lent_on: add_fast_ram found the lent pages mapped, the full tables are on; before that the boot tables are as built.
- * A floppy image kept across the ColdReboot never lies there: it (901,120 bytes) does not fit in their 16 KB. */
-static u32 lent_on;
+ * need not map the lent pages); the record's root (boot_root) is theirs. The tables in use are never written.
+ * lent_w: their fast RAM address, set by add_fast_ram once the full tables map them (0 before: the boot tables are as
+ * built). A floppy image kept across the ColdReboot never lies there: it (901,120 bytes) does not fit in their 16 KB. */
+static u32 lent_w;
 COLD void boot_rebuild(void)
 {
 	struct mm_rec *r = MREC;
 	struct mm_tab t;
-	if (!lent_on) return;
+	if (!lent_w) return;
 	__asm__ volatile("movec %0, %%srp\n\tpflusha\n\tnop" :: "d"(MM_BPHYS(r, MM_FULL_TAB)) : "memory");
-	mm_tab_init(&t, mm_boot_w(r), MM_BPHYS(r, MM_BOOT_TAB), MM_FULL_TAB - MM_BOOT_TAB);
+	mm_tab_init(&t, lent_w, MM_BPHYS(r, MM_BOOT_TAB), MM_FULL_TAB - MM_BOOT_TAB);
 	mm_build(&t, r, 0, 0, MM_CB);    /* fits: this layout's boot tables were built there before */
 }
 
@@ -1213,7 +1212,7 @@ COLD void boot_rebuild(void)
 /* the RAM layout's word of HWX (memmap.h MM_HWX7; 0 without HWX: the -kernel bench) */
 static u32 hwx7(void) { return *MM_HWX_MAGIC == 0x414F5358 ? *MM_HWX7 : 0; }
 static struct mm_rec relaid HIBSS;
-static void relayout(u32 chip, u32 p96)
+static COLD void relayout(u32 chip, u32 p96)
 {
 	struct mm_rec *r = MREC;
 	struct mm_par par;
@@ -1630,20 +1629,20 @@ struct mem_info {
 	u32 part_n, part_lo[MI_PARTS], part_hi[MI_PARTS], part_kind[MI_PARTS];
 };
 struct mem_info mem_info;
-static void mi_add(u32 lo, u32 hi, u32 used)
+static COLD void mi_add(u32 lo, u32 hi, u32 used)
 {
 	struct mem_info *m = &mem_info;
 	if (m->n < MI_MAX) { m->lo[m->n] = lo; m->hi[m->n] = hi; m->used[m->n] = used; m->n++; }
 	m->fast_max += hi - lo;
 	m->fast_used += used;
 }
-static void mi_part(u32 lo, u32 hi, u32 kind)
+static COLD void mi_part(u32 lo, u32 hi, u32 kind)
 {
 	struct mem_info *m = &mem_info;
 	if (hi > lo && m->part_n < MI_PARTS) { m->part_lo[m->part_n] = lo; m->part_hi[m->part_n] = hi; m->part_kind[m->part_n] = kind; m->part_n++; }
 }
 /* logical [lo, hi) of fast RAM: its physical pieces as parts of kind k */
-static void mi_phys(u32 lo, u32 hi, u32 k)
+static COLD void mi_phys(u32 lo, u32 hi, u32 k)
 {
 	u32 i;
 	for (i = 0; i < MREC->n; i++) {
@@ -1657,7 +1656,7 @@ static void mi_phys(u32 lo, u32 hi, u32 k)
 }
 /* the physical parts that are not chip, block, frame buffer or fast RAM: RAM the layout leaves alone
  * (outside the region, or past the table room) */
-static void mi_unmapped(void)
+static COLD void mi_unmapped(void)
 {
 	struct mem_info *m = &mem_info;
 	u32 c, n = m->part_n, i, a, e;
@@ -1676,7 +1675,7 @@ static void mi_unmapped(void)
 		}
 	}
 }
-static void add_fast_ram(void)
+static COLD void add_fast_ram(void)
 {
 	const struct mm_rec *r = MREC;
 	u32 eb = *(volatile u32 *)4, n, total = 0, ext, a, i, b = r->block;
@@ -1687,14 +1686,14 @@ static void add_fast_ram(void)
 	mem_info.n = 0; mem_info.fast_max = 0; mem_info.fast_used = 0; mem_info.part_n = 0;
 	if (r->ext || ext) mi_add(EXT_LO, EXT_LO + (r->ext > ext ? r->ext : ext), ext);
 	/* the logical fast RAM ranges: extents merged where their logical addresses meet */
-	fr_n = 0; lent_on = 0;
+	fr_n = 0; lent_w = 0;
 	for (i = 0; i < r->n; i++) {
 		const struct mm_ext *x = &r->x[i];
 		if (x->kind == MMX_LENT) {                   /* mapped first above 16 MB (memmap.h mm_build): whole */
 			if (mmu_mapped[i] < x->len || fr_n == MAXFR) continue;
-			lent_on = 1;
+			lent_w = x->log;
 		} else if (x->kind != MMX_FAST || !mmu_mapped[i]) continue;
-		if (fr_n && fr_hi[fr_n - 1] == x->log && !lent_on) fr_hi[fr_n - 1] += mmu_mapped[i];
+		if (fr_n && fr_hi[fr_n - 1] == x->log && !lent_w) fr_hi[fr_n - 1] += mmu_mapped[i];
 		else if (fr_n < MAXFR) { fr_lo[fr_n] = x->log; fr_hi[fr_n] = x->log + mmu_mapped[i]; fr_n++; }
 	}
 	res_n = 0;
@@ -1724,7 +1723,7 @@ static void add_fast_ram(void)
 				mi_phys(lo, lo + take, MI_FAST);
 				mi_phys(lo + take, hi, MI_NOTUSED);
 				if (take) {
-					add_mem(lo, take, lent_on && k == fr_n - 1 ? (u32)-6 : 0);   /* the lent boot tables: the last range */
+					add_mem(lo, take, lent_w && k == fr_n - 1 ? (u32)-6 : 0);   /* the lent boot tables: the last range */
 					puts_("[vecs] fast RAM $"); hex(lo, 8); puts_("-$"); hex(lo + take - 1, 8); puts_(" ("); dec_(take >> 10); puts_(" KB)\n");
 					total += take; ranges++;
 				}
@@ -1742,7 +1741,7 @@ static void add_fast_ram(void)
 			mi_part(r->x[i].phys + (s - r->x[i].log), r->x[i].phys + r->x[i].len, MI_KICKSTART);
 		}
 	mi_part(b, MM_BPHYS(r, MM_BOOT_TAB), MI_EXTENSION);
-	mi_part(MM_BPHYS(r, lent_on ? MM_FULL_TAB : MM_BOOT_TAB), MM_BPHYS(r, MM_HANDOFF), MI_MMU);
+	mi_part(MM_BPHYS(r, lent_w ? MM_FULL_TAB : MM_BOOT_TAB), MM_BPHYS(r, MM_HANDOFF), MI_MMU);
 	mi_part(MM_BPHYS(r, MM_HANDOFF), MM_BPHYS(r, MM_KS), MI_HANDOFF);
 	mi_phys(EXT_LO, EXT_LO + ext, MI_FAST);
 	mi_phys(EXT_LO + ext, EXT_HI, MI_NOTUSED);

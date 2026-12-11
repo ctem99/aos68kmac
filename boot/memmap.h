@@ -233,7 +233,7 @@ MM_FN u32 mm_pool_sum(const u32 *p, int n) { u32 s = 0; int i; for (i = 0; i < n
 /* Lay out AmigaOS's memory in the physical RAM ranges ck[0..nck) (start, size; ascending, page
  * aligned). Returns MME_OK, MME_NORAM (the region cannot hold chip RAM and the block) or MME_ALIAS
  * (top placement: the cold start's switch page would lie in the Amiga hardware area). */
-MM_FN __attribute__((cold)) int mm_layout(struct mm_rec *r, const u32 *ck, int nck, const struct mm_par *par)
+MM_FN int mm_layout(struct mm_rec *r, const u32 *ck, int nck, const struct mm_par *par)
 {
 	u32 p[32], area[4][2], chip = par->chip, b, lo, hi, a, j, k, na = 0, cs, view;
 	int n = 0, i;
@@ -340,39 +340,41 @@ MM_FN __attribute__((cold)) int mm_layout(struct mm_rec *r, const u32 *ck, int n
 MM_FN int mm_is_lent(u32 i) { return i - MM_LENT_PG < MM_LENT_N; }
 MM_FN __attribute__((cold)) u32 mm_give(struct mm_rec *r)
 {
-	u32 i, n = 0, nl = 0, runs = 0, first = 256, prev = 0, k, log = MM_LOW16, e, a;
+	u32 i, n = 0, runs = 0, first = 0, g, p = 0, log = MM_LOW16, e, a;
 	struct mm_ext *x, *end = r->x + r->n;
-	for (i = 0; i < 256; i++) {
-		k = !MM_GIVEN(r, i) ? 1 : mm_is_lent(i) ? 3 : 2;
-		if (k != 1 && first == 256) first = i;
-		if (first < 256 && k != prev) runs++;           /* each run of one kind: one extent at most */
-		if (first < 256) prev = k;
-		n += k == 2; nl += k == 3;
+	for (i = 0; i < 256; i++, p = g) {
+		g = MM_GIVEN(r, i);
+		if (g && !n) first = i;
+		runs += g & ~p;
+		n += g;
 	}
-	if (first == 256) return 0;
-	if (r->n + runs > MM_MAXX) return MM_GIVEFULL;
+	if (!n) return 0;
+	if (r->n + 2 * runs + 1 > MM_MAXX) return MM_GIVEFULL;   /* a run: a fast extent, the block's after it; the lent */
 	for (x = r->x; x < end; x++) {
 		if (x->kind == MMX_BLOCK) x->len = first << 12;       /* the block below the first page given; the rest below */
 		if (x->kind == MMX_FAST && x->log + x->len > log) log = x->log + x->len;
 	}
-	e = log + ((n + nl) << 12);
+	e = log + (n << 12);
 	for (x = r->x; x < end; x++) if (x->log < e && x->log + x->len > log) log = 0;
-	for (a = MM_BLOCK + (first << 12), i = first; i < 256; i++, a += 0x1000)
-		if (!MM_GIVEN(r, i)) mm_add(r, a, MM_BPHYS(r, a), 0x1000, MMX_BLOCK);
-		else if (log && !mm_is_lent(i)) { mm_add(r, log, MM_BPHYS(r, a), 0x1000, MMX_FAST); log += 0x1000; }
-	if (log && nl) mm_add(r, log, MM_BPHYS(r, MM_BOOT_TAB), nl << 12, MMX_LENT);   /* the last extent */
-	return n + nl;
+	if (!log) r->give[MM_LENT_PG / 32] &= ~MM_LENT_BITS;          /* boot tables not lent: in the block as before */
+	for (a = MM_BLOCK + (first << 12), i = first; i < 256; i++, a += 0x1000) {
+		e = MM_BPHYS(r, a);
+		if (!MM_GIVEN(r, i)) mm_add(r, a, e, 0x1000, MMX_BLOCK);
+		else if (log && !mm_is_lent(i)) { mm_add(r, log, e, 0x1000, MMX_FAST); log += 0x1000; }
+	}
+	if (MM_GIVEN(r, MM_LENT_PG)) mm_add(r, log, MM_BPHYS(r, MM_BOOT_TAB), MM_LENT_N << 12, MMX_LENT);   /* the last extent */
+	return n;
 }
 
-/* the logical address at which the CPU writes the boot tables under the full tables: their lent pages' fast RAM
- * address (the extent MMX_LENT), else MM_BOOT_TAB (mm_give) */
+/* the boot tables lent (mm_give: their bits in give[] and the extent MMX_LENT go together); the logical address at
+ * which the CPU writes them under the full tables: their fast RAM address, else MM_BOOT_TAB */
+#define mm_lent(r) MM_GIVEN(r, MM_LENT_PG)
 MM_FN u32 mm_boot_w(const struct mm_rec *r)
 {
 	u32 i;
 	for (i = 0; i < r->n; i++) if (r->x[i].kind == MMX_LENT) return r->x[i].log;
 	return MM_BOOT_TAB;
 }
-#define mm_lent(r) (mm_boot_w(r) != MM_BOOT_TAB)
 
 /* physical address of logical a, 0xFFFFFFFF when nothing is behind it */
 MM_FN u32 mm_phys(const struct mm_rec *r, u32 a)
@@ -447,7 +449,7 @@ MM_FN u32 mm_map(struct mm_tab *t, u32 log, u32 phys, u32 len, u32 attr)
 
 /* every page of [lo, hi) with no descriptor yet: the zero page (attr); whole empty spans share one
  * page table */
-MM_FN __attribute__((cold)) int mm_void(struct mm_tab *t, u32 lo, u32 hi, u32 zero, u32 attr)
+MM_FN int mm_void(struct mm_tab *t, u32 lo, u32 hi, u32 zero, u32 attr)
 {
 	volatile u32 *root = (volatile u32 *)t->w;
 	u32 a, i;
@@ -483,7 +485,7 @@ MM_FN __attribute__((cold)) int mm_void(struct mm_tab *t, u32 lo, u32 hi, u32 ze
  * cartridge adds its write protection). mapped[]: bytes mapped per extent (full tables; may be 0).
  * ram: the attributes of the extents' pages (MM_CB; the full tables: MM_WT for the write-through
  * CPU Caches settings, cart/chip.c cache_mode). Returns MME_OK or MME_FULL (the area ran out: extents above 16 MB cut short). */
-MM_FN __attribute__((cold)) int mm_build(struct mm_tab *t, const struct mm_rec *r, int full, u32 *mapped, u32 ram)
+MM_FN int mm_build(struct mm_tab *t, const struct mm_rec *r, int full, u32 *mapped, u32 ram)
 {
 	u32 i, m, k, tab = full && mm_lent(r) ? MM_FULL_TAB : MM_BOOT_TAB;   /* lent boot tables: the zero page (mm_give) */
 	int res = MME_OK;
