@@ -142,17 +142,17 @@ RELEASE=1 (nm):
 
 | Address | Part | Development | RELEASE=1 |
 |---|---|---|---|
-| $F00000 | cartridge code and constants (cart_start to ks_data) | 177,736 | 157,772 |
+| $F00000 | cartridge code and constants (cart_start to ks_data) | 178,920 | 158,812 |
 | | the ROM data area (ks_data, filled at image time) | 480 | 480 |
 | | data (cart_data to cart_data_end, .cartbss with it) | 412 | 388 |
-| | bss (to cart_bss_end) | 41,640 | 39,832 |
+| | bss (to cart_bss_end) | 41,656 | 39,832 |
 | | data copy for ColdReboot (cart_copy) | 400 | 376 |
 | | RAM log ring (blog_buf, vecs.h BLOG_SIZE) | 32,768 | 32,768 |
 | | crash record (crash_buf, crash.c struct crec) | 16,448 | 16,448 |
-| | alignment (16-byte steps, then to the page) | 436 | 1,768 |
-| $F42000 (RELEASE=1 $F3D000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
-| $F43000 (RELEASE=1 $F3E000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
-| $F44000 (RELEASE=1 $F3F000) | pages holding nothing, up to $F4D000 | 36,864 (9 pages) | 57,344 (14 pages) |
+| | alignment (16-byte steps, then to the page) | 3,332 | 728 |
+| $F43000 (RELEASE=1 $F3D000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
+| $F44000 (RELEASE=1 $F3E000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
+| $F45000 (RELEASE=1 $F3F000) | pages holding nothing, up to $F4D000 | 32,768 (8 pages) | 57,344 (14 pages) |
 | $F4D000 | .hibss (vecs.h HIBSS), of 3,072 | 2,988 | 2,988 |
 | $F4DC00 | the Mac ROM's exception vectors (memmap.h MM_ROMVEC) | 1,024 | 1,024 |
 | $F4E000 | custom chip cells, CIA-A cells, CIA-B cells, zero page, scratch page | 20,480 | 20,480 |
