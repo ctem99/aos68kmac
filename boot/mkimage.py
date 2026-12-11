@@ -5,7 +5,7 @@ Layout (absolute blocks):
   0        DDM (from the donor disk, sbBlkCount updated)
   1..63    partition map: Apple_partition_map, Apple_Driver (donor), Apple_HFS, payload
   64..95   driver partition "Macintosh" (Apple_Driver): macdrv/macdrv.S, or the driver of a donor disk
-  96..     Apple_HFS "aosmac68k" (hformat'ed, boot blocks = stage1.bin; the invisible file "Loader" is a
+  96..     Apple_HFS "aosmac68k" (hfswrite.py, boot blocks = stage1.bin; the invisible file "Loader" is a
            copy of stage 2 alone, read by stage 1 through the boot drive's driver when the SCSI Manager
            read of the payload fails)
   ...      "aosmac68k payload" (stage2 + cartridge + Kickstart), read by stage 1 with SCSI READ(10);
@@ -15,11 +15,20 @@ Layout (absolute blocks):
            only by "Save" in the Early Startup Control (cart/bootmenu/)
 
 usage: mkimage.py driver stage1.bin stage2.bin cart.bin ks.rom alloc_bytes out.hda [amiga_partition.hdf] [--release]
-                  [--menu bootmenu.mod] [--hwtest hwtest.img]
+                  [--menu bootmenu.mod] [--hwtest hwtest.img] [--ext ext.rom]
+       mkimage.py --romdata ks.rom out.bin [--ext ext.rom]
 
 driver: the driver binary (out/macdrv.bin); or a disk image with a driver descriptor map whose driver
 partition starts at block 64 (a donor disk, e.g. the A/UX 3.1 disk), copied with its map entry.
 Python: build_image() and the helpers below take the same inputs (mkcd.py uses them).
+
+ROM data (rom_data): what the cartridge takes from the ROM is made here, at image time, from the ROM given, so
+that cart.bin is the same whatever ROM it is built with (tests/romfree.py): the Kickstart write sites of vecs.c
+patch_plain and ks_aline (tests/kssites.py tables: none for a ROM other than Kickstart 40.063, the AROS ROM) and
+where topaz 8 lies for the status overlay (fontgen.py location). They go into the cartridge's ROM data area
+(cart/link.ld ks_data, named by the cartridge's header at +$12: its start and end, cart.S ks_data_slot; zeros in
+cart.bin) in the payload; stage 2 copies them with the cartridge into the block. --romdata writes the same bytes
+to a file: the -kernel bench (out/vecs.elf, cart/link_kernel.ld), which has no payload, links them in.
 
 --hwtest: the hardware test program (hwtest/, image made by hwtest/mkimg.py) after the menu module in
 the AOS31_Payload partition; stage 2 reads it from there when D or F is held at the Mac startup or the
@@ -41,7 +50,11 @@ Partition entry layout: Inside Macintosh: Devices, "Partition Map Entry" (pmSig 
 pmPyPartStart 8, pmPartBlkCnt 12, pmPartName 16, pmParType 48, pmLgDataStart 80, pmDataCnt 84,
 pmPartStatus 88). DDM: sbSig 'ER', sbBlkSize 2, sbBlkCount 4.
 """
-import os, struct, subprocess, sys, tempfile
+import os, struct, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import hfswrite as HW
 
 B = 512
 HFS_START, HFS_BLOCKS = 96, 8192          # 4 MB HFS partition
@@ -49,6 +62,8 @@ DRV_START, DRV_BLOCKS = 64, 32            # driver partition
 PROFILE_ROOM = 0x18000      # after the payload: buffers of the Mac profile (s2prof.c), part of stage 1's allocation
 RESERVED = 11               # 8 profiles, module table, report table, boot settings
 SCRATCH_BLOCKS = 1024       # report.h RPT_SCRATCH_BLOCKS: the write tests' scratch area
+KSD_SLOT = 0x12             # cart.S ks_data_slot: the ROM data area's start and end ($F00012, $F00016)
+CART = 0x00F00000           # the cartridge's address (cart/link.ld)
 
 
 def rd(p):
@@ -181,33 +196,24 @@ def hfs_extent(vol, name):
     raise SystemExit('%s: not found in the catalog' % name)
 
 
-def hfs_volume(s1, name, profile_always=False, hfs_blocks=HFS_BLOCKS, hfs_start=HFS_START, loader=None):
-    """(HFS volume with the reserved report files and the boot blocks s1, report table block) (report.h,
-    docs/diagnostics.md "Machine reports"). hfsutils keeps its mount state in $HOME/.hcwd: HOME is the temporary
-    directory, so parallel builds do not share it. Report file blocks are absolute: hfs_start + block.
-    loader: stage 2 alone (whole blocks), stored as the invisible file "Loader" (stage1.S fallback; its
-    extent: hfs_extent(hfs, 'Loader'))."""
-    with tempfile.TemporaryDirectory() as td:
-        hp = os.path.join(td, 'v.hfs')
-        with open(hp, 'wb') as f: f.truncate(hfs_blocks * B)
-        env = dict(os.environ, HOME=td)
-        def hfsu(*a): subprocess.run(list(a), check=True, stdout=subprocess.DEVNULL, env=env)
-        hfsu('hformat', '-l', name.decode(), hp)
-        hfsu('hmount', hp)
-        for kind, fname, size, slots, top in REPORTS:
-            lp = os.path.join(td, 'f%d' % kind)
-            with open(lp, 'wb') as f: f.write(text_file(size, slots, top) if top is not None else bytes(size))
-            hfsu('hcopy', '-r', lp, ':' + fname)
-            if top is not None: hfsu('hattrib', '-t', 'TEXT', '-c', 'ttxt', ':' + fname)
-        if loader is not None:
-            lp = os.path.join(td, 'loader')
-            with open(lp, 'wb') as f: f.write(loader)
-            hfsu('hcopy', '-r', lp, ':Loader')
-            hfsu('hattrib', '+i', ':Loader')
-        hfsu('humount')
-        hfs = bytearray(rd(hp))
-    assert hfs[0x400:0x402] == b'BD', 'hformat produced no HFS MDB'
-    hfs[0:1024] = s1
+def hfs_files(loader=None):
+    """the files of the HFS volume in order (hfswrite.File): the report files (text files TEXT/ttxt, binary
+    ones ????/UNIX, as hcopy -r and hattrib made them), then "Loader" (stage 2 alone, whole blocks;
+    invisible) when loader is given"""
+    fs = []
+    for kind, fname, size, slots, top in REPORTS:
+        if top is not None:
+            fs.append(HW.File(fname.encode('mac_roman'), text_file(size, slots, top), b'TEXT', b'ttxt'))
+        else:
+            fs.append(HW.File(fname.encode('mac_roman'), bytes(size)))
+    if loader is not None:
+        fs.append(HW.File(b'Loader', loader, flags=HW.INVISIBLE))
+    return fs
+
+
+def report_table(hfs, profile_always=False, hfs_start=HFS_START, hfs_blocks=HFS_BLOCKS):
+    """the report table block (report.h, docs/diagnostics.md "Machine reports") of the HFS volume hfs: each
+    report file's extent as absolute blocks (hfs_start + block)"""
     rpt = bytearray(B)
     struct.pack_into('>8I', rpt, 0, 0x52505454, 1, len(REPORTS), 1 if profile_always else 0, hfs_start, hfs_blocks, 0, 0)
     for i, (kind, fname, size, slots, top) in enumerate(REPORTS):
@@ -216,7 +222,18 @@ def hfs_volume(s1, name, profile_always=False, hfs_blocks=HFS_BLOCKS, hfs_start=
         struct.pack_into('>4I', rpt, 32 + 48 * i, hfs_start + st, cnt, slots, kind)
         rpt[32 + 48 * i + 16:32 + 48 * i + 16 + len(fname)] = fname.encode('ascii')
     struct.pack_into('>I', rpt, 508, ~sum(struct.unpack('>127I', rpt[:508])) & 0xFFFFFFFF)
-    return hfs, rpt
+    return rpt
+
+
+def hfs_volume(s1, name, profile_always=False, hfs_blocks=HFS_BLOCKS, hfs_start=HFS_START, loader=None):
+    """(HFS volume with the reserved report files and the boot blocks s1, report table block) (report.h,
+    docs/diagnostics.md "Machine reports"), written by hfswrite.py inside this process. Report file blocks
+    are absolute: hfs_start + block. loader: stage 2 alone (whole blocks), stored as the invisible file
+    "Loader" (stage1.S fallback; its extent: hfs_extent(hfs, 'Loader'))."""
+    hfs = HW.volume(hfs_blocks, name, hfs_files(loader))
+    assert hfs[0x400:0x402] == b'BD', 'no HFS MDB'
+    hfs[0:1024] = s1
+    return hfs, report_table(hfs, profile_always, hfs_start, hfs_blocks)
 
 
 def hw_room(hw):
@@ -231,11 +248,38 @@ def hw_room(hw):
     return (32 + code + max(4 * nrel, bss) + 4095) & ~4095
 
 
+def rom_data(ks):
+    """the cartridge's ROM data from the ROM image ks (512K; 1M: with the extension image after it), as cart/vecs.c
+    struct ks_data: topaz 8's TextFont, tf_CharData and tf_Modulo (fontgen.py location); the sites' count and the
+    image's checksum longword, the Line-A sites' count and KS_AL_SUM, the offset of ks_al in tab (tests/kssites.py
+    tables); then tab: ks_site, ks_al"""
+    if os.path.join(HERE, 'tests') not in sys.path: sys.path.insert(1, os.path.join(HERE, 'tests'))
+    import fontgen, kssites
+    rom, ext = bytes(ks[:0x80000]), bytes(ks[0x80000:]) or None
+    tf, data, mod = fontgen.location(rom, ext)
+    sn, ssum, site, an, asum, al = kssites.tables(rom)
+    return struct.pack('>IIIIIHHHH', tf, data, mod, ssum, asum, sn, an, len(site), 0) + site + al
+
+
+def cart_rom_data(cart, ks):
+    """cart with the ROM data of ks in its ROM data area (cart.S ks_data_slot), which cart.bin holds as zeros"""
+    a, e = struct.unpack_from('>II', cart, KSD_SLOT)
+    o, n = a - CART, e - a
+    assert KSD_SLOT + 8 <= o and 0 < n and o + n <= len(cart) and not any(cart[o:o + n]), \
+        'cartridge: no empty ROM data area at the start and end its header names at +$12 (cart.S ks_data_slot)'
+    d = rom_data(ks)
+    assert len(d) <= n, 'ROM data %d bytes, the cartridge has room for %d (cart/link.ld ks_data)' % (len(d), n)
+    c = bytearray(cart)
+    c[o:o + len(d)] = d
+    return c
+
+
 def payload(s2, cart, ks, alloc, hw=b''):
     """stage 2, then the cartridge and Kickstart after stage 2's bss (so stage 2's variables never overlap
     them); the header fields of stage2.S filled (cfg_lba and the hardware test's block later). Stage 1's
     allocation (header +8) holds the payload, the Mac profile's buffers after it and the room of the
-    hardware test image hw after those. Returns (bytearray, cart_off, ks_off)."""
+    hardware test image hw after those. The cartridge gets the ROM data of ks (cart_rom_data). Returns (bytearray,
+    cart_off, ks_off)."""
     assert s2[4:8] == b'AOSB', 'stage2 header magic'
     # 512K, or 1M: a ROM with an extension image (the AROS ROM: aros-rom.bin, then aros-ext.bin, which stage 2 maps at
     # $E00000; mkimage.py --ext)
@@ -245,7 +289,7 @@ def payload(s2, cart, ks, alloc, hw=b''):
     assert len(s2) <= cart_off
     p = bytearray(cart_off)
     p[:len(s2)] = s2
-    p += pad4(cart)
+    p += pad4(cart_rom_data(cart, ks))
     ks_off = len(p)
     p += ks
     hw_off = ((len(p) + 15) & ~15) + PROFILE_ROOM
@@ -395,6 +439,13 @@ def build_image(driver, s1, s2, cart, ks, alloc, out=None, amiga=None, release=F
 def main(argv):
     release = '--release' in argv
     argv = list(argv)
+    if argv[1:2] == ['--romdata']:
+        ext = rd(argv[argv.index('--ext') + 1]) if '--ext' in argv else b''
+        d = rom_data(rd(argv[2]) + ext)
+        with open(argv[3], 'wb') as f: f.write(d)
+        print('ROM data %s: %d bytes, %d sites, %d Line-A sites' % (argv[3], len(d), struct.unpack_from('>H', d, 20)[0],
+                                                                     struct.unpack_from('>H', d, 22)[0]))
+        return
     menu = None
     if '--menu' in argv:
         i = argv.index('--menu')
