@@ -37,7 +37,7 @@ The parts that run after the takeover: cartridge.md "Cartridge".
 The disk is safe on every 68k Mac and emulator that starts from it. The gate (gate.c) runs before any
 68020 instruction and before any hardware access: it reads low memory, the ROM and Gestalt (only where
 the ROM has the trap), and writes RAM and the frame buffer the ROM set up. On a machine outside the
-supported family it draws, in Kickstart's topaz 8 (fontgen.py), a box in the middle of the screen:
+supported family it draws, in Kickstart's topaz 8, a box in the middle of the screen:
 
     Macintosh IIci is not supported yet.
     Startup continues with the next disk.
@@ -59,6 +59,9 @@ HFS volume) and starts from the next startup device, as with a disk that does no
   on another bus), stage 1 reads only stage 2 from "Loader" through the boot drive's driver; on the
   supported family the gate then shows "Not read: Kickstart (SCSI Manager error n)." with n: 101
   NewPtr, 102 SCSIGet, 103 SCSISelect, 104 SCSI command/read, 105 SCSI status, 106 payload magic.
+- Font: a table in stage 2's own bytes (gate.c gate_font, 95 characters of 8 bytes; stage2.S header +60 gives its
+  offset), zeros in stage2.bin. mkimage.py fills it at image time with topaz 8 of the ROM the image is made with
+  (rom_parts, fontgen.py glyphs), in the payload's stage 2 and in "Loader", so the fallback has it as well.
 - Status for test beds: ApplScratch $A78 holds 'S1' and stage 1's error, then 'S2' and the gate's
   status (1 identified, 2 supported, 3 restart for 32-bit addressing, 4 message, 5 Kickstart not read,
   6 returned, 7 returned with the Mac profile, 8 precondition failed, 9 takeover); $A7C the Gestalt
@@ -130,7 +133,8 @@ A boot # that keeps counting up means exec is rebooting itself; [exc] / [alert] 
 
 ## Shut Down
 
-`make shutdown` builds out/ShutDown; `python3 -I amiga/install.py <hdf>` puts it on a Workbench
+`make shutdown` builds out/ShutDown (with O=, in that directory: out/release/ShutDown for "make RELEASE=1 parts");
+`python3 -I amiga/install.py <hdf> [--build <dir>]` puts it on a Workbench
 volume as C:ShutDown and as the Workbench tool "Shut Down" in the root drawer. It flushes and
 inhibits every disk filesystem, then switches the Mac off through VIA2 port B bit 2 (soft power,
 as Linux via_shutdown and qemu's q800). A Mac without soft power shows a plain screen with
