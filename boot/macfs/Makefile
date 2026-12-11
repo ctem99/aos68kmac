@@ -5,8 +5,9 @@ CC      = m68k-elf-gcc
 LD      = m68k-elf-ld
 O      ?= ../out/macfs
 OS31SRC ?= /Volumes/osport/resources/os/src/amigaos/amiga-os-src-3.1
-# -fno-auto-inc-dec: the m68k-elf-gcc 16.2 -O2 auto-increment miscompile (net/chkautoinc.py)
-CFLAGS  = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec \
+# -fno-auto-inc-dec: the m68k-elf-gcc 16.2 -O2 auto-increment miscompile (net/chkautoinc.py);
+# -ffunction-sections -fdata-sections with ld --gc-sections: functions and data nothing calls or reads are left out
+CFLAGS  = -mcpu=68040 -O2 -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec \
           -fno-delete-null-pointer-checks -fomit-frame-pointer -nostdlib -Wall -Wno-array-bounds -Ilibc -I. $(if $(filter 1,$(RELEASE)),-DRELEASE)
 NDK     = -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign -Wno-incompatible-pointer-types
 # the ported libraries are built as they come: their warnings are not this project's
@@ -20,12 +21,23 @@ all: $(O)/MacFileSystem
 $(O):
 	mkdir -p $(O)
 
+# -Os per object group where the read timings hold (bench/fstest READ and TREE under qemu -icount, 2026-12-11:
+# docs/cd-hfs.md "Code size"), -O2 for the others: core (handler, volume layer, charset) and HFS (be_hfs,
+# libhfs/) -Os; libc.c -O2 (its byte loops at -Os: ISO 9660 TREE +0.4 %, for 288 bytes); HFS+ (be_hfsp,
+# hfsplus/) -O2 (-Os: HFS+ TREE +3.4 %); ISO 9660 (be_iso) -O2 (-Os: ISO 9660 TREE +0.2 %, for 2.2 KB)
+OPT_CORE ?= -Os
+OPT_HFS  ?= -Os
+OPT_HFSP ?=
+OPT_ISO  ?=
 # each object's flags after $(CFLAGS) in CF (../deps.mk)
-$(O)/handler.o: CF = $(NDK)
-$(O)/be_hfs.o: CF = -Ilibhfs -Wno-unused-label
-$(O)/be_hfsp.o: CF = '-D__KERNEL_RCSID(a,b)='
-$(O)/lh_%.o: CF = $(LHFSFL)
-$(O)/hp_%.o: CF = $(HFSPFL)
+$(O)/handler.o: CF = $(NDK) $(OPT_CORE)
+$(O)/vfs.o $(O)/charset.o: CF = $(OPT_CORE)
+$(O)/libc.o: CF =
+$(O)/be_hfs.o: CF = -Ilibhfs -Wno-unused-label $(OPT_HFS)
+$(O)/be_hfsp.o: CF = '-D__KERNEL_RCSID(a,b)=' $(OPT_HFSP)
+$(O)/be_iso.o: CF = $(OPT_ISO)
+$(O)/lh_%.o: CF = $(LHFSFL) $(OPT_HFS)
+$(O)/hp_%.o: CF = $(HFSPFL) $(OPT_HFSP)
 $(O)/%.o: %.S $(O)/%.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
 $(O)/%.o: %.c $(O)/%.o.cmd | $(O)
@@ -36,7 +48,7 @@ $(O)/hp_%.o: hfsplus/%.c $(O)/hp_%.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
 
 $(O)/MacFileSystem: $(OBJ) macfs.ld ../p96/elf2hunk.py
-	$(LD) -q -T macfs.ld -o $(O)/macfs.elf $(OBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(LD) -q --gc-sections -e _start -T macfs.ld -o $(O)/macfs.elf $(OBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	python3 -I ../net/chkops.py $(O)/macfs.elf
 	python3 -I ../p96/elf2hunk.py $(O)/macfs.elf $@ > /dev/null
 
