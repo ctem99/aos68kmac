@@ -264,7 +264,7 @@ static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
 	if (eb) task = L32(eb + 0x114);
 	if (task && (!vecs_ram_addr(task) || (task & 1))) task = 0;
 	for (i = 0; i < 15; i++) regs[i] = crash_regs[i];
-	R->tn = 0; R->dn = 16; R->how = 0; R->dropped = 0;
+	R->tn = 0; R->dn = RPT_BIN_HEAD; R->how = 0; R->dropped = 0;
 	R->boot = boot_now; R->tick = frames_c; R->vec = vec; R->alert = alert;
 	line(C_TITLE); nl();
 	head_(C_H_EVENT);
@@ -356,7 +356,8 @@ static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
 	}
 #endif
 	nl();
-	*(u32 *)R->dump = 0x43525344; *(u32 *)(R->dump + 4) = 1;          /* 'CRSD', version */
+	*(u32 *)R->dump = 0x43525344; *(u32 *)(R->dump + 4) = RPT_BIN_VERSION;   /* 'CRSD', version, */
+	*(u32 *)(R->dump + 12) = RPT_BIN_HEAD;                              /* header length (report.h) */
 	R->magic = REC_PENDING;
 	last_vec = kind == 1 ? vec : 0; last_tick = frames_c;
 }
@@ -378,10 +379,15 @@ static int load_table(int force)
 	tab_ok = 1;
 	return 0;
 }
-static struct rpt_ent *find_ent(u32 kind)
+/* the file of that kind in a report table whose magic and sum were checked: a table of version 2 or later
+ * (RPT_TAB_OK; the fields this build knows, the rest skipped by the lengths [8] and [9]), else 0.
+ * Also diagrun.c's. */
+struct rpt_ent *rpt_entry(const u32 *t, u32 kind)
 {
+	const u8 *p = (const u8 *)t + t[8];
 	u32 i;
-	for (i = 0; i < tab[2] && i < RPT_MAXF; i++) if (RPT_ENT(tab, i)->kind == kind) return RPT_ENT(tab, i);
+	if (!RPT_TAB_OK(t)) return 0;
+	for (i = 0; i < t[2]; i++, p += t[9]) if (((const struct rpt_ent *)p)->kind == kind) return (struct rpt_ent *)p;
 	return 0;
 }
 
@@ -392,7 +398,7 @@ static int write_rec(int force)
 	u32 sb, k, maxe = 0, e, slot, i, dpos;
 	int id = (int)HWINFO[16], r = load_table(force);
 	if (r) return r;
-	t = find_ent(RK_CRASH); b = find_ent(RK_CRASH_BIN);
+	t = rpt_entry(tab, RK_CRASH); b = rpt_entry(tab, RK_CRASH_BIN);
 	if (!t || !t->slots || t->blocks / t->slots * 512 < RPT_SLOT_BYTES) return 2;
 	sb = t->blocks / t->slots;
 	for (k = 0; k < t->slots; k++) {                           /* entry numbers in the slots' first lines */
@@ -418,7 +424,7 @@ static int write_rec(int force)
 		R->tn = tn;
 	}
 	*(u32 *)(R->dump + 8) = R->dn;
-	for (dpos = 16; dpos + 8 <= R->dn; dpos += 8 + ((*(u32 *)(R->dump + dpos + 4) + 3) & ~3u))
+	for (dpos = RPT_BIN_HEAD; dpos + 8 <= R->dn; dpos += 8 + ((*(u32 *)(R->dump + dpos + 4) + 3) & ~3u))
 		if (*(u32 *)(R->dump + dpos) == 0x48454144) { *(u32 *)(R->dump + dpos + 8) = e; break; }   /* 'HEAD': entry number */
 	for (i = R->dn; i < RPT_SLOT_BYTES; i++) R->dump[i] = 0;
 	r = scsi_raw(id, 1, t->lba + slot * sb, RPT_SLOT_BYTES / 512, (u8 *)R->text, force);

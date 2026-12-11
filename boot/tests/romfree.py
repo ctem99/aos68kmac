@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """romfree.py: the compiled parts hold nothing of a ROM. "make parts" (Makefile: macdrv.bin, stage1.bin, stage2.bin with
-alloc.txt, cart.bin, bootmenu.mod, hwtest/hwtest.img, ShutDown, Floppy, p96/Mac.card, macfs/MacFileSystem) is built
+alloc.txt, cart.bin, bootmenu.mod, hwtest/hwtest.img, ShutDown, Floppy, LoadRecords, p96/Mac.card, macfs/MacFileSystem) is built
 three times, as the dev build and with RELEASE=1 each:
   ks    with the reference Kickstart 40.063 (cart/ks.rom, its sha256 tests/pins.py KS_SHA256);
   aros  with the AROS ROM selected (KSROM=rom/aros/aros-rom.bin, its extension image rom/aros/aros-ext.bin);
@@ -32,7 +32,7 @@ KS, AROS, AROS_EXT = 'cart/ks.rom', 'rom/aros/aros-rom.bin', 'rom/aros/aros-ext.
 ROMS = (('ks', KS), ('aros', AROS), ('none', None))
 VARIANTS = (('dev', ''), ('release', '1'))
 PARTS = ['macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'hwtest/hwtest.img',
-         'ShutDown', 'Floppy', 'p96/Mac.card', 'macfs/MacFileSystem']
+         'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem']
 SRC = os.path.join('out', 'romfree', 'src')         # the copy without ROM files, under BOOT
 
 

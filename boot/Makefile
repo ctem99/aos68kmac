@@ -53,7 +53,7 @@ ocs:
 # (the cartridge's ROM data, the fonts of stage 2's gate and of the hardware test) it makes at image time.
 # "make RELEASE=1 parts": the shipped parts (docs/release.md), in out/release, scanned.
 PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img \
-        $(O)/ShutDown $(O)/Floppy
+        $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
@@ -247,7 +247,7 @@ CD_OS39  ?=
 CD_WB31_PRE ?=
 comma := ,
 CD_SYSTEMS = wb31$(if $(CD_ADVSP),$(comma)advsp)$(if $(CD_OS39),$(comma)os39)
-cd: all p96 macfs shutdown floppy installer
+cd: all p96 macfs shutdown floppy loadrecords installer
 	$(VENVPY) -I mkcd.py --build $(O) --out $(O)/Install.iso --adfs "$(CD_ADFS)" --systems $(CD_SYSTEMS) \
 	  $(if $(CD_ADVSP),--advsp "$(CD_ADVSP)") $(if $(CD_OS39),--os39 "$(CD_OS39)") \
 	  $(if $(CD_WB31_PRE),--wb31-pre "$(CD_WB31_PRE)") $(if $(filter 1,$(RELEASE)),--scan)
@@ -459,6 +459,18 @@ $(O)/Floppy: amiga/floppy.c bench/mkhunk.py stage2.ld $(O)/Floppy.cmd | $(O)
 	$(OBJCOPY) -O binary $(O)/floppy.elf $(O)/floppy.bin
 	$(PY) bench/mkhunk.py $(O)/floppy.bin $@
 .PHONY: floppy
+
+# amiga/loadrecords.c: the LoadRecords command (ENV:Records into the extension's program records table, cart/diag.h
+# D_RECORDS; docs/bootmenu.md "Program records"); NDK v40 headers for the structures, one HUNK_CODE with RELOC32
+# (p96/elf2hunk.py); amiga/install.py <hdf> puts it on a Workbench volume with its S:Startup-Sequence line
+loadrecords: $(O)/LoadRecords
+$(O)/LoadRecords: CF = $(BMFLAGS) -fno-auto-inc-dec
+$(O)/LoadRecords: amiga/loadrecords.c amiga/records.h cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/LoadRecords.cmd | $(O)
+	$(CCMD) $(DEP) -c amiga/loadrecords.c -o $(O)/loadrecords.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o $(O)/loadrecords.elf $(O)/loadrecords.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/loadrecords.elf
+	$(PY) p96/elf2hunk.py $(O)/loadrecords.elf $@ > /dev/null
+.PHONY: loadrecords
 
 # bench/fdhw/: floppy hardware test disks (out/fdhw/fdhw.adf, fdhw2.adf, blank.adf; tests/run.py "floppy")
 fdhw: out/fdhw/fdhw.adf

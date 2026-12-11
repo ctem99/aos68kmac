@@ -1,6 +1,6 @@
 # Early Startup Control
 
-The menu module, the capability table, ghosting and Automatic, Paula levels, profiles. Memory Options and
+The menu module, the capability table, ghosting and Automatic, Paula levels, profiles, program records. Memory Options and
 24-bit addressing: memory.md. Picasso96 Memory: p96.md. CPU Options: cartridge.md. Floppy Options:
 floppy.md. Serial Options: serial-midi.md. Index: ../README.md.
 
@@ -15,7 +15,8 @@ frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default o
 video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM), Memory Options
 (reached from Hardware Options; Use and Save return there), Joystick Options (keyboard joystick on port 2:
 layer, Layout 1 Button/2 Buttons/CD32, keys, presets; Command-Control-J toggles it in AmigaOS;
-lowlevel.library ReadJoyPort is redirected for port 1) and Serial Options (debug console, default
+lowlevel.library ReadJoyPort is redirected for port 1; in layout CD32 the pad's serial protocol answers
+programs that clock the pad themselves, cart/adb.c) and Serial Options (debug console, default
 baud, MIDI Clock, Paula Serial: serial-midi.md "MIDI and the serial ports"). Use keeps them in the handoff page HWINFO; Boot ends with ColdReboot, which applies
 them. Full Check... (left column) opens the Full Check page, whose Restart restarts the Mac into the
 Full Check (diagnostics.md "Full check"). Save also writes them to the reserved last block of the AOS31_Payload partition (bootcfg.h),
@@ -116,10 +117,13 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
   read and written back); [25..26] the clock on the TRxC pin of the modem and the printer port in kHz
   (sccclk.h, before the first console text; a port with a MIDI interface gets no console text from
   stage 2).
-- Settings block version 6 (bootcfg.h): [48] automatic mask, [49] Paula level, [50] their check sum
-  (version 4), [9] bits 16-20, MIDI Clock and Paula Serial (version 5), and [14] bit 16, Display Updates
-  Every Second Frame (version 6). Versions 1-5 stay valid;
-  their settings are manual choices, and the settings added since are Automatic.
+- Settings block version 7 (bootcfg.h): [48] automatic mask, [49] Paula level, [50] their check sum
+  (version 4), [9] bits 16-20, MIDI Clock and Paula Serial (version 5), [14] bit 16, Display Updates
+  Every Second Frame (version 6), and [55] the record's length in bytes, 512, with [56] its complement
+  (version 7). Versions 1-6 stay valid; their settings are manual choices, and the settings added since
+  are Automatic. A later version keeps every field and adds only where the earlier ones hold 0: stage 2
+  and the Early Startup Control read it (version 7 or later with a valid length) as the version they
+  know, and leave what they do not know.
 
 | Helper (bootmenu.c, "aosmac68k: Automatic") | Use |
 |---|---|
@@ -171,7 +175,7 @@ Early Startup Control ▸ Profiles...: up to 8 named full configurations per dis
 every page, the automatic mask and the Paula level included), stored next to the settings block.
 
 - Disk: profile n (1-8) is the block at the settings block's LBA - 2 - n (mkimage.py reserves 8 blocks
-  before the module table). Each is a settings block of version 4, 5 or 6 with its name at byte 128 (the settings a
+  before the module table). Each is a settings block of version 4 or later with its name at byte 128 (the settings a
   version does not hold are Automatic, as stage 2 reads the settings block); a block
   without 'AOSC' is an empty slot.
 - The list shows "Automatic" (built in: every setting automatic; it cannot be renamed or deleted, so
@@ -189,3 +193,42 @@ every page, the automatic mask and the Paula level included), stored next to the
   profile in effect and restarts with ColdReboot. An empty slot starts as usual, with a log line. The
   mouse button held as well opens the menu instead. A key still held after that ColdReboot is not
   taken again (HWX[4]: the profile in use).
+
+### Program records
+
+Settings per program, not per boot: one text file, ENVARC:Records (the Startup-Sequence copies ENVARC: to ENV:; any
+text editor edits it), one record per program. The records are read and held; the extension does not apply them yet
+(PLAN.md "Ideas from connecting existing parts" item 10).
+
+- A line: the key, then the settings as `Name=Value` separated by commas; `;` starts a comment (outside double
+  quotes); empty lines and comment lines are skipped. The key is the program's WHDLoad slave file name or its
+  command name, as AmigaDOS names it, in double quotes when it holds a space, at most 31 characters. Names and values
+  are compared without regard to case, a run of spaces as one space.
+
+      ; ENVARC:Records
+      Turrican2.slave     Display Updates=Every Second Frame, Paula=Minimum
+      "Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled
+
+- Settings, in the words of Hardware Options (amiga/records.h; each a cell of the Kickstart extension, cart/diag.h):
+
+  | Name | Values | Cell |
+  |---|---|---|
+  | Display Updates | Every Frame, Every Second Frame | D_RENDER_DIV (1, 2) |
+  | Paula | Disabled, Minimum, Standard, Maximum | D_PAULA_LEVEL (autocfg.h PAULA_*) |
+  | Chip Set | OCS, ECS, AGA | D_CHIPSET (chip.c chip_set) |
+  | MOVE16 | Enabled, Disabled | D_MOVE16 (not 0: off; no menu entry) |
+
+  Automatic has no place in a record: a setting the record does not name keeps the boot's value. The per-game write
+  lists (analysis/gap-plan.md G10) are to be entries of the same file, in the form G10 gives them.
+- C:LoadRecords (amiga/loadrecords.c, `make loadrecords`; amiga/install.py installs it with the line `C:LoadRecords`
+  in S:Startup-Sequence after the copy of ENVARC: and the Assign of ENV:) reads ENV:Records (at most 1 MB). A line it
+  cannot take is named on the console with its number and the reason, and skipped: `Not taken: ENV:Records line 5
+  (unknown value "Every Third Frame" of Display Updates (Every Frame, Every Second Frame))`, in the Shell's window
+  and, in development builds, on the extension's console. So is a line whose key an earlier line has. Return code 5
+  then, else 0. No ENV:Records: no records, nothing shown.
+- The table (cart/diag.h struct rc_tab, version 1: per record its key, its line, up to 8 settings as cell and
+  value) lies in MEMF_PUBLIC memory until the next start; its address is the extension's cell D_RECORDS (cart/vbr.c
+  rec_tab), cleared at every start, ColdReboot included. LoadRecords run again (after ENV:Records changed) puts its
+  table in place under Forbid and frees the one before; without ENV:Records it sets the cell to 0.
+- `HWProbe RECORDS` shows the table the extension holds, each record as a line of ENV:Records reads
+  (S:Probe/Records.txt; docs/diagnostics.md). Test "records" (tests.md).
