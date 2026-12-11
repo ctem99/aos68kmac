@@ -161,7 +161,7 @@ RELEASE=1 (nm):
 | $F7F000 | handoff page | 4,096 | 4,096 |
 | $F80000 | Kickstart (12,288 of it, 3 pages, given to fast RAM: "Memory layout") | 524,288 | 524,288 |
 
-The cartridge's room (cart_room, the build's "bytes free" line): 38,720 bytes, RELEASE=1 60,544 (the
+The cartridge's room (cart_room, the build's "bytes free" line): 37,808 bytes, RELEASE=1 59,776 (the
 renderer's tables are in exec memory, cart/vecs.c rnd_alloc; the Hardware Diagnostic and the file
 search are the menu module's, docs/bootmenu.md). None of the
 block is in exec's lists but the 3 Kickstart pages.
