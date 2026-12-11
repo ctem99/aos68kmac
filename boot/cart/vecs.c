@@ -365,34 +365,79 @@ void pra_apply(void)
  * Users: timer.device keeps the system time as CIA-A TOD ticks x 20 ms (timer/main.asm SetTOD,
  * vblank.asm GetSTTOD) and sets the alarm to $001000 (main.asm "start the counters"), whose
  * interrupt folds the count into TD_SYSTIME and clears the counter (TOD_Int, TODIncSTTOD);
- * graphics' QBSBlit and some loaders wait for a CIA-B alarm. Not emulated: the read latch of
- * TODHI..TODLO (the cells are read directly). */
-struct ciatod { u32 cnt, alarm; u8 halt; };
-static struct ciatod tod_a, tod_b;
+ * graphics' QBSBlit and some loaders wait for a CIA-B alarm.
+ * Read latch (HRM appendix F "Time of Day Clock": all TOD registers latch on a read of TODHI and stay
+ * latched until after a read of TODLO; the clock counts on meanwhile): while lat is set the cells
+ * hold what they showed and the count goes on in cnt. timer.device's ReadTOD (vblank.asm) reads HI,
+ * MID, LO under Disable(), which holds back Amiga interrupts but not the VIA1 tick that counts here
+ * (Mac IPL 6): a carry between its reads gave the system time a value 256 counts (5.12 s) short.
+ * A read of the cells traps on VBR 0 (chip.c, rmode): a TODHI read latches (tod_hi), a TODLO read
+ * frees the latch after it (tod_free). Elsewhere reads are plain RAM reads: a count that carries into
+ * TODMID or TODHI is held back instead (lat 1) and the CIA's page made to trap reads (chip.c
+ * cia_restore) until a TODHI read (the count shown, latched), a TODLO read, a write to the TOD, or
+ * TOD_AGE + 1 ticks later (ticks inside a redraw not counted); a reader that read TODHI before that
+ * tick gets the old count whole. Changes of TODLO alone are shown at once: any mix of the reads is
+ * one count then. The hold is short because each one moves the frame's timing a little: the speed
+ * set's copper gradient frames (HWProbe SPEED) came in 37-41 renders instead of 46-48 with 8 ticks,
+ * 43 with 2 (11520 rows each time, the phase not longer); bugs with a 77 us loop at each carry gave 45. */
+struct ciatod { u32 cnt, alarm, room; u8 halt, age, pad[2]; };
+static struct ciatod tod[2];
+u8 tod_lat[2];                                    /* the read latch: 1 a carry held back, 2 TODHI read (chip.c traps reads) */
 static u32 toda_acc;
-static void tod_cells(volatile u8 *c, u32 v) { c[0x800] = (u8)v; c[0x900] = (u8)(v >> 8); c[0xA00] = (u8)(v >> 16); }
-static void tod_write(int b, u32 reg, u8 v)
+#define TOD_AGE 2                                 /* freed at the third tick after the carry (0.77 ms) */
+#define TOD_FN __attribute__((noinline, optimize("Os")))
+void cia_tod_page(int b);                         /* chip.c: the CIA page as rmode and the latch have it */
+extern int rmode;                                 /* chip.c: a program runs on VBR 0 */
+static volatile u8 in_render;
+/* the cells show the count; room: the counts tod_count may take with TODLO's cell alone (no carry, not the alarm's,
+ * neither latched nor stopped) */
+static TOD_FN void tod_cells(int b)
 {
+	struct ciatod *t = &tod[b];
 	volatile u8 *c = b ? ciab_p : ciaa_p;
-	struct ciatod *t = b ? &tod_b : &tod_a;
-	u32 sh = (reg - 8) * 8;
-	if (c[0xF00] & 0x80) t->alarm = (t->alarm & ~(0xFFu << sh)) | ((u32)v << sh);
-	else {
-		t->cnt = (t->cnt & ~(0xFFu << sh)) | ((u32)v << sh);
-		if (reg == 10) t->halt = 1;
-		if (reg == 8) t->halt = 0;
+	u32 v = t->cnt, r = 0, a;
+	c[0x800] = (u8)v; c[0x900] = (u8)(v >> 8); c[0xA00] = (u8)(v >> 16);
+	if (!tod_lat[b] && !t->halt) {
+		r = 0x100 - (v & 0xFF);
+		a = ((t->alarm - v - 1) & 0xFFFFFF) + 1;
+		if (a < r) r = a;
 	}
-	tod_cells(c, t->cnt);
+	t->room = r;
 }
-static void tod_count(struct ciatod *t, volatile u8 *c, u32 n, u8 *pend)
+/* the latch freed, the count shown, the page as rmode has it (also after a TODLO read: chip.c trace_c) */
+TOD_FN void tod_free(int b) { tod_lat[b] = 0; tod_cells(b); cia_tod_page(b); }
+TOD_FN void tod_hi(int b) { if (tod_lat[b] != 2) { tod_lat[b] = 2; tod[b].age = 0; tod_cells(b); } }
+static TOD_FN void tod_write(int b, u32 reg, u8 v)
 {
-	u32 k;
-	if (t->halt || !n) return;
-	k = (t->alarm - t->cnt - 1) & 0xFFFFFF;       /* counts before the one that reaches the alarm */
-	t->cnt = (t->cnt + n) & 0xFFFFFF;
-	if (k < n) *pend |= 0x04;                       /* ICR ALRM */
-	tod_cells(c, t->cnt);
+	struct ciatod *t = &tod[b];
+	u32 sh = (reg - 8) * 8, al = (b ? ciab_p : ciaa_p)[0xF00] >> 7, *w = &t->cnt + al;   /* CRB ALARM: alarm */
+	*w = (*w & ~(0xFFu << sh)) | ((u32)v << sh);
+	if (!al && !(reg & 1)) t->halt = reg == 10;     /* TODHI stops the count, TODLO starts it */
+	tod_free(b);
 }
+/* n counts that leave no room: the latch's age, the alarm, a carry */
+static TOD_FN void tod_slow(int b, u32 n, u8 *pend)
+{
+	struct ciatod *t = &tod[b];
+	u32 was = t->cnt, l = tod_lat[b];
+	if (l && (l == 1 || !rmode) && !in_render && ++t->age > TOD_AGE) tod_free(b);
+	if (t->halt || !n) return;
+	if (((t->alarm - was - 1) & 0xFFFFFF) < n) *pend |= 0x04;     /* ICR ALRM: the alarm value among the counts */
+	t->cnt = (was + n) & 0xFFFFFF;
+	if (tod_lat[b]) return;
+	if (!rmode && ((was ^ t->cnt) & 0xFFFF00)) { tod_lat[b] = 1; t->age = 0; t->room = 0; cia_tod_page(b); return; }
+	tod_cells(b);
+}
+/* n counts of TOD b (b constant): while there is room TODLO's cell alone */
+static inline __attribute__((always_inline)) void tod_count(int b, u32 n, u8 *pend)
+{
+	struct ciatod *t = &tod[b];
+	if (n < t->room) { t->room -= n; t->cnt += n; (b ? ciab_p : ciaa_p)[0x800] = (u8)t->cnt; }
+	else tod_slow(b, n, pend);
+}
+static u8 pend_a, pend_b;
+/* the tick's and cia_live's counts: CIA-B nb lines, CIA-A na 50 Hz counts; one call (HWProbe SPEED "Tick cost") */
+static __attribute__((noinline)) void tod_ticks(u32 nb, u32 na) { tod_count(1, nb, &pend_b); tod_count(0, na, &pend_a); }
 
 /* a read of ICR by a program on VBR 0 (chip.c, traced): the flags it read are cleared, as the
  * read-clear stubs (cart.S) do for the Kickstart's reads */
@@ -408,7 +453,7 @@ void cia_icr_read(int b)
  * bit 7 when an enabled flag is pending). A different value means software wrote a mask command
  * (bit 7 = set, else clear). After a delivery the pending flags are dropped on the next tick:
  * the server (cia.resource) has read them inside that interrupt. */
-static u8 mask_a, mask_b, pend_a, pend_b, lastw_a, lastw_b, deliv_a, deliv_b;
+static u8 mask_a, mask_b, lastw_a, lastw_b, deliv_a, deliv_b;
 static u32 keys_delivered;
 
 static void icr_track(volatile u8 *cell, u8 *mask, u8 lastw)
@@ -689,9 +734,8 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 	tick_timer(&CIAA(6), &CIAA(7), &CIAA(0xF), &tb_a, &pend_a, 0x02, (u16)cdec);
 	tick_timer(&CIAB(4), &CIAB(5), &CIAB(0xE), &ta_b, &pend_b, 0x01, (u16)cdec);
 	tick_timer(&CIAB(6), &CIAB(7), &CIAB(0xF), &tb_b, &pend_b, 0x02, (u16)cdec);
-	tod_count(&tod_b, ciab_p, lines, &pend_b);
 	toda_acc += d * 5; n = toda_acc / 78336; toda_acc -= n * 78336;
-	tod_count(&tod_a, ciaa_p, n, &pend_a);
+	tod_ticks(lines, n);
 }
 /* A CIA-page or custom-page read on VBR 0 by code at IPL 6 or 7 (chip.c acc_fault_c), where no tick
  * comes: the CIA timers and TODs counted up to now, the ICR cells and INTREQ (PORTS, EXTER) as the

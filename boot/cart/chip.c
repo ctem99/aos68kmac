@@ -407,7 +407,8 @@ u32 voidfaults_c;
 #define PTE_CUS_WP  (cells_phys | MM_WP | MM_WT)  /* resident (PDT 01), write protected, write-through */
 #define PTE_CUS_RW  (cells_phys | MM_WT)
 #define PTE_CUS_INV MM_NEVER                      /* PDT 00, a page nothing maps (memmap.h MM_NEVER: erratum 12) */
-static int rmode, rd_tr, cus_tr;
+int rmode;                          /* a program runs on VBR 0 (custom_rmode); vecs.c tod_count */
+static int rd_tr, cus_tr;
 static int low_tr;                  /* tracing a write to page 0 */
 static u16 trace_ipl;
 static int tracing;
@@ -459,10 +460,11 @@ static inline __attribute__((always_inline)) void pte_put(volatile u32 *d, u32 v
 	*d = v;
 	atc_flush(a);
 }
+/* invalid (memmap.h MM_NEVER) on VBR 0, and while the TOD read latch needs to see reads (vecs.c tod_lat) */
 static void cia_restore(int b)
 {
 	volatile u32 *p = b ? pte_ciab : pte_ciaa;
-	if (p) pte_put(p, rmode ? MM_NEVER : cia_pte_v[b], b ? 0x00BFD000 : 0x00BFE000);   /* invalid: memmap.h MM_NEVER */
+	if (p) pte_put(p, rmode || tod_lat[b] ? MM_NEVER : cia_pte_v[b], b ? 0x00BFD000 : 0x00BFE000);
 }
 static void cus_restore(void)
 {
@@ -482,6 +484,13 @@ void custom_rmode(int on)
 	}
 	if (!tracing) cus_restore();
 	else rm_pend = 1;
+}
+/* CIA page b as rmode and the TOD read latch have it (vecs.c tod_count, tod_free); while an instruction is traced
+ * trace_c puts it right */
+void cia_tod_page(int b)
+{
+	if (tracing) rm_pend = 1;
+	else cia_restore(b);
 }
 /* page 0 writable: the vector table of a program on the virtual VBR 0 (vbr.c vbr_movec), which the
  * CPU does not use */
@@ -634,7 +643,7 @@ static int strobe(u32 off, u16 *sent)
 }
 
 static int cia_tr;                  /* tracing a write to a CIA page: 1 CIA-A, 2 CIA-B */
-static int cia_rd, cia_icr;         /* tracing a read of a CIA page on VBR 0 (bit 0 CIA-A, bit 1 CIA-B), of its ICR */
+static int cia_rd, cia_icr, cia_lo; /* tracing a read of a CIA page (bit 0 CIA-A, bit 1 CIA-B), of its ICR, of its TODLO */
 u32 ciardfaults_c;
 static int vbr_tr;                  /* tracing a write to the private vector table */
 static volatile u32 *void_tr;       /* tracing a write to a page with nothing behind it: its descriptor */
@@ -731,6 +740,17 @@ static inline __attribute__((always_inline)) void acc_range(u32 fa, u16 ssw, u32
 	*lo = l; *hi = h; *ehi = e;
 }
 
+/* the registers a read of x bytes at fa in CIA page cia (1 CIA-A, 2 CIA-B) covers: ICR on VBR 0 (cleared in trace_c),
+ * TODHI (the TOD latched now), TODLO (the latch freed in trace_c) */
+static inline __attribute__((always_inline)) void cia_rd_regs(int cia, u32 fa, u32 x)
+{
+	u32 s = x == 16 ? fa & ~15u : fa, i;
+	if (((s + x - 1) & 0xF00) < 0x800) return;      /* ends below TODLO (or in the next page, past every register) */
+	i = (cia == 1 ? 0x00BFE001u : 0x00BFD000u) - s;  /* register 0 less the first byte */
+	if (rmode && i + 0xD00 < x) cia_icr |= cia;
+	if (i + 0xA00 < x) tod_hi(cia - 1);
+	if (i + 0x800 < x) cia_lo |= cia;
+}
 /* The access fault contract (M68040 UM 8.4.6, Table 8-6; [PIT] 4.3): what acc_fault_c takes. Everything else goes to
  * the old vector (cart.S acc_orig: the program's or Kickstart's handler, else the crash record), and so does a fault
  * that the fault-loop guard (acc_fault_c, below) finds coming back without its instruction completing.
@@ -738,8 +758,8 @@ static inline __attribute__((always_inline)) void acc_range(u32 fa, u16 ssw, u32
  *   page 0, the private vector table or a page with nothing behind it: the pending write-backs completed (a
  *   misaligned one split by page, do_wb), or the instruction restarted with the page let through once and traced
  *   (trace_c): MOVEM (CM), MOVE16 (a line in WB2, TT 01), TAS/CAS (LK), qemu's restarted writes (wbs_done).
- * - An ATC fault on a read of the custom page or a CIA page on VBR 0 (rmode): the page readable for the restarted
- *   instruction, traced.
+ * - An ATC fault on a read of the custom page or a CIA page on VBR 0 (rmode), or of a CIA page while the TOD read latch
+ *   traps it (vecs.c tod_lat): the page readable for the restarted instruction, traced.
  * - A bus error (ATC 0) inside a range of cart.S fix_tab: resumed there (fix_fault).
  * - Test builds: Akiko's registers.
  * The page that faulted is FA's, or with MA the next one. */
@@ -762,7 +782,9 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	rd = (ssw & 0x0300) == 0x0100;
 	pg = (fa & 0xFFFFF000u) + ((ssw & 0x0800) ? 0x1000u : 0);
 	if ((ssw & 0x0400) && rd) {
-		if (!rmode) return 0;
+		/* The page read faulted while rmode or the TOD latch had it invalid; a VIA1 tick taken before the
+		 * handler's first instruction (cart.S FIRSTINSN) may have made it valid since (custom_rmode, vecs.c
+		 * tod_count), so the read is taken whatever they say now: these pages fault on a read for no other reason */
 		if (pg == 0x00DFF000) {
 			/* a read of the custom page on VBR 0: the beam position as it is now, the page readable
 			 * for the restarted instruction (traced; trace_c makes it invalid again) */
@@ -776,12 +798,12 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 		}
 		cia = cia_page(pg);
 		if (!cia || !pte_ciaa) return 0;
-		/* a read of a CIA page on VBR 0: readable for the restarted instruction (traced); a read
-		 * that covers ICR (CIA-A $BFED01, CIA-B $BFDD00) clears the flags in trace_c */
+		/* a read of a CIA page on VBR 0, or while the TOD read latch traps it (vecs.c): readable for the
+		 * restarted instruction (traced); on VBR 0 a read that covers ICR (CIA-A $BFED01, CIA-B $BFDD00)
+		 * clears the flags in trace_c; one that covers TODHI latches the TOD now, TODLO frees it in trace_c */
 		ciardfaults_c++;
-		if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: the timers as they stand (vecs.c) */
-		x = acc_n((ssw >> 5) & 3);
-		if ((cia == 1 ? 0x00BFED01u : 0x00BFDD00u) - (x == 16 ? fa & ~15u : fa) < x) cia_icr |= cia;
+		if (rmode && (F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: the timers as they stand (vecs.c) */
+		cia_rd_regs(cia, fa, acc_n((ssw >> 5) & 3));
 		pte_put(cia == 1 ? pte_ciaa : pte_ciab, cia_pte_v[cia - 1], pg);
 		cia_rd |= cia;
 		trace_one(frame);
@@ -1001,9 +1023,10 @@ int trace_c(u32 frame)
 		int b;
 		for (b = 0; b < 2; b++) {
 			if (((cia_icr >> b) & 1) && !tr_drop) cia_icr_read(b);
+			if ((cia_lo >> b) & 1) tod_free(b);
 			if ((cia_rd >> b) & 1) cia_restore(b);
 		}
-		cia_rd = cia_icr = 0;
+		cia_rd = cia_icr = cia_lo = 0;
 	}
 	if (cia_tr) {
 		int b = cia_tr - 1;
