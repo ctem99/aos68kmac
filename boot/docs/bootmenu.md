@@ -15,7 +15,8 @@ frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default o
 video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM), Memory Options
 (reached from Hardware Options; Use and Save return there), Joystick Options (keyboard joystick on port 2:
 layer, Layout 1 Button/2 Buttons/CD32, keys, presets; Command-Control-J toggles it in AmigaOS;
-lowlevel.library ReadJoyPort is redirected for port 1) and Serial Options (debug console, default
+lowlevel.library ReadJoyPort is redirected for port 1; in layout CD32 the pad's serial protocol answers
+programs that clock the pad themselves, cart/adb.c) and Serial Options (debug console, default
 baud, MIDI Clock, Paula Serial: serial-midi.md "MIDI and the serial ports"). Use keeps them in the handoff page HWINFO; Boot ends with ColdReboot, which applies
 them. Full Check... (left column) opens the Full Check page, whose Restart restarts the Mac into the
 Full Check (diagnostics.md "Full check"). Save also writes them to the reserved last block of the AOS31_Payload partition (bootcfg.h),
