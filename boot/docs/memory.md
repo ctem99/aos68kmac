@@ -106,19 +106,19 @@ that is not a suite test names the run.
 
 ### Free at the desktop
 
-tests/ref/ram.txt (test ramfree, the smallest of three runs; the spread is the largest minus the smallest; aros:
-the chip RAM of six runs, the fast RAM's spread from the three runs before, as AROS's figures vary).
+tests/ref/ram.txt (test ramfree, the smallest of three runs; the spread is the largest minus the smallest; rom,
+bench, release and aros, which hold no MacFileSystem: of six runs, those of the two references of 2026-12-11).
 Free fast is given with HWProbe's code added back (284,520 bytes in memory, hunks of out/hwp/HWProbe), so a
 changed HWProbe leaves the figures as they are; what the measurement holds besides stays in them: HWProbe's
 32 KB stack (bench/hwprobe/rt.S STK) and the background shell running S:RamFree.
 
 | Image | Free chip | Free fast | Largest fast block | Spread (chip, fast) |
 |---|---|---|---|---|
-| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,210,376 | 54,800,352 | 0, 0 |
+| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,209,864 | 54,800,352 | 0, 512 |
 | bench: -kernel (as wb_bench) | 2,078,904 | 62,209,896 | 53,751,776 | 0, 512 |
 | release: RELEASE=1, single image | 2,078,904 | 62,212,248 | 54,800,352 | 0, 0 |
-| aros: the AROS ROM (Workbook) | 2,043,688 | 62,789,600 | 54,263,776 | 0, 1,720 |
-| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,652,152 | 54,800,352 | 0, 0 |
+| aros: the AROS ROM (Workbook) | 2,043,688 | 62,789,528 | 54,263,776 | 0, 1,792 |
+| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,858,936 | 54,800,352 | 0, 0 |
 
 The Mac's 64 MB in the rom image (ramfree, Memory section): chip RAM $001000-$1FFFFF, exec's list from
 $1020 (2,093,024 bytes; below $1000 the CPU's exception vectors and exec's start); the 1 MB block (below);
@@ -219,7 +219,7 @@ dos.library loads a handler for each DeviceNode without a seglist (3.1 source v4
 
 | Part | Bytes | Source |
 |---|---|---|
-| code, data and bss, one hunk (macfs.ld) | 128,320 | hunks (out/macfs/macfs.elf .text 128,308) |
+| code, data and bss, one hunk (macfs.ld) | 93,856 | hunks (out/macfs/macfs.elf .text 93,848; cd-hfs.md "Code size") |
 | the handler's own stack | 65,536 (AllocVec) | macfs/handler.c handler_entry |
 | the mount entry's struct unit | 160 (AllocVec of 154 bytes) | macfs/handler.c unit_open |
 | the process's stack from the mount entry | 8,192 | cdfs/install.py macfs() StackSize |
@@ -228,15 +228,15 @@ dos.library loads a handler for each DeviceNode without a seglist (3.1 source v4
 | per mounted HFS volume: libhfs's block cache | 69,776 (one bcache: 128 buckets of 32 bytes, 32 hash slots, 128 blocks of 512 bytes; sizeof with m68k-elf-gcc) | libhfs/libhfs.h 76-90, block.c 49 |
 
 Measured with no medium in any drive (ramfree): the macfs image, six mounts (CD0, MAC0-MAC3, ICD0) with
-diskimage.device, has 1,558,224 bytes less fast RAM free than rom (reference of 2026-12-11 after the row
-"MacFileSystem state per unit": 6,824 more than the 1,551,400 before it, the six copies of the grown code
-and their units); one run of the image before that row
-without diskimage/install.py, five mounts (a scratch run of 2026-12-11, not a suite test),
-1,146,936 bytes less: 229,387 bytes per mount, of which code and the two stacks make 200,984; the other
-28,403 bytes of each mount are not split further. The sixth mount with
+diskimage.device, has 1,351,440 bytes less fast RAM free than rom (62,210,376 in five of its six runs):
+206,784 less than with the code at -O2 with every function (1,558,224, 128,320 bytes of code), six copies of
+the 34,464 bytes the smaller code saves. One run of the image before the per-unit state and the smaller code,
+without diskimage/install.py, five mounts (a scratch run of 2026-12-11, not a suite test), had
+1,146,936 bytes less than rom: 229,387 bytes per mount, of which code and the two stacks made 200,984; the
+other 28,403 bytes of each mount are not split further. The sixth mount with
 diskimage.device (26,400 bytes of code, hunks of the Aminet archive's Devs/diskimage.device), its two
 unit processes (32,768-byte stacks each) and IDF0 (DosType DOS\0, a 4,096-byte stack) took the other
-403,952 bytes then, its own copy of the handler's code among them (370,520 with the smaller code).
+403,952 bytes then, its own copy of the handler's code among them.
 
 ## Memory Options
 

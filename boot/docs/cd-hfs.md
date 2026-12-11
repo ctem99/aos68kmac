@@ -85,7 +85,7 @@ volume stay empty. HFS volumes are read, and written when the mount entry has th
 
 ## Filesystem handler
 
-L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 101,896 bytes, 93,824 in memory per copy ("Code
+L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 101,376 bytes, 93,856 in memory per copy ("Code
 size" below; docs/memory.md "MacFileSystem per mount"), loaded from the disk: nothing of it
 is in the cartridge) is one AmigaDOS handler for CD-ROMs and Mac volumes on macscsi.device units (and on any
 device with CMD_READ and TD_GETGEOMETRY: diskimage.device's ICD0:). It is built on ported code:
@@ -189,7 +189,8 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   | HFS, 323 files of 31.6 MB (TREE) | 48.1 s, 44.3 s | 16.5 s, 15.7 s |
 
   Writing HFS in qemu: 3000 random operations (5.6 MB of files left, about 30 MB written) in 220 to 290 s.
-- Code size (macfs/Makefile, 2026-12-11): out/macfs/macfs.elf .text 93,816 bytes (127,244 before). Functions
+- Code size (macfs/Makefile, 2026-12-11): out/macfs/macfs.elf .text 93,848 bytes (128,308 at -O2 with every
+  function; measured below on the tree before the per-unit state, 127,244 -> 93,816). Functions
   and data that nothing calls or reads are left out (-ffunction-sections -fdata-sections, ld --gc-sections with
   the entry kept: macfs.ld): 110,120 bytes at -O2. Each object group is then built with -Os where the read
   timings hold, else -O2. By group after the gc, -O2 / -Os: core (start, handler, vfs, charset, libc) 38,212 /
@@ -214,4 +215,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 
   READ takes the same time on the three discs: under -icount it is bound by the transfer (macscsi.device),
   not by the handler. With the gc alone (-O2) ISO 9660 TREE took 97.8 and 97.6 s; ISO 9660 at -Os added
-  about 0.2 s (for 2,198 bytes), HFS+ at -Os 3.9 s.
+  about 0.2 s (for 2,198 bytes), HFS+ at -Os 3.9 s. With the per-unit state (handler.c struct unit), the
+  handler of the tree before and this build, two runs each beside other qemu runs (which moved a value by up
+  to 0.5 s): TREE ISO 9660 97.9, 98.4 and 98.2, 98.1; HFS 97.5, 97.7 and 97.7, 98.1; HFS+ 115.6, 115.7 and
+  115.7, 115.9; READ 73.6 to 74.2 in both; STRESS 24, 25 and 24, 24.

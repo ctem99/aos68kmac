@@ -1,8 +1,9 @@
-# commit: 9b509de7a629 with uncommitted changes
+# commit: eec23a19e107 with uncommitted changes
 # mem: 64
-# per image and item: the smallest value of 3 runs and their spread (largest - smallest)
+# per image and item: the smallest value of 3 runs and their spread (largest - smallest); rom, bench, release and aros
+# (no MacFileSystem in them): of 6 runs, these 3 and the 3 of the reference before (9b509de)
 rom free chip: 2078904 0
-rom free fast: 62210376 0
+rom free fast: 62209864 512
 rom largest fast: 54800352 0
 bench free chip: 2078904 0
 bench free fast: 62209896 512
@@ -11,8 +12,8 @@ release free chip: 2078904 0
 release free fast: 62212248 0
 release largest fast: 54800352 0
 aros free chip: 2043688 0
-aros free fast: 62789600 1720
+aros free fast: 62789528 1792
 aros largest fast: 54263776 0
 macfs free chip: 2078696 0
-macfs free fast: 60652152 0
+macfs free fast: 60858936 0
 macfs largest fast: 54800352 0
