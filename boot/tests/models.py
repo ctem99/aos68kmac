@@ -123,11 +123,15 @@ def screen_class(img):
 
 
 def font():
-    """topaz 8 from out/gatefont.h (fontgen.py): {char: 8 row bytes}"""
-    try: t = open(os.path.join(BOOT, 'out', 'gatefont.h')).read()
-    except OSError: return {}
-    rows = re.findall(r'\{ ((?:0x[0-9A-F]{2}, ){7}0x[0-9A-F]{2}) \}', t)
-    return {chr(0x20 + i): [int(v, 16) for v in r.split(', ')] for i, r in enumerate(rows)}
+    """topaz 8 of the ROM the boot image was made with, the gate message's font (mkimage.py font_bytes): the ROM and
+    its extension image named by out/rom.sel (the Makefile's choice), read by fontgen.py glyphs: {char: 8 row bytes}"""
+    import fontgen
+    try:
+        sel = open(os.path.join(BOOT, 'out', 'rom.sel')).read().split()
+        rom = open(os.path.join(BOOT, sel[0]), 'rb').read()
+        ext = open(os.path.join(BOOT, sel[1]), 'rb').read() if len(sel) > 1 else None
+    except (OSError, IndexError): return {}
+    return {chr(0x20 + i): rows for i, rows in enumerate(fontgen.glyphs(rom, ext))}
 
 
 def sheet(path, items, cw=256, ch=192, cols=6):

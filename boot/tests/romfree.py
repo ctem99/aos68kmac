@@ -1,24 +1,39 @@
 #!/usr/bin/env python3
-"""romfree.py: the compiled parts hold nothing of a ROM. cart.bin is built twice, with the reference Kickstart 40.063
-(cart/ks.rom, its sha256 tests/pins.py KS_SHA256) and with the AROS ROM selected (KSROM=rom/aros/aros-rom.bin, its
-extension image rom/aros/aros-ext.bin), in out/romfree/ks and out/romfree/aros, and the two files must be byte for
-byte the same. What the cartridge takes from the ROM is made at image time (mkimage.py rom_data) and put in its ROM
-data area (cart/link.ld ks_data), which cart.bin holds as zeros: checked as well, through the area its header names
-(cart.S ks_data_slot, mkimage.py KSD_SLOT). Then each build's ROM data from mkimage.py (--romdata): 40.063 with
-sites, the AROS ROM without.
+"""romfree.py: the compiled parts hold nothing of a ROM. "make parts" (Makefile: macdrv.bin, stage1.bin, stage2.bin with
+alloc.txt, cart.bin, bootmenu.mod, hwtest/hwtest.img, ShutDown, Floppy, LoadRecords, p96/Mac.card, macfs/MacFileSystem) is built
+three times, as the dev build and with RELEASE=1 each:
+  ks    with the reference Kickstart 40.063 (cart/ks.rom, its sha256 tests/pins.py KS_SHA256);
+  aros  with the AROS ROM selected (KSROM=rom/aros/aros-rom.bin, its extension image rom/aros/aros-ext.bin);
+  none  with no ROM file present: in a copy of this tree (git's tracked and new files of boot/) without cart/ks.rom
+        and rom/aros/*.bin, checked to hold no file that starts as a Kickstart image ($1111 or $1114, then $4EF9);
+in out/romfree/<dev|release>/<ks|aros|none>, and every part must be byte for byte the same in the three builds.
+What the image takes from the ROM is made at image time by mkimage.py, so these areas are zeros in the parts:
+the cartridge's ROM data area (cart/link.ld ks_data, named by its header, cart.S ks_data_slot, mkimage.py KSD_SLOT),
+stage 2's message font (gate.c gate_font, named by stage2.S hdr_font, mkimage.py S2_FONT) and the hardware test's
+font (hwtest/out.c ht_font, named by the image header's word 6, mkimage.py HW_FONT). Then mkimage.py's ROM data
+(--romdata: 40.063 with sites, the AROS ROM without) and fonts (font_bytes: every character from $21 to $7E has
+pixels) of both ROMs. Last the images: mkimage.py run on the parts of "none" with each ROM gives the image make
+builds with that ROM (the dev and the release image, ks and aros), equal by tests/imgcmp.py apart from the HFS
+dates; with --amiga HDF also the single-disk image (make single, AMIGA_PART=HDF) made with 40.063.
 
-usage: python3 -I tests/romfree.py [-j N]
-Exit status 1 on a difference, with the first differing offsets and the cartridge symbols they lie in."""
-import argparse, hashlib, os, struct, subprocess, sys
+usage: python3 -I tests/romfree.py [-j N] [--amiga HDF]
+Exit status 1 on a difference, with the first differing offsets (in cart.bin the cartridge symbols they lie in)."""
+import argparse, hashlib, os, shutil, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(1, BOOT)
 import pins
+import imgcmp
 import mkimage as MK
 
-ROMS = (('ks', 'cart/ks.rom'), ('aros', 'rom/aros/aros-rom.bin'))
+KS, AROS, AROS_EXT = 'cart/ks.rom', 'rom/aros/aros-rom.bin', 'rom/aros/aros-ext.bin'
+ROMS = (('ks', KS), ('aros', AROS), ('none', None))
+VARIANTS = (('dev', ''), ('release', '1'))
+PARTS = ['macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'hwtest/hwtest.img',
+         'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem']
+SRC = os.path.join('out', 'romfree', 'src')         # the copy without ROM files, under BOOT
 
 
 def symbol_at(elf, addr):
@@ -31,46 +46,143 @@ def symbol_at(elf, addr):
     return best
 
 
+def make(root, args, what):
+    r = subprocess.run(['make', '-s', '-C', root] + args, capture_output=True, text=True)
+    if r.returncode: raise SystemExit('romfree: %s failed:\n%s' % (what, (r.stdout + r.stderr)[-3000:]))
+
+
+def rom_less_copy():
+    """BOOT/out/romfree/src: boot/'s tracked and new files (git ls-files) as they are in this tree, without the ROM
+    files; checked to hold no Kickstart image"""
+    dst = os.path.join(BOOT, SRC)
+    if os.path.exists(dst): shutil.rmtree(dst)
+    files = subprocess.run(['git', '-C', BOOT, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '.'],
+                           capture_output=True, check=True).stdout.decode().split('\0')
+    for f in files:
+        if not f or f in (KS, AROS, AROS_EXT) or not os.path.isfile(os.path.join(BOOT, f)): continue
+        os.makedirs(os.path.dirname(os.path.join(dst, f)) or dst, exist_ok=True)
+        shutil.copy2(os.path.join(BOOT, f), os.path.join(dst, f))
+    roms = []
+    for d, _, fs in os.walk(dst):
+        for f in fs:
+            with open(os.path.join(d, f), 'rb') as h: head = h.read(4)
+            if head in (b'\x11\x11\x4e\xf9', b'\x11\x14\x4e\xf9'): roms.append(os.path.relpath(os.path.join(d, f), dst))
+    if roms: raise SystemExit('romfree: the ROM-less copy holds Kickstart images: %s' % ', '.join(roms))
+    return dst
+
+
+def first_diffs(a, b, n=8):
+    return [i for i in range(min(len(a), len(b))) if a[i] != b[i]][:n]
+
+
 def main():
-    ap = argparse.ArgumentParser(description='cart.bin the same with Kickstart 40.063 and with the AROS ROM')
+    ap = argparse.ArgumentParser(description='the compiled parts the same with Kickstart 40.063, the AROS ROM and no ROM')
     ap.add_argument('-j', type=int, default=8)
+    ap.add_argument('--amiga', help='an AmigaDOS volume image: also make single (AMIGA_PART) against mkimage.py')
     a = ap.parse_args()
-    ks = os.path.join(BOOT, 'cart', 'ks.rom')
+    ks = os.path.join(BOOT, KS)
     if not os.path.exists(ks): raise SystemExit('romfree: no cart/ks.rom (the reference Kickstart 40.063)')
     if hashlib.sha256(open(ks, 'rb').read()).hexdigest() != pins.KS_SHA256:
         raise SystemExit('romfree: cart/ks.rom is not the reference Kickstart 40.063 (tests/pins.py KS_SHA256)')
-    bins, bad = {}, []
-    for name, rom in ROMS:
-        o = os.path.join('out', 'romfree', name)
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j%d' % a.j, 'O=' + o, 'KSROM=' + rom, o + '/cart.bin', o + '/rom.sel'],
-                           capture_output=True, text=True)
-        if r.returncode: raise SystemExit('romfree: make with %s failed:\n%s' % (rom, (r.stdout + r.stderr)[-3000:]))
-        sel = open(os.path.join(BOOT, o, 'rom.sel')).read().split()
-        if sel[0] != rom: raise SystemExit('romfree: %s/rom.sel names %s, not %s' % (o, sel, rom))
-        bins[name] = open(os.path.join(BOOT, o, 'cart.bin'), 'rb').read()
-    c, x = bins['ks'], bins['aros']
-    if c != x:
-        diff = [i for i in range(min(len(c), len(x))) if c[i] != x[i]]
-        elf = os.path.join(BOOT, 'out', 'romfree', 'ks', 'cart.elf')
-        bad.append('cart.bin differs: %d and %d bytes, %d bytes differ; first at %s' % (
-            len(c), len(x), len(diff), ', '.join('+$%X (%s)' % (i, symbol_at(elf, MK.CART + i)) for i in diff[:8])))
-    s, e = struct.unpack_from('>II', c, MK.KSD_SLOT)
-    area = c[s - MK.CART:e - MK.CART]
-    if not area or any(area): bad.append('the ROM data area $%X-$%X is not zeros in cart.bin' % (s, e))
-    data = {}
-    for name, rom in ROMS:
-        ext = os.path.join(BOOT, 'rom', 'aros', 'aros-ext.bin') if name == 'aros' else None
-        d = MK.rom_data(open(os.path.join(BOOT, rom), 'rb').read() + (open(ext, 'rb').read() if ext else b''))
+    if a.amiga and not os.path.isfile(a.amiga): raise SystemExit('romfree: not found: %s' % a.amiga)
+    bad, lines = [], []
+    src = rom_less_copy()
+    built = {}                                       # (variant, rom) -> the build directory
+    for var, rel in VARIANTS:
+        for name, rom in ROMS:
+            o = os.path.join('out', 'romfree', var, name)
+            root = src if rom is None else BOOT
+            args = ['-j%d' % a.j, 'O=' + o, 'RELEASE=' + rel, 'parts']
+            # none: the Makefile's own choice, which names no file present (no cart/ks.rom, no rom/aros/)
+            if rom: args.insert(2, 'KSROM=' + rom)
+            make(root, args, 'make parts (%s, %s)' % (var, rom or 'no ROM file'))
+            built[var, name] = os.path.join(root, o)
+    for var, _ in VARIANTS:
+        same, diff = [], []
+        for p in PARTS:
+            data = {name: open(os.path.join(built[var, name], p), 'rb').read() for name, _ in ROMS}
+            if data['ks'] == data['aros'] == data['none']:
+                same.append(p)
+                continue
+            for other in ('aros', 'none'):
+                x, y = data['ks'], data[other]
+                if x == y: continue
+                at = first_diffs(x, y)
+                if p == 'cart.bin':
+                    elf = os.path.join(built[var, 'ks'], 'cart.elf')
+                    where = ', '.join('+$%X (%s)' % (i, symbol_at(elf, MK.CART + i)) for i in at)
+                else:
+                    where = ', '.join('+$%X' % i for i in at)
+                diff.append('%s: ks %d bytes, %s %d bytes; first differences at %s' % (p, len(x), other, len(y), where or 'the end'))
+        lines.append('%s parts: %d of %d byte-identical with 40.063, the AROS ROM and no ROM file (%s)'
+                     % (var, len(same), len(PARTS), ', '.join(same)))
+        bad += ['%s: %s' % (var, d) for d in diff]
+        # the areas filled at image time are zeros in the parts
+        d = built[var, 'none']
+        cart = open(os.path.join(d, 'cart.bin'), 'rb').read()
+        s, e = struct.unpack_from('>II', cart, MK.KSD_SLOT)
+        area = cart[s - MK.CART:e - MK.CART]
+        s2 = open(os.path.join(d, 'stage2.bin'), 'rb').read()
+        hw = open(os.path.join(d, 'hwtest', 'hwtest.img'), 'rb').read()
+        so, ho = MK.s2_font_off(s2), 32 + struct.unpack_from('>I', hw, MK.HW_FONT)[0]
+        for what, z in (('cartridge ROM data area $%X-$%X' % (s, e), area),
+                        ('stage 2 font at +$%X' % so, MK.font_at(s2, so, 'stage 2')),
+                        ('hardware test font at +$%X' % ho, MK.font_at(hw, ho, 'hardware test'))):
+            if not z or any(z): bad.append('%s: %s not zeros' % (var, what))
+        lines.append('%s: zeros in the parts: cartridge ROM data area $%X-$%X (%d bytes), stage 2 font at +$%X, '
+                     'hardware test font at +$%X (760 bytes each)' % (var, s, e, e - s, so, ho))
+    # the ROM data and fonts mkimage.py makes from each ROM
+    cart = open(os.path.join(built['dev', 'none'], 'cart.bin'), 'rb').read()
+    s, e = struct.unpack_from('>II', cart, MK.KSD_SLOT)
+    data, fonts, images = {}, {}, {}
+    for name, rom in ROMS[:2]:
+        img = open(os.path.join(BOOT, rom), 'rb').read() + (open(os.path.join(BOOT, AROS_EXT), 'rb').read() if name == 'aros' else b'')
+        images[name] = img
+        d = MK.rom_data(img)
         data[name] = struct.unpack_from('>IIIIIHH', d)
         if len(d) > e - s: bad.append('%s: ROM data %d bytes, the area %d' % (rom, len(d), e - s))
+        f = MK.font_bytes(img)
+        blank = [c for c in range(0x21, 0x7F) if not any(f[(c - 0x20) * 8:(c - 0x1F) * 8])]
+        if len(f) != MK.FONT_BYTES or blank or any(f[:8]):
+            bad.append('%s: font of %d bytes, characters without pixels: %s' % (rom, len(f), ' '.join('$%02X' % c for c in blank)))
+        fonts[name] = hashlib.sha256(f).hexdigest()[:12]
     if not data['ks'][5] or data['aros'][5] or data['aros'][6]:
         bad.append('sites: 40.063 %d and %d, AROS %d and %d (40.063 has sites, the AROS ROM none)'
                    % (data['ks'][5], data['ks'][6], data['aros'][5], data['aros'][6]))
-    print('romfree: cart.bin %s with 40.063 and with the AROS ROM (%d bytes); ROM data area $%X-$%X (%d bytes) zeros %s; '
-          'ROM data: 40.063 %d sites, %d Line-A sites, topaz 8 at $%X; AROS ROM %d, %d, topaz 8 at $%X'
-          % ('identical' if c == x else 'DIFFERENT', len(c), s, e, e - s, 'yes' if area and not any(area) else 'NO',
-             data['ks'][5], data['ks'][6], data['ks'][0], data['aros'][5], data['aros'][6], data['aros'][0]))
+    lines.append('ROM data: 40.063 %d sites, %d Line-A sites, topaz 8 at $%X; AROS ROM %d, %d, topaz 8 at $%X; '
+                 'fonts (sha256): 40.063 %s, AROS ROM %s'
+                 % (data['ks'][5], data['ks'][6], data['ks'][0], data['aros'][5], data['aros'][6], data['aros'][0],
+                    fonts['ks'], fonts['aros']))
+    # the images: mkimage.py on the parts built with no ROM file against make's image with each ROM
+    for var, rel in VARIANTS:
+        none = built[var, 'none']
+        for name, rom in ROMS[:2]:
+            o = os.path.join('out', 'romfree', var, name)
+            targets = [o + '/HD00_512.hda']
+            if a.amiga and name == 'ks': targets.append(o + '/HD0_512-single.hda')
+            make(BOOT, ['-j%d' % a.j, 'O=' + o, 'RELEASE=' + rel, 'KSROM=' + rom, 'AMIGA_PART=' + (a.amiga or '')] + targets,
+                 'make %s (%s, %s)' % (' '.join(os.path.basename(t) for t in targets), var, rom))
+            for t in targets:
+                mine = os.path.join(BOOT, 'out', 'romfree', var, 'img-%s-%s' % (name, os.path.basename(t)))
+                cmd = [sys.executable, '-I', os.path.join(BOOT, 'mkimage.py'), os.path.join(none, 'macdrv.bin'),
+                       os.path.join(none, 'stage1.bin'), os.path.join(none, 'stage2.bin'), os.path.join(none, 'cart.bin'),
+                       os.path.join(BOOT, rom), open(os.path.join(none, 'alloc.txt')).read().strip(), mine]
+                if t.endswith('single.hda'): cmd.append(a.amiga)
+                cmd += ['--menu', os.path.join(none, 'bootmenu.mod'), '--hwtest', os.path.join(none, 'hwtest', 'hwtest.img')]
+                if name == 'aros': cmd += ['--ext', os.path.join(BOOT, AROS_EXT)]
+                r = subprocess.run(cmd, capture_output=True, text=True)
+                if r.returncode: raise SystemExit('romfree: mkimage.py (%s) failed:\n%s' % (mine, (r.stdout + r.stderr)[-3000:]))
+                rep, ok = imgcmp.compare(os.path.join(BOOT, t), mine, quiet=True)
+                lines.append('%s %s, %s: mkimage.py on the parts built with no ROM file against make\'s: %s'
+                             % (var, os.path.basename(t), name, 'equal apart from the HFS dates (%d bytes)'
+                                % os.path.getsize(mine) if ok else 'DIFFERENT'))
+                if not ok: bad.append('%s %s %s: %s' % (var, name, os.path.basename(t), '; '.join(rep)))
+                else:
+                    os.remove(mine)
+                    if t.endswith('single.hda'): os.remove(os.path.join(BOOT, t))     # 360 MB and more
+    print('romfree:\n  ' + '\n  '.join(lines))
     if bad: raise SystemExit('romfree FAILED:\n  ' + '\n  '.join(bad))
+    shutil.rmtree(os.path.join(BOOT, SRC))
 
 
 if __name__ == '__main__':
