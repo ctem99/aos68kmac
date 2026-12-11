@@ -47,6 +47,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   chiponly   rom: Memory Options Chip Only and Picasso96 Disabled in the boot disk's settings block: fast RAM
              total 0, the renderer's tables and the copper's moves in chip RAM, MultiView's picture on the chip
              set display, no Alert or exception
+  blitcheck  rom: the cross-check build (make BLITCHECK=1 O=out/blitcheck), Picasso96 Disabled: bench/blitpat (copy
+             shapes against a model of the general loop), sprtest, wintest, shrtest and MultiView's picture; every
+             blit a fast path takes compared with the general loop on a copy: no "[blitcheck] mismatch" line
   reboot     rom: bench/reboot calls ColdReboot from S:User-Startup; the second boot reaches Workbench;
              no menu module is loaded on either start
   sprites    bench: bench/sprtest draws all 8 sprites (DMA and manual mode, attached pairs,
@@ -143,6 +146,10 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              window's closed part hidden, one in its open part shown; copper gradients of
              192 colours shown exact (frame CLUT), of 512 through RGB332
   vbr0       bench: bench/vbrtest as C:WHDLoad: MOVEC VBR rerouted, VBR 0 virtual, a trap on a page-0 stack
+  beam       bench: bench/beamtest: the programmable beam (BEAMCON0, HTOTAL, VTOTAL; cart/vecs.c beam_set): per
+             phase (PAL; the 3.1 Multiscan driver's totals and its AA totals; VTOTAL 1100; the PAL bit clear,
+             without and with LACE; PAL again) the lines of every frame by CIA-B TOD, the frame rate against
+             timer.device's E-clock, VPOSR's highest line (V9, V10); a copper WAIT past line 312 raises COPER there
   cpumenu    rom: Early Startup Control, CPU Options: 68000 (AttnFlags 0, caches off, after the reboot;
              cputest INFO), then 68040 (Equipped) again (68040 AttnFlags, both caches on)
   cpu        bench: bench/cputest from S:User-Startup: MOVE from SR in user mode, 68000 RTE after a
@@ -164,7 +171,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              fails (--update-refs: three runs per image, the smallest value and the spread stored)
   records    bench: amiga/install.py's C:LoadRecords and its S:Startup-Sequence line; ENVARC:Records with three
              records and a bad line: the bad line named on the console with its number, HWProbe RECORDS lists the
-             three as written; a second LoadRecords from S:User-Startup replaces the table
+             three as written; the takeover: bench/vbrtest as C:WHDLoad given a Slave that has a record, and as
+             C:vbrtest (a command name that has one): the record's values in the cells during VBR 0, the boot's
+             after the return; a second LoadRecords from S:User-Startup replaces the table
 """
 import argparse, collections, hashlib, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
@@ -1270,6 +1279,58 @@ def t_chiponly(args, d):
         t.group(1), t.group(2), black, white)
 
 
+def t_blitcheck(args, d):
+    """the blitter's cross-check build (make BLITCHECK=1 O=out/blitcheck; cart/chip.c blit_check): every blit a fast path
+    takes (plain copies, fast_plan) also runs the general loop on a copy of D, and the two results (D's memory with 64
+    bytes on each side, the pointer cells, BZERO, the dirty range) are compared, a difference logged as "[blitcheck]
+    mismatch". Picasso96 Disabled in the boot disk's settings block, so the Workbench and MultiView draw on the chip set
+    display through the blitter; S:User-Startup runs bench/blitpat (copy shapes against its model of the general loop:
+    every case equal), bench/sprtest, bench/wintest, bench/shrtest and MultiView's IFF ILBM picture one after the other.
+    Fails on a mismatch line, a blitpat case that differs, no fast blit checked, the picture not shown, [alert]/[exc]"""
+    bo = os.path.join(OUT, 'blitcheck')
+    with BUILD_LOCK:
+        sh(['make', '-s', '-C', BOOT, '-j8', 'O=' + bo, 'BLITCHECK=1', os.path.join(bo, 'HD00_512.hda')])
+    pic = os.path.join(d, 'bars.iff')
+    ilbm(pic)
+    script = os.path.join(d, 'blitcheck')
+    with open(script, 'w') as f:
+        f.write('Wait 5\nblitpat\nsprtest\nwintest\nshrtest\nRun >NIL: SYS:Utilities/MultiView SYS:bars.iff\n')
+    hdf = prep_hdf(args, d, [(pic, 'bars.iff'), (script, 's/blitcheck')] +
+                   [(os.path.join(OUT, n), 'c/' + n) for n in ('blitpat', 'sprtest', 'wintest', 'shrtest')],
+                   ['Run >NIL: Execute S:blitcheck'])
+    img = os.path.join(d, 'HD00_512.hda')
+    clone(os.path.join(bo, 'HD00_512.hda'), img)
+    settings_block(img, {2: 3, 3: 0, 4: 1, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 11: 0, 14: 0,
+                         48: 0x00FF03FF & ~0x0006, 49: 0})
+    with Q.Qemu('blitcheck', d, scsi(0, img) + scsi(1, hdf)) as q:
+        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*', 90)
+        check(m and 'Mac.card off' in m.group(0), 'Not applied: Picasso96 Disabled (%s)' % (m.group(0) if m else 'no settings line'))
+        m = q.wait_log(r'\[blitcheck\] cross-check build: (\d+) bytes', 60)
+        check(m and int(m.group(1)) > 0, 'Not a cross-check build with its buffer (%s)' % (m.group(0) if m else 'no "[blitcheck]" line'))
+        m = q.wait_log(r'\[blitpat\] done: ([0-9a-fA-F]+) cases, ([0-9a-fA-F]+) differ', 240)
+        check(m, 'Not completed: blitpat')
+        cases, differ = int(m.group(1), 16), int(m.group(2), 16)
+        check(not differ, 'Not equal: blitpat, %d of %d cases (%s)' % (differ, cases, '; '.join(re.findall(r'\[blitpat\] case [^\n]*', q.log())[:3])))
+        for prog, t in (('sprtest', 240), ('wintest', 240), ('shrtest', 300)):
+            check(q.wait_log(r'\[%s\] done' % prog, t), 'Not completed: %s' % prog)
+        end = time.time() + 150
+        while True:
+            time.sleep(5)
+            w, h, px = q.screendump(os.path.join(d, 'blitcheck.ppm'))
+            black = runs(w, h, px, b'\x00\x00\x00')
+            white = runs(w, h, px, b'\xff\xff\xff')
+            if black >= 100 and white >= 100 or time.time() > end: break
+        check(black >= 100 and white >= 100, 'Not shown: picture (%d rows with its black bar, %d with its white bar)' % (black, white))
+        no_bad(q)
+        log = q.log()
+    bad = re.findall(r'\[blitcheck\] mismatch[^\n]*', log)
+    check(not bad, 'Not equal: %d fast-path blit(s) against the general loop (first: %s)' % (len(bad), bad[0] if bad else ''))
+    n = re.findall(r'\[blitcheck\] (\d+) fast blits checked, (\d+) mismatches, (\d+) too large', log)
+    check(n and int(n[-1][0]) > 0, 'Not checked: no fast-path blit')
+    return 'blitpat %d cases equal; %s fast-path blits or more checked against the general loop, no mismatch, %s too large; picture shown' % (
+        cases, n[-1][0], n[-1][2])
+
+
 def runs(w, h, px, rgb, n=32):
     """rows of the screen (w x h, RGB bytes px) with n pixels of colour rgb (3 bytes) side by side"""
     def has(row):
@@ -1519,11 +1580,57 @@ def t_vbr0(args, d):
         check(m.group(1) == 'y', 'Not 0: VBR read back after MOVEC 0')
         check(m.group(2) == 'y', 'Not taken: TRAP #0 with the supervisor stack in page 0')
         check(m.group(4) == 'y', 'Not passed on: an A-line word that is no Line-A site, to the handler written at $28 (cart/cart.S aline_hook)')
+        c = q.wait_log(VBRTEST_CELLS, 30)
+        check(c, 'Not shown: the cells vbrtest reads')
+        before, during, after = vbrtest_cells(c)
+        check(before == during == after, 'Changed with no program records: the cells during VBR 0 (%s, %s, %s)' % (before, during, after))
         check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench after vbrtest')
         time.sleep(3)
         no_bad(q)
         use = istack_use(q)
     return 'MOVEC rerouted, VBR read 0, trap on a page-0 stack taken, A-line word passed on' + (', interrupt stack deepest %d bytes' % use if use is not None else '')
+
+
+def t_beam(args, d):
+    """bench/beamtest: the beam from BEAMCON0, HTOTAL and VTOTAL (cart/vecs.c beam_set). Per phase: the frames have the
+    lines the registers state (VARBEAMEN, HTOTAL + 1 colour clocks a line and VTOTAL + 1 lines a field, HRM hard_c; the
+    PAL bit clear, 262 lines, 263 in a long interlaced field): CIA-B TOD over the new frames within half a line a
+    frame, and the highest line VPOSR/VHPOSR showed the last; the frame rate and the lines a second against timer.device's E-clock
+    within 1 % (a colour clock 50/227 VIA clocks, 783360 Hz; under qemu -icount, two runs within 0.02 %); VERTB once a
+    frame; V9 and V10 where the frame reaches them. The copper list of the Multiscan phase waits past line 255 for line
+    $40 there (320) and raises COPER: seen there in at least 50 frames, never elsewhere in a frame"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'beamtest'), 'c/beamtest')], ['Run >NIL: beamtest'])
+    # phase: (lines a frame, colour clocks a line, the highest line at least (V9, V10))
+    want = {'pal': (312, 227, 0), 'ms': (525, 114, 512), 'aa': (506, 122, 256), 'v10': (1101, 114, 1024),
+            'ntsc': (262, 227, 0), 'lace': (263, 227, 0), 'back': (312, 227, 0)}
+    rx = r'\[beamtest\] (\w+): E-clock (\d+) of (\d+) Hz, lines (\d+) in (\d+) new frames, VERTB (\d+), highest line (\d+)'
+    # qemu -icount as the speed test (SPEED_ICOUNT): virtual time from the instructions run, so a host busy with other
+    # qemu runs holds no tick back (on the host clock the E-clock rates came out 18-23 % off beside other runs)
+    with Q.Qemu('beam', d, bench_args(hdf) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []), bios=False, console='A') as q:
+        check(q.wait_log(r'\[beamtest\] done', 240), 'Not done: beamtest')
+        log = q.log()
+        got = {m.group(1): [int(x) for x in m.groups()[1:]] for m in re.finditer(rx, log)}
+        check(set(got) == set(want), 'Not measured: phases %s' % sorted(set(want) - set(got)))
+        out = []
+        for ph, (lines, hcc, vmin) in want.items():
+            e, hz, tod, n, vb, top = got[ph]
+            lq = hcc * 12800 // 227                       # VIA clocks x 256 a line (vecs.c beam_set)
+            secs = e / hz
+            rate, rate_want, lpf = n / secs, 783360 * 256 / (lines * lq), tod / max(n, 1)
+            check(n >= 50 and abs(lpf - lines) <= 0.5, 'Not %d: lines a frame in phase %s by CIA-B TOD (%d in %d frames)' % (lines, ph, tod, n))
+            check(top == lines - 1 and top >= vmin, 'Not %d: the highest line in phase %s (%d)' % (lines - 1, ph, top))
+            check(abs(rate / rate_want - 1) <= 0.01, 'Not %.2f Hz: frames in phase %s (%.2f Hz by the E-clock)' % (rate_want, ph, rate))
+            check(abs(tod / secs / (rate_want * lines) - 1) <= 0.01, 'Not %.0f: lines a second by CIA-B TOD in phase %s (%.0f)' % (rate_want * lines, ph, tod / secs))
+            check(n - 2 <= vb <= n + 1, 'Not one a frame: VERTB in phase %s (%d times in %d new frames)' % (ph, vb, n))
+            out.append('%s %.2f lines %.2f Hz top %d' % (ph, lpf, rate, top))
+        m = re.search(r'\[beamtest\] copper: COPER at line 320 (\d+) times, elsewhere (\d+), across frames (\d+)', log)
+        check(m, 'Not run: the copper phase')
+        cin, cout, cx = (int(x) for x in m.groups())
+        check(cin >= 50 and cout == 0, 'Not raised at line 320: COPER from the copper past line 312 (%d times there, %d elsewhere in a frame, %d across frames)' % (cin, cout, cx))
+        check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench')
+        time.sleep(2)
+        no_bad(q)
+    return '; '.join(out) + '; COPER at line 320 %d times (%d across frames)' % (cin, cx)
 
 
 def t_reboot(args, d):
@@ -3727,13 +3834,25 @@ RAM_IMAGES = ('rom', 'bench', 'release', 'aros', 'macfs')
 
 
 RECORDS = ('; program records of the records test (tests/run.py t_records)\n'
-           'Turrican2.slave   Display Updates=Every Second Frame, Paula=Minimum ; a comment\n'
+           'Turrican2.slave   Display Updates=Every Second Frame, Paula=Maximum ; a comment\n'
            '"Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled\n'
-           'vbrtest  paula = maximum,  display   updates=every frame, chip set=aga, move16=enabled\r\n'
+           'vbrtest  paula = disabled,  display   updates=every frame, chip set=ocs, move16=disabled\r\n'
            'Speedball.slave Display Updates=Every Third Frame\n')
-RECORDS_WANT = ['Line 2: Turrican2.slave Display Updates=Every Second Frame, Paula=Minimum',
+RECORDS_WANT = ['Line 2: Turrican2.slave Display Updates=Every Second Frame, Paula=Maximum',
                 'Line 3: "Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled',
-                'Line 4: vbrtest Paula=Maximum, Display Updates=Every Frame, Chip Set=AGA, MOVE16=Enabled']
+                'Line 4: vbrtest Paula=Disabled, Display Updates=Every Frame, Chip Set=OCS, MOVE16=Disabled']
+# the takeover (cart/vbr.c rec_take): the cells bench/vbrtest reads (Display Updates, Paula, Chip Set, MOVE16) at the
+# -kernel bench's boot (render_div 1, Paula Minimum, the AGA build, MOVE16 on) and with each record
+RECORDS_BOOT = [1, 1, 2, 0]
+RECORDS_TAKE = [('WHDLoad Turrican2.Slave PRELOAD NoVBRMove', 'y', 'Turrican2.Slave', 2, 2, [2, 3, 2, 0]),
+                ('vbrtest', 'n', 'vbrtest', 4, 4, [1, 0, 0, 1])]
+VBRTEST_CELLS = r'\[vbrtest\] cells before (\w+) (\w+) (\w+) (\w+), during (\w+) (\w+) (\w+) (\w+), after (\w+) (\w+) (\w+) (\w+)'
+
+
+def vbrtest_cells(m):
+    """the cells of a "[vbrtest] cells" line: before, during VBR 0, after the return"""
+    v = [int(x, 16) for x in m.groups()]
+    return v[0:4], v[4:8], v[8:12]
 RECORDS_BAD = 'Not taken: ENV:Records line 5 (unknown value "Every Third Frame" of Display Updates (Every Frame, Every Second Frame))'
 
 
@@ -3742,13 +3861,18 @@ def t_records(args, d):
     its line into S:Startup-Sequence after the Assign of ENV:; ENVARC:Records with three records (a comment, a key in
     quotes, words in any case with runs of spaces, a CR LF line end) and a bad line; after the boot LoadRecords has
     named the bad line on the extension's console and HWProbe RECORDS lists the three as written; then from
-    S:User-Startup an ENV:Records of one record and LoadRecords again: HWProbe RECORDS lists that one (the table
-    replaced, the old one freed); Workbench, no [alert]/[exc]"""
-    us = ['MakeDir S:Probe', 'HWProbe RECORDS QUIET', 'Echo >ENV:Records "Other.slave Paula=Disabled"', 'C:LoadRecords',
+    S:User-Startup the takeover (cart/vbr.c rec_take): bench/vbrtest as C:WHDLoad with a Slave name that has a
+    record (its MOVEC rerouted, VBR 0 virtual) and as C:vbrtest, the command name of a record (VBR 0 for the CPU,
+    found by the tick): the cells hold the record's values during VBR 0 and the boot's after the return, the console
+    names each record applied and the return; then an ENV:Records of one record and LoadRecords again: HWProbe RECORDS
+    lists that one (the table replaced, the old one freed); Workbench, no [alert]/[exc]"""
+    us = ['MakeDir S:Probe', 'HWProbe RECORDS QUIET'] + [c for c, *_ in RECORDS_TAKE] + [
+          'Echo >ENV:Records "Other.slave Paula=Disabled"', 'C:LoadRecords',
           'HWProbe RECORDS TO=S:Probe/Records2.txt QUIET', 'HWProbe ECHO records done']
     rec = os.path.join(d, 'Records')
     with open(rec, 'w', newline='') as f: f.write(RECORDS)
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records')], us)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records'),
+                             (os.path.join(OUT, 'vbrtest'), 'c/WHDLoad'), (os.path.join(OUT, 'vbrtest'), 'c/vbrtest')], us)
     sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
     ss = os.path.join(d, 'Startup-Sequence')
     sh([XDF, hdf, 'read', 's/Startup-Sequence', ss])
@@ -3764,6 +3888,21 @@ def t_records(args, d):
         no_bad(q)
         log = q.log('A')
     check(RECORDS_BAD in log, 'Not named on the console: the bad line (%r)' % RECORDS_BAD)
+    runs = list(re.finditer(r'\[vbrtest\] VBR read 0: \w, trap on a page-0 stack: \w, MOVEC rerouted: (\w)', log))
+    cells = [vbrtest_cells(m) for m in re.finditer(VBRTEST_CELLS, log)]
+    check(len(runs) == len(RECORDS_TAKE) and len(cells) == len(RECORDS_TAKE),
+          'Not run: vbrtest %d times (%d results, %d cell lines)' % (len(RECORDS_TAKE), len(runs), len(cells)))
+    took = []
+    for (cmd, rer, key, line, n, want), m, (before, during, after) in zip(RECORDS_TAKE, runs, cells):
+        check(m.group(1) == rer, 'Not %s: the MOVEC to VBR of "%s"' % ('rerouted' if rer == 'y' else 'left to the CPU', cmd))
+        check(before == RECORDS_BOOT, 'Not the boot\'s: the cells before "%s" (%s)' % (cmd, before))
+        check(during == want, 'Not the record\'s: the cells during VBR 0 of "%s" (%s, want %s)' % (cmd, during, want))
+        check(after == RECORDS_BOOT, 'Not the boot\'s again: the cells after the return of "%s" (%s)' % (cmd, after))
+        said = '[vecs] program record %s (ENV:Records line %d): %d settings at the takeover' % (key, line, n)
+        check(said in log, 'Not on the console: %r' % said)
+        took.append('%s %s' % (key, '/'.join(map(str, during))))
+    check(log.count("[vecs] program record: the boot's values back at the return") == len(RECORDS_TAKE),
+          'Not %d: "the boot\'s values back" lines on the console' % len(RECORDS_TAKE))
     check(log.count('Not taken: ENV:Records') == 1, 'Not one: "Not taken" lines on the console (%d)' % log.count('Not taken: ENV:Records'))
     rep = {}
     for n in ('Records.txt', 'Records2.txt'):
@@ -3782,7 +3921,9 @@ def t_records(args, d):
     lr = open(os.path.join(OUT, 'LoadRecords'), 'rb').read()
     check(b'aosmac' not in lr.lower(), 'Found: "aosmac" in C:LoadRecords')
     os.remove(hdf)
-    return '3 records listed as written, the bad line named (line 5), the table replaced by a second run'
+    return ('3 records listed as written, the bad line named (line 5); at the takeover %s (cells Display Updates/Paula/'
+            'Chip Set/MOVE16), the boot\'s %s after each return; the table replaced by a second run'
+            % (', '.join(took), '/'.join(map(str, RECORDS_BOOT))))
 
 
 def hunk_mem(path):
@@ -3933,7 +4074,7 @@ def t_ramfree(args, d):
 
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
-         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('vram512', 'rom', t_vram512), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
+         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
          ('release', 'rom', t_release), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('hdf', 'rom', t_hdf), ('folder', 'rom', t_folder), ('sysfolder', 'rom', t_sysfolder), ('macfolder', 'rom', t_macfolder), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
@@ -3944,7 +4085,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol),
-         ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('speed', 'bench', t_speed),
+         ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('beam', 'bench', t_beam), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records)]
 
@@ -3985,8 +4126,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest paulatest traptest cputest shutdown installer wintest vbrtest p96swap loadrecords sysfolder chkautoinc-test hfscat-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'p96swap', 'loadrecords', 'sysfolder', 'chkautoinc-test', 'hfscat-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest beamtest p96swap loadrecords sysfolder chkautoinc-test hfscat-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'beamtest', 'p96swap', 'loadrecords', 'sysfolder', 'chkautoinc-test', 'hfscat-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

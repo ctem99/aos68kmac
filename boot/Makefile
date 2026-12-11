@@ -27,10 +27,17 @@ SCAN     = $(if $(filter 1,$(RELEASE)),$(PY) tests/scan.py,@true)
 CFLAGS += $(RELFLAGS)
 # make KEYLOG=1 O=out/keylog: test build that logs every ADB key and mouse-button change (cart/adb.c)
 CFLAGS += $(if $(filter 1,$(KEYLOG)),-DKEYLOG)
+# make BLITCHECK=1 O=out/blitcheck: test build that runs every blit a fast path takes also through the general loop
+# and compares the two (cart/chip.c blit_check; test blitcheck)
+CFLAGS += $(if $(filter 1,$(BLITCHECK)),-DBLITCHECK)
 # make AKIKO=1 O=out/akiko1 (no Akiko) or AKIKO=2 O=out/akiko2 (Akiko ID and C2P): test build that traces
 # every access to the CD32 Akiko registers at $B80000 on the console (cart/akiko.c)
 AKIKO ?=
 CFLAGS += $(if $(AKIKO),-DAKIKO=$(AKIKO))
+# make RNDLAPS=1: test build whose renderer clocks its line loop's parts as well (cart/diag.h D_RND_LPARTS; HWProbe SPEED
+# prints them; about 1.8 us a lap in qemu, three to ten a line; run as docs/diagnostics.md "Speed set" says, then make)
+RNDLAPS ?=
+CFLAGS += $(if $(filter 1,$(RNDLAPS)),-DRNDLAPS)
 # Output directory and chip set. "make" = $(O)/ with the AGA chip set presented (Alice/Lisa ids,
 # -DCHIPSET_AGA); "make ocs" = the same sources with the OCS chip set: a separate BlueSCSI image,
 # out/ocs/HD00_512.hda (and out/ocs/vecs.elf).
@@ -635,6 +642,18 @@ out/hfscat_test: tests/hfscat_test.c drives/hfscat.h | out
 	cc -O2 -Wall -Wno-unused-function -o $@ tests/hfscat_test.c
 .PHONY: hfscat-test
 
+# bench/blitpat: the blitter's copy shapes (fast paths of cart/chip.c and the blits beside them) against a model of
+# the general loop; run by test blitcheck
+blitpat: out/blitpat
+out/blitpat: CF = -mpcrel -fomit-frame-pointer
+out/blitpat: bench/blitpat.c bench/mkhunk.py stage2.ld out/blitpat.cmd | out
+	$(CCMD) $(DEP) -c bench/blitpat.c -o out/blitpat.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/blitpat.elf out/blitpat.o
+	$(CHKBIN) out/blitpat.elf
+	$(OBJCOPY) -O binary out/blitpat.elf out/blitpat.bin
+	$(PY) bench/mkhunk.py out/blitpat.bin $@
+.PHONY: blitpat
+
 # bench/wintest: a frame of two display windows (a DIWHIGH bar, then a view) for the renderer's
 # vertical scaling; run it from S:User-Startup (one-hunk build as agatest)
 wintest: out/wintest
@@ -657,6 +676,17 @@ out/vbrtest: bench/vbrtest.c bench/mkhunk.py stage2.ld out/vbrtest.cmd | out
 	$(OBJCOPY) -O binary out/vbrtest.elf out/vbrtest.bin
 	$(PY) bench/mkhunk.py out/vbrtest.bin $@
 .PHONY: vbrtest
+
+# bench/beamtest: the programmable beam (cart/vecs.c beam_set): BEAMCON0, HTOTAL, VTOTAL; run by tests/run.py beam
+beamtest: out/beamtest
+out/beamtest: CF = -mpcrel -fomit-frame-pointer
+out/beamtest: bench/beamtest.c bench/mkhunk.py stage2.ld out/beamtest.cmd | out
+	$(CCMD) $(DEP) -c bench/beamtest.c -o out/beamtest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/beamtest.elf out/beamtest.o
+	$(CHKBIN) out/beamtest.elf
+	$(OBJCOPY) -O binary out/beamtest.elf out/beamtest.bin
+	$(PY) bench/mkhunk.py out/beamtest.bin $@
+.PHONY: beamtest
 
 # bench/traptest: an instruction that traps twice in the write trap (cart/chip.c trace_one) on VBR 0;
 # run it from S:User-Startup (one-hunk build as crashtest)

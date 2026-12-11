@@ -208,8 +208,7 @@ every page, the automatic mask and the Paula level included), stored next to the
 ### Program records
 
 Settings per program, not per boot: one text file, ENVARC:Records (the Startup-Sequence copies ENVARC: to ENV:; any
-text editor edits it), one record per program. The records are read and held; the extension does not apply them yet
-(PLAN.md "Ideas from connecting existing parts" item 10).
+text editor edits it), one record per program, applied while that program has taken the machine over (below).
 
 - A line: the key, then the settings as `Name=Value` separated by commas; `;` starts a comment (outside double
   quotes); empty lines and comment lines are skipped. The key is the program's WHDLoad slave file name or its
@@ -243,3 +242,21 @@ text editor edits it), one record per program. The records are read and held; th
   table in place under Forbid and frees the one before; without ENV:Records it sets the cell to 0.
 - `HWProbe RECORDS` shows the table the extension holds, each record as a line of ENV:Records reads
   (S:Probe/Records.txt; docs/diagnostics.md). Test "records" (tests.md).
+- Applied at the takeover (cart/vbr.c rec_take): when a program starts running on VBR 0, the virtual VBR 0 of WHDLoad
+  (its MOVEC to VBR rerouted, cartridge.md "VBR 0 under WHDLoad") or the real one (a program's own MOVEC of 0 to VBR,
+  found by the next VIA1 tick), the extension finds the program's key and looks it up in the table, without regard to
+  case: for WHDLoad the Slave's file name, from its command line when started from a Shell (dos pr_Arguments: the
+  value of SLAVE=, else the first argument ending in ".slave", else the first argument) and from the copy WHDLoad
+  keeps of it in its resident part when started from Workbench (the icon's Slave tooltype; vbr.c whd_kept names the
+  form it is found by); for any other program its command name (cli_CommandName) or, started from Workbench, its
+  task name. A path before the name (`Games/Zool2.Slave`, `Work:C/Game`) is not part of the key. Each setting of the
+  record is written into its cell (Chip Set through chip.c chip_select, with DENISEID, Lisa's BPLCON3/BPLCON4 and the
+  8-bit CLUT following: vecs.c chip_live), the cell's value kept; when VBR goes back from 0 (WHDLoad's MOVEC of the
+  system's table, the tick finding VBR moved) the kept values come back, the last first. A ColdReboot during the
+  takeover starts with the boot's values, as every start builds the cells anew (vecs.c cart_state, boot settings).
+  The extension's console names both (`[vecs] program record Zool2.Slave (ENV:Records line 3): 2 settings at the
+  takeover`, `... the boot's values back at the return`).
+- A program that never sets VBR 0 has no takeover and gets no record (a game that keeps the system's vector table,
+  a program under the OS, WHDLoad without NoVBRMove). WHDLoad given `*` as its Slave, or started from Workbench with a
+  Slave whose name does not end in ".slave", gives no key. WHDLoad loaded at or above $F00000 (fast RAM beyond the
+  first 15 MB) is not rerouted at all (cartridge.md).
