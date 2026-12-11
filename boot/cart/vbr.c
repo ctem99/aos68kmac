@@ -153,6 +153,8 @@ int vbr_low_fix(void)
  * cells writable, chip.c low_open), the custom page traps reads as for VBR 0 (chip.c custom_rmode). A
  * MOVEC of another value to VBR ends it: the Amiga table the system had (vbr_os) again. */
 u8 vbr_virt0;                           /* a program runs on the virtual VBR 0 */
+static char kept_k[RC_KEY];             /* WHDLoad's Slave as whd_kept found it, for kept_a's run */
+static u32 kept_a;
 volatile u32 *vbr_os;                   /* the Amiga table before VBR 0 */
 u32 vbr_movec_c, vbr_patched_c;
 #define MOVEC_VIRT 0x0FFF
@@ -228,6 +230,7 @@ int vbr_whd_enter(u32 anchor)
 	int i, n = vbr_whd_patch(anchor);
 	if (!n) n = vbr_whd_patch(*(volatile u32 *)0x10);   /* its illegal-instruction handler (vector 4) */
 	if (!n || !vbr_low_w) return 0;
+	kept_a = 0;                                      /* a new WHDLoad run: its Slave not known yet (whd_kept) */
 	for (i = 0; i < low_n; i++)                      /* the program's values of the guarded cells */
 		if (vbr_ours(low_slot[i], vbr_low_w[low_slot[i]])) vbr_low_w[low_slot[i]] = vbr_low[1][i];
 	__asm__ volatile("movec %0, %%vbr" :: "d"((u32)vbr_tab));
@@ -320,15 +323,12 @@ static COLD u32 whd_slave(char *k, u32 args)
  * QuitKey default $59 at $9F74E4, the SplashDelay default 200 at $9F7584; started from a Shell the same place holds the
  * name as typed). Found by that form: in the window vbr_whd_patch searches around the anchor, a name ending in
  * ".slave" (any case) between 0 bytes, with a long pointing to it in the 4 KB below it. */
-static COLD u32 whd_kept(char *k, u32 anchor)
+static COLD u32 kept_in(char *k, u32 lo, u32 from, u32 to)
 {
-	u32 lo, hi, a, s, r, ok = 0;
-	if (anchor < 0x1000 || anchor >= 0x00F00000) return 0;
-	lo = (anchor > 0x19000 ? anchor - 0x18000 : 0x1000) & ~1u;
-	hi = anchor + 0x18000 < 0x00F00000 ? anchor + 0x18000 : 0x00F00000;
-	for (a = lo; a + 7 <= hi; a++) {
+	u32 a, s, r, ok = 0;
+	for (a = from; a + 7 <= to; a++) {
 		const volatile u8 *p = (const volatile u8 *)a;
-		if (a == lo || !(a & 0xFFF)) ok = vecs_prog_ram(a) && vecs_prog_ram((a + 7) | 0xFFF);
+		if (a == from || !(a & 0xFFF)) ok = vecs_prog_ram(a) && vecs_prog_ram((a + 7) | 0xFFF);
 		if (!ok || p[0] != '.' || p[6] || !is_w(p + 1, "slave") || !vecs_prog_ram(a - RC_KEY > lo ? a - RC_KEY : lo)) continue;
 		for (s = a; s > lo && a - s < RC_KEY && *(const volatile u8 *)(s - 1) >= ' '; s--) ;
 		if (s == a || s == lo || *(const volatile u8 *)(s - 1) || !vecs_prog_ram(s - 0x1000 > lo ? s - 0x1000 : lo)) continue;
@@ -336,6 +336,23 @@ static COLD u32 whd_kept(char *k, u32 anchor)
 			if (*(const volatile u32 *)r == s) return put_key(k, (const volatile u8 *)s, a + 6 - s);
 	}
 	return 0;
+}
+/* the name found, kept for the program's later takeovers in the same WHDLoad run (WHDLoad switching to the system and
+ * back: vbr_movec), since the search reads up to 192 KB at IPL 7; vbr_whd_enter, a new run, clears it */
+static COLD u32 whd_kept(char *k, u32 anchor)
+{
+	u32 lo, hi, n, i;
+	if (anchor < 0x1000 || anchor >= 0x00F00000) return 0;
+	if (kept_a && anchor - kept_a + 0x18000 < 0x30000) {
+		for (i = 0; i < RC_KEY; i++) k[i] = kept_k[i];
+		return 1;
+	}
+	lo = (anchor > 0x19000 ? anchor - 0x18000 : 0x1000) & ~1u;
+	hi = anchor + 0x18000 < 0x00F00000 ? anchor + 0x18000 : 0x00F00000;
+	n = kept_in(k, lo, anchor & ~1u, hi);                    /* above the code first: where WHDLoad 20.1 keeps it */
+	if (!n) n = kept_in(k, lo, lo, (anchor & ~1u) + 6);
+	if (n) { for (i = 0; i < RC_KEY; i++) kept_k[i] = k[i]; kept_a = anchor; }
+	return n;
 }
 /* the running program's key: for WHDLoad its Slave (from its command line, else its resident copy: whd_kept), else
  * its command name (a CLI process: pr_CLI $AC, cli_CommandName $10, a BSTR) or its task name (ln_Name; a Workbench
