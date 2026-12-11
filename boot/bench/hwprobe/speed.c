@@ -147,7 +147,7 @@ static void tof(void) { if (GfxBase) GFX(-270); }
 
 /* ---- tick ---- */
 #define SPAN 39168u                                  /* 50 ms */
-/* a frame: 312 lines of 50 VIA clocks (vecs.c: lines = t2_acc / 50, a frame at vpos_c >= 312). A window of whole
+/* a frame: 312 lines of 50 VIA clocks (vecs.c: the fixed PAL beam, beam_lq 50 x 256, frame_lines 312). A window of whole
  * frames holds the same number of vertical blanks wherever it starts. Three frames (59.7 ms) stay below the
  * tick's catch-up limit of 60000 clocks (vecs.c). */
 #define FRAME 15600u

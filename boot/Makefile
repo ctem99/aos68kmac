@@ -614,6 +614,17 @@ out/vbrtest: bench/vbrtest.c bench/mkhunk.py stage2.ld out/vbrtest.cmd | out
 	$(PY) bench/mkhunk.py out/vbrtest.bin $@
 .PHONY: vbrtest
 
+# bench/beamtest: the programmable beam (cart/vecs.c beam_set): BEAMCON0, HTOTAL, VTOTAL; run by tests/run.py beam
+beamtest: out/beamtest
+out/beamtest: CF = -mpcrel -fomit-frame-pointer
+out/beamtest: bench/beamtest.c bench/mkhunk.py stage2.ld out/beamtest.cmd | out
+	$(CCMD) $(DEP) -c bench/beamtest.c -o out/beamtest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/beamtest.elf out/beamtest.o
+	$(CHKBIN) out/beamtest.elf
+	$(OBJCOPY) -O binary out/beamtest.elf out/beamtest.bin
+	$(PY) bench/mkhunk.py out/beamtest.bin $@
+.PHONY: beamtest
+
 # bench/traptest: an instruction that traps twice in the write trap (cart/chip.c trace_one) on VBR 0;
 # run it from S:User-Startup (one-hunk build as crashtest)
 traptest: out/traptest

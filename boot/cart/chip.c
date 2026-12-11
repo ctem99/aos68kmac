@@ -459,12 +459,13 @@ extern void paula_ser_brk(int on) __attribute__((weak));
 /* ---------------- register semantics ---------------- */
 /* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, which custom_write
  * only stores (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
- * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxPER/VOL/DAT) and of
+ * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxPER/VOL/DAT,
+ * BEAMCON0 $1DC) and of
  * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette). The write sites vecs.c
  * patch_plain rewrites to the alias are checked against it, so a register that gets a meaning here, taken out of the
  * table, leaves them too. */
 const u32 cus_plain[8] = { 0xF8FBFFFFu, 0xFFFF4FFFu, 0xC7C717FFu, 0xFFFFC7C7u,
-                           0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFFFFFFu };
+                           0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFFBFFFu };
 void custom_write(u32 off, u16 v)
 {
 	u16 s;
@@ -515,6 +516,10 @@ void custom_write(u32 off, u16 v)
 	case 0x05A:                                              /* BLTCON0L (ECS; byte at $05B): BLTCON0's minterm byte */
 		CW(0x05A) = v;
 		if (chip_ecs) CW(0x040) = (u16)((CR(0x040) & 0xFF00) | (v & 0x00FF));
+		break;
+	case 0x1DC:                                              /* BEAMCON0 (ECS Agnus): the beam's lines and line time */
+		CW(0x1DC) = v;
+		s = sr_raise(); beam_set(); sr_restore(s);
 		break;
 	case 0x05E:                                              /* BLTSIZH: start with BLTSIZV's height (ECS Agnus) */
 		CW(0x05E) = v;

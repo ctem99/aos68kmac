@@ -142,14 +142,14 @@ RELEASE=1 (nm):
 
 | Address | Part | Development | RELEASE=1 |
 |---|---|---|---|
-| $F00000 | cartridge code and constants (cart_start to ks_data) | 176,856 | 157,028 |
+| $F00000 | cartridge code and constants (cart_start to ks_data) | 177,736 | 157,772 |
 | | the ROM data area (ks_data, filled at image time) | 480 | 480 |
-| | data (cart_data to cart_data_end, .cartbss with it) | 400 | 376 |
-| | bss (to cart_bss_end) | 41,636 | 39,820 |
+| | data (cart_data to cart_data_end, .cartbss with it) | 412 | 388 |
+| | bss (to cart_bss_end) | 41,640 | 39,832 |
 | | data copy for ColdReboot (cart_copy) | 400 | 376 |
 | | RAM log ring (blog_buf, vecs.h BLOG_SIZE) | 32,768 | 32,768 |
 | | crash record (crash_buf, crash.c struct crec) | 16,448 | 16,448 |
-| | alignment (16-byte steps, then to the page) | 1,348 | 2,552 |
+| | alignment (16-byte steps, then to the page) | 436 | 1,768 |
 | $F42000 (RELEASE=1 $F3D000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
 | $F43000 (RELEASE=1 $F3E000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
 | $F44000 (RELEASE=1 $F3F000) | pages holding nothing, up to $F4D000 | 36,864 (9 pages) | 57,344 (14 pages) |
@@ -161,7 +161,7 @@ RELEASE=1 (nm):
 | $F7F000 | handoff page | 4,096 | 4,096 |
 | $F80000 | Kickstart (12,288 of it, 3 pages, given to fast RAM: "Memory layout") | 524,288 | 524,288 |
 
-The cartridge's room (cart_room, the build's "bytes free" line): 38,208 bytes, RELEASE=1 59,888 (the
+The cartridge's room (cart_room, the build's "bytes free" line): 37,296 bytes, RELEASE=1 59,104 (the
 renderer's tables are in exec memory, cart/vecs.c rnd_alloc; the Hardware Diagnostic and the file
 search are the menu module's, docs/bootmenu.md; the blitter's copy fast path, CN1, takes 1,712). None of the
 block is in exec's lists but the 3 Kickstart pages.

@@ -22,9 +22,9 @@ RAM (memory.md "Kickstart pages given to fast RAM").
 Kickstart's register writes rewritten at load time (cart/vecs.c vecs_early, before exec goes on; found again
 rewritten at a ColdReboot, the checksum refitted): its ICR reads to read-clear stubs, DISABLE and ENABLE to the stubs
 intena_off and intena_on (cart.S), and its writes to plain custom registers, the ones custom_write only stores
-(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 219 sites, of graphics.library (blitter,
-line drawing, display and beam setup, the vertical blank server), potgo.resource (POTGO) and syscheck (BEAMCON0), none
-in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
+(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 213 sites, all of graphics.library (blitter,
+line drawing, display setup, the vertical blank server; POTGO and BEAMCON0 have side effects, their sites in
+potgo.resource, syscheck and graphics are Line-A sites), none in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
 becomes the displacement - $1000). The sites are made by tests/kssites.py at image time from the ROM the image is made
 with ("ROM data" below); the hook
 rewrites them at the first start of a Mac boot, only in the image whose checksum longword ($FFFFE8) they were found
@@ -113,6 +113,22 @@ table", at address 0 as on a 68000.
   reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe
   SPEED's hires HAM8 scrolling frame 31085-35429 or 93817-97023 us at 56-128 MB). Since, 31007-31092 us at
   56-128 MB, and every render of a line scroll is reused in every mode (a record of each render's reuse decision).
+- The beam (cart/vecs.c beam_set; HRM Appendix C "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"): PAL,
+  312 lines of 227 colour clocks, 50 VIA clocks a line (50.2 Hz), unless an ECS or AGA Agnus is presented and
+  BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL bit clear gives NTSC's 262
+  lines (263 in a long field of an interlaced frame); VARBEAMEN gives HTOTAL + 1 colour clocks a line and VTOTAL + 1
+  lines a field (up to 2048), one more in a long interlaced field, re-read at each frame's start (graphics' vertical
+  blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. The beam
+  sets VPOSR (V8-V10) and VHPOSR, the VERTB rate, the copper's lines (it runs over the whole frame, WAITs past lines
+  255 and 511 keep the high bits) and CIA-B TOD (one count a line). A custom-page read that finds the beam in the next
+  frame before the tick has ended this one finishes the frame's copper moves itself, and the tick then does not
+  again (vecs.c ci_frame: before, both did, and a copper MOVE to INTREQ came twice a frame). frames_c stays a 50 Hz count of real time (crash
+  records, the heartbeat, the overlay's rates). The renderer still draws lines 0-311 (row "Programmable beam:
+  renderer and mapping"). Graphics writes BEAMCON0 from the View's monitor: on the test volume, whose Devs/Monitors
+  holds NTSC (tools/wb31_hdf_install.py), the Workbench runs on an NTSC beam (59.8 Hz) once graphics' vertical
+  blank server has set ntsc.monitor's BeamCon0 ($0000); LoadView(NULL) sets PAL again (graphics defras:
+  beamconpal()). The Early Startup Control's NTSC/PAL key (bootmenu.c) now changes the beam as well. bench/beamtest
+  and the suite's test beam measure it (tests.md).
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when a blit wrote its rows (dr_lo/dr_hi), its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame and that row's 32-bit signature changed. Each page is looked

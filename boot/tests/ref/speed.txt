@@ -194,9 +194,11 @@ Paula mixer, Disabled: 845 ns per sample
 Paula mixer, Minimum: 3103 ns per sample
 Paula mixer, Standard: 5344 ns per sample
 Paula mixer, Maximum: 6765 ns per sample
-Trapped writes per second, Workbench idle: 251 writes
+# Trapped writes per second, Workbench idle and window drag, from two runs of row "Programmable beam: lines, VPOSR, copper (CN2)", 2026-12-11 (299, 281 twice): the
+# Workbench runs on ntsc.monitor's beam (262 lines, 59.8 Hz) since BEAMCON0 sets it; 251 and 211 at 50.2 Hz, 5.0 writes a frame idle
+Trapped writes per second, Workbench idle: 299 writes
 Workbench window drag: 604 us per step
-Trapped writes per second, window drag: 211 writes
+Trapped writes per second, window drag: 281 writes
 Workbench pointer move: 218 us per move
 Workbench drawer opened, first opening: 59410 us
 Workbench drawer opened, later openings: 55895 us
