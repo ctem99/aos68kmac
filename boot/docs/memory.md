@@ -66,6 +66,33 @@ the cartridge rebuilds its own data (vecs.c cart_state). Not covered: starting M
 disk (would need the Mac's SCSI probing and xPRAM startup device written from the Amiga side, then
 a jump back into the Mac ROM), CD32 pad serial protocol (programs clocking the pad themselves).
 
+### Programs that take the MMU
+
+The MMU tables, the TT registers and with them the Mac I/O mapping and the custom-page traps belong to
+the cartridge. Two hooks keep them:
+
+- exec Supervisor() (cart.S super_hook): the MMU probe of 68040.library 37.30 (Workbench 3.1) and 44.2
+  (OS 3.5 and 3.9, Extras/Libs; one file, sha256 f8334ed9…), a supervisor routine that starts
+  `movec dtt1,d1; and.b #$9f,d1` (4E7A 1007 C23C 009F; 37.30 at $5EE, 44.2 at $5F8), is answered 0 ("no
+  MMU"), so the library never installs its own tables (37.30 at $646, 44.2 at $650) and runs as on a
+  68EC040 with its FPU emulation. The heartbeat's `mmuprobe` counts the answers: 1 per start with such a
+  library.
+- exec InitResident() (cart.S ires_hook, vecs.c ires_check): a module loaded from disk (a seglist given,
+  ramlib's path for every library and device opened from LIBS: or DEVS:) whose code writes TC, URP, SRP,
+  ITT0/1 or DTT0/1 by MOVEC and has no copy of that probe is not started: InitResident returns 0, ramlib
+  unloads it and the open fails, as with a missing file. A recoverable alert names it for 10 s (intuition
+  TimedDisplayAlert, 500 frames; either mouse button ends it earlier), the console logs
+  `[mmu] not started, writes the MMU registers: <its id string>`, the heartbeat's `mmuref` counts them.
+  Such modules: MMULib's 68040.library 47.1 (its own MMU set-up clears the TT registers itself) and
+  mmu.library 47.12 (21.11.2026) of MMULib.lha (Picasso96 uses mmu.library when it is present, MMULib ReadMe),
+  Phase 5's 68040new.library 43.1 (P5 system disk 4.31). A Supervisor() routine alone could not be
+  checked: mmu.library writes the registers in subroutines its supervisor routines call.
+- The check reads every even-aligned word of the segments, data included: $4E7B followed by a word whose
+  low 12 bits name one of those registers counts wherever it lies. Of the test volume's load files only 68040.library 37.30 (with the probe) has such words;
+  of the project's own, the menu module (loaded by the stub, not by InitResident) and HWProbe (a
+  program; two data words of a table at $3AA42 and $3AAE6 of the file, no such instruction). Programs that
+  are not resident modules (Enforcer, MuForce, WHDLoad without NoMMU) are not checked.
+
 ## RAM use
 
 What takes the Mac's RAM, part by part, at 64 MB in qemu with Kickstart 40.063 and the test volume
@@ -108,14 +135,14 @@ RELEASE=1 (nm):
 
 | Address | Part | Development | RELEASE=1 |
 |---|---|---|---|
-| $F00000 | cartridge code and constants (cart_start to ks_data) | 179,332 | 158,476 |
+| $F00000 | cartridge code and constants (cart_start to ks_data) | 179,248 | 159,156 |
 | | the ROM data area (ks_data, filled at image time) | 480 | 480 |
-| | data (cart_data to cart_data_end, .cartbss with it) | 404 | 380 |
-| | bss (to cart_bss_end) | 72,864 | 71,052 |
-| | data copy for ColdReboot (cart_copy) | 404 | 380 |
+| | data (cart_data to cart_data_end, .cartbss with it) | 408 | 384 |
+| | bss (to cart_bss_end) | 72,864 | 71,056 |
+| | data copy for ColdReboot (cart_copy) | 408 | 384 |
 | | RAM log ring (blog_buf, vecs.h BLOG_SIZE) | 32,768 | 32,768 |
 | | crash record (crash_buf, crash.c struct crec) | 16,448 | 16,448 |
-| | alignment (16-byte steps, then to the page) | 404 | 2,640 |
+| | alignment (16-byte steps, then to the page) | 480 | 1,948 |
 | $F4A000 (RELEASE=1 $F45000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
 | $F4B000 (RELEASE=1 $F46000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
 | $F4C000 (RELEASE=1 $F47000) | pages holding nothing, up to $F4D000 | 4,096 (1 page) | 24,576 (6 pages) |
@@ -127,7 +154,7 @@ RELEASE=1 (nm):
 | $F7F000 | handoff page | 4,096 | 4,096 |
 | $F80000 | Kickstart (12,288 of it, 3 pages, given to fast RAM: "Memory layout") | 524,288 | 524,288 |
 
-The cartridge's room (cart_room, the build's "bytes free" line): 4,480 bytes, RELEASE=1 27,200. None of the
+The cartridge's room (cart_room, the build's "bytes free" line): 4,560 bytes, RELEASE=1 26,512. None of the
 block is in exec's lists but the 3 Kickstart pages.
 
 ### Kickstart, the extension and the boot shell
