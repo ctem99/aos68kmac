@@ -126,11 +126,7 @@ void dev_core_init(void)
 {
 	if (dev_is.code) return;
 	dev_is.n.type = 2;       /* NT_INTERRUPT */
-#ifdef RELEASE
 	dev_is.n.name = "Mac devices";
-#else
-	dev_is.n.name = "aosmac68k devices";
-#endif
 	dev_is.code = dev_srv;
 	ex(-168, 3, 0, 0, (u32)&dev_is);                 /* AddIntServer(INTB_PORTS) */
 	*(volatile u16 *)0x00DFF09A = 0x8008;            /* INTENA: PORTS on (cia.resource has it on already) */

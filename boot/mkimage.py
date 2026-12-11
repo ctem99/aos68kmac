@@ -5,16 +5,16 @@ Layout (absolute blocks):
   0        DDM (from the donor disk, sbBlkCount updated)
   1..63    partition map: Apple_partition_map, Apple_Driver (donor), Apple_HFS, payload
   64..95   driver partition "Macintosh" (Apple_Driver): macdrv/macdrv.S, or the driver of a donor disk
-  96..     Apple_HFS "aosmac68k" (hfswrite.py, boot blocks = stage1.bin; the invisible file "Loader" is a
+  96..     Apple_HFS "AmigaOS" (hfswrite.py, boot blocks = stage1.bin; the invisible file "Loader" is a
            copy of stage 2 alone, read by stage 1 through the boot drive's driver when the SCSI Manager
            read of the payload fails)
-  ...      "aosmac68k payload" (stage2 + cartridge + Kickstart), read by stage 1 with SCSI READ(10);
+  ...      "AmigaOS Boot" (stage2 + cartridge + Kickstart), read by stage 1 with SCSI READ(10);
            then the Early Startup Control module (--menu); its last eleven blocks are 8 profile blocks
            (zero = empty; written by the Early Startup Control's Profiles page), the module table,
            the report table and the boot settings block (bootcfg.h; zero = nothing saved), written
            only by "Save" in the Early Startup Control (cart/bootmenu/)
 
-usage: mkimage.py driver stage1.bin stage2.bin cart.bin ks.rom alloc_bytes out.hda [amiga_partition.hdf] [--release]
+usage: mkimage.py driver stage1.bin stage2.bin cart.bin ks.rom alloc_bytes out.hda [amiga_partition.hdf]
                   [--menu bootmenu.mod] [--hwtest hwtest.img]
 
 driver: the driver binary (out/macdrv.bin); or a disk image with a driver descriptor map whose driver
@@ -31,8 +31,8 @@ into the payload partition after the part stage 1 loads; the module table block 
 before the settings block) records its blocks for the cartridge's stub. Without it the table block is
 zero and the menu does not open.
 
---release (make RELEASE=1): partition and HFS volume names without working names ("AmigaOS", "AmigaOS
-Boot"); the partition types stay, macscsi.device and stage 1 look for them.
+Partition and HFS volume names: "AmigaOS" (the Apple_HFS partition and its volume) and "AmigaOS Boot" (the
+payload partition); the partition types stay, macscsi.device and stage 1 look for them.
 
 With amiga_partition.hdf the image also gets an "AOS31_FFS" partition holding that AmigaDOS
 partition image byte for byte (start aligned to 2048 blocks); macscsi.device mounts it as DH0, like an
@@ -346,11 +346,11 @@ def stage1_alloc(file_len, alloc=0):
     return (max(file_len, alloc) + 4095) // 4096 * 4096 + 16
 
 
-def build_image(driver, s1, s2, cart, ks, alloc, out=None, amiga=None, release=False, menu=None,
+def build_image(driver, s1, s2, cart, ks, alloc, out=None, amiga=None, menu=None,
                 profile_always=False, amiga_name=b'WB31', hw=b''):
     """the boot disk (README.md): returns (image bytes without the Amiga partition, layout dict); written to
     out (followed by the Amiga partition image file amiga) when out is given"""
-    hfs_name, pay_name = (b'AmigaOS', b'AmigaOS Boot') if release else (b'aosmac68k', b'aosmac68k payload')
+    hfs_name, pay_name = b'AmigaOS', b'AmigaOS Boot'
     drv_part, drv_entry, ddm_blk = load_driver(driver)
     pay, cart_off, ks_off = payload(bytearray(s2), cart, ks, alloc, hw)
     pay_start = HFS_START + HFS_BLOCKS
@@ -398,7 +398,6 @@ def build_image(driver, s1, s2, cart, ks, alloc, out=None, amiga=None, release=F
 
 
 def main(argv):
-    release = '--release' in argv
     argv = list(argv)
     menu = None
     if '--menu' in argv:
@@ -417,10 +416,10 @@ def main(argv):
         hw = rd(argv[i + 1])
         del argv[i:i + 2]
     profile_always = '--profile-always' in argv
-    argv = [a for a in argv if a not in ('--release', '--profile-always')]
+    argv = [a for a in argv if a != '--profile-always']
     driver, s1p, s2p, cartp, ksp, alloc_s, out = argv[1:8]
     amiga = argv[8] if len(argv) > 8 and argv[8] else None
-    img, lay = build_image(driver, rd(s1p), rd(s2p), rd(cartp), rd(ksp) + ext, int(alloc_s, 0), out, amiga, release,
+    img, lay = build_image(driver, rd(s1p), rd(s2p), rd(cartp), rd(ksp) + ext, int(alloc_s, 0), out, amiga,
                            menu, profile_always, hw=hw)
     print('image %s: %d blocks (%.1f MB); HFS %d+%d; payload LBA %d, %d blocks, %d bytes; cart %d bytes at +%#x, ks at +%#x; menu module LBA %d, %d blocks; hwtest LBA %d, %d bytes; scratch LBA %d; report table LBA %d; settings LBA %d%s'
           % (out, lay['total'], lay['total'] * B / 1048576, HFS_START, HFS_BLOCKS, lay['start'], lay['pay_blocks'], lay['file_len'],

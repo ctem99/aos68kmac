@@ -758,7 +758,7 @@ void stage2_main(u32 base, u32 scsi_id)
 	if (key_down(0x02)) keys |= HWC_KEY_D;   /* D: hardware test (hwtest/); F: Full Check, Mac part (ADB key codes) */
 	if (key_down(0x03)) keys |= HWC_KEY_F;
 
-	puts_("\n\n==== aosmac68k stage 2 loader v0 (30.11.2026) ====\n");
+	puts_("\n\n==== stage 2 loader v0 (30.11.2026) ====\n");
 	puts_("[s2] serial: 9600 8N1 on both ports (modem = SCC A, printer = SCC B)\n");
 	puts_("[s2] TRxC clock: modem port "); dec(extclk[0]); puts_(" kHz ("); dec(extclk_tog[0]); puts_(" CTS changes), printer port ");
 	dec(extclk[1]); puts_(" kHz ("); dec(extclk_tog[1]); puts_(" CTS changes)\n");
