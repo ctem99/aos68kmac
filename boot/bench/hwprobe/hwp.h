@@ -127,6 +127,7 @@ void set_floppy(void); void set_sound(void); void set_serial(void); void set_tim
 void set_adb(void); void set_scsi(void); void set_dayna(void); void set_cache(void);
 void set_cart(void); void set_system(void); void set_test(void); void set_regs(const char *which); void set_cpu(void);
 void set_bootlog(void);
+void set_records(void);                             /* records.c: program records (diag.h D_RECORDS) */
 void set_speed(void);                               /* speed.c */
 void set_dafb(void); void set_display50(void);      /* dafb.c: DAFB set, 50 Hz display trial */
 void set_pdma(void);                                /* pdma.c: PDMA set */

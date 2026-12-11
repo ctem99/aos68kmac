@@ -55,6 +55,7 @@
  * the last 1 KB), so that nothing but the cartridge, through vbr_w, writes them */
 volatile u32 *vbr_w = vbr_tab;          /* writable view: vbr_tab, or its alias once the MMU is on (chip.c) */
 volatile u32 *vbr_amiga = 0;            /* the Amiga table */
+volatile u32 rec_tab;                   /* program records (diag.h D_RECORDS, struct rc_tab): C:LoadRecords sets it */
 u32 vbr_init_tab[256];                  /* the Amiga table's handlers at start, then at adoption */
 u32 vbr_fault_c;
 u32 istack[IST_SIZE / 4] __attribute__((aligned(16)));   /* the handlers' own stack (cart.S ISTACK) */
@@ -286,7 +287,8 @@ u16 al_orig(u16 w)
 	return (u16)op;
 }
 /* u32 aline_site(pc, on), supervisor mode (diag.h D_FN_ALINE): on = 1 makes the write at pc a site, 0 puts its
- * opcode word back. 1 done (or already so), 0 not: not a form above, not in RAM a program owns (vecs_prog_ram), the
+ * opcode word back; on above 1 is the A-line word itself, for any instruction (vecs.c c2p_site: $A800). 1 done (or
+ * already so), 0 not: not a form above, not in RAM a program owns (vecs_prog_ram), the
  * opcode word the last word of a page (an A-line word there is not taken at once when the next page is not resident:
  * analysis/possibilities.md 1.1, M68040 UM 3.5), or the set full. Both caches pushed after a change. Kickstart's
  * sites have no entry (vecs.c ks_aline, analysis/gap-plan.md G5b; cart.S aline_hook takes an A-line word in the
@@ -307,7 +309,7 @@ COLD u32 aline_site(u32 pc, u32 on)
 		aline_sites--;
 		return 1;
 	}
-	if (!on || (pc & 1) || (pc & 0xFFE) == 0xFFE || !vecs_prog_ram(pc) || !(w = al_word(*p))) return 0;
+	if (!on || (pc & 1) || (pc & 0xFFE) == 0xFFE || !vecs_prog_ram(pc) || !(w = on > 1 ? (u16)on : al_word(*p))) return 0;
 	if (f == AL_N) { if (i == AL_N) return 0; f = k; }
 	s[2 * f + 1] = (u32)w << 16 | *p;
 	s[2 * f] = pc;
