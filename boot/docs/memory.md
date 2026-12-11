@@ -121,8 +121,9 @@ changed HWProbe leaves the figures as they are; what the measurement holds besid
 | macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,858,936 | 54,800,352 | 0, 0 |
 
 Taken after the renderer's tables moved into exec memory (cart/vecs.c rnd_alloc: 18,592 bytes of fast RAM
-at resident init), RAM 2 and RAM 7 (no change at the desktop). The figures below were taken before the tables
-moved: the desktop and the boot shell each hold 18,592 bytes more fast RAM now.
+at resident init), RAM 2, RAM 4 (MacFileSystem's smaller code: the macfs image) and RAM 7 (no change at the
+desktop). The bytes in use at the desktop below hold the tables; the boot shell's run ("Kickstart, the
+extension and the boot shell") was made before they moved, so that shell holds 18,592 bytes more now.
 
 The Mac's 64 MB in the rom image (ramfree, Memory section): chip RAM $001000-$1FFFFF, exec's list from
 $1020 (2,093,024 bytes; below $1000 the CPU's exception vectors and exec's start); the 1 MB block (below);
