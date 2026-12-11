@@ -3,10 +3,12 @@
 cells' writable alias $DFE000 (analysis/gap-plan.md G4), and the write sites to the custom page that vecs.c ks_aline makes
 Line-A sites (G5b), as the C tables of out/kssites.h.
 
-usage: python3 -I tests/kssites.py [--rom cart/ks.rom] [-o cart/kssites.h] [--list]
+usage: python3 -I tests/kssites.py [--rom cart/ks.rom] [-o cart/kssites.h] [--list | --check]
   --rom   the Kickstart image (cart/ks.rom, Kickstart 40.063)
   -o      the header to write (default: standard output)
   --list  the sites as text instead of the header (kind abs, d16 or al)
+  --check the sites made a second time with m68k-elf-objdump 2.47 in place of tests/m68kdis.py: the header and the
+          list identical, and at every address either run decoded the same length, mnemonic and operands
 
 A plain register is one that custom_write (cart/chip.c) only stores: its cell is the whole write, so a write through
 the alias $DFE000 does what the trapped write does, with no trap. The set here is the complement of custom_write's
@@ -18,7 +20,7 @@ Two forms, each a change of one word, the instruction's last (same length, flags
   of 00DF Fxxx in the image as the end of a MOVE or CLR.
 - d16(An): "move/clr ..., d16(An)" where An is the custom base on every path to the instruction: d16 becomes
   d16 - $1000. Found by following the code (branches both ways, calls that keep An) from each "lea $DFF000,An" until
-  An is written; only the regions in REGIONS, each read in the disassembly (m68k-elf-objdump), are taken.
+  An is written; only the regions in REGIONS, each read in the disassembly, are taken.
 Line-A sites (the opcode word becomes an A-line word at each start, cart/vbr.c aline_ks; cart.S aline_hook carries the
 write out): "move.w/move.l Dn/An/#imm/d16(As),..." (cart/vbr.c al_word) that the alias rewrite leaves on the trap:
 - to $00DFFxxx, a register with side effects (the DISABLE and ENABLE sites excepted: patch_intena makes them stubs);
@@ -28,8 +30,10 @@ write out): "move.w/move.l Dn/An/#imm/d16(As),..." (cart/vbr.c al_word) that the
 Not taken: an opcode word that is the last word of a page (aline_site refuses it), the other forms (CLR, (An) source),
 and every site in a module that cart/devices/romdev.c hides (its hidden[] names; from the RomTag to its rt_EndSkip): its
 code never runs, and the pages wholly inside it read zeros once they are fast RAM (vecs.c ks_free).
-Needs m68k-elf-objdump."""
+The disassembly is tests/m68kdis.py (Python, what m68k-elf-objdump -D prints); only --check runs objdump."""
 import argparse, os, re, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import m68kdis
 
 BASE = 0x00F80000
 SIDE = {0x024, 0x030, 0x032, 0x058, 0x05A, 0x05E, 0x096, 0x09A, 0x09C, 0x09E,
@@ -57,7 +61,8 @@ AL_ROOTS = {
     0xF9C182: ('a4', 'blitter: A4 from $F9C26C, which returns without setting it when its allocation fails (site log $F9C1D6-$F9C242)'),
 }
 # graphics.library's display setup at $F8DC84 (link a5,#-36): its local -20(a5) is set to $DFF000 at $F8DC98 and written
-# nowhere else in it; each "movea.l -20(a5),a0" is a root (site log $F8DCD6, $F8DE0C-$F8DE70, $F8DF18, $F8DF70)
+# nowhere else in it; each "movea.l -20(a5),a0" is a root (site log $F8DCD6, $F8DE0C-$F8DE70, $F8DF18, $F8DF70). AL_FRAME:
+# its LINK, its RTS (the UNLK the word before), the setter
 AL_FRAME = (0xF8DC84, 0xF8DF8C, 0xF8DC98)
 for _a in (0xF8DCD2, 0xF8DDE4, 0xF8DDEC, 0xF8DE20, 0xF8DE3E, 0xF8DE6C, 0xF8DE9C, 0xF8DF14, 0xF8DF64, 0xF8DF6C):
     AL_ROOTS[_a] = ('a0', 'movea.l -20(a5),a0 in the display setup at $F8DC84')
@@ -75,24 +80,36 @@ def plain(o, size):
 
 
 class Dis:
+    """the image's instructions as m68k-elf-objdump -D decodes them: ins {address: (length, mnemonic, operands)}, each
+    window [a, b) swept from a (m68kdis.sweep: runs of zeros left out, an instruction read past b)"""
     def __init__(self, rom, path):
         self.rom, self.path, self.ins = rom, path, {}
 
     def run(self, a, b):
-        out = subprocess.run(['m68k-elf-objdump', '-b', 'binary', '-m', 'm68k:68040', '-D', '--insn-width=12',
-                              '--adjust-vma=0x%x' % BASE, '--start-address=0x%x' % a, '--stop-address=0x%x' % b,
-                              self.path], capture_output=True, text=True, check=True).stdout
-        for line in out.split('\n'):
-            m = LINE.match(line)
-            if m:
-                x = int(m.group(1), 16)
-                if x + 12 > b and b < BASE + len(self.rom): break    # may be cut at the window's end
-                self.ins.setdefault(x, (2 * len(m.group(2).split()), m.group(3), m.group(4).strip()))
+        for x, n, mn, ops in m68kdis.sweep(self.rom, BASE, a, b):
+            self.ins.setdefault(x, (n, mn, ops))
 
     def get(self, a):
         if a is None or a & 1 or not BASE <= a < BASE + len(self.rom): return None
         if a not in self.ins: self.run(a, min(a + 0x100, BASE + len(self.rom)))
         return self.ins.get(a)
+
+
+class ObjdumpDis(Dis):
+    """--check: the same windows from m68k-elf-objdump; a line whose instruction may run past b is left to a later
+    window (objdump prints no raw words past --stop-address, so its length would be cut)"""
+    def run(self, a, b):
+        for x, n, mn, ops in objdump(self.path, a, b):
+            if x + m68kdis.MAXLEN > b and b < BASE + len(self.rom): break
+            self.ins.setdefault(x, (n, mn, ops))
+
+
+def objdump(path, a, b, zeros=False):
+    out = subprocess.run(['m68k-elf-objdump', '-b', 'binary', '-m', 'm68k:68040', '-D', '--insn-width=%d' % m68kdis.MAXLEN,
+                          '--adjust-vma=0x%x' % BASE, '--start-address=0x%x' % a, '--stop-address=0x%x' % b]
+                         + ['-z'] * zeros + [path], capture_output=True, text=True, check=True).stdout
+    return [(int(m.group(1), 16), 2 * len(m.group(2).split()), m.group(3), m.group(4).strip())
+            for m in map(LINE.match, out.split('\n')) if m]
 
 
 def split_ops(ops):
@@ -339,6 +356,7 @@ def main():
     ap.add_argument('--rom', default='cart/ks.rom')
     ap.add_argument('-o')
     ap.add_argument('--list', action='store_true')
+    ap.add_argument('--check', action='store_true')
     a = ap.parse_args()
     rom = open(a.rom, 'rb').read()
     if len(rom) != 0x80000 or rom[12:16] != bytes([0, 0x28, 0, 0x3F]):
@@ -350,7 +368,43 @@ def main():
                              '#define KS_AL_N   0\n#define KS_AL_SUM 0x00000000u\nstatic const u8 ks_al[1] = { 0 };\n')
         print('kssites: not Kickstart 40.063, no sites -> %s' % a.o)
         return
-    d, seen, sites, roots = Dis(rom, a.rom), {}, {}, []
+    if a.check: return check(rom, a.rom)
+    header, listed, d = generate(rom, a.rom)
+    text = listed if a.list else header
+    if a.o:
+        open(a.o, 'w').write(text)
+        print('kssites: %d sites, %d Line-A sites -> %s' % (d.n_sites, d.n_al, a.o))
+    else:
+        sys.stdout.write(text)
+
+
+def check(rom, path):
+    """the sites made with m68kdis and with m68k-elf-objdump: the same header and list, and at every address either
+    run decoded the same (length, mnemonic, operands); objdump -z at the addresses only the m68kdis run decoded"""
+    ver = subprocess.run(['m68k-elf-objdump', '--version'], capture_output=True, text=True, check=True).stdout.split('\n')[0]
+    bad = []
+    py, od = generate(rom, path), generate(rom, path, ObjdumpDis)
+    for t1, t2, what in zip(py, od, ('header', 'list')):
+        if t1 != t2: bad.append('the %s differs' % what)
+    mine, theirs = dict(py[2].ins), dict(od[2].ins)
+    end = BASE + len(rom)
+    for x in sorted(set(theirs) - set(mine)):
+        n, text = m68kdis.decode(rom, BASE, x)
+        mine[x] = (n,) + m68kdis.fields(text)
+    for x in sorted(set(mine) - set(theirs)):
+        line = [l for l in objdump(path, x, min(x + 0x100, end), zeros=True) if l[0] == x]
+        theirs[x] = line[0][1:] if line else None
+    diff = [x for x in sorted(mine) if mine[x] != theirs[x]]
+    for x in diff[:20]: bad.append('$%X: m68kdis %s, objdump %s' % (x, mine[x], theirs[x]))
+    print('kssites check (%s): %d addresses decoded, %d differ; header and list %s; %d sites, %d Line-A sites'
+          % (ver, len(mine), len(diff), 'differ' if any(b.startswith('the ') for b in bad) else 'identical',
+             py[2].n_sites, py[2].n_al))
+    if bad: raise SystemExit('kssites check FAILED:\n  ' + '\n  '.join(bad))
+
+
+def generate(rom, path, cls=Dis):
+    """the header and the list for Kickstart 40.063, and the Dis that decoded them"""
+    d, seen, sites, roots = cls(rom, path), {}, {}, []
     for lea in REGIONS:
         i = d.get(lea)
         if not i or i[1] != 'lea' or not i[2].startswith('0xdff000,'): raise SystemExit('kssites: no lea $DFF000 at $%X' % lea)
@@ -387,10 +441,11 @@ def main():
     lo, hi, setter = AL_FRAME
     i = d.get(setter)
     if not i or i[1] != 'movel' or i[2] != '#14675968,%a5@(-20)': raise SystemExit('kssites: no move.l #$DFF000,-20(a5) at $%X' % setter)
+    if d.get(lo) != (4, 'linkw', '%a5,#-36') or d.get(hi - 2) != (2, 'unlk', '%a5'): raise SystemExit('kssites: no link/unlk a5 at $%X/$%X' % (lo, hi - 2))
     d.run(lo, hi)
     for x in sorted(k for k in d.ins if lo <= k < hi):
         n, mn, ops = d.ins[x]
-        if x != setter and (split_ops(ops)[-1:] == ['%a5@(-20)'] or 'a5' in ops and x not in (lo, hi - 4) and (mn.startswith('link') or mn.startswith('unlk'))):
+        if x != setter and (split_ops(ops)[-1:] == ['%a5@(-20)'] or 'a5' in ops and x not in (lo, hi - 2) and (mn.startswith('link') or mn.startswith('unlk'))):
             raise SystemExit('kssites: $%X (%s %s) writes -20(a5) or a5 in the display setup' % (x, mn, ops))
     alroots = [(root, start, An, False) for root, start, An in roots]
     for r in sorted(AL_ROOTS):
@@ -403,48 +458,43 @@ def main():
     live = lambda w: not any(lo <= w < hi for lo, hi in dead)
     order = [w for w in order if live(w)]
     alo = sorted(w for w in al if live(w))
-    if a.list:
-        rows = [(w, sites[w][3], sites[w][1], sites[w][2]) for w in order] + [(w, 'al', al[w][0], al[w][1]) for w in alo]
-        text = ''.join('%06X %-4s %-6s %s\n' % (w - BASE, k, mn, ops) for w, k, mn, ops in sorted(rows))
-    else:
-        enc, prev = [], BASE
-        for w in order:
-            k = (w - prev) // 2
-            assert 2 <= k < 0x10000, hex(w)
-            lg = sites[w][1][-1] == 'l'
-            enc += [k * 2 + lg] if k < 128 else [lg, k >> 8, k & 0xFF]
-            prev = w
-        rows = lambda v, fmt, per: ',\n'.join('\t' + ', '.join(fmt % x for x in v[i:i + per]) for i in range(0, len(v), per))
-        text = ('/* Generated by tests/kssites.py from cart/ks.rom (Kickstart 40.063): the write sites to plain custom registers\n'
-                ' * (analysis/gap-plan.md G4), %d of them (%d abs.l, %d d16(An)), for vecs.c patch_plain. ks_site: per site, in\n'
-                ' * address order, the distance in words from the site before (the first from $F80000) to the instruction\'s last\n'
-                ' * word, the one rewritten (the address\'s low word, or the displacement), and whether it writes a long: one byte\n'
-                ' * distance * 2 + long below 128 words, else the byte long and the distance in two bytes. KS_SITE_SUM: the image\'s\n'
-                ' * checksum longword ($FFFFE8). */\n'
-                '#define KS_SITE_N   %d\n#define KS_SITE_SUM 0x%08Xu\n'
-                'static const u8 ks_site[%d] = {\n%s\n};\n') % (
-            len(order), sum(1 for w in order if sites[w][3] == 'abs'), sum(1 for w in order if sites[w][3] == 'd16'),
-            len(order), int.from_bytes(rom[0x7FFE8:0x7FFEC], 'big'), len(enc), rows(enc, '0x%02X', 16))
-        enc, prev, h = [], BASE, 0
-        for w in alo:
-            k = (w - prev) // 2
-            assert 1 <= k < 0x1000000, hex(w)
-            enc += [k] if k < 256 else [0, k >> 16, k >> 8 & 0xFF, k & 0xFF]
-            h = (h * 31 + int.from_bytes(rom[w - BASE:w - BASE + 2], 'big')) & 0xFFFFFFFF
-            prev = w
-        text += ('/* The Line-A sites (analysis/gap-plan.md G5b), %d of them (%d abs.l, %d d16(An)), for vecs.c ks_aline: writes to\n'
-                 ' * the custom page in a form of vbr.c al_word that the alias rewrite leaves on the trap. ks_al: per site, in address\n'
-                 ' * order, the distance in words from the site before (the first from $F80000) to its opcode word: one byte 1-255,\n'
-                 ' * else 0 and the distance in three bytes. KS_AL_SUM: the original opcode words in that order, h = h * 31 + word. */\n'
-                 '#define KS_AL_N   %d\n#define KS_AL_SUM 0x%08Xu\n'
-                 'static const u8 ks_al[%d] = {\n%s\n};\n') % (
-            len(alo), sum(1 for w in alo if al[w][2] == 'abs'), sum(1 for w in alo if al[w][2] == 'd16'),
-            len(alo), h, len(enc), rows(enc, '0x%02X', 16))
-    if a.o:
-        open(a.o, 'w').write(text)
-        print('kssites: %d sites, %d Line-A sites -> %s' % (len(order), len(alo), a.o))
-    else:
-        sys.stdout.write(text)
+    d.n_sites, d.n_al = len(order), len(alo)
+    rows = [(w, sites[w][3], sites[w][1], sites[w][2]) for w in order] + [(w, 'al', al[w][0], al[w][1]) for w in alo]
+    listed = ''.join('%06X %-4s %-6s %s\n' % (w - BASE, k, mn, ops) for w, k, mn, ops in sorted(rows))
+    enc, prev = [], BASE
+    for w in order:
+        k = (w - prev) // 2
+        assert 2 <= k < 0x10000, hex(w)
+        lg = sites[w][1][-1] == 'l'
+        enc += [k * 2 + lg] if k < 128 else [lg, k >> 8, k & 0xFF]
+        prev = w
+    rows = lambda v, fmt, per: ',\n'.join('\t' + ', '.join(fmt % x for x in v[i:i + per]) for i in range(0, len(v), per))
+    text = ('/* Generated by tests/kssites.py from cart/ks.rom (Kickstart 40.063): the write sites to plain custom registers\n'
+            ' * (analysis/gap-plan.md G4), %d of them (%d abs.l, %d d16(An)), for vecs.c patch_plain. ks_site: per site, in\n'
+            ' * address order, the distance in words from the site before (the first from $F80000) to the instruction\'s last\n'
+            ' * word, the one rewritten (the address\'s low word, or the displacement), and whether it writes a long: one byte\n'
+            ' * distance * 2 + long below 128 words, else the byte long and the distance in two bytes. KS_SITE_SUM: the image\'s\n'
+            ' * checksum longword ($FFFFE8). */\n'
+            '#define KS_SITE_N   %d\n#define KS_SITE_SUM 0x%08Xu\n'
+            'static const u8 ks_site[%d] = {\n%s\n};\n') % (
+        len(order), sum(1 for w in order if sites[w][3] == 'abs'), sum(1 for w in order if sites[w][3] == 'd16'),
+        len(order), int.from_bytes(rom[0x7FFE8:0x7FFEC], 'big'), len(enc), rows(enc, '0x%02X', 16))
+    enc, prev, h = [], BASE, 0
+    for w in alo:
+        k = (w - prev) // 2
+        assert 1 <= k < 0x1000000, hex(w)
+        enc += [k] if k < 256 else [0, k >> 16, k >> 8 & 0xFF, k & 0xFF]
+        h = (h * 31 + int.from_bytes(rom[w - BASE:w - BASE + 2], 'big')) & 0xFFFFFFFF
+        prev = w
+    text += ('/* The Line-A sites (analysis/gap-plan.md G5b), %d of them (%d abs.l, %d d16(An)), for vecs.c ks_aline: writes to\n'
+             ' * the custom page in a form of vbr.c al_word that the alias rewrite leaves on the trap. ks_al: per site, in address\n'
+             ' * order, the distance in words from the site before (the first from $F80000) to its opcode word: one byte 1-255,\n'
+             ' * else 0 and the distance in three bytes. KS_AL_SUM: the original opcode words in that order, h = h * 31 + word. */\n'
+             '#define KS_AL_N   %d\n#define KS_AL_SUM 0x%08Xu\n'
+             'static const u8 ks_al[%d] = {\n%s\n};\n') % (
+        len(alo), sum(1 for w in alo if al[w][2] == 'abs'), sum(1 for w in alo if al[w][2] == 'd16'),
+        len(alo), h, len(enc), rows(enc, '0x%02X', 16))
+    return text, listed, d
 
 
 if __name__ == '__main__':

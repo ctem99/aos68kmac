@@ -174,6 +174,11 @@ build prints its room (cart/link.ld cart_room): the bytes the end of the crash r
 the pages at $BFF000 and vbr_tab reach $F4DC00. The rest of vbr_tab's last page up to $F4DC00 (3 KB) holds .hibss
 (cart/vecs.h HIBSS): zeroed buffers outside the image, which take none of the room.
 
+Kickstart sites check: `python3 -I tests/kssites.py --check` makes out/kssites.h a second time with
+m68k-elf-objdump 2.47 in place of tests/m68kdis.py, the build's Python 68040 disassembler (a port of binutils 2.47
+opcodes/m68k-dis.c with its m68k-opc.c table, printing what objdump -D prints): the header and the --list are
+identical, and at every address either run decoded (14459 on 40.063) the length, mnemonic and operands are the same.
+
 ## Bench
 
 The same image on qemu with the real ROM:
