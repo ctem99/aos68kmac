@@ -379,17 +379,6 @@ static int load_table(int force)
 	tab_ok = 1;
 	return 0;
 }
-/* the file of that kind in a report table whose magic and sum were checked: a table of version 2 or later
- * (RPT_TAB_OK; the fields this build knows, the rest skipped by the lengths [8] and [9]), else 0.
- * Also diagrun.c's. */
-struct rpt_ent *rpt_entry(const u32 *t, u32 kind)
-{
-	const u8 *p = (const u8 *)t + t[8];
-	u32 i;
-	if (!RPT_TAB_OK(t)) return 0;
-	for (i = 0; i < t[2]; i++, p += t[9]) if (((const struct rpt_ent *)p)->kind == kind) return (struct rpt_ent *)p;
-	return 0;
-}
 
 /* 0 written, 1 bus in use (later), 2 not writable (no table or files, SCSI error) */
 static int write_rec(int force)
