@@ -77,7 +77,11 @@
  * the file system and macscsi.device at work during the measurements after it.
  * - VBR 0: CIA-A PRA and VHPOSR reads with the CPU on the vector table at 0, where the extension
  *   traps reads of those pages (docs/cartridge.md "WHDLoad"); last, as the Amiga vector table stays
- *   page 0 afterwards.
+ *   page 0 afterwards. VHPOSR reads also on the extension's table, where the custom page traps reads too (cart/chip.c,
+ *   analysis/gap-plan.md G9: the beam position as it is at the read, not as the last VIA1 tick left it; [PIT] S3). Then
+ *   a raster wait (lpoll_run: VHPOSR's line byte read by one instruction until it changes, 312 times) on VBR 0 and on
+ *   the extension's table: its reads per line (the extension's polling wait, cart/chip.c poll_wait) and the lines it
+ *   did not see per frame (an exact-line wait misses those).
  * Structure offsets (3.1 includes intuition/screens.h, intuition.h, exec/tasks.h): Screen FirstWindow
  * +4, Width +12, Height +14, ViewPort +44, RastPort +84; Window NextWindow +0, LeftEdge +4, TopEdge +6;
  * Task ln_Pri +9. Tags: SA_Dummy and WA_Dummy = TAG_USER + 32 and + 99. */
@@ -1243,6 +1247,7 @@ static void sp_wb(void)
 
 /* ---- VBR 0 ---- */
 static u32 vres[3];
+static u32 vbr0_on = 1;                          /* vbr0_run on VBR 0 (else on the extension's table) */
 static u32 vbr0_run(u32 n)
 {
 	static volatile u8 rb;
@@ -1250,7 +1255,7 @@ static u32 vbr0_run(u32 n)
 	u16 v;
 	struct clk c;
 	__asm__ volatile("movec %%vbr,%0" : "=d"(vbr));
-	__asm__ volatile("moveq #0,%%d0\n\tmovec %%d0,%%vbr" ::: "d0", "memory");
+	if (vbr0_on) __asm__ volatile("moveq #0,%%d0\n\tmovec %%d0,%%vbr" ::: "d0", "memory");
 	__asm__ volatile("move.w #0x2000,%%sr" ::: "memory");
 	for (k = 0; k < 2; k++) { v = R16(0xDFF006); for (i = 0; i < 4000000 && R16(0xDFF006) == v; i++) ; }
 	for (k = 0; k < 3; k++) {
@@ -1262,13 +1267,43 @@ static u32 vbr0_run(u32 n)
 		vres[k] = clk_poll(&c);
 	}
 	__asm__ volatile("move.w #0x2700,%%sr" ::: "memory");
-	__asm__ volatile("movec %0,%%vbr" :: "d"(vbr) : "memory");
+	if (vbr0_on) __asm__ volatile("movec %0,%%vbr" :: "d"(vbr) : "memory");
 	return 0;
 }
+/* A raster wait (analysis/gap-plan.md G9, [PIT] S3): VHPOSR's line byte read by one instruction until it changes,
+ * LPOLL_N changes in a row, at IPL 0; on VBR 0 (on0) or on the extension's table. lres: VIA clocks, reads, changes */
+#define LPOLL_N 312u
+static u32 lres[3];
+static u32 lpoll_run(u32 on0)
+{
+	u32 vbr = 0, reads = 0, ch;
+	u8 v, w;
+	struct clk c;
+	if (on0) {
+		__asm__ volatile("movec %%vbr,%0" : "=d"(vbr));
+		__asm__ volatile("moveq #0,%%d0\n\tmovec %%d0,%%vbr" ::: "d0", "memory");
+	}
+	__asm__ volatile("move.w #0x2000,%%sr" ::: "memory");
+	v = R8(0xDFF006);
+	do w = R8(0xDFF006); while (w == v && ++reads < 4000000);   /* from a line's start */
+	v = w; reads = 0;
+	clk_start(&c);
+	for (ch = 0; ch < LPOLL_N && reads < 40000000; ch++) {
+		do { w = R8(0xDFF006); reads++; } while (w == v && reads < 40000000);
+		v = w;
+		(void)clk_poll(&c);
+	}
+	lres[0] = clk_poll(&c); lres[1] = reads; lres[2] = ch;
+	__asm__ volatile("move.w #0x2700,%%sr" ::: "memory");
+	if (on0) __asm__ volatile("movec %0,%%vbr" :: "d"(vbr) : "memory");
+	return 0;
+}
+/* lines the beam passed (50 VIA clocks each, cart/vecs.c) that the wait did not see, per frame of 312 */
+static u32 lskip(void) { u32 l = lres[0] / 50; return l > lres[2] ? (l - lres[2]) * 312 / l : 0; }
 static void sp_vbr0(void)
 {
 	u16 keep = sv_set;
-	u32 n = 1000, r, cia[REPS], cus[REPS], fa;
+	u32 n = 1000, r, cia[REPS], cus[REPS], fa, rpl[2][REPS], skp[2][REPS];
 	head(S_SP_H_VBR0);
 	for (fa = 0; fa < 2; fa++) {
 	if (fa && !flush_all(1)) break;
@@ -1288,6 +1323,31 @@ static void sp_vbr0(void)
 		val(S_SPI_V_CIA, c2ns(median(cia, REPS), n), S_SPU_NS_R);
 		val(S_SPI_V_CUS, c2ns(median(cus, REPS), n), S_SPU_NS_R);
 	}
+	}
+	vbr0_on = 0;                                     /* VHPOSR on the extension's table: trapped there too (G9) */
+	for (r = 0; r < REPS; r++) {
+		tof();
+		Forbid();
+		sv_set = 0x2700; sv(vbr0_run, n); sv_set = keep;
+		Permit();
+		cus[r] = vres[2] > vres[0] ? vres[2] - vres[0] : 0;
+	}
+	vbr0_on = 1;
+	val(S_SPI_T_CUS, c2ns(median(cus, REPS), n), S_SPU_NS_R);
+	for (r = 0; r < REPS; r++) {
+		for (fa = 0; fa < 2; fa++) {
+			tof();
+			Forbid();
+			sv_set = 0x2700; sv(lpoll_run, fa); sv_set = keep;
+			Permit();
+			if (lres[2] < LPOLL_N) { notdone(S_NOT_MEASURED, fa ? S_SPI_V_LINE : S_SPI_T_LINE, T(S_R_TIMEOUT)); return; }
+			rpl[fa][r] = lres[1] / lres[2];
+			skp[fa][r] = lskip();
+		}
+	}
+	for (fa = 2; fa-- > 0; ) {
+		val(fa ? S_SPI_V_LINE : S_SPI_T_LINE, median(rpl[fa], REPS), S_SPU_RPL);
+		val2(fa ? S_SPI_V_LINE : S_SPI_T_LINE, S_SPK_LSKIP, median(skp[fa], REPS), S_SPU_LPF);
 	}
 }
 
