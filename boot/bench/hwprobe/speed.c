@@ -17,7 +17,8 @@
  *   drawn into a buffer and then shown, as chunky-to-planar games do, costs). Of an unchanged frame also its
  *   parts (D_RND_COPCLK, D_RND_BANDCLK, D_RND_BANDROWS): the copper run and the signatures, and the rolling
  *   band (every 64th line redrawn each frame; 0 rows when the renderer reads the M bits, analysis/gap-plan.md G3b)
- *   with its rows. On the lores screen last: the frames until a change drawn by the CPU into a bitplane shows on the
+ *   with its rows, and the render's parts without the interrupts nested in it (D_RND_PART, D_RND_PARTN; rnd_parts,
+ *   analysis/possibilities.md CN4): of the median group, the line loop's parts too from a make RNDLAPS=1 build. On the lores screen last: the frames until a change drawn by the CPU into a bitplane shows on the
  *   Mac screen (cpu_shown); both also with the extension's rolling band cell set (diag.h D_RND_BAND: the A/B of G3b).
  *   A full frame also with the extension's MOVE16 cell set (diag.h D_MOVE16: the A/B of G8, rows copied and filled by
  *   longs instead of MOVE16 lines; Mac.card's fill and copy below likewise).
@@ -76,7 +77,11 @@
  * the file system and macscsi.device at work during the measurements after it.
  * - VBR 0: CIA-A PRA and VHPOSR reads with the CPU on the vector table at 0, where the extension
  *   traps reads of those pages (docs/cartridge.md "WHDLoad"); last, as the Amiga vector table stays
- *   page 0 afterwards.
+ *   page 0 afterwards. VHPOSR reads also on the extension's table, where the custom page traps reads too (cart/chip.c,
+ *   analysis/gap-plan.md G9: the beam position as it is at the read, not as the last VIA1 tick left it; [PIT] S3). Then
+ *   a raster wait (lpoll_run: VHPOSR's line byte read by one instruction until it changes, 312 times) on VBR 0 and on
+ *   the extension's table: its reads per line (the extension's polling wait, cart/chip.c poll_wait) and the lines it
+ *   did not see per frame (an exact-line wait misses those).
  * Structure offsets (3.1 includes intuition/screens.h, intuition.h, exec/tasks.h): Screen FirstWindow
  * +4, Width +12, Height +14, ViewPort +44, RastPort +84; Window NextWindow +0, LeftEdge +4, TopEdge +6;
  * Task ln_Pri +9. Tags: SA_Dummy and WA_Dummy = TAG_USER + 32 and + 99. */
@@ -142,7 +147,7 @@ static void tof(void) { if (GfxBase) GFX(-270); }
 
 /* ---- tick ---- */
 #define SPAN 39168u                                  /* 50 ms */
-/* a frame: 312 lines of 50 VIA clocks (vecs.c: lines = t2_acc / 50, a frame at vpos_c >= 312). A window of whole
+/* a frame: 312 lines of 50 VIA clocks (vecs.c: the fixed PAL beam, beam_lq 50 x 256, frame_lines 312). A window of whole
  * frames holds the same number of vertical blanks wherever it starts. Three frames (59.7 ms) stay below the
  * tick's catch-up limit of 60000 clocks (vecs.c). */
 #define FRAME 15600u
@@ -343,12 +348,43 @@ static void ptr_rel(int dx, int dy, int btn) { in_send(2, 0, 0xFF, (u16)(0x8000 
 static void button(int down) { in_send(2, 0, down ? 0x68 : 0xE8, (u16)(0x8000 | (down ? 0x4000 : 0)), 0); }
 
 /* ---- renderer ---- */
-struct rc { u32 clk, n, rows, cop, bclk, brows; };
-static u32 a_clk, a_rend, a_rows, a_cop, a_bclk, a_brows;
+struct rc { u32 clk, n, rows, cop, bclk, brows, part[RP_N], pn[RP_N]; };
+static u32 a_clk, a_rend, a_rows, a_cop, a_bclk, a_brows, a_part, a_partn, n_part;     /* n_part: the parts the cells hold */
 static void rc_get(struct rc *c)
 {
+	u32 i;
 	c->clk = R32(a_clk); c->n = R32(a_rend); c->rows = R32(a_rows);
 	c->cop = a_cop ? R32(a_cop) : 0; c->bclk = a_bclk ? R32(a_bclk) : 0; c->brows = a_brows ? R32(a_brows) : 0;
+	for (i = 0; i < RP_N; i++) { c->part[i] = i < n_part ? R32(a_part + 4 * i) : 0; c->pn[i] = i < n_part ? R32(a_partn + 4 * i) : 0; }
+}
+/* the index of v's median value (n at most 3; of two, the first) */
+static u32 mid_idx(const u32 *v, u32 n)
+{
+	u32 i, j, b;
+	for (i = 0; i < n; i++) {
+		for (j = b = 0; j < n; j++) if (v[j] < v[i] || (v[j] == v[i] && j < i)) b++;
+		if (b == (n - 1) / 2) return i;
+	}
+	return 0;
+}
+/* The unchanged frame's parts (diag.h D_RND_PART, RP_*; analysis/possibilities.md CN4) from the median group (by the
+ * render's clocks): pd, the parts' VIA clocks per render, pn their laps in the group's n renders, tot the render's clocks
+ * per render. Each part, the VIA ticks nested in the renders, and the parts' sum against the render's clocks (a line of
+ * its own, not a value: what no part holds is the tick's own code around the render and other interrupts, a few us).
+ * From a build that clocks the line loop's parts (make RNDLAPS=1: the cell D_RND_LPARTS there) also those, each with
+ * its laps' own cost, and the laps per render of each (lines gone through: those of the last part) */
+static void rnd_parts(u16 nm, const u32 *pd, const u32 *pn, u32 n, u32 tot)
+{
+	static const u16 key[RP_N] = { S_SPK_P_COPPER, S_SPK_P_SIG, S_SPK_P_SETUP, S_SPK_P_LOOP, S_SPK_P_END, S_SPK_P_NEST,
+		S_SPK_P_LEND, S_SPK_P_LSPR, S_SPK_P_LLAY, S_SPK_P_LMAP, S_SPK_P_LFIRST, S_SPK_P_LDIRTY, S_SPK_P_LSSIG,
+		S_SPK_P_LSEL, S_SPK_P_LPF, S_SPK_P_LSP, S_SPK_P_LPIX };
+	u32 i, sum = 0, np = dx_addr(D_RND_LPARTS) && n_part == RP_N ? RP_N : RP_LEND;
+	for (i = 0; i < np; i++) {
+		P(S_SP_RND, T(nm), T(key[i]), c2us(pd[i]), T(S_SPU_US_R));
+		if (i >= RP_LEND) P(S_SP_RNDLAPS, T(nm), T(key[i]), (pn[i] + n / 2) / n);
+		sum += pd[i];
+	}
+	P(S_SP_RNDPARTS, T(nm), c2us(sum), c2us(tot));
 }
 /* sum of a Mac row's longs */
 static u32 fb_sum(u32 a, u32 n) { u32 s = 0; for (n >>= 2; n--; a += 4) s += R32(a); return s; }
@@ -635,7 +671,7 @@ static const u16 kind[4] = { S_SPK_STILL, S_SPK_MOVED, S_SPK_DRAWN, S_SPK_POINTE
 static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 {
 	u32 k, i;
-	u32 unch = 0, row = 0, have_row = 0, fullf = 0, fv[3], nf = 0, cv[3], bv[3], brv[3];
+	u32 unch = 0, row = 0, have_row = 0, fullf = 0, fv[3], nf = 0, cv[3], bv[3], brv[3], pd[3][RP_N], pnv[3][RP_N], gnv[3], tv[3], m, i2;
 	for (k = 0; k < nk; k++) {
 		/* the unchanged and the moved frames in three groups each, the median group as the value: a
 		 * frame that takes other work (a nested interrupt's, a full redraw) stays in one group */
@@ -660,7 +696,8 @@ static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 			/* the unchanged frame's parts: the copper run and the signatures, the rolling band (its time
 			 * and its rows; rounded) */
 			if (!k && gn) { cv[ng] = (b.cop - a.cop) / gn; bv[ng] = (b.bclk - a.bclk) / gn; brv[ng] = (b.brows - a.brows + gn / 2) / gn; }
-			if (!k && gn) gv[ng++] = gclk / gn;
+			if (!k && gn) for (i2 = 0, gnv[ng] = gn; i2 < RP_N; i2++) { pd[ng][i2] = (b.part[i2] - a.part[i2]) / gn; pnv[ng][i2] = b.pn[i2] - a.pn[i2]; }
+			if (!k && gn) { tv[ng] = gclk / gn; gv[ng++] = gclk / gn; }
 			/* the cost per row, above an unchanged frame's, from the moved frames: each move redraws
 			 * the whole screen once. Drawn and pointer frames add the blitter's dirty ranges and the
 			 * sprite lines, whose share varies with where a frame falls against the drawing. */
@@ -677,6 +714,7 @@ static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 				P(S_SP_RND, T(nm), T(S_SPK_BAND), c2us(median(bv, ng)), T(S_SPU_US_R));
 				P(S_SP_RND, T(nm), T(S_SPK_BANDROWS), median(brv, ng), T(S_SPU_ROWS_R));
 			}
+			if (n_part) { m = mid_idx(tv, ng); rnd_parts(nm, pd[m], pnv[m], gnv[m], tv[m]); }    /* CN4 */
 		}
 		else if (k == 1 && ng) { row = median(gv, ng); have_row = 1; }
 		if (k == 1 && nf) fullf = median(fv, nf);
@@ -868,6 +906,11 @@ static void sp_render(void)
 	head(S_SP_H_RND);
 	a_clk = dx_addr(D_RND_CLK); a_rend = dx_addr(D_RENDERS); a_rows = dx_addr(D_RND_ROWS);
 	a_cop = dx_addr(D_RND_COPCLK); a_bclk = dx_addr(D_RND_BANDCLK); a_brows = dx_addr(D_RND_BANDROWS);
+	a_part = dx_addr(D_RND_PART); a_partn = dx_addr(D_RND_PARTN);
+	{
+		const struct dx_ent *e = dx_find(D_RND_PART), *f = dx_find(D_RND_PARTN);
+		n_part = e && f && e->size == 4 && f->size == 4 && e->count >= RP_LEND && e->count == f->count && e->count <= RP_N ? e->count : 0;
+	}
 	if (!a_clk || !a_rend || !a_rows || !GfxBase || !IntBase) { notdone(S_NOT_MEASURED, S_SP_H_RND, T(S_R_NODIAG)); return; }
 	for (m = 0; m < 8 && !brk(); m++) {
 		u32 scr = rnd_open(id[m], depth[m], name[m]), rp, w, h;
@@ -1204,6 +1247,7 @@ static void sp_wb(void)
 
 /* ---- VBR 0 ---- */
 static u32 vres[3];
+static u32 vbr0_on = 1;                          /* vbr0_run on VBR 0 (else on the extension's table) */
 static u32 vbr0_run(u32 n)
 {
 	static volatile u8 rb;
@@ -1211,7 +1255,7 @@ static u32 vbr0_run(u32 n)
 	u16 v;
 	struct clk c;
 	__asm__ volatile("movec %%vbr,%0" : "=d"(vbr));
-	__asm__ volatile("moveq #0,%%d0\n\tmovec %%d0,%%vbr" ::: "d0", "memory");
+	if (vbr0_on) __asm__ volatile("moveq #0,%%d0\n\tmovec %%d0,%%vbr" ::: "d0", "memory");
 	__asm__ volatile("move.w #0x2000,%%sr" ::: "memory");
 	for (k = 0; k < 2; k++) { v = R16(0xDFF006); for (i = 0; i < 4000000 && R16(0xDFF006) == v; i++) ; }
 	for (k = 0; k < 3; k++) {
@@ -1223,13 +1267,43 @@ static u32 vbr0_run(u32 n)
 		vres[k] = clk_poll(&c);
 	}
 	__asm__ volatile("move.w #0x2700,%%sr" ::: "memory");
-	__asm__ volatile("movec %0,%%vbr" :: "d"(vbr) : "memory");
+	if (vbr0_on) __asm__ volatile("movec %0,%%vbr" :: "d"(vbr) : "memory");
 	return 0;
 }
+/* A raster wait (analysis/gap-plan.md G9, [PIT] S3): VHPOSR's line byte read by one instruction until it changes,
+ * LPOLL_N changes in a row, at IPL 0; on VBR 0 (on0) or on the extension's table. lres: VIA clocks, reads, changes */
+#define LPOLL_N 312u
+static u32 lres[3];
+static u32 lpoll_run(u32 on0)
+{
+	u32 vbr = 0, reads = 0, ch;
+	u8 v, w;
+	struct clk c;
+	if (on0) {
+		__asm__ volatile("movec %%vbr,%0" : "=d"(vbr));
+		__asm__ volatile("moveq #0,%%d0\n\tmovec %%d0,%%vbr" ::: "d0", "memory");
+	}
+	__asm__ volatile("move.w #0x2000,%%sr" ::: "memory");
+	v = R8(0xDFF006);
+	do w = R8(0xDFF006); while (w == v && ++reads < 4000000);   /* from a line's start */
+	v = w; reads = 0;
+	clk_start(&c);
+	for (ch = 0; ch < LPOLL_N && reads < 40000000; ch++) {
+		do { w = R8(0xDFF006); reads++; } while (w == v && reads < 40000000);
+		v = w;
+		(void)clk_poll(&c);
+	}
+	lres[0] = clk_poll(&c); lres[1] = reads; lres[2] = ch;
+	__asm__ volatile("move.w #0x2700,%%sr" ::: "memory");
+	if (on0) __asm__ volatile("movec %0,%%vbr" :: "d"(vbr) : "memory");
+	return 0;
+}
+/* lines the beam passed (50 VIA clocks each, cart/vecs.c) that the wait did not see, per frame of 312 */
+static u32 lskip(void) { u32 l = lres[0] / 50; return l > lres[2] ? (l - lres[2]) * 312 / l : 0; }
 static void sp_vbr0(void)
 {
 	u16 keep = sv_set;
-	u32 n = 1000, r, cia[REPS], cus[REPS], fa;
+	u32 n = 1000, r, cia[REPS], cus[REPS], fa, rpl[2][REPS], skp[2][REPS];
 	head(S_SP_H_VBR0);
 	for (fa = 0; fa < 2; fa++) {
 	if (fa && !flush_all(1)) break;
@@ -1249,6 +1323,31 @@ static void sp_vbr0(void)
 		val(S_SPI_V_CIA, c2ns(median(cia, REPS), n), S_SPU_NS_R);
 		val(S_SPI_V_CUS, c2ns(median(cus, REPS), n), S_SPU_NS_R);
 	}
+	}
+	vbr0_on = 0;                                     /* VHPOSR on the extension's table: trapped there too (G9) */
+	for (r = 0; r < REPS; r++) {
+		tof();
+		Forbid();
+		sv_set = 0x2700; sv(vbr0_run, n); sv_set = keep;
+		Permit();
+		cus[r] = vres[2] > vres[0] ? vres[2] - vres[0] : 0;
+	}
+	vbr0_on = 1;
+	val(S_SPI_T_CUS, c2ns(median(cus, REPS), n), S_SPU_NS_R);
+	for (r = 0; r < REPS; r++) {
+		for (fa = 0; fa < 2; fa++) {
+			tof();
+			Forbid();
+			sv_set = 0x2700; sv(lpoll_run, fa); sv_set = keep;
+			Permit();
+			if (lres[2] < LPOLL_N) { notdone(S_NOT_MEASURED, fa ? S_SPI_V_LINE : S_SPI_T_LINE, T(S_R_TIMEOUT)); return; }
+			rpl[fa][r] = lres[1] / lres[2];
+			skp[fa][r] = lskip();
+		}
+	}
+	for (fa = 2; fa-- > 0; ) {
+		val(fa ? S_SPI_V_LINE : S_SPI_T_LINE, median(rpl[fa], REPS), S_SPU_RPL);
+		val2(fa ? S_SPI_V_LINE : S_SPI_T_LINE, S_SPK_LSKIP, median(skp[fa], REPS), S_SPU_LPF);
 	}
 }
 

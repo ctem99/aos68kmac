@@ -88,7 +88,12 @@ measurement; cartridge.md "Line-A sites"), the CPU time per word of an emulated 
 exception with RTE through a private vector table, PFLUSHA and PFLUSH (An) each with the table walk after it, CPUSHA BC
 with clean caches and after 4 KB written, a VIA1 register read and write, the
 renderer per display mode (an unchanged frame with its copper run and signatures, its rolling band and the band's
-rows, 0 while the renderer reads the M bits; a redrawn row, a full frame; on the lores screen an unchanged and a full
+rows, 0 while the renderer reads the M bits, and its parts without the interrupts nested in it, cart/diag.h D_RND_PART:
+the registers and copper run, the signatures and frame scan, the frame setup, the line loop, after the lines, and the
+VIA ticks nested in the renders, with a line "parts: <sum> of <render> us per render" that is not a value; a build of
+`make RNDLAPS=1` (diag.h D_RND_LPARTS) adds the line loop's parts, each with its laps per render and the laps' own cost
+in it, about 1.8 us a lap in qemu, for analysis/possibilities.md CN4: `make RNDLAPS=1`, `tests/run.py --only speed
+--no-build` (out/tests/speed/Speed.txt; the comparison fails on the laps' cost), `make` again; a redrawn row, a full frame; on the lores screen an unchanged and a full
 frame with both caches off, an unchanged frame with the extension's rolling band cell set, diag.h D_RND_BAND, and the
 M-bit scan of its five planes through the extension's collector, with no page written since the last scan and with
 every page written before it; per mode a scrolling frame (a bitmap 64 pixels wider and
@@ -115,7 +120,10 @@ a window drag; the write forms: one byte, word, long, long at an odd address and
 ($DFF040-$DFF04F) and into page 0 (vectors 252-255), each "right" or "wrong" against the bytes expected, with the
 extension's fault count (`FORCE`: also a long across the custom page's start, MOVE16 and TAS, which cart/chip.c
 acc_fault_c completes from a 68040's write-back slots; until a real 68040 has run them, `HWProbe SPEED FORMS FORCE`
-runs them on their own, so that a hang loses no other value); CIA-A PRA and VHPOSR reads on VBR 0. The reference
+runs them on their own, so that a hang loses no other value); CIA-A PRA and VHPOSR reads on VBR 0, VHPOSR reads on
+the extension's table (trapped there too, analysis/gap-plan.md G9), and a raster wait (VHPOSR's line byte read until
+it changes, 312 times) on VBR 0 and on the extension's table: its reads per line and the lines it did not see per
+frame, which a wait for one exact line misses. The reference
 holds qemu's values; those of the real machine are to be measured. Last, the section "Trapped custom-register writes" of a
 development build: the writes since the extension's start per register, and its most frequent writing sites
 from one write in 7 (PC, samples, form, register, the five words at the PC when the report is written;

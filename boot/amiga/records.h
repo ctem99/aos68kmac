@@ -3,7 +3,9 @@
  * (cart/bootmenu/bootmenu.c MSG_HW_*; MOVE16, which has no menu entry, in the words of Picasso96 Enabled/Disabled);
  * a value's number is the cell's value (Display Updates: the render divisor, vecs.c render_div; Paula: autocfg.h
  * PAULA_*; Chip Set: chip.c chip_set; MOVE16: move16.h M16_OFF, not 0 = off). Read by C:LoadRecords
- * (amiga/loadrecords.c) and shown by HWProbe RECORDS (bench/hwprobe/records.c). Needs cart/diag.h first. */
+ * (amiga/loadrecords.c) and shown by HWProbe RECORDS (bench/hwprobe/records.c); the extension applies a record at
+ * the takeover (cart/vbr.c rec_take), taking the cells and values its rec_ok lists: a setting added here goes there
+ * too. Needs cart/diag.h first. */
 #ifndef RECORDS_H
 #define RECORDS_H
 #define RC_WORDS 4

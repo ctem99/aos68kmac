@@ -6,15 +6,24 @@
  *  - DMA (AUDxEN with DMAEN): on 0->1 the channel latches AUDxLC/AUDxLEN (LEN 0 = 65536 words) and
  *    raises its interrupt (INTREQ bit 7+x, level 4; the HRM: once the first word is fetched); it plays
  *    2 samples per word, high byte first, 8-bit signed, each for AUDxPER colour clocks (3546895 Hz
- *    PAL; 0 = 65536, below 124 = 124, the DMA limit). After the last word it latches AUDxLC/AUDxLEN
+ *    PAL; 0 = 65536). A period below 124 plays as written: the real chip's DMA takes one word per
+ *    channel per line and below 124 reuses the previous sample (HRM "Limitations on Selection of
+ *    Sampling Period"); here the channel takes one word per two samples at any period, so the buffer
+ *    and its interrupt follow the period (analysis/possibilities.md "Paula periods below 124": the
+ *    ProTracker notes at 108-123, AHI's paula.audio at 62 in 31 kHz modes, games at 1-23). After the
+ *    last word it latches AUDxLC/AUDxLEN
  *    again and raises the interrupt again, so a player writes the next buffer (or the loop) in the
  *    interrupt or after the start (WinUAE does both one word earlier, at the fetch of the last word).
  *    1->0 stops the channel.
- *  - manual (DMA off): an AUDxDAT write to an idle channel whose interrupt request is clear starts it
- *    and raises the interrupt; each time the channel takes a word it raises the interrupt again, and
- *    it takes the next word once the CPU has written AUDxDAT and cleared the request (in either
- *    order). Out of words with the request clear it plays AUDxDAT again, as Paula does; with the
- *    request still set it waits, and goes idle after 20 ms (WinUAE states 0, 2, 3: at once).
+ *  - manual (DMA off): an AUDxDAT write to an idle channel starts it and raises the interrupt, at
+ *    once with the request clear, else when the CPU clears the request; each time the channel takes a
+ *    word it raises the interrupt again, and it takes the next word once the CPU has written AUDxDAT
+ *    and cleared the request (in either order). Out of words with the request clear it plays AUDxDAT
+ *    again, as Paula does; with the request still set it waits, and goes idle after 20 ms (WinUAE
+ *    states 0, 2, 3: at once). The write is remembered (dw), as WinUAE's dat_written starts state 0
+ *    only with no request (audio.cpp audio_state_channel2 case 0, b6d970ca435f): a program that writes
+ *    the word and then clears the request (bench/paulatest C2) and answered after the channel had gone
+ *    idle found it idle with the request set, its clear started nothing, and no request came again.
  *  - AUDxVOL: bits 0-6, above 64 = 64. AUDxPER and AUDxVOL apply from the next output sample.
  *  - ADKCON attach (USExVy bit x, USExPy bit x+4): channel x is silent and its DMA words set channel
  *    x+1's volume (bits 0-6) or period, one word per 2 periods; with both bits the words alternate
@@ -50,7 +59,8 @@
 #include "vecs.h"
 
 typedef signed char s8;
-#define STEP_K ((u32)(3546895.0 * 65536.0 / 22254.5))   /* 16.16 Paula samples per output sample, x period */
+#define STEP_K ((u32)(3546895.0 * 65536.0 / 22254.5))   /* 16.16 Paula samples per output sample, x period
+                                                           (period 1: 159.4 samples, 2 x 48 x that fits 32 bits) */
 #define BLK  48                 /* render block (audio.c CHUNK): modulation arrays */
 enum { P_IDLE, P_DMA, P_MAN };
 
@@ -58,7 +68,7 @@ struct pch {
 	const u8 *pos, *end;        /* DMA: next byte, end of the latched buffer */
 	const u8 *mlast;            /* modulator: word last applied */
 	u32 frac;                   /* fraction of a sample (16 bits) */
-	u32 per;                    /* period, 124..65536 */
+	u32 per;                    /* period, 1..65536 */
 	u16 vol;                    /* 0-64 */
 	u8 mode, alt;               /* alt: attach both, the next word is a period */
 	u8 mq_r, mq_w, mrun, mb;    /* manual: word queue read/write index, playing, byte of the head word */
@@ -84,15 +94,17 @@ static void latch(struct pch *p, int c)
 	p->pos = (const u8 *)(CRL(0x0A0 + c * 16) & chip_mask);      /* chip RAM (chip_mask, vecs.h) */
 	p->end = p->pos + (len ? len : 65536) * 2;
 }
-static const u8 *wrap(struct pch *p, int c, const u8 *pos)     /* buffer end: next buffer, interrupt */
+/* buffer end: next buffer, interrupt. A step past several ends of the new buffer (a short buffer at a
+ * low period: up to 159 samples per output sample at period 1) lands where a latch per end would put
+ * it, with one latch and one interrupt: the cells cannot change while the tick renders */
+static const u8 *wrap(struct pch *p, int c, const u8 *pos)
 {
-	do {
-		u32 over = (u32)(pos - p->end);
-		latch(p, c);
-		raise_irq(c);
-		pos = p->pos + over;
-	} while (pos >= p->end);
-	return pos;
+	u32 over = (u32)(pos - p->end), len;
+	latch(p, c);
+	raise_irq(c);
+	len = (u32)(p->end - p->pos);
+	if (over >= len) over %= len;
+	return p->pos + over;
 }
 static u32 mq_target(struct pch *p) { u32 t = 21280 / p->per + 4; return t > 200 ? 200 : t; }   /* ~12 ms of words */
 static void mq_push(struct pch *p, u16 w)
@@ -111,6 +123,15 @@ static void man_take(struct pch *p, int c)
 	}
 }
 
+/* manual mode: an idle channel starts with the word the CPU wrote to AUDxDAT once the request is clear */
+static void man_start(struct pch *p, int c)
+{
+	if (!p->dw || (intreq & (0x80 << c))) return;
+	p->mode = P_MAN; p->dw = 0; p->starved = 0; p->idle_clk = 0;
+	mq_push(p, CR(0x0AA + c * 16));
+	raise_irq(c);
+}
+
 /* ---- custom_write (CPU context, called at IPL 7) ---- */
 void paula_dmacon(u16 old, u16 now)
 {
@@ -118,6 +139,7 @@ void paula_dmacon(u16 old, u16 now)
 	for (c = 0; c < 4; c++) {
 		struct pch *p = &pc[c];
 		int was = (old & 0x200) && (old & (1 << c)), is = (now & 0x200) && (now & (1 << c));
+		p->dw = 0;                              /* a manual word from before DMA starts nothing (paula_ack) */
 		if (is && !was) {
 			p->mode = P_DMA; p->mq_r = p->mq_w; p->mrun = 0; p->mb = 0;
 			p->frac = 0; p->alt = 0; p->mlast = 0;
@@ -131,21 +153,24 @@ void paula_reg(u32 off, u16 v)          /* AUDxPER, AUDxVOL, AUDxDAT; the cell i
 	int c = (int)((off - 0x0A0) >> 4);
 	struct pch *p = &pc[c];
 	switch (off & 15) {
-	case 6: p->per = v ? (v < 124 ? 124 : v) : 65536; break;
+	case 6: p->per = v ? v : 65536; break;
 	case 8: v &= 127; p->vol = v > 64 ? 64 : v; break;
 	case 10:
-		if (p->mode == P_IDLE && !(intreq & (0x80 << c))) {
-			p->mode = P_MAN; p->dw = 0; p->starved = 0; p->idle_clk = 0;
-			mq_push(p, v);
-			raise_irq(c);
-		} else if (p->mode == P_MAN) { p->dw = 1; man_take(p, c); }
+		if (p->mode == P_DMA) break;
+		p->dw = 1;
+		if (p->mode == P_IDLE) man_start(p, c);
+		else man_take(p, c);
 		break;
 	}
 }
 void paula_ack(u16 v)                   /* INTREQ write clearing AUDx requests */
 {
 	int c;
-	for (c = 0; c < 4; c++) if ((v & (0x80 << c)) && pc[c].mode == P_MAN) man_take(&pc[c], c);
+	for (c = 0; c < 4; c++)
+		if (v & (0x80 << c)) {
+			if (pc[c].mode == P_MAN) man_take(&pc[c], c);
+			else if (pc[c].mode == P_IDLE) man_start(&pc[c], c);
+		}
 }
 static inline int busy_now(void)
 {
@@ -157,7 +182,7 @@ u8 paula_busy_tick;             /* paula_busy() as this tick's audio_tick found 
 
 /* ---- rendering (tick context, IPL 6) ---- */
 static u16 vol_of(u16 w) { w &= 127; return w > 64 ? 64 : w; }
-static u32 per_of(u16 w) { return w ? (w < 124 ? 124 : w) : 65536; }
+static u32 per_of(u16 w) { return w ? w : 65536; }
 
 static void render_blk(s16 *l, s16 *r, int n)
 {

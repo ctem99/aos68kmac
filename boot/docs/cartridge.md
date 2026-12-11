@@ -22,9 +22,9 @@ RAM (memory.md "Kickstart pages given to fast RAM").
 Kickstart's register writes rewritten at load time (cart/vecs.c vecs_early, before exec goes on; found again
 rewritten at a ColdReboot, the checksum refitted): its ICR reads to read-clear stubs, DISABLE and ENABLE to the stubs
 intena_off and intena_on (cart.S), and its writes to plain custom registers, the ones custom_write only stores
-(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 219 sites, of graphics.library (blitter,
-line drawing, display and beam setup, the vertical blank server), potgo.resource (POTGO) and syscheck (BEAMCON0), none
-in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
+(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 213 sites, all of graphics.library (blitter,
+line drawing, display setup, the vertical blank server; POTGO and BEAMCON0 have side effects, their sites in
+potgo.resource, syscheck and graphics are Line-A sites), none in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
 becomes the displacement - $1000). The sites are made by tests/kssites.py at image time from the ROM the image is made
 with ("ROM data" below); the hook
 rewrites them at the first start of a Mac boot, only in the image whose checksum longword ($FFFFE8) they were found
@@ -99,6 +99,22 @@ table", at address 0 as on a 68000.
   reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe
   SPEED's hires HAM8 scrolling frame 31085-35429 or 93817-97023 us at 56-128 MB). Since, 31007-31092 us at
   56-128 MB, and every render of a line scroll is reused in every mode (a record of each render's reuse decision).
+- The beam (cart/vecs.c beam_set; HRM Appendix C "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"): PAL,
+  312 lines of 227 colour clocks, 50 VIA clocks a line (50.2 Hz), unless an ECS or AGA Agnus is presented and
+  BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL bit clear gives NTSC's 262
+  lines (263 in a long field of an interlaced frame); VARBEAMEN gives HTOTAL + 1 colour clocks a line and VTOTAL + 1
+  lines a field (up to 2048), one more in a long interlaced field, re-read at each frame's start (graphics' vertical
+  blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. The beam
+  sets VPOSR (V8-V10) and VHPOSR, the VERTB rate, the copper's lines (it runs over the whole frame, WAITs past lines
+  255 and 511 keep the high bits) and CIA-B TOD (one count a line). A custom-page read that finds the beam in the next
+  frame before the tick has ended this one finishes the frame's copper moves itself, and the tick then does not
+  again (vecs.c ci_frame: before, both did, and a copper MOVE to INTREQ came twice a frame). frames_c stays a 50 Hz count of real time (crash
+  records, the heartbeat, the overlay's rates). The renderer still draws lines 0-311 (row "Programmable beam:
+  renderer and mapping"). Graphics writes BEAMCON0 from the View's monitor: on the test volume, whose Devs/Monitors
+  holds NTSC (tools/wb31_hdf_install.py), the Workbench runs on an NTSC beam (59.8 Hz) once graphics' vertical
+  blank server has set ntsc.monitor's BeamCon0 ($0000); LoadView(NULL) sets PAL again (graphics defras:
+  beamconpal()). The Early Startup Control's NTSC/PAL key (bootmenu.c) now changes the beam as well. bench/beamtest
+  and the suite's test beam measure it (tests.md).
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when a blit wrote its rows (dr_lo/dr_hi), its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame and that row's 32-bit signature changed. Each page is looked
@@ -194,6 +210,8 @@ table", at address 0 as on a 68000.
   The scan patches pages of a program's RAM only (chip, fast and extension RAM, vecs.c vecs_prog_ram):
   the block's read-only view (memmap.h MMX_VIEW) holds the cartridge's own MOVEC to VBR, and WHDLoad
   loaded at the top of the fast RAM lies within 96 KB of it (Alien Breed 3D: a write fault there).
+- Program records (bootmenu.md "Program records"): the start of VBR 0, virtual or real, is a program's takeover; the
+  record of its key goes into the cells then, and the boot's values come back when VBR goes back from 0.
 - Hooks for programs that manage vectors themselves (cart/vecs.h): vbr_amiga (the Amiga table),
   vbr_adopt(table), vbr_ours(slot, value), vbr_get/vbr_put(slot), vbr_tab.
 - The interrupt and exception handlers run their C code on a 16 KB stack of their own (cart.S ISTACK);
@@ -208,12 +226,11 @@ table", at address 0 as on a 68000.
   no CPU mode keeps it off the active stack). Turrican 3's level 6 handler, entered at IPL 5, took
   that tick over its own fault frame and overran the mixer's 148 bytes (qemu "DOUBLE MMU FAULT" in 2
   of 8 runs). So a program's own level 6 handler on VBR 0 runs at IPL 6 (vecs.c disp_set), where the
-  tick cannot nest: 20 of 20 runs reach the first level. On VBR 0 a custom-page read moves the beam
-  (beam_live), so a raster wait in such a handler ends; a CIA-page or custom-page read at IPL 6 or 7
-  also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would (vecs.c
-  cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that polls
-  a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5: there the
-  custom page's cells change only in the tick.
+  tick cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
+  (beam_live), so a raster wait in such a handler ends; on VBR 0 a CIA-page or custom-page read at
+  IPL 6 or 7 also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would
+  (vecs.c cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that
+  polls a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5.
 - Turrican 3's WHDLoad requester "Line 1111 Emulator at $4" is the game's own race: its main loop
   tests the per-frame routine pointer at $7BE2 ($AEA tst.l), loads it again two instructions later
   ($AF4 movea.l, $AF8 jsr (a0)), and its level 6 handler can change the intro state in between
@@ -358,14 +375,20 @@ global configuration file"). A game started from a Shell needs NoVBRMove on the 
   jumps there, WHDLoad ends with an access fault (its exit code 24) and then waits at IPL 7 for a
   display line that never comes.
 
-While VBR is 0 the custom page and the two CIA pages are invalid instead of write protected, so reads
-trap as well. A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
+The custom page is invalid instead of write protected, so reads trap as well; while VBR is 0 the two
+CIA pages are too (and while the TOD read latch holds one, below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
 8520 does (WHDLoad's Kickstart emulation runs cia.resource from RAM, whose level 2 server reads ICR
 until no enabled flag is left; the Kickstart's own reads go through the read-clear stubs). A read of
-the custom page gives VPOSR/VHPOSR as the beam stands at that moment (WHDLoad's kernel waits for display lines with
-interrupts masked, when no VIA1 tick moves the counter), and the copper's writes to INTREQ up to that
-line take effect (WHDLoad restores the display through a copper list ending in MOVE $8004,INTREQ and
-waits for that bit). In the tick, copper writes to INTREQ take effect when the beam passes their line
+the custom page gives VPOSR/VHPOSR as the beam stands at that moment (WHDLoad's kernel waits for display
+lines with interrupts masked, when no VIA1 tick moves the counter), and the copper's writes to INTREQ up
+to that line take effect (WHDLoad restores the display through a copper list ending in MOVE $8004,INTREQ
+and waits for that bit). On the cartridge's own table too (analysis/gap-plan.md G9): there the cells
+moved only in the VIA1 tick, 4 lines at a time, so a program that waits for one exact line (a game booted
+from a floppy image, which leaves VBR alone) saw a quarter of the lines, the same quarter in every frame:
+HWProbe SPEED's "Line wait on the extension's table, lines skipped" went from 234 to 1 line per frame
+(qemu). The reads trapped there cost 8.4 us each in qemu ("VHPOSR read on the extension's table"),
+200 a second on the idle Workbench and up to about 1500 while screens open and close. In the tick,
+copper writes to INTREQ take effect when the beam passes their line
 (COPER interrupts). The renderer reads the copper list again every frame and moves the beam on by each
 instruction's time (vecs.c cop_lines, after WinUAE custom.cpp: 113 copper cycles a line, less the
 bitplane fetches that take copper cycles), so a list without WAITs, such as Alien Breed 3D's copper
