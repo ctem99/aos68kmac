@@ -2,9 +2,10 @@
 """mkimg.py in.elf out.img: the hardware test (hwtest/) as stage 2 loads it (stage2.c hwtest_run).
 in.elf: linked at 0 with --emit-relocs (hwtest.ld: .text = code, read-only data and data, the entry first;
 .bss after it, not in the file). out.img: 32-byte header ('MHWT', version 1, code bytes, bss bytes,
-relocation count, entry offset 0, 0, 0), the code, then the offset of every 32-bit absolute relocation
-(R_68K_32) in the code; stage 2 adds the load address to each. PC-relative relocations need nothing;
-any other type is an error."""
+relocation count, entry offset 0, offset of the font ht_font in the code, 0), the code, then the offset of every
+32-bit absolute relocation (R_68K_32) in the code; stage 2 adds the load address to each. PC-relative relocations
+need nothing; any other type is an error. The font (hwtest/out.c ht_font, 95 x 8 bytes) is zeros in the code;
+mkimage.py hwtest_font fills it from the ROM the image is made with."""
 import struct, sys
 
 R_68K_32 = 1
@@ -36,6 +37,16 @@ for s in sh:
             if t == R_68K_32: relocs.append(r_off)
             elif t not in PCREL and t != 0: sys.exit('unsupported relocation type %d at %#x' % (t, r_off))
 relocs.sort()
-hdr = struct.pack('>4s7I', b'MHWT', 1, len(code), bss_size, len(relocs), 0, 0, 0)
+# the font's offset: symbol ht_font of the symbol table (SHT_SYMTAB 2; Elf32_Sym: st_name, st_value, st_size,
+# st_info, st_other, st_shndx), in .text
+symtab = next(s for s in sh if s[1] == 2)
+strs = sh[symtab[6]][4]
+font = None
+for o in range(symtab[4], symtab[4] + symtab[5], 16):
+    st_name, st_value, st_size, _, _, st_shndx = struct.unpack_from('>IIIBBH', e, o)
+    if e[strs + st_name:e.index(b'\0', strs + st_name)] == b'ht_font': font = (st_value, st_size, st_shndx)
+assert font and font[1] == 95 * 8 and font[2] == text, 'ht_font: not 760 bytes in .text (%s)' % (font,)
+assert not any(code[font[0]:font[0] + font[1]]), 'ht_font: not zeros'
+hdr = struct.pack('>4s7I', b'MHWT', 1, len(code), bss_size, len(relocs), 0, font[0], 0)
 open(sys.argv[2], 'wb').write(hdr + bytes(code) + b''.join(struct.pack('>I', r) for r in relocs))
-print('%s: %d bytes code, %d bytes bss, %d relocations' % (sys.argv[2], len(code), bss_size, len(relocs)))
+print('%s: %d bytes code, %d bytes bss, %d relocations, font at +%#x' % (sys.argv[2], len(code), bss_size, len(relocs), font[0]))

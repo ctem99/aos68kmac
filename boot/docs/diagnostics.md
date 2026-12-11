@@ -388,7 +388,8 @@ The Mac restart (Full Check..., and the hardware test's end) jumps to ROMBase + 
 ShutRestart does, with caches, MMU and transparent translation off and VBR 0. The ROM's restart code takes
 exceptions through low memory, so the Mac ROM's vectors go back to $0 first: stage 2's takeover keeps
 them in the block at $F4DC00 (memmap.h MM_ROMVEC), the hardware test keeps its own copy. From AmigaOS the
-MMU goes off as stage 2 turned it on, backwards: tables built in the boot tables' area map the handoff
+MMU goes off as stage 2 turned it on, backwards: tables built in the boot tables' area (in supervisor mode,
+at its fast RAM address while it is lent: memory.md "Memory layout") map the handoff
 page at $F7F000 and at its physical address; the switch copied to $F7FF00 loads them, goes on at the
 physical address and turns translation off there. VIA1 PB6 is set back to the
 Mac interrupt mapping, and one PTEST clears qemu's fault status word (qemu keeps the ATC bit of an
@@ -449,7 +450,8 @@ slot 11 `$0025D808`).
 
 A Mac hardware tester that needs neither AmigaOS nor the Kickstart extension: hwtest/, started with D held
 at the Mac startup. mkimage.py puts its image (hwtest/mkimg.py: header, code, relocations) after the payload
-in the AOS31_Payload partition; stage 2 reads it from there only when it is asked for, relocates it in
+in the AOS31_Payload partition, with Kickstart's topaz 8 of the ROM the image is made with in its font table
+(hwtest/out.c ht_font, zeros in hwtest.img, the header's word 6 its offset); stage 2 reads it from there only when it is asked for, relocates it in
 its payload buffer and calls it (hwctx.h), so stage 1, the cartridge and normal starts do not grow.
 
     make                          # out/hwtest/hwtest.img, in out/HD00_512.hda

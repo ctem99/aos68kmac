@@ -98,10 +98,19 @@ table", at address 0 as on a 68000.
   for more than 8 RTG pages at once (rtg_shadow), and while bit 0 of the diagnostic cell "flush all" (diag.h
   D_FLUSH_ALL) is set: HWProbe SPEED sets it to measure both ways in one start. With 24-bit user tables
   mmu_enable sets bit 1 of that cell.
-- Modified pages: chip_mod_pages(lo, hi, bm) reads the M bits of the page descriptors
-  of [lo, hi), marks the pages whose M was set in a bitmap, clears M and flushes those pages (more than 8 at once:
-  PFLUSHA), so that the next write sets M again; bench/traptest and HWProbe SPEED reach it through the diagnostic
-  table (D_FN_MOD_PAGES).
+- Modified pages, one owner for the M bits (cart/chip.c mb_take; analysis/possibilities.md CN8): the 68040 sets M
+  in a page descriptor at the first write through the page, and a user that cleared M itself took it from every
+  other user of the page. Each user (vecs.h MBU_*: the renderer, the diagnostic table's collector, rtg_shadow; ids
+  3-7 free) has a bitmap over the collector's regions, kept as a byte per page with a bit per user, in exec memory
+  (vecs.c mb_alloc at resident init, MEMF_PUBLIC; "[vecs] M-bit collector: <n> bytes" on the console): chip RAM
+  with its mirrors below 2 MB (512 bytes at 2 MB of chip RAM, 2048 at 8 MB) and the Picasso96 board memory in
+  system RAM (a byte per 4 KB), with a pointer per 256 KB of chip RAM to its page table, taken once (mb_tables).
+  mb_take(id, lo, hi, bm) reads the descriptors of [lo, hi) in an asm walk (10 instructions a page not written): an
+  M that is set is cleared (BCLR), the page flushed (more than 8 at once: PFLUSHA), so that the next write sets M
+  again, and the page's byte set for every other user; else the page counts as written when id's own bit was set
+  (cleared by BCLR). Pages outside the regions, or without that memory: M alone, as before. chip_mod_pages(lo, hi, bm) is
+  mb_take for the diagnostic table's user: bench/traptest and HWProbe SPEED reach it there (D_FN_MOD_PAGES) and
+  take no page from the renderer or rtg_shadow.
 - When a frame is drawn (cart/vecs.c render_ok, the VIA1 tick): once a frame (Display Updates), at a tick that
   interrupted code below Amiga level 3 with VERTB taken (after graphics' VBlank server: laced views), and only once
   the program the vertical blank woke has changed its copper list: the CPU waits in STOP (exec's idle loop; the word
@@ -150,7 +159,7 @@ table", at address 0 as on a 68000.
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when a blit wrote its rows (dr_lo/dr_hi), its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame and that row's 32-bit signature changed. Each page is looked
-  at once a frame (chip_mod_pages; below 2 MB of chip RAM also its mirrors, which have descriptors of their own);
+  at once a frame (mb_take, the renderer's user; below 2 MB of chip RAM also its mirrors, which have descriptors of their own);
   a plane's rows are looked up only where they reach another page. The pages a line layout shows are listed, so
   that a frame with the same layout reads only their descriptors and does no work per
   line when none was written. The signatures (312 lines x 8 planes), the page bitmaps and the line records of the frame reuse

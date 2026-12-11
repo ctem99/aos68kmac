@@ -1342,7 +1342,10 @@ ULONG            i;
  * the ROM starts cold; stage 2 then runs the Mac part of the check before AmigaOS starts.
  * The MMU goes off as stage 2's takeover turned it on (stage2.S mmu_switch), backwards: tables built
  * in the boot tables' area (../../memmap.h; only a ColdReboot uses them, and none follows) map the
- * handoff page at $F7F000 and at its physical address. bm_macrestart copies the switch to the handoff
+ * handoff page at $F7F000 and at its physical address; bm_tables builds them in supervisor mode,
+ * written where the full tables map that area: its fast RAM address while the boot tables are lent
+ * to fast RAM (memmap.h mm_boot_w), which the 24-bit user tables (CPU Options) do not map. Then
+ * bm_macrestart copies the switch to the handoff
  * page's MM_STUB and jumps there; the switch loads those tables, goes on at the page's physical
  * address and turns translation off. Then the ROM's vectors, saved by stage 2 at MM_ROMVEC, go back to
  * $0: the ROM's restart code takes exceptions through low memory. bm_rs: root table (physical), the
@@ -1358,6 +1361,7 @@ __asm__(
 "	rts\n"
 "bm_macrestart:\n"
 "	ori.w	#0x0700,%sr\n"
+"	jsr	bm_tables\n"
 "	movem.l	bm_rs,%d2/%a1-%a2\n"
 "	moveq	#5,%d1\n"                       /* a PTEST: qemu (target/m68k helper.c HELPER(ptest)) */
 "	movec	%d1,%dfc\n"                     /* clears its fault status there; after an MMU fault */
@@ -1406,6 +1410,20 @@ __asm__(
 "bm_switch_end:\n");
 extern char bm_switch[], bm_switch_off[];
 
+VOID bm_tables(VOID)
+{
+const struct mm_rec *r = (const struct mm_rec *)MM_REC_ADDR;
+ULONG b = r->block, page = b + (MM_HANDOFF - MM_BLOCK);
+struct mm_tab t;
+
+    mm_tab_init(&t,mm_boot_w(r),b + (MM_BOOT_TAB - MM_BLOCK),MM_FULL_TAB - MM_BOOT_TAB);
+    mm_map(&t,MM_HANDOFF,page,0x1000,MM_WT);
+    mm_map(&t,page,page,0x1000,MM_WT);
+    bm_rs[0] = t.p;
+    bm_rs[1] = page + (MM_STUB - MM_HANDOFF) + ((ULONG)bm_switch_off - (ULONG)bm_switch);
+    bm_rs[2] = b + (MM_ROMVEC - MM_BLOCK);
+}
+
 static __attribute__((noinline)) VOID FullCheckPage(struct GlobalData *gd, STRPTR note)
 {
 struct NewGadget ng;
@@ -1433,9 +1451,8 @@ struct NewGadget ng;
 
 static __attribute__((noinline)) VOID FullCheckRestart(struct GlobalData *gd)
 {
-ULONG tab[128], s = 0, i, b, page;
+ULONG tab[128], s = 0, i;
 volatile ULONG *rec = (volatile ULONG *)MM_REC_ADDR;
-struct mm_tab t;
 
     if (!HWINFO[23] || rec[0] != MM_MAGIC || bmc->disk_io(0,HWINFO[23] - 1,1,tab) || tab[0] != 0x52505454)   /* 'RPTT' */
     {
@@ -1452,14 +1469,6 @@ struct mm_tab t;
         return;
     }
     puts_("[bootmenu] Full Check: Mac restart\n");
-    b = rec[3];                                 /* struct mm_rec block: the block's physical address */
-    page = b + (MM_HANDOFF - MM_BLOCK);
-    mm_tab_init(&t,MM_BOOT_TAB,b + (MM_BOOT_TAB - MM_BLOCK),MM_FULL_TAB - MM_BOOT_TAB);
-    mm_map(&t,MM_HANDOFF,page,0x1000,MM_WT);
-    mm_map(&t,page,page,0x1000,MM_WT);
-    bm_rs[0] = t.p;
-    bm_rs[1] = page + (MM_STUB - MM_HANDOFF) + ((ULONG)bm_switch_off - (ULONG)bm_switch);
-    bm_rs[2] = b + (MM_ROMVEC - MM_BLOCK);
     bm_restart();
 }
 

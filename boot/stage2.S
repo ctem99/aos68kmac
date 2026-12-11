@@ -22,6 +22,7 @@ hdr_hw_blk:	.long	0		/* +44 hardware test image: absolute LBA of its first block
 hdr_hw_len:	.long	0		/* +48 its bytes */
 hdr_hw_off:	.long	0		/* +52 its load offset in the payload buffer */
 hdr_hw_room:	.long	0		/* +56 bytes there for it (code, bss) */
+hdr_font:	.long	gate_font - _start	/* +60 offset of the message font in stage 2 (gate.c gate_font; filled by mkimage.py) */
 1:	lea	s2_sp(%pc), %a1
 	move.l	%sp, (%a1)		/* the return address into the boot blocks is at (sp) */
 	move.l	%d2, -(%sp)		/* stage 1's error when only stage 2 was read */
