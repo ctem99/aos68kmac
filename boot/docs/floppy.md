@@ -65,9 +65,10 @@ Before DOS runs there is no filesystem, so an image reaches the drives in one of
   path from the root such as Floppies or Floppies/Games, default Floppies; ghosted with Whole Disk)
   with or without Subdirectories. A search ends after 10 seconds, 50000 block reads or 500 files and
   the page says so ("choose a Folder"). The search choice stays across ColdReboot and Save writes it
-  into the settings block (bootcfg.h). The cartridge reads the partitions itself (cart/floppy/
-  adffile.c: AmigaDOS root block, hash tables and drawers; HFS master directory block and catalog leaf
-  nodes; an HFS file in at most 3 extents). The picker (FilePick in cart/bootmenu/bootmenu.c) takes a
+  into the settings block (bootcfg.h). The partitions are read without DOS: the cartridge finds them
+  and reads and writes files (cart/floppy/adffile.c: the AmigaDOS root block; the HFS master directory
+  block; an HFS file in at most 3 extents), the menu's module walks them for the search (cart/floppy/
+  adfsearch.c, built into it: hash tables and drawers; the HFS catalog's leaf nodes). The picker (FilePick in cart/bootmenu/bootmenu.c) takes a
   title, a default folder and a file test, so that other file lists can use it. Write Protected. A disk
   from a file that was written to goes back into its file in place (the same blocks): on HFS whenever
   it leaves the drive, on FFS while DOS does not run (Floppy Options, the next start after a

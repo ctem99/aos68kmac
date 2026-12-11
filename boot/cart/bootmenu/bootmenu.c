@@ -62,8 +62,9 @@
 typedef unsigned int u32;
 #include "../../memmap.h"
 
-/* the Kickstart extension's entries and data, through the stub's call table (bm_calls.h) */
-static const struct bm_calls *bmc;
+/* the Kickstart extension's entries and data, through the stub's call table (bm_calls.h; also for
+ * the cartridge sources built into this module, bm_cart.h) */
+const struct bm_calls *bmc;
 #define HWINFO                    (bmc->hwinfo)
 #define BMC_HAS(f)                ((ULONG)&((struct bm_calls *)0)->f < bmc->size)
 #define HWX                       ((volatile ULONG *)((ULONG)HWINFO + HWX_OFF))   /* $F7F900 (autocfg.h) */
@@ -72,15 +73,11 @@ static const struct bm_calls *bmc;
 #define joy_on                    (*bmc->joy_on)
 #define MEMINFO                   ((struct mem_info *)bmc->mem_info)
 #define adb_from_amiga(r)         bmc->adb_from_amiga(r)
-#define diag_run(r)               bmc->diag_run(r)
 #define fd_menu_info(u, n, l)     bmc->fd_menu_info(u, n, l)
 #define fd_menu_eject(u)          bmc->fd_menu_eject(u)
 #define fd_menu_protect(u, w)     bmc->fd_menu_protect(u, w)
 #define fd_load_scsi(u, i, w)     bmc->fd_load_scsi(u, i, w)
 #define fd_scsi_images()          bmc->fd_scsi_images()
-#define fdf_search(p, s, t, l, m, f) bmc->fdf_search(p, s, t, l, m, f)
-#define fdf_stopped()             bmc->fdf_stopped()
-#define fdf_volume(f)             bmc->fdf_volume(f)
 #define fdf_load(u, f, w)         bmc->fdf_load(u, f, w)
 #ifdef RELEASE
 #define puts_(s) ((void)(s))
@@ -95,6 +92,9 @@ static const struct bm_calls *bmc;
 
 /*****************************************************************************/
 
+
+/* built into this module: cart/diagrun.c (fdf.h has the file search's, floppy/adfsearch.c) */
+int diag_run(UBYTE *res);
 
 /* The forgotten few */
 ULONG ReadGayle(void);
@@ -1299,9 +1299,9 @@ ULONG             tag;
 
 /*****************************************************************************/
 
-/* Hardware Diagnostic (machine reports, level 2): cart/diagrun.c runs the Kickstart extension's probes
- * and writes Diagnostics.txt/.bin on the boot disk; the page lists each part's result in the layout
- * of the Expansion Board Diagnostic page above. Continue returns to the main page. */
+/* Hardware Diagnostic (machine reports, level 2): cart/diagrun.c (built into this module) runs the
+ * Kickstart extension's probes and writes Diagnostics.txt/.bin on the boot disk; the page lists each
+ * part's result in the layout of the Expansion Board Diagnostic page above. Continue returns to the main page. */
 static VOID HwDiagPage(struct GlobalData *gd)
 {
 static STRPTR parts[] = { "Memory", "SCSI Bus", "VIA1", "VIA2", "SCC", "Sound Chip", "ADB", "VIA1 Timer", MSG_HWD_REPORT };
@@ -2053,10 +2053,10 @@ static LONG SettingsIO(struct GlobalData *gd, UWORD cmd, ULONG *b)
 }
 
 /* File picker: a page that finds files on the boot partitions before DOS runs (cart/floppy/
- * adffile.c fdf_search: the AmigaDOS boot partition and the Mac's HFS boot partition) and returns
- * the one chosen. A list passes its title, its default folder and its file test (struct PickSpec);
- * the page offers Search Whole Disk or Folder (a path from the root, "/" between drawers; with or
- * without Subdirectories). The search ends after FDF_SECS seconds, FDF_READS block reads or
+ * adfsearch.c fdf_search, built into this module: the AmigaDOS boot partition and the Mac's HFS boot
+ * partition) and returns the one chosen. A list passes its title, its default folder and its file
+ * test (struct PickSpec); the page offers Search Whole Disk or Folder (a path from the root, "/"
+ * between drawers; with or without Subdirectories). The search ends after FDF_SECS seconds, FDF_READS block reads or
  * PICK_MAX files and says so. Each list's search choice (struct PickScope) is kept in the handoff
  * page at $F7F700 across ColdReboot and saved by "Save" in the settings block from byte 256: [0]
  * 'PICK', [1] ~(sum of the scope longs), then PICK_SLOTS scopes of 32 bytes: flags (bit 7 set, bit 0
