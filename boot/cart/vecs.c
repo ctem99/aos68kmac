@@ -1395,8 +1395,10 @@ COLD int ires_check(u32 res, u32 seg)
 	ib = lvo_call(eb, -552, r);                         /* OpenLibrary */
 	if (m && ib) {
 		m[0] = 0; m[1] = 0x10; m[2] = 0x0E;
-		for (i = 0; i < 76 && id[i] >= ' '; )          /* name, version and date: up to the first ')' */
-			if ((m[3 + i] = id[i++]) == ')') break;
+		for (i = 0; i < 76 && id[i] >= ' '; ) {        /* name, version and date: up to the first ')' */
+			m[3 + i] = id[i];
+			if (id[i++] == ')') break;
+		}
 		m[3 + i] = 0; m[4 + i] = 1;
 		for (a = 0; a < sizeof ires_txt; a++) m[5 + i + a] = ires_txt[a];
 		r[0] = 0; r[1] = 52; r[2] = (u32)m; r[3] = 500;   /* RECOVERY_ALERT, height, display frames */
