@@ -9,11 +9,15 @@ Commands: ../README.md "Release".
 - -DRELEASE: every diagnostic log call of stage 2, the cartridge (vecs.c, chip.c, scsi.c, adb.c,
   cart/devices/, the Early Startup Control glue) and Mac.card reduces to the evaluation of its
   arguments, so no log text is in the binaries; RTGINFO[8]/[9] (console entry points for Mac.card and
-  the bench programs) are 0. Kept: RomTag names and IDs, menu texts, device names. Working names are
-  replaced: RomTag "machw" for the cartridge, "Mac devices" interrupt, "Fast Memory" memory list
-  name, standard boot block names, partition names "AmigaOS" / "AmigaOS Boot" (mkimage.py --release;
-  the partition types AOS31_Payload / AOS31_FFS stay, stage 1 and macscsi.device look for them).
-  No RAM log.
+  the bench programs) are 0. Kept: RomTag names and IDs, menu texts, device names. The Mac boot
+  blocks get the standard file names (stage1.S). No RAM log.
+- Every build, not only -DRELEASE: no project name on the Amiga side (user, 2026-12-11): RomTag "machw"
+  for the cartridge, "Mac devices" interrupt, "Fast Memory" memory list name, "Boot settings (Early
+  Startup Control)" settings tag, partition and HFS volume names "AmigaOS" / "AmigaOS Boot" (mkimage.py;
+  the partition types AOS31_Payload / AOS31_FFS stay, stage 1 and macscsi.device look for them), the
+  network block of S:User-Startup between ";BEGIN network" and ";END network" (net/install.py; the
+  markers of earlier versions, ";BEGIN aosmac68k-net", are still replaced). The wb_rom test finds no
+  "aosmac" in its image after the boot but in the Mac boot blocks' development names (stage1.S).
 - Trace scan: tests/scan.py searches raw bytes (all partitions, free blocks included) for the words of
   tests/scan_words.txt (case-insensitive) and allows a hit only inside an entry of
   tests/scan_allow.txt (required names, third-party text). Each hit is printed with offset, block and
