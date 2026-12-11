@@ -162,7 +162,18 @@ ICONTOOL naming a missing file, once through their install() with every operatio
 as before. Both volumes hold the same files byte for byte (protection bits and comments too), the same free
 blocks, and every block equal apart from the dates and checksums of header blocks (amivol.py starts each
 search for free blocks where a fresh open does, as every xdftool run did); xdftool fsck finds the volume
-clean. Needs `make shutdown floppy p96 macfs` (tests/run.py's build).
+clean. Needs `make shutdown floppy p96 macfs` (tests/run.py's build). Part hfs: the boot disk's HFS volume
+(mkimage.py hfs_volume) is written by hfswrite.py inside the process, laid out as libhfs formats a volume and
+hcopy fills it (the B-trees, then the files in order, each in one extent: the report files' blocks and
+"Loader" where hfsutils put them); filStBlk stays 0 and the last allocation block free. It is checked
+against the same files written by hfsutils (hformat, hcopy -r, hattrib, as mkimage.py did before): fsck_hfs
+-n finds the partition of out/HD00_512.hda and the Python volume clean; hls lists the same files, IDs,
+types, creators, flags and sizes on all three; hcopy reads every file back as written; the two volumes
+differ only in the master directory block, its copy and the catalog; catalog nodes of 512 bytes; the report
+table equal. This host's fsck_hfs (macOS 27.0.1, hfs-751) dies on HFS volumes holding a file, so fsck.hfs of
+Ubuntu 24.04's hfsprogs (Apple's fsck_hfs 540.1, ported) runs in a container (docker, image built once);
+it finds hfsutils' own volume not clean ("Reserved fields in the catalog record have incorrect data":
+filStBlk). Needs `make` and hfsutils (test time only).
 
 Model test bed: `python3 -I tests/models.py [--sys <Mac OS disk>] [--hdf <hdf>] [--db]` boots the image on every
 68k Mac ROM in qemu's q800 machine and on every 68k Mac set of MAME 0.289 (tests/models_mame.lua reads

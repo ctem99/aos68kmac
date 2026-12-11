@@ -12,15 +12,29 @@ against the host programs they replace. Parts (every part when none is named):
            drawer, its protection bits and comment) and the same number of free blocks; a block of A that
            differs from B's is a header block (root, drawer or file) and differs only in its dates and
            checksum; xdftool fsck finds no error on A.
+  hfs      the HFS volume of the boot disk, written by ../hfswrite.py (mkimage.py hfs_volume; A) against the
+           same files written by hfsutils' hformat, hcopy -r and hattrib as mkimage.py did before (B), the
+           boot blocks and "Loader" of out/HD00_512.hda. Checks: fsck_hfs -n finds the HFS partition of
+           out/HD00_512.hda and A clean (fsck below); hls -a -l -i (hfsutils) lists the same files, IDs,
+           types, creators, flags and sizes on the partition, A and B; hcopy -r reads every file of A back
+           as written; A and B differ only in the master directory block, its copy and the catalog B-tree
+           (file data, bitmap and extents tree equal); the catalog's nodes are 512 bytes; "Loader" one
+           extent holding stage 2; the report table block of A, of B and of the image (its words 0-5 and
+           the file entries) equal. fsck: this host's /sbin/fsck_hfs on the volume attached without mounting;
+           when it dies by a signal (macOS 27.0.1's hfs-751 on every HFS volume holding a file:
+           /Volumes/osport/common/docs/Notes.md), fsck.hfs on PATH, else fsck.hfs of Ubuntu 24.04's
+           hfsprogs (Apple's fsck_hfs 540.1, ported) in a container (docker; image FSCK_IMAGE, built once).
 
-Needs what the scripts install: make shutdown floppy p96 macfs (tests/run.py builds them). One line per
-check; exit 0 when every check passes, else 1."""
-import argparse, hashlib, importlib.util, os, shutil, struct, subprocess, sys, tempfile
+Needs what the scripts install: make shutdown floppy p96 macfs (tests/run.py builds them); hfs: make
+(out/HD00_512.hda) and hfsutils. One line per check; exit 0 when every check passes, else 1."""
+import argparse, hashlib, importlib.util, os, re, shutil, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
 sys.path.append(BOOT)
 import amivol                    # starts this script again under the venv's python when amitools is missing
+import mkimage as MK
+import hfswrite as HW
 
 OUT = os.path.join(BOOT, 'out')
 XDF = os.path.join(amivol.VENV, 'bin', 'xdftool')
@@ -188,7 +202,171 @@ def part_install(args, d, check):
             os.remove(a); os.remove(b)
 
 
-PARTS = [('install', part_install)]
+FSCK_IMAGE = 'aosmac-fsckhfs:ubuntu24.04'
+
+
+def fsck(img):
+    """(clean, the checker, its report) of fsck_hfs -n on the HFS volume image img (see the docstring)"""
+    r = subprocess.run(['hdiutil', 'attach', '-nomount', '-imagekey', 'diskimage-class=CRawDiskImage', img],
+                       capture_output=True, text=True) if shutil.which('hdiutil') else None
+    m = r and re.search(r'^(/dev/disk\d+)', r.stdout, re.M)  # macOS 27's hdiutil puts a warning first
+    if m:
+        try:
+            f = subprocess.run(['/sbin/fsck_hfs', '-fn', m.group(1)], capture_output=True, text=True)
+        finally:
+            subprocess.run(['hdiutil', 'detach', m.group(1)], capture_output=True)
+        if f.returncode >= 0:
+            return f.returncode == 0 and 'appears to be OK' in f.stdout, '/sbin/fsck_hfs', f.stdout
+    if shutil.which('fsck.hfs'):
+        f = subprocess.run(['fsck.hfs', '-fn', img], capture_output=True, text=True)
+        return f.returncode == 0 and 'appears to be OK' in f.stdout, 'fsck.hfs', f.stdout + f.stderr
+    if not shutil.which('docker'):
+        return False, 'none (fsck_hfs %s, no fsck.hfs, no docker)' % ('died' if m else 'not run'), ''
+    if subprocess.run(['docker', 'image', 'inspect', FSCK_IMAGE], capture_output=True).returncode:
+        b = subprocess.run(['docker', 'build', '-q', '-t', FSCK_IMAGE, '-'], input='FROM ubuntu:24.04\n'
+                           'RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hfsprogs '
+                           '&& rm -rf /var/lib/apt/lists/*\n', capture_output=True, text=True)
+        if b.returncode: return False, 'docker build of %s' % FSCK_IMAGE, b.stdout + b.stderr
+    d = os.path.dirname(os.path.abspath(img))
+    f = subprocess.run(['docker', 'run', '--rm', '-v', '%s:/v:ro' % d, FSCK_IMAGE, 'sh', '-c',
+                        'cp "/v/%s" /tmp/v && fsck.hfs -fn /tmp/v' % os.path.basename(img)],
+                       capture_output=True, text=True)
+    v = re.search(r'Executing fsck_hfs \(version ([^)]*)\)', f.stdout)
+    return (f.returncode == 0 and 'appears to be OK' in f.stdout,
+            'fsck_hfs %s (hfsprogs, %s)' % (v.group(1) if v else '?', FSCK_IMAGE), f.stdout + f.stderr)
+
+
+def hfsutils_volume(path, blocks, name, files):
+    """the HFS volume made by hfsutils as mkimage.py made it before hfswrite.py: hformat, then per file
+    hcopy -r and hattrib (-t/-c for a type other than ????/UNIX, +i for an invisible one), humount"""
+    td = tempfile.mkdtemp(prefix='pyio')
+    env = dict(os.environ, HOME=td)                 # hfsutils keeps its mount state in $HOME/.hcwd
+    def hfsu(*a): subprocess.run(list(a), check=True, stdout=subprocess.DEVNULL, env=env)
+    try:
+        with open(path, 'wb') as f: f.truncate(blocks * BS)
+        hfsu('hformat', '-l', name.decode('mac_roman'), path)
+        hfsu('hmount', path)
+        for i, f in enumerate(files):
+            lp = os.path.join(td, 'f%d' % i)
+            with open(lp, 'wb') as o: o.write(f.data)
+            mp = ':' + f.name.decode('mac_roman')
+            hfsu('hcopy', '-r', lp, mp)
+            if (f.type, f.creator) != (b'????', b'UNIX'):
+                hfsu('hattrib', '-t', f.type.decode('mac_roman'), '-c', f.creator.decode('mac_roman'), mp)
+            if f.flags & HW.INVISIBLE: hfsu('hattrib', '+i', mp)
+        hfsu('humount')
+    finally:
+        shutil.rmtree(td)
+
+
+def hls(path, d):
+    """hfsutils' listing of every file (hls -a -l -i -U -N) without its dates: [(id, flags, type/creator,
+    resource and data fork sizes, name)]; or the error"""
+    env = dict(os.environ, HOME=d)
+    r = subprocess.run(['hmount', path], env=env, capture_output=True, text=True)
+    if r.returncode: return 'hmount: ' + (r.stdout + r.stderr).strip()
+    try:
+        r = subprocess.run(['hls', '-a', '-l', '-i', '-U', '-N'], env=env, capture_output=True, text=True)
+    finally:
+        subprocess.run(['humount'], env=env, capture_output=True)
+    if r.returncode: return 'hls: ' + (r.stdout + r.stderr).strip()
+    out = []
+    for l in r.stdout.splitlines():
+        m = re.match(r'\s*(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+\w{3}\s+\d+\s+[\d:]+\s(.*)$', l)
+        out.append(m.groups() if m else ('?', l))
+    return out
+
+
+def hcopy_out(path, name, d):
+    """the data fork of the root file name as hfsutils reads it (hcopy -r)"""
+    env = dict(os.environ, HOME=d)
+    o = os.path.join(d, 'out')
+    subprocess.run(['hmount', path], env=env, check=True, capture_output=True)
+    try:
+        subprocess.run(['hcopy', '-r', ':' + name.decode('mac_roman'), o], env=env, check=True, capture_output=True)
+    finally:
+        subprocess.run(['humount'], env=env, capture_output=True)
+    data = open(o, 'rb').read()
+    os.remove(o)
+    return data
+
+
+def cat_extent(vol):
+    """(first sector, sectors) of the catalog file (MDB drAlBlkSiz, drAlBlSt, drCTExtRec; one extent) and its
+    header record's node size (BTHeaderRec bthNodeSize)"""
+    absz, alst = struct.unpack_from('>I', vol, 1024 + 20)[0], struct.unpack_from('>H', vol, 1024 + 28)[0]
+    st, cnt = struct.unpack_from('>HH', vol, 1024 + 150)
+    first = alst + st * absz // BS
+    return first, cnt * absz // BS, struct.unpack_from('>H', vol, first * BS + 14 + 18)[0]
+
+
+def part_hfs(args, d, check):
+    img = os.path.join(OUT, 'HD00_512.hda')
+    s2p = os.path.join(OUT, 'stage2.bin')
+    for f in (img, s2p):
+        if not os.path.exists(f): sys.exit('Not found: %s (make)' % f)
+    for t in ('hformat', 'hmount', 'hcopy', 'hattrib', 'humount', 'hls'):
+        if not shutil.which(t): sys.exit('Not found: %s (hfsutils)' % t)
+    with open(img, 'rb') as f: head = f.read(MK.B * (MK.HFS_START + MK.HFS_BLOCKS))
+    part = head[MK.HFS_START * MK.B:]
+    name = part[1024 + 37:1024 + 37 + part[1024 + 36]]
+    s1 = part[:1024]
+    loader = MK.loader_file(open(s2p, 'rb').read())
+    files = MK.hfs_files(loader)
+    pa, pb, pp = (os.path.join(d, n) for n in ('hfs-A.hfs', 'hfs-B.hfs', 'hfs-image.hfs'))
+    a, rpt_a = MK.hfs_volume(s1, name, hfs_blocks=MK.HFS_BLOCKS, hfs_start=MK.HFS_START, loader=loader)
+    with open(pa, 'wb') as f: f.write(a)
+    with open(pp, 'wb') as f: f.write(part)
+    hfsutils_volume(pb, MK.HFS_BLOCKS, name, files)
+    b = bytearray(open(pb, 'rb').read())
+    b[0:1024] = s1
+    with open(pb, 'wb') as f: f.write(b)
+    rpt_b = MK.report_table(b)
+
+    for tag, p in (('out/HD00_512.hda HFS partition', pp), ('A', pa)):
+        ok, who, rep = fsck(p)
+        check(ok, '%s: %s finds it clean%s' % (tag, who, '' if ok else ' (%s)' % ' / '.join(
+            l.strip() for l in rep.splitlines() if l.strip() and not l.startswith('**'))[:300]))
+    ok, who, rep = fsck(pb)
+    errs = sorted(set(l.strip() for l in rep.splitlines() if l.startswith('   ') and not l.strip().startswith(
+        ('Executing', 'The volume name', '('))))
+    print('note B (hfsutils 3.2.6): %s: %s' % (who, 'clean' if ok else '; '.join(errs) or 'not clean'))
+
+    ls = {t: hls(p, d) for t, p in (('image', pp), ('A', pa), ('B', pb))}
+    for t in ('image', 'A'):
+        check(isinstance(ls[t], list) and ls[t] == ls['B'] and len(ls['B']) == len(files),
+              'hls: %s lists the %d files as B does (IDs, flags, type/creator, sizes)%s'
+              % (t, len(files), '' if ls[t] == ls['B'] else ' (%s: %s; B: %s)' % (t, ls[t], ls['B'])))
+    flags = ', '.join('%s %s %s' % (e[5], e[1], e[2]) for e in ls['B'] if len(e) == 6 and e[5] in ('Loader', 'Snapshot.txt', 'Diagnostics.bin'))
+    print('     (%s)' % flags)
+    bad = [f.name.decode('mac_roman') for f in files if hcopy_out(pa, f.name, d) != f.data]
+    check(not bad, 'hcopy -r reads the %d files of A back as written%s' % (len(files), '' if not bad else ' (not: %s)' % ', '.join(bad)))
+
+    cs, cn, nsz = cat_extent(a)
+    diff = [i for i in range(MK.HFS_BLOCKS) if a[i * BS:(i + 1) * BS] != b[i * BS:(i + 1) * BS]]
+    outside = [i for i in diff if not (i in (2, MK.HFS_BLOCKS - 2) or cs <= i < cs + cn)]
+    check(not outside and cat_extent(b)[:2] == (cs, cn), 'A and B: %d sectors differ, all in the MDB, its copy and the catalog (sectors %d-%d)%s'
+          % (len(diff), cs, cs + cn - 1, '' if not outside else ' (also: %s)' % outside[:10]))
+    check(nsz == 512 and cat_extent(b)[2] == 512, 'catalog nodes of 512 bytes (A %d, B %d)' % (nsz, cat_extent(b)[2]))
+    st, cnt = MK.hfs_extent(a, 'Loader')
+    check(a[st * BS:st * BS + len(loader)] == loader and cnt * BS == len(loader) and a[:1024] == s1,
+          'A: "Loader" one extent at sector %d, %d sectors holding stage 2; boot blocks = stage 1' % (st, cnt))
+
+    with open(img, 'rb') as f:
+        f.seek(MK.B)
+        pm = f.read(63 * MK.B)
+        ents = [pm[i * MK.B:(i + 1) * MK.B] for i in range(63) if pm[i * MK.B:i * MK.B + 2] == b'PM']
+        pay = [e for e in ents if e[48:61] == b'AOS31_Payload']
+        pst, pcnt = struct.unpack_from('>II', pay[0], 8)
+        f.seek((pst + pcnt - 2) * MK.B)
+        rpt_i = f.read(MK.B)
+    body = lambda r: r[:24] + r[32:508]                  # words 6, 7 (the scratch area) and the checksum aside
+    check(rpt_a == rpt_b and body(rpt_i) == body(rpt_b), 'report table: A and B equal, the image\'s equal apart from the scratch area words (block %d)' % (pst + pcnt - 2))
+    if not args.keep:
+        for p in (pa, pb, pp): os.remove(p)
+
+
+PARTS = [('install', part_install), ('hfs', part_hfs)]
 
 
 def main():
