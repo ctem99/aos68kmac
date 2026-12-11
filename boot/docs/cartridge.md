@@ -22,9 +22,9 @@ RAM (memory.md "Kickstart pages given to fast RAM").
 Kickstart's register writes rewritten at load time (cart/vecs.c vecs_early, before exec goes on; found again
 rewritten at a ColdReboot, the checksum refitted): its ICR reads to read-clear stubs, DISABLE and ENABLE to the stubs
 intena_off and intena_on (cart.S), and its writes to plain custom registers, the ones custom_write only stores
-(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 219 sites, of graphics.library (blitter,
-line drawing, display and beam setup, the vertical blank server), potgo.resource (POTGO) and syscheck (BEAMCON0), none
-in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
+(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 213 sites, all of graphics.library (blitter,
+line drawing, display setup, the vertical blank server; POTGO and BEAMCON0 have side effects, their sites in
+potgo.resource, syscheck and graphics are Line-A sites), none in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
 becomes the displacement - $1000). The sites are made by tests/kssites.py at image time from the ROM the image is made
 with ("ROM data" below); the hook
 rewrites them at the first start of a Mac boot, only in the image whose checksum longword ($FFFFE8) they were found
