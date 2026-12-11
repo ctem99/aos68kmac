@@ -139,7 +139,7 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
 # cart.bin: -Os for the code that runs once or seldom (crash records, diagnostics, the RomTag patch,
 # the RTC, the ADF file search), so the cartridge fits below $F4DC00 (cart/link.ld)
 # the Kickstart write sites to plain custom registers that vecs.c patch_plain rewrites (analysis/gap-plan.md G4)
-$(O)/kssites.h: tests/kssites.py cart/devices/romdev.c $(KSROM) $(KSSEL) | $(O)
+$(O)/kssites.h: tests/kssites.py tests/m68kdis.py cart/devices/romdev.c $(KSROM) $(KSSEL) | $(O)
 	$(PY) tests/kssites.py --rom $(KSROM) -o $@
 # where Kickstart's topaz 8 glyphs lie at run time: the status overlay's font (cart/vecs.c ovl_draw)
 $(O)/topaz8.h: fontgen.py $(KSROM) $(KSEXT) $(KSSEL) | $(O)
