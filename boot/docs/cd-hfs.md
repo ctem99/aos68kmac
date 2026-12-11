@@ -69,8 +69,9 @@ power-on, the CD32 boot animation) is not covered.
   $B80019, $B8001A and $B8001F. Its NVRAM routine uses $B80030. Such discs need
   Akiko's CD controller on macscsi.device, which is planned as part of a CD32 Kickstart profile. The WHDLoad install LastNinja3CD32 runs the same game files (its Disk.1 and
   Disk.2 are the disc's NINJA.A and NINJA.B, byte for byte).
-- Not covered: Akiko in normal builds; the CD32 controller's serial protocol (programs that clock the pad
-  through CIA-A PRA bit 7 and POTGO, WHDLoad CD32 installs among them); CD audio as digital samples.
+- Not covered: Akiko in normal builds; CD audio as digital samples. The CD32 controller's serial protocol
+  (programs that clock the pad through CIA-A PRA bit 7 and POTGO, WHDLoad CD32 installs among them) is on
+  the joystick layer in layout CD32 (cart/adb.c "CD32 pad serial protocol").
 
 ## Mac volumes
 

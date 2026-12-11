@@ -33,8 +33,8 @@
  * joystick (red, blue, green, yellow, play, forward, reverse); the keys of buttons the type lacks
  * stay keyboard keys. A key belongs to whoever got its press (owner[]): the release of a key pressed
  * before a toggle goes where the press went. Turning the layer off releases every direction and
- * button. The CD32 pad's serial protocol (programs clocking the pad's shift register through CIA-A
- * PRA bit 7 and POTGO themselves) is not emulated.
+ * button. In layout CD32 the pad's serial protocol is there as well, for programs that clock the pad
+ * themselves (WHDLoad CD32 installs): see "CD32 pad serial protocol" below.
  * Default keys (the "Keypad Keys" preset of Joystick Options): keypad 8/5/4/6 up/down/left/right,
  * Space red, keypad 0 blue, keypad Enter green, keypad . yellow, P play, keypad + forward,
  * keypad - reverse. */
@@ -98,6 +98,70 @@ volatile u8 mouse_x, mouse_y, mouse_left, mouse_right;
 u8 joy_keys[JOY_N] = { 0x5B, 0x57, 0x56, 0x58, 0x31, 0x52, 0x4C, 0x41, 0x23, 0x45, 0x4E };
 volatile u8 joy_on, joy_layout = 2;
 volatile u32 joy_bits;              /* 1 << JOY_x while held */
+
+/* ---- CD32 pad serial protocol (layout CD32, layer on) ----
+ * As lowlevel.library ReadJoyPort reads the pad on port 2 (3.1 source v40_src/kickstart/lowlevel/a/readjoyport.asm
+ * 454-512, d4 = CIAB_GAMEPORT1 7, d5 = POTGOF_OE12 bit 13, joyportinternal.i 51): it makes CIA-A PRA bit 7 (pin 6,
+ * /FIR1) an output and drives it low, drives pin 5 low through POTGO (OUTRX bit 13 set, DATRX bit 12 clear:
+ * WritePotgo($2000, $3000)), then nine times reads POTINP bit 14 (DATRY, pin 9) and pulses the clock high and
+ * low; a bit read low is a button down. The bits in the order read: blue, red, yellow, green, forward, reverse,
+ * play (swapped into JPF_BUTTON_BLUE 23 ... PLAY 17, lowlevel.h), then a high bit and a low bit, which ReadJoyPort
+ * checks (lsr.w #1: the ninth read low; cmp.b #$FF: not all of the eight before it low) to tell a pad from a
+ * joystick. Pin 5 driven low puts the pad into that mode and loads the shift register (pad_mode: chip.c
+ * custom_write POTGO -> pad_potgo); each high-to-low edge of the clock while PRA bit 7 is an output shifts the
+ * next bit onto pin 9 (vecs.c cia_write -> pad_clock); past the ninth the line stays low; pin 5 released ends
+ * the mode. The edge and the bits past the ninth as WinUAE (inputdevice.cpp handle_cd32_joystick_cia,
+ * handle_joystick_potgor; git b6d970ca): ReadJoyPort pulses the clock high and low between two reads, so either
+ * edge gives it the same bits. The VIA1 tick (vecs.c) leaves DATRY to the shift register and PRA bit 7 released
+ * while the mode lasts (the clock pin is the pad's input then); DATRX reads low (pin 5 driven low). */
+volatile u8 pad_mode;               /* pin 5 driven low, layer on, layout CD32 */
+static u16 pad_pot;                 /* POTINP bits 14 (DATRY: the shift register's output) and 12 (DATRX) in the mode */
+static u16 pad_sr;                  /* line levels of the nine bits, the first read in bit 0 (1 = high) */
+static u8 pad_n, pad_clk;           /* bits shifted out; clock level last seen (0x80 high) */
+
+static u8 pad_clkline(void)         /* CIA-A PRA bit 7's level (0x80 high): an output, else pulled up */
+{
+	return (u8)(ciaa_p[0x200] & 0x80 ? ciaa_p[0] & 0x80 : 0x80);
+}
+static void pad_out(void)
+{
+	pad_pot = (u16)(pad_n < 9 && (pad_sr >> pad_n & 1) ? 0x4000 : 0);
+	CW(0x016) = (u16)((CR(0x016) & ~0x5000) | pad_pot);
+}
+
+/* POTGO written (chip.c custom_write, at IPL 7) */
+void pad_potgo(u16 v)
+{
+	static const u8 order[7] = { JOY_BLUE, JOY_RED, JOY_YELLOW, JOY_GREEN, JOY_FWD, JOY_RWD, JOY_PLAY };
+	int m = joy_on && joy_layout == 2 && (v & 0x3000) == 0x2000, i;
+	if (m && !pad_mode) {                                   /* pin 5 low: the shift register loads */
+		u32 b = joy_bits;
+		u16 s = 1u << 7;                                    /* eighth bit high, ninth low */
+		for (i = 0; i < 7; i++) if (!(b >> order[i] & 1)) s |= (u16)(1u << i);
+		pad_sr = s; pad_n = 0; pad_clk = pad_clkline(); pad_mode = 1;
+		pad_out();
+	} else if (!m && pad_mode) {                            /* pin 5 released: joystick lines again */
+		pad_mode = 0;
+		CW(0x016) = (u16)((CR(0x016) & ~0x5000) | 0x1000 | ((joy_bits >> JOY_BLUE) & 1 ? 0 : 0x4000));
+	}
+}
+
+/* CIA-A PRA or DDRA written while pad_mode (vecs.c cia_write, at IPL 7) */
+void pad_clock(void)
+{
+	u8 clk = pad_clkline();
+	if (pad_clk && !clk && pad_n < 9) { pad_n++; pad_out(); }
+	pad_clk = clk;
+}
+
+/* the VIA1 tick's inputs while pad_mode (vecs.c vecs_service1): pin 6 is the pad's clock input, so red is not on it;
+ * DATLY the mouse's right button, DATLX high, DATRY and DATRX from the shift register */
+void pad_tick(int mr)
+{
+	pra_pins |= 0x80;
+	pra_apply();
+	CW(0x016) = (u16)((mr ? 0x0100 : 0x0500) | pad_pot);
+}
 static u8 owner[128];               /* key press went to: 0 nobody seen, 1 keyboard, 2 joystick, 3 eaten */
 
 static int joy_fn(u8 k)             /* the pad function of key k for the current layout, or -1 */
@@ -110,7 +174,7 @@ static int joy_fn(u8 k)             /* the pad function of key k for the current
 static void joy_set(int on)
 {
 	joy_on = (u8)on;
-	if (!on) joy_bits = 0;          /* every direction and button released */
+	if (!on) joy_bits = 0, pad_mode = 0;   /* every direction and button released; no pad on the port */
 	puts_(on ? "[vecs] joystick layer on (port 2)\n" : "[vecs] joystick layer off\n");
 }
 volatile u32 adb_keys_c, adb_mouse_c, adb_sr_c, adb_replies_c, adb_btn_c;

@@ -107,8 +107,13 @@ table", at address 0 as on a 68000.
   that a frame with the same layout reads only their descriptors and does no work per
   line when none was written. The signatures (312 lines x 8 planes), the page bitmaps and the line records of the frame reuse
   for scrolling (below) and the lines' CLXDAT keys (below) are in exec memory (MEMF_PUBLIC, 40660 bytes, taken at the start with the copper's buffer; the cartridge has no room for them),
-  and so is the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, ev_alloc;
-  without that block at the end of the cartridge's own move array). A new
+  and so are the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, rnd_alloc)
+  and its tables (struct rtab, 15,488 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
+  holds, the line's sprite pixels, the ECS super-hires table; MEMF_PUBLIC and cleared, fast RAM first) with the frame
+  CLUT behind them (3,104 bytes; 18,592 in all). Without fast RAM (Memory Options Chip Only) the moves (501 of them,
+  with the line of pixels at their end) take the frame CLUT's place: 27,776 bytes of chip RAM, and no frame CLUT. The
+  cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
+  "no memory for the renderer's tables") the renderer draws nothing. A new
   layout makes every signature unknown: a written page then draws its lines once. A full redraw takes no
   signatures and looks at no line's pages; it clears the M bits of the old layout's listed pages. The rolling band
   (every 64th line each frame) is used instead when the start's M bit check failed, without that memory, or while
@@ -261,6 +266,40 @@ the program's stack) instead of the write trap's access fault (format 7, 60 byte
   four instructions more (2.82 and 4.85 us); a Kickstart site skips the set. The figures of a real 68040
   are to be measured.
 
+### c2p shortcut
+
+A program's chunky-to-planar routine can be made a site of its own (analysis/gap-plan.md G11; cart/vecs.c
+c2p_site, c2p_call, c2p_at; diag.h struct dx_c2p): its first word becomes the A-line word $A800 (bit 11 of the
+Line-A forms above), so a call of the routine lands in the extension instead of converting.
+
+- c2p_site(pc, t), supervisor mode, through the diagnostic table (diag.h D_FN_C2P): t is a table in the program's
+  memory, kept until it is taken back with t = 0 (which puts the routine's word back): the registers that hold the
+  chunky buffer and the planes at the routine's entry (the planes as the first plane and the bytes from plane to
+  plane, or as the address of 8 plane pointers, struct BitMap's Planes), the planes (1-8), the width in pixels (a
+  multiple of 32), rows, chunky and plane bytes from row to row, and 1 to 4 records, each with a buffer of
+  width x rows bytes (16-byte aligned) of the program's. One table at a time; refused for a depth or record count
+  out of range, and as aline_site refuses (the word the last of a page, outside a program's RAM, the set full).
+- A call (cart.S aline_hook, then vecs.c c2p_call): the record whose first plane is the one given (else the record
+  with the oldest copy) takes the planes and a copy of the chunky buffer, row by row (MOVE16 lines when buffer and
+  record lie a multiple of 16 bytes apart, move16.h), at the IPL the program ran at; the copy is numbered. Then the
+  routine's RTS: the return address popped from the program's stack (USP, or the supervisor stack under the frame,
+  which moves up by its 4 bytes), every register as at the entry. The planes are not written.
+- The test for the form is made for a site from the set only (a program's); Kickstart's sites skip it. A program's
+  write site pays its two instructions: "BLTAFWM word write, Line-A" 2830 -> 2893 ns (qemu -icount, 2026-12-11).
+- The renderer (vecs_render): a line whose plane pointers lie in one record's planes at one offset, at or past the
+  record's first byte and inside its rows and width, takes its pixels from that record's copy instead of converting
+  the planes (c2p_line), the fetch past the copy's width from the planes; such a line is drawn when its record holds
+  a copy newer than the one the renderer last drew (each drawn frame marks the copies drawn), else as any line (a
+  changed display setup draws it whole, from the copy). Not from the copy: the two fields of an interlaced line
+  shown on two rows, and a line whose odd and even planes are fetched apart (dual playfield scrolling); those show
+  the planes.
+- What the planes do not get: a program that draws into the planes after the routine (a status panel over the
+  view), reads them back, or blits from them gets what the planes held before. Lines that start left of a record's
+  first byte show the planes. Such a program is not for this shortcut (analysis/possibilities.md A7: recognition per
+  game).
+- HWProbe SPEED (bench/hwprobe/speed.c rnd_c2p) measures it on the lores 256-colour screen with a merge c2p of its
+  own, and checks that the Mac screen shows the shortcut's pictures (docs/diagnostics.md "Speed set").
+
 ### Interrupt stack
 
 The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACK and ISTACKM) is checked in every build:
@@ -333,6 +372,18 @@ bitplane fetches that take copper cycles), so a list without WAITs, such as Alie
 chunky display (about 14,000 colour moves a frame), puts each move on the line it is made on; up to
 10,880 moves a frame (64 KB of fast RAM, else 2048). A trapped read costs an access fault and a trace exception, as does a write into
 page 0 on qemu; on a 68040 the handler completes a write from the write-back buffer.
+
+The TOD counters have the 8520's read latch (HRM appendix F, "Time of Day Clock": a read of TODHI latches
+all three until TODLO is read; the count goes on). timer.device reads TODHI, TODMID, TODLO under
+Disable(), which does not hold the VIA1 tick that counts the TODs, and a carry between two of its reads
+gave the system time a value 256 counts (5.12 s) short. On VBR 0 every read traps, so a TODHI read
+latches the cells and a TODLO read frees them (chip.c cia_rd_regs, vecs.c tod_hi, tod_free). Elsewhere
+the cells are read as memory: a tick whose count carries into TODMID or TODHI leaves the cells as
+they were and makes the CIA's page trap reads until a TODHI read (the new count, latched), a TODLO read,
+a write to the TOD, or the third tick after it (0.77 ms; ticks inside a redraw not counted), so a
+reader that read TODHI before that tick gets the old count whole (timer.device's, under Disable(), goes on
+right after the tick). CIA-B's TOD carries every 256 lines
+(16.4 ms), CIA-A's every 5.12 s; while the page traps, a read of it costs what a trapped read costs.
 
 Not covered: WHDLoad without these options; WHDLoad's MMU features (Snoop, memory protection,
 ChipNoCache); programs that poll the beam with interrupts masked without setting VBR 0; programs

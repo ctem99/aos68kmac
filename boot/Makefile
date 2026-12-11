@@ -5,8 +5,10 @@ OBJCOPY = m68k-elf-objcopy
 # -fno-delete-null-pointer-checks: address 0 is memory here (vectors, page 0). Without it -O2 drops a null
 # test that follows a dereference and puts a trap (TRAP #7) on a path that reads through a null pointer
 # (-fisolate-erroneous-paths-dereference needs -fdelete-null-pointer-checks; analysis/pitfalls.md T2).
+# -Werror=sequence-point: a variable changed and read in one expression without a sequence point (C11 6.5p2: undefined)
+# fails the build; -Wall only warned of P7's "m[3 + i] = id[i++]" (cart/vecs.c ires_check), which dropped the ')'
 CFLAGS  = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks \
-          -nostdlib -Wall -Wno-array-bounds
+          -nostdlib -Wall -Wno-array-bounds -Werror=sequence-point
 # driver partition: our driver (macdrv/macdrv.S); DRIVER=$(DONOR) builds the image with the A/UX 3.1 driver
 DONOR   = /Volumes/osport/resources/os/hddump/appleaux/AUX31/AUX31.img
 DRIVER  ?= $(O)/macdrv.bin
@@ -282,7 +284,7 @@ CD_OS39  ?=
 CD_WB31_PRE ?=
 comma := ,
 CD_SYSTEMS = wb31$(if $(CD_ADVSP),$(comma)advsp)$(if $(CD_OS39),$(comma)os39)
-cd: all p96 macfs shutdown floppy installer
+cd: all p96 macfs shutdown floppy loadrecords installer
 	$(VENVPY) -I mkcd.py --build $(O) --out $(O)/Install.iso --adfs "$(CD_ADFS)" --systems $(CD_SYSTEMS) \
 	  $(if $(CD_ADVSP),--advsp "$(CD_ADVSP)") $(if $(CD_OS39),--os39 "$(CD_OS39)") \
 	  $(if $(CD_WB31_PRE),--wb31-pre "$(CD_WB31_PRE)") $(if $(filter 1,$(RELEASE)),--scan)
@@ -506,6 +508,18 @@ out/SystemFolder: amiga/sysfolder.c bench/mkhunk.py stage2.ld out/SystemFolder.c
 	$(OBJCOPY) -O binary out/sysfolder.elf out/sysfolder.bin
 	$(PY) bench/mkhunk.py out/sysfolder.bin $@
 .PHONY: sysfolder
+
+# amiga/loadrecords.c: the LoadRecords command (ENV:Records into the extension's program records table, cart/diag.h
+# D_RECORDS; docs/bootmenu.md "Program records"); NDK v40 headers for the structures, one HUNK_CODE with RELOC32
+# (p96/elf2hunk.py); amiga/install.py <hdf> puts it on a Workbench volume with its S:Startup-Sequence line
+loadrecords: out/LoadRecords
+out/LoadRecords: CF = $(BMFLAGS) -fno-auto-inc-dec
+out/LoadRecords: amiga/loadrecords.c amiga/records.h cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/LoadRecords.cmd | out
+	$(CCMD) $(DEP) -c amiga/loadrecords.c -o out/loadrecords.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/loadrecords.elf out/loadrecords.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) out/loadrecords.elf
+	$(PY) p96/elf2hunk.py out/loadrecords.elf $@ > /dev/null
+.PHONY: loadrecords
 
 # bench/fdhw/: floppy hardware test disks (out/fdhw/fdhw.adf, fdhw2.adf, blank.adf; tests/run.py "floppy")
 fdhw: out/fdhw/fdhw.adf

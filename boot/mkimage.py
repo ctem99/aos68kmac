@@ -58,7 +58,7 @@ Partition entry layout: Inside Macintosh: Devices, "Partition Map Entry" (pmSig 
 pmPyPartStart 8, pmPartBlkCnt 12, pmPartName 16, pmParType 48, pmLgDataStart 80, pmDataCnt 84,
 pmPartStatus 88). DDM: sbSig 'ER', sbBlkSize 2, sbBlkCount 4.
 """
-import os, struct, sys
+import os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -73,6 +73,9 @@ DRV_RECORDS = 9             # drives.h: the saved settings' record and one per p
 SCRATCH_BLOCKS = 1024       # report.h RPT_SCRATCH_BLOCKS: the write tests' scratch area
 KSD_SLOT = 0x12             # cart.S ks_data_slot: the ROM data area's start and end ($F00012, $F00016)
 CART = 0x00F00000           # the cartridge's address (cart/link.ld)
+_RPT_H = open(os.path.join(HERE, 'report.h')).read()
+RPT_VERSION, RPT_HEAD, RPT_ENTLEN = (int(re.search(r'#define %s +(\d+)' % n, _RPT_H).group(1))   # the report table's
+                                     for n in ('RPT_VERSION', 'RPT_HEAD', 'RPT_ENTLEN'))           # version and lengths
 
 
 def rd(p):
@@ -224,12 +227,14 @@ def report_table(hfs, profile_always=False, hfs_start=HFS_START, hfs_blocks=HFS_
     """the report table block (report.h, docs/diagnostics.md "Machine reports") of the HFS volume hfs: each
     report file's extent as absolute blocks (hfs_start + block)"""
     rpt = bytearray(B)
-    struct.pack_into('>8I', rpt, 0, 0x52505454, 1, len(REPORTS), 1 if profile_always else 0, hfs_start, hfs_blocks, 0, 0)
+    hl, el = RPT_HEAD, RPT_ENTLEN
+    assert hl + len(REPORTS) * el <= 508, 'report table: %d files' % len(REPORTS)
+    struct.pack_into('>10I', rpt, 0, 0x52505454, RPT_VERSION, len(REPORTS), 1 if profile_always else 0, hfs_start, hfs_blocks, 0, 0, hl, el)
     for i, (kind, fname, size, slots, top) in enumerate(REPORTS):
         st, cnt = hfs_extent(hfs, fname)
         assert cnt * B == size, '%s: %d blocks' % (fname, cnt)
-        struct.pack_into('>4I', rpt, 32 + 48 * i, hfs_start + st, cnt, slots, kind)
-        rpt[32 + 48 * i + 16:32 + 48 * i + 16 + len(fname)] = fname.encode('ascii')
+        struct.pack_into('>4I', rpt, hl + el * i, hfs_start + st, cnt, slots, kind)
+        rpt[hl + el * i + 16:hl + el * i + 16 + len(fname)] = fname.encode('ascii')
     struct.pack_into('>I', rpt, 508, ~sum(struct.unpack('>127I', rpt[:508])) & 0xFFFFFFFF)
     return rpt
 

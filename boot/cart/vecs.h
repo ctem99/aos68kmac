@@ -20,6 +20,8 @@ extern volatile u16 *cw;          /* write window: $DFF000, or the writable alia
 extern volatile u8 *ciaa_p, *ciab_p;
 void cia_write(int b, u32 reg, u8 v);
 void cia_icr_read(int b);
+extern u8 tod_lat[2];                          /* vecs.c: the TOD read latch of CIA b is set (chip.c traps the page's reads) */
+void tod_hi(int b), tod_free(int b);           /* vecs.c: a read of TODHI (before it) or of TODLO (after it) */
 
 extern u16 intena, intreq, dmacon;
 /* chip RAM address mask of the custom chips' DMA pointers: $1FFFFE (2 MB, Agnus/Alice's 21 bits), or
@@ -40,12 +42,21 @@ extern volatile u8 joy_on, joy_layout;
 extern volatile u8 ovl_on;          /* status overlay shown (vecs.c ovl_draw; adb.c: Command + Control + O) */
 extern volatile u32 joy_bits;
 void joy_hook(void);
+/* the CD32 pad's serial protocol on port 2 (adb.c): pad_mode while pin 5 is driven low; POTGO written, CIA-A PRA/DDRA
+ * written while pad_mode, the VIA1 tick's inputs while pad_mode (mr: the mouse's right button) */
+extern volatile u8 pad_mode;
+void pad_potgo(u16 v);
+void pad_clock(void);
+void pad_tick(int mr);
+extern u8 pra_pins;                 /* vecs.c: CIA-A PRA input pin levels, and pra_apply puts them into the cells */
+void pra_apply(void);
 int adb_from_amiga(u8 raw);         /* adb.c: ADB key code of an Amiga raw key code, $FF none */
 extern u32 aga_pal[256], pal_gen; /* palette, 24-bit RGB, and its change counter (chip.c) */
 int aga_setcol(u32 *pal, u32 n, u16 v, u16 bplcon3, u16 bplcon2);
 /* sprites (sprite.c), used by the renderer line by line */
 extern u8 spr_arm;                  /* sprites armed by CPU writes (chip.c custom_write) */
 extern u16 spr_clx;                 /* collisions of the frame being rendered (CLXDAT bits) */
+extern u16 *spr_sv;                 /* the sprites' line, in exec memory (vecs.c rnd_alloc) */
 void spr_frame(const u16 *r, int wb);
 void spr_move(u16 reg, u16 v);
 int spr_dma(int y, int on);
@@ -77,7 +88,7 @@ extern u32 aud_irqs_c, paula_under_c;
 extern u32 vbr_tab[], vbr_init_tab[], vbr_fault_c;
 #define VBR_EXEC 768                             /* vbr_exec_tab: the Amiga table's handlers at start (exec's), in */
 #define vbr_exec_tab (vbr_tab + VBR_EXEC)        /* vbr_tab's page behind the Line-A sites (vbr.c) */
-extern volatile u32 *vbr_w, *vbr_amiga;
+extern volatile u32 *vbr_w, *vbr_amiga, rec_tab;
 extern volatile u16 disp_sr, disp_vec;
 extern u32 disp_prog;
 void vbr_init(void);
@@ -113,6 +124,8 @@ void low_open(void);                             /* chip.c: page 0 writable (the
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
 extern u32 mbit_self;                            /* chip.c: M bit self-check at the start, 1 right */
 void crash_super(void (*fn)(void));              /* crash.c: fn in supervisor mode at IPL 7 (exec Supervisor) */
+struct rpt_ent;
+struct rpt_ent *rpt_entry(const u32 *tab, u32 kind);   /* crash.c: the file of that kind in a report table (report.h), else 0 */
 extern u8 vbr_virt0;                             /* vbr.c: a program runs on the virtual VBR 0 (WHDLoad) */
 extern volatile u32 *vbr_os;
 int vbr_whd_enter(u32 anchor);                   /* vbr.c: WHDLoad's MOVEC VBR rerouted, VBR 0 virtual */
