@@ -121,7 +121,9 @@ static __attribute__((unused)) void auto_apply(const volatile unsigned int *c, u
 static __attribute__((unused)) unsigned int auto_fit(const volatile unsigned int *c, unsigned int mask, const volatile unsigned int *hw,
                              const volatile unsigned int *x)
 {
-	if (!(hw[17] & 0x100u) && auto_p96_off(c)) mask |= AUTO_P96;
+	/* Picasso96 Enabled without a video chip; with less than 1 MB of video RAM Enabled stays (Automatic
+	 * resolves to Disabled there, but the board memory a 512 KB DAFB gives holds a 640 x 480 x 8 screen) */
+	if (!(hw[17] & 0x100u) && caps_ok(c) && !c[11]) mask |= AUTO_P96;
 	if (x[3] >= PAULA_LEVELS || ((paula_ghost(c) >> x[3]) & 1)) mask |= AUTO_PAULA;
 	if (caps_ok(c) && hw[18] != 0xFFFFFFFFu && c[6] && hw[18] > c[6]) mask |= AUTO_MEMORY;
 	if (caps_cpu(c) && ((hw[17] >> 24) & 7) > caps_cpu(c)) mask |= AUTO_CPUSEL;     /* a CPU above the one equipped */

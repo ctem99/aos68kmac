@@ -3,7 +3,8 @@
 
 static const u16 kw_cmd[] = { K_RB, K_RW, K_RL, K_WB, K_WW, K_WL, K_DUMP, K_REGS, K_CPU, K_SCRIPT, K_HELP, K_FLOPPY,
 	K_SOUND, K_SERIAL, K_TIMERS, K_ADB, K_SCSI, K_DAYNA, K_CACHE, K_CART, K_SYSTEM, K_TEST, K_BOOTLOG, K_ALL,
-	K_SOFTWARE, K_REPORTS, K_SNAPSHOT, K_PROFILE, K_VALIDATE, K_SPEED, K_DAFB, K_DISP50, K_PDMA, K_EASC, K_NMI, K_COHER, K_FPU };
+	K_SOFTWARE, K_REPORTS, K_SNAPSHOT, K_PROFILE, K_VALIDATE, K_SPEED, K_DAFB, K_DISP50, K_PDMA, K_EASC, K_NMI, K_COHER, K_FPU,
+	K_WAITTASK, K_ECHO };
 
 static int tokenize(char *s, char **tok, int max)
 {
@@ -133,6 +134,29 @@ static int run_line(char *line, int depth)
 		mon_cmd(cmd, pos, np);
 		if (!depth) rep_close();
 		break;
+	case K_WAITTASK: {    /* until FindTask(name) finds it, polled every second (tests/run.py ramfree: "Workbench") */
+		u32 n, lim = O.secs ? O.secs : 300;
+		if (!np) { P(S_BADARG, tok[0], T(S_EMPTY)); return 5; }
+		for (n = 0; !FindTask((u32)pos[0]); n++) {
+			if (n >= lim || brk()) { notdone(S_NOT_FOUND, S_WT_TASK, T(S_WT_LATE), pos[0]); out_flush(); O = keep; return 5; }
+			Delay(50);
+		}
+		P(S_WT_FOUND, pos[0], n);
+		break;
+	}
+	case K_ECHO: {        /* the words, one line; on the extension's console too (RTGINFO[8]: 0 in RELEASE builds) */
+		static char b[256];
+		u32 k = 0;
+		for (i = 0; i < np; i++) {
+			const char *w = pos[i];
+			if (i && k < sizeof b - 2) b[k++] = ' ';
+			while (*w && k < sizeof b - 2) b[k++] = *w++;
+		}
+		b[k++] = '\n'; b[k] = 0;
+		Pt(b);
+		if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(b);
+		break;
+	}
 	case K_FLOPPY: run_set(cmd, set_floppy, S_SET_FLOPPY); break;
 	case K_SOUND: run_set(cmd, set_sound, S_SET_SOUND); break;
 	case K_SERIAL: run_set(cmd, set_serial, S_SET_SERIAL); break;
