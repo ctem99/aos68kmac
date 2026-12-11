@@ -106,29 +106,32 @@ that is not a suite test names the run.
 
 ### Free at the desktop
 
-tests/ref/ram.txt (test ramfree, the smallest of three runs; the spread is the largest minus the smallest).
+tests/ref/ram.txt (test ramfree, the smallest of three runs; the spread is the largest minus the smallest; rom,
+bench, release and aros, which hold no MacFileSystem: of six runs, those of the two references of 2026-12-11).
 Free fast is given with HWProbe's code added back (284,520 bytes in memory, hunks of out/hwp/HWProbe), so a
 changed HWProbe leaves the figures as they are; what the measurement holds besides stays in them: HWProbe's
 32 KB stack (bench/hwprobe/rt.S STK) and the background shell running S:RamFree.
 
 | Image | Free chip | Free fast | Largest fast block | Spread (chip, fast) |
 |---|---|---|---|---|
-| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,210,376 | 54,800,352 | 0, 0 |
+| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,209,864 | 54,800,352 | 0, 512 |
 | bench: -kernel (as wb_bench) | 2,078,904 | 62,209,896 | 53,751,776 | 0, 512 |
 | release: RELEASE=1, single image | 2,078,904 | 62,212,248 | 54,800,352 | 0, 0 |
-| aros: the AROS ROM (Workbook) | 2,043,688 | 62,789,600 | 54,263,776 | 0, 1,720 |
-| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,652,152 | 54,800,352 | 0, 0 |
+| aros: the AROS ROM (Workbook) | 2,043,688 | 62,789,528 | 54,263,776 | 0, 1,792 |
+| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,858,936 | 54,800,352 | 0, 0 |
 
 Taken after the renderer's tables moved into exec memory (cart/vecs.c rnd_alloc: 18,592 bytes of fast RAM
-at resident init), RAM 2 and RAM 7 (no change at the desktop). The figures below were taken before the tables
-moved: the desktop and the boot shell each hold 18,592 bytes more fast RAM now.
+at resident init), RAM 2, RAM 4 (MacFileSystem's smaller code: the macfs image) and RAM 7 (no change at the
+desktop). The bytes in use at the desktop below hold the tables; the boot shell's run ("Kickstart, the
+extension and the boot shell") was made before they moved, so that shell holds 18,592 bytes more now.
 
 The Mac's 64 MB in the rom image (ramfree, Memory section): chip RAM $001000-$1FFFFF, exec's list from
 $1020 (2,093,024 bytes; below $1000 the CPU's exception vectors and exec's start); the 1 MB block (below);
 fast RAM in four lists, 63,975,296 bytes: $200020-$2FFFFF, $400020-$9FFFFF, $1000020-$4442FFF (the
 3 Kickstart pages of "Memory layout" at its end) and exec's $C00000 memory $C00020-$DBFFFF (priority -5).
-At the desktop 14,120 bytes of chip RAM and 2,030,848 bytes of fast RAM are in use, HWProbe's code and stack
-among them (System.txt as it is; rom and bench alike; release 2,028,976). The memory in use lies in the
+At the desktop 14,120 bytes of chip RAM and 2,049,440 bytes of fast RAM are in use, HWProbe's code and stack
+among them, and the renderer's tables, 18,592 bytes (cart/vecs.c rnd_alloc; System.txt as it is; rom and
+bench alike; release 2,047,568). The memory in use lies in the
 first two lists; the top list is free as a whole and is the largest fast block (54,800,352 bytes; bench
 53,751,776, where the block lies where qemu loaded it, at $F00000, and the first list runs $200020-$9FFFFF).
 
@@ -166,7 +169,8 @@ block is in exec's lists but the 3 Kickstart pages.
 ### Kickstart, the extension and the boot shell
 
 One run of the rom image whose S:Startup-Sequence holds only `MakeDir S:Probe` and HWProbe SYSTEM and
-SOFTWARE (no SetPatch, Picasso96, IPrefs or Workbench; a scratch run of 2026-12-11, not a suite test):
+SOFTWARE (no SetPatch, Picasso96, IPrefs or Workbench; a scratch run of 2026-12-11, not a suite test, made
+before the renderer's tables, 18,592 bytes, were taken from exec's memory):
 free fast 63,376,480, chip 2,041,656 bytes, so 598,816 bytes of fast RAM and 51,368 of chip RAM in use
 (37,248 bytes of chip RAM more than at the desktop: the boot shell's screen is a native one here).
 Without HWProbe (284,520 bytes of code, 32,768 of stack) about 281,500 bytes of fast RAM remain for exec,
@@ -178,7 +182,8 @@ keeps no owner per allocation, so the rest is not split further.
 
 ### Loaded from disk at the desktop
 
-The rom image's desktop holds 1,432,032 bytes of fast RAM more than that shell (2,030,848 - 598,816).
+The rom image's desktop held 1,432,032 bytes of fast RAM more than that shell (2,030,848 - 598,816, both
+before the renderer's tables were taken from exec's memory, which adds to both).
 Of it, code loaded from the test volume (hunks; the files the Libraries and Tasks sections name, which the
 ROM's resident list in Software.txt does not hold; the volume's S:Startup-Sequence runs C:SetPatch, the
 monitor files of DEVS:Monitors (p96/install.py adds Mac), C:IPrefs and C:ConClip before LoadWB):
@@ -207,7 +212,7 @@ allocation, so it is not split further. Picasso96 board memory: with Picasso96 M
 "Picasso96", Board 0), none of it system RAM; each "+ n MB" choice puts the video RAM's size plus n MB in system RAM at
 MM_P96_WIN (p96.md "Picasso96 Memory", memmap.h mm_p96_bytes).
 
-The release image has 1,872 bytes more fast RAM free than rom (2,028,976 in use); its block parts differ
+The release image has 1,872 bytes more fast RAM free than rom (2,047,568 in use); its block parts differ
 as the table above shows, none of which is in exec's lists. The AROS ROM: its extension image takes 512 KB
 of RAM after chip RAM (memmap.h MM_ROMX, MM_ROMX_SIZE; stage 2 copies aros-ext.bin there), and no
 Kickstart pages are given to fast RAM there: its top fast list ends at $43BFFFF against $4442FFF, 536,576
@@ -221,7 +226,7 @@ dos.library loads a handler for each DeviceNode without a seglist (3.1 source v4
 
 | Part | Bytes | Source |
 |---|---|---|
-| code, data and bss, one hunk (macfs.ld) | 128,320 | hunks (out/macfs/macfs.elf .text 128,308) |
+| code, data and bss, one hunk (macfs.ld) | 93,856 | hunks (out/macfs/macfs.elf .text 93,848; cd-hfs.md "Code size") |
 | the handler's own stack | 65,536 (AllocVec) | macfs/handler.c handler_entry |
 | the mount entry's struct unit | 160 (AllocVec of 154 bytes) | macfs/handler.c unit_open |
 | the process's stack from the mount entry | 8,192 | cdfs/install.py macfs() StackSize |
@@ -230,15 +235,15 @@ dos.library loads a handler for each DeviceNode without a seglist (3.1 source v4
 | per mounted HFS volume: libhfs's block cache | 69,776 (one bcache: 128 buckets of 32 bytes, 32 hash slots, 128 blocks of 512 bytes; sizeof with m68k-elf-gcc) | libhfs/libhfs.h 76-90, block.c 49 |
 
 Measured with no medium in any drive (ramfree): the macfs image, six mounts (CD0, MAC0-MAC3, ICD0) with
-diskimage.device, has 1,558,224 bytes less fast RAM free than rom (reference of 2026-12-11 after the row
-"MacFileSystem state per unit": 6,824 more than the 1,551,400 before it, the six copies of the grown code
-and their units); one run of the image before that row
-without diskimage/install.py, five mounts (a scratch run of 2026-12-11, not a suite test),
-1,146,936 bytes less: 229,387 bytes per mount, of which code and the two stacks make 200,984; the other
-28,403 bytes of each mount are not split further. The sixth mount with
+diskimage.device, has 1,351,440 bytes less fast RAM free than rom (62,210,376 in five of its six runs):
+206,784 less than with the code at -O2 with every function (1,558,224, 128,320 bytes of code), six copies of
+the 34,464 bytes the smaller code saves. One run of the image before the per-unit state and the smaller code,
+without diskimage/install.py, five mounts (a scratch run of 2026-12-11, not a suite test), had
+1,146,936 bytes less than rom: 229,387 bytes per mount, of which code and the two stacks made 200,984; the
+other 28,403 bytes of each mount are not split further. The sixth mount with
 diskimage.device (26,400 bytes of code, hunks of the Aminet archive's Devs/diskimage.device), its two
-unit processes (32,768-byte stacks each) and IDF0 (DosType DOS\0, a 4,096-byte stack) take the other
-403,952 bytes.
+unit processes (32,768-byte stacks each) and IDF0 (DosType DOS\0, a 4,096-byte stack) took the other
+403,952 bytes then, its own copy of the handler's code among them.
 
 ## Memory Options
 
