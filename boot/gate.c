@@ -23,7 +23,13 @@
  * Status for test beds: ApplScratch $A78 (SysEqu.a, 12 bytes of application scratch, unused before
  * the System starts): 'S2' and a status byte, then the Gestalt machine type and the CPU flag. */
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef short s16;
-#include "gatefont.h"
+
+/* the message font: Kickstart's topaz 8, characters $20-$7E, 8 rows each, MSB = leftmost pixel. Zeros in
+ * stage2.bin: mkimage.py fills it at image time from the ROM the image is made with (rom_parts: fontgen.py
+ * glyphs), in both copies of stage 2, the payload's and the file "Loader" (stage 1's fallback reads stage 2 alone,
+ * so the font lies in stage 2's own bytes). stage2.S hdr_font names its offset. Writable and global, so the
+ * compiler reads it as data and does not fold the zeros; in .data, not .bss, so it is in the file. */
+u8 gate_font[95][8] __attribute__((section(".data.gate_font")));
 
 #define LM8(a)  (*(volatile u8 *)(a))
 #define LM16(a) (*(volatile u16 *)(a))
@@ -139,7 +145,7 @@ void gate_model(char *d)
 int gate_sumok(void) { return gi.sumok; }
 int gate_ok(void) { return gi.ok; }
 
-/* ---- the message: topaz 8 (fontgen.py) drawn into the frame buffer the ROM set up ---- */
+/* ---- the message: topaz 8 (gate_font) drawn into the frame buffer the ROM set up ---- */
 static u32 fb, row, w, h, d, b32;
 
 static void screen(void)
@@ -249,7 +255,7 @@ void gate_message(const char *l1, const char *l2, const char *l3)
 			c = (u8)s[k];
 			if (c < 0x20 || c > 0x7E) c = '?';
 			for (y = 0; y < 8; y++) {
-				u8 bits = font8[c - 0x20][y];
+				u8 bits = gate_font[c - 0x20][y];
 				for (x = 0; x < 8; x++)
 					if (bits & (0x80 >> x)) pix(x0 + 12 + k * 8 + x, y0 + 10 + i * 14 + y, 1);
 			}

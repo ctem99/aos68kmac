@@ -11,7 +11,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | Part | Contents |
 |---|---|
 | stage1.S | boot blocks: reads the payload, calls stage 2 |
-| gate.c, divmul.c, fontgen.py | 68000 code first in stage 2: model check, message on other Macs |
+| gate.c, divmul.c | 68000 code first in stage 2: model check, message on other Macs |
 | stage2.c, stage2.S, stage2.ld, bootcfg.c, s2prof.c, mactrap.inc | stage 2: machine facts, boot settings, Mac profile, memory layout, takeover |
 | memmap.h, autocfg.h, bootcfg.h, caps.h, report.h, hwctx.h, sccclk.h | shared formats: memory layout, Automatic settings, settings block, capability table, report table, hardware test hand-over, TRxC clock measurement |
 | macdrv/ | Mac disk driver of the driver partition |
@@ -28,7 +28,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
 | tests/ | test suite, qemu helpers and patches, trace scan, model test bed, Python write check (pyio.py) |
-| mkimage.py, hfswrite.py, mkcd.py, reports.py, serialcap.py, amivol.py | boot disk image, its HFS volume written in Python, install CD, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (amiga/, p96/, cdfs/install.py) |
+| mkimage.py, fontgen.py, hfswrite.py, mkcd.py, reports.py, serialcap.py, amivol.py | boot disk image (with what it takes from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (amiga/, p96/, cdfs/install.py) |
 
 ## Build
 
@@ -37,6 +37,10 @@ This file is the index. The topic files in docs/ hold the details; only the one 
     make p96        # out/p96/Mac.card (install: p96/install.py <hdf>)
     make net        # out/net/daynaport.device, dhcpc, httpget (install: net/install.py <hdf> --id <SCSI ID>)
     make folderfs   # out/folderfs/FolderFileSystem (install: folderfs/install.py <hdf> NAME=PATH)
+    make parts      # the compiled parts alone, with no ROM file needed (RELEASE=1: the shipped ones)
+
+The ROM (cart/ks.rom, else the AROS ROM of rom/aros/) is read only by mkimage.py, which makes the image from the
+compiled parts and the ROM: no compiled part is made from a ROM (tests/romfree.py; docs/tests.md "ROM-free check").
 
 Further targets (hwprobe, installer, shutdown, floppy, macmidi, cd32, cd, the bench programs) and the
 build variables (O=, S2FLAGS=, DRIVER=, KEYLOG=, AKIKO=, HTFLAGS=) are named in the topic file of their

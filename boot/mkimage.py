@@ -31,6 +31,12 @@ where topaz 8 lies for the status overlay (fontgen.py location). They go into th
 (cart/link.ld ks_data, named by the cartridge's header at +$12: its start and end, cart.S ks_data_slot; zeros in
 cart.bin) in the payload; stage 2 copies them with the cartridge into the block. --romdata writes the same bytes
 to a file: the -kernel bench (out/vecs.elf, cart/link_kernel.ld), which has no payload, links them in.
+The fonts (rom_parts): Kickstart's topaz 8 (fontgen.py glyphs, characters $20-$7E, 8 row bytes each) goes into
+the table stage 2's gate draws its message with (gate.c gate_font, named by stage2.S hdr_font at +60), in both
+copies of stage 2: the payload's and the file "Loader", which stage 1's fallback reads alone; and into the
+hardware test's table (hwtest/out.c ht_font, named by the image header's word 6, hwtest/mkimg.py). Both are
+zeros in the compiled parts. So no compiled part is made from a ROM: the ROM (with the AROS ROM's extension
+image, --ext) is this script's only ROM input ("make parts", tests/romfree.py).
 
 --hwtest: the hardware test program (hwtest/, image made by hwtest/mkimg.py) after the menu module in
 the AOS31_Payload partition; stage 2 reads it from there when D or F is held at the Mac startup or the
@@ -288,13 +294,62 @@ def cart_rom_data(cart, ks):
     return c
 
 
+FONT_BYTES = 95 * 8        # topaz 8: characters $20-$7E, 8 row bytes each (fontgen.py glyphs)
+S2_FONT = 60               # stage2.S hdr_font: the offset of the message font (gate.c gate_font) in stage 2
+HW_FONT = 24               # hwtest/mkimg.py header word 6: the offset of the font (hwtest/out.c ht_font) in the code
+
+
+def font_bytes(ks):
+    """topaz 8 of the ROM image ks (512K; 1M: with the extension image after it) as the parts' font tables hold it:
+    characters $20-$7E, 8 row bytes each, MSB = leftmost pixel (fontgen.py glyphs)"""
+    import fontgen
+    rom, ext = bytes(ks[:0x80000]), bytes(ks[0x80000:]) or None
+    return bytes(b for rows in fontgen.glyphs(rom, ext) for b in rows)
+
+
+def font_at(part, off, what):
+    """the font table of a part at off (checked to lie inside it)"""
+    assert 0 < off and off + FONT_BYTES <= len(part), '%s: no font table at +%#x' % (what, off)
+    return part[off:off + FONT_BYTES]
+
+
+def fill_font(part, off, font, what):
+    """part with font at off, where it holds zeros (as compiled) or this font already"""
+    old = font_at(part, off, what)
+    assert not any(old) or old == font, '%s: the font table at +%#x holds neither zeros nor this ROM\'s font' % (what, off)
+    p = bytearray(part)
+    p[off:off + FONT_BYTES] = font
+    return p
+
+
+def s2_font_off(s2):
+    assert s2[4:8] == b'AOSB', 'stage2 header magic'
+    return struct.unpack_from('>I', s2, S2_FONT)[0]
+
+
+def rom_parts(s2, hw, ks):
+    """(stage 2, hardware test image) with topaz 8 of the ROM image ks in their font tables (gate.c gate_font,
+    hwtest/out.c ht_font), which the compiled parts hold as zeros; hw may be empty"""
+    font = font_bytes(ks)
+    s2 = fill_font(s2, s2_font_off(s2), font, 'stage 2')
+    if hw:
+        assert hw[:4] == b'MHWT', 'hwtest image magic'
+        hw = bytes(fill_font(hw, 32 + struct.unpack_from('>I', hw, HW_FONT)[0], font, 'hardware test'))
+    return s2, hw
+
+
+def font_filled(s2):
+    """stage 2 has its message font (rom_parts): the image is not made from stage 2 as compiled"""
+    assert any(font_at(s2, s2_font_off(s2), 'stage 2')), 'stage 2 without its font: rom_parts first'
+
+
 def payload(s2, cart, ks, alloc, hw=b''):
     """stage 2, then the cartridge and Kickstart after stage 2's bss (so stage 2's variables never overlap
     them); the header fields of stage2.S filled (cfg_lba and the hardware test's block later). Stage 1's
     allocation (header +8) holds the payload, the Mac profile's buffers after it and the room of the
-    hardware test image hw after those. The cartridge gets the ROM data of ks (cart_rom_data). Returns (bytearray,
-    cart_off, ks_off)."""
-    assert s2[4:8] == b'AOSB', 'stage2 header magic'
+    hardware test image hw after those. The cartridge gets the ROM data of ks (cart_rom_data); s2 and hw come with
+    their fonts (rom_parts). Returns (bytearray, cart_off, ks_off)."""
+    font_filled(s2)
     # 512K, or 1M: a ROM with an extension image (the AROS ROM: aros-rom.bin, then aros-ext.bin, which stage 2 maps at
     # $E00000; mkimage.py --ext)
     assert len(ks) in (0x80000, 0x100000), 'Kickstart must be 512K (with an extension image 1M)'
@@ -388,7 +443,8 @@ def stage1_params(s1, lba, blocks, alloc_bytes, s2_off=0, s2_len=0, alloc2=0):
 
 def boot_volume(s1, s2, cart_off, lay, name, profile_always=False, hfs_blocks=HFS_BLOCKS, hfs_start=HFS_START):
     """(HFS volume with the report files and "Loader", its boot blocks stage 1 with every parameter; report
-    table block): the payload at lay['start'] (payload_part's layout)"""
+    table block): the payload at lay['start'] (payload_part's layout); s2 with its font (rom_parts)"""
+    font_filled(s2)
     s2_len, alloc2 = stage2_alone(s2, cart_off)
     a1 = stage1_alloc(lay['file_len'], lay.get('alloc', 0))
     hfs, rpt = hfs_volume(stage1_params(s1, lay['start'], lay['pay_blocks'], a1),
@@ -415,6 +471,7 @@ def build_image(driver, s1, s2, cart, ks, alloc, out=None, amiga=None, menu=None
     out (followed by the Amiga partition image file amiga) when out is given"""
     hfs_name, pay_name = b'AmigaOS', b'AmigaOS Boot'
     drv_part, drv_entry, ddm_blk = load_driver(driver)
+    s2, hw = rom_parts(s2, hw, ks)
     pay, cart_off, ks_off = payload(bytearray(s2), cart, ks, alloc, hw)
     pay_start = HFS_START + hfs_blocks
     part, lay = payload_part(pay, menu, pay_start, hw=hw, mods=mods)

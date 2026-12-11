@@ -107,7 +107,7 @@ def add_tools(img, build, wb31):
     """Picasso96 2.0 with this build's Mac.card, ShutDown and Floppy; Workbench 3.1 also the CD filesystems and
     diskimage.device (as the test images have them)"""
     sh(PY + [os.path.join(HERE, 'p96', 'install.py'), img], env={'MAC_CARD': os.path.join(build, 'p96', 'Mac.card')})
-    sh(PY + [os.path.join(HERE, 'amiga', 'install.py'), img])
+    sh(PY + [os.path.join(HERE, 'amiga', 'install.py'), img, '--build', build])
     if wb31:
         sh(PY + [os.path.join(HERE, 'cdfs', 'install.py'), img, '--handler', os.path.join(build, 'macfs', 'MacFileSystem')])
         sh(PY + [os.path.join(HERE, 'diskimage', 'install.py'), img])
@@ -242,6 +242,7 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
     hw = rd(hwp) if os.path.exists(hwp) else b''
     alloc = int(open(os.path.join(build, 'alloc.txt')).read().strip(), 0)
     ksd = rd(ks)
+    s2, hw = MK.rom_parts(s2, hw, ksd)        # the fonts of stage 2 and the hardware test from the ROM
     assert len(drv) <= CDB, 'driver larger than one 2048-byte block'
 
     # the Mac part of an installed disk: the boot image of mkimage.py without an Amiga partition
