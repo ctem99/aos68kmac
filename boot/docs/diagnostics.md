@@ -425,7 +425,8 @@ slot 11 `$0025D808`).
 
 A Mac hardware tester that needs neither AmigaOS nor the Kickstart extension: hwtest/, started with D held
 at the Mac startup. mkimage.py puts its image (hwtest/mkimg.py: header, code, relocations) after the payload
-in the AOS31_Payload partition; stage 2 reads it from there only when it is asked for, relocates it in
+in the AOS31_Payload partition, with Kickstart's topaz 8 of the ROM the image is made with in its font table
+(hwtest/out.c ht_font, zeros in hwtest.img, the header's word 6 its offset); stage 2 reads it from there only when it is asked for, relocates it in
 its payload buffer and calls it (hwctx.h), so stage 1, the cartridge and normal starts do not grow.
 
     make                          # out/hwtest/hwtest.img, in out/HD00_512.hda
