@@ -347,7 +347,7 @@ static int tab_ok(void)
 	for (i = 0; i < 127; i++) s += tab[i];
 	return tab[127] == ~s;
 }
-#define find_ent(kind) rpt_entry(tab, kind)              /* crash.c: later table versions too */
+#define find_ent(kind) rpt_entry(tab, kind)              /* report.h: later table versions too */
 static int blocks_io(int write, u32 lba, u32 n, u8 *buf)
 {
 	u8 cdb[10], st = 0xFF;
