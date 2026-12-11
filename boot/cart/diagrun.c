@@ -352,12 +352,7 @@ static int tab_ok(void)
 	for (i = 0; i < 127; i++) s += tab[i];
 	return tab[127] == ~s;
 }
-static struct rpt_ent *find_ent(u32 kind)
-{
-	u32 i;
-	for (i = 0; i < tab[2] && i < RPT_MAXF; i++) if (RPT_ENT(tab, i)->kind == kind) return RPT_ENT(tab, i);
-	return 0;
-}
+#define find_ent(kind) rpt_entry(tab, kind)              /* crash.c: later table versions too */
 static int blocks_io(int write, u32 lba, u32 n, u8 *buf)
 {
 	u8 cdb[10], st = 0xFF;
@@ -397,7 +392,7 @@ int diag_run(u8 *result)
 	for (i = 0; i < DR_N; i++) res[i] = 0;
 	T = (char *)AllocMem(tsz, 0x10001); D = (u8 *)AllocMem(dsz, 0x10001);
 	if (!T || !D) { if (T) FreeMem((u32)T, tsz); if (D) FreeMem((u32)D, dsz); res[DR_REPORT] = DRR_NOTSAVED; return -1; }
-	tn = 0; tmax = tsz - 256; dn = 16; dmax = dsz;
+	tn = 0; tmax = tsz - 256; dn = RPT_BIN_HEAD; dmax = dsz;
 	puts_("[diag] diagnostic run\n");
 	line(G_TITLE); line(G_SUB); nl();
 	handoff();
@@ -436,7 +431,7 @@ int diag_run(u8 *result)
 		ps(res[i] == DRR_WORKING ? G_WORK : res[i] == DRR_DEFECTIVE ? G_DEF : G_ABS); nl();
 	}
 	line(G_H_END);
-	*(u32 *)D = 0x44494147; *(u32 *)(D + 4) = 1; *(u32 *)(D + 8) = dn; *(u32 *)(D + 12) = 0;   /* 'DIAG', version */
+	*(u32 *)D = 0x44494147; *(u32 *)(D + 4) = RPT_BIN_VERSION; *(u32 *)(D + 8) = dn; *(u32 *)(D + 12) = RPT_BIN_HEAD;   /* 'DIAG', version, bytes, header (report.h) */
 	drec(0x454E4420, 0, 0);                                         /* 'END ' */
 	if (te) {
 		u32 sz = te->blocks * 512 < tsz ? te->blocks * 512 : tsz;
