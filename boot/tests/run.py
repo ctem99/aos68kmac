@@ -123,7 +123,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              puts no more than its 60-byte frame below sp; an ICR read clears CIA-B TB; a level 6
              handler written at $78 runs at IPL 6; CIA-B TB polled at IPL 6 (ICR) and 7
              (INTREQR) underflows; a one-shot polled after a 52 ms gap is
-             seen in its window; MOVE16 and TAS into the custom page and page 0, a long
+             seen in its window; CIA-B's TOD read across carries never below the read before (the
+             8520's read latch); MOVE16 and TAS into the custom page and page 0, a long
              across the custom page's start, TAS there on VBR 0 and MOVEM.W of ICR write
              and read the bytes expected; after a
              SERPER write the program goes on (no SCC interrupt storm)
@@ -1344,7 +1345,9 @@ def t_traps(args, d):
     (analysis/gap-plan.md G5a, cart/cart.S aline_hook): eight writes made sites, each right by the cells it wrote (a plain
     register, INTENA through custom_write, word, long, immediate, an address register, a d16(As) source word and long
     (G5b), the CCR, RAM, supervisor mode),
-    counted, on VBR 0 too (slot $28 guarded) with another A-line word passed on to the handler at $28, put back; after a SERPER write on the Mac ROM start (console on
+    counted, on VBR 0 too (slot $28 guarded) with another A-line word passed on to the handler at $28, put back; CIA-B's TOD read
+    HI, MID, LO across 16 carries on the Amiga table and on VBR 0 at IPL 5 and 7: no value below the one before (the 8520's read
+    latch, vecs.c tod_hi; analysis/gap-plan.md P10); after a SERPER write on the Mac ROM start (console on
     SCC channel B) the program goes on (devices/serial.c macser_irq, Tx IP reset by RR0)"""
     import re
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'traptest'), 'c/traptest')], ['traptest'])
@@ -1377,6 +1380,14 @@ def t_traps(args, d):
         check(m, 'Not run: traptest CIA-B TB poll after a gap')
         check(m.group(1) != '-', 'Not timed: traptest busy loop (CIA-B TB did not count at IPL 7)')
         check(m.group(1) == 'y', 'Not seen: CIA-B TB below $3000 after a 52 ms gap (the gap counted in one step past 0)')
+        m = q.wait_log(r'\[traptest\] TOD read across carries \(CIA-B HI, MID, LO\): Amiga table at IPL 5 (\d+) carries, (\d+) below the read before; '
+                       r'VBR 0 at IPL 5 (\d+) carries, (\d+) below; VBR 0 at IPL 7 (\d+) carries, (\d+) below', 60)
+        check(m, 'Not run: traptest TOD read across carries')
+        tod = [(w, int(m.group(2 * i + 1)), int(m.group(2 * i + 2))) for i, w in enumerate(('on the Amiga table', 'on VBR 0 at IPL 5', 'on VBR 0 at IPL 7'))]
+        bad = ['%s %d carries' % (w, c) for w, c, n in tod if c < 16]
+        check(not bad, 'Not counted: CIA-B TOD %s (16 wanted)' % ', '.join(bad))
+        bad = ['%s %d' % (w, n) for w, c, n in tod if n]
+        check(not bad, 'Not latched: CIA-B TOD values below the read before (a carry between the reads; vecs.c tod_hi) %s' % ', '.join(bad))
         m = q.wait_log(r'\[traptest\] MOVE16 into the custom page: (\w), TAS there: (\w); into page 0: (\w), TAS there: (\w); long across into the custom page: (\w); TAS on the custom page on VBR 0: (\w); MOVEM.W of ICR: TB seen (\w), cleared (\w)', 30)
         check(m, 'Not run: traptest fault contract steps (MOVE16, TAS, misaligned, MOVEM)')
         p1 = ['MOVE16 into the custom page', 'TAS on the custom page', 'MOVE16 into page 0', 'TAS on page 0',
@@ -1404,7 +1415,7 @@ def t_traps(args, d):
         time.sleep(3)
         no_bad(q)
         use = istack_use(q)
-    return ('interrupt stack deepest %s bytes; ' % use) + 'IPL after the instruction that trapped twice: 0; LOF with LACE: both values; %d bytes below sp for a trapped write; ICR cleared by a read; level 6 handler at IPL 6; CIA timers count at IPL 6-7; timer window seen after a gap; MOVE16, TAS, a long across a page start, MOVEM.W of ICR right; M bit right at the start and in user mode (16 of 16); Line-A sites right (16 checks)' % below
+    return ('interrupt stack deepest %s bytes; ' % use) + 'IPL after the instruction that trapped twice: 0; LOF with LACE: both values; %d bytes below sp for a trapped write; ICR cleared by a read; level 6 handler at IPL 6; CIA timers count at IPL 6-7; timer window seen after a gap; MOVE16, TAS, a long across a page start, MOVEM.W of ICR right; M bit right at the start and in user mode (16 of 16); Line-A sites right (16 checks); TOD read across 16 carries in each of three modes: none below the read before' % below
 
 
 def wt_grad(over):
@@ -2495,7 +2506,9 @@ def fsck_hfs(img):
 
 def t_cdfs(args, d):
     """CD0: on the handler of Mac and CD volumes: an ISO 9660 disc with Joliet names made by hdiutil, read in
-    full; a second disc and an HFS disc after medium changes; a Mac volume without the WRITE option"""
+    full; a second disc and an HFS disc after medium changes; a Mac volume without the WRITE option; CD0:'s
+    handler ended (ACTION_DIE), started again by the next use, the HFS disc read again and a medium change
+    followed"""
     t1, t2 = os.path.join(d, 'tree1'), os.path.join(d, 'tree2')
     fs_make_tree(t1, 1); fs_make_tree(t2, 2, many=5)
     cd1, cd2, cd3, mac = (os.path.join(d, n) for n in ('cd1.iso', 'cd2.iso', 'cd3.hda', 'mac.hda'))
@@ -2506,7 +2519,8 @@ def t_cdfs(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'fstest'), 'c/fstest')],
                    ['fstest TREE CD0: SYS:cd1.txt', 'fstest TREE MAC1: SYS:mac.txt', 'fstest STRESS MAC1:x 1 5',
                     'fstest WAIT Second: 120', 'fstest TREE Second: SYS:cd2.txt',
-                    'fstest WAIT HFSDisc: 120', 'fstest TREE HFSDisc: SYS:cd3.txt'])
+                    'fstest WAIT HFSDisc: 120', 'fstest TREE HFSDisc: SYS:cd3.txt',
+                    'fstest DIE CD0:', 'fstest TREE CD0: SYS:cd4.txt', 'fstest WAIT First: 120'])
     fs_install(hdf)
     with Q.Qemu('cdfs', d, fs_args(hdf) + scsi(2, mac, snapshot=False) + cdrom(3, cd1), bios=False, console='A') as q:
         check(q.wait_log(r'\[fstest\] tree CD0:: \d+ objects, \d+ bytes, 0 problems', 240), 'Not read: the first disc on CD0:')
@@ -2515,14 +2529,20 @@ def t_cdfs(args, d):
         check(q.wait_log(r'\[fstest\] tree Second:: \d+ objects, \d+ bytes, 0 problems', 200), 'Not read: the second disc after the medium change')
         q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd3)
         check(q.wait_log(r'\[fstest\] tree HFSDisc:: \d+ objects, \d+ bytes, 0 problems', 200), 'Not read: the HFS disc after the medium change')
+        m = q.wait_log(r'\[fstest\] die CD0:: ([^\n]*)', 60)
+        check(m and m.group(1).startswith('done'), 'Not ended: the handler of CD0: (ACTION_DIE: %s)' % (m.group(1) if m else 'no answer'))
+        check(q.wait_log(r'\[fstest\] tree CD0:: \d+ objects, \d+ bytes, 0 problems', 120, start=m.end()), 'Not read: the HFS disc on the handler started again')
+        q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd1)
+        check(q.wait_log(r'\[fstest\] found: First:', 200), 'Not followed: a medium change on the handler started again')
         time.sleep(2)
         no_bad(q)
     fs_same(fs_host_tree(t1, False), fs_listing(fs_get(hdf, d, 'cd1.txt'), False), 'the first disc (Joliet names, checksums)')
     fs_same(fs_host_tree(t2, False), fs_listing(fs_get(hdf, d, 'cd2.txt'), False), 'the second disc')
     h = fs_host_tree(t1, False)
     fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd3.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc')
+    fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd4.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc on the handler started again')
     fs_same({'one': h['one']}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'mac.txt'), False).items() if not k.startswith('Desktop')}, 'the Mac volume')
-    return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE'
+    return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again'
 
 
 def t_macvol(args, d):

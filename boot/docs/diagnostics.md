@@ -243,7 +243,7 @@ traced on a machine that does not reach AmigaOS as well as under it.
 |---|---|---|---|
 | 1: Mac profile | stage 2 under the Mac ROM (s2prof.c), through the ROM File Manager | P held at the Mac startup or during the 3 s countdown; every Mac startup when the report table's flag is set | Mac profile.txt, Mac profile.bin |
 | 2: crash capture | Kickstart extension (cart/crash.c), block writes straight to the 53C96 | every exception that ends a program or the system, every dead-end Alert(), every access fault the extension's fault-loop guard gives up (cart/chip.c acc_fault_c: the same fault 16 times in a row without its instruction completing; recorded whatever handles it, with a "Fault loop" line), every interrupt stack overflow the VIA1 tick finds (cart/vbr.c istack_check: the canary at the bottom of the extension's interrupt stack written over; an "Interrupt stack overflow" event without registers, once per 2 s) | Crash report.txt, Crash report.bin |
-| 2: diagnostic run | Kickstart extension (cart/diagrun.c), before DOS | Early Startup Control ▸ Hardware Diagnostic... | Diagnostics.txt, Diagnostics.bin |
+| 2: diagnostic run | the Early Startup Control's module (cart/diagrun.c), before DOS | Early Startup Control ▸ Hardware Diagnostic... | Diagnostics.txt, Diagnostics.bin |
 | 3: snapshot | HWProbe under AmigaOS | `HWProbe SNAPSHOT` | Snapshot.txt (and S:Probe/Snapshot.txt) |
 | Full check, Mac part | the hardware test program (hwtest/check.c) under the Mac ROM | F held at the Mac startup; Early Startup Control ▸ Full Check... | Full check.txt, slot 0 |
 | Full check, AmigaOS part | HWProbe under AmigaOS | `HWProbe VALIDATE` | Full check.txt, slot 1 (and S:Probe/Validate.txt) |
@@ -295,7 +295,9 @@ waits in RAM outside the image (link.ld crash_buf, kept by ColdReboot and by the
 alert) and the VIA1 tick writes it when the bus is free, after 10 s by force (the holder is taken as
 dead), or at the next start; the entry says which.
 
-Level 2 (diagnostic run). Early Startup Control ▸ Hardware Diagnostic... runs, without DOS:
+Level 2 (diagnostic run). Early Startup Control ▸ Hardware Diagnostic... runs, without DOS, from the
+menu's module (cart/diagrun.c is built into it, docs/bootmenu.md; it reads the extension's cells
+through the call table):
 Hand-off (HWINFO), CPU and MMU registers, Mac chips (SCC RR0, VIA1/VIA2 registers and timer 2, sound
 chip version), Memory list (free chunks by size), RAM test (the largest free fast RAM block, up to
 8 MB: address in address, $AAAAAAAA, $55555555, caches pushed in between), Timer (VIA1 ticks per

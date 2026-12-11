@@ -23,7 +23,8 @@ static void ymd(u32 days, u32 *y, u32 *m, u32 *d)       /* days since 1978-01-01
 	*y = yy; *m = mm + 1; *d = days + 1;
 }
 
-static u32 tod(u32 base, u32 step) { return ((u32)R8(base + 2 * step) << 16) | ((u32)R8(base + step) << 8) | R8(base); }
+/* TODHI first and TODLO last: the 8520 latches the three on the TODHI read until TODLO is read (HRM appendix F) */
+static u32 tod(u32 base, u32 step) { u32 h = R8(base + 2 * step); h = h << 8 | R8(base + step); return h << 8 | R8(base); }
 
 static void treq(u32 unit, u32 ms)
 {
