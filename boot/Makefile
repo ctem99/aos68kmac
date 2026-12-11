@@ -29,6 +29,10 @@ CFLAGS += $(if $(filter 1,$(KEYLOG)),-DKEYLOG)
 # every access to the CD32 Akiko registers at $B80000 on the console (cart/akiko.c)
 AKIKO ?=
 CFLAGS += $(if $(AKIKO),-DAKIKO=$(AKIKO))
+# make RNDLAPS=1 O=out/rndlaps: test build whose renderer clocks its line loop's parts as well (cart/diag.h D_RND_LPARTS;
+# HWProbe SPEED prints them; about 2 us a lap, two or three a line: docs/diagnostics.md "Speed set")
+RNDLAPS ?=
+CFLAGS += $(if $(filter 1,$(RNDLAPS)),-DRNDLAPS)
 # Output directory and chip set. "make" = $(O)/ with the AGA chip set presented (Alice/Lisa ids,
 # -DCHIPSET_AGA); "make ocs" = the same sources with the OCS chip set: a separate BlueSCSI image,
 # out/ocs/HD00_512.hda (and out/ocs/vecs.elf).

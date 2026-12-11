@@ -343,12 +343,43 @@ static void ptr_rel(int dx, int dy, int btn) { in_send(2, 0, 0xFF, (u16)(0x8000 
 static void button(int down) { in_send(2, 0, down ? 0x68 : 0xE8, (u16)(0x8000 | (down ? 0x4000 : 0)), 0); }
 
 /* ---- renderer ---- */
-struct rc { u32 clk, n, rows, cop, bclk, brows; };
-static u32 a_clk, a_rend, a_rows, a_cop, a_bclk, a_brows;
+struct rc { u32 clk, n, rows, cop, bclk, brows, part[RP_N], pn[RP_N]; };
+static u32 a_clk, a_rend, a_rows, a_cop, a_bclk, a_brows, a_part, a_partn, n_part;     /* n_part: the parts the cells hold */
 static void rc_get(struct rc *c)
 {
+	u32 i;
 	c->clk = R32(a_clk); c->n = R32(a_rend); c->rows = R32(a_rows);
 	c->cop = a_cop ? R32(a_cop) : 0; c->bclk = a_bclk ? R32(a_bclk) : 0; c->brows = a_brows ? R32(a_brows) : 0;
+	for (i = 0; i < RP_N; i++) { c->part[i] = i < n_part ? R32(a_part + 4 * i) : 0; c->pn[i] = i < n_part ? R32(a_partn + 4 * i) : 0; }
+}
+/* the index of v's median value (n at most 3; of two, the first) */
+static u32 mid_idx(const u32 *v, u32 n)
+{
+	u32 i, j, b;
+	for (i = 0; i < n; i++) {
+		for (j = b = 0; j < n; j++) if (v[j] < v[i] || (v[j] == v[i] && j < i)) b++;
+		if (b == (n - 1) / 2) return i;
+	}
+	return 0;
+}
+/* The unchanged frame's parts (diag.h D_RND_PART, RP_*; analysis/possibilities.md CN4) from the median group (by the
+ * render's clocks): pd, the parts' VIA clocks per render, pn their laps in the group's n renders, tot the render's clocks
+ * per render. Each part, the VIA ticks nested in the renders, and the parts' sum against the render's clocks (a line of
+ * its own, not a value: what no part holds is the tick's own code around the render and other interrupts, a few us).
+ * From a build that clocks the line loop's parts (make RNDLAPS=1: the cell D_RND_LPARTS there) also those, each with
+ * its laps' own cost, and the laps per render of each (lines gone through: those of the last part) */
+static void rnd_parts(u16 nm, const u32 *pd, const u32 *pn, u32 n, u32 tot)
+{
+	static const u16 key[RP_N] = { S_SPK_P_COPPER, S_SPK_P_SIG, S_SPK_P_SETUP, S_SPK_P_LOOP, S_SPK_P_END, S_SPK_P_NEST,
+		S_SPK_P_LEND, S_SPK_P_LSPR, S_SPK_P_LLAY, S_SPK_P_LMAP, S_SPK_P_LFIRST, S_SPK_P_LDIRTY, S_SPK_P_LSSIG,
+		S_SPK_P_LSEL, S_SPK_P_LPF, S_SPK_P_LSP, S_SPK_P_LPIX };
+	u32 i, sum = 0, np = dx_addr(D_RND_LPARTS) && n_part == RP_N ? RP_N : RP_LEND;
+	for (i = 0; i < np; i++) {
+		P(S_SP_RND, T(nm), T(key[i]), c2us(pd[i]), T(S_SPU_US_R));
+		if (i >= RP_LEND) P(S_SP_RNDLAPS, T(nm), T(key[i]), (pn[i] + n / 2) / n);
+		sum += pd[i];
+	}
+	P(S_SP_RNDPARTS, T(nm), c2us(sum), c2us(tot));
 }
 /* sum of a Mac row's longs */
 static u32 fb_sum(u32 a, u32 n) { u32 s = 0; for (n >>= 2; n--; a += 4) s += R32(a); return s; }
@@ -635,7 +666,7 @@ static const u16 kind[4] = { S_SPK_STILL, S_SPK_MOVED, S_SPK_DRAWN, S_SPK_POINTE
 static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 {
 	u32 k, i;
-	u32 unch = 0, row = 0, have_row = 0, fullf = 0, fv[3], nf = 0, cv[3], bv[3], brv[3];
+	u32 unch = 0, row = 0, have_row = 0, fullf = 0, fv[3], nf = 0, cv[3], bv[3], brv[3], pd[3][RP_N], pnv[3][RP_N], gnv[3], tv[3], m, i2;
 	for (k = 0; k < nk; k++) {
 		/* the unchanged and the moved frames in three groups each, the median group as the value: a
 		 * frame that takes other work (a nested interrupt's, a full redraw) stays in one group */
@@ -660,7 +691,8 @@ static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 			/* the unchanged frame's parts: the copper run and the signatures, the rolling band (its time
 			 * and its rows; rounded) */
 			if (!k && gn) { cv[ng] = (b.cop - a.cop) / gn; bv[ng] = (b.bclk - a.bclk) / gn; brv[ng] = (b.brows - a.brows + gn / 2) / gn; }
-			if (!k && gn) gv[ng++] = gclk / gn;
+			if (!k && gn) for (i2 = 0, gnv[ng] = gn; i2 < RP_N; i2++) { pd[ng][i2] = (b.part[i2] - a.part[i2]) / gn; pnv[ng][i2] = b.pn[i2] - a.pn[i2]; }
+			if (!k && gn) { tv[ng] = gclk / gn; gv[ng++] = gclk / gn; }
 			/* the cost per row, above an unchanged frame's, from the moved frames: each move redraws
 			 * the whole screen once. Drawn and pointer frames add the blitter's dirty ranges and the
 			 * sprite lines, whose share varies with where a frame falls against the drawing. */
@@ -677,6 +709,7 @@ static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 				P(S_SP_RND, T(nm), T(S_SPK_BAND), c2us(median(bv, ng)), T(S_SPU_US_R));
 				P(S_SP_RND, T(nm), T(S_SPK_BANDROWS), median(brv, ng), T(S_SPU_ROWS_R));
 			}
+			if (n_part) { m = mid_idx(tv, ng); rnd_parts(nm, pd[m], pnv[m], gnv[m], tv[m]); }    /* CN4 */
 		}
 		else if (k == 1 && ng) { row = median(gv, ng); have_row = 1; }
 		if (k == 1 && nf) fullf = median(fv, nf);
@@ -868,6 +901,11 @@ static void sp_render(void)
 	head(S_SP_H_RND);
 	a_clk = dx_addr(D_RND_CLK); a_rend = dx_addr(D_RENDERS); a_rows = dx_addr(D_RND_ROWS);
 	a_cop = dx_addr(D_RND_COPCLK); a_bclk = dx_addr(D_RND_BANDCLK); a_brows = dx_addr(D_RND_BANDROWS);
+	a_part = dx_addr(D_RND_PART); a_partn = dx_addr(D_RND_PARTN);
+	{
+		const struct dx_ent *e = dx_find(D_RND_PART), *f = dx_find(D_RND_PARTN);
+		n_part = e && f && e->size == 4 && f->size == 4 && e->count >= RP_LEND && e->count == f->count && e->count <= RP_N ? e->count : 0;
+	}
 	if (!a_clk || !a_rend || !a_rows || !GfxBase || !IntBase) { notdone(S_NOT_MEASURED, S_SP_H_RND, T(S_R_NODIAG)); return; }
 	for (m = 0; m < 8 && !brk(); m++) {
 		u32 scr = rnd_open(id[m], depth[m], name[m]), rp, w, h;
