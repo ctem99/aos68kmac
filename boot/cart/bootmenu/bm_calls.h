@@ -8,8 +8,10 @@
 #ifndef BM_CALLS_H
 #define BM_CALLS_H
 struct fdfile;
+struct fdf_parts;
 #define BMC_MAGIC   0x424D4354              /* 'BMCT' */
-#define BMC_VERSION 5                       /* 5: fdf_blocks, file_unit, diag_area, mod_load (the drives module) */
+#define BMC_VERSION 6                       /* 5: Hardware Diagnostic and the file search in the module; 6: fdf_blocks,
+                                             * file_unit, diag_area, mod_load (the drives module) */
 struct bm_calls {
 	unsigned int   magic;
 	unsigned short version, size;
@@ -25,15 +27,15 @@ struct bm_calls {
 	volatile unsigned char *joy_on;         /* adb.c: joystick layer on */
 	int  (*adb_from_amiga)(unsigned char raw);
 	void *mem_info;                         /* vecs.c struct mem_info: the Memory Options figures */
-	int  (*diag_run)(unsigned char *res);   /* diagrun.c: Hardware Diagnostic */
+	int  (*diag_run)(unsigned char *res);   /* up to version 4 (Hardware Diagnostic); since 5 every part "not present" */
 	int  (*fd_menu_info)(int u, char *name, int len);      /* floppy/trackdisk.c: Floppy Options */
 	void (*fd_menu_eject)(int u);
 	void (*fd_menu_protect)(int u, int wp);
 	int  (*fd_load_scsi)(int u, int id, int wp);
 	unsigned int (*fd_scsi_images)(void);
 	int  (*fdf_search)(const char *path, int sub, int (*test)(const char *name, int n, unsigned int size),
-	                   struct fdfile *list, int max, void (*progress)(int found));  /* floppy/fdf.h */
-	int  (*fdf_stopped)(void);
+	                   struct fdfile *list, int max, void (*progress)(int found));  /* up to version 4 (floppy/fdf.h); */
+	int  (*fdf_stopped)(void);                                                    /* since 5 no files */
 	const char *(*fdf_volume)(const struct fdfile *f);
 	int  (*fdf_load)(int u, const struct fdfile *f, int wp);
 	/* version 2 */
@@ -42,7 +44,24 @@ struct bm_calls {
 	unsigned int chip_default;              /* the chip set of this cartridge build: 0 OCS, 2 AGA */
 	/* version 4 */
 	const unsigned int *cpu_attn;           /* m68k.c: exec's AttnFlags as it found them (the CPU equipped) */
-	/* version 5 */
+	/* version 5: the Hardware Diagnostic (cart/diagrun.c) and the file search (floppy/adfsearch.c) are
+	 * built into the module; what they take from the extension (bm_cart.h gives them its names) */
+	unsigned int (*lvo_call)(unsigned int base, int lvo, unsigned int *regs);   /* cart.S: d0 d1 a0 a1 a2 a3 */
+	volatile unsigned int *ticks_c, *frames_c;                  /* vecs.c: VIA1 ticks, frames */
+	volatile unsigned int *adb_sr_c;                            /* adb.c: shift register interrupts */
+	volatile unsigned int *blog_pos;                            /* vecs.c RAM log, link.ld blog_buf; */
+	unsigned char *blog_buf;                                    /* 0 in a release build (no log) */
+	const void *dx_tab;                                         /* vecs.c: struct dx_tab (diag.h) */
+	int  (*vecs_ram_addr)(unsigned int a);                      /* vecs.c: a is RAM */
+	int  (*scsi_diag)(int id, const unsigned char *cdb, int clen, unsigned char *buf, unsigned int len,
+	                  unsigned char *st);                       /* scsi.c: one command, straight or by the device */
+	struct fdf_parts *fdf_parts;                                /* floppy/adffile.c: the partitions found (fdf.h) */
+	int  (*fdf_rd)(int id, unsigned int blk, unsigned char *buf, unsigned int n);
+	int  (*fdf_ffs_part)(void);
+	int  (*fdf_hfs_part)(void);
+	unsigned int (*fdf_hfs_sector)(const unsigned int *ext, unsigned int off, unsigned int *left);
+	void (*fdf_done)(void);
+	/* version 6: the drives module (drives/drives.c) */
 	int  (*fdf_blocks)(const struct fdfile *f, int (*fn)(unsigned int i, unsigned int blk, void *arg), void *arg,
 	                   int *unit, unsigned int *start);                             /* floppy/fdf.h */
 	int  (*file_unit)(int id, const unsigned int *runs, unsigned int nruns, unsigned int blocks, int wprot);

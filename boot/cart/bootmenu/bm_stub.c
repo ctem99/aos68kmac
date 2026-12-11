@@ -14,6 +14,7 @@
 #include "bm_lvo.h"
 #include "bm_calls.h"
 #include "../floppy/fdf.h"
+#include "../diag.h"
 #include "../../caps.h"
 #include "../../autocfg.h"
 #include "../../drives.h"
@@ -35,12 +36,20 @@ extern unsigned int cpu_attn_real;           /* m68k.c */
 extern volatile UBYTE joy_on;
 extern int adb_from_amiga(UBYTE raw);
 extern struct mem_info mem_info;
-extern int diag_run(UBYTE *res);
 extern int  fd_menu_info(int u, char *name, int len);
 extern void fd_menu_eject(int u);
 extern void fd_menu_protect(int u, int wp);
 extern int  fd_load_scsi(int u, int id, int wp);
 extern unsigned int fd_scsi_images(void);
+extern ULONG lvo_call(ULONG base, LONG lvo, ULONG *regs);         /* cart.S */
+extern volatile ULONG ticks_c, frames_c, adb_sr_c;               /* vecs.c, adb.c */
+#ifndef RELEASE
+extern volatile ULONG blog_pos;                                   /* vecs.c, link.ld: the RAM log */
+extern UBYTE blog_buf[];
+#endif
+extern struct dx_tab dx_tab;                                      /* vecs.c */
+extern int vecs_ram_addr(ULONG a);
+extern int scsi_diag(int id, const UBYTE *cdb, int clen, UBYTE *buf, ULONG len, UBYTE *st);
 extern int  scsi_file_unit(int id, const unsigned int *runs, unsigned int nruns, unsigned int blocks, int wprot);   /* scsi.c */
 extern UBYTE diag_area[];                    /* cart.S */
 static ULONG *load(int index, ULONG *size, const char **why);
@@ -72,6 +81,19 @@ int              err = -1;
 	return err;
 }
 
+/* the entries of a module older than version 5 whose code is the module's now (bm_calls.h): no
+ * Hardware Diagnostic (every part "not present", diagrun.c's result codes 1-5) and no files found */
+static int diag_none(UBYTE *res)
+{
+int i;
+
+	for (i = 0; i < 9; i++)
+		res[i] = 0;
+	return -1;
+}
+static int none(void) { return 0; }
+static const char *vol_none(const struct fdfile *f) { return ""; }
+
 static const struct bm_calls calls = {
 	BMC_MAGIC, BMC_VERSION, sizeof(struct bm_calls),
 	(volatile unsigned int *)0x00F7F000, title, disk_io,
@@ -80,9 +102,9 @@ static const struct bm_calls calls = {
 #else
 	puts_, (void (*)(unsigned int))dec_,
 #endif
-	&chip_set, &joy_on, (int (*)(unsigned char))adb_from_amiga, &mem_info, (int (*)(unsigned char *))diag_run,
+	&chip_set, &joy_on, (int (*)(unsigned char))adb_from_amiga, &mem_info, (int (*)(unsigned char *))diag_none,
 	fd_menu_info, fd_menu_eject, fd_menu_protect, fd_load_scsi, fd_scsi_images,
-	fdf_search, fdf_stopped, fdf_volume, fdf_load,
+	(void *)none, none, vol_none, fdf_load,
 	(volatile unsigned int *)CAPS_ADDR,
 #ifdef CHIPSET_AGA
 	2,
@@ -90,6 +112,14 @@ static const struct bm_calls calls = {
 	0,
 #endif
 	&cpu_attn_real,
+	(unsigned int (*)(unsigned int, int, unsigned int *))lvo_call, &ticks_c, &frames_c, &adb_sr_c,
+#ifdef RELEASE
+	0, 0,
+#else
+	&blog_pos, blog_buf,
+#endif
+	&dx_tab, (int (*)(unsigned int))vecs_ram_addr, scsi_diag,
+	&fdf_parts, fdf_rd, fdf_ffs_part, fdf_hfs_part, fdf_hfs_sector, fdf_done,
 	fdf_blocks, scsi_file_unit, diag_area, (unsigned int *(*)(int, unsigned int *, const char **))load,
 };
 
