@@ -635,6 +635,8 @@ aline_hook:
 	move.w	(%a2)+, %d1			/* the A-line word; a2: the extension words */
 	cmp.w	4(%a1), %d1
 	bne.w	.Lal_pass
+	btst	#11, %d1			/* $A800: a c2p routine's entry (vecs.c c2p_site; a program's site only) */
+	bne.w	.Lal_c2p
 .Lal_take:
 	btst	#5, (%a0)			/* S of the stacked SR */
 	bne.s	1f
@@ -642,9 +644,7 @@ aline_hook:
 	move.l	%a3, 60(%sp)
 	bra.s	2f
 1:	addq.l	#8, 60(%sp)			/* the sp before the frame (format 0: 8 bytes) */
-2:	btst	#11, %d1			/* $A800: a c2p routine's entry (vecs.c c2p_site) */
-	bne.w	.Lal_c2p
-	btst	#10, %d1
+2:	btst	#10, %d1
 	bne.s	.Lal_mem
 	btst	#7, %d1
 	bne.s	3f
@@ -761,7 +761,13 @@ aline_hook:
 	lea	16(%sp), %sp
 	bra.s	.Lal_done
 .Lal_c2p:					/* vecs.c c2p_call(stacked SR, r[0-15]), then the routine's RTS */
-	move.l	%sp, -(%sp)
+	btst	#5, (%a0)			/* r[15], the program's a7, as .Lal_take sets it */
+	bne.s	1f
+	move.l	%usp, %a3
+	move.l	%a3, 60(%sp)
+	bra.s	2f
+1:	addq.l	#8, 60(%sp)
+2:	move.l	%sp, -(%sp)
 	moveq	#0, %d0
 	move.w	(%a0), %d0
 	move.l	%d0, -(%sp)

@@ -279,6 +279,8 @@ Line-A forms above), so a call of the routine lands in the extension instead of 
   record lie a multiple of 16 bytes apart, move16.h), at the IPL the program ran at; the copy is numbered. Then the
   routine's RTS: the return address popped from the program's stack (USP, or the supervisor stack under the frame,
   which moves up by its 4 bytes), every register as at the entry. The planes are not written.
+- The test for the form is made for a site from the set only (a program's); Kickstart's sites skip it. A program's
+  write site pays its two instructions: "BLTAFWM word write, Line-A" 2830 -> 2893 ns (qemu -icount, 2026-12-11).
 - The renderer (vecs_render): a line whose plane pointers lie in one record's planes at one offset, at or past the
   record's first byte and inside its rows and width, takes its pixels from that record's copy instead of converting
   the planes (c2p_line), the fetch past the copy's width from the planes; such a line is drawn when its record holds
