@@ -39,9 +39,12 @@ def table(img):
                 w = struct.unpack('>128I', t)
                 if w[0] != 0x52505454 or w[127] != (~sum(w[:127])) & 0xFFFFFFFF:
                     return None, 0
+                hl, el = (w[8], w[9]) if w[1] >= 2 else (32, 48)   # report.h: version 1 has no lengths
+                if hl < 32 or el < 48 or hl + w[2] * el > 508:
+                    return None, 0
                 ents = []
-                for i in range(min(w[2], 9)):
-                    r = t[32 + 48 * i:80 + 48 * i]
+                for i in range(w[2]):
+                    r = t[hl + el * i:hl + el * i + 48]
                     lba, blocks, slots, kind = struct.unpack('>4I', r[:16])
                     ents.append(dict(name=r[16:48].split(b'\0')[0].decode('mac_roman'), lba=lba, blocks=blocks, slots=slots, kind=kind))
                 return ents, w[3]
@@ -64,9 +67,15 @@ def slots(data, n):
     return [data[k * size:(k + 1) * size] for k in range(n)]
 
 
-def records(data, start):
-    """binary records: tag (4), length (4), data padded to a long; 'END ' ends"""
-    p, out = start, []
+def bin_head(data):
+    """(magic, version, bytes used, header length) of a .bin header (report.h): version 1 has no length, 16"""
+    magic, ver, used, hl = struct.unpack('>4s3I', data[:16])
+    return magic, ver, used, hl if ver >= 2 and 16 <= hl <= len(data) else 16
+
+
+def records(data, start=None):
+    """binary records after the .bin header: tag (4), length (4), data padded to a long; 'END ' ends"""
+    p, out = bin_head(data)[3] if start is None else start, []
     while p + 8 <= len(data):
         tag, n = data[p:p + 4], struct.unpack('>I', data[p + 4:p + 8])[0]
         if tag == b'END ' or n > len(data) - p - 8 or not tag.strip(b'\0'): break
@@ -198,7 +207,7 @@ def main():
             print('---- entry %d (slot %d)' % (num, k))
             sys.stdout.write(t)
             if b[:4] == b'CRSD':
-                for tag, d in records(b, 16): print(show_dump(tag, d))
+                for tag, d in records(b): print(show_dump(tag, d))
         did = True
     if '--dump' in opts:
         name = opts[opts.index('--dump') + 1]
@@ -207,8 +216,8 @@ def main():
         d = read(img, e)
         for s in slots(d, e['slots']):
             if s[:4] in (b'MPRF', b'CRSD', b'DIAG'):
-                print('%s version %d, %d bytes' % (s[:4].decode(), struct.unpack('>I', s[4:8])[0], struct.unpack('>I', s[8:12])[0]))
-                recs = records(s, 16)
+                print('%s version %d, %d bytes, header %d bytes' % ((s[:4].decode(),) + bin_head(s)[1:]))
+                recs = records(s)
                 k = 0
                 while k < len(recs):
                     j = k

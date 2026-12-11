@@ -117,10 +117,13 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
   read and written back); [25..26] the clock on the TRxC pin of the modem and the printer port in kHz
   (sccclk.h, before the first console text; a port with a MIDI interface gets no console text from
   stage 2).
-- Settings block version 6 (bootcfg.h): [48] automatic mask, [49] Paula level, [50] their check sum
-  (version 4), [9] bits 16-20, MIDI Clock and Paula Serial (version 5), and [14] bit 16, Display Updates
-  Every Second Frame (version 6). Versions 1-5 stay valid;
-  their settings are manual choices, and the settings added since are Automatic.
+- Settings block version 7 (bootcfg.h): [48] automatic mask, [49] Paula level, [50] their check sum
+  (version 4), [9] bits 16-20, MIDI Clock and Paula Serial (version 5), [14] bit 16, Display Updates
+  Every Second Frame (version 6), and [55] the record's length in bytes, 512, with [56] its complement
+  (version 7). Versions 1-6 stay valid; their settings are manual choices, and the settings added since
+  are Automatic. A later version keeps every field and adds only where the earlier ones hold 0: stage 2
+  and the Early Startup Control read it (version 7 or later with a valid length) as the version they
+  know, and leave what they do not know.
 
 | Helper (bootmenu.c, "aosmac68k: Automatic") | Use |
 |---|---|
@@ -172,7 +175,7 @@ Early Startup Control ▸ Profiles...: up to 8 named full configurations per dis
 every page, the automatic mask and the Paula level included), stored next to the settings block.
 
 - Disk: profile n (1-8) is the block at the settings block's LBA - 2 - n (mkimage.py reserves 8 blocks
-  before the module table). Each is a settings block of version 4, 5 or 6 with its name at byte 128 (the settings a
+  before the module table). Each is a settings block of version 4 or later with its name at byte 128 (the settings a
   version does not hold are Automatic, as stage 2 reads the settings block); a block
   without 'AOSC' is an empty slot.
 - The list shows "Automatic" (built in: every setting automatic; it cannot be renamed or deleted, so
