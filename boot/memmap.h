@@ -31,7 +31,7 @@
  *   $F4E000          custom chip cells   $F4F000 CIA-A cells   $F50000 CIA-B cells
  *   $F51000          zero page           $F52000 scratch page (chip.c: a dropped write, traced)
  *   $F53000-$F56FFF  boot tables: the cold start up to the cartridge's resident init, and every
- *                    ColdReboot (cart.S goaway)
+ *                    ColdReboot (cart.S goaway); in between lent to fast RAM (mm_give, MMX_LENT)
  *   $F57000-$F7EFFF  full tables (cartridge's resident init on)
  *   $F7F000-$F7FFFF  handoff page: HWINFO, RTGINFO, floppy and picker records, the bootinfo copy
  *                    of the -kernel bench at $F7F800, the layout record at $F7FC00, the MMU switch of
@@ -129,7 +129,7 @@ MM_FN u32 mm_p96_bytes(u32 code) { return code >= 2 && code <= 5 ? 0x00040000u <
  * at those addresses as 68040.library's identity-mapped tables allow, find the tables there (WHDLoad
  * NoMMU checks the tables so: "contains invalid descriptors" without it). Read only in the full
  * tables. */
-enum { MMX_CHIP = 1, MMX_MIRROR, MMX_BLOCK, MMX_FAST, MMX_EXT, MMX_FB, MMX_P96, MMX_VIEW, MMX_ROMX };
+enum { MMX_CHIP = 1, MMX_MIRROR, MMX_BLOCK, MMX_FAST, MMX_EXT, MMX_FB, MMX_P96, MMX_VIEW, MMX_ROMX, MMX_LENT };
 /* MMX_ROMX: a ROM's extension image (the AROS ROM's aros-ext.bin, at $E00000 by its README.txt), 512 KB of RAM taken
  * after chip RAM when the payload holds one (stage 2 copies it there) */
 #define MM_ROMX      0x00E00000u
@@ -154,7 +154,7 @@ struct mm_rec {
 	u32 n;                        /* extents */
 	u32 nck;                      /* physical RAM ranges below */
 	u32 p96;                      /* bytes of Picasso96 board memory at MM_P96_WIN (0: none) */
-	u32 ksfree[4];                /* Kickstart pages given to fast RAM (mm_ksgive): bit i of [i / 32], $F80000 + 4 KB * i */
+	u32 give[8];                  /* pages of the block given to fast RAM (mm_give): bit i of [i / 32], $F00000 + 4 KB * i */
 	u32 ck[16];                   /* the Mac's physical RAM ranges: start, size (ascending) */
 	struct mm_ext x[MM_MAXX];     /* by kind, then ascending logical address */
 };
@@ -238,7 +238,7 @@ MM_FN int mm_layout(struct mm_rec *r, const u32 *ck, int nck, const struct mm_pa
 	u32 p[32], area[4][2], chip = par->chip, b, lo, hi, a, j, k, na = 0, cs, view;
 	int n = 0, i;
 	r->magic = MM_MAGIC; r->version = 1; r->n = 0; r->ext = 0; r->alias = 0;
-	r->ksfree[0] = r->ksfree[1] = r->ksfree[2] = r->ksfree[3] = 0;
+	for (i = 0; i < 8; i++) r->give[i] = 0;
 	r->chip = chip; r->fb_lo = par->fb_lo; r->fb_hi = par->fb_hi;
 	r->nck = (u32)(nck > 8 ? 8 : nck);
 	for (i = 0; i < (int)r->nck; i++) { r->ck[2 * i] = ck[2 * i]; r->ck[2 * i + 1] = ck[2 * i + 1]; }
@@ -319,32 +319,61 @@ MM_FN int mm_layout(struct mm_rec *r, const u32 *ck, int nck, const struct mm_pa
 	return MME_OK;
 }
 
-/* Kickstart pages given to fast RAM (cart/devices/romdev.c: pages wholly inside the modules the port switches off;
- * cart/vecs.c ks_free at the first start of a Mac boot, relayout at a ColdReboot that lays out again; once per layout):
- * left out of the block's extent, so that the tables map the zero page there (mm_void: read only in the full tables),
- * and their physical pages added as fast RAM where the last fast extent ends, or at 16 MB when that is below it, unless
- * an extent lies there (then they stay unused). Returns the pages, or MM_KSFULL: no room for the extents, r unchanged. */
-#define MM_KSFREE(r, i) ((r)->ksfree[(i) >> 5] >> ((i) & 31) & 1u)
-#define MM_KSFULL 0xFFFFFFFFu
-MM_FN __attribute__((cold)) u32 mm_ksgive(struct mm_rec *r)
+/* Pages of the block given to fast RAM, one list for every part of the block that gives pages (give[], no page twice;
+ * once per layout, on a record that mm_layout has just made): the Kickstart pages wholly inside the modules the port
+ * switches off (cart/devices/romdev.c; cart/vecs.c give_pages at the first start of a Mac boot) and the boot tables
+ * (MM_BOOT_TAB to MM_FULL_TAB, all four pages or none), which only the cold start up to the cartridge's resident init
+ * and a ColdReboot use: lent from the full tables on and built again before a ColdReboot switches to them (cart.S
+ * goaway, vecs.c boot_rebuild), and at a Mac restart (cart/bootmenu/bootmenu.c FullCheckRestart). Each given page is
+ * left out of the block's extent, so that the full tables map the zero page at its Amiga address (mm_void: read only),
+ * and its physical page is added to fast RAM where the last fast extent ends, or at 16 MB when that is below it, unless
+ * an extent lies there (then the pages stay unused): the Kickstart pages first, as MMX_FAST (one memory list with the
+ * fast RAM below), then the boot tables as MMX_LENT (cart/vecs.c add_fast_ram: a memory list of their own, taken
+ * last). The boot tables (mm_build full 0) map their pages at MM_BOOT_TAB whether lent or not. Returns the pages, or
+ * MM_GIVEFULL: no room for the extents, r unchanged. */
+#define MM_GIVEN(r, i) ((r)->give[(i) >> 5] >> ((i) & 31) & 1u)
+#define MM_GIVEFULL 0xFFFFFFFFu
+#define MM_LENT_PG ((MM_BOOT_TAB - MM_BLOCK) >> 12)               /* the boot tables' first page in give[] */
+#define MM_LENT_N  ((MM_FULL_TAB - MM_BOOT_TAB) >> 12)
+#define MM_KS_PG   ((MM_KS - MM_BLOCK) >> 12)                     /* Kickstart's first page in give[] */
+#define MM_LENT_BITS (((1u << MM_LENT_N) - 1) << (MM_LENT_PG & 31))   /* in give[MM_LENT_PG / 32] */
+MM_FN int mm_is_lent(u32 i) { return i - MM_LENT_PG < MM_LENT_N; }
+MM_FN __attribute__((cold)) u32 mm_give(struct mm_rec *r)
 {
-	u32 i, n = 0, log = MM_LOW16, e, a;
+	u32 i, n = 0, runs = 0, first = 0, g, p = 0, log = MM_LOW16, e, a;
 	struct mm_ext *x, *end = r->x + r->n;
-	for (i = 0; i < 128; i++) n += MM_KSFREE(r, i);
+	for (i = 0; i < 256; i++, p = g) {
+		g = MM_GIVEN(r, i);
+		if (g && !n) first = i;
+		runs += g & ~p;
+		n += g;
+	}
 	if (!n) return 0;
-	if (r->n + 2 * n + 1 > MM_MAXX) return MM_KSFULL;
+	if (r->n + 2 * runs + 1 > MM_MAXX) return MM_GIVEFULL;   /* a run: a fast extent, the block's after it; the lent */
 	for (x = r->x; x < end; x++) {
-		if (x->kind == MMX_BLOCK) x->len = MM_KS - MM_BLOCK;      /* the cartridge's half; Kickstart's pages below */
+		if (x->kind == MMX_BLOCK) x->len = first << 12;       /* the block below the first page given; the rest below */
 		if (x->kind == MMX_FAST && x->log + x->len > log) log = x->log + x->len;
 	}
 	e = log + (n << 12);
 	for (x = r->x; x < end; x++) if (x->log < e && x->log + x->len > log) log = 0;
-	for (a = MM_KS, i = 0; i < 128; i++, a += 0x1000) {
+	if (!log) r->give[MM_LENT_PG / 32] &= ~MM_LENT_BITS;          /* boot tables not lent: in the block as before */
+	for (a = MM_BLOCK + (first << 12), i = first; i < 256; i++, a += 0x1000) {
 		e = MM_BPHYS(r, a);
-		if (!MM_KSFREE(r, i)) mm_add(r, a, e, 0x1000, MMX_BLOCK);
-		else if (log) { mm_add(r, log, e, 0x1000, MMX_FAST); log += 0x1000; }
+		if (!MM_GIVEN(r, i)) mm_add(r, a, e, 0x1000, MMX_BLOCK);
+		else if (log && !mm_is_lent(i)) { mm_add(r, log, e, 0x1000, MMX_FAST); log += 0x1000; }
 	}
+	if (MM_GIVEN(r, MM_LENT_PG)) mm_add(r, log, MM_BPHYS(r, MM_BOOT_TAB), MM_LENT_N << 12, MMX_LENT);   /* the last extent */
 	return n;
+}
+
+/* the boot tables lent (mm_give: their bits in give[] and the extent MMX_LENT go together); the logical address at
+ * which the CPU writes them under the full tables: their fast RAM address, else MM_BOOT_TAB */
+#define mm_lent(r) MM_GIVEN(r, MM_LENT_PG)
+MM_FN u32 mm_boot_w(const struct mm_rec *r)
+{
+	u32 i;
+	for (i = 0; i < r->n; i++) if (r->x[i].kind == MMX_LENT) return r->x[i].log;
+	return MM_BOOT_TAB;
 }
 
 /* physical address of logical a, 0xFFFFFFFF when nothing is behind it */
@@ -458,7 +487,7 @@ MM_FN int mm_void(struct mm_tab *t, u32 lo, u32 hi, u32 zero, u32 attr)
  * CPU Caches settings, cart/chip.c cache_mode). Returns MME_OK or MME_FULL (the area ran out: extents above 16 MB cut short). */
 MM_FN int mm_build(struct mm_tab *t, const struct mm_rec *r, int full, u32 *mapped, u32 ram)
 {
-	u32 i, m;
+	u32 i, m, k, tab = full && mm_lent(r) ? MM_FULL_TAB : MM_BOOT_TAB;   /* lent boot tables: the zero page (mm_give) */
 	int res = MME_OK;
 	/* below 16 MB first: it must always fit */
 	for (i = 0; i < r->n; i++) {
@@ -469,7 +498,7 @@ MM_FN int mm_build(struct mm_tab *t, const struct mm_rec *r, int full, u32 *mapp
 		if (m < x->len) res = MME_FULL;
 	}
 	mm_map(t, MM_CUSTOM_CELLS, MM_BPHYS(r, MM_CUSTOM_CELLS), 0x3000, MM_WT);
-	mm_map(t, MM_BOOT_TAB, MM_BPHYS(r, MM_BOOT_TAB), MM_TAB_END - MM_BOOT_TAB, MM_NCS);
+	mm_map(t, tab, MM_BPHYS(r, tab), MM_TAB_END - tab, MM_NCS);
 	mm_map(t, MM_HANDOFF, MM_BPHYS(r, MM_HANDOFF), 0x1000, MM_WT);
 	mm_map(t, 0x00DFF000u, MM_BPHYS(r, MM_CUSTOM_CELLS), 0x1000, MM_WT);
 	mm_map(t, 0x00DFE000u, MM_BPHYS(r, MM_CUSTOM_CELLS), 0x1000, MM_WT);
@@ -484,19 +513,21 @@ MM_FN int mm_build(struct mm_tab *t, const struct mm_rec *r, int full, u32 *mapp
 		if (x->kind != MMX_VIEW) continue;
 		mm_map(t, x->log, x->phys, x->len, ram | wp);
 		mm_map(t, x->log + (MM_CUSTOM_CELLS - MM_BLOCK), MM_BPHYS(r, MM_CUSTOM_CELLS), 0x3000, MM_WT | wp);
-		mm_map(t, x->log + (MM_BOOT_TAB - MM_BLOCK), MM_BPHYS(r, MM_BOOT_TAB), MM_TAB_END - MM_BOOT_TAB, MM_NCS | wp);
+		mm_map(t, x->log + (tab - MM_BLOCK), MM_BPHYS(r, tab), MM_TAB_END - tab, MM_NCS | wp);
 		mm_map(t, x->log + (MM_HANDOFF - MM_BLOCK), MM_BPHYS(r, MM_HANDOFF), 0x1000, MM_WT | wp);
 	}
 	if (!full && r->alias) mm_map(t, r->alias, r->alias, 0x1000, MM_WT);
 	if (mm_void(t, 0, MM_LOW16, MM_BPHYS(r, MM_ZERO_PAGE), full ? MM_CB | MM_WP : MM_CB)) return MME_FULL;
 	if (!full) return res;
-	for (i = 0; i < r->n; i++) {
-		const struct mm_ext *x = &r->x[i];
-		if (x->log < MM_LOW16) continue;
-		m = mm_map(t, x->log, x->phys, x->len, ram);
-		if (mapped) mapped[i] = m;
-		if (m < x->len) res = MME_FULL;
-	}
+	/* the lent boot tables first: they always fit, as the part below 16 MB does (vecs.c boot_rebuild writes them) */
+	for (k = 0; k < 2; k++)
+		for (i = 0; i < r->n; i++) {
+			const struct mm_ext *x = &r->x[i];
+			if (x->log < MM_LOW16 || (x->kind == MMX_LENT) != !k) continue;
+			m = mm_map(t, x->log, x->phys, x->len, ram);
+			if (mapped) mapped[i] = m;
+			if (m < x->len) res = MME_FULL;
+		}
 	return res;
 }
 #endif
