@@ -34,7 +34,8 @@ enum { PASS, FAIL, CHECK };
 
 /* ---------------- timers against the clock chip ---------------- */
 struct snap { u32 tick, tod_a, clk; u64 ec; u32 sec, usec; };
-static u32 tod(u32 base) { return ((u32)R8(base + 0x200) << 16) | ((u32)R8(base + 0x100) << 8) | R8(base); }
+/* TODHI first and TODLO last: the 8520 latches the three on the TODHI read until TODLO is read (HRM appendix F) */
+static u32 tod(u32 base) { u32 h = R8(base + 0x200); h = h << 8 | R8(base + 0x100); return h << 8 | R8(base); }
 static u32 rtc(u32 rb) { return lc(rb, -12, (u32[9]){ 0 }); }
 static void take(struct snap *s, struct clk *k)
 {
