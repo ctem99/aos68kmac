@@ -128,16 +128,18 @@ changed HWProbe leaves the figures as they are; what the measurement holds besid
 
 | Image | Free chip | Free fast | Largest fast block | Spread (chip, fast) |
 |---|---|---|---|---|
-| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,210,376 | 54,800,352 | 0, 0 |
-| bench: -kernel (as wb_bench) | 2,078,904 | 62,209,896 | 53,751,776 | 0, 512 |
-| release: RELEASE=1, single image | 2,078,904 | 62,212,248 | 54,800,352 | 0, 0 |
+| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,226,216 | 54,800,352 | 0, 512 |
+| bench: -kernel (as wb_bench) | 2,078,904 | 62,226,760 | 53,751,776 | 0, 0 |
+| release: RELEASE=1, single image | 2,078,904 | 62,228,600 | 54,800,352 | 0, 0 |
 | aros: the AROS ROM (Workbook) | 2,043,688 | 62,789,600 | 54,263,776 | 0, 1,720 |
-| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,652,152 | 54,800,352 | 0, 0 |
+| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,668,504 | 54,800,352 | 0, 0 |
 
 The Mac's 64 MB in the rom image (ramfree, Memory section): chip RAM $001000-$1FFFFF, exec's list from
 $1020 (2,093,024 bytes; below $1000 the CPU's exception vectors and exec's start); the 1 MB block (below);
-fast RAM in four lists, 63,975,296 bytes: $200020-$2FFFFF, $400020-$9FFFFF, $1000020-$4442FFF (the
-3 Kickstart pages of "Memory layout" at its end) and exec's $C00000 memory $C00020-$DBFFFF (priority -5).
+fast RAM in five lists, 63,991,648 bytes: $200020-$2FFFFF, $400020-$9FFFFF, $1000020-$4442FFF (the
+3 Kickstart pages of "Memory layout" at its end), exec's $C00000 memory $C00020-$DBFFFF (priority -5) and the
+boot tables lent, $4443020-$4446FFF (priority -6; free as a whole at the desktop: 16,352 bytes more free fast RAM
+in every image but aros, whose ROM does not end in exec's GoAway).
 At the desktop 14,120 bytes of chip RAM and 2,030,848 bytes of fast RAM are in use, HWProbe's code and stack
 among them (System.txt as it is; rom and bench alike; release 2,028,976). The memory in use lies in the
 first two lists; the top list is free as a whole and is the largest fast block (54,800,352 bytes; bench
