@@ -121,10 +121,28 @@ enum dx_id {
 	/* move16.h: not 0 = no MOVE16 in the renderer's row copies and fills, rtg_shadow and Mac.card (analysis/gap-plan.md
 	 * G8: the A/B; HWProbe SPEED measures both); the cell is RTGINFO[16] ($00F7F140), which Mac.card reads too */
 	D_MOVE16,
+	/* vbr.c: the program records' table (struct rc_tab below; 0: none), written by C:LoadRecords, cleared at every start */
+	D_RECORDS,
 	/* vecs.c: the c2p shortcut (analysis/gap-plan.md G11): u32 c2p_site(u32 pc, struct dx_c2p *t), supervisor mode */
 	D_FN_C2P,
 	D_COUNT
 };
+
+/* Program records (docs/bootmenu.md "Program records"): C:LoadRecords (amiga/loadrecords.c) reads ENV:Records and
+ * builds this table in exec memory (MEMF_PUBLIC, kept until the next start); its address goes into the cell D_RECORDS,
+ * which the extension clears at every start (vecs.c cart_state). A record names its program by key (a WHDLoad slave's
+ * file name or a command name, as written in the file) and carries settings: each the cell it sets (enum dx_id above)
+ * and the cell's value (amiga/records.h: the settings, their cells and their values). A second run of LoadRecords puts
+ * its table in place under Forbid and frees the one before (its size in the header), so a reader in supervisor mode
+ * takes what it needs from the table while it runs and keeps no pointer into it. */
+#define RC_MAGIC   0x52454353          /* 'RECS' */
+#define RC_VERSION 1
+#define RC_KEY     32                  /* key bytes with the closing 0 */
+#define RC_SETS    8                   /* settings per record at most */
+struct rc_set { unsigned short id, pad; unsigned int val; };
+struct rc_ent { char key[RC_KEY]; unsigned short n, pad; unsigned int line; struct rc_set set[RC_SETS]; };
+/* size: bytes allocated; lines: lines of ENV:Records read; bad: lines not taken (LoadRecords named each on the console) */
+struct rc_tab { unsigned int magic; unsigned short version, pad; unsigned int n, size, lines, bad; struct rc_ent ent[]; };
 
 /* The c2p shortcut (analysis/gap-plan.md G11; docs/cartridge.md "c2p shortcut"). c2p_site(pc, t) makes the first word of
  * a program's chunky-to-planar routine at pc the A-line word $A800 (a Line-A site, cart.S aline_hook): a call of the
