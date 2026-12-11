@@ -58,16 +58,23 @@
  * their own sum; also kept in the handoff page at $F7F700); from version 4 also [51] the profile it
  * was set from (Set As Default: 0 Automatic, 1-8 a profile; $FF none) and [52] ~[51]; [53] the
  * RAM layout's word as HWX[7] (bits 0-2 Picasso96 memory, bit 8 24-bit addressing; memmap.h) and [54]
- * ~[53].
+ * ~[53]; from version 7 also [55] the settings record's length in bytes (512: this block, all of it;
+ * magic, version and length as in the report formats, report.h) and [56] ~[55].
  * Profiles: 8 blocks before the module table, profile n (1-8) at the settings block's LBA - 2 - n,
- * each a settings block of version 4, 5 or 6 with the profile's name at byte 128 (NUL-terminated, at most 31
+ * each a settings block of version 4 or later with the profile's name at byte 128 (NUL-terminated, at most 31
  * characters); a block without 'AOSC' is an empty slot. Anything else in that block (an image built before
  * the block existed: zeros) means "not saved".
  * One version sequence, every older version still read: 1 (base), 2 (Display Mode), 3 (machine word
  * [14]), 4 (automatic mask, Paula level, profile number; the RAM layout's word [53]/[54], valid only
- * when [54] = ~[53]), 5 (MIDI Clock and Paula's serial port in [9]), 6 (Display Updates in [14] bit 16;
- * written by the Early Startup Control, CFG_VERSION). The automatic mask's bits keep their meaning in every version (autocfg.h);
- * settings a version does not hold are Automatic when it is read (cfg_load). */
+ * when [54] = ~[53]), 5 (MIDI Clock and Paula's serial port in [9]), 6 (Display Updates in [14] bit 16),
+ * 7 (the length [55]/[56]; written by the Early Startup Control, CFG_VERSION). The automatic mask's bits
+ * keep their meaning in every version (autocfg.h); settings a version does not hold are Automatic when
+ * it is read (cfg_load).
+ * Later versions: a version keeps every field of the earlier ones at its place and with its meaning,
+ * and adds only in longs or bits the earlier ones leave 0, each new field with its own check (as
+ * [48..50], [51]/[52], [53]/[54]); a reader takes every version from 1 up, a version 7 or later one when
+ * CFG_LEN_OK, reads the fields it knows and leaves the rest (a setting it does not know stays at its
+ * default; its own Save writes its own version). */
 #ifndef BOOTCFG_H
 #define BOOTCFG_H
 enum { CS_DEFAULT, CS_OCS, CS_ECS, CS_AGA };
@@ -75,7 +82,9 @@ enum { MEM_MAX, MEM_8MB, MEM_CHIP };
 #define CFG_NOP96  1
 #define CFG_JOYON  2
 #define CFG_MAGIC  0x414F5343          /* 'AOSC' */
-#define CFG_VERSION 6
+#define CFG_VERSION 7
+#define CFG_LEN    512                 /* version 7: [55], the settings record's length */
+#define CFG_LEN_OK(b) ((b)[1] < 7 || ((b)[56] == ~(b)[55] && (b)[55] >= CFG_LEN))   /* a version 7 or later block's length */
 #define CFG_UPD2   0x10000             /* block [14]: Display Updates every second frame (HWINFO[14] = 2) */
 #define CFG_SER    0x1FFF03            /* the serial bits kept (HWINFO[48], block [9]) */
 #define SRC_DEFAULT 0
