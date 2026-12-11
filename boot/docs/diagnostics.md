@@ -388,7 +388,8 @@ The Mac restart (Full Check..., and the hardware test's end) jumps to ROMBase + 
 ShutRestart does, with caches, MMU and transparent translation off and VBR 0. The ROM's restart code takes
 exceptions through low memory, so the Mac ROM's vectors go back to $0 first: stage 2's takeover keeps
 them in the block at $F4DC00 (memmap.h MM_ROMVEC), the hardware test keeps its own copy. From AmigaOS the
-MMU goes off as stage 2 turned it on, backwards: tables built in the boot tables' area map the handoff
+MMU goes off as stage 2 turned it on, backwards: tables built in the boot tables' area (in supervisor mode,
+at its fast RAM address while it is lent: memory.md "Memory layout") map the handoff
 page at $F7F000 and at its physical address; the switch copied to $F7FF00 loads them, goes on at the
 physical address and turns translation off there. VIA1 PB6 is set back to the
 Mac interrupt mapping, and one PTEST clears qemu's fault status word (qemu keeps the ATC bit of an
