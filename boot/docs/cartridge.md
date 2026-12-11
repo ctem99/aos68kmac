@@ -86,16 +86,17 @@ table", at address 0 as on a 68000.
   mmu_enable sets bit 1 of that cell.
 - Modified pages, one owner for the M bits (cart/chip.c mb_take; analysis/possibilities.md CN8): the 68040 sets M
   in a page descriptor at the first write through the page, and a user that cleared M itself took it from every
-  other user of the page. Each user (vecs.h MBU_*: the renderer, the diagnostic table's collector, rtg_shadow; three
-  ids free) has a range of pages and a bitmap over it, a bit per page, in exec memory (vecs.c mb_alloc at resident
-  init, MEMF_PUBLIC; "[vecs] M-bit collector: <n> bytes" on the console; 72 bytes of table, 64 bytes of bitmap per
-  chip RAM user at 2 MB of chip RAM, 256 at 8 MB, rtg_shadow's a bit per 4 KB of board memory). mb_take(id, lo, hi,
-  bm) reads the descriptors of [lo, hi): an M that is set is cleared (BCLR), the page flushed (more than 8 at once:
-  PFLUSHA), so that the next write sets M again, and noted in the bitmap of every other user whose range holds the
-  page; for user id a page counts as written when its M was set or its own bit was (cleared). Without that memory
-  each user clears M alone, as before. chip_mod_pages(lo, hi, bm) is mb_take for the diagnostic table's user:
-  bench/traptest and HWProbe SPEED reach it there (D_FN_MOD_PAGES) and take no page from the renderer or
-  rtg_shadow.
+  other user of the page. Each user (vecs.h MBU_*: the renderer, the diagnostic table's collector, rtg_shadow; ids
+  3-7 free) has a bitmap over the collector's regions, kept as a byte per page with a bit per user, in exec memory
+  (vecs.c mb_alloc at resident init, MEMF_PUBLIC; "[vecs] M-bit collector: <n> bytes" on the console): chip RAM
+  with its mirrors below 2 MB (512 bytes at 2 MB of chip RAM, 2048 at 8 MB) and the Picasso96 board memory in
+  system RAM (a byte per 4 KB), with a pointer per 256 KB of chip RAM to its page table, taken once (mb_tables).
+  mb_take(id, lo, hi, bm) reads the descriptors of [lo, hi) in an asm walk (10 instructions a page not written): an
+  M that is set is cleared (BCLR), the page flushed (more than 8 at once: PFLUSHA), so that the next write sets M
+  again, and the page's byte set for every other user; else the page counts as written when id's own bit was set
+  (cleared by BCLR). Pages outside the regions, or without that memory: M alone, as before. chip_mod_pages(lo, hi, bm) is
+  mb_take for the diagnostic table's user: bench/traptest and HWProbe SPEED reach it there (D_FN_MOD_PAGES) and
+  take no page from the renderer or rtg_shadow.
 - When a frame is drawn (cart/vecs.c render_ok, the VIA1 tick): once a frame (Display Updates), at a tick that
   interrupted code below Amiga level 3 with VERTB taken (after graphics' VBlank server: laced views), and only once
   the program the vertical blank woke has changed its copper list: the CPU waits in STOP (exec's idle loop; the word

@@ -112,11 +112,17 @@ extern volatile u32 *vbr_low_w;
 void custom_rmode(int on);                       /* chip.c: custom-page reads trapped too (VBR 0) */
 void low_open(void);                             /* chip.c: page 0 writable (the program's own memory) */
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
-/* chip.c: the M-bit collector (analysis/possibilities.md CN8): users, each with a range of pages and a bitmap over it in
- * exec memory (vecs.c mb_alloc); mb_take: the pages of [lo, hi) written since user id took them last */
-enum { MBU_RND, MBU_DX, MBU_RTG, MB_USERS = 6 };  /* renderer, diagnostic table (chip_mod_pages), rtg_shadow; 3-5 free */
-struct mb_user { u32 lo, np; u8 *bm; };          /* pages [lo, lo + np * 4096); bm 0: none */
-extern struct mb_user *mb_users;                 /* MB_USERS entries; 0: none (before mb_alloc, or no memory) */
+/* chip.c: the M-bit collector (analysis/possibilities.md CN8): users (bits of a byte per page) over regions, in exec
+ * memory (vecs.c mb_alloc); mb_take: the pages of [lo, hi) written since user id took them last */
+enum { MBU_RND, MBU_DX, MBU_RTG };               /* renderer, diagnostic table (chip_mod_pages), rtg_shadow; 3-7 free */
+#define MB_REGIONS 2                             /* chip RAM with its mirrors below 2 MB; Picasso96 board memory in RAM */
+struct mb_set {
+	u32 cend;                                    /* r[0] (chip RAM, from 0) ends here: n * 4096 */
+	struct { u32 lo, n; u8 *b; } r[MB_REGIONS];  /* pages [lo, lo + n * 4096), a byte each; n 0: none */
+	volatile u32 **pt;                           /* chip RAM: the descriptor of each 256 KB's first page (chip.c mb_tables) */
+};
+void mb_tables(struct mb_set *s);                /* chip.c: fills s->pt (cend >> 18 entries) */
+extern struct mb_set *mb_set;                    /* 0: none (before mb_alloc, or no memory) */
 u32 mb_take(u32 id, u32 lo, u32 hi, u32 *bm);
 extern u32 mbit_self;                            /* chip.c: M bit self-check at the start, 1 right */
 void crash_super(void (*fn)(void));              /* crash.c: fn in supervisor mode at IPL 7 (exec Supervisor) */

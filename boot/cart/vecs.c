@@ -1854,7 +1854,7 @@ COLD void vecs_init(void)
 	add_fast_ram();                /* fast RAM is mapped now */
 	rnd_alloc();                   /* room for the copper's moves of a frame, the renderer's tables */
 	sig_alloc();                   /* the renderer's row signatures */
-	mb_alloc();                    /* the M-bit collector's users (chip.c mb_take) */
+	mb_alloc();                    /* the M-bit collector's regions (chip.c mb_take) */
 	joy_hook();                    /* joystick layer: lowlevel.library ReadJoyPort (adb.c) */
 	vbr_set(30, (u32)l6_handler);            /* level-6 autovector (VIA1 in GLUE A/UX mode) */
 	if (have_hw) vbr_set(25, (u32)l6_handler);   /* level 1: VIA1 if GLUE stayed in classic mode */
@@ -2441,30 +2441,26 @@ static COLD void sig_alloc(void)
 	if (!rsg) puts_("[vecs] no memory for the row signatures: rolling band\n");
 	else { u32 i; for (i = 0; i < 312; i++) rsg->pfk[i] = 0; }
 }
-/* The M-bit collector's users (chip.c mb_take; analysis/possibilities.md CN8): the table and a bitmap per user, a bit
- * per page, in exec memory (MEMF_PUBLIC | MEMF_CLEAR; the cartridge has no room for them): the renderer and the
- * diagnostic table's collector over chip RAM with its mirrors below 2 MB (64 bytes each at 2 MB, 256 at 8 MB),
- * rtg_shadow over the Picasso96 board memory in system RAM (RTGINFO[11], [12]). Without it every user reads and clears
- * M alone, as before the collector. */
+/* The M-bit collector's regions (chip.c mb_take; analysis/possibilities.md CN8): a byte per page, a bit per user, in
+ * exec memory (MEMF_PUBLIC | MEMF_CLEAR; the cartridge has no room for it): chip RAM with its mirrors below 2 MB (512
+ * bytes at 2 MB of chip RAM, 2048 at 8 MB) and the Picasso96 board memory in system RAM (RTGINFO[11], [12]: a byte
+ * per 4 KB), and the chip RAM's page tables (a pointer per 256 KB). Without it every user reads and clears M alone,
+ * as before the collector. */
 static COLD void mb_alloc(void)
 {
-	u32 top = MREC->chip < 0x00200000u ? 0x00200000u : MREC->chip, lo[MB_USERS], np[MB_USERS], n = 0, i, t;
-	struct mb_user *u;
-	u8 *b;
-	mb_users = 0;
-	for (i = 0; i < MB_USERS; i++) { lo[i] = 0; np[i] = 0; }
-	np[MBU_RND] = np[MBU_DX] = top >> 12;
-	if (RTGINFO[11]) { lo[MBU_RTG] = RTGINFO[11]; np[MBU_RTG] = (RTGINFO[12] + 0xFFFu) >> 12; }
-	for (i = 0; i < MB_USERS; i++) n += (np[i] + 7) >> 3;
-	t = exec_alloc(MB_USERS * sizeof(struct mb_user) + n, 0x10001);
+	u32 top = MREC->chip < 0x00200000u ? 0x00200000u : MREC->chip, t, nr = RTGINFO[11] ? (RTGINFO[12] + 0xFFFu) >> 12 : 0;
+	struct mb_set *s;
+	mb_set = 0;
+	u32 sz = sizeof(struct mb_set) + (top >> 18) * 4 + (top >> 12) + nr;
+	t = exec_alloc(sz, 0x10001);
 	if (!t) { puts_("[vecs] no memory for the M-bit collector: each user clears M alone\n"); return; }
-	u = (struct mb_user *)t; b = (u8 *)(u + MB_USERS);
-	for (i = 0; i < MB_USERS; i++) {
-		u[i].lo = lo[i]; u[i].np = np[i]; u[i].bm = np[i] ? b : 0;
-		b += (np[i] + 7) >> 3;
-	}
-	mb_users = u;
-	puts_("[vecs] M-bit collector: "); dec_(MB_USERS * sizeof(struct mb_user) + n); puts_(" bytes at $"); hex(t, 8); puts_("\n");
+	s = (struct mb_set *)t;
+	s->pt = (volatile u32 **)(s + 1);
+	s->r[0].lo = 0; s->r[0].n = top >> 12; s->r[0].b = (u8 *)(s->pt + (top >> 18)); s->cend = top;
+	s->r[1].lo = RTGINFO[11]; s->r[1].n = nr; s->r[1].b = s->r[0].b + s->r[0].n;
+	mb_tables(s);
+	mb_set = s;
+	puts_("[vecs] M-bit collector: "); dec_(sz); puts_(" bytes at $"); hex(t, 8); puts_("\n");
 }
 /* chip RAM page k (a page number below the chip RAM size) written since the renderer looked at it last: it and its
  * mirrors (chip RAM below 2 MB, memmap.h: separate descriptors) taken through the M-bit collector (chip.c mb_take,
