@@ -1,18 +1,18 @@
-# commit: 208c27c63063 with uncommitted changes
+# commit: 9b509de7a629 with uncommitted changes
 # mem: 64
 # per image and item: the smallest value of 3 runs and their spread (largest - smallest)
 rom free chip: 2078904 0
-rom free fast: 62228968 0
+rom free fast: 62210376 0
 rom largest fast: 54800352 0
 bench free chip: 2078904 0
-bench free fast: 62228488 512
+bench free fast: 62209896 512
 bench largest fast: 53751776 0
 release free chip: 2078904 0
-release free fast: 62230840 0
+release free fast: 62212248 0
 release largest fast: 54800352 0
-aros free chip: 2034392 9296
-aros free fast: 62804640 3552
+aros free chip: 2043688 0
+aros free fast: 62789600 1720
 aros largest fast: 54263776 0
 macfs free chip: 2078696 0
-macfs free fast: 60677568 512
+macfs free fast: 60652152 0
 macfs largest fast: 54800352 0
