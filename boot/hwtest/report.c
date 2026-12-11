@@ -33,12 +33,12 @@ int rpt_load(void)
 	u32 i, s = 0;
 	if (!C->cfg_lba || blk_io(0, C->cfg_lba - 1, 1, rpt_tab)) return -1;
 	for (i = 0; i < 127; i++) s += rpt_tab[i];
-	return rpt_tab[0] == RPT_MAGIC && rpt_tab[127] == ~s ? 0 : -1;
+	return rpt_tab[0] == RPT_MAGIC && rpt_tab[127] == ~s && RPT_TAB_OK(rpt_tab) ? 0 : -1;
 }
 
 struct rpt_ent *rpt_find(u32 kind)
 {
 	u32 i;
-	for (i = 0; i < rpt_tab[2] && i < RPT_MAXF; i++) if (RPT_ENT(rpt_tab, i)->kind == kind) return RPT_ENT(rpt_tab, i);
+	for (i = 0; i < rpt_tab[2]; i++) if (RPT_ENT(rpt_tab, i)->kind == kind) return RPT_ENT(rpt_tab, i);
 	return 0;
 }
