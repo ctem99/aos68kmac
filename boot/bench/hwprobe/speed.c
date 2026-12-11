@@ -473,7 +473,8 @@ static void rnd_m16(u32 scr, int nm)
  * second frame (analysis/gap-plan.md G7: the extension's render divisor, diag.h D_RENDER_DIV, set for the measurement
  * and put back): the counting loop of the tick part under Disable() (the VIA1 tick only, which holds the renderer)
  * over 6 frames, writing the frame number (diag.h D_FRAMES) into the first long of SH_LINES lines in the middle of
- * plane 0 at each new frame (their signatures change from one render to the next with either divisor; a whole frame
+ * plane 0 at its start and at each new frame (so that every frame of the window has its write, whichever frame a
+ * render falls in; their signatures change from one render to the next with either divisor; a whole frame
  * redrawn takes the renderer longer than a frame in qemu, which would leave no time to share), against the same loop at IPL 7 (no interrupt and no new frame: nothing written) over 3 frames,
  * doubled; the share lost, per mille, the median of REPS windows; the rows and renders of the windows beside it.
  * BitMap (graphics/gfx.h): BytesPerRow +0, Rows +2, Planes +8; RastPort BitMap +4. */
@@ -482,7 +483,7 @@ static u32 sh_fr, sh_bm;
 static u32 spin_chg(u32 clk)
 {
 	struct clk c;
-	u32 n = 0, x = 1, y = 3, i, f = R32(sh_fr), o, bpr = R16(sh_bm), rows = R16(sh_bm + 2), pl = R32(sh_bm + 8) + (rows - SH_LINES) / 2 * bpr;
+	u32 n = 0, x = 1, y = 3, i, f = ~R32(sh_fr), o, bpr = R16(sh_bm), rows = R16(sh_bm + 2), pl = R32(sh_bm + 8) + (rows - SH_LINES) / 2 * bpr;
 	clk_start(&c);
 	while (clk_poll(&c) < clk) {
 		for (i = 0; i < 64; i++) { x += y; y ^= x >> 3; }
