@@ -1218,13 +1218,86 @@ COLD int mmu_enable(void)
 	return res != MME_OK;
 }
 
+/* The M-bit collector (analysis/possibilities.md CN8): one owner for the M bits of the page descriptors. The 68040 sets
+ * M (bit 4) in a page descriptor at the first write through the page (M68040 UM 3.2.2.3); a user that read and cleared
+ * M itself took the bit from every other user of the page. Each user (vecs.h MBU_*) has a range of pages and a bitmap
+ * over it (a bit per page, bit i & 7 of byte i >> 3) in exec memory (vecs.c mb_alloc; mb_users 0 before it or when
+ * it failed). mb_take(id, ...) reads each page's descriptor: M set is cleared (BCLR, so an interrupting take cannot
+ * see the same M), the page flushed (atc_flush_n: PFLUSH (An) per page, PFLUSHA above ATC_FEW pages, with 24-bit
+ * user tables and while "flush all" is set), so that the next write through it sets M again (an ATC entry keeps its
+ * own M; M68040 UM 3.3), and the page noted in the bitmap of every other user whose range holds it; the page counts as
+ * written for user id when its M was set or id's own bit was (that bit cleared, by BCLR: an interrupt's take may set
+ * bits meanwhile). A page outside id's range, or with no bitmap: its M alone, as before the collector. Supervisor
+ * mode (MOVEC, PFLUSH). Users: the renderer (vecs.c pg_look), the diagnostic table's collector (chip_mod_pages:
+ * bench/traptest, HWProbe SPEED), rtg_shadow; ids 3-5 free for later users (CN4, CN5, CN7). */
+struct mb_user *mb_users;
+static inline __attribute__((always_inline)) void mb_bset(u8 *b, u32 i)
+{
+	__asm__ volatile("bset %1,(%0)" :: "a"(b + (i >> 3)), "d"(i) : "memory", "cc");   /* bit i mod 8 of the byte */
+}
+static inline __attribute__((always_inline)) u32 mb_bclr(u8 *b, u32 i)
+{
+	u8 r;
+	__asm__ volatile("bclr %2,(%1)\n\tsne %0" : "=d"(r) : "a"(b + (i >> 3)), "d"(i) : "memory", "cc");
+	return r;
+}
+/* page a written: noted in the bitmap of every user whose range holds it (the scanning user's own bit too, taken back
+ * by its mb_page at once) */
+static __attribute__((noinline)) void mb_note(u32 a)
+{
+	struct mb_user *u = mb_users, *e;
+	u32 i;
+	if (u) for (e = u + MB_USERS; u < e; u++)
+		if (u->bm && (i = (a - u->lo) >> 12) < u->np) mb_bset(u->bm, i);
+}
+/* page a, descriptor d (0: none), for user id: 1 when written since id took it last; a flushed page into fl (nf) */
+static inline __attribute__((always_inline)) u32 mb_page(u32 id, u32 a, volatile u32 *d, u32 *fl, u32 *nf)
+{
+	struct mb_user *u;
+	u32 m = 0, i;
+	if (d && (*d & 0x11) == 0x11) {                        /* resident (type 01 or 11, UM 3.2.2.3) and M: one read */
+		u8 r;
+		__asm__ volatile("bclr #4,3(%1)\n\tsne %0" : "=d"(r) : "a"(d) : "memory", "cc");
+		if (r) {
+			if (*nf < ATC_FEW) fl[*nf] = a;
+			(*nf)++;
+			mb_note(a);
+			m = 1;
+		}
+	}
+	if ((u = mb_users) && (u += id)->bm && (i = (a - u->lo) >> 12) < u->np) m |= mb_bclr(u->bm, i);
+	return m;
+}
+/* mb_page out of line, for rtg_shadow (a call of mm_slot per page there already): the cartridge's room */
+static __attribute__((noinline)) u32 mb_page_c(u32 id, u32 a, volatile u32 *d, u32 *fl, u32 *nf)
+{
+	return mb_page(id, a, d, fl, nf);
+}
+/* the pages of [lo, hi) written since user id took them last: bit i of bm[i / 32] (page i from the page of lo; every
+ * word of bm the range reaches is written, bm 0: none); returns their number. Pages with no resident descriptor: only
+ * id's own bit */
+u32 mb_take(u32 id, u32 lo, u32 hi, u32 *bm)
+{
+	u32 a, i, n = 0, nf = 0, fl[ATC_FEW];
+	volatile u32 *d = 0;
+	for (a = lo & ~0xFFFu, i = 0; a < hi && a >= (lo & ~0xFFFu); a += 0x1000, i++) {
+		d = d && (a & 0x3FFFF) ? d + 1 : mm_slot(&mt, a, 0);     /* a page table holds the 64 pages of 256 KB */
+		if (bm && !(i & 31)) bm[i >> 5] = 0;
+		if (!mb_page(id, a, d, fl, &nf)) continue;
+		n++;
+		if (bm) bm[i >> 5] |= 1u << (i & 31);
+	}
+	if (nf) atc_flush_n(fl, nf);
+	return n;
+}
+
 /* Picasso96 board memory in system RAM (memmap.h MM_P96_WIN; RTGINFO[11..14], vecs.c, p96/card.c):
  * the video RAM shows the bitmap in front, RTGINFO[13] for RTGINFO[14] bytes, by copy. Each VIA1
- * tick of an RTG display copies the pages of that bitmap the CPU wrote since the last one: the
- * 68040 sets M (bit 4) in a page descriptor at the first write through it (M68040 UM 3.2.2.3); the
- * bits are cleared and the ATC flushed before the copy, so a write during the copy marks its page
- * again. full: every page (a new bitmap in front, or the RTG display switched in). At most RS_MAX
- * pages a tick; the rest follow at the next ticks. A page goes by MOVE16 lines when the bitmap and the frame buffer
+ * tick of an RTG display copies the pages of that bitmap the CPU wrote since the last one: their M
+ * bits through the collector (user MBU_RTG, above; cleared and the ATC flushed before the copy, so a
+ * write during the copy marks its page again). full: every page (a new bitmap in front, or the RTG
+ * display switched in). At most RS_MAX pages a tick; the rest follow at the next ticks (their M or
+ * their bit in MBU_RTG's bitmap left set). A page goes by MOVE16 lines when the bitmap and the frame buffer
  * lie a multiple of 16 bytes apart (../move16.h m16_copy), else long by long. */
 #define RS_MAX 64
 #define RTGINFO ((volatile u32 *)0x00F7F100)   /* vecs.c */
@@ -1239,13 +1312,13 @@ void rtg_shadow(int full)
 	for (a = lo; a < hi && k < RS_MAX; a += 0x1000) {
 		volatile u32 *d = mm_slot(&mt, a, 0);
 		if (!d) continue;
-		if (*d & 0x10) { *d &= ~0x10u; if (nf < ATC_FEW) fl[nf] = a; nf++; pg[k++] = a; }
+		if (mb_page_c(MBU_RTG, a, d, fl, &nf)) pg[k++] = a;
 		else if (a >= pend) pg[k++] = a;
 		if (a >= pend) pend = a + 0x1000;
 	}
 	if (pend >= hi) pend = 0xFFFFFFFFu;
-	if (!k) return;
 	if (nf) atc_flush_n(fl, nf);
+	if (!k) return;
 	for (i = 0; i < k; i++) {
 		u32 s = pg[i] < src ? src : pg[i], e = pg[i] + 0x1000 > hi ? hi : pg[i] + 0x1000;
 		volatile u32 *f = (volatile u32 *)(fbp + (s - src));
@@ -1257,28 +1330,12 @@ void rtg_shadow(int full)
 	rtg_copied_c += k;
 }
 
-/* Modified pages (analysis/gap-plan.md G3a, for the renderer of G3b): the M bits of the page descriptors of [lo, hi),
- * read as rtg_shadow reads them. Each page whose M was set: bit i of bm[i / 32] (page i from the page of lo; every
- * word of bm the range reaches is written, bm 0: none), M cleared, the page flushed (atc_flush_n: PFLUSH (An) per page,
- * PFLUSHA above ATC_FEW pages, with 24-bit user tables and while "flush all" is set), so that the next write through
- * it sets M again (an ATC entry keeps its own M; M68040 UM 3.3). Pages with no resident descriptor are skipped.
- * Returns the number of modified pages. Supervisor mode (MOVEC, PFLUSH); bench/traptest and HWProbe SPEED call it
- * through the diagnostic table (D_FN_MOD_PAGES). */
+/* Modified pages (analysis/gap-plan.md G3a) for the diagnostic table (D_FN_MOD_PAGES: bench/traptest, HWProbe SPEED):
+ * the pages of [lo, hi) written since its last call, by the collector (mb_take, user MBU_DX), so that it takes no
+ * page from the renderer or rtg_shadow. */
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm)
 {
-	u32 a, i, v, n = 0, fl[ATC_FEW];
-	volatile u32 *d = 0;
-	for (a = lo & ~0xFFFu, i = 0; a < hi && a >= (lo & ~0xFFFu); a += 0x1000, i++) {
-		d = d && (a & 0x3FFFF) ? d + 1 : mm_slot(&mt, a, 0);     /* a page table holds the 64 pages of 256 KB */
-		if (bm && !(i & 31)) bm[i >> 5] = 0;
-		if (!d || ((v = *d) & 0x11) != 0x11) continue;           /* one read of the noncachable descriptor */
-		*d = v & ~0x10u;
-		if (n < ATC_FEW) fl[n] = a;
-		n++;
-		if (bm) bm[i >> 5] |= 1u << (i & 31);
-	}
-	if (n) atc_flush_n(fl, n);
-	return n;
+	return mb_take(MBU_DX, lo, hi, bm);
 }
 
 /* diagnostic table part (diag.h) */
