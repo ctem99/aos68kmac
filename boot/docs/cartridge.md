@@ -107,8 +107,13 @@ table", at address 0 as on a 68000.
   that a frame with the same layout reads only their descriptors and does no work per
   line when none was written. The signatures (312 lines x 8 planes), the page bitmaps and the line records of the frame reuse
   for scrolling (below) and the lines' CLXDAT keys (below) are in exec memory (MEMF_PUBLIC, 40660 bytes, taken at the start with the copper's buffer; the cartridge has no room for them),
-  and so is the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, ev_alloc;
-  without that block at the end of the cartridge's own move array). A new
+  and so are the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, rnd_alloc)
+  and its tables (struct rtab, 15,488 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
+  holds, the line's sprite pixels, the ECS super-hires table; MEMF_PUBLIC and cleared, fast RAM first) with the frame
+  CLUT behind them (3,104 bytes; 18,592 in all). Without fast RAM (Memory Options Chip Only) the moves (501 of them,
+  with the line of pixels at their end) take the frame CLUT's place: 27,776 bytes of chip RAM, and no frame CLUT. The
+  cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
+  "no memory for the renderer's tables") the renderer draws nothing. A new
   layout makes every signature unknown: a written page then draws its lines once. A full redraw takes no
   signatures and looks at no line's pages; it clears the M bits of the old layout's listed pages. The rolling band
   (every 64th line each frame) is used instead when the start's M bit check failed, without that memory, or while
