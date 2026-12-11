@@ -290,22 +290,20 @@ static int scan_add(void *ctx, const struct ent *e)
 	return 0;
 }
 
-/* Directories known to hold no name that lost characters in the conversion: a name not found by the
- * back end's own lookup is then not there */
-#define NEXACT 16
-static struct { struct vol *v; u32 dirid; } exact_dirs[NEXACT];
-static int exact_next;
-
 static int back_lookup(struct vol *v, struct node *dir, const char *name, struct ent *e)
 {
 	struct scan s;
 	int err = v->ops->lookup(v, dir, name, e), i;
 	if (err != E_NOTFOUND || !v->ops->lossy) return err;
-	for (i = 0; i < NEXACT; i++) if (exact_dirs[i].v == v && exact_dirs[i].dirid == dir->id) return err;
+	for (i = 0; i < v->nexact; i++) if (v->exact[i] == dir->id) return err;
 	s.name = name; s.e = e; s.found = 0; s.lossy = 0;
 	if ((err = v->ops->list(v, dir, scan_add, &s))) return err;
 	if (s.found) return 0;
-	if (!s.lossy) { exact_dirs[exact_next].v = v; exact_dirs[exact_next].dirid = dir->id; exact_next = (exact_next + 1) % NEXACT; }
+	if (!s.lossy) {
+		v->exact[v->exact_next] = dir->id;
+		v->exact_next = (v->exact_next + 1) % NEXACT;
+		if (v->nexact < NEXACT) v->nexact++;
+	}
 	return E_NOTFOUND;
 }
 
@@ -915,7 +913,7 @@ void vol_unmount(struct vol *v)
 	v->ops = 0;
 	for (n = v->nodes; n; n = n->next) n->gone = 1;
 	for (i = 0; i < NFSDB; i++) fsdb_drop(&v->fsdb[i]);
-	for (i = 0; i < NEXACT; i++) if (exact_dirs[i].v == v) exact_dirs[i].v = 0;
+	v->nexact = v->exact_next = 0;
 	for (i = 0; i < NCHUNK; i++) { free(v->ch[i].buf); v->ch[i].buf = 0; }
 	if (v->root) { n = v->root; v->root = 0; node_put(n); }
 }
