@@ -137,16 +137,13 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
 # cart.bin: -Os for the code that runs once or seldom (crash records, diagnostics, the RomTag patch,
 # the RTC, the ADF file search, trackdisk.device's commands: a sector is a copy of longs either way), so the
 # cartridge fits below $F4DC00 (cart/link.ld)
-# the Kickstart write sites to plain custom registers that vecs.c patch_plain rewrites (analysis/gap-plan.md G4)
-$(O)/kssites.h: tests/kssites.py tests/m68kdis.py cart/devices/romdev.c $(KSROM) $(KSSEL) | $(O)
-	$(PY) tests/kssites.py --rom $(KSROM) -o $@
-# where Kickstart's topaz 8 glyphs lie at run time: the status overlay's font (cart/vecs.c ovl_draw)
-$(O)/topaz8.h: fontgen.py $(KSROM) $(KSEXT) $(KSSEL) | $(O)
-	$(PY) fontgen.py --where $(KSROM) $@ $(KSEXTARG)
+# cart.bin holds nothing of the ROM: what the cartridge takes from it (the Kickstart write sites of vecs.c patch_plain and
+# ks_aline, where topaz 8 lies for the status overlay) is made by mkimage.py at image time (rom_data: tests/kssites.py,
+# fontgen.py), the same with any ROM (tests/romfree.py)
+ROMDATA = tests/kssites.py tests/m68kdis.py fontgen.py cart/devices/romdev.c
 # the cartridge's objects in link order; each one's flags after $(CFLAGS) in CF (deps.mk)
 CARTOBJ = cart.o vecs.o chip.o sprite.o paula.o scsi.o adb.o vbr.o m68k.o akiko.o crash.o diagrun.o $(DEVOBJ)
-$(O)/vecs.o: CF = $(CHIPFLAGS) -I$(O)
-$(O)/vecs.o: $(O)/kssites.h $(O)/topaz8.h
+$(O)/vecs.o: CF = $(CHIPFLAGS)
 $(O)/chip.o: CF = $(CHIPFLAGS)
 $(O)/crash.o $(O)/diagrun.o $(O)/romdev.o $(O)/battclock.o $(O)/fd_adf.o: CF = -Os
 $(O)/romtags.o $(O)/selftest.o $(O)/fd_drive.o: CF = $(DEVFLAGS)
@@ -189,11 +186,14 @@ $(O)/bootmenu.mod: $(O)/bootmenu.o $(O)/bm_mod.o cart/bootmenu/bm_mod.ld p96/elf
 	$(CHKBIN) $(O)/bootmenu.elf
 	$(PY) p96/elf2hunk.py $(O)/bootmenu.elf $@ > /dev/null
 
-# qemu -kernel bench ELF of the same cartridge (no Mac ROM boot; bootinfo path)
-$(O)/vecs.elf: $(O)/cart.bin cart/link_kernel.ld $(KSROM) $(KSSEL)
+# qemu -kernel bench ELF of the same cartridge (no Mac ROM boot; bootinfo path); no payload, so the ROM data that
+# mkimage.py puts in the payload's cartridge are linked in (mkimage.py --romdata, cart/link_kernel.ld ks_data)
+$(O)/vecs.elf: $(O)/cart.bin cart/link_kernel.ld $(KSROM) $(KSEXT) $(KSSEL) mkimage.py $(ROMDATA)
 	cp $(KSROM) $(O)/ks.rom
+	$(PY) mkimage.py --romdata $(KSROM) $(O)/romdata.bin $(KSEXTARG)
 	cd $(O) && $(OBJCOPY) -I binary -O elf32-m68k -B m68k ks.rom ks.o && \
-	  $(LD) -T $(CURDIR)/cart/link_kernel.ld -o vecs.elf $(CARTOBJ) ks.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	  $(OBJCOPY) -I binary -O elf32-m68k -B m68k romdata.bin romdata.o && \
+	  $(LD) -T $(CURDIR)/cart/link_kernel.ld -o vecs.elf $(CARTOBJ) romdata.o ks.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 
 # hardware test (hwtest/, docs/diagnostics.md "Hardware test"): linked at 0, relocated and started by stage 2 when D
 # or F is held at the Mac startup; placed after the payload in the AOS31_Payload partition (mkimage.py)
@@ -221,12 +221,12 @@ $(HWT): $(HWT_OBJ) hwtest/hwtest.ld hwtest/mkimg.py
 	$(CHKBIN) --allow t_cpu:CAS $(O)/hwtest/hwtest.elf
 	$(PY) hwtest/mkimg.py $(O)/hwtest/hwtest.elf $@
 
-$(OUT): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(DRIVER) $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(HWT)
+$(OUT): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(DRIVER) $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MKREL) --menu $(O)/bootmenu.mod --hwtest $(HWT) $(KSEXTARG)
 
 single: $(SINGLE)
 	$(SCAN) $(SINGLE)
-$(SINGLE): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(DRIVER) $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(HWT)
+$(SINGLE): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(DRIVER) $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ "$(AMIGA_PART)" $(MKREL) --menu $(O)/bootmenu.mod --hwtest $(HWT) $(KSEXTARG)
 
 # Install CD (mkcd.py, docs/install.md "Install CD"): the boot pieces of this build, Workbench 3.1 from the six ADFs in

@@ -10,7 +10,7 @@
 # A changed header, CFLAGS, flag variable (DEVFLAGS, S2FLAGS, ...) or compiler rebuilds exactly the targets
 # that use it. The .cmd rule runs on every make (FORCE); make takes a file whose time did not change as up to
 # date (GNU make 3.81, /usr/bin/make); make -n lists every compile, as it cannot know a record unchanged. A
-# generated header (out/kssites.h) stays a named prerequisite: the first build has no .d file yet.
+# generated header (out/gatefont.h) stays a named prerequisite: the first build has no .d file yet.
 CCVER := $(shell $(CC) -dumpfullversion 2>/dev/null)
 CCMD   = $(CC) $(CFLAGS) $(CF)
 DEP    = -MMD -MP -MT $@ -MF $@.d
