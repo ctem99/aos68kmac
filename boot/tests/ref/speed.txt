@@ -152,3 +152,8 @@ CIA-A PRA read: 8117 ns per read
 VHPOSR read: 9155 ns per read
 CIA-A PRA read, PFLUSHA in every path: 7589 ns per read
 VHPOSR read, PFLUSHA in every path: 8598 ns per read
+VHPOSR read on the extension's table: 8431 ns per read
+Line wait on VBR 0: 7 reads per line
+Line wait on VBR 0, lines skipped: 3 lines per frame
+Line wait on the extension's table: 7 reads per line
+Line wait on the extension's table, lines skipped: 1 lines per frame

@@ -222,12 +222,11 @@ table", at address 0 as on a 68000.
   no CPU mode keeps it off the active stack). Turrican 3's level 6 handler, entered at IPL 5, took
   that tick over its own fault frame and overran the mixer's 148 bytes (qemu "DOUBLE MMU FAULT" in 2
   of 8 runs). So a program's own level 6 handler on VBR 0 runs at IPL 6 (vecs.c disp_set), where the
-  tick cannot nest: 20 of 20 runs reach the first level. On VBR 0 a custom-page read moves the beam
-  (beam_live), so a raster wait in such a handler ends; a CIA-page or custom-page read at IPL 6 or 7
-  also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would (vecs.c
-  cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that polls
-  a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5: there the
-  custom page's cells change only in the tick.
+  tick cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
+  (beam_live), so a raster wait in such a handler ends; on VBR 0 a CIA-page or custom-page read at
+  IPL 6 or 7 also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would
+  (vecs.c cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that
+  polls a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5.
 - Turrican 3's WHDLoad requester "Line 1111 Emulator at $4" is the game's own race: its main loop
   tests the per-frame routine pointer at $7BE2 ($AEA tst.l), loads it again two instructions later
   ($AF4 movea.l, $AF8 jsr (a0)), and its level 6 handler can change the intro state in between
@@ -372,14 +371,20 @@ global configuration file"). A game started from a Shell needs NoVBRMove on the 
   jumps there, WHDLoad ends with an access fault (its exit code 24) and then waits at IPL 7 for a
   display line that never comes.
 
-While VBR is 0 the custom page and the two CIA pages are invalid instead of write protected, so reads
-trap as well. A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
+The custom page is invalid instead of write protected, so reads trap as well; while VBR is 0 the two
+CIA pages are too (and while the TOD read latch holds one, below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
 8520 does (WHDLoad's Kickstart emulation runs cia.resource from RAM, whose level 2 server reads ICR
 until no enabled flag is left; the Kickstart's own reads go through the read-clear stubs). A read of
-the custom page gives VPOSR/VHPOSR as the beam stands at that moment (WHDLoad's kernel waits for display lines with
-interrupts masked, when no VIA1 tick moves the counter), and the copper's writes to INTREQ up to that
-line take effect (WHDLoad restores the display through a copper list ending in MOVE $8004,INTREQ and
-waits for that bit). In the tick, copper writes to INTREQ take effect when the beam passes their line
+the custom page gives VPOSR/VHPOSR as the beam stands at that moment (WHDLoad's kernel waits for display
+lines with interrupts masked, when no VIA1 tick moves the counter), and the copper's writes to INTREQ up
+to that line take effect (WHDLoad restores the display through a copper list ending in MOVE $8004,INTREQ
+and waits for that bit). On the cartridge's own table too (analysis/gap-plan.md G9): there the cells
+moved only in the VIA1 tick, 4 lines at a time, so a program that waits for one exact line (a game booted
+from a floppy image, which leaves VBR alone) saw a quarter of the lines, the same quarter in every frame:
+HWProbe SPEED's "Line wait on the extension's table, lines skipped" went from 234 to 1 line per frame
+(qemu). The reads trapped there cost 8.4 us each in qemu ("VHPOSR read on the extension's table"),
+200 a second on the idle Workbench and up to about 1500 while screens open and close. In the tick,
+copper writes to INTREQ take effect when the beam passes their line
 (COPER interrupts). The renderer reads the copper list again every frame and moves the beam on by each
 instruction's time (vecs.c cop_lines, after WinUAE custom.cpp: 113 copper cycles a line, less the
 bitplane fetches that take copper cycles), so a list without WAITs, such as Alien Breed 3D's copper

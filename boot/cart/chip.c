@@ -1,8 +1,9 @@
-/* aosmac68k: custom-chip write trap (DESIGN.md D2, read-only shadow page) and virtual blitter.
+/* aosmac68k: custom-chip access trap (DESIGN.md D2, shadow page) and virtual blitter.
  *
  * The custom registers live in RAM cells at $DFF000 (exec and graphics read and write them there).
- * With the 68040 MMU on, the page $DFF000-$DFFFFF is mapped read-only: reads stay plain memory
- * accesses, and every write raises an access error (vector 2, format $7 frame). The handler completes
+ * With the 68040 MMU on, the page $DFF000-$DFFFFF is invalid: a read raises an access error that
+ * brings the beam position up to date (beam_live) and lets the instruction read the cells once, and
+ * every write raises an access error (vector 2, format $7 frame). For a write the handler completes
  * the pending write-backs (M68040 UM 8.4.6: "the exception handler must complete the pending
  * write-backs"; WB1D memory-aligned, WB2D/WB3D register-aligned, Table 8-5) through custom_write(),
  * which gives the registers their hardware meaning:
@@ -398,12 +399,16 @@ static int void_page(u32 a)
 }
 u32 voidfaults_c;
 
-/* Custom page descriptors. Normally the page is resident and write protected: reads are plain RAM
- * reads, writes trap. While a program runs on VBR 0 (WHDLoad's installed program and its kernel at
- * IPL 7) the page is invalid, so reads trap as well: a read refreshes VPOSR/VHPOSR from the VIA
- * clock (beam_live), since a program that polls the beam position with interrupts masked (WHDLoad
- * waits for a display line at IPL 7 before it switches the display back) gets no VIA tick that
- * would move it. M68040 UM 3.2.4: a page descriptor with PDT 00 is invalid. */
+/* Custom page descriptors. The page is invalid, so reads trap as well as writes, and a read refreshes VPOSR/VHPOSR from
+ * the VIA clock (beam_live). A program that polls the beam position with interrupts masked gets no VIA tick that would
+ * move it (WHDLoad waits for a display line at IPL 7 on VBR 0 before it switches the display back). With reads as plain
+ * RAM reads on the cartridge's table (before analysis/gap-plan.md G9; [PIT] S3) the tick moved the beam 4 lines at a
+ * time (200 VIA clocks, 50 a line; 312 lines a frame), so a wait for one exact line saw the same quarter of the lines
+ * frame after frame: 234 of 312 lines skipped per frame (HWProbe SPEED "Line wait on the extension's table"). The cost
+ * of the reads trapped there, measured in qemu: 200 a second on the idle Workbench, up to about 1500 while screens open
+ * and close, at 8.4 us each (SPEED "VHPOSR read on the extension's table"); now 1 line skipped per frame. For a read
+ * the page is resident and write protected until the instruction's trace (trace_c). M68040 UM 3.2.4: PDT 00 is
+ * invalid. */
 #define PTE_CUS_WP  (cells_phys | MM_WP | MM_WT)  /* resident (PDT 01), write protected, write-through */
 #define PTE_CUS_RW  (cells_phys | MM_WT)
 #define PTE_CUS_INV MM_NEVER                      /* PDT 00, a page nothing maps (memmap.h MM_NEVER: erratum 12) */
@@ -412,9 +417,9 @@ static int rd_tr, cus_tr;
 static int low_tr;                  /* tracing a write to page 0 */
 static u16 trace_ipl;
 static int tracing;
-/* The CIA pages follow the same rule: invalid on VBR 0, so that a read of ICR clears the flags as an
- * 8520 does (8520 data sheet, interrupt control register: "the ICR is cleared on a read"; vecs.c
- * cia_icr_read). The Kickstart's own ICR reads go through the read-clear stubs (cart.S); a program
+/* The CIA pages are invalid on VBR 0 (rmode; also while vecs.c's TOD read latch holds them), so that
+ * a read of ICR clears the flags as an 8520 does (8520 data sheet, interrupt control register: "the
+ * ICR is cleared on a read"; vecs.c cia_icr_read). The Kickstart's own ICR reads go through the read-clear stubs (cart.S); a program
  * on VBR 0 reads the cells: WHDLoad's Kickstart emulation (kick31: cia.resource reads ICR again
  * until no enabled flag is left) looped in its level 2 server for ever on a flag that stayed set. */
 /* Warm ATC (analysis/gap-plan.md G2): a descriptor the trap paths change is flushed from the ATCs by its own page,
@@ -468,7 +473,7 @@ static void cia_restore(int b)
 }
 static void cus_restore(void)
 {
-	pte_put(pte_custom, rmode ? PTE_CUS_INV : PTE_CUS_WP, 0x00DFF000);
+	pte_put(pte_custom, PTE_CUS_INV, 0x00DFF000);
 	cia_restore(0); cia_restore(1);
 }
 /* on = a program runs on VBR 0; called by the tick and after writes into page 0 (supervisor) */
@@ -688,7 +693,7 @@ static inline void trap_note(u32 frame, u32 fa, u16 ssw, int wb)
 #define TRAP_NOTE(wb) ((void)0)
 #endif
 /* T1 and IPL 7 for the restarted instruction, once per instruction: a second trapped access of the
- * same instruction (a custom-page read on VBR 0, then its write into page 0, a CIA page or the
+ * same instruction (a custom-page read, then its write into page 0, a CIA page or the
  * vector table) finds the frame at IPL 7 already. The IPL trace_c restores is the one of the first
  * trap; taken from the second frame it is 7, and the program runs on with no interrupt and no VIA1
  * tick (Zool 2 waits for a vertical blank in its main loop). tests/run.py test traps. */
@@ -758,8 +763,8 @@ static inline __attribute__((always_inline)) void cia_rd_regs(int cia, u32 fa, u
  *   page 0, the private vector table or a page with nothing behind it: the pending write-backs completed (a
  *   misaligned one split by page, do_wb), or the instruction restarted with the page let through once and traced
  *   (trace_c): MOVEM (CM), MOVE16 (a line in WB2, TT 01), TAS/CAS (LK), qemu's restarted writes (wbs_done).
- * - An ATC fault on a read of the custom page or a CIA page on VBR 0 (rmode), or of a CIA page while the TOD read latch
- *   traps it (vecs.c tod_lat): the page readable for the restarted instruction, traced.
+ * - An ATC fault on a read of the custom page, or of a CIA page on VBR 0 (rmode) or while the TOD read latch traps it
+ *   (vecs.c tod_lat): the page readable for the restarted instruction, traced.
  * - A bus error (ATC 0) inside a range of cart.S fix_tab: resumed there (fix_fault).
  * - Test builds: Akiko's registers.
  * The page that faulted is FA's, or with MA the next one. */
@@ -782,12 +787,13 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	rd = (ssw & 0x0300) == 0x0100;
 	pg = (fa & 0xFFFFF000u) + ((ssw & 0x0800) ? 0x1000u : 0);
 	if ((ssw & 0x0400) && rd) {
-		/* The page read faulted while rmode or the TOD latch had it invalid; a VIA1 tick taken before the
-		 * handler's first instruction (cart.S FIRSTINSN) may have made it valid since (custom_rmode, vecs.c
-		 * tod_count), so the read is taken whatever they say now: these pages fault on a read for no other reason */
+		/* The custom page faults on every read. A CIA page read faulted while rmode or the TOD latch had it
+		 * invalid; a VIA1 tick taken before the handler's first instruction (cart.S FIRSTINSN) may have made it
+		 * valid since (custom_rmode, vecs.c tod_count), so the read is taken whatever they say now: these pages
+		 * fault on a read for no other reason */
 		if (pg == 0x00DFF000) {
-			/* a read of the custom page on VBR 0: the beam position as it is now, the page readable
-			 * for the restarted instruction (traced; trace_c makes it invalid again) */
+			/* a read of the custom page: the beam position as it is now, the page readable for the
+			 * restarted instruction (traced; trace_c makes it invalid again) */
 			rdfaults_c++;
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
 			beam_live();
@@ -892,8 +898,8 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	if (ssw & 0x1000) cmfaults_c++;
 	else trfaults_c++;
 	TRAP_NOTE(0);
-	if ((ssw & 0x0200) && rmode) {
-		/* TAS/CAS on VBR 0: its read cycle sees the beam position as it is now (the read path's rule) */
+	if (ssw & 0x0200) {
+		/* TAS/CAS: its read cycle sees the beam position as it is now (the read path's rule) */
 		if ((F16(0) & 0x0700) >= 0x0600) cia_live();
 		beam_live();
 	}
@@ -1034,12 +1040,12 @@ int trace_c(u32 frame)
 		cia_restore(b);
 		if (!tr_drop) cia_wrote(b, cia_tr_a, cia_tr_n);
 	}
-	/* the custom page as rmode has it; the CIA pages too after an rmode change during the instruction (else they are
-	 * as rmode has them: cia_rd and cia_tr above) */
+	/* the custom page invalid again; the CIA pages as rmode has them too after an rmode change during the instruction
+	 * (else they are: cia_rd and cia_tr above) */
 	if (rm_pend) { rm_pend = 0; cus_restore(); }
-	else if (cus_tr || rd_tr) pte_put(pte_custom, rmode ? PTE_CUS_INV : PTE_CUS_WP, 0x00DFF000);
+	else if (cus_tr || rd_tr) pte_put(pte_custom, PTE_CUS_INV, 0x00DFF000);
 	rd_tr = 0;
-	if (!cus_tr) return 1;                       /* a read on VBR 0, or none */
+	if (!cus_tr) return 1;                       /* a read, or none */
 	cus_tr = 0;
 	/* two passes: every strobe cell gets its value back before any replay, since a replayed
 	 * write may read other cells (an INTREQ ack reads AUDxDAT, paula.c man_take) */
@@ -1203,7 +1209,7 @@ COLD int mmu_enable(void)
 	res = mm_build(&mt, r, 1, mmu_mapped, pg_ram);
 	zero_phys = MM_BPHYS(r, MM_ZERO_PAGE);
 	pte_custom = mmu_pte(0x00DFF000);
-	*pte_custom = PTE_CUS_WP;                        /* custom page: write protected */
+	*pte_custom = PTE_CUS_INV;                       /* custom page: reads and writes trap */
 	pte_ciaa = mmu_pte(0x00BFE000); *pte_ciaa |= MM_WP;   /* CIA pages: write protected (cia_write) */
 	pte_ciab = mmu_pte(0x00BFD000); *pte_ciab |= MM_WP;
 	cia_pte_v[0] = *pte_ciaa; cia_pte_v[1] = *pte_ciab;

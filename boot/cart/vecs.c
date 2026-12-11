@@ -597,15 +597,15 @@ static u32 via_elapsed(void)
 }
 
 /* VPOSR/VHPOSR as the beam stands now: the tick's position plus the VIA clocks since that tick, read
- * on VBR 0 when a program reads the custom page (chip.c acc_fault_c), possibly with interrupts
- * masked for longer than a tick. The tick's own state is left as it is. */
+ * when a program reads the custom page (chip.c acc_fault_c), possibly with interrupts masked for
+ * longer than a tick. The tick's own state is left as it is. */
 /* Copper writes to INTREQ ($09C; HRM "Copper": the copper writes registers $80 and up, and a MOVE
  * to INTREQ is how a copper list raises COPER or signals a program), and to INTENA ($09A) and
  * DMACON ($096), which programs switch from their list at a line. The display model runs the list
  * once per frame (copper_run); these moves take effect when the beam reaches their line: in the tick
- * as the line count passes them (ci_apply), and on VBR 0 when a program reads the custom page with
- * interrupts masked (beam_live). WHDLoad restores the display through a copper list that ends with
- * MOVE $8004,INTREQ and waits for that bit at IPL 7. */
+ * as the line count passes them (ci_apply), and when a program reads the custom page (beam_live).
+ * WHDLoad restores the display through a copper list that ends with MOVE $8004,INTREQ and waits for
+ * that bit at IPL 7. */
 #define MAXCI 16
 static u16 ci_line[MAXCI], ci_val[MAXCI], ci_reg[MAXCI];
 static int ci_n, ci_next;
@@ -670,9 +670,9 @@ static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
  * nests, and a tick taken before acc_fault's first instruction stacks its 8-byte frame under the
  * handler's 60-byte access fault frame (M68040 UM 8.3, 8.4.6: no CPU mode keeps it off the active
  * stack). Turrican 3's level 6 handler runs on its sound mixer's stack (cart.S ISTACKM), whose 148
- * bytes then ran out: qemu stopped with "DOUBLE MMU FAULT" (2 of 8 runs). On VBR 0 the custom page
- * traps reads, so a raster wait in the handler still sees the beam move (beam_live); on vbr_tab its
- * cells change only in the tick, and the level stays at 5.
+ * bytes then ran out: qemu stopped with "DOUBLE MMU FAULT" (2 of 8 runs). The custom page traps
+ * reads, so a raster wait in the handler still sees the beam move (beam_live). On vbr_tab the level
+ * stays at 5.
  * IntVects directly only under Kickstart (ivec_ks): its level handlers (exec IFINT/DOINT) leave INTREQ to
  * the handler or to exec's server chain, which clears it after the chain. The AROS ROM's level handlers
  * (arch/m68k-amiga/kernel/amiga_irq.c Amiga_Level_n, rev 79f9976d5b1a) clear INTREQ themselves around
