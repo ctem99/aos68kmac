@@ -245,7 +245,7 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
     assert len(drv) <= CDB, 'driver larger than one 2048-byte block'
 
     # the Mac part of an installed disk: the boot image of mkimage.py without an Amiga partition
-    macboot, _ = MK.build_image(os.path.join(build, 'macdrv.bin'), s1, s2, cart, ksd, alloc, release=True, menu=menu, hw=hw, mods=mods)
+    macboot, _ = MK.build_image(os.path.join(build, 'macdrv.bin'), s1, s2, cart, ksd, alloc, menu=menu, hw=hw, mods=mods)
 
     # systems, full size first, then repacked
     wb31 = wb31_from_image(images['wb31'], work, build) if images.get('wb31') else make_wb31(adfs, work, build, pre or PRE)

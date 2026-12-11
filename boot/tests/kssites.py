@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """kssites.py: the Kickstart 40.063 write sites to plain custom registers that cart/vecs.c patch_plain rewrites to the
 cells' writable alias $DFE000 (analysis/gap-plan.md G4), and the write sites to the custom page that vecs.c ks_aline makes
-Line-A sites (G5b), as the C tables of out/kssites.h.
+Line-A sites (G5b). mkimage.py calls tables() at image time on the ROM it is given and puts the tables in the
+cartridge's ROM data (vecs.c struct ks_data); the command line prints them as C tables for reading.
 
-usage: python3 -I tests/kssites.py [--rom cart/ks.rom] [-o cart/kssites.h] [--list | --check]
+usage: python3 -I tests/kssites.py [--rom cart/ks.rom] [-o kssites.h] [--list | --check]
   --rom   the Kickstart image (cart/ks.rom, Kickstart 40.063)
-  -o      the header to write (default: standard output)
+  -o      the C tables to write (default: standard output)
   --list  the sites as text instead of the header (kind abs, d16 or al)
   --check the sites made a second time with m68k-elf-objdump 2.47 in place of tests/m68kdis.py: the header and the
           list identical, and at every address either run decoded the same length, mnemonic and operands
+Another ROM (the AROS ROM) has no sites: tables() gives empty tables, -o C tables with none.
 
 A plain register is one that custom_write (cart/chip.c) only stores: its cell is the whole write, so a write through
 the alias $DFE000 does what the trapped write does, with no trap. The set here is the complement of custom_write's
@@ -351,6 +353,19 @@ def hidden(rom):
     return out
 
 
+def is_40063(rom):
+    return len(rom) == 0x80000 and rom[12:16] == bytes([0, 0x28, 0, 0x3F])
+
+
+def tables(rom):
+    """the tables as data (mkimage.py rom_data): (sites, checksum longword, ks_site bytes, Line-A sites, KS_AL_SUM, ks_al
+    bytes) in the encoding of the header generate() writes; for another ROM than Kickstart 40.063 none: N 0 and sums 0,
+    which no 40.063 image has, so vecs.c patch_plain and ks_aline change nothing"""
+    if not is_40063(rom): return 0, 0, b'', 0, 0, b''
+    d = generate(rom, None)[2]
+    return d.n_sites, d.site_sum, d.site_enc, d.n_al, d.al_sum, d.al_enc
+
+
 def main():
     ap = argparse.ArgumentParser(description='Kickstart plain-register write sites for cart/vecs.c patch_plain')
     ap.add_argument('--rom', default='cart/ks.rom')
@@ -359,7 +374,7 @@ def main():
     ap.add_argument('--check', action='store_true')
     a = ap.parse_args()
     rom = open(a.rom, 'rb').read()
-    if len(rom) != 0x80000 or rom[12:16] != bytes([0, 0x28, 0, 0x3F]):
+    if not is_40063(rom):
         if a.list or not a.o: raise SystemExit('kssites: not Kickstart 40.063 (version 40, revision 63 at $F8000C)')
         # another ROM (the AROS ROM): no sites; patch_plain and ks_aline change nothing (N 0, sums that no 40.063
         # image has)
@@ -479,6 +494,7 @@ def generate(rom, path, cls=Dis):
             'static const u8 ks_site[%d] = {\n%s\n};\n') % (
         len(order), sum(1 for w in order if sites[w][3] == 'abs'), sum(1 for w in order if sites[w][3] == 'd16'),
         len(order), int.from_bytes(rom[0x7FFE8:0x7FFEC], 'big'), len(enc), rows(enc, '0x%02X', 16))
+    d.site_sum, d.site_enc = int.from_bytes(rom[0x7FFE8:0x7FFEC], 'big'), bytes(enc)
     enc, prev, h = [], BASE, 0
     for w in alo:
         k = (w - prev) // 2
@@ -494,6 +510,7 @@ def generate(rom, path, cls=Dis):
              'static const u8 ks_al[%d] = {\n%s\n};\n') % (
         len(alo), sum(1 for w in alo if al[w][2] == 'abs'), sum(1 for w in alo if al[w][2] == 'd16'),
         len(alo), h, len(enc), rows(enc, '0x%02X', 16))
+    d.al_sum, d.al_enc = h, bytes(enc)
     return text, listed, d
 
 
