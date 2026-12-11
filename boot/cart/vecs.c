@@ -546,8 +546,8 @@ static int on0;                     /* the tick found VBR 0 (vecs_service1): cus
 
 static void heartbeat(u32 pc, u32 ipl);
 static int fv_seen;
-static volatile u8 in_render, render_due;
-static u32 render_wait;
+static volatile u8 in_render, render_due, render_late;
+static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
 /* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"), lines: the lines this tick
  * moved the beam on */
@@ -555,7 +555,7 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
 {
 	if ((intreq & intena & 0x0020) && (intena & 0x4000)) ipl = 3;      /* VERTB not taken yet: not now */
 	else render_gap += lines;
-	return render_due && !in_render && ((ipl < 3 && render_gap >= render_line) || ++render_wait > 80);
+	return render_due && !in_render && ((ipl < 3 && (render_late || render_gap >= render_line)) || ++render_wait > 80);
 }
 
 /* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6, run at 5
@@ -761,20 +761,26 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			if (frames_c % render_div == 0) render = 1;
 		}
 		ci_apply(vpos_c);
-		if (render) { if (!render_due) render_wait = 0; render_due = 1; render_gap = 0; }
+		if (render) {
+			if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
+			render_due = 1; render_wait = 0; render_gap = 0;
+		}
 		/* Draw after graphics' VBlank server has run, not in the frame's first tick: for an
 		 * interlaced view it loads COP2LC (LOF/SHF list) only while the beam is still above the
 		 * display's top line (graphics/c/misc.asm _vbasm, "too far?": ~21 lines, 1.3 ms), and a
 		 * redraw in front of it took longer than that at 68040 speed, so laced screens never came
-		 * up. And only as many lines after VERTB was taken as the frame's display starts below the
-		 * top (render_line): on an Amiga the copper reads the plane pointers there, and a program
-		 * woken by the vertical blank (WaitTOF) changes its copper list before that. The renderer
-		 * reads the copper list when it draws; drawn in the middle of such a change (graphics'
-		 * ScrollVPort writes the planes' pointer moves one by one, $F86162-$F86208 in 40.063) it
-		 * showed a frame with half the planes moved, whose lines no scroll reuse could match
-		 * (cart/vecs.c "Scrolling"). So: a tick that interrupted code below Amiga level 3 with
-		 * VERTB taken and render_line lines gone by since, or one frame (80 ticks) of waiting
-		 * later at the latest (render_wait counts from the frame that made the render due). */
+		 * up. And not before as many lines have gone by since VERTB was taken as the frame's display
+		 * starts below the top (render_line): on an Amiga the copper reads the plane pointers there,
+		 * and a program woken by the vertical blank (WaitTOF) changes its copper list before that.
+		 * The renderer reads the copper list when it draws: drawn in the middle of such a change
+		 * (graphics' ScrollVPort writes the planes' pointer moves one by one, $F86162-$F86208 in
+		 * 40.063, from a task) it showed a frame with some planes moved and the others not, and
+		 * after a long render, which holds VERTB back, the program runs just when the next render
+		 * was due. So: a tick that interrupted code below Amiga level 3 with VERTB taken and
+		 * render_line lines gone by since (render_ok), or without that wait when the frame before
+		 * passed its wait undrawn (render_late: code at level 3 or above from there to its end), or
+		 * after 80 ticks of waiting (render_wait; it restarts at each frame, 78 ticks, so only with
+		 * Display Updates every second frame). */
 		if (render_ok(ipl, lines)) {
 			/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
 			 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
@@ -782,7 +788,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			 * meanwhile (vecs_service1 and serial.device's interrupt check in_render). */
 			u16 t0 = t2_now();
 			u32 k0 = ticks_c;
-			render_due = 0;
+			render_due = 0; render_late = 0;
 			in_render = 1;
 			__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
 			vecs_render();
