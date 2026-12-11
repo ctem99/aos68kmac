@@ -290,6 +290,22 @@ def istack_use(q):
     return int(m[-1], 16) if m else None
 
 
+def name_hits(img):
+    """the project's name on the Amiga side (user, 2026-12-11): every "aosmac" in the image's raw bytes (partition
+    map, HFS volume, payload, Amiga partition with what the boot wrote), but the Mac boot blocks' file names
+    (stage1.S, blocks 0-1 of the Apple_HFS partition: Mac side); a list of 'block N: context'"""
+    import scan
+    sys.path.insert(0, BOOT)
+    import mkimage
+    out = []
+    with open(img, 'rb') as f:
+        buf = f.read()
+    for a, b, _ in scan.matches(buf, re.compile(b'aosmac')):
+        if a // 512 not in (mkimage.HFS_START, mkimage.HFS_START + 1):
+            out.append('block %d: %s' % (a // 512, scan.context(buf, a, b)))
+    return out
+
+
 # ---- tests
 def t_wb_rom(args, d):
     hdf = prep_hdf(args, d)
@@ -312,8 +328,10 @@ def t_wb_rom(args, d):
     lines = [l for l in text.split('\n') if l and not l.startswith('[hb]')]
     missing = [l for l in lines if l not in console]
     check(not missing, 'Not in the console log: %d S:Boot.log line(s), first %r' % (len(missing), missing[:1]))
+    named = name_hits(img)
+    check(not named, 'Found: "aosmac" in the image after the boot (%s)' % '; '.join(named[:3]))
     os.remove(img)
-    return note + ', S:Boot.log %d lines' % len(lines)
+    return note + ', S:Boot.log %d lines, no "aosmac" in the image' % len(lines)
 
 
 def t_wb_bench(args, d):
