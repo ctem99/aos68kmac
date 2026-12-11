@@ -1076,6 +1076,53 @@ def t_multiview(args, d):
     return 'picture shown (green %d, blue %d pixels)' % (green, blue)
 
 
+def t_vram512(args, d):
+    """RTG with 512 KB of video RAM (analysis/gap-plan.md P9, pitfalls.md H5): qemu's macfb has 4 MiB and
+    its declaration ROM gives the video sResource a MinorLength of 1920 KB, so every Mac ROM boot has a
+    board memory of $1E0000; a real Quadra 800 has 512 KB (1 MB expanded). A boot image whose stage 2
+    cuts the video RAM to $7F000 bytes from the minor base (make S2FLAGS=-DVRAMCAP=0x7F000; the video RAM
+    then ends at $F9080000, 512 KB from $F9000000): 640x480x32 no longer fits and is not offered,
+    Mac.card's board memory is $7F000 (p96/card.c find_card), the Workbench bitmap (BytesPerRow 1024 x 480)
+    is the only screen that fits, and bench/p96swap's three screens are copied on and off the board by
+    Picasso96: each shown where the DAFB displays when in front, the one drawn while behind too.
+    Picasso96 Automatic is Disabled below 1 MB (autocfg.h), so a saved settings block (version 6, every
+    other setting Automatic) chooses Enabled, and stage 2 keeps it (automatic mask without AUTO_P96).
+    Once with the video RAM alone, once with Picasso96 Memory + 1 MB saved too (board memory in system
+    RAM, the video RAM's share $7F000 added, rtg_shadow copying into the video RAM). Workbench afterwards
+    = tests/ref/vram512.ppm.gz both times, no [alert]/[exc]"""
+    o = os.path.join(OUT, 'vram512')
+    sh(['make', '-s', '-C', BOOT, '-j8', 'O=' + o, 'S2FLAGS=-DVRAMCAP=0x7F000', os.path.join(o, 'HD00_512.hda')])
+    notes = []
+    for tag, mask, memx, card in (('vram', 0x00FF7FFB, 0, r'FindCard: fb f9001000 size 0007f000'),
+                                  ('p96mem', 0x00FF77FB, 2, r'FindCard: fb f9001000 board memory in RAM 0017f000')):
+        dd = os.path.join(d, tag)
+        os.makedirs(dd, exist_ok=True)
+        img = os.path.join(dd, 'HD00_512.hda')
+        clone(os.path.join(o, 'HD00_512.hda'), img)
+        settings_block(img, {2: 3, 3: 0, 4: 0, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0,
+                             11: 0, 14: 0, 48: mask, 49: 3, 51: 0xFF, 52: ~0xFF, 53: memx, 54: ~memx}, version=6)
+        hdf = prep_hdf(args, dd, [(os.path.join(OUT, 'p96swap'), 'c/p96swap')], ['C:p96swap'])
+        with Q.Qemu('vram512', dd, scsi(0, img) + scsi(1, hdf)) as q:
+            check(q.wait_log(r'\[s2\] capabilities: [^\n]* vram 0007f000', 60), 'Not capped: stage 2 capabilities vram (%s)' % tag)
+            check(q.wait_log(r'\[s2\]   \w+/\w+ 640x480x32 [^\n]* of 508 KB: does not fit', 5), 'Not refused: 640x480x32 at 508 KB (%s)' % tag)
+            check(q.wait_log(r'\[s2\]   \w+/\w+ 640x480x8 [^\n]* of 508 KB: fits \(current\)', 5), 'Not kept: 640x480x8 at 508 KB (%s)' % tag)
+            m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 30)
+            check(m and int(m.group(1), 16) == mask, 'Not kept: Picasso96 Enabled at 508 KB (%s; mask %08x wanted)' % (m.group(0) if m else 'no line', mask))
+            check(q.wait_log(card, 120), 'Not found: Mac.card board memory "%s"' % card)
+            check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench (no "SetSwitch on", %s)' % tag)
+            m = q.wait_log(r'\[p96swap\] done, errors ([0-9a-f]+)', 120)
+            check(m, 'Not finished: p96swap (no "done", %s)' % tag)
+            log = q.log()
+            fails = [l for l in log.split('\n') if l.startswith('[p96swap] FAIL')]
+            oks = log.count('[p96swap] ok ')
+            check(int(m.group(1), 16) == 0 and oks == 6, 'Not passed: p96swap %s (%d of 6 ok; %s)' % (tag, oks, fails[:1] or m.group(0)))
+            time.sleep(20)
+            no_bad(q)
+            notes.append('%s: %s' % (tag, screen_check(args, q, dd, 'vram512')))
+        os.remove(img)
+    return '640x480x32 refused, Picasso96 Enabled kept, board memory $7F000 and $17F000 (+ 1 MB), p96swap 6 of 6 both; ' + ', '.join(notes)
+
+
 def t_fpu(args, d):
     """stage 2 (stage2.S fsave_reset): FRESTORE of a null frame, then FSAVE; a 68040 writes a null frame.
     An idle frame (stock qemu 11.1) makes exec store the FPU registers at every task switch, and the ROM
@@ -2584,7 +2631,7 @@ def t_speed(args, d):
 
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
-         ('multiview', 'rom', t_multiview), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
+         ('multiview', 'rom', t_multiview), ('vram512', 'rom', t_vram512), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
          ('release', 'rom', t_release), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
@@ -2631,8 +2678,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest paulatest traptest cputest shutdown installer wintest vbrtest chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest paulatest traptest cputest shutdown installer wintest vbrtest p96swap chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'p96swap', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1
