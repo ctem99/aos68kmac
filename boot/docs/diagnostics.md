@@ -27,6 +27,7 @@ Monitor:
 | `SCRIPT <file>` | Runs the commands of a file, one per line (`;` starts a comment line) |
 | `WAITTASK <name> [SECS=n]` | Waits until a task of that name exists (FindTask, once a second; at most n seconds, 300): return code 0, or 5 and "Not found" (tests/run.py ramfree waits for "Workbench") |
 | `ECHO <text>` | Shows the text, and on the extension's console in development builds (RTGINFO[8]) |
+| `RECORDS` | Shows the program records the extension holds (diag.h D_RECORDS: the table C:LoadRecords built from ENV:Records), each as a line of ENV:Records reads, with the lines read and not taken (S:Probe/Records.txt; bootmenu.md "Program records") |
 
 Addresses and values: decimal, `$hex` or `0xhex`. Every access goes through an access-fault trap
 (tc_TrapCode): an address without a device reads as "Not read: $address (access fault)". Registers
@@ -100,7 +101,11 @@ band cell set) and the CPU share lost while 32 of its lines change each frame (t
 Disable(), the VIA1 tick and the renderer, over 6 frames against the loop at IPL 7), with Display Updates every frame
 and every second frame (diag.h D_RENDER_DIV set for the measurement), last a lores screen with a copper gradient (a graphics.library user copper list: colour 0 every
 second line to one of 128 colours, colour 1 every fourth line to one of 64; the renderer's frame CLUT in the 8-bit
-mode) with its unchanged frame and parts, a redrawn row and a full frame; on the lores screen
+mode) with its unchanged frame and parts, a redrawn row and a full frame, then the c2p frames (the lores 256-colour
+screen drawn each frame by a merge chunky-to-planar routine of the probe's: the renderer's time per render and the
+routine's call, with the extension's c2p shortcut, diag.h D_FN_C2P and docs/cartridge.md "c2p shortcut", and
+without; the line "c2p shortcut, Mac screen" gives the Mac screen's rows that equal those the program's own c2p gave
+for the same pictures, the planes holding a third one meanwhile); on the lores screen
 also a full frame with the extension's MOVE16 cell set (diag.h D_MOVE16: rows copied and filled by longs instead of
 MOVE16 lines, for the comparison of both), Mac.card
 fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB and 512 bytes, the
