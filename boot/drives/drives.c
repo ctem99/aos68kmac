@@ -717,7 +717,8 @@ unsigned int         start;
              (ULONG)(r->sys_kind == DRV_HFS ? "no HFS partition on the boot disk" : "no boot partition"));
         return;
     }
-    dev = bmc->fdf_volume(&f);              /* "DH0:" */
+    dev = bmc->fdf_parts->ffs_dev;          /* "DH0:": the boot partition's name, as fdf_blocks found it (the
+                                             * call table's fdf_volume gives "" since version 5) */
     if (r->sys_kind == DRV_HFS)
     {
         if (!MacNode(unit,start,mac,&why))
