@@ -310,7 +310,7 @@ dfm_td:	.asciz	"trackdisk.device"
 dfm_disk:	.asciz	"disk.resource"
 dfm_exp:	.asciz	"expansion.library"
 dfm_name:	.asciz	"dfmount"
-dfm_id:	.asciz	"dfmount 1.0 (11.12.2026) DFn: for the cartridge's trackdisk.device\r\n"
+dfm_id:	.asciz	"dfmount 1.0 (11.12.2026) DFn: for the Kickstart extension's trackdisk.device\r\n"
 	.even
 /* The AROS ROM's ICR reads (stage2.c aros_patch): cia.resource reads ICR through its CIABase hw pointer, Cia_Handler
  * ("move.b $D00(a0),d0; andi.b #$1F,d0") and SetICR (the same into d1), arch/m68k-amiga/cia/cia_interrupt.c and
