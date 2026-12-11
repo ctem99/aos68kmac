@@ -317,10 +317,12 @@ struct unit {
 	u32 start;                 /* first block on the drive (partition units), 0 = whole drive */
 	u32 changenum, notified;
 	u32 chgint[NCHGINT];       /* pending TD_ADDCHANGEINT requests */
-	u32 hstart, hcount;        /* Mac partition unit: the Apple_HFS partition shown in its map */
-	u8 macpart, polled, wprot, pad3;   /* polled: a blind transfer failed on this drive (rw_unit) */
-	const u32 *runs;           /* file unit: pairs (first block of the file, block on the drive), ascending; */
-	u32 nruns;                 /* pair nruns ends the list with the file's block count */
+	union {
+		struct { u32 hstart, hcount; };   /* Mac partition unit: the Apple_HFS partition shown in its map */
+		struct { const u32 *runs; u32 nruns; };   /* file unit: pairs (first block of the file, block on the
+		                                   * drive), ascending; pair nruns ends the list with the file's block count */
+	};
+	u8 macpart, polled, wprot, file;   /* polled: a blind transfer failed on this drive (rw_unit); file: a file unit */
 	char vendor[29];
 };
 
@@ -330,9 +332,9 @@ struct unit {
 #define WIN_BYTES 0x10000u
 struct win { struct unit *u; u32 lba, n, fill, chg, tick; };
 
-#define NUNITS 20              /* 0-6 = IDs, 7 = no-drive stand-in, 8-15 = Mac partition units, 16-19 = file units */
+#define NUNITS 16              /* in struct dev: 0-6 = IDs, 7 = no-drive stand-in, 8-15 = Mac partition units */
 #define NMACPART 8
-#define NFILE 4
+#define NFILE 4                /* units 16-19: file units, in memory taken by the first scsi_file_unit (fu) */
 struct dev {
 	u8 lib[34];                /* struct Library */
 	u8 sem[46];                /* struct SignalSemaphore */
@@ -353,6 +355,7 @@ struct dev {
 #define TASK_STACK 8192
 #define CHG_POLL_SECS 2
 static struct dev *devb;
+static struct unit *fu;        /* the NFILE file units, 0 until one is made (not in struct dev: its size stays) */
 static const char devname[] = "macscsi.device";
 static const char devid[] = "macscsi.device 40.4 (4.12.2026) Quadra 53C96\r\n";
 
@@ -502,22 +505,25 @@ static int rw_file(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *
 }
 
 /* Unit 16 + k for a file on drive id (512-byte blocks): runs as in struct unit, kept by the caller for as
- * long as the system runs; the unit number, or -1 (no free unit, no such drive). */
+ * long as the system runs; the unit number, or -1 (no free unit, no such drive, no memory). The file
+ * units' memory is taken at the first call (a system without image files keeps it free). */
 int scsi_file_unit(int id, const u32 *runs, u32 nruns, u32 blocks, int wprot)
 {
-	struct unit *p = &devb->u[16];
+	struct unit *p;
 	int k;
-	for (k = 0; k < NFILE && p->present; k++, p++) ;
-	if (k == NFILE || id < 0 || id > 6 || !devb->u[id].present || devb->u[id].bsize != 512) return -1;
+	if (id < 0 || id > 6 || !devb->u[id].present || devb->u[id].bsize != 512) return -1;
+	if (!fu && !(fu = (struct unit *)AllocMem(NFILE * sizeof(struct unit), MEMF_PUBLIC | MEMF_CLEAR))) return -1;
+	for (k = 0, p = fu; k < NFILE && p->present; k++, p++) ;
+	if (k == NFILE) return -1;
 	p->id = (s8)id; p->bsize = 512; p->bshift = 9; p->media = 1; p->blocks = blocks; p->wprot = (u8)wprot;
-	p->runs = runs; p->nruns = nruns; p->present = 1;
-	return 16 + k;
+	p->runs = runs; p->nruns = nruns; p->file = 1; p->present = 1;
+	return NUNITS + k;
 }
 
 static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act)
 {
 	u32 done = 0, bs = u->bsize;
-	if (u->runs) return rw_file(u, write, lba, count, buf, act);
+	if (u->file) return rw_file(u, write, lba, count, buf, act);
 	while (done < count) {
 		u32 n = count - done, a = 0, l = u->start + lba + done;
 		u8 cdb[10], st;
@@ -685,8 +691,13 @@ static struct unit *unit_for(u32 unit)
 	if (unit < 7) return devb->u[unit].present ? &devb->u[unit] : 0;
 	if (unit == 7) return &devb->u[(int)devb->cdunit];
 	if (unit < 8 + NMACPART) return unit - 8 < devb->nmac ? &devb->u[unit] : &devb->u[7];
-	if (unit < NUNITS) return devb->u[unit].present ? &devb->u[unit] : 0;
+	if (unit < NUNITS + NFILE && fu && fu[unit - NUNITS].present) return &fu[unit - NUNITS];
 	return 0;
+}
+/* unit k of the device's units and the file units made (0 past them), for walks over all units */
+static struct unit *unit_k(int k)
+{
+	return k < NUNITS ? &devb->u[k] : k < NUNITS + NFILE && fu ? &fu[k - NUNITS] : 0;
 }
 
 /* Partition map view (Inside Macintosh: Devices, "Partition Map Entry"): HFS filesystem handlers find
@@ -767,9 +778,9 @@ u32 dev_abortio_c(u32 base, u32 io)
 	int k, j;
 	(void)base;
 	Forbid();
-	for (k = 0; k < NUNITS; k++) for (j = 0; j < NCHGINT; j++)
-		if (devb->u[k].chgint[j] == io) {
-			devb->u[k].chgint[j] = 0;
+	for (k = 0; unit_k(k); k++) for (j = 0; j < NCHGINT; j++)
+		if (unit_k(k)->chgint[j] == io) {
+			unit_k(k)->chgint[j] = 0;
 			devb->nchg--;
 			IO_ERROR(io) = (u8)-2;
 			Permit();
@@ -789,8 +800,8 @@ u32 dev_abortio_c(u32 base, u32 io)
 static void poll_changes(void)
 {
 	int k, j;
-	for (k = 0; k < NUNITS; k++) {
-		struct unit *u = &devb->u[k];
+	for (k = 0; unit_k(k); k++) {
+		struct unit *u = unit_k(k);
 		u32 ints[NCHGINT];
 		int n = 0;
 		for (j = 0; j < NCHGINT; j++) if (u->chgint[j]) n++;
@@ -910,7 +921,7 @@ static void perform(u32 io)
 		u8 st = 0xff, fl, sense[18], *sb = 0;
 		int r;
 		if (!sc || IO_LENGTH(io) < 30 || (clen = W16(sc + 16)) == 0 || clen > 16) { err = -4 /* IOERR_BADLENGTH */; break; }
-		if (u->macpart || u->runs) { err = -3 /* IOERR_NOCMD */; break; }   /* the view of one volume or file of a disk: no raw commands */
+		if (u->macpart || u->file) { err = -3 /* IOERR_NOCMD */; break; }   /* the view of one volume or file of a disk: no raw commands */
 		win_drop(u);                                             /* the command may write or change the medium */
 		fl = B8(sc + 20);
 		slen = W16(sc + 26);
