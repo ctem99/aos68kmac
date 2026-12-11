@@ -20,6 +20,8 @@ extern volatile u16 *cw;          /* write window: $DFF000, or the writable alia
 extern volatile u8 *ciaa_p, *ciab_p;
 void cia_write(int b, u32 reg, u8 v);
 void cia_icr_read(int b);
+extern u8 tod_lat[2];                          /* vecs.c: the TOD read latch of CIA b is set (chip.c traps the page's reads) */
+void tod_hi(int b), tod_free(int b);           /* vecs.c: a read of TODHI (before it) or of TODLO (after it) */
 
 extern u16 intena, intreq, dmacon;
 /* chip RAM address mask of the custom chips' DMA pointers: $1FFFFE (2 MB, Agnus/Alice's 21 bits), or
@@ -123,10 +125,12 @@ u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) wr
 extern u32 mbit_self;                            /* chip.c: M bit self-check at the start, 1 right */
 void crash_super(void (*fn)(void));              /* crash.c: fn in supervisor mode at IPL 7 (exec Supervisor) */
 struct rpt_ent;
-struct rpt_ent *rpt_entry(const u32 *tab, u32 kind);   /* crash.c: the file of that kind in a report table (report.h), else 0 */
 extern u8 vbr_virt0;                             /* vbr.c: a program runs on the virtual VBR 0 (WHDLoad) */
 extern volatile u32 *vbr_os;
 int vbr_whd_enter(u32 anchor);                   /* vbr.c: WHDLoad's MOVEC VBR rerouted, VBR 0 virtual */
+void rec_take(int on, u32 anchor);               /* vbr.c: program records at the takeover (1) and the return (0) */
+extern u8 rec_on;                                /* vbr.c: a takeover is going on */
+void chip_live(int set);                         /* vecs.c: chip set changed while programs run (program records) */
 int vbr_whd_patch(u32 anchor);
 int  vecs_disp(int ipl, int bit);                /* vecs.c: INTREQ bit set up for cart.S l6_disp from another interrupt, or -1 */
 void beam_live(void);                            /* vecs.c: VPOSR/VHPOSR cells from the VIA clock now */

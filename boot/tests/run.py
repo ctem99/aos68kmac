@@ -89,7 +89,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   profiles   rom: Profiles page (Save As, Delete, Rename), Optimal Settings; a Mac restart with key 1
              held: profile 1 without the menu (its joystick layer and Display Updates)
   paula      rom: Paula Disabled, Minimum, Standard, Maximum (one boot each): bench/paulatest's segment A
-             in qemu's WAV output (silent; 554.2 Hz; the filters' effect) and each level's CPU cost
+             in qemu's WAV output (silent; 554.2 Hz; the filters' effect) and each level's CPU cost;
+             segment F at period 80, below the DMA limit: 44336 samples/s (10 %) from its buffer ends
+             timed by ReadEClock, 692.8 Hz (2 %) in the WAV
   midi       rom: Serial Options: MIDI Clock and Paula Serial Automatic (None, Modem Port); MIDI Clock
              1 MHz saved; after the ColdReboot bench/sertest_host.py scenario midi (31250 baud through
              the TRxC clock setting; qemu ignores the clock: the data path at the nominal rate); the
@@ -121,7 +123,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              puts no more than its 60-byte frame below sp; an ICR read clears CIA-B TB; a level 6
              handler written at $78 runs at IPL 6; CIA-B TB polled at IPL 6 (ICR) and 7
              (INTREQR) underflows; a one-shot polled after a 52 ms gap is
-             seen in its window; MOVE16 and TAS into the custom page and page 0, a long
+             seen in its window; CIA-B's TOD read across carries never below the read before (the
+             8520's read latch); MOVE16 and TAS into the custom page and page 0, a long
              across the custom page's start, TAS there on VBR 0 and MOVEM.W of ICR write
              and read the bytes expected; after a
              SERPER write the program goes on (no SCC interrupt storm)
@@ -136,8 +139,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   cpu        bench: bench/cputest from S:User-Startup: MOVE from SR in user mode, 68000 RTE after a
              format error, vectors written at VBR, a program's own level-4 autovector
   lib040     bench: LIBS:68040.library 44.2 of the OS 3.9 CD: its MMU probe answered once, loaded (HWProbe FPU);
-             MMULib's 68040.library 47.1 and mmu.library: both refused at InitResident with the alert on screen,
-             no 68040.library loaded; the Workbench up in both runs, no Alert or exception
+             MMULib's 68040.library 47.1 and mmu.library: both refused at InitResident with the alert on screen
+             (its text read back), no 68040.library loaded; the Workbench up in both runs, no Alert or exception
   speed      bench with qemu -icount: HWProbe SPEED (tick, trapped writes, blitter, exceptions, flushes,
              VIA, renderer per mode, Mac.card, macscsi.device, Paula mixer per level, Workbench drag and
              drawer, trapped writes per second, write forms (FORCE; all right), reads on VBR 0); every value within 15 % of tests/ref/speed.txt,
@@ -152,7 +155,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              fails (--update-refs: three runs per image, the smallest value and the spread stored)
   records    bench: amiga/install.py's C:LoadRecords and its S:Startup-Sequence line; ENVARC:Records with three
              records and a bad line: the bad line named on the console with its number, HWProbe RECORDS lists the
-             three as written; a second LoadRecords from S:User-Startup replaces the table
+             three as written; the takeover: bench/vbrtest as C:WHDLoad given a Slave that has a record, and as
+             C:vbrtest (a command name that has one): the record's values in the cells during VBR 0, the boot's
+             after the return; a second LoadRecords from S:User-Startup replaces the table
 """
 import argparse, collections, hashlib, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
@@ -310,6 +315,35 @@ def overlay_text(img):
     stray = [(x, y) for y in range(y0, h) for x in list(range(8)) + list(range(8 + 8 * len(text), w)) if pix(x, y) != bg]
     check(not stray, 'Not background: overlay rows beside the text (first x %d y %d)' % stray[0] if stray else '')
     return text
+
+
+ALERT_H = 52       # cart/vecs.c ires_check: the refusal alert's height in lines (TimedDisplayAlert d1)
+
+
+def alert_text(img, ys, x0=0x10):
+    """the lines of an intuition alert (3.1 alert.c 174-188: 640 x ALERT_H lines, drawBox 6 x 3 thick, topaz 8 at
+    baselines ys from x x0, tf_Baseline 6) read from a screen that shows it at full width, its lines scaled to the
+    screen's height: each line sampled at its middle, cells of 8 x 8 matched against Kickstart's topaz 8 ('?' for no
+    match); the rest of the box's inside must be its background"""
+    sys.path.insert(0, BOOT)
+    import fontgen
+    font = {tuple(g): chr(0x20 + i) for i, g in reversed(list(enumerate(fontgen.glyphs(open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read()))))}
+    w, h, px = img
+    pix = lambda x, y: bytes(px[3 * (int((y + 0.5) * h / ALERT_H) * w + x):][:3])
+    bg = pix(6, 3)
+    lines, used = [], set()
+    for y in ys:
+        top = y - 6
+        cells = []
+        for i in range((634 - x0) // 8):
+            rows = tuple(sum(0x80 >> b for b in range(8) if pix(x0 + 8 * i + b, top + r) != bg) for r in range(8))
+            cells.append(font.get(rows, '?'))
+        text = ''.join(cells).rstrip(' ')
+        lines.append(text)
+        used |= {(x, top + r) for r in range(8) for x in range(x0, x0 + 8 * len(text))}
+    stray = [(x, y) for y in range(3, ALERT_H - 4) for x in range(6, 634) if (x, y) not in used and pix(x, y) != bg]
+    check(not stray, 'Not background: the alert beside its text (first x %d, line %d; read %s)' % (stray[0] + (lines,)) if stray else '')
+    return lines
 
 
 def no_bad(q, start=0):
@@ -667,7 +701,8 @@ def t_profiles(args, d):
 
 
 def wav_left(path):
-    """(rate, left channel samples) of a 16-bit PCM WAV (RIFF sizes not used, as in tone)"""
+    """(rate, left channel samples, right channel samples) of a 16-bit PCM WAV (RIFF sizes not used, as
+    in tone)"""
     d = open(path, 'rb').read()
     check(d[:4] == b'RIFF' and d[8:12] == b'WAVE', 'Not analysed: no WAV header')
     _, ch, rate, _, _, bits = struct.unpack('<HHIIHH', d[20:36])
@@ -676,26 +711,67 @@ def wav_left(path):
         p += 8 + struct.unpack('<I', d[p + 4:p + 8])[0]
     raw = d[p + 8:]
     raw = raw[:len(raw) // (2 * ch) * 2 * ch]
-    return rate, struct.unpack('<%dh' % (len(raw) // 2), raw)[::ch]
+    a = struct.unpack('<%dh' % (len(raw) // 2), raw)
+    return rate, a[::ch], a[ch - 1::ch]
 
 
-def segment_a(rate, x, skip):
-    """bench/paulatest segment A on the left channel: the first stretch louder than 1000 after skip
-    seconds; its loop part (0.3 s to 3.3 s after the onset) -> (frequency, high-frequency ratio): the
+def peaks(rate, x, y, skip):
+    """(start sample, left peak, right peak) of each 10 ms window from skip seconds on"""
+    w = rate // 100
+    return [(i, max(abs(v) for v in x[i:i + w]), max(abs(v) for v in y[i:i + w]))
+            for i in range(int(skip * rate), min(len(x), len(y)) - w, w)]
+
+
+def played(seg):
+    """per sample: False inside a run of 20 or more equal samples (qemu's WAV holds such gaps when the
+    host is loaded: 0.27 s of one second beside other qemu runs, 2026-12-11)"""
+    p = [True] * len(seg)
+    i = 0
+    while i < len(seg):
+        j = i
+        while j + 1 < len(seg) and seg[j + 1] == seg[i]: j += 1
+        if j - i + 1 >= 20: p[i:j + 1] = [False] * (j - i + 1)
+        i = j + 1
+    return p
+
+
+def segment_a(rate, x, y, skip):
+    """bench/paulatest segment A on the left channel x: the first stretch louder than 1000 after skip
+    seconds, in a 10 ms window with the right channel y below 300 (the Mac's startup sounds, on both,
+    end later than skip when the host is loaded: at 4.75-8.5 s beside other qemu runs, 2026-12-11); its
+    loop part (0.3 s to 3.3 s after the onset) -> (frequency, high-frequency ratio): the
     energy of the first difference against the signal's, divided by that of a pure sine of the same
-    frequency (1.0 = a clean sine; resampling images and noise raise it, filters lower it)"""
+    frequency (1.0 = a clean sine; resampling images and noise raise it, filters lower it); both over
+    the samples played (played)"""
     import math
-    on = next((i for i in range(int(skip * rate), len(x)) if abs(x[i]) > 1000), None)
+    on = next((i for i, pl, pr in peaks(rate, x, y, skip) if pl > 1000 and pr < 300), None)
+    on = on if on is None else next(i for i in range(on, len(x)) if abs(x[i]) > 1000)
     check(on is not None, 'Not heard: segment A (left channel silent)')
     seg = x[on + int(0.3 * rate):on + int(3.3 * rate)]
     check(len(seg) > rate, 'Not complete: segment A in the WAV')
-    m = sum(seg) / len(seg)
+    p = played(seg)
+    n = sum(p)
+    check(n > rate, 'Not complete: segment A in the WAV, %d samples played' % n)
+    m = sum(v for v, q in zip(seg, p) if q) / n
     seg = [v - m for v in seg]
-    cross = sum(1 for i in range(1, len(seg)) if seg[i - 1] < 0 <= seg[i])
-    f = cross / (len(seg) / rate)
-    e = sum(v * v for v in seg)
-    ed = sum((seg[i] - seg[i - 1]) ** 2 for i in range(1, len(seg)))
+    pairs = [i for i in range(1, len(seg)) if p[i - 1] and p[i]]
+    f = sum(1 for i in pairs if seg[i - 1] < 0 <= seg[i]) / (n / rate)
+    e = sum(v * v for v, q in zip(seg, p) if q)
+    ed = sum((seg[i] - seg[i - 1]) ** 2 for i in pairs)
     return f, (ed / e) / (2 - 2 * math.cos(2 * math.pi * f / rate))
+
+
+def segment_f(rate, x):
+    """bench/paulatest segment F, the last sound on the left channel: its frequency in the second that
+    ends 0.5 s before its last sample louder than 1000, over the samples played (played)"""
+    last = next((i for i in range(len(x) - 1, -1, -1) if abs(x[i]) > 1000), None)
+    check(last is not None and last > int(2 * rate), 'Not heard: segment F (left channel silent)')
+    seg = x[last - int(1.5 * rate):last - int(0.5 * rate)]
+    p = played(seg)
+    n = sum(p)
+    check(n > 0.3 * rate, 'Not played: segment F, %d of %d samples in its last second' % (n, len(seg)))
+    m = sum(v for v, q in zip(seg, p) if q) / n
+    return sum(1 for i in range(1, len(seg)) if p[i - 1] and p[i] and seg[i - 1] - m < 0 <= seg[i] - m) / (n / rate)
 
 
 # seconds of the WAV before bench/paulatest: the Mac startup sounds end by 4.1 s; segment A starts once
@@ -709,7 +785,12 @@ def t_paula(args, d):
     S:User-Startup with qemu's WAV output. Segment A (channel 0, left, 554.2 Hz loop): Disabled silent
     on the left (audio.device in segment D still heard on the right); Minimum, Standard and Maximum at
     554.2 Hz (2 %), Maximum's filters lowering the high-frequency ratio below Minimum's; the CPU cost of
-    each level from the cartridge's log"""
+    each level from the cartridge's log. Segment F (channel 0 at period 80, below the real chip's DMA
+    limit of 124): 150 buffer ends of 2048 samples timed by ReadEClock give 3546895 / 80 = 44336 samples/s
+    at every level (10 %: the channel follows the wall clock within 50 ms, and a catch-up after a stall
+    of qemu's sound chip can join two buffer ends into one interrupt, -5.7 % seen beside other qemu runs),
+    its tone 692.8 Hz (2 %) in the WAV at Minimum, Standard and Maximum (a period raised to 124: 28604
+    samples/s, 447.0 Hz)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'paulatest'), 'c/paulatest')], ['paulatest'])
     names = ['Disabled', 'Minimum', 'Standard', 'Maximum']
     res = {}
@@ -726,26 +807,38 @@ def t_paula(args, d):
             m = q.wait_log(r'boot settings[^\n]*Paula (\w+)', 90)
             check(m and m.group(1) == names[lvl], 'Not set: Paula %s (%s)' % (names[lvl], m.group(0) if m else 'no line'))
             check(q.wait_log(r'\[pt\] E2 done', 180), 'Not played: paulatest (%s)' % names[lvl])
+            fm = q.wait_log(r'\[pt\] F done, ([0-9a-f]{8}) buffer ends in E-clock ([0-9a-f]{16}) to ([0-9a-f]{16}) at ([0-9a-f]{8}) Hz', 30)
+            check(fm, 'Not played: paulatest segment F (%s)' % names[lvl])
             c = q.wait_log(r'\[paula\] level %s: (\d+) per mille' % names[lvl], 10)
             check(c, 'Not measured: CPU cost of %s' % names[lvl])
             time.sleep(1)
             no_bad(q)
         os.remove(img)
-        rate, x = wav_left(wav)
+        rate, x, y = wav_left(wav)
         cost = int(c.group(1))
+        ends = int(fm.group(1), 16)
+        et = int(fm.group(3), 16) - int(fm.group(2), 16)
+        check(ends == 150 and et > 0, 'Not timed: segment F (%s), %d buffer ends in %d E-clocks' % (names[lvl], ends, et))
+        sps = ends * 2048 * int(fm.group(4), 16) / et
+        check(abs(sps - 44336.2) <= 44336.2 * 0.1, 'Not matched: %s period 80 at %.0f samples/s (44336)' % (names[lvl], sps))
         if lvl == 0:
-            late = x[int(PAULA_SKIP * rate):]
-            peak = max((abs(v) for v in late), default=0)
-            check(peak < 300, 'Not silent: Paula Disabled, left channel peak %d' % peak)
-            res[lvl] = (0, 0, cost)
+            # left alone (Paula's segments A, E2, F), or left at all once segment D's audio.device
+            # sound has begun on the right (the startup sounds, on both channels, are over by then)
+            pk = peaks(rate, x, y, PAULA_SKIP)
+            d0 = next((i for i, pl, pr in pk if pr > 300 and pl < 300), len(x))
+            peak = max((pl for i, pl, pr in pk if pr < 300 or i >= d0), default=0)
+            check(peak < 300, 'Not silent: Paula Disabled, left channel peak %d (sounds on both channels before segment D left out)' % peak)
+            res[lvl] = (0, 0, cost, sps, 0)
         else:
-            f, hf = segment_a(rate, x, PAULA_SKIP)
+            f, hf = segment_a(rate, x, y, PAULA_SKIP)
             check(abs(f - 554.2) <= 554.2 * 0.02, 'Not matched: %s pitch %.1f Hz (554.2 Hz)' % (names[lvl], f))
-            res[lvl] = (f, hf, cost)
+            ff = segment_f(rate, x)
+            check(abs(ff - 692.8) <= 692.8 * 0.02, 'Not matched: %s period 80 pitch %.1f Hz (692.8 Hz)' % (names[lvl], ff))
+            res[lvl] = (f, hf, cost, sps, ff)
     check(res[2][1] < res[1][1], 'Not resampled cleanly: Standard high-frequency ratio %.3f, Minimum %.3f' % (res[2][1], res[1][1]))
     check(res[3][1] < res[2][1], 'Not filtered: Maximum high-frequency ratio %.3f, Standard %.3f' % (res[3][1], res[2][1]))
-    return '; '.join('%s %s%d per mille' % (names[l], ('%.1f Hz hf %.3f, ' % res[l][:2]) if l else 'silent, ', res[l][2])
-                     for l in range(4))
+    return '; '.join('%s %s%d per mille, period 80 %.0f samples/s%s' % (names[l], ('%.1f Hz hf %.3f, ' % res[l][:2]) if l else 'silent, ',
+                     res[l][2], res[l][3], (' %.1f Hz' % res[l][4]) if l else '') for l in range(4))
 
 
 def tone(path):
@@ -1254,7 +1347,9 @@ def t_traps(args, d):
     (analysis/gap-plan.md G5a, cart/cart.S aline_hook): eight writes made sites, each right by the cells it wrote (a plain
     register, INTENA through custom_write, word, long, immediate, an address register, a d16(As) source word and long
     (G5b), the CCR, RAM, supervisor mode),
-    counted, on VBR 0 too (slot $28 guarded) with another A-line word passed on to the handler at $28, put back; after a SERPER write on the Mac ROM start (console on
+    counted, on VBR 0 too (slot $28 guarded) with another A-line word passed on to the handler at $28, put back; CIA-B's TOD read
+    HI, MID, LO across 16 carries on the Amiga table and on VBR 0 at IPL 5 and 7: no value below the one before (the 8520's read
+    latch, vecs.c tod_hi; analysis/gap-plan.md P10); after a SERPER write on the Mac ROM start (console on
     SCC channel B) the program goes on (devices/serial.c macser_irq, Tx IP reset by RR0)"""
     import re
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'traptest'), 'c/traptest')], ['traptest'])
@@ -1287,6 +1382,14 @@ def t_traps(args, d):
         check(m, 'Not run: traptest CIA-B TB poll after a gap')
         check(m.group(1) != '-', 'Not timed: traptest busy loop (CIA-B TB did not count at IPL 7)')
         check(m.group(1) == 'y', 'Not seen: CIA-B TB below $3000 after a 52 ms gap (the gap counted in one step past 0)')
+        m = q.wait_log(r'\[traptest\] TOD read across carries \(CIA-B HI, MID, LO\): Amiga table at IPL 5 (\d+) carries, (\d+) below the read before; '
+                       r'VBR 0 at IPL 5 (\d+) carries, (\d+) below; VBR 0 at IPL 7 (\d+) carries, (\d+) below', 60)
+        check(m, 'Not run: traptest TOD read across carries')
+        tod = [(w, int(m.group(2 * i + 1)), int(m.group(2 * i + 2))) for i, w in enumerate(('on the Amiga table', 'on VBR 0 at IPL 5', 'on VBR 0 at IPL 7'))]
+        bad = ['%s %d carries' % (w, c) for w, c, n in tod if c < 16]
+        check(not bad, 'Not counted: CIA-B TOD %s (16 wanted)' % ', '.join(bad))
+        bad = ['%s %d' % (w, n) for w, c, n in tod if n]
+        check(not bad, 'Not latched: CIA-B TOD values below the read before (a carry between the reads; vecs.c tod_hi) %s' % ', '.join(bad))
         m = q.wait_log(r'\[traptest\] MOVE16 into the custom page: (\w), TAS there: (\w); into page 0: (\w), TAS there: (\w); long across into the custom page: (\w); TAS on the custom page on VBR 0: (\w); MOVEM.W of ICR: TB seen (\w), cleared (\w)', 30)
         check(m, 'Not run: traptest fault contract steps (MOVE16, TAS, misaligned, MOVEM)')
         p1 = ['MOVE16 into the custom page', 'TAS on the custom page', 'MOVE16 into page 0', 'TAS on page 0',
@@ -1314,7 +1417,7 @@ def t_traps(args, d):
         time.sleep(3)
         no_bad(q)
         use = istack_use(q)
-    return ('interrupt stack deepest %s bytes; ' % use) + 'IPL after the instruction that trapped twice: 0; LOF with LACE: both values; %d bytes below sp for a trapped write; ICR cleared by a read; level 6 handler at IPL 6; CIA timers count at IPL 6-7; timer window seen after a gap; MOVE16, TAS, a long across a page start, MOVEM.W of ICR right; M bit right at the start and in user mode (16 of 16); Line-A sites right (16 checks)' % below
+    return ('interrupt stack deepest %s bytes; ' % use) + 'IPL after the instruction that trapped twice: 0; LOF with LACE: both values; %d bytes below sp for a trapped write; ICR cleared by a read; level 6 handler at IPL 6; CIA timers count at IPL 6-7; timer window seen after a gap; MOVE16, TAS, a long across a page start, MOVEM.W of ICR right; M bit right at the start and in user mode (16 of 16); Line-A sites right (16 checks); TOD read across 16 carries in each of three modes: none below the read before' % below
 
 
 def wt_grad(over):
@@ -1409,6 +1512,10 @@ def t_vbr0(args, d):
         check(m.group(1) == 'y', 'Not 0: VBR read back after MOVEC 0')
         check(m.group(2) == 'y', 'Not taken: TRAP #0 with the supervisor stack in page 0')
         check(m.group(4) == 'y', 'Not passed on: an A-line word that is no Line-A site, to the handler written at $28 (cart/cart.S aline_hook)')
+        c = q.wait_log(VBRTEST_CELLS, 30)
+        check(c, 'Not shown: the cells vbrtest reads')
+        before, during, after = vbrtest_cells(c)
+        check(before == during == after, 'Changed with no program records: the cells during VBR 0 (%s, %s, %s)' % (before, during, after))
         check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench after vbrtest')
         time.sleep(3)
         no_bad(q)
@@ -2152,7 +2259,8 @@ def t_lib040(args, d):
     "Programs that take the MMU"). Run 1: LIBS:68040.library 44.2 of the OS 3.9 CD (Extras/Libs): its MMU probe
     answered once (heartbeat "mmuprobe 01"), nothing refused, HWProbe FPU finds it loaded, the Workbench up.
     Run 2: MMULib's 68040.library 47.1 and mmu.library (MMULib.lha): SetPatch's 68040.library and mmu.library
-    (opened by a program, C:OpenMMU) refused ("[mmu] not started" twice, heartbeat "mmuref 02") with the alert on screen, HWProbe FPU
+    (opened by a program, C:OpenMMU) refused ("[mmu] not started" twice, heartbeat "mmuref 02") with the alert on screen, its
+    text read back (alert_text: the IdString up to its first ')' and ires_txt's two lines), HWProbe FPU
     finds no 68040.library, the Workbench up; no Alert or exception in either run"""
     l442, l471, lmmu = (os.path.join(d, n) for n in ('68040_44.2.library', '68040_47.1.library', 'mmu.library'))
     iso_raw_file(OS39_CD, 'OS-Version3.9/Extras/Libs/68040.library', l442)
@@ -2182,13 +2290,24 @@ def t_lib040(args, d):
         sargs = ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False)
         with Q.Qemu('lib040_' + run, rd, sargs, bios=False, console='A') as q:
             if run == '47':
-                m = q.wait_log(r'\[mmu\] not started, writes the MMU registers: ([^\n]*)', 120)
-                check(m and '68040.library 47.1' in m.group(1), 'Not refused: MMULib\'s 68040.library (%s)' % (m.group(0) if m else 'no "[mmu]" line'))
-                time.sleep(3)
-                w, h, px = q.screendump(os.path.join(rd, 'alert.ppm'))
-                cols = collections.Counter(bytes(px[i:i + 3]) for i in range(0, len(px), 3))
-                amber = cols.get(bytes((255, 170, 34)), 0)     # 3.1 intuition alert.c 198, 208: colour 0 = 1,1,1, colour 1 = 15,10,2 (amber: recoverable)
-                check(len(cols) == 2 and amber > w * h // 10, 'Not on screen: the recoverable alert (colours %s)' % cols.most_common(3))
+                # each refusal's alert 3 s after its "[mmu]" line: the module's IdString up to its first ')' and the two
+                # lines of cart/vecs.c ires_txt
+                at = 0
+                for name, shot in (('68040.library 47.1', 'alert.ppm'), ('mmu.library 47.', 'alert_mmu.ppm')):
+                    m = q.wait_log(r'\[mmu\] not started, writes the MMU registers: ([^\n]*)', 120, start=at)
+                    check(m and m.group(1).startswith(name), 'Not refused: MMULib\'s %s (%s)' % (name.split()[0], m.group(0) if m else 'no "[mmu]" line'))
+                    at = m.end()
+                    time.sleep(3)
+                    img = q.screendump(os.path.join(rd, shot))
+                    w, h, px = img
+                    cols = collections.Counter(bytes(px[i:i + 3]) for i in range(0, len(px), 3))
+                    amber = cols.get(bytes((255, 170, 34)), 0)     # 3.1 intuition alert.c 198, 208: colour 0 = 1,1,1, colour 1 = 15,10,2 (amber: recoverable)
+                    check(len(cols) == 2 and amber > w * h // 10, 'Not on screen: the recoverable alert for %s (colours %s)' % (name.split()[0], cols.most_common(3)))
+                    want = [m.group(1)[:m.group(1).index(')') + 1][:76],
+                            "takes over the MMU and was not started: the Mac's I/O needs the MMU.",
+                            '68040.library 37.30 (Workbench 3.1) and 44.2 (OS 3.5, 3.9) work.']
+                    got = alert_text(img, (0x0E, 0x1C, 0x2A))
+                    check(got == want, 'Not the alert text for %s: read %s' % (name.split()[0], got))
             check(q.wait_log(r'lib040 done', 300), 'Not finished: HWProbe FPU (no "lib040 done")')
             check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench (no "SetSwitch on", run %s)' % run)
             check(q.wait_log(r'\[hb\] ', 30, start=q.log().index('lib040 done')), 'Not found: a heartbeat after the run')
@@ -2393,7 +2512,9 @@ def fsck_hfs(img):
 
 def t_cdfs(args, d):
     """CD0: on the handler of Mac and CD volumes: an ISO 9660 disc with Joliet names made by hdiutil, read in
-    full; a second disc and an HFS disc after medium changes; a Mac volume without the WRITE option"""
+    full; a second disc and an HFS disc after medium changes; a Mac volume without the WRITE option; CD0:'s
+    handler ended (ACTION_DIE), started again by the next use, the HFS disc read again and a medium change
+    followed"""
     t1, t2 = os.path.join(d, 'tree1'), os.path.join(d, 'tree2')
     fs_make_tree(t1, 1); fs_make_tree(t2, 2, many=5)
     cd1, cd2, cd3, mac = (os.path.join(d, n) for n in ('cd1.iso', 'cd2.iso', 'cd3.hda', 'mac.hda'))
@@ -2404,7 +2525,8 @@ def t_cdfs(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'fstest'), 'c/fstest')],
                    ['fstest TREE CD0: SYS:cd1.txt', 'fstest TREE MAC1: SYS:mac.txt', 'fstest STRESS MAC1:x 1 5',
                     'fstest WAIT Second: 120', 'fstest TREE Second: SYS:cd2.txt',
-                    'fstest WAIT HFSDisc: 120', 'fstest TREE HFSDisc: SYS:cd3.txt'])
+                    'fstest WAIT HFSDisc: 120', 'fstest TREE HFSDisc: SYS:cd3.txt',
+                    'fstest DIE CD0:', 'fstest TREE CD0: SYS:cd4.txt', 'fstest WAIT First: 120'])
     fs_install(hdf)
     with Q.Qemu('cdfs', d, fs_args(hdf) + scsi(2, mac, snapshot=False) + cdrom(3, cd1), bios=False, console='A') as q:
         check(q.wait_log(r'\[fstest\] tree CD0:: \d+ objects, \d+ bytes, 0 problems', 240), 'Not read: the first disc on CD0:')
@@ -2413,14 +2535,20 @@ def t_cdfs(args, d):
         check(q.wait_log(r'\[fstest\] tree Second:: \d+ objects, \d+ bytes, 0 problems', 200), 'Not read: the second disc after the medium change')
         q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd3)
         check(q.wait_log(r'\[fstest\] tree HFSDisc:: \d+ objects, \d+ bytes, 0 problems', 200), 'Not read: the HFS disc after the medium change')
+        m = q.wait_log(r'\[fstest\] die CD0:: ([^\n]*)', 60)
+        check(m and m.group(1).startswith('done'), 'Not ended: the handler of CD0: (ACTION_DIE: %s)' % (m.group(1) if m else 'no answer'))
+        check(q.wait_log(r'\[fstest\] tree CD0:: \d+ objects, \d+ bytes, 0 problems', 120, start=m.end()), 'Not read: the HFS disc on the handler started again')
+        q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd1)
+        check(q.wait_log(r'\[fstest\] found: First:', 200), 'Not followed: a medium change on the handler started again')
         time.sleep(2)
         no_bad(q)
     fs_same(fs_host_tree(t1, False), fs_listing(fs_get(hdf, d, 'cd1.txt'), False), 'the first disc (Joliet names, checksums)')
     fs_same(fs_host_tree(t2, False), fs_listing(fs_get(hdf, d, 'cd2.txt'), False), 'the second disc')
     h = fs_host_tree(t1, False)
     fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd3.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc')
+    fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd4.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc on the handler started again')
     fs_same({'one': h['one']}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'mac.txt'), False).items() if not k.startswith('Desktop')}, 'the Mac volume')
-    return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE'
+    return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again'
 
 
 def t_macvol(args, d):
@@ -2905,13 +3033,25 @@ RAM_IMAGES = ('rom', 'bench', 'release', 'aros', 'macfs')
 
 
 RECORDS = ('; program records of the records test (tests/run.py t_records)\n'
-           'Turrican2.slave   Display Updates=Every Second Frame, Paula=Minimum ; a comment\n'
+           'Turrican2.slave   Display Updates=Every Second Frame, Paula=Maximum ; a comment\n'
            '"Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled\n'
-           'vbrtest  paula = maximum,  display   updates=every frame, chip set=aga, move16=enabled\r\n'
+           'vbrtest  paula = disabled,  display   updates=every frame, chip set=ocs, move16=disabled\r\n'
            'Speedball.slave Display Updates=Every Third Frame\n')
-RECORDS_WANT = ['Line 2: Turrican2.slave Display Updates=Every Second Frame, Paula=Minimum',
+RECORDS_WANT = ['Line 2: Turrican2.slave Display Updates=Every Second Frame, Paula=Maximum',
                 'Line 3: "Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled',
-                'Line 4: vbrtest Paula=Maximum, Display Updates=Every Frame, Chip Set=AGA, MOVE16=Enabled']
+                'Line 4: vbrtest Paula=Disabled, Display Updates=Every Frame, Chip Set=OCS, MOVE16=Disabled']
+# the takeover (cart/vbr.c rec_take): the cells bench/vbrtest reads (Display Updates, Paula, Chip Set, MOVE16) at the
+# -kernel bench's boot (render_div 1, Paula Minimum, the AGA build, MOVE16 on) and with each record
+RECORDS_BOOT = [1, 1, 2, 0]
+RECORDS_TAKE = [('WHDLoad Turrican2.Slave PRELOAD NoVBRMove', 'y', 'Turrican2.Slave', 2, 2, [2, 3, 2, 0]),
+                ('vbrtest', 'n', 'vbrtest', 4, 4, [1, 0, 0, 1])]
+VBRTEST_CELLS = r'\[vbrtest\] cells before (\w+) (\w+) (\w+) (\w+), during (\w+) (\w+) (\w+) (\w+), after (\w+) (\w+) (\w+) (\w+)'
+
+
+def vbrtest_cells(m):
+    """the cells of a "[vbrtest] cells" line: before, during VBR 0, after the return"""
+    v = [int(x, 16) for x in m.groups()]
+    return v[0:4], v[4:8], v[8:12]
 RECORDS_BAD = 'Not taken: ENV:Records line 5 (unknown value "Every Third Frame" of Display Updates (Every Frame, Every Second Frame))'
 
 
@@ -2920,13 +3060,18 @@ def t_records(args, d):
     its line into S:Startup-Sequence after the Assign of ENV:; ENVARC:Records with three records (a comment, a key in
     quotes, words in any case with runs of spaces, a CR LF line end) and a bad line; after the boot LoadRecords has
     named the bad line on the extension's console and HWProbe RECORDS lists the three as written; then from
-    S:User-Startup an ENV:Records of one record and LoadRecords again: HWProbe RECORDS lists that one (the table
-    replaced, the old one freed); Workbench, no [alert]/[exc]"""
-    us = ['MakeDir S:Probe', 'HWProbe RECORDS QUIET', 'Echo >ENV:Records "Other.slave Paula=Disabled"', 'C:LoadRecords',
+    S:User-Startup the takeover (cart/vbr.c rec_take): bench/vbrtest as C:WHDLoad with a Slave name that has a
+    record (its MOVEC rerouted, VBR 0 virtual) and as C:vbrtest, the command name of a record (VBR 0 for the CPU,
+    found by the tick): the cells hold the record's values during VBR 0 and the boot's after the return, the console
+    names each record applied and the return; then an ENV:Records of one record and LoadRecords again: HWProbe RECORDS
+    lists that one (the table replaced, the old one freed); Workbench, no [alert]/[exc]"""
+    us = ['MakeDir S:Probe', 'HWProbe RECORDS QUIET'] + [c for c, *_ in RECORDS_TAKE] + [
+          'Echo >ENV:Records "Other.slave Paula=Disabled"', 'C:LoadRecords',
           'HWProbe RECORDS TO=S:Probe/Records2.txt QUIET', 'HWProbe ECHO records done']
     rec = os.path.join(d, 'Records')
     with open(rec, 'w', newline='') as f: f.write(RECORDS)
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records')], us)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records'),
+                             (os.path.join(OUT, 'vbrtest'), 'c/WHDLoad'), (os.path.join(OUT, 'vbrtest'), 'c/vbrtest')], us)
     sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
     ss = os.path.join(d, 'Startup-Sequence')
     sh([XDF, hdf, 'read', 's/Startup-Sequence', ss])
@@ -2942,6 +3087,21 @@ def t_records(args, d):
         no_bad(q)
         log = q.log('A')
     check(RECORDS_BAD in log, 'Not named on the console: the bad line (%r)' % RECORDS_BAD)
+    runs = list(re.finditer(r'\[vbrtest\] VBR read 0: \w, trap on a page-0 stack: \w, MOVEC rerouted: (\w)', log))
+    cells = [vbrtest_cells(m) for m in re.finditer(VBRTEST_CELLS, log)]
+    check(len(runs) == len(RECORDS_TAKE) and len(cells) == len(RECORDS_TAKE),
+          'Not run: vbrtest %d times (%d results, %d cell lines)' % (len(RECORDS_TAKE), len(runs), len(cells)))
+    took = []
+    for (cmd, rer, key, line, n, want), m, (before, during, after) in zip(RECORDS_TAKE, runs, cells):
+        check(m.group(1) == rer, 'Not %s: the MOVEC to VBR of "%s"' % ('rerouted' if rer == 'y' else 'left to the CPU', cmd))
+        check(before == RECORDS_BOOT, 'Not the boot\'s: the cells before "%s" (%s)' % (cmd, before))
+        check(during == want, 'Not the record\'s: the cells during VBR 0 of "%s" (%s, want %s)' % (cmd, during, want))
+        check(after == RECORDS_BOOT, 'Not the boot\'s again: the cells after the return of "%s" (%s)' % (cmd, after))
+        said = '[vecs] program record %s (ENV:Records line %d): %d settings at the takeover' % (key, line, n)
+        check(said in log, 'Not on the console: %r' % said)
+        took.append('%s %s' % (key, '/'.join(map(str, during))))
+    check(log.count("[vecs] program record: the boot's values back at the return") == len(RECORDS_TAKE),
+          'Not %d: "the boot\'s values back" lines on the console' % len(RECORDS_TAKE))
     check(log.count('Not taken: ENV:Records') == 1, 'Not one: "Not taken" lines on the console (%d)' % log.count('Not taken: ENV:Records'))
     rep = {}
     for n in ('Records.txt', 'Records2.txt'):
@@ -2960,7 +3120,9 @@ def t_records(args, d):
     lr = open(os.path.join(OUT, 'LoadRecords'), 'rb').read()
     check(b'aosmac' not in lr.lower(), 'Found: "aosmac" in C:LoadRecords')
     os.remove(hdf)
-    return '3 records listed as written, the bad line named (line 5), the table replaced by a second run'
+    return ('3 records listed as written, the bad line named (line 5); at the takeover %s (cells Display Updates/Paula/'
+            'Chip Set/MOVE16), the boot\'s %s after each return; the table replaced by a second run'
+            % (', '.join(took), '/'.join(map(str, RECORDS_BOOT))))
 
 
 def hunk_mem(path):
