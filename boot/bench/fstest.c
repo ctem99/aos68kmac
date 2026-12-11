@@ -9,6 +9,8 @@
  *   fstest WAIT <path> <seconds>                 waits until <path> can be locked (a volume after a disc change)
  *   fstest NOTIFY <dir>                          StartNotify with a signal on a file of <dir> (written, then
  *                                                seen) and on <dir> itself (the file deleted, then seen)
+ *   fstest DIE <device>                          ACTION_DIE to the device's handler (dos/dosextens.h): the
+ *                                                handler ends; the next use of the device starts it again
  * No requester is shown for a volume that is not there (pr_WindowPtr -1).
  * One hunk with RELOC32 (bench/hwprobe/hwprobe.ld, p96/elf2hunk.py). Structure offsets: dos/dos.h
  * (FileInfoBlock, DateStamp). */
@@ -318,6 +320,15 @@ int main_c(const char *args, u32 len)
 		say("[fstest] read "); say(a1); say(": "); num(n); say(" bytes, error "); num((u32)err); say(", "); num(t0 * 20); say(" ms\n");
 		return err ? 20 : 0;
 	}
+	if (same(cmd, "DIE")) {
+		/* DeviceProc (-174), then DoPkt (-240) with d1 = port, d2 = ACTION_DIE (5); lvo() leaves d4-d7, the
+		 * arguments ACTION_DIE does not take */
+		u32 port = D(-174, a1, 0, 0), res = 0;
+		s32 err = 0;
+		if (port) { res = D(-240, port, 5, 0); err = IoErr(); }
+		say("[fstest] die "); say(a1); say(res ? ": done\n" : ": not done, error "); if (!res) { num((u32)err); say("\n"); }
+		return res ? 0 : 20;
+	}
 	if (same(cmd, "WAIT")) {
 		u32 l = 0;
 		for (i = number(a2) * 2; i && !(l = Lock(a1, -2)); i--) Delay(25);
@@ -349,6 +360,6 @@ int main_c(const char *args, u32 len)
 		say(ok == 2 ? "[fstest] notify passed\n" : "[fstest] notify FAILED\n");
 		return ok == 2 ? 0 : 20;
 	}
-	say("[fstest] usage: fstest STRESS <dir> <seed> <ops> [<bytes>] | TREE <path> <file> | READ <file> | WAIT <path> <seconds>\n");
+	say("[fstest] usage: fstest STRESS <dir> <seed> <ops> [<bytes>] | TREE <path> <file> | READ <file> | WAIT <path> <seconds> | NOTIFY <dir> | DIE <device>\n");
 	return 20;
 }
