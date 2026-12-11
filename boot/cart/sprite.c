@@ -52,7 +52,8 @@ static struct spr S[8];
 static int fwb;                       /* bytes per DMA data word of this frame (FMODE bits 3-2) */
 u8 spr_arm;                           /* chip.c: sprites armed by CPU writes (bit n = sprite n) */
 u16 spr_clx;                          /* collisions found in the frame being rendered */
-static u16 sv[MAXW + 64];             /* per playfield pixel: 2 bits per sprite (sprite n at bits 2n) */
+u16 *spr_sv;                          /* MAXW + 64 per playfield pixel: 2 bits per sprite (sprite n at bits 2n), 0 between
+                                       * calls; in exec memory (vecs.c rnd_alloc: struct rtab sv), set before the first */
 static u16 coltab[256];               /* sprite bits -> CLXDAT sprite/sprite bits 9-14 */
 static u8 grptab[256];                /* sprite bits -> groups 0-3 as CLXDAT bits 1-4 */
 
@@ -190,6 +191,7 @@ u32 spr_sig(int m)
 int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int pw, u16 con2, u16 con4, u16 clx, u16 clx2,
                int dpf, u8 bplam, int col, u16 *px, u8 *pc, int max)
 {
+	u16 *const sv = spr_sv;
 	int n, k, xmin = MAXW, xmax = -1, unit = 4 >> res, cnt = 0;
 	int p1 = con2 & 7, p2 = (con2 >> 3) & 7, pf2pri = (con2 & 0x40) != 0;
 	u8 colmask = (u8)(0x55 | ((clx & 0x8000) ? 0x80 : 0) | ((clx & 0x4000) ? 0x20 : 0) | ((clx & 0x2000) ? 0x08 : 0) | ((clx & 0x1000) ? 0x02 : 0));
@@ -292,6 +294,7 @@ void spr_bplcol(const u8 *L, int w, u8 bplam, u16 clx, u16 clx2, int step)
  * window's closed part [g0, g1) by its first pixel). Returns the number of sprite pixels. */
 int spr_ecs_shres(int m, u8 *L, int w, int g0, int g1, int x0, u16 con2, u16 clx, int col, u16 *px, u8 *pc, int max)
 {
+	u16 *const sv = spr_sv;
 	int n, k, hmin = MAXW, hmax = -1, nh = w >> 1, cnt = 0, p2 = (con2 >> 3) & 7;
 	u8 colmask = (u8)(0x55 | ((clx & 0x8000) ? 0x80 : 0) | ((clx & 0x4000) ? 0x20 : 0) | ((clx & 0x2000) ? 0x08 : 0) | ((clx & 0x1000) ? 0x02 : 0));
 	u8 en = (u8)((clx >> 6) & 63), mv = (u8)(clx & 63 & (clx >> 6)), vis = (u8)(p2 >= 2 ? 0xFF : p2 ? 0x0F : 0);
