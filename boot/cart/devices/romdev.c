@@ -10,7 +10,7 @@
  * pages (0: none, the AROS ROM and every later start): the bits of the 4 KB pages of $F80000-$FFFFFF (bit i of
  * pages[i / 32]: $F80000 + 4 KB * i) that lie wholly inside a hidden module, from its RomTag to its rt_EndSkip, when its
  * rt_Init lies there too (the 3.1 bootmenu's code lies in syscheck's range: none of it); a page that holds another
- * module's RomTag or rt_Init is left out. vecs.c ks_free gives these pages to fast RAM.
+ * module's RomTag or rt_Init is left out. vecs.c give_pages gives these pages to fast RAM.
  *
  * Sources: exec/resident.h (struct Resident: rt_MatchWord $4AFC, rt_MatchTag +2, rt_EndSkip +6, rt_Name +14,
  * rt_Init +22). */

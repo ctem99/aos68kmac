@@ -1341,7 +1341,8 @@ ULONG            i;
  * $40800000 + $0A) with caches, MMU and VBR as at a reset and low memory $0-$FFFF cleared, so that
  * the ROM starts cold; stage 2 then runs the Mac part of the check before AmigaOS starts.
  * The MMU goes off as stage 2's takeover turned it on (stage2.S mmu_switch), backwards: tables built
- * in the boot tables' area (../../memmap.h; only a ColdReboot uses them, and none follows) map the
+ * in the boot tables' area (../../memmap.h; only a ColdReboot uses them, and none follows; written
+ * where the full tables map it, its fast RAM address when it is lent: mm_boot_w) map the
  * handoff page at $F7F000 and at its physical address. bm_macrestart copies the switch to the handoff
  * page's MM_STUB and jumps there; the switch loads those tables, goes on at the page's physical
  * address and turns translation off. Then the ROM's vectors, saved by stage 2 at MM_ROMVEC, go back to
@@ -1454,7 +1455,7 @@ struct mm_tab t;
     puts_("[bootmenu] Full Check: Mac restart\n");
     b = rec[3];                                 /* struct mm_rec block: the block's physical address */
     page = b + (MM_HANDOFF - MM_BLOCK);
-    mm_tab_init(&t,MM_BOOT_TAB,b + (MM_BOOT_TAB - MM_BLOCK),MM_FULL_TAB - MM_BOOT_TAB);
+    mm_tab_init(&t,mm_boot_w((const struct mm_rec *)rec),b + (MM_BOOT_TAB - MM_BLOCK),MM_FULL_TAB - MM_BOOT_TAB);
     mm_map(&t,MM_HANDOFF,page,0x1000,MM_WT);
     mm_map(&t,page,page,0x1000,MM_WT);
     bm_rs[0] = t.p;

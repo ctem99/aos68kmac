@@ -87,7 +87,7 @@ static int ram_addr(u32 a)
 	return 0;
 }
 int vecs_ram_addr(u32 a) { return ram_addr(a); }          /* crash.c, diagrun.c */
-/* a lies in RAM a program can own (memmap.h extents MMX_CHIP, MMX_FAST, MMX_EXT, as far as the full
+/* a lies in RAM a program can own (memmap.h extents MMX_CHIP, MMX_FAST, MMX_EXT, MMX_LENT, as far as the full
  * tables map them): not the block, its read-only view at its own physical address (MMX_VIEW), the
  * chip RAM mirror or the zero page behind unused addresses (vbr.c vbr_whd_patch) */
 int vecs_prog_ram(u32 a)
@@ -95,7 +95,7 @@ int vecs_prog_ram(u32 a)
 	u32 i, k;
 	for (i = 0; i < MREC->n; i++) {
 		k = MREC->x[i].kind;
-		if ((k == MMX_CHIP || k == MMX_FAST || k == MMX_EXT) && a - MREC->x[i].log < mmu_mapped[i]) return 1;
+		if ((k == MMX_CHIP || k == MMX_FAST || k == MMX_EXT || k == MMX_LENT) && a - MREC->x[i].log < mmu_mapped[i]) return 1;
 	}
 	return 0;
 }
@@ -1159,32 +1159,54 @@ static COLD int boot_tables(struct mm_rec *r)
 	return 0;
 }
 
-/* The Kickstart pages of the modules romdev.c switches off (romdev_patch's pages), given to fast RAM at the first
- * start of a Mac boot (memmap.h mm_ksgive): the layout record takes them, from which resident init builds the full
- * tables and fast RAM (add_fast_ram) and a relayout its boot tables; the boot tables are built again from it at once,
- * with the zero page there, so that a ColdReboot, which goes back to them, reads zeros there and not the fast RAM. The
- * record keeps them across a ColdReboot. Kickstart's checksum (ks_checksum) and exec's sum at a ColdReboot read those
- * zeros: the zero page is clear then (stage 2 clears the block, mmu_enable the page, which the full tables keep read
- * only up to the reset; exec's first write to a page with nothing behind it, "move.b #1,$DA8000", comes after the
- * sum and after this hook). */
-static const char ks_noroom[] = "[vecs] Kickstart pages kept: no extent left";
-static COLD void ks_free(const u32 *pages)
+/* Pages of the block given to fast RAM at the first start of a Mac boot (memmap.h mm_give, give[]): the Kickstart pages
+ * of the modules romdev.c switches off (romdev_patch's pages) and the boot tables, lent when exec's GoAway, the end of
+ * ColdReboot and of CrashReset (a dead-end Alert()), is cart.S goaway (patch_goaway; not the AROS ROM), which builds
+ * them again first (boot_rebuild). The layout record takes them, from which resident init builds the full tables and
+ * fast RAM (add_fast_ram) and a relayout its boot tables; the boot tables are built again from it at once, with the
+ * zero page at the Kickstart pages, so that a ColdReboot, which goes back to them, reads zeros there and not the fast
+ * RAM. The record keeps them across a ColdReboot. Kickstart's checksum (ks_checksum) and exec's sum at a ColdReboot
+ * read those zeros: the zero page is clear then (stage 2 clears the block, mmu_enable the page, which the full tables
+ * keep read only up to the reset; exec's first write to a page with nothing behind it, "move.b #1,$DA8000", comes
+ * after the sum and after this hook). */
+static const char give_noroom[] = "[vecs] pages of the block kept: no extent left";
+static COLD void give_pages(const u32 *pages)
 {
 	struct mm_rec *r = MREC;
 	u32 i, n;
-	for (i = 0; i < 4; i++) r->ksfree[i] = pages[i];
-	if ((n = mm_ksgive(r)) == MM_KSFULL) {
-		for (i = 0; i < 4; i++) r->ksfree[i] = 0;
-		puts_(ks_noroom); puts_("\n");
+	for (i = 0; i < 8; i++) if (r->give[i]) return;          /* given already (the record of an earlier start) */
+	for (i = 0; i < 8; i++) r->give[i] = pages[i];
+	if (!(n = mm_give(r))) return;
+	if (n == MM_GIVEFULL) {
+		for (i = 0; i < 8; i++) r->give[i] = 0;
+		puts_(give_noroom); puts_("\n");
 		return;
 	}
 	boot_tables(r);          /* fits: stage 2 built this layout's boot tables but for these pages, in the smaller area */
-	puts_("[vecs] Kickstart pages given to fast RAM: "); dec_(n); puts_("\n");
+	puts_("[vecs] pages given to fast RAM: "); dec_(n); puts_("\n");
+}
+
+/* cart.S goaway (ColdReboot, CrashReset): IPL 7, the data cache pushed and off, on istack (the stack of the caller may
+ * lie in the lent pages). The boot tables lent to fast RAM (memmap.h mm_give, MMX_LENT) built again in their pages,
+ * through the full tables (their root loaded: a program may have put tables of its own in, which map goaway's code but
+ * need not map the lent pages), their root left in the record for goaway; the tables in use are never written.
+ * lent_on: add_fast_ram found the lent pages mapped, the full tables are on; before that the boot tables are as built.
+ * A floppy image kept across the ColdReboot never lies there: it (901,120 bytes) does not fit in their 16 KB. */
+static u32 lent_on;
+COLD void boot_rebuild(void)
+{
+	struct mm_rec *r = MREC;
+	struct mm_tab t;
+	if (!lent_on) return;
+	__asm__ volatile("movec %0, %%srp\n\tpflusha\n\tnop" :: "d"(MM_BPHYS(r, MM_FULL_TAB)) : "memory");
+	mm_tab_init(&t, mm_boot_w(r), MM_BPHYS(r, MM_BOOT_TAB), MM_FULL_TAB - MM_BOOT_TAB);
+	mm_build(&t, r, 0, 0, MM_CB);    /* fits: this layout's boot tables were built there before */
 }
 
 /* A ColdReboot after the chip RAM size or the Picasso96 memory changed (Memory Options, HWINFO[17]
  * bits 29-31, HWX[7] bits 0-2): the same
- * RAM laid out again around the block where it is (memmap.h MMP_FIXED). The new boot tables are
+ * RAM laid out again around the block where it is (memmap.h MMP_FIXED), the pages given to fast RAM
+ * given again. The new boot tables are
  * first built in the full tables' area, which nothing uses before resident init, and switched to;
  * then in their own area, and switched to again: the tables in use are never written. Fast RAM moves,
  * so floppy images kept across the ColdReboot are not kept (they come back from their SCSI disks). */
@@ -1201,8 +1223,8 @@ static void relayout(u32 chip, u32 p96)
 	par.chip = chip; par.p96 = p96; par.place = MMP_FIXED; par.arg = r->block; par.rlo = r->rlo; par.rhi = r->rhi;
 	par.fb_lo = r->fb_lo; par.fb_hi = r->fb_hi; par.romx = (r->flags & MMF_ROMX) != 0;
 	if (mm_layout(&relaid, r->ck, (int)r->nck, &par)) { puts_("[vecs] chip RAM size does not fit this RAM: layout kept\n"); return; }
-	for (i = 0; i < 4; i++) relaid.ksfree[i] = r->ksfree[i];    /* the Kickstart pages given to fast RAM stay given */
-	if (mm_ksgive(&relaid) == MM_KSFULL) { puts_(ks_noroom); puts_(": layout kept\n"); return; }
+	for (i = 0; i < 8; i++) relaid.give[i] = r->give[i];        /* the pages given to fast RAM stay given */
+	if (mm_give(&relaid) == MM_GIVEFULL) { puts_(give_noroom); puts_(": layout kept\n"); return; }
 	if (boot_tables(&relaid)) return;
 	for (i = 0; i < sizeof relaid / 4; i++) {        /* through a register: chkautoinc.py */
 		u32 v = ((u32 *)&relaid)[i];
@@ -1277,7 +1299,7 @@ COLD void vecs_early(void)
 	}
 	{
 		int n, ni, np, aros = *(volatile u32 *)(MM_KS + 0x18) == 0x41524F53u;   /* the AROS ROM ("AROS" at $F80018) */
-		u32 na;
+		u32 na, pg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 		/* Start exec the way a cold boot does: on the boot tables (no write protection: custom-chip
 		 * writes are trapped only from vecs_init's mmu_enable), VBR 0 (above). ColdReboot's RESET
 		 * instruction leaves the MMU and VBR as they were; with the full tables exec's first
@@ -1318,13 +1340,13 @@ COLD void vecs_early(void)
 			ASC[0x801] = 0;
 			(void)ASC[0x804];
 		}
-		if (romdev_patch) {
-			u32 pg[4] = { 0, 0, 0, 0 };
-			romdev_patch(cart_restart || aros || MREC->magic != MM_MAGIC ? 0 : pg);
-			if (pg[0] | pg[1] | pg[2] | pg[3]) ks_free(pg);
-		}
+		if (romdev_patch) romdev_patch(cart_restart || aros || MREC->magic != MM_MAGIC ? 0 : pg + MM_KS_PG / 32);
 		cpu_rom_restore();       /* CPU Options: exec's AttnFlags reads as Kickstart has them (m68k.c) */
-		if (patch_goaway()) puts_("[vecs] ColdReboot/CrashReset: IPL 7, data cache pushed and off before RESET\n");
+		if (patch_goaway()) {    /* found unpatched: the first start (give_pages) */
+			puts_("[vecs] ColdReboot/CrashReset: IPL 7, data cache pushed and off before RESET\n");
+			pg[MM_LENT_PG / 32] |= MM_LENT_BITS;
+		}
+		if (!cart_restart && MREC->magic == MM_MAGIC) give_pages(pg);
 		/* the AROS ROM ("AROS" at $F80018; stage 2 changed its code, stage2.c aros_fix): SERDATR with TBE and TSRE (Paula
 		 * at rest), as its DebugPutChar polls TBE before each character from its first line on */
 		if (aros) *(volatile u16 *)0x00DFF018 = 0x3800;
@@ -1507,7 +1529,9 @@ static COLD void install_diag(void)
  * ranges goes on exec's list as MEMF_FAST|MEMF_PUBLIC, priority 0 (above chip -10), one AddMemList
  * (LVO -618: d0 size, d1 attributes, d2 pri, a0 base, a1 name) per contiguous range. Reserved: every
  * MemHeader exec already has (header through mh_Upper) and the floppy images kept across a
- * ColdReboot. */
+ * ColdReboot. The boot tables lent to fast RAM (memmap.h MMX_LENT, the last extent) get a list of
+ * their own at priority -6, below every other fast RAM list (exec's $C00000 memory: -5), above chip
+ * RAM (-10): taken last of the fast RAM, and before chip RAM for MEMF_ANY. */
 static const char fast_name[] = "Fast Memory";
 #define MAXRES 24
 static u32 res_lo[MAXRES], res_hi[MAXRES];
@@ -1526,11 +1550,11 @@ static int ram_mapped(u32 lo, u32 hi)            /* [lo, hi) lies in one mapped 
 #ifndef RELEASE
 void dec_(u32 v) { char b[12]; int i = 0; do { b[i++] = (char)('0' + v % 10); v /= 10; } while (v); while (i--) putc_(b[i]); }
 #endif
-static void add_mem(u32 lo, u32 size)
+static void add_mem(u32 lo, u32 size, u32 pri)
 {
 	register u32 d0 __asm__("d0") = size;
 	register u32 d1 __asm__("d1") = 0x0005;          /* MEMF_PUBLIC | MEMF_FAST */
-	register u32 d2 __asm__("d2") = 0;
+	register u32 d2 __asm__("d2") = pri;
 	register u32 a0 __asm__("a0") = lo;
 	register u32 a1 __asm__("a1") = (u32)fast_name;
 	register u32 a6 __asm__("a6") = *(volatile u32 *)4;
@@ -1571,7 +1595,7 @@ static void mi_phys(u32 lo, u32 hi, u32 k)
 	for (i = 0; i < MREC->n; i++) {
 		const struct mm_ext *x = &MREC->x[i];
 		u32 s = x->log, e = x->log + mmu_mapped[i];
-		if ((x->kind != MMX_FAST && x->kind != MMX_EXT) || e <= lo || s >= hi) continue;
+		if ((x->kind != MMX_FAST && x->kind != MMX_EXT && x->kind != MMX_LENT) || e <= lo || s >= hi) continue;
 		if (s < lo) s = lo;
 		if (e > hi) e = hi;
 		mi_part(x->phys + (s - x->log), x->phys + (e - x->log), k);
@@ -1609,11 +1633,14 @@ static void add_fast_ram(void)
 	mem_info.n = 0; mem_info.fast_max = 0; mem_info.fast_used = 0; mem_info.part_n = 0;
 	if (r->ext || ext) mi_add(EXT_LO, EXT_LO + (r->ext > ext ? r->ext : ext), ext);
 	/* the logical fast RAM ranges: extents merged where their logical addresses meet */
-	fr_n = 0;
+	fr_n = 0; lent_on = 0;
 	for (i = 0; i < r->n; i++) {
 		const struct mm_ext *x = &r->x[i];
-		if (x->kind != MMX_FAST || !mmu_mapped[i]) continue;
-		if (fr_n && fr_hi[fr_n - 1] == x->log) fr_hi[fr_n - 1] += mmu_mapped[i];
+		if (x->kind == MMX_LENT) {                   /* mapped first above 16 MB (memmap.h mm_build): whole */
+			if (mmu_mapped[i] < x->len || fr_n == MAXFR) continue;
+			lent_on = 1;
+		} else if (x->kind != MMX_FAST || !mmu_mapped[i]) continue;
+		if (fr_n && fr_hi[fr_n - 1] == x->log && !lent_on) fr_hi[fr_n - 1] += mmu_mapped[i];
 		else if (fr_n < MAXFR) { fr_lo[fr_n] = x->log; fr_hi[fr_n] = x->log + mmu_mapped[i]; fr_n++; }
 	}
 	res_n = 0;
@@ -1643,7 +1670,7 @@ static void add_fast_ram(void)
 				mi_phys(lo, lo + take, MI_FAST);
 				mi_phys(lo + take, hi, MI_NOTUSED);
 				if (take) {
-					add_mem(lo, take);
+					add_mem(lo, take, lent_on && k == fr_n - 1 ? (u32)-6 : 0);   /* the lent boot tables: the last range */
 					puts_("[vecs] fast RAM $"); hex(lo, 8); puts_("-$"); hex(lo + take - 1, 8); puts_(" ("); dec_(take >> 10); puts_(" KB)\n");
 					total += take; ranges++;
 				}
@@ -1661,7 +1688,7 @@ static void add_fast_ram(void)
 			mi_part(r->x[i].phys + (s - r->x[i].log), r->x[i].phys + r->x[i].len, MI_KICKSTART);
 		}
 	mi_part(b, MM_BPHYS(r, MM_BOOT_TAB), MI_EXTENSION);
-	mi_part(MM_BPHYS(r, MM_BOOT_TAB), MM_BPHYS(r, MM_HANDOFF), MI_MMU);
+	mi_part(MM_BPHYS(r, lent_on ? MM_FULL_TAB : MM_BOOT_TAB), MM_BPHYS(r, MM_HANDOFF), MI_MMU);
 	mi_part(MM_BPHYS(r, MM_HANDOFF), MM_BPHYS(r, MM_KS), MI_HANDOFF);
 	mi_phys(EXT_LO, EXT_LO + ext, MI_FAST);
 	mi_phys(EXT_LO + ext, EXT_HI, MI_NOTUSED);

@@ -444,7 +444,9 @@ mmu_boot:
  * JMP share a longword, as in MagicResetCode. The boot tables (../memmap.h, root in the layout
  * record at $F7FC18) replace the full tables before RESET: exec's ColdStart puts its stack in page 0
  * (TEMP_SUP_STACK) before the cartridge's early hook, and page 0 is write protected in the full
- * tables (chip.c, vbr.c vbr_guard_low). Both map the block alike, so the code here runs on. */
+ * tables (chip.c, vbr.c vbr_guard_low). Both map the block alike, so the code here runs on. The
+ * boot tables lent to fast RAM are built again first (vecs.c boot_rebuild), on istack: the stack of
+ * the caller may lie in the lent pages, and nothing returns here. */
 	.globl	goaway
 	.balignw 4, 0x4E71
 goaway:
@@ -455,8 +457,9 @@ goaway:
 	moveq	#0, %d0
 	movec	%d0, %cacr
 	nop
-	jsr	cpu_rom_reset	/* exec's AttnFlags reads as Kickstart has them (m68k.c, CPU Options); */
-				/* on the full tables, which map the stack wherever it is */
+	lea	istack + ISTACK_SIZE, %sp
+	jsr	cpu_rom_reset	/* exec's AttnFlags reads as Kickstart has them (m68k.c, CPU Options) */
+	jsr	boot_rebuild
 	move.l	0x00F7FC18, %d0		/* struct mm_rec boot_root */
 	movec	%d0, %urp
 	movec	%d0, %srp

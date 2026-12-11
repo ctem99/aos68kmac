@@ -31,7 +31,7 @@ write out): "move.w/move.l Dn/An/#imm/d16(As),..." (cart/vbr.c al_word) that the
   these need no proof of An, only the evidence that the writes go to the custom page.
 Not taken: an opcode word that is the last word of a page (aline_site refuses it), the other forms (CLR, (An) source),
 and every site in a module that cart/devices/romdev.c hides (its hidden[] names; from the RomTag to its rt_EndSkip): its
-code never runs, and the pages wholly inside it read zeros once they are fast RAM (vecs.c ks_free).
+code never runs, and the pages wholly inside it read zeros once they are fast RAM (vecs.c give_pages).
 The disassembly is tests/m68kdis.py (Python, what m68k-elf-objdump -D prints); only --check runs objdump."""
 import argparse, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
