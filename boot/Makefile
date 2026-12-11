@@ -137,8 +137,7 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
           -Wno-return-type -Wno-implicit-function-declaration -Wno-missing-braces
 
 # cart.bin: -Os for the code that runs once or seldom (crash records, diagnostics, the RomTag patch,
-# the RTC, the ADF file search, trackdisk.device's commands: a sector is a copy of longs either way), so the
-# cartridge fits below $F4DC00 (cart/link.ld)
+# the RTC, the ADF file search), so the cartridge fits below $F4DC00 (cart/link.ld)
 # cart.bin holds nothing of the ROM: what the cartridge takes from it (the Kickstart write sites of vecs.c patch_plain and
 # ks_aline, where topaz 8 lies for the status overlay) is made by mkimage.py at image time (rom_data: tests/kssites.py,
 # fontgen.py), the same with any ROM (tests/romfree.py)
@@ -148,8 +147,7 @@ CARTOBJ = cart.o vecs.o chip.o sprite.o paula.o scsi.o adb.o vbr.o m68k.o akiko.
 $(O)/vecs.o: CF = $(CHIPFLAGS)
 $(O)/chip.o: CF = $(CHIPFLAGS)
 $(O)/crash.o $(O)/diagrun.o $(O)/romdev.o $(O)/battclock.o $(O)/fd_adf.o: CF = -Os
-$(O)/romtags.o $(O)/selftest.o $(O)/fd_drive.o: CF = $(DEVFLAGS)
-$(O)/fd_td.o: CF = $(DEVFLAGS) -Os
+$(O)/romtags.o $(O)/selftest.o $(O)/fd_drive.o $(O)/fd_td.o: CF = $(DEVFLAGS)
 $(O)/bm_stub.o: CF = $(CHIPFLAGS) $(BMFLAGS)
 $(O)/bootlog.o: CF = -fomit-frame-pointer
 $(O)/%.o: cart/%.c $(O)/%.o.cmd | $(O)

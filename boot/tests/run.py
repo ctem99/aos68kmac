@@ -39,6 +39,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              shows up, down, left, right and red in turn
   multiview  rom: MultiView with an IFF ILBM picture from S:User-Startup: window with its colours on
              the screen, no Alert or exception
+  chiponly   rom: Memory Options Chip Only and Picasso96 Disabled in the boot disk's settings block: fast RAM
+             total 0, the renderer's tables and the copper's moves in chip RAM, MultiView's picture on the chip
+             set display, no Alert or exception
   reboot     rom: bench/reboot calls ColdReboot from S:User-Startup; the second boot reaches Workbench;
              no menu module is loaded on either start
   sprites    bench: bench/sprtest draws all 8 sprites (DMA and manual mode, attached pairs,
@@ -1097,6 +1100,52 @@ def t_multiview(args, d):
         check(green > 2000 and blue > 2000, 'Not shown: picture (green %d, blue %d pixels)' % (green, blue))
         no_bad(q)
     return 'picture shown (green %d, blue %d pixels)' % (green, blue)
+
+
+def t_chiponly(args, d):
+    """Memory Options Chip Only and Picasso96 Disabled in a settings block of the boot disk: no fast RAM, and the
+    renderer's tables (cart/vecs.c rnd_alloc) with the copper's moves taken from chip RAM (27,776 bytes, no frame
+    CLUT); the chip set display shows MultiView's IFF ILBM picture on the Workbench, no Alert or exception"""
+    pic = os.path.join(d, 'bars.iff')
+    ilbm(pic)
+    hdf = prep_hdf(args, d, [(pic, 'bars.iff')], ['Run >NIL: SYS:Utilities/MultiView SYS:bars.iff'])
+    img = boot_copy(d)
+    settings_block(img, {2: 3, 3: 2, 4: 1, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 11: 0, 14: 0,
+                         48: 0x00FF03FF & ~0x0006, 49: 0})
+    with Q.Qemu('chiponly', d, scsi(0, img) + scsi(1, hdf)) as q:
+        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*', 90)
+        check(m and 'fast RAM 0 KB max' in m.group(0) and 'Mac.card off' in m.group(0),
+              'Not applied: Chip Only, Picasso96 Disabled (%s)' % (m.group(0) if m else 'no settings line'))
+        f = q.wait_log(r'fast RAM total (\d+) KB', 30)
+        check(f and f.group(1) == '0', 'Not chip only: fast RAM total %s KB' % (f.group(1) if f else '?'))
+        t = q.wait_log(r"\[vecs\] renderer's tables: (\d+) bytes at \$([0-9a-f]{8}), ([^\n]*)", 30)
+        check(t, "Not allocated: the renderer's tables (no log line)")
+        check(t.group(3) == 'the moves with them', "Not chip only: the renderer's tables say %r" % t.group(3))
+        check(int(t.group(2), 16) < 0x00200000, "Not in chip RAM: the renderer's tables at $%s" % t.group(2))
+        # no Mac.card, no "SetSwitch on": the screen is looked at until the picture shows. The Workbench screen has 4
+        # colours, so MultiView dithers the green and blue bars; the black and the white bar are rows with a run of 32
+        # pixels of that colour, 100 rows or more of each (the borders and title bars have a few)
+        end = time.time() + 150
+        while True:
+            time.sleep(5)
+            w, h, px = q.screendump(os.path.join(d, 'chiponly.ppm'))
+            black = runs(w, h, px, b'\x00\x00\x00')
+            white = runs(w, h, px, b'\xff\xff\xff')
+            if black >= 100 and white >= 100 or time.time() > end: break
+        check(black >= 100 and white >= 100, 'Not shown: picture (%d rows with its black bar, %d with its white bar)' % (black, white))
+        no_bad(q)
+    os.remove(img)
+    return "renderer's tables %s bytes in chip RAM at $%s; picture shown (rows with its black bar %d, white bar %d)" % (
+        t.group(1), t.group(2), black, white)
+
+
+def runs(w, h, px, rgb, n=32):
+    """rows of the screen (w x h, RGB bytes px) with n pixels of colour rgb (3 bytes) side by side"""
+    def has(row):
+        i = row.find(rgb * n)
+        while i >= 0 and i % 3: i = row.find(rgb * n, i + 1)
+        return i >= 0
+    return sum(1 for y in range(h) if has(px[y * w * 3:(y + 1) * w * 3]))
 
 
 def t_vram512(args, d):
@@ -2934,7 +2983,7 @@ def t_ramfree(args, d):
 
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
-         ('multiview', 'rom', t_multiview), ('vram512', 'rom', t_vram512), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
+         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('vram512', 'rom', t_vram512), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
          ('release', 'rom', t_release), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
