@@ -477,7 +477,9 @@ void cia_write(int b, u32 reg, u8 v)
 	struct ciat *ta = b ? &ta_b : &ta_a, *tb = b ? &tb_b : &tb_a;
 	u8 *mask = b ? &mask_b : &mask_a;
 	switch (reg) {
-	case 0: case 2: if (!b) pra_apply(); break;
+	case 0: case 2:
+		if (!b) { pra_apply(); if (pad_mode) pad_clock(); }   /* the CD32 pad's clock: PRA bit 7 (adb.c) */
+		break;
 	case 1: case 3: if (b && fd_prb) fd_prb((u8)(c[0x100] | (u8)~c[0x300])); break;   /* CIA-B PRB: floppy lines */
 	case 8: case 9: case 10: tod_write(b, reg, v); break;
 	case 4: timer_write(&c[0x400], &c[0x500], &c[0xE00], ta, 0, v); break;
@@ -862,8 +864,11 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		u32 pb = joy_bits, pr = (pb >> JOY_RIGHT) & 1, pl = (pb >> JOY_LEFT) & 1;   /* joystick layer: port 2 */
 		int ml = mouse_left, mr = mouse_right;
 		pra_pins = (u8)(((pb >> JOY_RED) & 1 ? 0 : 0x80) | (ml ? 0 : 0x40));   /* /FIR1 = red, /FIR0 = left */
-		pra_apply();
-		CW(0x016) = (u16)(0x5500 & ~(mr ? 0x0400 : 0) & ~((pb >> JOY_BLUE) & 1 ? 0x4000 : 0));   /* POTINP: DATLY = right, DATRY = blue */
+		if (pad_mode) pad_tick(mr);                                          /* CD32 pad clocked (adb.c) */
+		else {
+			pra_apply();
+			CW(0x016) = (u16)(0x5500 & ~(mr ? 0x0400 : 0) & ~((pb >> JOY_BLUE) & 1 ? 0x4000 : 0));   /* POTINP: DATLY = right, DATRY = blue */
+		}
 		CW(0x00A) = (u16)((mouse_y << 8) | mouse_x);                          /* JOY0DAT */
 		CW(0x00C) = (u16)((pr << 1) | (pl << 9) | (((pb >> JOY_DOWN) & 1) ^ pr) | ((((pb >> JOY_UP) & 1) ^ pl) << 8));   /* JOY1DAT (HRM) */
 		if (++key_ticks >= 8 && (mask_a & 0x08) && !(pend_a & 0x08)) {

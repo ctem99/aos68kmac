@@ -42,6 +42,14 @@ extern volatile u8 joy_on, joy_layout;
 extern volatile u8 ovl_on;          /* status overlay shown (vecs.c ovl_draw; adb.c: Command + Control + O) */
 extern volatile u32 joy_bits;
 void joy_hook(void);
+/* the CD32 pad's serial protocol on port 2 (adb.c): pad_mode while pin 5 is driven low; POTGO written, CIA-A PRA/DDRA
+ * written while pad_mode, the VIA1 tick's inputs while pad_mode (mr: the mouse's right button) */
+extern volatile u8 pad_mode;
+void pad_potgo(u16 v);
+void pad_clock(void);
+void pad_tick(int mr);
+extern u8 pra_pins;                 /* vecs.c: CIA-A PRA input pin levels, and pra_apply puts them into the cells */
+void pra_apply(void);
 int adb_from_amiga(u8 raw);         /* adb.c: ADB key code of an Amiga raw key code, $FF none */
 extern u32 aga_pal[256], pal_gen; /* palette, 24-bit RGB, and its change counter (chip.c) */
 int aga_setcol(u32 *pal, u32 n, u16 v, u16 bplcon3, u16 bplcon2);
@@ -116,6 +124,8 @@ void low_open(void);                             /* chip.c: page 0 writable (the
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
 extern u32 mbit_self;                            /* chip.c: M bit self-check at the start, 1 right */
 void crash_super(void (*fn)(void));              /* crash.c: fn in supervisor mode at IPL 7 (exec Supervisor) */
+struct rpt_ent;
+struct rpt_ent *rpt_entry(const u32 *tab, u32 kind);   /* crash.c: the file of that kind in a report table (report.h), else 0 */
 extern u8 vbr_virt0;                             /* vbr.c: a program runs on the virtual VBR 0 (WHDLoad) */
 extern volatile u32 *vbr_os;
 int vbr_whd_enter(u32 anchor);                   /* vbr.c: WHDLoad's MOVEC VBR rerouted, VBR 0 virtual */
