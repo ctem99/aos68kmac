@@ -583,7 +583,10 @@ trace_hook:
  * no entry: an A-line word $A000-$A7FF there is one of vecs.c ks_aline's sites (analysis/gap-plan.md G5b). A plain register (chip.c cus_plain) at an even
  * address of the custom page is written through the cells' alias $DFE000, the whole write; one with side effects
  * goes to custom_write (a long as two words); any other write to chip.c aline_wb, which completes it as the trap
- * completes a write-back. An A-line word that is not a site goes on to exc_hook as it came, at the IPL it came with. IPL 7 from
+ * completes a write-back. A site whose word is $A800 (bit 11) is the entry of a program's chunky-to-planar routine
+ * (analysis/gap-plan.md G11, vecs.c c2p_site): vecs.c c2p_call takes the call, then the routine's RTS is carried out
+ * here (the return address popped from the program's stack; from supervisor mode the frame moves up by its 4 bytes),
+ * every register as it was. An A-line word that is not a site goes on to exc_hook as it came, at the IPL it came with. IPL 7 from
  * the first instruction, as acc_fault; the registers on istack (ISTACKM, slot 4). */
 	.equ	AL_SET, 1024			/* vbr.c AL_SET: the site set's byte offset in vbr_tab */
 	.equ	AL_N, 256			/* vbr.c AL_N: entries of 8 bytes */
@@ -627,6 +630,8 @@ aline_hook:
 	move.w	(%a2)+, %d1			/* the A-line word; a2: the extension words */
 	cmp.w	4(%a1), %d1
 	bne.w	.Lal_pass
+	btst	#11, %d1			/* $A800: a c2p routine's entry (vecs.c c2p_site; a program's site only) */
+	bne.w	.Lal_c2p
 .Lal_take:
 	btst	#5, (%a0)			/* S of the stacked SR */
 	bne.s	1f
@@ -750,6 +755,33 @@ aline_hook:
 	jsr	aline_wb			/* (address, value, size, sr) */
 	lea	16(%sp), %sp
 	bra.s	.Lal_done
+.Lal_c2p:					/* vecs.c c2p_call(stacked SR, r[0-15]), then the routine's RTS */
+	btst	#5, (%a0)			/* r[15], the program's a7, as .Lal_take sets it */
+	bne.s	1f
+	move.l	%usp, %a3
+	move.l	%a3, 60(%sp)
+	bra.s	2f
+1:	addq.l	#8, 60(%sp)
+2:	move.l	%sp, -(%sp)
+	moveq	#0, %d0
+	move.w	(%a0), %d0
+	move.l	%d0, -(%sp)
+	jsr	c2p_call			/* lowers the IPL to the stacked one for its copy */
+	addq.l	#8, %sp
+	ori.w	#0x0700, %sr
+	move.l	64(%sp), %a0			/* the frame */
+	move.l	60(%sp), %a1			/* the program's a7: the return address */
+	btst	#5, (%a0)
+	bne.s	1f
+	move.l	(%a1)+, 2(%a0)
+	move.l	%a1, %usp
+	bra.w	.Lal_done
+1:	move.l	(%a1), %d0			/* from supervisor mode: the frame moves up over the return address */
+	move.w	(%a0), 4(%a0)
+	move.l	%d0, 6(%a0)
+	move.w	#0x0028, 10(%a0)		/* format 0, vector 10 */
+	addq.l	#4, 64(%sp)
+	bra.w	.Lal_done
 .Lal_pass:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	addq.l	#4, %sp
@@ -931,7 +963,9 @@ cc_hook:
  * starting "movec dtt1,d1; and.b #$9f,d1" (4E7A 1007 C23C 009F): it sets DTT1 copyback and returns
  * nonzero when an MMU exists, after which the library installs its own Amiga-only page tables and
  * clears all TT registers (lib offsets $5EE, $9F4A, $646). Answer that probe with 0 ("68EC040, no MMU")
- * so the MMU, the TT registers and the Mac I/O mapping stay with the cartridge. */
+ * so the MMU, the TT registers and the Mac I/O mapping stay with the cartridge. 68040.library 44.2
+ * (OS 3.5 and 3.9, Extras/Libs) has the same probe ($5F8) and install routine ($650). Other modules
+ * that write the MMU registers are refused when loaded (ires_hook below). */
 	.globl	super_hook, super_orig
 super_hook:
 	cmp.l	#0x4E7A1007, (%a5)
@@ -942,6 +976,27 @@ super_hook:
 	moveq	#0, %d0
 	rts
 1:	move.l	super_orig, -(%sp)
+	rts
+
+/* exec InitResident() (LVO -102) hook: a1 = the Resident, d1 = its seglist (0 for a ROM module). A
+ * module loaded from disk is checked first (vecs.c ires_check: code that would take the MMU); a refused
+ * one is not initialised: d0 = 0, as for a failed init (ramlib then unloads it: loadmod.asm
+ * lmCheckLoad, lmFailUnload). */
+	.globl	ires_hook, ires_orig
+ires_hook:
+	tst.l	%d1
+	beq.s	1f
+	movem.l	%d0-%d1/%a0-%a1, -(%sp)
+	move.l	%d1, -(%sp)
+	move.l	%a1, -(%sp)
+	jsr	ires_check
+	addq.l	#8, %sp
+	tst.l	%d0
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1		/* MOVEM leaves the condition codes */
+	beq.s	1f
+	moveq	#0, %d0
+	rts
+1:	move.l	ires_orig, -(%sp)
 	rts
 
 /* Mac level 5 (GLUE A/UX mapping: the sound chip): acknowledge it at IPL 7 (vecs.c l5_service) */
@@ -1037,6 +1092,7 @@ icr_taken_b:	.byte	0
 alert_orig:	.long	0
 acc_orig:	.long	0
 super_orig:	.long	0
+ires_orig:	.long	0
 	.globl	super_probe_c
 super_probe_c:	.long	0
 trace_orig:	.long	0
