@@ -2,7 +2,7 @@
  * autodocs (v40 fd files), through lcall() of start.S */
 #ifndef MACFS_AMIGA_H
 #define MACFS_AMIGA_H
-struct regs { u32 d0, d1, d2, d3, d4, a0, a1, a2, a3; };
+struct regs { u32 d0, d1, d2, a0, a1; };    /* the registers the calls below take */
 u32 lcall(void *base, s32 lvo, struct regs *r);
 u32 run_on_stack(void (*fn)(void), void *sss);
 u32 hook_call(void *hook, void *object, void *message);
@@ -13,7 +13,7 @@ extern void *g_sys, *g_dos, *g_pool;
 static inline u32 X(void *b, s32 lvo, u32 d0, u32 d1, u32 d2, u32 a0, u32 a1)
 {
 	struct regs r;
-	r.d0 = d0; r.d1 = d1; r.d2 = d2; r.d3 = 0; r.d4 = 0; r.a0 = a0; r.a1 = a1; r.a2 = 0; r.a3 = 0;
+	r.d0 = d0; r.d1 = d1; r.d2 = d2; r.a0 = a0; r.a1 = a1;
 	return lcall(b, lvo, &r);
 }
 /* exec.library */
@@ -23,6 +23,7 @@ static inline u32 X(void *b, s32 lvo, u32 d0, u32 d1, u32 d2, u32 a0, u32 a1)
 #define Wait(m)                  X(g_sys, -318, (m), 0, 0, 0, 0)
 #define Signal(t, m)             X(g_sys, -324, (m), 0, 0, 0, (u32)(t))
 #define AllocSignal(n)           ((s32)X(g_sys, -330, (u32)(n), 0, 0, 0, 0))
+#define FreeSignal(n)            X(g_sys, -336, (u32)(n), 0, 0, 0, 0)
 #define PutMsg(p, m)             X(g_sys, -366, 0, 0, 0, (u32)(p), (u32)(m))
 #define GetMsg(p)                ((void *)X(g_sys, -372, 0, 0, 0, (u32)(p), 0))
 #define ReplyMsg(m)              X(g_sys, -378, 0, 0, 0, 0, (u32)(m))

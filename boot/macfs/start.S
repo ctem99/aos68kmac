@@ -11,7 +11,7 @@ _start:
 	rts
 
 	.text
-| u32 lcall(void *base, s32 lvo, struct regs *r): d0-d4 and a0-a3 from r, jsr lvo(base), result d0
+| u32 lcall(void *base, s32 lvo, struct regs *r): d0-d2 and a0-a1 from r, jsr lvo(base), result d0
 	.globl	lcall
 lcall:
 	movem.l	%d2-%d7/%a2-%a6,-(%sp)		| 11 registers, 44 bytes
@@ -19,8 +19,8 @@ lcall:
 	move.l	52(%sp),%d7
 	move.l	56(%sp),%a5
 	lea	0(%a6,%d7.l),%a4
-	movem.l	(%a5),%d0-%d4
-	movem.l	20(%a5),%a0-%a3
+	movem.l	(%a5),%d0-%d2
+	movem.l	12(%a5),%a0-%a1
 	jsr	(%a4)
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
