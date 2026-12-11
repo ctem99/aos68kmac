@@ -130,6 +130,10 @@ struct fsdb {
 };
 #define NFSDB 4
 
+/* Directories known to hold no name that lost characters in the conversion (vfs.c back_lookup): a name
+ * not found by the back end's own lookup is then not there */
+#define NEXACT 16
+
 #define CH_SHIFT 15                 /* read cache of the read-only back ends: 32 KB chunks */
 #define CH_SIZE  (1u << CH_SHIFT)
 #define NCHUNK   8
@@ -151,6 +155,8 @@ struct vol {
 	int fsdb_next;
 	struct { u32 chunk; u32 age; u8 *buf; } ch[NCHUNK];
 	u32 ch_age;
+	u32 exact[NEXACT];              /* directory IDs, the last NEXACT found exact */
+	int nexact, exact_next;
 };
 
 struct ofile {

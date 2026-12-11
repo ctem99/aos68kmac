@@ -62,8 +62,9 @@
 typedef unsigned int u32;
 #include "../../memmap.h"
 
-/* the Kickstart extension's entries and data, through the stub's call table (bm_calls.h) */
-static const struct bm_calls *bmc;
+/* the Kickstart extension's entries and data, through the stub's call table (bm_calls.h; also for
+ * the cartridge sources built into this module, bm_cart.h) */
+const struct bm_calls *bmc;
 #define HWINFO                    (bmc->hwinfo)
 #define BMC_HAS(f)                ((ULONG)&((struct bm_calls *)0)->f < bmc->size)
 #define HWX                       ((volatile ULONG *)((ULONG)HWINFO + HWX_OFF))   /* $F7F900 (autocfg.h) */
@@ -72,15 +73,11 @@ static const struct bm_calls *bmc;
 #define joy_on                    (*bmc->joy_on)
 #define MEMINFO                   ((struct mem_info *)bmc->mem_info)
 #define adb_from_amiga(r)         bmc->adb_from_amiga(r)
-#define diag_run(r)               bmc->diag_run(r)
 #define fd_menu_info(u, n, l)     bmc->fd_menu_info(u, n, l)
 #define fd_menu_eject(u)          bmc->fd_menu_eject(u)
 #define fd_menu_protect(u, w)     bmc->fd_menu_protect(u, w)
 #define fd_load_scsi(u, i, w)     bmc->fd_load_scsi(u, i, w)
 #define fd_scsi_images()          bmc->fd_scsi_images()
-#define fdf_search(p, s, t, l, m, f) bmc->fdf_search(p, s, t, l, m, f)
-#define fdf_stopped()             bmc->fdf_stopped()
-#define fdf_volume(f)             bmc->fdf_volume(f)
 #define fdf_load(u, f, w)         bmc->fdf_load(u, f, w)
 #ifdef RELEASE
 #define puts_(s) ((void)(s))
@@ -95,6 +92,9 @@ static const struct bm_calls *bmc;
 
 /*****************************************************************************/
 
+
+/* built into this module: cart/diagrun.c (fdf.h has the file search's, floppy/adfsearch.c) */
+int diag_run(UBYTE *res);
 
 /* The forgotten few */
 ULONG ReadGayle(void);
@@ -1299,9 +1299,9 @@ ULONG             tag;
 
 /*****************************************************************************/
 
-/* Hardware Diagnostic (machine reports, level 2): cart/diagrun.c runs the Kickstart extension's probes
- * and writes Diagnostics.txt/.bin on the boot disk; the page lists each part's result in the layout
- * of the Expansion Board Diagnostic page above. Continue returns to the main page. */
+/* Hardware Diagnostic (machine reports, level 2): cart/diagrun.c (built into this module) runs the
+ * Kickstart extension's probes and writes Diagnostics.txt/.bin on the boot disk; the page lists each
+ * part's result in the layout of the Expansion Board Diagnostic page above. Continue returns to the main page. */
 static VOID HwDiagPage(struct GlobalData *gd)
 {
 static STRPTR parts[] = { "Memory", "SCSI Bus", "VIA1", "VIA2", "SCC", "Sound Chip", "ADB", "VIA1 Timer", MSG_HWD_REPORT };
@@ -2044,10 +2044,10 @@ static LONG SettingsIO(struct GlobalData *gd, UWORD cmd, ULONG *b)
 }
 
 /* File picker: a page that finds files on the boot partitions before DOS runs (cart/floppy/
- * adffile.c fdf_search: the AmigaDOS boot partition and the Mac's HFS boot partition) and returns
- * the one chosen. A list passes its title, its default folder and its file test (struct PickSpec);
- * the page offers Search Whole Disk or Folder (a path from the root, "/" between drawers; with or
- * without Subdirectories). The search ends after FDF_SECS seconds, FDF_READS block reads or
+ * adfsearch.c fdf_search, built into this module: the AmigaDOS boot partition and the Mac's HFS boot
+ * partition) and returns the one chosen. A list passes its title, its default folder and its file
+ * test (struct PickSpec); the page offers Search Whole Disk or Folder (a path from the root, "/"
+ * between drawers; with or without Subdirectories). The search ends after FDF_SECS seconds, FDF_READS block reads or
  * PICK_MAX files and says so. Each list's search choice (struct PickScope) is kept in the handoff
  * page at $F7F700 across ColdReboot and saved by "Save" in the settings block from byte 256: [0]
  * 'PICK', [1] ~(sum of the scope longs), then PICK_SLOTS scopes of 32 bytes: flags (bit 7 set, bit 0
@@ -3022,7 +3022,7 @@ LONG  l;
     AutoResolve();
 }
 
-/* the settings in effect as a settings block (bootcfg.h, version 6): the settings block and profiles */
+/* the settings in effect as a settings block (bootcfg.h, version 7): the settings block and profiles */
 static BOOL BuildSettings(struct GlobalData *gd, ULONG *b)
 {
 static const char tag[] = "Boot settings (Early Startup Control)";
@@ -3033,8 +3033,8 @@ struct PickRec   *pr;
         return FALSE;
     pr = PickRecord(gd);                     /* the file pickers' search choices (read first) */
     memset(b,0,512);
-    b[0] = 0x414F5343;                     /* 'AOSC', version 6 (bootcfg.h) */
-    b[1] = 6;
+    b[0] = 0x414F5343;                     /* 'AOSC', version 7 (bootcfg.h CFG_VERSION) */
+    b[1] = 7;
     b[2] = hwChip() + 1;
     l    = HWINFO[18];                     /* bootcfg.h: 0 all, 1 8 MB, 2 chip only, else the limit in bytes */
     b[3] = l == 0xFFFFFFFF ? 0 : l == 0 ? 2 : l == 0x00800000 ? 1 : l;
@@ -3055,7 +3055,7 @@ struct PickRec   *pr;
     for (s2 = 0, i = 0; i < 15; i++)
         s2 += b[i];
     b[15] = ~s2;
-    b[48] = AutoMask();                      /* versions 4 to 6: automatic mask, Paula level (autocfg.h) */
+    b[48] = AutoMask();                      /* from version 4: automatic mask, Paula level (autocfg.h) */
     b[49] = hwxValid() ? HWX[3] : PAULA_MINIMUM;
     b[50] = ~(b[48] + b[49]);
     CopyMem((APTR)tag,(UBYTE *)b + 64,sizeof(tag));
@@ -3064,6 +3064,8 @@ struct PickRec   *pr;
     b[52] = ~b[51];
     b[53] = hwxValid() ? HWX[7] & 0x107 : 0; /* the RAM layout's word (boot/memmap.h) */
     b[54] = ~b[53];
+    b[55] = 512;                             /* version 7: the record's length (bootcfg.h CFG_LEN) */
+    b[56] = ~b[55];
     return TRUE;
 }
 
@@ -3084,7 +3086,7 @@ LONG   err = -1;
 }
 
 /* aosmac68k: profiles (docs/bootmenu.md "Profiles"). Up to 8 named full configurations per disk, each a
- * settings block (bootcfg.h, version 4 to 6) with its name at byte 128, profile n at the settings
+ * settings block (bootcfg.h, version 4 or later) with its name at byte 128, profile n at the settings
  * block's LBA - 2 - n; "Automatic" is built in (every setting automatic) and cannot be renamed or
  * deleted. Set As Default writes the profile into the settings block ([51] = n). A number key 1-8
  * held at startup chooses a profile without the menu (ProfileKey). */
@@ -3099,7 +3101,7 @@ static char         profText[PROF_N + 1][56];
 static struct Gadget *profGad[6];           /* list, name, Save As, Rename, Delete, Set As Default */
 
 static ULONG ProfLba(ULONG n) { return HWINFO[23] - BMOD_TABLE - n; }
-static BOOL  ProfValid(const ULONG *b) { return b[0] == 0x414F5343 && b[1] >= 4 && b[1] <= 6 && b[50] == ~(b[48] + b[49]); }
+static BOOL  ProfValid(const ULONG *b) { return b[0] == 0x414F5343 && b[1] >= 4 && (b[1] < 7 || (b[56] == ~b[55] && b[55] >= 512)) && b[50] == ~(b[48] + b[49]); }   /* bootcfg.h CFG_LEN_OK: later versions too */
 
 /* a profile's RAM layout settings: chip RAM size, Picasso96 memory, 24-bit addressing (boot/memmap.h) */
 static VOID __attribute__((noinline)) ProfLayout(const ULONG *b)

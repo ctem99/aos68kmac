@@ -5,8 +5,10 @@ OBJCOPY = m68k-elf-objcopy
 # -fno-delete-null-pointer-checks: address 0 is memory here (vectors, page 0). Without it -O2 drops a null
 # test that follows a dereference and puts a trap (TRAP #7) on a path that reads through a null pointer
 # (-fisolate-erroneous-paths-dereference needs -fdelete-null-pointer-checks; analysis/pitfalls.md T2).
+# -Werror=sequence-point: a variable changed and read in one expression without a sequence point (C11 6.5p2: undefined)
+# fails the build; -Wall only warned of P7's "m[3 + i] = id[i++]" (cart/vecs.c ires_check), which dropped the ')'
 CFLAGS  = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks \
-          -nostdlib -Wall -Wno-array-bounds
+          -nostdlib -Wall -Wno-array-bounds -Werror=sequence-point
 # driver partition: our driver (macdrv/macdrv.S); DRIVER=$(DONOR) builds the image with the A/UX 3.1 driver
 DONOR   = /Volumes/osport/resources/os/hddump/appleaux/AUX31/AUX31.img
 DRIVER  ?= $(O)/macdrv.bin
@@ -136,17 +138,17 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
           -Wno-parentheses -Wno-pointer-sign -Wno-unused-variable -Wno-unused-function -Wno-incompatible-pointer-types \
           -Wno-return-type -Wno-implicit-function-declaration -Wno-missing-braces
 
-# cart.bin: -Os for the code that runs once or seldom (crash records, diagnostics, the RomTag patch,
-# the RTC, the ADF file search), so the cartridge fits below $F4DC00 (cart/link.ld)
+# cart.bin: -Os for the code that runs once or seldom (crash records, the RomTag patch, the RTC, the
+# ADF files), so the cartridge fits below $F4DC00 (cart/link.ld)
 # cart.bin holds nothing of the ROM: what the cartridge takes from it (the Kickstart write sites of vecs.c patch_plain and
 # ks_aline, where topaz 8 lies for the status overlay) is made by mkimage.py at image time (rom_data: tests/kssites.py,
 # fontgen.py), the same with any ROM (tests/romfree.py)
 ROMDATA = tests/kssites.py tests/m68kdis.py fontgen.py cart/devices/romdev.c
 # the cartridge's objects in link order; each one's flags after $(CFLAGS) in CF (deps.mk)
-CARTOBJ = cart.o vecs.o chip.o sprite.o paula.o scsi.o adb.o vbr.o m68k.o akiko.o crash.o diagrun.o $(DEVOBJ)
+CARTOBJ = cart.o vecs.o chip.o sprite.o paula.o scsi.o adb.o vbr.o m68k.o akiko.o crash.o $(DEVOBJ)
 $(O)/vecs.o: CF = $(CHIPFLAGS)
 $(O)/chip.o: CF = $(CHIPFLAGS)
-$(O)/crash.o $(O)/diagrun.o $(O)/romdev.o $(O)/battclock.o $(O)/fd_adf.o: CF = -Os
+$(O)/crash.o $(O)/romdev.o $(O)/battclock.o $(O)/fd_adf.o: CF = -Os
 $(O)/romtags.o $(O)/selftest.o $(O)/fd_drive.o $(O)/fd_td.o: CF = $(DEVFLAGS)
 $(O)/bm_stub.o: CF = $(CHIPFLAGS) $(BMFLAGS)
 $(O)/bootlog.o: CF = -fomit-frame-pointer
@@ -181,8 +183,17 @@ $(O)/cart.bin: $(addprefix $(O)/,$(CARTOBJ)) cart/link.ld
 # -fno-auto-inc-dec: the m68k-elf-gcc 16.2 -O2 auto-increment miscompile (net/chkautoinc.py) showed up
 # in EventLoop of the release build
 $(O)/bootmenu.o: CF = $(BMFLAGS) -fno-auto-inc-dec
-$(O)/bootmenu.mod: $(O)/bootmenu.o $(O)/bm_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
-	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/bootmenu.elf $(O)/bootmenu.o $(O)/bm_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+# cartridge sources that only the menu runs, built into the module (the extension keeps none of them;
+# they reach it through the call table, cart/bootmenu/bm_cart.h): the Hardware Diagnostic and the file
+# picker's search
+BMCOBJ  = bm_diag.o bm_fdfs.o
+$(O)/bm_diag.o $(O)/bm_fdfs.o: CF = -Os
+$(O)/bm_diag.o: cart/diagrun.c $(O)/bm_diag.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/bm_fdfs.o: cart/floppy/adfsearch.c $(O)/bm_fdfs.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/bootmenu.mod: $(O)/bootmenu.o $(O)/bm_mod.o $(addprefix $(O)/,$(BMCOBJ)) cart/bootmenu/bm_mod.ld p96/elf2hunk.py
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/bootmenu.elf $(O)/bootmenu.o $(O)/bm_mod.o $(addprefix $(O)/,$(BMCOBJ)) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) $(O)/bootmenu.elf
 	$(PY) p96/elf2hunk.py $(O)/bootmenu.elf $@ > /dev/null
 
@@ -240,7 +251,7 @@ CD_OS39  ?=
 CD_WB31_PRE ?=
 comma := ,
 CD_SYSTEMS = wb31$(if $(CD_ADVSP),$(comma)advsp)$(if $(CD_OS39),$(comma)os39)
-cd: all p96 macfs shutdown floppy installer
+cd: all p96 macfs shutdown floppy loadrecords installer
 	$(VENVPY) -I mkcd.py --build $(O) --out $(O)/Install.iso --adfs "$(CD_ADFS)" --systems $(CD_SYSTEMS) \
 	  $(if $(CD_ADVSP),--advsp "$(CD_ADVSP)") $(if $(CD_OS39),--os39 "$(CD_OS39)") \
 	  $(if $(CD_WB31_PRE),--wb31-pre "$(CD_WB31_PRE)") $(if $(filter 1,$(RELEASE)),--scan)
@@ -451,6 +462,18 @@ out/Floppy: amiga/floppy.c bench/mkhunk.py stage2.ld out/Floppy.cmd | out
 	$(OBJCOPY) -O binary out/floppy.elf out/floppy.bin
 	$(PY) bench/mkhunk.py out/floppy.bin $@
 .PHONY: floppy
+
+# amiga/loadrecords.c: the LoadRecords command (ENV:Records into the extension's program records table, cart/diag.h
+# D_RECORDS; docs/bootmenu.md "Program records"); NDK v40 headers for the structures, one HUNK_CODE with RELOC32
+# (p96/elf2hunk.py); amiga/install.py <hdf> puts it on a Workbench volume with its S:Startup-Sequence line
+loadrecords: out/LoadRecords
+out/LoadRecords: CF = $(BMFLAGS) -fno-auto-inc-dec
+out/LoadRecords: amiga/loadrecords.c amiga/records.h cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/LoadRecords.cmd | out
+	$(CCMD) $(DEP) -c amiga/loadrecords.c -o out/loadrecords.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/loadrecords.elf out/loadrecords.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) out/loadrecords.elf
+	$(PY) p96/elf2hunk.py out/loadrecords.elf $@ > /dev/null
+.PHONY: loadrecords
 
 # bench/fdhw/: floppy hardware test disks (out/fdhw/fdhw.adf, fdhw2.adf, blank.adf; tests/run.py "floppy")
 fdhw: out/fdhw/fdhw.adf

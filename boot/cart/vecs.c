@@ -365,34 +365,79 @@ void pra_apply(void)
  * Users: timer.device keeps the system time as CIA-A TOD ticks x 20 ms (timer/main.asm SetTOD,
  * vblank.asm GetSTTOD) and sets the alarm to $001000 (main.asm "start the counters"), whose
  * interrupt folds the count into TD_SYSTIME and clears the counter (TOD_Int, TODIncSTTOD);
- * graphics' QBSBlit and some loaders wait for a CIA-B alarm. Not emulated: the read latch of
- * TODHI..TODLO (the cells are read directly). */
-struct ciatod { u32 cnt, alarm; u8 halt; };
-static struct ciatod tod_a, tod_b;
+ * graphics' QBSBlit and some loaders wait for a CIA-B alarm.
+ * Read latch (HRM appendix F "Time of Day Clock": all TOD registers latch on a read of TODHI and stay
+ * latched until after a read of TODLO; the clock counts on meanwhile): while lat is set the cells
+ * hold what they showed and the count goes on in cnt. timer.device's ReadTOD (vblank.asm) reads HI,
+ * MID, LO under Disable(), which holds back Amiga interrupts but not the VIA1 tick that counts here
+ * (Mac IPL 6): a carry between its reads gave the system time a value 256 counts (5.12 s) short.
+ * A read of the cells traps on VBR 0 (chip.c, rmode): a TODHI read latches (tod_hi), a TODLO read
+ * frees the latch after it (tod_free). Elsewhere reads are plain RAM reads: a count that carries into
+ * TODMID or TODHI is held back instead (lat 1) and the CIA's page made to trap reads (chip.c
+ * cia_restore) until a TODHI read (the count shown, latched), a TODLO read, a write to the TOD, or
+ * TOD_AGE + 1 ticks later (ticks inside a redraw not counted); a reader that read TODHI before that
+ * tick gets the old count whole. Changes of TODLO alone are shown at once: any mix of the reads is
+ * one count then. The hold is short because each one moves the frame's timing a little: the speed
+ * set's copper gradient frames (HWProbe SPEED) came in 37-41 renders instead of 46-48 with 8 ticks,
+ * 43 with 2 (11520 rows each time, the phase not longer); bugs with a 77 us loop at each carry gave 45. */
+struct ciatod { u32 cnt, alarm, room; u8 halt, age, pad[2]; };
+static struct ciatod tod[2];
+u8 tod_lat[2];                                    /* the read latch: 1 a carry held back, 2 TODHI read (chip.c traps reads) */
 static u32 toda_acc;
-static void tod_cells(volatile u8 *c, u32 v) { c[0x800] = (u8)v; c[0x900] = (u8)(v >> 8); c[0xA00] = (u8)(v >> 16); }
-static void tod_write(int b, u32 reg, u8 v)
+#define TOD_AGE 2                                 /* freed at the third tick after the carry (0.77 ms) */
+#define TOD_FN __attribute__((noinline, optimize("Os")))
+void cia_tod_page(int b);                         /* chip.c: the CIA page as rmode and the latch have it */
+extern int rmode;                                 /* chip.c: a program runs on VBR 0 */
+static volatile u8 in_render;
+/* the cells show the count; room: the counts tod_count may take with TODLO's cell alone (no carry, not the alarm's,
+ * neither latched nor stopped) */
+static TOD_FN void tod_cells(int b)
 {
+	struct ciatod *t = &tod[b];
 	volatile u8 *c = b ? ciab_p : ciaa_p;
-	struct ciatod *t = b ? &tod_b : &tod_a;
-	u32 sh = (reg - 8) * 8;
-	if (c[0xF00] & 0x80) t->alarm = (t->alarm & ~(0xFFu << sh)) | ((u32)v << sh);
-	else {
-		t->cnt = (t->cnt & ~(0xFFu << sh)) | ((u32)v << sh);
-		if (reg == 10) t->halt = 1;
-		if (reg == 8) t->halt = 0;
+	u32 v = t->cnt, r = 0, a;
+	c[0x800] = (u8)v; c[0x900] = (u8)(v >> 8); c[0xA00] = (u8)(v >> 16);
+	if (!tod_lat[b] && !t->halt) {
+		r = 0x100 - (v & 0xFF);
+		a = ((t->alarm - v - 1) & 0xFFFFFF) + 1;
+		if (a < r) r = a;
 	}
-	tod_cells(c, t->cnt);
+	t->room = r;
 }
-static void tod_count(struct ciatod *t, volatile u8 *c, u32 n, u8 *pend)
+/* the latch freed, the count shown, the page as rmode has it (also after a TODLO read: chip.c trace_c) */
+TOD_FN void tod_free(int b) { tod_lat[b] = 0; tod_cells(b); cia_tod_page(b); }
+TOD_FN void tod_hi(int b) { if (tod_lat[b] != 2) { tod_lat[b] = 2; tod[b].age = 0; tod_cells(b); } }
+static TOD_FN void tod_write(int b, u32 reg, u8 v)
 {
-	u32 k;
-	if (t->halt || !n) return;
-	k = (t->alarm - t->cnt - 1) & 0xFFFFFF;       /* counts before the one that reaches the alarm */
-	t->cnt = (t->cnt + n) & 0xFFFFFF;
-	if (k < n) *pend |= 0x04;                       /* ICR ALRM */
-	tod_cells(c, t->cnt);
+	struct ciatod *t = &tod[b];
+	u32 sh = (reg - 8) * 8, al = (b ? ciab_p : ciaa_p)[0xF00] >> 7, *w = &t->cnt + al;   /* CRB ALARM: alarm */
+	*w = (*w & ~(0xFFu << sh)) | ((u32)v << sh);
+	if (!al && !(reg & 1)) t->halt = reg == 10;     /* TODHI stops the count, TODLO starts it */
+	tod_free(b);
 }
+/* n counts that leave no room: the latch's age, the alarm, a carry */
+static TOD_FN void tod_slow(int b, u32 n, u8 *pend)
+{
+	struct ciatod *t = &tod[b];
+	u32 was = t->cnt, l = tod_lat[b];
+	if (l && (l == 1 || !rmode) && !in_render && ++t->age > TOD_AGE) tod_free(b);
+	if (t->halt || !n) return;
+	if (((t->alarm - was - 1) & 0xFFFFFF) < n) *pend |= 0x04;     /* ICR ALRM: the alarm value among the counts */
+	t->cnt = (was + n) & 0xFFFFFF;
+	if (tod_lat[b]) return;
+	if (!rmode && ((was ^ t->cnt) & 0xFFFF00)) { tod_lat[b] = 1; t->age = 0; t->room = 0; cia_tod_page(b); return; }
+	tod_cells(b);
+}
+/* n counts of TOD b (b constant): while there is room TODLO's cell alone */
+static inline __attribute__((always_inline)) void tod_count(int b, u32 n, u8 *pend)
+{
+	struct ciatod *t = &tod[b];
+	if (n < t->room) { t->room -= n; t->cnt += n; (b ? ciab_p : ciaa_p)[0x800] = (u8)t->cnt; }
+	else tod_slow(b, n, pend);
+}
+static u8 pend_a, pend_b;
+/* the tick's and cia_live's counts: CIA-B nb lines, CIA-A na 50 Hz counts; one call (HWProbe SPEED "Tick cost") */
+static __attribute__((noinline)) void tod_ticks(u32 nb, u32 na) { tod_count(1, nb, &pend_b); tod_count(0, na, &pend_a); }
 
 /* a read of ICR by a program on VBR 0 (chip.c, traced): the flags it read are cleared, as the
  * read-clear stubs (cart.S) do for the Kickstart's reads */
@@ -408,7 +453,7 @@ void cia_icr_read(int b)
  * bit 7 when an enabled flag is pending). A different value means software wrote a mask command
  * (bit 7 = set, else clear). After a delivery the pending flags are dropped on the next tick:
  * the server (cia.resource) has read them inside that interrupt. */
-static u8 mask_a, mask_b, pend_a, pend_b, lastw_a, lastw_b, deliv_a, deliv_b;
+static u8 mask_a, mask_b, lastw_a, lastw_b, deliv_a, deliv_b;
 static u32 keys_delivered;
 
 static void icr_track(volatile u8 *cell, u8 *mask, u8 lastw)
@@ -432,7 +477,9 @@ void cia_write(int b, u32 reg, u8 v)
 	struct ciat *ta = b ? &ta_b : &ta_a, *tb = b ? &tb_b : &tb_a;
 	u8 *mask = b ? &mask_b : &mask_a;
 	switch (reg) {
-	case 0: case 2: if (!b) pra_apply(); break;
+	case 0: case 2:
+		if (!b) { pra_apply(); if (pad_mode) pad_clock(); }   /* the CD32 pad's clock: PRA bit 7 (adb.c) */
+		break;
 	case 1: case 3: if (b && fd_prb) fd_prb((u8)(c[0x100] | (u8)~c[0x300])); break;   /* CIA-B PRB: floppy lines */
 	case 8: case 9: case 10: tod_write(b, reg, v); break;
 	case 4: timer_write(&c[0x400], &c[0x500], &c[0xE00], ta, 0, v); break;
@@ -498,15 +545,15 @@ static u32 via_elapsed(void)
 }
 
 /* VPOSR/VHPOSR as the beam stands now: the tick's position plus the VIA clocks since that tick, read
- * on VBR 0 when a program reads the custom page (chip.c acc_fault_c), possibly with interrupts
- * masked for longer than a tick. The tick's own state is left as it is. */
+ * when a program reads the custom page (chip.c acc_fault_c), possibly with interrupts masked for
+ * longer than a tick. The tick's own state is left as it is. */
 /* Copper writes to INTREQ ($09C; HRM "Copper": the copper writes registers $80 and up, and a MOVE
  * to INTREQ is how a copper list raises COPER or signals a program), and to INTENA ($09A) and
  * DMACON ($096), which programs switch from their list at a line. The display model runs the list
  * once per frame (copper_run); these moves take effect when the beam reaches their line: in the tick
- * as the line count passes them (ci_apply), and on VBR 0 when a program reads the custom page with
- * interrupts masked (beam_live). WHDLoad restores the display through a copper list that ends with
- * MOVE $8004,INTREQ and waits for that bit at IPL 7. */
+ * as the line count passes them (ci_apply), and when a program reads the custom page (beam_live).
+ * WHDLoad restores the display through a copper list that ends with MOVE $8004,INTREQ and waits for
+ * that bit at IPL 7. */
 #define MAXCI 16
 static u16 ci_line[MAXCI], ci_val[MAXCI], ci_reg[MAXCI];
 static int ci_n, ci_next;
@@ -571,9 +618,9 @@ static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
  * nests, and a tick taken before acc_fault's first instruction stacks its 8-byte frame under the
  * handler's 60-byte access fault frame (M68040 UM 8.3, 8.4.6: no CPU mode keeps it off the active
  * stack). Turrican 3's level 6 handler runs on its sound mixer's stack (cart.S ISTACKM), whose 148
- * bytes then ran out: qemu stopped with "DOUBLE MMU FAULT" (2 of 8 runs). On VBR 0 the custom page
- * traps reads, so a raster wait in the handler still sees the beam move (beam_live); on vbr_tab its
- * cells change only in the tick, and the level stays at 5.
+ * bytes then ran out: qemu stopped with "DOUBLE MMU FAULT" (2 of 8 runs). The custom page traps
+ * reads, so a raster wait in the handler still sees the beam move (beam_live). On vbr_tab the level
+ * stays at 5.
  * IntVects directly only under Kickstart (ivec_ks): its level handlers (exec IFINT/DOINT) leave INTREQ to
  * the handler or to exec's server chain, which clears it after the chain. The AROS ROM's level handlers
  * (arch/m68k-amiga/kernel/amiga_irq.c Amiga_Level_n, rev 79f9976d5b1a) clear INTREQ themselves around
@@ -635,9 +682,8 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 	tick_timer(&CIAA(6), &CIAA(7), &CIAA(0xF), &tb_a, &pend_a, 0x02, (u16)cdec);
 	tick_timer(&CIAB(4), &CIAB(5), &CIAB(0xE), &ta_b, &pend_b, 0x01, (u16)cdec);
 	tick_timer(&CIAB(6), &CIAB(7), &CIAB(0xF), &tb_b, &pend_b, 0x02, (u16)cdec);
-	tod_count(&tod_b, ciab_p, lines, &pend_b);
 	toda_acc += d * 5; n = toda_acc / 78336; toda_acc -= n * 78336;
-	tod_count(&tod_a, ciaa_p, n, &pend_a);
+	tod_ticks(lines, n);
 }
 /* A CIA-page or custom-page read on VBR 0 by code at IPL 6 or 7 (chip.c acc_fault_c), where no tick
  * comes: the CIA timers and TODs counted up to now, the ICR cells and INTREQ (PORTS, EXTER) as the
@@ -818,8 +864,11 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		u32 pb = joy_bits, pr = (pb >> JOY_RIGHT) & 1, pl = (pb >> JOY_LEFT) & 1;   /* joystick layer: port 2 */
 		int ml = mouse_left, mr = mouse_right;
 		pra_pins = (u8)(((pb >> JOY_RED) & 1 ? 0 : 0x80) | (ml ? 0 : 0x40));   /* /FIR1 = red, /FIR0 = left */
-		pra_apply();
-		CW(0x016) = (u16)(0x5500 & ~(mr ? 0x0400 : 0) & ~((pb >> JOY_BLUE) & 1 ? 0x4000 : 0));   /* POTINP: DATLY = right, DATRY = blue */
+		if (pad_mode) pad_tick(mr);                                          /* CD32 pad clocked (adb.c) */
+		else {
+			pra_apply();
+			CW(0x016) = (u16)(0x5500 & ~(mr ? 0x0400 : 0) & ~((pb >> JOY_BLUE) & 1 ? 0x4000 : 0));   /* POTINP: DATLY = right, DATRY = blue */
+		}
 		CW(0x00A) = (u16)((mouse_y << 8) | mouse_x);                          /* JOY0DAT */
 		CW(0x00C) = (u16)((pr << 1) | (pl << 9) | (((pb >> JOY_DOWN) & 1) ^ pr) | ((((pb >> JOY_UP) & 1) ^ pl) << 8));   /* JOY1DAT (HRM) */
 		if (++key_ticks >= 8 && (mask_a & 0x08) && !(pend_a & 0x08)) {
@@ -1368,9 +1417,12 @@ static u32 exc_count, macirq_count[8], ires_refused_c;
  * the hunk's bytes from 4. The message: a recoverable alert for 10 s (intuition TimedDisplayAlert,
  * LVO -822: 3.1 NDK intuition_lib.fd; time in display frames) naming the module. */
 extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);        /* cart.S: regs d0, d1, a0, a1, a2, a3 */
-/* the alert's lines after the module's own (DisplayAlert: x word, y byte, text, 0, 1 = another line) */
+/* the alert's lines after the module's own (DisplayAlert: x word, y byte, text, 0, 1 = another line); the last one
+   ends with its 0 and the continuation byte 0 (3.1 intuition alert.c 174-188), since AllocMem does not clear the buffer */
 static const char ires_txt[] = "\0\x10\x1c" "takes over the MMU and was not started: the Mac's I/O needs the MMU." "\0\1"
-                               "\0\x10\x2a" "68040.library 37.30 (Workbench 3.1) and 44.2 (OS 3.5, 3.9) work.";
+                               "\0\x10\x2a" "68040.library 37.30 (Workbench 3.1) and 44.2 (OS 3.5, 3.9) work." "\0";
+#define IRES_ID 76                                      /* the module's line: at most 76 characters */
+_Static_assert(5 + IRES_ID + sizeof ires_txt <= 256, "ires_check: the alert text exceeds its 256-byte buffer");
 COLD int ires_check(u32 res, u32 seg)
 {
 	u32 s, a, end, hits = 0, probe = 0, r[6], ib, eb = *(volatile u32 *)4, i;
@@ -1395,8 +1447,12 @@ COLD int ires_check(u32 res, u32 seg)
 	ib = lvo_call(eb, -552, r);                         /* OpenLibrary */
 	if (m && ib) {
 		m[0] = 0; m[1] = 0x10; m[2] = 0x0E;
-		for (i = 0; i < 76 && id[i] >= ' '; )          /* name, version and date: up to the first ')' */
-			if ((m[3 + i] = id[i++]) == ')') break;
+		for (i = 0; i < IRES_ID && id[i] >= ' '; ) {    /* name, version and date: up to the first ')', kept */
+			char c = id[i];
+			m[3 + i] = c;
+			i++;
+			if (c == ')') break;
+		}
 		m[3 + i] = 0; m[4 + i] = 1;
 		for (a = 0; a < sizeof ires_txt; a++) m[5 + i + a] = ires_txt[a];
 		r[0] = 0; r[1] = 52; r[2] = (u32)m; r[3] = 500;   /* RECOVERY_ALERT, height, display frames */
@@ -2247,7 +2303,15 @@ static __attribute__((noinline)) int line_px(u8 *buf, int cap, int wd, int xs, c
 	if (b == 1 && !rgb) {
 		if (xs == 2) {
 			u16 *d = (u16 *)(void *)buf;
-			if (clut_direct) for (x = 0; x < wd; x++) { u32 c = idx[x]; d[x] = (u16)(c | c << 8); }
+			if (clut_direct) {
+				/* four pixels a long: ABCD -> AABB CCDD (a long at any address: M68040 UM 7.3) */
+				for (x = 0; x + 4 <= wd; x += 4) {
+					u32 v = *(const u32 *)(const void *)(idx + x), h = v >> 16, l = v & 0xFFFFu;
+					h = (h | h << 8) & 0x00FF00FFu; l = (l | l << 8) & 0x00FF00FFu;
+					((u32 *)(void *)(d + x))[0] = h | h << 8; ((u32 *)(void *)(d + x))[1] = l | l << 8;
+				}
+				for (; x < wd; x++) { u32 c = idx[x]; d[x] = (u16)(c | c << 8); }
+			}
 			else for (x = 0; x < wd; x++) { u32 c = (u8)pal[idx[x]]; d[x] = (u16)(c | c << 8); }
 		} else for (x = 0; x < wd; x++) buf[x] = (u8)pal[idx[x]];
 		return n;
@@ -2350,6 +2414,59 @@ static void c2p_line(u32 *out, const u32 *base, int p0, int step, int planes, in
 		out[4] = a5 ^ x32; out[5] = a1 ^ x32; out[6] = a4 ^ x32; out[7] = a0 ^ x32;
 		out += 8;
 	}
+}
+
+/* The c2p shortcut (analysis/gap-plan.md G11, diag.h struct dx_c2p, docs/cartridge.md "c2p shortcut"): a program's
+ * chunky-to-planar routine made a Line-A site ($A800, cart.S aline_hook) hands its chunky buffer here instead of
+ * writing the planes. c2p_call copies it into the record of the planes it was given (the oldest record when none has
+ * them) at the interrupted IPL, then numbers the copy; the renderer takes a line's pixels from the copy of the record
+ * whose planes the line's plane pointers lie in at one offset (c2p_at), and draws such a line when the copy is newer
+ * than the one it drew. The planes keep what they held: a program that draws into them after the routine is not
+ * for this (the lines of the copy show the copy). */
+static struct dx_c2p *c2p_t;
+static u32 c2p_gen, c2p_n;
+static u8 c2p_fresh;
+COLD u32 c2p_site(u32 pc, struct dx_c2p *t)
+{
+	c2p_t = 0;
+	if ((t && ((u8)(t->depth - 1) > 7 || (u8)(t->nrec - 1) >= DX_C2P_REC)) || !aline_site(pc, t ? 0xA800 : 0)) return 0;
+	c2p_t = t;
+	return 1;
+}
+static u32 c2p_pl(const struct dx_c2p *t, u32 s, u32 p) { return (t->pstep ? s + p * t->pstep : ((const u32 *)s)[p]) & chip_mask; }
+__attribute__((optimize("Os"))) void c2p_call(u32 sr, const u32 *r)
+{
+	struct dx_c2p *t = c2p_t;
+	struct dx_c2p_rec *q, *o;
+	u32 s, d, y, p;
+	if (!t) return;
+	s = r[t->rpl]; d = c2p_pl(t, s, 0);
+	for (q = o = t->rec; q < t->rec + t->nrec && q->pl[0] != d; q++) if (q->gen < o->gen) o = q;
+	if (q == t->rec + t->nrec) q = o;
+	for (p = 0; p < t->depth; p++) q->pl[p] = c2p_pl(t, s, p);
+	__asm__ volatile("move.w %0, %%sr" :: "d"((u16)((sr & 0x0700) | 0x2000)) : "memory");
+	for (y = 0, s = r[t->rck], d = (u32)q->buf; y < t->h; y++, s += t->cmod, d += t->w)
+		if (!m16_copy(d, s, t->w)) for (p = 0; p < t->w; p += 4) *(volatile u32 *)(d + p) = *(const volatile u32 *)(s + p);
+	q->gen = ++c2p_gen;
+	t->calls++;
+}
+/* the copy's pixels from a line's first fetched one (c2p_n bytes up to the row's end), 0: no record holds the line */
+static __attribute__((noinline, optimize("Os"))) const u8 *c2p_at(const u32 *pt, int planes)
+{
+	const struct dx_c2p *t = c2p_t;
+	const struct dx_c2p_rec *q;
+	u32 o, c;
+	int p;
+	if (!t || planes != t->depth) return 0;
+	for (q = t->rec; q < t->rec + t->nrec; q++) {
+		o = (pt[0] & chip_mask) - q->pl[0];
+		for (p = 1; p < planes && (pt[p] & chip_mask) - q->pl[p] == o; p++) ;
+		if (p < planes || o >= (u32)t->h * t->bpr || (c = (o % t->bpr) * 8) >= t->w) continue;
+		c2p_fresh = q->gen != q->shown;
+		c2p_n = t->w - c;
+		return q->buf + o / t->bpr * t->w + c;
+	}
+	return 0;
 }
 
 /* Dual playfield (HRM "Dual-Playfield Mode"; AGA: BPLCON3 PF2OF; WinUAE drawing.cpp gen_pfield_tables,
@@ -3284,6 +3401,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	kd = 1; scx = lw || sc; pfl = pass; pfq = 0;
 	for (y = 0; y < 312; y++) {
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
+		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
 		u32 lsig;
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
@@ -3445,6 +3563,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				for (k = 0; k < (u32)nd; k++) if (a < dhi[k] && b > dlo[k]) { draw = 1; break; }
 			}
 		if (mq) draw = line_m(rsg, (int)y, draw, pt, planes, words, mod1, mod2, adv1, adv2, ys, shf, cs);
+		cl = c2p_t ? c2p_at(pt, planes) : 0;
+		if (cl && c2p_fresh) draw = 1;                   /* a newer copy than the one drawn */
 		lsig = sm ? spr_sig(sm) : 0;                     /* what the sprites show on this line */
 		sp = lsig != spr_lsig[y];
 		if (sp) spr_lsig[y] = lsig;
@@ -3527,7 +3647,16 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						s32 off = nh == 1 ? 0 : shf ? (half ? 0 : -bpr) : (half ? bpr : 0);
 						base[p] = (pt[p] + (u32)off + (u32)i0 * 4) & chip_mask;
 					}
-					if (skip2 == skip || planes < 2) c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32);
+					if (skip2 == skip || planes < 2) {
+						/* from a c2p copy: the bytes it has of the fetch (the rest from the planes) */
+						u32 nb = (u32)((n8 + 3) >> 2) * 32, o = (u32)i0 * 32, *dq = raw32 + 8 * i0, k2;
+						if (!cl || nh != 1 || c2p_n < o + nb) c2p_line(dq, base, 0, 1, planes, n8, x32);
+						if (cl && nh == 1 && c2p_n > o) {
+							const u32 *sq = (const u32 *)(cl + o);
+							if (nb > c2p_n - o) nb = c2p_n - o;
+							for (k2 = 0; k2 < nb / 4; k2++) dq[k2] = sq[k2] ^ x32;
+						}
+					}
 					else {
 						/* PF1H != PF2H: odd and even planes fetched apart, the even ones shifted */
 						const u8 *e2 = (const u8 *)rgbl;    /* free until ham_line, after the merge */
@@ -3632,6 +3761,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	}
 	}
 	rnd_lineclk += clk_since(tc, kc);
+	if (c2p_t) for (i = 0; i < c2p_t->nrec; i++) c2p_t->rec[i].shown = c2p_t->rec[i].gen;    /* the copies drawn */
 	if (mb && rsg->rec) rsg->pl_ok = rsg->pl_n <= PL_MAX;       /* the layout's pages listed */
 	if (recd) lr_cur ^= 1;
 	rec_ok = recd || (!full && rec_ok);
@@ -3672,9 +3802,10 @@ static const struct dx_ent dx_vecs[] = {
 	DX_V(D_HAVE_HW, have_hw, DG_SYS), DX_V(D_DUAL_SCC, dual_scc, DG_SYS), DX_V(D_CONS_OFF, cons_off, DG_SYS),
 	DX_V(D_SCC_BASE, scc, DG_SYS), DX_V(D_RAM_SIZE, ram_size, DG_SYS), DX_V(D_FAST_LIMIT, fast_limit, DG_SYS),
 	DX_V(D_EXC_COUNT, exc_count, DG_SYS), DX_A(D_MACIRQ, macirq_count, DG_SYS), DX_V(D_L5, l5_c, DG_SYS),
-	DX_A(D_IRQ_UNEXP, irq_unexp, DG_SYS), DX_V(D_VBR_AMIGA, vbr_amiga, DG_SYS),
+	DX_A(D_IRQ_UNEXP, irq_unexp, DG_SYS), DX_V(D_VBR_AMIGA, vbr_amiga, DG_SYS), DX_V(D_RECORDS, rec_tab, DG_SYS),
 	DX_P(D_ISTACK, istack, DG_SYS), DX_V(D_ISTACK_DEEP, ist_deep, DG_SYS), DX_V(D_ISTACK_OVER, ist_over_c, DG_SYS),
 	DX_V(D_ALINE_N, aline_n, DG_SYS), DX_V(D_ALINE_SITES, aline_sites, DG_SYS), DX_P(D_FN_ALINE, aline_site, DG_FUNC),
+	DX_P(D_FN_C2P, c2p_site, DG_FUNC),
 #ifndef RELEASE
 	DX_A(D_ISTACKM_REENT, ist_reent, DG_SYS),
 #endif

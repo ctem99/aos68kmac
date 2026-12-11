@@ -217,12 +217,11 @@ table", at address 0 as on a 68000.
   no CPU mode keeps it off the active stack). Turrican 3's level 6 handler, entered at IPL 5, took
   that tick over its own fault frame and overran the mixer's 148 bytes (qemu "DOUBLE MMU FAULT" in 2
   of 8 runs). So a program's own level 6 handler on VBR 0 runs at IPL 6 (vecs.c disp_set), where the
-  tick cannot nest: 20 of 20 runs reach the first level. On VBR 0 a custom-page read moves the beam
-  (beam_live), so a raster wait in such a handler ends; a CIA-page or custom-page read at IPL 6 or 7
-  also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would (vecs.c
-  cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that polls
-  a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5: there the
-  custom page's cells change only in the tick.
+  tick cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
+  (beam_live), so a raster wait in such a handler ends; on VBR 0 a CIA-page or custom-page read at
+  IPL 6 or 7 also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would
+  (vecs.c cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that
+  polls a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5.
 - Turrican 3's WHDLoad requester "Line 1111 Emulator at $4" is the game's own race: its main loop
   tests the per-frame routine pointer at $7BE2 ($AEA tst.l), loads it again two instructions later
   ($AF4 movea.l, $AF8 jsr (a0)), and its level 6 handler can change the intro state in between
@@ -274,6 +273,40 @@ the program's stack) instead of the write trap's access fault (format 7, 60 byte
   exception with RTE 95 ns. With the Kickstart range check and the d16(As) form, a program's site costs
   four instructions more (2.82 and 4.85 us); a Kickstart site skips the set. The figures of a real 68040
   are to be measured.
+
+### c2p shortcut
+
+A program's chunky-to-planar routine can be made a site of its own (analysis/gap-plan.md G11; cart/vecs.c
+c2p_site, c2p_call, c2p_at; diag.h struct dx_c2p): its first word becomes the A-line word $A800 (bit 11 of the
+Line-A forms above), so a call of the routine lands in the extension instead of converting.
+
+- c2p_site(pc, t), supervisor mode, through the diagnostic table (diag.h D_FN_C2P): t is a table in the program's
+  memory, kept until it is taken back with t = 0 (which puts the routine's word back): the registers that hold the
+  chunky buffer and the planes at the routine's entry (the planes as the first plane and the bytes from plane to
+  plane, or as the address of 8 plane pointers, struct BitMap's Planes), the planes (1-8), the width in pixels (a
+  multiple of 32), rows, chunky and plane bytes from row to row, and 1 to 4 records, each with a buffer of
+  width x rows bytes (16-byte aligned) of the program's. One table at a time; refused for a depth or record count
+  out of range, and as aline_site refuses (the word the last of a page, outside a program's RAM, the set full).
+- A call (cart.S aline_hook, then vecs.c c2p_call): the record whose first plane is the one given (else the record
+  with the oldest copy) takes the planes and a copy of the chunky buffer, row by row (MOVE16 lines when buffer and
+  record lie a multiple of 16 bytes apart, move16.h), at the IPL the program ran at; the copy is numbered. Then the
+  routine's RTS: the return address popped from the program's stack (USP, or the supervisor stack under the frame,
+  which moves up by its 4 bytes), every register as at the entry. The planes are not written.
+- The test for the form is made for a site from the set only (a program's); Kickstart's sites skip it. A program's
+  write site pays its two instructions: "BLTAFWM word write, Line-A" 2830 -> 2893 ns (qemu -icount, 2026-12-11).
+- The renderer (vecs_render): a line whose plane pointers lie in one record's planes at one offset, at or past the
+  record's first byte and inside its rows and width, takes its pixels from that record's copy instead of converting
+  the planes (c2p_line), the fetch past the copy's width from the planes; such a line is drawn when its record holds
+  a copy newer than the one the renderer last drew (each drawn frame marks the copies drawn), else as any line (a
+  changed display setup draws it whole, from the copy). Not from the copy: the two fields of an interlaced line
+  shown on two rows, and a line whose odd and even planes are fetched apart (dual playfield scrolling); those show
+  the planes.
+- What the planes do not get: a program that draws into the planes after the routine (a status panel over the
+  view), reads them back, or blits from them gets what the planes held before. Lines that start left of a record's
+  first byte show the planes. Such a program is not for this shortcut (analysis/possibilities.md A7: recognition per
+  game).
+- HWProbe SPEED (bench/hwprobe/speed.c rnd_c2p) measures it on the lores 256-colour screen with a merge c2p of its
+  own, and checks that the Mac screen shows the shortcut's pictures (docs/diagnostics.md "Speed set").
 
 ### Interrupt stack
 
@@ -333,20 +366,38 @@ global configuration file"). A game started from a Shell needs NoVBRMove on the 
   jumps there, WHDLoad ends with an access fault (its exit code 24) and then waits at IPL 7 for a
   display line that never comes.
 
-While VBR is 0 the custom page and the two CIA pages are invalid instead of write protected, so reads
-trap as well. A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
+The custom page is invalid instead of write protected, so reads trap as well; while VBR is 0 the two
+CIA pages are too (and while the TOD read latch holds one, below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
 8520 does (WHDLoad's Kickstart emulation runs cia.resource from RAM, whose level 2 server reads ICR
 until no enabled flag is left; the Kickstart's own reads go through the read-clear stubs). A read of
-the custom page gives VPOSR/VHPOSR as the beam stands at that moment (WHDLoad's kernel waits for display lines with
-interrupts masked, when no VIA1 tick moves the counter), and the copper's writes to INTREQ up to that
-line take effect (WHDLoad restores the display through a copper list ending in MOVE $8004,INTREQ and
-waits for that bit). In the tick, copper writes to INTREQ take effect when the beam passes their line
+the custom page gives VPOSR/VHPOSR as the beam stands at that moment (WHDLoad's kernel waits for display
+lines with interrupts masked, when no VIA1 tick moves the counter), and the copper's writes to INTREQ up
+to that line take effect (WHDLoad restores the display through a copper list ending in MOVE $8004,INTREQ
+and waits for that bit). On the cartridge's own table too (analysis/gap-plan.md G9): there the cells
+moved only in the VIA1 tick, 4 lines at a time, so a program that waits for one exact line (a game booted
+from a floppy image, which leaves VBR alone) saw a quarter of the lines, the same quarter in every frame:
+HWProbe SPEED's "Line wait on the extension's table, lines skipped" went from 234 to 1 line per frame
+(qemu). The reads trapped there cost 8.4 us each in qemu ("VHPOSR read on the extension's table"),
+200 a second on the idle Workbench and up to about 1500 while screens open and close. In the tick,
+copper writes to INTREQ take effect when the beam passes their line
 (COPER interrupts). The renderer reads the copper list again every frame and moves the beam on by each
 instruction's time (vecs.c cop_lines, after WinUAE custom.cpp: 113 copper cycles a line, less the
 bitplane fetches that take copper cycles), so a list without WAITs, such as Alien Breed 3D's copper
 chunky display (about 14,000 colour moves a frame), puts each move on the line it is made on; up to
 10,880 moves a frame (64 KB of fast RAM, else 2048). A trapped read costs an access fault and a trace exception, as does a write into
 page 0 on qemu; on a 68040 the handler completes a write from the write-back buffer.
+
+The TOD counters have the 8520's read latch (HRM appendix F, "Time of Day Clock": a read of TODHI latches
+all three until TODLO is read; the count goes on). timer.device reads TODHI, TODMID, TODLO under
+Disable(), which does not hold the VIA1 tick that counts the TODs, and a carry between two of its reads
+gave the system time a value 256 counts (5.12 s) short. On VBR 0 every read traps, so a TODHI read
+latches the cells and a TODLO read frees them (chip.c cia_rd_regs, vecs.c tod_hi, tod_free). Elsewhere
+the cells are read as memory: a tick whose count carries into TODMID or TODHI leaves the cells as
+they were and makes the CIA's page trap reads until a TODHI read (the new count, latched), a TODLO read,
+a write to the TOD, or the third tick after it (0.77 ms; ticks inside a redraw not counted), so a
+reader that read TODHI before that tick gets the old count whole (timer.device's, under Disable(), goes on
+right after the tick). CIA-B's TOD carries every 256 lines
+(16.4 ms), CIA-A's every 5.12 s; while the page traps, a read of it costs what a trapped read costs.
 
 Not covered: WHDLoad without these options; WHDLoad's MMU features (Snoop, memory protection,
 ChipNoCache); programs that poll the beam with interrupts masked without setting VBR 0; programs

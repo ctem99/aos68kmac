@@ -65,7 +65,9 @@ int clk_main(const char *args)
 		getsystime(tb, tv);
 		readeclock(tb, ev);
 		hex8(line + 6, tv[0]); hex8(line + 15, tv[1]); hex8(line + 24, ev[1]);
-		hex8(tod, (u32)ciaa[0xA00] << 16 | (u32)ciaa[0x900] << 8 | ciaa[0x800]);
+		u32 t = ciaa[0xA00];                                       /* TODHI first: the 8520 latches until TODLO */
+		t = t << 8 | ciaa[0x900];
+		hex8(tod, t << 8 | ciaa[0x800]);
 		for (k = 0; k < 6; k++) line[33 + k] = tod[2 + k];
 		say(line);
 		delay(dos, 100);

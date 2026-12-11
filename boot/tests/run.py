@@ -36,7 +36,10 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              a quarter of the characters or more taken by serial.device's receive interrupt, fewer
              interrupts than twice the characters
   joystick   bench: bench/joytest; Command-Control-J, then keypad 8/5/4/6 and Space: ReadJoyPort(1)
-             shows up, down, left, right and red in turn
+             shows up, down, left, right and red in turn; the CD32 pad read through its serial protocol
+             (joytest clocks it as lowlevel.library does): no pad with the layer off, the pad's ID bits with
+             it on, and each CD32 key (Space, keypad 0, keypad ., keypad Enter, keypad +, keypad -, P) as its
+             bit there and in ReadJoyPort(1)
   multiview  rom: MultiView with an IFF ILBM picture from S:User-Startup: window with its colours on
              the screen, no Alert or exception
   chiponly   rom: Memory Options Chip Only and Picasso96 Disabled in the boot disk's settings block: fast RAM
@@ -57,10 +60,12 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              image boots to Workbench (screen against tests/ref/release) with no serial output
   hwprobe    rom: bench/hwprobe SYSTEM, CART, TEST, SCSI, DAFB and DISPLAY50 reports in S:Probe
   profile    rom: P held during the stage 2 countdown: Mac profile.txt/.bin on the HFS partition
-  crash      rom: bench/crashtest: four crash report entries (two at once, one an access fault loop given
-             up; one after 10 s; one at the next start)
+  crash      rom: bench/crashtest: six crash report entries (four at once, one an access fault loop given
+             up; one after 10 s; one at the next start), on a report table of a later version (longer header
+             and entries)
   diag       rom: Early Startup Control, Hardware Diagnostic...: Diagnostics.txt/.bin on the HFS partition
-  snapshot   rom: HWProbe SOFTWARE, REPORTS, SNAPSHOT, PROFILE: S:Probe and Snapshot.txt on the HFS partition
+  snapshot   rom: HWProbe SOFTWARE, REPORTS, SNAPSHOT, PROFILE: S:Probe and Snapshot.txt on the HFS partition,
+             on a report table of a later version (its unknown words kept)
   floppy     rom: boot block of an ADF on SCSI ID 4 runs bench/fdhw (drive lines, disk DMA reads and
              writes); then C:Floppy, bench/fdtest (trackdisk.device commands, DOS on DF1:), the disk
              written back to its file, Floppy ... BOOT: the kept image boots after the ColdReboot
@@ -79,8 +84,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   hwtest     rom: D held: the hardware test without AmigaOS (hwtest/), Hardware test.txt, tones per channel,
              a key restarts the Mac
   auto       rom: a settings block from another machine (memory and display mode do not fit: Automatic),
-             the resolved Automatic entries, a manual choice undone by Optimal Settings; a version 6 block
-             with Display Updates Every Second Frame
+             the resolved Automatic entries, a manual choice undone by Optimal Settings; a block of a later
+             version (an unknown setting) with Display Updates Every Second Frame
   profiles   rom: Profiles page (Save As, Delete, Rename), Optimal Settings; a Mac restart with key 1
              held: profile 1 without the menu (its joystick layer and Display Updates)
   paula      rom: Paula Disabled, Minimum, Standard, Maximum (one boot each): bench/paulatest's segment A
@@ -116,7 +121,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              puts no more than its 60-byte frame below sp; an ICR read clears CIA-B TB; a level 6
              handler written at $78 runs at IPL 6; CIA-B TB polled at IPL 6 (ICR) and 7
              (INTREQR) underflows; a one-shot polled after a 52 ms gap is
-             seen in its window; MOVE16 and TAS into the custom page and page 0, a long
+             seen in its window; CIA-B's TOD read across carries never below the read before (the
+             8520's read latch); MOVE16 and TAS into the custom page and page 0, a long
              across the custom page's start, TAS there on VBR 0 and MOVEM.W of ICR write
              and read the bytes expected; after a
              SERPER write the program goes on (no SCC interrupt storm)
@@ -131,8 +137,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   cpu        bench: bench/cputest from S:User-Startup: MOVE from SR in user mode, 68000 RTE after a
              format error, vectors written at VBR, a program's own level-4 autovector
   lib040     bench: LIBS:68040.library 44.2 of the OS 3.9 CD: its MMU probe answered once, loaded (HWProbe FPU);
-             MMULib's 68040.library 47.1 and mmu.library: both refused at InitResident with the alert on screen,
-             no 68040.library loaded; the Workbench up in both runs, no Alert or exception
+             MMULib's 68040.library 47.1 and mmu.library: both refused at InitResident with the alert on screen
+             (its text read back), no 68040.library loaded; the Workbench up in both runs, no Alert or exception
   speed      bench with qemu -icount: HWProbe SPEED (tick, trapped writes, blitter, exceptions, flushes,
              VIA, renderer per mode, Mac.card, macscsi.device, Paula mixer per level, Workbench drag and
              drawer, trapped writes per second, write forms (FORCE; all right), reads on VBR 0); every value within 15 % of tests/ref/speed.txt,
@@ -145,6 +151,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              block) of five images: Mac ROM path, -kernel bench, RELEASE=1, the AROS ROM, the Mac ROM path with
              L:MacFileSystem on CD0, MAC0-MAC3 and ICD0; a value below tests/ref/ram.txt by more than its spread
              fails (--update-refs: three runs per image, the smallest value and the spread stored)
+  records    bench: amiga/install.py's C:LoadRecords and its S:Startup-Sequence line; ENVARC:Records with three
+             records and a bad line: the bad line named on the console with its number, HWProbe RECORDS lists the
+             three as written; a second LoadRecords from S:User-Startup replaces the table
 """
 import argparse, collections, hashlib, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
@@ -159,6 +168,7 @@ OUT = os.path.join(BOOT, 'out')
 TOUT = os.path.join(OUT, 'tests')
 REF = os.path.join(HERE, 'ref')
 CFG_VERSION = int(re.search(r'#define CFG_VERSION (\d+)', open(os.path.join(BOOT, 'bootcfg.h')).read()).group(1))
+RPT_BIN_VERSION = int(re.search(r'#define RPT_BIN_VERSION +(\d+)', open(os.path.join(BOOT, 'report.h')).read()).group(1))
 VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
 XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
 PY = [sys.executable, '-I']
@@ -301,6 +311,35 @@ def overlay_text(img):
     stray = [(x, y) for y in range(y0, h) for x in list(range(8)) + list(range(8 + 8 * len(text), w)) if pix(x, y) != bg]
     check(not stray, 'Not background: overlay rows beside the text (first x %d y %d)' % stray[0] if stray else '')
     return text
+
+
+ALERT_H = 52       # cart/vecs.c ires_check: the refusal alert's height in lines (TimedDisplayAlert d1)
+
+
+def alert_text(img, ys, x0=0x10):
+    """the lines of an intuition alert (3.1 alert.c 174-188: 640 x ALERT_H lines, drawBox 6 x 3 thick, topaz 8 at
+    baselines ys from x x0, tf_Baseline 6) read from a screen that shows it at full width, its lines scaled to the
+    screen's height: each line sampled at its middle, cells of 8 x 8 matched against Kickstart's topaz 8 ('?' for no
+    match); the rest of the box's inside must be its background"""
+    sys.path.insert(0, BOOT)
+    import fontgen
+    font = {tuple(g): chr(0x20 + i) for i, g in reversed(list(enumerate(fontgen.glyphs(open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read()))))}
+    w, h, px = img
+    pix = lambda x, y: bytes(px[3 * (int((y + 0.5) * h / ALERT_H) * w + x):][:3])
+    bg = pix(6, 3)
+    lines, used = [], set()
+    for y in ys:
+        top = y - 6
+        cells = []
+        for i in range((634 - x0) // 8):
+            rows = tuple(sum(0x80 >> b for b in range(8) if pix(x0 + 8 * i + b, top + r) != bg) for r in range(8))
+            cells.append(font.get(rows, '?'))
+        text = ''.join(cells).rstrip(' ')
+        lines.append(text)
+        used |= {(x, top + r) for r in range(8) for x in range(x0, x0 + 8 * len(text))}
+    stray = [(x, y) for y in range(3, ALERT_H - 4) for x in range(6, 634) if (x, y) not in used and pix(x, y) != bg]
+    check(not stray, 'Not background: the alert beside its text (first x %d, line %d; read %s)' % (stray[0] + (lines,)) if stray else '')
+    return lines
 
 
 def no_bad(q, start=0):
@@ -484,11 +523,12 @@ def t_ghost(args, d):
 
 
 def settings_block(img, words, version=4):
-    """write a settings block (bootcfg.h, version 4, 5 or 6) into the image: words = {index: value}"""
+    """write a settings block (bootcfg.h, version 4 or later) into the image: words = {index: value}"""
     start, count = apm_partition(img, b'AOS31_Payload')
     b = [0] * 128
     for k, v in words.items(): b[k] = v & 0xFFFFFFFF
     b[0], b[1] = 0x414F5343, version
+    if version >= 7: b[55], b[56] = 512, ~512 & 0xFFFFFFFF      # the record's length (bootcfg.h CFG_LEN)
     b[10] = ~sum(b[:10]) & 0xFFFFFFFF
     b[13] = ~sum(b[:13]) & 0xFFFFFFFF
     b[15] = ~sum(b[:15]) & 0xFFFFFFFF
@@ -506,9 +546,10 @@ def t_auto(args, d):
     block ($3000, $4000).
     The menu shows the resolved entries (Automatic (AGA), (Enabled), (Mac Default), (Maximum)); a manual
     choice (Joystick Options, Layer Enabled, Use), then Optimal Settings and Boot: after the ColdReboot
-    the joystick layer is off again and every setting is automatic. Then a version 6 block with Display Updates
-    Every Second Frame ([14] bit 16) and every setting manual: stage 2 keeps it manual (mask $0A, the two that
-    do not fit), and the cartridge draws every second frame"""
+    the joystick layer is off again and every setting is automatic. Then a block of a later version than
+    stage 2 knows (CFG_VERSION + 1, with a setting it does not know in [57]/[58]; bootcfg.h "Later versions")
+    with Display Updates Every Second Frame ([14] bit 16) and every setting manual: stage 2 reads it as its own
+    version and keeps it manual (mask $0A, the two that do not fit), and the cartridge draws every second frame"""
     hdf = prep_hdf(args, d)
     img = boot_copy(d)
     dm = (1024 << 20) | (768 << 8) | 8
@@ -557,16 +598,16 @@ def t_auto(args, d):
     os.remove(img)
     img = boot_copy(d)
     settings_block(img, {2: 3, 3: 0x20000000, 4: 0, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0,
-                         11: dm, 14: 0x10000, 48: 0, 49: 3}, version=6)
-    with Q.Qemu('auto-v6', os.path.join(d, 'v6'), scsi(0, img) + scsi(1, hdf)) as q:
+                         11: dm, 14: 0x10000, 48: 0, 49: 3, 57: 0x5A5A0001, 58: ~0x5A5A0001}, version=CFG_VERSION + 1)
+    with Q.Qemu('auto-later', os.path.join(d, 'later'), scsi(0, img) + scsi(1, hdf)) as q:
         m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 60)
-        check(m and m.group(1) == '0000000a', 'Not kept: Display Updates of a version 6 block (%s)' % (m.group(0) if m else 'no line'))
+        check(m and m.group(1) == '0000000a', 'Not kept: Display Updates of a version %d block (%s)' % (CFG_VERSION + 1, m.group(0) if m else 'no line'))
         m2 = q.wait_log(r'\[vecs\] boot settings[^\n]*', 60, start=m.end())
         check(m2 and 'display every second frame' in m2.group(0), 'Not applied: Display Updates Every Second Frame (%s)' % (m2.group(0) if m2 else 'no settings line'))
         check(q.wait_log(r'SetSwitch on', 120, start=m2.end()), 'Not reached: Workbench drawn every second frame')
         no_bad(q)
     os.remove(img)
-    return 'memory and display mode fell back to Automatic; entries resolved; Optimal Settings applied; version 6 block: every second frame'
+    return 'memory and display mode fell back to Automatic; entries resolved; Optimal Settings applied; version %d block: every second frame' % (CFG_VERSION + 1)
 
 
 def t_profiles(args, d):
@@ -1053,17 +1094,37 @@ def t_joystick(args, d):
     with Q.Qemu('joystick', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[joytest\] start', 120), 'Not started: joytest')
         time.sleep(2)
+        pads = lambda t: [int(v, 16) for v in re.findall(r'\] t [0-9a-f]+ pad ([0-9a-f]{3})', t)]
+        p0 = pads(q.log())
+        check(p0 and p0[-1] == 0, 'Not read as no pad: port 2 with the layer off (pad values %s)' % ['%03x' % v for v in p0])
+        start = len(q.log())
         q.sendkey('ctrl-meta_l-j')
         check(q.wait_log(r'joystick layer on', 10), 'Not switched on: joystick layer (Command-Control-J)')
+        time.sleep(1)
+        p1 = pads(q.log()[start:])
+        check(p1 and p1[-1] == 0x001, 'Not read as a CD32 pad: port 2 with the layer on (pad values %s; 001 expected)'
+              % ['%03x' % v for v in p1])
         seen = []
-        for key, bit, what in (('kp_8', 1 << 3, 'up'), ('kp_5', 1 << 2, 'down'), ('kp_4', 1 << 1, 'left'),
-                               ('kp_6', 1 << 0, 'right'), ('spc', 1 << 22, 'red')):
+        # pad: the nine bits as lowlevel.library's ReadJoyPort collects them (bench/joytest.c), 0 for the directions
+        for key, bit, pad, what in (('kp_8', 1 << 3, 0, 'up'), ('kp_5', 1 << 2, 0, 'down'), ('kp_4', 1 << 1, 0, 'left'),
+                                    ('kp_6', 1 << 0, 0, 'right'), ('spc', 1 << 22, 0x080, 'red'),
+                                    ('kp_0', 1 << 23, 0x100, 'blue'), ('kp_decimal', 1 << 21, 0x040, 'yellow'),
+                                    ('kp_enter', 1 << 20, 0x020, 'green'), ('kp_add', 1 << 19, 0x010, 'forward'),
+                                    ('kp_subtract', 1 << 18, 0x008, 'reverse'), ('p', 1 << 17, 0x004, 'play')):
             start = len(q.log())
             q.sendkey(key, 600)
             time.sleep(1.2)
             vals = [int(v, 16) for v in re.findall(r'ReadJoyPort\(1\) ([0-9a-f]{8})', q.log()[start:])]
             check(any(v & bit for v in vals), 'Not seen: %s (ReadJoyPort(1) values %s)' % (what, ['%08x' % v for v in vals]))
-            seen.append(what)
+            pv = pads(q.log()[start:])
+            if pad:
+                check(pad | 1 in pv, 'Not seen: %s in the pad protocol (pad values %s; %03x expected)'
+                      % (what, ['%03x' % v for v in pv], pad | 1))
+                check(pv[-1] == 0x001, 'Not released: %s in the pad protocol (pad values %s)' % (what, ['%03x' % v for v in pv]))
+                seen.append(what + ' (pad %03x)' % (pad | 1))
+            else:
+                check(not pv, 'Changed: the pad bits by %s (pad values %s)' % (what, ['%03x' % v for v in pv]))
+                seen.append(what)
         no_bad(q)
     return ', '.join(seen)
 
@@ -1223,7 +1284,9 @@ def t_traps(args, d):
     (analysis/gap-plan.md G5a, cart/cart.S aline_hook): eight writes made sites, each right by the cells it wrote (a plain
     register, INTENA through custom_write, word, long, immediate, an address register, a d16(As) source word and long
     (G5b), the CCR, RAM, supervisor mode),
-    counted, on VBR 0 too (slot $28 guarded) with another A-line word passed on to the handler at $28, put back; after a SERPER write on the Mac ROM start (console on
+    counted, on VBR 0 too (slot $28 guarded) with another A-line word passed on to the handler at $28, put back; CIA-B's TOD read
+    HI, MID, LO across 16 carries on the Amiga table and on VBR 0 at IPL 5 and 7: no value below the one before (the 8520's read
+    latch, vecs.c tod_hi; analysis/gap-plan.md P10); after a SERPER write on the Mac ROM start (console on
     SCC channel B) the program goes on (devices/serial.c macser_irq, Tx IP reset by RR0)"""
     import re
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'traptest'), 'c/traptest')], ['traptest'])
@@ -1256,6 +1319,14 @@ def t_traps(args, d):
         check(m, 'Not run: traptest CIA-B TB poll after a gap')
         check(m.group(1) != '-', 'Not timed: traptest busy loop (CIA-B TB did not count at IPL 7)')
         check(m.group(1) == 'y', 'Not seen: CIA-B TB below $3000 after a 52 ms gap (the gap counted in one step past 0)')
+        m = q.wait_log(r'\[traptest\] TOD read across carries \(CIA-B HI, MID, LO\): Amiga table at IPL 5 (\d+) carries, (\d+) below the read before; '
+                       r'VBR 0 at IPL 5 (\d+) carries, (\d+) below; VBR 0 at IPL 7 (\d+) carries, (\d+) below', 60)
+        check(m, 'Not run: traptest TOD read across carries')
+        tod = [(w, int(m.group(2 * i + 1)), int(m.group(2 * i + 2))) for i, w in enumerate(('on the Amiga table', 'on VBR 0 at IPL 5', 'on VBR 0 at IPL 7'))]
+        bad = ['%s %d carries' % (w, c) for w, c, n in tod if c < 16]
+        check(not bad, 'Not counted: CIA-B TOD %s (16 wanted)' % ', '.join(bad))
+        bad = ['%s %d' % (w, n) for w, c, n in tod if n]
+        check(not bad, 'Not latched: CIA-B TOD values below the read before (a carry between the reads; vecs.c tod_hi) %s' % ', '.join(bad))
         m = q.wait_log(r'\[traptest\] MOVE16 into the custom page: (\w), TAS there: (\w); into page 0: (\w), TAS there: (\w); long across into the custom page: (\w); TAS on the custom page on VBR 0: (\w); MOVEM.W of ICR: TB seen (\w), cleared (\w)', 30)
         check(m, 'Not run: traptest fault contract steps (MOVE16, TAS, misaligned, MOVEM)')
         p1 = ['MOVE16 into the custom page', 'TAS on the custom page', 'MOVE16 into page 0', 'TAS on page 0',
@@ -1283,7 +1354,7 @@ def t_traps(args, d):
         time.sleep(3)
         no_bad(q)
         use = istack_use(q)
-    return ('interrupt stack deepest %s bytes; ' % use) + 'IPL after the instruction that trapped twice: 0; LOF with LACE: both values; %d bytes below sp for a trapped write; ICR cleared by a read; level 6 handler at IPL 6; CIA timers count at IPL 6-7; timer window seen after a gap; MOVE16, TAS, a long across a page start, MOVEM.W of ICR right; M bit right at the start and in user mode (16 of 16); Line-A sites right (16 checks)' % below
+    return ('interrupt stack deepest %s bytes; ' % use) + 'IPL after the instruction that trapped twice: 0; LOF with LACE: both values; %d bytes below sp for a trapped write; ICR cleared by a read; level 6 handler at IPL 6; CIA timers count at IPL 6-7; timer window seen after a gap; MOVE16, TAS, a long across a page start, MOVEM.W of ICR right; M bit right at the start and in user mode (16 of 16); Line-A sites right (16 checks); TOD read across 16 carries in each of three modes: none below the read before' % below
 
 
 def wt_grad(over):
@@ -1749,6 +1820,35 @@ def boot_copy(d):
     return img
 
 
+def later_table(img):
+    """the report table of img rewritten as a later version would write it (report.h "Later versions"):
+    version 3, a 48-byte header and 56-byte entries, each with words this build does not know; the files
+    but the last (Hardware test.txt: 9 entries of 56 bytes do not fit the block). Returns the block."""
+    start, count = apm_partition(img, b'AOS31_Payload')
+    with open(img, 'r+b') as f:
+        f.seek((start + count - 2) * 512); t = f.read(512)
+        w = struct.unpack('>128I', t)
+        check(w[0] == 0x52505454 and w[1] == 2 and w[8] == 40 and w[9] == 48, 'Not a version 2 report table: %08X %d' % (w[0], w[1]))
+        hl, el, n = 48, 56, w[2] - 1
+        b = bytearray(512)
+        struct.pack_into('>12I', b, 0, w[0], 3, n, w[3], w[4], w[5], w[6], w[7], hl, el, 0x4C415445, 0x52484452)  # 'LATERHDR'
+        for i in range(n):
+            b[hl + el * i:hl + el * i + 48] = t[w[8] + w[9] * i:w[8] + w[9] * i + 48]
+            b[hl + el * i + 48:hl + el * i + 56] = b'LATERENT'
+        struct.pack_into('>I', b, 508, ~sum(struct.unpack('>127I', b[:508])) & 0xFFFFFFFF)
+        f.seek((start + count - 2) * 512); f.write(b)
+    return bytes(b)
+
+
+def later_kept(img, before):
+    """check: the later version's report table of later_table still there, unknown words and all (flags and
+    sum may change)"""
+    start, count = apm_partition(img, b'AOS31_Payload')
+    with open(img, 'rb') as f:
+        f.seek((start + count - 2) * 512); t = f.read(512)
+    check(t[:12] + t[16:508] == before[:12] + before[16:508], 'Not kept: the later report table (%s)' % t[:48].hex())
+
+
 def t_profile(args, d):
     """P held during stage 2's countdown: the Mac profile (level 1) written through the Mac ROM's File
     Manager to Mac profile.txt/.bin; its sections read back from the image, the HFS volume readable by
@@ -1770,7 +1870,7 @@ def t_profile(args, d):
     miss = [w for w in want if w not in text]
     check(not miss, 'Not in the Mac profile: %s' % miss)
     dump = reports(img, '--dump', 'Mac profile.bin')
-    check('MPRF version 1' in dump and 'PRAM: 256 bytes' in dump and 'LOWM: 8192 bytes' in dump, 'Not complete: Mac profile.bin (%s)' % dump[:200])
+    check('MPRF version %d, ' % RPT_BIN_VERSION in dump and ', header 16 bytes' in dump and 'PRAM: 256 bytes' in dump and 'LOWM: 8192 bytes' in dump, 'Not complete: Mac profile.bin (%s)' % dump[:200])
     hfs = os.path.join(d, 'hfs.img')
     start, count = 96, 8192
     with open(img, 'rb') as f, open(hfs, 'wb') as o:
@@ -1795,6 +1895,7 @@ def t_crash(args, d):
     Alert() with the bus held (written at the next start)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'crashtest'), 'c/crashtest')], ['Run >NIL: crashtest'])
     img = boot_copy(d)
+    later = later_table(img)
     with Q.Qemu('crash', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
         check(q.wait_log(r'\[crash\] report 1 written', 150), 'Not written: crash report 1 (illegal instruction)')
         check(q.wait_log(r'\[exc\] vector 0[aA] ', 60), 'Not reported: the A-line word of step 1a ("[exc] vector 0A")')
@@ -1812,6 +1913,7 @@ def t_crash(args, d):
         time.sleep(10)
         q.mouse_button(1); time.sleep(0.3); q.mouse_button(0)      # the alert shown after the reset
         check(q.wait_log(r'\[crashtest\] later boot', 120, start=m.start()), 'Not booted: Workbench after the reset')
+    later_kept(img, later)
     text = reports(img, '--crash')
     with open(os.path.join(d, 'crash.txt'), 'w') as f: f.write(text)
     ents = text.split('---- entry ')[1:]
@@ -1829,7 +1931,9 @@ def t_crash(args, d):
     for k, (e, w) in enumerate(zip(ents, want)):
         miss = [x for x in w if x not in e]
         check(not miss, 'Not in crash report entry %d: %s' % (k + 1, miss))
-    return '6 entries: written at once (an A-line word passed on, a fault loop and an interrupt stack overflow among them), after 10 s, at the next start'
+    dump = reports(img, '--dump', 'Crash report.bin')
+    check(dump.count('CRSD version %d, ' % RPT_BIN_VERSION) == 6 and dump.count(', header 16 bytes') == 6, 'Not 6 CRSD headers of version %d: Crash report.bin (%s)' % (RPT_BIN_VERSION, dump[:200]))
+    return '6 entries: written at once (an A-line word passed on, a fault loop and an interrupt stack overflow among them), after 10 s, at the next start; report table of version 3 read and kept'
 
 
 def t_diag(args, d):
@@ -1857,18 +1961,20 @@ def t_diag(args, d):
     miss = [w for w in want if w not in text]
     check(not miss, 'Not in Diagnostics.txt: %s' % miss)
     dump = reports(img, '--dump', 'Diagnostics.bin')
-    check('DIAG version 1' in dump and 'HWIN: 256 bytes' in dump and 'DXCE' in dump, 'Not complete: Diagnostics.bin (%s)' % dump[:200])
+    check('DIAG version %d, ' % RPT_BIN_VERSION in dump and ', header 16 bytes' in dump and 'HWIN: 256 bytes' in dump and 'DXCE' in dump, 'Not complete: Diagnostics.bin (%s)' % dump[:200])
     return 'Diagnostics.txt %d lines, page shown' % text.count('\n')
 
 
 def t_snapshot(args, d):
     """level 3: HWProbe SOFTWARE, REPORTS, SNAPSHOT and PROFILE from S:User-Startup (P held during the countdown,
     so the Mac profile exists); S:Probe/Software.txt and Snapshot.txt, the copies of the level 1 files, and
-    Snapshot.txt on the HFS partition of the boot disk"""
+    Snapshot.txt on the HFS partition of the boot disk; the report table is one of a later version (later_table:
+    HWProbe, stage 2 and reports.py skip its unknown words, and PROFILE's rewrite keeps them)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
                    ['MakeDir S:Probe', 'HWProbe SOFTWARE', 'HWProbe REPORTS', 'HWProbe SNAPSHOT QUIET', 'HWProbe PROFILE',
-                    'Echo >SER: done'])
+                    'HWProbe PROFILE ALWAYS WRITE', 'HWProbe PROFILE KEY WRITE', 'Echo >SER: done'])
     img = boot_copy(d)
+    later = later_table(img)
     with Q.Qemu('snapshot', d, scsi(0, img, snapshot=False) + scsi(1, hdf, snapshot=False)) as q:
         check(q.wait_log(r'taking over', 90), 'Not reached: stage 2 countdown')
         q.sendkey('p', 2500)
@@ -1892,7 +1998,10 @@ def t_snapshot(args, d):
     check('Machine: Macintosh Quadra 800' in reps['Mac profile.txt'], 'Not copied: Mac profile.txt by REPORTS')
     hfs = reports(img, '--show', 'Snapshot.txt')
     check('Snapshot (level 3' in hfs and 'Level 3: probe sets' in hfs, 'Not written: Snapshot.txt on the HFS partition')
-    return 'Software.txt, Snapshot.txt (%d KB, also on the HFS partition), level 1 copied' % (len(reps['Snapshot.txt']) >> 10)
+    check('Report table: 8 files' in reports(img, '--list'), 'Not read: the later report table by reports.py')
+    check(', 8 files;' in reps['Reports.txt'] and 'LATER' not in reps['Reports.txt'], 'Not read: the later report table by HWProbe REPORTS (%s)' % reps['Reports.txt'][:300])
+    later_kept(img, later)
+    return 'Software.txt, Snapshot.txt (%d KB, also on the HFS partition), level 1 copied; report table of version 3 read and kept' % (len(reps['Snapshot.txt']) >> 10)
 
 
 def t_floppy(args, d):
@@ -2083,7 +2192,8 @@ def t_lib040(args, d):
     "Programs that take the MMU"). Run 1: LIBS:68040.library 44.2 of the OS 3.9 CD (Extras/Libs): its MMU probe
     answered once (heartbeat "mmuprobe 01"), nothing refused, HWProbe FPU finds it loaded, the Workbench up.
     Run 2: MMULib's 68040.library 47.1 and mmu.library (MMULib.lha): SetPatch's 68040.library and mmu.library
-    (opened by a program, C:OpenMMU) refused ("[mmu] not started" twice, heartbeat "mmuref 02") with the alert on screen, HWProbe FPU
+    (opened by a program, C:OpenMMU) refused ("[mmu] not started" twice, heartbeat "mmuref 02") with the alert on screen, its
+    text read back (alert_text: the IdString up to its first ')' and ires_txt's two lines), HWProbe FPU
     finds no 68040.library, the Workbench up; no Alert or exception in either run"""
     l442, l471, lmmu = (os.path.join(d, n) for n in ('68040_44.2.library', '68040_47.1.library', 'mmu.library'))
     iso_raw_file(OS39_CD, 'OS-Version3.9/Extras/Libs/68040.library', l442)
@@ -2113,13 +2223,24 @@ def t_lib040(args, d):
         sargs = ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False)
         with Q.Qemu('lib040_' + run, rd, sargs, bios=False, console='A') as q:
             if run == '47':
-                m = q.wait_log(r'\[mmu\] not started, writes the MMU registers: ([^\n]*)', 120)
-                check(m and '68040.library 47.1' in m.group(1), 'Not refused: MMULib\'s 68040.library (%s)' % (m.group(0) if m else 'no "[mmu]" line'))
-                time.sleep(3)
-                w, h, px = q.screendump(os.path.join(rd, 'alert.ppm'))
-                cols = collections.Counter(bytes(px[i:i + 3]) for i in range(0, len(px), 3))
-                amber = cols.get(bytes((255, 170, 34)), 0)     # 3.1 intuition alert.c 198, 208: colour 0 = 1,1,1, colour 1 = 15,10,2 (amber: recoverable)
-                check(len(cols) == 2 and amber > w * h // 10, 'Not on screen: the recoverable alert (colours %s)' % cols.most_common(3))
+                # each refusal's alert 3 s after its "[mmu]" line: the module's IdString up to its first ')' and the two
+                # lines of cart/vecs.c ires_txt
+                at = 0
+                for name, shot in (('68040.library 47.1', 'alert.ppm'), ('mmu.library 47.', 'alert_mmu.ppm')):
+                    m = q.wait_log(r'\[mmu\] not started, writes the MMU registers: ([^\n]*)', 120, start=at)
+                    check(m and m.group(1).startswith(name), 'Not refused: MMULib\'s %s (%s)' % (name.split()[0], m.group(0) if m else 'no "[mmu]" line'))
+                    at = m.end()
+                    time.sleep(3)
+                    img = q.screendump(os.path.join(rd, shot))
+                    w, h, px = img
+                    cols = collections.Counter(bytes(px[i:i + 3]) for i in range(0, len(px), 3))
+                    amber = cols.get(bytes((255, 170, 34)), 0)     # 3.1 intuition alert.c 198, 208: colour 0 = 1,1,1, colour 1 = 15,10,2 (amber: recoverable)
+                    check(len(cols) == 2 and amber > w * h // 10, 'Not on screen: the recoverable alert for %s (colours %s)' % (name.split()[0], cols.most_common(3)))
+                    want = [m.group(1)[:m.group(1).index(')') + 1][:76],
+                            "takes over the MMU and was not started: the Mac's I/O needs the MMU.",
+                            '68040.library 37.30 (Workbench 3.1) and 44.2 (OS 3.5, 3.9) work.']
+                    got = alert_text(img, (0x0E, 0x1C, 0x2A))
+                    check(got == want, 'Not the alert text for %s: read %s' % (name.split()[0], got))
             check(q.wait_log(r'lib040 done', 300), 'Not finished: HWProbe FPU (no "lib040 done")')
             check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench (no "SetSwitch on", run %s)' % run)
             check(q.wait_log(r'\[hb\] ', 30, start=q.log().index('lib040 done')), 'Not found: a heartbeat after the run')
@@ -2324,7 +2445,9 @@ def fsck_hfs(img):
 
 def t_cdfs(args, d):
     """CD0: on the handler of Mac and CD volumes: an ISO 9660 disc with Joliet names made by hdiutil, read in
-    full; a second disc and an HFS disc after medium changes; a Mac volume without the WRITE option"""
+    full; a second disc and an HFS disc after medium changes; a Mac volume without the WRITE option; CD0:'s
+    handler ended (ACTION_DIE), started again by the next use, the HFS disc read again and a medium change
+    followed"""
     t1, t2 = os.path.join(d, 'tree1'), os.path.join(d, 'tree2')
     fs_make_tree(t1, 1); fs_make_tree(t2, 2, many=5)
     cd1, cd2, cd3, mac = (os.path.join(d, n) for n in ('cd1.iso', 'cd2.iso', 'cd3.hda', 'mac.hda'))
@@ -2335,7 +2458,8 @@ def t_cdfs(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'fstest'), 'c/fstest')],
                    ['fstest TREE CD0: SYS:cd1.txt', 'fstest TREE MAC1: SYS:mac.txt', 'fstest STRESS MAC1:x 1 5',
                     'fstest WAIT Second: 120', 'fstest TREE Second: SYS:cd2.txt',
-                    'fstest WAIT HFSDisc: 120', 'fstest TREE HFSDisc: SYS:cd3.txt'])
+                    'fstest WAIT HFSDisc: 120', 'fstest TREE HFSDisc: SYS:cd3.txt',
+                    'fstest DIE CD0:', 'fstest TREE CD0: SYS:cd4.txt', 'fstest WAIT First: 120'])
     fs_install(hdf)
     with Q.Qemu('cdfs', d, fs_args(hdf) + scsi(2, mac, snapshot=False) + cdrom(3, cd1), bios=False, console='A') as q:
         check(q.wait_log(r'\[fstest\] tree CD0:: \d+ objects, \d+ bytes, 0 problems', 240), 'Not read: the first disc on CD0:')
@@ -2344,14 +2468,20 @@ def t_cdfs(args, d):
         check(q.wait_log(r'\[fstest\] tree Second:: \d+ objects, \d+ bytes, 0 problems', 200), 'Not read: the second disc after the medium change')
         q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd3)
         check(q.wait_log(r'\[fstest\] tree HFSDisc:: \d+ objects, \d+ bytes, 0 problems', 200), 'Not read: the HFS disc after the medium change')
+        m = q.wait_log(r'\[fstest\] die CD0:: ([^\n]*)', 60)
+        check(m and m.group(1).startswith('done'), 'Not ended: the handler of CD0: (ACTION_DIE: %s)' % (m.group(1) if m else 'no answer'))
+        check(q.wait_log(r'\[fstest\] tree CD0:: \d+ objects, \d+ bytes, 0 problems', 120, start=m.end()), 'Not read: the HFS disc on the handler started again')
+        q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd1)
+        check(q.wait_log(r'\[fstest\] found: First:', 200), 'Not followed: a medium change on the handler started again')
         time.sleep(2)
         no_bad(q)
     fs_same(fs_host_tree(t1, False), fs_listing(fs_get(hdf, d, 'cd1.txt'), False), 'the first disc (Joliet names, checksums)')
     fs_same(fs_host_tree(t2, False), fs_listing(fs_get(hdf, d, 'cd2.txt'), False), 'the second disc')
     h = fs_host_tree(t1, False)
     fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd3.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc')
+    fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd4.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc on the handler started again')
     fs_same({'one': h['one']}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'mac.txt'), False).items() if not k.startswith('Desktop')}, 'the Mac volume')
-    return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE'
+    return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again'
 
 
 def t_macvol(args, d):
@@ -2743,7 +2873,8 @@ def t_speed(args, d):
     the Workbench is quiet: tick, trapped writes, renderer per display mode, Mac.card, macscsi.device
     on a scratch disk at SCSI ID 2 (reads and writes), Paula mixer per level, Workbench window drag and
     drawer opening (the volume icon at 52,72 as in tests/ref/wb_bench), blitter, exceptions, flushes, VIA, the write
-    forms (FORCE: all 15, each "right"), reads on VBR 0. qemu runs with
+    forms (FORCE: all 15, each "right"), reads on VBR 0, the c2p frames (the shortcut's Mac screen as the program's own
+    c2p gave it). qemu runs with
     -icount SPEED_ICOUNT. Each value of S:Probe/Speed.txt against tests/ref/speed.txt, SPEED_HOST_ITEMS against
     tests/ref/speed-<arch>.txt (speed_reference): a cost more than SPEED_MARGIN (15 %) above its reference,
     or a rate that far below, fails; out/tests/speed/compare.txt holds both columns"""
@@ -2779,6 +2910,11 @@ def t_speed(args, d):
     forms = [l for l in text.split('\n') if l.startswith('Write form, ')]
     wrong = [l for l in forms if ': right, ' not in l]
     check(len(forms) == 15 and not wrong, 'Write forms: %d of 15 right%s' % (len(forms) - len(wrong), ('; ' + wrong[0]) if wrong else ''))
+    # the c2p shortcut (HWProbe rnd_c2p; docs/cartridge.md "c2p shortcut"): every Mac screen row as the program's own c2p
+    # gave it, for the call from user and from supervisor mode, with the planes holding a third picture that differs
+    m = re.search(r'^c2p shortcut, Mac screen: (\d+) of (\d+) rows .*?, (\d+) of (\d+) \(supervisor call\), (\d+) of (\d+) rows apart', text, re.M)
+    check(m and m.group(1) == m.group(2) and m.group(3) == m.group(4) and 2 * int(m.group(5)) > int(m.group(6)),
+          'c2p shortcut: %s' % (m.group(0) if m else 'no "c2p shortcut, Mac screen" line'))
     # the trapped writes' sites since the start (tests/sites.py; a development build writes them)
     sl, nsites = SITES.site_list([text], open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read())
     with open(os.path.join(d, 'sites.txt'), 'w') as f: f.write(sl)
@@ -2827,6 +2963,65 @@ RAM_SETTLE = 20           # seconds from the Workbench process to the measuremen
 # RELEASE=1 (as release), the AROS ROM (as aros), the Mac ROM path with the filesystem for CD-ROMs and Mac volumes
 # (cdfs/install.py, diskimage/install.py: L:MacFileSystem on CD0, MAC0-MAC3 and ICD0)
 RAM_IMAGES = ('rom', 'bench', 'release', 'aros', 'macfs')
+
+
+RECORDS = ('; program records of the records test (tests/run.py t_records)\n'
+           'Turrican2.slave   Display Updates=Every Second Frame, Paula=Minimum ; a comment\n'
+           '"Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled\n'
+           'vbrtest  paula = maximum,  display   updates=every frame, chip set=aga, move16=enabled\r\n'
+           'Speedball.slave Display Updates=Every Third Frame\n')
+RECORDS_WANT = ['Line 2: Turrican2.slave Display Updates=Every Second Frame, Paula=Minimum',
+                'Line 3: "Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled',
+                'Line 4: vbrtest Paula=Maximum, Display Updates=Every Frame, Chip Set=AGA, MOVE16=Enabled']
+RECORDS_BAD = 'Not taken: ENV:Records line 5 (unknown value "Every Third Frame" of Display Updates (Every Frame, Every Second Frame))'
+
+
+def t_records(args, d):
+    """program records (docs/bootmenu.md "Program records"): amiga/install.py puts C:LoadRecords on the test volume and
+    its line into S:Startup-Sequence after the Assign of ENV:; ENVARC:Records with three records (a comment, a key in
+    quotes, words in any case with runs of spaces, a CR LF line end) and a bad line; after the boot LoadRecords has
+    named the bad line on the extension's console and HWProbe RECORDS lists the three as written; then from
+    S:User-Startup an ENV:Records of one record and LoadRecords again: HWProbe RECORDS lists that one (the table
+    replaced, the old one freed); Workbench, no [alert]/[exc]"""
+    us = ['MakeDir S:Probe', 'HWProbe RECORDS QUIET', 'Echo >ENV:Records "Other.slave Paula=Disabled"', 'C:LoadRecords',
+          'HWProbe RECORDS TO=S:Probe/Records2.txt QUIET', 'HWProbe ECHO records done']
+    rec = os.path.join(d, 'Records')
+    with open(rec, 'w', newline='') as f: f.write(RECORDS)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records')], us)
+    sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
+    ss = os.path.join(d, 'Startup-Sequence')
+    sh([XDF, hdf, 'read', 's/Startup-Sequence', ss])
+    lines = [l.strip() for l in open(ss, encoding='latin-1')]
+    check(lines.count('C:LoadRecords') == 1, 'Not once: the C:LoadRecords line in S:Startup-Sequence (%d)' % lines.count('C:LoadRecords'))
+    at = lines.index('C:LoadRecords')
+    check(at > 0 and lines[at - 1].lower().startswith('assign >nil: env:'), 'Not after the Assign of ENV:: C:LoadRecords (after %r)' % lines[at - 1])
+    qargs = bench_args(hdf)[:4] + scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False)
+    with Q.Qemu('records', d, qargs, bios=False, console='A') as q:
+        check(q.wait_log(r'records done', 150), 'Not run: S:User-Startup of the records test (no "records done")')
+        check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench (no "SetSwitch on")')
+        time.sleep(5)                          # the FFS writes its buffers back
+        no_bad(q)
+        log = q.log('A')
+    check(RECORDS_BAD in log, 'Not named on the console: the bad line (%r)' % RECORDS_BAD)
+    check(log.count('Not taken: ENV:Records') == 1, 'Not one: "Not taken" lines on the console (%d)' % log.count('Not taken: ENV:Records'))
+    rep = {}
+    for n in ('Records.txt', 'Records2.txt'):
+        p = os.path.join(d, n)
+        sh([XDF, hdf, 'read', 's/Probe/' + n, p])
+        rep[n] = [l.rstrip('\n') for l in open(p, encoding='latin-1')]
+    r1, r2 = rep['Records.txt'], rep['Records2.txt']
+    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 1: 3 records from 5 lines, 1 line not taken$', l) for l in r1),
+          'Not listed: 3 records from 5 lines, 1 not taken (S:Probe/Records.txt: %s)' % ' | '.join(r1[-5:]))
+    got = [l for l in r1 if l.startswith('Line ')]
+    check(got == RECORDS_WANT, 'Not as written: the records (%s)' % ' | '.join(got))
+    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 1: 1 record from 1 line, 0 lines not taken$', l) for l in r2),
+          'Not replaced: the table after the second LoadRecords (S:Probe/Records2.txt: %s)' % ' | '.join(r2[-3:]))
+    check([l for l in r2 if l.startswith('Line ')] == ['Line 1: Other.slave Paula=Disabled'],
+          'Not listed: the second table\'s record (%s)' % ' | '.join(r2[-3:]))
+    lr = open(os.path.join(OUT, 'LoadRecords'), 'rb').read()
+    check(b'aosmac' not in lr.lower(), 'Found: "aosmac" in C:LoadRecords')
+    os.remove(hdf)
+    return '3 records listed as written, the bad line named (line 5), the table replaced by a second run'
 
 
 def hunk_mem(path):
@@ -2990,7 +3185,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol),
          ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
-         ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree)]
+         ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records)]
 
 
 def main():
@@ -3024,8 +3219,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest paulatest traptest cputest shutdown installer wintest vbrtest p96swap chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'p96swap', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest paulatest traptest cputest shutdown installer wintest vbrtest p96swap loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'p96swap', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

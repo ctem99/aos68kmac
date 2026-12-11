@@ -1,7 +1,9 @@
 /* Diagnostic run (level 2 of the machine reports; docs/diagnostics.md "Machine reports"): started from the
- * Early Startup Control (Hardware Diagnostic..., cart/bootmenu/bootmenu.c) before DOS starts. It
- * runs the Kickstart extension's own probes and writes "Diagnostics.txt" and "Diagnostics.bin" on the
- * HFS partition of the boot disk through the 53C96 (scsi.c scsi_diag), as the crash capture does.
+ * Early Startup Control (Hardware Diagnostic..., cart/bootmenu/bootmenu.c) before DOS starts, and
+ * built into its module (Makefile BMCOBJ): the extension holds none of it, the cells and entries it
+ * reads come through the call table (bootmenu/bm_cart.h). It runs the Kickstart extension's own
+ * probes and writes "Diagnostics.txt" and "Diagnostics.bin" on the HFS partition of the boot disk
+ * through the 53C96 (scsi.c scsi_diag), as the crash capture does.
  * Probes: the hand-off page, CPU and MMU registers, exec's memory list with its free-chunk sizes, a
  * RAM test of the largest free fast RAM block (address in address, $AAAAAAAA, $55555555, caches
  * pushed between write and read), VIA1/VIA2 registers and timer 2, both SCC channels' RR0, the sound
@@ -15,6 +17,7 @@
 #include "vecs.h"
 #include "diag.h"
 #include "../report.h"
+#include "bootmenu/bm_cart.h"         /* the extension's cells and entries: the call table */
 
 /* report strings (LANGUAGE.md LR-10): the diagnostics' string table */
 #define G_TITLE   "Diagnostics (level 2: Kickstart extension, before DOS)"
@@ -68,20 +71,12 @@
 #define B8(a)  (*(volatile u8 *)(a))
 #define SYS L32(4)
 
-extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);        /* cart.S: regs d0, d1, a0, a1, a2, a3 */
-static u32 ex(s32 lvo, u32 d0, u32 d1, u32 a0, u32 a1) { u32 r[6]; r[0] = d0; r[1] = d1; r[2] = a0; r[3] = a1; r[4] = r[5] = 0; return lvo_call(SYS, lvo, r); }
-#define AllocMem(n, f) ex(-198, (n), (f), 0, 0)
-#define FreeMem(p, n)  ex(-210, (n), 0, 0, (p))
-#define AvailMem(f)    ex(-216, 0, (f), 0, 0)
-#define Forbid()       ex(-132, 0, 0, 0, 0)
-#define Permit()       ex(-138, 0, 0, 0, 0)
-#define CacheClearU()  ex(-636, 0, 0, 0, 0)
-extern volatile u32 ticks_c, frames_c, blog_pos;
-extern volatile u32 adb_sr_c;
-extern u8 blog_buf[];
-extern struct dx_tab dx_tab;
-int vecs_ram_addr(u32 a);
-int scsi_diag(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u8 *st);
+#define AllocMem(n, f) bm_ex(-198, (n), (f), 0, 0)
+#define FreeMem(p, n)  bm_ex(-210, (n), 0, 0, (p))
+#define AvailMem(f)    bm_ex(-216, 0, (f), 0, 0)
+#define Forbid()       bm_ex(-132, 0, 0, 0, 0)
+#define Permit()       bm_ex(-138, 0, 0, 0, 0)
+#define CacheClearU()  bm_ex(-636, 0, 0, 0, 0)
 
 static char *T; static u32 tn, tmax;
 static u8 *D; static u32 dn, dmax;
@@ -352,12 +347,7 @@ static int tab_ok(void)
 	for (i = 0; i < 127; i++) s += tab[i];
 	return tab[127] == ~s;
 }
-static struct rpt_ent *find_ent(u32 kind)
-{
-	u32 i;
-	for (i = 0; i < tab[2] && i < RPT_MAXF; i++) if (RPT_ENT(tab, i)->kind == kind) return RPT_ENT(tab, i);
-	return 0;
-}
+#define find_ent(kind) rpt_entry(tab, kind)              /* report.h: later table versions too */
 static int blocks_io(int write, u32 lba, u32 n, u8 *buf)
 {
 	u8 cdb[10], st = 0xFF;
@@ -397,7 +387,7 @@ int diag_run(u8 *result)
 	for (i = 0; i < DR_N; i++) res[i] = 0;
 	T = (char *)AllocMem(tsz, 0x10001); D = (u8 *)AllocMem(dsz, 0x10001);
 	if (!T || !D) { if (T) FreeMem((u32)T, tsz); if (D) FreeMem((u32)D, dsz); res[DR_REPORT] = DRR_NOTSAVED; return -1; }
-	tn = 0; tmax = tsz - 256; dn = 16; dmax = dsz;
+	tn = 0; tmax = tsz - 256; dn = RPT_BIN_HEAD; dmax = dsz;
 	puts_("[diag] diagnostic run\n");
 	line(G_TITLE); line(G_SUB); nl();
 	handoff();
@@ -436,7 +426,7 @@ int diag_run(u8 *result)
 		ps(res[i] == DRR_WORKING ? G_WORK : res[i] == DRR_DEFECTIVE ? G_DEF : G_ABS); nl();
 	}
 	line(G_H_END);
-	*(u32 *)D = 0x44494147; *(u32 *)(D + 4) = 1; *(u32 *)(D + 8) = dn; *(u32 *)(D + 12) = 0;   /* 'DIAG', version */
+	*(u32 *)D = 0x44494147; *(u32 *)(D + 4) = RPT_BIN_VERSION; *(u32 *)(D + 8) = dn; *(u32 *)(D + 12) = RPT_BIN_HEAD;   /* 'DIAG', version, bytes, header (report.h) */
 	drec(0x454E4420, 0, 0);                                         /* 'END ' */
 	if (te) {
 		u32 sz = te->blocks * 512 < tsz ? te->blocks * 512 : tsz;
