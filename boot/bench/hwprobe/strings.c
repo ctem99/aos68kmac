@@ -1980,6 +1980,10 @@ const char *const str_tab[S__COUNT] = {
 	[S_SPU_RPL] = "reads per line", [S_SPU_LPF] = "lines per frame", [S_SPI_T_CUS] = "VHPOSR read on the extension's table",
 	[S_DX_MOVE16] = "MOVE16 off (A/B)", [S_SPK_FULL_NOM16] = "full frame, MOVE16 off",
 	[S_SPI_R_FILL_NOM16] = "Mac.card fill 256 x 256, MOVE16 off", [S_SPI_R_COPY_NOM16] = "Mac.card copy 256 x 256, MOVE16 off",
+	[S_DX_FN_C2P] = "c2p shortcut function", [S_SPK_C2P] = "c2p frame", [S_SPK_C2P_SC] = "c2p frame, shortcut",
+	[S_SPI_C2P] = "c2p call, lores 256 colours", [S_SPK_C2P_PROG] = "program", [S_SPK_C2P_SHORT] = "shortcut",
+	[S_SP_C2PCHK] = "c2p shortcut, Mac screen: %u of %u rows as with the program's c2p (user call), %u of %u (supervisor call), %u of %u rows apart between the pictures; %u calls taken\n",
+	[S_SP_R_NOC2P] = "the extension took the routine as no c2p site",
 	[K_WAITTASK] = "WAITTASK", [S_WT_TASK] = "task \"%s\"", [S_WT_LATE] = "not there within the time given (SECS=n, 300 s by default)",
 	[S_WT_FOUND] = "Task \"%s\" found after %u s\n",
 	[K_ECHO] = "ECHO",
@@ -2194,6 +2198,7 @@ const unsigned short dx_label[D_COUNT] = {
 	[D_ALINE_N] = S_DX_ALINE_N, [D_ALINE_SITES] = S_DX_ALINE_SITES, [D_FN_ALINE] = S_DX_FN_ALINE,
 	[D_MOVE16] = S_DX_MOVE16,
 	[D_RECORDS] = S_DX_RECORDS,
+	[D_FN_C2P] = S_DX_FN_C2P,
 };
 
 /* custom register names by offset / 2 (hardware/custom.h) */
