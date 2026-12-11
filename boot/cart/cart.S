@@ -934,7 +934,9 @@ cc_hook:
  * starting "movec dtt1,d1; and.b #$9f,d1" (4E7A 1007 C23C 009F): it sets DTT1 copyback and returns
  * nonzero when an MMU exists, after which the library installs its own Amiga-only page tables and
  * clears all TT registers (lib offsets $5EE, $9F4A, $646). Answer that probe with 0 ("68EC040, no MMU")
- * so the MMU, the TT registers and the Mac I/O mapping stay with the cartridge. */
+ * so the MMU, the TT registers and the Mac I/O mapping stay with the cartridge. 68040.library 44.2
+ * (OS 3.5 and 3.9, Extras/Libs) has the same probe ($5F8) and install routine ($650). Other modules
+ * that write the MMU registers are refused when loaded (ires_hook below). */
 	.globl	super_hook, super_orig
 super_hook:
 	cmp.l	#0x4E7A1007, (%a5)
@@ -945,6 +947,27 @@ super_hook:
 	moveq	#0, %d0
 	rts
 1:	move.l	super_orig, -(%sp)
+	rts
+
+/* exec InitResident() (LVO -102) hook: a1 = the Resident, d1 = its seglist (0 for a ROM module). A
+ * module loaded from disk is checked first (vecs.c ires_check: code that would take the MMU); a refused
+ * one is not initialised: d0 = 0, as for a failed init (ramlib then unloads it: loadmod.asm
+ * lmCheckLoad, lmFailUnload). */
+	.globl	ires_hook, ires_orig
+ires_hook:
+	tst.l	%d1
+	beq.s	1f
+	movem.l	%d0-%d1/%a0-%a1, -(%sp)
+	move.l	%d1, -(%sp)
+	move.l	%a1, -(%sp)
+	jsr	ires_check
+	addq.l	#8, %sp
+	tst.l	%d0
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1		/* MOVEM leaves the condition codes */
+	beq.s	1f
+	moveq	#0, %d0
+	rts
+1:	move.l	ires_orig, -(%sp)
 	rts
 
 /* Mac level 5 (GLUE A/UX mapping: the sound chip): acknowledge it at IPL 7 (vecs.c l5_service) */
@@ -1040,6 +1063,7 @@ icr_taken_b:	.byte	0
 alert_orig:	.long	0
 acc_orig:	.long	0
 super_orig:	.long	0
+ires_orig:	.long	0
 	.globl	super_probe_c
 super_probe_c:	.long	0
 trace_orig:	.long	0

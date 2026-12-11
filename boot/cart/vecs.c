@@ -1376,9 +1376,58 @@ COLD void vecs_early(void)
 extern void exc_hook(void), movec_hook(void), alert_hook(void), macirq_hook(void), scc_irq(void), l5_handler(void), super_flush(void), super_vbr(u32 v);
 extern void aline_hook(void);
 u32 super_fn(u32 (*fn)(u32), u32 arg);   /* cart.S: fn(arg) in supervisor mode */
-extern u32 alert_orig, super_orig, super_probe_c;
-extern void super_hook(void);
-static u32 exc_count, macirq_count[8];
+extern u32 alert_orig, super_orig, super_probe_c, ires_orig;
+extern void super_hook(void), ires_hook(void);
+static u32 exc_count, macirq_count[8], ires_refused_c;
+
+/* exec InitResident() hook (cart.S ires_hook), for a module loaded from disk (res its Resident, seg its
+ * seglist): 1 = refused. Refused is a module whose code writes TC, URP, SRP, ITT0/1 or DTT0/1 by MOVEC
+ * ($4E7B, control register $003-$007, $806, $807: M68000 Family Programmer's Reference Manual, MOVEC,
+ * page 6-24) and has no copy of the probe super_hook answers (4E7A 1007 C23C 009F):
+ * the MMU tables, the TT registers and with them the Mac I/O mapping are the cartridge's. Found so:
+ * MMULib's 68040.library 47.1 and mmu.library, Phase 5's 68040new.library 43.1 (no probe); 68040.library
+ * 37.30 and 44.2 carry the probe and pass. Segments (LoadSeg): the length at -4, the next BPTR at 0,
+ * the hunk's bytes from 4. The message: a recoverable alert for 10 s (intuition TimedDisplayAlert,
+ * LVO -822: 3.1 NDK intuition_lib.fd; time in display frames) naming the module. */
+extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);        /* cart.S: regs d0, d1, a0, a1, a2, a3 */
+/* the alert's lines after the module's own (DisplayAlert: x word, y byte, text, 0, 1 = another line) */
+static const char ires_txt[] = "\0\x10\x1c" "takes over the MMU and was not started: the Mac's I/O needs the MMU." "\0\1"
+                               "\0\x10\x2a" "68040.library 37.30 (Workbench 3.1) and 44.2 (OS 3.5, 3.9) work.";
+COLD int ires_check(u32 res, u32 seg)
+{
+	u32 s, a, end, hits = 0, probe = 0, r[6], ib, eb = *(volatile u32 *)4, i;
+	const char *id;
+	char *m;
+	for (s = seg << 2; s && ram_addr(s); s = *(volatile u32 *)s << 2) {
+		end = s + *(volatile u32 *)(s - 4) - 8;
+		for (a = s + 4; a < end; a += 2) {
+			u16 w = *(volatile u16 *)a, x = *(volatile u16 *)(a + 2) & 0xFFF;
+			if (w == 0x4E7B && ((x >= 0x003 && x <= 0x007) || x == 0x806 || x == 0x807)) hits++;
+			if (w == 0x4E7A && *(volatile u32 *)(a + 2) == 0x1007C23Cu && *(volatile u16 *)(a + 6) == 0x009F) probe++;
+		}
+	}
+	if (!hits || probe) return 0;
+	ires_refused_c++;
+	id = *(const char **)(res + 18);                    /* rt_IdString (exec/resident.h) */
+	if (!id) id = *(const char **)(res + 14);           /* rt_Name */
+	puts_("[mmu] not started, writes the MMU registers: "); puts_(id); puts_("\n");
+	r[0] = 256; r[1] = 1; r[2] = r[3] = r[4] = r[5] = 0;   /* MEMF_PUBLIC */
+	m = (char *)lvo_call(eb, -198, r);                  /* AllocMem */
+	r[3] = (u32)"intuition.library"; r[0] = 39;         /* a1 name, d0 version */
+	ib = lvo_call(eb, -552, r);                         /* OpenLibrary */
+	if (m && ib) {
+		m[0] = 0; m[1] = 0x10; m[2] = 0x0E;
+		for (i = 0; i < 76 && id[i] >= ' '; )          /* name, version and date: up to the first ')' */
+			if ((m[3 + i] = id[i++]) == ')') break;
+		m[3 + i] = 0; m[4 + i] = 1;
+		for (a = 0; a < sizeof ires_txt; a++) m[5 + i + a] = ires_txt[a];
+		r[0] = 0; r[1] = 52; r[2] = (u32)m; r[3] = 500;   /* RECOVERY_ALERT, height, display frames */
+		lvo_call(ib, -822, r);                          /* TimedDisplayAlert */
+	}
+	if (ib) { r[3] = ib; lvo_call(eb, -414, r); }       /* CloseLibrary */
+	if (m) { r[0] = 256; r[3] = (u32)m; lvo_call(eb, -210, r); }   /* FreeMem */
+	return 1;
+}
 
 static void put_name(u32 task)
 {
@@ -1461,7 +1510,7 @@ int scc_service(int ipl)
 	return -1;
 }
 
-static void heartbeat(u32 pc, u32 ipl)
+static COLD __attribute__((noinline)) void heartbeat(u32 pc, u32 ipl)
 {
 	u32 eb = *(volatile u32 *)4, i;
 	puts_("[hb] t "); hex(ticks_c, 8); puts_(" frame "); hex(frames_c, 6); puts_(" pc "); hex(pc, 8);
@@ -1480,6 +1529,7 @@ static void heartbeat(u32 pc, u32 ipl)
 	if (rdfaults_c) { puts_(" rd "); hex(rdfaults_c, 6); }
 	if (ciardfaults_c) { puts_(" ciard "); hex(ciardfaults_c, 6); }
 	if (super_probe_c) { puts_(" mmuprobe "); hex(super_probe_c, 2); }
+	if (ires_refused_c) { puts_(" mmuref "); hex(ires_refused_c, 2); }
 	puts_(" is "); hex(ist_deep, 4);     /* vbr.c: the interrupt stack's deepest use, bytes */
 	if (ist_over_c) { puts_(" isover "); hex(ist_over_c, 2); }
 	{ u32 cacr; __asm__ volatile("movec %%cacr, %0" : "=d"(cacr)); puts_(" cacr "); hex(cacr, 8); }   /* tick: supervisor */
@@ -1515,6 +1565,10 @@ static COLD void install_diag(void)
 	if (eb && ram_addr(eb) && *(volatile u16 *)(eb - 30) == 0x4EF9) {    /* Supervisor LVO -30 */
 		super_orig = *(volatile u32 *)(eb - 28);
 		*(volatile u32 *)(eb - 28) = (u32)super_hook;
+	}
+	if (eb && ram_addr(eb) && *(volatile u16 *)(eb - 102) == 0x4EF9) {   /* InitResident LVO -102 */
+		ires_orig = *(volatile u32 *)(eb - 100);
+		*(volatile u32 *)(eb - 100) = (u32)ires_hook;
 	}
 	if (eb && ram_addr(eb)) cpu_apply(eb);   /* CPU Options: AttnFlags, CacheControl (m68k.c) */
 	super_flush();
