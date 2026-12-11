@@ -150,7 +150,8 @@ enum { RP_COPPER, RP_SIG, RP_SETUP, RP_LOOP, RP_END, RP_NEST, RP_LEND, RP_LSPR, 
  * file name or a command name, as written in the file) and carries settings: each the cell it sets (enum dx_id above)
  * and the cell's value (amiga/records.h: the settings, their cells and their values). A second run of LoadRecords puts
  * its table in place under Forbid and frees the one before (its size in the header), so a reader in supervisor mode
- * takes what it needs from the table while it runs and keeps no pointer into it. */
+ * takes what it needs from the table while it runs and keeps no pointer into it: the extension reads it at a
+ * program's takeover (cart/vbr.c rec_take, which takes only records.h's cells and values). */
 #define RC_MAGIC   0x52454353          /* 'RECS' */
 #define RC_VERSION 1
 #define RC_KEY     32                  /* key bytes with the closing 0 */

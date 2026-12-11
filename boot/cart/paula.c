@@ -6,7 +6,12 @@
  *  - DMA (AUDxEN with DMAEN): on 0->1 the channel latches AUDxLC/AUDxLEN (LEN 0 = 65536 words) and
  *    raises its interrupt (INTREQ bit 7+x, level 4; the HRM: once the first word is fetched); it plays
  *    2 samples per word, high byte first, 8-bit signed, each for AUDxPER colour clocks (3546895 Hz
- *    PAL; 0 = 65536, below 124 = 124, the DMA limit). After the last word it latches AUDxLC/AUDxLEN
+ *    PAL; 0 = 65536). A period below 124 plays as written: the real chip's DMA takes one word per
+ *    channel per line and below 124 reuses the previous sample (HRM "Limitations on Selection of
+ *    Sampling Period"); here the channel takes one word per two samples at any period, so the buffer
+ *    and its interrupt follow the period (analysis/possibilities.md "Paula periods below 124": the
+ *    ProTracker notes at 108-123, AHI's paula.audio at 62 in 31 kHz modes, games at 1-23). After the
+ *    last word it latches AUDxLC/AUDxLEN
  *    again and raises the interrupt again, so a player writes the next buffer (or the loop) in the
  *    interrupt or after the start (WinUAE does both one word earlier, at the fetch of the last word).
  *    1->0 stops the channel.
@@ -54,7 +59,8 @@
 #include "vecs.h"
 
 typedef signed char s8;
-#define STEP_K ((u32)(3546895.0 * 65536.0 / 22254.5))   /* 16.16 Paula samples per output sample, x period */
+#define STEP_K ((u32)(3546895.0 * 65536.0 / 22254.5))   /* 16.16 Paula samples per output sample, x period
+                                                           (period 1: 159.4 samples, 2 x 48 x that fits 32 bits) */
 #define BLK  48                 /* render block (audio.c CHUNK): modulation arrays */
 enum { P_IDLE, P_DMA, P_MAN };
 
@@ -62,7 +68,7 @@ struct pch {
 	const u8 *pos, *end;        /* DMA: next byte, end of the latched buffer */
 	const u8 *mlast;            /* modulator: word last applied */
 	u32 frac;                   /* fraction of a sample (16 bits) */
-	u32 per;                    /* period, 124..65536 */
+	u32 per;                    /* period, 1..65536 */
 	u16 vol;                    /* 0-64 */
 	u8 mode, alt;               /* alt: attach both, the next word is a period */
 	u8 mq_r, mq_w, mrun, mb;    /* manual: word queue read/write index, playing, byte of the head word */
@@ -88,15 +94,17 @@ static void latch(struct pch *p, int c)
 	p->pos = (const u8 *)(CRL(0x0A0 + c * 16) & chip_mask);      /* chip RAM (chip_mask, vecs.h) */
 	p->end = p->pos + (len ? len : 65536) * 2;
 }
-static const u8 *wrap(struct pch *p, int c, const u8 *pos)     /* buffer end: next buffer, interrupt */
+/* buffer end: next buffer, interrupt. A step past several ends of the new buffer (a short buffer at a
+ * low period: up to 159 samples per output sample at period 1) lands where a latch per end would put
+ * it, with one latch and one interrupt: the cells cannot change while the tick renders */
+static const u8 *wrap(struct pch *p, int c, const u8 *pos)
 {
-	do {
-		u32 over = (u32)(pos - p->end);
-		latch(p, c);
-		raise_irq(c);
-		pos = p->pos + over;
-	} while (pos >= p->end);
-	return pos;
+	u32 over = (u32)(pos - p->end), len;
+	latch(p, c);
+	raise_irq(c);
+	len = (u32)(p->end - p->pos);
+	if (over >= len) over %= len;
+	return p->pos + over;
 }
 static u32 mq_target(struct pch *p) { u32 t = 21280 / p->per + 4; return t > 200 ? 200 : t; }   /* ~12 ms of words */
 static void mq_push(struct pch *p, u16 w)
@@ -145,7 +153,7 @@ void paula_reg(u32 off, u16 v)          /* AUDxPER, AUDxVOL, AUDxDAT; the cell i
 	int c = (int)((off - 0x0A0) >> 4);
 	struct pch *p = &pc[c];
 	switch (off & 15) {
-	case 6: p->per = v ? (v < 124 ? 124 : v) : 65536; break;
+	case 6: p->per = v ? v : 65536; break;
 	case 8: v &= 127; p->vol = v > 64 ? 64 : v; break;
 	case 10:
 		if (p->mode == P_DMA) break;
@@ -174,7 +182,7 @@ u8 paula_busy_tick;             /* paula_busy() as this tick's audio_tick found 
 
 /* ---- rendering (tick context, IPL 6) ---- */
 static u16 vol_of(u16 w) { w &= 127; return w > 64 ? 64 : w; }
-static u32 per_of(u16 w) { return w ? (w < 124 ? 124 : w) : 65536; }
+static u32 per_of(u16 w) { return w ? w : 65536; }
 
 static void render_blk(s16 *l, s16 *r, int n)
 {
