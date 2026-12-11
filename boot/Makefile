@@ -5,8 +5,10 @@ OBJCOPY = m68k-elf-objcopy
 # -fno-delete-null-pointer-checks: address 0 is memory here (vectors, page 0). Without it -O2 drops a null
 # test that follows a dereference and puts a trap (TRAP #7) on a path that reads through a null pointer
 # (-fisolate-erroneous-paths-dereference needs -fdelete-null-pointer-checks; analysis/pitfalls.md T2).
+# -Werror=sequence-point: a variable changed and read in one expression without a sequence point (C11 6.5p2: undefined)
+# fails the build; -Wall only warned of P7's "m[3 + i] = id[i++]" (cart/vecs.c ires_check), which dropped the ')'
 CFLAGS  = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks \
-          -nostdlib -Wall -Wno-array-bounds
+          -nostdlib -Wall -Wno-array-bounds -Werror=sequence-point
 # driver partition: our driver (macdrv/macdrv.S); DRIVER=$(DONOR) builds the image with the A/UX 3.1 driver
 DONOR   = /Volumes/osport/resources/os/hddump/appleaux/AUX31/AUX31.img
 DRIVER  ?= $(O)/macdrv.bin
