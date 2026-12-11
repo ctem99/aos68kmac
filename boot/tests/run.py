@@ -712,36 +712,63 @@ def wav_left(path):
     return rate, a[::ch], a[ch - 1::ch]
 
 
+def peaks(rate, x, y, skip):
+    """(start sample, left peak, right peak) of each 10 ms window from skip seconds on"""
+    w = rate // 100
+    return [(i, max(abs(v) for v in x[i:i + w]), max(abs(v) for v in y[i:i + w]))
+            for i in range(int(skip * rate), min(len(x), len(y)) - w, w)]
+
+
+def played(seg):
+    """per sample: False inside a run of 20 or more equal samples (qemu's WAV holds such gaps when the
+    host is loaded: 0.27 s of one second beside other qemu runs, 2026-12-11)"""
+    p = [True] * len(seg)
+    i = 0
+    while i < len(seg):
+        j = i
+        while j + 1 < len(seg) and seg[j + 1] == seg[i]: j += 1
+        if j - i + 1 >= 20: p[i:j + 1] = [False] * (j - i + 1)
+        i = j + 1
+    return p
+
+
 def segment_a(rate, x, y, skip):
     """bench/paulatest segment A on the left channel x: the first stretch louder than 1000 after skip
-    seconds that is not on the right channel y as well (the Mac's startup sounds, on both, end later
-    than skip when the host is loaded: at 6.75-8.5 s beside other qemu runs, 2026-12-11); its loop
-    part (0.3 s to 3.3 s after the onset) -> (frequency, high-frequency ratio): the
+    seconds, in a 10 ms window with the right channel y below 300 (the Mac's startup sounds, on both,
+    end later than skip when the host is loaded: at 4.75-8.5 s beside other qemu runs, 2026-12-11); its
+    loop part (0.3 s to 3.3 s after the onset) -> (frequency, high-frequency ratio): the
     energy of the first difference against the signal's, divided by that of a pure sine of the same
-    frequency (1.0 = a clean sine; resampling images and noise raise it, filters lower it)"""
+    frequency (1.0 = a clean sine; resampling images and noise raise it, filters lower it); both over
+    the samples played (played)"""
     import math
-    on = next((i for i in range(int(skip * rate), len(x)) if abs(x[i]) > 1000 and abs(x[i] - y[i]) > 1000), None)
+    on = next((i for i, pl, pr in peaks(rate, x, y, skip) if pl > 1000 and pr < 300), None)
+    on = on if on is None else next(i for i in range(on, len(x)) if abs(x[i]) > 1000)
     check(on is not None, 'Not heard: segment A (left channel silent)')
     seg = x[on + int(0.3 * rate):on + int(3.3 * rate)]
     check(len(seg) > rate, 'Not complete: segment A in the WAV')
-    m = sum(seg) / len(seg)
+    p = played(seg)
+    n = sum(p)
+    check(n > rate, 'Not complete: segment A in the WAV, %d samples played' % n)
+    m = sum(v for v, q in zip(seg, p) if q) / n
     seg = [v - m for v in seg]
-    cross = sum(1 for i in range(1, len(seg)) if seg[i - 1] < 0 <= seg[i])
-    f = cross / (len(seg) / rate)
-    e = sum(v * v for v in seg)
-    ed = sum((seg[i] - seg[i - 1]) ** 2 for i in range(1, len(seg)))
+    pairs = [i for i in range(1, len(seg)) if p[i - 1] and p[i]]
+    f = sum(1 for i in pairs if seg[i - 1] < 0 <= seg[i]) / (n / rate)
+    e = sum(v * v for v, q in zip(seg, p) if q)
+    ed = sum((seg[i] - seg[i - 1]) ** 2 for i in pairs)
     return f, (ed / e) / (2 - 2 * math.cos(2 * math.pi * f / rate))
 
 
 def segment_f(rate, x):
     """bench/paulatest segment F, the last sound on the left channel: its frequency in the second that
-    ends 0.5 s before its last sample louder than 1000"""
+    ends 0.5 s before its last sample louder than 1000, over the samples played (played)"""
     last = next((i for i in range(len(x) - 1, -1, -1) if abs(x[i]) > 1000), None)
     check(last is not None and last > int(2 * rate), 'Not heard: segment F (left channel silent)')
     seg = x[last - int(1.5 * rate):last - int(0.5 * rate)]
-    m = sum(seg) / len(seg)
-    seg = [v - m for v in seg]
-    return sum(1 for i in range(1, len(seg)) if seg[i - 1] < 0 <= seg[i]) / (len(seg) / rate)
+    p = played(seg)
+    n = sum(p)
+    check(n > 0.3 * rate, 'Not played: segment F, %d of %d samples in its last second' % (n, len(seg)))
+    m = sum(v for v, q in zip(seg, p) if q) / n
+    return sum(1 for i in range(1, len(seg)) if p[i - 1] and p[i] and seg[i - 1] - m < 0 <= seg[i] - m) / (n / rate)
 
 
 # seconds of the WAV before bench/paulatest: the Mac startup sounds end by 4.1 s; segment A starts once
@@ -792,8 +819,12 @@ def t_paula(args, d):
         sps = ends * 2048 * int(fm.group(4), 16) / et
         check(abs(sps - 44336.2) <= 44336.2 * 0.1, 'Not matched: %s period 80 at %.0f samples/s (44336)' % (names[lvl], sps))
         if lvl == 0:
-            peak = max((abs(x[i]) for i in range(int(PAULA_SKIP * rate), len(x)) if abs(x[i] - y[i]) > 300), default=0)
-            check(peak < 300, 'Not silent: Paula Disabled, left channel peak %d (sounds on both channels left out)' % peak)
+            # left alone (Paula's segments A, E2, F), or left at all once segment D's audio.device
+            # sound has begun on the right (the startup sounds, on both channels, are over by then)
+            pk = peaks(rate, x, y, PAULA_SKIP)
+            d0 = next((i for i, pl, pr in pk if pr > 300 and pl < 300), len(x))
+            peak = max((pl for i, pl, pr in pk if pr < 300 or i >= d0), default=0)
+            check(peak < 300, 'Not silent: Paula Disabled, left channel peak %d (sounds on both channels before segment D left out)' % peak)
             res[lvl] = (0, 0, cost, sps, 0)
         else:
             f, hf = segment_a(rate, x, y, PAULA_SKIP)
