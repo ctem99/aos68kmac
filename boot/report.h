@@ -37,6 +37,17 @@ struct rpt_ent { u32 lba, blocks, slots, kind; char name[32]; };       /* 48 byt
 #define RPT_TAB_OK(tab) ((tab)[1] >= 2 && (tab)[8] >= RPT_HEAD && (tab)[9] >= RPT_ENTLEN && ((tab)[8] | (tab)[9]) < 512 \
                          && (tab)[2] <= RPT_MAXF && (tab)[8] + (tab)[2] * (tab)[9] <= 508)
 #define RPT_ENT(tab, i) ((struct rpt_ent *)((u8 *)(tab) + (tab)[8] + (tab)[9] * (i)))
+/* the file of that kind in a report table whose magic and sum were checked: a table of version 2 or later
+ * (RPT_TAB_OK; the fields this build knows, the rest skipped by the lengths [8] and [9]), else 0. The
+ * cartridge's crash.c and the menu module's diagrun.c */
+static inline struct rpt_ent *rpt_entry(const u32 *t, u32 kind)
+{
+	const u8 *p = (const u8 *)t + t[8];
+	u32 i;
+	if (!RPT_TAB_OK(t)) return 0;
+	for (i = 0; i < t[2]; i++, p += t[9]) if (((const struct rpt_ent *)p)->kind == kind) return (struct rpt_ent *)p;
+	return 0;
+}
 #define RPT_BIN_VERSION 2               /* .bin header: [3] the header's length from version 2 */
 #define RPT_BIN_HEAD    16              /* version 2: the .bin header's length ([3]) */
 #define RPT_CRASH_SLOTS 8               /* Crash report.txt / .bin: 8 slots of 8 KB each */
