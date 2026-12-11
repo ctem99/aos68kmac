@@ -549,13 +549,16 @@ static int fv_seen;
 static volatile u8 in_render, render_due, render_late;
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
-/* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"), lines: the lines this tick
- * moved the beam on */
-static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 lines)
+/* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
+ * moved the beam on, pc: where it interrupted the Amiga's code. That code waits in STOP ($4E72 #imm, 4 bytes: exec's
+ * idle loop, $F81472 in 40.063) when the stacked pc follows one; read only within pc's own page, which held the
+ * instruction before it. */
+static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 lines, u32 pc)
 {
 	if ((intreq & intena & 0x0020) && (intena & 0x4000)) ipl = 3;      /* VERTB not taken yet: not now */
 	else render_gap += lines;
-	return render_due && !in_render && ((ipl < 3 && (render_late || render_gap >= render_line)) || ++render_wait > 80);
+	return render_due && !in_render && ((ipl < 3 && (render_late || render_gap >= render_line
+	        || ((pc & 0xFFF) >= 4 && *(volatile u16 *)(pc - 4) == 0x4E72))) || ++render_wait > 80);
 }
 
 /* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6, run at 5
@@ -769,19 +772,19 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * interlaced view it loads COP2LC (LOF/SHF list) only while the beam is still above the
 		 * display's top line (graphics/c/misc.asm _vbasm, "too far?": ~21 lines, 1.3 ms), and a
 		 * redraw in front of it took longer than that at 68040 speed, so laced screens never came
-		 * up. And not before as many lines have gone by since VERTB was taken as the frame's display
-		 * starts below the top (render_line): on an Amiga the copper reads the plane pointers there,
-		 * and a program woken by the vertical blank (WaitTOF) changes its copper list before that.
-		 * The renderer reads the copper list when it draws: drawn in the middle of such a change
-		 * (graphics' ScrollVPort writes the planes' pointer moves one by one, $F86162-$F86208 in
-		 * 40.063, from a task) it showed a frame with some planes moved and the others not, and
-		 * after a long render, which holds VERTB back, the program runs just when the next render
-		 * was due. So: a tick that interrupted code below Amiga level 3 with VERTB taken and
-		 * render_line lines gone by since (render_ok), or without that wait when the frame before
-		 * passed its wait undrawn (render_late: code at level 3 or above from there to its end), or
-		 * after 80 ticks of waiting (render_wait; it restarts at each frame, 78 ticks, so only with
-		 * Display Updates every second frame). */
-		if (render_ok(ipl, lines)) {
+		 * up. And only once the program woken by the vertical blank (WaitTOF) has had its time to
+		 * change its copper list: the renderer reads the list when it draws, and drawn in the middle
+		 * of such a change (graphics' ScrollVPort writes the planes' pointer moves one by one,
+		 * $F86162-$F86208 in 40.063, from a task) it showed a frame with some planes moved and the
+		 * others not; after a long render, which holds VERTB back, the program runs just when the
+		 * next render is due. So: a tick that interrupted code below Amiga level 3 with VERTB taken
+		 * and either the CPU waiting in STOP (the program done: exec's idle loop) or as many lines
+		 * gone by since VERTB was taken as the frame's display starts below the top (render_line:
+		 * on an Amiga the copper reads the plane pointers there; a program that never waits), or
+		 * without either when the frame before passed its wait undrawn (render_late: code at level
+		 * 3 or above from there to its end); or after 80 ticks of waiting (render_wait; it restarts
+		 * at each frame, 78 ticks, so only with Display Updates every second frame). */
+		if (render_ok(ipl, lines, pc)) {
 			/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
 			 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
 			 * going; in_render stops a nested tick from rendering. No Amiga interrupt is dispatched
