@@ -25,7 +25,8 @@ Each entry states what holds now and why. How it works in detail: the code named
   cells once (analysis/gap-plan.md G9). A write raises an access fault (format $7 frame); the handler
   completes the pending write-backs through custom_write() and cia_write(), which give the registers their
   hardware meaning (boot/cart/chip.c, vecs.c). A MOVEM to a page runs once with the page writable under
-  trace, and the changed cells are replayed. On VBR 0 the CIA pages are invalid too (boot/docs/cartridge.md "WHDLoad").
+  trace, and the changed cells are replayed. On VBR 0, and while the TOD read latch holds them, the CIA pages
+  are invalid too (boot/docs/cartridge.md "WHDLoad", boot/cart/vecs.c tod_lat).
 - Interrupts: the Mac sources (VIA1 tick, SCC, sound chip) arrive on the cartridge's own vector
   table (boot/cart/vbr.c) and set bits of a software INTREQ. Enabled bits are delivered through exec's
   IntVects as Amiga interrupt levels. exec is the stock one; there is no Mac variant of exec.

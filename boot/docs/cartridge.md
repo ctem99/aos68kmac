@@ -358,7 +358,7 @@ global configuration file"). A game started from a Shell needs NoVBRMove on the 
   display line that never comes.
 
 The custom page is invalid instead of write protected, so reads trap as well; while VBR is 0 the two
-CIA pages are too. A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
+CIA pages are too (and while the TOD read latch holds one, below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
 8520 does (WHDLoad's Kickstart emulation runs cia.resource from RAM, whose level 2 server reads ICR
 until no enabled flag is left; the Kickstart's own reads go through the read-clear stubs). A read of
 the custom page gives VPOSR/VHPOSR as the beam stands at that moment (WHDLoad's kernel waits for display
@@ -369,13 +369,26 @@ moved only in the VIA1 tick, 4 lines at a time, so a program that waits for one 
 from a floppy image, which leaves VBR alone) saw a quarter of the lines, the same quarter in every frame:
 HWProbe SPEED's "Line wait on the extension's table, lines skipped" went from 234 to 1 line per frame
 (qemu). The reads trapped there cost 8.4 us each in qemu ("VHPOSR read on the extension's table"),
-200 a second on the idle Workbench and up to about 1500 while screens open and close. In the tick, copper writes to INTREQ take effect when the beam passes their line
+200 a second on the idle Workbench and up to about 1500 while screens open and close. In the tick,
+copper writes to INTREQ take effect when the beam passes their line
 (COPER interrupts). The renderer reads the copper list again every frame and moves the beam on by each
 instruction's time (vecs.c cop_lines, after WinUAE custom.cpp: 113 copper cycles a line, less the
 bitplane fetches that take copper cycles), so a list without WAITs, such as Alien Breed 3D's copper
 chunky display (about 14,000 colour moves a frame), puts each move on the line it is made on; up to
 10,880 moves a frame (64 KB of fast RAM, else 2048). A trapped read costs an access fault and a trace exception, as does a write into
 page 0 on qemu; on a 68040 the handler completes a write from the write-back buffer.
+
+The TOD counters have the 8520's read latch (HRM appendix F, "Time of Day Clock": a read of TODHI latches
+all three until TODLO is read; the count goes on). timer.device reads TODHI, TODMID, TODLO under
+Disable(), which does not hold the VIA1 tick that counts the TODs, and a carry between two of its reads
+gave the system time a value 256 counts (5.12 s) short. On VBR 0 every read traps, so a TODHI read
+latches the cells and a TODLO read frees them (chip.c cia_rd_regs, vecs.c tod_hi, tod_free). Elsewhere
+the cells are read as memory: a tick whose count carries into TODMID or TODHI leaves the cells as
+they were and makes the CIA's page trap reads until a TODHI read (the new count, latched), a TODLO read,
+a write to the TOD, or the third tick after it (0.77 ms; ticks inside a redraw not counted), so a
+reader that read TODHI before that tick gets the old count whole (timer.device's, under Disable(), goes on
+right after the tick). CIA-B's TOD carries every 256 lines
+(16.4 ms), CIA-A's every 5.12 s; while the page traps, a read of it costs what a trapped read costs.
 
 Not covered: WHDLoad without these options; WHDLoad's MMU features (Snoop, memory protection,
 ChipNoCache); programs that poll the beam with interrupts masked without setting VBR 0; programs
