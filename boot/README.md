@@ -22,17 +22,17 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | cart/floppy/ | trackdisk.device, drive lines, disk DMA, image file reader |
 | cart/devices/ | audio.device, serial.device and other devices of the cartridge |
 | p96/ | Mac.card, the Picasso96 board driver |
-| net/ | daynaport.device, dhcpc, httpget, the AmiTCP/IP installs, chkautoinc.py |
+| net/ | daynaport.device, dhcpc, httpget, the AmiTCP/IP installs, the build checks chkautoinc.py and chkops.py |
 | amiga/ | AmigaOS programs and installs: Floppy, ShutDown, Install, SystemFolder, macmidi, printer and WHDLoad settings |
 | cd32/, cdfs/, diskimage/ | cd.device and freeanim.library, CD filesystem install, diskimage.device install |
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
-| tests/ | test suite, qemu helpers and patches, trace scan, model test bed |
-| mkimage.py, mkcd.py, reports.py, serialcap.py | boot disk image, install CD, report reader, capture of USB serial adapters |
+| tests/ | test suite, qemu helpers and patches, trace scan, model test bed, Python write check (pyio.py) |
+| mkimage.py, hfswrite.py, mkcd.py, reports.py, serialcap.py, amivol.py | boot disk image, its HFS volume written in Python, install CD, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (amiga/, p96/, cdfs/install.py) |
 
 ## Build
 
-    make            # needs m68k-elf-gcc/binutils and hfsutils (hformat); AGA chip set (Alice/Lisa)
+    make            # needs m68k-elf-gcc/binutils (hfsutils only for tests); AGA chip set (Alice/Lisa)
     make ocs        # the same with the OCS chip set: out/ocs/HD00_512.hda, out/ocs/vecs.elf
     make p96        # out/p96/Mac.card (install: p96/install.py <hdf>)
     make net        # out/net/daynaport.device, dhcpc, httpget (install: net/install.py <hdf> --id <SCSI ID>)
@@ -41,6 +41,10 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 Further targets (hwprobe, installer, shutdown, floppy, macmidi, cd32, cd, the bench programs) and the
 build variables (O=, S2FLAGS=, DRIVER=, KEYLOG=, AKIKO=, HTFLAGS=) are named in the topic file of their
 area and in the Makefile.
+
+A changed header, compile flag, build variable or compiler rebuilds exactly the outputs that use it: each
+compile records its flags and the headers it read, so no "make clean" is needed (deps.mk, which also says
+how a compile rule is written).
 
 ## Test
 
@@ -60,7 +64,6 @@ A release build scans what it produces; a hit fails the build (docs/release.md).
 
 - Stage 2 must be position independent. The Makefile links it at two addresses and the two
   binaries must be identical.
-- Every text follows ../LANGUAGE.md.
 - Rules of one area stand in its topic file: the menu's call table (docs/bootmenu.md), the report files
   (docs/diagnostics.md "Machine reports"), release builds and the scan lists (docs/release.md), the test
   volume image (docs/tests.md).
@@ -82,6 +85,6 @@ A release build scans what it produces; a hit fails the build (docs/release.md).
 | docs/drives.md | disk image files as hard disks, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
 | docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, SLIP, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
 | docs/install.md | install CD layout (mkcd.py), installer, OS 3.9 | mkcd.py, amiga/installer.c |
-| docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, RAM log | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py |
+| docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py |
 | docs/tests.md | test suite and its tests, qemu build and patches, layout test, model test bed, build checks, bench command | tests/, a new test, a failing test |
 | docs/release.md | -DRELEASE, trace scan, releases | a release, tests/scan.py and its lists |

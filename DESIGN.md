@@ -14,9 +14,9 @@ Each entry states what holds now and why. How it works in detail: the code named
 
 ## D2. Custom chips and CIAs as read-only pages under the 68040 MMU
 
-- Why: exec's interrupt model is Paula's INTENA/INTREQ (exec/interrupts.asm), DISABLE/ENABLE write $DFF09A
-  directly (exec/ables.i 33-61) and are compiled into ROM modules and applications, Cause() rides on an
-  INTREQ bit (tasks.asm 822), and interrupt servers expect A0 = $DFF000 (interrupts.asm 1115). The registers
+- Why: exec's interrupt model is Paula's INTENA/INTREQ (exec/interrupts.asm). DISABLE/ENABLE write $DFF09A
+  directly (exec/ables.i 33-61) and are compiled into ROM modules and applications. Cause() works through an
+  INTREQ bit (tasks.asm 822). Interrupt servers expect A0 = $DFF000 (interrupts.asm 1115). The registers
   therefore exist at their Amiga addresses, and no code is patched. tools/hwscan.py and hwscan2.py list
   where the 3.1 Kickstart source touches the custom chips and CIAs, per module.
 - The custom page $DFF000 and the CIA pages $BFE000/$BFD000 are RAM cells mapped read only. A read is a
@@ -27,7 +27,8 @@ Each entry states what holds now and why. How it works in detail: the code named
 - Interrupts: the Mac sources (VIA1 tick, SCC, sound chip) arrive on the cartridge's own vector
   table (boot/cart/vbr.c) and set bits of a software INTREQ. Enabled bits are delivered through exec's
   IntVects as Amiga interrupt levels. exec is the stock one; there is no Mac variant of exec.
-- Every INTENA and INTREQ write takes the trap (D4).
+- INTENA and INTREQ writes take the trap, except Kickstart's: DISABLE and ENABLE, which the early hook rewrites
+  to stubs, and the others, which are Line-A sites (D4).
 
 ## D3. The Mac layer as a cartridge at $F00000, Kickstart at $F80000, both in RAM
 
@@ -36,9 +37,11 @@ Each entry states what holds now and why. How it works in detail: the code named
   (coldstart.asm 428-441). The Mac layer needs no change to exec: it is $1111, a JMP to the early hook and
   residents with RomTags (boot/cart/cart.S).
 - Kickstart is the stock 3.1 image (40.063), copied to RAM at $F80000. Changes at load time only: the
-  RomTags of modules replaced by Mac-native ones are disabled by name (boot/cart/devices/romdev.c:
-  battclock.resource, audio.device, bootmenu, trackdisk.device), exec's MOVECs to the TT registers are made
-  NOPs by the early hook, and the checksum is refitted at a ColdReboot.
+  RomTags of modules replaced by Mac-native ones (battclock.resource, audio.device, bootmenu,
+  trackdisk.device) and of modules for hardware a Mac lacks (scsi.device, card.resource, carddisk.device) are
+  disabled by name (boot/cart/devices/romdev.c), the 4 KB pages wholly inside them become fast RAM (40.063: 3,
+  12 KB; boot/docs/memory.md), exec's MOVECs to the TT registers are made
+  NOPs by the early hook, register write sites are rewritten (D4), and the checksum is refitted at a ColdReboot.
 - Mac-native modules are residents of the cartridge (boot/cart/devices/, scsi.c, floppy/), under the
   Kickstart module's name where they replace one.
 - $F00000-$FFFFFF is one 1 MB block of physical RAM: cartridge, register cells, MMU tables, handoff page and
@@ -58,13 +61,22 @@ Each entry states what holds now and why. How it works in detail: the code named
   back to the ROM, builds the memory layout and the boot tables, takes the machine over, copies the
   cartridge and Kickstart into the block and jumps to $F800D2 (boot/stage1.S, gate.c, stage2.c). Why: no
   Mac OS is needed on the disk.
-- A Mac OS application as loader is not built; it is route C of LATER.md, "Distribution".
+- A Mac OS application as loader is not built. It is planned as an installation route that needs no
+  repartitioning: a System 7 application that starts the loader and Kickstart from its folder.
 - The qemu q800 -kernel bench stays the fast path for development.
-- DISABLE/ENABLE cost one trap each (D2). Stock Kickstart 40.063 holds 171 `move.w #imm,$DFF09A` sites, of
-  which 75 DISABLE (`33FC 4000 00DF F09A`) and 86 ENABLE (`33FC C000 00DF F09A`), plus 16 $DFF09C sites.
-  Not implemented, open as speed measures: the rewrite of those sites at load time to a cell that does not
-  trap, lazy masking (the cell's page write protected only while a Mac interrupt is pending), and the same
-  rewrite for loaded programs through a LoadSeg hook.
+- Kickstart's write sites are rewritten at load time by the early hook (boot/cart/vecs.c vecs_early), so that
+  they take no trap (D2). Stock Kickstart 40.063 holds 171 `move.w #imm,$DFF09A` sites: the 75 DISABLE
+  (`33FC 4000 00DF F09A`) and 86 ENABLE (`33FC C000 00DF F09A`) become `jsr intena_off.l` or
+  `jsr intena_on.l` and a NOP (cart.S). 219 MOVE and CLR sites to plain registers (those custom_write only
+  stores: chip.c cus_plain) write through the register cells' alias $DFE000 instead, one word changed each: 75
+  with an absolute address, 144 through an address register that holds $DFF000 on every path to them
+  (boot/tests/kssites.py). 106 other MOVE sites to the custom page (61 with an absolute address to a register with
+  side effects, among them the other INTENA writes and the $DFF09C sites, and 45 through an address register)
+  become Line-A sites at each start (vecs.c ks_aline, cart.S aline_hook): one word each. The A-line exception
+  carries the write out. Kickstart's CLR sites to such registers and a "(An)"
+  source stay on the trap.
+- Open as speed measures: lazy masking (the cell's page write protected only while a Mac interrupt is pending),
+  and the same rewrites for loaded programs through a LoadSeg hook (per-game Line-A lists).
 
 ## D5. The chipset in software, Picasso96 for speed, no chipset hardware
 
@@ -87,7 +99,7 @@ Each entry states what holds now and why. How it works in detail: the code named
   (English, no printer drivers, no keymaps, NTSC monitor in Devs/Monitors). Two deviations: the whole Locale
   disk and the whole Storage disk are copied. Protection bits, dates and comments are those of the ADFs.
 - tools/wb31_hdf_prep.py first puts on the formatted volume what Format and the Installer leave and no ADF
-  holds: the Trashcan drawer, Trashcan.info and Storage.info. Their bytes come from the pre-install image
-  analysis/evidence/wb31_hdf_install/WB31-CLEAN.pre-install.hdf.gz (not in git).
+  holds: the Trashcan drawer, Trashcan.info and Storage.info. Their bytes come from the volume image of an
+  earlier Install3.1 run, taken before any disk was copied (not in this repository).
 - Check values of the result: 572 files, 92 directories, 3335024 bytes of file data; `verify` matches all
   571 manifest files, and `xdftool fsck` is clean.

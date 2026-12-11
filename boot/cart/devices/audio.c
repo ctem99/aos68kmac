@@ -118,13 +118,15 @@ static void cycle_end(struct chan *p)
 
 /* CPU cost of Paula's level: the VIA clocks spent rendering (and filtering) while a channel plays,
  * against the time those samples last (35.2 VIA clocks per sample: 783360 / 22254.5), logged in per
- * mille of the CPU after each stretch of at least 2 s of playing (docs/bootmenu.md "Paula levels") */
+ * mille of the CPU after each stretch of at least 2 s of playing (docs/bootmenu.md "Paula levels").
+ * busy, not clk, marks the stretch: a chunk rendered within one VIA tick (1.277 us) measures 0 clocks
+ * and still counts its samples */
 static u32 dith = 1, pc_clk, pc_smp;
 u32 paula_cost_pm;                       /* the last stretch's cost, per mille */
-static void paula_cost(u32 clk, int n)
+static void paula_cost(int busy, u32 clk, int n)
 {
 	static const char *const nm[4] = { "Disabled", "Minimum", "Standard", "Maximum" };
-	if (clk) { pc_clk += clk; pc_smp += (u32)n; return; }
+	if (busy) { pc_clk += clk; pc_smp += (u32)n; return; }
 	if (pc_smp >= 44509) {
 		paula_cost_pm = (u32)(((unsigned long long)pc_clk * 5000) / ((unsigned long long)pc_smp * 176));
 		puts_("[paula] level "); puts_(nm[paula_level & 3]); puts_(": "); dec_(paula_cost_pm);
@@ -165,7 +167,7 @@ static void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
 			for (i = 0; i < n; i++) { acc[0][i] += pacc[0][i]; acc[1][i] += pacc[1][i]; }
 		}
 		t1 = vecs_t2();
-		paula_cost(paula_busy() ? (u16)(t0 - t1) : 0, n);
+		paula_cost(paula_busy(), (u16)(t0 - t1), n);
 	}
 	if (!asc_dead)
 		for (i = 0; i < n; i++) {
@@ -194,10 +196,11 @@ static void bm_housekeeping(void)
 
 void macaudio_tick(u32 d)
 {
-	int c, act = 0;
+	int act;
 	if (!asc_up) return;
-	for (c = 0; c < 4; c++) if (ch[c].cur && !ch[c].stopped) act = 1;
-	if (paula_busy()) act = 1;
+	act = paula_busy_tick ||                  /* paula.c audio_tick, earlier in the same tick */
+	      (ch[0].cur && !ch[0].stopped) || (ch[1].cur && !ch[1].stopped) ||
+	      (ch[2].cur && !ch[2].stopped) || (ch[3].cur && !ch[3].stopped);
 	if (act) tail = 800;                     /* then ~0.2 s of silence, and the chip is switched off again */
 	else if (!tail) return;
 	else if (!--tail) {                      /* Batman: FIFO mode stays on (ROM state), the FIFO runs empty */
@@ -423,7 +426,7 @@ u32 macaudio_abort(u32 base, struct ioa *io)
 
 extern const u32 macaudio_vectors[];
 extern const char aud_name[], aud_id[];
-u32 macaudio_init(void)
+COLD u32 macaudio_init(void)
 {
 	u32 base;
 	dev_core_init();

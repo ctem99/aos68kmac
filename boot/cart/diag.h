@@ -21,6 +21,16 @@ struct dx_ciat { unsigned char run; unsigned short last, lat; };
  * up to 8 data bytes */
 #define DX_ADB_N 64
 struct dx_adb { unsigned int tick; unsigned char cmd, len, b[8]; unsigned short pad; };
+/* trapped custom-register writes (chip.c acc_fault_c; development builds): writes per register (offset / 2),
+ * the samples no site holds (chip.c trap_site: slots taken), and the most frequent writing sites, from one write
+ * in DX_SITE_SMP. A site: the stacked PC (0: a free slot), its samples, the register offset of its first write,
+ * the form (bits 1-0: SSW
+ * SIZE, 0 long, 1 byte, 2 word, 3 line; bit 2: MOVEM; bit 3: completed from the frame's write-backs, so the
+ * PC is that of an instruction after the writing one, M68040 UM 8.2.1 and 8.4.6). */
+#define DX_SITES 64
+#define DX_SITE_SMP 7
+struct dx_site { unsigned int pc, n; unsigned short reg; unsigned char form, pad; };
+struct dx_traps { unsigned int reg[256], lost; struct dx_site site[DX_SITES]; };
 
 enum dx_grp { DG_CHIP = 1, DG_RENDER, DG_SYS, DG_MEM, DG_CIA, DG_PAULA, DG_AUDIO, DG_SERIAL, DG_ADB, DG_JOY,
               DG_LOG, DG_SCSI, DG_FUNC };
@@ -70,6 +80,47 @@ enum dx_id {
 	D_S_WR11, D_S_MIDICLK, D_S_MIDI,
 	/* devices/serial.c: Paula's serial port */
 	D_S_PAULA, D_PS_CH, D_PS_DR, D_PS_PER, D_PS_RX, D_PS_TX, D_PS_DROP,
+	/* paula.c: the level (autocfg.h PAULA_*; HWProbe SPEED sets it for its measurement) */
+	D_PAULA_LEVEL,
+	/* chip.c: trapped writes by register and site (struct dx_traps; development builds) */
+	D_TRAPS,
+	/* vecs.c: the renderer's parts (VIA clocks: copper run and signatures, line loop; rows the rolling band
+	 * alone drew and their clocks; lines gone through for sprites alone) */
+	D_RND_COPCLK, D_RND_LINECLK, D_RND_BANDROWS, D_RND_BANDCLK, D_RND_SPRLINES,
+	/* chip.c: trapped writes into page 0; vecs.c: interrupts per Mac level that no source of the extension claimed
+	 * (index 0: the spurious interrupt, vector 24; 7: the level 7 autovector, passed on to the Amiga table) */
+	D_LOWFAULTS, D_IRQ_UNEXP,
+	/* vbr.c: the Amiga table (vbr_amiga: 0, or the table a program moved VBR to; HWProbe NMI puts its level 7
+	 * handler into slot 31 there) */
+	D_VBR_AMIGA,
+	/* chip.c: bus errors resumed by the fix-up table (cart.S fix_tab: the pseudo-DMA moves of scsi.c esp_blind) */
+	D_FIX_TEA,
+	/* chip.c: access fault loops given up (the fault-loop guard, acc_fault_c); development builds: the address whose
+	 * fault is taken doing nothing, so that it comes back (bench/crashtest's loop step) */
+	D_FAULT_LOOPS, D_LOOP_TEST,
+	/* chip.c: not 0: every descriptor change of the trap paths flushes with PFLUSHA instead of PFLUSH (An) of its page
+	 * (analysis/gap-plan.md G2); bit 0 the cell's own (HWProbe SPEED measures both), bit 1 set with 24-bit user tables */
+	D_FLUSH_ALL,
+	/* chip.c: the M bit self-check at the start (mbit_check: 1 right, 2 M clear after a write that followed a read, 3
+	 * M set by a read, 0 not run) and the modified-page collector u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm),
+	 * supervisor mode (analysis/gap-plan.md G3a) */
+	D_MBIT_SELF, D_FN_MOD_PAGES,
+	/* vecs.c: the renderer on the M bits (analysis/gap-plan.md G3b): bit 0 the rolling band instead (A/B), bit 1 no
+	 * frame reuse for scrolling (A/B); the written pages it found and the lines it drew for a changed row signature */
+	D_RND_BAND, D_RND_MPAGES, D_RND_MLINES,
+	/* vecs.c: frame reuse for scrolling (cart/vecs.c "Scrolling", scr_move): renders whose rows were reused, rows moved */
+	D_RND_SCROLL, D_RND_SCRROWS,
+	/* vbr.c: the interrupt stack (analysis/gap-plan.md P6): its address (IST_SIZE bytes, the lowest 64 the canary),
+	 * its deepest use in bytes (from its fill pattern), the overflows found (canary overwritten); development builds:
+	 * the entries of each ISTACKM slot (cart.S: l6_sp, acc_sp, trace_sp, scc_sp) that found it in use */
+	D_ISTACK, D_ISTACK_DEEP, D_ISTACK_OVER, D_ISTACKM_REENT,
+	/* vbr.c: Line-A sites (analysis/gap-plan.md G5a; cart.S aline_hook): the writes carried out (Kickstart's sites', G5b,
+	 * among them), the sites in the set (programs' only), and
+	 * u32 aline_site(u32 pc, u32 on), supervisor mode: on 1 makes the write at pc a site, 0 puts it back; 1 done */
+	D_ALINE_N, D_ALINE_SITES, D_FN_ALINE,
+	/* move16.h: not 0 = no MOVE16 in the renderer's row copies and fills, rtg_shadow and Mac.card (analysis/gap-plan.md
+	 * G8: the A/B; HWProbe SPEED measures both); the cell is RTGINFO[16] ($00F7F140), which Mac.card reads too */
+	D_MOVE16,
 	D_COUNT
 };
 

@@ -38,7 +38,9 @@ static int nff, maxn, stop_, anyext;
 static u32 reads, t0;
 static void (*prog)(int found);
 static int (*ftest)(const char *name, int n, unsigned int size);
-static struct work { u32 stack[WK_DIRS]; struct { u32 id, par; char name[24]; } hd[WK_DIRS]; } *wk;
+/* a search's memory (AllocMem): the drawers and the HFS catalog reader (drives/hfscat.h; its two node
+ * buffers are not kept in the cartridge's .bss) */
+static struct work { u32 stack[WK_DIRS]; struct { u32 id, par; char name[24]; } hd[WK_DIRS]; struct hcat hc; } *wk;
 static int nhd;
 static u8 blkbuf[512];
 
@@ -274,7 +276,6 @@ static void ffs_path(u32 key, char *out, int len)
 /* ---------------- HFS ---------------- */
 static int hfs_id;
 static u32 hfs_start, hfs_ab, hfs_abst;
-static struct hcat hfs_c;                                     /* the catalog reader (drives/hfscat.h) */
 static int hfs_rd(void *ctx, unsigned int lba, void *buf) { (void)ctx; return rd(hfs_id, lba, buf, 1); }
 static int hfs_part(void)
 {
@@ -287,11 +288,9 @@ static int hfs_part(void)
 		nmap = bl(blkbuf + 4);
 		if (ieq("Apple_HFS", blkbuf + 48, 9) && !blkbuf[57]) { hfs_start = bl(blkbuf + 8); break; }
 	}
-	if (hfs_start == 0xFFFFFFFF) return 0;
-	hfs_c.rd = hfs_rd; hfs_c.start = hfs_start;
-	if (hcat_open(&hfs_c)) return 0;
-	hfs_ab = hfs_c.ab; hfs_abst = hfs_c.abst;
-	return 1;
+	if (hfs_start == 0xFFFFFFFF || rd(hfs_id, hfs_start + 2, blkbuf, 1) || blkbuf[0] != 'B' || blkbuf[1] != 'D') return 0;
+	hfs_ab = bl(blkbuf + 20); hfs_abst = bw(blkbuf + 28);
+	return hfs_ab && !(hfs_ab % 512);
 }
 static u32 hfs_sector(const u32 *ext, u32 off, u32 *left)    /* sector of byte off of a fork, sectors left in its extent */
 {
@@ -305,15 +304,17 @@ static u32 hfs_sector(const u32 *ext, u32 off, u32 *left)    /* sector of byte o
 	}
 	return 0;
 }
-/* every catalog leaf record to f(key, data) until f returns 1 or the search ends */
+/* every catalog leaf record to f(key, data) until f returns 1 or the search ends (during a search: wk) */
 static void hfs_leaves(int (*f)(const u8 *key, const u8 *data))
 {
-	const u8 *lb = hfs_c.nb;
+	struct hcat *c = &wk->hc;
+	const u8 *lb = c->nb;
 	u32 node, guard = 0;
-	if (hcat_node(&hfs_c, 0)) return;
+	c->rd = hfs_rd; c->ctx = 0; c->start = hfs_start;
+	if (hcat_open(c) || hcat_node(c, 0)) return;
 	for (node = bl(lb + 24); node && guard++ < 65536 && !limit(); ) {   /* header node bthFNode, then ndFLink */
 		u32 r, nrec;
-		if (hcat_node(&hfs_c, node) || (s8)lb[8] != -1) return;
+		if (hcat_node(c, node) || (s8)lb[8] != -1) return;
 		nrec = bw(lb + 10);
 		for (r = 0; r < nrec; r++) {
 			u32 o = bw(lb + 510 - 2 * r), d = o + 1 + lb[o];

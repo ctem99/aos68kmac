@@ -22,7 +22,8 @@
  *   $40000000 up     Mac I/O and video, transparent (DTT0/ITT0, DTT1/ITT1), noncachable serialized.
  *
  * The block (1 MB, one piece of physical RAM):
- *   $F00000-$F4DBFF  cartridge (link.ld: image, data copy, RAM log, crash record)
+ *   $F00000-$F4DBFF  cartridge (link.ld: image, data copy, RAM log, crash record, the pages of $BFF000 and
+ *                    vbr_tab; from $F4D000 .hibss, zeroed buffers outside the image)
  *   $F4DC00-$F4DFFF  the Mac ROM's exception vectors as stage 2 found them ($0-$3FF; stage2.S
  *                    takeover): a Mac restart from AmigaOS puts them back first (cart/bootmenu/
  *                    bootmenu.c, Full Check...)
@@ -91,6 +92,15 @@
 #define MM_WT   0x01u            /* write-through: cells that must be in RAM at every moment */
 #define MM_NCS  0x41u            /* noncachable serialized: the tables (the table walk reads memory) */
 #define MM_WP   0x04u
+/* The address field of every invalid descriptor (PDT/UDT 00): a physical page that nothing maps. MC68040 erratum 12
+ * (NXP MC68040DE_D item 12: "MOVE16 write accesses to a memory page marked invalid may improperly invalidate a dirty
+ * cache line"; workaround: "set the physical address field in all invalid MMU descriptors to a physical page which
+ * is NEVER mapped in the system"). The page descriptors map RAM (below 1 GB: qemu q800.c takes at most 1024 MiB)
+ * and, in the 24-bit user tables, I/O and video pages noncachable; $40000000-$7FFFFFFF is reached only through TT0,
+ * noncachable serialized, so no cache line holds a page there; qemu's q800 puts the ROM at $40800000, the I/O at
+ * $50000000 and the first NuBus slot space at $90000000 (hw/m68k/q800.c, include/hw/nubus), nothing at $7FFFF000.
+ * Bits 1-0 clear: invalid at every table level; no U bits (MMULib ReadMe: none in invalid descriptors). */
+#define MM_NEVER 0x7FFFF000u
 
 /* Chip RAM size setting (HWINFO[17] bits 29-31, settings block [14] bits 13-15; Memory Options):
  * 0 the default (2 MB), 1 512 KB, 2 1 MB, 3 2 MB, 4 4 MB, 5 8 MB */
@@ -118,12 +128,17 @@ MM_FN u32 mm_p96_bytes(u32 code) { return code >= 2 && code <= 5 ? 0x00040000u <
  * at those addresses as 68040.library's identity-mapped tables allow, find the tables there (WHDLoad
  * NoMMU checks the tables so: "contains invalid descriptors" without it). Read only in the full
  * tables. */
-enum { MMX_CHIP = 1, MMX_MIRROR, MMX_BLOCK, MMX_FAST, MMX_EXT, MMX_FB, MMX_P96, MMX_VIEW };
+enum { MMX_CHIP = 1, MMX_MIRROR, MMX_BLOCK, MMX_FAST, MMX_EXT, MMX_FB, MMX_P96, MMX_VIEW, MMX_ROMX };
+/* MMX_ROMX: a ROM's extension image (the AROS ROM's aros-ext.bin, at $E00000 by its README.txt), 512 KB of RAM taken
+ * after chip RAM when the payload holds one (stage 2 copies it there) */
+#define MM_ROMX      0x00E00000u
+#define MM_ROMX_SIZE 0x00080000u
 struct mm_ext { u32 log, phys, len, kind; };
 #define MM_MAXX 32
 #define MM_MAGIC 0x414F534Du      /* 'AOSM' */
 #define MMF_TOP   1u              /* placement at the top of RAM */
 #define MMF_FIXED 2u              /* the block where qemu -kernel loaded it */
+#define MMF_ROMX  4u              /* an extension ROM image at MM_ROMX (MMX_ROMX) */
 /* The layout record (MM_REC_ADDR): written by stage 2 at the cold start, by the cartridge on the
  * -kernel bench and when a ColdReboot lays out again (another chip RAM size). */
 struct mm_rec {
@@ -138,10 +153,12 @@ struct mm_rec {
 	u32 n;                        /* extents */
 	u32 nck;                      /* physical RAM ranges below */
 	u32 p96;                      /* bytes of Picasso96 board memory at MM_P96_WIN (0: none) */
-	u32 res[1];
+	u32 ksfree[4];                /* Kickstart pages given to fast RAM (mm_ksgive): bit i of [i / 32], $F80000 + 4 KB * i */
 	u32 ck[16];                   /* the Mac's physical RAM ranges: start, size (ascending) */
 	struct mm_ext x[MM_MAXX];     /* by kind, then ascending logical address */
 };
+
+#define MM_BPHYS(r, log) ((r)->block + ((log) - MM_BLOCK))     /* physical address of logical log in the block */
 
 struct mm_par {
 	u32 chip;                     /* chip RAM bytes (512 KB to 8 MB) */
@@ -150,6 +167,7 @@ struct mm_par {
 	u32 rlo, rhi;                 /* MMP_FIXED: the region */
 	u32 fb_lo, fb_hi;             /* frame buffer in RAM (0, 0: none) */
 	u32 p96;                      /* Picasso96 board memory in system RAM (bytes; 0: none) */
+	u32 romx;                     /* 1: 512 KB at MM_ROMX for an extension ROM image */
 };
 enum { MMP_LOW, MMP_TOP, MMP_FIXED };
 enum { MME_OK, MME_NORAM, MME_ALIAS, MME_FULL };
@@ -219,6 +237,7 @@ MM_FN int mm_layout(struct mm_rec *r, const u32 *ck, int nck, const struct mm_pa
 	u32 p[32], area[4][2], chip = par->chip, b, lo, hi, a, j, k, na = 0, cs, view;
 	int n = 0, i;
 	r->magic = MM_MAGIC; r->version = 1; r->n = 0; r->ext = 0; r->alias = 0;
+	r->ksfree[0] = r->ksfree[1] = r->ksfree[2] = r->ksfree[3] = 0;
 	r->chip = chip; r->fb_lo = par->fb_lo; r->fb_hi = par->fb_hi;
 	r->nck = (u32)(nck > 8 ? 8 : nck);
 	for (i = 0; i < (int)r->nck; i++) { r->ck[2 * i] = ck[2 * i]; r->ck[2 * i + 1] = ck[2 * i + 1]; }
@@ -265,6 +284,10 @@ MM_FN int mm_layout(struct mm_rec *r, const u32 *ck, int nck, const struct mm_pa
 	view = !(r->flags & (MMF_TOP | MMF_FIXED)) && b > cs && b + MM_BLOCK_SIZE <= 0x00A00000u &&
 	       !(par->fb_hi > b && par->fb_lo < b + MM_BLOCK_SIZE);
 	if (view) mm_add(r, b, b, MM_BLOCK_SIZE, MMX_VIEW);
+	if (par->romx) {
+		if (mm_take(r, p, &n, MM_ROMX, MM_ROMX_SIZE, MMX_ROMX) < MM_ROMX_SIZE) return MME_NORAM;
+		r->flags |= MMF_ROMX;
+	}
 	/* Picasso96 board memory: next above chip RAM and the block, while 1 MB of fast RAM is left */
 	r->p96 = 0;
 	if (par->p96 && mm_pool_sum(p, n) >= par->p96 + MM_BLOCK_SIZE) r->p96 = mm_take(r, p, &n, MM_P96_WIN, par->p96, MMX_P96);
@@ -295,6 +318,34 @@ MM_FN int mm_layout(struct mm_rec *r, const u32 *ck, int nck, const struct mm_pa
 	return MME_OK;
 }
 
+/* Kickstart pages given to fast RAM (cart/devices/romdev.c: pages wholly inside the modules the port switches off;
+ * cart/vecs.c ks_free at the first start of a Mac boot, relayout at a ColdReboot that lays out again; once per layout):
+ * left out of the block's extent, so that the tables map the zero page there (mm_void: read only in the full tables),
+ * and their physical pages added as fast RAM where the last fast extent ends, or at 16 MB when that is below it, unless
+ * an extent lies there (then they stay unused). Returns the pages, or MM_KSFULL: no room for the extents, r unchanged. */
+#define MM_KSFREE(r, i) ((r)->ksfree[(i) >> 5] >> ((i) & 31) & 1u)
+#define MM_KSFULL 0xFFFFFFFFu
+MM_FN __attribute__((cold)) u32 mm_ksgive(struct mm_rec *r)
+{
+	u32 i, n = 0, log = MM_LOW16, e, a;
+	struct mm_ext *x, *end = r->x + r->n;
+	for (i = 0; i < 128; i++) n += MM_KSFREE(r, i);
+	if (!n) return 0;
+	if (r->n + 2 * n + 1 > MM_MAXX) return MM_KSFULL;
+	for (x = r->x; x < end; x++) {
+		if (x->kind == MMX_BLOCK) x->len = MM_KS - MM_BLOCK;      /* the cartridge's half; Kickstart's pages below */
+		if (x->kind == MMX_FAST && x->log + x->len > log) log = x->log + x->len;
+	}
+	e = log + (n << 12);
+	for (x = r->x; x < end; x++) if (x->log < e && x->log + x->len > log) log = 0;
+	for (a = MM_KS, i = 0; i < 128; i++, a += 0x1000) {
+		e = MM_BPHYS(r, a);
+		if (!MM_KSFREE(r, i)) mm_add(r, a, e, 0x1000, MMX_BLOCK);
+		else if (log) { mm_add(r, log, e, 0x1000, MMX_FAST); log += 0x1000; }
+	}
+	return n;
+}
+
 /* physical address of logical a, 0xFFFFFFFF when nothing is behind it */
 MM_FN u32 mm_phys(const struct mm_rec *r, u32 a)
 {
@@ -320,7 +371,7 @@ MM_FN u32 mm_alloc(struct mm_tab *t, u32 size)
 	if (o + size > t->size) return 0;
 	t->next = o + size;
 	q = (volatile u32 *)(t->w + o);
-	for (i = 0; i < size / 4; i++) q[i] = 0;
+	for (i = 0; i < size / 4; i++) q[i] = MM_NEVER;          /* invalid descriptors (MM_NEVER) */
 	return t->p + o;
 }
 
@@ -398,8 +449,6 @@ MM_FN int mm_void(struct mm_tab *t, u32 lo, u32 hi, u32 zero, u32 attr)
 	}
 	return MME_OK;
 }
-
-#define MM_BPHYS(r, log) ((r)->block + ((log) - MM_BLOCK))
 
 /* Build the tables of layout r: boot tables (full 0: no write protection, nothing above 16 MB,
  * the alias page, empty pages writable) or full tables (every extent; empty pages read only; the

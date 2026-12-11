@@ -59,6 +59,16 @@ power-on, the CD32 boot animation) is not covered.
   reading high, CD registers without interrupts) make the page $B80000 invalid: every access by a program
   is logged ("[akiko] read/write", then counts per register) and carried out once on the page made valid,
   traced (cart/akiko.c).
+- Discs that take over the machine: a program that clears ExecBase and reads the disc through Akiko's CD
+  controller itself (command and status rings, DMA buffers and interrupt flags at $B80004-$B80024) gets no
+  answer, because no CD controller is behind $B80000. Last Ninja 3 (System 3, 1994) is one: its NINJA3,
+  started by the disc's S:Startup-Sequence, writes $0 to address 4, sets SR to $2700, reads the pad through
+  CIA-A PRA bit 7 and POTGO, then opens "cd0:" and loads NINJA.A with its own CD driver, repeating each
+  call until it succeeds. The screen stays black. Traced with `make AKIKO=2`:
+  writes to $B80010, $B80014, $B8001D, $B8001F, $B80024, $B80008 and $B80020, reads of the ring indices
+  $B80019, $B8001A and $B8001F. Its NVRAM routine uses $B80030. Such discs need
+  Akiko's CD controller on macscsi.device, which is planned as part of a CD32 Kickstart profile. The WHDLoad install LastNinja3CD32 runs the same game files (its Disk.1 and
+  Disk.2 are the disc's NINJA.A and NINJA.B, byte for byte).
 - Not covered: Akiko in normal builds; the CD32 controller's serial protocol (programs that clock the pad
   through CIA-A PRA bit 7 and POTGO, WHDLoad CD32 installs among them); CD audio as digital samples.
 
@@ -142,12 +152,14 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 - Not covered: writing HFS+; files compressed by the Mac file system (decmpfs: an empty data fork); a
   journal with pending changes is not replayed (console line); ISO 9660 files of several extents (the
   first extent), High Sierra, UDF, sessions after the first; raw 2352-byte CD images.
-- Tests: macfs/host/fstool (`make macfs-host`: out/macfs/fstool) runs the volume layer and the back ends
+- Tests: macfs/host/fstool (`make macfs-host`: out/macfs/host-<arch>/fstool, one per host architecture) runs the volume layer and the back ends
   on a disk image of the host: `fstool <image> [-o <options>] tree|cat|check|script|stress`. bench/fstest
   does the same through dos.library on the Amiga side: STRESS (random create, write, append, SetFileSize,
   rename, delete, CreateDir, SetProtection, SetComment, SetFileDate against a model in memory, every object
   verified at the end, a manifest written), TREE (every object with CRC-32, size, protection bits, date and
-  comment), READ (timing), WAIT, NOTIFY. Suite tests cdfs and macvol ("Test suite").
+  comment), READ (timing), WAIT, NOTIFY. Suite tests cdfs and macvol ("Test suite"). fstool is a test tool
+  only: tests/run.py macvol runs it; no image build (mkimage.py, mkcd.py, the install scripts, the Makefile's
+  image targets) does.
 - Write test: a round is a new HFS volume (hformat), some thousand random operations on it, then on the
   host fsck_hfs (the volume attached with hdiutil, not mounted), a listing by hfsutils, the manifest
   against the volume as machfs reads it (a Python HFS reader independent of libhfs: content, dates, and
@@ -160,7 +172,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 - Read test: images made by hdiutil (ISO 9660 with Joliet; HFS+ with a partition map, bare and journaled,
   HFSX; an HFS+ and ISO 9660 hybrid) and by xorriso (ISO 9660 level 1, Rock Ridge, Rock Ridge with
   Joliet, Joliet, a symbolic link) from one tree, every name, size and CRC-32 equal to the tree's, the
-  resource fork included on HFS+; 26 disc images of the resource folders (AmigaOS 3.2 to 4.1, AROS, CD32
+  resource fork included on HFS+; 26 disc images (AmigaOS 3.2 to 4.1, AROS, CD32
   titles, Mac OS 7.6 to 8.6 HFS discs and hybrids) read in full without an error.
 - Speed against AmiCDROM 1.15 in qemu (-kernel bench, the same images, bench/fstest; two runs each):
 

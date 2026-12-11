@@ -3,7 +3,7 @@
 
 static const u16 kw_cmd[] = { K_RB, K_RW, K_RL, K_WB, K_WW, K_WL, K_DUMP, K_REGS, K_CPU, K_SCRIPT, K_HELP, K_FLOPPY,
 	K_SOUND, K_SERIAL, K_TIMERS, K_ADB, K_SCSI, K_DAYNA, K_CACHE, K_CART, K_SYSTEM, K_TEST, K_BOOTLOG, K_ALL,
-	K_SOFTWARE, K_REPORTS, K_SNAPSHOT, K_PROFILE, K_VALIDATE };
+	K_SOFTWARE, K_REPORTS, K_SNAPSHOT, K_PROFILE, K_VALIDATE, K_SPEED, K_DAFB, K_DISP50, K_PDMA, K_EASC, K_NMI, K_COHER, K_FPU };
 
 static int tokenize(char *s, char **tok, int max)
 {
@@ -39,12 +39,17 @@ static void set_all(void)
 	set_cpu(); set_regs(T(K_ALL)); if (brk()) return;
 	set_timers(); if (brk()) return;
 	set_sound(); if (brk()) return;
+	set_easc(); if (brk()) return;
 	set_serial(); if (brk()) return;
 	set_adb(); if (brk()) return;
 	set_scsi(); if (brk()) return;
+	set_pdma(); if (brk()) return;
 	set_dayna(); if (brk()) return;
 	set_floppy(); if (brk()) return;
 	set_cache(); if (brk()) return;
+	set_coher(); if (brk()) return;
+	set_fpu(); if (brk()) return;
+	set_dafb(); if (brk()) return;
 	set_test();
 }
 
@@ -94,6 +99,14 @@ static int run_line(char *line, int depth)
 		else if (sieq(t, T(K_POWEROFF))) O.poweroff = 1;
 		else if (sieq(t, T(K_PENDING))) O.pending = 1;
 		else if (sipre(t, T(K_KEYSK))) { if (numopt(t + slen(T(K_KEYSK)), &O.keys, t)) return 5; }
+		else if (sipre(t, T(K_ICON))) {
+			char *c = tok[i] + slen(T(K_ICON)), *s = c;
+			while (*s && *s != ',') s++;
+			if (!*s) { P(S_BADNUM, t); return 5; }
+			*s = 0;
+			if (numopt(c, &O.icon_x, t) || numopt(s + 1, &O.icon_y, t)) return 5;
+			O.icon_set = 1;
+		}
 		else if (sipre(t, T(K_TO))) O.to = t + slen(T(K_TO));
 		else if (sipre(t, T(K_WRITETEST))) O.wtest = t + slen(T(K_WRITETEST));
 		else if (sipre(t, T(K_CYL))) { if (numopt(t + slen(T(K_CYL)), &O.cyl, t)) return 5; }
@@ -128,12 +141,34 @@ static int run_line(char *line, int depth)
 	case K_SCSI: run_set(cmd, set_scsi, S_SET_SCSI); break;
 	case K_DAYNA: run_set(cmd, set_dayna, S_SET_DAYNA); break;
 	case K_CACHE: run_set(cmd, set_cache, S_SET_CACHE); break;
+	case K_DAFB: run_set(cmd, set_dafb, S_SET_DAFB); break;
+	case K_DISP50: run_set(cmd, set_display50, S_SET_DISP50); break;
+	case K_PDMA: run_set(cmd, set_pdma, S_SET_PDMA); break;
+	case K_EASC: run_set(cmd, set_easc, S_SET_EASC); break;
+	case K_NMI: run_set(cmd, set_nmi, S_SET_NMI); break;
+	case K_COHER: run_set(cmd, set_coher, S_SET_COHER); break;
+	case K_FPU: run_set(cmd, set_fpu, S_SET_FPU); break;
 	case K_CART: run_set(cmd, set_cart, S_SET_CART); break;
 	case K_SYSTEM: run_set(cmd, set_system, S_SET_SYSTEM); break;
 	case K_TEST: run_set(cmd, set_test, S_SET_TEST); break;
 	case K_BOOTLOG: set_bootlog(); break;
 	case K_ALL: O.all = 1; run_set(cmd, set_all, S_SET_ALL); if (!brk()) set_bootlog(); break;
 	case K_SOFTWARE: run_set(cmd, set_software, S_SET_SOFTWARE); break;
+	case K_SPEED: {
+		/* bit n: part n (speed.c set_speed) */
+		static const u16 kp[11] = { K_SP_TICK, K_SP_WRITES, K_SP_RENDER, K_SP_MACCARD, K_SP_SCSI, K_SP_PAULA, K_SP_WB, K_SP_VBR0,
+		                            K_SP_FORMS, K_SP_BLIT, K_SP_CPU };
+		int j, k;
+		for (j = 0; j < np; j++) {
+			for (k = 0; k < 11 && !sieq(pos[j], T(kp[k])); k++) ;
+			if (k == 11) { P(S_BADARG, tok[0], pos[j]); return 5; }
+			O.speed_parts |= 1u << k;
+		}
+		/* the text held while the set measures (rt.c rep_hold); without memory for it, written as it comes */
+		if (rep_hold(T(S_SET_SPEED))) { set_speed(); rep_release(); rep_close(); }
+		else run_set(cmd, set_speed, S_SET_SPEED);
+		break;
+	}
 	case K_REPORTS: run_set(cmd, set_reports, S_SET_REPORTS); break;
 	case K_SNAPSHOT: run_set(cmd, set_snapshot, S_SET_SNAPSHOT); if (!brk() && !O.to) snap_to_hfs(rep_path); break;
 	case K_PROFILE: cmd_profile(np ? pos[0] : 0); break;

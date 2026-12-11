@@ -86,6 +86,8 @@ const char *plural(u32 n, int one, int many);
 void out_flush(void);
 int  rep_open(const char *set, const char *name);   /* report file S:Probe/<set>.txt or TO= */
 void rep_close(void);
+int  rep_hold(const char *set);                     /* the set's text held in memory until rep_release (1: held) */
+void rep_release(void);
 int  brk(void);                                     /* Ctrl-C seen */
 u32  save_file(const char *path, const void *buf, u32 n);   /* 0 = written, else the DOS error */
 void ensure_dir(void);                              /* S:Probe */
@@ -112,7 +114,9 @@ struct opt {
 	int write, force, motor, floppy, extloop, scan, files, all, tracks, poweroff, pending;
 	u32 keys;                                     /* VALIDATE KEYS=n: seconds of the key window */
 	u32 cyl, head, secs, unit, addr, val, len, size, debug_set, nextcd, fmode;   /* fmode: floppy capture (MODE=) */
-	int has_unit, has_debug, has_nextcd;
+	int has_unit, has_debug, has_nextcd, icon_set;
+	u32 icon_x, icon_y;                           /* SPEED ICON=x,y */
+	u32 speed_parts;                              /* SPEED: parts named (bit n: part n), 0 = all */
 	const char *to, *wtest;
 };
 extern struct opt O;
@@ -123,6 +127,21 @@ void set_floppy(void); void set_sound(void); void set_serial(void); void set_tim
 void set_adb(void); void set_scsi(void); void set_dayna(void); void set_cache(void);
 void set_cart(void); void set_system(void); void set_test(void); void set_regs(const char *which); void set_cpu(void);
 void set_bootlog(void);
+void set_speed(void);                               /* speed.c */
+void set_dafb(void); void set_display50(void);      /* dafb.c: DAFB set, 50 Hz display trial */
+void set_pdma(void);                                /* pdma.c: PDMA set */
+void set_easc(void);                                /* easc.c: sound chip set */
+void set_nmi(void);                                 /* nmi.c: level 7 interrupt counter */
+void set_coher(void);                               /* coher.c: cache coherency set */
+void set_fpu(void);                                 /* fpu.c: FPU set */
+u32 coh_code(u32 a); u32 coh_loop(u32 a);           /* rt.S: coherency cases (supervisor, sv) */
+u32 fpu_frames(u32 out);                            /* rt.S: FSAVE frames (supervisor, sv) */
+void fl_count(void); void fl_skip(void);            /* rt.S: F-line handlers for slot 11 of the Amiga table */
+extern volatile u32 fl_n, fl_old, fl_pc, fl_ea, fl_frame, fl_next, fl_ins;
+extern volatile u16 fl_fv;
+const char *cmd_reason(s32 e, u8 st);               /* scsi.c: io_Error, or the status with the autosense data */
+const char *scratch_area(u32 *lba, u32 *n);         /* snap.c: the scratch area on the boot disk (0, or the reason) */
+void trap_sites(void);                              /* cart.c: trapped writes by register and site */
 void set_software(void); void set_snapshot(void); void set_reports(void);   /* snap.c: machine reports */
 void snap_to_hfs(const char *path);
 void cmd_profile(const char *arg);

@@ -18,7 +18,7 @@
  * contiguous physical pages merged into chunks, sorted by address (ram_scan).
  * HWINFO (64 longs at $F7F000, format 3): [0] 'AOSH', [1] format, [2] flags (1 loader, 2 both SCC
  * channels), [3..7] framebuffer phys/row/width/height/depth, [8] SCC, [9] VIA1, [10] VIA2, [11] Gestalt
- * 'mach', [12] Gestalt 'ram ', [13] boot count (cartridge), [14] render divisor, [15] CLUT mode,
+ * 'mach', [12] Gestalt 'ram ', [13] boot count (cartridge), [14] render divisor (Display Updates, bootcfg.h), [15] CLUT mode,
  * [16] SCSI ID; [17..21] boot settings (format 3, bootcfg.h: chip set, P96, joystick, fast RAM limit,
  * joystick keys); [22] bit 1 Mac mouse button down at takeover, bit 2 Full Check Mac part written (its
  * AmigaOS part pending); [23] settings block LBA; [24] number of physical RAM chunks n (1..8), [25 + 2k] chunk k start,
@@ -93,7 +93,8 @@ static u32 tc, pgmask;
 static u32 hwinfo[64];
 static struct mm_rec mrec[1];      /* the memory layout (memmap.h) */
 static u32 p96_vram;               /* video RAM from the frame buffer on (vid_setup) */
-static u32 handoff[13];
+static u32 handoff[14];
+static u32 romx;                   /* the payload holds an extension ROM image after Kickstart (ks_len 1 MB) */
 static u32 caps[2 * CAPS_LONGS];   /* the capability table, then HWX (autocfg.h): $F7F800-$F7F9FF */
 static u32 meas[3];                /* CAPS_M0..: CPU index, RAM read KB/s, video RAM read and write KB/s */
 /* the big buffers last in the image (stage2.ld .bss.big): code reaches the rest with 16-bit PC offsets */
@@ -131,6 +132,132 @@ static void hex(u32 v, int n) { const char *h = "0123456789abcdef"; while (n--) 
 static void dec(u32 v) { char b[12]; int i = 0; do { b[i++] = (char)('0' + v % 10); v /= 10; } while (v); while (i--) putc_(b[i]); }
 static void kv(const char *k, u32 v) { puts_(k); hex(v, 8); }
 #endif
+
+/* ---- the AROS ROM (boot/rom/aros/NOTICE.md) ----
+ * Changes to AROS's code in the payload's copy of the ROM, before the takeover copies it to $F80000: each found by its
+ * words. Each entry: the pattern's length (| AF_ALL: every occurrence, else the first), its words (AF_ANY: any word),
+ * the number of changes, then (index, word) for each. */
+#define AF_ALL 0x8000u
+#define AF_ANY 0xFFFFu
+static const u16 aros_fix[] = {
+	/* kernel.resource's Timer_Init (arch/m68k-amiga/kernel/kernel_timer.c) waits twice for CIA-A's TOD to tick, before
+	 * any resident's init; the cartridge's TOD runs from the VIA1 tick, which vecs_init starts later. The waits
+	 * ("move.b $BFE801,d0; cmp.b d1,d0; beq.s") lose their branch: PowerSupplyFrequency then comes from whatever
+	 * timer A reads. */
+	AF_ALL | 5, 0x1039, 0x00BF, 0xE801, 0xB001, 0x67F6, 1, 4, 0x4E71,
+	/* its DebugPutChar ("link a5,#0; move.l d2,-(sp); move.l 8(a5),d2; moveq #10,d0" and the TBE poll of SERDATR):
+	 * "jmp $F00008.l", the cartridge's console (cart.S aros_putc_slot, cart/devices/romdev.c aros_putc) */
+	19, 0x4E55, 0x0000, 0x2F02, 0x242D, 0x0008, 0x700A, AF_ANY, AF_ANY, AF_ANY, AF_ANY, AF_ANY, AF_ANY, AF_ANY, AF_ANY,
+	AF_ANY, AF_ANY, 0x3039, 0x00DF, 0xF018, 3, 0, 0x4EF9, 1, 0x00F0, 2, 0x0008,
+	/* expansion.library's ConfigChain (arch/m68k-amiga/expansion/configchain.c) reads Zorro III configuration space
+	 * at $FF000000 when AttnFlags has AFF_ADDR32 ("move.w AttnFlags(a0),d5; andi.w #$2000,d5; move.l #$FF000000,d3;
+	 * move.l #$E80000,d4"): on the Mac that address is TT1's, NuBus slot space, and the read faults. maybeZ3 becomes 0
+	 * ("moveq #0,d5; nop"): Zorro II space only, as Kickstart 3.1 on an A1200. */
+	10, 0x3A28, 0x0128, 0x0245, 0x2000, 0x263C, 0xFF00, 0x0000, 0x283C, 0x00E8, 0x0000, 2, 2, 0x7A00, 3, 0x4E71,
+	/* and its findmbram (the same file) scans $01000000-$7F000000 for motherboard RAM ("move.w AttnFlags(a0),d0;
+	 * btst #1,d0; beq.w out; andi.w #$2002,d0; cmpi.w #2,d0"): through TT0 that reaches the Mac's I/O at $50000000.
+	 * The beq.w becomes bra.w: the cartridge adds the RAM above 16 MB itself. */
+	10, 0x3028, 0x0128, 0x0800, 0x0001, 0x6700, AF_ANY, 0x0240, 0x2002, 0x0C40, 0x0002, 1, 4, 0x6000,
+	/* cpu_detect (arch/m68k-amiga/boot/cpu_detect.S) sets ITT1 = 0, DTT0 = $0000E040, DTT1 = ITT0 = $00FFE000, which
+	 * leaves the cartridge's mappings behind (the first exception after them was a double fault): the four MOVECs
+	 * become NOPs, as Kickstart's in cart/vecs.c patch_ttregs */
+	14, 0x4E7B, 0x0005, 0x203C, 0x0000, 0xE040, 0x4E7B, 0x0006, 0x203C, 0x00FF, 0xE000, 0x4E7B, 0x0007, 0x4E7B, 0x0004,
+	8, 0, 0x4E71, 1, 0x4E71, 5, 0x4E71, 6, 0x4E71, 10, 0x4E71, 11, 0x4E71, 12, 0x4E71, 13, 0x4E71,
+	0 };
+/* RomTags disabled (RT_MATCHWORD cleared, as cart/devices/romdev.c does for Kickstart's): mmu (on a 68040 AROS builds
+ * its own MMU tables, which replaced the cartridge's: double fault), and in the extension image audio.device and
+ * battclock.resource, which the cartridge's replace (trackdisk.device: romdev.c's list) */
+static const char aros_off[][20] = { "mmu", "audio.device", "battclock.resource", "" };   /* no pointers: position independent */
+/* stage2.S aros_blob: the DFn: mount (dfm_init) and the ICR read stubs (aicr_d0, aicr_d1), copied into the free space
+ * (all $FF) at the end of the ROM's 512 KB, in front of its footer at $7FFE8. Returns its address at $F80000, 0 when it
+ * does not fit. Only RomTags must lie in AROS's scanned range (arch/m68k-amiga/boot/start.c: _rom_start to _rom_end, the
+ * end of the code): dfmount's stays where AROS's trackdisk.device had its own. */
+extern const u8 aros_blob[], dfm_init[], dfm_name[], dfm_id[], aicr_d0[], aicr_d1[], aros_blob_end[];
+#define BLOB(sym) (blob + (u32)((sym) - aros_blob))
+static u32 aros_code(u8 *rom)
+{
+	u32 n = (u32)(aros_blob_end - aros_blob), at = 0x7FFE8, i;
+	while (at > 0 && rom[at - 1] == 0xFF) at--;
+	at = (at + 15) & ~15u;
+	if (at + n > 0x7FFE8) return 0;
+	for (i = 0; i < n; i++) rom[at + i] = aros_blob[i];
+	return 0x00F80000u + at;
+}
+/* AROS's trackdisk.device RomTag t (the cartridge's trackdisk.device replaces the device, romdev.c) becomes "dfmount", a
+ * plain RTF_COLDSTART RomTag at its priority whose rt_Init adds DF0:-DF3: as AROS's trackdisk does */
+static void aros_dfmount(u16 *t, u32 blob)
+{
+	u32 v[4];
+	v[0] = (((u32)t[1] << 16) | t[2]) + 26;                      /* rt_EndSkip: behind the tag */
+	v[1] = BLOB(dfm_name); v[2] = BLOB(dfm_id); v[3] = BLOB(dfm_init);   /* rt_Name, rt_IdString, rt_Init */
+	t[3] = (u16)(v[0] >> 16); t[4] = (u16)v[0];
+	t[5] = (u16)(0x0100 | (t[5] & 0xFF));                        /* rt_Flags RTF_COLDSTART, rt_Version kept */
+	t[6] = (u16)(t[6] & 0x00FF);                                 /* rt_Type NT_UNKNOWN, rt_Pri kept */
+	t[7] = (u16)(v[1] >> 16); t[8] = (u16)v[1];
+	t[9] = (u16)(v[2] >> 16); t[10] = (u16)v[2];
+	t[11] = (u16)(v[3] >> 16); t[12] = (u16)v[3];
+}
+
+/* rom: the payload's ROM, 512 KB for $F80000 then the extension image's 512 KB for $E00000. Returns the changes made:
+ * 4 bits per aros_fix entry from bit 0, 1 << 20 per RomTag disabled, 1 << 24 per ICR read, 1 << 28 for dfmount; 0
+ * for a ROM that is not AROS's. */
+static u32 aros_patch(u8 *rom)
+{
+	const u16 *e;
+	u32 n = 0, sh = 0, half, i;
+	int k, len, nr;
+	u16 *w = (u16 *)rom;
+	u32 blob;
+	if (rom[0x18] != 'A' || rom[0x19] != 'R' || rom[0x1A] != 'O' || rom[0x1B] != 'S') return 0;
+	if (!(blob = aros_code(rom))) puts_("[s2] AROS ROM: no room for its code (DFn: mount, ICR reads)\n");
+	for (e = aros_fix; *e; e += len + 2 + 2 * nr, sh += 4) {
+		const u16 *pat = e + 1, *rep;
+		len = *e & 0xFF; nr = e[len + 1]; rep = e + len + 2;
+		for (i = 0; i + len <= 0x40000; i++) {
+			for (k = 0; k < len && (pat[k] == AF_ANY || w[i + k] == pat[k]); k++) ;
+			if (k < len) continue;
+			for (k = 0; k < nr; k++) w[i + rep[2 * k]] = rep[2 * k + 1];
+			n += 1u << sh;
+			if (!(*e & AF_ALL)) break;
+		}
+	}
+	/* cia.resource's two ICR reads ("move.b $D00(a0),dN; andi.b #$1F,dN", N = 0, 1): "jsr aicr_dN.l; nop" */
+	for (i = 0; blob && i + 4 <= 0x40000; i++)
+		if ((w[i] & 0xFDFF) == 0x1028 && w[i + 1] == 0x0D00 && w[i + 2] == (0x0200 | ((w[i] >> 9) & 1)) && w[i + 3] == 0x001F) {
+			u32 s = (w[i] & 0x0200) ? BLOB(aicr_d1) : BLOB(aicr_d0);
+			w[i] = 0x4EB9; w[i + 1] = (u16)(s >> 16); w[i + 2] = (u16)s; w[i + 3] = 0x4E71;
+			n += 1u << 24;
+			kv("[s2] AROS ROM: ICR read at ", 0x00F80000u + 2 * i); kv(" -> read-clear stub at ", s); puts_("\n");
+		}
+	for (half = 0; half < 2; half++) {
+		u32 at = half ? 0x00E00000u : 0x00F80000u;
+		u16 *h = w + half * 0x40000;
+		for (i = 0; i + 9 <= 0x40000; i++) {
+			u32 name;
+			if (h[i] != 0x4AFC || (((u32)h[i + 1] << 16) | h[i + 2]) != at + 2 * i) continue;
+			name = ((u32)h[i + 7] << 16) | h[i + 8];
+			if (name < at || name >= at + 0x7FFFF) continue;
+			for (k = 0; aros_off[k][0]; k++) {
+				const char *a = aros_off[k], *b = (const char *)h + (name - at);
+				while (*a && *a == *b) a++, b++;
+				if (*a || *b) continue;
+				h[i] = 0;
+				n += 1u << 20;
+				puts_("[s2] AROS ROM: "); puts_(aros_off[k]); kv(" at ", at + 2 * i); puts_(" disabled (cartridge replacement)\n");
+			}
+			if (!half && blob) {
+				const char *a = "trackdisk.device", *b = (const char *)h + (name - at);
+				while (*a && *a == *b) a++, b++;
+				if (*a || *b) continue;
+				aros_dfmount(h + i, blob);
+				n += 1u << 28;
+				kv("[s2] AROS ROM: trackdisk.device RomTag at ", at + 2 * i);
+				kv(" -> dfmount (DFn: mount) at ", BLOB(dfm_init)); puts_("\n");
+			}
+		}
+	}
+	return n;
+}
 
 /* Measurements for the Automatic settings (autocfg.h), each over 6 ticks of the 60.15 Hz Ticks
  * counter ($16A, 99.8 ms), interrupts on:
@@ -478,6 +605,7 @@ static int mem_layout(struct cfg *c, int final)
 	par.chip = MMCHIP;                 /* test builds (make S2FLAGS=-DMMCHIP=n): n bytes of chip RAM */
 #endif
 	par.place = MMP_LOW; par.arg = 0; par.rlo = 0; par.rhi = 0xFFFFFFFFu;
+	par.romx = romx;
 #ifdef MMTOP
 	par.place = MMP_TOP; par.arg = MMTOP;
 #endif
@@ -694,7 +822,8 @@ void stage2_main(u32 base, u32 scsi_id)
 	kv(" ", phys(0x00FFF000)); puts_("\n");
 
 	if (cpu != 4) halt("not a 68040 (CPUFlag != 4)", S_CPU);
-	if (h->ks_len != 0x80000 || !h->cart_len) halt("payload header is wrong", S_PAYLOAD);
+	if ((h->ks_len != 0x80000 && h->ks_len != 0x100000) || !h->cart_len) halt("payload header is wrong", S_PAYLOAD);
+	romx = h->ks_len == 0x100000;
 	ok = identity(base, h->alloc) && identity((u32)stack_area, sizeof stack_area) && identity((u32)handoff, sizeof handoff);
 	if (!ok) halt("loader memory is not identity mapped; cannot switch the MMU off here", S_MAP);
 	{
@@ -854,7 +983,7 @@ void stage2_main(u32 base, u32 scsi_id)
 	kv(" ", hwinfo[21]); kv(" serial [48] ", hwinfo[48]); puts_("\n");
 
 	handoff[0] = base + h->cart_off; handoff[1] = h->cart_len;
-	handoff[2] = base + h->ks_off;   handoff[3] = h->ks_len;
+	handoff[2] = base + h->ks_off;   handoff[3] = 0x80000;
 	handoff[5] = ((u32)stack_area + sizeof stack_area) & ~15u;
 	handoff[6] = mrec->block;
 	handoff[8] = relocation(base, (h->alloc + 15) & ~15u);
@@ -862,6 +991,19 @@ void stage2_main(u32 base, u32 scsi_id)
 	handoff[10] = (h->alloc + 15) & ~15u;
 	handoff[11] = mrec->boot_root;
 	handoff[12] = 0;                         /* the ROM's vectors in low memory (physical) -> MM_ROMVEC */
+	/* +52: where the extension image goes (physical; 0: none). takeover copies it after Kickstart and before the boot
+	 * tables and the handoff page, which handoff_build puts after the payload file (512-aligned: page 4 KB, tables
+	 * 16 KB): it must not lie on the payload file or on them. */
+	handoff[13] = romx ? mm_phys(mrec, MM_ROMX) : 0;
+	if (handoff[13]) {
+		u32 pb = base + handoff[8], pe = pb + ((h->file_len + 15) & ~15u) + 511 + 0x1000 + 0x4000;
+		if (handoff[13] < pe && handoff[13] + MM_ROMX_SIZE > pb) halt("the extension ROM's RAM lies on the payload buffer", S_MAP);
+		kv("[s2]   extension ROM -> $E00000 at phys $", handoff[13]); puts_("\n");
+	}
+	if (romx) {
+		u32 na = aros_patch((u8 *)(base + h->ks_off));
+		if (na) { kv("[s2] AROS ROM patched: ", na); puts_("\n"); }
+	}
 
 	puts_("[s2] takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches+MMU off,\n");
 	if (handoff[8]) { kv("[s2]   payload buffer moved to $", base + handoff[8]); puts_(" (it overlaps the block),\n"); }

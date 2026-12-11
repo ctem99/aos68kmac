@@ -7,10 +7,11 @@ a volume of its own. The stock Startup-Sequence mounts the entries at every star
 DEVS:DOSDrivers/~(#?.info)); the handler starts at the first use of NAME: or of the volume's name once it
 ran. Icons: the disk's own DEVS:DOSDrivers/PIPE.info.
 Usage: python3 -I install.py work/test.hdf FD1=DH0:Folders/One"""
-import os, shutil, subprocess, sys, tempfile
+import os, platform, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-XDF = os.environ.get('XDFTOOL', '/Volumes/osport/common/venv/bin/xdftool')
+VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
+XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
 HANDLER = os.path.join(os.path.dirname(HERE), 'out', 'folderfs', 'FolderFileSystem')
 
 def entry(path):

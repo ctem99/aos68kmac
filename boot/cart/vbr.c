@@ -9,14 +9,16 @@
  *  - vbr_amiga: the Amiga table, address 0 (what VBR is on a 68000), or the table a program moved
  *    VBR to (adopted, below). Programs write their vectors there.
  *  - vbr_tab: the CPU's table. Slots of the cartridge (vecs.c install_diag, chip.c mmu_enable,
- *    vecs_init): access fault (2) and trace (9) for the write trap, the diagnostics hook on the
- *    error vectors (3-8, 10, 11, 14, 24; it reports an exception only when the Amiga table still
+ *    vecs_init): access fault (2) and trace (9) for the write trap, Line-A (10) for the Line-A sites
+ *    (cart.S aline_hook, below), the diagnostics hook on the
+ *    error vectors (3-8, 10 through aline_hook, 11, 14, 24; it reports an exception only when the Amiga table still
  *    holds exec's handler for it, then goes on to that slot), the Mac interrupt levels (4, the
  *    SCC; 5; 6; and, on the real Mac, 1-3). Every other slot is a stub that jumps to the same slot of the Amiga
  *    table, with the exception frame as the CPU made it.
  *  - Amiga interrupt level n (vecs_service, cart.S l6_handler): while the Amiga table holds at
- *    $60 + 4n the handler it had at start (exec's), the interrupt goes into exec's IntVects as
- *    exec's handler would take it; when a program put its own handler there, that handler is
+ *    $60 + 4n the handler it had at start (exec's) and the ROM is Kickstart, the interrupt goes into
+ *    exec's IntVects as exec's handler would take it; when a program put its own handler there (or the
+ *    ROM is AROS's, whose level handlers clear INTREQ: vecs.c disp_set), that handler is
  *    entered as the CPU would enter it: the exception frame with vector offset $60 + 4n, the SR of
  *    the interrupted code stacked, the IPL of the level.
  *  - Writes into vbr_tab (a program that reads VBR with MOVEC and writes $6C(VBR)): the page is
@@ -35,7 +37,7 @@
  * VBR 0 (a program running on the table at address 0 itself: WHDLoad with NoVBRMove sets VBR to 0
  * for the installed program, and checks at every resload call that it stays 0, so it cannot be moved
  * back): the CPU then takes every exception through page 0. The slots the cartridge needs there
- * (access fault 2, trace 9, the Mac interrupt levels) are guarded (vbr_guard_low): page 0 is write
+ * (access fault 2, trace 9, Line-A 10, the Mac interrupt levels) are guarded (vbr_guard_low): page 0 is write
  * protected while VBR is 0 (chip.c custom_rmode), those cells keep the cartridge's handlers, and a long a program writes into one
  * of them goes into vbr_low, the Amiga view of the slot, for the state it was written in ([0] VBR on
  * vbr_tab, [1] VBR at 0). A write of the cartridge's own value changes nothing: WHDLoad swaps the low
@@ -48,13 +50,14 @@
  * serial transfer, HWProbe) take one fault there, exec's clear of $0 at boot. */
 #include "vecs.h"
 
-u32 vbr_tab[1024] __attribute__((aligned(4096)));   /* 256 slots used; the whole page is write protected */
+/* vbr_tab: a page placed by cart/link.ld (outside .bss), write protected as a whole, filled by vbr_init at each
+ * cold start: the 256 slots (bytes 0-1023), the Line-A site set (AL_SET, 2 KB, below) and vbr_exec_tab (VBR_EXEC,
+ * the last 1 KB), so that nothing but the cartridge, through vbr_w, writes them */
 volatile u32 *vbr_w = vbr_tab;          /* writable view: vbr_tab, or its alias once the MMU is on (chip.c) */
 volatile u32 *vbr_amiga = 0;            /* the Amiga table */
 u32 vbr_init_tab[256];                  /* the Amiga table's handlers at start, then at adoption */
-u32 vbr_exec_tab[256];                  /* the Amiga table's handlers at start (exec's) */
 u32 vbr_fault_c;
-u32 istack[16384 / 4] __attribute__((aligned(16)));   /* the handlers' own stack (cart.S ISTACK) */
+u32 istack[IST_SIZE / 4] __attribute__((aligned(16)));   /* the handlers' own stack (cart.S ISTACK) */
 extern u8 vbr_stubs[];                  /* cart.S: 10 bytes per slot */
 
 static u32 stub(int n) { return (u32)vbr_stubs + 10 * (u32)n; }
@@ -91,7 +94,7 @@ void vbr_put(int n, u32 v)
  * states. alias = writable view of page 0. */
 void vbr_guard_low(volatile u32 *alias)
 {
-	static const u8 own[] = { 2, 9, 25, 26, 27, 28, 29, 30 };
+	static const u8 own[] = { 2, 9, 10, 25, 26, 27, 28, 29, 30 };
 	u32 i;
 	for (i = 0; i < sizeof own; i++) {
 		int n = own[i];
@@ -150,7 +153,7 @@ u8 vbr_virt0;                           /* a program runs on the virtual VBR 0 *
 volatile u32 *vbr_os;                   /* the Amiga table before VBR 0 */
 u32 vbr_movec_c, vbr_patched_c;
 #define MOVEC_VIRT 0x0FFF
-int vecs_ram_addr(u32 a);
+int vecs_ram_addr(u32 a), vecs_prog_ram(u32 a);
 /* the running task is WHDLoad: its name or, for a CLI process, its command name ends in "WHDLoad"
  * (exec/tasks.i ln_Name 10, dos/dosextens.h pr_CLI 172, cli_CommandName 16) */
 static int ends_whd(const volatile u8 *s, u32 n)
@@ -179,12 +182,15 @@ int vbr_whd_patch(u32 anchor)
 {
 	u32 a, lo, hi, ok = 0;
 	int n = 0;
-	if (anchor < 0x1000 || anchor >= 0x00F00000 || !vecs_ram_addr(anchor) || !is_whdload()) return 0;
+	if (anchor < 0x1000 || anchor >= 0x00F00000 || !vecs_prog_ram(anchor) || !is_whdload()) return 0;
 	lo = (anchor > 0x19000 ? anchor - 0x18000 : 0x1000) & ~1u;
 	hi = anchor + 0x18000 < 0x00F00000 ? anchor + 0x18000 : 0x00F00000;
 	for (a = lo; a + 4 <= hi; a += 2) {
 		u16 w;
-		if (a == lo || !(a & 0xFFF)) ok = vecs_ram_addr(a) && vecs_ram_addr(a | 0xFFF);   /* a page of RAM */
+		/* a page of a program's RAM: the block's read-only view (memmap.h MMX_VIEW, 1 MB above the
+		 * start of fast RAM) holds the cartridge's own MOVEC to VBR, and a write there faults
+		 * (WHDLoad loaded at the top of the fast RAM below it, Alien Breed 3D) */
+		if (a == lo || !(a & 0xFFF)) ok = vecs_prog_ram(a) && vecs_prog_ram(a | 0xFFF);
 		if (!ok) continue;
 		w = *(volatile u16 *)a;
 		if ((w & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(a + 2) & 0x0FFF) == 0x0801) {
@@ -244,9 +250,124 @@ void vbr_init(void)
 	int n;
 	vbr_amiga = 0;
 	for (n = 0; n < 256; n++) { vbr_tab[n] = stub(n); vbr_init_tab[n] = vbr_exec_tab[n] = vbr_amiga[n]; }
+	for (n = AL_SET / 4; n < AL_SET / 4 + 2 * AL_N; n++) vbr_tab[n] = 0;    /* no Line-A sites */
+	aline_sites = 0;
+}
+
+/* Line-A sites (analysis/gap-plan.md G5a; cart.S aline_hook, docs/cartridge.md "Line-A sites"). A site is a write
+ * "move.w/move.l Dn/An/#imm/d16(As),d16(Am)" or "...,abs.l" whose opcode word became an A-line word $A000-$A7FF (bits
+ * 2-0 Am, 6-3 the source register, D0-D7 0-7 and A0-A7 8-15, 7 an immediate source, 8 long, 9 abs.l, 10 a d16(As)
+ * source with As in bits 5-3, G5b); its extension words stay, so the instruction keeps its length. Kickstart's sites
+ * (vecs.c ks_aline) are not in the set: the handler takes an A-line word in the image as one. The set: AL_N entries of two longs in vbr_tab's page behind the
+ * 256 slots (write protected like them; the cartridge writes through vbr_w), {pc, A-line word << 16 | the original
+ * opcode word}, at (pc >> 1 ^ pc >> 9) & (AL_N - 1) or the next free one after it; 0 is an empty entry, AL_GONE a
+ * removed site (a search goes on past it). Emptied at every cold start (vbr_init). */
+#define AL_GONE 1u
+u32 aline_n, aline_sites;               /* writes carried out by cart.S aline_hook; sites in the set */
+u16 al_word(u16 op)
+{
+	u32 w = (op >> 12) == 2 ? 0x100 : 0, dm = (op >> 6) & 7, dr = (op >> 9) & 7, sm = (op >> 3) & 7, sr = op & 7;
+	if ((op >> 12) != 2 && (op >> 12) != 3) return 0;        /* MOVE.L, MOVE.W */
+	if (dm == 5) w |= dr;                                      /* d16(Am) */
+	else if (dm == 7 && dr == 1) w |= 0x200;                   /* abs.l */
+	else return 0;
+	if (sm <= 1) w |= (sm * 8 + sr) << 3;                      /* Dn, An */
+	else if (sm == 5) w |= 0x400 | sr << 3;                    /* d16(As) */
+	else if (sm == 7 && sr == 4) w |= 0x80;                    /* #imm */
+	else return 0;
+	return (u16)(0xA000 | w);
+}
+/* the MOVE whose A-line word w is (al_word's inverse; vecs.c ks_aline reads Kickstart's original words back) */
+u16 al_orig(u16 w)
+{
+	u32 op = w & 0x100 ? 0x2000 : 0x3000;
+	op |= w & 0x200 ? 0x03C0 : (w & 7u) << 9 | 0x140;
+	op |= w & 0x400 ? 0x28 | ((w >> 3) & 7) : w & 0x80 ? 0x3C : (w >> 3) & 15;
+	return (u16)op;
+}
+/* u32 aline_site(pc, on), supervisor mode (diag.h D_FN_ALINE): on = 1 makes the write at pc a site, 0 puts its
+ * opcode word back. 1 done (or already so), 0 not: not a form above, not in RAM a program owns (vecs_prog_ram), the
+ * opcode word the last word of a page (an A-line word there is not taken at once when the next page is not resident:
+ * analysis/possibilities.md 1.1, M68040 UM 3.5), or the set full. Both caches pushed after a change. Kickstart's
+ * sites have no entry (vecs.c ks_aline, analysis/gap-plan.md G5b; cart.S aline_hook takes an A-line word in the
+ * image as one). */
+COLD u32 aline_site(u32 pc, u32 on)
+{
+	volatile u32 *s = vbr_w + AL_SET / 4;
+	volatile u16 *p = (volatile u16 *)pc;
+	u32 k = ((pc >> 1) ^ (pc >> 9)) & (AL_N - 1), i, f = AL_N;
+	u16 w;
+	for (i = 0; i < AL_N && s[2 * k] && s[2 * k] != pc; i++, k = (k + 1) & (AL_N - 1))
+		if (s[2 * k] == AL_GONE && f == AL_N) f = k;
+	if (i < AL_N && s[2 * k] == pc) {
+		if (on) return 1;
+		if (*p == (u16)(s[2 * k + 1] >> 16)) *p = (u16)s[2 * k + 1];
+		__asm__ volatile("nop\n\tcpusha %%bc\n\tnop" ::: "memory");
+		s[2 * k] = AL_GONE;
+		aline_sites--;
+		return 1;
+	}
+	if (!on || (pc & 1) || (pc & 0xFFE) == 0xFFE || !vecs_prog_ram(pc) || !(w = al_word(*p))) return 0;
+	if (f == AL_N) { if (i == AL_N) return 0; f = k; }
+	s[2 * f + 1] = (u32)w << 16 | *p;
+	s[2 * f] = pc;
+	*p = w;
+	__asm__ volatile("nop\n\tcpusha %%bc\n\tnop" ::: "memory");
+	aline_sites++;
+	return 1;
 }
 
 void vbr_set(int n, u32 handler) { vbr_w[n] = handler; }
+
+/* Interrupt stack checks (analysis/pitfalls.md 4.5; docs/cartridge.md "Interrupt stack"). istack is filled
+ * with IST_FILL at every cold start (vecs_early), before a handler runs on it. Its lowest IST_CANARY longs are
+ * the canary: every 256th VIA1 tick (vecs_service1, 65 ms) compares the highest and the lowest of them, and
+ * istack_check runs when one differs and at every 4096th tick (about 1 s). istack_check compares all of them; a changed canary is an
+ * overflow, which has written over the data below istack (vbr.c's tables): counted (ist_over_c), logged, the
+ * crash capture records it (crash.c crash_istack) and the canary is set again, so that the next one shows. The
+ * deepest use (ist_deep, bytes) reaches from the top of istack down to the lowest long that no longer holds the
+ * pattern, found from the last one down, a window of IST_WIN longs (1 KB) at a time: a scan of the whole 16 KB
+ * every second cost the Paula mixer and renderer values of the speed set up to 13 %. A part of a frame that
+ * stays unwritten (a local array) longer than the window can hide what lies below it. No MMU guard page below: a fault while the CPU stacks an exception frame is a double
+ * bus fault and halts the 68040 until reset (M68040 UM 7.6.3), with no record. Development builds also report
+ * the ISTACKM slots entered while in use (cart.S ist_reent). */
+#define IST_WIN 256
+u32 ist_deep, ist_over_c;
+void istack_fill(void)
+{
+	u32 i;
+	for (i = 0; i < IST_SIZE / 4; i++) istack[i] = IST_FILL;
+}
+void istack_check(u32 pc)
+{
+	u32 i, over = 0;
+	u32 m = (IST_SIZE - ist_deep) / 4, lo;
+	for (i = 0; i < IST_CANARY; i++) if (istack[i] != IST_FILL) over = 1;
+	while (m) {                          /* the deepest use: down from the last mark, IST_WIN longs at a time */
+		lo = m > IST_WIN ? m - IST_WIN : 0;
+		for (i = lo; i < m && istack[i] == IST_FILL; i++) ;
+		if (i == m) break;               /* the window below the mark still holds the pattern */
+		m = i;                           /* the lowest long in it that does not */
+	}
+	ist_deep = IST_SIZE - 4 * m;
+	if (over) {
+		ist_over_c++;
+		puts_("[istack] overflow: the canary at $"); hex((u32)istack, 8); puts_(" overwritten, pc $"); hex(pc, 8); puts_("\n");
+		crash_istack(pc, (u32)istack, ist_deep);
+		for (i = 0; i < IST_CANARY; i++) istack[i] = IST_FILL;
+	}
+#ifndef RELEASE
+	{
+		static u32 said;
+		u32 n = ist_reent[0] + ist_reent[1] + ist_reent[2] + ist_reent[3] + ist_reent[4];
+		if (n != said) {
+			said = n;
+			puts_("[istack] ISTACKM slot entered while in use: l6 "); hex(ist_reent[0], 4); puts_(" acc "); hex(ist_reent[1], 4);
+			puts_(" trace "); hex(ist_reent[2], 4); puts_(" scc "); hex(ist_reent[3], 4); puts_(" aline "); hex(ist_reent[4], 4); puts_("\n");
+		}
+	}
+#endif
+}
 
 /* a long v written by a program into slot n of vbr_tab (the slot holds the cartridge's value again) */
 void vbr_wrote(int n, u32 v)

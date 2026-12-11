@@ -16,14 +16,16 @@ Without --write every volume is read only.
 
 --amicdrom: AmiCDROM 1.15 instead (Frank Munkert, Aminet disk/cdrom/AmiCDROM-1.15.lha) as L:cdrom-handler,
 for comparison: CD0 "T F ML R MI", MAC0..MAC3 "T F MI HF" (ISO 9660, Rock Ridge, HFS; read only).
+Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I install.py work/test.hdf"""
 import os, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.dirname(HERE))
+import amivol
+
 AMINET = '/Volumes/osport/resources/soft/amigaos/m68k/aminet/'
 AMICDROM_LHA = os.environ.get('AMICDROM_LHA', AMINET + 'AmiCDROM-1.15.lha')
-XDF = os.environ.get('XDFTOOL', '/Volumes/osport/common/venv/bin/xdftool')
-ICONTOOL = os.environ.get('ICONTOOL', '/Volumes/osport/common/venv/bin/icontool')
 HANDLER = os.path.join(os.path.dirname(HERE), 'out', 'macfs', 'MacFileSystem')
 
 def amicdrom(unit, opts):
@@ -41,40 +43,44 @@ def entry_text(pairs):
     w = max(len(k) for k, _ in pairs)
     return ''.join('%s = %s\n' % (k.ljust(w), v) for k, v in pairs).encode()
 
-def main():
-    argv = sys.argv[1:]
-    if not argv or argv[0].startswith('-'): sys.exit(__doc__)
-    hdf = argv[0]
-    handler = argv[argv.index('--handler') + 1] if '--handler' in argv else HANDLER
-    write, old = '--write' in argv, '--amicdrom' in argv
-    t = tempfile.mkdtemp(prefix='cdfsinst')
-    def x(*a, ok=False):
-        r = subprocess.run([XDF, hdf] + list(a), capture_output=True, text=True)
-        if r.returncode and not ok: sys.exit('Not completed: xdftool %s (%s%s)' % (' '.join(a), r.stdout, r.stderr))
-        return r.returncode == 0
-    def put(src, dst):
-        x('delete', dst, ok=True); x('write', src, dst); print('  %s' % dst)
-    def tmp(name, data):
-        p = os.path.join(t, name); open(p, 'wb').write(data); return p
-    icon = os.path.join(t, 'icon.info')
-    if not x('read', 'DEVS/DOSDrivers/PIPE.info', icon, ok=True):
-        sys.exit('Not found: DEVS/DOSDrivers/PIPE.info on %s (icon template)' % hdf)
-    subprocess.run([ICONTOOL, '--delete', 'ACTIVATE', icon], check=True, capture_output=True)
+def install(vol, handler=HANDLER, write=False, old=False):
+    """vol: an open amivol.Volume (or an object with its methods); old: AmiCDROM (--amicdrom) instead of
+    MacFileSystem; raises amivol.VolError, or OSError for a host file that cannot be read"""
+    def put(data, dst):
+        vol.delete(dst); vol.write(dst, data); print('  %s' % dst)
+    if not vol.exists('DEVS/DOSDrivers/PIPE.info'):
+        raise amivol.VolError('Not found: DEVS/DOSDrivers/PIPE.info on %s (icon template)' % vol.image)
+    icon = vol.delete_tooltype(vol.read('DEVS/DOSDrivers/PIPE.info'), 'ACTIVATE')
     if old:
-        d = tempfile.mkdtemp(dir=t)
-        subprocess.run(['lha', '-xqw=' + d, AMICDROM_LHA], check=True)
-        print('AmiCDROM 1.15:')
-        put(os.path.join(d, 'AmiCDROM/l/cdrom-handler'), 'L/cdrom-handler')
+        t = tempfile.mkdtemp(prefix='cdfsinst')
+        try:
+            subprocess.run(['lha', '-xqw=' + t, AMICDROM_LHA], check=True)
+            print('AmiCDROM 1.15:')
+            put(open(os.path.join(t, 'AmiCDROM/l/cdrom-handler'), 'rb').read(), 'L/cdrom-handler')
+        finally:
+            shutil.rmtree(t)
         entries = [('CD0', amicdrom(7, 'T F ML R MI'))] + [('MAC%d' % k, amicdrom(8 + k, 'T F MI HF')) for k in range(4)]
     else:
-        if not os.path.exists(handler): sys.exit('Not found: %s (make macfs)' % handler)
+        if not os.path.exists(handler): raise amivol.VolError('Not found: %s (make macfs)' % handler)
         print('MacFileSystem%s:' % (', HFS volumes writable' if write else ''))
-        put(handler, 'L/MacFileSystem')
+        put(open(handler, 'rb').read(), 'L/MacFileSystem')
         mac = 'HFSFIRST WRITE' if write else 'HFSFIRST'
         entries = [('CD0', macfs(7, 'LOWER'))] + [('MAC%d' % k, macfs(8 + k, mac)) for k in range(4)]
     for name, pairs in entries:
-        put(tmp(name, entry_text(pairs)), 'DEVS/DOSDrivers/' + name)
+        put(entry_text(pairs), 'DEVS/DOSDrivers/' + name)
         put(icon, 'DEVS/DOSDrivers/%s.info' % name)
-    shutil.rmtree(t)
 
-main()
+def main():
+    argv = sys.argv[1:]
+    if not argv or argv[0].startswith('-'): sys.exit(__doc__)
+    handler = argv[argv.index('--handler') + 1] if '--handler' in argv else HANDLER
+    try:
+        with amivol.Volume(argv[0]) as vol:
+            install(vol, handler, '--write' in argv, '--amicdrom' in argv)
+    except amivol.VolError as e:
+        sys.exit(str(e))
+    except OSError as e:
+        sys.exit('Not read: %s (%s)' % (e.filename, e.strerror))
+
+if __name__ == '__main__':
+    main()

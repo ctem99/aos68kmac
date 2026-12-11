@@ -7,10 +7,11 @@ Folder) and no folder filesystem on the boot disk, the command assigns SYS:, C:,
 FONTS:, LOCALE:, HELP: and ENVARC: to the folder and goes on in the folder's S:Startup-Sequence; without
 a folder to start it returns and the partition's own Startup-Sequence goes on.
 Usage: python3 -I sysfolder_install.py work/test.hdf"""
-import os, shutil, subprocess, sys, tempfile
+import os, platform, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-XDF = os.environ.get('XDFTOOL', '/Volumes/osport/common/venv/bin/xdftool')
+VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
+XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
 LINE = b'C:SystemFolder\n'
 
 def main():

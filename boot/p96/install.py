@@ -12,12 +12,15 @@ neither loads a settings file nor adds the Picasso96Mode edit mode for this boar
 installed for the same reason).
 Usage: python3 -I install.py work/test.hdf   (needs ../out/p96/Mac.card: make -C p96; MAC_CARD = another
 Mac.card, e.g. ../out/release/p96/Mac.card)
-P96_INSTALL = the Picasso96Install drawer of the Picasso96 2.0 archive."""
-import os, re, struct, subprocess, sys, tempfile
+P96_INSTALL = the Picasso96Install drawer of the Picasso96 2.0 archive. Written in this process through amitools'
+Python modules (../amivol.py)."""
+import os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.dirname(HERE))
+import amivol
+
 P96 = os.environ.get('P96_INSTALL', '/Volumes/osport/resources/soft/amigaos/m68k/Picasso96-2.0/Picasso96Install')
-XDF = os.environ.get('XDFTOOL', '/Volumes/osport/common/venv/bin/xdftool')
 
 # InstallPicasso96 P_InstallCard (new install): the shipped icon plus these tooltypes; SettingsFile is left
 # out since no settings file is used
@@ -29,10 +32,10 @@ ENV = [('AmigaVideo', '15kHz'), ('BlackSwitching', 'No'), ('DirectColorMask', 'N
        ('DisableAmigaBlitter', 'No')]
 
 def icon_with_tooltypes(src, tts):
-    """workbench/workbench.h DiskObject (78 bytes; WBTOOL, no DrawerData), the gadget images, the default
-    tool string, then the tooltype array (u32 (n+1)*4, per string u32 length with NUL + bytes): the array
-    is replaced (created if missing), whatever follows it is kept."""
-    d = bytes(open(src, 'rb').read())
+    """src: the data of a .info file: workbench/workbench.h DiskObject (78 bytes; WBTOOL, no DrawerData), the
+    gadget images, the default tool string, then the tooltype array (u32 (n+1)*4, per string u32 length with
+    NUL + bytes): the array is replaced (created if missing), whatever follows it is kept."""
+    d = bytes(src)
     assert d[:2] == b'\xe3\x10' and struct.unpack_from('>I', d, 66)[0] == 0
     def image_end(p):
         w, h, depth = struct.unpack_from('>hhh', d, p + 4)
@@ -68,42 +71,52 @@ def lib_version(data):
     m = re.search(rb'\$VER: \S+ (\d+)\.', data)
     return int(m.group(1)) if m else 0
 
-def main():
-    hdf = sys.argv[1]
-    mode_id = int(sys.argv[2], 16) if len(sys.argv) > 2 else 0x50001000
-    depth = int(sys.argv[3]) if len(sys.argv) > 3 else 8
-    width = int(sys.argv[4]) if len(sys.argv) > 4 else 640
-    height = int(sys.argv[5]) if len(sys.argv) > 5 else 480
-    t = tempfile.mkdtemp(prefix='p96inst')
-    def tmp(name, data):
-        p = os.path.join(t, name); open(p, 'wb').write(data); return p
-    def x(*a, ok=False):
-        r = subprocess.run([XDF, hdf] + list(a), capture_output=True, text=True)
-        if r.returncode and not ok: sys.exit('xdftool %s: %s%s' % (' '.join(a), r.stdout, r.stderr))
-        return r.returncode == 0
+def install(vol, mode_id=0x50001000, depth=8, width=640, height=480, card=None):
+    """vol: an open amivol.Volume (or an object with its methods); card: the Mac.card file (default MAC_CARD,
+    else ../out/p96/Mac.card); raises amivol.VolError, or OSError for a host file that cannot be read"""
+    def host(name):
+        return open(os.path.join(P96, name), 'rb').read()
+    card = card or os.environ.get('MAC_CARD') or os.path.join(HERE, '../out/p96/Mac.card')
     files = [
-        (os.path.join(P96, 'Libs/Picasso96/rtg.library'), 'Libs/Picasso96/rtg.library'),
-        (os.path.join(P96, 'Libs/Picasso96/emulation.library'), 'Libs/Picasso96/emulation.library'),
-        (os.path.join(P96, 'Libs/Picasso96/fastlayers.library'), 'Libs/Picasso96/fastlayers.library'),
-        (os.environ.get('MAC_CARD') or os.path.join(HERE, '../out/p96/Mac.card'), 'Libs/Picasso96/Mac.card'),
-        (os.path.join(P96, 'Libs/Picasso96API.library'), 'Libs/Picasso96API.library'),
-        (os.path.join(P96, 'Devs/Monitors/Picasso96'), 'Devs/Monitors/Mac'),
-        (tmp('Mac.info', icon_with_tooltypes(os.path.join(P96, 'Devs/Monitors/Picasso96.info'), TOOLTYPES)), 'Devs/Monitors/Mac.info'),
-        (os.path.join(P96, 'Classes/DataTypes/picture.datatype'), 'Classes/DataTypes/picture.datatype'),
-    ] + [(tmp(n, v.encode()), 'Prefs/Env-Archive/Picasso96/' + n) for n, v in ENV] + [
-        (tmp('screenmode.prefs', screenmode_prefs(mode_id, width, height, depth)), 'Prefs/Env-Archive/Sys/screenmode.prefs'),
+        (host('Libs/Picasso96/rtg.library'), 'Libs/Picasso96/rtg.library'),
+        (host('Libs/Picasso96/emulation.library'), 'Libs/Picasso96/emulation.library'),
+        (host('Libs/Picasso96/fastlayers.library'), 'Libs/Picasso96/fastlayers.library'),
+        (open(card, 'rb').read(), 'Libs/Picasso96/Mac.card'),
+        (host('Libs/Picasso96API.library'), 'Libs/Picasso96API.library'),
+        (host('Devs/Monitors/Picasso96'), 'Devs/Monitors/Mac'),
+        (icon_with_tooltypes(host('Devs/Monitors/Picasso96.info'), TOOLTYPES), 'Devs/Monitors/Mac.info'),
+        (host('Classes/DataTypes/picture.datatype'), 'Classes/DataTypes/picture.datatype'),
+    ] + [(v.encode(), 'Prefs/Env-Archive/Picasso96/' + n) for n, v in ENV] + [
+        (screenmode_prefs(mode_id, width, height, depth), 'Prefs/Env-Archive/Sys/screenmode.prefs'),
     ]
     for d in ('Libs/Picasso96', 'Prefs/Env-Archive/Picasso96'):
-        x('makedir', d, ok=True)
+        vol.makedir(d)
     # P_InstallPDT: an older (< V43) picture.datatype is kept as picture.datatype.old
     pdt = 'Classes/DataTypes/picture.datatype'
-    old = os.path.join(t, 'pdt.old')
-    if x('read', pdt, old, ok=True) and lib_version(open(old, 'rb').read()) < 43 and not x('list', pdt + '.old', ok=True):
-        x('write', old, pdt + '.old')
-        print('  %s.old' % pdt)
-    for src, dst in files:
-        x('delete', dst, ok=True)
-        x('write', src, dst)
+    if vol.exists(pdt):
+        old = vol.read(pdt)
+        if lib_version(old) < 43 and not vol.exists(pdt + '.old'):
+            vol.write(pdt + '.old', old)
+            print('  %s.old' % pdt)
+    for data, dst in files:
+        vol.delete(dst)
+        vol.write(dst, data)
         print('  %s' % dst)
 
-main()
+def main():
+    a = sys.argv[1:]
+    if not 1 <= len(a) <= 5 or a[0].startswith('-'): sys.exit(__doc__)
+    mode_id = int(a[1], 16) if len(a) > 1 else 0x50001000
+    depth = int(a[2]) if len(a) > 2 else 8
+    width = int(a[3]) if len(a) > 3 else 640
+    height = int(a[4]) if len(a) > 4 else 480
+    try:
+        with amivol.Volume(a[0]) as vol:
+            install(vol, mode_id, depth, width, height)
+    except amivol.VolError as e:
+        sys.exit(str(e))
+    except OSError as e:
+        sys.exit('Not read: %s (%s)' % (e.filename, e.strerror))
+
+if __name__ == '__main__':
+    main()

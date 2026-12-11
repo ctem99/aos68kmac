@@ -7,7 +7,8 @@ first examples; exit status 1 on a mismatch.
 
 The model follows the rules of the Amiga Hardware Reference Manual ("Sprite Hardware", "Interactions
 Among Playfields and Sprites", "Collision Detection", "Dual-Playfield Mode") and the AGA additions
-(BPLCON4 ESPRM/OSPRM, FMODE sprite width): it is written apart from cart/sprite.c on purpose."""
+(BPLCON4 ESPRM/OSPRM, FMODE sprite width): it is written apart from cart/sprite.c on purpose. Sprite
+positions are display pixels: the program writes HSTART $80 + x (HRM "Horizontal Position")."""
 import sys
 
 S16 = ([0xF0F0], [0x0FF0])
@@ -135,7 +136,8 @@ def frame(ph, clxcon=0):
     return img, clx
 
 
-def check(path, ph):
+def check(path, ph, rows=None):
+    """the pixels of display lines whose middle Mac row lies above rows (default: all) that differ from the model"""
     b = open(path, 'rb').read()
     parts = b.split(b'\n', 3)
     w, h = map(int, parts[1].split())
@@ -144,6 +146,7 @@ def check(path, ph):
     bad, n = [], 0
     for y in range(256):
         Y = ((2 * y + 1) * h) // 512
+        if rows is not None and Y >= rows: continue
         for x in range(320):
             e = rgb(ph, img[y][x])
             for X in (2 * x, 2 * x + 1):

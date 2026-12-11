@@ -114,44 +114,68 @@ static void esp_init(void)
 
 /* Blind transfer: the data phase of a block command through the 53C96's pseudo-DMA port, 512 bytes
  * at a time (Linux drivers/scsi/mac_esp.c mac_esp_send_pdma_cmd: Quadra 800 class, MAC_SCSI_QUADRA,
- * port at the chip's base + $100, word moves; qemu hw/m68k/q800.c ESP_PDMA). Transfer Information
- * with the DMA bit and the transfer counter set; before each 512-byte block the FIFO shows the target's
- * data (data in: 2 bytes or more) or has been emptied (data out), the same wait at every block boundary
- * as the Mac's SCSIRBlind/SCSIWBlind with one scInc per block (macdrv/macdrv.S); inside a block the
- * port's handshake paces the moves. An interrupt before the counter runs out (phase change, error)
- * ends the blind part: the bytes the chip took or received are counted from the transfer counter and
- * the FIFO, and the command goes on in the polled phase loop. Returns 0 (*st, *ir: the interrupt that
- * ended the transfer; *moved: bytes moved to or from p) or -1 (no interrupt: bus timeout). */
-#define PDMA (*(volatile u16 *)0x50F10100)
+ * port at the chip's base + $100; qemu hw/m68k/q800.c ESP_PDMA): long moves into a long-aligned buffer,
+ * as the Quadra 800 ROM's SCSI Manager makes them ($408D1FB6 "move.l (a1),(a2)+", $408D20CA
+ * "move.l (a2)+,(a1)", a1 = the chip's base + $100), word moves otherwise (cart.S pdma_in_l, pdma_in_w,
+ * pdma_out_l, pdma_out_w). Transfer Information with the DMA bit and the transfer counter set; before each
+ * 512-byte block the FIFO shows the target's data (data in: a move's worth, 4 or 2 bytes) or has been
+ * emptied (data out), the same wait at every block boundary as the Mac's SCSIRBlind/SCSIWBlind with one
+ * scInc per block (macdrv/macdrv.S); inside a block the port's handshake paces the moves.
+ * A target that pauses inside a block longer than the port waits makes the move a bus error (analysis/
+ * pitfalls.md H1, 4.2): cart.S fix_tab resumes after the move loop (chip.c fix_fault, counted in fix_tea_c).
+ * The bytes moved are then those before the faulted read (data in: the loop's end address), or what the chip
+ * took by its transfer counter once its FIFO has emptied (data out, as Linux mac_esp.c does after its loop);
+ * the wait for the FIFO follows as at a block boundary, and the block goes on from there (16 bus errors in a
+ * row that move nothing end the transfer as a bus timeout).
+ * An interrupt before the counter runs out (phase change, error) ends the blind part: the bytes the chip
+ * took or received are counted from the transfer counter and the FIFO, and the command goes on in the
+ * polled phase loop. Returns 0 (*st, *ir: the interrupt that ended the transfer; *moved: bytes moved to or
+ * from p) or -1 (no interrupt: bus timeout). */
+extern u8 *pdma_in_l(u8 *p, u32 n), *pdma_in_w(u8 *p, u32 n);
+extern void pdma_out_l(const u8 *p, u32 n), pdma_out_w(const u8 *p, u32 n);
+extern u32 fix_tea_c;
 #define BLIND_MAX 0x8000u            /* bytes per Transfer Information: the 16-bit transfer counter */
+static int esp_wait_fifo(int write, u32 need)
+{
+	u32 t = 4000000, ff;
+	for (;;) {
+		if (ER(STATUS) & 0x80) return 1;
+		ff = ER(FFLAGS) & 0x1f;
+		if (write ? ff == 0 : ff >= need) return 0;
+		if (!--t) return -1;
+	}
+}
 static int esp_blind(int write, u8 *p, u32 n, u32 *moved, u8 *st, u8 *ir)
 {
-	u16 *w = (u16 *)p;
-	u32 blk, nb, tc, ff, k;
+	u32 pos = 0, end, tc, ff, k, c, last = ~0u, same = 0;
+	int r;
 	if (n > BLIND_MAX) n = BLIND_MAX;
-	nb = n >> 9;
 	*moved = 0;
 	if (!write) EW(CMD, C_FLUSH);
 	EW(TCLOW, n); EW(TCMED, n >> 8);
 	EW(CMD, C_TI | 0x80);
-	for (blk = 0; blk < nb; blk++) {
-		u32 t = 4000000;
-		for (;;) {
-			if (ER(STATUS) & 0x80) goto early;
-			ff = ER(FFLAGS) & 0x1f;
-			if (write ? ff == 0 : ff >= 2) break;
-			if (!--t) return -1;
+	while (pos < n) {
+		/* long moves for a long-aligned buffer, word moves otherwise and for the rest of a block that a
+		 * bus error left at 2 mod 4 (data out: the counter's count) */
+		int lm = !((u32)p & 3) && !(pos & 3);
+		if ((r = esp_wait_fifo(write, lm ? 4 : 2)) < 0) return -1;
+		if (r) goto early;
+		end = (pos + 512) & ~511u;
+		c = fix_tea_c;
+		if (!write) pos = (u32)((lm ? pdma_in_l : pdma_in_w)(p + pos, end - pos) - p);
+		else {
+			(lm ? pdma_out_l : pdma_out_w)(p + pos, end - pos);
+			if (fix_tea_c == c) pos = end;
+			else {
+				if ((r = esp_wait_fifo(1, 0)) < 0) return -1;   /* a bus error: what the chip took */
+				if (r) goto early;
+				pos = n - (ER(TCLOW) | ((u32)ER(TCMED) << 8));
+				if (pos & 1) return -1;                         /* a byte of a word taken: polled from here on */
+			}
 		}
-		if (write) for (k = 0; k < 256; k += 8) {
-			PDMA = w[0]; PDMA = w[1]; PDMA = w[2]; PDMA = w[3];
-			PDMA = w[4]; PDMA = w[5]; PDMA = w[6]; PDMA = w[7];
-			w += 8;
-		}
-		else for (k = 0; k < 256; k += 8) {
-			w[0] = PDMA; w[1] = PDMA; w[2] = PDMA; w[3] = PDMA;
-			w[4] = PDMA; w[5] = PDMA; w[6] = PDMA; w[7] = PDMA;
-			w += 8;
-		}
+		if (fix_tea_c == c) continue;
+		if (pos != last) { last = pos; same = 0; }
+		else if (++same >= 16) return -1;               /* bus errors with the FIFO ready and nothing moved */
 	}
 	if (esp_wait(st, ir)) return -1;
 	*moved = n;
@@ -165,7 +189,7 @@ early:
 		*moved = k > ff ? k - ff : 0;                /* minus those still in the FIFO */
 		EW(CMD, C_FLUSH);
 	} else {
-		k = blk << 9;                                /* bytes read through the port */
+		k = pos;                                     /* bytes read through the port */
 		while (ff-- && k < n) p[k++] = ER(FIFO);     /* the rest of what the chip received */
 		*moved = k;
 	}
@@ -181,11 +205,13 @@ early:
 #define DIR_IN  1
 #define DIR_OUT 2
 #define DIR_BLIND 4
+volatile u32 scsi_act;                /* bus commands started << 3 | the last one's target ID (vecs.c ovl_draw) */
 static int esp_cmd_dir(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u32 *actual, u8 *status, int dir)
 {
 	u8 st, ir;
 	u32 done = 0;
 	int i, guard = 0, blind = dir & DIR_BLIND;
+	scsi_act = ((scsi_act + 8) & ~7u) | (u32)(id & 7);
 	dir &= 3;
 	*status = 0xff;
 	EW(CMD, C_FLUSH);
@@ -298,6 +324,12 @@ struct unit {
 	char vendor[29];
 };
 
+/* A read window of rw512: logical blocks [lba, lba + n) of u as read at change count chg (n 0: nothing
+ * held), filled with fill blocks, last used at tick */
+#define WIN_N 2
+#define WIN_BYTES 0x10000u
+struct win { struct unit *u; u32 lba, n, fill, chg, tick; };
+
 #define NUNITS 20              /* 0-6 = IDs, 7 = no-drive stand-in, 8-15 = Mac partition units, 16-19 = file units */
 #define NMACPART 8
 #define NFILE 4
@@ -311,7 +343,10 @@ struct dev {
 	u8 treq[40];               /* struct timerequest (devices/timer.h) */
 	s8 cdunit;                 /* unit 7 maps to u[cdunit] */
 	u8 timer_open, timer_busy, nmac;
-	u8 *bounce;                /* one logical block of up to 4096 bytes (rw512) */
+	u8 nchg;                   /* pending TD_ADDCHANGEINT requests of all units */
+	u8 *win;                   /* memory of the read windows of rw512: WIN_N x wcap bytes, 0 until the first use */
+	u32 wcap, wtick;
+	struct win w[WIN_N];
 };
 #define TASK_SIGBIT 16
 #define TIMER_SIGBIT 17
@@ -512,36 +547,122 @@ static int rw_blocks(int id, int write, u32 lba, u32 count, u8 *buf, u32 *act)
 	return rw_unit(&devb->u[id], write, lba, count, buf, act);
 }
 
-/* 512-byte blocks on a drive with larger logical blocks (CD-ROM 2048, magneto-optical 1024/2048/4096):
- * whole logical blocks straight to or from buf, the parts of a logical block through the bounce buffer
- * (read, and for a write changed and written back). AmigaDOS partitions on such a drive (the install CD)
- * have 512-byte blocks in their DosEnvec. *act counts the bytes of buf moved. */
+/* 512-byte blocks on a drive with larger logical blocks (CD-ROM 2048, magneto-optical 1024/2048/4096).
+ * AmigaDOS partitions on such a drive (the install CD) have 512-byte blocks in their DosEnvec. The
+ * FastFileSystem of Kickstart 3.1 reads them mostly a block at a time and in runs of up to 72 blocks (the
+ * data blocks one file header or extension block lists), which start at any 512-byte block
+ * (docs/devices.md "512-byte blocks on drives with larger blocks": the requests and commands of an install).
+ * Reads go through WIN_N windows of up to WIN_BYTES. A part of a logical block that no window holds fills
+ * a window from that logical block on, in one command, and the 512-byte blocks are copied out of it. The
+ * fill is one logical block (or what the request needs, up to the window) where no window ends, and twice
+ * the last fill where one does, so the windows follow the places read in order (a file's data, the headers
+ * of a directory) with fills up to WIN_BYTES and take little from a place read once. The window used
+ * longest ago is filled. Whole logical blocks that no window holds go straight into buf; the ones that
+ * follow a part served from a window fill it again unless they are as many as a window holds.
+ * A window holds what one unit showed at one change count: a write to the unit, an HD_SCSICMD and a medium
+ * change drop it. A fill that fails (the unreadable run-out blocks at the end of a recorded track) is read
+ * again with the blocks the request needs only.
+ * Writes: whole logical blocks straight from buf, the parts of a logical block read into the first
+ * window's memory, changed and written back. *act counts the bytes of buf moved. */
+typedef u32 __attribute__((may_alias)) u32a;
+
+/* n 512-byte blocks by long moves; a 68040 takes a long at any address */
+static void copy512(u8 *d, const u8 *s, u32 n)
+{
+	u32a *dl = (u32a *)d;
+	const u32a *sl = (const u32a *)s;
+	for (n <<= 4; n; n--) {
+		dl[0] = sl[0]; dl[1] = sl[1]; dl[2] = sl[2]; dl[3] = sl[3];
+		dl[4] = sl[4]; dl[5] = sl[5]; dl[6] = sl[6]; dl[7] = sl[7];
+		dl += 8; sl += 8;
+	}
+}
+
+/* the windows' memory, taken at the first use: WIN_BYTES each, or one logical block each (4096 bytes at
+ * most) when that much is not free */
+static int win_mem(void)
+{
+	if (devb->win) return 1;
+	devb->wcap = WIN_BYTES;
+	if (!(devb->win = (u8 *)AllocMem(WIN_N * devb->wcap, MEMF_PUBLIC))) {
+		devb->wcap = 4096;
+		devb->win = (u8 *)AllocMem(WIN_N * devb->wcap, MEMF_PUBLIC);
+	}
+	return devb->win != 0;
+}
+
+static void win_drop(struct unit *u)
+{
+	int k;
+	for (k = 0; k < WIN_N; k++) if (devb->w[k].u == u) devb->w[k].n = 0;
+}
+
 static int rw512(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act)
 {
-	u32 s = u->bshift - 9, mask = (1u << s) - 1;
-	int r;
+	u32 s = u->bshift - 9, mask = (1u << s) - 1, used = 0;
+	int r, k;
 	if (!s) return rw_unit(u, write, lba, count, buf, act);
-	if (!devb->bounce) return 45;
+	if (write) win_drop(u);
 	while (count) {
-		u32 off = lba & mask, a = 0, i;
-		if (!off && count > mask) {
-			u32 n = count >> s;
-			r = rw_unit(u, write, lba >> s, n, buf, act);
+		u32 off = lba & mask, lb = lba >> s, a = 0, n, need;
+		struct win *w = 0, *v = &devb->w[0], *e = 0;
+		/* w: the window that holds lb; e: one that ends at lb; v: the one to fill, e or the one used longest ago */
+		for (k = 0; k < WIN_N && !write; k++) {
+			struct win *x = &devb->w[k];
+			if (x->n && x->chg != x->u->changenum) x->n = 0;
+			if (!x->n) x->tick = 0;
+			else if (x->u == u) {
+				if (lb - x->lba < x->n) { w = x; break; }
+				if (x->lba + x->n == lb) e = x;
+			}
+			if (x->tick < v->tick) v = x;
+		}
+		if (e) v = e;
+		if (w) {
+			u32 m = ((w->lba + w->n - lb) << s) - off;
+			if (m > count) m = count;
+			copy512(buf, devb->win + (u32)(w - devb->w) * devb->wcap + ((lb - w->lba) << u->bshift) + (off << 9), m);
+			w->tick = ++devb->wtick;
+			*act += m << 9;
+			lba += m; count -= m; buf += m << 9;
+			used = 1;
+			continue;
+		}
+		n = count >> s;
+		if (!off && n && (write || !used || n >= (devb->wcap >> u->bshift))) {   /* wcap: set once a window was used */
+			r = rw_unit(u, write, lb, n, buf, act);
 			if (r) return r;
 			n <<= s;
 			lba += n; count -= n; buf += n << 9;
 			continue;
 		}
-		{
+		if (!win_mem()) return 45 /* HFERR_BadStatus */;
+		if (write) {
 			u32 m = mask + 1 - off;
-			u8 *b = devb->bounce + (off << 9);
 			if (m > count) m = count;
-			if ((r = rw_unit(u, 0, lba >> s, 1, devb->bounce, &a)) != 0) return r;
-			for (i = 0; i < (m << 9); i++) { if (write) b[i] = buf[i]; else buf[i] = b[i]; }
-			if (write && (r = rw_unit(u, 1, lba >> s, 1, devb->bounce, &a)) != 0) return r;
+			devb->w[0].n = 0;
+			if ((r = rw_unit(u, 0, lb, 1, devb->win, &a)) != 0) return r;
+			copy512(devb->win + (off << 9), buf, m);
+			if ((r = rw_unit(u, 1, lb, 1, devb->win, &a)) != 0) return r;
 			*act += m << 9;
 			lba += m; count -= m; buf += m << 9;
+			continue;
 		}
+		/* fill v from lb: twice its last fill when it ends at lb, else one logical block; the blocks the
+		 * request needs at least; up to the window's size and to the end of the medium */
+		need = (off + count + mask) >> s;
+		n = e ? e->fill << 1 : 1;
+		if (n < need) n = need;
+		if (n > (devb->wcap >> u->bshift)) n = devb->wcap >> u->bshift;
+		if (u->blocks && lb < u->blocks && n > u->blocks - lb) n = u->blocks - lb;
+		v->n = 0;
+		r = rw_unit(u, 0, lb, n, devb->win + (u32)(v - devb->w) * devb->wcap, &a);
+		if (r) {
+			if (need >= n) return r;
+			n = need; a = 0;
+			if ((r = rw_unit(u, 0, lb, n, devb->win + (u32)(v - devb->w) * devb->wcap, &a)) != 0) return r;
+		}
+		v->u = u; v->lba = lb; v->n = v->fill = n; v->chg = u->changenum; v->tick = ++devb->wtick;
 	}
 	return 0;
 }
@@ -649,6 +770,7 @@ u32 dev_abortio_c(u32 base, u32 io)
 	for (k = 0; k < NUNITS; k++) for (j = 0; j < NCHGINT; j++)
 		if (devb->u[k].chgint[j] == io) {
 			devb->u[k].chgint[j] = 0;
+			devb->nchg--;
 			IO_ERROR(io) = (u8)-2;
 			Permit();
 			ReplyMsg(io);
@@ -661,12 +783,6 @@ u32 dev_abortio_c(u32 base, u32 io)
 #define OpenDevice(n, un, req, fl) call(SYSBASE, -444, (un), (fl), (u32)(n), (u32)(req), 0)
 #define SendIO(req)                call(SYSBASE, -462, 0, 0, 0, (u32)(req), 0)
 
-static int any_chgint(void)
-{
-	int k, j;
-	for (k = 0; k < NUNITS; k++) for (j = 0; j < NCHGINT; j++) if (devb->u[k].chgint[j]) return 1;
-	return 0;
-}
 
 /* Change interrupts: every CHG_POLL_SECS while any TD_ADDCHANGEINT request is pending, the medium of
  * its unit is checked, and each interrupt of a unit whose change count moved is Cause()d. */
@@ -702,7 +818,7 @@ void scsi_task(void)
 		}
 		while ((io = GetMsg(devb->port)) != 0)
 			perform(io);
-		if (devb->timer_open == 1 && !devb->timer_busy && any_chgint()) {
+		if (devb->timer_open == 1 && !devb->timer_busy && devb->nchg) {
 			W16(tr + 28) = 9;                         /* TR_ADDREQUEST */
 			L32(tr + 32) = CHG_POLL_SECS; L32(tr + 36) = 0;   /* tr_time */
 			devb->timer_busy = 1;
@@ -762,7 +878,9 @@ static void perform(u32 io)
 				for (i = 0; i < ((n - have) << u->bshift); i++) z[i] = 0;
 				act = (n - have) << u->bshift;
 			}
-			if (have) err = rw_unit(u, (int)wr, lba, have, (u8 *)IO_DATA(io), &act);
+			/* whole logical blocks: a read of a drive with larger blocks takes what the window of rw512
+			 * holds from there; a write drops the window (in rw512) */
+			if (have) err = rw512(u, (int)wr, lba << (u->bshift - 9), have << (u->bshift - 9), (u8 *)IO_DATA(io), &act);
 			if (!err && !wr && !hi) patch_map(u, IO_OFFSET(io), IO_LENGTH(io), (u8 *)IO_DATA(io));
 		}
 		break;
@@ -793,6 +911,7 @@ static void perform(u32 io)
 		int r;
 		if (!sc || IO_LENGTH(io) < 30 || (clen = W16(sc + 16)) == 0 || clen > 16) { err = -4 /* IOERR_BADLENGTH */; break; }
 		if (u->macpart || u->runs) { err = -3 /* IOERR_NOCMD */; break; }   /* the view of one volume or file of a disk: no raw commands */
+		win_drop(u);                                             /* the command may write or change the medium */
 		fl = B8(sc + 20);
 		slen = W16(sc + 26);
 		if (slen > 255) slen = 255;
@@ -827,7 +946,7 @@ static void perform(u32 io)
 		int j;
 		Forbid();
 		for (j = 0; j < NCHGINT && u->chgint[j]; j++) ;
-		if (j < NCHGINT) { u->chgint[j] = io; u->notified = u->changenum; }
+		if (j < NCHGINT) { u->chgint[j] = io; u->notified = u->changenum; devb->nchg++; }
 		Permit();
 		if (j < NCHGINT) return;
 		err = -3;
@@ -836,7 +955,7 @@ static void perform(u32 io)
 	case 21: {                                        /* TD_REMCHANGEINT: the request given to TD_ADDCHANGEINT */
 		int j;
 		Forbid();
-		for (j = 0; j < NCHGINT; j++) if (u->chgint[j] == io) u->chgint[j] = 0;
+		for (j = 0; j < NCHGINT; j++) if (u->chgint[j] == io) { u->chgint[j] = 0; devb->nchg--; }
 		Permit();
 		break;
 	}
@@ -894,9 +1013,11 @@ static s32 boot_pri_for(int id)
 #define MAXBOOTVOL 8
 static u8 bootvol[MAXBOOTVOL][44];
 static int nbootvol;
+/* the root block read into blk: scsi_init's walk has taken what it needs from blk before it calls
+ * mount_part, and reads blk again afterwards (one buffer, cartridge room) */
 static int read_volkey(int id, u32 start, u32 count, u8 *key)
 {
-	static u8 rb[512];
+	u8 *rb = blk;
 	u32 act = 0, i;
 	if (rw512(&devb->u[id], 0, start + (count + 1) / 2, 1, rb, &act)) return 0;
 	if (rb[3] != 2 || rb[511] != 1) return 0;                      /* T_HEADER / ST_ROOT */
@@ -1012,7 +1133,7 @@ static void caps_scsi(void)
 	c[CAPS_SCSI] = CAPS_SCSI_FILLED | ids; c[CAPS_SCSITYPES] = types; c[CAPS_SCSINET] = net;
 }
 
-void scsi_init(void)
+COLD void scsi_init(void)
 {
 	u32 base, i;
 	int ndh = 0, pass;
@@ -1074,7 +1195,6 @@ void scsi_init(void)
 	call(SYSBASE, -432, 0, 0, 0, base, 0);                /* AddDevice */
 	/* Every disk on the bus is mounted. The disk the Mac booted from goes first (its partitions become
 	 * DH0.. and boot, pri 0); other disks follow at boot pri -10 (see boot_pri_for). */
-	devb->bounce = (u8 *)AllocMem(4096, MEMF_PUBLIC);
 	for (pass = 0; pass < 2; pass++) for (i = 0; i < 7; i++) {
 		struct unit *u = &devb->u[i];
 		u32 act = 0;

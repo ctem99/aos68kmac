@@ -5,7 +5,7 @@ Layout (absolute blocks):
   0        DDM (from the donor disk, sbBlkCount updated)
   1..63    partition map: Apple_partition_map, Apple_Driver (donor), Apple_HFS, payload
   64..95   driver partition "Macintosh" (Apple_Driver): macdrv/macdrv.S, or the driver of a donor disk
-  96..     Apple_HFS "aosmac68k" (hformat'ed, boot blocks = stage1.bin; the invisible file "Loader" is a
+  96..     Apple_HFS "aosmac68k" (hfswrite.py, boot blocks = stage1.bin; the invisible file "Loader" is a
            copy of stage 2 alone, read by stage 1 through the boot drive's driver when the SCSI Manager
            read of the payload fails)
   ...      "aosmac68k payload" (stage2 + cartridge + Kickstart), read by stage 1 with SCSI READ(10);
@@ -49,7 +49,10 @@ Partition entry layout: Inside Macintosh: Devices, "Partition Map Entry" (pmSig 
 pmPyPartStart 8, pmPartBlkCnt 12, pmPartName 16, pmParType 48, pmLgDataStart 80, pmDataCnt 84,
 pmPartStatus 88). DDM: sbSig 'ER', sbBlkSize 2, sbBlkCount 4.
 """
-import os, struct, subprocess, sys, tempfile
+import os, struct, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hfswrite as HW
 
 B = 512
 HFS_START, HFS_BLOCKS = 96, 8192          # 4 MB HFS partition
@@ -190,65 +193,24 @@ def hfs_extent(vol, name):
     raise SystemExit('%s: not found in the catalog' % name)
 
 
-def hfs_clear_reserved(vol):
-    """the file records of the catalog (layout: hfs_extent) with filStBlk +24 and filRStBlk +34 zero: the
-    libhfs of hfsutils writes each fork's first allocation block there, and fsck_hfs then finds the volume
-    corrupt ("Reserved fields in the catalog record have incorrect data", dfalib). vol: bytearray, changed
-    in place; the number of records changed"""
-    m = vol[1024:1024 + 512]
-    absz, alst = struct.unpack('>I', m[20:24])[0], struct.unpack('>H', m[28:30])[0]
-    ext = [struct.unpack('>HH', m[150 + 4 * i:154 + 4 * i]) for i in range(3)]
-    def node(n):
-        off = n * 512
-        for st, cnt in ext:
-            if off < cnt * absz: return (alst * 512) + st * absz + off
-            off -= cnt * absz
-        raise SystemExit('catalog node %d outside the catalog extents' % n)
-    n = struct.unpack('>I', vol[node(0) + 24:node(0) + 28])[0]
-    changed = 0
-    while n:
-        p = node(n)
-        if struct.unpack('b', vol[p + 8:p + 9])[0] == -1:
-            for i in range(struct.unpack('>H', vol[p + 10:p + 12])[0]):
-                r = p + struct.unpack('>H', vol[p + 510 - 2 * i:p + 512 - 2 * i])[0]
-                d = r + 1 + vol[r]
-                d += (d - p) & 1
-                if vol[d] == 2 and (vol[d + 24:d + 26] != b'\0\0' or vol[d + 34:d + 36] != b'\0\0'):
-                    vol[d + 24:d + 26] = b'\0\0'
-                    vol[d + 34:d + 36] = b'\0\0'
-                    changed += 1
-        n = struct.unpack('>I', vol[p:p + 4])[0]
-    return changed
+def hfs_files(loader=None):
+    """the files of the HFS volume in order (hfswrite.File): the report files (text files TEXT/ttxt, binary
+    ones ????/UNIX, as hcopy -r and hattrib made them), then "Loader" (stage 2 alone, whole blocks;
+    invisible) when loader is given"""
+    fs = []
+    for kind, fname, size, slots, top in REPORTS:
+        if top is not None:
+            fs.append(HW.File(fname.encode('mac_roman'), text_file(size, slots, top), b'TEXT', b'ttxt'))
+        else:
+            fs.append(HW.File(fname.encode('mac_roman'), bytes(size)))
+    if loader is not None:
+        fs.append(HW.File(b'Loader', loader, flags=HW.INVISIBLE))
+    return fs
 
 
-def hfs_volume(s1, name, profile_always=False, hfs_blocks=HFS_BLOCKS, hfs_start=HFS_START, loader=None):
-    """(HFS volume with the reserved report files and the boot blocks s1, report table block) (report.h,
-    docs/diagnostics.md "Machine reports"). hfsutils keeps its mount state in $HOME/.hcwd: HOME is the temporary
-    directory, so parallel builds do not share it. Report file blocks are absolute: hfs_start + block.
-    loader: stage 2 alone (whole blocks), stored as the invisible file "Loader" (stage1.S fallback; its
-    extent: hfs_extent(hfs, 'Loader'))."""
-    with tempfile.TemporaryDirectory() as td:
-        hp = os.path.join(td, 'v.hfs')
-        with open(hp, 'wb') as f: f.truncate(hfs_blocks * B)
-        env = dict(os.environ, HOME=td)
-        def hfsu(*a): subprocess.run(list(a), check=True, stdout=subprocess.DEVNULL, env=env)
-        hfsu('hformat', '-l', name.decode(), hp)
-        hfsu('hmount', hp)
-        for kind, fname, size, slots, top in REPORTS:
-            lp = os.path.join(td, 'f%d' % kind)
-            with open(lp, 'wb') as f: f.write(text_file(size, slots, top) if top is not None else bytes(size))
-            hfsu('hcopy', '-r', lp, ':' + fname)
-            if top is not None: hfsu('hattrib', '-t', 'TEXT', '-c', 'ttxt', ':' + fname)
-        if loader is not None:
-            lp = os.path.join(td, 'loader')
-            with open(lp, 'wb') as f: f.write(loader)
-            hfsu('hcopy', '-r', lp, ':Loader')
-            hfsu('hattrib', '+i', ':Loader')
-        hfsu('humount')
-        hfs = bytearray(rd(hp))
-    assert hfs[0x400:0x402] == b'BD', 'hformat produced no HFS MDB'
-    hfs_clear_reserved(hfs)
-    hfs[0:1024] = s1
+def report_table(hfs, profile_always=False, hfs_start=HFS_START, hfs_blocks=HFS_BLOCKS):
+    """the report table block (report.h, docs/diagnostics.md "Machine reports") of the HFS volume hfs: each
+    report file's extent as absolute blocks (hfs_start + block)"""
     rpt = bytearray(B)
     struct.pack_into('>8I', rpt, 0, 0x52505454, 1, len(REPORTS), 1 if profile_always else 0, hfs_start, hfs_blocks, 0, 0)
     for i, (kind, fname, size, slots, top) in enumerate(REPORTS):
@@ -257,7 +219,18 @@ def hfs_volume(s1, name, profile_always=False, hfs_blocks=HFS_BLOCKS, hfs_start=
         struct.pack_into('>4I', rpt, 32 + 48 * i, hfs_start + st, cnt, slots, kind)
         rpt[32 + 48 * i + 16:32 + 48 * i + 16 + len(fname)] = fname.encode('ascii')
     struct.pack_into('>I', rpt, 508, ~sum(struct.unpack('>127I', rpt[:508])) & 0xFFFFFFFF)
-    return hfs, rpt
+    return rpt
+
+
+def hfs_volume(s1, name, profile_always=False, hfs_blocks=HFS_BLOCKS, hfs_start=HFS_START, loader=None):
+    """(HFS volume with the reserved report files and the boot blocks s1, report table block) (report.h,
+    docs/diagnostics.md "Machine reports"), written by hfswrite.py inside this process. Report file blocks
+    are absolute: hfs_start + block. loader: stage 2 alone (whole blocks), stored as the invisible file
+    "Loader" (stage1.S fallback; its extent: hfs_extent(hfs, 'Loader'))."""
+    hfs = HW.volume(hfs_blocks, name, hfs_files(loader))
+    assert hfs[0x400:0x402] == b'BD', 'no HFS MDB'
+    hfs[0:1024] = s1
+    return hfs, report_table(hfs, profile_always, hfs_start, hfs_blocks)
 
 
 def hw_room(hw):
@@ -278,7 +251,9 @@ def payload(s2, cart, ks, alloc, hw=b''):
     allocation (header +8) holds the payload, the Mac profile's buffers after it and the room of the
     hardware test image hw after those. Returns (bytearray, cart_off, ks_off)."""
     assert s2[4:8] == b'AOSB', 'stage2 header magic'
-    assert len(ks) == 0x80000, 'Kickstart must be 512K'
+    # 512K, or 1M: a ROM with an extension image (the AROS ROM: aros-rom.bin, then aros-ext.bin, which stage 2 maps at
+    # $E00000; mkimage.py --ext)
+    assert len(ks) in (0x80000, 0x100000), 'Kickstart must be 512K (with an extension image 1M)'
     def pad4(b): return b + b'\0' * (-len(b) % 4)
     cart_off = (alloc + 15) & ~15
     assert len(s2) <= cart_off
@@ -463,6 +438,12 @@ def main(argv):
         assert 4 * 2048 <= hfs_blocks <= 65535, '--hfs-mb: 4 to 31 MB (allocation blocks of 512 bytes)'
         del argv[i:i + 2]
     hw = b''
+    ext = b''
+    if '--ext' in argv:
+        i = argv.index('--ext')
+        ext = rd(argv[i + 1])
+        assert len(ext) == 0x80000, 'extension image must be 512K'
+        del argv[i:i + 2]
     if '--hwtest' in argv:
         i = argv.index('--hwtest')
         hw = rd(argv[i + 1])
@@ -471,7 +452,7 @@ def main(argv):
     argv = [a for a in argv if a not in ('--release', '--profile-always')]
     driver, s1p, s2p, cartp, ksp, alloc_s, out = argv[1:8]
     amiga = argv[8] if len(argv) > 8 and argv[8] else None
-    img, lay = build_image(driver, rd(s1p), rd(s2p), rd(cartp), rd(ksp), int(alloc_s, 0), out, amiga, release,
+    img, lay = build_image(driver, rd(s1p), rd(s2p), rd(cartp), rd(ksp) + ext, int(alloc_s, 0), out, amiga, release,
                            menu, profile_always, hw=hw, mods=mods, hfs_blocks=hfs_blocks)
     print('image %s: %d blocks (%.1f MB); HFS %d+%d; payload LBA %d, %d blocks, %d bytes; cart %d bytes at +%#x, ks at +%#x; menu module LBA %d, %d blocks; hwtest LBA %d, %d bytes; scratch LBA %d; report table LBA %d; settings LBA %d%s'
           % (out, lay['total'], lay['total'] * B / 1048576, HFS_START, lay['hfs_blocks'], lay['start'], lay['pay_blocks'], lay['file_len'],
