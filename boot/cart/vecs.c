@@ -507,6 +507,7 @@ static void rnd_alloc(void), sig_alloc(void);
 static void fill_screen(u16 c12);
 static void clut_rgb332(void);
 static int clut_own;                /* AGA build, 8-bit DAFB video: the cartridge loads the CLUT itself */
+static u8 clut_dafb;                /* 8-bit DAFB video: clut_own follows the chip set (vecs_init, chip_live) */
 
 /* ---- per-tick service, called from l6_handler at IPL 6 ----
  * Returns the INTREQ bit to dispatch into exec now (5 VERTB, 3 PORTS, 13 EXTER), or -1. */
@@ -545,15 +546,15 @@ static u32 via_elapsed(void)
 }
 
 /* VPOSR/VHPOSR as the beam stands now: the tick's position plus the VIA clocks since that tick, read
- * on VBR 0 when a program reads the custom page (chip.c acc_fault_c), possibly with interrupts
- * masked for longer than a tick. The tick's own state is left as it is. */
+ * when a program reads the custom page (chip.c acc_fault_c), possibly with interrupts masked for
+ * longer than a tick. The tick's own state is left as it is. */
 /* Copper writes to INTREQ ($09C; HRM "Copper": the copper writes registers $80 and up, and a MOVE
  * to INTREQ is how a copper list raises COPER or signals a program), and to INTENA ($09A) and
  * DMACON ($096), which programs switch from their list at a line. The display model runs the list
  * once per frame (copper_run); these moves take effect when the beam reaches their line: in the tick
- * as the line count passes them (ci_apply), and on VBR 0 when a program reads the custom page with
- * interrupts masked (beam_live). WHDLoad restores the display through a copper list that ends with
- * MOVE $8004,INTREQ and waits for that bit at IPL 7. */
+ * as the line count passes them (ci_apply), and when a program reads the custom page (beam_live).
+ * WHDLoad restores the display through a copper list that ends with MOVE $8004,INTREQ and waits for
+ * that bit at IPL 7. */
 #define MAXCI 16
 static u16 ci_line[MAXCI], ci_val[MAXCI], ci_reg[MAXCI];
 static int ci_n, ci_next;
@@ -618,9 +619,9 @@ static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
  * nests, and a tick taken before acc_fault's first instruction stacks its 8-byte frame under the
  * handler's 60-byte access fault frame (M68040 UM 8.3, 8.4.6: no CPU mode keeps it off the active
  * stack). Turrican 3's level 6 handler runs on its sound mixer's stack (cart.S ISTACKM), whose 148
- * bytes then ran out: qemu stopped with "DOUBLE MMU FAULT" (2 of 8 runs). On VBR 0 the custom page
- * traps reads, so a raster wait in the handler still sees the beam move (beam_live); on vbr_tab its
- * cells change only in the tick, and the level stays at 5.
+ * bytes then ran out: qemu stopped with "DOUBLE MMU FAULT" (2 of 8 runs). The custom page traps
+ * reads, so a raster wait in the handler still sees the beam move (beam_live). On vbr_tab the level
+ * stays at 5.
  * IntVects directly only under Kickstart (ivec_ks): its level handlers (exec IFINT/DOINT) leave INTREQ to
  * the handler or to exec's server chain, which clears it after the chain. The AROS ROM's level handlers
  * (arch/m68k-amiga/kernel/amiga_irq.c Amiga_Level_n, rev 79f9976d5b1a) clear INTREQ themselves around
@@ -739,6 +740,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (vbr == 0 && vbr_whd_enter(pc)) vbr = (u32)vbr_tab;   /* WHDLoad: VBR 0 virtual (vbr.c) */
 		custom_rmode(vbr == 0 || vbr_virt0);
 		on0 = vbr == 0 || vbr_virt0;
+		if (on0 != rec_on) rec_take(on0, pc);   /* program records: a takeover on the real VBR 0 begins or ends (vbr.c) */
 		if (vbr == 0) { if (vbr_amiga) vbr_os = vbr_amiga; vbr_amiga = 0; }
 		else if (vbr != (u32)vbr_tab) {
 			vbr_adopt(vbr);
@@ -1834,6 +1836,18 @@ static COLD void boot_settings(void)
 	cpu_settings(f);
 }
 
+/* chip set changed while programs run (vbr.c rec_take: a program record's Chip Set at the takeover, the boot's at the
+ * return): what a start derives from the chip set follows (vecs_init): DENISEID, Lisa's BPLCON3/BPLCON4 when AGA comes
+ * in, and on 8-bit DAFB video who loads the CLUT (clut_own), with the RGB332 CLUT back for OCS and ECS */
+void chip_live(int set)
+{
+	int was = chip_aga;
+	chip_select(set);
+	CW(0x07C) = chip_aga ? 0x00F8 : chip_ecs ? 0xFFFC : 0x0009;
+	if (chip_aga && !was) { CW(0x106) = 0x0C00; CW(0x10C) = 0x0011; }
+	if (clut_dafb) { clut_own = chip_aga; if (!clut_own) clut_rgb332(); }
+}
+
 COLD void vecs_init(void)
 {
 	u32 i;
@@ -1867,7 +1881,7 @@ COLD void vecs_init(void)
 			 * HardwarePrivateEqu.a DAFB_VidBaseHi/Lo). */
 			*(volatile u32 *)0xF9800000 = ((fb - 0xF9000000u) >> 9) & 0xFFF;
 			*(volatile u32 *)0xF9800004 = ((fb - 0xF9000000u) >> 5) & 15;
-			if (fbdepth == 8) { clut_own = chip_aga; clut_mode = 1; clut_rgb332(); }
+			if (fbdepth == 8) { clut_dafb = 1; clut_own = chip_aga; clut_mode = 1; clut_rgb332(); }
 		}
 	}
 	RTGINFO[1] = fb; RTGINFO[2] = fbrow; RTGINFO[3] = fbw; RTGINFO[4] = fbh; RTGINFO[5] = fbdepth;   /* P96 Mac.card */

@@ -85,7 +85,8 @@ volume stay empty. HFS volumes are read, and written when the mount entry has th
 
 ## Filesystem handler
 
-L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 136 KB, loaded from the disk: nothing of it
+L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 101,376 bytes, 93,856 in memory per copy ("Code
+size" below; docs/memory.md "MacFileSystem per mount"), loaded from the disk: nothing of it
 is in the cartridge) is one AmigaDOS handler for CD-ROMs and Mac volumes on macscsi.device units (and on any
 device with CMD_READ and TD_GETGEOMETRY: diskimage.device's ICD0:). It is built on ported code:
 
@@ -188,3 +189,33 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   | HFS, 323 files of 31.6 MB (TREE) | 48.1 s, 44.3 s | 16.5 s, 15.7 s |
 
   Writing HFS in qemu: 3000 random operations (5.6 MB of files left, about 30 MB written) in 220 to 290 s.
+- Code size (macfs/Makefile, 2026-12-11): out/macfs/macfs.elf .text 93,848 bytes (128,308 at -O2 with every
+  function; measured below on the tree before the per-unit state, 127,244 -> 93,816). Functions
+  and data that nothing calls or reads are left out (-ffunction-sections -fdata-sections, ld --gc-sections with
+  the entry kept: macfs.ld): 110,120 bytes at -O2. Each object group is then built with -Os where the read
+  timings hold, else -O2. By group after the gc, -O2 / -Os: core (start, handler, vfs, charset, libc) 38,212 /
+  27,555, HFS (be_hfs, libhfs/) 37,324 / 31,428, HFS+ (be_hfsp, hfsplus/) 27,494 / 21,446, ISO 9660 (be_iso)
+  7,088 / 4,890. Built: core and HFS -Os, libc.c -O2 (at -Os its byte loops cost ISO 9660 TREE 0.4 s, for
+  288 bytes), HFS+ and ISO 9660 -O2. Timings: bench/fstest READ (a 24 MB file) and TREE (323 files of
+  31.1 MB, the 24 MB file among them) on CD0: of the -kernel bench, three discs of one tree (ISO 9660 with
+  Rock Ridge by xorriso, HFS by hfsutils, HFS+ by hdiutil makehybrid), and STRESS (600 random operations on
+  a 10 MB HFS volume, seed 5), under qemu -icount shift=5,sleep=off (guest time from the instruction count:
+  on the host clock, beside other qemu runs, one HFS READ took 5.0 s in one run and 31.1 s in the next), two
+  runs each, in s:
+
+  | | Before (-O2) | All -Os | Built |
+  |---|---|---|---|
+  | ISO 9660 with Rock Ridge, READ | 73.6, 73.5 | 73.6, 73.6 | 73.7, 73.8 |
+  | ISO 9660 with Rock Ridge, TREE | 97.6, 97.6 | 98.3, 98.2 | 97.7, 97.8 |
+  | HFS, READ | 73.8, 73.7 | 73.8, 73.7 | 73.8, 74.0 |
+  | HFS, TREE | 97.3, 97.3 | 97.4, 97.4 | 97.3, 97.3 |
+  | HFS+, READ | 73.7, 73.5 | 73.6, 73.5 | 73.5, 73.7 |
+  | HFS+, TREE | 115.5, 115.4 | 119.4, 119.2 | 115.5, 115.5 |
+  | HFS, STRESS | 24, 23 | 24, 24 | 23, 24 |
+
+  READ takes the same time on the three discs: under -icount it is bound by the transfer (macscsi.device),
+  not by the handler. With the gc alone (-O2) ISO 9660 TREE took 97.8 and 97.6 s; ISO 9660 at -Os added
+  about 0.2 s (for 2,198 bytes), HFS+ at -Os 3.9 s. With the per-unit state (handler.c struct unit), the
+  handler of the tree before and this build, two runs each beside other qemu runs (which moved a value by up
+  to 0.5 s): TREE ISO 9660 97.9, 98.4 and 98.2, 98.1; HFS 97.5, 97.7 and 97.7, 98.1; HFS+ 115.6, 115.7 and
+  115.7, 115.9; READ 73.6 to 74.2 in both; STRESS 24, 25 and 24, 24.
