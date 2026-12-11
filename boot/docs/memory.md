@@ -135,17 +135,17 @@ RELEASE=1 (nm):
 
 | Address | Part | Development | RELEASE=1 |
 |---|---|---|---|
-| $F00000 | cartridge code and constants (cart_start to ks_data) | 179,248 | 159,156 |
+| $F00000 | cartridge code and constants (cart_start to ks_data) | 169,436 | 150,028 |
 | | the ROM data area (ks_data, filled at image time) | 480 | 480 |
 | | data (cart_data to cart_data_end, .cartbss with it) | 408 | 384 |
-| | bss (to cart_bss_end) | 72,864 | 71,056 |
+| | bss (to cart_bss_end) | 70,176 | 68,356 |
 | | data copy for ColdReboot (cart_copy) | 408 | 384 |
 | | RAM log ring (blog_buf, vecs.h BLOG_SIZE) | 32,768 | 32,768 |
 | | crash record (crash_buf, crash.c struct crec) | 16,448 | 16,448 |
-| | alignment (16-byte steps, then to the page) | 480 | 1,948 |
-| $F4A000 (RELEASE=1 $F45000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
-| $F4B000 (RELEASE=1 $F46000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
-| $F4C000 (RELEASE=1 $F47000) | pages holding nothing, up to $F4D000 | 4,096 (1 page) | 24,576 (6 pages) |
+| | alignment (16-byte steps, then to the page) | 692 | 1,488 |
+| $F47000 (RELEASE=1 $F42000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
+| $F48000 (RELEASE=1 $F43000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
+| $F49000 (RELEASE=1 $F44000) | pages holding nothing, up to $F4D000 | 16,384 (4 pages) | 36,864 (9 pages) |
 | $F4D000 | .hibss (vecs.h HIBSS), of 3,072 | 2,988 | 2,988 |
 | $F4DC00 | the Mac ROM's exception vectors (memmap.h MM_ROMVEC) | 1,024 | 1,024 |
 | $F4E000 | custom chip cells, CIA-A cells, CIA-B cells, zero page, scratch page | 20,480 | 20,480 |
@@ -154,7 +154,8 @@ RELEASE=1 (nm):
 | $F7F000 | handoff page | 4,096 | 4,096 |
 | $F80000 | Kickstart (12,288 of it, 3 pages, given to fast RAM: "Memory layout") | 524,288 | 524,288 |
 
-The cartridge's room (cart_room, the build's "bytes free" line): 4,560 bytes, RELEASE=1 26,512. None of the
+The cartridge's room (cart_room, the build's "bytes free" line): 17,056 bytes, RELEASE=1 38,352 (the
+Hardware Diagnostic and the file search are the menu module's: docs/bootmenu.md). None of the
 block is in exec's lists but the 3 Kickstart pages.
 
 ### Kickstart, the extension and the boot shell
