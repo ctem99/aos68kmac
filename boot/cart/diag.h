@@ -126,8 +126,24 @@ enum dx_id {
 	D_RECORDS,
 	/* vecs.c: the c2p shortcut (analysis/gap-plan.md G11): u32 c2p_site(u32 pc, struct dx_c2p *t), supervisor mode */
 	D_FN_C2P,
+	/* vecs.c: the render's parts without the interrupts nested in it (VIA clocks, RP_* below; analysis/possibilities.md
+	 * CN4) and the laps that closed each; D_RND_LPARTS (1) only in a build that clocks the line loop's parts as well
+	 * (make RNDLAPS=1; each lap's own cost in the part it closes) */
+	D_RND_PART, D_RND_PARTN, D_RND_LPARTS,
 	D_COUNT
 };
+/* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the
+ * frame scan; the frame setup up to the line loop (CLUT, redraw choice, dirty ranges, sprites, palette); the line loop
+ * (with RNDLAPS: its rest after the last lap); after the lines (rows left, overlay, CLXDAT); the VIA ticks nested in
+ * renders (from their entry to their return in vecs_service). With RNDLAPS also the line loop's, line by line: the line
+ * before's end (plane pointers moved on) and the copper moves up to this one; sprite DMA (sprite.c spr_dma); the layout;
+ * on a display line the window test and its rows on the Mac screen; on the first, the frame's work there (the row
+ * mapping, the M-bit page look, pg_frame); the blitter's dirty ranges, the M bits (line_m) and the c2p copy (c2p_at);
+ * the sprite signature (spr_sig); the redraw choice's rest (rolling band, collision test, pf_test); on a line gone
+ * through (drawn, or with sprites for their collisions) its playfield pixels (c2p_line); its sprite pixels and
+ * collisions (spr_bplcol, spr_pixels); its output and rows */
+enum { RP_COPPER, RP_SIG, RP_SETUP, RP_LOOP, RP_END, RP_NEST, RP_LEND, RP_LSPR, RP_LLAY, RP_LMAP, RP_LFIRST, RP_LDIRTY,
+       RP_LSSIG, RP_LSEL, RP_LPF, RP_LSP, RP_LPIX, RP_N };
 
 /* Program records (docs/bootmenu.md "Program records"): C:LoadRecords (amiga/loadrecords.c) reads ENV:Records and
  * builds this table in exec memory (MEMF_PUBLIC, kept until the next start); its address goes into the cell D_RECORDS,
