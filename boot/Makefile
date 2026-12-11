@@ -67,6 +67,8 @@ $(O)/stage1.bin: stage1.S $(O)/stage1.bin.cmd | $(O)
 # make S2FLAGS=-DHWINFO48=0x0101 O=out/s48: test build, the loader hands over a serial configuration
 # word (HWINFO[48], layout in cart/devices/serial.c) whatever the saved settings say;
 # make S2FLAGS=-DRAMCAP=0x01400000 O=out/r20: the loader hands over that many bytes of RAM (stage2.c)
+# make S2FLAGS=-DVRAMCAP=0x7F000 O=out/vram512: the video RAM cut to that many bytes from the video
+# sResource's minor base, a 512 KB DAFB (stage2.c vm_scan; test vram512)
 S2FLAGS ?=
 $(O)/stage2.o: CF = $(CHIPFLAGS) $(S2FLAGS) -mpcrel
 $(O)/stage2.o: stage2.c $(O)/stage2.o.cmd | $(O)
@@ -220,12 +222,12 @@ $(HWT): $(HWT_OBJ) hwtest/hwtest.ld hwtest/mkimg.py
 	$(PY) hwtest/mkimg.py $(O)/hwtest/hwtest.elf $@
 
 $(OUT): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(DRIVER) $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
-	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MKREL) --menu $(O)/bootmenu.mod --hwtest $(HWT) $(KSEXTARG)
+	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ --menu $(O)/bootmenu.mod --hwtest $(HWT) $(KSEXTARG)
 
 single: $(SINGLE)
 	$(SCAN) $(SINGLE)
 $(SINGLE): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(DRIVER) $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
-	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ "$(AMIGA_PART)" $(MKREL) --menu $(O)/bootmenu.mod --hwtest $(HWT) $(KSEXTARG)
+	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ "$(AMIGA_PART)" --menu $(O)/bootmenu.mod --hwtest $(HWT) $(KSEXTARG)
 
 # Install CD (mkcd.py, docs/install.md "Install CD"): the boot pieces of this build, Workbench 3.1 from the six ADFs in
 # CD_ADFS, ClassicWB ADVSP and ClassicWB OS 3.9 from the volume images CD_ADVSP and CD_OS39 when given;
@@ -249,9 +251,6 @@ p96:
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(SCAN) $(O)/p96/Mac.card
 .PHONY: p96
-
-# mkimage.py --release: partition names without working names
-MKREL = $(if $(filter 1,$(RELEASE)),--release)
 
 # Trace scan (tests/scan.py, word list tests/scan_words.txt, allowlist tests/scan_allow.txt): the release
 # binaries and images, raw bytes; exit 1 with context lines on a hit. "make RELEASE=1 release" builds

@@ -67,13 +67,8 @@ scsi_rtinit:
 	moveq	#0, %d0
 	rts
 
-#ifdef RELEASE
 rt_name: .asciz	"machw"
 rt_id:	 .asciz	"machw 0.3 (30.11.2026)\r\n"
-#else
-rt_name: .asciz	"aosmac68k.vecs"
-rt_id:	 .asciz	"aosmac68k.vecs 0.3 (30.11.2026) virtual ECS/CIA v0, real-Mac handoff\r\n"
-#endif
 	.even
 
 cart_early:
