@@ -664,9 +664,23 @@ static void ci_apply(u32 v)
 }
 static u32 copper_run(void);
 static volatile u8 in_render;
+/* BPLCON0 ERSY (bit 1) set: the chips take their sync from outside (HRM hard_a BPLCON0 ERSY "External
+ * resync"). No genlock is fitted, so none comes and the beam counters stand (3.1 source graphics/c/cpwrup.c
+ * get_genloc: "without a genlock connected, there will not be any clocking and the beam will seem to stop";
+ * WinUAE 6.1.0 custom.cpp issyncstopped: ERSY without genlock stops the syncs). VPOSR/VHPOSR keep the position
+ * they had, and the TODs count nothing: CIA-B's counts HSYNC, CIA-A's VSYNC on an AGA machine (WinUAE 6.1.0
+ * cfgfile.cpp: ciaatod "vblank" for the A1200 and A4000, the power line for the A1000, A2000 and A3000). The tick's
+ * frame goes on. Graphics' genlock test sets ERSY and reads VHPOSR 372 times: with the cells moving it found a
+ * genlock (DisplayFlags GENLOC, ERSY and GAUD in every display's BPLCON0: system_bplcon0 $0302, WinUAE $0200),
+ * which marks every mode of an added monitor without DIPF_IS_GENLOCK not available (workbench/monitors/
+ * addmonitor.c db_avail: DI_AVAIL_NOTWITHGENLOCK). With no genlock found it tests whether CIA-A's TOD runs
+ * while ERSY is set (TODA_SAFE: timer.device then keeps the system time from it, timer/main.asm SetTOD); it does
+ * not, as on WinUAE's A4000 (DisplayFlags $0014), so the system time stays on the E-clock as before. */
+#define BEAM_STOPPED() (CR(0x100) & 2)
 void beam_live(void)
 {
 	u32 acc = t2_acc + ((u32)(u16)(t2_last - t2_now()) << 8), n = acc / beam_lq, v = vpos_c + n, f = vbl_n;
+	if (BEAM_STOPPED()) return;
 	while (v >= frame_lines) { v -= frame_lines; f++; }
 	CW(0x004) = (u16)((CR(0x004) & 0xFFF8) | ((v >> 8) & 7));
 	CW(0x006) = (u16)((v << 8) | ((acc - n * beam_lq) * beam_hcc / beam_lq));
@@ -773,7 +787,7 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 	tick_timer(&CIAB(4), &CIAB(5), &CIAB(0xE), &ta_b, &pend_b, 0x01, (u16)cdec);
 	tick_timer(&CIAB(6), &CIAB(7), &CIAB(0xF), &tb_b, &pend_b, 0x02, (u16)cdec);
 	toda_acc += d * 5; n = toda_acc / 78336; toda_acc -= n * 78336;
-	tod_ticks(lines, n);
+	if (!BEAM_STOPPED()) tod_ticks(lines, n);          /* ERSY: no HSYNC, no VSYNC (beam_live) */
 }
 /* A CIA-page or custom-page read on VBR 0 by code at IPL 6 or 7 (chip.c acc_fault_c), where no tick
  * comes: the CIA timers and TODs counted up to now, the ICR cells and INTREQ (PORTS, EXTER) as the
@@ -948,11 +962,13 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			}
 		}
 	}
+	if (!BEAM_STOPPED()) {                   /* ERSY: the counters stand (beam_live) */
 	CW(0x004) = (u16)(lof | (chip_aga ? 0x2300 : chip_ecs ? 0x2000 : 0) | ((vpos_c >> 8) & 7));   /* VPOSR: LOF + V10-V8 (hard_c:154); Agnus id 0 (OCS PAL), $20 (ECS 8372 PAL) or $23 (Alice PAL), WinUAE custom.cpp VPOSR */
 	/* VHPOSR: V7-V0 and the horizontal position H8-H1 in colour clocks (beam_hcc a line, 227 PAL), from the
 	 * part of the current line VIA T2 has run (t2_acc): graphics busy-waits on H with interrupts disabled
 	 * (e.g. graphics.library at $F87CB6). */
 	CW(0x006) = (u16)((vpos_c << 8) | (u16)(t2_acc * beam_hcc / beam_lq));
+	}
 
 	adb_tick();
 	/* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
