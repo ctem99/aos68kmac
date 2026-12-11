@@ -85,7 +85,7 @@ extern long rpt_clear(u32 scsi_id, u32 cfg_lba, u32 mask);
 extern long scsi_io(u32 id, const u8 *cdb, u32 cdblen, void *buf, u32 len, u32 write);
 extern void cache_push(void);
 
-struct hdr { u32 bra, magic, alloc, cart_off, cart_len, ks_off, ks_len, file_len, cfg_lba, s2_len, alloc2, hw_lba, hw_len, hw_off, hw_room; };
+struct hdr { u32 bra, magic, alloc, cart_off, cart_len, ks_off, ks_len, file_len, cfg_lba, s2_len, alloc2, hw_lba, hw_len, hw_off, hw_room, font; };
 
 static u32 scc;            /* SCC base: ch B ctl +0, ch A ctl +2, ch B data +4, ch A data +6 */
 static u32 fb, fbrow, fbw, fbh, fbdepth;

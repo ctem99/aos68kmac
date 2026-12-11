@@ -1,4 +1,4 @@
-/* Hardware test: output to the screen (8x8 Topaz text, font.c from mkfont.py; every depth of the Mac
+/* Hardware test: output to the screen (8x8 Topaz text, ht_font; every depth of the Mac
  * video driver: 1, 2, 4, 8 bits indexed, 16 bits x1-5-5-5, 32 bits x-8-8-8), to the serial console
  * (both SCC channels, polled; stage 2 set them up at 9600 8N1) and into the report text (Mac text,
  * CR line ends). Item lines: status, name, measured value, expected range (docs/diagnostics.md "Full check").
@@ -9,7 +9,11 @@
 #include "hwtest.h"
 #include <stdarg.h>
 
-extern const unsigned char ht_font[95][8];
+/* Kickstart's topaz 8, characters 32-126, 8 rows each, bit 7 = left pixel. Zeros in hwtest.img: mkimage.py fills it
+ * at image time from the ROM the image is made with (rom_parts: fontgen.py glyphs); the image header's word 6 names
+ * its offset in the code (mkimg.py). Writable and global, so the compiler reads it as data and does not fold the zeros;
+ * in .data, not .bss, so it is in the image. */
+unsigned char ht_font[95][8] __attribute__((section(".data.ht_font")));
 void vsfmt(char *b, u32 n, const char *f, va_list ap);
 
 u32 scr_fb, scr_row, scr_w, scr_h, scr_depth;

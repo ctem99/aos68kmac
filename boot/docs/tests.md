@@ -203,10 +203,22 @@ m68k-elf-objdump 2.47 in place of tests/m68kdis.py, the image build's Python 680
 2.47 opcodes/m68k-dis.c with its m68k-opc.c table, printing what objdump -D prints): the tables and the --list are
 identical, and at every address either run decoded (14459 on 40.063) the length, mnemonic and operands are the same.
 
-ROM-free check: `python3 -I tests/romfree.py` builds cart.bin with the reference 40.063 (cart/ks.rom, sha256 of
-tests/pins.py) in out/romfree/ks and with the AROS ROM selected in out/romfree/aros: the two must be byte for byte
-the same, with the ROM data area (cartridge.md "ROM data") zeros; mkimage.py's ROM data of 40.063 have sites, the
-AROS ROM's none. About 30 s.
+ROM-free check: `python3 -I tests/romfree.py [--amiga <hdf>]` builds the compiled parts (`make parts`: macdrv.bin,
+stage1.bin, stage2.bin with alloc.txt, cart.bin, bootmenu.mod, hwtest.img, ShutDown, Floppy, Mac.card, MacFileSystem)
+as the dev build and with RELEASE=1, each with the reference 40.063 (cart/ks.rom, sha256 of tests/pins.py), with the
+AROS ROM selected and with no ROM file present (a copy of boot/'s files without cart/ks.rom and rom/aros/*.bin, checked
+to hold no Kickstart image), in out/romfree/<dev|release>/<ks|aros|none>: every part must be byte for byte the same in
+the three. The areas mkimage.py fills at image time are zeros in the parts: the cartridge's ROM data area
+(cartridge.md "ROM data"), stage 2's message font (loader.md "Other Macs") and the hardware test's font. mkimage.py's
+ROM data of 40.063 have sites, the AROS ROM's none; both fonts have pixels for $21-$7E. Then mkimage.py run on the
+parts built with no ROM file and each ROM gives the image make builds with it (dev and release, 40.063 and AROS; with
+--amiga also make single with that volume as AMIGA_PART), equal by tests/imgcmp.py. About 2 minutes.
+
+Image comparison: `python3 -I tests/imgcmp.py <a.hda> <b.hda> [-q]` compares two boot disk images byte for byte
+apart from the dates of their HFS volumes (hfswrite.py gives them the time of the run): the master directory block's
+and its copy's drCrDate, drLsMod and drVolBkUp, each catalog directory record's and file record's creation,
+modification and backup dates, found through the partition map and the volume's own structures. It lists the
+offsets it skips (39 in the boot disk's HFS volume) unless -q; exit 1 with the first differing offsets otherwise.
 
 ## Bench
 

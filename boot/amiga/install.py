@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""install.py <hdf>: put ShutDown and Floppy on an AmigaOS Workbench volume image.
+"""install.py <hdf> [--build DIR]: put ShutDown and Floppy on an AmigaOS Workbench volume image.
   C/ShutDown                the Shell command (../out/ShutDown: make shutdown)
   Shut Down, Shut Down.info  the same program as a Workbench tool in the volume's root drawer; the
                              icon is the volume's System/NoFastMem.info (Workbench 3.1, a tool icon)
@@ -9,7 +9,9 @@
   Tools/Floppy, Tools/Floppy.info  Floppy as a Workbench tool with the same icon: icons selected with it
                              go into DF0:, DF1:, ...; started alone it opens a file requester for DF0:
 Written in this process through amitools' Python modules (../amivol.py).
-Usage: python3 -I install.py work/test.hdf"""
+--build DIR: ShutDown and Floppy from that build directory (make O=DIR shutdown floppy, as "make RELEASE=1 parts"
+puts them in out/release) instead of ../out.
+Usage: python3 -I install.py work/test.hdf [--build out/release]"""
 import os, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,10 +52,13 @@ def install(vol, prog=os.path.join(HERE, '../out/ShutDown'), floppy=os.path.join
         print('  %s' % dst)
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1].startswith('-'): sys.exit(__doc__)
+    argv = sys.argv[1:]
+    build = os.path.join(HERE, '../out')
+    if argv[1:2] == ['--build'] and len(argv) == 3: build = argv.pop(2); argv.pop(1)
+    if len(argv) != 1 or argv[0].startswith('-'): sys.exit(__doc__)
     try:
-        with amivol.Volume(sys.argv[1]) as vol:
-            install(vol)
+        with amivol.Volume(argv[0]) as vol:
+            install(vol, os.path.join(build, 'ShutDown'), os.path.join(build, 'Floppy'))
     except amivol.VolError as e:
         sys.exit(str(e))
     except FileNotFoundError as e:
