@@ -113,11 +113,11 @@ changed HWProbe leaves the figures as they are; what the measurement holds besid
 
 | Image | Free chip | Free fast | Largest fast block | Spread (chip, fast) |
 |---|---|---|---|---|
-| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,228,968 | 54,800,352 | 0, 0 |
-| bench: -kernel (as wb_bench) | 2,078,904 | 62,228,488 | 53,751,776 | 0, 512 |
-| release: RELEASE=1, single image | 2,078,904 | 62,230,840 | 54,800,352 | 0, 0 |
-| aros: the AROS ROM (Workbook) | 2,034,392 | 62,804,640 | 54,263,776 | 9,296, 3,552 |
-| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,677,568 | 54,800,352 | 0, 512 |
+| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,210,376 | 54,800,352 | 0, 0 |
+| bench: -kernel (as wb_bench) | 2,078,904 | 62,209,896 | 53,751,776 | 0, 512 |
+| release: RELEASE=1, single image | 2,078,904 | 62,212,248 | 54,800,352 | 0, 0 |
+| aros: the AROS ROM (Workbook) | 2,043,688 | 62,789,600 | 54,263,776 | 0, 1,720 |
+| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 60,652,152 | 54,800,352 | 0, 0 |
 
 The Mac's 64 MB in the rom image (ramfree, Memory section): chip RAM $001000-$1FFFFF, exec's list from
 $1020 (2,093,024 bytes; below $1000 the CPU's exception vectors and exec's start); the 1 MB block (below);
@@ -215,16 +215,18 @@ dos.library loads a handler for each DeviceNode without a seglist (3.1 source v4
 
 | Part | Bytes | Source |
 |---|---|---|
-| code, data and bss, one hunk (macfs.ld) | 127,256 | hunks (out/macfs/macfs.elf .text 127,244) |
-| the handler's own stack | 65,536 (AllocVec) | macfs/handler.c 990 |
+| code, data and bss, one hunk (macfs.ld) | 128,320 | hunks (out/macfs/macfs.elf .text 128,308) |
+| the handler's own stack | 65,536 (AllocVec) | macfs/handler.c handler_entry |
+| the mount entry's struct unit | 160 (AllocVec of 154 bytes) | macfs/handler.c unit_open |
 | the process's stack from the mount entry | 8,192 | cdfs/install.py macfs() StackSize |
-| its memory pool | puddles of 65,536 bytes, taken as malloc needs them; requests above 16,384 bytes on their own | handler.c 907 CreatePool, libc.c 20 |
-| per mounted volume of a read-only back end: the read cache | up to 8 chunks of 32 KB, 262,144 bytes, each taken when first read | macfs.h 133-135 NCHUNK, CH_SIZE; vfs.c 37 |
+| its memory pool | puddles of 65,536 bytes, taken as malloc needs them (none while no volume is mounted); requests above 16,384 bytes on their own | handler.c handler_main CreatePool, libc.c 20 |
+| per mounted volume of a read-only back end: the read cache | up to 8 chunks of 32 KB, 262,144 bytes, each taken when first read | macfs.h 137-139 NCHUNK, CH_SIZE; vfs.c 37 |
 | per mounted HFS volume: libhfs's block cache | 69,776 (one bcache: 128 buckets of 32 bytes, 32 hash slots, 128 blocks of 512 bytes; sizeof with m68k-elf-gcc) | libhfs/libhfs.h 76-90, block.c 49 |
 
 Measured with no medium in any drive (ramfree): the macfs image, six mounts (CD0, MAC0-MAC3, ICD0) with
-diskimage.device, has 1,550,888 bytes less fast RAM free than rom in two of the three reference runs
-(1,551,400 in the third); one run of the same image
+diskimage.device, has 1,558,224 bytes less fast RAM free than rom (reference of 2026-12-11 after the row
+"MacFileSystem state per unit": 6,824 more than the 1,551,400 before it, the six copies of the grown code
+and their units); one run of the image before that row
 without diskimage/install.py, five mounts (a scratch run of 2026-12-11, not a suite test),
 1,146,936 bytes less: 229,387 bytes per mount, of which code and the two stacks make 200,984; the other
 28,403 bytes of each mount are not split further. The sixth mount with
