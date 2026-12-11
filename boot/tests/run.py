@@ -36,7 +36,10 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              a quarter of the characters or more taken by serial.device's receive interrupt, fewer
              interrupts than twice the characters
   joystick   bench: bench/joytest; Command-Control-J, then keypad 8/5/4/6 and Space: ReadJoyPort(1)
-             shows up, down, left, right and red in turn
+             shows up, down, left, right and red in turn; the CD32 pad read through its serial protocol
+             (joytest clocks it as lowlevel.library does): no pad with the layer off, the pad's ID bits with
+             it on, and each CD32 key (Space, keypad 0, keypad ., keypad Enter, keypad +, keypad -, P) as its
+             bit there and in ReadJoyPort(1)
   multiview  rom: MultiView with an IFF ILBM picture from S:User-Startup: window with its colours on
              the screen, no Alert or exception
   chiponly   rom: Memory Options Chip Only and Picasso96 Disabled in the boot disk's settings block: fast RAM
@@ -1090,17 +1093,37 @@ def t_joystick(args, d):
     with Q.Qemu('joystick', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[joytest\] start', 120), 'Not started: joytest')
         time.sleep(2)
+        pads = lambda t: [int(v, 16) for v in re.findall(r'\] t [0-9a-f]+ pad ([0-9a-f]{3})', t)]
+        p0 = pads(q.log())
+        check(p0 and p0[-1] == 0, 'Not read as no pad: port 2 with the layer off (pad values %s)' % ['%03x' % v for v in p0])
+        start = len(q.log())
         q.sendkey('ctrl-meta_l-j')
         check(q.wait_log(r'joystick layer on', 10), 'Not switched on: joystick layer (Command-Control-J)')
+        time.sleep(1)
+        p1 = pads(q.log()[start:])
+        check(p1 and p1[-1] == 0x001, 'Not read as a CD32 pad: port 2 with the layer on (pad values %s; 001 expected)'
+              % ['%03x' % v for v in p1])
         seen = []
-        for key, bit, what in (('kp_8', 1 << 3, 'up'), ('kp_5', 1 << 2, 'down'), ('kp_4', 1 << 1, 'left'),
-                               ('kp_6', 1 << 0, 'right'), ('spc', 1 << 22, 'red')):
+        # pad: the nine bits as lowlevel.library's ReadJoyPort collects them (bench/joytest.c), 0 for the directions
+        for key, bit, pad, what in (('kp_8', 1 << 3, 0, 'up'), ('kp_5', 1 << 2, 0, 'down'), ('kp_4', 1 << 1, 0, 'left'),
+                                    ('kp_6', 1 << 0, 0, 'right'), ('spc', 1 << 22, 0x080, 'red'),
+                                    ('kp_0', 1 << 23, 0x100, 'blue'), ('kp_decimal', 1 << 21, 0x040, 'yellow'),
+                                    ('kp_enter', 1 << 20, 0x020, 'green'), ('kp_add', 1 << 19, 0x010, 'forward'),
+                                    ('kp_subtract', 1 << 18, 0x008, 'reverse'), ('p', 1 << 17, 0x004, 'play')):
             start = len(q.log())
             q.sendkey(key, 600)
             time.sleep(1.2)
             vals = [int(v, 16) for v in re.findall(r'ReadJoyPort\(1\) ([0-9a-f]{8})', q.log()[start:])]
             check(any(v & bit for v in vals), 'Not seen: %s (ReadJoyPort(1) values %s)' % (what, ['%08x' % v for v in vals]))
-            seen.append(what)
+            pv = pads(q.log()[start:])
+            if pad:
+                check(pad | 1 in pv, 'Not seen: %s in the pad protocol (pad values %s; %03x expected)'
+                      % (what, ['%03x' % v for v in pv], pad | 1))
+                check(pv[-1] == 0x001, 'Not released: %s in the pad protocol (pad values %s)' % (what, ['%03x' % v for v in pv]))
+                seen.append(what + ' (pad %03x)' % (pad | 1))
+            else:
+                check(not pv, 'Changed: the pad bits by %s (pad values %s)' % (what, ['%03x' % v for v in pv]))
+                seen.append(what)
         no_bad(q)
     return ', '.join(seen)
 

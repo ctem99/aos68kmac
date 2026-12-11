@@ -40,6 +40,14 @@ extern volatile u8 joy_on, joy_layout;
 extern volatile u8 ovl_on;          /* status overlay shown (vecs.c ovl_draw; adb.c: Command + Control + O) */
 extern volatile u32 joy_bits;
 void joy_hook(void);
+/* the CD32 pad's serial protocol on port 2 (adb.c): pad_mode while pin 5 is driven low; POTGO written, CIA-A PRA/DDRA
+ * written while pad_mode, the VIA1 tick's inputs while pad_mode (mr: the mouse's right button) */
+extern volatile u8 pad_mode;
+void pad_potgo(u16 v);
+void pad_clock(void);
+void pad_tick(int mr);
+extern u8 pra_pins;                 /* vecs.c: CIA-A PRA input pin levels, and pra_apply puts them into the cells */
+void pra_apply(void);
 int adb_from_amiga(u8 raw);         /* adb.c: ADB key code of an Amiga raw key code, $FF none */
 extern u32 aga_pal[256], pal_gen; /* palette, 24-bit RGB, and its change counter (chip.c) */
 int aga_setcol(u32 *pal, u32 n, u16 v, u16 bplcon3, u16 bplcon2);
