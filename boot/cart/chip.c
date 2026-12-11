@@ -323,7 +323,7 @@ void custom_write(u32 off, u16 v)
 		break;
 	case 0x034:                                              /* POTGO: pin 5 of port 2 puts the CD32 pad in serial mode (adb.c) */
 		CW(0x034) = v;
-		s = sr_raise(); pad_potgo(v, (u8)(ciaa_p[0x200] & 0x80 ? ciaa_p[0] & 0x80 : 0x80)); sr_restore(s);
+		s = sr_raise(); pad_potgo(v); sr_restore(s);
 		break;
 	case 0x024:                                              /* DSKLEN: two writes with DMAEN start the disk DMA */
 		CW(0x024) = v;

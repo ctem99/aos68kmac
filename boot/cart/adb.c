@@ -115,18 +115,22 @@ volatile u32 joy_bits;              /* 1 << JOY_x while held */
  * edge gives it the same bits. The VIA1 tick (vecs.c) leaves DATRY to the shift register and PRA bit 7 released
  * while the mode lasts (the clock pin is the pad's input then); DATRX reads low (pin 5 driven low). */
 volatile u8 pad_mode;               /* pin 5 driven low, layer on, layout CD32 */
-volatile u16 pad_pot;               /* POTINP bits 14 (DATRY: the shift register's output) and 12 (DATRX) in the mode */
+static u16 pad_pot;                 /* POTINP bits 14 (DATRY: the shift register's output) and 12 (DATRX) in the mode */
 static u16 pad_sr;                  /* line levels of the nine bits, the first read in bit 0 (1 = high) */
 static u8 pad_n, pad_clk;           /* bits shifted out; clock level last seen (0x80 high) */
 
+static u8 pad_clkline(void)         /* CIA-A PRA bit 7's level (0x80 high): an output, else pulled up */
+{
+	return (u8)(ciaa_p[0x200] & 0x80 ? ciaa_p[0] & 0x80 : 0x80);
+}
 static void pad_out(void)
 {
 	pad_pot = (u16)(pad_n < 9 && (pad_sr >> pad_n & 1) ? 0x4000 : 0);
 	CW(0x016) = (u16)((CR(0x016) & ~0x5000) | pad_pot);
 }
 
-/* POTGO written (chip.c custom_write, at IPL 7); clk: CIA-A PRA bit 7's level now (0x80 high) */
-void pad_potgo(u16 v, u8 clk)
+/* POTGO written (chip.c custom_write, at IPL 7) */
+void pad_potgo(u16 v)
 {
 	static const u8 order[7] = { JOY_BLUE, JOY_RED, JOY_YELLOW, JOY_GREEN, JOY_FWD, JOY_RWD, JOY_PLAY };
 	int m = joy_on && joy_layout == 2 && (v & 0x3000) == 0x2000, i;
@@ -134,7 +138,7 @@ void pad_potgo(u16 v, u8 clk)
 		u32 b = joy_bits;
 		u16 s = 1u << 7;                                    /* eighth bit high, ninth low */
 		for (i = 0; i < 7; i++) if (!(b >> order[i] & 1)) s |= (u16)(1u << i);
-		pad_sr = s; pad_n = 0; pad_clk = clk; pad_mode = 1;
+		pad_sr = s; pad_n = 0; pad_clk = pad_clkline(); pad_mode = 1;
 		pad_out();
 	} else if (!m && pad_mode) {                            /* pin 5 released: joystick lines again */
 		pad_mode = 0;
@@ -142,11 +146,21 @@ void pad_potgo(u16 v, u8 clk)
 	}
 }
 
-/* CIA-A PRA or DDRA written while pad_mode (vecs.c cia_write, at IPL 7); clk as above */
-void pad_clock(u8 clk)
+/* CIA-A PRA or DDRA written while pad_mode (vecs.c cia_write, at IPL 7) */
+void pad_clock(void)
 {
+	u8 clk = pad_clkline();
 	if (pad_clk && !clk && pad_n < 9) { pad_n++; pad_out(); }
 	pad_clk = clk;
+}
+
+/* the VIA1 tick's inputs while pad_mode (vecs.c vecs_service1): pin 6 is the pad's clock input, so red is not on it;
+ * DATLY the mouse's right button, DATLX high, DATRY and DATRX from the shift register */
+void pad_tick(int mr)
+{
+	pra_pins |= 0x80;
+	pra_apply();
+	CW(0x016) = (u16)((mr ? 0x0100 : 0x0500) | pad_pot);
 }
 static u8 owner[128];               /* key press went to: 0 nobody seen, 1 keyboard, 2 joystick, 3 eaten */
 
