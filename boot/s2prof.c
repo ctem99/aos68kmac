@@ -637,9 +637,10 @@ long mac_profile(int always, u32 scsi_id, u32 *bytes, u8 *buf, u32 room)
 	if (dsz < 16384) dsz = 32768;
 	if (tsz + dsz > room) { unmount(mounted); return 1; }
 	T = (char *)buf; D = buf + tsz;
-	tn = 0; tmax = tsz - 1 - 64; dn = 16; dmax = dsz - 8;
+	tn = 0; tmax = tsz - 1 - 64; dn = RPT_BIN_HEAD; dmax = dsz - 8;
 	for (i = 0; i < 16; i++) D[i] = 0;
-	*(u32 *)D = 0x4D505246; *(u32 *)(D + 4) = 1;               /* 'MPRF', version */
+	*(u32 *)D = 0x4D505246; *(u32 *)(D + 4) = RPT_BIN_VERSION;  /* 'MPRF', version, */
+	*(u32 *)(D + 12) = RPT_BIN_HEAD;                            /* header length (report.h) */
 	line(T_TITLE); line(T_SUB); nl();
 	machine(always, scsi_id);
 	gestalt();
