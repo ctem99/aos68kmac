@@ -64,7 +64,7 @@ bench):
 ColdReboot: the early hook enters exec like a cold boot and refits the Kickstart checksum;
 the cartridge rebuilds its own data (vecs.c cart_state). Not covered: starting Mac OS from another
 disk (would need the Mac's SCSI probing and xPRAM startup device written from the Amiga side, then
-a jump back into the Mac ROM), CD32 pad serial protocol (programs clocking the pad themselves).
+a jump back into the Mac ROM).
 
 ### Programs that take the MMU
 
