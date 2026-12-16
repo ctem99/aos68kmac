@@ -142,11 +142,11 @@ changed HWProbe leaves the figures as they are; what the measurement holds besid
 
 | Image | Free chip | Free fast | Largest fast block | Spread (chip, fast) |
 |---|---|---|---|---|
-| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,226,152 | 54,800,352 | 0, 512 |
-| bench: -kernel (as wb_bench) | 2,078,904 | 62,226,184 | 53,751,776 | 0, 512 |
-| release: RELEASE=1, single image | 2,078,904 | 62,228,024 | 54,800,352 | 0, 0 |
-| aros: the AROS ROM (Workbook) | 2,043,688 | 62,789,528 | 54,263,776 | 0, 1,792 |
-| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 61,748,328 | 54,800,352 | 0, 0 |
+| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,258,920 | 54,833,120 | 0, 512 |
+| bench: -kernel (as wb_bench) | 2,078,904 | 62,258,952 | 53,784,544 | 0, 512 |
+| release: RELEASE=1, single image | 2,078,904 | 62,314,040 | 54,886,368 | 0, 0 |
+| aros: the AROS ROM (Workbook) | 2,043,688 | 62,821,792 | 54,296,544 | 0, 1,792 |
+| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 61,781,096 | 54,833,120 | 0, 0 |
 
 Taken after the renderer's tables moved into exec memory (cart/vecs.c rnd_alloc: 18,592 bytes of fast RAM
 at resident init), RAM 2, RAM 4 (MacFileSystem's smaller code: the macfs image), RAM 7 (no change at the
@@ -154,7 +154,8 @@ desktop), RAM 8 (the boot tables lent to fast RAM: 16,352 bytes more free fast R
 (one MacFileSystem process for all mounts: the macfs image, 838,136 bytes more; retaken 2026-12-17, when every
 Kickstart image had 576 bytes less free fast RAM since CN8, the M-bit collector's bitmap in exec memory, vecs.c
 mb_alloc; aros, 504 less, within its spread, keeps its line) and RAM 5 (MacFileSystem's HFS+ and ISO 9660 back
-ends in load files of their own: the macfs image, 35,480 bytes more; its lines retaken 2026-12-17). The bytes in use at the desktop below hold the tables; the boot shell's run ("Kickstart, the
+ends in load files of their own: the macfs image, 35,480 bytes more; its lines retaken 2026-12-17) and RAM 6 (the
+cartridge's idle pages given to fast RAM: 32,768 bytes more in every image, release 86,016; retaken 2026-12-17). The bytes in use at the desktop below hold the tables; the boot shell's run ("Kickstart, the
 extension and the boot shell") was made before they moved, so that shell holds 18,592 bytes more now.
 
 The Mac's 64 MB in the rom image (ramfree, Memory section): chip RAM $001000-$1FFFFF, exec's list from
@@ -166,8 +167,8 @@ in every image but aros, whose ROM does not end in exec's GoAway).
 At the desktop 14,120 bytes of chip RAM and 2,049,440 bytes of fast RAM are in use, HWProbe's code and stack
 among them, and the renderer's tables, 18,592 bytes (cart/vecs.c rnd_alloc; System.txt as it is; rom and
 bench alike; release 2,047,568). The memory in use lies in the
-first two lists; the top list is free as a whole and is the largest fast block (54,800,352 bytes; bench
-53,751,776, where the block lies where qemu loaded it, at $F00000, and the first list runs $200020-$9FFFFF).
+first two lists; the top list is free as a whole and is the largest fast block (54,833,120 bytes; bench
+53,784,544, where the block lies where qemu loaded it, at $F00000, and the first list runs $200020-$9FFFFF).
 
 ### The 1 MB block
 
@@ -248,11 +249,12 @@ allocation, so it is not split further. Picasso96 board memory: with Picasso96 M
 "Picasso96", Board 0), none of it system RAM; each "+ n MB" choice puts the video RAM's size plus n MB in system RAM at
 MM_P96_WIN (p96.md "Picasso96 Memory", memmap.h mm_p96_bytes).
 
-The release image has 1,872 bytes more fast RAM free than rom (2,047,568 in use); its block parts differ
-as the table above shows, none of which is in exec's lists. The AROS ROM: its extension image takes 512 KB
+The release image has 55,120 bytes more fast RAM free than rom: 13 idle cartridge pages more (it links without
+the RAM log ring) and 1,872 bytes less in use (2,047,568); its other block parts differ as the table above
+shows, none of which is in exec's lists. The AROS ROM: its extension image takes 512 KB
 of RAM after chip RAM (memmap.h MM_ROMX, MM_ROMX_SIZE; stage 2 copies aros-ext.bin there), and no
-Kickstart pages are given to fast RAM there: its top fast list ends at $43BFFFF against $4442FFF, 536,576
-bytes (the 512 KB and the 3 pages) less; in use at its Workbook in one run 915,080 bytes of fast RAM and
+Kickstart pages are given to fast RAM there (the 8 idle cartridge pages are): its top fast list ends at $43C7FFF
+against $444AFFF, 536,576 bytes (the 512 KB and the 3 pages) less; in use at its Workbook in one run 915,080 bytes of fast RAM and
 49,368 of chip RAM, 18 tasks with 161,796 bytes of stack (the spread above: AROS's figures vary).
 
 ### MacFileSystem per mount
