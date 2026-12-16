@@ -204,9 +204,9 @@ reaches, and the code after it is decoded from there. Self tests: `make chkautoi
 suite's build): a table word $2060 ("movea.l -(a0),a0") is not reported, the same pattern in real code is;
 net/test_chkops.py: one function per rule is reported, a RomTag word $4AFC in data is not. The cartridge
 build prints its room (cart/link.ld cart_room): the bytes the end of the crash record can still move before
-the pages at $BFF000 and vbr_tab reach $F4DC00: 35,648 bytes (RELEASE=1: 57,616), after the renderer's tables
+the pages at $BFF000 and vbr_tab reach $F4DC00: 35,360 bytes (RELEASE=1: 90,096, linked without the RAM log ring; the idle pages are fast RAM at run time, docs/memory.md "Memory layout"), after the renderer's tables
 moved to exec memory (cart/vecs.c rnd_alloc; 4,512 and 27,296 before) and the Hardware Diagnostic and the
-file search into the menu module (docs/bootmenu.md; 12,464 and 11,776 bytes of it) and the program records applied at the takeover (cart/vbr.c rec_take; 2,864 and 2,704 bytes) and the blitter's copy fast path (cart/chip.c fast_plan; about 1.7 KB) and the M-bit collector (cart/chip.c mb_take; 1,200 and 1,056 bytes), against make layouttest's floor of 4,096 (its text4096 and bss4096 layouts). The rest of vbr_tab's last page up to $F4DC00 (3 KB) holds .hibss
+file search into the menu module (docs/bootmenu.md; 12,464 and 11,776 bytes of it) and the program records applied at the takeover (cart/vbr.c rec_take; 2,864 and 2,704 bytes) and the blitter's copy fast path (cart/chip.c fast_plan; about 1.7 KB) and the M-bit collector (cart/chip.c mb_take; 1,200 and 1,056 bytes) and the idle pages given to fast RAM (cart/vecs.c idle_pages, RAM 6; 144 bytes, from 35,504), against make layouttest's floor of 4,096 (its text4096 and bss4096 layouts). The rest of vbr_tab's last page up to $F4DC00 (3 KB) holds .hibss
 (cart/vecs.h HIBSS): zeroed buffers outside the image, which take none of the room.
 
 Kickstart sites check: `python3 -I tests/kssites.py --check` makes the site tables (as C tables) a second time with
