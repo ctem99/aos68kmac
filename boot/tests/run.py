@@ -81,10 +81,12 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              written back to its file, Floppy ... BOOT: the kept image boots after the ColdReboot
   cdfs       bench: CD0: on the filesystem handler (macfs/): an ISO 9660 disc with Joliet names made by
              hdiutil read in full (bench/fstest TREE, checksums against the host's tree), a second disc and
-             an HFS disc after medium changes, a Mac volume read and its write refused without WRITE
+             an HFS disc after medium changes, a Mac volume read and its write refused without WRITE; the
+             ISO 9660 back end (L:MacFileSystem.iso) loaded for an ISO 9660 disc and unloaded without one
   macvol     bench: an HFS+ volume made by hdiutil read with its resource fork; an HFS volume with the WRITE
              option: Copy ALL CLONE both ways, Protect, Filenote, Rename, 600 random operations
-             (bench/fstest STRESS); fsck_hfs, hfsutils and macfs/host/fstool on the image afterwards
+             (bench/fstest STRESS); fsck_hfs, hfsutils and macfs/host/fstool on the image afterwards; the
+             HFS+ back end (L:MacFileSystem.hfsplus) unloaded with its volume, and without the file no volume
   ghost      rom: faked capabilities (no serial port, no video chip; make S2FLAGS=-DCAPS_FAKE=...):
              Serial Options... ghosted, Picasso96 Enabled ghosted and its click refused, Disabled applied
   fullcheck  rom: Early Startup Control, Full Check..., Restart: the Mac restarts, the Mac part runs before
@@ -2818,16 +2820,22 @@ def t_cdfs(args, d):
         check(m and m.group(1).startswith('done'), 'Not ended: the unit of X0: (ACTION_DIE: %s)' % (m.group(1) if m else 'no answer'))
         check(q.wait_log(r'\[fs\] copy of the code unloaded', 1), 'Not handed over: the copy X0: loaded (ForceLoad) to the server')
         check(q.wait_log(r'\[fstest\] tree CD0:: \d+ objects, \d+ bytes, 0 problems', 240), 'Not read: the first disc on CD0:')
+        check(q.wait_log(r'\[fs\] L:MacFileSystem\.iso loaded', 1), 'Not loaded: the ISO 9660 back end (L:MacFileSystem.iso) for the first disc')
         check(q.wait_log(r'\[fstest\] not made: MAC1:x \(error 214\)', 60), 'Not refused: a write to a Mac volume without the WRITE option')
         q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd2)
         check(q.wait_log(r'\[fstest\] tree Second:: \d+ objects, \d+ bytes, 0 problems', 200), 'Not read: the second disc after the medium change')
         q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd3)
         check(q.wait_log(r'\[fstest\] tree HFSDisc:: \d+ objects, \d+ bytes, 0 problems', 200), 'Not read: the HFS disc after the medium change')
+        iso = re.findall(r'\[fs\] L:MacFileSystem\.iso (loaded|unloaded)', q.log())
+        check(iso[-1:] == ['unloaded'], 'Not unloaded: the ISO 9660 back end while the HFS disc is in the drive (%s)' % ', '.join(iso))
         m = q.wait_log(r'\[fstest\] die CD0:: ([^\n]*)', 60)
         check(m and m.group(1).startswith('done'), 'Not ended: the handler of CD0: (ACTION_DIE: %s)' % (m.group(1) if m else 'no answer'))
         check(q.wait_log(r'\[fstest\] tree CD0:: \d+ objects, \d+ bytes, 0 problems', 120, start=m.end()), 'Not read: the HFS disc on the handler started again')
         q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd1)
-        check(q.wait_log(r'\[fstest\] found: First:', 200), 'Not followed: a medium change on the handler started again')
+        m = q.wait_log(r'\[fstest\] found: First:', 200)
+        check(m, 'Not followed: a medium change on the handler started again')
+        iso = re.findall(r'\[fs\] L:MacFileSystem\.iso (loaded|unloaded)', q.log()[:m.start()])
+        check(iso[-1:] == ['loaded'], 'Not loaded again: the ISO 9660 back end for the first disc (%s)' % ', '.join(iso))
         time.sleep(2)
         no_bad(q)
     fs_same(fs_host_tree(t1, False), fs_listing(fs_get(hdf, d, 'cd1.txt'), False), 'the first disc (Joliet names, checksums)')
@@ -2836,7 +2844,7 @@ def t_cdfs(args, d):
     fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd3.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc')
     fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd4.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc on the handler started again')
     fs_same({'one': h['one']}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'mac.txt'), False).items() if not k.startswith('Desktop')}, 'the Mac volume')
-    return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again, a loaded copy handed over'
+    return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again, a loaded copy handed over, the ISO 9660 back end loaded %d times and unloaded while not used' % iso.count('loaded')
 
 
 def t_macvol(args, d):
@@ -2854,7 +2862,8 @@ def t_macvol(args, d):
                     'Protect MAC1:cmd/C/Dir +s', 'Filenote MAC1:cmd/C/List "a comment"', 'Filenote MAC1:cmd/C/Sort "TEXT/ttxt"',
                     'Rename MAC1:cmd/C/Type MAC1:cmd/Typ2', 'Copy MAC1:cmd/C RAM:back ALL CLONE QUIET',
                     'Copy SYS:C/Dir MAC1:cmd/C/Sort.rsrc', 'Relabel MAC1: Changed',
-                    'fstest TREE SYS:C SYS:c.txt', 'fstest TREE RAM:back SYS:back.txt', 'fstest STRESS MAC1:stress 5 600'])
+                    'fstest TREE SYS:C SYS:c.txt', 'fstest TREE RAM:back SYS:back.txt', 'fstest STRESS MAC1:stress 5 600',
+                    'Rename L:MacFileSystem.hfsplus L:MacFileSystem.hfsplus-gone', 'fstest DIE MAC2:', 'FailAt 21', 'fstest WAIT MAC2: 5'])
     fs_install(hdf, '--write')
     with Q.Qemu('macvol', d, fs_args(hdf) + scsi(2, hfs, snapshot=False) + scsi(4, hfsp), bios=False, console='A') as q:
         check(q.wait_log(r'\[fstest\] tree MAC2:: \d+ objects, \d+ bytes, 0 problems', 240), 'Not read: the HFS+ volume')
@@ -2864,6 +2873,15 @@ def t_macvol(args, d):
         check(m and m.group(1) == 'passed', 'Not passed: random operations on the HFS volume (%s)' %
               ' / '.join(re.findall(r'\[fstest\] (?:MISMATCH|not)[^\n]*', q.log())[:3]))
         st = re.search(r'\[fstest\] stress: (\d+) operations, 0 mismatches, (\d+) files', q.log())
+        # the HFS+ back end's load file gone: MAC2:'s unit ended (the back end unloaded with its last volume), and
+        # started again by the next use it finds no back end for its volume and mounts none
+        m = q.wait_log(r'\[fstest\] die MAC2:: ([^\n]*)', 60)
+        check(m and m.group(1).startswith('done'), 'Not ended: the unit of MAC2: (ACTION_DIE: %s)' % (m.group(1) if m else 'no answer'))
+        hp = re.findall(r'\[fs\] L:MacFileSystem\.hfsplus (loaded|unloaded)', q.log())
+        check(hp == ['loaded', 'unloaded'], 'Not loaded once and unloaded with its volume: the HFS+ back end (%s)' % ', '.join(hp))
+        check(q.wait_log(r'\[fstest\] not found: MAC2:', 60, start=m.end()), 'Mounted: MAC2: without the HFS+ back end')
+        check(re.search(r'\[fs\] L:MacFileSystem\.hfsplus not loaded: volume not mounted', q.log()[m.end():]),
+              'Not said: the HFS+ back end missing (console line)')
         time.sleep(2)
         no_bad(q)
     fs_same(fs_host_tree(tree, True), fs_listing(fs_get(hdf, d, 'hfsp.txt')), 'the HFS+ volume (names, checksums, resource fork)')
@@ -2886,7 +2904,7 @@ def t_macvol(args, d):
     check(int(m.group(1)) == c['Dir'][2] and int(m.group(2)) == c['Sort'][2], 'Not written: the resource fork of C/Sort as Sort.rsrc (%s bytes)' % m.group(1))
     out = sh([os.path.join(OUT, 'macfs', 'host-' + platform.machine(), 'fstool'), hfs, 'check', 'stress'])
     check('all equal' in out, 'Not equal: the stress manifest read back on the host (%s)' % out.strip()[-200:])
-    return 'HFS+ read with equal checksums and resource fork; HFS: Copy CLONE both ways equal, notification, resource fork, Relabel, %s random operations (%s files), %s' % (st.group(1), st.group(2), fsck)
+    return 'HFS+ read with equal checksums and resource fork, its back end loaded and unloaded, missing: not mounted; HFS: Copy CLONE both ways equal, notification, resource fork, Relabel, %s random operations (%s files), %s' % (st.group(1), st.group(2), fsck)
 
 
 VENV_PY = os.path.join(os.path.dirname(XDF), 'python')

@@ -134,14 +134,15 @@ changed HWProbe leaves the figures as they are; what the measurement holds besid
 | bench: -kernel (as wb_bench) | 2,078,904 | 62,226,184 | 53,751,776 | 0, 512 |
 | release: RELEASE=1, single image | 2,078,904 | 62,228,024 | 54,800,352 | 0, 0 |
 | aros: the AROS ROM (Workbook) | 2,043,688 | 62,789,528 | 54,263,776 | 0, 1,792 |
-| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 61,712,848 | 54,800,352 | 0, 0 |
+| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 61,748,328 | 54,800,352 | 0, 0 |
 
 Taken after the renderer's tables moved into exec memory (cart/vecs.c rnd_alloc: 18,592 bytes of fast RAM
 at resident init), RAM 2, RAM 4 (MacFileSystem's smaller code: the macfs image), RAM 7 (no change at the
 desktop), RAM 8 (the boot tables lent to fast RAM: 16,352 bytes more free fast RAM, but aros) and RAM 3
 (one MacFileSystem process for all mounts: the macfs image, 838,136 bytes more; retaken 2026-12-17, when every
 Kickstart image had 576 bytes less free fast RAM since CN8, the M-bit collector's bitmap in exec memory, vecs.c
-mb_alloc; aros, 504 less, within its spread, keeps its line). The bytes in use at the desktop below hold the tables; the boot shell's run ("Kickstart, the
+mb_alloc; aros, 504 less, within its spread, keeps its line) and RAM 5 (MacFileSystem's HFS+ and ISO 9660 back
+ends in load files of their own: the macfs image, 35,480 bytes more; its lines retaken 2026-12-17). The bytes in use at the desktop below hold the tables; the boot shell's run ("Kickstart, the
 extension and the boot shell") was made before they moved, so that shell holds 18,592 bytes more now.
 
 The Mac's 64 MB in the rom image (ramfree, Memory section): chip RAM $001000-$1FFFFF, exec's list from
@@ -250,7 +251,9 @@ the server and ends, its 8,192-byte stack with it.
 
 | Part | Bytes | Source |
 |---|---|---|
-| code, data and bss, one hunk (macfs.ld), once | 95,696 | hunks (out/macfs/macfs.elf .text 95,688; cd-hfs.md "Code size") |
+| code, data and bss, one hunk (macfs.ld), once | 60,216 | hunks (out/macfs/macfs.elf .text 60,208; cd-hfs.md "Code size") |
+| the HFS+ back end, L:MacFileSystem.hfsplus, once while an HFS+ volume is mounted | 29,748 | hunks (out/macfs/hfsplus.elf .text 29,740; cd-hfs.md "Back ends loaded when used") |
+| the ISO 9660 back end, L:MacFileSystem.iso, once while an ISO 9660 volume is mounted | 7,444 | hunks (out/macfs/iso.elf .text 7,436) |
 | the server's own stack, once | 65,536 (AllocVec) | macfs/handler.c handler_entry |
 | the server process's stack from its mount entry, once | 8,192 | cdfs/install.py macfs() StackSize |
 | the memory pool, once | puddles of 65,536 bytes, taken as malloc needs them (none while no volume is mounted); requests above 16,384 bytes on their own | handler.c handler_main CreatePool, libc.c 20 |
@@ -259,8 +262,10 @@ the server and ends, its 8,192-byte stack with it.
 | per mounted HFS volume: libhfs's block cache | 69,776 (one bcache: 128 buckets of 32 bytes, 32 hash slots, 128 blocks of 512 bytes; sizeof with m68k-elf-gcc) | libhfs/libhfs.h 76-90, block.c 49 |
 
 Measured with no medium in any drive (ramfree): the macfs image, six mounts (CD0, MAC0-MAC3, ICD0) with
-diskimage.device, has 513,304 bytes less fast RAM free than rom (61,712,848 in three runs; HWProbe SYSTEM
-lists one process "MacFileSystem" with the 65,536-byte stack). With a process and a copy of the code per
+diskimage.device, has 477,824 bytes less fast RAM free than rom (61,748,328 in three runs; HWProbe SYSTEM
+lists one process "MacFileSystem" with the 65,536-byte stack); with the HFS+ and ISO 9660 back ends in its
+code it had 513,304 bytes less (61,712,848): the load files, not loaded with no such volume, save 35,480
+bytes, the core's .text 35,480 bytes smaller (95,688 to 60,208). With a process and a copy of the code per
 mount it had 1,351,440 bytes less: one process saves 838,136 bytes, five times the code (93,856 bytes
 then), the 65,536-byte stack and the 8,192-byte process stack (837,920), less the 1,840 bytes the server
 adds to the code, plus the five processes' own structures. Before the per-unit state and the smaller

@@ -36,7 +36,9 @@
 #include <resources/filesysres.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include "macfs.h"
+#include "becalls.h"
 #include "amiga.h"
 
 #define BADDR_(x)  ((void *)((u32)(x) << 2))
@@ -115,8 +117,10 @@ struct unit {
  *   volume, which be_hfs.c never passes; an absolute path stays on the volume it was given for
  *   (libhfs/volume.c v_resolve); hfs_flushall and hfs_umountall are not called.
  * - libhfs's tzdiff (data.c): 0, set at the first date conversion (no mktime: HAVE_MKTIME is not defined).
- * - the NetBSD library's hfs_gcb and its keys of the private files (hfsplus/libhfs.c): set by hfslib_init
- *   at every HFS+ mount (be_hfsp.c p_mount) to the same callbacks and keys.
+ * - the back ends in load files of their own (be, below): one copy of each for the volumes of every unit.
+ *   Their statics are in the load file: the call table it was given (bemod.c), and in the HFS+ one the NetBSD
+ *   library's hfs_gcb and its keys of the private files (hfsplus/libhfs.c), set by hfslib_init at every
+ *   HFS+ mount (be_hfsp.c p_mount) to the same callbacks and keys.
  * vfs.c keeps no state of its own: its lookup cache is in struct vol. */
 static s32 gmtoff;
 
@@ -165,6 +169,69 @@ static void to_stamp(u32 secs, struct DateStamp *d)
 	d->ds_Days = (LONG)(secs / 86400);
 	d->ds_Minute = (LONG)(secs % 86400 / 60);
 	d->ds_Tick = (LONG)(secs % 60 * 50);
+}
+
+/* ---- back ends in load files of their own ---- */
+
+/* HFS+ and ISO 9660 (macfs.h BE_HFSP, BE_ISO) are loaded from L: when the volume search (vfs.c vol_mount)
+ * first meets a volume of their type, and unloaded at the end of the server's pass in which their last
+ * volume was unmounted (be_trim): their code takes memory only while such a volume is mounted, and a medium
+ * changed for one of the same type keeps it. A load file starts with a JMP to its entry and 'MFBE' at
+ * offset 8 (bemod.c); the entry takes the call table and the kind, writes the table's addresses into its
+ * JMPs to the server's functions and returns the back end's operations.
+ * LoadSeg sends its packets from the server's process port, which no unit's packets use (each unit has a
+ * port of its own); the process's requesters are off meanwhile (pr_WindowPtr -1: L: not there fails). */
+#define BEC_INIT(r, name, core, params) core,
+static const struct be_calls be_calls = { BEC_MAGIC, BEC_VERSION, sizeof(struct be_calls), BEC_CALLS(BEC_INIT) };
+static const char *const be_file[3] = { 0, "L:MacFileSystem.hfsplus", "L:MacFileSystem.iso" };
+static struct { BPTR seg; const struct fsops *ops; s32 users; } be[3];
+
+static void be_log(int k, const char *what)
+{
+	char t[64];
+	strcpy(t, be_file[k]);
+	strcat(t, what);
+	sys_log(t);
+}
+
+const struct fsops *be_get(int k)
+{
+	if (!be[k].seg) {
+		struct Process *me = FindTask(0);
+		APTR win = me->pr_WindowPtr;
+		const struct fsops *ops = 0;
+		BPTR seg;
+		u8 *code;
+		me->pr_WindowPtr = (APTR)-1;
+		seg = LoadSeg(be_file[k]);
+		me->pr_WindowPtr = win;
+		code = (u8 *)BADDR_(seg) + 4;
+		if (seg && *(u32 *)(code + 8) == BEMOD_MAGIC) {
+			ops = ((const struct fsops *(*)(const struct be_calls *, int))code)(&be_calls, k);
+			CacheClearU();                 /* the entry wrote the addresses of its calls into its code */
+		}
+		if (!ops) {
+			be_log(k, seg ? " is not of this handler: volume not mounted" : " not loaded: volume not mounted");
+			if (seg) UnLoadSeg(seg);
+			return 0;
+		}
+		be[k].seg = seg; be[k].ops = ops;
+		be_log(k, " loaded");
+	}
+	be[k].users++;
+	return be[k].ops;
+}
+
+void be_put(int k) { be[k].users--; }
+
+static void be_trim(void)
+{
+	int k;
+	for (k = BE_HFSP; k <= BE_ISO; k++) if (be[k].seg && !be[k].users) {
+		UnLoadSeg(be[k].seg);
+		be[k].seg = 0; be[k].ops = 0;
+		be_log(k, " unloaded");
+	}
 }
 
 /* ---- device ---- */
@@ -1196,6 +1263,7 @@ static void handler_main(void)
 			if (u->dying) { *pp = u->next; unit_end(u); work = 1; }
 			else pp = &u->next;
 		}
+		be_trim();
 		if (!units) {
 			Forbid();
 			if (pub->mp_MsgList.lh_TailPred == (struct Node *)&pub->mp_MsgList) { RemPort(pub); break; }

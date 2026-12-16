@@ -31,6 +31,9 @@ static int host_rw(struct bdev *d, int write, u32 blk, u32 n, void *buf)
 u32 sys_time(void) { return (u32)(time(0) - 252460800); }
 void sys_log(const char *s) { fprintf(stderr, "[fs] %s\n", s); }
 void sys_lognum(const char *s, u32 v) { fprintf(stderr, "[fs] %s %u\n", s, v); }
+/* the back ends that the handler loads from L: are linked in here */
+const struct fsops *be_get(int kind) { return kind == BE_HFSP ? &hfsp_ops : &iso_ops; }
+void be_put(int kind) { (void)kind; }
 
 static struct vol V;
 static struct bdev B;
