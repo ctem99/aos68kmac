@@ -236,6 +236,14 @@ LhA archiver for the aosmac test: `sh tests/build_lha.sh [PREFIX]` builds LHa fo
 checked by sha256) into /Volumes/osport/common/lha (x86_64 hosts) or lha-arm64 (arm64 hosts), PREFIX/bin/lha and
 PREFIX/BUILD.txt; needs the Xcode command line tools, autoconf and automake.
 
+The image tool on Linux: `bash tests/linux_qemu.sh <test volume>` (docker: OrbStack's ~/.orbstack/bin/docker when none
+is on PATH) makes `make RELEASE=1 parts` and ../aosmac/freeze.py's aosmac-parts.zip on this Mac, then in a linux/amd64
+container of ubuntu:24.04 builds qemu 11.1.2 by the lines of ../aosmac/README.md "qemu" after "On Linux" as written,
+freezes aosmac-linux-x86_64 by the workflow's Linux job (the runner's Python 3.14 tarball, ../aosmac/ci.sh), builds
+the image from cart/ks.rom, the wb31.hdf beside the test volume and the Picasso96 drawer, and boots it there headless
+with the Mac ROM: the screen against tests/ref/aosmac.ppm.gz by run.py's wait_screen and screen_check, no serial
+output. out/linux_qemu/summary.txt has a line per step; about 12 minutes, 10 of them the qemu build (2026-12-17).
+
 ## Bench
 
 The same image on qemu with the real ROM:

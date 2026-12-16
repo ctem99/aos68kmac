@@ -41,7 +41,7 @@ the m68k compiler. Each job checks out the tag, takes Python 3.14, downloads the
 installs PyInstaller and amitools, runs freeze.py on the zip, then runs the executable on its help and on inputs it
 refuses, made on the spot (5 messages); the job uploads the executable to the same release. The Linux job's steps
 run on a Mac in a linux/amd64 container of ubuntu:24.04 (the runner's system) with the runner's Python (the
-actions/python-versions tarball, installed by its setup.sh) and binutils:
+actions/python-versions tarball, installed by its setup.sh) and binutils (boot/tests/linux_qemu.sh does so):
 
     bash aosmac/ci.sh <aosmac-parts.zip> aosmac-linux-x86_64
 
@@ -109,17 +109,27 @@ boot/tests/build_qemu.sh fetches, checks, patches and builds it into a prefix of
 
     QEMU_PATCHES=qemu-m68k-movec-68040.patch sh boot/tests/build_qemu.sh $HOME/qemu-aosmac
 
-Elsewhere the same steps by hand, in a drawer of one's own (build_qemu.sh's steps without the Cocoa display; not
-run on another host yet):
+On Linux, build_qemu.sh's steps by hand without the Cocoa display, in a drawer of one's own, after the packages
+(Ubuntu 24.04 names: the minimal set of qemu's docs/devel/build-environment.rst with libslirp-dev for --enable-slirp;
+without libfdt-dev configure stops at "Subproject dtc is buildable: NO"):
 
+    sudo apt-get update
+    sudo apt-get install build-essential curl xz-utils python3 python3-venv ninja-build pkg-config \
+        libglib2.0-dev libpixman-1-dev libfdt-dev libslirp-dev
     curl -LO https://download.qemu.org/qemu-11.1.2.tar.xz
-    shasum -a 256 qemu-11.1.2.tar.xz        # 731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016
+    echo "731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016  qemu-11.1.2.tar.xz" | sha256sum -c
     tar -xJf qemu-11.1.2.tar.xz
     patch -d qemu-11.1.2 -p1 < <source>/boot/tests/qemu-m68k-movec-68040.patch
     mkdir build && cd build
     ../qemu-11.1.2/configure --prefix=$HOME/qemu-aosmac --target-list=m68k-softmmu --enable-slirp \
         --disable-docs --disable-tools --disable-guest-agent --disable-werror
     make -j4 && make install
+
+boot/tests/linux_qemu.sh runs these lines as written in a linux/amd64 container of Ubuntu 24.04, with the Linux
+executable's image booted there headless to Workbench (2026-12-17: the build 555-601 s on an arm64 Mac under
+Rosetta, the screen equal to the test aosmac's 16 s after the start). Built from these packages qemu has no window: it shows the Mac's screen over VNC
+("VNC server running on ::1:5900", a VNC viewer on localhost:5900). With libgtk-3-dev among the packages it opens a
+window of its own (-display gtk; its build lists gtk in `-display help` and starts under Xvfb, 2026-12-17).
 
 The command line (`--mac-rom <rom>` prints it for the image written):
 
