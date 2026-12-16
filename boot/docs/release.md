@@ -53,6 +53,9 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
 - A failure is one line in LANGUAGE.md LR-06's form naming the file missing or wrong; exit 1 (usage errors 2).
 - No host program: amitools for the volume, hfswrite.py for HFS, tests/m68kdis.py for the Kickstart sites, lzh.py
   for LhA (test aosmac runs it with PATH=/usr/bin:/bin).
+- Executables (../aosmac/README.md "Executables"): ../aosmac/freeze.py freezes the tool, its modules, the parts and
+  the AROS ROM into one file per system and architecture (PyInstaller 6.22.3, ../aosmac/aosmac.spec) in
+  ../aosmac/dist, with the parts as aosmac-parts.zip; test aosmac runs one with AOSMAC=<executable>.
 
 ## Releases
 

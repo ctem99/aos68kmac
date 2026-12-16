@@ -14,6 +14,27 @@ boot/README.md), then the tool (Python 3.11 or later with amitools 0.10: boot/am
     python3 aosmac/aosmac.py build --kickstart <rom> --hdf <workbench.hdf> [--p96 <archive or drawer>]
                                    [--mac-rom <rom>] [--to <image or drawer>] [--mac q800]
 
+## Executables
+
+`aosmac/freeze.py` freezes the tool with PyInstaller 6.22.3 (aosmac/aosmac.spec) into one executable file that holds
+the Python it runs on, amitools 0.10, the tool's modules (aosmac.py and lzh.py, the LhA reader; from boot/ amivol.py,
+mkimage.py, hfswrite.py, the HFS writer, fontgen.py, the install scripts, tests/kssites.py and tests/m68kdis.py), the
+compiled parts and the AROS ROM with its LICENSE, NOTICE.md and ACKNOWLEDGEMENTS. It takes the options below; its
+`--parts` default is the parts inside it. At each start it unpacks those files into a temporary drawer.
+
+    make -C boot RELEASE=1 parts
+    python3 -I aosmac/freeze.py --python <python>
+
+`<python>` has pyinstaller==6.22.3 and amitools==0.10.0 installed (a venv). PyInstaller is not a cross-compiler: the
+executable is for that Python's system and architecture, aosmac/dist/aosmac-macos-arm64, aosmac-macos-x86_64,
+aosmac-linux-x86_64 or aosmac-windows-x86_64.exe, so an x86_64 Mac executable is frozen with an x86_64 Python (on an
+arm64 Mac one run under Rosetta). From boot/out/release freeze.py also packs the parts as aosmac/dist/aosmac-parts.zip;
+on a host without the m68k compiler `--parts aosmac-parts.zip` takes them from there.
+
+The test of the source takes an executable instead (it then also compares the executable's image with the source's):
+
+    cd boot && AOSMAC=../aosmac/dist/aosmac-macos-arm64 python3 -I tests/run.py --hdf <test volume> --only aosmac
+
 ## Inputs
 
 - `--kickstart`: Kickstart 3.1 40.063, the 512 KB A500/A600/A2000 ROM, taken by its sha256 only. Without it the

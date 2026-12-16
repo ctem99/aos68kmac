@@ -19,7 +19,7 @@ usage: aosmac build [--kickstart ROM] --hdf HDF [--p96 ARCHIVE_OR_DRAWER] [--mac
   --mac        the Mac model (MODELS): q800, the Quadra 800 (also the Centris 650 and Quadra 650 ROM family; the port
                is tested on the Quadra 800 only).
   --parts      the compiled parts (PARTS): "make RELEASE=1 parts" puts them in boot/out/release, the default when
-               the tool runs from the source.
+               the tool runs from the source; the executable (aosmac/freeze.py) holds its own, its default.
 
 The volume copy gets the port's Amiga parts, as the install scripts put them on a volume (boot/amiga/install.py:
 C:ShutDown, C:Floppy, C:LoadRecords and their Workbench tools; boot/cdfs/install.py: L:MacFileSystem with L:MacFileSystem.hfsplus and .iso, and the
@@ -35,7 +35,12 @@ other host program. Exit status 0: image written; 1: a file missing or not accep
 2: a usage error."""
 import argparse, hashlib, importlib.util, os, re, shlex, shutil, struct, sys, tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+if getattr(sys, 'frozen', False):
+    # the executable of aosmac/freeze.py: the tree's files it needs, the parts in boot/out/release among them, unpacked
+    # at their source paths under sys._MEIPASS (aosmac/aosmac.spec)
+    HERE = os.path.join(sys._MEIPASS, 'aosmac')
+else:
+    HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 BOOT = os.path.join(ROOT, 'boot')
 sys.path.insert(0, HERE)

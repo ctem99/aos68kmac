@@ -67,7 +67,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              image; the messages of a wrong ROM, a volume without Workbench 3.1, a missing Picasso96 file; no part of
              the AROS ROM in the Kickstart image or out/HD00_512.hda, none of the Kickstart in the AROS image; the
              Kickstart image boots to Workbench (tests/ref/aosmac: an "AmigaOS" disk icon, MAC0, more than
-             tests/ref/release), no serial output
+             tests/ref/release), no serial output; AOSMAC=<executable of aosmac/freeze.py>: that executable
+             instead of the source, its image equal to the source's
   hwprobe    rom: bench/hwprobe SYSTEM, CART, TEST, SCSI, DAFB and DISPLAY50 reports in S:Probe
   profile    rom: P held during the stage 2 countdown: Mac profile.txt/.bin on the HFS partition
   crash      rom: bench/crashtest: six crash report entries (four at once, one an access fault loop given
@@ -1806,18 +1807,25 @@ BARE_ENV = {'PATH': BARE_PATH, 'XDFTOOL': '/nonexistent/xdftool', 'ICONTOOL': '/
 ROM_WIN = 32           # rom_blocks_in: the bytes compared at each probe
 
 
-def aosmac(d, args, env=None):
-    """the tool from the source, under the amitools venv's python; (exit status, output)"""
+# AOSMAC=<executable>: the test runs that executable of aosmac/freeze.py (aosmac/README.md "Executables") instead
+# of the source, and checks its image against the source's
+AOSMAC_EXE = os.environ.get('AOSMAC')
+
+
+def aosmac(d, args, env=None, source=False):
+    """the tool: the executable AOSMAC_EXE, else (or with source) the source under the amitools venv's python;
+    (exit status, output)"""
     e = dict(BARE_ENV, HOME=d) if env == 'bare' else None
-    r = subprocess.run([VENV_PY, '-I', AOSMAC, 'build'] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    tool = [VENV_PY, '-I', AOSMAC] if source or not AOSMAC_EXE else [AOSMAC_EXE]
+    r = subprocess.run(tool + ['build'] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        text=True, env=e)
     return r.returncode, r.stdout
 
 
-def aosmac_image(d, sub, args, env=None):
+def aosmac_image(d, sub, args, env=None, source=False):
     out = os.path.join(d, sub)
     os.makedirs(out, exist_ok=True)
-    rc, text = aosmac(d, args + ['--to', out], env)
+    rc, text = aosmac(d, args + ['--to', out], env, source)
     with open(os.path.join(d, sub + '.txt'), 'w') as f: f.write(text)
     check(rc == 0, 'Not built: image %s (aosmac exit %d: %s)' % (sub, rc, text.strip()[-300:]))
     return os.path.join(out, 'HD00_512.hda'), text
@@ -1868,7 +1876,8 @@ def t_aosmac(args, d):
     ROM, a volume without Workbench 3.1 and a Picasso96 drawer without rtg.library; no 4 KB block of the AROS ROM
     in the Kickstart image or in make's out/HD00_512.hda, none of the Kickstart in the AROS image, the payload's
     ROM 512 KB (nothing at $E00000) with the Kickstart, 1 MB with the AROS ROM; the Kickstart image boots to
-    Workbench (screen against tests/ref/aosmac) with no serial output"""
+    Workbench (screen against tests/ref/aosmac) with no serial output. With AOSMAC=<executable> the executable
+    makes every image and gives every message, and its drawer image equals the source's by imgcmp.py"""
     wb31 = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf')
     check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
     ks = os.path.join(BOOT, 'cart', 'ks.rom')
@@ -1877,6 +1886,7 @@ def t_aosmac(args, d):
     for n in NOT_NEEDED:
         check(not shutil.which(n, path=BARE_PATH), 'Not bare: %s is on %s' % (n, BARE_PATH))
     check(os.path.exists(LHA), 'Not found: %s (tests/build_lha.sh)' % LHA)
+    check(not AOSMAC_EXE or os.access(AOSMAC_EXE, os.X_OK), 'Not found: AOSMAC=%s (an executable of aosmac/freeze.py)' % AOSMAC_EXE)
     with BUILD_LOCK:
         sh(['make', '-s', '-C', BOOT, '-j8', 'RELEASE=1', 'parts'])
     arc = os.path.join(d, 'Picasso96.lha')
@@ -1889,7 +1899,11 @@ def t_aosmac(args, d):
           'Not printed: the qemu version and patch (aosmac/README.md "qemu"; %s)' % text.strip()[-200:])
     b, _ = aosmac_image(d, 'archive', base + ['--p96', arc])
     c, _ = aosmac_image(d, 'bare', base + ['--p96', P96_DRAWER], env='bare')
-    for x, what in ((b, 'the LhA archive'), (c, 'the run with a bare PATH')):
+    pairs = [(b, 'the LhA archive'), (c, 'the run with a bare PATH')]
+    if AOSMAC_EXE:
+        s, _ = aosmac_image(d, 'source', base + ['--p96', P96_DRAWER], source=True)
+        pairs.append((s, 'the source (aosmac.py on make RELEASE=1 parts)'))
+    for x, what in pairs:
         r = subprocess.run(PY + [os.path.join(HERE, 'imgcmp.py'), a, x, '-q'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         check(r.returncode == 0, 'Not equal: the image of %s (imgcmp: %s)' % (what, r.stdout.strip()[-300:]))
     n, text = aosmac_image(d, 'aros', ['--hdf', wb31], env='bare')
@@ -1927,7 +1941,7 @@ def t_aosmac(args, d):
     check(not hits, 'Not free of the Kickstart: the AROS image holds %d blocks of it' % len(hits))
     check(payload_rom_size(n) == 0x100000, 'Not 1 MB: the ROM in the payload of the AROS image ($%X)' % payload_rom_size(n))
     ks_in_a = len(rom_blocks_in(a, ks))
-    for p in (b, c, n): os.remove(p)
+    for p in [b, c, n] + [x for x, _ in pairs[2:]]: os.remove(p)
     # the Kickstart image boots. Its screen is not tests/ref/release's (looked at, 2026-12-11): MAC0 of the CD
     # filesystems mounts the boot disk's HFS partition, an "AmigaOS" disk icon above Ram Disk, which prep_hdf's
     # volume does not have; so a reference of its own, tests/ref/aosmac
@@ -1936,8 +1950,9 @@ def t_aosmac(args, d):
         note = screen_check(args, q, d, 'aosmac')
         text = (q.log('A') + q.log('B')).strip()
         check(not text, 'Not silent: serial output %r' % text[:80])
-    return ('3 images equal (drawer, LhA archive, bare PATH), %d of the Kickstart\'s blocks in it, no AROS block; AROS image '
-            'without Kickstart blocks; 3 messages; %s' % (ks_in_a, note))
+    return ('%s%d images equal (drawer, LhA archive, bare PATH%s), %d of the Kickstart\'s blocks in it, no AROS block; '
+            'AROS image without Kickstart blocks; 3 messages; %s' % ('%s: ' % os.path.basename(AOSMAC_EXE) if AOSMAC_EXE else '',
+            len(pairs) + 1, ', source' if AOSMAC_EXE else '', ks_in_a, note))
 
 
 AROS_REQ = (102, 136, 187)     # the AROS ROM's title bar of an active window (a system requester's)
