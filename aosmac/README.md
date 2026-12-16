@@ -35,6 +35,21 @@ The test of the source takes an executable instead (it then also compares the ex
 
     cd boot && AOSMAC=../aosmac/dist/aosmac-macos-arm64 python3 -I tests/run.py --hdf <test volume> --only aosmac
 
+The Linux and Windows executables (x86_64) are made by GitHub Actions: .github/workflows/aosmac.yml, run by hand
+(Actions, "Run workflow") with the tag of a pre-release whose assets hold aosmac-parts.zip, frozen on a Mac with
+the m68k compiler. Each job checks out the tag, takes Python 3.14, downloads the zip and runs aosmac/ci.sh: it
+installs PyInstaller and amitools, runs freeze.py on the zip, then runs the executable on its help and on inputs it
+refuses, made on the spot (5 messages); the job uploads the executable to the same release. The Linux job's steps
+run on a Mac in a linux/amd64 container of ubuntu:24.04 (the runner's system) with the runner's Python (the
+actions/python-versions tarball, installed by its setup.sh) and binutils:
+
+    bash aosmac/ci.sh <aosmac-parts.zip> aosmac-linux-x86_64
+
+The test takes an image made by another build from the same files (the reference Kickstart, the wb31.hdf beside
+the test volume, the Picasso96 drawer), checks it against its own drawer image and boots it instead:
+
+    cd boot && AOSMAC_IMAGE=<image> python3 -I tests/run.py --hdf <test volume> --only aosmac
+
 ## Inputs
 
 - `--kickstart`: Kickstart 3.1 40.063, the 512 KB A500/A600/A2000 ROM, taken by its sha256 only. Without it the
