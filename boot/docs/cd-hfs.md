@@ -17,7 +17,8 @@ discs.
   change interrupt is registered), HD_SCSICMD with SCSIF_AUTOSENSE for audio/TOC commands. Blocks past
   the end of a disc read as zeros (CD filesystems read ahead in 32 KB chunks).
 - Filesystem: `python3 -I cdfs/install.py <hdf>` puts the filesystem handler ("Filesystem handler" below)
-  on a Workbench volume image as L:MacFileSystem with DEVS:DOSDrivers/CD0 (macscsi.device unit 7,
+  on a Workbench volume image as L:MacFileSystem, with its back ends L:MacFileSystem.hfsplus and
+  L:MacFileSystem.iso, and DEVS:DOSDrivers/CD0 (macscsi.device unit 7,
   Control = "LOWER", Activate = 1), mounted at every boot by the stock Startup-Sequence: ISO 9660 discs
   with Rock Ridge or Joliet names, HFS and HFS+ discs.
 - `--amicdrom`: CD0 and MAC0-MAC3 with AmiCDROM 1.15 (Aminet disk/cdrom; ISO 9660, Rock Ridge, HFS) as
@@ -85,9 +86,10 @@ volume stay empty. HFS volumes are read, and written when the mount entry has th
 
 ## Filesystem handler
 
-L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 103,584 bytes, 95,696 in memory, one copy for
-every mount ("Code size" below; docs/memory.md "MacFileSystem per mount"), loaded from the disk: nothing of it
-is in the cartridge) is one AmigaDOS handler for CD-ROMs and Mac volumes on macscsi.device units (and on any
+L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 66,148 bytes, 60,216 in memory, one copy for
+every mount; the HFS+ and ISO 9660 back ends in load files of their own, below; "Code size" below;
+docs/memory.md "MacFileSystem per mount"; loaded from the disk: nothing of it is in the cartridge) is one
+AmigaDOS handler for CD-ROMs and Mac volumes on macscsi.device units (and on any
 device with CMD_READ and TD_GETGEOMETRY: diskimage.device's ICD0:). It is built on ported code:
 
 | Volume | Code | Access |
@@ -98,6 +100,26 @@ device with CMD_READ and TD_GETGEOMETRY: diskimage.device's ICD0:). It is built 
 
 macfs/vfs.c is the volume layer over the three (volume search, AmigaDOS paths, known objects, metadata
 files), macfs/handler.c the packet side, macfs/libc.c the C library subset the ported code needs.
+
+- Back ends loaded when used: HFS (libhfs) is in L:MacFileSystem, as MAC0 mounts the boot disk's own HFS
+  partition at every start. HFS+ and ISO 9660 are load files of their own, L:MacFileSystem.hfsplus (out/macfs/
+  MacFileSystem.hfsplus: be_hfsp.c and hfsplus/, 31,656 bytes, 29,748 in memory) and L:MacFileSystem.iso
+  (be_iso.c, 7,780 bytes, 7,444 in memory), one hunk with RELOC32 each (macfs.ld, p96/elf2hunk.py), which
+  cdfs/install.py takes from beside the handler's file (mkcd.py and aosmac.py with it). The volume search
+  (vfs.c vol_mount) looks at the medium first (HFS+: the volume header's signature; ISO 9660: "CD001" at
+  sector 16) and asks the server for the back end only for a volume of its type; the server LoadSegs the
+  file then (handler.c be_get, on its process port, which no unit's packets use) and UnLoadSegs it at the
+  end of the pass in which the last volume of that type was unmounted (be_trim), so a medium taken out
+  unloads it and the next one loads it again. A file not there, or not of this handler: that volume is not
+  mounted (another back end is tried, as for a hybrid disc), with a console line ("[fs]
+  L:MacFileSystem.hfsplus not loaded: volume not mounted"). What a back end takes from the core (libc.c's
+  memory and copy functions, charset.c, vfs.c's read cache, the console) goes through a call table with a
+  version (macfs/becalls.h; bemod.c the back end's side): the file starts with a JMP to its entry and
+  'MFBE' at offset 8; the entry takes the table, writes its addresses into the file's own JMPs (one
+  instruction per call more than within one file; the server clears the caches after it) and returns the
+  back end's struct fsops; a file built for another version of the table and the shared structures answers
+  0 and is unloaded. memcpy below 64 bytes, memset and memcmp are copies in the file: through the table
+  the HFS+ library's calls of them made TREE 1.3 s slower (below).
 
 - Mount entry: FileSystem = L:MacFileSystem, Device, Unit, GlobVec = -1, Control = options:
 
@@ -238,3 +260,16 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   handler of the tree before and this build, two runs each beside other qemu runs (which moved a value by up
   to 0.5 s): TREE ISO 9660 97.9, 98.4 and 98.2, 98.1; HFS 97.5, 97.7 and 97.7, 98.1; HFS+ 115.6, 115.7 and
   115.7, 115.9; READ 73.6 to 74.2 in both; STRESS 24, 25 and 24, 24.
+- Back ends in load files (2026-12-17): out/macfs/macfs.elf .text 60,208 bytes (95,688 before), hfsplus.elf
+  29,740 (the HFS+ group's 27,494 bytes at -O2, libgcc's 64-bit division and the call table's JMPs), iso.elf
+  7,436. bench/fstest READ (a 24 MB file) and TREE (330 objects, 26.7 MB) on CD0: of the -kernel bench, an
+  ISO 9660 disc with Joliet and an HFS+ disc (hdiutil makehybrid -iso -joliet, -hfs) of one tree, the five
+  mounts of cdfs/install.py, under qemu -icount shift=5,sleep=off, in s (the same figure in every run of a
+  build, at most one 20 ms tick apart): READ 74.08 (ISO 9660) and 74.10 (HFS+) before and after; TREE ISO
+  9660 96.48 before, 96.58 to 96.60 after; HFS+ 101.70 before, 101.82 to 101.84 after. Through the call table
+  with a C function per call (three instructions each) HFS+ TREE took 103.02: the library calls memcpy,
+  memset and memcmp about 12 million times; with those three in the file, 101.86; with the JMPs, 101.82.
+  The back ends linked into the handler with the rest of this change took 101.70 and 96.48, as before: the
+  0.1 s left comes with the code in a load file of its own: it stayed with the read cache's chunks aligned to
+  16 bytes and with fstest's place in memory moved by a Resident command before it; the JMPs account for
+  about 0.02 s of it (101.86 with three instructions per call for the calls left in the table).
