@@ -13,7 +13,7 @@ usage: aosmac build [--kickstart ROM] --hdf HDF [--p96 ARCHIVE_OR_DRAWER] [--mac
                archive's Picasso96Install drawer or a drawer above it. The files of P96_FILES are taken, with the
                port's Mac.card. Without it the image has the chip set display only.
   --mac-rom    the Mac ROM of the model (its stored checksum, MODELS); with it the qemu command that runs the image is
-               printed. The image is built without it.
+               printed (aosmac/README.md "qemu": qemu 11.1.2 and the patch it needs). The image is built without it.
   --to         the image file, or a drawer for HD00_512.hda (the default name: BlueSCSI's HDxy_512.hda, SCSI ID x,
                LUN y, 512-byte sectors; bluescsi.com/docs/Usage); default HD00_512.hda in the current drawer.
   --mac        the Mac model (MODELS): q800, the Quadra 800 (also the Centris 650 and Quadra 650 ROM family; the port
@@ -63,6 +63,9 @@ PART_FILES = ['macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin',
               'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem', 'macfs/MacFileSystem.hfsplus',
               'macfs/MacFileSystem.iso']
 DEFAULT_NAME = 'HD00_512.hda'
+# the qemu patch the images need (aosmac/README.md "qemu"): the AROS ROM reads PCR with MOVEC at its start, which
+# stock qemu 11.1.2 ends with "Unimplemented control register read 0x808"; the Kickstart image needs none
+QEMU_PATCH = 'qemu-m68k-movec-68040.patch'
 BLUESCSI_NAME_MAX = 64       # bluescsi.com/docs/Usage (2026-12-11): longer file names are refused
 B = 512
 HUNK_HEADER = b'\x00\x00\x03\xf3'
@@ -290,7 +293,7 @@ def build(a):
     if len(name) > BLUESCSI_NAME_MAX:
         print('Note: %s has %d characters; BlueSCSI takes file names of at most %d' % (name, len(name), BLUESCSI_NAME_MAX))
     if a.mac_rom:
-        print('qemu (the image was tested with qemu 11.1.2 and the patches of boot/tests/build_qemu.sh):')
+        print('qemu 11.1.2 with boot/tests/%s (aosmac/README.md "qemu"):' % QEMU_PATCH)
         print('  ' + qemu_command(a.mac, a.mac_rom, out))
     return 0
 

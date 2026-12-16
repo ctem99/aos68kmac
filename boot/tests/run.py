@@ -1885,6 +1885,8 @@ def t_aosmac(args, d):
     a, text = aosmac_image(d, 'drawer', base + ['--p96', P96_DRAWER, '--mac-rom', Q.MAC_ROM])
     check(re.search(r'qemu-system-m68k -M q800 -m \d+ -bios .*,file=%s,format=raw' % re.escape(a), text),
           'Not printed: the qemu command (%s)' % text.strip()[-200:])
+    check('qemu 11.1.2 with boot/tests/qemu-m68k-movec-68040.patch' in text and os.path.exists(os.path.join(HERE, 'qemu-m68k-movec-68040.patch')),
+          'Not printed: the qemu version and patch (aosmac/README.md "qemu"; %s)' % text.strip()[-200:])
     b, _ = aosmac_image(d, 'archive', base + ['--p96', arc])
     c, _ = aosmac_image(d, 'bare', base + ['--p96', P96_DRAWER], env='bare')
     for x, what in ((b, 'the LhA archive'), (c, 'the run with a bare PATH')):

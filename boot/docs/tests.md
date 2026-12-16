@@ -118,7 +118,7 @@ Per test: out/tests/<test>/ with A.log, B.log, cmdline.txt, qemu.txt and screens
 
 qemu: the project's build, `sh tests/build_qemu.sh [PREFIX]`: qemu 11.1.2 with the patches of tests/ (list
 in the script's header) in PREFIX/bin/qemu-system-m68k, one build per host architecture (the default
-PREFIX per architecture: the script's header). tests/qemu.py runs it when it exists; the QEMU environment variable overrides it. tests/qemu-m68k-fsave.patch (test fpu): stock qemu writes an idle FSAVE frame in the
+PREFIX per architecture: the script's header). tests/qemu.py runs it when it exists; the QEMU environment variable overrides it. `QEMU_PATCHES="<patch> ..."` (empty: none) builds with only those patches into a PREFIX of its own, never the default one: the image tool's qemu is qemu-m68k-movec-68040.patch alone (../aosmac/README.md "qemu"; test aosmac passes with it and with stock 11.1.2, test aros only with it: stock ends at the AROS ROM's MOVEC PCR, 2026-12-17). tests/qemu-m68k-fsave.patch (test fpu): stock qemu writes an idle FSAVE frame in the
 FPU reset state; exec then stores the FPU registers at every task switch of every task, and the ROM
 FastFileSystem's 512-byte coroutine stacks overflow: access faults at $FAEA60, $FAEA12 or $FAAB14 in
 the task "DH0" (8 of 18 boots with file activity; 0 of 36 with the patch).
