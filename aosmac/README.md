@@ -1,0 +1,94 @@
+# aosmac: the image tool
+
+`aosmac build` makes one bootable disk image of AmigaOS 3.1 for a 68040 Macintosh (the Quadra 800) from the
+user's own files: a Kickstart 3.1 ROM image, a Workbench 3.1 volume image and, if wanted, Picasso96 2.0. The image
+goes on a BlueSCSI card in the Mac, or runs in qemu's q800 machine with the Mac's own ROM. The tool takes no
+Amiga or Apple file of its own: the ROMs and Workbench come from the user.
+
+## Running it
+
+From the source, the compiled parts first (boot/docs/release.md "Image tool"; needs m68k-elf-gcc and binutils:
+boot/README.md), then the tool (Python 3.11 or later with amitools 0.10: boot/amivol.py):
+
+    make -C boot RELEASE=1 parts
+    python3 aosmac/aosmac.py build --kickstart <rom> --hdf <workbench.hdf> [--p96 <archive or drawer>]
+                                   [--mac-rom <rom>] [--to <image or drawer>] [--mac q800]
+
+## Inputs
+
+- `--kickstart`: Kickstart 3.1 40.063, the 512 KB A500/A600/A2000 ROM, taken by its sha256 only. Without it the
+  image boots the AROS ROM of boot/rom/aros (its licence in LICENSE and NOTICE.md there).
+- `--hdf`: an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block) holding a Workbench 3.1
+  System (Libs/version.library 40, C/LoadWB, S/Startup-Sequence, System/NoFastMem.info,
+  Devs/DOSDrivers/PIPE.info). It is read, never written: the image gets a copy.
+- `--p96`: Picasso96 2.0, its Aminet LhA archive or a drawer of its files. Without it the image has the chip set
+  display only.
+- `--mac-rom`: the Mac's ROM (the Quadra 800's: stored checksum $F1ACAD13). The image is built without it; with
+  it the ROM is checked and the qemu command that runs the image is printed (below).
+- `--to`: the image file, or a drawer for HD00_512.hda; default HD00_512.hda in the current drawer.
+- `--mac`: the Mac model; q800 (the Quadra 800) is the only one.
+- `--parts`: the compiled parts; default boot/out/release.
+
+## Outputs
+
+One image file (default HD00_512.hda: BlueSCSI's name for SCSI ID 0, LUN 0, 512-byte sectors). It holds the
+Apple partition map, the Mac driver, an HFS boot volume, the port's payload (loader, cartridge, the ROM) and the
+Workbench volume's copy with the port's Amiga parts (ShutDown, Floppy, LoadRecords, MacFileSystem and its
+DOSDrivers entries; with `--p96` Picasso96 2.0 and Mac.card) as the AmigaOS partition. Exit status 0: image
+written; 1: a file missing or not accepted, said in one line; 2: a usage error.
+
+## qemu
+
+The image runs in qemu 11.1.2 (https://download.qemu.org/qemu-11.1.2.tar.xz, sha256
+731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016) built with one patch from boot/tests/:
+
+- qemu-m68k-movec-68040.patch: MOVEC with a control register the 68040 lacks raises an illegal instruction
+  exception, as on the CPU. Needed by the AROS ROM image: the AROS ROM reads PCR ($808) at its start, and stock
+  qemu 11.1.2 stops there ("qemu: fatal: Unimplemented control register read 0x808"). The Kickstart image boots
+  to Workbench in stock qemu 11.1.2 as well (measured 2026-12-17 on a macOS arm64 host: 15 of 15 boots; in 12 of
+  them Workbench drawers opened, the screens then equal to the project's patched build's; boot/tests/run.py test
+  aosmac passes with stock qemu and with this one patch). WHDLoad needs the patch too (its CPU probe).
+
+The other patches in boot/tests/ (boot/tests/build_qemu.sh lists them) are not needed for the boot. Each one's
+header says what it changes; in short, without them:
+
+- qemu-m68k-fsave.patch: FSAVE writes an idle frame in the FPU reset state, so exec saves the FPU registers at
+  every task switch and the ROM FastFileSystem's 512-byte stacks can overflow under file activity (seen in 8 of
+  18 test boots with file activity before the patch: boot/docs/tests.md "qemu"; none in the 15 boots above).
+- qemu-m68k-tlb-modified.patch: the 68040's modified (M) bit is missed after a read (qemu issue 3486); the port
+  then draws chip set screens by a rolling band of lines, and a CPU write into a bitplane shows within 64 frames
+  instead of at the next one (boot/docs/cartridge.md).
+- qemu-darwin-poll.patch (macOS hosts): the main loop waits in whole milliseconds, so the Mac's VIA1 tick reaches
+  the guest at about 22 % of its rate (97 % with the patch): the timing of games and of the emulated CIAs'
+  interrupts.
+- qemu-macfb-dafb-base.patch: the DAFB video base registers move the displayed picture (Mac.card's SetPanning:
+  double-buffered Picasso96 screens).
+- qemu-scsi-daynaport.patch, qemu-bluescsi-toolbox.patch: the BlueSCSI's DaynaPORT network device and its
+  Toolbox commands.
+- qemu-coreaudio-volume.patch, qemu-esp-pdma-stall.patch: for the test suite (sound output silent unless
+  QEMU_AUDIO_VOLUME is set; SCSI pseudo-DMA stalls with bus errors for its fault tests).
+
+On macOS (Xcode command line tools, glib, pixman, pkg-config and ninja from Homebrew, Python 3.11 or later),
+boot/tests/build_qemu.sh fetches, checks, patches and builds it into a prefix of one's own:
+
+    QEMU_PATCHES=qemu-m68k-movec-68040.patch sh boot/tests/build_qemu.sh $HOME/qemu-aosmac
+
+Elsewhere the same steps by hand, in a drawer of one's own (build_qemu.sh's steps without the Cocoa display; not
+run on another host yet):
+
+    curl -LO https://download.qemu.org/qemu-11.1.2.tar.xz
+    shasum -a 256 qemu-11.1.2.tar.xz        # 731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016
+    tar -xJf qemu-11.1.2.tar.xz
+    patch -d qemu-11.1.2 -p1 < <source>/boot/tests/qemu-m68k-movec-68040.patch
+    mkdir build && cd build
+    ../qemu-11.1.2/configure --prefix=$HOME/qemu-aosmac --target-list=m68k-softmmu --enable-slirp \
+        --disable-docs --disable-tools --disable-guest-agent --disable-werror
+    make -j4 && make install
+
+The command line (`--mac-rom <rom>` prints it for the image written):
+
+    qemu-system-m68k -M q800 -m 64 -bios <mac rom> -device scsi-hd,scsi-id=0,drive=hd0 \
+        -drive if=none,id=hd0,file=<image>,format=raw
+
+`-m 64` is the RAM the test suite runs with. The image is written by the guest like a disk; add
+`,snapshot=on` to the `-drive` option to keep it unchanged.

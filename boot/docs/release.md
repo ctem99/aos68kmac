@@ -48,7 +48,8 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
   same inputs give the same image apart from the HFS boot volume's dates (tests/imgcmp.py).
 - The image: mkimage.build_image, as `make single` makes it; default HD00_512.hda (BlueSCSI: HDxy_512.hda is SCSI ID
   x, LUN y, 512-byte sectors; file names over 64 characters are refused there: bluescsi.com/docs/Usage, 2026-12-11).
-  --mac-rom: the ROM checked (stored checksum, the model's $F1ACAD13) and the qemu command printed.
+  --mac-rom: the ROM checked (stored checksum, the model's $F1ACAD13) and the qemu command printed, with the qemu
+  version and the one patch the images need (../aosmac/README.md "qemu": qemu-m68k-movec-68040.patch, for the AROS ROM).
 - A failure is one line in LANGUAGE.md LR-06's form naming the file missing or wrong; exit 1 (usage errors 2).
 - No host program: amitools for the volume, hfswrite.py for HFS, tests/m68kdis.py for the Kickstart sites, lzh.py
   for LhA (test aosmac runs it with PATH=/usr/bin:/bin).
