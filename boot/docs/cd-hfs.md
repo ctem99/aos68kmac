@@ -85,8 +85,8 @@ volume stay empty. HFS volumes are read, and written when the mount entry has th
 
 ## Filesystem handler
 
-L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 101,376 bytes, 93,856 in memory per copy ("Code
-size" below; docs/memory.md "MacFileSystem per mount"), loaded from the disk: nothing of it
+L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 103,584 bytes, 95,696 in memory, one copy for
+every mount ("Code size" below; docs/memory.md "MacFileSystem per mount"), loaded from the disk: nothing of it
 is in the cartridge) is one AmigaDOS handler for CD-ROMs and Mac volumes on macscsi.device units (and on any
 device with CMD_READ and TD_GETGEOMETRY: diskimage.device's ICD0:). It is built on ported code:
 
@@ -134,12 +134,30 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   loses no entry), files (read, write, seek, SetFileSize, the lock and handle conversions, ChangeMode),
   delete, rename (across directories, case changes), CreateDir, SetProtect, SetComment, SetDate, Info,
   Relabel, Flush, Inhibit, notification (StartNotify on a file or a directory), ACTION_GET_DISK_FSSM,
-  ACTION_DIE (refused while a lock, a file or a notification request is open; the handler gives back its
-  change interrupt, devices and memory and ends, and the next use of the device starts it again).
+  ACTION_DIE (refused while a lock, a file or a notification request is open; the mount entry's unit gives
+  back its change interrupt, devices and memory and ends, packets sent to it after ACTION_DIE fail with
+  error 218, and the next use of the device starts it again).
   Links and record locks are not served.
-- Processes: one handler process per mount entry. What belongs to the entry (its device, volumes, locks,
-  files, notification requests) is held per entry (macfs/handler.c struct unit); what is held for the
-  whole process, and why it holds for several entries, is listed in handler.c "Process-wide state".
+- Processes: one process and one copy of the code serve every mount entry of DosType 0x4D414300 (CD0,
+  MAC0-MAC3, ICD0). The first handler dos.library starts becomes the server (macfs/handler.c
+  handler_entry): before it answers its own startup packet it adds a public port "MacFileSystem" and a
+  FileSystem.resource entry for the DosType (fse_PatchFlags $180: its seglist and GlobVec -1; the resource
+  is made when there is none, which Kickstart 40.063 does not need: its filesysres module makes it), so
+  Mount gives every later entry that seglist instead of loading a copy (3.1 source
+  v40_src/workbench/c/mount/mount.c 539-570, with ForceLoad 0; Mount starts each handler before it reads
+  the next entry, 1161-1162). A later process, on that seglist or on a copy loaded for an entry mounted
+  before the resource entry existed or with ForceLoad, touches no static: it passes its startup packet
+  to the server's port and ends; the copy is then unloaded and that DeviceNode takes the shared seglist
+  (test cdfs: a ForceLoad entry). The server gives each entry a message port of its own (all on one
+  signal), returned as its dn_Task (dos.library takes the startup packet's dp_Arg4 over the process's
+  port: blib.c 977-991), so the process port stays free for the server's own calls; one 64 KB stack and
+  one memory pool serve every entry. The server ends with its last unit, and the next start makes a new
+  one. bench/fstest READ of a 24 MB file and TREE (330 objects, 26.7 MB) on CD0: (ISO 9660 with Joliet, the
+  five mounts of cdfs/install.py) under qemu -icount shift=5,sleep=off, one run each (2026-12-17): READ
+  74.06 s with a process per mount, 74.08 s with the server; TREE 96.40 s and 96.48 s. Packets of one entry wait while another's are served (one process: a slow medium delays the other
+  volumes). What belongs to the entry (its device, volumes, locks, files, notification requests) is held
+  per entry (macfs/handler.c struct unit); what is held for the whole process, and why it holds for
+  several entries, is listed in handler.c "Process-wide state".
 - Medium changes: the volume leaves the DOS list with its medium; while locks refer to it, its entry stays
   and its locks are valid again when the same volume (name and creation date) returns. A symbolic link of a
   Rock Ridge disc is an empty file with its target in the comment.
@@ -189,8 +207,9 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   | HFS, 323 files of 31.6 MB (TREE) | 48.1 s, 44.3 s | 16.5 s, 15.7 s |
 
   Writing HFS in qemu: 3000 random operations (5.6 MB of files left, about 30 MB written) in 220 to 290 s.
-- Code size (macfs/Makefile, 2026-12-11): out/macfs/macfs.elf .text 93,848 bytes (128,308 at -O2 with every
-  function; measured below on the tree before the per-unit state, 127,244 -> 93,816). Functions
+- Code size (macfs/Makefile, 2026-12-11): out/macfs/macfs.elf .text 95,688 bytes; 93,848 before the server
+  (one process for all mounts, handler.c handler_entry to handler_main: 1,840 bytes) (128,308 at -O2 with
+  every function; measured below on the tree before the per-unit state, 127,244 -> 93,816). Functions
   and data that nothing calls or reads are left out (-ffunction-sections -fdata-sections, ld --gc-sections with
   the entry kept: macfs.ld): 110,120 bytes at -O2. Each object group is then built with -Os where the read
   timings hold, else -O2. By group after the gc, -O2 / -Os: core (start, handler, vfs, charset, libc) 38,212 /

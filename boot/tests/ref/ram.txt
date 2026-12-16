@@ -1,19 +1,21 @@
-# commit: 4b64d8845792
+# commit: af6298234ee7
 # mem: 64
 # per image and item: the smallest value of 3 runs and their spread (largest - smallest); the spreads of rom and bench
-# free fast (512) and the aros line kept from the reference before (eec23a1: 6 runs; the lent boot tables leave aros alone)
+# free fast (512) and the aros line kept from the reference before (eec23a1: 6 runs; the lent boot tables leave aros alone);
+# retaken 2026-12-17 (RAM 3: one MacFileSystem process for all mounts; every Kickstart image 576 bytes less free fast
+# since CN8, the M-bit collector's bitmap in exec memory, vecs.c mb_alloc)
 rom free chip: 2078904 0
-rom free fast: 62226728 512
+rom free fast: 62226152 512
 rom largest fast: 54800352 0
 bench free chip: 2078904 0
-bench free fast: 62226760 512
+bench free fast: 62226184 512
 bench largest fast: 53751776 0
 release free chip: 2078904 0
-release free fast: 62228600 0
+release free fast: 62228024 0
 release largest fast: 54800352 0
 aros free chip: 2043688 0
 aros free fast: 62789528 1792
 aros largest fast: 54263776 0
 macfs free chip: 2078696 0
-macfs free fast: 60875288 0
+macfs free fast: 61712848 0
 macfs largest fast: 54800352 0
