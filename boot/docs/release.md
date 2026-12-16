@@ -26,6 +26,33 @@ Commands: ../README.md "Release".
   `make RELEASE=1 scan` scans out/release again (SCAN_EXTRA = more files). Both lists are plain
   lines without comments.
 
+## Image tool
+
+`aosmac build` (../aosmac/aosmac.py; PLAN.md "Preview release" steps 1 and 3) makes one bootable image from the
+user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; --parts another drawer):
+
+    python3 -I aosmac/aosmac.py build --kickstart <rom> --hdf <workbench.hdf> [--p96 <archive or drawer>]
+                                      [--mac-rom <rom>] [--to <image or drawer>] [--mac q800]
+
+- --kickstart: Kickstart 3.1 40.063 only, by its sha256 (aosmac.py KS_SHA256 = tests/pins.py KS_SHA256); without it the
+  AROS ROM of rom/aros (aros-rom.bin and aros-ext.bin, their LICENSE and NOTICE.md beside them).
+- --hdf: an FFS or OFS volume image (DOS\0 to DOS\7; a Rigid Disk Block image is refused) with a Workbench 3.1
+  System: Libs/version.library 40, C/LoadWB, S/Startup-Sequence, System/NoFastMem.info and
+  Devs/DOSDrivers/PIPE.info (aosmac.py WB31_FILES, from the test volume). It is copied, never written.
+- --p96: Picasso96 2.0 as its LhA archive (aosmac/lzh.py: header levels 0-2, -lh0-, -lh4- to -lh7-, CRC-16 checked)
+  or a drawer (its Picasso96Install drawer or one above it); the files of p96/install.py P96_FILES, rtg.library 40.
+  Without it the image has the chip set display only.
+- The copy gets amiga/install.py's ShutDown, Floppy and LoadRecords, cdfs/install.py's MacFileSystem with its back ends MacFileSystem.hfsplus and .iso (CD0, MAC0-MAC3)
+  and with --p96 p96/install.py's Picasso96 2.0 and Mac.card, as mkcd.py add_tools does, without
+  diskimage/install.py. Every date written on it is the volume's last-change date (amivol.py fixed_dates), so the
+  same inputs give the same image apart from the HFS boot volume's dates (tests/imgcmp.py).
+- The image: mkimage.build_image, as `make single` makes it; default HD00_512.hda (BlueSCSI: HDxy_512.hda is SCSI ID
+  x, LUN y, 512-byte sectors; file names over 64 characters are refused there: bluescsi.com/docs/Usage, 2026-12-11).
+  --mac-rom: the ROM checked (stored checksum, the model's $F1ACAD13) and the qemu command printed.
+- A failure is one line in LANGUAGE.md LR-06's form naming the file missing or wrong; exit 1 (usage errors 2).
+- No host program: amitools for the volume, hfswrite.py for HFS, tests/m68kdis.py for the Kickstart sites, lzh.py
+  for LhA (test aosmac runs it with PATH=/usr/bin:/bin).
+
 ## Releases
 
 Release builds are kept outside this repository.

@@ -71,10 +71,18 @@ def lib_version(data):
     m = re.search(rb'\$VER: \S+ (\d+)\.', data)
     return int(m.group(1)) if m else 0
 
-def install(vol, mode_id=0x50001000, depth=8, width=640, height=480, card=None):
+# the files taken from the archive's Picasso96Install drawer (paths in it)
+P96_FILES = ['Libs/Picasso96/rtg.library', 'Libs/Picasso96/emulation.library', 'Libs/Picasso96/fastlayers.library',
+             'Libs/Picasso96API.library', 'Devs/Monitors/Picasso96', 'Devs/Monitors/Picasso96.info',
+             'Classes/DataTypes/picture.datatype']
+
+def install(vol, mode_id=0x50001000, depth=8, width=640, height=480, card=None, p96=None):
     """vol: an open amivol.Volume (or an object with its methods); card: the Mac.card file (default MAC_CARD,
-    else ../out/p96/Mac.card); raises amivol.VolError, or OSError for a host file that cannot be read"""
+    else ../out/p96/Mac.card); p96: a function giving the data of each name of P96_FILES (default: the file of
+    that name in the drawer P96); raises amivol.VolError, or OSError for a host file that cannot be read"""
     def host(name):
+        assert name in P96_FILES
+        if p96: return p96(name)
         return open(os.path.join(P96, name), 'rb').read()
     card = card or os.environ.get('MAC_CARD') or os.path.join(HERE, '../out/p96/Mac.card')
     files = [

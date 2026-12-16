@@ -157,6 +157,7 @@ struct vol {
 	u32 ch_age;
 	u32 exact[NEXACT];              /* directory IDs, the last NEXACT found exact */
 	int nexact, exact_next;
+	int be;                         /* the mounted back end: BE_HFS, or one in a load file of its own */
 };
 
 struct ofile {
@@ -167,6 +168,13 @@ struct ofile {
 };
 
 extern const struct fsops hfs_ops, hfsp_ops, iso_ops;
+
+/* Back ends by kind: HFS is in the handler's own code; HFS+ and ISO 9660 are load files of their own
+ * (L:MacFileSystem.hfsplus, L:MacFileSystem.iso; becalls.h), which the volume search (vfs.c vol_mount) asks
+ * for when it meets a volume of their type */
+#define BE_HFS  0
+#define BE_HFSP 1
+#define BE_ISO  2
 
 /* vfs.c */
 int  vol_mount(struct vol *v);
@@ -210,6 +218,8 @@ int  ci_eq(const char *a, const char *b);
 int  ci_upper(int c);
 
 /* the host or AmigaOS side */
+const struct fsops *be_get(int kind);                      /* the back end of a kind, one more user; 0 = not there (a console line says why) */
+void be_put(int kind);                                     /* one user less */
 u32  sys_time(void);                                       /* seconds since 1978-01-01, local time */
 void sys_log(const char *s);
 void sys_lognum(const char *s, u32 v);

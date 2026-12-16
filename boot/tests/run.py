@@ -61,6 +61,13 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              bench/check_shrtest.py
   release    rom: make RELEASE=1 (binaries and the single image pass the trace scan, tests/scan.py), the
              image boots to Workbench (screen against tests/ref/release) with no serial output
+  aosmac     rom: the image tool (aosmac/aosmac.py build) on make RELEASE=1 parts, the reference Kickstart, the
+             test volume without Picasso96 (wb31.hdf beside --hdf) and Picasso96 2.0 as a drawer, as an LhA archive
+             (LHa for UNIX, tests/build_lha.sh) and with a bare PATH: equal images (tests/imgcmp.py); the AROS ROM
+             image; the messages of a wrong ROM, a volume without Workbench 3.1, a missing Picasso96 file; no part of
+             the AROS ROM in the Kickstart image or out/HD00_512.hda, none of the Kickstart in the AROS image; the
+             Kickstart image boots to Workbench (tests/ref/aosmac: an "AmigaOS" disk icon, MAC0, more than
+             tests/ref/release), no serial output
   hwprobe    rom: bench/hwprobe SYSTEM, CART, TEST, SCSI, DAFB and DISPLAY50 reports in S:Probe
   profile    rom: P held during the stage 2 countdown: Mac profile.txt/.bin on the HFS partition
   crash      rom: bench/crashtest: six crash report entries (four at once, one an access fault loop given
@@ -74,10 +81,12 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              written back to its file, Floppy ... BOOT: the kept image boots after the ColdReboot
   cdfs       bench: CD0: on the filesystem handler (macfs/): an ISO 9660 disc with Joliet names made by
              hdiutil read in full (bench/fstest TREE, checksums against the host's tree), a second disc and
-             an HFS disc after medium changes, a Mac volume read and its write refused without WRITE
+             an HFS disc after medium changes, a Mac volume read and its write refused without WRITE; the
+             ISO 9660 back end (L:MacFileSystem.iso) loaded for an ISO 9660 disc and unloaded without one
   macvol     bench: an HFS+ volume made by hdiutil read with its resource fork; an HFS volume with the WRITE
              option: Copy ALL CLONE both ways, Protect, Filenote, Rename, 600 random operations
-             (bench/fstest STRESS); fsck_hfs, hfsutils and macfs/host/fstool on the image afterwards
+             (bench/fstest STRESS); fsck_hfs, hfsutils and macfs/host/fstool on the image afterwards; the
+             HFS+ back end (L:MacFileSystem.hfsplus) unloaded with its volume, and without the file no volume
   ghost      rom: faked capabilities (no serial port, no video chip; make S2FLAGS=-DCAPS_FAKE=...):
              Serial Options... ghosted, Picasso96 Enabled ghosted and its click refused, Disabled applied
   fullcheck  rom: Early Startup Control, Full Check..., Restart: the Mac restarts, the Mac part runs before
@@ -1783,6 +1792,152 @@ def t_release(args, d):
     return 'trace scan clean, no serial output, ' + note
 
 
+# ---- the image tool (aosmac/aosmac.py)
+AOSMAC = os.path.join(os.path.dirname(BOOT), 'aosmac', 'aosmac.py')
+P96_DRAWER = os.environ.get('P96_INSTALL', '/Volumes/osport/resources/soft/amigaos/m68k/Picasso96-2.0/Picasso96Install')
+# LHa for UNIX (tests/build_lha.sh), one build per host architecture: it makes the test's LhA archive (the host's
+# Homebrew lha is Lhasa, which makes none)
+LHA = os.environ.get('LHA', '/Volumes/osport/common/lha%s/bin/lha' % ('-arm64' if platform.machine() == 'arm64' else ''))
+AROS_FILES = [os.path.join(BOOT, 'rom', 'aros', n) for n in ('aros-rom.bin', 'aros-ext.bin')]
+# the programs the image build once called or could call: none may be needed (aosmac.py: everything in process)
+BARE_PATH = '/usr/bin:/bin'
+NOT_NEEDED = ('hformat', 'hcopy', 'hmount', 'xdftool', 'icontool', 'm68k-elf-objdump', 'lha')
+BARE_ENV = {'PATH': BARE_PATH, 'XDFTOOL': '/nonexistent/xdftool', 'ICONTOOL': '/nonexistent/icontool'}
+ROM_WIN = 32           # rom_blocks_in: the bytes compared at each probe
+
+
+def aosmac(d, args, env=None):
+    """the tool from the source, under the amitools venv's python; (exit status, output)"""
+    e = dict(BARE_ENV, HOME=d) if env == 'bare' else None
+    r = subprocess.run([VENV_PY, '-I', AOSMAC, 'build'] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       text=True, env=e)
+    return r.returncode, r.stdout
+
+
+def aosmac_image(d, sub, args, env=None):
+    out = os.path.join(d, sub)
+    os.makedirs(out, exist_ok=True)
+    rc, text = aosmac(d, args + ['--to', out], env)
+    with open(os.path.join(d, sub + '.txt'), 'w') as f: f.write(text)
+    check(rc == 0, 'Not built: image %s (aosmac exit %d: %s)' % (sub, rc, text.strip()[-300:]))
+    return os.path.join(out, 'HD00_512.hda'), text
+
+
+def rom_blocks_in(image, rom_path):
+    """the 4 KB blocks of the ROM file found anywhere in the image file, as [(ROM offset, image offset)]; blocks
+    that are one byte value repeated left out. A block at image offset X covers the whole window of ROM_WIN bytes
+    at the multiple of 2048 in [X, X + 2048), so the image is probed there only: each such window that is not one
+    byte value is looked up among the ROM's windows at every offset, and each hit confirmed on the whole block."""
+    rom = open(rom_path, 'rb').read()
+    flat = lambda b: b.count(b[:1]) == len(b)
+    blocks = [o for o in range(0, len(rom), 4096) if not flat(rom[o:o + 4096])]
+    at = {}
+    for o in blocks:
+        for r in range(o, o + 4096 - ROM_WIN + 1):
+            w = rom[r:r + ROM_WIN]
+            if not flat(w): at.setdefault(w, []).append(r)
+    img = open(image, 'rb').read()
+    found = set()
+    for p in range(0, len(img) - ROM_WIN + 1, 2048):
+        for r in at.get(img[p:p + ROM_WIN], ()):
+            o = r - r % 4096
+            x = p - (r - o)
+            if x >= 0 and img[x:x + 4096] == rom[o:o + 4096]: found.add((o, x))
+    return sorted(found)
+
+
+def payload_rom_size(image):
+    """the ROM size stage 2 is given in the image's payload (stage2.S header +24: 512 KB = the Kickstart at
+    $F80000 alone; 1 MB = an extension image after it, which stage 2 maps at $E00000, stage2.c)"""
+    with open(image, 'rb') as f:
+        for i in range(1, 64):
+            f.seek(i * 512)
+            e = f.read(512)
+            if e[:2] != b'PM': break
+            if e[48:61] == b'AOS31_Payload':
+                f.seek(struct.unpack_from('>I', e, 8)[0] * 512)
+                return struct.unpack_from('>I', f.read(64), 24)[0]
+    raise Fail('Not found: the AOS31_Payload partition of %s' % image)
+
+
+def t_aosmac(args, d):
+    """the image tool (aosmac/aosmac.py) from the source on the RELEASE=1 parts: the reference Kickstart, the test
+    volume without Picasso96 (wb31.hdf beside --hdf) and Picasso96 2.0 as its drawer, as an LhA archive made by LHa
+    for UNIX, and again as the drawer with only /usr/bin:/bin on PATH and XDFTOOL, ICONTOOL naming missing files:
+    the three images equal by imgcmp.py; the AROS ROM image (no --kickstart, no --p96); the messages of a wrong
+    ROM, a volume without Workbench 3.1 and a Picasso96 drawer without rtg.library; no 4 KB block of the AROS ROM
+    in the Kickstart image or in make's out/HD00_512.hda, none of the Kickstart in the AROS image, the payload's
+    ROM 512 KB (nothing at $E00000) with the Kickstart, 1 MB with the AROS ROM; the Kickstart image boots to
+    Workbench (screen against tests/ref/aosmac) with no serial output"""
+    wb31 = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf')
+    check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
+    ks = os.path.join(BOOT, 'cart', 'ks.rom')
+    tool_sha = re.search(r"^KS_SHA256 = '(\w+)'", open(AOSMAC).read(), re.M).group(1)
+    check(tool_sha == PIN.KS_SHA256, 'Not equal: aosmac.py KS_SHA256 %s and tests/pins.py KS_SHA256 %s' % (tool_sha, PIN.KS_SHA256))
+    for n in NOT_NEEDED:
+        check(not shutil.which(n, path=BARE_PATH), 'Not bare: %s is on %s' % (n, BARE_PATH))
+    check(os.path.exists(LHA), 'Not found: %s (tests/build_lha.sh)' % LHA)
+    with BUILD_LOCK:
+        sh(['make', '-s', '-C', BOOT, '-j8', 'RELEASE=1', 'parts'])
+    arc = os.path.join(d, 'Picasso96.lha')
+    sh([LHA, '-a1q', arc, os.path.basename(P96_DRAWER)], cwd=os.path.dirname(P96_DRAWER))
+    base = ['--kickstart', ks, '--hdf', wb31]
+    a, text = aosmac_image(d, 'drawer', base + ['--p96', P96_DRAWER, '--mac-rom', Q.MAC_ROM])
+    check(re.search(r'qemu-system-m68k -M q800 -m \d+ -bios .*,file=%s,format=raw' % re.escape(a), text),
+          'Not printed: the qemu command (%s)' % text.strip()[-200:])
+    b, _ = aosmac_image(d, 'archive', base + ['--p96', arc])
+    c, _ = aosmac_image(d, 'bare', base + ['--p96', P96_DRAWER], env='bare')
+    for x, what in ((b, 'the LhA archive'), (c, 'the run with a bare PATH')):
+        r = subprocess.run(PY + [os.path.join(HERE, 'imgcmp.py'), a, x, '-q'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        check(r.returncode == 0, 'Not equal: the image of %s (imgcmp: %s)' % (what, r.stdout.strip()[-300:]))
+    n, text = aosmac_image(d, 'aros', ['--hdf', wb31], env='bare')
+    check('the AROS ROM' in text and 'chip set display only' in text, 'Not stated: AROS ROM, chip set display (%s)' % text.strip()[-200:])
+    # messages
+    msgs = []
+    rc, text = aosmac(d, ['--kickstart', AROS_FILES[0], '--hdf', wb31, '--to', d])
+    check(rc == 1 and text.startswith('Not accepted: %s (' % AROS_FILES[0]) and 'Kickstart 3.1 40.063' in text,
+          'Not refused: a wrong ROM (exit %d: %s)' % (rc, text.strip()[-200:]))
+    msgs.append(text.strip())
+    empty = os.path.join(d, 'empty.hdf')
+    sh([XDF, empty, 'create', 'size=4Mi', '+', 'format', 'Empty', 'ffs'])
+    rc, text = aosmac(d, ['--kickstart', ks, '--hdf', empty, '--to', d])
+    check(rc == 1 and text.strip().split('\n')[-1] == 'Not found: Libs/version.library on %s (a Workbench 3.1 System has it)' % empty,
+          'Not refused: a volume without Workbench 3.1 (exit %d: %s)' % (rc, text.strip()[-200:]))
+    msgs.append(text.strip().split('\n')[-1])
+    bad = os.path.join(d, 'Picasso96Install')
+    shutil.copytree(P96_DRAWER, bad)
+    os.remove(os.path.join(bad, 'Libs', 'Picasso96', 'rtg.library'))
+    rc, text = aosmac(d, base + ['--p96', bad, '--to', d])
+    check(rc == 1 and text.strip() == 'Not found: Libs/Picasso96/rtg.library in %s (Picasso96 2.0: its Picasso96Install drawer has it)' % bad,
+          'Not refused: a Picasso96 drawer without rtg.library (exit %d: %s)' % (rc, text.strip()[-200:]))
+    msgs.append(text.strip())
+    shutil.rmtree(bad)
+    with open(os.path.join(d, 'messages.txt'), 'w') as f: f.write('\n'.join(msgs) + '\n')
+    # ROM content
+    for img, what in ((a, 'the Kickstart image'), (os.path.join(OUT, 'HD00_512.hda'), "make's out/HD00_512.hda")):
+        for rf in AROS_FILES:
+            hits = rom_blocks_in(img, rf)
+            check(not hits, 'Not free of the AROS ROM: %s holds %d blocks of %s (first: ROM +$%X at +$%X)'
+                  % (what, len(hits), os.path.basename(rf), hits[0][0], hits[0][1]) if hits else '')
+    check(payload_rom_size(a) == 0x80000, 'Not 512 KB: the ROM in the payload of the Kickstart image ($%X)' % payload_rom_size(a))
+    check(payload_rom_size(os.path.join(OUT, 'HD00_512.hda')) == 0x80000, "Not 512 KB: the ROM in the payload of make's out/HD00_512.hda")
+    hits = rom_blocks_in(n, ks)
+    check(not hits, 'Not free of the Kickstart: the AROS image holds %d blocks of it' % len(hits))
+    check(payload_rom_size(n) == 0x100000, 'Not 1 MB: the ROM in the payload of the AROS image ($%X)' % payload_rom_size(n))
+    ks_in_a = len(rom_blocks_in(a, ks))
+    for p in (b, c, n): os.remove(p)
+    # the Kickstart image boots. Its screen is not tests/ref/release's (looked at, 2026-12-11): MAC0 of the CD
+    # filesystems mounts the boot disk's HFS partition, an "AmigaOS" disk icon above Ram Disk, which prep_hdf's
+    # volume does not have; so a reference of its own, tests/ref/aosmac
+    with Q.Qemu('aosmac', d, scsi(0, a)) as q:
+        wait_screen(args, q, d, 'aosmac', 180)
+        note = screen_check(args, q, d, 'aosmac')
+        text = (q.log('A') + q.log('B')).strip()
+        check(not text, 'Not silent: serial output %r' % text[:80])
+    return ('3 images equal (drawer, LhA archive, bare PATH), %d of the Kickstart\'s blocks in it, no AROS block; AROS image '
+            'without Kickstart blocks; 3 messages; %s' % (ks_in_a, note))
+
+
 AROS_REQ = (102, 136, 187)     # the AROS ROM's title bar of an active window (a system requester's)
 
 
@@ -2637,7 +2792,9 @@ def t_cdfs(args, d):
     """CD0: on the handler of Mac and CD volumes: an ISO 9660 disc with Joliet names made by hdiutil, read in
     full; a second disc and an HFS disc after medium changes; a Mac volume without the WRITE option; CD0:'s
     handler ended (ACTION_DIE), started again by the next use, the HFS disc read again and a medium change
-    followed"""
+    followed. One process serves every mount (macfs/handler.c server): a mount entry with ForceLoad = 1,
+    mounted after the others, loads a copy of the code, which hands its unit to the server and is unloaded;
+    its unit answers ACTION_DIE"""
     t1, t2 = os.path.join(d, 'tree1'), os.path.join(d, 'tree2')
     fs_make_tree(t1, 1); fs_make_tree(t2, 2, many=5)
     cd1, cd2, cd3, mac = (os.path.join(d, n) for n in ('cd1.iso', 'cd2.iso', 'cd3.hda', 'mac.hda'))
@@ -2645,24 +2802,40 @@ def t_cdfs(args, d):
     sh(['hdiutil', 'makehybrid', '-quiet', '-iso', '-joliet', '-iso-volume-name', 'SECOND', '-joliet-volume-name', 'Second', '-o', cd2, t2])
     hfs_image(cd3, 4, 'HFSDisc', [(os.path.join(t1, 'Read Me'), ':Read Me'), (os.path.join(t1, 'big.dat'), ':big.dat')])
     hfs_image(mac, 4, 'Locked', [(os.path.join(t1, 'one'), ':one')])
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'fstest'), 'c/fstest')],
-                   ['fstest TREE CD0: SYS:cd1.txt', 'fstest TREE MAC1: SYS:mac.txt', 'fstest STRESS MAC1:x 1 5',
+    x0 = os.path.join(d, 'X0')
+    with open(x0, 'w') as f:
+        f.write('FileSystem = L:MacFileSystem\nDevice = macscsi.device\nUnit = 11\nFlags = 0\nSurfaces = 1\n'
+                'BlocksPerTrack = 1\nReserved = 0\nLowCyl = 0\nHighCyl = 0\nBuffers = 5\nBufMemType = 0\n'
+                'StackSize = 8192\nPriority = 5\nGlobVec = -1\nDosType = 0x4D414300\nControl = "HFSFIRST"\n'
+                'Activate = 1\nForceLoad = 1\n')
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'fstest'), 'c/fstest'), (x0, 's/X0')],
+                   ['Mount S:X0', 'fstest DIE X0:',
+                    'fstest TREE CD0: SYS:cd1.txt', 'fstest TREE MAC1: SYS:mac.txt', 'fstest STRESS MAC1:x 1 5',
                     'fstest WAIT Second: 120', 'fstest TREE Second: SYS:cd2.txt',
                     'fstest WAIT HFSDisc: 120', 'fstest TREE HFSDisc: SYS:cd3.txt',
                     'fstest DIE CD0:', 'fstest TREE CD0: SYS:cd4.txt', 'fstest WAIT First: 120'])
     fs_install(hdf)
     with Q.Qemu('cdfs', d, fs_args(hdf) + scsi(2, mac, snapshot=False) + cdrom(3, cd1), bios=False, console='A') as q:
+        m = q.wait_log(r'\[fstest\] die X0:: ([^\n]*)', 240)
+        check(m and m.group(1).startswith('done'), 'Not ended: the unit of X0: (ACTION_DIE: %s)' % (m.group(1) if m else 'no answer'))
+        check(q.wait_log(r'\[fs\] copy of the code unloaded', 1), 'Not handed over: the copy X0: loaded (ForceLoad) to the server')
         check(q.wait_log(r'\[fstest\] tree CD0:: \d+ objects, \d+ bytes, 0 problems', 240), 'Not read: the first disc on CD0:')
+        check(q.wait_log(r'\[fs\] L:MacFileSystem\.iso loaded', 1), 'Not loaded: the ISO 9660 back end (L:MacFileSystem.iso) for the first disc')
         check(q.wait_log(r'\[fstest\] not made: MAC1:x \(error 214\)', 60), 'Not refused: a write to a Mac volume without the WRITE option')
         q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd2)
         check(q.wait_log(r'\[fstest\] tree Second:: \d+ objects, \d+ bytes, 0 problems', 200), 'Not read: the second disc after the medium change')
         q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd3)
         check(q.wait_log(r'\[fstest\] tree HFSDisc:: \d+ objects, \d+ bytes, 0 problems', 200), 'Not read: the HFS disc after the medium change')
+        iso = re.findall(r'\[fs\] L:MacFileSystem\.iso (loaded|unloaded)', q.log())
+        check(iso[-1:] == ['unloaded'], 'Not unloaded: the ISO 9660 back end while the HFS disc is in the drive (%s)' % ', '.join(iso))
         m = q.wait_log(r'\[fstest\] die CD0:: ([^\n]*)', 60)
         check(m and m.group(1).startswith('done'), 'Not ended: the handler of CD0: (ACTION_DIE: %s)' % (m.group(1) if m else 'no answer'))
         check(q.wait_log(r'\[fstest\] tree CD0:: \d+ objects, \d+ bytes, 0 problems', 120, start=m.end()), 'Not read: the HFS disc on the handler started again')
         q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd1)
-        check(q.wait_log(r'\[fstest\] found: First:', 200), 'Not followed: a medium change on the handler started again')
+        m = q.wait_log(r'\[fstest\] found: First:', 200)
+        check(m, 'Not followed: a medium change on the handler started again')
+        iso = re.findall(r'\[fs\] L:MacFileSystem\.iso (loaded|unloaded)', q.log()[:m.start()])
+        check(iso[-1:] == ['loaded'], 'Not loaded again: the ISO 9660 back end for the first disc (%s)' % ', '.join(iso))
         time.sleep(2)
         no_bad(q)
     fs_same(fs_host_tree(t1, False), fs_listing(fs_get(hdf, d, 'cd1.txt'), False), 'the first disc (Joliet names, checksums)')
@@ -2671,7 +2844,7 @@ def t_cdfs(args, d):
     fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd3.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc')
     fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd4.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc on the handler started again')
     fs_same({'one': h['one']}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'mac.txt'), False).items() if not k.startswith('Desktop')}, 'the Mac volume')
-    return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again'
+    return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again, a loaded copy handed over, the ISO 9660 back end loaded %d times and unloaded while not used' % iso.count('loaded')
 
 
 def t_macvol(args, d):
@@ -2689,7 +2862,8 @@ def t_macvol(args, d):
                     'Protect MAC1:cmd/C/Dir +s', 'Filenote MAC1:cmd/C/List "a comment"', 'Filenote MAC1:cmd/C/Sort "TEXT/ttxt"',
                     'Rename MAC1:cmd/C/Type MAC1:cmd/Typ2', 'Copy MAC1:cmd/C RAM:back ALL CLONE QUIET',
                     'Copy SYS:C/Dir MAC1:cmd/C/Sort.rsrc', 'Relabel MAC1: Changed',
-                    'fstest TREE SYS:C SYS:c.txt', 'fstest TREE RAM:back SYS:back.txt', 'fstest STRESS MAC1:stress 5 600'])
+                    'fstest TREE SYS:C SYS:c.txt', 'fstest TREE RAM:back SYS:back.txt', 'fstest STRESS MAC1:stress 5 600',
+                    'Rename L:MacFileSystem.hfsplus L:MacFileSystem.hfsplus-gone', 'fstest DIE MAC2:', 'FailAt 21', 'fstest WAIT MAC2: 5'])
     fs_install(hdf, '--write')
     with Q.Qemu('macvol', d, fs_args(hdf) + scsi(2, hfs, snapshot=False) + scsi(4, hfsp), bios=False, console='A') as q:
         check(q.wait_log(r'\[fstest\] tree MAC2:: \d+ objects, \d+ bytes, 0 problems', 240), 'Not read: the HFS+ volume')
@@ -2699,6 +2873,15 @@ def t_macvol(args, d):
         check(m and m.group(1) == 'passed', 'Not passed: random operations on the HFS volume (%s)' %
               ' / '.join(re.findall(r'\[fstest\] (?:MISMATCH|not)[^\n]*', q.log())[:3]))
         st = re.search(r'\[fstest\] stress: (\d+) operations, 0 mismatches, (\d+) files', q.log())
+        # the HFS+ back end's load file gone: MAC2:'s unit ended (the back end unloaded with its last volume), and
+        # started again by the next use it finds no back end for its volume and mounts none
+        m = q.wait_log(r'\[fstest\] die MAC2:: ([^\n]*)', 60)
+        check(m and m.group(1).startswith('done'), 'Not ended: the unit of MAC2: (ACTION_DIE: %s)' % (m.group(1) if m else 'no answer'))
+        hp = re.findall(r'\[fs\] L:MacFileSystem\.hfsplus (loaded|unloaded)', q.log())
+        check(hp == ['loaded', 'unloaded'], 'Not loaded once and unloaded with its volume: the HFS+ back end (%s)' % ', '.join(hp))
+        check(q.wait_log(r'\[fstest\] not found: MAC2:', 60, start=m.end()), 'Mounted: MAC2: without the HFS+ back end')
+        check(re.search(r'\[fs\] L:MacFileSystem\.hfsplus not loaded: volume not mounted', q.log()[m.end():]),
+              'Not said: the HFS+ back end missing (console line)')
         time.sleep(2)
         no_bad(q)
     fs_same(fs_host_tree(tree, True), fs_listing(fs_get(hdf, d, 'hfsp.txt')), 'the HFS+ volume (names, checksums, resource fork)')
@@ -2721,7 +2904,7 @@ def t_macvol(args, d):
     check(int(m.group(1)) == c['Dir'][2] and int(m.group(2)) == c['Sort'][2], 'Not written: the resource fork of C/Sort as Sort.rsrc (%s bytes)' % m.group(1))
     out = sh([os.path.join(OUT, 'macfs', 'host-' + platform.machine(), 'fstool'), hfs, 'check', 'stress'])
     check('all equal' in out, 'Not equal: the stress manifest read back on the host (%s)' % out.strip()[-200:])
-    return 'HFS+ read with equal checksums and resource fork; HFS: Copy CLONE both ways equal, notification, resource fork, Relabel, %s random operations (%s files), %s' % (st.group(1), st.group(2), fsck)
+    return 'HFS+ read with equal checksums and resource fork, its back end loaded and unloaded, missing: not mounted; HFS: Copy CLONE both ways equal, notification, resource fork, Relabel, %s random operations (%s files), %s' % (st.group(1), st.group(2), fsck)
 
 
 VENV_PY = os.path.join(os.path.dirname(XDF), 'python')
@@ -3397,7 +3580,7 @@ def t_ramfree(args, d):
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
          ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
-         ('release', 'rom', t_release), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
+         ('release', 'rom', t_release), ('aosmac', 'rom', t_aosmac), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
          ('profiles', 'rom', t_profiles), ('paula', 'rom', t_paula),
@@ -3478,7 +3661,7 @@ def main():
                     res = ('FAIL', str(e))
                 except Exception as e:
                     res = ('FAIL', 'Not completed: %s' % e)
-                if res[0] == 'FAIL' and path == 'rom' and name != 'release' and not stage2_seen(d):
+                if res[0] == 'FAIL' and path == 'rom' and name not in ('release', 'aosmac') and not stage2_seen(d):
                     res = ('START', 'Not started: no stage 2 line on the serial port (Mac ROM start; %s)' % res[1])
                 if res[0] == 'PASS' or attempt == args.retries: break
                 first = first or res[1]
