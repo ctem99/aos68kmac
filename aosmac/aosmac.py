@@ -22,7 +22,7 @@ usage: aosmac build [--kickstart ROM] --hdf HDF [--p96 ARCHIVE_OR_DRAWER] [--mac
                the tool runs from the source.
 
 The volume copy gets the port's Amiga parts, as the install scripts put them on a volume (boot/amiga/install.py:
-C:ShutDown, C:Floppy, C:LoadRecords and their Workbench tools; boot/cdfs/install.py: L:MacFileSystem and the
+C:ShutDown, C:Floppy, C:LoadRecords and their Workbench tools; boot/cdfs/install.py: L:MacFileSystem with L:MacFileSystem.hfsplus and .iso, and the
 DEVS:DOSDrivers entries CD0 and MAC0-MAC3; boot/p96/install.py with --p96: Picasso96 2.0 and Mac.card); every date
 written on it is the volume's own last-change date (amivol.py fixed_dates), so the same inputs give the same bytes
 apart from the dates of the HFS boot volume (tests/imgcmp.py). Then one image as "make single" makes it
@@ -60,7 +60,8 @@ WB31_FILES = [('Libs/version.library', 'version 40'), ('C/LoadWB', 'load file'),
               ('System/NoFastMem.info', 'icon'), ('Devs/DOSDrivers/PIPE.info', 'icon')]
 # the compiled parts (Makefile PARTS, "make RELEASE=1 parts")
 PART_FILES = ['macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'hwtest/hwtest.img',
-              'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem']
+              'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem', 'macfs/MacFileSystem.hfsplus',
+              'macfs/MacFileSystem.iso']
 DEFAULT_NAME = 'HD00_512.hda'
 BLUESCSI_NAME_MAX = 64       # bluescsi.com/docs/Usage (2026-12-11): longer file names are refused
 B = 512

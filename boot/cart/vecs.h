@@ -161,7 +161,7 @@ extern u32 cpu_attn_real, cc_allow, cc_orig;
 extern const u8 cpu_cache_default[7];
 void cc_hook(void);
 
-#define BLOG_SIZE 32768                 /* RAM log ring (vecs.c blog_put, bootlog.c), power of 2; must match cart/link.ld */
+#define BLOG_SIZE 32768                 /* RAM log ring (vecs.c blog_put, bootlog.c), power of 2; must match cart/link.ld BLOG_RING (0, no ring, in RELEASE=1) */
 /* Debug console (vecs.c). RELEASE: each call reduces to the evaluation of its arguments, so no log
  * text reaches the binary. */
 #ifdef RELEASE

@@ -1,5 +1,6 @@
-# Filesystem handler for Mac and CD volumes (README.md "Filesystem handler"): ../out/macfs/MacFileSystem,
-# one hunk with RELOC32 (macfs.ld, p96/elf2hunk.py). "make host": ../out/macfs/host-<arch>/fstool, the same volume layer
+# Filesystem handler for Mac and CD volumes (README.md "Filesystem handler"): ../out/macfs/MacFileSystem and its
+# back ends in load files of their own, MacFileSystem.hfsplus and MacFileSystem.iso (becalls.h), each one hunk
+# with RELOC32 (macfs.ld, p96/elf2hunk.py). "make host": ../out/macfs/host-<arch>/fstool, the same volume layer
 # and back ends on disk images of the host (tests).
 CC      = m68k-elf-gcc
 LD      = m68k-elf-ld
@@ -14,9 +15,10 @@ NDK     = -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign -Wno-in
 LHFS    = block btree data file hfs low medium node record volume version
 LHFSFL  = -Ilibhfs -w
 HFSPFL  = -Ihfsplus -w '-D__KERNEL_RCSID(a,b)='
-OBJ     = $(O)/start.o $(O)/handler.o $(O)/vfs.o $(O)/charset.o $(O)/be_hfs.o $(O)/be_hfsp.o $(O)/be_iso.o $(O)/libc.o \
-          $(patsubst %,$(O)/lh_%.o,$(LHFS)) $(O)/hp_libhfs.o $(O)/hp_unicode.o
-all: $(O)/MacFileSystem
+OBJ     = $(O)/start.o $(O)/handler.o $(O)/vfs.o $(O)/charset.o $(O)/be_hfs.o $(O)/libc.o $(patsubst %,$(O)/lh_%.o,$(LHFS))
+HFSPOBJ = $(O)/bemod_hfsp.o $(O)/be_hfsp.o $(O)/hp_libhfs.o $(O)/hp_unicode.o
+ISOOBJ  = $(O)/bemod_iso.o $(O)/be_iso.o
+all: $(O)/MacFileSystem $(O)/MacFileSystem.hfsplus $(O)/MacFileSystem.iso
 
 $(O):
 	mkdir -p $(O)
@@ -38,6 +40,10 @@ $(O)/be_hfsp.o: CF = '-D__KERNEL_RCSID(a,b)=' $(OPT_HFSP)
 $(O)/be_iso.o: CF = $(OPT_ISO)
 $(O)/lh_%.o: CF = $(LHFSFL) $(OPT_HFS)
 $(O)/hp_%.o: CF = $(HFSPFL) $(OPT_HFSP)
+$(O)/bemod_hfsp.o: CF = -DBE_KIND=BE_HFSP -DBE_OPS=hfsp_ops
+$(O)/bemod_iso.o: CF = -DBE_KIND=BE_ISO -DBE_OPS=iso_ops
+$(O)/bemod_%.o: bemod.c $(O)/bemod_%.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
 $(O)/%.o: %.S $(O)/%.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
 $(O)/%.o: %.c $(O)/%.o.cmd | $(O)
@@ -51,6 +57,17 @@ $(O)/MacFileSystem: $(OBJ) macfs.ld ../p96/elf2hunk.py
 	$(LD) -q --gc-sections -e _start -T macfs.ld -o $(O)/macfs.elf $(OBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	python3 -I ../net/chkops.py $(O)/macfs.elf
 	python3 -I ../p96/elf2hunk.py $(O)/macfs.elf $@ > /dev/null
+
+# a back end's load file: its objects and libgcc, nothing of the core (what it takes from there goes through the
+# call table, bemod.c: a name of the core it calls otherwise stops the link)
+$(O)/MacFileSystem.hfsplus: $(HFSPOBJ) macfs.ld ../p96/elf2hunk.py
+	$(LD) -q --gc-sections -e _start -T macfs.ld -o $(O)/hfsplus.elf $(HFSPOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	python3 -I ../net/chkops.py $(O)/hfsplus.elf
+	python3 -I ../p96/elf2hunk.py $(O)/hfsplus.elf $@ > /dev/null
+$(O)/MacFileSystem.iso: $(ISOOBJ) macfs.ld ../p96/elf2hunk.py
+	$(LD) -q --gc-sections -e _start -T macfs.ld -o $(O)/iso.elf $(ISOOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	python3 -I ../net/chkops.py $(O)/iso.elf
+	python3 -I ../p96/elf2hunk.py $(O)/iso.elf $@ > /dev/null
 
 # host tool: cc of the host, its own C library; objects and fstool in host-<arch>, one per host architecture
 # (records: the host cc's version, HOSTCF and the object's CF)

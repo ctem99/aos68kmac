@@ -10,7 +10,8 @@ Commands: ../README.md "Release".
   cart/devices/, the Early Startup Control glue) and Mac.card reduces to the evaluation of its
   arguments, so no log text is in the binaries; RTGINFO[8]/[9] (console entry points for Mac.card and
   the bench programs) are 0. Kept: RomTag names and IDs, menu texts, device names. The Mac boot
-  blocks get the standard file names (stage1.S). No RAM log.
+  blocks get the standard file names (stage1.S). No RAM log: the ring is not linked (cart/link.ld BLOG_RING 0),
+  its 32 KB are fast RAM with the cartridge's idle pages (memory.md "Memory layout").
 - Every build, not only -DRELEASE: no project name on the Amiga side (user, 2026-12-11): RomTag "machw"
   for the cartridge, "Mac devices" interrupt, "Fast Memory" memory list name, "Boot settings (Early
   Startup Control)" settings tag, partition and HFS volume names "AmigaOS" / "AmigaOS Boot" (mkimage.py;
@@ -41,7 +42,7 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
 - --p96: Picasso96 2.0 as its LhA archive (aosmac/lzh.py: header levels 0-2, -lh0-, -lh4- to -lh7-, CRC-16 checked)
   or a drawer (its Picasso96Install drawer or one above it); the files of p96/install.py P96_FILES, rtg.library 40.
   Without it the image has the chip set display only.
-- The copy gets amiga/install.py's ShutDown, Floppy and LoadRecords, cdfs/install.py's MacFileSystem (CD0, MAC0-MAC3)
+- The copy gets amiga/install.py's ShutDown, Floppy and LoadRecords, cdfs/install.py's MacFileSystem with its back ends MacFileSystem.hfsplus and .iso (CD0, MAC0-MAC3)
   and with --p96 p96/install.py's Picasso96 2.0 and Mac.card, as mkcd.py add_tools does, without
   diskimage/install.py. Every date written on it is the volume's last-change date (amivol.py fixed_dates), so the
   same inputs give the same image apart from the HFS boot volume's dates (tests/imgcmp.py).
