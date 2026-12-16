@@ -1321,8 +1321,8 @@ static COLD int boot_tables(struct mm_rec *r)
 	return 0;
 }
 
-/* Pages of the block given to fast RAM at the first start of a Mac boot (memmap.h mm_give, give[]): the Kickstart pages
- * of the modules romdev.c switches off (romdev_patch's pages) and the boot tables, lent when exec's GoAway, the end of
+/* Pages of the block given to fast RAM at the first start of a Mac boot (memmap.h mm_give, give[]): the cartridge's idle
+ * pages (idle_pages), the Kickstart pages of the modules romdev.c switches off (romdev_patch's pages) and the boot tables, lent when exec's GoAway, the end of
  * ColdReboot and of CrashReset (a dead-end Alert()), is cart.S goaway (patch_goaway; not the AROS ROM), which builds
  * them again first (boot_rebuild). The layout record takes them, from which resident init builds the full tables and
  * fast RAM (add_fast_ram) and a relayout its boot tables; the boot tables are built again from it at once, with the
@@ -1332,6 +1332,16 @@ static COLD int boot_tables(struct mm_rec *r)
  * keep read only up to the reset; exec's first write to a page with nothing behind it, "move.b #1,$DA8000", comes
  * after the sum and after this hook). */
 static const char give_noroom[] = "[vecs] no extent left: pages kept";
+/* The cartridge's idle pages, given beside them: the whole pages from the end of vbr_tab's page up to .hibss ($F4D000),
+ * which hold nothing (cart/link.ld: below them the image, the data copy, the RAM log ring (none in a RELEASE=1 build),
+ * the crash record and the pages of $BFF000 and vbr_tab, which keep their places). Taken from the link.ld symbols, so
+ * the count follows the cartridge's size; the link-time room (cart_room, make layouttest's floor) stays the
+ * cartridge's, given back at run time only. Under the AROS ROM too: nothing in them at a ColdReboot either. */
+static COLD void idle_pages(u32 *pages)
+{
+	u32 i = ((u32)vbr_tab + 0x1000 - MM_BLOCK) >> 12, e = ((u32)hibss - MM_BLOCK) >> 12;
+	for (; i < e; i++) pages[i >> 5] |= 1u << (i & 31);
+}
 static COLD void give_pages(const u32 *pages)
 {
 	struct mm_rec *r = MREC;
@@ -1507,7 +1517,7 @@ COLD void vecs_early(void)
 			puts_("[vecs] ColdReboot/CrashReset: IPL 7, data cache pushed and off before RESET\n");
 			pg[MM_LENT_PG / 32] |= MM_LENT_BITS;
 		}
-		if (!cart_restart && MREC->magic == MM_MAGIC) give_pages(pg);
+		if (!cart_restart && MREC->magic == MM_MAGIC) { idle_pages(pg); give_pages(pg); }
 		/* the AROS ROM ("AROS" at $F80018; stage 2 changed its code, stage2.c aros_fix): SERDATR with TBE and TSRE (Paula
 		 * at rest), as its DebugPutChar polls TBE before each character from its first line on */
 		if (aros) *(volatile u16 *)0x00DFF018 = 0x3800;
@@ -1909,7 +1919,11 @@ static COLD void add_fast_ram(void)
 			u32 s = r->x[i].log > MM_KS ? r->x[i].log : MM_KS;
 			mi_part(r->x[i].phys + (s - r->x[i].log), r->x[i].phys + r->x[i].len, MI_KICKSTART);
 		}
-	mi_part(b, MM_BPHYS(r, MM_BOOT_TAB), MI_EXTENSION);
+	for (i = 0; i < r->n; i++)                       /* the extension: the block below the boot tables, but its pages given */
+		if (r->x[i].kind == MMX_BLOCK && r->x[i].log < MM_BOOT_TAB) {
+			u32 e = r->x[i].log + r->x[i].len;
+			mi_part(r->x[i].phys, r->x[i].phys + ((e < MM_BOOT_TAB ? e : MM_BOOT_TAB) - r->x[i].log), MI_EXTENSION);
+		}
 	mi_part(MM_BPHYS(r, lent_w ? MM_FULL_TAB : MM_BOOT_TAB), MM_BPHYS(r, MM_HANDOFF), MI_MMU);
 	mi_part(MM_BPHYS(r, MM_HANDOFF), MM_BPHYS(r, MM_KS), MI_HANDOFF);
 	mi_phys(EXT_LO, EXT_LO + ext, MI_FAST);

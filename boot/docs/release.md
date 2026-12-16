@@ -10,7 +10,8 @@ Commands: ../README.md "Release".
   cart/devices/, the Early Startup Control glue) and Mac.card reduces to the evaluation of its
   arguments, so no log text is in the binaries; RTGINFO[8]/[9] (console entry points for Mac.card and
   the bench programs) are 0. Kept: RomTag names and IDs, menu texts, device names. The Mac boot
-  blocks get the standard file names (stage1.S). No RAM log.
+  blocks get the standard file names (stage1.S). No RAM log: the ring is not linked (cart/link.ld BLOG_RING 0),
+  its 32 KB are fast RAM with the cartridge's idle pages (memory.md "Memory layout").
 - Every build, not only -DRELEASE: no project name on the Amiga side (user, 2026-12-11): RomTag "machw"
   for the cartridge, "Mac devices" interrupt, "Fast Memory" memory list name, "Boot settings (Early
   Startup Control)" settings tag, partition and HFS volume names "AmigaOS" / "AmigaOS Boot" (mkimage.py;

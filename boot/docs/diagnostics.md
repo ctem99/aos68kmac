@@ -529,4 +529,6 @@ The cartridge keeps its console text (without CRs, whether or not the serial con
 before the startup-sequence; it starts the process "Boot log", which rewrites S:Boot.log every 2 s
 while the log grows, until 10 s after the Workbench process exists (at most 180 s). No requester
 while S: is not there (pr_WindowPtr -1). No script or file on the disk is needed. Ring overflow
-keeps the last 32 KB.
+keeps the last 32 KB. A RELEASE=1 build links without the ring (cart/link.ld BLOG_RING 0; the link stops if an
+object names blog_buf): its crash entries and Diagnostics.txt say "Not recorded: RAM log (release build)", and
+the 32 KB are fast RAM (memory.md "Memory layout").
