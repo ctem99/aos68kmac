@@ -13,6 +13,7 @@
 #   qemu-coreaudio-volume.patch   sound output at QEMU_AUDIO_VOLUME per cent (default 0: silent; sound is checked from WAV captures)
 #   qemu-esp-pdma-stall.patch     pseudo-DMA stalls with bus errors (sysbus-esp.pdma-stall; test pdmafault); bus error SSW from 0
 #   qemu-m68k-tlb-modified.patch  68040: a write after a read sets the page descriptor's M bit (issue 3486; test traps)
+# QEMU_PATCHES="<patch> ..." (empty: none) builds with only those, into the PREFIX given (not the default).
 # The source tarball is fetched once into PREFIX/src and checked against SHA below. Build tree:
 # PREFIX/build; the record of the build (version, tarball, patches with their sha256, the binary's sha256):
 # PREFIX/BUILD.txt, which tests/pins.py checks at every start of tests/run.py.
@@ -26,6 +27,15 @@ URL=https://download.qemu.org/qemu-$VER.tar.xz
 PATCHES="qemu-m68k-movec-68040.patch qemu-m68k-fsave.patch qemu-darwin-poll.patch qemu-scsi-daynaport.patch qemu-bluescsi-toolbox.patch qemu-macfb-dafb-base.patch qemu-coreaudio-volume.patch qemu-esp-pdma-stall.patch qemu-m68k-tlb-modified.patch"
 case $(uname -m) in arm64) DEFPREFIX=/Volumes/osport/common/qemu-aos-arm64 ;; *) DEFPREFIX=/Volumes/osport/common/qemu-aos ;; esac
 PREFIX=${1:-$DEFPREFIX}
+# QEMU_PATCHES set (empty: stock qemu): only those patches, in that order, and only into a PREFIX of its own, never
+# the default one tests/qemu.py runs (../aosmac/README.md "qemu": the patches the tool's image needs)
+if [ -n "${QEMU_PATCHES+set}" ]; then
+	if [ $# -lt 1 ] || [ "$(cd "$PREFIX" 2>/dev/null && pwd -P)" = "$(cd "$DEFPREFIX" 2>/dev/null && pwd -P)" ]; then
+		echo "Not built: QEMU_PATCHES needs a PREFIX of its own ($DEFPREFIX is the project's build)" >&2
+		exit 1
+	fi
+	PATCHES=$QEMU_PATCHES
+fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 JOBS=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
 if [ -z "${PYTHON:-}" ]; then
