@@ -61,6 +61,13 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              bench/check_shrtest.py
   release    rom: make RELEASE=1 (binaries and the single image pass the trace scan, tests/scan.py), the
              image boots to Workbench (screen against tests/ref/release) with no serial output
+  aosmac     rom: the image tool (aosmac/aosmac.py build) on make RELEASE=1 parts, the reference Kickstart, the
+             test volume without Picasso96 (wb31.hdf beside --hdf) and Picasso96 2.0 as a drawer, as an LhA archive
+             (LHa for UNIX, tests/build_lha.sh) and with a bare PATH: equal images (tests/imgcmp.py); the AROS ROM
+             image; the messages of a wrong ROM, a volume without Workbench 3.1, a missing Picasso96 file; no part of
+             the AROS ROM in the Kickstart image or out/HD00_512.hda, none of the Kickstart in the AROS image; the
+             Kickstart image boots to Workbench (tests/ref/aosmac: an "AmigaOS" disk icon, MAC0, more than
+             tests/ref/release), no serial output
   hwprobe    rom: bench/hwprobe SYSTEM, CART, TEST, SCSI, DAFB and DISPLAY50 reports in S:Probe
   profile    rom: P held during the stage 2 countdown: Mac profile.txt/.bin on the HFS partition
   crash      rom: bench/crashtest: six crash report entries (four at once, one an access fault loop given
@@ -1589,11 +1596,18 @@ def t_beam(args, d):
     frame, and the highest line VPOSR/VHPOSR showed the last; the frame rate and the lines a second against timer.device's E-clock
     within 1 % (a colour clock 50/227 VIA clocks, 783360 Hz; under qemu -icount, two runs within 0.02 %); VERTB once a
     frame; V9 and V10 where the frame reaches them. The copper list of the Multiscan phase waits past line 255 for line
-    $40 there (320) and raises COPER: seen there in at least 50 frames, never elsewhere in a frame"""
+    $40 there (320) and raises COPER: seen there in at least 50 frames, never elsewhere in a frame. First the beam
+    the system sets, as found, on the test volume with Devs/Monitors/NTSC: the Workbench on the Mac.card has the
+    View's monitor Mac:640x480 (rtg.library's, BeamCon0 $0000) and NTSC's 262 lines, as WinUAE 6.1.0 gives for
+    Picasso96 2.0 with an RTG screen in front (docs/cartridge.md "The beam"); a default-monitor screen in front has
+    pal.monitor and 312 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'beamtest'), 'c/beamtest')], ['Run >NIL: beamtest'])
+    check(re.search(r'(?m)^\s*NTSC\s', sh([XDF, hdf, 'list', 'Devs/Monitors'])), 'Not on the volume: Devs/Monitors/NTSC')
     # phase: (lines a frame, colour clocks a line, the highest line at least (V9, V10))
     want = {'pal': (312, 227, 0), 'ms': (525, 114, 512), 'aa': (506, 122, 256), 'v10': (1101, 114, 1024),
-            'ntsc': (262, 227, 0), 'lace': (263, 227, 0), 'back': (312, 227, 0)}
+            'ntsc': (262, 227, 0), 'lace': (263, 227, 0), 'back': (312, 227, 0), 'wb': (262, 227, 0), 'chip': (312, 227, 0)}
+    # the phases measured as found: graphics' VERTB server takes VERTB, so it is not counted there
+    mon = {'wb': ('Mac:640x480', 0x0000), 'chip': ('pal.monitor', 0x0020)}
     rx = r'\[beamtest\] (\w+): E-clock (\d+) of (\d+) Hz, lines (\d+) in (\d+) new frames, VERTB (\d+), highest line (\d+)'
     # qemu -icount as the speed test (SPEED_ICOUNT): virtual time from the instructions run, so a host busy with other
     # qemu runs holds no tick back (on the host clock the E-clock rates came out 18-23 % off beside other runs)
@@ -1602,18 +1616,29 @@ def t_beam(args, d):
         log = q.log()
         got = {m.group(1): [int(x) for x in m.groups()[1:]] for m in re.finditer(rx, log)}
         check(set(got) == set(want), 'Not measured: phases %s' % sorted(set(want) - set(got)))
+        m = re.search(r'\[beamtest\] start: BEAMCON0 \$(\w+), DisplayFlags \$(\w+), system_bplcon0 \$(\w+)', log)
+        check(m, 'Not printed: the start line')
+        check(m.group(2) == '0014' and m.group(3) == '0200', 'Not $0014 and $0200: DisplayFlags and system_bplcon0 '
+              '($%s, $%s; GENLOC $0002 and ERSY $0002: a genlock found; TODA_SAFE $0008: CIA-A TOD ran with ERSY set)'
+              % (m.group(2), m.group(3)))
+        for ph, (mn, bc) in mon.items():
+            mm = re.search(r'\[beamtest\] %s: monitor (.*), BeamCon0 \$(\w+)' % ph, log)
+            check(mm and mm.group(1) == mn and int(mm.group(2), 16) == bc, 'Not %s with BeamCon0 $%04X: the View\'s monitor '
+                  'in phase %s (%s)' % (mn, bc, ph, mm.group(0) if mm else 'not printed'))
         out = []
         for ph, (lines, hcc, vmin) in want.items():
             e, hz, tod, n, vb, top = got[ph]
             lq = hcc * 12800 // 227                       # VIA clocks x 256 a line (vecs.c beam_set)
             secs = e / hz
             rate, rate_want, lpf = n / secs, 783360 * 256 / (lines * lq), tod / max(n, 1)
-            check(n >= 50 and abs(lpf - lines) <= 0.5, 'Not %d: lines a frame in phase %s by CIA-B TOD (%d in %d frames)' % (lines, ph, tod, n))
+            # as found, graphics' vertical blank server sets CIA-B TOD to the line each frame (graphics/c/misc.asm
+            # _vbasm, "start timer"): the lines come from the highest line and the frame rate there
+            check(n >= 50 and (ph in mon or abs(lpf - lines) <= 0.5), 'Not %d: lines a frame in phase %s by CIA-B TOD (%d in %d frames)' % (lines, ph, tod, n))
             check(top == lines - 1 and top >= vmin, 'Not %d: the highest line in phase %s (%d)' % (lines - 1, ph, top))
             check(abs(rate / rate_want - 1) <= 0.01, 'Not %.2f Hz: frames in phase %s (%.2f Hz by the E-clock)' % (rate_want, ph, rate))
-            check(abs(tod / secs / (rate_want * lines) - 1) <= 0.01, 'Not %.0f: lines a second by CIA-B TOD in phase %s (%.0f)' % (rate_want * lines, ph, tod / secs))
-            check(n - 2 <= vb <= n + 1, 'Not one a frame: VERTB in phase %s (%d times in %d new frames)' % (ph, vb, n))
-            out.append('%s %.2f lines %.2f Hz top %d' % (ph, lpf, rate, top))
+            check(ph in mon or abs(tod / secs / (rate_want * lines) - 1) <= 0.01, 'Not %.0f: lines a second by CIA-B TOD in phase %s (%.0f)' % (rate_want * lines, ph, tod / secs))
+            check(ph in mon or n - 2 <= vb <= n + 1, 'Not one a frame: VERTB in phase %s (%d times in %d new frames)' % (ph, vb, n))
+            out.append('%s %s %.2f Hz top %d' % (ph, 'as found' if ph in mon else '%.2f lines' % lpf, rate, top))
         m = re.search(r'\[beamtest\] copper: COPER at line 320 (\d+) times, elsewhere (\d+), across frames (\d+)', log)
         check(m, 'Not run: the copper phase')
         cin, cout, cx = (int(x) for x in m.groups())
@@ -1763,6 +1788,152 @@ def t_release(args, d):
         text = (q.log('A') + q.log('B')).strip()
         check(not text, 'Not silent: serial output %r' % text[:80])
     return 'trace scan clean, no serial output, ' + note
+
+
+# ---- the image tool (aosmac/aosmac.py)
+AOSMAC = os.path.join(os.path.dirname(BOOT), 'aosmac', 'aosmac.py')
+P96_DRAWER = os.environ.get('P96_INSTALL', '/Volumes/osport/resources/soft/amigaos/m68k/Picasso96-2.0/Picasso96Install')
+# LHa for UNIX (tests/build_lha.sh), one build per host architecture: it makes the test's LhA archive (the host's
+# Homebrew lha is Lhasa, which makes none)
+LHA = os.environ.get('LHA', '/Volumes/osport/common/lha%s/bin/lha' % ('-arm64' if platform.machine() == 'arm64' else ''))
+AROS_FILES = [os.path.join(BOOT, 'rom', 'aros', n) for n in ('aros-rom.bin', 'aros-ext.bin')]
+# the programs the image build once called or could call: none may be needed (aosmac.py: everything in process)
+BARE_PATH = '/usr/bin:/bin'
+NOT_NEEDED = ('hformat', 'hcopy', 'hmount', 'xdftool', 'icontool', 'm68k-elf-objdump', 'lha')
+BARE_ENV = {'PATH': BARE_PATH, 'XDFTOOL': '/nonexistent/xdftool', 'ICONTOOL': '/nonexistent/icontool'}
+ROM_WIN = 32           # rom_blocks_in: the bytes compared at each probe
+
+
+def aosmac(d, args, env=None):
+    """the tool from the source, under the amitools venv's python; (exit status, output)"""
+    e = dict(BARE_ENV, HOME=d) if env == 'bare' else None
+    r = subprocess.run([VENV_PY, '-I', AOSMAC, 'build'] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       text=True, env=e)
+    return r.returncode, r.stdout
+
+
+def aosmac_image(d, sub, args, env=None):
+    out = os.path.join(d, sub)
+    os.makedirs(out, exist_ok=True)
+    rc, text = aosmac(d, args + ['--to', out], env)
+    with open(os.path.join(d, sub + '.txt'), 'w') as f: f.write(text)
+    check(rc == 0, 'Not built: image %s (aosmac exit %d: %s)' % (sub, rc, text.strip()[-300:]))
+    return os.path.join(out, 'HD00_512.hda'), text
+
+
+def rom_blocks_in(image, rom_path):
+    """the 4 KB blocks of the ROM file found anywhere in the image file, as [(ROM offset, image offset)]; blocks
+    that are one byte value repeated left out. A block at image offset X covers the whole window of ROM_WIN bytes
+    at the multiple of 2048 in [X, X + 2048), so the image is probed there only: each such window that is not one
+    byte value is looked up among the ROM's windows at every offset, and each hit confirmed on the whole block."""
+    rom = open(rom_path, 'rb').read()
+    flat = lambda b: b.count(b[:1]) == len(b)
+    blocks = [o for o in range(0, len(rom), 4096) if not flat(rom[o:o + 4096])]
+    at = {}
+    for o in blocks:
+        for r in range(o, o + 4096 - ROM_WIN + 1):
+            w = rom[r:r + ROM_WIN]
+            if not flat(w): at.setdefault(w, []).append(r)
+    img = open(image, 'rb').read()
+    found = set()
+    for p in range(0, len(img) - ROM_WIN + 1, 2048):
+        for r in at.get(img[p:p + ROM_WIN], ()):
+            o = r - r % 4096
+            x = p - (r - o)
+            if x >= 0 and img[x:x + 4096] == rom[o:o + 4096]: found.add((o, x))
+    return sorted(found)
+
+
+def payload_rom_size(image):
+    """the ROM size stage 2 is given in the image's payload (stage2.S header +24: 512 KB = the Kickstart at
+    $F80000 alone; 1 MB = an extension image after it, which stage 2 maps at $E00000, stage2.c)"""
+    with open(image, 'rb') as f:
+        for i in range(1, 64):
+            f.seek(i * 512)
+            e = f.read(512)
+            if e[:2] != b'PM': break
+            if e[48:61] == b'AOS31_Payload':
+                f.seek(struct.unpack_from('>I', e, 8)[0] * 512)
+                return struct.unpack_from('>I', f.read(64), 24)[0]
+    raise Fail('Not found: the AOS31_Payload partition of %s' % image)
+
+
+def t_aosmac(args, d):
+    """the image tool (aosmac/aosmac.py) from the source on the RELEASE=1 parts: the reference Kickstart, the test
+    volume without Picasso96 (wb31.hdf beside --hdf) and Picasso96 2.0 as its drawer, as an LhA archive made by LHa
+    for UNIX, and again as the drawer with only /usr/bin:/bin on PATH and XDFTOOL, ICONTOOL naming missing files:
+    the three images equal by imgcmp.py; the AROS ROM image (no --kickstart, no --p96); the messages of a wrong
+    ROM, a volume without Workbench 3.1 and a Picasso96 drawer without rtg.library; no 4 KB block of the AROS ROM
+    in the Kickstart image or in make's out/HD00_512.hda, none of the Kickstart in the AROS image, the payload's
+    ROM 512 KB (nothing at $E00000) with the Kickstart, 1 MB with the AROS ROM; the Kickstart image boots to
+    Workbench (screen against tests/ref/aosmac) with no serial output"""
+    wb31 = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf')
+    check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
+    ks = os.path.join(BOOT, 'cart', 'ks.rom')
+    tool_sha = re.search(r"^KS_SHA256 = '(\w+)'", open(AOSMAC).read(), re.M).group(1)
+    check(tool_sha == PIN.KS_SHA256, 'Not equal: aosmac.py KS_SHA256 %s and tests/pins.py KS_SHA256 %s' % (tool_sha, PIN.KS_SHA256))
+    for n in NOT_NEEDED:
+        check(not shutil.which(n, path=BARE_PATH), 'Not bare: %s is on %s' % (n, BARE_PATH))
+    check(os.path.exists(LHA), 'Not found: %s (tests/build_lha.sh)' % LHA)
+    with BUILD_LOCK:
+        sh(['make', '-s', '-C', BOOT, '-j8', 'RELEASE=1', 'parts'])
+    arc = os.path.join(d, 'Picasso96.lha')
+    sh([LHA, '-a1q', arc, os.path.basename(P96_DRAWER)], cwd=os.path.dirname(P96_DRAWER))
+    base = ['--kickstart', ks, '--hdf', wb31]
+    a, text = aosmac_image(d, 'drawer', base + ['--p96', P96_DRAWER, '--mac-rom', Q.MAC_ROM])
+    check(re.search(r'qemu-system-m68k -M q800 -m \d+ -bios .*,file=%s,format=raw' % re.escape(a), text),
+          'Not printed: the qemu command (%s)' % text.strip()[-200:])
+    b, _ = aosmac_image(d, 'archive', base + ['--p96', arc])
+    c, _ = aosmac_image(d, 'bare', base + ['--p96', P96_DRAWER], env='bare')
+    for x, what in ((b, 'the LhA archive'), (c, 'the run with a bare PATH')):
+        r = subprocess.run(PY + [os.path.join(HERE, 'imgcmp.py'), a, x, '-q'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        check(r.returncode == 0, 'Not equal: the image of %s (imgcmp: %s)' % (what, r.stdout.strip()[-300:]))
+    n, text = aosmac_image(d, 'aros', ['--hdf', wb31], env='bare')
+    check('the AROS ROM' in text and 'chip set display only' in text, 'Not stated: AROS ROM, chip set display (%s)' % text.strip()[-200:])
+    # messages
+    msgs = []
+    rc, text = aosmac(d, ['--kickstart', AROS_FILES[0], '--hdf', wb31, '--to', d])
+    check(rc == 1 and text.startswith('Not accepted: %s (' % AROS_FILES[0]) and 'Kickstart 3.1 40.063' in text,
+          'Not refused: a wrong ROM (exit %d: %s)' % (rc, text.strip()[-200:]))
+    msgs.append(text.strip())
+    empty = os.path.join(d, 'empty.hdf')
+    sh([XDF, empty, 'create', 'size=4Mi', '+', 'format', 'Empty', 'ffs'])
+    rc, text = aosmac(d, ['--kickstart', ks, '--hdf', empty, '--to', d])
+    check(rc == 1 and text.strip().split('\n')[-1] == 'Not found: Libs/version.library on %s (a Workbench 3.1 System has it)' % empty,
+          'Not refused: a volume without Workbench 3.1 (exit %d: %s)' % (rc, text.strip()[-200:]))
+    msgs.append(text.strip().split('\n')[-1])
+    bad = os.path.join(d, 'Picasso96Install')
+    shutil.copytree(P96_DRAWER, bad)
+    os.remove(os.path.join(bad, 'Libs', 'Picasso96', 'rtg.library'))
+    rc, text = aosmac(d, base + ['--p96', bad, '--to', d])
+    check(rc == 1 and text.strip() == 'Not found: Libs/Picasso96/rtg.library in %s (Picasso96 2.0: its Picasso96Install drawer has it)' % bad,
+          'Not refused: a Picasso96 drawer without rtg.library (exit %d: %s)' % (rc, text.strip()[-200:]))
+    msgs.append(text.strip())
+    shutil.rmtree(bad)
+    with open(os.path.join(d, 'messages.txt'), 'w') as f: f.write('\n'.join(msgs) + '\n')
+    # ROM content
+    for img, what in ((a, 'the Kickstart image'), (os.path.join(OUT, 'HD00_512.hda'), "make's out/HD00_512.hda")):
+        for rf in AROS_FILES:
+            hits = rom_blocks_in(img, rf)
+            check(not hits, 'Not free of the AROS ROM: %s holds %d blocks of %s (first: ROM +$%X at +$%X)'
+                  % (what, len(hits), os.path.basename(rf), hits[0][0], hits[0][1]) if hits else '')
+    check(payload_rom_size(a) == 0x80000, 'Not 512 KB: the ROM in the payload of the Kickstart image ($%X)' % payload_rom_size(a))
+    check(payload_rom_size(os.path.join(OUT, 'HD00_512.hda')) == 0x80000, "Not 512 KB: the ROM in the payload of make's out/HD00_512.hda")
+    hits = rom_blocks_in(n, ks)
+    check(not hits, 'Not free of the Kickstart: the AROS image holds %d blocks of it' % len(hits))
+    check(payload_rom_size(n) == 0x100000, 'Not 1 MB: the ROM in the payload of the AROS image ($%X)' % payload_rom_size(n))
+    ks_in_a = len(rom_blocks_in(a, ks))
+    for p in (b, c, n): os.remove(p)
+    # the Kickstart image boots. Its screen is not tests/ref/release's (looked at, 2026-12-11): MAC0 of the CD
+    # filesystems mounts the boot disk's HFS partition, an "AmigaOS" disk icon above Ram Disk, which prep_hdf's
+    # volume does not have; so a reference of its own, tests/ref/aosmac
+    with Q.Qemu('aosmac', d, scsi(0, a)) as q:
+        wait_screen(args, q, d, 'aosmac', 180)
+        note = screen_check(args, q, d, 'aosmac')
+        text = (q.log('A') + q.log('B')).strip()
+        check(not text, 'Not silent: serial output %r' % text[:80])
+    return ('3 images equal (drawer, LhA archive, bare PATH), %d of the Kickstart\'s blocks in it, no AROS block; AROS image '
+            'without Kickstart blocks; 3 messages; %s' % (ks_in_a, note))
 
 
 AROS_REQ = (102, 136, 187)     # the AROS ROM's title bar of an active window (a system requester's)
@@ -3391,7 +3562,7 @@ def t_ramfree(args, d):
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
          ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
-         ('release', 'rom', t_release), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
+         ('release', 'rom', t_release), ('aosmac', 'rom', t_aosmac), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
          ('profiles', 'rom', t_profiles), ('paula', 'rom', t_paula),
@@ -3472,7 +3643,7 @@ def main():
                     res = ('FAIL', str(e))
                 except Exception as e:
                     res = ('FAIL', 'Not completed: %s' % e)
-                if res[0] == 'FAIL' and path == 'rom' and name != 'release' and not stage2_seen(d):
+                if res[0] == 'FAIL' and path == 'rom' and name not in ('release', 'aosmac') and not stage2_seen(d):
                     res = ('START', 'Not started: no stage 2 line on the serial port (Mac ROM start; %s)' % res[1])
                 if res[0] == 'PASS' or attempt == args.retries: break
                 first = first or res[1]

@@ -16,8 +16,14 @@
  *   ntsc    BEAMCON0 $0000 (PAL bit clear): 262 lines (hard_2 "Vertical Beam Position")
  *   lace    the same with BPLCON0 LACE: 263 (a long field; the port's VPOSR LOF stays set off VBR 0)
  *   back    BEAMCON0 $0020, HTOTAL, VTOTAL, BPLCON0 and the copper list as they were: 312 lines
- * Then BEAMCON0, DMACON, INTENA as found, Permit, the old View, "[beamtest] done". tests/run.py test beam checks
- * the figures. Built by "make beamtest", one hunk. */
+ * Then BEAMCON0, DMACON, INTENA as found, Permit, the old View, "[beamtest] done".
+ * Before those, the beam the system itself sets, measured as found (no register written; VERTB taken by graphics'
+ * vertical blank server as always), each with "[beamtest] <phase>: monitor <name of the View's MonitorSpec>,
+ * BeamCon0 $xxxx" first:
+ *   wb      the Workbench as it comes up (the test volume: on the Mac.card, so the View's monitor is the one
+ *           rtg.library made for the card's mode)
+ *   chip    a screen of the default monitor in front (OpenScreenTagList, SA_DisplayID HIRES_KEY), closed after
+ * tests/run.py test beam checks the figures. Built by "make beamtest", one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -89,6 +95,7 @@ static u32 tod_b(void)
  * the reads from the sample before's INTREQR read on, so at a line from that sample's a to this one's v. */
 struct smp { u32 t, a, ir, v; };
 static void sample(struct smp *s) { s->t = tod_b(); s->a = vline(); s->ir = CUST(0x01E); s->v = vline(); }
+static u32 found;                                        /* measuring the beam as found: INTREQ left to the system */
 static u32 cop_in, cop_out, cop_x;                        /* COPER: raised between lines below and from 320 of one frame;
                                                            * elsewhere in one frame; across frames (not placed) */
 /* secs seconds of E-clock from the second new frame on; L: the lines a frame should have. Run under qemu -icount
@@ -105,19 +112,20 @@ static void measure(const char *name, u32 secs, u32 L)
 	while (n < 2) { sample(&s); if (s.v < a.v) n++; a = s; }            /* past the frame the registers changed in */
 	do sample(&a); while (a.v < L / 2);
 	e1 = e0 = eclock(&q);
-	CUST(0x09C) = 0x0030;
+	if (!found) CUST(0x09C) = 0x0030;
 	z = m = a; n = 0; mid = 1;
 	do {
 		sample(&s);
 		if (s.v > top) top = s.v;
 		if (s.v < z.v) { n++; mid = 0; }
-		if (s.ir & 0x0010) {
+		if (found) ;
+		else if (s.ir & 0x0010) {
 			CUST(0x09C) = 0x0010;
 			if (s.v < z.v) cop_x++;
 			else if (z.a < 320 && s.v >= 320) cop_in++;
 			else cop_out++;
 		}
-		if (s.ir & 0x0020) { CUST(0x09C) = 0x0020; vb++; }
+		if (!found && (s.ir & 0x0020)) { CUST(0x09C) = 0x0020; vb++; }
 		if (!mid && s.v >= L / 2) { e1 = eclock(0); m = s; nm = n; mid = 1; }   /* once a frame: ReadEClock runs Disable()d */
 		z = s;
 	} while (e1 - e0 < secs * q);
@@ -127,15 +135,44 @@ static void measure(const char *name, u32 secs, u32 L)
 	say(b);
 }
 
+/* "[beamtest] <name>: monitor <ms_Node.xln_Name>, BeamCon0 $xxxx": the MonitorSpec of graphics' View (gb_ActiView
+ * +34; its ViewExtra by GfxLookUp, -702; ViewExtra.Monitor +28; MonitorSpec name +10, BeamCon0 +40: offsets of the
+ * NDK v40 headers) */
+static void say_monitor(void *gfx, const char *name)
+{
+	u8 *v = *(u8 **)((u8 *)gfx + 34), *ve = 0, *ms = 0;
+	char b[120], *p;
+	const char *mn = "(none)";
+	if (v && (*(u16 *)(v + 16) & 0x1000)) ve = (u8 *)lib(gfx, -702, 0, 0, v, 0);   /* Modes EXTEND_VSTRUCT */
+	if (ve) ms = *(u8 **)(ve + 28);
+	if (ms && *(char **)(ms + 10)) mn = *(char **)(ms + 10);
+	p = str(str(str(b, "[beamtest] "), name), ": monitor ");
+	p = str(p, mn); p = hex4(str(p, ", BeamCon0 $"), ms ? *(u16 *)(ms + 40) : 0xFFFF);
+	p = str(p, "\n"); *p = 0; say(b);
+}
+/* the beam as the system set it: under Forbid (no task changes the display), interrupts on */
+static void measure_found(void *exec, void *gfx, const char *name, u32 secs, u32 L)
+{
+	say_monitor(gfx, name);
+	found = 1;
+	exec_call(exec, -132);                                /* Forbid */
+	measure(name, secs, L);
+	exec_call(exec, -138);                                /* Permit */
+	found = 0;
+}
+
 __attribute__((section(".text.entry"))) int _start(void)
 {
-	void *exec = *(void **)4, *gfx, *dos, *oldview;
+	void *exec = *(void **)4, *gfx, *dos, *oldview, *ib, *scr;
+	u32 tags[] = { 0x80000032, 0x8000, 0x80000023, 640, 0x80000024, 256, 0x80000025, 1, 0 };  /* SA_DisplayID HIRES_KEY,
+	                                                       * SA_Width, SA_Height, SA_Depth (intuition/screens.h), TAG_DONE */
 	u32 tio[10] = { 0 };                                  /* struct timerequest (40 bytes) */
 	u16 *cop, *c, intena, dmacon, bc, ht, vt, con0;
 	char b[96], *p;
 	gfx = open_lib(exec, "graphics.library", 39);
 	dos = open_lib(exec, "dos.library", 36);
-	if (!gfx || !dos) return 20;
+	ib = open_lib(exec, "intuition.library", 39);
+	if (!gfx || !dos || !ib) return 20;
 	dos_delay(dos, 5 * 50);                               /* the Workbench up first (IPrefs, LoadWB) */
 	if (open_dev(exec, "timer.device", 2, tio)) { close_lib(exec, gfx); return 20; }   /* UNIT_ECLOCK */
 	timer_base = (void *)tio[5];                          /* io_Device */
@@ -149,8 +186,18 @@ __attribute__((section(".text.entry"))) int _start(void)
 	*c++ = 0xFFFF; *c++ = 0xFFFE;
 	bc = CUST(0x1DC); ht = CUST(0x1C0); vt = CUST(0x1C8); con0 = CUST(0x100);   /* the port's cells hold them */
 	p = hex4(str(b, "[beamtest] start: BEAMCON0 $"), bc);
-	p = hex4(str(p, ", DisplayFlags $"), *(u16 *)((u8 *)gfx + 206));       /* gb_DisplayFlags: PAL 4, NTSC 1 */
+	p = hex4(str(p, ", DisplayFlags $"), *(u16 *)((u8 *)gfx + 206));       /* gb_DisplayFlags: PAL 4, NTSC 1, GENLOC 2 */
+	p = hex4(str(p, ", system_bplcon0 $"), *(u16 *)((u8 *)gfx + 164));     /* gb_system_bplcon0: ERSY 2, GAUD $100 */
 	p = str(p, "\n"); *p = 0; say(b);
+	measure_found(exec, gfx, "wb", 3, 262);
+	scr = (void *)lib(ib, -612, 0, 0, 0, tags);           /* OpenScreenTagList: in front */
+	if (scr) {
+		wait_tof(gfx); wait_tof(gfx); wait_tof(gfx);
+		measure_found(exec, gfx, "chip", 3, 312);
+		lib(ib, -66, 0, 0, scr, 0);                       /* CloseScreen */
+		wait_tof(gfx); wait_tof(gfx);
+	} else say("[beamtest] chip: no screen\n");
+	bc = CUST(0x1DC);
 	oldview = *(void **)((u8 *)gfx + 34);                 /* gb_ActiView */
 	load_view(gfx, 0);
 	wait_tof(gfx); wait_tof(gfx);
@@ -188,6 +235,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	free_mem(exec, cop, 64);
 	close_dev(exec, tio);
 	close_lib(exec, dos);
+	close_lib(exec, ib);
 	close_lib(exec, gfx);
 	say("[beamtest] done\n");
 	return 0;

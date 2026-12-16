@@ -133,11 +133,29 @@ table", at address 0 as on a 68000.
   frame before the tick has ended this one finishes the frame's copper moves itself, and the tick then does not
   again (vecs.c ci_frame: before, both did, and a copper MOVE to INTREQ came twice a frame). frames_c stays a 50 Hz count of real time (crash
   records, the heartbeat, the overlay's rates). The renderer still draws lines 0-311 (row "Programmable beam:
-  renderer and mapping"). Graphics writes BEAMCON0 from the View's monitor: on the test volume, whose Devs/Monitors
-  holds NTSC (tools/wb31_hdf_install.py), the Workbench runs on an NTSC beam (59.8 Hz) once graphics' vertical
-  blank server has set ntsc.monitor's BeamCon0 ($0000); LoadView(NULL) sets PAL again (graphics defras:
-  beamconpal()). The Early Startup Control's NTSC/PAL key (bootmenu.c) now changes the beam as well. bench/beamtest
-  and the suite's test beam measure it (tests.md).
+  renderer and mapping"). Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
+  vertical blank server, c/misc.asm _vbasm). A screen of the default monitor in front gets pal.monitor ($0020, 312
+  lines): the Workbench on the chip set display, with or without Devs/Monitors/NTSC (its modes only become
+  available: workbench/monitors/addmonitor.c; the Workbench's default mode is the default monitor's, intuition
+  iprefs.c, which is PAL when graphics finds a PAL Agnus, cpwrup.c get_pal). An RTG screen in front (the test
+  volume's Workbench on the Mac.card) gets the MonitorSpec rtg.library made for its mode ("Mac:640x480",
+  REQUEST_SPECIAL, BeamCon0 $0000): LoadView writes $0000 (loadview.c "stub error hardcode", or the monitor's
+  do_monitor), so the chip set runs on NTSC's 262 lines (59.8 Hz) while that screen is in front. WinUAE 6.1.0
+  (arm64 release, AGA, Kickstart 40.063, Picasso96 2.0 with its built-in uaegfx.card, 2026-12-11) gives the same:
+  a uaegfx screen in front, "P96-0:UAE: 640x 400" with BeamCon0 $0000, highest line 262 of 263; a default-monitor
+  Workbench with Devs/Monitors/NTSC, pal.monitor, highest line 312 of 313. Devs/Monitors/NTSC plays no part in
+  either. LoadView(NULL) sets PAL again (graphics defras: beamconpal()). The Early Startup Control's NTSC/PAL key
+  (bootmenu.c) now changes the beam as well. bench/beamtest and the suite's test beam measure it (tests.md).
+  Lines a field without LACE: here 312 (PAL) and 262 (NTSC), as the HRM's text has them (hard_2 "Vertical Beam
+  Position", hard_3: "PAL has 312 lines normally"); WinUAE 6.1.0 counts one more while LOF is set, as it is from
+  the reset on (custom.cpp: a field ends at maxvpos + lof_store; log "PAL mode V=49,9204Hz ... (227x312+1)";
+  VPOSR $A300), and the HRM's VPOSR entry speaks of "PAL line counts (313)" (hard_7). Not settled: row
+  "Lines a field without LACE" (NEXT.md).
+- ERSY (BPLCON0 bit 1, "External resync", HRM hard_a): no genlock is fitted, so with ERSY set the beam counters stand
+  (VPOSR, VHPOSR keep their values, the CIA TODs count nothing; cart/vecs.c beam_live). Graphics' genlock test
+  (cpwrup.c get_genloc) then finds none, as on WinUAE: DisplayFlags $0014 (PAL, REALLY_PAL), system_bplcon0 $0200.
+  Before, the moving counters made it find a genlock ($0016, $0302: ERSY and GAUD in every display's BPLCON0, and
+  the modes of an added monitor without DIPF_IS_GENLOCK marked not available, addmonitor.c db_avail).
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when a blit wrote its rows (dr_lo/dr_hi), its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame and that row's 32-bit signature changed. Each page is looked
