@@ -152,7 +152,9 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   signal), returned as its dn_Task (dos.library takes the startup packet's dp_Arg4 over the process's
   port: blib.c 977-991), so the process port stays free for the server's own calls; one 64 KB stack and
   one memory pool serve every entry. The server ends with its last unit, and the next start makes a new
-  one. Packets of one entry wait while another's are served (one process: a slow medium delays the other
+  one. bench/fstest READ of a 24 MB file and TREE (330 objects, 26.7 MB) on CD0: (ISO 9660 with Joliet, the
+  five mounts of cdfs/install.py) under qemu -icount shift=5,sleep=off, one run each (2026-12-17): READ
+  74.06 s with a process per mount, 74.08 s with the server; TREE 96.40 s and 96.48 s. Packets of one entry wait while another's are served (one process: a slow medium delays the other
   volumes). What belongs to the entry (its device, volumes, locks, files, notification requests) is held
   per entry (macfs/handler.c struct unit); what is held for the whole process, and why it holds for
   several entries, is listed in handler.c "Process-wide state".
