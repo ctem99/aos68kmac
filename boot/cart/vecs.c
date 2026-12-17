@@ -90,7 +90,7 @@ static int ram_addr(u32 a)
 	for (i = 0; i < MREC->n; i++) if (a - MREC->x[i].log < mmu_mapped[i]) return 1;
 	return 0;
 }
-int vecs_ram_addr(u32 a) { return ram_addr(a); }          /* crash.c, diagrun.c */
+__attribute__((noinline)) int vecs_ram_addr(u32 a) { return ram_addr(a); }   /* crash.c, diagrun.c, find_gfx */
 /* a lies in RAM a program can own (memmap.h extents MMX_CHIP, MMX_FAST, MMX_EXT, MMX_LENT, as far as the full
  * tables map them): not the block, its read-only view at its own physical address (MMX_VIEW), the
  * chip RAM mirror or the zero page behind unused addresses (vbr.c vbr_whd_patch) */
@@ -3116,14 +3116,15 @@ static u32 sig_add(u32 h, u32 v) { return (h ^ v) * 16777619u; }
  * and above for the short field. GfxBase->ActiView is at offset 34 (graphics/gfxbase.h); exec's
  * LibList at SysBase+378. */
 static u32 gfx_base;
-/* GfxBase from exec's LibList, searched by the renderer in the tick. Only while the system runs: during a takeover
- * (VBR 0: on0, vbr_virt0) location 4 and exec's lists are the program's memory, and so before the system is up. Every pointer
- * is checked before it is followed: ExecBase by ChkBase (exec/execbase.h offset 38, its complement, as exec's Alert
- * checks it: v40_src/kickstart/exec/alert.asm 279-285), each node and name by ram_addr, the walk at most 256 nodes.
- * Unchecked, a search in Turrican 2's takeover under WHDLoad (its first render after the boot, the Workbench shown
- * on the Mac.card until then) followed the game's words at 4 to an unmapped address: the access fault went to the
- * program's handler (WHDLoad's), which ended the program and resumed the system without returning to the tick, so
- * in_render stayed set, no Amiga interrupt was dispatched again and the system hung in WaitTOF. */
+/* Called from the render until found, so also while a program has the machine: WHDLoad 20.1 puts $F0000001 at
+ * address 4 during its takeover, and reading LibList through it faulted in the render ($F000017B, IPL 3); the
+ * fault went to the program's vector at VBR 0, WHDLoad quit on it and the tick was never finished (in_tick and
+ * in_render left set: no Amiga interrupt dispatched again). So ExecBase counts only in RAM with its complement
+ * (exec/execbase.h ChkBase, offset 38; exec's Alert checks it so, v40_src/kickstart/exec/alert.asm 279-285), and each
+ * node and name only in RAM, the walk at most 256 nodes; and there is no search during a takeover (on0, vbr_virt0),
+ * where location 4 and the lists are the program's memory. Turrican 2 after a fast boot met it: the Workbench on the
+ * Mac.card had left no render to find GfxBase before its takeover, the first search ran in it, WHDLoad quit at once
+ * and the system hung in WaitTOF (analysis/whdload-rounds.md). */
 static __attribute__((noinline, optimize("Os"))) u32 find_gfx(void)
 {
 	u32 sys = *(volatile u32 *)4, n, k;
@@ -3132,7 +3133,7 @@ static __attribute__((noinline, optimize("Os"))) u32 find_gfx(void)
 	for (n = *(volatile u32 *)(sys + 378), k = 0; k < 256 && !(n & 1) && vecs_ram_addr(n) && *(volatile u32 *)n; n = *(volatile u32 *)n, k++) {
 		const char *s = *(const char *volatile *)(n + 10);
 		int i;
-		if (!vecs_ram_addr((u32)s)) continue;
+		if (!s || !vecs_ram_addr((u32)s)) continue;
 		for (i = 0; nm[i] && s[i] == nm[i]; i++) ;
 		if (!nm[i] && !s[i]) return n;
 	}
