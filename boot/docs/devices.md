@@ -9,7 +9,9 @@ Command = Right Amiga, Option = Alt, F11 = Left Amiga (ADB keyboards send one co
 Command keys), Help = Help, Del (forward delete) = Del, F1-F10 and the keypad as on an Amiga.
 Control-click = right mouse button; a second mouse button (two-button ADB mice, qemu) is the right
 button too. `make KEYLOG=1 O=out/keylog` builds a test cartridge that logs every key and
-mouse-button change on the console (cart/adb.c).
+mouse-button change on the console (cart/adb.c). Command-Control-J toggles the joystick layer (bootmenu.md),
+Command-Control-O the status overlay (diagnostics.md), Command-Control-S saves a state under WHDLoad
+(cartridge.md "Save states"); the J, O or S press and its release do not reach the Amiga.
 
 ## SCSI block transfers (macscsi.device)
 

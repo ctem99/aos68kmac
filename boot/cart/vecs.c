@@ -2574,6 +2574,7 @@ static u32 exec_alloc(u32 size, u32 req)
 	register u32 d1 __asm__("d1") = req;
 	register u32 a6 __asm__("a6") = *(volatile u32 *)4;
 	__asm__ volatile("jsr -198(%%a6)" : "+d"(d0), "+d"(d1) : "a"(a6) : "a0", "a1", "memory", "cc");
+	own_add(d0, size);                       /* the cartridge's own: in no save state (sav.c) */
 	return d0;
 }
 static COLD void rnd_alloc(void)
@@ -4519,3 +4520,20 @@ static void dx_fill(void)
 	dx_tab.part[4] = dx_part_serial; dx_tab.part[5] = dx_part_adb; dx_tab.part[6] = dx_part_scsi;
 	dx_tab.nparts = 7; dx_tab.version = DX_VERSION; dx_tab.magic = DX_MAGIC;
 }
+
+/* save states (sav.c; docs/cartridge.md "Save states"): the CIAs' state beside their cells (timers' latches and counts,
+ * TODs and their read latch, the pending and masked ICR flags and their delivery), the beam and the copper's place in
+ * the frame (the parsed moves are not kept: ci_lc tells which list they came from) */
+#define SV(id, f, v) { id, f, sizeof(v), (const void *)&(v) }
+const struct sv_ent sv_vecs[] = {
+	SV(0x30, SVF_LIVE, ta_a), SV(0x31, SVF_LIVE, tb_a), SV(0x32, SVF_LIVE, ta_b), SV(0x33, SVF_LIVE, tb_b),
+	SV(0x34, SVF_LIVE, tod), SV(0x35, SVF_LIVE, tod_lat), SV(0x36, SVF_LIVE, toda_acc), SV(0x37, SVF_LIVE, pend_a),
+	SV(0x38, SVF_LIVE, pend_b), SV(0x39, 0, mask_a), SV(0x3A, 0, mask_b), SV(0x3B, 0, lastw_a), SV(0x3C, 0, lastw_b),
+	SV(0x3D, SVF_LIVE, deliv_a), SV(0x3E, SVF_LIVE, deliv_b), SV(0x3F, SVF_LIVE, icr_taken_a), SV(0x40, SVF_LIVE, icr_taken_b),
+	SV(0x41, SVF_LIVE, cia_acc),
+	SV(0x48, SVF_LIVE, vpos_c), SV(0x49, SVF_LIVE, t2_acc), SV(0x4A, 0, beam_lq), SV(0x4B, 0, beam_hcc), SV(0x4C, 0, beam_lines),
+	SV(0x4D, SVF_LIVE, frame_lines), SV(0x4E, 0, beam_pal), SV(0x4F, 0, beam_var), SV(0x50, 0, beam_long),
+	SV(0x51, SVF_LIVE, vbl_n), SV(0x52, SVF_LIVE, vbl_pend), SV(0x53, SVF_LIVE, lof),
+	SV(0x54, 0, ci_lc), SV(0x55, 0, ci_n), SV(0x56, SVF_LIVE, ci_next), SV(0x57, SVF_LIVE, ci_frame), SV(0x58, SVF_LIVE, ci_cw),
+	{ 0 }
+};
