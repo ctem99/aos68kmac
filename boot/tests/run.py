@@ -650,10 +650,12 @@ def t_auto(args, d):
                          11: dm, 14: 0, 48: 0, 49: 3})
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('auto', d, scsi(0, img) + scsi(1, hdf)) as q:
-        m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 60)
-        check(m and m.group(1) == '0000700a', 'Not fallen back: memory and display mode (%s)' % (m.group(0) if m else 'no line'))
+        # the button goes down during the countdown: stage 2 prints the automatic mask after it, just before the takeover,
+        # and a button pressed only then can come too late for the menu's look at it (bm_stub.c bm_stub_init)
         check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
         q.mouse_button(1)
+        m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 60)
+        check(m and m.group(1) == '0000700a', 'Not fallen back: memory and display mode (%s)' % (m.group(0) if m else 'no line'))
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         n = len(q.log())
@@ -3636,8 +3638,13 @@ def t_ramfree(args, d):
         check(os.path.exists(RAM_REF), 'Not compared: no reference tests/ref/ram.txt (--update-refs)')
         ref, mem = ram_reference()
         check(mem == Q.MEM, 'Not comparable: tests/ref/ram.txt taken at %s MB, this run %d MB' % (mem, Q.MEM))
-        if CHIP:     # --chip: the references (taken with 2 MB of chip RAM) moved by the chip RAM added, which fast RAM gives
-            ref = {k: (v + ((CHIP - 2) << 20) * {'free chip': 1, 'free fast': -1}.get(k[1], 0), sp) for k, (v, sp) in ref.items()}
+        if CHIP:     # --chip: the references (taken with 2 MB of chip RAM) moved by the chip RAM added, which fast RAM gives,
+            # and in fast RAM by the M-bit collector's growth above 2 MB (cart/vecs.c mb_alloc: a byte per 4 KB page and a
+            # pointer per 256 KB of chip RAM; 576 bytes at 2 MB, 1120 at 4 MB)
+            up = max(CHIP - 2, 0) << 20
+            grow = (up >> 12) + (up >> 18) * 4
+            ref = {k: (v + ((CHIP - 2) << 20) * {'free chip': 1, 'free fast': -1}.get(k[1], 0) - (grow if k[1] == 'free fast' else 0), sp)
+                   for k, (v, sp) in ref.items()}
     got, again = {}, []
     for image in RAM_IMAGES:
         for k in range(runs):

@@ -20,7 +20,8 @@ images; the single images get the block after make single); on the -kernel bench
 the size ("chip RAM 4096 KB (exec: 4096 KB)", cart/vecs.c add_fast_ram; release builds print none). A boot that
 chooses Optimal Settings or another size afterwards (auto, profiles) lays out again at its ColdReboot, as it
 should. ramfree compares free chip RAM with its reference plus the chip RAM added above 2 MB and free fast RAM with
-its reference minus it (the references are taken without --chip; --update-refs refuses --chip). Results: memory.md
+its reference minus it and minus the M-bit collector's growth (cart/vecs.c mb_alloc: 272 bytes per MB above 2 MB, a
+byte per 4 KB page and a pointer per 256 KB; the references are taken without --chip; --update-refs refuses --chip). Results: memory.md
 "Memory Options".
 
 ### Test volume

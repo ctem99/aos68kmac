@@ -319,13 +319,17 @@ rom_init.S, after its call of the cartridge at $F00000); the cartridge raises th
 patch_locmem). Test build: `make S2FLAGS=-DMMCHIP=<bytes>`; the suite with every boot at one size:
 `tests/run.py --chip <MB>` (tests.md "Test suite"; on the -kernel bench `-append chipram=<MB>`).
 
-With 4 MB of chip RAM (tests/run.py --chip 4, 64 MB of RAM, qemu, 2026-12-11) the suite passes 48 of 49; paula
-fails at the default size as well (its pitch checks follow the host's load: 33-70 Hz against 554 Hz in three runs
-at the default size, with load averages of 16-40 on the host). Exec's MaxLocMem is $00400000 and every boot's layout
-line reads "chip RAM 4096 KB (exec: 4096 KB)". Free chip RAM at the Workbench is 4,176,056 bytes, 4 MB minus the
-18,248 bytes the system holds there, as with 2 MB (2,078,904); free fast RAM is 2,097,152 bytes less, the largest
-fast block unchanged (ramfree, all five images; AROS's free chip varies by up to 9,296 bytes from boot to boot,
-as at 2 MB). Found on the way and fixed: the AROS ROM's bound above (AROS saw 2048 KB of a 4096 KB layout).
+With 4 MB of chip RAM (tests/run.py --chip 4, 64 MB of RAM, qemu, 2026-12-17) the suite passes 52 of 52: 50 in the
+whole run, auto and ramfree after the two test fixes below (at the default size the same suite passes 52 of 52).
+Exec's MaxLocMem is $00400000 and every boot's layout line reads "chip RAM 4096 KB (exec: 4096 KB)" (cart/vecs.c
+add_fast_ram's line; run.py chip_seen). Free chip RAM at the Workbench (HWProbe SYSTEM and SOFTWARE, ramfree) is
+4,176,056 bytes, 4 MB minus the 18,248 bytes the system holds there, as with 2 MB (2,078,904); free fast RAM is
+2,097,152 + 544 bytes less, the 544 the M-bit collector's growth (cart/vecs.c mb_alloc: a byte per 4 KB page and a
+pointer per 256 KB of chip RAM, 1,120 bytes against 576); the largest fast block is unchanged (all five images).
+Found on the way and fixed: the AROS ROM's bound above (AROS saw 2048 KB of a 4096 KB layout); ramfree's --chip
+reference without the collector's growth; auto pressed the mouse button only after stage 2's automatic-mask line,
+which follows the countdown, and in both runs at 4 MB the menu stub (bm_stub.c) looked at the button before it
+arrived (no "[bootmenu] menu module" line): the test presses it during the countdown now, as the other menu tests do.
 
 The limit counts exec's $C00000 memory first: below the size of that memory the extension sets the
 upper bound of exec's sizing of it to the limit in whole 256 KB blocks, and Chip Only skips the
