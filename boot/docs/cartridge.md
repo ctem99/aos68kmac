@@ -31,6 +31,13 @@ rewrites them at the first start of a Mac boot, only in the image whose checksum
 with, and keeps a site whose register is not plain. The serial line "plain-register writes to the alias" gives the
 sites rewritten (00 at a ColdReboot, -- for another image).
 
+An interrupt pending and enabled at an ENABLE is taken at once, as on an Amiga, where the CPU takes it after the
+INTENA write: intena_on's A-line word (cart.S intena_al) enters aline_hook, which dispatches it when its level is above
+the caller's IPL (cart/vecs.c vecs_enable), as it does after an INTENA write with SET at a Line-A site. Left to the next
+VIA1 tick, a caller that sits in Disable() most of the time (ReadEClock called back to back) was found disabled by
+nearly every tick, and timer.device's E-clock went back (tests.md eclock). A trapped INTENA write that is no site still
+waits for the tick.
+
 Kickstart's writes to the custom page that this leaves on the trap become Line-A sites (below;
 cart/vecs.c ks_aline): 106 MOVE.W/MOVE.L of the forms the handler takes (a source register, an immediate or
 d16(As); the destination $00DFFxxx or d16(An)), 61 with an absolute address to a register with side effects (INTREQ,

@@ -633,6 +633,16 @@ out/beamtest: bench/beamtest.c bench/mkhunk.py stage2.ld out/beamtest.cmd | out
 	$(OBJCOPY) -O binary out/beamtest.elf out/beamtest.bin
 	$(PY) bench/mkhunk.py out/beamtest.bin $@
 .PHONY: beamtest
+# bench/eclocktest: timer.device's E-clock called back to back against CIA-A TOD and the VIA1 ticks; run by tests/run.py eclock
+eclocktest: out/eclocktest
+out/eclocktest: CF = -mpcrel -fomit-frame-pointer
+out/eclocktest: bench/eclocktest.c bench/mkhunk.py stage2.ld out/eclocktest.cmd | out
+	$(CCMD) $(DEP) -c bench/eclocktest.c -o out/eclocktest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/eclocktest.elf out/eclocktest.o
+	$(CHKBIN) out/eclocktest.elf
+	$(OBJCOPY) -O binary out/eclocktest.elf out/eclocktest.bin
+	$(PY) bench/mkhunk.py out/eclocktest.bin $@
+.PHONY: eclocktest
 
 # bench/traptest: an instruction that traps twice in the write trap (cart/chip.c trace_one) on VBR 0;
 # run it from S:User-Startup (one-hunk build as crashtest)
