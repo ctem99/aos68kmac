@@ -24,7 +24,8 @@ pinned items first, also in out/tests/pins.txt).
 
 Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.elf):
   wb_rom     rom, single image: Workbench with Mac.card (SetSwitch on), no Alert or exception, screen
-             against tests/ref/wb_rom.ppm.gz, S:Boot.log on the boot partition with the console text
+             against tests/ref/wb_rom.ppm.gz, S:Boot.log on the boot partition with the console text; again
+             with Picasso96 Memory + 1 MB: the status overlay on the RTG Workbench read back, put back whole
   wb_bench   bench: Workbench with Mac.card, no Alert or exception, screen against tests/ref/wb_bench
   menu       rom: Early Startup Control opened with the mouse button held (the menu module read from
              the boot disk first; the capability table as stage 2 and the cartridge filled it); Hardware Options, Picasso96 Disabled,
@@ -430,12 +431,58 @@ def name_hits(img):
 
 
 # ---- tests
+def overlay_key(q, on):
+    """the status overlay (cart/vecs.c ovl_draw, adb.c Command + Control + O) switched on or off"""
+    n = len(q.log())
+    q.sendkey('ctrl-meta_l-o')
+    check(q.wait_log(r'\[vecs\] status overlay %s' % ('on' if on else 'off'), 10, start=n), 'Not logged: status overlay %s' % ('on' if on else 'off'))
+
+
+def px_off(a, b, top=12, rows=None):
+    """the pixels (x, y) at which screendumps a and b differ, from row top up to row rows (None: the last)"""
+    w, h, pa = a
+    pb = b[2]
+    e = w * 3 * (rows if rows is not None else h)
+    return [(i // 3 % w, i // 3 // w) for i in range(w * 3 * top, e, 3) if pa[i:i + 3] != pb[i:i + 3]] if a[:2] == b[:2] else [(0, 0)]
+
+
+def wb_rom_ovl(d, img):
+    """the RTG overlay phase of wb_rom: the single image with Picasso96 Memory + 1 MB saved (board memory in system
+    RAM, cart/chip.c rtg_shadow copying the bitmap into the video RAM): on the RTG Workbench the status overlay
+    (Command-Control-O, cart/vecs.c ovl_rtg) read from the screen's bottom OVL_H rows (overlay_text), every pixel above
+    them as before it came, and every pixel as before once it went (put back from the bitmap)"""
+    w = dict(CFG_AUTO)
+    w.update({48: AUTO_ALL & ~0x0800, 51: 0xFF, 52: ~0xFF, 53: 2, 54: ~2})   # autocfg.h AUTO_P96MEM out; HWX[7] 2: + 1 MB
+    settings_block(img, w, CFG_VERSION)
+    with Q.Qemu('wb_rom', d, scsi(0, img)) as q:
+        check(q.wait_log(r'FindCard: [^\n]*board memory in RAM', 120), 'Not found: Mac.card board memory in RAM (Picasso96 Memory + 1 MB)')
+        check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench with + 1 MB (no "SetSwitch on")')
+        time.sleep(15)
+        before = q.screendump(os.path.join(d, 'rtg.ppm'))
+        overlay_key(q, True)
+        time.sleep(2.5)                        # a second's counters in the line
+        shown = q.screendump(os.path.join(d, 'rtg-overlay.ppm'))
+        text = overlay_text(shown)
+        check(OVL_RX.match(text), 'Not read: status overlay line on the RTG Workbench (%r)' % text)
+        off = px_off(before, shown, rows=shown[1] - OVL_H)
+        check(not off, 'Not kept: %d pixels above the overlay changed, first at %s' % (len(off), off[:3]))
+        overlay_key(q, False)
+        time.sleep(1)
+        gone = q.screendump(os.path.join(d, 'rtg-off.ppm'))
+        off = px_off(before, gone)
+        check(not off, 'Not put back: %d pixels differ after the overlay went, first at %s' % (len(off), off[:3]))
+        no_bad(q)
+    return 'RTG overlay (+ 1 MB) "%s", put back whole' % ' '.join(text.split())
+
+
 def t_wb_rom(args, d):
     hdf = prep_hdf(args, d)
     img = os.path.join(d, 'HD0_512-single.hda')
     sh(['make', '-s', '-C', BOOT, 'single', 'AMIGA_PART=' + hdf, 'SINGLE=' + img])
     chip_block(img)
     os.remove(hdf)
+    img2 = os.path.join(d, 'HD0_512-single-p96mem.hda')
+    clone(img, img2)
     with Q.Qemu('wb_rom', d, scsi(0, img, snapshot=False)) as q:
         check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench (no "SetSwitch on")')
         time.sleep(15)
@@ -455,7 +502,9 @@ def t_wb_rom(args, d):
     named = name_hits(img)
     check(not named, 'Found: "aosmac" in the image after the boot (%s)' % '; '.join(named[:3]))
     os.remove(img)
-    return note + ', S:Boot.log %d lines, no "aosmac" in the image' % len(lines)
+    ovl = wb_rom_ovl(os.path.join(d, 'rtg'), img2)
+    os.remove(img2)
+    return note + ', S:Boot.log %d lines, no "aosmac" in the image, %s' % (len(lines), ovl)
 
 
 def t_wb_bench(args, d):
@@ -2512,11 +2561,7 @@ def t_sprites(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'sprtest'), 'c/sprtest')], ['Run >NIL: sprtest'])
     shots, clx, ovl = [], {}, {}
 
-    def overlay(on):
-        """the status overlay (cart/vecs.c ovl_draw, adb.c Command + Control + O) switched on or off"""
-        n = len(q.log())
-        q.sendkey('ctrl-meta_l-o')
-        check(q.wait_log(r'\[vecs\] status overlay %s' % ('on' if on else 'off'), 10, start=n), 'Not logged: status overlay %s' % ('on' if on else 'off'))
+    overlay = lambda on: overlay_key(q, on)
     with Q.Qemu('sprites', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[sprtest\] start', 150), 'Not started: sprtest')
         for ph in (1, 2, 3, 4):
