@@ -1348,6 +1348,38 @@ static u32 patch_ramprobe(void)
 	return 0;
 }
 
+/* ECS super-hires colours under Kickstart 40.068's graphics.library. DefaultPokeColors (the 3.1 source,
+ * graphics/a/newcolorstuff.asm 728-797; SetRGB4, LoadRGB4, SetRGB32 and MakeVPort's colours reach it through
+ * _pokecolors) loads the colour registers of a super-hires ViewPort in ECS Denise's encoding when Lisa is absent:
+ * "btst #5,d5" (SUPERHIRES), "beq.s", "btst #4,d4" (GFXB_AA_MLISA of gb_ChipRevBits0), "bne.s", then 64 bytes of its
+ * stack frame (lea 8(a7),a1) filled by _scramble_colors from pens 0-3 (move.l a6,a0; bsr.w) and 16-19 (lea 32(a6),a0;
+ * bsr.w), from which the copper lists' colour moves are loaded; the renderer decodes the encoding (ecs_shres_line).
+ * 40.063, the general build, has the routine (bsr.w at $F89816 to $F89F7A, its loop at $F89F82). 40.068's AA build
+ * (graphics/lmkfile 91, graphics_aa.ld: newcolorstuff.aa, AA_ONLY; newcolorstuff.asm 1853-1898) keeps the calls but
+ * the routine is a bare rts (A1200: bsr.w at $F85870 to $F85EDE, rts), so on ECS the lists got 32 words of an
+ * uninitialised stack area instead of the pens. Found by the calls' words and the first word of their target: in the AA
+ * build "move.l a6,a0" and the two calls (7 words) become "jsr shr_scramble.l" (cart.S: the same 32 registers as
+ * _scramble_colors) and 4 NOPs; 40.063 stays as it is. The jsr is found again at a ColdReboot; checksum refit by
+ * ks_checksum. Returns 1 when the calls go to shr_scramble. */
+extern void shr_scramble(void);
+static COLD int patch_shrpoke(void)
+{
+	static const u16 pat[9] = { 0x0805, 0x0005, 0x6722, 0x0804, 0x0004, 0x661C, 0x2F09, 0x43EF, 0x0008 };
+	volatile u16 *p;
+	int i;
+	for (p = (volatile u16 *)0x00F80000; p < (volatile u16 *)0x00FFFFE8; p++) {
+		if (p[0] != pat[0]) continue;
+		for (i = 1; i < 9 && p[i] == pat[i]; i++) ;
+		if (i < 9) continue;
+		if (p[9] != 0x4EB9 && (p[9] != 0x204E || p[10] != 0x6100 || p[12] != 0x41EE || p[13] != 0x0020 || p[14] != 0x6100
+		                       || *(volatile u16 *)((u32)(p + 10) + 2 + (u32)(s32)(s16)p[11]) != 0x4E75)) return 0;
+		p[9] = 0x4EB9; p[10] = (u16)((u32)shr_scramble >> 16); p[11] = (u16)(u32)shr_scramble;   /* jsr shr_scramble.l */
+		for (i = 12; i < 16; i++) p[i] = 0x4E71;
+		return 1;
+	}
+	return 0;
+}
+
 /* ---- hooks ---- */
 /* Mac-native replacements for Kickstart modules (cart/devices/): disable the ROM module of the same
  * name in the RAM copy of Kickstart before exec scans for RomTags. Weak: absent until implemented. */
@@ -1670,6 +1702,7 @@ COLD void vecs_early(void)
 			else if (lim < EXT_HI - EXT_LO) { puts_("[vecs] exec's $C00000 memory sizing up to $"); hex(EXT_LO + lim / EXT_BLOCK * EXT_BLOCK, 8); puts_("\n"); }
 		}
 		if ((pr = patch_ramprobe()) != 0) { puts_("[vecs] diag init's RAM probe at $08000000 skipped ($"); hex(pr, 8); puts_(")\n"); }
+		if (patch_shrpoke()) puts_("[vecs] graphics.library's ECS super-hires colours: encoded by the cartridge (no _scramble_colors in this build)\n");
 		ks_checksum();
 		__asm__ volatile("cpusha %%bc" ::: "memory");
 		puts_("[vecs] ICR reads rewritten to read-clear stubs: "); hex((u32)n, 2);
@@ -3236,7 +3269,7 @@ static u32 half24(u32 c)
  * same with registers 16-31 (sprite.c spr_ecs_shres); the border in the lower bits of COLOR00
  * (vecs_render's frame scan). Such lines use the colour indexes 64-127, whose colours ecs_shres_pal
  * puts into the palette: 64 + n upper and 80 + n lower bits of register n, 96 + n and 112 + n the
- * same of register 16 + n. */
+ * same of register 16 + n. 40.068's AA build has no encoder; the cartridge's takes its place (patch_shrpoke). */
 static u32 ecs_shres24(u32 c, int lo)
 {
 	u32 r = 0, s, n;
