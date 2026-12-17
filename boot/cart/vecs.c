@@ -18,7 +18,8 @@
 #define MREC ((struct mm_rec *)MM_REC_ADDR)
 extern u32 mmu_mapped[];              /* chip.c */
 extern int mmu_a24;                   /* chip.c: 24-bit addressing in user mode */
-void rtg_shadow(int full);            /* chip.c */
+u32 rtg_shadow(int full);             /* chip.c */
+void rtg_rows(u32 y0, u32 y1);        /* chip.c */
 extern void mmu_boot(u32 root);       /* cart.S */
 extern struct dx_tab dx_tab;
 void crash_exc(u32 frame, u32 vec), crash_alert(u32 num, u32 caller), crash_tick(void);   /* crash.c */
@@ -2287,6 +2288,7 @@ COLD void vecs_init(void)
 	RTGINFO[12] = RTGINFO[11] ? MREC->p96 : 0;
 	RTGINFO[13] = 0; RTGINFO[14] = 0;
 	RTGINFO[VS_SLOT] = 0;                 /* Mac.card's virtual hardware sprite: none until its InitCard (../vsprite.h) */
+	RTGINFO[VS_CLUT] = 0;                 /* Mac.card's CLUT: none until its InitCard (status overlay, ovl_rtg) */
 	M16_OFF = 0;                          /* RTGINFO[16]: MOVE16 on (move16.h; diag.h D_MOVE16) */
 	dx_fill();
 	RTGINFO[DX_SLOT] = (u32)&dx_tab;      /* diagnostic table (diag.h) */
@@ -3694,8 +3696,7 @@ static __attribute__((noinline)) void map8(u8 *p, int n, const u8 *t) { for (; n
  * Kickstart's topaz 8, read from the ROM where fontgen.py found them (ks_data tf, data, mod; none with another image
  * or without the data); background
  * the frame's colour 0, text the colour farthest from it (the CLUT's when it holds the Amiga palette). Only the cells
- * whose character changed are drawn, all of them after a fill of the rows. Not over an RTG display (vecs_render
- * returns before). */
+ * whose character changed are drawn, all of them after a fill of the rows. On an RTG display: ovl_rtg. */
 #define OVL_H 10
 volatile u8 ovl_on;
 static const char ovl_tpl[] = "Lost ticks #####  Render ##/s ##### us  Traps ######/s  DF# ##  SCSI #";
@@ -3703,10 +3704,11 @@ static char ovl_txt[sizeof ovl_tpl];
 extern volatile u32 scsi_act;
 u32 fd_lamp(void) __attribute__((weak));
 static u32 lum(u32 c) { return ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255); }
-static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
+/* the line into the OVL_H rows from ra: background bg, text fg (pixels) */
+static __attribute__((noinline, optimize("Os"))) void ovl_put(u32 ra, u32 bg, u32 fg)
 {
 	static u32 t_fr, t_lost, t_clk, t_rn, t_wf, t_scsi, s_till, last_fg, last_bg, v[7];
-	u32 i, j, m, x, r, g, fg, fl = fd_lamp ? fd_lamp() : 0, ra = fb + rlim * fbrow;
+	u32 i, j, m, x, r, g, fl = fd_lamp ? fd_lamp() : 0;
 	char t[sizeof ovl_tpl];
 	const u8 *fd = (const u8 *)ks_data.data;
 	if (!fd || *(volatile u32 *)(ks_data.tf + 34) != (u32)fd) return;   /* tf_CharData: another Kickstart image */
@@ -3735,10 +3737,6 @@ static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 		i = r - 1;
 	}
 	t[i] = 0;
-	if (clut_direct) {                                   /* pixels are CLUT indexes: the entry farthest from entry 0 */
-		u32 b = lum(clut_cur[0]), best = 0;
-		for (i = fg = 0; i < 256; i++) { x = lum(clut_cur[i]); x = x > b ? x - b : b - x; if (x > best) { best = x; fg = i; } }
-	} else fg = pix24(lum(bg24) > 383 ? 0 : 0xFFFFFF);
 	if (fg != last_fg || bg != last_bg) { last_fg = fg; last_bg = bg; ovl_dirty = 1; }
 	for (i = 0; t[i] && i < fbw / 8 - 1; i++) {
 		if (!ovl_dirty && t[i] == ovl_txt[i]) continue;
@@ -3749,6 +3747,42 @@ static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 		}
 	}
 	ovl_dirty = 0;
+}
+static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
+{
+	u32 i, x, fg;
+	if (clut_direct) {                                   /* pixels are CLUT indexes: the entry farthest from entry 0 */
+		u32 b = lum(clut_cur[0]), best = 0;
+		for (i = fg = 0; i < 256; i++) { x = lum(clut_cur[i]); x = x > b ? x - b : b - x; if (x > best) { best = x; fg = i; } }
+	} else fg = pix24(lum(bg24) > 383 ? 0 : 0xFFFFFF);
+	ovl_put(fb + rlim * fbrow, bg, fg);
+}
+/* On an RTG display with the board memory in system RAM (chip.c rtg_shadow copies the bitmap in front into the video
+ * RAM): the line drawn into the video RAM's bottom OVL_H rows after the copy, those rows filled and the line drawn
+ * whole when the overlay comes, the copy or the pointer wrote into them (top: the end of the bitmap bytes it wrote,
+ * rtg_shadow) or the background changed; put back from the bitmap (chip.c rtg_rows, the pointer with it) when it
+ * goes. Background the screen's colour 0 (Mac.card's CLUT, RTGINFO[VS_CLUT]): at 8 bits index 0 and the text the
+ * entry farthest from it, at 16 and 32 bits black or white against it. full: the RTG display switched in. With the
+ * video RAM alone, where the bitmap is the video RAM, none. */
+static __attribute__((noinline, optimize("Os"))) void ovl_rtg(u32 top, int full)
+{
+	static u8 shown;
+	static u32 lbg;
+	const u8 *c = (const u8 *)RTGINFO[VS_CLUT];
+	u32 y0 = fbh - OVL_H, src = RTGINFO[13], i, x, b, bg, fg;
+	if (full) shown = 0;
+	if (!ovl_on) { if (shown) { rtg_rows(y0, fbh); shown = 0; } return; }
+	if (!RTGINFO[11] || !src || !c) return;
+	b = (u32)c[0] << 16 | (u32)c[1] << 8 | c[2];
+	if (fbdepth == 8) {
+		u32 l0 = c[0] + c[1] + c[2], best = 0;
+		for (i = bg = fg = 0; i < 256; i++) { x = c[3 * i] + c[3 * i + 1] + c[3 * i + 2]; x = x > l0 ? x - l0 : l0 - x; if (x > best) { best = x; fg = i; } }
+	} else { bg = pix24(b); fg = pix24(lum(b) > 383 ? 0 : 0xFFFFFF); }
+	if (!shown || bg != lbg || top > src + y0 * fbrow) {
+		for (i = y0; i < fbh; i++) fill_span(fb + i * fbrow, 0, fbw, bg);
+		ovl_dirty = 1; shown = 1; lbg = bg;
+	}
+	ovl_put(fb + y0 * fbrow, bg, fg);
 }
 
 #ifndef RELEASE
@@ -3827,7 +3861,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * when it is switched back out, force one full redraw (background fill and CLUT included). */
 	{
 		static u32 rtg_was;
-		if (RTGINFO[6]) { rtg_shadow(!rtg_was); rtg_was = 1; rec_ok = 0; render_line = 0; return; }
+		if (RTGINFO[6]) { ovl_rtg(rtg_shadow(!rtg_was), !rtg_was); rtg_was = 1; rec_ok = 0; render_line = 0; return; }
 		if (rtg_was) { rtg_was = 0; last_sig = 0; lastbg = 0xffffffff; clut_valid = 0; }   /* new signature -> full redraw */
 	}
 	/* the status overlay switched on or off: the screen filled with the background (also rows the picture leaves, which

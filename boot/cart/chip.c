@@ -1759,15 +1759,17 @@ static VS_COLD void vs_update(void)
 	vd_gen = vs_now.gen;
 }
 
-void rtg_shadow(int full)
+/* returns the end of the bitmap bytes it wrote into the video RAM (pages and the pointer's rows), 0: none (the status
+ * overlay, vecs.c ovl_rtg, draws itself again when they reach its rows) */
+u32 rtg_shadow(int full)
 {
 	static u32 shown, pend;
 	u32 src = RTGINFO[13], n = RTGINFO[14], fbp = RTGINFO[1], a, lo = src & ~0xFFFu, hi = src + n, pg[RS_MAX], k = 0, i;
-	u32 bm[RS_BW], c, e, j, rlo = 0, rhi = 0;
+	u32 bm[RS_BW], c, e, j, rlo = 0, rhi = 0, top = 0;
 	const struct vspr *v = (const struct vspr *)RTGINFO[VS_SLOT];
-	if (!RTGINFO[11] || !src || !n || !fbp) return;
+	if (!RTGINFO[11] || !src || !n || !fbp) return 0;
 	if (src != shown || full) { shown = src; pend = lo; vd[1] = 0; vd_gen = ~0u; }   /* the video RAM holds no pointer then */
-	vs_src = src; vs_fb = fbp;
+	vs_src = src; vs_fb = fbp; vs_row = RTGINFO[2];
 	if (v) vs_take(v, src, &rlo, &rhi);
 	for (c = lo; c < hi && k < RS_MAX; c = e) {           /* RS_BW * 32 pages a take */
 		e = hi - c > RS_BW * 32 * 0x1000u ? c + RS_BW * 32 * 0x1000u : hi;
@@ -1782,11 +1784,26 @@ void rtg_shadow(int full)
 	if (pend >= hi) pend = 0xFFFFFFFFu;
 	for (i = 0; i < k; i++) {
 		u32 s = pg[i] < src ? src : pg[i], e = pg[i] + 0x1000 > hi ? hi : pg[i] + 0x1000;
+		top = e;                                           /* pg ascending */
 		if (e > rlo && s < rhi) { vs_range(s, e); continue; }   /* a page under the pointer: with it */
 		vs_plain(s, e);                                    /* by MOVE16 lines when the two meet (../move16.h) */
 	}
 	rtg_copied_c += k;
-	if (v && vs_now.gen != vd_gen) vs_update();
+	if (v && vs_now.gen != vd_gen) {
+		u32 y = vd[1] > vr[1] ? vd[1] : vr[1];             /* the rows the old and the new rectangle reach */
+		vs_update();
+		if (src + y * vs_row > top) top = src + y * vs_row;
+	}
+	return top;
+}
+/* rows y0..y1 of the video RAM put back from the bitmap in front, the pointer in its rectangle (after rtg_shadow in
+ * the same tick: the status overlay going, vecs.c ovl_rtg) */
+void rtg_rows(u32 y0, u32 y1)
+{
+	u32 r[4];
+	if (!vs_src) return;
+	r[0] = y0; r[1] = y1; r[2] = 0; r[3] = vs_row;
+	vs_rows(r);
 }
 
 /* Modified pages (analysis/gap-plan.md G3a) for the diagnostic table (D_FN_MOD_PAGES: bench/traptest, HWProbe SPEED):
