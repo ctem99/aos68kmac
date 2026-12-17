@@ -2082,6 +2082,7 @@ COLD void vecs_init(void)
 	sig_alloc();                   /* the renderer's row signatures */
 	mb_alloc();                    /* the M-bit collector's regions (chip.c mb_take) */
 	joy_hook();                    /* joystick layer: lowlevel.library ReadJoyPort (adb.c) */
+	rec_hook();                    /* program records at a program's start under the OS (vbr.c) */
 	vbr_set(30, (u32)l6_handler);            /* level-6 autovector (VIA1 in GLUE A/UX mode) */
 	if (have_hw) vbr_set(25, (u32)l6_handler);   /* level 1: VIA1 if GLUE stayed in classic mode */
 	vbr_guard_low((volatile u32 *)0x00DFA000);   /* page 0 through its writable alias (chip.c) */
