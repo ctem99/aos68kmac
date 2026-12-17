@@ -2,8 +2,8 @@ ENTRY(cart_start)
 SECTIONS {
   . = 0x00F00000;
   /* ks_data: the ROM data (vecs.c struct ks_data), zeros here; mkimage.py fills them in the payload at image time from
-   * the ROM it is given, so cart.bin is the same with any ROM (tests/romfree.py). 480 bytes: Kickstart 40.063's take
-   * 470 (28 of header, 442 of tables); mkimage.py stops when they do not fit (the size here and in link_kernel.ld) */
+   * the ROM it is given, so cart.bin is the same with any ROM (tests/romfree.py). 480 bytes: Kickstart 40.063's and
+   * 40.068 A1200's take 472 each (28 of header, 444 of tables: tests/kssites.py); mkimage.py stops when they do not fit (the size here and in link_kernel.ld) */
   .cart : { cart.o(.cart) *(.text*) *(.rodata*) . = ALIGN(4); ks_data = .; . += 480; ks_data_end = .; cart_data = .; *(.data*) cart.o(.cartbss) . = ALIGN(4);
             cart_data_end = .; *(.bss*) *(COMMON) . = ALIGN(4); cart_bss_end = .; }
   cart_end = .;
