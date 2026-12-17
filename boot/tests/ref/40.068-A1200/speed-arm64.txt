@@ -1,0 +1,5 @@
+# commit: 4bd300933fb0
+# qemu: 11.1.2 + 9 patches, build d6b3ee27bca3
+# Kickstart: 40.068 A1200
+# host: arm64
+SCSI read 512 bytes: 14138 commands per second
