@@ -28,8 +28,14 @@
  * zeros; "[wintest] gradient": colour 0 set every second line to one of 128 colours (grad0) and colour 1
  * every fourth line to one of 64 (grad1), 192 colours that a 2-colour screen's free CLUT entries hold:
  * shown exactly; "[wintest] gradient, too many": both set every line to one of 256 each (over0, over1),
- * more than the CLUT holds: shown through the RGB332 CLUT. Then it gives the display back ("[wintest]
- * done"). Built by "make wintest" (bench/), one hunk. */
+ * more than the CLUT holds: shown through the RGB332 CLUT. Then lists rewritten in place between frames, which the
+ * renderer must read again although COP1LC stays (vecs.c "Copper list reuse": the M bits of the list's pages): a lores
+ * view of lines $2C-$12B, one plane of ones, colour 1 cyan ($0FF) for 6 s ("[wintest] rewritten list"), then its
+ * colour word written to orange ($F80) in place ("[wintest] rewritten list, changed", 6 s); then two such lists in
+ * one 4 KB page, colour 1 light blue ($08F), switched every frame for 6 s ("[wintest] two lists": both kept), then
+ * both colour words written to lime ($8F0), the switching kept on for 1 s and the second list left set
+ * ("[wintest] two lists, changed", 6 s): a list kept while the other was in use is read again too. Then it gives the
+ * display back ("[wintest] done"). Built by "make wintest" (bench/), one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -97,6 +103,19 @@ static u16 over0(u32 j) { return (u16)((j >> 4) << 8 | (j & 15) << 4 | 3); }
 static u16 over1(u32 j) { return (u16)((15 - (j >> 4)) << 8 | 5 << 4 | (j & 15)); }
 /* a lores view of lines $2C-$12B, one plane at pl; colour 0 and 1 set every d0 and d1 lines from c0(L / d0) and
  * c1(L / d1) for display line L */
+/* a lores view of lines $2C-$12B, one plane at pl, colour 1 col; returns the address of col's word */
+static u16 *one_list(u16 *c, u8 *pl, u16 col)
+{
+	*c++ = 0x096; *c++ = 0x0020;
+	*c++ = 0x100; *c++ = 0x1200; *c++ = 0x102; *c++ = 0; *c++ = 0x104; *c++ = 0x0024;
+	*c++ = 0x106; *c++ = 0x0C00; *c++ = 0x10C; *c++ = 0x0011; *c++ = 0x1FC; *c++ = 0;
+	*c++ = 0x08E; *c++ = 0x2C81; *c++ = 0x090; *c++ = 0x2CC1;
+	*c++ = 0x092; *c++ = 0x0038; *c++ = 0x094; *c++ = 0x00D0; *c++ = 0x108; *c++ = 0; *c++ = 0x10A; *c++ = 0;
+	*c++ = 0x0E0; *c++ = (u16)((u32)pl >> 16); *c++ = 0x0E2; *c++ = (u16)(u32)pl;
+	*c++ = 0x180; *c++ = 0x0000; *c++ = 0x182; *c++ = col;
+	c[0] = 0xFFFF; c[1] = 0xFFFE;
+	return c - 1;
+}
 static u16 *grad_list(u16 *c, u8 *pl, u16 (*c0)(u32), u32 d0, u16 (*c1)(u32), u32 d1)
 {
 	u32 l, v;
@@ -122,8 +141,8 @@ __attribute__((section(".text.entry"))) int _start(void)
 	u8 *mem, *bar, *view;
 	u16 *cop, *cop2, *cop3, *cop4, *c;
 	u8 *gpl;
-	u16 *cop5, *spr;
-	u32 size = BAR + VIEW + 1024 + VIEW + 2 * COPG, i, j;
+	u16 *cop5, *spr, *rw, *ca, *cb, *lr, *la, *lb;
+	u32 size = BAR + VIEW + 1024 + VIEW + 2 * COPG + 8192, i, j;
 	gfx = open_lib(exec, "graphics.library", 39);
 	dos = open_lib(exec, "dos.library", 36);
 	if (!gfx || !dos) return 20;
@@ -136,6 +155,10 @@ __attribute__((section(".text.entry"))) int _start(void)
 	cop3 = (u16 *)(gpl + VIEW);
 	cop4 = grad_list(cop3, gpl, grad0, 2, grad1, 4);
 	grad_list(cop4, gpl, over0, 1, over1, 1);
+	rw = (u16 *)(((u32)cop3 + 2 * COPG + 0xFFF) & ~0xFFFu);                /* a page of its own for the three lists */
+	ca = rw + 64; cb = ca + 64;
+	lr = one_list(rw, view, 0x0FF);
+	la = one_list(ca, view, 0x08F); lb = one_list(cb, view, 0x08F);
 	c = cop;
 	*c++ = 0x096; *c++ = 0x0020;                                            /* sprites off */
 	*c++ = 0x100; *c++ = 0x9200; *c++ = 0x102; *c++ = 0; *c++ = 0x104; *c++ = 0x0024;
@@ -211,6 +234,19 @@ __attribute__((section(".text.entry"))) int _start(void)
 	say("[wintest] gradient, too many\n");
 	CUSTL(0x080) = (u32)cop4; CUST(0x088) = 0;
 	dos_delay(dos, 6 * 50);
+	say("[wintest] rewritten list\n");
+	CUSTL(0x080) = (u32)rw; CUST(0x088) = 0;
+	dos_delay(dos, 6 * 50);
+	say("[wintest] rewritten list, changed\n");                            /* COP1LC stays */
+	*lr = 0x0F80;
+	dos_delay(dos, 6 * 50);
+	say("[wintest] two lists\n");
+	for (i = 0; i < 6 * 50; i++) { wait_tof(gfx); CUSTL(0x080) = (u32)(i & 1 ? cb : ca); CUST(0x088) = 0; }
+	wait_tof(gfx); wait_tof(gfx); wait_tof(gfx);                           /* the last one set: no "[vecs] frame" line now */
+	say("[wintest] two lists, changed\n");
+	*la = 0x08F0; *lb = 0x08F0;
+	for (i = 0; i < 50; i++) { wait_tof(gfx); CUSTL(0x080) = (u32)(i & 1 ? cb : ca); CUST(0x088) = 0; }
+	dos_delay(dos, 6 * 50);                                                 /* i 49: the second list set */
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */
 	load_view(gfx, oldview);
 	wait_tof(gfx); wait_tof(gfx);
