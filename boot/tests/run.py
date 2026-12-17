@@ -504,7 +504,7 @@ def t_menu(args, d):
         m = q.wait_log(r'boot settings[^\n]*Mac\.card off', 30, start=m.start())
         check(m, 'Not applied: Picasso96 Disabled (settings line after the reboot)')
         check('fast RAM 16384 KB max' in m.group(0), 'Not applied: Memory 16 MB (settings line after the reboot)')
-        check('display every second frame' in q.wait_log(r'boot settings[^\n]*', 1, start=m.start()).group(0), 'Not applied: Display Updates Every Second Frame (settings line after the reboot)')
+        check('display every second frame' in q.wait_log(r'boot settings[^\n]*(?=\n)', 1, start=m.start()).group(0), 'Not applied: Display Updates Every Second Frame (settings line after the reboot)')
         after = m.start()
         check(q.wait_log(r'fast RAM total 16384 KB', 30, start=after), 'Not applied: Memory 16 MB (fast RAM total)')
         check(q.wait_log(r'DH0: unit', 60, start=after), 'Not booted: DH0 after the reboot')
@@ -705,7 +705,7 @@ def t_auto(args, d):
         check(q.click(165, 355, shot), 'Not clicked: Boot')
         m = q.wait_log(r'boot #02', 60, start=start)
         check(m, 'Not rebooted: no second boot')
-        m2 = q.wait_log(r'boot settings[^\n]*', 30, start=m.start())
+        m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 30, start=m.start())
         check(m2 and 'joystick layer off' in m2.group(0) and 'fast RAM all' in m2.group(0) and 'display every frame' in m2.group(0),
               'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'no settings line'))
         no_bad(q)
@@ -716,7 +716,7 @@ def t_auto(args, d):
     with Q.Qemu('auto-later', os.path.join(d, 'later'), scsi(0, img) + scsi(1, hdf)) as q:
         m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 60)
         check(m and m.group(1) == '0000000a', 'Not kept: Display Updates of a version %d block (%s)' % (CFG_VERSION + 1, m.group(0) if m else 'no line'))
-        m2 = q.wait_log(r'\[vecs\] boot settings[^\n]*', 60, start=m.end())
+        m2 = q.wait_log(r'\[vecs\] boot settings[^\n]*(?=\n)', 60, start=m.end())
         check(m2 and 'display every second frame' in m2.group(0), 'Not applied: Display Updates Every Second Frame (%s)' % (m2.group(0) if m2 else 'no settings line'))
         check(q.wait_log(r'SetSwitch on', 120, start=m2.end()), 'Not reached: Workbench drawn every second frame')
         no_bad(q)
@@ -787,7 +787,7 @@ def t_profiles(args, d):
         check(q.click(165, 355, shot), 'Not clicked: Boot')
         m = q.wait_log(r'boot #02', 60, start=start)
         check(m, 'Not rebooted: no second boot')
-        m2 = q.wait_log(r'boot settings[^\n]*', 30, start=m.start())
+        m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 30, start=m.start())
         check(m2 and 'joystick layer off' in m2.group(0) and 'display every frame' in m2.group(0), 'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'none'))
         check(q.wait_log(r'SetSwitch on', 120, start=m.start()), 'Not reached: Workbench')
         no_bad(q)
@@ -800,7 +800,7 @@ def t_profiles(args, d):
         check(q.wait_log(r'number key held: profile 1', 20, start=start), 'Not seen: key 1 at the takeover')
         m = q.wait_log(r'\[bootmenu\] profile 1: games \(number key\), ColdReboot', 60, start=start)
         check(m, 'Not chosen: profile 1 by its number key')
-        m2 = q.wait_log(r'boot settings[^\n]*', 60, start=m.end())
+        m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 60, start=m.end())
         check(m2 and 'joystick layer on' in m2.group(0) and 'display every second frame' in m2.group(0), 'Not applied: profile 1 (%s)' % (m2.group(0) if m2 else 'none'))
         check('Early Startup Control (mouse button held)' not in q.log()[start:], 'Opened: the menu on a number-key start')
         check(q.wait_log(r'SetSwitch on', 120, start=m2.end()), 'Not reached: Workbench with profile 1')
@@ -1345,7 +1345,7 @@ def t_chiponly(args, d):
     settings_block(img, {2: 3, 3: 2, 4: 1, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 11: 0, 14: 0,
                          48: 0x00FF03FF & ~0x0006, 49: 0})
     with Q.Qemu('chiponly', d, scsi(0, img) + scsi(1, hdf)) as q:
-        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*', 90)
+        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*(?=\n)', 90)
         check(m and 'fast RAM 0 KB max' in m.group(0) and 'Mac.card off' in m.group(0),
               'Not applied: Chip Only, Picasso96 Disabled (%s)' % (m.group(0) if m else 'no settings line'))
         f = q.wait_log(r'fast RAM total (\d+) KB', 30)
@@ -1395,7 +1395,7 @@ def t_blitcheck(args, d):
     settings_block(img, {2: 3, 3: 0, 4: 1, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 11: 0, 14: 0,
                          48: 0x00FF03FF & ~0x0006, 49: 0})
     with Q.Qemu('blitcheck', d, scsi(0, img) + scsi(1, hdf)) as q:
-        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*', 90)
+        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*(?=\n)', 90)
         check(m and 'Mac.card off' in m.group(0), 'Not applied: Picasso96 Disabled (%s)' % (m.group(0) if m else 'no settings line'))
         m = q.wait_log(r'\[blitcheck\] cross-check build: (\d+) bytes', 60)
         check(m and int(m.group(1)) > 0, 'Not a cross-check build with its buffer (%s)' % (m.group(0) if m else 'no "[blitcheck]" line'))
@@ -2492,7 +2492,7 @@ def t_profile(args, d):
     with Q.Qemu('profile', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
         check(q.wait_log(r'taking over', 90), 'Not reached: stage 2 countdown')
         q.sendkey('p', 2500)
-        m = q.wait_log(r'Mac profile: (written|not)[^\n]*', 60)
+        m = q.wait_log(r'Mac profile: (written|not)[^\n]*(?=\n)', 60)
         check(m and 'written,' in m.group(0), 'Not written: Mac profile (%s)' % (m.group(0) if m else 'no line'))
         check(q.wait_log(r'cartridge early hook', 60), 'Not taken over after the Mac profile')
     text = reports(img, '--show', 'Mac profile.txt')
@@ -2581,7 +2581,7 @@ def t_diag(args, d):
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(175, 214, shot), 'Not clicked: Hardware Diagnostic...')
-        m = q.wait_log(r'\[diag\] report (written|not)[^\n]*', 90)
+        m = q.wait_log(r'\[diag\] report (written|not)[^\n]*(?=\n)', 90)
         check(m and 'written to' in m.group(0), 'Not written: Diagnostics (%s)' % (m.group(0) if m else 'no line'))
         time.sleep(2)
         q.screendump(os.path.join(d, 'hwdiag.ppm'))
