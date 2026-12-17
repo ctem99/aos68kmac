@@ -657,6 +657,17 @@ out/rectest: bench/rectest.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.p
 	$(PY) p96/elf2hunk.py out/rectest.elf $@ > /dev/null
 .PHONY: rectest
 
+# bench/dispauto: Display Updates Automatic (cart/vecs.c render_cur) on a hires HAM8 screen, heavy and light frames;
+# run by tests/run.py dispauto
+dispauto: out/dispauto
+out/dispauto: CF = $(BMFLAGS) -fno-auto-inc-dec
+out/dispauto: bench/dispauto.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/dispauto.cmd | out
+	$(CCMD) $(DEP) -c bench/dispauto.c -o out/dispauto.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/dispauto.elf out/dispauto.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) out/dispauto.elf
+	$(PY) p96/elf2hunk.py out/dispauto.elf $@ > /dev/null
+.PHONY: dispauto
+
 # bench/vbrtest: the virtual VBR 0 of WHDLoad (cart/vbr.c); installed as C:WHDLoad on a test volume
 vbrtest: out/vbrtest
 out/vbrtest: CF = -mpcrel -fomit-frame-pointer

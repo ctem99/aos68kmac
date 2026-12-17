@@ -281,6 +281,7 @@ void sav_take(u32 *r)
 	c = (u32 *)sv_part((u8 *)(c + 25), 0x02, 0, 212, 0);   /* FPU */
 	for (i = 0; i < 53; i++) c[i] = 0;
 	sav_fpu(c);
+	if (spr_cqn) spr_late();                         /* CLXDAT whole (sprite.c "Collisions on demand") */
 	p = sv_part((u8 *)(c + 53), 0x10, SVF_LIVE, 512, (u32)cw);
 	for (i = 0; i < 512; i += 4) L32(p + i) = CRL(i);
 	p = sv_part(p + 512, 0x11, SVF_LIVE, 16, (u32)ciaa_p);

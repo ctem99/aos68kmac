@@ -413,6 +413,7 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_HW_UPDATES         "Display Updates"
 #define MSG_HW_EVERY           "Every Frame"
 #define MSG_HW_EVERY2          "Every Second Frame"
+#define MSG_HW_BYTIME          "By Render Time"
 #define MSG_JOY_TITLE          "Joystick Options"
 #define MSG_JOY_LAYER          "Layer"
 #define MSG_JOY_LAYOUT         "Layout"
@@ -1495,7 +1496,7 @@ static STRPTR chipAuto[5], p96Auto[4], drivesAuto[6], layerAuto[4], layoutAuto[5
 static char   autoText[10][AUTO_TEXT], serAutoText[AUTO_TEXT], midiAutoText[AUTO_TEXT], portAutoText[AUTO_TEXT];
 static STRPTR paulaLabels[]   = { MSG_DISABLED, MSG_HW_MINIMUM, MSG_HW_STANDARD, MSG_HW_MAXIMUM, NULL };
 static STRPTR paulaAuto[6], midiAuto[6], portAuto[4], updAuto[4];
-static STRPTR updLabels[]     = { MSG_HW_EVERY, MSG_HW_EVERY2, NULL };   /* HWINFO[14] render divisor 1, 2 (bootcfg.h) */
+static STRPTR updLabels[]     = { MSG_HW_EVERY, MSG_HW_EVERY2, NULL };   /* HWINFO[14] render divisor 1, 2; Automatic 3 (autocfg.h UPD_AUTO) */
 static STRPTR midiLabels[]    = { MSG_SER_NONE, MSG_SER_05MHZ, MSG_SER_1MHZ, MSG_SER_2MHZ, NULL };   /* HWINFO[48] bits 16-19 */
 static STRPTR portLabels[]    = { MSG_SER_MODEM, MSG_SER_PRINTER, NULL };                             /* HWINFO[48] bit 20 */
 static STRPTR enableLabels[]  = { MSG_ENABLED, MSG_DISABLED, NULL };
@@ -2025,7 +2026,8 @@ char  sum[AUTO_TEXT];
     PutText(gd,MSG_HW_DISPLAY_INFO,0,174,WIDTH,1);
 
     /* Display Updates: the Amiga display drawn onto the Mac screen every frame or every second frame
-     * (the cartridge's render divisor, HWINFO[14]; analysis/gap-plan.md G7); the program's frames stay 50 Hz */
+     * (the cartridge's render divisor, HWINFO[14]; analysis/gap-plan.md G7), Automatic by the render time
+     * (UPD_AUTO, cart/vecs.c render_cur; analysis/possibilities.md CN11); the program's frames stay 50 Hz */
     ng.ng_LeftEdge   = 30;
     ng.ng_TopEdge    = 124;
     ng.ng_Width      = 330;
@@ -2033,7 +2035,7 @@ char  sum[AUTO_TEXT];
     ng.ng_GadgetText = MSG_HW_UPDATES;
     ng.ng_GadgetID   = HW_UPDATES_ID;
     ourGad[5] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
-                                      GTCY_Labels,     AutoLabels(updAuto,updLabels,updLabels[0],autoText[9]),
+                                      GTCY_Labels,     AutoLabels(updAuto,updLabels,MSG_HW_BYTIME,autoText[9]),
                                       GTCY_Active,     hwKept ? hwKeep[4] : AutoActive(AUTO_UPDATES,HWINFO[14] == 2 ? 1 : 0),
                                       TAG_DONE);
     hwKept = FALSE;
