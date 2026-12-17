@@ -1634,7 +1634,9 @@ static __attribute__((noinline, optimize("Os"))) u32 mb_slow(u32 id, u32 lo, u32
 			a += 0x1000; d++; p += (u32)ps;
 			if (!--i) break;
 		}
-		if (hi - 1 < e - 1 || !e) break;
+		if (hi - 1 <= e - 1 || !e) break;                  /* hi within this run or at its end: done (hi at the end
+		                                                    * of a run went on with a page count from hi - 1 - e, wrapped:
+		                                                    * BCLR through the descriptors and memory past the run) */
 	}
 	if (nf) atc_flush_n(fl, nf);
 	return n;

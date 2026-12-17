@@ -1850,8 +1850,9 @@ def t_whdload(args, d):
     bitmap at its first display and filled it from a RAM copy it had never written: the title bar was old memory,
     p96/card.c width_fit); Return answers it; the takeover (VBR 0 virtual) and the chip set display follow; Turrican 2
     then runs into play: the joystick layer on, fire until its play screen shows (WHD_PLAY; it had stayed on a black
-    screen: its first list's MOVE COP1LC was read as the CPU's, cart/vecs.c ci_cw); F10 quits and the Workbench screen
-    comes back; no [alert]/[exc]"""
+    screen: its first list's MOVE COP1LC was read as the CPU's, cart/vecs.c ci_cw), a save state there (Command-Control-S,
+    cart/sav.c: its baseline at the takeover, "[sav] saved 1"); F10 quits and the Workbench screen comes back; no
+    [alert]/[exc]"""
     t = os.path.join(d, 'x')
     os.makedirs(t, exist_ok=True)
     sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad', 'WHDLoad/S/WHDLoad.prefs'])
@@ -1905,7 +1906,11 @@ def t_whdload(args, d):
                 time.sleep(3)
                 img = q.screendump(os.path.join(gd, 'play.ppm'))
                 check(Q.colours(img) > 16, 'Not the play screen: %s (%d colours)' % (g, Q.colours(img)))
-                play = ', in play (%d colours)' % Q.colours(img)
+                at = len(q.log())
+                q.sendkey('ctrl-meta_l-s')                 # a save state in play (cart/sav.c)
+                sv = q.wait_log(r'\[sav\] saved 1: (\d+) pages, (\d+) bytes', 20, start=at)
+                check(sv, 'Not saved: the save key in play (%s)' % g)
+                play = ', in play (%d colours), saved (%s pages)' % (Q.colours(img), sv.group(1))
             at, back = len(q.log()), None
             for _ in range(3):                       # a key sent under a high host load can go missing (no ADB key event)
                 q.sendkey('f10', 300)
@@ -1942,7 +1947,7 @@ def t_savestate(args, d):
     with time alone equal to the cartridge's at the dump; the button lets vbrtest go on to Workbench"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'vbrtest'), 'c/WHDLoad')], ['WHDLoad SAVE'])
     with Q.Qemu('savestate', d, bench_args(hdf), bios=False, console='A') as q:
-        b = q.wait_log(r'\[sav\] baseline: (\d+) pages in (\d+) runs at \$(\w+), slot \$(\w+)', 150)
+        b = q.wait_log(r'\[sav\] baseline: (\d+) pages in (\d+) runs, (\d+) copied, at \$(\w+), slot \$(\w+) for (\d+) pages', 150)
         check(b, "Not taken: the save states' baseline at the takeover")
         w = q.wait_log(r'\[vbrtest\] save test: fast \$(\w+)-\$(\w+), chip \$(\w+)-\$(\w+), loop \$(\w+)-\$(\w+)', 60)
         check(w, 'Not reached: vbrtest waiting in its save test')
@@ -1965,13 +1970,15 @@ def t_savestate(args, d):
             os.unlink(p)
             return data
         regs = q.mon.cmd('info registers')
-        ba, sa = int(b.group(3), 16), int(b.group(4), 16)
+        ba, sa = int(b.group(4), 16), int(b.group(5), 16)
         hb = dump(ba, 64)
         check(hb[:4] == b'AOSB', 'Not a baseline at $%08X: %r' % (ba, hb[:4]))
-        _, ver, size, nruns, npages, moff, doff, xlo, xn, xb = struct.unpack('>4s9I', hb[:40])
+        _, ver, size, nruns, npages, moff, doff, xlo, xn, xb, zoff, ncopied = struct.unpack('>4s11I', hb[:48])
         base = dump(ba, size)
         runs = [struct.unpack('>II', base[64 + 8 * i:72 + 8 * i]) for i in range(nruns)]
         check(sum(r[1] for r in runs) == npages, "Not right: the baseline's runs hold %d pages, its header says %d" % (sum(r[1] for r in runs), npages))
+        zbits = lambda i: struct.unpack('>I', base[zoff + 4 * (i >> 5):zoff + 4 * (i >> 5) + 4])[0] >> (i & 31) & 1
+        check(sum(1 - zbits(i) for i in range(npages)) == ncopied, "Not right: the baseline's pages not zero against its header's %d copied" % ncopied)
         hs = dump(sa, 64)
         check(hs[:4] == b'AOSS', 'Not a slot at $%08X: %r' % (sa, hs[:4]))
         _, ver, size, saves, ticks, frames, poff, nparts, toff, npg, soff, cap = struct.unpack('>4s11I', hs[:48])
@@ -1986,13 +1993,15 @@ def t_savestate(args, d):
         cpu = struct.unpack('>25I', parts[1][2])
         a7 = cpu[15]
         # every baseline page against the dump
-        bad, k, inbase = [], 0, set()
+        bad, k, c, inbase = [], 0, 0, set()
         for lo, cnt in runs:
             mem = dump(lo, cnt * 4096)
             for i in range(cnt):
                 a = lo + 4096 * i
                 inbase.add(a)
-                want = spage.get(a, base[doff + 4096 * (k + i):doff + 4096 * (k + i + 1)])
+                if zbits(k + i): bp = bytes(4096)
+                else: bp, c = base[doff + 4096 * c:doff + 4096 * (c + 1)], c + 1
+                want = spage.get(a, bp)
                 got = mem[4096 * i:4096 * (i + 1)]
                 f = a7 - a if 0 <= a7 - a < 4096 else 0
                 if want[f:] != got[f:]: bad.append(a)
@@ -2030,8 +2039,8 @@ def t_savestate(args, d):
     pc = re.search(r'PC = ([0-9a-fA-F]{8})', regs)
     qr = [int(v, 16) for v in re.findall(r'\b[DA][0-6]\s*=\s*([0-9a-fA-F]{8})', regs)]
     same = 'qemu at the dump: PC $%s' % (pc.group(1) if pc else '?')
-    return ('baseline %d pages in %d runs, slot %d pages (%d bytes) of %d, saved %.1f s after the key; registers, FP0-FP7 and '
-            '%d baseline pages as the dump; %s' % (npages, nruns, npg, size, cap, took, npages, same))
+    return ('baseline %d pages in %d runs (%d copied, the rest zero), slot %d pages (%d bytes) of %d, saved %.1f s after the key; '
+            'registers, FP0-FP7 and %d baseline pages as the dump; %s' % (npages, nruns, ncopied, npg, size, cap, took, npages, same))
 
 
 def t_beam(args, d):

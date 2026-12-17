@@ -155,6 +155,7 @@ struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
 extern const struct sv_ent sv_vecs[], sv_paula[];
 extern volatile u8 sav_req;                      /* adb.c: the save key */
 void sav_base(void), sav_end(void);              /* vbr.c: the takeover, the return */
+void sav_hold(u32 task), sav_drop(u32 task);    /* vbr.c: WHDLoad's start and end (its task) */
 void own_add(u32 lo, u32 size);                  /* vecs.c exec_alloc: exec memory the cartridge keeps, in no state */
 void rec_hook(void);                             /* vbr.c: program records at a program's start under the OS */
 void joy_set(int on);                            /* adb.c: the joystick layer on or off */

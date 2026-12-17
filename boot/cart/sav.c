@@ -1,19 +1,21 @@
 /* Save states under WHDLoad, the capture (analysis/possibilities.md CN7; docs/cartridge.md "Save states").
+ * Their memory: when WHDLoad starts (vbr.c rec_cmd_start, rec_task_start: dos RunCommand or exec AddTask of a task
+ * named WHDLoad) half of the largest free fast RAM chunk is taken with AllocMem and kept until that task ends (vbr.c
+ * rec_end, rec_task_end), before WHDLoad's Preload takes the largest free block left as its write cache (WHDLoad 20.1
+ * Docs/History.txt 273-279: "WHDLoad will then allocate the largest free memory block remaining"; in qemu with 64 MB,
+ * Turrican 2 with PRELOAD: 49,152 bytes free of 51 MB in the region above 16 MB at the takeover).
  * At the takeover (vbr.c virt_on: WHDLoad's MOVEC to VBR with 0, or the tick that finds it) the memory exec had
- * allocated is copied into a baseline: every page of exec's memory regions (ExecBase MemList) that no free chunk
- * covers whole, chip RAM from address 0 (the vectors and the system's area below the chip region's mh_Lower), less
- * the pages that the cartridge took from exec for itself (own_add: the renderer's tables, the M-bit collector) and
- * the two blocks of this file. Free memory is not kept: under WHDLoad the installed program runs in the memory
- * WHDLoad allocated for it, and DOS and SCSI are idle while it runs. The baseline and the RAM slot are taken from a
- * fast RAM region's free list with exec Allocate (LVO -186; Deallocate -192: CAPE includes/AllSyms.i 2089, 2103;
- * (a0, d0) and (a0/a1, d0): 3.1 fd/exec_lib.fd 38-39), which only walks and splits the list (3.1 v40_src
- * kickstart/exec/memory.asm 658-720: no Forbid, no scheduling), so that it is safe in the tick at IPL 6 and in
- * the MOVEC trap; they go back at the return (VBR set back from 0: vbr.c vbr_movec). Their size: the baseline's
- * pages twice (the slot can hold each of them once), the run list, a bit per page and the collector's bytes.
+ * allocated goes into a baseline: every page of exec's memory regions (ExecBase MemList) that no free chunk covers
+ * whole, chip RAM from address 0 (the vectors and the system's area below the chip region's mh_Lower), less the pages
+ * of the cartridge's own exec memory (own_add: the renderer's tables, the M-bit collector, the kept memory). A page
+ * of zeros is a bit (WHDLoad's write cache is such pages until it caches a file), any other is copied. Free memory
+ * is not kept: under WHDLoad the installed program runs in the memory WHDLoad allocated for it, and DOS and SCSI are
+ * idle while it runs. The rest of the kept memory is the RAM slot. The return (VBR set back from 0: vbr.c vbr_movec)
+ * ends both.
  * The pages written since the baseline: the 68040's M bits through the M-bit collector (chip.c mb_take, user
- * MBU_SAV), chip RAM in its region and the fast RAM pages in a region of their own (mb_xr, bytes in the baseline
- * block, from the takeover to the return: no exec memory at boot); a page once written stays in the baseline's
- * bitmap, so each save holds every page written since the takeover.
+ * MBU_SAV), chip RAM in its region and the fast RAM pages in a region of their own (mb_xr, bytes in the baseline,
+ * from the takeover to the return: no exec memory at boot); a page once written stays in the baseline's bitmap, so
+ * each save holds every page written since the takeover.
  * The save key (adb.c: Command + Control + S) sets sav_req; the next VIA1 tick that interrupted the program
  * (cart.S l6_handler: not the cartridge's code, not a tick nested on istack, a format 0 frame) captures: the
  * program's registers as the tick found them, the FPU (FSAVE, its registers, FRESTORE of the same frame), the
@@ -35,9 +37,10 @@ struct sv_run { u32 lo, n; };           /* pages [lo, lo + n * 4096) */
 struct sv_base {
 	u32 magic, version, size;           /* size: bytes from here to the end of the last page */
 	u32 runs, pages;                    /* run[runs], pages in them (in run order) */
-	u32 map, data;                      /* the bitmap of the pages written since the takeover; the pages */
+	u32 map, data;                      /* the bitmap of the pages written since the takeover; the pages not zero */
 	u32 xlo, xn, xb;                    /* the collector's region for fast RAM: first page, pages, its bytes */
-	u32 rsv[6];
+	u32 zero, copied;                   /* the bitmap of the pages of zeros; the pages copied */
+	u32 rsv[4];
 	struct sv_run run[];
 };
 /* the RAM slot */
@@ -54,10 +57,11 @@ volatile u8 sav_req;                    /* adb.c: the save key; cart.S l6_handle
 u32 sav_c;                              /* saves taken since the start */
 static struct sv_base *sb;
 static struct sv_slot *ss;
-static u32 sv_mh[2], sv_blk[2], sv_len[2];   /* the two blocks: region (MemHeader), block, bytes */
+static u32 sv_res, sv_rlen, sv_rown, sv_rdep;   /* the kept memory: block, bytes, the WHDLoad task, its starts */
 static u32 sv_wait;
 #define OWN_N 10
-static u32 own[2 * OWN_N];              /* exec memory of the cartridge's own, and the two blocks: start, end */
+#define SV_RUNS 1024
+static u32 own[2 * OWN_N];              /* exec memory of the cartridge's own: start, end */
 static u8 own_n;
 COLD void own_add(u32 lo, u32 size) { if (lo && own_n < OWN_N) { own[2 * own_n] = lo; own[2 * own_n++ + 1] = lo + size; } }
 
@@ -113,28 +117,31 @@ static void sv_walk(struct sv_run *r, u32 max, u32 cs, u32 *xl, u32 *xh)
 		}
 	}
 }
-/* a block of n bytes from a fast RAM region's free list (exec Allocate), k: which; its first whole page */
-static u32 sv_take(int k, u32 n)
+/* vbr.c, task context at WHDLoad's start: half of the largest free fast RAM chunk kept for task (at least 1 MB) */
+COLD void sav_hold(u32 task)
 {
-	u32 eb = L32(4), mh, r[6];
-	for (mh = L32(eb + 322); mh && L32(mh); mh = L32(mh)) {
-		if (!(*(volatile u16 *)(mh + 14) & 4)) continue;           /* mh_Attributes MEMF_FAST */
-		r[0] = n + 0x1000; r[2] = mh;
-		if ((sv_blk[k] = lvo_call(eb, -186, r))) {
-			sv_mh[k] = mh; sv_len[k] = n + 0x1000;
-			own_add(sv_blk[k], sv_len[k]);
-			return PG(sv_blk[k]);
-		}
-	}
-	return 0;
+	u32 eb = L32(4), mh, c, big = 0, r[6];
+	if (sv_res) { if (task == sv_rown) sv_rdep++; return; }
+	for (mh = L32(eb + 322); mh && L32(mh); mh = L32(mh))
+		if (*(volatile u16 *)(mh + 14) & 4)                          /* mh_Attributes MEMF_FAST */
+			for (c = L32(mh + 16); c; c = L32(c)) if (L32(c + 4) > big) big = L32(c + 4);
+	big = (big >> 1) & ~0xFFFu;
+	if (big < 0x00100000u) return;
+	r[0] = big; r[1] = 4;                                            /* AllocMem (LVO -198), MEMF_FAST */
+	if (!(sv_res = lvo_call(eb, -198, r))) return;
+	sv_rlen = big; sv_rown = task; sv_rdep = 1;
+	own_add(sv_res, big);
+	puts_("[sav] kept for save states: "); dec_(big); puts_(" bytes at $"); hex(sv_res, 8); puts_("\n");
 }
-static void sv_give(int k)
+/* vbr.c, task context: task ends; the kept memory goes back when it was kept for it (FreeMem, LVO -210) */
+COLD void sav_drop(u32 task)
 {
-	u32 r[6];
-	if (!sv_blk[k]) return;
-	r[0] = sv_len[k]; r[2] = sv_mh[k]; r[3] = sv_blk[k];
-	lvo_call(L32(4), -192, r);
-	sv_blk[k] = 0;
+	u32 r[6], i;
+	if (!sv_res || task != sv_rown || sb || --sv_rdep) return;
+	r[0] = sv_rlen; r[3] = sv_res;
+	lvo_call(L32(4), -210, r);
+	for (i = 0; i < own_n; i++) if (own[2 * i] == sv_res) { own[2 * i] = own[2 * (own_n - 1)]; own[2 * i + 1] = own[2 * (own_n - 1) + 1]; own_n--; }
+	sv_res = 0;
 }
 static void sv_copy(u32 d, u32 s)               /* a page */
 {
@@ -155,52 +162,62 @@ static void sav_end_(void)
 	mb_xr.n = 0;
 	__asm__ volatile("" ::: "memory");
 	sb = 0; ss = 0;
-	sv_give(1); sv_give(0);
-	own_n -= 2;
 	sav_req = 0;
 }
 /* vbr.c vbr_movec: the return (VBR set back from 0) */
 void sav_end(void) { if (sb) sav_end_(); }
+/* a page into d, 1 when it is not all zero (d then holds it) */
+static int sv_page(u32 d, u32 s)
+{
+	u32 i, o = 0;
+	for (i = 0; i < 0x1000; i += 4) { u32 v = L32(s + i); __asm__ volatile("" : "+d"(v)); o |= v; L32(d + i) = v; }
+	return o != 0;
+}
 /* vbr.c virt_on: the takeover */
 void sav_base(void)
 {
-	u32 cs = chip_mask + 2, xl, xh, nr, np, cap, mb, ms, b, s, i, k, n, own0 = own_n;
+	u32 cs = chip_mask + 2, xl, xh, nr, np, mb, b, e, s, ms, d, i, k, n, *zm;
 	struct sv_run *r;
-	if (sb) return;
-	sv_walk(0, 0, cs, &xl, &xh);
-	nr = sv_nr + 8; np = cap = sv_np + 8;          /* the second walk: up to 4 pages and runs more (the blocks' edges) */
+	if (sb || !sv_res) return;
+	b = PG(sv_res); e = (sv_res + sv_rlen) & ~0xFFFu;
+	r = ((struct sv_base *)b)->run;
+	sv_walk(r, SV_RUNS, cs, &xl, &xh);
+	nr = sv_nr; np = sv_np;
 	if (mb_set && mb_set->r[1].n && xh > mb_set->r[1].lo && xl < mb_set->r[1].lo) xh = mb_set->r[1].lo;
 	if (xh < xl) xh = xl;
-	mb = PG(sizeof(struct sv_base) + nr * 8 + ((np + 31) >> 5) * 4 + ((xh - xl) >> 12));
-	ms = PG(sizeof(struct sv_slot) + sv_parts() + np * 4);
-	if (!(b = sv_take(0, mb + (np << 12))) || !(s = sv_take(1, ms + (np << 12)))) {
-		sv_give(0); own_n = (u8)own0;
-		puts_("[sav] no room for save states: "); dec_(2 * (np << 12) + mb + ms); puts_(" bytes\n");
-		return;
-	}
-	sb = (struct sv_base *)b; ss = (struct sv_slot *)s;
-	r = sb->run;
-	sv_walk(r, nr, cs, &xl, &xh);                  /* again: less the two blocks */
-	nr = sv_nr < nr ? sv_nr : nr;
-	for (i = np = 0; i < nr; i++) np += r[i].n;
-	if (np > cap) { sav_end_(); puts_("[sav] no save states: the memory moved during the takeover\n"); return; }
+	mb = PG(sizeof(struct sv_base) + nr * 8 + ((np + 31) >> 5) * 8 + ((xh - xl) >> 12));
+	ms = sizeof(struct sv_slot) + sv_parts();
+	if (nr > SV_RUNS || b + mb + ms + 0x2000 > e) { puts_("[sav] no room for save states: the run list\n"); return; }
+	sb = (struct sv_base *)b;
 	sb->magic = SV_BASE; sb->version = SV_VER; sb->runs = nr; sb->pages = np;
 	sb->map = sizeof(struct sv_base) + nr * 8;
-	sb->xb = sb->map + ((np + 31) >> 5) * 4;
-	sb->data = mb; sb->size = mb + (np << 12);
+	sb->zero = sb->map + ((np + 31) >> 5) * 4;
+	sb->xb = sb->zero + ((np + 31) >> 5) * 4;
+	sb->data = mb;
 	sb->xlo = xl; sb->xn = (xh - xl) >> 12;
 	for (i = sb->map; i < mb; i += 4) L32(b + i) = 0;
-	ss->magic = SV_SLOT; ss->version = SV_VER; ss->saves = 0; ss->cap = np; ss->n = 0; ss->size = 0;
 	mb_xr.lo = xl; mb_xr.b = (u8 *)(b + sb->xb);
 	__asm__ volatile("" ::: "memory");             /* the region whole before a take in an interrupt sees it */
 	mb_xr.n = sb->xn;
 	/* M bits taken (the collector notes them for the other users), then the copy */
 	for (i = 0; i < nr; i++) (void)mb_take(MBU_SAV, r[i].lo, r[i].lo + (r[i].n << 12), 0);
 	if (cs < 0x00200000u) (void)mb_take(MBU_SAV, cs, 0x00200000u, 0);        /* chip RAM's mirrors */
-	for (i = n = 0; i < nr; i++)
-		for (k = 0; k < r[i].n; k++, n++) sv_copy(b + mb + (n << 12), r[i].lo + (k << 12));
-	puts_("[sav] baseline: "); dec_(np); puts_(" pages in "); dec_(nr); puts_(" runs at $"); hex(b, 8);
-	puts_(", slot $"); hex(s, 8); puts_("\n");
+	zm = (u32 *)(b + sb->zero);
+	for (i = n = d = 0; i < nr; i++)
+		for (k = 0; k < r[i].n; k++, n++) {
+			if (b + mb + (d << 12) + 0x1000 > e) { sav_end_(); puts_("[sav] no room for save states: "); dec_(np); puts_(" pages\n"); return; }
+			if (sv_page(b + mb + (d << 12), r[i].lo + (k << 12))) d++;
+			else zm[n >> 5] |= 1u << (n & 31);
+		}
+	sb->copied = d; sb->size = mb + (d << 12);
+	/* the slot: the rest */
+	s = b + sb->size;
+	ss = (struct sv_slot *)s;
+	k = (e - s - ms - 0x1000) / 0x1004;
+	ss->magic = SV_SLOT; ss->version = SV_VER; ss->saves = 0; ss->cap = k; ss->n = 0; ss->size = 0;
+	ss->data = PG(ms + k * 4);
+	puts_("[sav] baseline: "); dec_(np); puts_(" pages in "); dec_(nr); puts_(" runs, "); dec_(d); puts_(" copied, at $");
+	hex(b, 8); puts_(", slot $"); hex(s, 8); puts_(" for "); dec_(k); puts_(" pages\n");
 }
 
 /* FSAVE, the registers when the frame is not null, FRESTORE of the same frame (M68040 UM 9.3: FSAVE then FMOVEM, a

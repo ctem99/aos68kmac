@@ -1141,7 +1141,8 @@ addlib_orig:		.long	0
 ll_readjoyport_orig:	.long	0
 /* Program records at a program's start under the OS (vbr.c rec_hook): exec AddTask(a1 task, a2 initPC, a3 finalPC)
  * and dos RunCommand(d1 seg, d2 stack, d3 args, d4 length) with vbr.c's start before and its end after when a record
- * was applied (the token on the stack: 0, none, jumps straight on); exec RemTask(a1 task, 0 = the running one) after
+ * was applied or, for RunCommand, the command is WHDLoad (rec_cmd_end: the save states' memory, sav.c) (the token on
+ * the stack: 0, none, jumps straight on); exec RemTask(a1 task, 0 = the running one) after
  * vbr.c rec_task_end. The functions' own registers and results as they leave them. */
 	.globl	addtask_hook, remtask_hook, runcmd_hook
 addtask_hook:
@@ -1176,7 +1177,7 @@ runcmd_hook:
 	jsr	(%a0)
 	move.l	%d0, -(%sp)		/* RunCommand's result */
 	move.l	4(%sp), -(%sp)
-	jsr	rec_end
+	jsr	rec_cmd_end
 	addq.l	#4, %sp
 	move.l	(%sp)+, %d0
 	addq.l	#4, %sp
