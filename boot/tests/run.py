@@ -2492,9 +2492,14 @@ def t_reboot(args, d):
         no_bad(q)
         check('[bootmenu] menu module' not in q.log(), 'Loaded: menu module without the mouse button')
         # Kickstart's Line-A sites (analysis/gap-plan.md G5b, cart/vecs.c ks_aline): made at each start, their original
-        # words put back first at the second (exec runs on its own Line-A handler until vecs_init)
+        # words put back first at the second (exec runs on its own Line-A handler until vecs_init); a ROM without
+        # tests/kssites.py tables (40.068 A4000 until its tables come) has none: 00 made and put back at both starts
         made = re.findall(r'Kickstart writes made Line-A sites: (\S+)', q.log())
         back = re.findall(r'Line-A words put back: (\S+)', q.log())
+        import kssites
+        if not kssites.table(open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read()):
+            check(made[:2] == ['00', '00'] and back[:2] == ['00', '00'], 'Not none at both starts (a ROM without tables): Kickstart Line-A sites %s, put back %s' % (made, back))
+            return 'the lent boot tables\' %d bytes written over, second boot reached Workbench, no menu module loaded, no Kickstart Line-A sites (a ROM without tables)' % int(lent.group(2), 16)
         check(len(made) >= 2 and made[0] == made[1] and made[0] not in ('00', '--'), 'Not made at both starts: Kickstart Line-A sites %s' % made)
         check(len(back) >= 2 and back[0] == '00' and back[1] == made[0], 'Not put back at the second start: Line-A words %s (sites %s)' % (back, made))
     return 'the lent boot tables\' %d bytes written over, second boot reached Workbench, no menu module loaded, %d Kickstart Line-A sites made at both starts, put back at the second' % (int(lent.group(2), 16), int(made[0], 16))
