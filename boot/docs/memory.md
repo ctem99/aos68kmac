@@ -142,11 +142,11 @@ changed HWProbe leaves the figures as they are; what the measurement holds besid
 
 | Image | Free chip | Free fast | Largest fast block | Spread (chip, fast) |
 |---|---|---|---|---|
-| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,180,624 | 54,824,928 | 0, 512 |
-| bench: -kernel (as wb_bench) | 2,078,904 | 62,180,656 | 53,776,352 | 0, 512 |
-| release: RELEASE=1, single image | 2,078,904 | 62,240,088 | 54,882,272 | 0, 0 |
-| aros: the AROS ROM (Workbook) | 2,043,688 | 62,743,888 | 54,288,352 | 0, 1,792 |
-| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 61,702,800 | 54,824,928 | 0, 0 |
+| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,172,432 | 54,816,736 | 0, 512 |
+| bench: -kernel (as wb_bench) | 2,078,904 | 62,171,952 | 53,768,160 | 0, 512 |
+| release: RELEASE=1, single image | 2,078,904 | 62,235,992 | 54,878,176 | 0, 0 |
+| aros: the AROS ROM (Workbook) | 2,043,688 | 62,735,696 | 54,280,160 | 0, 1,792 |
+| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 61,694,608 | 54,816,736 | 0, 0 |
 
 Taken after the renderer's tables moved into exec memory (cart/vecs.c rnd_alloc: 18,592 bytes of fast RAM
 at resident init), RAM 2, RAM 4 (MacFileSystem's smaller code: the macfs image), RAM 7 (no change at the
@@ -157,8 +157,8 @@ mb_alloc; aros, 504 less, within its spread, keeps its line) and RAM 5 (MacFileS
 ends in load files of their own: the macfs image, 35,480 bytes more; its lines retaken 2026-12-17) and RAM 6 (the
 cartridge's idle pages given to fast RAM: 32,768 bytes more in every image, release 86,016; retaken 2026-12-17) and
 CN4 and CN10 (the copper list reuse's second list, 67,328 bytes, and the copper's ci moves, 2,048, in fast RAM, vecs.c
-rnd_alloc; the cartridge 6,528 bytes larger, two idle pages fewer, release one: free fast 78,296 bytes less, aros
-77,904, release 73,952, the largest fast block 8,192 less, release 4,096; retaken 2026-12-17 in row Chip RAM 8 MB,
+rnd_alloc; the cartridge 13,520 bytes larger, four idle pages fewer, release two: free fast 86,488 bytes less, aros
+86,096, release 78,048, the largest fast block 16,384 less, release 8,192; retaken 2026-12-17 in row Chip RAM 8 MB,
 where ramfree failed alike at the default size and at --chip 8). The bytes in use at the desktop below hold the tables; the boot shell's run ("Kickstart, the
 extension and the boot shell") was made before they moved, so that shell holds 18,592 bytes more now.
 
@@ -336,15 +336,16 @@ which follows the countdown, and in both runs at 4 MB the menu stub (bm_stub.c) 
 arrived (no "[bootmenu] menu module" line): the test presses it during the countdown now, as the other menu tests do.
 
 With 8 MB of chip RAM (tests/run.py --chip 8, 64 MB of RAM, qemu, 2026-12-17; mm_chip_fits: 8 MB of chip RAM and
-the 2 MB beside it fit in 64 MB, no test needed 128) the suite passes 57 of 57: 53 in the whole run, netlog, eclock
-and windows once their new bench programs were built (the run had --no-build after a merge of bugs), ramfree against
-the reference retaken for CN4 and CN10 (above, "Free at the desktop"). Every boot's layout line reads "chip RAM 8192 KB
+the 2 MB beside it fit in 64 MB, no test needed 128) the suite passes 58 of 58: 57 in the whole run (sprites,
+seriallink and dmahigh on their second run, under a host load of 15-40), ramfree against the reference retaken for
+CN4, CN10 and the cartridge's growth (above, "Free at the desktop"), which it failed alike at the default size. Every
+boot's layout line reads "chip RAM 8192 KB
 (exec: 8192 KB)". Free chip RAM at the Workbench is 8,370,360 bytes, 8 MB minus the same 18,248; free fast RAM is
 6 MB + 1,632 bytes less (the M-bit collector: 2,208 bytes against 576). The largest fast block shrinks: the fast RAM
 below $A00000 is then $800000-$8FFFFF beside the block's view at $900000 (memmap.h, low placement; 7 MB with 2 MB
 of chip RAM), and the desktop's fast allocations that no longer fit there come out of the largest block: rom and
-release 1,289,000 bytes less, macfs 1,584,064, bench and aros about 306,000 (ramfree compares it with its reference
-less at most the chip RAM added, tests.md "Test suite").
+release 1,289,224 bytes less, macfs 1,854,216, bench 306,176, aros 32,840 (ramfree compares it with its reference less
+at most the chip RAM added, tests.md "Test suite").
 DMA above 4 MB (test dmahigh, every run of the suite: -append chipram=8 on the -kernel bench): bench/dmahigh takes
 64 KB chip blocks until one starts at $400000 or above ($402608, after 64 blocks), blits there (a plain copy, a
 D-only fill, an A-shifted A-B-C blit) and reads every D word back as its model, the pointer cells at their end
@@ -356,9 +357,10 @@ $40C608 rewritten; with the 2 MB bound its RTE ended in an access fault); ramfre
 fast block (above); log waits whose pattern ended open ("[^\n]*") matched a line half written (blitcheck read
 "[vecs] boot settings (saved on" at a load of 55): they wait for the line's end now. A Paula buffer shorter than the
 30 ms the channel renders at once shares its end interrupt with the next (cart/paula.c wrap): 1001 interrupts of
-32-sample buffers took 2.5 s, so dmahigh plays 111 ms buffers. First runs that failed under a host load of 55 and passed
-on their second run and in the later suites: hwtest VIA2 timer 1 one-shot, sound (933.7 Hz), whdload (Turrican 3 back on
-the Workbench right after the takeover, no exception logged).
+32-sample buffers took 2.5 s, so dmahigh plays 111 ms buffers. First runs that failed under host load and passed on their
+second run and in the later suites: hwtest VIA2 timer 1 one-shot (load 55), sound (933.7 Hz) and dmahigh (819.9 Hz: the
+1000 Hz tone with gaps, the output held back), whdload (Turrican 3 back on the Workbench right after the takeover, no
+exception logged), sprites (phase 3 not reached in time), seriallink (the DaynaPORT not found in time).
 
 The limit counts exec's $C00000 memory first: below the size of that memory the extension sets the
 upper bound of exec's sizing of it to the limit in whole 256 KB blocks, and Chip Only skips the

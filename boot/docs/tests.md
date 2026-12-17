@@ -24,7 +24,7 @@ its reference minus it and minus the M-bit collector's growth (cart/vecs.c mb_al
 byte per 4 KB page and a pointer per 256 KB; the references are taken without --chip; --update-refs refuses --chip), and
 the largest fast block with its reference minus at most the chip RAM added above 2 MB: the fast RAM below $A00000 is
 that much smaller (at 8 MB 1 MB is left there beside the block's view), and the desktop's fast allocations that no
-longer fit there come out of the largest block (rom at 8 MB: 1,288,824 bytes). Results: memory.md
+longer fit there come out of the largest block (rom at 8 MB: 1,289,224 bytes). Results: memory.md
 "Memory Options".
 
 ### Test volume
