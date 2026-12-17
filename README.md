@@ -81,10 +81,10 @@ first), the IIci and IIsi, then 68020 and 68000 Macs (LATER.md section 1).
   tested with an OS 3.9 CD yet (boot/docs/install.md "OS 3.9").
 - **ClassicWB ADVSP and ClassicWB OS 3.9:** both install from the port's install CD and boot to their
   desktops with Picasso96 in qemu (boot/docs/install.md).
-- **Planned** (PLAN.md "Systems the user supplies"): every AmigaOS system a Quadra 800 can run, supplied
-  by the user as an installed volume image, install disks, or the OS 3.5/3.9 CD with its boot disk:
-  Workbench 3.0 and 3.1 and AmigaOS 3.5 and 3.9 on Kickstart 3.1, and AmigaOS 3.1.4 and 3.2 on their own
-  Kickstarts. Workbench 1.x and 2.x are not accepted.
+- **Planned** (PLAN.md "Systems the user supplies"): every AmigaOS system that runs on Kickstart 3.1,
+  supplied by the user as an installed volume image, install disks, or the OS 3.5/3.9 CD with its boot
+  disk: Workbench 3.0 and 3.1, AmigaOS 3.5 and 3.9. Workbench 1.x and 2.x are not accepted. Systems that
+  need another Kickstart (AmigaOS 3.1.4, 3.2) come after the Quadra 800 build (FURTHER.md section 3).
 
 ## Status
 
