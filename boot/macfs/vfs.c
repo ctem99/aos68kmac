@@ -876,22 +876,42 @@ static void find_part(struct vol *v)
 	v->pcount = 0;                                     /* a map without that partition */
 }
 
+/* Whether the medium holds a volume of a back end in a load file of its own, so it is loaded only for one:
+ * HFS+ by the volume header at byte 1024 of the volume, signature 'H+' or 'HX', or an HFS wrapper ('BD')
+ * with drEmbedSigWord 'H+' at offset $7C (TN1150, "Volume Header"; the test of be_hfsp.c p_mount); ISO 9660
+ * by a volume descriptor at sector 16, "CD001" at byte 1 and a type other than the set terminator 255
+ * (ECMA-119 8; be_iso.c i_mount then looks for the primary one) */
+static int be_seen(struct vol *v, int kind)
+{
+	u8 b[512];
+	if (kind == BE_ISO) return !vol_read(v, 16 * 2048, 6, b) && !memcmp(b + 1, "CD001", 5) && b[0] != 255;
+	if (v->pcount < 6 || dev_rw(v, 0, v->pstart + 2, 1, b)) return 0;
+	return (b[0] == 'H' && (b[1] == '+' || b[1] == 'X')) || (b[0] == 'B' && b[1] == 'D' && b[0x7C] == 'H' && b[0x7D] == '+');
+}
+
 int vol_mount(struct vol *v)
 {
-	static const struct fsops *const iso_first[] = { &iso_ops, &hfs_ops, &hfsp_ops }, *const hfs_first[] = { &hfs_ops, &hfsp_ops, &iso_ops };
-	const struct fsops *const *order = (v->opts & O_HFSFIRST) ? hfs_first : iso_first;
+	static const u8 iso_first[] = { BE_ISO, BE_HFS, BE_HFSP }, hfs_first[] = { BE_HFS, BE_HFSP, BE_ISO };
+	const u8 *order = (v->opts & O_HFSFIRST) ? hfs_first : iso_first;
+	const struct fsops *ops = 0;
 	struct ent root;
 	struct node *n;
-	int i, err = E_NOTDOS;
-	v->ops = 0; v->root = 0; v->rw = 0; v->dirty = 0;
+	int i, k = BE_HFS, err;
+	v->ops = 0; v->root = 0; v->rw = 0; v->dirty = 0; v->be = BE_HFS;
 	find_part(v);
 	for (i = 0; i < 3; i++) {
+		k = order[i];
+		if (k != BE_ISO && !v->pcount) continue;
+		if (k == BE_HFS) ops = &hfs_ops;
+		else if (!be_seen(v, k) || !(ops = be_get(k))) continue;   /* a load file not there: the next back end */
 		memset(&root, 0, sizeof root);
-		if ((order[i] == &iso_ops || v->pcount) && !(err = order[i]->mount(v, &root))) break;
+		if (!(err = ops->mount(v, &root))) break;
+		if (k != BE_HFS) be_put(k);
 		if (err != E_NOTDOS) return err;
 	}
 	if (i == 3) return E_NOTDOS;
-	v->ops = order[i];
+	v->ops = ops;
+	v->be = k;
 	/* nodes kept by locks since the volume left the drive name the same objects again (the packet side
 	 * mounts into the old structure only when name and creation date are the same) */
 	for (n = v->nodes; n; n = n->next) n->gone = 0;
@@ -909,8 +929,9 @@ void vol_unmount(struct vol *v)
 	if (LIVE(v)) {
 		vol_flush(v);
 		v->ops->unmount(v);
+		if (v->be != BE_HFS) be_put(v->be);
 	}
-	v->ops = 0;
+	v->ops = 0; v->be = BE_HFS;
 	for (n = v->nodes; n; n = n->next) n->gone = 1;
 	for (i = 0; i < NFSDB; i++) fsdb_drop(&v->fsdb[i]);
 	v->nexact = v->exact_next = 0;

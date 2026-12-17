@@ -19,6 +19,7 @@ BLTAFWM MOVEM write, PFLUSHA in every path: 18696 ns per write
 CIA-A DDRB write, PFLUSHA in every path: 12133 ns per write
 Blitter copy, A to D: 3203 ns per word
 Blitter cookie-cut, A, B and C to D: 3819 ns per word
+Blitter fill, D only: 58 ns per word
 A-line exception with RTE: 94 ns per exception
 PFLUSHA with the table walk after it: 31 ns per flush
 PFLUSH (An) with the table walk after it: 31 ns per flush

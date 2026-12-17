@@ -669,9 +669,23 @@ static void ci_apply(u32 v)
 }
 static u32 copper_run(void);
 static volatile u8 in_render;
+/* BPLCON0 ERSY (bit 1) set: the chips take their sync from outside (HRM hard_a BPLCON0 ERSY "External
+ * resync"). No genlock is fitted, so none comes and the beam counters stand (3.1 source graphics/c/cpwrup.c
+ * get_genloc: "without a genlock connected, there will not be any clocking and the beam will seem to stop";
+ * WinUAE 6.1.0 custom.cpp issyncstopped: ERSY without genlock stops the syncs). VPOSR/VHPOSR keep the position
+ * they had, and the TODs count nothing: CIA-B's counts HSYNC, CIA-A's VSYNC on an AGA machine (WinUAE 6.1.0
+ * cfgfile.cpp: ciaatod "vblank" for the A1200 and A4000, the power line for the A1000, A2000 and A3000). The tick's
+ * frame goes on. Graphics' genlock test sets ERSY and reads VHPOSR 372 times: with the cells moving it found a
+ * genlock (DisplayFlags GENLOC, ERSY and GAUD in every display's BPLCON0: system_bplcon0 $0302, WinUAE $0200),
+ * which marks every mode of an added monitor without DIPF_IS_GENLOCK not available (workbench/monitors/
+ * addmonitor.c db_avail: DI_AVAIL_NOTWITHGENLOCK). With no genlock found it tests whether CIA-A's TOD runs
+ * while ERSY is set (TODA_SAFE: timer.device then keeps the system time from it, timer/main.asm SetTOD); it does
+ * not, as on WinUAE's A4000 (DisplayFlags $0014), so the system time stays on the E-clock as before. */
+#define BEAM_STOPPED() (CR(0x100) & 2)
 void beam_live(void)
 {
 	u32 acc = t2_acc + ((u32)(u16)(t2_last - t2_now()) << 8), n = acc / beam_lq, v = vpos_c + n, f = vbl_n;
+	if (BEAM_STOPPED()) return;
 	while (v >= frame_lines) { v -= frame_lines; f++; }
 	CW(0x004) = (u16)((CR(0x004) & 0xFFF8) | ((v >> 8) & 7));
 	CW(0x006) = (u16)((v << 8) | ((acc - n * beam_lq) * beam_hcc / beam_lq));
@@ -778,7 +792,7 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 	tick_timer(&CIAB(4), &CIAB(5), &CIAB(0xE), &ta_b, &pend_b, 0x01, (u16)cdec);
 	tick_timer(&CIAB(6), &CIAB(7), &CIAB(0xF), &tb_b, &pend_b, 0x02, (u16)cdec);
 	toda_acc += d * 5; n = toda_acc / 78336; toda_acc -= n * 78336;
-	tod_ticks(lines, n);
+	if (!BEAM_STOPPED()) tod_ticks(lines, n);          /* ERSY: no HSYNC, no VSYNC (beam_live) */
 }
 /* A CIA-page or custom-page read on VBR 0 by code at IPL 6 or 7 (chip.c acc_fault_c), where no tick
  * comes: the CIA timers and TODs counted up to now, the ICR cells and INTREQ (PORTS, EXTER) as the
@@ -953,11 +967,13 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			}
 		}
 	}
+	if (!BEAM_STOPPED()) {                   /* ERSY: the counters stand (beam_live) */
 	CW(0x004) = (u16)(lof | (chip_aga ? 0x2300 : chip_ecs ? 0x2000 : 0) | ((vpos_c >> 8) & 7));   /* VPOSR: LOF + V10-V8 (hard_c:154); Agnus id 0 (OCS PAL), $20 (ECS 8372 PAL) or $23 (Alice PAL), WinUAE custom.cpp VPOSR */
 	/* VHPOSR: V7-V0 and the horizontal position H8-H1 in colour clocks (beam_hcc a line, 227 PAL), from the
 	 * part of the current line VIA T2 has run (t2_acc): graphics busy-waits on H with interrupts disabled
 	 * (e.g. graphics.library at $F87CB6). */
 	CW(0x006) = (u16)((vpos_c << 8) | (u16)(t2_acc * beam_hcc / beam_lq));
+	}
 
 	adb_tick();
 	/* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
@@ -1322,8 +1338,8 @@ static COLD int boot_tables(struct mm_rec *r)
 	return 0;
 }
 
-/* Pages of the block given to fast RAM at the first start of a Mac boot (memmap.h mm_give, give[]): the Kickstart pages
- * of the modules romdev.c switches off (romdev_patch's pages) and the boot tables, lent when exec's GoAway, the end of
+/* Pages of the block given to fast RAM at the first start of a Mac boot (memmap.h mm_give, give[]): the cartridge's idle
+ * pages (idle_pages), the Kickstart pages of the modules romdev.c switches off (romdev_patch's pages) and the boot tables, lent when exec's GoAway, the end of
  * ColdReboot and of CrashReset (a dead-end Alert()), is cart.S goaway (patch_goaway; not the AROS ROM), which builds
  * them again first (boot_rebuild). The layout record takes them, from which resident init builds the full tables and
  * fast RAM (add_fast_ram) and a relayout its boot tables; the boot tables are built again from it at once, with the
@@ -1333,6 +1349,16 @@ static COLD int boot_tables(struct mm_rec *r)
  * keep read only up to the reset; exec's first write to a page with nothing behind it, "move.b #1,$DA8000", comes
  * after the sum and after this hook). */
 static const char give_noroom[] = "[vecs] no extent left: pages kept";
+/* The cartridge's idle pages, given beside them: the whole pages from the end of vbr_tab's page up to .hibss ($F4D000),
+ * which hold nothing (cart/link.ld: below them the image, the data copy, the RAM log ring (none in a RELEASE=1 build),
+ * the crash record and the pages of $BFF000 and vbr_tab, which keep their places). Taken from the link.ld symbols, so
+ * the count follows the cartridge's size; the link-time room (cart_room, make layouttest's floor) stays the
+ * cartridge's, given back at run time only. Under the AROS ROM too: nothing in them at a ColdReboot either. */
+static COLD void idle_pages(u32 *pages)
+{
+	u32 i = ((u32)vbr_tab + 0x1000 - MM_BLOCK) >> 12, e = ((u32)hibss - MM_BLOCK) >> 12;
+	for (; i < e; i++) pages[i >> 5] |= 1u << (i & 31);
+}
 static COLD void give_pages(const u32 *pages)
 {
 	struct mm_rec *r = MREC;
@@ -1516,7 +1542,7 @@ COLD void vecs_early(void)
 			puts_("[vecs] ColdReboot/CrashReset: IPL 7, data cache pushed and off before RESET\n");
 			pg[MM_LENT_PG / 32] |= MM_LENT_BITS;
 		}
-		if (!cart_restart && MREC->magic == MM_MAGIC) give_pages(pg);
+		if (!cart_restart && MREC->magic == MM_MAGIC) { idle_pages(pg); give_pages(pg); }
 		/* the AROS ROM ("AROS" at $F80018; stage 2 changed its code, stage2.c aros_fix): SERDATR with TBE and TSRE (Paula
 		 * at rest), as its DebugPutChar polls TBE before each character from its first line on */
 		if (aros) *(volatile u16 *)0x00DFF018 = 0x3800;
@@ -1918,7 +1944,11 @@ static COLD void add_fast_ram(void)
 			u32 s = r->x[i].log > MM_KS ? r->x[i].log : MM_KS;
 			mi_part(r->x[i].phys + (s - r->x[i].log), r->x[i].phys + r->x[i].len, MI_KICKSTART);
 		}
-	mi_part(b, MM_BPHYS(r, MM_BOOT_TAB), MI_EXTENSION);
+	for (i = 0; i < r->n; i++)                       /* the extension: the block below the boot tables, but its pages given */
+		if (r->x[i].kind == MMX_BLOCK && r->x[i].log < MM_BOOT_TAB) {
+			u32 e = r->x[i].log + r->x[i].len;
+			mi_part(r->x[i].phys, r->x[i].phys + ((e < MM_BOOT_TAB ? e : MM_BOOT_TAB) - r->x[i].log), MI_EXTENSION);
+		}
 	mi_part(MM_BPHYS(r, lent_w ? MM_FULL_TAB : MM_BOOT_TAB), MM_BPHYS(r, MM_HANDOFF), MI_MMU);
 	mi_part(MM_BPHYS(r, MM_HANDOFF), MM_BPHYS(r, MM_KS), MI_HANDOFF);
 	mi_phys(EXT_LO, EXT_LO + ext, MI_FAST);

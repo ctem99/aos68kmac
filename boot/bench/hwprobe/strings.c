@@ -1665,7 +1665,7 @@ const char *const str_tab[S__COUNT] = {
 	[K_SP_FORMS] = "FORMS", [K_SP_BLIT] = "BLITTER", [K_SP_CPU] = "CPU",
 	[S_SPI_TICK_NC] = "Tick cost, caches off", [S_SPK_STILL_NC] = "unchanged, caches off", [S_SPK_FULL_NC] = "full frame, caches off",
 	[S_SP_R_CACHEON] = "the caches stayed on",
-	[S_SPI_B_COPY] = "Blitter copy, A to D", [S_SPI_B_COOKIE] = "Blitter cookie-cut, A, B and C to D", [S_SPU_NS_WORD] = "ns per word",
+	[S_SPI_B_COPY] = "Blitter copy, A to D", [S_SPI_B_COOKIE] = "Blitter cookie-cut, A, B and C to D", [S_SPI_B_FILL] = "Blitter fill, D only", [S_SPU_NS_WORD] = "ns per word",
 	[S_SPI_C_ALINE] = "A-line exception with RTE", [S_SPI_C_PFA] = "PFLUSHA with the table walk after it",
 	[S_SPI_C_PFN] = "PFLUSH (An) with the table walk after it", [S_SPI_C_PUSH] = "CPUSHA BC, caches clean",
 	[S_SPI_C_PUSHD] = "CPUSHA BC after 4 KB written", [S_SPI_C_VIAR] = "VIA1 register read", [S_SPI_C_VIAW] = "VIA1 register write",
