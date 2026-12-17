@@ -145,6 +145,11 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              across the custom page's start, TAS there on VBR 0 and MOVEM.W of ICR write
              and read the bytes expected; after a
              SERPER write the program goes on (no SCC interrupt storm)
+  dmahigh    bench, 8 MB of chip RAM (chipram=8; --chip 8 as well, not run with --chip 1, 2 or 4): bench/dmahigh
+             takes chip blocks until one starts at $400000 or above and there blits (a plain copy, a D-only fill, a
+             shifted A-B-C blit) against a model and plays a sample by Paula DMA: every D word as the model, the
+             pointer cells at their 23-bit end addresses, 998.6 Hz for 1.00 s on qemu's WAV output; a level-4 handler
+             there that builds a 68000 frame by hand rewritten (cart/m68k.c)
   windows    bench: bench/wintest: a DIWHIGH bar, then a view in a second window: the view fills the screen;
              copper WAITs past line 255 (VP at or below the line passed at once); a window whose stop
              lies below its start (DIWHIGH clears stop H8) open to the line's end; a sprite in such a
@@ -1640,6 +1645,46 @@ def t_windows(args, d):
         time.sleep(2)
         no_bad(q)
     return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row'
+
+
+def t_dmahigh(args, d):
+    """bench/dmahigh with 8 MB of chip RAM (qemu -append chipram=8, the size of --chip 8; with --chip 1, 2 or 4 there
+    is no chip RAM above 4 MB and the test is not run): the custom chips' DMA pointers above $400000 (23 bits, cart/
+    vecs.c chip_mask $7FFFFE). The program takes 64 KB chip blocks until one starts at $400000 or above; there three
+    blits (a plain copy, the fast path; a D-only fill; A shifted by 4 with B and C, the general loop) are read back
+    against its model, the pointer cells at their end addresses, and Paula channel 0 plays a 32-sample sine from the
+    block at period 111, a buffer of 111 cycles 9 times: 998.6 Hz for 1.00 s in qemu's WAV output (tone, as test sound);
+    a level-4 handler in the block that builds a 68000 interrupt frame by hand is entered and rewritten (cart/m68k.c
+    m68k_patch_handler: chip RAM programs up to the chip RAM's end, not 2 MB)"""
+    import re
+    if CHIP and CHIP < 8: return 'not run: --chip %d leaves no chip RAM above 4 MB' % CHIP
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'dmahigh'), 'c/dmahigh')], ['dmahigh'])
+    wav = os.path.join(d, 'dmahigh.wav')
+    if os.path.exists(wav): os.remove(wav)
+    with Q.Qemu('dmahigh', d, bench_args(hdf) + ([] if CHIP else ['-append', 'chipram=8']), bios=False, audio_wav=wav, console='A') as q:
+        check(q.wait_log(r'chip RAM 8192 KB \(exec: 8192 KB\)', 60), 'Not laid out: 8 MB of chip RAM (no "chip RAM 8192 KB (exec: 8192 KB)")')
+        m = q.wait_log(r'\[dmahigh\] (chip block at \$([0-9a-f]{8})|no chip block[^\n]*)', 150)
+        check(m and m.group(2), 'Not had: a chip block above $400000 (%s)' % (m.group(1) if m else 'no "[dmahigh]" line'))
+        blk = int(m.group(2), 16)
+        check(blk >= 0x00400000, 'Not above 4 MB: chip block at $%08x' % blk)
+        e = q.wait_log(r'\[dmahigh\] done, errors ([0-9a-f]{2})', 60)
+        check(e, 'Not done: dmahigh (no "[dmahigh] done")')
+        log = q.log()[m.start():e.end()]
+        bad = re.findall(r'\[dmahigh\] (blit \d (?!ok)[^\n]*|timeout[^\n]*)', log)
+        check(not bad and e.group(1) == '00', 'Not matched: %s' % ('; '.join(bad) or 'errors %s' % e.group(1)))
+        ok = re.findall(r'\[dmahigh\] blit (\d) ok, D at \$([0-9a-f]{8}) to \$([0-9a-f]{8})', log)
+        check(len(ok) == 3, 'Not blitted: %d of 3 blits ok' % len(ok))
+        check(re.search(r'\[dmahigh\] sample played, 000a interrupts', log), 'Not played: 10 AUD0 interrupts (the start and 9 buffer ends)')
+        l4 = re.search(r'\[dmahigh\] level 4 handler at \$([0-9a-f]{8}): entered ([0-9a-f]{4}) times, first word \$([0-9a-f]{4}), (\w+)', log)
+        check(l4 and l4.group(4) == 'rewritten' and re.search(r'68000 interrupt frame built by hand at \$%s' % l4.group(1), log),
+              'Not rewritten: the 68000 interrupt frame of a handler above 4 MB (%s)' % (l4.group(0) if l4 else 'no "[dmahigh] level 4" line'))
+        time.sleep(1)
+        no_bad(q)
+    hz, dur = tone(wav)
+    check(abs(hz - 998.6) <= 998.6 * 0.02, 'Not matched: pitch %.1f Hz (998.6 Hz expected)' % hz)
+    check(abs(dur - 1.0) <= 0.15, 'Not matched: duration %.2f s (1.00 s expected)' % dur)
+    return 'chip block at $%08x; blits %s read back as the model; sample %.1f Hz, %.2f s; level 4 handler at $%s rewritten' % (
+        blk, ', '.join('%s (D $%s to $%s)' % b for b in ok), hz, dur, l4.group(1))
 
 
 def t_vbr0(args, d):
@@ -3641,9 +3686,14 @@ def t_ramfree(args, d):
         if CHIP:     # --chip: the references (taken with 2 MB of chip RAM) moved by the chip RAM added, which fast RAM gives,
             # and in fast RAM by the M-bit collector's growth above 2 MB (cart/vecs.c mb_alloc: a byte per 4 KB page and a
             # pointer per 256 KB of chip RAM; 576 bytes at 2 MB, 1120 at 4 MB)
+            # The largest fast block: the fast RAM below $A00000 (from the end of chip RAM, 2 MB at least, less the block's
+            # view in the low placement; memmap.h) is up bytes smaller, and the desktop's fast allocations that no longer
+            # fit there come out of the largest block (at 8 MB 1 MB is left there: rom -1,288,824 bytes); the reference
+            # less at most up
             up = max(CHIP - 2, 0) << 20
             grow = (up >> 12) + (up >> 18) * 4
-            ref = {k: (v + ((CHIP - 2) << 20) * {'free chip': 1, 'free fast': -1}.get(k[1], 0) - (grow if k[1] == 'free fast' else 0), sp)
+            ref = {k: (v + ((CHIP - 2) << 20) * {'free chip': 1, 'free fast': -1}.get(k[1], 0) - (grow if k[1] == 'free fast' else 0)
+                       - (up if k[1] == 'largest fast' else 0), sp)
                    for k, (v, sp) in ref.items()}
     got, again = {}, []
     for image in RAM_IMAGES:
@@ -3703,7 +3753,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol),
-         ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('beam', 'bench', t_beam), ('speed', 'bench', t_speed),
+         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('beam', 'bench', t_beam), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records)]
 
@@ -3745,8 +3795,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest beamtest p96swap loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'beamtest', 'p96swap', 'loadrecords', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest beamtest p96swap loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'beamtest', 'p96swap', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

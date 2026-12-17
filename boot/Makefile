@@ -612,6 +612,18 @@ out/wintest: bench/wintest.c bench/mkhunk.py stage2.ld out/wintest.cmd | out
 	$(PY) bench/mkhunk.py out/wintest.bin $@
 .PHONY: wintest
 
+# bench/dmahigh: blits and a Paula sample above 4 MB of chip RAM (the DMA pointers' 23 bits with 8 MB); run by
+# tests/run.py dmahigh
+dmahigh: out/dmahigh
+out/dmahigh: CF = -mpcrel -fomit-frame-pointer
+out/dmahigh: bench/dmahigh.c bench/mkhunk.py stage2.ld out/dmahigh.cmd | out
+	$(CCMD) $(DEP) -c bench/dmahigh.c -o out/dmahigh.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/dmahigh.elf out/dmahigh.o
+	$(CHKBIN) out/dmahigh.elf
+	$(OBJCOPY) -O binary out/dmahigh.elf out/dmahigh.bin
+	$(PY) bench/mkhunk.py out/dmahigh.bin $@
+.PHONY: dmahigh
+
 # bench/vbrtest: the virtual VBR 0 of WHDLoad (cart/vbr.c); installed as C:WHDLoad on a test volume
 vbrtest: out/vbrtest
 out/vbrtest: CF = -mpcrel -fomit-frame-pointer
