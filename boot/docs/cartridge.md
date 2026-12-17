@@ -162,6 +162,15 @@ table", at address 0 as on a 68000.
   (cpwrup.c get_genloc) then finds none, as on WinUAE: DisplayFlags $0014 (PAL, REALLY_PAL), system_bplcon0 $0200.
   Before, the moving counters made it find a genlock ($0016, $0302: ERSY and GAUD in every display's BPLCON0, and
   the modes of an added monitor without DIPF_IS_GENLOCK marked not available, addmonitor.c db_avail).
+- The copper's moves that act (cart/vecs.c ci_apply): the display model reads the list once a frame (copper_run) and
+  keeps the moves to INTREQ, INTENA, DMACON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 256
+  a frame (32 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
+  beam reaches their line, in the tick or at a read of the custom page, with the list's words of that moment (a move
+  whose instruction word changed meanwhile is left out); so a BLTSIZE or BLTSIZH there starts the blit at that line
+  and AUDxLC/LEN/PER/VOL with a DMACON move start a channel. The blitter's range goes by COPCON CDANG: OCS only with
+  it set ([HRM] hard_2 "Control Register"), ECS and AGA also with it clear ([HRM] hard_c 663-668); WinUAE and MAME
+  stop the copper below $080 without CDANG on ECS too (vecs.c says where), the manual is followed here. A frame
+  that starts with another COP1LC reads the new list in the tick. bench/copdma and the suite's test copdma check it.
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when a blit wrote its rows (dr_lo/dr_hi), its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame and that row's 32-bit signature changed. Each page is looked
@@ -258,7 +267,10 @@ table", at address 0 as on a 68000.
   the block's read-only view (memmap.h MMX_VIEW) holds the cartridge's own MOVEC to VBR, and WHDLoad
   loaded at the top of the fast RAM lies within 96 KB of it (Alien Breed 3D: a write fault there).
 - Program records (bootmenu.md "Program records"): the start of VBR 0, virtual or real, is a program's takeover; the
-  record of its key goes into the cells then, and the boot's values come back when VBR goes back from 0.
+  record of its key goes into the cells then, and the values before it come back when VBR goes back from 0. Under
+  the OS a program's start and end are seen at exec AddTask and RemTask and dos RunCommand, patched with SetFunction
+  (cart.S addtask_hook, remtask_hook, runcmd_hook; vbr.c rec_hook): the record without the Chip Set holds while
+  the program runs.
 - Hooks for programs that manage vectors themselves (cart/vecs.h): vbr_amiga (the Amiga table),
   vbr_adopt(table), vbr_ours(slot, value), vbr_get/vbr_put(slot), vbr_tab.
 - The interrupt and exception handlers run their C code on a 16 KB stack of their own (cart.S ISTACK);
