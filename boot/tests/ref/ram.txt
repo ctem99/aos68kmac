@@ -1,25 +1,26 @@
-# commit: c9013d40f74b
+# commit: 1a8e46715a48 with uncommitted changes
 # mem: 64
 # per image and item: the smallest value of 3 runs and their spread (largest - smallest); the spreads of rom and bench
 # free fast (512) and of aros free fast (1792) kept from the references before (eec23a1: 6 runs);
-# retaken 2026-12-17 (row Chip RAM 8 MB in the suite: ramfree failed at the default size and at --chip 8 alike): free
-# fast 86,488 bytes less in rom and macfs, 86,096 in aros, 78,048 in release since 2da6e86 (bench 87,000, within its
-# spread), from CN4 (copper list reuse: the second list's 67,328 bytes of fast RAM, vecs.c rnd_alloc), CN10 (the
-# copper's ci moves, CI_BIG 256 x 8 = 2,048 bytes in the same allocation) and the cartridge grown by 13,520 bytes
-# (33,760 -> 20,240 free: four idle pages fewer given to fast RAM, vecs.c idle_pages, 16,384 bytes, also the largest
-# fast block's; RELEASE=1 two pages, 8,192)
+# retaken 2026-12-17 (row Chip RAM 8 MB in the suite: ramfree failed alike at the default size and at --chip 8), after
+# bugs 8a51bbe: free fast 87,704 bytes less in rom and macfs, 86,096 in aros, 83,248 in release since 2da6e86 (bench
+# 87,920), from CN4 (copper list reuse: the second list's 67,328 bytes of fast RAM, vecs.c rnd_alloc), CN10 (the
+# copper's ci moves, CI_BIG 256 x 8 = 2,048 bytes in the same allocation), the cartridge grown by 15,440 bytes (33,760
+# -> 18,320 free: four idle pages fewer given to fast RAM, vecs.c idle_pages, 16,384 bytes, also the largest fast
+# block's; RELEASE=1 three pages, 12,288) and 1,216 bytes more taken at the desktop since a358a1d (CN5, KS68 1-2,
+# the takeover stall row; aros not)
 rom free chip: 2078904 0
-rom free fast: 62172432 512
+rom free fast: 62171216 512
 rom largest fast: 54816736 0
 bench free chip: 2078904 0
-bench free fast: 62171952 512
+bench free fast: 62170736 512
 bench largest fast: 53768160 0
 release free chip: 2078904 0
-release free fast: 62235992 0
-release largest fast: 54878176 0
+release free fast: 62230792 0
+release largest fast: 54874080 0
 aros free chip: 2043688 0
 aros free fast: 62735696 1792
 aros largest fast: 54280160 0
 macfs free chip: 2078696 0
-macfs free fast: 61694608 0
+macfs free fast: 61693392 0
 macfs largest fast: 54816736 0
