@@ -1327,6 +1327,27 @@ static int patch_extmem(u32 limit)
 	return 0;
 }
 
+/* Kickstart 40.068 A1200 (and the CD32 ROM): diag init (expansion.library, after the autoconfig pass,
+ * A1200 $F8395E) probes 32-bit RAM at $08000000 with no AttnFlags or board test before it: suba.l a2,a2;
+ * movea.l #$08000000,a0; it inverts that longword (not.l (a0)), returns to the mirror path (bne.s to the
+ * board list walk at +$66) when location 0 changed, else sizes RAM up in 1 MB steps and gives it to
+ * AddMemList (analysis/kickstart-compare.md "diag init"). On the Mac that address is the cartridge's or
+ * nothing's, never RAM for exec: the first word becomes bra.s to where the mirror path goes, so nothing is
+ * read or written there and no memory is added. Same words but the first, so the patch is found again at a
+ * ColdReboot; checksum refit by ks_checksum. 40.063 has no such probe. Address of the probe, 0 = none. */
+static u32 patch_ramprobe(void)
+{
+	static const u16 pat[10] = { 0x95CA, 0x207C, 0x0800, 0x0000, 0x2412, 0x4690, 0x2212, 0x2482, 0xB282, 0x6652 };
+	volatile u16 *p;
+	int i;
+	for (p = (volatile u16 *)0x00F80000; p < (volatile u16 *)0x00FFFFE8; p++) {
+		if (p[0] != pat[0] && p[0] != 0x6064) continue;
+		for (i = 1; i < 10 && p[i] == pat[i]; i++) ;
+		if (i == 10) { p[0] = 0x6064; return (u32)p; }      /* bra.s +$66: the mirror path's target */
+	}
+	return 0;
+}
+
 /* ---- hooks ---- */
 /* Mac-native replacements for Kickstart modules (cart/devices/): disable the ROM module of the same
  * name in the RAM copy of Kickstart before exec scans for RomTags. Weak: absent until implemented. */
@@ -1587,7 +1608,7 @@ COLD void vecs_early(void)
 	}
 	{
 		int n, ni, np, aros = *(volatile u32 *)(MM_KS + 0x18) == 0x41524F53u;   /* the AROS ROM ("AROS" at $F80018) */
-		u32 na, pg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+		u32 na, pr, pg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 		/* Start exec the way a cold boot does: on the boot tables (no write protection: custom-chip
 		 * writes are trapped only from vecs_init's mmu_enable), VBR 0 (above). ColdReboot's RESET
 		 * instruction leaves the MMU and VBR as they were; with the full tables exec's first
@@ -1648,6 +1669,7 @@ COLD void vecs_early(void)
 			else if (lim == 0) puts_("[vecs] no $C00000 memory: exec's sizing skipped\n");
 			else if (lim < EXT_HI - EXT_LO) { puts_("[vecs] exec's $C00000 memory sizing up to $"); hex(EXT_LO + lim / EXT_BLOCK * EXT_BLOCK, 8); puts_("\n"); }
 		}
+		if ((pr = patch_ramprobe()) != 0) { puts_("[vecs] diag init's RAM probe at $08000000 skipped ($"); hex(pr, 8); puts_(")\n"); }
 		ks_checksum();
 		__asm__ volatile("cpusha %%bc" ::: "memory");
 		puts_("[vecs] ICR reads rewritten to read-clear stubs: "); hex((u32)n, 2);
