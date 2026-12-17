@@ -1527,7 +1527,7 @@ COLD int mmu_enable(void)
  * by BCLR: an interrupt's take may set bits meanwhile). A page outside the regions: its M alone, as before the
  * collector. Supervisor mode (MOVEC, PFLUSH). Users: the renderer (vecs.c pg_look), the diagnostic table's
  * collector (chip_mod_pages: bench/traptest, HWProbe SPEED), rtg_shadow, the copper list reuse (vecs.c cl_look), the
- * save states (sav.c); ids 5-7 free for later users. */
+ * idle frames' sprite pages, the save states (sav.c); ids 6-7 free for later users. */
 struct mb_set *mb_set;
 struct mb_reg mb_xr;
 /* the byte of page a (0: outside the regions); *pe: the end of a's run, within a's 256 KB: where its region ends, or

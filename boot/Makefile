@@ -371,6 +371,18 @@ out/sertest: bench/sertest.c bench/mkhunk.py stage2.ld out/sertest.cmd | out
 	$(PY) bench/mkhunk.py out/sertest.bin $@
 .PHONY: sertest
 
+# bench/serlink: the serial link over Wi-Fi (serial.device unit 0 and Paula's serial port as UDP through the
+# DaynaPORT) against bench/serlink_peer.py (test seriallink; same one-hunk build)
+serlink: out/serlink
+out/serlink: CF = -mpcrel -fomit-frame-pointer
+out/serlink: bench/serlink.c bench/mkhunk.py stage2.ld out/serlink.cmd | out
+	$(CCMD) $(DEP) -c bench/serlink.c -o out/serlink.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/serlink.elf out/serlink.o
+	$(CHKBIN) out/serlink.elf
+	$(OBJCOPY) -O binary out/serlink.elf out/serlink.bin
+	$(PY) bench/mkhunk.py out/serlink.bin $@
+.PHONY: serlink
+
 # bench/paulaser: Paula's serial port on the SCC (SERPER, SERDAT, SERDATR, TBE and RBF interrupts,
 # UARTBRK), remote-controlled by bench/paulaser_host.py over the modem port (same one-hunk build)
 paulaser: out/paulaser

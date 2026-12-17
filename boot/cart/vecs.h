@@ -61,6 +61,9 @@ void spr_frame(const u16 *r, int wb);
 void spr_move(u16 reg, u16 v);
 int spr_dma(int y, int on);
 u32 spr_sig(int m);
+#define SPR_PGN 16                       /* sprite.c spr_pg: pages the sprite DMA read in a frame, at most */
+extern u16 spr_pg[SPR_PGN];          /* their page numbers (address >> 12, within the chip RAM size), for idle frames (vecs.c) */
+extern int spr_pgn;                  /* their number; SPR_PGN + 1: more */
 int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int pw, u16 con2, u16 con4, u16 clx, u16 clx2,
                int dpf, u8 bplam, int col, u16 *px, u8 *pc, int max);
 void spr_bplcol(const u8 *L, int w, u8 bplam, u16 clx, u16 clx2, int step);
@@ -124,8 +127,9 @@ void low_open(void);                             /* chip.c: page 0 writable (the
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
 /* chip.c: the M-bit collector (analysis/possibilities.md CN8): users (bits of a byte per page) over regions, in exec
  * memory (vecs.c mb_alloc); mb_take: the pages of [lo, hi) written since user id took them last */
-enum { MBU_RND, MBU_DX, MBU_RTG, MBU_COP, MBU_SAV };   /* renderer, diagnostic table (chip_mod_pages), rtg_shadow, copper
-                                                      * list reuse, save states (sav.c); 5-7 free */
+enum { MBU_RND, MBU_DX, MBU_RTG, MBU_COP, MBU_SPR, MBU_SAV };   /* renderer, diagnostic table (chip_mod_pages), rtg_shadow,
+                                                       * copper list reuse, idle frames (sprite pages), save states
+                                                       * (sav.c); 6-7 free */
 #define MB_REGIONS 2                             /* chip RAM with its mirrors below 2 MB; Picasso96 board memory in RAM */
 struct mb_reg { u32 lo, n; u8 *b; };             /* pages [lo, lo + n * 4096), a byte each; n 0: none */
 struct mb_set {

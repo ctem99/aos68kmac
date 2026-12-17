@@ -55,7 +55,20 @@
  *   bits 8-15  default baud rate of both units (first open, CMD_RESET): 0 = 9600, 1 = 110, 2 = 300,
  *              3 = 600, 4 = 1200, 5 = 2400, 6 = 4800, 7 = 14400, 8 = 19200, 9 = 28800, 10 = 38400,
  *              11 = 57600; other values = 9600
- *   bits 16-31 reserved, 0 */
+ *   bits 16-17 MIDI Clock of the modem port, 18-19 of the printer port, bit 20 Paula's serial port
+ *              (0 modem port, 1 printer port): "MIDI mode" above, "Paula's serial port" below
+ *   bit 21     the modem port on the Wi-Fi link (Serial Options: Wi-Fi Link Peer): "Wi-Fi link" below
+ *   bits 22-31 reserved, 0
+ * HWINFO[49]: the Wi-Fi link's peer, an IPv4 address (0 = any sender; cart/scsi.c serlink_find).
+ *
+ * Wi-Fi link (docs/serial-midi.md "Serial link over Wi-Fi"): with HWINFO[48] bit 21 unit 0, and Paula's
+ * serial port when it is on the modem port, use no SCC channel: the bytes written go into sl_tx, which
+ * cart/scsi.c serlink_tick sends as UDP frames through the DaynaPORT from the VIA1 tick (sl_out, sl_sent),
+ * and the bytes of the frames it receives go into the receive side as the SCC's would (sl_give: the ring
+ * with xON/xOFF and the errors, or Paula's queue); it reads a frame only while the ring has room for it
+ * (sl_ready). The baud rate, data bits and parity are taken and checked as for the port but do not pace
+ * or shape the bytes; a break is timed but sends nothing; CTS and CD read asserted; xOFF and xON go out
+ * through the link. While the DaynaPORT is missing the bytes wait in sl_tx (writes then wait). */
 #include "devs.h"
 
 struct ioser { struct iostd s; u32 ctlchar, rbuflen, extflags, baud, brktime; u8 term[8];
@@ -100,6 +113,7 @@ struct unit {
 	u8 wr11, wr14;                           /* clock sources (BRG or TRxC), BRG enable */
 	u8 midiclk, midi;                        /* MIDI Clock of the port (0 None, 1-3: 0.5, 1, 2 MHz); in use */
 	u8 wr1, paula;                           /* interrupt enables; channel driven by Paula's serial registers */
+	u8 link;                                 /* unit 0 on the Wi-Fi link (HWINFO[48] bit 21): no SCC */
 	u8 *rb, *nrb;                            /* receive ring; nrb: new ring, swapped in at IPL 7 */
 	u32 rbsize, nrbsize;
 	volatile u32 rb_h, rb_t;                 /* written by the tick (h) and by readers (t) */
@@ -121,13 +135,34 @@ static inline u16 ipl7(void) { u16 s; __asm__ volatile("move.w %%sr,%0\n\tori.w 
 static inline void ipl_set(u16 s) { __asm__ volatile("move.w %0,%%sr" :: "d"(s) : "memory"); }
 static void wreg(struct unit *u, u8 r, u8 v) { *u->ctl = r; *u->ctl = v; }       /* at IPL 7 */
 static u32 rr1_sv(u32 a) { struct unit *u = (struct unit *)a; *u->ctl = 1; return *u->ctl; }
-static u32 wr5_sv(u32 a) { struct unit *u = (struct unit *)a; wreg(u, 5, u->wr5); return 0; }
+static u32 wr5_sv(u32 a) { struct unit *u = (struct unit *)a; if (!u->link) wreg(u, 5, u->wr5); return 0; }
 static u32 brk_on_sv(u32 a) { struct unit *u = (struct unit *)a; u->wr5 |= 0x10; return wr5_sv(a); }
 static u32 brk_off_sv(u32 a) { struct unit *u = (struct unit *)a; u->wr5 &= (u8)~0x10; return wr5_sv(a); }
 static u32 dtr_on_sv(u32 a) { struct unit *u = (struct unit *)a; u->wr5 |= 0x80; return wr5_sv(a); }
 static u32 quiet_sv(u32 a) { struct unit *u = (struct unit *)a; wreg(u, 1, 0x00); return 0; }   /* no interrupts */
 static u32 clear_sv(u32 a) { struct unit *u = (struct unit *)a; u->rb_t = u->rb_h; u->err = 0; u->ovr = 0; return 0; }
-static void wr5_tick(struct unit *u) { u16 s = ipl7(); wreg(u, 5, u->wr5); ipl_set(s); }
+static void wr5_tick(struct unit *u) { u16 s; if (u->link) return; s = ipl7(); wreg(u, 5, u->wr5); ipl_set(s); }
+
+/* ---- the Wi-Fi link's bytes out (cart/scsi.c serlink_tick takes them) ---- */
+#define SL_TX 2048
+static u8 *sl_tx;
+static volatile u16 sl_h, sl_t;
+u32 sl_drop_c;                               /* bytes received while unit 0 was closed and Paula's port off */
+static int sl_put(u8 c)                      /* any context; 0 = full */
+{
+	u16 s = ipl7(), nx = (u16)((sl_h + 1) & (SL_TX - 1));
+	int ok = nx != sl_t;
+	if (ok) { sl_tx[sl_h] = c; sl_h = nx; }
+	ipl_set(s);
+	return ok;
+}
+u32 sl_out(u8 *d, u32 max)                   /* VIA1 tick: up to max waiting bytes copied into d; they stay until sl_sent */
+{
+	u32 n = 0, t = sl_t;
+	while (n < max && t != sl_h) { d[n++] = sl_tx[t]; t = (t + 1) & (SL_TX - 1); }
+	return n;
+}
+void sl_sent(u32 n) { sl_t = (u16)((sl_t + n) & (SL_TX - 1)); }
 
 static u32 fill(struct unit *u) { u32 h = u->rb_h, t = u->rb_t; return h >= t ? h - t : h + u->rbsize - t; }
 static u32 brk_clocks(u32 us) { return (u32)(((unsigned long long)us * 783360u) / 1000000u); }
@@ -138,6 +173,7 @@ static u32 chan_sv(u32 a)
 {
 	struct unit *u = (struct unit *)a;
 	u->wr5 = (u8)(u->wr5base | (u->brk ? 0x10 : 0) | ((u->serflags & SERF_7WIRE) && u->rxoff ? 0 : 0x80));
+	if (u->link) { wreg(u, 1, 0x00); goto ring; }   /* the Wi-Fi link: the channel without interrupts */
 	wreg(u, 4, u->wr4);
 	wreg(u, 3, (u8)(u->wr3 & ~1));
 	wreg(u, 5, (u8)(u->wr5 & ~8));
@@ -152,6 +188,7 @@ static u32 chan_sv(u32 a)
 	                                          * Paula's serial port: and the Tx interrupt ($12) */
 	wreg(u, 9, 0x0A);                        /* MIE, NV (WR9 is shared by both channels) */
 	*u->ctl = 0x10; *u->ctl = 0x10; *u->ctl = 0x30;      /* reset ext/status (twice), error reset */
+ring:
 	if (u->nrb) {
 		u->rb = u->nrb; u->rbsize = u->nrbsize; u->nrb = 0;
 		u->rb_h = u->rb_t = 0; u->err = 0; u->ovr = 0;
@@ -202,18 +239,23 @@ void macser_rx(void)                         /* romdev.c dev_tick: every VIA tic
 		u16 s;
 		u32 f;
 		if (!u->on) continue;
-		for (n = 0; n < 8 && ((r0 = *u->ctl) & 1); n++) {
-			s = ipl7();
-			*u->ctl = 1; r1 = *u->ctl; c = *u->dat;          /* RR1 belongs to the character on top */
-			if (r1 & 0x70) *u->ctl = 0x30;                   /* error reset */
-			ipl_set(s);
-			rx_char(u, c, r1, r0);
+		if (u->link) {                                       /* the Wi-Fi link: sl_give receives; Tx free */
+			if (u->paula) continue;
+			r0 = 4;
+		} else {
+			for (n = 0; n < 8 && ((r0 = *u->ctl) & 1); n++) {
+				s = ipl7();
+				*u->ctl = 1; r1 = *u->ctl; c = *u->dat;      /* RR1 belongs to the character on top */
+				if (r1 & 0x70) *u->ctl = 0x30;               /* error reset */
+				ipl_set(s);
+				rx_char(u, c, r1, r0);
+			}
+			r0 = *u->ctl;
+			*u->ctl = 0x10;                                  /* reset ext/status interrupts */
+			if (u->paula) { ps_status(u, r0); continue; }
+			if ((r0 & 0x80) && !(u->rr0 & 0x80)) { u->rbrk = 1; rx_err(u, SerErr_DetectedBreak); }
+			u->rr0 = r0;
 		}
-		r0 = *u->ctl;
-		*u->ctl = 0x10;                                      /* reset ext/status interrupts */
-		if (u->paula) { ps_status(u, r0); continue; }
-		if ((r0 & 0x80) && !(u->rr0 & 0x80)) { u->rbrk = 1; rx_err(u, SerErr_DetectedBreak); }
-		u->rr0 = r0;
 		f = fill(u);
 		want = u->stopped || f >= u->rbsize - u->rbsize / 4 || (u->rxoff && f > u->rbsize / 2);
 		if (want != u->rxoff) {                              /* input flow control */
@@ -224,7 +266,10 @@ void macser_rx(void)                         /* romdev.c dev_tick: every VIA tic
 				wr5_tick(u);
 			}
 		}
-		if (u->xchar && (r0 & 4)) { *u->dat = u->xchar; u->xchar = 0; }
+		if (u->xchar && (r0 & 4)) {
+			if (!u->link) { *u->dat = u->xchar; u->xchar = 0; }
+			else if (sl_put(u->xchar)) u->xchar = 0;
+		}
 	}
 	busy = 0;
 }
@@ -236,6 +281,7 @@ void macser_rx(void)                         /* romdev.c dev_tick: every VIA tic
  * interrupt enable off, the tick drains alone. Returns the INTREQ bit to dispatch into the Amiga side,
  * or -1. */
 static void ps_tbe(void);
+void serlink_log(void);                      /* cart/scsi.c: the Wi-Fi link's counters on the console */
 #define SCC_STORM 2000
 static u32 irq_tick;
 static u8 storm;
@@ -250,7 +296,7 @@ int macser_irq(int ipl)
 	in_irq = 0;
 	*un[0].ctl = 3; ip = *un[0].ctl;
 	for (k = 0; k < 2; k++) {
-		if (((ip >> (k ? 0 : 3)) & 7) && !un[k].on) { wreg(&un[k], 1, 0x00); *un[k].ctl = 0x10; *un[k].ctl = 0x30; (void)*un[k].dat; }
+		if (((ip >> (k ? 0 : 3)) & 7) && (!un[k].on || un[k].link)) { wreg(&un[k], 1, 0x00); *un[k].ctl = 0x10; *un[k].ctl = 0x30; (void)*un[k].dat; }
 		/* Tx empty: reset Tx IP. Also when RR3 does not show it but RR0 has the Tx buffer empty: qemu
 		 * (hw/char/escc.c set_txint) enters TXINTA in RR3 only when WR1 enabled the Tx interrupt at the
 		 * time the buffer emptied, yet raises the line for a Tx IP set before WR1 enabled it; RR3 then
@@ -314,13 +360,21 @@ void macser_tick(u32 d)                      /* romdev.c dev_tick: IPL 6, dev_lo
 			u8 r0;
 			if (io->s.r.cmd == SDCMD_BREAK) {                 /* queued break: once all is sent */
 				u16 s = ipl7();
-				u32 r1 = rr1_sv((u32)u);
+				u32 r1 = u->link ? 1 : rr1_sv((u32)u);
 				ipl_set(s);
 				if (!(r1 & 1)) break;
 				if (!(u->wq_h = NEXT(io))) u->wq_t = 0;
 				u->brk = io; u->brk_left = brk_clocks(u->brktime);
 				u->wr5 |= 0x10; wr5_tick(u);
 				break;
+			}
+			if (u->link) {                                    /* the Wi-Fi link: as many as sl_tx takes */
+				if (u->stopped || u->txoff) break;
+				while (io->s.actual < io->s.length && sl_put((u8)((io->s.data[io->s.actual] & u->tmask) | u->tpar))) { io->s.actual++; mser_tx_c++; }
+				if (io->s.actual < io->s.length) break;
+				if (!(u->wq_h = NEXT(io))) u->wq_t = 0;
+				dev_done(io);
+				continue;
 			}
 			r0 = *u->ctl;
 			if (u->stopped || u->txoff || ((u->serflags & SERF_7WIRE) && (r0 & 0x20)) || !(r0 & 4)) break;
@@ -409,7 +463,7 @@ static void ps_setup(struct unit *u)         /* IPL 7: the channel for Paula's s
 	u->wr11 = mclk ? 0x28 : 0x50; u->wr14 = mclk ? 0x00 : 0x01;
 	u->serflags = SERF_XDISABLED; u->rmask = u->tmask = 0xFF; u->rpar = u->tpar = 0;
 	u->midi = mclk; u->baud = baud; u->rxoff = u->txoff = u->stopped = u->xchar = 0;
-	if (!u->paula) { puts_("[dev] Paula serial port on SCC "); puts_(ps_ch ? "B" : "A"); puts_("\n"); }
+	if (!u->paula) { puts_("[dev] Paula serial port on "); puts_(u->link ? "the Wi-Fi link" : ps_ch ? "SCC B" : "SCC A"); puts_("\n"); }
 	u->paula = 1;
 	chan_sv((u32)u);
 	u->on = 1;
@@ -423,8 +477,14 @@ void paula_ser(u32 off, u16 v)               /* chip.c custom_write: SERPER, SER
 	if (u->opens) { ps_drop_c++; return; }   /* serial.device has the channel */
 	if (off == 0x032) { ps_per = v; ps_setup(u); return; }
 	if (!u->paula) ps_setup(u);
-	*u->dat = (u8)v;
 	ps_tx_c++;
+	if (u->link) {                           /* the Wi-Fi link: into sl_tx at once (a full one drops it), TBE again */
+		if (!sl_put((u8)v)) ps_drop_c++;
+		ps_dr = (u16)((ps_dr & ~0x2000) | 0x1000);
+		ps_tbe();
+		return;
+	}
+	*u->dat = (u8)v;
 	ps_dr &= (u16)~0x3000;
 	ps_cell();
 }
@@ -438,9 +498,25 @@ void paula_ser_ack(void)                     /* chip.c custom_write: INTREQ RBF 
 void paula_ser_brk(int on)                   /* chip.c custom_write: ADKCON UARTBRK changed; IPL 7 */
 {
 	struct unit *u = &un[ps_ch];
-	if (!u->paula) return;
+	if (!u->paula || u->link) return;
 	u->wr5 = (u8)(on ? u->wr5 | 0x10 : u->wr5 & ~0x10);
 	wreg(u, 5, u->wr5);
+}
+
+/* ---- the Wi-Fi link's bytes in (cart/scsi.c serlink_tick, VIA1 tick, IPL 6) ---- */
+int sl_ready(u32 max)                        /* room for a frame of max bytes: at most half the ring */
+{
+	struct unit *u = &un[0];
+	u32 half;
+	if (!u->on || u->paula || !u->rb) return 1;  /* taken and dropped, or into Paula's queue (OVRUN when full) */
+	half = u->rbsize / 2;
+	return u->rbsize - 1 - fill(u) >= (half < max ? half : max);
+}
+void sl_give(const u8 *d, u32 n)
+{
+	struct unit *u = &un[0];
+	if (!u->on) { sl_drop_c += n; return; }
+	while (n--) rx_char(u, *d++, 0, 0);
 }
 
 /* ---- task side ---- */
@@ -577,7 +653,7 @@ static s8 reset(struct unit *u, struct ioser *io)
 
 static void query(struct unit *u, struct ioser *io)
 {
-	u8 r0 = *u->ctl;
+	u8 r0 = u->link ? 0x08 : *u->ctl;           /* the Wi-Fi link: CTS and CD asserted */
 	u16 st = 0;
 	if (r0 & 0x20) st |= 0x0010;                 /* CTS: HSKi negated (RR0 bit 5 reads inverted) */
 	if (!(r0 & 0x08)) st |= 0x0020;              /* CD: GPi negated */
@@ -641,6 +717,7 @@ u32 macser_close(u32 base, struct ioser *io)
 	if (ob) ex(-210, osz, 0, 0, (u32)ob);
 	if (ob) { puts_("[dev] serial.device unit closed: "); dec_(mser_rx_c); puts_(" characters received, "); dec_(mser_rxi_c);
 	          puts_(" by the receive interrupt, "); dec_(mser_irq_c); puts_(" interrupts\n"); }
+	if (ob && u->link) serlink_log();
 	return 0;
 }
 
@@ -723,6 +800,7 @@ COLD u32 macser_init(void)
 	un[1].ctl = (volatile u8 *)(scc + 0); un[1].dat = (volatile u8 *)(scc + 4);
 	unit1_ok = hw && (cfg & 3) == 1;
 	un[0].midiclk = (u8)((cfg >> 16) & 3); un[1].midiclk = (u8)((cfg >> 18) & 3);
+	un[0].link = (cfg & 0x200000) && (sl_tx = (u8 *)ex(-198, SL_TX, MEMF_PUBLIC, 0, 0)) != 0;   /* AllocMem */
 	ps_ch = (u8)((cfg >> 20) & 1);
 	ps_dr = 0x3800; ps_h = ps_t = 0; ps_cell();         /* SERDATR at rest: TBE, TSRE, RXD high */
 	def_baud = bi < sizeof baudtab / sizeof baudtab[0] ? baudtab[bi] : 9600;
@@ -730,7 +808,8 @@ COLD u32 macser_init(void)
 	puts_(unit1_ok ? "available" : "off (debug console on)");
 	puts_(", receive interrupt; default baud "); dec_(def_baud);
 	puts_(", MIDI Clock "); dec_(un[0].midiclk); puts_("/"); dec_(un[1].midiclk);
-	puts_(", Paula serial port on SCC "); puts_(ps_ch ? "B\n" : "A\n");
+	puts_(", Paula serial port on SCC "); puts_(ps_ch ? "B" : "A");
+	puts_(un[0].link ? "; modem port on the Wi-Fi link\n" : "\n");
 	return dev_add(macser_vectors, ser_name, ser_id, 36);
 }
 
@@ -749,6 +828,7 @@ static const struct dx_ent dx_serial[] = {
 	DX_F(D_S_PAULA, un, paula, DG_SERIAL), DX_V(D_PS_CH, ps_ch, DG_SERIAL), DX_V(D_PS_DR, ps_dr, DG_SERIAL),
 	DX_V(D_PS_PER, ps_per, DG_SERIAL), DX_V(D_PS_RX, ps_rx_c, DG_SERIAL), DX_V(D_PS_TX, ps_tx_c, DG_SERIAL),
 	DX_V(D_PS_DROP, ps_drop_c, DG_SERIAL),
+	DX_F(D_S_LINK, un, link, DG_SERIAL), DX_V(D_SL_DROP, sl_drop_c, DG_SERIAL),
 	DX_V(D_SER_IRQ, mser_irq_c, DG_SERIAL), DX_V(D_SER_RXI, mser_rxi_c, DG_SERIAL), DX_V(D_SER_STORM, storm, DG_SERIAL),
 };
 const struct dx_part dx_part_serial = { dx_serial, DX_N(dx_serial) };

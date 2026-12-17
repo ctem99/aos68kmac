@@ -114,7 +114,7 @@ table", at address 0 as on a 68000.
 - Modified pages, one owner for the M bits (cart/chip.c mb_take; analysis/possibilities.md CN8): the 68040 sets M
   in a page descriptor at the first write through the page, and a user that cleared M itself took it from every
   other user of the page. Each user (vecs.h MBU_*: the renderer, the diagnostic table's collector, rtg_shadow, the
-  copper list reuse, the save states; ids 5-7 free) has a bitmap over the collector's regions, kept as a byte per page with a bit per user, in exec memory
+  copper list reuse, the idle frames' sprite pages, the save states; ids 6-7 free) has a bitmap over the collector's regions, kept as a byte per page with a bit per user, in exec memory
   (vecs.c mb_alloc at resident init, MEMF_PUBLIC; "[vecs] M-bit collector: <n> bytes" on the console): chip RAM
   with its mirrors below 2 MB (512 bytes at 2 MB of chip RAM, 2048 at 8 MB) and the Picasso96 board memory in
   system RAM (a byte per 4 KB), with a pointer per 256 KB of chip RAM to its page table, taken once (mb_tables).
@@ -178,6 +178,13 @@ table", at address 0 as on a 68000.
   it set ([HRM] hard_2 "Control Register"), ECS and AGA also with it clear ([HRM] hard_c 663-668); WinUAE and MAME
   stop the copper below $080 without CDANG on ECS too (vecs.c says where), the manual is followed here. A frame
   that starts with another COP1LC reads the new list in the tick. bench/copdma and the suite's test copdma check it.
+  A MOVE to COP1LC in the list is kept with them too: carried out at its line, it sets the register, and the frame
+  goes on with the list it began with while the next frame starts at the new one (vecs.c ci_cw, cop_lc; [HRM] hard_2
+  "About Copper restart": "At the start of each vertical blanking interval, COP1LC is automatically used to start the
+  program counter"). A CPU write of COP1LC is read at once, as before.
+  Turrican 2 starts its display through a list of MOVE COP1LC, MOVE COLOR00 and the end; read again at once, every
+  frame ran that list, its display list's COPER never came and the game waited on a black screen (test whdload). A
+  MOVE to COP2LC serves the list's own COPJMP2 and is not kept past the frame.
 - Copper list reuse (cart/vecs.c "Copper list reuse"): copper_run keeps the moves and ci moves of the last two lists it
   read, each with its key (COP1LC, COP2LC, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
   chip set, the frame's lines and colour clocks) and the runs of bytes the copper read (up to 8: its start and each
@@ -191,6 +198,19 @@ table", at address 0 as on a 68000.
   write-protected) and while bit 2 of the diagnostic cell D_RND_BAND is set (A/B), every frame reads the list as
   before. The suite's test windows rewrites a list in place with COP1LC kept, and two lists in one page switched
   every frame (bench/wintest).
+- Idle frames (cart/vecs.c "Idle frames"): a render that finds the last drawn frame again draws nothing and goes
+  through no line; it writes that frame's collisions to CLXDAT again and draws the status overlay. The frame is the
+  same when the renderer is on the M bits, the copper list was reused (the same kept list as the last drawn frame's),
+  no full redraw is due (display setup, CLUT, the colours shown, the background), the sprite registers (pointers,
+  POS, CTL, DATA, DATB and the CPU's arming), CLXCON, CLXCON2 and DMACON are as then, no blit ran since (dirty
+  ranges), no c2p copy is newer than the one drawn, an interlaced frame shows the same field, and no chip RAM page the
+  frame reads was written since: the pages of its plane rows (the renderer's page list of the line layout, taken as
+  a frame that is not redrawn takes them) and the pages the sprite DMA read in the last drawn frame (up to 16; the
+  M-bit collector's user MBU_SPR, below 2 MB of chip RAM also the mirrors). A page found written that the frame does
+  not show costs one render. Such a render still counts (renders per second, the overlay); the diagnostic cell
+  D_RND_IDLE counts them, and bit 3 of D_RND_BAND switches them off (A/B). The suite's test windows changes a frame after unchanged ones by CPU writes alone: COLOR01,
+  SPR2POS of an armed sprite, a DMA sprite's POS word in chip RAM, DIWSTRT with DDFSTRT (bench/wintest); test sprites
+  reads CLXDAT after a CLXCON write and the status overlay's rates over unchanged frames (bench/sprtest).
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when a blit wrote its rows (dr_lo/dr_hi), its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame and that row's 32-bit signature changed. Each page is looked

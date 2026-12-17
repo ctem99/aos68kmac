@@ -957,7 +957,7 @@ void stage2_main(u32 base, u32 scsi_id)
 
 	for (i = 0; i < 64; i++) hwinfo[i] = 0;
 	hwinfo[0] = 0x414F5348;    /* 'AOSH' */
-	hwinfo[1] = 4;             /* format 4: + boot settings [17..21], serial [48]; video modes [41..47], [56..62] */
+	hwinfo[1] = 4;             /* format 4: + boot settings [17..21], serial [48], [49]; video modes [41..47], [56..62] */
 	hwinfo[2] = 1 | 2;         /* loader present, both SCC channels */
 	hwinfo[3] = fb; hwinfo[4] = fbrow; hwinfo[5] = fbw; hwinfo[6] = fbh; hwinfo[7] = fbdepth;
 	hwinfo[8] = scc; hwinfo[9] = via1; hwinfo[10] = via2;
@@ -990,7 +990,7 @@ void stage2_main(u32 base, u32 scsi_id)
 		kv("[s2] automatic settings ", m); puts_(", Paula level "); dec(x[3]); puts_("\n");
 	}
 	kv("[s2] HWINFO boot settings [17] ", hwinfo[17]); kv(" [18] ", hwinfo[18]); kv(" keys ", hwinfo[19]); kv(" ", hwinfo[20]);
-	kv(" ", hwinfo[21]); kv(" serial [48] ", hwinfo[48]); puts_("\n");
+	kv(" ", hwinfo[21]); kv(" serial [48] ", hwinfo[48]); kv(" [49] ", hwinfo[49]); puts_("\n");
 
 	handoff[0] = base + h->cart_off; handoff[1] = h->cart_len;
 	handoff[2] = base + h->ks_off;   handoff[3] = 0x80000;
