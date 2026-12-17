@@ -2363,6 +2363,36 @@ static int nplanes(u16 c0, u16 fm);
 struct cev { u16 line, reg, val; };
 static struct cev *ev_buf;            /* read into a local (ev) by its users: a global pointer is loaded again at every use */
 static u32 ev_max, cop_c2;            /* none (0) before rnd_alloc */
+/* Copper list reuse (analysis/possibilities.md CN4): copper_run reads a list again only when it may give other moves.
+ * A list's moves and ci moves are kept (struct cslot) with the key they were read under: COP1LC, COP2LC and the cells
+ * copper_run starts from (BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the chip set: the
+ * copper's beam time, cop_lines), and the frame's lines and colour clocks (frame_lines, beam_hcc: BEAMCON0 and the
+ * totals, beam_set). The bytes the copper read (cl_range: up to CL_RN runs, from each start and jump) are watched by
+ * the M-bit collector (chip.c mb_take, user MBU_COP; below 2 MB of chip RAM also the mirrors, which have descriptors
+ * of their own): a page written since the last look drops every kept list that reads it (cl_look: the look takes the
+ * page's bit for all of them at once), and so does a write found by the look right after a list was read (the list
+ * may have been read before it). A list with the same key and no page written gives its moves again, with the
+ * renderer's signatures of them (vecs_render: sig and esig, scr_sig's part; sok); the ci moves stay and are carried
+ * out each frame as before (ci_apply reads their words when the beam reaches them). Two lists are kept, for programs
+ * that switch between two every frame (graphics.library's interlaced views: COP2LC on the long and the short field's
+ * list), each with its own 64 KB of moves (rnd_alloc); the one not used last is replaced. Without fast RAM, without
+ * the collector, without M bits (chip.c mbit_self) or with bit 2 of the diagnostic cell D_RND_BAND set, every
+ * frame reads the list as before; so does a list that reads page 0, whose writes go through an alias while it is
+ * write-protected (chip.c low_open, vbr.c vbr_guard_low), which leaves its own M bit clear. */
+#define CL_K 7                                  /* words of the key */
+#define CL_RN 8                                 /* runs of the list kept (more: the list is not kept) */
+struct cslot {
+	struct cev *ev;                             /* the moves (ev_buf while this list is the one used) */
+	struct cim *ci;                             /* the ci moves (ci) */
+	u32 key[CL_K];
+	u32 n, cin, c2;                             /* moves, ci moves, cop_c2 */
+	u32 nr, lo[CL_RN], hi[CL_RN];               /* the bytes read: nr runs [lo, hi); CL_RN + 1: too many */
+	u32 sig, esig, ssg;                         /* vecs_render's signatures of the moves (sok bit 0), scr_sig's part (bit 1) */
+	u8 ok, sok, pad[2];                         /* ok: the moves are those of the list in memory */
+};
+static struct cslot *cl_s;                      /* exec memory (rnd_alloc); none: no reuse */
+static int cl_n, cl_cur;                        /* lists kept (0-2), the one in ev_buf and ci */
+extern u32 rnd_band;
 /* the renderer's line of 24-bit pixels (vecs_render, MAXW + 16 longs) and its line's sprite pixel colours (spc, MAXSP
  * bytes): behind the moves in the fast RAM of rnd_alloc, else at the end of the EV_OWN bytes behind rtab (fewer moves
  * then); none before rnd_alloc */
@@ -2393,7 +2423,7 @@ static COLD void rnd_alloc(void)
 		puts_("[blitcheck] cross-check build: "); dec_(bc_size); puts_(" bytes for the copies at $"); hex(bc_buf, 8); puts_("\n");
 	}
 #endif
-	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP + CI_BIG * sizeof(struct cim), 0x0005);
+	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP + CI_BIG * sizeof(struct cim) + 2 * sizeof(struct cslot), 0x0005);
 	if (m) { ci = (struct cim *)(m + EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP); ci_max = CI_BIG; }
 	t = exec_alloc(n + (m ? sizeof(struct xmt) : EV_OWN), 0x10001);
 	if (!t) {
@@ -2404,7 +2434,15 @@ static COLD void rnd_alloc(void)
 	puts_("[vecs] renderer's tables: "); dec_(n + (m ? sizeof(struct xmt) : EV_OWN)); puts_(" bytes at $"); hex(t, 8);
 	puts_(m ? ", moves in fast RAM\n" : ", the moves with them\n");
 	rtab = (struct rtab *)t; spr_sv = rtab->sv;
-	if (m) { ev_buf = (struct cev *)m; ev_max = EV_BIG; m += EV_BIG * sizeof(struct cev); xm = (struct xmt *)(t + n); }
+	if (m) {
+		ev_buf = (struct cev *)m; ev_max = EV_BIG; m += EV_BIG * sizeof(struct cev); xm = (struct xmt *)(t + n);
+		/* the kept copper lists (Copper list reuse) behind the ci moves; the second one's moves and ci moves apart */
+		cl_s = (struct cslot *)(ci + CI_BIG);
+		cl_s[0].ev = ev_buf; cl_s[0].ci = ci; cl_s[0].ok = cl_s[1].ok = 0; cl_s[0].nr = cl_s[1].nr = 0; cl_n = 1;
+		t = exec_alloc(EV_BIG * sizeof(struct cev) + CI_BIG * sizeof(struct cim), 0x0005);
+		if (t) { cl_s[1].ev = (struct cev *)t; cl_s[1].ci = (struct cim *)(t + EV_BIG * sizeof(struct cev)); cl_n = 2; }
+		puts_("[vecs] copper lists kept: "); dec_((u32)cl_n); puts_("\n");
+	}
 	else {
 		u32 e = EV_OWN - RGBL_N * 4 - MAXSP - CI_OWN * sizeof(struct cim);
 		ev_buf = (struct cev *)(t + n); ev_max = e / sizeof(struct cev); m = t + n + e;
@@ -2443,13 +2481,89 @@ static void cop_lines(u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
 	}
 }
 
+static u32 cl_rs;                               /* copper_run: where the copper's run began (its start, the last jump) */
+static __attribute__((noinline, optimize("Os"))) u32 cl_range(struct cslot *s, u32 hi, u32 to)
+{
+	u32 j, lo = cl_rs;
+	cl_rs = to;
+	if (!s || hi <= lo || s->nr > CL_RN) return to;
+	if (lo < 0x1000) { s->nr = CL_RN + 1; return to; }            /* page 0: written through an alias while protected */
+	for (j = 0; j < s->nr; j++)
+		if (lo <= s->hi[j] && hi >= s->lo[j]) { if (lo < s->lo[j]) s->lo[j] = lo; if (hi > s->hi[j]) s->hi[j] = hi; return to; }
+	if (s->nr == CL_RN) s->nr = CL_RN + 1;
+	else { s->lo[s->nr] = lo; s->hi[s->nr++] = hi; }
+	return to;
+}
+/* the pages of [lo, hi) taken (and their mirrors below 2 MB); a written one drops every kept list that reads a page of
+ * the range; returns 1 then */
+static __attribute__((noinline, optimize("Os"))) int cl_look(u32 lo, u32 hi)
+{
+	u32 cs = MREC->chip, top = cs < 0x00200000u ? 0x00200000u : cs, a, b, n = 0, j;
+	int i;
+	for (a = lo, b = hi; a < top; a += cs, b += cs) n += mb_take(MBU_COP, a, b, 0);
+	if (!n) return 0;
+	lo &= ~0xFFFu; hi = (hi + 0xFFFu) & ~0xFFFu;
+	for (i = 0; i < cl_n; i++)
+		for (j = 0; j < cl_s[i].nr && j < CL_RN; j++) if (cl_s[i].lo[j] < hi && cl_s[i].hi[j] > lo) cl_s[i].ok = 0;
+	return 1;
+}
+/* the list for the key of these cells (cl_k): the kept lists' pages looked at, the kept list with key k made the one in use (ev_buf, ci, ci_n; with the
+ * frame's progress as copper_run keeps it); without one the list not used last is to be read (ok 0, its runs and
+ * signatures emptied); 0: no reuse */
+static u32 cl_k[CL_K];                          /* the key of the list being read (cl_pick, cl_kept) */
+static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
+{
+	struct cslot *s = 0;
+	u32 *const k = cl_k;
+	int i, j;
+	u16 sr;
+	if (!cl_n) return 0;
+	if (!mb_set || mbit_self != 1 || (rnd_band & 4)) { cl_s[cl_cur].ok = cl_s[cl_cur].sok = 0; return 0; }
+	k[0] = CRL(0x080); k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
+	k[5] = (u32)(dm & 0x0300) | (u32)chip_set << 16; k[6] = (u32)frame_lines << 16 | beam_hcc;
+	for (i = 0; i < cl_n; i++)
+		for (j = 0; cl_s[i].ok && j < (int)cl_s[i].nr; j++) cl_look(cl_s[i].lo[j], cl_s[i].hi[j]);
+	for (i = 0; i < cl_n && !s; i++) {
+		for (j = 0; j < CL_K && cl_s[i].key[j] == k[j]; j++) ;
+		if (j == CL_K) s = &cl_s[i];
+	}
+	if (!s) { s = &cl_s[cl_n - 1 - cl_cur]; s->ok = 0; }
+	if (!s->ok) { s->nr = 0; s->sok = 0; }
+	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");   /* the tick's ci_apply */
+	ev_buf = s->ev; ci = s->ci; cl_cur = (int)(s - cl_s);
+	if (s->ok) {
+		if (ci_lc != k[0]) ci_next = 0;
+		ci_lc = k[0]; ci_n = (int)s->cin; cop_c2 = s->c2;
+		if (ci_next > ci_n) ci_next = ci_n;
+	} else ci_n = 0;
+	__asm__ volatile("move.w %0,%%sr" :: "d"(sr) : "memory");
+	return s;
+}
+/* a list read into s (n moves, its last run ending at pc): kept with its key when its runs were few enough and no page
+ * of them was written meanwhile */
+static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u32 pc, u32 n)
+{
+	int ok;
+	u32 j;
+	cl_range(s, pc, 0);
+	ok = s->nr && s->nr <= CL_RN;
+	for (j = 0; j < CL_K; j++) s->key[j] = cl_k[j];
+	s->n = n; s->cin = (u32)ci_n; s->c2 = cop_c2;
+	for (j = 0; ok && j < s->nr; j++) if (cl_look(s->lo[j], s->hi[j])) ok = 0;
+	s->ok = (u8)ok;
+}
+
 static u32 copper_run(void)
 {
 	u32 pc = CRL(0x080) & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines;
 	u16 line = 0, c0 = CR(0x100), fm = CR(0x1FC), ds = CR(0x092), de = CR(0x094), ws = CR(0x08E), we = CR(0x090), dm = dmacon;
 	const struct cop_ln *L;
-	struct cev *const ev = ev_buf;
-	if (!ev) return 0;                          /* before rnd_alloc */
+	struct cev *ev;
+	struct cslot *s = 0;
+	if (!ev_buf) return 0;                      /* before rnd_alloc */
+	if ((s = cl_pick(c0, fm, ds, de, ws, we, dm)) && s->ok) return s->n;     /* the list kept (Copper list reuse) */
+	cl_rs = pc;
+	ev = ev_buf;
 	/* sl: copper cycles of the line gone; L: the line's figures (cop_lines) */
 #define COP_L() (L = &cop_l[line >= cop_vs && line < cop_ve])
 	cop_lines(c0, fm, ds, de, ws, we, dm);
@@ -2471,8 +2585,7 @@ static u32 copper_run(void)
 				if (ci_n < ci_max) { ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++; }
 				n++; continue;
 			}
-			if (reg == 0x088) { pc = c1; continue; }
-			if (reg == 0x08A) { pc = c2; continue; }
+			if (reg == 0x088 || reg == 0x08A) { pc = cl_range(s, pc, reg == 0x088 ? c1 : c2); continue; }
 			n++;
 			if (reg == 0x080) c1 = (c1 & 0xFFFF) | ((u32)b << 16);
 			if (reg == 0x082) c1 = (c1 & 0xFFFF0000) | b;
@@ -2505,6 +2618,7 @@ static u32 copper_run(void)
 #undef COP_L
 	cop_c2 = c2;
 	if (ci_next > ci_n) ci_next = ci_n;
+	if (s) cl_kept(s, pc, n);
 	return n;
 }
 
@@ -2779,7 +2893,7 @@ static const u8 *dpf_map(u16 c2, u16 c3)
  * show within 64 frames), not a whole-screen redraw once a second, which stalled everything for
  * one long frame. */
 static u32 last_sig, roll;
-u32 rnd_band;                                   /* diag.h D_RND_BAND: bit 0 the rolling band, also with M bits; bit 1 no reuse for scrolling */
+u32 rnd_band;                                   /* diag.h D_RND_BAND: bit 0 the rolling band, also with M bits; bit 1 no reuse for scrolling; bit 2 no copper list reuse */
 u32 rnd_mpages, rnd_mlines;                     /* diag.h D_RND_MPAGES, D_RND_MLINES: written pages found, lines they drew */
 u32 rnd_scroll, rnd_scrrows;                    /* diag.h D_RND_SCROLL, D_RND_SCRROWS: frames reused for scrolling, rows moved */
 #define PG_BITS 2048                            /* chip RAM pages (8 MB) */
@@ -3178,15 +3292,20 @@ static __attribute__((optimize("Os"))) void line_rows(const int *m, int y, int h
 	}
 	*a = r0; *b = r1 > r0 ? r1 : r0;
 }
-/* vecs_render's sig without the values of the plane pointers and BPLCON1 (Scrolling): made only when sig changed */
-static __attribute__((noinline, optimize("Os"))) u32 scr_sig(const struct cev *ev, u32 nev, const u16 *r)
+/* vecs_render's sig without the values of the plane pointers and BPLCON1 (Scrolling): made only when sig changed; the
+ * moves' part kept with the list c (Copper list reuse) */
+static __attribute__((noinline, optimize("Os"))) u32 scr_sig(const struct cev *ev, u32 nev, const u16 *r, struct cslot *c)
 {
 	u32 h = sig_add(2166136261u, nev), i, reg, v, k;
-	for (i = 0; i < nev; i++) {
-		reg = ev[i].reg; v = ev[i].val; k = ((u32)ev[i].line << 16) ^ (reg << 20);
-		if (reg >= 0x180 && reg < 0x1C0) continue;
-		if (reg == 0x106) v &= 0x1DFF;
-		h = sig_add(h, (reg >= 0xE0 && reg < 0x100) || reg == 0x102 ? k : k ^ v);
+	if (c && (c->sok & 2)) h = c->ssg;
+	else {
+		for (i = 0; i < nev; i++) {
+			reg = ev[i].reg; v = ev[i].val; k = ((u32)ev[i].line << 16) ^ (reg << 20);
+			if (reg >= 0x180 && reg < 0x1C0) continue;
+			if (reg == 0x106) v &= 0x1DFF;
+			h = sig_add(h, (reg >= 0xE0 && reg < 0x100) || reg == 0x102 ? k : k ^ v);
+		}
+		if (c) { c->ssg = h; c->sok |= 2; }
 	}
 	for (i = 0x8E >> 1; i <= (0x94 >> 1); i++) h = sig_add(h, r[i]);
 	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) if (i != (0x102 >> 1)) h = sig_add(h, r[i]);
@@ -3466,6 +3585,16 @@ static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 	ovl_dirty = 0;
 }
 
+#ifndef RELEASE
+/* scsi.c netlog_tick: the counters behind the status overlay (ovl_draw) as they stand, for the network console's
+ * 'ACNT' record: frames_c, ticks_c, ticks_lost_c, renders, rnd_clk, wfaults_c, fd_lamp(), scsi_act */
+void ovl_counts(u32 *v)
+{
+	v[0] = frames_c; v[1] = ticks_c; v[2] = ticks_lost_c; v[3] = renders; v[4] = rnd_clk; v[5] = wfaults_c;
+	v[6] = fd_lamp ? fd_lamp() : 0; v[7] = scsi_act;
+}
+#endif
+
 /* vecs_render is built for size (the cartridge's room); its per-pixel loops are in the functions it
  * calls, built for speed */
 __attribute__((optimize("Os"))) void vecs_render(void)
@@ -3530,18 +3659,23 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
 	/* signatures: sig = the display setup, esig = the colour moves (with pal_gen: the palette), ssig = sig without the
 	 * values of the plane pointers and BPLCON1 (Scrolling) */
-	sig = sig_add(sig, nev);
-	for (i = 0; i < nev; i++) {
-		u32 reg = ev[i].reg, v = ev[i].val, k = ((u32)ev[i].line << 16) ^ (reg << 20);
-		if (reg >= 0x180 && reg < 0x1C0) { esig = sig_add(esig, k ^ v); continue; }
-		if (reg == 0x106) { esig = sig_add(esig, k ^ v); v &= 0x1DFF; }          /* bank/LOCT: colours only */
-		sig = sig_add(sig, k ^ v);
+	struct cslot *const cc = cl_n ? &cl_s[cl_cur] : 0;            /* the kept list's signatures (Copper list reuse) */
+	if (cc && (cc->sok & 1)) { sig = cc->sig; esig = cc->esig; }
+	else {
+		sig = sig_add(sig, nev);
+		for (i = 0; i < nev; i++) {
+			u32 reg = ev[i].reg, v = ev[i].val, k = ((u32)ev[i].line << 16) ^ (reg << 20);
+			if (reg >= 0x180 && reg < 0x1C0) { esig = sig_add(esig, k ^ v); continue; }
+			if (reg == 0x106) { esig = sig_add(esig, k ^ v); v &= 0x1DFF; }          /* bank/LOCT: colours only */
+			sig = sig_add(sig, k ^ v);
+		}
+		if (cc) { cc->sig = sig; cc->esig = esig; cc->sok |= 1; }
 	}
 	for (i = 0x8E >> 1; i <= (0x94 >> 1); i++) sig = sig_add(sig, r[i]);
 	for (i = 0xE0 >> 1; i < (0x100 >> 1); i++) sig = sig_add(sig, r[i]);
 	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) sig = sig_add(sig, r[i]);
 	sig = sig_add(sig, r[0x1E4 >> 1]); sig = sig_add(sig, r[0x1FC >> 1]);
-	ssig = sig == last_sig ? last_ssig : scr_sig(ev, nev, r);       /* the same display setup: the same ssig */
+	ssig = sig == last_sig ? last_ssig : scr_sig(ev, nev, r, cc);   /* the same display setup: the same ssig */
 	/* top-of-frame state for the log line */
 	{
 		u32 k = 0;

@@ -94,7 +94,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              HFS+ back end (L:MacFileSystem.hfsplus) unloaded with its volume, and without the file no volume
   netlog     bench: the network console through a DaynaPORT (scsi-daynaport, -netdev dgram) to boot/netlog.py
              while bench/fstest LINES reads a CD in 64 KB pieces with a line after each: the text received
-             equals the console, no frame missing, nothing lost, the bus found held during the reads
+             equals the console, no frame missing, nothing lost, the bus found held during the reads, the
+             status overlay's counters once a second; crash phase (rom): bench/crashtest's six crashes received
+             as crash records, each equal to its entry of Crash report.txt/.bin
   ghost      rom: faked capabilities (no serial port, no video chip; make S2FLAGS=-DCAPS_FAKE=...):
              Serial Options... ghosted, Picasso96 Enabled ghosted and its click refused, Disabled applied
   fullcheck  rom: Early Startup Control, Full Check..., Restart: the Mac restarts, the Mac part runs before
@@ -152,7 +154,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              copper WAITs past line 255 (VP at or below the line passed at once); a window whose stop
              lies below its start (DIWHIGH clears stop H8) open to the line's end; a sprite in such a
              window's closed part hidden, one in its open part shown; copper gradients of
-             192 colours shown exact (frame CLUT), of 512 through RGB332
+             192 colours shown exact (frame CLUT), of 512 through RGB332; a list rewritten in
+             place shows the change with COP1LC kept, also two lists switched every frame
   vbr0       bench: bench/vbrtest as C:WHDLoad: MOVEC VBR rerouted, VBR 0 virtual, a trap on a page-0 stack
   beam       bench: bench/beamtest: the programmable beam (BEAMCON0, HTOTAL, VTOTAL; cart/vecs.c beam_set): per
              phase (PAL; the 3.1 Multiscan driver's totals and its AA totals; VTOTAL 1100; the PAL bit clear,
@@ -1597,7 +1600,9 @@ def t_windows(args, d):
     yellow across the screen; then one closed between $A1 and $C0 (DIWSTRT $2CC1, DIWSTOP $2CA1) with sprite 0 in
     the closed part (not shown, colour 0) and sprite 1 in the open part (red); then two copper gradients on colours 0 and 1 (analysis/gap-plan.md G6, vecs.c
     xm_build): 192 colours, each row of the Mac screen in its line's exact colours (the frame CLUT), and 512
-    colours, more than the CLUT holds: each row in its line's colours through the RGB332 CLUT"""
+    colours, more than the CLUT holds: each row in its line's colours through the RGB332 CLUT; then lists rewritten in
+    place between frames (vecs.c "Copper list reuse"): one with COP1LC kept, cyan then orange; two in one page switched
+    every frame, light blue, both rewritten, lime with the second left set"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'wintest'), 'c/wintest')], ['Run >NIL: wintest'])
     with Q.Qemu('windows', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[wintest\] shown', 150), 'Not shown: wintest display')
@@ -1653,10 +1658,22 @@ def t_windows(args, d):
                         if rgb(x, r) != want:
                             bad.append((x, r, l, rgb(x, r), want))
             check(not bad, 'Not shown: the %s in its %s colours: %d pixels unlike, first %s' % (name, 'RGB332' if over else 'exact', len(bad), bad[:4]))
+        # lists rewritten in place between frames (vecs.c "Copper list reuse"): one list, COP1LC kept; two lists in one
+        # page switched every frame, both rewritten, the second left set
+        mid = lambda v: 100 < v < 170
+        for tag, name, want, ok in ((r'\[wintest\] rewritten list\s', 'rewritten', 'cyan', lambda c: c[0] < 80 and c[1] > 180 and c[2] > 180),
+                                    (r'\[wintest\] rewritten list, changed', 'rewritten-changed', 'orange after the rewrite', lambda c: c[0] > 180 and mid(c[1]) and c[2] < 80),
+                                    (r'\[wintest\] two lists\s', 'two', 'light blue', lambda c: c[0] < 80 and mid(c[1]) and c[2] > 180),
+                                    (r'\[wintest\] two lists, changed', 'two-changed', 'lime after both were rewritten', lambda c: mid(c[0]) and c[1] > 180 and c[2] < 80)):
+            check(q.wait_log(tag, 30), 'Not shown: wintest %s' % name)
+            time.sleep(3)
+            w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
+            bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, 120), (540, 400)) if not ok(rgb(x, y))]
+            check(not bad, 'Not shown: the %s list in %s %s' % (name, want, bad))
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime)'
 
 
 def t_vbr0(args, d):
@@ -3157,6 +3174,7 @@ def t_netlog(args, d):
             while time.time() < end:
                 if os.path.exists(txt) and m.group(0).encode() in open(txt, 'rb').read(): break
                 time.sleep(0.5)
+            time.sleep(4)                                     # a few more of the counters' records (once a second)
             alog = q.log()
             no_bad(q)
     finally:
@@ -3184,8 +3202,75 @@ def t_netlog(args, d):
     got = [int(x) for x in re.findall(r'\[fstest\] line (\d+): round', text)]
     check(got == list(range(1, n + 1)), 'Not every fstest line in order: %d of %d' % (len(got), n))
     check(r['held'] > 0, 'Not held once: the bus was never found held while lines waited (the reads)')
-    return '%d frames, %d lines (%d bytes) equal to the console from ring position %d, the 96 lines written between disk reads among them; bus found held %d times, no frame missing, nothing lost' % (
-        r['frames'], r['lines'], r['bytes'], p0, r['held'])
+    c = r['counters']
+    check(c['records'] >= 4 and r['kinds']['ACNT'] == c['records'], 'Not received: the counters once a second (%d records)' % c['records'])
+    check(c['last'] and 0.9 <= c['last']['secs'] <= 3, 'Not a second apart: the last two counter records (%s)' % c['last'])
+    check(c['max'].get('scsi_cmds', 0) > 0 and c['max'].get('scsi_ids') and 1000 <= c['max']['ticks'] <= 4000,
+          'Not counted: SCSI commands, the VIA1 ticks (3916.8 a second) in the counters (%s)' % c['max'])
+    phase1 = '%d frames, %d lines (%d bytes) equal to the console from ring position %d, the 96 lines written between disk reads among them; bus found held %d times, no frame missing, nothing lost; %d counter records (up to %d ticks/s, %d SCSI commands/s; IDs %s)' % (
+        r['frames'], r['lines'], r['bytes'], p0, r['held'], c['records'], c['max']['ticks'], c['max']['scsi_cmds'], c['max']['scsi_ids'])
+    return phase1 + '; crash phase: ' + netlog_crash(args, os.path.join(d, 'crash'))
+
+
+def netlog_crash(args, d):
+    """the crash phase of test netlog: bench/crashtest as test crash runs it (Mac ROM, the boot image's report files)
+    with the DaynaPORT at ID 4: its six crash records received whole by netlog.py, each equal to its entry in Crash
+    report.txt/.bin as reports.py --crash shows it (text and decoded dump records), five in the first boot and the
+    Alert()'s at the next start; no frame missing"""
+    os.makedirs(d, exist_ok=True)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'crashtest'), 'c/crashtest')], ['Run >NIL: crashtest'])
+    img = boot_copy(d)
+    rep, cdir = os.path.join(d, 'netlog.json'), os.path.join(d, 'records')
+    if os.path.exists(rep): os.remove(rep)
+    if os.path.isdir(cdir): shutil.rmtree(cdir)
+    us = []
+    for _ in range(2):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 0)); us.append(s.getsockname()[1]); s.close()
+    err = open(os.path.join(d, 'netlog_stderr.txt'), 'w')
+    nl = subprocess.Popen(PY + [os.path.join(BOOT, 'netlog.py'), '--frames', '127.0.0.1:%d' % us[0], '--out', os.path.join(d, 'netlog.txt'),
+                                '--report', rep, '--crash-dir', cdir, '--quiet'], stdout=subprocess.DEVNULL, stderr=err)
+    net = ['-netdev', 'dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=%d,remote.type=inet,remote.host=127.0.0.1,remote.port=%d' % (us[1], us[0]),
+           '-device', 'scsi-daynaport,scsi-id=4,netdev=n0,mac=02:00:00:4e:4c:04']
+    try:
+        with Q.Qemu('netlog-crash', d, scsi(0, img, snapshot=False) + scsi(1, hdf) + net) as q:
+            check(q.wait_log(r'\[netlog\] DaynaPORT at id 4', 120), 'Not found: the DaynaPORT at ID 4')
+            for k in range(1, 6):
+                check(q.wait_log(r'\[crash\] report %d written' % k, 150 if k == 1 else 60), 'Not written: crash report %d' % k)
+            m = q.wait_log(r'boot #02', 120)
+            check(m, 'Not reset: dead-end Alert() of crashtest step 3')
+            check(q.wait_log(r'\[crash\] report 6 written', 60, start=m.start()), 'Not written: crash report 6 (Alert(), next start)')
+            check(q.wait_log(r'\[netlog\] DaynaPORT at id 4', 120, start=m.start()), 'Not found: the DaynaPORT at ID 4 after the reset')
+            end = time.time() + 30
+            while time.time() < end and not os.path.exists(os.path.join(cdir, 'crash-2-1.txt')): time.sleep(0.5)
+            time.sleep(10)
+            q.mouse_button(1); time.sleep(0.3); q.mouse_button(0)      # the alert shown after the reset
+            check(q.wait_log(r'\[crashtest\] later boot', 120, start=m.start()), 'Not booted: Workbench after the reset')
+    finally:
+        nl.send_signal(signal.SIGTERM)
+        try: nl.wait(15)
+        except subprocess.TimeoutExpired: nl.kill(); nl.wait()
+        err.close()
+    check(os.path.exists(rep), 'Not written: the report of netlog.py')
+    with open(rep) as f: r = json.load(f)
+    check(not r['bad'], 'Not taken by netlog.py: %s' % '; '.join(r['bad'][:3]))
+    check(not r['gaps'], 'Gaps: frames %s missing' % ', '.join('%d-%d' % (g['from'], g['to']) for g in r['gaps'][:5]))
+    check(not r['crash_incomplete'], 'Not received whole: crash records %s' % r['crash_incomplete'])
+    got = [(c['start'], c['number'], c['entry']) for c in r['crashes']]
+    check(got == [(1, 1, 1), (1, 2, 2), (1, 3, 3), (1, 4, 4), (1, 5, 5), (2, 1, 6)],
+          'Not the six crash records (boot, record, entry): %s' % got)
+    text = reports(img, '--crash')
+    ents = {int(e.split(' ', 1)[0]): e.split('\n', 1)[1] for e in text.split('---- entry ')[1:]}
+    check(sorted(ents) == [1, 2, 3, 4, 5, 6], 'Not 6 entries in Crash report.txt: %s' % sorted(ents))
+    for c in r['crashes']:
+        mine = open(c['file']).read()
+        if mine != ents[c['entry']]:
+            a, b = ents[c['entry']].split('\n'), mine.split('\n')
+            k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+            raise Fail('Not equal to entry %d of the crash report: line %d received %r, report %r' % (
+                c['entry'], k + 1, b[k] if k < len(b) else None, a[k] if k < len(a) else None))
+    check(r['counters']['records'] >= 10, 'Not received: the counters (%d records)' % r['counters']['records'])
+    return '6 crash records received whole (%s), each equal to its entry of Crash report.txt/.bin; %d frames in %d boots, none missing' % (
+        ', '.join('%s %d+%d bytes' % (c['event'].split(':')[0] or '?', c['text_bytes'], c['dump_bytes']) for c in r['crashes']), r['frames'], r['boots'])
 
 
 def t_macvol(args, d):
