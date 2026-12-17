@@ -2505,21 +2505,22 @@ def t_savestate(args, d):
 
 def t_beam(args, d):
     """bench/beamtest: the beam from BEAMCON0, HTOTAL and VTOTAL (cart/vecs.c beam_set). Per phase: the frames have the
-    lines the registers state (VARBEAMEN, HTOTAL + 1 colour clocks a line and VTOTAL + 1 lines a field, HRM hard_c; the
-    PAL bit clear, 262 lines, 263 in a long interlaced field): CIA-B TOD over the new frames within half a line a
+    lines the registers state (VARBEAMEN, HTOTAL + 1 colour clocks a line and VTOTAL + 1 lines a field, HRM hard_c; else
+    313 lines PAL and 263 with the PAL bit clear, a long field, VPOSR LOF set with LACE or without: docs/cartridge.md
+    "The beam"): CIA-B TOD over the new frames within half a line a
     frame, and the highest line VPOSR/VHPOSR showed the last; the frame rate and the lines a second against timer.device's E-clock
     within 1 % (a colour clock 50/227 VIA clocks, 783360 Hz; under qemu -icount, two runs within 0.02 %); VERTB once a
     frame; V9 and V10 where the frame reaches them. The copper list of the Multiscan phase waits past line 255 for line
     $40 there (320) and raises COPER: seen there in at least 50 frames, never elsewhere in a frame. First the beam
     the system sets, as found, on the test volume with Devs/Monitors/NTSC: the Workbench on the Mac.card has the
-    View's monitor Mac:640x480 (rtg.library's, BeamCon0 $0000) and NTSC's 262 lines, as WinUAE 6.1.0 gives for
+    View's monitor Mac:640x480 (rtg.library's, BeamCon0 $0000) and NTSC's 263 lines, as WinUAE 6.1.0 gives for
     Picasso96 2.0 with an RTG screen in front (docs/cartridge.md "The beam"); a default-monitor screen in front has
-    pal.monitor and 312 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200)"""
+    pal.monitor and 313 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'beamtest'), 'c/beamtest')], ['Run >NIL: beamtest'])
     check(re.search(r'(?m)^\s*NTSC\s', sh([XDF, hdf, 'list', 'Devs/Monitors'])), 'Not on the volume: Devs/Monitors/NTSC')
     # phase: (lines a frame, colour clocks a line, the highest line at least (V9, V10))
-    want = {'pal': (312, 227, 0), 'ms': (525, 114, 512), 'aa': (506, 122, 256), 'v10': (1101, 114, 1024),
-            'ntsc': (262, 227, 0), 'lace': (263, 227, 0), 'back': (312, 227, 0), 'wb': (262, 227, 0), 'chip': (312, 227, 0)}
+    want = {'pal': (313, 227, 0), 'ms': (525, 114, 512), 'aa': (506, 122, 256), 'v10': (1101, 114, 1024),
+            'ntsc': (263, 227, 0), 'lace': (263, 227, 0), 'back': (313, 227, 0), 'wb': (263, 227, 0), 'chip': (313, 227, 0)}
     # the phases measured as found: graphics' VERTB server takes VERTB, so it is not counted there
     mon = {'wb': ('Mac:640x480', 0x0000), 'chip': ('pal.monitor', 0x0020)}
     rx = r'\[beamtest\] (\w+): E-clock (\d+) of (\d+) Hz, lines (\d+) in (\d+) new frames, VERTB (\d+), highest line (\d+)'
@@ -2556,7 +2557,7 @@ def t_beam(args, d):
         m = re.search(r'\[beamtest\] copper: COPER at line 320 (\d+) times, elsewhere (\d+), across frames (\d+)', log)
         check(m, 'Not run: the copper phase')
         cin, cout, cx = (int(x) for x in m.groups())
-        check(cin >= 50 and cout == 0, 'Not raised at line 320: COPER from the copper past line 312 (%d times there, %d elsewhere in a frame, %d across frames)' % (cin, cout, cx))
+        check(cin >= 50 and cout == 0, 'Not raised at line 320: COPER from the copper past line 313 (%d times there, %d elsewhere in a frame, %d across frames)' % (cin, cout, cx))
         check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench')
         time.sleep(2)
         no_bad(q)
