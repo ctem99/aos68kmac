@@ -61,6 +61,10 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              set: super-hires colour registers, sprites, border, plane limits, AGA 8 planes and 35 ns
              sprites; every pixel of the Mac screen of each phase and the CLXDAT values checked against
              bench/check_shrtest.py
+  shrgfx     bench: bench/shrgfx on the ECS chip set: a super-hires screen opened through intuition, its pens set
+             with graphics.library SetRGB4 (two phases); every pixel of the Mac screen the pen of its bitmap pixel
+             (the registers in ECS Denise's super-hires encoding: 40.063's own, the cartridge's for 40.068's AA
+             build, cart/vecs.c patch_shrpoke)
   release    rom: make RELEASE=1 (binaries and the single image pass the trace scan, tests/scan.py), the
              image boots to Workbench (screen against tests/ref/release) with no serial output
   aosmac     rom: the image tool (aosmac/aosmac.py build) on make RELEASE=1 parts, the reference Kickstart, the
@@ -2378,6 +2382,59 @@ def t_shres(args, d):
     return '%s: every pixel and CLXDAT as expected' % '; '.join(notes)
 
 
+SHRGFX_PENS = ((0x50A, 0xFA0, 0x0F5, 0xA5F), (0xA0F, 0x5F0, 0xF55, 0x0AA))     # bench/shrgfx.c pens
+
+
+def t_shrgfx(args, d):
+    """bench/shrgfx on the ECS chip set (qemu -append chipset=ecs): a 640 x 256 super-hires screen of 2 planes opened
+    through intuition, its pens set with graphics.library SetRGB4 (two phases); every pixel of the Mac screen against
+    the pen of its bitmap pixel (bench/shrgfx.c: the pattern of bench/shrtest), shown 1:1 on the 640 columns and the
+    256 lines on the 480 rows (bench/check_shrtest.py screen), through the RGB332 colour table. The pens' guns are 0, 5,
+    10 or 15, which ECS Denise's two bits a gun show as they are. graphics.library loads the registers in Denise's
+    super-hires encoding: 40.063 with its own _scramble_colors, 40.068's AA build, which has none, with the cartridge's
+    (cart/vecs.c patch_shrpoke, cart.S shr_scramble)"""
+    sys.path.insert(0, os.path.join(BOOT, 'bench'))
+    import check_shrtest as C
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'shrgfx'), 'c/shrgfx')], ['Run >NIL: shrgfx'])
+    shots = []
+    with Q.Qemu('shrgfx', d, bench_args(hdf) + ['-append', 'chipset=ecs'], bios=False, console='A') as q:
+        m = q.wait_log(r'\[shrgfx\] start chiprev (\w+) modes (\w+) dwidth (\d+) dheight (\d+)', 150)
+        check(m, 'Not started: shrgfx (%s)' % ((q.wait_log(r'\[shrgfx\] failed: [^\n]*', 1) or [''])[0] or 'no line'))
+        start = m.group(0)
+        check(int(m.group(1), 16) & 0x10 == 0, 'Not presented: ECS (graphics found Lisa, %s)' % start)
+        check((int(m.group(3)), int(m.group(4))) == (640, 256), 'Not opened: a 640 x 256 view (%s)' % start)
+        for ph in (1, 2):
+            check(q.wait_log(r'\[shrgfx\] phase %d ready' % ph, 60), 'Not reached: shrgfx phase %d' % ph)
+            time.sleep(0.7)
+            p = os.path.join(d, 'phase%d.ppm' % ph)
+            q.screendump(p)
+            shots.append((ph, p))
+        check(q.wait_log(r'\[shrgfx\] done', 60), 'Not completed: shrgfx')
+        cart = bool(q.wait_log(r'super-hires colours: encoded by the cartridge', 1))
+        no_bad(q)
+    for ph, p in shots:
+        b = open(p, 'rb').read()
+        parts = b.split(b'\n', 3)
+        w, h = map(int, parts[1].split())
+        px = parts[3]
+        check(w == 640, 'Not 640 columns: the Mac screen %dx%d' % (w, h))
+        cols = [C.rgb332(C.rgb12(c)) for c in SHRGFX_PENS[ph - 1]]
+        bad, n = [], 0
+        for y in range(256):
+            want = [cols[((((x >> 2) + 41 * (y >> 3)) & 255) >> (2 * (x & 3))) & 3] for x in range(w)]
+            for Y in range(y * h // 256, (y + 1) * h // 256):
+                o = Y * w * 3
+                for X in range(w):
+                    got = (px[o + 3 * X], px[o + 3 * X + 1], px[o + 3 * X + 2])
+                    n += 1
+                    if got != want[X]:
+                        bad.append((X, Y, want[X], got))
+        if bad:
+            raise Fail('Not matched: phase %d, %d of %d pixels (first X %d Y %d want %s got %s)' % ((ph, len(bad), n) + bad[0]))
+    return 'ECS, encoded by %s: phases 1,2 every pixel the pen set (%s)' % (
+        'the cartridge (patch_shrpoke)' if cart else 'graphics.library', start.split('] ', 1)[1])
+
+
 def release_image(args, d):
     """make RELEASE=1 (binaries and Mac.card) and its single image of the test volume, trace scan clean"""
     rel = os.path.join(OUT, 'release')
@@ -4418,7 +4475,7 @@ def t_ramfree(args, d):
 
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
-         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
+         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres), ('shrgfx', 'bench', t_shrgfx),
          ('release', 'rom', t_release), ('aosmac', 'rom', t_aosmac), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
@@ -4473,8 +4530,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma eclocktest p96swap p96ptr loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma eclocktest p96swap p96ptr loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1
