@@ -42,9 +42,10 @@ bench):
   pages, give[], for every later layout). The Kickstart address of such a page then maps the zero page and reads
   as 0, which is what the checksum is refitted with. Found by a RomTag scan of the running ROM at the first
   start of a Mac boot (vecs.c give_pages, which also builds the boot tables again), so it holds for any 3.1
-  ROM; not under the AROS ROM. 40.063: 3 pages, 12288 bytes ($FB6000-$FB7FFF in scsi.device,
-  $FC5000-$FC5FFF in trackdisk.device; the other modules hold no whole page); the same rule on the 40.068
-  ROM file: 3 pages too ($F88000-$F89FFF, $FCC000-$FCCFFF). Kickstart's write sites inside these modules are not rewritten
+  ROM; not under the AROS ROM. 40.068 A1200: 2 pages, 8192 bytes ($FB6000-$FB6FFF in scsi.device,
+  $FC5000-$FC5FFF in trackdisk.device); 40.063: 3 pages, 12288 bytes ($FB6000-$FB7FFF in scsi.device,
+  $FC5000-$FC5FFF in trackdisk.device); the other modules hold no whole page. 40.068 A4000: 3 pages
+  ($F88000-$F89FFF, $FCC000-$FCCFFF; analysis/kickstart-compare.md section 6). Kickstart's write sites inside these modules are not rewritten
   (tests/kssites.py leaves them out).
 - The cartridge's idle pages given to fast RAM: the whole pages from the end of vbr_tab's page up to .hibss at
   $F4D000 hold nothing ("The 1 MB block" below), so vecs.c idle_pages sets them in give[] beside the Kickstart
@@ -123,7 +124,7 @@ the cartridge. Two hooks keep them:
 ## RAM use
 
 What takes the Mac's RAM, part by part, at 64 MB in qemu with Kickstart 40.063 and the test volume
-(tests.md "Test volume"), measured 2026-12-11 (tests/ref/ram.txt names the commit). Sources: "ramfree" =
+(tests.md "Test volume"), measured 2026-12-11 (tests/ref/40.063/ram.txt names the commit). Sources: "ramfree" =
 S:Probe/System.txt of test ramfree (tests.md "ramfree": the Memory, Tasks and Libraries sections of HWProbe SYSTEM at the
 desktop; out/tests/ramfree/<image><run>/); "nm" = m68k-elf-nm on out/cart.elf (development build) and
 out/release/cart.elf (RELEASE=1), the cart/link.ld symbols; "hunks" = the hunk header of the file on the
@@ -133,7 +134,7 @@ that is not a suite test names the run.
 
 ### Free at the desktop
 
-tests/ref/ram.txt (test ramfree, the smallest of three runs; the spread is the largest minus the smallest; rom,
+tests/ref/40.063/ram.txt (test ramfree, the smallest of three runs; the spread is the largest minus the smallest; rom,
 bench, release and aros, which hold no MacFileSystem: the free fast spreads of six runs, those of the two references of
 2026-12-11).
 Free fast is given with HWProbe's code added back (284,520 bytes in memory, hunks of out/hwp/HWProbe), so a

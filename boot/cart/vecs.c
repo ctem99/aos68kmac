@@ -837,8 +837,8 @@ int vecs_disp(int ipl, int b)
  * (783360 / 50 = 78336 / 5 VIA clocks).
  * The timers take at most CIA_STEP counts (11.5 ms of the E-clock) at a time, and none while a
  * tick interrupts a redraw. On an Amiga a program that polls a timer sees every count; here it
- * sees the counter only between ticks or reads. graphics.library's TOD test (Kickstart 40.063,
- * $F8C4B8-$F8C4FA) starts CIA-A timer A one-shot from $FFFF and loops until TAHI reads below $80:
+ * sees the counter only between ticks or reads. graphics.library's TOD test (Kickstart 40.063
+ * $F8C4B8-$F8C4FA, 40.068 A1200 $F8BBCC-$F8BC0E) starts CIA-A timer A one-shot from $FFFF and loops until TAHI reads below $80:
  * the counter stands in that window for 32768 counts (46 ms). A tick or read that counted more
  * than that at once (a long redraw with ticks nested in it, console output from the tick, a
  * stalled host) took the counter past 0, the one-shot timer stopped at $FFFF, and the loop never
@@ -1045,7 +1045,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	CW(0x004) = (u16)(lof | (chip_aga ? 0x2300 : chip_ecs ? 0x2000 : 0) | ((vpos_c >> 8) & 7));   /* VPOSR: LOF + V10-V8 (hard_c:154); Agnus id 0 (OCS PAL), $20 (ECS 8372 PAL) or $23 (Alice PAL), WinUAE custom.cpp VPOSR */
 	/* VHPOSR: V7-V0 and the horizontal position H8-H1 in colour clocks (beam_hcc a line, 227 PAL), from the
 	 * part of the current line VIA T2 has run (t2_acc): graphics busy-waits on H with interrupts disabled
-	 * (e.g. graphics.library at $F87CB6). */
+	 * (e.g. graphics.library at $F87CB6 in 40.063, $F88436 in 40.068 A1200). */
 	CW(0x006) = (u16)((vpos_c << 8) | (u16)(t2_acc * beam_hcc / beam_lq));
 	}
 
@@ -1154,7 +1154,7 @@ static int patch_icr_reads(void)
 }
 
 /* DISABLE and ENABLE (exec/ables.i: "move.w #$4000,$DFF09A" 33FC 4000 00DF F09A, "move.w #$C000,$DFF09A"
- * 33FC C000 00DF F09A; 75 and 86 sites in Kickstart 40.063, DESIGN.md D4) -> "jsr intena_off.l" or
+ * 33FC C000 00DF F09A; 75 and 86 sites in Kickstart 40.068 A1200 and in 40.063, DESIGN.md D4) -> "jsr intena_off.l" or
  * "jsr intena_on.l" (cart.S) and a NOP: the write trap costs an access fault and a trace exception
  * per site (on qemu, whose 68040 restarts the faulting instruction, about 550 instructions), and
  * these two make up nearly all trapped writes of a running system (HWProbe SPEED, a count by
@@ -1180,7 +1180,7 @@ static int patch_intena(void)
  * tf, data, mod: topaz 8's TextFont, tf_CharData and tf_Modulo (fontgen.py location; ovl_draw). site_sum, site_n: the
  * image's checksum longword and the sites of patch_plain, in tab from 0. al_sum, al_n: the hash of the Line-A sites'
  * original words and their count for ks_aline, in tab from al_off. The encodings: tests/kssites.py (tables, and the
- * header text it prints). A ROM other than Kickstart 40.063 has no sites (n 0, sums 0); all zeros, an image without
+ * header text it prints). A ROM without tables there (the AROS ROM) has no sites (n 0, sums 0); all zeros, an image without
  * the data, change nothing either. */
 struct ks_data { u32 tf, data, mod, site_sum, al_sum; u16 site_n, al_n, al_off, pad; u8 tab[]; };
 extern const struct ks_data ks_data;
@@ -1261,7 +1261,7 @@ static COLD u32 ks_aline(u32 make)
 	return n;
 }
 
-/* exec's coldstart check ($F800DA, tested at $F801A6): the end-around-carry sum of the 512K Kickstart
+/* exec's coldstart check ($F800DA, tested at $F801A6; 40.063 and 40.068 A1200 alike): the end-around-carry sum of the 512K Kickstart
  * must be $FFFFFFFF, or exec shows the red screen and resets. The cold boot passes it with the image
  * the loader copied; the patches above then change that image in RAM, so every warm reboot
  * (ColdReboot, Ctrl-Amiga-Amiga, an Alert dead end) failed it and reset again: a reboot loop. Refit

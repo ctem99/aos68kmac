@@ -1017,7 +1017,10 @@ void stage2_main(u32 base, u32 scsi_id)
 
 	puts_("[s2] takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches+MMU off,\n");
 	if (handoff[8]) { kv("[s2]   payload buffer moved to $", base + handoff[8]); puts_(" (it overlaps the block),\n"); }
-	kv("[s2]   cartridge, tables, handoff page and Kickstart 40.063 -> block at $", mrec->block);
+	puts_("[s2]   cartridge, tables, handoff page and ");
+	if (romx) puts_("the AROS ROM");
+	else { const u16 *kh = (const u16 *)(base + h->ks_off); puts_("Kickstart "); dec(kh[6]); putc_('.'); dec(kh[7]); }   /* the ROM header's version.revision ($F8000C) */
+	kv(" -> block at $", mrec->block);
 	puts_(", MMU on, jump $F800D2. Next lines come from the cartridge.\n");
 	band(2);
 	LM32(0xA78) = 0x53320009;                /* ApplScratch status (gate.c): takeover */

@@ -1,5 +1,5 @@
 /* aosmac68k Mac cartridge: "virtual ECS v0" (DESIGN.md D2/D3/D5, PLAN step 3).
- * In RAM at $F00000 = CART_LOWER; stock Kickstart 3.1 40.063 at $F80000.
+ * In RAM at $F00000 = CART_LOWER; stock Kickstart 3.1 (40.068 A1200; 40.068 A4000 or 40.063: tests/pins.py KS_ROMS) at $F80000.
  * File-grounded constants:
  *  - DIAG_CART $1111, INITOFFSET 2, CART bounds: exec/romconstants.i, constants.i
  *  - struct Resident layout, RTC_MATCHWORD $4AFC, RTF_COLDSTART 1: exec/resident.h
