@@ -20,6 +20,7 @@ extern volatile u16 *cw;          /* write window: $DFF000, or the writable alia
 extern volatile u8 *ciaa_p, *ciab_p;
 void cia_write(int b, u32 reg, u8 v);
 void cia_icr_read(int b);
+extern u8 beam_rd;                             /* vecs.c: the beam position read on VBR 0 since the last render (chip.c) */
 extern u8 tod_lat[2];                          /* vecs.c: the TOD read latch of CIA b is set (chip.c traps the page's reads) */
 void tod_hi(int b), tod_free(int b);           /* vecs.c: a read of TODHI (before it) or of TODLO (after it) */
 

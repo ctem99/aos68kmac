@@ -2040,6 +2040,75 @@ def t_whdload(args, d):
     os.remove(hdf)
     return '; '.join(res)
 
+# qemu -icount of test whdload_wbs: shift 5 (32 ns an instruction), at which the takeover stalled (vecs.c beam_rd)
+WBS_ICOUNT = os.environ.get('WBS_ICOUNT', 'shift=5,align=off,sleep=off')
+WBS_RUNS = 6
+
+
+def t_whdload_wbs(args, d):
+    """WHDLoad 20.1 and Zool 2 started from SYS:WBStartup (the game's drawer's files there; its icon with the tool type
+    NoWriteInfo, so that WHDLoad writes no icon back: an icon written while Workbench waits for a WBStartup program
+    makes Workbench 3.1 raise Alert 31000001, analysis/whdload-rounds.md), WBS_RUNS runs under qemu -icount WBS_ICOUNT:
+    each reaches the game's display after "VBR 0 virtual" (its level 3 handler taken, more than 4 colours on the
+    screen) and F10 brings the Workbench screen back ("SetSwitch on, restored bm"); no [alert]/[exc]. At shift 5
+    the takeover stalled: WHDLoad polled the beam with INTENA 0 ($9EF264-$9EF278: V8 set, V8 clear, a line byte not 0)
+    and the renderer, at 96 % of each frame from line 41 to line 29 of the next, left it lines 29-40 only (cart/vecs.c
+    beam_rd)"""
+    t = os.path.join(d, 'x')
+    os.makedirs(t, exist_ok=True)
+    sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad', 'WHDLoad/S/WHDLoad.prefs'])
+    sh(['lha', 'xqw=' + t, os.path.join(WHDOWNLOAD, 'Z/Zool2_v1.0_1111.lha')])
+    whd = os.path.join(t, 'WHDLoad', 'C', 'WHDLoad')
+    pin = [s for p, s, _ in PIN.VOLUME if p == 'C/WHDLoad'][0]
+    check(PIN.sha256(whd) == pin, 'Not the pinned WHDLoad: %s' % whd)
+    files = [(whd, 'c/WHDLoad'), (os.path.join(t, 'WHDLoad', 'S', 'WHDLoad.prefs'), 's/WHDLoad.prefs')]
+    for f in ('Zool2.info', 'Zool2.Slave', 'Disk.1', 'Disk.2', 'Zool2.highs'):
+        files.append((os.path.join(t, 'Zool2', f), 'WBStartup/' + f))
+    hdf = prep_hdf(args, d, files)
+    wl = os.path.join(BOOT, 'amiga', 'whdload.py')
+    sh(PY + [wl, hdf])
+    ns = {}                                       # amiga/whdload.py's icon functions (the script runs main() when loaded)
+    with open(wl) as f: exec(f.read().split('\ndef main')[0], ns)
+    ic = os.path.join(d, 'Zool2.info')
+    sh([XDF, hdf, 'read', 'WBStartup/Zool2.info', ic])
+    with open(ic, 'rb') as f: data = f.read()
+    info = ns['parse_icon'](data)
+    check(info, 'Not an icon: WBStartup/Zool2.info')
+    with open(ic, 'wb') as f: f.write(ns['with_types'](data, info, ['NoWriteInfo'] + info['types']))
+    sh([XDF, hdf, 'delete', 'WBStartup/Zool2.info'])
+    sh([XDF, hdf, 'write', ic, 'WBStartup/Zool2.info'])
+    with open(ic, 'rb') as f: check('NoWriteInfo' in ns['parse_icon'](f.read())['types'], 'Not set: the tool type NoWriteInfo')
+    took = []
+    for k in range(WBS_RUNS):
+        rd = os.path.join(d, 'run%d' % (k + 1))
+        os.makedirs(rd, exist_ok=True)
+        with Q.Qemu('whdload_wbs', rd, bench_args(hdf) + ['-icount', WBS_ICOUNT], bios=False, console='A') as q:
+            check(q.wait_log(r'\[vecs\] VBR 0 virtual', 300), 'Not taken over: run %d (no "VBR 0 virtual")' % (k + 1))
+            t0, img, game = time.time(), None, None
+            while time.time() < t0 + 90:          # the game's display (a black screen and WHDLoad's own list before)
+                time.sleep(2)
+                game = q.wait_log(r"\[vecs\] level 3 interrupts to a program's handler", 0)
+                img = q.screendump(os.path.join(rd, 'game.ppm'))
+                if game and Q.colours(img) > 4: break
+            if not (game and Q.colours(img) > 4):
+                regs = q.mon.cmd('info registers')
+                pc = re.search(r'PC = (\w+)\s+SR = (\w+)', regs)
+                hb = re.findall(r'\[hb\][^\n]* pc (\w+) ipl (\d)', q.log())
+                check(False, 'Not the game\'s display after the takeover: run %d (%s level 3 handler, %d colours; CPU at $%s SR $%s; '
+                      'last heartbeats at %s)' % (k + 1, 'its' if game else 'no', Q.colours(img), pc.group(1) if pc else '?',
+                                                  pc.group(2) if pc else '?', ', '.join('$%s IPL %s' % h for h in hb[-4:])))
+            took.append(time.time() - t0)
+            at, back = len(q.log()), None
+            for _ in range(3):                       # a key sent under a high host load can go missing (no ADB key event)
+                q.sendkey('f10', 300)
+                back = q.wait_log(r'SetSwitch on, restored bm', 30, start=at)
+                if back: break
+            check(back, 'Not back on the Workbench screen after F10: run %d' % (k + 1))
+            time.sleep(3)
+            no_bad(q)
+    os.remove(hdf)
+    return '%d runs at -icount %s: the game\'s display %.0f-%.0f s after the takeover, F10 back' % (WBS_RUNS, WBS_ICOUNT, min(took), max(took))
+
 
 def t_beam(args, d):
     """bench/beamtest: the beam from BEAMCON0, HTOTAL and VTOTAL (cart/vecs.c beam_set). Per phase: the frames have the
@@ -4363,7 +4432,8 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('eclock', 'bench', t_eclock), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
-         ('whdload', 'bench', t_whdload)]
+         ('whdload', 'bench', t_whdload), ('whdload_wbs', 'bench', t_whdload_wbs)]
+
 
 
 def main():
