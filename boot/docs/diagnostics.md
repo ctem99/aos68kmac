@@ -90,7 +90,8 @@ with clean caches and after 4 KB written, a VIA1 register read and write, the
 renderer per display mode (an unchanged frame with its copper run and signatures, its rolling band and the band's
 rows, 0 while the renderer reads the M bits, and its parts without the interrupts nested in it, cart/diag.h D_RND_PART:
 the registers and copper run, the signatures and frame scan, the frame setup, the line loop, after the lines, and the
-VIA ticks nested in the renders, with a line "parts: <sum> of <render> us per render" that is not a value; a build of
+VIA ticks nested in the renders, with a line "parts: <sum> of <render> us per render" that is not a value (an idle frame,
+cartridge.md "Idle frames", has no frame setup or line loop of its own: its time after the signatures is in "after the lines"); a build of
 `make RNDLAPS=1` (diag.h D_RND_LPARTS) adds the line loop's parts, each with its laps per render and the laps' own cost
 in it, about 1.8 us a lap in qemu, for analysis/possibilities.md CN4: `make RNDLAPS=1`, `tests/run.py --only speed
 --no-build` (out/tests/speed/Speed.txt; the comparison fails on the laps' cost), `make` again; a redrawn row, a full frame; on the lores screen an unchanged and a full
