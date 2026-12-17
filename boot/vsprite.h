@@ -2,7 +2,7 @@
  * Picasso96 board memory in system RAM (docs/p96.md "Picasso96 Memory") Mac.card declares a hardware sprite
  * (BIF_HARDWARESPRITE), and rtg.library 40.3945 then draws no pointer into the bitmap: it calls SetSprite,
  * SetSpritePosition, SetSpriteImage and SetSpriteColor instead (p96/card.c spr_op). Mac.card keeps the pointer
- * here, the image already in the screen's pixel format; the cartridge (cart/chip.c rtg_shadow, vs_tick) draws it
+ * here, the image already in the screen's pixel format; the cartridge (cart/chip.c rtg_shadow, vs_take, vs_update) draws it
  * into the video RAM after its page copies and puts the rectangle it leaves back from the bitmap. Shared by both;
  * header only, u8, u16, u32 and s16 from the includer.
  * Mac.card writes in task context, the cartridge reads in the VIA1 tick, which can come between two of Mac.card's
