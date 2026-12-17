@@ -314,7 +314,22 @@ of fast RAM are ghosted. The next ColdReboot lays the memory out again around th
 a saved size places the block above it at the next Mac startup. Below 2 MB chip RAM is mirrored up to
 2 MB, as Agnus wraps chip addresses, and exec's sizing stops at the mirror; above 2 MB the cartridge
 raises exec's sizing bound (coldstart.asm LOC_MEM_UPPER) and the custom chips' DMA pointers address
-the whole chip RAM (vecs.h chip_mask). Test build: `make S2FLAGS=-DMMCHIP=<bytes>`.
+the whole chip RAM (vecs.h chip_mask). The AROS ROM tests chip RAM up to 2 MB as well (arch/m68k-amiga/boot/
+rom_init.S, after its call of the cartridge at $F00000); the cartridge raises that bound too (cart/vecs.c
+patch_locmem). Test build: `make S2FLAGS=-DMMCHIP=<bytes>`; the suite with every boot at one size:
+`tests/run.py --chip <MB>` (tests.md "Test suite"; on the -kernel bench `-append chipram=<MB>`).
+
+With 4 MB of chip RAM (tests/run.py --chip 4, 64 MB of RAM, qemu, 2026-12-17) the suite passes 52 of 52: 50 in the
+whole run, auto and ramfree after the two test fixes below (at the default size the same suite passes 52 of 52).
+Exec's MaxLocMem is $00400000 and every boot's layout line reads "chip RAM 4096 KB (exec: 4096 KB)" (cart/vecs.c
+add_fast_ram's line; run.py chip_seen). Free chip RAM at the Workbench (HWProbe SYSTEM and SOFTWARE, ramfree) is
+4,176,056 bytes, 4 MB minus the 18,248 bytes the system holds there, as with 2 MB (2,078,904); free fast RAM is
+2,097,152 + 544 bytes less, the 544 the M-bit collector's growth (cart/vecs.c mb_alloc: a byte per 4 KB page and a
+pointer per 256 KB of chip RAM, 1,120 bytes against 576); the largest fast block is unchanged (all five images).
+Found on the way and fixed: the AROS ROM's bound above (AROS saw 2048 KB of a 4096 KB layout); ramfree's --chip
+reference without the collector's growth; auto pressed the mouse button only after stage 2's automatic-mask line,
+which follows the countdown, and in both runs at 4 MB the menu stub (bm_stub.c) looked at the button before it
+arrived (no "[bootmenu] menu module" line): the test presses it during the countdown now, as the other menu tests do.
 
 The limit counts exec's $C00000 memory first: below the size of that memory the extension sets the
 upper bound of exec's sizing of it to the limit in whole 256 KB blocks, and Chip Only skips the
