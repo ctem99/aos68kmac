@@ -8,7 +8,7 @@ floppy.md. Serial Options: serial-midi.md. Index: ../README.md.
 
 With the mouse button held while Kickstart starts (from the loader's countdown on; stage 2 hands the
 button state over in HWINFO[22]), the fork of Kickstart 3.1's Early Startup Control (cart/bootmenu/,
-built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its own pages are unchanged; added: Hardware Options (Chip Set OCS/ECS/AGA, Memory: the
+built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its own pages are unchanged; added: Hardware Options (Chip Set OCS/ECS/AGA, Agnus PAL/NTSC ("NTSC chip set"), Memory: the
 setting in effect and Memory Options..., Floppy Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Automatic (By Render Time), Every Frame or Every Second Frame: how
 often the Amiga display is drawn onto the Mac screen, HWINFO[14], the cartridge's render divisor ("Display Updates Automatic"); the program's
 frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default or one of the Mac
@@ -100,6 +100,7 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
 | Setting | Automatic resolves to |
 |---|---|
 | Chip Set | the cartridge build's chip set (AGA; OCS for `make ocs`) |
+| Agnus | PAL |
 | Memory | Maximum |
 | Picasso96 | Enabled with a video chip and at least 1 MB of video RAM, else Disabled |
 | Display Mode | Mac Default: the mode the ROM chose from the monitor sense lines |
@@ -123,13 +124,25 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
   read and written back); [25..26] the clock on the TRxC pin of the modem and the printer port in kHz
   (sccclk.h, before the first console text; a port with a MIDI interface gets no console text from
   stage 2).
-- Settings block version 7 (bootcfg.h): [48] automatic mask, [49] Paula level, [50] their check sum
+- Settings block version 9 (bootcfg.h): [48] automatic mask, [49] Paula level, [50] their check sum
   (version 4), [9] bits 16-20, MIDI Clock and Paula Serial (version 5), [14] bit 16, Display Updates
-  Every Second Frame (version 6), and [55] the record's length in bytes, 512, with [56] its complement
-  (version 7). Versions 1-6 stay valid; their settings are manual choices, and the settings added since
+  Every Second Frame (version 6), [55] the record's length in bytes, 512, with [56] its complement
+  (version 7), [14] bit 17, Agnus NTSC (version 9). Versions 1-8 stay valid; their settings are manual choices, and the settings added since
   are Automatic. A later version keeps every field and adds only where the earlier ones hold 0: stage 2
   and the Early Startup Control read it (version 7 or later with a valid length) as the version they
   know, and leave what they do not know.
+
+NTSC chip set: Hardware Options ▸ Agnus NTSC (HWINFO[17] bit 2; the -kernel bench's `qemu -append agnus=ntsc`) presents
+an NTSC Agnus with the NTSC crystal (cart/vecs.c agnus_live): VPOSR's Agnus id $10 more ($10 OCS, $30 ECS, $33 AGA;
+HRM hard_c:160-162 "8361 (regular NTSC) or 8370 (fat NTSC) = 10 for NTSC Agnus ... 20 for PAL, 30 for NTSC"),
+BEAMCON0 $0000 at reset and OCS's fixed beam NTSC: 262 lines of 227.5 colour clocks on average (hard_2: "In NTSC,
+the fields are 262, then 263 lines"), the colour clock 3,579,545 Hz (hard_2: "NTSC- 3,579,545 Hz / PAL - 3,546,895
+Hz") for the line time, Paula's periods and SERPER, the E-clock .715909 MHz (hard_f: ".715909 Mhz for NTSC or
+.709379 Mhz for PAL") and CIA-A TOD at 60 Hz. graphics then finds NTSC (by the id on ECS and AGA, by the 262 lines on
+OCS: [V40] graphics/c/cpwrup.c get_pal 1076) and sets VBlankFrequency 60 (819-820); timer.device keeps its NTSC
+E-clock, 715909, in EClockFrequency, as it does unless graphics says REALLY_PAL (kickstart/timer/main.asm 410-414,
+439, 658). Measured (test ntsc): VERTB 60.1 Hz in the E-clock's seconds (60.06 computed), audtest's tone 1007.0 Hz
+(1007.8 computed, PAL 997.8 measured).
 
 | Helper (bootmenu.c, "aosmac68k: Automatic") | Use |
 |---|---|
@@ -245,6 +258,7 @@ machine over (below).
   | Display Updates | Every Frame, Every Second Frame | D_RENDER_DIV (1, 2) |
   | Paula | Disabled, Minimum, Standard, Maximum | D_PAULA_LEVEL (autocfg.h PAULA_*) |
   | Chip Set | OCS, ECS, AGA | D_CHIPSET (chip.c chip_set) |
+  | Agnus | PAL, NTSC | D_NTSC (chip.c chip_ntsc) |
   | MOVE16 | Enabled, Disabled | D_MOVE16 (not 0: off; no menu entry) |
   | Joystick Layer | Disabled, Enabled | D_JOY_ON (Joystick Options' Layer; cart/adb.c joy_set) |
   | Joystick Layout | 1 Button, 2 Buttons, CD32 | D_JOY_LAYOUT (Joystick Options' Layout) |
@@ -271,8 +285,8 @@ machine over (below).
   command its command name (cli_CommandName, which the Shell sets before RunCommand), for WHDLoad the Slave from its
   command line (as below); for a Workbench start the task name, the program's name (WHDLoad started from Workbench is
   "WHDLoad" then: its Slave is found at the takeover only). Only the settings that need no restart are applied: Display
-  Updates, Paula, MOVE16, Joystick Layer and Layout; the Chip Set waits for the takeover (programs started before
-  would see it change under them; the memory layout needs a reboot and has no setting). Several programs at once: for
+  Updates, Paula, MOVE16, Joystick Layer and Layout; the Chip Set and Agnus wait for the takeover (programs started
+  before would see them change under them; the memory layout needs a reboot and has no setting). Several programs at once: for
   each cell the program started last that sets it wins; as one ends, the cells go to the values of the others still
   running, and a cell none of them sets any more gets the value it had before the first. A command's record ends when
   RunCommand returns (dos Exit returns there too), a Workbench program's when its process ends, and both when their
@@ -287,14 +301,15 @@ machine over (below).
   keeps of it in its resident part when started from Workbench (the icon's Slave tooltype; vbr.c whd_kept names the
   form it is found by); for any other program its command name (cli_CommandName) or, started from Workbench, its
   task name. A path before the name (`Games/Zool2.Slave`, `Work:C/Game`) is not part of the key. Each setting of the
-  record, the Chip Set included, is written into its cell (Chip Set through chip.c chip_select, with DENISEID, Lisa's
-  BPLCON3/BPLCON4 and the 8-bit CLUT following: vecs.c chip_live), the cell's value kept; when VBR goes back from 0
+  record, the Chip Set and Agnus included, is written into its cell (Chip Set through chip.c chip_select, with DENISEID,
+  Lisa's BPLCON3/BPLCON4 and the 8-bit CLUT following: vecs.c chip_live; Agnus through vecs.c agnus_live, with the
+  clocks, VPOSR's id and on ECS and AGA BEAMCON0's PAL bit following, BEAMCON0 back at the return), the cell's value kept; when VBR goes back from 0
   (WHDLoad's MOVEC of the system's table, the tick finding VBR moved) the kept values come back, the last first: for a
   program started under the OS with a record, its start's values, which go when it ends. A ColdReboot during the
   takeover starts with the boot's values, as every start builds the cells anew (vecs.c cart_state, boot settings).
   The extension's console names both (`[vecs] program record Zool2.Slave (ENV:Records line 3): 2 settings at the
   takeover`, `[vecs] program record: the values before the takeover back at the return`).
-- A program that never sets VBR 0 has no takeover and gets its record at its start only, without the Chip Set (a game
+- A program that never sets VBR 0 has no takeover and gets its record at its start only, without the Chip Set and Agnus (a game
   that keeps the system's vector table, a program under the OS, WHDLoad without NoVBRMove). WHDLoad given `*` as its
   Slave, or started from Workbench with a Slave whose name does not end in ".slave", gives no key at the takeover.
   WHDLoad loaded at or above $F00000 (fast RAM beyond the

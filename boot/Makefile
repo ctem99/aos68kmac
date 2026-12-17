@@ -679,6 +679,18 @@ out/vbrtest: bench/vbrtest.c bench/mkhunk.py stage2.ld out/vbrtest.cmd | out
 	$(PY) bench/mkhunk.py out/vbrtest.bin $@
 .PHONY: vbrtest
 
+# bench/ntsctest: the Agnus presented (VPOSR id, graphics' and exec's PAL/NTSC, the E-clock, VERTB, a timer.device delay,
+# a program record's Agnus at the takeover); run by tests/run.py ntsc
+ntsctest: out/ntsctest
+out/ntsctest: CF = -mpcrel -fomit-frame-pointer
+out/ntsctest: bench/ntsctest.c cart/diag.h bench/mkhunk.py stage2.ld out/ntsctest.cmd | out
+	$(CCMD) $(DEP) -c bench/ntsctest.c -o out/ntsctest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/ntsctest.elf out/ntsctest.o
+	$(CHKBIN) out/ntsctest.elf
+	$(OBJCOPY) -O binary out/ntsctest.elf out/ntsctest.bin
+	$(PY) bench/mkhunk.py out/ntsctest.bin $@
+.PHONY: ntsctest
+
 # bench/beamtest: the programmable beam (cart/vecs.c beam_set): BEAMCON0, HTOTAL, VTOTAL; run by tests/run.py beam
 beamtest: out/beamtest
 out/beamtest: CF = -mpcrel -fomit-frame-pointer

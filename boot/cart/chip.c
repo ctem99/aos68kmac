@@ -69,6 +69,10 @@ int chip_set = 2, chip_aga = 1, chip_ecs = 1;
 #else
 int chip_set = 0, chip_aga = 0, chip_ecs = 0;
 #endif
+/* Agnus PAL (0) or NTSC (1) and the clocks it gives (vecs.c agnus_live): the colour clock in Hz, Paula's 16.16 step
+ * times the period (vecs.h PAULA_K_PAL, PAULA_K_NTSC) */
+u8 chip_ntsc;
+u32 cclk_hz = 3546895, paula_k = PAULA_K_PAL;
 void chip_select(int set)
 {
 	chip_set = set;
@@ -1842,7 +1846,7 @@ u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm)
 /* diagnostic table part (diag.h) */
 static const struct dx_ent dx_chip[] = {
 	DX_V(D_INTENA, intena, DG_CHIP), DX_V(D_INTREQ, intreq, DG_CHIP), DX_V(D_DMACON, dmacon, DG_CHIP), DX_V(D_ADKCON, adkcon, DG_CHIP),
-	DX_V(D_CHIPSET, chip_set, DG_CHIP), DX_V(D_BLITS, blits_c, DG_CHIP), DX_V(D_BIGBLITS, bigblits_c, DG_CHIP),
+	DX_V(D_CHIPSET, chip_set, DG_CHIP), DX_V(D_NTSC, chip_ntsc, DG_CHIP), DX_V(D_BLITS, blits_c, DG_CHIP), DX_V(D_BIGBLITS, bigblits_c, DG_CHIP),
 	DX_V(D_WFAULTS, wfaults_c, DG_CHIP), DX_V(D_CMFAULTS, cmfaults_c, DG_CHIP), DX_V(D_TRFAULTS, trfaults_c, DG_CHIP),
 	DX_V(D_LOWFAULTS, lowfaults_c, DG_CHIP), DX_V(D_FIX_TEA, fix_tea_c, DG_CHIP), DX_V(D_FAULT_LOOPS, faultloops_c, DG_CHIP),
 	DX_V(D_DIRTY_N, dr_n, DG_CHIP), DX_V(D_PAL_GEN, pal_gen, DG_CHIP), DX_V(D_PTE_CUSTOM, pte_custom, DG_CHIP),

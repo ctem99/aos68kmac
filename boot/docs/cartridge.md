@@ -145,7 +145,9 @@ table", at address 0 as on a 68000.
   BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL bit clear gives NTSC's 262
   lines (263 in a long field of an interlaced frame); VARBEAMEN gives HTOTAL + 1 colour clocks a line and VTOTAL + 1
   lines a field (up to 2048), one more in a long interlaced field, re-read at each frame's start (graphics' vertical
-  blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. The beam
+  blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. An NTSC Agnus
+  (bootmenu.md "NTSC chip set") has the NTSC colour clock (14342/256 VIA clocks), BEAMCON0 $0000 at reset and, on OCS,
+  the fixed NTSC beam of 262 lines of 227.5 colour clocks (60.06 Hz). The beam
   sets VPOSR (V8-V10) and VHPOSR, the VERTB rate, the copper's lines (it runs over the whole frame, WAITs past lines
   255 and 511 keep the high bits) and CIA-B TOD (one count a line). A custom-page read that finds the beam in the next
   frame before the tick has ended this one finishes the frame's copper moves itself, and the tick then does not

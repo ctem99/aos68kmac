@@ -6,7 +6,7 @@
  *  - DMA (AUDxEN with DMAEN): on 0->1 the channel latches AUDxLC/AUDxLEN (LEN 0 = 65536 words) and
  *    raises its interrupt (INTREQ bit 7+x, level 4; the HRM: once the first word is fetched); it plays
  *    2 samples per word, high byte first, 8-bit signed, each for AUDxPER colour clocks (3546895 Hz
- *    PAL; 0 = 65536). A period below 124 plays as written: the real chip's DMA takes one word per
+ *    PAL, 3579545 Hz NTSC: vecs.c agnus_live; 0 = 65536). A period below 124 plays as written: the real chip's DMA takes one word per
  *    channel per line and below 124 reuses the previous sample (HRM "Limitations on Selection of
  *    Sampling Period"); here the channel takes one word per two samples at any period, so the buffer
  *    and its interrupt follow the period (analysis/possibilities.md "Paula periods below 124": the
@@ -59,8 +59,8 @@
 #include "vecs.h"
 
 typedef signed char s8;
-#define STEP_K ((u32)(3546895.0 * 65536.0 / 22254.5))   /* 16.16 Paula samples per output sample, x period
-                                                           (period 1: 159.4 samples, 2 x 48 x that fits 32 bits) */
+/* paula_k (vecs.h PAULA_K_PAL, PAULA_K_NTSC): 16.16 Paula samples per output sample, x period (period 1: 159.4 PAL,
+ * 160.8 NTSC samples, 2 x 48 x that fits 32 bits); the colour clock of the Agnus presented (vecs.c agnus_live) */
 #define BLK  48                 /* render block (audio.c CHUNK): modulation arrays */
 enum { P_IDLE, P_DMA, P_MAN };
 
@@ -197,7 +197,7 @@ static void render_blk(s16 *l, s16 *r, int n)
 		modded = 0;
 		if (p->mode == P_DMA) {
 			const u8 *pos = p->pos, *end = p->end;
-			u32 frac = p->frac, step = STEP_K / p->per;
+			u32 frac = p->frac, step = paula_k / p->per;
 			if (att && c < 3) {                     /* modulator: silent, words -> channel c+1 */
 				struct pch *t = &pc[c + 1];
 				u32 tper = 0, tstep = 0;
@@ -211,7 +211,7 @@ static void render_blk(s16 *l, s16 *r, int n)
 						else if (att & 1) t->vol = vol_of(w);
 						else t->per = per_of(w);
 					}
-					if (t->per != tper) { tper = t->per; tstep = STEP_K / tper; }
+					if (t->per != tper) { tper = t->per; tstep = paula_k / tper; }
 					mv[i] = t->vol; ms[i] = tstep;
 					frac += step; pos += frac >> 16; frac &= 0xffff;
 					if (pos >= end) { pos = wrap(p, c, pos); end = p->end; }
@@ -244,7 +244,7 @@ static void render_blk(s16 *l, s16 *r, int n)
 			}
 			p->pos = pos; p->frac = frac;
 		} else if (p->mq_r != p->mq_w) {                /* manual: queued words */
-			u32 frac = p->frac, step = STEP_K / p->per;
+			u32 frac = p->frac, step = paula_k / p->per;
 			s16 vol = att ? 0 : (s16)p->vol;
 			if (!p->mrun) {                         /* (re)start with half the queue, or after 3 blocks */
 				if (p->mode == P_MAN && (u8)(p->mq_w - p->mq_r) < mq_target(p) / 2 && ++p->waited < 3) continue;

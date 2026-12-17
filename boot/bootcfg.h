@@ -9,7 +9,8 @@
  *   [14] Display Updates: the cartridge's render divisor (cart/vecs.c render_div), 1 the Amiga display
  *        drawn onto the Mac screen every frame, 2 every second frame, 3 Automatic (autocfg.h UPD_AUTO: 1
  *        or 2 by the measured render time; the program's frames, interrupts and beam position stay at 50 Hz);
- *   [17] bits 0-1 chip set (0 = the cartridge build's default, 1 OCS, 2 ECS, 3 AGA),
+ *   [17] bits 0-1 chip set (0 = the cartridge build's default, 1 OCS, 2 ECS, 3 AGA), bit 2 Agnus NTSC (0 PAL;
+ *        cart/vecs.c agnus_live),
  *        bit 8 P96 Mac.card off, bit 9 joystick layer on at startup,
  *        bits 12-13 joystick layout (0 1 Button, 1 2 Buttons, 2 CD32),
  *        bits 16-17 source (0 built-in defaults, 1 saved on the boot disk, 2 Early Startup Control),
@@ -52,7 +53,7 @@
  * [13] ~(sum of [0..12]); version 3 adds [14] machine settings (bits 4-6 floppy drives, as HWINFO[17]
  * bits 20-22; bits 0-3 CPU Options as HWINFO[17] bits 24-27, bits 8-10 CPU Caches as HWX[6]; bits 13-15
  * chip RAM size, as HWINFO[17] bits 29-31; bit 16 Display Updates, 1 every second frame, from version 6;
- * other bits 0) and [15] ~(sum of [0..14]); version 4 adds [48]
+ * bit 17 Agnus, 1 NTSC, from version 9; other bits 0) and [15] ~(sum of [0..14]); version 4 adds [48]
  * the automatic mask and [49] the Paula level (autocfg.h) with [50] ~([48] + [49]); version 5 has the
  * layout of version 4 and [9] bits 16-20 (MIDI Clock, Paula's serial port; in versions 1-4 they are 0
  * and the two settings are Automatic); version 6 has the layout of version 5 and [14] bit 16 (Display
@@ -72,8 +73,8 @@
  * One version sequence, every older version still read: 1 (base), 2 (Display Mode), 3 (machine word
  * [14]), 4 (automatic mask, Paula level, profile number; the RAM layout's word [53]/[54], valid only
  * when [54] = ~[53]), 5 (MIDI Clock and Paula's serial port in [9]), 6 (Display Updates in [14] bit 16),
- * 7 (the length [55]/[56]), 8 (the Wi-Fi link: [9] bit 21, [40]/[41]; written by the Early Startup Control,
- * CFG_VERSION). The automatic mask's bits
+ * 7 (the length [55]/[56]), 8 (the Wi-Fi link: [9] bit 21, [40]/[41]), 9 (Agnus in [14] bit 17; written by the
+ * Early Startup Control, CFG_VERSION). The automatic mask's bits
  * keep their meaning in every version (autocfg.h); settings a version does not hold are Automatic when
  * it is read (cfg_load).
  * Later versions: a version keeps every field of the earlier ones at its place and with its meaning,
@@ -88,10 +89,11 @@ enum { MEM_MAX, MEM_8MB, MEM_CHIP };
 #define CFG_NOP96  1
 #define CFG_JOYON  2
 #define CFG_MAGIC  0x414F5343          /* 'AOSC' */
-#define CFG_VERSION 8
+#define CFG_VERSION 9
 #define CFG_LEN    512                 /* version 7: [55], the settings record's length */
 #define CFG_LEN_OK(b) ((b)[1] < 7 || ((b)[56] == ~(b)[55] && (b)[55] >= CFG_LEN))   /* a version 7 or later block's length */
 #define CFG_UPD2   0x10000             /* block [14]: Display Updates every second frame (HWINFO[14] = 2) */
+#define CFG_NTSC   0x20000             /* block [14]: Agnus NTSC (HWINFO[17] bit 2; version 9) */
 #define CFG_SER    0x3FFF03            /* the serial bits kept (HWINFO[48], block [9]) */
 #define CFG_SER_V5 0x1FFF03            /* versions 5-7: without the Wi-Fi link (bit 21) */
 #define CFG_LINK   0x200000            /* HWINFO[48] bit 21: the modem port on the Wi-Fi link */
