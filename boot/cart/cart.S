@@ -305,6 +305,40 @@ intena_al:
 	ori.b	#0x08, %ccr
 	rts
 
+/* shr_scramble: graphics.library's _scramble_colors for a build without it (Kickstart 40.068's AA build; vecs.c
+ * patch_shrpoke), called from its DefaultPokeColors in place of both calls with A6 = the ColorMap's ColorTable and A1 =
+ * 32 words: registers 0-15 from pens 0-3, then 16-31 from pens 16-19 (32 bytes on); register (b << 2) | a holds the
+ * upper two bits of each gun of pen a and, below them, those of pen b (HRM Appendix C "SuperHires Mode and Denise
+ * Color Registers"; newcolorstuff.asm scramble_table gives the same words). D0, D1, A0 and A1 are changed, as the
+ * calls change them (the caller sets A0 and takes A1 back from its stack). */
+	.globl	shr_scramble
+shr_scramble:
+	move.l	%d2, -(%sp)
+	move.l	%a6, %a0
+	moveq	#0, %d0				/* register 0-31; from 16 on the second half */
+1:	move.w	%d0, %d1
+	and.w	#3, %d1
+	add.w	%d1, %d1
+	move.w	(%a0,%d1.w), %d2		/* pen a = n & 3 */
+	and.w	#0x0CCC, %d2
+	move.w	%d0, %d1
+	lsr.w	#1, %d1
+	and.w	#6, %d1
+	move.w	(%a0,%d1.w), %d1		/* pen b = (n >> 2) & 3 */
+	and.w	#0x0CCC, %d1
+	lsr.w	#2, %d1
+	or.w	%d1, %d2
+	move.w	%d2, (%a1)+
+	addq.w	#1, %d0
+	moveq	#15, %d1
+	and.w	%d0, %d1
+	bne.s	1b
+	lea	32(%a6), %a0			/* pens 16-19 */
+	cmp.w	#32, %d0
+	bne.s	1b
+	move.l	(%sp)+, %d2
+	rts
+
 	.globl	icr_stubs_a, icr_stubs_b
 	.even
 icr_stubs_a:	.long icr_rd_a_d0, icr_rd_a_d1, icr_rd_a_d2, icr_rd_a_d3, icr_rd_a_d4, icr_rd_a_d5, icr_rd_a_d6, icr_rd_a_d7
