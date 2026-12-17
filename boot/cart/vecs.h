@@ -141,6 +141,8 @@ extern u8 vbr_virt0;                             /* vbr.c: a program runs on the
 extern volatile u32 *vbr_os;
 int vbr_whd_enter(u32 anchor);                   /* vbr.c: WHDLoad's MOVEC VBR rerouted, VBR 0 virtual */
 void rec_take(int on, u32 anchor);               /* vbr.c: program records at the takeover (1) and the return (0) */
+void rec_hook(void);                             /* vbr.c: program records at a program's start under the OS */
+void joy_set(int on);                            /* adb.c: the joystick layer on or off */
 extern u8 rec_on;                                /* vbr.c: a takeover is going on */
 void chip_live(int set);                         /* vecs.c: chip set changed while programs run (program records) */
 int vbr_whd_patch(u32 anchor);

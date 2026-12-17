@@ -1,7 +1,7 @@
-# Diagnostics: hardware probe, machine reports, Full Check, hardware test, status overlay, RAM log
+# Diagnostics: hardware probe, machine reports, Full Check, hardware test, status overlay, RAM log, network console
 
-HWProbe, the report files on the HFS partition, the Full Check, the hardware test, the status overlay and the
-RAM log of development builds. Index: ../README.md.
+HWProbe, the report files on the HFS partition, the Full Check, the hardware test, the status overlay, the
+RAM log of development builds and its network console. Index: ../README.md.
 
 ## Hardware probe
 
@@ -532,3 +532,29 @@ while S: is not there (pr_WindowPtr -1). No script or file on the disk is needed
 keeps the last 32 KB. A RELEASE=1 build links without the ring (cart/link.ld BLOG_RING 0; the link stops if an
 object names blog_buf): its crash entries and Diagnostics.txt say "Not recorded: RAM log (release build)", and
 the 32 KB are fast RAM (memory.md "Memory layout").
+
+## Network console (development builds)
+
+A development build sends the RAM log as UDP broadcasts through a DaynaPORT (a BlueSCSI's Wi-Fi bridge:
+net/bluescsi.ini.example; qemu: tests/qemu-scsi-daynaport.patch), so the console text reaches another machine on
+the network without a serial cable. cart/scsi.c netlog_tick, from the VIA1 tick:
+
+- On when macscsi.device finds a DaynaPORT at the start (INQUIRY type 3, vendor "Dayna"; the first ID); the console
+  says `[netlog] DaynaPORT at id <n>, MAC <mac>: the RAM log as UDP broadcasts to port 6810`. The cell D_NETLOG
+  (cart/diag.h; HWProbe CART lists it) holds the switch (index 0: 1 on, 0 off; written through the diagnostic table)
+  and the counters: the DaynaPORT's ID, frames sent, ticks that found the bus held, bytes lost, sends failed (8 in a
+  row turn it off). A RELEASE=1 build has no RAM log and no network console.
+- Sent straight to the 53C96 from the tick (the DaynaPORT's WRITE(6) $0A, one Ethernet frame), as the crash capture
+  writes its blocks, only while no request holds macscsi.device's semaphore; while one does, the text waits in the
+  ring for a later tick. Whole lines, at most 1024 bytes a frame, one frame per 64 ticks (16 ms) unless 1024 bytes
+  wait; a line without its end goes after 1 s. Text the ring writes over before it is sent (32 KB behind) is
+  counted as lost and named in the next frame.
+- Frame: Ethernet broadcast from the DaynaPORT's MAC; IPv4 from 169.254.x.y (x.y from the MAC's last two bytes)
+  to 255.255.255.255; UDP port 6810 to 6810 with its checksum; then the record: `ALOG`, frame number from 0, boot
+  count, the ring position of the first byte, ticks the bus was held, bytes lost (big-endian longs), and the text.
+
+Receiving: `python3 boot/netlog.py` on a computer on the same network (UDP port 6810) prints the text, `--out
+<file>` stores it, and gaps are named on stderr: frame numbers missing (lost on the network) and bytes lost in
+the ring; a frame number 0 or another boot count starts a new boot (a line `==== netlog: boot <n> ====` in the
+file). `--report <file>` writes a JSON summary at the end (Ctrl-C). `--frames <host>:<port>` takes raw Ethernet
+frames as qemu's `-netdev dgram` sends them and checks their headers and checksums (test netlog, tests.md).

@@ -131,6 +131,9 @@ enum dx_id {
 	 * CN4) and the laps that closed each; D_RND_LPARTS (1) only in a build that clocks the line loop's parts as well
 	 * (make RNDLAPS=1; each lap's own cost in the part it closes) */
 	D_RND_PART, D_RND_PARTN, D_RND_LPARTS,
+	/* scsi.c: the network console (development builds; docs/diagnostics.md "Network console"): u32[6], the switch (1 on,
+	 * 0 off), the DaynaPORT's SCSI ID (~0: none), frames sent, ticks that found the bus held, log bytes lost, sends failed */
+	D_NETLOG,
 	D_COUNT
 };
 /* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the
@@ -153,7 +156,8 @@ enum { RP_COPPER, RP_SIG, RP_SETUP, RP_LOOP, RP_END, RP_NEST, RP_LEND, RP_LSPR, 
  * and the cell's value (amiga/records.h: the settings, their cells and their values). A second run of LoadRecords puts
  * its table in place under Forbid and frees the one before (its size in the header), so a reader in supervisor mode
  * takes what it needs from the table while it runs and keeps no pointer into it: the extension reads it at a
- * program's takeover (cart/vbr.c rec_take, which takes only records.h's cells and values). */
+ * program's takeover (cart/vbr.c rec_take) and at its start under the OS (vbr.c rec_cmd_start, rec_task_start, under
+ * Forbid), taking only records.h's cells and values. */
 #define RC_MAGIC   0x52454353          /* 'RECS' */
 #define RC_VERSION 1
 #define RC_KEY     32                  /* key bytes with the closing 0 */

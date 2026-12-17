@@ -280,7 +280,10 @@ table", at address 0 as on a 68000.
   the block's read-only view (memmap.h MMX_VIEW) holds the cartridge's own MOVEC to VBR, and WHDLoad
   loaded at the top of the fast RAM lies within 96 KB of it (Alien Breed 3D: a write fault there).
 - Program records (bootmenu.md "Program records"): the start of VBR 0, virtual or real, is a program's takeover; the
-  record of its key goes into the cells then, and the boot's values come back when VBR goes back from 0.
+  record of its key goes into the cells then, and the values before it come back when VBR goes back from 0. Under
+  the OS a program's start and end are seen at exec AddTask and RemTask and dos RunCommand, patched with SetFunction
+  (cart.S addtask_hook, remtask_hook, runcmd_hook; vbr.c rec_hook): the record without the Chip Set holds while
+  the program runs.
 - Hooks for programs that manage vectors themselves (cart/vecs.h): vbr_amiga (the Amiga table),
   vbr_adopt(table), vbr_ours(slot, value), vbr_get/vbr_put(slot), vbr_tab.
 - The interrupt and exception handlers run their C code on a 16 KB stack of their own (cart.S ISTACK);
