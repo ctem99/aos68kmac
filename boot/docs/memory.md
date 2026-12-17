@@ -142,11 +142,11 @@ changed HWProbe leaves the figures as they are; what the measurement holds besid
 
 | Image | Free chip | Free fast | Largest fast block | Spread (chip, fast) |
 |---|---|---|---|---|
-| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,171,216 | 54,816,736 | 0, 512 |
-| bench: -kernel (as wb_bench) | 2,078,904 | 62,170,736 | 53,768,160 | 0, 512 |
+| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,170,704 | 54,816,736 | 0, 512 |
+| bench: -kernel (as wb_bench) | 2,078,904 | 62,171,248 | 53,768,160 | 0, 512 |
 | release: RELEASE=1, single image | 2,078,904 | 62,230,792 | 54,874,080 | 0, 0 |
 | aros: the AROS ROM (Workbook) | 2,043,688 | 62,735,696 | 54,280,160 | 0, 1,792 |
-| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 61,693,392 | 54,816,736 | 0, 0 |
+| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 61,692,880 | 54,816,736 | 0, 512 |
 
 Taken after the renderer's tables moved into exec memory (cart/vecs.c rnd_alloc: 18,592 bytes of fast RAM
 at resident init), RAM 2, RAM 4 (MacFileSystem's smaller code: the macfs image), RAM 7 (no change at the
@@ -157,9 +157,9 @@ mb_alloc; aros, 504 less, within its spread, keeps its line) and RAM 5 (MacFileS
 ends in load files of their own: the macfs image, 35,480 bytes more; its lines retaken 2026-12-17) and RAM 6 (the
 cartridge's idle pages given to fast RAM: 32,768 bytes more in every image, release 86,016; retaken 2026-12-17) and
 CN4 and CN10 (the copper list reuse's second list, 67,328 bytes, and the copper's ci moves, 2,048, in fast RAM, vecs.c
-rnd_alloc; the cartridge 15,440 bytes larger, four idle pages fewer, release three; 1,216 bytes more at the desktop
-since a358a1d (CN5, KS68 1-2, aros not): free fast 87,704 bytes less, aros 86,096, release 83,248, the largest fast
-block 16,384 less, release 12,288; retaken 2026-12-17 in row Chip RAM 8 MB, where ramfree failed alike at the default
+rnd_alloc; the cartridge 16,480 bytes larger, four idle pages fewer, release three; 1,200-1,700 bytes more at the
+desktop since a358a1d (CN5, KS68 rows, aros not): free fast 88,216 bytes less, bench 87,408, aros 86,096, release
+83,248, the largest fast block 16,384 less, release 12,288; retaken 2026-12-17 in row Chip RAM 8 MB, where ramfree failed alike at the default
 size and at --chip 8). The bytes in use at the desktop below hold the tables; the boot shell's run ("Kickstart, the
 extension and the boot shell") was made before they moved, so that shell holds 18,592 bytes more now.
 
