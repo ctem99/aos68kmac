@@ -751,7 +751,7 @@ static volatile u8 in_render, render_due, render_late;
  * frame at the same line (render_ok); a render that runs into the next frame hides from it every line but those from its
  * end to the next render's start, at the same place in every frame. WHDLoad 20.1's takeover waits for V8 to be set
  * (btst #0,$DFF005 until line 256), then clear, then a line byte not 0 ($9EF264-$9EF278 under Zool 2, INTENA 0): with
- * a render of 96 % of each frame (8 sprites armed by its copy of the custom registers, their collisions on every line)
+ * a render of 96 % of each frame (no row drawn: the armed sprites' collisions on every line, sprite.c spr_pixels)
  * from line 41 to line 29 of the next, it saw lines 29-40 only and waited for ever. So a render that ran past the start
  * of the next frame, with the beam read since the render before (beam_rd: a VPOSR/VHPOSR read on VBR 0, chip.c), leaves
  * that frame undrawn: the program sees a whole frame of the beam before the next render. */
