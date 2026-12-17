@@ -222,6 +222,7 @@ static void virt_on(u32 anchor)
 	low_open();
 	custom_rmode(1);
 	rec_take(1, anchor);
+	sav_base();                                      /* the save states' baseline (sav.c) */
 }
 /* VBR is 0 (a MOVEC not patched yet); anchor: an address in the code that set it. 1 when the
  * program now runs on the virtual VBR 0, with VBR on vbr_tab. */
@@ -252,7 +253,7 @@ void vbr_movec(u32 *regs)
 		v = rn < 15 ? regs[rn] : frame + 8;
 		if (!v) { if (!vbr_virt0) virt_on(pc); }
 		else {
-			if (vbr_virt0) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); }
+			if (vbr_virt0) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); sav_end(); }
 			if (v != (u32)vbr_tab) __asm__ volatile("movec %0, %%vbr" :: "d"(v));   /* adopted by the next tick */
 		}
 	}

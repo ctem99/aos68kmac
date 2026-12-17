@@ -12,8 +12,13 @@
  * the diagnostic table before, during VBR 0 and after the return; before each read in supervisor mode the interrupts
  * are let in (IPL 0) until the VIA1 tick has come 8 times, so that the cartridge's tick also sees a VBR 0 it did not
  * reroute (run under another name than WHDLoad: the MOVEC is not rerouted, VBR is 0 for the CPU, and the trap and the
- * A-line word on page 0 are left out). Result on the debug console (RTGINFO[8]). Built by "make vbrtest", position
- * independent, one hunk. */
+ * A-line word on page 0 are left out).
+ * Save states (cart/sav.c; docs/cartridge.md "Save states"; tests/run.py savestate): with SAVE on the command line,
+ * during VBR 0 it writes 12 KB of fast RAM and a page of chip RAM it allocated before the takeover, then waits with
+ * INTENA's master bit clear at IPL 0 for the left mouse button (CIA-A PRA bit 6), with D0-D7 $5A5A0000-$5A5A0007,
+ * A0-A6 $A5A50000-$A5A50006 and FP0-FP7 257-264, so that a save state taken meanwhile holds those registers and a
+ * memory dump taken while it waits equals the state's memory. Result on the debug console (RTGINFO[8]). Built by
+ * "make vbrtest", position independent, one hunk. */
 typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
@@ -49,6 +54,72 @@ void rec_read(u32 k)
 	for (i = 0; i < 4; i++) rec_cells[k][i] = value(rec_ids[i]);
 }
 
+/* the save test (SAVE): [0] 1 to run it, [1] the fast RAM buffer, [2] the chip RAM page (.data: in the hunk) */
+#define SV_FAST 12288
+#define SV_CHIP 4096
+u32 sv_v[3] = { ~0u };
+void swait(void);
+extern const char swait_loop[], swait_end[];
+static void hexs(char *p, u32 v) { u32 n; for (n = 0; n < 8; n++) p[n] = "0123456789ABCDEF"[(v >> (28 - 4 * n)) & 15]; }
+/* supervisor mode, from vtest during VBR 0: the buffers written, then swait */
+void stest(void)
+{
+	static char m[] = "[vbrtest] save test: fast $........-$........, chip $........-$........, loop $........-$........, waiting for the left mouse button\n";
+	u32 i, *f = (u32 *)sv_v[1], *c = (u32 *)sv_v[2];
+	if (sv_v[0] != 1 || !f || !c) return;
+	for (i = 0; i < SV_FAST / 4; i++) f[i] = 0x5AF00000u + i;
+	for (i = 0; i < SV_CHIP / 4; i++) c[i] = 0xC5C00000u + i;
+	hexs(m + 27, (u32)f); hexs(m + 37, (u32)f + SV_FAST); hexs(m + 53, (u32)c); hexs(m + 63, (u32)c + SV_CHIP);
+	hexs(m + 79, (u32)swait_loop); hexs(m + 89, (u32)swait_end);
+	say(m);
+	swait();
+	say("[vbrtest] save test: the button\n");
+}
+__asm__(
+"	.globl	swait, swait_loop, swait_end\n"
+"swait:\n"
+"	movem.l	%d2-%d7/%a2-%a6, -(%sp)\n"
+"	fmovem.x	%fp2-%fp7, -(%sp)\n"
+"	move.w	0xdff01c, -(%sp)\n"
+"	move.w	%sr, -(%sp)\n"
+"	move.w	#0x4000, 0xdff09a\n"
+"	fmove.l	#257, %fp0\n"
+"	fmove.l	#258, %fp1\n"
+"	fmove.l	#259, %fp2\n"
+"	fmove.l	#260, %fp3\n"
+"	fmove.l	#261, %fp4\n"
+"	fmove.l	#262, %fp5\n"
+"	fmove.l	#263, %fp6\n"
+"	fmove.l	#264, %fp7\n"
+"	move.l	#0x5A5A0000, %d0\n"
+"	move.l	#0x5A5A0001, %d1\n"
+"	move.l	#0x5A5A0002, %d2\n"
+"	move.l	#0x5A5A0003, %d3\n"
+"	move.l	#0x5A5A0004, %d4\n"
+"	move.l	#0x5A5A0005, %d5\n"
+"	move.l	#0x5A5A0006, %d6\n"
+"	move.l	#0x5A5A0007, %d7\n"
+"	move.l	#0xA5A50000, %a0\n"
+"	move.l	#0xA5A50001, %a1\n"
+"	move.l	#0xA5A50002, %a2\n"
+"	move.l	#0xA5A50003, %a3\n"
+"	move.l	#0xA5A50004, %a4\n"
+"	move.l	#0xA5A50005, %a5\n"
+"	move.l	#0xA5A50006, %a6\n"
+"	move.w	#0x2000, %sr\n"
+"swait_loop:\n"
+"	btst	#6, 0xbfe001\n"
+"	bne.s	swait_loop\n"
+"swait_end:\n"
+"	move.w	(%sp)+, %sr\n"
+"	move.w	(%sp)+, %d0\n"
+"	btst	#14, %d0\n"
+"	beq.s	1f\n"
+"	move.w	#0xc000, 0xdff09a\n"
+"1:	fmovem.x	(%sp)+, %fp2-%fp7\n"
+"	movem.l	(%sp)+, %d2-%d7/%a2-%a6\n"
+"	rts\n");
+
 u32 vtest(void);                        /* bit 0: VBR read 0 after MOVEC 0, bit 1: the trap taken, bit 2: the MOVEC rerouted,
                                          * bit 3: the A-line handler at $28 reached */
 __asm__(
@@ -76,6 +147,7 @@ __asm__(
 "	pea	1.w\n"
 "	bsr	rec_read\n"
 "	addq.l	#4, %sp\n"
+"	bsr	stest\n"
 "	move.w	4b+2(%pc), %d0\n"
 "	and.w	#0x0FFF, %d0\n"
 "	cmp.w	#0x0FFF, %d0\n"
@@ -114,8 +186,34 @@ __asm__(
 "	addq.l	#2, 2(%sp)\n"
 "	rte\n");
 
-int _start(void) __attribute__((section(".text.entry")));    /* offset 0: the load file's entry (mkhunk.py) */
-int _start(void)
+/* exec AllocMem (LVO -198) and FreeMem (-210): CAPE includes/AllSyms.i 2086, 2127 */
+static u32 alloc_mem(u32 size, u32 req)
+{
+	register u32 d0 __asm__("d0") = size;
+	register u32 d1 __asm__("d1") = req;
+	register u32 a6 __asm__("a6") = *(volatile u32 *)4;
+	__asm__ volatile("jsr -198(%%a6)" : "+d"(d0), "+d"(d1) : "a"(a6) : "a0", "a1", "memory", "cc");
+	return d0;
+}
+static void free_mem(u32 p, u32 size)
+{
+	register u32 d0 __asm__("d0") = size;
+	register u32 a1 __asm__("a1") = p;
+	register u32 a6 __asm__("a6") = *(volatile u32 *)4;
+	if (p) __asm__ volatile("jsr -210(%%a6)" : "+d"(d0), "+a"(a1) : "a"(a6) : "d1", "a0", "memory", "cc");
+}
+/* offset 0: the load file's entry (mkhunk.py); a0 the command line, d0 its length (dos RunCommand) */
+__asm__(
+"	.section .text.entry, \"ax\"\n"
+"	.globl	_start\n"
+"_start:\n"
+"	move.l	%d0, -(%sp)\n"
+"	move.l	%a0, -(%sp)\n"
+"	bsr	vmain\n"
+"	addq.l	#8, %sp\n"
+"	rts\n"
+"	.text\n");
+int vmain(const char *args, u32 len)
 {
 	static char msg[] = "[vbrtest] VBR read 0: ?, trap on a page-0 stack: ?, MOVEC rerouted: ?, A-line word to the handler at $28: ?\n";
 	u32 r;
@@ -123,8 +221,11 @@ int _start(void)
 	static char cl[] = "[vbrtest] cells before ........ ........ ........ ........, during ........ ........ ........ ........, after ........ ........ ........ ........\n";
 	u32 i, k, n;
 	say("[vbrtest] start\n");
+	sv_v[0] = len >= 4 && (args[0] | 0x20) == 's' && (args[1] | 0x20) == 'a' && (args[2] | 0x20) == 'v' && (args[3] | 0x20) == 'e';
+	if (sv_v[0]) { sv_v[1] = alloc_mem(SV_FAST, 0x10004); sv_v[2] = alloc_mem(SV_CHIP, 0x10002); }   /* MEMF_CLEAR, FAST / CHIP */
 	for (i = 0; i < 4; i++) rec_cells[0][i] = value(rec_ids[i]);
 	r = vtest();
+	if (sv_v[0]) { free_mem(sv_v[1], SV_FAST); free_mem(sv_v[2], SV_CHIP); }
 	for (p = msg; *p; p++) if (*p == '?') { *p = (r & 1) ? 'y' : 'n'; r >>= 1; }
 	say(msg);
 	for (p = cl, k = 0; k < 3; k++)
