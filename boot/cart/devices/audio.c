@@ -2,7 +2,7 @@
  *
  * Same API as the Kickstart audio.device (AmigaOS 3.1 autodocs audio.doc, devices/audio.h), but no
  * Paula underneath: the four channels are mixed in software (8-bit signed samples, rate =
- * 3546895 / period, PAL) into the two ASC FIFOs (A = left: channels 0 and 3, B = right: 1 and 2)
+ * 3546895 / period, PAL; 3579545 / period with an NTSC Agnus, vecs.c agnus_live) into the two ASC FIFOs (A = left: channels 0 and 3, B = right: 1 and 2)
  * at 22254.5 Hz. Sample data may be anywhere in memory (no Chip RAM needed).
  * The mixer runs from the VIA tick (romdev.c dev_tick) and keeps FIFO A about half full. It also
  * renders Paula's own channels (cart/paula.c: programs that program AUDxLC/LEN/PER/VOL/DAT and DMACON
@@ -52,7 +52,6 @@ _Static_assert(sizeof(struct ioa) == 68, "struct IOAudio");
 #define ADIOERR_CHANNELSTOLEN (-12)
 
 #define ASC ((volatile u8 *)0x50F14000)
-#define STEP_K ((u32)(3546895.0 * 65536.0 / 22254.5))    /* 16.16 input samples per output sample, times period */
 #define CHUNK 48
 
 struct chan {
@@ -84,7 +83,7 @@ u32 maud_samples_c, maud_writes_c;
 
 static void setpervol(struct chan *p, u16 per, u16 vol)
 {
-	p->step = STEP_K / (per ? per : 1);
+	p->step = paula_k / (per ? per : 1);       /* 16.16 input samples per output sample (vecs.h PAULA_K_PAL) */
 	p->vol = vol > 64 ? 64 : vol;
 }
 

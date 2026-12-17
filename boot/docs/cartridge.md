@@ -145,7 +145,9 @@ table", at address 0 as on a 68000.
   or AGA Agnus is presented and BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL
   bit clear gives NTSC's 263 lines (262 in a short field of an interlaced frame); VARBEAMEN gives HTOTAL + 1 colour
   clocks a line and VTOTAL + 1 lines a field (up to 2048), one more in a long interlaced field, re-read at each frame's start (graphics' vertical
-  blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. The beam
+  blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. An NTSC Agnus
+  (bootmenu.md "NTSC chip set") has the NTSC colour clock (14342/256 VIA clocks), BEAMCON0 $0000 at reset and, on OCS,
+  the fixed NTSC beam: 263 lines of 227.5 colour clocks on average (59.83 Hz). The beam
   sets VPOSR (V8-V10) and VHPOSR, the VERTB rate, the copper's lines (it runs over the whole frame, WAITs past lines
   255 and 511 keep the high bits) and CIA-B TOD (one count a line). A custom-page read that finds the beam in the next
   frame before the tick has ended this one finishes the frame's copper moves itself, and the tick then does not
@@ -453,9 +455,23 @@ Line-A forms above), so a call of the routine lands in the extension instead of 
   shown on two rows, and a line whose odd and even planes are fetched apart (dual playfield scrolling); those show
   the planes.
 - What the planes do not get: a program that draws into the planes after the routine (a status panel over the
-  view), reads them back, or blits from them gets what the planes held before. Lines that start left of a record's
-  first byte show the planes. Such a program is not for this shortcut (analysis/possibilities.md A7: recognition per
-  game).
+  view), reads them back, or blits from them gets what the planes held before. Such a program is not for this
+  shortcut. A line that starts left of a record's first byte (a view inside a wider screen) takes the copy's row for
+  the pixels from that byte on and converts the planes on either side.
+- A table with a context (cbase, diag.h DX_C2P_PC: the entry's address, else a register) reads the call's values
+  from the program's memory at the call: the chunky buffer, the width, rows and plane offset of this copy (at most
+  the table's), and a mode byte: a call is taken when its bits under cmask equal cval, and its bits under cxm and
+  cym double the chunky pixels across and the rows down. A call not taken (the mode, a copy larger than the table's
+  or a width not a multiple of 16) goes on at tramp: the routine's first instructions, displaced by the site, and a
+  jump to the rest; it counts in skipped.
+- A program record (docs/bootmenu.md "Program records", C2P=) gives the routine by its first bytes. From the
+  takeover the tick looks for them around the interrupted PC (vecs.c c2p_seek: 32 KB a tick, the PC's block and two
+  on each side, each again after 2 s) and places the site at the first match while VBR 0 is virtual; the return
+  takes it back. Breathless AGA (2026-12-17, qemu, arm64 host, 60 s of play with -icount shift=5, guest time by
+  frames_c): 4.9 game frames/s through its c2p and 10 blits, 10.1 with the shortcut (every call taken); renderer
+  60.9 ms per render (2037 renders, 960 game frames) against 83.5 ms (1579 renders, one per game frame), 129 against
+  83.5 ms per game frame. Gloom AGA has no c2p: its 3D view is copper chunky (a copper list of colour moves per
+  line), as Alien Breed 3D's.
 - HWProbe SPEED (bench/hwprobe/speed.c rnd_c2p) measures it on the lores 256-colour screen with a merge c2p of its
   own, and checks that the Mac screen shows the shortcut's pictures (docs/diagnostics.md "Speed set").
 
