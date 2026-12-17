@@ -8,13 +8,15 @@ image at run time: the TextFont's address, tf_CharData and tf_Modulo, checked th
 at bit offset (c - $20) * 8, so that row r of c is the byte tf_CharData + r * tf_Modulo + c - $20 (mkimage.py
 rom_data: the status overlay's font, cart/vecs.c ovl_draw).
 
-usage: fontgen.py ks.rom [--ext ext.rom]    prints the location and the characters as text (a check by eye)
+usage: fontgen.py ks.rom [--ext ext.rom]            prints the location and the characters as text (a check by eye)
+       fontgen.py --where ks.rom [--ext ext.rom]    prints the location only
 
 A ROM whose topaz.font lies in an extension image (AROS: aros-ext.bin, mapped at $E00000 by its README.txt) is read
 from the extension image ext (--ext ext.rom).
 
 The TextFont of topaz.font is found in the 512 KB Kickstart image mapped at $F80000: a structure whose
-ln_Name (offset 10) points at the string "topaz.font" and whose tf_YSize (+20) is 8 and tf_XSize (+24) is 8.
+ln_Name (offset 10) points at a string "topaz.font" (any of them: in 40.068 A4000 the first is syscheck's, $F8BAD8,
+not graphics.library's) and whose tf_YSize (+20) is 8 and tf_XSize (+24) is 8.
 TextFont layout (graphics/text.h of the 3.1 NDK): tf_Message (Message, 20 bytes), tf_YSize +20,
 tf_Style +22, tf_Flags +23, tf_XSize +24, tf_Baseline +26, tf_BoldSmear +28, tf_Accessors +30,
 tf_LoChar +32, tf_HiChar +33, tf_CharData +34, tf_Modulo +38, tf_CharLoc +40 (per character: bit offset
@@ -29,10 +31,13 @@ EXT_BASE = 0xE00000
 def textfont(rom, base=BASE):
     """offset of topaz 8's TextFont in the image, tf_LoChar, tf_HiChar, tf_CharData, tf_Modulo, tf_CharLoc (addresses)"""
     assert len(rom) == 0x80000, 'Kickstart must be 512K'
-    name = rom.find(b'topaz.font\0')
-    assert name >= 0, 'topaz.font not found'
+    names, i = set(), rom.find(b'topaz.font\0')
+    while i >= 0:
+        names.add(base + i)
+        i = rom.find(b'topaz.font\0', i + 1)
+    assert names, 'topaz.font not found'
     for o in range(0, len(rom) - 48, 2):
-        if struct.unpack('>I', rom[o + 10:o + 14])[0] == base + name and struct.unpack('>H', rom[o + 20:o + 22])[0] == 8 \
+        if struct.unpack('>I', rom[o + 10:o + 14])[0] in names and struct.unpack('>H', rom[o + 20:o + 22])[0] == 8 \
                 and struct.unpack('>H', rom[o + 24:o + 26])[0] == 8:
             return (o, rom[o + 32], rom[o + 33]) + struct.unpack('>IHI', rom[o + 34:o + 44])
     raise AssertionError('TextFont of topaz 8 not found')
@@ -78,6 +83,8 @@ def glyphs(rom, ext=None):
 
 def main():
     ext = None
+    where = '--where' in sys.argv
+    if where: sys.argv.remove('--where')
     if '--ext' in sys.argv:
         i = sys.argv.index('--ext')
         ext = open(sys.argv[i + 1], 'rb').read()
@@ -85,6 +92,7 @@ def main():
     if len(sys.argv) != 2: sys.exit(__doc__)
     rom = open(sys.argv[1], 'rb').read()
     print('topaz 8: TextFont $%08X, tf_CharData $%08X, tf_Modulo %d' % location(rom, ext))
+    if where: return
     for c, rows in zip(range(0x20, 0x7F), glyphs(rom, ext)):
         print('$%02X %r' % (c, chr(c)))
         for r in rows: print('    ' + ''.join('#' if r & (0x80 >> x) else '.' for x in range(8)))
