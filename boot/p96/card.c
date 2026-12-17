@@ -191,6 +191,7 @@ int init_card(struct BoardInfo *bi)
 		bi->SetSpriteColor = cb_SetSpriteColor;
 		RTGINFO[VS_SLOT] = (u32)vs;
 	}
+	if (shadow) RTGINFO[VS_CLUT] = (u32)&bi->CLUT[0][0];   /* the status overlay's colours (cart/vecs.c ovl_rtg) */
 
 	bi->SetSwitch = cb_SetSwitch;
 	bi->SetColorArray = cb_SetColorArray;

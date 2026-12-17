@@ -501,7 +501,8 @@ chip, parameter RAM, video modes and patterns, CPU, FPU, MMU walk and RAM tests 
 ## Status overlay
 
 Command-Control-O in AmigaOS (cart/adb.c; the O press and its release do not reach the keyboard) switches a line of
-the cartridge's own counters on and off over the chipset display (cart/vecs.c ovl_draw),
+the cartridge's own counters on and off over the chipset display (cart/vecs.c ovl_draw) and over an RTG screen
+with Picasso96 Memory "+ n MB" (cart/vecs.c ovl_rtg; below),
 in every build, off at each start; the console says "[vecs] status overlay on" or "off". It is the bottom 10 rows
 of the Mac screen: while it is shown the renderer and its scrolling moves write only the rows above them, so the
 display lines there are not shown, and switching it on or off fills the screen with the background and draws the
@@ -510,6 +511,17 @@ found them in the ROM the image was made with (cartridge.md "ROM data"; with ano
 lies elsewhere, the overlay shows nothing); background the frame's colour 0, text the colour farthest from it in brightness (black or
 white; in the 8-bit mode whose CLUT holds the Amiga palette, the palette entry farthest from entry 0). Only the
 characters that changed are drawn.
+
+On an RTG screen (Mac.card) with Picasso96 Memory "+ n MB" (p96.md "Picasso96 Memory": the bitmap in system RAM,
+cart/chip.c rtg_shadow copying its written pages into the video RAM each VIA1 tick) the line is drawn into the video
+RAM's bottom 10 rows after that copy (cart/vecs.c ovl_rtg): the rows are filled and the line drawn whole when it
+comes, when the copy or the pointer (the virtual hardware sprite) wrote into them (rtg_shadow returns the end of
+the bitmap bytes it wrote) and when the background changes; the bitmap is never written. When it goes, the rows
+are put back from the bitmap with the pointer in its place (chip.c rtg_rows). Background the screen's colour 0
+from Mac.card's CLUT (RTGINFO[18], boot/vsprite.h VS_CLUT, set by its InitCard): at 8 bits index 0 and the text the
+entry farthest from it in brightness, at 16 and 32 bits black or white against it. Render shows 0/s and 0 us
+there (the chipset renderer draws nothing while an RTG screen is shown). With the video RAM alone the bitmap is
+the video RAM, and the overlay is not drawn.
 
     Lost ticks     0  Render 50/s  1915 us  Traps    204/s  DF- --  SCSI -
 

@@ -13,6 +13,9 @@
 #define VSPRITE_H
 #define VS_SLOT 17                       /* RTGINFO index ($00F7F144): the block's address; 0: no sprite (cart/vecs.c
                                           * sets it to 0 at each start) */
+#define VS_CLUT 18                       /* RTGINFO index ($00F7F148): Mac.card's bi->CLUT (256 x red, green, blue bytes) with
+                                          * the board memory in system RAM, for the status overlay on an RTG screen
+                                          * (cart/vecs.c ovl_rtg); 0: none (cart/vecs.c sets it to 0 at each start) */
 #define VS_W 32                          /* pixels a row at most (a mask long) */
 #define VS_H 64                          /* rows at most */
 #define VS_ROW (VS_W * 4)                /* bytes a row in pix */

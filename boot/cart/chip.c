@@ -1538,28 +1538,32 @@ COLD int mmu_enable(void)
  * M itself took the bit from every other user of the page. Each user (vecs.h MBU_*, up to 8) has a bitmap over the
  * collector's regions (chip RAM with its mirrors below 2 MB; the Picasso96 board memory in system RAM), kept
  * transposed: a byte per page, bit id for user id, in exec memory (vecs.c mb_alloc; mb_set 0 before it or when it
- * failed), so that noting a page for every user is one store and taking it one BCLR. mb_take(id, ...) reads each
+ * failed), so that noting a page for every user is one store and taking it one BCLR; a further region outside mb_set,
+ * mb_xr, holds the fast RAM pages during a takeover under WHDLoad (sav.c sav_base, its bytes in the save states'
+ * memory: none taken at boot). mb_take(id, ...) reads each
  * page's descriptor: an M that is set is cleared (BCLR, so an interrupting take cannot see the same M), the page
  * flushed (atc_flush_n: PFLUSH (An) per page, PFLUSHA above ATC_FEW pages, with 24-bit user tables and while "flush
  * all" is set), so that the next write through it sets M again (an ATC entry keeps its own M; M68040 UM 3.3), and
  * the page's byte set for every user but id; else the page counts as written for id when its own bit was set (cleared
  * by BCLR: an interrupt's take may set bits meanwhile). A page outside the regions: its M alone, as before the
  * collector. Supervisor mode (MOVEC, PFLUSH). Users: the renderer (vecs.c pg_look), the diagnostic table's
- * collector (chip_mod_pages: bench/traptest, HWProbe SPEED), rtg_shadow, the copper list reuse (vecs.c cl_look); ids
- * 4-7 free for later users (CN5, CN7). */
+ * collector (chip_mod_pages: bench/traptest, HWProbe SPEED), rtg_shadow, the copper list reuse (vecs.c cl_look), the
+ * idle frames' sprite pages, the save states (sav.c); ids 6-7 free for later users. */
 struct mb_set *mb_set;
+struct mb_reg mb_xr;
 /* the byte of page a (0: outside the regions); *pe: the end of a's run, within a's 256 KB: where its region ends, or
  * outside them where the next one starts (e 0: the end of the address space) */
 static u8 *mb_byte(u32 a, u32 *pe)
 {
 	struct mb_set *s = mb_set;
 	u32 k, e = (a | 0x3FFFFu) + 1, lo, re;
-	if (s) for (k = 0; k < MB_REGIONS; k++) {
-		if (!s->r[k].n) continue;
-		lo = s->r[k].lo; re = lo + (s->r[k].n << 12);
+	if (s) for (k = 0; k <= MB_REGIONS; k++) {
+		const struct mb_reg *g = k < MB_REGIONS ? &s->r[k] : &mb_xr;
+		if (!g->n) continue;
+		lo = g->lo; re = lo + (g->n << 12);
 		if (a - lo < re - lo) {
 			*pe = re - 1 < e - 1 ? re : e;
-			return s->r[k].b + ((a - lo) >> 12);
+			return g->b + ((a - lo) >> 12);
 		}
 		if (lo > a && lo - 1 < e - 1) e = lo;
 	}
@@ -1651,7 +1655,9 @@ static __attribute__((noinline, optimize("Os"))) u32 mb_slow(u32 id, u32 lo, u32
 			a += 0x1000; d++; p += (u32)ps;
 			if (!--i) break;
 		}
-		if (hi - 1 < e - 1 || !e) break;
+		if (hi - 1 <= e - 1 || !e) break;                  /* hi within this run or at its end: done (hi at the end
+		                                                    * of a run went on with a page count from hi - 1 - e, wrapped:
+		                                                    * BCLR through the descriptors and memory past the run) */
 	}
 	if (nf) atc_flush_n(fl, nf);
 	return n;
@@ -1778,15 +1784,17 @@ static VS_COLD void vs_update(void)
 	vd_gen = vs_now.gen;
 }
 
-void rtg_shadow(int full)
+/* returns the end of the bitmap bytes it wrote into the video RAM (pages and the pointer's rows), 0: none (the status
+ * overlay, vecs.c ovl_rtg, draws itself again when they reach its rows) */
+u32 rtg_shadow(int full)
 {
 	static u32 shown, pend;
 	u32 src = RTGINFO[13], n = RTGINFO[14], fbp = RTGINFO[1], a, lo = src & ~0xFFFu, hi = src + n, pg[RS_MAX], k = 0, i;
-	u32 bm[RS_BW], c, e, j, rlo = 0, rhi = 0;
+	u32 bm[RS_BW], c, e, j, rlo = 0, rhi = 0, top = 0;
 	const struct vspr *v = (const struct vspr *)RTGINFO[VS_SLOT];
-	if (!RTGINFO[11] || !src || !n || !fbp) return;
+	if (!RTGINFO[11] || !src || !n || !fbp) return 0;
 	if (src != shown || full) { shown = src; pend = lo; vd[1] = 0; vd_gen = ~0u; }   /* the video RAM holds no pointer then */
-	vs_src = src; vs_fb = fbp;
+	vs_src = src; vs_fb = fbp; vs_row = RTGINFO[2];
 	if (v) vs_take(v, src, &rlo, &rhi);
 	for (c = lo; c < hi && k < RS_MAX; c = e) {           /* RS_BW * 32 pages a take */
 		e = hi - c > RS_BW * 32 * 0x1000u ? c + RS_BW * 32 * 0x1000u : hi;
@@ -1801,11 +1809,26 @@ void rtg_shadow(int full)
 	if (pend >= hi) pend = 0xFFFFFFFFu;
 	for (i = 0; i < k; i++) {
 		u32 s = pg[i] < src ? src : pg[i], e = pg[i] + 0x1000 > hi ? hi : pg[i] + 0x1000;
+		top = e;                                           /* pg ascending */
 		if (e > rlo && s < rhi) { vs_range(s, e); continue; }   /* a page under the pointer: with it */
 		vs_plain(s, e);                                    /* by MOVE16 lines when the two meet (../move16.h) */
 	}
 	rtg_copied_c += k;
-	if (v && vs_now.gen != vd_gen) vs_update();
+	if (v && vs_now.gen != vd_gen) {
+		u32 y = vd[1] > vr[1] ? vd[1] : vr[1];             /* the rows the old and the new rectangle reach */
+		vs_update();
+		if (src + y * vs_row > top) top = src + y * vs_row;
+	}
+	return top;
+}
+/* rows y0..y1 of the video RAM put back from the bitmap in front, the pointer in its rectangle (after rtg_shadow in
+ * the same tick: the status overlay going, vecs.c ovl_rtg) */
+void rtg_rows(u32 y0, u32 y1)
+{
+	u32 r[4];
+	if (!vs_src) return;
+	r[0] = y0; r[1] = y1; r[2] = 0; r[3] = vs_row;
+	vs_rows(r);
 }
 
 /* Modified pages (analysis/gap-plan.md G3a) for the diagnostic table (D_FN_MOD_PAGES: bench/traptest, HWProbe SPEED):
