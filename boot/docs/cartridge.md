@@ -66,10 +66,16 @@ It leaves what the general loop leaves, which writes D one word late: memory, th
 and the serial drain every 32 rows. HWProbe SPEED "Blitter copy, A to D": 3203 -> 79 ns per word (qemu -icount); the
 cookie-cut stays on the general loop (3819 ns per word). In the test runs neither the Workbench, MultiView nor the
 native-screen benches start such a copy (graphics.library's blits use other minterms or masks; test blitcheck): the
-gain is for programs that copy with the blitter themselves. The cross-check build (make BLITCHECK=1
+gain is for programs that copy with the blitter themselves. D-only blits (A, B and C off: clears and fills) take a
+second fast path (fill_plan, fill_run): no line or fill mode, a D modulo not below 0, D in chip RAM as above; every D
+word is then one of five values worked out once (BLTADAT with the first and last word's masks and the A shift, B and
+C held): a row's first word (another in the blit's first row), its second, its last, and the run between, which goes
+by MOVE16 lines (move16.h m16_fill) or longs, 32 rows a call. HWProbe SPEED "Blitter fill, D only": 3110 -> 58 ns
+per word (qemu -icount). The Workbench's start already takes it (test blitcheck: 32 or more such blits before
+blitpat starts). The cross-check build (make BLITCHECK=1
 O=out/blitcheck) runs every blit a fast path takes through the general loop as well, on a copy of D, and logs a
-difference ("[blitcheck] mismatch"); test blitcheck boots it through bench/blitpat (26 copy shapes against a model
-of the general loop) and the native-screen benches.
+difference ("[blitcheck] mismatch"); test blitcheck boots it through bench/blitpat (26 copy shapes and 13 D-only
+ones against a model of the general loop) and the native-screen benches.
 
 ## Vector table and interrupts of programs
 

@@ -46,7 +46,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              total 0, the renderer's tables and the copper's moves in chip RAM, MultiView's picture on the chip
              set display, no Alert or exception
   blitcheck  rom: the cross-check build (make BLITCHECK=1 O=out/blitcheck), Picasso96 Disabled: bench/blitpat (copy
-             shapes against a model of the general loop), sprtest, wintest, shrtest and MultiView's picture; every
+             and D-only shapes against a model of the general loop), sprtest, wintest, shrtest and MultiView's picture; every
              blit a fast path takes compared with the general loop on a copy: no "[blitcheck] mismatch" line
   reboot     rom: bench/reboot calls ColdReboot from S:User-Startup; the second boot reaches Workbench;
              no menu module is loaded on either start
@@ -1284,10 +1284,10 @@ def t_chiponly(args, d):
 
 def t_blitcheck(args, d):
     """the blitter's cross-check build (make BLITCHECK=1 O=out/blitcheck; cart/chip.c blit_check): every blit a fast path
-    takes (plain copies, fast_plan) also runs the general loop on a copy of D, and the two results (D's memory with 64
+    takes (plain copies, fast_plan; D-only clears and fills, fill_plan) also runs the general loop on a copy of D, and the two results (D's memory with 64
     bytes on each side, the pointer cells, BZERO, the dirty range) are compared, a difference logged as "[blitcheck]
     mismatch". Picasso96 Disabled in the boot disk's settings block, so the Workbench and MultiView draw on the chip set
-    display through the blitter; S:User-Startup runs bench/blitpat (copy shapes against its model of the general loop:
+    display through the blitter; S:User-Startup runs bench/blitpat (copy and D-only shapes against its model of the general loop:
     every case equal), bench/sprtest, bench/wintest, bench/shrtest and MultiView's IFF ILBM picture one after the other.
     Fails on a mismatch line, a blitpat case that differs, no fast blit checked, the picture not shown, [alert]/[exc]"""
     bo = os.path.join(OUT, 'blitcheck')
@@ -1328,10 +1328,10 @@ def t_blitcheck(args, d):
         log = q.log()
     bad = re.findall(r'\[blitcheck\] mismatch[^\n]*', log)
     check(not bad, 'Not equal: %d fast-path blit(s) against the general loop (first: %s)' % (len(bad), bad[0] if bad else ''))
-    n = re.findall(r'\[blitcheck\] (\d+) fast blits checked, (\d+) mismatches, (\d+) too large', log)
+    n = re.findall(r'\[blitcheck\] (\d+) fast blits checked, (\d+) mismatches, (\d+) too large, (\d+) D-only checked', log)
     check(n and int(n[-1][0]) > 0, 'Not checked: no fast-path blit')
-    return 'blitpat %d cases equal; %s fast-path blits or more checked against the general loop, no mismatch, %s too large; picture shown' % (
-        cases, n[-1][0], n[-1][2])
+    return 'blitpat %d cases equal; %s fast-path blits or more checked against the general loop (%s D-only), no mismatch, %s too large; picture shown' % (
+        cases, n[-1][0], n[-1][3], n[-1][2])
 
 
 def runs(w, h, px, rgb, n=32):
