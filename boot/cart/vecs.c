@@ -3084,6 +3084,20 @@ static __attribute__((noinline, optimize("Os"))) const u8 *c2p_at(const u32 *pt,
 	}
 	return 0;
 }
+/* the fetch's longs i0 on of a line from a c2p copy: line pixels [c2p_x0, c2p_x0 + c2p_n) from cl (c2p_at), the
+ * 32-pixel groups either side that it does not cover from the planes (c2p_line) */
+static __attribute__((noinline)) void c2p_cl(u32 *raw32, const u32 *base, int planes, int n8, int i0, const u8 *cl, u32 x32)
+{
+	u32 nb = (u32)((n8 + 3) >> 2) * 32, o = (u32)i0 * 32, lo = c2p_x0, hi = lo + c2p_n, b2[8], k;
+	u32 g = (lo + 31) >> 5, gh = hi >> 5, ge = (o + nb) >> 5;
+	if (hi <= o || lo >= o + nb) { c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32); return; }
+	if (g > (u32)i0) c2p_line(raw32 + 8 * i0, base, 0, 1, planes, (int)(g - (u32)i0) * 4, x32);
+	if (gh < ge) {
+		for (k = 0; k < (u32)planes; k++) b2[k] = base[k] + (gh - (u32)i0) * 4;
+		c2p_line(raw32 + 8 * gh, b2, 0, 1, planes, (int)(ge - gh) * 4, x32);
+	}
+	for (k = lo > o ? lo : o, nb = hi < o + nb ? hi : o + nb; k < nb; k += 4) raw32[k >> 2] = *(const u32 *)(cl + k - lo) ^ x32;
+}
 /* A program record's c2p routine (diag.h struct rc_c2p; docs/bootmenu.md "Program records"): from the takeover on
  * (vbr.c rec_take: c2p_rec) the tick looks for its first bytes in the program's RAM around the code it runs: the
  * 32 KB block of the interrupted PC and the two on each side, one block a tick, each again after 2 s while the
@@ -4459,20 +4473,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						base[p] = (pt[p] + (u32)off + (u32)i0 * 4) & chip_mask;
 					}
 					if (skip2 == skip || planes < 2) {
-						/* from a c2p copy: the bytes it has of the fetch, line pixels [lo, hi) (the rest from the planes) */
-						u32 nb = (u32)((n8 + 3) >> 2) * 32, o = (u32)i0 * 32, *dq = raw32 + 8 * i0, k2, lo = c2p_x0, hi = lo + c2p_n;
-						if (!cl || nh != 1 || hi <= o || lo >= o + nb) c2p_line(dq, base, 0, 1, planes, n8, x32);
-						else {                           /* the 32-pixel groups the copy does not cover, either side */
-							u32 g = (lo + 31) >> 5, gh = hi >> 5, ge = (o + nb) >> 5, b2[8];
-							if (g > (u32)i0) c2p_line(dq, base, 0, 1, planes, (int)(g - (u32)i0) * 4, x32);
-							if (gh < ge) {
-								for (k2 = 0; k2 < (u32)planes; k2++) b2[k2] = base[k2] + (gh - (u32)i0) * 4;
-								c2p_line(raw32 + 8 * gh, b2, 0, 1, planes, (int)(ge - gh) * 4, x32);
-							}
-						}
-						if (cl && nh == 1 && hi > o && lo < o + nb)
-							for (k2 = lo > o ? lo : o, nb = hi < o + nb ? hi : o + nb; k2 < nb; k2 += 4)
-								raw32[k2 >> 2] = *(const u32 *)(cl + k2 - lo) ^ x32;
+						/* from a c2p copy: the line pixels it has of the fetch (c2p_cl), else the planes */
+						if (cl && nh == 1) c2p_cl(raw32, base, planes, n8, i0, cl, x32);
+						else c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32);
 					}
 					else {
 						/* PF1H != PF2H: odd and even planes fetched apart, the even ones shifted */
