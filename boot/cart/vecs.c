@@ -267,6 +267,8 @@ static COLD void bootinfo(void)
 			}
 			if (d[0] == 'a' && d[1] == 'g' && d[2] == 'a') chip_select(2);
 		}
+		/* "agnus=ntsc": an NTSC Agnus (vecs_init: agnus_boot) */
+		if (tag == 0x0007 && bi_arg(p, "agnus=ntsc")) chip_ntsc = 1;
 		p += size;
 	}
 }
@@ -533,15 +535,24 @@ static u16 t2_last = 0xffff;
 static u32 t2_acc, cia_acc;         /* t2_acc: VIA clocks x 256 into the current line (below beam_lq) */
 
 /* The beam (HRM hard_c "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"; hard_2 "Vertical Beam
- * Position", "Using the Copper In Interlaced Mode"). Fixed PAL: 312 lines of 227 colour clocks, 50 VIA clocks a
- * line (783360 / 50 = 15667 lines a second, 50.2 Hz), as the port has always run it, both fields alike. With an
- * ECS or AGA Agnus presented (chip_ecs) BEAMCON0 sets it: PAL (bit 5) clear gives NTSC's 262 lines, 263 in a long
- * field of an interlaced frame (BPLCON0 LACE and VPOSR LOF); VARBEAMEN (bit 7) gives HTOTAL + 1 colour clocks a
- * line and VTOTAL + 1 lines a field, one more in a long interlaced field (hard_c VTOTAL; WinUAE custom.cpp
- * init_beamcon0, b6d970ca: maxvpos = vtotal + 1, maxhpos = htotal + 1, a frame of maxvpos + lof_store lines).
+ * Position", "Using the Copper In Interlaced Mode"). Fixed PAL: 227 colour clocks a line, 50 VIA clocks (783360 /
+ * 50 = 15667 lines a second), 312 lines a short field and 313 a long one: 50.05 Hz. A field is long while VPOSR LOF
+ * is set, with LACE or without; LACE only toggles LOF at each field's end (Commodore's Agnus specification 390544,
+ * "FAT AGNUS, 8375", sheet 43, figure 17: interlace long field 313 lines, short field 312, NTSC 263 and 262, "In
+ * non-interlace mode the system may default at either long or short field"). Graphics keeps it long without LACE
+ * (3.1 graphics/c/cpwrup.c MakeLongFrame, c/misc.asm: VPOSW with LOF set), and LOF stays set here outside a laced
+ * takeover (lof), so a field has 313 lines (PAL) and 263 (NTSC) without LACE, as WinUAE has (custom.cpp: a field
+ * ends at maxvpos + lof_store; docs/cartridge.md "The beam"). With an ECS or AGA Agnus presented (chip_ecs)
+ * BEAMCON0 sets it: PAL (bit 5) clear gives NTSC's 262 lines a short field; VARBEAMEN (bit 7) gives HTOTAL + 1
+ * colour clocks a line and VTOTAL + 1 lines a field, one more only in a long interlaced field (hard_c VTOTAL: "the
+ * number of lines in a field(+1)", laced "the long field (+2)"; WinUAE custom.cpp init_beamcon0, b6d970ca: maxvpos =
+ * vtotal + 1, maxhpos = htotal + 1, and a field of maxvpos + lof_store lines laced or not).
  * A colour clock is 50/227 VIA clocks (3,556,454 Hz: PAL's 3,546,895 + 0.27 %, as the PAL line has been). The
  * Agnus a PAL Amiga resets to has BEAMCON0 $0020 (WinUAE custom.cpp 6953), so the beam starts PAL; OCS has no
- * BEAMCON0 and stays PAL. BEAMCON0 takes effect when written (chip.c custom_write: beam_set); HTOTAL and VTOTAL
+ * BEAMCON0 and stays PAL. An NTSC Agnus (chip_ntsc, agnus_live) has the NTSC crystal: a colour clock of 1/3,579,545 s
+ * (HRM hard_2 "One horizontal count takes one cycle of the system clock", 14342/256 VIA clocks), BEAMCON0 $0000 at
+ * reset (custom.cpp 6953) and OCS's fixed beam NTSC; the fixed NTSC beam's lines alternate long and short (hard_2
+ * "There are alternating long and short lines"), 227.5 colour clocks each on average. BEAMCON0 takes effect when written (chip.c custom_write: beam_set); HTOTAL and VTOTAL
  * are plain registers whose cells beam_set reads, and again at each frame's start while VARBEAMEN is set
  * (graphics' vertical blank server writes VTOTAL every frame: graphics/c/misc.asm _vbasm). A frame lasts at
  * least 1/300 s (WinUAE custom.cpp 2110-2116 limits its frame rate to 10-300 Hz): VTOTAL raised to that if
@@ -549,15 +560,15 @@ static u32 t2_acc, cia_acc;         /* t2_acc: VIA clocks x 256 into the current
  * (copper_run, cop_lines), CIA-B TOD (HSYNC: the lines). */
 static u32 beam_lq = 50 << 8;       /* VIA clocks x 256 a line */
 static u16 beam_hcc = 227;          /* colour clocks a line */
-static u16 beam_lines = 312;        /* lines of a field (a short one) */
-static u16 frame_lines = 312;       /* lines of the frame the beam is in */
+static u16 beam_lines = 312;        /* lines of a short field */
+static u16 frame_lines = 313;       /* lines of the frame the beam is in (LOF is set from the start: a long one) */
 static u8 beam_pal = 1;             /* the fixed PAL beam: frames_c is its frame count */
-static u8 beam_var, beam_long;      /* VARBEAMEN; a long interlaced field has a line more */
+static u8 beam_var;                 /* VARBEAMEN: a long field has a line more only when laced */
 static u16 beam_said;
 static u32 vbl_n;                   /* frames of the beam (VERTB), for render_cur */
 /* Display Updates Automatic (render_div UPD_AUTO, autocfg.h): the mean render time (VIA T2 clocks, as rnd_clk) of
  * each AU_RENDERS renders decides the divisor in effect: above AU_UP every second frame is drawn, below AU_DOWN every
- * frame, between them it stays. A frame of the 50 Hz beam is 15600 VIA clocks; AU_UP is half of it, AU_DOWN a quarter:
+ * frame, between them it stays. A frame of the 50 Hz beam is 15650 VIA clocks; AU_UP is about half of it, AU_DOWN a quarter:
  * a render at every second frame takes at least as long as one at every frame (changes add up over two frames), so a
  * steady load that went to 2 stays there, and one that came back to 1 stays there (docs/bootmenu.md "Display
  * Updates Automatic": the measured values). */
@@ -567,19 +578,19 @@ static u32 vbl_n;                   /* frames of the beam (VERTB), for render_cu
 static u32 au_clk, au_n;
 __attribute__((noinline, optimize("Os"))) void beam_set(void)
 {
-	u16 bc = chip_ecs ? CR(0x1DC) : 0x0020;
+	u16 bc = chip_ecs ? CR(0x1DC) : chip_ntsc ? 0x0000 : 0x0020;
 	u32 hcc = 227, lines = bc & 0x20 ? 312 : 262, lq, lmin;
 	if (bc & 0x80) {
 		hcc = (CR(0x1C0) & 0xFF) + 1u;
 		lines = (CR(0x1C8) & 0x7FF) + 1u;
 		if (hcc < 16) hcc = 16;                 /* a copper line of 8 cycles at least (cop_lines) */
 	}
-	lq = hcc * (50u << 8) / 227u;
+	lq = chip_ntsc ? (hcc * 2u + !(bc & 0xA0)) * 14342u >> 9 : hcc * (50u << 8) / 227u;
 	lmin = (783360u / 300u << 8) / lq + 1u;
 	if (lines < lmin) lines = lmin;
-	if (lines == beam_lines && hcc == beam_hcc && beam_var == !!(bc & 0x80) && beam_pal == ((bc & 0xA0) == 0x20)) return;
+	if (lq == beam_lq && lines == beam_lines && hcc == beam_hcc && beam_var == !!(bc & 0x80) && beam_pal == ((bc & 0xA0) == 0x20)) return;
 	beam_lq = lq; beam_hcc = (u16)hcc; beam_lines = (u16)lines;
-	beam_var = !!(bc & 0x80); beam_pal = (bc & 0xA0) == 0x20; beam_long = !beam_pal;
+	beam_var = !!(bc & 0x80); beam_pal = (bc & 0xA0) == 0x20;
 	if (frame_lines < beam_lines || frame_lines > beam_lines + 1u) frame_lines = beam_lines;
 	if (beam_said < 16) {                       /* a program that switches the beam all the time: 16 lines */
 		beam_said++;
@@ -587,11 +598,12 @@ __attribute__((noinline, optimize("Os"))) void beam_set(void)
 		dec_(hcc); puts_(" colour clocks\n");
 	}
 }
-/* the lines a frame that starts now has (the tick at the frame's start) */
+/* the lines a frame that starts now has (the tick at the frame's start): a line more in a long field (LOF set), with
+ * VARBEAMEN only when laced */
 static inline __attribute__((always_inline)) u16 frame_len(u16 lofv)
 {
 	if (beam_var) beam_set();
-	return (u16)(beam_lines + (beam_long && (lofv & 0x8000) && (CR(0x100) & 4)));
+	return (u16)(beam_lines + ((lofv & 0x8000) && (!beam_var || (CR(0x100) & 4))));
 }
 
 /* Mac-native devices: called every VIA tick with the elapsed VIA T2 clocks (783360 Hz). Weak: optional. */
@@ -842,7 +854,8 @@ int vecs_disp(int ipl, int b)
 }
 
 /* The virtual CIAs' timers and TODs, counted by every tick with its elapsed VIA1 T2 clocks d and
- * the beam's lines, and by cia_live between ticks. 709379 / 783360 = 0.9055594 = 59347 / 65536 (+1.3 ppm).
+ * the beam's lines, and by cia_live between ticks. 709379 / 783360 = 0.9055594 = 59347 / 65536 (+1.3 ppm); an NTSC
+ * Agnus's E-clock (agnus_live), 715909 / 783360 = 0.9138948 = 59893 / 65536 (-6 ppm). CIA-A TOD 60 Hz there.
  * It was 927 / 1024 (0.9052734): the virtual CIAs, and with them timer.device's E-clock based
  * system time, ran 316 ppm slow, so the Workbench clock fell behind by about 1.1 s an hour (27 s a
  * day). d <= 60000: d * 59347 + 65535 < 2^32. CIA-B TOD counts HSYNC (the lines), CIA-A TOD 50 Hz
@@ -858,17 +871,19 @@ int vecs_disp(int ipl, int b)
  * timers lose no time. */
 #define CIA_STEP 0x2000
 static u32 cia_owed;
+static u16 eclk_k = 59347;          /* the E-clock in VIA clocks x 65536 (agnus_live) */
+static u8 tod_k = 5;                /* CIA-A TOD: 5 (50 Hz) or 6 (60 Hz) counts in 78336 VIA clocks */
 static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 {
 	u32 cdec, n;
-	cia_acc += d * 59347; cia_owed += cia_acc >> 16; cia_acc &= 0xffff;
+	cia_acc += d * eclk_k; cia_owed += cia_acc >> 16; cia_acc &= 0xffff;
 	cdec = in_render ? 0 : cia_owed > CIA_STEP ? CIA_STEP : cia_owed;
 	cia_owed -= cdec;
 	tick_timer(&CIAA(4), &CIAA(5), &CIAA(0xE), &ta_a, &pend_a, 0x01, (u16)cdec);
 	tick_timer(&CIAA(6), &CIAA(7), &CIAA(0xF), &tb_a, &pend_a, 0x02, (u16)cdec);
 	tick_timer(&CIAB(4), &CIAB(5), &CIAB(0xE), &ta_b, &pend_b, 0x01, (u16)cdec);
 	tick_timer(&CIAB(6), &CIAB(7), &CIAB(0xF), &tb_b, &pend_b, 0x02, (u16)cdec);
-	toda_acc += d * 5; n = toda_acc / 78336; toda_acc -= n * 78336;
+	toda_acc += d * tod_k; n = toda_acc / 78336; toda_acc -= n * 78336;
 	if (!BEAM_STOPPED()) tod_ticks(lines, n);          /* ERSY: no HSYNC, no VSYNC (beam_live) */
 }
 /* A CIA-page or custom-page read on VBR 0 by code at IPL 6 or 7 (chip.c acc_fault_c), where no tick
@@ -899,11 +914,14 @@ void cia_live(void)
 }
 
 static int vecs_service1(int ipl, u32 pc, u32 fv);
+static struct rc_c2p *c2p_rc;                    /* c2p_rec below */
+COLD void c2p_seek(u32 pc);
 /* VPOSR LOF (bit 15): Agnus toggles it at each frame while BPLCON0 LACE (bit 2) is set (HRM
  * "Interlaced mode"). A program on VBR 0 with an interlaced display gets the alternating fields; one
  * that waits for the short field hangs on a constant 1 (Alien Breed Tower Assault waits for line $A0
  * of a short frame). The system's views keep LOF 1: graphics then loads the long-field copper list at
- * every frame, and the renderer draws both fields from it (vecs_render, "Interlace"). */
+ * every frame, and the renderer draws both fields from it (vecs_render, "Interlace"). Set, a field is a long
+ * one (frame_len: 313 lines PAL, 263 NTSC), as graphics keeps it without LACE (beam_set's notes). */
 static u16 lof = 0x8000;
 int vecs_service(int ipl, u32 pc, u32 fv)
 {
@@ -929,6 +947,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		custom_rmode(vbr == 0 || vbr_virt0);
 		on0 = vbr == 0 || vbr_virt0;
 		if (on0 != rec_on) rec_take(on0, pc);   /* program records: a takeover on the real VBR 0 begins or ends (vbr.c) */
+		if (rec_on && c2p_rc) c2p_seek(pc);     /* a record's c2p routine not yet found (c2p_rec) */
 		if (vbr == 0) { if (vbr_amiga) vbr_os = vbr_amiga; vbr_amiga = 0; }
 		else if (vbr != (u32)vbr_tab) {
 			vbr_adopt(vbr);
@@ -995,8 +1014,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		const u32 vb0 = vbl_n;
 		vpos_c += lines;
 		/* frames_c counts 50 Hz of real time (crash records, the heartbeat, the overlay's rates, time-outs):
-		 * the frames of the fixed PAL beam, else VIA time (312 x 50 = 15600 VIA clocks) */
-		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15600) { rt_acc -= 15600; frames_c++; } }
+		 * the frames of the fixed PAL beam, else VIA time (313 x 50 = 15650 VIA clocks) */
+		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15650) { rt_acc -= 15650; frames_c++; } }
 		while (vpos_c >= frame_lines) {
 			if (ci_frame == vbl_n) { ci_apply(frame_lines - 1u); ci_next = 0; ci_frame = vbl_n + 1; ci_cw = 0; }   /* the rest of the frame's moves, unless a read did it */
 			vpos_c -= frame_lines;
@@ -1064,7 +1083,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		}
 	}
 	if (!BEAM_STOPPED()) {                   /* ERSY: the counters stand (beam_live) */
-	CW(0x004) = (u16)(lof | (chip_aga ? 0x2300 : chip_ecs ? 0x2000 : 0) | ((vpos_c >> 8) & 7));   /* VPOSR: LOF + V10-V8 (hard_c:154); Agnus id 0 (OCS PAL), $20 (ECS 8372 PAL) or $23 (Alice PAL), WinUAE custom.cpp VPOSR */
+	CW(0x004) = (u16)(lof | (chip_aga ? 0x2300 : chip_ecs ? 0x2000 : 0) | (chip_ntsc << 12) | ((vpos_c >> 8) & 7));   /* VPOSR: LOF + V10-V8 (hard_c:154); Agnus id 0 (OCS PAL), $20 (ECS 8372 PAL) or $23 (Alice PAL), $10 more for NTSC (hard_c:160-162; WinUAE custom.cpp VPOSR 2516-2517) */
 	/* VHPOSR: V7-V0 and the horizontal position H8-H1 in colour clocks (beam_hcc a line, 227 PAL), from the
 	 * part of the current line VIA T2 has run (t2_acc): graphics busy-waits on H with interrupts disabled
 	 * (e.g. graphics.library at $F87CB6 in 40.063, $F88436 in 40.068 A1200). */
@@ -2219,6 +2238,7 @@ static COLD void boot_settings(void)
 	static const char *const src_name[4] = { "built-in defaults", "saved on the boot disk", "boot selector", "?" };
 	if (!have_hw || HWINFO[1] < 3) return;
 	if (f & 3) chip_select((int)(f & 3) - 1);
+	if (f & 4) chip_ntsc = 1;                 /* Agnus NTSC (vecs_init: agnus_boot) */
 	fast_limit = HWINFO[18];
 	mmu_a24 = (hwx7() & MM_A24) != 0;
 	rtg_off = (f >> 8) & 1;
@@ -2231,6 +2251,7 @@ static COLD void boot_settings(void)
 	if (!cart_restart && (HWINFO[22] & 2)) { mouse_left = 1; puts_("[vecs] Mac mouse button held at takeover\n"); }   /* its release is an ADB change */
 	if (cart_restart && (mouse_left | mouse_right)) puts_("[vecs] mouse button held through the reboot\n");
 	puts_("[vecs] boot settings ("); puts_(src_name[(f >> 16) & 3]); puts_("): chip set "); puts_(cs_name[f & 3]);
+	puts_(chip_ntsc ? ", Agnus NTSC" : ", Agnus PAL");
 	puts_(", fast RAM "); if (fast_limit == 0xFFFFFFFF) puts_("all"); else { dec_(fast_limit >> 10); puts_(" KB max"); }
 	puts_(rtg_off ? ", P96 Mac.card off" : ", P96 Mac.card on"); puts_(", joystick layer ");
 	puts_(joy_on ? "on" : "off"); puts_(", layout "); puts_(joy_layout == 2 ? "CD32" : joy_layout == 1 ? "2 Buttons" : "1 Button");
@@ -2262,6 +2283,47 @@ void chip_live(int set)
 	if (clut_dafb) { clut_own = chip_aga; if (!clut_own) clut_rgb332(); }
 }
 
+/* Agnus PAL or NTSC (boot settings HWINFO[17] bit 2, the bench's "agnus=ntsc", a program record's Agnus at the
+ * takeover: vbr.c cell_put): an NTSC Agnus's crystal gives the colour clock 3,579,545 Hz (PAL 3,546,895 Hz; HRM
+ * hard_2 "One horizontal count") and the E-clock .715909 MHz (PAL .709379 MHz; hard_f, 8520 "E" clock): the beam's
+ * line time (beam_set), Paula's periods (paula.c and devices/audio.c paula_k, devices/serial.c SERPER cclk_hz), the
+ * CIA timers (cia_count eclk_k) and CIA-A TOD at 60 Hz (hard_f "50/60 Hz event counter"; WinUAE custom.cpp 3619 takes
+ * 60 Hz for NTSC); VPOSR's id $10 more (vecs_service1). graphics takes NTSC from that id (ECS, AGA) or from the beam's
+ * 262/263 lines (OCS) and sets VBlankFrequency 60 ([V40] graphics/c/cpwrup.c get_pal 1076, 819-820); timer.device then
+ * keeps its NTSC E-clock, 715909, in EClockFrequency (kickstart/timer/main.asm 410-414, 439, 658). */
+static void agnus_clocks(int ntsc)
+{
+	chip_ntsc = (u8)(ntsc != 0);
+	cclk_hz = chip_ntsc ? 3579545u : 3546895u;
+	paula_k = chip_ntsc ? PAULA_K_NTSC : PAULA_K_PAL;
+	eclk_k = chip_ntsc ? 59893 : 59347;
+	tod_k = chip_ntsc ? 6 : 5;
+}
+static u16 agnus_bc;                /* BEAMCON0 before a program record's Agnus, back at the return */
+static u8 agnus_bc_kept;
+void agnus_live(int ntsc)
+{
+	u16 sr;
+	agnus_clocks(ntsc);
+	/* ECS and AGA: BEAMCON0's PAL bit follows, as WinUAE sets BEAMCON0 $0000 or $0020 when its NTSC choice changes
+	 * (custom.cpp 8949-8957); the value before comes back with the record's return (vbr.c rec_take) */
+	if (chip_ecs) {
+		if (!agnus_bc_kept) { agnus_bc = CR(0x1DC); agnus_bc_kept = 1; CW(0x1DC) = ntsc ? agnus_bc & ~0x20 : agnus_bc | 0x20; }
+		else { CW(0x1DC) = agnus_bc; agnus_bc_kept = 0; }
+	}
+	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
+	beam_set();
+	__asm__ volatile("move.w %0,%%sr" :: "d"(sr) : "memory");
+}
+/* an NTSC Agnus from the start (vecs_init, in user mode: SR not touched, no tick yet): BEAMCON0 as it resets ($0000,
+ * WinUAE custom.cpp 6953), before graphics starts */
+static COLD void agnus_boot(void)
+{
+	CW(0x1DC) = 0x0000;
+	agnus_clocks(1);
+	beam_set();
+}
+
 COLD void vecs_init(void)
 {
 	u32 i;
@@ -2277,7 +2339,7 @@ COLD void vecs_init(void)
 	} else {
 		static const char *const cs_name[3] = { "OCS", "ECS", "AGA" };
 		bootinfo();
-		puts_("[vecs] chip set "); puts_(cs_name[chip_set]); puts_("\n");
+		puts_("[vecs] chip set "); puts_(cs_name[chip_set]); puts_(chip_ntsc ? ", Agnus NTSC\n" : "\n");
 	}
 	puts_("[vecs] resident init: fb "); hex(fb, 8); puts_(" "); hex(fbw, 4); puts_("x"); hex(fbh, 4);
 	puts_(" depth "); hex(fbdepth, 2); puts_(" row "); hex(fbrow, 4); puts_(" scc "); hex(scc, 8); puts_("\n");
@@ -2325,13 +2387,14 @@ COLD void vecs_init(void)
 	/* DENISEID ($DFF07C): an OCS Denise has no ID register; the read returns the floating bus,
 	 * which graphics' get_denise_id() (graphics/c/misc.asm) primes with an INTENA write of $0009 and
 	 * then rejects (low nibble 9 = no id). A constant 0 here would read as ECS-hires + AGA Lisa
-	 * (graphics/c/cpwrup.c), so present the OCS answer. Agnus: VPOSR id 0 (PAL OCS).
+	 * (graphics/c/cpwrup.c), so present the OCS answer. Agnus: VPOSR id 0 (PAL OCS), $10 with an NTSC Agnus.
 	 * AGA build: Lisa $00F8 (A1200; MemType 3 = 4x bandwidth) and Alice id $23 in VPOSR (vecs_service),
 	 * the values WinUAE presents (custom.cpp DENISEID/VPOSR). BPLCON3/BPLCON4 get Lisa's reset
 	 * meaning for programs that never write them (sprite colours from 16). */
 	CW(0x07C) = chip_aga ? 0x00F8 : chip_ecs ? 0xFFFC : 0x0009;     /* ECS Denise 8373: $FC (WinUAE DENISEID) */
 	if (chip_aga) { CW(0x106) = 0x0C00; CW(0x10C) = 0x0011; }
 	chip_init();
+	if (chip_ntsc) agnus_boot();
 	mem_info.ram_n = (u32)ck_n;      /* the physical RAM ranges as reported */
 	for (i = 0; i < (u32)ck_n; i++) { mem_info.ram_lo[i] = ck[2 * i]; mem_info.ram_sz[i] = ck[2 * i + 1]; }
 	if (MREC->chip > 0x00200000u) chip_mask = MREC->chip - 2;
@@ -2542,7 +2605,7 @@ static int nplanes(u16 c0, u16 fm);
  * coppermover.asm do_wait, the extra WAIT(255, hwait)). A WAIT passed at once leaves the beam where
  * it was. Every instruction moves the beam on by its time (cop_lines): a list without WAITs (copper
  * chunky) reaches the line each of its moves is made on, and an instruction loop ends at the frame's last line
- * (frame_lines: 312 PAL, up to 2048 with VARBEAMEN; lines past 255 and 511 keep V8-V10 across a WAIT). */
+ * (frame_lines: 313 PAL, up to 2049 with VARBEAMEN; lines past 255 and 511 keep V8-V10 across a WAIT). */
 #define EV_BIG 10880                    /* moves in fast RAM (rnd_alloc): 64 KB */
 struct cev { u16 line, reg, val; };
 static struct cev *ev_buf;            /* read into a local (ev) by its users: a global pointer is loaded again at every use */
@@ -2994,7 +3057,7 @@ static void c2p_line(u32 *out, const u32 *base, int p0, int step, int planes, in
  * than the one it drew. The planes keep what they held: a program that draws into them after the routine is not
  * for this (the lines of the copy show the copy). */
 static struct dx_c2p *c2p_t;
-static u32 c2p_gen, c2p_n;
+static u32 c2p_gen, c2p_n, c2p_x0;
 static u8 c2p_fresh;
 COLD u32 c2p_site(u32 pc, struct dx_c2p *t)
 {
@@ -3003,40 +3066,146 @@ COLD u32 c2p_site(u32 pc, struct dx_c2p *t)
 	c2p_t = t;
 	return 1;
 }
-static u32 c2p_pl(const struct dx_c2p *t, u32 s, u32 p) { return (t->pstep ? s + p * t->pstep : ((const u32 *)s)[p]) & chip_mask; }
-__attribute__((optimize("Os"))) void c2p_call(u32 sr, const u32 *r)
+static u32 c2p_pl(const struct dx_c2p *t, u32 s, u32 p, u32 po) { return ((t->pstep ? s + p * t->pstep : ((const u32 *)s)[p]) + po) & chip_mask; }
+/* a value of the context at x (struct dx_c2p_val), or v when the table names none */
+static u32 c2p_val(const struct dx_c2p_val *f, u32 x, u32 v)
+{
+	x += (u32)(s32)f->off;
+	return !f->size ? v : (f->size == 2 ? *(const volatile u16 *)x : *(const volatile u32 *)x) << f->shl;
+}
+/* cart.S aline_hook: a call of the routine at pc (its entry); 0 taken (the caller goes on at the routine's RTS), else
+ * the address the routine goes on at, every register as at its entry (t->tramp: the context's test failed, or the
+ * copy it names is larger than a record holds) */
+__attribute__((optimize("Os"))) u32 c2p_call(u32 sr, const u32 *r, u32 pc)
 {
 	struct dx_c2p *t = c2p_t;
 	struct dx_c2p_rec *q, *o;
-	u32 s, d, y, p;
-	if (!t) return;
-	s = r[t->rpl]; d = c2p_pl(t, s, 0);
+	u32 s, d, y, p, w, h, ck, po = 0, x, m, xf = 0, yf = 0;
+	if (!t) return 0;
+	w = t->w; h = t->h; ck = r[t->rck];
+	if (t->cbase) {
+		x = (t->cbase > 16 ? pc : r[t->cbase - 1]) + (u32)t->cofs;
+		m = *(const volatile u8 *)(x + (u32)(s32)t->cif);
+		if ((m & t->cmask) != t->cval) goto no;
+		xf = (m & t->cxm) != 0; yf = (m & t->cym) != 0;
+		ck = c2p_val(&t->ck, x, ck); w = c2p_val(&t->cw, x, w); h = c2p_val(&t->ch, x, h); po = c2p_val(&t->cpo, x, 0);
+		if (!w || !h || w > t->w || h << yf > t->h || (w & 15)) goto no;
+	}
+	s = r[t->rpl]; d = c2p_pl(t, s, 0, po);
 	for (q = o = t->rec; q < t->rec + t->nrec && q->pl[0] != d; q++) if (q->gen < o->gen) o = q;
 	if (q == t->rec + t->nrec) q = o;
-	for (p = 0; p < t->depth; p++) q->pl[p] = c2p_pl(t, s, p);
+	for (p = 0; p < t->depth; p++) q->pl[p] = c2p_pl(t, s, p, po);
+	q->w = (u16)w; q->h = (u16)(h << yf);
 	__asm__ volatile("move.w %0, %%sr" :: "d"((u16)((sr & 0x0700) | 0x2000)) : "memory");
-	for (y = 0, s = r[t->rck], d = (u32)q->buf; y < t->h; y++, s += t->cmod, d += t->w)
-		if (!m16_copy(d, s, t->w)) for (p = 0; p < t->w; p += 4) *(volatile u32 *)(d + p) = *(const volatile u32 *)(s + p);
+	for (y = 0, s = ck, d = (u32)q->buf; y < h; y++, s += t->cmod ? t->cmod : w >> xf, d += w) {
+		if (xf) for (p = 0; p < w; p += 4) {                  /* each pixel twice */
+			u32 v = *(const volatile u16 *)(s + p / 2);
+			*(volatile u32 *)(d + p) = (v & 0xFF00) * 0x10100u | (v & 0xFF) * 0x101u;
+		}
+		else if (!m16_copy(d, s, w)) for (p = 0; p < w; p += 4) *(volatile u32 *)(d + p) = *(const volatile u32 *)(s + p);
+		if (yf) { d += w; if (!m16_copy(d, d - w, w)) for (p = 0; p < w; p += 4) *(volatile u32 *)(d + p) = *(const volatile u32 *)(d - w + p); }
+	}
 	q->gen = ++c2p_gen;
 	t->calls++;
+	return 0;
+no:
+	t->skipped++;
+	return t->tramp;
 }
-/* the copy's pixels from a line's first fetched one (c2p_n bytes up to the row's end), 0: no record holds the line */
+/* the copy's pixels from its first one on a line (c2p_n bytes up to the row's end; c2p_x0: line pixels before it,
+ * those left of the record's first byte on its row), 0: no record holds the line */
 static __attribute__((noinline, optimize("Os"))) const u8 *c2p_at(const u32 *pt, int planes)
 {
 	const struct dx_c2p *t = c2p_t;
 	const struct dx_c2p_rec *q;
-	u32 o, c;
+	s32 o, r, b = t ? (s32)t->bpr : 0;
+	u32 c;
 	int p;
 	if (!t || planes != t->depth) return 0;
 	for (q = t->rec; q < t->rec + t->nrec; q++) {
-		o = (pt[0] & chip_mask) - q->pl[0];
-		for (p = 1; p < planes && (pt[p] & chip_mask) - q->pl[p] == o; p++) ;
-		if (p < planes || o >= (u32)t->h * t->bpr || (c = (o % t->bpr) * 8) >= t->w) continue;
+		o = (s32)((pt[0] & chip_mask) - q->pl[0]);
+		for (p = 1; p < planes && (s32)((pt[p] & chip_mask) - q->pl[p]) == o; p++) ;
+		if (p < planes || !q->w || o < -b) continue;
+		r = o < 0 ? -1 : o / b;
+		c = (u32)(o - r * b) * 8; c2p_x0 = 0;
+		if (c >= q->w) { r++; c2p_x0 = (u32)b * 8 - c; c = 0; }      /* the line starts left of the row's copy */
+		if (r < 0 || r >= q->h) continue;
 		c2p_fresh = q->gen != q->shown;
-		c2p_n = t->w - c;
-		return q->buf + o / t->bpr * t->w + c;
+		c2p_n = q->w - c;
+		return q->buf + (u32)r * q->w + c;
 	}
 	return 0;
+}
+/* the fetch's longs i0 on of a line from a c2p copy: line pixels [c2p_x0, c2p_x0 + c2p_n) from cl (c2p_at), the
+ * 32-pixel groups either side that it does not cover from the planes (c2p_line) */
+static __attribute__((noinline)) void c2p_cl(u32 *raw32, const u32 *base, int planes, int n8, int i0, const u8 *cl, u32 x32)
+{
+	u32 nb = (u32)((n8 + 3) >> 2) * 32, o = (u32)i0 * 32, lo = c2p_x0, hi = lo + c2p_n, b2[8], k;
+	u32 g = (lo + 31) >> 5, gh = hi >> 5, ge = (o + nb) >> 5;
+	if (hi <= o || lo >= o + nb) { c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32); return; }
+	if (g > (u32)i0) c2p_line(raw32 + 8 * i0, base, 0, 1, planes, (int)(g - (u32)i0) * 4, x32);
+	if (gh < ge) {
+		for (k = 0; k < (u32)planes; k++) b2[k] = base[k] + (gh - (u32)i0) * 4;
+		c2p_line(raw32 + 8 * gh, b2, 0, 1, planes, (int)(ge - gh) * 4, x32);
+	}
+	for (k = lo > o ? lo : o, nb = hi < o + nb ? hi : o + nb; k < nb; k += 4) raw32[k >> 2] = *(const u32 *)(cl + k - lo) ^ x32;
+}
+/* A program record's c2p routine (diag.h struct rc_c2p; docs/bootmenu.md "Program records"): from the takeover on
+ * (vbr.c rec_take: c2p_rec) the tick looks for its first bytes in the program's RAM around the code it runs: the
+ * 32 KB block of the interrupted PC and the two on each side, one block a tick, each again after 2 s while the
+ * routine is not found (code loaded later), so a copy of the file in a loader's buffer, far from the code that runs,
+ * is not taken. The first match becomes the site (c2p_site), with its first instructions and a jump to the rest as
+ * the place a call not taken goes on at; the return (c2p_rec(0)) takes the site back. */
+#define CS_BLK 0x8000u
+#define CS_N   16
+static struct rc_c2p *c2p_rc;
+static u32 c2p_rc_at, cs_blk[CS_N], cs_when[CS_N];
+static u8 cs_i;
+COLD void c2p_rec(struct rc_c2p *c)
+{
+	u32 i;
+	if (c2p_rc_at) {
+		c2p_site(c2p_rc_at, 0);
+		puts_("[vecs] c2p routine at $"); hex(c2p_rc_at, 8); puts_(": the site taken back, "); dec_(c2p_rc->t.calls);
+		puts_(" calls taken, "); dec_(c2p_rc->t.skipped); puts_(" not\n");
+	}
+	c2p_rc = c; c2p_rc_at = 0;
+	for (i = 0; i < CS_N; i++) cs_blk[i] = 0;
+}
+static COLD void c2p_place(u32 a)
+{
+	struct rc_c2p *c = c2p_rc;
+	u32 i, j = a + c->tlen;
+	c->t.tramp = 0;
+	if (c->tlen) {
+		for (i = 0; i < c->tlen / 2u; i++) c->tramp[i] = (u16)(c->sig[2 * i] << 8 | c->sig[2 * i + 1]);
+		c->tramp[i++] = 0x4EF9; c->tramp[i++] = (u16)(j >> 16); c->tramp[i] = (u16)j;
+		c->t.tramp = (u32)c->tramp;
+	}
+	if (!c2p_site(a, &c->t)) { puts_("[vecs] c2p routine at $"); hex(a, 8); puts_(": no site there\n"); c2p_rc = 0; return; }
+	c2p_rc_at = a;
+	puts_("[vecs] c2p routine of the program record at $"); hex(a, 8); puts_(": a site\n");
+}
+COLD void c2p_seek(u32 pc)
+{
+	static const signed char near[5] = { 0, -1, 1, -2, 2 };
+	struct rc_c2p *c = c2p_rc;
+	u32 b, a, e, i, k, s0, n = c->nsig;
+	if (c2p_rc_at || !vecs_prog_ram(pc)) return;
+	s0 = (u32)c->sig[0] << 24 | (u32)c->sig[1] << 16 | (u32)c->sig[2] << 8 | c->sig[3];
+	for (k = 0; k < 5; k++) {
+		b = (pc & ~(CS_BLK - 1)) + (u32)(near[k] * (s32)CS_BLK);
+		if (!vecs_prog_ram(b) || !vecs_prog_ram(b + CS_BLK - 1)) continue;
+		for (i = 0; i < CS_N && (cs_blk[i] != b || frames_c - cs_when[i] > 100); i++) ;
+		if (i < CS_N) continue;
+		cs_blk[cs_i] = b; cs_when[cs_i] = frames_c; cs_i = (u8)((cs_i + 1) % CS_N);
+		for (a = b, e = b + CS_BLK - (vecs_prog_ram(b + CS_BLK + 3) ? 0 : 4); a < e; a += 2) {
+			if (*(const volatile u32 *)a != s0 || !vecs_prog_ram(a + n - 1)) continue;
+			for (i = 4; i < n && *(const volatile u8 *)(a + i) == c->sig[i]; i++) ;
+			if (i == n) { c2p_place(a); return; }
+		}
+		return;
+	}
 }
 
 /* Dual playfield (HRM "Dual-Playfield Mode"; AGA: BPLCON3 PF2OF; WinUAE drawing.cpp gen_pfield_tables,
@@ -3865,7 +4034,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u8 *raw = (u8 *)raw32;
 	static u32 last_ssig, scan_ssig;
 	static int rec_ok, lr_cur, lmap[6];        /* Scrolling (scr_move): records of the last recorded frame, which; its row mapping */
-	u32 nev, e = 0, y, p, i, cop = COP_LC(), pt[8], sig = 2166136261u, esig = 2166136261u, ssig, kk = 0;
+	u32 nev, e = 0, nxe = 0, y, p, i, cop = COP_LC(), pt[8], sig = 2166136261u, esig = 2166136261u, ssig, kk = 0;
 	u32 dlo[32], dhi[32], bgpx;
 	const u32 *lp;
 	struct lrec *lw;
@@ -4082,11 +4251,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (pass = sc ? 0 : 1; pass < 2; pass++) {
 	lw = rsg && (!pass || full) ? rsg->lr[lr_cur] : 0;          /* the lines recorded: a reused frame, a full redraw */
 	if (lw) { recd = 1; for (y = 0; y < 312; y++) lw[y].f = 0; }
-	kd = 1; scx = lw || sc; pfl = pass; pfq = 0;
+	kd = 1; scx = lw || sc; pfl = pass; pfq = 0; nxe = 0;
 	for (y = 0; y < 312; y++) {
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
 		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
 		u32 lsig;
+		if (y >= nxe) {                                  /* the copper's moves of this line (nxe: the next one's line) */
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
 			u16 reg = ev[e].reg;
@@ -4104,8 +4274,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			else if (reg == 0x096) dmac = (ev[e].val & 0x8000) ? (u16)(dmac | (ev[e].val & 0x7FFF)) : (u16)(dmac & ~ev[e].val);
 			e++;
 		}
+		nxe = e < nev ? ev[e].line : 0xFFFF;
+		}
 		LLAP(RP_LEND);
-		sm = pass ? spr_dma((int)y, (dmac & 0x0220) == 0x0220) : 0;          /* DMACON DMAEN + SPREN */
+		sm = pass ? spr_dmaq(y, (dmac & 0x0220) == 0x0220) : 0;          /* DMACON DMAEN + SPREN */
 		LLAP(RP_LSPR);
 		if (!lay) {
 			/* the line's layout from the registers: it holds until the copper's next write */
@@ -4184,7 +4356,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		LLAP(RP_LLAY);
 		if ((int)y < vstart || (int)y >= vstop || lay == 2) continue;
-		if (w <= 0) { for (p = 0; p < (u32)planes; p++) pt[p] += (p & 1) ? adv2 : adv1; continue; }
+		if (w <= 0) goto next;
 		if (vfirst < 0) {
 			LLAP(RP_LMAP);
 			/* Non-interlaced: the lines at the height of the normal display's lines, the normal display (PAL lines
@@ -4313,6 +4485,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * spr_arms "Sprite start always has 1 lores pixel delay") */
 			x0 = (hstart - 1) * 4 + cut * (4 >> res);
 			en = ((clx >> 6) & 63) | (chip_aga ? (clx2 & 0xC0) : 0);
+			/* gone through for the sprites' collisions alone, with no plane enabled: kept for the program's first read of
+			 * CLXDAT (sprite.c "Collisions on demand"); bit 0, every pixel matching, as below */
+			if (!out && !pfq && !en && spr_later(sm, w, g0, g1, x0, res, pw, clx, eshr)) { spr_clx |= 1; nh = 0; }
 			/* OCS/ECS, single playfield, 5 or more planes, PF2P 5-7: a pixel with plane 5 set shows
 			 * colour 16 (WinUAE drawing.cpp decode_denise_specials, "SWIV" scoreboard) */
 			swiv = !chip_aga && !dpf && !ham && planes >= 5 && ((c2 >> 3) & 7) >= 5;
@@ -4350,14 +4525,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						base[p] = (pt[p] + (u32)off + (u32)i0 * 4) & chip_mask;
 					}
 					if (skip2 == skip || planes < 2) {
-						/* from a c2p copy: the bytes it has of the fetch (the rest from the planes) */
-						u32 nb = (u32)((n8 + 3) >> 2) * 32, o = (u32)i0 * 32, *dq = raw32 + 8 * i0, k2;
-						if (!cl || nh != 1 || c2p_n < o + nb) c2p_line(dq, base, 0, 1, planes, n8, x32);
-						if (cl && nh == 1 && c2p_n > o) {
-							const u32 *sq = (const u32 *)(cl + o);
-							if (nb > c2p_n - o) nb = c2p_n - o;
-							for (k2 = 0; k2 < nb / 4; k2++) dq[k2] = sq[k2] ^ x32;
-						}
+						/* from a c2p copy: the line pixels it has of the fetch (c2p_cl), else the planes */
+						if (cl && nh == 1) c2p_cl(raw32, base, planes, n8, i0, cl, x32);
+						else c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32);
 					}
 					else {
 						/* PF1H != PF2H: odd and even planes fetched apart, the even ones shifted */
@@ -4443,7 +4613,18 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		if (band && out) { rnd_bandclk += clk_since(tb, kb); rnd_bandrows += (u32)(rowe - row); }
 	next:
-		for (p = 0; p < (u32)planes; p++) pt[p] += (p & 1) ? adv2 : adv1;
+		/* the plane pointers moved on by a line: the odd planes (pt[0], pt[2], ...) by adv1, the even ones by adv2 */
+		switch (planes) {
+		case 8: pt[7] += adv2; /* fall through */
+		case 7: pt[6] += adv1; /* fall through */
+		case 6: pt[5] += adv2; /* fall through */
+		case 5: pt[4] += adv1; /* fall through */
+		case 4: pt[3] += adv2; /* fall through */
+		case 3: pt[2] += adv1; /* fall through */
+		case 2: pt[1] += adv2; /* fall through */
+		case 1: pt[0] += adv1; /* fall through */
+		default: break;
+		}
 	}
 	if (!pass) {
 		/* the rows moved under the same row mapping (else a full redraw), then the second pass from the frame's start */
@@ -4553,7 +4734,7 @@ const struct sv_ent sv_vecs[] = {
 	SV(0x3D, SVF_LIVE, deliv_a), SV(0x3E, SVF_LIVE, deliv_b), SV(0x3F, SVF_LIVE, icr_taken_a), SV(0x40, SVF_LIVE, icr_taken_b),
 	SV(0x41, SVF_LIVE, cia_acc),
 	SV(0x48, SVF_LIVE, vpos_c), SV(0x49, SVF_LIVE, t2_acc), SV(0x4A, 0, beam_lq), SV(0x4B, 0, beam_hcc), SV(0x4C, 0, beam_lines),
-	SV(0x4D, SVF_LIVE, frame_lines), SV(0x4E, 0, beam_pal), SV(0x4F, 0, beam_var), SV(0x50, 0, beam_long),
+	SV(0x4D, SVF_LIVE, frame_lines), SV(0x4E, 0, beam_pal), SV(0x4F, 0, beam_var),
 	SV(0x51, SVF_LIVE, vbl_n), SV(0x52, SVF_LIVE, vbl_pend), SV(0x53, SVF_LIVE, lof),
 	SV(0x54, 0, ci_lc), SV(0x55, 0, ci_n), SV(0x56, SVF_LIVE, ci_next), SV(0x57, SVF_LIVE, ci_frame), SV(0x58, SVF_LIVE, ci_cw),
 	{ 0 }

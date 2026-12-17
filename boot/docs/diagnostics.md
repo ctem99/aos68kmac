@@ -93,7 +93,8 @@ the registers and copper run, the signatures and frame scan, the frame setup, th
 VIA ticks nested in the renders, with a line "parts: <sum> of <render> us per render" that is not a value (an idle frame,
 cartridge.md "Idle frames", has no frame setup or line loop of its own: its time after the signatures is in "after the lines"); a build of
 `make RNDLAPS=1` (diag.h D_RND_LPARTS) adds the line loop's parts, each with its laps per render and the laps' own cost
-in it, about 1.8 us a lap in qemu, for analysis/possibilities.md CN4: `make RNDLAPS=1`, `tests/run.py --only speed
+in it, about 1.8 us a lap in qemu, for analysis/possibilities.md CN4 (its unchanged frames go through their lines: the
+extension's idle frames off for them, bit 3 of D_RND_BAND): `make RNDLAPS=1`, `tests/run.py --only speed
 --no-build` (out/tests/speed/Speed.txt; the comparison fails on the laps' cost), `make` again; a redrawn row, a full frame; on the lores screen an unchanged and a full
 frame with both caches off, an unchanged frame with the extension's rolling band cell set, diag.h D_RND_BAND, and the
 M-bit scan of its five planes through the extension's collector, with no page written since the last scan and with

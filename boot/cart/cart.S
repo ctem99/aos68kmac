@@ -650,7 +650,8 @@ trace_hook:
  * completes a write-back. A site whose word is $A800 (bit 11) is the entry of a program's chunky-to-planar routine
  * (analysis/gap-plan.md G11, vecs.c c2p_site): vecs.c c2p_call takes the call, then the routine's RTS is carried out
  * here (the return address popped from the program's stack; from supervisor mode the frame moves up by its 4 bytes),
- * every register as it was. An A-line word that is not a site goes on to exc_hook as it came, at the IPL it came with. IPL 7 from
+ * every register as it was; a call it does not take goes on at the address it returns (the routine's first
+ * instructions elsewhere, then its rest), every register as at the entry. An A-line word that is not a site goes on to exc_hook as it came, at the IPL it came with. IPL 7 from
  * the first instruction, as acc_fault; the registers on istack (ISTACKM, slot 4). */
 	.equ	AL_SET, 1024			/* vbr.c AL_SET: the site set's byte offset in vbr_tab */
 	.equ	AL_N, 256			/* vbr.c AL_N: entries of 8 bytes */
@@ -845,22 +846,27 @@ aline_hook:
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)		/* as l6_handler leaves them: on istack above the interrupted sp */
 	move.l	al_bit, %d0
 	bra.w	l6_disp
-.Lal_c2p:					/* vecs.c c2p_call(stacked SR, r[0-15]), then the routine's RTS */
+.Lal_c2p:					/* vecs.c c2p_call(stacked SR, r[0-15], PC), then the routine's RTS */
 	btst	#5, (%a0)			/* r[15], the program's a7, as .Lal_take sets it */
 	bne.s	1f
 	move.l	%usp, %a3
 	move.l	%a3, 60(%sp)
 	bra.s	2f
 1:	addq.l	#8, 60(%sp)
-2:	move.l	%sp, -(%sp)
+2:	move.l	2(%a0), -(%sp)			/* the routine's entry */
+	pea	4(%sp)
 	moveq	#0, %d0
 	move.w	(%a0), %d0
 	move.l	%d0, -(%sp)
 	jsr	c2p_call			/* lowers the IPL to the stacked one for its copy */
-	addq.l	#8, %sp
+	lea	12(%sp), %sp
 	ori.w	#0x0700, %sr
 	move.l	64(%sp), %a0			/* the frame */
-	move.l	60(%sp), %a1			/* the program's a7: the return address */
+	tst.l	%d0
+	beq.s	3f
+	move.l	%d0, 2(%a0)			/* not taken: the routine goes on there, every register as at its entry */
+	bra.w	.Lal_done
+3:	move.l	60(%sp), %a1			/* the program's a7: the return address */
 	btst	#5, (%a0)
 	bne.s	1f
 	move.l	(%a1)+, 2(%a0)

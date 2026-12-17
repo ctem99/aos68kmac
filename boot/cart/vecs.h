@@ -35,6 +35,12 @@ void custom_write(u32 off, u16 v);
 extern const u32 cus_plain[8];
 #define CUS_PLAIN(off) ((off) < 0x200 && (cus_plain[(off) >> 6] >> (((off) >> 1) & 31) & 1))
 extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 2 AGA (chip.c) */
+extern u8 chip_ntsc;                       /* Agnus: 0 PAL, 1 NTSC (chip.c; vecs.c agnus_live) */
+extern u32 cclk_hz, paula_k;               /* the colour clock in Hz; Paula's 16.16 step x period (chip.c) */
+/* Paula's 16.16 step (samples of the channel per output sample of the sound chip at 22254.5 Hz) times the period: the
+ * colour clock x 65536 / 22254.5, PAL 3546895 Hz, NTSC 3579545 Hz (HRM hard_2) */
+#define PAULA_K_PAL  ((u32)(3546895.0 * 65536.0 / 22254.5))
+#define PAULA_K_NTSC ((u32)(3579545.0 * 65536.0 / 22254.5))
 void chip_select(int set);
 /* joystick layer on port 2 (adb.c): functions, keys (raw ADB codes), state */
 enum { JOY_UP, JOY_DOWN, JOY_LEFT, JOY_RIGHT, JOY_RED, JOY_BLUE, JOY_GREEN, JOY_YELLOW, JOY_PLAY, JOY_FWD, JOY_RWD, JOY_N };
@@ -61,6 +67,11 @@ extern u16 *spr_sv;                 /* the sprites' line, in exec memory (vecs.c
 void spr_frame(const u16 *r, int wb);
 void spr_move(u16 reg, u16 v);
 int spr_dma(int y, int on);
+extern int spr_dnx, spr_dm, spr_don;   /* spr_dma: up to line spr_dnx (DMA on as spr_don) the armed sprites stay spr_dm */
+#define spr_dmaq(y, on) ((int)(y) < spr_dnx && (on) == spr_don ? spr_dm : spr_dma((int)(y), (on)))
+extern int spr_cqn;                  /* sprite.c Collisions on demand: lines kept for the next CLXDAT read (bytes; 0: none) */
+int spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u16 clx, int eshr);
+void spr_late(void);
 u32 spr_sig(int m);
 #define SPR_PGN 16                       /* sprite.c spr_pg: pages the sprite DMA read in a frame, at most */
 extern u16 spr_pg[SPR_PGN];          /* their page numbers (address >> 12, within the chip RAM size), for idle frames (vecs.c) */
@@ -149,6 +160,8 @@ extern u8 vbr_virt0;                             /* vbr.c: a program runs on the
 extern volatile u32 *vbr_os;
 int vbr_whd_enter(u32 anchor);                   /* vbr.c: WHDLoad's MOVEC VBR rerouted, VBR 0 virtual */
 void rec_take(int on, u32 anchor);               /* vbr.c: program records at the takeover (1) and the return (0) */
+struct rc_c2p;
+void c2p_rec(struct rc_c2p *c);                  /* vecs.c: a record's c2p routine looked for from the takeover on (0: none) */
 /* save states under WHDLoad (sav.c; docs/cartridge.md "Save states"): a part of the state the port keeps beside the
  * cells, in a table per file (sv_vecs, sv_paula; sav.c sv_chip) ending with id 0; SVF_LIVE: it changes with time alone */
 struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
@@ -162,6 +175,7 @@ void rec_hook(void);                             /* vbr.c: program records at a 
 void joy_set(int on);                            /* adb.c: the joystick layer on or off */
 extern u8 rec_on;                                /* vbr.c: a takeover is going on */
 void chip_live(int set);                         /* vecs.c: chip set changed while programs run (program records) */
+void agnus_live(int ntsc);                       /* vecs.c: Agnus PAL or NTSC, its clocks (boot settings, program records) */
 int vbr_whd_patch(u32 anchor);
 int  vecs_disp(int ipl, int bit);                /* vecs.c: INTREQ bit set up for cart.S l6_disp from another interrupt, or -1 */
 void beam_live(void);                            /* vecs.c: VPOSR/VHPOSR cells from the VIA clock now */
