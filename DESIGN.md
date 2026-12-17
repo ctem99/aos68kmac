@@ -71,15 +71,16 @@ Each entry states what holds now and why. How it works in detail: the code named
 - Kickstart's write sites are rewritten at load time by the early hook (boot/cart/vecs.c vecs_early), so that
   they take no trap (D2). Stock Kickstart 40.068 A1200 holds 171 `move.w #imm,$DFF09A` sites: the 75 DISABLE
   (`33FC 4000 00DF F09A`) and 86 ENABLE (`33FC C000 00DF F09A`) become `jsr intena_off.l` or
-  `jsr intena_on.l` and a NOP (cart.S). 213 MOVE and CLR sites to plain registers (those custom_write only
-  stores: chip.c cus_plain) write through the register cells' alias $DFE000 instead, one word changed each: 71
-  with an absolute address, 142 through an address register that holds $DFF000 on every path to them
-  (boot/tests/kssites.py, its tables per ROM by sha256). 112 other MOVE sites to the custom page (65 with an
-  absolute address to a register with side effects, among them the other INTENA writes and the $DFF09C sites, and
-  47 through an address register) become Line-A sites at each start (vecs.c ks_aline, cart.S aline_hook): one word
-  each. The A-line exception carries the write out. Kickstart's CLR sites to such registers and a "(An)"
-  source stay on the trap. Sites in the modules romdev.c switches off are not counted (never run). 40.063 has the
-  same counts, each site at its aligned address.
+  `jsr intena_on.l` and a NOP (cart.S); 40.068 A4000 holds 63 and 72. 213 MOVE and CLR sites to plain registers
+  (those custom_write only stores: chip.c cus_plain) write through the register cells' alias $DFE000 instead, one
+  word changed each: 71 with an absolute address, 142 through an address register that holds $DFF000 on every
+  path to them (boot/tests/kssites.py; outside the modules cart/devices/romdev.c switches off). 112 other MOVE
+  sites to the custom page (65 with an absolute address to a register with side effects, among them the other
+  INTENA writes and the $DFF09C sites, and 47 through an address register) become Line-A sites at each start
+  (vecs.c ks_aline, cart.S aline_hook): one word each. The A-line exception carries the write out. 40.063 and
+  40.068 A4000 have the same 213 and 112, the same code at other addresses (kssites.py's tables per ROM, by sha256;
+  the A4000 lacks card.resource, whose 2 Line-A sites romdev.c switches off in the others). Kickstart's CLR sites
+  to such registers and a "(An)" source stay on the trap.
 - Open as speed measures: lazy masking (the cell's page write protected only while a Mac interrupt is pending),
   and the same rewrites for loaded programs through a LoadSeg hook (per-game Line-A lists).
 

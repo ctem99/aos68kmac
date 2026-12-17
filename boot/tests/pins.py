@@ -61,7 +61,7 @@ def qemu_script():
 
 def qemu_build_id():
     """the qemu build the scripts of this checkout make: version, tarball and patches (name and sha256)
-    -> "11.1.2 + 7 patches, build <12 hex digits>" (the line tests/ref/speed.txt carries)"""
+    -> "11.1.2 + 7 patches, build <12 hex digits>" (the line tests/ref/<ROM>/speed.txt carries)"""
     ver, sha, patches = qemu_script()
     h = hashlib.sha256(('%s %s\n' % (ver, sha)).encode())
     for p in patches: h.update(('%s %s\n' % (p, sha256(os.path.join(HERE, p)))).encode())

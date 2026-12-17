@@ -18,7 +18,8 @@
 #define MREC ((struct mm_rec *)MM_REC_ADDR)
 extern u32 mmu_mapped[];              /* chip.c */
 extern int mmu_a24;                   /* chip.c: 24-bit addressing in user mode */
-void rtg_shadow(int full);            /* chip.c */
+u32 rtg_shadow(int full);             /* chip.c */
+void rtg_rows(u32 y0, u32 y1);        /* chip.c */
 extern void mmu_boot(u32 root);       /* cart.S */
 extern struct dx_tab dx_tab;
 void crash_exc(u32 frame, u32 vec), crash_alert(u32 num, u32 caller), crash_tick(void);   /* crash.c */
@@ -113,14 +114,15 @@ volatile u32 frames_c, ticks_c;
 /* Real-Mac handoff block written by the boot loader (boot/stage2.c) at $F7F000, in cart space that
  * exec neither scans for code nor allocates. Absent on the qemu -kernel bench (RAM there is zero).
  * Layout (stage2.c header): [1] format, [3..7] framebuffer, [8..10] SCC/VIA1/VIA2, [12] RAM size,
- * [13] boot count, [14] render divisor (Display Updates: 1 every frame, 2 every second frame), [15] CLUT mode, [16] SCSI ID, [24] RAM chunk count,
+ * [13] boot count, [14] render divisor (Display Updates: 1 every frame, 2 every second frame, 3 Automatic), [15] CLUT mode, [16] SCSI ID, [24] RAM chunk count,
  * [25..40] chunks; format 3 adds the boot settings (Early Startup Control, bootcfg.h): [17] chip set /
  * P96 / joystick flags, [18] fast RAM limit, [19..21] joystick keys, [22] bit 1 Mac mouse button
  * down at takeover, [23] settings block LBA; [48..55] serial (serial.device); [63] cart_state. */
 #define HWINFO ((volatile u32 *)0x00F7F000)
 #define HW_MAGIC 0x414F5348          /* 'AOSH' */
 static int have_hw, dual_scc, clut_mode, cons_off;
-static u32 render_div = 1;           /* a render every render_div frames (HWINFO[14]; diag.h D_RENDER_DIV) */
+static u32 render_div = 1;           /* Display Updates (HWINFO[14]; diag.h D_RENDER_DIV): 2 every second frame, UPD_AUTO by the render time, else 1 */
+static u32 render_cur = 1;           /* a render every render_cur frames: the divisor in effect (diag.h D_RENDER_CUR) */
 static u32 fast_limit = 0xFFFFFFFF;  /* bytes of fast RAM add_fast_ram may add (boot settings) */
 static int rtg_off;                  /* boot settings: P96 Mac.card off (RTGINFO stays without magic) */
 
@@ -552,7 +554,17 @@ static u16 frame_lines = 312;       /* lines of the frame the beam is in */
 static u8 beam_pal = 1;             /* the fixed PAL beam: frames_c is its frame count */
 static u8 beam_var, beam_long;      /* VARBEAMEN; a long interlaced field has a line more */
 static u16 beam_said;
-static u32 vbl_n;                   /* frames of the beam (VERTB), for render_div */
+static u32 vbl_n;                   /* frames of the beam (VERTB), for render_cur */
+/* Display Updates Automatic (render_div UPD_AUTO, autocfg.h): the mean render time (VIA T2 clocks, as rnd_clk) of
+ * each AU_RENDERS renders decides the divisor in effect: above AU_UP every second frame is drawn, below AU_DOWN every
+ * frame, between them it stays. A frame of the 50 Hz beam is 15600 VIA clocks; AU_UP is half of it, AU_DOWN a quarter:
+ * a render at every second frame takes at least as long as one at every frame (changes add up over two frames), so a
+ * steady load that went to 2 stays there, and one that came back to 1 stays there (docs/bootmenu.md "Display
+ * Updates Automatic": the measured values). */
+#define AU_RENDERS 8
+#define AU_UP      7800
+#define AU_DOWN    3900
+static u32 au_clk, au_n;
 __attribute__((noinline, optimize("Os"))) void beam_set(void)
 {
 	u16 bc = chip_ecs ? CR(0x1DC) : 0x0020;
@@ -993,7 +1005,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			frame_lines = frame_len(lof);
 			vbl_pend = 1;
 			intreq |= 0x0020;                          /* VERTB */
-			if (++vbl_n % render_div == 0) render = 1;
+			if (render_div != UPD_AUTO) { render_cur = render_div == 2 ? 2 : 1; au_n = 0; au_clk = 0; }
+			if (++vbl_n % render_cur == 0) render = 1;
 		}
 		/* a frame begun with another list (COP1LC): its moves from the frame's start, not the last list's */
 		if (vbl_n != vb0 && ci_lc != COP_LC() && !in_render) copper_run();
@@ -1017,7 +1030,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * on an Amiga the copper reads the plane pointers there; a program that never waits), or
 		 * without either when the frame before passed its wait undrawn (render_late: code at level
 		 * 3 or above from there to its end); or after 80 ticks of waiting (render_wait; it restarts
-		 * at each frame, 78 ticks, so only with Display Updates every second frame). */
+		 * at each frame, 78 ticks, so only while every second frame is drawn). */
 		if (render_ok(ipl, lines, pc)) {
 			/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
 			 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
@@ -1038,6 +1051,15 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 				 * wraps from the ticks of 200 clocks that went by */
 				u32 d16 = (u16)(t0 - t2_now()), dt = d16 + (((ticks_c - k0) * 200 - d16 + 32768) & 0xFFFF0000u);
 				rnd_clk += dt; if (dt > rnd_max) rnd_max = dt;
+				if (render_div == UPD_AUTO) {                /* Display Updates Automatic (render_cur, AU_UP) */
+					au_clk += dt;
+					if (++au_n == AU_RENDERS) {
+						u32 m = au_clk / AU_RENDERS;
+						if (m > AU_UP) render_cur = 2;
+						else if (m < AU_DOWN) render_cur = 1;
+						au_n = 0; au_clk = 0;
+					}
+				}
 			}
 		}
 	}
@@ -1180,7 +1202,7 @@ static int patch_intena(void)
  * tf, data, mod: topaz 8's TextFont, tf_CharData and tf_Modulo (fontgen.py location; ovl_draw). site_sum, site_n: the
  * image's checksum longword and the sites of patch_plain, in tab from 0. al_sum, al_n: the hash of the Line-A sites'
  * original words and their count for ks_aline, in tab from al_off. The encodings: tests/kssites.py (tables, and the
- * header text it prints). A ROM without tables there (the AROS ROM) has no sites (n 0, sums 0); all zeros, an image without
+ * header text it prints). A ROM without tables there has no sites (n 0, sums 0); all zeros, an image without
  * the data, change nothing either. */
 struct ks_data { u32 tf, data, mod, site_sum, al_sum; u16 site_n, al_n, al_off, pad; u8 tab[]; };
 extern const struct ks_data ks_data;
@@ -1205,7 +1227,11 @@ static COLD int patch_plain(int restart)
 	if (*(volatile u32 *)0x00FFFFE8 != ks_data.site_sum) return -1;
 	for (i = 0; i < m; i++) {
 		b = *p++;
-		if (b < 2) { b |= (u32)(p[0] << 8 | p[1]) << 1; p += 2; }    /* far: the distance in two bytes */
+		if (b < 4) {        /* far: the distance in two bytes, b 2 + long in three (40.068 A4000's first site) */
+			r = b & 2 ? *p++ : 0;
+			b = (b & 1) | (r << 16 | (u32)p[0] << 8 | p[1]) << 1;
+			p += 2;
+		}
 		k += b >> 1;
 		r = w[k] & 0x0FFE;
 		if (CUS_PLAIN(r) && CUS_PLAIN(r + ((b & 1) << 1))) { w[k] = (u16)(w[k] - 0x1000); n++; }
@@ -2208,7 +2234,7 @@ static COLD void boot_settings(void)
 	puts_(", fast RAM "); if (fast_limit == 0xFFFFFFFF) puts_("all"); else { dec_(fast_limit >> 10); puts_(" KB max"); }
 	puts_(rtg_off ? ", P96 Mac.card off" : ", P96 Mac.card on"); puts_(", joystick layer ");
 	puts_(joy_on ? "on" : "off"); puts_(", layout "); puts_(joy_layout == 2 ? "CD32" : joy_layout == 1 ? "2 Buttons" : "1 Button");
-	puts_(render_div == 2 ? ", display every second frame" : ", display every frame");
+	puts_(render_div == UPD_AUTO ? ", display updates automatic" : render_div == 2 ? ", display every second frame" : ", display every frame");
 	/* Paula level (HWX, autocfg.h), handed over by stage 2 and set by the Early Startup Control */
 	{
 		static const char *const pl_name[4] = { "Disabled", "Minimum", "Standard", "Maximum" };
@@ -2241,7 +2267,7 @@ COLD void vecs_init(void)
 	u32 i;
 	if (have_hw) {
 		fb = HWINFO[3]; fbrow = HWINFO[4]; fbw = HWINFO[5]; fbh = HWINFO[6]; fbdepth = HWINFO[7];
-		render_div = HWINFO[14] == 2 ? 2 : 1; clut_mode = (int)HWINFO[15];   /* Display Updates (bootcfg.h) */
+		render_div = HWINFO[14] == 2 || HWINFO[14] == UPD_AUTO ? HWINFO[14] : 1; clut_mode = (int)HWINFO[15];   /* Display Updates (bootcfg.h) */
 		ram_size = HWINFO[12];
 		if (HWINFO[24] >= 1 && HWINFO[24] <= MAXCK)
 			for (i = 0; i < HWINFO[24]; i++) ck_add(HWINFO[25 + 2 * i], HWINFO[26 + 2 * i]);
@@ -2287,6 +2313,7 @@ COLD void vecs_init(void)
 	RTGINFO[12] = RTGINFO[11] ? MREC->p96 : 0;
 	RTGINFO[13] = 0; RTGINFO[14] = 0;
 	RTGINFO[VS_SLOT] = 0;                 /* Mac.card's virtual hardware sprite: none until its InitCard (../vsprite.h) */
+	RTGINFO[VS_CLUT] = 0;                 /* Mac.card's CLUT: none until its InitCard (status overlay, ovl_rtg) */
 	M16_OFF = 0;                          /* RTGINFO[16]: MOVE16 on (move16.h; diag.h D_MOVE16) */
 	dx_fill();
 	RTGINFO[DX_SLOT] = (u32)&dx_tab;      /* diagnostic table (diag.h) */
@@ -2568,6 +2595,7 @@ static u32 exec_alloc(u32 size, u32 req)
 	register u32 d1 __asm__("d1") = req;
 	register u32 a6 __asm__("a6") = *(volatile u32 *)4;
 	__asm__ volatile("jsr -198(%%a6)" : "+d"(d0), "+d"(d1) : "a"(a6) : "a0", "a1", "memory", "cc");
+	own_add(d0, size);                       /* the cartridge's own: in no save state (sav.c) */
 	return d0;
 }
 static COLD void rnd_alloc(void)
@@ -3694,8 +3722,7 @@ static __attribute__((noinline)) void map8(u8 *p, int n, const u8 *t) { for (; n
  * Kickstart's topaz 8, read from the ROM where fontgen.py found them (ks_data tf, data, mod; none with another image
  * or without the data); background
  * the frame's colour 0, text the colour farthest from it (the CLUT's when it holds the Amiga palette). Only the cells
- * whose character changed are drawn, all of them after a fill of the rows. Not over an RTG display (vecs_render
- * returns before). */
+ * whose character changed are drawn, all of them after a fill of the rows. On an RTG display: ovl_rtg. */
 #define OVL_H 10
 volatile u8 ovl_on;
 static const char ovl_tpl[] = "Lost ticks #####  Render ##/s ##### us  Traps ######/s  DF# ##  SCSI #";
@@ -3703,10 +3730,11 @@ static char ovl_txt[sizeof ovl_tpl];
 extern volatile u32 scsi_act;
 u32 fd_lamp(void) __attribute__((weak));
 static u32 lum(u32 c) { return ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255); }
-static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
+/* the line into the OVL_H rows from ra: background bg, text fg (pixels) */
+static __attribute__((noinline, optimize("Os"))) void ovl_put(u32 ra, u32 bg, u32 fg)
 {
 	static u32 t_fr, t_lost, t_clk, t_rn, t_wf, t_scsi, s_till, last_fg, last_bg, v[7];
-	u32 i, j, m, x, r, g, fg, fl = fd_lamp ? fd_lamp() : 0, ra = fb + rlim * fbrow;
+	u32 i, j, m, x, r, g, fl = fd_lamp ? fd_lamp() : 0;
 	char t[sizeof ovl_tpl];
 	const u8 *fd = (const u8 *)ks_data.data;
 	if (!fd || *(volatile u32 *)(ks_data.tf + 34) != (u32)fd) return;   /* tf_CharData: another Kickstart image */
@@ -3735,10 +3763,6 @@ static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 		i = r - 1;
 	}
 	t[i] = 0;
-	if (clut_direct) {                                   /* pixels are CLUT indexes: the entry farthest from entry 0 */
-		u32 b = lum(clut_cur[0]), best = 0;
-		for (i = fg = 0; i < 256; i++) { x = lum(clut_cur[i]); x = x > b ? x - b : b - x; if (x > best) { best = x; fg = i; } }
-	} else fg = pix24(lum(bg24) > 383 ? 0 : 0xFFFFFF);
 	if (fg != last_fg || bg != last_bg) { last_fg = fg; last_bg = bg; ovl_dirty = 1; }
 	for (i = 0; t[i] && i < fbw / 8 - 1; i++) {
 		if (!ovl_dirty && t[i] == ovl_txt[i]) continue;
@@ -3749,6 +3773,42 @@ static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 		}
 	}
 	ovl_dirty = 0;
+}
+static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
+{
+	u32 i, x, fg;
+	if (clut_direct) {                                   /* pixels are CLUT indexes: the entry farthest from entry 0 */
+		u32 b = lum(clut_cur[0]), best = 0;
+		for (i = fg = 0; i < 256; i++) { x = lum(clut_cur[i]); x = x > b ? x - b : b - x; if (x > best) { best = x; fg = i; } }
+	} else fg = pix24(lum(bg24) > 383 ? 0 : 0xFFFFFF);
+	ovl_put(fb + rlim * fbrow, bg, fg);
+}
+/* On an RTG display with the board memory in system RAM (chip.c rtg_shadow copies the bitmap in front into the video
+ * RAM): the line drawn into the video RAM's bottom OVL_H rows after the copy, those rows filled and the line drawn
+ * whole when the overlay comes, the copy or the pointer wrote into them (top: the end of the bitmap bytes it wrote,
+ * rtg_shadow) or the background changed; put back from the bitmap (chip.c rtg_rows, the pointer with it) when it
+ * goes. Background the screen's colour 0 (Mac.card's CLUT, RTGINFO[VS_CLUT]): at 8 bits index 0 and the text the
+ * entry farthest from it, at 16 and 32 bits black or white against it. full: the RTG display switched in. With the
+ * video RAM alone, where the bitmap is the video RAM, none. */
+static __attribute__((noinline, optimize("Os"))) void ovl_rtg(u32 top, int full)
+{
+	static u8 shown;
+	static u32 lbg;
+	const u8 *c = (const u8 *)RTGINFO[VS_CLUT];
+	u32 y0 = fbh - OVL_H, src = RTGINFO[13], i, x, b, bg, fg;
+	if (full) shown = 0;
+	if (!ovl_on) { if (shown) { rtg_rows(y0, fbh); shown = 0; } return; }
+	if (!RTGINFO[11] || !src || !c) return;
+	b = (u32)c[0] << 16 | (u32)c[1] << 8 | c[2];
+	if (fbdepth == 8) {
+		u32 l0 = c[0] + c[1] + c[2], best = 0;
+		for (i = bg = fg = 0; i < 256; i++) { x = c[3 * i] + c[3 * i + 1] + c[3 * i + 2]; x = x > l0 ? x - l0 : l0 - x; if (x > best) { best = x; fg = i; } }
+	} else { bg = pix24(b); fg = pix24(lum(b) > 383 ? 0 : 0xFFFFFF); }
+	if (!shown || bg != lbg || top > src + y0 * fbrow) {
+		for (i = y0; i < fbh; i++) fill_span(fb + i * fbrow, 0, fbw, bg);
+		ovl_dirty = 1; shown = 1; lbg = bg;
+	}
+	ovl_put(fb + y0 * fbrow, bg, fg);
 }
 
 #ifndef RELEASE
@@ -3827,7 +3887,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * when it is switched back out, force one full redraw (background fill and CLUT included). */
 	{
 		static u32 rtg_was;
-		if (RTGINFO[6]) { rtg_shadow(!rtg_was); rtg_was = 1; rec_ok = 0; render_line = 0; return; }
+		if (RTGINFO[6]) { ovl_rtg(rtg_shadow(!rtg_was), !rtg_was); rtg_was = 1; rec_ok = 0; render_line = 0; return; }
 		if (rtg_was) { rtg_was = 0; last_sig = 0; lastbg = 0xffffffff; clut_valid = 0; }   /* new signature -> full redraw */
 	}
 	/* the status overlay switched on or off: the screen filled with the background (also rows the picture leaves, which
@@ -4127,9 +4187,13 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (w <= 0) { for (p = 0; p < (u32)planes; p++) pt[p] += (p & 1) ? adv2 : adv1; continue; }
 		if (vfirst < 0) {
 			LLAP(RP_LMAP);
-			/* Non-interlaced: stretch the display window to the full Mac screen height (PAL 256 ->
-			 * 480 lines: also the right aspect for 1:2 hires pixels on a 4:3 screen). Interlaced:
-			 * 2 x the field lines; 1:1 and centred when they fit (NTSC 400 in 480), else scaled. */
+			/* Non-interlaced: the lines at the height of the normal display's lines, the normal display (PAL lines
+			 * $2C-$12B, NTSC $2C-$F3: HRM hard_3 "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1) on
+			 * the full Mac screen height (PAL 256 -> 480 rows: also the right aspect for 1:2 hires pixels on a 4:3
+			 * screen), widened to a window that reaches outside it; a shorter window is a band at its own place,
+			 * the rest of the screen the border colour (an intuition alert of 52 lines at $2C: the top 97 rows), as
+			 * on the Amiga's monitor. A variable beam (VARBEAMEN): the window on the full height. Interlaced: 2 x the
+			 * field lines; 1:1 and centred when they fit (NTSC 400 in 480), else scaled. */
 			vfirst = (int)y; hfirst = vstop - vstart;
 			/* a frame of several display windows (Gloom: a 5-line bar whose DIWHIGH ends it at line
 			 * $23, then its view from line $2A): the span of the lines that show bitplanes */
@@ -4140,6 +4204,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			ys = lace_frame ? 2 : 1;
 			hl = (firstp >= 0 && lastp >= firstp) ? lastp - firstp + 1 : hfirst;
 			oy = (lace_frame && 2 * hl <= (int)fbh) ? ((int)fbh - 2 * hl) / 2 : -1;
+			if (!lace_frame && !beam_var) {
+				int nh = 0x2C + (beam_pal ? 256 : 200), lo = vfirst < 0x2C ? vfirst : 0x2C;
+				if (vfirst + hfirst > nh) nh = vfirst + hfirst;
+				vfirst = lo; hfirst = nh - lo;
+			}
 			if (pass) {
 			{ static int last_oy = -2; if (oy != last_oy) { last_oy = oy; fill_px(bgpx); full = 1; } }   /* bars: no leftovers */
 			if (mb) mq = pg_frame(rsg, sig_add(sig, (u32)shf + 1), cs, full);    /* the lines look at their pages (mq) */
@@ -4434,7 +4503,7 @@ static const struct dx_ent dx_vecs[] = {
 #ifdef RNDLAPS
 	DX_V(D_RND_LPARTS, rnd_lparts, DG_RENDER),
 #endif
-	{ D_MOVE16, 4, 1, (unsigned int)&M16_OFF, 0, DG_RENDER }, DX_V(D_RENDER_DIV, render_div, DG_RENDER), DX_V(D_CLUT_MODE, clut_mode, DG_RENDER),
+	{ D_MOVE16, 4, 1, (unsigned int)&M16_OFF, 0, DG_RENDER }, DX_V(D_RENDER_DIV, render_div, DG_RENDER), DX_V(D_RENDER_CUR, render_cur, DG_RENDER), DX_V(D_CLUT_MODE, clut_mode, DG_RENDER),
 	DX_V(D_CLUT_OWN, clut_own, DG_RENDER), DX_V(D_CLUT_DIRECT, clut_direct, DG_RENDER), DX_V(D_FB, fb, DG_RENDER),
 	DX_V(D_FBROW, fbrow, DG_RENDER), DX_V(D_FBW, fbw, DG_RENDER), DX_V(D_FBH, fbh, DG_RENDER), DX_V(D_FBDEPTH, fbdepth, DG_RENDER),
 	DX_V(D_COP_C2, cop_c2, DG_RENDER), DX_V(D_LASTCOP, lastcop, DG_RENDER), DX_V(D_LASTC2, lastc2, DG_RENDER),
@@ -4472,3 +4541,20 @@ static void dx_fill(void)
 	dx_tab.part[4] = dx_part_serial; dx_tab.part[5] = dx_part_adb; dx_tab.part[6] = dx_part_scsi;
 	dx_tab.nparts = 7; dx_tab.version = DX_VERSION; dx_tab.magic = DX_MAGIC;
 }
+
+/* save states (sav.c; docs/cartridge.md "Save states"): the CIAs' state beside their cells (timers' latches and counts,
+ * TODs and their read latch, the pending and masked ICR flags and their delivery), the beam and the copper's place in
+ * the frame (the parsed moves are not kept: ci_lc tells which list they came from) */
+#define SV(id, f, v) { id, f, sizeof(v), (const void *)&(v) }
+const struct sv_ent sv_vecs[] = {
+	SV(0x30, SVF_LIVE, ta_a), SV(0x31, SVF_LIVE, tb_a), SV(0x32, SVF_LIVE, ta_b), SV(0x33, SVF_LIVE, tb_b),
+	SV(0x34, SVF_LIVE, tod), SV(0x35, SVF_LIVE, tod_lat), SV(0x36, SVF_LIVE, toda_acc), SV(0x37, SVF_LIVE, pend_a),
+	SV(0x38, SVF_LIVE, pend_b), SV(0x39, 0, mask_a), SV(0x3A, 0, mask_b), SV(0x3B, 0, lastw_a), SV(0x3C, 0, lastw_b),
+	SV(0x3D, SVF_LIVE, deliv_a), SV(0x3E, SVF_LIVE, deliv_b), SV(0x3F, SVF_LIVE, icr_taken_a), SV(0x40, SVF_LIVE, icr_taken_b),
+	SV(0x41, SVF_LIVE, cia_acc),
+	SV(0x48, SVF_LIVE, vpos_c), SV(0x49, SVF_LIVE, t2_acc), SV(0x4A, 0, beam_lq), SV(0x4B, 0, beam_hcc), SV(0x4C, 0, beam_lines),
+	SV(0x4D, SVF_LIVE, frame_lines), SV(0x4E, 0, beam_pal), SV(0x4F, 0, beam_var), SV(0x50, 0, beam_long),
+	SV(0x51, SVF_LIVE, vbl_n), SV(0x52, SVF_LIVE, vbl_pend), SV(0x53, SVF_LIVE, lof),
+	SV(0x54, 0, ci_lc), SV(0x55, 0, ci_n), SV(0x56, SVF_LIVE, ci_next), SV(0x57, SVF_LIVE, ci_frame), SV(0x58, SVF_LIVE, ci_cw),
+	{ 0 }
+};

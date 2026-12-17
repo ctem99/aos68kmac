@@ -49,7 +49,7 @@ void cfg_hwinfo(const struct cfg *c, int src, u32 *hw)
 	hw[41] = c->disp;
 	hw[17] |= (((c->mach >> 4) & 7) << 20) | ((c->mach & 0xF) << 24);   /* CPU Caches: HWX[6] (stage2.c) */
 	hw[17] |= ((c->mach >> 13) & 7) << 29;          /* chip RAM size (memmap.h mm_chip_bytes) */
-	hw[14] = c->mach & CFG_UPD2 ? 2 : 1;            /* Display Updates: the render divisor */
+	hw[14] = c->autom & AUTO_UPDATES ? UPD_AUTO : c->mach & CFG_UPD2 ? 2 : 1;   /* Display Updates: the render divisor, or Automatic */
 }
 
 /* One logical block of the boot drive: READ(10)/WRITE(10), a CHECK CONDITION (a unit attention) sent again. */
