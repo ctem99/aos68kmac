@@ -4,7 +4,8 @@
  * the beam registers and samples the beam (measure: CIA-B TOD, which counts one per line, the line from VPOSR and
  * VHPOSR, INTREQR) for 2-4 s of timer.device's E-clock (ReadEClock) from the second new frame on, and prints
  * "[beamtest] <phase>: E-clock E of Q Hz, lines T in N new frames, VERTB V, highest line M". Phases:
- *   pal     BEAMCON0 $0020: 312 lines
+ *   pal     BEAMCON0 $0020: 313 lines (a long field: VPOSR LOF set, as graphics keeps it without LACE; cart/vecs.c
+ *           beam_set)
  *   ms      the 3.1 Multiscan driver's totals ([V40] workbench/monitors/multiscan.h, kickstart/graphics/
  *           monitor.h:105-106): BEAMCON0 $1B88, HTOTAL 113 (VGA_COLORCLOCKS), VTOTAL 524 (VGA_TOTAL_ROWS): 525
  *           lines of 114 colour clocks; with a copper list that waits past line 255 (WAIT $FF,$DF) for line $40
@@ -20,9 +21,9 @@
  *           line M", then the left mouse button (CIA-A PRA bit 6) pressed and let go, or 60 s of E-clock:
  *           "[beamtest] hires480: button" or "...: no button" (tests/run.py takes the Mac screen in between)
  *   hires400  the same with the stop at line 420 (DIWSTOP $A4C1): 400 lines, shown 1:1 in the middle of 480 rows
- *   ntsc    BEAMCON0 $0000 (PAL bit clear): 262 lines (hard_2 "Vertical Beam Position")
+ *   ntsc    BEAMCON0 $0000 (PAL bit clear): 263 lines (a long field; hard_2 "Vertical Beam Position": 262, 263)
  *   lace    the same with BPLCON0 LACE: 263 (a long field; the port's VPOSR LOF stays set off VBR 0)
- *   back    BEAMCON0 $0020, HTOTAL, VTOTAL, BPLCON0 and the copper list as they were: 312 lines
+ *   back    BEAMCON0 $0020, HTOTAL, VTOTAL, BPLCON0 and the copper list as they were: 313 lines
  * Then BEAMCON0, DMACON, INTENA as found, Permit, the old View, "[beamtest] done".
  * Before those, the beam the system itself sets, measured as found (no register written; VERTB taken by graphics'
  * vertical blank server as always), each with "[beamtest] <phase>: monitor <name of the View's MonitorSpec>,
@@ -227,7 +228,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	c = cop;
 	*c++ = 0x100; *c++ = 0x0200; *c++ = 0x180; *c++ = 0x0000;
 	*c++ = 0xFFDF; *c++ = 0xFFFE;                         /* late on line 255: the next WAIT counts from 256 */
-	*c++ = 0x4007; *c++ = 0xFFFE;                         /* line $140 = 320, past PAL's 312 */
+	*c++ = 0x4007; *c++ = 0xFFFE;                         /* line $140 = 320, past PAL's 313 */
 	*c++ = 0x09C; *c++ = 0x8010;                          /* INTREQ: COPER */
 	*c++ = 0xFFFF; *c++ = 0xFFFE;
 	bc = CUST(0x1DC); ht = CUST(0x1C0); vt = CUST(0x1C8); con0 = CUST(0x100);   /* the port's cells hold them */
@@ -235,11 +236,11 @@ __attribute__((section(".text.entry"))) int _start(void)
 	p = hex4(str(p, ", DisplayFlags $"), *(u16 *)((u8 *)gfx + 206));       /* gb_DisplayFlags: PAL 4, NTSC 1, GENLOC 2 */
 	p = hex4(str(p, ", system_bplcon0 $"), *(u16 *)((u8 *)gfx + 164));     /* gb_system_bplcon0: ERSY 2, GAUD $100 */
 	p = str(p, "\n"); *p = 0; say(b);
-	measure_found(exec, gfx, "wb", 3, 262);
+	measure_found(exec, gfx, "wb", 3, 263);
 	scr = (void *)lib(ib, -612, 0, 0, 0, tags);           /* OpenScreenTagList: in front */
 	if (scr) {
 		wait_tof(gfx); wait_tof(gfx); wait_tof(gfx);
-		measure_found(exec, gfx, "chip", 3, 312);
+		measure_found(exec, gfx, "chip", 3, 313);
 		lib(ib, -66, 0, 0, scr, 0);                       /* CloseScreen */
 		wait_tof(gfx); wait_tof(gfx);
 	} else say("[beamtest] chip: no screen\n");
@@ -252,7 +253,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	CUST(0x09A) = 0x0030;                                 /* VERTB and COPER off: polled */
 	CUST(0x096) = 0x8280;                                 /* DMAEN, COPEN: the copper on, whatever the display had */
 	CUST(0x1DC) = 0x0020;                                 /* PAL (what LoadView left may differ: a View's monitor) */
-	measure("pal", 4, 312);
+	measure("pal", 4, 313);
 	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
 	CUST(0x1C0) = 113; CUST(0x1C8) = 524; CUST(0x1DC) = 0x1B88;
 	cop_in = cop_out = cop_x = 0;
@@ -291,13 +292,13 @@ __attribute__((section(".text.entry"))) int _start(void)
 		CUST(0x096) = (u16)(0x8000 | (dmacon & 0x0120)); CUST(0x096) = (u16)(0x0120 & ~dmacon);   /* as found */
 	} else say("[beamtest] hires480: no memory\n");
 	CUST(0x1DC) = 0x0000;
-	measure("ntsc", 4, 262);
+	measure("ntsc", 4, 263);
 	CUST(0x100) = (u16)(con0 | 0x0004);
 	measure("lace", 4, 263);
 	CUST(0x100) = con0;
 	CUST(0x1C0) = ht; CUST(0x1C8) = vt; CUST(0x1DC) = 0x0020;
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;    /* gb_copinit */
-	measure("back", 2, 312);
+	measure("back", 2, 313);
 	CUST(0x1DC) = bc;                                     /* as found */
 	CUST(0x096) = (u16)(0x0280 & ~dmacon);
 	CUST(0x09C) = 0x0030;

@@ -1719,6 +1719,10 @@ enum {
 	/* CN9: program records (diag.h D_RECORDS, struct rc_tab; records.c) */
 	K_RECORDS, S_SET_RECORDS, S_H_REC, S_RC_O, S_RC_NONE, S_RC_TAB, S_RC_R_MAGIC, S_RC_SUM, S_RC_ENT, S_RC_SET, S_RC_CELL,
 	S_RC_SEP, S_DX_RECORDS, S_RC_REC1, S_RC_RECN, S_RC_LINE1, S_RC_LINEN,
+	/* a record's c2p routine (C2P=, cart/diag.h struct rc_c2p) */
+	S_RC_C2P, S_RC_HEX, S_RC_REG, S_RC_PLIST, S_RC_NUM, S_RC_SIZE, S_RC_CTXPC, S_RC_CTXR, S_RC_OFS, S_RC_VAL, S_RC_VALW,
+	S_RC_SHL, S_RC_IF, S_RC_WIDE, S_RC_TALL, S_RC_CHUNKY, S_RC_PLANES, S_RC_STEP, S_RC_DEPTH, S_RC_CHUNKROW, S_RC_PLANEROW, S_RC_RECORDS,
+	S_RC_WIDTH, S_RC_ROWS, S_RC_OFFSET, S_RC_DISPLACED, S_RC_C2P_BAD,
 	/* CN4 first: the render's parts (diag.h D_RND_PART, D_RND_PARTN, D_RND_LPARTS; SPEED's unchanged frames) */
 	S_DX_RND_PART, S_DX_RND_PARTN, S_DX_RND_LPARTS, S_SPK_P_COPPER, S_SPK_P_SIG, S_SPK_P_SETUP, S_SPK_P_LOOP, S_SPK_P_END,
 	S_SPK_P_NEST, S_SP_RNDPARTS, S_SPK_P_LEND, S_SPK_P_LSPR, S_SPK_P_LLAY, S_SPK_P_LMAP, S_SPK_P_LFIRST, S_SPK_P_LDIRTY,
@@ -1732,6 +1736,8 @@ enum {
 	S_SP_CS_REGH, S_SP_CS_REG, S_SP_CS_H, S_SP_CS_SITE, S_SP_CS_VAL,
 	/* CN11: Display Updates Automatic (diag.h D_RENDER_CUR) */
 	S_DX_RENDER_CUR,
+	/* CN3: NTSC chip set (diag.h D_NTSC) */
+	S_DX_NTSC,
 	/* CN2: the renderer over a programmed beam (SPEED's 640 x 480 frame on a 525-line beam, rnd_beam) */
 	S_SPM_BEAM, S_SP_R_NOECS,
 	S__COUNT
