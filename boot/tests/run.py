@@ -177,6 +177,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              three as written; the takeover: bench/vbrtest as C:WHDLoad given a Slave that has a record, and as
              C:vbrtest (a command name that has one): the record's values in the cells during VBR 0, the boot's
              after the return; a second LoadRecords from S:User-Startup replaces the table
+  whdload    bench: WHDLoad 20.1 with its requesters (no NoReq) from S:User-Startup for Turrican 3 and Zool 2
+             (WHDownload packages): the splash window on the Workbench screen opened for it = tests/ref/whdload_*
+             (title bar included), Return starts the game (takeover, chip set display), F10 back to the Workbench
 """
 import argparse, collections, hashlib, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
@@ -1592,6 +1595,73 @@ def t_vbr0(args, d):
         no_bad(q)
         use = istack_use(q)
     return 'MOVEC rerouted, VBR read 0, trap on a page-0 stack taken, A-line word passed on' + (', interrupt stack deepest %d bytes' % use if use is not None else '')
+
+
+WHDLOAD_LHA = os.environ.get('WHDLOAD_LHA', '/Volumes/osport/resources/soft/amigaos/m68k/WHDLoad/WHDLoad_20.1_usr.lha')
+WHDOWNLOAD = os.environ.get('WHDOWNLOAD', '/Volumes/osport/resources/soft/amigaos/m68k/WHDownload')
+WHD_GAMES = [('Turrican3', 'T/Turrican3_v1.5_2633.lha'), ('Zool2', 'Z/Zool2_v1.0_1111.lha')]   # analysis/gap-plan.md G9
+
+
+def whd_splash(img):
+    """pixels of WHDLoad's splash window (its blue, $5577AA with the Workbench palette) in the middle of the screen"""
+    w, h, px = img
+    return sum(1 for y in range(190, 290, 2) for x in range(190, 450, 2) if px[3 * (y * w + x):3 * (y * w + x) + 3] == b'\x55\x77\xaa')
+
+
+def t_whdload(args, d):
+    """WHDLoad 20.1 with its requesters (no NoReq) from S:User-Startup, before LoadWB, for Turrican 3 and Zool 2 (WHDownload
+    packages): its splash window opens the Workbench screen; SplashDelay=-1 keeps it open until answered. The screen
+    with the splash = tests/ref/whdload_<game>.ppm.gz, the title bar included (rtg.library re-placed the screen's
+    bitmap at its first display and filled it from a RAM copy it had never written: the title bar was old memory,
+    p96/card.c width_fit); Return answers it; the takeover (VBR 0 virtual) and the chip set display follow; F10 quits
+    and the Workbench screen comes back; no [alert]/[exc]"""
+    t = os.path.join(d, 'x')
+    os.makedirs(t, exist_ok=True)
+    sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad', 'WHDLoad/S/WHDLoad.prefs'])
+    whd = os.path.join(t, 'WHDLoad', 'C', 'WHDLoad')
+    pin = [s for p, s, _ in PIN.VOLUME if p == 'C/WHDLoad'][0]
+    check(PIN.sha256(whd) == pin, 'Not the pinned WHDLoad: %s' % whd)
+    hdf = prep_hdf(args, d, [(whd, 'c/WHDLoad'), (os.path.join(t, 'WHDLoad', 'S', 'WHDLoad.prefs'), 's/WHDLoad.prefs')])
+    sh([XDF, hdf, 'makedir', 'Games'])
+    for g, arc in WHD_GAMES:
+        sh(['lha', 'xqw=' + t, os.path.join(WHDOWNLOAD, arc)])
+        sh([XDF, hdf, 'write', os.path.join(t, g), 'Games/' + g])
+    sh(PY + [os.path.join(BOOT, 'amiga', 'whdload.py'), hdf])
+    res = []
+    for g, _ in WHD_GAMES:
+        gd = os.path.join(d, g)
+        os.makedirs(gd, exist_ok=True)
+        us = os.path.join(gd, 'User-Startup')
+        with open(us, 'w') as f: f.write('cd SYS:Games/%s\nWHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=-1\n' % (g, g))
+        subprocess.run([XDF, hdf, 'delete', 's/User-Startup'], capture_output=True)   # none on the test volume
+        sh([XDF, hdf, 'write', us, 's/User-Startup'])
+        with Q.Qemu('whdload', gd, bench_args(hdf), bios=False, console='A') as q:
+            end, n = time.time() + 150, 0
+            while time.time() < end and q.alive():
+                time.sleep(2)
+                n = whd_splash(q.screendump(os.path.join(gd, 'wait.ppm')))
+                if n > 1000: break
+            check(n > 1000, 'Not shown: the splash window of %s (%d of its pixels)' % (g, n))
+            time.sleep(2)
+            scr = screen_check(args, q, gd, 'whdload_' + g.lower(), top=0)
+            at = len(q.log())
+            q.sendkey('ret')
+            check(q.wait_log(r'\[vecs\] VBR 0 virtual', 60, start=at), 'Not taken over after Return: %s' % g)
+            check(q.wait_log(r'SetSwitch off', 5, start=at), 'Not switched to the chip set display: %s' % g)
+            end = time.time() + 40
+            while time.time() < end:                 # the game's first picture (a black screen until then)
+                time.sleep(2)
+                img = q.screendump(os.path.join(gd, 'game.ppm'))
+                if whd_splash(img) < 100 and Q.colours(img) > 4: break
+            check(whd_splash(img) < 100 and Q.colours(img) > 4, 'Not the game\'s picture after the takeover: %s (%d colours)' % (g, Q.colours(img)))
+            at = len(q.log())
+            q.sendkey('f10')
+            check(q.wait_log(r'SetSwitch on, restored bm', 60, start=at), 'Not back on the Workbench screen after F10: %s' % g)
+            time.sleep(3)
+            no_bad(q)
+        res.append('%s splash %s, game after Return, F10 back' % (g, scr))
+    os.remove(hdf)
+    return '; '.join(res)
 
 
 def t_beam(args, d):
@@ -3620,7 +3690,8 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol),
          ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('beam', 'bench', t_beam), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
-         ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records)]
+         ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
+         ('whdload', 'bench', t_whdload)]
 
 
 def main():
