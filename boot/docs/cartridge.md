@@ -61,7 +61,7 @@ the cartridge takes from the ROM, the two site tables above and where topaz 8 li
 copy of the cartridge, in its ROM data area (cart/link.ld ks_data, 480 bytes, zeros in cart.bin; the cartridge's
 header names its start and end at $F00012, cart.S ks_data_slot). Stage 2 copies it into the block with the cartridge;
 cart/vecs.c reads it as struct ks_data. The -kernel bench (out/vecs.elf), which has no payload, links in the same
-bytes (mkimage.py --romdata, cart/link_kernel.ld). 40.063 takes 470 of the 480 bytes; a ROM whose tables do not fit
+bytes (mkimage.py --romdata, cart/link_kernel.ld). 40.063 and 40.068 A1200 take 472 of the 480 bytes each; a ROM whose tables do not fit
 stops mkimage.py.
 
 Blitter: a blit runs inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU time.
@@ -135,6 +135,10 @@ table", at address 0 as on a 68000.
   reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe
   SPEED's hires HAM8 scrolling frame 31085-35429 or 93817-97023 us at 56-128 MB). Since, 31007-31092 us at
   56-128 MB, and every render of a line scroll is reused in every mode (a record of each render's reuse decision).
+  On VBR 0 a render that ran into the next frame, with the beam (VPOSR, VHPOSR) read by the program since the render
+  before, leaves that frame undrawn (cart/vecs.c beam_rd): the renders start at the same line each frame, so one of
+  nearly a frame left a program that polls the beam with its interrupts off the same few lines every frame (WHDLoad
+  20.1's takeover waits for V8 set, then clear: it saw lines 29-40 only and waited for ever, test whdload_wbs).
 - The beam (cart/vecs.c beam_set; HRM Appendix C "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"): PAL,
   312 lines of 227 colour clocks, 50 VIA clocks a line (50.2 Hz), unless an ECS or AGA Agnus is presented and
   BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL bit clear gives NTSC's 262
