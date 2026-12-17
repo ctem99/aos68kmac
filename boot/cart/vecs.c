@@ -3865,7 +3865,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u8 *raw = (u8 *)raw32;
 	static u32 last_ssig, scan_ssig;
 	static int rec_ok, lr_cur, lmap[6];        /* Scrolling (scr_move): records of the last recorded frame, which; its row mapping */
-	u32 nev, e = 0, y, p, i, cop = COP_LC(), pt[8], sig = 2166136261u, esig = 2166136261u, ssig, kk = 0;
+	u32 nev, e = 0, nxe = 0, y, p, i, cop = COP_LC(), pt[8], sig = 2166136261u, esig = 2166136261u, ssig, kk = 0;
 	u32 dlo[32], dhi[32], bgpx;
 	const u32 *lp;
 	struct lrec *lw;
@@ -4082,11 +4082,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (pass = sc ? 0 : 1; pass < 2; pass++) {
 	lw = rsg && (!pass || full) ? rsg->lr[lr_cur] : 0;          /* the lines recorded: a reused frame, a full redraw */
 	if (lw) { recd = 1; for (y = 0; y < 312; y++) lw[y].f = 0; }
-	kd = 1; scx = lw || sc; pfl = pass; pfq = 0;
+	kd = 1; scx = lw || sc; pfl = pass; pfq = 0; nxe = 0;
 	for (y = 0; y < 312; y++) {
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
 		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
 		u32 lsig;
+		if (y >= nxe) {                                  /* the copper's moves of this line (nxe: the next one's line) */
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
 			u16 reg = ev[e].reg;
@@ -4104,8 +4105,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			else if (reg == 0x096) dmac = (ev[e].val & 0x8000) ? (u16)(dmac | (ev[e].val & 0x7FFF)) : (u16)(dmac & ~ev[e].val);
 			e++;
 		}
+		nxe = e < nev ? ev[e].line : 0xFFFF;
+		}
 		LLAP(RP_LEND);
-		sm = pass ? spr_dma((int)y, (dmac & 0x0220) == 0x0220) : 0;          /* DMACON DMAEN + SPREN */
+		sm = pass ? spr_dmaq(y, (dmac & 0x0220) == 0x0220) : 0;          /* DMACON DMAEN + SPREN */
 		LLAP(RP_LSPR);
 		if (!lay) {
 			/* the line's layout from the registers: it holds until the copper's next write */
@@ -4184,7 +4187,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		LLAP(RP_LLAY);
 		if ((int)y < vstart || (int)y >= vstop || lay == 2) continue;
-		if (w <= 0) { for (p = 0; p < (u32)planes; p++) pt[p] += (p & 1) ? adv2 : adv1; continue; }
+		if (w <= 0) goto next;
 		if (vfirst < 0) {
 			LLAP(RP_LMAP);
 			/* Non-interlaced: the lines at the height of the normal display's lines, the normal display (PAL lines
@@ -4313,6 +4316,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * spr_arms "Sprite start always has 1 lores pixel delay") */
 			x0 = (hstart - 1) * 4 + cut * (4 >> res);
 			en = ((clx >> 6) & 63) | (chip_aga ? (clx2 & 0xC0) : 0);
+			/* gone through for the sprites' collisions alone, with no plane enabled: kept for the program's first read of
+			 * CLXDAT (sprite.c "Collisions on demand"); bit 0, every pixel matching, as below */
+			if (!out && !pfq && !en && spr_later(sm, w, g0, g1, x0, res, pw, clx, eshr)) { spr_clx |= 1; nh = 0; }
 			/* OCS/ECS, single playfield, 5 or more planes, PF2P 5-7: a pixel with plane 5 set shows
 			 * colour 16 (WinUAE drawing.cpp decode_denise_specials, "SWIV" scoreboard) */
 			swiv = !chip_aga && !dpf && !ham && planes >= 5 && ((c2 >> 3) & 7) >= 5;
@@ -4443,7 +4449,18 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		if (band && out) { rnd_bandclk += clk_since(tb, kb); rnd_bandrows += (u32)(rowe - row); }
 	next:
-		for (p = 0; p < (u32)planes; p++) pt[p] += (p & 1) ? adv2 : adv1;
+		/* the plane pointers moved on by a line: the odd planes (pt[0], pt[2], ...) by adv1, the even ones by adv2 */
+		switch (planes) {
+		case 8: pt[7] += adv2; /* fall through */
+		case 7: pt[6] += adv1; /* fall through */
+		case 6: pt[5] += adv2; /* fall through */
+		case 5: pt[4] += adv1; /* fall through */
+		case 4: pt[3] += adv2; /* fall through */
+		case 3: pt[2] += adv1; /* fall through */
+		case 2: pt[1] += adv2; /* fall through */
+		case 1: pt[0] += adv1; /* fall through */
+		default: break;
+		}
 	}
 	if (!pass) {
 		/* the rows moved under the same row mapping (else a full redraw), then the second pass from the frame's start */
