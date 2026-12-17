@@ -139,7 +139,11 @@ clear", traptest 0 of 16).
 
 The qemu helpers (start with -display cocoa, monitor kept busy with 'info status' every 0.3 s,
 screendump and PPM comparison, pointer placement, key and mouse input, log waiting, stop) are in
-tests/qemu.py. A failed test runs once more (--retries); the failed run's
+tests/qemu.py. The tests that open the Early Startup Control press the mouse button as stage 2's countdown
+starts ("taking over in 3 s") and wait for "[vecs] Mac mouse button held at takeover" (run.py menu_button): a
+press after the countdown raced the takeover and the stub's check, and the auto test, which pressed it after
+the "automatic settings" line printed after the countdown, now and then found the menu not opened under host
+load. A failed test runs once more (--retries); the failed run's
 files stay in out/tests/<test>.run1/. A Mac ROM test that still fails with no stage 2 line ("[s2]")
 in any of its serial logs (A.log and B.log, its runs' subfolders included; a test that stops before
 qemu writes one is a FAIL) is reported as START: the Mac ROM did not start the boot image (happy Mac, or a
