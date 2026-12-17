@@ -24,7 +24,8 @@ pinned items first, also in out/tests/pins.txt).
 
 Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.elf):
   wb_rom     rom, single image: Workbench with Mac.card (SetSwitch on), no Alert or exception, screen
-             against tests/ref/wb_rom.ppm.gz, S:Boot.log on the boot partition with the console text
+             against tests/ref/wb_rom.ppm.gz, S:Boot.log on the boot partition with the console text; again
+             with Picasso96 Memory + 1 MB: the status overlay on the RTG Workbench read back, put back whole
   wb_bench   bench: Workbench with Mac.card, no Alert or exception, screen against tests/ref/wb_bench
   menu       rom: Early Startup Control opened with the mouse button held (the menu module read from
              the boot disk first; the capability table as stage 2 and the cartridge filled it); Hardware Options, Picasso96 Disabled,
@@ -160,7 +161,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              across the custom page's start, TAS there on VBR 0 and MOVEM.W of ICR write
              and read the bytes expected; after a
              SERPER write the program goes on (no SCC interrupt storm)
-  windows    bench: bench/wintest: a DIWHIGH bar, then a view in a second window: the view fills the screen;
+  windows    bench: bench/wintest: a DIWHIGH bar, then a view in a second window: the frame's lines on the screen's height, border below the view;
              copper WAITs past line 255 (VP at or below the line passed at once); a window whose stop
              lies below its start (DIWHIGH clears stop H8) open to the line's end; a sprite in such a
              window's closed part hidden, one in its open part shown; copper gradients of
@@ -185,7 +186,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              format error, vectors written at VBR, a program's own level-4 autovector
   lib040     bench: LIBS:68040.library 44.2 of the OS 3.9 CD: its MMU probe answered once, loaded (HWProbe FPU);
              MMULib's 68040.library 47.1 and mmu.library: both refused at InitResident with the alert on screen
-             (its text read back), no 68040.library loaded; the Workbench up in both runs, no Alert or exception
+             (a band of its 52 lines at the top, its text read back), no 68040.library loaded; the Workbench up in both runs, no Alert or exception
   speed      bench with qemu -icount: HWProbe SPEED (tick, trapped writes, blitter, exceptions, flushes,
              VIA, renderer per mode, Mac.card, macscsi.device, Paula mixer per level, Workbench drag and
              drawer, trapped writes per second, write forms (FORCE; all right), reads on VBR 0); every value within 15 % of tests/ref/speed.txt,
@@ -371,18 +372,21 @@ def overlay_text(img):
 
 
 ALERT_H = 52       # cart/vecs.c ires_check: the refusal alert's height in lines (TimedDisplayAlert d1)
+NORMAL_LINES = 256  # the normal PAL display's lines (DIWSTRT $2C81, DIWSTOP $2CC1: HRM hard_3 "Display window") on the
+                    # Mac screen's height; a shorter window is a band of lines at that height (cart/vecs.c vecs_render)
 
 
 def alert_text(img, ys, x0=0x10):
     """the lines of an intuition alert (3.1 alert.c 174-188: 640 x ALERT_H lines, drawBox 6 x 3 thick, topaz 8 at
-    baselines ys from x x0, tf_Baseline 6) read from a screen that shows it at full width, its lines scaled to the
-    screen's height: each line sampled at its middle, cells of 8 x 8 matched against Kickstart's topaz 8 ('?' for no
+    baselines ys from x x0, tf_Baseline 6) read from a screen that shows it at full width, its lines at line $2C
+    (the View's DyOffset) at the top, each at the height of a line of the normal display (NORMAL_LINES on the
+    screen's height): each line sampled at its middle, cells of 8 x 8 matched against Kickstart's topaz 8 ('?' for no
     match); the rest of the box's inside must be its background"""
     sys.path.insert(0, BOOT)
     import fontgen
     font = {tuple(g): chr(0x20 + i) for i, g in reversed(list(enumerate(fontgen.glyphs(open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read()))))}
     w, h, px = img
-    pix = lambda x, y: bytes(px[3 * (int((y + 0.5) * h / ALERT_H) * w + x):][:3])
+    pix = lambda x, y: bytes(px[3 * (int((y + 0.5) * h / NORMAL_LINES) * w + x):][:3])
     bg = pix(6, 3)
     lines, used = [], set()
     for y in ys:
@@ -429,12 +433,58 @@ def name_hits(img):
 
 
 # ---- tests
+def overlay_key(q, on):
+    """the status overlay (cart/vecs.c ovl_draw, adb.c Command + Control + O) switched on or off"""
+    n = len(q.log())
+    q.sendkey('ctrl-meta_l-o')
+    check(q.wait_log(r'\[vecs\] status overlay %s' % ('on' if on else 'off'), 10, start=n), 'Not logged: status overlay %s' % ('on' if on else 'off'))
+
+
+def px_off(a, b, top=12, rows=None):
+    """the pixels (x, y) at which screendumps a and b differ, from row top up to row rows (None: the last)"""
+    w, h, pa = a
+    pb = b[2]
+    e = w * 3 * (rows if rows is not None else h)
+    return [(i // 3 % w, i // 3 // w) for i in range(w * 3 * top, e, 3) if pa[i:i + 3] != pb[i:i + 3]] if a[:2] == b[:2] else [(0, 0)]
+
+
+def wb_rom_ovl(d, img):
+    """the RTG overlay phase of wb_rom: the single image with Picasso96 Memory + 1 MB saved (board memory in system
+    RAM, cart/chip.c rtg_shadow copying the bitmap into the video RAM): on the RTG Workbench the status overlay
+    (Command-Control-O, cart/vecs.c ovl_rtg) read from the screen's bottom OVL_H rows (overlay_text), every pixel above
+    them as before it came, and every pixel as before once it went (put back from the bitmap)"""
+    w = dict(CFG_AUTO)
+    w.update({48: AUTO_ALL & ~0x0800, 51: 0xFF, 52: ~0xFF, 53: 2, 54: ~2})   # autocfg.h AUTO_P96MEM out; HWX[7] 2: + 1 MB
+    settings_block(img, w, CFG_VERSION)
+    with Q.Qemu('wb_rom', d, scsi(0, img)) as q:
+        check(q.wait_log(r'FindCard: [^\n]*board memory in RAM', 120), 'Not found: Mac.card board memory in RAM (Picasso96 Memory + 1 MB)')
+        check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench with + 1 MB (no "SetSwitch on")')
+        time.sleep(15)
+        before = q.screendump(os.path.join(d, 'rtg.ppm'))
+        overlay_key(q, True)
+        time.sleep(2.5)                        # a second's counters in the line
+        shown = q.screendump(os.path.join(d, 'rtg-overlay.ppm'))
+        text = overlay_text(shown)
+        check(OVL_RX.match(text), 'Not read: status overlay line on the RTG Workbench (%r)' % text)
+        off = px_off(before, shown, rows=shown[1] - OVL_H)
+        check(not off, 'Not kept: %d pixels above the overlay changed, first at %s' % (len(off), off[:3]))
+        overlay_key(q, False)
+        time.sleep(1)
+        gone = q.screendump(os.path.join(d, 'rtg-off.ppm'))
+        off = px_off(before, gone)
+        check(not off, 'Not put back: %d pixels differ after the overlay went, first at %s' % (len(off), off[:3]))
+        no_bad(q)
+    return 'RTG overlay (+ 1 MB) "%s", put back whole' % ' '.join(text.split())
+
+
 def t_wb_rom(args, d):
     hdf = prep_hdf(args, d)
     img = os.path.join(d, 'HD0_512-single.hda')
     sh(['make', '-s', '-C', BOOT, 'single', 'AMIGA_PART=' + hdf, 'SINGLE=' + img])
     chip_block(img)
     os.remove(hdf)
+    img2 = os.path.join(d, 'HD0_512-single-p96mem.hda')
+    clone(img, img2)
     with Q.Qemu('wb_rom', d, scsi(0, img, snapshot=False)) as q:
         check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench (no "SetSwitch on")')
         time.sleep(15)
@@ -454,7 +504,9 @@ def t_wb_rom(args, d):
     named = name_hits(img)
     check(not named, 'Found: "aosmac" in the image after the boot (%s)' % '; '.join(named[:3]))
     os.remove(img)
-    return note + ', S:Boot.log %d lines, no "aosmac" in the image' % len(lines)
+    ovl = wb_rom_ovl(os.path.join(d, 'rtg'), img2)
+    os.remove(img2)
+    return note + ', S:Boot.log %d lines, no "aosmac" in the image, %s' % (len(lines), ovl)
 
 
 def t_wb_bench(args, d):
@@ -2016,9 +2068,10 @@ def wt_grad(over):
 
 
 def t_windows(args, d):
-    """bench/wintest: a frame of two display windows (a 5-line DIWHIGH bar ending at line $23, then a lores
-    view from line $2A): the view fills the middle of the screen (vecs.c vecs_render scales the frame by
-    the span of its lines with bitplanes, not by the first window); then a frame whose window stop lies below
+    """bench/wintest: a frame of two display windows (a 5-line DIWHIGH bar from line $1E, then a lores view on lines
+    $2A-$121): the frame's lines from the bar's first to the normal display's last ($12B) on the screen's height
+    (vecs.c vecs_render, the row mapping: the span of its lines with bitplanes, not the first window, widened to the
+    normal display), the view in the middle, border below its last line; then a frame whose window stop lies below
     its start (DIWSTRT $2C81, DIWSTOP $2C21, DIWHIGH $0100: stop $021, start $081), open to the line's end:
     yellow across the screen; then one closed between $A1 and $C0 (DIWSTRT $2CC1, DIWSTOP $2CA1) with sprite 0 in
     the closed part (not shown, colour 0) and sprite 1 in the open part (red); then two copper gradients on colours 0 and 1 (analysis/gap-plan.md G6, vecs.c
@@ -2036,12 +2089,15 @@ def t_windows(args, d):
         def rgb(x, y):
             i = (y * w + x) * 3
             return px[i], px[i + 1], px[i + 2]
-        bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, 120), (540, 400)) if not (rgb(x, y)[1] > 180 and rgb(x, y)[0] < 80)]
+        row = lambda line: (line - 0x1E) * h // (0x12C - 0x1E)      # line $1E (the bar's first) to $12B on the height
+        bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, row(0x40)), (540, row(0xF8))) if not (rgb(x, y)[1] > 180 and rgb(x, y)[0] < 80)]
         check(not bad, 'Not shown: the view in green across the screen %s' % bad)
-        # line $FF (row 412) on: blue after WAIT $FE,$DF passed at once; line $110 (row 445) on: magenta
-        blue, mag = rgb(320, 430), rgb(320, 470)
-        check(blue[2] > 180 and blue[0] < 80 and blue[1] < 80, 'Not blue: colour 1 after WAIT $FF07 and WAIT $FE,$DF (row 430: %s)' % (blue,))
-        check(mag[0] > 180 and mag[2] > 180 and mag[1] < 80, 'Not magenta: colour 1 from line $110 after WAIT $FF,$DF and WAIT $10,$07 (row 470: %s)' % (mag,))
+        # line $FF (row 400) on: blue after WAIT $FE,$DF passed at once; line $110 (row 430) on: magenta; below the
+        # view's last line ($121, row 462 on): the border (colour 0, black)
+        blue, mag, bord = rgb(320, row(0x108)), rgb(320, row(0x118)), rgb(320, row(0x122) + 1)
+        check(blue[2] > 180 and blue[0] < 80 and blue[1] < 80, 'Not blue: colour 1 after WAIT $FF07 and WAIT $FE,$DF (row %d: %s)' % (row(0x108), blue))
+        check(mag[0] > 180 and mag[2] > 180 and mag[1] < 80, 'Not magenta: colour 1 from line $110 after WAIT $FF,$DF and WAIT $10,$07 (row %d: %s)' % (row(0x118), mag))
+        check(bord == (0, 0, 0), 'Not the border: below the view\'s last line $121 (row %d: %s)' % (row(0x122) + 1, bord))
         check(q.wait_log(r'\[wintest\] wrapped', 30), 'Not shown: wintest wrapped window')
         time.sleep(3)
         w, h, px = q.screendump(os.path.join(d, 'windows-wrapped.ppm'))
@@ -2611,9 +2667,14 @@ def t_reboot(args, d):
         no_bad(q)
         check('[bootmenu] menu module' not in q.log(), 'Loaded: menu module without the mouse button')
         # Kickstart's Line-A sites (analysis/gap-plan.md G5b, cart/vecs.c ks_aline): made at each start, their original
-        # words put back first at the second (exec runs on its own Line-A handler until vecs_init)
+        # words put back first at the second (exec runs on its own Line-A handler until vecs_init); a ROM without
+        # tests/kssites.py tables (40.068 A4000 until its tables come) has none: 00 made and put back at both starts
         made = re.findall(r'Kickstart writes made Line-A sites: (\S+)', q.log())
         back = re.findall(r'Line-A words put back: (\S+)', q.log())
+        import kssites
+        if not kssites.table(open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read()):
+            check(made[:2] == ['00', '00'] and back[:2] == ['00', '00'], 'Not none at both starts (a ROM without tables): Kickstart Line-A sites %s, put back %s' % (made, back))
+            return 'the lent boot tables\' %d bytes written over, second boot reached Workbench, no menu module loaded, no Kickstart Line-A sites (a ROM without tables)' % int(lent.group(2), 16)
         check(len(made) >= 2 and made[0] == made[1] and made[0] not in ('00', '--'), 'Not made at both starts: Kickstart Line-A sites %s' % made)
         check(len(back) >= 2 and back[0] == '00' and back[1] == made[0], 'Not put back at the second start: Line-A words %s (sites %s)' % (back, made))
     return 'the lent boot tables\' %d bytes written over, second boot reached Workbench, no menu module loaded, %d Kickstart Line-A sites made at both starts, put back at the second' % (int(lent.group(2), 16), int(made[0], 16))
@@ -2626,11 +2687,7 @@ def t_sprites(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'sprtest'), 'c/sprtest')], ['Run >NIL: sprtest'])
     shots, clx, ovl = [], {}, {}
 
-    def overlay(on):
-        """the status overlay (cart/vecs.c ovl_draw, adb.c Command + Control + O) switched on or off"""
-        n = len(q.log())
-        q.sendkey('ctrl-meta_l-o')
-        check(q.wait_log(r'\[vecs\] status overlay %s' % ('on' if on else 'off'), 10, start=n), 'Not logged: status overlay %s' % ('on' if on else 'off'))
+    overlay = lambda on: overlay_key(q, on)
     with Q.Qemu('sprites', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[sprtest\] start', 150), 'Not started: sprtest')
         for ph in (1, 2, 3, 4):
@@ -3602,7 +3659,13 @@ def t_lib040(args, d):
                     w, h, px = img
                     cols = collections.Counter(bytes(px[i:i + 3]) for i in range(0, len(px), 3))
                     amber = cols.get(bytes((255, 170, 34)), 0)     # 3.1 intuition alert.c 198, 208: colour 0 = 1,1,1, colour 1 = 15,10,2 (amber: recoverable)
-                    check(len(cols) == 2 and amber > w * h // 10, 'Not on screen: the recoverable alert for %s (colours %s)' % (name.split()[0], cols.most_common(3)))
+                    check(len(cols) == 2 and amber > w * 6 * h // NORMAL_LINES, 'Not on screen: the recoverable alert for %s (colours %s)' % (name.split()[0], cols.most_common(3)))
+                    # a band of ALERT_H lines at the top, the rest of the screen the border (colour 0), as on the Amiga
+                    lit = [y for y in range(h) if any(px[3 * w * y:3 * w * (y + 1)][i:i + 3] == bytes((255, 170, 34)) for i in range(0, 3 * w, 3))]
+                    check(lit and lit[0] == 0 and (ALERT_H - 4) * h // NORMAL_LINES <= lit[-1] < ALERT_H * h // NORMAL_LINES,
+                          'Not a band of %d lines at the top: the alert for %s (amber rows %s-%s, want 0 to %d-%d)'
+                          % (ALERT_H, name.split()[0], lit[0] if lit else None, lit[-1] if lit else None,
+                             (ALERT_H - 4) * h // NORMAL_LINES, ALERT_H * h // NORMAL_LINES - 1))
                     want = [m.group(1)[:m.group(1).index(')') + 1][:76],
                             "takes over the MMU and was not started: the Mac's I/O needs the MMU.",
                             '68040.library 37.30 (Workbench 3.1) and 44.2 (OS 3.5, 3.9) work.']
