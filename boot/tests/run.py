@@ -1572,6 +1572,130 @@ def t_vram512(args, d):
         os.remove(img)
     return '640x480x32 refused, Picasso96 Enabled kept, board memory $7F000 and $17F000 (+ 1 MB), p96swap 6 of 6 both; ' + ', '.join(notes)
 
+P96SPRITE_DEPTHS = os.environ.get('P96SPRITE_DEPTHS', '640x480x8 640x480x24').split()   # qemu -g of each run
+
+
+def p96sprite_run(args, d, hdf, depth, tag, extra):
+    """one boot of the -kernel bench at depth with p96ptr from S:User-Startup: the screendumps at its stable lines
+    ({label: (img, mouse x, y)}) and during its moves ([img]), the serial log"""
+    os.makedirs(d, exist_ok=True)
+    stable, moving = {}, []
+    qa = ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', depth] + extra + rom_args(hdf)
+    with Q.Qemu('p96sprite', d, qa, bios=False, console='A') as q:
+        check(q.wait_log(r'\[p96ptr\] start', 240), 'Not started: p96ptr (%s %s)' % (depth, tag))
+        pos = q.log().index('[p96ptr] start')
+        labels = ['at %d' % i for i in range(9)] + ['busy', 'dragged', 'closed']
+        for lab in labels:
+            if lab == 'dragged':                         # the screendumps during the drag
+                check(q.wait_log(r'\[p96ptr\] drag\n', 60, start=pos), 'Not reached: p96ptr drag (%s %s)' % (depth, tag))
+                while not re.search(r'\[p96ptr\] dragged', q.log()[pos:]):
+                    moving.append(q.screendump(os.path.join(d, 'moving.ppm')))
+                    check(len(moving) < 400, 'Not ended: p96ptr drag (%s %s)' % (depth, tag))
+            m = q.wait_log(r'\[p96ptr\] %s ([0-9a-f]{8}) ([0-9a-f]{8})' % lab, 60, start=pos)
+            check(m, 'Not reached: p96ptr "%s" (%s %s; %s)' % (lab, depth, tag, 'no window' if '[p96ptr] no window' in q.log() else 'no line'))
+            pos = m.end()
+            xy = [int(v, 16) for v in m.groups()[-2:]]
+            xy = [v - (1 << 32) if v >> 31 else v for v in xy]
+            stable[lab] = (q.screendump(os.path.join(d, lab.replace(' ', '') + '.ppm')), xy[0], xy[1])
+        check(q.wait_log(r'\[p96ptr\] moving', 60, start=pos), 'Not reached: p96ptr moving (%s %s)' % (depth, tag))
+        while not re.search(r'\[p96ptr\] moved', q.log()[pos:]):
+            moving.append(q.screendump(os.path.join(d, 'moving.ppm')))
+            check(len(moving) < 400, 'Not ended: p96ptr moves (%s %s)' % (depth, tag))
+        check(q.wait_log(r'\[p96ptr\] done', 30, start=pos), 'Not finished: p96ptr (%s %s)' % (depth, tag))
+        no_bad(q)
+        log = q.log()
+    return stable, moving, log
+
+
+def ptr_template(a, b, x, y, top=12):
+    """the pointer at (x, y) of screendump a against b (the pointer elsewhere): [(dx, dy, colour)] of the pixels within
+    64 pixels of (x, y) that differ, from (x, y)"""
+    w, h, pa = a
+    pb = b[2]
+    return [(xx - x, yy - y, pa[i:i + 3]) for yy in range(max(top, y - 63), min(h, y + 64)) for xx in range(max(0, x - 63), min(w, x + 64))
+            for i in [(yy * w + xx) * 3] if pa[i:i + 3] != pb[i:i + 3]]
+
+
+def ptr_find(img, tpl, top=12):
+    """the places (x, y) where img holds every pixel of the pointer template tpl (ptr_template): its pixel of the
+    colour rarest in img looked up at each pixel of that colour, the others checked from there"""
+    w, h, px = img
+    cnt = {}
+    for dx, dy, c in tpl:
+        if c not in cnt: cnt[c] = sum(1 for i in range(top * w * 3, w * h * 3, 3) if px[i:i + 3] == c)
+    ax, ay, ac = min(tpl, key=lambda t: cnt[t[2]])
+    found, i = [], px.find(ac, top * w * 3)
+    while i >= 0:
+        if i % 3 == 0:
+            x, y = i // 3 % w - ax, i // 3 // w - ay
+            if all(0 <= x + dx < w and top <= y + dy < h and px[((y + dy) * w + x + dx) * 3:((y + dy) * w + x + dx) * 3 + 3] == c
+                   for dx, dy, c in tpl):
+                found.append((x, y))
+        i = px.find(ac, i + 1)
+    return found
+
+
+def ptr_seen(img, tpl):
+    """'whole': the pointer template tpl once in img (ptr_find); 'torn': not whole, but each third of its rows found at
+    one place at most, two of the three found, within 8 pixels of each other (a screendump taken while the pointer's
+    rows were being written, the upper ones at the new place); else 'missing' (none, or a part of it at two places)"""
+    if len(ptr_find(img, tpl)) == 1: return 'whole'
+    ys = sorted(set(dy for _, dy, _ in tpl))
+    parts = [[t for t in tpl if ys[len(ys) * k // 3] <= t[1] <= ys[len(ys) * (k + 1) // 3 - 1]] for k in range(3)]
+    found = [ptr_find(img, p) for p in parts]
+    at = [f[0] for f in found if len(f) == 1]
+    if any(len(f) > 1 for f in found) or len(at) < 2: return 'missing'
+    return 'torn' if all(abs(a[0] - b[0]) <= 8 and abs(a[1] - b[1]) <= 8 for a in at for b in at) else 'missing'
+
+
+def t_p96sprite(args, d):
+    """Mac.card's virtual hardware sprite (docs/p96.md "Pointer"; analysis/possibilities.md CN5): on the -kernel bench at
+    8 and 24 bits (P96SPRITE_DEPTHS), once with the video RAM alone (rtg.library's soft sprite) and once with Picasso96
+    Memory + 1 MB ("p96mem=1", cart/vecs.c kernel_layout: the board memory in system RAM, Mac.card declares the
+    sprite and the cartridge draws the pointer into the video RAM, cart/chip.c rtg_shadow). bench/p96ptr from
+    S:User-Startup (at 24 bits, where the test volume's Workbench is a chip set screen, on a screen of its own on the
+    card, in squares of four pens) puts the pointer at nine places (edges and corners among them), shows the busy
+    pointer in a window of its own, drags that window by its title bar with the normal pointer, closes it and moves
+    the pointer 400 times; a screendump at each place and as many as the drag and the moves leave time for. Passes when Mac.card says "hardware sprite" with + 1 MB and "soft sprite" without, the
+    screendumps of both at each place are equal below the title bar (the pointer where the soft sprite has it, its
+    image, and nothing left at the place before), and every screendump during the drag and the moves with + 1 MB holds the
+    pointer once (ptr_seen: whole, every pixel of it as at rest, or torn between two places close by, taken while its rows
+    were being written); the soft sprite's counts are given beside it"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'p96ptr'), 'c/p96ptr')], ['C:p96ptr'])
+    notes = []
+    for depth in P96SPRITE_DEPTHS:
+        runs = {}
+        for tag, extra, card in (('vram', [], 'soft sprite'), ('p96mem', ['-append', 'p96mem=1'], 'hardware sprite')):
+            st, mv, log = p96sprite_run(args, os.path.join(d, depth, tag), hdf, depth, tag, extra)
+            m = re.search(r'\[Mac\.card\] InitCard: [^\n]*', log)
+            check(m and card in m.group(0), 'Not declared: %s (%s %s; %s)' % (card, depth, tag, m.group(0) if m else 'no InitCard line'))
+            runs[tag] = (st, mv)
+        (sv, mvv), (sp, mvp) = runs['vram'], runs['p96mem']
+        for lab in sv:
+            a, b = sv[lab], sp[lab]
+            check(a[1:] == b[1:], 'Not at the same place: mouse %s against %s at "%s" (%s)' % (b[1:], a[1:], lab, depth))
+            w, h, pa = a[0]
+            pb = b[0][2]
+            off = [(i // 3 % w, i // 3 // w) for i in range(12 * w * 3, len(pa), 3) if pa[i:i + 3] != pb[i:i + 3]]
+            if off:
+                Q.write_ppm(os.path.join(d, depth, 'diff-%s.ppm' % lab.replace(' ', '')), b[0])
+            check(not off, 'Not equal: screen at "%s" (%s), %d pixels differ from the soft sprite\'s, first at %s' % (lab, depth, len(off), off[:3]))
+        res = {}
+        for tag, st, mv in (('vram', sv, mvv), ('p96mem', sp, mvp)):
+            tpl = ptr_template(st['at 0'][0], st['at 1'][0], st['at 0'][1], st['at 0'][2])
+            check(len(tpl) >= 20, 'Not found: pointer at "at 0" (%d pixels; %s %s)' % (len(tpl), depth, tag))
+            check(ptr_find(st['at 0'][0], tpl) == [tuple(st['at 0'][1:])], 'Not found once: pointer at "at 0" (%s %s)' % (depth, tag))
+            seen = [ptr_seen(img, tpl) for img in mv]
+            for k, s in enumerate(seen):
+                if s != 'whole': Q.write_ppm(os.path.join(d, depth, tag, '%s-%d.ppm' % (s, k)), mv[k])
+            res[tag] = (seen.count('whole'), seen.count('torn'), seen.count('missing'), len(mv))
+        whole, torn, miss, n = res['p96mem']
+        check(n >= 5, 'Not enough screendumps during the moves: %d (%s)' % (n, depth))
+        check(not miss, 'Not shown: pointer in %d of %d screendumps during the drag and the moves (%s; %d whole, %d torn)' % (miss, n, depth, whole, torn))
+        notes.append('%s: 12 places equal to the soft sprite; dragging and moving %d of %d whole, %d torn, 0 without (soft sprite %d, %d, %d of %d)' % (
+            (depth, whole, n, torn) + res['vram']))
+    return '; '.join(notes)
+
 
 def t_fpu(args, d):
     """stage 2 (stage2.S fsave_reset): FRESTORE of a null frame, then FSAVE; a 68040 writes a null frame.
@@ -1922,6 +2046,75 @@ def t_whdload(args, d):
         res.append('%s splash %s, game after Return%s, F10 back' % (g, scr, play))
     os.remove(hdf)
     return '; '.join(res)
+
+# qemu -icount of test whdload_wbs: shift 5 (32 ns an instruction), at which the takeover stalled (vecs.c beam_rd)
+WBS_ICOUNT = os.environ.get('WBS_ICOUNT', 'shift=5,align=off,sleep=off')
+WBS_RUNS = 6
+
+
+def t_whdload_wbs(args, d):
+    """WHDLoad 20.1 and Zool 2 started from SYS:WBStartup (the game's drawer's files there; its icon with the tool type
+    NoWriteInfo, so that WHDLoad writes no icon back: an icon written while Workbench waits for a WBStartup program
+    makes Workbench 3.1 raise Alert 31000001, analysis/whdload-rounds.md), WBS_RUNS runs under qemu -icount WBS_ICOUNT:
+    each reaches the game's display after "VBR 0 virtual" (its level 3 handler taken, more than 4 colours on the
+    screen) and F10 brings the Workbench screen back ("SetSwitch on, restored bm"); no [alert]/[exc]. At shift 5
+    the takeover stalled: WHDLoad polled the beam with INTENA 0 ($9EF264-$9EF278: V8 set, V8 clear, a line byte not 0)
+    and the renderer, at 96 % of each frame from line 41 to line 29 of the next, left it lines 29-40 only (cart/vecs.c
+    beam_rd)"""
+    t = os.path.join(d, 'x')
+    os.makedirs(t, exist_ok=True)
+    sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad', 'WHDLoad/S/WHDLoad.prefs'])
+    sh(['lha', 'xqw=' + t, os.path.join(WHDOWNLOAD, 'Z/Zool2_v1.0_1111.lha')])
+    whd = os.path.join(t, 'WHDLoad', 'C', 'WHDLoad')
+    pin = [s for p, s, _ in PIN.VOLUME if p == 'C/WHDLoad'][0]
+    check(PIN.sha256(whd) == pin, 'Not the pinned WHDLoad: %s' % whd)
+    files = [(whd, 'c/WHDLoad'), (os.path.join(t, 'WHDLoad', 'S', 'WHDLoad.prefs'), 's/WHDLoad.prefs')]
+    for f in ('Zool2.info', 'Zool2.Slave', 'Disk.1', 'Disk.2', 'Zool2.highs'):
+        files.append((os.path.join(t, 'Zool2', f), 'WBStartup/' + f))
+    hdf = prep_hdf(args, d, files)
+    wl = os.path.join(BOOT, 'amiga', 'whdload.py')
+    sh(PY + [wl, hdf])
+    ns = {}                                       # amiga/whdload.py's icon functions (the script runs main() when loaded)
+    with open(wl) as f: exec(f.read().split('\ndef main')[0], ns)
+    ic = os.path.join(d, 'Zool2.info')
+    sh([XDF, hdf, 'read', 'WBStartup/Zool2.info', ic])
+    with open(ic, 'rb') as f: data = f.read()
+    info = ns['parse_icon'](data)
+    check(info, 'Not an icon: WBStartup/Zool2.info')
+    with open(ic, 'wb') as f: f.write(ns['with_types'](data, info, ['NoWriteInfo'] + info['types']))
+    sh([XDF, hdf, 'delete', 'WBStartup/Zool2.info'])
+    sh([XDF, hdf, 'write', ic, 'WBStartup/Zool2.info'])
+    with open(ic, 'rb') as f: check('NoWriteInfo' in ns['parse_icon'](f.read())['types'], 'Not set: the tool type NoWriteInfo')
+    took = []
+    for k in range(WBS_RUNS):
+        rd = os.path.join(d, 'run%d' % (k + 1))
+        os.makedirs(rd, exist_ok=True)
+        with Q.Qemu('whdload_wbs', rd, bench_args(hdf) + ['-icount', WBS_ICOUNT], bios=False, console='A') as q:
+            check(q.wait_log(r'\[vecs\] VBR 0 virtual', 300), 'Not taken over: run %d (no "VBR 0 virtual")' % (k + 1))
+            t0, img, game = time.time(), None, None
+            while time.time() < t0 + 90:          # the game's display (a black screen and WHDLoad's own list before)
+                time.sleep(2)
+                game = q.wait_log(r"\[vecs\] level 3 interrupts to a program's handler", 0)
+                img = q.screendump(os.path.join(rd, 'game.ppm'))
+                if game and Q.colours(img) > 4: break
+            if not (game and Q.colours(img) > 4):
+                regs = q.mon.cmd('info registers')
+                pc = re.search(r'PC = (\w+)\s+SR = (\w+)', regs)
+                hb = re.findall(r'\[hb\][^\n]* pc (\w+) ipl (\d)', q.log())
+                check(False, 'Not the game\'s display after the takeover: run %d (%s level 3 handler, %d colours; CPU at $%s SR $%s; '
+                      'last heartbeats at %s)' % (k + 1, 'its' if game else 'no', Q.colours(img), pc.group(1) if pc else '?',
+                                                  pc.group(2) if pc else '?', ', '.join('$%s IPL %s' % h for h in hb[-4:])))
+            took.append(time.time() - t0)
+            at, back = len(q.log()), None
+            for _ in range(3):                       # a key sent under a high host load can go missing (no ADB key event)
+                q.sendkey('f10', 300)
+                back = q.wait_log(r'SetSwitch on, restored bm', 30, start=at)
+                if back: break
+            check(back, 'Not back on the Workbench screen after F10: run %d' % (k + 1))
+            time.sleep(3)
+            no_bad(q)
+    os.remove(hdf)
+    return '%d runs at -icount %s: the game\'s display %.0f-%.0f s after the takeover, F10 back' % (WBS_RUNS, WBS_ICOUNT, min(took), max(took))
 
 
 SV_REGS = [0x5A5A0000 + i for i in range(8)] + [0xA5A50000 + i for i in range(7)]   # bench/vbrtest swait's D0-D7, A0-A6
@@ -4351,7 +4544,7 @@ def t_ramfree(args, d):
 
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
-         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
+         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
          ('release', 'rom', t_release), ('aosmac', 'rom', t_aosmac), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
@@ -4365,7 +4558,8 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('eclock', 'bench', t_eclock), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
-         ('whdload', 'bench', t_whdload)]
+         ('whdload', 'bench', t_whdload), ('whdload_wbs', 'bench', t_whdload_wbs)]
+
 
 
 def main():
@@ -4405,8 +4599,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma eclocktest p96swap loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'loadrecords', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma eclocktest p96swap p96ptr loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1
