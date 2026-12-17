@@ -2486,7 +2486,7 @@ def t_reboot(args, d):
         check('[bootmenu] menu module' not in q.log(), 'Loaded: menu module without the mouse button')
         # Kickstart's Line-A sites (analysis/gap-plan.md G5b, cart/vecs.c ks_aline): made at each start, their original
         # words put back first at the second (exec runs on its own Line-A handler until vecs_init); a ROM without
-        # tests/kssites.py tables (40.068 A4000 until its tables come) has none: 00 made and put back at both starts
+        # tests/kssites.py tables (the AROS ROM) has none: 00 made and put back at both starts
         made = re.findall(r'Kickstart writes made Line-A sites: (\S+)', q.log())
         back = re.findall(r'Line-A words put back: (\S+)', q.log())
         import kssites
