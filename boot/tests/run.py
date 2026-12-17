@@ -176,6 +176,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              timer.device's E-clock, VPOSR's highest line (V9, V10); a copper WAIT past line 312 raises COPER there
   eclock     bench: bench/eclocktest: timer.device's ReadEClock called back to back for 3 s (task level, Forbid,
              Disable() held 40-60 ms at a time): never back, within 2 % of CIA-A TOD and the VIA1 tick count
+  dispauto   bench: bench/dispauto: Display Updates Automatic (cart/vecs.c render_cur) on a hires HAM8 screen: moved
+             each frame it goes to every second frame, unchanged back to every frame; Every Frame and Every Second
+             Frame stay as set, heavy or light
   copdma     bench: bench/copdma on OCS, ECS and AGA (qemu -append chipset=...): copper lists that start blits at
              lines 64 and 192 (BLTSIZE with COPCON CDANG clear and set, BLTSIZV/BLTSIZH): carried out at their
              lines where the chip set lets the copper reach the blitter, not at all where not; one that sets
@@ -729,7 +732,7 @@ def t_auto(args, d):
     block ($3000, $4000).
     The menu shows the resolved entries (Automatic (AGA), (Enabled), (Mac Default), (Maximum)); a manual
     choice (Joystick Options, Layer Enabled, Use), then Optimal Settings and Boot: after the ColdReboot
-    the joystick layer is off again and every setting is automatic. Then a block of a later version than
+    the joystick layer is off again and every setting is automatic (Display Updates: "display updates automatic"). Then a block of a later version than
     stage 2 knows (CFG_VERSION + 1, with a setting it does not know in [57]/[58]; bootcfg.h "Later versions")
     with Display Updates Every Second Frame ([14] bit 16) and every setting manual: stage 2 reads it as its own
     version and keeps it manual (mask $0A, the two that do not fit), and the cartridge draws every second frame"""
@@ -774,7 +777,7 @@ def t_auto(args, d):
         m = q.wait_log(r'boot #02', 60, start=start)
         check(m, 'Not rebooted: no second boot')
         m2 = q.wait_log(r'boot settings[^\n]*', 30, start=m.start())
-        check(m2 and 'joystick layer off' in m2.group(0) and 'fast RAM all' in m2.group(0) and 'display every frame' in m2.group(0),
+        check(m2 and 'joystick layer off' in m2.group(0) and 'fast RAM all' in m2.group(0) and 'display updates automatic' in m2.group(0),
               'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'no settings line'))
         no_bad(q)
     os.remove(img)
@@ -796,7 +799,7 @@ def t_profiles(args, d):
     """Profiles page (bootmenu.c, docs/bootmenu.md "Profiles"): Joystick Options Layer Enabled, Use; Hardware Options
     Display Updates Every Second Frame, Use; Profiles...,
     Save As "game" (profile 1), Save As "gamex" (profile 2), Delete profile 2, Rename profile 1 to
-    "games"; Cancel, Optimal Settings, Boot: the layer is off and every frame drawn after the ColdReboot.
+    "games"; Cancel, Optimal Settings, Boot: the layer is off and Display Updates Automatic after the ColdReboot.
     Then a Mac restart with key 1 held through the stage 2 countdown: profile 1 in effect without the menu
     (ColdReboot), the layer is on and every second frame drawn"""
     hdf = prep_hdf(args, d)
@@ -856,7 +859,7 @@ def t_profiles(args, d):
         m = q.wait_log(r'boot #02', 60, start=start)
         check(m, 'Not rebooted: no second boot')
         m2 = q.wait_log(r'boot settings[^\n]*', 30, start=m.start())
-        check(m2 and 'joystick layer off' in m2.group(0) and 'display every frame' in m2.group(0), 'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'none'))
+        check(m2 and 'joystick layer off' in m2.group(0) and 'display updates automatic' in m2.group(0), 'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'none'))
         check(q.wait_log(r'SetSwitch on', 120, start=m.start()), 'Not reached: Workbench')
         no_bad(q)
     # a Mac restart (a new qemu on the same boot disk; qemu's system_reset aborts in translate.c with
@@ -2589,6 +2592,49 @@ def t_eclock(args, d):
         time.sleep(2)
         no_bad(q)
     return '; '.join(out)
+
+
+DISPAUTO_PHASES = ['every frame, light', 'every frame, heavy', 'automatic, heavy', 'automatic, light', 'every frame, rows',
+                   'automatic, rows', 'every second frame, heavy', 'every second frame, light']
+AU_UP_US, AU_DOWN_US = 7800 * 1307 >> 10, 3900 * 1307 >> 10    # cart/vecs.c AU_UP, AU_DOWN in us (VIA clocks of 1307/1024 us)
+
+
+def t_dispauto(args, d):
+    """bench/dispauto: Display Updates Automatic (cart/vecs.c render_cur; docs/bootmenu.md "Display Updates Automatic"),
+    qemu -icount as test speed. A hires HAM8 screen, per phase the render divisor cell (diag.h D_RENDER_DIV) set and 50
+    frames heavy (moved a line each frame: full redraws), rows (6 rows filled each frame) or light (unchanged): Every
+    Frame light and heavy, Automatic heavy (from 1: the divisor in effect, D_RENDER_CUR, reaches 2), Automatic light
+    (back to 1), Every Frame rows, Automatic rows (from 1 to 2: the renderer's share of the time falls to at most 75 %
+    of Every Frame's), Every Second Frame heavy and light. Each phase: its divisor reached (Automatic within 400 frames) and held in all 50 frames (no switch
+    back and forth); Automatic heavy's mean render above AU_UP, light's below AU_DOWN; light frames drawn every beam
+    frame (renders at least 80 % of the beam frames) with 1, every second (40-60 %) with 2; the renderer's share of the
+    time printed for each phase (with Automatic against the fixed divisors)"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'dispauto'), 'c/dispauto')], ['Run >NIL: dispauto'])
+    rx = (r'\[dispauto\] ([a-z ,]+): cell (\d+), reached (\d+) after (\d+) frames; over (\d+) frames (\d+) beam frames, '
+          r'(\d+) renders of (\d+) us, share (\d+) per mille, divisor other than (\d+) in (\d+) frames')
+    with Q.Qemu('dispauto', d, bench_args(hdf) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []), bios=False, console='A') as q:
+        m = q.wait_log(r'\[dispauto\] (done|not run[^\n]*)', 900)
+        check(m, 'Not done: dispauto')
+        check(m.group(1) == 'done', 'Not run: dispauto (%s)' % m.group(1))
+        log = re.sub(r'\[hb\] [^\n]*\n', '', q.log())
+        got = {g.group(1): [int(x) for x in g.groups()[1:]] for g in re.finditer(rx, log)}
+        check(set(got) == set(DISPAUTO_PHASES), 'Not run: dispauto phases (%s)' % sorted(got))
+        res = []
+        for ph in DISPAUTO_PHASES:
+            cellv, reached, k, win, fr, rn, us, share, want, off = got[ph]
+            check(reached == 1, 'Not reached: divisor %d in phase %s within %d frames' % (want, ph, k))
+            check(off == 0, 'Not held: divisor %d in phase %s, other in %d of %d frames' % (want, ph, off, win))
+            if ph.endswith('light'):
+                lo, hi = (0.8, 1.2) if want == 1 else (0.4, 0.6)
+                check(fr and lo <= rn / fr <= hi, 'Not drawn every %s frame: phase %s, %d renders in %d beam frames'
+                      % ('' if want == 1 else 'second', ph, rn, fr))
+            res.append('%s: %s%d us/render, %d renders/%d frames, share %d' % (ph, 'reached after %d frames, ' % k if cellv == 3 else '', us, rn, fr, share))
+        check(got['automatic, heavy'][6] > AU_UP_US, "Not heavy: Automatic heavy phase's render %d us, AU_UP %d us" % (got['automatic, heavy'][6], AU_UP_US))
+        check(got['automatic, light'][6] < AU_DOWN_US, "Not light: Automatic light phase's render %d us, AU_DOWN %d us" % (got['automatic, light'][6], AU_DOWN_US))
+        sf, sa = got['every frame, rows'][7], got['automatic, rows'][7]
+        check(sa * 4 <= sf * 3, "Not lowered: the renderer's share with 6 rows a frame, Automatic %d against Every Frame %d per mille" % (sa, sf))
+        no_bad(q)
+    return '; '.join(res)
 
 
 def t_copdma(args, d):
@@ -4879,7 +4925,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
-         ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('eclock', 'bench', t_eclock), ('speed', 'bench', t_speed),
+         ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
          ('whdload', 'bench', t_whdload), ('whdload_wbs', 'bench', t_whdload_wbs)]
@@ -4924,7 +4970,7 @@ def main():
         return 2
     if not args.no_build:
         print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma eclocktest p96swap p96ptr loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1
