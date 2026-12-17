@@ -117,7 +117,12 @@ MOVE16 lines, for the comparison of both), Mac.card
 fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB and 512 bytes, the
 Paula mixer per level, a Workbench window drag, 64 pointer moves and a drawer opening (`ICON=x,y`: the volume icon;
 the first opening, then the later ones), the trapped custom-register writes per second on the idle Workbench and in
-a window drag; the write forms: one byte, word, long, long at an odd address and MOVEM.L write into the custom page
+a window drag, likewise the trapped CIA writes per second (diag.h D_CIAFAULTS), also over the whole Workbench part, with
+their time per ms at the CIA-A DDRB write's cost ("CIA write time", ns per ms), and from a development build's table
+(diag.h D_CIA_TRAPS, cart/chip.c cia_note, recorded while HWProbe sets the table's cell "on" for the part;
+analysis/possibilities.md CN13) the part's CIA writes by register and its sites from one write in 7 with the five words at
+the PC (lines that are not values), each Kickstart site with a tenth of the samples or more also as a
+value, "CIA writes per second from Kickstart +$<offset>, Workbench part"; the write forms: one byte, word, long, long at an odd address and MOVEM.L write into the custom page
 ($DFF040-$DFF04F) and into page 0 (vectors 252-255), each "right" or "wrong" against the bytes expected, with the
 extension's fault count (`FORCE`: also a long across the custom page's start, MOVE16 and TAS, which cart/chip.c
 acc_fault_c completes from a 68040's write-back slots; until a real 68040 has run them, `HWProbe SPEED FORMS FORCE`

@@ -923,18 +923,20 @@ static u32 cia_tr_a, cia_tr_n;
  * fault was detected, a later one (M68040 UM 8.2.1, 8.4.6). */
 struct dx_traps trap_tab;
 static u32 trap_smp;
-static void __attribute__((noinline)) trap_site(u32 pc, u32 o, u16 ssw, int wb)
+/* the site at pc in the table st of mask + 1 slots (lost: its count of samples no site holds); reg: the site's first
+ * register (custom: its offset; CIA: diag.h struct dx_ciatraps' index) */
+static void __attribute__((noinline)) trap_site(struct dx_site *st, u32 mask, u32 *lost, u32 pc, u32 reg, u16 ssw, int wb)
 {
-	u32 h = ((pc >> 1) ^ (pc >> 7)) & (DX_SITES - 1), i;
-	struct dx_site *s, *m = &trap_tab.site[h];
+	u32 h = ((pc >> 1) ^ (pc >> 7)) & mask, i;
+	struct dx_site *s, *m = &st[h];
 	for (i = 0; i < 4; i++) {
-		s = &trap_tab.site[(h + i) & (DX_SITES - 1)];
+		s = &st[(h + i) & mask];
 		if (s->pc == pc) { s->n++; return; }
 		if (s->n < m->n) m = s;
 	}
-	if (m->n && --m->n) { trap_tab.lost += 2; return; }
-	if (m->pc) trap_tab.lost++;
-	m->pc = pc; m->n = 1; m->reg = (u16)(o << 1);
+	if (m->n && --m->n) { *lost += 2; return; }
+	if (m->pc) ++*lost;
+	m->pc = pc; m->n = 1; m->reg = (u16)reg;
 	m->form = (u8)(((ssw >> 5) & 3) | ((ssw & 0x1000) ? 4 : 0) | (wb ? 8 : 0));
 }
 static inline void trap_note(u32 frame, u32 fa, u16 ssw, int wb)
@@ -943,11 +945,27 @@ static inline void trap_note(u32 frame, u32 fa, u16 ssw, int wb)
 	trap_tab.reg[o]++;
 	if (++trap_smp < DX_SITE_SMP) return;
 	trap_smp = 0;
-	trap_site(F32(2), o, ssw, wb);
+	trap_site(trap_tab.site, DX_SITES - 1, &trap_tab.lost, F32(2), o << 1, ssw, wb);
 }
 #define TRAP_NOTE(wb) trap_note(frame, lo, ssw, wb)
+/* Trapped CIA writes likewise (diag.h struct dx_ciatraps; analysis/possibilities.md CN13: which sites take them in
+ * HWProbe SPEED's Workbench part), while the table's cell "on" is set: per register (cia 1 CIA-A, 2 CIA-B; the faulted
+ * address's register), one write in DX_SITE_SMP looked up as a site. Recorded on every write it cost the speed set's
+ * "CIA-A DDRB write" 8 % (12955 to 14006 ns in qemu), so the cell keeps it to the measurement */
+struct dx_ciatraps cia_tab;
+static u32 cia_smp;
+static inline void cia_note(u32 frame, int cia, u32 fa, u16 ssw, int wb)
+{
+	u32 o = (u32)(cia - 1) * 16 + ((fa >> 8) & 15);
+	cia_tab.reg[o]++;
+	if (++cia_smp < DX_SITE_SMP) return;
+	cia_smp = 0;
+	trap_site(cia_tab.site, DX_CIA_SITES - 1, &cia_tab.lost, F32(2), o, ssw, wb);
+}
+#define CIA_NOTE(wb) do { if (cia_tab.on) cia_note(frame, cia, fa, ssw, wb); } while (0)
 #else
 #define TRAP_NOTE(wb) ((void)0)
+#define CIA_NOTE(wb) ((void)0)
 #endif
 /* T1 and IPL 7 for the restarted instruction, once per instruction: a second trapped access of the
  * same instruction (a custom-page read, then its write into page 0, a CIA page or the
@@ -1120,7 +1138,8 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 		 * instruction write the page once, traced at IPL 7 (qemu), and give the register its
 		 * meaning in trace_c (the bytes [lo, hi)) */
 		ciafaults_c++;
-		if (wbs_done(frame, ssw)) return 1;
+		if (wbs_done(frame, ssw)) { CIA_NOTE(1); return 1; }
+		CIA_NOTE(0);
 		acc_range(fa, ssw, pg, &lo, &hi, &ehi);
 		if ((ssw & 0x0200) && rmode) {
 			/* TAS/CAS on VBR 0: its read cycle as the read path takes it (ICR among the bytes cleared) */
@@ -1805,9 +1824,9 @@ static const struct dx_ent dx_chip[] = {
 	DX_V(D_LOWFAULTS, lowfaults_c, DG_CHIP), DX_V(D_FIX_TEA, fix_tea_c, DG_CHIP), DX_V(D_FAULT_LOOPS, faultloops_c, DG_CHIP),
 	DX_V(D_DIRTY_N, dr_n, DG_CHIP), DX_V(D_PAL_GEN, pal_gen, DG_CHIP), DX_V(D_PTE_CUSTOM, pte_custom, DG_CHIP),
 	DX_V(D_MMU_PTR_NEXT, mt.p, DG_CHIP), DX_V(D_MMU_PT_NEXT, mt.next, DG_CHIP), DX_V(D_FLUSH_ALL, flush_all, DG_CHIP),
-	DX_V(D_MBIT_SELF, mbit_self, DG_CHIP), DX_P(D_FN_MOD_PAGES, chip_mod_pages, DG_FUNC),
+	DX_V(D_MBIT_SELF, mbit_self, DG_CHIP), DX_P(D_FN_MOD_PAGES, chip_mod_pages, DG_FUNC), DX_V(D_CIAFAULTS, ciafaults_c, DG_CHIP),
 #ifndef RELEASE
-	DX_S(D_TRAPS, trap_tab, DG_CHIP), DX_V(D_LOOP_TEST, loop_test, DG_CHIP),
+	DX_S(D_TRAPS, trap_tab, DG_CHIP), DX_V(D_LOOP_TEST, loop_test, DG_CHIP), DX_S(D_CIA_TRAPS, cia_tab, DG_CHIP),
 #endif
 };
 const struct dx_part dx_part_chip = { dx_chip, DX_N(dx_chip) };
