@@ -160,7 +160,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              across the custom page's start, TAS there on VBR 0 and MOVEM.W of ICR write
              and read the bytes expected; after a
              SERPER write the program goes on (no SCC interrupt storm)
-  windows    bench: bench/wintest: a DIWHIGH bar, then a view in a second window: the view fills the screen;
+  windows    bench: bench/wintest: a DIWHIGH bar, then a view in a second window: the frame's lines on the screen's height, border below the view;
              copper WAITs past line 255 (VP at or below the line passed at once); a window whose stop
              lies below its start (DIWHIGH clears stop H8) open to the line's end; a sprite in such a
              window's closed part hidden, one in its open part shown; copper gradients of
@@ -183,7 +183,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              format error, vectors written at VBR, a program's own level-4 autovector
   lib040     bench: LIBS:68040.library 44.2 of the OS 3.9 CD: its MMU probe answered once, loaded (HWProbe FPU);
              MMULib's 68040.library 47.1 and mmu.library: both refused at InitResident with the alert on screen
-             (its text read back), no 68040.library loaded; the Workbench up in both runs, no Alert or exception
+             (a band of its 52 lines at the top, its text read back), no 68040.library loaded; the Workbench up in both runs, no Alert or exception
   speed      bench with qemu -icount: HWProbe SPEED (tick, trapped writes, blitter, exceptions, flushes,
              VIA, renderer per mode, Mac.card, macscsi.device, Paula mixer per level, Workbench drag and
              drawer, trapped writes per second, write forms (FORCE; all right), reads on VBR 0); every value within 15 % of tests/ref/speed.txt,
@@ -369,18 +369,21 @@ def overlay_text(img):
 
 
 ALERT_H = 52       # cart/vecs.c ires_check: the refusal alert's height in lines (TimedDisplayAlert d1)
+NORMAL_LINES = 256  # the normal PAL display's lines (DIWSTRT $2C81, DIWSTOP $2CC1: HRM hard_3 "Display window") on the
+                    # Mac screen's height; a shorter window is a band of lines at that height (cart/vecs.c vecs_render)
 
 
 def alert_text(img, ys, x0=0x10):
     """the lines of an intuition alert (3.1 alert.c 174-188: 640 x ALERT_H lines, drawBox 6 x 3 thick, topaz 8 at
-    baselines ys from x x0, tf_Baseline 6) read from a screen that shows it at full width, its lines scaled to the
-    screen's height: each line sampled at its middle, cells of 8 x 8 matched against Kickstart's topaz 8 ('?' for no
+    baselines ys from x x0, tf_Baseline 6) read from a screen that shows it at full width, its lines at line $2C
+    (the View's DyOffset) at the top, each at the height of a line of the normal display (NORMAL_LINES on the
+    screen's height): each line sampled at its middle, cells of 8 x 8 matched against Kickstart's topaz 8 ('?' for no
     match); the rest of the box's inside must be its background"""
     sys.path.insert(0, BOOT)
     import fontgen
     font = {tuple(g): chr(0x20 + i) for i, g in reversed(list(enumerate(fontgen.glyphs(open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read()))))}
     w, h, px = img
-    pix = lambda x, y: bytes(px[3 * (int((y + 0.5) * h / ALERT_H) * w + x):][:3])
+    pix = lambda x, y: bytes(px[3 * (int((y + 0.5) * h / NORMAL_LINES) * w + x):][:3])
     bg = pix(6, 3)
     lines, used = [], set()
     for y in ys:
@@ -2014,9 +2017,10 @@ def wt_grad(over):
 
 
 def t_windows(args, d):
-    """bench/wintest: a frame of two display windows (a 5-line DIWHIGH bar ending at line $23, then a lores
-    view from line $2A): the view fills the middle of the screen (vecs.c vecs_render scales the frame by
-    the span of its lines with bitplanes, not by the first window); then a frame whose window stop lies below
+    """bench/wintest: a frame of two display windows (a 5-line DIWHIGH bar from line $1E, then a lores view on lines
+    $2A-$121): the frame's lines from the bar's first to the normal display's last ($12B) on the screen's height
+    (vecs.c vecs_render, the row mapping: the span of its lines with bitplanes, not the first window, widened to the
+    normal display), the view in the middle, border below its last line; then a frame whose window stop lies below
     its start (DIWSTRT $2C81, DIWSTOP $2C21, DIWHIGH $0100: stop $021, start $081), open to the line's end:
     yellow across the screen; then one closed between $A1 and $C0 (DIWSTRT $2CC1, DIWSTOP $2CA1) with sprite 0 in
     the closed part (not shown, colour 0) and sprite 1 in the open part (red); then two copper gradients on colours 0 and 1 (analysis/gap-plan.md G6, vecs.c
@@ -2034,12 +2038,15 @@ def t_windows(args, d):
         def rgb(x, y):
             i = (y * w + x) * 3
             return px[i], px[i + 1], px[i + 2]
-        bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, 120), (540, 400)) if not (rgb(x, y)[1] > 180 and rgb(x, y)[0] < 80)]
+        row = lambda line: (line - 0x1E) * h // (0x12C - 0x1E)      # line $1E (the bar's first) to $12B on the height
+        bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, row(0x40)), (540, row(0xF8))) if not (rgb(x, y)[1] > 180 and rgb(x, y)[0] < 80)]
         check(not bad, 'Not shown: the view in green across the screen %s' % bad)
-        # line $FF (row 412) on: blue after WAIT $FE,$DF passed at once; line $110 (row 445) on: magenta
-        blue, mag = rgb(320, 430), rgb(320, 470)
-        check(blue[2] > 180 and blue[0] < 80 and blue[1] < 80, 'Not blue: colour 1 after WAIT $FF07 and WAIT $FE,$DF (row 430: %s)' % (blue,))
-        check(mag[0] > 180 and mag[2] > 180 and mag[1] < 80, 'Not magenta: colour 1 from line $110 after WAIT $FF,$DF and WAIT $10,$07 (row 470: %s)' % (mag,))
+        # line $FF (row 400) on: blue after WAIT $FE,$DF passed at once; line $110 (row 430) on: magenta; below the
+        # view's last line ($121, row 462 on): the border (colour 0, black)
+        blue, mag, bord = rgb(320, row(0x108)), rgb(320, row(0x118)), rgb(320, row(0x122) + 1)
+        check(blue[2] > 180 and blue[0] < 80 and blue[1] < 80, 'Not blue: colour 1 after WAIT $FF07 and WAIT $FE,$DF (row %d: %s)' % (row(0x108), blue))
+        check(mag[0] > 180 and mag[2] > 180 and mag[1] < 80, 'Not magenta: colour 1 from line $110 after WAIT $FF,$DF and WAIT $10,$07 (row %d: %s)' % (row(0x118), mag))
+        check(bord == (0, 0, 0), 'Not the border: below the view\'s last line $121 (row %d: %s)' % (row(0x122) + 1, bord))
         check(q.wait_log(r'\[wintest\] wrapped', 30), 'Not shown: wintest wrapped window')
         time.sleep(3)
         w, h, px = q.screendump(os.path.join(d, 'windows-wrapped.ppm'))
@@ -3481,7 +3488,13 @@ def t_lib040(args, d):
                     w, h, px = img
                     cols = collections.Counter(bytes(px[i:i + 3]) for i in range(0, len(px), 3))
                     amber = cols.get(bytes((255, 170, 34)), 0)     # 3.1 intuition alert.c 198, 208: colour 0 = 1,1,1, colour 1 = 15,10,2 (amber: recoverable)
-                    check(len(cols) == 2 and amber > w * h // 10, 'Not on screen: the recoverable alert for %s (colours %s)' % (name.split()[0], cols.most_common(3)))
+                    check(len(cols) == 2 and amber > w * 6 * h // NORMAL_LINES, 'Not on screen: the recoverable alert for %s (colours %s)' % (name.split()[0], cols.most_common(3)))
+                    # a band of ALERT_H lines at the top, the rest of the screen the border (colour 0), as on the Amiga
+                    lit = [y for y in range(h) if any(px[3 * w * y:3 * w * (y + 1)][i:i + 3] == bytes((255, 170, 34)) for i in range(0, 3 * w, 3))]
+                    check(lit and lit[0] == 0 and (ALERT_H - 4) * h // NORMAL_LINES <= lit[-1] < ALERT_H * h // NORMAL_LINES,
+                          'Not a band of %d lines at the top: the alert for %s (amber rows %s-%s, want 0 to %d-%d)'
+                          % (ALERT_H, name.split()[0], lit[0] if lit else None, lit[-1] if lit else None,
+                             (ALERT_H - 4) * h // NORMAL_LINES, ALERT_H * h // NORMAL_LINES - 1))
                     want = [m.group(1)[:m.group(1).index(')') + 1][:76],
                             "takes over the MMU and was not started: the Mac's I/O needs the MMU.",
                             '68040.library 37.30 (Workbench 3.1) and 44.2 (OS 3.5, 3.9) work.']

@@ -253,6 +253,13 @@ table", at address 0 as on a 68000.
   redraw; the Mac.card display base (SetPanning) is not used, since a line spans no whole number of rows (256
   lines on 480). D_RND_SCROLL and D_RND_SCRROWS count the reused renders and the moved rows; bit 1 of D_RND_BAND
   turns the reuse off (HWProbe SPEED measures both).
+- Rows of a line (cart/vecs.c vecs_render, the row mapping): a non-interlaced frame's lines are as high as the
+  normal display's lines, which fill the Mac screen's height (PAL lines $2C-$12B, 256 on 480 rows; NTSC $2C-$F3, 200;
+  HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); a window that reaches outside that range
+  widens it to the window's lines. A shorter window is a band at its own lines, the rest of the screen the border
+  colour, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
+  lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN) the window fills the
+  height; an interlaced frame is drawn 1:1 and centred when its field lines fit twice (NTSC 400 in 480), else scaled.
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
   enabled in CLXCON the first shown line sets it; else a line not drawn adds what its pixels gave when last looked
   at (a key of its plane pointers, layout and CLXCON per line, in exec memory), and a line with no such look is
