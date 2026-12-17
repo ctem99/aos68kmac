@@ -438,13 +438,23 @@ def t_wb_bench(args, d):
         return note + (', interrupt stack deepest %d bytes' % use if use is not None else '')
 
 
+def menu_button(q, timeout=60, what=''):
+    """the mouse button pressed as stage 2's 3 s countdown starts ("taking over in 3 s"): stage 2 reads it
+    (MBState) last thing before the takeover and hands it over (HWINFO[22] bit 1), so the cartridge starts
+    with it held and the menu's stub finds it at cold start. A press after the countdown races the takeover
+    and the stub's check (bm_stub.c bm_stub_init; the auto test pressed it after the "automatic settings" line, printed after the
+    countdown: the menu was now and then not opened under host load)"""
+    check(q.wait_log(r'taking over', timeout), 'Not reached: stage 2 countdown' + what)
+    q.mouse_button(1)
+    check(q.wait_log(r'\[vecs\] Mac mouse button held at takeover', 60), 'Not held at the takeover: the mouse button' + what)
+
+
 def t_menu(args, d):
     hdf = prep_hdf(args, d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('menu', d, rom_args(hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
+        menu_button(q)
         n = len(q.log())
-        q.mouse_button(1)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         check(q.wait_log(r'\[bootmenu\] menu module: \d+ bytes from block \d+\n', 5, start=n), 'Not loaded: menu module')
         # capability table (caps.h): stage 2's part (Quadra 800: machine 35, 68040 with FPU and MMU, EASC,
@@ -496,8 +506,7 @@ def t_menu(args, d):
         check(f.read(4) == b'BMOD', 'Not found: module table of the boot image')
         f.seek((start + count - 3) * 512); f.write(bytes(512))
     with Q.Qemu('menu-nomod', os.path.join(d, 'nomod'), scsi(0, img) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown (no module)')
-        q.mouse_button(1)
+        menu_button(q, what=' (no module)')
         m = q.wait_log(r'\[bootmenu\] Not loaded: menu module \(no module table on the boot disk\)', 60)
         check(m, 'Not logged: boot disk without the menu module')
         q.mouse_button(0)
@@ -519,8 +528,7 @@ def t_ghost(args, d):
     hdf = prep_hdf(args, d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('ghost', d, scsi(0, boot_img(o)) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0)
         check(q.wait_log(r'\[bootmenu\] ghosted: Serial Options\.\.\. \(id 18\)', 10), 'Not ghosted: Serial Options...')
@@ -650,10 +658,7 @@ def t_auto(args, d):
                          11: dm, 14: 0, 48: 0, 49: 3})
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('auto', d, scsi(0, img) + scsi(1, hdf)) as q:
-        # the button goes down during the countdown: stage 2 prints the automatic mask after it, just before the takeover,
-        # and a button pressed only then can come too late for the menu's look at it (bm_stub.c bm_stub_init)
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)              # the countdown first: stage 2 prints the automatic mask after it
         m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 60)
         check(m and m.group(1) == '0000700a', 'Not fallen back: memory and display mode (%s)' % (m.group(0) if m else 'no line'))
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
@@ -718,8 +723,7 @@ def t_profiles(args, d):
     def typ(q, text):
         for ch in text: q.sendkey(ch); time.sleep(0.2)
     with Q.Qemu('profiles', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 150, shot), 'Not clicked: Joystick Options...')
@@ -1016,8 +1020,7 @@ def t_midi(args, d):
     with Q.Qemu('midi', d, scsi(0, img, snapshot=False) + scsi(1, hdf), extra_serial=ser) as q:
         m = q.wait_log(r'\[s2\] TRxC clock: modem port (\d+) kHz \((\d+) CTS changes\), printer port (\d+) kHz', 60)
         check(m and m.group(1) == '0' and m.group(3) == '0', 'Not measured: TRxC clock (%s)' % (m.group(0) if m else 'no line'))
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         n = len(q.log())
@@ -2390,8 +2393,7 @@ def t_diag(args, d):
     img = boot_copy(d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('diag', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(175, 214, shot), 'Not clicked: Hardware Diagnostic...')
@@ -2523,8 +2525,7 @@ def t_fdmenu(args, d):
     os.remove(hfs)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('fdmenu', d, scsi(0, img, snapshot=False) + scsi(1, hdf, snapshot=False)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
@@ -2722,8 +2723,7 @@ def t_cpumenu(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'cputest'), 'c/cputest')], ['cputest INFO REBOOT'])
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('cpumenu', d, rom_args(hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 254, shot), 'Not clicked: CPU Options...')
@@ -3152,8 +3152,7 @@ def t_fullcheck(args, d):
     img = boot_copy(d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('fullcheck', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 90), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q, 90)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(175, 248, shot), 'Not clicked: Full Check...')
