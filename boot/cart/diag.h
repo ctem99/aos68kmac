@@ -154,6 +154,8 @@ enum dx_id {
 	/* vecs.c: the render divisor in effect (1 or 2; with D_RENDER_DIV 3, Display Updates Automatic, chosen by the
 	 * render time: cart/vecs.c render_cur) */
 	D_RENDER_CUR,
+	/* chip.c: Agnus, 0 PAL, 1 NTSC (vecs.c agnus_live; a program record's "Agnus") */
+	D_NTSC,
 	D_COUNT
 };
 /* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the

@@ -393,7 +393,7 @@ void macser_tick(u32 d)                      /* romdev.c dev_tick: IPL 6, dev_lo
  * Options ▸ Paula Serial, HWINFO[48] bit 20), through chip.c custom_write at IPL 7:
  *  - the first SERPER or SERDAT write takes the channel while serial.device has that unit closed
  *    (while it is open the writes are dropped and counted); serial.device's first open takes it back;
- *  - SERPER: bit rate = 3546895 / (period + 1) (PAL colour clock); 31250 within 3 % (periods 109-115,
+ *  - SERPER: bit rate = colour clock / (period + 1) (3546895 Hz PAL, 3579545 Hz NTSC: cclk_hz, vecs.c agnus_live); 31250 within 3 % (periods 109-115,
  *    PAL and NTSC values) on a port with a MIDI Clock uses the TRxC clock as serial.device's MIDI mode
  *    does; every other rate the baud rate generator's nearest (TC = 115200 / rate - 2, at most 57600).
  *    8 data bits, 1 stop bit: SERDAT's low 8 bits go out, bits above them are stop bits on Paula too
@@ -453,7 +453,7 @@ static void ps_status(struct unit *u, u8 r0)    /* every drain: TBE, TSRE, RXD *
 }
 static void ps_setup(struct unit *u)         /* IPL 7: the channel for Paula's serial port, as SERPER says */
 {
-	u32 baud = 3546895u / ((ps_per & 0x7FFF) + 1u), tc;
+	u32 baud = cclk_hz / ((ps_per & 0x7FFF) + 1u), tc;
 	u8 mclk = baud >= 30300 && baud <= 32200 ? u->midiclk : 0;
 	tc = (115200 + baud / 2) / baud;
 	tc = tc > 2 ? tc - 2 : 0;

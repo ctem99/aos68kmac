@@ -24,11 +24,12 @@
 #define AUTO_MIDICLK   0x1000        /* per port the clock measured at the Mac startup (caps.h CAPS_EXTCLK), else None */
 #define AUTO_PAULASER  0x2000        /* the printer port when only it has a MIDI clock, else the modem port */
 #define AUTO_UPDATES   0x4000        /* Display Updates: by the render time (HWINFO[14] UPD_AUTO; cart/vecs.c render_cur) */
+#define AUTO_NTSC      0x8000        /* Agnus: PAL (HWINFO[17] bit 2 = 0) */
 #define AUTO_CPU       0x00FF0000    /* CPU Options: */
 #define AUTO_CPUSEL    0x00010000    /*   CPU: the CPU equipped (HWINFO[17] bits 24-26 = 0; 24-bit addressing off) */
 #define AUTO_CACHES    0x00020000    /*   CPU Caches: the CPU's default (auto_cpu_caches) */
 #define AUTO_COMPAT    0x00040000    /*   68000 Compatibility: Enabled */
-#define AUTO_ALL       (0x7FFF | AUTO_CPU)
+#define AUTO_ALL       (0xFFFF | AUTO_CPU)
 #define UPD_AUTO       3             /* HWINFO[14]: Display Updates Automatic, the cartridge draws every frame or every second
                                       * frame by the measured render time (cart/vecs.c "Display Updates Automatic") */
 
@@ -116,6 +117,7 @@ static __attribute__((unused)) void auto_apply(const volatile unsigned int *c, u
 	if (mask & AUTO_MIDICLK)   hw[48] = (hw[48] & ~0xF0000u) | (auto_midi(c, 0) << 16) | (auto_midi(c, 1) << 18);
 	if (mask & AUTO_PAULASER)  hw[48] = (hw[48] & ~0x100000u) | (!auto_midi(c, 0) && auto_midi(c, 1) ? 0x100000u : 0);
 	if (mask & AUTO_UPDATES)   hw[14] = UPD_AUTO;
+	if (mask & AUTO_NTSC)      hw[17] &= ~4u;
 	x[2] = mask;
 }
 

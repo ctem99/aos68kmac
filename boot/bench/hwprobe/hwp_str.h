@@ -1736,6 +1736,8 @@ enum {
 	S_SP_CS_REGH, S_SP_CS_REG, S_SP_CS_H, S_SP_CS_SITE, S_SP_CS_VAL,
 	/* CN11: Display Updates Automatic (diag.h D_RENDER_CUR) */
 	S_DX_RENDER_CUR,
+	/* CN3: NTSC chip set (diag.h D_NTSC) */
+	S_DX_NTSC,
 	S__COUNT
 };
 extern const char *const str_tab[S__COUNT];
