@@ -178,6 +178,12 @@ table", at address 0 as on a 68000.
   it set ([HRM] hard_2 "Control Register"), ECS and AGA also with it clear ([HRM] hard_c 663-668); WinUAE and MAME
   stop the copper below $080 without CDANG on ECS too (vecs.c says where), the manual is followed here. A frame
   that starts with another COP1LC reads the new list in the tick. bench/copdma and the suite's test copdma check it.
+  A MOVE to COP1LC in the list is kept with them too: carried out at its line, it sets the register, and the frame
+  goes on with the list it began with while the next frame starts at the new one (vecs.c ci_cw, cop_lc; [HRM] hard_2
+  "Copper": the copper starts at COP1LC at each vertical blank). A CPU write of COP1LC is read at once, as before.
+  Turrican 2 starts its display through a list of MOVE COP1LC, MOVE COLOR00 and the end; read again at once, every
+  frame ran that list, its display list's COPER never came and the game waited on a black screen (test whdload). A
+  MOVE to COP2LC serves the list's own COPJMP2 and is not kept past the frame.
 - Copper list reuse (cart/vecs.c "Copper list reuse"): copper_run keeps the moves and ci moves of the last two lists it
   read, each with its key (COP1LC, COP2LC, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
   chip set, the frame's lines and colour clocks) and the runs of bytes the copper read (up to 8: its start and each

@@ -2528,7 +2528,7 @@ static __attribute__((noinline, optimize("Os"))) int cl_look(u32 lo, u32 hi)
  * frame's progress as copper_run keeps it); without one the list not used last is to be read (ok 0, its runs and
  * signatures emptied); 0: no reuse */
 static u32 cl_k[CL_K];                          /* the key of the list being read (cl_pick, cl_kept) */
-static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
+static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
 {
 	struct cslot *s = 0;
 	u32 *const k = cl_k;
@@ -2536,7 +2536,7 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u16 c0, u
 	u16 sr;
 	if (!cl_n) return 0;
 	if (!mb_set || mbit_self != 1 || (rnd_band & 4)) { cl_s[cl_cur].ok = cl_s[cl_cur].sok = 0; return 0; }
-	k[0] = COP_LC(); k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
+	k[0] = lc; k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
 	k[5] = (u32)(dm & 0x0300) | (u32)chip_set << 16; k[6] = (u32)frame_lines << 16 | beam_hcc;
 	for (i = 0; i < cl_n; i++)
 		for (j = 0; cl_s[i].ok && j < (int)cl_s[i].nr; j++) cl_look(cl_s[i].lo[j], cl_s[i].hi[j]);
@@ -2578,7 +2578,7 @@ static u32 copper_run(void)
 	struct cev *ev;
 	struct cslot *s = 0;
 	if (!ev_buf) return 0;                      /* before rnd_alloc */
-	if ((s = cl_pick(c0, fm, ds, de, ws, we, dm)) && s->ok) return s->n;     /* the list kept (Copper list reuse) */
+	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm)) && s->ok) return s->n;     /* the list kept (Copper list reuse) */
 	cl_rs = pc;
 	ev = ev_buf;
 	/* sl: copper cycles of the line gone; L: the line's figures (cop_lines) */
