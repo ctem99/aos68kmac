@@ -92,6 +92,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              option: Copy ALL CLONE both ways, Protect, Filenote, Rename, 600 random operations
              (bench/fstest STRESS); fsck_hfs, hfsutils and macfs/host/fstool on the image afterwards; the
              HFS+ back end (L:MacFileSystem.hfsplus) unloaded with its volume, and without the file no volume
+  netlog     bench: the network console through a DaynaPORT (scsi-daynaport, -netdev dgram) to boot/netlog.py
+             while bench/fstest LINES reads a CD in 64 KB pieces with a line after each: the text received
+             equals the console, no frame missing, nothing lost, the bus found held during the reads
   ghost      rom: faked capabilities (no serial port, no video chip; make S2FLAGS=-DCAPS_FAKE=...):
              Serial Options... ghosted, Picasso96 Enabled ghosted and its click refused, Disabled applied
   fullcheck  rom: Early Startup Control, Full Check..., Restart: the Mac restarts, the Mac part runs before
@@ -189,7 +192,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              (WHDownload packages): the splash window on the Workbench screen opened for it = tests/ref/whdload_*
              (title bar included), Return starts the game (takeover, chip set display), F10 back to the Workbench
 """
-import argparse, collections, hashlib, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
+import argparse, collections, hashlib, json, random, re, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -3088,6 +3091,70 @@ def t_cdfs(args, d):
     return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again, a loaded copy handed over, the ISO 9660 back end loaded %d times and unloaded while not used' % iso.count('loaded')
 
 
+def t_netlog(args, d):
+    """the network console (docs/diagnostics.md "Network console"): a DaynaPORT (tests/qemu-scsi-daynaport.patch) at
+    SCSI ID 4 on a -netdev dgram that sends its frames to boot/netlog.py --frames; bench/fstest LINES reads a 2 MB file
+    of an ISO 9660 disc on CD0: three times in 64 KB pieces with a console line after each piece. The text received
+    equals the console from the first frame's ring position up to fstest's last line, frames without a gap, nothing
+    lost in the ring, the bus found held while the reads went on; headers and checksums as netlog.py checks them,
+    the sender the DaynaPORT's MAC and 169.254.x.y from it"""
+    tree, cd = os.path.join(d, 'tree'), os.path.join(d, 'cd.iso')
+    os.makedirs(tree, exist_ok=True)
+    with open(os.path.join(tree, 'big.bin'), 'wb') as f: f.write(random.Random(6).randbytes(2 << 20))
+    sh(['hdiutil', 'makehybrid', '-quiet', '-iso', '-joliet', '-iso-volume-name', 'NETLOG', '-joliet-volume-name', 'NetLog', '-o', cd, tree])
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'fstest'), 'c/fstest')], ['fstest WAIT CD0: 120', 'fstest LINES CD0:big.bin 3'])
+    fs_install(hdf)
+    txt, rep = os.path.join(d, 'netlog.txt'), os.path.join(d, 'netlog.json')
+    for p in (txt, rep):
+        if os.path.exists(p): os.remove(p)
+    us = []
+    for _ in range(2):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 0)); us.append(s.getsockname()[1]); s.close()
+    err = open(os.path.join(d, 'netlog_stderr.txt'), 'w')
+    nl = subprocess.Popen(PY + [os.path.join(BOOT, 'netlog.py'), '--frames', '127.0.0.1:%d' % us[0], '--out', txt, '--report', rep, '--quiet'],
+                          stdout=subprocess.DEVNULL, stderr=err)
+    net = ['-netdev', 'dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=%d,remote.type=inet,remote.host=127.0.0.1,remote.port=%d' % (us[1], us[0]),
+           '-device', 'scsi-daynaport,scsi-id=4,netdev=n0,mac=02:00:00:4e:4c:04']
+    try:
+        with Q.Qemu('netlog', d, fs_args(hdf) + cdrom(3, cd) + net, bios=False, console='A') as q:
+            check(q.wait_log(r'\[netlog\] DaynaPORT at id 4, MAC 02:00:00:4[eE]:4[cC]:04', 120), 'Not found: the DaynaPORT at ID 4 ("[netlog] DaynaPORT at id 4, MAC ...")')
+            m = q.wait_log(r'\[fstest\] lines CD0:big\.bin: (\d+) lines\n', 400)
+            check(m, 'Not done: fstest LINES (the console has no "[fstest] lines" line)')
+            end = time.time() + 20
+            while time.time() < end:
+                if os.path.exists(txt) and m.group(0).encode() in open(txt, 'rb').read(): break
+                time.sleep(0.5)
+            alog = q.log()
+            no_bad(q)
+    finally:
+        nl.send_signal(signal.SIGTERM)
+        try: nl.wait(15)
+        except subprocess.TimeoutExpired: nl.kill(); nl.wait()
+        err.close()
+    check(os.path.exists(rep), 'Not written: the report of netlog.py')
+    with open(rep) as f: r = json.load(f)
+    text = open(txt, 'rb').read().decode('latin-1') if os.path.exists(txt) else ''
+    n = int(m.group(1))
+    check(n == 96, 'Not 96 lines: fstest LINES wrote %d (2 MB read 3 times in 64 KB pieces)' % n)
+    check(m.group(0) in text, 'Not received: fstest\'s last line ("%s"); %d frames, %d lines received' % (m.group(0).strip(), r['frames'], r['lines']))
+    check(not r['bad'], 'Not taken by netlog.py: %s' % '; '.join(r['bad'][:3]))
+    check(not r['gaps'], 'Gaps: frames %s missing' % ', '.join('%d-%d' % (g['from'], g['to']) for g in r['gaps'][:5]))
+    check(r['lost'] == 0, 'Lost in the ring: %d bytes' % r['lost'])
+    check(r['boots'] == 1, 'Not one boot: %d' % r['boots'])
+    check(r['mac'] == '02:00:00:4e:4c:04' and r['ip'] == '169.254.77.4', 'Not the DaynaPORT as sender: MAC %s, IPv4 %s' % (r['mac'], r['ip']))
+    p0 = r['first_pos']
+    want = alog[p0:p0 + len(text)]
+    if want != text:
+        a, b = want.split('\n'), text.split('\n')
+        k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+        raise Fail('Not the console text from position %d: line %d received %r, console %r' % (p0, k + 1, b[k] if k < len(b) else None, a[k] if k < len(a) else None))
+    got = [int(x) for x in re.findall(r'\[fstest\] line (\d+): round', text)]
+    check(got == list(range(1, n + 1)), 'Not every fstest line in order: %d of %d' % (len(got), n))
+    check(r['held'] > 0, 'Not held once: the bus was never found held while lines waited (the reads)')
+    return '%d frames, %d lines (%d bytes) equal to the console from ring position %d, the 96 lines written between disk reads among them; bus found held %d times, no frame missing, nothing lost' % (
+        r['frames'], r['lines'], r['bytes'], p0, r['held'])
+
+
 def t_macvol(args, d):
     """Mac volumes on the handler: an HFS+ volume made by hdiutil read with its resource fork; an HFS volume
     with the WRITE option: Copy, Protect, Filenote, Rename, then random operations (bench/fstest STRESS); the
@@ -3903,7 +3970,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
-         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol),
+         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
          ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
