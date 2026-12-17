@@ -435,6 +435,8 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_SER_PAULA          "Paula Serial"
 #define MSG_SER_MODEM          "Modem Port"
 #define MSG_SER_PRINTER        "Printer Port"
+#define MSG_SER_LINK           "Wi-Fi Link Peer"
+#define MSG_SER_ANY            "Any"
 #define MSG_AUTO               "Automatic (%s)"
 #define MSG_PROF               "Profiles..."
 #define MSG_PROF_TITLE         "Profiles"
@@ -544,6 +546,7 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define HW_UPDATES_ID         111     /* Hardware Options: Display Updates */
 #define SER_MIDICLK_ID        160     /* Serial Options: MIDI Clock, Paula Serial (160-169) */
 #define SER_PAULA_ID          161
+#define SER_LINK_ID           162     /* Serial Options: Wi-Fi Link Peer (string) */
 
 
 /*****************************************************************************/
@@ -2816,6 +2819,52 @@ LONG  v;
         HWINFO[19 + i] = ((ULONG)joyKeys[4 * i] << 24) | ((ULONG)joyKeys[4 * i + 1] << 16) | ((ULONG)joyKeys[4 * i + 2] << 8) | (i == 2 ? 0xFF : joyKeys[4 * i + 3]);
 }
 
+/* the Wi-Fi link's peer as Serial Options shows it (HWINFO[48] bit 21, [49]): "" off, "Any" any sender, else a.b.c.d */
+static char serLinkText[16];
+static VOID LinkText(VOID)
+{
+ULONG p = HWINFO[49];
+
+    if (!(HWINFO[48] & 0x200000))
+        serLinkText[0] = 0;
+    else if (!p)
+        strcpy(serLinkText,MSG_SER_ANY);
+    else
+        sprintf(serLinkText,"%ld.%ld.%ld.%ld",(LONG)(p >> 24),(LONG)((p >> 16) & 255),(LONG)((p >> 8) & 255),(LONG)(p & 255));
+}
+/* the Wi-Fi Link Peer string: 0 empty (off), 1 "Any" or an IPv4 address a.b.c.d into *peer (0 any), -1 neither */
+static LONG LinkParse(const char *s, ULONG *peer)
+{
+ULONG v = 0, n, k;
+
+    while (*s == ' ')
+        s++;
+    if (!*s)
+        return 0;
+    if ((s[0] | 32) == 'a' && (s[1] | 32) == 'n' && (s[2] | 32) == 'y' && (!s[3] || s[3] == ' '))
+    {
+        *peer = 0;
+        return 1;
+    }
+    for (k = 0; k < 4; k++)
+    {
+        if (*s < '0' || *s > '9')
+            return -1;
+        for (n = 0; *s >= '0' && *s <= '9'; s++)
+            if ((n = n * 10 + (ULONG)(*s - '0')) > 255)
+                return -1;
+        v = (v << 8) | n;
+        if (k < 3 && *s++ != '.')
+            return -1;
+    }
+    while (*s == ' ')
+        s++;
+    if (*s)
+        return -1;
+    *peer = v;
+    return 1;
+}
+
 static VOID SerPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
@@ -2870,6 +2919,20 @@ ULONG ma = auto_midi(c,0), mb = auto_midi(c,1);
                                       GTCY_Active,     AutoActive(AUTO_PAULASER,(HWINFO[48] >> 20) & 1),
                                       TAG_DONE);
 
+    /* Wi-Fi Link Peer: the modem port as a UDP link through the DaynaPORT (devices/serial.c "Wi-Fi link",
+     * scsi.c serlink_tick): empty off, an IPv4 address the peer, "Any" any sender (HWINFO[48] bit 21, [49]) */
+    LinkText();
+    ng.ng_LeftEdge   = 354;
+    ng.ng_TopEdge    = 111;
+    ng.ng_Width      = 170;
+    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
+    ng.ng_GadgetText = MSG_SER_LINK;
+    ng.ng_GadgetID   = SER_LINK_ID;
+    ourGad[4] = gd->gd_LastAdded = BMCreateGadget(gd,STRING_KIND,
+                                      GTST_MaxChars,   15,
+                                      GTST_String,     serLinkText,
+                                      TAG_DONE);
+
     DrawBevelBox(&screen->RastPort,125,52,420,75,
                                     GT_VisualInfo,  visualInfo,
                                     GTBB_Recessed,  TRUE,
@@ -2885,14 +2948,25 @@ ULONG ma = auto_midi(c,0), mb = auto_midi(c,1);
 
 static VOID SerUse(struct GlobalData *gd)
 {
-ULONG c = 0, b = 0, m = 0, p = 0;
+ULONG c = 0, b = 0, m = 0, p = 0, peer = 0;
 LONG  v;
 
     GT_GetGadgetAttrs(ourGad[0],window,NULL,GTMX_Active,&c,TAG_DONE);
     GT_GetGadgetAttrs(ourGad[1],window,NULL,GTCY_Active,&b,TAG_DONE);
     GT_GetGadgetAttrs(ourGad[2],window,NULL,GTCY_Active,&m,TAG_DONE);
     GT_GetGadgetAttrs(ourGad[3],window,NULL,GTCY_Active,&p,TAG_DONE);
-    HWINFO[48] &= 0x1FFF03;                                /* other bits reserved 0 (bootcfg.h) */
+    HWINFO[48] &= 0x3FFF03;                                /* other bits reserved 0 (bootcfg.h) */
+    if ((v = LinkParse(((struct StringInfo *)ourGad[4]->SpecialInfo)->Buffer,&peer)) >= 0)
+    {
+        HWINFO[48] = (HWINFO[48] & ~0x200000) | (v ? 0x200000 : 0);   /* the Wi-Fi link (bootcfg.h CFG_LINK) */
+        HWINFO[49] = v ? peer : 0;
+    }
+    else
+        puts_("[bootmenu] Wi-Fi Link Peer: not an IPv4 address, unchanged\n");
+    LinkText();
+    puts_("[bootmenu] Wi-Fi link: ");
+    puts_(serLinkText[0] ? serLinkText : "off");
+    puts_("\n");
     if ((v = AutoTake(AUTO_MIDICLK,m)) >= 0)
         HWINFO[48] = (HWINFO[48] & ~0xF0000) | ((ULONG)v << 16) | ((ULONG)v << 18);   /* both ports */
     if ((v = AutoTake(AUTO_PAULASER,p)) >= 0)
@@ -3031,7 +3105,7 @@ LONG  l;
     AutoResolve();
 }
 
-/* the settings in effect as a settings block (bootcfg.h, version 7): the settings block and profiles */
+/* the settings in effect as a settings block (bootcfg.h, version 8): the settings block and profiles */
 static BOOL BuildSettings(struct GlobalData *gd, ULONG *b)
 {
 static const char tag[] = "Boot settings (Early Startup Control)";
@@ -3042,15 +3116,15 @@ struct PickRec   *pr;
         return FALSE;
     pr = PickRecord(gd);                     /* the file pickers' search choices (read first) */
     memset(b,0,512);
-    b[0] = 0x414F5343;                     /* 'AOSC', version 7 (bootcfg.h CFG_VERSION) */
-    b[1] = 7;
+    b[0] = 0x414F5343;                     /* 'AOSC', version 8 (bootcfg.h CFG_VERSION) */
+    b[1] = 8;
     b[2] = hwChip() + 1;
     l    = HWINFO[18];                     /* bootcfg.h: 0 all, 1 8 MB, 2 chip only, else the limit in bytes */
     b[3] = l == 0xFFFFFFFF ? 0 : l == 0 ? 2 : l == 0x00800000 ? 1 : l;
     b[4] = (HWINFO[17] >> 8) & 3;          /* bit 0 P96 off, bit 1 joystick layer on */
     b[5] = (HWINFO[17] >> 12) & 3;
     b[6] = HWINFO[19]; b[7] = HWINFO[20]; b[8] = HWINFO[21] | 0xFF;
-    b[9] = HWINFO[48] & 0x1FFF03;           /* bootcfg.h CFG_SER */
+    b[9] = HWINFO[48] & 0x3FFF03;           /* bootcfg.h CFG_SER */
     for (i = 0; i < 10; i++)
         s += b[i];
     b[10] = ~s;
@@ -3075,6 +3149,8 @@ struct PickRec   *pr;
     b[54] = ~b[53];
     b[55] = 512;                             /* version 7: the record's length (bootcfg.h CFG_LEN) */
     b[56] = ~b[55];
+    b[40] = HWINFO[48] & 0x200000 ? HWINFO[49] : 0;   /* version 8: the Wi-Fi link's peer */
+    b[41] = ~b[40];
     return TRUE;
 }
 
@@ -3129,7 +3205,10 @@ static VOID ProfileApply(const ULONG *b, ULONG n)
                    | ((b[5] & 3) << 12) | (((b[14] >> 4) & 7) << 20) | ((b[14] & 7) <= 6 ? (b[14] & 0xF) << 24 : 0);
         HWINFO[18] = b[3] == 0 ? 0xFFFFFFFF : b[3] == 1 ? 0x00800000 : b[3] == 2 ? 0 : b[3];
         HWINFO[19] = b[6]; HWINFO[20] = b[7]; HWINFO[21] = b[8] | 0xFF;
-        HWINFO[48] = b[9] & (b[1] >= 5 ? 0x1FFF03 : 0xFF03);   /* bootcfg.h CFG_SER; MIDI bits from version 5 */
+        HWINFO[48] = b[9] & (b[1] >= 8 ? 0x3FFF03 : b[1] >= 5 ? 0x1FFF03 : 0xFF03);   /* bootcfg.h CFG_SER; MIDI bits from version 5, the Wi-Fi link from 8 */
+        HWINFO[49] = b[1] >= 8 && b[41] == ~b[40] ? b[40] : 0;
+        if (b[1] < 8 || b[41] != ~b[40])
+            HWINFO[48] &= ~0x200000;
         if (HWINFO[1] >= 4)
             HWINFO[41] = b[11];
         HWX[2] = b[48];
