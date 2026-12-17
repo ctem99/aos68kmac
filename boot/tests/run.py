@@ -4617,8 +4617,12 @@ RECORDS_WANT = ['Line 2: Turrican2.slave Display Updates=Every Second Frame, Pau
                 'Line 6: rectest Display Updates=Every Second Frame, Paula=Maximum, Chip Set=OCS, Joystick Layer=Enabled',
                 'Line 7: reclong Paula=Standard, Joystick Layout=1 Button, MOVE16=Disabled',
                 'Line 8: recl2 Paula=Disabled, Joystick Layer=Enabled']
-# the second ENV:Records: a record the Workbench start below takes
-RECORDS2 = ['Other.slave Paula=Disabled', 'rectwb Display Updates=Every Second Frame, Joystick Layout=2 Buttons']
+# the second ENV:Records: a record with a c2p routine (C2P=, Breathless AGA's: docs/bootmenu.md "Program records"), as
+# HWProbe RECORDS writes it back, and a record the Workbench start below takes
+RECORDS2 = ['Other.slave Paula=Disabled, C2P=48E73F3E45FA048A2F08202A00542C7A04E04EAEFEC2204A2468001808280000 chunky:@24 '
+            'planes:(a0) depth:8 size:320x200 planerow:40 records:3 context:pc+$490 width:@32<<4 rows:@36 offset:@64 '
+            'wide:@23&1 tall:@23&2 displaced:4',
+            'rectwb Display Updates=Every Second Frame, Joystick Layout=2 Buttons']
 # the takeover (cart/vbr.c rec_take): the cells bench/vbrtest reads (Display Updates, Paula, Chip Set, MOVE16) at the
 # -kernel bench's boot (render_div 1, Paula Minimum, the AGA build, MOVE16 on) and with each record: its start under the
 # OS (rec_cmd_start, without the Chip Set) before, the whole record during VBR 0, the start's again after the return
@@ -4671,12 +4675,14 @@ def t_records(args, d):
     the values come and go; Workbench, no [alert]/[exc]"""
     us = ['MakeDir S:Probe', 'HWProbe RECORDS QUIET'] + RT_US
     for c, *_ in RECORDS_TAKE: us += [c, 'recnone']
-    us += ['Echo >ENV:Records "%s"' % RECORDS2[0], 'Echo >>ENV:Records "%s"' % RECORDS2[1], 'C:LoadRecords',
+    us += ['Copy S:Records2 ENV:Records', 'C:LoadRecords',
            'HWProbe RECORDS TO=S:Probe/Records2.txt QUIET', 'Run >NIL: recwatch2 w 2', 'HWProbe ECHO records done']
     rec = os.path.join(d, 'Records')
     with open(rec, 'w', newline='') as f: f.write(RECORDS)
+    rec2 = os.path.join(d, 'Records2')
+    with open(rec2, 'w', newline='') as f: f.write(''.join(l + '\n' for l in RECORDS2))
     rt = os.path.join(OUT, 'rectest')
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records'),
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records'), (rec2, 's/Records2'),
                              (os.path.join(OUT, 'vbrtest'), 'c/WHDLoad'), (os.path.join(OUT, 'vbrtest'), 'c/vbrtest')]
                    + [(rt, 'c/' + n) for n in ('rectest', 'recnone', 'reclong', 'recl2', 'recwatch', 'recwatch2')]
                    + [(rt, 'WBStartup/rectwb')], us)
@@ -4740,11 +4746,11 @@ def t_records(args, d):
         sh([XDF, hdf, 'read', 's/Probe/' + n, p])
         rep[n] = [l.rstrip('\n') for l in open(p, encoding='latin-1')]
     r1, r2 = rep['Records.txt'], rep['Records2.txt']
-    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 1: 6 records from 8 lines, 1 line not taken$', l) for l in r1),
+    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 2: 6 records from 8 lines, 1 line not taken$', l) for l in r1),
           'Not listed: 6 records from 8 lines, 1 not taken (S:Probe/Records.txt: %s)' % ' | '.join(r1[-5:]))
     got = [l for l in r1 if l.startswith('Line ')]
     check(got == RECORDS_WANT, 'Not as written: the records (%s)' % ' | '.join(got))
-    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 1: 2 records from 2 lines, 0 lines not taken$', l) for l in r2),
+    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 2: 2 records from 2 lines, 0 lines not taken$', l) for l in r2),
           'Not replaced: the table after the second LoadRecords (S:Probe/Records2.txt: %s)' % ' | '.join(r2[-3:]))
     check([l for l in r2 if l.startswith('Line ')] == ['Line %d: %s' % (i + 1, r) for i, r in enumerate(RECORDS2)],
           'Not listed: the second table\'s records (%s)' % ' | '.join(r2[-3:]))

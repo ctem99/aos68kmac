@@ -906,6 +906,8 @@ void cia_live(void)
 }
 
 static int vecs_service1(int ipl, u32 pc, u32 fv);
+static struct rc_c2p *c2p_rc;                    /* c2p_rec below */
+COLD void c2p_seek(u32 pc);
 /* VPOSR LOF (bit 15): Agnus toggles it at each frame while BPLCON0 LACE (bit 2) is set (HRM
  * "Interlaced mode"). A program on VBR 0 with an interlaced display gets the alternating fields; one
  * that waits for the short field hangs on a constant 1 (Alien Breed Tower Assault waits for line $A0
@@ -937,6 +939,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		custom_rmode(vbr == 0 || vbr_virt0);
 		on0 = vbr == 0 || vbr_virt0;
 		if (on0 != rec_on) rec_take(on0, pc);   /* program records: a takeover on the real VBR 0 begins or ends (vbr.c) */
+		if (rec_on && c2p_rc) c2p_seek(pc);     /* a record's c2p routine not yet found (c2p_rec) */
 		if (vbr == 0) { if (vbr_amiga) vbr_os = vbr_amiga; vbr_amiga = 0; }
 		else if (vbr != (u32)vbr_tab) {
 			vbr_adopt(vbr);
@@ -3002,7 +3005,7 @@ static void c2p_line(u32 *out, const u32 *base, int p0, int step, int planes, in
  * than the one it drew. The planes keep what they held: a program that draws into them after the routine is not
  * for this (the lines of the copy show the copy). */
 static struct dx_c2p *c2p_t;
-static u32 c2p_gen, c2p_n;
+static u32 c2p_gen, c2p_n, c2p_x0;
 static u8 c2p_fresh;
 COLD u32 c2p_site(u32 pc, struct dx_c2p *t)
 {
@@ -3011,40 +3014,146 @@ COLD u32 c2p_site(u32 pc, struct dx_c2p *t)
 	c2p_t = t;
 	return 1;
 }
-static u32 c2p_pl(const struct dx_c2p *t, u32 s, u32 p) { return (t->pstep ? s + p * t->pstep : ((const u32 *)s)[p]) & chip_mask; }
-__attribute__((optimize("Os"))) void c2p_call(u32 sr, const u32 *r)
+static u32 c2p_pl(const struct dx_c2p *t, u32 s, u32 p, u32 po) { return ((t->pstep ? s + p * t->pstep : ((const u32 *)s)[p]) + po) & chip_mask; }
+/* a value of the context at x (struct dx_c2p_val), or v when the table names none */
+static u32 c2p_val(const struct dx_c2p_val *f, u32 x, u32 v)
+{
+	x += (u32)(s32)f->off;
+	return !f->size ? v : (f->size == 2 ? *(const volatile u16 *)x : *(const volatile u32 *)x) << f->shl;
+}
+/* cart.S aline_hook: a call of the routine at pc (its entry); 0 taken (the caller goes on at the routine's RTS), else
+ * the address the routine goes on at, every register as at its entry (t->tramp: the context's test failed, or the
+ * copy it names is larger than a record holds) */
+__attribute__((optimize("Os"))) u32 c2p_call(u32 sr, const u32 *r, u32 pc)
 {
 	struct dx_c2p *t = c2p_t;
 	struct dx_c2p_rec *q, *o;
-	u32 s, d, y, p;
-	if (!t) return;
-	s = r[t->rpl]; d = c2p_pl(t, s, 0);
+	u32 s, d, y, p, w, h, ck, po = 0, x, m, xf = 0, yf = 0;
+	if (!t) return 0;
+	w = t->w; h = t->h; ck = r[t->rck];
+	if (t->cbase) {
+		x = (t->cbase > 16 ? pc : r[t->cbase - 1]) + (u32)t->cofs;
+		m = *(const volatile u8 *)(x + (u32)(s32)t->cif);
+		if ((m & t->cmask) != t->cval) goto no;
+		xf = (m & t->cxm) != 0; yf = (m & t->cym) != 0;
+		ck = c2p_val(&t->ck, x, ck); w = c2p_val(&t->cw, x, w); h = c2p_val(&t->ch, x, h); po = c2p_val(&t->cpo, x, 0);
+		if (!w || !h || w > t->w || h << yf > t->h || (w & 15)) goto no;
+	}
+	s = r[t->rpl]; d = c2p_pl(t, s, 0, po);
 	for (q = o = t->rec; q < t->rec + t->nrec && q->pl[0] != d; q++) if (q->gen < o->gen) o = q;
 	if (q == t->rec + t->nrec) q = o;
-	for (p = 0; p < t->depth; p++) q->pl[p] = c2p_pl(t, s, p);
+	for (p = 0; p < t->depth; p++) q->pl[p] = c2p_pl(t, s, p, po);
+	q->w = (u16)w; q->h = (u16)(h << yf);
 	__asm__ volatile("move.w %0, %%sr" :: "d"((u16)((sr & 0x0700) | 0x2000)) : "memory");
-	for (y = 0, s = r[t->rck], d = (u32)q->buf; y < t->h; y++, s += t->cmod, d += t->w)
-		if (!m16_copy(d, s, t->w)) for (p = 0; p < t->w; p += 4) *(volatile u32 *)(d + p) = *(const volatile u32 *)(s + p);
+	for (y = 0, s = ck, d = (u32)q->buf; y < h; y++, s += t->cmod ? t->cmod : w >> xf, d += w) {
+		if (xf) for (p = 0; p < w; p += 4) {                  /* each pixel twice */
+			u32 v = *(const volatile u16 *)(s + p / 2);
+			*(volatile u32 *)(d + p) = (v & 0xFF00) * 0x10100u | (v & 0xFF) * 0x101u;
+		}
+		else if (!m16_copy(d, s, w)) for (p = 0; p < w; p += 4) *(volatile u32 *)(d + p) = *(const volatile u32 *)(s + p);
+		if (yf) { d += w; if (!m16_copy(d, d - w, w)) for (p = 0; p < w; p += 4) *(volatile u32 *)(d + p) = *(const volatile u32 *)(d - w + p); }
+	}
 	q->gen = ++c2p_gen;
 	t->calls++;
+	return 0;
+no:
+	t->skipped++;
+	return t->tramp;
 }
-/* the copy's pixels from a line's first fetched one (c2p_n bytes up to the row's end), 0: no record holds the line */
+/* the copy's pixels from its first one on a line (c2p_n bytes up to the row's end; c2p_x0: line pixels before it,
+ * those left of the record's first byte on its row), 0: no record holds the line */
 static __attribute__((noinline, optimize("Os"))) const u8 *c2p_at(const u32 *pt, int planes)
 {
 	const struct dx_c2p *t = c2p_t;
 	const struct dx_c2p_rec *q;
-	u32 o, c;
+	s32 o, r, b = t ? (s32)t->bpr : 0;
+	u32 c;
 	int p;
 	if (!t || planes != t->depth) return 0;
 	for (q = t->rec; q < t->rec + t->nrec; q++) {
-		o = (pt[0] & chip_mask) - q->pl[0];
-		for (p = 1; p < planes && (pt[p] & chip_mask) - q->pl[p] == o; p++) ;
-		if (p < planes || o >= (u32)t->h * t->bpr || (c = (o % t->bpr) * 8) >= t->w) continue;
+		o = (s32)((pt[0] & chip_mask) - q->pl[0]);
+		for (p = 1; p < planes && (s32)((pt[p] & chip_mask) - q->pl[p]) == o; p++) ;
+		if (p < planes || !q->w || o < -b) continue;
+		r = o < 0 ? -1 : o / b;
+		c = (u32)(o - r * b) * 8; c2p_x0 = 0;
+		if (c >= q->w) { r++; c2p_x0 = (u32)b * 8 - c; c = 0; }      /* the line starts left of the row's copy */
+		if (r < 0 || r >= q->h) continue;
 		c2p_fresh = q->gen != q->shown;
-		c2p_n = t->w - c;
-		return q->buf + o / t->bpr * t->w + c;
+		c2p_n = q->w - c;
+		return q->buf + (u32)r * q->w + c;
 	}
 	return 0;
+}
+/* the fetch's longs i0 on of a line from a c2p copy: line pixels [c2p_x0, c2p_x0 + c2p_n) from cl (c2p_at), the
+ * 32-pixel groups either side that it does not cover from the planes (c2p_line) */
+static __attribute__((noinline)) void c2p_cl(u32 *raw32, const u32 *base, int planes, int n8, int i0, const u8 *cl, u32 x32)
+{
+	u32 nb = (u32)((n8 + 3) >> 2) * 32, o = (u32)i0 * 32, lo = c2p_x0, hi = lo + c2p_n, b2[8], k;
+	u32 g = (lo + 31) >> 5, gh = hi >> 5, ge = (o + nb) >> 5;
+	if (hi <= o || lo >= o + nb) { c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32); return; }
+	if (g > (u32)i0) c2p_line(raw32 + 8 * i0, base, 0, 1, planes, (int)(g - (u32)i0) * 4, x32);
+	if (gh < ge) {
+		for (k = 0; k < (u32)planes; k++) b2[k] = base[k] + (gh - (u32)i0) * 4;
+		c2p_line(raw32 + 8 * gh, b2, 0, 1, planes, (int)(ge - gh) * 4, x32);
+	}
+	for (k = lo > o ? lo : o, nb = hi < o + nb ? hi : o + nb; k < nb; k += 4) raw32[k >> 2] = *(const u32 *)(cl + k - lo) ^ x32;
+}
+/* A program record's c2p routine (diag.h struct rc_c2p; docs/bootmenu.md "Program records"): from the takeover on
+ * (vbr.c rec_take: c2p_rec) the tick looks for its first bytes in the program's RAM around the code it runs: the
+ * 32 KB block of the interrupted PC and the two on each side, one block a tick, each again after 2 s while the
+ * routine is not found (code loaded later), so a copy of the file in a loader's buffer, far from the code that runs,
+ * is not taken. The first match becomes the site (c2p_site), with its first instructions and a jump to the rest as
+ * the place a call not taken goes on at; the return (c2p_rec(0)) takes the site back. */
+#define CS_BLK 0x8000u
+#define CS_N   16
+static struct rc_c2p *c2p_rc;
+static u32 c2p_rc_at, cs_blk[CS_N], cs_when[CS_N];
+static u8 cs_i;
+COLD void c2p_rec(struct rc_c2p *c)
+{
+	u32 i;
+	if (c2p_rc_at) {
+		c2p_site(c2p_rc_at, 0);
+		puts_("[vecs] c2p routine at $"); hex(c2p_rc_at, 8); puts_(": the site taken back, "); dec_(c2p_rc->t.calls);
+		puts_(" calls taken, "); dec_(c2p_rc->t.skipped); puts_(" not\n");
+	}
+	c2p_rc = c; c2p_rc_at = 0;
+	for (i = 0; i < CS_N; i++) cs_blk[i] = 0;
+}
+static COLD void c2p_place(u32 a)
+{
+	struct rc_c2p *c = c2p_rc;
+	u32 i, j = a + c->tlen;
+	c->t.tramp = 0;
+	if (c->tlen) {
+		for (i = 0; i < c->tlen / 2u; i++) c->tramp[i] = (u16)(c->sig[2 * i] << 8 | c->sig[2 * i + 1]);
+		c->tramp[i++] = 0x4EF9; c->tramp[i++] = (u16)(j >> 16); c->tramp[i] = (u16)j;
+		c->t.tramp = (u32)c->tramp;
+	}
+	if (!c2p_site(a, &c->t)) { puts_("[vecs] c2p routine at $"); hex(a, 8); puts_(": no site there\n"); c2p_rc = 0; return; }
+	c2p_rc_at = a;
+	puts_("[vecs] c2p routine of the program record at $"); hex(a, 8); puts_(": a site\n");
+}
+COLD void c2p_seek(u32 pc)
+{
+	static const signed char near[5] = { 0, -1, 1, -2, 2 };
+	struct rc_c2p *c = c2p_rc;
+	u32 b, a, e, i, k, s0, n = c->nsig;
+	if (c2p_rc_at || !vecs_prog_ram(pc)) return;
+	s0 = (u32)c->sig[0] << 24 | (u32)c->sig[1] << 16 | (u32)c->sig[2] << 8 | c->sig[3];
+	for (k = 0; k < 5; k++) {
+		b = (pc & ~(CS_BLK - 1)) + (u32)(near[k] * (s32)CS_BLK);
+		if (!vecs_prog_ram(b) || !vecs_prog_ram(b + CS_BLK - 1)) continue;
+		for (i = 0; i < CS_N && (cs_blk[i] != b || frames_c - cs_when[i] > 100); i++) ;
+		if (i < CS_N) continue;
+		cs_blk[cs_i] = b; cs_when[cs_i] = frames_c; cs_i = (u8)((cs_i + 1) % CS_N);
+		for (a = b, e = b + CS_BLK - (vecs_prog_ram(b + CS_BLK + 3) ? 0 : 4); a < e; a += 2) {
+			if (*(const volatile u32 *)a != s0 || !vecs_prog_ram(a + n - 1)) continue;
+			for (i = 4; i < n && *(const volatile u8 *)(a + i) == c->sig[i]; i++) ;
+			if (i == n) { c2p_place(a); return; }
+		}
+		return;
+	}
 }
 
 /* Dual playfield (HRM "Dual-Playfield Mode"; AGA: BPLCON3 PF2OF; WinUAE drawing.cpp gen_pfield_tables,
@@ -4364,14 +4473,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						base[p] = (pt[p] + (u32)off + (u32)i0 * 4) & chip_mask;
 					}
 					if (skip2 == skip || planes < 2) {
-						/* from a c2p copy: the bytes it has of the fetch (the rest from the planes) */
-						u32 nb = (u32)((n8 + 3) >> 2) * 32, o = (u32)i0 * 32, *dq = raw32 + 8 * i0, k2;
-						if (!cl || nh != 1 || c2p_n < o + nb) c2p_line(dq, base, 0, 1, planes, n8, x32);
-						if (cl && nh == 1 && c2p_n > o) {
-							const u32 *sq = (const u32 *)(cl + o);
-							if (nb > c2p_n - o) nb = c2p_n - o;
-							for (k2 = 0; k2 < nb / 4; k2++) dq[k2] = sq[k2] ^ x32;
-						}
+						/* from a c2p copy: the line pixels it has of the fetch (c2p_cl), else the planes */
+						if (cl && nh == 1) c2p_cl(raw32, base, planes, n8, i0, cl, x32);
+						else c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32);
 					}
 					else {
 						/* PF1H != PF2H: odd and even planes fetched apart, the even ones shifted */
