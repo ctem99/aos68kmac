@@ -124,7 +124,7 @@ void low_open(void);                             /* chip.c: page 0 writable (the
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
 /* chip.c: the M-bit collector (analysis/possibilities.md CN8): users (bits of a byte per page) over regions, in exec
  * memory (vecs.c mb_alloc); mb_take: the pages of [lo, hi) written since user id took them last */
-enum { MBU_RND, MBU_DX, MBU_RTG };               /* renderer, diagnostic table (chip_mod_pages), rtg_shadow; 3-7 free */
+enum { MBU_RND, MBU_DX, MBU_RTG, MBU_COP };      /* renderer, diagnostic table (chip_mod_pages), rtg_shadow, copper list reuse; 4-7 free */
 #define MB_REGIONS 2                             /* chip RAM with its mirrors below 2 MB; Picasso96 board memory in RAM */
 struct mb_set {
 	u32 cend;                                    /* r[0] (chip RAM, from 0) ends here: n * 4096 */
