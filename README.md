@@ -6,6 +6,8 @@ Amiga's own ROM, Kickstart 3.1 (40.063), runs unchanged on the Mac's 68040, with
 machine.
 
 The current build is for the Quadra 800. It is built on Kickstart 3.1 (40.063) and tested with Workbench 3.1.
+Kickstart 3.1 40.068, in its A1200 and A4000 ROMs, is to become the ROM it is built on, with 40.063 still
+accepted (PLAN.md "Kickstart 40.068 for the Quadra 800 build").
 
 ## The names used here
 

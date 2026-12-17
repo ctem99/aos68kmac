@@ -644,15 +644,30 @@ static u32 via_elapsed(void)
  * when a program reads the custom page (chip.c acc_fault_c), possibly with interrupts masked for
  * longer than a tick. The tick's own state is left as it is. */
 /* Copper writes to INTREQ ($09C; HRM "Copper": the copper writes registers $80 and up, and a MOVE
- * to INTREQ is how a copper list raises COPER or signals a program), and to INTENA ($09A) and
- * DMACON ($096), which programs switch from their list at a line. The display model runs the list
- * once per frame (copper_run); these moves take effect when the beam reaches their line: in the tick
- * as the line count passes them (ci_apply), and when a program reads the custom page (beam_live).
+ * to INTREQ is how a copper list raises COPER or signals a program), to INTENA ($09A) and
+ * DMACON ($096), which programs switch from their list at a line, to the blitter ($040-$07E: a list sets up the
+ * registers and starts a blit with BLTSIZE, or BLTSIZV and BLTSIZH) and to Paula's audio channels ($0A0-$0DA:
+ * AUDxLC, LEN, PER, VOL, DAT). The display model runs the list once per frame (copper_run); these moves take effect
+ * when the beam reaches their line: in the tick as the line count passes them (ci_apply), and when a program reads
+ * the custom page (beam_live); custom_write carries each out as a CPU write, so a BLTSIZE or BLTSIZH there starts the
+ * blit at that line. The blitter's range is gated by COPCON CDANG (bit 1; the cell at $02E) as the manual has it:
+ * on OCS the copper reaches $040-$07E only with CDANG set ([HRM] hard_2 "Control Register": "When CDANG is 0, these
+ * registers cannot be written by the Copper"); on ECS and AGA it reaches $03E-$07E with CDANG clear and every
+ * register with it set ([HRM] hard_c 663-668, COPCON). Two emulators differ from hard_c for ECS: WinUAE custom.cpp
+ * test_copper_dangerous (b6d970ca) and MAME 0.289 agnus_copper.cpp (f34f0250) let the copper below $080 only with
+ * CDANG set, on ECS as on OCS, and stop the copper for the frame at a move it may not make; the manual is followed
+ * here, and a move it does not allow is left out, the rest of the list carried on (the manual says nothing of a
+ * stop). Each entry keeps the address of its move in the list, whose words are read when it is carried out: a
+ * list that a program rewrites in place gives the values of the moment the beam reaches the line, and a move
+ * whose instruction word changed meanwhile is left out (the list is read again when COP1LC changes, at the
+ * frame's start or a read of the custom page).
  * WHDLoad restores the display through a copper list that ends with MOVE $8004,INTREQ and waits for
  * that bit at IPL 7. */
-#define MAXCI 16
-static u16 ci_line[MAXCI], ci_val[MAXCI], ci_reg[MAXCI];
-static int ci_n, ci_next;
+struct cim { u16 line, reg; u32 at; };   /* the line, the register, the address of the move's data word */
+#define CI_BIG 256                       /* moves kept a frame, with the copper's moves in fast RAM (rnd_alloc) */
+#define CI_OWN 32                        /* without: in the EV_OWN bytes behind the renderer's tables */
+static struct cim *ci;                   /* none (ci_max 0) before rnd_alloc: the list is not read then (copper_run) */
+static int ci_n, ci_next, ci_max;
 static u32 ci_lc = 1;                 /* COP1LC of the list the moves come from (1: none parsed) */
 /* the frame (vbl_n) whose moves ci_next counts. A read can find the beam in the next frame before the tick has
  * ended this one (beam_live: the VIA clock since the tick); whichever comes first finishes the frame's moves and
@@ -663,9 +678,13 @@ static void ci_apply(u32 v)
 {
 	int any = 0;
 	if (!((dmacon & 0x0280) == 0x0280)) return;  /* DMAEN + COPEN */
-	while (ci_next < ci_n && ci_line[ci_next] <= v && (dmacon & 0x0280) == 0x0280) {
-		u16 w = ci_val[ci_next], r = ci_reg[ci_next++];
-		if (r != 0x09C) { custom_write(r, w); continue; }      /* INTENA, DMACON: as a CPU write */
+	while (ci_next < ci_n && ci[ci_next].line <= v && (dmacon & 0x0280) == 0x0280) {
+		const struct cim *m = &ci[ci_next++];
+		u16 r = m->reg, w;
+		if ((*(volatile u16 *)(m->at - 2) & 0x1FF) != r) continue;   /* no longer this move */
+		w = *(volatile u16 *)m->at;
+		if (r < 0x080 && !chip_ecs && !(CR(0x02E) & 2)) continue;   /* the blitter on OCS: CDANG */
+		if (r != 0x09C) { custom_write(r, w); continue; }      /* as a CPU write */
 		intreq = (w & 0x8000) ? (u16)(intreq | (w & 0x7FFF)) : (u16)(intreq & ~w);
 		any = 1;
 	}
@@ -918,6 +937,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (dev_tick) dev_tick(d);                           /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
 		if (fd_tick) pend_b |= fd_tick(d);                   /* floppy drives (cart/floppy/): disk DMA, index (ICR FLG) */
 
+		const u32 vb0 = vbl_n;
 		vpos_c += lines;
 		/* frames_c counts 50 Hz of real time (crash records, the heartbeat, the overlay's rates, time-outs):
 		 * the frames of the fixed PAL beam, else VIA time (312 x 50 = 15600 VIA clocks) */
@@ -932,6 +952,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			intreq |= 0x0020;                          /* VERTB */
 			if (++vbl_n % render_div == 0) render = 1;
 		}
+		/* a frame begun with another list (COP1LC): its moves from the frame's start, not the last list's */
+		if (vbl_n != vb0 && ci_lc != CRL(0x080) && !in_render) copper_run();
 		ci_apply(vpos_c);
 		if (render) {
 			if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
@@ -2237,7 +2259,7 @@ static void put_px(u32 row, u32 x, u32 v)
 #define MAXROWS 1024
 #define MAXW 2048                               /* pixels in one fetched line (super-hires overscan is < 1500) */
 #define MAXSP 1024                              /* visible sprite pixels in one line (8 sprites x 64 x 2 hires pixels) */
-#define EV_OWN 12288                            /* the moves' fallback without fast RAM (rnd_alloc): 501 moves; one 256-colour
+#define EV_OWN 12288                            /* the moves' fallback without fast RAM (rnd_alloc): 458 moves (CI_OWN at the end); one 256-colour
                                                  * AGA viewport alone is ~530 */
 /* The renderer's tables, in exec memory (rnd_alloc at resident init, cleared; the cartridge has no room for them).
  * None before that, at every start (cart_state clears rtab), and none when there is no memory: the renderer then
@@ -2348,7 +2370,8 @@ static COLD void rnd_alloc(void)
 		puts_("[blitcheck] cross-check build: "); dec_(bc_size); puts_(" bytes for the copies at $"); hex(bc_buf, 8); puts_("\n");
 	}
 #endif
-	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP, 0x0005);
+	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP + CI_BIG * sizeof(struct cim), 0x0005);
+	if (m) { ci = (struct cim *)(m + EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP); ci_max = CI_BIG; }
 	t = exec_alloc(n + (m ? sizeof(struct xmt) : EV_OWN), 0x10001);
 	if (!t) {
 		puts_("[vecs] no memory for the renderer's tables: nothing drawn\n");
@@ -2359,7 +2382,11 @@ static COLD void rnd_alloc(void)
 	puts_(m ? ", moves in fast RAM\n" : ", the moves with them\n");
 	rtab = (struct rtab *)t; spr_sv = rtab->sv;
 	if (m) { ev_buf = (struct cev *)m; ev_max = EV_BIG; m += EV_BIG * sizeof(struct cev); xm = (struct xmt *)(t + n); }
-	else { ev_buf = (struct cev *)(t + n); ev_max = (EV_OWN - RGBL_N * 4 - MAXSP) / sizeof(struct cev); m = t + n + EV_OWN - RGBL_N * 4 - MAXSP; }
+	else {
+		u32 e = EV_OWN - RGBL_N * 4 - MAXSP - CI_OWN * sizeof(struct cim);
+		ev_buf = (struct cev *)(t + n); ev_max = e / sizeof(struct cev); m = t + n + e;
+		ci = (struct cim *)(m + RGBL_N * 4 + MAXSP); ci_max = CI_OWN;
+	}
 	rgbl = (u32 *)m; spc = (u8 *)(m + RGBL_N * 4);
 }
 
@@ -2416,7 +2443,11 @@ static u32 copper_run(void)
 			u16 reg = (u16)(a & 0x1FE);
 			ev[n].line = (u16)(line + (sl >= L->lim)); ev[n].reg = reg; ev[n].val = b;
 			/* colours, pointers and the rest of $0A0 up: recorded only (most of a list) */
-			if (reg >= 0x0A0 && reg != 0x100 && reg != 0x1FC) { n++; continue; }
+			if (reg >= 0x0DC && reg != 0x100 && reg != 0x1FC) { n++; continue; }
+			if (reg >= 0x0A0 && reg < 0x0DC) {                                  /* audio: kept for ci_apply as well */
+				if (ci_n < ci_max) { ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++; }
+				n++; continue;
+			}
 			if (reg == 0x088) { pc = c1; continue; }
 			if (reg == 0x08A) { pc = c2; continue; }
 			n++;
@@ -2424,7 +2455,9 @@ static u32 copper_run(void)
 			if (reg == 0x082) c1 = (c1 & 0xFFFF0000) | b;
 			if (reg == 0x084) c2 = (c2 & 0xFFFF) | ((u32)b << 16);
 			if (reg == 0x086) c2 = (c2 & 0xFFFF0000) | b;
-			if ((reg == 0x09C || reg == 0x09A || reg == 0x096) && ci_n < MAXCI) { ci_line[ci_n] = line; ci_val[ci_n] = b; ci_reg[ci_n] = reg; ci_n++; }
+			if ((reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x080)) && ci_n < ci_max) {
+				ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++;
+			}
 			if (reg == 0x100) c0 = b;
 			else if (reg == 0x1FC) fm = b;
 			else if (reg == 0x092) ds = b;

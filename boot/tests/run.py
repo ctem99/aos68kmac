@@ -158,6 +158,10 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              phase (PAL; the 3.1 Multiscan driver's totals and its AA totals; VTOTAL 1100; the PAL bit clear,
              without and with LACE; PAL again) the lines of every frame by CIA-B TOD, the frame rate against
              timer.device's E-clock, VPOSR's highest line (V9, V10); a copper WAIT past line 312 raises COPER there
+  copdma     bench: bench/copdma on OCS, ECS and AGA (qemu -append chipset=...): copper lists that start blits at
+             lines 64 and 192 (BLTSIZE with COPCON CDANG clear and set, BLTSIZV/BLTSIZH): carried out at their
+             lines where the chip set lets the copper reach the blitter, not at all where not; one that sets
+             AUD0LC/LEN/PER/VOL and AUD0's DMA: the cells hold the values, Paula's channel 0 plays them
   cpumenu    rom: Early Startup Control, CPU Options: 68000 (AttnFlags 0, caches off, after the reboot;
              cputest INFO), then 68040 (Equipped) again (68040 AttnFlags, both caches on)
   cpu        bench: bench/cputest from S:User-Startup: MOVE from SR in user mode, 68000 RTE after a
@@ -441,13 +445,23 @@ def t_wb_bench(args, d):
         return note + (', interrupt stack deepest %d bytes' % use if use is not None else '')
 
 
+def menu_button(q, timeout=60, what=''):
+    """the mouse button pressed as stage 2's 3 s countdown starts ("taking over in 3 s"): stage 2 reads it
+    (MBState) last thing before the takeover and hands it over (HWINFO[22] bit 1), so the cartridge starts
+    with it held and the menu's stub finds it at cold start. A press after the countdown races the takeover
+    and the stub's check (bm_stub.c bm_stub_init; the auto test pressed it after the "automatic settings" line, printed after the
+    countdown: the menu was now and then not opened under host load)"""
+    check(q.wait_log(r'taking over', timeout), 'Not reached: stage 2 countdown' + what)
+    q.mouse_button(1)
+    check(q.wait_log(r'\[vecs\] Mac mouse button held at takeover', 60), 'Not held at the takeover: the mouse button' + what)
+
+
 def t_menu(args, d):
     hdf = prep_hdf(args, d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('menu', d, rom_args(hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
+        menu_button(q)
         n = len(q.log())
-        q.mouse_button(1)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         check(q.wait_log(r'\[bootmenu\] menu module: \d+ bytes from block \d+\n', 5, start=n), 'Not loaded: menu module')
         # capability table (caps.h): stage 2's part (Quadra 800: machine 35, 68040 with FPU and MMU, EASC,
@@ -499,8 +513,7 @@ def t_menu(args, d):
         check(f.read(4) == b'BMOD', 'Not found: module table of the boot image')
         f.seek((start + count - 3) * 512); f.write(bytes(512))
     with Q.Qemu('menu-nomod', os.path.join(d, 'nomod'), scsi(0, img) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown (no module)')
-        q.mouse_button(1)
+        menu_button(q, what=' (no module)')
         m = q.wait_log(r'\[bootmenu\] Not loaded: menu module \(no module table on the boot disk\)', 60)
         check(m, 'Not logged: boot disk without the menu module')
         q.mouse_button(0)
@@ -522,8 +535,7 @@ def t_ghost(args, d):
     hdf = prep_hdf(args, d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('ghost', d, scsi(0, boot_img(o)) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0)
         check(q.wait_log(r'\[bootmenu\] ghosted: Serial Options\.\.\. \(id 18\)', 10), 'Not ghosted: Serial Options...')
@@ -653,10 +665,7 @@ def t_auto(args, d):
                          11: dm, 14: 0, 48: 0, 49: 3})
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('auto', d, scsi(0, img) + scsi(1, hdf)) as q:
-        # the button goes down during the countdown: stage 2 prints the automatic mask after it, just before the takeover,
-        # and a button pressed only then can come too late for the menu's look at it (bm_stub.c bm_stub_init)
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)              # the countdown first: stage 2 prints the automatic mask after it
         m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 60)
         check(m and m.group(1) == '0000700a', 'Not fallen back: memory and display mode (%s)' % (m.group(0) if m else 'no line'))
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
@@ -721,8 +730,7 @@ def t_profiles(args, d):
     def typ(q, text):
         for ch in text: q.sendkey(ch); time.sleep(0.2)
     with Q.Qemu('profiles', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 150, shot), 'Not clicked: Joystick Options...')
@@ -1019,8 +1027,7 @@ def t_midi(args, d):
     with Q.Qemu('midi', d, scsi(0, img, snapshot=False) + scsi(1, hdf), extra_serial=ser) as q:
         m = q.wait_log(r'\[s2\] TRxC clock: modem port (\d+) kHz \((\d+) CTS changes\), printer port (\d+) kHz', 60)
         check(m and m.group(1) == '0' and m.group(3) == '0', 'Not measured: TRxC clock (%s)' % (m.group(0) if m else 'no line'))
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         n = len(q.log())
@@ -1729,6 +1736,66 @@ def t_beam(args, d):
     return '; '.join(out) + '; COPER at line 320 %d times (%d across frames)' % (cin, cx)
 
 
+def t_copdma(args, d):
+    """bench/copdma: copper moves to the blitter and to Paula's audio registers (cart/vecs.c ci_apply), once per chip
+    set (qemu -append chipset=ocs, ecs, aga; -icount as test beam). Blit phases (100 new frames each): a copper list
+    copies 16 x 8 words at line 64 and clears them at line 192. With COPCON CDANG clear (off) the copper reaches the
+    blitter on ECS and AGA, not on OCS ([HRM] hard_c COPCON; hard_2 "Control Register"); with it set (on) on every
+    chip set; started by BLTSIZV/BLTSIZH (big) only on ECS and AGA (OCS has no such registers). Where carried out: set
+    between samples spanning line 64 and cleared spanning 192 in at least 50 frames each, never elsewhere in a frame,
+    every copy right; where not: the buffer never changes. Audio phase: the list moves AUD0LC/LEN/PER/VOL (the CPU
+    wrote other values first, the channel's DMA off) and $8201 to DMACON: the cells hold the list's values, AUD0's DMA
+    is on, Paula's channel 0 (cart/paula.c, from the diagnostic table) plays by DMA at period 400 and volume 64 within
+    the buffer the list set (its end at LC + 512), and its buffer ends come (AUD0 interrupts in 30 frames; their rate
+    follows the sound chip's clock, which -icount does not keep: test paula times it)"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'copdma'), 'c/copdma')], ['Run >NIL: copdma'])
+    rx = (r'\[copdma\] (\w+): set at line 64 (\d+) times, elsewhere (\d+); cleared at line 192 (\d+) times, elsewhere (\d+); '
+          r'across frames (\d+); copies wrong (\d+)')
+    ra = (r'\[copdma\] audio: LC \$([0-9A-F]{8}) of \$([0-9A-F]{8}), LEN (\d+), PER (\d+), VOL (\d+), DMACONR \$([0-9A-F]{4}); '
+          r'channel 0 mode (\d+), period (\d+), volume (\d+), at \$([0-9A-F]{8}) to \$([0-9A-F]{8}); buffer ends (\d+) in 30 frames')
+    out = []
+    for chip in ('ocs', 'ecs', 'aga'):
+        sub = os.path.join(d, chip)
+        os.makedirs(sub, exist_ok=True)
+        # qemu -icount as test beam: virtual time, so a host busy with other qemu runs holds no tick back (on the host
+        # clock at a load of 70, ticks held back moved the beam past a line between a sample and the next)
+        with Q.Qemu('copdma-' + chip, sub, bench_args(hdf) + ['-append', 'chipset=' + chip] + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []),
+                    bios=False, console='A') as q:
+            check(q.wait_log(r'\[copdma\] done', 240), 'Not done: copdma (%s)' % chip.upper())
+            # the heartbeat (cart/vecs.c, every 5 s from the VIA tick) can come in the middle of a line of the program's: taken out
+            log = re.sub(r'\[hb\] [^\n]*\n', '', q.log())
+            got = {m.group(1): [int(x) for x in m.groups()[1:]] for m in re.finditer(rx, log)}
+            check(set(got) == {'off', 'on', 'big'}, 'Not run: copdma phases (%s): %s' % (chip.upper(), sorted(got)))
+            want = {'off': chip != 'ocs', 'on': True, 'big': chip != 'ocs'}
+            res = []
+            for ph, blit in want.items():
+                si, so, ci, co, x, wr = got[ph]
+                if blit:
+                    check(si >= 50 and ci >= 50 and so == 0 and co == 0,
+                          'Not at their lines: the copper\'s blits in phase %s (%s): set at 64 %d times, elsewhere %d; cleared at 192 %d, elsewhere %d; across frames %d'
+                          % (ph, chip.upper(), si, so, ci, co, x))
+                    check(wr == 0, 'Not copied right: the copper\'s blits in phase %s (%s), %d wrong' % (ph, chip.upper(), wr))
+                else:
+                    check(si + so + ci + co + x == 0, 'Carried out: copper moves to the blitter in phase %s (%s), which the chip set does not let the copper reach (%d changes)'
+                          % (ph, chip.upper(), si + so + ci + co + x))
+                res.append('%s %s' % (ph, '%d/%d' % (si, ci) if blit else 'none'))
+            a = re.search(ra, log)
+            check(a, 'Not run: copdma audio phase (%s)' % chip.upper())
+            lc, smp, ln, per, vol, dm, mode, cper, cvol, pos, end, ends = (int(v, 16) if i in (0, 1, 5, 9, 10) else int(v) for i, v in enumerate(a.groups()))
+            check(lc == smp and ln == 256 and per == 400 and vol == 64,
+                  'Not set by the copper: AUD0 cells (%s): LC $%08X of $%08X, LEN %d, PER %d, VOL %d' % (chip.upper(), lc, smp, ln, per, vol))
+            check(dm & 0x0201 == 0x0201, 'Not on: AUD0 DMA from the copper\'s DMACON move (%s), DMACONR $%04X' % (chip.upper(), dm))
+            check(mode == 1 and cper == 400 and cvol == 64 and end == smp + 512 and smp <= pos <= end,
+                  'Not played as the copper set it: Paula channel 0 (%s): mode %d, period %d, volume %d, at $%08X to $%08X (buffer $%08X-$%08X)'
+                  % (chip.upper(), mode, cper, cvol, pos, end, smp, smp + 512))
+            check(ends >= 2, 'Not ended: AUD0\'s buffer (%s), %d AUD0 interrupts in 30 frames' % (chip.upper(), ends))
+            check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench (%s)' % chip.upper())
+            time.sleep(2)
+            no_bad(q)
+            out.append('%s %s, audio %d ends' % (chip.upper(), ' '.join(res), ends))
+    return '; '.join(out)
+
+
 def t_reboot(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'reboot'), 'c/reboot')], ['reboot'])
     with Q.Qemu('reboot', d, rom_args(hdf)) as q:
@@ -2393,8 +2460,7 @@ def t_diag(args, d):
     img = boot_copy(d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('diag', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(175, 214, shot), 'Not clicked: Hardware Diagnostic...')
@@ -2526,8 +2592,7 @@ def t_fdmenu(args, d):
     os.remove(hfs)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('fdmenu', d, scsi(0, img, snapshot=False) + scsi(1, hdf, snapshot=False)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
@@ -2725,8 +2790,7 @@ def t_cpumenu(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'cputest'), 'c/cputest')], ['cputest INFO REBOOT'])
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('cpumenu', d, rom_args(hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 254, shot), 'Not clicked: CPU Options...')
@@ -3219,8 +3283,7 @@ def t_fullcheck(args, d):
     img = boot_copy(d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('fullcheck', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 90), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q, 90)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(175, 248, shot), 'Not clicked: Full Check...')
@@ -3770,7 +3833,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
-         ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('beam', 'bench', t_beam), ('speed', 'bench', t_speed),
+         ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records)]
 
@@ -3812,8 +3875,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest beamtest p96swap loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'beamtest', 'p96swap', 'loadrecords', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest beamtest copdma p96swap loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'beamtest', 'copdma', 'p96swap', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1
