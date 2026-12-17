@@ -180,7 +180,8 @@ table", at address 0 as on a 68000.
   that starts with another COP1LC reads the new list in the tick. bench/copdma and the suite's test copdma check it.
   A MOVE to COP1LC in the list is kept with them too: carried out at its line, it sets the register, and the frame
   goes on with the list it began with while the next frame starts at the new one (vecs.c ci_cw, cop_lc; [HRM] hard_2
-  "Copper": the copper starts at COP1LC at each vertical blank). A CPU write of COP1LC is read at once, as before.
+  "About Copper restart": "At the start of each vertical blanking interval, COP1LC is automatically used to start the
+  program counter"). A CPU write of COP1LC is read at once, as before.
   Turrican 2 starts its display through a list of MOVE COP1LC, MOVE COLOR00 and the end; read again at once, every
   frame ran that list, its display list's COPER never came and the game waited on a black screen (test whdload). A
   MOVE to COP2LC serves the list's own COPJMP2 and is not kept past the frame.

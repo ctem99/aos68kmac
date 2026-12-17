@@ -670,8 +670,8 @@ static struct cim *ci;                   /* none (ci_max 0) before rnd_alloc: th
 static int ci_n, ci_next, ci_max;
 static u32 ci_lc = 1;                 /* COP1LC of the list the moves come from (1: none parsed) */
 /* COP1LC as a move of the copper itself left it this frame (0: none). The copper starts at COP1LC at the vertical
- * blank and a write to it takes effect there ([HRM] hard_2 "Copper": "the Copper starts at the address in COP1LC
- * at the start of each vertical blanking"): the frame keeps the list it began with (ci_lc), the new one runs from the
+ * blank and a write to it takes effect there ([HRM] hard_2 "About Copper restart": "At the start of each vertical
+ * blanking interval, COP1LC is automatically used to start the program counter"): the frame keeps the list it began with (ci_lc), the new one runs from the
  * next frame. Turrican 2 starts its display with a list of MOVE COP1LC (its display list), MOVE COLOR00 and the end;
  * read again at once, the frame and every frame after ran that short list, the display list's MOVE $8010,INTREQ
  * (COPER, its frame counter) never came and the game waited on a black screen. A write by the CPU is read again at
