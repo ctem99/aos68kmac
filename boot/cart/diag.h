@@ -151,6 +151,9 @@ enum dx_id {
 	/* chip.c: trapped CIA writes since the start (ciafaults_c); by register and site (struct dx_ciatraps; development
 	 * builds; analysis/possibilities.md CN13) */
 	D_CIAFAULTS, D_CIA_TRAPS,
+	/* vecs.c: the render divisor in effect (1 or 2; with D_RENDER_DIV 3, Display Updates Automatic, chosen by the
+	 * render time: cart/vecs.c render_cur) */
+	D_RENDER_CUR,
 	D_COUNT
 };
 /* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the

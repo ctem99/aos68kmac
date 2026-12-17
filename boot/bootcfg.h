@@ -7,8 +7,8 @@
  * joystick layer off / CD32 layout / keypad keys, serial defaults), or the settings block when it
  * holds valid settings. Stage 2 hands them over in HWINFO format 3:
  *   [14] Display Updates: the cartridge's render divisor (cart/vecs.c render_div), 1 the Amiga display
- *        drawn onto the Mac screen every frame, 2 every second frame (the program's frames, interrupts
- *        and beam position stay at 50 Hz);
+ *        drawn onto the Mac screen every frame, 2 every second frame, 3 Automatic (autocfg.h UPD_AUTO: 1
+ *        or 2 by the measured render time; the program's frames, interrupts and beam position stay at 50 Hz);
  *   [17] bits 0-1 chip set (0 = the cartridge build's default, 1 OCS, 2 ECS, 3 AGA),
  *        bit 8 P96 Mac.card off, bit 9 joystick layer on at startup,
  *        bits 12-13 joystick layout (0 1 Button, 1 2 Buttons, 2 CD32),

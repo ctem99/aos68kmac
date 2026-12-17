@@ -114,14 +114,15 @@ volatile u32 frames_c, ticks_c;
 /* Real-Mac handoff block written by the boot loader (boot/stage2.c) at $F7F000, in cart space that
  * exec neither scans for code nor allocates. Absent on the qemu -kernel bench (RAM there is zero).
  * Layout (stage2.c header): [1] format, [3..7] framebuffer, [8..10] SCC/VIA1/VIA2, [12] RAM size,
- * [13] boot count, [14] render divisor (Display Updates: 1 every frame, 2 every second frame), [15] CLUT mode, [16] SCSI ID, [24] RAM chunk count,
+ * [13] boot count, [14] render divisor (Display Updates: 1 every frame, 2 every second frame, 3 Automatic), [15] CLUT mode, [16] SCSI ID, [24] RAM chunk count,
  * [25..40] chunks; format 3 adds the boot settings (Early Startup Control, bootcfg.h): [17] chip set /
  * P96 / joystick flags, [18] fast RAM limit, [19..21] joystick keys, [22] bit 1 Mac mouse button
  * down at takeover, [23] settings block LBA; [48..55] serial (serial.device); [63] cart_state. */
 #define HWINFO ((volatile u32 *)0x00F7F000)
 #define HW_MAGIC 0x414F5348          /* 'AOSH' */
 static int have_hw, dual_scc, clut_mode, cons_off;
-static u32 render_div = 1;           /* a render every render_div frames (HWINFO[14]; diag.h D_RENDER_DIV) */
+static u32 render_div = 1;           /* Display Updates (HWINFO[14]; diag.h D_RENDER_DIV): 2 every second frame, UPD_AUTO by the render time, else 1 */
+static u32 render_cur = 1;           /* a render every render_cur frames: the divisor in effect (diag.h D_RENDER_CUR) */
 static u32 fast_limit = 0xFFFFFFFF;  /* bytes of fast RAM add_fast_ram may add (boot settings) */
 static int rtg_off;                  /* boot settings: P96 Mac.card off (RTGINFO stays without magic) */
 
@@ -553,7 +554,17 @@ static u16 frame_lines = 312;       /* lines of the frame the beam is in */
 static u8 beam_pal = 1;             /* the fixed PAL beam: frames_c is its frame count */
 static u8 beam_var, beam_long;      /* VARBEAMEN; a long interlaced field has a line more */
 static u16 beam_said;
-static u32 vbl_n;                   /* frames of the beam (VERTB), for render_div */
+static u32 vbl_n;                   /* frames of the beam (VERTB), for render_cur */
+/* Display Updates Automatic (render_div UPD_AUTO, autocfg.h): the mean render time (VIA T2 clocks, as rnd_clk) of
+ * each AU_RENDERS renders decides the divisor in effect: above AU_UP every second frame is drawn, below AU_DOWN every
+ * frame, between them it stays. A frame of the 50 Hz beam is 15600 VIA clocks; AU_UP is half of it, AU_DOWN a quarter:
+ * a render at every second frame takes at least as long as one at every frame (changes add up over two frames), so a
+ * steady load that went to 2 stays there, and one that came back to 1 stays there (docs/bootmenu.md "Display
+ * Updates Automatic": the measured values). */
+#define AU_RENDERS 8
+#define AU_UP      7800
+#define AU_DOWN    3900
+static u32 au_clk, au_n;
 __attribute__((noinline, optimize("Os"))) void beam_set(void)
 {
 	u16 bc = chip_ecs ? CR(0x1DC) : 0x0020;
@@ -994,7 +1005,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			frame_lines = frame_len(lof);
 			vbl_pend = 1;
 			intreq |= 0x0020;                          /* VERTB */
-			if (++vbl_n % render_div == 0) render = 1;
+			if (render_div != UPD_AUTO) { render_cur = render_div == 2 ? 2 : 1; au_n = 0; au_clk = 0; }
+			if (++vbl_n % render_cur == 0) render = 1;
 		}
 		/* a frame begun with another list (COP1LC): its moves from the frame's start, not the last list's */
 		if (vbl_n != vb0 && ci_lc != COP_LC() && !in_render) copper_run();
@@ -1018,7 +1030,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * on an Amiga the copper reads the plane pointers there; a program that never waits), or
 		 * without either when the frame before passed its wait undrawn (render_late: code at level
 		 * 3 or above from there to its end); or after 80 ticks of waiting (render_wait; it restarts
-		 * at each frame, 78 ticks, so only with Display Updates every second frame). */
+		 * at each frame, 78 ticks, so only while every second frame is drawn). */
 		if (render_ok(ipl, lines, pc)) {
 			/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
 			 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
@@ -1039,6 +1051,15 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 				 * wraps from the ticks of 200 clocks that went by */
 				u32 d16 = (u16)(t0 - t2_now()), dt = d16 + (((ticks_c - k0) * 200 - d16 + 32768) & 0xFFFF0000u);
 				rnd_clk += dt; if (dt > rnd_max) rnd_max = dt;
+				if (render_div == UPD_AUTO) {                /* Display Updates Automatic (render_cur, AU_UP) */
+					au_clk += dt;
+					if (++au_n == AU_RENDERS) {
+						u32 m = au_clk / AU_RENDERS;
+						if (m > AU_UP) render_cur = 2;
+						else if (m < AU_DOWN) render_cur = 1;
+						au_n = 0; au_clk = 0;
+					}
+				}
 			}
 		}
 	}
@@ -2213,7 +2234,7 @@ static COLD void boot_settings(void)
 	puts_(", fast RAM "); if (fast_limit == 0xFFFFFFFF) puts_("all"); else { dec_(fast_limit >> 10); puts_(" KB max"); }
 	puts_(rtg_off ? ", P96 Mac.card off" : ", P96 Mac.card on"); puts_(", joystick layer ");
 	puts_(joy_on ? "on" : "off"); puts_(", layout "); puts_(joy_layout == 2 ? "CD32" : joy_layout == 1 ? "2 Buttons" : "1 Button");
-	puts_(render_div == 2 ? ", display every second frame" : ", display every frame");
+	puts_(render_div == UPD_AUTO ? ", display updates automatic" : render_div == 2 ? ", display every second frame" : ", display every frame");
 	/* Paula level (HWX, autocfg.h), handed over by stage 2 and set by the Early Startup Control */
 	{
 		static const char *const pl_name[4] = { "Disabled", "Minimum", "Standard", "Maximum" };
@@ -2246,7 +2267,7 @@ COLD void vecs_init(void)
 	u32 i;
 	if (have_hw) {
 		fb = HWINFO[3]; fbrow = HWINFO[4]; fbw = HWINFO[5]; fbh = HWINFO[6]; fbdepth = HWINFO[7];
-		render_div = HWINFO[14] == 2 ? 2 : 1; clut_mode = (int)HWINFO[15];   /* Display Updates (bootcfg.h) */
+		render_div = HWINFO[14] == 2 || HWINFO[14] == UPD_AUTO ? HWINFO[14] : 1; clut_mode = (int)HWINFO[15];   /* Display Updates (bootcfg.h) */
 		ram_size = HWINFO[12];
 		if (HWINFO[24] >= 1 && HWINFO[24] <= MAXCK)
 			for (i = 0; i < HWINFO[24]; i++) ck_add(HWINFO[25 + 2 * i], HWINFO[26 + 2 * i]);
@@ -4499,7 +4520,7 @@ static const struct dx_ent dx_vecs[] = {
 #ifdef RNDLAPS
 	DX_V(D_RND_LPARTS, rnd_lparts, DG_RENDER),
 #endif
-	{ D_MOVE16, 4, 1, (unsigned int)&M16_OFF, 0, DG_RENDER }, DX_V(D_RENDER_DIV, render_div, DG_RENDER), DX_V(D_CLUT_MODE, clut_mode, DG_RENDER),
+	{ D_MOVE16, 4, 1, (unsigned int)&M16_OFF, 0, DG_RENDER }, DX_V(D_RENDER_DIV, render_div, DG_RENDER), DX_V(D_RENDER_CUR, render_cur, DG_RENDER), DX_V(D_CLUT_MODE, clut_mode, DG_RENDER),
 	DX_V(D_CLUT_OWN, clut_own, DG_RENDER), DX_V(D_CLUT_DIRECT, clut_direct, DG_RENDER), DX_V(D_FB, fb, DG_RENDER),
 	DX_V(D_FBROW, fbrow, DG_RENDER), DX_V(D_FBW, fbw, DG_RENDER), DX_V(D_FBH, fbh, DG_RENDER), DX_V(D_FBDEPTH, fbdepth, DG_RENDER),
 	DX_V(D_COP_C2, cop_c2, DG_RENDER), DX_V(D_LASTCOP, lastcop, DG_RENDER), DX_V(D_LASTC2, lastc2, DG_RENDER),
