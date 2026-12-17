@@ -142,6 +142,9 @@ enum dx_id {
 	 * sent, taken, lost, dropped, not taken, bytes sent, taken, ARP answers, READ(6) commands, bus held, failed, the
 	 * peer's IPv4 */
 	D_S_LINK, D_SL_DROP, D_SERLINK,
+	/* vecs.c: the render divisor in effect (1 or 2; with D_RENDER_DIV 3, Display Updates Automatic, chosen by the
+	 * render time: cart/vecs.c render_cur) */
+	D_RENDER_CUR,
 	D_COUNT
 };
 /* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the

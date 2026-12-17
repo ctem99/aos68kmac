@@ -9,8 +9,8 @@ floppy.md. Serial Options: serial-midi.md. Index: ../README.md.
 With the mouse button held while Kickstart starts (from the loader's countdown on; stage 2 hands the
 button state over in HWINFO[22]), the fork of Kickstart 3.1's Early Startup Control (cart/bootmenu/,
 built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its own pages are unchanged; added: Hardware Options (Chip Set OCS/ECS/AGA, Memory: the
-setting in effect and Memory Options..., Floppy Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Every Frame or Every Second Frame: how
-often the Amiga display is drawn onto the Mac screen, HWINFO[14], the cartridge's render divisor; the program's
+setting in effect and Memory Options..., Floppy Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Automatic (By Render Time), Every Frame or Every Second Frame: how
+often the Amiga display is drawn onto the Mac screen, HWINFO[14], the cartridge's render divisor ("Display Updates Automatic"); the program's
 frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default or one of the Mac
 video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM), Memory Options
 (reached from Hardware Options; Use and Save return there), Joystick Options (keyboard joystick on port 2:
@@ -109,7 +109,7 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
 | MIDI Clock | per port the clock stage 2 measured on the TRxC pin (0.5, 1 or 2 MHz), else None |
 | Paula Serial | the printer port when only it has a MIDI interface, else the modem port |
 | Paula | the highest level within the CPU budget (Paula below) |
-| Display Updates | Every Frame |
+| Display Updates | By Render Time: every frame, every second frame while the renders take long ("Display Updates Automatic") |
 
 - State: the automatic mask in HWX[2] (handoff page $F7F900, autocfg.h: one bit per setting, AUTO_*;
   bits 16-23 for CPU Options). HWINFO and HWX hold the resolved values, so the cartridge needs no
@@ -142,6 +142,29 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
 
 Main page: Kickstart's entries and Hardware Diagnostic... on the left, the port's settings pages and
 Profiles... on the right, Optimal Settings below them; row 124 is free in both columns.
+
+### Display Updates Automatic
+
+Hardware Options ▸ Display Updates: Automatic (By Render Time), Every Frame, Every Second Frame; HWINFO[14] 3
+(autocfg.h UPD_AUTO), 1, 2 (stage 2 bootcfg.c cfg_hwinfo and auto_apply; the menu's AutoResolve). The settings block
+keeps the choice as before: the Automatic bit $4000 in the mask, [14] bit 16 for Every Second Frame.
+
+- The cartridge (cart/vecs.c render_cur; diag.h D_RENDER_DIV holds 3, D_RENDER_CUR the divisor in effect) takes the
+  mean render time of every 8 renders (rnd_clk, VIA clocks): above 7800 (half a 50 Hz frame of 15600 VIA clocks,
+  9.96 ms) every second frame is drawn, below 3900 (a quarter, 4.98 ms) every frame, between the two it stays. It
+  starts at every frame. The program's frames, VERTB and the beam stay at 50 Hz, as with Every Second Frame.
+- The values, measured (qemu -icount; HWProbe SPEED, tests/ref/speed.txt; test dispauto, 2026-12-17): an unchanged
+  frame takes 208-361 us per render in every SPEED mode (1-2 % of a frame), so a still screen stays at every frame;
+  a full frame 26.4 ms (hires 16 colours) to 137.6 ms (hires HAM8), every one longer than a frame, so a screen that
+  changes whole each frame goes to every second frame within 8 renders. On hires HAM8 (dispauto): unchanged 362 us
+  per render; 6 rows filled each frame 19.2 ms per render at every frame (the renderer's share of the time 941 per
+  mille, the program at 50 frames in 51 beam frames) and 22.4 ms with Automatic at every second frame (578 per mille,
+  50 in 50); moved each frame 143 ms per render, 1000 per mille either way (a render longer than two frames).
+- The gap between the two values is the hysteresis: a render at every second frame takes at least as long as one
+  at every frame (it draws two frames' changes), so a steady load that went to every second frame stays there and
+  one that came back stays at every frame; in dispauto no phase switched in its 50 frames.
+- A program record's Display Updates (Every Frame, Every Second Frame; "Program records") holds while the program
+  runs; Automatic comes back after it. HWProbe SPEED sets the cell to 1 and 2 for its share values.
 
 ### Paula levels
 

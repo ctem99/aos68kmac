@@ -1727,6 +1727,8 @@ enum {
 	S_DX_NETLOG,
 	/* CN6 extension: the serial link over Wi-Fi (diag.h D_S_LINK, D_SL_DROP, D_SERLINK) */
 	S_DX_S_LINK, S_DX_SL_DROP, S_DX_SERLINK,
+	/* CN11: Display Updates Automatic (diag.h D_RENDER_CUR) */
+	S_DX_RENDER_CUR,
 	S__COUNT
 };
 extern const char *const str_tab[S__COUNT];

@@ -588,7 +588,7 @@ const char *const str_tab[S__COUNT] = {
 	[S_DX_RND_ROWS] = "Rows rendered",
 	[S_DX_RND_FULL] = "Full redraws",
 	[S_DX_RND_MAX] = "Longest render (VIA clocks)",
-	[S_DX_RENDER_DIV] = "Render divisor",
+	[S_DX_RENDER_DIV] = "Render divisor (3: Automatic)",
 	[S_DX_CLUT_MODE] = "CLUT mode",
 	[S_DX_CLUT_OWN] = "CLUT owned",
 	[S_DX_CLUT_DIRECT] = "CLUT direct",
@@ -1998,6 +1998,7 @@ const char *const str_tab[S__COUNT] = {
 	[S_DX_RND_LPARTS] = "Line loop parts clocked (make RNDLAPS=1)",
 	[S_DX_NETLOG] = "Network console: on, DaynaPORT ID, frames, bus held, bytes lost, failed",
 	[S_DX_S_LINK] = "on the Wi-Fi link", [S_DX_SL_DROP] = "Wi-Fi link: bytes received while unit 0 was closed",
+	[S_DX_RENDER_CUR] = "Render divisor in effect",
 	[S_DX_SERLINK] = "Wi-Fi link: on, DaynaPORT ID, frames sent, taken, lost, dropped, not taken, bytes sent, taken, ARP, READs, bus held, failed, peer",
 	[S_SPK_P_COPPER] = "unchanged, registers and copper run", [S_SPK_P_SIG] = "unchanged, signatures and frame scan",
 	[S_SPK_P_SETUP] = "unchanged, frame setup", [S_SPK_P_LOOP] = "unchanged, line loop",
@@ -2218,6 +2219,7 @@ const unsigned short dx_label[D_COUNT] = {
 	[D_RND_PART] = S_DX_RND_PART, [D_RND_PARTN] = S_DX_RND_PARTN, [D_RND_LPARTS] = S_DX_RND_LPARTS,
 	[D_NETLOG] = S_DX_NETLOG,
 	[D_S_LINK] = S_DX_S_LINK, [D_SL_DROP] = S_DX_SL_DROP, [D_SERLINK] = S_DX_SERLINK,
+	[D_RENDER_CUR] = S_DX_RENDER_CUR,
 };
 
 /* custom register names by offset / 2 (hardware/custom.h) */

@@ -124,7 +124,8 @@ table", at address 0 as on a 68000.
   (cleared by BCLR). Pages outside the regions, or without that memory: M alone, as before. chip_mod_pages(lo, hi, bm) is
   mb_take for the diagnostic table's user: bench/traptest and HWProbe SPEED reach it there (D_FN_MOD_PAGES) and
   take no page from the renderer or rtg_shadow.
-- When a frame is drawn (cart/vecs.c render_ok, the VIA1 tick): once a frame (Display Updates), at a tick that
+- When a frame is drawn (cart/vecs.c render_ok, the VIA1 tick): once a frame or every second frame (Display Updates;
+  Automatic by the render time: docs/bootmenu.md "Display Updates Automatic"), at a tick that
   interrupted code below Amiga level 3 with VERTB taken (after graphics' VBlank server: laced views), and only once
   the program the vertical blank woke has changed its copper list: the CPU waits in STOP (exec's idle loop; the word
   before the stacked PC is $4E72) or as many lines have gone by since VERTB was taken as the last frame's display
