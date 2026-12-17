@@ -380,6 +380,26 @@ static int load_table(int force)
 	return 0;
 }
 
+/* the text's last lines and its padding to the slot (R->tn kept: a later try adds them again), the dump's length in
+ * its header; the text's length up to "== End ==" in crash_net[1] */
+#ifndef RELEASE
+u32 crash_net[3];                         /* netlog (scsi.c): records finished, the last one's text bytes and entry */
+#endif
+static void finish(void)
+{
+	u32 tn = R->tn, i;
+	if (R->how) line(R->how == 1 ? C_WAITED : R->how == 2 ? C_FORCED : C_LATER);
+	if (R->dropped) { ps(C_DROPPED); pd(R->dropped); nl(); }
+	line(C_H_END);
+#ifndef RELEASE
+	crash_net[1] = R->tn;
+#endif
+	for (i = R->tn; i < RPT_SLOT_BYTES - 1; i++) R->text[i] = ' ';
+	R->text[RPT_SLOT_BYTES - 1] = '\r';
+	R->tn = tn;
+	*(u32 *)(R->dump + 8) = R->dn;
+}
+
 /* 0 written, 1 bus in use (later), 2 not writable (no table or files, SCSI error) */
 static int write_rec(int force)
 {
@@ -403,16 +423,7 @@ static int write_rec(int force)
 	e = maxe + 1;
 	slot = (e - 1) % t->slots;
 	for (i = 0, k = e; i < 6; i++, k /= 10) R->text[18 - i] = (char)('0' + k % 10);
-	{
-		u32 tn = R->tn;
-		if (R->how) line(R->how == 1 ? C_WAITED : R->how == 2 ? C_FORCED : C_LATER);
-		if (R->dropped) { ps(C_DROPPED); pd(R->dropped); nl(); }
-		line(C_H_END);
-		for (i = R->tn; i < RPT_SLOT_BYTES - 1; i++) R->text[i] = ' ';
-		R->text[RPT_SLOT_BYTES - 1] = '\r';
-		R->tn = tn;
-	}
-	*(u32 *)(R->dump + 8) = R->dn;
+	finish();
 	for (dpos = RPT_BIN_HEAD; dpos + 8 <= R->dn; dpos += 8 + ((*(u32 *)(R->dump + dpos + 4) + 3) & ~3u))
 		if (*(u32 *)(R->dump + dpos) == 0x48454144) { *(u32 *)(R->dump + dpos + 8) = e; break; }   /* 'HEAD': entry number */
 	for (i = R->dn; i < RPT_SLOT_BYTES; i++) R->dump[i] = 0;
@@ -422,15 +433,44 @@ static int write_rec(int force)
 	if (b && b->slots == t->slots && b->blocks / b->slots * 512 >= RPT_SLOT_BYTES)
 		(void)scsi_raw(id, 1, b->lba + slot * (b->blocks / b->slots), RPT_SLOT_BYTES / 512, R->dump, force);
 	puts_("[crash] report "); dec_(e); puts_(" written to the crash report slot "); dec_(slot); puts_("\n");
+#ifndef RELEASE
+	crash_net[2] = e;
+#endif
 	return 0;
 }
 
 static void try_write(int force)
 {
-	int r = write_rec(force);
+	int r;
+#ifndef RELEASE
+	crash_net[2] = 0;
+#endif
+	r = write_rec(force);
 	if (r == 0) R->magic = REC_WRITTEN;
-	else if (r == 2) { R->magic = 0; puts_("[crash] report not written (no report table or SCSI error)\n"); }
+	else if (r == 2) { finish(); R->magic = 0; puts_("[crash] report not written (no report table or SCSI error)\n"); }
+#ifndef RELEASE
+	if (r != 1) crash_net[0]++;                                /* finished: the network console sends it */
+#endif
 }
+
+#ifndef RELEASE
+/* netlog_tick (scsi.c): up to max bytes of the last finished record from byte off into d, and its length in *total;
+ * the record: entry number (0: not written to the disk), text bytes, dump bytes, 0 (big-endian longs), the text as
+ * the slot holds it up to "== End ==", the dump as the .bin slot holds it up to its bytes used. ~0 while a newer
+ * event is being recorded over it (R->magic REC_PENDING). */
+u32 crash_piece(u8 *d, u32 off, u32 max, u32 *total)
+{
+	u32 h[4], tn = crash_net[1], n = 0, k;
+	if (R->magic == REC_PENDING || busy) return ~0u;
+	h[0] = crash_net[2]; h[1] = tn; h[2] = R->dn; h[3] = 0;
+	*total = 16 + tn + R->dn;
+	for (; n < max && off + n < *total; n++) {
+		k = off + n;
+		d[n] = k < 16 ? ((const u8 *)h)[k] : k < 16 + tn ? (u8)R->text[k - 16] : R->dump[k - 16 - tn];
+	}
+	return n;
+}
+#endif
 
 static u32 boot_count(void) { return HWINFO[0] == HW_MAGIC ? HWINFO[13] : 0; }
 
