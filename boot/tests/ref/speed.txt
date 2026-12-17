@@ -2,6 +2,7 @@
 # qemu: 11.1.2 + 9 patches, build d6b3ee27bca3
 # renderer unchanged frames (value, copper and signatures, the parts it changed, nested ticks, caches off, rolling band): taken anew by row "Copper list reuse (CN4)", 2026-12-17
 # renderer idle frames (per mode the unchanged frame, its frame setup, caches off; the redrawn row, the c2p frames): taken anew by row "Idle-frame short-circuit (CN4)", 2026-12-17
+# renderer on a 525-line beam (Renderer, hires 4 colours, 640 x 480 on a 525-line beam, full frame): added by row "Programmable beam: renderer and mapping (CN2)", 2026-12-17 (two runs: 41228, 41224 us)
 Tick cost: 18994 ns per tick
 Tick share: 73 per mille
 Interrupt share: 85 per mille
@@ -181,6 +182,7 @@ Renderer, lores 32 colours with a copper gradient, redrawn row: 170416 ns per ro
 Renderer, lores 32 colours with a copper gradient, full frame: 42786 us per render
 Renderer, lores 256 colours, c2p frame: 27629 us per render
 Renderer, lores 256 colours, c2p frame, shortcut: 18040 us per render
+Renderer, hires 4 colours, 640 x 480 on a 525-line beam, full frame: 41228 us per render
 c2p call, lores 256 colours, program: 17721 us
 c2p call, lores 256 colours, shortcut: 899 us
 Mac.card fill 256 x 256: 826 us per operation

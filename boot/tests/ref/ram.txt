@@ -1,21 +1,23 @@
-# commit: 2da6e86cf6bf
+# commit: 303a0b711894 with uncommitted changes
 # mem: 64
 # per image and item: the smallest value of 3 runs and their spread (largest - smallest); the spreads of rom and bench
 # free fast (512) and of aros free fast (1792) kept from the references before (eec23a1: 6 runs);
-# retaken 2026-12-17 (RAM 6: the cartridge's idle pages given to fast RAM, vecs.c idle_pages: 8 pages, +32,768 bytes
-# free fast in every image; RELEASE=1 21 pages, +86,016, linked without the RAM log ring, cart/link.ld BLOG_RING)
+# retaken 2026-12-17 by row "Programmable beam: renderer and mapping (CN2)": the renderer's row signatures for 1024
+# lines (cart/vecs.c struct rsig, MAXLN: 131,084 bytes, 40,660 before), 90,424 bytes less free fast in every image;
+# bugs at 303a0b7 was already below the reference before (free fast 100,024 less, release 91,464, aros 98,384;
+# largest fast 28,672 less, release 20,480), from rows after RAM 6 that did not take it anew
 rom free chip: 2078904 0
-rom free fast: 62258920 512
-rom largest fast: 54833120 0
+rom free fast: 62068472 512
+rom largest fast: 54808544 0
 bench free chip: 2078904 0
-bench free fast: 62258952 512
-bench largest fast: 53784544 0
+bench free fast: 62068504 512
+bench largest fast: 53759968 0
 release free chip: 2078904 0
-release free fast: 62314040 0
-release largest fast: 54886368 0
+release free fast: 62132152 0
+release largest fast: 54869984 0
 aros free chip: 2043688 0
-aros free fast: 62821792 1792
-aros largest fast: 54296544 0
+aros free fast: 62632984 1792
+aros largest fast: 54271968 0
 macfs free chip: 2078696 0
-macfs free fast: 61781096 0
-macfs largest fast: 54833120 0
+macfs free fast: 61590648 0
+macfs largest fast: 54808544 0

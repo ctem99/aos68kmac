@@ -13,6 +13,13 @@
  *           frame elsewhere; or not placed, a new frame between the samples)
  *   aa      the driver's AA totals (multiscan.h AATOTCLKS 121, AATOTROWS 505): 506 lines of 122 colour clocks
  *   v10     VTOTAL 1100: 1101 lines, V10 set past line 1023
+ *   hires480  the renderer over a programmed frame (cart/vecs.c vecs_render, MAXLN; the row mapping): BEAMCON0 $1B88,
+ *           HTOTAL 226 (a PAL line's 227 colour clocks, which a hires line of 640 pixels needs), VTOTAL 524: 525 lines;
+ *           a copper list that shows 2 hires planes of 640 x 480 from line 20 (DIWHIGH $2100: the stop at line 500)
+ *           with a test pattern (pattern, below); sprites off. After 10 new frames "[beamtest] hires480: shown, highest
+ *           line M", then the left mouse button (CIA-A PRA bit 6) pressed and let go, or 60 s of E-clock:
+ *           "[beamtest] hires480: button" or "...: no button" (tests/run.py takes the Mac screen in between)
+ *   hires400  the same with the stop at line 420 (DIWSTOP $A4C1): 400 lines, shown 1:1 in the middle of 480 rows
  *   ntsc    BEAMCON0 $0000 (PAL bit clear): 262 lines (hard_2 "Vertical Beam Position")
  *   lace    the same with BPLCON0 LACE: 263 (a long field; the port's VPOSR LOF stays set off VBR 0)
  *   back    BEAMCON0 $0020, HTOTAL, VTOTAL, BPLCON0 and the copper list as they were: 312 lines
@@ -31,6 +38,7 @@ typedef unsigned int u32;
 #define CUST(o) (*(volatile u16 *)(0xDFF000 + (o)))
 #define CUSTL(o) (*(volatile u32 *)(0xDFF000 + (o)))
 #define CIAB(o) (*(volatile u8 *)(0xBFD000 + (o)))
+#define CIAA_PRA (*(volatile u8 *)0xBFE001)
 #define RTGINFO ((volatile u32 *)0x00F7F100)
 static void say(const char *s) { if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(s); }
 
@@ -150,6 +158,43 @@ static void say_monitor(void *gfx, const char *name)
 	p = str(p, mn); p = hex4(str(p, ", BeamCon0 $"), ms ? *(u16 *)(ms + 40) : 0xFFFF);
 	p = str(p, "\n"); *p = 0; say(b);
 }
+/* The 480-line frame's planes (80 bytes x 480 rows each; colours 0 black, 1 red, 2 blue, 3 white): plane 0 on every
+ * odd row (red and black lines in turn: a row drawn twice or left out breaks them), plane 1 a checkerboard of 64 x 64
+ * pixels (its squares change every 64 rows, so each row's place shows), rows 0 and 479 and the first and last pixel of
+ * each row white. A Mac screen of 480 rows shows the 480 lines 1:1. */
+#define PL_ROW 80
+#define PL_ROWS 480
+#define PL_SZ (PL_ROW * PL_ROWS)
+static void pattern(u8 *p0)
+{
+	u8 *p1 = p0 + PL_SZ;
+	u32 x, y;
+	for (y = 0; y < PL_ROWS; y++)
+		for (x = 0; x < PL_ROW; x++) {
+			u8 a = (y & 1) ? 0xFF : 0x00, b = (((x >> 3) ^ (y >> 6)) & 1) ? 0xFF : 0x00;
+			if (y == 0 || y == PL_ROWS - 1) a = b = 0xFF;
+			if (x == 0) { a |= 0x80; b |= 0x80; }
+			if (x == PL_ROW - 1) { a |= 0x01; b |= 0x01; }
+			p0[y * PL_ROW + x] = a; p1[y * PL_ROW + x] = b;
+		}
+}
+/* the frame shown: 10 new frames (the renderer has drawn it), "shown" with the highest line seen, then the left mouse
+ * button down and up again within 60 s of E-clock each */
+static void show(const char *name)
+{
+	struct smp a, s;
+	u32 n = 0, top = 0, q, e0, ok = 1;
+	char b[100], *p;
+	sample(&a);
+	while (n < 10) { sample(&s); if (s.v > top) top = s.v; if (s.v < a.v) n++; a = s; }
+	p = str(str(str(b, "[beamtest] "), name), ": shown, highest line "); p = dec(p, top); p = str(p, "\n"); *p = 0; say(b);
+	e0 = eclock(&q);
+	while ((CIAA_PRA & 0x40) && ok) ok = eclock(0) - e0 < 60 * q;
+	e0 = eclock(0);
+	while (!(CIAA_PRA & 0x40) && ok) ok = eclock(0) - e0 < 60 * q;
+	p = str(str(str(b, "[beamtest] "), name), ok ? ": button\n" : ": no button\n"); *p = 0; say(b);
+}
+
 /* the beam as the system set it: under Forbid (no task changes the display), interrupts on */
 static void measure_found(void *exec, void *gfx, const char *name, u32 secs, u32 L)
 {
@@ -168,6 +213,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	                                                       * SA_Width, SA_Height, SA_Depth (intuition/screens.h), TAG_DONE */
 	u32 tio[10] = { 0 };                                  /* struct timerequest (40 bytes) */
 	u16 *cop, *c, intena, dmacon, bc, ht, vt, con0;
+	u8 *pl;
 	char b[96], *p;
 	gfx = open_lib(exec, "graphics.library", 39);
 	dos = open_lib(exec, "dos.library", 36);
@@ -217,6 +263,33 @@ __attribute__((section(".text.entry"))) int _start(void)
 	measure("aa", 4, 506);
 	CUST(0x1C0) = 113; CUST(0x1C8) = 1100; CUST(0x1DC) = 0x1B88;
 	measure("v10", 3, 1101);
+	pl = alloc_mem(exec, 2 * PL_SZ + 128, 0x10002);       /* MEMF_CHIP | MEMF_CLEAR: the planes, the copper list */
+	if (pl) {
+		u32 p0 = (u32)pl, p1 = p0 + PL_SZ, i;
+		u16 *stop;
+		pattern(pl);
+		c = (u16 *)(pl + 2 * PL_SZ);
+		*c++ = 0x100; *c++ = 0xA200;                      /* BPLCON0: HIRES, 2 planes, COLOR */
+		*c++ = 0x102; *c++ = 0; *c++ = 0x104; *c++ = 0; *c++ = 0x1FC; *c++ = 0;   /* BPLCON1, BPLCON2, FMODE */
+		*c++ = 0x08E; *c++ = 0x1481;                      /* DIWSTRT: line 20, H $81 */
+		*c++ = 0x090; stop = c; *c++ = 0xF4C1;            /* DIWSTOP: line $F4 + 256 (DIWHIGH) = 500, H $1C1 */
+		*c++ = 0x1E4; *c++ = 0x2100;                      /* DIWHIGH: stop V8 (bit 8) and H8 (bit 13), start V8 clear */
+		*c++ = 0x092; *c++ = 0x003C; *c++ = 0x094; *c++ = 0x00D0;   /* DDFSTRT, DDFSTOP: hires 640 */
+		*c++ = 0x108; *c++ = 0; *c++ = 0x10A; *c++ = 0;
+		*c++ = 0x0E0; *c++ = (u16)(p0 >> 16); *c++ = 0x0E2; *c++ = (u16)p0;
+		*c++ = 0x0E4; *c++ = (u16)(p1 >> 16); *c++ = 0x0E6; *c++ = (u16)p1;
+		*c++ = 0x180; *c++ = 0x000; *c++ = 0x182; *c++ = 0xF00; *c++ = 0x184; *c++ = 0x00F; *c++ = 0x186; *c++ = 0xFFF;
+		for (i = 0; i < 8; i++) { *c++ = (u16)(0x142 + 8 * i); *c++ = 0; }   /* SPRxCTL: no sprite armed */
+		*c++ = 0xFFFF; *c++ = 0xFFFE;
+		CUSTL(0x080) = (u32)(pl + 2 * PL_SZ); CUST(0x088) = 0;
+		CUST(0x096) = 0x0020; CUST(0x096) = 0x8100;      /* sprite DMA off, bitplane DMA on */
+		CUST(0x1C0) = 226; CUST(0x1C8) = 524; CUST(0x1DC) = 0x1B88;
+		show("hires480");
+		*stop = 0xA4C1;                                   /* line $A4 + 256 = 420: 400 lines */
+		show("hires400");
+		CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
+		CUST(0x096) = (u16)(0x8000 | (dmacon & 0x0120)); CUST(0x096) = (u16)(0x0120 & ~dmacon);   /* as found */
+	} else say("[beamtest] hires480: no memory\n");
 	CUST(0x1DC) = 0x0000;
 	measure("ntsc", 4, 262);
 	CUST(0x100) = (u16)(con0 | 0x0004);
@@ -233,6 +306,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	load_view(gfx, oldview);
 	wait_tof(gfx); wait_tof(gfx);
 	free_mem(exec, cop, 64);
+	if (pl) free_mem(exec, pl, 2 * PL_SZ + 128);
 	close_dev(exec, tio);
 	close_lib(exec, dos);
 	close_lib(exec, ib);

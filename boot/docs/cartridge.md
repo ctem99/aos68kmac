@@ -150,8 +150,8 @@ table", at address 0 as on a 68000.
   255 and 511 keep the high bits) and CIA-B TOD (one count a line). A custom-page read that finds the beam in the next
   frame before the tick has ended this one finishes the frame's copper moves itself, and the tick then does not
   again (vecs.c ci_frame: before, both did, and a copper MOVE to INTREQ came twice a frame). frames_c stays a 50 Hz count of real time (crash
-  records, the heartbeat, the overlay's rates). The renderer still draws lines 0-311 (row "Programmable beam:
-  renderer and mapping"). Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
+  records, the heartbeat, the overlay's rates). The renderer goes through the lines of the beam's long field, up to 1024 (cart/vecs.c
+  rnd_nl, MAXLN; its per-line tables have room for them), and 312 at least: PAL and NTSC frames as before. Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
   vertical blank server, c/misc.asm _vbasm). A screen of the default monitor in front gets pal.monitor ($0020, 312
   lines): the Workbench on the chip set display, with or without Devs/Monitors/NTSC (its modes only become
   available: workbench/monitors/addmonitor.c; the Workbench's default mode is the default monitor's, intuition
@@ -233,13 +233,14 @@ table", at address 0 as on a 68000.
   at once a frame (mb_take, the renderer's user; below 2 MB of chip RAM also its mirrors, which have descriptors of their own);
   a plane's rows are looked up only where they reach another page. The pages a line layout shows are listed, so
   that a frame with the same layout reads only their descriptors and does no work per
-  line when none was written. The signatures (312 lines x 8 planes), the page bitmaps and the line records of the frame reuse
-  for scrolling (below) and the lines' CLXDAT keys (below) are in exec memory (MEMF_PUBLIC, 40660 bytes, taken at the start with the copper's buffer; the cartridge has no room for them),
+  line when none was written. The signatures (1024 lines x 8 planes: a programmed beam's lines, MAXLN), the page bitmaps and the line records of the frame reuse
+  for scrolling (below) and the lines' CLXDAT keys (below) are in exec memory (MEMF_PUBLIC, 131,084 bytes, 40,660 when they held 312 lines; taken at the start with the copper's buffer; the cartridge has no room for them),
   and so are the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, rnd_alloc)
-  and its tables (struct rtab, 15,488 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
-  holds, the line's sprite pixels, the ECS super-hires table; MEMF_PUBLIC and cleared, fast RAM first) with the frame
-  CLUT behind them (3,104 bytes; 18,592 in all). Without fast RAM (Memory Options Chip Only) the moves (501 of them,
-  with the line of pixels at their end) take the frame CLUT's place: 27,776 bytes of chip RAM, and no frame CLUT. The
+  and its tables (struct rtab, 19,584 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
+  holds, the line's sprite pixels, the ECS super-hires table, the lines' sprite signatures; MEMF_PUBLIC and cleared,
+  fast RAM first) with the frame CLUT behind them (3,104 bytes; 22,688 in all). Without fast RAM (Memory Options Chip
+  Only) the moves (501 of them, with the line of pixels at their end) take the frame CLUT's place: 31,872 bytes of chip
+  RAM, and no frame CLUT. The
   cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
   "no memory for the renderer's tables") the renderer draws nothing. A new
   layout makes every signature unknown: a written page then draws its lines once. A full redraw takes no
@@ -270,8 +271,9 @@ table", at address 0 as on a 68000.
   HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); a window that reaches outside that range
   widens it to the window's lines. A shorter window is a band at its own lines, the rest of the screen the border
   colour, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
-  lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN) the window fills the
-  height; an interlaced frame is drawn 1:1 and centred when its field lines fit twice (NTSC 400 in 480), else scaled.
+  lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN: a programmed frame) the window is
+  drawn 1:1 and centred when its lines fit the Mac screen's rows (Multiscan's 480 lines on 480 rows; 400 lines on 480:
+  40 rows of border above and below; test beam, tests/ref/beam480 and beam400), else it fills the height; an interlaced frame is drawn 1:1 and centred when its field lines fit twice (NTSC 400 in 480), else scaled.
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
   enabled in CLXCON the first shown line sets it; else a line not drawn adds what its pixels gave when last looked
   at (a key of its plane pointers, layout and CLXCON per line, in exec memory), and a line with no such look is

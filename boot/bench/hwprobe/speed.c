@@ -38,6 +38,8 @@
  *   Then the c2p frames (rnd_c2p, analysis/gap-plan.md G11): the lores 256-colour screen drawn each frame by a chunky-to-
  *   planar routine of the probe's own, the renderer's time per render and the call's, with the extension's c2p shortcut
  *   (diag.h D_FN_C2P) and without; with a check that the Mac screen shows the shortcut's pictures.
+ *   Last a frame of a programmed beam the size of Multiscan's 640 x 480 (rnd_beam; analysis/possibilities.md CN2): 2
+ *   hires planes on 525 lines, a full redraw each frame, the renderer's time per render.
  * - Tick: also its cost with both caches off.
  * - Write forms (FORMS): one write of each form into the custom page (BLTCON0-BLTBPTL cells, $DFF040-$DFF04F) and
  *   into page 0 (vectors 252-255, $3F0-$3FF), with every other interrupt held (Disable): the bytes against the
@@ -912,6 +914,61 @@ out:
 	INTU(-66, [XA0] = scr);
 }
 
+/* ---- a programmed beam's frame (analysis/possibilities.md CN2: cart/vecs.c beam_set, the renderer's lines past 311) ----
+ * A frame of the 3.1 Multiscan driver's size ([V40] workbench/monitors/multiscan.h VGA_TOTAL_ROWS 524: 525 lines;
+ * 640 x 480), made by the probe itself (the test volume has no Devs/Monitors/Multiscan): LoadView(NULL), Forbid,
+ * VERTB off in INTENA (graphics' vertical blank server writes VTOTAL every frame), BEAMCON0 $1B88 (VARBEAMEN), HTOTAL
+ * 226 (a PAL line's 227 colour clocks, which a hires line of 640 pixels needs), VTOTAL 524; a copper list of its own
+ * shows 2 hires planes of 640 x 480 from line 20 (DIWHIGH: the stop at line 500), sprite DMA off. Three groups of
+ * eight new frames (VPOSR's line below the one read before), BPLCON2 in the list a new value at each (a full redraw of
+ * the 480 lines also when the renders come every second frame): the renderer's time per render (median group).
+ * Then the registers as found, Permit, the old View. Needs an ECS or AGA Agnus (diag.h D_CHIPSET). */
+#define BF_PL (80 * 480)
+static u32 bf_line(void) { u32 l = R32(0xDFF004); return ((l >> 16) & 7) << 8 | ((l >> 8) & 0xFF); }
+static void bf_frames(u32 n) { u32 a = bf_line(), b; while (n) { b = bf_line(); if (b < a) n--; a = b; } }
+static void rnd_beam(void)
+{
+	u32 pl, cl, gv[3], ng = 0, g, i, k = 0, old;
+	u16 *c, *c2, intena, dmacon, bc, ht, vt;
+	if (!dx_find(D_CHIPSET) || dx_get(D_CHIPSET, 0) < 1) { notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NOECS), T(S_SPM_BEAM)); return; }
+	pl = AllocMem(2 * BF_PL + 128, MEMF_CHIP | MEMF_CLEAR);
+	if (!pl) { notdone(S_NOT_MEASURED, S_FMT_S, T(S_R_NOMEM), T(S_SPM_BEAM)); return; }
+	for (i = 0; i < BF_PL; i += 4) { R32(pl + i) = ((i / 80) & 1) ? 0xFFFFFFFFu : 0; R32(pl + BF_PL + i) = (i & 4) ? 0xFF00FF00u : 0x00FF00FFu; }
+	cl = pl + 2 * BF_PL; c = (u16 *)cl;
+	*c++ = 0x100; *c++ = 0xA200; *c++ = 0x102; *c++ = 0; *c++ = 0x104; c2 = c; *c++ = 0; *c++ = 0x1FC; *c++ = 0;
+	*c++ = 0x08E; *c++ = 0x1481; *c++ = 0x090; *c++ = 0xF4C1; *c++ = 0x1E4; *c++ = 0x2100;
+	*c++ = 0x092; *c++ = 0x003C; *c++ = 0x094; *c++ = 0x00D0; *c++ = 0x108; *c++ = 0; *c++ = 0x10A; *c++ = 0;
+	*c++ = 0x0E0; *c++ = (u16)(pl >> 16); *c++ = 0x0E2; *c++ = (u16)pl;
+	*c++ = 0x0E4; *c++ = (u16)((pl + BF_PL) >> 16); *c++ = 0x0E6; *c++ = (u16)(pl + BF_PL);
+	*c++ = 0x180; *c++ = 0x000; *c++ = 0x182; *c++ = 0xF00; *c++ = 0x184; *c++ = 0x00F; *c++ = 0x186; *c++ = 0xFFF;
+	*c++ = 0xFFFF; *c++ = 0xFFFE;
+	old = R32(GfxBase + 34);                                          /* gb_ActiView */
+	GFX(-222, [XA1] = 0); GFX(-270); GFX(-270);                      /* LoadView(NULL) */
+	Forbid();
+	intena = R16(0xDFF01C); dmacon = R16(0xDFF002); bc = R16(0xDFF1DC); ht = R16(0xDFF1C0); vt = R16(0xDFF1C8);   /* the extension's cells */
+	R16(0xDFF09A) = 0x0020;                                           /* VERTB off: polled */
+	R16(0xDFF096) = 0x0020; R16(0xDFF096) = 0x8380;                   /* sprite DMA off; DMAEN, BPLEN, COPEN */
+	R32(0xDFF080) = cl; R16(0xDFF088) = 0;
+	R16(0xDFF1C0) = 226; R16(0xDFF1C8) = 524; R16(0xDFF1DC) = 0x1B88;
+	bf_frames(4);
+	for (g = 0; g < 3; g++) {
+		struct rc a, b;
+		rc_get(&a);
+		for (i = 0; i < 8; i++) { *c2 = (u16)(++k & 0x3F); bf_frames(1); }
+		rc_get(&b);
+		if (b.n != a.n) gv[ng++] = (b.clk - a.clk) / (b.n - a.n);
+	}
+	R16(0xDFF1DC) = bc; R16(0xDFF1C0) = ht; R16(0xDFF1C8) = vt;
+	R32(0xDFF080) = R32(GfxBase + 38); R16(0xDFF088) = 0;             /* gb_copinit */
+	R16(0xDFF096) = (u16)(0x0380 & ~dmacon); R16(0xDFF096) = (u16)(0x8000 | (dmacon & 0x0020));
+	R16(0xDFF09C) = 0x0020; R16(0xDFF09A) = (u16)(0x8000 | (intena & 0x0020));
+	Permit();
+	GFX(-222, [XA1] = old); GFX(-270); GFX(-270);
+	FreeMem(pl, 2 * BF_PL + 128);
+	if (ng) P(S_SP_RND, T(S_SPM_BEAM), T(S_SPK_FULL), c2us(median(gv, ng)), T(S_SPU_US_R));
+	else notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NORENDER), T(S_SPM_BEAM));
+}
+
 static void sp_render(void)
 {
 	static const u32 id[8] = { 0x00000000, 0x00008000, 0x00008004, 0x00008020, 0x00000000, 0x00000800, 0x00008800, 0x00000080 };
@@ -954,6 +1011,7 @@ static void sp_render(void)
 	}
 	if (!brk()) rnd_grad();
 	if (!brk()) rnd_c2p();
+	if (!brk()) rnd_beam();
 }
 
 /* ---- Mac.card ---- */
