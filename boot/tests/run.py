@@ -185,9 +185,10 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              winning, the values before back as each ends; the takeover: bench/vbrtest as C:WHDLoad given a Slave
              that has a record, and as C:vbrtest (a command name that has one): the record's values in the cells
              during VBR 0, the start's after the return; a second LoadRecords from S:User-Startup replaces the table
-  whdload    bench: WHDLoad 20.1 with its requesters (no NoReq) from S:User-Startup for Turrican 3 and Zool 2
-             (WHDownload packages): the splash window on the Workbench screen opened for it = tests/ref/whdload_*
-             (title bar included), Return starts the game (takeover, chip set display), F10 back to the Workbench
+  whdload    bench: WHDLoad 20.1 with its requesters (no NoReq) from S:User-Startup for Turrican 3, Zool 2 and
+             Turrican 2 (WHDownload packages): the splash window on the Workbench screen opened for it =
+             tests/ref/whdload_* (title bar included), Return starts the game (takeover, chip set display); Turrican 2
+             runs into play by fire on the joystick layer; F10 back to the Workbench
 """
 import argparse, collections, hashlib, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
@@ -1680,13 +1681,28 @@ def t_vbr0(args, d):
 
 WHDLOAD_LHA = os.environ.get('WHDLOAD_LHA', '/Volumes/osport/resources/soft/amigaos/m68k/WHDLoad/WHDLoad_20.1_usr.lha')
 WHDOWNLOAD = os.environ.get('WHDOWNLOAD', '/Volumes/osport/resources/soft/amigaos/m68k/WHDownload')
-WHD_GAMES = [('Turrican3', 'T/Turrican3_v1.5_2633.lha'), ('Zool2', 'Z/Zool2_v1.0_1111.lha')]   # analysis/gap-plan.md G9
+WHD_GAMES = [('Turrican3', 'T/Turrican3_v1.5_2633.lha'), ('Zool2', 'Z/Zool2_v1.0_1111.lha'),   # analysis/gap-plan.md G9
+             ('Turrican2', 'T/Turrican2_v1.7_0029.lha')]                                       # analysis/whdload-rounds.md
+# Turrican 2 in play: its play screen's display window (DIWSTRT $2C91, DIWSTOP $04C1 from its in-play copper lists, the
+# renderer's frame line), the title's being $2C81/$01C1; fire is Space on the joystick layer (cart/adb.c, Cmd-Ctrl-J)
+WHD_PLAY = {'Turrican2': r'\[vecs\] frame \w+ cop \w+ cop2 \w+ moves \w+ bplcon0 \w+ diw 2c91/04c1/'}
 
 
-def whd_splash(img):
-    """pixels of WHDLoad's splash window (its blue, $5577AA with the Workbench palette) in the middle of the screen"""
+# the splash window's colour per game: WHDLoad's blue ($5577AA with the Workbench palette), Turrican 2's slave a black
+# and white dither (out/tests/whdload/Turrican2/wait.ppm: 5370 of 6500 sampled pixels black)
+WHD_SPLASH = {'Turrican2': b'\x00\x00\x00'}
+
+
+def whd_splash(img, g=None):
+    """pixels of the splash window (its colour, WHD_SPLASH) in the middle of the screen"""
     w, h, px = img
-    return sum(1 for y in range(190, 290, 2) for x in range(190, 450, 2) if px[3 * (y * w + x):3 * (y * w + x) + 3] == b'\x55\x77\xaa')
+    c = WHD_SPLASH.get(g, b'\x55\x77\xaa')
+    return sum(1 for y in range(190, 290, 2) for x in range(190, 450, 2) if px[3 * (y * w + x):3 * (y * w + x) + 3] == c)
+
+
+def whd_gone(img, g, splash):
+    """the splash gone: none of its colour in the middle, or more than half the screen changed from the splash's"""
+    return whd_splash(img, g) < 100 or Q.compare(img, splash) > 0.5
 
 
 def t_whdload(args, d):
@@ -1694,8 +1710,10 @@ def t_whdload(args, d):
     packages): its splash window opens the Workbench screen; SplashDelay=-1 keeps it open until answered. The screen
     with the splash = tests/ref/whdload_<game>.ppm.gz, the title bar included (rtg.library re-placed the screen's
     bitmap at its first display and filled it from a RAM copy it had never written: the title bar was old memory,
-    p96/card.c width_fit); Return answers it; the takeover (VBR 0 virtual) and the chip set display follow; F10 quits
-    and the Workbench screen comes back; no [alert]/[exc]"""
+    p96/card.c width_fit); Return answers it; the takeover (VBR 0 virtual) and the chip set display follow; Turrican 2
+    then runs into play: the joystick layer on, fire until its play screen shows (WHD_PLAY; it had stayed on a black
+    screen: its first list's MOVE COP1LC was read as the CPU's, cart/vecs.c ci_cw); F10 quits and the Workbench screen
+    comes back; no [alert]/[exc]"""
     t = os.path.join(d, 'x')
     os.makedirs(t, exist_ok=True)
     sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad', 'WHDLoad/S/WHDLoad.prefs'])
@@ -1720,11 +1738,12 @@ def t_whdload(args, d):
             end, n = time.time() + 150, 0
             while time.time() < end and q.alive():
                 time.sleep(2)
-                n = whd_splash(q.screendump(os.path.join(gd, 'wait.ppm')))
+                n = whd_splash(q.screendump(os.path.join(gd, 'wait.ppm')), g)
                 if n > 1000: break
             check(n > 1000, 'Not shown: the splash window of %s (%d of its pixels)' % (g, n))
             time.sleep(2)
             scr = screen_check(args, q, gd, 'whdload_' + g.lower(), top=0)
+            splash = Q.read_ppm(os.path.join(gd, 'whdload_' + g.lower() + '.ppm'))
             at = len(q.log())
             q.sendkey('ret')
             check(q.wait_log(r'\[vecs\] VBR 0 virtual', 60, start=at), 'Not taken over after Return: %s' % g)
@@ -1733,8 +1752,22 @@ def t_whdload(args, d):
             while time.time() < end:                 # the game's first picture (a black screen until then)
                 time.sleep(2)
                 img = q.screendump(os.path.join(gd, 'game.ppm'))
-                if whd_splash(img) < 100 and Q.colours(img) > 4: break
-            check(whd_splash(img) < 100 and Q.colours(img) > 4, 'Not the game\'s picture after the takeover: %s (%d colours)' % (g, Q.colours(img)))
+                if whd_gone(img, g, splash) and Q.colours(img) > 4: break
+            check(whd_gone(img, g, splash) and Q.colours(img) > 4, 'Not the game\'s picture after the takeover: %s (%d colours)' % (g, Q.colours(img)))
+            play = ''
+            if g in WHD_PLAY:
+                at = len(q.log())
+                q.sendkey('ctrl-meta_l-j')
+                check(q.wait_log(r'\[vecs\] joystick layer on', 10, start=at), 'Not switched on: the joystick layer (%s)' % g)
+                end, m = time.time() + 90, None
+                while time.time() < end and not m:      # intro logo, then the title: fire on each
+                    q.sendkey('spc', 400)
+                    m = q.wait_log(WHD_PLAY[g], 4, start=at)
+                check(m, 'Not in play: %s (no frame with its play screen\'s display window after fire)' % g)
+                time.sleep(3)
+                img = q.screendump(os.path.join(gd, 'play.ppm'))
+                check(Q.colours(img) > 16, 'Not the play screen: %s (%d colours)' % (g, Q.colours(img)))
+                play = ', in play (%d colours)' % Q.colours(img)
             at, back = len(q.log()), None
             for _ in range(3):                       # a key sent under a high host load can go missing (no ADB key event)
                 q.sendkey('f10', 300)
@@ -1743,7 +1776,7 @@ def t_whdload(args, d):
             check(back, 'Not back on the Workbench screen after F10: %s' % g)
             time.sleep(3)
             no_bad(q)
-        res.append('%s splash %s, game after Return, F10 back' % (g, scr))
+        res.append('%s splash %s, game after Return%s, F10 back' % (g, scr, play))
     os.remove(hdf)
     return '; '.join(res)
 
