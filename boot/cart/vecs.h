@@ -149,6 +149,8 @@ extern u8 vbr_virt0;                             /* vbr.c: a program runs on the
 extern volatile u32 *vbr_os;
 int vbr_whd_enter(u32 anchor);                   /* vbr.c: WHDLoad's MOVEC VBR rerouted, VBR 0 virtual */
 void rec_take(int on, u32 anchor);               /* vbr.c: program records at the takeover (1) and the return (0) */
+struct rc_c2p;
+void c2p_rec(struct rc_c2p *c);                  /* vecs.c: a record's c2p routine looked for from the takeover on (0: none) */
 /* save states under WHDLoad (sav.c; docs/cartridge.md "Save states"): a part of the state the port keeps beside the
  * cells, in a table per file (sv_vecs, sv_paula; sav.c sv_chip) ending with id 0; SVF_LIVE: it changes with time alone */
 struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
