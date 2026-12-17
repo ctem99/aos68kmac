@@ -94,7 +94,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              HFS+ back end (L:MacFileSystem.hfsplus) unloaded with its volume, and without the file no volume
   netlog     bench: the network console through a DaynaPORT (scsi-daynaport, -netdev dgram) to boot/netlog.py
              while bench/fstest LINES reads a CD in 64 KB pieces with a line after each: the text received
-             equals the console, no frame missing, nothing lost, the bus found held during the reads
+             equals the console, no frame missing, nothing lost, the bus found held during the reads, the
+             status overlay's counters once a second; crash phase (rom): bench/crashtest's six crashes received
+             as crash records, each equal to its entry of Crash report.txt/.bin
   ghost      rom: faked capabilities (no serial port, no video chip; make S2FLAGS=-DCAPS_FAKE=...):
              Serial Options... ghosted, Picasso96 Enabled ghosted and its click refused, Disabled applied
   fullcheck  rom: Early Startup Control, Full Check..., Restart: the Mac restarts, the Mac part runs before
@@ -3198,6 +3200,7 @@ def t_netlog(args, d):
             while time.time() < end:
                 if os.path.exists(txt) and m.group(0).encode() in open(txt, 'rb').read(): break
                 time.sleep(0.5)
+            time.sleep(4)                                     # a few more of the counters' records (once a second)
             alog = q.log()
             no_bad(q)
     finally:
@@ -3225,8 +3228,75 @@ def t_netlog(args, d):
     got = [int(x) for x in re.findall(r'\[fstest\] line (\d+): round', text)]
     check(got == list(range(1, n + 1)), 'Not every fstest line in order: %d of %d' % (len(got), n))
     check(r['held'] > 0, 'Not held once: the bus was never found held while lines waited (the reads)')
-    return '%d frames, %d lines (%d bytes) equal to the console from ring position %d, the 96 lines written between disk reads among them; bus found held %d times, no frame missing, nothing lost' % (
-        r['frames'], r['lines'], r['bytes'], p0, r['held'])
+    c = r['counters']
+    check(c['records'] >= 4 and r['kinds']['ACNT'] == c['records'], 'Not received: the counters once a second (%d records)' % c['records'])
+    check(c['last'] and 0.9 <= c['last']['secs'] <= 3, 'Not a second apart: the last two counter records (%s)' % c['last'])
+    check(c['max'].get('scsi_cmds', 0) > 0 and c['max'].get('scsi_ids') and 1000 <= c['max']['ticks'] <= 4000,
+          'Not counted: SCSI commands, the VIA1 ticks (3916.8 a second) in the counters (%s)' % c['max'])
+    phase1 = '%d frames, %d lines (%d bytes) equal to the console from ring position %d, the 96 lines written between disk reads among them; bus found held %d times, no frame missing, nothing lost; %d counter records (up to %d ticks/s, %d SCSI commands/s; IDs %s)' % (
+        r['frames'], r['lines'], r['bytes'], p0, r['held'], c['records'], c['max']['ticks'], c['max']['scsi_cmds'], c['max']['scsi_ids'])
+    return phase1 + '; crash phase: ' + netlog_crash(args, os.path.join(d, 'crash'))
+
+
+def netlog_crash(args, d):
+    """the crash phase of test netlog: bench/crashtest as test crash runs it (Mac ROM, the boot image's report files)
+    with the DaynaPORT at ID 4: its six crash records received whole by netlog.py, each equal to its entry in Crash
+    report.txt/.bin as reports.py --crash shows it (text and decoded dump records), five in the first boot and the
+    Alert()'s at the next start; no frame missing"""
+    os.makedirs(d, exist_ok=True)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'crashtest'), 'c/crashtest')], ['Run >NIL: crashtest'])
+    img = boot_copy(d)
+    rep, cdir = os.path.join(d, 'netlog.json'), os.path.join(d, 'records')
+    if os.path.exists(rep): os.remove(rep)
+    if os.path.isdir(cdir): shutil.rmtree(cdir)
+    us = []
+    for _ in range(2):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 0)); us.append(s.getsockname()[1]); s.close()
+    err = open(os.path.join(d, 'netlog_stderr.txt'), 'w')
+    nl = subprocess.Popen(PY + [os.path.join(BOOT, 'netlog.py'), '--frames', '127.0.0.1:%d' % us[0], '--out', os.path.join(d, 'netlog.txt'),
+                                '--report', rep, '--crash-dir', cdir, '--quiet'], stdout=subprocess.DEVNULL, stderr=err)
+    net = ['-netdev', 'dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=%d,remote.type=inet,remote.host=127.0.0.1,remote.port=%d' % (us[1], us[0]),
+           '-device', 'scsi-daynaport,scsi-id=4,netdev=n0,mac=02:00:00:4e:4c:04']
+    try:
+        with Q.Qemu('netlog-crash', d, scsi(0, img, snapshot=False) + scsi(1, hdf) + net) as q:
+            check(q.wait_log(r'\[netlog\] DaynaPORT at id 4', 120), 'Not found: the DaynaPORT at ID 4')
+            for k in range(1, 6):
+                check(q.wait_log(r'\[crash\] report %d written' % k, 150 if k == 1 else 60), 'Not written: crash report %d' % k)
+            m = q.wait_log(r'boot #02', 120)
+            check(m, 'Not reset: dead-end Alert() of crashtest step 3')
+            check(q.wait_log(r'\[crash\] report 6 written', 60, start=m.start()), 'Not written: crash report 6 (Alert(), next start)')
+            check(q.wait_log(r'\[netlog\] DaynaPORT at id 4', 120, start=m.start()), 'Not found: the DaynaPORT at ID 4 after the reset')
+            end = time.time() + 30
+            while time.time() < end and not os.path.exists(os.path.join(cdir, 'crash-2-1.txt')): time.sleep(0.5)
+            time.sleep(10)
+            q.mouse_button(1); time.sleep(0.3); q.mouse_button(0)      # the alert shown after the reset
+            check(q.wait_log(r'\[crashtest\] later boot', 120, start=m.start()), 'Not booted: Workbench after the reset')
+    finally:
+        nl.send_signal(signal.SIGTERM)
+        try: nl.wait(15)
+        except subprocess.TimeoutExpired: nl.kill(); nl.wait()
+        err.close()
+    check(os.path.exists(rep), 'Not written: the report of netlog.py')
+    with open(rep) as f: r = json.load(f)
+    check(not r['bad'], 'Not taken by netlog.py: %s' % '; '.join(r['bad'][:3]))
+    check(not r['gaps'], 'Gaps: frames %s missing' % ', '.join('%d-%d' % (g['from'], g['to']) for g in r['gaps'][:5]))
+    check(not r['crash_incomplete'], 'Not received whole: crash records %s' % r['crash_incomplete'])
+    got = [(c['start'], c['number'], c['entry']) for c in r['crashes']]
+    check(got == [(1, 1, 1), (1, 2, 2), (1, 3, 3), (1, 4, 4), (1, 5, 5), (2, 1, 6)],
+          'Not the six crash records (boot, record, entry): %s' % got)
+    text = reports(img, '--crash')
+    ents = {int(e.split(' ', 1)[0]): e.split('\n', 1)[1] for e in text.split('---- entry ')[1:]}
+    check(sorted(ents) == [1, 2, 3, 4, 5, 6], 'Not 6 entries in Crash report.txt: %s' % sorted(ents))
+    for c in r['crashes']:
+        mine = open(c['file']).read()
+        if mine != ents[c['entry']]:
+            a, b = ents[c['entry']].split('\n'), mine.split('\n')
+            k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+            raise Fail('Not equal to entry %d of the crash report: line %d received %r, report %r' % (
+                c['entry'], k + 1, b[k] if k < len(b) else None, a[k] if k < len(a) else None))
+    check(r['counters']['records'] >= 10, 'Not received: the counters (%d records)' % r['counters']['records'])
+    return '6 crash records received whole (%s), each equal to its entry of Crash report.txt/.bin; %d frames in %d boots, none missing' % (
+        ', '.join('%s %d+%d bytes' % (c['event'].split(':')[0] or '?', c['text_bytes'], c['dump_bytes']) for c in r['crashes']), r['frames'], r['boots'])
 
 
 def t_macvol(args, d):

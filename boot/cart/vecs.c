@@ -3582,6 +3582,16 @@ static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 	ovl_dirty = 0;
 }
 
+#ifndef RELEASE
+/* scsi.c netlog_tick: the counters behind the status overlay (ovl_draw) as they stand, for the network console's
+ * 'ACNT' record: frames_c, ticks_c, ticks_lost_c, renders, rnd_clk, wfaults_c, fd_lamp(), scsi_act */
+void ovl_counts(u32 *v)
+{
+	v[0] = frames_c; v[1] = ticks_c; v[2] = ticks_lost_c; v[3] = renders; v[4] = rnd_clk; v[5] = wfaults_c;
+	v[6] = fd_lamp ? fd_lamp() : 0; v[7] = scsi_act;
+}
+#endif
+
 /* Idle frames (analysis/possibilities.md CN4, the idle-frame short-circuit): a render that finds the last drawn frame
  * again draws nothing and goes through no line; it keeps that frame's collisions (CLXDAT) and draws the status overlay.
  * The frame is the same when the renderer is on the M bits (mb) and: the copper list was reused (copper_run: cl_hit),
