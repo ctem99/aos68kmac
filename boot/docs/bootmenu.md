@@ -265,14 +265,40 @@ machine over (below).
 
   Automatic has no place in a record: a setting the record does not name keeps the boot's value. The per-game write
   lists (analysis/gap-plan.md G10) are to be entries of the same file, in the form G10 gives them.
+- `C2P=` names the program's chunky-to-planar routine for the c2p shortcut (cartridge.md "c2p shortcut"; cart/diag.h
+  struct rc_c2p and struct dx_c2p): its first 8 to 32 bytes in hex, then `name:value` parts separated by spaces
+  (numbers decimal or hex after `$`, registers d0-d7 and a0-a7, `@n` the 4 bytes at offset n of the context,
+  `@n.w` 2 bytes, `<<k` after either shifted left by k):
+
+  | Name | Value |
+  |---|---|
+  | chunky | the register with the chunky buffer at the entry, or `@n` |
+  | planes | the register with the first plane (with step: the bytes from plane to plane), or `(a0)`: the address of 8 plane pointers |
+  | depth, planerow | the planes (1-8); the planes' bytes from row to row |
+  | size | `<w>x<h>`: the largest copy in plane pixels and rows (w a multiple of 32); each record buffer holds w x h bytes |
+  | records | the program's screen buffers, 1-4 (2 when not named) |
+  | chunkrow | the chunky buffer's bytes from row to row (not named: the copy's width) |
+  | context | `pc+<n>` (the routine's entry + n) or `<register>+<n>`: where the `@` values are read |
+  | width, rows, offset | `@n`: the copy's width (plane pixels, a multiple of 16) and rows, the bytes from each plane's start to its first byte |
+  | if | `@n&<mask>=<value>`: the call is taken only when the context's byte n has those bits |
+  | wide, tall | `@n&<mask>` (the same byte as if): the chunky pixels doubled across (width then counts plane pixels), the rows doubled |
+  | displaced | the bytes of whole instructions at the entry that a call not taken runs elsewhere before the routine's rest (even, at most 10) |
+
+  LoadRecords puts the routine, its record buffers and the table in one block with the records. From the takeover
+  on, the extension looks for the bytes near the code the program runs and makes the first match a c2p site (the
+  console: `[vecs] c2p routine of the program record at $008F76E0: a site`); a call not taken (the if part fails,
+  or the copy is larger than size) runs the routine itself. The return takes the site back. Breathless AGA
+  (WHDownload B/Breathless_v1.1_AGA_0178.lha, its c2p at $B150 of hunk 0 of game/Breathless):
+
+      BreathlessAGA.Slave C2P=48E73F3E45FA048A2F08202A00542C7A04E04EAEFEC2204A2468001808280000 chunky:@24 planes:(a0) depth:8 size:320x200 planerow:40 records:3 context:pc+$490 width:@32<<4 rows:@36 offset:@64 wide:@23&1 tall:@23&2 displaced:4
 - C:LoadRecords (amiga/loadrecords.c, `make loadrecords`; amiga/install.py installs it with the line `C:LoadRecords`
   in S:Startup-Sequence after the copy of ENVARC: and the Assign of ENV:) reads ENV:Records (at most 1 MB). A line it
   cannot take is named on the console with its number and the reason, and skipped: `Not taken: ENV:Records line 5
   (unknown value "Every Third Frame" of Display Updates (Every Frame, Every Second Frame))`, in the Shell's window
   and, in development builds, on the extension's console. So is a line whose key an earlier line has. Return code 5
   then, else 0. No ENV:Records: no records, nothing shown.
-- The table (cart/diag.h struct rc_tab, version 1: per record its key, its line, up to 8 settings as cell and
-  value) lies in MEMF_PUBLIC memory until the next start; its address is the extension's cell D_RECORDS (cart/vbr.c
+- The table (cart/diag.h struct rc_tab, version 2: per record its key, its line, up to 8 settings as cell and
+  value, its c2p routine) lies in MEMF_PUBLIC memory until the next start; its address is the extension's cell D_RECORDS (cart/vbr.c
   rec_tab), cleared at every start, ColdReboot included. LoadRecords run again (after ENV:Records changed) puts its
   table in place under Forbid and frees the one before; without ENV:Records it sets the cell to 0.
 - `HWProbe RECORDS` shows the table the extension holds, each record as a line of ENV:Records reads

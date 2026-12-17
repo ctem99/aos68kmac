@@ -179,13 +179,15 @@ enum { RP_COPPER, RP_SIG, RP_SETUP, RP_LOOP, RP_END, RP_NEST, RP_LEND, RP_LSPR, 
  * its table in place under Forbid and frees the one before (its size in the header), so a reader in supervisor mode
  * takes what it needs from the table while it runs and keeps no pointer into it: the extension reads it at a
  * program's takeover (cart/vbr.c rec_take) and at its start under the OS (vbr.c rec_cmd_start, rec_task_start, under
- * Forbid), taking only records.h's cells and values. */
+ * Forbid), taking only records.h's cells and values. The one pointer it keeps is to a record's c2p routine (struct
+ * rc_c2p below), from the takeover to the return, while no program under the OS runs LoadRecords. */
 #define RC_MAGIC   0x52454353          /* 'RECS' */
-#define RC_VERSION 1
+#define RC_VERSION 2
 #define RC_KEY     32                  /* key bytes with the closing 0 */
 #define RC_SETS    8                   /* settings per record at most */
 struct rc_set { unsigned short id, pad; unsigned int val; };
-struct rc_ent { char key[RC_KEY]; unsigned short n, pad; unsigned int line; struct rc_set set[RC_SETS]; };
+/* c2p: 0, or the record's c2p routine (struct rc_c2p below), in the same block as the table */
+struct rc_ent { char key[RC_KEY]; unsigned short n, pad; unsigned int line; struct rc_set set[RC_SETS]; unsigned int c2p; };
 /* size: bytes allocated; lines: lines of ENV:Records read; bad: lines not taken (LoadRecords named each on the console) */
 struct rc_tab { unsigned int magic; unsigned short version, pad; unsigned int n, size, lines, bad; struct rc_ent ent[]; };
 
@@ -194,19 +196,54 @@ struct rc_tab { unsigned int magic; unsigned short version, pad; unsigned int n,
  * routine then copies the chunky buffer into one of the program's record buffers and returns to the caller as its
  * RTS would, without writing the planes; the renderer shows that copy on the lines whose plane pointers lie in the
  * record's planes. t = 0 puts the routine's word back. One table at a time, in the program's memory until it is
- * taken back. Registers: 0-7 d0-d7, 8-15 a0-a7, as they are at the routine's entry. */
+ * taken back. Registers: 0-7 d0-d7, 8-15 a0-a7, as they are at the routine's entry. A routine that takes its buffers
+ * from a context in memory (a structure its caller set up) names it: cbase, the register or the routine's own address
+ * it lies at (cofs bytes on), and the values read there (struct dx_c2p_val); every field from cbase on 0: none (the
+ * registers and the sizes above, as HWProbe SPEED uses it). */
 #define DX_C2P_REC 4
+#define DX_C2P_PC  17                   /* cbase: the context lies at the routine's entry + cofs (PC-relative) */
 struct dx_c2p_rec {
-	unsigned int pl[8];                 /* the planes the routine was last given (masked to chip RAM) */
+	unsigned int pl[8];                 /* the planes the routine was last given (masked to chip RAM; the context's offset added) */
 	unsigned int gen, shown;            /* the copy's number (cartridge), the number the renderer last drew */
-	unsigned char *buf;                 /* w * h bytes, 16-byte aligned (the program's) */
+	unsigned char *buf;                 /* w * h bytes of the table, 16-byte aligned (the program's) */
+	unsigned short w, h;                /* the last copy's pixels a row and rows (cartridge) */
 };
+/* a value of the context: the 2 or 4 bytes (size) at the context + off, shifted left by shl; size 0: none */
+struct dx_c2p_val { short off; unsigned char size, shl; };
 struct dx_c2p {
 	unsigned char rck, rpl, depth, nrec;     /* register of the chunky buffer, of the planes; planes (1-8); records (1-DX_C2P_REC) */
-	unsigned short w, h, cmod, bpr;          /* pixels a row (a multiple of 32), rows, chunky bytes from row to row, plane bytes from row to row */
+	unsigned short w, h, cmod, bpr;          /* pixels a row (a multiple of 32), rows (with a context: the largest copy a
+	                                          * record holds), chunky bytes from row to row (0: the copy's width), plane
+	                                          * bytes from row to row */
 	unsigned int pstep;                      /* bytes from plane to plane; 0: register rpl holds the address of the plane pointers */
 	unsigned int calls;                      /* calls the cartridge took */
 	struct dx_c2p_rec rec[DX_C2P_REC];
+	unsigned char cbase;                     /* the context: 0 none, 1-16 register cbase - 1 at the entry, DX_C2P_PC the entry */
+	unsigned char cmask, cval;               /* a call is taken when (the context's byte at cif & cmask) == cval (cmask 0: always) */
+	unsigned char cxm, cym, pad;             /* the copy's pixels doubled across when that byte & cxm is not 0 (width then
+	                                          * counts the planes' pixels, the chunky buffer's rows hold half), its rows
+	                                          * doubled when that byte & cym is not 0 (rows counts the chunky buffer's) */
+	short cif;
+	int cofs;                                /* the context's address: the base + cofs */
+	struct dx_c2p_val ck, cw, ch, cpo;       /* from the context (size 0: the register rck, w, h, 0): the chunky buffer, the
+	                                          * copy's width (a multiple of 16, at most w) and rows (at most h), the bytes
+	                                          * from each plane's start to the copy's first byte */
+	unsigned int tramp;                      /* a call not taken goes on here (the routine's first instructions, then a jump
+	                                          * to the rest); 0: such a call returns as a taken one, with no copy */
+	unsigned int skipped;                    /* calls not taken (cartridge) */
+};
+
+/* A program record's c2p routine (docs/bootmenu.md "Program records", C2P=): found by its first bytes (sig) during the
+ * program's takeover, then made the site of table t (cart/vecs.c c2p_seek, c2p_site). tlen: of those bytes, the whole
+ * instructions a call not taken runs at tramp (written by the cartridge: those bytes and a JMP to the routine's rest;
+ * at most RC_TLEN); 0: none. The records' buffers lie in the table's block (C:LoadRecords). */
+#define RC_SIG  32
+#define RC_TLEN 10
+struct rc_c2p {
+	unsigned char sig[RC_SIG];
+	unsigned char nsig, tlen, pad[2];
+	unsigned short tramp[8];
+	struct dx_c2p t;
 };
 
 /* entry initialisers: a variable, an array, a field of a struct array, a function or buffer address */

@@ -435,6 +435,7 @@ COLD void rec_take(int on, u32 anchor)
 	if (on == rec_on) return;
 	rec_on = (u8)on;
 	if (!on) {
+		c2p_rec(0);
 		if (!rec_n) return;
 		while (rec_n) { rec_n--; cell_put(rec_old[rec_n].id, rec_old[rec_n].addr, rec_old[rec_n].size, rec_old[rec_n].old); }
 		puts_("[vecs] program record: the values before the takeover back at the return\n");
@@ -450,6 +451,14 @@ COLD void rec_take(int on, u32 anchor)
 		cell_put(e->id, e->addr, e->size, r->set[m].val);
 	}
 	rec_said(k, r, rec_n, " settings at the takeover\n");
+	{                                    /* its c2p routine (diag.h struct rc_c2p), in the table's block */
+		const struct rc_tab *tb = (const struct rc_tab *)rec_tab;
+		u32 c = r->c2p;
+		if (c && !(c & 3) && c >= (u32)tb && c + sizeof(struct rc_c2p) <= (u32)tb + tb->size) {
+			rec_said(k, r, 1, " c2p routine looked for\n");
+			c2p_rec((struct rc_c2p *)c);
+		}
+	}
 }
 
 /* Program records at a program's start under the OS (docs/bootmenu.md "Program records"): the program's start and end
