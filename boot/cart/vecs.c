@@ -1327,6 +1327,22 @@ static int patch_extmem(u32 limit)
 	return 0;
 }
 
+/* The first place in [lo, hi) that holds the len words of pat, its first n words pat's or rep's (rep: put there by a
+ * start before, a ColdReboot); with put, rep's n words are put there. Address, 0 = none. */
+static u32 ks_find(u32 lo, u32 hi, const u16 *pat, u32 len, const u16 *rep, u32 n, int put)
+{
+	volatile u16 *p;
+	u32 i;
+	for (p = (volatile u16 *)lo; p < (volatile u16 *)hi; p++) {
+		for (i = 0; i < len && (p[i] == pat[i] || (i < n && p[i] == rep[i])); i++) ;
+		if (i == len) {
+			if (put) for (i = 0; i < n; i++) p[i] = rep[i];
+			return (u32)p;
+		}
+	}
+	return 0;
+}
+
 /* Kickstart 40.068 A1200 (and the CD32 ROM): diag init (expansion.library, after the autoconfig pass,
  * A1200 $F8395E) probes 32-bit RAM at $08000000 with no AttnFlags or board test before it: suba.l a2,a2;
  * movea.l #$08000000,a0; it inverts that longword (not.l (a0)), returns to the mirror path (bne.s to the
@@ -1338,12 +1354,81 @@ static int patch_extmem(u32 limit)
 static u32 patch_ramprobe(void)
 {
 	static const u16 pat[10] = { 0x95CA, 0x207C, 0x0800, 0x0000, 0x2412, 0x4690, 0x2212, 0x2482, 0xB282, 0x6652 };
+	static const u16 rep[1] = { 0x6064 };                    /* bra.s +$66: the mirror path's target */
+	return ks_find(0x00F80000, 0x00FFFFE8, pat, 10, rep, 1, 1);
+}
+
+/* Kickstart 40.068 A4000, built with A3000_ROMS (3.1 source: exec/coldstart.asm 594-688, expansion/config.asm 117-119,
+ * 234-239, 330-484; analysis/kickstart-compare.md "exec.library: A4000 against 063/A1200" and "diag init"): three places
+ * that reach for A3000/A4000 hardware or a 68020/68030 frame, each found by its words and made to do nothing; the
+ * patched words are taken as found, so a ColdReboot finds them again; checksum refit by ks_checksum. The other ROMs
+ * hold none of them. a[0..2]: the addresses, 0 = not found.
+ * 0 exec's move.l #$F80820,$8 (A4000 $F8064E): that bus error handler reads +$0A and clears +$2C of the frame, which in
+ *   the 68040's access error frame (format $7, UM 8.4.6) are the low word of the address and write-back data, so
+ *   vector 2 keeps the handler exec put there just before (as 063 and the A1200 have it), which the cartridge's
+ *   access fault handler passes on to (cart.S acc_orig). The first word becomes bra.s over it.
+ * 1 expansion.library's ConfigChain($FF000000) ($FC9F44): Zorro III configuration space first, then Zorro II at
+ *   $E80000 (config.asm ConfigChain); on the Mac $FF000000 is not mapped, and the read there faulted again and again.
+ *   The address becomes $E80000, as 063 and the A1200 call it: Zorro II only.
+ * 2 diag init's RAM sizing ($FC9FAA): down and up from $08000000 in 1 MB steps, AddMemList of what answers, a test of
+ *   $07F80000 against $F80000 and move.b #$80,$DE0000 (bus timeout mode); on the Mac nothing is there (the read at
+ *   $07F00004 faulted again and again, 64 and 128 MB) or the cartridge's fast RAM, which exec has already. The first
+ *   two words become bra.w past that move (its words checked), where the code goes on as with no memory found.
+ * Left as they are: exec's cold start after the early hook ($F80146-$F8017B) writes 0 to $DE0000 and $DE0001, reads
+ *   $DE0002 and clears its bit 7, all in the zero page the boot tables map there (memmap.h: it reads 0, so $0 and $4
+ *   are not cleared), and its movec #9,cacr is followed by TypeOfCPU's own CACR setting (coldstart.asm 845,
+ *   exceptions.asm 507-549) and then cart.S mmu_on's. */
+static void patch_a4000(u32 *a)
+{
+	static const u16 be[4] = { 0x21FC, 0x00F8, 0x0820, 0x0008 };
+	static const u16 cc[5] = { 0x41F9, 0xFF00, 0x0000, 0x4EAE, 0xFFBE };   /* lea $FF000000,a0; jsr -66(a6) */
+	static const u16 rp[10] = { 0x207C, 0x0800, 0x0000, 0x2008, 0x243C, 0x0010, 0x0000, 0x95CA, 0x2612, 0x91C2 };
+	static const u16 rep[6] = { 0x6006, 0x41F9, 0x00E8, 0x0000, 0x6000, 0x0080 };   /* bra.s +8; lea $E80000,a0; bra.w +$82 */
+	static const u16 de[4] = { 0x13FC, 0x0080, 0x00DE, 0x0000 };     /* move.b #$80,$DE0000, the last before +$82 */
+	volatile u16 *p;
+	u32 i;
+	a[0] = ks_find(0x00F80000, 0x00F80800, be, 4, rep, 1, 1);
+	a[2] = ks_find(0x00F80000, 0x00FFFFE8, rp, 10, rep + 4, 2, 0);
+	if ((p = (volatile u16 *)a[2]) != 0) {
+		for (i = 0; i < 4 && p[0x3D + i] == de[i]; i++) ;
+		if (i < 4) a[2] = 0;
+		else { p[0] = rep[4]; p[1] = rep[5]; }
+	}
+	/* patched, the words are 063's and the A1200's own ConfigChain($E80000): taken as found only in an image where 0 or
+	 * 2 was found (the A4000's) */
+	if ((p = (volatile u16 *)(a[1] = ks_find(0x00F80000, 0x00FFFFE8, cc, 5, rep + 1, a[0] || a[2] ? 3 : 0, 0))) != 0) {
+		p[1] = rep[2]; p[2] = rep[3];
+	}
+}
+
+/* ECS super-hires colours under Kickstart 40.068's graphics.library. DefaultPokeColors (the 3.1 source,
+ * graphics/a/newcolorstuff.asm 728-797; SetRGB4, LoadRGB4, SetRGB32 and MakeVPort's colours reach it through
+ * _pokecolors) loads the colour registers of a super-hires ViewPort in ECS Denise's encoding when Lisa is absent:
+ * "btst #5,d5" (SUPERHIRES), "beq.s", "btst #4,d4" (GFXB_AA_MLISA of gb_ChipRevBits0), "bne.s", then 64 bytes of its
+ * stack frame (lea 8(a7),a1) filled by _scramble_colors from pens 0-3 (move.l a6,a0; bsr.w) and 16-19 (lea 32(a6),a0;
+ * bsr.w), from which the copper lists' colour moves are loaded; the renderer decodes the encoding (ecs_shres_line).
+ * 40.063, the general build, has the routine (bsr.w at $F89816 to $F89F7A, its loop at $F89F82). 40.068's AA build
+ * (graphics/lmkfile 91, graphics_aa.ld: newcolorstuff.aa, AA_ONLY; newcolorstuff.asm 1853-1898) keeps the calls but
+ * the routine is a bare rts (A1200: bsr.w at $F85870 to $F85EDE, rts), so on ECS the lists got 32 words of an
+ * uninitialised stack area instead of the pens. Found by the calls' words and the first word of their target: in the AA
+ * build "move.l a6,a0" and the two calls (7 words) become "jsr shr_scramble.l" (cart.S: the same 32 registers as
+ * _scramble_colors) and 4 NOPs; 40.063 stays as it is. The jsr is found again at a ColdReboot; checksum refit by
+ * ks_checksum. Returns 1 when the calls go to shr_scramble. */
+extern void shr_scramble(void);
+static COLD int patch_shrpoke(void)
+{
+	static const u16 pat[9] = { 0x0805, 0x0005, 0x6722, 0x0804, 0x0004, 0x661C, 0x2F09, 0x43EF, 0x0008 };
 	volatile u16 *p;
 	int i;
 	for (p = (volatile u16 *)0x00F80000; p < (volatile u16 *)0x00FFFFE8; p++) {
-		if (p[0] != pat[0] && p[0] != 0x6064) continue;
-		for (i = 1; i < 10 && p[i] == pat[i]; i++) ;
-		if (i == 10) { p[0] = 0x6064; return (u32)p; }      /* bra.s +$66: the mirror path's target */
+		if (p[0] != pat[0]) continue;
+		for (i = 1; i < 9 && p[i] == pat[i]; i++) ;
+		if (i < 9) continue;
+		if (p[9] != 0x4EB9 && (p[9] != 0x204E || p[10] != 0x6100 || p[12] != 0x41EE || p[13] != 0x0020 || p[14] != 0x6100
+		                       || *(volatile u16 *)((u32)(p + 10) + 2 + (u32)(s32)(s16)p[11]) != 0x4E75)) return 0;
+		p[9] = 0x4EB9; p[10] = (u16)((u32)shr_scramble >> 16); p[11] = (u16)(u32)shr_scramble;   /* jsr shr_scramble.l */
+		for (i = 12; i < 16; i++) p[i] = 0x4E71;
+		return 1;
 	}
 	return 0;
 }
@@ -1608,7 +1693,7 @@ COLD void vecs_early(void)
 	}
 	{
 		int n, ni, np, aros = *(volatile u32 *)(MM_KS + 0x18) == 0x41524F53u;   /* the AROS ROM ("AROS" at $F80018) */
-		u32 na, pr, pg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+		u32 na, pr, i4, pg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 		/* Start exec the way a cold boot does: on the boot tables (no write protection: custom-chip
 		 * writes are trapped only from vecs_init's mmu_enable), VBR 0 (above). ColdReboot's RESET
 		 * instruction leaves the MMU and VBR as they were; with the full tables exec's first
@@ -1670,6 +1755,15 @@ COLD void vecs_early(void)
 			else if (lim < EXT_HI - EXT_LO) { puts_("[vecs] exec's $C00000 memory sizing up to $"); hex(EXT_LO + lim / EXT_BLOCK * EXT_BLOCK, 8); puts_("\n"); }
 		}
 		if ((pr = patch_ramprobe()) != 0) { puts_("[vecs] diag init's RAM probe at $08000000 skipped ($"); hex(pr, 8); puts_(")\n"); }
+		{
+			static const char *const what[3] = { "bus error vector kept", "Zorro III configuration skipped",
+				"RAM sizing at $08000000 skipped" };
+			u32 a4[3];
+			patch_a4000(a4);
+			for (i4 = 0; i4 < 3; i4++)
+				if (a4[i4]) { puts_("[vecs] A4000 "); puts_(what[i4]); puts_(" ($"); hex(a4[i4], 8); puts_(")\n"); }
+		}
+		if (patch_shrpoke()) puts_("[vecs] graphics.library's ECS super-hires colours: encoded by the cartridge (no _scramble_colors in this build)\n");
 		ks_checksum();
 		__asm__ volatile("cpusha %%bc" ::: "memory");
 		puts_("[vecs] ICR reads rewritten to read-clear stubs: "); hex((u32)n, 2);
@@ -3236,7 +3330,7 @@ static u32 half24(u32 c)
  * same with registers 16-31 (sprite.c spr_ecs_shres); the border in the lower bits of COLOR00
  * (vecs_render's frame scan). Such lines use the colour indexes 64-127, whose colours ecs_shres_pal
  * puts into the palette: 64 + n upper and 80 + n lower bits of register n, 96 + n and 112 + n the
- * same of register 16 + n. */
+ * same of register 16 + n. 40.068's AA build has no encoder; the cartridge's takes its place (patch_shrpoke). */
 static u32 ecs_shres24(u32 c, int lo)
 {
 	u32 r = 0, s, n;
@@ -4033,9 +4127,13 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (w <= 0) { for (p = 0; p < (u32)planes; p++) pt[p] += (p & 1) ? adv2 : adv1; continue; }
 		if (vfirst < 0) {
 			LLAP(RP_LMAP);
-			/* Non-interlaced: stretch the display window to the full Mac screen height (PAL 256 ->
-			 * 480 lines: also the right aspect for 1:2 hires pixels on a 4:3 screen). Interlaced:
-			 * 2 x the field lines; 1:1 and centred when they fit (NTSC 400 in 480), else scaled. */
+			/* Non-interlaced: the lines at the height of the normal display's lines, the normal display (PAL lines
+			 * $2C-$12B, NTSC $2C-$F3: HRM hard_3 "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1) on
+			 * the full Mac screen height (PAL 256 -> 480 rows: also the right aspect for 1:2 hires pixels on a 4:3
+			 * screen), widened to a window that reaches outside it; a shorter window is a band at its own place,
+			 * the rest of the screen the border colour (an intuition alert of 52 lines at $2C: the top 97 rows), as
+			 * on the Amiga's monitor. A variable beam (VARBEAMEN): the window on the full height. Interlaced: 2 x the
+			 * field lines; 1:1 and centred when they fit (NTSC 400 in 480), else scaled. */
 			vfirst = (int)y; hfirst = vstop - vstart;
 			/* a frame of several display windows (Gloom: a 5-line bar whose DIWHIGH ends it at line
 			 * $23, then its view from line $2A): the span of the lines that show bitplanes */
@@ -4046,6 +4144,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			ys = lace_frame ? 2 : 1;
 			hl = (firstp >= 0 && lastp >= firstp) ? lastp - firstp + 1 : hfirst;
 			oy = (lace_frame && 2 * hl <= (int)fbh) ? ((int)fbh - 2 * hl) / 2 : -1;
+			if (!lace_frame && !beam_var) {
+				int nh = 0x2C + (beam_pal ? 256 : 200), lo = vfirst < 0x2C ? vfirst : 0x2C;
+				if (vfirst + hfirst > nh) nh = vfirst + hfirst;
+				vfirst = lo; hfirst = nh - lo;
+			}
 			if (pass) {
 			{ static int last_oy = -2; if (oy != last_oy) { last_oy = oy; fill_px(bgpx); full = 1; } }   /* bars: no leftovers */
 			if (mb) mq = pg_frame(rsg, sig_add(sig, (u32)shf + 1), cs, full);    /* the lines look at their pages (mq) */

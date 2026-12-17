@@ -61,6 +61,10 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              set: super-hires colour registers, sprites, border, plane limits, AGA 8 planes and 35 ns
              sprites; every pixel of the Mac screen of each phase and the CLXDAT values checked against
              bench/check_shrtest.py
+  shrgfx     bench: bench/shrgfx on the ECS chip set: a super-hires screen opened through intuition, its pens set
+             with graphics.library SetRGB4 (two phases); every pixel of the Mac screen the pen of its bitmap pixel
+             (the registers in ECS Denise's super-hires encoding: 40.063's own, the cartridge's for 40.068's AA
+             build, cart/vecs.c patch_shrpoke)
   release    rom: make RELEASE=1 (binaries and the single image pass the trace scan, tests/scan.py), the
              image boots to Workbench (screen against tests/ref/release) with no serial output
   aosmac     rom: the image tool (aosmac/aosmac.py build) on make RELEASE=1 parts, the reference Kickstart, the
@@ -125,7 +129,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              bench/serlink (serial.device unit 0, then Paula's serial port, on the modem port's UDP link through
              scsi-daynaport, -netdev dgram) against bench/serlink_peer.py: 32 KB each way compared, a lost,
              a repeated, a foreign and a damaged frame counted, ARP answered, 100 timed echoes; the version 8
-             block handed over at the next Mac startup
+             block handed over at the next Mac startup; then two machines linked (serlink PAIR, Kermit both ways)
+             and a machine linked to another's SCC through serlink_bridge.py
   camd       rom: camd.library 40.5 and the macmidi CAMD driver (amiga/midi_install.py); bench/camdtest
              against bench/camdtest_host.py: plain interface and MIDI Timepiece ($F5 addressing)
   print      rom: printer.device with Workbench 3.1's ImagewriterII driver on the modem port: the driver's
@@ -160,7 +165,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              shifted A-B-C blit) against a model and plays a sample by Paula DMA: every D word as the model, the
              pointer cells at their 23-bit end addresses, 998.6 Hz on qemu's WAV output (20 ms windows); a level-4 handler
              there that builds a 68000 frame by hand rewritten (cart/m68k.c)
-  windows    bench: bench/wintest: a DIWHIGH bar, then a view in a second window: the view fills the screen;
+  windows    bench: bench/wintest: a DIWHIGH bar, then a view in a second window: the frame's lines on the screen's height, border below the view;
              copper WAITs past line 255 (VP at or below the line passed at once); a window whose stop
              lies below its start (DIWHIGH clears stop H8) open to the line's end; a sprite in such a
              window's closed part hidden, one in its open part shown; copper gradients of
@@ -183,7 +188,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              format error, vectors written at VBR, a program's own level-4 autovector
   lib040     bench: LIBS:68040.library 44.2 of the OS 3.9 CD: its MMU probe answered once, loaded (HWProbe FPU);
              MMULib's 68040.library 47.1 and mmu.library: both refused at InitResident with the alert on screen
-             (its text read back), no 68040.library loaded; the Workbench up in both runs, no Alert or exception
+             (a band of its 52 lines at the top, its text read back), no 68040.library loaded; the Workbench up in both runs, no Alert or exception
   speed      bench with qemu -icount: HWProbe SPEED (tick, trapped writes, blitter, exceptions, flushes,
              VIA, renderer per mode, Mac.card, macscsi.device, Paula mixer per level, Workbench drag and
              drawer, trapped writes per second, write forms (FORCE; all right), reads on VBR 0); every value within 15 % of tests/ref/speed.txt,
@@ -208,7 +213,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              tests/ref/whdload_* (title bar included), Return starts the game (takeover, chip set display); Turrican 2
              runs into play by fire on the joystick layer; F10 back to the Workbench
 """
-import argparse, collections, hashlib, json, random, re, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
+import argparse, collections, hashlib, json, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -369,18 +374,21 @@ def overlay_text(img):
 
 
 ALERT_H = 52       # cart/vecs.c ires_check: the refusal alert's height in lines (TimedDisplayAlert d1)
+NORMAL_LINES = 256  # the normal PAL display's lines (DIWSTRT $2C81, DIWSTOP $2CC1: HRM hard_3 "Display window") on the
+                    # Mac screen's height; a shorter window is a band of lines at that height (cart/vecs.c vecs_render)
 
 
 def alert_text(img, ys, x0=0x10):
     """the lines of an intuition alert (3.1 alert.c 174-188: 640 x ALERT_H lines, drawBox 6 x 3 thick, topaz 8 at
-    baselines ys from x x0, tf_Baseline 6) read from a screen that shows it at full width, its lines scaled to the
-    screen's height: each line sampled at its middle, cells of 8 x 8 matched against Kickstart's topaz 8 ('?' for no
+    baselines ys from x x0, tf_Baseline 6) read from a screen that shows it at full width, its lines at line $2C
+    (the View's DyOffset) at the top, each at the height of a line of the normal display (NORMAL_LINES on the
+    screen's height): each line sampled at its middle, cells of 8 x 8 matched against Kickstart's topaz 8 ('?' for no
     match); the rest of the box's inside must be its background"""
     sys.path.insert(0, BOOT)
     import fontgen
     font = {tuple(g): chr(0x20 + i) for i, g in reversed(list(enumerate(fontgen.glyphs(open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read()))))}
     w, h, px = img
-    pix = lambda x, y: bytes(px[3 * (int((y + 0.5) * h / ALERT_H) * w + x):][:3])
+    pix = lambda x, y: bytes(px[3 * (int((y + 0.5) * h / NORMAL_LINES) * w + x):][:3])
     bg = pix(6, 3)
     lines, used = [], set()
     for y in ys:
@@ -1198,9 +1206,212 @@ def t_seriallink(args, d):
         check(q.wait_log(r'\[serlink\] no DaynaPORT: the modem port\'s Wi-Fi link stays off', 120), 'Not logged: the link off without a DaynaPORT')
     os.remove(img)
     rt = r['rtt_ms']
+    # the two-machine phases (docs/serial-midi.md "Two machines", "A machine and an emulator")
+    t = os.path.join(d, 'kermit')
+    os.makedirs(t, exist_ok=True)
+    sh(['lha', 'xqw=' + t, KERMIT_LHA, 'kermit/bin/ckiker.exe'])
+    rnd = random.Random(23)
+    files = {f: bytes(rnd.randrange(256) for _ in range(6144)) for f in ('a.bin', 'b.bin')}
+    for ph in ('pair', 'bridge'):
+        os.makedirs(os.path.join(d, ph), exist_ok=True)
+        for f, b in files.items():
+            with open(os.path.join(d, ph, f), 'wb') as o: o.write(b)
+    kermit = os.path.join(t, 'kermit', 'bin', 'ckiker.exe')
+    nudp = serlink_bridge_udp(d)
+    pr = serlink_two(args, d, kermit, files, False)
+    br = serlink_two(args, d, kermit, files, True)
     return ('32 KB each way equal, %d frames sent and %d taken by the Amiga, 1 lost, 1 dropped, 1 not taken counted; %d ARP answers; '
-            'echo round trip %.1f/%.1f/%.1f ms (min/median/max); Paula\'s serial port both ways; version %d block handed over'
-            % (sent, taken, arp, rt['min'], rt['median'], rt['max'], CFG_VERSION))
+            'echo round trip %.1f/%.1f/%.1f ms (min/median/max); Paula\'s serial port both ways; version %d block handed over; '
+            'two machines: serlink PAIR and Kermit 6 KB each way equal, %d and %d link frames, %s; through serlink_bridge.py to the '
+            'SCC on TCP: the same, %s; the bridge\'s UDP side on the loopback (%d datagrams back)'
+            % (sent, taken, arp, rt['min'], rt['median'], rt['max'], CFG_VERSION, pr['relay']['A>B'], pr['relay']['B>A'],
+               serlink_figures(pr), serlink_figures(br), nudp))
+
+
+def serlink_pair_hdf(args, d, kermit, me, mine, other):
+    """a test volume for one machine of seriallink's two-machine phases: "serlink PAIR <me>" (bench/serlink.c), then C-Kermit
+    5A as test xfer runs it, A sending a.bin and then receiving, B the other way round; the received file copied to SYS:;
+    "serlink SAY XFERDONE <me>" at the end"""
+    os.makedirs(d, exist_ok=True)
+    k = ['C:kermit <NIL: >NIL: -q -i -b 9600 -s %s' % mine, 'C:kermit <NIL: >NIL: -q -i -b 9600 -r']
+    return prep_hdf(args, d, [(os.path.join(OUT, 'serlink'), 'c/serlink'), (kermit, 'c/kermit'), (os.path.join(d, '..', mine), mine)],
+                    ['CD RAM:', 'Copy SYS:%s RAM:' % mine, 'serlink PAIR %s' % me] + (k if me == 'A' else k[::-1]) +
+                    ['Copy RAM:%s SYS:%s' % (other, other), 'Wait 3', 'serlink SAY XFERDONE %s' % me])
+
+
+def serlink_link_img(d, peer):
+    """a copy of the boot image with a settings block that puts the modem port on the Wi-Fi link to peer (0: Any)"""
+    os.makedirs(d, exist_ok=True)
+    img = boot_copy(d)
+    w = dict(CFG_AUTO); w.update({9: 0x200000, 40: peer, 41: ~peer})
+    settings_block(img, w, CFG_VERSION)
+    return img
+
+
+SL_PAIR_RX = (r'\[serlink\] pair A: 32768 bytes each way in (\d+) ms', r'\[serlink\] pair A: echo (\d+) bytes: min (\d+) us, median (\d+) us, max (\d+) us')
+
+
+def serlink_two(args, d, kermit, files, bridge):
+    """seriallink's two-machine phases. bridge False: machines A and B, each with its modem port on the Wi-Fi link
+    (DaynaPORT at SCSI ID 4, MAC 02:00:00:4e:4c:04 and :05, so 169.254.77.4 and 169.254.77.5, each the other's peer),
+    their -netdev dgram joined by a relay here that counts the link's frames each way. bridge True: A's link (peer Any)
+    to serlink_bridge.py --frames, which plays the host 169.254.10.20 and connects to B's modem port, the SCC on a TCP
+    socket (-chardev socket, server). Both run serlink PAIR and C-Kermit both ways; the received files are compared
+    from each volume. Returns A's figures and the relay's or the bridge's counters."""
+    name = 'bridge' if bridge else 'pair'
+    pd = os.path.join(d, name)
+    hdf = {m: serlink_pair_hdf(args, os.path.join(pd, m.lower()), kermit, m, f, o)
+           for m, f, o in (('A', 'a.bin', 'b.bin'), ('B', 'b.bin', 'a.bin'))}
+    ip = lambda s: struct.unpack('>I', socket.inet_aton(s))[0]
+    socks, ports = [], []
+    for _ in range(4):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 0)); socks.append(s); ports.append(s.getsockname()[1])
+    for s in socks[2:]: s.close()                                  # ports[2], ports[3]: qemu A's and B's own
+    qa_port, qb_port = ports[2], ports[3]
+    net = lambda local, remote, last: ['-netdev', 'dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=%d,remote.type=inet,'
+                                       'remote.host=127.0.0.1,remote.port=%d' % (local, remote),
+                                       '-device', 'scsi-daynaport,scsi-id=4,netdev=n0,mac=02:00:00:4e:4c:%02x' % last]
+    count = {'A>B': 0, 'B>A': 0, 'other': 0, 'bad': []}
+    stop = threading.Event()
+    proc = None
+    if not bridge:
+        img_a = serlink_link_img(os.path.join(pd, 'a'), ip('169.254.77.5'))
+        img_b = serlink_link_img(os.path.join(pd, 'b'), ip('169.254.77.4'))
+        args_a = scsi(0, img_a) + scsi(1, hdf['A'], snapshot=False) + net(qa_port, ports[0], 4)
+        args_b = scsi(0, img_b) + scsi(1, hdf['B'], snapshot=False) + net(qb_port, ports[1], 5)
+        ser_b = None
+
+        def relay():
+            ra, rb = socks[0], socks[1]
+            want = {ra: (b'\xa9\xfe\x4d\x04', 'A>B', qb_port, rb), rb: (b'\xa9\xfe\x4d\x05', 'B>A', qa_port, ra)}
+            while not stop.is_set():
+                r, _, _ = select.select([ra, rb], [], [], 0.2)
+                for s in r:
+                    f, _ = s.recvfrom(4096)
+                    src, key, to, out = want[s]
+                    if len(f) >= 42 and f[12:14] == b'\x08\x00' and f[23] == 17 and f[36:38] == b'\x1a\x9b':
+                        count[key] += 1
+                        if f[26:30] != src: count['bad'].append('%s from %s' % (key, socket.inet_ntoa(f[26:30])))
+                    else: count['other'] += 1
+                    out.sendto(f, ('127.0.0.1', to))
+        th = threading.Thread(target=relay, daemon=True); th.start()
+    else:
+        for s in socks[:2]: s.close()
+        img_a = serlink_link_img(os.path.join(pd, 'a'), 0)
+        args_a = scsi(0, img_a) + scsi(1, hdf['A'], snapshot=False) + net(qa_port, ports[0], 4)
+        os.makedirs(os.path.join(pd, 'b'), exist_ok=True)
+        args_b = scsi(0, boot_img()) + scsi(1, hdf['B'], snapshot=False)
+        tport = free_port()
+        ser_b = ['-chardev', 'socket,id=sa,host=127.0.0.1,port=%d,server=on,wait=off' % tport, '-serial', 'chardev:sa']
+        rep = os.path.join(pd, 'bridge.json')
+        if os.path.exists(rep): os.remove(rep)
+        bout = open(os.path.join(pd, 'bridge.txt'), 'w')
+        proc = subprocess.Popen(PY + [os.path.join(BOOT, 'serlink_bridge.py'), '--frames', '127.0.0.1:%d' % ports[0], '--to', '127.0.0.1:%d' % qa_port,
+                                      '--tcp', '127.0.0.1:%d' % tport, '--report', rep], stdout=bout, stderr=subprocess.STDOUT)
+    peer_a = 'any' if bridge else r'169\.254\.77\.5'
+    try:
+        with Q.Qemu('seriallink-%s-a' % name, os.path.join(pd, 'a'), args_a) as qa, \
+                Q.Qemu('seriallink-%s-b' % name, os.path.join(pd, 'b'), args_b, extra_serial=ser_b) as qb:
+            check(qa.wait_log(r'\[serlink\] DaynaPORT at id 4, MAC 02:00:00:4[eE]:4[cC]:04, address 169\.254\.77\.4, peer %s, UDP port 6811' % peer_a, 180),
+                  'Not found (%s, A): the DaynaPORT for the link' % name)
+            if not bridge:
+                check(qb.wait_log(r'\[serlink\] DaynaPORT at id 4, MAC 02:00:00:4[eE]:4[cC]:05, address 169\.254\.77\.5, peer 169\.254\.77\.4, UDP port 6811', 180),
+                      'Not found (%s, B): the DaynaPORT for the link' % name)
+            ma = qa.wait_log(r'\[serlink\] pair A done, errors (\d+)', 900)
+            mb = qb.wait_log(r'\[serlink\] pair B done, errors (\d+)', 120)
+            la, lb = qa.log(), qb.log()
+            fails = [l for l in (la + lb).split('\n') if l.startswith('[serlink] FAIL')]
+            check(ma and mb and ma.group(1) == '0' and mb.group(1) == '0',
+                  'Not passed (%s): serlink PAIR (%s)' % (name, fails[:2] or [(m.group(0) if m else '-') for m in (ma, mb)]))
+            xa = qa.wait_log(r'\[serlink\] XFERDONE A', 900, start=ma.end())
+            xb = qb.wait_log(r'\[serlink\] XFERDONE B', 300, start=mb.end())
+            check(xa and xb, 'Not finished (%s): Kermit (XFERDONE A %s, B %s)' % (name, bool(xa), bool(xb)))
+            la = qa.log()
+            no_bad(qa); no_bad(qb)
+    finally:
+        stop.set()
+        for s in socks[:2]:
+            try: s.close()
+            except OSError: pass
+        if proc:
+            proc.send_signal(signal.SIGINT)
+            try: proc.wait(20)
+            except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+            bout.close()
+    for m, f, src in (('A', 'b.bin', 'B'), ('B', 'a.bin', 'A')):
+        back = os.path.join(pd, 'back_' + f)
+        if os.path.exists(back): os.remove(back)
+        sh([XDF, hdf[m], 'read', f, back])
+        check(open(back, 'rb').read() == files[f], 'Not matched (%s): the file from %s on %s\'s volume' % (name, src, m))
+    mt = re.search(SL_PAIR_RX[0], la)
+    echo = {int(g[0]): (int(g[1]), int(g[2]), int(g[3])) for g in re.findall(SL_PAIR_RX[1], la)}
+    check(mt and sorted(echo) == [1, 8, 64, 512], 'Not printed (%s): A\'s figures' % name)
+    r = {'ms_64k': int(mt.group(1)), 'echo': echo}
+    if bridge:
+        check(os.path.exists(rep), 'Not written: the report of serlink_bridge.py')
+        with open(rep) as f: c = json.load(f)
+        check(c['connections'] == 1 and not c['lost'] and not c['dropped'] and not c['not_taken'] and c['bytes_in'] >= 32768 and c['bytes_out'] >= 32768,
+              'Not bridged: %s' % c)
+        r['bridge'] = c
+    else:
+        check(not count['bad'] and count['A>B'] > 64 and count['B>A'] > 64, 'Not relayed: link frames %s' % count)
+        r['relay'] = count
+    with open(os.path.join(pd, 'figures.json'), 'w') as f: json.dump(r, f, indent=1)
+    return r
+
+
+def serlink_bridge_udp(d):
+    """serlink_bridge.py's UDP side on the loopback: a socket here plays the machine (datagrams 'ASLK', number, bytes
+    from and to its port), another the emulator's TCP port; the bytes both ways, a gap counted lost, a number again
+    dropped, a datagram without the marker not taken"""
+    bd = os.path.join(d, 'bridge-udp'); os.makedirs(bd, exist_ok=True)
+    m = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); m.bind(('127.0.0.1', 0)); mport = m.getsockname()[1]
+    t = socket.socket(); t.bind(('127.0.0.1', 0)); t.listen(1); tport = t.getsockname()[1]
+    bport = free_port()
+    rep = os.path.join(bd, 'bridge.json')
+    if os.path.exists(rep): os.remove(rep)
+    out = open(os.path.join(bd, 'bridge.txt'), 'w')
+    p = subprocess.Popen(PY + [os.path.join(BOOT, 'serlink_bridge.py'), '--tcp', '127.0.0.1:%d' % tport, '--bind', '127.0.0.1',
+                               '--port', str(bport), '--amiga', '127.0.0.1', '--amiga-port', str(mport), '--report', rep],
+                         stdout=out, stderr=subprocess.STDOUT)
+    try:
+        t.settimeout(15); c, _ = t.accept(); c.settimeout(5)
+        dg = lambda n, b: b'ASLK' + struct.pack('>I', n) + b
+        for x in (dg(0, b'hello '), dg(1, b'world'), dg(3, b'!'), dg(3, b'?'), b'XXXX\0\0\0\0junk'):
+            m.sendto(x, ('127.0.0.1', bport)); time.sleep(0.05)
+        got = b''
+        end = time.time() + 5
+        while len(got) < 12 and time.time() < end:
+            try: got += c.recv(100)
+            except socket.timeout: break
+        check(got == b'hello world!', 'Not bridged (UDP side): %r to the TCP port' % got)
+        data = bytes(random.Random(11).randrange(256) for _ in range(1500))
+        c.sendall(data)
+        back, seqs = b'', []
+        m.settimeout(5)
+        while len(back) < len(data):
+            try: x, _ = m.recvfrom(2048)
+            except socket.timeout: break
+            check(x[:4] == b'ASLK' and len(x) <= 8 + 512, 'Not a link datagram (UDP side): %r' % x[:16])
+            seqs.append(struct.unpack('>I', x[4:8])[0]); back += x[8:]
+        check(back == data and seqs == list(range(len(seqs))), 'Not bridged (UDP side): %d of 1500 bytes, numbers %s' % (len(back), seqs))
+        c.close()
+    finally:
+        p.send_signal(signal.SIGINT)
+        try: p.wait(10)
+        except subprocess.TimeoutExpired: p.kill(); p.wait()
+        out.close(); m.close(); t.close()
+    with open(rep) as f: r = json.load(f)
+    check((r['lost'], r['dropped'], r['not_taken'], r['bytes_in']) == (1, 1, 1, 12), 'Not counted (UDP side): %s' % r)
+    return len(seqs)
+
+
+def serlink_figures(r):
+    """one line of A's echo figures: median round trips by size, and the one-way time per byte from 1 to 512 bytes"""
+    e = r['echo']
+    per = (e[512][1] - e[1][1]) / 511 / 2
+    return ('echo medians %s us (1/8/64/512 bytes), one way %.1f ms for a byte, %+.1f us a byte more; 32 KB each way in %d ms'
+            % ('/'.join(str(e[n][1]) for n in (1, 8, 64, 512)), e[1][1] / 2000, per, r['ms_64k']))
 
 
 def t_camd(args, d):
@@ -1811,9 +2022,10 @@ def wt_grad(over):
 
 
 def t_windows(args, d):
-    """bench/wintest: a frame of two display windows (a 5-line DIWHIGH bar ending at line $23, then a lores
-    view from line $2A): the view fills the middle of the screen (vecs.c vecs_render scales the frame by
-    the span of its lines with bitplanes, not by the first window); then a frame whose window stop lies below
+    """bench/wintest: a frame of two display windows (a 5-line DIWHIGH bar from line $1E, then a lores view on lines
+    $2A-$121): the frame's lines from the bar's first to the normal display's last ($12B) on the screen's height
+    (vecs.c vecs_render, the row mapping: the span of its lines with bitplanes, not the first window, widened to the
+    normal display), the view in the middle, border below its last line; then a frame whose window stop lies below
     its start (DIWSTRT $2C81, DIWSTOP $2C21, DIWHIGH $0100: stop $021, start $081), open to the line's end:
     yellow across the screen; then one closed between $A1 and $C0 (DIWSTRT $2CC1, DIWSTOP $2CA1) with sprite 0 in
     the closed part (not shown, colour 0) and sprite 1 in the open part (red); then two copper gradients on colours 0 and 1 (analysis/gap-plan.md G6, vecs.c
@@ -1831,12 +2043,15 @@ def t_windows(args, d):
         def rgb(x, y):
             i = (y * w + x) * 3
             return px[i], px[i + 1], px[i + 2]
-        bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, 120), (540, 400)) if not (rgb(x, y)[1] > 180 and rgb(x, y)[0] < 80)]
+        row = lambda line: (line - 0x1E) * h // (0x12C - 0x1E)      # line $1E (the bar's first) to $12B on the height
+        bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, row(0x40)), (540, row(0xF8))) if not (rgb(x, y)[1] > 180 and rgb(x, y)[0] < 80)]
         check(not bad, 'Not shown: the view in green across the screen %s' % bad)
-        # line $FF (row 412) on: blue after WAIT $FE,$DF passed at once; line $110 (row 445) on: magenta
-        blue, mag = rgb(320, 430), rgb(320, 470)
-        check(blue[2] > 180 and blue[0] < 80 and blue[1] < 80, 'Not blue: colour 1 after WAIT $FF07 and WAIT $FE,$DF (row 430: %s)' % (blue,))
-        check(mag[0] > 180 and mag[2] > 180 and mag[1] < 80, 'Not magenta: colour 1 from line $110 after WAIT $FF,$DF and WAIT $10,$07 (row 470: %s)' % (mag,))
+        # line $FF (row 400) on: blue after WAIT $FE,$DF passed at once; line $110 (row 430) on: magenta; below the
+        # view's last line ($121, row 462 on): the border (colour 0, black)
+        blue, mag, bord = rgb(320, row(0x108)), rgb(320, row(0x118)), rgb(320, row(0x122) + 1)
+        check(blue[2] > 180 and blue[0] < 80 and blue[1] < 80, 'Not blue: colour 1 after WAIT $FF07 and WAIT $FE,$DF (row %d: %s)' % (row(0x108), blue))
+        check(mag[0] > 180 and mag[2] > 180 and mag[1] < 80, 'Not magenta: colour 1 from line $110 after WAIT $FF,$DF and WAIT $10,$07 (row %d: %s)' % (row(0x118), mag))
+        check(bord == (0, 0, 0), 'Not the border: below the view\'s last line $121 (row %d: %s)' % (row(0x122) + 1, bord))
         check(q.wait_log(r'\[wintest\] wrapped', 30), 'Not shown: wintest wrapped window')
         time.sleep(3)
         w, h, px = q.screendump(os.path.join(d, 'windows-wrapped.ppm'))
@@ -2340,9 +2555,14 @@ def t_reboot(args, d):
         no_bad(q)
         check('[bootmenu] menu module' not in q.log(), 'Loaded: menu module without the mouse button')
         # Kickstart's Line-A sites (analysis/gap-plan.md G5b, cart/vecs.c ks_aline): made at each start, their original
-        # words put back first at the second (exec runs on its own Line-A handler until vecs_init)
+        # words put back first at the second (exec runs on its own Line-A handler until vecs_init); a ROM without
+        # tests/kssites.py tables (40.068 A4000 until its tables come) has none: 00 made and put back at both starts
         made = re.findall(r'Kickstart writes made Line-A sites: (\S+)', q.log())
         back = re.findall(r'Line-A words put back: (\S+)', q.log())
+        import kssites
+        if not kssites.table(open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read()):
+            check(made[:2] == ['00', '00'] and back[:2] == ['00', '00'], 'Not none at both starts (a ROM without tables): Kickstart Line-A sites %s, put back %s' % (made, back))
+            return 'the lent boot tables\' %d bytes written over, second boot reached Workbench, no menu module loaded, no Kickstart Line-A sites (a ROM without tables)' % int(lent.group(2), 16)
         check(len(made) >= 2 and made[0] == made[1] and made[0] not in ('00', '--'), 'Not made at both starts: Kickstart Line-A sites %s' % made)
         check(len(back) >= 2 and back[0] == '00' and back[1] == made[0], 'Not put back at the second start: Line-A words %s (sites %s)' % (back, made))
     return 'the lent boot tables\' %d bytes written over, second boot reached Workbench, no menu module loaded, %d Kickstart Line-A sites made at both starts, put back at the second' % (int(lent.group(2), 16), int(made[0], 16))
@@ -2439,6 +2659,59 @@ def t_shres(args, d):
             check(clx[ph] == want, 'Not matched: %s phase %d CLXDAT %s (expected %s)' % (chip, ph, ' '.join('%04x' % v for v in clx[ph]), ' '.join('%04x' % v for v in want)))
         notes.append('%s phases %s' % (chip.upper(), ','.join(str(ph) for ph, _ in shots)))
     return '%s: every pixel and CLXDAT as expected' % '; '.join(notes)
+
+
+SHRGFX_PENS = ((0x50A, 0xFA0, 0x0F5, 0xA5F), (0xA0F, 0x5F0, 0xF55, 0x0AA))     # bench/shrgfx.c pens
+
+
+def t_shrgfx(args, d):
+    """bench/shrgfx on the ECS chip set (qemu -append chipset=ecs): a 640 x 256 super-hires screen of 2 planes opened
+    through intuition, its pens set with graphics.library SetRGB4 (two phases); every pixel of the Mac screen against
+    the pen of its bitmap pixel (bench/shrgfx.c: the pattern of bench/shrtest), shown 1:1 on the 640 columns and the
+    256 lines on the 480 rows (bench/check_shrtest.py screen), through the RGB332 colour table. The pens' guns are 0, 5,
+    10 or 15, which ECS Denise's two bits a gun show as they are. graphics.library loads the registers in Denise's
+    super-hires encoding: 40.063 with its own _scramble_colors, 40.068's AA build, which has none, with the cartridge's
+    (cart/vecs.c patch_shrpoke, cart.S shr_scramble)"""
+    sys.path.insert(0, os.path.join(BOOT, 'bench'))
+    import check_shrtest as C
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'shrgfx'), 'c/shrgfx')], ['Run >NIL: shrgfx'])
+    shots = []
+    with Q.Qemu('shrgfx', d, bench_args(hdf) + ['-append', 'chipset=ecs'], bios=False, console='A') as q:
+        m = q.wait_log(r'\[shrgfx\] start chiprev (\w+) modes (\w+) dwidth (\d+) dheight (\d+)', 150)
+        check(m, 'Not started: shrgfx (%s)' % ((q.wait_log(r'\[shrgfx\] failed: [^\n]*', 1) or [''])[0] or 'no line'))
+        start = m.group(0)
+        check(int(m.group(1), 16) & 0x10 == 0, 'Not presented: ECS (graphics found Lisa, %s)' % start)
+        check((int(m.group(3)), int(m.group(4))) == (640, 256), 'Not opened: a 640 x 256 view (%s)' % start)
+        for ph in (1, 2):
+            check(q.wait_log(r'\[shrgfx\] phase %d ready' % ph, 60), 'Not reached: shrgfx phase %d' % ph)
+            time.sleep(0.7)
+            p = os.path.join(d, 'phase%d.ppm' % ph)
+            q.screendump(p)
+            shots.append((ph, p))
+        check(q.wait_log(r'\[shrgfx\] done', 60), 'Not completed: shrgfx')
+        cart = bool(q.wait_log(r'super-hires colours: encoded by the cartridge', 1))
+        no_bad(q)
+    for ph, p in shots:
+        b = open(p, 'rb').read()
+        parts = b.split(b'\n', 3)
+        w, h = map(int, parts[1].split())
+        px = parts[3]
+        check(w == 640, 'Not 640 columns: the Mac screen %dx%d' % (w, h))
+        cols = [C.rgb332(C.rgb12(c)) for c in SHRGFX_PENS[ph - 1]]
+        bad, n = [], 0
+        for y in range(256):
+            want = [cols[((((x >> 2) + 41 * (y >> 3)) & 255) >> (2 * (x & 3))) & 3] for x in range(w)]
+            for Y in range(y * h // 256, (y + 1) * h // 256):
+                o = Y * w * 3
+                for X in range(w):
+                    got = (px[o + 3 * X], px[o + 3 * X + 1], px[o + 3 * X + 2])
+                    n += 1
+                    if got != want[X]:
+                        bad.append((X, Y, want[X], got))
+        if bad:
+            raise Fail('Not matched: phase %d, %d of %d pixels (first X %d Y %d want %s got %s)' % ((ph, len(bad), n) + bad[0]))
+    return 'ECS, encoded by %s: phases 1,2 every pixel the pen set (%s)' % (
+        'the cartridge (patch_shrpoke)' if cart else 'graphics.library', start.split('] ', 1)[1])
 
 
 def release_image(args, d):
@@ -3278,7 +3551,13 @@ def t_lib040(args, d):
                     w, h, px = img
                     cols = collections.Counter(bytes(px[i:i + 3]) for i in range(0, len(px), 3))
                     amber = cols.get(bytes((255, 170, 34)), 0)     # 3.1 intuition alert.c 198, 208: colour 0 = 1,1,1, colour 1 = 15,10,2 (amber: recoverable)
-                    check(len(cols) == 2 and amber > w * h // 10, 'Not on screen: the recoverable alert for %s (colours %s)' % (name.split()[0], cols.most_common(3)))
+                    check(len(cols) == 2 and amber > w * 6 * h // NORMAL_LINES, 'Not on screen: the recoverable alert for %s (colours %s)' % (name.split()[0], cols.most_common(3)))
+                    # a band of ALERT_H lines at the top, the rest of the screen the border (colour 0), as on the Amiga
+                    lit = [y for y in range(h) if any(px[3 * w * y:3 * w * (y + 1)][i:i + 3] == bytes((255, 170, 34)) for i in range(0, 3 * w, 3))]
+                    check(lit and lit[0] == 0 and (ALERT_H - 4) * h // NORMAL_LINES <= lit[-1] < ALERT_H * h // NORMAL_LINES,
+                          'Not a band of %d lines at the top: the alert for %s (amber rows %s-%s, want 0 to %d-%d)'
+                          % (ALERT_H, name.split()[0], lit[0] if lit else None, lit[-1] if lit else None,
+                             (ALERT_H - 4) * h // NORMAL_LINES, ALERT_H * h // NORMAL_LINES - 1))
                     want = [m.group(1)[:m.group(1).index(')') + 1][:76],
                             "takes over the MMU and was not started: the Mac's I/O needs the MMU.",
                             '68040.library 37.30 (Workbench 3.1) and 44.2 (OS 3.5, 3.9) work.']
@@ -4486,7 +4765,7 @@ def t_ramfree(args, d):
 
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
-         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
+         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres), ('shrgfx', 'bench', t_shrgfx),
          ('release', 'rom', t_release), ('aosmac', 'rom', t_aosmac), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
@@ -4541,8 +4820,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma eclocktest p96swap p96ptr loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma eclocktest p96swap p96ptr loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1
