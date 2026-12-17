@@ -5,7 +5,7 @@ the Mac's ROM only reads the boot blocks from SCSI, and from then on the machine
 Amiga's own ROM, Kickstart 3.1 (40.063), runs unchanged on the Mac's 68040, with no Amiga chip set in the
 machine.
 
-The current build is for the Quadra 800. Its basis is Kickstart 3.1 and Workbench 3.1.
+The current build is for the Quadra 800. It is built on Kickstart 3.1 (40.063) and tested with Workbench 3.1.
 
 ## The names used here
 
@@ -13,7 +13,7 @@ The current build is for the Quadra 800. Its basis is Kickstart 3.1 and Workbenc
 - **Kickstart 3.1 (40.063)** is the ROM part: exec, graphics, intuition, dos and the other resident
   modules. Every AmigaOS version this port runs, 3.1 up to 3.9, runs on this one Kickstart.
 - **Workbench 3.1** is the disk part of AmigaOS 3.1, installed from its six floppy disks. It is the system
-  the Quadra 800 build is made and tested with.
+  the test suite runs on; nothing in the port is built from it.
 - **AmigaOS 3.9** is installed on top of a Workbench 3.1 partition by its own installer from the OS 3.9 CD,
   as on an Amiga. It runs on the same Kickstart 3.1.
 - **aosmac68k** is this project: the loader, the cartridge and the drivers that let AmigaOS run on the Mac.
@@ -74,13 +74,17 @@ first), the IIci and IIsi, then 68020 and 68000 Macs (LATER.md section 1).
 
 ## Systems
 
-- **Workbench 3.1:** the basis of the Quadra 800 build. It is installed from the six Workbench 3.1 disks
-  (DESIGN.md D6), and the whole test suite runs on it.
+- **Workbench 3.1:** the system the whole test suite runs on, installed from the six Workbench 3.1 disks
+  (DESIGN.md D6). The image tool takes it today.
 - **AmigaOS 3.9:** installed on a Workbench 3.1 partition of 300 MB or more by the OS 3.9 installer from
   the OS 3.9 CD, then started like any disk. Picasso96 and Mac.card stay in place. This route has not been
   tested with an OS 3.9 CD yet (boot/docs/install.md "OS 3.9").
 - **ClassicWB ADVSP and ClassicWB OS 3.9:** both install from the port's install CD and boot to their
   desktops with Picasso96 in qemu (boot/docs/install.md).
+- **Planned** (PLAN.md "Systems the user supplies"): every AmigaOS system a Quadra 800 can run, supplied
+  by the user as an installed volume image, install disks, or the OS 3.5/3.9 CD with its boot disk:
+  Workbench 3.0 and 3.1 and AmigaOS 3.5 and 3.9 on Kickstart 3.1, and AmigaOS 3.1.4 and 3.2 on their own
+  Kickstarts. Workbench 1.x and 2.x are not accepted.
 
 ## Status
 
