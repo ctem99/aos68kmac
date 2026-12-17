@@ -1600,7 +1600,9 @@ def t_windows(args, d):
     xm_build): 192 colours, each row of the Mac screen in its line's exact colours (the frame CLUT), and 512
     colours, more than the CLUT holds: each row in its line's colours through the RGB332 CLUT; then lists rewritten in
     place between frames (vecs.c "Copper list reuse"): one with COP1LC kept, cyan then orange; two in one page switched
-    every frame, light blue, both rewritten, lime with the second left set"""
+    every frame, light blue, both rewritten, lime with the second left set; then idle frames (vecs.c "Idle frames"):
+    after unchanged frames a CPU write of COLOR01, of SPR2POS alone, of a DMA sprite's POS word in chip RAM, of DIWSTRT
+    with DDFSTRT, each shown"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'wintest'), 'c/wintest')], ['Run >NIL: wintest'])
     with Q.Qemu('windows', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[wintest\] shown', 150), 'Not shown: wintest display')
@@ -1668,10 +1670,34 @@ def t_windows(args, d):
             w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
             bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, 120), (540, 400)) if not ok(rgb(x, y))]
             check(not bad, 'Not shown: the %s list in %s %s' % (name, want, bad))
+        # idle frames (cart/vecs.c "Idle frames"): a list of the plane pointer alone, the rest written by the CPU; each
+        # change a CPU write after frames that drew nothing. Sprite 2 (colour 21 red) at H $C1, then $121 (shown one lores
+        # pixel right of H); with sprite DMA on lines $80-$8F
+        isw = lambda c: min(c) > 180
+        ismag = lambda c: c[0] > 180 and c[1] < 80 and c[2] > 180
+        r88 = ((0x88 - 0x2C) * h // 256 + (0x89 - 0x2C) * h // 256) // 2
+        a, b = hx(0xC1 + 9), hx(0x121 + 9)
+        for tag, name, want in ((r'\[wintest\] idle\s', 'idle', [(320, 240, 'white', isw), (100, 120, 'white', isw), (540, 400, 'white', isw)]),
+                                (r'\[wintest\] idle colour', 'idle-colour', [(320, 240, 'magenta after COLOR01 was written', ismag), (540, 400, 'magenta', ismag)]),
+                                (r'\[wintest\] idle sprite\s', 'idle-sprite', [(a, 240, 'red (sprite 2 at H $C1)', isred), (b, 240, 'white', isw)]),
+                                (r'\[wintest\] idle sprite moved', 'idle-sprite-moved', [(a, 240, 'white (sprite 2 gone from H $C1)', isw),
+                                                                                        (b, 240, 'red (sprite 2 at H $121 after SPR2POS alone was written)', isred)]),
+                                (r'\[wintest\] idle sprite data\s', 'idle-sprite-data', [(a, r88, 'red (DMA sprite 2 at H $C1)', isred), (b, r88, 'white', isw),
+                                                                                         (a, 240, 'white below the sprite', isw)]),
+                                (r'\[wintest\] idle sprite data moved', 'idle-sprite-data-moved', [(a, r88, 'white (DMA sprite 2 gone from H $C1)', isw),
+                                                                                                  (b, r88, 'red (DMA sprite 2 at H $121 after its POS word was written)', isred)]),
+                                (r'\[wintest\] idle window\s', 'idle-window', [(16, 240, 'white', isw), (320, 240, 'white', isw), (w - 16, 240, 'white', isw)]),
+                                (r'\[wintest\] idle window changed', 'idle-window-changed', [(16, 240, 'colour 0 left of the window from H $A1', is0),
+                                                                                            (320, 240, 'white', isw), (w - 16, 240, 'colour 0 right of the narrower window', is0)])):
+            check(q.wait_log(tag, 30), 'Not shown: wintest %s' % name)
+            time.sleep(3)
+            w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
+            bad = [(x, y, what, rgb(x, y)) for x, y, what, ok in want if not ok(rgb(x, y))]
+            check(not bad, 'Not shown: wintest %s %s' % (name, bad))
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime)'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown'
 
 
 def t_vbr0(args, d):
