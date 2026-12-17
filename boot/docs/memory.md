@@ -142,11 +142,11 @@ changed HWProbe leaves the figures as they are; what the measurement holds besid
 
 | Image | Free chip | Free fast | Largest fast block | Spread (chip, fast) |
 |---|---|---|---|---|
-| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,170,704 | 54,816,736 | 0, 512 |
-| bench: -kernel (as wb_bench) | 2,078,904 | 62,171,248 | 53,768,160 | 0, 512 |
-| release: RELEASE=1, single image | 2,078,904 | 62,230,792 | 54,874,080 | 0, 0 |
-| aros: the AROS ROM (Workbook) | 2,043,688 | 62,735,696 | 54,280,160 | 0, 1,792 |
-| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 61,692,880 | 54,816,736 | 0, 512 |
+| rom: Mac ROM path, single image (as wb_rom) | 2,078,904 | 62,258,920 | 54,833,120 | 0, 512 |
+| bench: -kernel (as wb_bench) | 2,078,904 | 62,258,952 | 53,784,544 | 0, 512 |
+| release: RELEASE=1, single image | 2,078,904 | 62,314,040 | 54,886,368 | 0, 0 |
+| aros: the AROS ROM (Workbook) | 2,043,688 | 62,821,792 | 54,296,544 | 0, 1,792 |
+| macfs: rom with L:MacFileSystem on CD0, MAC0-MAC3, ICD0 | 2,078,696 | 61,781,096 | 54,833,120 | 0, 0 |
 
 Taken after the renderer's tables moved into exec memory (cart/vecs.c rnd_alloc: 18,592 bytes of fast RAM
 at resident init), RAM 2, RAM 4 (MacFileSystem's smaller code: the macfs image), RAM 7 (no change at the
@@ -155,12 +155,7 @@ desktop), RAM 8 (the boot tables lent to fast RAM: 16,352 bytes more free fast R
 Kickstart image had 576 bytes less free fast RAM since CN8, the M-bit collector's bitmap in exec memory, vecs.c
 mb_alloc; aros, 504 less, within its spread, keeps its line) and RAM 5 (MacFileSystem's HFS+ and ISO 9660 back
 ends in load files of their own: the macfs image, 35,480 bytes more; its lines retaken 2026-12-17) and RAM 6 (the
-cartridge's idle pages given to fast RAM: 32,768 bytes more in every image, release 86,016; retaken 2026-12-17) and
-CN4 and CN10 (the copper list reuse's second list, 67,328 bytes, and the copper's ci moves, 2,048, in fast RAM, vecs.c
-rnd_alloc; the cartridge 16,480 bytes larger, four idle pages fewer, release three; 1,200-1,700 bytes more at the
-desktop since a358a1d (CN5, KS68 rows, aros not): free fast 88,216 bytes less, bench 87,408, aros 86,096, release
-83,248, the largest fast block 16,384 less, release 12,288; retaken 2026-12-17 in row Chip RAM 8 MB, where ramfree failed alike at the default
-size and at --chip 8). The bytes in use at the desktop below hold the tables; the boot shell's run ("Kickstart, the
+cartridge's idle pages given to fast RAM: 32,768 bytes more in every image, release 86,016; retaken 2026-12-17). The bytes in use at the desktop below hold the tables; the boot shell's run ("Kickstart, the
 extension and the boot shell") was made before they moved, so that shell holds 18,592 bytes more now.
 
 The Mac's 64 MB in the rom image (ramfree, Memory section): chip RAM $001000-$1FFFFF, exec's list from
@@ -337,11 +332,10 @@ which follows the countdown, and in both runs at 4 MB the menu stub (bm_stub.c) 
 arrived (no "[bootmenu] menu module" line): the test presses it during the countdown now, as the other menu tests do.
 
 With 8 MB of chip RAM (tests/run.py --chip 8, 64 MB of RAM, qemu, 2026-12-17; mm_chip_fits: 8 MB of chip RAM and
-the 2 MB beside it fit in 64 MB, no test needed 128) the suite passes 58 of 58: 57 in the whole run (sprites,
-seriallink and dmahigh on their second run, under a host load of 15-40), ramfree against the reference retaken for
-CN4, CN10 and the cartridge's growth (above, "Free at the desktop"), which it failed alike at the default size. Every
-boot's layout line reads "chip RAM 8192 KB
-(exec: 8192 KB)". Free chip RAM at the Workbench is 8,370,360 bytes, 8 MB minus the same 18,248; free fast RAM is
+the 2 MB beside it fit in 64 MB, no test needed 128) the suite passes but for ramfree, which falls short of
+tests/ref/ram.txt by the same bytes as at the default size (PLAN.md part "Free fast RAM below the ramfree reference"
+splits that shortfall); against a reference taken from the same build at the default size it passes at 8 MB (free fast
++32 to +544 bytes). Every boot's layout line reads "chip RAM 8192 KB (exec: 8192 KB)". Free chip RAM at the Workbench is 8,370,360 bytes, 8 MB minus the same 18,248; free fast RAM is
 6 MB + 1,632 bytes less (the M-bit collector: 2,208 bytes against 576). The largest fast block shrinks: the fast RAM
 below $A00000 is then $800000-$8FFFFF beside the block's view at $900000 (memmap.h, low placement; 7 MB with 2 MB
 of chip RAM), and the desktop's fast allocations that no longer fit there come out of the largest block: rom and
@@ -351,18 +345,21 @@ DMA above 4 MB (test dmahigh, every run of the suite: -append chipram=8 on the -
 64 KB chip blocks until one starts at $400000 or above ($402608, after 64 blocks), blits there (a plain copy, a
 D-only fill, an A-shifted A-B-C blit) and reads every D word back as its model, the pointer cells at their end
 addresses ($406DD8, $407F68, $408EA0); Paula channel 0 plays a sine from the block by DMA: 1000 Hz (998.6) in every
-20 ms window of the tone in qemu's WAV output (49 windows, 999 cycles at a low load). A build with the pointers cut to 22 bits fails it (every D word still $DEAD, the WAV silent).
+20 ms window of the tone in qemu's WAV output (49 windows, 999 cycles at a low load). A build with the pointers cut to
+22 bits fails it (every D word still $DEAD, the WAV silent).
 Found on the way and fixed: the 68000 compatibility's rewrite of a hand-built 68000 interrupt frame (cart/m68k.c
 m68k_patch_handler) took chip RAM programs below 2 MB only; its bound is the end of chip RAM now (dmahigh's handler at
 $40C608 rewritten; with the 2 MB bound its RTE ended in an access fault); ramfree's --chip reference for the largest
 fast block (above); log waits whose pattern ended open ("[^\n]*") matched a line half written (blitcheck read
 "[vecs] boot settings (saved on" at a load of 55): they wait for the line's end now. A Paula buffer shorter than the
 30 ms the channel renders at once shares its end interrupt with the next (cart/paula.c wrap): 1001 interrupts of
-32-sample buffers took 2.5 s, so dmahigh plays 111 ms buffers. First runs that failed under host load and passed on their
-second run and in the later suites: hwtest VIA2 timer 1 one-shot (load 55), traps (CIA-B TOD on VBR 0 at IPL 7: 0 carries,
-load 32), sound (933.7 Hz), joystick and menu (a key or button missed), dmahigh (819.9 Hz over the whole span: the 1000 Hz tone
-with parts missing; at a load of 89 it failed twice, 689.2 and 580.8 Hz, so it measures the pitch per 20 ms window now), whdload (Turrican 3 back on the Workbench right after the takeover, no
-exception logged), sprites (phase 3 not reached in time), seriallink (the DaynaPORT not found in time).
+32-sample buffers took 2.5 s, so dmahigh plays 111 ms buffers. Failures under host load that passed when run again at
+a lower one: hwtest (VIA2 timer 1 one-shot at a load of 55; the restart after a key missed twice at 112), traps (CIA-B
+TOD on VBR 0 at IPL 7: 0 carries, load 32), sound (933.7 and 976.1 Hz), joystick and menu (a key or button missed),
+speed (SCSI read 512 bytes 15-30 % slow, load 32), dmahigh (819.9 Hz over the whole span: the 1000 Hz tone with parts
+missing; at a load of 89 twice, 689.2 and 580.8 Hz, so it measures the pitch per 20 ms window now), whdload (Turrican 3
+back on the Workbench right after the takeover, no exception logged), sprites (phase 3 not reached in time),
+seriallink (the DaynaPORT not found in time).
 
 The limit counts exec's $C00000 memory first: below the size of that memory the extension sets the
 upper bound of exec's sizing of it to the limit in whole 256 KB blocks, and Chip Only skips the

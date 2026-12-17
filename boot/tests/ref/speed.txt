@@ -202,6 +202,13 @@ Paula mixer, Maximum: 6765 ns per sample
 Trapped writes per second, Workbench idle: 299 writes
 Workbench window drag: 604 us per step
 Trapped writes per second, window drag: 281 writes
+# CIA writes (diag.h D_CIAFAULTS; analysis/possibilities.md CN13): from row "Kickstart CIA write rate measured (CN13)", 2026-12-17,
+# commit of that row, qemu d6b3ee27bca3; "CIA write time" at that run's CIA-A DDRB write (13248 ns), so it moves with that value
+CIA writes per second, Workbench idle: 299 writes
+CIA writes per second, window drag: 278 writes
+CIA writes per second, Workbench part: 303 writes
+CIA write time, Workbench idle: 3961 ns per ms
+CIA write time, Workbench part: 4014 ns per ms
 Workbench pointer move: 218 us per move
 Workbench drawer opened, first opening: 59410 us
 Workbench drawer opened, later openings: 55895 us

@@ -117,7 +117,12 @@ MOVE16 lines, for the comparison of both), Mac.card
 fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB and 512 bytes, the
 Paula mixer per level, a Workbench window drag, 64 pointer moves and a drawer opening (`ICON=x,y`: the volume icon;
 the first opening, then the later ones), the trapped custom-register writes per second on the idle Workbench and in
-a window drag; the write forms: one byte, word, long, long at an odd address and MOVEM.L write into the custom page
+a window drag, likewise the trapped CIA writes per second (diag.h D_CIAFAULTS), also over the whole Workbench part, with
+their time per ms at the CIA-A DDRB write's cost ("CIA write time", ns per ms), and from a development build's table
+(diag.h D_CIA_TRAPS, cart/chip.c cia_note, recorded while HWProbe sets the table's cell "on" for the part;
+analysis/possibilities.md CN13) the part's CIA writes by register and its sites from one write in 7 with the five words at
+the PC (lines that are not values), each Kickstart site with a tenth of the samples or more also as a
+value, "CIA writes per second from Kickstart +$<offset>, Workbench part"; the write forms: one byte, word, long, long at an odd address and MOVEM.L write into the custom page
 ($DFF040-$DFF04F) and into page 0 (vectors 252-255), each "right" or "wrong" against the bytes expected, with the
 extension's fault count (`FORCE`: also a long across the custom page's start, MOVE16 and TAS, which cart/chip.c
 acc_fault_c completes from a 68040's write-back slots; until a real 68040 has run them, `HWProbe SPEED FORMS FORCE`
@@ -496,7 +501,8 @@ chip, parameter RAM, video modes and patterns, CPU, FPU, MMU walk and RAM tests 
 ## Status overlay
 
 Command-Control-O in AmigaOS (cart/adb.c; the O press and its release do not reach the keyboard) switches a line of
-the cartridge's own counters on and off over the chipset display (cart/vecs.c ovl_draw),
+the cartridge's own counters on and off over the chipset display (cart/vecs.c ovl_draw) and over an RTG screen
+with Picasso96 Memory "+ n MB" (cart/vecs.c ovl_rtg; below),
 in every build, off at each start; the console says "[vecs] status overlay on" or "off". It is the bottom 10 rows
 of the Mac screen: while it is shown the renderer and its scrolling moves write only the rows above them, so the
 display lines there are not shown, and switching it on or off fills the screen with the background and draws the
@@ -505,6 +511,17 @@ found them in the ROM the image was made with (cartridge.md "ROM data"; with ano
 lies elsewhere, the overlay shows nothing); background the frame's colour 0, text the colour farthest from it in brightness (black or
 white; in the 8-bit mode whose CLUT holds the Amiga palette, the palette entry farthest from entry 0). Only the
 characters that changed are drawn.
+
+On an RTG screen (Mac.card) with Picasso96 Memory "+ n MB" (p96.md "Picasso96 Memory": the bitmap in system RAM,
+cart/chip.c rtg_shadow copying its written pages into the video RAM each VIA1 tick) the line is drawn into the video
+RAM's bottom 10 rows after that copy (cart/vecs.c ovl_rtg): the rows are filled and the line drawn whole when it
+comes, when the copy or the pointer (the virtual hardware sprite) wrote into them (rtg_shadow returns the end of
+the bitmap bytes it wrote) and when the background changes; the bitmap is never written. When it goes, the rows
+are put back from the bitmap with the pointer in its place (chip.c rtg_rows). Background the screen's colour 0
+from Mac.card's CLUT (RTGINFO[18], boot/vsprite.h VS_CLUT, set by its InitCard): at 8 bits index 0 and the text the
+entry farthest from it in brightness, at 16 and 32 bits black or white against it. Render shows 0/s and 0 us
+there (the chipset renderer draws nothing while an RTG screen is shown). With the video RAM alone the bitmap is
+the video RAM, and the overlay is not drawn.
 
     Lost ticks     0  Render 50/s  1915 us  Traps    204/s  DF- --  SCSI -
 
