@@ -27,7 +27,7 @@ int cfg_numkey(void)
 void cfg_defaults(struct cfg *c, u32 def_chipset)
 {
 	int i;
-	c->chipset = def_chipset; c->mem = MEM_MAX; c->flags = 0; c->layout = 2; c->ser = 0; c->disp = 0; c->disp_try = 0; c->mach = 0; c->memx = 0;
+	c->chipset = def_chipset; c->mem = MEM_MAX; c->flags = 0; c->layout = 2; c->ser = 0; c->peer = 0; c->disp = 0; c->disp_try = 0; c->mach = 0; c->memx = 0;
 	c->autom = AUTO_ALL; c->paula = PAULA_MINIMUM;           /* a fresh disk: every setting automatic */
 	for (i = 0; i < 11; i++) c->keys[i] = keys_keypad[i];
 	c->keys[11] = 0xFF;
@@ -45,6 +45,7 @@ void cfg_hwinfo(const struct cfg *c, int src, u32 *hw)
 	hw[18] = c->mem == MEM_CHIP ? 0 : c->mem == MEM_8MB ? 0x00800000 : c->mem == MEM_MAX ? 0xFFFFFFFF : c->mem;
 	hw[19] = keys_long(c, 0); hw[20] = keys_long(c, 1); hw[21] = keys_long(c, 2) | 0xFF;
 	hw[48] = c->ser & CFG_SER;
+	hw[49] = c->ser & CFG_LINK ? c->peer : 0;
 	hw[41] = c->disp;
 	hw[17] |= (((c->mach >> 4) & 7) << 20) | ((c->mach & 0xF) << 24);   /* CPU Caches: HWX[6] (stage2.c) */
 	hw[17] |= ((c->mach >> 13) & 7) << 29;          /* chip RAM size (memmap.h mm_chip_bytes) */
@@ -118,7 +119,9 @@ int cfg_load(u32 scsi_id, u32 lba, struct cfg *c)
 	if (blk[1] >= 3 && blk[15] != ~sum(15)) return 0;
 	if (blk[1] >= 4 && blk[50] != ~(blk[48] + blk[49])) return 0;
 	if (blk[2] < CS_OCS || blk[2] > CS_AGA || (blk[3] > MEM_CHIP && (blk[3] & 0xFFF)) || blk[5] > 2 || (blk[9] & 3) > 1 || ((blk[9] >> 8) & 0xFF) > 11) return 0;
-	c->chipset = blk[2]; c->mem = blk[3]; c->flags = blk[4] & (CFG_NOP96 | CFG_JOYON); c->layout = blk[5]; c->ser = blk[9] & (blk[1] >= 5 ? CFG_SER : 0xFF03);
+	c->chipset = blk[2]; c->mem = blk[3]; c->flags = blk[4] & (CFG_NOP96 | CFG_JOYON); c->layout = blk[5]; c->ser = blk[9] & (blk[1] >= 8 ? CFG_SER : blk[1] >= 5 ? CFG_SER_V5 : 0xFF03);
+	if (blk[1] >= 8 && blk[41] == ~blk[40]) c->peer = blk[40];   /* the Wi-Fi link's peer */
+	else c->ser &= ~CFG_LINK;
 	for (i = 0; i < 12; i++) c->keys[i] = (u8)(blk[6 + i / 4] >> (24 - 8 * (i % 4)));
 	c->keys[11] = 0xFF;
 	if (blk[1] >= 2) { c->disp = blk[11]; c->disp_try = blk[12]; }

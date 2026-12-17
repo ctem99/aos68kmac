@@ -90,7 +90,8 @@ with clean caches and after 4 KB written, a VIA1 register read and write, the
 renderer per display mode (an unchanged frame with its copper run and signatures, its rolling band and the band's
 rows, 0 while the renderer reads the M bits, and its parts without the interrupts nested in it, cart/diag.h D_RND_PART:
 the registers and copper run, the signatures and frame scan, the frame setup, the line loop, after the lines, and the
-VIA ticks nested in the renders, with a line "parts: <sum> of <render> us per render" that is not a value; a build of
+VIA ticks nested in the renders, with a line "parts: <sum> of <render> us per render" that is not a value (an idle frame,
+cartridge.md "Idle frames", has no frame setup or line loop of its own: its time after the signatures is in "after the lines"); a build of
 `make RNDLAPS=1` (diag.h D_RND_LPARTS) adds the line loop's parts, each with its laps per render and the laps' own cost
 in it, about 1.8 us a lap in qemu, for analysis/possibilities.md CN4: `make RNDLAPS=1`, `tests/run.py --only speed
 --no-build` (out/tests/speed/Speed.txt; the comparison fails on the laps' cost), `make` again; a redrawn row, a full frame; on the lores screen an unchanged and a full
@@ -543,18 +544,35 @@ the network without a serial cable. cart/scsi.c netlog_tick, from the VIA1 tick:
   says `[netlog] DaynaPORT at id <n>, MAC <mac>: the RAM log as UDP broadcasts to port 6810`. The cell D_NETLOG
   (cart/diag.h; HWProbe CART lists it) holds the switch (index 0: 1 on, 0 off; written through the diagnostic table)
   and the counters: the DaynaPORT's ID, frames sent, ticks that found the bus held, bytes lost, sends failed (8 in a
-  row turn it off). A RELEASE=1 build has no RAM log and no network console.
+  row turn it off). A RELEASE=1 build has no RAM log and no network console. The serial link over Wi-Fi
+  (serial-midi.md) uses the same DaynaPORT, in every build.
 - Sent straight to the 53C96 from the tick (the DaynaPORT's WRITE(6) $0A, one Ethernet frame), as the crash capture
   writes its blocks, only while no request holds macscsi.device's semaphore; while one does, the text waits in the
   ring for a later tick. Whole lines, at most 1024 bytes a frame, one frame per 64 ticks (16 ms) unless 1024 bytes
   wait; a line without its end goes after 1 s. Text the ring writes over before it is sent (32 KB behind) is
   counted as lost and named in the next frame.
+- Crash records: each crash report entry (cart/crash.c, "Machine reports") goes out once it is written to the disk,
+  or found not writable: its entry number, the text of its Crash report.txt slot up to `== End ==` and the dump of
+  its Crash report.bin slot, in pieces of 1 KB (about 11 KB an entry), before any text. A record that waits for the
+  bus goes out when it is free; one written after 10 s with the bus still held goes out the same way (the request
+  that holds it taken as dead); one written at the next start goes out in that start.
+- The status overlay's counters (cart/vecs.c ovl_draw: lost ticks, renders and their time, trapped custom-chip
+  writes, the floppy lamp, SCSI commands and their last ID) once a second, whether or not the overlay is shown. The
+  console's own frames are not counted as SCSI commands there.
 - Frame: Ethernet broadcast from the DaynaPORT's MAC; IPv4 from 169.254.x.y (x.y from the MAC's last two bytes)
-  to 255.255.255.255; UDP port 6810 to 6810 with its checksum; then the record: `ALOG`, frame number from 0, boot
-  count, the ring position of the first byte, ticks the bus was held, bytes lost (big-endian longs), and the text.
+  to 255.255.255.255; UDP port 6810 to 6810 with its checksum; then the record (big-endian longs): its kind, frame
+  number from 0 (one count for all kinds), boot count, three longs of the kind and its data: `ALOG` the ring
+  position of the first byte, ticks the bus was held, bytes lost, and the text; `ACRS` the crash record's number
+  (from 1 at each start), the piece's offset and the record's length, and the piece; `ACNT` the ring position,
+  ticks held, bytes lost, and 8 counters (cart/scsi.c, netlog.py).
 
 Receiving: `python3 boot/netlog.py` on a computer on the same network (UDP port 6810) prints the text, `--out
 <file>` stores it, and gaps are named on stderr: frame numbers missing (lost on the network) and bytes lost in
 the ring; a frame number 0 or another boot count starts a new boot (a line `==== netlog: boot <n> ====` in the
 file). `--report <file>` writes a JSON summary at the end (Ctrl-C). `--frames <host>:<port>` takes raw Ethernet
-frames as qemu's `-netdev dgram` sends them and checks their headers and checksums (test netlog, tests.md).
+frames as qemu's `-netdev dgram` sends them and checks their headers and checksums (test netlog, tests.md). A
+crash record received whole is printed as `reports.py --crash` prints its entry (the text, then the dump records
+decoded); `--crash-dir <folder>` stores each as `crash-<n>-<number>.txt` (n: the n-th boot received) and its dump
+as `.bin`; a record not received whole is named on stderr and in the report. `--counters` prints the counters on
+stderr each second as the overlay's line (`Lost ticks 0  Render 50/s 102 us  Traps 194/s  DF- -  SCSI 1 (291
+commands)`, rates between two records).
