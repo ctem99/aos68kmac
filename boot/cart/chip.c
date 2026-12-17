@@ -923,18 +923,20 @@ static u32 cia_tr_a, cia_tr_n;
  * fault was detected, a later one (M68040 UM 8.2.1, 8.4.6). */
 struct dx_traps trap_tab;
 static u32 trap_smp;
-static void __attribute__((noinline)) trap_site(u32 pc, u32 o, u16 ssw, int wb)
+/* the site at pc in the table st of mask + 1 slots (lost: its count of samples no site holds); reg: the site's first
+ * register (custom: its offset; CIA: diag.h struct dx_ciatraps' index) */
+static void __attribute__((noinline)) trap_site(struct dx_site *st, u32 mask, u32 *lost, u32 pc, u32 reg, u16 ssw, int wb)
 {
-	u32 h = ((pc >> 1) ^ (pc >> 7)) & (DX_SITES - 1), i;
-	struct dx_site *s, *m = &trap_tab.site[h];
+	u32 h = ((pc >> 1) ^ (pc >> 7)) & mask, i;
+	struct dx_site *s, *m = &st[h];
 	for (i = 0; i < 4; i++) {
-		s = &trap_tab.site[(h + i) & (DX_SITES - 1)];
+		s = &st[(h + i) & mask];
 		if (s->pc == pc) { s->n++; return; }
 		if (s->n < m->n) m = s;
 	}
-	if (m->n && --m->n) { trap_tab.lost += 2; return; }
-	if (m->pc) trap_tab.lost++;
-	m->pc = pc; m->n = 1; m->reg = (u16)(o << 1);
+	if (m->n && --m->n) { *lost += 2; return; }
+	if (m->pc) ++*lost;
+	m->pc = pc; m->n = 1; m->reg = (u16)reg;
 	m->form = (u8)(((ssw >> 5) & 3) | ((ssw & 0x1000) ? 4 : 0) | (wb ? 8 : 0));
 }
 static inline void trap_note(u32 frame, u32 fa, u16 ssw, int wb)
@@ -943,11 +945,27 @@ static inline void trap_note(u32 frame, u32 fa, u16 ssw, int wb)
 	trap_tab.reg[o]++;
 	if (++trap_smp < DX_SITE_SMP) return;
 	trap_smp = 0;
-	trap_site(F32(2), o, ssw, wb);
+	trap_site(trap_tab.site, DX_SITES - 1, &trap_tab.lost, F32(2), o << 1, ssw, wb);
 }
 #define TRAP_NOTE(wb) trap_note(frame, lo, ssw, wb)
+/* Trapped CIA writes likewise (diag.h struct dx_ciatraps; analysis/possibilities.md CN13: which sites take them in
+ * HWProbe SPEED's Workbench part), while the table's cell "on" is set: per register (cia 1 CIA-A, 2 CIA-B; the faulted
+ * address's register), one write in DX_SITE_SMP looked up as a site. Recorded on every write it cost the speed set's
+ * "CIA-A DDRB write" 8 % (12955 to 14006 ns in qemu), so the cell keeps it to the measurement */
+struct dx_ciatraps cia_tab;
+static u32 cia_smp;
+static inline void cia_note(u32 frame, int cia, u32 fa, u16 ssw, int wb)
+{
+	u32 o = (u32)(cia - 1) * 16 + ((fa >> 8) & 15);
+	cia_tab.reg[o]++;
+	if (++cia_smp < DX_SITE_SMP) return;
+	cia_smp = 0;
+	trap_site(cia_tab.site, DX_CIA_SITES - 1, &cia_tab.lost, F32(2), o, ssw, wb);
+}
+#define CIA_NOTE(wb) do { if (cia_tab.on) cia_note(frame, cia, fa, ssw, wb); } while (0)
 #else
 #define TRAP_NOTE(wb) ((void)0)
+#define CIA_NOTE(wb) ((void)0)
 #endif
 /* T1 and IPL 7 for the restarted instruction, once per instruction: a second trapped access of the
  * same instruction (a custom-page read, then its write into page 0, a CIA page or the
@@ -1120,7 +1138,8 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 		 * instruction write the page once, traced at IPL 7 (qemu), and give the register its
 		 * meaning in trace_c (the bytes [lo, hi)) */
 		ciafaults_c++;
-		if (wbs_done(frame, ssw)) return 1;
+		if (wbs_done(frame, ssw)) { CIA_NOTE(1); return 1; }
+		CIA_NOTE(0);
 		acc_range(fa, ssw, pg, &lo, &hi, &ehi);
 		if ((ssw & 0x0200) && rmode) {
 			/* TAS/CAS on VBR 0: its read cycle as the read path takes it (ICR among the bytes cleared) */
@@ -1519,28 +1538,32 @@ COLD int mmu_enable(void)
  * M itself took the bit from every other user of the page. Each user (vecs.h MBU_*, up to 8) has a bitmap over the
  * collector's regions (chip RAM with its mirrors below 2 MB; the Picasso96 board memory in system RAM), kept
  * transposed: a byte per page, bit id for user id, in exec memory (vecs.c mb_alloc; mb_set 0 before it or when it
- * failed), so that noting a page for every user is one store and taking it one BCLR. mb_take(id, ...) reads each
+ * failed), so that noting a page for every user is one store and taking it one BCLR; a further region outside mb_set,
+ * mb_xr, holds the fast RAM pages during a takeover under WHDLoad (sav.c sav_base, its bytes in the save states'
+ * memory: none taken at boot). mb_take(id, ...) reads each
  * page's descriptor: an M that is set is cleared (BCLR, so an interrupting take cannot see the same M), the page
  * flushed (atc_flush_n: PFLUSH (An) per page, PFLUSHA above ATC_FEW pages, with 24-bit user tables and while "flush
  * all" is set), so that the next write through it sets M again (an ATC entry keeps its own M; M68040 UM 3.3), and
  * the page's byte set for every user but id; else the page counts as written for id when its own bit was set (cleared
  * by BCLR: an interrupt's take may set bits meanwhile). A page outside the regions: its M alone, as before the
  * collector. Supervisor mode (MOVEC, PFLUSH). Users: the renderer (vecs.c pg_look), the diagnostic table's
- * collector (chip_mod_pages: bench/traptest, HWProbe SPEED), rtg_shadow, the copper list reuse (vecs.c cl_look); ids
- * 4-7 free for later users (CN5, CN7). */
+ * collector (chip_mod_pages: bench/traptest, HWProbe SPEED), rtg_shadow, the copper list reuse (vecs.c cl_look), the
+ * idle frames' sprite pages, the save states (sav.c); ids 6-7 free for later users. */
 struct mb_set *mb_set;
+struct mb_reg mb_xr;
 /* the byte of page a (0: outside the regions); *pe: the end of a's run, within a's 256 KB: where its region ends, or
  * outside them where the next one starts (e 0: the end of the address space) */
 static u8 *mb_byte(u32 a, u32 *pe)
 {
 	struct mb_set *s = mb_set;
 	u32 k, e = (a | 0x3FFFFu) + 1, lo, re;
-	if (s) for (k = 0; k < MB_REGIONS; k++) {
-		if (!s->r[k].n) continue;
-		lo = s->r[k].lo; re = lo + (s->r[k].n << 12);
+	if (s) for (k = 0; k <= MB_REGIONS; k++) {
+		const struct mb_reg *g = k < MB_REGIONS ? &s->r[k] : &mb_xr;
+		if (!g->n) continue;
+		lo = g->lo; re = lo + (g->n << 12);
 		if (a - lo < re - lo) {
 			*pe = re - 1 < e - 1 ? re : e;
-			return s->r[k].b + ((a - lo) >> 12);
+			return g->b + ((a - lo) >> 12);
 		}
 		if (lo > a && lo - 1 < e - 1) e = lo;
 	}
@@ -1632,7 +1655,9 @@ static __attribute__((noinline, optimize("Os"))) u32 mb_slow(u32 id, u32 lo, u32
 			a += 0x1000; d++; p += (u32)ps;
 			if (!--i) break;
 		}
-		if (hi - 1 < e - 1 || !e) break;
+		if (hi - 1 <= e - 1 || !e) break;                  /* hi within this run or at its end: done (hi at the end
+		                                                    * of a run went on with a page count from hi - 1 - e, wrapped:
+		                                                    * BCLR through the descriptors and memory past the run) */
 	}
 	if (nf) atc_flush_n(fl, nf);
 	return n;
@@ -1822,9 +1847,9 @@ static const struct dx_ent dx_chip[] = {
 	DX_V(D_LOWFAULTS, lowfaults_c, DG_CHIP), DX_V(D_FIX_TEA, fix_tea_c, DG_CHIP), DX_V(D_FAULT_LOOPS, faultloops_c, DG_CHIP),
 	DX_V(D_DIRTY_N, dr_n, DG_CHIP), DX_V(D_PAL_GEN, pal_gen, DG_CHIP), DX_V(D_PTE_CUSTOM, pte_custom, DG_CHIP),
 	DX_V(D_MMU_PTR_NEXT, mt.p, DG_CHIP), DX_V(D_MMU_PT_NEXT, mt.next, DG_CHIP), DX_V(D_FLUSH_ALL, flush_all, DG_CHIP),
-	DX_V(D_MBIT_SELF, mbit_self, DG_CHIP), DX_P(D_FN_MOD_PAGES, chip_mod_pages, DG_FUNC),
+	DX_V(D_MBIT_SELF, mbit_self, DG_CHIP), DX_P(D_FN_MOD_PAGES, chip_mod_pages, DG_FUNC), DX_V(D_CIAFAULTS, ciafaults_c, DG_CHIP),
 #ifndef RELEASE
-	DX_S(D_TRAPS, trap_tab, DG_CHIP), DX_V(D_LOOP_TEST, loop_test, DG_CHIP),
+	DX_S(D_TRAPS, trap_tab, DG_CHIP), DX_V(D_LOOP_TEST, loop_test, DG_CHIP), DX_S(D_CIA_TRAPS, cia_tab, DG_CHIP),
 #endif
 };
 const struct dx_part dx_part_chip = { dx_chip, DX_N(dx_chip) };

@@ -31,6 +31,12 @@ struct dx_adb { unsigned int tick; unsigned char cmd, len, b[8]; unsigned short 
 #define DX_SITE_SMP 7
 struct dx_site { unsigned int pc, n; unsigned short reg; unsigned char form, pad; };
 struct dx_traps { unsigned int reg[256], lost; struct dx_site site[DX_SITES]; };
+/* trapped CIA writes (chip.c cia_note; development builds; analysis/possibilities.md CN13), recorded while on is not 0
+ * (HWProbe SPEED sets it for its Workbench part, so that the trap costs no more elsewhere): writes per register, index
+ * 0-15 CIA-A ($BFE001 + $100 x index), 16-31 CIA-B ($BFD000 + $100 x (index - 16)), the samples no site holds, and the
+ * sites as in struct dx_traps (reg: the index of the site's first write) */
+#define DX_CIA_SITES 32
+struct dx_ciatraps { unsigned int on, reg[32], lost; struct dx_site site[DX_CIA_SITES]; };
 
 enum dx_grp { DG_CHIP = 1, DG_RENDER, DG_SYS, DG_MEM, DG_CIA, DG_PAULA, DG_AUDIO, DG_SERIAL, DG_ADB, DG_JOY,
               DG_LOG, DG_SCSI, DG_FUNC };
@@ -142,6 +148,9 @@ enum dx_id {
 	 * sent, taken, lost, dropped, not taken, bytes sent, taken, ARP answers, READ(6) commands, bus held, failed, the
 	 * peer's IPv4 */
 	D_S_LINK, D_SL_DROP, D_SERLINK,
+	/* chip.c: trapped CIA writes since the start (ciafaults_c); by register and site (struct dx_ciatraps; development
+	 * builds; analysis/possibilities.md CN13) */
+	D_CIAFAULTS, D_CIA_TRAPS,
 	/* vecs.c: the render divisor in effect (1 or 2; with D_RENDER_DIV 3, Display Updates Automatic, chosen by the
 	 * render time: cart/vecs.c render_cur) */
 	D_RENDER_CUR,

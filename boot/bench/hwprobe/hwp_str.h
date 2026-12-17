@@ -1727,6 +1727,9 @@ enum {
 	S_DX_NETLOG,
 	/* CN6 extension: the serial link over Wi-Fi (diag.h D_S_LINK, D_SL_DROP, D_SERLINK) */
 	S_DX_S_LINK, S_DX_SL_DROP, S_DX_SERLINK,
+	/* CN13: trapped CIA writes (diag.h D_CIAFAULTS, D_CIA_TRAPS; SPEED's Workbench part) */
+	S_DX_CIAFAULTS, S_DX_CIA_TRAPS, S_SPI_CW_IDLE, S_SPI_CW_DRAG, S_SPI_CW_PART, S_SPI_CT_IDLE, S_SPI_CT_PART, S_SPU_NS_MS,
+	S_SP_CS_REGH, S_SP_CS_REG, S_SP_CS_H, S_SP_CS_SITE, S_SP_CS_VAL,
 	/* CN11: Display Updates Automatic (diag.h D_RENDER_CUR) */
 	S_DX_RENDER_CUR,
 	S__COUNT

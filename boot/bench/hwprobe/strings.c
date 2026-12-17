@@ -2000,6 +2000,15 @@ const char *const str_tab[S__COUNT] = {
 	[S_DX_S_LINK] = "on the Wi-Fi link", [S_DX_SL_DROP] = "Wi-Fi link: bytes received while unit 0 was closed",
 	[S_DX_RENDER_CUR] = "Render divisor in effect",
 	[S_DX_SERLINK] = "Wi-Fi link: on, DaynaPORT ID, frames sent, taken, lost, dropped, not taken, bytes sent, taken, ARP, READs, bus held, failed, peer",
+	[S_DX_CIAFAULTS] = "CIA write faults", [S_DX_CIA_TRAPS] = "Trapped CIA writes by register and site",
+	[S_SPI_CW_IDLE] = "CIA writes per second, Workbench idle", [S_SPI_CW_DRAG] = "CIA writes per second, window drag",
+	[S_SPI_CW_PART] = "CIA writes per second, Workbench part",
+	[S_SPI_CT_IDLE] = "CIA write time, Workbench idle", [S_SPI_CT_PART] = "CIA write time, Workbench part", [S_SPU_NS_MS] = "ns per ms",
+	[S_SP_CS_REGH] = "CIA writes of the Workbench part by register (%u in all, every write counted): address, writes\n",
+	[S_SP_CS_REG] = "  $%06X %10u\n",
+	[S_SP_CS_H] = "CIA write sites of the Workbench part, from one write in %u (%u samples, %u held by no site), most samples first: PC, samples, first register, the words at the PC now (qemu: the PC of the writing instruction; +write-back: of a later one)\n",
+	[S_SP_CS_SITE] = "  $%08X %10u  $%06X  %04X %04X %04X %04X %04X%s\n",
+	[S_SP_CS_VAL] = "CIA writes per second from Kickstart +$%05X, Workbench part: %u writes\n",
 	[S_SPK_P_COPPER] = "unchanged, registers and copper run", [S_SPK_P_SIG] = "unchanged, signatures and frame scan",
 	[S_SPK_P_SETUP] = "unchanged, frame setup", [S_SPK_P_LOOP] = "unchanged, line loop",
 	[S_SPK_P_END] = "unchanged, after the lines", [S_SPK_P_NEST] = "unchanged, nested ticks",
@@ -2219,6 +2228,7 @@ const unsigned short dx_label[D_COUNT] = {
 	[D_RND_PART] = S_DX_RND_PART, [D_RND_PARTN] = S_DX_RND_PARTN, [D_RND_LPARTS] = S_DX_RND_LPARTS,
 	[D_NETLOG] = S_DX_NETLOG,
 	[D_S_LINK] = S_DX_S_LINK, [D_SL_DROP] = S_DX_SL_DROP, [D_SERLINK] = S_DX_SERLINK,
+	[D_CIAFAULTS] = S_DX_CIAFAULTS, [D_CIA_TRAPS] = S_DX_CIA_TRAPS,
 	[D_RENDER_CUR] = S_DX_RENDER_CUR,
 };
 
