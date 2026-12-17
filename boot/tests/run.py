@@ -129,7 +129,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              bench/serlink (serial.device unit 0, then Paula's serial port, on the modem port's UDP link through
              scsi-daynaport, -netdev dgram) against bench/serlink_peer.py: 32 KB each way compared, a lost,
              a repeated, a foreign and a damaged frame counted, ARP answered, 100 timed echoes; the version 8
-             block handed over at the next Mac startup
+             block handed over at the next Mac startup; then two machines linked (serlink PAIR, Kermit both ways)
+             and a machine linked to another's SCC through serlink_bridge.py
   camd       rom: camd.library 40.5 and the macmidi CAMD driver (amiga/midi_install.py); bench/camdtest
              against bench/camdtest_host.py: plain interface and MIDI Timepiece ($F5 addressing)
   print      rom: printer.device with Workbench 3.1's ImagewriterII driver on the modem port: the driver's
@@ -207,7 +208,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              tests/ref/whdload_* (title bar included), Return starts the game (takeover, chip set display); Turrican 2
              runs into play by fire on the joystick layer; F10 back to the Workbench
 """
-import argparse, collections, hashlib, json, random, re, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
+import argparse, collections, hashlib, json, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -1200,9 +1201,212 @@ def t_seriallink(args, d):
         check(q.wait_log(r'\[serlink\] no DaynaPORT: the modem port\'s Wi-Fi link stays off', 120), 'Not logged: the link off without a DaynaPORT')
     os.remove(img)
     rt = r['rtt_ms']
+    # the two-machine phases (docs/serial-midi.md "Two machines", "A machine and an emulator")
+    t = os.path.join(d, 'kermit')
+    os.makedirs(t, exist_ok=True)
+    sh(['lha', 'xqw=' + t, KERMIT_LHA, 'kermit/bin/ckiker.exe'])
+    rnd = random.Random(23)
+    files = {f: bytes(rnd.randrange(256) for _ in range(6144)) for f in ('a.bin', 'b.bin')}
+    for ph in ('pair', 'bridge'):
+        os.makedirs(os.path.join(d, ph), exist_ok=True)
+        for f, b in files.items():
+            with open(os.path.join(d, ph, f), 'wb') as o: o.write(b)
+    kermit = os.path.join(t, 'kermit', 'bin', 'ckiker.exe')
+    nudp = serlink_bridge_udp(d)
+    pr = serlink_two(args, d, kermit, files, False)
+    br = serlink_two(args, d, kermit, files, True)
     return ('32 KB each way equal, %d frames sent and %d taken by the Amiga, 1 lost, 1 dropped, 1 not taken counted; %d ARP answers; '
-            'echo round trip %.1f/%.1f/%.1f ms (min/median/max); Paula\'s serial port both ways; version %d block handed over'
-            % (sent, taken, arp, rt['min'], rt['median'], rt['max'], CFG_VERSION))
+            'echo round trip %.1f/%.1f/%.1f ms (min/median/max); Paula\'s serial port both ways; version %d block handed over; '
+            'two machines: serlink PAIR and Kermit 6 KB each way equal, %d and %d link frames, %s; through serlink_bridge.py to the '
+            'SCC on TCP: the same, %s; the bridge\'s UDP side on the loopback (%d datagrams back)'
+            % (sent, taken, arp, rt['min'], rt['median'], rt['max'], CFG_VERSION, pr['relay']['A>B'], pr['relay']['B>A'],
+               serlink_figures(pr), serlink_figures(br), nudp))
+
+
+def serlink_pair_hdf(args, d, kermit, me, mine, other):
+    """a test volume for one machine of seriallink's two-machine phases: "serlink PAIR <me>" (bench/serlink.c), then C-Kermit
+    5A as test xfer runs it, A sending a.bin and then receiving, B the other way round; the received file copied to SYS:;
+    "serlink SAY XFERDONE <me>" at the end"""
+    os.makedirs(d, exist_ok=True)
+    k = ['C:kermit <NIL: >NIL: -q -i -b 9600 -s %s' % mine, 'C:kermit <NIL: >NIL: -q -i -b 9600 -r']
+    return prep_hdf(args, d, [(os.path.join(OUT, 'serlink'), 'c/serlink'), (kermit, 'c/kermit'), (os.path.join(d, '..', mine), mine)],
+                    ['CD RAM:', 'Copy SYS:%s RAM:' % mine, 'serlink PAIR %s' % me] + (k if me == 'A' else k[::-1]) +
+                    ['Copy RAM:%s SYS:%s' % (other, other), 'Wait 3', 'serlink SAY XFERDONE %s' % me])
+
+
+def serlink_link_img(d, peer):
+    """a copy of the boot image with a settings block that puts the modem port on the Wi-Fi link to peer (0: Any)"""
+    os.makedirs(d, exist_ok=True)
+    img = boot_copy(d)
+    w = dict(CFG_AUTO); w.update({9: 0x200000, 40: peer, 41: ~peer})
+    settings_block(img, w, CFG_VERSION)
+    return img
+
+
+SL_PAIR_RX = (r'\[serlink\] pair A: 32768 bytes each way in (\d+) ms', r'\[serlink\] pair A: echo (\d+) bytes: min (\d+) us, median (\d+) us, max (\d+) us')
+
+
+def serlink_two(args, d, kermit, files, bridge):
+    """seriallink's two-machine phases. bridge False: machines A and B, each with its modem port on the Wi-Fi link
+    (DaynaPORT at SCSI ID 4, MAC 02:00:00:4e:4c:04 and :05, so 169.254.77.4 and 169.254.77.5, each the other's peer),
+    their -netdev dgram joined by a relay here that counts the link's frames each way. bridge True: A's link (peer Any)
+    to serlink_bridge.py --frames, which plays the host 169.254.10.20 and connects to B's modem port, the SCC on a TCP
+    socket (-chardev socket, server). Both run serlink PAIR and C-Kermit both ways; the received files are compared
+    from each volume. Returns A's figures and the relay's or the bridge's counters."""
+    name = 'bridge' if bridge else 'pair'
+    pd = os.path.join(d, name)
+    hdf = {m: serlink_pair_hdf(args, os.path.join(pd, m.lower()), kermit, m, f, o)
+           for m, f, o in (('A', 'a.bin', 'b.bin'), ('B', 'b.bin', 'a.bin'))}
+    ip = lambda s: struct.unpack('>I', socket.inet_aton(s))[0]
+    socks, ports = [], []
+    for _ in range(4):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 0)); socks.append(s); ports.append(s.getsockname()[1])
+    for s in socks[2:]: s.close()                                  # ports[2], ports[3]: qemu A's and B's own
+    qa_port, qb_port = ports[2], ports[3]
+    net = lambda local, remote, last: ['-netdev', 'dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=%d,remote.type=inet,'
+                                       'remote.host=127.0.0.1,remote.port=%d' % (local, remote),
+                                       '-device', 'scsi-daynaport,scsi-id=4,netdev=n0,mac=02:00:00:4e:4c:%02x' % last]
+    count = {'A>B': 0, 'B>A': 0, 'other': 0, 'bad': []}
+    stop = threading.Event()
+    proc = None
+    if not bridge:
+        img_a = serlink_link_img(os.path.join(pd, 'a'), ip('169.254.77.5'))
+        img_b = serlink_link_img(os.path.join(pd, 'b'), ip('169.254.77.4'))
+        args_a = scsi(0, img_a) + scsi(1, hdf['A'], snapshot=False) + net(qa_port, ports[0], 4)
+        args_b = scsi(0, img_b) + scsi(1, hdf['B'], snapshot=False) + net(qb_port, ports[1], 5)
+        ser_b = None
+
+        def relay():
+            ra, rb = socks[0], socks[1]
+            want = {ra: (b'\xa9\xfe\x4d\x04', 'A>B', qb_port, rb), rb: (b'\xa9\xfe\x4d\x05', 'B>A', qa_port, ra)}
+            while not stop.is_set():
+                r, _, _ = select.select([ra, rb], [], [], 0.2)
+                for s in r:
+                    f, _ = s.recvfrom(4096)
+                    src, key, to, out = want[s]
+                    if len(f) >= 42 and f[12:14] == b'\x08\x00' and f[23] == 17 and f[36:38] == b'\x1a\x9b':
+                        count[key] += 1
+                        if f[26:30] != src: count['bad'].append('%s from %s' % (key, socket.inet_ntoa(f[26:30])))
+                    else: count['other'] += 1
+                    out.sendto(f, ('127.0.0.1', to))
+        th = threading.Thread(target=relay, daemon=True); th.start()
+    else:
+        for s in socks[:2]: s.close()
+        img_a = serlink_link_img(os.path.join(pd, 'a'), 0)
+        args_a = scsi(0, img_a) + scsi(1, hdf['A'], snapshot=False) + net(qa_port, ports[0], 4)
+        os.makedirs(os.path.join(pd, 'b'), exist_ok=True)
+        args_b = scsi(0, boot_img()) + scsi(1, hdf['B'], snapshot=False)
+        tport = free_port()
+        ser_b = ['-chardev', 'socket,id=sa,host=127.0.0.1,port=%d,server=on,wait=off' % tport, '-serial', 'chardev:sa']
+        rep = os.path.join(pd, 'bridge.json')
+        if os.path.exists(rep): os.remove(rep)
+        bout = open(os.path.join(pd, 'bridge.txt'), 'w')
+        proc = subprocess.Popen(PY + [os.path.join(BOOT, 'serlink_bridge.py'), '--frames', '127.0.0.1:%d' % ports[0], '--to', '127.0.0.1:%d' % qa_port,
+                                      '--tcp', '127.0.0.1:%d' % tport, '--report', rep], stdout=bout, stderr=subprocess.STDOUT)
+    peer_a = 'any' if bridge else r'169\.254\.77\.5'
+    try:
+        with Q.Qemu('seriallink-%s-a' % name, os.path.join(pd, 'a'), args_a) as qa, \
+                Q.Qemu('seriallink-%s-b' % name, os.path.join(pd, 'b'), args_b, extra_serial=ser_b) as qb:
+            check(qa.wait_log(r'\[serlink\] DaynaPORT at id 4, MAC 02:00:00:4[eE]:4[cC]:04, address 169\.254\.77\.4, peer %s, UDP port 6811' % peer_a, 180),
+                  'Not found (%s, A): the DaynaPORT for the link' % name)
+            if not bridge:
+                check(qb.wait_log(r'\[serlink\] DaynaPORT at id 4, MAC 02:00:00:4[eE]:4[cC]:05, address 169\.254\.77\.5, peer 169\.254\.77\.4, UDP port 6811', 180),
+                      'Not found (%s, B): the DaynaPORT for the link' % name)
+            ma = qa.wait_log(r'\[serlink\] pair A done, errors (\d+)', 900)
+            mb = qb.wait_log(r'\[serlink\] pair B done, errors (\d+)', 120)
+            la, lb = qa.log(), qb.log()
+            fails = [l for l in (la + lb).split('\n') if l.startswith('[serlink] FAIL')]
+            check(ma and mb and ma.group(1) == '0' and mb.group(1) == '0',
+                  'Not passed (%s): serlink PAIR (%s)' % (name, fails[:2] or [(m.group(0) if m else '-') for m in (ma, mb)]))
+            xa = qa.wait_log(r'\[serlink\] XFERDONE A', 900, start=ma.end())
+            xb = qb.wait_log(r'\[serlink\] XFERDONE B', 300, start=mb.end())
+            check(xa and xb, 'Not finished (%s): Kermit (XFERDONE A %s, B %s)' % (name, bool(xa), bool(xb)))
+            la = qa.log()
+            no_bad(qa); no_bad(qb)
+    finally:
+        stop.set()
+        for s in socks[:2]:
+            try: s.close()
+            except OSError: pass
+        if proc:
+            proc.send_signal(signal.SIGINT)
+            try: proc.wait(20)
+            except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+            bout.close()
+    for m, f, src in (('A', 'b.bin', 'B'), ('B', 'a.bin', 'A')):
+        back = os.path.join(pd, 'back_' + f)
+        if os.path.exists(back): os.remove(back)
+        sh([XDF, hdf[m], 'read', f, back])
+        check(open(back, 'rb').read() == files[f], 'Not matched (%s): the file from %s on %s\'s volume' % (name, src, m))
+    mt = re.search(SL_PAIR_RX[0], la)
+    echo = {int(g[0]): (int(g[1]), int(g[2]), int(g[3])) for g in re.findall(SL_PAIR_RX[1], la)}
+    check(mt and sorted(echo) == [1, 8, 64, 512], 'Not printed (%s): A\'s figures' % name)
+    r = {'ms_64k': int(mt.group(1)), 'echo': echo}
+    if bridge:
+        check(os.path.exists(rep), 'Not written: the report of serlink_bridge.py')
+        with open(rep) as f: c = json.load(f)
+        check(c['connections'] == 1 and not c['lost'] and not c['dropped'] and not c['not_taken'] and c['bytes_in'] >= 32768 and c['bytes_out'] >= 32768,
+              'Not bridged: %s' % c)
+        r['bridge'] = c
+    else:
+        check(not count['bad'] and count['A>B'] > 64 and count['B>A'] > 64, 'Not relayed: link frames %s' % count)
+        r['relay'] = count
+    with open(os.path.join(pd, 'figures.json'), 'w') as f: json.dump(r, f, indent=1)
+    return r
+
+
+def serlink_bridge_udp(d):
+    """serlink_bridge.py's UDP side on the loopback: a socket here plays the machine (datagrams 'ASLK', number, bytes
+    from and to its port), another the emulator's TCP port; the bytes both ways, a gap counted lost, a number again
+    dropped, a datagram without the marker not taken"""
+    bd = os.path.join(d, 'bridge-udp'); os.makedirs(bd, exist_ok=True)
+    m = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); m.bind(('127.0.0.1', 0)); mport = m.getsockname()[1]
+    t = socket.socket(); t.bind(('127.0.0.1', 0)); t.listen(1); tport = t.getsockname()[1]
+    bport = free_port()
+    rep = os.path.join(bd, 'bridge.json')
+    if os.path.exists(rep): os.remove(rep)
+    out = open(os.path.join(bd, 'bridge.txt'), 'w')
+    p = subprocess.Popen(PY + [os.path.join(BOOT, 'serlink_bridge.py'), '--tcp', '127.0.0.1:%d' % tport, '--bind', '127.0.0.1',
+                               '--port', str(bport), '--amiga', '127.0.0.1', '--amiga-port', str(mport), '--report', rep],
+                         stdout=out, stderr=subprocess.STDOUT)
+    try:
+        t.settimeout(15); c, _ = t.accept(); c.settimeout(5)
+        dg = lambda n, b: b'ASLK' + struct.pack('>I', n) + b
+        for x in (dg(0, b'hello '), dg(1, b'world'), dg(3, b'!'), dg(3, b'?'), b'XXXX\0\0\0\0junk'):
+            m.sendto(x, ('127.0.0.1', bport)); time.sleep(0.05)
+        got = b''
+        end = time.time() + 5
+        while len(got) < 12 and time.time() < end:
+            try: got += c.recv(100)
+            except socket.timeout: break
+        check(got == b'hello world!', 'Not bridged (UDP side): %r to the TCP port' % got)
+        data = bytes(random.Random(11).randrange(256) for _ in range(1500))
+        c.sendall(data)
+        back, seqs = b'', []
+        m.settimeout(5)
+        while len(back) < len(data):
+            try: x, _ = m.recvfrom(2048)
+            except socket.timeout: break
+            check(x[:4] == b'ASLK' and len(x) <= 8 + 512, 'Not a link datagram (UDP side): %r' % x[:16])
+            seqs.append(struct.unpack('>I', x[4:8])[0]); back += x[8:]
+        check(back == data and seqs == list(range(len(seqs))), 'Not bridged (UDP side): %d of 1500 bytes, numbers %s' % (len(back), seqs))
+        c.close()
+    finally:
+        p.send_signal(signal.SIGINT)
+        try: p.wait(10)
+        except subprocess.TimeoutExpired: p.kill(); p.wait()
+        out.close(); m.close(); t.close()
+    with open(rep) as f: r = json.load(f)
+    check((r['lost'], r['dropped'], r['not_taken'], r['bytes_in']) == (1, 1, 1, 12), 'Not counted (UDP side): %s' % r)
+    return len(seqs)
+
+
+def serlink_figures(r):
+    """one line of A's echo figures: median round trips by size, and the one-way time per byte from 1 to 512 bytes"""
+    e = r['echo']
+    per = (e[512][1] - e[1][1]) / 511 / 2
+    return ('echo medians %s us (1/8/64/512 bytes), one way %.1f ms for a byte, %+.1f us a byte more; 32 KB each way in %d ms'
+            % ('/'.join(str(e[n][1]) for n in (1, 8, 64, 512)), e[1][1] / 2000, per, r['ms_64k']))
 
 
 def t_camd(args, d):
