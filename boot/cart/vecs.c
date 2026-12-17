@@ -677,7 +677,12 @@ static u32 ci_lc = 1;                 /* COP1LC of the list the moves come from 
  * (COPER, its frame counter) never came and the game waited on a black screen. A write by the CPU is read again at
  * once, as before (ci_cw then differs from the cell). */
 static u32 ci_cw;
-#define COP_LC() (ci_cw && ci_cw == CRL(0x080) ? ci_lc : CRL(0x080))   /* the list the copper runs this frame */
+static __attribute__((noinline, optimize("Os"))) u32 cop_lc(void)       /* the list the copper runs this frame */
+{
+	u32 c = CRL(0x080);
+	return ci_cw && ci_cw == c ? ci_lc : c;
+}
+#define COP_LC() cop_lc()
 /* the frame (vbl_n) whose moves ci_next counts. A read can find the beam in the next frame before the tick has
  * ended this one (beam_live: the VIA clock since the tick); whichever comes first finishes the frame's moves and
  * starts the next frame's, once. Before, both did: the read set ci_next to 0 and the tick's end of the frame then
@@ -2531,7 +2536,7 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u16 c0, u
 	u16 sr;
 	if (!cl_n) return 0;
 	if (!mb_set || mbit_self != 1 || (rnd_band & 4)) { cl_s[cl_cur].ok = cl_s[cl_cur].sok = 0; return 0; }
-	k[0] = CRL(0x080); k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
+	k[0] = COP_LC(); k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
 	k[5] = (u32)(dm & 0x0300) | (u32)chip_set << 16; k[6] = (u32)frame_lines << 16 | beam_hcc;
 	for (i = 0; i < cl_n; i++)
 		for (j = 0; cl_s[i].ok && j < (int)cl_s[i].nr; j++) cl_look(cl_s[i].lo[j], cl_s[i].hi[j]);
@@ -2603,8 +2608,9 @@ static u32 copper_run(void)
 			if (reg == 0x082) c1 = (c1 & 0xFFFF0000) | b;
 			if (reg == 0x084) c2 = (c2 & 0xFFFF) | ((u32)b << 16);
 			if (reg == 0x086) c2 = (c2 & 0xFFFF0000) | b;
-			/* COP1LC and COP2LC as well: the registers keep what the list wrote (ci_cw) */
-			if ((reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x088)) && ci_n < ci_max) {
+			/* COP1LC as well: the register keeps what the list wrote, the next frame starts there (ci_cw); a MOVE to
+			 * COP2LC serves the list's own COPJMP2 (c2) and is not kept past the frame */
+			if ((reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x084)) && ci_n < ci_max) {
 				ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++;
 			}
 			if (reg == 0x100) c0 = b;
@@ -3118,16 +3124,15 @@ static u32 gfx_base;
  * on the Mac.card until then) followed the game's words at 4 to an unmapped address: the access fault went to the
  * program's handler (WHDLoad's), which ended the program and resumed the system without returning to the tick, so
  * in_render stayed set, no Amiga interrupt was dispatched again and the system hung in WaitTOF. */
-static u32 find_gfx(void)
+static __attribute__((noinline, optimize("Os"))) u32 find_gfx(void)
 {
 	u32 sys = *(volatile u32 *)4, n, k;
 	static const char nm[] = "graphics.library";
-	if (on0 || vbr_virt0 || !sys || (sys & 1) || !ram_addr(sys) || !ram_addr(sys + 392) || *(volatile u32 *)(sys + 38) != ~sys) return 0;
-	for (n = *(volatile u32 *)(sys + 378), k = 0; k < 256 && n && !(n & 1) && ram_addr(n) && ram_addr(n + 13) && *(volatile u32 *)n;
-	     n = *(volatile u32 *)n, k++) {
+	if (on0 || vbr_virt0 || !sys || (sys & 1) || !vecs_ram_addr(sys) || *(volatile u32 *)(sys + 38) != ~sys) return 0;
+	for (n = *(volatile u32 *)(sys + 378), k = 0; k < 256 && !(n & 1) && vecs_ram_addr(n) && *(volatile u32 *)n; n = *(volatile u32 *)n, k++) {
 		const char *s = *(const char *volatile *)(n + 10);
 		int i;
-		if (!s || !ram_addr((u32)s) || !ram_addr((u32)s + sizeof nm)) continue;
+		if (!vecs_ram_addr((u32)s)) continue;
 		for (i = 0; nm[i] && s[i] == nm[i]; i++) ;
 		if (!nm[i] && !s[i]) return n;
 	}
