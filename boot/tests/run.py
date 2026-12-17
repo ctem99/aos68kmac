@@ -536,15 +536,18 @@ def menu_button(q, timeout=60, what=''):
     countdown: the menu was now and then not opened under host load)"""
     check(q.wait_log(r'taking over', timeout), 'Not reached: stage 2 countdown' + what)
     q.mouse_button(1)
-    check(q.wait_log(r'\[vecs\] Mac mouse button held at takeover', 60), 'Not held at the takeover: the mouse button' + what)
+    m = q.wait_log(r'\[vecs\] Mac mouse button held at takeover', 60)
+    check(m, 'Not held at the takeover: the mouse button' + what)
+    return m
 
 
 def t_menu(args, d):
     hdf = prep_hdf(args, d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('menu', d, rom_args(hdf)) as q:
-        menu_button(q)
-        n = len(q.log())
+        # the menu's lines from the button's line on, not from the log's length when the wait for it returned: the
+        # menu module line can be in by then (menu at --chip 8, a load of 60: "Not loaded: menu module" twice)
+        n = menu_button(q).end()
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         check(q.wait_log(r'\[bootmenu\] menu module: \d+ bytes from block \d+\n', 5, start=n), 'Not loaded: menu module')
         # capability table (caps.h): stage 2's part (Quadra 800: machine 35, 68040 with FPU and MMU, EASC,
