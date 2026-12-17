@@ -113,8 +113,8 @@ table", at address 0 as on a 68000.
   mmu_enable sets bit 1 of that cell.
 - Modified pages, one owner for the M bits (cart/chip.c mb_take; analysis/possibilities.md CN8): the 68040 sets M
   in a page descriptor at the first write through the page, and a user that cleared M itself took it from every
-  other user of the page. Each user (vecs.h MBU_*: the renderer, the diagnostic table's collector, rtg_shadow; ids
-  3-7 free) has a bitmap over the collector's regions, kept as a byte per page with a bit per user, in exec memory
+  other user of the page. Each user (vecs.h MBU_*: the renderer, the diagnostic table's collector, rtg_shadow, the
+  copper list reuse, the idle frames' sprite pages, the save states; ids 6-7 free) has a bitmap over the collector's regions, kept as a byte per page with a bit per user, in exec memory
   (vecs.c mb_alloc at resident init, MEMF_PUBLIC; "[vecs] M-bit collector: <n> bytes" on the console): chip RAM
   with its mirrors below 2 MB (512 bytes at 2 MB of chip RAM, 2048 at 8 MB) and the Picasso96 board memory in
   system RAM (a byte per 4 KB), with a pointer per 256 KB of chip RAM to its page table, taken once (mb_tables).
@@ -521,6 +521,77 @@ right after the tick). CIA-B's TOD carries every 256 lines
 Not covered: WHDLoad without these options; WHDLoad's MMU features (Snoop, memory protection,
 ChipNoCache); programs that poll the beam with interrupts masked without setting VBR 0; programs
 other than WHDLoad that set VBR 0 themselves and keep code or their supervisor stack in page 0.
+
+### Save states
+
+Under WHDLoad (cart/sav.c; analysis/possibilities.md CN7): a save state of the installed program in a RAM slot, while
+the takeover lasts. Loading a state back is not there yet: the slot is written only.
+
+- The memory: when WHDLoad starts (cart/vbr.c rec_cmd_start before dos RunCommand of a command whose name ends in
+  "WHDLoad", rec_task_start before exec AddTask of a task so named: its start from Workbench) half of the largest free
+  fast RAM chunk, at least 1 MB, is taken with exec AllocMem ("[sav] kept for save states: <n> bytes at $<a>") and
+  given back with FreeMem when that command returns or that task ends (rec_cmd_end, rec_task_end). At its start
+  WHDLoad has not loaded yet: with Preload it then takes the largest free block left as its write cache (WHDLoad
+  20.1 Docs/History.txt 273-279: "WHDLoad will then allocate the largest free memory block remaining"), so at the
+  takeover nothing is free to take: Turrican 2 with PRELOAD in qemu with 64 MB left 49,152 bytes free in the region
+  above 16 MB. With 64 MB in qemu 26,877,952 bytes are kept. Less than 1 MB free at WHDLoad's start: no save states
+  for that run.
+- The takeover (cart/vbr.c virt_on: WHDLoad's MOVEC to VBR with 0, rerouted, or the tick that finds VBR 0) takes the
+  baseline into the kept memory: every page of exec's memory regions (ExecBase MemList) that no free chunk covers
+  whole, chip RAM from address 0 (the vectors and the system's area below the chip region), less the pages that the
+  cartridge took from exec for itself (vecs.c exec_alloc: the renderer's tables, the M-bit collector; own_add) and
+  the kept memory. A page of zeros is a bit in the baseline, any other page is copied: WHDLoad's write cache is pages
+  of zeros until it caches a file (Turrican 2: 7,796 baseline pages, 474 copied; bench/vbrtest: 284 pages, 149
+  copied). Free memory is not kept: WHDLoad allocates the installed program's memory before it takes over, and DOS
+  and SCSI are idle while the program runs. The rest of the kept memory is the RAM slot (a page and a table long per
+  page it can hold). The return (MOVEC of another value to VBR) ends both; the next takeover of the same WHDLoad run
+  takes a new baseline. A run list longer than 1024 runs or a baseline larger than the kept memory: "[sav] no room
+  for save states: ..." and no save states for that takeover.
+- Pages written since the takeover: the 68040's M bits through the M-bit collector ("Modified pages" above, user
+  MBU_SAV): chip RAM in its region (below 2 MB of chip RAM also the mirrors, each counted for its chip RAM page), the
+  fast RAM pages in a region of their own (chip.c mb_xr, its bytes in the baseline block, set from the takeover to
+  the return: no memory taken at boot). A page once written stays in the baseline's bitmap: each save holds every
+  page written since the takeover, and the baseline the others. Page 0 is in every save: the cartridge writes the
+  guarded vectors through its alias $DFA000 (vbr.c vbr_low_w), whose descriptor takes the M bit.
+- The save key: Command-Control-S (cart/adb.c; the S press and its release do not reach the Amiga's keyboard). The
+  next VIA1 tick that interrupted the program saves (cart.S l6_handler after the tick's work, sav.c sav_take): not
+  the cartridge's code ($F00000-$F7FFFF), not a tick nested on the interrupt stack, a format 0 frame; a tick that
+  finds none of that leaves it to the next one, for at most 4000 ticks (about 1 s). Console: "[sav] baseline: <n>
+  pages in <r> runs, <c> copied, at $<baseline>, slot $<slot> for <k> pages" at the takeover, "[sav] saved <k>: <n> pages, <bytes> bytes, PC
+  $<pc>" at a save, "[sav] nothing saved: no WHDLoad takeover going on" outside one.
+- Not covered: an OS swap of WHDLoad (its MOVEC back to the system's table and then 0 again: file loads without
+  Preload) ends the takeover for the cartridge, so the slot goes and the next MOVEC with 0 takes a new baseline; a
+  program on the real VBR 0 (not WHDLoad); the Picasso96 board memory.
+
+The format (all values big-endian; offsets from the block's start, which is page aligned):
+
+- The baseline block: 'AOSB', version 1, size (bytes to the end of its last page), runs, pages, the bitmap's offset,
+  the pages' offset, the collector's fast RAM region (first page, pages, its bytes' offset), the zero bitmap's
+  offset, the pages copied, 4 longs reserved (64 bytes); then the runs, a long pair each (first page's address,
+  pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
+  in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the
+  pages' offset the pages not zero, in run order.
+- The RAM slot: 'AOSS', version 1, size (bytes to the end of the last page it holds), saves since the takeover, the
+  VIA1 tick count (diag.h D_TICKS) and the 50 Hz count at this save, the first part's offset, the number of parts,
+  the page table's offset, pages held, the pages' offset (page aligned), pages it can hold, 4 longs reserved (64
+  bytes); then the parts; the page table, a long per page held (its address); the pages, 4 KB each, in the table's
+  order.
+- A part: id (byte), flags (byte; bit 0: it changes with time alone, as a running timer or the beam), bytes (word),
+  the address it was read from in this build (long), then its bytes, padded to a multiple of 4:
+
+| Id | Part | Bytes |
+|---|---|---|
+| $01 | CPU: D0-D7, A0-A6, A7 (the stack the program was on: the supervisor stack above the tick's frame, or USP), SR in the high word and the frame's format/vector word, PC, USP, ISP (the supervisor stack above the tick's frame), MSP, VBR as the program sees it (0), CACR, SFC, DFC | 100 |
+| $02 | FPU: FPCR, FPSR, FPIAR, FP0-FP7 (96-bit extended, 12 bytes each), from byte 108 the FSAVE frame (up to 100 bytes, the 68040's busy frame; a first byte 0 is the null frame, the registers then 0) | 212 |
+| $10 | the custom chip cells $DFF000-$DFF1FF: every register as last written (write-only ones included) or set by the port | 512 |
+| $11, $12 | CIA-A and CIA-B registers 0-15, as their cells hold them | 16 each |
+| $20-$25 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented | |
+| $30-$41 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt, age) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, last ICR writes, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder | |
+| $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
+| $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
+
+The blitter has no part: a blit runs whole at its BLTSIZE or BLTSIZH write (cart/chip.c), so none is in flight at
+a tick, and its registers are cells.
 
 ## 68000 compatibility
 

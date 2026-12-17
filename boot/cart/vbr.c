@@ -222,6 +222,7 @@ static void virt_on(u32 anchor)
 	low_open();
 	custom_rmode(1);
 	rec_take(1, anchor);
+	sav_base();                                      /* the save states' baseline (sav.c) */
 }
 /* VBR is 0 (a MOVEC not patched yet); anchor: an address in the code that set it. 1 when the
  * program now runs on the virtual VBR 0, with VBR on vbr_tab. */
@@ -252,7 +253,7 @@ void vbr_movec(u32 *regs)
 		v = rn < 15 ? regs[rn] : frame + 8;
 		if (!v) { if (!vbr_virt0) virt_on(pc); }
 		else {
-			if (vbr_virt0) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); }
+			if (vbr_virt0) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); sav_end(); }
 			if (v != (u32)vbr_tab) __asm__ volatile("movec %0, %%vbr" :: "d"(v));   /* adopted by the next tick */
 		}
 	}
@@ -470,6 +471,8 @@ COLD void rec_take(int on, u32 anchor)
  * more gets the value it had before the first one (rs_base). A takeover on top (rec_take) keeps the values these left
  * and puts them back at its return. All under Forbid (the table, which LoadRecords swaps under Forbid too). */
 #define RS_MAX 8
+#define RS_NONE 0xFFFFFFFFu                     /* rec_cmd_start's token for WHDLoad without a record */
+COLD void rec_end(u32 tok);
 #define RS_N   5
 static const u16 rs_ids[RS_N] = { D_RENDER_DIV, D_PAULA_LEVEL, D_MOVE16, D_JOY_ON, D_JOY_LAYOUT };
 static struct { u32 owner, tok; u8 has, val[RS_N]; } rs_p[RS_MAX];
@@ -512,7 +515,7 @@ static COLD u32 rs_start(u32 owner, const char *k, const char *how)
 				n++;
 			}
 	if (rs_p[rs_n].has) {
-		if (!++rs_tok) rs_tok = 1;
+		if (!++rs_tok || rs_tok == RS_NONE) rs_tok = 1;
 		tok = rs_p[rs_n].tok = rs_tok;
 		rs_p[rs_n++].owner = owner;
 		rs_apply();
@@ -540,20 +543,29 @@ static COLD void rs_end(u32 tok, u32 owner)
 COLD u32 rec_cmd_start(u32 args)
 {
 	char k[RC_KEY];
-	u32 t, tok = 0;
-	if (!rec_tab) return 0;
-	rs_forbid(1);
-	t = this_task();
-	if (rec_key(k, 0, t, args)) tok = rs_start(t, k, " settings at the command's start\n");
-	rs_forbid(0);
-	return tok;
+	u32 t = this_task(), tok = 0, w = task_whd(t);
+	if (w) sav_hold(t);                              /* WHDLoad: memory for the save states (sav.c) */
+	if (rec_tab) {
+		rs_forbid(1);
+		if (rec_key(k, 0, t, args)) tok = rs_start(t, k, " settings at the command's start\n");
+		rs_forbid(0);
+	}
+	return tok ? tok : w ? RS_NONE : 0;
+}
+/* cart.S runcmd_hook, after RunCommand when rec_cmd_start gave a token (RS_NONE: WHDLoad without a record) */
+COLD void rec_cmd_end(u32 tok)
+{
+	sav_drop(this_task());
+	if (tok != RS_NONE) rec_end(tok);
 }
 /* cart.S addtask_hook, before AddTask: t the new task; the token */
 COLD u32 rec_task_start(u32 t)
 {
 	char k[RC_KEY];
 	u32 s, n = 0, tok = 0;
-	if (!rec_tab || !vecs_ram_addr(t)) return 0;
+	if (!vecs_ram_addr(t)) return 0;
+	if (task_whd(t)) sav_hold(t);                    /* WHDLoad from Workbench: its process (sav.c) */
+	if (!rec_tab) return 0;
 	rs_forbid(1);
 	s = *(volatile u32 *)(t + 10);
 	if (s && vecs_ram_addr(s)) {
@@ -573,6 +585,7 @@ COLD void rec_end(u32 tok)
 /* cart.S remtask_hook, before RemTask: t the task (0: the running one) */
 COLD void rec_task_end(u32 t)
 {
+	sav_drop(t ? t : this_task());
 	if (!rs_n) return;
 	rs_forbid(1);
 	rs_end(0, t ? t : this_task());
