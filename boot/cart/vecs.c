@@ -672,6 +672,20 @@ struct cim { u16 line, reg; u32 at; };   /* the line, the register, the address 
 static struct cim *ci;                   /* none (ci_max 0) before rnd_alloc: the list is not read then (copper_run) */
 static int ci_n, ci_next, ci_max;
 static u32 ci_lc = 1;                 /* COP1LC of the list the moves come from (1: none parsed) */
+/* COP1LC as a move of the copper itself left it this frame (0: none). The copper starts at COP1LC at the vertical
+ * blank and a write to it takes effect there ([HRM] hard_2 "About Copper restart": "At the start of each vertical
+ * blanking interval, COP1LC is automatically used to start the program counter"): the frame keeps the list it began with (ci_lc), the new one runs from the
+ * next frame. Turrican 2 starts its display with a list of MOVE COP1LC (its display list), MOVE COLOR00 and the end;
+ * read again at once, the frame and every frame after ran that short list, the display list's MOVE $8010,INTREQ
+ * (COPER, its frame counter) never came and the game waited on a black screen. A write by the CPU is read again at
+ * once, as before (ci_cw then differs from the cell). */
+static u32 ci_cw;
+static __attribute__((noinline, optimize("Os"))) u32 cop_lc(void)       /* the list the copper runs this frame */
+{
+	u32 c = CRL(0x080);
+	return ci_cw && ci_cw == c ? ci_lc : c;
+}
+#define COP_LC() cop_lc()
 /* the frame (vbl_n) whose moves ci_next counts. A read can find the beam in the next frame before the tick has
  * ended this one (beam_live: the VIA clock since the tick); whichever comes first finishes the frame's moves and
  * starts the next frame's, once. Before, both did: the read set ci_next to 0 and the tick's end of the frame then
@@ -687,7 +701,11 @@ static void ci_apply(u32 v)
 		if ((*(volatile u16 *)(m->at - 2) & 0x1FF) != r) continue;   /* no longer this move */
 		w = *(volatile u16 *)m->at;
 		if (r < 0x080 && !chip_ecs && !(CR(0x02E) & 2)) continue;   /* the blitter on OCS: CDANG */
-		if (r != 0x09C) { custom_write(r, w); continue; }      /* as a CPU write */
+		if (r != 0x09C) {                                      /* as a CPU write */
+			custom_write(r, w);
+			if (r == 0x080 || r == 0x082) ci_cw = CRL(0x080);   /* the next frame's list */
+			continue;
+		}
 		intreq = (w & 0x8000) ? (u16)(intreq | (w & 0x7FFF)) : (u16)(intreq & ~w);
 		any = 1;
 	}
@@ -715,8 +733,8 @@ void beam_live(void)
 	while (v >= frame_lines) { v -= frame_lines; f++; }
 	CW(0x004) = (u16)((CR(0x004) & 0xFFF8) | ((v >> 8) & 7));
 	CW(0x006) = (u16)((v << 8) | ((acc - n * beam_lq) * beam_hcc / beam_lq));
-	if (f != ci_frame) { ci_apply(frame_lines - 1u); ci_next = 0; ci_frame = f; }   /* a new frame: the list runs again */
-	if (!in_render && ci_lc != CRL(0x080)) copper_run();
+	if (f != ci_frame) { ci_apply(frame_lines - 1u); ci_next = 0; ci_frame = f; ci_cw = 0; }   /* a new frame: the list runs again */
+	if (!in_render && ci_lc != COP_LC()) copper_run();
 	ci_apply(v);
 }
 
@@ -959,7 +977,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * the frames of the fixed PAL beam, else VIA time (312 x 50 = 15600 VIA clocks) */
 		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15600) { rt_acc -= 15600; frames_c++; } }
 		while (vpos_c >= frame_lines) {
-			if (ci_frame == vbl_n) { ci_apply(frame_lines - 1u); ci_next = 0; ci_frame = vbl_n + 1; }   /* the rest of the frame's moves, unless a read did it */
+			if (ci_frame == vbl_n) { ci_apply(frame_lines - 1u); ci_next = 0; ci_frame = vbl_n + 1; ci_cw = 0; }   /* the rest of the frame's moves, unless a read did it */
 			vpos_c -= frame_lines;
 			if (beam_pal) frames_c++;
 			lof = (on0 && (CR(0x100) & 4)) ? (u16)(lof ^ 0x8000) : 0x8000;
@@ -969,7 +987,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			if (++vbl_n % render_div == 0) render = 1;
 		}
 		/* a frame begun with another list (COP1LC): its moves from the frame's start, not the last list's */
-		if (vbl_n != vb0 && ci_lc != CRL(0x080) && !in_render) copper_run();
+		if (vbl_n != vb0 && ci_lc != COP_LC() && !in_render) copper_run();
 		ci_apply(vpos_c);
 		if (render) {
 			if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
@@ -1709,8 +1727,7 @@ static void put_name(u32 task)
 u32 exc_report(u32 frame)
 {
 	u16 sr = *(volatile u16 *)frame, fv = *(volatile u16 *)(frame + 6);
-	u32 pc = *(volatile u32 *)(frame + 2), v = (fv & 0xfff) >> 2;
-	/* the level 7 autovector (the interrupt button, or a source without a documented level): counted, passed on */
+	u32 pc = *(volatile u32 *)(frame + 2), v = (fv & 0xfff) >> 2;	/* the level 7 autovector (the interrupt button, or a source without a documented level): counted, passed on */
 	if (v == 31) { irq_unexp[7]++; return m68k_handler(31); }
 	if (v == 24) irq_unexp[0]++;
 	{
@@ -2525,7 +2542,7 @@ static __attribute__((noinline, optimize("Os"))) int cl_look(u32 lo, u32 hi)
  * signatures emptied); 0: no reuse */
 static u32 cl_k[CL_K];                          /* the key of the list being read (cl_pick, cl_kept) */
 static u8 cl_hit;                               /* cl_pick gave a kept list: copper_run reads none (vecs_render "Idle frames") */
-static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
+static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
 {
 	struct cslot *s = 0;
 	u32 *const k = cl_k;
@@ -2534,7 +2551,7 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u16 c0, u
 	cl_hit = 0;
 	if (!cl_n) return 0;
 	if (!mb_set || mbit_self != 1 || (rnd_band & 4)) { cl_s[cl_cur].ok = cl_s[cl_cur].sok = 0; return 0; }
-	k[0] = CRL(0x080); k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
+	k[0] = lc; k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
 	k[5] = (u32)(dm & 0x0300) | (u32)chip_set << 16; k[6] = (u32)frame_lines << 16 | beam_hcc;
 	for (i = 0; i < cl_n; i++)
 		for (j = 0; cl_s[i].ok && j < (int)cl_s[i].nr; j++) cl_look(cl_s[i].lo[j], cl_s[i].hi[j]);
@@ -2570,13 +2587,13 @@ static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u
 
 static u32 copper_run(void)
 {
-	u32 pc = CRL(0x080) & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines;
+	u32 lc = COP_LC(), pc = lc & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines;
 	u16 line = 0, c0 = CR(0x100), fm = CR(0x1FC), ds = CR(0x092), de = CR(0x094), ws = CR(0x08E), we = CR(0x090), dm = dmacon;
 	const struct cop_ln *L;
 	struct cev *ev;
 	struct cslot *s = 0;
 	if (!ev_buf) return 0;                      /* before rnd_alloc */
-	if ((s = cl_pick(c0, fm, ds, de, ws, we, dm)) && s->ok) return s->n;     /* the list kept (Copper list reuse) */
+	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm)) && s->ok) return s->n;     /* the list kept (Copper list reuse) */
 	cl_rs = pc;
 	ev = ev_buf;
 	/* sl: copper cycles of the line gone; L: the line's figures (cop_lines) */
@@ -2584,8 +2601,8 @@ static u32 copper_run(void)
 	cop_lines(c0, fm, ds, de, ws, we, dm);
 	COP_L();
 	/* the same list as before keeps the frame's progress (its earlier moves were applied already) */
-	if (ci_lc != CRL(0x080)) ci_next = 0;
-	ci_n = 0; ci_lc = CRL(0x080);
+	if (ci_lc != lc) ci_next = 0;
+	ci_n = 0; ci_lc = lc;
 	while (steps++ < 20000 && n < ev_max && pc && pc <= chip_mask) {
 		u16 a = *(volatile u16 *)pc, b = *(volatile u16 *)(pc + 2);
 		pc += 4;
@@ -2606,7 +2623,9 @@ static u32 copper_run(void)
 			if (reg == 0x082) c1 = (c1 & 0xFFFF0000) | b;
 			if (reg == 0x084) c2 = (c2 & 0xFFFF) | ((u32)b << 16);
 			if (reg == 0x086) c2 = (c2 & 0xFFFF0000) | b;
-			if ((reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x080)) && ci_n < ci_max) {
+			/* COP1LC as well: the register keeps what the list wrote, the next frame starts there (ci_cw); a MOVE to
+			 * COP2LC serves the list's own COPJMP2 (c2) and is not kept past the frame */
+			if ((reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x084)) && ci_n < ci_max) {
 				ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++;
 			}
 			if (reg == 0x100) c0 = b;
@@ -3117,13 +3136,17 @@ static u32 gfx_base;
  * address 4 during its takeover, and reading LibList through it faulted in the render ($F000017B, IPL 3); the
  * fault went to the program's vector at VBR 0, WHDLoad quit on it and the tick was never finished (in_tick and
  * in_render left set: no Amiga interrupt dispatched again). So ExecBase counts only in RAM with its complement
- * (exec/execbase.h ChkBase, offset 38), and each node and name only in RAM. */
-static u32 find_gfx(void)
+ * (exec/execbase.h ChkBase, offset 38; exec's Alert checks it so, v40_src/kickstart/exec/alert.asm 279-285), and each
+ * node and name only in RAM, the walk at most 256 nodes; and there is no search during a takeover (on0, vbr_virt0),
+ * where location 4 and the lists are the program's memory. Turrican 2 after a fast boot met it: the Workbench on the
+ * Mac.card had left no render to find GfxBase before its takeover, the first search ran in it, WHDLoad quit at once
+ * and the system hung in WaitTOF (analysis/whdload-rounds.md). */
+static __attribute__((noinline, optimize("Os"))) u32 find_gfx(void)
 {
 	u32 sys = *(volatile u32 *)4, n, k;
 	static const char nm[] = "graphics.library";
-	if (!sys || !vecs_ram_addr(sys) || *(volatile u32 *)(sys + 38) != ~sys) return 0;
-	for (n = *(volatile u32 *)(sys + 378), k = 0; k < 256 && n && vecs_ram_addr(n) && *(volatile u32 *)n; n = *(volatile u32 *)n, k++) {
+	if (on0 || vbr_virt0 || !sys || (sys & 1) || !vecs_ram_addr(sys) || *(volatile u32 *)(sys + 38) != ~sys) return 0;
+	for (n = *(volatile u32 *)(sys + 378), k = 0; k < 256 && !(n & 1) && vecs_ram_addr(n) && *(volatile u32 *)n; n = *(volatile u32 *)n, k++) {
 		const char *s = *(const char *volatile *)(n + 10);
 		int i;
 		if (!s || !vecs_ram_addr((u32)s)) continue;
@@ -3240,7 +3263,7 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
  *   PF2OF      dual playfield colour offset (dpf_map).
  * Not done: BSCAN2/SSCAN2, border blank, programmable beam. */
 /* renderer decisions of the last frame (file scope for the diagnostic table, diag.h) */
-static u32 lastcop, lastc2, lastcon, lastn;
+static u32 lastcop, lastc2, lastcon, lastn, lastcop_b;   /* lastcop_b: the list before lastcop */
 static int last_direct = -1, s_firstp, s_lastp, s_ham, s_multi, s_xm, pal_ehb;
 static u32 xm_k0;                           /* the frame scan: the first move after the first display line, */
 static u16 xm_c2, xm_c3;                    /* BPLCON2 and BPLCON3 there (xm_build) */
@@ -3655,7 +3678,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u8 *raw = (u8 *)raw32;
 	static u32 last_ssig, scan_ssig;
 	static int rec_ok, lr_cur, lmap[6];        /* Scrolling (scr_move): records of the last recorded frame, which; its row mapping */
-	u32 nev, e = 0, y, p, i, cop = CRL(0x080), pt[8], sig = 2166136261u, esig = 2166136261u, ssig, kk = 0;
+	u32 nev, e = 0, y, p, i, cop = COP_LC(), pt[8], sig = 2166136261u, esig = 2166136261u, ssig, kk = 0;
 	u32 dlo[32], dhi[32], bgpx;
 	const u32 *lp;
 	struct lrec *lw;
@@ -3732,12 +3755,14 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		while (k < nev && ev[k].line < 0x20) { t[ev[k].reg >> 1] = ev[k].val; k++; }
 		{
 			u16 bplcon0 = t[0x100 >> 1], bg = t[0x180 >> 1];
-			if (cop != lastcop || cop_c2 != lastc2 || bplcon0 != lastcon || (nev != lastn && (renders & 63) == 0)) {
+			/* two lists in turn (each a frame, a list's MOVE COP1LC to the other: Turrican 2 in play) said once each */
+			if ((cop != lastcop && cop != lastcop_b) || cop_c2 != lastc2 || bplcon0 != lastcon || (nev != lastn && (renders & 63) == 0)) {
 				puts_("[vecs] frame "); hex(frames_c, 6); puts_(" cop "); hex(cop, 8); puts_(" cop2 "); hex(cop_c2, 8);
 				puts_(" moves "); hex(nev, 3); puts_(" bplcon0 "); hex(bplcon0, 4);
 				puts_(" diw "); hex(t[0x8E >> 1], 4); puts_("/"); hex(t[0x90 >> 1], 4); puts_("/"); hex(t[0x1E4 >> 1], 4);
 				puts_(" col0 "); hex(bg, 4); puts_(" blits "); hex(blits_c, 5); puts_("\n");
 			}
+			if (cop != lastcop) lastcop_b = lastcop;
 			lastcop = cop; lastc2 = cop_c2; lastcon = bplcon0; lastn = nev;
 		}
 	}
