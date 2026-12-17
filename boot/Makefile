@@ -543,6 +543,16 @@ out/cputest: bench/cputest.c bench/mkhunk.py stage2.ld out/cputest.cmd | out
 	$(PY) bench/mkhunk.py out/cputest.bin $@
 .PHONY: cputest
 
+# bench/p96ptr: the pointer on an RTG Workbench, for tests/run.py p96sprite (run it from S:User-Startup)
+p96ptr: out/p96ptr
+out/p96ptr: CF = -mpcrel -fomit-frame-pointer
+out/p96ptr: bench/p96ptr.c bench/mkhunk.py stage2.ld out/p96ptr.cmd | out
+	$(CCMD) $(DEP) -c bench/p96ptr.c -o out/p96ptr.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/p96ptr.elf out/p96ptr.o
+	$(CHKBIN) out/p96ptr.elf
+	$(OBJCOPY) -O binary out/p96ptr.elf out/p96ptr.bin
+	$(PY) bench/mkhunk.py out/p96ptr.bin $@
+.PHONY: p96ptr
 # bench/p96swap: Picasso96 screens beyond the board memory (run it from S:User-Startup)
 p96swap: out/p96swap
 out/p96swap: CF = -mpcrel -fomit-frame-pointer
