@@ -18,7 +18,8 @@
  *   parts (D_RND_COPCLK, D_RND_BANDCLK, D_RND_BANDROWS): the copper run and the signatures, and the rolling
  *   band (every 64th line redrawn each frame; 0 rows when the renderer reads the M bits, analysis/gap-plan.md G3b)
  *   with its rows, and the render's parts without the interrupts nested in it (D_RND_PART, D_RND_PARTN; rnd_parts,
- *   analysis/possibilities.md CN4): of the median group, the line loop's parts too from a make RNDLAPS=1 build. On the lores screen last: the frames until a change drawn by the CPU into a bitplane shows on the
+ *   analysis/possibilities.md CN4): of the median group, the line loop's parts too from a make RNDLAPS=1 build (whose
+ *   unchanged frames go through their lines: the extension's idle frames off for them, bit 3 of D_RND_BAND). On the lores screen last: the frames until a change drawn by the CPU into a bitplane shows on the
  *   Mac screen (cpu_shown); both also with the extension's rolling band cell set (diag.h D_RND_BAND: the A/B of G3b).
  *   A full frame also with the extension's MOVE16 cell set (diag.h D_MOVE16: the A/B of G8, rows copied and filled by
  *   longs instead of MOVE16 lines; Mac.card's fill and copy below likewise).
@@ -677,6 +678,10 @@ static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 		/* the unchanged and the moved frames in three groups each, the median group as the value: a
 		 * frame that takes other work (a nested interrupt's, a full redraw) stays in one group */
 		u32 groups = k < 2 ? 3 : 1, per = (k ? 24u : 12u) / groups, g, gv[3], ng = 0, n = 0, rows = 0;
+		/* a build that clocks the line loop's parts (make RNDLAPS=1): the unchanged frames go through their lines, with
+		 * the extension's idle frames off (bit 3 of D_RND_BAND; cart/vecs.c "Idle frames" skips the loop) */
+		u32 lps = !k && dx_addr(D_RND_LPARTS);
+		if (lps) { band_on(8); GFX(-270); }
 		for (g = 0; g < groups; g++) {
 			struct rc a, b;
 			u32 gn, gclk;
@@ -707,6 +712,7 @@ static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 			 * it then shows (chunky-to-planar games) costs the renderer per frame */
 			if (k == 1 && gn) fv[nf++] = gclk / gn;
 		}
+		if (lps) band_on(0);
 		if (!n) { notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NORENDER), T(nm)); break; }
 		if (!k) {
 			unch = median(gv, ng); P(S_SP_RND, T(nm), T(kind[k]), c2us(unch), T(S_SPU_US_R));
