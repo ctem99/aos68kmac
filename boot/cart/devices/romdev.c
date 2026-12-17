@@ -26,6 +26,8 @@ static const char *const hidden[] = {
 	"scsi.device",              /* the A600/A1200/A4000 IDE (Gayle) driver; disks: macscsi.device (cart/scsi.c) */
 	"card.resource",            /* PCMCIA (Gayle) */
 	"carddisk.device",          /* PCMCIA memory cards, through card.resource */
+	"A4000 bonus",              /* 40.068 A4000: Ramsey's page and burst mode ($DE0003, $DE0043), set from code copied to
+	                             * chip RAM that reads and writes $07F7FFF0-$07F7FFFF */
 	/* serial.device and parallel.device are disk modules in 3.1 (DEVS:): the cartridge residents of
 	 * the same name are simply found first. Not replaced, fine on the virtual chips or absent
 	 * hardware: see the report/README list. */
