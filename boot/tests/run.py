@@ -189,7 +189,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              (a band of its 52 lines at the top, its text read back), no 68040.library loaded; the Workbench up in both runs, no Alert or exception
   speed      bench with qemu -icount: HWProbe SPEED (tick, trapped writes, blitter, exceptions, flushes,
              VIA, renderer per mode, Mac.card, macscsi.device, Paula mixer per level, Workbench drag and
-             drawer, trapped writes per second, write forms (FORCE; all right), reads on VBR 0); every value within 15 % of tests/ref/speed.txt,
+             drawer, trapped writes and CIA writes per second (CIA: with their Kickstart sites), write forms (FORCE; all right), reads on VBR 0); every value within 15 % of tests/ref/speed.txt,
              the host-dependent ones of tests/ref/speed-<arch>.txt (--update-refs stores this run's);
              out/tests/speed/sites.txt: the trapped writes' sites (tests/sites.py)
   aros       rom: the public build's ROM, built without cart/ks.rom (make O=out/aros KSROM=rom/aros/aros-rom.bin):
@@ -2668,7 +2668,7 @@ def t_reboot(args, d):
         check('[bootmenu] menu module' not in q.log(), 'Loaded: menu module without the mouse button')
         # Kickstart's Line-A sites (analysis/gap-plan.md G5b, cart/vecs.c ks_aline): made at each start, their original
         # words put back first at the second (exec runs on its own Line-A handler until vecs_init); a ROM without
-        # tests/kssites.py tables (40.068 A4000 until its tables come) has none: 00 made and put back at both starts
+        # tests/kssites.py tables (the AROS ROM) has none: 00 made and put back at both starts
         made = re.findall(r'Kickstart writes made Line-A sites: (\S+)', q.log())
         back = re.findall(r'Line-A words put back: (\S+)', q.log())
         import kssites
