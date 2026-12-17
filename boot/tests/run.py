@@ -92,6 +92,11 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              option: Copy ALL CLONE both ways, Protect, Filenote, Rename, 600 random operations
              (bench/fstest STRESS); fsck_hfs, hfsutils and macfs/host/fstool on the image afterwards; the
              HFS+ back end (L:MacFileSystem.hfsplus) unloaded with its volume, and without the file no volume
+  netlog     bench: the network console through a DaynaPORT (scsi-daynaport, -netdev dgram) to boot/netlog.py
+             while bench/fstest LINES reads a CD in 64 KB pieces with a line after each: the text received
+             equals the console, no frame missing, nothing lost, the bus found held during the reads, the
+             status overlay's counters once a second; crash phase (rom): bench/crashtest's six crashes received
+             as crash records, each equal to its entry of Crash report.txt/.bin
   ghost      rom: faked capabilities (no serial port, no video chip; make S2FLAGS=-DCAPS_FAKE=...):
              Serial Options... ghosted, Picasso96 Enabled ghosted and its click refused, Disabled applied
   fullcheck  rom: Early Startup Control, Full Check..., Restart: the Mac restarts, the Mac part runs before
@@ -149,12 +154,15 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              copper WAITs past line 255 (VP at or below the line passed at once); a window whose stop
              lies below its start (DIWHIGH clears stop H8) open to the line's end; a sprite in such a
              window's closed part hidden, one in its open part shown; copper gradients of
-             192 colours shown exact (frame CLUT), of 512 through RGB332
+             192 colours shown exact (frame CLUT), of 512 through RGB332; a list rewritten in
+             place shows the change with COP1LC kept, also two lists switched every frame
   vbr0       bench: bench/vbrtest as C:WHDLoad: MOVEC VBR rerouted, VBR 0 virtual, a trap on a page-0 stack
   beam       bench: bench/beamtest: the programmable beam (BEAMCON0, HTOTAL, VTOTAL; cart/vecs.c beam_set): per
              phase (PAL; the 3.1 Multiscan driver's totals and its AA totals; VTOTAL 1100; the PAL bit clear,
              without and with LACE; PAL again) the lines of every frame by CIA-B TOD, the frame rate against
              timer.device's E-clock, VPOSR's highest line (V9, V10); a copper WAIT past line 312 raises COPER there
+  eclock     bench: bench/eclocktest: timer.device's ReadEClock called back to back for 3 s (task level, Forbid,
+             Disable() held 40-60 ms at a time): never back, within 2 % of CIA-A TOD and the VIA1 tick count
   copdma     bench: bench/copdma on OCS, ECS and AGA (qemu -append chipset=...): copper lists that start blits at
              lines 64 and 192 (BLTSIZE with COPCON CDANG clear and set, BLTSIZV/BLTSIZH): carried out at their
              lines where the chip set lets the copper reach the blitter, not at all where not; one that sets
@@ -185,8 +193,11 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              winning, the values before back as each ends; the takeover: bench/vbrtest as C:WHDLoad given a Slave
              that has a record, and as C:vbrtest (a command name that has one): the record's values in the cells
              during VBR 0, the start's after the return; a second LoadRecords from S:User-Startup replaces the table
+  whdload    bench: WHDLoad 20.1 with its requesters (no NoReq) from S:User-Startup for Turrican 3 and Zool 2
+             (WHDownload packages): the splash window on the Workbench screen opened for it = tests/ref/whdload_*
+             (title bar included), Return starts the game (takeover, chip set display), F10 back to the Workbench
 """
-import argparse, collections, hashlib, random, re, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
+import argparse, collections, hashlib, json, random, re, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -1713,7 +1724,11 @@ def t_windows(args, d):
     yellow across the screen; then one closed between $A1 and $C0 (DIWSTRT $2CC1, DIWSTOP $2CA1) with sprite 0 in
     the closed part (not shown, colour 0) and sprite 1 in the open part (red); then two copper gradients on colours 0 and 1 (analysis/gap-plan.md G6, vecs.c
     xm_build): 192 colours, each row of the Mac screen in its line's exact colours (the frame CLUT), and 512
-    colours, more than the CLUT holds: each row in its line's colours through the RGB332 CLUT"""
+    colours, more than the CLUT holds: each row in its line's colours through the RGB332 CLUT; then lists rewritten in
+    place between frames (vecs.c "Copper list reuse"): one with COP1LC kept, cyan then orange; two in one page switched
+    every frame, light blue, both rewritten, lime with the second left set; then idle frames (vecs.c "Idle frames"):
+    after unchanged frames a CPU write of COLOR01, of SPR2POS alone, of a DMA sprite's POS word in chip RAM, of DIWSTRT
+    with DDFSTRT, each shown"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'wintest'), 'c/wintest')], ['Run >NIL: wintest'])
     with Q.Qemu('windows', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[wintest\] shown', 150), 'Not shown: wintest display')
@@ -1769,10 +1784,46 @@ def t_windows(args, d):
                         if rgb(x, r) != want:
                             bad.append((x, r, l, rgb(x, r), want))
             check(not bad, 'Not shown: the %s in its %s colours: %d pixels unlike, first %s' % (name, 'RGB332' if over else 'exact', len(bad), bad[:4]))
+        # lists rewritten in place between frames (vecs.c "Copper list reuse"): one list, COP1LC kept; two lists in one
+        # page switched every frame, both rewritten, the second left set
+        mid = lambda v: 100 < v < 170
+        for tag, name, want, ok in ((r'\[wintest\] rewritten list\s', 'rewritten', 'cyan', lambda c: c[0] < 80 and c[1] > 180 and c[2] > 180),
+                                    (r'\[wintest\] rewritten list, changed', 'rewritten-changed', 'orange after the rewrite', lambda c: c[0] > 180 and mid(c[1]) and c[2] < 80),
+                                    (r'\[wintest\] two lists\s', 'two', 'light blue', lambda c: c[0] < 80 and mid(c[1]) and c[2] > 180),
+                                    (r'\[wintest\] two lists, changed', 'two-changed', 'lime after both were rewritten', lambda c: mid(c[0]) and c[1] > 180 and c[2] < 80)):
+            check(q.wait_log(tag, 30), 'Not shown: wintest %s' % name)
+            time.sleep(3)
+            w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
+            bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, 120), (540, 400)) if not ok(rgb(x, y))]
+            check(not bad, 'Not shown: the %s list in %s %s' % (name, want, bad))
+        # idle frames (cart/vecs.c "Idle frames"): a list of the plane pointer alone, the rest written by the CPU; each
+        # change a CPU write after frames that drew nothing. Sprite 2 (colour 21 red) at H $C1, then $121 (shown one lores
+        # pixel right of H); with sprite DMA on lines $80-$8F
+        isw = lambda c: min(c) > 180
+        ismag = lambda c: c[0] > 180 and c[1] < 80 and c[2] > 180
+        r88 = ((0x88 - 0x2C) * h // 256 + (0x89 - 0x2C) * h // 256) // 2
+        a, b = hx(0xC1 + 9), hx(0x121 + 9)
+        for tag, name, want in ((r'\[wintest\] idle\s', 'idle', [(320, 240, 'white', isw), (100, 120, 'white', isw), (540, 400, 'white', isw)]),
+                                (r'\[wintest\] idle colour', 'idle-colour', [(320, 240, 'magenta after COLOR01 was written', ismag), (540, 400, 'magenta', ismag)]),
+                                (r'\[wintest\] idle sprite\s', 'idle-sprite', [(a, 240, 'red (sprite 2 at H $C1)', isred), (b, 240, 'white', isw)]),
+                                (r'\[wintest\] idle sprite moved', 'idle-sprite-moved', [(a, 240, 'white (sprite 2 gone from H $C1)', isw),
+                                                                                        (b, 240, 'red (sprite 2 at H $121 after SPR2POS alone was written)', isred)]),
+                                (r'\[wintest\] idle sprite data\s', 'idle-sprite-data', [(a, r88, 'red (DMA sprite 2 at H $C1)', isred), (b, r88, 'white', isw),
+                                                                                         (a, 240, 'white below the sprite', isw)]),
+                                (r'\[wintest\] idle sprite data moved', 'idle-sprite-data-moved', [(a, r88, 'white (DMA sprite 2 gone from H $C1)', isw),
+                                                                                                  (b, r88, 'red (DMA sprite 2 at H $121 after its POS word was written)', isred)]),
+                                (r'\[wintest\] idle window\s', 'idle-window', [(16, 240, 'white', isw), (320, 240, 'white', isw), (w - 16, 240, 'white', isw)]),
+                                (r'\[wintest\] idle window changed', 'idle-window-changed', [(16, 240, 'colour 0 left of the window from H $A1', is0),
+                                                                                            (320, 240, 'white', isw), (w - 16, 240, 'colour 0 right of the narrower window', is0)])):
+            check(q.wait_log(tag, 30), 'Not shown: wintest %s' % name)
+            time.sleep(3)
+            w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
+            bad = [(x, y, what, rgb(x, y)) for x, y, what, ok in want if not ok(rgb(x, y))]
+            check(not bad, 'Not shown: wintest %s %s' % (name, bad))
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown'
 
 
 def t_vbr0(args, d):
@@ -1797,6 +1848,76 @@ def t_vbr0(args, d):
         no_bad(q)
         use = istack_use(q)
     return 'MOVEC rerouted, VBR read 0, trap on a page-0 stack taken, A-line word passed on' + (', interrupt stack deepest %d bytes' % use if use is not None else '')
+
+
+WHDLOAD_LHA = os.environ.get('WHDLOAD_LHA', '/Volumes/osport/resources/soft/amigaos/m68k/WHDLoad/WHDLoad_20.1_usr.lha')
+WHDOWNLOAD = os.environ.get('WHDOWNLOAD', '/Volumes/osport/resources/soft/amigaos/m68k/WHDownload')
+WHD_GAMES = [('Turrican3', 'T/Turrican3_v1.5_2633.lha'), ('Zool2', 'Z/Zool2_v1.0_1111.lha')]   # analysis/gap-plan.md G9
+
+
+def whd_splash(img):
+    """pixels of WHDLoad's splash window (its blue, $5577AA with the Workbench palette) in the middle of the screen"""
+    w, h, px = img
+    return sum(1 for y in range(190, 290, 2) for x in range(190, 450, 2) if px[3 * (y * w + x):3 * (y * w + x) + 3] == b'\x55\x77\xaa')
+
+
+def t_whdload(args, d):
+    """WHDLoad 20.1 with its requesters (no NoReq) from S:User-Startup, before LoadWB, for Turrican 3 and Zool 2 (WHDownload
+    packages): its splash window opens the Workbench screen; SplashDelay=-1 keeps it open until answered. The screen
+    with the splash = tests/ref/whdload_<game>.ppm.gz, the title bar included (rtg.library re-placed the screen's
+    bitmap at its first display and filled it from a RAM copy it had never written: the title bar was old memory,
+    p96/card.c width_fit); Return answers it; the takeover (VBR 0 virtual) and the chip set display follow; F10 quits
+    and the Workbench screen comes back; no [alert]/[exc]"""
+    t = os.path.join(d, 'x')
+    os.makedirs(t, exist_ok=True)
+    sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad', 'WHDLoad/S/WHDLoad.prefs'])
+    whd = os.path.join(t, 'WHDLoad', 'C', 'WHDLoad')
+    pin = [s for p, s, _ in PIN.VOLUME if p == 'C/WHDLoad'][0]
+    check(PIN.sha256(whd) == pin, 'Not the pinned WHDLoad: %s' % whd)
+    hdf = prep_hdf(args, d, [(whd, 'c/WHDLoad'), (os.path.join(t, 'WHDLoad', 'S', 'WHDLoad.prefs'), 's/WHDLoad.prefs')])
+    sh([XDF, hdf, 'makedir', 'Games'])
+    for g, arc in WHD_GAMES:
+        sh(['lha', 'xqw=' + t, os.path.join(WHDOWNLOAD, arc)])
+        sh([XDF, hdf, 'write', os.path.join(t, g), 'Games/' + g])
+    sh(PY + [os.path.join(BOOT, 'amiga', 'whdload.py'), hdf])
+    res = []
+    for g, _ in WHD_GAMES:
+        gd = os.path.join(d, g)
+        os.makedirs(gd, exist_ok=True)
+        us = os.path.join(gd, 'User-Startup')
+        with open(us, 'w') as f: f.write('cd SYS:Games/%s\nWHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=-1\n' % (g, g))
+        subprocess.run([XDF, hdf, 'delete', 's/User-Startup'], capture_output=True)   # none on the test volume
+        sh([XDF, hdf, 'write', us, 's/User-Startup'])
+        with Q.Qemu('whdload', gd, bench_args(hdf), bios=False, console='A') as q:
+            end, n = time.time() + 150, 0
+            while time.time() < end and q.alive():
+                time.sleep(2)
+                n = whd_splash(q.screendump(os.path.join(gd, 'wait.ppm')))
+                if n > 1000: break
+            check(n > 1000, 'Not shown: the splash window of %s (%d of its pixels)' % (g, n))
+            time.sleep(2)
+            scr = screen_check(args, q, gd, 'whdload_' + g.lower(), top=0)
+            at = len(q.log())
+            q.sendkey('ret')
+            check(q.wait_log(r'\[vecs\] VBR 0 virtual', 60, start=at), 'Not taken over after Return: %s' % g)
+            check(q.wait_log(r'SetSwitch off', 5, start=at), 'Not switched to the chip set display: %s' % g)
+            end = time.time() + 40
+            while time.time() < end:                 # the game's first picture (a black screen until then)
+                time.sleep(2)
+                img = q.screendump(os.path.join(gd, 'game.ppm'))
+                if whd_splash(img) < 100 and Q.colours(img) > 4: break
+            check(whd_splash(img) < 100 and Q.colours(img) > 4, 'Not the game\'s picture after the takeover: %s (%d colours)' % (g, Q.colours(img)))
+            at, back = len(q.log()), None
+            for _ in range(3):                       # a key sent under a high host load can go missing (no ADB key event)
+                q.sendkey('f10', 300)
+                back = q.wait_log(r'SetSwitch on, restored bm', 30, start=at)
+                if back: break
+            check(back, 'Not back on the Workbench screen after F10: %s' % g)
+            time.sleep(3)
+            no_bad(q)
+        res.append('%s splash %s, game after Return, F10 back' % (g, scr))
+    os.remove(hdf)
+    return '; '.join(res)
 
 
 def t_beam(args, d):
@@ -1857,6 +1978,37 @@ def t_beam(args, d):
         time.sleep(2)
         no_bad(q)
     return '; '.join(out) + '; COPER at line 320 %d times (%d across frames)' % (cin, cx)
+
+
+def t_eclock(args, d):
+    """bench/eclocktest: timer.device's ReadEClock called back to back for 3 s of CIA-A TOD per phase (at task level, under
+    Forbid, and with Disable() held 40-60 ms at a time, below one CIA-A timer B period): never below the read before, and
+    the E-clock's seconds equal to CIA-A TOD's (50 Hz) and to the VIA1 tick count's (3916.8 Hz) within 2 %. timer.device
+    counts the E-clock in CIA-A timer B's interrupt ([V40] kickstart/timer/micro.asm EClock_Int); an interrupt pending at
+    an ENABLE that waited for the next VIA1 tick never came while the caller sat in ReadEClock's Disable() (cart.S
+    intena_on)"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'eclocktest'), 'c/eclocktest')], ['eclocktest'])
+    rx = r'\[eclocktest\] (\w+): reads (\d+), E-clock (\d+) of (\d+) Hz, TOD-A (\d+), ticks (\d+), backward (\d+), largest step (\d+)'
+    # qemu -icount as the beam test: virtual time from the instructions run, so a host busy with other qemu runs holds no
+    # tick back
+    with Q.Qemu('eclock', d, bench_args(hdf) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []), bios=False, console='A') as q:
+        check(q.wait_log(r'\[eclocktest\] done', 240), 'Not done: eclocktest')
+        log = q.log()
+        check('[eclocktest] no tick count' not in log, 'Not found: the tick count in the diagnostic table (diag.h D_TICKS)')
+        got = {m.group(1): [int(x) for x in m.groups()[1:]] for m in re.finditer(rx, log)}
+        check(set(got) == {'task', 'forbid', 'disable'}, 'Not measured: phases %s' % sorted({'task', 'forbid', 'disable'} - set(got)))
+        out = []
+        for ph in ('task', 'forbid', 'disable'):
+            reads, e, hz, tod, ticks, back, step = got[ph]
+            se, st, sk = e / hz, tod / 50, ticks / 3916.8
+            check(back == 0, 'Went back: the E-clock in phase %s, %d of %d reads below the read before' % (ph, back, reads))
+            check(abs(se / st - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against CIA-A TOD (%.3f s, %d reads)' % (st, ph, se, reads))
+            check(abs(se / sk - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against the VIA1 ticks (%.3f s)' % (sk, ph, se))
+            out.append('%s %d reads, E-clock %.3f s, TOD-A %.2f s, ticks %.3f s, largest step %d' % (ph, reads, se, st, sk, step))
+        check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench')
+        time.sleep(2)
+        no_bad(q)
+    return '; '.join(out)
 
 
 def t_copdma(args, d):
@@ -3139,6 +3291,138 @@ def t_cdfs(args, d):
     return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again, a loaded copy handed over, the ISO 9660 back end loaded %d times and unloaded while not used' % iso.count('loaded')
 
 
+def t_netlog(args, d):
+    """the network console (docs/diagnostics.md "Network console"): a DaynaPORT (tests/qemu-scsi-daynaport.patch) at
+    SCSI ID 4 on a -netdev dgram that sends its frames to boot/netlog.py --frames; bench/fstest LINES reads a 2 MB file
+    of an ISO 9660 disc on CD0: three times in 64 KB pieces with a console line after each piece. The text received
+    equals the console from the first frame's ring position up to fstest's last line, frames without a gap, nothing
+    lost in the ring, the bus found held while the reads went on; headers and checksums as netlog.py checks them,
+    the sender the DaynaPORT's MAC and 169.254.x.y from it"""
+    tree, cd = os.path.join(d, 'tree'), os.path.join(d, 'cd.iso')
+    os.makedirs(tree, exist_ok=True)
+    with open(os.path.join(tree, 'big.bin'), 'wb') as f: f.write(random.Random(6).randbytes(2 << 20))
+    sh(['hdiutil', 'makehybrid', '-quiet', '-iso', '-joliet', '-iso-volume-name', 'NETLOG', '-joliet-volume-name', 'NetLog', '-o', cd, tree])
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'fstest'), 'c/fstest')], ['fstest WAIT CD0: 120', 'fstest LINES CD0:big.bin 3'])
+    fs_install(hdf)
+    txt, rep = os.path.join(d, 'netlog.txt'), os.path.join(d, 'netlog.json')
+    for p in (txt, rep):
+        if os.path.exists(p): os.remove(p)
+    us = []
+    for _ in range(2):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 0)); us.append(s.getsockname()[1]); s.close()
+    err = open(os.path.join(d, 'netlog_stderr.txt'), 'w')
+    nl = subprocess.Popen(PY + [os.path.join(BOOT, 'netlog.py'), '--frames', '127.0.0.1:%d' % us[0], '--out', txt, '--report', rep, '--quiet'],
+                          stdout=subprocess.DEVNULL, stderr=err)
+    net = ['-netdev', 'dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=%d,remote.type=inet,remote.host=127.0.0.1,remote.port=%d' % (us[1], us[0]),
+           '-device', 'scsi-daynaport,scsi-id=4,netdev=n0,mac=02:00:00:4e:4c:04']
+    try:
+        with Q.Qemu('netlog', d, fs_args(hdf) + cdrom(3, cd) + net, bios=False, console='A') as q:
+            check(q.wait_log(r'\[netlog\] DaynaPORT at id 4, MAC 02:00:00:4[eE]:4[cC]:04', 120), 'Not found: the DaynaPORT at ID 4 ("[netlog] DaynaPORT at id 4, MAC ...")')
+            m = q.wait_log(r'\[fstest\] lines CD0:big\.bin: (\d+) lines\n', 400)
+            check(m, 'Not done: fstest LINES (the console has no "[fstest] lines" line)')
+            end = time.time() + 20
+            while time.time() < end:
+                if os.path.exists(txt) and m.group(0).encode() in open(txt, 'rb').read(): break
+                time.sleep(0.5)
+            time.sleep(4)                                     # a few more of the counters' records (once a second)
+            alog = q.log()
+            no_bad(q)
+    finally:
+        nl.send_signal(signal.SIGTERM)
+        try: nl.wait(15)
+        except subprocess.TimeoutExpired: nl.kill(); nl.wait()
+        err.close()
+    check(os.path.exists(rep), 'Not written: the report of netlog.py')
+    with open(rep) as f: r = json.load(f)
+    text = open(txt, 'rb').read().decode('latin-1') if os.path.exists(txt) else ''
+    n = int(m.group(1))
+    check(n == 96, 'Not 96 lines: fstest LINES wrote %d (2 MB read 3 times in 64 KB pieces)' % n)
+    check(m.group(0) in text, 'Not received: fstest\'s last line ("%s"); %d frames, %d lines received' % (m.group(0).strip(), r['frames'], r['lines']))
+    check(not r['bad'], 'Not taken by netlog.py: %s' % '; '.join(r['bad'][:3]))
+    check(not r['gaps'], 'Gaps: frames %s missing' % ', '.join('%d-%d' % (g['from'], g['to']) for g in r['gaps'][:5]))
+    check(r['lost'] == 0, 'Lost in the ring: %d bytes' % r['lost'])
+    check(r['boots'] == 1, 'Not one boot: %d' % r['boots'])
+    check(r['mac'] == '02:00:00:4e:4c:04' and r['ip'] == '169.254.77.4', 'Not the DaynaPORT as sender: MAC %s, IPv4 %s' % (r['mac'], r['ip']))
+    p0 = r['first_pos']
+    want = alog[p0:p0 + len(text)]
+    if want != text:
+        a, b = want.split('\n'), text.split('\n')
+        k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+        raise Fail('Not the console text from position %d: line %d received %r, console %r' % (p0, k + 1, b[k] if k < len(b) else None, a[k] if k < len(a) else None))
+    got = [int(x) for x in re.findall(r'\[fstest\] line (\d+): round', text)]
+    check(got == list(range(1, n + 1)), 'Not every fstest line in order: %d of %d' % (len(got), n))
+    check(r['held'] > 0, 'Not held once: the bus was never found held while lines waited (the reads)')
+    c = r['counters']
+    check(c['records'] >= 4 and r['kinds']['ACNT'] == c['records'], 'Not received: the counters once a second (%d records)' % c['records'])
+    check(c['last'] and 0.9 <= c['last']['secs'] <= 3, 'Not a second apart: the last two counter records (%s)' % c['last'])
+    check(c['max'].get('scsi_cmds', 0) > 0 and c['max'].get('scsi_ids') and 1000 <= c['max']['ticks'] <= 4000,
+          'Not counted: SCSI commands, the VIA1 ticks (3916.8 a second) in the counters (%s)' % c['max'])
+    phase1 = '%d frames, %d lines (%d bytes) equal to the console from ring position %d, the 96 lines written between disk reads among them; bus found held %d times, no frame missing, nothing lost; %d counter records (up to %d ticks/s, %d SCSI commands/s; IDs %s)' % (
+        r['frames'], r['lines'], r['bytes'], p0, r['held'], c['records'], c['max']['ticks'], c['max']['scsi_cmds'], c['max']['scsi_ids'])
+    return phase1 + '; crash phase: ' + netlog_crash(args, os.path.join(d, 'crash'))
+
+
+def netlog_crash(args, d):
+    """the crash phase of test netlog: bench/crashtest as test crash runs it (Mac ROM, the boot image's report files)
+    with the DaynaPORT at ID 4: its six crash records received whole by netlog.py, each equal to its entry in Crash
+    report.txt/.bin as reports.py --crash shows it (text and decoded dump records), five in the first boot and the
+    Alert()'s at the next start; no frame missing"""
+    os.makedirs(d, exist_ok=True)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'crashtest'), 'c/crashtest')], ['Run >NIL: crashtest'])
+    img = boot_copy(d)
+    rep, cdir = os.path.join(d, 'netlog.json'), os.path.join(d, 'records')
+    if os.path.exists(rep): os.remove(rep)
+    if os.path.isdir(cdir): shutil.rmtree(cdir)
+    us = []
+    for _ in range(2):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 0)); us.append(s.getsockname()[1]); s.close()
+    err = open(os.path.join(d, 'netlog_stderr.txt'), 'w')
+    nl = subprocess.Popen(PY + [os.path.join(BOOT, 'netlog.py'), '--frames', '127.0.0.1:%d' % us[0], '--out', os.path.join(d, 'netlog.txt'),
+                                '--report', rep, '--crash-dir', cdir, '--quiet'], stdout=subprocess.DEVNULL, stderr=err)
+    net = ['-netdev', 'dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=%d,remote.type=inet,remote.host=127.0.0.1,remote.port=%d' % (us[1], us[0]),
+           '-device', 'scsi-daynaport,scsi-id=4,netdev=n0,mac=02:00:00:4e:4c:04']
+    try:
+        with Q.Qemu('netlog-crash', d, scsi(0, img, snapshot=False) + scsi(1, hdf) + net) as q:
+            check(q.wait_log(r'\[netlog\] DaynaPORT at id 4', 120), 'Not found: the DaynaPORT at ID 4')
+            for k in range(1, 6):
+                check(q.wait_log(r'\[crash\] report %d written' % k, 150 if k == 1 else 60), 'Not written: crash report %d' % k)
+            m = q.wait_log(r'boot #02', 120)
+            check(m, 'Not reset: dead-end Alert() of crashtest step 3')
+            check(q.wait_log(r'\[crash\] report 6 written', 60, start=m.start()), 'Not written: crash report 6 (Alert(), next start)')
+            check(q.wait_log(r'\[netlog\] DaynaPORT at id 4', 120, start=m.start()), 'Not found: the DaynaPORT at ID 4 after the reset')
+            end = time.time() + 30
+            while time.time() < end and not os.path.exists(os.path.join(cdir, 'crash-2-1.txt')): time.sleep(0.5)
+            time.sleep(10)
+            q.mouse_button(1); time.sleep(0.3); q.mouse_button(0)      # the alert shown after the reset
+            check(q.wait_log(r'\[crashtest\] later boot', 120, start=m.start()), 'Not booted: Workbench after the reset')
+    finally:
+        nl.send_signal(signal.SIGTERM)
+        try: nl.wait(15)
+        except subprocess.TimeoutExpired: nl.kill(); nl.wait()
+        err.close()
+    check(os.path.exists(rep), 'Not written: the report of netlog.py')
+    with open(rep) as f: r = json.load(f)
+    check(not r['bad'], 'Not taken by netlog.py: %s' % '; '.join(r['bad'][:3]))
+    check(not r['gaps'], 'Gaps: frames %s missing' % ', '.join('%d-%d' % (g['from'], g['to']) for g in r['gaps'][:5]))
+    check(not r['crash_incomplete'], 'Not received whole: crash records %s' % r['crash_incomplete'])
+    got = [(c['start'], c['number'], c['entry']) for c in r['crashes']]
+    check(got == [(1, 1, 1), (1, 2, 2), (1, 3, 3), (1, 4, 4), (1, 5, 5), (2, 1, 6)],
+          'Not the six crash records (boot, record, entry): %s' % got)
+    text = reports(img, '--crash')
+    ents = {int(e.split(' ', 1)[0]): e.split('\n', 1)[1] for e in text.split('---- entry ')[1:]}
+    check(sorted(ents) == [1, 2, 3, 4, 5, 6], 'Not 6 entries in Crash report.txt: %s' % sorted(ents))
+    for c in r['crashes']:
+        mine = open(c['file']).read()
+        if mine != ents[c['entry']]:
+            a, b = ents[c['entry']].split('\n'), mine.split('\n')
+            k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+            raise Fail('Not equal to entry %d of the crash report: line %d received %r, report %r' % (
+                c['entry'], k + 1, b[k] if k < len(b) else None, a[k] if k < len(a) else None))
+    check(r['counters']['records'] >= 10, 'Not received: the counters (%d records)' % r['counters']['records'])
+    return '6 crash records received whole (%s), each equal to its entry of Crash report.txt/.bin; %d frames in %d boots, none missing' % (
+        ', '.join('%s %d+%d bytes' % (c['event'].split(':')[0] or '?', c['text_bytes'], c['dump_bytes']) for c in r['crashes']), r['frames'], r['boots'])
+
+
 def t_macvol(args, d):
     """Mac volumes on the handler: an HFS+ volume made by hdiutil read with its resource fork; an HFS volume
     with the WRITE option: Copy, Protect, Filenote, Rename, then random operations (bench/fstest STRESS); the
@@ -3954,10 +4238,11 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
-         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol),
-         ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('speed', 'bench', t_speed),
+         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
+         ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('eclock', 'bench', t_eclock), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
-         ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records)]
+         ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
+         ('whdload', 'bench', t_whdload)]
 
 
 def main():
@@ -3997,8 +4282,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma p96swap loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma eclocktest p96swap p96ptr loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

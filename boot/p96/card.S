@@ -254,6 +254,19 @@ ps_copy:
 	dbra	%d4, 2b
 9:	movem.l	(%sp)+, %d2-%d4/%a2-%a4
 	rts
+/* rtg.library's width compare before it shows a bitmap, hunk 4 + $12A72 (card.c patch_fit): a2 BitMapExtra,
+ * d1.w the width it asks for, d0 free (loaded anew after the BNE.S that follows); Z set: the board memory is
+ * kept (card.c width_fit). All other registers are kept. */
+	.globl	cb_WidthFit
+cb_WidthFit:
+	movem.l	%d1/%a0-%a1, -(%sp)
+	move.l	%d1, -(%sp)
+	move.l	%a2, -(%sp)
+	jbsr	width_fit
+	addq.l	#8, %sp
+	movem.l	(%sp)+, %d1/%a0-%a1
+	tst.l	%d0
+	rts
 	.globl	call_regs
 call_regs:				/* u32 call_regs(void *fn, struct regs *r): fn with the registers of r, its d0 */
 	movem.l	%d2-%d7/%a2-%a6, -(%sp)

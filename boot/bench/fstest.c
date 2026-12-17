@@ -6,6 +6,9 @@
  *                                                type (D, F, R = resource fork), CRC-32, size, protection
  *                                                bits, date in seconds, path, TAB, comment; and the time taken
  *   fstest READ <file>                           reads <file> in 64 KB pieces and reports bytes and time
+ *   fstest LINES <file> <rounds>                 reads <file> <rounds> times in 64 KB pieces, a console line after
+ *                                                each piece (its number, round, piece, CRC-32): lines written
+ *                                                between disk reads (test netlog)
  *   fstest WAIT <path> <seconds>                 waits until <path> can be locked (a volume after a disc change)
  *   fstest NOTIFY <dir>                          StartNotify with a signal on a file of <dir> (written, then
  *                                                seen) and on <dir> itself (the file deleted, then seen)
@@ -320,6 +323,20 @@ int main_c(const char *args, u32 len)
 		say("[fstest] read "); say(a1); say(": "); num(n); say(" bytes, error "); num((u32)err); say(", "); num(t0 * 20); say(" ms\n");
 		return err ? 20 : 0;
 	}
+	if (same(cmd, "LINES")) {
+		u32 rounds = number(a2), r, k, n = 0, fh;
+		s32 got = 0;
+		for (r = 0; r < rounds && got >= 0; r++) {
+			if (!(fh = Open(a1, 1005))) { say("[fstest] not opened: "); say(a1); say("\n"); return 20; }
+			for (k = 0; (got = Read(fh, rbuf, 65536)) > 0; k++) {
+				say("[fstest] line "); num(++n); say(": round "); num(r + 1); say(", piece "); num(k + 1);
+				say(", crc "); num(st_crc(0, rbuf, (u32)got)); say("\n");
+			}
+			Close(fh);
+		}
+		say("[fstest] lines "); say(a1); say(": "); num(n); say(got < 0 ? " lines, read error\n" : " lines\n");
+		return got < 0 ? 20 : 0;
+	}
 	if (same(cmd, "DIE")) {
 		/* DeviceProc (-174), then DoPkt (-240) with d1 = port, d2 = ACTION_DIE (5); lvo() leaves d4-d7, the
 		 * arguments ACTION_DIE does not take */
@@ -360,6 +377,6 @@ int main_c(const char *args, u32 len)
 		say(ok == 2 ? "[fstest] notify passed\n" : "[fstest] notify FAILED\n");
 		return ok == 2 ? 0 : 20;
 	}
-	say("[fstest] usage: fstest STRESS <dir> <seed> <ops> [<bytes>] | TREE <path> <file> | READ <file> | WAIT <path> <seconds> | NOTIFY <dir> | DIE <device>\n");
+	say("[fstest] usage: fstest STRESS <dir> <seed> <ops> [<bytes>] | TREE <path> <file> | READ <file> | LINES <file> <rounds> | WAIT <path> <seconds> | NOTIFY <dir> | DIE <device>\n");
 	return 20;
 }

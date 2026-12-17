@@ -1525,8 +1525,8 @@ COLD int mmu_enable(void)
  * the page's byte set for every user but id; else the page counts as written for id when its own bit was set (cleared
  * by BCLR: an interrupt's take may set bits meanwhile). A page outside the regions: its M alone, as before the
  * collector. Supervisor mode (MOVEC, PFLUSH). Users: the renderer (vecs.c pg_look), the diagnostic table's
- * collector (chip_mod_pages: bench/traptest, HWProbe SPEED), rtg_shadow; ids 3-7 free for later users (CN4, CN5,
- * CN7). */
+ * collector (chip_mod_pages: bench/traptest, HWProbe SPEED), rtg_shadow, the copper list reuse (vecs.c cl_look); ids
+ * 4-7 free for later users (CN5, CN7). */
 struct mb_set *mb_set;
 /* the byte of page a (0: outside the regions); *pe: the end of a's run, within a's 256 KB: where its region ends, or
  * outside them where the next one starts (e 0: the end of the address space) */

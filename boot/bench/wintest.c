@@ -28,8 +28,23 @@
  * zeros; "[wintest] gradient": colour 0 set every second line to one of 128 colours (grad0) and colour 1
  * every fourth line to one of 64 (grad1), 192 colours that a 2-colour screen's free CLUT entries hold:
  * shown exactly; "[wintest] gradient, too many": both set every line to one of 256 each (over0, over1),
- * more than the CLUT holds: shown through the RGB332 CLUT. Then it gives the display back ("[wintest]
- * done"). Built by "make wintest" (bench/), one hunk. */
+ * more than the CLUT holds: shown through the RGB332 CLUT. Then lists rewritten in place between frames, which the
+ * renderer must read again although COP1LC stays (vecs.c "Copper list reuse": the M bits of the list's pages): a lores
+ * view of lines $2C-$12B, one plane of ones, colour 1 cyan ($0FF) for 6 s ("[wintest] rewritten list"), then its
+ * colour word written to orange ($F80) in place ("[wintest] rewritten list, changed", 6 s); then two such lists in
+ * one 4 KB page, colour 1 light blue ($08F), switched every frame for 6 s ("[wintest] two lists": both kept), then
+ * both colour words written to lime ($8F0), the switching kept on for 1 s and the second list left set
+ * ("[wintest] two lists, changed", 6 s): a list kept while the other was in use is read again too. Then idle frames (vecs.c
+ * "Idle frames": a render that finds the last drawn frame again draws nothing): a list of the plane pointer alone, the
+ * lores view's other registers written by the CPU, colour 1 white ("[wintest] idle"); after 6 s of unchanged frames each
+ * change is a CPU write, held 6 s: COLOR01 magenta ("[wintest] idle colour"); colour 1 white again and sprite 2 armed
+ * by the CPU at H $C1, 16 pixels of colour 21 red on every line ("[wintest] idle sprite"), then moved to H $121 by a
+ * write of SPR2POS alone ("[wintest] idle sprite moved"); sprite 2 disarmed, a list with the sprite pointers and sprite
+ * DMA on, sprite 2 at H $C1 on lines $80-$8F from its data in a page of its own ("[wintest] idle sprite data"), then its
+ * POS word in chip RAM written (H $121, "[wintest] idle sprite data moved"); sprite DMA off, the first list again
+ * ("[wintest] idle window"), then DIWSTRT $2CA1 and DDFSTRT $48 written: a window 32 lores pixels narrower at the left,
+ * centred, colour 0 at both sides ("[wintest] idle window changed"). Then it gives the display back ("[wintest] done").
+ * Built by "make wintest" (bench/), one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -97,6 +112,19 @@ static u16 over0(u32 j) { return (u16)((j >> 4) << 8 | (j & 15) << 4 | 3); }
 static u16 over1(u32 j) { return (u16)((15 - (j >> 4)) << 8 | 5 << 4 | (j & 15)); }
 /* a lores view of lines $2C-$12B, one plane at pl; colour 0 and 1 set every d0 and d1 lines from c0(L / d0) and
  * c1(L / d1) for display line L */
+/* a lores view of lines $2C-$12B, one plane at pl, colour 1 col; returns the address of col's word */
+static u16 *one_list(u16 *c, u8 *pl, u16 col)
+{
+	*c++ = 0x096; *c++ = 0x0020;
+	*c++ = 0x100; *c++ = 0x1200; *c++ = 0x102; *c++ = 0; *c++ = 0x104; *c++ = 0x0024;
+	*c++ = 0x106; *c++ = 0x0C00; *c++ = 0x10C; *c++ = 0x0011; *c++ = 0x1FC; *c++ = 0;
+	*c++ = 0x08E; *c++ = 0x2C81; *c++ = 0x090; *c++ = 0x2CC1;
+	*c++ = 0x092; *c++ = 0x0038; *c++ = 0x094; *c++ = 0x00D0; *c++ = 0x108; *c++ = 0; *c++ = 0x10A; *c++ = 0;
+	*c++ = 0x0E0; *c++ = (u16)((u32)pl >> 16); *c++ = 0x0E2; *c++ = (u16)(u32)pl;
+	*c++ = 0x180; *c++ = 0x0000; *c++ = 0x182; *c++ = col;
+	c[0] = 0xFFFF; c[1] = 0xFFFE;
+	return c - 1;
+}
 static u16 *grad_list(u16 *c, u8 *pl, u16 (*c0)(u32), u32 d0, u16 (*c1)(u32), u32 d1)
 {
 	u32 l, v;
@@ -122,8 +150,8 @@ __attribute__((section(".text.entry"))) int _start(void)
 	u8 *mem, *bar, *view;
 	u16 *cop, *cop2, *cop3, *cop4, *c;
 	u8 *gpl;
-	u16 *cop5, *spr;
-	u32 size = BAR + VIEW + 1024 + VIEW + 2 * COPG, i, j;
+	u16 *cop5, *spr, *rw, *ca, *cb, *lr, *la, *lb, *il, *il2, *sd;
+	u32 size = BAR + VIEW + 1024 + VIEW + 2 * COPG + 8192, i, j;
 	gfx = open_lib(exec, "graphics.library", 39);
 	dos = open_lib(exec, "dos.library", 36);
 	if (!gfx || !dos) return 20;
@@ -136,6 +164,21 @@ __attribute__((section(".text.entry"))) int _start(void)
 	cop3 = (u16 *)(gpl + VIEW);
 	cop4 = grad_list(cop3, gpl, grad0, 2, grad1, 4);
 	grad_list(cop4, gpl, over0, 1, over1, 1);
+	rw = (u16 *)(((u32)cop3 + 2 * COPG + 0xFFF) & ~0xFFFu);                /* a page of its own for the three lists */
+	ca = rw + 64; cb = ca + 64;
+	lr = one_list(rw, view, 0x0FF);
+	la = one_list(ca, view, 0x08F); lb = one_list(cb, view, 0x08F);
+	/* idle frames: a list of the plane pointer alone (the rest written by the CPU), and one with the sprite pointers too:
+	 * sprite 2's DMA data in a page of its own inside the gradients' plane (no list or shown plane in it once the
+	 * gradients are over), the other sprites at its end words */
+	il = cb + 64; il2 = il + 8; sd = (u16 *)(((u32)gpl + 4096 + 0xFFF) & ~0xFFFu);
+	il[0] = 0x0E0; il[1] = (u16)((u32)view >> 16); il[2] = 0x0E2; il[3] = (u16)(u32)view; il[4] = 0xFFFF; il[5] = 0xFFFE;
+	c = il2; *c++ = 0x0E0; *c++ = (u16)((u32)view >> 16); *c++ = 0x0E2; *c++ = (u16)(u32)view;
+	for (i = 0; i < 8; i++) {
+		u16 *s = i == 2 ? sd : sd + 34;
+		*c++ = (u16)(0x120 + 4 * i); *c++ = (u16)((u32)s >> 16); *c++ = (u16)(0x122 + 4 * i); *c++ = (u16)(u32)s;
+	}
+	c[0] = 0xFFFF; c[1] = 0xFFFE;
 	c = cop;
 	*c++ = 0x096; *c++ = 0x0020;                                            /* sprites off */
 	*c++ = 0x100; *c++ = 0x9200; *c++ = 0x102; *c++ = 0; *c++ = 0x104; *c++ = 0x0024;
@@ -210,6 +253,55 @@ __attribute__((section(".text.entry"))) int _start(void)
 	dos_delay(dos, 6 * 50);
 	say("[wintest] gradient, too many\n");
 	CUSTL(0x080) = (u32)cop4; CUST(0x088) = 0;
+	dos_delay(dos, 6 * 50);
+	say("[wintest] rewritten list\n");
+	CUSTL(0x080) = (u32)rw; CUST(0x088) = 0;
+	dos_delay(dos, 6 * 50);
+	say("[wintest] rewritten list, changed\n");                            /* COP1LC stays */
+	*lr = 0x0F80;
+	dos_delay(dos, 6 * 50);
+	say("[wintest] two lists\n");
+	for (i = 0; i < 6 * 50; i++) { wait_tof(gfx); CUSTL(0x080) = (u32)(i & 1 ? cb : ca); CUST(0x088) = 0; }
+	wait_tof(gfx); wait_tof(gfx); wait_tof(gfx);                           /* the last one set: no "[vecs] frame" line now */
+	say("[wintest] two lists, changed\n");
+	*la = 0x08F0; *lb = 0x08F0;
+	for (i = 0; i < 50; i++) { wait_tof(gfx); CUSTL(0x080) = (u32)(i & 1 ? cb : ca); CUST(0x088) = 0; }
+	dos_delay(dos, 6 * 50);                                                 /* i 49: the second list set */
+	/* idle frames (cart/vecs.c "Idle frames"): each change made by a CPU write after 6 s of frames without one */
+	say("[wintest] idle\n");
+	CUSTL(0x080) = (u32)il; CUST(0x088) = 0;
+	CUST(0x096) = 0x0020;                                                   /* sprite DMA off */
+	CUST(0x100) = 0x1200; CUST(0x102) = 0; CUST(0x104) = 0x0024; CUST(0x106) = 0x0C00; CUST(0x10C) = 0x0011; CUST(0x1FC) = 0;
+	CUST(0x08E) = 0x2C81; CUST(0x090) = 0x2CC1; CUST(0x092) = 0x0038; CUST(0x094) = 0x00D0; CUST(0x108) = 0; CUST(0x10A) = 0;
+	CUST(0x180) = 0x0000; CUST(0x182) = 0x0FFF; CUST(0x1AA) = 0x0F00;      /* colour 1 white, colour 21 red */
+	dos_delay(dos, 6 * 50);
+	say("[wintest] idle colour\n");
+	CUST(0x182) = 0x0F0F;                                                   /* magenta */
+	dos_delay(dos, 6 * 50);
+	CUST(0x182) = 0x0FFF;
+	say("[wintest] idle sprite\n");
+	CUST(0x150) = 0x2C60; CUST(0x152) = 0x3001; CUST(0x156) = 0; CUST(0x154) = 0xFFFF;   /* sprite 2 armed at H $C1 */
+	dos_delay(dos, 6 * 50);
+	say("[wintest] idle sprite moved\n");
+	CUST(0x150) = 0x2C90;                                                   /* SPR2POS alone: H $121 */
+	dos_delay(dos, 6 * 50);
+	CUST(0x152) = 0;                                                        /* disarmed */
+	sd[0] = 0x8060; sd[1] = 0x9001;                                         /* H $C1, lines $80-$8F, 16 pixels of colour 21 */
+	for (j = 0; j < 16; j++) { sd[2 + 2 * j] = 0xFFFF; sd[3 + 2 * j] = 0; }
+	sd[34] = 0; sd[35] = 0;
+	say("[wintest] idle sprite data\n");
+	CUSTL(0x080) = (u32)il2; CUST(0x088) = 0;
+	CUST(0x096) = 0x8220;                                                   /* sprite DMA on */
+	dos_delay(dos, 6 * 50);
+	say("[wintest] idle sprite data moved\n");
+	sd[0] = 0x8090;                                                         /* its POS word in chip RAM: H $121 */
+	dos_delay(dos, 6 * 50);
+	CUST(0x096) = 0x0020;
+	say("[wintest] idle window\n");
+	CUSTL(0x080) = (u32)il; CUST(0x088) = 0;
+	dos_delay(dos, 6 * 50);
+	say("[wintest] idle window changed\n");
+	CUST(0x08E) = 0x2CA1; CUST(0x092) = 0x0048;                              /* 32 lores pixels narrower at the left */
 	dos_delay(dos, 6 * 50);
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */
 	load_view(gfx, oldview);

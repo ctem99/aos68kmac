@@ -107,7 +107,9 @@ enum dx_id {
 	 * M-bit collector (chip.c mb_take), so that it takes no page from the renderer or rtg_shadow */
 	D_MBIT_SELF, D_FN_MOD_PAGES,
 	/* vecs.c: the renderer on the M bits (analysis/gap-plan.md G3b): bit 0 the rolling band instead (A/B), bit 1 no
-	 * frame reuse for scrolling (A/B); the written pages it found and the lines it drew for a changed row signature */
+	 * frame reuse for scrolling (A/B), bit 2 no copper list reuse (A/B, vecs.c "Copper list reuse"), bit 3 no idle frames
+	 * (A/B, vecs.c "Idle frames"); the written pages it
+	 * found and the lines it drew for a changed row signature */
 	D_RND_BAND, D_RND_MPAGES, D_RND_MLINES,
 	/* vecs.c: frame reuse for scrolling (cart/vecs.c "Scrolling", scr_move): renders whose rows were reused, rows moved */
 	D_RND_SCROLL, D_RND_SCRROWS,
@@ -130,6 +132,11 @@ enum dx_id {
 	 * CN4) and the laps that closed each; D_RND_LPARTS (1) only in a build that clocks the line loop's parts as well
 	 * (make RNDLAPS=1; each lap's own cost in the part it closes) */
 	D_RND_PART, D_RND_PARTN, D_RND_LPARTS,
+	/* scsi.c: the network console (development builds; docs/diagnostics.md "Network console"): u32[6], the switch (1 on,
+	 * 0 off), the DaynaPORT's SCSI ID (~0: none), frames sent, ticks that found the bus held, log bytes lost, sends failed */
+	D_NETLOG,
+	/* vecs.c: renders that found the frame the last drawn one again and drew nothing (cart/vecs.c "Idle frames") */
+	D_RND_IDLE,
 	D_COUNT
 };
 /* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the
