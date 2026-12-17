@@ -136,8 +136,8 @@ serlink_tick, cart/devices/serial.c "Wi-Fi link").
 - Counters: the cell D_SERLINK (cart/diag.h; HWProbe CART) and, when unit 0 closes, the console line `[serlink] frames
   sent <n>, taken <n>, lost <n>, dropped <n>, not taken <n>; bytes sent <n>, taken <n>; ARP answers <n>, READ(6) <n>,
   bus held <n>, failed <n>`. Test seriallink (tests.md): bench/serlink against bench/serlink_peer.py, a host peer that
-  takes and sends the raw frames of qemu's -netdev dgram; the echo of 8 bytes took 2-26 ms there (median 6 ms, qemu
-  on a loaded host).
+  takes and sends the raw frames of qemu's -netdev dgram; the echo of 8 bytes took a median of 2.2-6.4 ms there in five
+  runs (least 1.7 ms, most 125 ms; qemu on a host with a load average of 15-60).
 
 ## serial.device
 
