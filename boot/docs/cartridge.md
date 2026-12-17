@@ -171,6 +171,19 @@ table", at address 0 as on a 68000.
   it set ([HRM] hard_2 "Control Register"), ECS and AGA also with it clear ([HRM] hard_c 663-668); WinUAE and MAME
   stop the copper below $080 without CDANG on ECS too (vecs.c says where), the manual is followed here. A frame
   that starts with another COP1LC reads the new list in the tick. bench/copdma and the suite's test copdma check it.
+- Copper list reuse (cart/vecs.c "Copper list reuse"): copper_run keeps the moves and ci moves of the last two lists it
+  read, each with its key (COP1LC, COP2LC, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
+  chip set, the frame's lines and colour clocks) and the runs of bytes the copper read (up to 8: its start and each
+  jump), and the renderer keeps its signatures of those moves with them. At every read the M-bit collector's user
+  MBU_COP looks at the pages of those runs (below 2 MB of chip RAM also their mirrors): a page written since drops
+  every kept list that reads it; a list with the same key and no page written gives its moves and signatures again,
+  and its ci moves are carried out each frame as before. The second list has 67,328 bytes of its own in fast RAM
+  (MEMF_PUBLIC | MEMF_FAST, taken at the start beside the first list's block; the kept lists' records, 2 x 132 bytes,
+  behind the ci moves there); the one not used last is replaced ("[vecs] copper lists kept: 2" at the start). Without
+  fast RAM, without the collector or M bits, for a list that reads page 0 (written through an alias while it is
+  write-protected) and while bit 2 of the diagnostic cell D_RND_BAND is set (A/B), every frame reads the list as
+  before. The suite's test windows rewrites a list in place with COP1LC kept, and two lists in one page switched
+  every frame (bench/wintest).
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when a blit wrote its rows (dr_lo/dr_hi), its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame and that row's 32-bit signature changed. Each page is looked

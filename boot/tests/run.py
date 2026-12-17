@@ -149,7 +149,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              copper WAITs past line 255 (VP at or below the line passed at once); a window whose stop
              lies below its start (DIWHIGH clears stop H8) open to the line's end; a sprite in such a
              window's closed part hidden, one in its open part shown; copper gradients of
-             192 colours shown exact (frame CLUT), of 512 through RGB332
+             192 colours shown exact (frame CLUT), of 512 through RGB332; a list rewritten in
+             place shows the change with COP1LC kept, also two lists switched every frame
   vbr0       bench: bench/vbrtest as C:WHDLoad: MOVEC VBR rerouted, VBR 0 virtual, a trap on a page-0 stack
   beam       bench: bench/beamtest: the programmable beam (BEAMCON0, HTOTAL, VTOTAL; cart/vecs.c beam_set): per
              phase (PAL; the 3.1 Multiscan driver's totals and its AA totals; VTOTAL 1100; the PAL bit clear,
@@ -1587,7 +1588,9 @@ def t_windows(args, d):
     yellow across the screen; then one closed between $A1 and $C0 (DIWSTRT $2CC1, DIWSTOP $2CA1) with sprite 0 in
     the closed part (not shown, colour 0) and sprite 1 in the open part (red); then two copper gradients on colours 0 and 1 (analysis/gap-plan.md G6, vecs.c
     xm_build): 192 colours, each row of the Mac screen in its line's exact colours (the frame CLUT), and 512
-    colours, more than the CLUT holds: each row in its line's colours through the RGB332 CLUT"""
+    colours, more than the CLUT holds: each row in its line's colours through the RGB332 CLUT; then lists rewritten in
+    place between frames (vecs.c "Copper list reuse"): one with COP1LC kept, cyan then orange; two in one page switched
+    every frame, light blue, both rewritten, lime with the second left set"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'wintest'), 'c/wintest')], ['Run >NIL: wintest'])
     with Q.Qemu('windows', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[wintest\] shown', 150), 'Not shown: wintest display')
@@ -1643,10 +1646,22 @@ def t_windows(args, d):
                         if rgb(x, r) != want:
                             bad.append((x, r, l, rgb(x, r), want))
             check(not bad, 'Not shown: the %s in its %s colours: %d pixels unlike, first %s' % (name, 'RGB332' if over else 'exact', len(bad), bad[:4]))
+        # lists rewritten in place between frames (vecs.c "Copper list reuse"): one list, COP1LC kept; two lists in one
+        # page switched every frame, both rewritten, the second left set
+        mid = lambda v: 100 < v < 170
+        for tag, name, want, ok in ((r'\[wintest\] rewritten list\s', 'rewritten', 'cyan', lambda c: c[0] < 80 and c[1] > 180 and c[2] > 180),
+                                    (r'\[wintest\] rewritten list, changed', 'rewritten-changed', 'orange after the rewrite', lambda c: c[0] > 180 and mid(c[1]) and c[2] < 80),
+                                    (r'\[wintest\] two lists\s', 'two', 'light blue', lambda c: c[0] < 80 and mid(c[1]) and c[2] > 180),
+                                    (r'\[wintest\] two lists, changed', 'two-changed', 'lime after both were rewritten', lambda c: mid(c[0]) and c[1] > 180 and c[2] < 80)):
+            check(q.wait_log(tag, 30), 'Not shown: wintest %s' % name)
+            time.sleep(3)
+            w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
+            bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, 120), (540, 400)) if not ok(rgb(x, y))]
+            check(not bad, 'Not shown: the %s list in %s %s' % (name, want, bad))
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime)'
 
 
 def t_vbr0(args, d):
