@@ -61,7 +61,7 @@ the cartridge takes from the ROM, the two site tables above and where topaz 8 li
 copy of the cartridge, in its ROM data area (cart/link.ld ks_data, 480 bytes, zeros in cart.bin; the cartridge's
 header names its start and end at $F00012, cart.S ks_data_slot). Stage 2 copies it into the block with the cartridge;
 cart/vecs.c reads it as struct ks_data. The -kernel bench (out/vecs.elf), which has no payload, links in the same
-bytes (mkimage.py --romdata, cart/link_kernel.ld). 40.063 and 40.068 A1200 take 472 of the 480 bytes each; a ROM whose tables do not fit
+bytes (mkimage.py --romdata, cart/link_kernel.ld). 40.063 and 40.068 A1200 take 472 of the 480 bytes each, 40.068 A4000 473; a ROM whose tables do not fit
 stops mkimage.py.
 
 Blitter: a blit runs inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU time.
