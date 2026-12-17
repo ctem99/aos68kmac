@@ -57,10 +57,11 @@ hook_call:
 	rts
 
 | Disk change interrupt (TD_ADDCHANGEINT, a software interrupt: a1 = is_Data): is_Data points at
-| { signal mask, task }; the handler task gets the signal
+| { signal mask, task, changed }; changed is set (its first byte) and the handler task gets the signal
 	.globl	chg_stub
 chg_stub:
 	move.l	%a6,-(%sp)
+	st	8(%a1)
 	move.l	4.w,%a6
 	move.l	(%a1),%d0
 	move.l	4(%a1),%a1

@@ -9,8 +9,10 @@ SECTIONS {
             . = ALIGN(4); cart_data_end = .; *(.bss*) *(COMMON) . = ALIGN(4); cart_bss_end = .; }
   cart_end = .;
   cart_copy = ALIGN(cart_end, 16);   /* link.ld */
-  blog_buf = ALIGN(cart_copy + (cart_data_end - cart_data), 16);
-  crash_buf = ALIGN(blog_buf + 32768, 16);   /* link.ld */
+  BLOG_RING = DEFINED(BLOG_RING) ? BLOG_RING : 32768;   /* link.ld: 0 with RELEASE=1 */
+  PROVIDE(blog_buf = ALIGN(cart_copy + (cart_data_end - cart_data), 16));
+  ASSERT(BLOG_RING > 0 || !DEFINED(blog_buf), "blog_buf used in a build without the RAM log ring (BLOG_RING 0)")
+  crash_buf = ALIGN(ALIGN(cart_copy + (cart_data_end - cart_data), 16) + BLOG_RING, 16);   /* link.ld */
   cia_none_page = ALIGN(crash_buf + 16448, 4096);   /* link.ld */
   vbr_tab = cia_none_page + 4096;   /* link.ld */
   ASSERT(vbr_tab + 4096 <= 0x00F4D000, "no room for the page at $BFF000 and vbr_tab")

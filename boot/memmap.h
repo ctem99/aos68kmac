@@ -23,8 +23,9 @@
  *
  * The block (1 MB, one piece of physical RAM):
  *   $F00000-$F4DBFF  cartridge (link.ld: image, its ROM data area ks_data filled at image time from the ROM,
- *                    data copy, RAM log, crash record, the pages of $BFF000 and vbr_tab; from $F4D000 .hibss,
- *                    zeroed buffers outside the image)
+ *                    data copy, RAM log, crash record, the pages of $BFF000 and vbr_tab; the whole pages
+ *                    after those up to $F4D000 hold nothing and are given to fast RAM (mm_give; cart/vecs.c
+ *                    idle_pages); from $F4D000 .hibss, zeroed buffers outside the image)
  *   $F4DC00-$F4DFFF  the Mac ROM's exception vectors as stage 2 found them ($0-$3FF; stage2.S
  *                    takeover): a Mac restart from AmigaOS puts them back first (cart/bootmenu/
  *                    bootmenu.c, Full Check...)
@@ -320,14 +321,15 @@ MM_FN int mm_layout(struct mm_rec *r, const u32 *ck, int nck, const struct mm_pa
 }
 
 /* Pages of the block given to fast RAM, one list for every part of the block that gives pages (give[], no page twice;
- * once per layout, on a record that mm_layout has just made): the Kickstart pages wholly inside the modules the port
+ * once per layout, on a record that mm_layout has just made): the cartridge's idle pages (cart/vecs.c idle_pages: from
+ * the end of vbr_tab's page to .hibss, cart/link.ld), the Kickstart pages wholly inside the modules the port
  * switches off (cart/devices/romdev.c; cart/vecs.c give_pages at the first start of a Mac boot) and the boot tables
  * (MM_BOOT_TAB to MM_FULL_TAB, all four pages or none), which only the cold start up to the cartridge's resident init
  * and a ColdReboot use: lent from the full tables on and built again before a ColdReboot switches to them (cart.S
  * goaway, vecs.c boot_rebuild), and at a Mac restart (cart/bootmenu/bootmenu.c FullCheckRestart). Each given page is
  * left out of the block's extent, so that the full tables map the zero page at its Amiga address (mm_void: read only),
  * and its physical page is added to fast RAM where the last fast extent ends, or at 16 MB when that is below it, unless
- * an extent lies there (then the pages stay unused): the Kickstart pages first, as MMX_FAST (one memory list with the
+ * an extent lies there (then the pages stay unused): the cartridge's and the Kickstart pages first, as MMX_FAST (one memory list with the
  * fast RAM below), then the boot tables as MMX_LENT (cart/vecs.c add_fast_ram: a memory list of their own, taken
  * last). The boot tables (mm_build full 0) map their pages at MM_BOOT_TAB whether lent or not. Returns the pages, or
  * MM_GIVEFULL: no room for the extents, r unchanged. */

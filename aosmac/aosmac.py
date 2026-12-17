@@ -13,16 +13,16 @@ usage: aosmac build [--kickstart ROM] --hdf HDF [--p96 ARCHIVE_OR_DRAWER] [--mac
                archive's Picasso96Install drawer or a drawer above it. The files of P96_FILES are taken, with the
                port's Mac.card. Without it the image has the chip set display only.
   --mac-rom    the Mac ROM of the model (its stored checksum, MODELS); with it the qemu command that runs the image is
-               printed. The image is built without it.
+               printed (aosmac/README.md "qemu": qemu 11.1.2 and the patch it needs). The image is built without it.
   --to         the image file, or a drawer for HD00_512.hda (the default name: BlueSCSI's HDxy_512.hda, SCSI ID x,
                LUN y, 512-byte sectors; bluescsi.com/docs/Usage); default HD00_512.hda in the current drawer.
   --mac        the Mac model (MODELS): q800, the Quadra 800 (also the Centris 650 and Quadra 650 ROM family; the port
                is tested on the Quadra 800 only).
   --parts      the compiled parts (PARTS): "make RELEASE=1 parts" puts them in boot/out/release, the default when
-               the tool runs from the source.
+               the tool runs from the source; the executable (aosmac/freeze.py) holds its own, its default.
 
 The volume copy gets the port's Amiga parts, as the install scripts put them on a volume (boot/amiga/install.py:
-C:ShutDown, C:Floppy, C:LoadRecords and their Workbench tools; boot/cdfs/install.py: L:MacFileSystem and the
+C:ShutDown, C:Floppy, C:LoadRecords and their Workbench tools; boot/cdfs/install.py: L:MacFileSystem with L:MacFileSystem.hfsplus and .iso, and the
 DEVS:DOSDrivers entries CD0 and MAC0-MAC3; boot/p96/install.py with --p96: Picasso96 2.0 and Mac.card); every date
 written on it is the volume's own last-change date (amivol.py fixed_dates), so the same inputs give the same bytes
 apart from the dates of the HFS boot volume (tests/imgcmp.py). Then one image as "make single" makes it
@@ -35,7 +35,12 @@ other host program. Exit status 0: image written; 1: a file missing or not accep
 2: a usage error."""
 import argparse, hashlib, importlib.util, os, re, shlex, shutil, struct, sys, tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+if getattr(sys, 'frozen', False):
+    # the executable of aosmac/freeze.py: the tree's files it needs, the parts in boot/out/release among them, unpacked
+    # at their source paths under sys._MEIPASS (aosmac/aosmac.spec)
+    HERE = os.path.join(sys._MEIPASS, 'aosmac')
+else:
+    HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 BOOT = os.path.join(ROOT, 'boot')
 sys.path.insert(0, HERE)
@@ -60,8 +65,12 @@ WB31_FILES = [('Libs/version.library', 'version 40'), ('C/LoadWB', 'load file'),
               ('System/NoFastMem.info', 'icon'), ('Devs/DOSDrivers/PIPE.info', 'icon')]
 # the compiled parts (Makefile PARTS, "make RELEASE=1 parts")
 PART_FILES = ['macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'hwtest/hwtest.img',
-              'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem']
+              'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem', 'macfs/MacFileSystem.hfsplus',
+              'macfs/MacFileSystem.iso']
 DEFAULT_NAME = 'HD00_512.hda'
+# the qemu patch the images need (aosmac/README.md "qemu"): the AROS ROM reads PCR with MOVEC at its start, which
+# stock qemu 11.1.2 ends with "Unimplemented control register read 0x808"; the Kickstart image needs none
+QEMU_PATCH = 'qemu-m68k-movec-68040.patch'
 BLUESCSI_NAME_MAX = 64       # bluescsi.com/docs/Usage (2026-12-11): longer file names are refused
 B = 512
 HUNK_HEADER = b'\x00\x00\x03\xf3'
@@ -289,7 +298,7 @@ def build(a):
     if len(name) > BLUESCSI_NAME_MAX:
         print('Note: %s has %d characters; BlueSCSI takes file names of at most %d' % (name, len(name), BLUESCSI_NAME_MAX))
     if a.mac_rom:
-        print('qemu (the image was tested with qemu 11.1.2 and the patches of boot/tests/build_qemu.sh):')
+        print('qemu 11.1.2 with boot/tests/%s (aosmac/README.md "qemu"):' % QEMU_PATCH)
         print('  ' + qemu_command(a.mac, a.mac_rom, out))
     return 0
 

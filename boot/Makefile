@@ -66,7 +66,7 @@ PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootm
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
-	$(SCAN) $(PARTS) $(O)/p96/Mac.card $(O)/macfs/MacFileSystem
+	$(SCAN) $(PARTS) $(O)/p96/Mac.card $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso
 .PHONY: parts
 
 $(O):
@@ -192,7 +192,7 @@ $(O)/fd_adf.o: cart/floppy/adffile.c $(O)/fd_adf.o.cmd | $(O)
 $(O)/fd_tag.o: cart/floppy/fd_tag.S $(O)/fd_tag.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
 $(O)/cart.bin: $(addprefix $(O)/,$(CARTOBJ)) cart/link.ld
-	cd $(O) && $(LD) -T $(CURDIR)/cart/link.ld -o cart.elf $(CARTOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	cd $(O) && $(LD) $(if $(filter 1,$(RELEASE)),--defsym BLOG_RING=0) -T $(CURDIR)/cart/link.ld -o cart.elf $(CARTOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) --fpu --allow m16_lines:MOVE16,m16_fill:MOVE16 $(O)/cart.elf
 	$(OBJCOPY) -O binary -j .cart $(O)/cart.elf $@
 	@echo "cartridge: $$(( 0x$$(m68k-elf-nm $(O)/cart.elf | awk '/ cart_room$$/ {print $$1}') )) bytes free before the pages at \$$BFF000 and vbr_tab reach \$$F4DC00 (cart/link.ld cart_room)"
@@ -223,7 +223,7 @@ $(O)/vecs.elf: $(O)/cart.bin cart/link_kernel.ld $(KSROM) $(KSEXT) $(KSSEL) mkim
 	$(PY) mkimage.py --romdata $(KSROM) $(O)/romdata.bin $(KSEXTARG)
 	cd $(O) && $(OBJCOPY) -I binary -O elf32-m68k -B m68k ks.rom ks.o && \
 	  $(OBJCOPY) -I binary -O elf32-m68k -B m68k romdata.bin romdata.o && \
-	  $(LD) -T $(CURDIR)/cart/link_kernel.ld -o vecs.elf $(CARTOBJ) romdata.o ks.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	  $(LD) $(if $(filter 1,$(RELEASE)),--defsym BLOG_RING=0) -T $(CURDIR)/cart/link_kernel.ld -o vecs.elf $(CARTOBJ) romdata.o ks.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 
 # hardware test (hwtest/, docs/diagnostics.md "Hardware test"): linked at 0, relocated and started by stage 2 when D
 # or F is held at the Mac startup; placed after the payload in the AOS31_Payload partition (mkimage.py); its font
@@ -284,7 +284,7 @@ release: all p96 macfs
 	$(MAKE) scan
 scan:
 	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
-	  $(wildcard $(O)/macfs/MacFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
+	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 
 # Test suite (tests/run.py; docs/tests.md "Test suite"): make test TEST_HDF=<Workbench 3.1 + Picasso96 2.0 hdf>
@@ -553,12 +553,13 @@ $(O)/Install: amiga/installer.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/In
 	$(SCAN) $@
 .PHONY: installer
 
-# Filesystem handler for Mac and CD volumes (macfs/, README.md "Filesystem handler"): out/macfs/MacFileSystem;
+# Filesystem handler for Mac and CD volumes (macfs/, README.md "Filesystem handler"): out/macfs/MacFileSystem with
+# its back ends MacFileSystem.hfsplus and MacFileSystem.iso;
 # install: python3 -I cdfs/install.py <hdf>. bench/fstest: its test program (random operations, tree
 # checksums, read timing through dos.library); "make -C macfs host": the host test tool out/macfs/host-<arch>/fstool
 macfs: out/fstest
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
-	$(SCAN) $(O)/macfs/MacFileSystem
+	$(SCAN) $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso
 out/fstest: CF = -fno-auto-inc-dec -fomit-frame-pointer
 out/fstest: bench/fstest.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/fstest.cmd | out
 	$(CCMD) $(DEP) -c bench/fstest.c -o out/fstest.o
@@ -587,7 +588,7 @@ chkautoinc-test:
 	$(PY) net/test_chkops.py
 .PHONY: chkautoinc-test
 
-# bench/blitpat: the blitter's copy shapes (fast paths of cart/chip.c and the blits beside them) against a model of
+# bench/blitpat: the blitter's copy and D-only shapes (fast paths of cart/chip.c and the blits beside them) against a model of
 # the general loop; run by test blitcheck
 blitpat: out/blitpat
 out/blitpat: CF = -mpcrel -fomit-frame-pointer

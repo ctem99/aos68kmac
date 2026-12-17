@@ -84,7 +84,7 @@ one trapped custom-register and CIA write (again with the extension's "flush all
 "<write>, PFLUSHA in every path", the trap paths' descriptor changes flushed with PFLUSHA instead of PFLUSH (An) of the
 page; the VBR 0 reads likewise), a BLTAFWM write through the cells' writable alias $DFE000 (no trap; timed at
 IPL 7), a BLTAFWM and an INTREQ write as Line-A sites (the loops' writes made sites through diag.h D_FN_ALINE for the
-measurement; cartridge.md "Line-A sites"), the CPU time per word of an emulated blit (A to D copy, A, B and C to D cookie-cut), at IPL 7 an A-line
+measurement; cartridge.md "Line-A sites"), the CPU time per word of an emulated blit (A to D copy, A, B and C to D cookie-cut, D-only fill), at IPL 7 an A-line
 exception with RTE through a private vector table, PFLUSHA and PFLUSH (An) each with the table walk after it, CPUSHA BC
 with clean caches and after 4 KB written, a VIA1 register read and write, the
 renderer per display mode (an unchanged frame with its copper run and signatures, its rolling band and the band's
@@ -529,4 +529,6 @@ The cartridge keeps its console text (without CRs, whether or not the serial con
 before the startup-sequence; it starts the process "Boot log", which rewrites S:Boot.log every 2 s
 while the log grows, until 10 s after the Workbench process exists (at most 180 s). No requester
 while S: is not there (pr_WindowPtr -1). No script or file on the disk is needed. Ring overflow
-keeps the last 32 KB.
+keeps the last 32 KB. A RELEASE=1 build links without the ring (cart/link.ld BLOG_RING 0; the link stops if an
+object names blog_buf): its crash entries and Diagnostics.txt say "Not recorded: RAM log (release build)", and
+the 32 KB are fast RAM (memory.md "Memory layout").
