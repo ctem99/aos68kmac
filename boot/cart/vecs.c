@@ -747,6 +747,15 @@ static int on0;                     /* the tick found VBR 0 (vecs_service1): cus
 static void heartbeat(u32 pc, u32 ipl);
 static int fv_seen;
 static volatile u8 in_render, render_due, render_late;
+/* A program on VBR 0 that polls the beam with its interrupts off sees the beam only between renders, which start each
+ * frame at the same line (render_ok); a render that runs into the next frame hides from it every line but those from its
+ * end to the next render's start, at the same place in every frame. WHDLoad 20.1's takeover waits for V8 to be set
+ * (btst #0,$DFF005 until line 256), then clear, then a line byte not 0 ($9EF264-$9EF278 under Zool 2, INTENA 0): with
+ * a render of 96 % of each frame (no row drawn: the armed sprites' collisions on every line, sprite.c spr_pixels)
+ * from line 41 to line 29 of the next, it saw lines 29-40 only and waited for ever. So a render that ran past the start
+ * of the next frame, with the beam read since the render before (beam_rd: a VPOSR/VHPOSR read on VBR 0, chip.c), leaves
+ * that frame undrawn: the program sees a whole frame of the beam before the next render. */
+u8 beam_rd;
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
 /* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
@@ -1015,13 +1024,15 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			 * going; in_render stops a nested tick from rendering. No Amiga interrupt is dispatched
 			 * meanwhile (vecs_service1 and serial.device's interrupt check in_render). */
 			u16 t0 = t2_now();
-			u32 k0 = ticks_c;
-			render_due = 0; render_late = 0;
+			u32 k0 = ticks_c, v0 = vbl_n;
+			u8 polled = (u8)(on0 && beam_rd);
+			render_due = 0; render_late = 0; beam_rd = 0;
 			in_render = 1;
 			__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
 			vecs_render();
 			__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
 			in_render = 0;
+			if (polled && vbl_n != v0) render_due = 0;     /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
 			{
 				/* T2 wraps after 65536 clocks (84 ms; a full redraw can take longer): the
 				 * wraps from the ticks of 200 clocks that went by */
@@ -1316,6 +1327,59 @@ static int patch_extmem(u32 limit)
 	return 0;
 }
 
+/* Kickstart 40.068 A1200 (and the CD32 ROM): diag init (expansion.library, after the autoconfig pass,
+ * A1200 $F8395E) probes 32-bit RAM at $08000000 with no AttnFlags or board test before it: suba.l a2,a2;
+ * movea.l #$08000000,a0; it inverts that longword (not.l (a0)), returns to the mirror path (bne.s to the
+ * board list walk at +$66) when location 0 changed, else sizes RAM up in 1 MB steps and gives it to
+ * AddMemList (analysis/kickstart-compare.md "diag init"). On the Mac that address is the cartridge's or
+ * nothing's, never RAM for exec: the first word becomes bra.s to where the mirror path goes, so nothing is
+ * read or written there and no memory is added. Same words but the first, so the patch is found again at a
+ * ColdReboot; checksum refit by ks_checksum. 40.063 has no such probe. Address of the probe, 0 = none. */
+static u32 patch_ramprobe(void)
+{
+	static const u16 pat[10] = { 0x95CA, 0x207C, 0x0800, 0x0000, 0x2412, 0x4690, 0x2212, 0x2482, 0xB282, 0x6652 };
+	volatile u16 *p;
+	int i;
+	for (p = (volatile u16 *)0x00F80000; p < (volatile u16 *)0x00FFFFE8; p++) {
+		if (p[0] != pat[0] && p[0] != 0x6064) continue;
+		for (i = 1; i < 10 && p[i] == pat[i]; i++) ;
+		if (i == 10) { p[0] = 0x6064; return (u32)p; }      /* bra.s +$66: the mirror path's target */
+	}
+	return 0;
+}
+
+/* ECS super-hires colours under Kickstart 40.068's graphics.library. DefaultPokeColors (the 3.1 source,
+ * graphics/a/newcolorstuff.asm 728-797; SetRGB4, LoadRGB4, SetRGB32 and MakeVPort's colours reach it through
+ * _pokecolors) loads the colour registers of a super-hires ViewPort in ECS Denise's encoding when Lisa is absent:
+ * "btst #5,d5" (SUPERHIRES), "beq.s", "btst #4,d4" (GFXB_AA_MLISA of gb_ChipRevBits0), "bne.s", then 64 bytes of its
+ * stack frame (lea 8(a7),a1) filled by _scramble_colors from pens 0-3 (move.l a6,a0; bsr.w) and 16-19 (lea 32(a6),a0;
+ * bsr.w), from which the copper lists' colour moves are loaded; the renderer decodes the encoding (ecs_shres_line).
+ * 40.063, the general build, has the routine (bsr.w at $F89816 to $F89F7A, its loop at $F89F82). 40.068's AA build
+ * (graphics/lmkfile 91, graphics_aa.ld: newcolorstuff.aa, AA_ONLY; newcolorstuff.asm 1853-1898) keeps the calls but
+ * the routine is a bare rts (A1200: bsr.w at $F85870 to $F85EDE, rts), so on ECS the lists got 32 words of an
+ * uninitialised stack area instead of the pens. Found by the calls' words and the first word of their target: in the AA
+ * build "move.l a6,a0" and the two calls (7 words) become "jsr shr_scramble.l" (cart.S: the same 32 registers as
+ * _scramble_colors) and 4 NOPs; 40.063 stays as it is. The jsr is found again at a ColdReboot; checksum refit by
+ * ks_checksum. Returns 1 when the calls go to shr_scramble. */
+extern void shr_scramble(void);
+static COLD int patch_shrpoke(void)
+{
+	static const u16 pat[9] = { 0x0805, 0x0005, 0x6722, 0x0804, 0x0004, 0x661C, 0x2F09, 0x43EF, 0x0008 };
+	volatile u16 *p;
+	int i;
+	for (p = (volatile u16 *)0x00F80000; p < (volatile u16 *)0x00FFFFE8; p++) {
+		if (p[0] != pat[0]) continue;
+		for (i = 1; i < 9 && p[i] == pat[i]; i++) ;
+		if (i < 9) continue;
+		if (p[9] != 0x4EB9 && (p[9] != 0x204E || p[10] != 0x6100 || p[12] != 0x41EE || p[13] != 0x0020 || p[14] != 0x6100
+		                       || *(volatile u16 *)((u32)(p + 10) + 2 + (u32)(s32)(s16)p[11]) != 0x4E75)) return 0;
+		p[9] = 0x4EB9; p[10] = (u16)((u32)shr_scramble >> 16); p[11] = (u16)(u32)shr_scramble;   /* jsr shr_scramble.l */
+		for (i = 12; i < 16; i++) p[i] = 0x4E71;
+		return 1;
+	}
+	return 0;
+}
+
 /* ---- hooks ---- */
 /* Mac-native replacements for Kickstart modules (cart/devices/): disable the ROM module of the same
  * name in the RAM copy of Kickstart before exec scans for RomTags. Weak: absent until implemented. */
@@ -1576,7 +1640,7 @@ COLD void vecs_early(void)
 	}
 	{
 		int n, ni, np, aros = *(volatile u32 *)(MM_KS + 0x18) == 0x41524F53u;   /* the AROS ROM ("AROS" at $F80018) */
-		u32 na, pg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+		u32 na, pr, pg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 		/* Start exec the way a cold boot does: on the boot tables (no write protection: custom-chip
 		 * writes are trapped only from vecs_init's mmu_enable), VBR 0 (above). ColdReboot's RESET
 		 * instruction leaves the MMU and VBR as they were; with the full tables exec's first
@@ -1637,6 +1701,8 @@ COLD void vecs_early(void)
 			else if (lim == 0) puts_("[vecs] no $C00000 memory: exec's sizing skipped\n");
 			else if (lim < EXT_HI - EXT_LO) { puts_("[vecs] exec's $C00000 memory sizing up to $"); hex(EXT_LO + lim / EXT_BLOCK * EXT_BLOCK, 8); puts_("\n"); }
 		}
+		if ((pr = patch_ramprobe()) != 0) { puts_("[vecs] diag init's RAM probe at $08000000 skipped ($"); hex(pr, 8); puts_(")\n"); }
+		if (patch_shrpoke()) puts_("[vecs] graphics.library's ECS super-hires colours: encoded by the cartridge (no _scramble_colors in this build)\n");
 		ks_checksum();
 		__asm__ volatile("cpusha %%bc" ::: "memory");
 		puts_("[vecs] ICR reads rewritten to read-clear stubs: "); hex((u32)n, 2);
@@ -3203,7 +3269,7 @@ static u32 half24(u32 c)
  * same with registers 16-31 (sprite.c spr_ecs_shres); the border in the lower bits of COLOR00
  * (vecs_render's frame scan). Such lines use the colour indexes 64-127, whose colours ecs_shres_pal
  * puts into the palette: 64 + n upper and 80 + n lower bits of register n, 96 + n and 112 + n the
- * same of register 16 + n. */
+ * same of register 16 + n. 40.068's AA build has no encoder; the cartridge's takes its place (patch_shrpoke). */
 static u32 ecs_shres24(u32 c, int lo)
 {
 	u32 r = 0, s, n;

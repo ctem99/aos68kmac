@@ -61,6 +61,10 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              set: super-hires colour registers, sprites, border, plane limits, AGA 8 planes and 35 ns
              sprites; every pixel of the Mac screen of each phase and the CLXDAT values checked against
              bench/check_shrtest.py
+  shrgfx     bench: bench/shrgfx on the ECS chip set: a super-hires screen opened through intuition, its pens set
+             with graphics.library SetRGB4 (two phases); every pixel of the Mac screen the pen of its bitmap pixel
+             (the registers in ECS Denise's super-hires encoding: 40.063's own, the cartridge's for 40.068's AA
+             build, cart/vecs.c patch_shrpoke)
   release    rom: make RELEASE=1 (binaries and the single image pass the trace scan, tests/scan.py), the
              image boots to Workbench (screen against tests/ref/release) with no serial output
   aosmac     rom: the image tool (aosmac/aosmac.py build) on make RELEASE=1 parts, the reference Kickstart, the
@@ -2244,6 +2248,75 @@ def t_whdload(args, d):
     os.remove(hdf)
     return '; '.join(res)
 
+# qemu -icount of test whdload_wbs: shift 5 (32 ns an instruction), at which the takeover stalled (vecs.c beam_rd)
+WBS_ICOUNT = os.environ.get('WBS_ICOUNT', 'shift=5,align=off,sleep=off')
+WBS_RUNS = 6
+
+
+def t_whdload_wbs(args, d):
+    """WHDLoad 20.1 and Zool 2 started from SYS:WBStartup (the game's drawer's files there; its icon with the tool type
+    NoWriteInfo, so that WHDLoad writes no icon back: an icon written while Workbench waits for a WBStartup program
+    makes Workbench 3.1 raise Alert 31000001, analysis/whdload-rounds.md), WBS_RUNS runs under qemu -icount WBS_ICOUNT:
+    each reaches the game's display after "VBR 0 virtual" (its level 3 handler taken, more than 4 colours on the
+    screen) and F10 brings the Workbench screen back ("SetSwitch on, restored bm"); no [alert]/[exc]. At shift 5
+    the takeover stalled: WHDLoad polled the beam with INTENA 0 ($9EF264-$9EF278: V8 set, V8 clear, a line byte not 0)
+    and the renderer, at 96 % of each frame from line 41 to line 29 of the next, left it lines 29-40 only (cart/vecs.c
+    beam_rd)"""
+    t = os.path.join(d, 'x')
+    os.makedirs(t, exist_ok=True)
+    sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad', 'WHDLoad/S/WHDLoad.prefs'])
+    sh(['lha', 'xqw=' + t, os.path.join(WHDOWNLOAD, 'Z/Zool2_v1.0_1111.lha')])
+    whd = os.path.join(t, 'WHDLoad', 'C', 'WHDLoad')
+    pin = [s for p, s, _ in PIN.VOLUME if p == 'C/WHDLoad'][0]
+    check(PIN.sha256(whd) == pin, 'Not the pinned WHDLoad: %s' % whd)
+    files = [(whd, 'c/WHDLoad'), (os.path.join(t, 'WHDLoad', 'S', 'WHDLoad.prefs'), 's/WHDLoad.prefs')]
+    for f in ('Zool2.info', 'Zool2.Slave', 'Disk.1', 'Disk.2', 'Zool2.highs'):
+        files.append((os.path.join(t, 'Zool2', f), 'WBStartup/' + f))
+    hdf = prep_hdf(args, d, files)
+    wl = os.path.join(BOOT, 'amiga', 'whdload.py')
+    sh(PY + [wl, hdf])
+    ns = {}                                       # amiga/whdload.py's icon functions (the script runs main() when loaded)
+    with open(wl) as f: exec(f.read().split('\ndef main')[0], ns)
+    ic = os.path.join(d, 'Zool2.info')
+    sh([XDF, hdf, 'read', 'WBStartup/Zool2.info', ic])
+    with open(ic, 'rb') as f: data = f.read()
+    info = ns['parse_icon'](data)
+    check(info, 'Not an icon: WBStartup/Zool2.info')
+    with open(ic, 'wb') as f: f.write(ns['with_types'](data, info, ['NoWriteInfo'] + info['types']))
+    sh([XDF, hdf, 'delete', 'WBStartup/Zool2.info'])
+    sh([XDF, hdf, 'write', ic, 'WBStartup/Zool2.info'])
+    with open(ic, 'rb') as f: check('NoWriteInfo' in ns['parse_icon'](f.read())['types'], 'Not set: the tool type NoWriteInfo')
+    took = []
+    for k in range(WBS_RUNS):
+        rd = os.path.join(d, 'run%d' % (k + 1))
+        os.makedirs(rd, exist_ok=True)
+        with Q.Qemu('whdload_wbs', rd, bench_args(hdf) + ['-icount', WBS_ICOUNT], bios=False, console='A') as q:
+            check(q.wait_log(r'\[vecs\] VBR 0 virtual', 300), 'Not taken over: run %d (no "VBR 0 virtual")' % (k + 1))
+            t0, img, game = time.time(), None, None
+            while time.time() < t0 + 90:          # the game's display (a black screen and WHDLoad's own list before)
+                time.sleep(2)
+                game = q.wait_log(r"\[vecs\] level 3 interrupts to a program's handler", 0)
+                img = q.screendump(os.path.join(rd, 'game.ppm'))
+                if game and Q.colours(img) > 4: break
+            if not (game and Q.colours(img) > 4):
+                regs = q.mon.cmd('info registers')
+                pc = re.search(r'PC = (\w+)\s+SR = (\w+)', regs)
+                hb = re.findall(r'\[hb\][^\n]* pc (\w+) ipl (\d)', q.log())
+                check(False, 'Not the game\'s display after the takeover: run %d (%s level 3 handler, %d colours; CPU at $%s SR $%s; '
+                      'last heartbeats at %s)' % (k + 1, 'its' if game else 'no', Q.colours(img), pc.group(1) if pc else '?',
+                                                  pc.group(2) if pc else '?', ', '.join('$%s IPL %s' % h for h in hb[-4:])))
+            took.append(time.time() - t0)
+            at, back = len(q.log()), None
+            for _ in range(3):                       # a key sent under a high host load can go missing (no ADB key event)
+                q.sendkey('f10', 300)
+                back = q.wait_log(r'SetSwitch on, restored bm', 30, start=at)
+                if back: break
+            check(back, 'Not back on the Workbench screen after F10: run %d' % (k + 1))
+            time.sleep(3)
+            no_bad(q)
+    os.remove(hdf)
+    return '%d runs at -icount %s: the game\'s display %.0f-%.0f s after the takeover, F10 back' % (WBS_RUNS, WBS_ICOUNT, min(took), max(took))
+
 
 def t_beam(args, d):
     """bench/beamtest: the beam from BEAMCON0, HTOTAL and VTOTAL (cart/vecs.c beam_set). Per phase: the frames have the
@@ -2511,6 +2584,59 @@ def t_shres(args, d):
             check(clx[ph] == want, 'Not matched: %s phase %d CLXDAT %s (expected %s)' % (chip, ph, ' '.join('%04x' % v for v in clx[ph]), ' '.join('%04x' % v for v in want)))
         notes.append('%s phases %s' % (chip.upper(), ','.join(str(ph) for ph, _ in shots)))
     return '%s: every pixel and CLXDAT as expected' % '; '.join(notes)
+
+
+SHRGFX_PENS = ((0x50A, 0xFA0, 0x0F5, 0xA5F), (0xA0F, 0x5F0, 0xF55, 0x0AA))     # bench/shrgfx.c pens
+
+
+def t_shrgfx(args, d):
+    """bench/shrgfx on the ECS chip set (qemu -append chipset=ecs): a 640 x 256 super-hires screen of 2 planes opened
+    through intuition, its pens set with graphics.library SetRGB4 (two phases); every pixel of the Mac screen against
+    the pen of its bitmap pixel (bench/shrgfx.c: the pattern of bench/shrtest), shown 1:1 on the 640 columns and the
+    256 lines on the 480 rows (bench/check_shrtest.py screen), through the RGB332 colour table. The pens' guns are 0, 5,
+    10 or 15, which ECS Denise's two bits a gun show as they are. graphics.library loads the registers in Denise's
+    super-hires encoding: 40.063 with its own _scramble_colors, 40.068's AA build, which has none, with the cartridge's
+    (cart/vecs.c patch_shrpoke, cart.S shr_scramble)"""
+    sys.path.insert(0, os.path.join(BOOT, 'bench'))
+    import check_shrtest as C
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'shrgfx'), 'c/shrgfx')], ['Run >NIL: shrgfx'])
+    shots = []
+    with Q.Qemu('shrgfx', d, bench_args(hdf) + ['-append', 'chipset=ecs'], bios=False, console='A') as q:
+        m = q.wait_log(r'\[shrgfx\] start chiprev (\w+) modes (\w+) dwidth (\d+) dheight (\d+)', 150)
+        check(m, 'Not started: shrgfx (%s)' % ((q.wait_log(r'\[shrgfx\] failed: [^\n]*', 1) or [''])[0] or 'no line'))
+        start = m.group(0)
+        check(int(m.group(1), 16) & 0x10 == 0, 'Not presented: ECS (graphics found Lisa, %s)' % start)
+        check((int(m.group(3)), int(m.group(4))) == (640, 256), 'Not opened: a 640 x 256 view (%s)' % start)
+        for ph in (1, 2):
+            check(q.wait_log(r'\[shrgfx\] phase %d ready' % ph, 60), 'Not reached: shrgfx phase %d' % ph)
+            time.sleep(0.7)
+            p = os.path.join(d, 'phase%d.ppm' % ph)
+            q.screendump(p)
+            shots.append((ph, p))
+        check(q.wait_log(r'\[shrgfx\] done', 60), 'Not completed: shrgfx')
+        cart = bool(q.wait_log(r'super-hires colours: encoded by the cartridge', 1))
+        no_bad(q)
+    for ph, p in shots:
+        b = open(p, 'rb').read()
+        parts = b.split(b'\n', 3)
+        w, h = map(int, parts[1].split())
+        px = parts[3]
+        check(w == 640, 'Not 640 columns: the Mac screen %dx%d' % (w, h))
+        cols = [C.rgb332(C.rgb12(c)) for c in SHRGFX_PENS[ph - 1]]
+        bad, n = [], 0
+        for y in range(256):
+            want = [cols[((((x >> 2) + 41 * (y >> 3)) & 255) >> (2 * (x & 3))) & 3] for x in range(w)]
+            for Y in range(y * h // 256, (y + 1) * h // 256):
+                o = Y * w * 3
+                for X in range(w):
+                    got = (px[o + 3 * X], px[o + 3 * X + 1], px[o + 3 * X + 2])
+                    n += 1
+                    if got != want[X]:
+                        bad.append((X, Y, want[X], got))
+        if bad:
+            raise Fail('Not matched: phase %d, %d of %d pixels (first X %d Y %d want %s got %s)' % ((ph, len(bad), n) + bad[0]))
+    return 'ECS, encoded by %s: phases 1,2 every pixel the pen set (%s)' % (
+        'the cartridge (patch_shrpoke)' if cart else 'graphics.library', start.split('] ', 1)[1])
 
 
 def release_image(args, d):
@@ -4553,7 +4679,7 @@ def t_ramfree(args, d):
 
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
-         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres),
+         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres), ('shrgfx', 'bench', t_shrgfx),
          ('release', 'rom', t_release), ('aosmac', 'rom', t_aosmac), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
@@ -4567,7 +4693,8 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('eclock', 'bench', t_eclock), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
-         ('whdload', 'bench', t_whdload)]
+         ('whdload', 'bench', t_whdload), ('whdload_wbs', 'bench', t_whdload_wbs)]
+
 
 
 def main():
@@ -4607,8 +4734,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma eclocktest p96swap p96ptr loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma eclocktest p96swap p96ptr loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1
