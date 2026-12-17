@@ -219,6 +219,18 @@ void hex(u32 v, int n) { static const char h[] = "0123456789abcdef"; while (n--)
 #endif
 static u32 be32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
 
+/* BI_COMMAND_LINE (qemu -append; Linux uapi/asm/bootinfo.h tag 7, a NUL-terminated string) of the -kernel bench:
+ * the text after key in the record at p (its tag and size first), or 0 */
+static COLD const u8 *bi_arg(const u8 *p, const char *key)
+{
+	u32 n = ((u32)p[2] << 8) | p[3], i, k;
+	for (i = 4; i < n && p[i]; i++) {
+		for (k = 0; key[k] && i + k < n && p[i + k] == (u8)key[k]; k++) ;
+		if (!key[k]) return p + i + k;
+	}
+	return 0;
+}
+
 static COLD void bootinfo(void)
 {
 	const u8 *p = (const u8 *)MM_BOOTINFO;          /* vecs_early's copy (qemu's at $1000000 is fast RAM now) */
@@ -236,22 +248,15 @@ static COLD void bootinfo(void)
 			if (!ram_size) ram_size = be32(d + 4);
 			ck_add(be32(d), be32(d + 4));
 		}
-		/* BI_COMMAND_LINE (qemu -append; Linux uapi/asm/bootinfo.h tag 7, a NUL-terminated string):
-		 * "chipset=ocs", "chipset=ecs" or "chipset=aga" presents that chip set on the -kernel bench, as
-		 * the boot settings do on a Mac (boot_settings, HWINFO[17] bits 0-1) */
-		if (tag == 0x0007) {
-			static const char key[] = "chipset=";
-			int i, k;
-			for (i = 0; i + 15 <= size && d[i]; i++) {
-				for (k = 0; k < 8 && d[i + k] == (u8)key[k]; k++) ;
-				if (k < 8) continue;
-				if (d[i + 9] == 'c' && d[i + 10] == 's') {
-					if (d[i + 8] == 'o') chip_select(0);
-					if (d[i + 8] == 'e') chip_select(1);
-				}
-				if (d[i + 8] == 'a' && d[i + 9] == 'g' && d[i + 10] == 'a') chip_select(2);
-				break;
+		/* BI_COMMAND_LINE (bi_arg): "chipset=ocs", "chipset=ecs" or "chipset=aga" presents that chip set on the
+		 * -kernel bench, as the boot settings do on a Mac (boot_settings, HWINFO[17] bits 0-1); the string
+		 * ends with a NUL, at which a comparison stops */
+		if (tag == 0x0007 && (d = bi_arg(p, "chipset=")) != 0) {
+			if (d[1] == 'c' && d[2] == 's') {
+				if (d[0] == 'o') chip_select(0);
+				if (d[0] == 'e') chip_select(1);
 			}
+			if (d[0] == 'a' && d[1] == 'g' && d[2] == 'a') chip_select(2);
 		}
 		p += size;
 	}
@@ -1275,14 +1280,16 @@ static void cart_state(void)
 
 /* qemu -kernel bench, first start: qemu loaded the block at $F00000 and runs with the MMU off. The
  * bootinfo goes into the handoff page (its RAM at $1000000 becomes fast RAM), the layout keeps the
- * block where it is (memmap.h MMP_FIXED), and the boot tables at $F53000 map it at its own address. */
+ * block where it is (memmap.h MMP_FIXED), and the boot tables at $F53000 map it at its own address.
+ * Chip RAM: 2 MB, or the size of "chipram=<MB>" in the command line (bi_arg; 1, 2, 4 or 8, memmap.h
+ * mm_chip_bytes), the bench's counterpart of the boot settings' chip RAM size (tests/run.py --chip). */
 static COLD void kernel_layout(void)
 {
 	struct mm_par par;
 	struct mm_tab t;
-	u32 c[16], i;
+	u32 c[16], i, chip = 0x00200000u;
 	int n = 0;
-	const u8 *p = (const u8 *)MM_BOOTINFO;
+	const u8 *p = (const u8 *)MM_BOOTINFO, *a;
 	for (i = 0; i < 128; i++) {                     /* through a register: chkautoinc.py, memmap.h mm_slot */
 		u32 v = ((volatile u32 *)0x01000000)[i];
 		__asm__ volatile("" : "+d"(v));
@@ -1292,11 +1299,21 @@ static COLD void kernel_layout(void)
 		u16 tag = (u16)((p[0] << 8) | p[1]), size = (u16)((p[2] << 8) | p[3]);
 		if (tag == 0 || size < 4) break;
 		if (tag == 0x0005 && n < 8) { c[2 * n] = be32(p + 4); c[2 * n + 1] = be32(p + 8); n++; }   /* BI_MEMCHUNK */
+		if (tag == 0x0007 && (a = bi_arg(p, "chipram=")) != 0 && a[1] < '0') {
+			chip = (u32)(a[0] - '0') << 20;
+			if (!mm_chip_code(chip)) chip = 0x00200000u;
+		}
 		p += size;
 	}
-	par.chip = 0x00200000u; par.place = MMP_FIXED; par.arg = MM_BLOCK; par.rlo = 0; par.rhi = 0xFFFFFFFFu;
+	par.chip = chip; par.place = MMP_FIXED; par.arg = MM_BLOCK; par.rlo = 0; par.rhi = 0xFFFFFFFFu;
 	par.fb_lo = par.fb_hi = 0; par.p96 = 0; par.romx = 0;
-	if (mm_layout(MREC, c, n, &par)) { puts_("[vecs] no memory layout for this RAM\n"); return; }
+	i = (u32)mm_layout(MREC, c, n, &par);
+	if (i && chip != 0x00200000u) {
+		puts_("[vecs] chip RAM size does not fit this RAM: 2 MB\n");
+		par.chip = 0x00200000u;
+		i = (u32)mm_layout(MREC, c, n, &par);
+	}
+	if (i) { puts_("[vecs] no memory layout for this RAM\n"); return; }
 	for (i = MM_CUSTOM_CELLS; i < MM_BOOT_TAB; i += 4) *(volatile u32 *)i = 0;
 	MREC->boot_root = MM_BOOT_TAB;
 	mm_tab_init(&t, MM_BOOT_TAB, MM_BOOT_TAB, MM_FULL_TAB - MM_BOOT_TAB);
@@ -1409,16 +1426,24 @@ static COLD void relayout(u32 chip, u32 p96)
 
 /* exec's cold start sizes chip RAM up to LOC_MEM_UPPER, 2 MB (coldstart.asm 862-879: a 16 KB step,
  * "cmp.l #LOC_MEM_UPPER,a3"); above 2 MB the bound becomes the layout's chip RAM size. Below 2 MB the
- * mirror ends the sizing (memmap.h). Found again patched at a ColdReboot. */
+ * mirror ends the sizing (memmap.h). The AROS ROM tests chip RAM from 0 to 2 MB in 256 KB steps after
+ * it has called the cartridge at $F00000 (arch/m68k-amiga/boot/rom_init.S: "move.l #0x00200000,%a1",
+ * "move.l #0x00040000,%d0", "jsr __MemoryTest"; at $F801F8 in boot/rom/aros/aros-rom.bin): the same bound.
+ * Found again patched at a ColdReboot. */
 static int patch_locmem(u32 chip)
 {
 	volatile u16 *p;
-	u32 top = chip > 0x00200000u ? chip : 0x00200000u;
-	for (p = (volatile u16 *)MM_KS; p < (volatile u16 *)(MM_KS + 0x2000); p++)
+	u16 top = (u16)((chip > 0x00200000u ? chip : 0x00200000u) >> 16);
+	for (p = (volatile u16 *)MM_KS; p < (volatile u16 *)(MM_KS + 0x2000); p++) {
 		if (p[0] == 0x47EB && p[1] == 0x4000 && p[2] == 0xB7FC && p[3] >= 0x0020 && p[3] <= 0x0080 && p[4] == 0) {
-			p[3] = (u16)(top >> 16);
+			p[3] = top;
 			return 1;
 		}
+		if (p[0] == 0x227C && p[1] >= 0x0020 && p[1] <= 0x0080 && p[2] == 0 && p[3] == 0x203C && p[4] == 0x0004 && p[5] == 0) {
+			p[1] = top;
+			return 1;
+		}
+	}
 	return 0;
 }
 
