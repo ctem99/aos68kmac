@@ -340,6 +340,17 @@ out/shrtest: bench/shrtest.c bench/mkhunk.py stage2.ld out/shrtest.cmd | out
 	$(PY) bench/mkhunk.py out/shrtest.bin $@
 .PHONY: shrtest
 
+# bench/shrgfx: a super-hires screen through intuition and graphics.library (SetRGB4 pens) on the ECS chip set;
+# NDK v40 headers for the structures, one HUNK_CODE with RELOC32 (p96/elf2hunk.py); run by tests/run.py shrgfx
+shrgfx: out/shrgfx
+out/shrgfx: CF = $(BMFLAGS) -fno-auto-inc-dec
+out/shrgfx: bench/shrgfx.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/shrgfx.cmd | out
+	$(CCMD) $(DEP) -c bench/shrgfx.c -o out/shrgfx.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/shrgfx.elf out/shrgfx.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) out/shrgfx.elf
+	$(PY) p96/elf2hunk.py out/shrgfx.elf $@ > /dev/null
+.PHONY: shrgfx
+
 # bench/hwprobe: hardware probe and monitor (docs/diagnostics.md "Hardware probe"); several C files linked at 0,
 # one HUNK_CODE with RELOC32 (p96/elf2hunk.py). -fno-auto-inc-dec: m68k-elf-gcc 16.2 -O2 miscompiles
 # "move.b (a0)+,0(a0,a5.l)" byte copies (net/chkautoinc.py checks the output).

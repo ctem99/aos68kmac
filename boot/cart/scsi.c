@@ -1277,16 +1277,21 @@ static u32 nl_sum(u32 s, const void *p, u32 n)
 }
 
 /* the network console and the serial link: the first DaynaPORT on the bus and its MAC address (command $09: 6 bytes,
- * then 3 counters; 02:00:00:00:00:<id> when it gives none); its SCSI ID, or -1 */
+ * then 3 counters; 02:00:00:00:00:<id> when it gives none); its SCSI ID, or -1. net_busy is set while the command is
+ * on the bus: serlink_find asks after netlog_find has switched the network console on, and netlog_tick, from the VIA1
+ * tick, would otherwise start a frame in the middle of it (the command then failed and the link took the made-up MAC) */
 static COLD int dayna_mac(u8 *mac)
 {
 	static const u8 cdb[6] = { 0x09, 0, 0, 0, 18, 0 };
 	u8 b[18], st;
-	u32 act = 0, i;
+	u32 act = 0, i, k;
 	int id;
 	for (id = 0; id < 7 && !is_dayna(&devb->u[id]); id++) ;
 	if (id == 7) return -1;
-	if (esp_cmd_dir(id, cdb, 6, b, 18, &act, &st, DIR_IN) || st || act < 6) { b[0] = 2; for (i = 1; i < 6; i++) b[i] = 0; b[5] = (u8)id; }
+	net_busy = 1;
+	k = (u32)esp_cmd_dir(id, cdb, 6, b, 18, &act, &st, DIR_IN);
+	net_busy = 0;
+	if (k || st || act < 6) { b[0] = 2; for (i = 1; i < 6; i++) b[i] = 0; b[5] = (u8)id; }
 	for (i = 0; i < 6; i++) mac[i] = b[i];
 	return id;
 }
