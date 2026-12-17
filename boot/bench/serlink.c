@@ -13,6 +13,17 @@
  *  5. unit 0 closed (serial.device logs the link's counters); Paula's serial port: SERPER 372, "PAULA\n" through
  *     SERDAT with SERDATR TBE polled, 32 bytes read with SERDATR RBF polled and INTREQ RBF cleared after each
  *     [LCG seed 9], written back; "SLEND\n" [the peer's verdict, "SLOK\n" or "SLBAD\n"] read the same way.
+ * "serlink PAIR A" and "serlink PAIR B": two machines linked (test seriallink's two-machine and bridge phases;
+ * docs/serial-midi.md "Two machines"), each through serial.device unit 0, whether that is the Wi-Fi link or the SCC:
+ *  1. in step: each writes "H" every 200 ms until a byte of the other comes, then "A" once; done when the other's "A"
+ *     came; then "S", and what comes up to the other's "S" is left;
+ *  2. A writes 32768 bytes (LCG seed 3), B reads and compares them and writes 32768 back (LCG seed 7), A compares;
+ *     A times the whole (E-clock, timer.device ReadEClock);
+ *  3. echoes: for 1, 8, 64 and 512 bytes, 32 rounds each: A writes the bytes and reads them back (one CMD_READ that
+ *     waits for them), timed by the E-clock; B reads and writes them back; A prints min, median and max per size.
+ * Lines go to the debug console ("[serlink] pair A: ...") and to the Shell (PutStr), the last "[serlink] pair A done,
+ * errors N". "serlink SAY <text>" puts "[serlink] <text>" on the debug console (a test's progress mark).
+ * The debug console is written only when the cartridge is there (HWINFO[0] 'AOSH', RTGINFO[8] set).
  * Built by "make serlink" (position-independent code in one hunk, like bench/sertest.c). */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -38,6 +49,9 @@ _Static_assert(sizeof(struct ioser) == 82, "struct IOExtSer");
 #define SERPER  0x032
 #define INTREQ  0x09C
 #define RTGINFO ((volatile u32 *)0x00F7F100)
+#define HWINFO  ((volatile u32 *)0x00F7F000)
+#define CMD_CLEAR 5
+#define N_ECHO 32
 
 u32 lvo(void *base, int off, u32 d0, u32 d1, u32 a0, u32 a1);
 __asm__("	.text\n"
@@ -57,7 +71,20 @@ static struct ioser *io;
 static u32 errors;
 static u8 *buf, *want;                       /* N_DATA bytes each (AllocMem: beyond the reach of pc-relative code) */
 
-static void say(const char *s) { if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(s); }
+static void *timer;                          /* timer.device's base (ReadEClock); 0: not opened */
+static int to_shell;                         /* PAIR: lines also to the Shell */
+static void say(const char *s)
+{
+	if (HWINFO[0] == 0x414F5348 && RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(s);
+	if (to_shell) CALL(dos, -948, 0, s, 0, 0);                /* PutStr(d1) */
+}
+static void sayd(u32 v)                      /* v in decimal */
+{
+	char b[12], *p = b + 11;
+	*p = 0;
+	do { *--p = (char)('0' + v % 10); v /= 10; } while (v);
+	say(p);
+}
 static void sayx(const char *s, u32 v)
 {
 	static const char h[] = "0123456789abcdef";
@@ -116,15 +143,119 @@ static u32 ps_get(u8 *p, u32 n, u32 ticks)
 	return got;
 }
 
+/* the E-clock's low long and its frequency (timer.device ReadEClock, LVO -60, as bench/eclocktest.c) */
+static u32 freq;
+static u32 eclock(void) { u32 ev[2]; freq = CALL(timer, -60, 0, 0, ev, 0); return ev[1]; }
+static u32 us_of(u32 t) { return freq >= 1000 ? t * 1000u / (freq / 1000u) : 0; }   /* below 6 s: t * 1000 in 32 bits */
+
+/* "serlink PAIR A|B": the two-machine test of the header (unit 0 open, SETPARAMS done) */
+static void pair(int a)
+{
+	static const u32 size[4] = { 1, 8, 64, 512 };
+	const char *me = a ? "[serlink] pair A" : "[serlink] pair B";
+	u32 t[N_ECHO], tries, k, n, i, j, s, t0;
+	int got_any = 0, got_ack = 0, sent_ack = 0;
+	u8 c;
+	/* 1: in step */
+	t0 = eclock();
+	for (tries = 0; !(got_ack && sent_ack) && tries < 15000; tries++) {      /* 15000 x 40 ms: 10 minutes */
+		cmd(SDCMD_QUERY, 0, 0);
+		for (n = io->actual; n; n--) {
+			if (cmd(CMD_READ, &c, 1)) break;
+			if (c == 'H' || c == 'A') got_any = 1;
+			if (c == 'A') { got_ack = 1; break; }             /* what follows it is the other's "S" and on */
+		}
+		if (got_any && !sent_ack) { cmd(CMD_WRITE, "A", 1); sent_ack = 1; }
+		else if (!sent_ack && tries % 5 == 0) cmd(CMD_WRITE, "H", 1);
+		if (!(got_ack && sent_ack)) delay(2);
+	}
+	say(me); say(": in step with the other machine after "); sayd(us_of(eclock() - t0) / 1000); say(" ms (E-clock ");
+	sayd(freq); say(" Hz)\n");
+	check(got_ack && sent_ack, "in step with the other machine");
+	if (!(got_ack && sent_ack)) return;
+	cmd(CMD_WRITE, "S", 1);
+	for (k = 0; k < 64; k++) if (rd(&c, 1, 500) != 1 || c == 'S') break;
+	check(k < 64 && c == 'S', "the other machine's S after the step bytes");
+	/* 2: 32768 bytes each way */
+	t0 = eclock();
+	if (a) {
+		lcg(buf, N_DATA, 3);
+		check(!cmd(CMD_WRITE, buf, N_DATA), "32768 bytes written (LCG seed 3)");
+		n = rd(buf, N_DATA, 1500);
+		lcg(want, N_DATA, 7);
+		check(n == N_DATA && same(buf, want, N_DATA), "32768 bytes from B equal (LCG seed 7)");
+		s = eclock() - t0;
+		k = s / (freq / 1000u);                                   /* ms */
+		say(me); say(": 32768 bytes each way in "); sayd(k); say(" ms ("); sayd(k ? 65536000u / k : 0);
+		say(" bytes a second through both ways)\n");
+	} else {
+		n = rd(buf, N_DATA, 1500);
+		lcg(want, N_DATA, 3);
+		check(n == N_DATA && same(buf, want, N_DATA), "32768 bytes from A equal (LCG seed 3)");
+		lcg(buf, N_DATA, 7);
+		check(!cmd(CMD_WRITE, buf, N_DATA), "32768 bytes written (LCG seed 7)");
+	}
+	/* 3: echoes */
+	for (i = 0; i < 4; i++) {
+		n = size[i];
+		for (k = 0; k < N_ECHO; k++) {
+			if (a) {
+				lcg(want, n, 100 * i + k);
+				t0 = eclock();
+				if (cmd(CMD_WRITE, want, n) || cmd(CMD_READ, buf, n) || io->actual != n) break;
+				t[k] = us_of(eclock() - t0);
+				if (!same(buf, want, n)) break;
+			} else if (cmd(CMD_READ, buf, n) || io->actual != n || cmd(CMD_WRITE, buf, n)) break;
+		}
+		check(k == N_ECHO, a ? "echo rounds: the bytes back equal" : "echo rounds: the bytes written back");
+		if (!a || k != N_ECHO) continue;
+		for (j = 1; j < N_ECHO; j++) for (k = j; k && t[k - 1] > t[k]; k--) { s = t[k]; t[k] = t[k - 1]; t[k - 1] = s; }
+		say(me); say(": echo "); sayd(n); say(" bytes: min "); sayd(t[0]); say(" us, median "); sayd(t[N_ECHO / 2]);
+		say(" us, max "); sayd(t[N_ECHO - 1]); say(" us ("); sayd(N_ECHO); say(" rounds)\n");
+	}
+	delay(25);                                                   /* the last bytes out before the close */
+}
+
+static int word(const char *a, const char *w)    /* a starts with w (upper case), then a space or the end */
+{
+	while (*w) { if ((*a & 0xDF) != *w) return 0; a++; w++; }
+	return *a == ' ' || *a == '\n' || *a == 0;
+}
+
 __attribute__((section(".text.entry"))) int _start(void)
 {
 	u8 echo[8], line[8];
+	const char *arg;
+	u32 tio[10] = { 0 };                                         /* struct timerequest (40 bytes) */
+	int role = -1;
 	u32 n, k;
 	s8 e;
 	sys = *(void **)4;
 	CALL(sys, -300, 5, 0, 0, CALL(sys, -294, 0, 0, 0, 0));      /* SetTaskPri(FindTask(0), 5): as bench/sertest */
 	dos = (void *)CALL(sys, -552, 36, 0, 0, "dos.library");
 	if (!dos) return 20;
+	arg = (const char *)CALL(dos, -534, 0, 0, 0, 0);            /* GetArgStr */
+	while (arg && *arg == ' ') arg++;
+	if (arg && word(arg, "SAY")) {
+		const char *p = arg + 3;
+		char l[80];
+		u32 i = 0;
+		while (*p == ' ') p++;
+		while (*p && *p != '\n' && i < sizeof l - 2) l[i++] = *p++;
+		l[i++] = '\n'; l[i] = 0;
+		say("[serlink] "); say(l);
+		CALL(sys, -414, 0, 0, 0, dos);
+		return 0;
+	}
+	if (arg && word(arg, "PAIR")) {
+		const char *p = arg + 4;
+		while (*p == ' ') p++;
+		role = (*p & 0xDF) == 'A' ? 1 : (*p & 0xDF) == 'B' ? 0 : -1;
+		if (role < 0) { to_shell = 1; say("serlink PAIR A or serlink PAIR B\n"); CALL(sys, -414, 0, 0, 0, dos); return 20; }
+		to_shell = 1;
+		if (CALL(sys, -444, 2, 0, "timer.device", tio)) { say("[serlink] timer.device not opened\n"); return 20; }   /* UNIT_ECLOCK */
+		timer = (void *)tio[5];                                  /* io_Device */
+	}
 	port = (void *)CALL(sys, -666, 0, 0, 0, 0);                  /* CreateMsgPort */
 	io = (struct ioser *)CALL(sys, -198, sizeof *io, 0x10001, 0, 0);      /* AllocMem: MEMF_PUBLIC | MEMF_CLEAR */
 	buf = (u8 *)CALL(sys, -198, 2 * N_DATA, 0x10001, 0, 0);
@@ -136,6 +267,17 @@ __attribute__((section(".text.entry"))) int _start(void)
 	io->serflags = SERF_XDISABLED; io->rbuflen = 16384; io->baud = 57600;
 	e = cmd(SDCMD_SETPARAMS, 0, 0);
 	check(!e, "SETPARAMS: xON/xOFF off, 16 KB receive buffer");
+	if (role >= 0) {
+		pair(role);
+		CALL(sys, -450, 0, 0, 0, io);                            /* CloseDevice */
+		CALL(sys, -450, 0, 0, 0, tio);
+		say(role ? "[serlink] pair A done, errors " : "[serlink] pair B done, errors "); sayd(errors); say("\n");
+		CALL(sys, -210, 2 * N_DATA, 0, 0, buf);
+		CALL(sys, -210, sizeof *io, 0, 0, io);
+		CALL(sys, -672, 0, 0, port, 0);
+		CALL(sys, -414, 0, 0, 0, dos);
+		return errors ? 10 : 0;
+	}
 
 	/* 1, 2: the peer's data */
 	check(!cmd(CMD_WRITE, "SLGO\n", 5), "SLGO written");
