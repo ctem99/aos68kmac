@@ -2571,21 +2571,22 @@ def t_savestate(args, d):
 
 def t_beam(args, d):
     """bench/beamtest: the beam from BEAMCON0, HTOTAL and VTOTAL (cart/vecs.c beam_set). Per phase: the frames have the
-    lines the registers state (VARBEAMEN, HTOTAL + 1 colour clocks a line and VTOTAL + 1 lines a field, HRM hard_c; the
-    PAL bit clear, 262 lines, 263 in a long interlaced field): CIA-B TOD over the new frames within half a line a
+    lines the registers state (VARBEAMEN, HTOTAL + 1 colour clocks a line and VTOTAL + 1 lines a field, HRM hard_c; else
+    313 lines PAL and 263 with the PAL bit clear, a long field, VPOSR LOF set with LACE or without: docs/cartridge.md
+    "The beam"): CIA-B TOD over the new frames within half a line a
     frame, and the highest line VPOSR/VHPOSR showed the last; the frame rate and the lines a second against timer.device's E-clock
     within 1 % (a colour clock 50/227 VIA clocks, 783360 Hz; under qemu -icount, two runs within 0.02 %); VERTB once a
     frame; V9 and V10 where the frame reaches them. The copper list of the Multiscan phase waits past line 255 for line
     $40 there (320) and raises COPER: seen there in at least 50 frames, never elsewhere in a frame. First the beam
     the system sets, as found, on the test volume with Devs/Monitors/NTSC: the Workbench on the Mac.card has the
-    View's monitor Mac:640x480 (rtg.library's, BeamCon0 $0000) and NTSC's 262 lines, as WinUAE 6.1.0 gives for
+    View's monitor Mac:640x480 (rtg.library's, BeamCon0 $0000) and NTSC's 263 lines, as WinUAE 6.1.0 gives for
     Picasso96 2.0 with an RTG screen in front (docs/cartridge.md "The beam"); a default-monitor screen in front has
-    pal.monitor and 312 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200)"""
+    pal.monitor and 313 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'beamtest'), 'c/beamtest')], ['Run >NIL: beamtest'])
     check(re.search(r'(?m)^\s*NTSC\s', sh([XDF, hdf, 'list', 'Devs/Monitors'])), 'Not on the volume: Devs/Monitors/NTSC')
     # phase: (lines a frame, colour clocks a line, the highest line at least (V9, V10))
-    want = {'pal': (312, 227, 0), 'ms': (525, 114, 512), 'aa': (506, 122, 256), 'v10': (1101, 114, 1024),
-            'ntsc': (262, 227, 0), 'lace': (263, 227, 0), 'back': (312, 227, 0), 'wb': (262, 227, 0), 'chip': (312, 227, 0)}
+    want = {'pal': (313, 227, 0), 'ms': (525, 114, 512), 'aa': (506, 122, 256), 'v10': (1101, 114, 1024),
+            'ntsc': (263, 227, 0), 'lace': (263, 227, 0), 'back': (313, 227, 0), 'wb': (263, 227, 0), 'chip': (313, 227, 0)}
     # the phases measured as found: graphics' VERTB server takes VERTB, so it is not counted there
     mon = {'wb': ('Mac:640x480', 0x0000), 'chip': ('pal.monitor', 0x0020)}
     rx = r'\[beamtest\] (\w+): E-clock (\d+) of (\d+) Hz, lines (\d+) in (\d+) new frames, VERTB (\d+), highest line (\d+)'
@@ -2622,7 +2623,7 @@ def t_beam(args, d):
         m = re.search(r'\[beamtest\] copper: COPER at line 320 (\d+) times, elsewhere (\d+), across frames (\d+)', log)
         check(m, 'Not run: the copper phase')
         cin, cout, cx = (int(x) for x in m.groups())
-        check(cin >= 50 and cout == 0, 'Not raised at line 320: COPER from the copper past line 312 (%d times there, %d elsewhere in a frame, %d across frames)' % (cin, cout, cx))
+        check(cin >= 50 and cout == 0, 'Not raised at line 320: COPER from the copper past line 313 (%d times there, %d elsewhere in a frame, %d across frames)' % (cin, cout, cx))
         check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench')
         time.sleep(2)
         no_bad(q)
@@ -4682,8 +4683,12 @@ RECORDS_WANT = ['Line 2: Turrican2.slave Display Updates=Every Second Frame, Pau
                 'Line 6: rectest Display Updates=Every Second Frame, Paula=Maximum, Chip Set=OCS, Joystick Layer=Enabled',
                 'Line 7: reclong Paula=Standard, Joystick Layout=1 Button, MOVE16=Disabled',
                 'Line 8: recl2 Paula=Disabled, Joystick Layer=Enabled']
-# the second ENV:Records: a record the Workbench start below takes
-RECORDS2 = ['Other.slave Paula=Disabled', 'rectwb Display Updates=Every Second Frame, Joystick Layout=2 Buttons']
+# the second ENV:Records: a record with a c2p routine (C2P=, Breathless AGA's: docs/bootmenu.md "Program records"), as
+# HWProbe RECORDS writes it back, and a record the Workbench start below takes
+RECORDS2 = ['Other.slave Paula=Disabled, C2P=48E73F3E45FA048A2F08202A00542C7A04E04EAEFEC2204A2468001808280000 chunky:@24 '
+            'planes:(a0) depth:8 size:320x200 planerow:40 records:3 context:pc+$490 width:@32<<4 rows:@36 offset:@64 '
+            'wide:@23&1 tall:@23&2 displaced:4',
+            'rectwb Display Updates=Every Second Frame, Joystick Layout=2 Buttons']
 # the takeover (cart/vbr.c rec_take): the cells bench/vbrtest reads (Display Updates, Paula, Chip Set, MOVE16) at the
 # -kernel bench's boot (render_div 1, Paula Minimum, the AGA build, MOVE16 on) and with each record: its start under the
 # OS (rec_cmd_start, without the Chip Set) before, the whole record during VBR 0, the start's again after the return
@@ -4736,12 +4741,14 @@ def t_records(args, d):
     the values come and go; Workbench, no [alert]/[exc]"""
     us = ['MakeDir S:Probe', 'HWProbe RECORDS QUIET'] + RT_US
     for c, *_ in RECORDS_TAKE: us += [c, 'recnone']
-    us += ['Echo >ENV:Records "%s"' % RECORDS2[0], 'Echo >>ENV:Records "%s"' % RECORDS2[1], 'C:LoadRecords',
+    us += ['Copy S:Records2 ENV:Records', 'C:LoadRecords',
            'HWProbe RECORDS TO=S:Probe/Records2.txt QUIET', 'Run >NIL: recwatch2 w 2', 'HWProbe ECHO records done']
     rec = os.path.join(d, 'Records')
     with open(rec, 'w', newline='') as f: f.write(RECORDS)
+    rec2 = os.path.join(d, 'Records2')
+    with open(rec2, 'w', newline='') as f: f.write(''.join(l + '\n' for l in RECORDS2))
     rt = os.path.join(OUT, 'rectest')
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records'),
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe'), (rec, 'prefs/env-archive/Records'), (rec2, 's/Records2'),
                              (os.path.join(OUT, 'vbrtest'), 'c/WHDLoad'), (os.path.join(OUT, 'vbrtest'), 'c/vbrtest')]
                    + [(rt, 'c/' + n) for n in ('rectest', 'recnone', 'reclong', 'recl2', 'recwatch', 'recwatch2')]
                    + [(rt, 'WBStartup/rectwb')], us)
@@ -4805,11 +4812,11 @@ def t_records(args, d):
         sh([XDF, hdf, 'read', 's/Probe/' + n, p])
         rep[n] = [l.rstrip('\n') for l in open(p, encoding='latin-1')]
     r1, r2 = rep['Records.txt'], rep['Records2.txt']
-    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 1: 6 records from 8 lines, 1 line not taken$', l) for l in r1),
+    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 2: 6 records from 8 lines, 1 line not taken$', l) for l in r1),
           'Not listed: 6 records from 8 lines, 1 not taken (S:Probe/Records.txt: %s)' % ' | '.join(r1[-5:]))
     got = [l for l in r1 if l.startswith('Line ')]
     check(got == RECORDS_WANT, 'Not as written: the records (%s)' % ' | '.join(got))
-    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 1: 2 records from 2 lines, 0 lines not taken$', l) for l in r2),
+    check(any(re.match(r'Table at \$[0-9A-F]{8}, version 2: 2 records from 2 lines, 0 lines not taken$', l) for l in r2),
           'Not replaced: the table after the second LoadRecords (S:Probe/Records2.txt: %s)' % ' | '.join(r2[-3:]))
     check([l for l in r2 if l.startswith('Line ')] == ['Line %d: %s' % (i + 1, r) for i, r in enumerate(RECORDS2)],
           'Not listed: the second table\'s records (%s)' % ' | '.join(r2[-3:]))

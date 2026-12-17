@@ -61,6 +61,11 @@ extern u16 *spr_sv;                 /* the sprites' line, in exec memory (vecs.c
 void spr_frame(const u16 *r, int wb);
 void spr_move(u16 reg, u16 v);
 int spr_dma(int y, int on);
+extern int spr_dnx, spr_dm, spr_don;   /* spr_dma: up to line spr_dnx (DMA on as spr_don) the armed sprites stay spr_dm */
+#define spr_dmaq(y, on) ((int)(y) < spr_dnx && (on) == spr_don ? spr_dm : spr_dma((int)(y), (on)))
+extern int spr_cqn;                  /* sprite.c Collisions on demand: lines kept for the next CLXDAT read (bytes; 0: none) */
+int spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u16 clx, int eshr);
+void spr_late(void);
 u32 spr_sig(int m);
 #define SPR_PGN 16                       /* sprite.c spr_pg: pages the sprite DMA read in a frame, at most */
 extern u16 spr_pg[SPR_PGN];          /* their page numbers (address >> 12, within the chip RAM size), for idle frames (vecs.c) */
@@ -149,6 +154,8 @@ extern u8 vbr_virt0;                             /* vbr.c: a program runs on the
 extern volatile u32 *vbr_os;
 int vbr_whd_enter(u32 anchor);                   /* vbr.c: WHDLoad's MOVEC VBR rerouted, VBR 0 virtual */
 void rec_take(int on, u32 anchor);               /* vbr.c: program records at the takeover (1) and the return (0) */
+struct rc_c2p;
+void c2p_rec(struct rc_c2p *c);                  /* vecs.c: a record's c2p routine looked for from the takeover on (0: none) */
 /* save states under WHDLoad (sav.c; docs/cartridge.md "Save states"): a part of the state the port keeps beside the
  * cells, in a table per file (sv_vecs, sv_paula; sav.c sv_chip) ending with id 0; SVF_LIVE: it changes with time alone */
 struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
