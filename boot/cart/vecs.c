@@ -26,6 +26,8 @@ void crash_exc(u32 frame, u32 vec), crash_alert(u32 num, u32 caller), crash_tick
 extern u32 netlog[];                     /* scsi.c: the network console (diag.h D_NETLOG) */
 void netlog_tick(void);
 #endif
+extern u32 serlink[];                    /* scsi.c: the serial link over Wi-Fi (diag.h D_SERLINK) */
+void serlink_tick(void);
 extern u32 crash_loop_n;                                   /* crash.c: a fault loop given up (chip.c acc_fault_c) */
 static void dx_fill(void);
 #define VIA1 ((volatile u8 *)0x50F00000)
@@ -913,6 +915,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 #ifndef RELEASE
 	if (netlog[0]) netlog_tick();        /* scsi.c: the RAM log out through the DaynaPORT, when the SCSI bus is free */
 #endif
+	if (serlink[0]) serlink_tick();      /* scsi.c: the modem port's Wi-Fi link through the DaynaPORT */
 	icr_track(&CIAA(0xD), &mask_a, lastw_a);
 	icr_track(&CIAB(0xD), &mask_b, lastw_b);
 	/* A delivered flag is dropped once the ICR read stub reports it consumed (icr_taken_*), or after
