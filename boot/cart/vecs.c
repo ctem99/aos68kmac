@@ -2895,7 +2895,8 @@ static const u8 *dpf_map(u16 c2, u16 c3)
  * show within 64 frames), not a whole-screen redraw once a second, which stalled everything for
  * one long frame. */
 static u32 last_sig, roll;
-u32 rnd_band;                                   /* diag.h D_RND_BAND: bit 0 the rolling band, also with M bits; bit 1 no reuse for scrolling; bit 2 no copper list reuse */
+u32 rnd_band;                                   /* diag.h D_RND_BAND: bit 0 the rolling band, also with M bits; bit 1 no reuse for scrolling; bit 2 no copper list reuse;
+                                                * bit 3 no idle frames */
 u32 rnd_mpages, rnd_mlines;                     /* diag.h D_RND_MPAGES, D_RND_MLINES: written pages found, lines they drew */
 u32 rnd_scroll, rnd_scrrows;                    /* diag.h D_RND_SCROLL, D_RND_SCRROWS: frames reused for scrolling, rows moved */
 #define PG_BITS 2048                            /* chip RAM pages (8 MB) */
@@ -3602,7 +3603,8 @@ void ovl_counts(u32 *v)
  * (short_field); and no chip RAM page the frame reads was written since: its plane rows' pages (struct rsig pl, whole
  * for this line layout: pl_ok; taken by pg_list, as a frame that is not redrawn takes them) and the pages the sprite
  * DMA read in the last drawn frame (sprite.c spr_pg, at most SPR_PGN; the collector's user MBU_SPR, below 2 MB of chip
- * RAM also the mirrors). A page found written that the frame does not show costs one render. */
+ * RAM also the mirrors). A page found written that the frame does not show costs one render. Bit 3 of the diagnostic
+ * cell D_RND_BAND (A/B) draws every frame as before. */
 static u32 idl_key, idl_shf;            /* the last drawn frame's idl_sig (0: none may follow it idle); its field + 1 (0: not interlaced) */
 u32 rnd_idle;                           /* diag.h D_RND_IDLE: renders that drew nothing */
 static __attribute__((noinline, optimize("Os"))) u32 idl_sig(const u16 *r, u32 sig)
@@ -3812,10 +3814,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (mb) for (i = 0; i < PG_BITS / 32; i++) { rsg->chk[i] = 0; rsg->mod[i] = 0; }
 	/* the last drawn frame again: nothing drawn (Idle frames, above) */
 	{
-		u32 ik = mb && cc && cc->ok ? idl_sig(r, sig) : 0;
+		u32 ik = mb && cc && cc->ok && !(rnd_band & 8) ? idl_sig(r, sig) : 0, c0 = clk_since(tc, kc);
 		if (ik && ik == idl_key && cl_hit && !full && idl_same(cop, cs)) {
 			rnd_idle++;
-			rnd_copclk += clk_since(tc, kc);
+			rnd_copclk += c0;                                    /* up to the look at the pages, */
+			rnd_lap(RP_SETUP);                                   /* which is this frame's setup */
 			if (ovl_on) ovl_draw(bgpx, s_bg24);
 			CW(0x00E) = (u16)(spr_clx | 0x8000);
 			rnd_lap(RP_END);

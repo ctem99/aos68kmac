@@ -201,7 +201,7 @@ table", at address 0 as on a 68000.
   a frame that is not redrawn takes them) and the pages the sprite DMA read in the last drawn frame (up to 16; the
   M-bit collector's user MBU_SPR, below 2 MB of chip RAM also the mirrors). A page found written that the frame does
   not show costs one render. Such a render still counts (renders per second, the overlay); the diagnostic cell
-  D_RND_IDLE counts them. The suite's test windows changes a frame after unchanged ones by CPU writes alone: COLOR01,
+  D_RND_IDLE counts them, and bit 3 of D_RND_BAND switches them off (A/B). The suite's test windows changes a frame after unchanged ones by CPU writes alone: COLOR01,
   SPR2POS of an armed sprite, a DMA sprite's POS word in chip RAM, DIWSTRT with DDFSTRT (bench/wintest); test sprites
   reads CLXDAT after a CLXCON write and the status overlay's rates over unchanged frames (bench/sprtest).
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
