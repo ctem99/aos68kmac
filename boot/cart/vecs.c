@@ -2411,8 +2411,9 @@ static u32 copper_run(void)
 			u16 reg = (u16)(a & 0x1FE);
 			ev[n].line = (u16)(line + (sl >= L->lim)); ev[n].reg = reg; ev[n].val = b;
 			/* colours, pointers and the rest of $0A0 up: recorded only (most of a list) */
-			if (reg >= 0x0A0 && reg != 0x100 && reg != 0x1FC) {
-				if (reg < 0x0DC && ci_n < ci_max) { ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++; }   /* audio */
+			if (reg >= 0x0DC && reg != 0x100 && reg != 0x1FC) { n++; continue; }
+			if (reg >= 0x0A0 && reg < 0x0DC) {                                  /* audio: kept for ci_apply as well */
+				if (ci_n < ci_max) { ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++; }
 				n++; continue;
 			}
 			if (reg == 0x088) { pc = c1; continue; }
