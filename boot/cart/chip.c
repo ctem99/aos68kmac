@@ -232,8 +232,9 @@ static __attribute__((noinline)) void blit_gen(u16 con0, u16 con1, int h, int w,
  *   general loop and in a copy that runs the same way (rows in order, a row upward or, descending, downward).
  * The rows go by MOVE16 lines (boot/move16.h m16_copy: rows of 48 bytes or more, source and D the same distance
  * from a 16-byte line) or longs. BZERO: the source rows are looked at until the first word that is not 0. The pointer
- * cells, BZERO, the dirty range and macser_rx every 32 rows as the general loop (blit_gen). */
-struct fplan { u32 s, d, n, dl, dh; s32 sts, std; int h, down; };
+ * cells, BZERO, the dirty range and macser_rx every 32 rows as the general loop (blit_gen).
+ * D-only blits (A, B and C off, D on: clears and fills; no line mode, no fill mode) take fill_plan and fill_run. */
+struct fplan { u32 s, d, n, dl, dh; s32 sts, std; int h, down, fill, xl, xr; s32 x1, xw; u16 e[5]; };
 
 /* extent of a channel's words relative to its first word: rows of w words st bytes apart */
 static void ch_ext(s32 st, int h, int w, int desc, s32 *lo, s32 *hi)
@@ -243,12 +244,55 @@ static void ch_ext(s32 st, int h, int w, int desc, s32 *lo, s32 *hi)
 	*hi = (r > 0 ? r : 0) + (desc ? 0 : rw);
 }
 
+/* Fast path for D-only blits (analysis/possibilities.md CN1): A, B and C off, D on, no line mode, no fill mode, the D
+ * modulo not negative (rows apart: the order of the writes changes nothing), every D address in chip RAM with CHIP()
+ * the identity and D not in page 0 (as fast_plan). The general loop's words are then fixed values: A is BLTADAT with
+ * the first word's and last word's masks, shifted with the word before it (the last word of the row before for a
+ * row's first word, 0 for the blit's first), B and C are held. So a row is: word 0 (row 0: e0, the others: er), word 1
+ * (e1, three words or more), words 2 to w-2 (em), word w-1 (el, two words or more); the run of words equal to em
+ * (xl words before it, xr after) goes by boot/move16.h m16_fill (rows of 48 bytes or more) or longs, 32 rows a call,
+ * the others as words. BZERO from the values; the pointer cells, the dirty range and macser_rx every 32 rows as the
+ * general loop (A, B and C do not move). */
+static __attribute__((noinline, optimize("Os"))) int fill_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct bres *o)
+{
+	int desc = con1 & 2, bsh = con1 >> 12, sh = desc ? 16 - (con0 >> 12) : con0 >> 12, inc = desc ? -2 : 2, i;
+	u16 adat = CR(0x074), bdat = CR(0x072), afwm = CR(0x044), alwm = CR(0x046), a0, al, a[5], ao[5];
+	u16 b = desc ? (u16)(bdat << bsh) : (u16)(bdat >> bsh);
+	u32 dp = CRL(0x054);
+	s32 dmod = (s16)CR(0x066), std, dl, dh, d;
+	if ((con1 & 0x19) || !(con0 & 0x100) || dmod < 0 || ((dp | (u32)dmod) & 1)) return 0;
+	std = desc ? -(2 * w + dmod) : 2 * w + dmod;
+	ch_ext(std, h, w, desc, &dl, &dh);
+	d = (s32)(dp & chip_mask);
+	if (d + dl < 0x1000 || (u32)(d + dh) + 2 > chip_mask + 2) return 0;
+	a0 = adat & afwm; al = adat & alwm;
+	if (w == 1) al = a0 &= alwm;
+	/* e0, er, e1, el, em: each word's A and the A before it */
+	a[0] = a0; ao[0] = 0; a[1] = a0; ao[1] = al; a[2] = adat; ao[2] = a0;
+	a[3] = al; ao[3] = w == 2 ? a0 : adat; a[4] = w == 1 ? a0 : adat; ao[4] = w == 1 ? 0 : adat;
+	for (i = 0; i < 5; i++) {
+		u32 x = desc ? ((u32)a[i] << 16) | ao[i] : ((u32)ao[i] << 16) | a[i];
+		p->e[i] = minterm((u16)(x >> sh), b, CR(0x070), (u8)con0);
+	}
+	p->xl = (w >= 3 && p->e[2] != p->e[4]) ? 2 : (p->e[0] != p->e[4] || (h > 1 && p->e[1] != p->e[4]));
+	p->xr = w >= 2 && p->e[3] != p->e[4];
+	p->fill = 1; p->h = h; p->std = std; p->d = (u32)d; p->x1 = inc; p->xw = (w - 1) * inc;
+	p->n = 2 * (u32)(w - p->xl - p->xr);
+	p->s = (u32)(d + (desc ? -2 * (w - 1 - p->xr) : 2 * p->xl));
+	p->dl = (u32)(d + dl); p->dh = (u32)(d + dh) + 2;
+	o->apt = CRL(0x050); o->bpt = CRL(0x04C); o->cpt = CRL(0x048); o->dpt = dp + (u32)(h * std);
+	o->dirty = 1; o->dlo = CHIP(dp); o->dhi = CHIP(dp + (u32)((h - 1) * std + p->xw)) + 2;
+	o->zero = !(p->e[0] | (h > 1 ? p->e[1] : 0) | (w >= 2 ? p->e[3] : 0) | (w >= 3 ? p->e[2] : 0) | (w >= 4 ? p->e[4] : 0));
+	return 1;
+}
+
 static int fast_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct bres *o)
 {
 	u8 mt = (u8)con0;
 	int desc = con1 & 2;
 	u32 sp, dp, lim = chip_mask + 2;
 	s32 smod, dmod, sts, std, inc = desc ? -2 : 2, sl, sh, dl, dh, s, d, am, bm, cm;
+	if (!(con0 & 0xE00)) return fill_plan(con0, con1, h, w, p, o);                  /* D only */
 	if (mt == 0xF0) {
 		if (!(con0 & 0x800) || (con0 & 0xF000) || CRL(0x044) != 0xFFFFFFFFu) return 0;
 		sp = CRL(0x050); smod = (s16)CR(0x064);
@@ -265,7 +309,7 @@ static int fast_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct b
 	ch_ext(std, h, w, desc, &dl, &dh);
 	s = (s32)(sp & chip_mask); d = (s32)(dp & chip_mask);
 	if (s + sl < 0 || (u32)(s + sh) + 2 > lim || d + dl < 0x1000 || (u32)(d + dh) + 2 > lim) return 0;
-	p->down = 0;
+	p->down = 0; p->fill = 0;
 	if (s + sh + 2 > d + dl && d + dh + 2 > s + sl) {                /* the ranges overlap */
 		if (smod != dmod || smod < 0 || (desc ? d < s : d > s)) return 0;
 		p->down = desc;
@@ -312,10 +356,43 @@ static int row_nz(u32 s, u32 n)
 	return (n & 2) && *(const volatile u16 *)q;
 }
 
+/* h rows of n bytes (even) from a on, st bytes apart, set to v (a long of two equal words) */
+static void fill_rows(u32 a, u32 v, u32 n, int h, s32 st)
+{
+	if (!n || m16_fill(a, v, n, (u32)h, (u32)st)) return;
+	for (; h; h--, a += (u32)st) {
+		u32 q = a, m = n, k;
+		if (q & 2) { *(volatile u16 *)q = (u16)v; q += 2; m -= 2; }
+		k = m >> 2;
+		if (k) __asm__ volatile("subq.w #1,%1\n1:\tmove.l %2,(%0)+\n\tdbra %1,1b" : "+a"(q), "+d"(k) : "d"(v) : "memory", "cc");
+		if (m & 2) *(volatile u16 *)q = (u16)v;
+	}
+}
+
+static void fill_run(const struct fplan *p)
+{
+	u32 r = p->s, d = p->d, v = p->e[4] * 0x10001u;
+	int y, j, k;
+	for (y = 0; y < p->h; y += k) {
+		k = p->h - y < 32 ? p->h - y : 32;
+		fill_rows(r, v, p->n, k, p->std);
+		r += (u32)(k * p->std);
+		if (p->xl | p->xr)
+			for (j = 0; j < k; j++, d += (u32)p->std) {
+				if (p->xl) *(volatile u16 *)d = p->e[y + j ? 1 : 0];
+				if (p->xl == 2) *(volatile u16 *)(d + (u32)p->x1) = p->e[2];
+				if (p->xr) *(volatile u16 *)(d + (u32)p->xw) = p->e[3];
+			}
+		else d += (u32)(k * p->std);
+		if (k == 32 && macser_rx) macser_rx();
+	}
+}
+
 static void fast_run(const struct fplan *p, struct bres *o)
 {
 	u32 s = p->s, d = p->d, n = p->n;
 	int y, zero = 1;
+	if (p->fill) { fill_run(p); return; }
 	for (y = 0; y < p->h; y++, s += (u32)p->sts, d += (u32)p->std) {
 		if (zero && row_nz(s, n)) zero = 0;
 		if (d != s) { if (p->down) row_down(d, s, n); else row_up(d, s, n); }
@@ -329,10 +406,10 @@ static void fast_run(const struct fplan *p, struct bres *o)
  * loop first; the range of D (with 64 bytes on each side, in chip RAM) is saved before, the general loop's result
  * kept and the range put back, then the fast path runs, and its memory, pointer cells, BZERO and dirty range are
  * compared with the general loop's. A difference is logged ("[blitcheck] mismatch", the first 32), the counts at
- * the 1st, 2nd, 4th ... and every 256th blit checked. bc_buf: 1 MB of exec memory (vecs.c rnd_alloc); a blit whose
- * two copies do not fit there runs the fast path unchecked (counted as "too large"). */
+ * the 1st, 2nd, 4th ... and every 256th blit checked (with how many of them were D-only). bc_buf: 1 MB of exec memory
+ * (vecs.c rnd_alloc); a blit whose two copies do not fit there runs the fast path unchecked (counted as "too large"). */
 u32 bc_buf, bc_size;
-static u32 bc_checked, bc_bad, bc_big;
+static u32 bc_checked, bc_bad, bc_big, bc_fills;
 /* no-auto-inc-dec: m68k-elf-gcc 16.2 -O2 made "move.l (a2)+,(0,a2,d0.l)" of these loops (net/chkautoinc.py) */
 #define BC_FN __attribute__((noinline, noclone, optimize("no-auto-inc-dec")))
 static BC_FN void bc_copy(u32 d, u32 s, u32 n)
@@ -359,6 +436,7 @@ static BC_FN void blit_check(u16 con0, u16 con1, int h, int w, const struct fpla
 	diff = bad != ~0u || g.apt != o->apt || g.bpt != o->bpt || g.cpt != o->cpt || g.dpt != o->dpt || g.zero != o->zero ||
 	       g.dirty != o->dirty || g.dlo != o->dlo || g.dhi != o->dhi;
 	bc_checked++;
+	bc_fills += (u32)p->fill;
 	if (diff && ++bc_bad <= 32) {
 		puts_("[blitcheck] mismatch con0 $"); hex(con0, 4); puts_(" con1 $"); hex(con1, 4); puts_(" h "); dec_((u32)h);
 		puts_(" w "); dec_((u32)w); puts_(" (general/fast):");
@@ -373,7 +451,7 @@ static BC_FN void blit_check(u16 con0, u16 con1, int h, int w, const struct fpla
 	}
 	if (!(bc_checked & (bc_checked - 1)) || !(bc_checked & 255)) {
 		puts_("[blitcheck] "); dec_(bc_checked); puts_(" fast blits checked, "); dec_(bc_bad); puts_(" mismatches, ");
-		dec_(bc_big); puts_(" too large\n");
+		dec_(bc_big); puts_(" too large, "); dec_(bc_fills); puts_(" D-only checked\n");
 	}
 }
 #endif

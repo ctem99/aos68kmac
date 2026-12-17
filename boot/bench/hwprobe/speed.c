@@ -46,7 +46,8 @@
  *   page's start (from the cells' alias), MOVE16 and TAS. FORCE stays until a real 68040 has run them: a hang there
  *   loses the whole report ("SPEED FORMS FORCE" runs them alone).
  * - Blitter: CPU time per word of a blit (the extension emulates it inside the trapped BLTSIZE write, cart/chip.c
- *   blit_copy): a 32 x 256 word blit against a 32 x 1 one, A to D copy and A, B, C to D cookie-cut.
+ *   blit_copy): a 32 x 256 word blit against a 32 x 1 one, A to D copy, A, B, C to D cookie-cut and a D-only fill
+ *   (D = BLTADAT, A, B and C off: cart/chip.c fill_plan).
  * - CPU: at IPL 7 in supervisor mode, loops of 1000 (CPUSHA: 200, the 4 KB write: 32) against the same loop without
  *   the operation: an A-line exception with RTE through a private vector table (the handler steps the PC; the
  *   bare cost of analysis/gap-plan.md G5's dispatcher), PFLUSHA and PFLUSH (An) (DFC 5) each followed by a read of
@@ -1423,9 +1424,9 @@ static void sp_forms(void)
 #define BH 256
 static void sp_blit(void)
 {
-	static const u16 item[2] = { S_SPI_B_COPY, S_SPI_B_COOKIE };
-	static const u16 con0[2] = { 0x09F0, 0x0FCA };          /* USEA|USED, D = A; USEA-D, D = AB + !AC */
-	u32 sz = BW * 2 * BH, buf, k, r, j, i, t[2][REPS], c[2];
+	static const u16 item[3] = { S_SPI_B_COPY, S_SPI_B_COOKIE, S_SPI_B_FILL };
+	static const u16 con0[3] = { 0x09F0, 0x0FCA, 0x01F0 };  /* USEA|USED, D = A; USEA-D, D = AB + !AC; USED, D = ADAT */
+	u32 sz = BW * 2 * BH, buf, k, r, j, i, t[3][REPS], c[2];
 	struct tw w;
 	head(S_SP_H_BLIT);
 	if (!GfxBase) { notdone(S_NOT_MEASURED, S_SP_H_BLIT, T(S_R_NODIAG)); return; }
@@ -1437,9 +1438,9 @@ static void sp_blit(void)
 		Forbid();
 		lc(GfxBase, -456, (u32[9]){ 0 });                    /* OwnBlitter */
 		lc(GfxBase, -228, (u32[9]){ 0 });                    /* WaitBlit */
-		for (k = 0; k < 2; k++) {
+		for (k = 0; k < 3; k++) {
 			for (j = 0; j < 2; j++) {
-				R16(0xDFF040) = con0[k]; R16(0xDFF042) = 0; R32(0xDFF044) = 0xFFFFFFFFu;
+				R16(0xDFF040) = con0[k]; R16(0xDFF042) = 0; R32(0xDFF044) = 0xFFFFFFFFu; R16(0xDFF074) = 0x5A5A;
 				R32(0xDFF050) = buf; R32(0xDFF04C) = buf + sz; R32(0xDFF048) = buf + 2 * sz; R32(0xDFF054) = buf + 2 * sz;
 				R32(0xDFF060) = 0; R32(0xDFF064) = 0;            /* C, B, A, D modulos */
 				tw_start(&w);
@@ -1452,7 +1453,7 @@ static void sp_blit(void)
 		lc(GfxBase, -462, (u32[9]){ 0 });                    /* DisownBlitter */
 		Permit();
 	}
-	for (k = 0; k < 2; k++) val(item[k], c2ns(median(t[k], REPS), BW * BH - BW), S_SPU_NS_WORD);
+	for (k = 0; k < 3; k++) val(item[k], c2ns(median(t[k], REPS), BW * BH - BW), S_SPU_NS_WORD);
 	FreeMem(buf, 3 * sz);
 }
 

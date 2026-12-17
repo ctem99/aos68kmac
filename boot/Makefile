@@ -588,7 +588,7 @@ chkautoinc-test:
 	$(PY) net/test_chkops.py
 .PHONY: chkautoinc-test
 
-# bench/blitpat: the blitter's copy shapes (fast paths of cart/chip.c and the blits beside them) against a model of
+# bench/blitpat: the blitter's copy and D-only shapes (fast paths of cart/chip.c and the blits beside them) against a model of
 # the general loop; run by test blitcheck
 blitpat: out/blitpat
 out/blitpat: CF = -mpcrel -fomit-frame-pointer
