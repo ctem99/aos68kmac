@@ -202,7 +202,8 @@ every page, the automatic mask and the Paula level included), stored next to the
 ### Program records
 
 Settings per program, not per boot: one text file, ENVARC:Records (the Startup-Sequence copies ENVARC: to ENV:; any
-text editor edits it), one record per program, applied while that program has taken the machine over (below).
+text editor edits it), one record per program, applied while that program runs under the OS and while it has taken the
+machine over (below).
 
 - A line: the key, then the settings as `Name=Value` separated by commas; `;` starts a comment (outside double
   quotes); empty lines and comment lines are skipped. The key is the program's WHDLoad slave file name or its
@@ -221,6 +222,8 @@ text editor edits it), one record per program, applied while that program has ta
   | Paula | Disabled, Minimum, Standard, Maximum | D_PAULA_LEVEL (autocfg.h PAULA_*) |
   | Chip Set | OCS, ECS, AGA | D_CHIPSET (chip.c chip_set) |
   | MOVE16 | Enabled, Disabled | D_MOVE16 (not 0: off; no menu entry) |
+  | Joystick Layer | Disabled, Enabled | D_JOY_ON (Joystick Options' Layer; cart/adb.c joy_set) |
+  | Joystick Layout | 1 Button, 2 Buttons, CD32 | D_JOY_LAYOUT (Joystick Options' Layout) |
 
   Automatic has no place in a record: a setting the record does not name keeps the boot's value. The per-game write
   lists (analysis/gap-plan.md G10) are to be entries of the same file, in the form G10 gives them.
@@ -236,6 +239,22 @@ text editor edits it), one record per program, applied while that program has ta
   table in place under Forbid and frees the one before; without ENV:Records it sets the cell to 0.
 - `HWProbe RECORDS` shows the table the extension holds, each record as a line of ENV:Records reads
   (S:Probe/Records.txt; docs/diagnostics.md). Test "records" (tests.md).
+- Applied at a program's start under the OS (cart/vbr.c rec_hook): the extension patches three functions every
+  program start and end passes, so no caller is changed (the 3.1 source, v40_src/kickstart): dos RunCommand, through
+  which the Shell runs each command (shell/shell.c 1339; Execute, System and Run go through a Shell); exec AddTask,
+  which adds the process Workbench starts a program in (wb/runtool.c CreateNewProc with the program's name, dos
+  createproc.c AddTask); exec RemTask, with which every process ends (dos/doslib.asm, the FinalPC). The key: for a
+  command its command name (cli_CommandName, which the Shell sets before RunCommand), for WHDLoad the Slave from its
+  command line (as below); for a Workbench start the task name, the program's name (WHDLoad started from Workbench is
+  "WHDLoad" then: its Slave is found at the takeover only). Only the settings that need no restart are applied: Display
+  Updates, Paula, MOVE16, Joystick Layer and Layout; the Chip Set waits for the takeover (programs started before
+  would see it change under them; the memory layout needs a reboot and has no setting). Several programs at once: for
+  each cell the program started last that sets it wins; as one ends, the cells go to the values of the others still
+  running, and a cell none of them sets any more gets the value it had before the first. A command's record ends when
+  RunCommand returns (dos Exit returns there too), a Workbench program's when its process ends, and both when their
+  task is removed (RemTask). The console names each (`[vecs] program record Zool2 (ENV:Records line 3): 2 settings at
+  the command's start`, `... at the task's start`, `[vecs] program record: a program ended, 0 with records
+  running`). Cost without ENV:Records: one test of the D_RECORDS cell per AddTask and RunCommand.
 - Applied at the takeover (cart/vbr.c rec_take): when a program starts running on VBR 0, the virtual VBR 0 of WHDLoad
   (its MOVEC to VBR rerouted, cartridge.md "VBR 0 under WHDLoad") or the real one (a program's own MOVEC of 0 to VBR,
   found by the next VIA1 tick), the extension finds the program's key and looks it up in the table, without regard to
@@ -244,13 +263,15 @@ text editor edits it), one record per program, applied while that program has ta
   keeps of it in its resident part when started from Workbench (the icon's Slave tooltype; vbr.c whd_kept names the
   form it is found by); for any other program its command name (cli_CommandName) or, started from Workbench, its
   task name. A path before the name (`Games/Zool2.Slave`, `Work:C/Game`) is not part of the key. Each setting of the
-  record is written into its cell (Chip Set through chip.c chip_select, with DENISEID, Lisa's BPLCON3/BPLCON4 and the
-  8-bit CLUT following: vecs.c chip_live), the cell's value kept; when VBR goes back from 0 (WHDLoad's MOVEC of the
-  system's table, the tick finding VBR moved) the kept values come back, the last first. A ColdReboot during the
+  record, the Chip Set included, is written into its cell (Chip Set through chip.c chip_select, with DENISEID, Lisa's
+  BPLCON3/BPLCON4 and the 8-bit CLUT following: vecs.c chip_live), the cell's value kept; when VBR goes back from 0
+  (WHDLoad's MOVEC of the system's table, the tick finding VBR moved) the kept values come back, the last first: for a
+  program started under the OS with a record, its start's values, which go when it ends. A ColdReboot during the
   takeover starts with the boot's values, as every start builds the cells anew (vecs.c cart_state, boot settings).
   The extension's console names both (`[vecs] program record Zool2.Slave (ENV:Records line 3): 2 settings at the
-  takeover`, `... the boot's values back at the return`).
-- A program that never sets VBR 0 has no takeover and gets no record (a game that keeps the system's vector table,
-  a program under the OS, WHDLoad without NoVBRMove). WHDLoad given `*` as its Slave, or started from Workbench with a
-  Slave whose name does not end in ".slave", gives no key. WHDLoad loaded at or above $F00000 (fast RAM beyond the
+  takeover`, `[vecs] program record: the values before the takeover back at the return`).
+- A program that never sets VBR 0 has no takeover and gets its record at its start only, without the Chip Set (a game
+  that keeps the system's vector table, a program under the OS, WHDLoad without NoVBRMove). WHDLoad given `*` as its
+  Slave, or started from Workbench with a Slave whose name does not end in ".slave", gives no key at the takeover.
+  WHDLoad loaded at or above $F00000 (fast RAM beyond the
   first 15 MB) is not rerouted at all (cartridge.md).
