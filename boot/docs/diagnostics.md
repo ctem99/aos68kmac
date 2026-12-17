@@ -543,7 +543,8 @@ the network without a serial cable. cart/scsi.c netlog_tick, from the VIA1 tick:
   says `[netlog] DaynaPORT at id <n>, MAC <mac>: the RAM log as UDP broadcasts to port 6810`. The cell D_NETLOG
   (cart/diag.h; HWProbe CART lists it) holds the switch (index 0: 1 on, 0 off; written through the diagnostic table)
   and the counters: the DaynaPORT's ID, frames sent, ticks that found the bus held, bytes lost, sends failed (8 in a
-  row turn it off). A RELEASE=1 build has no RAM log and no network console.
+  row turn it off). A RELEASE=1 build has no RAM log and no network console. The serial link over Wi-Fi
+  (serial-midi.md) uses the same DaynaPORT, in every build.
 - Sent straight to the 53C96 from the tick (the DaynaPORT's WRITE(6) $0A, one Ethernet frame), as the crash capture
   writes its blocks, only while no request holds macscsi.device's semaphore; while one does, the text waits in the
   ring for a later tick. Whole lines, at most 1024 bytes a frame, one frame per 64 ticks (16 ms) unless 1024 bytes

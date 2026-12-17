@@ -134,6 +134,11 @@ enum dx_id {
 	/* scsi.c: the network console (development builds; docs/diagnostics.md "Network console"): u32[6], the switch (1 on,
 	 * 0 off), the DaynaPORT's SCSI ID (~0: none), frames sent, ticks that found the bus held, log bytes lost, sends failed */
 	D_NETLOG,
+	/* devices/serial.c: unit 0 on the Wi-Fi link (u8 per unit), bytes received while unit 0 was closed; scsi.c: the
+	 * serial link over Wi-Fi (docs/serial-midi.md "Serial link over Wi-Fi"): u32[14], on, the DaynaPORT's SCSI ID, frames
+	 * sent, taken, lost, dropped, not taken, bytes sent, taken, ARP answers, READ(6) commands, bus held, failed, the
+	 * peer's IPv4 */
+	D_S_LINK, D_SL_DROP, D_SERLINK,
 	D_COUNT
 };
 /* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the

@@ -1725,6 +1725,8 @@ enum {
 	S_SPK_P_LSSIG, S_SPK_P_LSEL, S_SPK_P_LPF, S_SPK_P_LSP, S_SPK_P_LPIX, S_SP_RNDLAPS,
 	/* CN6: the network console (diag.h D_NETLOG) */
 	S_DX_NETLOG,
+	/* CN6 extension: the serial link over Wi-Fi (diag.h D_S_LINK, D_SL_DROP, D_SERLINK) */
+	S_DX_S_LINK, S_DX_SL_DROP, S_DX_SERLINK,
 	S__COUNT
 };
 extern const char *const str_tab[S__COUNT];
