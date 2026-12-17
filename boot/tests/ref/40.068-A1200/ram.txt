@@ -1,19 +1,19 @@
-# commit: 4bd300933fb0
+# commit: 8d56831b9fff with uncommitted changes
 # Kickstart: 40.068 A1200
 # mem: 64
 # per image and item: the smallest value of 3 runs and their spread (largest - smallest)
 rom free chip: 2078904 0
-rom free fast: 62167120 0
-rom largest fast: 54812640 0
+rom free fast: 62158896 0
+rom largest fast: 54804448 0
 bench free chip: 2078904 0
-bench free fast: 62167152 0
-bench largest fast: 53764064 0
+bench free fast: 62158928 0
+bench largest fast: 53755872 0
 release free chip: 2078904 0
-release free fast: 62226696 0
-release largest fast: 54869984 0
+release free fast: 62222576 0
+release largest fast: 54865888 0
 aros free chip: 2043688 0
-aros free fast: 62735696 1720
-aros largest fast: 54280160 0
+aros free fast: 62727504 1720
+aros largest fast: 54271968 0
 macfs free chip: 2078696 0
-macfs free fast: 61688784 512
-macfs largest fast: 54812640 0
+macfs free fast: 61681072 0
+macfs largest fast: 54804448 0
