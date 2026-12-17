@@ -185,6 +185,23 @@ cb_PsMove:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	move.l	ps_back, -(%sp)
 	rts
+/* The sprite entries (card.c spr_op, op 0-3): every register kept. */
+	.globl	cb_SetSprite, cb_SetSpritePos, cb_SetSpriteImage, cb_SetSpriteColor
+	.macro	SPR name, op
+\name:
+	movem.l	%d0-%d7/%a0-%a6, -(%sp)
+	move.l	%sp, %d0
+	move.l	#\op, -(%sp)
+	move.l	%d0, -(%sp)
+	jbsr	spr_op
+	addq.l	#8, %sp
+	movem.l	(%sp)+, %d0-%d7/%a0-%a6
+	rts
+	.endm
+	SPR	cb_SetSprite, 0
+	SPR	cb_SetSpritePos, 1
+	SPR	cb_SetSpriteImage, 2
+	SPR	cb_SetSpriteColor, 3
 /* void ps_copy(u8 *d, s32 dbpr, const u8 *s, s32 sbpr, u32 n, s32 h) (card.c ps_move): h rows of n bytes,
  * n up to 259; each row as up to 3 bytes to the first longword boundary of the first row's d, longwords,
  * up to 3 bytes, through jumps into the unrolled moves (entry points worked out once for all rows) */

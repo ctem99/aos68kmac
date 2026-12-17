@@ -34,6 +34,7 @@
 #include "vecs.h"
 #include "../memmap.h"
 #include "../move16.h"
+#include "../vsprite.h"
 #include "diag.h"
 #define MREC ((const struct mm_rec *)MM_REC_ADDR)
 
@@ -1655,13 +1656,118 @@ u32 mb_take(u32 id, u32 lo, u32 hi, u32 *bm)
 #define RS_BW 32                               /* bitmap words a take (bm on the interrupt stack: 128 bytes) */
 #define RTGINFO ((volatile u32 *)0x00F7F100)   /* vecs.c */
 u32 rtg_copied_c;
+
+/* The virtual hardware sprite of Mac.card (../vsprite.h; docs/p96.md "Pointer"): the pointer is never in the bitmap,
+ * so each copy into the video RAM puts it in. vs_now: the fields taken at this tick (kept while Mac.card is between
+ * two writes: seq odd); R: its rectangle on the screen, rows vr[0]..vr[1] and bytes vr[2]..vr[3] of a row (long
+ * aligned), vr[1] 0: none; D (vd): the rectangle the video RAM shows the pointer in. vs_range copies bitmap bytes
+ * into the video RAM with the pointer put into R's bytes on the way (vs_comp, through a buffer on the stack), so
+ * that each byte of the video RAM is written once, with its final value: a frame never shows a pointer half drawn
+ * or gone. */
+static struct vs_st { s16 x, y; u16 w, h, on, buf; u32 gen; } vs_now;
+static u32 vs_src, vs_fb, vs_row, vs_bs, vr[4], vd[4], vd_gen;
+/* rows y0..y1 and long-aligned bytes b0..b1 of a row of s on the screen (w x h pixels), in r; 0: none */
+#define VS_COLD __attribute__((noinline, optimize("Os")))
+static VS_COLD int vs_rect(const struct vs_st *s, u32 *r, s32 w, s32 h)
+{
+	s32 x0 = s->x < 0 ? 0 : s->x, x1 = s->x + s->w > w ? w : s->x + s->w, y0 = s->y < 0 ? 0 : s->y, y1 = s->y + s->h > h ? h : s->y + s->h;
+	r[1] = 0;
+	if (!s->on || x0 >= x1 || y0 >= y1) return 0;
+	r[0] = (u32)y0; r[1] = (u32)y1; r[2] = ((u32)x0 << vs_bs) & ~3u; r[3] = (((u32)x1 << vs_bs) + 3) & ~3u;
+	return 1;
+}
+/* bitmap bytes [s, e) (longs) into the video RAM */
+static __attribute__((noinline)) void vs_plain(u32 s, u32 e)
+{
+	volatile u32 *f = (volatile u32 *)(vs_fb + (s - vs_src));
+	const volatile u32 *q = (const volatile u32 *)s;
+	u32 w = (e - s) >> 2;
+	if (m16_copy((u32)f, s, e - s)) return;
+	while (w--) { u32 v = *q++; __asm__ volatile("" : "+d"(v)); *f++ = v; }
+}
+/* bitmap bytes [a, b) of screen row y, within R's bytes of the row, with the pointer's pixels put in */
+static VS_COLD void vs_comp(u32 a, u32 b, u32 y)
+{
+	const struct vspr *v = (const struct vspr *)RTGINFO[VS_SLOT];
+	u32 t[VS_W + 2], n = (b - a) >> 2, i, r0 = vs_src + y * vs_row, ry = y - (u32)vs_now.y, m, k;
+	s32 c0 = (s32)((a - r0) >> vs_bs), c1 = (s32)((b - r0) >> vs_bs), x = vs_now.x, lo = c0 > x ? c0 : x, hi = c1 < x + vs_now.w ? c1 : x + vs_now.w;
+	u8 *d;
+	const u8 *p;
+	{ const volatile u32 *q = (const volatile u32 *)a; u32 *o = t; for (i = n; i; i--) { u32 w = *q++; __asm__ volatile("" : "+d"(w)); *o++ = w; } }
+	if (hi > (s32)RTGINFO[3]) hi = (s32)RTGINFO[3];          /* R's last long may reach past the screen's width */
+	if (lo < hi) {
+		m = v->mask[vs_now.buf][ry] & (~0u >> (lo - x));
+		if (hi - x < 32) m &= ~(~0u >> (hi - x));
+		d = (u8 *)t + ((x - c0) << vs_bs); p = v->pix[vs_now.buf] + ry * VS_ROW;
+		while (m) {
+			k = (u32)__builtin_clz(m) << vs_bs; d += k; p += k; m <<= __builtin_clz(m);
+			if (!vs_bs) *d = *p;
+			else if (vs_bs == 1) *(u16 *)d = *(const u16 *)p;
+			else *(u32 *)d = *(const u32 *)p;
+			d += 1u << vs_bs; p += 1u << vs_bs; m <<= 1;
+		}
+	}
+	{ volatile u32 *f = (volatile u32 *)(vs_fb + (a - vs_src)); const u32 *o = t; for (i = n; i; i--) { u32 w = *o++; __asm__ volatile("" : "+d"(w)); *f++ = w; } }
+}
+/* bitmap bytes [s, e) (longs) into the video RAM, R's bytes with the pointer */
+static VS_COLD void vs_range(u32 s, u32 e)
+{
+	u32 y, a, b;
+	if (vr[1]) for (y = vr[0]; y < vr[1] && s < e; y++) {
+		a = vs_src + y * vs_row + vr[2]; b = a - vr[2] + vr[3];
+		if (b <= s) continue;
+		if (a >= e) break;
+		if (a > s) { vs_plain(s, a); s = a; }
+		a = b < e ? b : e;
+		vs_comp(s, a, y);
+		s = a;
+	}
+	if (s < e) vs_plain(s, e);
+}
+/* rows r[0]..r[1], bytes r[2]..r[3] of each, through vs_range */
+static VS_COLD void vs_rows(const u32 *r)
+{
+	u32 y, a;
+	for (y = r[0]; y < r[1]; y++) { a = vs_src + y * vs_row; vs_range(a + r[2], a + r[3]); }
+}
+
+/* at each tick: the fields taken (unless Mac.card is between two writes), R worked out; the bitmap bytes R covers, rlo..rhi
+ * (none: 0, 0) */
+static VS_COLD void vs_take(const struct vspr *v, u32 src, u32 *rlo, u32 *rhi)
+{
+	u32 d = RTGINFO[5];
+	vs_src = src; vs_fb = RTGINFO[1]; vs_row = RTGINFO[2]; vs_bs = d == 8 ? 0 : d == 16 ? 1 : 2;
+	if (!(v->seq & 1)) { vs_now.x = v->x; vs_now.y = v->y; vs_now.w = v->w; vs_now.h = v->h; vs_now.on = v->on; vs_now.buf = v->buf; vs_now.gen = v->gen; }
+	if (vs_rect(&vs_now, vr, (s32)RTGINFO[3], (s32)RTGINFO[4])) { *rlo = src + vr[0] * vs_row + vr[2]; *rhi = src + (vr[1] - 1) * vs_row + vr[3]; }
+}
+/* the pointer changed: R drawn, the rest of D put back from the bitmap; R first when they do not meet (a frame shows
+ * two pointers for a moment rather than none) */
+static VS_COLD void vs_update(void)
+{
+	u32 i;
+	if (vd[1] && vr[1] && vd[0] < vr[1] && vr[0] < vd[1] && vd[2] < vr[3] && vr[2] < vd[3]) {
+		u32 u[4];
+		u[0] = vd[0] < vr[0] ? vd[0] : vr[0]; u[1] = vd[1] > vr[1] ? vd[1] : vr[1];
+		u[2] = vd[2] < vr[2] ? vd[2] : vr[2]; u[3] = vd[3] > vr[3] ? vd[3] : vr[3];
+		vs_rows(u);
+	} else {
+		if (vr[1]) vs_rows(vr);
+		if (vd[1]) vs_rows(vd);
+	}
+	for (i = 0; i < 4; i++) vd[i] = vr[i];
+	vd_gen = vs_now.gen;
+}
+
 void rtg_shadow(int full)
 {
 	static u32 shown, pend;
 	u32 src = RTGINFO[13], n = RTGINFO[14], fbp = RTGINFO[1], a, lo = src & ~0xFFFu, hi = src + n, pg[RS_MAX], k = 0, i;
-	u32 bm[RS_BW], c, e, j;
+	u32 bm[RS_BW], c, e, j, rlo = 0, rhi = 0;
+	const struct vspr *v = (const struct vspr *)RTGINFO[VS_SLOT];
 	if (!RTGINFO[11] || !src || !n || !fbp) return;
-	if (src != shown || full) { shown = src; pend = lo; }
+	if (src != shown || full) { shown = src; pend = lo; vd[1] = 0; vd_gen = ~0u; }   /* the video RAM holds no pointer then */
+	vs_src = src; vs_fb = fbp;
+	if (v) vs_take(v, src, &rlo, &rhi);
 	for (c = lo; c < hi && k < RS_MAX; c = e) {           /* RS_BW * 32 pages a take */
 		e = hi - c > RS_BW * 32 * 0x1000u ? c + RS_BW * 32 * 0x1000u : hi;
 		(void)mb_take(MBU_RTG, c, e, bm);
@@ -1673,16 +1779,13 @@ void rtg_shadow(int full)
 		}
 	}
 	if (pend >= hi) pend = 0xFFFFFFFFu;
-	if (!k) return;
 	for (i = 0; i < k; i++) {
 		u32 s = pg[i] < src ? src : pg[i], e = pg[i] + 0x1000 > hi ? hi : pg[i] + 0x1000;
-		volatile u32 *f = (volatile u32 *)(fbp + (s - src));
-		const volatile u32 *q = (const volatile u32 *)s;
-		u32 w = (e - s) >> 2;
-		if (m16_copy((u32)f, s, e - s)) continue;          /* by MOVE16 lines when the two meet (../move16.h) */
-		while (w--) { u32 v = *q++; __asm__ volatile("" : "+d"(v)); *f++ = v; }
+		if (e > rlo && s < rhi) { vs_range(s, e); continue; }   /* a page under the pointer: with it */
+		vs_plain(s, e);                                    /* by MOVE16 lines when the two meet (../move16.h) */
 	}
 	rtg_copied_c += k;
+	if (v && vs_now.gen != vd_gen) vs_update();
 }
 
 /* Modified pages (analysis/gap-plan.md G3a) for the diagnostic table (D_FN_MOD_PAGES: bench/traptest, HWProbe SPEED):

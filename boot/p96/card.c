@@ -22,10 +22,13 @@
 #include "card.h"
 #define M16_DEFINE
 #include "../move16.h"
+#include "../vsprite.h"
 
 extern void cb_SetSwitch(void), cb_SetColorArray(void), cb_SetGC(void), cb_SetPanning(void), cb_CalcBPR(void),
 	cb_CalcMem(void), cb_GetCompat(void), cb_ResolvePC(void), cb_GetPC(void), cb_nop(void), cb_zero(void),
 	cb_AllocCardMem(void);
+extern void cb_SetSprite(void), cb_SetSpritePos(void), cb_SetSpriteImage(void), cb_SetSpriteColor(void);
+static struct vspr *vs;                  /* the virtual hardware sprite (../vsprite.h), board memory in RAM only */
 extern void *acm_orig;                   /* card.S: rtg.library's AllocCardMem under cb_AllocCardMem */
 extern void cb_FillRect(void), cb_InvertRect(void), cb_BlitRect(void), cb_BlitTemplate(void), cb_BlitPattern(void),
 	cb_BlitPlanar2Chunky(void), cb_BlitPlanar2Direct(void);
@@ -161,7 +164,7 @@ int init_card(struct BoardInfo *bi)
 	bi->GraphicsControllerType = 0;
 	bi->BitsPerCannon = 8;
 	bi->RGBFormats = (u16)card_formats;
-	bi->SoftSpriteFlags = (u16)card_formats;   /* no hardware sprite: rtg.library draws the pointer */
+	bi->SoftSpriteFlags = (u16)card_formats;   /* rtg.library draws the pointer; board memory in RAM: vs below */
 	for (i = 0; i < MAXMODES; i++) {
 		bi->MaxHorValue[i] = 0x4000; bi->MaxVerValue[i] = 0x4000;
 		bi->MaxHorResolution[i] = (u16)w; bi->MaxVerResolution[i] = (u16)h;
@@ -171,6 +174,23 @@ int init_card(struct BoardInfo *bi)
 	 * screen comes to front */
 	bi->Flags = (bi->Flags & ~(BIF_HARDWARESPRITE | BIF_VBLANKINTERRUPT | BIF_BLITTER | BIF_VGASCREENSPLIT | BIF_CACHEMODECHANGE))
 		| BIF_INDISPLAYCHAIN | BIF_GRANTDIRECTACCESS | BIF_NOMEMORYMODEMIX | BIF_INTERNALMODESONLY;
+	/* board memory in system RAM: the virtual hardware sprite (../vsprite.h), which the cartridge draws into the
+	 * video RAM after its copy of the bitmap (cart/chip.c rtg_shadow). rtg.library 40.3945 looks at
+	 * BIF_HARDWARESPRITE after InitCard (hunk 4 + $14DCA: clear, it sets SoftSpriteFlags to $FFFF; set, it calls
+	 * SetSpritePosition) and then draws no pointer into a bitmap whose format is not in SoftSpriteFlags: it calls
+	 * SetSpritePosition at a move, SetSprite 0, SetSpriteImage and SetSprite 1 at a new image (+ $40A2..+ $4104,
+	 * + $1216E..+ $121CA), SetSprite 0 when the pointer goes (+ $120C6, + $121B6, + $1240E) and SetSpriteColor
+	 * with colours 17 to 19 of the CLUT (+ $3A0C, + $13426, + $139C4). Video RAM alone: the soft sprite. */
+	if (shadow && !vs && (vs = exec_alloc(sizeof *vs)) != 0) {
+		vs->seq = 0; vs->gen = 0; vs->on = 0; vs->buf = 0; vs->w = 0; vs->h = 0; vs->x = 0; vs->y = 0;
+		bi->Flags |= BIF_HARDWARESPRITE;
+		bi->SoftSpriteFlags = (u16)~card_formats;
+		bi->SetSprite = cb_SetSprite;
+		bi->SetSpritePosition = cb_SetSpritePos;
+		bi->SetSpriteImage = cb_SetSpriteImage;
+		bi->SetSpriteColor = cb_SetSpriteColor;
+		RTGINFO[VS_SLOT] = (u32)vs;
+	}
 
 	bi->SetSwitch = cb_SetSwitch;
 	bi->SetColorArray = cb_SetColorArray;
@@ -237,8 +257,62 @@ int init_card(struct BoardInfo *bi)
 	save = shadow ? 0 : exec_alloc(save_size);
 	gfx = exec_openlib("graphics.library", 39);   /* never closed: the card stays loaded */
 	dbg("[Mac.card] InitCard: "); dbg(res.Name); dbg(" depth "); dbgx(mode.Depth); dbg(" formats "); dbgx(card_formats); dbg(" flags "); dbgx(bi->Flags);
-	dbg(save ? " save buffer " : " no save buffer "); dbgx((u32)save); dbg("\n");
+	dbg(save ? " save buffer " : " no save buffer "); dbgx((u32)save); dbg(vs ? " hardware sprite " : " soft sprite"); if (vs) dbgx((u32)vs); dbg("\n");
 	return -1;
+}
+
+/* The sprite entries (card.S cb_SetSprite, cb_SetSpritePos, cb_SetSpriteImage, cb_SetSpriteColor; op 0-3; a0
+ * BoardInfo, d7 the bitmap's format; P96CardDevelop HardWare/CirrusGD5434.chip.asm for their arguments): the
+ * pointer in the block the cartridge draws from (../vsprite.h). SetSprite d0 on; SetSpritePosition: bi->MouseX and
+ * MouseY, the image's top left pixel in the bitmap, less the panning offsets (bi->XOffset, YOffset; rtg.library adds
+ * the screen's RasInfo offsets, hunk 4 + $3D0E..+ $3D44); SetSpriteImage: bi->MouseImage, the SimpleSprite's
+ * posctldata (+ $3F34): two control words, then two words a row, plane 0 and plane 1, 16 pixels, bit 15 leftmost;
+ * bi->MouseWidth 16 (32 with BIF_HIRESSPRITE or BIF_BIGSPRITE: each pixel twice) and bi->MouseHeight rows (twice
+ * the sprite's with BIF_BIGSPRITE: each row twice) (+ $3EE8..+ $3F6C); SetSpriteColor d0 0-2 for pixel values 1-3,
+ * d1-d3 red, green, blue. At 8 bits the pixel value v is pen 16 + v, whose colour rtg.library gives SetSpriteColor
+ * (CLUT entries 17 to 19), as on the chip set. */
+struct regs { u32 d[8]; void *a[7]; };       /* card.S: the caller's d0-d7/a0-a6 */
+static u32 vs_col[3] = { 17, 18, 19 };
+static int vs_img;
+static void vs_begin(void) { vs->seq++; }
+static void vs_end(void) { vs->gen++; vs->seq++; }
+static void vs_render(struct BoardInfo *bi)
+{
+	const u16 *s = bi->MouseImage;
+	u32 b = 1u - vs->buf, zx = bi->MouseWidth > 16 ? 2 : 1, zy = bi->Flags & BIF_BIGSPRITE ? 2 : 1;
+	u32 w = 16 * zx, h = s ? bi->MouseHeight : 0, y, x, a, c, m, v;
+	u8 *p = vs->pix[b];
+	if (h > VS_H) h = VS_H;
+	for (y = 0; y < h; y++, p += VS_ROW) {
+		a = s[2 + 2 * (y / zy)]; c = s[3 + 2 * (y / zy)]; m = 0;
+		for (x = 0; x < w; x++) {
+			u32 bit = 15 - x / zx;
+			v = (a >> bit & 1) | (c >> bit & 1) << 1;
+			if (!v) continue;
+			m |= 0x80000000u >> x;
+			v = vs_col[v - 1];
+			if (bpp == 1) p[x] = (u8)v;
+			else if (bpp == 2) ((u16 *)p)[x] = (u16)v;
+			else ((u32 *)p)[x] = v;
+		}
+		vs->mask[b][y] = m;
+	}
+	vs_img = 1;
+	vs_begin(); vs->w = (u16)w; vs->h = (u16)h; vs->buf = (u16)b; vs_end();
+}
+void spr_op(struct regs *r, u32 op)
+{
+	struct BoardInfo *bi = r->a[0];
+	u32 i, v;
+	if (!vs) return;
+	if (op == 0) { vs_begin(); vs->on = (r->d[0] & 0xFFFF) != 0; vs_end(); }
+	else if (op == 1) { vs_begin(); vs->x = (s16)(bi->MouseX - bi->XOffset); vs->y = (s16)(bi->MouseY - bi->YOffset); vs_end(); }
+	else if (op == 2) vs_render(bi);
+	else if ((i = r->d[0] & 0xFF) < 3 && bpp > 1) {
+		u32 cr = r->d[1] & 0xFF, cg = r->d[2] & 0xFF, cb = r->d[3] & 0xFF;
+		v = bpp == 2 ? (cr >> 3) << 10 | (cg >> 3) << 5 | cb >> 3 : cr << 16 | cg << 8 | cb;
+		if (v != vs_col[i]) { vs_col[i] = v; if (vs_img) vs_render(bi); }
+	}
 }
 
 /* entries 0..n-1 from an RGB byte table; the DAFB index only restarts from 0 */
@@ -393,7 +467,6 @@ u32 calc_bpr(u32 width, u32 format)
  * (another format, a plane mask other than $FF, a planar minterm other than copy, the draw modes with
  * JAM2 and COMPLEMENT together) return -1, and card.S passes the call unchanged to the *Default entry
  * rtg.library put into the BoardInfo. */
-struct regs { u32 d[8]; void *a[7]; };
 struct RenderInfo { u8 *Memory; s16 BytesPerRow; s16 pad; u32 RGBFormat; };          /* boardinfo.h */
 struct PlanarBM { u16 BytesPerRow, Rows; u8 Flags, Depth; u16 pad; u8 *Planes[8]; };   /* graphics/gfx.h */
 struct Template { u8 *Memory; s16 BytesPerRow; u8 XOffset, DrawMode; u32 FgPen, BgPen; };   /* boardinfo.h */

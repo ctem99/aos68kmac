@@ -14,6 +14,7 @@
 #define M16_DEFINE                    /* m16_lines, m16_fill defined here for the cartridge (chip.c too) */
 #define M16_SCOPE
 #include "../move16.h"
+#include "../vsprite.h"
 #define MREC ((struct mm_rec *)MM_REC_ADDR)
 extern u32 mmu_mapped[];              /* chip.c */
 extern int mmu_a24;                   /* chip.c: 24-bit addressing in user mode */
@@ -1315,6 +1316,27 @@ static int patch_extmem(u32 limit)
 	return 0;
 }
 
+/* Kickstart 40.068 A1200 (and the CD32 ROM): diag init (expansion.library, after the autoconfig pass,
+ * A1200 $F8395E) probes 32-bit RAM at $08000000 with no AttnFlags or board test before it: suba.l a2,a2;
+ * movea.l #$08000000,a0; it inverts that longword (not.l (a0)), returns to the mirror path (bne.s to the
+ * board list walk at +$66) when location 0 changed, else sizes RAM up in 1 MB steps and gives it to
+ * AddMemList (analysis/kickstart-compare.md "diag init"). On the Mac that address is the cartridge's or
+ * nothing's, never RAM for exec: the first word becomes bra.s to where the mirror path goes, so nothing is
+ * read or written there and no memory is added. Same words but the first, so the patch is found again at a
+ * ColdReboot; checksum refit by ks_checksum. 40.063 has no such probe. Address of the probe, 0 = none. */
+static u32 patch_ramprobe(void)
+{
+	static const u16 pat[10] = { 0x95CA, 0x207C, 0x0800, 0x0000, 0x2412, 0x4690, 0x2212, 0x2482, 0xB282, 0x6652 };
+	volatile u16 *p;
+	int i;
+	for (p = (volatile u16 *)0x00F80000; p < (volatile u16 *)0x00FFFFE8; p++) {
+		if (p[0] != pat[0] && p[0] != 0x6064) continue;
+		for (i = 1; i < 10 && p[i] == pat[i]; i++) ;
+		if (i == 10) { p[0] = 0x6064; return (u32)p; }      /* bra.s +$66: the mirror path's target */
+	}
+	return 0;
+}
+
 /* ---- hooks ---- */
 /* Mac-native replacements for Kickstart modules (cart/devices/): disable the ROM module of the same
  * name in the RAM copy of Kickstart before exec scans for RomTags. Weak: absent until implemented. */
@@ -1354,12 +1376,15 @@ static void cart_state(void)
  * bootinfo goes into the handoff page (its RAM at $1000000 becomes fast RAM), the layout keeps the
  * block where it is (memmap.h MMP_FIXED), and the boot tables at $F53000 map it at its own address.
  * Chip RAM: 2 MB, or the size of "chipram=<MB>" in the command line (bi_arg; 1, 2, 4 or 8, memmap.h
- * mm_chip_bytes), the bench's counterpart of the boot settings' chip RAM size (tests/run.py --chip). */
+ * mm_chip_bytes), the bench's counterpart of the boot settings' chip RAM size (tests/run.py --chip). Picasso96 Memory:
+ * "p96mem=<MB>" (1, 2, 4 or 8: the board memory in system RAM, that size and the video RAM's share, as the Memory
+ * Options setting "+ n MB" on a Mac; the share as Mac.card's board memory without it, p96/card.c find_card: the frame
+ * buffer up to the next 512 KB; tests/run.py p96sprite). */
 static COLD void kernel_layout(void)
 {
 	struct mm_par par;
 	struct mm_tab t;
-	u32 c[16], i, chip = 0x00200000u;
+	u32 c[16], i, chip = 0x00200000u, p96 = 0, row = 0, h = 0;
 	int n = 0;
 	const u8 *p = (const u8 *)MM_BOOTINFO, *a;
 	for (i = 0; i < 128; i++) {                     /* through a register: chkautoinc.py, memmap.h mm_slot */
@@ -1375,10 +1400,15 @@ static COLD void kernel_layout(void)
 			chip = (u32)(a[0] - '0') << 20;
 			if (!mm_chip_code(chip)) chip = 0x00200000u;
 		}
+		if (tag == 0x0007 && (a = bi_arg(p, "p96mem=")) != 0 && a[1] < '0' && (a[0] == '1' || a[0] == '2' || a[0] == '4' || a[0] == '8'))
+			p96 = (u32)(a[0] - '0') << 20;
+		if (tag == 0x8003) row = be32(p + 4);                                       /* frame buffer row bytes */
+		if (tag == 0x8004) h = be32(p + 4) >> 16;                                   /* its height */
 		p += size;
 	}
+	if (p96) p96 += (row * h + 0x7FFFFu) & ~0x7FFFFu;
 	par.chip = chip; par.place = MMP_FIXED; par.arg = MM_BLOCK; par.rlo = 0; par.rhi = 0xFFFFFFFFu;
-	par.fb_lo = par.fb_hi = 0; par.p96 = 0; par.romx = 0;
+	par.fb_lo = par.fb_hi = 0; par.p96 = p96; par.romx = 0;
 	i = (u32)mm_layout(MREC, c, n, &par);
 	if (i && chip != 0x00200000u) {
 		puts_("[vecs] chip RAM size does not fit this RAM: 2 MB\n");
@@ -1567,7 +1597,7 @@ COLD void vecs_early(void)
 	}
 	{
 		int n, ni, np, aros = *(volatile u32 *)(MM_KS + 0x18) == 0x41524F53u;   /* the AROS ROM ("AROS" at $F80018) */
-		u32 na, pg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+		u32 na, pr, pg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 		/* Start exec the way a cold boot does: on the boot tables (no write protection: custom-chip
 		 * writes are trapped only from vecs_init's mmu_enable), VBR 0 (above). ColdReboot's RESET
 		 * instruction leaves the MMU and VBR as they were; with the full tables exec's first
@@ -1628,6 +1658,7 @@ COLD void vecs_early(void)
 			else if (lim == 0) puts_("[vecs] no $C00000 memory: exec's sizing skipped\n");
 			else if (lim < EXT_HI - EXT_LO) { puts_("[vecs] exec's $C00000 memory sizing up to $"); hex(EXT_LO + lim / EXT_BLOCK * EXT_BLOCK, 8); puts_("\n"); }
 		}
+		if ((pr = patch_ramprobe()) != 0) { puts_("[vecs] diag init's RAM probe at $08000000 skipped ($"); hex(pr, 8); puts_(")\n"); }
 		ks_checksum();
 		__asm__ volatile("cpusha %%bc" ::: "memory");
 		puts_("[vecs] ICR reads rewritten to read-clear stubs: "); hex((u32)n, 2);
@@ -2150,6 +2181,7 @@ COLD void vecs_init(void)
 	RTGINFO[11] = MREC->p96 && !mmu_a24 ? MM_P96_WIN : 0;
 	RTGINFO[12] = RTGINFO[11] ? MREC->p96 : 0;
 	RTGINFO[13] = 0; RTGINFO[14] = 0;
+	RTGINFO[VS_SLOT] = 0;                 /* Mac.card's virtual hardware sprite: none until its InitCard (../vsprite.h) */
 	M16_OFF = 0;                          /* RTGINFO[16]: MOVE16 on (move16.h; diag.h D_MOVE16) */
 	dx_fill();
 	RTGINFO[DX_SLOT] = (u32)&dx_tab;      /* diagnostic table (diag.h) */
