@@ -130,6 +130,9 @@ enum dx_id {
 	 * CN4) and the laps that closed each; D_RND_LPARTS (1) only in a build that clocks the line loop's parts as well
 	 * (make RNDLAPS=1; each lap's own cost in the part it closes) */
 	D_RND_PART, D_RND_PARTN, D_RND_LPARTS,
+	/* scsi.c: the network console (development builds; docs/diagnostics.md "Network console"): u32[6], the switch (1 on,
+	 * 0 off), the DaynaPORT's SCSI ID (~0: none), frames sent, ticks that found the bus held, log bytes lost, sends failed */
+	D_NETLOG,
 	D_COUNT
 };
 /* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the
