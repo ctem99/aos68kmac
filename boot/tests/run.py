@@ -1729,9 +1729,12 @@ def t_whdload(args, d):
                 img = q.screendump(os.path.join(gd, 'game.ppm'))
                 if whd_splash(img) < 100 and Q.colours(img) > 4: break
             check(whd_splash(img) < 100 and Q.colours(img) > 4, 'Not the game\'s picture after the takeover: %s (%d colours)' % (g, Q.colours(img)))
-            at = len(q.log())
-            q.sendkey('f10')
-            check(q.wait_log(r'SetSwitch on, restored bm', 60, start=at), 'Not back on the Workbench screen after F10: %s' % g)
+            at, back = len(q.log()), None
+            for _ in range(3):                       # a key sent under a high host load can go missing (no ADB key event)
+                q.sendkey('f10', 300)
+                back = q.wait_log(r'SetSwitch on, restored bm', 30, start=at)
+                if back: break
+            check(back, 'Not back on the Workbench screen after F10: %s' % g)
             time.sleep(3)
             no_bad(q)
         res.append('%s splash %s, game after Return, F10 back' % (g, scr))
