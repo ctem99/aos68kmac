@@ -154,10 +154,11 @@ lines go to the Shell (so `serlink PAIR A >S:Probe/Pair.txt` keeps them) and to 
 runs two qemu machines so (MAC 02:00:00:4e:4c:04 and :05, so 169.254.77.4 and 169.254.77.5), then C-Kermit 5A
 between them both ways, 6 KB each, as test xfer does with the host.
 
-Latency, two qemu machines on one host (test seriallink, 2026-12-17, load average 30-40; A's median round trip per
-size): 1 byte 6.5 ms, 8 bytes 6.6 ms, 64 bytes 6.3 ms, 512 bytes 7.9 ms; so one way about 3.2 ms for a byte and 1.4 us
-for each further byte in the same frame (up to 512); 32768 bytes each way, one direction after the other, in 285 ms
-(230 KB/s). The fixed part is the link's own pacing more than the network: a byte waits up to 1 ms for more before
+Latency, two qemu machines on one host (test seriallink, 2026-12-17; A's median round trip per size, two runs): at a
+load average of 30-40, 1 byte 6.5 ms, 8 bytes 6.6 ms, 64 bytes 6.3 ms, 512 bytes 7.9 ms, so one way about 3.2 ms for
+a byte and 1.4 us for each further byte in the same frame (up to 512), and 32768 bytes each way, one direction after
+the other, in 285 ms (230 KB/s); at a load average of 52-74, 17.0, 18.7, 16.2 and 20.5 ms, one way 8.5 ms for a byte
+and 3.4 us for each further one, 32768 bytes each way in 928 ms. The fixed part is the link's own pacing more than the network: a byte waits up to 1 ms for more before
 its frame goes out (SL_WAIT, 4 VIA1 ticks) and the far end reads the DaynaPORT every 2 ms while no frame comes
 (SL_POLL, 8 ticks), then the far task wakes for its read. On a real BlueSCSI the Wi-Fi's own delay comes on top
 (measured by the steps under "For the user" in NEXT.md).
@@ -197,7 +198,8 @@ bridge by TCP:
 Test seriallink runs the bridge with `--frames` (raw Ethernet frames of qemu's -netdev dgram in place of the UDP
 socket; the bridge plays a host 169.254.10.20) between machine A's link (peer `Any`) and machine B's SCC on TCP:
 serlink PAIR and Kermit as with two linked machines. There the echoes took a median of 7.7, 6.9, 18.0 and 123 ms for
-1, 8, 64 and 512 bytes: the part per byte is B's SCC at 57600 baud (serlink's SETPARAMS), not the link. The bridge's
+1, 8, 64 and 512 bytes (load average 30-40; 22.5, 20.5, 53.0 and 287 ms at 52-74): the part per byte is B's SCC at
+57600 baud (serlink's SETPARAMS), not the link. The bridge's
 UDP socket side is checked on the loopback: the bytes both ways, a gap counted lost, a number again dropped, a
 datagram without `ASLK` not taken.
 
