@@ -121,6 +121,11 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   paulaser   rom: bench/paulaser drives Paula's serial registers on the modem port (polled, TBE and RBF
              interrupts, UARTBRK, SERPER 112 as 31250 with a MIDI Clock, the 64-character queue and
              OVRUN) against bench/paulaser_host.py
+  seriallink rom: the serial link over Wi-Fi: Serial Options' Wi-Fi Link Peer typed and saved, after the ColdReboot
+             bench/serlink (serial.device unit 0, then Paula's serial port, on the modem port's UDP link through
+             scsi-daynaport, -netdev dgram) against bench/serlink_peer.py: 32 KB each way compared, a lost,
+             a repeated, a foreign and a damaged frame counted, ARP answered, 100 timed echoes; the version 8
+             block handed over at the next Mac startup
   camd       rom: camd.library 40.5 and the macmidi CAMD driver (amiga/midi_install.py); bench/camdtest
              against bench/camdtest_host.py: plain interface and MIDI Timepiece ($F5 addressing)
   print      rom: printer.device with Workbench 3.1's ImagewriterII driver on the modem port: the driver's
@@ -1107,6 +1112,89 @@ def t_paulaser(args, d):
         no_bad(q)
     os.remove(img)
     return '%d host checks, Amiga side without errors; SERPER 112 in MIDI mode' % len(passes)
+
+
+def t_seriallink(args, d):
+    """the serial link over Wi-Fi (docs/serial-midi.md "Serial link over Wi-Fi"; cart/scsi.c serlink_tick, cart/devices/
+    serial.c "Wi-Fi link"): a DaynaPORT (tests/qemu-scsi-daynaport.patch) at SCSI ID 4 on a -netdev dgram to
+    bench/serlink_peer.py, the host 169.254.10.20. Early Startup Control, Serial Options: Wi-Fi Link Peer typed
+    (169.254.10.20), Save, Boot. After the ColdReboot serial.device has unit 0 on the link and bench/serlink runs its
+    steps against the peer: 32768 bytes each way compared (the first frames broadcast, the later ones to the peer once
+    one of its frames came), the peer's skipped frame number counted lost, its repeated frame dropped, its frame with a
+    wrong checksum not taken and a frame from another host ignored; 100 echoes of 8 bytes timed; Paula's serial port
+    on the link both ways; the peer's ARP request answered. The saved block is version 8 with the link and its peer;
+    the next Mac startup hands them over (HWINFO[48] bit 21, [49]) and, without a DaynaPORT, leaves the link off"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'serlink'), 'c/serlink')], ['Run >NIL: serlink'])
+    img = boot_copy(d)
+    shot = os.path.join(d, 'p.ppm')
+    rep, ptxt = os.path.join(d, 'peer.json'), os.path.join(d, 'peer.txt')
+    if os.path.exists(rep): os.remove(rep)
+    us = []
+    for _ in range(2):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 0)); us.append(s.getsockname()[1]); s.close()
+    pout = open(ptxt, 'w')
+    peer = subprocess.Popen(PY + [os.path.join(BOOT, 'bench', 'serlink_peer.py'), '127.0.0.1:%d' % us[0], '--to', '127.0.0.1:%d' % us[1],
+                                  '--ip', '169.254.10.20', '--wait', '500', '--report', rep], stdout=pout, stderr=subprocess.STDOUT)
+    net = ['-netdev', 'dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=%d,remote.type=inet,remote.host=127.0.0.1,remote.port=%d' % (us[1], us[0]),
+           '-device', 'scsi-daynaport,scsi-id=4,netdev=n0,mac=02:00:00:4e:4c:04']
+    try:
+        with Q.Qemu('seriallink', d, scsi(0, img, snapshot=False) + scsi(1, hdf) + net) as q:
+            menu_button(q)
+            check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
+            q.mouse_button(0); time.sleep(2)
+            n = len(q.log())
+            check(q.click(465, 182, shot), 'Not clicked: Serial Options...')
+            time.sleep(1)
+            check(q.click(439, 221, shot), 'Not clicked: Wi-Fi Link Peer')
+            for ch in '169.254.10.20': q.sendkey({'.': 'dot'}.get(ch, ch)); time.sleep(0.2)
+            q.sendkey('ret'); time.sleep(1)
+            q.screendump(os.path.join(d, 'serial_options.ppm'))
+            check(q.click(319, 355, shot), 'Not clicked: Save (Serial Options)')
+            check(q.wait_log(r'\[bootmenu\] Wi-Fi link: 169\.254\.10\.20\n', 20, start=n), 'Not taken: Wi-Fi Link Peer 169.254.10.20')
+            ms = q.wait_log(r'settings saved to block (\d+)', 20, start=n)
+            check(ms, 'Not saved: settings')
+            sblk = int(ms.group(1))
+            time.sleep(1)
+            start = len(q.log())
+            check(q.click(165, 355, shot), 'Not clicked: Boot')
+            m = q.wait_log(r'boot #02', 60, start=start)
+            check(m, 'Not rebooted: no second boot')
+            check(q.wait_log(r'serial\.device 40\.1:[^\n]*; modem port on the Wi-Fi link\n', 60, start=m.start()), 'Not on the link: serial.device unit 0')
+            check(q.wait_log(r'\[serlink\] DaynaPORT at id 4, MAC 02:00:00:4[eE]:4[cC]:04, address 169\.254\.77\.4, peer 169\.254\.10\.20, UDP port 6811', 120, start=m.start()),
+                  'Not found: the DaynaPORT for the link ("[serlink] DaynaPORT at id 4 ...")')
+            mc = q.wait_log(r'\[serlink\] frames sent (\d+), taken (\d+), lost (\d+), dropped (\d+), not taken (\d+); bytes sent (\d+), taken (\d+); '
+                            r'ARP answers (\d+), READ\(6\) (\d+), bus held (\d+), failed (\d+)', 500, start=m.start())
+            md = q.wait_log(r'\[serlink\] done, errors ([0-9a-f]{8})', 120, start=m.start())
+            log = q.log()[m.start():]
+            no_bad(q)
+    finally:
+        try: peer.wait(30)
+        except subprocess.TimeoutExpired: peer.kill(); peer.wait()
+        pout.close()
+    fails = [l for l in log.split('\n') if l.startswith('[serlink] FAIL')]
+    check(md and md.group(1) == '00000000', 'Not passed (Amiga side): %s' % (fails[:2] or (md.group(0) if md else 'no "done" line')))
+    check(os.path.exists(rep), 'Not written: the report of serlink_peer.py')
+    with open(rep) as f: r = json.load(f)
+    check(not r['fails'], 'Not passed (peer): %s' % '; '.join(r['fails'][:3]))
+    check(mc, 'Not logged: the link\'s counters at the close of unit 0')
+    sent, taken, lost, dropped, bad, bsent, btaken, arp, reads, held, failed = (int(v) for v in mc.groups())
+    check((lost, dropped, bad) == (1, 1, 1), 'Not counted: the frame lost, dropped and not taken (%d, %d, %d; 1 each)' % (lost, dropped, bad))
+    check(btaken == 32768 + 800 and bsent >= 5 + 32768 + 800 and arp >= 1 and not failed,
+          'Not the bytes: %d taken (32768 + 800), %d sent (5 + 32768 + 800), %d ARP answers, %d failed' % (btaken, bsent, arp, failed))
+    with open(img, 'rb') as f:
+        f.seek(sblk * 512); b = struct.unpack('>128I', f.read(512))
+    check(b[0] == 0x414F5343 and b[1] == CFG_VERSION and b[9] & 0x200000 and b[40] == 0xA9FE0A14 and b[41] == ~b[40] & 0xFFFFFFFF,
+          'Not saved: version %d block with the link and its peer (version %d, [9] %08x, [40] %08x, [41] %08x)' % (CFG_VERSION, b[1], b[9], b[40], b[41]))
+    with Q.Qemu('seriallink-restart', os.path.join(d, 'restart'), scsi(0, img) + scsi(1, hdf)) as q:
+        m2 = q.wait_log(r'serial \[48\] ([0-9a-f]{8}) \[49\] ([0-9a-f]{8})', 90)
+        check(m2 and int(m2.group(1), 16) & 0x200000 and m2.group(2) == 'a9fe0a14',
+              'Not handed over: the saved link and peer (%s)' % (m2.group(0) if m2 else '-'))
+        check(q.wait_log(r'\[serlink\] no DaynaPORT: the modem port\'s Wi-Fi link stays off', 120), 'Not logged: the link off without a DaynaPORT')
+    os.remove(img)
+    rt = r['rtt_ms']
+    return ('32 KB each way equal, %d frames sent and %d taken by the Amiga, 1 lost, 1 dropped, 1 not taken counted; %d ARP answers; '
+            'echo round trip %.1f/%.1f/%.1f ms (min/median/max); Paula\'s serial port both ways; version %d block handed over'
+            % (sent, taken, arp, rt['min'], rt['median'], rt['max'], CFG_VERSION))
 
 
 def t_camd(args, d):
@@ -4111,7 +4199,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('profiles', 'rom', t_profiles), ('paula', 'rom', t_paula),
          ('fpu', 'rom', t_fpu), ('traps', 'rom', t_traps),
          ('cpu', 'bench', t_cpu), ('cpumenu', 'rom', t_cpumenu), ('lib040', 'bench', t_lib040),
-         ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('camd', 'rom', t_camd),
+         ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('seriallink', 'rom', t_seriallink), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
@@ -4158,8 +4246,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma eclocktest p96swap loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'loadrecords', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma eclocktest p96swap loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'eclocktest', 'p96swap', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

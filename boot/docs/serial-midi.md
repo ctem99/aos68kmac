@@ -102,6 +102,43 @@ Bit rates 110-57600; 7-wire handshake: HSKo (DTR) out, HSKi (CTS) in, GPi (DCD) 
   printer.device then prints through serial.device at its default rate (Serial Options ▸ Baud Rate;
   9600 for an ImageWriter II). An ImageWriter on the printer port needs Debug Console Disabled.
 
+### Serial link over Wi-Fi
+
+The modem port can be a UDP link through the DaynaPORT of a BlueSCSI (its Wi-Fi bridge; net/bluescsi.ini.example;
+qemu: tests/qemu-scsi-daynaport.patch) instead of the SCC: serial.device unit 0, and Paula's serial registers when
+Paula Serial is on the modem port, then send their bytes to a peer on the network and take the bytes it sends, so two
+machines (or a machine and a program on a computer) talk as over a null-modem cable without one (cart/scsi.c
+serlink_tick, cart/devices/serial.c "Wi-Fi link").
+
+- Serial Options ▸ Wi-Fi Link Peer (gadget 162; HWINFO[48] bit 21 and HWINFO[49]; the settings block's [9] bit 21
+  and [40], version 8): empty, the modem port is the SCC's; an IPv4 address, the link to that peer; `Any`, the link
+  with any sender. On at the next start when macscsi.device finds a DaynaPORT (the first one; the network console of a
+  development build uses the same one); the console says `[serlink] DaynaPORT at id <n>, MAC <mac>, address
+  169.254.x.y, peer <peer>, UDP port 6811: the modem port's Wi-Fi link`, or `[serlink] no DaynaPORT: the modem port's
+  Wi-Fi link stays off` (the bytes written then wait).
+- Out: the bytes written are sent from the VIA1 tick, up to 512 in a frame, once 512 wait or 1 ms (4 ticks) after the
+  first; in: the DaynaPORT is read (READ(6), one frame a command) every 2 ms (8 ticks), and again at once after a
+  frame, while unit 0's receive buffer has room for a frame (half the buffer, at most 512 bytes). Both go straight
+  to the 53C96 as the network console's frames, only while no request holds macscsi.device's semaphore (between
+  disk commands).
+- Addresses: this end has 169.254.x.y from the DaynaPORT's MAC (as the network console); UDP port 6811 both ways.
+  Frames go to the peer's MAC and address once a frame of the link came from it, before that as Ethernet and IPv4
+  broadcasts. ARP requests for this end's address are answered, so a computer's own UDP socket can send to it (where
+  its network has a route to 169.254.0.0/16; otherwise it sends to 255.255.255.255, port 6811). Taken: frames of the
+  link to this end's address or as broadcasts, from the peer (any sender with `Any`), with both checksums right.
+- Datagram: `ASLK`, the sender's frame number (32 bits, big-endian, from 0 at its start), the bytes. A number after a
+  gap counts the frames between as lost (Wi-Fi does not resend broadcasts, and the BlueSCSI queues 20 frames); a
+  number at or before the last taken, other than 0 (the peer started again), is dropped. The bytes of a lost frame
+  are lost as on a line without handshake.
+- The port's settings (baud rate, data bits, parity, handshake) are taken and checked as for the SCC but do not pace
+  or shape the bytes; a break is timed and sends nothing; CTS and CD read asserted; xON/xOFF, when on, travel as
+  bytes through the link.
+- Counters: the cell D_SERLINK (cart/diag.h; HWProbe CART) and, when unit 0 closes, the console line `[serlink] frames
+  sent <n>, taken <n>, lost <n>, dropped <n>, not taken <n>; bytes sent <n>, taken <n>; ARP answers <n>, READ(6) <n>,
+  bus held <n>, failed <n>`. Test seriallink (tests.md): bench/serlink against bench/serlink_peer.py, a host peer that
+  takes and sends the raw frames of qemu's -netdev dgram; the echo of 8 bytes took a median of 2.2-6.4 ms there in five
+  runs (least 1.7 ms, most 125 ms; qemu on a host with a load average of 15-60).
+
 ## serial.device
 
 cart/devices/serial.c is serial.device. It receives through the SCC interrupt (Mac level 4): the FIFOs
