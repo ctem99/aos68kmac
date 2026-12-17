@@ -2,7 +2,7 @@
 """run.py: build everything and run the standard checks in qemu (visible windows), each against its
 expected result; summary table; exit status 1 on any failure (START results included).
 
-usage: python3 -I tests/run.py --hdf WB.hdf [-j N] [--only a,b] [--no-build] [--keep] [--update-refs] [--unpinned]
+usage: python3 -I tests/run.py --hdf WB.hdf [-j N] [--only a,b] [--no-build] [--keep] [--update-refs] [--unpinned] [--chip MB]
   --hdf          Workbench 3.1 volume image with Picasso96 2.0 (env TEST_HDF); copied, never modified
   -j N           qemu runs at the same time (default 3)
   --only         comma-separated test names (see --list)
@@ -13,6 +13,8 @@ usage: python3 -I tests/run.py --hdf WB.hdf [-j N] [--only a,b] [--no-build] [--
   --unpinned     run although a pinned version differs (the start check of tests/pins.py: qemu build and
                  patches, gcc, Kickstart and Mac ROM checksums, 68040.library, Picasso96, WHDLoad); without
                  it such a run stops before the build (exit 2)
+  --chip MB      every boot with MB of chip RAM (1, 2, 4, 8): the settings block's chip RAM size on the Mac ROM path,
+                 qemu -append chipram=MB on the -kernel bench (CHIP below); default Automatic, 2 MB
   --retries N    runs of a failed test repeated (default 1); the detail column names the run and
                  the first failure. A failed rom test whose serial logs (A.log, B.log) have no stage 2 line is
                  reported as START (the Mac ROM did not start the boot image; release builds print nothing and
@@ -245,7 +247,7 @@ def scsi(i, path, snapshot=True):
 
 
 def rom_args(hdf):
-    return scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf)
+    return scsi(0, boot_img()) + scsi(1, hdf)
 
 
 def bench_args(hdf):
@@ -253,12 +255,14 @@ def bench_args(hdf):
 
 
 def apm_partition(img, ptype):
-    """(start block, block count) of the first partition of that type in an Apple Partition Map"""
+    """(start block, block count) in 512-byte blocks of the first partition of that type in an Apple Partition Map: the
+    map of 512-byte blocks, then the one of 2048-byte blocks (an install CD, mkcd.py: AOS31_Payload is only there)"""
     with open(img, 'rb') as f:
-        for blk in range(1, 64):
-            f.seek(blk * 512); e = f.read(512)
-            if e[:2] != b'PM': break
-            if e[48:80].split(b'\0')[0] == ptype: return struct.unpack('>II', e[8:16])
+        for bs in (512, 2048):
+            for blk in range(1, 64):
+                f.seek(blk * bs); e = f.read(512)
+                if e[:2] != b'PM': break
+                if e[48:80].split(b'\0')[0] == ptype: return tuple(v * (bs // 512) for v in struct.unpack('>II', e[8:16]))
     raise Fail('Not found: %s partition in %s' % (ptype.decode(), img))
 
 
@@ -402,6 +406,7 @@ def t_wb_rom(args, d):
     hdf = prep_hdf(args, d)
     img = os.path.join(d, 'HD0_512-single.hda')
     sh(['make', '-s', '-C', BOOT, 'single', 'AMIGA_PART=' + hdf, 'SINGLE=' + img])
+    chip_block(img)
     os.remove(hdf)
     with Q.Qemu('wb_rom', d, scsi(0, img, snapshot=False)) as q:
         check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench (no "SetSwitch on")')
@@ -436,13 +441,23 @@ def t_wb_bench(args, d):
         return note + (', interrupt stack deepest %d bytes' % use if use is not None else '')
 
 
+def menu_button(q, timeout=60, what=''):
+    """the mouse button pressed as stage 2's 3 s countdown starts ("taking over in 3 s"): stage 2 reads it
+    (MBState) last thing before the takeover and hands it over (HWINFO[22] bit 1), so the cartridge starts
+    with it held and the menu's stub finds it at cold start. A press after the countdown races the takeover
+    and the stub's check (bm_stub.c bm_stub_init; the auto test pressed it after the "automatic settings" line, printed after the
+    countdown: the menu was now and then not opened under host load)"""
+    check(q.wait_log(r'taking over', timeout), 'Not reached: stage 2 countdown' + what)
+    q.mouse_button(1)
+    check(q.wait_log(r'\[vecs\] Mac mouse button held at takeover', 60), 'Not held at the takeover: the mouse button' + what)
+
+
 def t_menu(args, d):
     hdf = prep_hdf(args, d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('menu', d, rom_args(hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
+        menu_button(q)
         n = len(q.log())
-        q.mouse_button(1)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         check(q.wait_log(r'\[bootmenu\] menu module: \d+ bytes from block \d+\n', 5, start=n), 'Not loaded: menu module')
         # capability table (caps.h): stage 2's part (Quadra 800: machine 35, 68040 with FPU and MMU, EASC,
@@ -494,8 +509,7 @@ def t_menu(args, d):
         check(f.read(4) == b'BMOD', 'Not found: module table of the boot image')
         f.seek((start + count - 3) * 512); f.write(bytes(512))
     with Q.Qemu('menu-nomod', os.path.join(d, 'nomod'), scsi(0, img) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown (no module)')
-        q.mouse_button(1)
+        menu_button(q, what=' (no module)')
         m = q.wait_log(r'\[bootmenu\] Not loaded: menu module \(no module table on the boot disk\)', 60)
         check(m, 'Not logged: boot disk without the menu module')
         q.mouse_button(0)
@@ -516,9 +530,8 @@ def t_ghost(args, d):
         os.path.join(o, 'HD00_512.hda')])
     hdf = prep_hdf(args, d)
     shot = os.path.join(d, 'p.ppm')
-    with Q.Qemu('ghost', d, scsi(0, os.path.join(o, 'HD00_512.hda')) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+    with Q.Qemu('ghost', d, scsi(0, boot_img(o)) + scsi(1, hdf)) as q:
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0)
         check(q.wait_log(r'\[bootmenu\] ghosted: Serial Options\.\.\. \(id 18\)', 10), 'Not ghosted: Serial Options...')
@@ -548,13 +561,78 @@ def t_ghost(args, d):
     return 'Serial Options... and Picasso96 Enabled ghosted, the click refused, Disabled applied'
 
 
+# --chip: the chip RAM size of every run in MB (0: none given, each boot's own setting). On the Mac ROM path it is the
+# settings block's chip RAM size (bootcfg.h [14] bits 13-15, memmap.h mm_chip_bytes codes), made manual (AUTO_CHIPRAM
+# out of the automatic mask [48]) in every block a test writes (settings_block) and in a block of its own where the
+# image has none (boot_img, chip_block); on the -kernel bench qemu's -append chipram=<MB> (tests/qemu.py CHIP,
+# cart/vecs.c kernel_layout). Every serial log's first cartridge layout line has to show the size (chip_seen).
+CHIP = 0
+CHIP_CODES = {1: 2, 2: 3, 4: 4, 8: 5}
+AUTO_CHIPRAM = 0x0400                  # autocfg.h
+AUTO_ALL = 0x00FF7FFF                  # autocfg.h: 0x7FFF | AUTO_CPU
+# a block with every setting Automatic and the built-in defaults (bootcfg.c cfg_defaults: chip set AGA for a block
+# ([2] 1..3), keypad keys, CD32 layout, Paula Minimum), written as CFG_VERSION
+CFG_AUTO = {2: 3, 3: 0, 4: 0, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 48: AUTO_ALL, 49: 1}
+CHIP_LOCK = threading.Lock()
+
+
+def chip_auto(mask):
+    """the automatic mask stage 2 prints for a block written with mask (settings_block takes AUTO_CHIPRAM out)"""
+    return mask & ~AUTO_CHIPRAM if CHIP else mask
+
+
+def chip_block(img):
+    """--chip: the image's settings block with that chip RAM size (a block of CFG_AUTO where it has none)"""
+    if not CHIP: return
+    start, count = apm_partition(img, b'AOS31_Payload')
+    with open(img, 'rb') as f:
+        f.seek((start + count - 1) * 512); b = struct.unpack('>128I', f.read(512))
+    if b[0] == 0x414F5343 and b[1] >= 4: settings_block(img, dict(enumerate(b)), b[1])
+    else: settings_block(img, CFG_AUTO, CFG_VERSION)
+
+
+def boot_img(o=OUT):
+    """the boot image of the build in o (out/ by default); with --chip a copy with that chip RAM size
+    (out/tests/chip<MB>/<build>/), made again when the build's image is newer"""
+    src = os.path.join(o, 'HD00_512.hda')
+    if not CHIP: return src
+    dst = os.path.join(TOUT, 'chip%d' % CHIP, os.path.relpath(o, OUT).replace(os.sep, '_'), 'HD00_512.hda')
+    with CHIP_LOCK:
+        if not os.path.exists(dst) or os.path.getmtime(dst) < os.path.getmtime(src):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            clone(src, dst + '.new')
+            chip_block(dst + '.new')
+            os.replace(dst + '.new', dst)
+    return dst
+
+
+def chip_seen(d):
+    """--chip: the serial logs (A.log, B.log, in d and its subfolders) whose first cartridge layout line ("chip RAM <KB>
+    KB (exec: <KB> KB)", cart/vecs.c add_fast_ram) shows another size; a log without the line (release build, a run
+    that ended before) is not counted"""
+    bad = []
+    for r, _, fs in os.walk(d):
+        for n in fs:
+            if n not in ('A.log', 'B.log'): continue
+            with open(os.path.join(r, n), encoding='latin-1') as f:
+                m = re.search(r'chip RAM (\d+) KB \(exec: (\d+) KB\)', f.read())
+            if m and (int(m.group(1)), int(m.group(2))) != (CHIP << 10, CHIP << 10):
+                bad.append('%s: %s' % (os.path.relpath(os.path.join(r, n), d), m.group(0)))
+    return bad
+
+
 def settings_block(img, words, version=4):
-    """write a settings block (bootcfg.h, version 4 or later) into the image: words = {index: value}"""
+    """write a settings block (bootcfg.h, version 4 or later) into the image: words = {index: value}; with --chip that
+    chip RAM size, manual"""
     start, count = apm_partition(img, b'AOS31_Payload')
     b = [0] * 128
     for k, v in words.items(): b[k] = v & 0xFFFFFFFF
     b[0], b[1] = 0x414F5343, version
     if version >= 7: b[55], b[56] = 512, ~512 & 0xFFFFFFFF      # the record's length (bootcfg.h CFG_LEN)
+    if CHIP:
+        check(version >= 4, 'Not settable: chip RAM size in a version %d block (--chip)' % version)
+        b[14] = (b[14] & ~0xE000) | CHIP_CODES[CHIP] << 13
+        b[48] &= ~AUTO_CHIPRAM
     b[10] = ~sum(b[:10]) & 0xFFFFFFFF
     b[13] = ~sum(b[:13]) & 0xFFFFFFFF
     b[15] = ~sum(b[:15]) & 0xFFFFFFFF
@@ -583,10 +661,9 @@ def t_auto(args, d):
                          11: dm, 14: 0, 48: 0, 49: 3})
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('auto', d, scsi(0, img) + scsi(1, hdf)) as q:
+        menu_button(q)              # the countdown first: stage 2 prints the automatic mask after it
         m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 60)
         check(m and m.group(1) == '0000700a', 'Not fallen back: memory and display mode (%s)' % (m.group(0) if m else 'no line'))
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         n = len(q.log())
@@ -649,8 +726,7 @@ def t_profiles(args, d):
     def typ(q, text):
         for ch in text: q.sendkey(ch); time.sleep(0.2)
     with Q.Qemu('profiles', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 150, shot), 'Not clicked: Joystick Options...')
@@ -820,7 +896,7 @@ def t_paula(args, d):
         sub = os.path.join(d, names[lvl].lower())
         os.makedirs(sub, exist_ok=True)
         img = os.path.join(sub, 'HD00_512.hda')
-        clone(os.path.join(OUT, 'HD00_512.hda'), img)
+        clone(boot_img(), img)
         settings_block(img, {2: 3, 3: 0, 4: 0, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 11: 0, 14: 0,
                              48: 0x00FF03FF & ~0x0200, 49: lvl})
         wav = os.path.join(sub, 'paula.wav')
@@ -947,8 +1023,7 @@ def t_midi(args, d):
     with Q.Qemu('midi', d, scsi(0, img, snapshot=False) + scsi(1, hdf), extra_serial=ser) as q:
         m = q.wait_log(r'\[s2\] TRxC clock: modem port (\d+) kHz \((\d+) CTS changes\), printer port (\d+) kHz', 60)
         check(m and m.group(1) == '0' and m.group(3) == '0', 'Not measured: TRxC clock (%s)' % (m.group(0) if m else 'no line'))
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         n = len(q.log())
@@ -1126,7 +1201,7 @@ def t_xfer(args, d):
 
     rx = os.path.join(d, 'amiga_rx.bin')
     if os.path.exists(rx): os.remove(rx)
-    with Q.Qemu('xfer', d, scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False), extra_serial=ser) as q:
+    with Q.Qemu('xfer', d, scsi(0, boot_img()) + scsi(1, hdf, snapshot=False), extra_serial=ser) as q:
         check(wait_for(b'KERMITREADY', 240), 'Not started: Kermit (no KERMITREADY)')
         r0 = subprocess.run(PY + [os.path.join(BOOT, 'bench', 'kermit_rx.py'), 'tcp:127.0.0.1:%d' % port, rx, '--wait', '180'],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
@@ -1155,7 +1230,7 @@ def t_slip(args, d):
     sh(PY + [os.path.join(BOOT, 'net', 'slip_install.py'), hdf, '--test'])
     port = free_port()
     ser = ['-chardev', 'socket,id=sa,host=127.0.0.1,port=%d,server=on,wait=off' % port, '-serial', 'chardev:sa']
-    with Q.Qemu('slip', d, scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False), extra_serial=ser) as q:
+    with Q.Qemu('slip', d, scsi(0, boot_img()) + scsi(1, hdf, snapshot=False), extra_serial=ser) as q:
         r = subprocess.run(PY + [os.path.join(BOOT, 'bench', 'slip_peer.py'), 'tcp:127.0.0.1:%d' % port, '--peer', '10.0.2.2'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=400)
         with open(os.path.join(d, 'peer.txt'), 'w') as f: f.write(r.stdout)
@@ -1377,7 +1452,7 @@ def t_vram512(args, d):
             check(q.wait_log(r'\[s2\]   \w+/\w+ 640x480x32 [^\n]* of 508 KB: does not fit', 5), 'Not refused: 640x480x32 at 508 KB (%s)' % tag)
             check(q.wait_log(r'\[s2\]   \w+/\w+ 640x480x8 [^\n]* of 508 KB: fits \(current\)', 5), 'Not kept: 640x480x8 at 508 KB (%s)' % tag)
             m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 30)
-            check(m and int(m.group(1), 16) == mask, 'Not kept: Picasso96 Enabled at 508 KB (%s; mask %08x wanted)' % (m.group(0) if m else 'no line', mask))
+            check(m and int(m.group(1), 16) == chip_auto(mask), 'Not kept: Picasso96 Enabled at 508 KB (%s; mask %08x wanted)' % (m.group(0) if m else 'no line', chip_auto(mask)))
             check(q.wait_log(card, 120), 'Not found: Mac.card board memory "%s"' % card)
             check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench (no "SetSwitch on", %s)' % tag)
             m = q.wait_log(r'\[p96swap\] done, errors ([0-9a-f]+)', 120)
@@ -1397,7 +1472,7 @@ def t_fpu(args, d):
     """stage 2 (stage2.S fsave_reset): FRESTORE of a null frame, then FSAVE; a 68040 writes a null frame.
     An idle frame (stock qemu 11.1) makes exec store the FPU registers at every task switch, and the ROM
     FastFileSystem's 512-byte coroutine stacks overflow (access faults at $FAEA60 on DH0)"""
-    with Q.Qemu('fpu', d, scsi(0, os.path.join(OUT, 'HD00_512.hda'))) as q:
+    with Q.Qemu('fpu', d, scsi(0, boot_img())) as q:
         m = q.wait_log(r'\[s2\] FPU reset state: FSAVE frame ([0-9a-f]{8})', 90)
         check(m, 'Not found: "[s2] FPU reset state" line')
         check(m.group(1) == '00000000', 'Not null: FSAVE frame in the FPU reset state, %s (qemu without tests/qemu-m68k-fsave.patch)' % m.group(1))
@@ -1852,6 +1927,7 @@ def release_image(args, d):
         scan = sh(['make', '-s', '-C', BOOT, 'RELEASE=1', 'single', 'AMIGA_PART=' + hdf, 'SINGLE=' + img])
     check('clean' in scan, 'Not scanned: release image')
     os.remove(hdf)
+    chip_block(img)
     return img
 
 
@@ -2025,6 +2101,7 @@ def t_aosmac(args, d):
     # the Kickstart image boots. Its screen is not tests/ref/release's (looked at, 2026-12-11): MAC0 of the CD
     # filesystems mounts the boot disk's HFS partition, an "AmigaOS" disk icon above Ram Disk, which prep_hdf's
     # volume does not have; so a reference of its own, tests/ref/aosmac
+    if not AOSMAC_IMAGE: chip_block(a)       # --chip (a release image: no layout line to check)
     with Q.Qemu('aosmac', d, scsi(0, AOSMAC_IMAGE or a)) as q:
         wait_screen(args, q, d, 'aosmac', 180)
         note = screen_check(args, q, d, 'aosmac')
@@ -2096,7 +2173,7 @@ def t_aros(args, d):
     sel = aros_build()
     hdf = prep_hdf(args, d)
     shot = os.path.join(d, 'aros_poll.ppm')
-    with Q.Qemu('aros', d, scsi(0, os.path.join(OUT, 'aros', 'HD00_512.hda')) + scsi(1, hdf)) as q:
+    with Q.Qemu('aros', d, scsi(0, boot_img(os.path.join(OUT, 'aros'))) + scsi(1, hdf)) as q:
         answered = aros_workbook(q, d)
         time.sleep(10)
         check(aros_screen(q.screendump(shot)) == 'workbook', 'Not kept: AROS Workbook (10 s after)')
@@ -2140,7 +2217,7 @@ def t_hwprobe(args, d):
                    ['MakeDir S:Probe', 'HWProbe SYSTEM', 'HWProbe CART', 'HWProbe TEST', 'HWProbe SCSI', 'HWProbe DAFB',
                     'HWProbe DISPLAY50 SECS=2', 'HWProbe PDMA SIZE=256 WRITE', 'HWProbe PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt',
                     'HWProbe EASC', 'HWProbe COHERENCY', 'HWProbe FPU', 'Echo >SER: nmi window', 'HWProbe NMI SECS=6', 'Echo >SER: done'])
-    sargs = scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False) + cdrom(3, pdma_iso(d))
+    sargs = scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + cdrom(3, pdma_iso(d))
     with Q.Qemu('hwprobe', d, sargs) as q:
         check(q.wait_log(r'nmi window', 600, ch='A'), 'Not reached: HWProbe NMI (no "nmi window" on serial.device unit 0)')
         time.sleep(2.5)
@@ -2229,7 +2306,7 @@ def t_pdmafault(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
                    ['MakeDir S:Probe', 'HWProbe >SER: PDMA SIZE=256 WRITE', 'HWProbe >SER: PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt',
                     'Echo >SER: pdmafault done'])
-    sargs = (scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False) + cdrom(3, pdma_iso(d)) +
+    sargs = (scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + cdrom(3, pdma_iso(d)) +
              ['-global', 'sysbus-esp.pdma-stall=%d' % PDMA_STALL])
     with Q.Qemu('pdmafault', d, sargs) as q:
         check(q.wait_log(r'pdmafault done', 600, ch='A'), 'Not finished: HWProbe PDMA (no "pdmafault done" on serial.device unit 0; the sets print there)')
@@ -2259,7 +2336,7 @@ def reports(img, *opt):
 def boot_copy(d):
     """a copy of the boot image the test may write to (the machine reports)"""
     img = os.path.join(d, 'HD00_512.hda')
-    clone(os.path.join(OUT, 'HD00_512.hda'), img)
+    clone(boot_img(), img)
     return img
 
 
@@ -2386,8 +2463,7 @@ def t_diag(args, d):
     img = boot_copy(d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('diag', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(175, 214, shot), 'Not clicked: Hardware Diagnostic...')
@@ -2464,7 +2540,7 @@ def t_floppy(args, d):
                              (test_adf, 'test.adf'), (os.path.join(fd, 'blank.adf'), 'blank.adf'),
                              (os.path.join(fd, 'fdhw2.adf'), 'hw2.adf')], script)
     # Mac ROM path: images kept across ColdReboot are tested on the real-Mac boot path
-    qargs = scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False) + scsi(4, os.path.join(fd, 'fdhw.adf'))
+    qargs = scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + scsi(4, os.path.join(fd, 'fdhw.adf'))
     with Q.Qemu('floppy', d, qargs) as q:
         m = q.wait_log(r'\[fdhw\] done, errors ([0-9a-f]+)', 120)
         check(m, 'Not run: hardware test from the boot block (no "[fdhw] done")')
@@ -2519,8 +2595,7 @@ def t_fdmenu(args, d):
     os.remove(hfs)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('fdmenu', d, scsi(0, img, snapshot=False) + scsi(1, hdf, snapshot=False)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
@@ -2663,7 +2738,7 @@ def t_lib040(args, d):
         sh([XDF, hdf, 'delete', 'libs/68040.library'])
         for local, path in files:
             sh([XDF, hdf, 'write', local, path])
-        sargs = ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False)
+        sargs = ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + scsi(0, boot_img()) + scsi(1, hdf, snapshot=False)
         with Q.Qemu('lib040_' + run, rd, sargs, bios=False, console='A') as q:
             if run == '47':
                 # each refusal's alert 3 s after its "[mmu]" line: the module's IdString up to its first ')' and the two
@@ -2718,8 +2793,7 @@ def t_cpumenu(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'cputest'), 'c/cputest')], ['cputest INFO REBOOT'])
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('cpumenu', d, rom_args(hdf)) as q:
-        check(q.wait_log(r'taking over', 60), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 254, shot), 'Not clicked: CPU Options...')
@@ -2833,7 +2907,7 @@ def fs_install(hdf, *opt):
 
 def fs_args(hdf):
     """the bench with the test volume written in place: the listings of bench/fstest are read from it afterwards"""
-    return ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False)
+    return ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + scsi(0, boot_img()) + scsi(1, hdf, snapshot=False)
 
 
 def fs_get(hdf, d, name):
@@ -3018,6 +3092,7 @@ def make_cd(args, d, autorun=None):
     sh(cmd)
     os.remove(hdf)
     shutil.rmtree(os.path.join(d, 'work'), ignore_errors=True)
+    chip_block(cd)
     return cd
 
 
@@ -3044,6 +3119,7 @@ def t_cdinstall(args, d):
         check(m.group(1) == '0', 'Not installed: return code %s (%s)' % (m.group(1), q.log('A')[-300:].strip()))
         check(q.wait_log(r'\[scsi\] DH0: unit 3', 1), 'Not booted: the install system from the CD')
         no_bad(q)
+    chip_block(tgt)                            # the installed disk's fresh settings block: --chip
     with Q.Qemu('cdinstall-disk', os.path.join(d, 'disk'), scsi(0, tgt, snapshot=False)) as q:
         ok = q.wait_log(r'SetSwitch on', 240)
         if not ok: q.screendump(os.path.join(d, 'disk', 'screen.ppm'))
@@ -3086,6 +3162,7 @@ def t_cdgui(args, d):
         wait_screen(args, q, d, 'cdgui_done', 600, settle=180)
         r2 = screen_check(args, q, d, 'cdgui_done')
         no_bad(q)
+    chip_block(tgt)                            # the installed disk's fresh settings block: --chip
     with Q.Qemu('cdgui-disk', os.path.join(d, 'disk'), scsi(0, tgt, snapshot=False)) as q:
         check(q.wait_log(r'SetSwitch on', 240), 'Not reached: Workbench from the installed disk (no "SetSwitch on")')
         check(q.wait_log(r'\[scsi\] DH0: unit 0 ', 1), 'Not mounted: DH0 on the installed disk')
@@ -3145,8 +3222,7 @@ def t_fullcheck(args, d):
     img = boot_copy(d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('fullcheck', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
-        check(q.wait_log(r'taking over', 90), 'Not reached: stage 2 countdown')
-        q.mouse_button(1)
+        menu_button(q, 90)
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(175, 248, shot), 'Not clicked: Full Check...')
@@ -3363,7 +3439,7 @@ def t_speed(args, d):
     wav = os.path.join(d, 'speed.wav')
     sargs = ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8']
     if SPEED_ICOUNT: sargs += ['-icount', SPEED_ICOUNT]
-    sargs += scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False) + scsi(2, scratch, snapshot=False)
+    sargs += scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + scsi(2, scratch, snapshot=False)
     with Q.Qemu('speed', d, sargs, bios=False, console='A', audio_wav=wav) as q:
         check(q.wait_log(r'\[hwp\] SPEED done', 2400), 'Not finished: HWProbe SPEED (no "[hwp] SPEED done")')
         time.sleep(2)
@@ -3483,7 +3559,7 @@ def t_records(args, d):
     check(lines.count('C:LoadRecords') == 1, 'Not once: the C:LoadRecords line in S:Startup-Sequence (%d)' % lines.count('C:LoadRecords'))
     at = lines.index('C:LoadRecords')
     check(at > 0 and lines[at - 1].lower().startswith('assign >nil: env:'), 'Not after the Assign of ENV:: C:LoadRecords (after %r)' % lines[at - 1])
-    qargs = bench_args(hdf)[:4] + scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False)
+    qargs = bench_args(hdf)[:4] + scsi(0, boot_img()) + scsi(1, hdf, snapshot=False)
     with Q.Qemu('records', d, qargs, bios=False, console='A') as q:
         check(q.wait_log(r'records done', 150), 'Not run: S:User-Startup of the records test (no "records done")')
         check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench (no "SetSwitch on")')
@@ -3576,14 +3652,15 @@ def ram_run(args, d, image):
         if single:
             img = os.path.join(d, 'HD0_512-single.hda')
             sh(['make', '-s', '-C', BOOT, 'single', 'AMIGA_PART=' + hdf, 'SINGLE=' + img])
+            chip_block(img)
             os.remove(hdf)
     if single:
         qargs, kw = scsi(0, img, snapshot=False), {}
     elif image == 'bench':
-        qargs, kw = bench_args(hdf)[:4] + scsi(0, os.path.join(OUT, 'HD00_512.hda')) + scsi(1, hdf, snapshot=False), dict(bios=False, console='A')
+        qargs, kw = bench_args(hdf)[:4] + scsi(0, boot_img()) + scsi(1, hdf, snapshot=False), dict(bios=False, console='A')
     else:
         aros_build()
-        qargs, kw = scsi(0, os.path.join(OUT, 'aros', 'HD00_512.hda')) + scsi(1, hdf, snapshot=False), {}
+        qargs, kw = scsi(0, boot_img(os.path.join(OUT, 'aros'))) + scsi(1, hdf, snapshot=False), {}
     with Q.Qemu('ramfree-' + image, d, qargs, **kw) as q:
         if image == 'aros': aros_workbook(q, d)
         end = time.time() + 300
@@ -3630,6 +3707,13 @@ def t_ramfree(args, d):
         check(os.path.exists(RAM_REF), 'Not compared: no reference tests/ref/ram.txt (--update-refs)')
         ref, mem = ram_reference()
         check(mem == Q.MEM, 'Not comparable: tests/ref/ram.txt taken at %s MB, this run %d MB' % (mem, Q.MEM))
+        if CHIP:     # --chip: the references (taken with 2 MB of chip RAM) moved by the chip RAM added, which fast RAM gives,
+            # and in fast RAM by the M-bit collector's growth above 2 MB (cart/vecs.c mb_alloc: a byte per 4 KB page and a
+            # pointer per 256 KB of chip RAM; 576 bytes at 2 MB, 1120 at 4 MB)
+            up = max(CHIP - 2, 0) << 20
+            grow = (up >> 12) + (up >> 18) * 4
+            ref = {k: (v + ((CHIP - 2) << 20) * {'free chip': 1, 'free fast': -1}.get(k[1], 0) - (grow if k[1] == 'free fast' else 0), sp)
+                   for k, (v, sp) in ref.items()}
     got, again = {}, []
     for image in RAM_IMAGES:
         for k in range(runs):
@@ -3706,8 +3790,14 @@ def main():
     ap.add_argument('--mem', type=int, help='RAM of every qemu run in MB (default 64)')
     ap.add_argument('--retries', type=int, default=1)
     ap.add_argument('--unpinned', action='store_true')
+    ap.add_argument('--chip', type=int, choices=sorted(CHIP_CODES), help='chip RAM of every run in MB (default: Automatic, 2 MB)')
     args = ap.parse_args()
     if args.mem: Q.MEM = args.mem
+    if args.chip and args.update_refs:
+        print('Not started: references are taken with chip RAM Automatic (no --chip)'); return 2
+    if args.chip:
+        global CHIP
+        CHIP = Q.CHIP = args.chip
     if args.list:
         for n, p, _ in TESTS: print('%-10s %s' % (n, p))
         return 0
@@ -3760,6 +3850,8 @@ def main():
                     res = ('FAIL', str(e))
                 except Exception as e:
                     res = ('FAIL', 'Not completed: %s' % e)
+                if res[0] == 'PASS' and CHIP and chip_seen(d):
+                    res = ('FAIL', 'Not laid out with %d MB of chip RAM (--chip): %s' % (CHIP, '; '.join(chip_seen(d)[:3])))
                 if res[0] == 'FAIL' and path == 'rom' and name not in ('release', 'aosmac') and not stage2_seen(d):
                     res = ('START', 'Not started: no stage 2 line on the serial port (Mac ROM start; %s)' % res[1])
                 if res[0] == 'PASS' or attempt == args.retries: break
