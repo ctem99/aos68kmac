@@ -141,36 +141,56 @@ table", at address 0 as on a 68000.
   nearly a frame left a program that polls the beam with its interrupts off the same few lines every frame (WHDLoad
   20.1's takeover waits for V8 set, then clear: it saw lines 29-40 only and waited for ever, test whdload_wbs).
 - The beam (cart/vecs.c beam_set; HRM Appendix C "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"): PAL,
-  312 lines of 227 colour clocks, 50 VIA clocks a line (50.2 Hz), unless an ECS or AGA Agnus is presented and
-  BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL bit clear gives NTSC's 262
-  lines (263 in a long field of an interlaced frame); VARBEAMEN gives HTOTAL + 1 colour clocks a line and VTOTAL + 1
-  lines a field (up to 2048), one more in a long interlaced field, re-read at each frame's start (graphics' vertical
+  313 lines of 227 colour clocks (a long field: VPOSR LOF set, below), 50 VIA clocks a line (50.05 Hz), unless an ECS
+  or AGA Agnus is presented and BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL
+  bit clear gives NTSC's 263 lines (262 in a short field of an interlaced frame); VARBEAMEN gives HTOTAL + 1 colour
+  clocks a line and VTOTAL + 1 lines a field (up to 2048), one more in a long interlaced field, re-read at each frame's start (graphics' vertical
   blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. An NTSC Agnus
   (bootmenu.md "NTSC chip set") has the NTSC colour clock (14342/256 VIA clocks), BEAMCON0 $0000 at reset and, on OCS,
-  the fixed NTSC beam of 262 lines of 227.5 colour clocks (60.06 Hz). The beam
+  the fixed NTSC beam: 263 lines of 227.5 colour clocks on average (59.83 Hz). The beam
   sets VPOSR (V8-V10) and VHPOSR, the VERTB rate, the copper's lines (it runs over the whole frame, WAITs past lines
   255 and 511 keep the high bits) and CIA-B TOD (one count a line). A custom-page read that finds the beam in the next
   frame before the tick has ended this one finishes the frame's copper moves itself, and the tick then does not
   again (vecs.c ci_frame: before, both did, and a copper MOVE to INTREQ came twice a frame). frames_c stays a 50 Hz count of real time (crash
   records, the heartbeat, the overlay's rates). The renderer still draws lines 0-311 (row "Programmable beam:
   renderer and mapping"). Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
-  vertical blank server, c/misc.asm _vbasm). A screen of the default monitor in front gets pal.monitor ($0020, 312
+  vertical blank server, c/misc.asm _vbasm). A screen of the default monitor in front gets pal.monitor ($0020, 313
   lines): the Workbench on the chip set display, with or without Devs/Monitors/NTSC (its modes only become
   available: workbench/monitors/addmonitor.c; the Workbench's default mode is the default monitor's, intuition
   iprefs.c, which is PAL when graphics finds a PAL Agnus, cpwrup.c get_pal). An RTG screen in front (the test
   volume's Workbench on the Mac.card) gets the MonitorSpec rtg.library made for its mode ("Mac:640x480",
   REQUEST_SPECIAL, BeamCon0 $0000): LoadView writes $0000 (loadview.c "stub error hardcode", or the monitor's
-  do_monitor), so the chip set runs on NTSC's 262 lines (59.8 Hz) while that screen is in front. WinUAE 6.1.0
+  do_monitor), so the chip set runs on NTSC's 263 lines (59.57 Hz) while that screen is in front. WinUAE 6.1.0
   (arm64 release, AGA, Kickstart 40.063, Picasso96 2.0 with its built-in uaegfx.card, 2026-12-11) gives the same:
   a uaegfx screen in front, "P96-0:UAE: 640x 400" with BeamCon0 $0000, highest line 262 of 263; a default-monitor
   Workbench with Devs/Monitors/NTSC, pal.monitor, highest line 312 of 313. Devs/Monitors/NTSC plays no part in
   either. LoadView(NULL) sets PAL again (graphics defras: beamconpal()). The Early Startup Control's NTSC/PAL key
   (bootmenu.c) now changes the beam as well. bench/beamtest and the suite's test beam measure it (tests.md).
-  Lines a field without LACE: here 312 (PAL) and 262 (NTSC), as the HRM's text has them (hard_2 "Vertical Beam
-  Position", hard_3: "PAL has 312 lines normally"); WinUAE 6.1.0 counts one more while LOF is set, as it is from
-  the reset on (custom.cpp: a field ends at maxvpos + lof_store; log "PAL mode V=49,9204Hz ... (227x312+1)";
-  VPOSR $A300), and the HRM's VPOSR entry speaks of "PAL line counts (313)" (hard_7). Not settled: row
-  "Lines a field without LACE" (NEXT.md).
+  Lines a field without LACE: 313 (PAL) and 263 (NTSC), a long field, since 2026-12-17 (312 and 262 before). The
+  field's length follows the frame flop, VPOSR LOF, laced or not; LACE only toggles it at each field's end.
+  Commodore's Agnus specification 390544 ("IC, LSI, DMA CONTROLLER HIRES, FAT AGNUS, 8375", the ECS Agnus whose
+  VPOSR ids $20 PAL and $30 NTSC the 8372A has too, MAME 0.289 amiga.cpp 741 "AGNUS_HR_PAL;  // 8372A" for the
+  CDTV and 766 "AGNUS_HR_PAL;  // 8375 (390544-01)" for the A500+), sheet 43, figure 17 "Agnus/Denise Vertical Sync Timing": interlace long field 313 lines,
+  short field 312 (NTSC 263 and 262), and "In non-interlace mode the system may default at either long or short
+  field."; sheet 33: VPOSW "Write vertical most significant bits (and frame flop)", "LOF long frame (auto toggle
+  control bit in BPLCON0)". Alice: "Alice is based directly on the 2MB ECS Agnus chip" (Commodore's A1200 Functional
+  Specification, revision 1.6, 1992-10-28, 2.5.1). Which field a non-laced display gets is the software's: 3.1
+  graphics keeps it long, c/cpwrup.c MakeLongFrame ("This code ensures that the frame is Long ... leaving the system
+  in a permanent ShortFrame mode") and the vertical blank server, c/misc.asm ("So make sure it's Long": VPOSW with
+  LOF set when the view is not laced and LOF is clear). The port keeps LOF set outside a laced takeover (vecs.c lof),
+  so its non-laced fields are long, as WinUAE 6.1.0's (custom.cpp: a field ends at maxvpos + lof_store; log "PAL mode
+  V=49,9204Hz ... (227x312+1)"; highest line 312 under pal.monitor, 262 under rtg.library's BeamCon0 $0000, VPOSR
+  $A300). With VARBEAMEN a non-laced field has VTOTAL + 1 lines whatever LOF is (hard_c VTOTAL: "the number of lines
+  in a field(+1)", laced "the long field (+2)"; the 8375 specification, BEAMCON0 VARVSYEN: "short fields (all field
+  are short if LACE =1)", printed so, read LACE = 0 as its next words "every other field if LACE = 1" ask); WinUAE
+  adds LOF there too (VTOTAL + 2), and this port follows the manuals. The HRM's text (hard_2 "Vertical Beam
+  Position", hard_3: "PAL has 312 lines normally") gives the short field; its VPOSR entry "PAL line counts (313)"
+  (hard_7). MAME 0.289 settles nothing here: it toggles LOF with LACE only (amiga_v.cpp 498-500) and raises VERTB
+  once per 625 rows of 908 pixels at 28.375 MHz (amiga.h 489, 504-505; amiga_m.cpp 234-239), 312.5 lines a field.
+  VPOSW's LOF is not taken (a program that clears it gets no short fields; none known). The fetched documents:
+  ~/.claude/resources/amiga.serveftp.net (390544 specification) and ~/.claude/resources/raw.githubusercontent.com
+  (A1200FuncSpec.txt, also in resources/tools/amiga/Minimig-AGA_MiSTer/doc/amiga/aga); Commodore's Alice
+  specification 391010-01 and the AA chip set specification on the same server did not come down (cut at 180 s).
 - ERSY (BPLCON0 bit 1, "External resync", HRM hard_a): no genlock is fitted, so with ERSY set the beam counters stand
   (VPOSR, VHPOSR keep their values, the CIA TODs count nothing; cart/vecs.c beam_live). Graphics' genlock test
   (cpwrup.c get_genloc) then finds none, as on WinUAE: DisplayFlags $0014 (PAL, REALLY_PAL), system_bplcon0 $0200.
@@ -218,6 +238,17 @@ table", at address 0 as on a 68000.
   D_RND_IDLE counts them, and bit 3 of D_RND_BAND switches them off (A/B). The suite's test windows changes a frame after unchanged ones by CPU writes alone: COLOR01,
   SPR2POS of an armed sprite, a DMA sprite's POS word in chip RAM, DIWSTRT with DDFSTRT (bench/wintest); test sprites
   reads CLXDAT after a CLXCON write and the status overlay's rates over unchanged frames (bench/sprtest).
+- Collisions on demand (cart/sprite.c "Collisions on demand"): a line the renderer would go through only for its
+  sprites' collisions (not drawn, its playfield not looked at for CLXDAT bit 0, and no plane enabled in CLXCON, so
+  that every playfield pixel matches) is kept instead: per sprite that takes part in CLXDAT (the even ones, the odd
+  ones CLXCON's ENSPx enables) with a pixel set, its position against the line's first pixel and the bits where it
+  has a pixel (1 KB in the cartridge, about 18 bytes a line of the Workbench pointer; a line that finds no room is
+  gone through at once, as before). The program's first read of CLXDAT after the render (the custom page traps every
+  read; an access that covers $DFF00E or $DFF00F) works out their collisions and adds them to the cell, as does a
+  save state before it saves the cells; a frame whose CLXDAT nobody reads before the next render does not pay for
+  them. A lores frame with the pointer paid 697 us for its 16 lines in qemu (hires 1040, super-hires 1714;
+  analysis/possibilities.md CN4). The suite's tests sprites and shres read CLXDAT with CLXCON 0 (kept lines) and
+  with planes enabled (gone through).
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when a blit wrote its rows (dr_lo/dr_hi), its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame and that row's 32-bit signature changed. Each page is looked

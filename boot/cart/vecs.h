@@ -67,6 +67,11 @@ extern u16 *spr_sv;                 /* the sprites' line, in exec memory (vecs.c
 void spr_frame(const u16 *r, int wb);
 void spr_move(u16 reg, u16 v);
 int spr_dma(int y, int on);
+extern int spr_dnx, spr_dm, spr_don;   /* spr_dma: up to line spr_dnx (DMA on as spr_don) the armed sprites stay spr_dm */
+#define spr_dmaq(y, on) ((int)(y) < spr_dnx && (on) == spr_don ? spr_dm : spr_dma((int)(y), (on)))
+extern int spr_cqn;                  /* sprite.c Collisions on demand: lines kept for the next CLXDAT read (bytes; 0: none) */
+int spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u16 clx, int eshr);
+void spr_late(void);
 u32 spr_sig(int m);
 #define SPR_PGN 16                       /* sprite.c spr_pg: pages the sprite DMA read in a frame, at most */
 extern u16 spr_pg[SPR_PGN];          /* their page numbers (address >> 12, within the chip RAM size), for idle frames (vecs.c) */

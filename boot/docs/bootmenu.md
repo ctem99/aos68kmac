@@ -135,13 +135,13 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
 NTSC chip set: Hardware Options ▸ Agnus NTSC (HWINFO[17] bit 2; the -kernel bench's `qemu -append agnus=ntsc`) presents
 an NTSC Agnus with the NTSC crystal (cart/vecs.c agnus_live): VPOSR's Agnus id $10 more ($10 OCS, $30 ECS, $33 AGA;
 HRM hard_c:160-162 "8361 (regular NTSC) or 8370 (fat NTSC) = 10 for NTSC Agnus ... 20 for PAL, 30 for NTSC"),
-BEAMCON0 $0000 at reset and OCS's fixed beam NTSC: 262 lines of 227.5 colour clocks on average (hard_2: "In NTSC,
-the fields are 262, then 263 lines"), the colour clock 3,579,545 Hz (hard_2: "NTSC- 3,579,545 Hz / PAL - 3,546,895
+BEAMCON0 $0000 at reset and OCS's fixed beam NTSC: 263 lines a field without LACE, 262 in a short one, of 227.5
+colour clocks on average (hard_2: "In NTSC, the fields are 262, then 263 lines"; cartridge.md "The beam"), the colour clock 3,579,545 Hz (hard_2: "NTSC- 3,579,545 Hz / PAL - 3,546,895
 Hz") for the line time, Paula's periods and SERPER, the E-clock .715909 MHz (hard_f: ".715909 Mhz for NTSC or
-.709379 Mhz for PAL") and CIA-A TOD at 60 Hz. graphics then finds NTSC (by the id on ECS and AGA, by the 262 lines on
+.709379 Mhz for PAL") and CIA-A TOD at 60 Hz. graphics then finds NTSC (by the id on ECS and AGA, by the 263 lines on
 OCS: [V40] graphics/c/cpwrup.c get_pal 1076) and sets VBlankFrequency 60 (819-820); timer.device keeps its NTSC
 E-clock, 715909, in EClockFrequency, as it does unless graphics says REALLY_PAL (kickstart/timer/main.asm 410-414,
-439, 658). Measured (test ntsc): VERTB 60.1 Hz in the E-clock's seconds (60.06 computed), audtest's tone 1007.0 Hz
+439, 658). Measured (test ntsc): VERTB 59.80 Hz in the E-clock's seconds (59.83 computed), audtest's tone 1007.0 Hz
 (1007.8 computed, PAL 997.8 measured).
 
 | Helper (bootmenu.c, "aosmac68k: Automatic") | Use |

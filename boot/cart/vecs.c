@@ -535,12 +535,18 @@ static u16 t2_last = 0xffff;
 static u32 t2_acc, cia_acc;         /* t2_acc: VIA clocks x 256 into the current line (below beam_lq) */
 
 /* The beam (HRM hard_c "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"; hard_2 "Vertical Beam
- * Position", "Using the Copper In Interlaced Mode"). Fixed PAL: 312 lines of 227 colour clocks, 50 VIA clocks a
- * line (783360 / 50 = 15667 lines a second, 50.2 Hz), as the port has always run it, both fields alike. With an
- * ECS or AGA Agnus presented (chip_ecs) BEAMCON0 sets it: PAL (bit 5) clear gives NTSC's 262 lines, 263 in a long
- * field of an interlaced frame (BPLCON0 LACE and VPOSR LOF); VARBEAMEN (bit 7) gives HTOTAL + 1 colour clocks a
- * line and VTOTAL + 1 lines a field, one more in a long interlaced field (hard_c VTOTAL; WinUAE custom.cpp
- * init_beamcon0, b6d970ca: maxvpos = vtotal + 1, maxhpos = htotal + 1, a frame of maxvpos + lof_store lines).
+ * Position", "Using the Copper In Interlaced Mode"). Fixed PAL: 227 colour clocks a line, 50 VIA clocks (783360 /
+ * 50 = 15667 lines a second), 312 lines a short field and 313 a long one: 50.05 Hz. A field is long while VPOSR LOF
+ * is set, with LACE or without; LACE only toggles LOF at each field's end (Commodore's Agnus specification 390544,
+ * "FAT AGNUS, 8375", sheet 43, figure 17: interlace long field 313 lines, short field 312, NTSC 263 and 262, "In
+ * non-interlace mode the system may default at either long or short field"). Graphics keeps it long without LACE
+ * (3.1 graphics/c/cpwrup.c MakeLongFrame, c/misc.asm: VPOSW with LOF set), and LOF stays set here outside a laced
+ * takeover (lof), so a field has 313 lines (PAL) and 263 (NTSC) without LACE, as WinUAE has (custom.cpp: a field
+ * ends at maxvpos + lof_store; docs/cartridge.md "The beam"). With an ECS or AGA Agnus presented (chip_ecs)
+ * BEAMCON0 sets it: PAL (bit 5) clear gives NTSC's 262 lines a short field; VARBEAMEN (bit 7) gives HTOTAL + 1
+ * colour clocks a line and VTOTAL + 1 lines a field, one more only in a long interlaced field (hard_c VTOTAL: "the
+ * number of lines in a field(+1)", laced "the long field (+2)"; WinUAE custom.cpp init_beamcon0, b6d970ca: maxvpos =
+ * vtotal + 1, maxhpos = htotal + 1, and a field of maxvpos + lof_store lines laced or not).
  * A colour clock is 50/227 VIA clocks (3,556,454 Hz: PAL's 3,546,895 + 0.27 %, as the PAL line has been). The
  * Agnus a PAL Amiga resets to has BEAMCON0 $0020 (WinUAE custom.cpp 6953), so the beam starts PAL; OCS has no
  * BEAMCON0 and stays PAL. An NTSC Agnus (chip_ntsc, agnus_live) has the NTSC crystal: a colour clock of 1/3,579,545 s
@@ -554,15 +560,15 @@ static u32 t2_acc, cia_acc;         /* t2_acc: VIA clocks x 256 into the current
  * (copper_run, cop_lines), CIA-B TOD (HSYNC: the lines). */
 static u32 beam_lq = 50 << 8;       /* VIA clocks x 256 a line */
 static u16 beam_hcc = 227;          /* colour clocks a line */
-static u16 beam_lines = 312;        /* lines of a field (a short one) */
-static u16 frame_lines = 312;       /* lines of the frame the beam is in */
+static u16 beam_lines = 312;        /* lines of a short field */
+static u16 frame_lines = 313;       /* lines of the frame the beam is in (LOF is set from the start: a long one) */
 static u8 beam_pal = 1;             /* the fixed PAL beam: frames_c is its frame count */
-static u8 beam_var, beam_long;      /* VARBEAMEN; a long interlaced field has a line more */
+static u8 beam_var;                 /* VARBEAMEN: a long field has a line more only when laced */
 static u16 beam_said;
 static u32 vbl_n;                   /* frames of the beam (VERTB), for render_cur */
 /* Display Updates Automatic (render_div UPD_AUTO, autocfg.h): the mean render time (VIA T2 clocks, as rnd_clk) of
  * each AU_RENDERS renders decides the divisor in effect: above AU_UP every second frame is drawn, below AU_DOWN every
- * frame, between them it stays. A frame of the 50 Hz beam is 15600 VIA clocks; AU_UP is half of it, AU_DOWN a quarter:
+ * frame, between them it stays. A frame of the 50 Hz beam is 15650 VIA clocks; AU_UP is about half of it, AU_DOWN a quarter:
  * a render at every second frame takes at least as long as one at every frame (changes add up over two frames), so a
  * steady load that went to 2 stays there, and one that came back to 1 stays there (docs/bootmenu.md "Display
  * Updates Automatic": the measured values). */
@@ -584,7 +590,7 @@ __attribute__((noinline, optimize("Os"))) void beam_set(void)
 	if (lines < lmin) lines = lmin;
 	if (lq == beam_lq && lines == beam_lines && hcc == beam_hcc && beam_var == !!(bc & 0x80) && beam_pal == ((bc & 0xA0) == 0x20)) return;
 	beam_lq = lq; beam_hcc = (u16)hcc; beam_lines = (u16)lines;
-	beam_var = !!(bc & 0x80); beam_pal = (bc & 0xA0) == 0x20; beam_long = !beam_pal;
+	beam_var = !!(bc & 0x80); beam_pal = (bc & 0xA0) == 0x20;
 	if (frame_lines < beam_lines || frame_lines > beam_lines + 1u) frame_lines = beam_lines;
 	if (beam_said < 16) {                       /* a program that switches the beam all the time: 16 lines */
 		beam_said++;
@@ -592,11 +598,12 @@ __attribute__((noinline, optimize("Os"))) void beam_set(void)
 		dec_(hcc); puts_(" colour clocks\n");
 	}
 }
-/* the lines a frame that starts now has (the tick at the frame's start) */
+/* the lines a frame that starts now has (the tick at the frame's start): a line more in a long field (LOF set), with
+ * VARBEAMEN only when laced */
 static inline __attribute__((always_inline)) u16 frame_len(u16 lofv)
 {
 	if (beam_var) beam_set();
-	return (u16)(beam_lines + (beam_long && (lofv & 0x8000) && (CR(0x100) & 4)));
+	return (u16)(beam_lines + ((lofv & 0x8000) && (!beam_var || (CR(0x100) & 4))));
 }
 
 /* Mac-native devices: called every VIA tick with the elapsed VIA T2 clocks (783360 Hz). Weak: optional. */
@@ -911,7 +918,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv);
  * "Interlaced mode"). A program on VBR 0 with an interlaced display gets the alternating fields; one
  * that waits for the short field hangs on a constant 1 (Alien Breed Tower Assault waits for line $A0
  * of a short frame). The system's views keep LOF 1: graphics then loads the long-field copper list at
- * every frame, and the renderer draws both fields from it (vecs_render, "Interlace"). */
+ * every frame, and the renderer draws both fields from it (vecs_render, "Interlace"). Set, a field is a long
+ * one (frame_len: 313 lines PAL, 263 NTSC), as graphics keeps it without LACE (beam_set's notes). */
 static u16 lof = 0x8000;
 int vecs_service(int ipl, u32 pc, u32 fv)
 {
@@ -1003,8 +1011,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		const u32 vb0 = vbl_n;
 		vpos_c += lines;
 		/* frames_c counts 50 Hz of real time (crash records, the heartbeat, the overlay's rates, time-outs):
-		 * the frames of the fixed PAL beam, else VIA time (312 x 50 = 15600 VIA clocks) */
-		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15600) { rt_acc -= 15600; frames_c++; } }
+		 * the frames of the fixed PAL beam, else VIA time (313 x 50 = 15650 VIA clocks) */
+		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15650) { rt_acc -= 15650; frames_c++; } }
 		while (vpos_c >= frame_lines) {
 			if (ci_frame == vbl_n) { ci_apply(frame_lines - 1u); ci_next = 0; ci_frame = vbl_n + 1; ci_cw = 0; }   /* the rest of the frame's moves, unless a read did it */
 			vpos_c -= frame_lines;
@@ -2278,7 +2286,7 @@ void chip_live(int set)
  * line time (beam_set), Paula's periods (paula.c and devices/audio.c paula_k, devices/serial.c SERPER cclk_hz), the
  * CIA timers (cia_count eclk_k) and CIA-A TOD at 60 Hz (hard_f "50/60 Hz event counter"; WinUAE custom.cpp 3619 takes
  * 60 Hz for NTSC); VPOSR's id $10 more (vecs_service1). graphics takes NTSC from that id (ECS, AGA) or from the beam's
- * 262 lines (OCS) and sets VBlankFrequency 60 ([V40] graphics/c/cpwrup.c get_pal 1076, 819-820); timer.device then
+ * 262/263 lines (OCS) and sets VBlankFrequency 60 ([V40] graphics/c/cpwrup.c get_pal 1076, 819-820); timer.device then
  * keeps its NTSC E-clock, 715909, in EClockFrequency (kickstart/timer/main.asm 410-414, 439, 658). */
 static void agnus_clocks(int ntsc)
 {
@@ -2594,7 +2602,7 @@ static int nplanes(u16 c0, u16 fm);
  * coppermover.asm do_wait, the extra WAIT(255, hwait)). A WAIT passed at once leaves the beam where
  * it was. Every instruction moves the beam on by its time (cop_lines): a list without WAITs (copper
  * chunky) reaches the line each of its moves is made on, and an instruction loop ends at the frame's last line
- * (frame_lines: 312 PAL, up to 2048 with VARBEAMEN; lines past 255 and 511 keep V8-V10 across a WAIT). */
+ * (frame_lines: 313 PAL, up to 2049 with VARBEAMEN; lines past 255 and 511 keep V8-V10 across a WAIT). */
 #define EV_BIG 10880                    /* moves in fast RAM (rnd_alloc): 64 KB */
 struct cev { u16 line, reg, val; };
 static struct cev *ev_buf;            /* read into a local (ev) by its users: a global pointer is loaded again at every use */
@@ -3917,7 +3925,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u8 *raw = (u8 *)raw32;
 	static u32 last_ssig, scan_ssig;
 	static int rec_ok, lr_cur, lmap[6];        /* Scrolling (scr_move): records of the last recorded frame, which; its row mapping */
-	u32 nev, e = 0, y, p, i, cop = COP_LC(), pt[8], sig = 2166136261u, esig = 2166136261u, ssig, kk = 0;
+	u32 nev, e = 0, nxe = 0, y, p, i, cop = COP_LC(), pt[8], sig = 2166136261u, esig = 2166136261u, ssig, kk = 0;
 	u32 dlo[32], dhi[32], bgpx;
 	const u32 *lp;
 	struct lrec *lw;
@@ -4134,11 +4142,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (pass = sc ? 0 : 1; pass < 2; pass++) {
 	lw = rsg && (!pass || full) ? rsg->lr[lr_cur] : 0;          /* the lines recorded: a reused frame, a full redraw */
 	if (lw) { recd = 1; for (y = 0; y < 312; y++) lw[y].f = 0; }
-	kd = 1; scx = lw || sc; pfl = pass; pfq = 0;
+	kd = 1; scx = lw || sc; pfl = pass; pfq = 0; nxe = 0;
 	for (y = 0; y < 312; y++) {
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
 		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
 		u32 lsig;
+		if (y >= nxe) {                                  /* the copper's moves of this line (nxe: the next one's line) */
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
 			u16 reg = ev[e].reg;
@@ -4156,8 +4165,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			else if (reg == 0x096) dmac = (ev[e].val & 0x8000) ? (u16)(dmac | (ev[e].val & 0x7FFF)) : (u16)(dmac & ~ev[e].val);
 			e++;
 		}
+		nxe = e < nev ? ev[e].line : 0xFFFF;
+		}
 		LLAP(RP_LEND);
-		sm = pass ? spr_dma((int)y, (dmac & 0x0220) == 0x0220) : 0;          /* DMACON DMAEN + SPREN */
+		sm = pass ? spr_dmaq(y, (dmac & 0x0220) == 0x0220) : 0;          /* DMACON DMAEN + SPREN */
 		LLAP(RP_LSPR);
 		if (!lay) {
 			/* the line's layout from the registers: it holds until the copper's next write */
@@ -4236,7 +4247,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		LLAP(RP_LLAY);
 		if ((int)y < vstart || (int)y >= vstop || lay == 2) continue;
-		if (w <= 0) { for (p = 0; p < (u32)planes; p++) pt[p] += (p & 1) ? adv2 : adv1; continue; }
+		if (w <= 0) goto next;
 		if (vfirst < 0) {
 			LLAP(RP_LMAP);
 			/* Non-interlaced: the lines at the height of the normal display's lines, the normal display (PAL lines
@@ -4365,6 +4376,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * spr_arms "Sprite start always has 1 lores pixel delay") */
 			x0 = (hstart - 1) * 4 + cut * (4 >> res);
 			en = ((clx >> 6) & 63) | (chip_aga ? (clx2 & 0xC0) : 0);
+			/* gone through for the sprites' collisions alone, with no plane enabled: kept for the program's first read of
+			 * CLXDAT (sprite.c "Collisions on demand"); bit 0, every pixel matching, as below */
+			if (!out && !pfq && !en && spr_later(sm, w, g0, g1, x0, res, pw, clx, eshr)) { spr_clx |= 1; nh = 0; }
 			/* OCS/ECS, single playfield, 5 or more planes, PF2P 5-7: a pixel with plane 5 set shows
 			 * colour 16 (WinUAE drawing.cpp decode_denise_specials, "SWIV" scoreboard) */
 			swiv = !chip_aga && !dpf && !ham && planes >= 5 && ((c2 >> 3) & 7) >= 5;
@@ -4495,7 +4509,18 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		if (band && out) { rnd_bandclk += clk_since(tb, kb); rnd_bandrows += (u32)(rowe - row); }
 	next:
-		for (p = 0; p < (u32)planes; p++) pt[p] += (p & 1) ? adv2 : adv1;
+		/* the plane pointers moved on by a line: the odd planes (pt[0], pt[2], ...) by adv1, the even ones by adv2 */
+		switch (planes) {
+		case 8: pt[7] += adv2; /* fall through */
+		case 7: pt[6] += adv1; /* fall through */
+		case 6: pt[5] += adv2; /* fall through */
+		case 5: pt[4] += adv1; /* fall through */
+		case 4: pt[3] += adv2; /* fall through */
+		case 3: pt[2] += adv1; /* fall through */
+		case 2: pt[1] += adv2; /* fall through */
+		case 1: pt[0] += adv1; /* fall through */
+		default: break;
+		}
 	}
 	if (!pass) {
 		/* the rows moved under the same row mapping (else a full redraw), then the second pass from the frame's start */
@@ -4605,7 +4630,7 @@ const struct sv_ent sv_vecs[] = {
 	SV(0x3D, SVF_LIVE, deliv_a), SV(0x3E, SVF_LIVE, deliv_b), SV(0x3F, SVF_LIVE, icr_taken_a), SV(0x40, SVF_LIVE, icr_taken_b),
 	SV(0x41, SVF_LIVE, cia_acc),
 	SV(0x48, SVF_LIVE, vpos_c), SV(0x49, SVF_LIVE, t2_acc), SV(0x4A, 0, beam_lq), SV(0x4B, 0, beam_hcc), SV(0x4C, 0, beam_lines),
-	SV(0x4D, SVF_LIVE, frame_lines), SV(0x4E, 0, beam_pal), SV(0x4F, 0, beam_var), SV(0x50, 0, beam_long),
+	SV(0x4D, SVF_LIVE, frame_lines), SV(0x4E, 0, beam_pal), SV(0x4F, 0, beam_var),
 	SV(0x51, SVF_LIVE, vbl_n), SV(0x52, SVF_LIVE, vbl_pend), SV(0x53, SVF_LIVE, lof),
 	SV(0x54, 0, ci_lc), SV(0x55, 0, ci_n), SV(0x56, SVF_LIVE, ci_next), SV(0x57, SVF_LIVE, ci_frame), SV(0x58, SVF_LIVE, ci_cw),
 	{ 0 }

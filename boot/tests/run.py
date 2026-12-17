@@ -177,7 +177,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   eclock     bench: bench/eclocktest: timer.device's ReadEClock called back to back for 3 s (task level, Forbid,
              Disable() held 40-60 ms at a time): never back, within 2 % of CIA-A TOD and the VIA1 tick count
   ntsc       bench: bench/ntsctest with an NTSC Agnus (qemu -append agnus=ntsc) on AGA, OCS and ECS: VPOSR's id,
-             graphics' NTSC and VBlankFrequency 60, EClockFrequency 715909, a timer.device delay, VERTB 60.06 Hz, 262
+             graphics' NTSC and VBlankFrequency 60, EClockFrequency 715909, a timer.device delay, VERTB 59.83 Hz, 263
              lines, audtest's tone at the NTSC colour clock; a program record's Agnus=NTSC at the takeover
   dispauto   bench: bench/dispauto: Display Updates Automatic (cart/vecs.c render_cur) on a hires HAM8 screen: moved
              each frame it goes to every second frame, unchanged back to every frame; Every Frame and Every Second
@@ -2513,21 +2513,22 @@ def t_savestate(args, d):
 
 def t_beam(args, d):
     """bench/beamtest: the beam from BEAMCON0, HTOTAL and VTOTAL (cart/vecs.c beam_set). Per phase: the frames have the
-    lines the registers state (VARBEAMEN, HTOTAL + 1 colour clocks a line and VTOTAL + 1 lines a field, HRM hard_c; the
-    PAL bit clear, 262 lines, 263 in a long interlaced field): CIA-B TOD over the new frames within half a line a
+    lines the registers state (VARBEAMEN, HTOTAL + 1 colour clocks a line and VTOTAL + 1 lines a field, HRM hard_c; else
+    313 lines PAL and 263 with the PAL bit clear, a long field, VPOSR LOF set with LACE or without: docs/cartridge.md
+    "The beam"): CIA-B TOD over the new frames within half a line a
     frame, and the highest line VPOSR/VHPOSR showed the last; the frame rate and the lines a second against timer.device's E-clock
     within 1 % (a colour clock 50/227 VIA clocks, 783360 Hz; under qemu -icount, two runs within 0.02 %); VERTB once a
     frame; V9 and V10 where the frame reaches them. The copper list of the Multiscan phase waits past line 255 for line
     $40 there (320) and raises COPER: seen there in at least 50 frames, never elsewhere in a frame. First the beam
     the system sets, as found, on the test volume with Devs/Monitors/NTSC: the Workbench on the Mac.card has the
-    View's monitor Mac:640x480 (rtg.library's, BeamCon0 $0000) and NTSC's 262 lines, as WinUAE 6.1.0 gives for
+    View's monitor Mac:640x480 (rtg.library's, BeamCon0 $0000) and NTSC's 263 lines, as WinUAE 6.1.0 gives for
     Picasso96 2.0 with an RTG screen in front (docs/cartridge.md "The beam"); a default-monitor screen in front has
-    pal.monitor and 312 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200)"""
+    pal.monitor and 313 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'beamtest'), 'c/beamtest')], ['Run >NIL: beamtest'])
     check(re.search(r'(?m)^\s*NTSC\s', sh([XDF, hdf, 'list', 'Devs/Monitors'])), 'Not on the volume: Devs/Monitors/NTSC')
     # phase: (lines a frame, colour clocks a line, the highest line at least (V9, V10))
-    want = {'pal': (312, 227, 0), 'ms': (525, 114, 512), 'aa': (506, 122, 256), 'v10': (1101, 114, 1024),
-            'ntsc': (262, 227, 0), 'lace': (263, 227, 0), 'back': (312, 227, 0), 'wb': (262, 227, 0), 'chip': (312, 227, 0)}
+    want = {'pal': (313, 227, 0), 'ms': (525, 114, 512), 'aa': (506, 122, 256), 'v10': (1101, 114, 1024),
+            'ntsc': (263, 227, 0), 'lace': (263, 227, 0), 'back': (313, 227, 0), 'wb': (263, 227, 0), 'chip': (313, 227, 0)}
     # the phases measured as found: graphics' VERTB server takes VERTB, so it is not counted there
     mon = {'wb': ('Mac:640x480', 0x0000), 'chip': ('pal.monitor', 0x0020)}
     rx = r'\[beamtest\] (\w+): E-clock (\d+) of (\d+) Hz, lines (\d+) in (\d+) new frames, VERTB (\d+), highest line (\d+)'
@@ -2564,7 +2565,7 @@ def t_beam(args, d):
         m = re.search(r'\[beamtest\] copper: COPER at line 320 (\d+) times, elsewhere (\d+), across frames (\d+)', log)
         check(m, 'Not run: the copper phase')
         cin, cout, cx = (int(x) for x in m.groups())
-        check(cin >= 50 and cout == 0, 'Not raised at line 320: COPER from the copper past line 312 (%d times there, %d elsewhere in a frame, %d across frames)' % (cin, cout, cx))
+        check(cin >= 50 and cout == 0, 'Not raised at line 320: COPER from the copper past line 313 (%d times there, %d elsewhere in a frame, %d across frames)' % (cin, cout, cx))
         check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench')
         time.sleep(2)
         no_bad(q)
@@ -2607,9 +2608,10 @@ NTSC_RX = (r'\[ntsctest\] Agnus id \$([0-9A-F]{2}), DisplayFlags \$([0-9A-F]{4})
 NTSC_DELAY = r'\[ntsctest\] delay (\d+) us: ticks (\d+), E-clock (\d+) of (\d+) Hz, VERTB (\d+), highest line (\d+)'
 NTSC_TAKE = (r'\[ntsctest\] takeover: Agnus id \$([0-9A-F]{2}), cell (\d+), highest line (\d+); after the return: Agnus id '
              r'\$([0-9A-F]{2}), cell (\d+), highest line (\d+)')
-# the fixed NTSC beam (cart/vecs.c beam_set): 262 lines of 227.5 colour clocks of 1/3579545 s (HRM hard_2), each
-# 455 * 14342 >> 9 = 12745 / 256 VIA clocks: VERTB at 783360 * 256 / (262 * 12745) Hz
-NTSC_VERTB = 783360.0 * 256 / (262 * 12745)
+# the fixed NTSC beam (cart/vecs.c beam_set, frame_len): 263 lines a field without LACE (a long field, VPOSR LOF set) of
+# 227.5 colour clocks of 1/3579545 s (HRM hard_2), each 455 * 14342 >> 9 = 12745 / 256 VIA clocks: VERTB at
+# 783360 * 256 / (263 * 12745) Hz
+NTSC_VERTB = 783360.0 * 256 / (263 * 12745)
 NTSC_TONE = 998.6 * 3579545 / 3546895          # t_sound's tone (period 111, 32 samples) at the NTSC colour clock
 
 
@@ -2620,13 +2622,13 @@ def t_ntsc(args, d):
     NTSC without PAL and REALLY_PAL, VBlankFrequency 60 ([V40] graphics/c/cpwrup.c 819-820), EClockFrequency and
     ReadEClock's frequency 715909 (kickstart/timer/main.asm 658; HRM hard_f .715909 MHz); over a timer.device delay of
     10 s: the delay and the E-clock's seconds those of the VIA1 ticks (2 %, as the eclock test: ticks lost under -icount),
-    VERTB in the E-clock's seconds at 60.06 Hz (0.3 %; NTSC_VERTB: both from the VIA1 timer, with a PAL E-clock 0.9 %
-    above), the beam of 262 lines on the console, the highest line VPOSR/VHPOSR show 255-261; at the takeover (VBR 0) the id and the Agnus cell (diag.h D_NTSC) unchanged without a
-    record. OCS (chipset=ocs, -icount): id $10, graphics takes NTSC from the beam's 262 lines (get_pal), VBlankFrequency
+    VERTB in the E-clock's seconds at 59.83 Hz (0.3 %; NTSC_VERTB: both from the VIA1 timer, with a PAL E-clock 0.9 %
+    above), the beam of 262 lines a short field on the console, the highest line VPOSR/VHPOSR show 255-262; at the takeover (VBR 0) the id and the Agnus cell (diag.h D_NTSC) unchanged without a
+    record. OCS (chipset=ocs, -icount): id $10, graphics takes NTSC from the beam's 263 lines (get_pal), VBlankFrequency
     60, EClockFrequency 715909, the delay, E-clock and VERTB as AGA. ECS (chipset=ecs): id $30, NTSC, 60; bench/audtest's
     tone at 1007.8 Hz (NTSC_TONE, 0.4 %: PAL's 998.6 Hz is 0.9 % below). A PAL AGA run with ENVARC:Records "ntsctest
     Agnus=NTSC" (amiga/install.py's C:LoadRecords): before the takeover id $23, VBlankFrequency 50, EClockFrequency
-    709379; during VBR 0 id $33, the cell 1 and 262 lines (BEAMCON0's PAL bit cleared), after the return $23, 0 and 312
+    709379; during VBR 0 id $33, the cell 1 and 263 lines (BEAMCON0's PAL bit cleared), after the return $23, 0 and 313
     lines, the console names the record (1 setting at
     the takeover) and the values back at the return. No [alert]/[exc]"""
     nt = os.path.join(OUT, 'ntsctest')
@@ -2659,7 +2661,7 @@ def t_ntsc(args, d):
         rate = vb / se
         check(abs(rate / NTSC_VERTB - 1) <= 0.003, 'Not %.3f Hz: VERTB in the E-clock\'s seconds (%s: %d in %.3f s, %.3f Hz)' % (NTSC_VERTB, what, vb, se, rate))
         check('[vecs] beam: BEAMCON0 $0000, 262 lines of 227 colour clocks' in q.log(), 'Not on the console: the beam of 262 lines (%s)' % what)
-        check(255 <= hi <= 261, 'Not 255-261: the highest line VPOSR/VHPOSR showed (%s: %d)' % (what, hi))
+        check(255 <= hi <= 262, 'Not 255-262: the highest line VPOSR/VHPOSR showed (%s: %d)' % (what, hi))
         return 'delay %.3f s of ticks, E-clock %.3f s, VERTB %.3f Hz, highest line %d' % (st, se, rate, hi)
 
     sub = os.path.join(d, 'aga'); os.makedirs(sub, exist_ok=True)
@@ -2707,8 +2709,8 @@ def t_ntsc(args, d):
         aid, vb, eck = int(m.group(1), 16), int(m.group(3)), int(m.group(5))
         check((aid, vb, eck) == (0x23, 50, 709379), 'Not PAL before the takeover: id $%02X, VBlankFrequency %d, EClockFrequency %d' % (aid, vb, eck))
         check(tk.group(1, 2, 4, 5) == ('33', '1', '23', '0'), 'Not the record\'s during VBR 0 and PAL again after the return (%s)' % tk.group(0))
-        check(255 <= int(tk.group(3)) <= 261 and 305 <= int(tk.group(6)) <= 311,
-              'Not 262 lines during VBR 0 and 312 after the return: highest lines %s and %s' % (tk.group(3), tk.group(6)))
+        check(255 <= int(tk.group(3)) <= 262 and 305 <= int(tk.group(6)) <= 312,
+              'Not 263 lines during VBR 0 and 313 after the return: highest lines %s and %s' % (tk.group(3), tk.group(6)))
         log = q.log('A')
         said = '[vecs] program record ntsctest (ENV:Records line 1): 1 settings at the takeover'
         check(said in log, 'Not on the console: %r' % said)
