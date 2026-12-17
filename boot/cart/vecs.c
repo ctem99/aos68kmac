@@ -2514,12 +2514,14 @@ static __attribute__((noinline, optimize("Os"))) int cl_look(u32 lo, u32 hi)
  * frame's progress as copper_run keeps it); without one the list not used last is to be read (ok 0, its runs and
  * signatures emptied); 0: no reuse */
 static u32 cl_k[CL_K];                          /* the key of the list being read (cl_pick, cl_kept) */
+static u8 cl_hit;                               /* cl_pick gave a kept list: copper_run reads none (vecs_render "Idle frames") */
 static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
 {
 	struct cslot *s = 0;
 	u32 *const k = cl_k;
 	int i, j;
 	u16 sr;
+	cl_hit = 0;
 	if (!cl_n) return 0;
 	if (!mb_set || mbit_self != 1 || (rnd_band & 4)) { cl_s[cl_cur].ok = cl_s[cl_cur].sok = 0; return 0; }
 	k[0] = CRL(0x080); k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
@@ -2534,7 +2536,7 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u16 c0, u
 	if (!s->ok) { s->nr = 0; s->sok = 0; }
 	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");   /* the tick's ci_apply */
 	ev_buf = s->ev; ci = s->ci; cl_cur = (int)(s - cl_s);
-	if (s->ok) {
+	if ((cl_hit = s->ok)) {
 		if (ci_lc != k[0]) ci_next = 0;
 		ci_lc = k[0]; ci_n = (int)s->cin; cop_c2 = s->c2;
 		if (ci_next > ci_n) ci_next = ci_n;
@@ -2896,7 +2898,8 @@ static const u8 *dpf_map(u16 c2, u16 c3)
  * show within 64 frames), not a whole-screen redraw once a second, which stalled everything for
  * one long frame. */
 static u32 last_sig, roll;
-u32 rnd_band;                                   /* diag.h D_RND_BAND: bit 0 the rolling band, also with M bits; bit 1 no reuse for scrolling; bit 2 no copper list reuse */
+u32 rnd_band;                                   /* diag.h D_RND_BAND: bit 0 the rolling band, also with M bits; bit 1 no reuse for scrolling; bit 2 no copper list reuse;
+                                                * bit 3 no idle frames */
 u32 rnd_mpages, rnd_mlines;                     /* diag.h D_RND_MPAGES, D_RND_MLINES: written pages found, lines they drew */
 u32 rnd_scroll, rnd_scrrows;                    /* diag.h D_RND_SCROLL, D_RND_SCRROWS: frames reused for scrolling, rows moved */
 #define PG_BITS 2048                            /* chip RAM pages (8 MB) */
@@ -3119,7 +3122,7 @@ static u32 find_gfx(void)
 	}
 	return 0;
 }
-static int short_field(u32 cop1, u32 cop2)
+static __attribute__((noinline, optimize("Os"))) int short_field(u32 cop1, u32 cop2)
 {
 	u32 v, l;
 	if (!gfx_base && frames_c > 50) gfx_base = find_gfx();
@@ -3598,6 +3601,38 @@ void ovl_counts(u32 *v)
 }
 #endif
 
+/* Idle frames (analysis/possibilities.md CN4, the idle-frame short-circuit): a render that finds the last drawn frame
+ * again draws nothing and goes through no line; it keeps that frame's collisions (CLXDAT) and draws the status overlay.
+ * The frame is the same when the renderer is on the M bits (mb) and: the copper list was reused (copper_run: cl_hit),
+ * the kept list of the last drawn frame; no full redraw is due (the display setup's signature, the CLUT, the colours
+ * the frame shows and the background as before: sig, direct, dsig, bgpx); the other cells the lines read are as then:
+ * the sprites' (SPRxPT, SPRxPOS, SPRxCTL, SPRxDATA, SPRxDATB and the CPU's arming, spr_arm), CLXCON, CLXCON2 and DMACON
+ * (idl_sig); no blit since (dr_n); no c2p copy newer than the one drawn; an interlaced frame shows the same field
+ * (short_field); and no chip RAM page the frame reads was written since: its plane rows' pages (struct rsig pl, whole
+ * for this line layout: pl_ok; taken by pg_list, as a frame that is not redrawn takes them) and the pages the sprite
+ * DMA read in the last drawn frame (sprite.c spr_pg, at most SPR_PGN; the collector's user MBU_SPR, below 2 MB of chip
+ * RAM also the mirrors). A page found written that the frame does not show costs one render. Bit 3 of the diagnostic
+ * cell D_RND_BAND (A/B) draws every frame as before. */
+static u32 idl_key, idl_shf;            /* the last drawn frame's idl_sig (0: none may follow it idle); its field + 1 (0: not interlaced) */
+u32 rnd_idle;                           /* diag.h D_RND_IDLE: renders that drew nothing */
+static __attribute__((noinline, optimize("Os"))) u32 idl_sig(const u16 *r, u32 sig)
+{
+	u32 i, h = sig_add(sig_add(sig_add(sig, (u32)cl_cur), (u32)spr_arm << 16 | dmacon), (u32)r[0x098 >> 1] << 16 | r[0x10E >> 1]);
+	for (i = 0x120 >> 1; i < (0x180 >> 1); i++) h = sig_add(h, r[i]);
+	return h | 1;
+}
+static __attribute__((noinline, optimize("Os"))) int idl_same(u32 cop, u32 cs)
+{
+	u32 i, al, n = 0, top = cs < 0x00200000u ? 0x00200000u : cs;
+	if (dr_n || !rsg->pl_ok) return 0;
+	if (c2p_t) for (i = 0; i < c2p_t->nrec; i++) if (c2p_t->rec[i].gen != c2p_t->rec[i].shown) return 0;
+	if (idl_shf && (u32)short_field(cop, cop_c2) + 1 != idl_shf) return 0;
+	for (i = 0; i < (u32)spr_pgn && i < SPR_PGN; i++)
+		for (al = ((u32)spr_pg[i] << 12) & (cs - 1); al < top; al += cs) n += mb_take(MBU_SPR, al, al + 1, 0);
+	rsg->rec = 0;                                         /* the look lists no page (pg_frame sets it again) */
+	return !n && spr_pgn <= SPR_PGN && !pg_list(rsg, cs);
+}
+
 /* vecs_render is built for size (the cartridge's room); its per-pixel loops are in the functions it
  * calls, built for speed */
 __attribute__((optimize("Os"))) void vecs_render(void)
@@ -3785,6 +3820,20 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (!mb || (rnd_band & 2)) sc = 0;
 	if (sc) full = 0; else if (full) rnd_full++;
 	if (mb) for (i = 0; i < PG_BITS / 32; i++) { rsg->chk[i] = 0; rsg->mod[i] = 0; }
+	/* the last drawn frame again: nothing drawn (Idle frames, above) */
+	{
+		u32 ik = mb && cc && cc->ok && !(rnd_band & 8) ? idl_sig(r, sig) : 0, c0 = clk_since(tc, kc);
+		if (ik && ik == idl_key && cl_hit && !full && idl_same(cop, cs)) {
+			rnd_idle++;
+			rnd_copclk += c0;                                    /* up to the look at the pages, */
+			rnd_lap(RP_SETUP);                                   /* which is this frame's setup */
+			if (ovl_on) ovl_draw(bgpx, s_bg24);
+			CW(0x00E) = (u16)(spr_clx | 0x8000);
+			rnd_lap(RP_END);
+			return;
+		}
+		idl_key = ik;
+	}
 	lm_next = 0;
 	/* take the blitter's dirty ranges (we run inside the VIA tick, where no Amiga code and so no
 	 * blit runs; chip.c adds them at IPL 7) */
@@ -4192,6 +4241,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (recd) lr_cur ^= 1;
 	rec_ok = recd || (!full && rec_ok);
 	lmap[0] = vfirst; lmap[1] = hfirst; lmap[2] = hl; lmap[3] = oy; lmap[4] = ys; lmap[5] = shf;
+	idl_shf = lace_frame ? (u32)shf + 1 : 0;
 	for (i = 0; i < MAXROWS / 32; i++) {
 		u32 gone = full ? rows_shown[i] & ~rows_now[i] : 0, k;
 		for (k = 0; gone; k++, gone >>= 1) if (gone & 1) fill_rows(i * 32 + k, i * 32 + k + 1, bgpx);
@@ -4218,7 +4268,7 @@ static const struct dx_ent dx_vecs[] = {
 	DX_V(D_RND_BANDROWS, rnd_bandrows, DG_RENDER), DX_V(D_RND_BANDCLK, rnd_bandclk, DG_RENDER), DX_V(D_RND_SPRLINES, rnd_sprlines, DG_RENDER),
 	DX_V(D_RND_BAND, rnd_band, DG_RENDER), DX_V(D_RND_MPAGES, rnd_mpages, DG_RENDER), DX_V(D_RND_MLINES, rnd_mlines, DG_RENDER),
 	DX_V(D_RND_SCROLL, rnd_scroll, DG_RENDER), DX_V(D_RND_SCRROWS, rnd_scrrows, DG_RENDER),
-	DX_A(D_RND_PART, rnd_part, DG_RENDER), DX_A(D_RND_PARTN, rnd_partn, DG_RENDER),
+	DX_A(D_RND_PART, rnd_part, DG_RENDER), DX_A(D_RND_PARTN, rnd_partn, DG_RENDER), DX_V(D_RND_IDLE, rnd_idle, DG_RENDER),
 #ifdef RNDLAPS
 	DX_V(D_RND_LPARTS, rnd_lparts, DG_RENDER),
 #endif

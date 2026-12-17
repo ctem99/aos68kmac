@@ -56,6 +56,26 @@ u16 *spr_sv;                          /* MAXW + 64 per playfield pixel: 2 bits p
                                        * calls; in exec memory (vecs.c rnd_alloc: struct rtab sv), set before the first */
 static u16 coltab[256];               /* sprite bits -> CLXDAT sprite/sprite bits 9-14 */
 static u8 grptab[256];                /* sprite bits -> groups 0-3 as CLXDAT bits 1-4 */
+/* the chip RAM pages the DMA read in the frame (vecs.c "Idle frames": a frame whose pages nobody wrote since shows the
+ * same sprites); spr_frame starts the list */
+u16 spr_pg[SPR_PGN];
+int spr_pgn;
+static u32 lpg[8];                    /* per sprite the page of its last read (~0: none, or a read across two pages) */
+static void pg_note(u32 k)
+{
+	int i;
+	for (i = 0; i < spr_pgn && i < SPR_PGN; i++) if (spr_pg[i] == k) return;
+	if (spr_pgn < SPR_PGN) spr_pg[spr_pgn] = (u16)k;
+	if (spr_pgn <= SPR_PGN) spr_pgn++;
+}
+/* the pages of a read from s to e (its last byte) noted; *pg: the page of the read (~0: across two) */
+static __attribute__((noinline, optimize("Os"))) void pg_read(u32 *pg, u32 s, u32 e)
+{
+	u32 a = s >> 12, b = e >> 12;
+	pg_note(a);
+	if (b != a) pg_note(b);
+	*pg = a == b ? a : ~0u;
+}
 
 static void ctlpos(struct spr *s)
 {
@@ -92,13 +112,14 @@ void spr_frame(const u16 *r, int wb)
 	}
 	fwb = wb;
 	spr_clx = 0;
+	spr_pgn = 0;
 	for (n = 0; n < 8; n++) {
 		struct spr *s = &S[n];
 		u16 da = r[(0x144 >> 1) + 4 * n], db = r[(0x146 >> 1) + 4 * n];
 		s->pt = (((u32)r[(0x120 >> 1) + 2 * n] << 16) | r[(0x122 >> 1) + 2 * n]) & chip_mask;
 		s->pos = r[(0x140 >> 1) + 4 * n]; s->ctl = r[(0x142 >> 1) + 4 * n];
 		ctlpos(s);
-		s->dma = 0; s->fetch = 0; s->armed = (u8)((spr_arm >> n) & 1); s->wb = 2;
+		s->dma = 0; s->fetch = 0; s->armed = (u8)((spr_arm >> n) & 1); s->wb = 2; lpg[n] = ~0u;
 		for (i = 0; i < 8; i++) s->a[i] = s->b[i] = 0;
 		s->a[0] = (u8)(da >> 8); s->a[1] = (u8)da; s->b[0] = (u8)(db >> 8); s->b[1] = (u8)db;
 	}
@@ -136,6 +157,10 @@ int spr_dma(int y, int on)
 			if (y == s->vstop || y == VBL_END) { s->dma = 0; s->fetch = 1; }
 			if (on) {
 				const volatile u8 *p = (const volatile u8 *)s->pt;
+				if (s->dma || s->fetch) {                       /* the pages of the bytes read (2 x fwb at most) */
+					u32 e = s->pt + 2 * (u32)fwb - 1;
+					if ((s->pt >> 12) != lpg[n] || (e >> 12) != lpg[n]) pg_read(&lpg[n], s->pt, e);
+				}
 				if (s->dma) {
 					for (i = 0; i < fwb; i++) { s->a[i] = p[i]; s->b[i] = p[fwb + i]; }
 					s->wb = (u8)fwb; s->armed = 1;
