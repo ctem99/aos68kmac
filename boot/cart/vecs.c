@@ -781,6 +781,18 @@ static int disp_set(int b)
 /* INTREQ bit b into the Amiga side from another interrupt (serial.device's SCC interrupt, IPL 7, cart.S
  * l6_disp): pending and enabled, its level above the interrupted ipl, not inside a tick (a tick
  * dispatches at its end, and a redraw takes none) */
+/* the order the tick dispatches pending bits in (vecs_service1, vecs_enable) */
+static const u8 disp_order[14] = { 13, 12, 11, 10, 9, 8, 7, 5, 6, 4, 3, 2, 1, 0 };
+/* bit b dispatched (disp_set). A dispatch counts only with CIA flags pending: PORTS is also raised for the
+ * Mac-native devices' replies (romdev.c), and counted without a flag those dispatches made the next CIA-A flag
+ * look 8 dispatches old at once */
+static inline __attribute__((always_inline)) int disp_take(int b)
+{
+	if (b == 3 && pend_a && deliv_a < 255) deliv_a++;
+	if (b == 13 && pend_b && deliv_b < 255) deliv_b++;
+	if (b == 5) vbl_pend = 0;
+	return disp_set(b);
+}
 int vecs_disp(int ipl, int b)
 {
 	if (in_tick || !(intena & 0x4000) || !((intreq & intena) >> b & 1) || lev[b] <= ipl) return -1;
@@ -1045,14 +1057,13 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	CW(0x01E) = intreq;
 	if (!(intena & 0x4000) || in_render) return -1;     /* nested in a redraw (IPL 3): after it */
 	{
-		static const u8 order[14] = { 13, 12, 11, 10, 9, 8, 7, 5, 6, 4, 3, 2, 1, 0 };
 		static int last_bit = -1;
 		static u32 same_c;
 		u16 p = (u16)(intreq & intena & 0x3fff);
 		int k;
 		if (!p) { last_bit = -1; return -1; }
 		for (k = 0; k < 14; k++) {
-			int b = order[k];
+			int b = disp_order[k];
 			if ((p >> b) & 1 && lev[b] > ipl) {
 				/* nobody clears it: drop it once and say so. Only a bit still set from the tick before
 				 * counts: one that was clear when this tick began was cleared by its handler and raised
@@ -1063,15 +1074,26 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 				}
 				if (b != last_bit || !((ir_in >> b) & 1)) same_c = 0;
 				last_bit = b;
-				/* a dispatch counts only with CIA flags pending: PORTS is also raised for the
-				 * Mac-native devices' replies (romdev.c), and counted without a flag those
-				 * dispatches made the next CIA-A flag look 8 dispatches old at once */
-				if (b == 3 && pend_a && deliv_a < 255) deliv_a++;
-				if (b == 13 && pend_b && deliv_b < 255) deliv_b++;
-				if (b == 5) vbl_pend = 0;
-				return disp_set(b);
+				return disp_take(b);
 			}
 		}
+	}
+	return -1;
+}
+
+/* An ENABLE (cart.S intena_on) or an INTENA write with SET at a Line-A site (cart.S aline_hook), by code at ipl: the
+ * INTREQ bit the tick would dispatch, pending, enabled and above ipl, dispatched now (cart.S l6_disp), or -1. On an
+ * Amiga the CPU takes such an interrupt after the write; left to the next VIA1 tick, a caller that re-disables at
+ * once (ReadEClock back to back) was found disabled by nearly every tick (cart.S intena_on). Not inside a tick (it
+ * dispatches at its end, a redraw takes none). */
+int vecs_enable(int ipl)
+{
+	u16 p = (u16)(intreq & intena & 0x3fff);
+	int k;
+	if (!p || in_tick || in_render || !(intena & 0x4000)) return -1;
+	for (k = 0; k < 14; k++) {
+		int b = disp_order[k];
+		if ((p >> b) & 1 && lev[b] > ipl) return disp_take(b);
 	}
 	return -1;
 }
