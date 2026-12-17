@@ -4161,9 +4161,13 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (w <= 0) { for (p = 0; p < (u32)planes; p++) pt[p] += (p & 1) ? adv2 : adv1; continue; }
 		if (vfirst < 0) {
 			LLAP(RP_LMAP);
-			/* Non-interlaced: stretch the display window to the full Mac screen height (PAL 256 ->
-			 * 480 lines: also the right aspect for 1:2 hires pixels on a 4:3 screen). Interlaced:
-			 * 2 x the field lines; 1:1 and centred when they fit (NTSC 400 in 480), else scaled. */
+			/* Non-interlaced: the lines at the height of the normal display's lines, the normal display (PAL lines
+			 * $2C-$12B, NTSC $2C-$F3: HRM hard_3 "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1) on
+			 * the full Mac screen height (PAL 256 -> 480 rows: also the right aspect for 1:2 hires pixels on a 4:3
+			 * screen), widened to a window that reaches outside it; a shorter window is a band at its own place,
+			 * the rest of the screen the border colour (an intuition alert of 52 lines at $2C: the top 97 rows), as
+			 * on the Amiga's monitor. A variable beam (VARBEAMEN): the window on the full height. Interlaced: 2 x the
+			 * field lines; 1:1 and centred when they fit (NTSC 400 in 480), else scaled. */
 			vfirst = (int)y; hfirst = vstop - vstart;
 			/* a frame of several display windows (Gloom: a 5-line bar whose DIWHIGH ends it at line
 			 * $23, then its view from line $2A): the span of the lines that show bitplanes */
@@ -4174,6 +4178,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			ys = lace_frame ? 2 : 1;
 			hl = (firstp >= 0 && lastp >= firstp) ? lastp - firstp + 1 : hfirst;
 			oy = (lace_frame && 2 * hl <= (int)fbh) ? ((int)fbh - 2 * hl) / 2 : -1;
+			if (!lace_frame && !beam_var) {
+				int nh = 0x2C + (beam_pal ? 256 : 200), lo = vfirst < 0x2C ? vfirst : 0x2C;
+				if (vfirst + hfirst > nh) nh = vfirst + hfirst;
+				vfirst = lo; hfirst = nh - lo;
+			}
 			if (pass) {
 			{ static int last_oy = -2; if (oy != last_oy) { last_oy = oy; fill_px(bgpx); full = 1; } }   /* bars: no leftovers */
 			if (mb) mq = pg_frame(rsg, sig_add(sig, (u32)shf + 1), cs, full);    /* the lines look at their pages (mq) */
