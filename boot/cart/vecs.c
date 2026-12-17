@@ -90,7 +90,7 @@ static int ram_addr(u32 a)
 	for (i = 0; i < MREC->n; i++) if (a - MREC->x[i].log < mmu_mapped[i]) return 1;
 	return 0;
 }
-int vecs_ram_addr(u32 a) { return ram_addr(a); }          /* crash.c, diagrun.c */
+__attribute__((noinline)) int vecs_ram_addr(u32 a) { return ram_addr(a); }   /* crash.c, diagrun.c, find_gfx */
 /* a lies in RAM a program can own (memmap.h extents MMX_CHIP, MMX_FAST, MMX_EXT, MMX_LENT, as far as the full
  * tables map them): not the block, its read-only view at its own physical address (MMX_VIEW), the
  * chip RAM mirror or the zero page behind unused addresses (vbr.c vbr_whd_patch) */
@@ -3100,15 +3100,20 @@ static u32 sig_add(u32 h, u32 v) { return (h ^ v) * 16777619u; }
  * and above for the short field. GfxBase->ActiView is at offset 34 (graphics/gfxbase.h); exec's
  * LibList at SysBase+378. */
 static u32 gfx_base;
+/* Called from the render until found, so also while a program has the machine: WHDLoad 20.1 puts $F0000001 at
+ * address 4 during its takeover, and reading LibList through it faulted in the render ($F000017B, IPL 3); the
+ * fault went to the program's vector at VBR 0, WHDLoad quit on it and the tick was never finished (in_tick and
+ * in_render left set: no Amiga interrupt dispatched again). So ExecBase counts only in RAM with its complement
+ * (exec/execbase.h ChkBase, offset 38), and each node and name only in RAM. */
 static u32 find_gfx(void)
 {
-	u32 sys = *(volatile u32 *)4, n;
+	u32 sys = *(volatile u32 *)4, n, k;
 	static const char nm[] = "graphics.library";
-	if (!sys) return 0;
-	for (n = *(volatile u32 *)(sys + 378); n && *(volatile u32 *)n; n = *(volatile u32 *)n) {
+	if (!sys || !vecs_ram_addr(sys) || *(volatile u32 *)(sys + 38) != ~sys) return 0;
+	for (n = *(volatile u32 *)(sys + 378), k = 0; k < 256 && n && vecs_ram_addr(n) && *(volatile u32 *)n; n = *(volatile u32 *)n, k++) {
 		const char *s = *(const char *volatile *)(n + 10);
 		int i;
-		if (!s) continue;
+		if (!s || !vecs_ram_addr((u32)s)) continue;
 		for (i = 0; nm[i] && s[i] == nm[i]; i++) ;
 		if (!nm[i] && !s[i]) return n;
 	}
