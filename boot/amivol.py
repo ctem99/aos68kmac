@@ -17,6 +17,9 @@ try:
     from amitools.fs.FSString import FSString
     from amitools.fs.FSError import FSError
     from amitools.icon import IconFile
+    from amitools.fs.MetaInfo import MetaInfo
+    from amitools.fs.RootMetaInfo import RootMetaInfo
+    from amitools.fs.TimeStamp import TimeStamp
 except ImportError:
     py = os.path.join(VENV, 'bin', 'python')
     if os.path.abspath(sys.prefix) != VENV and os.path.exists(py):
@@ -29,27 +32,59 @@ class VolError(Exception):
     pass
 
 
+# Dates: amitools gives each file, drawer and the root block it writes the time of the run (MetaInfo and RootMetaInfo
+# set_current_as_*_time: time.localtime). A Volume opened with fixed_dates gives them its own last-change date instead
+# (the root block's disk-altered date as opened, AmigaDOS days, minutes and ticks as stored), so the same volume and
+# files give the same bytes on every run, in every time zone.
+_stamp = None
+
+
+def _fixed(orig, setter):
+    def f(self):
+        if _stamp is None: return orig(self)
+        getattr(self, setter)(TimeStamp(*_stamp))
+    return f
+
+
+MetaInfo.set_current_as_mod_time = _fixed(MetaInfo.set_current_as_mod_time, 'set_mod_ts')
+RootMetaInfo.set_current_as_create_time = _fixed(RootMetaInfo.set_current_as_create_time, 'set_create_ts')
+RootMetaInfo.set_current_as_disk_time = _fixed(RootMetaInfo.set_current_as_disk_time, 'set_disk_ts')
+RootMetaInfo.set_current_as_mod_time = _fixed(RootMetaInfo.set_current_as_mod_time, 'set_mod_ts')
+
+
 def _err(e):
     return '%s' % e if isinstance(e, FSError) else '%s: %s' % (type(e).__name__, e)
 
 
 class Volume:
     """the volume of an image file, open for writing until close(); every write goes to the file at once
-    (ADFSNode.flush), the bitmap at close()"""
+    (ADFSNode.flush), the bitmap at close(). fixed_dates: every date written is the volume's last-change date
+    (see _stamp above), until close(); one such volume open at a time."""
 
-    def __init__(self, image):
+    def __init__(self, image, fixed_dates=False):
+        global _stamp
+        self.vol = self.blkdev = None
         if not os.path.isfile(image): raise VolError('Not found: %s' % image)
         try:
             self.blkdev = BlkDevFactory().open(image, read_only=False)
             self.vol = open_volume(self.blkdev)
         except (FSError, IOError) as e:
+            if self.blkdev: self.blkdev.close()
             raise VolError('Not an AmigaOS volume image: %s (%s)' % (image, _err(e)))
         self.image = image
+        self.fixed = fixed_dates
+        if fixed_dates:
+            ts = self.vol.get_meta_info().get_disk_ts()
+            _stamp = (ts.days, ts.mins, ts.ticks)
 
     def close(self):
-        if self.vol: self.vol.close()
-        if self.blkdev: self.blkdev.close()
-        self.vol = self.blkdev = None
+        global _stamp
+        try:
+            if self.vol: self.vol.close()
+            if self.blkdev: self.blkdev.close()
+        finally:
+            self.vol = self.blkdev = None
+            if self.fixed: _stamp = None
 
     def __enter__(self):
         return self

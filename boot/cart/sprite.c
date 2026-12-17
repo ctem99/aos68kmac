@@ -33,7 +33,8 @@
  * value (no plane enabled: always). CLXDAT bits 9-14 sprite groups with each other, bits 1-4 odd
  * planes and bits 5-8 even planes with groups 0-3 (single playfield: the odd planes count only where
  * the even planes match as well), bit 0 even with odd planes. CLXDAT reads clear it on an Amiga; the
- * cell is plain memory here, so each rendered frame writes the collisions it found (bit 15 reads 1).
+ * cell is plain memory here, so each rendered frame writes the collisions it found (bit 15 reads 1), those of the
+ * lines gone through for them alone on the first read (Collisions on demand, below).
  * Not modelled: changes within a line (copper writes take effect from the line they are on), the
  * AGA SSCAN2 line doubling, BRDSPRT (sprites in the border). */
 #include "vecs.h"
@@ -56,6 +57,27 @@ u16 *spr_sv;                          /* MAXW + 64 per playfield pixel: 2 bits p
                                        * calls; in exec memory (vecs.c rnd_alloc: struct rtab sv), set before the first */
 static u16 coltab[256];               /* sprite bits -> CLXDAT sprite/sprite bits 9-14 */
 static u8 grptab[256];                /* sprite bits -> groups 0-3 as CLXDAT bits 1-4 */
+/* the chip RAM pages the DMA read in the frame (vecs.c "Idle frames": a frame whose pages nobody wrote since shows the
+ * same sprites); spr_frame starts the list */
+u16 spr_pg[SPR_PGN];
+int spr_pgn;
+int spr_cqn;                          /* Collisions on demand (below): bytes of cq kept; 0: no line waits for CLXDAT */
+static u32 lpg[8];                    /* per sprite the page of its last read (~0: none, or a read across two pages) */
+static void pg_note(u32 k)
+{
+	int i;
+	for (i = 0; i < spr_pgn && i < SPR_PGN; i++) if (spr_pg[i] == k) return;
+	if (spr_pgn < SPR_PGN) spr_pg[spr_pgn] = (u16)k;
+	if (spr_pgn <= SPR_PGN) spr_pgn++;
+}
+/* the pages of a read from s to e (its last byte) noted; *pg: the page of the read (~0: across two) */
+static __attribute__((noinline, optimize("Os"))) void pg_read(u32 *pg, u32 s, u32 e)
+{
+	u32 a = s >> 12, b = e >> 12;
+	pg_note(a);
+	if (b != a) pg_note(b);
+	*pg = a == b ? a : ~0u;
+}
 
 static void ctlpos(struct spr *s)
 {
@@ -67,15 +89,16 @@ static void ctlpos(struct spr *s)
 	}
 }
 
-/* spr_dma: before line dma_next (with DMA as at dma_on) no sprite starts, stops or fetches, and
- * dma_m (the armed sprites) holds. spr_frame and spr_move start it over. */
-static int dma_next, dma_m, dma_on;
+/* spr_dma: before line spr_dnx (with DMA as at spr_don) no sprite starts, stops or fetches, and
+ * spr_dm (the armed sprites) holds; vecs_render takes spr_dm itself then (vecs.h spr_dmaq). spr_frame and spr_move
+ * start it over. */
+int spr_dnx, spr_dm, spr_don;
 
 /* frame start: the registers as the CPU left them (r = the custom cells), FMODE sprite width */
 void spr_frame(const u16 *r, int wb)
 {
 	int n, i;
-	dma_next = 0;
+	spr_dnx = 0;
 	if (!coltab[0x03 | 0x0C]) {
 		for (i = 0; i < 256; i++) {
 			int g0 = i & 3, g1 = i & 0x0C, g2 = i & 0x30, g3 = i & 0xC0;
@@ -92,13 +115,15 @@ void spr_frame(const u16 *r, int wb)
 	}
 	fwb = wb;
 	spr_clx = 0;
+	spr_pgn = 0;
+	spr_cqn = 0;                          /* the last frame's kept lines: not read, dropped (Collisions on demand) */
 	for (n = 0; n < 8; n++) {
 		struct spr *s = &S[n];
 		u16 da = r[(0x144 >> 1) + 4 * n], db = r[(0x146 >> 1) + 4 * n];
 		s->pt = (((u32)r[(0x120 >> 1) + 2 * n] << 16) | r[(0x122 >> 1) + 2 * n]) & chip_mask;
 		s->pos = r[(0x140 >> 1) + 4 * n]; s->ctl = r[(0x142 >> 1) + 4 * n];
 		ctlpos(s);
-		s->dma = 0; s->fetch = 0; s->armed = (u8)((spr_arm >> n) & 1); s->wb = 2;
+		s->dma = 0; s->fetch = 0; s->armed = (u8)((spr_arm >> n) & 1); s->wb = 2; lpg[n] = ~0u;
 		for (i = 0; i < 8; i++) s->a[i] = s->b[i] = 0;
 		s->a[0] = (u8)(da >> 8); s->a[1] = (u8)da; s->b[0] = (u8)(db >> 8); s->b[1] = (u8)db;
 	}
@@ -108,7 +133,7 @@ void spr_frame(const u16 *r, int wb)
 void spr_move(u16 reg, u16 v)
 {
 	struct spr *s;
-	dma_next = 0;
+	spr_dnx = 0;
 	if (reg < 0x140) {
 		s = &S[(reg - 0x120) >> 2];
 		if (reg & 2) s->pt = (s->pt & 0xFFFF0000) | (v & 0xFFFE);
@@ -128,7 +153,7 @@ void spr_move(u16 reg, u16 v)
 int spr_dma(int y, int on)
 {
 	int n, i, m = 0, nx = 0x7FFF;
-	if (y < dma_next && on == dma_on) return dma_m;
+	if (y < spr_dnx && on == spr_don) return spr_dm;
 	for (n = 0; n < 8; n++) {
 		struct spr *s = &S[n];
 		if (y >= VBL_END) {
@@ -136,6 +161,10 @@ int spr_dma(int y, int on)
 			if (y == s->vstop || y == VBL_END) { s->dma = 0; s->fetch = 1; }
 			if (on) {
 				const volatile u8 *p = (const volatile u8 *)s->pt;
+				if (s->dma || s->fetch) {                       /* the pages of the bytes read (2 x fwb at most) */
+					u32 e = s->pt + 2 * (u32)fwb - 1;
+					if ((s->pt >> 12) != lpg[n] || (e >> 12) != lpg[n]) pg_read(&lpg[n], s->pt, e);
+				}
 				if (s->dma) {
 					for (i = 0; i < fwb; i++) { s->a[i] = p[i]; s->b[i] = p[fwb + i]; }
 					s->wb = (u8)fwb; s->armed = 1;
@@ -156,7 +185,7 @@ int spr_dma(int y, int on)
 			if (s->vstop > y && s->vstop < nx) nx = s->vstop;
 		}
 	}
-	dma_next = nx; dma_m = m; dma_on = on;
+	spr_dnx = nx; spr_dm = m; spr_don = on;
 	return m;
 }
 
@@ -353,4 +382,104 @@ int spr_ecs_shres(int m, u8 *L, int w, int g0, int g1, int x0, u16 con2, u16 clx
 		}
 	}
 	return cnt;
+}
+
+/* Collisions on demand (analysis/possibilities.md CN4, the line loop's fixed costs). A line that vecs_render goes
+ * through for its sprites' collisions alone (not drawn, its playfield not looked at for CLXDAT bit 0, and no plane
+ * enabled in CLXCON, so that every playfield pixel matches and none is needed) is kept here instead (spr_later): per
+ * sprite that takes part (the even ones, the odd ones that CLXCON ENSPx enables) with a pixel set, its position
+ * against the line's first pixel and the bits where it has a pixel. The program's first read of CLXDAT after the
+ * render works them out (spr_late, from chip.c's trap of a read of the custom page, and sav.c before it saves the
+ * cells) and adds them to the cell; a frame whose CLXDAT nobody reads before the next render costs no more
+ * (spr_frame drops them). A line's bits, as spr_pixels and spr_ecs_shres give them with every playfield pixel
+ * matching: those of each sprite group with a pixel outside the window's closed part (CLXDAT 1-4 and 5-8) and those
+ * of the groups that meet at such a pixel (9-14); a line with one group present needs only its first such pixel.
+ * A line that finds no room left in cq is gone through at once, as before. */
+#define CQ_N 1024
+/* the kept lines: a 10-byte header (sprites, cell shift, rounding, window shift, last cell, closed part [g0, g1)), then
+ * per sprite n, its step, position, data bytes, 0 and the data bytes' pixel bits (SPRxDATA | SPRxDATB) */
+static u8 cq[CQ_N] __attribute__((aligned(2)));
+
+/* the line of vecs_render's spr_pixels (spr_ecs_shres when eshr) kept for CLXDAT, as they would take it with col 1,
+ * no playfield (L 0) and CLXCON clx; 0: no room, the line to be gone through now */
+__attribute__((optimize("Os"))) int spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u16 clx, int eshr)
+{
+	u8 *q = cq + spr_cqn, *h = q;
+	int n, i, ns = 0;
+	m &= 0x55 | ((clx >> 8) & 0x80) | ((clx >> 9) & 0x20) | ((clx >> 10) & 0x08) | ((clx >> 11) & 0x02);
+	if (!m) return 1;                                     /* no sprite of CLXDAT on the line */
+	if (spr_cqn > CQ_N - 10 - 8 * 14) return 0;
+	q += 10;
+	for (n = 0; n < 8; n++) {
+		const struct spr *s = &S[n];
+		u8 any = 0;
+		int a;
+		if (!((m >> n) & 1)) continue;
+		for (i = 0; i < s->wb; i++) any |= q[6 + i] = (u8)(s->a[i] | s->b[i]);
+		if (!any) continue;
+		a = (((s->pos & 0xFF) << 1) | (s->ctl & 1)) << 2;
+		if (eshr) { a = ((a - x0) >> 1) + (n < 4 && (s->ctl & 0x10) ? 1 : 0); q[1] = (u8)(n < 4 ? 1 : 2); }   /* halves */
+		else {
+			if (chip_aga) a |= (s->ctl >> 3) & 3;
+			else if (chip_ecs && n <= 3 && (s->ctl & 0x10)) a |= 2;
+			a -= x0; q[1] = (u8)pw;
+		}
+		q[0] = (u8)n; *(s16 *)(q + 2) = (s16)a; q[4] = s->wb; q[5] = 0;
+		q += 6 + s->wb; ns++;
+	}
+	if (!ns) return 1;
+	/* cells: playfield pixels (35 ns units >> 2 - res); ECS super-hires: lores pixels, by their first half */
+	h[0] = (u8)ns; h[1] = (u8)(eshr ? 1 : 2 - res); h[2] = (u8)(eshr != 0); h[3] = (u8)(eshr ? 2 : 0);
+	*(s16 *)(h + 4) = (s16)(eshr ? ((w >> 1) - 1) >> 1 : w - 1);
+	*(s16 *)(h + 6) = (s16)g0; *(s16 *)(h + 8) = (s16)g1;
+	spr_cqn = (int)(q - cq);
+	return 1;
+}
+
+/* the kept lines' collisions added to spr_clx and the CLXDAT cell (spr_cqn 0 after) */
+__attribute__((optimize("Os"))) void spr_late(void)
+{
+	u16 *const sv = spr_sv;
+	const u8 *q = cq, *e = cq + spr_cqn;
+	u16 c = 0;
+	u8 g = 0;                                             /* groups with a pixel, as grptab */
+	spr_cqn = 0;
+	while (q < e) {
+		int ns = q[0], us = q[1], rnd = q[2], wsh = q[3], lim = *(const s16 *)(q + 4), g0 = *(const s16 *)(q + 6);
+		int g1 = *(const s16 *)(q + 8), i, b, lo, hi, kmin = MAXW, kmax = -1, one;
+		const u8 *p = q + 10;
+		u8 gs = 0;
+		for (i = 0; i < ns; i++) { gs |= (u8)(2 << (p[0] >> 1)); p += 6 + p[4]; }
+		one = !(gs & (gs - 1));                           /* one group: no sprite meets another */
+		q += 10;
+		for (i = 0; i < ns; i++) {
+			int n = q[0], st = q[1], a = *(const s16 *)(q + 2), bits = q[4] * 8;
+			const u8 *d = q + 6;
+			q += 6 + q[4];
+			if (one && (g & gs)) continue;                /* found already */
+			for (b = 0; b < bits; b++, a += st) {
+				if (!((d[b >> 3] << (b & 7)) & 0x80) || a + st <= 0) continue;
+				lo = ((a < 0 ? 0 : a) + rnd) >> us; hi = (a + st - 1) >> us;
+				if (hi > lim) hi = lim;
+				if (one) {
+					while (lo <= hi && (lo << wsh) >= g0 && (lo << wsh) < g1) lo++;     /* the window's closed part */
+					if (lo <= hi) { g |= gs; break; }
+					continue;
+				}
+				if (lo > hi) continue;
+				if (lo < kmin) kmin = lo;
+				if (hi > kmax) kmax = hi;
+				for (; lo <= hi; lo++) sv[lo] |= (u16)(1 << n);
+			}
+		}
+		for (lo = kmin; lo <= kmax; lo++) {
+			u16 v = sv[lo];
+			if (!v) continue;
+			sv[lo] = 0;
+			if ((lo << wsh) >= g0 && (lo << wsh) < g1) continue;
+			c |= coltab[v]; g |= grptab[v];
+		}
+	}
+	spr_clx |= (u16)(c | g | g << 4);
+	CW(0x00E) = (u16)(spr_clx | 0x8000);
 }

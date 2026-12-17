@@ -26,10 +26,10 @@ Python: build_image() and the helpers below take the same inputs (mkcd.py uses t
 
 ROM data (rom_data): what the cartridge takes from the ROM is made here, at image time, from the ROM given, so
 that cart.bin is the same whatever ROM it is built with (tests/romfree.py): the Kickstart write sites of vecs.c
-patch_plain and ks_aline (tests/kssites.py tables: none for a ROM other than Kickstart 40.063, the AROS ROM) and
-where topaz 8 lies for the status overlay (fontgen.py location). They go into the cartridge's ROM data area
-(cart/link.ld ks_data, named by the cartridge's header at +$12: its start and end, cart.S ks_data_slot; zeros in
-cart.bin) in the payload; stage 2 copies them with the cartridge into the block. --romdata writes the same bytes
+patch_plain and ks_aline (tests/kssites.py tables, chosen by the ROM's sha256: Kickstart 40.063, 40.068 A1200 and A4000;
+none for another ROM, the AROS ROM) and where topaz 8 lies for the status overlay (fontgen.py location). They go
+into the cartridge's ROM data area (cart/link.ld ks_data, named by the cartridge's header at +$12: its start and
+end, cart.S ks_data_slot; zeros in cart.bin) in the payload; stage 2 copies them with the cartridge into the block. --romdata writes the same bytes
 to a file: the -kernel bench (out/vecs.elf, cart/link_kernel.ld), which has no payload, links them in.
 The fonts (rom_parts): Kickstart's topaz 8 (fontgen.py glyphs, characters $20-$7E, 8 row bytes each) goes into
 the table stage 2's gate draws its message with (gate.c gate_font, named by stage2.S hdr_font at +60), in both

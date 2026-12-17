@@ -34,6 +34,7 @@
 #include "vecs.h"
 #include "../memmap.h"
 #include "../move16.h"
+#include "../vsprite.h"
 #include "diag.h"
 #define MREC ((const struct mm_rec *)MM_REC_ADDR)
 
@@ -232,8 +233,9 @@ static __attribute__((noinline)) void blit_gen(u16 con0, u16 con1, int h, int w,
  *   general loop and in a copy that runs the same way (rows in order, a row upward or, descending, downward).
  * The rows go by MOVE16 lines (boot/move16.h m16_copy: rows of 48 bytes or more, source and D the same distance
  * from a 16-byte line) or longs. BZERO: the source rows are looked at until the first word that is not 0. The pointer
- * cells, BZERO, the dirty range and macser_rx every 32 rows as the general loop (blit_gen). */
-struct fplan { u32 s, d, n, dl, dh; s32 sts, std; int h, down; };
+ * cells, BZERO, the dirty range and macser_rx every 32 rows as the general loop (blit_gen).
+ * D-only blits (A, B and C off, D on: clears and fills; no line mode, no fill mode) take fill_plan and fill_run. */
+struct fplan { u32 s, d, n, dl, dh; s32 sts, std; int h, down, fill, xl, xr; s32 x1, xw; u16 e[5]; };
 
 /* extent of a channel's words relative to its first word: rows of w words st bytes apart */
 static void ch_ext(s32 st, int h, int w, int desc, s32 *lo, s32 *hi)
@@ -243,12 +245,55 @@ static void ch_ext(s32 st, int h, int w, int desc, s32 *lo, s32 *hi)
 	*hi = (r > 0 ? r : 0) + (desc ? 0 : rw);
 }
 
+/* Fast path for D-only blits (analysis/possibilities.md CN1): A, B and C off, D on, no line mode, no fill mode, the D
+ * modulo not negative (rows apart: the order of the writes changes nothing), every D address in chip RAM with CHIP()
+ * the identity and D not in page 0 (as fast_plan). The general loop's words are then fixed values: A is BLTADAT with
+ * the first word's and last word's masks, shifted with the word before it (the last word of the row before for a
+ * row's first word, 0 for the blit's first), B and C are held. So a row is: word 0 (row 0: e0, the others: er), word 1
+ * (e1, three words or more), words 2 to w-2 (em), word w-1 (el, two words or more); the run of words equal to em
+ * (xl words before it, xr after) goes by boot/move16.h m16_fill (rows of 48 bytes or more) or longs, 32 rows a call,
+ * the others as words. BZERO from the values; the pointer cells, the dirty range and macser_rx every 32 rows as the
+ * general loop (A, B and C do not move). */
+static __attribute__((noinline, optimize("Os"))) int fill_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct bres *o)
+{
+	int desc = con1 & 2, bsh = con1 >> 12, sh = desc ? 16 - (con0 >> 12) : con0 >> 12, inc = desc ? -2 : 2, i;
+	u16 adat = CR(0x074), bdat = CR(0x072), afwm = CR(0x044), alwm = CR(0x046), a0, al, a[5], ao[5];
+	u16 b = desc ? (u16)(bdat << bsh) : (u16)(bdat >> bsh);
+	u32 dp = CRL(0x054);
+	s32 dmod = (s16)CR(0x066), std, dl, dh, d;
+	if ((con1 & 0x19) || !(con0 & 0x100) || dmod < 0 || ((dp | (u32)dmod) & 1)) return 0;
+	std = desc ? -(2 * w + dmod) : 2 * w + dmod;
+	ch_ext(std, h, w, desc, &dl, &dh);
+	d = (s32)(dp & chip_mask);
+	if (d + dl < 0x1000 || (u32)(d + dh) + 2 > chip_mask + 2) return 0;
+	a0 = adat & afwm; al = adat & alwm;
+	if (w == 1) al = a0 &= alwm;
+	/* e0, er, e1, el, em: each word's A and the A before it */
+	a[0] = a0; ao[0] = 0; a[1] = a0; ao[1] = al; a[2] = adat; ao[2] = a0;
+	a[3] = al; ao[3] = w == 2 ? a0 : adat; a[4] = w == 1 ? a0 : adat; ao[4] = w == 1 ? 0 : adat;
+	for (i = 0; i < 5; i++) {
+		u32 x = desc ? ((u32)a[i] << 16) | ao[i] : ((u32)ao[i] << 16) | a[i];
+		p->e[i] = minterm((u16)(x >> sh), b, CR(0x070), (u8)con0);
+	}
+	p->xl = (w >= 3 && p->e[2] != p->e[4]) ? 2 : (p->e[0] != p->e[4] || (h > 1 && p->e[1] != p->e[4]));
+	p->xr = w >= 2 && p->e[3] != p->e[4];
+	p->fill = 1; p->h = h; p->std = std; p->d = (u32)d; p->x1 = inc; p->xw = (w - 1) * inc;
+	p->n = 2 * (u32)(w - p->xl - p->xr);
+	p->s = (u32)(d + (desc ? -2 * (w - 1 - p->xr) : 2 * p->xl));
+	p->dl = (u32)(d + dl); p->dh = (u32)(d + dh) + 2;
+	o->apt = CRL(0x050); o->bpt = CRL(0x04C); o->cpt = CRL(0x048); o->dpt = dp + (u32)(h * std);
+	o->dirty = 1; o->dlo = CHIP(dp); o->dhi = CHIP(dp + (u32)((h - 1) * std + p->xw)) + 2;
+	o->zero = !(p->e[0] | (h > 1 ? p->e[1] : 0) | (w >= 2 ? p->e[3] : 0) | (w >= 3 ? p->e[2] : 0) | (w >= 4 ? p->e[4] : 0));
+	return 1;
+}
+
 static int fast_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct bres *o)
 {
 	u8 mt = (u8)con0;
 	int desc = con1 & 2;
 	u32 sp, dp, lim = chip_mask + 2;
 	s32 smod, dmod, sts, std, inc = desc ? -2 : 2, sl, sh, dl, dh, s, d, am, bm, cm;
+	if (!(con0 & 0xE00)) return fill_plan(con0, con1, h, w, p, o);                  /* D only */
 	if (mt == 0xF0) {
 		if (!(con0 & 0x800) || (con0 & 0xF000) || CRL(0x044) != 0xFFFFFFFFu) return 0;
 		sp = CRL(0x050); smod = (s16)CR(0x064);
@@ -265,7 +310,7 @@ static int fast_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct b
 	ch_ext(std, h, w, desc, &dl, &dh);
 	s = (s32)(sp & chip_mask); d = (s32)(dp & chip_mask);
 	if (s + sl < 0 || (u32)(s + sh) + 2 > lim || d + dl < 0x1000 || (u32)(d + dh) + 2 > lim) return 0;
-	p->down = 0;
+	p->down = 0; p->fill = 0;
 	if (s + sh + 2 > d + dl && d + dh + 2 > s + sl) {                /* the ranges overlap */
 		if (smod != dmod || smod < 0 || (desc ? d < s : d > s)) return 0;
 		p->down = desc;
@@ -312,10 +357,43 @@ static int row_nz(u32 s, u32 n)
 	return (n & 2) && *(const volatile u16 *)q;
 }
 
+/* h rows of n bytes (even) from a on, st bytes apart, set to v (a long of two equal words) */
+static void fill_rows(u32 a, u32 v, u32 n, int h, s32 st)
+{
+	if (!n || m16_fill(a, v, n, (u32)h, (u32)st)) return;
+	for (; h; h--, a += (u32)st) {
+		u32 q = a, m = n, k;
+		if (q & 2) { *(volatile u16 *)q = (u16)v; q += 2; m -= 2; }
+		k = m >> 2;
+		if (k) __asm__ volatile("subq.w #1,%1\n1:\tmove.l %2,(%0)+\n\tdbra %1,1b" : "+a"(q), "+d"(k) : "d"(v) : "memory", "cc");
+		if (m & 2) *(volatile u16 *)q = (u16)v;
+	}
+}
+
+static void fill_run(const struct fplan *p)
+{
+	u32 r = p->s, d = p->d, v = p->e[4] * 0x10001u;
+	int y, j, k;
+	for (y = 0; y < p->h; y += k) {
+		k = p->h - y < 32 ? p->h - y : 32;
+		fill_rows(r, v, p->n, k, p->std);
+		r += (u32)(k * p->std);
+		if (p->xl | p->xr)
+			for (j = 0; j < k; j++, d += (u32)p->std) {
+				if (p->xl) *(volatile u16 *)d = p->e[y + j ? 1 : 0];
+				if (p->xl == 2) *(volatile u16 *)(d + (u32)p->x1) = p->e[2];
+				if (p->xr) *(volatile u16 *)(d + (u32)p->xw) = p->e[3];
+			}
+		else d += (u32)(k * p->std);
+		if (k == 32 && macser_rx) macser_rx();
+	}
+}
+
 static void fast_run(const struct fplan *p, struct bres *o)
 {
 	u32 s = p->s, d = p->d, n = p->n;
 	int y, zero = 1;
+	if (p->fill) { fill_run(p); return; }
 	for (y = 0; y < p->h; y++, s += (u32)p->sts, d += (u32)p->std) {
 		if (zero && row_nz(s, n)) zero = 0;
 		if (d != s) { if (p->down) row_down(d, s, n); else row_up(d, s, n); }
@@ -329,10 +407,10 @@ static void fast_run(const struct fplan *p, struct bres *o)
  * loop first; the range of D (with 64 bytes on each side, in chip RAM) is saved before, the general loop's result
  * kept and the range put back, then the fast path runs, and its memory, pointer cells, BZERO and dirty range are
  * compared with the general loop's. A difference is logged ("[blitcheck] mismatch", the first 32), the counts at
- * the 1st, 2nd, 4th ... and every 256th blit checked. bc_buf: 1 MB of exec memory (vecs.c rnd_alloc); a blit whose
- * two copies do not fit there runs the fast path unchecked (counted as "too large"). */
+ * the 1st, 2nd, 4th ... and every 256th blit checked (with how many of them were D-only). bc_buf: 1 MB of exec memory
+ * (vecs.c rnd_alloc); a blit whose two copies do not fit there runs the fast path unchecked (counted as "too large"). */
 u32 bc_buf, bc_size;
-static u32 bc_checked, bc_bad, bc_big;
+static u32 bc_checked, bc_bad, bc_big, bc_fills;
 /* no-auto-inc-dec: m68k-elf-gcc 16.2 -O2 made "move.l (a2)+,(0,a2,d0.l)" of these loops (net/chkautoinc.py) */
 #define BC_FN __attribute__((noinline, noclone, optimize("no-auto-inc-dec")))
 static BC_FN void bc_copy(u32 d, u32 s, u32 n)
@@ -359,6 +437,7 @@ static BC_FN void blit_check(u16 con0, u16 con1, int h, int w, const struct fpla
 	diff = bad != ~0u || g.apt != o->apt || g.bpt != o->bpt || g.cpt != o->cpt || g.dpt != o->dpt || g.zero != o->zero ||
 	       g.dirty != o->dirty || g.dlo != o->dlo || g.dhi != o->dhi;
 	bc_checked++;
+	bc_fills += (u32)p->fill;
 	if (diff && ++bc_bad <= 32) {
 		puts_("[blitcheck] mismatch con0 $"); hex(con0, 4); puts_(" con1 $"); hex(con1, 4); puts_(" h "); dec_((u32)h);
 		puts_(" w "); dec_((u32)w); puts_(" (general/fast):");
@@ -373,7 +452,7 @@ static BC_FN void blit_check(u16 con0, u16 con1, int h, int w, const struct fpla
 	}
 	if (!(bc_checked & (bc_checked - 1)) || !(bc_checked & 255)) {
 		puts_("[blitcheck] "); dec_(bc_checked); puts_(" fast blits checked, "); dec_(bc_bad); puts_(" mismatches, ");
-		dec_(bc_big); puts_(" too large\n");
+		dec_(bc_big); puts_(" too large, "); dec_(bc_fills); puts_(" D-only checked\n");
 	}
 }
 #endif
@@ -844,18 +923,20 @@ static u32 cia_tr_a, cia_tr_n;
  * fault was detected, a later one (M68040 UM 8.2.1, 8.4.6). */
 struct dx_traps trap_tab;
 static u32 trap_smp;
-static void __attribute__((noinline)) trap_site(u32 pc, u32 o, u16 ssw, int wb)
+/* the site at pc in the table st of mask + 1 slots (lost: its count of samples no site holds); reg: the site's first
+ * register (custom: its offset; CIA: diag.h struct dx_ciatraps' index) */
+static void __attribute__((noinline)) trap_site(struct dx_site *st, u32 mask, u32 *lost, u32 pc, u32 reg, u16 ssw, int wb)
 {
-	u32 h = ((pc >> 1) ^ (pc >> 7)) & (DX_SITES - 1), i;
-	struct dx_site *s, *m = &trap_tab.site[h];
+	u32 h = ((pc >> 1) ^ (pc >> 7)) & mask, i;
+	struct dx_site *s, *m = &st[h];
 	for (i = 0; i < 4; i++) {
-		s = &trap_tab.site[(h + i) & (DX_SITES - 1)];
+		s = &st[(h + i) & mask];
 		if (s->pc == pc) { s->n++; return; }
 		if (s->n < m->n) m = s;
 	}
-	if (m->n && --m->n) { trap_tab.lost += 2; return; }
-	if (m->pc) trap_tab.lost++;
-	m->pc = pc; m->n = 1; m->reg = (u16)(o << 1);
+	if (m->n && --m->n) { *lost += 2; return; }
+	if (m->pc) ++*lost;
+	m->pc = pc; m->n = 1; m->reg = (u16)reg;
 	m->form = (u8)(((ssw >> 5) & 3) | ((ssw & 0x1000) ? 4 : 0) | (wb ? 8 : 0));
 }
 static inline void trap_note(u32 frame, u32 fa, u16 ssw, int wb)
@@ -864,11 +945,27 @@ static inline void trap_note(u32 frame, u32 fa, u16 ssw, int wb)
 	trap_tab.reg[o]++;
 	if (++trap_smp < DX_SITE_SMP) return;
 	trap_smp = 0;
-	trap_site(F32(2), o, ssw, wb);
+	trap_site(trap_tab.site, DX_SITES - 1, &trap_tab.lost, F32(2), o << 1, ssw, wb);
 }
 #define TRAP_NOTE(wb) trap_note(frame, lo, ssw, wb)
+/* Trapped CIA writes likewise (diag.h struct dx_ciatraps; analysis/possibilities.md CN13: which sites take them in
+ * HWProbe SPEED's Workbench part), while the table's cell "on" is set: per register (cia 1 CIA-A, 2 CIA-B; the faulted
+ * address's register), one write in DX_SITE_SMP looked up as a site. Recorded on every write it cost the speed set's
+ * "CIA-A DDRB write" 8 % (12955 to 14006 ns in qemu), so the cell keeps it to the measurement */
+struct dx_ciatraps cia_tab;
+static u32 cia_smp;
+static inline void cia_note(u32 frame, int cia, u32 fa, u16 ssw, int wb)
+{
+	u32 o = (u32)(cia - 1) * 16 + ((fa >> 8) & 15);
+	cia_tab.reg[o]++;
+	if (++cia_smp < DX_SITE_SMP) return;
+	cia_smp = 0;
+	trap_site(cia_tab.site, DX_CIA_SITES - 1, &cia_tab.lost, F32(2), o, ssw, wb);
+}
+#define CIA_NOTE(wb) do { if (cia_tab.on) cia_note(frame, cia, fa, ssw, wb); } while (0)
 #else
 #define TRAP_NOTE(wb) ((void)0)
+#define CIA_NOTE(wb) ((void)0)
 #endif
 /* T1 and IPL 7 for the restarted instruction, once per instruction: a second trapped access of the
  * same instruction (a custom-page read, then its write into page 0, a CIA page or the
@@ -973,6 +1070,8 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			/* a read of the custom page: the beam position as it is now, the page readable for the
 			 * restarted instruction (traced; trace_c makes it invalid again) */
 			rdfaults_c++;
+			if (((fa - 4) & 0xFFF) < 4) beam_rd = 1;       /* VPOSR, VHPOSR: a beam poll (vecs.c beam_rd) */
+			if (spr_cqn && ((fa - 0x00B) & 0xFFF) < 5) spr_late();   /* CLXDAT: the lines kept for it (sprite.c) */
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
 			beam_live();
 			pte_put(pte_custom, PTE_CUS_WP, 0x00DFF000);
@@ -1040,7 +1139,8 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 		 * instruction write the page once, traced at IPL 7 (qemu), and give the register its
 		 * meaning in trace_c (the bytes [lo, hi)) */
 		ciafaults_c++;
-		if (wbs_done(frame, ssw)) return 1;
+		if (wbs_done(frame, ssw)) { CIA_NOTE(1); return 1; }
+		CIA_NOTE(0);
 		acc_range(fa, ssw, pg, &lo, &hi, &ehi);
 		if ((ssw & 0x0200) && rmode) {
 			/* TAS/CAS on VBR 0: its read cycle as the read path takes it (ICR among the bytes cleared) */
@@ -1439,28 +1539,32 @@ COLD int mmu_enable(void)
  * M itself took the bit from every other user of the page. Each user (vecs.h MBU_*, up to 8) has a bitmap over the
  * collector's regions (chip RAM with its mirrors below 2 MB; the Picasso96 board memory in system RAM), kept
  * transposed: a byte per page, bit id for user id, in exec memory (vecs.c mb_alloc; mb_set 0 before it or when it
- * failed), so that noting a page for every user is one store and taking it one BCLR. mb_take(id, ...) reads each
+ * failed), so that noting a page for every user is one store and taking it one BCLR; a further region outside mb_set,
+ * mb_xr, holds the fast RAM pages during a takeover under WHDLoad (sav.c sav_base, its bytes in the save states'
+ * memory: none taken at boot). mb_take(id, ...) reads each
  * page's descriptor: an M that is set is cleared (BCLR, so an interrupting take cannot see the same M), the page
  * flushed (atc_flush_n: PFLUSH (An) per page, PFLUSHA above ATC_FEW pages, with 24-bit user tables and while "flush
  * all" is set), so that the next write through it sets M again (an ATC entry keeps its own M; M68040 UM 3.3), and
  * the page's byte set for every user but id; else the page counts as written for id when its own bit was set (cleared
  * by BCLR: an interrupt's take may set bits meanwhile). A page outside the regions: its M alone, as before the
  * collector. Supervisor mode (MOVEC, PFLUSH). Users: the renderer (vecs.c pg_look), the diagnostic table's
- * collector (chip_mod_pages: bench/traptest, HWProbe SPEED), rtg_shadow; ids 3-7 free for later users (CN4, CN5,
- * CN7). */
+ * collector (chip_mod_pages: bench/traptest, HWProbe SPEED), rtg_shadow, the copper list reuse (vecs.c cl_look), the
+ * idle frames' sprite pages, the save states (sav.c); ids 6-7 free for later users. */
 struct mb_set *mb_set;
+struct mb_reg mb_xr;
 /* the byte of page a (0: outside the regions); *pe: the end of a's run, within a's 256 KB: where its region ends, or
  * outside them where the next one starts (e 0: the end of the address space) */
 static u8 *mb_byte(u32 a, u32 *pe)
 {
 	struct mb_set *s = mb_set;
 	u32 k, e = (a | 0x3FFFFu) + 1, lo, re;
-	if (s) for (k = 0; k < MB_REGIONS; k++) {
-		if (!s->r[k].n) continue;
-		lo = s->r[k].lo; re = lo + (s->r[k].n << 12);
+	if (s) for (k = 0; k <= MB_REGIONS; k++) {
+		const struct mb_reg *g = k < MB_REGIONS ? &s->r[k] : &mb_xr;
+		if (!g->n) continue;
+		lo = g->lo; re = lo + (g->n << 12);
 		if (a - lo < re - lo) {
 			*pe = re - 1 < e - 1 ? re : e;
-			return s->r[k].b + ((a - lo) >> 12);
+			return g->b + ((a - lo) >> 12);
 		}
 		if (lo > a && lo - 1 < e - 1) e = lo;
 	}
@@ -1552,7 +1656,9 @@ static __attribute__((noinline, optimize("Os"))) u32 mb_slow(u32 id, u32 lo, u32
 			a += 0x1000; d++; p += (u32)ps;
 			if (!--i) break;
 		}
-		if (hi - 1 < e - 1 || !e) break;
+		if (hi - 1 <= e - 1 || !e) break;                  /* hi within this run or at its end: done (hi at the end
+		                                                    * of a run went on with a page count from hi - 1 - e, wrapped:
+		                                                    * BCLR through the descriptors and memory past the run) */
 	}
 	if (nf) atc_flush_n(fl, nf);
 	return n;
@@ -1577,13 +1683,120 @@ u32 mb_take(u32 id, u32 lo, u32 hi, u32 *bm)
 #define RS_BW 32                               /* bitmap words a take (bm on the interrupt stack: 128 bytes) */
 #define RTGINFO ((volatile u32 *)0x00F7F100)   /* vecs.c */
 u32 rtg_copied_c;
-void rtg_shadow(int full)
+
+/* The virtual hardware sprite of Mac.card (../vsprite.h; docs/p96.md "Pointer"): the pointer is never in the bitmap,
+ * so each copy into the video RAM puts it in. vs_now: the fields taken at this tick (kept while Mac.card is between
+ * two writes: seq odd); R: its rectangle on the screen, rows vr[0]..vr[1] and bytes vr[2]..vr[3] of a row (long
+ * aligned), vr[1] 0: none; D (vd): the rectangle the video RAM shows the pointer in. vs_range copies bitmap bytes
+ * into the video RAM with the pointer put into R's bytes on the way (vs_comp, through a buffer on the stack), so
+ * that each byte of the video RAM is written once, with its final value: a frame never shows a pointer half drawn
+ * or gone. */
+static struct vs_st { s16 x, y; u16 w, h, on, buf; u32 gen; } vs_now;
+static u32 vs_src, vs_fb, vs_row, vs_bs, vr[4], vd[4], vd_gen;
+/* rows y0..y1 and long-aligned bytes b0..b1 of a row of s on the screen (w x h pixels), in r; 0: none */
+#define VS_COLD __attribute__((noinline, optimize("Os")))
+static VS_COLD int vs_rect(const struct vs_st *s, u32 *r, s32 w, s32 h)
+{
+	s32 x0 = s->x < 0 ? 0 : s->x, x1 = s->x + s->w > w ? w : s->x + s->w, y0 = s->y < 0 ? 0 : s->y, y1 = s->y + s->h > h ? h : s->y + s->h;
+	r[1] = 0;
+	if (!s->on || x0 >= x1 || y0 >= y1) return 0;
+	r[0] = (u32)y0; r[1] = (u32)y1; r[2] = ((u32)x0 << vs_bs) & ~3u; r[3] = (((u32)x1 << vs_bs) + 3) & ~3u;
+	return 1;
+}
+/* bitmap bytes [s, e) (longs) into the video RAM */
+static __attribute__((noinline)) void vs_plain(u32 s, u32 e)
+{
+	volatile u32 *f = (volatile u32 *)(vs_fb + (s - vs_src));
+	const volatile u32 *q = (const volatile u32 *)s;
+	u32 w = (e - s) >> 2;
+	if (m16_copy((u32)f, s, e - s)) return;
+	while (w--) { u32 v = *q++; __asm__ volatile("" : "+d"(v)); *f++ = v; }
+}
+/* bitmap bytes [a, b) of screen row y, within R's bytes of the row, with the pointer's pixels put in */
+static VS_COLD void vs_comp(u32 a, u32 b, u32 y)
+{
+	const struct vspr *v = (const struct vspr *)RTGINFO[VS_SLOT];
+	u32 t[VS_W + 2], n = (b - a) >> 2, i, r0 = vs_src + y * vs_row, ry = y - (u32)vs_now.y, m, k;
+	s32 c0 = (s32)((a - r0) >> vs_bs), c1 = (s32)((b - r0) >> vs_bs), x = vs_now.x, lo = c0 > x ? c0 : x, hi = c1 < x + vs_now.w ? c1 : x + vs_now.w;
+	u8 *d;
+	const u8 *p;
+	{ const volatile u32 *q = (const volatile u32 *)a; u32 *o = t; for (i = n; i; i--) { u32 w = *q++; __asm__ volatile("" : "+d"(w)); *o++ = w; } }
+	if (hi > (s32)RTGINFO[3]) hi = (s32)RTGINFO[3];          /* R's last long may reach past the screen's width */
+	if (lo < hi) {
+		m = v->mask[vs_now.buf][ry] & (~0u >> (lo - x));
+		if (hi - x < 32) m &= ~(~0u >> (hi - x));
+		d = (u8 *)t + ((x - c0) << vs_bs); p = v->pix[vs_now.buf] + ry * VS_ROW;
+		while (m) {
+			k = (u32)__builtin_clz(m) << vs_bs; d += k; p += k; m <<= __builtin_clz(m);
+			if (!vs_bs) *d = *p;
+			else if (vs_bs == 1) *(u16 *)d = *(const u16 *)p;
+			else *(u32 *)d = *(const u32 *)p;
+			d += 1u << vs_bs; p += 1u << vs_bs; m <<= 1;
+		}
+	}
+	{ volatile u32 *f = (volatile u32 *)(vs_fb + (a - vs_src)); const u32 *o = t; for (i = n; i; i--) { u32 w = *o++; __asm__ volatile("" : "+d"(w)); *f++ = w; } }
+}
+/* bitmap bytes [s, e) (longs) into the video RAM, R's bytes with the pointer */
+static VS_COLD void vs_range(u32 s, u32 e)
+{
+	u32 y, a, b;
+	if (vr[1]) for (y = vr[0]; y < vr[1] && s < e; y++) {
+		a = vs_src + y * vs_row + vr[2]; b = a - vr[2] + vr[3];
+		if (b <= s) continue;
+		if (a >= e) break;
+		if (a > s) { vs_plain(s, a); s = a; }
+		a = b < e ? b : e;
+		vs_comp(s, a, y);
+		s = a;
+	}
+	if (s < e) vs_plain(s, e);
+}
+/* rows r[0]..r[1], bytes r[2]..r[3] of each, through vs_range */
+static VS_COLD void vs_rows(const u32 *r)
+{
+	u32 y, a;
+	for (y = r[0]; y < r[1]; y++) { a = vs_src + y * vs_row; vs_range(a + r[2], a + r[3]); }
+}
+
+/* at each tick: the fields taken (unless Mac.card is between two writes), R worked out; the bitmap bytes R covers, rlo..rhi
+ * (none: 0, 0) */
+static VS_COLD void vs_take(const struct vspr *v, u32 src, u32 *rlo, u32 *rhi)
+{
+	u32 d = RTGINFO[5];
+	vs_src = src; vs_fb = RTGINFO[1]; vs_row = RTGINFO[2]; vs_bs = d == 8 ? 0 : d == 16 ? 1 : 2;
+	if (!(v->seq & 1)) { vs_now.x = v->x; vs_now.y = v->y; vs_now.w = v->w; vs_now.h = v->h; vs_now.on = v->on; vs_now.buf = v->buf; vs_now.gen = v->gen; }
+	if (vs_rect(&vs_now, vr, (s32)RTGINFO[3], (s32)RTGINFO[4])) { *rlo = src + vr[0] * vs_row + vr[2]; *rhi = src + (vr[1] - 1) * vs_row + vr[3]; }
+}
+/* the pointer changed: R drawn, the rest of D put back from the bitmap; R first when they do not meet (a frame shows
+ * two pointers for a moment rather than none) */
+static VS_COLD void vs_update(void)
+{
+	u32 i;
+	if (vd[1] && vr[1] && vd[0] < vr[1] && vr[0] < vd[1] && vd[2] < vr[3] && vr[2] < vd[3]) {
+		u32 u[4];
+		u[0] = vd[0] < vr[0] ? vd[0] : vr[0]; u[1] = vd[1] > vr[1] ? vd[1] : vr[1];
+		u[2] = vd[2] < vr[2] ? vd[2] : vr[2]; u[3] = vd[3] > vr[3] ? vd[3] : vr[3];
+		vs_rows(u);
+	} else {
+		if (vr[1]) vs_rows(vr);
+		if (vd[1]) vs_rows(vd);
+	}
+	for (i = 0; i < 4; i++) vd[i] = vr[i];
+	vd_gen = vs_now.gen;
+}
+
+/* returns the end of the bitmap bytes it wrote into the video RAM (pages and the pointer's rows), 0: none (the status
+ * overlay, vecs.c ovl_rtg, draws itself again when they reach its rows) */
+u32 rtg_shadow(int full)
 {
 	static u32 shown, pend;
 	u32 src = RTGINFO[13], n = RTGINFO[14], fbp = RTGINFO[1], a, lo = src & ~0xFFFu, hi = src + n, pg[RS_MAX], k = 0, i;
-	u32 bm[RS_BW], c, e, j;
-	if (!RTGINFO[11] || !src || !n || !fbp) return;
-	if (src != shown || full) { shown = src; pend = lo; }
+	u32 bm[RS_BW], c, e, j, rlo = 0, rhi = 0, top = 0;
+	const struct vspr *v = (const struct vspr *)RTGINFO[VS_SLOT];
+	if (!RTGINFO[11] || !src || !n || !fbp) return 0;
+	if (src != shown || full) { shown = src; pend = lo; vd[1] = 0; vd_gen = ~0u; }   /* the video RAM holds no pointer then */
+	vs_src = src; vs_fb = fbp; vs_row = RTGINFO[2];
+	if (v) vs_take(v, src, &rlo, &rhi);
 	for (c = lo; c < hi && k < RS_MAX; c = e) {           /* RS_BW * 32 pages a take */
 		e = hi - c > RS_BW * 32 * 0x1000u ? c + RS_BW * 32 * 0x1000u : hi;
 		(void)mb_take(MBU_RTG, c, e, bm);
@@ -1595,16 +1808,28 @@ void rtg_shadow(int full)
 		}
 	}
 	if (pend >= hi) pend = 0xFFFFFFFFu;
-	if (!k) return;
 	for (i = 0; i < k; i++) {
 		u32 s = pg[i] < src ? src : pg[i], e = pg[i] + 0x1000 > hi ? hi : pg[i] + 0x1000;
-		volatile u32 *f = (volatile u32 *)(fbp + (s - src));
-		const volatile u32 *q = (const volatile u32 *)s;
-		u32 w = (e - s) >> 2;
-		if (m16_copy((u32)f, s, e - s)) continue;          /* by MOVE16 lines when the two meet (../move16.h) */
-		while (w--) { u32 v = *q++; __asm__ volatile("" : "+d"(v)); *f++ = v; }
+		top = e;                                           /* pg ascending */
+		if (e > rlo && s < rhi) { vs_range(s, e); continue; }   /* a page under the pointer: with it */
+		vs_plain(s, e);                                    /* by MOVE16 lines when the two meet (../move16.h) */
 	}
 	rtg_copied_c += k;
+	if (v && vs_now.gen != vd_gen) {
+		u32 y = vd[1] > vr[1] ? vd[1] : vr[1];             /* the rows the old and the new rectangle reach */
+		vs_update();
+		if (src + y * vs_row > top) top = src + y * vs_row;
+	}
+	return top;
+}
+/* rows y0..y1 of the video RAM put back from the bitmap in front, the pointer in its rectangle (after rtg_shadow in
+ * the same tick: the status overlay going, vecs.c ovl_rtg) */
+void rtg_rows(u32 y0, u32 y1)
+{
+	u32 r[4];
+	if (!vs_src) return;
+	r[0] = y0; r[1] = y1; r[2] = 0; r[3] = vs_row;
+	vs_rows(r);
 }
 
 /* Modified pages (analysis/gap-plan.md G3a) for the diagnostic table (D_FN_MOD_PAGES: bench/traptest, HWProbe SPEED):
@@ -1623,9 +1848,9 @@ static const struct dx_ent dx_chip[] = {
 	DX_V(D_LOWFAULTS, lowfaults_c, DG_CHIP), DX_V(D_FIX_TEA, fix_tea_c, DG_CHIP), DX_V(D_FAULT_LOOPS, faultloops_c, DG_CHIP),
 	DX_V(D_DIRTY_N, dr_n, DG_CHIP), DX_V(D_PAL_GEN, pal_gen, DG_CHIP), DX_V(D_PTE_CUSTOM, pte_custom, DG_CHIP),
 	DX_V(D_MMU_PTR_NEXT, mt.p, DG_CHIP), DX_V(D_MMU_PT_NEXT, mt.next, DG_CHIP), DX_V(D_FLUSH_ALL, flush_all, DG_CHIP),
-	DX_V(D_MBIT_SELF, mbit_self, DG_CHIP), DX_P(D_FN_MOD_PAGES, chip_mod_pages, DG_FUNC),
+	DX_V(D_MBIT_SELF, mbit_self, DG_CHIP), DX_P(D_FN_MOD_PAGES, chip_mod_pages, DG_FUNC), DX_V(D_CIAFAULTS, ciafaults_c, DG_CHIP),
 #ifndef RELEASE
-	DX_S(D_TRAPS, trap_tab, DG_CHIP), DX_V(D_LOOP_TEST, loop_test, DG_CHIP),
+	DX_S(D_TRAPS, trap_tab, DG_CHIP), DX_V(D_LOOP_TEST, loop_test, DG_CHIP), DX_S(D_CIA_TRAPS, cia_tab, DG_CHIP),
 #endif
 };
 const struct dx_part dx_part_chip = { dx_chip, DX_N(dx_chip) };

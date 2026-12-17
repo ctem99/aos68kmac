@@ -1125,8 +1125,16 @@ static void add_macpart(int id, u32 start, u32 count)
 	devb->nmac++;
 }
 
+/* a DaynaPORT network device: INQUIRY peripheral type 3 (processor), vendor "Dayna" (net/dayna.c) */
+static int is_dayna(const struct unit *u)
+{
+	const char *v = u->vendor;
+	while (*v == ' ') v++;
+	return u->present && u->type == 3 && v[0] == 'D' && v[1] == 'a' && v[2] == 'y' && v[3] == 'n' && v[4] == 'a';
+}
+
 /* the SCSI part of the capability table (caps.h), when stage 2 handed one over: the IDs with a device,
- * their peripheral types, and the DaynaPORT network devices (INQUIRY type 3, vendor "Dayna") */
+ * their peripheral types, and the DaynaPORT network devices (is_dayna) */
 static void caps_scsi(void)
 {
 	volatile u32 *c = (volatile u32 *)CAPS_ADDR;
@@ -1134,16 +1142,18 @@ static void caps_scsi(void)
 	if (c[CAPS_ID] != CAPS_MAGIC) return;
 	for (i = 0; i < 7; i++) {
 		struct unit *u = &devb->u[i];
-		const char *v = u->vendor;
 		if (!u->present) continue;
 		ids |= 1u << i;
 		types = (types & ~(15u << (4 * i))) | ((u32)(u->type & 15) << (4 * i));
-		while (*v == ' ') v++;
-		if (u->type == 3 && v[0] == 'D' && v[1] == 'a' && v[2] == 'y' && v[3] == 'n' && v[4] == 'a') net |= 1u << i;
+		if (is_dayna(u)) net |= 1u << i;
 	}
 	c[CAPS_SCSI] = CAPS_SCSI_FILLED | ids; c[CAPS_SCSITYPES] = types; c[CAPS_SCSINET] = net;
 }
 
+#ifndef RELEASE
+static void netlog_find(void);
+#endif
+static void serlink_find(void);
 COLD void scsi_init(void)
 {
 	u32 base, i;
@@ -1177,6 +1187,10 @@ COLD void scsi_init(void)
 		}
 	}
 	caps_scsi();
+#ifndef RELEASE
+	netlog_find();
+#endif
+	serlink_find();
 	{
 		/* device task: struct Task + MsgPort (exec/tasks.i, ports.i), started with AddTask */
 		u32 t = (u32)devb->task, p = (u32)devb->port, stk = AllocMem(TASK_STACK, MEMF_PUBLIC | MEMF_CLEAR);
@@ -1260,15 +1274,18 @@ COLD void scsi_init(void)
 /* Block I/O for the machine reports (crash.c, diagrun.c): straight to the 53C96, not through the device
  * task, so it works while DOS or the system is dead. The bus is free when no request holds the
  * device's semaphore (exec/semaphores.i: ss_QueueCount at +44 is -1 when nobody holds or waits for it):
- * every 53C96 command of this file runs under it (scsi_once). Otherwise -1, unless force (the holder is
- * taken as dead: the chip is reset first). Callers run at IPL 7 or in the VIA1 tick, so no task
- * starts a command in between. A CHECK CONDITION (unit attention) is cleared with REQUEST SENSE and
- * the command sent again. Returns 0, -1 bus in use, -2 SCSI error. */
+ * every task's 53C96 command of this file runs under it (scsi_once). Otherwise -1, unless force (the holder is
+ * taken as dead: the chip is reset first); -1 too while a frame of the network console or the serial link is on the bus
+ * (net_busy).
+ * Callers run at IPL 7 or in the VIA1 tick, so no task starts a command in between. A CHECK CONDITION (unit
+ * attention) is cleared with REQUEST SENSE and the command sent again. Returns 0, -1 bus in use, -2 SCSI error. */
+static volatile u8 net_busy;          /* netlog_tick or serlink_tick has a command on the bus */
+#define NET_BUSY net_busy
 int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force)
 {
 	u8 cdb[10], st, sense[18];
 	u32 act, t;
-	if (devb && !force && (s16)W16((u32)devb->sem + 44) >= 0) return -1;
+	if (devb && !force && ((s16)W16((u32)devb->sem + 44) >= 0 || NET_BUSY)) return -1;
 	if (!esp_ok || force) esp_init();
 	for (t = 0; t < 3; t++) {
 		u32 i;
@@ -1302,7 +1319,382 @@ int scsi_diag(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u8 *st)
 	return r;
 }
 
+/* the ones'-complement sum of the 16-bit words at p (n bytes, p even; an odd last byte as its word's high half) */
+static u32 nl_sum(u32 s, const void *p, u32 n)
+{
+	const u16 *w = p;
+	for (; n > 1; n -= 2) s += *w++;
+	if (n) s += (u32)*(const u8 *)w << 8;
+	while (s >> 16) s = (s & 0xFFFF) + (s >> 16);
+	return s;
+}
+
+/* the network console and the serial link: the first DaynaPORT on the bus and its MAC address (command $09: 6 bytes,
+ * then 3 counters; 02:00:00:00:00:<id> when it gives none); its SCSI ID, or -1. net_busy is set while the command is
+ * on the bus: serlink_find asks after netlog_find has switched the network console on, and netlog_tick, from the VIA1
+ * tick, would otherwise start a frame in the middle of it (the command then failed and the link took the made-up MAC) */
+static COLD int dayna_mac(u8 *mac)
+{
+	static const u8 cdb[6] = { 0x09, 0, 0, 0, 18, 0 };
+	u8 b[18], st;
+	u32 act = 0, i, k;
+	int id;
+	for (id = 0; id < 7 && !is_dayna(&devb->u[id]); id++) ;
+	if (id == 7) return -1;
+	net_busy = 1;
+	k = (u32)esp_cmd_dir(id, cdb, 6, b, 18, &act, &st, DIR_IN);
+	net_busy = 0;
+	if (k || st || act < 6) { b[0] = 2; for (i = 1; i < 6; i++) b[i] = 0; b[5] = (u8)id; }
+	for (i = 0; i < 6; i++) mac[i] = b[i];
+	return id;
+}
+
+#ifndef RELEASE
+/* ---------------- network console (development builds; docs/diagnostics.md "Network console") ----------------
+ * The RAM log (vecs.c blog_put) goes out as UDP broadcasts through the DaynaPORT (is_dayna), in its WRITE(6) $0A:
+ * cdb[3..4] the frame's length, cdb[5] 0, the data out phase one raw Ethernet frame (net/dayna.c after BlueSCSI-v2
+ * lib/SCSI2SD/src/firmware/network.c; tests/qemu-scsi-daynaport.patch dp_write_data). The VIA1 tick (vecs.c
+ * vecs_service1) calls netlog_tick while the switch netlog[0] is set; the frame goes straight to the 53C96 as scsi_raw's
+ * commands do, only while no request holds macscsi.device's semaphore (ss_QueueCount at +44 is -1): every task's command
+ * runs under it (scsi_once), and the tick runs between a task's commands, never inside one. While it is held the text
+ * stays in the ring for a later tick. Whole 512-byte blocks of the frame move by blind transfer (esp_blind), the rest
+ * polled.
+ * Frame: Ethernet II (broadcast, the DaynaPORT's MAC from its command $09, type $0800); IPv4 (RFC 791 3.1: version 4,
+ * 5 header longs, total length, identification = frame number, TTL 64, protocol 17, header checksum; source
+ * 169.254.x.y from the MAC's last two bytes, the link-local range of RFC 3927, destination 255.255.255.255); UDP
+ * (RFC 768: port NL_PORT both ways, length, checksum over the pseudo header, header and data, $FFFF for 0); then the
+ * record, big-endian longs: its kind, frame number from 0 (one count for all kinds), boot count (handoff HWINFO[13], 0
+ * without one), three longs of the kind, then its data. Kinds:
+ *  'ALOG' the RAM log: the ring position of the text's first byte (blog_pos counts every character written), ticks that
+ *    found the bus held so far, bytes the ring lost before this frame (written over before they went out); the text,
+ *    whole lines of at most NL_TEXT bytes (a longer line in pieces; a line without its end goes after 1 s);
+ *  'ACRS' a piece of a crash record (crash.c crash_piece: entry number, text and dump as the report files hold them)
+ *    once crash.c has written it or found it not writable: the record's number (crash.c crash_net[0], from 1 at each
+ *    start), the piece's offset in it, its length; at most NL_TEXT bytes of it;
+ *  'ACNT' the status overlay's counters (vecs.c ovl_counts), once a second: the ring position, ticks that found the
+ *    bus held, ring bytes lost; 8 longs: frames_c (50 Hz), VIA1 ticks, ticks lost, renders, render VIA clocks,
+ *    trapped custom-chip writes, the floppy lamp (fd_lamp), scsi_act.
+ * A crash piece goes first, then the counters when due, then text. Checksums: RFC 1071, the ones' complement of the
+ * ones'-complement sum of 16-bit words. boot/netlog.py receives the frames.
+ * netlog[] (diag.h D_NETLOG): [0] the switch (1 on, set at the start when a DaynaPORT answers; 0 off), [1] the
+ * DaynaPORT's SCSI ID (~0: none), [2] frames sent, [3] ticks that found the bus held, [4] bytes lost, [5] sends that
+ * failed (8 in a row turn the switch off). */
+extern u8 blog_buf[];
+extern volatile u32 blog_pos, frames_c, ticks_c;
+extern u32 crash_net[];               /* crash.c: [0] crash records finished since the start */
+u32 crash_piece(u8 *d, u32 off, u32 max, u32 *total);
+void ovl_counts(u32 *v);              /* vecs.c: the status overlay's counters, 8 longs */
+#define NL_ALOG  0x414C4F47           /* 'ALOG' */
+#define NL_ACRS  0x41435253           /* 'ACRS' */
+#define NL_ACNT  0x41434E54           /* 'ACNT' */
+#define NL_PORT  6810
+#define NL_TEXT  1024                 /* text bytes per frame at most */
+#define NL_EVERY 64                   /* ticks between frames that carry less than NL_TEXT (16 ms at 3916.8 Hz) */
+struct nl_frame {                     /* m68k-elf: u16 and u32 aligned to 2 bytes, so no padding */
+	u8 dst[6], src[6]; u16 type;                              /* Ethernet II */
+	u8 vihl, tos; u16 tot, id, frag; u8 ttl, proto; u16 ipck; u8 sip[4], dip[4];   /* IPv4 */
+	u16 sport, dport, ulen, uck;                              /* UDP */
+	u32 magic, seq, boot, pos, held, lost;                    /* the record */
+	u8 text[NL_TEXT];
+};
+_Static_assert(__builtin_offsetof(struct nl_frame, text) == 66, "nl_frame: 14 + 20 + 8 + 24 bytes before the text");
+u32 netlog[6] = { 0, ~0u, 0, 0, 0, 0 };
+static u32 nl_sent, nl_tick, nl_seq, nl_lost, nl_fail, nl_part;
+static u32 nl_crash, nl_coff, nl_cdone, nl_cfr;   /* the crash record being sent, its offset, the last one sent; counters' frame */
+static u8 nl_parted, nl_held;
+static u32 nl_hsince;                 /* frames_c when the bus was first found held, in a row (nl_held) */
+static struct nl_frame *nl_f;         /* exec memory, long-aligned (the blind transfer's long moves) */
+
+/* scsi_init: the first DaynaPORT on the bus (dayna_mac); the frame's fixed fields */
+static COLD void netlog_find(void)
+{
+	struct nl_frame *f;
+	u8 b[6];
+	u32 i;
+	int id = dayna_mac(b);
+	if (id < 0 || !(f = (struct nl_frame *)AllocMem(sizeof *f, MEMF_PUBLIC | MEMF_CLEAR))) return;
+	puts_("[netlog] DaynaPORT at id "); hex((u32)id, 1); puts_(", MAC ");
+	for (i = 0; i < 6; i++) { f->dst[i] = 0xFF; f->src[i] = b[i]; hex(b[i], 2); if (i < 5) puts_(":"); }
+	puts_(": the RAM log as UDP broadcasts to port 6810\n");
+	f->type = 0x0800; f->vihl = 0x45; f->ttl = 64; f->proto = 17;
+	f->sip[0] = 169; f->sip[1] = 254; f->sip[2] = (u8)(1 + b[4] % 254); f->sip[3] = b[5];
+	for (i = 0; i < 4; i++) f->dip[i] = 0xFF;
+	f->sport = f->dport = NL_PORT;
+	nl_f = f;
+	netlog[1] = (u32)id;
+	netlog[0] = 1;
+}
+
+/* VIA1 tick, IPL 6, while netlog[0] is set: one frame when the bus is free, the first of: a piece of a finished crash
+ * record not sent yet, the counters once a second, text that is due */
+void netlog_tick(void)
+{
+	struct nl_frame *f = nl_f;
+	volatile u32 *hw = (volatile u32 *)0x00F7F000;
+	u32 bp = blog_pos, p = nl_sent, n = ~0u, k, len, act, magic = NL_ALOG, total = 0;
+	u8 cdb[6], st;
+	int id = (int)netlog[1];
+	if (net_busy) return;
+	if (netlog[1] > 6) { netlog[0] = 0; return; }
+	if (crash_net[0] != nl_cdone) {                             /* crash.c try_write finished one */
+		if (crash_net[0] != nl_crash) { nl_crash = crash_net[0]; nl_coff = 0; }
+		n = crash_piece(f->text, nl_coff, NL_TEXT, &total);      /* ~0: a newer event being recorded over it */
+		magic = NL_ACRS;
+	}
+	if (n == ~0u && frames_c - nl_cfr >= 50) { ovl_counts((u32 *)f->text); n = 32; magic = NL_ACNT; }
+	if (n == ~0u) {
+		magic = NL_ALOG;
+		if (bp == p) return;
+		if (bp - p > BLOG_SIZE) {                               /* written over: on from the first whole line left */
+			k = bp - BLOG_SIZE;
+			while (k < bp && blog_buf[k++ & (BLOG_SIZE - 1)] != '\n') ;
+			nl_lost += k - p; netlog[4] += k - p;
+			nl_sent = p = k;
+			if (p == bp) return;
+		}
+		n = bp - p;
+		if (n < NL_TEXT && ticks_c - nl_tick < NL_EVERY) return;
+		if (n > NL_TEXT) n = NL_TEXT;
+		for (k = n; k && blog_buf[(p + k - 1) & (BLOG_SIZE - 1)] != '\n'; k--) ;
+		if (k) n = k;
+		else if (n < NL_TEXT) {                                 /* a line without its end yet: up to 1 s */
+			if (!nl_parted) { nl_parted = 1; nl_part = frames_c; }
+			if (frames_c - nl_part < 50) return;
+		}
+	}
+	if ((s16)W16((u32)devb->sem + 44) >= 0) {
+		netlog[3]++;
+		if (!nl_held) { nl_held = 1; nl_hsince = frames_c; }
+		if (magic != NL_ACRS || frames_c - nl_hsince < 500) return;
+		esp_init();          /* held 10 s with a crash record waiting: its request taken as dead, as crash.c's write does */
+	} else nl_held = 0;
+	f->pos = magic == NL_ACRS ? nl_crash : p; f->held = magic == NL_ACRS ? nl_coff : netlog[3];
+	f->lost = magic == NL_ACRS ? total : magic == NL_ACNT ? netlog[4] : nl_lost;
+	if (magic == NL_ALOG) for (k = 0; k < n; k++) f->text[k] = blog_buf[(p + k) & (BLOG_SIZE - 1)];
+	len = (u32)sizeof *f - NL_TEXT + n;
+	f->tot = (u16)(len - 14); f->id = (u16)nl_seq; f->ipck = 0;
+	f->ipck = (u16)~nl_sum(0, &f->vihl, 20);
+	f->ulen = (u16)(len - 34); f->uck = 0;
+	f->magic = magic; f->seq = nl_seq; f->boot = hw[0] == 0x414F5348 ? hw[13] : 0;
+	k = (u16)~nl_sum(nl_sum(17 + len - 34, f->sip, 8), &f->sport, len - 34);
+	f->uck = (u16)(k ? k : 0xFFFF);
+	cdb[0] = 0x0A; cdb[1] = cdb[2] = 0; cdb[3] = (u8)(len >> 8); cdb[4] = (u8)len; cdb[5] = 0;
+	net_busy = 1; p = scsi_act;                                 /* the overlay's SCSI ID: the machine's own commands */
+	k = (u32)esp_cmd_dir(id, cdb, 6, (u8 *)f, len, &act, &st, DIR_OUT | DIR_BLIND);
+	net_busy = 0; scsi_act = p; p = f->pos;
+	if (k || st) {
+		netlog[5]++;
+		if (++nl_fail >= 8) { netlog[0] = 0; puts_("[netlog] off: 8 frames in a row not taken by the DaynaPORT\n"); }
+		return;
+	}
+	nl_fail = 0; nl_seq++; netlog[2]++;
+	if (magic == NL_ACRS) { if ((nl_coff += n) >= total) nl_cdone = nl_crash; }
+	else if (magic == NL_ACNT) nl_cfr = frames_c;
+	else { nl_parted = 0; nl_lost = 0; nl_sent = p + n; nl_tick = ticks_c; }
+}
+#endif
+
+/* ---------------- serial link over Wi-Fi (docs/serial-midi.md "Serial link over Wi-Fi") ----------------
+ * With HWINFO[48] bit 21 (Serial Options: Wi-Fi Link Peer) the modem port is a UDP link through the DaynaPORT:
+ * serial.device unit 0, and Paula's serial port when it is on the modem port (cart/devices/serial.c, "Wi-Fi link"),
+ * queue their bytes (sl_out, sl_sent) and take the bytes received (sl_ready, sl_give). The VIA1 tick calls serlink_tick
+ * while serlink[0] is set; its commands go straight to the 53C96 as the network console's do (above), only while no
+ * request holds macscsi.device's semaphore, with net_busy set while one is on the bus:
+ *  - out: the bytes waiting, at most SL_DATA a frame, once SL_DATA of them wait or SL_WAIT ticks after the first one;
+ *    WRITE(6) $0A, one Ethernet frame (at least 60 bytes);
+ *  - in: READ(6) $08 with cdb[5] $80, one frame a command (BlueSCSI-v2 lib/SCSI2SD/src/firmware/network.c: "polled mode
+ *    ... single packet"; 6-byte header, the frame, its CRC), every SL_POLL ticks and again at once after a frame, up to
+ *    SL_RXN frames a tick, while the receive side has room for a frame (sl_ready); the DaynaPORT's reception is switched
+ *    on at the start (command $0E, cdb[5] $80: it queues nothing before);
+ *  - addresses: this end 169.254.x.y from the MAC as the network console's; the peer HWINFO[49] (IPv4, 0: any sender).
+ *    Frames go to the peer's MAC and IPv4 once a frame of the link came from it (both learned from that frame), before
+ *    that as Ethernet and IPv4 broadcasts. ARP requests for this end's address are answered (RFC 826), so a host's own
+ *    UDP socket can send to it. Taken: UDP to port SL_PORT, to this end's address or as an Ethernet broadcast, from the
+ *    peer (any sender when HWINFO[49] is 0), with both checksums right;
+ *  - UDP port SL_PORT (6811) both ways; the datagram: 'ASLK', the sender's frame number (from 0 at its start), the bytes.
+ *    A number after a gap counts the frames between as lost; one at or before the last taken (but 0: the peer started
+ *    again) is dropped and counted.
+ * serlink[] (diag.h D_SERLINK): [0] on, [1] the DaynaPORT's SCSI ID (~0: none), [2] frames sent, [3] frames taken,
+ * [4] frames lost (gaps in the numbers), [5] frames dropped (repeated or out of order), [6] frames to the port not taken
+ * (checksum, header, marker), [7] bytes sent, [8] bytes taken, [9] ARP answers, [10] READ(6) commands, [11] ticks that
+ * found the bus held, [12] commands failed, [13] the peer's IPv4 as learned (0: none yet). */
+#define SL_PORT  6811
+#define SL_DATA  512                  /* bytes a frame at most */
+#define SL_WAIT  4                    /* ticks the first waiting byte waits for more (1 ms at 3916.8 Hz) */
+#define SL_POLL  8                    /* ticks between READ(6) commands while none brings a frame (2 ms) */
+#define SL_RXN   4                    /* frames taken a tick at most */
+#define SL_RXBUF 1536                 /* READ(6) allocation: 6-byte header, a frame of up to 1514 bytes, its CRC */
+#define SL_MAGIC 0x41534C4B           /* 'ASLK' */
+u32 sl_out(u8 *d, u32 max);           /* serial.c: up to max waiting bytes copied into d */
+void sl_sent(u32 n);                  /* serial.c: n of them gone out */
+int sl_ready(u32 max);                /* serial.c: room for a frame of max bytes */
+void sl_give(const u8 *d, u32 n);     /* serial.c: bytes received */
+struct sl_frame {                     /* m68k-elf: u16 and u32 aligned to 2 bytes, so no padding */
+	u8 dst[6], src[6]; u16 type;                              /* Ethernet II */
+	u8 vihl, tos; u16 tot, id, frag; u8 ttl, proto; u16 ipck; u8 sip[4], dip[4];   /* IPv4 */
+	u16 sport, dport, ulen, uck;                              /* UDP */
+	u32 magic, seq;
+	u8 data[SL_DATA + 10];                                    /* + 10: a short frame padded to 60 bytes */
+};
+_Static_assert(__builtin_offsetof(struct sl_frame, data) == 50, "sl_frame: 14 + 20 + 8 + 8 bytes before the data");
+u32 serlink[14] = { 0, ~0u };
+extern volatile u32 ticks_c;          /* vecs.c: VIA1 ticks */
+static struct sl_frame *sl_f;         /* exec memory, long-aligned (the blind transfer's long moves) */
+static u8 *sl_a, *sl_rx;              /* an ARP answer (64 bytes, after sl_f); READ(6) data */
+static u8 sl_pmac[6], sl_known, sl_pend, sl_got;   /* the peer's MAC, learned; bytes waiting; a frame taken */
+static u32 sl_peer, sl_seq, sl_rseq, sl_t0, sl_tpoll;
+
+/* one command of the link on the bus; 0 = done with GOOD status */
+static int sl_cmd(const u8 *cdb, u8 *buf, u32 len, u32 *act, int dir)
+{
+	u32 k, p = scsi_act;                                      /* the overlay's SCSI ID: the machine's own commands */
+	u8 st;
+	net_busy = 1;
+	k = (u32)esp_cmd_dir((int)serlink[1], cdb, 6, buf, len, act, &st, dir);
+	net_busy = 0; scsi_act = p;
+	if (k || st) { serlink[12]++; return -1; }
+	return 0;
+}
+
+static int sl_write(u8 *b, u32 len)   /* the frame at b (long-aligned), len bytes */
+{
+	u8 cdb[6] = { 0x0A, 0, 0, 0, 0, 0 };
+	u32 act;
+	while (len < 60) b[len++] = 0;
+	cdb[3] = (u8)(len >> 8); cdb[4] = (u8)len;
+	return sl_cmd(cdb, b, len, &act, DIR_OUT | DIR_BLIND);
+}
+
+/* ARP (RFC 826) in frame f: a request for this end's address answered from sl_a */
+static void sl_arp(const u8 *f, u32 n)
+{
+	const u8 *a = f + 14;
+	u8 *r = sl_a;
+	u32 i;
+	if (n < 42 || a[0] || a[1] != 1 || a[2] != 8 || a[3] || a[4] != 6 || a[5] != 4 || a[6] || a[7] != 1) return;
+	for (i = 0; i < 4; i++) if (a[24 + i] != sl_f->sip[i]) return;
+	for (i = 0; i < 6; i++) { r[i] = a[8 + i]; r[6 + i] = sl_f->src[i]; r[22 + i] = sl_f->src[i]; r[32 + i] = a[8 + i]; }
+	for (i = 0; i < 4; i++) { r[28 + i] = sl_f->sip[i]; r[38 + i] = a[14 + i]; }   /* this end; the asker */
+	r[12] = 8; r[13] = 6;                                                 /* type ARP */
+	r[14] = 0; r[15] = 1; r[16] = 8; r[17] = 0; r[18] = 6; r[19] = 4; r[20] = 0; r[21] = 2;   /* Ethernet, IPv4, reply */
+	if (!sl_write(r, 42)) serlink[9]++;
+}
+
+/* a frame received (f, n bytes without the CRC) */
+static void sl_in(const u8 *f, u32 n)
+{
+	const u8 *ip = f + 14, *u = f + 34;
+	u32 tot, ulen, i, src, seq;
+	int bc = 1;
+	if (n < 14) { serlink[6]++; return; }
+	if (f[12] == 8 && f[13] == 6) { sl_arp(f, n); return; }
+	if (f[12] != 8 || f[13] || n < 50 || ip[0] != 0x45 || ip[9] != 17 || ((u[2] << 8) | u[3]) != SL_PORT) return;   /* other traffic */
+	for (i = 0; i < 6; i++) if (f[i] != 0xFF) bc = 0;
+	for (i = 0; !bc && i < 4; i++) if (ip[16 + i] != sl_f->sip[i]) return;   /* to another host */
+	src = ((u32)ip[12] << 24) | ((u32)ip[13] << 16) | ((u32)ip[14] << 8) | ip[15];
+	if (sl_peer && src != sl_peer) return;                                 /* not from the peer */
+	tot = ((u32)ip[2] << 8) | ip[3]; ulen = ((u32)u[4] << 8) | u[5];
+	if (tot < 36 || 14 + tot > n || ulen < 16 || ulen > tot - 20 || nl_sum(0, ip, 20) != 0xFFFF ||
+	    ((u[6] | u[7]) && nl_sum(nl_sum(17 + ulen, ip + 12, 8), u, ulen) != 0xFFFF) ||
+	    ((u[8] << 24) | (u[9] << 16) | (u[10] << 8) | u[11]) != SL_MAGIC) { serlink[6]++; return; }
+	seq = ((u32)u[12] << 24) | ((u32)u[13] << 16) | ((u32)u[14] << 8) | u[15];
+	if (sl_got && seq) {
+		s32 d = (s32)(seq - sl_rseq - 1);
+		if (d < 0) { serlink[5]++; return; }
+		serlink[4] += (u32)d;
+	}
+	sl_got = 1; sl_rseq = seq;
+	for (i = 0; i < 6; i++) sl_pmac[i] = f[6 + i];
+	sl_known = 1; serlink[13] = src;
+	serlink[3]++; serlink[8] += ulen - 16;
+	sl_give(u + 16, ulen - 16);
+}
+
+/* VIA1 tick, IPL 6, while serlink[0] is set: a frame out when its bytes are due, then the frames that wait */
+void serlink_tick(void)
+{
+	struct sl_frame *f = sl_f;
+	u32 n, len, k, i;
+	if (net_busy) return;
+	if ((s16)W16((u32)devb->sem + 44) >= 0) { serlink[11]++; return; }
+	n = sl_out(f->data, SL_DATA);
+	if (!n) sl_pend = 0;
+	else if (!sl_pend) { sl_pend = 1; sl_t0 = ticks_c; }
+	if (n && (n >= SL_DATA || ticks_c - sl_t0 >= SL_WAIT)) {
+		len = 50 + n;
+		for (i = 0; i < 6; i++) f->dst[i] = sl_known ? sl_pmac[i] : 0xFF;
+		for (i = 0; i < 4; i++) f->dip[i] = sl_known ? (u8)(serlink[13] >> (24 - 8 * i)) : 0xFF;
+		f->tot = (u16)(len - 14); f->id = (u16)sl_seq; f->ipck = 0;
+		f->ipck = (u16)~nl_sum(0, &f->vihl, 20);
+		f->ulen = (u16)(len - 34); f->uck = 0; f->seq = sl_seq;
+		k = (u16)~nl_sum(nl_sum(17 + len - 34, f->sip, 8), &f->sport, len - 34);
+		f->uck = (u16)(k ? k : 0xFFFF);
+		if (!sl_write((u8 *)f, len)) { sl_sent(n); sl_seq++; serlink[2]++; serlink[7] += n; sl_pend = n < SL_DATA ? 0 : 1; sl_t0 = ticks_c; }
+	}
+	if (ticks_c - sl_tpoll < SL_POLL) return;
+	for (k = 0; k < SL_RXN && sl_ready(SL_DATA); k++) {
+		static const u8 cdb[6] = { 0x08, 0, 0, SL_RXBUF >> 8, SL_RXBUF & 0xFF, 0x80 };
+		u32 act = 0;
+		sl_tpoll = ticks_c;
+		serlink[10]++;
+		if (sl_cmd(cdb, sl_rx, SL_RXBUF, &act, DIR_IN) || act < 6) break;
+		len = ((u32)sl_rx[0] << 8) | sl_rx[1];
+		if (!len) break;                                       /* nothing queued */
+		if (len < 64 || len > act - 6) { serlink[6]++; continue; }
+		sl_in(sl_rx + 6, len - 4);
+		sl_tpoll -= SL_POLL;                                   /* a frame came: the next tick reads again */
+	}
+}
+
+/* serial.c macser_close: the counters on the console */
+void serlink_log(void)
+{
+	static const char *const name[] = { "frames sent ", ", taken ", ", lost ", ", dropped ", ", not taken ", "; bytes sent ",
+	                                    ", taken ", "; ARP answers ", ", READ(6) ", ", bus held ", ", failed " };
+	static const u8 at[] = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+	u32 i;
+	puts_("[serlink] ");
+	for (i = 0; i < sizeof at; i++) { puts_(name[i]); dec_(serlink[at[i]]); }
+	puts_("\n");
+}
+
+/* scsi_init: with HWINFO[48] bit 21, the first DaynaPORT (dayna_mac), its reception on, the frame's fixed fields */
+static COLD void serlink_find(void)
+{
+	static const u8 on[6] = { 0x0E, 0, 0, 0, 0, 0x80 };
+	volatile u32 *hw = (volatile u32 *)0x00F7F000;
+	struct sl_frame *f;
+	u8 m[6];
+	u32 i, act;
+	int id;
+	if (hw[0] != 0x414F5348 || !(hw[48] & 0x200000)) return;
+	if ((id = dayna_mac(m)) < 0) { puts_("[serlink] no DaynaPORT: the modem port's Wi-Fi link stays off\n"); return; }
+	if (!(f = (struct sl_frame *)AllocMem(sizeof *f + 68, MEMF_PUBLIC | MEMF_CLEAR)) || !(sl_rx = (u8 *)AllocMem(SL_RXBUF, MEMF_PUBLIC))) return;
+	sl_f = f; sl_a = (u8 *)(((u32)(f + 1) + 3) & ~3u);
+	serlink[1] = (u32)id;
+	if (sl_cmd(on, 0, 0, &act, DIR_ANY)) { puts_("[serlink] DaynaPORT reception not switched on: the Wi-Fi link stays off\n"); return; }
+	for (i = 0; i < 6; i++) f->src[i] = m[i];
+	f->type = 0x0800; f->vihl = 0x45; f->ttl = 64; f->proto = 17;
+	f->sip[0] = 169; f->sip[1] = 254; f->sip[2] = (u8)(1 + m[4] % 254); f->sip[3] = m[5];
+	f->sport = f->dport = SL_PORT; f->magic = SL_MAGIC;
+	sl_peer = hw[49];
+	puts_("[serlink] DaynaPORT at id "); hex((u32)id, 1); puts_(", MAC ");
+	for (i = 0; i < 6; i++) { hex(m[i], 2); if (i < 5) puts_(":"); }
+	puts_(", address ");
+	for (i = 0; i < 4; i++) { dec_(f->sip[i]); if (i < 3) puts_("."); }
+	puts_(", peer ");
+	if (!sl_peer) puts_("any");
+	else for (i = 0; i < 4; i++) { dec_((sl_peer >> (24 - 8 * i)) & 0xFF); if (i < 3) puts_("."); }
+	puts_(", UDP port 6811: the modem port's Wi-Fi link\n");
+	serlink[0] = 1;
+}
+
 /* diagnostic table part (diag.h) */
 #include "diag.h"
-static const struct dx_ent dx_scsi[] = { DX_V(D_ESP_OK, esp_ok, DG_SCSI), DX_V(D_NBOOTVOL, nbootvol, DG_SCSI) };
+static const struct dx_ent dx_scsi[] = { DX_V(D_ESP_OK, esp_ok, DG_SCSI), DX_V(D_NBOOTVOL, nbootvol, DG_SCSI),
+	DX_A(D_SERLINK, serlink, DG_SCSI),
+#ifndef RELEASE
+	DX_A(D_NETLOG, netlog, DG_SCSI),
+#endif
+};
 const struct dx_part dx_part_scsi = { dx_scsi, DX_N(dx_scsi) };

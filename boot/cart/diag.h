@@ -31,6 +31,12 @@ struct dx_adb { unsigned int tick; unsigned char cmd, len, b[8]; unsigned short 
 #define DX_SITE_SMP 7
 struct dx_site { unsigned int pc, n; unsigned short reg; unsigned char form, pad; };
 struct dx_traps { unsigned int reg[256], lost; struct dx_site site[DX_SITES]; };
+/* trapped CIA writes (chip.c cia_note; development builds; analysis/possibilities.md CN13), recorded while on is not 0
+ * (HWProbe SPEED sets it for its Workbench part, so that the trap costs no more elsewhere): writes per register, index
+ * 0-15 CIA-A ($BFE001 + $100 x index), 16-31 CIA-B ($BFD000 + $100 x (index - 16)), the samples no site holds, and the
+ * sites as in struct dx_traps (reg: the index of the site's first write) */
+#define DX_CIA_SITES 32
+struct dx_ciatraps { unsigned int on, reg[32], lost; struct dx_site site[DX_CIA_SITES]; };
 
 enum dx_grp { DG_CHIP = 1, DG_RENDER, DG_SYS, DG_MEM, DG_CIA, DG_PAULA, DG_AUDIO, DG_SERIAL, DG_ADB, DG_JOY,
               DG_LOG, DG_SCSI, DG_FUNC };
@@ -107,7 +113,9 @@ enum dx_id {
 	 * M-bit collector (chip.c mb_take), so that it takes no page from the renderer or rtg_shadow */
 	D_MBIT_SELF, D_FN_MOD_PAGES,
 	/* vecs.c: the renderer on the M bits (analysis/gap-plan.md G3b): bit 0 the rolling band instead (A/B), bit 1 no
-	 * frame reuse for scrolling (A/B); the written pages it found and the lines it drew for a changed row signature */
+	 * frame reuse for scrolling (A/B), bit 2 no copper list reuse (A/B, vecs.c "Copper list reuse"), bit 3 no idle frames
+	 * (A/B, vecs.c "Idle frames"); the written pages it
+	 * found and the lines it drew for a changed row signature */
 	D_RND_BAND, D_RND_MPAGES, D_RND_MLINES,
 	/* vecs.c: frame reuse for scrolling (cart/vecs.c "Scrolling", scr_move): renders whose rows were reused, rows moved */
 	D_RND_SCROLL, D_RND_SCRROWS,
@@ -130,6 +138,22 @@ enum dx_id {
 	 * CN4) and the laps that closed each; D_RND_LPARTS (1) only in a build that clocks the line loop's parts as well
 	 * (make RNDLAPS=1; each lap's own cost in the part it closes) */
 	D_RND_PART, D_RND_PARTN, D_RND_LPARTS,
+	/* scsi.c: the network console (development builds; docs/diagnostics.md "Network console"): u32[6], the switch (1 on,
+	 * 0 off), the DaynaPORT's SCSI ID (~0: none), frames sent, ticks that found the bus held, log bytes lost, sends failed */
+	D_NETLOG,
+	/* vecs.c: renders that found the frame the last drawn one again and drew nothing (cart/vecs.c "Idle frames") */
+	D_RND_IDLE,
+	/* devices/serial.c: unit 0 on the Wi-Fi link (u8 per unit), bytes received while unit 0 was closed; scsi.c: the
+	 * serial link over Wi-Fi (docs/serial-midi.md "Serial link over Wi-Fi"): u32[14], on, the DaynaPORT's SCSI ID, frames
+	 * sent, taken, lost, dropped, not taken, bytes sent, taken, ARP answers, READ(6) commands, bus held, failed, the
+	 * peer's IPv4 */
+	D_S_LINK, D_SL_DROP, D_SERLINK,
+	/* chip.c: trapped CIA writes since the start (ciafaults_c); by register and site (struct dx_ciatraps; development
+	 * builds; analysis/possibilities.md CN13) */
+	D_CIAFAULTS, D_CIA_TRAPS,
+	/* vecs.c: the render divisor in effect (1 or 2; with D_RENDER_DIV 3, Display Updates Automatic, chosen by the
+	 * render time: cart/vecs.c render_cur) */
+	D_RENDER_CUR,
 	D_COUNT
 };
 /* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the
@@ -152,7 +176,8 @@ enum { RP_COPPER, RP_SIG, RP_SETUP, RP_LOOP, RP_END, RP_NEST, RP_LEND, RP_LSPR, 
  * and the cell's value (amiga/records.h: the settings, their cells and their values). A second run of LoadRecords puts
  * its table in place under Forbid and frees the one before (its size in the header), so a reader in supervisor mode
  * takes what it needs from the table while it runs and keeps no pointer into it: the extension reads it at a
- * program's takeover (cart/vbr.c rec_take, which takes only records.h's cells and values). */
+ * program's takeover (cart/vbr.c rec_take) and at its start under the OS (vbr.c rec_cmd_start, rec_task_start, under
+ * Forbid), taking only records.h's cells and values. */
 #define RC_MAGIC   0x52454353          /* 'RECS' */
 #define RC_VERSION 1
 #define RC_KEY     32                  /* key bytes with the closing 0 */

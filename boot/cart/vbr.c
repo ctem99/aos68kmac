@@ -222,6 +222,7 @@ static void virt_on(u32 anchor)
 	low_open();
 	custom_rmode(1);
 	rec_take(1, anchor);
+	sav_base();                                      /* the save states' baseline (sav.c) */
 }
 /* VBR is 0 (a MOVEC not patched yet); anchor: an address in the code that set it. 1 when the
  * program now runs on the virtual VBR 0, with VBR on vbr_tab. */
@@ -252,7 +253,7 @@ void vbr_movec(u32 *regs)
 		v = rn < 15 ? regs[rn] : frame + 8;
 		if (!v) { if (!vbr_virt0) virt_on(pc); }
 		else {
-			if (vbr_virt0) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); }
+			if (vbr_virt0) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); sav_end(); }
 			if (v != (u32)vbr_tab) __asm__ volatile("movec %0, %%vbr" :: "d"(v));   /* adopted by the next tick */
 		}
 	}
@@ -354,17 +355,16 @@ static COLD u32 whd_kept(char *k, u32 anchor)
 	if (n) { for (i = 0; i < RC_KEY; i++) kept_k[i] = k[i]; kept_a = anchor; }
 	return n;
 }
-/* the running program's key: for WHDLoad its Slave (from its command line, else its resident copy: whd_kept), else
- * its command name (a CLI process: pr_CLI $AC, cli_CommandName $10, a BSTR) or its task name (ln_Name; a Workbench
- * start names the process after the program); anchor: an address in the code that set VBR 0 */
-static COLD u32 rec_key(char *k, u32 anchor)
+/* the program's key: for WHDLoad its Slave (from its command line args, else its resident copy: whd_kept), else its
+ * command name (a CLI process: pr_CLI $AC, cli_CommandName $10, a BSTR) or its task name (ln_Name; a Workbench start
+ * names the process after the program); t: the task; anchor: an address in the code that set VBR 0 (0: none) */
+static COLD u32 rec_key(char *k, u32 anchor, u32 t, u32 args)
 {
-	u32 t = this_task(), s, cli;
+	u32 s, cli = 0;
 	if (!t) return 0;
-	if (task_whd(t))
-		return (*(volatile u8 *)(t + 8) == 13 && *(volatile u32 *)(t + 0xAC) && whd_slave(k, *(volatile u32 *)(t + 0xCC)))
-		       || whd_kept(k, anchor);
-	if (*(volatile u8 *)(t + 8) == 13 && (cli = *(volatile u32 *)(t + 0xAC) << 2) && vecs_ram_addr(cli)) {
+	if (*(volatile u8 *)(t + 8) == 13) cli = *(volatile u32 *)(t + 0xAC) << 2;
+	if (task_whd(t)) return (cli && whd_slave(k, args)) || whd_kept(k, anchor);
+	if (cli && vecs_ram_addr(cli)) {
 		s = *(volatile u32 *)(cli + 16) << 2;
 		if (s && vecs_ram_addr(s) && *(volatile u8 *)s) return put_key(k, (const volatile u8 *)s + 1, *(volatile u8 *)s);
 	}
@@ -372,14 +372,38 @@ static COLD u32 rec_key(char *k, u32 anchor)
 	if (s && vecs_ram_addr(s)) { u32 n = 0; while (n < 64 && *(volatile u8 *)(s + n)) n++; return put_key(k, (const volatile u8 *)s, n); }
 	return 0;
 }
+/* the record with key k in the table at rec_tab, or 0 */
+static COLD const struct rc_ent *rec_find(const char *k)
+{
+	const struct rc_tab *t = (const struct rc_tab *)rec_tab;
+	u32 i, j, n;
+	if (!t || ((u32)t & 3) || !vecs_ram_addr((u32)t) || t->magic != RC_MAGIC || t->version != RC_VERSION || t->size < sizeof *t
+	    || !vecs_ram_addr((u32)t + t->size - 1))
+		return 0;
+	n = t->n;
+	if (n > (t->size - sizeof *t) / sizeof(struct rc_ent)) n = (t->size - sizeof *t) / sizeof(struct rc_ent);
+	for (i = 0; i < n; i++) {
+		const struct rc_ent *r = &t->ent[i];
+		for (j = 0; j < RC_KEY && fold((u8)r->key[j]) == fold((u8)k[j]) && k[j]; j++) ;
+		if (j == RC_KEY || fold((u8)r->key[j]) == fold((u8)k[j])) return r;
+	}
+	return 0;
+}
+static COLD void rec_said(const char *k, const struct rc_ent *r, u32 n, const char *at)
+{
+	puts_("[vecs] program record "); puts_(k); puts_(" (ENV:Records line "); dec_(r->line); puts_("): ");
+	dec_(n); puts_(at);
+}
 /* a setting a record may carry: amiga/records.h's cells with their values */
 static COLD int rec_ok(u32 id, u32 v)
 {
-	return id == D_RENDER_DIV ? v - 1 < 2 : id == D_PAULA_LEVEL ? v < 4 : id == D_CHIPSET ? v < 3 : id == D_MOVE16;
+	return id == D_RENDER_DIV ? v - 1 < 2 : id == D_PAULA_LEVEL ? v < 4 : id == D_CHIPSET ? v < 3 : id == D_JOY_ON ? v < 2
+	       : id == D_JOY_LAYOUT ? v < 3 : id == D_MOVE16;
 }
 static COLD void cell_put(u32 id, u32 a, u32 size, u32 v)
 {
 	if (id == D_CHIPSET) chip_live((int)v);
+	else if (id == D_JOY_ON) joy_set((int)v);
 	else if (size == 1) *(volatile u8 *)a = (u8)v;
 	else if (size == 2) *(volatile u16 *)a = (u16)v;
 	else *(volatile u32 *)a = v;
@@ -388,49 +412,215 @@ static COLD u32 cell_get(u32 a, u32 size)
 {
 	return size == 1 ? *(volatile u8 *)a : size == 2 ? *(volatile u16 *)a : *(volatile u32 *)a;
 }
+/* the diagnostic table's entry of a cell a record can set (a single value of 1, 2 or 4 bytes), or 0 */
 static COLD const struct dx_ent *dx_cell(u32 id)
 {
 	u32 p, i;
 	for (p = 0; p < dx_tab.nparts && p < 8; p++)
-		for (i = 0; i < dx_tab.part[p].n; i++)
-			if (dx_tab.part[p].ent[i].id == id) return &dx_tab.part[p].ent[i];
+		for (i = 0; i < dx_tab.part[p].n; i++) {
+			const struct dx_ent *e = &dx_tab.part[p].ent[i];
+			if (e->id == id) return e->count == 1 && (e->size == 1 || e->size == 2 || e->size == 4) ? e : 0;
+		}
 	return 0;
 }
 /* on = 1: the takeover, 0: the return (vbr.c virt_on and vbr_movec, vecs.c vecs_service1 with on0); anchor: an address
- * in the code that set VBR (the MOVEC, or the interrupted PC) */
+ * in the code that set VBR (the MOVEC, or the interrupted PC). The values kept at the takeover are the ones the
+ * programs under the OS left (rec_os below): they come back at the return. */
 COLD void rec_take(int on, u32 anchor)
 {
-	const struct rc_tab *t = (const struct rc_tab *)rec_tab;
-	u32 i, j, n, m;
+	const struct rc_ent *r;
+	u32 m, t;
 	char k[RC_KEY];
 	if (on == rec_on) return;
 	rec_on = (u8)on;
 	if (!on) {
 		if (!rec_n) return;
 		while (rec_n) { rec_n--; cell_put(rec_old[rec_n].id, rec_old[rec_n].addr, rec_old[rec_n].size, rec_old[rec_n].old); }
-		puts_("[vecs] program record: the boot's values back at the return\n");
+		puts_("[vecs] program record: the values before the takeover back at the return\n");
 		return;
 	}
-	if (!t || ((u32)t & 3) || !vecs_ram_addr((u32)t) || t->magic != RC_MAGIC || t->version != RC_VERSION || t->size < sizeof *t
-	    || !vecs_ram_addr((u32)t + t->size - 1) || !rec_key(k, anchor))
-		return;
-	n = t->n;
-	if (n > (t->size - sizeof *t) / sizeof(struct rc_ent)) n = (t->size - sizeof *t) / sizeof(struct rc_ent);
-	for (i = 0; i < n; i++) {
-		const struct rc_ent *r = &t->ent[i];
-		for (j = 0; j < RC_KEY && fold((u8)r->key[j]) == fold((u8)k[j]) && k[j]; j++) ;
-		if (j < RC_KEY && fold((u8)r->key[j]) != fold((u8)k[j])) continue;
-		for (m = 0; m < r->n && m < RC_SETS; m++) {
-			const struct dx_ent *e = dx_cell(r->set[m].id);
-			if (!e || !rec_ok(r->set[m].id, r->set[m].val) || e->count != 1 || (e->size != 1 && e->size != 2 && e->size != 4)) continue;
-			rec_old[rec_n].id = e->id; rec_old[rec_n].addr = e->addr; rec_old[rec_n].size = e->size;
-			rec_old[rec_n++].old = cell_get(e->addr, e->size);
-			cell_put(e->id, e->addr, e->size, r->set[m].val);
+	t = this_task();
+	if (!rec_tab || !rec_key(k, anchor, t, t ? *(volatile u32 *)(t + 0xCC) : 0) || !(r = rec_find(k))) return;
+	for (m = 0; m < r->n && m < RC_SETS; m++) {
+		const struct dx_ent *e = dx_cell(r->set[m].id);
+		if (!e || !rec_ok(r->set[m].id, r->set[m].val)) continue;
+		rec_old[rec_n].id = e->id; rec_old[rec_n].addr = e->addr; rec_old[rec_n].size = e->size;
+		rec_old[rec_n++].old = cell_get(e->addr, e->size);
+		cell_put(e->id, e->addr, e->size, r->set[m].val);
+	}
+	rec_said(k, r, rec_n, " settings at the takeover\n");
+}
+
+/* Program records at a program's start under the OS (docs/bootmenu.md "Program records"): the program's start and end
+ * are seen where every start passes, without patching its callers (SetFunction, from vecs_init and from cart.S
+ * addlib_hook; the 3.1 source, [V40] v40_src/kickstart):
+ *  - dos RunCommand (LVO -504, dos/dos_lib.sfd line 136; cart.S runcmd_hook): the Shell runs every command through it
+ *    (shell/shell.c 1339), with cli_CommandName already set to the command (shell.c 489-558); Execute, System and
+ *    Run go through a Shell. Its key: rec_key with the command line it is given (d3), before RunCommand sets
+ *    pr_Arguments; the record ends when RunCommand returns (dos Exit returns there too, dos/cli.c RunCommand).
+ *  - exec AddTask (LVO -282, exec/exec_lib.sfd line 65; cart.S addtask_hook): Workbench starts a program with
+ *    CreateNewProc, NP_Name the program's name (wb/runtool.c 325-332), and dos CreateNewProc adds the process with
+ *    exec AddTask (dos/createproc.c 244, 504). Its key: the new task's name. AddTask returns 0 when it fails
+ *    (exec/tasks.asm at_MemoryError): the record ends then.
+ *  - exec RemTask (LVO -288; cart.S remtask_hook): a process ends with RemTask(0) in dos's FinalPC (dos/doslib.asm
+ *    _deactcode, 1504-1515), a task removed by another with RemTask(task): the records that task started end, also
+ *    a RunCommand's whose Shell went away.
+ * Only the settings that need no restart are taken (rs_ids: Display Updates, Paula, MOVE16, Joystick Layer and Layout;
+ * not the Chip Set, which programs started before would see change under them). Programs running at once: the one
+ * started last wins for each cell it sets, the others' values come back as it ends, and a cell no program sets any
+ * more gets the value it had before the first one (rs_base). A takeover on top (rec_take) keeps the values these left
+ * and puts them back at its return. All under Forbid (the table, which LoadRecords swaps under Forbid too). */
+#define RS_MAX 8
+#define RS_NONE 0xFFFFFFFFu                     /* rec_cmd_start's token for WHDLoad without a record */
+COLD void rec_end(u32 tok);
+#define RS_N   5
+static const u16 rs_ids[RS_N] = { D_RENDER_DIV, D_PAULA_LEVEL, D_MOVE16, D_JOY_ON, D_JOY_LAYOUT };
+static struct { u32 owner, tok; u8 has, val[RS_N]; } rs_p[RS_MAX];
+static u32 rs_base[RS_N], rs_tok, rs_dos;
+static u8 rs_n, rs_kept;
+extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);
+static u32 rs_r[6];                     /* registers of Forbid and Permit, which take none */
+static COLD void rs_forbid(int on) { lvo_call(*(volatile u32 *)4, on ? -132 : -138, rs_r); }
+/* every cell to the value of the latest program that sets it, else the one before the first */
+static COLD void rs_apply(void)
+{
+	u32 c, h, v;
+	int i;
+	for (c = 0; c < RS_N; c++) {
+		const struct dx_ent *e = dx_cell(rs_ids[c]);
+		if (!e) continue;
+		for (i = rs_n - 1; i >= 0 && !(rs_p[i].has & (1u << c)); i--) ;
+		h = rs_kept & (1u << c);
+		if (i >= 0) v = rs_p[i].val[c];
+		else if (h) { v = rs_base[c]; rs_kept &= (u8)~(1u << c); }
+		else continue;
+		if (cell_get(e->addr, e->size) != v) cell_put(e->id, e->addr, e->size, v);
+	}
+}
+/* a program with key k starts, owner its task: its record's settings applied; the token for rec_end, 0 = none */
+static COLD u32 rs_start(u32 owner, const char *k, const char *how)
+{
+	const struct rc_ent *r = rec_find(k);
+	u32 m, c, tok = 0, n = 0;
+	if (!r || rs_n == RS_MAX) return 0;
+	rs_p[rs_n].has = 0;
+	for (m = 0; m < r->n && m < RC_SETS; m++)
+		for (c = 0; c < RS_N; c++)
+			if (r->set[m].id == rs_ids[c] && rec_ok(r->set[m].id, r->set[m].val)) {
+				const struct dx_ent *e = dx_cell(rs_ids[c]);
+				if (!e) continue;
+				if (!(rs_kept & (1u << c))) { rs_base[c] = cell_get(e->addr, e->size); rs_kept |= (u8)(1u << c); }
+				rs_p[rs_n].has |= (u8)(1u << c);
+				rs_p[rs_n].val[c] = (u8)r->set[m].val;
+				n++;
+			}
+	if (rs_p[rs_n].has) {
+		if (!++rs_tok || rs_tok == RS_NONE) rs_tok = 1;
+		tok = rs_p[rs_n].tok = rs_tok;
+		rs_p[rs_n++].owner = owner;
+		rs_apply();
+		rec_said(k, r, n, how);
+	}
+	return tok;
+}
+/* the programs of token tok (0: of task owner) end */
+static COLD void rs_end(u32 tok, u32 owner)
+{
+	u32 i, j, n = rs_n;
+	for (i = j = 0; i < n; i++)
+		if (tok ? rs_p[i].tok != tok : rs_p[i].owner != owner) {
+			u32 c;
+			rs_p[j].owner = rs_p[i].owner; rs_p[j].tok = rs_p[i].tok; rs_p[j].has = rs_p[i].has;
+			for (c = 0; c < RS_N; c++) rs_p[j].val[c] = rs_p[i].val[c];
+			j++;
 		}
-		puts_("[vecs] program record "); puts_(k); puts_(" (ENV:Records line "); dec_(r->line); puts_("): ");
-		dec_(rec_n); puts_(" settings at the takeover\n");
-		return;
+	if (j == n) return;
+	rs_n = (u8)j;
+	rs_apply();
+	puts_("[vecs] program record: a program ended, "); dec_(j); puts_(" with records running\n");
+}
+/* cart.S runcmd_hook, before RunCommand: args its command line; the token */
+COLD u32 rec_cmd_start(u32 args)
+{
+	char k[RC_KEY];
+	u32 t = this_task(), tok = 0, w = task_whd(t);
+	if (w) sav_hold(t);                              /* WHDLoad: memory for the save states (sav.c) */
+	if (rec_tab) {
+		rs_forbid(1);
+		if (rec_key(k, 0, t, args)) tok = rs_start(t, k, " settings at the command's start\n");
+		rs_forbid(0);
 	}
+	return tok ? tok : w ? RS_NONE : 0;
+}
+/* cart.S runcmd_hook, after RunCommand when rec_cmd_start gave a token (RS_NONE: WHDLoad without a record) */
+COLD void rec_cmd_end(u32 tok)
+{
+	sav_drop(this_task());
+	if (tok != RS_NONE) rec_end(tok);
+}
+/* cart.S addtask_hook, before AddTask: t the new task; the token */
+COLD u32 rec_task_start(u32 t)
+{
+	char k[RC_KEY];
+	u32 s, n = 0, tok = 0;
+	if (!vecs_ram_addr(t)) return 0;
+	if (task_whd(t)) sav_hold(t);                    /* WHDLoad from Workbench: its process (sav.c) */
+	if (!rec_tab) return 0;
+	rs_forbid(1);
+	s = *(volatile u32 *)(t + 10);
+	if (s && vecs_ram_addr(s)) {
+		while (n < 64 && *(volatile u8 *)(s + n)) n++;
+		if (put_key(k, (const volatile u8 *)s, n)) tok = rs_start(t, k, " settings at the task's start\n");
+	}
+	rs_forbid(0);
+	return tok;
+}
+/* cart.S runcmd_hook after RunCommand, addtask_hook when AddTask failed */
+COLD void rec_end(u32 tok)
+{
+	rs_forbid(1);
+	rs_end(tok, 0);
+	rs_forbid(0);
+}
+/* cart.S remtask_hook, before RemTask: t the task (0: the running one) */
+COLD void rec_task_end(u32 t)
+{
+	sav_drop(t ? t : this_task());
+	if (!rs_n) return;
+	rs_forbid(1);
+	rs_end(0, t ? t : this_task());
+	rs_forbid(0);
+}
+extern void addtask_hook(void), remtask_hook(void), runcmd_hook(void);
+extern u32 addtask_orig, remtask_orig, runcmd_orig;
+/* cart.S addlib_hook, after AddLibrary, and rec_hook: dos.library's RunCommand */
+COLD void rec_newlib(u32 lib)
+{
+	u32 r[6], s;
+	if (!lib || lib == rs_dos || !(s = *(volatile u32 *)(lib + 10)) || !is_w((const volatile u8 *)s, "dos.library") || *(volatile u8 *)(s + 11))
+		return;
+	rs_forbid(1);
+	r[0] = (u32)runcmd_hook; r[2] = (u32)-504; r[3] = lib;
+	runcmd_orig = lvo_call(*(volatile u32 *)4, -420, r);                            /* SetFunction */
+	lvo_call(*(volatile u32 *)4, -636, r);                                          /* CacheClearU */
+	rs_dos = lib;
+	rs_forbid(0);
+	puts_("[vecs] program records: dos RunCommand patched\n");
+}
+/* vecs_init: exec AddTask and RemTask, and dos RunCommand when dos.library is there already */
+COLD void rec_hook(void)
+{
+	static const char name[] = "dos.library";
+	u32 eb = *(volatile u32 *)4, r[6];
+	rs_forbid(1);
+	r[3] = eb;
+	r[0] = (u32)addtask_hook; r[2] = (u32)-282; addtask_orig = lvo_call(eb, -420, r);
+	r[0] = (u32)remtask_hook; r[2] = (u32)-288; remtask_orig = lvo_call(eb, -420, r);
+	lvo_call(eb, -636, r);
+	r[2] = eb + 378; r[3] = (u32)name;                                              /* FindName(&LibList, name) */
+	rec_newlib(lvo_call(eb, -276, r));
+	rs_forbid(0);
+	puts_("[vecs] program records: exec AddTask and RemTask patched\n");
 }
 
 void vbr_init(void)

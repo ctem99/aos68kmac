@@ -185,6 +185,23 @@ cb_PsMove:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	move.l	ps_back, -(%sp)
 	rts
+/* The sprite entries (card.c spr_op, op 0-3): every register kept. */
+	.globl	cb_SetSprite, cb_SetSpritePos, cb_SetSpriteImage, cb_SetSpriteColor
+	.macro	SPR name, op
+\name:
+	movem.l	%d0-%d7/%a0-%a6, -(%sp)
+	move.l	%sp, %d0
+	move.l	#\op, -(%sp)
+	move.l	%d0, -(%sp)
+	jbsr	spr_op
+	addq.l	#8, %sp
+	movem.l	(%sp)+, %d0-%d7/%a0-%a6
+	rts
+	.endm
+	SPR	cb_SetSprite, 0
+	SPR	cb_SetSpritePos, 1
+	SPR	cb_SetSpriteImage, 2
+	SPR	cb_SetSpriteColor, 3
 /* void ps_copy(u8 *d, s32 dbpr, const u8 *s, s32 sbpr, u32 n, s32 h) (card.c ps_move): h rows of n bytes,
  * n up to 259; each row as up to 3 bytes to the first longword boundary of the first row's d, longwords,
  * up to 3 bytes, through jumps into the unrolled moves (entry points worked out once for all rows) */
@@ -236,6 +253,19 @@ ps_copy:
 	add.l	%d2, %a1
 	dbra	%d4, 2b
 9:	movem.l	(%sp)+, %d2-%d4/%a2-%a4
+	rts
+/* rtg.library's width compare before it shows a bitmap, hunk 4 + $12A72 (card.c patch_fit): a2 BitMapExtra,
+ * d1.w the width it asks for, d0 free (loaded anew after the BNE.S that follows); Z set: the board memory is
+ * kept (card.c width_fit). All other registers are kept. */
+	.globl	cb_WidthFit
+cb_WidthFit:
+	movem.l	%d1/%a0-%a1, -(%sp)
+	move.l	%d1, -(%sp)
+	move.l	%a2, -(%sp)
+	jbsr	width_fit
+	addq.l	#8, %sp
+	movem.l	(%sp)+, %d1/%a0-%a1
+	tst.l	%d0
 	rts
 	.globl	call_regs
 call_regs:				/* u32 call_regs(void *fn, struct regs *r): fn with the registers of r, its d0 */

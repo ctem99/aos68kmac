@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""kssites.py: the Kickstart 40.063 write sites to plain custom registers that cart/vecs.c patch_plain rewrites to the
+"""kssites.py: the Kickstart write sites to plain custom registers that cart/vecs.c patch_plain rewrites to the
 cells' writable alias $DFE000 (analysis/gap-plan.md G4), and the write sites to the custom page that vecs.c ks_aline makes
 Line-A sites (G5b). mkimage.py calls tables() at image time on the ROM it is given and puts the tables in the
 cartridge's ROM data (vecs.c struct ks_data); the command line prints them as C tables for reading.
 
 usage: python3 -I tests/kssites.py [--rom cart/ks.rom] [-o kssites.h] [--list | --check]
-  --rom   the Kickstart image (cart/ks.rom, Kickstart 40.063)
+  --rom   the Kickstart image (cart/ks.rom: Kickstart 40.063, 40.068 A1200 or A4000)
   -o      the C tables to write (default: standard output)
   --list  the sites as text instead of the header (kind abs, d16 or al)
   --check the sites made a second time with m68k-elf-objdump 2.47 in place of tests/m68kdis.py: the header and the
           list identical, and at every address either run decoded the same length, mnemonic and operands
-Another ROM (the AROS ROM) has no sites: tables() gives empty tables, -o C tables with none.
+The ROMs with tables, chosen by the image's sha256 (TABLES): Kickstart 40.063, 40.068 A1200 and A4000 (the same code at other
+addresses, analysis/kickstart-compare.md appendix B). Another ROM (the AROS ROM) has no sites: tables() gives empty
+tables, -o C tables with none.
 
 A plain register is one that custom_write (cart/chip.c) only stores: its cell is the whole write, so a write through
 the alias $DFE000 does what the trapped write does, with no trap. The set here is the complement of custom_write's
@@ -33,13 +35,14 @@ Not taken: an opcode word that is the last word of a page (aline_site refuses it
 and every site in a module that cart/devices/romdev.c hides (its hidden[] names; from the RomTag to its rt_EndSkip): its
 code never runs, and the pages wholly inside it read zeros once they are fast RAM (vecs.c give_pages).
 The disassembly is tests/m68kdis.py (Python, what m68k-elf-objdump -D prints); only --check runs objdump."""
-import argparse, os, re, subprocess, sys
+import argparse, hashlib, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import m68kdis
 
 BASE = 0x00F80000
 SIDE = {0x024, 0x030, 0x032, 0x034, 0x058, 0x05A, 0x05E, 0x096, 0x09A, 0x09C, 0x09E,
         0x0A6, 0x0B6, 0x0C6, 0x0D6, 0x0A8, 0x0B8, 0x0C8, 0x0D8, 0x0AA, 0x0BA, 0x0CA, 0x0DA, 0x1DC}
+# Kickstart 40.063's tables.
 # the "lea $DFF000,An" whose regions are rewritten, as read in the disassembly (graphics.library unless named)
 REGIONS = {
     0xF862AA: 'blitter setup (BltClear)', 0xF863EE: 'line draw, shares code with F864D4 (A0 set in both)',
@@ -68,6 +71,58 @@ AL_ROOTS = {
 AL_FRAME = (0xF8DC84, 0xF8DF8C, 0xF8DC98)
 for _a in (0xF8DCD2, 0xF8DDE4, 0xF8DDEC, 0xF8DE20, 0xF8DE3E, 0xF8DE6C, 0xF8DE9C, 0xF8DF14, 0xF8DF64, 0xF8DF6C):
     AL_ROOTS[_a] = ('a0', 'movea.l -20(a5),a0 in the display setup at $F8DC84')
+# Kickstart 40.068 A1200's tables: 40.063's addresses carried through the alignment (analysis/kickstart-compare.md
+# appendix B, tools/romcmp/kssmap.py), each read again in this ROM's disassembly: the same instructions and comments.
+# Not taken, as in 40.063: exec's cold start and alert path (F80174, F80408: unchanged); sites of the site log left:
+# F9B8EA-F9B956 (A4 from $F9B980), F8D538/F8D53E, F8D67C (A0 from a structure).
+REGIONS_A1200 = {
+    0xF86A22: 'blitter setup (BltClear)', 0xF86B66: 'line draw, shares code with F86C4C (A0 set in both)',
+    0xF86C4C: 'line draw', 0xF87584: 'blitter', 0xF8765C: 'blitter', 0xF87800: 'rectangle fill',
+    0xF87900: 'blitter; A0 kept on the stack around the calls in its loops (move.l a0,-(sp) / move.l (sp)+,a0)',
+    0xF887B8: 'blitter, sites before the calls', 0xF8F696: 'vertical blank server (beam registers, COP2LC), sites before A0 becomes a list pointer',
+    0xF9B542: 'blitter', 0xF9B5FA: 'blitter', 0xF9BA48: 'blitter (A4); the branches in end at its RTS',
+    0xF9BB4A: 'blitter (A4)', 0xF9BC36: 'blitter (A4)', 0xF9BC9C: 'blitter (A4)',
+}
+CALLS_A1200 = {0xF9B9C0: 'bsr $F9BC32 (A4)', 0xF9BABA: 'bsr $F9BC98 (A4)', 0xF9BBD2: 'bsr $F9BC32 (A4)', 0xF9BC04: 'bsr $F9BC98 (A4)'}
+AL_ROOTS_A1200 = {
+    0xF8B6A8: ('a3', 'sprite setup: lea $DFF000,a3, then SPRxPOS/SPRxCTL through a3 stepping by 8'),
+    0xF9B896: ('a4', 'blitter: A4 from $F9B980, which returns without setting it when its allocation fails'),
+}
+AL_FRAME_A1200 = (0xF8D398, 0xF8D6A0, 0xF8D3AC)
+for _a in (0xF8D3E6, 0xF8D4F8, 0xF8D500, 0xF8D534, 0xF8D552, 0xF8D580, 0xF8D5B0, 0xF8D628, 0xF8D678, 0xF8D680):
+    AL_ROOTS_A1200[_a] = ('a0', 'movea.l -20(a5),a0 in the display setup at $F8D398')
+# Kickstart 40.068 A4000's tables: the same, carried through the alignment (analysis/kickstart-compare.md appendix B,
+# tools/romcmp/kssmap.py), each read again in this ROM's disassembly: the same instructions and comments (the bsr in
+# the region at FA6E58 calls the same subroutine as 40.063's, 8 bytes nearer: FA7F88, A1200 F88A30). Not taken, as in
+# 40.063: exec's cold start and alert path (F80118, F803E2); sites of the site log left: FBAE42-FBAEAE (A4 from
+# $FBAED8), FACA90/FACA96, FACBD4 (A0 from a structure). card.resource is absent from this ROM (its two Line-A sites).
+REGIONS_A4000 = {
+    0xFA5F7A: 'blitter setup (BltClear)', 0xFA60BE: 'line draw, shares code with FA61A4 (A0 set in both)',
+    0xFA61A4: 'line draw', 0xFA6ADC: 'blitter', 0xFA6BB4: 'blitter', 0xFA6D58: 'rectangle fill',
+    0xFA6E58: 'blitter; A0 kept on the stack around the calls in its loops (move.l a0,-(sp) / move.l (sp)+,a0)',
+    0xFA7D10: 'blitter, sites before the calls', 0xFAEBEE: 'vertical blank server (beam registers, COP2LC), sites before A0 becomes a list pointer',
+    0xFBAA9A: 'blitter', 0xFBAB52: 'blitter', 0xFBAFA0: 'blitter (A4); the branches in end at its RTS',
+    0xFBB0A2: 'blitter (A4)', 0xFBB18E: 'blitter (A4)', 0xFBB1F4: 'blitter (A4)',
+}
+CALLS_A4000 = {0xFBAF18: 'bsr $FBB18A (A4)', 0xFBB012: 'bsr $FBB1F0 (A4)', 0xFBB12A: 'bsr $FBB18A (A4)', 0xFBB15C: 'bsr $FBB1F0 (A4)'}
+AL_ROOTS_A4000 = {
+    0xFAAC00: ('a3', 'sprite setup: lea $DFF000,a3, then SPRxPOS/SPRxCTL through a3 stepping by 8'),
+    0xFBADEE: ('a4', 'blitter: A4 from $FBAED8, which returns without setting it when its allocation fails'),
+}
+AL_FRAME_A4000 = (0xFAC8F0, 0xFACBF8, 0xFAC904)
+for _a in (0xFAC93E, 0xFACA50, 0xFACA58, 0xFACA8C, 0xFACAAA, 0xFACAD8, 0xFACB08, 0xFACB80, 0xFACBD0, 0xFACBD8):
+    AL_ROOTS_A4000[_a] = ('a0', 'movea.l -20(a5),a0 in the display setup at $FAC8F0')
+# The ROMs with tables, by the sha256 of the 512K image: (name, REGIONS, CALLS, AL_ROOTS, AL_FRAME, OPERANDS). OPERANDS:
+# a word that the branch-word check below reads as a branch into a region but that is an operand of the instruction at
+# the address given, as read in the disassembly (checked at each run): A1200 $F9499C, the low word $6800 of
+# "jsr $F96800" at $F94998, not a bvc.w into the region at $F9BB4A (analysis/kickstart-compare.md section 6)
+TABLES = {
+    '8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee': ('Kickstart 40.063', REGIONS, CALLS, AL_ROOTS, AL_FRAME, {}),
+    '6d43840d4099a74170ea0f0425b6257c3891ebcaa39c4d1840075a9ab22b5707':
+        ('Kickstart 40.068 A1200', REGIONS_A1200, CALLS_A1200, AL_ROOTS_A1200, AL_FRAME_A1200, {0xF9499C: 0xF94998}),
+    '71236ed62c85394a3ad7d0d8d65405bac7a10083e06ba6b82120dacc7a00fe9a':
+        ('Kickstart 40.068 A4000', REGIONS_A4000, CALLS_A4000, AL_ROOTS_A4000, AL_FRAME_A4000, {}),
+}
 LINE = re.compile(r'^\s*([0-9a-f]+):\t([0-9a-f ]+?)\s*\t(\S+)\s*(.*)$')
 CC = ('cc', 'cs', 'eq', 'ne', 'ge', 'gt', 'le', 'lt', 'hi', 'ls', 'mi', 'pl', 'vc', 'vs')
 
@@ -353,15 +408,16 @@ def hidden(rom):
     return out
 
 
-def is_40063(rom):
-    return len(rom) == 0x80000 and rom[12:16] == bytes([0, 0x28, 0, 0x3F])
+def table(rom):
+    """the ROM's tables (TABLES), None for a ROM without them"""
+    return TABLES.get(hashlib.sha256(rom).hexdigest())
 
 
 def tables(rom):
     """the tables as data (mkimage.py rom_data): (sites, checksum longword, ks_site bytes, Line-A sites, KS_AL_SUM, ks_al
-    bytes) in the encoding of the header generate() writes; for another ROM than Kickstart 40.063 none: N 0 and sums 0,
-    which no 40.063 image has, so vecs.c patch_plain and ks_aline change nothing"""
-    if not is_40063(rom): return 0, 0, b'', 0, 0, b''
+    bytes) in the encoding of the header generate() writes; for a ROM without tables (TABLES) none: N 0 and sums 0, which
+    no image with tables has, so vecs.c patch_plain and ks_aline change nothing"""
+    if not table(rom): return 0, 0, b'', 0, 0, b''
     d = generate(rom, None)[2]
     return d.n_sites, d.site_sum, d.site_enc, d.n_al, d.al_sum, d.al_enc
 
@@ -374,14 +430,14 @@ def main():
     ap.add_argument('--check', action='store_true')
     a = ap.parse_args()
     rom = open(a.rom, 'rb').read()
-    if not is_40063(rom):
-        if a.list or not a.o: raise SystemExit('kssites: not Kickstart 40.063 (version 40, revision 63 at $F8000C)')
-        # another ROM (the AROS ROM): no sites; patch_plain and ks_aline change nothing (N 0, sums that no 40.063
-        # image has)
-        open(a.o, 'w').write('/* Generated by tests/kssites.py: cart/ks.rom is not Kickstart 40.063, no sites. */\n'
+    if not table(rom):
+        if a.list or not a.o: raise SystemExit('kssites: not a ROM with tables (Kickstart 40.063, 40.068 A1200 and A4000: TABLES, by sha256)')
+        # another ROM (the AROS ROM): no sites; patch_plain and ks_aline change nothing (N 0, sums that no image with
+        # tables has)
+        open(a.o, 'w').write('/* Generated by tests/kssites.py: cart/ks.rom is not a ROM with tables, no sites. */\n'
                              '#define KS_SITE_N   0\n#define KS_SITE_SUM 0x00000000u\nstatic const u8 ks_site[1] = { 0 };\n'
                              '#define KS_AL_N   0\n#define KS_AL_SUM 0x00000000u\nstatic const u8 ks_al[1] = { 0 };\n')
-        print('kssites: not Kickstart 40.063, no sites -> %s' % a.o)
+        print('kssites: not a ROM with tables, no sites -> %s' % a.o)
         return
     if a.check: return check(rom, a.rom)
     header, listed, d = generate(rom, a.rom)
@@ -418,8 +474,12 @@ def check(rom, path):
 
 
 def generate(rom, path, cls=Dis):
-    """the header and the list for Kickstart 40.063, and the Dis that decoded them"""
+    """the header and the list for a ROM with tables (TABLES), and the Dis that decoded them"""
+    name, REGIONS, CALLS, AL_ROOTS, AL_FRAME, OPERANDS = table(rom)
     d, seen, sites, roots = cls(rom, path), {}, {}, []
+    for w, at in OPERANDS.items():
+        i = d.get(at)
+        if not i or not at < w < at + i[0]: raise SystemExit('kssites: $%X is no operand of an instruction at $%X' % (w, at))
     for lea in REGIONS:
         i = d.get(lea)
         if not i or i[1] != 'lea' or not i[2].startswith('0xdff000,'): raise SystemExit('kssites: no lea $DFF000 at $%X' % lea)
@@ -442,7 +502,7 @@ def generate(rom, path, cls=Dis):
     for root, start, An, S, kills in walked:
         for x in sorted(S - {start}):
             for p in bw.get(x, []):
-                if p not in inner[An] and p not in covered and region(d, x, An, seen)[0]:
+                if p not in inner[An] and p not in covered and p not in OPERANDS and region(d, x, An, seen)[0]:
                     raise SystemExit('kssites: region $%X: the word at $%X leads to $%X, before a site' % (root, p, x))
             for p in range(x - 10, x, 2):              # an instruction that ends at x and goes on into it
                 i = d.get(p)
@@ -479,19 +539,20 @@ def generate(rom, path, cls=Dis):
     enc, prev = [], BASE
     for w in order:
         k = (w - prev) // 2
-        assert 2 <= k < 0x10000, hex(w)
+        assert 2 <= k < 0x1000000, hex(w)
         lg = sites[w][1][-1] == 'l'
-        enc += [k * 2 + lg] if k < 128 else [lg, k >> 8, k & 0xFF]
+        enc += [k * 2 + lg] if k < 128 else [lg, k >> 8, k & 0xFF] if k < 0x10000 else [2 + lg, k >> 16, k >> 8 & 0xFF, k & 0xFF]
         prev = w
     rows = lambda v, fmt, per: ',\n'.join('\t' + ', '.join(fmt % x for x in v[i:i + per]) for i in range(0, len(v), per))
-    text = ('/* Generated by tests/kssites.py from cart/ks.rom (Kickstart 40.063): the write sites to plain custom registers\n'
+    text = ('/* Generated by tests/kssites.py from cart/ks.rom (%s): the write sites to plain custom registers\n'
             ' * (analysis/gap-plan.md G4), %d of them (%d abs.l, %d d16(An)), for vecs.c patch_plain. ks_site: per site, in\n'
             ' * address order, the distance in words from the site before (the first from $F80000) to the instruction\'s last\n'
             ' * word, the one rewritten (the address\'s low word, or the displacement), and whether it writes a long: one byte\n'
-            ' * distance * 2 + long below 128 words, else the byte long and the distance in two bytes. KS_SITE_SUM: the image\'s\n'
+            ' * distance * 2 + long below 128 words, else the byte long and the distance in two bytes (from 65536 words the byte\n'
+            ' * 2 + long and the distance in three bytes: 40.068 A4000\'s first site). KS_SITE_SUM: the image\'s\n'
             ' * checksum longword ($FFFFE8). */\n'
             '#define KS_SITE_N   %d\n#define KS_SITE_SUM 0x%08Xu\n'
-            'static const u8 ks_site[%d] = {\n%s\n};\n') % (
+            'static const u8 ks_site[%d] = {\n%s\n};\n') % (name,
         len(order), sum(1 for w in order if sites[w][3] == 'abs'), sum(1 for w in order if sites[w][3] == 'd16'),
         len(order), int.from_bytes(rom[0x7FFE8:0x7FFEC], 'big'), len(enc), rows(enc, '0x%02X', 16))
     d.site_sum, d.site_enc = int.from_bytes(rom[0x7FFE8:0x7FFEC], 'big'), bytes(enc)

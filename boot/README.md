@@ -61,6 +61,8 @@ how a compile rule is written).
     make RELEASE=1 single AMIGA_PART=<hdf>        # out/release/HD0_512-single.hda
     make RELEASE=1 scan                           # trace scan of out/release again
     make RELEASE=1 cd CD_ADFS=<drawer>            # install CD: docs/install.md "Install CD"
+    make RELEASE=1 parts && python3 -I ../aosmac/aosmac.py build --kickstart <rom> --hdf <hdf> [--p96 <archive>]
+                                                  # one image from the user's files: docs/release.md "Image tool"
 
 A release build scans what it produces; a hit fails the build (docs/release.md).
 
@@ -89,6 +91,6 @@ A release build scans what it produces; a hit fails the build (docs/release.md).
 | docs/drives.md | disk image files as hard disks, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
 | docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, SLIP, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
 | docs/install.md | install CD layout (mkcd.py), installer, OS 3.9 | mkcd.py, amiga/installer.c |
-| docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py |
+| docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log, network console | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py, netlog.py |
 | docs/tests.md | test suite and its tests, qemu build and patches, layout test, model test bed, build checks, bench command | tests/, a new test, a failing test |
 | docs/release.md | -DRELEASE, trace scan, releases | a release, tests/scan.py and its lists |

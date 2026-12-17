@@ -350,3 +350,11 @@ static const struct dx_ent dx_paula[] = {
 	DX_V(D_PAULA_LEVEL, paula_level, DG_PAULA),
 };
 const struct dx_part dx_part_paula = { dx_paula, DX_N(dx_paula) };
+
+/* save states (sav.c; docs/cartridge.md "Save states"): the channels (DMA place and fraction, period, volume, the
+ * manual-mode queue's indices), their word queues, the mixer's clock against the wall clock and the output filters */
+const struct sv_ent sv_paula[] = {
+	{ 0x60, SVF_LIVE, sizeof pc, pc }, { 0x61, 0, sizeof mq_buf, mq_buf }, { 0x62, SVF_LIVE, sizeof lag, &lag },
+	{ 0x63, SVF_LIVE, sizeof wall_acc, &wall_acc }, { 0x64, SVF_LIVE, sizeof f1, f1 }, { 0x65, SVF_LIVE, sizeof fx, fx },
+	{ 0x66, SVF_LIVE, sizeof fy, fy }, { 0 }
+};

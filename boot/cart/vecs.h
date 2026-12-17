@@ -20,6 +20,7 @@ extern volatile u16 *cw;          /* write window: $DFF000, or the writable alia
 extern volatile u8 *ciaa_p, *ciab_p;
 void cia_write(int b, u32 reg, u8 v);
 void cia_icr_read(int b);
+extern u8 beam_rd;                             /* vecs.c: the beam position read on VBR 0 since the last render (chip.c) */
 extern u8 tod_lat[2];                          /* vecs.c: the TOD read latch of CIA b is set (chip.c traps the page's reads) */
 void tod_hi(int b), tod_free(int b);           /* vecs.c: a read of TODHI (before it) or of TODLO (after it) */
 
@@ -60,7 +61,15 @@ extern u16 *spr_sv;                 /* the sprites' line, in exec memory (vecs.c
 void spr_frame(const u16 *r, int wb);
 void spr_move(u16 reg, u16 v);
 int spr_dma(int y, int on);
+extern int spr_dnx, spr_dm, spr_don;   /* spr_dma: up to line spr_dnx (DMA on as spr_don) the armed sprites stay spr_dm */
+#define spr_dmaq(y, on) ((int)(y) < spr_dnx && (on) == spr_don ? spr_dm : spr_dma((int)(y), (on)))
+extern int spr_cqn;                  /* sprite.c Collisions on demand: lines kept for the next CLXDAT read (bytes; 0: none) */
+int spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u16 clx, int eshr);
+void spr_late(void);
 u32 spr_sig(int m);
+#define SPR_PGN 16                       /* sprite.c spr_pg: pages the sprite DMA read in a frame, at most */
+extern u16 spr_pg[SPR_PGN];          /* their page numbers (address >> 12, within the chip RAM size), for idle frames (vecs.c) */
+extern int spr_pgn;                  /* their number; SPR_PGN + 1: more */
 int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int pw, u16 con2, u16 con4, u16 clx, u16 clx2,
                int dpf, u8 bplam, int col, u16 *px, u8 *pc, int max);
 void spr_bplcol(const u8 *L, int w, u8 bplam, u16 clx, u16 clx2, int step);
@@ -124,15 +133,19 @@ void low_open(void);                             /* chip.c: page 0 writable (the
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
 /* chip.c: the M-bit collector (analysis/possibilities.md CN8): users (bits of a byte per page) over regions, in exec
  * memory (vecs.c mb_alloc); mb_take: the pages of [lo, hi) written since user id took them last */
-enum { MBU_RND, MBU_DX, MBU_RTG };               /* renderer, diagnostic table (chip_mod_pages), rtg_shadow; 3-7 free */
+enum { MBU_RND, MBU_DX, MBU_RTG, MBU_COP, MBU_SPR, MBU_SAV };   /* renderer, diagnostic table (chip_mod_pages), rtg_shadow,
+                                                       * copper list reuse, idle frames (sprite pages), save states
+                                                       * (sav.c); 6-7 free */
 #define MB_REGIONS 2                             /* chip RAM with its mirrors below 2 MB; Picasso96 board memory in RAM */
+struct mb_reg { u32 lo, n; u8 *b; };             /* pages [lo, lo + n * 4096), a byte each; n 0: none */
 struct mb_set {
 	u32 cend;                                    /* r[0] (chip RAM, from 0) ends here: n * 4096 */
-	struct { u32 lo, n; u8 *b; } r[MB_REGIONS];  /* pages [lo, lo + n * 4096), a byte each; n 0: none */
+	struct mb_reg r[MB_REGIONS];
 	volatile u32 **pt;                           /* chip RAM: the descriptor of each 256 KB's first page (chip.c mb_tables) */
 };
 void mb_tables(struct mb_set *s);                /* chip.c: fills s->pt (cend >> 18 entries) */
 extern struct mb_set *mb_set;                    /* 0: none (before mb_alloc, or no memory) */
+extern struct mb_reg mb_xr;                      /* chip.c: a region of the cartridge's (sav.c: fast RAM during a takeover) */
 u32 mb_take(u32 id, u32 lo, u32 hi, u32 *bm);
 extern u32 mbit_self;                            /* chip.c: M bit self-check at the start, 1 right */
 void crash_super(void (*fn)(void));              /* crash.c: fn in supervisor mode at IPL 7 (exec Supervisor) */
@@ -141,6 +154,17 @@ extern u8 vbr_virt0;                             /* vbr.c: a program runs on the
 extern volatile u32 *vbr_os;
 int vbr_whd_enter(u32 anchor);                   /* vbr.c: WHDLoad's MOVEC VBR rerouted, VBR 0 virtual */
 void rec_take(int on, u32 anchor);               /* vbr.c: program records at the takeover (1) and the return (0) */
+/* save states under WHDLoad (sav.c; docs/cartridge.md "Save states"): a part of the state the port keeps beside the
+ * cells, in a table per file (sv_vecs, sv_paula; sav.c sv_chip) ending with id 0; SVF_LIVE: it changes with time alone */
+struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
+#define SVF_LIVE 1
+extern const struct sv_ent sv_vecs[], sv_paula[];
+extern volatile u8 sav_req;                      /* adb.c: the save key */
+void sav_base(void), sav_end(void);              /* vbr.c: the takeover, the return */
+void sav_hold(u32 task), sav_drop(u32 task);    /* vbr.c: WHDLoad's start and end (its task) */
+void own_add(u32 lo, u32 size);                  /* vecs.c exec_alloc: exec memory the cartridge keeps, in no state */
+void rec_hook(void);                             /* vbr.c: program records at a program's start under the OS */
+void joy_set(int on);                            /* adb.c: the joystick layer on or off */
 extern u8 rec_on;                                /* vbr.c: a takeover is going on */
 void chip_live(int set);                         /* vecs.c: chip set changed while programs run (program records) */
 int vbr_whd_patch(u32 anchor);
@@ -161,7 +185,7 @@ extern u32 cpu_attn_real, cc_allow, cc_orig;
 extern const u8 cpu_cache_default[7];
 void cc_hook(void);
 
-#define BLOG_SIZE 32768                 /* RAM log ring (vecs.c blog_put, bootlog.c), power of 2; must match cart/link.ld */
+#define BLOG_SIZE 32768                 /* RAM log ring (vecs.c blog_put, bootlog.c), power of 2; must match cart/link.ld BLOG_RING (0, no ring, in RELEASE=1) */
 /* Debug console (vecs.c). RELEASE: each call reduces to the evaluation of its arguments, so no log
  * text reaches the binary. */
 #ifdef RELEASE

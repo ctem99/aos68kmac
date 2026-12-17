@@ -66,7 +66,7 @@ PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootm
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
-	$(SCAN) $(PARTS) $(O)/p96/Mac.card $(O)/macfs/MacFileSystem
+	$(SCAN) $(PARTS) $(O)/p96/Mac.card $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso
 .PHONY: parts
 
 $(O):
@@ -164,10 +164,10 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
 # fontgen.py), the same with any ROM (tests/romfree.py)
 ROMDATA = tests/kssites.py tests/m68kdis.py fontgen.py cart/devices/romdev.c
 # the cartridge's objects in link order; each one's flags after $(CFLAGS) in CF (deps.mk)
-CARTOBJ = cart.o vecs.o chip.o sprite.o paula.o scsi.o adb.o vbr.o m68k.o akiko.o crash.o $(DEVOBJ)
+CARTOBJ = cart.o vecs.o chip.o sprite.o paula.o scsi.o adb.o vbr.o sav.o m68k.o akiko.o crash.o $(DEVOBJ)
 $(O)/vecs.o: CF = $(CHIPFLAGS)
 $(O)/chip.o: CF = $(CHIPFLAGS)
-$(O)/crash.o $(O)/romdev.o $(O)/battclock.o $(O)/fd_adf.o: CF = -Os
+$(O)/crash.o $(O)/romdev.o $(O)/battclock.o $(O)/fd_adf.o $(O)/sav.o: CF = -Os
 $(O)/romtags.o $(O)/selftest.o $(O)/fd_drive.o $(O)/fd_td.o: CF = $(DEVFLAGS)
 $(O)/bm_stub.o: CF = $(CHIPFLAGS) $(BMFLAGS)
 $(O)/bootlog.o: CF = -fomit-frame-pointer
@@ -192,8 +192,8 @@ $(O)/fd_adf.o: cart/floppy/adffile.c $(O)/fd_adf.o.cmd | $(O)
 $(O)/fd_tag.o: cart/floppy/fd_tag.S $(O)/fd_tag.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
 $(O)/cart.bin: $(addprefix $(O)/,$(CARTOBJ)) cart/link.ld
-	cd $(O) && $(LD) -T $(CURDIR)/cart/link.ld -o cart.elf $(CARTOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
-	$(CHKBIN) --fpu --allow m16_lines:MOVE16,m16_fill:MOVE16 $(O)/cart.elf
+	cd $(O) && $(LD) $(if $(filter 1,$(RELEASE)),--defsym BLOG_RING=0) -T $(CURDIR)/cart/link.ld -o cart.elf $(CARTOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) --fpu --allow m16_lines:MOVE16,m16_fill:MOVE16,sav_fpu:FPU $(O)/cart.elf
 	$(OBJCOPY) -O binary -j .cart $(O)/cart.elf $@
 	@echo "cartridge: $$(( 0x$$(m68k-elf-nm $(O)/cart.elf | awk '/ cart_room$$/ {print $$1}') )) bytes free before the pages at \$$BFF000 and vbr_tab reach \$$F4DC00 (cart/link.ld cart_room)"
 
@@ -233,7 +233,7 @@ $(O)/vecs.elf: $(O)/cart.bin cart/link_kernel.ld $(KSROM) $(KSEXT) $(KSSEL) mkim
 	$(PY) mkimage.py --romdata $(KSROM) $(O)/romdata.bin $(KSEXTARG)
 	cd $(O) && $(OBJCOPY) -I binary -O elf32-m68k -B m68k ks.rom ks.o && \
 	  $(OBJCOPY) -I binary -O elf32-m68k -B m68k romdata.bin romdata.o && \
-	  $(LD) -T $(CURDIR)/cart/link_kernel.ld -o vecs.elf $(CARTOBJ) romdata.o ks.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	  $(LD) $(if $(filter 1,$(RELEASE)),--defsym BLOG_RING=0) -T $(CURDIR)/cart/link_kernel.ld -o vecs.elf $(CARTOBJ) romdata.o ks.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 
 # hardware test (hwtest/, docs/diagnostics.md "Hardware test"): linked at 0, relocated and started by stage 2 when D
 # or F is held at the Mac startup; placed after the payload in the AOS31_Payload partition (mkimage.py); its font
@@ -326,7 +326,7 @@ release: all p96 macfs
 	$(MAKE) scan
 scan:
 	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
-	  $(wildcard $(O)/macfs/MacFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
+	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 
 # Test suite (tests/run.py; docs/tests.md "Test suite"): make test TEST_HDF=<Workbench 3.1 + Picasso96 2.0 hdf>
@@ -383,6 +383,17 @@ out/shrtest: bench/shrtest.c bench/mkhunk.py stage2.ld out/shrtest.cmd | out
 	$(PY) bench/mkhunk.py out/shrtest.bin $@
 .PHONY: shrtest
 
+# bench/shrgfx: a super-hires screen through intuition and graphics.library (SetRGB4 pens) on the ECS chip set;
+# NDK v40 headers for the structures, one HUNK_CODE with RELOC32 (p96/elf2hunk.py); run by tests/run.py shrgfx
+shrgfx: out/shrgfx
+out/shrgfx: CF = $(BMFLAGS) -fno-auto-inc-dec
+out/shrgfx: bench/shrgfx.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/shrgfx.cmd | out
+	$(CCMD) $(DEP) -c bench/shrgfx.c -o out/shrgfx.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/shrgfx.elf out/shrgfx.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) out/shrgfx.elf
+	$(PY) p96/elf2hunk.py out/shrgfx.elf $@ > /dev/null
+.PHONY: shrgfx
+
 # bench/hwprobe: hardware probe and monitor (docs/diagnostics.md "Hardware probe"); several C files linked at 0,
 # one HUNK_CODE with RELOC32 (p96/elf2hunk.py). -fno-auto-inc-dec: m68k-elf-gcc 16.2 -O2 miscompiles
 # "move.b (a0)+,0(a0,a5.l)" byte copies (net/chkautoinc.py checks the output).
@@ -413,6 +424,18 @@ out/sertest: bench/sertest.c bench/mkhunk.py stage2.ld out/sertest.cmd | out
 	$(OBJCOPY) -O binary out/sertest.elf out/sertest.bin
 	$(PY) bench/mkhunk.py out/sertest.bin $@
 .PHONY: sertest
+
+# bench/serlink: the serial link over Wi-Fi (serial.device unit 0 and Paula's serial port as UDP through the
+# DaynaPORT) against bench/serlink_peer.py (test seriallink; same one-hunk build)
+serlink: out/serlink
+out/serlink: CF = -mpcrel -fomit-frame-pointer
+out/serlink: bench/serlink.c bench/mkhunk.py stage2.ld out/serlink.cmd | out
+	$(CCMD) $(DEP) -c bench/serlink.c -o out/serlink.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/serlink.elf out/serlink.o
+	$(CHKBIN) out/serlink.elf
+	$(OBJCOPY) -O binary out/serlink.elf out/serlink.bin
+	$(PY) bench/mkhunk.py out/serlink.bin $@
+.PHONY: serlink
 
 # bench/paulaser: Paula's serial port on the SCC (SERPER, SERDAT, SERDATR, TBE and RBF interrupts,
 # UARTBRK), remote-controlled by bench/paulaser_host.py over the modem port (same one-hunk build)
@@ -586,6 +609,16 @@ out/cputest: bench/cputest.c bench/mkhunk.py stage2.ld out/cputest.cmd | out
 	$(PY) bench/mkhunk.py out/cputest.bin $@
 .PHONY: cputest
 
+# bench/p96ptr: the pointer on an RTG Workbench, for tests/run.py p96sprite (run it from S:User-Startup)
+p96ptr: out/p96ptr
+out/p96ptr: CF = -mpcrel -fomit-frame-pointer
+out/p96ptr: bench/p96ptr.c bench/mkhunk.py stage2.ld out/p96ptr.cmd | out
+	$(CCMD) $(DEP) -c bench/p96ptr.c -o out/p96ptr.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/p96ptr.elf out/p96ptr.o
+	$(CHKBIN) out/p96ptr.elf
+	$(OBJCOPY) -O binary out/p96ptr.elf out/p96ptr.bin
+	$(PY) bench/mkhunk.py out/p96ptr.bin $@
+.PHONY: p96ptr
 # bench/p96swap: Picasso96 screens beyond the board memory (run it from S:User-Startup)
 p96swap: out/p96swap
 out/p96swap: CF = -mpcrel -fomit-frame-pointer
@@ -608,12 +641,13 @@ $(O)/Install: amiga/installer.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/In
 	$(SCAN) $@
 .PHONY: installer
 
-# Filesystem handler for Mac and CD volumes (macfs/, README.md "Filesystem handler"): out/macfs/MacFileSystem;
+# Filesystem handler for Mac and CD volumes (macfs/, README.md "Filesystem handler"): out/macfs/MacFileSystem with
+# its back ends MacFileSystem.hfsplus and MacFileSystem.iso;
 # install: python3 -I cdfs/install.py <hdf>. bench/fstest: its test program (random operations, tree
 # checksums, read timing through dos.library); "make -C macfs host": the host test tool out/macfs/host-<arch>/fstool
 macfs: out/fstest
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
-	$(SCAN) $(O)/macfs/MacFileSystem
+	$(SCAN) $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso
 out/fstest: CF = -fno-auto-inc-dec -fomit-frame-pointer
 out/fstest: bench/fstest.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/fstest.cmd | out
 	$(CCMD) $(DEP) -c bench/fstest.c -o out/fstest.o
@@ -650,7 +684,7 @@ out/hfscat_test: tests/hfscat_test.c drives/hfscat.h | out
 	cc -O2 -Wall -Wno-unused-function -o $@ tests/hfscat_test.c
 .PHONY: hfscat-test
 
-# bench/blitpat: the blitter's copy shapes (fast paths of cart/chip.c and the blits beside them) against a model of
+# bench/blitpat: the blitter's copy and D-only shapes (fast paths of cart/chip.c and the blits beside them) against a model of
 # the general loop; run by test blitcheck
 blitpat: out/blitpat
 out/blitpat: CF = -mpcrel -fomit-frame-pointer
@@ -674,6 +708,29 @@ out/wintest: bench/wintest.c bench/mkhunk.py stage2.ld out/wintest.cmd | out
 	$(PY) bench/mkhunk.py out/wintest.bin $@
 .PHONY: wintest
 
+# bench/rectest: the cells of the program records at a program's start under the OS (cart/vbr.c rec_cmd_start); NDK
+# v40 headers for the structures, one HUNK_CODE with RELOC32 (p96/elf2hunk.py); installed under several names by the
+# records test (tests/run.py t_records)
+rectest: out/rectest
+out/rectest: CF = $(BMFLAGS) -fno-auto-inc-dec
+out/rectest: bench/rectest.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/rectest.cmd | out
+	$(CCMD) $(DEP) -c bench/rectest.c -o out/rectest.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/rectest.elf out/rectest.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) out/rectest.elf
+	$(PY) p96/elf2hunk.py out/rectest.elf $@ > /dev/null
+.PHONY: rectest
+
+# bench/dispauto: Display Updates Automatic (cart/vecs.c render_cur) on a hires HAM8 screen, heavy and light frames;
+# run by tests/run.py dispauto
+dispauto: out/dispauto
+out/dispauto: CF = $(BMFLAGS) -fno-auto-inc-dec
+out/dispauto: bench/dispauto.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/dispauto.cmd | out
+	$(CCMD) $(DEP) -c bench/dispauto.c -o out/dispauto.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/dispauto.elf out/dispauto.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) out/dispauto.elf
+	$(PY) p96/elf2hunk.py out/dispauto.elf $@ > /dev/null
+.PHONY: dispauto
+
 # bench/vbrtest: the virtual VBR 0 of WHDLoad (cart/vbr.c); installed as C:WHDLoad on a test volume
 vbrtest: out/vbrtest
 out/vbrtest: CF = -mpcrel -fomit-frame-pointer
@@ -695,6 +752,26 @@ out/beamtest: bench/beamtest.c bench/mkhunk.py stage2.ld out/beamtest.cmd | out
 	$(OBJCOPY) -O binary out/beamtest.elf out/beamtest.bin
 	$(PY) bench/mkhunk.py out/beamtest.bin $@
 .PHONY: beamtest
+# bench/eclocktest: timer.device's E-clock called back to back against CIA-A TOD and the VIA1 ticks; run by tests/run.py eclock
+eclocktest: out/eclocktest
+out/eclocktest: CF = -mpcrel -fomit-frame-pointer
+out/eclocktest: bench/eclocktest.c bench/mkhunk.py stage2.ld out/eclocktest.cmd | out
+	$(CCMD) $(DEP) -c bench/eclocktest.c -o out/eclocktest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/eclocktest.elf out/eclocktest.o
+	$(CHKBIN) out/eclocktest.elf
+	$(OBJCOPY) -O binary out/eclocktest.elf out/eclocktest.bin
+	$(PY) bench/mkhunk.py out/eclocktest.bin $@
+.PHONY: eclocktest
+# bench/copdma: copper moves to the blitter and to Paula's audio registers (cart/vecs.c ci_apply); run by tests/run.py copdma
+copdma: out/copdma
+out/copdma: CF = -mpcrel -fomit-frame-pointer
+out/copdma: bench/copdma.c bench/mkhunk.py stage2.ld out/copdma.cmd | out
+	$(CCMD) $(DEP) -c bench/copdma.c -o out/copdma.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/copdma.elf out/copdma.o
+	$(CHKBIN) out/copdma.elf
+	$(OBJCOPY) -O binary out/copdma.elf out/copdma.bin
+	$(PY) bench/mkhunk.py out/copdma.bin $@
+.PHONY: copdma
 
 # bench/traptest: an instruction that traps twice in the write trap (cart/chip.c trace_one) on VBR 0;
 # run it from S:User-Startup (one-hunk build as crashtest)

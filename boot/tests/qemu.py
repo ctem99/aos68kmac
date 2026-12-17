@@ -14,6 +14,9 @@ MAC_ROM = os.environ.get('MAC_ROM', '/Volumes/osport/resources/dumps/oldworldmac
 PING = 0.3
 # the Mac's RAM in MB for every run (tests/run.py --mem); qemu's q800 starts the Mac ROM with 2^n MB
 MEM = int(os.environ.get('TEST_MEM', '64'))
+# chip RAM of every -kernel bench run in MB (tests/run.py --chip; 0: 2 MB): qemu -append chipram=<MB>, which
+# cart/vecs.c kernel_layout reads; added to a test's own -append
+CHIP = 0
 # runs in the background without a window unless QEMU_DISPLAY=cocoa (screendumps go through the monitor)
 DISPLAY = os.environ.get('QEMU_DISPLAY', 'none')
 # audio backend of a run without a WAV capture: none, so no run depends on the host's audio output. With
@@ -70,6 +73,10 @@ class Qemu:
         self.alog, self.blog = os.path.join(out, 'A.log'), os.path.join(out, 'B.log')
         for f in (self.alog, self.blog):
             if os.path.exists(f): os.remove(f)
+        args = list(args)
+        if CHIP and '-kernel' in args:
+            if '-append' in args: args[args.index('-append') + 1] += ' chipram=%d' % CHIP
+            else: args += ['-append', 'chipram=%d' % CHIP]
         self.sockdir = tempfile.mkdtemp(prefix='aosq', dir='/tmp' if os.path.isdir('/tmp') else None)
         sock = os.path.join(self.sockdir, 'm')
         cmd = [QEMU, '-M', 'q800', '-m', str(mem or MEM), '-display', DISPLAY, '-name', name]

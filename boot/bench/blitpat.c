@@ -1,5 +1,6 @@
-/* blitpat: the blitter's copy shapes against a model of the general loop (cart/chip.c blit_gen), for the fast paths
- * of plain copies (cart/chip.c fast_plan, analysis/possibilities.md CN1) and the blits next to them that the fast
+/* blitpat: the blitter's copy and fill shapes against a model of the general loop (cart/chip.c blit_gen), for the fast
+ * paths of plain copies and of D-only blits (cart/chip.c fast_plan, fill_plan, analysis/possibilities.md CN1) and the
+ * blits next to them that the fast
  * paths leave to the general loop. Each case fills 128 KB of chip RAM with a pattern of its own, copies it to a
  * second buffer, runs the blit (graphics.library OwnBlitter/WaitBlit; BLTSIZE, or BLTSIZV and BLTSIZH for a big
  * blit) and runs the model on the copy at the same offsets: the two buffers, the pointer cells ($DFF048-$DFF057:
@@ -8,7 +9,10 @@
  * the source: scrolls by rows and by a word) and against it (the general loop's one-word-late write shows); rows
  * of MOVE16 length at a line distance and off it, D on a long or a word boundary, odd widths, 1 x 1, more than 32
  * rows; D = B with channel A on; channel C on beside D = A; a source of zeros (BZERO); the same source and D; rows
- * of D that overlap each other (negative modulo); masks that are not $FFFF, a shift, a fill (general loop). Prints
+ * of D that overlap each other (negative modulo); masks that are not $FFFF, a shift, a fill (general loop). D only
+ * (A, B and C off): clears and fills of one to 100 words, ascending and descending, masks $FFFF and not, A and B
+ * shifts, B and C held, rows of MOVE16 length, D on a word, more than 32 rows, a big blit, and beside them rows that
+ * overlap (negative modulo) and fill mode (general loop). Prints
  * "[blitpat] case N differs: ..." per case that differs and "[blitpat] done: N cases, M differ" on the cartridge's
  * serial console (RTGINFO[8] puts_, RTGINFO[9] hex). Run from S:User-Startup (test blitcheck, tests/run.py). Built
  * by "make blitpat" (bench/), position independent, one hunk, no relocations. */
@@ -98,6 +102,19 @@ static const struct kase ks[] = {
 	{ 0x09F0, 0x000A, 60000, 0, 0, 40000, 0, 0, 0, 0, 20, 16, 0xFFFF, 0xFFFF, 0 },         /* 24 a fill */
 	{ 0x09F0, 0x0000, -40000, 0, 0, -20000, 0, 0, 0, 0, 1, 300, 0xFFFF, 0xFFFF, K_ZERO },  /* 25 zeros, a column */
 	{ 0x05CC, 0x0000, 0, 30000, 0, 29984, 0, 8, 0, 8, 40, 30, 0xFFFF, 0xFFFF, 0 },         /* 26 D = B, MOVE16 up */
+	{ 0x0100, 0x0000, 0, 0, 0, 1000, 0, 0, 0, 0, 20, 16, 0xFFFF, 0xFFFF, 0 },              /* 27 D only: clear, longs */
+	{ 0x01F0, 0x0000, 0, 0, 0, 2000, 0, 0, 0, 16, 64, 40, 0xFFFF, 0xFFFF, 0 },             /* 28 fill, MOVE16 rows */
+	{ 0x01F0, 0x0002, 0, 0, 0, 30000, 0, 0, 0, 10, 33, 40, 0x0FFF, 0xFFF0, 0 },            /* 29 descending, masks */
+	{ 0x31F0, 0x0000, 0, 0, 0, -3000, 0, 0, 0, 6, 7, 5, 0xF0F0, 0x0FF0, 0 },               /* 30 a shift, masks */
+	{ 0x01FF, 0x0000, 0, 0, 0, -20000, 0, 0, 0, 38, 1, 300, 0xFFFF, 0xFFFF, 0 },           /* 31 ones, a column */
+	{ 0x0100, 0x0000, 0, 0, 0, 7002, 0, 0, 0, 2, 2, 3, 0x00FF, 0xFF00, 0 },                /* 32 clear, 2 words */
+	{ 0xA1CA, 0x5002, 0, 0, 0, 12000, 0, 0, 0, 4, 3, 4, 0xF00F, 0x7FFE, 0 },               /* 33 shifts, B, C held */
+	{ 0x0100, 0x0000, 0, 0, 0, -60000, 0, 0, 0, 0, 100, 40, 0xFFFF, 0xFFFF, K_BIG },       /* 34 big clear */
+	{ 0x01F0, 0x0000, 0, 0, 0, 44000, 0, 0, 0, -48, 16, 8, 0xFFFF, 0xFFFF, 0 },            /* 35 D rows overlap */
+	{ 0x01F0, 0x000A, 0, 0, 0, 40000, 0, 0, 0, 0, 20, 16, 0x0FF0, 0xFFFF, 0 },             /* 36 fill mode */
+	{ 0x71F0, 0x0002, 0, 0, 0, 25002, 0, 0, 0, 2, 4, 6, 0xFFFF, 0xFFFF, 0 },               /* 37 descending shift */
+	{ 0x01F0, 0x0000, 0, 0, 0, 5002, 0, 0, 0, 0, 40, 20, 0x00FF, 0xFF00, 0 },              /* 38 D on a word, masks */
+	{ 0x010F, 0x0000, 0, 0, 0, 8000, 0, 0, 0, 0, 24, 70, 0xFFFF, 0xFFFF, 0 },              /* 39 not A, 70 rows */
 };
 #define NK ((int)(sizeof ks / sizeof ks[0]))
 

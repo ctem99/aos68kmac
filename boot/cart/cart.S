@@ -185,6 +185,9 @@ l6_handler:
 	jsr	vecs_service		/* (ipl, pc, fv): d0 = INTREQ bit to dispatch, or -1 */
 	lea	12(%sp), %sp
 	movem.l	(%sp)+, %d2-%d7/%a2-%a6
+	tst.b	sav_req			/* the save key: a save state at this tick (sav.c sav_take) */
+	bne.w	.Lsav
+.Lsav_back:
 	tst.l	%d0
 	bmi.w	.Ldone
 /* dispatch of INTREQ bit d0 into the Amiga level (disp_sr, disp_vec, disp_prog set): on istack, the
@@ -227,6 +230,15 @@ l6_disp:
 	move.l	disp_prog, -(%sp)
 	move.w	disp_sr, %sr
 	rts
+/* sav.c sav_take(r): r = d0-d7/a0-a6 here, d2-d7/a2-a6 the interrupted program's again (vecs_service keeps them),
+ * then its d0, d1, a0, a1 and the interrupted sp from above */
+.Lsav:
+	movem.l	%d0-%d7/%a0-%a6, -(%sp)
+	pea	(%sp)
+	jsr	sav_take
+	addq.l	#4, %sp
+	movem.l	(%sp)+, %d0-%d7/%a0-%a6
+	bra.w	.Lsav_back
 .Lother:
 	and.b	#0x7f, %d0
 	move.b	%d0, vIFR(%a0)		/* clear any other VIA1 flag (1 bits clear) */
@@ -268,7 +280,13 @@ icr_rd_\cia\()_d\n:
  * read-modify-write instruction (an interrupt comes before or after it, in user mode too), puts
  * intena into the INTENAR cell and the value into the INTENA cell as custom_write does, and leaves
  * the condition codes as the MOVE does (N = bit 15 of the value, Z, V and C clear, X kept).
- * Interrupts pending at an ENABLE are dispatched by the next VIA1 tick, as after a trapped write. */
+ * Interrupts pending at an ENABLE are taken at once, as on an Amiga, where the CPU takes a pending enabled
+ * interrupt after the write: the stub's A-line word intena_al takes it into aline_hook, which dispatches it
+ * (vecs.c vecs_enable). Left to the next VIA1 tick, a caller that sat in Disable() most of the time was
+ * found disabled by nearly every tick: ReadEClock called back to back (its own DISABLE and ENABLE,
+ * [V40] kickstart/timer/micro.asm ReadEClockTime) left CIA-A timer B's interrupt pending past the next
+ * underflow, timer.device's E-clock count (EClock_Int) missed the period, and the E-clock went back
+ * (tests/run.py test eclock). */
 	.globl	intena_off, intena_on
 intena_off:
 	andi.w	#0xBFFF, intena
@@ -285,9 +303,52 @@ intena_on:
 	move.l	cw, %a0
 	move.w	intena, 0x1C(%a0)
 	move.w	#0xC000, 0x9A(%a0)
-	move.l	(%sp)+, %a0
+	move.w	intena, %a0
+	exg	%d0, %a0
+	and.w	intreq, %d0
+	and.w	#0x3FFF, %d0			/* an interrupt pending and enabled: Z clear */
+	exg	%d0, %a0			/* EXG leaves the condition codes */
+	beq.s	1f
+	.globl	intena_al
+intena_al:
+	.word	0xA000				/* aline_hook: dispatched at once when its level is above the IPL */
+1:	move.l	(%sp)+, %a0
 	andi.b	#0xF0, %ccr
 	ori.b	#0x08, %ccr
+	rts
+
+/* shr_scramble: graphics.library's _scramble_colors for a build without it (Kickstart 40.068's AA build; vecs.c
+ * patch_shrpoke), called from its DefaultPokeColors in place of both calls with A6 = the ColorMap's ColorTable and A1 =
+ * 32 words: registers 0-15 from pens 0-3, then 16-31 from pens 16-19 (32 bytes on); register (b << 2) | a holds the
+ * upper two bits of each gun of pen a and, below them, those of pen b (HRM Appendix C "SuperHires Mode and Denise
+ * Color Registers"; newcolorstuff.asm scramble_table gives the same words). D0, D1, A0 and A1 are changed, as the
+ * calls change them (the caller sets A0 and takes A1 back from its stack). */
+	.globl	shr_scramble
+shr_scramble:
+	move.l	%d2, -(%sp)
+	move.l	%a6, %a0
+	moveq	#0, %d0				/* register 0-31; from 16 on the second half */
+1:	move.w	%d0, %d1
+	and.w	#3, %d1
+	add.w	%d1, %d1
+	move.w	(%a0,%d1.w), %d2		/* pen a = n & 3 */
+	and.w	#0x0CCC, %d2
+	move.w	%d0, %d1
+	lsr.w	#1, %d1
+	and.w	#6, %d1
+	move.w	(%a0,%d1.w), %d1		/* pen b = (n >> 2) & 3 */
+	and.w	#0x0CCC, %d1
+	lsr.w	#2, %d1
+	or.w	%d1, %d2
+	move.w	%d2, (%a1)+
+	addq.w	#1, %d0
+	moveq	#15, %d1
+	and.w	%d0, %d1
+	bne.s	1b
+	lea	32(%a6), %a0			/* pens 16-19 */
+	cmp.w	#32, %d0
+	bne.s	1b
+	move.l	(%sp)+, %d2
 	rts
 
 	.globl	icr_stubs_a, icr_stubs_b
@@ -602,6 +663,8 @@ aline_hook:
 	move.l	64(%sp), %a0
 	move.l	2(%a0), %d0			/* PC: the A-line word */
 	move.l	%d0, %a2
+	cmp.l	#intena_al, %d0
+	beq.w	.Lal_en
 	cmp.l	#0x00F80000, %d0
 	bhs.s	.Lal_hi
 .Lal_hash:
@@ -697,9 +760,9 @@ aline_hook:
 	move.l	%a1, %d3
 	sub.l	#0x00DFF000, %d3
 	cmp.l	#0x200, %d3
-	bhs.s	.Lal_slow			/* outside the custom registers */
+	bhs.w	.Lal_slow			/* outside the custom registers */
 	btst	#0, %d3
-	bne.s	.Lal_slow
+	bne.w	.Lal_slow
 	move.l	%d3, %d6			/* the register's offset */
 	lsr.w	#1, %d3				/* register n: bit n & 31 of cus_plain[n >> 5] */
 	lea	cus_plain, %a3
@@ -738,8 +801,15 @@ aline_hook:
 	move.l	%d6, -(%sp)
 	jsr	custom_write
 	addq.l	#8, %sp
+	cmp.w	#0x09A, %d6			/* INTENA with SET: a pending interrupt it enables is taken now */
+	bne.s	.Lal_done
+	tst.w	%d2
+	bpl.s	.Lal_done
+	addq.l	#1, aline_n
+	bra.w	.Lal_disp
 .Lal_done:
 	addq.l	#1, aline_n
+.Lal_ret:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	addq.l	#4, %sp
 	move.l	(%sp), %sp
@@ -758,6 +828,23 @@ aline_hook:
 	jsr	aline_wb			/* (address, value, size, sr) */
 	lea	16(%sp), %sp
 	bra.s	.Lal_done
+.Lal_en:					/* intena_on's A-line word: on after it */
+	addq.l	#2, 2(%a0)
+.Lal_disp:					/* vecs.c vecs_enable(IPL of the stacked SR): l6_disp's bit, or -1 */
+	move.l	64(%sp), %a0			/* the frame (custom_write took a0) */
+	moveq	#7, %d0
+	and.b	(%a0), %d0
+	move.l	%d0, -(%sp)
+	jsr	vecs_enable
+	addq.l	#4, %sp
+	tst.l	%d0
+	bmi.s	.Lal_ret
+	move.l	%d0, al_bit
+	movem.l	(%sp)+, %d0-%d7/%a0-%a6
+	addq.l	#4, %sp
+	movem.l	%d0-%d1/%a0-%a1, -(%sp)		/* as l6_handler leaves them: on istack above the interrupted sp */
+	move.l	al_bit, %d0
+	bra.w	l6_disp
 .Lal_c2p:					/* vecs.c c2p_call(stacked SR, r[0-15]), then the routine's RTS */
 	btst	#5, (%a0)			/* r[15], the program's a7, as .Lal_take sets it */
 	bne.s	1f
@@ -1065,6 +1152,7 @@ addlib_hook:
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
 	move.l	%a1, -(%sp)
 	jsr	joy_newlib
+	jsr	rec_newlib			/* program records: dos.library's RunCommand (vbr.c) */
 	addq.l	#4, %sp
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	rts
@@ -1085,14 +1173,68 @@ ll_readjoyport:
 	.even
 addlib_orig:		.long	0
 ll_readjoyport_orig:	.long	0
+/* Program records at a program's start under the OS (vbr.c rec_hook): exec AddTask(a1 task, a2 initPC, a3 finalPC)
+ * and dos RunCommand(d1 seg, d2 stack, d3 args, d4 length) with vbr.c's start before and its end after when a record
+ * was applied or, for RunCommand, the command is WHDLoad (rec_cmd_end: the save states' memory, sav.c) (the token on
+ * the stack: 0, none, jumps straight on); exec RemTask(a1 task, 0 = the running one) after
+ * vbr.c rec_task_end. The functions' own registers and results as they leave them. */
+	.globl	addtask_hook, remtask_hook, runcmd_hook
+addtask_hook:
+	movem.l	%d1/%a0-%a1, -(%sp)
+	move.l	%a1, -(%sp)
+	jsr	rec_task_start
+	addq.l	#4, %sp
+	movem.l	(%sp)+, %d1/%a0-%a1
+	move.l	addtask_orig, -(%sp)
+	tst.l	%d0
+	beq.s	1f			/* no record: on to the function */
+	move.l	(%sp), %a0		/* a0, d0: no arguments of AddTask or RunCommand */
+	move.l	%d0, (%sp)		/* the token */
+	jsr	(%a0)
+	tst.l	%d0
+	bne.s	2f			/* added: the record holds until its RemTask */
+	jsr	rec_end
+	moveq	#0, %d0
+2:	addq.l	#4, %sp
+1:	rts
+runcmd_hook:
+	movem.l	%d1/%a0-%a1, -(%sp)
+	move.l	%d3, -(%sp)
+	jsr	rec_cmd_start
+	addq.l	#4, %sp
+	movem.l	(%sp)+, %d1/%a0-%a1
+	move.l	runcmd_orig, -(%sp)
+	tst.l	%d0
+	beq.s	1b
+	move.l	(%sp), %a0
+	move.l	%d0, (%sp)
+	jsr	(%a0)
+	move.l	%d0, -(%sp)		/* RunCommand's result */
+	move.l	4(%sp), -(%sp)
+	jsr	rec_cmd_end
+	addq.l	#4, %sp
+	move.l	(%sp)+, %d0
+	addq.l	#4, %sp
+	rts
+remtask_hook:
+	movem.l	%d0-%d1/%a0-%a1, -(%sp)
+	move.l	%a1, -(%sp)
+	jsr	rec_task_end
+	addq.l	#4, %sp
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	move.l	remtask_orig, -(%sp)
+	rts
 
 	.section .cartbss, "aw"
 	.globl	icr_taken_a, icr_taken_b
 icr_taken_a:	.byte	0
 icr_taken_b:	.byte	0
 	.even
-	.globl	alert_orig
+	.globl	alert_orig, addtask_orig, remtask_orig, runcmd_orig
 alert_orig:	.long	0
+addtask_orig:	.long	0
+remtask_orig:	.long	0
+runcmd_orig:	.long	0
 acc_orig:	.long	0
 super_orig:	.long	0
 ires_orig:	.long	0
@@ -1113,5 +1255,6 @@ ist_busy:	.byte	0, 0, 0, 0, 0		/* ISTACKM: bit 0 set while the slot holds the in
 disp_bit:	.word	0
 disp_vec:	.word	0
 disp_prog:	.long	0
+al_bit:		.long	0			/* aline_hook: the bit for l6_disp while the registers go back (IPL 7) */
 	.even
 

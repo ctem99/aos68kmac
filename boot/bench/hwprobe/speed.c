@@ -18,7 +18,8 @@
  *   parts (D_RND_COPCLK, D_RND_BANDCLK, D_RND_BANDROWS): the copper run and the signatures, and the rolling
  *   band (every 64th line redrawn each frame; 0 rows when the renderer reads the M bits, analysis/gap-plan.md G3b)
  *   with its rows, and the render's parts without the interrupts nested in it (D_RND_PART, D_RND_PARTN; rnd_parts,
- *   analysis/possibilities.md CN4): of the median group, the line loop's parts too from a make RNDLAPS=1 build. On the lores screen last: the frames until a change drawn by the CPU into a bitplane shows on the
+ *   analysis/possibilities.md CN4): of the median group, the line loop's parts too from a make RNDLAPS=1 build (whose
+ *   unchanged frames go through their lines: the extension's idle frames off for them, bit 3 of D_RND_BAND). On the lores screen last: the frames until a change drawn by the CPU into a bitplane shows on the
  *   Mac screen (cpu_shown); both also with the extension's rolling band cell set (diag.h D_RND_BAND: the A/B of G3b).
  *   A full frame also with the extension's MOVE16 cell set (diag.h D_MOVE16: the A/B of G8, rows copied and filled by
  *   longs instead of MOVE16 lines; Mac.card's fill and copy below likewise).
@@ -46,7 +47,8 @@
  *   page's start (from the cells' alias), MOVE16 and TAS. FORCE stays until a real 68040 has run them: a hang there
  *   loses the whole report ("SPEED FORMS FORCE" runs them alone).
  * - Blitter: CPU time per word of a blit (the extension emulates it inside the trapped BLTSIZE write, cart/chip.c
- *   blit_copy): a 32 x 256 word blit against a 32 x 1 one, A to D copy and A, B, C to D cookie-cut.
+ *   blit_copy): a 32 x 256 word blit against a 32 x 1 one, A to D copy, A, B, C to D cookie-cut and a D-only fill
+ *   (D = BLTADAT, A, B and C off: cart/chip.c fill_plan).
  * - CPU: at IPL 7 in supervisor mode, loops of 1000 (CPUSHA: 200, the 4 KB write: 32) against the same loop without
  *   the operation: an A-line exception with RTE through a private vector table (the handler steps the PC; the
  *   bare cost of analysis/gap-plan.md G5's dispatcher), PFLUSHA and PFLUSH (An) (DFC 5) each followed by a read of
@@ -69,6 +71,12 @@
  *   drawer is opened. The value is the busy time (bz_poll) up to the last work before 50 ms without any.
  *   Trapped custom-register writes per second (diag.h D_WFAULTS): on the idle Workbench (the median of REPS half
  *   seconds), and over the drags' windows (all REPS together, each to the end of its quiet span).
+ *   Trapped CIA writes per second (diag.h D_CIAFAULTS; analysis/possibilities.md CN13) likewise, and over the whole
+ *   part (the drags, the pointer moves, the drawer openings and the waits between them); their time per ms, from
+ *   the CIA-A DDRB write's cost of the trapped-writes part; and from a development build's table (diag.h D_CIA_TRAPS,
+ *   cart/chip.c cia_note; its cell "on" set for the part) the part's CIA writes by register and its sampled sites with
+ *   the five words at the PC (the table before the part against the one after it), each Kickstart site with a tenth of the samples or more also as a value: its writes
+ *   per second over the part (its samples times DX_SITE_SMP).
  * Last, the sites of the writes the extension trapped since its start (cart.c trap_sites; development builds),
  * which tests/sites.py turns into a site list.
  * Repetition: a value is the median of REPS measurements (the renderer: of three groups of frames; SCSI: of
@@ -257,6 +265,7 @@ static int flush_all(u32 on)
 	R32(a) = on ? R32(a) | 1 : R32(a) & ~1u;    /* bit 1: 24-bit user tables, the extension's own */
 	return 1;
 }
+static u32 cia_ns;                                    /* the CIA-A DDRB write's cost (ns), for sp_wb */
 static void sp_writes(void)
 {
 	static const u16 item[9] = { 0, S_SPI_W_INTENA, S_SPI_W_WORD, S_SPI_W_LONG, S_SPI_W_MOVEM, S_SPI_W_CIA, S_SPI_W_ALIAS,
@@ -294,6 +303,7 @@ static void sp_writes(void)
 	if (fa) { (void)flush_all(0); for (k = 1; k < 6; k++) val2(item[k], S_SPK_FLALL, c2ns(median(t[k], REPS), n * per[k]), S_SPU_NS_W); }
 	else {
 		for (k = 1; k < 7; k++) val(item[k], c2ns(median(t[k], REPS), n * per[k]), S_SPU_NS_W);
+		cia_ns = c2ns(median(t[5], REPS), n * per[5]);
 		for (k = 7; k < 9; k++)
 			if (al) val(item[k], c2ns(median(t[k], REPS), n), S_SPU_NS_W);
 			else notdone(S_NOT_MEASURED, item[k], T(al_fn ? S_SP_R_NOSITE : S_R_NODIAG));
@@ -676,6 +686,10 @@ static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 		/* the unchanged and the moved frames in three groups each, the median group as the value: a
 		 * frame that takes other work (a nested interrupt's, a full redraw) stays in one group */
 		u32 groups = k < 2 ? 3 : 1, per = (k ? 24u : 12u) / groups, g, gv[3], ng = 0, n = 0, rows = 0;
+		/* a build that clocks the line loop's parts (make RNDLAPS=1): the unchanged frames go through their lines, with
+		 * the extension's idle frames off (bit 3 of D_RND_BAND; cart/vecs.c "Idle frames" skips the loop) */
+		u32 lps = !k && dx_addr(D_RND_LPARTS);
+		if (lps) { band_on(8); GFX(-270); }
 		for (g = 0; g < groups; g++) {
 			struct rc a, b;
 			u32 gn, gclk;
@@ -706,6 +720,7 @@ static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 			 * it then shows (chunky-to-planar games) costs the renderer per frame */
 			if (k == 1 && gn) fv[nf++] = gclk / gn;
 		}
+		if (lps) band_on(0);
 		if (!n) { notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NORENDER), T(nm)); break; }
 		if (!k) {
 			unch = median(gv, ng); P(S_SP_RND, T(nm), T(kind[k]), c2us(unch), T(S_SPU_US_R));
@@ -1139,15 +1154,55 @@ static u32 newest(u32 scr, const u32 *old, u32 nold)
 	Permit();
 	return r;
 }
+/* the part's trapped CIA writes from the table before it (c0) and after it (c1): by register, then the sites, most
+ * samples first; n: the part's CIA writes, clk: its VIA clocks */
+static struct dx_ciatraps ct0, ct1;
+static void cia_sites(u32 n, u32 clk)
+{
+	u32 d[DX_CIA_SITES], i, j, sum = 0;
+	u8 ord[DX_CIA_SITES];
+	P(S_SP_CS_REGH, n);
+	for (i = 0; i < 32; i++)
+		if (ct1.reg[i] != ct0.reg[i]) P(S_SP_CS_REG, i < 16 ? 0xBFE001 + i * 0x100 : 0xBFD000 + (i - 16) * 0x100, ct1.reg[i] - ct0.reg[i]);
+	for (i = 0; i < DX_CIA_SITES; i++) {           /* the samples since ct0: the same PC's count there taken off */
+		const struct dx_site *s = &ct1.site[i];
+		d[i] = s->n;
+		for (j = 0; j < DX_CIA_SITES; j++) if (ct0.site[j].pc == s->pc && ct0.site[j].n <= s->n) { d[i] = s->n - ct0.site[j].n; break; }
+		if (!s->pc) d[i] = 0;
+		sum += d[i];
+		for (j = i; j && d[ord[j - 1]] < d[i]; j--) ord[j] = ord[j - 1];
+		ord[j] = (u8)i;
+	}
+	P(S_SP_CS_H, DX_SITE_SMP, sum, ct1.lost - ct0.lost);
+	for (i = 0; i < DX_CIA_SITES && d[ord[i]]; i++) {
+		const struct dx_site *s = &ct1.site[ord[i]];
+		u16 w[5];
+		for (j = 0; j < 5; j++) { w[j] = (u16)safe_rd((s->pc & ~1u) + 2 * j, 2); if (safe_fault) w[j] = 0; }
+		P(S_SP_CS_SITE, s->pc, d[ord[i]], s->reg < 16 ? 0xBFE001 + s->reg * 0x100u : 0xBFD000 + (s->reg - 16u) * 0x100u,
+		  w[0], w[1], w[2], w[3], w[4], T(s->form & 8 ? S_TF_WB : S_EMPTY));
+	}
+	for (i = 0; i < DX_CIA_SITES && d[ord[i]]; i++) {
+		u32 pc = ct1.site[ord[i]].pc;
+		if (pc >= 0x00F80000 && pc < 0x01000000 && d[ord[i]] * 10 >= sum) P(S_SP_CS_VAL, pc - 0x00F80000, per_s(d[ord[i]] * DX_SITE_SMP, clk));
+	}
+}
 static void sp_wb(void)
 {
-	u32 scr, win, t, old[32], k, me = FindTask(0), pri, v[REPS], tr[REPS], nv, dn = 0, dclk = 0, c0 = 0;
+	u32 scr, win, t, old[32], k, me = FindTask(0), pri, v[REPS], tr[REPS], cr[REPS], nv, dn = 0, dclk = 0, c0 = 0;
+	u32 cn = 0, k0 = 0, ci = ~0u, cf0 = 0;
+	volatile u32 *cf_p = (volatile u32 *)dx_addr(D_CIAFAULTS);
+	volatile struct dx_ciatraps *ct_p = (volatile struct dx_ciatraps *)dx_addr(D_CIA_TRAPS);
 	struct bz b;
+	struct tw pw;
 	head(S_SP_H_WB);
 	wf_p = (volatile u32 *)dx_addr(D_WFAULTS);
 	if (!wb_task || !in_port || !IntBase) { notdone(S_NOT_MEASURED, S_SP_H_WB, T(S_SP_R_NOWB)); return; }
 	scr = INTU(-510, [XA0] = 0);
 	if (!scr) { notdone(S_NOT_MEASURED, S_SP_H_WB, T(S_SP_R_NOSCREEN)); return; }
+	/* the part's CIA writes: the count and the table now */
+	if (ct_p) { mcpy(&ct0, (const void *)ct_p, sizeof ct0); ct_p->on = 1; }
+	if (cf_p) cf0 = *cf_p;
+	tw_start(&pw);
 	pri = (u32)(s32)(s8)R8(me + 9);
 	EXEC(-300, [RA1] = me, [RD0] = (u32)-5);           /* SetTaskPri */
 	{
@@ -1159,23 +1214,27 @@ static void sp_wb(void)
 		/* REPS drags of 32 steps from the same place (MoveWindow -168 puts the window back) */
 		u32 x0 = R16(win + 4), y0 = R16(win + 6);
 		calm(SPAN, 20 * VIA_HZ);
-		if (wf_p) {
-			/* trapped writes of the idle Workbench: REPS half seconds (Delay 25) */
+		if (wf_p || cf_p) {
+			/* trapped writes of the idle Workbench, custom-register and CIA: REPS half seconds (Delay 25) */
 			struct tw w;
 			for (nv = 0; nv < REPS; nv++) {
-				u32 c0;
+				u32 c0, clk;
 				tof();
-				c0 = *wf_p; tw_start(&w);
+				c0 = wf_p ? *wf_p : 0; k0 = cf_p ? *cf_p : 0; tw_start(&w);
 				Delay(25);
-				tr[nv] = per_s(*wf_p - c0, tw_clk(&w));
+				clk = tw_clk(&w);
+				tr[nv] = wf_p ? per_s(*wf_p - c0, clk) : 0;
+				cr[nv] = cf_p ? per_s(*cf_p - k0, clk) : 0;
 			}
-			val(S_SPI_TW_IDLE, median(tr, REPS), S_SPU_WRITES);
+			if (wf_p) val(S_SPI_TW_IDLE, median(tr, REPS), S_SPU_WRITES);
+			if (cf_p) { ci = median(cr, REPS); val(S_SPI_CW_IDLE, ci, S_SPU_WRITES); }
 		}
 		for (nv = 0; nv < REPS; nv++) {
 			ptr_at(scr, (int)x0 + 60, (int)y0 + 4);
 			calm(SPAN, 5 * VIA_HZ);
 			tof();
 			if (wf_p) c0 = *wf_p;
+			if (cf_p) k0 = *cf_p;
 			bz_start(&b);
 			button(1);
 			for (k = 0; k < 32; k++) ptr_rel(3, 2, 1);
@@ -1187,7 +1246,9 @@ static void sp_wb(void)
 			/* the drags' trapped writes over their whole windows (to the end of the quiet span), all REPS
 			 * together: a drag on a Mac.card screen takes about one frame, so its own window would hold the
 			 * frame's interrupt writes or not by where it falls */
-			if (wf_p) { dn += *wf_p - c0; dclk += tw_clk(&b.w); }
+			if (wf_p) dn += *wf_p - c0;
+			if (cf_p) cn += *cf_p - k0;
+			dclk += tw_clk(&b.w);
 			INTU(-168, [XA0] = win, [XD0] = x0 - R16(win + 4), [XD1] = y0 - R16(win + 6));
 			bz_start(&b);
 			while ((R16(win + 4) != x0 || R16(win + 6) != y0) && bz_poll(&b) < 10 * VIA_HZ) ;
@@ -1197,6 +1258,7 @@ static void sp_wb(void)
 		else {
 			val(S_SPI_WB_DRAG, c2us(median(v, REPS)) / 32, S_SPU_US_STEP);
 			if (wf_p) val(S_SPI_TW_DRAG, per_s(dn, dclk), S_SPU_WRITES);
+			if (cf_p) val(S_SPI_CW_DRAG, per_s(cn, dclk), S_SPU_WRITES);
 		}
 		INTU(-72, [XA0] = win);
 	}
@@ -1240,6 +1302,15 @@ static void sp_wb(void)
 			if (nwins(scr) != nold || !bz_quiet(&b, SPAN, 20 * VIA_HZ)) { notdone(S_NOT_MEASURED, S_SPI_WB_OPEN2, T(S_R_TIMEOUT)); break; }
 		}
 		if (nv == REPS) val(S_SPI_WB_OPEN2, c2us(median(v, REPS)), S_SPU_US);
+	}
+	if (cf_p) {
+		/* the part's CIA writes: per second, their time per ms (each at the CIA-A DDRB write's cost), the sites */
+		u32 clk = tw_clk(&pw), n = *cf_p - cf0, r = per_s(n, clk);
+		if (ct_p) { ct_p->on = 0; mcpy(&ct1, (const void *)ct_p, sizeof ct1); }
+		val(S_SPI_CW_PART, r, S_SPU_WRITES);
+		if (cia_ns && ci != ~0u) val(S_SPI_CT_IDLE, ci * cia_ns / 1000, S_SPU_NS_MS);
+		if (cia_ns) val(S_SPI_CT_PART, r * cia_ns / 1000, S_SPU_NS_MS);
+		if (ct_p) cia_sites(n, clk);
 	}
 	EXEC(-300, [RA1] = me, [RD0] = pri);
 	INTU(-516, [XA0] = 0, [XA1] = scr);
@@ -1423,9 +1494,9 @@ static void sp_forms(void)
 #define BH 256
 static void sp_blit(void)
 {
-	static const u16 item[2] = { S_SPI_B_COPY, S_SPI_B_COOKIE };
-	static const u16 con0[2] = { 0x09F0, 0x0FCA };          /* USEA|USED, D = A; USEA-D, D = AB + !AC */
-	u32 sz = BW * 2 * BH, buf, k, r, j, i, t[2][REPS], c[2];
+	static const u16 item[3] = { S_SPI_B_COPY, S_SPI_B_COOKIE, S_SPI_B_FILL };
+	static const u16 con0[3] = { 0x09F0, 0x0FCA, 0x01F0 };  /* USEA|USED, D = A; USEA-D, D = AB + !AC; USED, D = ADAT */
+	u32 sz = BW * 2 * BH, buf, k, r, j, i, t[3][REPS], c[2];
 	struct tw w;
 	head(S_SP_H_BLIT);
 	if (!GfxBase) { notdone(S_NOT_MEASURED, S_SP_H_BLIT, T(S_R_NODIAG)); return; }
@@ -1437,9 +1508,9 @@ static void sp_blit(void)
 		Forbid();
 		lc(GfxBase, -456, (u32[9]){ 0 });                    /* OwnBlitter */
 		lc(GfxBase, -228, (u32[9]){ 0 });                    /* WaitBlit */
-		for (k = 0; k < 2; k++) {
+		for (k = 0; k < 3; k++) {
 			for (j = 0; j < 2; j++) {
-				R16(0xDFF040) = con0[k]; R16(0xDFF042) = 0; R32(0xDFF044) = 0xFFFFFFFFu;
+				R16(0xDFF040) = con0[k]; R16(0xDFF042) = 0; R32(0xDFF044) = 0xFFFFFFFFu; R16(0xDFF074) = 0x5A5A;
 				R32(0xDFF050) = buf; R32(0xDFF04C) = buf + sz; R32(0xDFF048) = buf + 2 * sz; R32(0xDFF054) = buf + 2 * sz;
 				R32(0xDFF060) = 0; R32(0xDFF064) = 0;            /* C, B, A, D modulos */
 				tw_start(&w);
@@ -1452,7 +1523,7 @@ static void sp_blit(void)
 		lc(GfxBase, -462, (u32[9]){ 0 });                    /* DisownBlitter */
 		Permit();
 	}
-	for (k = 0; k < 2; k++) val(item[k], c2ns(median(t[k], REPS), BW * BH - BW), S_SPU_NS_WORD);
+	for (k = 0; k < 3; k++) val(item[k], c2ns(median(t[k], REPS), BW * BH - BW), S_SPU_NS_WORD);
 	FreeMem(buf, 3 * sz);
 }
 

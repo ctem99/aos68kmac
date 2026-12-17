@@ -9,7 +9,9 @@ or HFS+ volume found at boot: partitions of the partition maps in SCSI ID order,
 without a drive or volume opens as an empty drive, so its entry stays empty and silent.
 
 Handler: L:MacFileSystem (macfs/, built by "make macfs"; --handler names another build's file): ISO 9660
-with Rock Ridge and Joliet, HFS and HFS+. Options in the Control field (macfs/macfs.h):
+with Rock Ridge and Joliet, HFS and HFS+. Its back ends for HFS+ and ISO 9660 are load files of their own,
+L:MacFileSystem.hfsplus and L:MacFileSystem.iso, which the handler loads while such a volume is mounted
+(macfs/becalls.h); they are taken from beside the handler's file. Options in the Control field (macfs/macfs.h):
   CD0:        unit 7, "LOWER" (plain ISO 9660 names in lower case; ISO 9660 before HFS on a hybrid disc)
   MAC0..MAC3: units 8..11, "HFSFIRST"; with --write "HFSFIRST WRITE": HFS volumes take writes
 Without --write every volume is read only.
@@ -27,6 +29,7 @@ import amivol
 AMINET = '/Volumes/osport/resources/soft/amigaos/m68k/aminet/'
 AMICDROM_LHA = os.environ.get('AMICDROM_LHA', AMINET + 'AmiCDROM-1.15.lha')
 HANDLER = os.path.join(os.path.dirname(HERE), 'out', 'macfs', 'MacFileSystem')
+BACK_ENDS = ('.hfsplus', '.iso')      # L:MacFileSystem.hfsplus, L:MacFileSystem.iso: the handler's file name and these
 
 def amicdrom(unit, opts):
     return [('Handler', 'L:cdrom-handler'), ('StackSize', '10000'), ('Priority', '5'), ('GlobVec', '-1'),
@@ -61,9 +64,12 @@ def install(vol, handler=HANDLER, write=False, old=False):
             shutil.rmtree(t)
         entries = [('CD0', amicdrom(7, 'T F ML R MI'))] + [('MAC%d' % k, amicdrom(8 + k, 'T F MI HF')) for k in range(4)]
     else:
-        if not os.path.exists(handler): raise amivol.VolError('Not found: %s (make macfs)' % handler)
+        for f in [handler] + [handler + s for s in BACK_ENDS]:
+            if not os.path.exists(f): raise amivol.VolError('Not found: %s (make macfs)' % f)
         print('MacFileSystem%s:' % (', HFS volumes writable' if write else ''))
         put(open(handler, 'rb').read(), 'L/MacFileSystem')
+        for s in BACK_ENDS:
+            put(open(handler + s, 'rb').read(), 'L/MacFileSystem' + s)
         mac = 'HFSFIRST WRITE' if write else 'HFSFIRST'
         entries = [('CD0', macfs(7, 'LOWER'))] + [('MAC%d' % k, macfs(8 + k, mac)) for k in range(4)]
     for name, pairs in entries:

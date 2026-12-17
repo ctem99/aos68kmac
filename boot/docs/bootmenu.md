@@ -9,15 +9,16 @@ floppy.md. Hard Disk Options: drives.md. Serial Options: serial-midi.md. Index: 
 With the mouse button held while Kickstart starts (from the loader's countdown on; stage 2 hands the
 button state over in HWINFO[22]), the fork of Kickstart 3.1's Early Startup Control (cart/bootmenu/,
 built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its own pages are unchanged; added: Hardware Options (Chip Set OCS/ECS/AGA, Memory: the
-setting in effect and Memory Options..., Floppy Options..., Hard Disk Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Every Frame or Every Second Frame: how
-often the Amiga display is drawn onto the Mac screen, HWINFO[14], the cartridge's render divisor; the program's
+setting in effect and Memory Options..., Floppy Options..., Hard Disk Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Automatic (By Render Time), Every Frame or Every Second Frame: how
+often the Amiga display is drawn onto the Mac screen, HWINFO[14], the cartridge's render divisor ("Display Updates Automatic"); the program's
 frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default or one of the Mac
 video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM), Memory Options
 (reached from Hardware Options; Use and Save return there), Joystick Options (keyboard joystick on port 2:
 layer, Layout 1 Button/2 Buttons/CD32, keys, presets; Command-Control-J toggles it in AmigaOS;
 lowlevel.library ReadJoyPort is redirected for port 1; in layout CD32 the pad's serial protocol answers
 programs that clock the pad themselves, cart/adb.c) and Serial Options (debug console, default
-baud, MIDI Clock, Paula Serial: serial-midi.md "MIDI and the serial ports"). Use keeps them in the handoff page HWINFO; Boot ends with ColdReboot, which applies
+baud, Wi-Fi Link Peer, MIDI Clock, Paula Serial: serial-midi.md "MIDI and the serial ports", "Serial link over
+Wi-Fi"). Use keeps them in the handoff page HWINFO; Boot ends with ColdReboot, which applies
 them. Full Check... (left column) opens the Full Check page, whose Restart restarts the Mac into the
 Full Check (diagnostics.md "Full check"). Save also writes them to the reserved last block of the AOS31_Payload partition (bootcfg.h),
 which stage 2 reads at every Mac startup. Display Mode takes effect there: stage 2 sets the depth
@@ -112,7 +113,7 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
 | MIDI Clock | per port the clock stage 2 measured on the TRxC pin (0.5, 1 or 2 MHz), else None |
 | Paula Serial | the printer port when only it has a MIDI interface, else the modem port |
 | Paula | the highest level within the CPU budget (Paula below) |
-| Display Updates | Every Frame |
+| Display Updates | By Render Time: every frame, every second frame while the renders take long ("Display Updates Automatic") |
 
 - State: the automatic mask in HWX[2] (handoff page $F7F900, autocfg.h: one bit per setting, AUTO_*;
   bits 16-23 for CPU Options). HWINFO and HWX hold the resolved values, so the cartridge needs no
@@ -145,6 +146,29 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
 
 Main page: Kickstart's entries and Hardware Diagnostic... on the left, the port's settings pages and
 Profiles... on the right, Optimal Settings below them; row 124 is free in both columns.
+
+### Display Updates Automatic
+
+Hardware Options ▸ Display Updates: Automatic (By Render Time), Every Frame, Every Second Frame; HWINFO[14] 3
+(autocfg.h UPD_AUTO), 1, 2 (stage 2 bootcfg.c cfg_hwinfo and auto_apply; the menu's AutoResolve). The settings block
+keeps the choice as before: the Automatic bit $4000 in the mask, [14] bit 16 for Every Second Frame.
+
+- The cartridge (cart/vecs.c render_cur; diag.h D_RENDER_DIV holds 3, D_RENDER_CUR the divisor in effect) takes the
+  mean render time of every 8 renders (rnd_clk, VIA clocks): above 7800 (half a 50 Hz frame of 15600 VIA clocks,
+  9.96 ms) every second frame is drawn, below 3900 (a quarter, 4.98 ms) every frame, between the two it stays. It
+  starts at every frame. The program's frames, VERTB and the beam stay at 50 Hz, as with Every Second Frame.
+- The values, measured (qemu -icount; HWProbe SPEED, tests/ref/speed.txt; test dispauto, 2026-12-17): an unchanged
+  frame takes 208-361 us per render in every SPEED mode (1-2 % of a frame), so a still screen stays at every frame;
+  a full frame 26.4 ms (hires 16 colours) to 137.6 ms (hires HAM8), every one longer than a frame, so a screen that
+  changes whole each frame goes to every second frame within 8 renders. On hires HAM8 (dispauto): unchanged 362 us
+  per render; 6 rows filled each frame 19.2 ms per render at every frame (the renderer's share of the time 941 per
+  mille, the program at 50 frames in 51 beam frames) and 22.4 ms with Automatic at every second frame (578 per mille,
+  50 in 50); moved each frame 143 ms per render, 1000 per mille either way (a render longer than two frames).
+- The gap between the two values is the hysteresis: a render at every second frame takes at least as long as one
+  at every frame (it draws two frames' changes), so a steady load that went to every second frame stays there and
+  one that came back stays at every frame; in dispauto no phase switched in its 50 frames.
+- A program record's Display Updates (Every Frame, Every Second Frame; "Program records") holds while the program
+  runs; Automatic comes back after it. HWProbe SPEED sets the cell to 1 and 2 for its share values.
 
 ### Paula levels
 
@@ -208,7 +232,8 @@ every page, the automatic mask and the Paula level included), stored next to the
 ### Program records
 
 Settings per program, not per boot: one text file, ENVARC:Records (the Startup-Sequence copies ENVARC: to ENV:; any
-text editor edits it), one record per program, applied while that program has taken the machine over (below).
+text editor edits it), one record per program, applied while that program runs under the OS and while it has taken the
+machine over (below).
 
 - A line: the key, then the settings as `Name=Value` separated by commas; `;` starts a comment (outside double
   quotes); empty lines and comment lines are skipped. The key is the program's WHDLoad slave file name or its
@@ -227,6 +252,8 @@ text editor edits it), one record per program, applied while that program has ta
   | Paula | Disabled, Minimum, Standard, Maximum | D_PAULA_LEVEL (autocfg.h PAULA_*) |
   | Chip Set | OCS, ECS, AGA | D_CHIPSET (chip.c chip_set) |
   | MOVE16 | Enabled, Disabled | D_MOVE16 (not 0: off; no menu entry) |
+  | Joystick Layer | Disabled, Enabled | D_JOY_ON (Joystick Options' Layer; cart/adb.c joy_set) |
+  | Joystick Layout | 1 Button, 2 Buttons, CD32 | D_JOY_LAYOUT (Joystick Options' Layout) |
 
   Automatic has no place in a record: a setting the record does not name keeps the boot's value. The per-game write
   lists (analysis/gap-plan.md G10) are to be entries of the same file, in the form G10 gives them.
@@ -242,6 +269,22 @@ text editor edits it), one record per program, applied while that program has ta
   table in place under Forbid and frees the one before; without ENV:Records it sets the cell to 0.
 - `HWProbe RECORDS` shows the table the extension holds, each record as a line of ENV:Records reads
   (S:Probe/Records.txt; docs/diagnostics.md). Test "records" (tests.md).
+- Applied at a program's start under the OS (cart/vbr.c rec_hook): the extension patches three functions every
+  program start and end passes, so no caller is changed (the 3.1 source, v40_src/kickstart): dos RunCommand, through
+  which the Shell runs each command (shell/shell.c 1339; Execute, System and Run go through a Shell); exec AddTask,
+  which adds the process Workbench starts a program in (wb/runtool.c CreateNewProc with the program's name, dos
+  createproc.c AddTask); exec RemTask, with which every process ends (dos/doslib.asm, the FinalPC). The key: for a
+  command its command name (cli_CommandName, which the Shell sets before RunCommand), for WHDLoad the Slave from its
+  command line (as below); for a Workbench start the task name, the program's name (WHDLoad started from Workbench is
+  "WHDLoad" then: its Slave is found at the takeover only). Only the settings that need no restart are applied: Display
+  Updates, Paula, MOVE16, Joystick Layer and Layout; the Chip Set waits for the takeover (programs started before
+  would see it change under them; the memory layout needs a reboot and has no setting). Several programs at once: for
+  each cell the program started last that sets it wins; as one ends, the cells go to the values of the others still
+  running, and a cell none of them sets any more gets the value it had before the first. A command's record ends when
+  RunCommand returns (dos Exit returns there too), a Workbench program's when its process ends, and both when their
+  task is removed (RemTask). The console names each (`[vecs] program record Zool2 (ENV:Records line 3): 2 settings at
+  the command's start`, `... at the task's start`, `[vecs] program record: a program ended, 0 with records
+  running`). Cost without ENV:Records: one test of the D_RECORDS cell per AddTask and RunCommand.
 - Applied at the takeover (cart/vbr.c rec_take): when a program starts running on VBR 0, the virtual VBR 0 of WHDLoad
   (its MOVEC to VBR rerouted, cartridge.md "VBR 0 under WHDLoad") or the real one (a program's own MOVEC of 0 to VBR,
   found by the next VIA1 tick), the extension finds the program's key and looks it up in the table, without regard to
@@ -250,13 +293,15 @@ text editor edits it), one record per program, applied while that program has ta
   keeps of it in its resident part when started from Workbench (the icon's Slave tooltype; vbr.c whd_kept names the
   form it is found by); for any other program its command name (cli_CommandName) or, started from Workbench, its
   task name. A path before the name (`Games/Zool2.Slave`, `Work:C/Game`) is not part of the key. Each setting of the
-  record is written into its cell (Chip Set through chip.c chip_select, with DENISEID, Lisa's BPLCON3/BPLCON4 and the
-  8-bit CLUT following: vecs.c chip_live), the cell's value kept; when VBR goes back from 0 (WHDLoad's MOVEC of the
-  system's table, the tick finding VBR moved) the kept values come back, the last first. A ColdReboot during the
+  record, the Chip Set included, is written into its cell (Chip Set through chip.c chip_select, with DENISEID, Lisa's
+  BPLCON3/BPLCON4 and the 8-bit CLUT following: vecs.c chip_live), the cell's value kept; when VBR goes back from 0
+  (WHDLoad's MOVEC of the system's table, the tick finding VBR moved) the kept values come back, the last first: for a
+  program started under the OS with a record, its start's values, which go when it ends. A ColdReboot during the
   takeover starts with the boot's values, as every start builds the cells anew (vecs.c cart_state, boot settings).
   The extension's console names both (`[vecs] program record Zool2.Slave (ENV:Records line 3): 2 settings at the
-  takeover`, `... the boot's values back at the return`).
-- A program that never sets VBR 0 has no takeover and gets no record (a game that keeps the system's vector table,
-  a program under the OS, WHDLoad without NoVBRMove). WHDLoad given `*` as its Slave, or started from Workbench with a
-  Slave whose name does not end in ".slave", gives no key. WHDLoad loaded at or above $F00000 (fast RAM beyond the
+  takeover`, `[vecs] program record: the values before the takeover back at the return`).
+- A program that never sets VBR 0 has no takeover and gets its record at its start only, without the Chip Set (a game
+  that keeps the system's vector table, a program under the OS, WHDLoad without NoVBRMove). WHDLoad given `*` as its
+  Slave, or started from Workbench with a Slave whose name does not end in ".slave", gives no key at the takeover.
+  WHDLoad loaded at or above $F00000 (fast RAM beyond the
   first 15 MB) is not rerouted at all (cartridge.md).

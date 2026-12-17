@@ -7,8 +7,8 @@
  * joystick layer off / CD32 layout / keypad keys, serial defaults), or the settings block when it
  * holds valid settings. Stage 2 hands them over in HWINFO format 3:
  *   [14] Display Updates: the cartridge's render divisor (cart/vecs.c render_div), 1 the Amiga display
- *        drawn onto the Mac screen every frame, 2 every second frame (the program's frames, interrupts
- *        and beam position stay at 50 Hz);
+ *        drawn onto the Mac screen every frame, 2 every second frame, 3 Automatic (autocfg.h UPD_AUTO: 1
+ *        or 2 by the measured render time; the program's frames, interrupts and beam position stay at 50 Hz);
  *   [17] bits 0-1 chip set (0 = the cartridge build's default, 1 OCS, 2 ECS, 3 AGA),
  *        bit 8 P96 Mac.card off, bit 9 joystick layer on at startup,
  *        bits 12-13 joystick layout (0 1 Button, 1 2 Buttons, 2 CD32),
@@ -37,7 +37,10 @@
  *        Clock of the modem port and bits 18-19 of the printer port (0 None, 1 0.5 MHz, 2 1 MHz,
  *        3 2 MHz: the clock a MIDI interface drives on the TRxC pin; serial.device takes 31250 baud
  *        from it, sccclk.h), bit 20 Paula's serial port (0 modem port, SCC A; 1 printer port, SCC B:
- *        the SCC channel behind SERDAT, SERDATR and SERPER), other bits 0 (cart/devices/serial.c);
+ *        the SCC channel behind SERDAT, SERDATR and SERPER), bit 21 the modem port on the Wi-Fi link
+ *        (serial.device unit 0, and Paula's serial port on the modem port, as UDP through the DaynaPORT:
+ *        cart/scsi.c serlink_tick), other bits 0 (cart/devices/serial.c);
+ *   [49] the Wi-Fi link's peer, an IPv4 address (0 = any sender; with [48] bit 21 only, else 0);
  *   [63] used by the cartridge (cart_state, ColdReboot).
  * Settings block: one 512-byte block of the AOS31_Payload partition that mkimage.py reserves (its
  * last block; LBA in the stage 2 header at +32). Longs: [0] 'AOSC', [1] version 1, [2] chip set
@@ -59,7 +62,9 @@
  * was set from (Set As Default: 0 Automatic, 1-8 a profile; $FF none) and [52] ~[51]; [53] the
  * RAM layout's word as HWX[7] (bits 0-2 Picasso96 memory, bit 8 24-bit addressing; memmap.h) and [54]
  * ~[53]; from version 7 also [55] the settings record's length in bytes (512: this block, all of it;
- * magic, version and length as in the report formats, report.h) and [56] ~[55].
+ * magic, version and length as in the report formats, report.h) and [56] ~[55]; version 8 has the layout of version 7,
+ * [9] bit 21 (the Wi-Fi link; in versions 1-7 it is 0) and [40] the link's peer as HWINFO[49] with [41] ~[40] (a block
+ * whose [41] is not ~[40] has the link off).
  * Profiles: 8 blocks before the module table, profile n (1-8) at the settings block's LBA - 2 - n,
  * each a settings block of version 4 or later with the profile's name at byte 128 (NUL-terminated, at most 31
  * characters); a block without 'AOSC' is an empty slot. Anything else in that block (an image built before
@@ -67,7 +72,8 @@
  * One version sequence, every older version still read: 1 (base), 2 (Display Mode), 3 (machine word
  * [14]), 4 (automatic mask, Paula level, profile number; the RAM layout's word [53]/[54], valid only
  * when [54] = ~[53]), 5 (MIDI Clock and Paula's serial port in [9]), 6 (Display Updates in [14] bit 16),
- * 7 (the length [55]/[56]; written by the Early Startup Control, CFG_VERSION). The automatic mask's bits
+ * 7 (the length [55]/[56]), 8 (the Wi-Fi link: [9] bit 21, [40]/[41]; written by the Early Startup Control,
+ * CFG_VERSION). The automatic mask's bits
  * keep their meaning in every version (autocfg.h); settings a version does not hold are Automatic when
  * it is read (cfg_load).
  * Later versions: a version keeps every field of the earlier ones at its place and with its meaning,
@@ -82,11 +88,13 @@ enum { MEM_MAX, MEM_8MB, MEM_CHIP };
 #define CFG_NOP96  1
 #define CFG_JOYON  2
 #define CFG_MAGIC  0x414F5343          /* 'AOSC' */
-#define CFG_VERSION 7
+#define CFG_VERSION 8
 #define CFG_LEN    512                 /* version 7: [55], the settings record's length */
 #define CFG_LEN_OK(b) ((b)[1] < 7 || ((b)[56] == ~(b)[55] && (b)[55] >= CFG_LEN))   /* a version 7 or later block's length */
 #define CFG_UPD2   0x10000             /* block [14]: Display Updates every second frame (HWINFO[14] = 2) */
-#define CFG_SER    0x1FFF03            /* the serial bits kept (HWINFO[48], block [9]) */
+#define CFG_SER    0x3FFF03            /* the serial bits kept (HWINFO[48], block [9]) */
+#define CFG_SER_V5 0x1FFF03            /* versions 5-7: without the Wi-Fi link (bit 21) */
+#define CFG_LINK   0x200000            /* HWINFO[48] bit 21: the modem port on the Wi-Fi link */
 #define SRC_DEFAULT 0
 #define SRC_SAVED   1
 #define SRC_MENU    2           /* Early Startup Control (set by the cartridge fork) */
@@ -101,6 +109,7 @@ struct cfg {
 	u32 chipset, mem, flags, layout;
 	u8 keys[12];                      /* 11 used, raw ADB codes */
 	u32 ser;                          /* HWINFO[48] */
+	u32 peer;                         /* HWINFO[49]: the Wi-Fi link's peer; block [40] */
 	u32 disp, disp_try;               /* HWINFO[41]; block [12] */
 	u32 mach;                         /* block [14]: bits 4-6 floppy drives, 0-3 and 8-10 CPU Options, 13-15 chip RAM size, 16 Display Updates */
 	u32 autom, paula;                 /* block [48], [49] (autocfg.h) */
@@ -112,6 +121,6 @@ void cfg_defaults(struct cfg *c, u32 def_chipset);
 int  cfg_load(u32 scsi_id, u32 lba, struct cfg *c);      /* 1 = a valid saved block, 0 = none, < 0 = read error */
 int  cfg_button(void);                                    /* Mac mouse button down (MBState) */
 int  cfg_numkey(void);                                    /* number key 1-8 held (KeyMap), else 0 */
-void cfg_hwinfo(const struct cfg *c, int src, u32 *hw);   /* fill HWINFO[14], [17..21], [41] and [48] */
+void cfg_hwinfo(const struct cfg *c, int src, u32 *hw);   /* fill HWINFO[14], [17..21], [41], [48] and [49] */
 int  cfg_mark(u32 scsi_id, u32 lba, u32 disp_try);         /* rewrite block [12]: 0 = written */
 #endif

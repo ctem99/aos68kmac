@@ -138,11 +138,9 @@ time_t time(time_t *t)
 }
 
 /* %s, %u, %lu, %d and %ld */
-int snprintf(char *buf, size_t n, const char *fmt, ...)
+int vsnprintf(char *buf, size_t n, const char *fmt, va_list ap)
 {
-	va_list ap;
 	size_t o = 0;
-	va_start(ap, fmt);
 	for (; *fmt; fmt++) {
 		char tmp[12];
 		const char *s = tmp;
@@ -160,9 +158,18 @@ int snprintf(char *buf, size_t n, const char *fmt, ...)
 		} else { tmp[0] = *fmt; tmp[1] = 0; }
 		for (; *s; s++) { if (o + 1 < n) buf[o] = *s; o++; }
 	}
-	va_end(ap);
 	if (n) buf[o < n ? o : n - 1] = 0;
 	return (int)o;
+}
+
+int snprintf(char *buf, size_t n, const char *fmt, ...)
+{
+	va_list ap;
+	int r;
+	va_start(ap, fmt);
+	r = vsnprintf(buf, n, fmt, ap);
+	va_end(ap);
+	return r;
 }
 
 int printf(const char *fmt, ...) { (void)fmt; return 0; }
