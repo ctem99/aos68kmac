@@ -747,6 +747,15 @@ static int on0;                     /* the tick found VBR 0 (vecs_service1): cus
 static void heartbeat(u32 pc, u32 ipl);
 static int fv_seen;
 static volatile u8 in_render, render_due, render_late;
+/* A program on VBR 0 that polls the beam with its interrupts off sees the beam only between renders, which start each
+ * frame at the same line (render_ok); a render that runs into the next frame hides from it every line but those from its
+ * end to the next render's start, at the same place in every frame. WHDLoad 20.1's takeover waits for V8 to be set
+ * (btst #0,$DFF005 until line 256), then clear, then a line byte not 0 ($9EF264-$9EF278 under Zool 2, INTENA 0): with
+ * a render of 96 % of each frame (no row drawn: the armed sprites' collisions on every line, sprite.c spr_pixels)
+ * from line 41 to line 29 of the next, it saw lines 29-40 only and waited for ever. So a render that ran past the start
+ * of the next frame, with the beam read since the render before (beam_rd: a VPOSR/VHPOSR read on VBR 0, chip.c), leaves
+ * that frame undrawn: the program sees a whole frame of the beam before the next render. */
+u8 beam_rd;
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
 /* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
@@ -1015,13 +1024,15 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			 * going; in_render stops a nested tick from rendering. No Amiga interrupt is dispatched
 			 * meanwhile (vecs_service1 and serial.device's interrupt check in_render). */
 			u16 t0 = t2_now();
-			u32 k0 = ticks_c;
-			render_due = 0; render_late = 0;
+			u32 k0 = ticks_c, v0 = vbl_n;
+			u8 polled = (u8)(on0 && beam_rd);
+			render_due = 0; render_late = 0; beam_rd = 0;
 			in_render = 1;
 			__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
 			vecs_render();
 			__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
 			in_render = 0;
+			if (polled && vbl_n != v0) render_due = 0;     /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
 			{
 				/* T2 wraps after 65536 clocks (84 ms; a full redraw can take longer): the
 				 * wraps from the ticks of 200 clocks that went by */

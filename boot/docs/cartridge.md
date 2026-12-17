@@ -135,6 +135,10 @@ table", at address 0 as on a 68000.
   reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe
   SPEED's hires HAM8 scrolling frame 31085-35429 or 93817-97023 us at 56-128 MB). Since, 31007-31092 us at
   56-128 MB, and every render of a line scroll is reused in every mode (a record of each render's reuse decision).
+  On VBR 0 a render that ran into the next frame, with the beam (VPOSR, VHPOSR) read by the program since the render
+  before, leaves that frame undrawn (cart/vecs.c beam_rd): the renders start at the same line each frame, so one of
+  nearly a frame left a program that polls the beam with its interrupts off the same few lines every frame (WHDLoad
+  20.1's takeover waits for V8 set, then clear: it saw lines 29-40 only and waited for ever, test whdload_wbs).
 - The beam (cart/vecs.c beam_set; HRM Appendix C "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"): PAL,
   312 lines of 227 colour clocks, 50 VIA clocks a line (50.2 Hz), unless an ECS or AGA Agnus is presented and
   BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL bit clear gives NTSC's 262
