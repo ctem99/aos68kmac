@@ -171,7 +171,7 @@ static int joy_fn(u8 k)             /* the pad function of key k for the current
 	return -1;
 }
 
-static void joy_set(int on)
+void joy_set(int on)
 {
 	joy_on = (u8)on;
 	if (!on) joy_bits = 0, pad_mode = 0;   /* every direction and button released; no pad on the port */

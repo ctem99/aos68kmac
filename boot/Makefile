@@ -612,6 +612,18 @@ out/wintest: bench/wintest.c bench/mkhunk.py stage2.ld out/wintest.cmd | out
 	$(PY) bench/mkhunk.py out/wintest.bin $@
 .PHONY: wintest
 
+# bench/rectest: the cells of the program records at a program's start under the OS (cart/vbr.c rec_cmd_start); NDK
+# v40 headers for the structures, one HUNK_CODE with RELOC32 (p96/elf2hunk.py); installed under several names by the
+# records test (tests/run.py t_records)
+rectest: out/rectest
+out/rectest: CF = $(BMFLAGS) -fno-auto-inc-dec
+out/rectest: bench/rectest.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/rectest.cmd | out
+	$(CCMD) $(DEP) -c bench/rectest.c -o out/rectest.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/rectest.elf out/rectest.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) out/rectest.elf
+	$(PY) p96/elf2hunk.py out/rectest.elf $@ > /dev/null
+.PHONY: rectest
+
 # bench/vbrtest: the virtual VBR 0 of WHDLoad (cart/vbr.c); installed as C:WHDLoad on a test volume
 vbrtest: out/vbrtest
 out/vbrtest: CF = -mpcrel -fomit-frame-pointer

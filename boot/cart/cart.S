@@ -1106,6 +1106,7 @@ addlib_hook:
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
 	move.l	%a1, -(%sp)
 	jsr	joy_newlib
+	jsr	rec_newlib			/* program records: dos.library's RunCommand (vbr.c) */
 	addq.l	#4, %sp
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	rts
@@ -1126,14 +1127,67 @@ ll_readjoyport:
 	.even
 addlib_orig:		.long	0
 ll_readjoyport_orig:	.long	0
+/* Program records at a program's start under the OS (vbr.c rec_hook): exec AddTask(a1 task, a2 initPC, a3 finalPC)
+ * and dos RunCommand(d1 seg, d2 stack, d3 args, d4 length) with vbr.c's start before and its end after when a record
+ * was applied (the token on the stack: 0, none, jumps straight on); exec RemTask(a1 task, 0 = the running one) after
+ * vbr.c rec_task_end. The functions' own registers and results as they leave them. */
+	.globl	addtask_hook, remtask_hook, runcmd_hook
+addtask_hook:
+	movem.l	%d1/%a0-%a1, -(%sp)
+	move.l	%a1, -(%sp)
+	jsr	rec_task_start
+	addq.l	#4, %sp
+	movem.l	(%sp)+, %d1/%a0-%a1
+	move.l	addtask_orig, -(%sp)
+	tst.l	%d0
+	beq.s	1f			/* no record: on to the function */
+	move.l	(%sp), %a0		/* a0, d0: no arguments of AddTask or RunCommand */
+	move.l	%d0, (%sp)		/* the token */
+	jsr	(%a0)
+	tst.l	%d0
+	bne.s	2f			/* added: the record holds until its RemTask */
+	jsr	rec_end
+	moveq	#0, %d0
+2:	addq.l	#4, %sp
+1:	rts
+runcmd_hook:
+	movem.l	%d1/%a0-%a1, -(%sp)
+	move.l	%d3, -(%sp)
+	jsr	rec_cmd_start
+	addq.l	#4, %sp
+	movem.l	(%sp)+, %d1/%a0-%a1
+	move.l	runcmd_orig, -(%sp)
+	tst.l	%d0
+	beq.s	1b
+	move.l	(%sp), %a0
+	move.l	%d0, (%sp)
+	jsr	(%a0)
+	move.l	%d0, -(%sp)		/* RunCommand's result */
+	move.l	4(%sp), -(%sp)
+	jsr	rec_end
+	addq.l	#4, %sp
+	move.l	(%sp)+, %d0
+	addq.l	#4, %sp
+	rts
+remtask_hook:
+	movem.l	%d0-%d1/%a0-%a1, -(%sp)
+	move.l	%a1, -(%sp)
+	jsr	rec_task_end
+	addq.l	#4, %sp
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	move.l	remtask_orig, -(%sp)
+	rts
 
 	.section .cartbss, "aw"
 	.globl	icr_taken_a, icr_taken_b
 icr_taken_a:	.byte	0
 icr_taken_b:	.byte	0
 	.even
-	.globl	alert_orig
+	.globl	alert_orig, addtask_orig, remtask_orig, runcmd_orig
 alert_orig:	.long	0
+addtask_orig:	.long	0
+remtask_orig:	.long	0
+runcmd_orig:	.long	0
 acc_orig:	.long	0
 super_orig:	.long	0
 ires_orig:	.long	0
