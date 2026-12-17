@@ -164,7 +164,7 @@ int init_card(struct BoardInfo *bi)
 	bi->GraphicsControllerType = 0;
 	bi->BitsPerCannon = 8;
 	bi->RGBFormats = (u16)card_formats;
-	bi->SoftSpriteFlags = (u16)card_formats;   /* no hardware sprite: rtg.library draws the pointer */
+	bi->SoftSpriteFlags = (u16)card_formats;   /* rtg.library draws the pointer; board memory in RAM: vs below */
 	for (i = 0; i < MAXMODES; i++) {
 		bi->MaxHorValue[i] = 0x4000; bi->MaxVerValue[i] = 0x4000;
 		bi->MaxHorResolution[i] = (u16)w; bi->MaxVerResolution[i] = (u16)h;

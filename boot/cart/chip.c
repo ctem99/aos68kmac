@@ -1667,7 +1667,8 @@ u32 rtg_copied_c;
 static struct vs_st { s16 x, y; u16 w, h, on, buf; u32 gen; } vs_now;
 static u32 vs_src, vs_fb, vs_row, vs_bs, vr[4], vd[4], vd_gen;
 /* rows y0..y1 and long-aligned bytes b0..b1 of a row of s on the screen (w x h pixels), in r; 0: none */
-static int vs_rect(const struct vs_st *s, u32 *r, s32 w, s32 h)
+#define VS_COLD __attribute__((noinline, optimize("Os")))
+static VS_COLD int vs_rect(const struct vs_st *s, u32 *r, s32 w, s32 h)
 {
 	s32 x0 = s->x < 0 ? 0 : s->x, x1 = s->x + s->w > w ? w : s->x + s->w, y0 = s->y < 0 ? 0 : s->y, y1 = s->y + s->h > h ? h : s->y + s->h;
 	r[1] = 0;
@@ -1676,7 +1677,7 @@ static int vs_rect(const struct vs_st *s, u32 *r, s32 w, s32 h)
 	return 1;
 }
 /* bitmap bytes [s, e) (longs) into the video RAM */
-static void vs_plain(u32 s, u32 e)
+static __attribute__((noinline)) void vs_plain(u32 s, u32 e)
 {
 	volatile u32 *f = (volatile u32 *)(vs_fb + (s - vs_src));
 	const volatile u32 *q = (const volatile u32 *)s;
@@ -1685,7 +1686,7 @@ static void vs_plain(u32 s, u32 e)
 	while (w--) { u32 v = *q++; __asm__ volatile("" : "+d"(v)); *f++ = v; }
 }
 /* bitmap bytes [a, b) of screen row y, within R's bytes of the row, with the pointer's pixels put in */
-static void vs_comp(u32 a, u32 b, u32 y)
+static VS_COLD void vs_comp(u32 a, u32 b, u32 y)
 {
 	const struct vspr *v = (const struct vspr *)RTGINFO[VS_SLOT];
 	u32 t[VS_W + 2], n = (b - a) >> 2, i, r0 = vs_src + y * vs_row, ry = y - (u32)vs_now.y, m, k;
@@ -1693,7 +1694,8 @@ static void vs_comp(u32 a, u32 b, u32 y)
 	u8 *d;
 	const u8 *p;
 	{ const volatile u32 *q = (const volatile u32 *)a; u32 *o = t; for (i = n; i; i--) { u32 w = *q++; __asm__ volatile("" : "+d"(w)); *o++ = w; } }
-	if (lo < hi && (u32)hi <= RTGINFO[3]) {
+	if (hi > (s32)RTGINFO[3]) hi = (s32)RTGINFO[3];          /* R's last long may reach past the screen's width */
+	if (lo < hi) {
 		m = v->mask[vs_now.buf][ry] & (~0u >> (lo - x));
 		if (hi - x < 32) m &= ~(~0u >> (hi - x));
 		d = (u8 *)t + ((x - c0) << vs_bs); p = v->pix[vs_now.buf] + ry * VS_ROW;
@@ -1708,7 +1710,7 @@ static void vs_comp(u32 a, u32 b, u32 y)
 	{ volatile u32 *f = (volatile u32 *)(vs_fb + (a - vs_src)); const u32 *o = t; for (i = n; i; i--) { u32 w = *o++; __asm__ volatile("" : "+d"(w)); *f++ = w; } }
 }
 /* bitmap bytes [s, e) (longs) into the video RAM, R's bytes with the pointer */
-static void vs_range(u32 s, u32 e)
+static VS_COLD void vs_range(u32 s, u32 e)
 {
 	u32 y, a, b;
 	if (vr[1]) for (y = vr[0]; y < vr[1] && s < e; y++) {
@@ -1723,23 +1725,49 @@ static void vs_range(u32 s, u32 e)
 	if (s < e) vs_plain(s, e);
 }
 /* rows r[0]..r[1], bytes r[2]..r[3] of each, through vs_range */
-static void vs_rows(const u32 *r)
+static VS_COLD void vs_rows(const u32 *r)
 {
 	u32 y, a;
 	for (y = r[0]; y < r[1]; y++) { a = vs_src + y * vs_row; vs_range(a + r[2], a + r[3]); }
+}
+
+/* at each tick: the fields taken (unless Mac.card is between two writes), R worked out; the bitmap bytes R covers, rlo..rhi
+ * (none: 0, 0) */
+static VS_COLD void vs_take(const struct vspr *v, u32 src, u32 *rlo, u32 *rhi)
+{
+	u32 d = RTGINFO[5];
+	vs_src = src; vs_fb = RTGINFO[1]; vs_row = RTGINFO[2]; vs_bs = d == 8 ? 0 : d == 16 ? 1 : 2;
+	if (!(v->seq & 1)) { vs_now.x = v->x; vs_now.y = v->y; vs_now.w = v->w; vs_now.h = v->h; vs_now.on = v->on; vs_now.buf = v->buf; vs_now.gen = v->gen; }
+	if (vs_rect(&vs_now, vr, (s32)RTGINFO[3], (s32)RTGINFO[4])) { *rlo = src + vr[0] * vs_row + vr[2]; *rhi = src + (vr[1] - 1) * vs_row + vr[3]; }
+}
+/* the pointer changed: R drawn, the rest of D put back from the bitmap; R first when they do not meet (a frame shows
+ * two pointers for a moment rather than none) */
+static VS_COLD void vs_update(void)
+{
+	u32 i;
+	if (vd[1] && vr[1] && vd[0] < vr[1] && vr[0] < vd[1] && vd[2] < vr[3] && vr[2] < vd[3]) {
+		u32 u[4];
+		u[0] = vd[0] < vr[0] ? vd[0] : vr[0]; u[1] = vd[1] > vr[1] ? vd[1] : vr[1];
+		u[2] = vd[2] < vr[2] ? vd[2] : vr[2]; u[3] = vd[3] > vr[3] ? vd[3] : vr[3];
+		vs_rows(u);
+	} else {
+		if (vr[1]) vs_rows(vr);
+		if (vd[1]) vs_rows(vd);
+	}
+	for (i = 0; i < 4; i++) vd[i] = vr[i];
+	vd_gen = vs_now.gen;
 }
 
 void rtg_shadow(int full)
 {
 	static u32 shown, pend;
 	u32 src = RTGINFO[13], n = RTGINFO[14], fbp = RTGINFO[1], a, lo = src & ~0xFFFu, hi = src + n, pg[RS_MAX], k = 0, i;
-	u32 bm[RS_BW], c, e, j, rlo = 0, rhi = 0, d = RTGINFO[5];
+	u32 bm[RS_BW], c, e, j, rlo = 0, rhi = 0;
 	const struct vspr *v = (const struct vspr *)RTGINFO[VS_SLOT];
 	if (!RTGINFO[11] || !src || !n || !fbp) return;
 	if (src != shown || full) { shown = src; pend = lo; vd[1] = 0; vd_gen = ~0u; }   /* the video RAM holds no pointer then */
-	vs_src = src; vs_fb = fbp; vs_row = RTGINFO[2]; vs_bs = d == 8 ? 0 : d == 16 ? 1 : 2;
-	if (v && !(v->seq & 1)) { vs_now.x = v->x; vs_now.y = v->y; vs_now.w = v->w; vs_now.h = v->h; vs_now.on = v->on; vs_now.buf = v->buf; vs_now.gen = v->gen; }
-	if (v && vs_rect(&vs_now, vr, (s32)RTGINFO[3], (s32)RTGINFO[4])) { rlo = src + vr[0] * vs_row + vr[2]; rhi = src + (vr[1] - 1) * vs_row + vr[3]; }
+	vs_src = src; vs_fb = fbp;
+	if (v) vs_take(v, src, &rlo, &rhi);
 	for (c = lo; c < hi && k < RS_MAX; c = e) {           /* RS_BW * 32 pages a take */
 		e = hi - c > RS_BW * 32 * 0x1000u ? c + RS_BW * 32 * 0x1000u : hi;
 		(void)mb_take(MBU_RTG, c, e, bm);
@@ -1757,20 +1785,7 @@ void rtg_shadow(int full)
 		vs_plain(s, e);                                    /* by MOVE16 lines when the two meet (../move16.h) */
 	}
 	rtg_copied_c += k;
-	if (!v || vs_now.gen == vd_gen) return;
-	/* the pointer changed: R drawn, the rest of D put back from the bitmap; R first when they do not meet (a
-	 * frame shows two pointers for a moment rather than none) */
-	if (vd[1] && vr[1] && vd[0] < vr[1] && vr[0] < vd[1] && vd[2] < vr[3] && vr[2] < vd[3]) {
-		u32 u[4];
-		u[0] = vd[0] < vr[0] ? vd[0] : vr[0]; u[1] = vd[1] > vr[1] ? vd[1] : vr[1];
-		u[2] = vd[2] < vr[2] ? vd[2] : vr[2]; u[3] = vd[3] > vr[3] ? vd[3] : vr[3];
-		vs_rows(u);
-	} else {
-		if (vr[1]) vs_rows(vr);
-		if (vd[1]) vs_rows(vd);
-	}
-	for (i = 0; i < 4; i++) vd[i] = vr[i];
-	vd_gen = vs_now.gen;
+	if (v && vs_now.gen != vd_gen) vs_update();
 }
 
 /* Modified pages (analysis/gap-plan.md G3a) for the diagnostic table (D_FN_MOD_PAGES: bench/traptest, HWProbe SPEED):
