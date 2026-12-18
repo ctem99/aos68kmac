@@ -190,8 +190,11 @@ table", at address 0 as on a 68000.
   once per 625 rows of 908 pixels at 28.375 MHz (amiga.h 489, 504-505; amiga_m.cpp 234-239), 312.5 lines a field.
   VPOSW's LOF is not taken (a program that clears it gets no short fields; none known). The fetched documents:
   ~/.claude/resources/amiga.serveftp.net (390544 specification) and ~/.claude/resources/raw.githubusercontent.com
-  (A1200FuncSpec.txt, also in resources/tools/amiga/Minimig-AGA_MiSTer/doc/amiga/aga); Commodore's Alice
-  specification 391010-01 and the AA chip set specification on the same server did not come down (cut at 180 s).
+  (A1200FuncSpec.txt, also in resources/tools/amiga/Minimig-AGA_MiSTer/doc/amiga/aga; from
+  github.com/nonarkitten/amiga_replacement_project Commodore's AA chip set specification of 06/07/91, 31 scanned pages, a
+  preliminary Alice (8374) specification of March 13, 1991 without a part number, 35 scanned pages, and Lisa 391227 of
+  08/15/91: marked confidential, cited by page of the file and not kept in this repository). The Alice specification
+  391010-01 on the first server did not come down (cut at 180 s).
 - ERSY (BPLCON0 bit 1, "External resync", HRM hard_a): no genlock is fitted, so with ERSY set the beam counters stand
   (VPOSR, VHPOSR keep their values, the CIA TODs count nothing; cart/vecs.c beam_live). Graphics' genlock test
   (cpwrup.c get_genloc) then finds none, as on WinUAE: DisplayFlags $0014 (PAL, REALLY_PAL), system_bplcon0 $0200.
@@ -427,7 +430,10 @@ rate is computed from them with the port's colour clock (cart/vecs.c beam_set), 
 - Scan doubling (AGA FMODE; graphics sets it for these monitors: c/buildvp.c MakeAABplcon): BSCAN2 shows each row of a
   DOUBLESCAN mode on two lines (vecs.c "AGA": the modulos by line, not by plane). SSCAN2 comes with every mode of
   Multiscan, DblNTSC, DblPAL and Euro72 (MSF_DOUBLE_SPRITES): SPRxPOS bit 7 is then a sprite's doubling bit and H8 counts
-  for none (sprite.c). Read as H8 it put the pointer 256 lores pixels to the right, off the screen, and without BSCAN2 a
+  for none (sprite.c). Commodore's AA specification states both: p. 3 and 16 the modulus by the beam's and DIWSTRT's V0,
+  shared by both playfields, p. 4 and 28 the sprite's DMA only on lines of SPRxPOS's V0, its SH10 (bit 7, H8 here) the
+  enable and left out of Lisa's comparison, start and stop of one parity; the Alice (8374) specification p. 1 items 6 and 7
+  the same in short. Read as H8 it put the pointer 256 lores pixels to the right, off the screen, and without BSCAN2 a
   doubled mode showed plane 1 from the wrong rows and no plane 2.
 - The sprites' first line: a programmed vertical blank (BEAMCON0 VARVBEN) ends at VBSTOP, where the sprite DMA reads the
   first SPRxPOS/SPRxCTL (sprite.c vbe), not at line 25: Euro36's screen starts on line 16, Super72's on line 24, and a
