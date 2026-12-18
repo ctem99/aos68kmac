@@ -3267,6 +3267,7 @@ struct lrec {
 	u16 ox, wm;                                 /* first Mac column, Mac columns */
 	u8 f, pad[3];                               /* LF_* */
 };
+#define VF_NONE  (-0x8000)                     /* vecs_render vfirst: no display line yet (the mapping's first line can lie above 0) */
 #define LF_X2    1                              /* lores pixels doubled (xs 2) */
 #define LF_DEC   2                              /* super-hires shown 2:1 */
 #define LF_ONE   4                              /* one fetch for all planes (skip = skip2), no HAM, no ECS super-hires: may shift */
@@ -3293,6 +3294,7 @@ struct rsig {
 	u32 pfk[MAXLN];                             /* CLXDAT bit 0: the key of the line's pixels when last looked at, bit 1 their match (0: unknown) */
 };
 static struct rsig *rsg;
+static u32 rnd_bk;                              /* the beam for the display setup's signature: the row and pixel mapping go by it */
 static u32 rnd_nl = 312;                        /* the lines vecs_render goes through this frame (MAXLN; its per-line tables) */
 static u32 map_key;
 static u32 exec_alloc(u32 size, u32 req);
@@ -3588,7 +3590,12 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
  *   HAM8       see ham_line. Sprites (sprite.c): SPRES (BPLCON3 bits 7-6), SPRxCTL bits 4-3 (70/35 ns),
  *              ESPRM/OSPRM colour banks.
  *   PF2OF      dual playfield colour offset (dpf_map).
- * Not done: BSCAN2/SSCAN2, border blank, programmable beam. */
+ *   FMODE      BSCAN2 (bit 14): scan-doubled bitplanes: every plane moves on by BPL1MOD after a line whose V0 is
+ *              DIWSTRT's, by BPL2MOD after the others (Commodore's AA specification of 06/07/91 p. 3 and 16; as WinUAE
+ *              custom.cpp bitplane_rga_ptmod, Minimig agnus_bitplanedma.v bpl1mod_bscan); graphics
+ *              puts the way back to the row's start into BPL1MOD, so each row shows twice (the 3.1 monitors'
+ *              DOUBLESCAN modes). SSCAN2 (bit 15): sprite.c.
+ * Not done: border blank. */
 /* renderer decisions of the last frame (file scope for the diagnostic table, diag.h) */
 static u32 lastcop, lastc2, lastcon, lastn, lastcop_b;   /* lastcop_b: the list before lastcop */
 static int last_direct = -1, s_firstp, s_lastp, s_ham, s_multi, s_xm, pal_ehb;
@@ -3675,7 +3682,7 @@ static __attribute__((noinline, optimize("Os"))) u32 scr_sig(const struct cev *e
 	}
 	for (i = 0x8E >> 1; i <= (0x94 >> 1); i++) h = sig_add(h, r[i]);
 	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) if (i != (0x102 >> 1)) h = sig_add(h, r[i]);
-	return sig_add(sig_add(sig_add(h, r[0x1E4 >> 1]), r[0x1FC >> 1]), rnd_nl);
+	return sig_add(sig_add(sig_add(h, r[0x1E4 >> 1]), r[0x1FC >> 1]), rnd_bk);
 }
 /* the plan and the moves of a reused frame (Scrolling, above), per field row: unit u is half u % nh of line u / nh
  * (nh 2 with interlace, whose field rows lie half a line's advance apart and are moved apart: a scroll by one bitmap
@@ -3998,7 +4005,8 @@ void ovl_counts(u32 *v)
  * The frame is the same when the renderer is on the M bits (mb) and: the copper list was reused (copper_run: cl_hit),
  * the kept list of the last drawn frame; no full redraw is due (the display setup's signature, the CLUT, the colours
  * the frame shows and the background as before: sig, direct, dsig, bgpx); the other cells the lines read are as then:
- * the sprites' (SPRxPT, SPRxPOS, SPRxCTL, SPRxDATA, SPRxDATB and the CPU's arming, spr_arm), CLXCON, CLXCON2 and DMACON
+ * the sprites' (SPRxPT, SPRxPOS, SPRxCTL, SPRxDATA, SPRxDATB and the CPU's arming, spr_arm; VBSTOP and BEAMCON0, the end
+ * of a programmed vertical blank), CLXCON, CLXCON2 and DMACON
  * (idl_sig); no blit since (dr_n); no c2p copy newer than the one drawn; an interlaced frame shows the same field
  * (short_field); and no chip RAM page the frame reads was written since: its plane rows' pages (struct rsig pl, whole
  * for this line layout: pl_ok; taken by pg_list, as a frame that is not redrawn takes them) and the pages the sprite
@@ -4011,6 +4019,7 @@ static __attribute__((noinline, optimize("Os"))) u32 idl_sig(const u16 *r, u32 s
 {
 	u32 i, h = sig_add(sig_add(sig_add(sig, (u32)cl_cur), (u32)spr_arm << 16 | dmacon), (u32)r[0x098 >> 1] << 16 | r[0x10E >> 1]);
 	for (i = 0x120 >> 1; i < (0x180 >> 1); i++) h = sig_add(h, r[i]);
+	h = sig_add(h, (u32)r[0x1CE >> 1] << 16 | r[0x1DC >> 1]);   /* VBSTOP, BEAMCON0: the sprites' first line */
 	return h | 1;
 }
 static __attribute__((noinline, optimize("Os"))) int idl_same(u32 cop, u32 cs)
@@ -4041,14 +4050,14 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u32 dlo[32], dhi[32], bgpx;
 	const u32 *lp;
 	struct lrec *lw;
-	int nd, palok, vfirst = -1, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, swb, mb, mq = 0, sc, pass, kd, recd = 0, scx, pfl, pfq;
+	int nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, swb, mb, mq = 0, sc, pass, kd, recd = 0, scx, pfl, pfq;
 	u32 cs = MREC->chip;
 	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1;
 	/* the line layout (worked out again after a copper write; lay 0), kept from line to line: lay 1
 	 * bitplanes, lay 2 none */
 	u16 bplcon0 = 0, diwstrt, diwstop, ddfstrt = 0, ddfstop = 0, c1, dh = 0;
 	int lay, planes = 0, res = 0, mult, bw, words = 0, w = 0, wd = 0, cx = 0, vstart = 0, vstop = 0, hstart = 0, hstop, xs = 1, ox = 0;
-	int skip = 0, skip2 = 0, cut = 0, ham = 0, ehb = 0, dec = 0, hg0 = 0, hg1 = 0, hgf = 0;
+	int skip = 0, skip2 = 0, cut = 0, ham = 0, ehb = 0, dec = 0, hg0 = 0, hg1 = 0, hgf = 0, bsc = 0, dbl = 0;
 	s32 adv1 = 0, adv2 = 0;
 	s16 mod1 = 0, mod2 = 0;
 	u16 dmac, tc = t2_now(), tb = 0;
@@ -4085,6 +4094,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* the lines gone through: a variable beam's long field (VARBEAMEN), MAXLN at most; else 312 (PAL and NTSC frames as
 	 * before) */
 	y = beam_var ? (u32)beam_lines + 1u : 312u; rnd_nl = y <= 312 ? 312 : y < MAXLN ? y : MAXLN;
+	rnd_bk = beam_var ? (u32)beam_hcc << 16 | beam_lines : 312;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 	nev = copper_run();
 	rnd_lap(RP_COPPER);
@@ -4107,7 +4117,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (i = 0x8E >> 1; i <= (0x94 >> 1); i++) sig = sig_add(sig, r[i]);
 	for (i = 0xE0 >> 1; i < (0x100 >> 1); i++) sig = sig_add(sig, r[i]);
 	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) sig = sig_add(sig, r[i]);
-	sig = sig_add(sig, r[0x1E4 >> 1]); sig = sig_add(sig, r[0x1FC >> 1]); sig = sig_add(sig, rnd_nl);
+	sig = sig_add(sig, r[0x1E4 >> 1]); sig = sig_add(sig, r[0x1FC >> 1]); sig = sig_add(sig, rnd_bk);
 	ssig = sig == last_sig ? last_ssig : scr_sig(ev, nev, r, cc);   /* the same display setup: the same ssig */
 	/* top-of-frame state for the log line */
 	{
@@ -4241,7 +4251,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* sprites (sprite.c): the registers as the CPU left them; the DMA and the copper's moves follow
 	 * line by line. FMODE bits 3-2: 16, 32 or 64 pixels per data word. */
 	swb = !chip_aga || !(s_sfm & 0x000C) ? 2 : (s_sfm & 0x000C) == 0x000C ? 8 : 4;
-	spr_frame(r, swb);
+	spr_frame(r, swb, chip_aga && (s_sfm & 0x8000));
 	dmac = dmacon;
 	/* line palette: one for the frame (refpal), or replayed from the frame's start when it changes */
 	lp = T->refpal;
@@ -4297,6 +4307,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			bw = chip_aga ? bwsh[r[0x1FC >> 1] & 3] : 0;
 			ddfstrt = r[0x92 >> 1]; ddfstop = r[0x94 >> 1];
 			mod1 = (s16)r[0x108 >> 1]; mod2 = (s16)r[0x10A >> 1];
+			bsc = chip_aga && (r[0x1FC >> 1] & 0x4000);       /* BSCAN2 */
 			if (!chip_aga) words = ((int)(ddfstop - ddfstrt) >> (3 - res)) + (1 << res);   /* 1/2/4 words per 8 colour clocks */
 			else {
 				int unit = (16 << bw) >> (res + 1), d = (int)ddfstop - (int)ddfstrt;
@@ -4351,8 +4362,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				/* output: super-hires wider than the screen is shown 2:1; lores is doubled when it fits;
 				 * anything still wider than the screen is cropped evenly on both sides */
 				dec = (res == 2 && w > (int)fbw);
-				wd = dec ? w >> 1 : w;
-				xs = (res == 0 && wd * 2 <= (int)fbw) ? 2 : 1;
+				/* a programmed beam's screens are laid out in super-hires pixels (3.1 workbench/monitors/<driver>.h
+				 * PIX_RES_X at 35 ns): a hires pixel is doubled too when it fits, a lores one shown on four (dbl: the
+				 * line's pixels doubled first; Multiscan's Low Res and Extra-Low Res fill the width) */
+				dbl = beam_var && res == 0 && w * 4 <= (int)fbw;
+				wd = dec ? w >> 1 : w << dbl;
+				xs = ((res == 0 || (beam_var && res == 1)) && wd * 2 <= (int)fbw) ? 2 : 1;
 				cx = 0;
 				if (wd * xs > (int)fbw) { cx = (wd - (int)fbw / xs) / 2; wd = (int)fbw / xs; }
 				ox = ((int)fbw - wd * xs) / 2; if (ox < 0) ox = 0;
@@ -4363,7 +4378,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		LLAP(RP_LLAY);
 		if ((int)y < vstart || (int)y >= vstop || lay == 2) continue;
 		if (w <= 0) goto next;
-		if (vfirst < 0) {
+		if (vfirst == VF_NONE) {
 			LLAP(RP_LMAP);
 			/* Non-interlaced: the lines at the height of the normal display's lines, the normal display (PAL lines
 			 * $2C-$12B, NTSC $2C-$F3: HRM hard_3 "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1) on
@@ -4371,7 +4386,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * screen), widened to a window that reaches outside it; a shorter window is a band at its own place,
 			 * the rest of the screen the border colour (an intuition alert of 52 lines at $2C: the top 97 rows), as
 			 * on the Amiga's monitor. A variable beam (VARBEAMEN, a programmed frame): the window 1:1 and centred
-			 * when its lines fit the Mac screen's height (Multiscan's 480 on 480 rows), else on the full height. Interlaced: 2 x the
+			 * when its lines fit the Mac screen's height (Multiscan's 480 on 480 rows), else on the full height; each line
+			 * on two rows when they fit and a line is about as high as two of the shown pixels are wide (Euro36's 200 lines
+			 * of hires pixels: PIX_RES 22 x 44). On a 4:3 monitor a line is 6 C / L super-hires pixels high with C colour
+			 * clocks a line and L lines; Multiscan's square pixels (22 x 22) come to 1.45 (122, 506; the blanking), so twice
+			 * the width, less a quarter, is C / L >= 7 / 5 of a quarter pixel (m4: Mac pixels on four of them). Interlaced: 2 x the
 			 * field lines; 1:1 and centred when they fit (NTSC 400 in 480), else scaled. */
 			vfirst = (int)y; hfirst = vstop - vstart;
 			/* a frame of several display windows (Gloom: a 5-line bar whose DIWHIGH ends it at line
@@ -4383,7 +4402,13 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			ys = lace_frame ? 2 : 1;
 			hl = (firstp >= 0 && lastp >= firstp) ? lastp - firstp + 1 : hfirst;
 			oy = (lace_frame && 2 * hl <= (int)fbh) ? ((int)fbh - 2 * hl) / 2 : -1;
-			if (!lace_frame && beam_var && hfirst <= (int)fbh) oy = ((int)fbh - hfirst) / 2;
+			if (!lace_frame && beam_var && hfirst <= (int)fbh) {
+				int m4 = dec ? 2 : xs << (res + dbl);
+				oy = ((int)fbh - hfirst) / 2;
+				if (2 * hfirst <= (int)fbh && beam_hcc * m4 * 5 >= beam_lines * 7) {      /* the scaled rows, two a line */
+					oy = -1; vfirst -= ((int)fbh / 2 - hfirst) / 2; hfirst = (int)fbh / 2;
+				}
+			}
 			if (!lace_frame && !beam_var) {
 				int nh = 0x2C + (beam_pal ? 256 : 200), lo = vfirst < 0x2C ? vfirst : 0x2C;
 				if (vfirst + hfirst > nh) nh = vfirst + hfirst;
@@ -4424,7 +4449,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				h = sig_add(sig_add(h, ((u32)cx << 16) | (u16)wd), ((u32)ox << 16) | ((u32)xs << 8) | ((u32)dec << 1) | (u32)ham);
 				if (ham) h = sig_add(h, (u32)skip);
 				for (p = 1; p < (u32)planes; p++) h = sig_add(h, (((pt[p] & chip_mask) - (pt[0] & chip_mask)) << 3) + (u32)((p & 1) ? skip2 : skip) - (u32)skip);
-				kk = planes > 1 && adv1 != adv2 ? 0 : h | 1;
+				kk = bsc || dbl || (planes > 1 && adv1 != adv2) ? 0 : h | 1;
 				kd = 0;
 			}
 			q->o = ((pt[0] & chip_mask) << 3) + (u32)skip; q->k = hgf > 0 && (int)y == vstart ? 0 : kk;   /* a closed part of its own: not reused */ q->a = adv1 * 8; q->ox = (u16)ox; q->wm = (u16)(wd * xs);
@@ -4441,6 +4466,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				if (ys == 2) { u32 bpr = (u32)(words * 2 + ((p & 1) ? mod2 : mod1)) / 2; if (shf) a -= bpr; else b += bpr; }
 				for (k = 0; k < (u32)nd; k++) if (a < dhi[k] && b > dlo[k]) { draw = 1; break; }
 			}
+		if (bsc) lm_next = 0;                            /* no even step from line to line: each line looked at */
 		if (mq) draw = line_m(rsg, (int)y, draw, pt, planes, words, mod1, mod2, adv1, adv2, ys, shf, cs);
 		cl = c2p_t ? c2p_at(pt, planes) : 0;
 		LLAP(RP_LDIRTY);
@@ -4579,6 +4605,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					ham_line(raw, skip + w, planes == 8, lp, rgbl);
 					for (k = 0; k < nsp; k++) Lh[T->spx[k]] = lp[spc[k]];
 					if (dec) dec32(Lh, w >> 1);
+					if (dbl) for (k = w - 1; k >= 0; k--) Lh[2 * k] = Lh[2 * k + 1] = Lh[k];
 					Lh += cx;
 					src = raw;                                              /* done with: ham_line read it */
 					if (r1 - r0 >= 2) {
@@ -4598,6 +4625,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
 						if (direct == 2) { xm_line(T->fpal, 0); if (xm_nd) map8(L + pa, pb - pa, xm->map); }     /* the frame CLUT: the line's colours */
 						if (dec) dec8(L, w >> 1);
+						if (dbl) for (k = w - 1; k >= 0; k--) L[2 * k] = L[2 * k + 1] = L[k];
 					}
 					Li = L + cx + jx;
 					if (r1 - r0 >= 2) {                                     /* rgbl: free outside HAM */
@@ -4621,17 +4649,22 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		if (band && out) { rnd_bandclk += clk_since(tb, kb); rnd_bandrows += (u32)(rowe - row); }
 	next:
-		/* the plane pointers moved on by a line: the odd planes (pt[0], pt[2], ...) by adv1, the even ones by adv2 */
+		/* the plane pointers moved on by a line: the odd planes (pt[0], pt[2], ...) by adv1, the even ones by adv2;
+		 * scan-doubled (BSCAN2) all by the one the line's V0 chooses */
+		{
+		s32 o = adv1, v = adv2;
+		if (bsc) o = v = ((int)y ^ vstart) & 1 ? adv2 : adv1;
 		switch (planes) {
-		case 8: pt[7] += adv2; /* fall through */
-		case 7: pt[6] += adv1; /* fall through */
-		case 6: pt[5] += adv2; /* fall through */
-		case 5: pt[4] += adv1; /* fall through */
-		case 4: pt[3] += adv2; /* fall through */
-		case 3: pt[2] += adv1; /* fall through */
-		case 2: pt[1] += adv2; /* fall through */
-		case 1: pt[0] += adv1; /* fall through */
+		case 8: pt[7] += v; /* fall through */
+		case 7: pt[6] += o; /* fall through */
+		case 6: pt[5] += v; /* fall through */
+		case 5: pt[4] += o; /* fall through */
+		case 4: pt[3] += v; /* fall through */
+		case 3: pt[2] += o; /* fall through */
+		case 2: pt[1] += v; /* fall through */
+		case 1: pt[0] += o; /* fall through */
 		default: break;
+		}
 		}
 	}
 	if (!pass) {
@@ -4642,7 +4675,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		for (i = 0; i < 6 && mp[i] == lmap[i]; i++) ;
 		/* the moved lines keep their row signatures (scr_move): the new layout's pages listed anew, its signatures
 		 * not made unknown (pg_frame) */
-		if (i < 6 || vfirst < 0 || (kk = scr_move(rsg, lr_cur, mp, bgpx, map_key != 0)) == ~0u) { sc = 0; full = 1; rnd_full++; }
+		if (i < 6 || vfirst == VF_NONE || (kk = scr_move(rsg, lr_cur, mp, bgpx, map_key != 0)) == ~0u) { sc = 0; full = 1; rnd_full++; }
 		else {
 			rnd_scrrows += kk;
 			if (map_key) { map_key = sig_add(sig, (u32)shf + 1); rsg->pl_ok = 0; }
@@ -4651,7 +4684,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 
 		for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 		for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
-		e = 0; lay = 0; lm_next = 0; dhv = 0; vfirst = -1; dmac = dmacon;
+		e = 0; lay = 0; lm_next = 0; dhv = 0; vfirst = VF_NONE; dmac = dmacon;
 	}
 	}
 	rnd_lineclk += clk_since(tc, kc);
