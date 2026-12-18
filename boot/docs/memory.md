@@ -343,6 +343,10 @@ $800000-$8FFFFF beside the block's view at $900000 (memmap.h, low placement; 7 M
 desktop's fast allocations that no longer fit there come out of the largest block: rom and release 1,295,696 bytes
 less, macfs 1,592,008, bench 312,648, aros 32,840 (ramfree compares it with its reference less at most the chip RAM
 added, tests.md "Test suite").
+The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take 94,520 bytes of fast RAM more
+(ramfree, rom image, 64 MB, 2026-12-19: 194,544 bytes below tests/ref/ram.txt against 100,024 before): struct rsig
+131,084 bytes against 40,660, and 4,096 for the lines' sprite signatures in struct rtab (cart/vecs.c MAXLN, 1024 lines,
+taken once at the start, so that a beam set later needs no allocation). tests/ref/ram.txt is as it was.
 DMA above 4 MB (test dmahigh, every run of the suite: -append chipram=8 on the -kernel bench): bench/dmahigh takes 64
 KB chip blocks until one starts at $400000 or above ($402608, after 64 blocks), blits there (a plain copy, a D-only
 fill, an A-shifted A-B-C blit) and reads every D word back as its model, the pointer cells at their end addresses

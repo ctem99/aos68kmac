@@ -178,7 +178,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   beam       bench: bench/beamtest: the programmable beam (BEAMCON0, HTOTAL, VTOTAL; cart/vecs.c beam_set): per
              phase (PAL; the 3.1 Multiscan driver's totals and its AA totals; VTOTAL 1100; the PAL bit clear,
              without and with LACE; PAL again) the lines of every frame by CIA-B TOD, the frame rate against
-             timer.device's E-clock, VPOSR's highest line (V9, V10); a copper WAIT past line 312 raises COPER there
+             timer.device's E-clock, VPOSR's highest line (V9, V10); a copper WAIT past line 312 raises COPER there;
+             a 525-line frame of 2 hires planes, 640 x 480, its Mac screen against tests/ref/beam480, with 400 lines
+             against tests/ref/beam400 (the renderer's lines past 311, 1:1 rows)
   eclock     bench: bench/eclocktest: timer.device's ReadEClock called back to back for 3 s (task level, Forbid,
              Disable() held 40-60 ms at a time): never back, within 2 % of CIA-A TOD and the VIA1 tick count
   ntsc       bench: bench/ntsctest with an NTSC Agnus (qemu -append agnus=ntsc) on AGA, OCS and ECS: VPOSR's id,
@@ -2589,7 +2591,10 @@ def t_beam(args, d):
     the system sets, as found, on the test volume with Devs/Monitors/NTSC: the Workbench on the Mac.card has the
     View's monitor Mac:640x480 (rtg.library's, BeamCon0 $0000) and NTSC's 263 lines, as WinUAE 6.1.0 gives for
     Picasso96 2.0 with an RTG screen in front (docs/cartridge.md "The beam"); a default-monitor screen in front has
-    pal.monitor and 313 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200)"""
+    pal.monitor and 313 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200). The renderer over
+    a programmed frame (cart/vecs.c vecs_render: its lines past 311, the row mapping): a 525-line beam with 2 hires
+    planes of 640 x 480 and a test pattern, its Mac screen against tests/ref/beam480 (the 480 lines 1:1 on 480 rows),
+    then with a 400-line window against tests/ref/beam400 (1:1 in the middle, not stretched to the full height)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'beamtest'), 'c/beamtest')], ['Run >NIL: beamtest'])
     check(re.search(r'(?m)^\s*NTSC\s', sh([XDF, hdf, 'list', 'Devs/Monitors'])), 'Not on the volume: Devs/Monitors/NTSC')
     # phase: (lines a frame, colour clocks a line, the highest line at least (V9, V10))
@@ -2601,6 +2606,17 @@ def t_beam(args, d):
     # qemu -icount as the speed test (SPEED_ICOUNT): virtual time from the instructions run, so a host busy with other
     # qemu runs holds no tick back (on the host clock the E-clock rates came out 18-23 % off beside other runs)
     with Q.Qemu('beam', d, bench_args(hdf) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []), bios=False, console='A') as q:
+        # the programmed 525-line frames (beamtest show): the Mac screen against its reference while the program holds
+        # the frame, then the left mouse button lets it go on
+        shots = []
+        for ph, ref in (('hires480', 'beam480'), ('hires400', 'beam400')):
+            m = q.wait_log(r'\[beamtest\] %s: (shown, highest line (\d+)|no memory)' % ph, 240)
+            check(m and m.group(2), 'Not shown: the frame of phase %s (%s)' % (ph, m.group(0) if m else 'no line'))
+            check(int(m.group(2)) == 524, 'Not 524: the highest line in phase %s (%s)' % (ph, m.group(2)))
+            shots.append('%s %s' % (ph, screen_check(args, q, d, ref, top=0)))
+            q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
+            check(q.wait_log(r'\[beamtest\] %s: (no )?button' % ph, 60), 'Not let go: phase %s' % ph)
+            check(not re.search(r'\[beamtest\] %s: no button' % ph, q.log()), 'Not seen: the mouse button in phase %s' % ph)
         check(q.wait_log(r'\[beamtest\] done', 240), 'Not done: beamtest')
         log = q.log()
         got = {m.group(1): [int(x) for x in m.groups()[1:]] for m in re.finditer(rx, log)}
@@ -2635,7 +2651,7 @@ def t_beam(args, d):
         check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench')
         time.sleep(2)
         no_bad(q)
-    return '; '.join(out) + '; COPER at line 320 %d times (%d across frames)' % (cin, cx)
+    return '; '.join(out) + '; COPER at line 320 %d times (%d across frames); %s' % (cin, cx, ', '.join(shots))
 
 
 def t_eclock(args, d):

@@ -112,7 +112,9 @@ mode) with its unchanged frame and parts, a redrawn row and a full frame, then t
 screen drawn each frame by a merge chunky-to-planar routine of the probe's: the renderer's time per render and the
 routine's call, with the extension's c2p shortcut, diag.h D_FN_C2P and docs/cartridge.md "c2p shortcut", and
 without; the line "c2p shortcut, Mac screen" gives the Mac screen's rows that equal those the program's own c2p gave
-for the same pictures, the planes holding a third one meanwhile); on the lores screen
+for the same pictures, the planes holding a third one meanwhile), last a full frame of a programmed beam the size of
+Multiscan's 640 x 480 (2 hires planes on a 525-line beam the probe sets itself, BPLCON2 changed each frame: the
+renderer's lines past 311); on the lores screen
 also a full frame with the extension's MOVE16 cell set (diag.h D_MOVE16: rows copied and filled by longs instead of
 MOVE16 lines, for the comparison of both), Mac.card
 fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB and 512 bytes, the

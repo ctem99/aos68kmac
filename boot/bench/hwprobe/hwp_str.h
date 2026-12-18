@@ -1738,6 +1738,8 @@ enum {
 	S_DX_RENDER_CUR,
 	/* CN3: NTSC chip set (diag.h D_NTSC) */
 	S_DX_NTSC,
+	/* CN2: the renderer over a programmed beam (SPEED's 640 x 480 frame on a 525-line beam, rnd_beam) */
+	S_SPM_BEAM, S_SP_R_NOECS,
 	S__COUNT
 };
 extern const char *const str_tab[S__COUNT];
