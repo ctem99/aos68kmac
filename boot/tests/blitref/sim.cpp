@@ -1,4 +1,4 @@
-// sim base.bin cases.bin out.bin: each case is 24 big-endian words (see gen.py); out: per case crc32 of the 256 KB,
+// sim base.bin cases.bin out.bin: each case is 24 big-endian words (blitref.py REGS, 3 unused); out: per case crc32 of the 256 KB,
 // A,B,C,D pointers, zero, bus clocks. sim ... N writes case N's memory to dump.bin
 #include "Vtop.h"
 #include "Vtop___024root.h"

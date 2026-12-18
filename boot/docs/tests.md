@@ -277,6 +277,15 @@ the image from cart/ks.rom, the wb31.hdf beside the test volume and the Picasso9
 with the Mac ROM: the screen against tests/ref/aosmac.ppm.gz by run.py's wait_screen and screen_check, no serial
 output. out/linux_qemu/summary.txt has a line per step; about 12 minutes, 10 of them the qemu build (2026-12-17).
 
+### Blitter reference
+
+`python tests/blitref/blitref.py` (not part of the suite; no qemu): the cartridge's blitter, compiled alone, against the
+blitter of Minimig-AGA_MiSTer (Verilog, /Volumes/osport/resources/tools/amiga) in Verilator: bench/blitpat's cases, 4,000
+random blits and 2,000 random lines, equal in memory, pointers and BZERO; then the instructions a word of common shapes.
+For every change of cart/chip.c's blitter. Needs `brew install verilator` and a Python with unicorn (2.1.4: `python3 -m
+venv <dir>; <dir>/bin/pip install unicorn`). First run (2026-12-19): both fill bits at once filled inclusively, and one-dot
+lines wrote the dots they leave out; both corrected.
+
 ## Bench
 
 The same image on qemu with the real ROM:
