@@ -1399,7 +1399,7 @@ def serlink_two(args, d, kermit, files, bridge):
             try: s.close()
             except OSError: pass
         if proc:
-            proc.send_signal(signal.SIGINT)
+            proc.send_signal(signal.SIGTERM)          # not SIGINT: ignored in a child of a shell's background job
             try: proc.wait(20)
             except subprocess.TimeoutExpired: proc.kill(); proc.wait()
             bout.close()
@@ -1462,7 +1462,7 @@ def serlink_bridge_udp(d):
         check(back == data and seqs == list(range(len(seqs))), 'Not bridged (UDP side): %d of 1500 bytes, numbers %s' % (len(back), seqs))
         c.close()
     finally:
-        p.send_signal(signal.SIGINT)
+        p.send_signal(signal.SIGTERM)             # not SIGINT: ignored in a child of a shell's background job
         try: p.wait(10)
         except subprocess.TimeoutExpired: p.kill(); p.wait()
         out.close(); m.close(); t.close()
@@ -1822,8 +1822,8 @@ def t_vram512(args, d):
     o = os.path.join(OUT, 'vram512')
     sh(['make', '-s', '-C', BOOT, '-j8', 'O=' + o, 'S2FLAGS=-DVRAMCAP=0x7F000', os.path.join(o, 'HD00_512.hda')])
     notes = []
-    for tag, mask, memx, card in (('vram', 0x00FF7FFB, 0, r'FindCard: fb f9001000 size 0007f000'),
-                                  ('p96mem', 0x00FF77FB, 2, r'FindCard: fb f9001000 board memory in RAM 0017f000')):
+    for tag, mask, memx, card in (('vram', 0x00FFFFFB, 0, r'FindCard: fb f9001000 size 0007f000'),
+                                  ('p96mem', 0x00FFF7FB, 2, r'FindCard: fb f9001000 board memory in RAM 0017f000')):
         dd = os.path.join(d, tag)
         os.makedirs(dd, exist_ok=True)
         img = os.path.join(dd, 'HD00_512.hda')
@@ -3451,9 +3451,17 @@ def t_pdmafault(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
                    ['MakeDir S:Probe', 'HWProbe >SER: PDMA SIZE=256 WRITE', 'HWProbe >SER: PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt',
                     'Echo >SER: pdmafault done'])
-    sargs = (scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + cdrom(3, pdma_iso(d)) +
+    iso = pdma_iso(d)
+    # the CD-ROM drive is empty until stage 2 runs: a stall in the Mac ROM's own reads of the disc at startup ends in a
+    # bus error the ROM does not recover from (no boot with the disc in: a stall after every 5000 or 5008 bytes), and the
+    # ROM's transfers are not what this test is about. With the drive empty it starts at 4500, 5000 and 5008; at 6000 a
+    # stall falls into its reads of the boot disk too, so another PDMA_STALL needs a check of the start
+    sargs = (scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) +
+             ['-device', 'scsi-cd,scsi-id=3,drive=cd3', '-drive', 'if=none,id=cd3,media=cdrom,readonly=on'] +
              ['-global', 'sysbus-esp.pdma-stall=%d' % PDMA_STALL])
     with Q.Qemu('pdmafault', d, sargs) as q:
+        check(q.wait_log(r'\[s2\]', 90), 'Not reached: stage 2')
+        q.mon.cmd('change cd3 %s' % iso)
         check(q.wait_log(r'pdmafault done', 600, ch='A'), 'Not finished: HWProbe PDMA (no "pdmafault done" on serial.device unit 0; the sets print there)')
         no_bad(q)
         log = q.log()
@@ -5064,7 +5072,7 @@ def t_ramfree(args, d):
             # pointer per 256 KB of chip RAM; 576 bytes at 2 MB, 1120 at 4 MB)
             # The largest fast block: the fast RAM below $A00000 (from the end of chip RAM, 2 MB at least, less the block's
             # view in the low placement; memmap.h) is up bytes smaller, and the desktop's fast allocations that no longer
-            # fit there come out of the largest block (at 8 MB 1 MB is left there: rom -1,288,824 bytes); the reference
+            # fit there come out of the largest block (at 8 MB 1 MB is left there: rom -1,295,696 bytes); the reference
             # less at most up
             up = max(CHIP - 2, 0) << 20
             grow = (up >> 12) + (up >> 18) * 4
