@@ -657,7 +657,8 @@ its exceptions as on any 68040 (cart/m68k.c).
 - The same frame with a word that reads as format 0 is taken without an exception and leaves the stack
   2 bytes off. The usual way to build it in an interrupt handler (pea d16(pc) / move.w sr,-(sp) and a
   jump: Laser Squad's keyboard interrupt calls its music routine so) is rewritten when the cartridge
-  first enters a program's interrupt handler: a JSR to a stub that pushes a format 0 word first. The
+  first enters a program's interrupt handler in chip RAM (up to the end of chip RAM: 2 MB, or 4 or 8 MB
+  above it; test dmahigh at $40C608): a JSR to a stub that pushes a format 0 word first. The
   console says "68000 interrupt frame built by hand at $...".
 - Vectors at address 0: a 68000 program writes its handlers there. When a program has moved VBR
   (SetPatch or 68040.library on Workbench 3.1: the cartridge then uses that table as the Amiga
