@@ -296,7 +296,9 @@ table", at address 0 as on a 68000.
   colour, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
   lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN: a programmed frame) the window is
   drawn 1:1 and centred when its lines fit the Mac screen's rows (Multiscan's 480 lines on 480 rows; 400 lines on 480:
-  40 rows of border above and below; test beam, tests/ref/beam480 and beam400), else it fills the height; an interlaced frame is drawn 1:1 and centred when its field lines fit twice (NTSC 400 in 480), else scaled.
+  40 rows of border above and below; test beam, tests/ref/beam480 and beam400), else it fills the height; each line is shown on two rows where
+  its pixels are that shape ("3.1 monitor drivers"); an interlaced frame is drawn 1:1 and centred when its field lines fit
+  twice (NTSC 400 in 480), else scaled.
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
   enabled in CLXCON the first shown line sets it; else a line not drawn adds what its pixels gave when last looked
   at (a key of its plane pointers, layout and CLXCON per line, in exec memory), and a line with no such look is
@@ -388,6 +390,53 @@ table", at address 0 as on a 68000.
 - Limits: a handler entered through a frame a program builds by hand for a 68000 (6 bytes, then RTE)
   fails on this CPU as on any 68010 or later; chaining to a value read from vbr_tab, from a handler
   installed through vbr_tab, loops.
+
+### 3.1 monitor drivers
+
+The monitor drivers of the Workbench 3.1 Storage disk (Storage/Monitors), copied to Devs/Monitors, work on the chip set
+display; the suite's test monitors boots each (tests.md). [V40] is the 3.1 source (v40_src); a driver's values are
+those of [V40] workbench/monitors/<driver>.h, put into a MonitorSpec by addmonitor.c InitMonitor. The beam is the one
+the console names ("[vecs] beam: ..."): TOTROWS + 1 lines of TOTCLKS + 1 colour clocks, BEAMCON0 $1B88 (Euro36 $1B80); the
+rate is computed from them with the port's colour clock (cart/vecs.c beam_set), a field's for Super72.
+
+| Driver | Mode | Display ID | Screen | Beam (lines x colour clocks) | Hz | On the Mac screen |
+|---|---|---|---|---|---|---|
+| Multiscan | Productivity | $39024 | 640 x 480 | 506 x 122 | 57.6 | 640 x 480, 1:1 |
+| VGAOnly + Multiscan | Productivity | $39024 | 640 x 480 | 525 x 114 | 59.4 | 640 x 480, 1:1 |
+| DblNTSC | High Res No Flicker | $99004 | 640 x 400 | 478 x 130 | 57.2 | 1:1, 40 rows of border above and below |
+| DblNTSC | High Res (scan-doubled) | $99000 | 640 x 200 | 478 x 130 | 57.2 | each row twice: 400 rows, as above |
+| DblNTSC | Low Res (scan-doubled) | $91000 | 320 x 200 | 478 x 130 | 57.2 | each pixel on 2 x 2: 640 x 400, as above |
+| DblPAL | High Res No Flicker | $A9004 | 640 x 512 | 574 x 130 | 47.7 | 800 x 600: 1:1, centred; 640 x 480: scaled to 480 rows |
+| Euro36 | 36Hz High Res | $79000 | 640 x 200 | 217 x 227 | 72.2 | each line on two rows: 400 rows, as DblNTSC |
+| Euro72 | 72Hz Productivity | $69024 | 640 x 400 | 426 x 122 | 68.4 | 1:1, 40 rows of border above and below |
+| Super72 | Super-High Res Laced | $89024 | 800 x 600 | 328 x 154 | 70.4 | 800 x 600: 1:1; 640 x 480: every second pixel, 400 wide, scaled to 480 rows |
+
+- The AA totals: graphics sets GfxBase->Bugs BUG_ALICE_LHS_PROG when it finds a Lisa ([V40] kickstart/graphics/c/cpwrup.c
+  618), and Multiscan, DblNTSC, DblPAL, Euro72 and Super72 then take 8 colour clocks a line more and fewer lines (AATOTCLKS,
+  AATOTROWS, AAMINROW). Their pictures are whole with them. VGAOnly (vgaonly.c) only clears that bit; the
+  Startup-Sequence runs it before the others, which then take their standard totals (Multiscan 525 x 114). Euro36 has one
+  set of totals and leaves BEAMCON0 bit 3 out with BUG_ALICE_LHS.
+- Pixel shape (vecs.c vecs_render, the line's output and the row mapping): the drivers lay their screens out in super-hires
+  pixels (PIX_RES_X, 35 ns), so under a variable beam a hires pixel is shown on two Mac pixels and a lores one on four when
+  that fits (Multiscan Low Res $39004, 320 wide, and Extra-Low Res $31004, 160 wide, on the 640 of Productivity). A
+  line is shown on two rows when they fit and it is about twice as high as the shown pixels are wide: Euro36 (a hires pixel of
+  22 x 44) and Super72 without interlace (17 x 40; 800 x 300 on 600 rows), worked out from the beam alone, as a 4:3
+  monitor would show it: colour clocks a line x Mac pixels on four super-hires pixels x 5 >= lines x 7.
+- PAL and NTSC are the beams of "The beam" above: PAL changes nothing on a PAL Agnus, NTSC ($19000) gives 263 lines; both
+  pictures fill the Mac screen's height.
+- Scan doubling (AGA FMODE; graphics sets it for these monitors: c/buildvp.c MakeAABplcon): BSCAN2 shows each row of a
+  DOUBLESCAN mode on two lines (vecs.c "AGA": the modulos by line, not by plane). SSCAN2 comes with every mode of
+  Multiscan, DblNTSC, DblPAL and Euro72 (MSF_DOUBLE_SPRITES): SPRxPOS bit 7 is then a sprite's doubling bit and H8 counts
+  for none (sprite.c). Read as H8 it put the pointer 256 lores pixels to the right, off the screen, and without BSCAN2 a
+  doubled mode showed plane 1 from the wrong rows and no plane 2.
+- The sprites' first line: a programmed vertical blank (BEAMCON0 VARVBEN) ends at VBSTOP, where the sprite DMA reads the
+  first SPRxPOS/SPRxCTL (sprite.c vbe), not at line 25: Euro36's screen starts on line 16, Super72's on line 24, and a
+  pointer at their top was lost.
+- The A2024 (A2024:10Hz $41000, 15Hz $49000; 1024 x 1024 on PAL) stays on the PAL beam: its driver shows a panel of
+  the screen per frame, 6 in turn at 10 Hz, 4 at 15 Hz, two pixels of two bits in the colour bits of each hires pixel, with
+  a control line of one hires plane above ([V40] workbench/monitors/a2024driver.asm _A2024BuildColours, convert_to_hedley,
+  _A2024vbasm), and the A2024 monitor puts them together. The port has no such part: the Mac screen shows the coded panels one
+  after the other.
 
 ### Line-A sites
 

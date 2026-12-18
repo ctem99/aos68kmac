@@ -181,6 +181,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              timer.device's E-clock, VPOSR's highest line (V9, V10); a copper WAIT past line 312 raises COPER there;
              a 525-line frame of 2 hires planes, 640 x 480, its Mac screen against tests/ref/beam480, with 400 lines
              against tests/ref/beam400 (the renderer's lines past 311, 1:1 rows)
+  monitors   bench: the 3.1 monitor drivers (Storage/Monitors: Multiscan, VGAOnly, DblNTSC, DblPAL, Euro36, Euro72,
+             Super72, PAL, A2024; NTSC) in Devs/Monitors, a boot each, the Workbench on a mode of the driver: the beam its
+             header asks for, the Mac screen equal to tests/ref/mon_*, the pointer moved by the mouse
   eclock     bench: bench/eclocktest: timer.device's ReadEClock called back to back for 3 s (task level, Forbid,
              Disable() held 40-60 ms at a time): never back, within 2 % of CIA-A TOD and the VIA1 tick count
   ntsc       bench: bench/ntsctest with an NTSC Agnus (qemu -append agnus=ntsc) on AGA, OCS and ECS: VPOSR's id,
@@ -243,6 +246,7 @@ XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
 PY = [sys.executable, '-I']
 # the RELEASE=1 and AROS builds: tests release, aros and ramfree make them, one make at a time per output
 BUILD_LOCK = threading.Lock()
+SLOTS = threading.Semaphore(3)            # qemu runs at the same time (-j): a test holds one, side_by_side takes more
 BAD = r'\[alert\]|\[exc\]|\[istack\]'      # [istack]: cart/vbr.c istack_check (an overflow, an ISTACKM slot in use)
 
 
@@ -260,6 +264,34 @@ def sh(cmd, **kw):
     return r.stdout
 
 
+def side_by_side(jobs):
+    """the functions of jobs run beside each other, as far as slots of -j are free: one in the test's own, each other
+    thread in a slot it holds; returns their results in order, raises the first failure once all have ended"""
+    left, out, lock = list(enumerate(jobs)), [None] * len(jobs), threading.Lock()
+
+    def work(extra):
+        if extra:
+            while not SLOTS.acquire(timeout=1):
+                if not left: return
+        try:
+            while True:
+                with lock:
+                    if not left: return
+                    i, fn = left.pop(0)
+                try: out[i] = (None, fn())
+                except Exception as e: out[i] = (e, None)
+        finally:
+            if extra: SLOTS.release()
+
+    th = [threading.Thread(target=work, args=(True,)) for _ in jobs[1:]]
+    for t in th: t.start()
+    work(False)
+    for t in th: t.join()
+    bad = [str(e) for e, _ in out if e]
+    if bad: raise Fail('; '.join(bad))
+    return [r for _, r in out]
+
+
 # ---- disks
 def clone(src, dst):
     if os.path.exists(dst): os.remove(dst)
@@ -267,12 +299,13 @@ def clone(src, dst):
         shutil.copyfile(src, dst)
 
 
-def prep_hdf(args, d, files=(), user_startup=None, card=None):
-    """copy of the test volume with this build's Mac.card (or card), extra files and S:User-Startup"""
+def prep_hdf(args, d, files=(), user_startup=None, card=None, mode=()):
+    """copy of the test volume with this build's Mac.card (or card), extra files and S:User-Startup; mode: the
+    Workbench's screen mode (display ID hex, depth, width, height) for ENVARC:Sys/screenmode.prefs, else the card's"""
     hdf = os.path.join(d, 'wb.hdf')
     clone(args.hdf, hdf)
     env = dict(os.environ, MAC_CARD=card) if card else None
-    sh(PY + [os.path.join(BOOT, 'p96', 'install.py'), hdf], env=env)
+    sh(PY + [os.path.join(BOOT, 'p96', 'install.py'), hdf] + [str(x) for x in mode], env=env)
     for local, path in files:
         sh([XDF, hdf, 'write', local, path])
     if user_startup is not None:
@@ -291,8 +324,8 @@ def rom_args(hdf):
     return scsi(0, boot_img()) + scsi(1, hdf)
 
 
-def bench_args(hdf):
-    return ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + rom_args(hdf)
+def bench_args(hdf, mac='640x480x8'):
+    return ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', mac] + rom_args(hdf)
 
 
 def apm_partition(img, ptype):
@@ -2652,6 +2685,98 @@ def t_beam(args, d):
         time.sleep(2)
         no_bad(q)
     return '; '.join(out) + '; COPER at line 320 %d times (%d across frames); %s' % (cin, cx, ', '.join(shots))
+
+
+# the 3.1 monitor drivers (Storage/Monitors; NTSC stands in Devs/Monitors already): per run the files copied to
+# Devs/Monitors, the mode of the Workbench (display ID, width, height: kickstart/graphics/modeid.h, the mode names of
+# workbench/locale/catalogs/monitors.cd), the Mac screen, the beam the driver asks for (BEAMCON0, lines a field, colour clocks a line: its
+# TOTROWS + 1 and TOTCLKS + 1 of workbench/monitors/<driver>.h, the AA totals while graphics has BUG_ALICE_LHS_PROG, which VGAOnly
+# clears; None: the PAL beam of the start) and the rows of the Mac screen its picture fills (top, height)
+MONITORS = [
+    ('multiscan', ('Multiscan',), '39024', 640, 480, '640x480x8', ('1b88', 506, 122), (0, 480)),            # Productivity
+    ('vgaonly', ('VGAOnly', 'Multiscan'), '39024', 640, 480, '640x480x8', ('1b88', 525, 114), (0, 480)),
+    ('dblntsc', ('DblNTSC',), '99004', 640, 400, '640x480x8', ('1b88', 478, 130), (40, 400)),               # High Res No Flicker
+    ('dblntsc_sd', ('DblNTSC',), '99000', 640, 200, '640x480x8', ('1b88', 478, 130), (40, 400)),            # High Res (scan-doubled)
+    ('dblpal', ('DblPAL',), 'a9004', 640, 512, '800x600x8', ('1b88', 574, 130), (44, 512)),                 # High Res No Flicker
+    ('dblntsc_lo', ('DblNTSC',), '91000', 320, 200, '640x480x8', ('1b88', 478, 130), (40, 400)),            # Low Res (scan-doubled)
+    ('euro36', ('Euro36',), '79000', 640, 200, '640x480x8', ('1b80', 217, 227), (40, 400)),                 # 36Hz High Res, two rows a line
+    ('euro72', ('Euro72',), '69024', 640, 400, '640x480x8', ('1b88', 426, 122), (40, 400)),                 # 72Hz Productivity
+    ('super72', ('Super72',), '89024', 800, 600, '800x600x8', ('1b88', 328, 154), (0, 600)),                # Super-High Res Laced
+    ('pal', ('PAL',), '29000', 640, 256, '640x480x8', None, (0, 480)),                                      # High Res
+    ('ntsc', (), '19000', 640, 200, '640x480x8', ('0000', 262, 227), (0, 480)),                             # High Res
+    ('a2024', ('A2024',), '41000', 1024, 1024, '640x480x8', None, None),                                    # 10Hz: its panels
+]
+
+
+def monitor_run(args, d, name, files, mode, w, h, mac, beam, rows):
+    """one boot of t_monitors"""
+    d = os.path.join(d, name); os.makedirs(d, exist_ok=True)
+    put = []
+    for m in files:
+        for n in (m, m + '.info'):
+            p = os.path.join(d, n)
+            sh([XDF, args.hdf, 'read', 'Storage/Monitors/' + n, p]); put.append((p, 'Devs/Monitors/' + n))
+    hdf = prep_hdf(args, d, put, mode=(mode, 2, w, h))
+    shot, ref = os.path.join(d, 'screen.ppm'), os.path.join(REF, 'mon_%s.ppm.gz' % name)
+    with Q.Qemu('mon-' + name, d, bench_args(hdf, mac), bios=False, console='A') as q:
+        check(q.wait_log(r'InitCard: ', 240), 'Not reached: Devs/Monitors (%s)' % name)
+        end = time.time() + 240
+        if rows is None:
+            # the A2024's own hires frames of one plane on line 29 (21 + 8 PAL: a2024driver.asm _A2024BuildColours) and a
+            # panel of the 1024 x 1024 bitmap per frame, 6 in turn at 10 Hz: the port shows each panel as it comes
+            check(q.wait_log(r'aga line 01d bplcon0 9200', 240), 'Not shown: the A2024 driver\'s control line')
+            seen = set()
+            while len(seen) < 3 and time.time() < end:
+                seen.add(q.screendump(shot)[2]); time.sleep(1)
+            check(len(seen) >= 3, 'Not switched: the A2024\'s panels (%d different screens)' % len(seen))
+            no_bad(q); os.remove(hdf)
+            return '%s panels shown as they come' % name
+        # the Workbench is up when the screen is the reference's; a reference is taken once 4 looks in a row 3 s apart are
+        # equal (with the pointer's colours)
+        want = None
+        if not args.update_refs:
+            check(os.path.exists(ref), 'Not compared: screen (no reference %s; --update-refs)' % ref)
+            with gzip.open(ref, 'rb') as f: data = f.read()
+            with open(os.path.join(d, 'ref.ppm'), 'wb') as f: f.write(data)
+            want = Q.read_ppm(os.path.join(d, 'ref.ppm'))
+        last, n = None, 0
+        while True:
+            img = q.screendump(shot)
+            if want and img == want: break
+            n = n + 1 if img == last and Q.colours(img) >= 5 else 0
+            last = img
+            if not want and n >= 4: break
+            if time.time() > end or not q.alive():
+                check(want, 'Not settled: the screen (%s)' % name)
+                off = px_off(want, img, top=0)
+                raise Fail('Not matched: screen of %s (%d pixels differ, first at %s)' % (name, len(off), off[:3]))
+            time.sleep(3)
+        if not want:
+            with gzip.open(ref, 'wb') as f: f.write(b'P6\n%d %d\n255\n' % img[:2] + img[2])
+        got = re.findall(r'\[vecs\] beam: BEAMCON0 \$(\w+), (\d+) lines of (\d+) colour clocks', q.log())
+        got = (got[-1][0], int(got[-1][1]), int(got[-1][2])) if got else None
+        check(got == beam, 'Not %s: the beam of %s (%s)' % (beam, name, got))
+        # the pointer (sprite 0, scan-doubled on most of these monitors) goes where the mouse moves it, down to the picture's
+        # lower right part; nothing else on the screen changes
+        x, y = img[0] * 3 // 4, rows[0] + rows[1] * 3 // 4
+        a = Q.find_red(img)
+        check(a, 'Not shown: the pointer on %s' % name)
+        p = q.move_to(x, y, shot, tries=60)
+        check(p and abs(p[0] - x) <= 4 and abs(p[1] - y) <= 4, 'Not moved to %d, %d: the pointer on %s (%s)' % (x, y, name, p))
+        off = [o for o in px_off(img, Q.read_ppm(shot), top=0)
+               if not any(c[0] - 8 <= o[0] < c[0] + 40 and c[1] - 8 <= o[1] < c[1] + 48 for c in (a, p))]
+        check(not off, 'Not kept: %d pixels away from the pointer on %s, first at %s' % (len(off), name, off[:3]))
+        no_bad(q)
+    os.remove(hdf)
+    return '%s %s%s' % (name, '%d x %d' % beam[1:] if beam else 'PAL beam', ' reference stored' if not want else '')
+
+
+def t_monitors(args, d):
+    """the 3.1 monitor drivers on the chip set display (MONITORS): each copied from the test volume's Storage/Monitors to
+    Devs/Monitors, the Workbench on a mode of it (ENVARC:Sys/screenmode.prefs), one boot each: the beam the driver's
+    header asks for, the Mac screen equal to tests/ref/mon_<name> pixel by pixel, the pointer moved by the mouse; the A2024's
+    panels only shown (nothing puts them together); no [alert]/[exc]"""
+    return '; '.join(side_by_side([lambda m=m: monitor_run(args, d, *m) for m in MONITORS]))
 
 
 def t_eclock(args, d):
@@ -5153,7 +5278,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
-         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
+         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
          ('whdload', 'bench', t_whdload), ('whdload_wbs', 'bench', t_whdload_wbs)]
@@ -5216,7 +5341,8 @@ def main():
             except OSError:
                 pass
         return not logs
-    sem = threading.Semaphore(max(1, args.j))
+    global SLOTS
+    sem = SLOTS = threading.Semaphore(max(1, args.j))
 
     def run(name, path, fn):
         with sem:

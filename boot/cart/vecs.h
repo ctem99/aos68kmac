@@ -64,7 +64,7 @@ int aga_setcol(u32 *pal, u32 n, u16 v, u16 bplcon3, u16 bplcon2);
 extern u8 spr_arm;                  /* sprites armed by CPU writes (chip.c custom_write) */
 extern u16 spr_clx;                 /* collisions of the frame being rendered (CLXDAT bits) */
 extern u16 *spr_sv;                 /* the sprites' line, in exec memory (vecs.c rnd_alloc) */
-void spr_frame(const u16 *r, int wb);
+void spr_frame(const u16 *r, int wb, int dbl);
 void spr_move(u16 reg, u16 v);
 int spr_dma(int y, int on);
 extern int spr_dnx, spr_dm, spr_don;   /* spr_dma: up to line spr_dnx (DMA on as spr_don) the armed sprites stay spr_dm */
