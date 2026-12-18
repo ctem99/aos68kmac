@@ -65,15 +65,20 @@ bytes (mkimage.py --romdata, cart/link_kernel.ld). 40.063 and 40.068 A1200 take 
 stops mkimage.py.
 
 Blitter: a blit runs inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU time.
-The general loop (blit_gen) takes every blit word by word, the minterm worked out per word. Plain copies take a fast
-path (fast_plan, fast_run): D = A (minterm $F0, no A shift, both A masks $FFFF) or D = B (minterm $CC, no B shift), no
-fill, ascending or descending, with the source and D apart in chip RAM, or overlapping with the same modulo and D
-behind the source in the blit's direction (the scrolls a copy keeps); the rows go by MOVE16 lines (move16.h) or longs.
-It leaves what the general loop leaves, which writes D one word late: memory, the pointer cells, BZERO, the dirty range
-and the serial drain every 32 rows. HWProbe SPEED "Blitter copy, A to D": 3203 -> 79 ns per word (qemu -icount); the
-cookie-cut stays on the general loop (3819 ns per word). In the test runs neither the Workbench, MultiView nor the
-native-screen benches start such a copy (graphics.library's blits use other minterms or masks; test blitcheck): the
-gain is for programs that copy with the blitter themselves. D-only blits (A, B and C off: clears and fills) take a
+The general loop (blit_gen) works a blit word by word, the minterm worked out per word. fast_plan takes a blit off it
+when the result stays the general loop's, which writes D one word late: memory, the pointer cells, BZERO, the dirty
+range and the serial drain every 32 rows. Its conditions: even pointers and modulos, every range in chip RAM with a
+word to spare, and each channel read apart from D, or with D's modulo (not below 0) and D behind it or the same in the
+blit's direction. Plain copies (D = A: minterm $F0, no A shift, both A masks $FFFF; D = B: $CC, no B shift; no fill) go
+by MOVE16 lines (move16.h) or longs (fast_run). The others of 12 words or more go through the blitter's own stages on
+32 bits (long_run; the stages read from Minimig-AGA_MiSTer 375e344, rtl/agnus_blitter*.v): the shift as a rotate joined
+with the long before, the minterm as the sum modulo 2 of its products, the area fill (descending) as a carry chain;
+the cookie cut $CA from A, B and C has its own loop. Instructions a word (bench shapes on an emulated 68040,
+tests/blitref): a 3 x 16 word bob with a shift 144 -> 43, 5 x 32 133 -> 28, 32 x 16 122 -> 17, a shifted scroll 104 ->
+32, an area fill 127 -> 43. Lines (blit_line): 101 -> 67 a pixel; with one dot a line (BLTCON1 bit 1) nothing is
+written for the line's other pixels, and both fill bits at once fill exclusively, as Minimig and WinUAE have it
+(blitter.cpp 1144-1146, 1232). @@SPEED@@
+D-only blits (A, B and C off: clears and fills) take a
 second fast path (fill_plan, fill_run): no line or fill mode, a D modulo not below 0, D in chip RAM as above; every D
 word is then one of five values worked out once (BLTADAT with the first and last word's masks and the A shift, B and
 C held): a row's first word (another in the blit's first row), its second, its last, and the run between, which goes
@@ -81,8 +86,9 @@ by MOVE16 lines (move16.h m16_fill) or longs, 32 rows a call. HWProbe SPEED "Bli
 per word (qemu -icount). The Workbench's start already takes it (test blitcheck: 32 or more such blits before
 blitpat starts). The cross-check build (make BLITCHECK=1
 O=out/blitcheck) runs every blit a fast path takes through the general loop as well, on a copy of D, and logs a
-difference ("[blitcheck] mismatch"); test blitcheck boots it through bench/blitpat (26 copy shapes and 13 D-only
-ones against a model of the general loop) and the native-screen benches.
+difference ("[blitcheck] mismatch"); test blitcheck boots it through bench/blitpat (26 copy shapes, 13 D-only ones and
+18 for the longs against a model of the general loop) and the native-screen benches. tests/blitref compares the compiled
+blitter with Minimig's in simulation on random blits and lines (docs/tests.md "Blitter reference").
 
 ## Vector table and interrupts of programs
 

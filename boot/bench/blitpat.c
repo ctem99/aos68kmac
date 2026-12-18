@@ -9,10 +9,12 @@
  * the source: scrolls by rows and by a word) and against it (the general loop's one-word-late write shows); rows
  * of MOVE16 length at a line distance and off it, D on a long or a word boundary, odd widths, 1 x 1, more than 32
  * rows; D = B with channel A on; channel C on beside D = A; a source of zeros (BZERO); the same source and D; rows
- * of D that overlap each other (negative modulo); masks that are not $FFFF, a shift, a fill (general loop). D only
+ * of D that overlap each other (negative modulo); masks that are not $FFFF, a shift, a fill. D only
  * (A, B and C off): clears and fills of one to 100 words, ascending and descending, masks $FFFF and not, A and B
  * shifts, B and C held, rows of MOVE16 length, D on a word, more than 32 rows, a big blit, and beside them rows that
- * overlap (negative modulo) and fill mode (general loop). Prints
+ * overlap (negative modulo) and fill mode. Rows of longs (long_run: cases 40 on): bobs (cookie cuts) of 3 to 32 words both
+ * ways, one and two shifts, A or B held, a shift in place and with D a word behind or ahead of A, the three fills, no
+ * D (BZERO alone), a big blit, a column. The same cases agree with Minimig-AGA_MiSTer's blitter in simulation. Prints
  * "[blitpat] case N differs: ..." per case that differs and "[blitpat] done: N cases, M differ" on the cartridge's
  * serial console (RTGINFO[8] puts_, RTGINFO[9] hex). Run from S:User-Startup (test blitcheck, tests/run.py). Built
  * by "make blitpat" (bench/), position independent, one hunk, no relocations. */
@@ -115,6 +117,25 @@ static const struct kase ks[] = {
 	{ 0x71F0, 0x0002, 0, 0, 0, 25002, 0, 0, 0, 2, 4, 6, 0xFFFF, 0xFFFF, 0 },               /* 37 descending shift */
 	{ 0x01F0, 0x0000, 0, 0, 0, 5002, 0, 0, 0, 0, 40, 20, 0x00FF, 0xFF00, 0 },              /* 38 D on a word, masks */
 	{ 0x010F, 0x0000, 0, 0, 0, 8000, 0, 0, 0, 0, 24, 70, 0xFFFF, 0xFFFF, 0 },              /* 39 not A, 70 rows */
+	/* rows of longs (long_run): 40 on */
+	{ 0x7FCA, 0x7000, -40000, -20000, 1000, 1000, -2, -2, 34, 34, 3, 16, 0xFFFF, 0x0000, 0 },   /* 40 bob, 3 words */
+	{ 0x3FCA, 0x3002, -30000, -10000, 21000, 21000, 0, 0, 36, 36, 4, 20, 0xFFFF, 0x0000, 0 },   /* 41 descending */
+	{ 0x9FCA, 0x9002, -30000, -10000, 21002, 21002, 2, 4, 30, 30, 5, 33, 0x7FFF, 0xFF00, 0 },   /* 42 descending, odd */
+	{ 0x0FCA, 0x0000, -40000, -20000, 1000, 1000, 0, 0, 0, 0, 32, 40, 0xFFFF, 0xFFFF, 0 },      /* 43 cookie cut */
+	{ 0x4FCA, 0xB000, -40000, -20000, 1002, 1002, 6, 2, 8, 8, 6, 12, 0x0FFF, 0xFFF0, 0 },       /* 44 two shifts */
+	{ 0x3BFA, 0x0000, -40000, 0, 5000, 5000, 4, 0, 32, 32, 2, 17, 0xFFFF, 0x0000, 0 },          /* 45 A or C */
+	{ 0x03AC, 0x0000, 0, 0, 5002, 5002, 0, 0, 10, 10, 15, 30, 0x03FF, 0xF000, 0 },              /* 46 A, B held */
+	{ 0x19F0, 0x0000, 8000, 0, 0, 8000, 0, 0, 0, 0, 21, 30, 0xFFFF, 0xFFFF, 0 },                /* 47 in place, right */
+	{ 0x59F0, 0x0002, 30000, 0, 0, 30000, 2, 0, 0, 2, 20, 30, 0xFFFF, 0xFFFF, 0 },              /* 48 in place, left */
+	{ 0xF9F0, 0x0000, 8002, 0, 0, 8000, 2, 0, 0, 2, 21, 30, 0xFFFF, 0xFFFF, 0 },                /* 49 D a word behind */
+	{ 0xF9F0, 0x0000, 8000, 0, 0, 8002, 2, 0, 0, 2, 21, 30, 0xFFFF, 0xFFFF, 0 },                /* 50 ahead (general) */
+	{ 0x09F0, 0x0012, 50000, 0, 0, 50000, 0, 0, 0, 0, 20, 40, 0xFFFF, 0xFFFF, 0 },              /* 51 exclusive fill */
+	{ 0x09F0, 0x000E, 50000, 0, 0, 20000, 2, 0, 0, 4, 9, 20, 0xFFFF, 0xFFFF, 0 },               /* 52 inclusive, FCI */
+	{ 0x09F0, 0x001A, 50000, 0, 0, 20000, 0, 0, 0, 0, 10, 20, 0xFFFF, 0xFFFF, 0 },              /* 53 both fill bits */
+	{ 0x2E80, 0x1000, -40000, -20000, 9000, 0, 0, 0, 0, 0, 7, 9, 0xFFFF, 0xFFFF, 0 },           /* 54 no D: BZERO */
+	{ 0x0A00, 0x0000, -40000, 0, 9000, 0, 0, 0, 0, 0, 7, 9, 0xFFFF, 0xFFFF, 0 },                /* 55 no D, zero */
+	{ 0x6D96, 0x2000, -50000, -20000, 0, 20000, 0, -6, 0, 2, 100, 40, 0xFFFF, 0x8000, K_BIG },  /* 56 big, xor */
+	{ 0x4B5A, 0x0000, -40000, 0, 5000, 5000, 0, 0, 38, 38, 1, 24, 0x0FF0, 0xFFFF, 0 },          /* 57 a column */
 };
 #define NK ((int)(sizeof ks / sizeof ks[0]))
 
@@ -148,7 +169,7 @@ static void model(const struct kase *k, u32 off, u32 *p, u16 adat, u16 bdat, u16
 {
 	u16 con0 = k->con0, con1 = k->con1;
 	u32 apt = p[0], bpt = p[1], cpt = p[2], dpt = p[3], dstp = 0;
-	int ash = con0 >> 12, bsh = con1 >> 12, desc = con1 & 2, fill = con1 & 0x18, incl = con1 & 0x08;
+	int ash = con0 >> 12, bsh = con1 >> 12, desc = con1 & 2, fill = con1 & 0x18, incl = (con1 & 0x18) == 0x08;    /* both bits: exclusive */
 	int usea = con0 & 0x800, useb = con0 & 0x400, usec = con0 & 0x200, used = con0 & 0x100;
 	int inc = desc ? -2 : 2, x, y, dodst = 0, w = k->w, h = k->h;
 	u16 aold = 0, bold = 0, ddat = 0, bhold = desc ? (u16)(bdat << bsh) : (u16)(bdat >> bsh);
