@@ -267,6 +267,8 @@ static COLD void bootinfo(void)
 			}
 			if (d[0] == 'a' && d[1] == 'g' && d[2] == 'a') chip_select(2);
 		}
+		/* "agnus=ntsc": an NTSC Agnus (vecs_init: agnus_boot) */
+		if (tag == 0x0007 && bi_arg(p, "agnus=ntsc")) chip_ntsc = 1;
 		p += size;
 	}
 }
@@ -547,7 +549,10 @@ static u32 t2_acc, cia_acc;         /* t2_acc: VIA clocks x 256 into the current
  * vtotal + 1, maxhpos = htotal + 1, and a field of maxvpos + lof_store lines laced or not).
  * A colour clock is 50/227 VIA clocks (3,556,454 Hz: PAL's 3,546,895 + 0.27 %, as the PAL line has been). The
  * Agnus a PAL Amiga resets to has BEAMCON0 $0020 (WinUAE custom.cpp 6953), so the beam starts PAL; OCS has no
- * BEAMCON0 and stays PAL. BEAMCON0 takes effect when written (chip.c custom_write: beam_set); HTOTAL and VTOTAL
+ * BEAMCON0 and stays PAL. An NTSC Agnus (chip_ntsc, agnus_live) has the NTSC crystal: a colour clock of 1/3,579,545 s
+ * (HRM hard_2 "One horizontal count takes one cycle of the system clock", 14342/256 VIA clocks), BEAMCON0 $0000 at
+ * reset (custom.cpp 6953) and OCS's fixed beam NTSC; the fixed NTSC beam's lines alternate long and short (hard_2
+ * "There are alternating long and short lines"), 227.5 colour clocks each on average. BEAMCON0 takes effect when written (chip.c custom_write: beam_set); HTOTAL and VTOTAL
  * are plain registers whose cells beam_set reads, and again at each frame's start while VARBEAMEN is set
  * (graphics' vertical blank server writes VTOTAL every frame: graphics/c/misc.asm _vbasm). A frame lasts at
  * least 1/300 s (WinUAE custom.cpp 2110-2116 limits its frame rate to 10-300 Hz): VTOTAL raised to that if
@@ -573,17 +578,17 @@ static u32 vbl_n;                   /* frames of the beam (VERTB), for render_cu
 static u32 au_clk, au_n;
 __attribute__((noinline, optimize("Os"))) void beam_set(void)
 {
-	u16 bc = chip_ecs ? CR(0x1DC) : 0x0020;
+	u16 bc = chip_ecs ? CR(0x1DC) : chip_ntsc ? 0x0000 : 0x0020;
 	u32 hcc = 227, lines = bc & 0x20 ? 312 : 262, lq, lmin;
 	if (bc & 0x80) {
 		hcc = (CR(0x1C0) & 0xFF) + 1u;
 		lines = (CR(0x1C8) & 0x7FF) + 1u;
 		if (hcc < 16) hcc = 16;                 /* a copper line of 8 cycles at least (cop_lines) */
 	}
-	lq = hcc * (50u << 8) / 227u;
+	lq = chip_ntsc ? (hcc * 2u + !(bc & 0xA0)) * 14342u >> 9 : hcc * (50u << 8) / 227u;
 	lmin = (783360u / 300u << 8) / lq + 1u;
 	if (lines < lmin) lines = lmin;
-	if (lines == beam_lines && hcc == beam_hcc && beam_var == !!(bc & 0x80) && beam_pal == ((bc & 0xA0) == 0x20)) return;
+	if (lq == beam_lq && lines == beam_lines && hcc == beam_hcc && beam_var == !!(bc & 0x80) && beam_pal == ((bc & 0xA0) == 0x20)) return;
 	beam_lq = lq; beam_hcc = (u16)hcc; beam_lines = (u16)lines;
 	beam_var = !!(bc & 0x80); beam_pal = (bc & 0xA0) == 0x20;
 	if (frame_lines < beam_lines || frame_lines > beam_lines + 1u) frame_lines = beam_lines;
@@ -849,7 +854,8 @@ int vecs_disp(int ipl, int b)
 }
 
 /* The virtual CIAs' timers and TODs, counted by every tick with its elapsed VIA1 T2 clocks d and
- * the beam's lines, and by cia_live between ticks. 709379 / 783360 = 0.9055594 = 59347 / 65536 (+1.3 ppm).
+ * the beam's lines, and by cia_live between ticks. 709379 / 783360 = 0.9055594 = 59347 / 65536 (+1.3 ppm); an NTSC
+ * Agnus's E-clock (agnus_live), 715909 / 783360 = 0.9138948 = 59893 / 65536 (-6 ppm). CIA-A TOD 60 Hz there.
  * It was 927 / 1024 (0.9052734): the virtual CIAs, and with them timer.device's E-clock based
  * system time, ran 316 ppm slow, so the Workbench clock fell behind by about 1.1 s an hour (27 s a
  * day). d <= 60000: d * 59347 + 65535 < 2^32. CIA-B TOD counts HSYNC (the lines), CIA-A TOD 50 Hz
@@ -865,17 +871,19 @@ int vecs_disp(int ipl, int b)
  * timers lose no time. */
 #define CIA_STEP 0x2000
 static u32 cia_owed;
+static u16 eclk_k = 59347;          /* the E-clock in VIA clocks x 65536 (agnus_live) */
+static u8 tod_k = 5;                /* CIA-A TOD: 5 (50 Hz) or 6 (60 Hz) counts in 78336 VIA clocks */
 static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 {
 	u32 cdec, n;
-	cia_acc += d * 59347; cia_owed += cia_acc >> 16; cia_acc &= 0xffff;
+	cia_acc += d * eclk_k; cia_owed += cia_acc >> 16; cia_acc &= 0xffff;
 	cdec = in_render ? 0 : cia_owed > CIA_STEP ? CIA_STEP : cia_owed;
 	cia_owed -= cdec;
 	tick_timer(&CIAA(4), &CIAA(5), &CIAA(0xE), &ta_a, &pend_a, 0x01, (u16)cdec);
 	tick_timer(&CIAA(6), &CIAA(7), &CIAA(0xF), &tb_a, &pend_a, 0x02, (u16)cdec);
 	tick_timer(&CIAB(4), &CIAB(5), &CIAB(0xE), &ta_b, &pend_b, 0x01, (u16)cdec);
 	tick_timer(&CIAB(6), &CIAB(7), &CIAB(0xF), &tb_b, &pend_b, 0x02, (u16)cdec);
-	toda_acc += d * 5; n = toda_acc / 78336; toda_acc -= n * 78336;
+	toda_acc += d * tod_k; n = toda_acc / 78336; toda_acc -= n * 78336;
 	if (!BEAM_STOPPED()) tod_ticks(lines, n);          /* ERSY: no HSYNC, no VSYNC (beam_live) */
 }
 /* A CIA-page or custom-page read on VBR 0 by code at IPL 6 or 7 (chip.c acc_fault_c), where no tick
@@ -1075,7 +1083,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		}
 	}
 	if (!BEAM_STOPPED()) {                   /* ERSY: the counters stand (beam_live) */
-	CW(0x004) = (u16)(lof | (chip_aga ? 0x2300 : chip_ecs ? 0x2000 : 0) | ((vpos_c >> 8) & 7));   /* VPOSR: LOF + V10-V8 (hard_c:154); Agnus id 0 (OCS PAL), $20 (ECS 8372 PAL) or $23 (Alice PAL), WinUAE custom.cpp VPOSR */
+	CW(0x004) = (u16)(lof | (chip_aga ? 0x2300 : chip_ecs ? 0x2000 : 0) | (chip_ntsc << 12) | ((vpos_c >> 8) & 7));   /* VPOSR: LOF + V10-V8 (hard_c:154); Agnus id 0 (OCS PAL), $20 (ECS 8372 PAL) or $23 (Alice PAL), $10 more for NTSC (hard_c:160-162; WinUAE custom.cpp VPOSR 2516-2517) */
 	/* VHPOSR: V7-V0 and the horizontal position H8-H1 in colour clocks (beam_hcc a line, 227 PAL), from the
 	 * part of the current line VIA T2 has run (t2_acc): graphics busy-waits on H with interrupts disabled
 	 * (e.g. graphics.library at $F87CB6). */
@@ -2230,6 +2238,7 @@ static COLD void boot_settings(void)
 	static const char *const src_name[4] = { "built-in defaults", "saved on the boot disk", "boot selector", "?" };
 	if (!have_hw || HWINFO[1] < 3) return;
 	if (f & 3) chip_select((int)(f & 3) - 1);
+	if (f & 4) chip_ntsc = 1;                 /* Agnus NTSC (vecs_init: agnus_boot) */
 	fast_limit = HWINFO[18];
 	mmu_a24 = (hwx7() & MM_A24) != 0;
 	rtg_off = (f >> 8) & 1;
@@ -2242,6 +2251,7 @@ static COLD void boot_settings(void)
 	if (!cart_restart && (HWINFO[22] & 2)) { mouse_left = 1; puts_("[vecs] Mac mouse button held at takeover\n"); }   /* its release is an ADB change */
 	if (cart_restart && (mouse_left | mouse_right)) puts_("[vecs] mouse button held through the reboot\n");
 	puts_("[vecs] boot settings ("); puts_(src_name[(f >> 16) & 3]); puts_("): chip set "); puts_(cs_name[f & 3]);
+	puts_(chip_ntsc ? ", Agnus NTSC" : ", Agnus PAL");
 	puts_(", fast RAM "); if (fast_limit == 0xFFFFFFFF) puts_("all"); else { dec_(fast_limit >> 10); puts_(" KB max"); }
 	puts_(rtg_off ? ", P96 Mac.card off" : ", P96 Mac.card on"); puts_(", joystick layer ");
 	puts_(joy_on ? "on" : "off"); puts_(", layout "); puts_(joy_layout == 2 ? "CD32" : joy_layout == 1 ? "2 Buttons" : "1 Button");
@@ -2273,6 +2283,47 @@ void chip_live(int set)
 	if (clut_dafb) { clut_own = chip_aga; if (!clut_own) clut_rgb332(); }
 }
 
+/* Agnus PAL or NTSC (boot settings HWINFO[17] bit 2, the bench's "agnus=ntsc", a program record's Agnus at the
+ * takeover: vbr.c cell_put): an NTSC Agnus's crystal gives the colour clock 3,579,545 Hz (PAL 3,546,895 Hz; HRM
+ * hard_2 "One horizontal count") and the E-clock .715909 MHz (PAL .709379 MHz; hard_f, 8520 "E" clock): the beam's
+ * line time (beam_set), Paula's periods (paula.c and devices/audio.c paula_k, devices/serial.c SERPER cclk_hz), the
+ * CIA timers (cia_count eclk_k) and CIA-A TOD at 60 Hz (hard_f "50/60 Hz event counter"; WinUAE custom.cpp 3619 takes
+ * 60 Hz for NTSC); VPOSR's id $10 more (vecs_service1). graphics takes NTSC from that id (ECS, AGA) or from the beam's
+ * 262/263 lines (OCS) and sets VBlankFrequency 60 ([V40] graphics/c/cpwrup.c get_pal 1076, 819-820); timer.device then
+ * keeps its NTSC E-clock, 715909, in EClockFrequency (kickstart/timer/main.asm 410-414, 439, 658). */
+static void agnus_clocks(int ntsc)
+{
+	chip_ntsc = (u8)(ntsc != 0);
+	cclk_hz = chip_ntsc ? 3579545u : 3546895u;
+	paula_k = chip_ntsc ? PAULA_K_NTSC : PAULA_K_PAL;
+	eclk_k = chip_ntsc ? 59893 : 59347;
+	tod_k = chip_ntsc ? 6 : 5;
+}
+static u16 agnus_bc;                /* BEAMCON0 before a program record's Agnus, back at the return */
+static u8 agnus_bc_kept;
+void agnus_live(int ntsc)
+{
+	u16 sr;
+	agnus_clocks(ntsc);
+	/* ECS and AGA: BEAMCON0's PAL bit follows, as WinUAE sets BEAMCON0 $0000 or $0020 when its NTSC choice changes
+	 * (custom.cpp 8949-8957); the value before comes back with the record's return (vbr.c rec_take) */
+	if (chip_ecs) {
+		if (!agnus_bc_kept) { agnus_bc = CR(0x1DC); agnus_bc_kept = 1; CW(0x1DC) = ntsc ? agnus_bc & ~0x20 : agnus_bc | 0x20; }
+		else { CW(0x1DC) = agnus_bc; agnus_bc_kept = 0; }
+	}
+	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
+	beam_set();
+	__asm__ volatile("move.w %0,%%sr" :: "d"(sr) : "memory");
+}
+/* an NTSC Agnus from the start (vecs_init, in user mode: SR not touched, no tick yet): BEAMCON0 as it resets ($0000,
+ * WinUAE custom.cpp 6953), before graphics starts */
+static COLD void agnus_boot(void)
+{
+	CW(0x1DC) = 0x0000;
+	agnus_clocks(1);
+	beam_set();
+}
+
 COLD void vecs_init(void)
 {
 	u32 i;
@@ -2288,7 +2339,7 @@ COLD void vecs_init(void)
 	} else {
 		static const char *const cs_name[3] = { "OCS", "ECS", "AGA" };
 		bootinfo();
-		puts_("[vecs] chip set "); puts_(cs_name[chip_set]); puts_("\n");
+		puts_("[vecs] chip set "); puts_(cs_name[chip_set]); puts_(chip_ntsc ? ", Agnus NTSC\n" : "\n");
 	}
 	puts_("[vecs] resident init: fb "); hex(fb, 8); puts_(" "); hex(fbw, 4); puts_("x"); hex(fbh, 4);
 	puts_(" depth "); hex(fbdepth, 2); puts_(" row "); hex(fbrow, 4); puts_(" scc "); hex(scc, 8); puts_("\n");
@@ -2336,13 +2387,14 @@ COLD void vecs_init(void)
 	/* DENISEID ($DFF07C): an OCS Denise has no ID register; the read returns the floating bus,
 	 * which graphics' get_denise_id() (graphics/c/misc.asm) primes with an INTENA write of $0009 and
 	 * then rejects (low nibble 9 = no id). A constant 0 here would read as ECS-hires + AGA Lisa
-	 * (graphics/c/cpwrup.c), so present the OCS answer. Agnus: VPOSR id 0 (PAL OCS).
+	 * (graphics/c/cpwrup.c), so present the OCS answer. Agnus: VPOSR id 0 (PAL OCS), $10 with an NTSC Agnus.
 	 * AGA build: Lisa $00F8 (A1200; MemType 3 = 4x bandwidth) and Alice id $23 in VPOSR (vecs_service),
 	 * the values WinUAE presents (custom.cpp DENISEID/VPOSR). BPLCON3/BPLCON4 get Lisa's reset
 	 * meaning for programs that never write them (sprite colours from 16). */
 	CW(0x07C) = chip_aga ? 0x00F8 : chip_ecs ? 0xFFFC : 0x0009;     /* ECS Denise 8373: $FC (WinUAE DENISEID) */
 	if (chip_aga) { CW(0x106) = 0x0C00; CW(0x10C) = 0x0011; }
 	chip_init();
+	if (chip_ntsc) agnus_boot();
 	mem_info.ram_n = (u32)ck_n;      /* the physical RAM ranges as reported */
 	for (i = 0; i < (u32)ck_n; i++) { mem_info.ram_lo[i] = ck[2 * i]; mem_info.ram_sz[i] = ck[2 * i + 1]; }
 	if (MREC->chip > 0x00200000u) chip_mask = MREC->chip - 2;

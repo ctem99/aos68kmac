@@ -330,6 +330,7 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_DISABLED           "Disabled"
 #define MSG_HW_TITLE           "Hardware Options"
 #define MSG_HW_CHIPSET         "Chip Set"
+#define MSG_HW_AGNUS           "Agnus"
 #define MSG_HW_ORIGINAL        "OCS"
 #define MSG_HW_ECS             "ECS"
 #define MSG_HW_AGA             "AGA"
@@ -545,6 +546,7 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MAIN_PROF_ID          109     /* Profiles... */
 #define HW_PAULA_ID           110     /* Hardware Options: Paula */
 #define HW_UPDATES_ID         111     /* Hardware Options: Display Updates */
+#define HW_AGNUS_ID           112     /* Hardware Options: Agnus */
 #define SER_MIDICLK_ID        160     /* Serial Options: MIDI Clock, Paula Serial (160-169) */
 #define SER_PAULA_ID          161
 #define SER_LINK_ID           162     /* Serial Options: Wi-Fi Link Peer (string) */
@@ -1493,9 +1495,10 @@ volatile ULONG *rec = (volatile ULONG *)MM_REC_ADDR;
 
 static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, NULL };
 static STRPTR chipAuto[5], p96Auto[4], drivesAuto[6], layerAuto[4], layoutAuto[5], consoleAuto[4], baudAuto[14];
-static char   autoText[10][AUTO_TEXT], serAutoText[AUTO_TEXT], midiAutoText[AUTO_TEXT], portAutoText[AUTO_TEXT];
+static char   autoText[11][AUTO_TEXT], serAutoText[AUTO_TEXT], midiAutoText[AUTO_TEXT], portAutoText[AUTO_TEXT];
 static STRPTR paulaLabels[]   = { MSG_DISABLED, MSG_HW_MINIMUM, MSG_HW_STANDARD, MSG_HW_MAXIMUM, NULL };
-static STRPTR paulaAuto[6], midiAuto[6], portAuto[4], updAuto[4];
+static STRPTR paulaAuto[6], midiAuto[6], portAuto[4], updAuto[4], agnusAuto[4];
+static STRPTR agnusLabels[]   = { MSG_GFX_PAL, MSG_GFX_NTSC, NULL };   /* HWINFO[17] bit 2: Agnus PAL 0, NTSC 1 */
 static STRPTR updLabels[]     = { MSG_HW_EVERY, MSG_HW_EVERY2, NULL };   /* HWINFO[14] render divisor 1, 2; Automatic 3 (autocfg.h UPD_AUTO) */
 static STRPTR midiLabels[]    = { MSG_SER_NONE, MSG_SER_05MHZ, MSG_SER_1MHZ, MSG_SER_2MHZ, NULL };   /* HWINFO[48] bits 16-19 */
 static STRPTR portLabels[]    = { MSG_SER_MODEM, MSG_SER_PRINTER, NULL };                             /* HWINFO[48] bit 20 */
@@ -1508,7 +1511,7 @@ static STRPTR joyFunctions[11] = { "Up", "Down", "Left", "Right", "Red", "Blue",
 static const UBYTE keysKeypad[11] = { 0x5B, 0x57, 0x56, 0x58, 0x31, 0x52, 0x4C, 0x41, 0x23, 0x45, 0x4E };   /* raw ADB codes */
 static const UBYTE keysCursor[11] = { 0x3E, 0x3D, 0x3B, 0x3C, 0x31, 0x7C, 0x4C, 0x41, 0x23, 0x45, 0x4E };
 
-static struct Gadget *ourGad[6];
+static struct Gadget *ourGad[7];
 static STRPTR         dmLabels[DM_MAX + 3];
 static ULONG          dmModes[DM_MAX + 2];
 static char           dmText[DM_MAX][24];
@@ -1646,7 +1649,7 @@ struct mem_info
 #define MEM_LINES 72
 #define MEM_TIER_MIN 0x00100000
 static BOOL           hwKept;               /* Hardware Options choices kept over Memory Options */
-static ULONG          hwKeep[5];
+static ULONG          hwKeep[6];
 static struct MinList memList;
 static struct Node    memNodes[MEM_LINES];
 static char           memText[MEM_LINES][52];
@@ -2037,6 +2040,18 @@ char  sum[AUTO_TEXT];
     ourGad[5] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
                                       GTCY_Labels,     AutoLabels(updAuto,updLabels,MSG_HW_BYTIME,autoText[9]),
                                       GTCY_Active,     hwKept ? hwKeep[4] : AutoActive(AUTO_UPDATES,HWINFO[14] == 2 ? 1 : 0),
+                                      TAG_DONE);
+
+    /* Agnus: PAL or NTSC, the Agnus id and the crystal's clocks (HWINFO[17] bit 2; cart/vecs.c agnus_live) */
+    ng.ng_LeftEdge   = 200;
+    ng.ng_TopEdge    = 96;
+    ng.ng_Width      = 150;
+    ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
+    ng.ng_GadgetText = MSG_HW_AGNUS;
+    ng.ng_GadgetID   = HW_AGNUS_ID;
+    ourGad[6] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
+                                      GTCY_Labels,     AutoLabels(agnusAuto,agnusLabels,MSG_GFX_PAL,autoText[10]),
+                                      GTCY_Active,     hwKept ? hwKeep[5] : AutoActive(AUTO_NTSC,(HWINFO[17] >> 2) & 1),
                                       TAG_DONE);
     hwKept = FALSE;
 
@@ -2687,6 +2702,10 @@ LONG  v;
     GT_GetGadgetAttrs(ourGad[5],window,NULL,GTCY_Active,&u,TAG_DONE);
     if ((v = AutoTake(AUTO_UPDATES,u)) >= 0)
         HWINFO[14] = v ? 2 : 1;
+    u = 0;
+    GT_GetGadgetAttrs(ourGad[6],window,NULL,GTCY_Active,&u,TAG_DONE);
+    if ((v = AutoTake(AUTO_NTSC,u)) >= 0)
+        HWINFO[17] = (HWINFO[17] & ~4) | (v ? 4 : 0);
     HWINFO[17] = (HWINFO[17] & ~0x30000) | 0x20000;
     AutoResolve();
 }
@@ -2700,6 +2719,7 @@ static VOID HwKeep(struct GlobalData *gd)
     GT_GetGadgetAttrs(ourGad[3],window,NULL,GTCY_Active,&hwKeep[2],TAG_DONE);
     GT_GetGadgetAttrs(ourGad[4],window,NULL,GTMX_Active,&hwKeep[3],TAG_DONE);
     GT_GetGadgetAttrs(ourGad[5],window,NULL,GTCY_Active,&hwKeep[4],TAG_DONE);
+    GT_GetGadgetAttrs(ourGad[6],window,NULL,GTCY_Active,&hwKeep[5],TAG_DONE);
     hwKept = TRUE;
 }
 
@@ -3107,7 +3127,7 @@ LONG  l;
     AutoResolve();
 }
 
-/* the settings in effect as a settings block (bootcfg.h, version 8): the settings block and profiles */
+/* the settings in effect as a settings block (bootcfg.h, version 9): the settings block and profiles */
 static BOOL BuildSettings(struct GlobalData *gd, ULONG *b)
 {
 static const char tag[] = "Boot settings (Early Startup Control)";
@@ -3118,8 +3138,8 @@ struct PickRec   *pr;
         return FALSE;
     pr = PickRecord(gd);                     /* the file pickers' search choices (read first) */
     memset(b,0,512);
-    b[0] = 0x414F5343;                     /* 'AOSC', version 8 (bootcfg.h CFG_VERSION) */
-    b[1] = 8;
+    b[0] = 0x414F5343;                     /* 'AOSC', version 9 (bootcfg.h CFG_VERSION) */
+    b[1] = 9;
     b[2] = hwChip() + 1;
     l    = HWINFO[18];                     /* bootcfg.h: 0 all, 1 8 MB, 2 chip only, else the limit in bytes */
     b[3] = l == 0xFFFFFFFF ? 0 : l == 0 ? 2 : l == 0x00800000 ? 1 : l;
@@ -3136,7 +3156,8 @@ struct PickRec   *pr;
     b[13] = ~s2;
     b[14] = (((HWINFO[17] >> 20) & 7) << 4) | ((HWINFO[17] >> 24) & 0xF) | ((hwxValid() ? HWX[6] & 7 : 0) << 8)
           | ((HWINFO[17] >> 29) & 7) << 13     /* machine settings: floppy drives, CPU Options, chip RAM size, */
-          | (HWINFO[14] == 2 ? 0x10000 : 0);   /* Display Updates (version 6) */
+          | (HWINFO[14] == 2 ? 0x10000 : 0)    /* Display Updates (version 6), */
+          | (HWINFO[17] & 4 ? 0x20000 : 0);    /* Agnus NTSC (version 9) */
     for (s2 = 0, i = 0; i < 15; i++)
         s2 += b[i];
     b[15] = ~s2;
@@ -3203,7 +3224,7 @@ static VOID ProfileApply(const ULONG *b, ULONG n)
     HwxInit();
     if (n)
     {
-        HWINFO[17] = (HWINFO[17] & ~0x0F733303) | (b[2] & 3) | ((b[4] & 1) ? 0x100 : 0) | ((b[4] & 2) ? 0x200 : 0)
+        HWINFO[17] = (HWINFO[17] & ~0x0F733307) | (b[2] & 3) | (b[1] >= 9 && (b[14] & 0x20000) ? 4 : 0) | ((b[4] & 1) ? 0x100 : 0) | ((b[4] & 2) ? 0x200 : 0)
                    | ((b[5] & 3) << 12) | (((b[14] >> 4) & 7) << 20) | ((b[14] & 7) <= 6 ? (b[14] & 0xF) << 24 : 0);
         HWINFO[18] = b[3] == 0 ? 0xFFFFFFFF : b[3] == 1 ? 0x00800000 : b[3] == 2 ? 0 : b[3];
         HWINFO[19] = b[6]; HWINFO[20] = b[7]; HWINFO[21] = b[8] | 0xFF;
@@ -3221,6 +3242,8 @@ static VOID ProfileApply(const ULONG *b, ULONG n)
             HWX[2] |= AUTO_MIDICLK | AUTO_PAULASER;               /* settings a version does not hold: Automatic */
         if (b[1] < 6)
             HWX[2] |= AUTO_UPDATES;                               /* (as stage 2's cfg_load) */
+        if (b[1] < 9)
+            HWX[2] |= AUTO_NTSC;
         ProfLayout(b);
         HWX[2] = auto_fit((const volatile unsigned int *)Caps(),HWX[2],(volatile unsigned int *)HWINFO,(volatile unsigned int *)HWX);
     }

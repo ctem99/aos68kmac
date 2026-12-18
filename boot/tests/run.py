@@ -181,6 +181,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              timer.device's E-clock, VPOSR's highest line (V9, V10); a copper WAIT past line 312 raises COPER there
   eclock     bench: bench/eclocktest: timer.device's ReadEClock called back to back for 3 s (task level, Forbid,
              Disable() held 40-60 ms at a time): never back, within 2 % of CIA-A TOD and the VIA1 tick count
+  ntsc       bench: bench/ntsctest with an NTSC Agnus (qemu -append agnus=ntsc) on AGA, OCS and ECS: VPOSR's id,
+             graphics' NTSC and VBlankFrequency 60, EClockFrequency 715909, a timer.device delay, VERTB 59.83 Hz, 263
+             lines, audtest's tone at the NTSC colour clock; a program record's Agnus=NTSC at the takeover
   dispauto   bench: bench/dispauto: Display Updates Automatic (cart/vecs.c render_cur) on a hires HAM8 screen: moved
              each frame it goes to every second frame, unchanged back to every frame; Every Frame and Every Second
              Frame stay as set, heavy or light
@@ -566,6 +569,10 @@ def t_menu(args, d):
         time.sleep(0.5)
         check(q.click(195, 244, shot), 'Not clicked: Display Updates (second time)')
         time.sleep(0.5)
+        # Agnus (a cycle gadget): Automatic (PAL) -> PAL -> NTSC
+        for i in range(2):
+            check(q.click(275, 193, shot), 'Not clicked: Agnus')
+            time.sleep(0.5)
         q.screendump(os.path.join(d, 'hardware.ppm'))
         # Memory Options (64 MB: Automatic, Maximum 57.75 MB, tiers 16 MB and 8 MB); Picasso96 Disabled and
         # Display Updates are kept
@@ -584,6 +591,7 @@ def t_menu(args, d):
         check(m, 'Not applied: Picasso96 Disabled (settings line after the reboot)')
         check('fast RAM 16384 KB max' in m.group(0), 'Not applied: Memory 16 MB (settings line after the reboot)')
         check('display every second frame' in q.wait_log(r'boot settings[^\n]*(?=\n)', 1, start=m.start()).group(0), 'Not applied: Display Updates Every Second Frame (settings line after the reboot)')
+        check('Agnus NTSC' in q.wait_log(r'boot settings[^\n]*(?=\n)', 1, start=m.start()).group(0), 'Not applied: Agnus NTSC (settings line after the reboot)')
         after = m.start()
         check(q.wait_log(r'fast RAM total 16384 KB', 30, start=after), 'Not applied: Memory 16 MB (fast RAM total)')
         check(q.wait_log(r'DH0: unit', 60, start=after), 'Not booted: DH0 after the reboot')
@@ -606,7 +614,7 @@ def t_menu(args, d):
         check(q.wait_log(r'SetSwitch on', 90, start=m.start()), 'Not reached: Workbench without the menu module')
         no_bad(q)
     os.remove(img)
-    return 'Picasso96 Disabled, Memory 16 MB and Display Updates Every Second Frame applied via ColdReboot; no module: logged, Workbench'
+    return 'Picasso96 Disabled, Memory 16 MB, Display Updates Every Second Frame and Agnus NTSC applied via ColdReboot; no module: logged, Workbench'
 
 
 def t_ghost(args, d):
@@ -659,7 +667,7 @@ def t_ghost(args, d):
 CHIP = 0
 CHIP_CODES = {1: 2, 2: 3, 4: 4, 8: 5}
 AUTO_CHIPRAM = 0x0400                  # autocfg.h
-AUTO_ALL = 0x00FF7FFF                  # autocfg.h: 0x7FFF | AUTO_CPU
+AUTO_ALL = 0x00FFFFFF                  # autocfg.h: 0xFFFF | AUTO_CPU
 # a block with every setting Automatic and the built-in defaults (bootcfg.c cfg_defaults: chip set AGA for a block
 # ([2] 1..3), keypad keys, CD32 layout, Paula Minimum), written as CFG_VERSION
 CFG_AUTO = {2: 3, 3: 0, 4: 0, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 48: AUTO_ALL, 49: 1}
@@ -736,8 +744,8 @@ def t_auto(args, d):
     """Automatic settings (autocfg.h). A settings block saved "on another machine": every setting manual,
     Picasso96 Enabled, a 512 MB fast RAM limit and a 1024x768 display mode (neither fits qemu's 64 MB
     Quadra 800), Paula Maximum. Stage 2 takes the two that do not fit back to Automatic (mask $0A), and
-    the settings versions 5 and 6 added (MIDI Clock, Paula Serial; Display Updates) are Automatic in a version 4
-    block ($3000, $4000).
+    the settings versions 5, 6 and 9 added (MIDI Clock, Paula Serial; Display Updates; Agnus) are Automatic in a
+    version 4 block ($3000, $4000, $8000).
     The menu shows the resolved entries (Automatic (AGA), (Enabled), (Mac Default), (Maximum)); a manual
     choice (Joystick Options, Layer Enabled, Use), then Optimal Settings and Boot: after the ColdReboot
     the joystick layer is off again and every setting is automatic (Display Updates: "display updates automatic"). Then a block of a later version than
@@ -753,7 +761,7 @@ def t_auto(args, d):
     with Q.Qemu('auto', d, scsi(0, img) + scsi(1, hdf)) as q:
         menu_button(q)              # the countdown first: stage 2 prints the automatic mask after it
         m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 60)
-        check(m and m.group(1) == '0000700a', 'Not fallen back: memory and display mode (%s)' % (m.group(0) if m else 'no line'))
+        check(m and m.group(1) == '0000f00a', 'Not fallen back: memory and display mode (%s)' % (m.group(0) if m else 'no line'))
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         n = len(q.log())
@@ -2658,6 +2666,124 @@ def t_eclock(args, d):
         check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench')
         time.sleep(2)
         no_bad(q)
+    return '; '.join(out)
+
+
+NTSC_RX = (r'\[ntsctest\] Agnus id \$([0-9A-F]{2}), DisplayFlags \$([0-9A-F]{4}), VBlankFrequency (\d+), PowerSupplyFrequency (\d+), '
+           r'EClockFrequency (\d+)')
+NTSC_DELAY = r'\[ntsctest\] delay (\d+) us: ticks (\d+), E-clock (\d+) of (\d+) Hz, VERTB (\d+), highest line (\d+)'
+NTSC_TAKE = (r'\[ntsctest\] takeover: Agnus id \$([0-9A-F]{2}), cell (\d+), highest line (\d+); after the return: Agnus id '
+             r'\$([0-9A-F]{2}), cell (\d+), highest line (\d+)')
+# the fixed NTSC beam (cart/vecs.c beam_set, frame_len): 263 lines a field without LACE (a long field, VPOSR LOF set) of
+# 227.5 colour clocks of 1/3579545 s (HRM hard_2), each 455 * 14342 >> 9 = 12745 / 256 VIA clocks: VERTB at
+# 783360 * 256 / (263 * 12745) Hz
+NTSC_VERTB = 783360.0 * 256 / (263 * 12745)
+NTSC_TONE = 998.6 * 3579545 / 3546895          # t_sound's tone (period 111, 32 samples) at the NTSC colour clock
+
+
+def t_ntsc(args, d):
+    """the NTSC chip set (cart/vecs.c agnus_live; qemu -append agnus=ntsc, the -kernel bench's form of the Early Startup
+    Control's Hardware Options Agnus NTSC): bench/ntsctest from S:User-Startup. AGA (qemu -icount as the beam test):
+    VPOSR's Agnus id $33 (HRM hard_c:160-162, $30 for an NTSC hires Agnus, Alice $23 + $10), graphics' DisplayFlags
+    NTSC without PAL and REALLY_PAL, VBlankFrequency 60 ([V40] graphics/c/cpwrup.c 819-820), EClockFrequency and
+    ReadEClock's frequency 715909 (kickstart/timer/main.asm 658; HRM hard_f .715909 MHz); over a timer.device delay of
+    10 s: the delay and the E-clock's seconds those of the VIA1 ticks (2 %, as the eclock test: ticks lost under -icount),
+    VERTB in the E-clock's seconds at 59.83 Hz (0.3 %; NTSC_VERTB: both from the VIA1 timer, with a PAL E-clock 0.9 %
+    above), the beam of 262 lines a short field on the console, the highest line VPOSR/VHPOSR show 255-262; at the takeover (VBR 0) the id and the Agnus cell (diag.h D_NTSC) unchanged without a
+    record. OCS (chipset=ocs, -icount): id $10, graphics takes NTSC from the beam's 263 lines (get_pal), VBlankFrequency
+    60, EClockFrequency 715909, the delay, E-clock and VERTB as AGA. ECS (chipset=ecs): id $30, NTSC, 60; bench/audtest's
+    tone at 1007.8 Hz (NTSC_TONE, 0.4 %: PAL's 998.6 Hz is 0.9 % below). A PAL AGA run with ENVARC:Records "ntsctest
+    Agnus=NTSC" (amiga/install.py's C:LoadRecords): before the takeover id $23, VBlankFrequency 50, EClockFrequency
+    709379; during VBR 0 id $33, the cell 1 and 263 lines (BEAMCON0's PAL bit cleared), after the return $23, 0 and 313
+    lines, the console names the record (1 setting at
+    the takeover) and the values back at the return. No [alert]/[exc]"""
+    nt = os.path.join(OUT, 'ntsctest')
+    out = []
+
+    def one(q, what):
+        m = q.wait_log(NTSC_RX, 240)
+        check(m, 'Not run: ntsctest (%s)' % what)
+        dl = q.wait_log(NTSC_DELAY, 120)
+        check(dl, 'Not timed: the delay of ntsctest (%s)' % what)
+        tk = q.wait_log(NTSC_TAKE, 60)
+        check(tk, 'Not run: the takeover of ntsctest (%s)' % what)
+        check(q.wait_log(r'\[ntsctest\] done', 30), 'Not done: ntsctest (%s)' % what)
+        return m, [int(x) for x in dl.groups()], tk
+
+    def ntsc_flags(m, ident, what):
+        aid, df, vb, eck = int(m.group(1), 16), int(m.group(2), 16), int(m.group(3)), int(m.group(5))
+        check(aid == ident, 'Not $%02X: the Agnus id in VPOSR (%s: $%02X)' % (ident, what, aid))
+        check(df & 1 and not df & 0x14, 'Not NTSC: graphics\' DisplayFlags (%s: $%04X)' % (what, df))
+        check(vb == 60, 'Not 60: VBlankFrequency (%s: %d)' % (what, vb))
+        check(eck == 715909, 'Not 715909: EClockFrequency (%s: %d)' % (what, eck))
+        return df
+
+    def rates(q, dl, what):
+        us, ticks, e, hz, vb, hi = dl
+        st, se = ticks / 3916.8, e / hz
+        check(hz == 715909, 'Not 715909 Hz: ReadEClock (%s: %d)' % (what, hz))
+        check(abs(st / (us / 1e6) - 1) <= 0.02, 'Not %.0f s: the timer.device delay in VIA1 ticks (%s: %.3f s)' % (us / 1e6, what, st))
+        check(abs(se / st - 1) <= 0.02, 'Not the ticks\' %.3f s: the E-clock (%s: %.3f s)' % (st, what, se))
+        rate = vb / se
+        check(abs(rate / NTSC_VERTB - 1) <= 0.003, 'Not %.3f Hz: VERTB in the E-clock\'s seconds (%s: %d in %.3f s, %.3f Hz)' % (NTSC_VERTB, what, vb, se, rate))
+        check('[vecs] beam: BEAMCON0 $0000, 262 lines of 227 colour clocks' in q.log(), 'Not on the console: the beam of 262 lines (%s)' % what)
+        check(255 <= hi <= 262, 'Not 255-262: the highest line VPOSR/VHPOSR showed (%s: %d)' % (what, hi))
+        return 'delay %.3f s of ticks, E-clock %.3f s, VERTB %.3f Hz, highest line %d' % (st, se, rate, hi)
+
+    sub = os.path.join(d, 'aga'); os.makedirs(sub, exist_ok=True)
+    hdf = prep_hdf(args, sub, [(nt, 'c/ntsctest')], ['ntsctest'])
+    with Q.Qemu('ntsc-aga', sub, bench_args(hdf) + ['-append', 'agnus=ntsc'] + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []),
+                bios=False, console='A') as q:
+        check(q.wait_log(r'\[vecs\] chip set AGA, Agnus NTSC', 60), 'Not presented: Agnus NTSC (no "[vecs] chip set AGA, Agnus NTSC")')
+        m, dl, tk = one(q, 'AGA')
+        df = ntsc_flags(m, 0x33, 'AGA')
+        out.append('AGA $33 DisplayFlags $%04X, %s' % (df, rates(q, dl, 'AGA')))
+        check(tk.group(1, 2, 4, 5) == ('33', '1', '33', '1'), 'Not kept: the Agnus at the takeover without a record (%s)' % tk.group(0))
+        no_bad(q)
+    os.remove(hdf)
+    sub = os.path.join(d, 'ocs'); os.makedirs(sub, exist_ok=True)
+    hdf = prep_hdf(args, sub, [(nt, 'c/ntsctest')], ['ntsctest'])
+    with Q.Qemu('ntsc-ocs', sub, bench_args(hdf) + ['-append', 'chipset=ocs agnus=ntsc'] + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []),
+                bios=False, console='A') as q:
+        m, dl, tk = one(q, 'OCS')
+        df = ntsc_flags(m, 0x10, 'OCS')
+        out.append('OCS $10 DisplayFlags $%04X, %s' % (df, rates(q, dl, 'OCS')))
+        no_bad(q)
+    os.remove(hdf)
+    sub = os.path.join(d, 'ecs'); os.makedirs(sub, exist_ok=True)
+    hdf = prep_hdf(args, sub, [(nt, 'c/ntsctest'), (os.path.join(OUT, 'audtest'), 'c/audtest')], ['ntsctest', 'audtest'])
+    wav = os.path.join(sub, 'sound.wav')
+    if os.path.exists(wav): os.remove(wav)
+    with Q.Qemu('ntsc-ecs', sub, bench_args(hdf) + ['-append', 'chipset=ecs agnus=ntsc'], bios=False, audio_wav=wav, console='A') as q:
+        m, dl, tk = one(q, 'ECS')
+        df = ntsc_flags(m, 0x30, 'ECS')
+        check(q.wait_log(r'\[audtest\] done, errors 0000', 120), 'Not played: audtest (no "done, errors 0000")')
+        time.sleep(1)
+        no_bad(q)
+    os.remove(hdf)
+    hz, dur = tone(wav)
+    check(abs(hz / NTSC_TONE - 1) <= 0.004, 'Not %.1f Hz: the tone of audtest (%.1f Hz)' % (NTSC_TONE, hz))
+    out.append('ECS $30 DisplayFlags $%04X, tone %.1f Hz' % (df, hz))
+    # a program record's Agnus at the takeover on a PAL AGA machine
+    sub = os.path.join(d, 'record'); os.makedirs(sub, exist_ok=True)
+    rec = os.path.join(sub, 'Records')
+    with open(rec, 'w') as f: f.write('ntsctest Agnus=NTSC\n')
+    hdf = prep_hdf(args, sub, [(nt, 'c/ntsctest'), (rec, 'prefs/env-archive/Records')], ['ntsctest'])
+    sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
+    with Q.Qemu('ntsc-record', sub, bench_args(hdf), bios=False, console='A') as q:
+        m, dl, tk = one(q, 'PAL record')
+        aid, vb, eck = int(m.group(1), 16), int(m.group(3)), int(m.group(5))
+        check((aid, vb, eck) == (0x23, 50, 709379), 'Not PAL before the takeover: id $%02X, VBlankFrequency %d, EClockFrequency %d' % (aid, vb, eck))
+        check(tk.group(1, 2, 4, 5) == ('33', '1', '23', '0'), 'Not the record\'s during VBR 0 and PAL again after the return (%s)' % tk.group(0))
+        check(255 <= int(tk.group(3)) <= 262 and 305 <= int(tk.group(6)) <= 312,
+              'Not 263 lines during VBR 0 and 313 after the return: highest lines %s and %s' % (tk.group(3), tk.group(6)))
+        log = q.log('A')
+        said = '[vecs] program record ntsctest (ENV:Records line 1): 1 settings at the takeover'
+        check(said in log, 'Not on the console: %r' % said)
+        check('[vecs] program record: the values before the takeover back at the return' in log, 'Not on the console: the values back at the return')
+        no_bad(q)
+    os.remove(hdf)
+    out.append('record Agnus=NTSC: $33 during VBR 0, $23 after')
     return '; '.join(out)
 
 
@@ -5003,7 +5129,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
-         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('speed', 'bench', t_speed),
+         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
          ('whdload', 'bench', t_whdload), ('whdload_wbs', 'bench', t_whdload_wbs)]
@@ -5047,8 +5173,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma eclocktest p96swap p96ptr loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma eclocktest ntsctest p96swap p96ptr loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

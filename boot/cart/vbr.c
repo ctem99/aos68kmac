@@ -398,11 +398,12 @@ static COLD void rec_said(const char *k, const struct rc_ent *r, u32 n, const ch
 static COLD int rec_ok(u32 id, u32 v)
 {
 	return id == D_RENDER_DIV ? v - 1 < 2 : id == D_PAULA_LEVEL ? v < 4 : id == D_CHIPSET ? v < 3 : id == D_JOY_ON ? v < 2
-	       : id == D_JOY_LAYOUT ? v < 3 : id == D_MOVE16;
+	       : id == D_JOY_LAYOUT ? v < 3 : id == D_NTSC ? v < 2 : id == D_MOVE16;
 }
 static COLD void cell_put(u32 id, u32 a, u32 size, u32 v)
 {
 	if (id == D_CHIPSET) chip_live((int)v);
+	else if (id == D_NTSC) agnus_live((int)v);
 	else if (id == D_JOY_ON) joy_set((int)v);
 	else if (size == 1) *(volatile u8 *)a = (u8)v;
 	else if (size == 2) *(volatile u16 *)a = (u16)v;
@@ -475,7 +476,7 @@ COLD void rec_take(int on, u32 anchor)
  *    _deactcode, 1504-1515), a task removed by another with RemTask(task): the records that task started end, also
  *    a RunCommand's whose Shell went away.
  * Only the settings that need no restart are taken (rs_ids: Display Updates, Paula, MOVE16, Joystick Layer and Layout;
- * not the Chip Set, which programs started before would see change under them). Programs running at once: the one
+ * not the Chip Set and Agnus, which programs started before would see change under them). Programs running at once: the one
  * started last wins for each cell it sets, the others' values come back as it ends, and a cell no program sets any
  * more gets the value it had before the first one (rs_base). A takeover on top (rec_take) keeps the values these left
  * and puts them back at its return. All under Forbid (the table, which LoadRecords swaps under Forbid too). */
