@@ -3593,7 +3593,8 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
  *   FMODE      BSCAN2 (bit 14): scan-doubled bitplanes: every plane moves on by BPL1MOD after a line whose V0 is
  *              DIWSTRT's, by BPL2MOD after the others (Commodore's AA specification of 06/07/91 p. 3 and 16; as WinUAE
  *              custom.cpp bitplane_rga_ptmod, Minimig agnus_bitplanedma.v bpl1mod_bscan); graphics
- *              puts the way back to the row's start into BPL1MOD, so each row shows twice (the 3.1 monitors' DOUBLESCAN modes). SSCAN2 (bit 15): sprite.c.
+ *              puts the way back to the row's start into BPL1MOD, so each row shows twice (the 3.1 monitors'
+ *              DOUBLESCAN modes). SSCAN2 (bit 15): sprite.c.
  * Not done: border blank. */
 /* renderer decisions of the last frame (file scope for the diagnostic table, diag.h) */
 static u32 lastcop, lastc2, lastcon, lastn, lastcop_b;   /* lastcop_b: the list before lastcop */

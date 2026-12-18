@@ -40,10 +40,11 @@
  * shows it on the next line too, and Lisa leaves H8 (their SH10) out of the comparison for every sprite (Commodore's
  * AA specification of 06/07/91 p. 4, 5 and 28, which asks for a start and a stop of one parity; Lisa 391227; as WinUAE
  * custom.cpp generate_sprites, drawing.cpp expand_fmode denise_xposmask, Minimig agnus_spritedma.v spr_sscan2): it
- * stands at H and at H + 256. The one that reaches the window is shown (spr_x); both could only in a window over 256 lores pixels, which no line of the programmed monitors has.
+ * stands at H and at H + 256. The one that reaches the window is shown (spr_x); both could only
+ * in a window over 256 lores pixels, which no line of the programmed monitors has.
  * Vertical blank: a programmed one (BEAMCON0 VARVBEN, HRM hard_c; AA specification p. 12: it starts the
- * sprites) ends at VBSTOP, the line of the POS/CTL fetch then (WinUAE custom.cpp agnus_pvb_end_line); 3.1 graphics sets it to the line above the monitor's first one on AGA
- * (graphics/c/loadview.c VBLANK_BUG: min_row - 1; Euro36 15, Multiscan 24), so a sprite can start on that one.
+ * sprites) ends at VBSTOP, the line of the POS/CTL fetch then (WinUAE custom.cpp agnus_pvb_end_line); 3.1 graphics
+ * sets it to the line above the monitor's first one on AGA (graphics/c/loadview.c VBLANK_BUG: min_row - 1; Euro36 15, Multiscan 24), so a sprite can start on that one.
  * Not modelled: changes within a line (copper writes take effect from the line they are on), BRDSPRT (sprites in the
  * border). */
 #include "vecs.h"
