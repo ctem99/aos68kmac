@@ -161,6 +161,11 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              across the custom page's start, TAS there on VBR 0 and MOVEM.W of ICR write
              and read the bytes expected; after a
              SERPER write the program goes on (no SCC interrupt storm)
+  dmahigh    bench, 8 MB of chip RAM (chipram=8; --chip 8 as well, not run with --chip 1, 2 or 4): bench/dmahigh
+             takes chip blocks until one starts at $400000 or above and there blits (a plain copy, a D-only fill, a
+             shifted A-B-C blit) against a model and plays a sample by Paula DMA: every D word as the model, the
+             pointer cells at their 23-bit end addresses, 998.6 Hz on qemu's WAV output (20 ms windows); a level-4 handler
+             there that builds a 68000 frame by hand rewritten (cart/m68k.c)
   windows    bench: bench/wintest: a DIWHIGH bar, then a view in a second window: the frame's lines on the screen's height, border below the view;
              copper WAITs past line 255 (VP at or below the line passed at once); a window whose stop
              lies below its start (DIWHIGH clears stop H8) open to the line's end; a sprite in such a
@@ -534,15 +539,18 @@ def menu_button(q, timeout=60, what=''):
     countdown: the menu was now and then not opened under host load)"""
     check(q.wait_log(r'taking over', timeout), 'Not reached: stage 2 countdown' + what)
     q.mouse_button(1)
-    check(q.wait_log(r'\[vecs\] Mac mouse button held at takeover', 60), 'Not held at the takeover: the mouse button' + what)
+    m = q.wait_log(r'\[vecs\] Mac mouse button held at takeover', 60)
+    check(m, 'Not held at the takeover: the mouse button' + what)
+    return m
 
 
 def t_menu(args, d):
     hdf = prep_hdf(args, d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('menu', d, rom_args(hdf)) as q:
-        menu_button(q)
-        n = len(q.log())
+        # the menu's lines from the button's line on, not from the log's length when the wait for it returned: the
+        # menu module line can be in by then (menu at --chip 8, a load of 60: "Not loaded: menu module" twice)
+        n = menu_button(q).end()
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         check(q.wait_log(r'\[bootmenu\] menu module: \d+ bytes from block \d+\n', 5, start=n), 'Not loaded: menu module')
         # capability table (caps.h): stage 2's part (Quadra 800: machine 35, 68040 with FPU and MMU, EASC,
@@ -582,8 +590,8 @@ def t_menu(args, d):
         m = q.wait_log(r'boot settings[^\n]*Mac\.card off', 30, start=m.start())
         check(m, 'Not applied: Picasso96 Disabled (settings line after the reboot)')
         check('fast RAM 16384 KB max' in m.group(0), 'Not applied: Memory 16 MB (settings line after the reboot)')
-        check('display every second frame' in q.wait_log(r'boot settings[^\n]*', 1, start=m.start()).group(0), 'Not applied: Display Updates Every Second Frame (settings line after the reboot)')
-        check('Agnus NTSC' in q.wait_log(r'boot settings[^\n]*', 1, start=m.start()).group(0), 'Not applied: Agnus NTSC (settings line after the reboot)')
+        check('display every second frame' in q.wait_log(r'boot settings[^\n]*(?=\n)', 1, start=m.start()).group(0), 'Not applied: Display Updates Every Second Frame (settings line after the reboot)')
+        check('Agnus NTSC' in q.wait_log(r'boot settings[^\n]*(?=\n)', 1, start=m.start()).group(0), 'Not applied: Agnus NTSC (settings line after the reboot)')
         after = m.start()
         check(q.wait_log(r'fast RAM total 16384 KB', 30, start=after), 'Not applied: Memory 16 MB (fast RAM total)')
         check(q.wait_log(r'DH0: unit', 60, start=after), 'Not booted: DH0 after the reboot')
@@ -784,7 +792,7 @@ def t_auto(args, d):
         check(q.click(165, 355, shot), 'Not clicked: Boot')
         m = q.wait_log(r'boot #02', 60, start=start)
         check(m, 'Not rebooted: no second boot')
-        m2 = q.wait_log(r'boot settings[^\n]*', 30, start=m.start())
+        m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 30, start=m.start())
         check(m2 and 'joystick layer off' in m2.group(0) and 'fast RAM all' in m2.group(0) and 'display updates automatic' in m2.group(0),
               'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'no settings line'))
         no_bad(q)
@@ -795,7 +803,7 @@ def t_auto(args, d):
     with Q.Qemu('auto-later', os.path.join(d, 'later'), scsi(0, img) + scsi(1, hdf)) as q:
         m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 60)
         check(m and m.group(1) == '0000000a', 'Not kept: Display Updates of a version %d block (%s)' % (CFG_VERSION + 1, m.group(0) if m else 'no line'))
-        m2 = q.wait_log(r'\[vecs\] boot settings[^\n]*', 60, start=m.end())
+        m2 = q.wait_log(r'\[vecs\] boot settings[^\n]*(?=\n)', 60, start=m.end())
         check(m2 and 'display every second frame' in m2.group(0), 'Not applied: Display Updates Every Second Frame (%s)' % (m2.group(0) if m2 else 'no settings line'))
         check(q.wait_log(r'SetSwitch on', 120, start=m2.end()), 'Not reached: Workbench drawn every second frame')
         no_bad(q)
@@ -866,7 +874,7 @@ def t_profiles(args, d):
         check(q.click(165, 355, shot), 'Not clicked: Boot')
         m = q.wait_log(r'boot #02', 60, start=start)
         check(m, 'Not rebooted: no second boot')
-        m2 = q.wait_log(r'boot settings[^\n]*', 30, start=m.start())
+        m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 30, start=m.start())
         check(m2 and 'joystick layer off' in m2.group(0) and 'display updates automatic' in m2.group(0), 'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'none'))
         check(q.wait_log(r'SetSwitch on', 120, start=m.start()), 'Not reached: Workbench')
         no_bad(q)
@@ -879,7 +887,7 @@ def t_profiles(args, d):
         check(q.wait_log(r'number key held: profile 1', 20, start=start), 'Not seen: key 1 at the takeover')
         m = q.wait_log(r'\[bootmenu\] profile 1: games \(number key\), ColdReboot', 60, start=start)
         check(m, 'Not chosen: profile 1 by its number key')
-        m2 = q.wait_log(r'boot settings[^\n]*', 60, start=m.end())
+        m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 60, start=m.end())
         check(m2 and 'joystick layer on' in m2.group(0) and 'display every second frame' in m2.group(0), 'Not applied: profile 1 (%s)' % (m2.group(0) if m2 else 'none'))
         check('Early Startup Control (mouse button held)' not in q.log()[start:], 'Opened: the menu on a number-key start')
         check(q.wait_log(r'SetSwitch on', 120, start=m2.end()), 'Not reached: Workbench with profile 1')
@@ -1391,7 +1399,7 @@ def serlink_two(args, d, kermit, files, bridge):
             try: s.close()
             except OSError: pass
         if proc:
-            proc.send_signal(signal.SIGINT)
+            proc.send_signal(signal.SIGTERM)          # not SIGINT: ignored in a child of a shell's background job
             try: proc.wait(20)
             except subprocess.TimeoutExpired: proc.kill(); proc.wait()
             bout.close()
@@ -1454,7 +1462,7 @@ def serlink_bridge_udp(d):
         check(back == data and seqs == list(range(len(seqs))), 'Not bridged (UDP side): %d of 1500 bytes, numbers %s' % (len(back), seqs))
         c.close()
     finally:
-        p.send_signal(signal.SIGINT)
+        p.send_signal(signal.SIGTERM)             # not SIGINT: ignored in a child of a shell's background job
         try: p.wait(10)
         except subprocess.TimeoutExpired: p.kill(); p.wait()
         out.close(); m.close(); t.close()
@@ -1710,7 +1718,7 @@ def t_chiponly(args, d):
     settings_block(img, {2: 3, 3: 2, 4: 1, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 11: 0, 14: 0,
                          48: 0x00FF03FF & ~0x0006, 49: 0})
     with Q.Qemu('chiponly', d, scsi(0, img) + scsi(1, hdf)) as q:
-        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*', 90)
+        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*(?=\n)', 90)
         check(m and 'fast RAM 0 KB max' in m.group(0) and 'Mac.card off' in m.group(0),
               'Not applied: Chip Only, Picasso96 Disabled (%s)' % (m.group(0) if m else 'no settings line'))
         f = q.wait_log(r'fast RAM total (\d+) KB', 30)
@@ -1760,7 +1768,7 @@ def t_blitcheck(args, d):
     settings_block(img, {2: 3, 3: 0, 4: 1, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 11: 0, 14: 0,
                          48: 0x00FF03FF & ~0x0006, 49: 0})
     with Q.Qemu('blitcheck', d, scsi(0, img) + scsi(1, hdf)) as q:
-        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*', 90)
+        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*(?=\n)', 90)
         check(m and 'Mac.card off' in m.group(0), 'Not applied: Picasso96 Disabled (%s)' % (m.group(0) if m else 'no settings line'))
         m = q.wait_log(r'\[blitcheck\] cross-check build: (\d+) bytes', 60)
         check(m and int(m.group(1)) > 0, 'Not a cross-check build with its buffer (%s)' % (m.group(0) if m else 'no "[blitcheck]" line'))
@@ -1814,8 +1822,8 @@ def t_vram512(args, d):
     o = os.path.join(OUT, 'vram512')
     sh(['make', '-s', '-C', BOOT, '-j8', 'O=' + o, 'S2FLAGS=-DVRAMCAP=0x7F000', os.path.join(o, 'HD00_512.hda')])
     notes = []
-    for tag, mask, memx, card in (('vram', 0x00FF7FFB, 0, r'FindCard: fb f9001000 size 0007f000'),
-                                  ('p96mem', 0x00FF77FB, 2, r'FindCard: fb f9001000 board memory in RAM 0017f000')):
+    for tag, mask, memx, card in (('vram', 0x00FFFFFB, 0, r'FindCard: fb f9001000 size 0007f000'),
+                                  ('p96mem', 0x00FFF7FB, 2, r'FindCard: fb f9001000 board memory in RAM 0017f000')):
         dd = os.path.join(d, tag)
         os.makedirs(dd, exist_ok=True)
         img = os.path.join(dd, 'HD00_512.hda')
@@ -2190,6 +2198,64 @@ def t_windows(args, d):
         time.sleep(2)
         no_bad(q)
     return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown'
+
+
+def t_dmahigh(args, d):
+    """bench/dmahigh with 8 MB of chip RAM (qemu -append chipram=8, the size of --chip 8; with --chip 1, 2 or 4 there
+    is no chip RAM above 4 MB and the test is not run): the custom chips' DMA pointers above $400000 (23 bits, cart/
+    vecs.c chip_mask $7FFFFE). The program takes 64 KB chip blocks until one starts at $400000 or above; there three
+    blits (a plain copy, the fast path; a D-only fill; A shifted by 4 with B and C, the general loop) are read back
+    against its model, the pointer cells at their end addresses, and Paula channel 0 plays a 32-sample sine from the
+    block at period 111, a buffer of 111 cycles 9 times: 998.6 Hz in qemu's WAV output (tone_windows: the pitch in the 20 ms
+    windows that hold the tone, at least 10; the program counts the 10 interrupts);
+    a level-4 handler in the block that builds a 68000 interrupt frame by hand is entered and rewritten (cart/m68k.c
+    m68k_patch_handler: chip RAM programs up to the chip RAM's end, not 2 MB)"""
+    import re
+    if CHIP and CHIP < 8: return 'not run: --chip %d leaves no chip RAM above 4 MB' % CHIP
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'dmahigh'), 'c/dmahigh')], ['dmahigh'])
+    wav = os.path.join(d, 'dmahigh.wav')
+    if os.path.exists(wav): os.remove(wav)
+    with Q.Qemu('dmahigh', d, bench_args(hdf) + ([] if CHIP else ['-append', 'chipram=8']), bios=False, audio_wav=wav, console='A') as q:
+        check(q.wait_log(r'chip RAM 8192 KB \(exec: 8192 KB\)', 60), 'Not laid out: 8 MB of chip RAM (no "chip RAM 8192 KB (exec: 8192 KB)")')
+        m = q.wait_log(r'\[dmahigh\] (chip block at \$([0-9a-f]{8})|no chip block[^\n]*)', 150)
+        check(m and m.group(2), 'Not had: a chip block above $400000 (%s)' % (m.group(1) if m else 'no "[dmahigh]" line'))
+        blk = int(m.group(2), 16)
+        check(blk >= 0x00400000, 'Not above 4 MB: chip block at $%08x' % blk)
+        e = q.wait_log(r'\[dmahigh\] done, errors ([0-9a-f]{2})', 60)
+        check(e, 'Not done: dmahigh (no "[dmahigh] done")')
+        log = q.log()[m.start():e.end()]
+        bad = re.findall(r'\[dmahigh\] (blit \d (?!ok)[^\n]*|timeout[^\n]*)', log)
+        check(not bad and e.group(1) == '00', 'Not matched: %s' % ('; '.join(bad) or 'errors %s' % e.group(1)))
+        ok = re.findall(r'\[dmahigh\] blit (\d) ok, D at \$([0-9a-f]{8}) to \$([0-9a-f]{8})', log)
+        check(len(ok) == 3, 'Not blitted: %d of 3 blits ok' % len(ok))
+        check(re.search(r'\[dmahigh\] sample played, 000a interrupts', log), 'Not played: 10 AUD0 interrupts (the start and 9 buffer ends)')
+        l4 = re.search(r'\[dmahigh\] level 4 handler at \$([0-9a-f]{8}): entered ([0-9a-f]{4}) times, first word \$([0-9a-f]{4}), (\w+)', log)
+        check(l4 and l4.group(4) == 'rewritten' and re.search(r'68000 interrupt frame built by hand at \$%s' % l4.group(1), log),
+              'Not rewritten: the 68000 interrupt frame of a handler above 4 MB (%s)' % (l4.group(0) if l4 else 'no "[dmahigh] level 4" line'))
+        time.sleep(1)
+        no_bad(q)
+    hz, n = tone_windows(wav)
+    check(n >= 10, 'Not heard: %d windows of 20 ms of the sample (10 wanted)' % n)
+    check(abs(hz - 998.6) <= 998.6 * 0.02, 'Not matched: pitch %.1f Hz (998.6 Hz expected)' % hz)
+    return 'chip block at $%08x; blits %s read back as the model; sample %.1f Hz in %d windows of 20 ms; level 4 handler at $%s rewritten' % (
+        blk, ', '.join('%s (D $%s to $%s)' % b for b in ok), hz, n, l4.group(1))
+
+
+def tone_windows(path):
+    """(median pitch in Hz, windows) of the left channel's 20 ms windows in which every 2 ms holds the tone (a peak above
+    a quarter of the WAV's): a pitch that gaps leave alone. Paula's channel follows the wall clock (cart/paula.c), so
+    under a host load parts of the sample can be missing from the WAV (dmahigh at a load of 89: 572 of its 999 cycles),
+    and tone()'s pitch over the whole span came out at 580.8 Hz, though each window held 1000 Hz"""
+    import statistics
+    rate, x, _ = wav_left(path)
+    thr = max(abs(v) for v in x) // 4 if x else 1
+    check(thr > 250, 'Not heard: WAV silent (peak %d)' % (thr * 4))
+    w, s, fr = rate // 50, rate // 500, []
+    for i in range(0, len(x) - w, w):
+        seg = x[i:i + w]
+        if all(max(abs(v) for v in seg[j:j + s]) > thr for j in range(0, w - s + 1, s)):
+            fr.append(sum(1 for k in range(1, w) if seg[k - 1] < 0 <= seg[k]) * rate / w)
+    return (statistics.median(fr) if fr else 0.0), len(fr)
 
 
 def t_vbr0(args, d):
@@ -3385,9 +3451,17 @@ def t_pdmafault(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
                    ['MakeDir S:Probe', 'HWProbe >SER: PDMA SIZE=256 WRITE', 'HWProbe >SER: PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt',
                     'Echo >SER: pdmafault done'])
-    sargs = (scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + cdrom(3, pdma_iso(d)) +
+    iso = pdma_iso(d)
+    # the CD-ROM drive is empty until stage 2 runs: a stall in the Mac ROM's own reads of the disc at startup ends in a
+    # bus error the ROM does not recover from (no boot with the disc in: a stall after every 5000 or 5008 bytes), and the
+    # ROM's transfers are not what this test is about. With the drive empty it starts at 4500, 5000 and 5008; at 6000 a
+    # stall falls into its reads of the boot disk too, so another PDMA_STALL needs a check of the start
+    sargs = (scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) +
+             ['-device', 'scsi-cd,scsi-id=3,drive=cd3', '-drive', 'if=none,id=cd3,media=cdrom,readonly=on'] +
              ['-global', 'sysbus-esp.pdma-stall=%d' % PDMA_STALL])
     with Q.Qemu('pdmafault', d, sargs) as q:
+        check(q.wait_log(r'\[s2\]', 90), 'Not reached: stage 2')
+        q.mon.cmd('change cd3 %s' % iso)
         check(q.wait_log(r'pdmafault done', 600, ch='A'), 'Not finished: HWProbe PDMA (no "pdmafault done" on serial.device unit 0; the sets print there)')
         no_bad(q)
         log = q.log()
@@ -3457,7 +3531,7 @@ def t_profile(args, d):
     with Q.Qemu('profile', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
         check(q.wait_log(r'taking over', 90), 'Not reached: stage 2 countdown')
         q.sendkey('p', 2500)
-        m = q.wait_log(r'Mac profile: (written|not)[^\n]*', 60)
+        m = q.wait_log(r'Mac profile: (written|not)[^\n]*(?=\n)', 60)
         check(m and 'written,' in m.group(0), 'Not written: Mac profile (%s)' % (m.group(0) if m else 'no line'))
         check(q.wait_log(r'cartridge early hook', 60), 'Not taken over after the Mac profile')
     text = reports(img, '--show', 'Mac profile.txt')
@@ -3546,7 +3620,7 @@ def t_diag(args, d):
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(175, 214, shot), 'Not clicked: Hardware Diagnostic...')
-        m = q.wait_log(r'\[diag\] report (written|not)[^\n]*', 90)
+        m = q.wait_log(r'\[diag\] report (written|not)[^\n]*(?=\n)', 90)
         check(m and 'written to' in m.group(0), 'Not written: Diagnostics (%s)' % (m.group(0) if m else 'no line'))
         time.sleep(2)
         q.screendump(os.path.join(d, 'hwdiag.ppm'))
@@ -4996,9 +5070,14 @@ def t_ramfree(args, d):
         if CHIP:     # --chip: the references (taken with 2 MB of chip RAM) moved by the chip RAM added, which fast RAM gives,
             # and in fast RAM by the M-bit collector's growth above 2 MB (cart/vecs.c mb_alloc: a byte per 4 KB page and a
             # pointer per 256 KB of chip RAM; 576 bytes at 2 MB, 1120 at 4 MB)
+            # The largest fast block: the fast RAM below $A00000 (from the end of chip RAM, 2 MB at least, less the block's
+            # view in the low placement; memmap.h) is up bytes smaller, and the desktop's fast allocations that no longer
+            # fit there come out of the largest block (at 8 MB 1 MB is left there: rom -1,295,696 bytes); the reference
+            # less at most up
             up = max(CHIP - 2, 0) << 20
             grow = (up >> 12) + (up >> 18) * 4
-            ref = {k: (v + ((CHIP - 2) << 20) * {'free chip': 1, 'free fast': -1}.get(k[1], 0) - (grow if k[1] == 'free fast' else 0), sp)
+            ref = {k: (v + ((CHIP - 2) << 20) * {'free chip': 1, 'free fast': -1}.get(k[1], 0) - (grow if k[1] == 'free fast' else 0)
+                       - (up if k[1] == 'largest fast' else 0), sp)
                    for k, (v, sp) in ref.items()}
     got, again = {}, []
     for image in RAM_IMAGES:
@@ -5058,7 +5137,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
-         ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
+         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
          ('whdload', 'bench', t_whdload), ('whdload_wbs', 'bench', t_whdload_wbs)]
@@ -5102,8 +5181,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma eclocktest ntsctest p96swap p96ptr loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma eclocktest ntsctest p96swap p96ptr loadrecords chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

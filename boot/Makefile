@@ -645,6 +645,18 @@ out/wintest: bench/wintest.c bench/mkhunk.py stage2.ld out/wintest.cmd | out
 	$(PY) bench/mkhunk.py out/wintest.bin $@
 .PHONY: wintest
 
+# bench/dmahigh: blits and a Paula sample above 4 MB of chip RAM (the DMA pointers' 23 bits with 8 MB); run by
+# tests/run.py dmahigh
+dmahigh: out/dmahigh
+out/dmahigh: CF = -mpcrel -fomit-frame-pointer
+out/dmahigh: bench/dmahigh.c bench/mkhunk.py stage2.ld out/dmahigh.cmd | out
+	$(CCMD) $(DEP) -c bench/dmahigh.c -o out/dmahigh.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/dmahigh.elf out/dmahigh.o
+	$(CHKBIN) out/dmahigh.elf
+	$(OBJCOPY) -O binary out/dmahigh.elf out/dmahigh.bin
+	$(PY) bench/mkhunk.py out/dmahigh.bin $@
+.PHONY: dmahigh
+
 # bench/rectest: the cells of the program records at a program's start under the OS (cart/vbr.c rec_cmd_start); NDK
 # v40 headers for the structures, one HUNK_CODE with RELOC32 (p96/elf2hunk.py); installed under several names by the
 # records test (tests/run.py t_records)
