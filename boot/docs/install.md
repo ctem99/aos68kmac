@@ -4,8 +4,9 @@ mkcd.py, the CD layout, the extras and InstallExtras, the installer Install, OS 
 
 ## Install CD
 
-mkcd.py builds the install CD: an image with an Apple partition map that a 68040 Mac boots like a Mac OS CD, and one read-only AmigaOS partition per system,
-each sized to its files. It needs amitools (the venv python) and a build of the boot pieces:
+mkcd.py builds the install CD: an image with an Apple partition map that a 68040 Mac boots like a Mac OS CD, and one
+read-only AmigaOS partition per system, each sized to its files. It needs amitools (the venv python) and a build of the boot
+pieces:
 
     make RELEASE=1 cd CD_ADFS=<drawer of the six ADFs> \
         [CD_OS39_RETAIL=<volume image>] [CD_ADVSP=<volume image>] [CD_OS39=<volume image>]
@@ -67,7 +68,21 @@ installer=...)` returns the layout; `mkcd.repack()` makes a volume of a system's
   Workbench 3.1. The extras lie in the install system and are scanned with it; what the word list matches in them
   without cause is in tests/scan_allow.txt (the register name JOYTEST in HWProbe, a path in AmiTCP's help).
 
-@@SIZES@@
+Size (release build of 2026-12-19; Workbench 3.1 from the six ADFs, the others from boot/release/stock-os39,
+stock-cwb-advsp and stock-cwb-os39, System.hdf each), in MB of 1,048,576 bytes:
+
+| Partition | MB |
+|---|---|
+| Boot part: maps, driver, HFS boot volume, payload | 6 |
+| Install, with the twelve extras | 14 |
+| Workbench 3.1 | 4 |
+| OS 3.9 | 24 |
+| ClassicWB ADVSP | 96 |
+| ClassicWB OS 3.9 | 96 |
+| Total | 240 |
+
+The whole image is 251,658,240 bytes, 122,880 blocks of 2048 bytes. It fits a 700 MB disc (80 minutes, 360,000 blocks) and an 800 MB
+disc (90 minutes, 405,000 blocks); a CD image on the BlueSCSI has no size limit.
 
 ## Extras
 
@@ -231,7 +246,20 @@ the systems of the CD on a disk:
   (RESTART is then left out); 20 when nothing was installed.
 - Failures: `Not installed: <system> (<reason>)` in a requester or the Shell.
 
-@@TIMES@@
+Times in qemu on the development host (2026-12-19; release build, the CD with all four systems at SCSI ID 3, an empty 2 GB disk
+at ID 0, all twelve extras, the default sizes; one run each, nothing beside it). The installer's window is ready 9 s after the
+Mac startup; from Install in the requester to the last requester:
+
+| System | Partition | Files with the extras | Install | The disk alone |
+|---|---|---|---|---|
+| Workbench 3.1 | 120 MB | 7 MB | 20 s | Workbench 3.1 with Picasso96 |
+| OS 3.9 | 160 MB | 26 MB | 26 s | the OS 3.9 desktop with Picasso96 |
+| ClassicWB ADVSP | 300 MB | 97 MB | 60 s | the Scalos desktop with Picasso96 |
+| ClassicWB OS 3.9 | 300 MB | 98 MB | 60 s | the ClassicWB OS 3.9 desktop with Picasso96 |
+| all four | 880 MB | | 122 s | Workbench 3.1, the first partition; the others are mounted |
+
+Times on a real Macintosh are not measured. With several systems on one disk, the Workbench that runs shows the icons that the
+.backdrop files of the ClassicWB volumes name as well (Run, Drawers, Shell, ClearRAM, CXHandler).
 
 Block transfers of macscsi.device and their rates: devices.md "SCSI block transfers (macscsi.device)".
 
