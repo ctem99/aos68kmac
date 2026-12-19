@@ -14,7 +14,7 @@
  * shifts, B and C held, rows of MOVE16 length, D on a word, more than 32 rows, a big blit, and beside them rows that
  * overlap (negative modulo) and fill mode. Rows of longs (long_run: cases 40 on): bobs (cookie cuts) of 3 to 32 words both
  * ways, one and two shifts, A or B held, a shift in place and with D a word behind or ahead of A, the three fills, no
- * D (BZERO alone), a big blit, a column. The same cases agree with Minimig-AGA_MiSTer's blitter in simulation. Prints
+ * D (BZERO alone), a big blit, a column. Odd modulos (cases 58 on). The same cases agree with Minimig-AGA_MiSTer's blitter in simulation. Prints
  * "[blitpat] case N differs: ..." per case that differs and "[blitpat] done: N cases, M differ" on the cartridge's
  * serial console (RTGINFO[8] puts_, RTGINFO[9] hex). Run from S:User-Startup (test blitcheck, tests/run.py). Built
  * by "make blitpat" (bench/), position independent, one hunk, no relocations. */
@@ -136,6 +136,10 @@ static const struct kase ks[] = {
 	{ 0x0A00, 0x0000, -40000, 0, 9000, 0, 0, 0, 0, 0, 7, 9, 0xFFFF, 0xFFFF, 0 },                /* 55 no D, zero */
 	{ 0x6D96, 0x2000, -50000, -20000, 0, 20000, 0, -6, 0, 2, 100, 40, 0xFFFF, 0x8000, K_BIG },  /* 56 big, xor */
 	{ 0x4B5A, 0x0000, -40000, 0, 5000, 5000, 0, 0, 38, 38, 1, 24, 0x0FF0, 0xFFFF, 0 },          /* 57 a column */
+	/* odd modulos: the registers have no bit 0 */
+	{ 0x09F0, 0x0000, -40000, 0, 0, 1000, 0, 0, 0, 33, 4, 48, 0xFFFF, 0xFFFF, 0 },               /* 58 a copy (Turrican II) */
+	{ 0x3FCA, 0x3002, -30000, -10000, 21000, 21000, 1, 3, 37, 37, 4, 20, 0xFFFF, 0x0000, 0 },   /* 59 a bob, descending */
+	{ 0x01F0, 0x0000, 0, 0, 0, 2000, 0, 0, 0, 17, 64, 40, 0xFFFF, 0xFFFF, 0 },                  /* 60 D only */
 };
 #define NK ((int)(sizeof ks / sizeof ks[0]))
 
@@ -196,10 +200,10 @@ static void model(const struct kase *k, u32 off, u32 *p, u16 adat, u16 bdat, u16
 			ddat = d;
 			if (used) { dodst = 1; dstp = dpt; dpt += inc; }
 		}
-		if (usea) apt += desc ? -k->amod : k->amod;
-		if (useb) bpt += desc ? -k->bmod : k->bmod;
-		if (usec) cpt += desc ? -k->cmod : k->cmod;
-		if (used) dpt += desc ? -k->dmod : k->dmod;
+		if (usea) apt += desc ? -(k->amod & ~1) : k->amod & ~1;
+		if (useb) bpt += desc ? -(k->bmod & ~1) : k->bmod & ~1;
+		if (usec) cpt += desc ? -(k->cmod & ~1) : k->cmod & ~1;
+		if (used) dpt += desc ? -(k->dmod & ~1) : k->dmod & ~1;
 	}
 	if (dodst) *(u16 *)(dstp + off) = ddat;
 	p[0] = apt; p[1] = bpt; p[2] = cpt; p[3] = dpt;

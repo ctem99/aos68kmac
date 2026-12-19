@@ -1,0 +1,16 @@
+title Turrican II (Factor 5 / Rainbow Arts 1991)
+batch 1
+package T/Turrican2_v1.7_0029.lha
+slave Turrican2/Turrican2.Slave
+---
+wait 18
+mark title 16
+until 60 colours 40 : joy fire 400
+wait 3
+mark play 24
+joy right 2000
+moved run 5
+joy up+right 600
+joy fire 1000
+moved fired 2
+measure play 10

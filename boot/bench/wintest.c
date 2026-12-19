@@ -6,7 +6,9 @@
  * bitplanes, so the view fills the middle of the Mac screen (tests/run.py test windows). Past line 255
  * the copper's WAIT rule (vecs.c copper_run): WAIT $FF07, then WAIT $FE,$DF, which the copper passes
  * at once (V7-V0 $FF is past $FE), and colour 1 blue ($00F) from line $FF; then WAIT $FF,$DF and WAIT
- * $10,$07, which waits for line $110, and colour 1 magenta ($F0F) from there. It takes the
+ * $10,$07, which waits for line $110, and colour 1 magenta ($F0F) from there. On each of the lines $60-$67 colour 1 is
+ * cyan ($0FF) from HP $40 and red from HP $D8, 8 colour clocks before the window's right edge: the line shows cyan
+ * (vecs.c cop_lines: a move that late shows from the next line). It takes the
  * display over 10 s after its start ("[wintest] shown" on the debug console, RTGINFO[8], each such line
  * written before the list it names is set: the renderer's "[vecs] frame" line, which the new list brings
  * at its next frame, would otherwise fall into it), keeps it
@@ -192,6 +194,11 @@ __attribute__((section(".text.entry"))) int _start(void)
 	*c++ = 0x08E; *c++ = 0x2A81; *c++ = 0x090; *c++ = 0x22C1;
 	*c++ = 0x0E0; *c++ = (u16)((u32)view >> 16); *c++ = 0x0E2; *c++ = (u16)(u32)view;
 	*c++ = 0x182; *c++ = 0x00F0;
+	for (i = 0x60; i < 0x68; i++) {
+		*c++ = (u16)(i << 8 | 0x41); *c++ = 0xFFFE; *c++ = 0x182; *c++ = 0x00FF;
+		*c++ = (u16)(i << 8 | 0xD9); *c++ = 0xFFFE; *c++ = 0x182; *c++ = 0x0F00;
+	}
+	*c++ = 0x6807; *c++ = 0xFFFE; *c++ = 0x182; *c++ = 0x00F0;
 	*c++ = 0xFF07; *c++ = 0xFFFE;                                           /* line $FF */
 	*c++ = 0xFEDF; *c++ = 0xFFFE;                                           /* passed at once (Turrican 3) */
 	*c++ = 0x182; *c++ = 0x000F;
