@@ -170,7 +170,7 @@ keeps the choice as before: the Automatic bit $4000 in the mask, [14] bit 16 for
   mean render time of every 8 renders (rnd_clk, VIA clocks): above 7800 (half a 50 Hz frame of 15600 VIA clocks,
   9.96 ms) every second frame is drawn, below 3900 (a quarter, 4.98 ms) every frame, between the two it stays. It
   starts at every frame. The program's frames, VERTB and the beam stay at 50 Hz, as with Every Second Frame.
-- The values, measured (qemu -icount; HWProbe SPEED, tests/ref/speed.txt; test dispauto, 2026-12-17): an unchanged
+- The values, measured (qemu -icount; HWProbe SPEED, tests/ref/40.063/speed.txt; test dispauto, 2026-12-17): an unchanged
   frame takes 208-361 us per render in every SPEED mode (1-2 % of a frame), so a still screen stays at every frame;
   a full frame 26.4 ms (hires 16 colours) to 137.6 ms (hires HAM8), every one longer than a frame, so a screen that
   changes whole each frame goes to every second frame within 8 renders. On hires HAM8 (dispauto): unchanged 362 us

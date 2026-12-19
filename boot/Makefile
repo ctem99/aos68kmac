@@ -62,7 +62,7 @@ ocs:
 # (the cartridge's ROM data, the fonts of stage 2's gate and of the hardware test) it makes at image time.
 # "make RELEASE=1 parts": the shipped parts (docs/release.md), in out/release, scanned.
 PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img \
-        $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
+        $(O)/drives.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
@@ -108,7 +108,7 @@ $(O)/stage2s.o: stage2.S $(O)/stage2s.o.cmd | $(O)
 # mergeable strings the linker gave stage2.o's equal strings their copies, which lie more than 32 KB
 # from stage2.o's code (16-bit PC offsets, -mpcrel).
 M68000  = -mcpu=68000 -fno-merge-constants
-# The ROM: your Kickstart 3.1 (40.063) as cart/ks.rom; without it the AROS ROM of rom/aros/ (rom/aros/NOTICE.md), whose
+# The ROM: your Kickstart 3.1 (40.068 A1200; 40.068 A4000 or 40.063: tests/pins.py KS_ROMS) as cart/ks.rom; without it the AROS ROM of rom/aros/ (rom/aros/NOTICE.md), whose
 # aros-rom.bin goes to $F80000 and its extension image aros-ext.bin to $E00000 (KSEXT; stage 2 maps it, memmap.h
 # MMX_ROMX). topaz.font may lie in the extension image (mkimage.py --ext). Only mkimage.py reads it (the images and
 # the -kernel bench's vecs.elf): no compiled part is made from a ROM ("make parts", tests/romfree.py).

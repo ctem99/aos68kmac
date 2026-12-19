@@ -1,7 +1,7 @@
 /* Hardware probe: SPEED set. Costs of the Kickstart extension's chip set emulation and of the Mac
  * drivers, timed on VIA1 timer 2 (783360 Hz) and, for spans past its 83 ms wrap, the extension's
  * tick count (diag.h D_TICKS, 783360 / 200 = 3916.8 Hz). Each value is one line
- * "<item>: <value> <unit>" (tests/run.py test speed compares them with tests/ref/speed.txt;
+ * "<item>: <value> <unit>" (tests/run.py test speed compares them with tests/ref/<ROM>/speed.txt;
  * docs/diagnostics.md "Speed set").
  * - Tick: passes of a counting loop at IPL 7 (no interrupt), under Disable() (the VIA1 tick only)
  *   and under Forbid() (every interrupt); the share lost, and per tick.
@@ -1235,9 +1235,9 @@ static u32 wb_task;
  * on an idle Workbench stay below it. The operation ends at the last such step before a span without one; its
  * busy time is the time up to there less the idle time.
  * Idle time is left out because Intuition waits for the vertical blank inside the operations: SetWindowPointerA
- * (Kickstart 40.063 intuition.library LVO -816, ROM $FCF90E) calls graphics.library WaitTOF at $FE120A before
- * it frees the previous pointer, which Workbench reaches once per drawer opening. The wait lasts up to one frame
- * (312 lines, 20 ms) by where in the frame the operation started. */
+ * (intuition.library LVO -816, ROM $FCF90E in Kickstart 40.063, $FCFCBE in 40.068 A1200) calls graphics.library
+ * WaitTOF at $FE120A ($FE15BA) before it frees the previous pointer, which Workbench reaches once per drawer opening.
+ * The wait lasts up to one frame (312 lines, 20 ms) by where in the frame the operation started. */
 #define GAP 60u
 #define WORK 783u
 struct bz { struct tw w; u32 last, idle, end, busy; };

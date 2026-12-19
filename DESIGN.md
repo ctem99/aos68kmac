@@ -39,11 +39,12 @@ Each entry states what holds now and why. How it works in detail: the code named
   1043-1059) and, when the word at $F00000 is $1111, jumps to $F00002 early in its cold start
   (coldstart.asm 428-441). The Mac layer needs no change to exec: it is $1111, a JMP to the early hook and
   residents with RomTags (boot/cart/cart.S).
-- Kickstart is the stock 3.1 image (40.063), copied to RAM at $F80000. Changes at load time only: the
+- Kickstart is a stock 3.1 image, copied to RAM at $F80000: 40.068 A1200, on which the port is built and measured;
+  40.068 A4000 and 40.063 are accepted (boot/tests/pins.py KS_ROMS, by sha256). Changes at load time only: the
   RomTags of modules replaced by Mac-native ones (battclock.resource, audio.device, bootmenu,
   trackdisk.device) and of modules for hardware a Mac lacks (scsi.device, card.resource, carddisk.device) are
-  disabled by name (boot/cart/devices/romdev.c), the 4 KB pages wholly inside them become fast RAM (40.063: 3,
-  12 KB; boot/docs/memory.md), exec's MOVECs to the TT registers are made
+  disabled by name (boot/cart/devices/romdev.c), the 4 KB pages wholly inside them become fast RAM (40.068 A1200: 2,
+  8 KB; 40.063: 3, 12 KB; boot/docs/memory.md), exec's MOVECs to the TT registers are made
   NOPs by the early hook, register write sites are rewritten (D4), and the checksum is refitted at a ColdReboot.
 - Mac-native modules are residents of the cartridge (boot/cart/devices/, scsi.c, floppy/), under the
   Kickstart module's name where they replace one.
@@ -68,7 +69,7 @@ Each entry states what holds now and why. How it works in detail: the code named
   repartitioning: a System 7 application that starts the loader and Kickstart from its folder.
 - The qemu q800 -kernel bench stays the fast path for development.
 - Kickstart's write sites are rewritten at load time by the early hook (boot/cart/vecs.c vecs_early), so that
-  they take no trap (D2). Stock Kickstart 40.063 holds 171 `move.w #imm,$DFF09A` sites: the 75 DISABLE
+  they take no trap (D2). Stock Kickstart 40.068 A1200 holds 171 `move.w #imm,$DFF09A` sites: the 75 DISABLE
   (`33FC 4000 00DF F09A`) and 86 ENABLE (`33FC C000 00DF F09A`) become `jsr intena_off.l` or
   `jsr intena_on.l` and a NOP (cart.S); 40.068 A4000 holds 63 and 72. 213 MOVE and CLR sites to plain registers
   (those custom_write only stores: chip.c cus_plain) write through the register cells' alias $DFE000 instead, one
@@ -76,8 +77,8 @@ Each entry states what holds now and why. How it works in detail: the code named
   path to them (boot/tests/kssites.py; outside the modules cart/devices/romdev.c switches off). 112 other MOVE
   sites to the custom page (65 with an absolute address to a register with side effects, among them the other
   INTENA writes and the $DFF09C sites, and 47 through an address register) become Line-A sites at each start
-  (vecs.c ks_aline, cart.S aline_hook): one word each. The A-line exception carries the write out. 40.068 A1200
-  and A4000 have the same 213 and 112, the same code at other addresses (kssites.py's tables per ROM, by sha256;
+  (vecs.c ks_aline, cart.S aline_hook): one word each. The A-line exception carries the write out. 40.063 and
+  40.068 A4000 have the same 213 and 112, the same code at other addresses (kssites.py's tables per ROM, by sha256;
   the A4000 lacks card.resource, whose 2 Line-A sites romdev.c switches off in the others). Kickstart's CLR sites
   to such registers and a "(An)" source stay on the trap.
 - Open as speed measures: lazy masking (the cell's page write protected only while a Mac interrupt is pending),

@@ -8,10 +8,12 @@ usage: python3 -I tests/run.py --hdf WB.hdf [--advsp CWB.hdf] [--os39 OS39.hdf] 
   --os39         OS 3.9 volume image (env TEST_OS39): test sysfolder also starts it from a folder
   -j N           qemu runs at the same time (default 3)
   --only         comma-separated test names (see --list)
-  --update-refs  store this run's screenshots as the references (tests/ref/*.ppm.gz) and the speed values
-                 with this checkout's commit and qemu build (tests/ref/speed.txt; the host-dependent ones,
-                 SPEED_HOST_ITEMS, in this host's tests/ref/speed-<arch>.txt only), and the free RAM of
-                 three runs per image (tests/ref/ram.txt); only with every pin matching
+  --update-refs  store this run's screenshots as the references (tests/ref/<ROM>/<name>.ppm.gz, cart/ks.rom's
+                 folder REF_KS, for a screen that differs from tests/ref/<name>.ppm.gz or has a copy there already;
+                 tests/ref/<name>.ppm.gz for a new one; store_ref) and the speed values with this checkout's
+                 commit and qemu build (tests/ref/<ROM>/speed.txt; the host-dependent ones, SPEED_HOST_ITEMS, in
+                 this host's tests/ref/<ROM>/speed-<arch>.txt only), and the free RAM of three runs per image
+                 (tests/ref/<ROM>/ram.txt); only with every pin matching
   --unpinned     run although a pinned version differs (the start check of tests/pins.py: qemu build and
                  patches, gcc, Kickstart and Mac ROM checksums, 68040.library, Picasso96, WHDLoad); without
                  it such a run stops before the build (exit 2)
@@ -225,15 +227,15 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              (a band of its 52 lines at the top, its text read back), no 68040.library loaded; the Workbench up in both runs, no Alert or exception
   speed      bench with qemu -icount: HWProbe SPEED (tick, trapped writes, blitter, exceptions, flushes,
              VIA, renderer per mode, Mac.card, macscsi.device, Paula mixer per level, Workbench drag and
-             drawer, trapped writes and CIA writes per second (CIA: with their Kickstart sites), write forms (FORCE; all right), reads on VBR 0); every value within 15 % of tests/ref/speed.txt,
-             the host-dependent ones of tests/ref/speed-<arch>.txt (--update-refs stores this run's);
+             drawer, trapped writes and CIA writes per second (CIA: with their Kickstart sites), write forms (FORCE; all right), reads on VBR 0); every value within 15 % of tests/ref/<ROM>/speed.txt,
+             the host-dependent ones of tests/ref/<ROM>/speed-<arch>.txt (--update-refs stores this run's);
              out/tests/speed/sites.txt: the trapped writes' sites (tests/sites.py)
   aros       rom: the public build's ROM, built without cart/ks.rom (make O=out/aros KSROM=rom/aros/aros-rom.bin):
              AROS boots the test volume; its system requesters answered with Left Amiga (F11) + B; AROS's
              Workbook against tests/ref/aros (title bar masked), no Alert or exception
   ramfree    rom, bench, release, aros: free RAM at the desktop (HWProbe SYSTEM: free chip, free fast, largest fast
              block) of five images: Mac ROM path, -kernel bench, RELEASE=1, the AROS ROM, the Mac ROM path with
-             L:MacFileSystem on CD0, MAC0-MAC3 and ICD0; a value below tests/ref/ram.txt by more than its spread
+             L:MacFileSystem on CD0, MAC0-MAC3 and ICD0; a value below tests/ref/<ROM>/ram.txt by more than its spread
              fails (--update-refs: three runs per image, the smallest value and the spread stored)
   records    bench: amiga/install.py's C:LoadRecords and its S:Startup-Sequence line; ENVARC:Records with six
              records and a bad line: the bad line named on the console with its number, HWProbe RECORDS lists the
@@ -259,6 +261,11 @@ import sites as SITES
 OUT = os.path.join(BOOT, 'out')
 TOUT = os.path.join(OUT, 'tests')
 REF = os.path.join(HERE, 'ref')
+# cart/ks.rom's references (tests/pins.py KS_ROMS, by its sha256): tests/ref/<ROM>/ holds its speed.txt, speed-<arch>.txt
+# and ram.txt, and the screens that differ on it; a screen with no copy there is tests/ref/<name>.ppm.gz, the same on
+# every ROM (screen_ref). None for a ROM not in the set (an --unpinned run): screens shared, speed and ramfree not compared
+KS_NAME, KS_DIR = PIN.ks_rom()
+REF_KS = os.path.join(REF, KS_DIR) if KS_DIR else None
 CFG_VERSION = int(re.search(r'#define CFG_VERSION (\d+)', open(os.path.join(BOOT, 'bootcfg.h')).read()).group(1))
 RPT_BIN_VERSION = int(re.search(r'#define RPT_BIN_VERSION +(\d+)', open(os.path.join(BOOT, 'report.h')).read()).group(1))
 VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
@@ -395,19 +402,47 @@ def masked(img, top=12):
     return (w, h, bytes(w * 3 * top) + px[w * 3 * top:])
 
 
-def screen_check(args, q, d, name, limit=0.01, top=12):
-    img = q.screendump(os.path.join(d, name + '.ppm'))
-    ref = os.path.join(REF, name + '.ppm.gz')
-    if args.update_refs:
-        os.makedirs(REF, exist_ok=True)
-        with gzip.open(ref, 'wb') as f: f.write(b'P6\n%d %d\n255\n' % img[:2] + img[2])
-        return 'reference stored'
-    check(os.path.exists(ref), 'Not compared: screen (no reference %s; --update-refs)' % ref)
+def screen_ref(name, ks_dir=REF_KS):
+    """the reference of screen name: the ROM's own copy (ks_dir/<name>.ppm.gz, a screen that differs on that ROM) where
+    there is one, else tests/ref/<name>.ppm.gz"""
+    own = ks_dir and os.path.join(ks_dir, name + '.ppm.gz')
+    return own if own and os.path.exists(own) else os.path.join(REF, name + '.ppm.gz')
+
+
+def ref_name(path):
+    return os.path.relpath(path, BOOT)
+
+
+def store_ref(name, img, same, ks_dir=REF_KS):
+    """--update-refs: img as screen name's reference: the ROM's own copy (ks_dir) when that copy exists already or img is
+    not the same as tests/ref/<name>.ppm.gz (same(path): the test's own comparison), else tests/ref/<name>.ppm.gz: kept
+    when it is the same, stored for a screen with no reference (and for ks_dir None: aros, which runs without
+    cart/ks.rom). Returns what was done"""
+    shared = os.path.join(REF, name + '.ppm.gz')
+    own = ks_dir and os.path.join(ks_dir, name + '.ppm.gz')
+    if own and not os.path.exists(own) and os.path.exists(shared) and same(shared): return 'reference kept: %s' % ref_name(shared)
+    path = own if own and (os.path.exists(own) or os.path.exists(shared)) else shared
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with gzip.open(path, 'wb') as f: f.write(b'P6\n%d %d\n255\n' % img[:2] + img[2])
+    return 'reference stored: %s' % ref_name(path)
+
+
+def screen_diff(d, name, img, ref, top):
+    """the part of the pixels of img that differ from the reference file ref, the top rows masked"""
     with gzip.open(ref, 'rb') as f: data = f.read()
     tmp = os.path.join(d, name + '.ref.ppm')
     with open(tmp, 'wb') as f: f.write(data)
-    diff = Q.compare(masked(img, top), masked(Q.read_ppm(tmp), top))
-    check(diff <= limit, 'Not matched: screen (%.2f %% of the pixels differ, limit %.2f %%)' % (100 * diff, 100 * limit))
+    return Q.compare(masked(img, top), masked(Q.read_ppm(tmp), top))
+
+
+def screen_check(args, q, d, name, limit=0.01, top=12, ks_dir=REF_KS):
+    """the screen against screen_ref(name, ks_dir); --update-refs: store_ref, the same within limit"""
+    img = q.screendump(os.path.join(d, name + '.ppm'))
+    ref = screen_ref(name, ks_dir)
+    if args.update_refs: return store_ref(name, img, lambda ref: screen_diff(d, name, img, ref, top) <= limit, ks_dir)
+    check(os.path.exists(ref), 'Not compared: screen (no reference %s; --update-refs)' % ref_name(ref))
+    diff = screen_diff(d, name, img, ref, top)
+    check(diff <= limit, 'Not matched: screen against %s (%.2f %% of the pixels differ, limit %.2f %%)' % (ref_name(ref), 100 * diff, 100 * limit))
     return 'screen %.2f %% off' % (100 * diff)
 
 
@@ -2034,7 +2069,7 @@ def t_p96sprite(args, d):
 def t_fpu(args, d):
     """stage 2 (stage2.S fsave_reset): FRESTORE of a null frame, then FSAVE; a 68040 writes a null frame.
     An idle frame (stock qemu 11.1) makes exec store the FPU registers at every task switch, and the ROM
-    FastFileSystem's 512-byte coroutine stacks overflow (access faults at $FAEA60 on DH0)"""
+    FastFileSystem's 512-byte coroutine stacks overflow (access faults at $FAEA60 on DH0; 40.068 A1200: $FAE174)"""
     with Q.Qemu('fpu', d, scsi(0, boot_img())) as q:
         m = q.wait_log(r'\[s2\] FPU reset state: FSAVE frame ([0-9a-f]{8})', 90)
         check(m, 'Not found: "[s2] FPU reset state" line')
@@ -3011,18 +3046,20 @@ MONITORS = [
 ]
 
 
-def mon_workbench(args, q, d, name, shot, ref, beam, rows, end):
-    """the Workbench on a monitor driver's mode (monitor_run, macmon_run): the Mac screen equal to the reference ref by end
-    (or stored, with --update-refs), the last beam the console names, the pointer moved; returns the reference, or None when
+def mon_workbench(args, q, d, name, shot, beam, rows, end):
+    """the Workbench on a monitor driver's mode (monitor_run, macmon_run): the Mac screen equal to screen_ref('mon_' + name) by end
+    (or stored, with --update-refs: store_ref, the same in every pixel), the last beam the console names, the pointer moved; returns the reference, or None when
     it was stored"""
     # the Workbench is up when the screen is the reference's; a reference is taken once 4 looks in a row 3 s apart are
     # equal (with the pointer's colours)
-    want = None
-    if not args.update_refs:
-        check(os.path.exists(ref), 'Not compared: screen (no reference %s; --update-refs)' % ref)
+    def read(ref):
         with gzip.open(ref, 'rb') as f: data = f.read()
         with open(os.path.join(d, 'ref.ppm'), 'wb') as f: f.write(data)
-        want = Q.read_ppm(os.path.join(d, 'ref.ppm'))
+        return Q.read_ppm(os.path.join(d, 'ref.ppm'))
+    want, ref = None, screen_ref('mon_' + name)
+    if not args.update_refs:
+        check(os.path.exists(ref), 'Not compared: screen (no reference %s; --update-refs)' % ref_name(ref))
+        want = read(ref)
     last, n = None, 0
     while True:
         img = q.screendump(shot)
@@ -3033,10 +3070,9 @@ def mon_workbench(args, q, d, name, shot, ref, beam, rows, end):
         if time.time() > end or not q.alive():
             check(want, 'Not settled: the screen (%s)' % name)
             off = px_off(want, img, top=0)
-            raise Fail('Not matched: screen of %s (%d pixels differ, first at %s)' % (name, len(off), off[:3]))
+            raise Fail('Not matched: screen of %s against %s (%d pixels differ, first at %s)' % (name, ref_name(ref), len(off), off[:3]))
         time.sleep(3)
-    if not want:
-        with gzip.open(ref, 'wb') as f: f.write(b'P6\n%d %d\n255\n' % img[:2] + img[2])
+    if not want: store_ref('mon_' + name, img, lambda ref: read(ref) == img)
     got = re.findall(r'\[vecs\] beam: BEAMCON0 \$(\w+), (\d+) lines of (\d+) colour clocks', q.log())
     got = (got[-1][0], int(got[-1][1]), int(got[-1][2])) if got else None
     check(got == beam, 'Not %s: the beam of %s (%s)' % (beam, name, got))
@@ -3063,7 +3099,7 @@ def monitor_run(args, d, name, files, mode, w, h, mac, beam, rows):
             p = os.path.join(d, n)
             sh([XDF, args.hdf, 'read', 'Storage/Monitors/' + n, p]); put.append((p, 'Devs/Monitors/' + n))
     hdf = prep_hdf(args, d, put, mode=(mode, 2, w, h))
-    shot, ref = os.path.join(d, 'screen.ppm'), os.path.join(REF, 'mon_%s.ppm.gz' % name)
+    shot = os.path.join(d, 'screen.ppm')
     with Q.Qemu('mon-' + name, d, bench_args(hdf, mac), bios=False, console='A') as q:
         check(q.wait_log(r'InitCard: ', 240), 'Not reached: Devs/Monitors (%s)' % name)
         end = time.time() + 240
@@ -3077,7 +3113,7 @@ def monitor_run(args, d, name, files, mode, w, h, mac, beam, rows):
             check(len(seen) >= 3, 'Not switched: the A2024\'s panels (%d different screens)' % len(seen))
             no_bad(q); os.remove(hdf)
             return '%s panels shown as they come' % name
-        want = mon_workbench(args, q, d, name, shot, ref, beam, rows, end)
+        want = mon_workbench(args, q, d, name, shot, beam, rows, end)
     os.remove(hdf)
     return '%s %s%s' % (name, '%d x %d' % beam[1:] if beam else 'PAL beam', ' reference stored' if not want else '')
 
@@ -3194,14 +3230,14 @@ def macmon_run(args, d, chips, w, h, others):
     d = os.path.join(d, name); os.makedirs(d, exist_ok=True)
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'montest'), 'c/montest')], ['montest' + (' OTHERS' if others else '')])
     sh(PY + [os.path.join(BOOT, 'monitor', 'install.py'), hdf, '--workbench', '%dx%d' % (w, h)])
-    shot, ref = os.path.join(d, 'screen.ppm'), os.path.join(REF, 'mon_%s.ppm.gz' % name)
+    shot = os.path.join(d, 'screen.ppm')
     modes = [(a, b, False) for a, b, _ in MACMODES if a <= w and b <= h and (a, b) != mac] if others else [(w, h, False), (w, h, True)]
     with Q.Qemu('macmon-' + name, d, bench_args(hdf, '%dx%dx8' % (w, h)) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else [])
                 + ['-append', 'chipset=' + chips], bios=False, console='A') as q:
         out = [macmon_mode(q, name, shot, mac, a, b, 8 if aga else 2, ham, aga) for a, b, ham in modes]
         check(q.wait_log(r'\[montest\] done', 120), 'Not done: montest (%s)' % name)
         clk, rows, _, scaled = macmon_beam(w, h, aga)
-        want = others or mon_workbench(args, q, d, name, shot, ref, ('9b88' if scaled else '1b88', rows + 1, clk + 1), (0, h), time.time() + 400)
+        want = others or mon_workbench(args, q, d, name, shot, ('9b88' if scaled else '1b88', rows + 1, clk + 1), (0, h), time.time() + 400)
         no_bad(q)
     os.remove(hdf)
     return '%s %s%s' % (name, ', '.join(out), '' if want else ' reference stored')
@@ -3706,7 +3742,7 @@ def t_shrgfx(args, d):
     256 lines on the 480 rows (bench/check_shrtest.py screen), through the RGB332 colour table. The pens' guns are 0, 5,
     10 or 15, which ECS Denise's two bits a gun show as they are. graphics.library loads the registers in Denise's
     super-hires encoding: 40.063 with its own _scramble_colors, 40.068's AA build, which has none, with the cartridge's
-    (cart/vecs.c patch_shrpoke, cart.S shr_scramble)"""
+    (cart/vecs.c patch_shrpoke, cart.S shr_scramble, shr_half)"""
     sys.path.insert(0, os.path.join(BOOT, 'bench'))
     import check_shrtest as C
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'shrgfx'), 'c/shrgfx')], ['Run >NIL: shrgfx'])
@@ -3795,6 +3831,11 @@ AOSMAC_EXE = os.environ.get('AOSMAC')
 # Linux executable's, made in a linux/amd64 container: aosmac/README.md "Executables"); it must equal the drawer
 # image by imgcmp.py and is the image booted (qemu's snapshot=on leaves the file as it is)
 AOSMAC_IMAGE = os.environ.get('AOSMAC_IMAGE')
+# the ROM the tool takes (aosmac.py KS_SHA256, one of tests/pins.py KS_ROMS) when cart/ks.rom is another accepted ROM:
+# the tool takes 40.063 only until PLAN.md "Kickstart 40.068 for the Quadra 800 build" item 3; this file is the
+# ROM collection's 40.063 (analysis/kickstart-compare.md 13)
+AOSMAC_KS = os.environ.get('AOSMAC_KS', '/Volumes/osport/resources/dumps/amiga/kickstarts/Kick31/'
+                           'Kickstart v3.1 r40.063 (1993-07)(Commodore)(A500-A600-A2000)[!].rom')
 
 
 def aosmac(d, args, env=None, source=False):
@@ -3866,9 +3907,14 @@ def t_aosmac(args, d):
     AOSMAC_IMAGE=<image> that image equals the drawer image by imgcmp.py and boots in its place"""
     wb31 = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf')
     check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
-    ks = os.path.join(BOOT, 'cart', 'ks.rom')
     tool_sha = re.search(r"^KS_SHA256 = '(\w+)'", open(AOSMAC).read(), re.M).group(1)
-    check(tool_sha == PIN.KS_SHA256, 'Not equal: aosmac.py KS_SHA256 %s and tests/pins.py KS_SHA256 %s' % (tool_sha, PIN.KS_SHA256))
+    check(tool_sha in PIN.KS_ROMS, 'Not accepted: aosmac.py KS_SHA256 %s is no ROM of tests/pins.py KS_ROMS' % tool_sha[:12])
+    # cart/ks.rom when the tool takes it, else AOSMAC_KS; the image's screen against that ROM's references
+    ks = os.path.join(BOOT, 'cart', 'ks.rom')
+    if PIN.sha256(ks) != tool_sha: ks = AOSMAC_KS
+    check(os.path.isfile(ks) and PIN.sha256(ks) == tool_sha, 'Not found: the ROM aosmac.py takes (%s, sha256 %s; AOSMAC_KS=%s)'
+          % (PIN.KS_ROMS[tool_sha][0], tool_sha[:12], AOSMAC_KS))
+    ks_dir = os.path.join(REF, PIN.KS_ROMS[tool_sha][1])
     for n in NOT_NEEDED:
         check(not shutil.which(n, path=BARE_PATH), 'Not bare: %s is on %s' % (n, BARE_PATH))
     check(os.path.exists(LHA), 'Not found: %s (tests/build_lha.sh)' % LHA)
@@ -3936,14 +3982,15 @@ def t_aosmac(args, d):
     # volume does not have; so a reference of its own, tests/ref/aosmac
     if not AOSMAC_IMAGE: chip_block(a)       # --chip (a release image: no layout line to check)
     with Q.Qemu('aosmac', d, scsi(0, AOSMAC_IMAGE or a)) as q:
-        wait_screen(args, q, d, 'aosmac', 180)
-        note = screen_check(args, q, d, 'aosmac')
+        wait_screen(args, q, d, 'aosmac', 180, ks_dir=ks_dir)
+        note = screen_check(args, q, d, 'aosmac', ks_dir=ks_dir)
         text = (q.log('A') + q.log('B')).strip()
         check(not text, 'Not silent: serial output %r' % text[:80])
     return ('%s%d images equal (drawer, LhA archive, bare PATH%s%s), %d of the Kickstart\'s blocks in it, no AROS block; '
-            'AROS image without Kickstart blocks; 3 messages; %s%s' % ('%s: ' % os.path.basename(AOSMAC_EXE) if AOSMAC_EXE else '',
+            'AROS image without Kickstart blocks; 3 messages; %s%s; Kickstart %s%s' % ('%s: ' % os.path.basename(AOSMAC_EXE) if AOSMAC_EXE else '',
             len(pairs) + 1, ', source' if AOSMAC_EXE else '', ', AOSMAC_IMAGE' if AOSMAC_IMAGE else '', ks_in_a,
-            '%s booted, ' % os.path.basename(AOSMAC_IMAGE) if AOSMAC_IMAGE else '', note))
+            '%s booted, ' % os.path.basename(AOSMAC_IMAGE) if AOSMAC_IMAGE else '', note, PIN.KS_ROMS[tool_sha][0],
+            ' (AOSMAC_KS)' if ks == AOSMAC_KS else ''))
 
 
 AROS_REQ = (102, 136, 187)     # the AROS ROM's title bar of an active window (a system requester's)
@@ -4011,7 +4058,7 @@ def t_aros(args, d):
         time.sleep(10)
         check(aros_screen(q.screendump(shot)) == 'workbook', 'Not kept: AROS Workbook (10 s after)')
         no_bad(q)
-        note = screen_check(args, q, d, 'aros', top=28)
+        note = screen_check(args, q, d, 'aros', top=28, ks_dir=None)
         drops = len(re.findall(r'INTREQ bit 05 never cleared', q.log()))
     return '%s, %d system requester(s) answered, %s, VERTB dropped %d times' % (' '.join(sel), answered, note, drops)
 
@@ -5848,9 +5895,9 @@ def t_cdinstall(args, d):
     return 'installed from the CD, %d blocks of the Mac part as mkimage.py makes them, Workbench booted from the disk' % n
 
 
-def wait_screen(args, q, d, name, timeout, settle=60, limit=0.01):
-    """until the screen matches tests/ref/<name> (timeout s); while references are stored: settle s"""
-    ref = os.path.join(REF, name + '.ppm.gz')
+def wait_screen(args, q, d, name, timeout, settle=60, limit=0.01, ks_dir=REF_KS):
+    """until the screen matches screen_ref(name, ks_dir) (timeout s); while references are stored: settle s"""
+    ref = screen_ref(name, ks_dir)
     if args.update_refs or not os.path.exists(ref):
         time.sleep(settle); return
     with gzip.open(ref, 'rb') as f: data = f.read()
@@ -6094,16 +6141,16 @@ def t_hwtest(args, d):
 
 
 # ---- speed (HWProbe SPEED, bench/hwprobe/speed.c)
-SPEED_REF = os.path.join(REF, 'speed.txt')
+SPEED_REF = os.path.join(REF_KS, 'speed.txt') if REF_KS else None    # cart/ks.rom's (KS_NAME)
 # qemu's instruction counter: guest time = instructions x 2^shift ns, so a value repeats from run to run
 # whatever the host's load (sleep=off: idle time skipped); SPEED_ICOUNT= (empty) times on the host clock
 SPEED_ICOUNT = os.environ.get('SPEED_ICOUNT', 'shift=5,sleep=off')
 SPEED_MARGIN = float(os.environ.get('SPEED_MARGIN', '0.15'))
-# values that depend on the host's architecture: their reference is tests/ref/speed-<platform.machine()>.txt,
-# the others' tests/ref/speed.txt. SCSI read 512 bytes, qemu build d6b3ee27bca3: arm64 runs 12653-13441
+# values that depend on the host's architecture: their reference is tests/ref/<ROM>/speed-<platform.machine()>.txt,
+# the others' tests/ref/<ROM>/speed.txt. SCSI read 512 bytes, qemu build d6b3ee27bca3, 40.063: arm64 runs 12653-13441
 # commands per second in five of six (bugs bed9d39: 13076, -17.6 % against 15875, every other of the 144
 # values within 1.7 %, SCSI read 64 KB -0.8 %); x86_64 references of builds e8f19efff050 and d6b3ee27bca3
-# 15388-15956 (git log of tests/ref/speed.txt, 6caae90 to 2bede09). An item joins only when two runs on one
+# 15388-15956 (git log --follow of tests/ref/40.063/speed.txt, 6caae90 to 2bede09). An item joins only when two runs on one
 # architecture put it beyond SPEED_MARGIN while the other architecture's references of the same build agree
 # within it.
 SPEED_HOST_ITEMS = ('SCSI read 512 bytes',)
@@ -6111,7 +6158,7 @@ SPEED_ARCH = platform.machine()
 
 
 def speed_ref_path(arch):
-    return os.path.join(REF, 'speed-%s.txt' % arch)
+    return os.path.join(REF_KS, 'speed-%s.txt' % arch)
 
 
 def speed_head(text):
@@ -6141,8 +6188,8 @@ def speed_worse(v, rv, unit, margin):
 
 
 def speed_reference(arch):
-    """the reference for a host of architecture arch: tests/ref/speed.txt's values without SPEED_HOST_ITEMS and
-    tests/ref/speed-<arch>.txt's SPEED_HOST_ITEMS -> {item: (value, unit)}"""
+    """the reference for a host of architecture arch: tests/ref/<ROM>/speed.txt's values without SPEED_HOST_ITEMS and
+    tests/ref/<ROM>/speed-<arch>.txt's SPEED_HOST_ITEMS -> {item: (value, unit)}"""
     shared = speed_values(open(SPEED_REF, encoding='latin-1').read())
     host = speed_values(open(speed_ref_path(arch), encoding='latin-1').read())
     out = {k: v for k, v in shared.items() if k not in SPEED_HOST_ITEMS}
@@ -6180,16 +6227,18 @@ def t_speed(args, d):
     forms (FORCE: all 15, each "right"), reads on VBR 0, the c2p frames (the shortcut's Mac screen as the program's own
     c2p gave it). qemu runs with
     -icount SPEED_ICOUNT. A second boot (speed_macmode) gives the renderer in the Mac display's own modes of 1152x870.
-    Each value of both S:Probe/Speed.txt against tests/ref/speed.txt, SPEED_HOST_ITEMS against
-    tests/ref/speed-<arch>.txt (speed_reference): a cost more than SPEED_MARGIN (15 %) above its reference,
-    or a rate that far below, fails; out/tests/speed/compare.txt holds both columns"""
+    Each value of both S:Probe/Speed.txt against tests/ref/<ROM>/speed.txt, SPEED_HOST_ITEMS against
+    tests/ref/<ROM>/speed-<arch>.txt (speed_reference; <ROM>: cart/ks.rom's folder, REF_KS): a cost more than
+    SPEED_MARGIN (15 %) above its reference, or a rate that far below, fails; out/tests/speed/compare.txt holds both columns"""
     qemu_now = PIN.qemu_build_id()
+    check(SPEED_REF, 'Not compared: cart/ks.rom is not a ROM of tests/pins.py KS_ROMS (no references)')
+    sname = ref_name(SPEED_REF)
     if not args.update_refs:                    # the reference's provenance, before the qemu run
-        check(os.path.exists(SPEED_REF), 'Not compared: no reference %s (--update-refs)' % SPEED_REF)
+        check(os.path.exists(SPEED_REF), 'Not compared: no reference %s (--update-refs)' % sname)
         head = speed_head(open(SPEED_REF, encoding='latin-1').read())
-        check('qemu' in head, 'Not compared: %s names no qemu build (--update-refs)' % SPEED_REF)
+        check('qemu' in head, 'Not compared: %s names no qemu build (--update-refs)' % sname)
         check(head['qemu'] == qemu_now, 'Not comparable: %s from qemu %s, this run qemu %s (--update-refs)'
-              % (SPEED_REF, head['qemu'], qemu_now))
+              % (sname, head['qemu'], qemu_now))
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
                    ['MakeDir S:Probe', 'Run >NIL: HWProbe SPEED WRITE FORCE UNIT=2 ICON=52,72'])
     scratch = os.path.join(d, 'scratch.hda')
@@ -6226,18 +6275,18 @@ def t_speed(args, d):
     sl, nsites = SITES.site_list([text], open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read())
     with open(os.path.join(d, 'sites.txt'), 'w') as f: f.write(sl)
     if args.update_refs:
-        os.makedirs(REF, exist_ok=True)
-        head = '# commit: %s\n# qemu: %s\n' % (PIN.commit(), qemu_now)     # before the files are rewritten
+        os.makedirs(REF_KS, exist_ok=True)
+        head = '# commit: %s\n# qemu: %s\n# Kickstart: %s\n' % (PIN.commit(), qemu_now, KS_NAME)     # before the files are rewritten
         line = lambda k: '%s: %d %s\n' % (k, got[k][0], got[k][1])
         with open(SPEED_REF, 'w') as f:
             f.write(head + ''.join(line(k) for k in got if k not in SPEED_HOST_ITEMS))
         with open(speed_ref_path(SPEED_ARCH), 'w') as f:         # this host's only, never the other's
             f.write(head + '# host: %s\n' % SPEED_ARCH + ''.join(line(k) for k in got if k in SPEED_HOST_ITEMS))
-        return 'reference stored (%d values, %d of them for %s; qemu %s)' % (
-            len(got), len([k for k in got if k in SPEED_HOST_ITEMS]), SPEED_ARCH, qemu_now)
+        return 'reference stored in %s (%d values, %d of them for %s; qemu %s)' % (
+            ref_name(REF_KS), len(got), len([k for k in got if k in SPEED_HOST_ITEMS]), SPEED_ARCH, qemu_now)
     # this host's file, after Speed.txt is read: a run that fails here still leaves it in out/tests/speed
     apath = speed_ref_path(SPEED_ARCH)
-    aname = 'tests/ref/' + os.path.basename(apath)
+    aname = ref_name(apath)
     check(os.path.exists(apath), 'Not compared: no reference %s' % aname)
     ahead = speed_head(open(apath, encoding='latin-1').read())
     check('qemu' in ahead, 'Not compared: %s names no qemu build (--update-refs)' % aname)
@@ -6252,16 +6301,16 @@ def t_speed(args, d):
         rows.append('%-60s %10d %10s  %s%s' % (k, rv, '-' if v is None else v, unit, '  <-' if bad else ''))
         if bad: slow.append('%s %s (reference %d %s)' % (k, 'not measured' if v is None else v, rv, unit))
     with open(os.path.join(d, 'compare.txt'), 'w') as f:
-        f.write('host: %s\nreference: tests/ref/speed.txt commit %s, qemu %s; %s (%s) commit %s, qemu %s, host %s\n'
-                'this run:  commit %s, qemu %s\n\n' % (SPEED_ARCH, head.get('commit', '?'), head['qemu'], aname,
+        f.write('host: %s\nreference: %s commit %s, qemu %s; %s (%s) commit %s, qemu %s, host %s\n'
+                'this run:  commit %s, qemu %s, Kickstart %s\n\n' % (SPEED_ARCH, sname, head.get('commit', '?'), head['qemu'], aname,
                 ', '.join(SPEED_HOST_ITEMS), ahead.get('commit', '?'), ahead['qemu'], ahead.get('host', '?'),
-                PIN.commit(), qemu_now))
+                PIN.commit(), qemu_now, KS_NAME))
         f.write('%-60s %10s %10s\n' % ('item', 'reference', 'this run') + '\n'.join(rows) + '\n')
     check(not slow, 'Slower or missing: %d of %d value(s) beyond %d %%: %s' % (len(slow), len(ref), round(SPEED_MARGIN * 100), '; '.join(slow[:3])))
-    return '%d values within %d %% of tests/ref/speed.txt and %s; %d trap sites (sites.txt)' % (len(ref), round(SPEED_MARGIN * 100), aname, nsites)
+    return '%d values within %d %% of %s and %s; %d trap sites (sites.txt)' % (len(ref), round(SPEED_MARGIN * 100), sname, aname, nsites)
 
 
-RAM_REF = os.path.join(REF, 'ram.txt')
+RAM_REF = os.path.join(REF_KS, 'ram.txt') if REF_KS else None    # cart/ks.rom's (KS_NAME)
 RAM_RUNS = 3              # runs per image with --update-refs: their spread (largest - smallest) is the tolerance
 RAM_ITEMS = ('free chip', 'free fast', 'largest fast')
 RAM_FREE = re.compile(r'Free: chip (\d+) \(largest (\d+)\), fast (\d+) \(largest (\d+)\), total (\d+)')   # strings.c S_OS_AVAIL
@@ -6516,7 +6565,7 @@ def ram_run(args, d, image):
 
 
 def ram_reference():
-    """tests/ref/ram.txt: '# mem: <MB>', then '<image> <item>: <value> <spread>' per line"""
+    """tests/ref/<ROM>/ram.txt: '# mem: <MB>', then '<image> <item>: <value> <spread>' per line"""
     ref, mem = {}, None
     for l in open(RAM_REF, encoding='latin-1'):
         if l.startswith('# mem:'): mem = int(l.split(':')[1])
@@ -6527,15 +6576,18 @@ def ram_reference():
 
 def t_ramfree(args, d):
     """free RAM at the desktop of each image (RAM_IMAGES; ram_run): free chip, free fast (HWProbe's code added back)
-    and the largest fast block (exec AvailMem) against tests/ref/ram.txt: a value below its reference by more than the reference's spread
+    and the largest fast block (exec AvailMem) against tests/ref/<ROM>/ram.txt (cart/ks.rom's, REF_KS; the aros image's
+    too, taken beside the ROM's): a value below its reference by more than the reference's spread
     fails (an image below boots again, at most RAM_RUNS boots, its largest values counting); --update-refs runs each
     image RAM_RUNS times and stores the smallest value and the spread;
     out/tests/ramfree/ram.txt holds every run's values and the reference"""
     runs = RAM_RUNS if args.update_refs else 1
+    check(RAM_REF, 'Not compared: cart/ks.rom is not a ROM of tests/pins.py KS_ROMS (no references)')
+    rname = ref_name(RAM_REF)
     if not args.update_refs:
-        check(os.path.exists(RAM_REF), 'Not compared: no reference tests/ref/ram.txt (--update-refs)')
+        check(os.path.exists(RAM_REF), 'Not compared: no reference %s (--update-refs)' % rname)
         ref, mem = ram_reference()
-        check(mem == Q.MEM, 'Not comparable: tests/ref/ram.txt taken at %s MB, this run %d MB' % (mem, Q.MEM))
+        check(mem == Q.MEM, 'Not comparable: %s taken at %s MB, this run %d MB' % (rname, mem, Q.MEM))
         if CHIP:     # --chip: the references (taken with 2 MB of chip RAM) moved by the chip RAM added, which fast RAM gives,
             # and in fast RAM by the M-bit collector's growth above 2 MB (cart/vecs.c mb_alloc: a byte per 4 KB page and a
             # pointer per 256 KB of chip RAM; 576 bytes at 2 MB, 1120 at 4 MB)
@@ -6567,15 +6619,15 @@ def t_ramfree(args, d):
     for key, vs in got.items():
         rows.append('%-8s %-13s %s' % (key[0], key[1], ' '.join('%10d' % v for v in vs)))
     if args.update_refs:
-        os.makedirs(REF, exist_ok=True)
-        head = '# commit: %s\n# mem: %d\n' % (PIN.commit(), Q.MEM)     # before the file is rewritten
+        os.makedirs(REF_KS, exist_ok=True)
+        head = '# commit: %s\n# Kickstart: %s\n# mem: %d\n' % (PIN.commit(), KS_NAME, Q.MEM)     # before the file is rewritten
         with open(RAM_REF, 'w') as f:
             f.write(head + '# per image and item: the smallest value of %d runs and their spread (largest - smallest)\n' % runs)
             for key, vs in got.items():
                 f.write('%s %s: %d %d\n' % (key[0], key[1], min(vs), max(vs) - min(vs)))
         with open(os.path.join(d, 'ram.txt'), 'w') as f: f.write('\n'.join(rows) + '\n')
-        return 'reference stored (%d images, %d runs each; free fast %s)' % (
-            len(RAM_IMAGES), runs, ', '.join('%s %d' % (i, min(got[(i, 'free fast')])) for i in RAM_IMAGES))
+        return 'reference stored in %s (%d images, %d runs each; free fast %s)' % (
+            rname, len(RAM_IMAGES), runs, ', '.join('%s %d' % (i, min(got[(i, 'free fast')])) for i in RAM_IMAGES))
     less, out = [], []
     for key, vs in got.items():
         rv, spread = ref.get(key, (None, None))
@@ -6586,9 +6638,9 @@ def t_ramfree(args, d):
         if bad: less.append('%s %s %d (reference %s, spread %s)' % (key[0], key[1], v, rv, spread))
     with open(os.path.join(d, 'ram.txt'), 'w') as f:
         f.write('%-8s %-13s %10s %10s %9s\n' % ('image', 'item', 'this run', 'reference', 'change') + '\n'.join(out) + '\n')
-    check(not less, 'Less free RAM than tests/ref/ram.txt: %s' % '; '.join(less[:3]))
-    return 'free fast %s (bytes; change from tests/ref/ram.txt %s)%s' % (
-        ', '.join('%s %d' % (i, got[(i, 'free fast')][0]) for i in RAM_IMAGES),
+    check(not less, 'Less free RAM than %s: %s' % (rname, '; '.join(less[:3])))
+    return 'free fast %s (bytes; change from %s %s)%s' % (
+        ', '.join('%s %d' % (i, got[(i, 'free fast')][0]) for i in RAM_IMAGES), rname,
         ', '.join('%+d' % (got[(i, 'free fast')][0] - ref[(i, 'free fast')][0]) for i in RAM_IMAGES if (i, 'free fast') in ref),
         '; booted again: %s' % ', '.join(again) if again else '')
 

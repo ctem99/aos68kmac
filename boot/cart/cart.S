@@ -1,5 +1,5 @@
 /* aosmac68k Mac cartridge: "virtual ECS v0" (DESIGN.md D2/D3/D5, PLAN step 3).
- * In RAM at $F00000 = CART_LOWER; stock Kickstart 3.1 40.063 at $F80000.
+ * In RAM at $F00000 = CART_LOWER; stock Kickstart 3.1 (40.068 A1200; 40.068 A4000 or 40.063: tests/pins.py KS_ROMS) at $F80000.
  * File-grounded constants:
  *  - DIAG_CART $1111, INITOFFSET 2, CART bounds: exec/romconstants.i, constants.i
  *  - struct Resident layout, RTC_MATCHWORD $4AFC, RTF_COLDSTART 1: exec/resident.h
@@ -317,36 +317,33 @@ intena_al:
 	ori.b	#0x08, %ccr
 	rts
 
-/* shr_scramble: graphics.library's _scramble_colors for a build without it (Kickstart 40.068's AA build; vecs.c
- * patch_shrpoke), called from its DefaultPokeColors in place of both calls with A6 = the ColorMap's ColorTable and A1 =
- * 32 words: registers 0-15 from pens 0-3, then 16-31 from pens 16-19 (32 bytes on); register (b << 2) | a holds the
- * upper two bits of each gun of pen a and, below them, those of pen b (HRM Appendix C "SuperHires Mode and Denise
- * Color Registers"; newcolorstuff.asm scramble_table gives the same words). D0, D1, A0 and A1 are changed, as the
- * calls change them (the caller sets A0 and takes A1 back from its stack). */
-	.globl	shr_scramble
+/* shr_half: graphics.library's _scramble_colors for a build without it (Kickstart 40.068's AA build; vecs.c
+ * patch_shrpoke), called as that routine is: A0 = the words of 4 pens, A1 = 16 words of registers: register (b << 2) | a
+ * holds the upper two bits of each gun of pen a and, below them, those of pen b (HRM Appendix C "SuperHires Mode and
+ * Denise Color Registers"; newcolorstuff.asm scramble_table gives the same words). A1 goes on by 32 bytes, D0 and D1 are
+ * changed, as there. shr_scramble: in place of DefaultPokeColors' two calls: registers 0-15 from pens 0-3 of A6 = the
+ * ColorMap's ColorTable, then 16-31 from pens 16-19 (32 bytes on); A0 changes too (the caller sets it after them). */
+	.globl	shr_scramble, shr_half
 shr_scramble:
-	move.l	%d2, -(%sp)
 	move.l	%a6, %a0
-	moveq	#0, %d0				/* register 0-31; from 16 on the second half */
-1:	move.w	%d0, %d1
-	and.w	#3, %d1
-	add.w	%d1, %d1
-	move.w	(%a0,%d1.w), %d2		/* pen a = n & 3 */
+	bsr.s	shr_half
+	lea	32(%a6), %a0
+shr_half:
+	move.l	%d2, -(%sp)
+	moveq	#0, %d0				/* register 0-15 */
+1:	moveq	#3, %d1
+	and.w	%d0, %d1
+	move.w	(%a0,%d1.w*2), %d2		/* pen a = n & 3 */
 	and.w	#0x0CCC, %d2
 	move.w	%d0, %d1
-	lsr.w	#1, %d1
-	and.w	#6, %d1
-	move.w	(%a0,%d1.w), %d1		/* pen b = (n >> 2) & 3 */
+	lsr.w	#2, %d1
+	move.w	(%a0,%d1.w*2), %d1		/* pen b = n >> 2 */
 	and.w	#0x0CCC, %d1
 	lsr.w	#2, %d1
 	or.w	%d1, %d2
 	move.w	%d2, (%a1)+
 	addq.w	#1, %d0
-	moveq	#15, %d1
-	and.w	%d0, %d1
-	bne.s	1b
-	lea	32(%a6), %a0			/* pens 16-19 */
-	cmp.w	#32, %d0
+	cmp.w	#16, %d0
 	bne.s	1b
 	move.l	(%sp)+, %d2
 	rts

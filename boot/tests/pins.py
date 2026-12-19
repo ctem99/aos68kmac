@@ -1,13 +1,14 @@
 """pins.py: the versions the test suite and its references are pinned to (analysis/pitfalls.md 4.8), checked at
 every start of tests/run.py (docs/tests.md "Pinned versions"). A changed item is changed here on purpose, in
-the same commit as the references it moves (tests/ref/speed.txt and this host's speed-<arch>.txt: --update-refs;
+the same commit as the references it moves (tests/ref/<ROM>/speed.txt and this host's speed-<arch>.txt: --update-refs;
 after a qemu build change the other host's speed-<arch>.txt stays "Not comparable" until that host runs
 --update-refs).
   qemu         the binary tests/qemu.py runs is the project's build: its version line is VER of
                tests/build_qemu.sh, and PREFIX/BUILD.txt names the script's tarball, its patch list in order
                with the sha256 of each patch file of this checkout, and the binary's sha256
   gcc          m68k-elf-gcc --version
-  Kickstart    cart/ks.rom: sha256; the ROM header's version and its checksum (sum with carry = $FFFFFFFF)
+  Kickstart    cart/ks.rom: its sha256 one of KS_ROMS (named in the line); the ROM header's version and its checksum
+               (sum with carry = $FFFFFFFF)
   Mac ROM      the ROM tests/qemu.py starts (MAC_ROM): the stored checksum = the sum of its words from offset 4
   volume       files of the --hdf volume against their sha256 (68040.library, Picasso96 2.0); C:WHDLoad when
                the volume has one
@@ -18,7 +19,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
 
 GCC = '16.2.0'
-KS_SHA256 = '8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee'
+# the Kickstart ROMs accepted as cart/ks.rom, by sha256 (analysis/kickstart-compare.md 13-15): the name check_ks
+# gives and the folder of the ROM's own references under tests/ref (tests/run.py REF_KS: speed.txt, speed-<arch>.txt,
+# ram.txt and the screens that differ on it). The port is built and measured on 40.068 A1200, the main checkout's
+# cart/ks.rom; 40.068 A4000 and 40.063 are accepted (PLAN.md "Kickstart 40.068 for the Quadra 800 build")
+KS_ROMS = {'6d43840d4099a74170ea0f0425b6257c3891ebcaa39c4d1840075a9ab22b5707': ('40.068 A1200', '40.068-A1200'),
+           '71236ed62c85394a3ad7d0d8d65405bac7a10083e06ba6b82120dacc7a00fe9a': ('40.068 A4000', '40.068-A4000'),
+           '8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee': ('40.063', '40.063')}
+KS_PATH = os.path.join(BOOT, 'cart', 'ks.rom')
 MAC_ROM_CHECKSUM = 0xF1ACAD13
 # path on the volume, sha256, required: the Workbench 3.1 install's 68040.library and the files
 # p96/install.py copies from the Picasso96 2.0 archive (Picasso96Install/Libs)
@@ -53,7 +61,7 @@ def qemu_script():
 
 def qemu_build_id():
     """the qemu build the scripts of this checkout make: version, tarball and patches (name and sha256)
-    -> "11.1.2 + 7 patches, build <12 hex digits>" (the line tests/ref/speed.txt carries)"""
+    -> "11.1.2 + 7 patches, build <12 hex digits>" (the line tests/ref/<ROM>/speed.txt carries)"""
     ver, sha, patches = qemu_script()
     h = hashlib.sha256(('%s %s\n' % (ver, sha)).encode())
     for p in patches: h.update(('%s %s\n' % (p, sha256(os.path.join(HERE, p)))).encode())
@@ -99,7 +107,15 @@ def check_gcc(cc='m68k-elf-gcc'):
     return line, [] if line.endswith(' ' + GCC) else ['pinned %s' % GCC]
 
 
-def check_ks(path=os.path.join(BOOT, 'cart', 'ks.rom')):
+def ks_rom(path=KS_PATH):
+    """cart/ks.rom's entry of KS_ROMS: (name, folder of its references), (None, None) for a ROM not in the set or none"""
+    try:
+        return KS_ROMS.get(sha256(path), (None, None))
+    except OSError:
+        return None, None
+
+
+def check_ks(path=KS_PATH):
     try:
         d = open(path, 'rb').read()
     except OSError:
@@ -109,9 +125,11 @@ def check_ks(path=os.path.join(BOOT, 'cart', 'ks.rom')):
         s += w
         if s > 0xFFFFFFFF: s = (s & 0xFFFFFFFF) + 1
     ver, rev = struct.unpack_from('>HH', d, 12)
-    what = 'Kickstart cart/ks.rom %d.%d, CRC32 %08X' % (ver, rev, zlib.crc32(d))
+    h = hashlib.sha256(d).hexdigest()
+    what = 'Kickstart cart/ks.rom %s, %d.%d, CRC32 %08X' % (KS_ROMS[h][0] if h in KS_ROMS else 'not an accepted ROM', ver, rev, zlib.crc32(d))
     bad = [] if s == 0xFFFFFFFF else ['ROM checksum wrong (sum %08X)' % s]
-    if hashlib.sha256(d).hexdigest() != KS_SHA256: bad.append('sha256 %s, pinned %s' % (hashlib.sha256(d).hexdigest()[:12], KS_SHA256[:12]))
+    if h not in KS_ROMS:
+        bad.append('sha256 %s, accepted %s' % (h[:12], ', '.join('%s %s' % (n, k[:12]) for k, (n, _) in KS_ROMS.items())))
     return what, bad
 
 

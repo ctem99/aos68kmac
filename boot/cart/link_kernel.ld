@@ -1,4 +1,4 @@
-/* qemu -kernel bench build of the same cartridge: cart at $F00000, KS 40.063 at $F80000, entry ColdStart */
+/* qemu -kernel bench build of the same cartridge: cart at $F00000, KS 3.1 (40.068 A1200, 40.068 A4000 or 40.063) at $F80000, entry ColdStart */
 ENTRY(_ks_reset)
 _ks_reset = 0x00F800D2;
 SECTIONS {

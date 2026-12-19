@@ -139,7 +139,7 @@ table", at address 0 as on a 68000.
   starts below the top (on an Amiga the copper reads the plane pointers there); a frame whose wait passed undrawn
   (code at level 3 or above to its end) lets the next one draw without it. The renderer reads the copper list when
   it draws: drawn at the first tick after VERTB it caught graphics' ScrollVPort writing the plane pointer moves one
-  by one ($F86162-$F86208 in 40.063) and showed some planes moved and the others not, a frame whose lines no scroll
+  by one ($F86162-$F86208 in 40.063, $F868DA-$F86980 in 40.068 A1200) and showed some planes moved and the others not, a frame whose lines no scroll
   reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe
   SPEED's hires HAM8 scrolling frame 31085-35429 or 93817-97023 us at 56-128 MB). Since, 31007-31092 us at
   56-128 MB, and every render of a line scroll is reused in every mode (a record of each render's reuse decision).
@@ -501,7 +501,7 @@ addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIG
   $20/$B0 at 1152, DIWSTRT to DIWSTOP the width and the height (the stops' high bits in DIWHIGH), and the Mac screen shows
   the screen 1:1.
 - A full frame of 1152 x 870 takes the renderer many frames of the beam (370 ms with 256 colours, 645 ms with HAM8 in qemu
-  -icount; tests/ref/speed.txt): programs that redraw the whole screen are slow there. While such renders follow each other the
+  -icount; tests/ref/40.063/speed.txt): programs that redraw the whole screen are slow there. While such renders follow each other the
   virtual CIAs owe counts (cart/vecs.c cia_owed) and pay them back after, so the E-clock stands back and then runs
   fast, at either time unit.
 

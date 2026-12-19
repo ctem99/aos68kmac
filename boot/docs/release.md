@@ -34,7 +34,7 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
     python3 -I aosmac/aosmac.py build --kickstart <rom> --hdf <workbench.hdf> [--p96 <archive or drawer>]
                                       [--mac-rom <rom>] [--to <image or drawer>] [--mac q800]
 
-- --kickstart: Kickstart 3.1 40.063 only, by its sha256 (aosmac.py KS_SHA256 = tests/pins.py KS_SHA256); without it the
+- --kickstart: Kickstart 3.1 40.063 only, by its sha256 (aosmac.py KS_SHA256, one of tests/pins.py KS_ROMS); without it the
   AROS ROM of rom/aros (aros-rom.bin and aros-ext.bin, their LICENSE and NOTICE.md beside them).
 - --hdf: an FFS or OFS volume image (DOS\0 to DOS\7; a Rigid Disk Block image is refused) with a Workbench 3.1
   System: Libs/version.library 40, C/LoadWB, S/Startup-Sequence, System/NoFastMem.info and

@@ -42,9 +42,10 @@ bench):
   pages, give[], for every later layout). The Kickstart address of such a page then maps the zero page and reads
   as 0, which is what the checksum is refitted with. Found by a RomTag scan of the running ROM at the first
   start of a Mac boot (vecs.c give_pages, which also builds the boot tables again), so it holds for any 3.1
-  ROM; not under the AROS ROM. 40.063: 3 pages, 12288 bytes ($FB6000-$FB7FFF in scsi.device,
-  $FC5000-$FC5FFF in trackdisk.device; the other modules hold no whole page); the same rule on the 40.068
-  ROM file: 3 pages too ($F88000-$F89FFF, $FCC000-$FCCFFF). Kickstart's write sites inside these modules are not rewritten
+  ROM; not under the AROS ROM. 40.068 A1200: 2 pages, 8192 bytes ($FB6000-$FB6FFF in scsi.device,
+  $FC5000-$FC5FFF in trackdisk.device); 40.063: 3 pages, 12288 bytes ($FB6000-$FB7FFF in scsi.device,
+  $FC5000-$FC5FFF in trackdisk.device); the other modules hold no whole page. 40.068 A4000: 3 pages
+  ($F88000-$F89FFF, $FCC000-$FCCFFF; analysis/kickstart-compare.md section 6). Kickstart's write sites inside these modules are not rewritten
   (tests/kssites.py leaves them out).
 - The cartridge's idle pages given to fast RAM: the whole pages from the end of vbr_tab's page up to .hibss at
   $F4D000 hold nothing ("The 1 MB block" below), so vecs.c idle_pages sets them in give[] beside the Kickstart
@@ -123,7 +124,7 @@ the cartridge. Two hooks keep them:
 ## RAM use
 
 What takes the Mac's RAM, part by part, at 64 MB in qemu with Kickstart 40.063 and the test volume
-(tests.md "Test volume"), measured 2026-12-11 (tests/ref/ram.txt names the commit). Sources: "ramfree" =
+(tests.md "Test volume"), measured 2026-12-11 (tests/ref/40.063/ram.txt names the commit). Sources: "ramfree" =
 S:Probe/System.txt of test ramfree (tests.md "ramfree": the Memory, Tasks and Libraries sections of HWProbe SYSTEM at the
 desktop; out/tests/ramfree/<image><run>/); "nm" = m68k-elf-nm on out/cart.elf (development build) and
 out/release/cart.elf (RELEASE=1), the cart/link.ld symbols; "hunks" = the hunk header of the file on the
@@ -133,9 +134,13 @@ that is not a suite test names the run.
 
 ### Free at the desktop
 
-tests/ref/ram.txt (test ramfree, the smallest of three runs; the spread is the largest minus the smallest; rom,
+tests/ref/40.063/ram.txt (test ramfree, the smallest of three runs; the spread is the largest minus the smallest; rom,
 bench, release and aros, which hold no MacFileSystem: the free fast spreads of six runs, those of the two references of
 2026-12-11).
+tests/ref/40.068-A1200/ram.txt (2026-12-19) holds the figures of 40.068 A1200: 4,096 bytes less free fast RAM than
+40.063 at the same commit in every image but aros (2 Kickstart pages given, not 3), and the loss PLAN.md part "Free fast
+RAM below the ramfree reference" splits (196,592 bytes below the table in rom and bench on 40.063), which the table
+does not.
 Free fast is given with HWProbe's code added back (284,520 bytes in memory, hunks of out/hwp/HWProbe), so a
 changed HWProbe leaves the figures as they are; what the measurement holds besides stays in them: HWProbe's
 32 KB stack (bench/hwprobe/rt.S STK) and the background shell running S:RamFree.
@@ -336,7 +341,7 @@ arrived (no "[bootmenu] menu module" line): the test presses it during the count
 
 With 8 MB of chip RAM (tests/run.py --chip 8, 64 MB of RAM, qemu, 2026-12-19; mm_chip_fits: 8 MB of chip RAM and the 2
 MB beside it fit in 64 MB, no test needed 128) the suite passes but for ramfree, which falls short of
-tests/ref/ram.txt by the same bytes as at the default size (tests/ref/ram.txt is still RAM 6's, 681fd52: rom free fast
+tests/ref/40.063/ram.txt by the same bytes as at the default size (that file is still RAM 6's, 681fd52: rom free fast
 99,992 bytes short at 8 MB, 100,024 at the default size, the other images alike within 32; PLAN.md part "Free fast RAM
 below the ramfree reference" splits that shortfall); against the same build's figures at the default size free fast is
 0 to 32 bytes above what the sizes give. Every boot's layout line reads "chip RAM 8192 KB (exec: 8192 KB)". Free chip
@@ -347,9 +352,9 @@ desktop's fast allocations that no longer fit there come out of the largest bloc
 less, macfs 1,592,008, bench 312,648, aros 32,840 (ramfree compares it with its reference less at most the chip RAM
 added, tests.md "Test suite").
 The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take 94,520 bytes of fast RAM more
-(ramfree, rom image, 64 MB, 2026-12-19: 194,544 bytes below tests/ref/ram.txt against 100,024 before): struct rsig
+(ramfree, rom image, 64 MB, 2026-12-19: 194,544 bytes below tests/ref/40.063/ram.txt against 100,024 before): struct rsig
 131,084 bytes against 40,660, and 4,096 for the lines' sprite signatures in struct rtab (cart/vecs.c MAXLN, 1024 lines,
-taken once at the start, so that a beam set later needs no allocation). tests/ref/ram.txt is as it was.
+taken once at the start, so that a beam set later needs no allocation). tests/ref/40.063/ram.txt is as it was.
 DMA above 4 MB (test dmahigh, every run of the suite: -append chipram=8 on the -kernel bench): bench/dmahigh takes 64
 KB chip blocks until one starts at $400000 or above ($402608, after 64 blocks), blits there (a plain copy, a D-only
 fill, an A-shifted A-B-C blit) and reads every D word back as its model, the pointer cells at their end addresses
