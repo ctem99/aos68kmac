@@ -6066,6 +6066,16 @@ def text_at(img, text):
     return None
 
 
+def text_on(img, text):
+    """text_at, also on a chip set screen of 200 or 256 lines, each of which stands twice on the Mac's display"""
+    w, h, px = img
+    for o in (0, 1):
+        rows = [px[y * w * 3:(y + 1) * w * 3] for y in range(o, h, 2)]
+        at = text_at((w, len(rows), b''.join(rows)), text)
+        if at: return at[0], 2 * at[1] + o
+    return text_at(img, text)
+
+
 def wait_text(q, d, text, timeout):
     """where text_at finds text on the screen within timeout s; a failure without it"""
     end = time.time() + timeout
@@ -6285,11 +6295,12 @@ def ex_installed(what, res, keys, first='Installed: '):
           'Not "%s" for each: %s: return code %d (%s)' % (first if isinstance(first, str) else '" or "'.join(first), what, rc, ' | '.join(lines)[:400]))
 
 
-def ex_desktop(name, d, hdf, timeout=300, args=None):
-    """the volume alone (args: qemu's, in place of bench_args(hdf)) to its desktop: "SetSwitch on", then a screen that stays as it is for 12 s, with no message of a
+def ex_desktop(name, d, hdf, timeout=300, args=None, up=r'SetSwitch on'):
+    """the volume alone (args: qemu's, in place of bench_args(hdf)) to its desktop: "SetSwitch on" (up: another line of the console, for a volume
+    without Picasso96, which writes that one), then a screen that stays as it is for 12 s, with no message of a
     Shell on it; no [alert]/[exc]"""
     with Q.Qemu(name, d, args or bench_args(hdf), bios=False, console='A') as q:
-        ok = q.wait_log(r'SetSwitch on', timeout)
+        ok = q.wait_log(up, timeout)
         shot = os.path.join(d, name + '.ppm')
         last, since, end = None, time.time(), time.time() + 180
         while ok and time.time() < end and q.alive():
@@ -6298,10 +6309,10 @@ def ex_desktop(name, d, hdf, timeout=300, args=None):
             elif time.time() - since >= 12: break
             time.sleep(1)
         if not ok: q.screendump(shot)
-        check(ok, 'Not reached: Workbench of %s (no "SetSwitch on")' % name)
+        check(ok, 'Not reached: Workbench of %s (no "%s")' % (name, up))
         no_bad(q)
         for t in ('object is in use', 'nknown command', 'ot found', 'failed'):      # a startup file's command, in a Shell window
-            check(not text_at(q.screendump(shot), t), 'A message of the startup of %s on the screen: "%s" (%s)' % (name, t, shot))
+            check(not text_on(q.screendump(shot), t), 'A message of the startup of %s on the screen: "%s" (%s)' % (name, t, shot))
         return Q.colours(last)
 
 
@@ -6331,9 +6342,10 @@ Status >SYS:later.status FULL
 IF EXISTS DEVS:Networks/macether.device
   AmiTCP:bin/httpget >SYS:later.get 10.0.2.2 /big.bin TO SYS:later.bin
 EndIF
+C:HWProbe ECHO later done
 FailAt 10
 """
-    ex_change(vol, [['S/User-Startup', latin(us) + script, 64]])
+    ex_change(vol, [['S/User-Startup', latin(us) + script, 64], ['C/HWProbe', latin(os.path.join(OUT, 'hwp', 'HWProbe')), 0]])
     data = random.Random(5).randbytes(64 << 10)
 
     def start(tag):
@@ -6341,8 +6353,9 @@ FailAt 10
         net = ethpeer.Net(data)
         try:
             ex_desktop('extras-' + tag, os.path.join(d, tag), vol,
-                       args=['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + scsi(0, boot_img()) + scsi(1, vol, snapshot=False) + eth_nic(net.netdev()))
+                       args=['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + scsi(0, boot_img()) + scsi(1, vol, snapshot=False) + eth_nic(net.netdev()), up='later done')
         finally: net.close()
+        check(text_on(Q.read_ppm(os.path.join(d, tag, 'extras-%s.ppm' % tag)), 'Later'), 'Not on the screen: the desktop of %s, with the icon of its volume' % tag)
         check(not net.error and not net.bad, 'Not whole: the network of %s (%r, %d of %d packets)' % (tag, net.error, net.bad, net.frames))
         for n in ('log', 'status'): sh([XDF, vol, 'read', 'later.' + n, os.path.join(d, tag, n)])
         return latin(os.path.join(d, tag, 'log')), latin(os.path.join(d, tag, 'status')), net.frames
