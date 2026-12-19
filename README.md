@@ -49,6 +49,8 @@ directly on the Mac's hardware (DESIGN.md D1-D6):
   cd.device and freeanim.library (boot/docs/devices.md, boot/docs/cd-hfs.md).
 - Mac volumes and discs through the port's filesystem handler: HFS read and written, HFS+ and ISO 9660
   read (boot/docs/cd-hfs.md "Filesystem handler").
+- The shared folder of a BlueSCSI's SD card as the disk shared: files read and written, none deleted or
+  renamed; tried in qemu only (boot/docs/cd-hfs.md "BlueSCSI shared folder").
 - Floppy drives DF0: to DF3: on ADF images held in RAM (boot/docs/floppy.md).
 - ADB keyboard and mouse, with a joystick layer for games (boot/docs/devices.md).
 - Sound through the Mac's sound chip; serial and MIDI on the Mac's two serial ports; printing

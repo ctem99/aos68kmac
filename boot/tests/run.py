@@ -104,6 +104,10 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              option: Copy ALL CLONE both ways, Protect, Filenote, Rename, 600 random operations
              (bench/fstest STRESS); fsck_hfs, hfsutils and macfs/host/fstool on the image afterwards; the
              HFS+ back end (L:MacFileSystem.hfsplus) unloaded with its volume, and without the file no volume
+  toolbox    bench: the shared folder of a BlueSCSI as the volume shared: (toolboxfs/) on the drive the system runs
+             from: read in full, copied in, out and into itself while the system copies on the same drive, two files
+             open at once, 400 random operations (bench/fstest SHARE), drawers of 100 and more files, what is refused,
+             a full card, the requester for a file not saved, an older firmware, a read error, no BlueSCSI
   netlog     bench: the network console through a DaynaPORT (scsi-daynaport, -netdev dgram) to boot/netlog.py
              while bench/fstest LINES reads a CD in 64 KB pieces with a line after each: the text received
              equals the console, no frame missing, nothing lost, the bus found held during the reads, the
@@ -5934,6 +5938,207 @@ def netlog_crash(args, d):
         ', '.join('%s %d+%d bytes' % (c['event'].split(':')[0] or '?', c['text_bytes'], c['dump_bytes']) for c in r['crashes']), r['frames'], r['boots'])
 
 
+def tb_tree(root):
+    """the shared folder on the host: files around the sizes of a transfer (4 KB, 32 KB), drawers, 100 and 120 files in a
+    drawer, names the card's listing changes"""
+    rnd = random.Random(12)
+
+    def put(rel, size):
+        p = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'wb') as f: f.write(rnd.randbytes(size))
+    for n in (0, 1, 4095, 4096, 4097, 32767, 32768, 32769, 65536, 70001): put('Tree/s%d' % n, n)
+    put('Tree/Read Me', 3000)
+    put('Tree/Sub/Deeper/Deepest/leaf.txt', 5000)
+    put('big.dat', (3 << 19) + 123)
+    for i in range(100): put('Many/f%03d' % i, 100 + i)
+    for i in range(120): put('More/m%03d' % i, 10 + i)
+    put('Names/A name of more than thirty-two characters, one', 111)
+    put('Names/A name of more than thirty-two characters, two', 222)
+    put('Names/caf\u00e9', 333)
+    put('Names/.hidden', 5)
+    put('Names/' + 'L' * 70, 6)
+    put('Names/' + 'D' * 40 + '/inside', 7)
+    os.makedirs(os.path.join(root, 'Empty'))
+
+
+def tb_want(root):
+    """the host's tree as the volume is to show it: the first 100 objects of a drawer by name, names cut at 32 characters,
+    "?" for a character that is not ASCII; left out: names with a dot first or of 64 and more characters"""
+    want = {}
+
+    def walk(host, rel):
+        names = sorted((n for n in os.listdir(host) if not n.startswith('.') and len(n) < 64), key=lambda n: n.encode())
+        seen = set()
+        for n in names[:100]:
+            s = ''.join(c if ord(c) < 127 else '?' for c in unicodedata.normalize('NFC', n))[:32]
+            k = 1
+            base = s
+            while s.lower() in seen:
+                k += 1
+                s = base[:29] + '~%d' % k
+            seen.add(s.lower())
+            p, q = os.path.join(host, n), rel + s
+            if os.path.isdir(p):
+                want[q] = ('D', 0, 0)
+                if len(n) < 32: walk(p, q + '/')
+            else:
+                data = open(p, 'rb').read()
+                want[q] = ('F', zlib.crc32(data), len(data))
+    walk(root, '')
+    return want
+
+
+def tb_disks(hdf, folder, *opt):
+    """the bench's disks, the test volume (ID 1, written in place) as a drive of a BlueSCSI whose shared folder is folder"""
+    a = fs_args(hdf)
+    i = next(i for i, x in enumerate(a) if x.startswith('scsi-hd,scsi-id=1,'))
+    if folder: a[i] += ',toolbox-dir=' + ','.join((folder,) + opt)
+    return a
+
+
+def tb_window(q, d):
+    """the Workbench with the icon of the volume shared: its window opened by a double-click; the drawer Tree has an icon"""
+    check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench')
+    x, y = wait_text(q, d, 'shared', 60)
+    ppm = os.path.join(d, 'window.ppm')
+    time.sleep(3)
+    for _ in range(3):
+        at = q.move_to(x + 20, y - 12, ppm)
+        check(at, 'Not found: the mouse pointer')
+        for s in (1, 0, 1, 0): q.mouse_button(s); time.sleep(0.12)
+        end = time.time() + 15
+        while time.time() < end:
+            if text_at(q.screendump(ppm), 'Tree'): return 'window opened'
+            time.sleep(1)
+    check(False, 'Not opened: the window of the volume shared')
+
+
+def tb_requester(q, d):
+    """the requester for a file kept in memory that the card has no room for: Retry asks again, Cancel ends it"""
+    ppm = os.path.join(d, 'requester.ppm')
+    for button in ('Retry', 'Cancel'):
+        x, y = wait_text(q, d, button, 300)
+        shutil.copy(os.path.join(d, 'text.ppm'), ppm)
+        check(q.click(x + 8, y + 3, os.path.join(d, 'text.ppm')), 'Not clicked: ' + button)
+        time.sleep(3)
+    return 'requester with Retry and Cancel'
+
+
+def t_toolbox(args, d):
+    """the shared folder of a BlueSCSI as the volume shared: (toolboxfs/; tests/qemu-bluescsi-toolbox.patch, on the drive
+    the system runs from). Four machines. 1: the folder read in full, drawers, a drawer of 100 and one of 120 files and
+    names the listing changes among it; copied in and out, from the folder into the folder, a file over 1 MB; bench/fstest
+    SHARE (two files at once, reads in the middle, changes in place, what is refused, random operations) while the system
+    copies files on the same drive; the folder on the host equal to what the volume shows; Workbench's window of it. 2: a
+    card that is full: the error of a write, and the requester for a file that was kept in memory. 3: a firmware without
+    the capabilities ($D9/1), a read error in between. 4: no BlueSCSI: no volume, no memory left in use"""
+    fst = os.path.join(OUT, 'fstest')
+
+    def disk(sub, lines, folder):
+        e = os.path.join(d, sub)
+        os.makedirs(e)
+        if folder: tb_tree(os.path.join(e, 'card'))
+        bg = os.path.join(e, 'bg')
+        with open(bg, 'w') as f: f.write('Copy SYS:C SYS:bg1 ALL QUIET\nCopy SYS:bg1 SYS:bg2 ALL QUIET\nfstest TREE SYS:bg2 SYS:bg.txt\n')
+        hdf = prep_hdf(args, e, [(fst, 'c/fstest'), (bg, 's/bg')], lines)
+        sh(PY + [os.path.join(BOOT, 'toolboxfs', 'install.py'), hdf])
+        return e, hdf, os.path.join(e, 'card')
+
+    def ended(q, what, timeout=600):
+        check(q.wait_log(r'\[fstest\] tree SYS:S: \d+ objects', timeout), 'Not completed: %s (%s)' % (what, ' / '.join(re.findall(r'\[fstest\] [^\n]*', q.log())[-3:])))
+
+    def full():
+        e, hdf, card = disk('all', [
+            'FailAt 21', 'fstest WAIT shared: 20', 'fstest READ shared:big.dat', 'fstest TREE shared: SYS:t0.txt',
+            'Copy shared:Tree SYS:In ALL QUIET', 'fstest TREE SYS:In SYS:in.txt',
+            'Run >NIL: <NIL: Execute S:bg',
+            'MakeDir shared:Work', 'fstest SHARE shared:Work 7 400',
+            'MakeDir shared:Out', 'Copy SYS:C shared:Out/C ALL CLONE QUIET',
+            'Copy shared:Out/C shared:Again ALL QUIET', 'Copy shared:big.dat shared:Work/big.dat', 'Copy shared:big.dat SYS:big.dat',
+            'Copy SYS:big.dat shared:Work/in.dat',
+            'fstest NOTIFY shared:Work', 'Copy SYS:Utilities.info shared:Tree.info',
+            'Copy SYS:S/User-Startup shared:Many/new >SYS:e1.txt', 'MakeDir shared:More/new >SYS:e2.txt',
+            'Delete shared:big.dat >SYS:e3.txt', 'Rename shared:big.dat shared:other >SYS:e4.txt', 'List shared:Names/' + 'D' * 32 + ' >SYS:e5.txt',
+            'Info >SYS:info.txt', 'fstest TREE shared: SYS:t1.txt', 'fstest TREE SYS:C SYS:c.txt', 'fstest TREE SYS:S SYS:done.txt'], True)
+        before = tb_want(card)
+        with Q.Qemu('toolbox', e, tb_disks(hdf, card), bios=False, console='A') as q:
+            check(q.wait_log(r'\[sd\] /shared', 240), 'Not found: the BlueSCSI of SCSI ID 1')
+            ended(q, 'the copies on the shared folder', 900)
+            check(q.wait_log(r'\[fstest\] tree SYS:bg2: \d+ objects, \d+ bytes, 0 problems', 120), 'Not completed: the copies on the system\'s own drive meanwhile')
+            log = q.log()
+            m = re.search(r'\[fstest\] share passed: (\d+) operations', log)
+            check(m, 'Not passed: fstest SHARE (%s)' % ' / '.join(re.findall(r'\[fstest\] (?:MISMATCH|share)[^\n]*', log)[:4]))
+            check('[fstest] not notified: file' not in log, 'Not notified: a file of the shared folder written')
+            shot = tb_window(q, e)
+            no_bad(q)
+        fs_same(before, fs_listing(fs_get(hdf, e, 't0.txt')), 'the shared folder')
+        after = tb_want(card)
+        fs_same(after, fs_listing(fs_get(hdf, e, 't1.txt')), 'the shared folder after the writes')
+        sub = lambda t, p: {k[len(p):]: v for k, v in t.items() if k.startswith(p)}
+        fs_same(sub(before, 'Tree/'), fs_listing(fs_get(hdf, e, 'in.txt')), 'the drawer copied out of the folder')
+        c = fs_listing(fs_get(hdf, e, 'c.txt'))
+        for what, t in (('SYS:C copied into the folder', sub(after, 'Out/C/')), ('the drawer copied from the folder into it', sub(after, 'Again/')),
+                        ('the copies on the system\'s drive', fs_listing(fs_get(hdf, e, 'bg.txt')))): fs_same(c, t, what)
+        check(after['big.dat'] == before['big.dat'] == after['Work/big.dat'] == after['Work/in.dat'], 'Not equal: the file of 1.5 MB after its copies')
+        check(len(os.listdir(os.path.join(card, 'Many'))) == 100 and len(os.listdir(os.path.join(card, 'More'))) == 120, 'Not refused: a new object in a drawer of 100')
+        text = lambda n: open(fs_get(hdf, e, n), 'rb').read().decode('latin-1')
+        for n, want in (('e1.txt', 'full'), ('e2.txt', 'full'), ('e3.txt', 'protected from deletion'), ('e4.txt', 'packet request type unknown'), ('e5.txt', 'invalid')):
+            check(want in text(n).lower(), 'Not refused with its reason: %s (%r, expected "%s")' % (n, text(n)[:120], want))
+        check(re.search(r'^SD0:.*Read/Write\s+shared\s*$', text('info.txt'), re.M), 'Not shown by Info: SD0: as volume shared (%s)' % text('info.txt')[:400])
+        return '%d objects, %s random operations, %s' % (len(after), m.group(1), shot)
+
+    def room():
+        e, hdf, card = disk('room', ['FailAt 21', 'fstest WAIT shared: 20', 'fstest FILL shared:full 1024', 'Copy SYS:System/Format shared:Format >SYS:e1.txt', 'fstest TREE SYS:S SYS:done.txt'], True)
+        with Q.Qemu('toolbox-room', e, tb_disks(hdf, card, 'toolbox-room=500000'), bios=False, console='A') as q:
+            m = q.wait_log(r'\[fstest\] fill shared:full: write error (\d+), close error (\d+)', 300)
+            check(m and m.group(1) == '221', 'Not refused: a write to a full card (%s)' % (m.group(0) if m else 'no answer'))
+            ended(q, 'the copy onto a full card')
+            no_bad(q)
+        said = open(fs_get(hdf, e, 'e1.txt'), 'rb').read().decode('latin-1')
+        check('full' in said.lower(), 'Not told: a copy onto a full card (%r)' % said[:200])
+        return 'card full: error 221'
+
+    def held():
+        e, hdf, card = disk('held', ['FailAt 21', 'fstest WAIT shared: 20', 'Copy shared:big.dat shared:big2.dat', 'fstest TREE SYS:S SYS:done.txt'], True)
+        with Q.Qemu('toolbox-held', e, tb_disks(hdf, card, 'toolbox-room=1200000'), bios=False, console='A') as q:
+            check(q.wait_log(r'\[sd\] /shared', 240), 'Not found: the BlueSCSI')
+            x = tb_requester(q, e)
+            ended(q, 'the copy after the requester')
+            check(q.wait_log(r'\[sd\] file not saved', 5), 'Not reported: a file kept in memory that the card did not take')
+            no_bad(q)
+        return x
+
+    def old():
+        e, hdf, card = disk('old', ['FailAt 21', 'fstest WAIT shared: 20', 'Copy shared:big.dat SYS:big.dat', 'Copy SYS:big.dat shared:new.dat', 'List shared:Tree >SYS:e1.txt',
+                                    'MakeDir shared:New >SYS:e2.txt', 'fstest TREE SYS:S SYS:done.txt'], True)
+        with Q.Qemu('toolbox-old', e, tb_disks(hdf, card, 'toolbox-caps=0', 'toolbox-badread=20'), bios=False, console='A') as q:
+            ended(q, 'the copies with an older firmware')
+            no_bad(q)
+        big = open(os.path.join(card, 'big.dat'), 'rb').read()
+        check(open(os.path.join(card, 'new.dat'), 'rb').read() == big and open(fs_get(hdf, e, 'big.dat'), 'rb').read() == big,
+              'Not equal: the file of 1.5 MB copied out and in with an older firmware and one read error')
+        check(not os.path.exists(os.path.join(card, 'New')), 'Not refused: a new drawer with an older firmware')
+        return 'older firmware, a read error: equal'
+
+    def none():
+        e, hdf, _ = disk('none', ['FailAt 21', 'fstest WAIT shared: 2', 'fstest READ SD0:x', 'List >NIL: SD0:', 'Avail FLUSH >SYS:a0.txt', 'List >NIL: SD0:', 'List >NIL: SD0:', 'List >NIL: SD0:',
+                                  'Avail FLUSH >SYS:a1.txt', 'fstest TREE SYS:S SYS:done.txt'], False)
+        with Q.Qemu('toolbox-none', e, tb_disks(hdf, None), bios=False, console='A') as q:
+            ended(q, 'the start without a BlueSCSI')
+            check('[fstest] not found: shared:' in q.log() and '[sd]' not in q.log(), 'Not left out: the volume without a BlueSCSI')
+            check(re.search(r'\[fstest\] read SD0:x: 0 bytes, error 218', q.log()), 'Not refused: SD0: without a BlueSCSI (%s)' % re.findall(r'\[fstest\] read[^\n]*', q.log())[:1])
+            check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench')
+            time.sleep(5)
+            q.screendump(os.path.join(e, 'start.ppm'))
+            no_bad(q)
+        a, b = (re.search(r'^total\s+(\d+)', open(fs_get(hdf, e, n)).read(), re.M | re.I).group(1) for n in ('a0.txt', 'a1.txt'))
+        check(abs(int(a) - int(b)) < 64, 'Not given back: memory of the handler without a BlueSCSI (%s bytes free, %s after three starts)' % (a, b))
+        return 'without a BlueSCSI no volume, no memory kept'
+
+    return '; '.join(side_by_side([full, room, held, old, none]))
+
+
 def t_macvol(args, d):
     """Mac volumes on the handler: an HFS+ volume made by hdiutil read with its resource fork; an HFS volume
     with the WRITE option: Copy, Protect, Filenote, Rename, then random operations (bench/fstest STRESS); the
@@ -6091,12 +6296,13 @@ def wait_text(q, d, text, timeout):
 # pre-install image tools/wb31_hdf_prep.py takes the Trashcan from: in the main checkout only, not in git
 WB31_ADFS = os.environ.get('WB31_ADFS', '/Volumes/osport/resources/os/install/amigaos/Workbench-3.1')
 WB31_PRE = os.environ.get('WB31_PRE')
-EX_KEYS = ('Graphics', 'Monitor', 'Tools', 'HWProbe', 'MacDisks', 'DiskImages', 'CD32', 'Ethernet', 'WiFi', 'AmiTCP', 'MIDI', 'Printer', 'WHDLoad')
+EX_KEYS = ('Graphics', 'Monitor', 'Tools', 'HWProbe', 'MacDisks', 'DiskImages', 'CD32', 'Ethernet', 'WiFi', 'AmiTCP', 'MIDI', 'Printer', 'WHDLoad', 'SharedFolder')
 EX_MUST = ('Monitor', 'Tools', 'MacDisks')                       # the essential ones, and the recommended ones with them (extras.py GROUPS)
 EX_RECOMMENDED = EX_MUST + ('Graphics', 'HWProbe', 'DiskImages', 'WHDLoad', 'Ethernet', 'AmiTCP')
 EX_HOST = {'Graphics': 'p96/install.py', 'Monitor': 'monitor/install.py', 'Tools': 'amiga/install.py', 'HWProbe': 'bench/hwprobe/install.py',
            'MacDisks': 'cdfs/install.py', 'DiskImages': 'diskimage/install.py', 'CD32': 'cd32/install.py',
-           'MIDI': 'amiga/midi_install.py', 'Printer': 'amiga/printer_prefs.py', 'WHDLoad': 'amiga/whdload.py'}    # the connections and AmiTCP: ex_host
+           'MIDI': 'amiga/midi_install.py', 'Printer': 'amiga/printer_prefs.py', 'WHDLoad': 'amiga/whdload.py',
+           'SharedFolder': 'toolboxfs/install.py'}    # the connections and AmiTCP: ex_host
 EX_DRIVERS = {'Ethernet': 'macether.device', 'WiFi': 'daynaport.device'}
 # what an extra takes from the system and carries a copy of
 EX_SPARE = ('System/NoFastMem.info', 'Devs/DOSDrivers/PIPE.info', 'Storage/Monitors/Multiscan.info', 'Devs/Monitors/NTSC.info', 'Storage/Printers/ImagewriterII',
@@ -6533,15 +6739,19 @@ def cd_change(cd, old, new):
 BAD_TOOLS = (b'EnvLine\t', b'EnvLinf\t')
 
 
-def cd_shell(args, d, clean, runs, fill=0, damage=None, second=None, disks=()):
+def cd_shell(args, d, clean, runs, fill=0, damage=None, second=None, disks=(), toolbox=None):
     """an install CD of the clean Workbench at SCSI ID 3 that runs Install with each of the argument lines runs, and an
-    empty disk at ID 0; damage: cd_change's bytes; second: make_cd's; disks: (SCSI ID, image) of further ones. Returns the disk, the system of the CD as a
+    empty disk at ID 0; damage: cd_change's bytes; second: make_cd's; disks: (SCSI ID, image) of further ones; toolbox:
+    (SCSI ID, folder) of the one that is a BlueSCSI's with its Toolbox on. Returns the disk, the system of the CD as a
     volume image and per run (return code, output)"""
     tail = ' >SER:\nEcho "Install return code $RC" >SER:\nSYS:Install/Install '
     cd = make_cd(args, d, tail.join(runs), system=clean, second=second)
     if damage: cd_change(cd, *damage)
     tgt = blank(d, 512, fill=fill)
     more = [x for i, p in disks for x in scsi(i, p, snapshot=False)]
+    if toolbox:
+        os.makedirs(toolbox[1], exist_ok=True)
+        more[more.index('scsi-hd,scsi-id=%d,drive=hd%d' % (toolbox[0], toolbox[0]))] += ',toolbox-dir=' + toolbox[1]
     with Q.Qemu('cdinstall', d, scsi(0, tgt, snapshot=False) + more + cdrom(3, cd)) as q:
         out, at = [], 0
         for a in runs:
@@ -6622,9 +6832,9 @@ def t_cdinstall(args, d):
     4. a CD with two releases, disks at ID 0, 1 and 4 and one at ID 2 that is kept. Refused with 20: START with a release that is
        not among SYSTEMS, three lists of extras for two partitions, a disk named twice. EXTRAS=NONE: 0, the essential ones
        on both. Then three disks at once: two Workbench partitions and Work on the first, START=2 putting the second
-       release first; a Workbench partition with EXTRAS=RECOMMENDED and Work on the second; Work twice on the third: sizes, order,
+       release first; a Workbench partition with EXTRAS=RECOMMENDED, which takes BlueSCSI Shared Folder in as ID 2 has the Toolbox, and Work on the second; Work twice on the third: sizes, order,
        files and names; the kept disk is as it was; the first disk alone starts the second release, the second one alone its own
-    5. twelve Workbench partitions on two disks, each with another list of extras, the last with two: each one as the host scripts make it"""
+    5. twelve Workbench partitions on two disks, each with another list of extras, the last with three: each one as the host scripts make it"""
     clean = cd_clean(d)
     cd_refused(os.path.join(d, 'refused'), clean)
     sub = lambda n: os.path.join(d, n)
@@ -6639,7 +6849,7 @@ def t_cdinstall(args, d):
         return n
 
     def all_extras():
-        tgt, system, r = cd_shell(args, sub('all'), clean, ['DISK=0 SYSTEMS=1 SIZES=2 EXTRAS=ALL', 'DISK=0 SYSTEMS=1 EXTRAS=14', 'DISK=0 SYSTEMS=1 EXTRAS=ALL'], fill=32)
+        tgt, system, r = cd_shell(args, sub('all'), clean, ['DISK=0 SYSTEMS=1 SIZES=2 EXTRAS=ALL', 'DISK=0 SYSTEMS=1 EXTRAS=15', 'DISK=0 SYSTEMS=1 EXTRAS=ALL'], fill=32)
         check(r[0][0] == 20 and re.search(r'Not installed: Workbench 3\.1 \(Size below \d+ MB\)', r[0][1]), 'Not refused: a size too small (%d, %s)' % (r[0][0], r[0][1].strip()))
         check(r[1][0] == 20 and 'EXTRAS, START or TO not understood' in r[1][1], 'Not refused: an extra that is not there (%d, %s)' % (r[1][0], r[1][1].strip()))
         check(r[2][0] == 0, 'Not installed: return code %d (%s)' % (r[2][0], r[2][1][-300:].strip()))
@@ -6672,7 +6882,7 @@ def t_cdinstall(args, d):
         was = random_disk(kept, 64)
         tgt, system, r = cd_shell(args, d2, clean, ['DISK=0 SYSTEMS=1 START=2', 'DISK=0 SYSTEMS=1,2 EXTRAS=1/2/3', 'DISK=0,0 SYSTEMS=1/1', 'DISK=0 SYSTEMS=1,2 EXTRAS=NONE',
                                                     'DISK=0,1,4 SYSTEMS=1,2,0/1,0/0,0 SIZES=60,80,100/70,50/30,40 EXTRAS=6,13/1/RECOMMENDED START=2'],
-                                  second=cd_second(d2, clean), disks=((1, one), (2, kept), (4, four)))
+                                  second=cd_second(d2, clean), disks=((1, one), (2, kept), (4, four)), toolbox=(2, os.path.join(d2, 'card')))
         for k, what in ((0, 'START with a release that is not installed'), (1, 'three lists of extras for two partitions'), (2, 'a disk named twice')):
             check(r[k][0] == 20 and 'EXTRAS, START or TO not understood' in r[k][1], 'Not refused: %s (%d, %s)' % (what, r[k][0], r[k][1].strip()))
         check(r[3][0] == 0 and len(re.findall(r'^Installed: ', r[3][1], re.M)) == 2 * len(EX_MUST), 'Not the essential extras alone on both: EXTRAS=NONE (%d, %s)' % (r[3][0], r[3][1][-600:].strip()))
@@ -6683,7 +6893,7 @@ def t_cdinstall(args, d):
             check(got == want, 'Not as given: the partitions of %s (%s MB)' % (os.path.basename(p), got))
         second = os.path.join(d2, 'second.hdf')
         n = [holds('two partitions, the boot partition', tgt, second, EX_MUST + ('Graphics',)), holds('two partitions, the other', tgt, system, EX_MUST + ('DiskImages', 'WHDLoad'), 1),
-             holds('the second disk', one, system, EX_RECOMMENDED)]
+             holds('the second disk', one, system, EX_RECOMMENDED + ('SharedFolder',))]      # recommended with the Toolbox of ID 2
         for k, (p, nth) in enumerate(((tgt, 2), (one, 1), (four, 0), (four, 1))): work_empty('Work partition %d' % (k + 1), p, os.path.join(d2, 'work.hdf'), nth, 'Work' + ('_%d' % (k + 1) if k else ''))
         side_by_side([lambda: disk_boots('cdinstall-first', sub('first-disk'), tgt, says=SECOND), lambda: disk_boots('cdinstall-second', sub('second-disk'), one)])
         return n
@@ -6693,10 +6903,10 @@ def t_cdinstall(args, d):
         os.makedirs(d2, exist_ok=True)
         one = os.path.join(d2, 'one.hda')
         with open(one, 'wb') as f: f.truncate(512 << 20)
-        tgt, system, r = cd_shell(args, d2, clean, ['DISK=0,1 SYSTEMS=1,1,1,1,1,1/1,1,1,1,1,1 EXTRAS=1/2/3/4/5/6/7/8/9/10/11/12,13'], disks=((1, one),))
+        tgt, system, r = cd_shell(args, d2, clean, ['DISK=0,1 SYSTEMS=1,1,1,1,1,1/1,1,1,1,1,1 EXTRAS=1/2/3/4/5/6/7/8/9/10/11/12,13,14'], disks=((1, one),))
         check(r[0][0] == 0, 'Not installed: twelve Workbench partitions, return code %d (%s)' % (r[0][0], r[0][1][-300:].strip()))
         keys = [EX_MUST + ((k,) if k not in EX_MUST else ()) for k in EX_KEYS]
-        keys[11] += (EX_KEYS[12],)
+        keys[11] += EX_KEYS[12:]
         return sum(holds('partition %d of twelve' % (k + 1), (tgt, one)[k // 6], system, keys[k], k % 6) for k in range(12))
     (n, files), few, _, three, many = side_by_side([all_extras, none_then_one, damaged, drives, twelve])
     return ('installed from the CD, %d blocks of the Mac part as mkimage.py makes them; the partition with all extras (%d files) and with the essential ones, then others '
@@ -7846,7 +8056,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('seriallink', 'rom', t_seriallink), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui), ('cdformat', 'rom', t_cdformat), ('extras', 'bench', t_extras),
-         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
+         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('toolbox', 'bench', t_toolbox), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
          ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
@@ -7897,7 +8107,7 @@ def main():
         return 2
     if not args.no_build:
         print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test net cd32 extras')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test', 'net', 'cd32', 'extras'],
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'toolboxfs', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test', 'net', 'cd32', 'extras'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

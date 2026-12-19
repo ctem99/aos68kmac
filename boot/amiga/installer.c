@@ -78,7 +78,7 @@ enum {
 	S_E_CD, S_WORKER, S_TEMPLATE, S_ARG_ALL, S_ARG_NONE, S_ARG_REC, S_COPYCMD, S_NIL, S_MACBOOT, S_SYSTEMS, S_MACSCSI,
 	S_INSTNAME, S_DEVNAME, S_LISTCMD, S_PUTCMD, S_OUT, S_STARTUP, S_COLON, S_XINSTALLED, S_XOPEN, S_XDID, S_XSAME,
 	S_XNOT, S_XNOTE, S_MAC, S_MACDATA, S_I_MAC, S_T_MAC, S_E_MAC, S_E_READONLY, S_LONG, S_BADCHAR, S_U_SEL, S_U_KIND, S_U_NOMEDIUM,
-	S_U_BLOCK, S_U_SMALL, S_U_PROT, S_U_RUNS, S_NOTF, S_DONEF, S_HDID, S_R_NOTFOUND, S_R_FORMATARGS, S_ARG_AMIGA, S_ARG_MAC, S_MACENTRY, S_MACCTL, S_MACCTLW, S_HIDDEN, S_BACKDROP, S_L_ESSENTIAL, S_L_RECOMMENDED, S_L_NETWORK, S_DAYNA, S_LISTSEP, S_DOTS,
+	S_U_BLOCK, S_U_SMALL, S_U_PROT, S_U_RUNS, S_NOTF, S_DONEF, S_HDID, S_R_NOTFOUND, S_R_FORMATARGS, S_ARG_AMIGA, S_ARG_MAC, S_MACENTRY, S_MACCTL, S_MACCTLW, S_HIDDEN, S_BACKDROP, S_L_ESSENTIAL, S_L_RECOMMENDED, S_L_NETWORK, S_DAYNA, S_L_TOOLBOX, S_BLUESCSI, S_LISTSEP, S_DOTS,
 	S_BLANKS, S_D_EMPTY, S_D_PARTS, S_D_AMIGA, S_D_DATA, S_D_NONAME, S_D_UNREAD, S_BOOTVOL, S_T_PAY, S_T_HFS, S_COUNT
 };
 static const char *const str[S_COUNT] = {
@@ -284,6 +284,8 @@ static const char *const str[S_COUNT] = {
 	[S_L_RECOMMENDED] = "recommended",
 	[S_L_NETWORK] = "network",
 	[S_DAYNA] = "Dayna",
+	[S_L_TOOLBOX] = "toolbox",
+	[S_BLUESCSI] = "BlueSCSI",
 	[S_LISTSEP] = ", ",
 	[S_DOTS] = "...",
 	[S_BLANKS] = "        ",
@@ -536,6 +538,7 @@ static struct disk dk[MAXDISK];
 static int ndisk;
 static u32 cdmask;                       /* units of CD-ROM drives: the sources */
 static int network;                      /* a DaynaPORT on the bus: the BlueSCSI's Wi-Fi (net/dayna.c inquiry_ok) */
+static int toolbox;                      /* a BlueSCSI with its Toolbox on (toolboxfs/card.c is_toolbox) */
 static struct MsgPort *port;
 static struct IOStdReq *io;
 
@@ -586,7 +589,7 @@ static void scan_disks(void)
 	s32 u, runs = sys_unit();
 	for (u = 0; u < 7; u++) {
 		struct DriveGeometry g;
-		u8 inq[36];
+		u8 inq[36], page[36];
 		struct disk *d = &dk[ndisk];
 		u32 i, n;
 		int bad, type;
@@ -594,6 +597,10 @@ static void scan_disks(void)
 		scsi_in(0x12, 0, inq);
 		type = inq[0] & 31;
 		if (type == 3 && after((const char *)inq + 8, str[S_DAYNA])) network = 1;
+		/* MODE SENSE(6), the BlueSCSI's page $31 behind the header and the block descriptors: its text */
+		n = scsi_in(0x1A, 0x31, page);
+		i = 4u + page[3];
+		if (n >= i + 10 && (page[i] & 0x3F) == 0x31 && after((const char *)page + i + 2, str[S_BLUESCSI])) toolbox = 1;
 		zero(&g, sizeof g);
 		io->io_Command = TD_GETGEOMETRY; io->io_Data = &g; io->io_Length = sizeof g;
 		bad = DoIO(io) != 0;
@@ -967,7 +974,8 @@ static int read_states(const char *dev, const char *title, struct states *st)
 		scpy(x->needs, f[5], sizeof x->needs);
 		q = f[6]; x->place = num(&q);
 		scpy(x->group, f[7], sizeof x->group);
-		x->level = same(f[8], str[S_L_ESSENTIAL]) ? L_ESSENTIAL : same(f[8], str[S_L_RECOMMENDED]) || (network && same(f[8], str[S_L_NETWORK])) ? L_RECOMMENDED : L_OPTIONAL;
+		x->level = same(f[8], str[S_L_ESSENTIAL]) ? L_ESSENTIAL : same(f[8], str[S_L_RECOMMENDED]) || (network && same(f[8], str[S_L_NETWORK])) ||
+		           (toolbox && same(f[8], str[S_L_TOOLBOX])) ? L_RECOMMENDED : L_OPTIONAL;
 		scpy(x->besides, f[9], sizeof x->besides);
 		scpy(x->lack, f[10], sizeof x->lack);
 		if (same(f[1], str[S_XOPEN])) {

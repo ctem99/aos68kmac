@@ -12,6 +12,11 @@
  *   fstest WAIT <path> <seconds>                 waits until <path> can be locked (a volume after a disc change)
  *   fstest NOTIFY <dir>                          StartNotify with a signal on a file of <dir> (written, then
  *                                                seen) and on <dir> itself (the file deleted, then seen)
+ *   fstest SHARE <dir> <seed> <ops>              files of <dir> on a volume that can only write a file from its start to
+ *                                                its end (toolboxfs): two files written at once, one read while another is
+ *                                                written, reads in the middle, changes in place, what is refused, then
+ *                                                random operations on three files, each compared with its content in memory
+ *   fstest FILL <file> <KB>                      writes <file> in 64 KB pieces; the error of the write and of the close
  *   fstest DIE <device>                          ACTION_DIE to the device's handler (dos/dosextens.h): the
  *                                                handler ends; the next use of the device starts it again
  * No requester is shown for a volume that is not there (pr_WindowPtr -1).
@@ -183,6 +188,133 @@ static void x_log(const char *text, const char *path, s32 a, s32 b)
 static void *x_alloc(u32 n) { return AllocVec(n); }
 static void x_free(void *p) { FreeVec(p); }
 
+/* ---- SHARE ---- */
+#define SH_MAX 200000
+#define SH_N   3
+static u32 sh_seed, sh_bad;
+static u8 *sh_mem[SH_N], *sh_buf;
+static u32 sh_size[SH_N], sh_pos[SH_N], sh_fh[SH_N];
+static u32 sh_rnd(u32 n) { sh_seed = sh_seed * 1103515245u + 12345u; return (sh_seed >> 8) % n; }
+static void sh_fail(const char *what, u32 k, s32 a, s32 b)
+{
+	sh_bad++;
+	say("[fstest] MISMATCH share: "); say(what); say(" ("); num(k); say(", "); num((u32)a); say(", "); num((u32)b); say(")\n");
+}
+static void sh_is(const char *what, s32 got, s32 want) { if (got != want) sh_fail(what, 0, got, want); }
+static int sh_same(const u8 *a, const u8 *b, u32 n) { while (n--) if (*a++ != *b++) return 0; return 1; }
+static const char *sh_name(u32 k) { static char n[8] = "file0"; n[4] = (char)('0' + k); return full(n); }
+static void sh_write(u32 k, u32 n)
+{
+	u32 i;
+	s32 r;
+	if (sh_pos[k] + n > SH_MAX) n = SH_MAX - sh_pos[k];
+	for (i = 0; i < n; i++) sh_mem[k][sh_pos[k] + i] = (u8)sh_rnd(256);
+	r = Write(sh_fh[k], sh_mem[k] + sh_pos[k], n);
+	if (r != (s32)n) sh_fail("write", k, r, IoErr());
+	sh_pos[k] += n;
+	if (sh_pos[k] > sh_size[k]) sh_size[k] = sh_pos[k];
+}
+static void sh_read(u32 k, u32 n)
+{
+	u32 want = sh_size[k] - sh_pos[k] < n ? sh_size[k] - sh_pos[k] : n;
+	s32 r = Read(sh_fh[k], sh_buf, n);
+	if (r != (s32)want) sh_fail("read", k, r, (s32)want);
+	else if (!sh_same(sh_buf, sh_mem[k] + sh_pos[k], want)) sh_fail("content", k, (s32)sh_pos[k], (s32)want);
+	sh_pos[k] += want;
+}
+static void sh_seek(u32 k, u32 pos)
+{
+	s32 r = Seek(sh_fh[k], pos, -1);
+	if (r != (s32)sh_pos[k]) sh_fail("seek", k, r, (s32)sh_pos[k]);
+	sh_pos[k] = pos;
+}
+static void sh_open(u32 k, u32 mode)
+{
+	if (!(sh_fh[k] = Open(sh_name(k), mode))) { sh_fail("open", k, IoErr(), (s32)mode); return; }
+	sh_pos[k] = 0;
+	if (mode == 1006) sh_size[k] = 0;
+}
+static void sh_close(u32 k)
+{
+	if (sh_fh[k] && !Close(sh_fh[k])) sh_fail("close", k, IoErr(), 0);
+	sh_fh[k] = 0;
+}
+static void sh_whole(u32 k) { sh_open(k, 1005); if (sh_fh[k]) { sh_read(k, SH_MAX); sh_close(k); } }
+static void share(u32 ops)
+{
+	u32 i, k, n;
+	for (k = 0; k < SH_N; k++) if (!(sh_mem[k] = AllocVec(SH_MAX))) return;
+	if (!(sh_buf = AllocVec(SH_MAX))) return;
+	/* two files written at once */
+	sh_open(0, 1006); sh_open(1, 1006);
+	for (i = 0; i < 12; i++) { sh_write(0, 7001); sh_write(1, 4096); }
+	sh_close(0);
+	for (i = 0; i < 3; i++) sh_write(1, 33333);
+	sh_close(1);
+	sh_whole(0); sh_whole(1);
+	/* one read while another is written, reads in the middle */
+	sh_open(0, 1005); sh_open(2, 1006);
+	for (i = 0; i < 10; i++) { sh_read(0, 8000); sh_write(2, 12000); sh_seek(0, sh_rnd(sh_size[0])); sh_read(0, 5000); }
+	sh_close(2); sh_close(0);
+	sh_whole(2); sh_whole(0);
+	/* changed in place, read while it is written, cut and lengthened */
+	sh_open(1, 1004); sh_seek(1, 50000); sh_write(1, 100); sh_read(1, 300); sh_seek(1, sh_size[1]); sh_write(1, 5000); sh_close(1);
+	sh_whole(1);
+	sh_open(2, 1006); sh_write(2, 40000); sh_seek(2, 10); sh_read(2, 40000); sh_write(2, 1); sh_seek(2, 0); sh_write(2, 3); sh_close(2);
+	sh_whole(2);
+	sh_open(0, 1004);
+	sh_is("size set", (s32)SetFileSize(sh_fh[0], 12345, -1), 12345); sh_size[0] = 12345;
+	sh_close(0); sh_whole(0);
+	/* what the volume refuses */
+	sh_is("opened twice", (sh_open(0, 1005), n = Open(sh_name(0), 1006), n ? 0 : IoErr()), 202); sh_close(0);
+	sh_is("delete", x_delete("file0"), 222);
+	sh_is("delete, no such file", x_delete("nofile"), 205);
+	sh_is("rename", x_rename("file0", "other"), 209);
+	sh_is("comment", x_comment("file0", "text"), 209);
+	sh_is("comment, empty", x_comment("file0", ""), 0);
+	sh_is("protection", x_protect("file0", 1), 209);
+	sh_is("protection, none", x_protect("file0", 0), 0);
+	sh_is("date", x_setdate("file0", 86400), 209);
+	sh_is("drawer there", x_mkdir("file0"), 203);
+	sh_is("name with ?", -x_create("a?b"), 210);
+	sh_is("name with a dot first", -x_create(".hidden"), 210);
+	sh_is("name with a dot last", -x_create("last."), 210);
+	sh_is("name of 32 characters", -x_create("abcdefghijklmnopqrstuvwxyz012345"), 210);
+	sh_is("accented name", x_mkdir("caf\351"), 210);
+	sh_is("file as drawer", x_mkdir("file0/x"), 212);
+	sh_is("no such drawer", -x_create("none/x"), 204);
+	for (k = 0; k < SH_N; k++) sh_whole(k);
+	say("[fstest] share: ways of access done, "); num(sh_bad); say(" mismatches\n");
+	for (i = 0; i < ops; i++) {
+		k = sh_rnd(SH_N);
+		n = sh_rnd(12);
+		if (!sh_fh[k]) sh_open(k, n < 3 ? 1006 : n < 8 ? 1004 : 1005);
+		else if (n < 1) { sh_close(k); sh_whole(k); }
+		else if (n < 3) sh_seek(k, sh_rnd(sh_size[k] + 1));
+		else if (n < 4) { u32 s = sh_rnd(sh_size[k] + 1); if (SetFileSize(sh_fh[k], s, -1) == (s32)s) { sh_size[k] = s; if (sh_pos[k] > s) sh_pos[k] = s; } else sh_fail("size", k, IoErr(), (s32)s); }
+		else if (n < 8) sh_read(k, sh_rnd(40000));
+		else sh_write(k, sh_rnd(sh_rnd(4) ? 9000 : 40000));
+	}
+	for (k = 0; k < SH_N; k++) { sh_close(k); sh_whole(k); }
+	say(sh_bad ? "[fstest] share FAILED: " : "[fstest] share passed: "); num(ops); say(" operations, "); num(sh_bad); say(" mismatches\n");
+}
+
+static void fill(const char *name, u32 kb)
+{
+	u32 i, j, f = Open(name, 1006);
+	s32 we = 0, ce = 0;
+	u8 *b = AllocVec(65536);
+	if (!f) { say("[fstest] fill "); say(name); say(": not opened, error "); num((u32)IoErr()); say("\n"); return; }
+	if (!b) return;
+	for (i = 0; i < kb && !we; i += 64) {
+		for (j = 0; j < 65536; j++) b[j] = (u8)((i >> 6) + j * 7 + (j >> 8));
+		if (Write(f, b, 65536) != 65536) we = IoErr();
+	}
+	if (!Close(f)) ce = IoErr();
+	FreeVec(b);
+	say("[fstest] fill "); say(name); say(": write error "); num((u32)we); say(", close error "); num((u32)ce); say(", KB "); num(i); say("\n");
+}
+
 /* ---- TREE ---- */
 static char *out;
 static u32 outlen, outmax, objects, bytes, problems;
@@ -346,6 +478,14 @@ int main_c(const char *args, u32 len)
 		say("[fstest] die "); say(a1); say(res ? ": done\n" : ": not done, error "); if (!res) { num((u32)err); say("\n"); }
 		return res ? 0 : 20;
 	}
+	if (same(cmd, "SHARE")) {
+		for (i = 0; a1[i]; i++) base[i] = a1[i];
+		base[i] = 0;
+		sh_seed = number(a2);
+		share(number(a3));
+		return sh_bad ? 20 : 0;
+	}
+	if (same(cmd, "FILL")) { fill(a1, number(a2)); return 0; }
 	if (same(cmd, "WAIT")) {
 		u32 l = 0;
 		for (i = number(a2) * 2; i && !(l = Lock(a1, -2)); i--) Delay(25);
@@ -368,8 +508,8 @@ int main_c(const char *args, u32 len)
 			nr[0] = (u32)(pass ? a1 : f); nr[3] = 2; nr[4] = lvo(sys, -294, 0, 0, 0, 0, 0, 0); *(u8 *)(nr + 5) = (u8)sig;
 			if (!D(-888, nr, 0, 0)) { say("[fstest] not started: notification\n"); break; }      /* StartNotify */
 			lvo(sys, -306, 0, mask, 0, 0, 0, 0);                         /* SetSignal: cleared */
-			if (!pass) { fh = Open(f, 1006); if (fh) { Write(fh, "x", 1); Close(fh); } }
-			else DeleteFile(f);
+			/* the directory's change: the file deleted, or written again where the volume deletes nothing (toolboxfs) */
+			if (!pass || !DeleteFile(f)) { fh = Open(f, 1006); if (fh) { Write(fh, "x", 1); Close(fh); } }
 			for (k = 0; k < 40 && !(lvo(sys, -306, 0, 0, 0, 0, 0, 0) & mask); k++) Delay(5);
 			if (k < 40) ok++; else say(pass ? "[fstest] not notified: directory\n" : "[fstest] not notified: file\n");
 			D(-894, nr, 0, 0);                                            /* EndNotify */
@@ -377,6 +517,6 @@ int main_c(const char *args, u32 len)
 		say(ok == 2 ? "[fstest] notify passed\n" : "[fstest] notify FAILED\n");
 		return ok == 2 ? 0 : 20;
 	}
-	say("[fstest] usage: fstest STRESS <dir> <seed> <ops> [<bytes>] | TREE <path> <file> | READ <file> | LINES <file> <rounds> | WAIT <path> <seconds> | NOTIFY <dir> | DIE <device>\n");
+	say("[fstest] usage: fstest STRESS <dir> <seed> <ops> [<bytes>] | TREE <path> <file> | READ <file> | LINES <file> <rounds> | WAIT <path> <seconds> | NOTIFY <dir> | SHARE <dir> <seed> <ops> | FILL <file> <KB> | DIE <device>\n");
 	return 20;
 }

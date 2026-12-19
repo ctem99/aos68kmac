@@ -74,7 +74,7 @@ stock-cwb-advsp and stock-cwb-os39, System.hdf each), in MB of 1,048,576 bytes:
 | Partition | MB |
 |---|---|
 | Boot part: maps, driver, HFS boot volume, payload | 6 |
-| Install, with the thirteen extras | 14 |
+| Install, with the fourteen extras | 14 |
 | Workbench 3.1 | 4 |
 | OS 3.9 | 24 |
 | ClassicWB ADVSP | 96 |
@@ -103,12 +103,13 @@ both on any volume image.
 | CD32 | CD32 Disc Support: cd.device, freeanim.library, cdtest | Software, optional | 23 | DEVS:, LIBS:, C: | cd32/install.py |
 | Ethernet | Ethernet: the SANA-II driver of the Mac's own port (network.md) | Connections, recommended | 17 | DEVS:Networks/macether.device | net/install.py install_driver |
 | WiFi | BlueSCSI Wi-Fi: its SANA-II driver | Connections, network | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
+| SharedFolder | BlueSCSI Shared Folder: the card's shared folder as the volume shared: (cd-hfs.md) | Connections, toolbox | 21 | L:ToolboxFileSystem, DEVS:DOSDrivers/SD0 | toolboxfs/install.py |
 | AmiTCP | Internet (AmiTCP): AmiTCP/IP 3.0b2; its startnet takes the connection with a link, and ends where there is no driver (network.md) | Connections, recommended | 1375 | SYS:AmiTCP, LIBS:usergroup.library, DEVS:netinfo.device; a block in S:User-Startup | net/install.py install_amitcp |
 | MIDI | Mac MIDI Ports: camd.library 40.5, DEVS:Midi/macmidi | Connections, optional | 69 | LIBS:, DEVS:Midi | amiga/midi_install.py |
 | Printer | ImageWriter II on the modem port | Connections, optional | 10 | DEVS:Printers/ImagewriterII, ENVARC:Sys/printer.prefs | amiga/printer_prefs.py |
 | WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
 
-All thirteen go on all four systems. WHDLoad itself is not among them.
+All fourteen go on all four systems. WHDLoad itself is not among them.
 
 ### The drawers
 
@@ -128,7 +129,7 @@ Extra describes the extra first:
 | `Title` *text* | its name for the user |
 | `Text` *text* | one sentence on what it is for |
 | `Group` *name* *place* | the heading it stands under in the installer, and its place among all extras there (extras.py GROUPS) |
-| `Level` *level* | `essential`: always installed by the installer; `recommended`: chosen at the start; `optional`: not; `network`: recommended where the SCSI bus shows a DaynaPORT (the BlueSCSI's Wi-Fi), else optional |
+| `Level` *level* | `essential`: always installed by the installer; `recommended`: chosen at the start; `optional`: not; `network`: recommended where the SCSI bus shows a DaynaPORT (the BlueSCSI's Wi-Fi), else optional; `toolbox`: recommended where a SCSI ID answers MODE SENSE for page $31 as a BlueSCSI with its Toolbox on, else optional |
 | `Beside` *text* *name*... | it is of use only with one of these extras beside it; *text* says so in the installer for a partition that has or gets it and none of them (an Unless that applies to one of them counts as that one). It is installed all the same, and choosing it chooses none of them |
 | `Size` *n* | KB it takes on an FFS volume of 512-byte blocks (data and file headers) |
 | `Mark` *path* | the extra counts as installed on a system that has this file |

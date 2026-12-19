@@ -1,7 +1,7 @@
-# CD-ROM, CD32 programs, Mac HFS volumes
+# CD-ROM, CD32 programs, Mac HFS volumes, the BlueSCSI's shared folder
 
 CD-ROM units of macscsi.device and the CD filesystems, cd.device for CD32 programs, Mac HFS partitions as
-read-only volumes. Index: ../README.md.
+read-only volumes, the shared folder of a BlueSCSI's SD card as a volume. Index: ../README.md.
 
 ## CD-ROM
 
@@ -85,6 +85,53 @@ mounts units 8..11 as MAC0:..MAC3: with the filesystem handler (Control = "HFSFI
 volume stay empty. HFS volumes are read, and written when the mount entry has the WRITE option
 (`cdfs/install.py <hdf> --write`; the installer of the install CD sets it on the Workbench partitions that it installs together with
 a Mac volume, install.md "Installer"); HFS+ volumes are read. A drive with blocks larger than 512 bytes gets no Mac partition unit. HFS and HFS+ CD-ROMs mount on CD0:.
+
+## BlueSCSI shared folder
+
+The folder that a BlueSCSI v2 shares from its SD card (`/shared`, or `ToolBoxSharedDir` of bluescsi.ini) is the volume
+`shared:` on the Workbench, device SD0:. L:ToolboxFileSystem (toolboxfs/, `make toolboxfs`; install:
+`python3 -I toolboxfs/install.py <hdf>`, which writes the mount entry DEVS:DOSDrivers/SD0 with it; nothing of it is in the
+cartridge) sends the Toolbox commands of the card's firmware through macscsi.device (HD_SCSICMD). The firmware facts below
+are those of BlueSCSI-v2 v2026.08.17, src/BlueSCSI_Toolbox.cpp; checked in qemu with tests/qemu-bluescsi-toolbox.patch,
+not yet on a real card.
+
+- The Toolbox has to be on (`EnableToolbox` in bluescsi.ini). The handler looks for it at every start of the computer on SCSI
+  IDs 0 to 6: mode page $31 with the BlueSCSI's text, then the capabilities ($D9/1). Any ID of the card serves the one
+  folder; with more than one BlueSCSI the lowest ID is taken. Without one, SD0: is not mounted (error 218) and the handler
+  leaves memory. The volume has the name of the folder's last part; a whole card shared as `/` is `BlueSCSI:`.
+- Drawers need a firmware that can set the working directory (capability flag 4). With an older one the files of the
+  shared folder itself are there, its drawers cannot be opened ("object name invalid").
+- What works as on any disk: opening, reading at any place, copying in and out and within the folder, new drawers, several files
+  open at once, notification, files up to 2 GB less 1 byte.
+- Files are written from start to end straight to the card. The firmware has one open file and cannot write in the middle
+  of one, so a file is kept in memory, whole, and written when it is closed, where a program seeks in a file it is
+  writing, changes an existing one, or another file is read or written meanwhile. That takes as much free memory as the file
+  is long; without it the request fails with error 103 (no free memory) and the file on the card is as it was. Copying within
+  the folder is such a case. ACTION_FLUSH writes the files kept in memory too.
+- After a write the file's size in a new listing is compared with what was sent, since the firmware does not report a failed
+  sync; a read asks for one byte more than is due, since the firmware ends a failed read with status GOOD and 64 KB
+  of old data. A failed read is tried once more, then it ends with a read error.
+- A file that is not on the card whole when it is closed: Close() fails. C:Copy does not look at that, so a requester "Not
+  saved completely" comes up, with Retry while the content is still in memory. No requester comes where a Write()
+  already reported the error.
+- The firmware has no command for deleting, renaming, protection bits, comments and dates. Delete ends with "object is
+  protected from deletion", the others with "packet request type unknown", which Copy passes over with CLONE too. Every
+  object shows no protection bits, no comment and the date 1 January 1978. Files are deleted and renamed with the SD card
+  in another computer.
+- The firmware does not tell how much room the card has. Info and the window's title show 1,024 MB free and nothing used, whatever the
+  card holds; a card that is full ends a write with "disk is full".
+- A drawer lists at most 100 objects, the first ones in the card's order. In a drawer with 100 or more no new object is made ("disk
+  is full"), since it or another one would not be seen.
+- Names: the listing cuts them at 32 characters, shows a character outside ASCII as "?", and leaves out names with a dot first or of 64
+  and more characters. An object whose exact name is not known from that can be read but not written to, and such a drawer
+  cannot be opened; where two names become equal the second gets "~2". New names: 1 to 31 ASCII characters,
+  none of `" * / : < > ? \ |`, no dot or space first or last (else "object name invalid"). A path on the card has at most 63
+  characters, `/shared` counted.
+- The working directory is one for the whole card. The handler sets it before each command and sets it back to the
+  shared folder after it. A program that uses the Toolbox at the same moment (HWProbe SCSI) can still come between; other SCSI
+  commands to the card, as those of the system's own disk, cannot disturb a transfer (one command holds the bus to its end).
+- Transfers are polled in macscsi.device: the fast pseudo-DMA path is chosen for READ and WRITE commands only
+  (cart/scsi.c blind_cdb). In qemu a file of 1.5 MB is read in 4.7 s; on a Quadra not measured.
 
 ## Filesystem handler
 
