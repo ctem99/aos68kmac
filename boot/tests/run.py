@@ -267,6 +267,8 @@ import argparse, collections, hashlib, importlib.util, json, random, re, select,
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+sys.path.insert(1, BOOT)
+import amivol                    # starts this script again under the venv's python when amitools is missing: here, before any test runs
 import qemu as Q
 import pins as PIN
 import sites as SITES
