@@ -77,7 +77,8 @@ the cookie cut $CA from A, B and C has its own loop. Instructions a word (bench 
 tests/blitref): a 3 x 16 word bob with a shift 144 -> 43, 5 x 32 133 -> 28, 32 x 16 122 -> 17, a shifted scroll 104 ->
 32, an area fill 127 -> 43. Lines (blit_line): 101 -> 67 a pixel; with one dot a line (BLTCON1 bit 1) nothing is
 written for the line's other pixels, and both fill bits at once fill exclusively, as Minimig and WinUAE have it
-(blitter.cpp 1144-1146, 1232). @@SPEED@@
+(blitter.cpp 1144-1146, 1232). HWProbe SPEED "Blitter cookie-cut, A, B and C to D": 3830 -> 506 ns
+per word (qemu -icount).
 D-only blits (A, B and C off: clears and fills) take a
 second fast path (fill_plan, fill_run): no line or fill mode, a D modulo not below 0, D in chip RAM as above; every D
 word is then one of five values worked out once (BLTADAT with the first and last word's masks and the A shift, B and
