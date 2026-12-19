@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """romfree.py: the compiled parts hold nothing of a ROM. "make parts" (Makefile: macdrv.bin, stage1.bin, stage2.bin with
-alloc.txt, cart.bin, bootmenu.mod, hwtest/hwtest.img, ShutDown, Floppy, LoadRecords, p96/Mac.card, macfs/MacFileSystem and its .hfsplus and .iso) is built
+alloc.txt, cart.bin, bootmenu.mod, drives.mod, folderfs/FolderFileSystem, hwtest/hwtest.img, ShutDown, Floppy, LoadRecords, p96/Mac.card, macfs/MacFileSystem and its .hfsplus and .iso) is built
 three times, as the dev build and with RELEASE=1 each:
   ks    with cart/ks.rom, an accepted Kickstart with site tables (tests/pins.py KS_ROMS, tests/kssites.py TABLES:
         40.068 A1200 or 40.063);
@@ -32,7 +32,8 @@ import mkimage as MK
 KS, AROS, AROS_EXT = 'cart/ks.rom', 'rom/aros/aros-rom.bin', 'rom/aros/aros-ext.bin'
 ROMS = (('ks', KS), ('aros', AROS), ('none', None))
 VARIANTS = (('dev', ''), ('release', '1'))
-PARTS = ['macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'hwtest/hwtest.img',
+PARTS = ['macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'drives.mod',
+         'folderfs/FolderFileSystem', 'hwtest/hwtest.img',
          'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem', 'macfs/MacFileSystem.hfsplus',
          'macfs/MacFileSystem.iso']
 SRC = os.path.join('out', 'romfree', 'src')         # the copy without ROM files, under BOOT
@@ -171,7 +172,9 @@ def main():
                        os.path.join(none, 'stage1.bin'), os.path.join(none, 'stage2.bin'), os.path.join(none, 'cart.bin'),
                        os.path.join(BOOT, rom), open(os.path.join(none, 'alloc.txt')).read().strip(), mine]
                 if t.endswith('single.hda'): cmd.append(a.amiga)
-                cmd += ['--menu', os.path.join(none, 'bootmenu.mod'), '--hwtest', os.path.join(none, 'hwtest', 'hwtest.img')]
+                cmd += ['--menu', os.path.join(none, 'bootmenu.mod'), '--drives', os.path.join(none, 'drives.mod'),
+                        '--folder', os.path.join(none, 'folderfs', 'FolderFileSystem'), '--macfs', os.path.join(none, 'macfs', 'MacFileSystem'),
+                        '--hwtest', os.path.join(none, 'hwtest', 'hwtest.img')]
                 if name == 'aros': cmd += ['--ext', os.path.join(BOOT, AROS_EXT)]
                 r = subprocess.run(cmd, capture_output=True, text=True)
                 if r.returncode: raise SystemExit('romfree: mkimage.py (%s) failed:\n%s' % (mine, (r.stdout + r.stderr)[-3000:]))

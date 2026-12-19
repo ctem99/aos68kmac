@@ -287,7 +287,7 @@ m68k-elf-objdump 2.47 in place of tests/m68kdis.py, the image build's Python 680
 identical, and at every address either run decoded (14459 on 40.063) the length, mnemonic and operands are the same.
 
 ROM-free check: `python3 -I tests/romfree.py [--amiga <hdf>]` builds the compiled parts (`make parts`: macdrv.bin,
-stage1.bin, stage2.bin with alloc.txt, cart.bin, bootmenu.mod, hwtest.img, ShutDown, Floppy, LoadRecords, Mac.card,
+stage1.bin, stage2.bin with alloc.txt, cart.bin, bootmenu.mod, drives.mod, FolderFileSystem, hwtest.img, ShutDown, Floppy, LoadRecords, Mac.card,
 MacFileSystem with MacFileSystem.hfsplus and MacFileSystem.iso)
 as the dev build and with RELEASE=1, each with cart/ks.rom (one of tests/pins.py KS_ROMS), with the
 AROS ROM selected and with no ROM file present (a copy of boot/'s files without cart/ks.rom and rom/aros/*.bin, checked
