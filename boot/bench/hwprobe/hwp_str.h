@@ -1740,6 +1740,8 @@ enum {
 	S_DX_NTSC,
 	/* CN2: the renderer over a programmed beam (SPEED's 640 x 480 frame on a 525-line beam, rnd_beam) */
 	S_SPM_BEAM, S_SP_R_NOECS,
+	/* ADB transactions given up, the lost interrupt's test cell (diag.h D_ADB_LOST, D_ADB_DROP) */
+	S_DX_ADB_LOST, S_DX_ADB_DROP,
 	S__COUNT
 };
 extern const char *const str_tab[S__COUNT];

@@ -191,6 +191,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              in all its colours 1:1 in every pixel, the VERTB rate; the Workbench on the mode equal to tests/ref/mon_mac*
   eclock     bench: bench/eclocktest: timer.device's ReadEClock called back to back for 3 s (task level, Forbid,
              Disable() held 40-60 ms at a time): never back, within 2 % of CIA-A TOD and the VIA1 tick count
+  adblost    bench: bench/adbtest: an ADB interrupt taken as not come (cart/diag.h D_ADB_DROP) while a command is sent and
+             while a reply is read: the transaction given up (D_ADB_LOST one more), a line typed after it complete,
+             Shift held over it still held; nothing given up without a drop
   ntsc       bench: bench/ntsctest with an NTSC Agnus (qemu -append agnus=ntsc) on AGA, OCS and ECS: VPOSR's id,
              graphics' NTSC and VBlankFrequency 60, EClockFrequency 715909, a timer.device delay, VERTB 59.83 Hz, 263
              lines, audtest's tone at the NTSC colour clock; a program record's Agnus=NTSC at the takeover
@@ -232,7 +235,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              tests/ref/whdload_* (title bar included), Return starts the game (takeover, chip set display); Turrican 2
              runs into play by fire on the joystick layer; F10 back to the Workbench
 """
-import argparse, collections, hashlib, json, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
+import argparse, collections, hashlib, json, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -3182,6 +3185,81 @@ def t_eclock(args, d):
     return '; '.join(out)
 
 
+def t_adblost(args, d):
+    """bench/adbtest (from S:User-Startup), which writes the lines typed into its Shell window to the console and, for a
+    line "1" or "2", has the extension take the next ADB interrupt while a command is sent (A_SENDING) or while a reply is
+    read (A_READING) as not come (cart/diag.h D_ADB_DROP): cart/adb.c adb_tick gives the transaction up (D_ADB_LOST one
+    more) and a line typed afterwards arrives whole; once more with Shift held down from before the drop to after the
+    line, its letters in upper case. With nothing dropped ("0") D_ADB_LOST stays 0. Shift goes through a QMP socket: the
+    monitor's sendkey holds no key while it sends others"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'adbtest'), 'c/adbtest')], ['adbtest'])
+    text = 'the quick brown fox jumps over the lazy dog'
+    sd = tempfile.mkdtemp(prefix='aosq', dir='/tmp')
+    try:
+        with Q.Qemu('adblost', d, bench_args(hdf) + ['-qmp', 'unix:%s/q,server,nowait' % sd], bios=False, console='A') as q:
+            qmp = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            qmp.settimeout(10); qmp.connect(sd + '/q')
+            qf = qmp.makefile('rw')
+            qf.readline()                                  # the greeting
+
+            def command(name, **a):
+                qf.write(json.dumps({'execute': name, 'arguments': a}) + '\n'); qf.flush()
+                while True:
+                    r = json.loads(qf.readline())
+                    check('error' not in r, 'Not taken by qemu: %s (%s)' % (name, r.get('error')))
+                    if 'return' in r: return
+            command('qmp_capabilities')
+
+            def key(k, down):
+                command('input-send-event', events=[{'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': k}}}])
+
+            def line(s, want, what, held=False):
+                """s typed with Return; the line adbtest read"""
+                at = len(q.log())
+                for c in s:
+                    k = {' ': 'spc'}.get(c, c)
+                    key(k, True); time.sleep(0.04); key(k, False); time.sleep(0.04)
+                if held: key('shift', False); time.sleep(0.1)
+                key('ret', True); time.sleep(0.04); key('ret', False)
+                m = q.wait_log(r'\[adbtest\] line ([^\n]*)\n', 10, start=at)
+                check(m, 'Not arrived: the line typed %s' % what)
+                check(m.group(1) == want, 'Not as typed %s: "%s"' % (what, m.group(1)))
+                return at
+
+            def drop(n, more, what, shift=False):
+                at = line(str(n), str(n), 'before %s' % what)
+                if shift: time.sleep(0.3); key('shift', True)
+                m = q.wait_log(r'\[adbtest\] drop %d: taken (\d), lost (\d+) (\d+)\n' % n, 20, start=at)
+                check(m, 'Not reported: %s' % what)
+                taken, l0, l1 = [int(v) for v in m.groups()]
+                check(taken, 'Not taken: %s (the test cell still set)' % what)
+                check(l1 - l0 == more, 'Not %d given up: %d with %s' % (more, l1 - l0, what))
+                return l1
+            m = q.wait_log(r'\[adbtest\] (start, lost (\d+)|no test cells)', 120)
+            check(m and m.group(2), 'Not started: adbtest (%s)' % (m.group(1) if m else 'no line'))
+            check(int(m.group(2)) == 0, 'Given up before any drop: %s transactions' % m.group(2))
+            time.sleep(2)
+            line(text, text, 'with no drop')
+            check(drop(0, 0, 'no drop') == 0, 'Given up without a drop')
+            for n, st in ((1, 'a command was sent'), (2, 'a reply was read')):
+                what = 'the interrupt lost while ' + st
+                drop(n, 1, what)
+                line(text, text, 'after ' + what)
+                drop(n, 1, what + ', Shift held', True)
+                line(text, text.upper(), 'with Shift held over ' + what, True)
+                line(text, text, 'with Shift let go after ' + what)
+            line('q', 'q', 'at the end')
+            check(q.wait_log(r'\[adbtest\] done', 10), 'Not done: adbtest')
+            check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench')
+            time.sleep(2)
+            no_bad(q)
+            qmp.close()
+    finally:
+        shutil.rmtree(sd, ignore_errors=True)
+    return ('no drop: none given up; an interrupt lost while sending and while reading, each without and with Shift held: one '
+            'transaction given up each time (4), the 43-letter line after it whole, upper case with Shift held')
+
+
 NTSC_RX = (r'\[ntsctest\] Agnus id \$([0-9A-F]{2}), DisplayFlags \$([0-9A-F]{4}), VBlankFrequency (\d+), PowerSupplyFrequency (\d+), '
            r'EClockFrequency (\d+)')
 NTSC_DELAY = r'\[ntsctest\] delay (\d+) us: ticks (\d+), E-clock (\d+) of (\d+) Hz, VERTB (\d+), highest line (\d+)'
@@ -5682,7 +5760,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
-         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
+         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
          ('whdload', 'bench', t_whdload), ('whdload_wbs', 'bench', t_whdload_wbs)]
@@ -5726,8 +5804,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma eclocktest ntsctest p96swap p96ptr loadrecords macchipset montest chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

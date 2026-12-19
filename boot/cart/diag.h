@@ -156,6 +156,9 @@ enum dx_id {
 	D_RENDER_CUR,
 	/* chip.c: Agnus, 0 PAL, 1 NTSC (vecs.c agnus_live; a program record's "Agnus") */
 	D_NTSC,
+	/* adb.c: ADB transactions given up because no interrupt came (ADB_WAIT); development builds: 1 or 2 makes the next
+	 * interrupt in A_SENDING or A_READING one that did not come (bench/adbtest) */
+	D_ADB_LOST, D_ADB_DROP,
 	D_COUNT
 };
 /* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the

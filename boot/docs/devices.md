@@ -15,6 +15,11 @@ Command-Control-L loads it, Command-Control-Shift-1 to -4 saves it into a file o
 Command-Control-1 to -4 loads it from there (cartridge.md "Save states"); the J, O, S, L or digit press and its release
 do not reach the Amiga.
 
+An ADB transaction goes on only with VIA1's shift register interrupt. One that gets none for 64 ticks (16.3 ms) is
+given up and the polling starts again (cart/adb.c ADB_WAIT; the longest real Talk takes 11.2 ms); keys and buttons held
+stay as they are, what the transaction carried is lost. `HWProbe CART` shows the count, "Transactions given up (no
+interrupt)"; in qemu it stays 0 (test adblost makes one on purpose).
+
 ## SCSI block transfers (macscsi.device)
 
 macscsi.device moves block data by blind transfer (cart/scsi.c esp_blind: the 53C96's pseudo-DMA port

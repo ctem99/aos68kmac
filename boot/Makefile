@@ -747,6 +747,17 @@ out/eclocktest: bench/eclocktest.c bench/mkhunk.py stage2.ld out/eclocktest.cmd 
 	$(OBJCOPY) -O binary out/eclocktest.elf out/eclocktest.bin
 	$(PY) bench/mkhunk.py out/eclocktest.bin $@
 .PHONY: eclocktest
+
+# bench/adbtest: an ADB interrupt lost on purpose, then typed lines; run by tests/run.py adblost
+adbtest: out/adbtest
+out/adbtest: CF = -mpcrel -fomit-frame-pointer
+out/adbtest: bench/adbtest.c bench/mkhunk.py stage2.ld out/adbtest.cmd | out
+	$(CCMD) $(DEP) -c bench/adbtest.c -o out/adbtest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/adbtest.elf out/adbtest.o
+	$(CHKBIN) out/adbtest.elf
+	$(OBJCOPY) -O binary out/adbtest.elf out/adbtest.bin
+	$(PY) bench/mkhunk.py out/adbtest.bin $@
+.PHONY: adbtest
 # bench/copdma: copper moves to the blitter and to Paula's audio registers (cart/vecs.c ci_apply); run by tests/run.py copdma
 copdma: out/copdma
 out/copdma: CF = -mpcrel -fomit-frame-pointer

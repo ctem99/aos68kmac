@@ -2424,9 +2424,12 @@ COLD void vecs_init(void)
 	VIA1[vT1LH] = 0;
 	VIA1[vT1CL] = 200;
 	VIA1[vT1CH] = 0;
-	VIA1[vIER] = 0xc0;             /* T1 */
-	adb_init();                    /* starts the first Talk; its SR interrupt is taken once enabled */
-	VIA1[vIER] = 0x84;             /* + shift register (ADB) */
+	/* Starts the first Talk before any VIA1 interrupt is on (this runs in user mode at IPL 0). With T1 on first, a tick
+	 * came inside adb_start, after astate and before the state lines; l6_handler goes by the shift register's flag,
+	 * which qemu's autopoll had set, so adb_sr_int took the command as sent, moved the lines to ST_CMD itself, and
+	 * adb_start's own ST_CMD was then no change: no transfer, no interrupt, ADB dead (seen in qemu under load). */
+	adb_init();
+	VIA1[vIER] = 0xc4;             /* T1, shift register (ADB) */
 	puts_("[vecs] level-6 vector installed, VIA1 T1 running; diagnostics hooks in\n");
 }
 

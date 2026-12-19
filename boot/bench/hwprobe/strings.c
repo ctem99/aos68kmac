@@ -2006,6 +2006,7 @@ const char *const str_tab[S__COUNT] = {
 	[S_DX_S_LINK] = "on the Wi-Fi link", [S_DX_SL_DROP] = "Wi-Fi link: bytes received while unit 0 was closed",
 	[S_DX_RENDER_CUR] = "Render divisor in effect",
 	[S_DX_NTSC] = "Agnus NTSC",
+	[S_DX_ADB_LOST] = "Transactions given up (no interrupt)", [S_DX_ADB_DROP] = "Lost interrupt test (1 sending, 2 reading)",
 	[S_SPM_BEAM] = "hires 4 colours, 640 x 480 on a 525-line beam", [S_SP_R_NOECS] = "no ECS or AGA Agnus (BEAMCON0)",
 	[S_DX_SERLINK] = "Wi-Fi link: on, DaynaPORT ID, frames sent, taken, lost, dropped, not taken, bytes sent, taken, ARP, READs, bus held, failed, peer",
 	[S_DX_CIAFAULTS] = "CIA write faults", [S_DX_CIA_TRAPS] = "Trapped CIA writes by register and site",
@@ -2239,6 +2240,7 @@ const unsigned short dx_label[D_COUNT] = {
 	[D_CIAFAULTS] = S_DX_CIAFAULTS, [D_CIA_TRAPS] = S_DX_CIA_TRAPS,
 	[D_RENDER_CUR] = S_DX_RENDER_CUR,
 	[D_NTSC] = S_DX_NTSC,
+	[D_ADB_LOST] = S_DX_ADB_LOST, [D_ADB_DROP] = S_DX_ADB_DROP,
 };
 
 /* custom register names by offset / 2 (hardware/custom.h) */
