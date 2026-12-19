@@ -181,12 +181,12 @@ static int run_line(char *line, int depth)
 	case K_SOFTWARE: run_set(cmd, set_software, S_SET_SOFTWARE); break;
 	case K_SPEED: {
 		/* bit n: part n (speed.c set_speed) */
-		static const u16 kp[11] = { K_SP_TICK, K_SP_WRITES, K_SP_RENDER, K_SP_MACCARD, K_SP_SCSI, K_SP_PAULA, K_SP_WB, K_SP_VBR0,
-		                            K_SP_FORMS, K_SP_BLIT, K_SP_CPU };
+		static const u16 kp[12] = { K_SP_TICK, K_SP_WRITES, K_SP_RENDER, K_SP_MACCARD, K_SP_SCSI, K_SP_PAULA, K_SP_WB, K_SP_VBR0,
+		                            K_SP_FORMS, K_SP_BLIT, K_SP_CPU, K_SP_MACMODE };
 		int j, k;
 		for (j = 0; j < np; j++) {
-			for (k = 0; k < 11 && !sieq(pos[j], T(kp[k])); k++) ;
-			if (k == 11) { P(S_BADARG, tok[0], pos[j]); return 5; }
+			for (k = 0; k < 12 && !sieq(pos[j], T(kp[k])); k++) ;
+			if (k == 12) { P(S_BADARG, tok[0], pos[j]); return 5; }
 			O.speed_parts |= 1u << k;
 		}
 		/* the text held while the set measures (rt.c rep_hold); without memory for it, written as it comes */

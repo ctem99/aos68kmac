@@ -277,12 +277,12 @@ p96:
 	$(SCAN) $(O)/p96/Mac.card
 .PHONY: p96
 
-# monitor/macchipset.c: the chip set's monitor driver with one mode of the Mac display's size (DEVS:Monitors/MacChipset;
+# monitor/macchipset.c: the chip set's monitor driver with modes of the Mac displays' sizes (DEVS:Monitors/MacChipset;
 # docs/cartridge.md "The Mac display's own monitor driver"); NDK v40 headers, one HUNK_CODE with RELOC32
 # (p96/elf2hunk.py); install: monitor/install.py <hdf>
 macchipset: $(O)/MacChipset
 $(O)/MacChipset: CF = $(BMFLAGS) -fno-auto-inc-dec
-$(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/MacChipset.cmd | $(O)
+$(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/MacChipset.cmd | $(O)
 	$(CCMD) $(DEP) -c monitor/macchipset.c -o $(O)/macchipset.o
 	$(LD) -q -T bench/hwprobe/hwprobe.ld -o $(O)/macchipset.elf $(O)/macchipset.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) $(O)/macchipset.elf
@@ -697,7 +697,7 @@ out/dispauto: bench/dispauto.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk
 # its size, the VERTB rate; run by tests/run.py macmonitor
 montest: out/montest
 out/montest: CF = $(BMFLAGS) -fno-auto-inc-dec
-out/montest: bench/montest.c monitor/macchipset.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/montest.cmd | out
+out/montest: bench/montest.c monitor/macchipset.h p96/macmodes.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/montest.cmd | out
 	$(CCMD) $(DEP) -c bench/montest.c -o out/montest.o
 	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/montest.elf out/montest.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) out/montest.elf

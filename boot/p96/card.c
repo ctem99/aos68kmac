@@ -23,6 +23,7 @@
 #define M16_DEFINE
 #include "../move16.h"
 #include "../vsprite.h"
+#include "macmodes.h"                    /* the Mac displays' sizes and timings */
 
 extern void cb_SetSwitch(void), cb_SetColorArray(void), cb_SetGC(void), cb_SetPanning(void), cb_CalcBPR(void),
 	cb_CalcMem(void), cb_GetCompat(void), cb_ResolvePC(void), cb_GetPC(void), cb_nop(void), cb_zero(void),
@@ -120,25 +121,13 @@ static void put_dec(char **p, u32 v)
 	while (n) *(*p)++ = t[--n];
 }
 
-/* Apple's video timings (Apple Display Video Timing; Linux drivers/video/fbdev/macmodes.c):
- * pixel clock, horizontal active/front porch/sync/back porch, vertical the same. 640x480 is the
- * 13" RGB / 12" mode the Quadra 800's DAFB runs: 30.24 MHz, 864 x 525, 35.0 kHz, 66.67 Hz. */
-static const struct { u16 w, h, hfp, hs, hbp, vfp, vs, vbp; u32 pclk; } mac_modes[] = {
-	{  512, 384, 16,  32,  80, 1, 3, 19,  15667200 },   /* 12" monochrome/RGB, 60.15 Hz */
-	{  640, 480, 64,  64,  96, 3, 3, 39,  30240000 },   /* 13"/14" RGB, 66.67 Hz */
-	{  640, 870, 32,  80,  80, 3, 3, 42,  57283200 },   /* 15" portrait, 75.08 Hz */
-	{  800, 600, 40, 128,  88, 1, 4, 23,  40000000 },   /* SVGA (VESA), 60.32 Hz */
-	{  832, 624, 32,  64, 224, 1, 3, 39,  57283200 },   /* 16" RGB, 74.55 Hz */
-	{ 1024, 768, 32,  96, 176, 3, 3, 30,  80000000 },   /* 19" RGB, 74.93 Hz */
-	{ 1152, 870, 32, 128, 144, 3, 3, 39, 100000000 },   /* 21" RGB, 75.06 Hz */
-};
 u32 card_pclk = 30240000;                /* card.S ResolvePixelClock / GetPixelClock */
 static void mac_timing(struct ModeInfo *m, u32 w, u32 h)
 {
 	u32 i, ht, vt, hfp, hs, vfp, vs, pclk;
-	for (i = 0; i < sizeof mac_modes / sizeof mac_modes[0]; i++)
+	for (i = 0; i < (u32)MAC_MODES; i++)
 		if (mac_modes[i].w == w && mac_modes[i].h == h) break;
-	if (i < sizeof mac_modes / sizeof mac_modes[0]) {
+	if (i < (u32)MAC_MODES) {
 		hfp = mac_modes[i].hfp; hs = mac_modes[i].hs; vfp = mac_modes[i].vfp; vs = mac_modes[i].vs;
 		ht = w + hfp + hs + mac_modes[i].hbp; vt = h + vfp + vs + mac_modes[i].vbp; pclk = mac_modes[i].pclk;
 	} else {                             /* another size (qemu -g): the 640x480 proportions, 66.67 Hz */
