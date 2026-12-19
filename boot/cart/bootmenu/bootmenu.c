@@ -1998,11 +1998,11 @@ char  sum[AUTO_TEXT];
     ng.ng_GadgetID   = HW_MEMOPT_ID;
     ourGad[1] = NULL;
     gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-    ng.ng_TopEdge    = 80;
+    ng.ng_TopEdge    = 76;
     ng.ng_GadgetText = MSG_HW_FLOPPY;
     ng.ng_GadgetID   = FD_HW_ID;
     gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-    ng.ng_TopEdge    = 99;
+    ng.ng_TopEdge    = 91;
     ng.ng_GadgetText = MSG_HW_HDISK;
     ng.ng_GadgetID   = HD_HW_ID;
     gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
@@ -2057,11 +2057,12 @@ char  sum[AUTO_TEXT];
     /* Display Updates: the Amiga display drawn onto the Mac screen every frame or every second frame
      * (the cartridge's render divisor, HWINFO[14]; analysis/gap-plan.md G7), Automatic by the render time
      * (UPD_AUTO, cart/vecs.c render_cur; analysis/possibilities.md CN11); the program's frames stay 50 Hz */
+    PutText(gd,MSG_HW_UPDATES,30,112,-1,2);    /* at the left of its row: Agnus is at the right */
     ng.ng_LeftEdge   = 30;
     ng.ng_TopEdge    = 124;
     ng.ng_Width      = 330;
-    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
-    ng.ng_GadgetText = MSG_HW_UPDATES;
+    ng.ng_Flags      = 0;
+    ng.ng_GadgetText = NULL;
     ng.ng_GadgetID   = HW_UPDATES_ID;
     ourGad[5] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
                                       GTCY_Labels,     AutoLabels(updAuto,updLabels,MSG_HW_BYTIME,autoText[9]),
@@ -2069,8 +2070,8 @@ char  sum[AUTO_TEXT];
                                       TAG_DONE);
 
     /* Agnus: PAL or NTSC, the Agnus id and the crystal's clocks (HWINFO[17] bit 2; cart/vecs.c agnus_live) */
-    ng.ng_LeftEdge   = 200;
-    ng.ng_TopEdge    = 96;
+    ng.ng_LeftEdge   = 210;
+    ng.ng_TopEdge    = 107;
     ng.ng_Width      = 150;
     ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
     ng.ng_GadgetText = MSG_HW_AGNUS;

@@ -624,7 +624,7 @@ def t_menu(args, d):
         time.sleep(0.5)
         # Agnus (a cycle gadget): Automatic (PAL) -> PAL -> NTSC
         for i in range(2):
-            check(q.click(275, 193, shot), 'Not clicked: Agnus')
+            check(q.click(275, 215, shot), 'Not clicked: Agnus')
             time.sleep(0.5)
         q.screendump(os.path.join(d, 'hardware.ppm'))
         # Memory Options (64 MB: Automatic, Maximum 57.75 MB, tiers 16 MB and 8 MB); Picasso96 Disabled and
@@ -4671,7 +4671,7 @@ def t_hdf(args, d):
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
         time.sleep(1)
-        check(q.click(284, 204, shot), 'Not clicked: Hard Disk Options...')
+        check(q.click(284, 183, shot), 'Not clicked: Hard Disk Options...')
         time.sleep(2)
         for k, (y, row, name) in enumerate(((92, 69, 'boot.hdf'), (128, 84, 'rdb.hdf'), (164, 100, 'mac.hdf'))):
             n = len(q.log())
@@ -4989,7 +4989,7 @@ def t_sysfolder(args, d):
         def pick(name, clicks):
             check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
             time.sleep(1)
-            check(q.click(284, 204, shot), 'Not clicked: Hard Disk Options...')
+            check(q.click(284, 183, shot), 'Not clicked: Hard Disk Options...')
             time.sleep(2)
             n = len(q.log())
             for _ in range(clicks):
@@ -5159,7 +5159,7 @@ def t_macfolder(args, d):
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
         time.sleep(1)
-        check(q.click(284, 204, shot), 'Not clicked: Hard Disk Options...')
+        check(q.click(284, 183, shot), 'Not clicked: Hard Disk Options...')
         time.sleep(2)
         n = len(q.log())
         check(q.click(260, 284, shot), 'Not clicked: System Folder cycle (Folder...)')
