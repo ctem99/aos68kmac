@@ -451,6 +451,37 @@ rate is computed from them with the port's colour clock (cart/vecs.c beam_set), 
   _A2024vbasm), and the A2024 monitor puts them together. The port has no such part: the Mac screen shows the coded panels one
   after the other.
 
+### The Mac display's own monitor driver
+
+DEVS:Monitors/MacChipset (monitor/macchipset.c, `make macchipset`; `python3 -I monitor/install.py <hdf>` puts it on a volume,
+with `--workbench WxH` the Workbench on its mode; no image gets it by itself) adds one mode to the display database: the size
+of the running Mac mode, drawn by the chip set. It is built from the 3.1 sources' way ([V40] workbench/monitors addmonitor.c,
+makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIGN.md D3). The suite's test macmonitor runs it (tests.md).
+
+- The mode: display ID $4D009024 (macchipset.h), "MacChipset:640x480" (the size of the Mac mode), 35 ns pixels, not interlaced,
+  8 planes on AGA, 2 on ECS; on OCS it is marked not available (DI_AVAIL_NOCHIPS; OpenScreen gives OSERR_NOCHIPS). A
+  Picasso96 mode has the same size, faster ("Mac:640x480"): this one is for programs that need the chip set.
+- The size comes from RTGINFO[3] and [4] (cart/vecs.c) when the driver runs, in S:Startup-Sequence; where no extension runs, or
+  a monitor has the name or the number already, nothing is added.
+- The totals: TOTCLKS = the first fetch's end ($28 with BUG_ALICE_LHS_PROG, $20 on AGA after VGAOnly, $1D on ECS) + the width
+  counted up to the next 64 pixels / 8 + 1; TOTROWS = 25 + the height (Multiscan's first row). At 640 x 480 they are
+  Multiscan's own (121, 505). A fetch cycle brings 64 pixels at 35 ns ([V40] kickstart/graphics/c/buildvp.c
+  CalcDataFetch), and one that would end past the line is cut off: with 800 counted as 800 DDFSTOP would lose the cycle that
+  scrolling needs. HTOTAL has 8 bits, VTOTAL 11: 1152 x 870, Mac.card's largest, needs 185 and 895.
+- The beam and VERTB (measured over 5 s of E-clock in qemu -icount, as computed by beam_set within 1 %):
+
+| Mac mode | Chip set | Beam (lines x colour clocks) | VERTB Hz |
+|---|---|---|---|
+| 640 x 480 | AGA | 506 x 122 | 57.6 |
+| 640 x 480 | ECS | 506 x 111 | 63.3 |
+| 800 x 600 | AGA | 626 x 146 | 38.9 |
+| 1152 x 870 | AGA | 896 x 186 | 21.3 |
+
+  The colour clock is the Amiga's, so a larger mode has a lower rate, and with it the programs' frames; the Mac display's own
+  rate does not change.
+- Graphics takes such totals as they are: MakeVPort's result is 0 at all three sizes, DDFSTRT/DDFSTOP $20/$70, $20/$88 and $20/$B0,
+  DIWSTRT to DIWSTOP the width and the height (the stops' high bits in DIWHIGH), and the Mac screen shows the screen 1:1.
+
 ### Line-A sites
 
 A custom-register write can be made a Line-A site (cart/cart.S aline_hook, cart/vbr.c
