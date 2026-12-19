@@ -93,7 +93,7 @@ static const char *const str[S_COUNT] = {
 	[S_VOLNAME] = "Na_me:",
 	[S_SIZE] = "Si_ze (MB):",
 	[S_OK] = "Continue",
-	[S_H_START] = "Install",
+	[S_H_START] = "The kind of installation",
 	[S_H_DISKS] = "Hard Drives: those marked are partitioned anew, all others are kept",
 	[S_H_PARTS] = "Partitions: name, size and contents; the mark is the boot partition",
 	[S_H_COMPAT] = "Compatibility: additions for this Mac (* recommended)",
@@ -387,6 +387,8 @@ static void fmt(char *buf, const char *f, const u32 *args)
 static u32 slen(const char *s) { u32 n = 0; while (s[n]) n++; return n; }
 static void scpy(char *d, const char *s, u32 max) { u32 i = 0; while (s[i] && i + 1 < max) { d[i] = s[i]; i++; } d[i] = 0; }
 static void zero(void *p, u32 n) { u8 *b = p; while (n--) *b++ = 0; }
+/* the compiler's calls for structures */
+void *memcpy(void *to, const void *from, unsigned long n) { u8 *d = to; const u8 *s = from; while (n--) *d++ = *s++; return to; }
 static char low(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
 static int same(const char *a, const char *b) { while (*a && low(*a) == low(*b)) a++, b++; return !*a && !*b; }
 static void cat(char *d, const char *s, u32 max) { u32 n = slen(d); scpy(d + n, s, max - n); }
@@ -1113,24 +1115,31 @@ static void whole_disk(int d)
 	} while (again);
 	for (k = 0; k < npart; k++) if (pt[k].disk == d && !pt[k].mb) { pt[k].mb = (left + n - 1) / n; left -= pt[k].mb; n--; }
 }
-/* the sizes of a disk made right: those too small grown to the smallest size, what is missing for that taken from the others */
+static int sel = -1;
+/* the sizes of a drive made right: those too small grown to the smallest size; what is too much taken from the partition that the
+ * page names (wrong), then from Work, then from the others */
+static u32 give_up(int k, u32 over)
+{
+	u32 least = smallest_mb(&pt[k]), has = pt[k].mb > least ? pt[k].mb - least : 0;
+	if (has > over) has = over;
+	pt[k].mb -= has;
+	return over - has;
+}
 static void fit_sizes(int d)
 {
-	u32 sum = 0, least = 0, room = room_mb(d), over, spare;
-	int k;
+	u32 sum = 0, room = room_mb(d), over;
+	int k, pass, named = -1;
 	for (k = 0; k < npart; k++) if (pt[k].disk == d) {
 		u32 m = smallest_mb(&pt[k]);
 		if (pt[k].mb < m) { pt[k].mb = m; dk[d].own = 1; }
-		sum += pt[k].mb; least += m;
+		sum += pt[k].mb;
+		named = k;
 	}
 	if (sum <= room) return;
+	if (sel >= 0 && sel < npart && pt[sel].disk == d) named = sel;
 	dk[d].own = 1;
-	over = least > room ? sum - least : sum - room; spare = sum - least;
-	for (k = 0; k < npart && spare; k++) if (pt[k].disk == d) {
-		u32 has = pt[k].mb - smallest_mb(&pt[k]), off = (over * has + spare - 1) / spare;
-		if (off > over) off = over;
-		pt[k].mb -= off; over -= off; spare -= has;
-	}
+	over = give_up(named, sum - room);
+	for (pass = 0; pass < 2; pass++) for (k = npart - 1; k >= 0 && over; k--) if (pt[k].disk == d && (pt[k].sys < 0) == !pass) over = give_up(k, over);
 }
 
 /* a drive that is to be partitioned anew, as Commodore's HDSetup does it: a Workbench partition with the first release of the CD, when
@@ -1170,7 +1179,6 @@ static int new_part(int d)
 
 /* what is wrong with a volume, as text (why) with a number; 0: nothing. sel: the volume selected, which has the message when
  * all of a disk together are too large */
-static int sel = -1;
 static int wrong(int k, u32 *a)
 {
 	const struct part *p = &pt[k];
