@@ -154,7 +154,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              with two releases, Work partitions, extras of their own and START, a fourth disk untouched; twelve Workbench
              partitions on two disks; a damaged Mac Boot, a size too small and an unknown extra refused
   cdgui      rom: a CD with two releases without the S:User-Startup line: the installer's window from WBStartup, its pages Hard
-             Drives, Partitions, Compatibility and Summary and the result (screens against tests/ref/cdgui, _partitions,
+             Drives, Partitions, Compatibility and Summary and the result (screens against tests/ref/cdgui, _drives, _partitions,
              _compat, _summary, _done): sizes refused and corrected, an edge dragged, essential extras, the states of
              AmiTCP, the second release as boot partition, a write error, then installed in the same window with a bar that
              grows, a third disk untouched; the CD again: Add Compatibility to one partition (tests/ref/cdgui_add); the disk
@@ -5965,6 +5965,12 @@ def ex_host(img, keys):
         if k in EX_HOST: sh([VENV_PY, '-I', os.path.join(BOOT, *EX_HOST[k].split('/')), img])
 
 
+def mac_writes(img):
+    """the mount entries of the Mac volumes with the option WRITE, as the installer sets them on the Workbench partitions installed with a
+    Mac volume"""
+    sh([VENV_PY, '-I', os.path.join(BOOT, 'cdfs', 'install.py'), img, '--write'])
+
+
 def ex_differ(what, got, want):
     """the volume an InstallExtras run left against the one wanted: the same files, contents and protection bits (the
     archive bit, 16, aside), and drawers"""
@@ -6462,12 +6468,182 @@ def bar_width(img, y):
     return sum(p[2] > 150 and p[0] < 130 for p in row)
 
 
+MACOS753 = os.environ.get('MACOS753', '/Volumes/osport/resources/os/hddump/macos/System-7.5.3/System753_0.img')      # a bootable HFS volume
+
+
+def hfs_part(tgt, out, nth=0):
+    """the nth Apple_HFS partition of a disk as the volume image out"""
+    start, count = apm_partition(tgt, b'Apple_HFS', nth)
+    with open(tgt, 'rb') as t, open(out, 'wb') as v:
+        t.seek(start * 512)
+        left = count * 512
+        while left: b = t.read(min(left, 1 << 22)); v.write(b); left -= len(b)
+    return out
+
+
+def mac_volume(tgt, out, nth, name, mb):
+    """the nth Apple_HFS partition of a disk is an empty HFS volume of that name and size that fsck_hfs finds clean, with empty boot
+    blocks"""
+    v = hfs_part(tgt, out, nth)
+    check(os.path.getsize(v) == mb << 20, 'Not %d MB: the Mac volume %s (%d bytes)' % (mb, name, os.path.getsize(v)))
+    said = fsck_hfs(v)
+    check(said == 'fsck_hfs clean', 'Not checked: the new Mac volume %s (%s)' % (name, said))
+    with open(v, 'rb') as f: check(not any(f.read(1024)), 'Not empty: the boot blocks of the Mac volume %s' % name)
+    env = dict(os.environ, HOME=os.path.dirname(out))
+    vol = sh(['hmount', v], env=env); ls = sh(['hls', '-a'], env=env); sh(['humount'], env=env)
+    check('"%s"' % name in vol and not ls.strip(), 'Not an empty volume "%s": %s %s' % (name, vol.strip()[:80], ls[:80]))
+    os.remove(v)
+
+
+def mac_disk(out, volume):
+    """a disk with the port's Mac disk driver and the HFS volume image as its one partition, from which a Mac starts"""
+    sys.path.insert(0, BOOT)
+    import mkimage as MK
+    n, drv = os.path.getsize(volume) // 512, MK.rd(os.path.join(OUT, 'macdrv.bin'))
+    with open(out, 'wb') as f:
+        f.write(MK.ddm(2048 + n, dd_size=(len(drv) + 511) // 512)); f.write(MK.pm_entry(1, 63, b'Apple', b'Apple_partition_map', 0x37, 3))
+        f.write(MK.driver_entry(drv, 3)); f.write(MK.pm_entry(2048, n, b'MacOS', b'Apple_HFS', 0xB7, 3))
+        f.seek(MK.DRV_START * 512); f.write(drv)
+        f.seek(2048 * 512)
+        with open(volume, 'rb') as v: shutil.copyfileobj(v, f, 1 << 22)
+    return out
+
+
+def mac_mounted(q):
+    """the names of the volumes that the Mac OS running has mounted: its volume control blocks (Inside Macintosh: Files,
+    "Volume Control Blocks": VCBQHdr at $356, qLink at +0, vcbVN at +44)"""
+    def mem(at, n):
+        got = ' '.join(l.split(':', 1)[1] for l in q.mon.cmd('x /%dxb 0x%x' % (n, at)).splitlines() if ':' in l)
+        return bytes(int(v, 16) for v in re.findall(r'0x([0-9a-f]{2})\b', got)).ljust(n, b'\0')
+    at, names = struct.unpack('>I', mem(0x358, 4))[0], []
+    while at and at < Q.MEM << 20 and len(names) < 20:
+        b = mem(at, 72)
+        names.append(b[45:45 + min(b[44], 27)].decode('mac_roman'))
+        at = struct.unpack('>I', b[:4])[0]
+    return names
+
+
+def t_cdformat(args, d):
+    """Mac volumes and the Shell form FORMAT of the install CD's installer, on disks that held other data. From the CD: five FORMAT
+    lines that are refused with 20 (a name that Mac OS cannot have, one too long, a kind that is not there, a size too small, a
+    drive that is not there); Workbench 3.1, Work and a Mac volume on ID 0; FORMAT AS=MAC on ID 1: the partition map and the Mac disk driver alone,
+    its volume from 1 MB on; FORMAT AS=AMIGA with a SIZE on ID 4; the disk at ID 2 as it was. The new Mac volumes: fsck_hfs clean,
+    empty, named. The disk at ID 0 then starts its Workbench, which writes the files of C: to both Mac volumes and the AmigaDOS ones, and
+    reads them back: equal, also on the host (hfsutils). Mac OS 7.5.3 (MACOS753) from a disk with the port's driver mounts both.
+    In another run, the install system on a hard disk: FORMAT refuses with the reason a drive with blocks of 1024 bytes, one smaller than
+    32 MB, a write-protected one, one whose reads fail and the one with the running Workbench; nothing is written to any of them"""
+    check(os.path.exists(MACOS753), 'Not found: the Mac OS 7.5.3 volume %s (MACOS753)' % MACOS753)
+    clean = ex_clean(d)
+    sub = lambda n: os.path.join(d, n)
+
+    def formats():
+        d2 = sub('formats')
+        os.makedirs(d2, exist_ok=True)
+        data, kept, four = [os.path.join(d2, n + '.hda') for n in ('data', 'kept', 'four')]
+        for p in (data, four): random_disk(p, 256)
+        was = random_disk(kept, 64)
+        refused = (('FORMAT=1 AS=MAC NAME="a:b"', 'Not formatted: a:b (":" or "/" in the name)'),
+                   ('FORMAT=1 AS=MAC NAME=abcdefghijklmnopqrstuvwxyz12', '(name longer than 27 characters)'),
+                   ('FORMAT=1 AS=DOS NAME=Data', 'Not formatted: ID 1 (FORMAT, AS, NAME or SIZE not understood)'),
+                   ('FORMAT=1 AS=MAC NAME=Data SIZE=1', 'Not formatted: Data (Size below 2 MB)'),
+                   ('FORMAT=5 AS=MAC NAME=Data', 'Not formatted: ID 5 (hard drive not found)'))
+        tgt, _, r = cd_shell(args, d2, clean, [a for a, _ in refused] + ['DISK=0 SYSTEMS=1,0,M SIZES=120,40,60 EXTRAS=NONE', 'FORMAT=1 AS=MAC NAME="Mac Data"',
+                                                                           'FORMAT=4 AS=AMIGA NAME=Amiga SIZE=64'], fill=32, disks=((1, data), (2, kept), (4, four)))
+        for (a, text), (rc, out) in zip(refused, r): check(rc == 20 and text in out, 'Not refused: %s (%d, %s)' % (a, rc, out.strip()[-200:]))
+        for what, (rc, out) in zip(('Workbench, Work and Mac', 'FORMAT AS=MAC', 'FORMAT AS=AMIGA'), r[len(refused):]):
+            check(rc == 0, 'Not made: %s (%d, %s)' % (what, rc, out.strip()[-300:]))
+        check('Mac Data: formatted, empty. The Mac volume can be used after the restart.' in r[-2][1], 'Not said: the restart (%s)' % r[-2][1].strip()[-200:])
+        check(file_sum(kept) == was, 'Not left alone: the disk at ID 2')
+        mac_part_same(tgt)
+        with open(data, 'rb') as f: head = f.read(1 << 20)
+        with open(os.path.join(OUT, 'macdrv.bin'), 'rb') as f: drv = f.read()
+        check(head[64 * 512:64 * 512 + len(drv)] == drv and not any(head[96 * 512:]), 'Not the driver alone before 1 MB: the disk with a Mac volume only')
+        types = [head[k * 512 + 48:k * 512 + 80].split(b'\0')[0].decode() for k in range(1, 63) if head[k * 512:k * 512 + 2] == b'PM']
+        check(types == ['Apple_partition_map', 'Apple_Driver', 'Apple_HFS'], 'Not the map of a disk with a Mac volume only: %s' % types)
+        check(apm_partition(data, b'Apple_HFS') == (2048, 255 * 2048), 'Not from 1 MB to the end: the volume of FORMAT without SIZE %s' % (apm_partition(data, b'Apple_HFS'),))
+        mac_volume(tgt, sub('v.hfs'), 1, 'Mac', 60); mac_volume(data, sub('v.hfs'), 0, 'Mac Data', 255)
+        work_empty('Work', tgt, sub('work.hdf'), 1, 'Work'); work_empty('the disk at ID 4', four, sub('work.hdf'), 0, 'Amiga')
+        check(apm_partition(four, b'AOS31_FFS')[1] == 64 * 2048, 'Not 64 MB: the volume of FORMAT with SIZE')
+        # AmigaOS
+        vol = first_volume(tgt, sub('wb.hdf'))
+        places = ('Mac', 'Mac Data', 'Work', 'Amiga')
+        script = ['Wait 5'] + [l for k, n in enumerate(places) for l in ('MakeDir "%s:Dir"' % n, 'Copy SYS:C "%s:Dir" ALL CLONE QUIET' % n, 'Copy "%s:Dir" SYS:back%d ALL CLONE QUIET' % (n, k))]
+        ex_change(vol, [['S/User-Startup', ''.join(l + '\n' for l in ['FailAt 30'] + script + ['Wait 5', 'Echo >SER: "volumes done"', 'Wait 3600']), 0]])
+        first_volume(tgt, vol, back=True)
+        chip_block(tgt)
+        with Q.Qemu('cdformat-amiga', sub('amiga'), scsi(0, tgt, snapshot=False) + scsi(1, data, snapshot=False) + scsi(4, four, snapshot=False)) as q:
+            done = q.wait_log(r'volumes done', 400, ch='A')
+            if not done: q.screendump(sub('amiga.ppm'))
+            check(done, 'Not ended: the copies to the volumes (no "volumes done")')
+            time.sleep(5)
+            no_bad(q)
+        got = ex_list(first_volume(tgt, vol))['files']
+        files = {p[2:]: f[0] for p, f in got.items() if p.startswith('c/')}
+        for k, n in enumerate(places):
+            back = {p[6:]: f[0] for p, f in got.items() if p.startswith('back%d/' % k)}
+            check(files and back == files, 'Not equal after the copy to %s: and back: %d of %d files' % (n, len(back), len(files)))
+        notes, env = [], dict(os.environ, HOME=d)
+        for p, nth, n in ((tgt, 1, 'Mac'), (data, 0, 'Mac Data')):
+            v = hfs_part(p, sub('v.hfs'), nth)
+            notes.append(fsck_hfs(v))
+            sh(['hmount', v], env=env); sh(['hcopy', '-r', ':Dir:Copy', sub('Copy')], env=env); sh(['humount'], env=env)
+            check(file_sum(sub('Copy')) == files['copy'], 'Not as written: Dir/Copy on %s, read with hfsutils' % n)
+        # Mac OS
+        boot = mac_disk(sub('macos.hda'), MACOS753)
+        with Q.Qemu('cdformat-mac', sub('mac'), scsi(0, boot) + scsi(1, tgt) + scsi(2, data) + scsi(4, four)) as q:
+            names, end, k = [], time.time() + 300, 0
+            while time.time() < end and q.alive() and not {'Mac', 'Mac Data'} <= set(names):
+                time.sleep(3); k += 1
+                names = mac_mounted(q)
+                if names and k % 4 == 0: q.sendkey('ret')         # its messages about the machine
+            time.sleep(5)
+            q.screendump(sub('mac.ppm'))
+        os.remove(boot)
+        check({'Mac', 'Mac Data'} <= set(names), 'Not mounted by Mac OS: the Mac volumes (mounted: %s)' % ', '.join(names))
+        return len(files), sorted(set(notes)), names
+
+    def unusable():
+        d2 = sub('unusable')
+        cd = make_cd(args, d2, system=clean)
+        hdf = first_volume(cd, os.path.join(d2, 'install.hdf'))
+        os.remove(cd)
+        disks = {n: os.path.join(d2, n + '.hda') for n in ('block', 'small', 'protected', 'unread', 'good')}
+        was = {n: random_disk(p, 16 if n == 'small' else 64) for n, p in disks.items()}
+        with open(os.path.join(d2, 'faults.conf'), 'w') as f: f.write('[inject-error]\nevent = "none"\niotype = "read"\nerrno = "5"\n')
+        want = ((1, 'holds the running Workbench'), (2, 'blocks of 1024 bytes, not 512'), (3, 'smaller than 32 MB'), (4, 'write-protected'), (5, 'not readable'))
+        lines = ['FORMAT=%d AS=%s NAME=Data' % (i, ('MAC', 'AMIGA')[i & 1]) for i, _ in want] + ['DISK=2 SYSTEMS=M']
+        script = ['FailAt 30', 'MakeDir SYS:out'] + [l for n, a in enumerate(lines) for l in ('SYS:Install/Install >SYS:out/%d %s' % (n, a), 'Echo >SYS:out/%d.rc "$RC"' % n)]
+        ex_change(hdf, [['S/User-Startup', ''.join(l + '\n' for l in script + ['HWProbe ECHO refused', 'Wait 3600']), 0]])
+        a = bench_args(hdf)[:4] + scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + scsi(2, disks['block'], snapshot=False) + scsi(3, disks['small'], snapshot=False)
+        a[a.index('scsi-hd,scsi-id=2,drive=hd2')] += ',logical_block_size=1024,physical_block_size=1024'
+        a += ['-device', 'scsi-hd,scsi-id=4,drive=hd4', '-drive', 'if=none,id=hd4,file=%s,format=raw,readonly=on' % disks['protected']]
+        a += ['-device', 'scsi-hd,scsi-id=5,drive=hd5', '-drive', 'if=none,id=hd5,file=blkdebug:%s:%s,format=raw' % (os.path.join(d2, 'faults.conf'), disks['unread'])]
+        with Q.Qemu('cdformat-unusable', d2, a + scsi(6, disks['good'], snapshot=False), bios=False, console='A') as q:
+            done = q.wait_log(r'refused', 300)
+            if not done: q.screendump(os.path.join(d2, 'screen.ppm'))
+            check(done, 'Not ended: the refused FORMAT lines')
+            time.sleep(5)
+            no_bad(q)
+        sh([XDF, hdf, 'read', 'out', d2])
+        for n, (i, why) in enumerate(want + ((2, want[1][1]),)):
+            with open(os.path.join(d2, 'out', '%d.rc' % n)) as f: rc = int(f.read())
+            out = latin(os.path.join(d2, 'out', str(n)))
+            check(rc == 20 and 'Not %s: ID %d (%s)' % ('formatted' if n < len(want) else 'installed', i, why) in out, 'Not refused: %s (%d, %s)' % (lines[n], rc, out.strip()[-200:]))
+        for n, p in disks.items(): check(file_sum(p) == was[n], 'Not left alone: the disk %s' % n)
+        return len(want)
+    (files, notes, names), n = side_by_side([formats, unusable])
+    return ('Workbench, Work and Mac on one disk, FORMAT AS=MAC and AS=AMIGA on others, all with other data before: the new Mac volumes fsck_hfs clean; %d files written by AmigaOS '
+            'to each of the four volumes and read back equal (%s); mounted by Mac OS 7.5.3: %s; a kept disk untouched; %d drives that cannot be used refused with the reason'
+            % (files, ', '.join(notes), ', '.join(names), n))
+
+
 def t_cdgui(args, d):
-    """the install CD at SCSI ID 3 with empty disks at ID 0 and 1 and one with data at ID 2, its two releases Workbench 3.1 made from
+    """the install CD at SCSI ID 3 with empty disks at ID 0 and 1, one with data at ID 2 and one of 16 MB at ID 4, its two releases Workbench 3.1 made from
     its disks, with a .backdrop (cd_clean), the second one (cd_second) under the title OS 3.9: Workbench of the install system starts
     the installer from WBStartup and shows no icon of that .backdrop. Its window, by keys but for what is named:
-    Install (tests/ref/cdgui). Hard Drives: ID 0 is marked, ID 1 marked too; ID 2 stays kept. Partitions: the proposal, a Workbench
-    partition and Work on ID 0, Work on ID 1; New Partition on ID 0, with OS 3.9. Size 2 MB and 200 MB of the first one: said on the
+    Install (tests/ref/cdgui). Hard Drives: ID 0 is marked, ID 1 marked too; ID 2 stays kept; ID 4 is told as too small and cannot be
+    marked (cdgui_drives). Partitions: the proposal, a Workbench partition and Work on ID 0, Work on ID 1, which is made a Mac volume;
+    New Partition on ID 0, with OS 3.9. Size 2 MB and 200 MB of the first one: said on the
     page, Proceed not to be used, Fit Sizes makes it right, the second time at the cost of Work. Its edge dragged with the mouse: larger, at
     the cost of Work beside it, then smaller, the rest unused. OS 3.9 is made the
     boot partition (cdgui_partitions). Compatibility: the space bar on an essential one and None leave the three essential ones; BlueSCSI
@@ -6476,8 +6652,8 @@ def t_cdgui(args, d):
     Back: no disk is written to. Proceed With Install with the first disk's answer an error to four writes in the Mac part (as many as
     macscsi.device tries): "hard drive with ID 0 not written"; in the same window once more: the bar only grows, in more than four steps;
     the result (Tools named as not installed: that extra is damaged on this CD; cdgui_done). Both Workbench partitions are the CD's
-    with what the host scripts of their extras put on them, the boot partition first, the Work partitions empty, the disk at ID 2 as it
-    was. WHDLoad, an icon that starts it and a line that assigns AmiTCP: are then put on the Workbench partition, and the Mac started again
+    with what the host scripts of their extras put on them and the Mac volumes' mount entries with WRITE, the boot partition first, the
+    Work partition and the Mac volume empty, the disks at ID 2 and 4 as they were. WHDLoad, an icon that starts it and a line that assigns AmiTCP: are then put on the Workbench partition, and the Mac started again
     with the first disk, from which its ROM boots, and the CD: the install system is chosen in the Early Startup Control's Boot Options
     (boot_from). Add Compatibility to that partition: Wi-Fi marked does not bring AmiTCP, whose line names the TCP/IP stack found and
     can be marked; then None and the WHDLoad settings (cdgui_add): they are in effect, the other files are as they were, and so is all
@@ -6486,9 +6662,9 @@ def t_cdgui(args, d):
     cd = make_cd(args, d, system=clean, second=cd_second(d, clean))
     cd_change(cd, *BAD_TOOLS)
     system, second = os.path.join(d, 'system.hdf'), os.path.join(d, 'second.hdf')
-    tgt, one, kept = blank(d, 512), os.path.join(d, 'one.hda'), os.path.join(d, 'kept.hda')
+    tgt, one, kept, small = blank(d, 512), os.path.join(d, 'one.hda'), os.path.join(d, 'kept.hda'), os.path.join(d, 'small.hda')
     with open(one, 'wb') as f: f.truncate(256 << 20)
-    was = random_disk(kept, 64)
+    was, small_was = random_disk(kept, 64), random_disk(small, 16)
     ptr = os.path.join(d, 'pointer.ppm')
     faults = os.path.join(d, 'faults.conf')
     with open(faults, 'w') as f:
@@ -6522,22 +6698,29 @@ def t_cdgui(args, d):
         wait_screen(args, q, d, name, timeout, settle=3)
         return screen_check(args, q, d, name)
 
-    with Q.Qemu('cdgui', d, faulty + scsi(1, one, snapshot=False) + scsi(2, kept, snapshot=False) + cdrom(3, cd)) as q:
+    with Q.Qemu('cdgui', d, faulty + scsi(1, one, snapshot=False) + scsi(2, kept, snapshot=False) + scsi(4, small, snapshot=False) + cdrom(3, cd)) as q:
         check(q.wait_log(r'SetSwitch on', 240), 'Not reached: Workbench of the install system')
         wait_text(q, d, 'Nothing is written before', 240)
         keys('p')                              # taken once the window has read the CD
-        wait_text(q, d, 'Hard drives partitioned anew: 1, kept: 2', 120)
+        wait_text(q, d, 'Hard drives partitioned anew: 1, kept: 3', 120)
         keys('b')
         says('Nothing is written before')
         r = [shot('cdgui')]
         check(not text_at(Q.read_ppm(os.path.join(d, 'cdgui.ppm')), 'NoFas'), 'Shown on the install system: the icon that the .backdrop of the partition on the CD names')
         keys('p', 'down', 'spc')
-        says('Hard drives partitioned anew: 2, kept: 1')
-        keys('up', 'p')
+        says('Hard drives partitioned anew: 2, kept: 2')
+        keys('down', 'down', 'spc')
+        says('Not usable: ID 4 (smaller than 32 MB)')
+        r.append(shot('cdgui_drives'))
+        keys('up')
+        says('Hard drives partitioned anew: 2, kept: 2')
+        keys('up', 'up', 'p')
         says('0 MB unused on ID 0. Boot partition: Workbench', '1 Workbench: 120 MB', '3 Work_2')
-        keys('n', 'right', 'down', 'down')     # Work, then Workbench 3.1, OS 3.9
+        keys('n', 'right', 'down', 'down', 'down')     # Work, then Mac, Workbench 3.1, OS 3.9
         says('3 Workbench3.9: 120 MB')
-        keys('left', 'up', 'up')
+        keys('left', 'down', 'right', 'down')  # the Work partition of ID 1: Mac
+        says('4 Mac: 255 MB, Mac volume, empty')
+        keys('left', 'up', 'up', 'up')
         says('1 Workbench: 120 MB')
         size('2')
         says('1 Workbench: at least ')
@@ -6594,7 +6777,7 @@ def t_cdgui(args, d):
         keys('c')
         says('Nothing is written before')
         keys('p')
-        says('Hard drives partitioned anew: 2, kept: 1')
+        says('Hard drives partitioned anew: 2, kept: 2')
         keys('p')
         says('Boot partition: Workbench3.9')
         keys('p')
@@ -6614,14 +6797,17 @@ def t_cdgui(args, d):
         time.sleep(5)                          # the FFS writes its buffers back
         no_bad(q)
     check(file_sum(kept) == was, 'Not left alone: the disk at ID 2')
+    check(file_sum(small) == small_was, 'Not left alone: the disk at ID 4')
     volume = lambda nth, n: first_volume(tgt, os.path.join(d, n), nth=nth)
     ex_host(second, [k for k in EX_RECOMMENDED if k != 'Tools'])      # Tools: damaged, so nothing of it is on the disk
+    mac_writes(second)
     files2 = ex_differ('the extras of the boot partition', ex_list(volume(0, 'volume2.hdf')), ex_list(second))
     vol = volume(1, 'volume.hdf')
     ex_host(system, ('Monitor', 'MacDisks', 'WiFi'))
+    mac_writes(system)
     files = ex_differ('the extras of the other Workbench partition', ex_list(vol), ex_list(system))
     work_empty('Work', tgt, os.path.join(d, 'work.hdf'), 2, 'Work')
-    work_empty('Work on the second disk', one, os.path.join(d, 'work.hdf'), 0, 'Work_2')
+    mac_volume(one, os.path.join(d, 'mac.hfs'), 0, 'Mac', 255)
     more = ex_whdload(d) + [['S/User-Startup', 'Assign >NIL: AmiTCP: SYS:AmiTCP\n', 64]]
     for v in (vol, system): ex_change(v, more)
     first_volume(tgt, vol, back=True, nth=1)
@@ -6673,7 +6859,7 @@ def t_cdgui(args, d):
     ex_differ('WHDLoad Settings on the installed partition', ex_list(volume(1, 'volume.hdf')), ex_list(system))
     disk_boots('cdgui-disk', os.path.join(d, 'disk'), tgt, says=SECOND)
     return ('pages, summary and result: %s; sizes too small and too large said and corrected, an edge dragged, an essential extra not to be taken off, the states of AmiTCP, '
-            'a write error, then installed in the same window, the bar in %d steps; two disks, a third one untouched; the Workbench partitions (%d and %d files) and then '
+            'a write error, then installed in the same window, the bar in %d steps; two disks, one of them a Mac volume, fsck_hfs clean, a third one and one that is too small untouched; the Workbench partitions (%d and %d files) and then '
             'the WHDLoad settings as the host scripts make them; the boot partition booted from the disk' % (', '.join(r), len(set(bar)) - 1, files2, files))
 
 
@@ -7381,7 +7567,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('cpu', 'bench', t_cpu), ('cpumenu', 'rom', t_cpumenu), ('lib040', 'bench', t_lib040),
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('seriallink', 'rom', t_seriallink), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
-         ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui), ('extras', 'bench', t_extras),
+         ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui), ('cdformat', 'rom', t_cdformat), ('extras', 'bench', t_extras),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
          ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
