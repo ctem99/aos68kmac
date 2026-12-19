@@ -201,18 +201,21 @@ and nothing is written before Proceed With Install on the last one.
   with S/Startup-Sequence on the hard drives (not those of the CD). The second way partitions and formats nothing and goes to
   Compatibility with that partition alone; extras that are there already are put on again, which brings WHDLoad's settings to
   programs installed since.
-- Hard Drives: the disks of macscsi.device units 0-6 with 512-byte blocks: SCSI ID, what is on it (its mounted AmigaDOS
+- Hard Drives: the disks of macscsi.device units 0-6: SCSI ID, what is on it (its mounted AmigaDOS
   volumes, its Mac volumes, "Unused", or what its first blocks show; nothing is written to find out), INQUIRY name, size. Those
   marked are partitioned anew, all others are kept: never written to. At the start the first unused one is marked, else the first one.
+  A disk that cannot be used stays in the list, ghosted, without a mark, with the reason beside its size: "blocks of <n> bytes, not 512",
+  "smaller than 32 MB", "not readable" (no capacity, or its first 4 KB fail), "no medium", "write-protected" (TD_PROTSTATUS, or the WP bit
+  of MODE SENSE(6)), "holds the running Workbench" (the disk of SYS:), "not a hard drive" (SCSI device type 7, optical memory).
 - Partitions: the proposal is Commodore's, a Workbench partition with the CD's first release and Work on the rest; a further drive
   gets Work. A bar shows the drive of the selected partition: the Mac part, its partitions (number, name, size, the part in use), what is
   unused, what lies above 4 GB; a partition's right edge can be dragged, in whole MB: larger takes what is unused, then from the partition beside it, smaller leaves it unused. The list has every partition of all
-  drives with a number that it keeps on all pages; the list beside it sets the Contents of the selected one: Work (empty, for data) or a release of
+  drives with a number that it keeps on all pages; the list beside it sets the Contents of the selected one: Work (empty, for data), Mac (HFS, empty, for data) or a release of
   the CD, as often as wanted. New Partition, Delete Partition, Use Entire Drive (equal parts), Name, Size. A size
-  that is too small or too large is told in its line and below, and Fit Sizes corrects it: what is too much is taken from Work, then from the other partitions, from the selected one last. The mark in the list is the boot partition: it becomes
+  that is too small or too large is told in its line and below, and Fit Sizes corrects it: what is too much is taken from Work and Mac, then from the other partitions, from the selected one last. The mark in the list is the boot partition: it becomes
   the first one of its drive. With several drives that have a Workbench partition the page names the one that is to be the Mac's startup disk.
 - Sizes: a Workbench partition gets twice its files plus 100 MB, in 10 MB steps, at least its files and extras plus 1 % plus 2 MB; Work
-  at least 2 MB. What a release on the CD has already is found by InstallExtras' LIST on its partition there.
+  and Mac at least 2 MB. What a release on the CD has already is found by InstallExtras' LIST on its partition there.
 - Compatibility: on the left the Workbench partitions, "All Workbench Partitions" first when there are more; on the right the extras by
   group. A click on the mark or the space bar changes it for what is selected on the left ("some": chosen for a part of them); All, None and
   Recommended do so for all extras. The essential ones are always chosen and cannot be taken off. An extra brings the one it needs.
@@ -243,7 +246,16 @@ and nothing is written before Proceed With Install on the last one.
   block and its blocks, and in the last long the complement of the sum of the others. A file whose table is
   missing, damaged or does not make up that length is refused before anything is written: `Not installed:
   Install (Install/Mac Boot not read)`.
-- Each partition: mounted as INSTn: (MakeDosNode, AddDosNode; the DosEnvec macscsi.device uses at boot),
+- A Mac volume: an Apple_HFS partition (status $B7, as the boot volume's), formatted as HFS by the port's libhfs (amiga/machfs.c:
+  hfs_format, whose writes are gathered to 64 KB a command; about 1/64 of the volume is written, its two trees), name in Mac
+  Roman, at most 27 characters. It can stand beside Workbench and Work on one drive. A drive with Mac volumes only does not boot:
+  it gets the partition map and the Mac disk driver without the rest of the Mac part, and its volumes start at 1 MB.
+- Mac OS mounts each of these volumes through the driver of the drive (loader.md "Disk driver"), and the port's boot volume "AmigaOS" with them.
+- AmigaOS has a Mac volume after a restart only, since macscsi.device looks for them when the port starts; the window, the summary and
+  the result say so. The first four Mac volumes (those of the drive that the Mac started from, then by SCSI ID; boot volumes of the port
+  counted) are MAC0: to MAC3: (cd-hfs.md). On the Workbench partitions installed together with a Mac volume the mount entries MAC0-MAC3 get the option WRITE
+  (`Control = "HFSFIRST WRITE"`), so AmigaOS writes to Mac volumes there; Add Compatibility keeps it. Elsewhere they are read only as before.
+- Each Workbench or Work partition: mounted as INSTn: (MakeDosNode, AddDosNode; the DosEnvec macscsi.device uses at boot),
   formatted (dos.library Format, FFS, the partition's name), then for a Workbench partition
   `Copy <partition on the CD>: TO INSTn: ALL CLONE QUIET` (names, dates, protection bits, comments), then
   backdrop.install renamed to .backdrop where the release has one ("Install CD" above).
@@ -253,17 +265,21 @@ and nothing is written before Proceed With Install on the last one.
   boots (DH0:). The CD is to be removed (or the disk chosen in the Startup Disk control panel) before the
   restart; Restart in the last requester calls ColdReboot.
 - Shell: `Install DISK=<ID>[,<ID>...] SYSTEMS=<list>[/<list>...] [SIZES=<list>[/<list>...]] [EXTRAS=<list>[/<list>...]] [START=<n>] [RESTART]`.
-  SYSTEMS has a list per drive, divided by "/": lines of SYS:Install/Systems (1 = the first), 0 for a Work partition. SIZES: their MB, in
+  SYSTEMS has a list per drive, divided by "/": lines of SYS:Install/Systems (1 = the first), 0 for a Work partition, M for a Mac volume. SIZES: their MB, in
   the same form. EXTRAS: lines of SYS:Install/Extras/List, those they need with them, or ALL, RECOMMENDED (the window's
   choice at the start) or NONE, also when left out; the essential ones are always installed. One list is for every Workbench partition, several, divided by "/", are for one each, in the order of
   SYSTEMS. START: the number in SYSTEMS whose partition is the boot partition; left out, the first Workbench partition of each drive.
   Example: `Install DISK=0,1 SYSTEMS=1,2,0/0 SIZES=120,160,500/900 EXTRAS=RECOMMENDED/NONE START=2`
 - Shell: `Install TO=<device or volume> EXTRAS=<list> [RESTART]`: extras only, on a Workbench partition that is there. A
   volume name that several have is refused; the device name then tells them apart.
+- Shell: `Install FORMAT=<SCSI ID> AS=AMIGA|MAC NAME=<name> [SIZE=<MB>] [RESTART]`: one drive partitioned anew with a single empty
+  volume, Work (AMIGA) or Mac, of SIZE MB, or as large as the drive allows. Not a SCSI low-level format (FORMAT UNIT).
+  Example: `Install FORMAT=1 AS=MAC NAME="Mac Data" SIZE=500`
 - The Shell forms write their progress, InstallExtras' lines included. Return code 0; 10 when an extra is not installed
   (RESTART is then left out); 20 when nothing was installed.
 - Failures: `Not installed: <release or partition> (<reason>)` in the window or the Shell; a size too small:
-  `(Size below <n> MB)`, before anything is written.
+  `(Size below <n> MB)`, before anything is written. With FORMAT: `Not formatted: <name or ID> (<reason>)`. A drive that cannot be used
+  is refused in every form with its reason: `Not formatted: ID 2 (blocks of 1024 bytes, not 512)`.
 
 Times in qemu on the development host (2026-12-19; release build, the CD with all four releases at SCSI ID 3, an empty 2 GB disk
 at ID 0, all twelve extras, the default sizes; nothing beside it). The installer's window is ready 11 s after the Mac startup. From

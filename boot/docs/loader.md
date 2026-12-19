@@ -70,9 +70,9 @@ HFS volume) and starts from the next startup device, as with a disk that does no
 
 ## Disk driver
 
-macdrv/macdrv.S (out/macdrv.bin, 1214 bytes) is the driver in the driver partition. The Mac ROM loads it
+macdrv/macdrv.S (out/macdrv.bin, 1456 bytes) is the driver in the driver partition. The Mac ROM loads it
 from the boot disk and from every other disk whose map names it, and the ROM, stage 2's Mac profile and
-Mac OS read and write the disk's Apple_HFS partition through it.
+Mac OS read and write the disk's Apple_HFS partitions through it.
 
 The Apple_HFS partition is made with hfsutils (mkimage.py hfs_volume: hformat, the report files, "Loader").
 The libhfs of hfsutils leaves each fork's first allocation block in the catalog records (filStBlk,
@@ -88,8 +88,9 @@ volume as corrupt ("Reserved fields in the catalog record have incorrect data", 
   checksum is in the map entry (pmBootSize, pmBootCksum; mkimage.py drv_checksum). Assembled for the 68000
   (the Plus, SE and Classic ROMs enter it too).
 - Installation: _DrvrInstall at refNum ~(32 + ID), the DCE pointing at the driver in the system heap,
-  opened; the HFS partition added to the drive queue (_AddDrive) with a drive number above every one in
-  use (at least 5), write protected on a CD-ROM drive (INQUIRY peripheral type 5).
+  opened; the HFS partitions added to the drive queue (_AddDrive), each with a drive number above every one in
+  use (at least 5), the one the ROM passed first, then the others in the order of the map (the map's blocks 1 to pmMapBlkCnt are read);
+  Prime and Status take the partition from ioVRefNum, the drive number; write protected on a CD-ROM drive (INQUIRY peripheral type 5).
 - Block size: READ CAPACITY(10). Drives with 1024-, 2048- or 4096-byte blocks (CD-ROM, magneto-optical)
   are served in 512-byte blocks: whole blocks straight to the caller's buffer, parts of a block through a
   bounce buffer (a write reads, changes and writes back the block). The map entry the ROM passes is in the
@@ -101,6 +102,9 @@ volume as corrupt ("Reserved fields in the catalog record have incorrect data", 
   blind-transfer handshake, and in MAME's macplus a blind read loses a byte at the block boundary and the
   polled scLoop ends one byte short.
   CHECK CONDITION: REQUEST SENSE, then the command again (3 attempts).
+- Mounting: the ROM mounts the volume it boots from. For every partition that no volume is mounted from, the driver posts a disk-inserted
+  event the first time SystemTask calls it (accRun, dNeedTime in dCtlFlags, cleared then), and Mac OS mounts the volume. Seen in qemu with
+  Mac OS 7.5.3: before, no volume of a second disk with this driver was mounted; now all are (test cdformat).
 - Device Manager calls: Prime (read, write; 512-byte aligned positions and counts), Control killIO,
   Status drvStsCode; everything else answers controlErr/statusErr.
 
@@ -110,7 +114,7 @@ driver, timed with Ticks):
 
 | | A/UX 3.1 driver | macdrv |
 |---|---|---|
-| Size | 4994 bytes (10 blocks) | 1214 bytes (3 blocks) |
+| Size | 4994 bytes (10 blocks) | 1214 bytes when measured, now 1456 bytes (3 blocks) |
 | Mac startup to stage 2 (Ticks) | 39 | 39 |
 | Reads of 64 KB (16 MB) | 2254-2313 KB/s | 4915-5067 KB/s |
 | Reads of 512 bytes (1 MB) | 1204-1228 KB/s | 1498-1536 KB/s |
