@@ -31,7 +31,9 @@ code says what happened: 0 a lease, 5 no answer (eight tries of 4 s each, TIMEOU
   Ethernet port without a cable costs the eight tries, 32 s, before the DaynaPORT's turn.
 - AmiTCP:db/static-net (net/install.py --static) is used when no connection gets a lease, on the first one that has a
   link ($interface).
-- None of them opens: startnet says so and stops AmiTCP.
+- None of them opens, or no driver is there: startnet says so (`startnet: no connection, AmiTCP stopped`) and stops AmiTCP. The drivers are
+  looked for at every start and AmiTCP:db/interfaces names both, so a driver that is added later is used from the next start on; AmiTCP
+  is not installed again for it.
 
 Messages: T:startnet.log.
 

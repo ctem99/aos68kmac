@@ -74,7 +74,7 @@ stock-cwb-advsp and stock-cwb-os39, System.hdf each), in MB of 1,048,576 bytes:
 | Partition | MB |
 |---|---|
 | Boot part: maps, driver, HFS boot volume, payload | 6 |
-| Install, with the thirteen extras | 14 |
+| Install, with the fourteen extras | 14 |
 | Workbench 3.1 | 4 |
 | OS 3.9 | 24 |
 | ClassicWB ADVSP | 96 |
@@ -103,12 +103,13 @@ both on any volume image.
 | CD32 | CD32 Disc Support: cd.device, freeanim.library, cdtest | Software, optional | 23 | DEVS:, LIBS:, C: | cd32/install.py |
 | Ethernet | Ethernet: the SANA-II driver of the Mac's own port (network.md) | Connections, recommended | 17 | DEVS:Networks/macether.device | net/install.py install_driver |
 | WiFi | BlueSCSI Wi-Fi: its SANA-II driver | Connections, network | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
-| AmiTCP | Internet (AmiTCP): AmiTCP/IP 3.0b2; needs Ethernet or WiFi, over both in the window; its startnet takes the one with a link | Connections, optional | 1375 | SYS:AmiTCP, LIBS:usergroup.library, DEVS:netinfo.device; a block in S:User-Startup | net/install.py install_amitcp |
+| SharedFolder | BlueSCSI Shared Folder: the card's shared folder as the volume shared: (cd-hfs.md) | Connections, toolbox | 21 | L:ToolboxFileSystem, DEVS:DOSDrivers/SD0 | toolboxfs/install.py |
+| AmiTCP | Internet (AmiTCP): AmiTCP/IP 3.0b2; its startnet takes the connection with a link, and ends where there is no driver (network.md) | Connections, recommended | 1375 | SYS:AmiTCP, LIBS:usergroup.library, DEVS:netinfo.device; a block in S:User-Startup | net/install.py install_amitcp |
 | MIDI | Mac MIDI Ports: camd.library 40.5, DEVS:Midi/macmidi | Connections, optional | 69 | LIBS:, DEVS:Midi | amiga/midi_install.py |
 | Printer | ImageWriter II on the modem port | Connections, optional | 10 | DEVS:Printers/ImagewriterII, ENVARC:Sys/printer.prefs | amiga/printer_prefs.py |
 | WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
 
-All thirteen go on all four systems. WHDLoad itself is not among them.
+All fourteen go on all four systems. WHDLoad itself is not among them.
 
 ### The drawers
 
@@ -128,11 +129,11 @@ Extra describes the extra first:
 | `Title` *text* | its name for the user |
 | `Text` *text* | one sentence on what it is for |
 | `Group` *name* *place* | the heading it stands under in the installer, and its place among all extras there (extras.py GROUPS) |
-| `Level` *level* | `essential`: always installed by the installer; `recommended`: chosen at the start; `optional`: not; `network`: recommended where the SCSI bus shows a DaynaPORT (the BlueSCSI's Wi-Fi), else optional |
-| `Over` *text* *name*... | it stands over these extras in the installer: to be chosen only with one of them, chosen with the first of them, and the user can take it off; *text* is shown on a partition that gets one of them without it |
+| `Level` *level* | `essential`: always installed by the installer; `recommended`: chosen at the start; `optional`: not; `network`: recommended where the SCSI bus shows a DaynaPORT (the BlueSCSI's Wi-Fi), else optional; `toolbox`: recommended where a SCSI ID answers MODE SENSE for page $31 as a BlueSCSI with its Toolbox on, else optional |
+| `Beside` *text* *name*... | it is of use only with one of these extras beside it; *text* says so in the installer for a partition that has or gets it and none of them (an Unless that applies to one of them counts as that one). It is installed all the same, and choosing it chooses none of them |
 | `Size` *n* | KB it takes on an FFS volume of 512-byte blocks (data and file headers) |
 | `Mark` *path* | the extra counts as installed on a system that has this file |
-| `Needs` *name*... | one of these extras has to be on the system (its Mark), or be installed in the same call |
+| `Needs` *name* | this extra has to be on the system (its Mark), or be installed in the same call |
 | `Unless` *text* *reason* | not chosen at the start on a system with this text (any case) in S:User-Startup; *reason* says why. Several lines: any of them |
 
 Then its actions, carried out after the copy of Files, in their order. Paths are relative to the system's root
@@ -161,8 +162,8 @@ dos.library 37 and takes a stack of its own. No requester opens: a full or missi
 target need not be the running system. Extras are named as in List, in any case; they are installed in List's order,
 whatever the order of the arguments, so one that another needs comes first.
 
-LIST changes nothing and writes one line per extra, twelve fields separated by TABs: name, state, KB, title, text, the names
-of those of which it needs one (divided by commas), place, group, level, the names of those it is over (divided by commas), the text of Over, the reason of
+LIST changes nothing and writes one line per extra, twelve fields separated by TABs: name, state, KB, title, text, the name
+of the one it needs, place, group, level, the names of Beside (divided by commas), the text of Beside, the reason of
 `open`; what does not apply is empty. State is `installed` (Mark is there), `open` (an Unless applies: not to be chosen at
 the start) or `absent`. The installer knows the extras from these lines only.
 
@@ -219,11 +220,11 @@ and nothing is written before Proceed With Install on the last one.
   and Mac at least 2 MB. What a release on the CD has already is found by InstallExtras' LIST on its partition there.
 - Compatibility: on the left the Workbench partitions, "All Workbench Partitions" first when there are more; on the right the extras by
   group. A click on the mark or the space bar changes it for what is selected on the left ("some": chosen for a part of them); All, None and
-  Recommended do so for all extras. The essential ones are always chosen and cannot be taken off. An extra brings the one it needs, of
-  several the first one unless one of them is on the partition.
-  At the start the essential and the recommended ones are chosen, but none whose Unless applies. Internet (AmiTCP) is empty and ghosted
-  without a connection under it, comes with the first one and can be taken off (another TCP/IP stack is to be installed); where the
-  partition has a stack already (AmiTCP: or Miami: in S:User-Startup) it does not come by itself, and the text names that stack.
+  Recommended do so for all extras. The essential ones are always chosen and cannot be taken off. An extra brings the one it needs.
+  At the start the essential and the recommended ones are chosen, but none whose Unless applies: Internet (AmiTCP) is not chosen
+  where the partition has a stack already (AmiTCP: or Miami: in S:User-Startup), and the text names that stack.
+  Ethernet, BlueSCSI Wi-Fi and Internet (AmiTCP) are three extras of their own: a mark at one changes no other, and each can be installed
+  alone, also later. The text below the lists says what is missing beside the one selected: a driver without TCP/IP, AmiTCP without a driver.
 - Summary: per drive what is erased and what it gets, the drives that are kept, the boot partition. Then the progress: the bar counts the
   data copied, and the list tells per partition what is done. Then the result, with Restart and Continue, which goes back to the first page.
 - The layout is computed from the screen's font and the window's size (size gadget); the smallest is 640x200 with topaz 8, and a font

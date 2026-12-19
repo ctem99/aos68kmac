@@ -451,7 +451,7 @@ static void ps_status(struct unit *u, u8 r0)    /* every drain: TBE, TSRE, RXD *
 	if (ps_dr != d) ps_cell();
 	ipl_set(s);
 }
-static void ps_setup(struct unit *u)         /* IPL 7: the channel for Paula's serial port, as SERPER says */
+static COLD void ps_setup(struct unit *u)         /* IPL 7: the channel for Paula's serial port, as SERPER says */
 {
 	u32 baud = cclk_hz / ((ps_per & 0x7FFF) + 1u), tc;
 	u8 mclk = baud >= 30300 && baud <= 32200 ? u->midiclk : 0;
@@ -668,7 +668,7 @@ static void query(struct unit *u, struct ioser *io)
 	io->s.actual = fill(u);
 }
 
-u32 macser_open(u32 base, struct ioser *io, u32 unit, u32 flags)
+COLD u32 macser_open(u32 base, struct ioser *io, u32 unit, u32 flags)
 {
 	struct unit *u = &un[unit & 1];
 	s8 e = 0;
