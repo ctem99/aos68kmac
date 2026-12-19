@@ -153,11 +153,14 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              Workbench); the essential extras with one that fails, then TO= with one that needs another; three disks at once
              with two releases, Work partitions, extras of their own and START, a fourth disk untouched; twelve Workbench
              partitions on two disks; a damaged Mac Boot, a size too small and an unknown extra refused
+  cdformat   rom, bench: Mac volumes and the installer's Shell form FORMAT on disks that held other data: Workbench, Work and Mac on
+             one disk, FORMAT AS=MAC and AS=AMIGA on others; fsck_hfs, files written by AmigaOS and read back, the Mac volumes
+             mounted by Mac OS 7.5.3 (MACOS753); drives that cannot be used refused with the reason, nothing written
   cdgui      rom: a CD with two releases without the S:User-Startup line: the installer's window from WBStartup, its pages Hard
              Drives, Partitions, Compatibility and Summary and the result (screens against tests/ref/cdgui, _drives, _partitions,
              _compat, _summary, _done): sizes refused and corrected, an edge dragged, essential extras, the states of
              AmiTCP, the second release as boot partition, a write error, then installed in the same window with a bar that
-             grows, a third disk untouched; the CD again: Add Compatibility to one partition (tests/ref/cdgui_add); the disk
+             grows, a Mac volume on the second disk, a third disk and one that is too small untouched; the CD again: Add Compatibility to one partition (tests/ref/cdgui_add); the disk
              alone then starts the boot partition
   extras     bench: the extras of the install CD (extras.py) put on volumes by SYS:Install/InstallExtras, on copies of a
              Workbench 3.1 made from its six disks without additions (WB31_ADFS, WB31_PRE): each and all of them equal
@@ -6614,6 +6617,7 @@ def t_cdformat(args, d):
         lines = ['FORMAT=%d AS=%s NAME=Data' % (i, ('MAC', 'AMIGA')[i & 1]) for i, _ in want] + ['DISK=2 SYSTEMS=M']
         script = ['FailAt 30', 'MakeDir SYS:out'] + [l for n, a in enumerate(lines) for l in ('SYS:Install/Install >SYS:out/%d %s' % (n, a), 'Echo >SYS:out/%d.rc "$RC"' % n)]
         ex_change(hdf, [['S/User-Startup', ''.join(l + '\n' for l in script + ['HWProbe ECHO refused', 'Wait 3600']), 0]])
+        sh([XDF, hdf, 'write', os.path.join(OUT, 'hwp', 'HWProbe'), 'C/HWProbe'])
         a = bench_args(hdf)[:4] + scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + scsi(2, disks['block'], snapshot=False) + scsi(3, disks['small'], snapshot=False)
         a[a.index('scsi-hd,scsi-id=2,drive=hd2')] += ',logical_block_size=1024,physical_block_size=1024'
         a += ['-device', 'scsi-hd,scsi-id=4,drive=hd4', '-drive', 'if=none,id=hd4,file=%s,format=raw,readonly=on' % disks['protected']]
@@ -6662,9 +6666,9 @@ def t_cdgui(args, d):
     cd = make_cd(args, d, system=clean, second=cd_second(d, clean))
     cd_change(cd, *BAD_TOOLS)
     system, second = os.path.join(d, 'system.hdf'), os.path.join(d, 'second.hdf')
-    tgt, one, kept, small = blank(d, 512), os.path.join(d, 'one.hda'), os.path.join(d, 'kept.hda'), os.path.join(d, 'small.hda')
+    tgt, one, kept, tiny = blank(d, 512), os.path.join(d, 'one.hda'), os.path.join(d, 'kept.hda'), os.path.join(d, 'small.hda')
     with open(one, 'wb') as f: f.truncate(256 << 20)
-    was, small_was = random_disk(kept, 64), random_disk(small, 16)
+    was, tiny_was = random_disk(kept, 64), random_disk(tiny, 16)
     ptr = os.path.join(d, 'pointer.ppm')
     faults = os.path.join(d, 'faults.conf')
     with open(faults, 'w') as f:
@@ -6698,7 +6702,7 @@ def t_cdgui(args, d):
         wait_screen(args, q, d, name, timeout, settle=3)
         return screen_check(args, q, d, name)
 
-    with Q.Qemu('cdgui', d, faulty + scsi(1, one, snapshot=False) + scsi(2, kept, snapshot=False) + scsi(4, small, snapshot=False) + cdrom(3, cd)) as q:
+    with Q.Qemu('cdgui', d, faulty + scsi(1, one, snapshot=False) + scsi(2, kept, snapshot=False) + scsi(4, tiny, snapshot=False) + cdrom(3, cd)) as q:
         check(q.wait_log(r'SetSwitch on', 240), 'Not reached: Workbench of the install system')
         wait_text(q, d, 'Nothing is written before', 240)
         keys('p')                              # taken once the window has read the CD
@@ -6797,7 +6801,7 @@ def t_cdgui(args, d):
         time.sleep(5)                          # the FFS writes its buffers back
         no_bad(q)
     check(file_sum(kept) == was, 'Not left alone: the disk at ID 2')
-    check(file_sum(small) == small_was, 'Not left alone: the disk at ID 4')
+    check(file_sum(tiny) == tiny_was, 'Not left alone: the disk at ID 4')
     volume = lambda nth, n: first_volume(tgt, os.path.join(d, n), nth=nth)
     ex_host(second, [k for k in EX_RECOMMENDED if k != 'Tools'])      # Tools: damaged, so nothing of it is on the disk
     mac_writes(second)

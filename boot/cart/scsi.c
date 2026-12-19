@@ -1260,7 +1260,7 @@ COLD void scsi_init(void)
 				else { puts_("[scsi] id "); hex(i, 1); puts_(": AOS31_FFS partition without a DOS boot block\n"); }
 			}
 		} else if (u->type == 5 || u->bsize != 512) {
-			continue;                                     /* a CD for a CD filesystem (unit 7); no Mac volume unit on larger blocks */
+			continue;                                     /* a CD for a CD filesystem (unit 7); a drive with larger blocks: rw_blocks reads more than blk holds */
 		} else if (rw_blocks((int)i, 0, 2, 1, blk, &act) == 0 && ((blk[0] == 'B' && blk[1] == 'D') || (blk[0] == 'H' && (blk[1] == '+' || blk[1] == 'X')))) {
 			add_macpart((int)i, 0, u->blocks);
 		} else {

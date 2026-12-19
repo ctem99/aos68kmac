@@ -124,7 +124,7 @@ static const char *const str[S_COUNT] = {
 	[S_WORK] = "Work",
 	[S_EMPTY] = "Work (empty, for data)",
 	[S_MAC] = "Mac",
-	[S_MACDATA] = "Mac (HFS, empty, for data)",
+	[S_MACDATA] = "Mac (HFS, for data)",
 	[S_LONG] = "name longer than 27 characters",
 	[S_BADCHAR] = "character unknown to Mac OS",
 	[S_U_SEL] = "Not usable: ID %ld (%s)",
@@ -604,9 +604,9 @@ static void scan_disks(void)
 		if (type) d->why = S_U_KIND;
 		else if (!bad && !g.dg_TotalSectors && (g.dg_Flags & DGF_REMOVABLE)) d->why = S_U_NOMEDIUM;
 		else if (bad || !g.dg_TotalSectors) d->why = S_UNREAD;
+		else if (u == runs) d->why = S_U_RUNS;                           /* before what else may be wrong with it */
 		else if (g.dg_SectorSize != 512) { d->why = S_U_BLOCK; d->whyn = g.dg_SectorSize; }
 		else if (g.dg_TotalSectors < 65536) d->why = S_U_SMALL;
-		else if (u == runs) d->why = S_U_RUNS;
 		else if (read_blocks(0, filebuf, 4096)) d->why = S_UNREAD;
 		else if (protected()) d->why = S_U_PROT;
 		CloseDevice(io);
