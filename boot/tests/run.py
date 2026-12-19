@@ -6304,6 +6304,7 @@ def ex_later(d, system, vol):
     has a lease and fetches a file"""
     import ethpeer
     os.makedirs(d, exist_ok=True)
+    sh([XDF, vol, 'relabel', 'Later'])         # the test's name for it, AmiTCP, would stand in the way of the Assign AmiTCP:
     us = os.path.join(d, 'User-Startup')
     sh([XDF, vol, 'read', 'S/User-Startup', us])
     script = """FailAt 30
@@ -7008,11 +7009,11 @@ def t_cdgui(args, d):
         says('1566 KB', wifi)
         press('Internet (AmiTCP)', 40)
         says('1566 KB', 'No network driver with it')
-        press('Ethernet', -12)
+        press('Ethernet *', -12)
         says('%d KB' % (1566 + eth))
         press('Internet (AmiTCP)', -12)
         says('%d KB' % (191 + eth), tcp)
-        press('Ethernet', -12)
+        press('Ethernet *', -12)
         says('191 KB')
         press('BlueSCSI Wi-Fi', -12)
         says('204 KB', 'No TCP/IP with it', start)
@@ -7100,7 +7101,7 @@ def t_cdgui(args, d):
         says('The partition has a TCP/IP stack')
         keys('o')
         press('WHDLoad Settings', -12)
-        press('Ethernet', -12)
+        press('Ethernet *', -12)
         r.append(shot('cdgui_add'))
         keys('p')
         says('Nothing is erased.')
