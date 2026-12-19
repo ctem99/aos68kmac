@@ -149,13 +149,16 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              played by bench/slip_peer.py
   cdinstall  rom: the install CD (mkcd.py: a Workbench 3.1 made from its disks as system and install system) at
              SCSI ID 3 with an empty disk at ID 0, Install from S:User-Startup: EXTRAS=ALL (its Mac part from block 64 =
-             mkimage.build_image of the same parts, its system = the host scripts' result, the disk alone boots
-             Workbench); EXTRAS=NONE, then TO= with one extra that needs another; a damaged Mac Boot, a size too
-             small and an unknown extra refused
-  cdgui      rom: the same CD without the S:User-Startup line: the installer's window from WBStartup, its window of
-             the extras, the last requester (screens against tests/ref/cdgui, _extras, _done): a size refused, some
-             extras unchosen, a write error, then installed in the same window; the CD again: extras only on the
-             installed system (tests/ref/cdgui_system); the disk alone then boots Workbench
+             mkimage.build_image of the same parts, its partition = the host scripts' result, the disk alone boots
+             Workbench); the essential extras with one that fails, then TO= with one that needs another; three disks at once
+             with two releases, Work partitions, extras of their own and START, a fourth disk untouched; twelve Workbench
+             partitions on two disks; a damaged Mac Boot, a size too small and an unknown extra refused
+  cdgui      rom: a CD with two releases without the S:User-Startup line: the installer's window from WBStartup, its pages Hard
+             Drives, Partitions, Compatibility and Summary and the result (screens against tests/ref/cdgui, _partitions,
+             _compat, _summary, _done): sizes refused and corrected, an edge dragged, essential extras, the states of
+             AmiTCP, the second release as boot partition, a write error, then installed in the same window with a bar that
+             grows, a third disk untouched; the CD again: Add Compatibility to one partition (tests/ref/cdgui_add); the disk
+             alone then starts the boot partition
   extras     bench: the extras of the install CD (extras.py) put on volumes by SYS:Install/InstallExtras, on copies of a
              Workbench 3.1 made from its six disks without additions (WB31_ADFS, WB31_PRE): each and all of them equal
              to what the host's install scripts leave (files, protection bits, drawers), a second run without a change,
@@ -362,15 +365,19 @@ def bench_args(hdf, mac='640x480x8'):
     return ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', mac] + rom_args(hdf)
 
 
-def apm_partition(img, ptype):
-    """(start block, block count) in 512-byte blocks of the first partition of that type in an Apple Partition Map: the
-    map of 512-byte blocks, then the one of 2048-byte blocks (an install CD, mkcd.py: AOS31_Payload is only there)"""
+def apm_partition(img, ptype, nth=0):
+    """(start block, block count) in 512-byte blocks of the first partition (nth: how many to pass over) of that type in an
+    Apple Partition Map: the map of 512-byte blocks, then the one of 2048-byte blocks (an install CD, mkcd.py: AOS31_Payload
+    is only there)"""
     with open(img, 'rb') as f:
         for bs in (512, 2048):
+            left = nth
             for blk in range(1, 64):
                 f.seek(blk * bs); e = f.read(512)
                 if e[:2] != b'PM': break
-                if e[48:80].split(b'\0')[0] == ptype: return tuple(v * (bs // 512) for v in struct.unpack('>II', e[8:16]))
+                if e[48:80].split(b'\0')[0] != ptype: continue
+                if not left: return tuple(v * (bs // 512) for v in struct.unpack('>II', e[8:16]))
+                left -= 1
     raise Fail('Not found: %s partition in %s' % (ptype.decode(), img))
 
 
@@ -5808,19 +5815,22 @@ def t_macvol(args, d):
 VENV_PY = os.path.join(os.path.dirname(XDF), 'python')
 
 
-def make_cd(args, d, autorun=None, system=None):
+def make_cd(args, d, autorun=None, system=None, second=None):
     """an install CD of this build (out/) with the test volume, or system (a volume image), as its Workbench 3.1 system
-    and install system; with system the one that went on the CD is kept as d/system.hdf"""
+    and install system, and second, another volume image, as its OS 3.9 system; with system the ones that went on the CD are
+    kept as d/system.hdf and d/second.hdf"""
     os.makedirs(d, exist_ok=True)
     if system: hdf = os.path.join(d, 'wb.hdf'); clone(system, hdf)
     else: hdf = prep_hdf(args, d)
     cd = os.path.join(d, 'install.hda')
-    cmd = [VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd, '--wb31', hdf, '--systems', 'wb31',
+    cmd = [VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd, '--wb31', hdf, '--systems', 'wb31,os39retail' if second else 'wb31',
            '--work', os.path.join(d, 'work')]
+    if second: cmd += ['--os39retail', second]
     if autorun: cmd += ['--autorun', autorun]
     sh(cmd)
     os.remove(hdf)
     if system: os.rename(os.path.join(d, 'work', 'wb31.hdf'), os.path.join(d, 'system.hdf'))
+    if second: os.rename(os.path.join(d, 'work', 'os39retail.hdf'), os.path.join(d, 'second.hdf'))
     shutil.rmtree(os.path.join(d, 'work'), ignore_errors=True)
     chip_block(cd)
     return cd
@@ -5889,10 +5899,12 @@ def wait_text(q, d, text, timeout):
 # pre-install image tools/wb31_hdf_prep.py takes the Trashcan from: in the main checkout only, not in git
 WB31_ADFS = os.environ.get('WB31_ADFS', '/Volumes/osport/resources/os/install/amigaos/Workbench-3.1')
 WB31_PRE = os.environ.get('WB31_PRE')
-EX_KEYS = ('Graphics', 'MacMonitor', 'Tools', 'HWProbe', 'CDFiles', 'DiskImages', 'CD32', 'Network', 'AmiTCP', 'MIDI', 'Printer', 'WHDLoad')
-EX_HOST = {'Graphics': 'p96/install.py', 'MacMonitor': 'monitor/install.py', 'Tools': 'amiga/install.py', 'HWProbe': 'bench/hwprobe/install.py',
-           'CDFiles': 'cdfs/install.py', 'DiskImages': 'diskimage/install.py', 'CD32': 'cd32/install.py', 'AmiTCP': 'net/install.py',
-           'MIDI': 'amiga/midi_install.py', 'Printer': 'amiga/printer_prefs.py', 'WHDLoad': 'amiga/whdload.py'}    # net/install.py: Network too
+EX_KEYS = ('Graphics', 'Monitor', 'Tools', 'HWProbe', 'MacDisks', 'DiskImages', 'CD32', 'WiFi', 'AmiTCP', 'MIDI', 'Printer', 'WHDLoad')
+EX_MUST = ('Monitor', 'Tools', 'MacDisks')                       # the essential ones, and the recommended ones with them (extras.py GROUPS)
+EX_RECOMMENDED = EX_MUST + ('Graphics', 'HWProbe', 'DiskImages', 'WHDLoad')
+EX_HOST = {'Graphics': 'p96/install.py', 'Monitor': 'monitor/install.py', 'Tools': 'amiga/install.py', 'HWProbe': 'bench/hwprobe/install.py',
+           'MacDisks': 'cdfs/install.py', 'DiskImages': 'diskimage/install.py', 'CD32': 'cd32/install.py', 'AmiTCP': 'net/install.py',
+           'MIDI': 'amiga/midi_install.py', 'Printer': 'amiga/printer_prefs.py', 'WHDLoad': 'amiga/whdload.py'}    # net/install.py: WiFi too
 # what an extra takes from the system and carries a copy of
 EX_SPARE = ('System/NoFastMem.info', 'Devs/DOSDrivers/PIPE.info', 'Storage/Monitors/Multiscan.info', 'Devs/Monitors/NTSC.info', 'Storage/Printers/ImagewriterII',
             'Storage/Printers.info')
@@ -5945,7 +5957,10 @@ def ex_whdload(d):
 
 
 def ex_host(img, keys):
-    """the host's install scripts of those extras, in turn"""
+    """the host's install scripts of those extras, in turn; WiFi without AmiTCP: the driver alone, net/install.py install_driver"""
+    if 'WiFi' in keys and 'AmiTCP' not in keys:
+        sh([VENV_PY, '-I', '-c', 'import sys; sys.path[:0] = [%r, %r]\nimport amivol, install\nwith amivol.Volume(sys.argv[1]) as v: install.install_driver(v)'
+            % (BOOT, os.path.join(BOOT, 'net')), img])
     for k in keys:
         if k in EX_HOST: sh([VENV_PY, '-I', os.path.join(BOOT, *EX_HOST[k].split('/')), img])
 
@@ -5986,6 +6001,17 @@ def cd_clean(d):
     clean = ex_clean(d)
     ex_change(clean, [['.backdrop', ':System/NoFastMem\n', 2]])
     return clean
+
+
+SECOND = 'Second system started'
+
+
+def cd_second(d, clean):
+    """the second system of a CD: the same Workbench 3.1, which says on the modem port that it is the one that started"""
+    second = os.path.join(d, 'other.hdf')
+    clone(clean, second)
+    ex_change(second, [['S/User-Startup', 'Echo >SER: "%s"\n' % SECOND, 0]])
+    return second
 
 
 def cd_refused(d, clean):
@@ -6119,7 +6145,7 @@ def t_extras(args, d):
         clone(v, h)
         sh([XDF, v, 'relabel', tag])          # AmigaDOS takes two volumes of one name and date for one
         return v, h
-    singles = [('Graphics',), ('MacMonitor',), ('Tools',), ('HWProbe',), ('CDFiles',), ('CDFiles', 'DiskImages'), ('CD32',), ('Network', 'AmiTCP'),
+    singles = [('Graphics',), ('Monitor',), ('Tools',), ('HWProbe',), ('MacDisks',), ('MacDisks', 'DiskImages'), ('CD32',), ('WiFi', 'AmiTCP'),
                ('MIDI',), ('Printer',), ('WHDLoad',)]
     one = [(ks, volume(ks[-1])) for ks in singles]
     all_, all_h = volume('All')
@@ -6183,18 +6209,24 @@ def t_extras(args, d):
     gone = {p.lower() for p in EX_SPARE}
     ex_differ('all extras from the copies they carry', ex_list(spare), dict(want, files={p: f for p, f in want['files'].items() if p not in gone}))
     states = dict(l.split('\t')[:2] for l in r_other[0][1].split('\n') if l)
-    needs = {l.split('\t')[0]: l.split('\t')[5] for l in r_other[0][1].split('\n') if l.count('\t') == 5 and not l.endswith('\t')}
-    check(needs == {'DiskImages': 'CDFiles', 'AmiTCP': 'Network'}, 'Not as in the files Extra: what LIST says the extras need (%s)' % needs)
-    check(states == dict({k: 'chosen' for k in EX_KEYS}, AmiTCP='open'), 'Not chosen but for AmiTCP: LIST of a system with a TCP/IP stack (%s)' % states)
+    rows = {l.split('\t')[0]: l.split('\t') for l in r_other[0][1].split('\n') if l.count('\t') == 11}
+    check(sorted(rows) == sorted(EX_KEYS), 'Not 12 fields for each extra: LIST (%s)' % r_other[0][1][-400:])
+    needs = {k: f[5] for k, f in rows.items() if f[5]}
+    check(needs == {'DiskImages': 'MacDisks', 'AmiTCP': 'WiFi'}, 'Not as in the files Extra: what LIST says the extras need (%s)' % needs)
+    levels = {n: {k for k, f in rows.items() if f[8] == n} for n in ('essential', 'recommended')}
+    check(levels == {'essential': set(EX_MUST), 'recommended': set(EX_RECOMMENDED) - set(EX_MUST)}, 'Not as in extras.py GROUPS: the levels in LIST (%s)' % levels)
+    check({k: f[9] for k, f in rows.items() if f[9]} == {'AmiTCP': 'WiFi'} and 'no TCP/IP' in rows['AmiTCP'][10] and 'AmiTCP:' in rows['AmiTCP'][11],
+          'Not as in the files Extra: AmiTCP over WiFi and its texts in LIST (%s)' % rows['AmiTCP'])
+    check(states == dict({k: 'absent' for k in EX_KEYS}, AmiTCP='open'), 'Not absent but for AmiTCP: LIST of a partition with a TCP/IP stack (%s)' % states)
     ex_installed('all extras on a system with WHDLoad', r_other[1], EX_KEYS)
     ex_installed('all extras on a system with WHDLoad, second run', r_other[2], EX_KEYS, 'No change: ')
     ex_differ('all extras on a system with WHDLoad', ex_list(other), ex_list(other_h))
     rc, text = r_full[0]
-    check(rc == 10 and re.search(r'^Not installed: Graphics: Picasso96 \(.*full', text, re.M) and re.search(r'^Not installed: Disk images \(CD-ROM and Mac volumes is not', text, re.M),
+    check(rc == 10 and re.search(r'^Not installed: Mac Graphics \(Picasso96\) \(.*full', text, re.M) and re.search(r'^Not installed: Disk Image Files \(CD-ROM and Mac Volumes is not', text, re.M),
           'Not refused as it should be on a full volume: return code %d (%s)' % (rc, text.strip()))
     check(r_full[1][0] == 20, 'Not 20: the return code for an unknown extra (%d, %s)' % (r_full[1][0], r_full[1][1].strip()))
     ex_differ('the full volume', ex_list(full), full_was)
-    check(r_cut[0][0] == 0 and r_cut[0][1].startswith('Put back: ') and 'Installed: Hardware probe' in r_cut[0][1],
+    check(r_cut[0][0] == 0 and r_cut[0][1].startswith('Put back: ') and 'Installed: Hardware Check' in r_cut[0][1],
           'Not put back: the volume of an interrupted run (return code %d, %s)' % (r_cut[0][0], r_cut[0][1].strip()))
     ex_differ('the volume of an interrupted run', ex_list(cut), ex_list(cut_h))
     notes = []
@@ -6214,9 +6246,10 @@ def t_extras(args, d):
             ''.join('; ' + n for n in notes) or '; OS 3.9 and ADVSP not run (no --os39, --advsp image)'))
 
 
-def first_volume(tgt, out, back=False):
-    """the first AmigaDOS partition of an installed disk as the volume image out; back: out written to it"""
-    start, count = apm_partition(tgt, b'AOS31_FFS')
+def first_volume(tgt, out, back=False, nth=0):
+    """the first AmigaDOS partition of an installed disk (nth: how many to pass over) as the volume image out; back: out
+    written to it"""
+    start, count = apm_partition(tgt, b'AOS31_FFS', nth)
     with open(tgt, 'r+b') as t, open(out, 'rb' if back else 'wb') as v:
         t.seek(start * 512)
         if back: shutil.copyfileobj(v, t, 1 << 22); return out
@@ -6236,15 +6269,16 @@ def cd_change(cd, old, new):
 BAD_TOOLS = (b'EnvLine\t', b'EnvLinf\t')
 
 
-def cd_shell(args, d, clean, runs, fill=0, damage=None):
+def cd_shell(args, d, clean, runs, fill=0, damage=None, second=None, disks=()):
     """an install CD of the clean Workbench at SCSI ID 3 that runs Install with each of the argument lines runs, and an
-    empty disk at ID 0; damage: cd_change's bytes. Returns the disk, the system of the CD as a
+    empty disk at ID 0; damage: cd_change's bytes; second: make_cd's; disks: (SCSI ID, image) of further ones. Returns the disk, the system of the CD as a
     volume image and per run (return code, output)"""
     tail = ' >SER:\nEcho "Install return code $RC" >SER:\nSYS:Install/Install '
-    cd = make_cd(args, d, tail.join(runs), system=clean)
+    cd = make_cd(args, d, tail.join(runs), system=clean, second=second)
     if damage: cd_change(cd, *damage)
     tgt = blank(d, 512, fill=fill)
-    with Q.Qemu('cdinstall', d, scsi(0, tgt, snapshot=False) + cdrom(3, cd)) as q:
+    more = [x for i, p in disks for x in scsi(i, p, snapshot=False)]
+    with Q.Qemu('cdinstall', d, scsi(0, tgt, snapshot=False) + more + cdrom(3, cd)) as q:
         out, at = [], 0
         for a in runs:
             m = q.wait_log(r'Install return code (\d+)', 900, ch='A', start=at)
@@ -6276,40 +6310,74 @@ def boot_from(q, d, row):
     check(q.click(165, 355, ptr), 'Not clicked: Boot')
 
 
-def disk_boots(name, d, tgt):
-    """the installed disk alone starts Workbench from its first partition"""
+def disk_boots(name, d, tgt, says=None):
+    """the installed disk alone starts Workbench from its first partition; says: what that system writes to the modem port"""
     chip_block(tgt)                            # the installed disk's fresh settings block: --chip
     with Q.Qemu(name, d, scsi(0, tgt, snapshot=False)) as q:
         ok = q.wait_log(r'SetSwitch on', 240)
         if not ok: q.screendump(os.path.join(d, 'screen.ppm'))
         check(ok, 'Not reached: Workbench from the installed disk (no "SetSwitch on")')
         check(q.wait_log(r'\[scsi\] DH0: unit 0 ', 1), 'Not mounted: DH0 on the installed disk')
+        check(not says or q.wait_log(says, 60, ch='A'), 'Not started: the system chosen to start (no "%s" on the modem port)' % says)
         no_bad(q)
+
+
+def random_disk(p, mb):
+    """a disk that the installer is to leave alone: its first 8 MB without order; returns their and the rest's SHA-256"""
+    with open(p, 'wb') as f: f.write(os.urandom(8 << 20)); f.truncate(mb << 20)
+    return file_sum(p)
+
+
+def file_sum(p):
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 22), b''): h.update(b)
+    return h.hexdigest()
+
+
+def work_empty(what, tgt, out, nth, name):
+    """the nth AmigaDOS partition is an empty volume of that name"""
+    vol = first_volume(tgt, out, nth=nth)
+    l = ex_list(vol)
+    check(not l['files'] and not l['drawers'], 'Not empty: %s (%s)' % (what, list(l['files'])[:4]))
+    check(sh([XDF, vol, 'list']).split()[0] == name, 'Not "%s": the name of %s' % (name, what))
+    os.remove(vol)
 
 
 def t_cdinstall(args, d):
     """the install CD at SCSI ID 3 (2048-byte blocks) with an empty disk at ID 0: the Mac ROM loads the driver
     and the boot blocks from the CD, the install system boots from it and runs Install from S:User-Startup (return
-    codes on SER:). The CD's system is a Workbench 3.1 made from its disks, with a .backdrop (cd_clean); a ClassicWB package
-    that is not set up is refused by mkcd.py (cd_refused). Three CDs:
+    codes on SER:). The CD's Workbench 3.1 is made from its disks, with a .backdrop (cd_clean); a ClassicWB package
+    that is not set up is refused by mkcd.py (cd_refused). Five CDs:
     1. DISK=0 SYSTEMS=1 EXTRAS=ALL, after two calls that are refused with 20 (SIZES=2, an extra that is not there); the
-       disk's first 32 MB held $A5: its Mac part is block for block that of mkimage.py; its system is the CD's
+       disk's first 32 MB held $A5: its Mac part is block for block that of mkimage.py; its partition is the CD's
        with what the extras' host scripts put on it, file by file; the disk alone boots Workbench
-    2. EXTRAS=NONE, then TO=INST0: EXTRAS=6, Disk images, which brings CD-ROM and Mac volumes, then EXTRAS=3,12 RESTART with
-       extra 3 damaged on the CD: 10 and no restart; these two and extra 12 and nothing else on the system
-    3. the form without EXTRAS from a CD whose Mac Boot is damaged: 20, and not a block of the disk written"""
+    2. the essential extra Tools damaged on the CD: EXTRAS=NONE: 10, the other essential ones on it; then TO=INST0:
+       EXTRAS=9, AmiTCP, which brings WiFi, then EXTRAS=6,12 RESTART: 10 and no restart; these and nothing else on it
+    3. the form without EXTRAS from a CD whose Mac Boot is damaged: 20, and not a block of the disk written
+    4. a CD with two releases, disks at ID 0, 1 and 4 and one at ID 2 that is kept. Refused with 20: START with a release that is
+       not among SYSTEMS, three lists of extras for two partitions, a disk named twice. EXTRAS=NONE: 0, the essential ones
+       on both. Then three disks at once: two Workbench partitions and Work on the first, START=2 putting the second
+       release first; a Workbench partition with EXTRAS=RECOMMENDED and Work on the second; Work twice on the third: sizes, order,
+       files and names; the kept disk is as it was; the first disk alone starts the second release, the second one alone its own
+    5. twelve Workbench partitions on two disks, each with another list of extras: each one as the host scripts make it"""
     clean = cd_clean(d)
     cd_refused(os.path.join(d, 'refused'), clean)
     sub = lambda n: os.path.join(d, n)
 
-    def holds(what, tgt, system, keys):
-        ex_host(system, keys)
-        return ex_differ(what, ex_list(first_volume(tgt, sub(re.sub(r'\W', '', what) + '.hdf'))), ex_list(system))
+    def holds(what, tgt, system, keys, nth=0):
+        """the nth partition of a disk is the release with those extras (a copy of it is changed)"""
+        tag = sub(re.sub(r'\W', '', what))
+        clone(system, tag + '-host.hdf')
+        ex_host(tag + '-host.hdf', keys)
+        n = ex_differ(what, ex_list(first_volume(tgt, tag + '.hdf', nth=nth)), ex_list(tag + '-host.hdf'))
+        for p in ('.hdf', '-host.hdf'): os.remove(tag + p)
+        return n
 
     def all_extras():
         tgt, system, r = cd_shell(args, sub('all'), clean, ['DISK=0 SYSTEMS=1 SIZES=2 EXTRAS=ALL', 'DISK=0 SYSTEMS=1 EXTRAS=13', 'DISK=0 SYSTEMS=1 EXTRAS=ALL'], fill=32)
         check(r[0][0] == 20 and re.search(r'Not installed: Workbench 3\.1 \(Size below \d+ MB\)', r[0][1]), 'Not refused: a size too small (%d, %s)' % (r[0][0], r[0][1].strip()))
-        check(r[1][0] == 20 and 'EXTRAS or TO not understood' in r[1][1], 'Not refused: an extra that is not there (%d, %s)' % (r[1][0], r[1][1].strip()))
+        check(r[1][0] == 20 and 'EXTRAS, START or TO not understood' in r[1][1], 'Not refused: an extra that is not there (%d, %s)' % (r[1][0], r[1][1].strip()))
         check(r[2][0] == 0, 'Not installed: return code %d (%s)' % (r[2][0], r[2][1][-300:].strip()))
         said = re.findall(r'^(?:Installed|No change): ', r[2][1], re.M)
         check(len(said) == len(EX_KEYS), 'Not a line for each extra: %s' % r[2][1][-600:].strip())
@@ -6319,20 +6387,56 @@ def t_cdinstall(args, d):
         return n, files
 
     def none_then_one():
-        tgt, system, r = cd_shell(args, sub('none'), clean, ['DISK=0 SYSTEMS=1 EXTRAS=NONE', 'TO=INST0: EXTRAS=6', 'TO=INST0: EXTRAS=3,12 RESTART'], damage=BAD_TOOLS)
-        check(r[0][0] == 0 and 'extras' not in r[0][1], 'Not installed without extras: return code %d (%s)' % (r[0][0], r[0][1][-300:].strip()))
-        check(r[1][0] == 0 and 'Formatting' not in r[1][1], 'Not installed: extra 6 on INST0: (return code %d, %s)' % (r[1][0], r[1][1][-300:].strip()))
-        check(r[2][0] == 10 and 'Not installed: Tools: Shut Down, Floppy, LoadRecords ("EnvLinf" not understood)' in r[2][1] and 'Installed: WHDLoad settings' in r[2][1],
-              'Not 10: the return code for an extra that fails beside one that does not (%d, %s)' % (r[2][0], r[2][1][-300:].strip()))
-        return holds('EXTRAS=NONE, then 6, then 3,12', tgt, system, ('CDFiles', 'DiskImages', 'WHDLoad'))
+        tgt, system, r = cd_shell(args, sub('none'), clean, ['DISK=0 SYSTEMS=1 EXTRAS=NONE', 'TO=INST0: EXTRAS=9', 'TO=INST0: EXTRAS=6,12 RESTART'], damage=BAD_TOOLS)
+        for k, what in enumerate(('EXTRAS=NONE', 'extra 9 on INST0:', 'the extras 6 and 12')):
+            check(r[k][0] == 10 and 'Not installed: Mac Tools ("EnvLinf" not understood)' in r[k][1] and (k == 0) == ('Formatting' in r[k][1]),
+                  'Not 10: the return code for %s with an extra that fails (%d, %s)' % (what, r[k][0], r[k][1][-400:].strip()))
+        return holds('EXTRAS=NONE, then 9, then 6,12', tgt, system, ('Monitor', 'MacDisks', 'WiFi', 'AmiTCP', 'DiskImages', 'WHDLoad'))
 
     def damaged():
         tgt, _, r = cd_shell(args, sub('damaged'), clean, ['DISK=0 SYSTEMS=1'], fill=32, damage=(b'MBRL\0\0\0\1', b'MBRL\0\0\0\2'))
         check(r[0][0] == 20 and 'Not installed: Install (Install/Mac Boot not read)' in r[0][1], 'Not refused: a damaged Mac Boot (%d, %s)' % (r[0][0], r[0][1].strip()))
         with open(tgt, 'rb') as f: check(f.read(32 << 20) == b'\xa5' * (32 << 20), 'Not left alone: the disk, with a damaged Mac Boot')
-    (n, files), few, _ = side_by_side([all_extras, none_then_one, damaged])
-    return ('installed from the CD, %d blocks of the Mac part as mkimage.py makes them; the system with all extras (%d files) and with none, then one, the '
-            'one it needs and one beside a failing one (%d files), as the host scripts make it, .backdrop among them; a damaged Mac Boot and a package that is not set up refused; Workbench booted from the disk' % (n, files, few))
+
+    def drives():
+        d2 = sub('drives')
+        os.makedirs(d2, exist_ok=True)
+        one, kept, four = [os.path.join(d2, n + '.hda') for n in ('one', 'kept', 'four')]
+        for p in (one, four):
+            with open(p, 'wb') as f: f.truncate(256 << 20)
+        was = random_disk(kept, 64)
+        tgt, system, r = cd_shell(args, d2, clean, ['DISK=0 SYSTEMS=1 START=2', 'DISK=0 SYSTEMS=1,2 EXTRAS=1/2/3', 'DISK=0,0 SYSTEMS=1/1', 'DISK=0 SYSTEMS=1,2 EXTRAS=NONE',
+                                                    'DISK=0,1,4 SYSTEMS=1,2,0/1,0/0,0 SIZES=60,80,100/70,50/30,40 EXTRAS=6,12/1/RECOMMENDED START=2'],
+                                  second=cd_second(d2, clean), disks=((1, one), (2, kept), (4, four)))
+        for k, what in ((0, 'START with a release that is not installed'), (1, 'three lists of extras for two partitions'), (2, 'a disk named twice')):
+            check(r[k][0] == 20 and 'EXTRAS, START or TO not understood' in r[k][1], 'Not refused: %s (%d, %s)' % (what, r[k][0], r[k][1].strip()))
+        check(r[3][0] == 0 and len(re.findall(r'^Installed: ', r[3][1], re.M)) == 2 * len(EX_MUST), 'Not the essential extras alone on both: EXTRAS=NONE (%d, %s)' % (r[3][0], r[3][1][-600:].strip()))
+        check(r[4][0] == 0, 'Not installed: three disks, return code %d (%s)' % (r[4][0], r[4][1][-300:].strip()))
+        check(file_sum(kept) == was, 'Not left alone: the disk at ID 2')
+        for p, want in ((tgt, [80, 60, 100]), (one, [70, 50]), (four, [30, 40])):
+            got = [apm_partition(p, b'AOS31_FFS', k)[1] // 2048 for k in range(len(want))]
+            check(got == want, 'Not as given: the partitions of %s (%s MB)' % (os.path.basename(p), got))
+        second = os.path.join(d2, 'second.hdf')
+        n = [holds('two partitions, the boot partition', tgt, second, EX_MUST + ('Graphics',)), holds('two partitions, the other', tgt, system, EX_MUST + ('DiskImages', 'WHDLoad'), 1),
+             holds('the second disk', one, system, EX_RECOMMENDED)]
+        for k, (p, nth) in enumerate(((tgt, 2), (one, 1), (four, 0), (four, 1))): work_empty('Work partition %d' % (k + 1), p, os.path.join(d2, 'work.hdf'), nth, 'Work' + ('_%d' % (k + 1) if k else ''))
+        side_by_side([lambda: disk_boots('cdinstall-first', sub('first-disk'), tgt, says=SECOND), lambda: disk_boots('cdinstall-second', sub('second-disk'), one)])
+        return n
+
+    def twelve():
+        d2 = sub('twelve')
+        os.makedirs(d2, exist_ok=True)
+        one = os.path.join(d2, 'one.hda')
+        with open(one, 'wb') as f: f.truncate(512 << 20)
+        tgt, system, r = cd_shell(args, d2, clean, ['DISK=0,1 SYSTEMS=1,1,1,1,1,1/1,1,1,1,1,1 EXTRAS=1/2/3/4/5/6/7/8/9/10/11/12'], disks=((1, one),))
+        check(r[0][0] == 0, 'Not installed: twelve Workbench partitions, return code %d (%s)' % (r[0][0], r[0][1][-300:].strip()))
+        keys = [EX_MUST + (('WiFi',) if k == 'AmiTCP' else ()) + ((k,) if k not in EX_MUST else ()) for k in EX_KEYS]
+        return sum(holds('partition %d of twelve' % (k + 1), (tgt, one)[k // 6], system, keys[k], k % 6) for k in range(12))
+    (n, files), few, _, three, many = side_by_side([all_extras, none_then_one, damaged, drives, twelve])
+    return ('installed from the CD, %d blocks of the Mac part as mkimage.py makes them; the partition with all extras (%d files) and with the essential ones, then others '
+            'beside a failing one (%d files), as the host scripts make it, .backdrop among them; three disks at once, with extras of their own (%s files) and Work partitions, '
+            'the boot partition first, two of them booted alone, a fourth disk untouched; twelve Workbench partitions on two disks (%d files); a damaged Mac Boot and a package that is '
+            'not set up refused' % (n, files, few, ', '.join(map(str, three)), many))
 
 
 def wait_screen(args, q, d, name, timeout, settle=60, limit=0.01, ks_dir=REF_KS):
@@ -6350,119 +6454,227 @@ def wait_screen(args, q, d, name, timeout, settle=60, limit=0.01, ks_dir=REF_KS)
         time.sleep(5)
 
 
+def bar_width(img, y):
+    """pixels of the installer's bar that are filled on the screen row y (amiga/installer.c draw_bar; the Workbench's FILLPEN,
+    the blue of the window's title)"""
+    w, _, px = img
+    row = [px[3 * (y * w + x):3 * (y * w + x) + 3] for x in range(24, w - 24)]
+    return sum(p[2] > 150 and p[0] < 130 for p in row)
+
+
 def t_cdgui(args, d):
-    """the install CD at SCSI ID 3 with an empty disk at ID 0, its system a Workbench 3.1 made from its disks, with a
-    .backdrop (cd_clean): Workbench of the install system starts the installer from WBStartup and shows no icon of that
-    .backdrop. Its window (the disk,
-    Workbench 3.1, its size, the extras) against tests/ref/cdgui. Size 2 MB is refused, and the disk is as it was. Extras...:
-    CD-ROM and Mac volumes and BlueSCSI network taken off the choice, with them the two that need them
-    (tests/ref/cdgui_extras). Install... with the disk's answer an error to four writes in the Mac part (as many as
-    macscsi.device tries): "disk not written"; in the same window Install... again; the last requester (Installed on
-    SCSI ID 0, Tools named as not installed: that extra is damaged on this CD) against tests/ref/cdgui_done. The system on the disk is the CD's with what the host scripts of the
-    chosen extras put on it. WHDLoad and an icon of a game are then put on it, and the Mac started again with the disk, from which its ROM
-    boots, and the CD: the install system is chosen in the Early Startup Control's Boot Options (boot_from). The second way, Extras on a system, its window against tests/ref/cdgui_system with WHDLoad settings alone chosen; after
-    Install... that extra is in effect, the other files are as they were, and so is all of the disk before the
-    partition. Then the disk alone boots Workbench"""
+    """the install CD at SCSI ID 3 with empty disks at ID 0 and 1 and one with data at ID 2, its two releases Workbench 3.1 made from
+    its disks, with a .backdrop (cd_clean), the second one (cd_second) under the title OS 3.9: Workbench of the install system starts
+    the installer from WBStartup and shows no icon of that .backdrop. Its window, by keys but for what is named:
+    Install (tests/ref/cdgui). Hard Drives: ID 0 is marked, ID 1 marked too; ID 2 stays kept. Partitions: the proposal, a Workbench
+    partition and Work on ID 0, Work on ID 1; New Partition on ID 0, with OS 3.9. Size 2 MB and 200 MB of the first one: said on the
+    page, Proceed not to be used, Fit Sizes makes it right, the second time at the cost of Work. Its edge dragged with the mouse: larger, at
+    the cost of Work beside it, then smaller, the rest unused. OS 3.9 is made the
+    boot partition (cdgui_partitions). Compatibility: the space bar on an essential one and None leave the three essential ones; BlueSCSI
+    Wi-Fi brings Internet (AmiTCP), which can be taken off, with a text that there is no TCP/IP, goes with the connection and comes
+    back with it; the first partition keeps the driver alone, OS 3.9 the recommended ones (cdgui_compat). The summary (cdgui_summary),
+    Back: no disk is written to. Proceed With Install with the first disk's answer an error to four writes in the Mac part (as many as
+    macscsi.device tries): "hard drive with ID 0 not written"; in the same window once more: the bar only grows, in more than four steps;
+    the result (Tools named as not installed: that extra is damaged on this CD; cdgui_done). Both Workbench partitions are the CD's
+    with what the host scripts of their extras put on them, the boot partition first, the Work partitions empty, the disk at ID 2 as it
+    was. WHDLoad, an icon that starts it and a line that assigns AmiTCP: are then put on the Workbench partition, and the Mac started again
+    with the first disk, from which its ROM boots, and the CD: the install system is chosen in the Early Startup Control's Boot Options
+    (boot_from). Add Compatibility to that partition: Wi-Fi marked does not bring AmiTCP, whose line names the TCP/IP stack found and
+    can be marked; then None and the WHDLoad settings (cdgui_add): they are in effect, the other files are as they were, and so is all
+    of the disk outside that partition. Then the disk alone starts OS 3.9"""
     clean = cd_clean(d)
-    cd = make_cd(args, d, system=clean)
+    cd = make_cd(args, d, system=clean, second=cd_second(d, clean))
     cd_change(cd, *BAD_TOOLS)
-    system = os.path.join(d, 'system.hdf')
-    tgt = blank(d, 512)
+    system, second = os.path.join(d, 'system.hdf'), os.path.join(d, 'second.hdf')
+    tgt, one, kept = blank(d, 512), os.path.join(d, 'one.hda'), os.path.join(d, 'kept.hda')
+    with open(one, 'wb') as f: f.truncate(256 << 20)
+    was = random_disk(kept, 64)
     ptr = os.path.join(d, 'pointer.ppm')
-    off = ('CDFiles', 'DiskImages', 'Network', 'AmiTCP')
     faults = os.path.join(d, 'faults.conf')
     with open(faults, 'w') as f:
         f.write('[inject-error]\nevent = "none"\niotype = "write"\nsector = "40000"\nerrno = "5"\nonce = "on"\n' * 4)
     faulty = ['-device', 'scsi-hd,scsi-id=0,drive=hd0', '-drive', 'if=none,id=hd0,file=blkdebug:%s:%s,format=raw' % (faults, tgt)]
 
-    def press(text, dx=8, timeout=10):
-        x, y = wait_text(q, d, text, timeout)
+    def shown(text): return text_at(q.screendump(os.path.join(d, 'text.ppm')), text)
+
+    def press(text, dx=8):
+        if not shown(text): q.move_to(4, 4, ptr)                             # the pointer may stand on it
+        x, y = wait_text(q, d, text, 20)
         check(q.click(x + dx, y + 3, ptr), 'Not clicked: %s' % text)
 
-    def answer(text, gadget, timeout):
-        wait_text(q, d, text, timeout)
-        press(gadget)
+    def keys(*ks):
+        for k in ks: q.sendkey(k); time.sleep(0.3)
+
+    def says(*texts):
+        for t in texts: wait_text(q, d, t, 20)
 
     def size(mb):
-        press('Size (MB):', 132)                # behind the number: the cursor at its end
-        for k in ['backspace'] * 4 + list(mb) + ['ret']: q.sendkey(k); time.sleep(0.2)
-        time.sleep(1)
+        """a number for the partition selected, without Return: a click behind the old one sets the cursor at its end"""
+        press('e (MB):', 104)
+        keys(*(['backspace'] * 4 + list(mb)))
 
-    def install(text):
-        press('Install...')
-        wait_text(q, d, text, 30)
-        x, y = wait_text(q, d, 'Cancel', 10)               # the requester's, in the screen's first rows
-        check(y < 100 and q.click(48, y + 3, ptr), 'Not clicked: Install in the requester')
+    def untouched(what):
+        for p in (tgt, one):
+            with open(p, 'rb') as f: check(not any(f.read(32 << 20)), 'Not left alone: %s, with %s' % (os.path.basename(p), what))
 
-    def shot(name, timeout):
+    def shot(name, timeout=60):
+        q.move_to(4, 4, ptr)
         wait_screen(args, q, d, name, timeout, settle=3)
         return screen_check(args, q, d, name)
 
-    with Q.Qemu('cdgui', d, faulty + cdrom(3, cd)) as q:
+    with Q.Qemu('cdgui', d, faulty + scsi(1, one, snapshot=False) + scsi(2, kept, snapshot=False) + cdrom(3, cd)) as q:
         check(q.wait_log(r'SetSwitch on', 240), 'Not reached: Workbench of the install system')
-        wait_text(q, d, '12 of 12, ', 240)
-        wait_text(q, d, 'Ready', 60)
-        r = [shot('cdgui', 60)]
-        check(not text_at(Q.read_ppm(os.path.join(d, 'cdgui.ppm')), 'NoFas'), 'Shown on the install system: the icon that the .backdrop of the system on the CD names')
+        wait_text(q, d, 'Nothing is written before', 240)
+        keys('p')                              # taken once the window has read the CD
+        wait_text(q, d, 'Hard drives partitioned anew: 1, kept: 2', 120)
+        keys('b')
+        says('Nothing is written before')
+        r = [shot('cdgui')]
+        check(not text_at(Q.read_ppm(os.path.join(d, 'cdgui.ppm')), 'NoFas'), 'Shown on the install system: the icon that the .backdrop of the partition on the CD names')
+        keys('p', 'down', 'spc')
+        says('Hard drives partitioned anew: 2, kept: 1')
+        keys('up', 'p')
+        says('0 MB unused on ID 0. Boot partition: Workbench', '1 Workbench: 120 MB', '3 Work_2')
+        keys('n', 'right', 'down', 'down')     # Work, then Workbench 3.1, OS 3.9
+        says('3 Workbench3.9: 120 MB')
+        keys('left', 'up', 'up')
+        says('1 Workbench: 120 MB')
         size('2')
-        install('is to be erased.')
-        x, y = wait_text(q, d, 'Not installed: Workbench 3.1 (Size below ', 60)
-        press('Continue')
-        with open(tgt, 'rb') as f: check(not any(f.read(32 << 20)), 'Not left alone: the disk, with a size that was refused')
-        size('110')
-        press('Extras...')
-        wait_text(q, d, 'ImageWriter II printer', 30)
-        press('CD-ROM and Mac volumes', -20)
-        press('BlueSCSI network', -20)
-        wait_text(q, d, '8 of 12, ', 10)
-        r.append(shot('cdgui_extras', 30))
-        press('Use')
-        time.sleep(2)
-        install('is to be erased.')
-        answer('Not installed: Install (disk not written)', 'Continue', 120)
-        install('is to be erased.')
-        wait_text(q, d, 'once the CD is removed.', 900)     # the pointer stands on the line's start
-        r.append(shot('cdgui_done', 60))
+        says('1 Workbench: at least ')
+        check(not shown('roceed'), 'Not ghosted: Proceed, with a size too small')      # its pattern breaks the text
+        keys('ret', 'f')
+        says(' MB unused on ID 0. Boot partition: Workbench', 'roceed')
+        size('200')
+        says('1 Workbench: ', ' MB too much')
+        keys('ret', 'f')                       # taken from Work
+        says('1 Workbench: 200 MB', '0 MB unused on ID 0. ')
+
+        def drag(dx):
+            """the edge between the partitions 1 and 2 in the bar, 4 pixels before the number of the second one; the first one's MB"""
+            x, y = wait_text(q, d, '2 Work', 10)
+            check(q.move_to(x - 4, y + 8, ptr), 'Not reached: the edge of the first partition')
+            q.mouse_button(1); time.sleep(0.3)
+            q.move_to(x - 4 + dx, y + 8, ptr)
+            q.mouse_button(0); time.sleep(0.5)
+            img = q.screendump(os.path.join(d, 'text.ppm'))
+            left = text_at(img, '0 MB unused')       # at the left edge of the line: 0 and not 30
+            return next((mb for mb in range(1, 512) if text_at(img, '1 Workbench: %d MB' % mb)), 0), bool(left and left[0] < 20)
+        wide, none_left = drag(40)
+        check(wide > 200 and none_left, 'Not larger at the cost of Work: the first partition with its edge dragged to the right (%d MB)' % wide)
+        small, none_left = drag(-80)
+        check(0 < small < wide and not none_left, 'Not smaller, with the rest unused: the first partition with its edge dragged to the left (%d MB)' % small)
+        keys('down', 'down', 'spc')
+        says('Boot partition: Workbench3.9')
+        r.append(shot('cdgui_partitions'))
+        keys('p', 'left', 'up', 'up', 'up', 'down')      # the first partition, below All Workbench Partitions
+        says('All Workbench Partitions', '1180 KB')
+        keys('right', 'spc', 'o')              # the first line is an essential one
+        says('191 KB')
+        press('BlueSCSI Wi-Fi', -12)
+        says('1577 KB')
+        press('Internet (AmiTCP)', -12)
+        says('204 KB', 'no TCP/IP until one is')
+        press('BlueSCSI Wi-Fi', -12)
+        says('191 KB')
+        press('BlueSCSI Wi-Fi', -12)
+        says('1577 KB')
+        press('Internet (AmiTCP)', -12)
+        says('204 KB', '1180 KB')
+        r.append(shot('cdgui_compat'))
+        keys('p')
+        says('Boot partition: Workbench3.9', 'Kept:')
+        r.append(shot('cdgui_summary'))
+        untouched('the summary shown')
+        keys('b')
+        says('All Workbench Partitions')
+        keys('p')
+        says('Kept:')
+        keys('p')
+        wait_text(q, d, 'hard drive with ID 0 not written', 120)
+        keys('c')
+        says('Nothing is written before')
+        keys('p')
+        says('Hard drives partitioned anew: 2, kept: 1')
+        keys('p')
+        says('Boot partition: Workbench3.9')
+        keys('p')
+        says('204 KB')
+        keys('p')
+        says('Kept:')
+        keys('p')
+        bar, end = [0], time.time() + 900
+        while True:
+            img = q.screendump(os.path.join(d, 'text.ppm'))
+            if text_at(img, 'The CD is to be removed'): break
+            check(time.time() < end and q.alive(), 'Not ended: the installation in the window')
+            at = text_at(img, ' %')            # beside the bar
+            if at: bar.append(bar_width(img, at[1] + 3)); os.replace(os.path.join(d, 'text.ppm'), os.path.join(d, 'progress.ppm'))
+        check(bar == sorted(bar) and len(set(bar)) > 4, 'Not growing: the bar (pixels %s)' % bar)
+        r.append(shot('cdgui_done'))
         time.sleep(5)                          # the FFS writes its buffers back
         no_bad(q)
-    vol = first_volume(tgt, os.path.join(d, 'volume.hdf'))
-    ex_host(system, [k for k in EX_KEYS if k not in off + ('Tools',)])     # Tools: damaged, so nothing of it is on the disk
-    files = ex_differ('the chosen extras', ex_list(vol), ex_list(system))
-    game = ex_whdload(d)
-    ex_change(vol, game); ex_change(system, game)
-    first_volume(tgt, vol, back=True)
-    ahead = apm_partition(tgt, b'AOS31_FFS')[0] * 512
-    with open(tgt, 'rb') as f: before = f.read(ahead)
+    check(file_sum(kept) == was, 'Not left alone: the disk at ID 2')
+    volume = lambda nth, n: first_volume(tgt, os.path.join(d, n), nth=nth)
+    ex_host(second, [k for k in EX_RECOMMENDED if k != 'Tools'])      # Tools: damaged, so nothing of it is on the disk
+    files2 = ex_differ('the extras of the boot partition', ex_list(volume(0, 'volume2.hdf')), ex_list(second))
+    vol = volume(1, 'volume.hdf')
+    ex_host(system, ('Monitor', 'MacDisks', 'WiFi'))
+    files = ex_differ('the extras of the other Workbench partition', ex_list(vol), ex_list(system))
+    work_empty('Work', tgt, os.path.join(d, 'work.hdf'), 2, 'Work')
+    work_empty('Work on the second disk', one, os.path.join(d, 'work.hdf'), 0, 'Work_2')
+    more = ex_whdload(d) + [['S/User-Startup', 'Assign >NIL: AmiTCP: SYS:AmiTCP\n', 64]]
+    for v in (vol, system): ex_change(v, more)
+    first_volume(tgt, vol, back=True, nth=1)
+    start, count = apm_partition(tgt, b'AOS31_FFS', 1)
+
+    def outside():
+        """the disk but for that partition and the time of the last change in the root blocks of the others (and their checksums):
+        the Workbench that starts writes that time on every volume, also without the installer on the CD"""
+        with open(tgt, 'rb') as f: b = bytearray(f.read())
+        for k in (0, 2):
+            s, n = apm_partition(tgt, b'AOS31_FFS', k)
+            root = (s + n // 2) * 512
+            b[root + 20:root + 24] = bytes(4); b[root + 472:root + 484] = bytes(12)
+        del b[start * 512:(start + count) * 512]
+        return hashlib.sha256(b).hexdigest()
+    before = outside()
     with Q.Qemu('cdgui-extras', os.path.join(d, 'extras'), scsi(0, tgt, snapshot=False) + cdrom(3, cd)) as q:
-        boot_from(q, d, 3)                     # DF0, DH0 (the disk's system), DH1 (the install system)
+        boot_from(q, d, 5)                     # DF0, DH0 to DH2 (the disk's partitions), DH3 (the install system)
         check(q.wait_log(r'SetSwitch on', 240), 'Not reached: Workbench of the install system, with the installed disk')
-        wait_text(q, d, '12 of 12, ', 240)
-        wait_text(q, d, 'Ready', 60)
-        press('Systems on a disk')
-        wait_text(q, d, 'System:', 30)
-        wait_text(q, d, 'Ready', 60)
-        press('Extras...')
-        wait_text(q, d, 'ImageWriter II printer', 30)
-        press('None')
-        press('WHDLoad settings', -20)
-        wait_text(q, d, '1 of 12, ', 10)
-        q.screendump(os.path.join(d, 'extras_installed.ppm'))
-        press('Use')
-        time.sleep(2)
-        r.append(shot('cdgui_system', 30))
-        install('The chosen extras are to be installed on')
-        wait_text(q, d, 'Extras installed on:', 300)
-        q.screendump(os.path.join(d, 'extras_done.ppm'))
-        press('Continue')
-        wait_text(q, d, 'Ready', 60)
+        wait_text(q, d, 'Nothing is written before', 240)
+        keys('p')
+        wait_text(q, d, 'ID 0: Workbench3.9, Workbench, Work', 120)
+        keys('b')
+        says('Nothing is written before')
+        keys('down', 'down')                   # Workbench3.9, Workbench
+        says('Nothing is erased')
+        keys('p')
+        wait_text(q, d, 'BlueSCSI Wi-Fi', 120)
+        press('BlueSCSI Wi-Fi', -12)
+        press('Internet (AmiTCP)', 40)
+        says('The partition has a TCP/IP stack')
+        press('Internet (AmiTCP)', -12)
+        says('TCP/IP for internet programs')
+        press('Internet (AmiTCP)', -12)
+        says('The partition has a TCP/IP stack')
+        keys('o')
+        press('WHDLoad Settings', -12)
+        r.append(shot('cdgui_add'))
+        keys('p')
+        says('Nothing is erased.')
+        keys('p')
+        wait_text(q, d, 'Workbench: 3 of 4 additions installed', 300)
+        keys('c')
+        says('Nothing is written before')
         time.sleep(5)
         no_bad(q)
-    with open(tgt, 'rb') as f: check(f.read(ahead) == before, 'Not left alone: the disk before its partition, with extras only')
+    check(outside() == before, 'Not left alone: the disk outside the partition, with Add Compatibility')
     ex_host(system, ('WHDLoad',))
-    ex_differ('WHDLoad settings on the installed system', ex_list(first_volume(tgt, vol)), ex_list(system))
-    disk_boots('cdgui-disk', os.path.join(d, 'disk'), tgt)
-    return ('windows and the last requester: %s; 2 MB refused, a write error, then installed in the same window; the system with 8 of 12 extras (%d files) and then '
-            'with the WHDLoad settings as the host scripts make it; Workbench booted from the disk' % (', '.join(r), files))
+    ex_differ('WHDLoad Settings on the installed partition', ex_list(volume(1, 'volume.hdf')), ex_list(system))
+    disk_boots('cdgui-disk', os.path.join(d, 'disk'), tgt, says=SECOND)
+    return ('pages, summary and result: %s; sizes too small and too large said and corrected, an edge dragged, an essential extra not to be taken off, the states of AmiTCP, '
+            'a write error, then installed in the same window, the bar in %d steps; two disks, a third one untouched; the Workbench partitions (%d and %d files) and then '
+            'the WHDLoad settings as the host scripts make them; the boot partition booted from the disk' % (', '.join(r), len(set(bar)) - 1, files2, files))
 
 
 import re

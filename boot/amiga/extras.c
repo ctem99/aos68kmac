@@ -38,7 +38,7 @@ typedef int s32;
 enum {
 	S_DOS, S_TEMPLATE, S_FROM, S_LIST, S_EXTRA, S_FILES, S_SPARE, S_BLOCKFILE, S_TMP, S_NEW, S_OLD, S_JOURNAL, S_NEWN, S_OLDN,
 	S_USER, S_STARTUP, S_DID, S_SAME, S_NOT, S_UNDONE, S_NOTBACK, S_NOTE, S_R_ARGS, S_R_TARGET, S_R_LIST, S_R_UNKNOWN, S_R_EXTRA,
-	S_R_NEEDS, S_R_WORD, S_R_MEM, S_R_FAULT, S_R_ICON, S_LINE, S_INSTALLED, S_CHOSEN, S_OPEN, S_PREFS, S_WHDLOAD,
+	S_R_NEEDS, S_R_WORD, S_R_MEM, S_R_FAULT, S_R_ICON, S_LINE, S_INSTALLED, S_ABSENT, S_OPEN, S_PREFS, S_WHDLOAD,
 	S_WHDPREFS, S_VIEWER, S_NEWICON, S_NOENV, S_COUNT
 };
 static const char *const str[S_COUNT] = {
@@ -65,18 +65,18 @@ static const char *const str[S_COUNT] = {
 	[S_NOTBACK] = "Not put back: %s\n",
 	[S_NOTE] = "Not added: the line %s (%s)\n",
 	[S_R_ARGS] = "Not understood: the arguments (%s)\n",
-	[S_R_TARGET] = "Not found: the system %s\n",
+	[S_R_TARGET] = "Not found: the Workbench partition %s\n",
 	[S_R_LIST] = "Not read: the extras (%s)\n",
 	[S_R_UNKNOWN] = "Not found: the extra %s\n",
 	[S_R_EXTRA] = "its drawer not read: %s",
-	[S_R_NEEDS] = "%s is not on the system",
+	[S_R_NEEDS] = "%s is not on the partition",
 	[S_R_WORD] = "\"%s\" not understood",
 	[S_R_MEM] = "no free memory",
 	[S_R_FAULT] = "%s: %s",
 	[S_R_ICON] = "%s: not an icon",
-	[S_LINE] = "%s\t%s\t%ld\t%s\t%s\t%s\n",
+	[S_LINE] = "%s\t%s\t%ld\t%s\t%s\t%s\t%ld\t%s\t%s\t%s\t%s\t%s\n",
 	[S_INSTALLED] = "installed",
-	[S_CHOSEN] = "chosen",
+	[S_ABSENT] = "absent",
 	[S_OPEN] = "open",
 	[S_PREFS] = "S/WHDLoad.prefs",
 	[S_WHDLOAD] = "C/WHDLoad",
@@ -837,7 +837,7 @@ static int whdload(void)
 }
 
 /* ---- the extras ---- */
-struct extra { char *key, *title, *text, *mark, *needs, *open; u8 *file; u32 len, kb; int on; };
+struct extra { char *key, *title, *text, *mark, *needs, *open, *group, *level, *without, *over[MAXFIELD + 1]; u8 *file; u32 len, kb, place; int on; };
 static struct extra ex[MAXEXTRA];
 static int nex;
 
@@ -878,6 +878,9 @@ static int describe(struct extra *x, int system)
 		else if (same(f[0], "Mark")) x->mark = f[1];
 		else if (same(f[0], "Needs")) x->needs = f[1];
 		else if (same(f[0], "Size")) { const char *q; for (q = f[1]; *q; q++) x->kb = x->kb * 10 + (u32)(*q - '0'); }
+		else if (same(f[0], "Group") && nfield > 2) { const char *q; x->group = f[1]; for (q = f[2]; *q; q++) x->place = x->place * 10 + (u32)(*q - '0'); }
+		else if (same(f[0], "Level")) x->level = f[1];
+		else if (same(f[0], "Over") && nfield > 2) { int i; x->without = f[1]; for (i = 2; i < nfield; i++) x->over[i - 2] = f[i]; }
 		else if (same(f[0], "Unless") && us && nfield > 2 && find(us, n, f[1], 1)) x->open = f[2];
 	}
 	if (us) FreeVec(us);
@@ -889,7 +892,7 @@ static const struct { const char *word; int fields; int (*fn)(void); } action[] 
 	{ "Take", 4, take }, { "Version", 4, version }, { "Line", 2, user_line }, { "Block", 3, user_block },
 	{ "EnvLine", 2, env_line }, { "WHDLoad", 2, whdload },
 };
-static const char *const says[] = { "Title", "Text", "Mark", "Needs", "Size", "Unless" };
+static const char *const says[] = { "Title", "Text", "Mark", "Needs", "Size", "Unless", "Group", "Level", "Over" };
 
 /* the changes of an extra noted and its new files written: its tree, then its actions */
 static int prepare(struct extra *x)
@@ -954,8 +957,14 @@ static s32 run(void)
 		for (k = 0; k < nex; k++) {
 			struct extra *x = &ex[k];
 			int in = there(x);
-			u32 v[6] = { (u32)x->key, (u32)str[in ? S_INSTALLED : x->open ? S_OPEN : S_CHOSEN], x->kb, (u32)x->title,
-			             (u32)(!in && x->open ? x->open : x->text), (u32)(x->needs ? x->needs : "") };
+			static char over[PATHMAX];
+			char *q = over;
+			u32 v[12] = { (u32)x->key, (u32)str[in ? S_INSTALLED : x->open ? S_OPEN : S_ABSENT], x->kb, (u32)x->title,
+			             (u32)x->text, (u32)(x->needs ? x->needs : ""),
+			             x->place, (u32)(x->group ? x->group : ""), (u32)(x->level ? x->level : ""), (u32)over,
+			             (u32)(x->without ? x->without : ""), (u32)(!in && x->open ? x->open : "") };
+			for (n = 0; x->over[n]; n++) { const char *o = x->over[n]; if (n) *q++ = ','; while (*o && q < over + PATHMAX - 2) *q++ = *o++; }
+			*q = 0;
 			rawfmt(str[S_LINE], v, line);
 			PutStr(line);
 		}
