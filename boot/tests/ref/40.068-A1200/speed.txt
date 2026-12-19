@@ -1,26 +1,26 @@
-# commit: 8d56831b9fff
+# commit: 57b5339b6a1a
 # qemu: 11.1.2 + 9 patches, build d6b3ee27bca3
 # Kickstart: 40.068 A1200
-Tick cost: 20441 ns per tick
-Tick share: 79 per mille
-Interrupt share: 92 per mille
-Tick cost, caches off: 20441 ns per tick
-INTENA write: 17416 ns per write
-BLTAFWM word write: 16643 ns per write
-BLTAFWM long write: 19149 ns per write
-BLTAFWM MOVEM write: 19163 ns per write
-CIA-A DDRB write: 13253 ns per write
+Tick cost: 20955 ns per tick
+Tick share: 81 per mille
+Interrupt share: 93 per mille
+Tick cost, caches off: 20894 ns per tick
+INTENA write: 17169 ns per write
+BLTAFWM word write: 16464 ns per write
+BLTAFWM long write: 18904 ns per write
+BLTAFWM MOVEM write: 19081 ns per write
+CIA-A DDRB write: 12861 ns per write
 BLTAFWM word write through the alias: 0 ns per write
-BLTAFWM word write, Line-A: 2993 ns per write
-INTREQ write, Line-A: 5124 ns per write
-INTENA write, PFLUSHA in every path: 16921 ns per write
-BLTAFWM word write, PFLUSHA in every path: 16152 ns per write
-BLTAFWM long write, PFLUSHA in every path: 18654 ns per write
-BLTAFWM MOVEM write, PFLUSHA in every path: 18688 ns per write
-CIA-A DDRB write, PFLUSHA in every path: 12663 ns per write
+BLTAFWM word write, Line-A: 2998 ns per write
+INTREQ write, Line-A: 5117 ns per write
+INTENA write, PFLUSHA in every path: 16516 ns per write
+BLTAFWM word write, PFLUSHA in every path: 15921 ns per write
+BLTAFWM long write, PFLUSHA in every path: 18660 ns per write
+BLTAFWM MOVEM write, PFLUSHA in every path: 18555 ns per write
+CIA-A DDRB write, PFLUSHA in every path: 11984 ns per write
 Blitter copy, A to D: 80 ns per word
-Blitter cookie-cut, A, B and C to D: 3831 ns per word
-Blitter fill, D only: 58 ns per word
+Blitter cookie-cut, A, B and C to D: 506 ns per word
+Blitter fill, D only: 56 ns per word
 A-line exception with RTE: 95 ns per exception
 PFLUSHA with the table walk after it: 31 ns per flush
 PFLUSH (An) with the table walk after it: 31 ns per flush
@@ -28,191 +28,198 @@ CPUSHA BC, caches clean: 37 ns per push
 CPUSHA BC after 4 KB written: 40 ns per push
 VIA1 register read: 31 ns per read
 VIA1 register write: 31 ns per write
-Renderer, lores 32 colours, unchanged: 208 us per render
+Renderer, lores 32 colours, unchanged: 209 us per render
 Renderer, lores 32 colours, copper and signatures: 131 us per render
 Renderer, lores 32 colours, band: 0 us per render
 Renderer, lores 32 colours, band rows: 0 rows per render
-Renderer, lores 32 colours, unchanged, registers and copper run: 51 us per render
-Renderer, lores 32 colours, unchanged, signatures and frame scan: 57 us per render
-Renderer, lores 32 colours, unchanged, frame setup: 94 us per render
+Renderer, lores 32 colours, unchanged, registers and copper run: 52 us per render
+Renderer, lores 32 colours, unchanged, signatures and frame scan: 56 us per render
+Renderer, lores 32 colours, unchanged, frame setup: 95 us per render
 Renderer, lores 32 colours, unchanged, line loop: 0 us per render
 Renderer, lores 32 colours, unchanged, after the lines: 2 us per render
 Renderer, lores 32 colours, unchanged, nested ticks: 0 us per render
-Renderer, lores 32 colours, redrawn row: 117180 ns per row
-Renderer, lores 32 colours, full frame: 28809 us per render
-Renderer, lores 32 colours, scrolling frame: 15161 us per frame
-Renderer, lores 32 colours, scrolling frame, sideways: 23731 us per frame
-Renderer, lores 32 colours, scrolling frame, no reuse: 35033 us per frame
+Renderer, lores 32 colours, redrawn row: 115485 ns per row
+Renderer, lores 32 colours, full frame: 28465 us per render
+Renderer, lores 32 colours, scrolling frame: 13994 us per frame
+Renderer, lores 32 colours, scrolling frame, sideways: 23302 us per frame
+Renderer, lores 32 colours, scrolling frame, no reuse: 35166 us per frame
 Renderer, lores 32 colours, scrolling frame, rows unlike a full redraw: 0 rows
-Renderer, lores 32 colours, unchanged, caches off: 208 us per render
-Renderer, lores 32 colours, full frame, caches off: 27987 us per render
-Renderer, lores 32 colours, unchanged, rolling band: 3804 us per render
-Renderer, lores 32 colours, full frame, MOVE16 off: 27900 us per render
+Renderer, lores 32 colours, unchanged, caches off: 210 us per render
+Renderer, lores 32 colours, full frame, caches off: 27476 us per render
+Renderer, lores 32 colours, unchanged, rolling band: 2651 us per render
+Renderer, lores 32 colours, full frame, MOVE16 off: 27392 us per render
 Renderer, lores 32 colours, M-bit scan per frame: 20 us per render
 Renderer, lores 32 colours, M-bit scan per frame, every page written: 38 us per render
 Renderer, lores 32 colours, CPU-drawn change shown after: 2 frames
 Renderer, lores 32 colours, CPU-drawn change shown after, rolling band: 65 frames
-Renderer, lores 32 colours, CPU share, 32 lines changed each frame, updates every frame: 552 per mille
-Renderer, lores 32 colours, CPU share, 32 lines changed each frame, updates every second frame: 315 per mille
-Renderer, hires 16 colours, unchanged: 266 us per render
-Renderer, hires 16 colours, copper and signatures: 130 us per render
+Renderer, lores 32 colours, CPU share, 32 lines changed each frame, updates every frame: 502 per mille
+Renderer, lores 32 colours, CPU share, 32 lines changed each frame, updates every second frame: 291 per mille
+Renderer, hires 16 colours, unchanged: 268 us per render
+Renderer, hires 16 colours, copper and signatures: 131 us per render
 Renderer, hires 16 colours, band: 0 us per render
 Renderer, hires 16 colours, band rows: 0 rows per render
 Renderer, hires 16 colours, unchanged, registers and copper run: 51 us per render
-Renderer, hires 16 colours, unchanged, signatures and frame scan: 56 us per render
+Renderer, hires 16 colours, unchanged, signatures and frame scan: 57 us per render
 Renderer, hires 16 colours, unchanged, frame setup: 132 us per render
 Renderer, hires 16 colours, unchanged, line loop: 0 us per render
 Renderer, hires 16 colours, unchanged, after the lines: 5 us per render
-Renderer, hires 16 colours, unchanged, nested ticks: 17 us per render
-Renderer, hires 16 colours, redrawn row: 103205 ns per row
-Renderer, hires 16 colours, full frame: 27047 us per render
-Renderer, hires 16 colours, scrolling frame: 16420 us per frame
-Renderer, hires 16 colours, scrolling frame, sideways: 24078 us per frame
-Renderer, hires 16 colours, scrolling frame, no reuse: 46970 us per frame
+Renderer, hires 16 colours, unchanged, nested ticks: 19 us per render
+Renderer, hires 16 colours, redrawn row: 100876 ns per row
+Renderer, hires 16 colours, full frame: 26445 us per render
+Renderer, hires 16 colours, scrolling frame: 15469 us per frame
+Renderer, hires 16 colours, scrolling frame, sideways: 26816 us per frame
+Renderer, hires 16 colours, scrolling frame, no reuse: 47186 us per frame
 Renderer, hires 16 colours, scrolling frame, rows unlike a full redraw: 0 rows
-Renderer, hires interlace 16 colours, unchanged: 362 us per render
-Renderer, hires interlace 16 colours, copper and signatures: 130 us per render
+Renderer, hires interlace 16 colours, unchanged: 365 us per render
+Renderer, hires interlace 16 colours, copper and signatures: 131 us per render
 Renderer, hires interlace 16 colours, band: 0 us per render
 Renderer, hires interlace 16 colours, band rows: 0 rows per render
-Renderer, hires interlace 16 colours, unchanged, registers and copper run: 51 us per render
+Renderer, hires interlace 16 colours, unchanged, registers and copper run: 52 us per render
 Renderer, hires interlace 16 colours, unchanged, signatures and frame scan: 56 us per render
 Renderer, hires interlace 16 colours, unchanged, frame setup: 232 us per render
 Renderer, hires interlace 16 colours, unchanged, line loop: 0 us per render
 Renderer, hires interlace 16 colours, unchanged, after the lines: 1 us per render
-Renderer, hires interlace 16 colours, unchanged, nested ticks: 17 us per render
-Renderer, hires interlace 16 colours, redrawn row: 199096 ns per row
-Renderer, hires interlace 16 colours, full frame: 50559 us per render
-Renderer, hires interlace 16 colours, scrolling frame: 46063 us per frame
-Renderer, hires interlace 16 colours, scrolling frame, sideways: 47547 us per frame
-Renderer, hires interlace 16 colours, scrolling frame, no reuse: 95886 us per frame
+Renderer, hires interlace 16 colours, unchanged, nested ticks: 19 us per render
+Renderer, hires interlace 16 colours, redrawn row: 196695 ns per row
+Renderer, hires interlace 16 colours, full frame: 49980 us per render
+Renderer, hires interlace 16 colours, scrolling frame: 45391 us per frame
+Renderer, hires interlace 16 colours, scrolling frame, sideways: 47177 us per frame
+Renderer, hires interlace 16 colours, scrolling frame, no reuse: 96078 us per frame
 Renderer, hires interlace 16 colours, scrolling frame, rows unlike a full redraw: 0 rows
-Renderer, super-hires 4 colours, unchanged: 266 us per render
+Renderer, super-hires 4 colours, unchanged: 269 us per render
 Renderer, super-hires 4 colours, copper and signatures: 131 us per render
 Renderer, super-hires 4 colours, band: 0 us per render
 Renderer, super-hires 4 colours, band rows: 0 rows per render
-Renderer, super-hires 4 colours, unchanged, registers and copper run: 51 us per render
-Renderer, super-hires 4 colours, unchanged, signatures and frame scan: 57 us per render
-Renderer, super-hires 4 colours, unchanged, frame setup: 132 us per render
+Renderer, super-hires 4 colours, unchanged, registers and copper run: 52 us per render
+Renderer, super-hires 4 colours, unchanged, signatures and frame scan: 56 us per render
+Renderer, super-hires 4 colours, unchanged, frame setup: 134 us per render
 Renderer, super-hires 4 colours, unchanged, line loop: 0 us per render
-Renderer, super-hires 4 colours, unchanged, after the lines: 5 us per render
-Renderer, super-hires 4 colours, unchanged, nested ticks: 17 us per render
-Renderer, super-hires 4 colours, redrawn row: 204596 ns per row
-Renderer, super-hires 4 colours, full frame: 51095 us per render
-Renderer, super-hires 4 colours, scrolling frame: 18712 us per frame
-Renderer, super-hires 4 colours, scrolling frame, sideways: 100196 us per frame
-Renderer, super-hires 4 colours, scrolling frame, no reuse: 97029 us per frame
+Renderer, super-hires 4 colours, unchanged, after the lines: 3 us per render
+Renderer, super-hires 4 colours, unchanged, nested ticks: 19 us per render
+Renderer, super-hires 4 colours, redrawn row: 201461 ns per row
+Renderer, super-hires 4 colours, full frame: 52710 us per render
+Renderer, super-hires 4 colours, scrolling frame: 18127 us per frame
+Renderer, super-hires 4 colours, scrolling frame, sideways: 100633 us per frame
+Renderer, super-hires 4 colours, scrolling frame, no reuse: 97538 us per frame
 Renderer, super-hires 4 colours, scrolling frame, rows unlike a full redraw: 0 rows
-Renderer, lores 256 colours, unchanged: 266 us per render
-Renderer, lores 256 colours, copper and signatures: 130 us per render
+Renderer, lores 256 colours, unchanged: 268 us per render
+Renderer, lores 256 colours, copper and signatures: 131 us per render
 Renderer, lores 256 colours, band: 0 us per render
 Renderer, lores 256 colours, band rows: 0 rows per render
 Renderer, lores 256 colours, unchanged, registers and copper run: 51 us per render
-Renderer, lores 256 colours, unchanged, signatures and frame scan: 56 us per render
-Renderer, lores 256 colours, unchanged, frame setup: 134 us per render
+Renderer, lores 256 colours, unchanged, signatures and frame scan: 57 us per render
+Renderer, lores 256 colours, unchanged, frame setup: 132 us per render
 Renderer, lores 256 colours, unchanged, line loop: 0 us per render
 Renderer, lores 256 colours, unchanged, after the lines: 5 us per render
-Renderer, lores 256 colours, unchanged, nested ticks: 17 us per render
-Renderer, lores 256 colours, redrawn row: 129428 ns per row
-Renderer, lores 256 colours, full frame: 35719 us per render
-Renderer, lores 256 colours, scrolling frame: 18843 us per frame
-Renderer, lores 256 colours, scrolling frame, sideways: 28304 us per frame
-Renderer, lores 256 colours, scrolling frame, no reuse: 37745 us per frame
+Renderer, lores 256 colours, unchanged, nested ticks: 19 us per render
+Renderer, lores 256 colours, redrawn row: 127380 ns per row
+Renderer, lores 256 colours, full frame: 33123 us per render
+Renderer, lores 256 colours, scrolling frame: 17011 us per frame
+Renderer, lores 256 colours, scrolling frame, sideways: 27403 us per frame
+Renderer, lores 256 colours, scrolling frame, no reuse: 37621 us per frame
 Renderer, lores 256 colours, scrolling frame, rows unlike a full redraw: 0 rows
-Renderer, lores HAM6, unchanged: 223 us per render
-Renderer, lores HAM6, copper and signatures: 132 us per render
+Renderer, lores HAM6, unchanged: 224 us per render
+Renderer, lores HAM6, copper and signatures: 134 us per render
 Renderer, lores HAM6, band: 0 us per render
 Renderer, lores HAM6, band rows: 0 rows per render
-Renderer, lores HAM6, unchanged, registers and copper run: 51 us per render
+Renderer, lores HAM6, unchanged, registers and copper run: 52 us per render
 Renderer, lores HAM6, unchanged, signatures and frame scan: 56 us per render
-Renderer, lores HAM6, unchanged, frame setup: 109 us per render
+Renderer, lores HAM6, unchanged, frame setup: 111 us per render
 Renderer, lores HAM6, unchanged, line loop: 0 us per render
-Renderer, lores HAM6, unchanged, after the lines: 1 us per render
+Renderer, lores HAM6, unchanged, after the lines: 2 us per render
 Renderer, lores HAM6, unchanged, nested ticks: 0 us per render
-Renderer, lores HAM6, redrawn row: 328829 ns per row
-Renderer, lores HAM6, full frame: 93493 us per render
-Renderer, lores HAM6, scrolling frame: 21581 us per frame
-Renderer, lores HAM6, scrolling frame, sideways: 155019 us per frame
-Renderer, lores HAM6, scrolling frame, no reuse: 151771 us per frame
+Renderer, lores HAM6, redrawn row: 165232 ns per row
+Renderer, lores HAM6, full frame: 46917 us per render
+Renderer, lores HAM6, scrolling frame: 15701 us per frame
+Renderer, lores HAM6, scrolling frame, sideways: 62981 us per frame
+Renderer, lores HAM6, scrolling frame, no reuse: 60476 us per frame
 Renderer, lores HAM6, scrolling frame, rows unlike a full redraw: 0 rows
-Renderer, hires HAM8, unchanged: 361 us per render
-Renderer, hires HAM8, copper and signatures: 131 us per render
+Renderer, hires HAM8, unchanged: 363 us per render
+Renderer, hires HAM8, copper and signatures: 132 us per render
 Renderer, hires HAM8, band: 0 us per render
 Renderer, hires HAM8, band rows: 0 rows per render
 Renderer, hires HAM8, unchanged, registers and copper run: 51 us per render
-Renderer, hires HAM8, unchanged, signatures and frame scan: 56 us per render
+Renderer, hires HAM8, unchanged, signatures and frame scan: 57 us per render
 Renderer, hires HAM8, unchanged, frame setup: 231 us per render
 Renderer, hires HAM8, unchanged, line loop: 0 us per render
-Renderer, hires HAM8, unchanged, after the lines: 1 us per render
-Renderer, hires HAM8, unchanged, nested ticks: 17 us per render
-Renderer, hires HAM8, redrawn row: 536621 ns per row
-Renderer, hires HAM8, full frame: 140199 us per render
-Renderer, hires HAM8, scrolling frame: 31627 us per frame
-Renderer, hires HAM8, scrolling frame, sideways: 261740 us per frame
-Renderer, hires HAM8, scrolling frame, no reuse: 258252 us per frame
+Renderer, hires HAM8, unchanged, after the lines: 2 us per render
+Renderer, hires HAM8, unchanged, nested ticks: 19 us per render
+Renderer, hires HAM8, redrawn row: 226147 ns per row
+Renderer, hires HAM8, full frame: 59062 us per render
+Renderer, hires HAM8, scrolling frame: 21997 us per frame
+Renderer, hires HAM8, scrolling frame, sideways: 111930 us per frame
+Renderer, hires HAM8, scrolling frame, no reuse: 109332 us per frame
 Renderer, hires HAM8, scrolling frame, rows unlike a full redraw: 0 rows
-Renderer, lores EHB, unchanged: 222 us per render
+Renderer, lores EHB, unchanged: 223 us per render
 Renderer, lores EHB, copper and signatures: 131 us per render
 Renderer, lores EHB, band: 0 us per render
 Renderer, lores EHB, band rows: 0 rows per render
-Renderer, lores EHB, unchanged, registers and copper run: 51 us per render
-Renderer, lores EHB, unchanged, signatures and frame scan: 57 us per render
-Renderer, lores EHB, unchanged, frame setup: 108 us per render
+Renderer, lores EHB, unchanged, registers and copper run: 52 us per render
+Renderer, lores EHB, unchanged, signatures and frame scan: 56 us per render
+Renderer, lores EHB, unchanged, frame setup: 109 us per render
 Renderer, lores EHB, unchanged, line loop: 0 us per render
 Renderer, lores EHB, unchanged, after the lines: 2 us per render
 Renderer, lores EHB, unchanged, nested ticks: 0 us per render
-Renderer, lores EHB, redrawn row: 117728 ns per row
-Renderer, lores EHB, full frame: 33522 us per render
-Renderer, lores EHB, scrolling frame: 15565 us per frame
-Renderer, lores EHB, scrolling frame, sideways: 24465 us per frame
-Renderer, lores EHB, scrolling frame, no reuse: 35378 us per frame
+Renderer, lores EHB, redrawn row: 115805 ns per row
+Renderer, lores EHB, full frame: 32959 us per render
+Renderer, lores EHB, scrolling frame: 14310 us per frame
+Renderer, lores EHB, scrolling frame, sideways: 23871 us per frame
+Renderer, lores EHB, scrolling frame, no reuse: 35412 us per frame
 Renderer, lores EHB, scrolling frame, rows unlike a full redraw: 0 rows
-Renderer, lores 32 colours with a copper gradient, unchanged: 208 us per render
-Renderer, lores 32 colours with a copper gradient, copper and signatures: 131 us per render
+Renderer, lores 32 colours with a copper gradient, unchanged: 209 us per render
+Renderer, lores 32 colours with a copper gradient, copper and signatures: 132 us per render
 Renderer, lores 32 colours with a copper gradient, band: 0 us per render
 Renderer, lores 32 colours with a copper gradient, band rows: 0 rows per render
-Renderer, lores 32 colours with a copper gradient, unchanged, registers and copper run: 51 us per render
-Renderer, lores 32 colours with a copper gradient, unchanged, signatures and frame scan: 57 us per render
-Renderer, lores 32 colours with a copper gradient, unchanged, frame setup: 94 us per render
+Renderer, lores 32 colours with a copper gradient, unchanged, registers and copper run: 52 us per render
+Renderer, lores 32 colours with a copper gradient, unchanged, signatures and frame scan: 56 us per render
+Renderer, lores 32 colours with a copper gradient, unchanged, frame setup: 95 us per render
 Renderer, lores 32 colours with a copper gradient, unchanged, line loop: 0 us per render
 Renderer, lores 32 colours with a copper gradient, unchanged, after the lines: 2 us per render
 Renderer, lores 32 colours with a copper gradient, unchanged, nested ticks: 0 us per render
-Renderer, lores 32 colours with a copper gradient, redrawn row: 172776 ns per row
-Renderer, lores 32 colours with a copper gradient, full frame: 41166 us per render
-Renderer, lores 256 colours, c2p frame: 27652 us per render
-Renderer, lores 256 colours, c2p frame, shortcut: 18064 us per render
+Renderer, lores 32 colours with a copper gradient, redrawn row: 171511 ns per row
+Renderer, lores 32 colours with a copper gradient, full frame: 40867 us per render
+Renderer, lores 256 colours, c2p frame: 27595 us per render
+Renderer, lores 256 colours, c2p frame, shortcut: 18224 us per render
 c2p call, lores 256 colours, program: 17721 us
-c2p call, lores 256 colours, shortcut: 899 us
-Mac.card fill 256 x 256: 835 us per operation
-Mac.card copy 256 x 256: 845 us per operation
-Mac.card fill 256 x 256, MOVE16 off: 942 us per operation
-Mac.card copy 256 x 256, MOVE16 off: 895 us per operation
-Mac.card screen scroll: 2259 us per operation
-Mac.card planar 256 x 256: 24317 us per operation
-Mac.card text 64 characters: 665 us per operation
-Mac.card pixel: 5145 ns per operation
+c2p call, lores 256 colours, shortcut: 908 us
+Renderer, hires 4 colours, 640 x 480 on a 525-line beam, full frame: 41434 us per render
+Mac.card fill 256 x 256: 836 us per operation
+Mac.card copy 256 x 256: 847 us per operation
+Mac.card fill 256 x 256, MOVE16 off: 945 us per operation
+Mac.card copy 256 x 256, MOVE16 off: 898 us per operation
+Mac.card screen scroll: 2264 us per operation
+Mac.card planar 256 x 256: 24366 us per operation
+Mac.card text 64 characters: 667 us per operation
+Mac.card pixel: 5144 ns per operation
 SCSI read 64 KB: 67115 KB/s
-SCSI write 64 KB: 65880 KB/s
-Paula mixer, Disabled: 870 ns per sample
-Paula mixer, Minimum: 3168 ns per sample
-Paula mixer, Standard: 5437 ns per sample
-Paula mixer, Maximum: 6856 ns per sample
-Trapped writes per second, Workbench idle: 299 writes
-CIA writes per second, Workbench idle: 299 writes
-Workbench window drag: 633 us per step
+SCSI write 64 KB: 65536 KB/s
+Paula mixer, Disabled: 841 ns per sample
+Paula mixer, Minimum: 3157 ns per sample
+Paula mixer, Standard: 5417 ns per sample
+Paula mixer, Maximum: 6840 ns per sample
+Trapped writes per second, Workbench idle: 298 writes
+CIA writes per second, Workbench idle: 298 writes
+Workbench window drag: 634 us per step
 Trapped writes per second, window drag: 278 writes
 CIA writes per second, window drag: 278 writes
 Workbench pointer move: 228 us per move
-Workbench drawer opened, first opening: 62017 us
-Workbench drawer opened, later openings: 58734 us
-CIA writes per second, Workbench part: 303 writes
-CIA write time, Workbench idle: 3962 ns per ms
-CIA write time, Workbench part: 4015 ns per ms
-CIA-A PRA read: 8642 ns per read
-VHPOSR read: 9879 ns per read
-CIA-A PRA read, PFLUSHA in every path: 8092 ns per read
-VHPOSR read, PFLUSHA in every path: 9311 ns per read
-VHPOSR read on the extension's table: 9108 ns per read
+Workbench drawer opened, first opening: 61731 us
+Workbench drawer opened, later openings: 58450 us
+CIA writes per second, Workbench part: 302 writes
+CIA write time, Workbench idle: 3832 ns per ms
+CIA write time, Workbench part: 3884 ns per ms
+CIA-A PRA read: 8471 ns per read
+VHPOSR read: 9773 ns per read
+CIA-A PRA read, PFLUSHA in every path: 7963 ns per read
+VHPOSR read, PFLUSHA in every path: 9191 ns per read
+VHPOSR read on the extension's table: 8997 ns per read
 Line wait on VBR 0: 6 reads per line
 Line wait on VBR 0, lines skipped: 4 lines per frame
 Line wait on the extension's table: 6 reads per line
 Line wait on the extension's table, lines skipped: 2 lines per frame
+Renderer, MacChipset 1152 x 870, 256 colours, unchanged: 1623 us per render
+Renderer, MacChipset 1152 x 870, 256 colours, redrawn row: 422033 ns per row
+Renderer, MacChipset 1152 x 870, 256 colours, full frame: 370372 us per render
+Renderer, MacChipset 1152 x 870, HAM8, unchanged: 1475 us per render
+Renderer, MacChipset 1152 x 870, HAM8, redrawn row: 739278 ns per row
+Renderer, MacChipset 1152 x 870, HAM8, full frame: 645122 us per render
