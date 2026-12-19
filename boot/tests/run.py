@@ -145,11 +145,13 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   slip       rom: AmiTCP/IP with SLIP on the modem port (net/slip_install.py --test): ping to the far end,
              played by bench/slip_peer.py
   cdinstall  rom: the install CD (mkcd.py: the test volume as Workbench 3.1 and install system) at SCSI ID 3
-             with an empty disk at ID 0: Install DISK=0 SYSTEMS=1 from S:User-Startup returns 0; the disk
+             with an empty disk at ID 0 (its first 32 MB $A5): Install DISK=0 SYSTEMS=1 from S:User-Startup
+             returns 0; its Mac part from block 64 = mkimage.build_image of the same parts; the disk
              alone then boots Workbench (SetSwitch on, DH0 on unit 0)
   cdgui      rom: the same CD without the S:User-Startup line: the installer window from WBStartup (screen
-             against tests/ref/cdgui), Install... and Install clicked, the last requester (tests/ref/
-             cdgui_done); the disk alone then boots Workbench
+             against tests/ref/cdgui), Install... with Size 2 MB (Copy fails: "Not installed"), again in the
+             same window with 110 MB, the last requester (tests/ref/cdgui_done); the disk alone then boots
+             Workbench
   fdmenu     rom: Early Startup Control, Floppy Options: 4 Drives, file picker (Folder, Subdirectories,
              Whole Disk; saved), DF0: an ADF of DH0:Floppies (boots, written back in place across a
              restart), DF1: an ADF of the HFS boot partition's Floppies
@@ -5769,24 +5771,73 @@ def cdrom(i, path):
             'if=none,id=cd%d,file=%s,media=cdrom,readonly=on' % (i, path)]
 
 
-def blank(d, mb):
+def blank(d, mb, fill=0):
+    """an empty disk of mb MB; fill: its first MB hold $A5, so that a block not written shows"""
     p = os.path.join(d, 'target.hda')
-    with open(p, 'wb') as f: f.truncate(mb << 20)
+    with open(p, 'wb') as f:
+        f.write(b'\xa5' * (fill << 20))
+        f.truncate(mb << 20)
     return p
+
+
+def mac_part_same(tgt):
+    """the installed disk's Mac part from block 64 (after the maps, which are the disk's own) block for block as
+    mkimage.build_image makes it from the parts of this build (its HFS volume with the disk's date, drCrDate at +2 of
+    block 2: the CD was made a moment before); returns the blocks compared"""
+    sys.path.insert(0, BOOT)
+    import hfswrite, mkcd
+    with open(tgt, 'rb') as f:
+        f.seek((mkcd.MK.HFS_START + 2) * 512 + 2); date = struct.unpack('>I', f.read(4))[0]
+    now, hfswrite.mac_now = hfswrite.mac_now, lambda: date
+    try: img, lay = mkcd.mac_part(OUT, mkcd.boot_parts(OUT, os.path.join(BOOT, 'cart', 'ks.rom')))
+    finally: hfswrite.mac_now = now
+    with open(tgt, 'rb') as f: got = f.read(len(img))
+    bad = [b for b in range(64, lay['total']) if got[b * 512:(b + 1) * 512] != img[b * 512:(b + 1) * 512]]
+    check(not bad, 'Not as mkimage.py makes it: %d blocks of the Mac part, the first block %d' % (len(bad), bad[0] if bad else 0))
+    return lay['total'] - 64
+
+
+def text_at(img, text):
+    """(x, y) of the first place where text stands in black in Kickstart's topaz 8 (fontgen.py glyphs) on a screen,
+    or None"""
+    sys.path.insert(0, BOOT)
+    import fontgen
+    font = fontgen.glyphs(open(os.path.join(BOOT, 'cart', 'ks.rom'), 'rb').read())
+    w, h, px = img
+    want = [b''.join(b'\1' if font[ord(c) - 0x20][r] & (0x80 >> b) else b'\0' for c in text for b in range(8)) for r in range(8)]
+    rows = [bytes(px[i:i + 3] == b'\0\0\0' for i in range(y * w * 3, (y + 1) * w * 3, 3)) for y in range(h)]
+    for y in range(h - 7):
+        x = rows[y].find(want[0])
+        while x >= 0:
+            if all(rows[y + r][x:x + len(want[0])] == want[r] for r in range(1, 8)): return x, y
+            x = rows[y].find(want[0], x + 1)
+    return None
+
+
+def wait_text(q, d, text, timeout):
+    """where text_at finds text on the screen within timeout s; a failure without it"""
+    end = time.time() + timeout
+    while True:
+        at = text_at(q.screendump(os.path.join(d, 'text.ppm')), text)
+        if at: return at
+        check(time.time() < end and q.alive(), 'Not on the screen: "%s"' % text)
+        time.sleep(1)
 
 
 def t_cdinstall(args, d):
     """the install CD at SCSI ID 3 (2048-byte blocks) with an empty disk at ID 0: the Mac ROM loads the driver
     and the boot blocks from the CD, the install system boots from it and runs Install DISK=0 SYSTEMS=1 from
-    S:User-Startup (return code on SER:); then the disk alone boots Workbench 3.1 from its first partition"""
+    S:User-Startup (return code on SER:); the disk's first 32 MB held $A5: its Mac part is block for block that of
+    mkimage.py; then the disk alone boots Workbench 3.1 from its first partition"""
     cd = make_cd(args, d, 'DISK=0 SYSTEMS=1')
-    tgt = blank(d, 512)
+    tgt = blank(d, 512, fill=32)
     with Q.Qemu('cdinstall', d, scsi(0, tgt, snapshot=False) + cdrom(3, cd)) as q:
         m = q.wait_log(r'Install return code (\d+)', 600, ch='A')
         check(m, 'Not ended: Install (no return code on the modem port)')
         check(m.group(1) == '0', 'Not installed: return code %s (%s)' % (m.group(1), q.log('A')[-300:].strip()))
         check(q.wait_log(r'\[scsi\] DH0: unit 3', 1), 'Not booted: the install system from the CD')
         no_bad(q)
+    n = mac_part_same(tgt)
     chip_block(tgt)                            # the installed disk's fresh settings block: --chip
     with Q.Qemu('cdinstall-disk', os.path.join(d, 'disk'), scsi(0, tgt, snapshot=False)) as q:
         ok = q.wait_log(r'SetSwitch on', 240)
@@ -5794,7 +5845,7 @@ def t_cdinstall(args, d):
         check(ok, 'Not reached: Workbench from the installed disk (no "SetSwitch on")')
         check(q.wait_log(r'\[scsi\] DH0: unit 0 ', 1), 'Not mounted: DH0 on the installed disk')
         no_bad(q)
-    return 'installed from the CD, Workbench booted from the disk'
+    return 'installed from the CD, %d blocks of the Mac part as mkimage.py makes them, Workbench booted from the disk' % n
 
 
 def wait_screen(args, q, d, name, timeout, settle=60, limit=0.01):
@@ -5815,18 +5866,34 @@ def wait_screen(args, q, d, name, timeout, settle=60, limit=0.01):
 def t_cdgui(args, d):
     """the install CD at SCSI ID 3 with an empty disk at ID 0: Workbench of the install system starts the
     installer from WBStartup; its window (the disk, Workbench 3.1, its size) against tests/ref/cdgui;
-    Install..., Install in the requester; the last requester (Installed on SCSI ID 0) against
-    tests/ref/cdgui_done; then the disk alone boots Workbench"""
+    Size 2 MB, too small for the system's files: Install..., Install in the requester, Copy fails on the full
+    volume ("Not installed"); in the same window the size from before, Install... and Install again; the last
+    requester (Installed on SCSI ID 0) against tests/ref/cdgui_done; then the disk alone boots Workbench"""
     cd = make_cd(args, d)
     tgt = blank(d, 512)
     ptr = os.path.join(d, 'pointer.ppm')
+
+    def install(mb):
+        check(q.click(400, 240, ptr), 'Not clicked: Size (MB)')
+        for k in ['backspace'] * 4 + list(mb) + ['ret']: q.sendkey(k); time.sleep(0.2)
+        time.sleep(1)
+        check(q.click(100, 298, ptr), 'Not clicked: Install...')
+        wait_text(q, d, 'is to be erased.', 30)
+        check(q.click(48, 48, ptr), 'Not clicked: Install in the requester')
+
+    def answer(text, gadget, timeout):
+        wait_text(q, d, text, timeout)
+        x, y = wait_text(q, d, gadget, 10)
+        check(q.click(x + 8, y + 3, ptr), 'Not clicked: %s ("%s")' % (gadget, text))
+
     with Q.Qemu('cdgui', d, scsi(0, tgt, snapshot=False) + cdrom(3, cd)) as q:
         check(q.wait_log(r'SetSwitch on', 240), 'Not reached: Workbench of the install system')
         wait_screen(args, q, d, 'cdgui', 120)
         r1 = screen_check(args, q, d, 'cdgui')
-        check(q.click(100, 298, ptr), 'Not clicked: Install...')
-        time.sleep(4)
-        check(q.click(48, 48, ptr), 'Not clicked: Install in the requester')
+        install('2')
+        answer('is full', 'Cancel', 120)
+        answer('Not installed: Workbench 3.1 (Copy failed)', 'Continue', 60)
+        install('110')
         wait_screen(args, q, d, 'cdgui_done', 600, settle=180)
         r2 = screen_check(args, q, d, 'cdgui_done')
         no_bad(q)
@@ -5835,7 +5902,7 @@ def t_cdgui(args, d):
         check(q.wait_log(r'SetSwitch on', 240), 'Not reached: Workbench from the installed disk (no "SetSwitch on")')
         check(q.wait_log(r'\[scsi\] DH0: unit 0 ', 1), 'Not mounted: DH0 on the installed disk')
         no_bad(q)
-    return 'window %s; done %s; Workbench booted from the disk' % (r1, r2)
+    return 'window %s; not installed on 2 MB, then installed: %s; Workbench booted from the disk' % (r1, r2)
 
 
 import re
