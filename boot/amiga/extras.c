@@ -74,7 +74,7 @@ static const char *const str[S_COUNT] = {
 	[S_R_MEM] = "no free memory",
 	[S_R_FAULT] = "%s: %s",
 	[S_R_ICON] = "%s: not an icon",
-	[S_LINE] = "%s\t%s\t%ld\t%s\t%s\n",
+	[S_LINE] = "%s\t%s\t%ld\t%s\t%s\t%s\n",
 	[S_INSTALLED] = "installed",
 	[S_CHOSEN] = "chosen",
 	[S_OPEN] = "open",
@@ -954,8 +954,8 @@ static s32 run(void)
 		for (k = 0; k < nex; k++) {
 			struct extra *x = &ex[k];
 			int in = there(x);
-			u32 v[5] = { (u32)x->key, (u32)str[in ? S_INSTALLED : x->open ? S_OPEN : S_CHOSEN], x->kb, (u32)x->title,
-			             (u32)(!in && x->open ? x->open : x->text) };
+			u32 v[6] = { (u32)x->key, (u32)str[in ? S_INSTALLED : x->open ? S_OPEN : S_CHOSEN], x->kb, (u32)x->title,
+			             (u32)(!in && x->open ? x->open : x->text), (u32)(x->needs ? x->needs : "") };
 			rawfmt(str[S_LINE], v, line);
 			PutStr(line);
 		}
