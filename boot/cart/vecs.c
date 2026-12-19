@@ -1353,11 +1353,13 @@ static int patch_goaway(void)
 /* Boot setting fast RAM limit (HWINFO[18]; 0 = Chip Only). Exec's cold start sizes the A500-style
  * "$C00000" memory itself (coldstart.asm sizeExtMem, $C00000-$DC0000 in 256 KB blocks:
  * romconstants.i EXT_MEM_LOWER/UPPER, EXT_MEM_BLOCK) before any module runs, and on the Mac that range
- * is RAM, so it found all 1792 KB there whatever the setting. The upper bound of the call becomes
- * $C00000 + the limit in whole 256 KB blocks (at most $DC0000: sizeExtMem steps a block at a time up
- * to it), and with no whole block (Chip Only) the call is replaced by "suba.l a4,a4" (A4 = 0:
- * MaxExtMem 0, cs_NoExtMem). The limit counts that memory first (add_fast_ram). Same words, so the
- * patch is found again at a ColdReboot; checksum refit by ks_checksum. 1 = done. */
+ * is RAM, so it found all 1792 KB there whatever the setting. The call becomes "lea the end,a4": $C00000 + the limit in
+ * whole 256 KB blocks (at most $DC0000), what sizeExtMem found there; with no whole block (Chip Only) "suba.l a4,a4"
+ * (A4 = 0: MaxExtMem 0, cs_NoExtMem). sizeExtMem itself looks for the custom chips' mirror with writes of INTENA at
+ * $F09A from each block's end: at every ColdReboot it left $7FFF at $DBF09A, inside the modules a program had put on
+ * KickMemPtr there (OS 3.9's "AmigaOS ROM Update", filesystem 45.9; SetPatch 44.38 sums them: Alert $01000003). The
+ * limit counts that memory first (add_fast_ram). Same length, so the patch is found again at a ColdReboot; checksum
+ * refit by ks_checksum. 1 = done. */
 #define EXT_LO    0x00C00000
 #define EXT_HI    0x00DC0000
 #define EXT_BLOCK 0x00040000
@@ -1367,11 +1369,12 @@ static int patch_extmem(u32 limit)
 	volatile u16 *p;
 	if (blocks > (EXT_HI - EXT_LO) / EXT_BLOCK) blocks = (EXT_HI - EXT_LO) / EXT_BLOCK;
 	for (p = (volatile u16 *)0x00F80000; p < (volatile u16 *)0x00F80800; p++) {
-		/* lea $C00000,a0; lea $C40000..$DC0000,a1; bsr.s sizeExtMem (or suba.l a4,a4); move.l a4,MaxExtMem(a6) */
-		if (p[0] == 0x41F9 && p[1] == 0x00C0 && p[2] == 0 && p[3] == 0x43F9 && p[4] >= 0x00C4 && p[4] <= 0x00DC
-		    && p[5] == 0 && (p[6] == 0x615E || p[6] == 0x99CC) && p[7] == 0x2D4C) {
-			if (blocks) p[4] = (u16)((EXT_LO + blocks * EXT_BLOCK) >> 16);
-			p[6] = blocks ? 0x615E : 0x99CC;
+		/* lea $C00000,a0; lea $DC0000,a1; bsr.s sizeExtMem; move.l a4,MaxExtMem(a6). Patched: lea the end,a4; nop, or
+		 * suba.l a4,a4 for the call */
+		if (p[0] == 0x41F9 && p[1] == 0x00C0 && p[2] == 0 && (p[3] == 0x43F9 || p[3] == 0x49F9) && p[4] >= 0x00C4
+		    && p[4] <= 0x00DC && p[5] == 0 && (p[6] == 0x615E || p[6] == 0x4E71 || p[6] == 0x99CC) && p[7] == 0x2D4C) {
+			if (blocks) { p[3] = 0x49F9; p[4] = (u16)((EXT_LO + blocks * EXT_BLOCK) >> 16); }
+			p[6] = blocks ? 0x4E71 : 0x99CC;
 			return 1;
 		}
 	}

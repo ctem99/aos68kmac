@@ -122,13 +122,14 @@ def wb31_from_image(src, work, build):
     return img
 
 
-def make_wb31(adfs, work, build, pre):
-    """Workbench 3.1 installed from the six ADFs onto a 64 MB volume, with the tools: tools/wb31_hdf_prep.py puts
-    the Trashcan and the Installer's Storage.info from the pre-install image pre (.gz) on the formatted volume,
-    tools/wb31_hdf_install.py follows the hard disk path of Install3.1 (DESIGN.md D6)"""
+def make_wb31(adfs, work, build, pre, size='64Mi', tools=True):
+    """Workbench 3.1 installed from the six ADFs onto a volume of that size (xdftool's size), with the tools unless
+    tools is False: tools/wb31_hdf_prep.py puts the Trashcan and the Installer's Storage.info from the pre-install
+    image pre (.gz) on the formatted volume, tools/wb31_hdf_install.py follows the hard disk path of Install3.1
+    (DESIGN.md D6)"""
     img = os.path.join(work, 'wb31.hdf')
     if os.path.exists(img): os.remove(img)
-    xdf(img, 'create', 'size=64Mi', '+', 'format', SYSTEMS['wb31'][2], 'ffs')
+    xdf(img, 'create', 'size=' + size, '+', 'format', SYSTEMS['wb31'][2], 'ffs')
     prep = os.path.join(work, 'wb31_pre.hdf')
     import gzip
     with gzip.open(pre, 'rb') as s, open(prep, 'wb') as d: shutil.copyfileobj(s, d, 1 << 22)
@@ -136,7 +137,7 @@ def make_wb31(adfs, work, build, pre):
     os.remove(prep)
     sh(PY + [os.path.join(HERE, '..', 'tools', 'wb31_hdf_install.py'), 'install', adfs, img,
              os.path.join(work, 'wb31_manifest.json'), os.path.join(work, 'wb31_install.txt')])
-    add_tools(img, build, True)
+    if tools: add_tools(img, build, True)
     return img
 
 

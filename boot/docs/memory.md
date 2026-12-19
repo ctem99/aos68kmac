@@ -105,6 +105,11 @@ the cartridge. Two hooks keep them:
   MMU"), so the library never installs its own tables (37.30 at $646, 44.2 at $650) and runs as on a
   68EC040 with its FPU emulation. The heartbeat's `mmuprobe` counts the answers: 1 per start with such a
   library.
+- The same hook leaves out the supervisor routine SetPatch 44.38 (OS 3.9 with Boing Bag 2) runs before the
+  ColdReboot of its ROM update: `move.w AttnFlags(a6),d1` first, then VBR 0 and, on a 68040, DTT0 $0000C040
+  (4E7B 1006 at 28; file offset $50A8), which makes the low 16 MB untranslated for data. With it run, the
+  cartridge's data, its stack and the fast RAM at $C00000 were the RAM of other addresses: access faults in
+  goaway's boot_rebuild and no second start. SetPatch 44.13 and 44.17 have no such routine.
 - exec InitResident() (cart.S ires_hook, vecs.c ires_check): a module loaded from disk (a seglist given,
   ramlib's path for every library and device opened from LIBS: or DEVS:) whose code writes TC, URP, SRP,
   ITT0/1 or DTT0/1 by MOVEC and has no copy of that probe is not started: InitResident returns 0, ramlib
@@ -378,9 +383,11 @@ span: the 1000 Hz tone with parts missing; at a load of 89 twice, 689.2 and 580.
 ms window now), whdload (Turrican 3 back on the Workbench right after the takeover, no exception logged), sprites
 (phase 3 not reached in time), seriallink (the DaynaPORT not found in time).
 
-The limit counts exec's $C00000 memory first: below the size of that memory the extension sets the
-upper bound of exec's sizing of it to the limit in whole 256 KB blocks, and Chip Only skips the
-sizing (cart/vecs.c patch_extmem). The settings block holds the limit as 0 (all),
+The limit counts exec's $C00000 memory first. Exec does not size that memory (cart/vecs.c patch_extmem): the
+call of sizeExtMem becomes `lea` of its end, the layout's or the limit in whole 256 KB blocks, and with Chip
+Only "none". sizeExtMem looks for a mirror of the custom chips with INTENA writes at $F09A in each block, at
+every ColdReboot too: it left $7FFF at $DBF09A inside the ROM update modules of OS 3.9 that SetPatch had put on
+KickMemPtr, and SetPatch 44.38, which sums them, raised Alert $01000003. The settings block holds the limit as 0 (all),
 1 (8 MB), 2 (Chip Only) or any other limit in bytes.
 
 Picasso96 Memory (cycle gadget on the same page): p96.md "Picasso96 Memory".
