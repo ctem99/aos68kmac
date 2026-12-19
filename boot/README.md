@@ -26,6 +26,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | net/ | macether.device and daynaport.device, dhcpc, httpget, the network tests' programs, the AmiTCP/IP installs, the build checks chkautoinc.py and chkops.py |
 | amiga/ | AmigaOS programs and installs: Floppy, ShutDown, LoadRecords, Install, InstallExtras, SystemFolder, macmidi, printer and WHDLoad settings |
 | cd32/, cdfs/, diskimage/ | cd.device and freeanim.library, CD filesystem install, diskimage.device install |
+| toolboxfs/ | ToolboxFileSystem: the shared folder of a BlueSCSI's SD card as a volume, with its install |
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
 | tests/ | test suite, qemu helpers and patches, trace scan, model test bed, Python write check (pyio.py) |
@@ -88,7 +89,7 @@ A release build scans what it produces; a hit fails the build (docs/release.md).
 | docs/bootmenu.md | Early Startup Control, menu module and call table, capability table, ghosting, Automatic, settings block, Paula levels, profiles, program records (ENVARC:Records, LoadRecords) | cart/bootmenu/, autocfg.h, bootcfg.h, caps.h, a new setting or page, sound output |
 | docs/p96.md | Picasso96 Memory, board memory, DAFB video base | p96/, RTG display |
 | docs/devices.md | ADB keyboard and mouse, SCSI block transfers of macscsi.device, diskimage.device | cart/adb.c, cart/scsi.c transfers, disk image files |
-| docs/cd-hfs.md | CD-ROM units, CD32 programs (cd.device, Akiko trace), Mac volumes, the filesystem handler (HFS read/write, HFS+, ISO 9660) | cart/scsi.c units, macfs/, cdfs/, cd32/ |
+| docs/cd-hfs.md | CD-ROM units, CD32 programs (cd.device, Akiko trace), Mac volumes, the filesystem handler (HFS read/write, HFS+, ISO 9660), the BlueSCSI's shared folder as a volume | cart/scsi.c units, macfs/, cdfs/, cd32/, toolboxfs/ |
 | docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits | cart/floppy/, amiga/floppy.c, Floppy Options, trackloaders |
 | docs/drives.md | disk image files as hard disks, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
 | docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, SLIP, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |

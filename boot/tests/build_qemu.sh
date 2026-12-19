@@ -8,12 +8,13 @@
 #   qemu-m68k-fsave.patch         FSAVE writes a null frame in the FPU reset state
 #   qemu-darwin-poll.patch        main-loop timeouts below 1 ms on hosts without ppoll (macOS)
 #   qemu-scsi-daynaport.patch     device scsi-daynaport (BlueSCSI DaynaPORT emulation)
-#   qemu-bluescsi-toolbox.patch   BlueSCSI Toolbox commands on scsi-hd (toolbox-dir)
+#   qemu-bluescsi-toolbox.patch   BlueSCSI Toolbox commands on scsi-hd (toolbox-dir; test toolbox)
 #   qemu-macfb-dafb-base.patch    the display starts at the DAFB video base registers (Mac.card SetPanning)
 #   qemu-coreaudio-volume.patch   sound output at QEMU_AUDIO_VOLUME per cent (default 0: silent; sound is checked from WAV captures)
 #   qemu-esp-pdma-stall.patch     pseudo-DMA stalls with bus errors (sysbus-esp.pdma-stall; test pdmafault); bus error SSW from 0
 #   qemu-m68k-tlb-modified.patch  68040: a write after a read sets the page descriptor's M bit (issue 3486; test traps)
 # QEMU_PATCHES="<patch> ..." (empty: none) builds with only those, into the PREFIX given (not the default).
+# The install at the end waits until no process runs PREFIX's old binary.
 # The source tarball is fetched once into PREFIX/src and checked against SHA below. Build tree:
 # PREFIX/build; the record of the build (version, tarball, patches with their sha256, the binary's sha256):
 # PREFIX/BUILD.txt, which tests/pins.py checks at every start of tests/run.py.
@@ -70,6 +71,8 @@ cd "$PREFIX/build"
 "$SRC/configure" --prefix="$PREFIX" --target-list=m68k-softmmu --enable-cocoa --enable-slirp \
 	--disable-docs --disable-tools --disable-guest-agent --disable-werror
 make -j"$JOBS"
+# the old binary is replaced only while no process runs it (another session's tests, a window of the user)
+while pgrep -f "^$PREFIX/bin/qemu-system-m68k " >/dev/null; do sleep 1; done
 make install
 
 {

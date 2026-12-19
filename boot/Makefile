@@ -276,6 +276,31 @@ $(FOLDERFS): $(O)/folderfs/start.o $(O)/folderfs/handler.o folderfs/folderfs.ld 
 	$(PY) p96/elf2hunk.py $(O)/folderfs/folderfs.elf $@ > /dev/null
 .PHONY: folderfs
 
+# The shared folder of a BlueSCSI as a volume (toolboxfs/, docs/cd-hfs.md "BlueSCSI shared folder"):
+# $(O)/toolboxfs/ToolboxFileSystem, one hunk with RELOC32 (install: toolboxfs/install.py <hdf>), with the entry, the
+# library calls and the C library of the filesystem handler (macfs/)
+TOOLBOXFS = $(O)/toolboxfs/ToolboxFileSystem
+TBFSOBJ = $(patsubst %,$(O)/toolboxfs/%.o,handler card start libc charset)
+toolboxfs: $(TOOLBOXFS)
+	$(SCAN) $(TOOLBOXFS)
+$(TBFSOBJ): CF = -Os -fno-auto-inc-dec -fno-builtin -fno-tree-loop-distribute-patterns -fomit-frame-pointer -ffunction-sections -fdata-sections \
+  -Wno-array-bounds -Imacfs/libc -Imacfs -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign -Wno-incompatible-pointer-types \
+  $(if $(filter 1,$(RELEASE)),-DRELEASE)
+$(O)/toolboxfs/%.o: toolboxfs/%.c $(O)/toolboxfs/%.o.cmd
+	@mkdir -p $(O)/toolboxfs
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/toolboxfs/%.o: macfs/%.c $(O)/toolboxfs/%.o.cmd
+	@mkdir -p $(O)/toolboxfs
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/toolboxfs/%.o: macfs/%.S $(O)/toolboxfs/%.o.cmd
+	@mkdir -p $(O)/toolboxfs
+	$(CCMD) $(DEP) -c $< -o $@
+$(TOOLBOXFS): $(TBFSOBJ) macfs/macfs.ld p96/elf2hunk.py
+	$(LD) -q --gc-sections -e _start -T macfs/macfs.ld -o $(O)/toolboxfs/toolboxfs.elf $(TBFSOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/toolboxfs/toolboxfs.elf
+	$(PY) p96/elf2hunk.py $(O)/toolboxfs/toolboxfs.elf $@ > /dev/null
+.PHONY: toolboxfs
+
 # Filesystem handler for Mac volumes as module 3 of the boot disk (mkimage.py --macfs; drives/drives.c MacNode:
 # a system folder on the Mac's HFS partition, docs/drives.md "System folders")
 MACFS = $(O)/macfs/MacFileSystem
@@ -309,7 +334,7 @@ CD_OS39  ?=
 CD_WB31_PRE ?=
 comma := ,
 CD_SYSTEMS = wb31$(if $(CD_OS39_RETAIL),$(comma)os39retail)$(if $(CD_ADVSP),$(comma)advsp)$(if $(CD_OS39),$(comma)os39)
-cd: all p96 macfs shutdown floppy loadrecords installer extras macchipset net cd32 hwprobe macmidi
+cd: all p96 macfs toolboxfs shutdown floppy loadrecords installer extras macchipset net cd32 hwprobe macmidi
 	$(VENVPY) -I mkcd.py --build $(O) --out $(O)/Install.iso --adfs "$(CD_ADFS)" --systems $(CD_SYSTEMS) \
 	  $(if $(CD_OS39_RETAIL),--os39retail "$(CD_OS39_RETAIL)") $(if $(CD_ADVSP),--advsp "$(CD_ADVSP)") $(if $(CD_OS39),--os39 "$(CD_OS39)") \
 	  $(if $(CD_WB31_PRE),--wb31-pre "$(CD_WB31_PRE)") $(if $(filter 1,$(RELEASE)),--scan)
@@ -337,11 +362,11 @@ $(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/d
 # Trace scan (tests/scan.py, word list tests/scan_words.txt, allowlist tests/scan_allow.txt): the release
 # binaries and images, raw bytes; exit 1 with context lines on a hit. "make RELEASE=1 release" builds
 # and scans; SCAN_EXTRA = more files to scan (e.g. a single image built with AMIGA_PART).
-release: all p96 macfs
+release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
 	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
-	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
+	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 
 # Test suite (tests/run.py; docs/tests.md "Test suite"): make test TEST_HDF=<Workbench 3.1 + Picasso96 2.0 hdf>
@@ -900,4 +925,4 @@ clean:
 
 # build dependencies (deps.mk): each compile's flag record and the headers it read
 include deps.mk
--include $(sort $(wildcard $(O)/*.d $(O)/hwtest/*.d $(O)/folderfs/*.d out/*.d out/hwp/*.d out/fdhw/*.d))
+-include $(sort $(wildcard $(O)/*.d $(O)/hwtest/*.d $(O)/folderfs/*.d $(O)/toolboxfs/*.d out/*.d out/hwp/*.d out/fdhw/*.d))

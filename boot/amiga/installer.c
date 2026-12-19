@@ -15,7 +15,7 @@
  *        Install FORMAT=<ID> AS=AMIGA|MAC NAME=<name> [SIZE=<MB>] [RESTART]
  *   ID: SCSI IDs of the drives that are partitioned anew; SYSTEMS: for each of them, divided by "/", its partitions: line numbers
  *   of Install/Systems (1 = the first), 0 a Work partition, M a Mac volume; SIZES: their MB in the same order (default as in the window);
- *   EXTRAS: a list is <n>[,<n>...], line numbers of Install/Extras/List, those they need and the essential ones with them, or ALL,
+ *   EXTRAS: a list is <n>[,<n>...], line numbers of Install/Extras/List, the ones these need and the essential ones with them, or ALL,
  *   RECOMMENDED (the window's choice at the start) or NONE (the essential ones alone; default): one list for all Workbench
  *   partitions, or one for each in the order of SYSTEMS; START: the number in SYSTEMS of the boot partition (default: the first
  *   Workbench partition of each drive);
@@ -68,7 +68,7 @@ enum {
 	S_MBWRONG, S_NUMBER, S_NUMBERED, S_NUMBEREDSYS, S_NAMEN, S_WORK, S_EMPTY, S_UNREAD, S_NONAME, S_BADNAME, S_TWICE,
 	S_MB, S_KB, S_LEAST, S_MOST, S_NOROOM, S_B_MAC, S_B_FREE, S_B_KEPT, S_B_LOST, S_NOWON, S_ANEW, S_I_USED, S_I_EMPTY,
 	S_LEFT, S_LEFTBOOT, S_LEFTBOOTON, S_STARTSIT, S_STARTSON, S_NOSTART, S_P_NODISK, S_P_NOVOLUME, S_P_SIZE, S_P_WRONG,
-	S_P_FULL, S_P_NOLIST, S_ALLSYS, S_STAR, S_SOME, S_IN, S_NEEDS, S_ALWAYS, S_UNDER, S_NODISKS, S_X_START1, S_X_START2,
+	S_P_FULL, S_P_NOLIST, S_ALLSYS, S_STAR, S_SOME, S_IN, S_NEEDS, S_ALWAYS, S_LACKS, S_NODISKS, S_X_START1, S_X_START2,
 	S_X_DISKS1, S_X_DISKS2, S_X_PARTS1, S_X_PARTS2, S_X_PARTS3, S_X_PARTS4, S_X_COMP1, S_X_COMP2, S_X_COMP3, S_X_SUM1,
 	S_X_KEYS, S_T_KEEP, S_T_ERASE, S_T_SYS, S_T_EMPTY, S_T_ALLX, S_T_RECX, S_T_ESSX, S_T_SOMEX, S_T_WITHOUT, S_T_ONLY,
 	S_T_KEPT, S_T_DISK, S_W_STEP, S_W_PERCENT, S_W_FULL, S_W_NOW, S_W_IN, S_W_MADE, S_W_LACKS, S_PART, S_FORMAT, S_COPY, S_READING,
@@ -78,7 +78,7 @@ enum {
 	S_E_CD, S_WORKER, S_TEMPLATE, S_ARG_ALL, S_ARG_NONE, S_ARG_REC, S_COPYCMD, S_NIL, S_MACBOOT, S_SYSTEMS, S_MACSCSI,
 	S_INSTNAME, S_DEVNAME, S_LISTCMD, S_PUTCMD, S_OUT, S_STARTUP, S_COLON, S_XINSTALLED, S_XOPEN, S_XDID, S_XSAME,
 	S_XNOT, S_XNOTE, S_MAC, S_MACDATA, S_I_MAC, S_T_MAC, S_E_MAC, S_E_READONLY, S_LONG, S_BADCHAR, S_U_SEL, S_U_KIND, S_U_NOMEDIUM,
-	S_U_BLOCK, S_U_SMALL, S_U_PROT, S_U_RUNS, S_NOTF, S_DONEF, S_HDID, S_R_NOTFOUND, S_R_FORMATARGS, S_ARG_AMIGA, S_ARG_MAC, S_MACENTRY, S_MACCTL, S_MACCTLW, S_HIDDEN, S_BACKDROP, S_L_ESSENTIAL, S_L_RECOMMENDED, S_L_NETWORK, S_DAYNA, S_LISTSEP, S_DOTS,
+	S_U_BLOCK, S_U_SMALL, S_U_PROT, S_U_RUNS, S_NOTF, S_DONEF, S_HDID, S_R_NOTFOUND, S_R_FORMATARGS, S_ARG_AMIGA, S_ARG_MAC, S_MACENTRY, S_MACCTL, S_MACCTLW, S_HIDDEN, S_BACKDROP, S_L_ESSENTIAL, S_L_RECOMMENDED, S_L_NETWORK, S_DAYNA, S_L_TOOLBOX, S_BLUESCSI, S_LISTSEP, S_DOTS,
 	S_BLANKS, S_D_EMPTY, S_D_PARTS, S_D_AMIGA, S_D_DATA, S_D_NONAME, S_D_UNREAD, S_BOOTVOL, S_T_PAY, S_T_HFS, S_COUNT
 };
 static const char *const str[S_COUNT] = {
@@ -171,7 +171,7 @@ static const char *const str[S_COUNT] = {
 	[S_IN] = "installed",
 	[S_NEEDS] = "%s. Needs: %s",
 	[S_ALWAYS] = "%s. Always installed",
-	[S_UNDER] = "%s. Only with one of the connections under it",
+	[S_LACKS] = "%s. %s",
 	[S_NODISKS] = "Not found: a hard drive (macscsi.device units 0-6)",
 	[S_X_START1] = "Install Workbench: one or more hard drives are partitioned anew, and everything on them is erased. Each partition gets a release of Workbench from this CD, or is an empty Work partition for data.",
 	[S_X_START2] = "Add Compatibility: the additions for this Mac are put on a Workbench partition that is there. Nothing is erased.",
@@ -182,7 +182,7 @@ static const char *const str[S_COUNT] = {
 	[S_X_PARTS3] = "The mark in the list is the boot partition. It becomes the first partition of its hard drive. Each hard drive with a Workbench partition boots on its own; the Startup Disk control panel of the Mac sets which one.",
 	[S_X_PARTS4] = "AmigaOS uses the first 4 GB of a hard drive.",
 	[S_X_COMP1] = "The additions for this Mac, for each Workbench partition or for all of them. The essentials are always installed. \"some\" marks an addition chosen for a part of the partitions.",
-	[S_X_COMP2] = "Internet (AmiTCP) is chosen with the first connection under it, and can be left out where another TCP/IP stack is to be installed.",
+	[S_X_COMP2] = "Each addition can be installed alone, and others later. The text below the lists says what is missing beside the one selected.",
 	[S_X_COMP3] = "All, None and Recommended act on what is selected on the left.",
 	[S_X_SUM1] = "Proceed With Install erases the hard drives listed and installs. Nothing is written before.",
 	[S_X_KEYS] = "Keys: the underlined letters; cursor up and down select a line, left and right change the list, the space bar sets its mark.",
@@ -284,6 +284,8 @@ static const char *const str[S_COUNT] = {
 	[S_L_RECOMMENDED] = "recommended",
 	[S_L_NETWORK] = "network",
 	[S_DAYNA] = "Dayna",
+	[S_L_TOOLBOX] = "toolbox",
+	[S_BLUESCSI] = "BlueSCSI",
 	[S_LISTSEP] = ", ",
 	[S_DOTS] = "...",
 	[S_BLANKS] = "        ",
@@ -536,6 +538,7 @@ static struct disk dk[MAXDISK];
 static int ndisk;
 static u32 cdmask;                       /* units of CD-ROM drives: the sources */
 static int network;                      /* a DaynaPORT on the bus: the BlueSCSI's Wi-Fi (net/dayna.c inquiry_ok) */
+static int toolbox;                      /* a BlueSCSI with its Toolbox on (toolboxfs/card.c is_toolbox) */
 static struct MsgPort *port;
 static struct IOStdReq *io;
 
@@ -586,7 +589,7 @@ static void scan_disks(void)
 	s32 u, runs = sys_unit();
 	for (u = 0; u < 7; u++) {
 		struct DriveGeometry g;
-		u8 inq[36];
+		u8 inq[36], page[36];
 		struct disk *d = &dk[ndisk];
 		u32 i, n;
 		int bad, type;
@@ -594,6 +597,10 @@ static void scan_disks(void)
 		scsi_in(0x12, 0, inq);
 		type = inq[0] & 31;
 		if (type == 3 && after((const char *)inq + 8, str[S_DAYNA])) network = 1;
+		/* MODE SENSE(6), the BlueSCSI's page $31 behind the header and the block descriptors: its text */
+		n = scsi_in(0x1A, 0x31, page);
+		i = 4u + page[3];
+		if (n >= i + 10 && (page[i] & 0x3F) == 0x31 && after((const char *)page + i + 2, str[S_BLUESCSI])) toolbox = 1;
 		zero(&g, sizeof g);
 		io->io_Command = TD_GETGEOMETRY; io->io_Data = &g; io->io_Length = sizeof g;
 		bad = DoIO(io) != 0;
@@ -857,8 +864,8 @@ static s32 run_command(const char *cmd, const char *out)
 
 /* ---- extras (docs/install.md "InstallExtras") ---- */
 enum { L_OPTIONAL, L_RECOMMENDED, L_ESSENTIAL };
-/* need: those of which it needs one; over: those it stands over in the window, and the text for a partition that has one of these without it */
-struct extra { char key[24], title[48], text[128], group[24], needs[96], overs[96], without[128]; u32 kb, place; int level; set need, over; };
+/* need: what it needs; beside: those of which one has to be with it for its use, and lack the text for a partition without any */
+struct extra { char key[24], title[48], text[128], group[24], needs[24], besides[96], lack[128]; u32 kb, place; int level; set need, beside; };
 static struct extra *ex;                 /* [MAXEX] */
 static int nex;
 #define MAXWHY 32
@@ -891,31 +898,21 @@ static char *next_line(char **p)
 }
 
 static int first_of(set m) { int i; for (i = 0; i < nex - 1 && !(m >> i & 1); i++) ; return i; }
-/* an extra chosen brings what it needs (of several the first one, one on the partition before the others), one no longer chosen takes
- * away those that have nothing left of what they need; the essential ones stay */
+/* an extra chosen brings what it needs, one no longer chosen takes away those that need it; the essential ones stay */
 static void choose(struct states *st, int i, int on)
 {
 	int k;
-	if (on) { st->on |= (set)1 << i; if (ex[i].need && !(st->on & ex[i].need)) choose(st, first_of(ex[i].need & st->in ? ex[i].need & st->in : ex[i].need), 1); }
+	if (on) { st->on |= (set)1 << i; if (ex[i].need && !(st->on & ex[i].need)) choose(st, first_of(ex[i].need), 1); }
 	else {
 		st->on &= ~((set)1 << i);
 		for (k = 0; k < nex; k++) if ((st->on >> k & 1) && ex[k].need && !(st->on & ex[k].need)) choose(st, k, 0);
 		st->on |= st->must;
 	}
 }
-/* not for the user to change now: an essential one, one that stands over others of which none is chosen */
-static int ghosted(const struct states *st, int i) { return (st->must >> i & 1) || (ex[i].over && !(st->on & ex[i].over)); }
-/* an extra marked in the window or by a level: the first one chosen of those under another brings that one, unless it is not to be
- * chosen at the start there; the last one no longer chosen takes it away */
-static void click(struct states *st, int i, int on)
+/* chosen or on the partition, and nothing there of what has to be beside it: a stack of another kind (open) counts too */
+static int lacks(const struct states *st, int i)
 {
-	set was = st->on;
-	int k;
-	choose(st, i, on);
-	for (k = 0; k < nex; k++) if (ex[k].over) {
-		if (!(st->on & ex[k].over)) choose(st, k, 0);
-		else if (!(was & ex[k].over) && !(st->open >> k & 1)) choose(st, k, 1);
-	}
+	return ((st->on | st->in) >> i & 1) && ex[i].beside && !((st->on | st->in | st->open) & ex[i].beside);
 }
 
 /* the choice made by level: CH_NONE the essential ones alone, CH_RECOMMENDED all essential and recommended ones but those not to be
@@ -927,10 +924,9 @@ static void choose_level(struct states *st, int which)
 	int i;
 	st->on = st->must;
 	if (which != CH_NONE) for (i = 0; i < nex; i++) {
-		if (ex[i].over || (which == CH_RECOMMENDED && ex[i].level < L_RECOMMENDED)) continue;
-		if (!(st->open >> i & 1) || (which == CH_ALL && (was >> i & 1))) click(st, i, 1);
+		if (which == CH_RECOMMENDED && ex[i].level < L_RECOMMENDED) continue;
+		if (!(st->open >> i & 1) || (which == CH_ALL && (was >> i & 1))) choose(st, i, 1);
 	}
-	if (which == CH_ALL) for (i = 0; i < nex; i++) if (ex[i].over && (st->on & ex[i].over) && (!(st->open >> i & 1) || (was >> i & 1))) choose(st, i, 1);
 }
 static set recommended(const struct states *st) { struct states t = *st; choose_level(&t, CH_RECOMMENDED); return t.on; }
 
@@ -978,9 +974,10 @@ static int read_states(const char *dev, const char *title, struct states *st)
 		scpy(x->needs, f[5], sizeof x->needs);
 		q = f[6]; x->place = num(&q);
 		scpy(x->group, f[7], sizeof x->group);
-		x->level = same(f[8], str[S_L_ESSENTIAL]) ? L_ESSENTIAL : same(f[8], str[S_L_RECOMMENDED]) || (network && same(f[8], str[S_L_NETWORK])) ? L_RECOMMENDED : L_OPTIONAL;
-		scpy(x->overs, f[9], sizeof x->overs);
-		scpy(x->without, f[10], sizeof x->without);
+		x->level = same(f[8], str[S_L_ESSENTIAL]) ? L_ESSENTIAL : same(f[8], str[S_L_RECOMMENDED]) || (network && same(f[8], str[S_L_NETWORK])) ||
+		           (toolbox && same(f[8], str[S_L_TOOLBOX])) ? L_RECOMMENDED : L_OPTIONAL;
+		scpy(x->besides, f[9], sizeof x->besides);
+		scpy(x->lack, f[10], sizeof x->lack);
 		if (same(f[1], str[S_XOPEN])) {
 			for (k = 0; k < nwhy && !same(whys[k], f[11]); k++) ;
 			if (k == nwhy && nwhy < MAXWHY) scpy(whys[nwhy++], f[11], sizeof whys[0]);
@@ -994,7 +991,7 @@ static int read_states(const char *dev, const char *title, struct states *st)
 	nex = n;
 	for (i = 0; i < n; i++) {
 		ex[i].need = set_of(ex[i].needs);
-		ex[i].over = set_of(ex[i].overs);
+		ex[i].beside = set_of(ex[i].besides);
 	}
 	choose_level(st, CH_RECOMMENDED);
 	st->read = 1;
@@ -2148,11 +2145,10 @@ static void row_extra(int v, struct row *r)
 	for (c = col_first(); c < col_end(); c++) {
 		const struct states *st = col_st(c);
 		if (st->on >> i & 1) on++;
-		if (ghosted(st, i)) off++;
+		if (st->must >> i & 1) off++;
 		if (st->in >> i & 1) in++;
 	}
 	r->indent = 1;
-	for (c = 0; c < nex; c++) if (ex[c].over >> i & 1) r->indent = 2;
 	r->mark = on == n ? M_BOXED : M_BOX;
 	r->ghost = off == n;
 	a[0] = (u32)ex[i].title;
@@ -2233,7 +2229,7 @@ static void draw_disk(int whole)
 static const char *field(struct Gadget *g) { return (const char *)((struct StringInfo *)g->SpecialInfo)->Buffer; }
 static int same_text(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 
-/* of the extra selected: what it is for and what it needs, why it is not chosen, what is missing without it */
+/* of the extra selected: what it is for and what it needs, why it is not chosen, what is missing beside it */
 static void show_about(void)
 {
 	static char t[320], l[320];
@@ -2245,13 +2241,10 @@ static void show_about(void)
 	a[0] = (u32)ex[i].text; a[1] = ex[i].need ? (u32)ex[first_of(ex[i].need)].title : 0;
 	scpy(t, ex[i].text, sizeof t);
 	if (ex[i].level == L_ESSENTIAL) fmt(t, str[S_ALWAYS], a);
-	else if (ex[i].over) {
-		if (!(st->on & ex[i].over)) fmt(t, str[S_UNDER], a);
-		else if (!(st->on >> i & 1)) scpy(t, st->open >> i & 1 ? whys[st->why[i]] : ex[i].without, sizeof t);
-	} else if ((st->open & ~st->on) >> i & 1) scpy(t, whys[st->why[i]], sizeof t);
+	else if ((st->open & ~st->on) >> i & 1) scpy(t, whys[st->why[i]], sizeof t);
 	else if (ex[i].need) fmt(t, str[S_NEEDS], a);
-	for (k = 0; k < nex; k++)                /* one of those under k, and k is not chosen with it */
-		if ((ex[k].over >> i & 1) && (st->on >> i & 1) && !((st->on | st->open) >> k & 1)) scpy(t, ex[k].without, sizeof t);
+	a[1] = (u32)ex[i].lack;
+	for (k = col_first(); k < col_end(); k++) if (lacks(col_st(k), i)) { fmt(t, str[S_LACKS], a); break; }
 	for (n = slen(t), k = (int)n; n && (int)TextLength(win->RPort, t, n) > txt[T_ABOUT1].w; n = (u32)k) { for (k = (int)n - 1; k && t[k] != ' '; k--) ; }
 	scpy(l, t, n + 1); set_line(T_ABOUT1, l);
 	s = t + n; while (*s == ' ') s++;
@@ -2566,8 +2559,8 @@ static void tick(int which, int i)
 	if (page == P_PARTS && which == 0 && pt[i].sys >= 0) for (k = 0; k < npart; k++) pt[k].starts = k == i;
 	if (page == P_COMPAT && which == 1 && vis[i] >= 0) {
 		int on = 1;
-		for (c = col_first(); c < col_end(); c++) if (!(col_st(c)->on >> vis[i] & 1) && !ghosted(col_st(c), vis[i])) on = 0;
-		for (c = col_first(); c < col_end(); c++) if (!ghosted(col_st(c), vis[i])) click(col_st(c), vis[i], !on);
+		for (c = col_first(); c < col_end(); c++) if (!((col_st(c)->on | col_st(c)->must) >> vis[i] & 1)) on = 0;
+		for (c = col_first(); c < col_end(); c++) if (!(col_st(c)->must >> vis[i] & 1)) choose(col_st(c), vis[i], !on);
 	}
 	pick(which, i);
 }

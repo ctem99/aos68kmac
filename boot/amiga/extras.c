@@ -837,7 +837,7 @@ static int whdload(void)
 }
 
 /* ---- the extras ---- */
-struct extra { char *key, *title, *text, *mark, *needs[MAXFIELD + 1], *open, *group, *level, *without, *over[MAXFIELD + 1]; u8 *file; u32 len, kb, place; int on; };
+struct extra { char *key, *title, *text, *mark, *needs, *open, *group, *level, *lack, *beside[MAXFIELD + 1]; u8 *file; u32 len, kb, place; int on; };
 static struct extra ex[MAXEXTRA];
 static int nex;
 
@@ -876,31 +876,23 @@ static int describe(struct extra *x, int system)
 		if (same(f[0], "Title")) x->title = f[1];
 		else if (same(f[0], "Text")) x->text = f[1];
 		else if (same(f[0], "Mark")) x->mark = f[1];
-		else if (same(f[0], "Needs")) { int i; for (i = 1; i < nfield; i++) x->needs[i - 1] = f[i]; }
+		else if (same(f[0], "Needs")) x->needs = f[1];
 		else if (same(f[0], "Size")) { const char *q; for (q = f[1]; *q; q++) x->kb = x->kb * 10 + (u32)(*q - '0'); }
 		else if (same(f[0], "Group") && nfield > 2) { const char *q; x->group = f[1]; for (q = f[2]; *q; q++) x->place = x->place * 10 + (u32)(*q - '0'); }
 		else if (same(f[0], "Level")) x->level = f[1];
-		else if (same(f[0], "Over") && nfield > 2) { int i; x->without = f[1]; for (i = 2; i < nfield; i++) x->over[i - 2] = f[i]; }
+		else if (same(f[0], "Beside") && nfield > 2) { int i; x->lack = f[1]; for (i = 2; i < nfield; i++) x->beside[i - 2] = f[i]; }
 		else if (same(f[0], "Unless") && us && nfield > 2 && find(us, n, f[1], 1)) x->open = f[2];
 	}
 	if (us) FreeVec(us);
 	return 0;
 }
 static int there(struct extra *x) { return x->mark && info(join(p1, root, x->mark)) == 1; }
-/* one of those that x needs is on the partition; else their titles in needed, divided by "or" */
-static char needed[200];
-static int one_there(struct extra *x)
+/* the one that x needs, when it is not on the partition, else 0 */
+static struct extra *missing(struct extra *x)
 {
-	int k, i;
-	char *q = needed;
-	for (i = 0; x->needs[i]; i++) for (k = 0; k < nex; k++) if (same(ex[k].key, x->needs[i])) {
-		const char *s = " or ", *t = ex[k].title;
-		if (there(&ex[k])) return 1;
-		if (q != needed) while (*s) *q++ = *s++;
-		while (*t && q < needed + sizeof needed - 6) *q++ = *t++;
-		*q = 0;
-	}
-	return q == needed;
+	int k;
+	if (x->needs) for (k = 0; k < nex; k++) if (same(ex[k].key, x->needs) && !there(&ex[k])) return &ex[k];
+	return 0;
 }
 /* keys divided by commas, into to[PATHMAX] */
 static u32 keys_of(char *to, char **l)
@@ -916,7 +908,7 @@ static const struct { const char *word; int fields; int (*fn)(void); } action[] 
 	{ "Take", 4, take }, { "Version", 4, version }, { "Line", 2, user_line }, { "Block", 3, user_block },
 	{ "EnvLine", 2, env_line }, { "WHDLoad", 2, whdload },
 };
-static const char *const says[] = { "Title", "Text", "Mark", "Needs", "Size", "Unless", "Group", "Level", "Over" };
+static const char *const says[] = { "Title", "Text", "Mark", "Needs", "Size", "Unless", "Group", "Level", "Beside" };
 
 /* the changes of an extra noted and its new files written: its tree, then its actions */
 static int prepare(struct extra *x)
@@ -924,7 +916,8 @@ static int prepare(struct extra *x)
 	u32 n, at = 0, k;
 	u8 *b;
 	int r = 0;
-	if (x->needs[0] && !one_there(x)) return bad(S_R_NEEDS, needed, 0);
+	struct extra *m = missing(x);
+	if (m) return bad(S_R_NEEDS, m->title, 0);
 	if (!(b = load(join(src, drawer_of(x), str[S_EXTRA]), &n))) return -1;
 	if (info(join(tree, xdir, str[S_FILES])) == 2) {
 		skip = slen(tree) + 1;
@@ -980,11 +973,11 @@ static s32 run(void)
 		for (k = 0; k < nex; k++) {
 			struct extra *x = &ex[k];
 			int in = there(x);
-			static char over[PATHMAX], needs[PATHMAX];
+			static char beside[PATHMAX];
 			u32 v[12] = { (u32)x->key, (u32)str[in ? S_INSTALLED : x->open ? S_OPEN : S_ABSENT], x->kb, (u32)x->title,
-			             (u32)x->text, keys_of(needs, x->needs),
-			             x->place, (u32)(x->group ? x->group : ""), (u32)(x->level ? x->level : ""), keys_of(over, x->over),
-			             (u32)(x->without ? x->without : ""), (u32)(!in && x->open ? x->open : "") };
+			             (u32)x->text, (u32)(x->needs ? x->needs : ""),
+			             x->place, (u32)(x->group ? x->group : ""), (u32)(x->level ? x->level : ""), keys_of(beside, x->beside),
+			             (u32)(x->lack ? x->lack : ""), (u32)(!in && x->open ? x->open : "") };
 			rawfmt(str[S_LINE], v, line);
 			PutStr(line);
 		}
