@@ -3742,7 +3742,7 @@ def t_shrgfx(args, d):
     256 lines on the 480 rows (bench/check_shrtest.py screen), through the RGB332 colour table. The pens' guns are 0, 5,
     10 or 15, which ECS Denise's two bits a gun show as they are. graphics.library loads the registers in Denise's
     super-hires encoding: 40.063 with its own _scramble_colors, 40.068's AA build, which has none, with the cartridge's
-    (cart/vecs.c patch_shrpoke, cart.S shr_scramble)"""
+    (cart/vecs.c patch_shrpoke, cart.S shr_scramble, shr_half)"""
     sys.path.insert(0, os.path.join(BOOT, 'bench'))
     import check_shrtest as C
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'shrgfx'), 'c/shrgfx')], ['Run >NIL: shrgfx'])

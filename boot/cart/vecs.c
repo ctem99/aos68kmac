@@ -1463,22 +1463,29 @@ static void patch_a4000(u32 *a)
  * the routine is a bare rts (A1200: bsr.w at $F85870 to $F85EDE, rts), so on ECS the lists got 32 words of an
  * uninitialised stack area instead of the pens. Found by the calls' words and the first word of their target: in the AA
  * build "move.l a6,a0" and the two calls (7 words) become "jsr shr_scramble.l" (cart.S: the same 32 registers as
- * _scramble_colors) and 4 NOPs; 40.063 stays as it is. The jsr is found again at a ColdReboot; checksum refit by
- * ks_checksum. Returns 1 when the calls go to shr_scramble. */
-extern void shr_scramble(void);
+ * _scramble_colors) and 4 NOPs. MakeVPort (graphics/c/buildvp.c 1352-1353), which writes the colours into the list it
+ * makes, calls the routine twice itself with "jsr" to its address (40.063 $F92648, $F92656; A1200 $F91D5C, $F91D6A;
+ * A4000 $FB12B4, $FB12C2), behind DefaultPokeColors in every ROM: those go to shr_half, the routine for 16 registers.
+ * 40.063 stays as it is. The first jsr is found again at a ColdReboot, with all of them in place; checksum refit by
+ * ks_checksum. Returns 1 when the calls go to the cartridge. */
+extern void shr_scramble(void), shr_half(void);
 static COLD int patch_shrpoke(void)
 {
 	static const u16 pat[9] = { 0x0805, 0x0005, 0x6722, 0x0804, 0x0004, 0x661C, 0x2F09, 0x43EF, 0x0008 };
 	volatile u16 *p;
+	u32 t;
 	int i;
 	for (p = (volatile u16 *)0x00F80000; p < (volatile u16 *)0x00FFFFE8; p++) {
-		if (p[0] != pat[0]) continue;
-		for (i = 1; i < 9 && p[i] == pat[i]; i++) ;
+		for (i = 0; i < 9 && p[i] == pat[i]; i++) ;
 		if (i < 9) continue;
-		if (p[9] != 0x4EB9 && (p[9] != 0x204E || p[10] != 0x6100 || p[12] != 0x41EE || p[13] != 0x0020 || p[14] != 0x6100
-		                       || *(volatile u16 *)((u32)(p + 10) + 2 + (u32)(s32)(s16)p[11]) != 0x4E75)) return 0;
-		p[9] = 0x4EB9; p[10] = (u16)((u32)shr_scramble >> 16); p[11] = (u16)(u32)shr_scramble;   /* jsr shr_scramble.l */
+		if (p[9] == 0x4EB9) return 1;                                    /* after a ColdReboot */
+		t = (u32)(p + 11) + (u32)(s32)(s16)p[11];                        /* _scramble_colors */
+		if (p[9] != 0x204E || p[10] != 0x6100 || p[12] != 0x41EE || p[13] != 0x0020 || p[14] != 0x6100
+		    || *(volatile u16 *)t != 0x4E75) return 0;
+		p[9] = 0x4EB9; *(volatile u32 *)(p + 10) = (u32)shr_scramble;    /* jsr shr_scramble.l */
 		for (i = 12; i < 16; i++) p[i] = 0x4E71;
+		for (; p < (volatile u16 *)0x00FFFFE8; p++)                      /* MakeVPort's jsr t.l, twice */
+			if (*p == 0x4EB9 && *(volatile u32 *)(p + 1) == t) *(volatile u32 *)(p + 1) = (u32)shr_half;
 		return 1;
 	}
 	return 0;
