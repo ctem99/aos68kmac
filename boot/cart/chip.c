@@ -1154,6 +1154,17 @@ static inline __attribute__((always_inline)) void cia_rd_regs(int cia, u32 fa, u
 	if (i + 0xA00 < x) tod_hi(cia - 1);
 	if (i + 0x800 < x) cia_lo |= cia;
 }
+/* A MOVEM to memory at pc that faulted on its first access without CM in the SSW (qemu): the traced cells are those of
+ * its registers, from the faulted one on, below it with -(An) (Xenon 2 loads COLOR00-15 with one MOVEM.L). */
+static __attribute__((noinline)) void movem_range(const u16 *pc)
+{
+	u16 op = pc[0], m = pc[1];
+	u32 n = 0;
+	for (; m; m &= (u16)(m - 1)) n++;
+	if (op & 0x40) n += n;
+	if ((op & 0x38) != 0x20) tr_hi = ex_lo + n;
+	else tr_lo = ex_hi > n ? ex_hi - n : 0;
+}
 /* The access fault contract (M68040 UM 8.4.6, Table 8-6; [PIT] 4.3): what acc_fault_c takes. Everything else goes to
  * the old vector (cart.S acc_orig: the program's or Kickstart's handler, else the crash record), and so does a fault
  * that the fault-loop guard (acc_fault_c, below) finds coming back without its instruction completing.
@@ -1311,12 +1322,11 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	 * instruction that reads them first (TAS, CAS; on qemu, which restarts them, ADD, OR, BSET...); the other
 	 * cells the instruction may write (a MOVEM: the whole page; the rest of qemu's MOVE16 line) when they
 	 * changed or, for the strobe cells, were written at all. The whole page is about 30000 instructions per
-	 * write on qemu, whose 68040 restarts the instruction (HWProbe SPEED) and sets no CM for a MOVEM (known by its
-	 * opcode: Xenon 2 loads COLOR00-15 with one). */
+	 * write on qemu, whose 68040 restarts the instruction (HWProbe SPEED) and sets no CM for a MOVEM (movem_range). */
 	sent5a = CR(0x040) & 0x00FF;
 	ex_lo = (lo & 0xFFF) >> 1; ex_hi = (((ehi - 1) & 0xFFF) >> 1) + 1;
-	if ((ssw & 0x1000) || *(volatile u16 *)F32(2) >> 7 == 0x4880 >> 7) { tr_lo = 0; tr_hi = 256; }
-	else { tr_lo = ex_lo; tr_hi = (((hi - 1) & 0xFFF) >> 1) + 1; if (tr_hi > 256) tr_hi = 256; }
+	if (ssw & 0x1000) { tr_lo = 0; tr_hi = 256; }
+	else { tr_lo = ex_lo; tr_hi = (((hi - 1) & 0xFFF) >> 1) + 1; if (*(const u16 *)F32(2) >> 7 == 0x4880 >> 7) movem_range((const u16 *)F32(2)); if (tr_hi > 256) tr_hi = 256; }
 	for (i = tr_lo; i < tr_hi; i++) { u16 sent; snap[i] = CR(i * 2); if ((i < ex_lo || i >= ex_hi) && strobe(i * 2, &sent)) CW(i * 2) = sent; }
 	pte_put(pte_custom, PTE_CUS_RW, 0x00DFF000);   /* table page noncachable serialized: in RAM now */
 	cus_tr = 1;
