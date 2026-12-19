@@ -78,7 +78,6 @@ const struct bm_calls *bmc;
 #define fd_menu_protect(u, w)     bmc->fd_menu_protect(u, w)
 #define fd_load_scsi(u, i, w)     bmc->fd_load_scsi(u, i, w)
 #define fd_scsi_images()          bmc->fd_scsi_images()
-#define fdf_load(u, f, w)         bmc->fdf_load(u, f, w)
 #ifdef RELEASE
 #define puts_(s) ((void)(s))
 #define dec_(v) ((void)(v))

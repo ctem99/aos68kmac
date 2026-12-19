@@ -31,10 +31,14 @@
  * control registers and the tick's own frame and registers, with which the handler returns into the saved program. What
  * belongs to the Mac side is left as it is: the sound chip's FIFO plays out what it holds and takes the restored
  * channels' samples after it, an ADB transfer goes on at its next interrupt, the keys and buttons read as they are
- * held now, and the wall clock counts (frames_c, ticks_c) go on. */
+ * held now, and the wall clock counts (frames_c, ticks_c) go on.
+ * File slots (Command + Control + 1-4 loads, with Shift saves: sav_req + 16 * n): a save goes into the RAM slot and from
+ * there into the file, a load from the file into the RAM slot and from there into the program, so also after a reboot
+ * (sv_file). */
 #include "vecs.h"
 #include "../memmap.h"
 #include "../move16.h"
+#include "floppy/fdf.h"
 
 #define SV_BASE 0x414F5342u             /* 'AOSB' */
 #define SV_SLOT 0x414F5353u             /* 'AOSS' */
@@ -52,7 +56,7 @@ struct sv_base {
 	u32 map, data;                      /* the bitmap of the pages written since the takeover; the pages not zero */
 	u32 xlo, xn, xb;                    /* the collector's region for fast RAM: first page, pages, its bytes */
 	u32 zero, copied;                   /* the bitmap of the pages of zeros; the pages copied */
-	u32 key;                            /* a hash of the runs and the chip set presented */
+	u32 key;                            /* a hash of the runs, the chip set presented, the cartridge and its exec memory */
 	u32 rsv[3];
 	struct sv_run run[];
 };
@@ -63,11 +67,12 @@ struct sv_slot {
 	u32 parts, nparts;                  /* the first part, the number of parts */
 	u32 table, n, data, cap;            /* the pages' addresses, how many, their contents, pages it can hold */
 	u32 key;                            /* the baseline's at the save */
-	u32 rsv[3];
+	u32 sum;                            /* in a file: the longs of size bytes add up to 0 */
+	u32 rsv[2];
 };
 struct sv_part { u8 id, flags; u16 bytes; u32 at; };   /* then bytes bytes, to a multiple of 4 */
 
-volatile u8 sav_req;                    /* adb.c: 1 the save key, 2 the load key; 3 the baseline's copy (sv_first); cart.S l6_handler: at this tick */
+volatile u8 sav_req;                    /* adb.c: 1 the save key, 2 the load key, + 16 * n with file slot n; 3 the baseline's copy (sv_first); cart.S l6_handler: at this tick */
 u32 sav_c;                              /* saves taken since the start */
 static struct sv_base *sb;
 static struct sv_slot *ss;
@@ -91,6 +96,15 @@ static COLD void own_del(u32 lo)
 extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);  /* cart.S: regs d0, d1, a0, a1, a2, a3 */
 extern volatile u32 frames_c, ticks_c;
 extern struct mb_reg mb_xr;
+extern u8 cart_start[], cart_data[];    /* link.ld: the cartridge's code and constants */
+int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force);
+static u32 sv_stamp;                    /* the sum of them: the build */
+static u32 sv_sum(u32 a, u32 n)
+{
+	u32 s = 0;
+	for (; n; n -= 4, a += 4) s += L32(a);
+	return s;
+}
 /* the parts of the custom chips' state kept outside the cells (chip.c, as globals) */
 static const struct sv_ent sv_chip[] = {
 	{ 0x20, 0, 2, &intena }, { 0x21, SVF_LIVE, 2, &intreq }, { 0x22, 0, 2, &dmacon }, { 0x23, 0, 2, &adkcon },
@@ -155,6 +169,7 @@ COLD void sav_hold(u32 task)
 	u32 eb = L32(4), mh, c, big = 0, r[6];
 	if (sv_res) { if (task == sv_rown) sv_rdep++; return; }
 	sv_tk = 0;
+	if (!sv_stamp) sv_stamp = sv_sum((u32)cart_start, (u32)(cart_data - cart_start));
 	if (sv_kept) {
 		u32 k = (u32)sv_kept, e = k + sv_kept->size, hi = sv_was + sv_rlen;
 		own_del(k);
@@ -282,7 +297,9 @@ void sav_base(void)
 	mb = PG(sizeof(struct sv_base) + nr * 8 + ((np + 31) >> 5) * 8 + ((xh - xl) >> 12));
 	ms = sizeof(struct sv_slot) + sv_parts();
 	if (nr > SV_RUNS || b + mb + SV_SLACK + ms + 0x2000 > e) { puts_("[sav] no room for save states: the run list\n"); return; }
-	for (key = (u32)chip_set << 1 | chip_ntsc, i = 0; i < nr; i++) key = ((key ^ r[i].lo) * 16777619u ^ r[i].n) * 16777619u;
+	/* a state of another build (its stubs' addresses are in patched programs) or of other exec memory of the cartridge
+	 * (a pointer in Paula's part) is not this one's */
+	for (key = ((u32)chip_set << 1 | chip_ntsc) + sv_stamp + sv_sum((u32)own, 8 * own_n), i = 0; i < nr; i++) key = ((key ^ r[i].lo) * 16777619u ^ r[i].n) * 16777619u;
 	if (sv_kept && (sv_kept->key != key || b + mb > (u32)sv_kept)) sv_kept = 0;
 	sb = (struct sv_base *)b;
 	sb->key = key;
@@ -298,6 +315,12 @@ void sav_base(void)
 	mb_xr.n = sb->xn;
 	sv_e = e;
 	if (!sav_req) sav_req = 3;                       /* the copy: at the first tick that finds the program (sav_take) */
+}
+/* the slot emptied: its place for the parts, the table and as many pages as the kept memory holds behind ss */
+static void sv_empty(void)
+{
+	u32 ms = sizeof(struct sv_slot) + sv_parts(), k = (((sv_res + sv_rlen) & ~0xFFFu) - (u32)ss - ms - 0x1000) / (0x1004 + 128);
+	ss->magic = SV_SLOT; ss->version = SV_VER; ss->size = 0; ss->cap = k; ss->key = sb->key; ss->data = PG(ms + k * 4);
 }
 /* the baseline's pages and the slot, at the first tick after the takeover that interrupted the program: WHDLoad loads VBR
  * first, then swaps the system's low chip memory with the program's and starts it (the run list above is read before
@@ -325,13 +348,11 @@ static void sv_first(void)
 	/* the slot: the rest */
 	s = sv_kept ? (u32)sv_kept : b + sb->size + SV_SLACK;
 	ss = (struct sv_slot *)s;
-	k = (e - s - ms - 0x1000) / (0x1004 + 128);
 	if (!sv_kept) {
-		ss->magic = SV_SLOT; ss->version = SV_VER; ss->saves = 0; ss->cap = k; ss->n = 0; ss->size = 0; ss->key = sb->key;
-		ss->data = PG(ms + k * 4);
+		sv_empty(); ss->saves = 0;
 	} else { (void)sv_each(2); ss->size -= ss->n * 128; }
 	puts_("[sav] baseline: "); dec_(np); puts_(" pages in "); dec_(nr); puts_(" runs, "); dec_(d); puts_(" copied, at $");
-	hex(b, 8); puts_(", slot $"); hex(s, 8); puts_(" for "); dec_(k); puts_(sv_kept ? " pages, with the last run's state\n" : " pages\n");
+	hex(b, 8); puts_(", slot $"); hex(s, 8); puts_(" for "); dec_(ss->cap); puts_(sv_kept ? " pages, with the last run's state\n" : " pages\n");
 }
 
 /* FSAVE, the registers when the frame is not null, FRESTORE of the same frame (M68040 UM 9.3: FSAVE then FMOVEM, a
@@ -421,7 +442,7 @@ static void sv_save(u32 *r)
 {
 	u32 sp = r[19], sr = *(volatile u16 *)sp, i, k, j, n, *c;
 	u8 *p = (u8 *)ss + sizeof(struct sv_slot);
-	ss->size = 0;                                    /* no whole state until this one is */
+	sv_empty();                                      /* no whole state until this one is */
 	ss->parts = p - (u8 *)ss;
 	c = sv_part(p, 0x01, 0, 100, 0);                 /* CPU */
 	c[0] = r[15]; c[1] = r[16];
@@ -496,12 +517,50 @@ static void sv_load(u32 *r)
 	r[0] = ~0u;                                      /* no interrupt of the program left behind: the next tick dispatches */
 	puts_("[sav] loaded "); dec_(ss->saves); puts_(": "); dec_(t); puts_(" pages, PC $"); hex(c[17], 8); puts_("\n");
 }
+/* The slot's file n, "State <n>" in the root folder of the Mac's boot disk (mkimage.py; docs/cartridge.md "Save
+ * states"), by block without DOS: the RAM slot's bytes with the bits of sv_each behind its pages, as a run's end leaves
+ * them. write: the slot into it, its first block without a size until the others are there; else the file into the slot.
+ * 0 done, else why not. The file is found anew each time and only blocks inside its one extent are touched. */
+static u32 sv_loc[2];                            /* its first block on the disk, its blocks (adffile.c fdf_state) */
+static int sv_io(int write, u32 b, u32 n)        /* blocks [b, b + n) of it from or to the slot */
+{
+	u32 k;
+	for (; n; b += k, n -= k) {
+		k = n < 128 ? n : 128;
+		if (b + k > sv_loc[1] || scsi_raw(fdf_parts.hfs_id, write | 2, sv_loc[0] + b, k, (u8 *)ss + b * 512, 0)) return -1;
+	}
+	return 0;
+}
+static const char *sv_file(u32 n, int write)
+{
+	const struct sv_slot *h = (const struct sv_slot *)fdf_state(n, sv_loc);
+	u32 z = write ? ss->size + ss->n * 128 : 0, k;
+	if (sv_tk != 1) return "not the run's first takeover";      /* the pages written before it are in no slot */
+	if (!h || h->magic != SV_SLOT || h->version != SV_VER) return "no such file in one piece, or the disk is in use";
+	if (!write) {
+		if (!(z = h->size)) return "it is empty";
+		if (h->key != sb->key) return "of another program, memory or version";
+	}
+	k = (z + 511) >> 9;
+	if (k > sv_loc[1] || k * 512 > ((sv_res + sv_rlen) & ~0xFFFu) - (u32)ss) return "too large";
+	if (write) {
+		(void)sv_each(1);
+		ss->size = z; ss->sum = 0; ss->sum = -sv_sum((u32)ss, z);
+		ss->size = 0; z = sv_io(1, 0, 1);
+		ss->size = ss->data + (ss->n << 12) + ss->n * 128;
+		if (z || sv_io(1, 1, k - 1) || sv_io(1, 0, 1)) h = 0;
+	} else if (sv_io(0, 0, k) || sv_sum((u32)ss, z)) { ss->size = 0; return "read error"; }
+	else (void)sv_each(2);
+	ss->size -= ss->n * 128;
+	return h ? 0 : "write error";
+}
 /* cart.S l6_handler, after the tick's work when sav_req is set: r d0-d7/a0-a6 at that point (d2-d7/a2-a6 the
  * program's, d0 the INTREQ bit to dispatch, or -1), then the program's d0, d1, a0, a1 and the interrupted sp, the frame
  * there (SR 0, PC 2, format/vector 6) */
 void sav_take(u32 *r)
 {
-	u32 sp = r[19], q = sav_req;
+	u32 sp = r[19], q = sav_req, f = q >> 4;
+	const char *why = 0;
 	if (!ss && !sv_e) { sav_req = 0; puts_("[sav] nothing saved: no WHDLoad takeover going on\n"); return; }
 	if (L32(sp + 2) - MM_BLOCK < MM_KS - MM_BLOCK || sp - (u32)istack <= IST_SIZE || (*(volatile u16 *)(sp + 6) >> 12)) {
 		if (sv_e || ++sv_wait < SV_WAIT) return;
@@ -513,5 +572,11 @@ void sav_take(u32 *r)
 	if (sv_e) { sv_first(); if (!ss) return; }
 	if (q == 3) return;
 	sv_marks();
-	if (q == 1) sv_save(r); else sv_load(r);
+	q &= 1;
+	if (q) sv_save(r);
+	if (f && (!q || ss->size)) {
+		why = sv_file(f, (int)q);
+		puts_("[sav] file "); dec_(f); puts_(why ? q ? " not saved: " : " not loaded: " : q ? " saved" : " read"); puts_(why ? why : ""); puts_("\n");
+	}
+	if (!q && !why) sv_load(r);
 }

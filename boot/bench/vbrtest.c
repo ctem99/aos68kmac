@@ -29,7 +29,34 @@ typedef unsigned short u16;
 typedef unsigned char u8;
 #include "../cart/diag.h"
 #define RTGINFO ((volatile u32 *)0x00F7F100)
-static void say(const char *s) { if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(s); }
+void say(const char *s) { if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(s); }
+/* supervisor mode: a whole line at IPL 7: the cartridge's tick writes lines of its own (the heartbeat) into one that it
+ * interrupts, and tests/run.py would not find it */
+static void say7(const char *s)
+{
+	u16 sr;
+	__asm__ volatile("move.w %%sr, %0\n\tori.w #0x0700, %%sr" : "=d"(sr) :: "memory", "cc");
+	say(s);
+	__asm__ volatile("move.w %0, %%sr" :: "d"(sr) : "memory", "cc");
+}
+/* user mode: the same, through exec Supervisor() */
+void sayu(const char *s);
+__asm__(
+"	.globl	sayu\n"
+"sayu:\n"
+"	move.l	4(%sp), %d0\n"
+"	movem.l	%d2-%d7/%a2-%a6, -(%sp)\n"
+"	move.l	%d0, %d2\n"
+"	move.l	4.w, %a6\n"
+"	lea	1f(%pc), %a5\n"
+"	jsr	-30(%a6)\n"
+"	movem.l	(%sp)+, %d2-%d7/%a2-%a6\n"
+"	rts\n"
+"1:	ori.w	#0x0700, %sr\n"
+"	move.l	%d2, -(%sp)\n"
+"	bsr	say\n"
+"	addq.l	#4, %sp\n"
+"	rte\n");
 
 static const struct dx_ent *cell(u32 id)                 /* the diagnostic table's entry of a cell, or 0 */
 {
@@ -48,14 +75,22 @@ static u32 value(u32 id)
 }
 static const u16 rec_ids[4] = { D_RENDER_DIV, D_PAULA_LEVEL, D_CHIPSET, D_MOVE16 };
 u32 rec_cells[3][4] = { { 1 } };                         /* before, during VBR 0, after the return (.data: in the hunk) */
+extern u32 sv_v[5];
+#define CUST(o) (*(volatile u16 *)(0xDFF000 + (o)))
 /* supervisor mode, from vtest: IPL 0 until 8 VIA1 ticks have gone by (at most 2^24 loops), IPL 7 again, the cells into
  * rec_cells[k] */
 void rec_read(u32 k)
 {
 	u32 t0 = value(D_TICKS), n = 0, i;
+	/* SAVE, during VBR 0: the system's interrupts off, as under WHDLoad: the baseline is copied at a tick in here, and a
+	 * list of the system's they changed after it (timer.device's requests) would count as the program's, so that a load
+	 * into another run put it over that run's */
+	int off = k == 1 && sv_v[0] == 1 && (CUST(0x01C) & 0x4000);
+	if (off) CUST(0x09A) = 0x4000;
 	__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
 	while (value(D_TICKS) - t0 < 8 && ++n < 0x1000000) ;
 	__asm__ volatile("ori.w #0x0700, %%sr" ::: "memory");
+	if (off) CUST(0x09A) = 0xC000;
 	for (i = 0; i < 4; i++) rec_cells[k][i] = value(rec_ids[i]);
 }
 
@@ -65,7 +100,6 @@ void rec_read(u32 k)
 #define SV_CHIP 4096
 #define SV_PIC  20480
 u32 sv_v[5] = { ~0u };
-#define CUST(o) (*(volatile u16 *)(0xDFF000 + (o)))
 #define CUSTL(o) (*(volatile u32 *)(0xDFF000 + (o)))
 #define CIAB(r) (*(volatile u8 *)(0xBFD000 + ((r) << 8)))
 static u16 *mv(u16 *c, u32 reg, u32 val) { *c++ = (u16)reg; *c++ = (u16)val; return c; }
@@ -111,9 +145,9 @@ static void bwait(void)
 	CUST(0x09A) = 0x4000;
 	__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
 	while (!(*(volatile u8 *)0xBFE001 & 0x40)) ;
-	say("[vbrtest] save test: the second picture, waiting for the left mouse button\n");
+	say7("[vbrtest] save test: the second picture, waiting for the left mouse button\n");
 	while (*(volatile u8 *)0xBFE001 & 0x40) ;
-	say("[vbrtest] save test: the second button\n");
+	say7("[vbrtest] save test: the second button\n");
 	while (!(*(volatile u8 *)0xBFE001 & 0x40)) ;             /* released: the next run would take it for its own */
 	__asm__ volatile("ori.w #0x0700, %%sr" ::: "memory");
 	if (ie & 0x4000) CUST(0x09A) = 0xC000;
@@ -319,12 +353,12 @@ int vmain(const char *args, u32 len)
 	r = vtest();
 	if (sv_v[0]) { free_mem(sv_v[1], SV_FAST); free_mem(sv_v[2], SV_CHIP); free_mem(sv_v[3], SV_PIC); }
 	for (p = msg; *p; p++) if (*p == '?') { *p = (r & 1) ? 'y' : 'n'; r >>= 1; }
-	say(msg);
+	sayu(msg);
 	for (p = cl, k = 0; k < 3; k++)
 		for (i = 0; i < 4; i++) {
 			while (*p != '.') p++;
 			for (n = 0; n < 8; n++) *p++ = "0123456789ABCDEF"[(rec_cells[k][i] >> (28 - 4 * n)) & 15];
 		}
-	say(cl);
+	sayu(cl);
 	return 0;
 }

@@ -1,5 +1,5 @@
-/* The file search of the Early Startup Control's file picker (fdf.h fdf_search; cart/bootmenu/bootmenu.c):
- * built into the menu module (Makefile BMCOBJ), so the extension holds none of it; it reads the boot
+/* The file search of the Early Startup Control's file picker (fdf.h fdf_search; cart/bootmenu/bootmenu.c) and
+ * the load of the file chosen into a drive (fdf_load: cart/floppy/trackdisk.c fd_insert_from): built into the menu module (Makefile BMCOBJ), so the extension holds none of it; it reads the boot
  * partitions through adffile.c's entries in the call table (bootmenu/bm_cart.h: fdf_rd,
  * fdf_ffs_part, fdf_hfs_part, fdf_hfs_sector, fdf_done and the partitions found, struct fdf_parts).
  * The whole partitions, or a drawer (a path from the root, "/" between names) with or without its
@@ -235,3 +235,92 @@ int fdf_search(const char *path, int sub, int (*test)(const char *name, int n, u
 }
 int fdf_stopped(void) { return stop_; }
 const char *fdf_volume(const struct fdfile *f) { return f->kind == FD_SRC_HFS ? "Mac:" : P->ffs_dev; }
+
+/* ---------------- load ---------------- */
+/* the data blocks of file header key in order into img; OFS: 488 data bytes behind a header; 0 = all of an ADF file */
+static int ffs_load(u32 key, u8 *img)
+{
+	static u8 hb[512];
+	u32 b, pos = 0, k, n, j;
+	for (b = key; b; b = fdf_be(hb, 126)) {
+		if (bmc->fdf_rd(P->ffs_id, P->ffs_start + b, hb, 1) || (n = fdf_be(hb, 2)) > 72) return -1;
+		for (k = 0; k < n; k++) {
+			u32 blk = P->ffs_start + fdf_be(hb, 77 - k), m = 512;
+			if (!(P->ffs_dostype & 1)) {
+				if (bmc->fdf_rd(P->ffs_id, blk, blkbuf, 1) || (m = fdf_be(blkbuf, 3)) > 488 || pos + m > FD_ADF_SIZE) return -1;
+				for (j = 0; j < m; j++) img[pos + j] = blkbuf[24 + j];
+			} else if (pos + m > FD_ADF_SIZE || bmc->fdf_rd(P->ffs_id, blk, img + pos, 1)) return -1;
+			pos += m;
+		}
+	}
+	return pos != FD_ADF_SIZE;
+}
+static int hfs_load(const u32 *ext, u8 *img)
+{
+	u32 off, left, s, n;
+	for (off = 0; off < FD_ADF_SIZE; off += n * 512) {
+		s = bmc->fdf_hfs_sector(ext, off, &left);
+		if (!s || !left) return -1;
+		n = left * 512 < FD_ADF_SIZE - off ? left : (FD_ADF_SIZE - off) / 512;
+		if (n > 128) n = 128;
+		if (bmc->fdf_rd(P->hfs_id, s, img + off, n)) return -1;
+	}
+	return 0;
+}
+/* "DH0:drawer/.../name" of file header key, from the parent links */
+static void ffs_path(u32 key, char *out, int len)
+{
+	static char tmp[FD_NAME_LEN];
+	int t = len - 1, i = 0, k;
+	u32 b = key;
+	tmp[t] = 0;
+	while (b && b != P->ffs_root && t > 0) {
+		int n;
+		if (bmc->fdf_rd(P->ffs_id, P->ffs_start + b, blkbuf, 1)) break;
+		n = blkbuf[432];
+		if (b != key && t > 0) tmp[--t] = '/';
+		for (k = n - 1; k >= 0 && t > 0; k--) tmp[--t] = (char)blkbuf[433 + k];
+		b = fdf_be(blkbuf, 125);                                    /* parent */
+	}
+	for (k = 0; P->ffs_dev[k] && i < len - 2; k++) out[i++] = P->ffs_dev[k];
+	while (tmp[t] && i < len - 1) out[i++] = tmp[t++];
+	out[i] = 0;
+}
+
+static int ff_fill(u8 *b, void *arg)
+{
+	const struct fdfile *f = arg;
+	int e = -1;
+	if (f->size != FD_ADF_SIZE) return -1;
+	if (f->kind == FD_SRC_HFS) {
+		u32 x[6], k;
+		for (k = 0; k < 6; k++) x[k] = f->ext[k];
+		e = bmc->fdf_hfs_part() ? hfs_load(x, b) : -1;
+	} else if (bmc->fdf_ffs_part()) e = ffs_load(f->key, b);
+	bmc->fdf_done();
+	return e;
+}
+static void ff_name(const u8 *b, void *arg, char *out)         /* FFS: the DOS path (C:Floppy writes it back) */
+{
+	const struct fdfile *f = arg;
+	static const char mac[] = "Mac:";
+	int i = 0;
+	const char *p;
+	(void)b;
+	if (f->kind == FD_SRC_FFS && bmc->fdf_ffs_part()) { ffs_path(f->key, out, FD_NAME_LEN); bmc->fdf_done(); return; }
+	for (p = mac; *p; ) out[i++] = *p++;                      /* HFS: "Mac:" and the drawer it is in */
+	for (p = f->dir; *p; ) out[i++] = *p++;
+	if (f->dir[0]) out[i++] = '/';
+	for (p = f->name; *p && i < FD_NAME_LEN - 1; ) out[i++] = *p++;
+	out[i] = 0;
+}
+int fdf_load(int u, const struct fdfile *f, int wp)
+{
+	u32 loc[3];
+	int e;
+	if (f->kind == FD_SRC_HFS) { loc[0] = ((u32)f->ext[0] << 16) | f->ext[1]; loc[1] = ((u32)f->ext[2] << 16) | f->ext[3]; loc[2] = ((u32)f->ext[4] << 16) | f->ext[5]; }
+	else { loc[0] = f->key; loc[1] = loc[2] = 0; }
+	e = fd_insert_from(u, ff_fill, ff_name, (void *)f, wp, f->kind, 0);
+	if (!e) fd_set_place(u, loc);
+	return e;
+}

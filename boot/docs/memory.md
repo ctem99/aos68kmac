@@ -199,7 +199,8 @@ RELEASE=1 (nm):
 The cartridge's room (cart_room, the build's "bytes free" line): 34,240 bytes, RELEASE=1 88,976 (the
 renderer's tables are in exec memory, cart/vecs.c rnd_alloc; the Hardware Diagnostic and the file
 search are the menu module's, docs/bootmenu.md; the blitter's fast paths, CN1, about 1.7 KB for copies and 1.1 KB for D-only blits, and the longs with the copies' planner 1.4 KB more; RELEASE=1
-links without the RAM log ring; 4,560 and 66,448 with the save states' load, CN7, which took 224 bytes after Paula's
+links without the RAM log ring; 4,432 and 66,656 with the save states' file slots, CN7, after the load of a picked
+ADF file went into the menu module; 4,560 and 66,448 with the save states' load, CN7, which took 224 bytes after Paula's
 manual-mode queues, 2,048 bytes, went to the renderer's tables in exec memory: 2,048 bytes less free fast RAM in every
 image). The room is the idle pages' at run time: they are fast RAM until code takes
 them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages

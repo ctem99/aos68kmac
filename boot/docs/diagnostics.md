@@ -337,7 +337,7 @@ Reading the files:
 
 `<image>`: out/HD00_512.hda after a qemu run, or the BlueSCSI image file (HD00_512.hda) from the SD
 card. `--probe` reads the AOS31_FFS partition of a single image (`make single`) or an AmigaOS volume image (.hdf)
-through xdftool (env XDFTOOL) and needs no report table. hfsutils: `dd if=<image> of=hfs.img bs=512 skip=96 count=8192`, `hmount hfs.img`,
+through xdftool (env XDFTOOL) and needs no report table. hfsutils: `dd if=<image> of=hfs.img bs=512 skip=96 count=49152`, `hmount hfs.img`,
 `hcopy -t ":Mac profile.txt" -`. On a Mac: the files on the HFS volume of the boot disk.
 
 Floppy research. An AmigaDOS track is MFM at 250 kbit/s on a drive turning at 300 rpm: 6250 MFM

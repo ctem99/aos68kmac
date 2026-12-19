@@ -11,8 +11,9 @@ Control-click = right mouse button; a second mouse button (two-button ADB mice, 
 button too. `make KEYLOG=1 O=out/keylog` builds a test cartridge that logs every key and
 mouse-button change on the console (cart/adb.c). Command-Control-J toggles the joystick layer (bootmenu.md),
 Command-Control-O the status overlay (diagnostics.md), Command-Control-S saves a state under WHDLoad and
-Command-Control-L loads it (cartridge.md "Save states"); the J, O, S or L press and its release do not reach the
-Amiga.
+Command-Control-L loads it, Command-Control-Shift-1 to -4 saves it into a file on the Mac's boot disk and
+Command-Control-1 to -4 loads it from there (cartridge.md "Save states"); the J, O, S, L or digit press and its release
+do not reach the Amiga.
 
 ## SCSI block transfers (macscsi.device)
 
