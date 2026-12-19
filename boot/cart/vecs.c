@@ -2878,15 +2878,15 @@ static u32 copper_run(void)
 }
 
 /* Fast line writer for the common framebuffer depths: idx[] holds Amiga colour indexes for w
- * pixels, each drawn xs pixels wide. With the Amiga palette in the CLUT (clut_direct) the indexes are
- * the pixels: copied a long at a time. */
+ * pixels, each drawn xs pixels wide. pal 0 (the Amiga palette in the CLUT, clut_direct; a HAM line made by
+ * ham_line): idx[] holds the pixels, copied a long at a time. */
 static void out_line(u32 rowa, int X0, int w, int xs, const u8 *idx, const u32 *pal)
 {
 	int x;
 	rnd_rows++;
 	if (fbdepth == 8) {
 		volatile u8 *d = (volatile u8 *)rowa + X0;
-		if (clut_direct) {
+		if (!pal) {
 			if (xs == 2) for (x = 0; x < w; x++) { u16 c = idx[x]; *(volatile u16 *)d = (u16)(c | (c << 8)); d += 2; }
 			else {
 				/* the empty asm keeps each load apart from its store: GCC 16 fuses the plain copy into
@@ -2909,8 +2909,13 @@ static void out_line(u32 rowa, int X0, int w, int xs, const u8 *idx, const u32 *
 	}
 }
 
-/* The same for a line of 24-bit pixels (HAM). */
-static void out_rgb(u32 rowa, int X0, int w, int xs, const u32 *c)
+/* HAM lines are held in the framebuffer's own pixels, except where pix24 is no plain cut of each gun (the Mac's
+ * standard CLUT, 4 bits a pixel and less): there in 24 bits, and converted on output. */
+#define HAM_OS __attribute__((noinline, optimize("Os", "no-auto-inc-dec")))
+static inline int ham_nat(void) { return fbdepth >= 16 || (fbdepth == 8 && clut_mode == 1); }
+static HAM_OS u32 ham_px(u32 c) { return ham_nat() ? pix24(c) : c; }
+/* The same for a line of ham_px pixels, at any depth but 8 bits in the RGB332 CLUT (out_line). */
+static HAM_OS void out_rgb(u32 rowa, int X0, int w, int xs, const u32 *c)
 {
 	int x, k;
 	rnd_rows++;
@@ -2919,10 +2924,7 @@ static void out_rgb(u32 rowa, int X0, int w, int xs, const u32 *c)
 		for (x = 0; x < w; x++) for (k = 0; k < xs; k++) *d++ = c[x];
 	} else if (fbdepth == 16) {
 		volatile u16 *d = (volatile u16 *)rowa + X0;
-		for (x = 0; x < w; x++) { u32 v = c[x]; u16 q = (u16)(((v >> 9) & 0x7C00) | ((v >> 6) & 0x03E0) | ((v >> 3) & 0x001F)); for (k = 0; k < xs; k++) *d++ = q; }
-	} else if (fbdepth == 8 && clut_mode == 1) {
-		volatile u8 *d = (volatile u8 *)rowa + X0;
-		for (x = 0; x < w; x++) { u32 v = c[x]; u8 q = (u8)(((v >> 16) & 0xE0) | ((v >> 11) & 0x1C) | ((v >> 6) & 3)); for (k = 0; k < xs; k++) *d++ = q; }
+		for (x = 0; x < w; x++) for (k = 0; k < xs; k++) *d++ = (u16)c[x];
 	} else {
 		for (x = 0; x < w; x++) for (k = 0; k < xs; k++) put_px(rowa, (u32)(X0 + x * xs + k), pix24(c[x]));
 	}
@@ -2930,16 +2932,16 @@ static void out_rgb(u32 rowa, int X0, int w, int xs, const u32 *c)
 
 /* Lines shown on more than one row (a 256-line display on 480 rows): the line's output pixels are
  * made once in RAM (line_px), then each row is a copy of them (row_put). Depths 8, 16 and 32 bits;
- * cap = room in buf. wd pixels from idx (colour indexes through pal) or rgb (24-bit, HAM), each xs
+ * cap = room in buf. wd pixels from idx (through pal; pal 0: out_line) or rgb (HAM, ham_px), each xs
  * pixels wide. Returns the bytes, 0 when not done here. */
 static __attribute__((noinline)) int line_px(u8 *buf, int cap, int wd, int xs, const u8 *idx, const u32 *rgb, const u32 *pal)
 {
 	int x, n = wd * xs, b = fbdepth == 8 ? 1 : fbdepth == 16 ? 2 : (fbdepth == 32 || fbdepth == 24) ? 4 : 0;
-	if (!b || n * b > cap || (rgb && b == 1 && clut_mode != 1)) return 0;
-	if (b == 1 && !rgb) {
+	if (!b || n * b > cap || (rgb && b == 1)) return 0;
+	if (b == 1) {
 		if (xs == 2) {
 			u16 *d = (u16 *)(void *)buf;
-			if (clut_direct) {
+			if (!pal) {
 				/* four pixels a long: ABCD -> AABB CCDD (a long at any address: M68040 UM 7.3) */
 				for (x = 0; x + 4 <= wd; x += 4) {
 					u32 v = *(const u32 *)(const void *)(idx + x), h = v >> 16, l = v & 0xFFFFu;
@@ -2952,18 +2954,9 @@ static __attribute__((noinline)) int line_px(u8 *buf, int cap, int wd, int xs, c
 		} else for (x = 0; x < wd; x++) buf[x] = (u8)pal[idx[x]];
 		return n;
 	}
-	if (b == 1) {                                         /* HAM in the RGB332 CLUT */
-		for (x = 0; x < wd; x++) {
-			u32 v = rgb[x];
-			v = ((v >> 16) & 0xE0) | ((v >> 11) & 0x1C) | ((v >> 6) & 3);
-			if (xs == 2) { *(u16 *)(void *)buf = (u16)(v | v << 8); buf += 2; } else *buf++ = (u8)v;
-		}
-		return n;
-	}
 	for (x = 0; x < wd; x++) {
 		u32 v = rgb ? rgb[x] : pal[idx[x]];
 		if (b == 2) {
-			if (rgb) v = ((v >> 9) & 0x7C00) | ((v >> 6) & 0x03E0) | ((v >> 3) & 0x001F);
 			*(u16 *)(void *)buf = (u16)v; buf += 2; if (xs == 2) { *(u16 *)(void *)buf = (u16)v; buf += 2; }
 			continue;
 		}
@@ -2982,30 +2975,29 @@ static void row_put(u32 dst, const u8 *src, int n) { row_move(dst, (u32)src, (u3
  * HAM6: planes 5,6 are the control bits (00 palette 0-15, 01 blue, 10 red, 11 green), the 4 data
  * bits go to both nibbles of the gun. HAM8: planes 1,2 are the control bits, the 6 data bits (planes
  * 3-8) index colours 0-63 or replace the gun's top 6 bits. The colour is held along the line from
- * its first fetched pixel, starting at the border colour. idx[] is after the BPLAM XOR. */
-static void ham_line(const u8 *idx, int n, int ham8, const u32 *p24, u32 *out)
+ * its first fetched pixel, starting at the border colour. idx[] is after the BPLAM XOR.
+ * As in Minimig's denise_hamgenerator.v a pixel keeps the guns it does not name and sets the one it does: an AND and
+ * an OR by the pixel's value, from two tables in ham_px pixels. rtab's pal is the OR (control 00: the palette, the AND
+ * 0), t4 the AND; t4[0] is 0, so ecs_shres_line makes its own table again. all 0: only the palette changed. */
+static HAM_OS void ham_tab(const u32 *p24, int ham8, int all)
 {
-	u32 c = p24[0];
-	int x;
-	if (ham8) for (x = 0; x < n; x++) {
-		u32 v = idx[x], d = v >> 2;
-		switch (v & 3) {
-		case 0: c = p24[d]; break;
-		case 1: c = (c & 0xFFFF03) | (d << 2); break;
-		case 2: c = (c & 0x03FFFF) | (d << 18); break;
-		default: c = (c & 0xFF03FF) | (d << 10);
-		}
-		out[x] = c;
-	} else for (x = 0; x < n; x++) {
-		u32 v = idx[x], d = v & 15;
-		switch ((v >> 4) & 3) {
-		case 0: c = p24[d]; break;
-		case 1: c = (c & 0xFFFF00) | (d * 17); break;
-		case 2: c = (c & 0x00FFFF) | ((d * 17) << 16); break;
-		default: c = (c & 0xFF00FF) | ((d * 17) << 8);
-		}
-		out[x] = c;
+	u32 *const set = rtab->pal, *const keep = rtab->t4;
+	u32 i, j, v;
+	if (all) for (i = 0; i < 256; i++) {
+		u32 k = ham8 ? i & 3 : (i >> 4) & 3, sh = k == 1 ? 0 : k == 2 ? 16 : 8;
+		set[i] = ham_px((ham8 ? i & 0xFC : (i & 15) * 17) << sh);
+		keep[i] = k ? ham_px(0xFFFFFF & ~((ham8 ? 0xFCu : 0xFFu) << sh)) : 0;
 	}
+	if (ham8) for (i = 0; i < 64; i++) set[i << 2] = ham_px(p24[i]);
+	else for (i = 0; i < 16; i++) for (v = ham_px(p24[i]), j = i; j < 256; j += 64) set[j] = v;
+}
+/* n pixels to out, or with out 0 to idx itself, a byte each (RGB332) */
+static __attribute__((noinline)) void ham_line(u8 *idx, int n, u32 *out)
+{
+	const u32 *const set = rtab->pal, *const keep = rtab->t4;
+	u32 c = set[0], v;
+	if (out) for (; n > 0; n--) { v = *idx++; c = (c & keep[v]) | set[v]; *out++ = c; }
+	else for (; n > 0; n--) { v = *idx; c = (c & keep[v]) | set[v]; *idx++ = (u8)c; }
 }
 
 _Static_assert(RGBL_N == MAXW + 16 && (EV_BIG * 6) % 4 == 0 && EV_OWN % 4 == 0 && sizeof(struct rtab) % 4 == 0,
@@ -4271,6 +4263,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (y = 0; y < rnd_nl; y++) {
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
 		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
+		const u32 *lpal;
+		int hk, hb;                                      /* hb: a HAM line held in bytes */
 		u32 lsig;
 		if (y >= nxe) {                                  /* the copper's moves of this line (nxe: the next one's line) */
 		while (e < nev && ev[e].line <= y) {
@@ -4530,7 +4524,16 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				jx = s > 0 ? wd - s : 0; jn = s > 0 ? s : -s;
 				pa = dec ? 2 * (cx + jx) : cx + jx; pb = dec ? 2 * (cx + jx + jn) : cx + jx + jn;
 			}
-			if (out && !direct && !ham && (!palok || pal_ehb != ehb)) {
+			hk = ham ? 2 + (planes == 8) : ehb;                        /* what T->pal holds: pal_ehb */
+			hb = ham && fbdepth == 8 && clut_mode == 1;
+			lpal = clut_direct || hb ? 0 : T->pal;
+			if (out && ham) {
+				if (!palok || pal_ehb != hk) {
+					ham_tab(lp, planes == 8, pal_ehb != hk);
+					palok = 1; pal_ehb = hk;
+					if (!s_multi) { pal_valid = 1; pal_key = dsig; }
+				}
+			} else if (out && !direct && (!palok || pal_ehb != hk)) {
 				for (i = 0; i < 256; i++) T->pal[i] = pix24(lp[i]);
 				if (ehb) for (i = 0; i < 32; i++) T->pal[32 + i] = pix24(half24(lp[i]));
 				if (chip_ecs && !chip_aga)                  /* ECS super-hires (ecs_shres_pal) */
@@ -4538,7 +4541,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						T->pal[64 + i] = pix24(ecs_shres24(lp[i], 0)); T->pal[80 + i] = pix24(ecs_shres24(lp[i], 1));
 						T->pal[96 + i] = pix24(ecs_shres24(lp[16 + i], 0)); T->pal[112 + i] = pix24(ecs_shres24(lp[16 + i], 1));
 					}
-				palok = 1; pal_ehb = ehb;
+				palok = 1; pal_ehb = hk;
 				if (!s_multi) { pal_valid = 1; pal_key = dsig; }
 			}
 			for (half = 0; half < nh; half++) {
@@ -4600,10 +4603,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				 * 16-byte line, so that row_put copies them by MOVE16 lines (move16.h; the other rows too when
 				 * fbrow is a multiple of 16) */
 #define M16_AT(buf) ((fb + (u32)r0 * fbrow + (u32)((ox + jx * xs) * bpp) - (u32)(buf)) & 15)
-				if (ham) {
+				if (ham && !hb) {
 					Lh = rgbl + skip;
-					ham_line(raw, skip + w, planes == 8, lp, rgbl);
-					for (k = 0; k < nsp; k++) Lh[T->spx[k]] = lp[spc[k]];
+					ham_line(raw, skip + w, rgbl);
+					for (k = 0; k < nsp; k++) Lh[T->spx[k]] = ham_px(lp[spc[k]]);
 					if (dec) dec32(Lh, w >> 1);
 					if (dbl) for (k = w - 1; k >= 0; k--) Lh[2 * k] = Lh[2 * k + 1] = Lh[k];
 					Lh += cx;
@@ -4611,7 +4614,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (r1 - r0 >= 2) {
 						u32 o = M16_AT(raw);
 						src = raw + o;
-						nb = line_px(raw + o, (int)sizeof raw32 - 16, wd, xs, 0, Lh, T->pal);
+						nb = line_px(raw + o, (int)sizeof raw32 - 16, wd, xs, 0, Lh, 0);
 					}
 				} else {
 					u8 *L = raw + skip;
@@ -4620,17 +4623,19 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						if (!dec) for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
 						else for (k = 0; k < nsp; k++) if (!(T->spx[k] & 1)) L[T->spx[k] >> 1] = spc[k];
 					} else {
+						if (hb) ham_line(raw, skip + w, 0);
 						if (dpf) { const u8 *t = dpf_map(c2, c3); for (k = pa; k < pb; k++) L[k] = t[L[k]]; }
 						else if (swiv) for (k = pa; k < pb; k++) if (L[k] & 0x10) L[k] = 0x10;
-						for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
+						if (hb) for (k = 0; k < nsp; k++) L[T->spx[k]] = (u8)ham_px(lp[spc[k]]);
+						else for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
 						if (direct == 2) { xm_line(T->fpal, 0); if (xm_nd) map8(L + pa, pb - pa, xm->map); }     /* the frame CLUT: the line's colours */
 						if (dec) dec8(L, w >> 1);
 						if (dbl) for (k = w - 1; k >= 0; k--) L[2 * k] = L[2 * k + 1] = L[k];
 					}
 					Li = L + cx + jx;
 					if (r1 - r0 >= 2) {                                     /* rgbl: free outside HAM */
-						if (fbdepth == 8 && clut_direct && xs == 1) { src = Li; nb = jn; }
-						else { src = (const u8 *)rgbl + M16_AT(rgbl); nb = line_px((u8 *)src, RGBL_N * 4 - 16, jn, xs, Li, 0, T->pal); }
+						if (fbdepth == 8 && !lpal && xs == 1) { src = Li; nb = jn; }
+						else { src = (const u8 *)rgbl + M16_AT(rgbl); nb = line_px((u8 *)src, RGBL_N * 4 - 16, jn, xs, Li, 0, lpal); }
 					}
 				}
 				for (rr = r0; rr < r1; rr++) {
@@ -4638,8 +4643,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if ((u32)rr < MAXROWS && (T->row_x0[rr] != (u16)ox || T->row_x1[rr] != (u16)(ox + wd * xs)))
 						row_span((u32)rr, ra, (u32)ox, (u32)(ox + wd * xs), bgpx);
 					if (nb) { row_put(ra + (u32)((ox + jx * xs) * bpp), src, nb); rnd_rows++; }
-					else if (ham) out_rgb(ra, ox, wd, xs, Lh);
-					else out_line(ra, ox + jx * xs, jn, xs, Li, T->pal);
+					else if (ham && !hb) out_rgb(ra, ox, wd, xs, Lh);
+					else out_line(ra, ox + jx * xs, jn, xs, Li, lpal);
 					ROW_MARK(rr);
 				}
 #undef M16_AT
