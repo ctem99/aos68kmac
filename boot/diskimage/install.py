@@ -21,13 +21,14 @@ are mounted at boot (Activate = 1) and stay empty until an image is inserted:
                                                 asks the handler for ACTION_GET_DISK_FSSM / its FSSM)
   MountHDF UNIT 8 HDF Work:Images/partition.hdf
   MountDiskImage DRIVE IDF0: EJECT
+Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I install.py work/test.hdf   (DISKIMAGE_TBZ = the Aminet archive)"""
-import os, platform, shutil, subprocess, sys, tarfile, tempfile
+import os, sys, tarfile
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import amivol
 
 TBZ = os.environ.get('DISKIMAGE_TBZ', '/Volumes/osport/resources/soft/amigaos/m68k/aminet/diskimage.m68k-aos.tar.bz2')
-VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
-XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
-ICONTOOL = os.environ.get('ICONTOOL', VENV + '/bin/icontool')
 
 IDF0 = [('Device', 'diskimage.device'), ('Unit', '0'), ('Flags', '0'), ('Surfaces', '2'), ('BlocksPerTrack', '11'),
         ('Reserved', '2'), ('Mask', '0x7ffffffc'), ('MaxTransfer', '0x00200000'), ('Interleave', '0'),
@@ -51,41 +52,41 @@ def entry_text(pairs):
     w = max(len(k) for k, _ in pairs)
     return ''.join('%s = %s\n' % (k.ljust(w), v) for k, v in pairs).encode()
 
-def main():
-    hdf = sys.argv[1]
-    t = tempfile.mkdtemp(prefix='diinst')
-    def x(*a, ok=False):
-        r = subprocess.run([XDF, hdf] + list(a), capture_output=True, text=True)
-        if r.returncode and not ok: sys.exit('xdftool %s: %s%s' % (' '.join(a), r.stdout, r.stderr))
-        return r.returncode == 0
-    def put(src, dst):
-        x('delete', dst, ok=True); x('write', src, dst); print('  %s' % dst)
-    def tmp(name, data):
-        p = os.path.join(t, name); open(p, 'wb').write(data); return p
-    d = os.path.join(t, 'x'); os.mkdir(d)
-    with tarfile.open(TBZ) as tf:
-        tf.extractall(d, filter='data')
-    s = os.path.join(d, 'diskimage_device')
-    icon = os.path.join(t, 'icon.info')
-    if not x('read', 'DEVS/DOSDrivers/PIPE.info', icon, ok=True):
-        sys.exit('no DEVS/DOSDrivers/PIPE.info on %s (icon template)' % hdf)
-    subprocess.run([ICONTOOL, '--delete', 'ACTIVATE', icon], check=True, capture_output=True)
-    put(os.path.join(s, 'Devs/diskimage.device'), 'DEVS/diskimage.device')
-    x('makedir', 'DEVS/DiskImage', ok=True)
-    for f in sorted(os.listdir(os.path.join(s, 'Devs/DiskImage'))):
-        put(os.path.join(s, 'Devs/DiskImage', f), 'DEVS/DiskImage/' + f)
-    for f in ('z.library', 'bzip2.library'):
-        put(os.path.join(s, 'Libs', f), 'LIBS/' + f)
-    for f in ('MountDiskImage', 'MountHDF'):
-        put(os.path.join(s, 'C', f), 'C/' + f)
-    put(tmp('IDF0', entry_text(IDF0)), 'DEVS/DOSDrivers/IDF0')
+def install(vol, tbz=TBZ):
+    """vol: an open amivol.Volume (or an object with its methods); tbz: the Aminet archive; raises amivol.VolError, or
+    OSError for an archive that cannot be read"""
+    def put(data, dst):
+        vol.delete(dst); vol.write(dst, data); print('  %s' % dst)
+    if not vol.exists('DEVS/DOSDrivers/PIPE.info'):
+        raise amivol.VolError('Not found: DEVS/DOSDrivers/PIPE.info on %s (icon template)' % vol.image)
+    icon = vol.delete_tooltype(vol.read('DEVS/DOSDrivers/PIPE.info'), 'ACTIVATE')
+    with tarfile.open(tbz) as tf:
+        files = {m.name.split('/', 1)[1]: tf.extractfile(m).read() for m in tf if m.isfile() and '/' in m.name}
+    put(files['Devs/diskimage.device'], 'DEVS/diskimage.device')
+    vol.makedir('DEVS/DiskImage')
+    for f in sorted(files):
+        if f.startswith('Devs/DiskImage/'): put(files[f], 'DEVS/DiskImage/' + f.rsplit('/', 1)[1])
+    for f in ('z.library', 'bzip2.library'): put(files['Libs/' + f], 'LIBS/' + f)
+    for f in ('MountDiskImage', 'MountHDF'): put(files['C/' + f], 'C/' + f)
+    put(entry_text(IDF0), 'DEVS/DOSDrivers/IDF0')
     put(icon, 'DEVS/DOSDrivers/IDF0.info')
-    fs = next((f for f in ('MacFileSystem', 'cdrom-handler', 'CacheCDFS', 'CDFileSystem') if x('list', 'L/' + f, ok=True)), None)
+    fs = next((f for f in ('MacFileSystem', 'cdrom-handler', 'CacheCDFS', 'CDFileSystem') if vol.exists('L/' + f)), None)
     if fs:
-        put(tmp('ICD0', entry_text(icd0(fs))), 'DEVS/DOSDrivers/ICD0')
+        put(entry_text(icd0(fs)), 'DEVS/DOSDrivers/ICD0')
         put(icon, 'DEVS/DOSDrivers/ICD0.info')
     else:
         print('  no CD filesystem in L: (cdfs/install.py), ICD0 not installed')
-    shutil.rmtree(t)
 
-main()
+
+def main():
+    if len(sys.argv) != 2: sys.exit(__doc__.split('\n')[-1])
+    try:
+        with amivol.Volume(sys.argv[1]) as vol: install(vol)
+    except amivol.VolError as e:
+        sys.exit(str(e))
+    except OSError as e:
+        sys.exit('Not read: %s (%s)' % (e.filename, e.strerror))
+
+
+if __name__ == '__main__':
+    main()

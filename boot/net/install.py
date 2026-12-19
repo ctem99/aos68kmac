@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""install.py <hdf> [options]: networking for aosmac68k over BlueSCSI's Wi-Fi DaynaPORT, written with xdftool
+"""install.py <hdf> [options]: networking for aosmac68k over BlueSCSI's Wi-Fi DaynaPORT, written
 onto an AmigaOS 3.1 / 3.9 system volume image (an HDF / partition image):
 
   SYS:AmiTCP/...                      AmiTCP/IP 3.0b2 (Aminet comm/net/AmiTCP-bin-30b2.lha: AmiTCP, bin/, db/,
@@ -16,24 +16,32 @@ onto an AmigaOS 3.1 / 3.9 system volume image (an HDF / partition image):
                                       unit = SCSI ID
   S:User-Startup                      block between ;BEGIN/;END network: assign, path, run startnet (a block
                                       between the markers of earlier versions, ;BEGIN/;END aosmac68k-net, is
-                                      replaced too)
+                                      replaced too), in the place of the old one, else at the end
 The AmiTCP interface is dayna<id> (db/interfaces "dayna", unit = SCSI ID of the DaynaPORT).
 BlueSCSI side: NE<id>.hda (empty file) and the Wi-Fi keys of bluescsi.ini.example on the SD card.
 
 Options:
-  --amitcp LHA   AmiTCP-bin-30b2.lha (default: $AMITCP_LHA or ../work/dl_amitcp/AmiTCP-bin-30b2.lha)
+  --amitcp LHA   AmiTCP-bin-30b2.lha (default: $AMITCP_LHA or the Aminet folder of the resources)
   --id N         SCSI ID of the DaynaPORT (file NE<N>.hda on the BlueSCSI SD card), default 4
   --static IP/MASK/GATEWAY[/DNS]   static fallback (default: none, startnet only reports the failure)
   --nostart      install only (no User-Startup block)
   --test URL     test image: startnet runs synchronously at boot with its output and a test sequence
                  (dhcp-net, ping -c 3 <host of URL>, httpget URL) on SER: (serial port A), e.g.
                  --test http://10.0.2.2:8000/aos-net-test.txt
+Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I net/install.py work/test.hdf --id 4   (needs ../out/net/*: make net)"""
-import os, platform, re, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
-XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
+sys.path.append(os.path.dirname(HERE))
+import amivol
+
+BUILD = os.path.join(HERE, '..', 'out', 'net')
+AMITCP = os.environ.get('AMITCP_LHA', '/Volumes/osport/resources/soft/amigaos/m68k/aminet/AmiTCP-bin-30b2.lha')
+STARTUP = 'S/User-Startup'
+FIBF_SCRIPT = 64                        # dos/dos.h; stopnet, netstat and ch_nfsctl of the archive are scripts too
+SCRIPTS = ('AmiTCP/bin/startnet', 'AmiTCP/bin/stopnet', 'AmiTCP/bin/netstat', 'AmiTCP/bin/ch_nfsctl', 'AmiTCP/db/static-net',
+           'AmiTCP/bin/nettest')
 LHA = os.environ.get('LHA', 'lha')
 MARK_B, MARK_E = ';BEGIN network', ';END network'
 OLD_MARKS = ((';BEGIN aosmac68k-net', ';END aosmac68k-net'),)   # written by earlier versions, still replaced
@@ -44,6 +52,8 @@ STARTNET = r'''; AmiTCP:bin/startnet (net/install.py): AmiTCP/IP 3.0b2 on the Bl
 ; DHCP before an address is known: the interface gets 0.0.0.0 and a host route for 255.255.255.255 straight
 ; to it (route -interface), so dhcpc's broadcast leaves with source 0.0.0.0 (AmiTCP in_ifinit keeps at
 ; least the class A mask for 0.0.0.0, so there is no 0/0 interface route).
+; C:Execute and C:Assign, here and in S:User-Startup: the files, not the resident ones, which a Startup-Sequence takes
+; off the resident list while this script still runs ("Resident Execute REMOVE": object is in use).
 FailAt 21
 Stack 20000
 IF EXISTS SYS:System/RexxMast
@@ -59,18 +69,18 @@ AmiTCP:bin/ifconfig @OUT@ lo0 localhost
 AmiTCP:bin/ifconfig @OUT@ dayna@ID@ 0.0.0.0
 IF $RC GT 0 VAL
   Echo @OUT@ "startnet: no DaynaPORT at SCSI ID @ID@, AmiTCP stopped"
-  Execute AmiTCP:bin/stopnet
+  C:Execute AmiTCP:bin/stopnet
   Skip done
 EndIF
 AmiTCP:bin/route >NIL: add -host 255.255.255.255 0.0.0.0 -interface
 AmiTCP:bin/dhcpc @OUT@ dayna@ID@ daynaport.device UNIT @ID@ TO T:dhcp-net
 IF $RC GT 0 VAL
   Echo @OUT@ "startnet: no DHCP lease, AmiTCP:db/static-net"
-  Execute AmiTCP:db/static-net
+  C:Execute AmiTCP:db/static-net
 ELSE
-  Execute T:dhcp-net
+  C:Execute T:dhcp-net
 EndIF
-Assign >NIL: TCP: EXISTS
+C:Assign >NIL: TCP: EXISTS
 IF WARN
   Mount TCP: FROM AmiTCP:devs/inet-mountlist
 EndIF
@@ -86,11 +96,114 @@ def static_net(spec, devid):
                        'Echo "startnet: no static configuration in AmiTCP:db/static-net"\n')
     p = spec.split('/')
     if len(p) not in (3, 4) or not all(re.fullmatch(r'\d+\.\d+\.\d+\.\d+', a) for a in p):
-        sys.exit('--static wants IP/MASK/GATEWAY[/DNS]')
+        raise amivol.VolError('--static wants IP/MASK/GATEWAY[/DNS]')
     s = head + 'AmiTCP:bin/ifconfig dayna%d %s netmask %s\nAmiTCP:bin/route add default %s\n' % ((devid,) + tuple(p[:3]))
     if len(p) == 4:
         s += 'SYS:Rexxc/RX "ADDRESS AMITCP \'ADD NAMESERVER %s\'"\n' % p[3]
     return s
+
+def unpack(lha):
+    """{path: data} of the archive's drawer AmiTCP-3.0b2 without export/"""
+    t = tempfile.mkdtemp(prefix='netinst')
+    try:
+        r = subprocess.run([LHA, 'xqw=' + t, os.path.abspath(lha)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        src = os.path.join(t, 'AmiTCP-3.0b2')
+        if r.returncode or not os.path.isfile(os.path.join(src, 'AmiTCP')):
+            raise amivol.VolError('Not extracted: AmiTCP-3.0b2 from %s (%s)' % (lha, r.stdout.strip()))
+        out = {}
+        for root, ds, fs in os.walk(src):
+            ds.sort()
+            if root == src and 'export' in ds: ds.remove('export')
+            rel = os.path.relpath(root, src).replace(os.sep, '/')
+            for f in sorted(fs):
+                with open(os.path.join(root, f), 'rb') as h: out[f if rel == '.' else rel + '/' + f] = h.read()
+        return out
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
+
+
+def with_block(text, block):
+    """S:User-Startup with the block in the place of the one between the marks, else at its end; block '': without one"""
+    at = None
+    for b, e in ((MARK_B, MARK_E),) + OLD_MARKS:
+        while True:
+            m = re.search(re.escape(b) + r'.*?' + re.escape(e) + r'\n?', text, re.S)
+            if not m: break
+            text = text[:m.start()] + text[m.end():]
+            at = m.start() if at is None else min(at, m.start())
+    if at is None:
+        if not block: return text
+        text = text.rstrip('\n')
+        if text: text += '\n'
+        at = len(text)
+    return text[:at] + block + text[at:]
+
+
+def start_block(test=False):
+    return (MARK_B + ' (net/install.py)\nAssign AmiTCP: SYS:AmiTCP\nPath AmiTCP:bin ADD\n' +
+            ('Execute AmiTCP:bin/startnet\nExecute AmiTCP:bin/nettest\n' if test else 'Run >NIL: C:Execute AmiTCP:bin/startnet\n') + MARK_E + '\n')
+
+
+def install_driver(vol, build=BUILD):
+    """the SANA-II driver alone; vol, build and what is raised: install"""
+    vol.makedir('Devs/Networks')
+    with open(os.path.join(build, 'daynaport.device'), 'rb') as f: data = f.read()
+    vol.delete('Devs/Networks/daynaport.device')
+    vol.write('Devs/Networks/daynaport.device', data)
+
+
+def install_amitcp(vol, build=BUILD, amitcp=AMITCP, devid=4, static=None, start=True, test=None):
+    """AmiTCP/IP with its scripts and the block of S:User-Startup; static, start, test: the options --static, --nostart
+    and --test"""
+    arc = unpack(amitcp)
+    text = lambda s: s.encode('latin-1')
+    ours = {}
+    for n in ('dhcpc', 'httpget'):
+        with open(os.path.join(build, n), 'rb') as f: ours['AmiTCP/bin/' + n] = f.read()
+    ifs = arc['db/interfaces'].decode('latin-1')
+    if 'daynaport.device' not in ifs:
+        ifs = ifs.rstrip('\n') + '\n# BlueSCSI DaynaPORT (Wi-Fi): unit = SCSI ID\ndayna dev=DEVS:Networks/daynaport.device\n'
+    files = {'AmiTCP/' + p: d for p, d in arc.items()}
+    files.update(ours)
+    files.update({
+        'AmiTCP/bin/startnet': text(STARTNET.replace('@ID@', str(devid)).replace('@OUT@', '>SER:' if test else '>>T:startnet.log')
+                                    .replace('@LOG@', 'serial port A (SER:)' if test else 'T:startnet.log')),
+        'AmiTCP/db/interfaces': text(ifs),
+        'AmiTCP/db/netdb-myhost': text('; netdb-myhost (net/install.py): name servers come from dhcpc (T:dhcp-net) or db/static-net\n'),
+        'AmiTCP/db/static-net': text(static_net(static, devid)),
+        'AmiTCP/db/passwd': arc['db/passwd-example'], 'AmiTCP/db/group': arc['db/group-example'],
+        'Libs/usergroup.library': arc['libs/usergroup.library'], 'Devs/netinfo.device': arc['devs/netinfo.device'],
+    })
+    if test:
+        m = re.fullmatch(r'http://([\d.]+)(?::(\d+))?(/\S*)', test)
+        if not m: raise amivol.VolError('--test wants http://a.b.c.d[:port]/path')
+        # startnet runs first (its messages go to SER: in a test image); results go to SER: line by line
+        files['AmiTCP/bin/nettest'] = text(
+            'FailAt 21\nEcho >SER: "NETTEST begin"\nType >SER: T:dhcp-net\n'
+            'AmiTCP:bin/ping >SER: -c 3 %s\nEcho >SER: "NETTEST ping rc=$RC"\n'
+            'AmiTCP:bin/httpget >SER: %s %s PORT %s TO T:nettest.txt\nEcho >SER: "NETTEST httpget rc=$RC"\n'
+            'Type >SER: T:nettest.txt\nAmiTCP:bin/httpget >SER: aminet.net /\nEcho >SER: "NETTEST dns+internet rc=$RC"\n'
+            'Echo >SER: "NETTEST end"\n' % (m.group(1), m.group(1), m.group(3), m.group(2) or '80'))
+    for p in files:
+        parts = p.split('/')[:-1]
+        for i in range(len(parts)):
+            if not vol.exists('/'.join(parts[:i + 1])): vol.makedir('/'.join(parts[:i + 1]))
+    for p, data in files.items():
+        vol.delete(p)
+        vol.write(p, data)
+        if p in SCRIPTS: vol.protect(p, FIBF_SCRIPT)
+        print('  %s' % p)
+    old = vol.read(STARTUP).decode('latin-1') if vol.exists(STARTUP) else ''
+    new = with_block(old, start_block(test) if start else '')
+    if new != old: vol.replace(STARTUP, text(new))
+
+
+def install(vol, build=BUILD, amitcp=AMITCP, **options):
+    """vol: an open amivol.Volume (or an object with its methods); build: the directory of "make net"; raises
+    amivol.VolError, or OSError for a host file that cannot be read"""
+    install_driver(vol, build)
+    install_amitcp(vol, build, amitcp, **options)
+
 
 def main():
     a = sys.argv[1:]
@@ -98,118 +211,18 @@ def main():
     hdf, opts = a[0], {}
     i = 1
     while i < len(a):
-        if a[i] == '--nostart': opts['nostart'] = True; i += 1
+        if a[i] == '--nostart': opts['start'] = False; i += 1
         elif a[i] in ('--amitcp', '--id', '--static', '--test') and i + 1 < len(a): opts[a[i][2:]] = a[i + 1]; i += 2
         else: sys.exit('unknown option %s\n%s' % (a[i], __doc__))
-    amitcp = opts.get('amitcp') or os.environ.get('AMITCP_LHA') or os.path.join(HERE, '../work/dl_amitcp/AmiTCP-bin-30b2.lha')
-    devid = int(opts.get('id', '4'))
-    if not 0 <= devid <= 6: sys.exit('--id: SCSI ID 0..6')
-    tools = [os.path.join(HERE, '../out/net', n) for n in ('dhcpc', 'httpget', 'daynaport.device')]
-    for f in [amitcp] + tools:
-        if not os.path.isfile(f): sys.exit('missing %s' % f)
-    t = tempfile.mkdtemp(prefix='netinst')
-    for arc, d in ((amitcp, 'amitcp'),):
-        os.makedirs(os.path.join(t, d))
-        subprocess.run([LHA, 'xqw=' + os.path.join(t, d), os.path.abspath(arc)], check=True)
-    src = os.path.join(t, 'amitcp', 'AmiTCP-3.0b2')
-    if not os.path.isfile(os.path.join(src, 'AmiTCP')):
-        sys.exit('unexpected archive contents')
-    def tmp(name, data):
-        p = os.path.join(t, name); open(p, 'wb').write(data.encode('latin-1') if isinstance(data, str) else data); return p
-    def x(*cmds, ok=False):
-        if not cmds: return None           # nothing to do (a second run: every directory is there)
-        args = [XDF, hdf]
-        for k, c in enumerate(cmds):
-            if k: args.append('+')
-            args += list(c)
-        r = subprocess.run(args, capture_output=True, text=True)
-        if r.returncode and not ok: sys.exit('xdftool: %s%s' % (r.stdout, r.stderr))
-        return r
-    def listing():
-        """every path on the volume (lower case: AmigaDOS names are case-insensitive); xdftool list indents
-        the volume's top level by 2 spaces and each level below by 2 more (the volume's own line has no
-        DIR or size column)"""
-        out, st = set(), []
-        for l in subprocess.run([XDF, hdf, 'list'], capture_output=True, text=True).stdout.splitlines():
-            m = re.match(r'^(\s*)(.*?)\s{2,}(DIR|\d+)\s+\S+', l)
-            if not m or l.startswith(('total', 'used', 'free')): continue
-            k = len(m.group(1)) // 2 - 1
-            if k < 0: continue
-            st = st[:k] + [m.group(2)]
-            out.add('/'.join(st).lower())
-        return out
-    have = listing()
-    def exists(p):
-        return p.lower() in have
-    # files: AmiTCP tree without export/
-    files, dirs = [], ['AmiTCP', 'Devs/Networks']
-    for root, ds, fs in os.walk(src):
-        rel = os.path.relpath(root, src)
-        if rel.split(os.sep)[0] == 'export': continue
-        for d in ds:
-            if rel == '.' and d == 'export': continue
-            dirs.append('AmiTCP/' + (d if rel == '.' else rel.replace(os.sep, '/') + '/' + d))
-        for f in fs:
-            files.append((os.path.join(root, f), 'AmiTCP/' + (f if rel == '.' else rel.replace(os.sep, '/') + '/' + f)))
-    ifs = open(os.path.join(src, 'db/interfaces'), 'rb').read().decode('latin-1')
-    if 'daynaport.device' not in ifs:
-        ifs = ifs.rstrip('\n') + '\n# BlueSCSI DaynaPORT (Wi-Fi): unit = SCSI ID\ndayna dev=DEVS:Networks/daynaport.device\n'
-    files += [
-        (tools[0], 'AmiTCP/bin/dhcpc'), (tools[1], 'AmiTCP/bin/httpget'),
-        (tmp('startnet', STARTNET.replace('@ID@', str(devid)).replace('@OUT@', '>SER:' if opts.get('test') else '>>T:startnet.log')
-              .replace('@LOG@', 'serial port A (SER:)' if opts.get('test') else 'T:startnet.log')), 'AmiTCP/bin/startnet'),
-        (tmp('interfaces', ifs), 'AmiTCP/db/interfaces'),
-        (tmp('netdb-myhost', '; netdb-myhost (net/install.py): name servers come from dhcpc (T:dhcp-net) or db/static-net\n'),
-         'AmiTCP/db/netdb-myhost'),
-        (tmp('static-net', static_net(opts.get('static'), devid)), 'AmiTCP/db/static-net'),
-        (os.path.join(src, 'db/passwd-example'), 'AmiTCP/db/passwd'),
-        (os.path.join(src, 'db/group-example'), 'AmiTCP/db/group'),
-        (os.path.join(src, 'libs/usergroup.library'), 'Libs/usergroup.library'),
-        (os.path.join(src, 'devs/netinfo.device'), 'Devs/netinfo.device'),
-        (tools[2], 'Devs/Networks/daynaport.device'),
-    ]
-    test = opts.get('test')
-    if test:
-        m = re.fullmatch(r'http://([\d.]+)(?::(\d+))?(/\S*)', test)
-        if not m: sys.exit('--test wants http://a.b.c.d[:port]/path')
-        host, port, path = m.group(1), m.group(2) or '80', m.group(3)
-        gw = host
-        # startnet runs first (its messages go to SER: in a test image); results go to SER: line by line
-        files.append((tmp('nettest', 'FailAt 21\nEcho >SER: "NETTEST begin"\nType >SER: T:dhcp-net\n'
-                              'AmiTCP:bin/ping >SER: -c 3 %s\nEcho >SER: "NETTEST ping rc=$RC"\n'
-                              'AmiTCP:bin/httpget >SER: %s %s PORT %s TO T:nettest.txt\nEcho >SER: "NETTEST httpget rc=$RC"\n'
-                              'Type >SER: T:nettest.txt\nAmiTCP:bin/httpget >SER: aminet.net /\nEcho >SER: "NETTEST dns+internet rc=$RC"\n'
-                              'Echo >SER: "NETTEST end"\n' % (gw, host, path, port)),
-                      'AmiTCP/bin/nettest'))
-    # S:User-Startup block (replaced if present)
-    us = ''
-    r = x(('read', 'S/User-Startup', os.path.join(t, 'us.old')), ok=True)
-    if r.returncode == 0:
-        us = open(os.path.join(t, 'us.old'), 'rb').read().decode('latin-1')
-    for b, e in ((MARK_B, MARK_E),) + OLD_MARKS:
-        us = re.sub(re.escape(b) + r'.*?' + re.escape(e) + r'\n?', '', us, flags=re.S)
-    if not opts.get('nostart'):
-        blk = MARK_B + ' (net/install.py)\nAssign AmiTCP: SYS:AmiTCP\nPath AmiTCP:bin ADD\n'
-        if test:
-            blk += 'Execute AmiTCP:bin/startnet\nExecute AmiTCP:bin/nettest\n'
-        else:
-            blk += 'Run >NIL: Execute AmiTCP:bin/startnet\n'
-        us = us.rstrip('\n') + ('\n' if us.strip() else '') + blk + MARK_E + '\n'
-    files.append((tmp('User-Startup', us), 'S/User-Startup'))
-    x(*[('makedir', d) for d in dirs if not exists(d)])
-    uniq = {}
-    for s, d in files:                     # a later entry replaces an earlier one (db/interfaces)
-        uniq.pop(d.lower(), None)
-        uniq[d.lower()] = (s, d)
-    batch = []
-    for s, d in uniq.values():
-        if exists(d): x(('delete', d))
-        batch.append(('write', s, d))
-        print('  %s' % d)
-    for k in range(0, len(batch), 40):
-        x(*batch[k:k + 40])
-    # scripts: the s bit (stopnet, netstat and ch_nfsctl of the archive are scripts too)
-    x(*[('protect', p, 'srwed') for p in ('AmiTCP/bin/startnet', 'AmiTCP/bin/stopnet', 'AmiTCP/bin/netstat',
-                                          'AmiTCP/bin/ch_nfsctl', 'AmiTCP/db/static-net') + (('AmiTCP/bin/nettest',) if test else ())])
+    opts['devid'] = int(opts.pop('id', '4'))
+    if not 0 <= opts['devid'] <= 6: sys.exit('--id: SCSI ID 0..6')
+    try:
+        with amivol.Volume(hdf) as vol: install(vol, **opts)
+    except amivol.VolError as e:
+        sys.exit(str(e))
+    except OSError as e:
+        sys.exit('Not read: %s (%s)' % (e.filename, e.strerror))
 
-main()
+
+if __name__ == '__main__':
+    main()

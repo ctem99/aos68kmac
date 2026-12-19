@@ -1,6 +1,6 @@
 """amivol.py: an AmigaOS volume image (OFS/FFS, or PFS3) opened once and written in this process through
 amitools' Python modules (amitools 0.10: amitools.fs, amitools.icon), for the install scripts
-(amiga/install.py, p96/install.py, cdfs/install.py). Each operation does what the xdftool or icontool
+(amiga/, p96/, cdfs/, monitor/, net/install.py and the others; extras.py). Each operation does what the xdftool or icontool
 command of the same name does (amitools/tools/xdftool.py OpenCmd, ReadCmd, WriteCmd, DeleteCmd,
 MakeDirCmd, ListCmd; amitools/tools/icontool.py --delete), without a program of its own.
 
@@ -143,6 +143,35 @@ class Volume:
             return True
         except FSError:
             return False
+
+    def protection(self, path):
+        """the protection bits of a file or drawer (dos/dos.h FIBB_*), None when there is none of that name"""
+        node = self._node(path)
+        return None if node is None else node.get_meta_info().get_protect()
+
+    def protect(self, path, bits):
+        """xdftool protect <path>, the bits as a number (FIBF_SCRIPT 64)"""
+        node = self._node(path)
+        if node is None: raise VolError('Not found: %s on %s' % (path, self.image))
+        node.change_protect(bits)
+
+    def replace(self, path, data):
+        """the file's contents changed, its protection bits kept; a new file when there is none"""
+        bits = self.protection(path)
+        self.delete(path)
+        self.write(path, data)
+        if bits: self.protect(path, bits)
+
+    def files(self):
+        """the paths of the volume's files, no links"""
+        out = []
+        def walk(d, p):
+            for e in d.get_entries():
+                n = p + e.name.get_unicode_name()
+                if e.is_dir(): walk(e, n + '/')
+                elif e.is_file(): out.append(n)
+        walk(self.vol.get_root_dir(), '')
+        return out
 
     @staticmethod
     def delete_tooltype(data, key):

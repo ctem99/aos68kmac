@@ -638,10 +638,13 @@ The other slots of vbr_tab lead to the Amiga table (cart.S vbr_stubs) without to
 
 ## WHDLoad
 
-`python3 -I amiga/whdload.py <hdf>` sets two WHDLoad options on a volume image: NoMMU in
+`python3 -I amiga/whdload.py <hdf>` sets two WHDLoad options on a volume image with C:WHDLoad: NoMMU in
 S:WHDLoad.prefs (read at every WHDLoad start), and NoMMU and NoVBRMove as tool types of every project
-icon whose default tool is WHDLoad (WHDLoad 18.2 rejects NoVBRMove in S:WHDLoad.prefs: "error parsing
-global configuration file"). A game started from a Shell needs NoVBRMove on the command line.
+icon whose default tool is WHDLoad. WHDLoad 18.2 and 20.1 refuse NoVBRMove in S:WHDLoad.prefs ("error parsing
+global configuration file line 2 'NoVBRMove'", tried with 20.1 in qemu; its Docs/en/opt.html has the option as Local
+only). A game started from a Shell needs NoVBRMove on the command line. On every volume, with WHDLoad or without, it
+makes the drawer SYS:Storage/WHDLoad with a WHDLoad.prefs to copy and a ReadMe. On the Amiga: the extra WHDLoad of the
+install CD (install.md "Extras"), also after new programs have been added.
 
 - NoMMU: WHDLoad leaves the MMU as it finds it ("ignore MMU"). With its own translation tables
   ("use MMU", the 68040 default) the custom-chip and CIA pages are plain memory and the write trap,

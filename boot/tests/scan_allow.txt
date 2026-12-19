@@ -1,3 +1,5 @@
 AOS31_FFS
 AOS31_Payload
 Cartridge changed
+POTGO\0JOYTEST\0STREQU
+/usr/users/ch nfs

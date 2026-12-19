@@ -1,36 +1,52 @@
 #!/usr/bin/env python3
-"""whdload.py <hdf>: set the WHDLoad options the cartridge needs on an AmigaOS volume image.
+"""whdload.py <hdf>: the WHDLoad options the cartridge needs, on an AmigaOS volume image.
   NoMMU      WHDLoad leaves the MMU as it finds it: the cartridge's translation tables carry the
              custom-chip and CIA write trap (cart/chip.c); WHDLoad's own tables map those pages as
              plain memory. Set in S:WHDLoad.prefs (read at every WHDLoad start) and as a tool type.
   NoVBRMove  the installed program runs with VBR 0, on the vector table at address 0, whose access
              fault, trace and Mac interrupt slots the cartridge guards (cart/vbr.c); with WHDLoad's
              own vector table the Mac interrupts went through it to the program's vectors before
-             the program had set them. WHDLoad 18.2 does not take this option from S:WHDLoad.prefs
-             ("error parsing global configuration file"), so it goes into the tool types.
-Tool types: every project icon on the volume whose default tool is WHDLoad gets both options (a
-commented-out "(NoMMU)" style entry is left alone and the option added). S:WHDLoad.prefs: a
-commented-out ";NoMMU" is switched on in place, a missing one added at the end, a missing file created.
+             the program had set them. WHDLoad 18.2 and 20.1 do not take this option from S:WHDLoad.prefs
+             ("error parsing global configuration file"; WHDLoad's Docs/en/opt.html: Local only), so it
+             goes into the tool types.
+On every volume:
+  Storage/WHDLoad (+ .info)      WHDLoad.prefs with NoMMU, and ReadMe, which says where both options go: for a
+                                 system that gets WHDLoad later. Icons: the volume's Storage/Printers.info, and for
+                                 the two texts System/NoFastMem.info's picture with MultiView (text_icon)
+On a volume with C/WHDLoad also:
+  S/WHDLoad.prefs                a commented-out ";NoMMU" is switched on in place, a missing one added at the
+                                 end, a missing file is the one of Storage/WHDLoad
+  tool types                     every project icon on the volume whose default tool is WHDLoad gets both options (a
+                                 commented-out "(NoMMU)" style entry is left alone and the option added)
 Games started from a Shell need the options on the command line ("WHDLoad Game.slave NoVBRMove").
 Icon layout: workbench/workbench.h DiskObject (78 bytes), OldDrawerData (56 bytes) for drawers, the
 gadget images, default tool, tool types, tool window, DrawerData2 (revision 1 drawers), then
 anything else (NewIcon/GlowIcon data) kept as it is.
+Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I whdload.py work/games.hdf"""
-import os, platform, struct, subprocess, sys, tempfile
+import importlib.util, os, struct, sys
 
-VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
-XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.dirname(HERE))
+import amivol
+
+PROGRAM = 'C/WHDLoad'
 PREFS = 'S/WHDLoad.prefs'
+STORE = 'Storage/WHDLoad'
 TOOLTYPES = ('NoMMU', 'NoVBRMove')
+PREFS_TEXT = '; global configuration file for WHDLoad, searched as "S:whdload.prefs"\nNoMMU\n'
+README = """WHDLoad on this system
 
+WHDLoad needs two options here: NoMMU and NoVBRMove.
 
-def xdf(hdf, *cmds):
-    """one xdftool run with several commands (separated by '+')"""
-    args = []
-    for c in cmds:
-        if args: args.append('+')
-        args += list(c)
-    return subprocess.run([XDF, hdf] + args, capture_output=True, text=True)
+1. Copy the file WHDLoad.prefs of this drawer to S:, or add the line NoMMU to the
+   S:WHDLoad.prefs you have. NoVBRMove is not taken there: WHDLoad refuses the file.
+2. Add both options to the tool types of the icon of each program that WHDLoad
+   starts. From a Shell: WHDLoad Game.slave NoMMU NoVBRMove
+
+"WHDLoad settings" among the extras of the install CD does both, for every icon that
+is on the system at that time. Use it again after new programs have been added.
+"""
 
 
 def parse_icon(d):
@@ -71,91 +87,97 @@ def with_types(d, info, types):
     return bytes(out)
 
 
-def walk(hdf):
-    """every file path of the volume (xdftool list all: the volume line, then two spaces of indent
-    per level)"""
-    r = xdf(hdf, ('list', '', 'all'))
-    stack, files = [], []
-    for line in r.stdout.split('\n'):
-        if not line.strip(): continue
-        ind = (len(line) - len(line.lstrip(' '))) // 2
-        name = line.strip().split('  ')[0].strip()
-        kind = line[len(line) - len(line.lstrip(' ')) + len(name):].split()
-        if kind and kind[0] == 'VOLUME': continue
-        ind -= 1                                    # entries of the root are indented once
-        del stack[ind:]
-        path = '/'.join(stack + [name])
-        if kind and kind[0] == 'DIR': stack.append(name)
-        else: files.append(path)
-    return files
+def text_icon(d):
+    """a project icon for a text, opened with MultiView, with the picture of the tool icon d (install.py tool_icon)"""
+    spec = importlib.util.spec_from_file_location('amiga_install', os.path.join(HERE, 'install.py'))
+    tools = importlib.util.module_from_spec(spec); spec.loader.exec_module(tools)
+    out = bytearray(tools.tool_icon(d))
+    at, tool = parse_icon(bytes(out))['tstart'], b'SYS:Utilities/MultiView\0'
+    out[48] = 4                                          # do_Type WBPROJECT
+    struct.pack_into('>I', out, 50, 1)                   # do_DefaultTool
+    return bytes(out[:at]) + struct.pack('>I', len(tool)) + tool + bytes(out[at:])
 
 
-def icons(hdf, t):
-    paths = [p for p in walk(hdf) if p.lower().endswith('.info')]
+def drawer_icon(d):
+    """a drawer's icon, unplaced (NO_ICON_POSITION)"""
+    out = bytearray(d)
+    struct.pack_into('>II', out, 58, 0x80000000, 0x80000000)
+    return bytes(out)
+
+
+def store(vol):
+    vol.makedir('Storage')
+    vol.makedir(STORE)
+    text = text_icon(vol.read('System/NoFastMem.info'))
+    for dst, data in ((STORE + '.info', drawer_icon(vol.read('Storage/Printers.info'))),
+                      (STORE + '/WHDLoad.prefs', PREFS_TEXT.encode('latin-1')), (STORE + '/WHDLoad.prefs.info', text),
+                      (STORE + '/ReadMe', README.encode('latin-1')), (STORE + '/ReadMe.info', text)):
+        vol.delete(dst)
+        vol.write(dst, data)
+        print('  %s' % dst)
+
+
+def icons(vol):
     done = 0
-    for i in range(0, len(paths), 40):
-        part = paths[i:i + 40]
-        xdf(hdf, *[('read', p, os.path.join(t, 'i%d' % (i + k))) for k, p in enumerate(part)])
-        writes = []
-        for k, p in enumerate(part):
-            f = os.path.join(t, 'i%d' % (i + k))
-            if not os.path.exists(f): continue
-            d = open(f, 'rb').read()
-            try:
-                info = parse_icon(d)
-            except (struct.error, ValueError):
-                print('  %s: not read (icon layout outside workbench/workbench.h DiskObject)' % p)
-                continue
-            if not info or os.path.basename(info['tool'].replace(':', '/')).lower() != 'whdload': continue
-            have = [s.split('=')[0].strip().lower() for s in info['types']]
-            add = [o for o in TOOLTYPES if o.lower() not in have]
-            if not add:
-                print('  %s: set' % p)
-                continue
-            open(f, 'wb').write(with_types(d, info, add + info['types']))
-            writes.append((p, f, add))
-        if writes:
-            r = xdf(hdf, *[c for p, f, a in writes for c in (('delete', p), ('write', f, p))])
-            if r.returncode:
-                sys.exit('Not written: tool types (xdftool: %s%s)' % (r.stdout, r.stderr))
-            for p, f, a in writes:
-                print('  %s: %s added' % (p, ', '.join(a)))
-                done += 1
+    for p in vol.files():
+        if not p.lower().endswith('.info'): continue
+        d = vol.read(p)
+        try:
+            info = parse_icon(d)
+        except (struct.error, ValueError):
+            print('  %s: not read (icon layout outside workbench/workbench.h DiskObject)' % p)
+            continue
+        if not info or os.path.basename(info['tool'].replace(':', '/')).lower() != 'whdload': continue
+        have = [s.split('=')[0].strip().lower() for s in info['types']]
+        add = [o for o in TOOLTYPES if o.lower() not in have]
+        if not add:
+            print('  %s: set' % p)
+            continue
+        vol.replace(p, with_types(d, info, add + info['types']))
+        print('  %s: %s added' % (p, ', '.join(add)))
+        done += 1
     return done
 
 
-def prefs(hdf, t):
-    local = os.path.join(t, 'WHDLoad.prefs')
-    r = xdf(hdf, ('read', PREFS, local))
-    lines = open(local, 'rb').read().decode('latin-1').split('\n') if r.returncode == 0 and os.path.exists(local) else None
-    if lines is None:
-        lines = ['; global configuration file for WHDLoad, searched as "S:whdload.prefs"', '']
+def prefs(vol):
+    if not vol.exists(PREFS):
+        vol.write(PREFS, PREFS_TEXT.encode('latin-1'))
         print('%s: not on the volume, created' % PREFS)
-    if lines and lines[-1] == '': lines.pop()
-    lines = [l for l in lines if l.strip().split(';')[0].strip().lower() != 'novbrmove']   # rejected there
-    opt, state = 'NoMMU', None
-    for i, l in enumerate(lines):
-        word = l.strip().split(';')[0].split()
-        if word and word[0].lower() == opt.lower():
-            state = 'set'; break
-        bare = l.strip().lstrip(';').split()
-        if l.strip().startswith(';') and bare and bare[0].lower() == opt.lower():
-            lines[i] = l.replace(';', '', 1); state = 'switched on'; break
-    if state is None:
-        lines.append(opt); state = 'added'
-    open(local, 'wb').write(('\n'.join(lines) + '\n').encode('latin-1'))
-    xdf(hdf, ('delete', PREFS))
-    r = xdf(hdf, ('write', local, PREFS))
-    if r.returncode: sys.exit('Not written: %s (xdftool: %s%s)' % (PREFS, r.stdout, r.stderr))
+        return
+    old = vol.read(PREFS).decode('latin-1')
+    lines = old.split('\n')
+    if lines[-1] == '': lines.pop()
+    word = lambda l: (l.split(';')[0].split() or [''])[0].lower()
+    lines = [l for l in lines if word(l) != 'novbrmove']   # refused there
+    opt, off = 'NoMMU', None
+    if any(word(l) == opt.lower() for l in lines): state = 'set'
+    else:
+        off = next((i for i, l in enumerate(lines) if l.strip().startswith(';') and word(l.strip()[1:]) == opt.lower()), None)
+        if off is None: lines.append(opt)
+        else: lines[off] = lines[off].replace(';', '', 1)
+        state = 'added' if off is None else 'switched on'
+    new = '\n'.join(lines) + '\n'
+    if state != 'set' or len(lines) < old.count('\n'): vol.replace(PREFS, new.encode('latin-1'))
     print('%s: %s %s' % (PREFS, opt, state))
+
+
+def install(vol):
+    """vol: an open amivol.Volume (or an object with its methods); raises amivol.VolError; returns the icons changed, None
+    on a volume without WHDLoad"""
+    store(vol)
+    if not vol.exists(PROGRAM): return None
+    prefs(vol)
+    return icons(vol)
 
 
 def main():
     if len(sys.argv) != 2: sys.exit(__doc__.split('\n')[-1])
-    t = tempfile.mkdtemp(prefix='whdprefs')
-    prefs(sys.argv[1], t)
-    n = icons(sys.argv[1], t)
-    print('WHDLoad icons changed: %d' % n)
+    try:
+        with amivol.Volume(sys.argv[1]) as vol: n = install(vol)
+    except amivol.VolError as e:
+        sys.exit(str(e))
+    print('WHDLoad icons changed: %d' % n if n is not None else 'Not on the volume: %s; its settings are in %s' % (PROGRAM, STORE))
 
 
-main()
+if __name__ == '__main__':
+    main()

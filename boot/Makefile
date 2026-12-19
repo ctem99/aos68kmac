@@ -308,7 +308,7 @@ CD_OS39  ?=
 CD_WB31_PRE ?=
 comma := ,
 CD_SYSTEMS = wb31$(if $(CD_ADVSP),$(comma)advsp)$(if $(CD_OS39),$(comma)os39)
-cd: all p96 macfs shutdown floppy loadrecords installer
+cd: all p96 macfs shutdown floppy loadrecords installer extras macchipset net cd32 hwprobe macmidi
 	$(VENVPY) -I mkcd.py --build $(O) --out $(O)/Install.iso --adfs "$(CD_ADFS)" --systems $(CD_SYSTEMS) \
 	  $(if $(CD_ADVSP),--advsp "$(CD_ADVSP)") $(if $(CD_OS39),--os39 "$(CD_OS39)") \
 	  $(if $(CD_WB31_PRE),--wb31-pre "$(CD_WB31_PRE)") $(if $(filter 1,$(RELEASE)),--scan)
@@ -654,6 +654,18 @@ $(O)/Install: amiga/installer.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/In
 	$(PY) p96/elf2hunk.py $(O)/installer.elf $@ > /dev/null
 	$(SCAN) $@
 .PHONY: installer
+
+# amiga/extras.c: the command that puts the extras of the install CD on a system (InstallExtras; extras.py fills their
+# drawers, docs/install.md "Extras"), built as Install is
+extras: $(O)/InstallExtras
+$(O)/InstallExtras: CF = $(BMFLAGS) -fno-auto-inc-dec
+$(O)/InstallExtras: amiga/extras.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/InstallExtras.cmd | $(O)
+	$(CCMD) $(DEP) -c amiga/extras.c -o $(O)/extras.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o $(O)/extras.elf $(O)/extras.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/extras.elf
+	$(PY) p96/elf2hunk.py $(O)/extras.elf $@ > /dev/null
+	$(SCAN) $@
+.PHONY: extras
 
 # Filesystem handler for Mac and CD volumes (macfs/, README.md "Filesystem handler"): out/macfs/MacFileSystem with
 # its back ends MacFileSystem.hfsplus and MacFileSystem.iso;

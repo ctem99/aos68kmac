@@ -3,7 +3,7 @@
 blocks included). Searches, case-insensitively, for each entry of scan_words.txt; a hit inside an
 occurrence of an entry of scan_allow.txt (required names, third-party text) is allowed. Prints each
 hit with file, offset, 512-byte block and context; exit status 1 on any hit, 2 on a missing file.
-List files: one entry per line, used as written (no comment lines)."""
+List files: one entry per line, used as written (no comment lines), but for \\0, a NUL byte (names in a string table)."""
 import mmap, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -12,7 +12,7 @@ MAXSHOW = 20
 
 def entries(name):
     with open(os.path.join(HERE, name), encoding='utf-8') as f:
-        return [l.rstrip('\n').encode('latin-1') for l in f if l.strip()]
+        return [l.rstrip('\n').replace('\\0', '\0').encode('latin-1') for l in f if l.strip()]
 
 
 def context(buf, a, b):

@@ -1,6 +1,6 @@
 # Install CD and installer
 
-mkcd.py, the CD layout, the installer Install, OS 3.9. Index: ../README.md.
+mkcd.py, the CD layout, the extras and InstallExtras, the installer Install, OS 3.9. Index: ../README.md.
 
 ## Install CD
 
@@ -39,7 +39,7 @@ installer=...)` returns the layout; `mkcd.repack()` makes a volume of a system's
   ClassicWB ADVSP and ClassicWB OS 3.9 from volume images (volume name System). Each gets Picasso96 2.0
   with the build's Mac.card, ShutDown, Floppy and LoadRecords (bootmenu.md "Program records"); Workbench 3.1 also the CD filesystems and
   diskimage.device. The install system is Workbench 3.1 with the drawer Install (the installer, Mac Boot,
-  Systems) and the installer in WBStartup (tool type DONOTWAIT). Every partition is the system copied file
+  Systems, and the port's additions: InstallExtras and Extras, "Extras" below) and the installer in WBStartup (tool type DONOTWAIT). Every partition is the system copied file
   by file (amitools Repacker: names, protection bits, comments and dates) into a volume of its used size
   plus 1 % and 256 blocks, in whole MB.
 - AmigaOS partitions start on a whole MB and have a size in whole MB: macscsi.device mounts every
@@ -52,7 +52,8 @@ installer=...)` returns the layout; `mkcd.repack()` makes a volume of a system's
 - `--scan` runs the trace scan (tests/scan.py) on the CD up to the first ClassicWB partition: the
   ClassicWB file trees carry third-party text that the word list matches (Directory Opus, the gcc guides,
   source code), 6266 hits in the trees of the test build, none in the boot pieces, the install system or
-  Workbench 3.1.
+  Workbench 3.1. The extras lie in the install system and are scanned with it; what the word list matches in them
+  without cause is in tests/scan_allow.txt (the register name JOYTEST in HWProbe, a path in AmiTCP's help).
 
 Size (release build of 2026-12-19; Workbench 3.1 from the six ADFs, ClassicWB ADVSP from resources'
 ClassicWB_ADVSP_v28/System.hdf, OS 3.9 from a volume with 633 MB in use), read from the image's map of
@@ -67,10 +68,114 @@ ClassicWB_ADVSP_v28/System.hdf, OS 3.9 from a volume with 633 MB in use), read f
 | ClassicWB OS 3.9 | 640.7 |
 | Total | 789.6 |
 
+With the extras the Install partition is 14.7 MB (release build of 2026-12-19 with Workbench 3.1 alone, 26,214,400 bytes); the table
+and the sizes below are from before them.
+
 The whole CD is 789,577,728 bytes (753.0 MiB, 385,536 blocks of 2048 bytes). It does not fit a 700 MB disc
 (80 minutes, 360,000 blocks, 703 MiB); it fits an 800 MB disc (90 minutes, 405,000 blocks, 829,440,000 bytes)
 with 39.9 MB left, and a CD image on the BlueSCSI has no size limit. Without ClassicWB OS 3.9 it is 148.9 MB
 and fits either disc.
+
+## Extras
+
+The port's additions to a system, each once on the CD as an extra that the Amiga installs itself, on any of the four
+systems: SYS:Install/Extras has one drawer per extra, SYS:Install/InstallExtras (amiga/extras.c, `make extras`) puts them
+on a system. extras.py fills the drawers (mkcd.py install_extras) by running the host's install scripts into a recorder
+instead of a volume, so files, entries and texts have one source; `extras.py <hdf> [--template <Workbench 3.1 hdf>]` puts
+both on any volume image.
+
+| Drawer | Extra | KB | Writes | Host script |
+|---|---|---|---|---|
+| Graphics | Picasso96 2.0 with Mac.card | 360 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
+| MacMonitor | the chip set's monitor driver for the Mac displays | 9 | DEVS:Monitors/MacChipset | monitor/install.py |
+| Tools | ShutDown, Floppy, LoadRecords | 66 | C:, SYS:Shut Down, SYS:Tools/Floppy; a line in S:Startup-Sequence | amiga/install.py |
+| HWProbe | hardware probe | 340 | C:HWProbe; a line in S:User-Startup | bench/hwprobe/install.py |
+| CDFiles | CD-ROM and Mac volumes | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
+| DiskImages | diskimage.device 52.35; needs CDFiles | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
+| CD32 | cd.device, freeanim.library, cdtest | 23 | DEVS:, LIBS:, C: | cd32/install.py |
+| Network | the SANA-II driver for the BlueSCSI's Wi-Fi | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
+| AmiTCP | AmiTCP/IP 3.0b2; needs Network | 1372 | SYS:AmiTCP, LIBS:usergroup.library, DEVS:netinfo.device; a block in S:User-Startup | net/install.py install_amitcp |
+| MIDI | camd.library 40.5, DEVS:Midi/macmidi | 69 | LIBS:, DEVS:Midi | amiga/midi_install.py |
+| Printer | ImageWriter II on the modem port | 10 | DEVS:Printers/ImagewriterII, ENVARC:Sys/printer.prefs | amiga/printer_prefs.py |
+| WHDLoad | WHDLoad's options (cartridge.md "WHDLoad") | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
+
+All twelve go on all four systems. WHDLoad itself is not among them.
+
+### The drawers
+
+Extras/List names the extras, one a line, in the order they are installed in; a program takes the list from it and not
+from the directory. Extras/<name> holds:
+
+- Extra: text, ISO 8859-1, one statement a line: a word and its fields, separated by TABs. A line that starts with ";" and
+  an empty line are left out.
+- Files: a tree that is copied onto the system as it is, with its protection bits and dates; an empty drawer in it is made.
+- Spare: files that an action takes when the system does not have its own, and the ones of Version.
+- Block: the lines of the action Block.
+
+Extra describes the extra first:
+
+| Line | Meaning |
+|---|---|
+| `Title` *text* | its name for the user |
+| `Text` *text* | one sentence on what it is for |
+| `Size` *n* | KB it takes on an FFS volume of 512-byte blocks (data and file headers) |
+| `Mark` *path* | the extra counts as installed on a system that has this file |
+| `Needs` *name* | another extra that has to be on the system (its Mark), or be installed in the same call |
+| `Unless` *text* *reason* | not chosen at the start on a system with this text (any case) in S:User-Startup; *reason* says why. Several lines: any of them |
+
+Then its actions, carried out after the copy of Files, in their order. Paths are relative to the system's root
+("Devs/Monitors/Mac"), never with a device name:
+
+| Line | Does |
+|---|---|
+| `Take` *path* *kind* *source*... | *path* is made from the first *source* that the system has, else from Spare/*file name of the first source*. Kinds: `Copy` as it is; `Tool` an icon as a tool without default tool and tool types, unplaced; `Text` the same as a project for SYS:Utilities/MultiView; `Drawer` an icon unplaced; `Mount` an icon without the tool type ACTIVATE. The picture of NewIcons and OS 3.5 icons stays |
+| `Version` *path* *old* *new* | Spare/*file name* takes the place of the library or class *path*; one of version *new* or above stays, one below *old* is kept as *path*.old. OS 3.9's picture.datatype (45) stays, Workbench 3.1's (40) becomes .old, as Picasso96's installer does |
+| `Line` *text* | the last line of S:User-Startup, when it is not in it yet |
+| `Block` *begin* *end* [*command*] | the file Block in S:User-Startup: in the place of the block between these two marks, or of one between another `;BEGIN ` and `;END ` that has *command* in it, else at the end |
+| `EnvLine` *text* | a command's line in S:Startup-Sequence after the copy of ENVARC: and the Assign of ENV:, and after the EndIF of the IFs these stand in (ClassicWB); when the command is there already, nothing. Without those two lines: nothing, and the note `Not added: the line ...` |
+| `WHDLoad` *option* *option*... | on a system with C:WHDLoad: the first option on in S:WHDLoad.prefs, all of them tool types of every icon whose default tool is WHDLoad |
+
+S:User-Startup and S:Startup-Sequence keep their protection bits. A new extra is an entry in extras.py's table; a new kind of
+change is an action in extras.c and here.
+
+### InstallExtras
+
+    InstallExtras TO <volume or drawer of the system> <extra> [<extra>...] [FROM <drawer>]
+    InstallExtras TO <volume or drawer of the system> LIST [FROM <drawer>]
+
+Template `TO/A/K,EXTRAS/M,FROM/K,LIST/S`; FROM is PROGDIR:Extras when left out. It runs from a Shell (or System()), needs
+dos.library 37 and takes a stack of its own. No requester opens: a full or missing volume is an error in the output. The
+target need not be the running system. Extras are named as in List, in any case; they are installed in List's order,
+whatever the order of the arguments, so one that another needs comes first.
+
+LIST changes nothing and writes one line per extra, its fields separated by TABs: name, state, KB, title, text. State is
+`installed` (Mark is there), `open` (an Unless applies: not to be chosen at the start, the last field is the reason instead of
+the text) or `chosen`. Needs is not in the line: the installer reads it from Extra, or leaves it to the call, which refuses.
+
+An install writes one line per extra:
+
+    Installed: <title>
+    No change: <title>                     everything was as wanted already
+    Not installed: <title> (<reason>)      "<path>: <AmigaDOS error text>", or "<title> is not on the system" for Needs
+
+and before them `Put back: the files of a run that was interrupted` when that was so.
+
+| Return code | Meaning |
+|---|---|
+| 0 | every extra is installed, or was there already |
+| 10 | one or more not installed; the system is as it was before each of these, the others are in |
+| 20 | nothing done: arguments, an unknown name, the system or the extras not found (the reason in the output); or `Not put back: <path>`, a file of a failed extra that could not be put back |
+
+Each extra is made whole or not at all. Its new files are written into the drawer Extras.tmp on the target first, only
+those that differ from what is there (contents, protection bits; the archive bit does not count), so a full volume or a
+read error shows before anything is changed, and the target needs room for them beside the old ones. Then the drawer is
+renamed Extras.new and every file changes places by Rename, the old one into the drawer; a failure is undone from its list. At the
+end it is renamed Extras.old and deleted. A run that a switched-off Mac ended in the middle leaves Extras.new: the next
+call for that system undoes it first; one that ended while the drawer was deleted leaves nothing to undo. Control-C ends the extra at hand as a failure (return code 10). One second run
+after another changes nothing.
+
+Test: tests/run.py extras (tests.md): each extra and all of them against the host scripts, file by file, and the
+systems with all of them booted.
 
 ## Installer
 

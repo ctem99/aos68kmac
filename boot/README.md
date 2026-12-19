@@ -24,12 +24,12 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | p96/ | Mac.card, the Picasso96 board driver |
 | monitor/ | MacChipset, the chip set's monitor driver with modes of the Mac displays' sizes |
 | net/ | daynaport.device, dhcpc, httpget, the AmiTCP/IP installs, the build checks chkautoinc.py and chkops.py |
-| amiga/ | AmigaOS programs and installs: Floppy, ShutDown, LoadRecords, Install, SystemFolder, macmidi, printer and WHDLoad settings |
+| amiga/ | AmigaOS programs and installs: Floppy, ShutDown, LoadRecords, Install, InstallExtras, SystemFolder, macmidi, printer and WHDLoad settings |
 | cd32/, cdfs/, diskimage/ | cd.device and freeanim.library, CD filesystem install, diskimage.device install |
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
 | tests/ | test suite, qemu helpers and patches, trace scan, model test bed, Python write check (pyio.py) |
-| mkimage.py, fontgen.py, hfswrite.py, mkcd.py, reports.py, serialcap.py, amivol.py | boot disk image (with what it takes from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (amiga/, p96/, cdfs/install.py) |
+| mkimage.py, fontgen.py, hfswrite.py, mkcd.py, extras.py, reports.py, serialcap.py, amivol.py | boot disk image (with what it takes from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, the extras on it, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (the install scripts) |
 
 ## Build
 
@@ -92,7 +92,7 @@ A release build scans what it produces; a hit fails the build (docs/release.md).
 | docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits | cart/floppy/, amiga/floppy.c, Floppy Options, trackloaders |
 | docs/drives.md | disk image files as hard disks, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
 | docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, SLIP, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
-| docs/install.md | install CD layout (mkcd.py), installer, OS 3.9 | mkcd.py, amiga/installer.c |
+| docs/install.md | install CD layout (mkcd.py), the port's additions as extras, installer, OS 3.9 | mkcd.py, extras.py, amiga/extras.c, amiga/installer.c, any install script |
 | docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log, network console | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py, netlog.py |
 | docs/tests.md | test suite and its tests, qemu build and patches, layout test, model test bed, build checks, bench command | tests/, a new test, a failing test |
 | docs/release.md | -DRELEASE, trace scan, releases | a release, tests/scan.py and its lists |

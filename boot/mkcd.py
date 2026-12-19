@@ -29,12 +29,14 @@ Systems (SYSTEMS): Workbench 3.1 installed from the six ADFs (tools/wb31_hdf_ins
 ClassicWB OS 3.9 from volume images of those systems; each gets Picasso96 2.0 with this build's Mac.card
 (p96/install.py) and the Shell tools ShutDown and Floppy (amiga/install.py); Workbench 3.1 also the CD
 filesystems (cdfs/install.py) and diskimage.device (diskimage/install.py). The install system is the
-Workbench 3.1 system plus the drawer Install: Install (the installer, also in WBStartup), Mac Boot (without the
+Workbench 3.1 system plus the drawer Install: Install (the installer, also in WBStartup), InstallExtras and Extras (the
+port's additions, one drawer each: extras.py), Mac Boot (without the
 zeros of the save states' slot files, about 20 MB, which the installer writes: leave_out), Systems.
 Partition images are copied file by file (amitools Repacker: names, protection bits, comments and dates kept)
 into volumes of their used size plus 1 % and 256 blocks.
 
-Usage (amitools: the venv python; a release build first: make RELEASE=1 all p96 shutdown floppy installer):
+Usage (amitools: the venv python; a release build first: make RELEASE=1 all p96 macfs shutdown floppy loadrecords
+installer extras macchipset net cd32 hwprobe macmidi):
   python -I mkcd.py --out out/release/Install.iso (--adfs DIR | --wb31 HDF) [--advsp HDF] [--os39 HDF]
                     [--build out/release] [--systems wb31,advsp,os39] [--wb31-pre GZ] [--work DIR] [--keep]
                     [--autorun ARGS]
@@ -173,9 +175,20 @@ def tool_icon(img, tooltypes=()):
     return bytes(out)
 
 
-def make_install(wb31_img, work, installer, macboot, systems_txt, autorun=None):
-    """the install system: a copy of the Workbench 3.1 system with the drawer Install and the installer in
-    WBStartup; autorun (test images): S:User-Startup runs "Install <autorun>" with its output and return
+def install_extras(wb31_img, build):
+    """the extras of the port and the command InstallExtras that puts them on a system (extras.py drawers), as
+    make_install takes them"""
+    import amivol
+    import extras
+    try:
+        with amivol.Volume(wb31_img) as t: return extras.drawers(build, os.path.join(HERE, 'out'), t)
+    except (amivol.VolError, OSError) as e:
+        raise SystemExit('Not made: the extras of the install system (%s)' % e)
+
+
+def make_install(wb31_img, work, installer, macboot, systems_txt, autorun=None, port=None):
+    """the install system: a copy of the Workbench 3.1 system with the drawer Install (with the extras port:
+    install_extras) and the installer in WBStartup; autorun (test images): S:User-Startup runs "Install <autorun>" with its output and return
     code on SER: instead"""
     img = os.path.join(work, 'install.hdf')
     clone(wb31_img, img)
@@ -200,6 +213,10 @@ def make_install(wb31_img, work, installer, macboot, systems_txt, autorun=None):
     for src, dst in files:
         xdf(img, 'write', src, dst)
     shutil.rmtree(t)
+    if port:
+        import amivol
+        import extras
+        with amivol.Volume(img) as vol: extras.put(vol, *port)
     return img
 
 
@@ -279,7 +296,8 @@ def leave_out(img, lay):
 
 def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=None, pre=None, autorun=None):
     """the CD image at out. build: a release build directory (macdrv.bin, stage1.bin, stage2.bin, cart.bin,
-    bootmenu.mod, drives.mod, folderfs/FolderFileSystem and macfs/MacFileSystem when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built); ks: the Kickstart ROM file; systems: keys of SYSTEMS in partition
+    bootmenu.mod, drives.mod, folderfs/FolderFileSystem and macfs/MacFileSystem when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built,
+    and what the extras are made from: extras.py table); ks: the Kickstart ROM file; systems: keys of SYSTEMS in partition
     order; images: {key: volume image} for the systems not built from ADFs; adfs: the ADF drawer for wb31 (and
     the install system); installer: the installer program or None. Returns the layout."""
     images = images or {}
@@ -327,10 +345,10 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
         return ''.join(lines)
     # two passes: the install system's size depends on its files, the Systems file on its size (fixed width
     # numbers would also do; the second pass only changes digits inside the drawer)
-    inst_blocks = 0
+    inst_blocks, port = 0, install_extras(wb31, build)
     for _ in range(3):
         txt = systems_file(inst_start + inst_blocks)
-        inst_full = make_install(wb31, work, installer, macboot, txt, autorun)
+        inst_full = make_install(wb31, work, installer, macboot, txt, autorun, port)
         nb, _ = repack(inst_full, os.path.join(work, 'install.min.hdf'), INSTALL[1])
         if nb == inst_blocks: break
         inst_blocks = nb
