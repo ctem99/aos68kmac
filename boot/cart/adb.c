@@ -47,6 +47,7 @@
 #define vDirB 0x0400
 #define vSR   0x1400
 #define vACR  0x1600
+#define vIFR  0x1A00
 #define ST_CMD  0x00
 #define ST_EVEN 0x10
 #define ST_ODD  0x20
@@ -369,26 +370,58 @@ static void adb_start(u8 cmd)
  * when no SRQ is seen (seen under qemu). */
 static u32 adb_idle_ticks;
 
-static void adb_idle_next(void)
+static void adb_bus_idle(void)      /* the shift register to input and read, the state lines to idle */
 {
-	u8 addr = (u8)((last_poll_cmd >> 4) & 15), cmd, x;
-	if (adb_req) { cmd = adb_req; adb_req = 0; adb_start(cmd); return; }
-	if ((srq && last_cmd == last_poll_cmd) || (addr != 2 && addr != 3)) addr = addr == 2 ? 3 : 2;
-	cmd = (u8)((addr << 4) | 0x0c);                    /* Talk R0 */
-	if (cmd != last_cmd) { adb_start(cmd); return; }
+	u8 x;
 	VIA1[vACR] &= ~SR_OUT;
 	x = VIA1[vSR]; (void)x;
 	set_st(ST_IDLE);
 }
 
+static void adb_idle_next(void)
+{
+	u8 addr = (u8)((last_poll_cmd >> 4) & 15), cmd;
+	if (adb_req) { cmd = adb_req; adb_req = 0; adb_start(cmd); return; }
+	if ((srq && last_cmd == last_poll_cmd) || (addr != 2 && addr != 3)) addr = addr == 2 ? 3 : 2;
+	cmd = (u8)((addr << 4) | 0x0c);                    /* Talk R0 */
+	if (cmd != last_cmd) { adb_start(cmd); return; }
+	adb_bus_idle();
+}
+
+/* A transaction goes on only with the shift register's interrupt, so one that does not come would end keyboard and
+ * mouse until the next start: adb_tick gives the transaction up after ADB_WAIT ticks without one. The longest real wait
+ * is a whole Talk (Guide to the Macintosh Family Hardware, 2nd ed., table 8-14, p. 319; 2 to 8 data bytes, p. 313) at
+ * its tolerances, host 3 %, device 30 %: Attention 824 us, Sync 67, 8 command bits 824, the stop bit held for a service
+ * request 390, stop to start 260, start bit and 8 bytes 8450, a stop bit held again 390: 11.2 ms, 44 ticks of 255 us.
+ * The other 20 ticks (5.1 ms) are the margin for what the transceiver adds, which the table does not give. */
+#define ADB_WAIT 64
+static u8 adb_wait;                 /* ticks in this transaction since its last interrupt */
+static volatile u32 adb_lost_c;     /* transactions given up (diag.h D_ADB_LOST) */
+#ifndef RELEASE
+static volatile u8 adb_drop;        /* development builds: 1 or 2, the next interrupt in A_SENDING or A_READING is taken
+                                     * as not come (bench/adbtest; diag.h D_ADB_DROP); cleared when taken */
+#endif
+
 /* VIA1 T1 tick (IPL 6, ~3917 Hz) */
 void adb_tick(void)
 {
 	u8 addr;
-	if (adb_req && astate == A_IDLE) { addr = adb_req; adb_req = 0; adb_start(addr); return; }
+	adb_idle_ticks++;
+	if (astate != A_IDLE) {
+		if (++adb_wait <= ADB_WAIT) return;
+		/* the bus idle again, the next tick starts a Talk; keys and buttons held stay as they are */
+		adb_lost_c++;
+		rlen = bus_timeout = srq = 0;
+		astate = A_IDLE;
+		adb_idle_ticks = 99;
+		adb_bus_idle();
+		return;
+	}
+	adb_wait = 0;
+	if (adb_req) { addr = adb_req; adb_req = 0; adb_start(addr); return; }
 	/* ticks since the polled device last changed (autopoll replies keep the bus busy, so idle
 	 * time alone never runs out under qemu's 50 Hz autopoll) */
-	if (++adb_idle_ticks < 100 || astate != A_IDLE) return;
+	if (adb_idle_ticks < 100) return;
 	addr = (u8)((last_poll_cmd >> 4) & 15);
 	addr = addr == 2 ? 3 : 2;
 	adb_start((u8)((addr << 4) | 0x0c));
@@ -397,6 +430,10 @@ void adb_tick(void)
 void adb_sr_int(void)
 {
 	u8 status = VIA1[vBufB] & (ST_MASK | CTLR_IRQ), x;
+#ifndef RELEASE
+	if (adb_drop && adb_drop == (u8)astate) { adb_drop = 0; VIA1[vIFR] = 4; return; }
+#endif
+	adb_wait = 0;
 	adb_sr_c++; adb_last_status = status; adb_last_state = (u8)astate;
 	switch (astate) {
 	case A_IDLE:
@@ -464,7 +501,10 @@ static const struct dx_ent dx_adb[] = {
 	DX_V(D_MOUSE_X, mouse_x, DG_ADB), DX_V(D_MOUSE_Y, mouse_y, DG_ADB), DX_V(D_MOUSE_LEFT, mouse_left, DG_ADB),
 	DX_V(D_MOUSE_RIGHT, mouse_right, DG_ADB),
 	{ D_ADB_LOG, 0, DX_ADB_N, (u32)adb_log, sizeof(struct dx_adb), DG_ADB }, DX_V(D_ADB_LOG_N, adb_log_n, DG_ADB),
-	DX_V(D_ADB_REQ, adb_req, DG_ADB),
+	DX_V(D_ADB_REQ, adb_req, DG_ADB), DX_V(D_ADB_LOST, adb_lost_c, DG_ADB),
+#ifndef RELEASE
+	DX_V(D_ADB_DROP, adb_drop, DG_ADB),
+#endif
 	DX_V(D_JOY_ON, joy_on, DG_JOY), DX_V(D_JOY_LAYOUT, joy_layout, DG_JOY), DX_V(D_JOY_BITS, joy_bits, DG_JOY),
 	DX_A(D_JOY_KEYS, joy_keys, DG_JOY), DX_V(D_LL_CALLS, ll_calls_c, DG_JOY), DX_V(D_LL_BASE, ll_base, DG_JOY),
 };
