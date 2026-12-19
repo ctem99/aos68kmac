@@ -1,0 +1,7 @@
+title Alien Breed 3D II: The Killing Grounds (Team 17 1996)
+batch 6
+package A/AlienBreed3D2_v1.1_AGA_0280.lha
+slave AlienBreed3D2AGA/AlienBreed3D2AGA.slave
+quit kp_multiply
+---
+wait 3

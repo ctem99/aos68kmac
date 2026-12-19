@@ -630,6 +630,11 @@ static void blit_line(u16 con0, u16 con1, int len)
 	CW(0x042) = (u16)((con1 & 0x0fbf) | (sign ? 0x40 : 0) | ((u32)bsh << 12));
 }
 
+u16 blit_t2;                                           /* VIA1 T2 at the last blit's end (vecs.c irq_due) */
+u8 blit_new;
+/* INTREQR: BLIT not shown while its interrupt waits: exec's level 3 code asks for BLIT first, so a VERTB in that time
+ * went to the blit's handler */
+void ir_show(void) { CW(0x01E) = blit_new ? (u16)(intreq & ~0x0040) : intreq; }
 static void blit_start(int h, int w)
 {
 	u16 con0 = CR(0x040), con1 = CR(0x042);
@@ -639,8 +644,9 @@ static void blit_start(int h, int w)
 	else blit_copy(con0, con1, h, w);
 	blits_c++;
 	CW(0x002) = (u16)(dmacon & ~0x4000);          /* DMACONR: BBUSY clear, BZERO as computed */
-	intreq |= 0x0040;                              /* BLIT done */
-	CW(0x01E) = intreq;
+	intreq |= 0x0040;                              /* BLIT done: the interrupt a little later (vecs.c irq_due) */
+	if (intena & 0x0040) { blit_t2 = vecs_t2(); blit_new = 1; }
+	ir_show();
 }
 
 
@@ -683,7 +689,7 @@ void custom_write(u32 off, u16 v)
 		s = sr_raise(); intena = (u16)(setclr(intena, v) & 0x7fff); CW(0x01C) = intena; CW(0x09A) = v; sr_restore(s);
 		break;
 	case 0x09C:
-		s = sr_raise(); intreq = (u16)(setclr(intreq, v) & 0x7fff); CW(0x01E) = intreq; CW(0x09C) = v;
+		s = sr_raise(); intreq = (u16)(setclr(intreq, v) & 0x7fff); if (v & 0x0040) blit_new = 0; ir_show(); CW(0x09C) = v;
 		if (!(v & 0x8000) && (v & 0x0780)) paula_ack(v);
 		if (!(v & 0x8000) && (v & 0x0800) && paula_ser_ack) paula_ser_ack();
 		sr_restore(s);

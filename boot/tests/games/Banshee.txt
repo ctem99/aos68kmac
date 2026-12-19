@@ -1,0 +1,8 @@
+title Banshee (Core Design 1994)
+batch 6
+package B/Banshee_v3.3_AGA_0633.lha
+slave BansheeAGA/BansheeAGA.slave
+kickstart kick40068.A1200
+quit kp_multiply
+---
+wait 3
