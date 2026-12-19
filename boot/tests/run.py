@@ -4752,7 +4752,7 @@ def t_hdf(args, d):
         no_bad(q)
     with open(img, 'rb') as f:
         f.seek(96 * 512)
-        check(f.read(8192 * 512) == after, 'Not protected: the HFS partition changed with Disk 3 write protected')
+        check(f.read(len(after)) == after, 'Not protected: the HFS partition changed with Disk 3 write protected')
     return 'boot.hdf (FFS), rdb.hdf (RDB: FFS, PFS3 19.2 and SFS 1.279 from its LoadSegBlocks) and mac.hdf on HFS (%d extents) chosen in the picker, saved; booted from boot.hdf, written in place (HFS: %d blocks changed, all inside the file), again at the next Mac startup; Write Protected: nothing written' % (nruns, len(changed))
 
 
