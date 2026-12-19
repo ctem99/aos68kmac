@@ -10,8 +10,15 @@ Command keys), Help = Help, Del (forward delete) = Del, F1-F10 and the keypad as
 Control-click = right mouse button; a second mouse button (two-button ADB mice, qemu) is the right
 button too. `make KEYLOG=1 O=out/keylog` builds a test cartridge that logs every key and
 mouse-button change on the console (cart/adb.c). Command-Control-J toggles the joystick layer (bootmenu.md),
-Command-Control-O the status overlay (diagnostics.md), Command-Control-S saves a state under WHDLoad
-(cartridge.md "Save states"); the J, O or S press and its release do not reach the Amiga.
+Command-Control-O the status overlay (diagnostics.md), Command-Control-S saves a state under WHDLoad and
+Command-Control-L loads it, Command-Control-Shift-1 to -4 saves it into a file on the Mac's boot disk and
+Command-Control-1 to -4 loads it from there (cartridge.md "Save states"); the J, O, S, L or digit press and its release
+do not reach the Amiga.
+
+An ADB transaction goes on only with VIA1's shift register interrupt. One that gets none for 64 ticks (16.3 ms) is
+given up and the polling starts again (cart/adb.c ADB_WAIT; the longest real Talk takes 11.2 ms); keys and buttons held
+stay as they are, what the transaction carried is lost. `HWProbe CART` shows the count, "Transactions given up (no
+interrupt)"; in qemu it stays 0 (test adblost makes one on purpose).
 
 ## SCSI block transfers (macscsi.device)
 

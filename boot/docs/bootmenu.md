@@ -2,14 +2,14 @@
 
 The menu module, the capability table, ghosting and Automatic, Paula levels, profiles, program records. Memory Options and
 24-bit addressing: memory.md. Picasso96 Memory: p96.md. CPU Options: cartridge.md. Floppy Options:
-floppy.md. Serial Options: serial-midi.md. Index: ../README.md.
+floppy.md. Hard Disk Options: drives.md. Serial Options: serial-midi.md. Index: ../README.md.
 
 ## Early Startup Control and boot settings
 
 With the mouse button held while Kickstart starts (from the loader's countdown on; stage 2 hands the
 button state over in HWINFO[22]), the fork of Kickstart 3.1's Early Startup Control (cart/bootmenu/,
 built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its own pages are unchanged; added: Hardware Options (Chip Set OCS/ECS/AGA, Agnus PAL/NTSC ("NTSC chip set"), Memory: the
-setting in effect and Memory Options..., Floppy Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Automatic (By Render Time), Every Frame or Every Second Frame: how
+setting in effect and Memory Options..., Floppy Options..., Hard Disk Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Automatic (By Render Time), Every Frame or Every Second Frame: how
 often the Amiga display is drawn onto the Mac screen, HWINFO[14], the cartridge's render divisor ("Display Updates Automatic"); the program's
 frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default or one of the Mac
 video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM), Memory Options
@@ -40,21 +40,25 @@ The menu is a module on the boot disk, not part of the cartridge:
   The module is `$(O)/bootmenu.mod`: bootmenu.c linked at 0 (bm_mod.ld), an AmigaDOS load file of one
   HUNK_CODE with HUNK_RELOC32 (p96/elf2hunk.py), 72,980 bytes with its zeroed data (RELEASE=1 70,520).
 - Code that only the menu runs is built into the module, not the cartridge (Makefile BMCOBJ): the
-  Hardware Diagnostic (cart/diagrun.c) and the file picker's search (cart/floppy/adfsearch.c). They
-  reach the extension through the call table (bm_calls.h version 5, bm_cart.h), so a menu that is
+  Hardware Diagnostic (cart/diagrun.c) and the file picker's search and load (cart/floppy/adfsearch.c). They
+  reach the extension through the call table (bm_calls.h version 7, bm_cart.h), so a menu that is
   not opened costs the cartridge nothing for them. A reboot into the menu (the button held, or the
   menu's own ColdReboot) loads the module with them.
 - The stub then calls the module's entry (bm_main, the first byte) with a call table and frees the
   module when it returns. The menu's own path ends with ColdReboot.
 - `mkimage.py --menu` puts the module into the payload partition after the part stage 1 loads. The
-  module table block, 2 blocks before the settings block, records its first block, block count, length
-  and checksum (cart/bootmenu/bm_calls.h). A disk without the module boots on, with the log line
+  module table block, 2 blocks before the settings block, records first block, block count, length
+  and checksum of each module (cart/bootmenu/bm_calls.h: index 0 the menu, 1 the drives module of
+  drives.md, loaded by the same stub code, 2 the folder filesystem and 3 the filesystem handler for Mac
+  volumes, both loaded by the drives module when a system folder needs them). A disk without the module boots on, with the log line
   `[bootmenu] Not loaded: menu module (no module table on the boot disk)`.
 - Call table (struct bm_calls, bm_calls.h): everything the menu uses from the cartridge goes through it,
   so the module and the cartridge are built separately. It holds the handoff page (HWINFO), the
   RomTag name the menu leaves for the next start, block I/O on the boot disk (settings block), the
   console, the chip set, the joystick layer, the memory figures, Hardware Diagnostic, the floppy
-  drives and the file picker's reader (cart/floppy/fdf.h). The table carries a version and its size.
+  drives, the file picker's reader (cart/floppy/fdf.h) and, for the drives module,
+  the file units of macscsi.device, the boot nodes' DiagArea and the module loader (version 7). The table
+  carries a version and its size.
   An entry is only added at the end, and BMC_VERSION counts up with it.
   A module refuses a table older than its own version.
 
@@ -166,7 +170,7 @@ keeps the choice as before: the Automatic bit $4000 in the mask, [14] bit 16 for
   mean render time of every 8 renders (rnd_clk, VIA clocks): above 7800 (half a 50 Hz frame of 15600 VIA clocks,
   9.96 ms) every second frame is drawn, below 3900 (a quarter, 4.98 ms) every frame, between the two it stays. It
   starts at every frame. The program's frames, VERTB and the beam stay at 50 Hz, as with Every Second Frame.
-- The values, measured (qemu -icount; HWProbe SPEED, tests/ref/speed.txt; test dispauto, 2026-12-17): an unchanged
+- The values, measured (qemu -icount; HWProbe SPEED, tests/ref/40.063/speed.txt; test dispauto, 2026-12-17): an unchanged
   frame takes 208-361 us per render in every SPEED mode (1-2 % of a frame), so a still screen stays at every frame;
   a full frame 26.4 ms (hires 16 colours) to 137.6 ms (hires HAM8), every one longer than a frame, so a screen that
   changes whole each frame goes to every second frame within 8 renders. On hires HAM8 (dispauto): unchanged 362 us
@@ -219,7 +223,9 @@ every page, the automatic mask and the Paula level included), stored next to the
 - Disk: profile n (1-8) is the block at the settings block's LBA - 2 - n (mkimage.py reserves 8 blocks
   before the module table). Each is a settings block of version 4 or later with its name at byte 128 (the settings a
   version does not hold are Automatic, as stage 2 reads the settings block); a block
-  without 'AOSC' is an empty slot.
+  without 'AOSC' is an empty slot. The profile's drives record (drives.md "Drives record": Hard Disk
+  Options) is the block at LBA - 11 - n; Save As writes it, Use and a number key put it in effect, Set As
+  Default copies it to the saved record, and Automatic has an empty one.
 - The list shows "Automatic" (built in: every setting automatic; it cannot be renamed or deleted, so
   Rename and Delete are ghosted while it is selected), then the profiles by number. "(Default)" marks
   the profile the settings block was set from, "(In Use)" the one in effect.

@@ -1,7 +1,7 @@
 /* Hardware probe: SPEED set. Costs of the Kickstart extension's chip set emulation and of the Mac
  * drivers, timed on VIA1 timer 2 (783360 Hz) and, for spans past its 83 ms wrap, the extension's
  * tick count (diag.h D_TICKS, 783360 / 200 = 3916.8 Hz). Each value is one line
- * "<item>: <value> <unit>" (tests/run.py test speed compares them with tests/ref/speed.txt;
+ * "<item>: <value> <unit>" (tests/run.py test speed compares them with tests/ref/<ROM>/speed.txt;
  * docs/diagnostics.md "Speed set").
  * - Tick: passes of a counting loop at IPL 7 (no interrupt), under Disable() (the VIA1 tick only)
  *   and under Forbid() (every interrupt); the share lost, and per tick.
@@ -38,6 +38,10 @@
  *   Then the c2p frames (rnd_c2p, analysis/gap-plan.md G11): the lores 256-colour screen drawn each frame by a chunky-to-
  *   planar routine of the probe's own, the renderer's time per render and the call's, with the extension's c2p shortcut
  *   (diag.h D_FN_C2P) and without; with a check that the Mac screen shows the shortcut's pictures.
+ *   Last a frame of a programmed beam the size of Multiscan's 640 x 480 (rnd_beam; analysis/possibilities.md CN2): 2
+ *   hires planes on 525 lines, a full redraw each frame, the renderer's time per render.
+ *   Mac modes (MACMODE; sp_macmode, analysis/possibilities.md CN15): the modes of the Mac screen's size that the monitor
+ *   driver monitor/macchipset.c adds, all colours and HAM8: an unchanged frame, a redrawn row, a full frame.
  * - Tick: also its cost with both caches off.
  * - Write forms (FORMS): one write of each form into the custom page (BLTCON0-BLTBPTL cells, $DFF040-$DFF04F) and
  *   into page 0 (vectors 252-255, $3F0-$3FF), with every other interrupt held (Disable): the bytes against the
@@ -54,8 +58,8 @@
  *   bare cost of analysis/gap-plan.md G5's dispatcher), PFLUSHA and PFLUSH (An) (DFC 5) each followed by a read of
  *   the flushed page (its table walk), CPUSHA BC with clean caches and after 4 KB written (copyback lines pushed),
  *   a VIA1 register read (IER) and write (DDRA, its own value). M68040 UM: PFLUSH, CPUSH in section 9 and 7.
- * Parts by name (TICK WRITES RENDER MACCARD SCSI PAULA WORKBENCH VBR0 FORMS BLITTER CPU); none named: all, in the order
- * TICK WRITES BLITTER CPU RENDER MACCARD SCSI PAULA WORKBENCH FORMS VBR0.
+ * Parts by name (TICK WRITES RENDER MACCARD SCSI PAULA WORKBENCH VBR0 FORMS BLITTER CPU MACMODE); none named: all, in the order
+ * TICK WRITES BLITTER CPU RENDER MACMODE MACCARD SCSI PAULA WORKBENCH FORMS VBR0.
  * - Mac.card: graphics.library calls on a screen in the Workbench's display mode (Picasso96 board
  *   functions FillRect, BlitRect, BlitPlanar2Chunky, BlitTemplate, or its CPU paths); the fill and the copy also with
  *   the extension's MOVE16 cell set (diag.h D_MOVE16).
@@ -94,6 +98,7 @@
  * +4, Width +12, Height +14, ViewPort +44, RastPort +84; Window NextWindow +0, LeftEdge +4, TopEdge +6;
  * Task ln_Pri +9. Tags: SA_Dummy and WA_Dummy = TAG_USER + 32 and + 99. */
 #include "hwp.h"
+#include "../../monitor/macchipset.h"
 
 u32 lcx(u32 base, s32 lvo, const u32 *r);           /* rt.S: d0-d7, a0-a5 */
 enum { XD0, XD1, XD2, XD3, XD4, XD5, XD6, XD7, XA0, XA1, XA2, XA3, XA4, XA5 };
@@ -912,21 +917,134 @@ out:
 	INTU(-66, [XA0] = scr);
 }
 
+/* ---- a programmed beam's frame (analysis/possibilities.md CN2: cart/vecs.c beam_set, the renderer's lines past 311) ----
+ * A frame of the 3.1 Multiscan driver's size ([V40] workbench/monitors/multiscan.h VGA_TOTAL_ROWS 524: 525 lines;
+ * 640 x 480), made by the probe itself (the test volume has no Devs/Monitors/Multiscan): LoadView(NULL), Forbid,
+ * VERTB off in INTENA (graphics' vertical blank server writes VTOTAL every frame), BEAMCON0 $1B88 (VARBEAMEN), HTOTAL
+ * 226 (a PAL line's 227 colour clocks, which a hires line of 640 pixels needs), VTOTAL 524; a copper list of its own
+ * shows 2 hires planes of 640 x 480 from line 20 (DIWHIGH: the stop at line 500), sprite DMA off. Three groups of
+ * eight new frames (VPOSR's line below the one read before), BPLCON2 in the list a new value at each (a full redraw of
+ * the 480 lines also when the renders come every second frame): the renderer's time per render (median group).
+ * Then the registers as found, Permit, the old View. Needs an ECS or AGA Agnus (diag.h D_CHIPSET). */
+#define BF_PL (80 * 480)
+static u32 bf_line(void) { u32 l = R32(0xDFF004); return ((l >> 16) & 7) << 8 | ((l >> 8) & 0xFF); }
+static void bf_frames(u32 n) { u32 a = bf_line(), b; while (n) { b = bf_line(); if (b < a) n--; a = b; } }
+static void rnd_beam(void)
+{
+	u32 pl, cl, gv[3], ng = 0, g, i, k = 0, old;
+	u16 *c, *c2, intena, dmacon, bc, ht, vt;
+	if (!dx_find(D_CHIPSET) || dx_get(D_CHIPSET, 0) < 1) { notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NOECS), T(S_SPM_BEAM)); return; }
+	pl = AllocMem(2 * BF_PL + 128, MEMF_CHIP | MEMF_CLEAR);
+	if (!pl) { notdone(S_NOT_MEASURED, S_FMT_S, T(S_R_NOMEM), T(S_SPM_BEAM)); return; }
+	for (i = 0; i < BF_PL; i += 4) { R32(pl + i) = ((i / 80) & 1) ? 0xFFFFFFFFu : 0; R32(pl + BF_PL + i) = (i & 4) ? 0xFF00FF00u : 0x00FF00FFu; }
+	cl = pl + 2 * BF_PL; c = (u16 *)cl;
+	*c++ = 0x100; *c++ = 0xA200; *c++ = 0x102; *c++ = 0; *c++ = 0x104; c2 = c; *c++ = 0; *c++ = 0x1FC; *c++ = 0;
+	*c++ = 0x08E; *c++ = 0x1481; *c++ = 0x090; *c++ = 0xF4C1; *c++ = 0x1E4; *c++ = 0x2100;
+	*c++ = 0x092; *c++ = 0x003C; *c++ = 0x094; *c++ = 0x00D0; *c++ = 0x108; *c++ = 0; *c++ = 0x10A; *c++ = 0;
+	*c++ = 0x0E0; *c++ = (u16)(pl >> 16); *c++ = 0x0E2; *c++ = (u16)pl;
+	*c++ = 0x0E4; *c++ = (u16)((pl + BF_PL) >> 16); *c++ = 0x0E6; *c++ = (u16)(pl + BF_PL);
+	*c++ = 0x180; *c++ = 0x000; *c++ = 0x182; *c++ = 0xF00; *c++ = 0x184; *c++ = 0x00F; *c++ = 0x186; *c++ = 0xFFF;
+	*c++ = 0xFFFF; *c++ = 0xFFFE;
+	old = R32(GfxBase + 34);                                          /* gb_ActiView */
+	GFX(-222, [XA1] = 0); GFX(-270); GFX(-270);                      /* LoadView(NULL) */
+	Forbid();
+	intena = R16(0xDFF01C); dmacon = R16(0xDFF002); bc = R16(0xDFF1DC); ht = R16(0xDFF1C0); vt = R16(0xDFF1C8);   /* the extension's cells */
+	R16(0xDFF09A) = 0x0020;                                           /* VERTB off: polled */
+	R16(0xDFF096) = 0x0020; R16(0xDFF096) = 0x8380;                   /* sprite DMA off; DMAEN, BPLEN, COPEN */
+	R32(0xDFF080) = cl; R16(0xDFF088) = 0;
+	R16(0xDFF1C0) = 226; R16(0xDFF1C8) = 524; R16(0xDFF1DC) = 0x1B88;
+	bf_frames(4);
+	for (g = 0; g < 3; g++) {
+		struct rc a, b;
+		rc_get(&a);
+		for (i = 0; i < 8; i++) { *c2 = (u16)(++k & 0x3F); bf_frames(1); }
+		rc_get(&b);
+		if (b.n != a.n) gv[ng++] = (b.clk - a.clk) / (b.n - a.n);
+	}
+	R16(0xDFF1DC) = bc; R16(0xDFF1C0) = ht; R16(0xDFF1C8) = vt;
+	R32(0xDFF080) = R32(GfxBase + 38); R16(0xDFF088) = 0;             /* gb_copinit */
+	R16(0xDFF096) = (u16)(0x0380 & ~dmacon); R16(0xDFF096) = (u16)(0x8000 | (dmacon & 0x0020));
+	R16(0xDFF09C) = 0x0020; R16(0xDFF09A) = (u16)(0x8000 | (intena & 0x0020));
+	Permit();
+	GFX(-222, [XA1] = old); GFX(-270); GFX(-270);
+	FreeMem(pl, 2 * BF_PL + 128);
+	if (ng) P(S_SP_RND, T(S_SPM_BEAM), T(S_SPK_FULL), c2us(median(gv, ng)), T(S_SPU_US_R));
+	else notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NORENDER), T(S_SPM_BEAM));
+}
+
+static int rnd_cells(void)                           /* the extension's render cells; 0: not found */
+{
+	a_clk = dx_addr(D_RND_CLK); a_rend = dx_addr(D_RENDERS); a_rows = dx_addr(D_RND_ROWS);
+	return a_clk && a_rend && a_rows && GfxBase && IntBase;
+}
+
+/* ---- the Mac display's own modes (analysis/possibilities.md CN15: monitor/macchipset.c) ----
+ * The modes of the Mac screen's size, all the colours of 35 ns pixels and HAM8, where DEVS:Monitors/MacChipset runs. A render
+ * of such a screen can take several frames of its beam, so a group goes by the renders, not by the frames: unchanged, 3
+ * groups of 4 renders; full, 3 groups of 4 moves (MoveScreen a line), each until the rows of the screen are drawn again, the
+ * renders that found nothing new taken off at the unchanged frame's cost. */
+static u32 mm_wait(const struct rc *a, struct rc *b, u32 n, u32 rows)      /* until n renders and rows more; 0: not within 200 frames */
+{
+	u32 i;
+	for (i = 0; i < 200; i++) {
+		GFX(-270); rc_get(b);
+		if (b->n - a->n >= n && b->rows - a->rows >= rows) return 1;
+	}
+	return 0;
+}
+static void sp_macmode(void)
+{
+	u32 w = RTGINFO[3], h = RTGINFO[4], depth, k;
+	char nm[64];
+	head(S_SP_H_MACMODE);
+	if (!rnd_cells() || !dx_find(D_CHIPSET)) { notdone(S_NOT_MEASURED, S_SP_H_MACMODE, T(S_R_NODIAG)); return; }
+	depth = dx_get(D_CHIPSET, 0) >= 2 ? 8 : 2;
+	for (k = 0; k < 2 && !brk(); k++) {
+		u32 scr = rnd_open(MC_ID(mc_size(w, h), k ? MC_HAM_KEY : MC_MODE_KEY), depth, k ? S_SPM_MAC_HAM : S_SPM_MAC_C);
+		u32 g, i, uv[3], fv[3], rv[3], nu = 0, nf = 0, un;
+		struct rc a, b;
+		if (!scr) continue;
+		if (k) sfmt(nm, sizeof nm, S_SPM_MAC, w, h, T(S_SPM_MAC_HAM));
+		else { char c[24]; sfmt(c, sizeof c, S_SPM_MAC_N, 1u << depth, T(S_SPM_MAC_C)); sfmt(nm, sizeof nm, S_SPM_MAC, w, h, c); }
+		for (g = 0; g < 3; g++) {
+			rc_get(&a);
+			if (mm_wait(&a, &b, 4, 0)) uv[nu++] = (b.clk - a.clk) / (b.n - a.n);
+		}
+		un = nu ? median(uv, nu) : 0;
+		for (g = 0; g < 3; g++) {
+			u32 ok = 1, c;
+			rc_get(&a);
+			for (i = 0; i < 4 && ok; i++) {
+				struct rc s;
+				rc_get(&s);
+				INTU(-162, [XA0] = scr, [XD0] = 0, [XD1] = g * 4 + i < 6 ? 1 : (u32)-1);          /* MoveScreen */
+				ok = mm_wait(&s, &b, 1, h - 8);
+			}
+			c = b.clk - a.clk; i = (b.n - a.n - 4) * un;
+			if (ok && c > i) { c -= i; rv[nf] = c2ns(c, b.rows - a.rows); fv[nf++] = c / 4; }
+		}
+		if (nu) P(S_SP_RND, nm, T(S_SPK_STILL), c2us(un), T(S_SPU_US_R));
+		if (nf) { P(S_SP_RND, nm, T(S_SPK_ROW), median(rv, nf), T(S_SPU_NS_ROW)); P(S_SP_RND, nm, T(S_SPK_FULL), c2us(median(fv, nf)), T(S_SPU_US_R)); }
+		if (!nu || !nf) notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NORENDER), nm);
+		INTU(-66, [XA0] = scr);
+	}
+}
+
 static void sp_render(void)
 {
 	static const u32 id[8] = { 0x00000000, 0x00008000, 0x00008004, 0x00008020, 0x00000000, 0x00000800, 0x00008800, 0x00000080 };
 	static const u8 depth[8] = { 5, 4, 4, 2, 8, 6, 8, 6 };
 	static const u16 name[8] = { S_SPM_LORES, S_SPM_HIRES, S_SPM_LACE, S_SPM_SHRES, S_SPM_AGA8, S_SPM_HAM6, S_SPM_HAM8, S_SPM_EHB };
-	u32 m;
+	u32 m, k;
 	head(S_SP_H_RND);
-	a_clk = dx_addr(D_RND_CLK); a_rend = dx_addr(D_RENDERS); a_rows = dx_addr(D_RND_ROWS);
+	k = (u32)rnd_cells();
 	a_cop = dx_addr(D_RND_COPCLK); a_bclk = dx_addr(D_RND_BANDCLK); a_brows = dx_addr(D_RND_BANDROWS);
 	a_part = dx_addr(D_RND_PART); a_partn = dx_addr(D_RND_PARTN);
 	{
 		const struct dx_ent *e = dx_find(D_RND_PART), *f = dx_find(D_RND_PARTN);
 		n_part = e && f && e->size == 4 && f->size == 4 && e->count >= RP_LEND && e->count == f->count && e->count <= RP_N ? e->count : 0;
 	}
-	if (!a_clk || !a_rend || !a_rows || !GfxBase || !IntBase) { notdone(S_NOT_MEASURED, S_SP_H_RND, T(S_R_NODIAG)); return; }
+	if (!k) { notdone(S_NOT_MEASURED, S_SP_H_RND, T(S_R_NODIAG)); return; }
 	for (m = 0; m < 8 && !brk(); m++) {
 		u32 scr = rnd_open(id[m], depth[m], name[m]), rp, w, h;
 		if (!scr) continue;
@@ -954,6 +1072,7 @@ static void sp_render(void)
 	}
 	if (!brk()) rnd_grad();
 	if (!brk()) rnd_c2p();
+	if (!brk()) rnd_beam();
 }
 
 /* ---- Mac.card ---- */
@@ -1637,6 +1756,7 @@ void set_speed(void)
 	if (part(9, S_SP_H_BLIT)) sp_blit();
 	if (part(10, S_SP_H_CPU)) sp_cpu();
 	if (part(2, S_SP_H_RND)) sp_render();
+	if (part(11, S_SP_H_MACMODE)) sp_macmode();
 	if (part(3, S_SP_H_RTG)) sp_rtg();
 	if (part(4, S_SP_H_SCSI)) sp_scsi();
 	if (part(5, S_SP_H_PAULA)) sp_paula();

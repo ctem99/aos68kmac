@@ -1,5 +1,5 @@
-/* The file search of the Early Startup Control's file picker (fdf.h fdf_search; cart/bootmenu/bootmenu.c):
- * built into the menu module (Makefile BMCOBJ), so the extension holds none of it; it reads the boot
+/* The file search of the Early Startup Control's file picker (fdf.h fdf_search; cart/bootmenu/bootmenu.c) and
+ * the load of the file chosen into a drive (fdf_load: cart/floppy/trackdisk.c fd_insert_from): built into the menu module (Makefile BMCOBJ), so the extension holds none of it; it reads the boot
  * partitions through adffile.c's entries in the call table (bootmenu/bm_cart.h: fdf_rd,
  * fdf_ffs_part, fdf_hfs_part, fdf_hfs_sector, fdf_done and the partitions found, struct fdf_parts).
  * The whole partitions, or a drawer (a path from the root, "/" between names) with or without its
@@ -8,15 +8,21 @@
  * from the root block down. HFS (Inside Macintosh: Files, "Data Organization on Volumes": node
  * descriptor ndFLink +0, ndType +8, ndNRecs +10; catalog key length, parent ID, name; directory
  * record dirDirID +6; file record filLgLen +26, filExtRec +74): the catalog B*-tree's leaf nodes are
- * read once, its directory records give the drawers. */
+ * read once, its directory records give the drawers; the catalog file in any number of extents
+ * (drives/hfscat.h: the extents overflow file). A file's data fork in up to 3 extents, more only for a
+ * search with FDF_ANYEXT (the drives module reads an image file's further extents itself). */
 #include "fd.h"
 #include "../bootmenu/bm_cart.h"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "../../drives/hfscat.h"
+#pragma GCC diagnostic pop
 
 #define WK_DIRS 1024
 #define P (bmc->fdf_parts)
 
 static struct fdfile *lst;                                    /* the search: the caller's list */
-static int nff, maxn, stop_;
+static int nff, maxn, stop_, anyext;
 static u32 reads, t0;
 static void (*prog)(int found);
 static int (*ftest)(const char *name, int n, unsigned int size);
@@ -131,15 +137,18 @@ static void ffs_walk(u32 top, int sub)
 }
 
 /* ---------------- HFS ---------------- */
+static struct hcat hc;                                        /* the catalog reader (drives/hfscat.h) */
+static int hc_rd(void *ctx, unsigned int lba, void *buf) { (void)ctx; return rd(P->hfs_id, lba, buf, 1); }
 /* every catalog leaf record to f(key, data) until f returns 1 or the search ends */
 static void hfs_leaves(int (*f)(const u8 *key, const u8 *data))
 {
-	static u8 lb[512];
+	const u8 *lb = hc.nb;
 	u32 node, guard = 0;
-	if (rd(P->hfs_id, bmc->fdf_hfs_sector(P->hfs_cat, 0, 0), lb, 1)) return;
+	hc.rd = hc_rd; hc.ctx = 0; hc.start = P->hfs_start;
+	if (hcat_open(&hc) || hcat_node(&hc, 0)) return;
 	for (node = fdf_bl(lb + 24); node && guard++ < 65536 && !limit(); ) {   /* header node bthFNode, then ndFLink */
 		u32 r, nrec;
-		if (rd(P->hfs_id, bmc->fdf_hfs_sector(P->hfs_cat, node * 512, 0), lb, 1) || (s8)lb[8] != -1) return;
+		if (hcat_node(&hc, node) || (s8)lb[8] != -1) return;
 		nrec = fdf_bw(lb + 10);
 		for (r = 0; r < nrec; r++) {
 			u32 o = fdf_bw(lb + 510 - 2 * r), d = o + 1 + lb[o];
@@ -150,7 +159,8 @@ static void hfs_leaves(int (*f)(const u8 *key, const u8 *data))
 		node = fdf_bl(lb);
 	}
 }
-/* directory records into wk->hd, files that pass ftest into the list (key: parent directory ID) */
+/* directory records into wk->hd, files that pass ftest into the list (key: parent directory ID); a file
+ * in more than 3 extents only for a search with FDF_ANYEXT */
 static int hfs_rec(const u8 *k, const u8 *d)
 {
 	if (d[0] == 1) {
@@ -158,7 +168,7 @@ static int hfs_rec(const u8 *k, const u8 *d)
 	} else if (d[0] == 2 && k[6] <= 31 && ftest((const char *)k + 7, k[6], fdf_bl(d + 26))) {
 		u32 e[6], j, size = fdf_bl(d + 26);
 		for (j = 0; j < 6; j++) e[j] = fdf_bw(d + 74 + 2 * j);
-		if (size && bmc->fdf_hfs_sector(e, size - 1, 0))      /* the data fork in 3 extents */
+		if (size && (anyext || bmc->fdf_hfs_sector(e, size - 1, 0)))
 			add((const char *)k + 7, k[6], "", FD_SRC_HFS, fdf_bl(k + 2), size, d + 74);
 	}
 	return stop_ != 0;
@@ -214,6 +224,8 @@ int fdf_search(const char *path, int sub, int (*test)(const char *name, int n, u
                struct fdfile *list, int max, void (*progress)(int found))
 {
 	int whole = !path;
+	anyext = (sub & FDF_ANYEXT) != 0;
+	sub &= FDF_SUB;
 	lst = list; maxn = max; nff = 0; stop_ = FDF_DONE; reads = 0; t0 = frames_c; prog = progress; ftest = test;
 	wk = (struct work *)bm_ex(-198, sizeof *wk, 1, 0, 0);          /* AllocMem, MEMF_PUBLIC */
 	if (wk) {
@@ -235,3 +247,92 @@ int fdf_search(const char *path, int sub, int (*test)(const char *name, int n, u
 }
 int fdf_stopped(void) { return stop_; }
 const char *fdf_volume(const struct fdfile *f) { return f->kind == FD_SRC_HFS ? "Mac:" : P->ffs_dev; }
+
+/* ---------------- load ---------------- */
+/* the data blocks of file header key in order into img; OFS: 488 data bytes behind a header; 0 = all of an ADF file */
+static int ffs_load(u32 key, u8 *img)
+{
+	static u8 hb[512];
+	u32 b, pos = 0, k, n, j;
+	for (b = key; b; b = fdf_be(hb, 126)) {
+		if (bmc->fdf_rd(P->ffs_id, P->ffs_start + b, hb, 1) || (n = fdf_be(hb, 2)) > 72) return -1;
+		for (k = 0; k < n; k++) {
+			u32 blk = P->ffs_start + fdf_be(hb, 77 - k), m = 512;
+			if (!(P->ffs_dostype & 1)) {
+				if (bmc->fdf_rd(P->ffs_id, blk, blkbuf, 1) || (m = fdf_be(blkbuf, 3)) > 488 || pos + m > FD_ADF_SIZE) return -1;
+				for (j = 0; j < m; j++) img[pos + j] = blkbuf[24 + j];
+			} else if (pos + m > FD_ADF_SIZE || bmc->fdf_rd(P->ffs_id, blk, img + pos, 1)) return -1;
+			pos += m;
+		}
+	}
+	return pos != FD_ADF_SIZE;
+}
+static int hfs_load(const u32 *ext, u8 *img)
+{
+	u32 off, left, s, n;
+	for (off = 0; off < FD_ADF_SIZE; off += n * 512) {
+		s = bmc->fdf_hfs_sector(ext, off, &left);
+		if (!s || !left) return -1;
+		n = left * 512 < FD_ADF_SIZE - off ? left : (FD_ADF_SIZE - off) / 512;
+		if (n > 128) n = 128;
+		if (bmc->fdf_rd(P->hfs_id, s, img + off, n)) return -1;
+	}
+	return 0;
+}
+/* "DH0:drawer/.../name" of file header key, from the parent links */
+static void ffs_path(u32 key, char *out, int len)
+{
+	static char tmp[FD_NAME_LEN];
+	int t = len - 1, i = 0, k;
+	u32 b = key;
+	tmp[t] = 0;
+	while (b && b != P->ffs_root && t > 0) {
+		int n;
+		if (bmc->fdf_rd(P->ffs_id, P->ffs_start + b, blkbuf, 1)) break;
+		n = blkbuf[432];
+		if (b != key && t > 0) tmp[--t] = '/';
+		for (k = n - 1; k >= 0 && t > 0; k--) tmp[--t] = (char)blkbuf[433 + k];
+		b = fdf_be(blkbuf, 125);                                    /* parent */
+	}
+	for (k = 0; P->ffs_dev[k] && i < len - 2; k++) out[i++] = P->ffs_dev[k];
+	while (tmp[t] && i < len - 1) out[i++] = tmp[t++];
+	out[i] = 0;
+}
+
+static int ff_fill(u8 *b, void *arg)
+{
+	const struct fdfile *f = arg;
+	int e = -1;
+	if (f->size != FD_ADF_SIZE) return -1;
+	if (f->kind == FD_SRC_HFS) {
+		u32 x[6], k;
+		for (k = 0; k < 6; k++) x[k] = f->ext[k];
+		e = bmc->fdf_hfs_part() ? hfs_load(x, b) : -1;
+	} else if (bmc->fdf_ffs_part()) e = ffs_load(f->key, b);
+	bmc->fdf_done();
+	return e;
+}
+static void ff_name(const u8 *b, void *arg, char *out)         /* FFS: the DOS path (C:Floppy writes it back) */
+{
+	const struct fdfile *f = arg;
+	static const char mac[] = "Mac:";
+	int i = 0;
+	const char *p;
+	(void)b;
+	if (f->kind == FD_SRC_FFS && bmc->fdf_ffs_part()) { ffs_path(f->key, out, FD_NAME_LEN); bmc->fdf_done(); return; }
+	for (p = mac; *p; ) out[i++] = *p++;                      /* HFS: "Mac:" and the drawer it is in */
+	for (p = f->dir; *p; ) out[i++] = *p++;
+	if (f->dir[0]) out[i++] = '/';
+	for (p = f->name; *p && i < FD_NAME_LEN - 1; ) out[i++] = *p++;
+	out[i] = 0;
+}
+int fdf_load(int u, const struct fdfile *f, int wp)
+{
+	u32 loc[3];
+	int e;
+	if (f->kind == FD_SRC_HFS) { loc[0] = ((u32)f->ext[0] << 16) | f->ext[1]; loc[1] = ((u32)f->ext[2] << 16) | f->ext[3]; loc[2] = ((u32)f->ext[4] << 16) | f->ext[5]; }
+	else { loc[0] = f->key; loc[1] = loc[2] = 0; }
+	e = fd_insert_from(u, ff_fill, ff_name, (void *)f, wp, f->kind, 0);
+	if (!e) fd_set_place(u, loc);
+	return e;
+}

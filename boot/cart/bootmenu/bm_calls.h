@@ -10,7 +10,8 @@
 struct fdfile;
 struct fdf_parts;
 #define BMC_MAGIC   0x424D4354              /* 'BMCT' */
-#define BMC_VERSION 5                       /* 5: Hardware Diagnostic and the file search in the module */
+#define BMC_VERSION 7                       /* 6: the load of a file picked in the module; 7: file_unit,
+                                             * diag_area, mod_load (the drives module) */
 struct bm_calls {
 	unsigned int   magic;
 	unsigned short version, size;
@@ -36,7 +37,7 @@ struct bm_calls {
 	                   struct fdfile *list, int max, void (*progress)(int found));  /* up to version 4 (floppy/fdf.h); */
 	int  (*fdf_stopped)(void);                                                    /* since 5 no files */
 	const char *(*fdf_volume)(const struct fdfile *f);
-	int  (*fdf_load)(int u, const struct fdfile *f, int wp);
+	int  (*fdf_load)(int u, const struct fdfile *f, int wp);                       /* up to version 5; since 6 not loaded */
 	/* version 2 */
 	volatile unsigned int *caps;            /* capability table, CAPS_ADDR (caps.h) */
 	/* version 3 */
@@ -60,13 +61,29 @@ struct bm_calls {
 	int  (*fdf_hfs_part)(void);
 	unsigned int (*fdf_hfs_sector)(const unsigned int *ext, unsigned int off, unsigned int *left);
 	void (*fdf_done)(void);
+	/* version 6: the load of a picked file into a drive (floppy/adfsearch.c fdf_load) is the module's */
+	int  (*fd_insert_from)(int u, int (*fill)(unsigned char *buf, void *arg),
+	                       void (*name)(const unsigned char *buf, void *arg, char *out), void *arg, int wp, int src, int srcid);
+	void (*fd_set_place)(int u, const unsigned int *place);
+	/* version 7: the drives module (drives/drives.c); it walks an image file's blocks itself */
+	int  (*file_unit)(int id, const unsigned int *runs, unsigned int nruns, unsigned int blocks, int wprot);
+	                                        /* scsi.c scsi_file_unit: a macscsi.device unit on a file's blocks */
+	void *diag_area;                        /* cart.S: the DiagArea whose BootPoint starts dos.library (boot nodes) */
+	unsigned int *(*mod_load)(int index, unsigned int *size, const char **why);
+	                                        /* bm_stub.c: module index of the module table, relocated into
+	                                         * allocated memory of *size bytes; 0 and *why when not loaded */
 };
 
-/* the menu module on the boot disk (mkimage.py): an AmigaDOS load file of one HUNK_CODE with
+/* the modules on the boot disk (mkimage.py): each an AmigaDOS load file of one HUNK_CODE with
  * HUNK_RELOC32 (p96/elf2hunk.py), its entry at the start; the module table block two blocks before
- * the settings block (HWINFO[23] - 2) says where: longs [0] 'BMOD', [1] version 1, [2] first block
- * (absolute LBA), [3] block count, [4] bytes, [5] ~(sum of the file's longs, zero-padded to a
- * block), [127] ~(sum of [0..126]) */
+ * the settings block (HWINFO[23] - 2) says where: longs [0] 'BMOD', [1] version 1, then four longs per
+ * module from [2 + 4 * index]: first block (absolute LBA), block count, bytes, ~(sum of the file's longs,
+ * zero-padded to a block); [BMOD_DRV] the number of drives record blocks reserved (drives.h; 0 on an
+ * image without them), [127] ~(sum of [0..126]). A module that is not on the disk has four zero longs. */
 #define BMOD_MAGIC  0x424D4F44              /* 'BMOD' */
 #define BMOD_TABLE  2                       /* blocks before the settings block */
+enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_N = 4 };   /* module indices: the Early Startup
+                                             * Control, the drives module (drives/drives.c), the folder
+                                             * filesystem (folderfs/), the filesystem handler for Mac volumes (macfs/) */
+#define BMOD_DRV    18                      /* table long: drives record blocks (9: the settings' and 8 profiles') */
 #endif

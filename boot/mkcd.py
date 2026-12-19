@@ -29,7 +29,8 @@ Systems (SYSTEMS): Workbench 3.1 installed from the six ADFs (tools/wb31_hdf_ins
 ClassicWB OS 3.9 from volume images of those systems; each gets Picasso96 2.0 with this build's Mac.card
 (p96/install.py) and the Shell tools ShutDown and Floppy (amiga/install.py); Workbench 3.1 also the CD
 filesystems (cdfs/install.py) and diskimage.device (diskimage/install.py). The install system is the
-Workbench 3.1 system plus the drawer Install: Install (the installer, also in WBStartup), Mac Boot, Systems.
+Workbench 3.1 system plus the drawer Install: Install (the installer, also in WBStartup), Mac Boot (without the
+zeros of the save states' slot files, about 20 MB, which the installer writes: leave_out), Systems.
 Partition images are copied file by file (amitools Repacker: names, protection bits, comments and dates kept)
 into volumes of their used size plus 1 % and 256 blocks.
 
@@ -225,26 +226,69 @@ def scan_own(out, layout, work):
     return r.returncode
 
 
-def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=None, pre=None, autorun=None):
-    """the CD image at out. build: a release build directory (macdrv.bin, stage1.bin, stage2.bin, cart.bin,
-    bootmenu.mod, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built); ks: the Kickstart ROM file; systems: keys of SYSTEMS in partition
-    order; images: {key: volume image} for the systems not built from ADFs; adfs: the ADF drawer for wb31 (and
-    the install system); installer: the installer program or None. Returns the layout."""
-    images = images or {}
-    os.makedirs(work, exist_ok=True)
+def boot_parts(build, ks):
+    """the boot pieces of the release build directory build and the Kickstart ROM file ks, as mkimage.build_image takes
+    them: (stage 1, stage 2, cartridge, ROM, stage 1's allocation, menu module, hardware test, other modules), the
+    fonts of stage 2 and the hardware test filled from the ROM"""
     rd = MK.rd
-    drv = rd(os.path.join(build, 'macdrv.bin'))
-    s1, s2, cart = rd(os.path.join(build, 'stage1.bin')), rd(os.path.join(build, 'stage2.bin')), rd(os.path.join(build, 'cart.bin'))
+    s1, s2, cart = (rd(os.path.join(build, n)) for n in ('stage1.bin', 'stage2.bin', 'cart.bin'))
     menu = rd(os.path.join(build, 'bootmenu.mod'))
+    mods = [rd(p) if os.path.exists(p) else None for p in (os.path.join(build, 'drives.mod'), os.path.join(build, 'folderfs', 'FolderFileSystem'),
+                                                           os.path.join(build, 'macfs', 'MacFileSystem'))]
     hwp = os.path.join(build, 'hwtest', 'hwtest.img')
     hw = rd(hwp) if os.path.exists(hwp) else b''
     alloc = int(open(os.path.join(build, 'alloc.txt')).read().strip(), 0)
     ksd = rd(ks)
-    s2, hw = MK.rom_parts(s2, hw, ksd)        # the fonts of stage 2 and the hardware test from the ROM
+    s2, hw = MK.rom_parts(s2, hw, ksd)
+    return s1, s2, cart, ksd, alloc, menu, hw, mods
+
+
+def mac_part(build, parts):
+    """(image, layout) of the Mac part of an installed disk: the boot disk of mkimage.py without an Amiga partition"""
+    s1, s2, cart, ksd, alloc, menu, hw, mods = parts
+    return MK.build_image(os.path.join(build, 'macdrv.bin'), s1, s2, cart, ksd, alloc, menu=menu, hw=hw, mods=mods)
+
+
+def leave_out(img, lay):
+    """the file "Mac Boot" from mac_part's image: without the blocks of zeros of the save states' slot files (all but
+    the first block of each, its head: mkimage.state_file). The map's last block, which the installer clears before it
+    writes the map, holds what is left out (amiga/installer.c read_runs): 'MBRL', version 1, the image's blocks, the
+    number of runs, per run its first block and its blocks; last the complement of the sum of the longs before it"""
+    at, n = MK.HFS_START, lay['hfs_blocks']
+    vol = img[at * B:(at + n) * B]
+    runs = []
+    for i in range(MK.STATES if n >= MK.HFS_BLOCKS else 0):        # as mkimage.build_image
+        st, cnt = MK.hfs_extent(vol, 'State %d' % (i + 1))
+        runs.append((at + st + 1, cnt - 1))
+    runs.sort()
+    assert not any(img[63 * B:64 * B]), 'the last block of the partition map is in use'
+    t = bytearray(B)
+    struct.pack_into('>4s3I', t, 0, b'MBRL', 1, len(img) // B, len(runs))
+    out, done = bytearray(), 0
+    for k, (first, blocks) in enumerate(runs):
+        assert not any(img[first * B:(first + blocks) * B]), 'a slot file holds more than its head'
+        struct.pack_into('>2I', t, 16 + 8 * k, first, blocks)
+        out += img[done * B:first * B]
+        done = first + blocks
+    out += img[done * B:]
+    struct.pack_into('>I', t, 508, ~sum(struct.unpack('>127I', t[:508])) & 0xFFFFFFFF)
+    out[63 * B:64 * B] = t
+    return bytes(out)
+
+
+def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=None, pre=None, autorun=None):
+    """the CD image at out. build: a release build directory (macdrv.bin, stage1.bin, stage2.bin, cart.bin,
+    bootmenu.mod, drives.mod, folderfs/FolderFileSystem and macfs/MacFileSystem when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built); ks: the Kickstart ROM file; systems: keys of SYSTEMS in partition
+    order; images: {key: volume image} for the systems not built from ADFs; adfs: the ADF drawer for wb31 (and
+    the install system); installer: the installer program or None. Returns the layout."""
+    images = images or {}
+    os.makedirs(work, exist_ok=True)
+    drv = MK.rd(os.path.join(build, 'macdrv.bin'))
+    boot = boot_parts(build, ks)
+    s1, s2, cart, ksd, alloc, menu, hw, mods = boot
     assert len(drv) <= CDB, 'driver larger than one 2048-byte block'
 
-    # the Mac part of an installed disk: the boot image of mkimage.py without an Amiga partition
-    macboot, _ = MK.build_image(os.path.join(build, 'macdrv.bin'), s1, s2, cart, ksd, alloc, menu=menu, hw=hw)
+    macboot = leave_out(*mac_part(build, boot))
 
     # systems, full size first, then repacked
     wb31 = wb31_from_image(images['wb31'], work, build) if images.get('wb31') else make_wb31(adfs, work, build, pre or PRE)
@@ -267,9 +311,9 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
 
     # partition starts (512-byte blocks, multiples of 4)
     hfs_start = HFS_AT * 4
-    pay_start = hfs_start + MK.HFS_BLOCKS
+    pay_start = hfs_start + MK.HFS_BASE         # the CD's own volume holds no slot files for save states
     pay, cart_off, ks_off = MK.payload(bytearray(s2), cart, ksd, alloc, hw)
-    part, lay = MK.payload_part(pay, menu, pay_start, end_align=ALIGN, hw=hw)
+    part, lay = MK.payload_part(pay, menu, pay_start, end_align=ALIGN, hw=hw, mods=mods)
     inst_start = pay_start + lay['blocks']
     # the install system needs the system starts (Systems file) before it is repacked; its size is that of the
     # Workbench 3.1 system plus the drawer Install: it is built, repacked, and the others follow it
@@ -298,7 +342,7 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
     total = at
     assert total % 4 == 0
 
-    hfs, rpt = MK.boot_volume(s1, s2, cart_off, lay, b'AmigaOS', hfs_start=hfs_start)
+    hfs, rpt = MK.boot_volume(s1, s2, cart_off, lay, b'AmigaOS', hfs_blocks=MK.HFS_BASE, hfs_start=hfs_start, states=0)
 
     # partition maps
     n2 = 4 + len(allparts)
@@ -306,10 +350,10 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
     ddm = MK.ddm(total, 512, DRV_BLOCK, (len(drv) + B - 1) // B)
     m512 = [MK.pm_entry(1, 3, b'Apple', b'Apple_partition_map', 0x37, 3),
             MK.driver_entry(drv, 3, DRV_BLOCK, 4),
-            MK.pm_entry(hfs_start, MK.HFS_BLOCKS, b'AmigaOS', b'Apple_HFS', 0xB7, 3)]
+            MK.pm_entry(hfs_start, MK.HFS_BASE, b'AmigaOS', b'Apple_HFS', 0xB7, 3)]
     m2048 = [MK.pm_entry(1, MAP_MAX, b'Apple', b'Apple_partition_map', 0x37, n2),
              MK.driver_entry(drv, n2, DRV_BLOCK, 1),
-             MK.pm_entry(HFS_AT, MK.HFS_BLOCKS // 4, b'AmigaOS', b'Apple_HFS', 0xB7, n2),
+             MK.pm_entry(HFS_AT, MK.HFS_BASE // 4, b'AmigaOS', b'Apple_HFS', 0xB7, n2),
              MK.pm_entry(pay_start // 4, lay['blocks'] // 4, b'AmigaOS Boot', b'AOS31_Payload', 0x33, n2)]
     for (k, pname, path, blocks), st in zip(allparts, starts):
         m2048.append(MK.pm_entry(st // 4, blocks // 4, pname.encode('latin-1'), b'AOS31_FFS', 0x33, n2))

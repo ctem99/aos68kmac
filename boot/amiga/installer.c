@@ -4,8 +4,9 @@
  * Copy ALL CLONE QUIET (names, dates, protection bits, comments), and leaves the disk bootable: the Mac ROM
  * loads its driver and boot blocks, and the first AmigaDOS partition boots (macscsi.device, cart/scsi.c).
  *
- * Files (the install system, SYS:): Install/Mac Boot (the Mac part, mkcd.py), Install/Systems (one line per
- * system: first block on the CD, blocks, KB in files, volume name, TAB, title).
+ * Files (the install system, SYS:): Install/Mac Boot (the Mac part without the zeros of the save states' slot files,
+ * which a table in its block 63 names: mkcd.py leave_out, read_runs below), Install/Systems (one line per system:
+ * first block on the CD, blocks, KB in files, volume name, TAB, title).
  * Workbench (or a Shell without arguments): a window with the disks, the systems and their sizes.
  * Shell: Install DISK=<SCSI ID> SYSTEMS=<n>[,<n>...] [SIZES=<MB>[,<MB>...]] [RESTART]
  *   SYSTEMS: line numbers of Install/Systems (1 = the first); SIZES: partition sizes in MB, in the same
@@ -317,8 +318,13 @@ static void scan_disks(void)
 /* ---- the installation ---- */
 static u32 be32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
 static void pbe32(u8 *p, u32 v) { p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
+#define MB_HEAD 65536                    /* bytes of the file kept in memory: the maps and the driver */
+#define MB_TABLE 63                      /* its block with the table of the runs left out, the map's last */
+#define MAXRUN 61
 static u8 *macboot;
-static u32 macboot_len, macboot_nmap;    /* the file's map entries; the installer adds its own after them */
+static u32 macboot_blocks, macboot_nmap; /* the Mac part's blocks on the disk; its map entries: the installer adds its own after them */
+static struct { u32 first, blocks; } run[MAXRUN];   /* blocks of zeros that the file leaves out */
+static u32 nrun;
 static char status[96];
 static void (*show_status)(void);
 
@@ -329,27 +335,45 @@ static void set_status(int id, const char *arg)
 	if (show_status) show_status();
 }
 
+/* the table in the file's block MB_TABLE (mkcd.py leave_out): 'MBRL', version 1, the Mac part's blocks, the number of
+ * runs, per run its first block and its blocks (rising, after MB_HEAD); the 128 longs add up to $FFFFFFFF. -1 when it
+ * is none, or when the file's blocks and the runs do not make up the Mac part */
+static int read_runs(const u8 *t, u32 file_blocks)
+{
+	u32 sum = 0, i, at = MB_HEAD / 512, out = 0;
+	for (i = 0; i < 128; i++) sum += be32(t + 4 * i);
+	if (sum != 0xFFFFFFFF || be32(t) != 0x4D42524C || be32(t + 4) != 1) return -1;
+	macboot_blocks = be32(t + 8); nrun = be32(t + 12);
+	if (macboot_blocks > 0x7FFFFF || nrun > MAXRUN) return -1;
+	for (i = 0; i < nrun; i++) {
+		u32 f = run[i].first = be32(t + 16 + 8 * i), n = run[i].blocks = be32(t + 20 + 8 * i);
+		if (f < at || f >= macboot_blocks || !n || n > macboot_blocks - f) return -1;
+		at = f + n; out += n;
+	}
+	return file_blocks + out == macboot_blocks ? 0 : -1;
+}
+
 static int read_macboot(void)
 {
+	u32 blocks;
 	u32 fh = Open(str[S_MACBOOT], MODE_OLDFILE);
 	s32 n;
 	if (!fh) return -1;
 	Seek(fh, 0, OFFSET_END);
 	n = Seek(fh, 0, OFFSET_BEGINNING);
 	if (n <= 0 || (n & 511)) { Close(fh); return -1; }
-	macboot = AllocVec((u32)n, MEMF_PUBLIC);
+	macboot = AllocVec(MB_HEAD, MEMF_PUBLIC);
 	if (!macboot) { Close(fh); return -1; }
-	macboot_len = (u32)n;
-	n = Read(fh, macboot, macboot_len);
+	blocks = (u32)n / 512;
+	n = Read(fh, macboot, MB_HEAD);
 	Close(fh);
-	if ((u32)n != macboot_len || macboot_len < 64 * 512) return -1;
+	if (n != MB_HEAD || read_runs(macboot + 512 * MB_TABLE, blocks)) return -1;
 	macboot_nmap = be32(macboot + 512 + 4);
 	return macboot_nmap >= 1 && macboot_nmap < 63 ? 0 : -1;
 }
 
-
 /* first block of the AmigaDOS partitions: the first 2048-block (1 MB) boundary after the Mac part */
-static u32 first_block(void) { return (macboot_len / 512 + 2047) / 2048 * 2048; }
+static u32 first_block(void) { return (macboot_blocks + 2047) / 2048 * 2048; }
 
 static int write_blocks(u32 lba, const u8 *buf, u32 bytes)
 {
@@ -365,11 +389,14 @@ static int write_blocks(u32 lba, const u8 *buf, u32 bytes)
 
 /* the Mac part with the partition map grown by one AOS31_FFS entry per system (Inside Macintosh: Devices,
  * "Partition Map Entry": pmSig 'PM', pmMapBlkCnt +4, pmPyPartStart +8, pmPartBlkCnt +12, pmPartName +16,
- * pmParType +48, pmDataCnt +84, pmPartStatus +88); the driver descriptor map's sbBlkCount (+4) = the disk */
+ * pmParType +48, pmDataCnt +84, pmPartStatus +88); the driver descriptor map's sbBlkCount (+4) = the disk. The
+ * file's rest goes through a buffer of its own, MB_HEAD bytes at a time, with zeros for the runs left out: macboot
+ * stays as read, for a second Install... after a failure */
 static int partition(struct disk *d)
 {
-	u32 nmap = macboot_nmap, k, at = first_block(), i;
-	int n = 0;
+	u32 nmap = macboot_nmap, k, at = first_block(), i, fh, left, r = 0;
+	u8 *buf;
+	int n = 0, rc = 0, zeros = 0;
 	for (k = 0; k < (u32)nsys; k++) if (sy[k].on) n++;
 	if (nmap + n > 63) return -1;
 	zero(macboot + 512 * (1 + nmap), 512 * (63 - nmap));
@@ -388,7 +415,24 @@ static int partition(struct disk *d)
 		nmap++;
 	}
 	for (i = 1; i <= nmap; i++) pbe32(macboot + 512 * i + 4, nmap);
-	return write_blocks(0, macboot, macboot_len);
+	if (!(buf = AllocVec(MB_HEAD, MEMF_PUBLIC))) return -1;
+	if (!(fh = Open(str[S_MACBOOT], MODE_OLDFILE))) { FreeVec(buf); return -1; }
+	if (write_blocks(0, macboot, MB_HEAD)) rc = -1;
+	Seek(fh, MB_HEAD, OFFSET_BEGINNING);
+	for (at = MB_HEAD / 512; at < macboot_blocks && !rc; at += k) {
+		int out = r < nrun && at >= run[r].first;
+		left = (out ? run[r].first + run[r].blocks : r < nrun ? run[r].first : macboot_blocks) - at;
+		k = left < MB_HEAD / 512 ? left : MB_HEAD / 512;
+		if (out) {
+			if (!zeros) zero(buf, MB_HEAD);
+			if (k == left) r++;
+		} else if (Read(fh, buf, k * 512) != (s32)(k * 512)) rc = -1;
+		zeros = out;
+		if (!rc && write_blocks(at, buf, k * 512)) rc = -1;
+	}
+	FreeVec(buf);
+	Close(fh);
+	return rc;
 }
 
 /* INSTn: on blocks [start, start + count) of unit id; DosEnvec as cart/scsi.c mount_part1: cylinders of

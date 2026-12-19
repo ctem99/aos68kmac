@@ -59,7 +59,7 @@ Probe sets:
 | `SNAPSHOT` | levels 1 and 2 as recorded on the boot disk, then SYSTEM, SOFTWARE, CART, CPU, REGS ALL, TIMERS, ADB, SCSI, DAYNA and FLOPPY (no motor); also written to Snapshot.txt on the HFS partition ("Machine reports") | Snapshot.txt on the boot disk |
 | `PROFILE [ALWAYS\|KEY] [WRITE]` | when stage 2 collects the Mac profile: at every Mac startup or with P held | `WRITE`: the report table's flag |
 | `VALIDATE [WRITE] [KEYS=n] [POWEROFF] [PENDING]` | the Full Check's AmigaOS part ("Full check"): one PASS / FAIL / CHECK line per item with the measured value and the expected range, into S:Probe/Validate.txt and slot 1 of Full check.txt; the Mac part appended as recorded | `WRITE`: the scratch area; `POWEROFF`: switches the Mac off |
-| `SPEED [TICK] [WRITES] [RENDER] [MACCARD] [SCSI] [PAULA] [WORKBENCH] [VBR0] [FORMS] [BLITTER] [CPU] [UNIT=id] [ICON=x,y] [WRITE] [FORCE]` | the costs of the extension's chip set emulation and of the Mac drivers, the write forms, the blitter, exceptions, flushes and VIA accesses ("Speed set"), into S:Probe/Speed.txt | screens and windows opened and closed; Paula level set per measurement and restored; caches off for some measurements and restored; the write forms' cells and page 0's vectors 252-255 written and restored; `WRITE`: SCSI writes to unit `UNIT=`; `FORCE`: the write forms a real 68040 has not run; VBR 0 last |
+| `SPEED [TICK] [WRITES] [RENDER] [MACCARD] [SCSI] [PAULA] [WORKBENCH] [VBR0] [FORMS] [BLITTER] [CPU] [MACMODE] [UNIT=id] [ICON=x,y] [WRITE] [FORCE]` | the costs of the extension's chip set emulation and of the Mac drivers, the write forms, the blitter, exceptions, flushes and VIA accesses ("Speed set"), into S:Probe/Speed.txt | screens and windows opened and closed; Paula level set per measurement and restored; caches off for some measurements and restored; the write forms' cells and page 0's vectors 252-255 written and restored; `WRITE`: SCSI writes to unit `UNIT=`; `FORCE`: the write forms a real 68040 has not run; VBR 0 last |
 | `DAFB` | the DAFB and Swatch registers as found, decoded; the current line; the three Swatch interrupts (assertion, clear address, period); colour registers, page mode and the block write map on a saved VRAM area; VRAM timing with page mode off and on; the CLUT read, compared and written back without NOP ("DAFB set") | at IPL 7, each part put back: VRAM test area, colour registers, page mode, block write, interrupt mask, cursor and animation lines; CLUT rewritten with the values read, only when they are the palette in use |
 | `DISPLAY50 [SECS=n]` | the opt-in 50 Hz trial: 512 active lines at 50 Hz with the running line timing, into S:Probe/Display50.txt ("DAFB set"); not part of ALL | Swatch VHLINE, VSYNC, VFP, VFPEQ; put back at once when the frame period does not become 20 ms, else after n seconds (10) unless Return confirms; a confirmed timing stays until the next restart |
 | `PDMA [UNIT=id] [SIZE=KB] [WRITE]` | the blind transfers of macscsi.device against polled reads ("PDMA, EASC and NMI sets"): SIZE KB (2048) read in commands of 1-128 blocks over the whole drive (the boot disk, or `UNIT=`: a disk, CD-ROM or optical drive of 512, 1024 or 2048-byte blocks), each polled, blind into a long-aligned buffer and into one at 2 mod 4, compared; READ(10) past the last block, TEST UNIT READY and a compared read after it; with `WRITE` also a WRITE(10) past the end and patterns written to the scratch area (long and word moves in turn, SIZE KB at least two passes), read back polled and blind, compared; KB/s and the longest command per kind | `WRITE`: the scratch area |
@@ -112,7 +112,11 @@ mode) with its unchanged frame and parts, a redrawn row and a full frame, then t
 screen drawn each frame by a merge chunky-to-planar routine of the probe's: the renderer's time per render and the
 routine's call, with the extension's c2p shortcut, diag.h D_FN_C2P and docs/cartridge.md "c2p shortcut", and
 without; the line "c2p shortcut, Mac screen" gives the Mac screen's rows that equal those the program's own c2p gave
-for the same pictures, the planes holding a third one meanwhile); on the lores screen
+for the same pictures, the planes holding a third one meanwhile), last a full frame of a programmed beam the size of
+Multiscan's 640 x 480 (2 hires planes on a 525-line beam the probe sets itself, BPLCON2 changed each frame: the
+renderer's lines past 311); the part MACMODE: the modes of the Mac screen's size that the monitor driver MacChipset adds
+(cartridge.md "The Mac display's own monitor driver"; without it "Not measured"), 256 colours and HAM8, an unchanged frame, a
+redrawn row and a full frame (by the renders, as one can take several frames of the beam); on the lores screen
 also a full frame with the extension's MOVE16 cell set (diag.h D_MOVE16: rows copied and filled by longs instead of
 MOVE16 lines, for the comparison of both), Mac.card
 fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB and 512 bytes, the
@@ -335,7 +339,7 @@ Reading the files:
 
 `<image>`: out/HD00_512.hda after a qemu run, or the BlueSCSI image file (HD00_512.hda) from the SD
 card. `--probe` reads the AOS31_FFS partition of a single image (`make single`) or an AmigaOS volume image (.hdf)
-through xdftool (env XDFTOOL) and needs no report table. hfsutils: `dd if=<image> of=hfs.img bs=512 skip=96 count=8192`, `hmount hfs.img`,
+through xdftool (env XDFTOOL) and needs no report table. hfsutils: `dd if=<image> of=hfs.img bs=512 skip=96 count=49152`, `hmount hfs.img`,
 `hcopy -t ":Mac profile.txt" -`. On a Mac: the files on the HFS volume of the boot disk.
 
 Floppy research. An AmigaDOS track is MFM at 250 kbit/s on a drive turning at 300 rpm: 6250 MFM

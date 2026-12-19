@@ -1,9 +1,13 @@
 | Filesystem handler for Mac and CD volumes: entry and the pieces C cannot express.
 | The file is one hunk; dos.library starts the handler process at its first byte (mount entry with
-| GlobVec = -1: no BCPL environment, the startup packet waits at the process's message port).
+| GlobVec = -1: no BCPL environment, the startup packet waits at the process's message port). As a
+| module of the boot disk (cart/bootmenu/bm_calls.h BMOD_MACFS; drives/drives.c MacNode) the hunk
+| itself is the segment: its first long is the BPTR to the next segment (none), and the process starts
+| behind it. As code the zero long is "ori.b #0,d0".
 	.section .text.entry,"ax"
 	.globl	_start
 _start:
+	.long	0
 	movem.l	%d2-%d7/%a2-%a6,-(%sp)
 	jsr	handler_entry
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6

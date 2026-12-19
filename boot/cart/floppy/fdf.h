@@ -1,6 +1,6 @@
-/* Files on the boot partitions before DOS runs, for the cartridge (adffile.c: the partitions, load,
- * write back) and the Early Startup Control's file picker (cart/bootmenu/bootmenu.c; the search,
- * adfsearch.c, is built into the menu module and reaches adffile.c through the call table,
+/* Files on the boot partitions before DOS runs, for the cartridge (adffile.c: the partitions, write
+ * back, the save states' slot files) and the Early Startup Control's file picker (cart/bootmenu/bootmenu.c; the
+ * search and the load, adfsearch.c, are built into the menu module and reach adffile.c through the call table,
  * bm_calls.h): AmigaDOS (OFS or FFS) on the boot partition, HFS on the Mac's boot partition. Plain C
  * types: both sides include it. The list memory is the caller's. */
 #ifndef FDF_H
@@ -16,6 +16,8 @@ struct fdfile {
 enum { FDF_DONE, FDF_STOP_TIME, FDF_STOP_READS, FDF_STOP_FULL };
 #define FDF_READS 50000            /* block reads of one search */
 #define FDF_SECS  10               /* seconds of one search */
+#define FDF_SUB    1               /* fdf_search sub: with the drawer's subdrawers */
+#define FDF_ANYEXT 2               /* HFS files in more than 3 extents as well (their ext: the first 3) */
 /* the partitions as adffile.c found them last (fdf_ffs_part, fdf_hfs_part) */
 struct fdf_parts {
 	int          ffs_id, ffs_intl;     /* AmigaDOS: macscsi.device unit, international mode */
@@ -38,17 +40,13 @@ static inline unsigned int fdf_bw(const unsigned char *p) { return ((unsigned in
 static inline unsigned int fdf_bl(const unsigned char *p) { return fdf_be(p, 0); }
 
 /* adfsearch.c (menu module): the files that pass test: on the whole partitions (path 0) or in the
- * drawer path (names with "/" between, from the root; "" = the root; sub: with its subdrawers); at
+ * drawer path (names with "/" between, from the root; "" = the root; sub: FDF_SUB, FDF_ANYEXT); at
  * most max in list, FDF_SECS and FDF_READS; progress(found) every 32 block reads; number found */
 int  fdf_search(const char *path, int sub, int (*test)(const char *name, int n, unsigned int size),
                 struct fdfile *list, int max, void (*progress)(int found));
 int  fdf_stopped(void);                                  /* why the last search ended: FDF_* */
 const char *fdf_volume(const struct fdfile *f);          /* "DH0:" (the boot partition's name) or "Mac:" */
-/* adffile.c: the blocks of file f in file order (partition-relative 512-byte blocks) to fn(index,
- * block), with the partition's macscsi.device unit and first block, for block I/O on the file in
- * place; AmigaDOS FFS and HFS files (OFS data blocks carry headers); 0 = done */
-int  fdf_blocks(const struct fdfile *f, int (*fn)(unsigned int i, unsigned int blk, void *arg), void *arg,
-                int *unit, unsigned int *start);
-int  fdf_load(int u, const struct fdfile *f, int wp);   /* an ADF file (901120 bytes) into drive u; 0 = done */
+int  fdf_load(int u, const struct fdfile *f, int wp);   /* adfsearch.c: an ADF file (901120 bytes) into drive u; 0 = done */
+const unsigned char *fdf_state(unsigned int n, unsigned int *loc);   /* adffile.c: a save state's slot file, at a tick (sav.c) */
 int  fdf_writeback(int u);                               /* drive u's modified disk back into its file */
 #endif

@@ -66,15 +66,15 @@ Before DOS runs there is no filesystem, so an image reaches the drives in one of
   with or without Subdirectories. A search ends after 10 seconds, 50000 block reads or 500 files and
   the page says so ("choose a Folder"). The search choice stays across ColdReboot and Save writes it
   into the settings block (bootcfg.h). The partitions are read without DOS: the cartridge finds them
-  and reads and writes files (cart/floppy/adffile.c: the AmigaDOS root block; the HFS master directory
-  block; an HFS file in at most 3 extents), the menu's module walks them for the search (cart/floppy/
-  adfsearch.c, built into it: hash tables and drawers; the HFS catalog's leaf nodes). The picker (FilePick in cart/bootmenu/bootmenu.c) takes a
+  and writes files back (cart/floppy/adffile.c: the AmigaDOS root block; the HFS master directory
+  block; an ADF file on HFS in at most 3 extents), the menu's module walks them for the search and loads the file chosen (cart/floppy/
+  adfsearch.c, built into it: hash tables and drawers; the HFS catalog's leaf nodes, the catalog file in
+  any number of extents, drives/hfscat.h; a file in more than 3 extents is not listed). The picker (FilePick in cart/bootmenu/bootmenu.c) takes a
   title, a default folder and a file test, so that other file lists can use it. Write Protected. A disk
   from a file that was written to goes back into its file in place (the same blocks): on HFS whenever
   it leaves the drive, on FFS while DOS does not run (Floppy Options, the next start after a
   ColdReboot); afterwards C:Floppy writes it back through DOS (its name is the DOS path, for
-  example DH0:Floppies/game.adf). OFS files are read only. fdf_blocks() gives a file's block list in file
-  order for block I/O on files in place.
+  example DH0:Floppies/game.adf). OFS files are read only.
 - The disks in the drives stay across a ColdReboot (Floppy ... BOOT, Early Startup Control Boot,
   Ctrl-Amiga-Amiga): a record in the handoff page ($F7F400, zeroed by the loader at every Mac
   startup) keeps each drive's image buffer, which the next start leaves out of exec's memory. Images

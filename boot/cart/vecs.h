@@ -64,7 +64,7 @@ int aga_setcol(u32 *pal, u32 n, u16 v, u16 bplcon3, u16 bplcon2);
 extern u8 spr_arm;                  /* sprites armed by CPU writes (chip.c custom_write) */
 extern u16 spr_clx;                 /* collisions of the frame being rendered (CLXDAT bits) */
 extern u16 *spr_sv;                 /* the sprites' line, in exec memory (vecs.c rnd_alloc) */
-void spr_frame(const u16 *r, int wb);
+void spr_frame(const u16 *r, int wb, int dbl);
 void spr_move(u16 reg, u16 v);
 int spr_dma(int y, int on);
 extern int spr_dnx, spr_dm, spr_don;   /* spr_dma: up to line spr_dnx (DMA on as spr_don) the armed sprites stay spr_dm */
@@ -166,8 +166,11 @@ void c2p_rec(struct rc_c2p *c);                  /* vecs.c: a record's c2p routi
  * cells, in a table per file (sv_vecs, sv_paula; sav.c sv_chip) ending with id 0; SVF_LIVE: it changes with time alone */
 struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
 #define SVF_LIVE 1
+#define SVF_PTR  2                               /* at: the address of a pointer to it */
 extern const struct sv_ent sv_vecs[], sv_paula[];
-extern volatile u8 sav_req;                      /* adb.c: the save key */
+void paula_mem(u16 *q);                          /* paula.c: the manual-mode word queues' memory (vecs.c rnd_alloc) */
+extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the load key, + 16 * file slot */
+void sav_c2p(void), sav_follow(void);            /* vecs.c: before a save or load; after a load's cells */
 void sav_base(void), sav_end(void);              /* vbr.c: the takeover, the return */
 void sav_hold(u32 task), sav_drop(u32 task);    /* vbr.c: WHDLoad's start and end (its task) */
 void own_add(u32 lo, u32 size);                  /* vecs.c exec_alloc: exec memory the cartridge keeps, in no state */

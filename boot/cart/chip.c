@@ -178,7 +178,7 @@ static __attribute__((noinline)) void blit_gen(u16 con0, u16 con1, int h, int w,
 	u32 apt = CRL(0x050), bpt = CRL(0x04C), cpt = CRL(0x048), dpt = CRL(0x054), dstp = 0;
 	s16 amod = (s16)CR(0x064), bmod = (s16)CR(0x062), cmod = (s16)CR(0x060), dmod = (s16)CR(0x066);
 	u16 afwm = CR(0x044), alwm = CR(0x046), adat = CR(0x074), bdat = CR(0x072), cdat = CR(0x070);
-	int ash = con0 >> 12, bsh = con1 >> 12, desc = con1 & 2, fill = con1 & 0x18, ife = (con1 & 0x08) ? 2 : 0;
+	int ash = con0 >> 12, bsh = con1 >> 12, desc = con1 & 2, fill = con1 & 0x18, ife = (con1 & 0x18) == 0x08 ? 2 : 0;    /* both: exclusive */
 	int usea = con0 & 0x800, useb = con0 & 0x400, usec = con0 & 0x200, used = con0 & 0x100;
 	int inc = desc ? -2 : 2, x, y, dodst = 0, zero = 1;
 	u8 mt = (u8)con0;
@@ -223,23 +223,14 @@ static __attribute__((noinline)) void blit_gen(u16 con0, u16 con1, int h, int w,
 }
 
 /* Fast path for plain copies (analysis/possibilities.md CN1): D = A (minterm $F0, A on, no A shift, both A masks
- * $FFFF) or D = B (minterm $CC, B on, no B shift), D on, no line mode, no fill, ascending or descending. The other
- * minterm's channels do not reach D: a channel that is on but unused only moves its pointer (its reads change
- * nothing). Taken only where the result is the general loop's, which writes D one word late (the read of word k
- * comes after the writes of words 0 to k-2), as these copies show it:
- * - every address of the source and D lies in chip RAM with CHIP() the identity over the range (pointers and
- *   modulos even, nothing below or above the chip RAM window), and D not in page 0 (write protected while VBR is
- *   0: vbr.c vbr_guard_low), so the addresses are the general loop's;
- * - the source and D ranges apart: no read sees a write, and the writes go in the general loop's order;
- * - or overlapping with the same modulo, not negative (each row starts above the last word of the one before in
- *   the blit's direction: the addresses run one way), and D behind the source in the blit's direction (ascending:
- *   D at or below the source; descending: at or above): a word is read before the write that lands on it, in the
- *   general loop and in a copy that runs the same way (rows in order, a row upward or, descending, downward).
- * The rows go by MOVE16 lines (boot/move16.h m16_copy: rows of 48 bytes or more, source and D the same distance
- * from a 16-byte line) or longs. BZERO: the source rows are looked at until the first word that is not 0. The pointer
+ * $FFFF) or D = B (minterm $CC, B on, no B shift), D on, no line mode, no fill, ascending or descending, where
+ * fast_plan's conditions hold (below). The other minterm's channels do not reach D: a channel that is on but unused only
+ * moves its pointer (its reads change nothing). The rows in order, each by MOVE16 lines (boot/move16.h m16_copy: rows of
+ * 48 bytes or more, source and D the same distance from a 16-byte line) or longs, upward, or downward when D's row
+ * begins inside the source's. BZERO: the source rows are looked at until the first word that is not 0. The pointer
  * cells, BZERO, the dirty range and macser_rx every 32 rows as the general loop (blit_gen).
  * D-only blits (A, B and C off, D on: clears and fills; no line mode, no fill mode) take fill_plan and fill_run. */
-struct fplan { u32 s, d, n, dl, dh; s32 sts, std; int h, down, fill, xl, xr; s32 x1, xw; u16 e[5]; };
+struct fplan { u32 s, d, n, dl, dh; s32 sts, std; int h, down, fill, xl, xr; s32 x1, xw; u16 e[5], con0, con1; int w; };
 
 /* extent of a channel's words relative to its first word: rows of w words st bytes apart */
 static void ch_ext(s32 st, int h, int w, int desc, s32 *lo, s32 *hi)
@@ -291,46 +282,159 @@ static __attribute__((noinline, optimize("Os"))) int fill_plan(u16 con0, u16 con
 	return 1;
 }
 
-static int fast_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct bres *o)
+/* Every other blit in longs (fast_plan, long_run): shifts, masks, any minterm, descending area fills. The stages are
+ * the blitter's own, as Minimig-AGA_MiSTer 375e344 has them in Verilog, on 32 bits in place of 16:
+ * - A and B shifted against the word before (rtl/agnus_blitter_barrelshifter.v), here by a rotate: r = the long rotated by
+ *   the shift, the shifted long = r where m is 1, the r before it where m is 0, upward (right shift) and
+ *   descending (left shift) alike. The first and last words of A are masked before the shift; the r before a
+ *   row's first is the last of the row before (BLTAOLD, masked; 0 at the blit's start);
+ * - the minterm (agnus_blitter_minterm.v) as the sum modulo 2 of its products: D = g0 ^ (A & g1), g = k0 ^ (B & k1) ^
+ *   (C & (k2 ^ (B & k3))), each k a long of all zeros or ones; the cookie cut $CA from A, B, C has its own loop;
+ * - the fill (agnus_blitter_fill.v) is a carry chain, carry[j] = carry[j-1] ^ in[j]: the exclusive or of all bits
+ *   from bit 0 up to j, five shifts and exclusive ors for a long; inclusive: the result or the input.
+ * The longs of a row go in the blit's direction. With an odd width the last one has a word that is not the blit's: it
+ * is put back in D after the row (the blit runs at IPL 7), and the r carried on is turned by a word.
+ * Taken, as the plain copies, only where the result is the general loop's, which writes D one word late (the read of
+ * word k comes after the writes of words 0 to k-2):
+ * - pointers and modulos even, every range in chip RAM with CHIP() the identity, a word to spare on both sides, D
+ *   not in page 0 (write protected while VBR is 0: vbr.c vbr_guard_low);
+ * - each channel read apart from D, or with D's modulo, not negative, and D behind it or the same in the blit's
+ *   direction: the addresses run one way, and a word is read before the write that lands on it;
+ * - no fill upward: the chain runs down the words there;
+ * - 12 words or more, but for copies: below that the general loop is done before this one has begun. */
+static __attribute__((noinline, optimize("Os"))) int long_chan(u32 ptr, s32 mod, int w, const struct fplan *p)
 {
-	u8 mt = (u8)con0;
-	int desc = con1 & 2;
-	u32 sp, dp, lim = chip_mask + 2;
-	s32 smod, dmod, sts, std, inc = desc ? -2 : 2, sl, sh, dl, dh, s, d, am, bm, cm;
-	if (!(con0 & 0xE00)) return fill_plan(con0, con1, h, w, p, o);                  /* D only */
-	if (mt == 0xF0) {
-		if (!(con0 & 0x800) || (con0 & 0xF000) || CRL(0x044) != 0xFFFFFFFFu) return 0;
-		sp = CRL(0x050); smod = (s16)CR(0x064);
-	} else if (mt == 0xCC) {
-		if (!(con0 & 0x400) || (con1 & 0xF000)) return 0;
-		sp = CRL(0x04C); smod = (s16)CR(0x062);
-	} else return 0;
-	if ((con1 & 0x19) || !(con0 & 0x100)) return 0;                 /* line mode, fill, no D */
-	dp = CRL(0x054); dmod = (s16)CR(0x066);
-	if ((sp | dp | (u32)smod | (u32)dmod) & 1) return 0;
-	sts = desc ? -(2 * w + smod) : 2 * w + smod;
-	std = desc ? -(2 * w + dmod) : 2 * w + dmod;
-	ch_ext(sts, h, w, desc, &sl, &sh);
-	ch_ext(std, h, w, desc, &dl, &dh);
-	s = (s32)(sp & chip_mask); d = (s32)(dp & chip_mask);
-	if (s + sl < 0 || (u32)(s + sh) + 2 > lim || d + dl < 0x1000 || (u32)(d + dh) + 2 > lim) return 0;
-	p->down = 0; p->fill = 0;
-	if (s + sh + 2 > d + dl && d + dh + 2 > s + sl) {                /* the ranges overlap */
-		if (smod != dmod || smod < 0 || (desc ? d < s : d > s)) return 0;
-		p->down = desc;
+	int desc = p->down;
+	s32 lo, hi, s = (s32)(ptr & chip_mask);
+	if ((ptr | (u32)mod) & 1) return 0;
+	ch_ext(desc ? -(2 * w + mod) : 2 * w + mod, p->h, w, desc, &lo, &hi);
+	if (s + lo < 2 || (u32)(s + hi) + 4 > chip_mask + 2) return 0;
+	if ((u32)(s + hi) + 2 <= p->dl || (u32)(s + lo) >= p->dh) return 1;          /* apart */
+	return mod == p->xw && mod >= 0 && (desc ? (u32)s <= p->d : (u32)s >= p->d);
+}
+
+static __attribute__((noinline, optimize("Os"))) int fast_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct bres *o)
+{
+	static const u8 ptr[4] = { 0x50, 0x4C, 0x48, 0x54 }, mod[4] = { 0x64, 0x62, 0x60, 0x66 };   /* A, B, C, D */
+	int desc = con1 & 2, i;
+	u32 dp = CRL(0x054);
+	if (!(con0 & 0xE00) && fill_plan(con0, con1, h, w, p, o)) return 1;             /* D only */
+	if ((con1 & 1) || ((con1 & 0x18) && !desc) || (w * h < 12 && (u8)con0 != 0xF0 && (u8)con0 != 0xCC)) return 0;
+	p->fill = 2; p->con0 = con0; p->con1 = con1; p->h = h; p->w = w; p->down = desc;
+	p->d = dp & chip_mask; p->xw = (s16)CR(0x066); p->dl = p->dh = 0;
+	o->dirty = 0; o->dlo = CHIP(dp); o->dhi = 2;
+	for (i = 3; i >= 0; i--) {
+		s32 m = (s16)CR(mod[i]), st = 2 * w + m;
+		u32 a = CRL(ptr[i]);
+		if (con0 & (0x800 >> i)) {
+			if (!long_chan(a, m, w, p)) return 0;
+			if (i == 3) {
+				s32 lo, hi;
+				ch_ext(desc ? -st : st, h, w, desc, &lo, &hi);
+				p->dl = p->d + (u32)lo; p->dh = p->d + (u32)hi + 2;
+				if (p->dl < 0x1002) return 0;
+				o->dirty = 1; o->dhi = CHIP(dp + (u32)((desc ? 1 - h : h - 1) * st + (w - 1) * (desc ? -2 : 2))) + 2;
+			}
+			a += (u32)((desc ? -h : h) * st);
+		}
+		(&o->apt)[i] = a;
 	}
-	p->s = (u32)(s + (desc ? -2 * (w - 1) : 0)); p->d = (u32)(d + (desc ? -2 * (w - 1) : 0));
-	p->sts = sts; p->std = std; p->n = 2 * (u32)w; p->h = h;
-	p->dl = (u32)(d + dl); p->dh = (u32)(d + dh) + 2;
-	am = desc ? -(2 * w + (s16)CR(0x064)) : 2 * w + (s16)CR(0x064);
-	bm = desc ? -(2 * w + (s16)CR(0x062)) : 2 * w + (s16)CR(0x062);
-	cm = desc ? -(2 * w + (s16)CR(0x060)) : 2 * w + (s16)CR(0x060);
-	o->apt = CRL(0x050) + ((con0 & 0x800) ? (u32)(h * am) : 0);
-	o->bpt = CRL(0x04C) + ((con0 & 0x400) ? (u32)(h * bm) : 0);
-	o->cpt = CRL(0x048) + ((con0 & 0x200) ? (u32)(h * cm) : 0);
-	o->dpt = dp + (u32)(h * std);
-	o->dirty = 1; o->dlo = CHIP(dp); o->dhi = CHIP(dp + (u32)((h - 1) * std + (w - 1) * inc)) + 2;
-	return 1;
+	if (!(con1 & 0x18) && (con0 & 0x100)) {
+		i = (con0 & 0xF8FF) == 0x08F0 && CRL(0x044) == 0xFFFFFFFFu ? 0 : (con0 & 0x4FF) == 0x4CC && !(con1 >> 12) ? 1 : -1;
+		if (i >= 0) {                                                            /* a copy of A or of B */
+			s32 sm = (s16)CR(mod[i]), b = desc ? 2 * (w - 1) : 0;
+			p->fill = 0; p->n = 2 * (u32)w;
+			p->s = (CRL(ptr[i]) & chip_mask) - (u32)b; p->d -= (u32)b;
+			p->sts = desc ? -(2 * w + sm) : 2 * w + sm; p->std = desc ? -(2 * w + p->xw) : 2 * w + p->xw;
+			p->down = p->d > p->s && p->d < p->s + p->n;
+			return 1;
+		}
+	}
+	return w * h >= 12;
+}
+
+#define ROR32(v, n) __asm__("ror.l %1,%0" : "+d"(v) : "d"(n) : "cc")
+static __attribute__((noinline, optimize("Os", "no-auto-inc-dec"))) void long_run(const struct fplan *p, struct bres *o)
+{
+	u16 con0 = p->con0, con1 = p->con1;
+	int desc = con1 & 2, w = p->w, y = p->h, od = w & 1, n = (w + 1) >> 1, i, ss = desc ? -4 : 4;
+	u32 ash = con0 >> 12, bsh = con1 >> 12, am = desc ? ~0u << ash : ~0u >> ash, bm = desc ? ~0u << bsh : ~0u >> bsh;
+	u32 as = CHIP(CRL(0x050)), bs = CHIP(CRL(0x04C)), cs = CHIP(CRL(0x048)), ds = CHIP(CRL(0x054));
+	s32 sa = (s16)CR(0x064), sb = (s16)CR(0x062), sc = (s16)CR(0x060), sd = (s16)CR(0x066);
+	u32 mf, ml, vm = 0xFFFFFFFFu, pra = 0, prb = 0, z = 0, g = 0, gd = 0;
+	s32 rw = 2 * (w + od);                                        /* the bytes the longs of a row move on */
+	mf = CR(0x044); ml = CR(0x046);
+	if (desc) {
+		mf |= 0xFFFF0000u; ml = ml << 16 | 0xFFFF;
+		if (od) { ml >>= 16; vm = 0xFFFF; }
+		as -= 2; bs -= 2; cs -= 2; ds -= 2; sa = -sa; sb = -sb; sc = -sc; sd = -sd; rw = -rw; ash = 32 - ash; bsh = 32 - bsh;
+	} else {
+		mf = mf << 16 | 0xFFFF; ml |= 0xFFFF0000u;
+		if (od) { ml <<= 16; vm = 0xFFFF0000u; }
+	}
+	if (od) { i = desc ? 2 : -2; sa += i; sb += i; sc += i; sd += i; gd = (u32)(desc ? rw + 4 : rw - 2); }
+	if ((con0 & 0xFFF) == 0xFCA && !(con1 & 0x18) && ash == bsh)
+		do {
+			u32 mk = mf, r = 0, e = ds + gd;
+			if (od) g = *(volatile u16 *)e;
+			i = n;
+			do {
+				u32 a, b = *(volatile u32 *)bs, c, t;
+				if (!--i) mk &= ml;
+				a = *(volatile u32 *)as & mk; mk = ~0u;
+				z |= r;
+				ROR32(a, ash); ROR32(b, ash);
+				t = ((a ^ pra) & am) ^ pra; pra = a;
+				r = ((b ^ prb) & am) ^ prb; prb = b;
+				c = *(volatile u32 *)cs;
+				r = ((r ^ c) & t) ^ c;
+				*(volatile u32 *)ds = r;
+				as += (u32)ss; bs += (u32)ss; cs += (u32)ss; ds += (u32)ss;
+			} while (i);
+			z |= r & vm;
+			if (od) { *(volatile u16 *)e = (u16)g; pra = pra << 16 | pra >> 16; prb = prb << 16 | prb >> 16; }
+			as += (u32)sa; bs += (u32)sb; cs += (u32)sc; ds += (u32)sd;
+			if (!(--y & 31) && macser_rx) macser_rx();
+		} while (y);
+	else {
+		u32 k[8], m = con0 & 0xFF, a = CR(0x074) * 0x10001u, b, c = CR(0x070) * 0x10001u, bc;
+		m ^= (m & 0x55) << 1; m ^= (m & 0x33) << 2; m ^= (m & 0x0F) << 4;     /* minterm -> products */
+		for (i = 0; i < 8; i++, m >>= 1) k[i] = -(m & 1);                         /* 1, C, B, BC, A, AC, AB, ABC */
+		bc = (desc ? (u16)(CR(0x072) << (con1 >> 12)) : (u32)(CR(0x072) >> (con1 >> 12))) * 0x10001u;
+		do {
+			u32 mk = mf, r = 0, e = ds + gd, fc = (con1 & 4) ? ~0u : 0;
+			if (od && (con0 & 0x100)) g = *(volatile u16 *)e;
+			i = n;
+			do {
+				u32 x, t;
+				if (!--i) mk &= ml;
+				if (con0 & 0x800) { a = *(volatile u32 *)as; as += (u32)ss; }
+				x = a & mk; mk = ~0u;
+				z |= r;
+				ROR32(x, ash);
+				t = ((x ^ pra) & am) ^ pra; pra = x;
+				b = bc;
+				if (con0 & 0x400) { x = *(volatile u32 *)bs; bs += (u32)ss; ROR32(x, bsh); b = ((x ^ prb) & bm) ^ prb; prb = x; }
+				if (con0 & 0x200) { c = *(volatile u32 *)cs; cs += (u32)ss; }
+				r = k[0] ^ (b & k[2]) ^ (c & (k[1] ^ (b & k[3]))) ^ (t & (k[4] ^ (b & k[6]) ^ (c & (k[5] ^ (b & k[7])))));
+				if (con1 & 0x18) {
+					x = r;
+					x ^= x << 1; x ^= x << 2; x ^= x << 4; x ^= x << 8; x ^= x << 16;
+					x ^= fc; fc = (u32)((s32)x >> 31);
+					r = (con1 & 0x10) ? x : x | r;
+				}
+				if (con0 & 0x100) { *(volatile u32 *)ds = r; ds += (u32)ss; }
+			} while (i);
+			z |= r & vm;
+			if (od) { if (con0 & 0x100) *(volatile u16 *)e = (u16)g; pra = pra << 16 | pra >> 16; prb = prb << 16 | prb >> 16; }
+			if (con0 & 0x800) as += (u32)sa;
+			if (con0 & 0x400) bs += (u32)sb;
+			if (con0 & 0x200) cs += (u32)sc;
+			if (con0 & 0x100) ds += (u32)sd;
+			if (!(--y & 31) && macser_rx) macser_rx();
+		} while (y);
+	}
+	o->zero = !z;
 }
 
 /* a row of n bytes (even) from s to d, upward (d below s or the two apart) or downward (d above s) */
@@ -397,6 +501,7 @@ static void fast_run(const struct fplan *p, struct bres *o)
 {
 	u32 s = p->s, d = p->d, n = p->n;
 	int y, zero = 1;
+	if (p->fill == 2) { long_run(p, o); return; }
 	if (p->fill) { fill_run(p); return; }
 	for (y = 0; y < p->h; y++, s += (u32)p->sts, d += (u32)p->std) {
 		if (zero && row_nz(s, n)) zero = 0;
@@ -484,15 +589,22 @@ static void blit_line(u16 con0, u16 con1, int len)
 	u16 adat = CR(0x074), bdat = CR(0x072), afwm = CR(0x044), cdat = CR(0x070);
 	int ash = con0 >> 12, bsh = con1 >> 12, sign = (con1 & 0x40) != 0, sing = con1 & 2, onedot = 0, i;
 	int usec = con0 & 0x200;
-	u8 mt = (u8)con0;
 	u32 lo = cpt, hi = cpt;
+	u16 lq[2][4];                 /* the minterm for a B bit of 0 and of 1: D = A ? q[2] ^ (C & q[3]) : q[0] ^ (C & q[1]) */
+	for (i = 0; i < 8; i++) {
+		u16 *q = &lq[i >> 1 & 1][(i >> 2) * 2], v = (con0 >> i & 1) ? 0xffff : 0;
+		if (i & 1) q[1] = q[0] ^ v; else q[0] = v;
+	}
 	for (i = 0; i < len; i++) {
-		u16 a = (u16)((adat & afwm) >> ash), b = ((bdat >> bsh) & 1) ? 0xffff : 0, d;
+		u16 a = (u16)((adat & afwm) >> ash), d;
+		const u16 *q = lq[(bdat >> bsh) & 1];
 		if (usec) cdat = RD16(cpt);
-		if (sing && onedot) a = 0;
+		d = q[0] ^ (cdat & q[1]);
+		d ^= a & (d ^ q[2] ^ (cdat & q[3]));
+		/* D goes where C was read ("C must be enabled or nothing is drawn"); one dot a line: nothing is written for the
+		 * others of the line (WinUAE blitter.cpp 1232 "bus write access is skipped"; Minimig agnus_blitter.v BLT_L4) */
+		if (usec && !(sing && onedot)) WR16(cpt, d);
 		onedot = 1;
-		d = minterm(a, b, cdat, mt);
-		if (usec) WR16(cpt, d);      /* D goes where C was read ("C must be enabled or nothing is drawn") */
 		if (cpt < lo) lo = cpt;
 		if (cpt > hi) hi = cpt;
 		/* step (UAE 0.8 blitter_line): SUD 0x10, SUL 0x08, AUL 0x04 */
@@ -646,8 +758,11 @@ static int vbr_page(u32 a) { return pte_vbr && (a & 0xFFFFF000) == (u32)vbr_tab;
  * A program that writes page 0 above the vector table ($400-$FFF) while VBR is not 0 uses it as
  * its own memory, often its supervisor stack (Laser Squad: SP $690), where an exception frame that
  * faults while it is stacked halts the CPU: the page is then left writable (low_free) until a
- * program runs on VBR 0 (custom_rmode). WHDLoad swaps the vectors after it has set VBR 0. */
+ * program runs on VBR 0 (custom_rmode). WHDLoad swaps the vectors after it has set VBR 0. The return from the
+ * virtual VBR 0 (low_open) protects it again at the next tick, when WHDLoad has put the system's page 0 back (low_back):
+ * its next start is seen by its writes there on VBR 0, and a tick on an open page 0 went to its handler at $78. */
 static int low_free;
+static u8 low_back;
 static volatile u32 *pte_low;
 static int low_page(u32 a) { return pte_low && a < 0x1000; }
 /* a page below 16 MB with nothing behind it (on the zero page) */
@@ -741,13 +856,15 @@ static void cus_restore(void)
 static int rm_pend;                 /* rmode changed while an instruction was traced: trace_c puts the pages right */
 void custom_rmode(int on)
 {
-	if (on == rmode || !pte_custom) return;
-	rmode = on;
-	if (on && low_free && pte_low && !low_tr && !vbr_virt0) {
+	if ((on == rmode && !low_back) || !pte_custom) return;
+	if ((on ? !vbr_virt0 : low_back) && low_free && pte_low && !low_tr) {
 		vbr_low_enter();                              /* the cartridge's handlers into the guarded cells */
 		low_free = 0;
 		pte_put(pte_low, *pte_low | 4u, 0);
 	}
+	low_back = (u8)(!on && rmode && low_free);
+	if (on == rmode) return;
+	rmode = on;
 	if (!tracing) cus_restore();
 	else rm_pend = 1;
 }

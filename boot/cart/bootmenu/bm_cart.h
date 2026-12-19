@@ -1,6 +1,6 @@
 /* The extension's names for the cartridge sources built into the menu module (cart/diagrun.c,
  * cart/floppy/adfsearch.c; Makefile BMCOBJ): each reaches the extension through the stub's call table
- * (bm_calls.h, version 5), which bootmenu.c's bm_main keeps in bmc. Included after vecs.h. */
+ * (bm_calls.h, version 7), which bootmenu.c's bm_main keeps in bmc. Included after vecs.h. */
 #ifndef BM_CART_H
 #define BM_CART_H
 #include "bm_calls.h"
@@ -13,6 +13,8 @@ extern const struct bm_calls *bmc;
 #define dx_tab        (*(const struct dx_tab *)bmc->dx_tab)
 #define vecs_ram_addr(a)                    bmc->vecs_ram_addr(a)
 #define scsi_diag(i, c, cl, b, l, s)        bmc->scsi_diag(i, c, cl, b, l, s)
+#define fd_insert_from(u, f, n, a, w, s, i) bmc->fd_insert_from(u, f, n, a, w, s, i)
+#define fd_set_place(u, p)                  bmc->fd_set_place(u, p)
 #ifndef RELEASE
 #define puts_(s)      bmc->puts(s)
 #define dec_(v)       bmc->dec(v)

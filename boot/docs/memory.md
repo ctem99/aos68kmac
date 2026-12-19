@@ -199,8 +199,11 @@ RELEASE=1 (nm):
 
 The cartridge's room (cart_room, the build's "bytes free" line): 34,240 bytes, RELEASE=1 88,976 (the
 renderer's tables are in exec memory, cart/vecs.c rnd_alloc; the Hardware Diagnostic and the file
-search are the menu module's, docs/bootmenu.md; the blitter's fast paths, CN1, about 1.7 KB for copies and 1.1 KB for D-only blits; RELEASE=1
-links without the RAM log ring). The room is the idle pages' at run time: they are fast RAM until code takes
+search are the menu module's, docs/bootmenu.md; the blitter's fast paths, CN1, about 1.7 KB for copies and 1.1 KB for D-only blits, and the longs with the copies' planner 1.4 KB more; RELEASE=1
+links without the RAM log ring; 4,352 and 66,560 with the save states' file slots, CN7, after the load of a picked
+ADF file went into the menu module; 4,560 and 66,448 with the save states' load, CN7, which took 224 bytes after Paula's
+manual-mode queues, 2,048 bytes, went to the renderer's tables in exec memory: 2,048 bytes less free fast RAM in every
+image). The room is the idle pages' at run time: they are fast RAM until code takes
 them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.
 
@@ -331,6 +334,45 @@ Found on the way and fixed: the AROS ROM's bound above (AROS saw 2048 KB of a 40
 reference without the collector's growth; auto pressed the mouse button only after stage 2's automatic-mask line,
 which follows the countdown, and in both runs at 4 MB the menu stub (bm_stub.c) looked at the button before it
 arrived (no "[bootmenu] menu module" line): the test presses it during the countdown now, as the other menu tests do.
+
+With 8 MB of chip RAM (tests/run.py --chip 8, 64 MB of RAM, qemu, 2026-12-19; mm_chip_fits: 8 MB of chip RAM and the 2
+MB beside it fit in 64 MB, no test needed 128) the suite passes but for ramfree, which falls short of
+tests/ref/40.063/ram.txt by the same bytes as at the default size (that file is still RAM 6's, 681fd52: rom free fast
+99,992 bytes short at 8 MB, 100,024 at the default size, the other images alike within 32; PLAN.md part "Free fast RAM
+below the ramfree reference" splits that shortfall); against the same build's figures at the default size free fast is
+0 to 32 bytes above what the sizes give. Every boot's layout line reads "chip RAM 8192 KB (exec: 8192 KB)". Free chip
+RAM at the Workbench is 8,370,360 bytes, 8 MB minus the same 18,248; free fast RAM is 6 MB + 1,632 bytes less (the
+M-bit collector: 2,208 bytes against 576). The largest fast block shrinks: the fast RAM below $A00000 is then
+$800000-$8FFFFF beside the block's view at $900000 (memmap.h, low placement; 7 MB with 2 MB of chip RAM), and the
+desktop's fast allocations that no longer fit there come out of the largest block: rom and release 1,295,696 bytes
+less, macfs 1,592,008, bench 312,648, aros 32,840 (ramfree compares it with its reference less at most the chip RAM
+added, tests.md "Test suite").
+The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take 94,520 bytes of fast RAM more
+(ramfree, rom image, 64 MB, 2026-12-19: 194,544 bytes below tests/ref/40.063/ram.txt against 100,024 before): struct rsig
+131,084 bytes against 40,660, and 4,096 for the lines' sprite signatures in struct rtab (cart/vecs.c MAXLN, 1024 lines,
+taken once at the start, so that a beam set later needs no allocation). tests/ref/40.063/ram.txt is as it was.
+DMA above 4 MB (test dmahigh, every run of the suite: -append chipram=8 on the -kernel bench): bench/dmahigh takes 64
+KB chip blocks until one starts at $400000 or above ($402608, after 64 blocks), blits there (a plain copy, a D-only
+fill, an A-shifted A-B-C blit) and reads every D word back as its model, the pointer cells at their end addresses
+($406DD8, $407F68, $408EA0); Paula channel 0 plays a sine from the block by DMA: 1000 Hz (998.6) in every 20 ms window
+of the tone in qemu's WAV output (49 windows, 999 cycles at a low load). A build with the pointers cut to 22 bits
+fails it (every D word still $DEAD, the WAV silent).
+Found on the way and fixed: the 68000 compatibility's rewrite of a hand-built 68000 interrupt frame (cart/m68k.c
+m68k_patch_handler) took chip RAM programs below 2 MB only; its bound is the end of chip RAM now (dmahigh's handler at
+$40C608 rewritten; with the 2 MB bound its RTE ended in an access fault); ramfree's --chip reference for the largest
+fast block (above); log waits whose pattern ended open ("[^\n]*") matched a line half written (blitcheck read "[vecs]
+boot settings (saved on" at a load of 55): they wait for the line's end now. A Paula buffer shorter than the 30 ms the
+channel renders at once shares its end interrupt with the next (cart/paula.c wrap): 1001 interrupts of 32-sample
+buffers took 2.5 s, so dmahigh plays 111 ms buffers. Three tests failed at both sizes and were mended (2026-12-19):
+vram512 (its automatic masks without Agnus, which a block before version 9 gets), pdmafault (the Mac ROM ran into a
+pseudo-DMA stall in its own reads of the CD-ROM: the disc goes in once stage 2 runs), seriallink started from a
+shell's background job (SIGINT is ignored there: serlink_bridge.py is ended with SIGTERM). Failures under host load
+that passed when run again at a lower one: hwtest (VIA2 timer 1 one-shot at a load of 55; the restart after a key
+missed twice at 112), traps (CIA-B TOD on VBR 0 at IPL 7: 0 carries, load 32), sound (933.7 and 976.1 Hz), joystick
+and menu (a key or button missed), speed (SCSI read 512 bytes 15-30 % slow, load 32), dmahigh (819.9 Hz over the whole
+span: the 1000 Hz tone with parts missing; at a load of 89 twice, 689.2 and 580.8 Hz, so it measures the pitch per 20
+ms window now), whdload (Turrican 3 back on the Workbench right after the takeover, no exception logged), sprites
+(phase 3 not reached in time), seriallink (the DaynaPORT not found in time).
 
 The limit counts exec's $C00000 memory first: below the size of that memory the extension sets the
 upper bound of exec's sizing of it to the limit in whole 256 KB blocks, and Chip Only skips the
