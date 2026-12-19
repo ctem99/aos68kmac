@@ -144,6 +144,15 @@ class Volume:
         except FSError:
             return False
 
+    def rename(self, path, new):
+        """xdftool rename <path> <new>: a file or drawer under another name or in another drawer; its date, protection bits
+        and comment stay"""
+        self._as_opened()
+        try:
+            self.vol.rename(FSString(path), FSString(new))
+        except FSError as e:
+            raise VolError('Not renamed: %s (%s)' % (path, _err(e)))
+
     def protection(self, path):
         """the protection bits of a file or drawer (dos/dos.h FIBB_*), None when there is none of that name"""
         node = self._node(path)

@@ -43,7 +43,7 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
   or a drawer (its Picasso96Install drawer or one above it); the files of p96/install.py P96_FILES, rtg.library 40.
   Without it the image has the chip set display only.
 - The copy gets amiga/install.py's ShutDown, Floppy and LoadRecords, cdfs/install.py's MacFileSystem with its back ends MacFileSystem.hfsplus and .iso (CD0, MAC0-MAC3)
-  and with --p96 p96/install.py's Picasso96 2.0 and Mac.card, as mkcd.py add_tools does, without
+  and with --p96 p96/install.py's Picasso96 2.0 and Mac.card, without
   diskimage/install.py. Every date written on it is the volume's last-change date (amivol.py fixed_dates), so the
   same inputs give the same image apart from the HFS boot volume's dates (tests/imgcmp.py).
 - The image: mkimage.build_image, as `make single` makes it; default HD00_512.hda (BlueSCSI: HDxy_512.hda is SCSI ID

@@ -52,7 +52,7 @@ enum {
 	S_WAY, S_WAY_DISK, S_WAY_EXTRAS, S_SYSTEM, S_EXTRASL, S_CHOOSE, S_CHOSEN, S_VOLUME, S_READING, S_ADDING, S_ASK, S_ADDED,
 	S_GADS_ADDED, S_WINEXTRAS, S_USE, S_ALL, S_NONE, S_KB, S_IN, S_NEEDS, S_WITHOUT, S_REASON, S_R_SMALL, S_R_EXTRAS,
 	S_R_NOEXTRA, S_R_FULL, S_R_VOLUME, S_LISTCMD, S_PUTCMD, S_OUT, S_STARTUP, S_COLON, S_XINSTALLED, S_XOPEN, S_XDID, S_XSAME, S_XNOT,
-	S_XNOTE, S_COUNT
+	S_XNOTE, S_HIDDEN, S_BACKDROP, S_COUNT
 };
 static const char *const str[S_COUNT] = {
 	[S_TITLE] = "Install",
@@ -136,6 +136,9 @@ static const char *const str[S_COUNT] = {
 	[S_XSAME] = "No change: ",
 	[S_XNOT] = "Not installed: ",
 	[S_XNOTE] = "Not added: ",
+	/* mkcd.py hide_backdrop */
+	[S_HIDDEN] = "%s:backdrop.install",
+	[S_BACKDROP] = "%s:.backdrop",
 };
 
 /* ---- entry and library calls ---- */
@@ -188,6 +191,8 @@ static void *SysBase, *DOSBase, *IntuitionBase, *GadToolsBase, *GfxBase, *Expans
 #define ColdReboot()        EX(-726, 0, 0, 0, 0)
 #define Open(n, m)          DS(-30, n, m, 0, 0)
 #define DeleteFile(n)       DS(-72, n, 0, 0, 0)
+#define Rename(a, b)        DS(-78, a, b, 0, 0)
+#define IoErr()             (s32)DS(-132, 0, 0, 0, 0)
 #define Lock(n, m)          DS(-84, n, m, 0, 0)
 #define UnLock(l)           DS(-90, l, 0, 0, 0)
 #define Examine(l, f)       (s32)DS(-102, l, f, 0, 0)
@@ -784,6 +789,17 @@ static void scan_volumes(void)
 	me->pr_WindowPtr = window;
 }
 
+/* the file .backdrop of a system copied to dev (the icons that its Workbench shows outside their windows), which has another
+ * name on the CD, so that the install system's Workbench does not show them; a system without one is as it should be */
+static int put_backdrop(const char *dev)
+{
+	char from[32], to[24];
+	u32 a[1] = { (u32)dev };
+	fmt(from, str[S_HIDDEN], a);
+	fmt(to, str[S_BACKDROP], a);
+	return Rename(from, to) || IoErr() == ERROR_OBJECT_NOT_FOUND ? 0 : -1;
+}
+
 /* ---- the two ways ---- */
 static int mounted;                         /* INSTn: names used so far */
 
@@ -826,7 +842,7 @@ static int install(struct disk *d)
 		a[0] = (u32)sy[k].dev; a[1] = (u32)name;
 		fmt(cmd, str[S_COPYCMD], a);
 		rc = run_command(cmd, str[S_NIL]);
-		if (rc < 0 || rc > 5) return fail((int)k, S_R_COPY);
+		if (rc < 0 || rc > 5 || put_backdrop(name)) return fail((int)k, S_R_COPY);
 		if (chosen()) put_extras(name, sy[k].title);
 		else { add_report(sy[k].title); add_report("\n"); }
 		at += sy[k].size_mb * 2048; n++;

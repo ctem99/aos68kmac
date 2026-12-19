@@ -5810,7 +5810,7 @@ VENV_PY = os.path.join(os.path.dirname(XDF), 'python')
 
 def make_cd(args, d, autorun=None, system=None):
     """an install CD of this build (out/) with the test volume, or system (a volume image), as its Workbench 3.1 system
-    and install system; with system the one that mkcd.py made of it is kept as d/system.hdf"""
+    and install system; with system the one that went on the CD is kept as d/system.hdf"""
     os.makedirs(d, exist_ok=True)
     if system: hdf = os.path.join(d, 'wb.hdf'); clone(system, hdf)
     else: hdf = prep_hdf(args, d)
@@ -5963,7 +5963,7 @@ def ex_differ(what, got, want):
 
 
 def ex_clean(d):
-    """a Workbench 3.1 without any addition of the port, made from its six disks (mkcd.py make_wb31 without add_tools), on
+    """a Workbench 3.1 without any addition of the port, made from its six disks (mkcd.py make_wb31), on
     a volume of 16 MB: the test volume of the suite has Picasso96 and more on it already"""
     pre = WB31_PRE or os.path.join(os.path.dirname(sh(['git', '-C', BOOT, 'rev-parse', '--path-format=absolute', '--git-common-dir']).strip()),
                                    'analysis', 'evidence', 'wb31_hdf_install', 'WB31-CLEAN.pre-install.hdf.gz')
@@ -5974,9 +5974,31 @@ def ex_clean(d):
         f = [f for f in os.listdir(WB31_ADFS) if 'rev 40.42' in f and f.endswith('(%s)[!].adf' % n)] if os.path.isdir(WB31_ADFS) else []
         check(len(f) == 1, 'Not found: the disk %s of Workbench 3.1 rev 40.42 in %s (WB31_ADFS)' % (n, WB31_ADFS))
         clone(os.path.join(WB31_ADFS, f[0]), os.path.join(adfs, 'amiga-wb31_%s.adf' % n.lower()))
-    sh([VENV_PY, '-I', '-c', 'import sys; sys.path.insert(0, %r); import mkcd; mkcd.make_wb31(%r, %r, %r, %r, size="16Mi", tools=False)'
+    sh([VENV_PY, '-I', '-c', 'import sys; sys.path.insert(0, %r); import mkcd; mkcd.make_wb31(%r, %r, %r, %r, size="16Mi")'
         % (BOOT, adfs, work, OUT, pre)])
     return os.path.join(work, 'wb31.hdf')
+
+
+def cd_clean(d):
+    """ex_clean's system with a file .backdrop, as ClassicWB has one: on the CD it has another name (mkcd.py hide_backdrop),
+    on the disk its own again (amiga/installer.c put_backdrop). Protection bits 2 (not executable): Workbench 3.1 gives them
+    to the .backdrop of every volume that it finds"""
+    clean = ex_clean(d)
+    ex_change(clean, [['.backdrop', ':System/NoFastMem\n', 2]])
+    return clean
+
+
+def cd_refused(d, clean):
+    """mkcd.py on a system whose S/Startup-Sequence begins as the one of a ClassicWB package that is not set up"""
+    os.makedirs(d, exist_ok=True)
+    hdf, cd = os.path.join(d, 'package.hdf'), os.path.join(d, 'refused.iso')
+    clone(clean, hdf)
+    ex_change(hdf, [['S/Startup-Sequence', ';Install ClassicWB\n;-----------------\n', 0]])
+    r = subprocess.run([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd, '--wb31', hdf, '--systems', 'wb31'],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    check(r.returncode and 'Not set up: Workbench 3.1 is the ClassicWB package' in r.stdout and not os.path.exists(cd),
+          'Not refused: a ClassicWB package that is not set up (exit %d, %s)' % (r.returncode, r.stdout.strip()[-200:]))
+    os.remove(hdf)
 
 
 def ex_disk(path, vols):
@@ -6268,14 +6290,16 @@ def disk_boots(name, d, tgt):
 def t_cdinstall(args, d):
     """the install CD at SCSI ID 3 (2048-byte blocks) with an empty disk at ID 0: the Mac ROM loads the driver
     and the boot blocks from the CD, the install system boots from it and runs Install from S:User-Startup (return
-    codes on SER:). The CD's system is a Workbench 3.1 made from its disks (ex_clean) with what mkcd.py adds. Three CDs:
+    codes on SER:). The CD's system is a Workbench 3.1 made from its disks, with a .backdrop (cd_clean); a ClassicWB package
+    that is not set up is refused by mkcd.py (cd_refused). Three CDs:
     1. DISK=0 SYSTEMS=1 EXTRAS=ALL, after two calls that are refused with 20 (SIZES=2, an extra that is not there); the
        disk's first 32 MB held $A5: its Mac part is block for block that of mkimage.py; its system is the CD's
        with what the extras' host scripts put on it, file by file; the disk alone boots Workbench
     2. EXTRAS=NONE, then TO=INST0: EXTRAS=6, Disk images, which brings CD-ROM and Mac volumes, then EXTRAS=3,12 RESTART with
        extra 3 damaged on the CD: 10 and no restart; these two and extra 12 and nothing else on the system
     3. the form without EXTRAS from a CD whose Mac Boot is damaged: 20, and not a block of the disk written"""
-    clean = ex_clean(d)
+    clean = cd_clean(d)
+    cd_refused(os.path.join(d, 'refused'), clean)
     sub = lambda n: os.path.join(d, n)
 
     def holds(what, tgt, system, keys):
@@ -6308,7 +6332,7 @@ def t_cdinstall(args, d):
         with open(tgt, 'rb') as f: check(f.read(32 << 20) == b'\xa5' * (32 << 20), 'Not left alone: the disk, with a damaged Mac Boot')
     (n, files), few, _ = side_by_side([all_extras, none_then_one, damaged])
     return ('installed from the CD, %d blocks of the Mac part as mkimage.py makes them; the system with all extras (%d files) and with none, then one, the '
-            'one it needs and one beside a failing one (%d files), as the host scripts make it; a damaged Mac Boot refused; Workbench booted from the disk' % (n, files, few))
+            'one it needs and one beside a failing one (%d files), as the host scripts make it, .backdrop among them; a damaged Mac Boot and a package that is not set up refused; Workbench booted from the disk' % (n, files, few))
 
 
 def wait_screen(args, q, d, name, timeout, settle=60, limit=0.01, ks_dir=REF_KS):
@@ -6327,8 +6351,9 @@ def wait_screen(args, q, d, name, timeout, settle=60, limit=0.01, ks_dir=REF_KS)
 
 
 def t_cdgui(args, d):
-    """the install CD at SCSI ID 3 with an empty disk at ID 0, its system a Workbench 3.1 made from its disks (ex_clean)
-    with what mkcd.py adds: Workbench of the install system starts the installer from WBStartup. Its window (the disk,
+    """the install CD at SCSI ID 3 with an empty disk at ID 0, its system a Workbench 3.1 made from its disks, with a
+    .backdrop (cd_clean): Workbench of the install system starts the installer from WBStartup and shows no icon of that
+    .backdrop. Its window (the disk,
     Workbench 3.1, its size, the extras) against tests/ref/cdgui. Size 2 MB is refused, and the disk is as it was. Extras...:
     CD-ROM and Mac volumes and BlueSCSI network taken off the choice, with them the two that need them
     (tests/ref/cdgui_extras). Install... with the disk's answer an error to four writes in the Mac part (as many as
@@ -6338,7 +6363,7 @@ def t_cdgui(args, d):
     boots, and the CD: the install system is chosen in the Early Startup Control's Boot Options (boot_from). The second way, Extras on a system, its window against tests/ref/cdgui_system with WHDLoad settings alone chosen; after
     Install... that extra is in effect, the other files are as they were, and so is all of the disk before the
     partition. Then the disk alone boots Workbench"""
-    clean = ex_clean(d)
+    clean = cd_clean(d)
     cd = make_cd(args, d, system=clean)
     cd_change(cd, *BAD_TOOLS)
     system = os.path.join(d, 'system.hdf')
@@ -6378,6 +6403,7 @@ def t_cdgui(args, d):
         wait_text(q, d, '12 of 12, ', 240)
         wait_text(q, d, 'Ready', 60)
         r = [shot('cdgui', 60)]
+        check(not text_at(Q.read_ppm(os.path.join(d, 'cdgui.ppm')), 'NoFas'), 'Shown on the install system: the icon that the .backdrop of the system on the CD names')
         size('2')
         install('is to be erased.')
         x, y = wait_text(q, d, 'Not installed: Workbench 3.1 (Size below ', 60)
@@ -6400,7 +6426,7 @@ def t_cdgui(args, d):
         time.sleep(5)                          # the FFS writes its buffers back
         no_bad(q)
     vol = first_volume(tgt, os.path.join(d, 'volume.hdf'))
-    ex_host(system, [k for k in EX_KEYS if k not in off])
+    ex_host(system, [k for k in EX_KEYS if k not in off + ('Tools',)])     # Tools: damaged, so nothing of it is on the disk
     files = ex_differ('the chosen extras', ex_list(vol), ex_list(system))
     game = ex_whdload(d)
     ex_change(vol, game); ex_change(system, game)

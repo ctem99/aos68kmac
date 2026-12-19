@@ -92,8 +92,8 @@ class Run:
         while i >= 0 and i % 3: i = px.find(b'\xee\x44\x44\xee\x44\x44', i + 1)
         return None if i < 0 else (i // 3 % w, i // 3 // w)
 
-    def click(self, x, y, times=1, secs=3, limit=60, same=False):
-        """the pointer moved to x, y, the button, then a still screen, which must have changed (unless same)"""
+    def aim(self, x, y):
+        """the pointer moved to x, y"""
         for _ in range(40):
             p = self.pointer()
             if p is None: self.fail('no pointer')
@@ -102,6 +102,10 @@ class Run:
             self.q.mouse_move(*[0 if abs(v) <= 2 else max(-60, min(60, int(v * 0.6) or (1 if v > 0 else -1))) for v in d])
             time.sleep(0.12)
         else: self.fail('pointer at %s, not at %d,%d' % (p, x, y))
+
+    def click(self, x, y, times=1, secs=3, limit=60, same=False):
+        """the pointer moved to x, y, the button, then a still screen, which must have changed (unless same)"""
+        self.aim(x, y)
         before = self.shot()[2]
         self.n += 1
         for _ in range(times):
@@ -170,7 +174,7 @@ def cdfs(a, img):
 def base(a, w):
     tmp = w('tmp')
     os.makedirs(tmp, exist_ok=True)
-    os.replace(mkcd.make_wb31(a.adfs, tmp, a.build, a.wb31_pre, size='500Mi', tools=False), w('wb31.hdf'))
+    os.replace(mkcd.make_wb31(a.adfs, tmp, a.build, a.wb31_pre, size='500Mi'), w('wb31.hdf'))
     copy(w('wb31.hdf'), w('os39.hdf'))
     cdfs(a, w('os39.hdf'))
     cd_sectors(a.cd, w('os39cd.iso'))
