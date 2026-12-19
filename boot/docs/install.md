@@ -54,19 +54,23 @@ installer=...)` returns the layout; `mkcd.repack()` makes a volume of a system's
   source code), 6266 hits in the trees of the test build, none in the boot pieces, the install system or
   Workbench 3.1.
 
-Size (release build, the test inputs):
+Size (release build of 2026-12-19; Workbench 3.1 from the six ADFs, ClassicWB ADVSP from resources'
+ClassicWB_ADVSP_v28/System.hdf, OS 3.9 from a volume with 633 MB in use), read from the image's map of
+2048-byte blocks:
 
 | Partition | MB |
 |---|---|
-| Maps, driver, HFS boot volume, payload | 5.2 |
-| Install | 10.5 |
+| Maps, driver, HFS boot volume, payload | 6.3 |
+| Install | 11.5 |
 | Workbench 3.1 | 5.2 |
-| ClassicWB ADVSP | 133.2 |
+| ClassicWB ADVSP | 125.8 |
 | ClassicWB OS 3.9 | 640.7 |
-| Total | 794.8 |
+| Total | 789.6 |
 
-A 700 MB disc (703 MiB) holds everything except ClassicWB OS 3.9 (154.1 MB without it). With ClassicWB
-OS 3.9 the image is 758.0 MiB: a CD image on the BlueSCSI (no size limit) or an 800 MB (90 minute) disc.
+The whole CD is 789,577,728 bytes (753.0 MiB, 385,536 blocks of 2048 bytes). It does not fit a 700 MB disc
+(80 minutes, 360,000 blocks, 703 MiB); it fits an 800 MB disc (90 minutes, 405,000 blocks, 829,440,000 bytes)
+with 39.9 MB left, and a CD image on the BlueSCSI has no size limit. Without ClassicWB OS 3.9 it is 148.9 MB
+and fits either disc.
 
 ## Installer
 
@@ -79,10 +83,18 @@ the systems of the CD on a disk:
   files plus 100 MB, in 10 MB steps, for the systems that fit in order.
 - Partitioning: the Mac part (SYS:Install/Mac Boot: driver descriptor map, partition map, driver, HFS
   boot volume with the save states' slot files (cartridge.md "Save states"), payload, as mkimage.py builds a
-  boot disk: 26 MB, read and written 64 KB at a time) to blocks 0..; the map grown by one AOS31_FFS
+  boot disk: 26 MB, written 64 KB at a time) to blocks 0..; the map grown by one AOS31_FFS
   entry per system (named after the system), sbBlkCount set to the disk. The partitions start at the first
   1 MB boundary after the Mac part, each a whole number of MB, all below 4 GB (FFS of Kickstart 3.1 uses
   32-bit byte offsets). AmigaDOS devices of the disk as it was are inhibited first.
+- Mac Boot leaves out the zeros of the four slot files (all but the first block of each: 4 x 10239 blocks,
+  20,969,472 bytes; mkcd.py leave_out), which the installer writes itself, so the disk is block for block
+  mkimage.py's. Its block 63, the map's last, which is cleared before the map is written, holds the table of
+  what is left out: 'MBRL', version 1, the blocks of the whole Mac part, the number of runs, per run its first
+  block and its blocks, and in the last long the complement of the sum of the others. A file whose table is
+  missing, damaged or does not make up that length is refused before anything is written: `Not installed:
+  Install (Install/Mac Boot not read)`.
+- After a failure the window stays and Install... can be chosen again (another size, another disk).
 - Each partition: mounted as INSTn: (MakeDosNode, AddDosNode; the DosEnvec macscsi.device uses at boot),
   formatted (dos.library Format, FFS, the system's volume name), then
   `Copy <partition on the CD>: TO INSTn: ALL CLONE QUIET` (names, dates, protection bits, comments).
