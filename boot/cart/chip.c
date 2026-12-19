@@ -1590,9 +1590,10 @@ COLD int mmu_enable(void)
 	scratch_phys = MM_BPHYS(r, MM_SCRATCH_PAGE);
 	for (i = 0; i < 1024; i++) ((volatile u32 *)MM_ZERO_PAGE)[i] = 0;   /* writable under the boot tables */
 	for (i = 0; i < MM_MAXX; i++) mmu_mapped[i] = 0;
-	/* Data cache modes (memmap.h mm_build). Nothing but the CPU reads or writes Amiga RAM (no DMA
-	 * masters: macscsi.device is PIO, the sound chip is fed through its FIFO, the Mac framebuffer is
-	 * behind DTT1), and the 040 caches are physically tagged (M68040 UM 4.1), so copyback is coherent
+	/* Data cache modes (memmap.h mm_build). Nothing but the CPU reads or writes Amiga RAM
+	 * (macscsi.device is PIO, the sound chip is fed through its FIFO, the Mac framebuffer is behind
+	 * DTT1; the one DMA master, the Ethernet chip, works in pages that net/macether.c makes
+	 * noncachable), and the 040 caches are physically tagged (M68040 UM 4.1), so copyback is coherent
 	 * for RAM, aliases included. Exceptions, write-through or noncachable for the reason given:
 	 * - the translation tables ($F53000-$F7EFFF): the table walker reads memory, not the cache, and
 	 *   the access-fault/trace path toggles the WP bit of the custom page's descriptor;

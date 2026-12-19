@@ -504,7 +504,9 @@ mmu_boot:
  * (TEMP_SUP_STACK) before the cartridge's early hook, and page 0 is write protected in the full
  * tables (chip.c, vbr.c vbr_guard_low). Both map the block alike, so the code here runs on. The
  * boot tables lent to fast RAM are built again first (vecs.c boot_rebuild), on istack: the stack of
- * the caller may lie in the lent pages, and nothing returns here. */
+ * the caller may lie in the lent pages, and nothing returns here. The Ethernet chip is put into software reset
+ * before; whether the RESET instruction resets it on the Quadra is unverified, and qemu's resets nothing
+ * (target/m68k/helper.c). */
 	.globl	goaway
 	.balignw 4, 0x4E71
 goaway:
@@ -516,6 +518,10 @@ goaway:
 	movec	%d0, %cacr
 	nop
 	lea	istack + ISTACK_SIZE, %sp
+goaway_eth:
+	move.w	#0x0080, 0x50F0A002	/* SONIC CR = RST: macether.device's receiver writes no more to the RAM */
+	nop
+goaway_eth_end:
 	jsr	cpu_rom_reset	/* exec's AttnFlags reads as Kickstart has them (m68k.c, CPU Options) */
 	jsr	boot_rebuild
 	move.l	0x00F7FC18, %d0		/* struct mm_rec boot_root */
@@ -611,6 +617,7 @@ fix_tab:
 	.long	pdma_in_w_first, pdma_in_w_end, pdma_in_w_end
 	.long	pdma_out_l_first, pdma_out_l_end, pdma_out_l_end
 	.long	pdma_out_w_first, pdma_out_w_end, pdma_out_w_end
+	.long	goaway_eth, goaway_eth_end, goaway_eth_end	/* a Mac without Ethernet */
 	.long	0
 
 /* trace (vector 9): end of a traced write to the custom page or a CIA page (IPL 7 as above) */

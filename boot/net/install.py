@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""install.py <hdf> [options]: networking for aosmac68k over BlueSCSI's Wi-Fi DaynaPORT, written
+"""install.py <hdf> [options]: networking for aosmac68k over the Mac's Ethernet port and BlueSCSI's Wi-Fi DaynaPORT, written
 onto an AmigaOS 3.1 / 3.9 system volume image (an HDF / partition image):
 
   SYS:AmiTCP/...                      AmiTCP/IP 3.0b2 (Aminet comm/net/AmiTCP-bin-30b2.lha: AmiTCP, bin/, db/,
                                       devs/, help/, l/, libs/, serv/, doc/; export/ is not needed)
   SYS:AmiTCP/bin/dhcpc, httpget       ours (make -C net): DHCP client, HTTP/1.0 fetch
-  SYS:AmiTCP/bin/startnet             start script: AmiTCP, ifconfig, DHCP or static fallback, TCP: handler;
+  SYS:AmiTCP/bin/startnet             start script: AmiTCP, the connection with a link (the Ethernet port before the
+                                      DaynaPORT), ifconfig, DHCP or static fallback, TCP: handler;
                                       messages in T:startnet.log
-  SYS:AmiTCP/db/interfaces            + "dayna dev=DEVS:Networks/daynaport.device"
+  SYS:AmiTCP/db/interfaces            + "macether dev=DEVS:Networks/macether.device" and
+                                      "dayna dev=DEVS:Networks/daynaport.device"
   SYS:AmiTCP/db/netdb-myhost          (netdb includes it; name servers come from DHCP or static-net)
   SYS:AmiTCP/db/static-net            static fallback (--static), used when no DHCP lease arrives
   SYS:AmiTCP/db/passwd, group         from the archive's -example files (usergroup.library)
   SYS:Libs/usergroup.library, SYS:Devs/netinfo.device
+  SYS:Devs/Networks/macether.device   ours (make -C net): SANA-II driver for the Mac's Ethernet port, unit 0
   SYS:Devs/Networks/daynaport.device  ours (make -C net): SANA-II driver for the DaynaPORT on macscsi.device,
                                       unit = SCSI ID
   S:User-Startup                      block between ;BEGIN/;END network: assign, path, run startnet (a block
                                       between the markers of earlier versions, ;BEGIN/;END aosmac68k-net, is
                                       replaced too), in the place of the old one, else at the end
-The AmiTCP interface is dayna<id> (db/interfaces "dayna", unit = SCSI ID of the DaynaPORT).
+The AmiTCP interfaces are macether0 and dayna<id> (unit = SCSI ID of the DaynaPORT).
 BlueSCSI side: NE<id>.hda (empty file) and the Wi-Fi keys of bluescsi.ini.example on the SD card.
 
 Options:
@@ -46,12 +49,19 @@ LHA = os.environ.get('LHA', 'lha')
 MARK_B, MARK_E = ';BEGIN network', ';END network'
 OLD_MARKS = ((';BEGIN aosmac68k-net', ';END aosmac68k-net'),)   # written by earlier versions, still replaced
 
-STARTNET = r'''; AmiTCP:bin/startnet (net/install.py): AmiTCP/IP 3.0b2 on the BlueSCSI DaynaPORT
-; (daynaport.device over macscsi.device). DHCP with dhcpc, else AmiTCP:db/static-net. Messages: @LOG@
-; Interface names are name+unit (AmiTCP 3.0b2 new style): lo0, dayna@ID@ (db/interfaces "dayna", unit = SCSI ID).
+# the connections in the order startnet tries them: interface, driver, unit, what it is; @ID@: the DaynaPORT's SCSI ID
+CONNECTIONS = (('macether0', 'macether.device', '0', 'the Ethernet port'),
+               ('dayna@ID@', 'daynaport.device', '@ID@', 'the DaynaPORT at SCSI ID @ID@'))
+DRIVERS = tuple(c[1] for c in CONNECTIONS)
+
+STARTNET = r'''; AmiTCP:bin/startnet (net/install.py): AmiTCP/IP 3.0b2 on the Mac's Ethernet port (macether.device) or the
+; BlueSCSI DaynaPORT (daynaport.device over macscsi.device). The connections whose drivers are in DEVS:Networks are
+; tried in turn; the first one with a DHCP lease (dhcpc) is used, without any AmiTCP:db/static-net on the first one
+; that has a link. Messages: @LOG@
+; Interface names are name+unit (AmiTCP 3.0b2 new style): lo0, macether0, dayna@ID@ (unit = SCSI ID); db/interfaces.
 ; DHCP before an address is known: the interface gets 0.0.0.0 and a host route for 255.255.255.255 straight
 ; to it (route -interface), so dhcpc's broadcast leaves with source 0.0.0.0 (AmiTCP in_ifinit keeps at
-; least the class A mask for 0.0.0.0, so there is no 0/0 interface route).
+; least the class A mask for 0.0.0.0, so there is no 0/0 interface route). Both go before the next one is tried.
 ; C:Execute and C:Assign, here and in S:User-Startup: the files, not the resident ones, which a Startup-Sequence takes
 ; off the resident list while this script still runs ("Resident Execute REMOVE": object is in use).
 FailAt 21
@@ -66,38 +76,74 @@ IF WARN
   Skip done
 EndIF
 AmiTCP:bin/ifconfig @OUT@ lo0 localhost
-AmiTCP:bin/ifconfig @OUT@ dayna@ID@ 0.0.0.0
-IF $RC GT 0 VAL
-  Echo @OUT@ "startnet: no DaynaPORT at SCSI ID @ID@, AmiTCP stopped"
+Set interface none
+Set found none
+@CONNECTIONS@IF "$found" EQ "none"
+  Echo @OUT@ "startnet: no connection, AmiTCP stopped"
   C:Execute AmiTCP:bin/stopnet
   Skip done
 EndIF
-AmiTCP:bin/route >NIL: add -host 255.255.255.255 0.0.0.0 -interface
-AmiTCP:bin/dhcpc @OUT@ dayna@ID@ daynaport.device UNIT @ID@ TO T:dhcp-net
-IF $RC GT 0 VAL
-  Echo @OUT@ "startnet: no DHCP lease, AmiTCP:db/static-net"
-  C:Execute AmiTCP:db/static-net
-ELSE
-  C:Execute T:dhcp-net
+IF "$interface" EQ "none"
+  Set interface $found
 EndIF
+Echo @OUT@ "startnet: no DHCP lease, AmiTCP:db/static-net on $interface"
+C:Execute AmiTCP:db/static-net
+Skip up
+Lab lease
+C:Execute T:dhcp-net
+Lab up
 C:Assign >NIL: TCP: EXISTS
 IF WARN
   Mount TCP: FROM AmiTCP:devs/inet-mountlist
 EndIF
-AmiTCP:bin/ifconfig @OUT@ dayna@ID@
-Echo @OUT@ "startnet: done"
+AmiTCP:bin/ifconfig @OUT@ $interface
+Echo @OUT@ "startnet: done, $interface"
 Lab done
 '''
+# one connection; dhcpc's return codes: 0 a lease, 5 no answer, 6 no link, 10 not tried
+CONNECTION = r'''; @WHAT@
+IF EXISTS DEVS:Networks/@DRIVER@
+  AmiTCP:bin/ifconfig @OUT@ @IF@ 0.0.0.0
+  IF $RC GT 0 VAL
+    Echo @OUT@ "startnet: not found: @WHAT@"
+  ELSE
+    Set found @IF@
+    AmiTCP:bin/route >NIL: add -host 255.255.255.255 0.0.0.0 -interface
+    AmiTCP:bin/dhcpc @OUT@ @IF@ @DRIVER@ UNIT @UNIT@ TO T:dhcp-net
+    Set answer $RC
+    IF $answer EQ 0 VAL
+      Set interface @IF@
+      Skip lease
+    EndIF
+    IF $answer EQ 5 VAL
+      IF "$interface" EQ "none"
+        Set interface @IF@
+      EndIF
+    EndIF
+    AmiTCP:bin/route >NIL: delete -host 255.255.255.255
+    AmiTCP:bin/ifconfig >NIL: @IF@ delete 0.0.0.0
+    AmiTCP:bin/ifconfig >NIL: @IF@ down
+  EndIF
+EndIF
+'''
 
-def static_net(spec, devid):
-    head = '; AmiTCP:db/static-net: static configuration used by startnet when DHCP gives no lease\n'
+
+def startnet(devid=4, test=False):
+    blocks = ''.join(CONNECTION.replace('@IF@', i).replace('@DRIVER@', d).replace('@UNIT@', u).replace('@WHAT@', w) for i, d, u, w in CONNECTIONS)
+    return (STARTNET.replace('@CONNECTIONS@', blocks).replace('@ID@', str(devid)).replace('@OUT@', '>SER:' if test else '>>T:startnet.log')
+            .replace('@LOG@', 'serial port A (SER:)' if test else 'T:startnet.log'))
+
+
+def static_net(spec):
+    head = ('; AmiTCP:db/static-net: static configuration used by startnet when DHCP gives no lease;\n'
+            '; $interface: the connection startnet chose (macether0, dayna<SCSI ID>)\n')
     if not spec:
         return head + ('; (none configured: net/install.py --static IP/MASK/GATEWAY[/DNS], or edit this file)\n'
                        'Echo "startnet: no static configuration in AmiTCP:db/static-net"\n')
     p = spec.split('/')
     if len(p) not in (3, 4) or not all(re.fullmatch(r'\d+\.\d+\.\d+\.\d+', a) for a in p):
         raise amivol.VolError('--static wants IP/MASK/GATEWAY[/DNS]')
-    s = head + 'AmiTCP:bin/ifconfig dayna%d %s netmask %s\nAmiTCP:bin/route add default %s\n' % ((devid,) + tuple(p[:3]))
+    s = head + 'AmiTCP:bin/ifconfig $interface %s netmask %s\nAmiTCP:bin/route add default %s\n' % tuple(p[:3])
     if len(p) == 4:
         s += 'SYS:Rexxc/RX "ADDRESS AMITCP \'ADD NAMESERVER %s\'"\n' % p[3]
     return s
@@ -144,12 +190,12 @@ def start_block(test=False):
             ('Execute AmiTCP:bin/startnet\nExecute AmiTCP:bin/nettest\n' if test else 'Run >NIL: C:Execute AmiTCP:bin/startnet\n') + MARK_E + '\n')
 
 
-def install_driver(vol, build=BUILD):
-    """the SANA-II driver alone; vol, build and what is raised: install"""
+def install_driver(vol, build=BUILD, driver='daynaport.device'):
+    """one SANA-II driver alone (DRIVERS); vol, build and what is raised: install"""
     vol.makedir('Devs/Networks')
-    with open(os.path.join(build, 'daynaport.device'), 'rb') as f: data = f.read()
-    vol.delete('Devs/Networks/daynaport.device')
-    vol.write('Devs/Networks/daynaport.device', data)
+    with open(os.path.join(build, driver), 'rb') as f: data = f.read()
+    vol.delete('Devs/Networks/' + driver)
+    vol.write('Devs/Networks/' + driver, data)
 
 
 def install_amitcp(vol, build=BUILD, amitcp=AMITCP, devid=4, static=None, start=True, test=None):
@@ -161,16 +207,16 @@ def install_amitcp(vol, build=BUILD, amitcp=AMITCP, devid=4, static=None, start=
     for n in ('dhcpc', 'httpget'):
         with open(os.path.join(build, n), 'rb') as f: ours['AmiTCP/bin/' + n] = f.read()
     ifs = arc['db/interfaces'].decode('latin-1')
-    if 'daynaport.device' not in ifs:
-        ifs = ifs.rstrip('\n') + '\n# BlueSCSI DaynaPORT (Wi-Fi): unit = SCSI ID\ndayna dev=DEVS:Networks/daynaport.device\n'
+    for d, line in (('macether.device', "# the Mac's Ethernet port\nmacether dev=DEVS:Networks/macether.device\n"),
+                    ('daynaport.device', '# BlueSCSI DaynaPORT (Wi-Fi): unit = SCSI ID\ndayna dev=DEVS:Networks/daynaport.device\n')):
+        if d not in ifs: ifs = ifs.rstrip('\n') + '\n' + line
     files = {'AmiTCP/' + p: d for p, d in arc.items()}
     files.update(ours)
     files.update({
-        'AmiTCP/bin/startnet': text(STARTNET.replace('@ID@', str(devid)).replace('@OUT@', '>SER:' if test else '>>T:startnet.log')
-                                    .replace('@LOG@', 'serial port A (SER:)' if test else 'T:startnet.log')),
+        'AmiTCP/bin/startnet': text(startnet(devid, bool(test))),
         'AmiTCP/db/interfaces': text(ifs),
         'AmiTCP/db/netdb-myhost': text('; netdb-myhost (net/install.py): name servers come from dhcpc (T:dhcp-net) or db/static-net\n'),
-        'AmiTCP/db/static-net': text(static_net(static, devid)),
+        'AmiTCP/db/static-net': text(static_net(static)),
         'AmiTCP/db/passwd': arc['db/passwd-example'], 'AmiTCP/db/group': arc['db/group-example'],
         'Libs/usergroup.library': arc['libs/usergroup.library'], 'Devs/netinfo.device': arc['devs/netinfo.device'],
     })
@@ -201,7 +247,7 @@ def install_amitcp(vol, build=BUILD, amitcp=AMITCP, devid=4, static=None, start=
 def install(vol, build=BUILD, amitcp=AMITCP, **options):
     """vol: an open amivol.Volume (or an object with its methods); build: the directory of "make net"; raises
     amivol.VolError, or OSError for a host file that cannot be read"""
-    install_driver(vol, build)
+    for d in DRIVERS: install_driver(vol, build, d)
     install_amitcp(vol, build, amitcp, **options)
 
 

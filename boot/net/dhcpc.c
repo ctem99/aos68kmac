@@ -12,6 +12,8 @@
  * so the DISCOVER/REQUEST broadcasts leave with source 0.0.0.0. The broadcast flag is set, so the server
  * answers to 255.255.255.255, which AmiTCP accepts (ip_input) on the socket bound to port 68. Return code 0 = lease written, 5 (WARN) = no lease
  * (the caller falls back to a static configuration with IF WARN), 10 = error.
+ * Return code: 0 a lease, 5 no answer, 6 no link (a driver that counts the frames sent without carrier,
+ *   macether.device, sent all of them so), 10 not tried.
  * The lease is not renewed: run dhcpc again (or reboot) after the lease time it prints. */
 #include "rt.h"
 
@@ -20,11 +22,15 @@ static u8 mac[6];
 static char line[600];
 static u32 tags[6];
 
+#define NO_CARRIER 0x18000u     /* macether.c bus_special: frames sent without carrier */
 static int copyfn(void) { return 1; }          /* SANA-II buffer hooks; no packets are read here */
 
+static u32 frames[2], stats[32];              /* frames the driver sent, and those without carrier */
+
+/* the station address and the frame counts of the driver */
 static int get_mac(const char *dev, u32 unit)
 {
-	u32 port = CreateMsgPort(), io;
+	u32 port = CreateMsgPort(), io, i;
 	int ok = 0;
 	if (!port) return 0;
 	io = CreateIORequest(port, 88);               /* struct IOSana2Req */
@@ -36,6 +42,14 @@ static int get_mac(const char *dev, u32 unit)
 		if (OpenDevice(dev, unit, io, 0) == 0) {
 			*(u16 *)(io + 28) = 10;                       /* S2_GETSTATIONADDRESS */
 			if (DoIO(io) == 0 && *(u8 *)(io + 31) == 0) { mcpy(mac, (u8 *)(io + 40), 6); ok = 1; }
+			frames[0] = frames[1] = 0;
+			*(u16 *)(io + 28) = 22;                       /* S2_GETGLOBALSTATS: struct Sana2DeviceStats, PacketsSent */
+			*(u32 *)(io + 80) = (u32)stats;
+			if (DoIO(io) == 0 && *(u8 *)(io + 31) == 0) frames[0] = stats[1];
+			*(u16 *)(io + 28) = 21;                       /* S2_GETSPECIALSTATS: {room, supplied}, {type, count, name} ... */
+			stats[0] = (sizeof stats / 4 - 2) / 3; stats[1] = 0;
+			if (DoIO(io) == 0 && *(u8 *)(io + 31) == 0)
+				for (i = 0; i < stats[1]; i++) if (stats[2 + 3 * i] == NO_CARRIER) frames[1] = stats[3 + 3 * i];
 			CloseDevice(io);
 		}
 		DeleteIORequest(io);
@@ -125,7 +139,7 @@ ENTRY int _start(void)
 {
 	static u32 args[5];
 	static const char tmpl[] = "INTERFACE/A,DEVICE/A,UNIT/N,TO/K,TIMEOUT/N";
-	u32 rd, fh, total, t0[3], t1[3], unit, one = 1;
+	u32 rd, fh, total, t0[3], t1[3], unit, one = 1, sent, none;
 	const char *ifn, *dev, *to;
 	struct lease off, ack;
 	struct sockaddr_in me;
@@ -144,6 +158,7 @@ ENTRY int _start(void)
 	to = args[3] ? (const char *)args[3] : "T:dhcp-net";
 	total = args[4] ? *(u32 *)args[4] : 30;
 	if (!get_mac(dev, unit)) { pf("dhcpc: cannot read the hardware address of %s unit %ld\n", (u32)dev, unit, 0, 0, 0, 0); goto out; }
+	sent = frames[0]; none = frames[1];
 	SockBase = (void *)OpenLibrary("bsdsocket.library", 0);
 	if (!SockBase) { PutStr("dhcpc: no bsdsocket.library (AmiTCP not running)\n"); goto out; }
 	s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -167,6 +182,11 @@ ENTRY int _start(void)
 			r = xchg(s, build(1, 0, 0), 2, &off, 4);           /* DISCOVER -> OFFER */
 			if (r < 0) break;
 			if (r && off.type == 2 && off.ip) phase = 1;
+			else if (!r && get_mac(dev, unit) && frames[0] != sent && frames[1] - none == frames[0] - sent) {
+				pf("dhcpc: no link on %s\n", (u32)ifn, 0, 0, 0, 0, 0);   /* every frame went out without carrier */
+				rc = 6;
+				break;
+			}
 			continue;
 		}
 		r = xchg(s, build(3, off.ip, off.server), 5, &ack, 4);    /* REQUEST -> ACK */

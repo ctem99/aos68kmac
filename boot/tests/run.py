@@ -145,6 +145,11 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              codes (initialisation, underline, bold) and the text at the host
   xfer       rom: null-modem file transfer with Kermit both ways (C-Kermit 5A on the Amiga, the host's
              C-Kermit), the files compared
+  macether   bench: the driver of the Mac's own Ethernet port on qemu's DP83932 (net/macether.c): raw frames with
+             tests/ethpeer.py beside a busy task, 400 at once, multicast, offline and online; a ColdReboot under
+             traffic; AmiTCP with both drivers: lease, a file compared, 1 MB sent and received at once, also with
+             every 50th frame thrown away
+  daynaport  bench: the same on daynaport.device; AmiTCP with nothing on the Ethernet port goes on to the DaynaPORT
   slip       rom: AmiTCP/IP with SLIP on the modem port (net/slip_install.py --test): ping to the far end,
              played by bench/slip_peer.py
   cdinstall  rom: the install CD (mkcd.py: a Workbench 3.1 made from its disks as system and install system) at
@@ -1737,6 +1742,169 @@ def t_slip(args, d):
     text = open(rep, encoding='latin-1').read()
     check('3 packets transmitted, 3 packets received' in text, 'Not matched: the ping report (%r)' % text[-200:])
     return 'ping over SLIP: 3 of 3 answered'
+
+# ---- the network drivers (net/macether.c, net/dayna.c on net/sana2.c), AmiTCP over both
+def eth_nic(netdev):
+    """the Mac's own Ethernet port on that netdev (type and options)"""
+    t, _, o = netdev.partition(',')
+    return ['-netdev', '%s,id=n0%s' % (t, ',' + o if o else ''), '-net', 'nic,netdev=n0,model=dp83932,macaddr=08:00:07:45:54:48']
+
+
+def dayna_nic(netdev):
+    """a BlueSCSI's DaynaPORT at SCSI ID 4 on it (tests/qemu-scsi-daynaport.patch)"""
+    t, _, o = netdev.partition(',')
+    return ['-netdev', '%s,id=n4%s' % (t, ',' + o if o else ''), '-device', 'scsi-daynaport,scsi-id=4,netdev=n4,mac=02:00:00:45:54:04']
+
+
+def eth_hdf(args, d, startup):
+    """the test volume with both drivers, the test programs and AmiTCP, which that S:User-Startup starts or leaves"""
+    net = os.path.join(OUT, 'net')
+    hdf = prep_hdf(args, d, [(os.path.join(net, 'ethtest'), 'c/ethtest'), (os.path.join(net, 'netecho'), 'c/netecho'),
+                             (os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')])
+    sh([VENV_PY, '-I', os.path.join(BOOT, 'net', 'install.py'), hdf, '--nostart'])
+    p = os.path.join(d, 'User-Startup')
+    with open(p, 'w') as f: f.write(''.join(l + '\n' for l in startup))
+    subprocess.run([XDF, hdf, 'delete', 'S/User-Startup'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sh([XDF, hdf, 'write', p, 'S/User-Startup'])
+    return hdf
+
+
+def eth_frames(args, d, name, device, unit, nic, filters):
+    """raw frames between net/ethtest.c on that SANA-II driver and tests/ethpeer.py, beside a task that only counts: 400
+    frames of 5 to 1500 bytes there and back; 400 frames at once (what the driver could not take is counted as overruns,
+    and reception goes on); a multicast address added and deleted (filters: the adapter drops the others); offline, a
+    write refused, online; then closed and opened again"""
+    import ethpeer
+    os.makedirs(d, exist_ok=True)
+    hdf = eth_hdf(args, d, ['Run >NIL: ethtest none SPARE', 'ethtest %s %d' % (device, unit), 'ethtest %s %d' % (device, unit)])
+    p = ethpeer.Peer()
+    try:
+        with Q.Qemu(name, d, bench_args(hdf) + nic(p.netdev()), bios=False, console='A') as q:
+            def ready(nth):
+                end = time.time() + 150
+                while time.time() < end and q.alive():
+                    m = re.findall(r'\[ethtest\] ready ([0-9a-f:]{17}) \((\d+), (\d+)\)', q.log())
+                    if len(m) >= nth: return m[nth - 1]
+                    check('[ethtest] not opened' not in q.log(), 'Not opened: %s' % device)
+                    time.sleep(0.3)
+                raise Fail('Not ready: ethtest on %s (run %d)' % (device, nth))
+            mac, e, again = ready(1)
+            check(e == '0' and again == '4', 'Not configured once and only once: errors %s and %s' % (e, again))
+            check('[ethtest] query 0: 34 bytes, MTU 1500, 10000000 bit/s, type 1' in q.log(), 'Not as wanted: S2_DEVICEQUERY')
+            p.mac = bytes.fromhex(mac.replace(':', ''))
+            try:
+                total, secs = p.echo(400, sizes=(5, 1500, 46, 47, 60, 1499))
+                _, s0, _ = p.command(b'S')
+                p.burst(400)
+                time.sleep(2)
+                n, s1, _ = p.command(b'S')
+                over = s1['overruns'] - s0['overruns']
+                check((24 if filters else 0) < n <= 400 and (n == 400 or over or not filters), 'Not counted: %d of 400 frames at once came and %d overruns' % (n, over))
+                p.echo(100)
+                alone = p.quiet(ethpeer.GROUP)
+                check(alone or not filters, 'Not filtered: a multicast address that was not added')
+                check(p.command(b'M', ethpeer.GROUP)[2] == 0, 'Not added: the multicast address')
+                check(not p.quiet(ethpeer.GROUP), 'Not received: a frame to the multicast address added')
+                check(p.command(b'm', ethpeer.GROUP)[2] == 0, 'Not deleted: the multicast address')
+                check(p.quiet(ethpeer.GROUP) or not filters, 'Not filtered: the multicast address deleted')
+                _, s2, e = p.command(b'O')
+                check(e == 0 and s2['reconfigurations'] == s1['reconfigurations'] + 1, 'Not off and on again: result %d, %s' % (e, s2))
+                p.echo(100)
+                p.command(b'Q')
+                check(ready(2)[0] == mac, 'Not the same station address after it was closed')
+                p.echo(100)
+                p.command(b'Q')
+            except ValueError as x: raise Fail('Not as sent on %s: %s' % (device, x))
+            check(q.wait_log(r'(?s)\[ethtest\] closed.*\[ethtest\] closed', 20), 'Not closed: %s' % device)
+            no_bad(q)
+    finally: p.close()
+    return ('%s %s: 700 frames back as sent (%d KB/s each way), %d of 400 at once and %d overruns, multicast, off and on, opened again'
+            % (device, mac, total / 1024 / secs, n, over))
+
+
+def eth_tcp(args, d, name, nics, interface, kb=1024, lose=0):
+    """AmiTCP started by startnet with both drivers on the volume and the ports nics(netdev of ethpeer.Net): the connection
+    it chose, its lease, a file fetched over HTTP and compared, then netecho: as much sent as received at the same time;
+    lose: each lose-th frame thrown away in both directions"""
+    import ethpeer
+    os.makedirs(d, exist_ok=True)
+    data = random.Random(3).randbytes(kb << 10)
+    hdf = eth_hdf(args, d, ['FailAt 30', 'Assign AmiTCP: SYS:AmiTCP', 'Path AmiTCP:bin ADD', 'Execute AmiTCP:bin/startnet', 'Copy T:startnet.log SYS:startnet.log',
+                            'HWProbe ECHO net started', 'httpget >SYS:get.log 10.0.2.2 /big.bin TO SYS:big.bin',
+                            'netecho >SYS:echo.log 10.0.2.2 7 %d' % kb, 'Echo >SYS:echo.rc "$RC"', 'HWProbe ECHO net done', 'Wait 3600'])
+    net = ethpeer.Net(data, lose)
+    try:
+        with Q.Qemu(name, d, ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + nics(net.netdev()),
+                    bios=False, console='A') as q:
+            check(q.wait_log(r'net started', 240), 'Not ended: startnet')
+            done = q.wait_log(r'net done', 400)
+            time.sleep(5)                      # the FFS writes its buffers back
+            no_bad(q)
+    finally: net.close()
+    check(not net.error, 'Not run to the end: ethpeer.Net (%r)' % net.error)
+    check(not net.bad, 'Not whole: %d of %d packets from the Amiga (checksums)' % (net.bad, net.frames))
+    out = {}
+    for n in ('startnet.log', 'get.log', 'big.bin', 'echo.log', 'echo.rc'):
+        l = os.path.join(d, n)
+        if os.path.exists(l): os.remove(l)
+        subprocess.run([XDF, hdf, 'read', n, l], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        out[n] = open(l, 'rb').read() if os.path.exists(l) else b''
+    log = out['startnet.log'].decode('latin-1')
+    check('startnet: done, %s' % interface in log and 'lease 10.0.2.15/' in log, 'Not on %s with a lease: %s' % (interface, ' | '.join(log.split('\n'))[-500:]))
+    check(out['big.bin'] == data, 'Not the file: %d of %d bytes over HTTP (%s)' % (len(out['big.bin']), len(data), out['get.log'].decode('latin-1').strip()[-200:]))
+    check(done and out['echo.rc'].strip() == b'0', 'Not back as sent: netecho (%s)' % out['echo.log'].decode('latin-1').strip()[-300:])
+    m = re.search(r'(\d+) ticks', out['echo.log'].decode('latin-1'))
+    return '%s chosen, lease, %d KB over HTTP equal, %d KB sent and received at once (%.0f KB/s each way)%s, %d packets whole' % (
+        interface, kb, kb, kb * 50 / max(1, int(m.group(1))), ', %d frames thrown away' % net.lost if lose else '', net.frames)
+
+
+def eth_reboot(args, d):
+    """ColdReboot while frames come in and the driver is open: the chip is in software reset after it (cart.S goaway; qemu's
+    RESET instruction resets nothing), so nothing is written to the memory of the next start, which reaches the Shell"""
+    import ethpeer
+    os.makedirs(d, exist_ok=True)
+    hdf = eth_hdf(args, d, ['Run >NIL: ethtest DEVS:Networks/macether.device', 'Wait 8', 'reboot'])
+    sh([XDF, hdf, 'write', os.path.join(OUT, 'reboot'), 'c/reboot'])
+    p = ethpeer.Peer()
+    try:
+        with Q.Qemu('macether-reboot', d, rom_args(hdf) + eth_nic(p.netdev())) as q:      # bench/reboot.c: on boot #01 of the Mac ROM's path
+            m = q.wait_log(r'\[ethtest\] ready ([0-9a-f:]{17})', 240)
+            check(m, 'Not ready: ethtest')
+            p.mac = bytes.fromhex(m.group(1).replace(':', ''))
+            cr = lambda: int(re.search(r': (0x[0-9a-f]+)', q.mon.cmd('xp /1hx 0x50f0a002')).group(1), 16)
+            check(cr() & 0x88 == 0x08, 'Not receiving: the chip with the driver open (CR $%04X)' % cr())
+            end, seen = time.time() + 120, None
+            while time.time() < end and seen is None:
+                p.burst(20)
+                if cr() & 0x80: seen = cr()
+                time.sleep(0.05)
+            check(seen is not None, 'Not stopped: the chip at a ColdReboot (CR $%04X)' % cr())
+            check(q.wait_log(r'(?s)ready.*ready', 200), 'Not started again: ethtest after the ColdReboot')
+            no_bad(q)
+    finally: p.close()
+    return 'the chip stopped at a ColdReboot under incoming frames (CR $%04X), the next start runs the driver again' % seen
+
+
+def t_macether(args, d):
+    """the driver of the Mac's own Ethernet port on qemu's DP83932: raw frames (eth_frames), a ColdReboot under traffic
+    (eth_reboot), and AmiTCP over it with both drivers installed (eth_tcp)"""
+    return '; '.join(side_by_side([
+        lambda: eth_frames(args, os.path.join(d, 'frames'), 'macether', 'DEVS:Networks/macether.device', 0, eth_nic, True),
+        lambda: eth_reboot(args, os.path.join(d, 'reboot')),
+        lambda: eth_tcp(args, os.path.join(d, 'tcp'), 'macether-tcp', eth_nic, 'macether0'),
+        lambda: eth_tcp(args, os.path.join(d, 'loss'), 'macether-loss', eth_nic, 'macether0', kb=256, lose=50)]))
+
+
+def t_daynaport(args, d):
+    """the driver of the BlueSCSI's DaynaPORT: raw frames, and AmiTCP with both drivers installed where nothing answers on
+    the Ethernet port: startnet goes on to the DaynaPORT"""
+    import ethpeer
+    dead = ethpeer.Peer()
+    try:
+        return '; '.join(side_by_side([
+            lambda: eth_frames(args, os.path.join(d, 'frames'), 'daynaport', 'DEVS:Networks/daynaport.device', 4, lambda n: ['-nic', 'none'] + dayna_nic(n), False),
+            lambda: eth_tcp(args, os.path.join(d, 'tcp'), 'daynaport-tcp', lambda n: eth_nic(dead.netdev()) + dayna_nic(n), 'dayna4', kb=256)]))
+    finally: dead.close()
 
 
 def t_joystick(args, d):
@@ -7572,7 +7740,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('seriallink', 'rom', t_seriallink), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui), ('cdformat', 'rom', t_cdformat), ('extras', 'bench', t_extras),
-         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
+         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
          ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
