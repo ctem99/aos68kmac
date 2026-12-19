@@ -131,11 +131,12 @@ Renderer, lores HAM6, unchanged, frame setup: 109 us per render
 Renderer, lores HAM6, unchanged, line loop: 2832 us per render
 Renderer, lores HAM6, unchanged, after the lines: 14 us per render
 Renderer, lores HAM6, unchanged, nested ticks: 214 us per render
-Renderer, lores HAM6, redrawn row: 323476 ns per row
-Renderer, lores HAM6, full frame: 91610 us per render
-Renderer, lores HAM6, scrolling frame: 21103 us per frame
-Renderer, lores HAM6, scrolling frame, sideways: 152509 us per frame
-Renderer, lores HAM6, scrolling frame, no reuse: 149225 us per frame
+# HAM (redrawn row, full and scrolling frames): taken anew with the HAM tables (cart/vecs.c ham_tab), 2026-12-19
+Renderer, lores HAM6, redrawn row: 165113 ns per row
+Renderer, lores HAM6, full frame: 46899 us per render
+Renderer, lores HAM6, scrolling frame: 15612 us per frame
+Renderer, lores HAM6, scrolling frame, sideways: 62905 us per frame
+Renderer, lores HAM6, scrolling frame, no reuse: 60438 us per frame
 Renderer, lores HAM6, scrolling frame, rows unlike a full redraw: 0 rows
 Renderer, hires HAM8, unchanged: 361 us per render
 Renderer, hires HAM8, copper and signatures: 137 us per render
@@ -147,11 +148,11 @@ Renderer, hires HAM8, unchanged, frame setup: 231 us per render
 Renderer, hires HAM8, unchanged, line loop: 3522 us per render
 Renderer, hires HAM8, unchanged, after the lines: 14 us per render
 Renderer, hires HAM8, unchanged, nested ticks: 268 us per render
-Renderer, hires HAM8, redrawn row: 528888 ns per row
-Renderer, hires HAM8, full frame: 137594 us per render
-Renderer, hires HAM8, scrolling frame: 31092 us per frame
-Renderer, hires HAM8, scrolling frame, sideways: 257495 us per frame
-Renderer, hires HAM8, scrolling frame, no reuse: 254042 us per frame
+Renderer, hires HAM8, redrawn row: 225953 ns per row
+Renderer, hires HAM8, full frame: 58998 us per render
+Renderer, hires HAM8, scrolling frame: 21931 us per frame
+Renderer, hires HAM8, scrolling frame, sideways: 111744 us per frame
+Renderer, hires HAM8, scrolling frame, no reuse: 109280 us per frame
 Renderer, hires HAM8, scrolling frame, rows unlike a full redraw: 0 rows
 Renderer, lores EHB, unchanged: 222 us per render
 Renderer, lores EHB, copper and signatures: 135 us per render

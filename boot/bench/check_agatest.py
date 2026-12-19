@@ -14,15 +14,16 @@ def q(c):
     if mode != 'rgb332': return c
     r, g, b = c; return ((r >> 5) * 255 // 7, (g >> 5) * 255 // 7, (b >> 6) * 85)
 def pixel(ph, x, y):
-    if ph == 5: return pixel(1, x - 20, y)
+    if ph == 5: return (pixel(1, x - 20, y) & 0x55) | (pixel(1, x, y) & 0xAA)     # PF1H 20: the odd-numbered planes; PF2H 0
     band = 2 if y < 85 else 3 if y < 170 else 0
     if ph == 1: return (y >> 4) * 16 + x // 20
     if ph == 2: return ((x // 5) << 2) | band
     if ph == 3: return (0 if y < 128 else 32) + x // 10
     return (band << 4) | (x // 20)
 def spr(x, y):
-    if ph in (1, 2, 5) and 64 <= y < 96 and 100 <= x < 164:
-        return pal(0xE0 + (1, 2, 3, 1)[(x - 100) // 16])
+    # position 229 = window position 100, shown one lores pixel right of it (HRM "Horizontal Position"; cart/sprite.c)
+    if ph in (1, 2, 5) and 64 <= y < 96 and 101 <= x < 165:
+        return pal(0xE0 + (1, 2, 3, 1)[(x - 101) // 16])
     return None
 bad = []; n = 0
 for y in range(256):
