@@ -40,6 +40,9 @@ extern void fd_menu_eject(int u);
 extern void fd_menu_protect(int u, int wp);
 extern int  fd_load_scsi(int u, int id, int wp);
 extern unsigned int fd_scsi_images(void);
+extern int  fd_insert_from(int u, int (*fill)(UBYTE *buf, void *arg), void (*name)(const UBYTE *buf, void *arg, char *out),
+                           void *arg, int wp, int src, int srcid);
+extern void fd_set_place(int u, const unsigned int *place);
 extern ULONG lvo_call(ULONG base, LONG lvo, ULONG *regs);         /* cart.S */
 extern volatile ULONG ticks_c, frames_c, adb_sr_c;               /* vecs.c, adb.c */
 #ifndef RELEASE
@@ -88,6 +91,7 @@ int i;
 	return -1;
 }
 static int none(void) { return 0; }
+static int no_load(void) { return -1; }           /* fdf_load up to version 5 */
 static const char *vol_none(const struct fdfile *f) { return ""; }
 
 static const struct bm_calls calls = {
@@ -100,7 +104,7 @@ static const struct bm_calls calls = {
 #endif
 	&chip_set, &joy_on, (int (*)(unsigned char))adb_from_amiga, &mem_info, (int (*)(unsigned char *))diag_none,
 	fd_menu_info, fd_menu_eject, fd_menu_protect, fd_load_scsi, fd_scsi_images,
-	(void *)none, none, vol_none, fdf_load,
+	(void *)none, none, vol_none, (int (*)(int, const struct fdfile *, int))no_load,
 	(volatile unsigned int *)CAPS_ADDR,
 #ifdef CHIPSET_AGA
 	2,
@@ -116,6 +120,7 @@ static const struct bm_calls calls = {
 #endif
 	&dx_tab, (int (*)(unsigned int))vecs_ram_addr, scsi_diag,
 	&fdf_parts, fdf_rd, fdf_ffs_part, fdf_hfs_part, fdf_hfs_sector, fdf_done,
+	fd_insert_from, fd_set_place,
 };
 
 static ULONG sum(const ULONG *l, ULONG n)

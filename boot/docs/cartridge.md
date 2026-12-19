@@ -638,7 +638,8 @@ other than WHDLoad that set VBR 0 themselves and keep code or their supervisor s
 ### Save states
 
 Under WHDLoad (cart/sav.c; analysis/possibilities.md CN7): a save state of the installed program in a RAM slot, while
-the takeover lasts, and the state loaded back, also into the next run of the same program.
+the takeover lasts, and the state loaded back, also into the next run of the same program; and in one of four files on
+the Mac's boot disk, from which it loads after a reboot too.
 
 - The memory: when WHDLoad starts (cart/vbr.c rec_cmd_start before dos RunCommand of a command whose name ends in
   "WHDLoad", rec_task_start before exec AddTask of a task so named: its start from Workbench) half of the largest free
@@ -647,14 +648,17 @@ the takeover lasts, and the state loaded back, also into the next run of the sam
   WHDLoad has not loaded yet: with Preload it then takes the largest free block left as its write cache (WHDLoad
   20.1 Docs/History.txt 273-279: "WHDLoad will then allocate the largest free memory block remaining"), so at the
   takeover nothing is free to take: Turrican 2 with PRELOAD in qemu with 64 MB left 49,152 bytes free in the region
-  above 16 MB. With 64 MB in qemu 26,877,952 bytes are kept. Less than 1 MB free at WHDLoad's start: no save states
+  above 16 MB. With 64 MB in qemu 26,877,952 bytes are kept. The
+  largest block left is then cleared (AllocMem with MEMF_CLEAR, FreeMem): after the Mac ROM free memory holds a
+  pattern ($6DB6DB6D...), after another program its data, and the baseline would have to copy the write cache whole
+  (Turrican 2 from the Mac ROM: "no room for save states: 7808 pages"). Less than 1 MB free at WHDLoad's start: no save states
   for that run.
 - The takeover (cart/vbr.c virt_on: WHDLoad's MOVEC to VBR with 0, rerouted, or the tick that finds VBR 0) takes the
   baseline into the kept memory: every page of exec's memory regions (ExecBase MemList) that no free chunk covers
   whole, chip RAM from address 0 (the vectors and the system's area below the chip region), less the pages that the
   cartridge took from exec for itself (vecs.c exec_alloc: the renderer's tables, the M-bit collector; own_add) and
   the kept memory. A page of zeros is a bit in the baseline, any other page is copied: WHDLoad's write cache is pages
-  of zeros until it caches a file (Turrican 2: 7,796 baseline pages, 474 copied; bench/vbrtest: 284 pages, 149
+  of zeros until it caches a file (Turrican 2: 7,795 baseline pages, 469 copied, from the Mac ROM 7,808 and 998; bench/vbrtest: 284 pages, 149
   copied). Free memory is not kept: WHDLoad allocates the installed program's memory before it takes over, and DOS
   and SCSI are idle while the program runs. The rest of the kept memory is the RAM slot (a page and a table long per
   page it can hold), 256 KB behind the baseline (SV_SLACK). The return (MOVEC of another value to VBR) ends both, but
@@ -701,6 +705,29 @@ the takeover lasts, and the state loaded back, also into the next run of the sam
   pointers to the system's structures, which lie elsewhere in the next run): when the run ends, each slot page gets 128
   bytes behind the slot's pages, a bit per long, set where the page differs from the baseline, and the next run's
   baseline gives the longs without a bit (sav.c sv_each).
+- File slots: Command-Control-Shift-1 to -4 saves into the file "State 1" to "State 4", Command-Control-1 to -4 loads
+  from it (cart/adb.c; the digit's press and release do not reach the Amiga's keyboard). A save goes into the RAM slot
+  first and from there into the file, a load reads the file into the RAM slot and puts that back, so either replaces
+  what the RAM slot held. The file holds the RAM slot's bytes with the 128 bytes a page that a run's end puts behind
+  them, so that a load after a reboot gives the longs the program did not write from the new run's baseline.
+  - The files: mkimage.py makes them (STATES, STATE_BLOCKS: 4 of 5 MB, one extent each, at the end of the HFS volume;
+    a page takes 4,224 bytes of one, so about 1,235 pages fit). sav.c never makes one, lengthens or moves it. An image
+    built before them has none; the install CD's own volume has none either, the disk it installs does.
+  - Written without DOS, from the tick, with the 53C96 directly (cart/scsi.c scsi_raw, blind transfer, a failed command
+    again polled); the program stands still meanwhile. At each use the file is looked up by name in the HFS catalog
+    (cart/floppy/adffile.c fdf_state), since Mac OS may have moved it; its data fork must be one extent and start with
+    'AOSS', and every transfer must lie inside that extent (sv_io). The first block is written without a size first and
+    with it last, so a save that breaks off leaves an empty file, not half a state.
+  - Not saved or not loaded, the file left as it was: "[sav] file <n> not saved: <why>" (or "not loaded"): "no such file
+    in one piece, or the disk is in use" (missing, in more than one extent, not a slot file, or a request holds the SCSI
+    bus), "too large" (the state for the file, or the file's state for the kept memory), "it is empty", "of another program,
+    memory or version" (the key), "not the run's first takeover" (as for the next run, below); the RAM slot has the state
+    of a save all the same. "read error" (a SCSI error or a wrong sum): the RAM slot is empty then. "write error": the
+    file may be empty. Done: "[sav] file <n> saved", "[sav] file <n> read" and then "[sav] loaded". A release build prints
+    none of these.
+  - A state belongs to one build of the cartridge (patched programs hold addresses of its stubs) and one layout of
+    exec's memory: after a change of the cartridge, the RAM, the Startup-Sequence or the program's options the key differs
+    and the load is refused.
 - WHDLoad's return leaves page 0 as the system's again, write protected from the next tick on (cart/chip.c
   custom_rmode, low_back): WHDLoad's next start is seen by its writes into page 0 on VBR 0. While the page stayed open
   after a run, the second start of WHDLoad in a session was not seen, the Mac's tick went to WHDLoad's vector $78 and
@@ -713,15 +740,17 @@ The format (all values big-endian; offsets from the block's start, which is page
 
 - The baseline block: 'AOSB', version 1, size (bytes to the end of its last page), runs, pages, the bitmap's offset,
   the pages' offset, the collector's fast RAM region (first page, pages, its bytes' offset), the zero bitmap's
-  offset, the pages copied, the key (a hash of the runs, the chip set and PAL or NTSC), 3 longs reserved (64 bytes);
+  offset, the pages copied, the key (a hash of the runs, the chip set and PAL or NTSC, the sum of the cartridge's code and
+  constants and the addresses of its exec memory), 3 longs reserved (64 bytes);
   then the runs, a long pair each (first page's address, pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
   in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the
   pages' offset the pages not zero, in run order.
 - The RAM slot: 'AOSS', version 1, size (bytes to the end of the last page it holds), saves since the takeover, the
   VIA1 tick count (diag.h D_TICKS) and the 50 Hz count at this save, the first part's offset, the number of parts,
   the page table's offset, pages held, the pages' offset (page aligned), pages it can hold, the baseline's key,
-  3 longs reserved (64 bytes); size 0: no whole state; then the parts; the page table, a long per page held (its
-  address); the pages, 4 KB each, in the table's order.
+  in a file the long that makes the longs of size bytes add up to 0, 2 longs reserved (64 bytes); size 0: no whole state; then the parts; the page table, a long per page held (its
+  address); the pages, 4 KB each, in the table's order; in a file (and
+  in a slot kept for the next run) 128 bytes a page behind them, which size counts.
 - A part: id (byte), flags (byte; bit 0: it changes with time alone, as a running timer or the beam), bytes (word),
   the address it was read from in this build (long), then its bytes, padded to a multiple of 4:
 

@@ -19,7 +19,8 @@
  *
  * Status overlay (cart/vecs.c ovl_draw): Command + Control + O toggles it (that O press and its release are
  * consumed, as the J below). Save states (cart/sav.c): Command + Control + S saves one at the next tick, Command +
- * Control + L loads it (the S or L consumed the same way).
+ * Control + L loads it; Command + Control + 1 to 4 loads the state of that file slot, with Shift too it saves into it
+ * (the S, L or digit consumed the same way).
  *
  * Joystick layer (port 2): Command + Control + J toggles it (that J press and its release are
  * consumed; boot settings HWINFO[17] bit 9 turn it on at startup). While it is on, the keys in
@@ -93,6 +94,7 @@ static void kq_push(u8 c)
 	kq_head = n;
 }
 static int ctrl_down, cmd_down;
+static u8 shift_down;
 volatile u8 mouse_x, mouse_y, mouse_left, mouse_right;
 
 /* ---- joystick layer ---- */
@@ -187,15 +189,17 @@ static void key_event(u8 code)
 	if (code == 0xff) return;
 	if (k == 0x36 || k == 0x7d) ctrl_down = !up;
 	if (k == 0x37) cmd_down = !up;
+	if (k == 0x38 || k == 0x7b) shift_down = !up;
 	if (up) {
 		u8 o = owner[k];
 		owner[k] = 0;
 		if (o == 3) return;                                     /* the toggle's J or O */
 		if (o == 2) { int f = joy_fn(k); if (f >= 0) joy_bits &= ~(1u << f); return; }
-	} else if ((k == 0x26 || k == 0x1F || k == 0x01 || k == 0x25) && cmd_down && ctrl_down) {   /* Command + Control + J, O, S, L */
+	} else if ((k == 0x26 || k == 0x1F || k == 0x01 || k == 0x25 || (u8)(k - 0x12) < 4) && cmd_down && ctrl_down) {   /* Command + Control + J, O, S, L, 1-4 */
 		owner[k] = 3;
 		if (k == 0x01) sav_req = 1;                             /* a state saved or loaded at the next tick (sav.c) */
 		else if (k == 0x25) sav_req = 2;
+		else if ((u8)(k - 0x12) < 4) sav_req = (u8)((k - 0x11) << 4 | (shift_down ? 1 : 2));   /* file slot 1-4 */
 		else if (k == 0x26) joy_set(!joy_on);
 		else { ovl_on ^= 1; puts_(ovl_on ? "[vecs] status overlay on\n" : "[vecs] status overlay off\n"); }
 		return;

@@ -169,7 +169,7 @@ struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
 #define SVF_PTR  2                               /* at: the address of a pointer to it */
 extern const struct sv_ent sv_vecs[], sv_paula[];
 void paula_mem(u16 *q);                          /* paula.c: the manual-mode word queues' memory (vecs.c rnd_alloc) */
-extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the load key */
+extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the load key, + 16 * file slot */
 void sav_c2p(void), sav_follow(void);            /* vecs.c: before a save or load; after a load's cells */
 void sav_base(void), sav_end(void);              /* vbr.c: the takeover, the return */
 void sav_hold(u32 task), sav_drop(u32 task);    /* vbr.c: WHDLoad's start and end (its task) */

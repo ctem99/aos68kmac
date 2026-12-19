@@ -10,7 +10,7 @@
 struct fdfile;
 struct fdf_parts;
 #define BMC_MAGIC   0x424D4354              /* 'BMCT' */
-#define BMC_VERSION 5                       /* 5: Hardware Diagnostic and the file search in the module */
+#define BMC_VERSION 6                       /* 6: the load of a file picked in the module */
 struct bm_calls {
 	unsigned int   magic;
 	unsigned short version, size;
@@ -36,7 +36,7 @@ struct bm_calls {
 	                   struct fdfile *list, int max, void (*progress)(int found));  /* up to version 4 (floppy/fdf.h); */
 	int  (*fdf_stopped)(void);                                                    /* since 5 no files */
 	const char *(*fdf_volume)(const struct fdfile *f);
-	int  (*fdf_load)(int u, const struct fdfile *f, int wp);
+	int  (*fdf_load)(int u, const struct fdfile *f, int wp);                       /* up to version 5; since 6 not loaded */
 	/* version 2 */
 	volatile unsigned int *caps;            /* capability table, CAPS_ADDR (caps.h) */
 	/* version 3 */
@@ -60,6 +60,10 @@ struct bm_calls {
 	int  (*fdf_hfs_part)(void);
 	unsigned int (*fdf_hfs_sector)(const unsigned int *ext, unsigned int off, unsigned int *left);
 	void (*fdf_done)(void);
+	/* version 6: the load of a picked file into a drive (floppy/adfsearch.c fdf_load) is the module's */
+	int  (*fd_insert_from)(int u, int (*fill)(unsigned char *buf, void *arg),
+	                       void (*name)(const unsigned char *buf, void *arg, char *out), void *arg, int wp, int src, int srcid);
+	void (*fd_set_place)(int u, const unsigned int *place);
 };
 
 /* the menu module on the boot disk (mkimage.py): an AmigaDOS load file of one HUNK_CODE with

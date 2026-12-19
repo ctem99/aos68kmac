@@ -2345,6 +2345,64 @@ def whd_gone(img, g, splash):
     return whd_splash(img, g) < 100 or Q.compare(img, splash) > 0.5
 
 
+def whd_reboot(d, hdf, g):
+    """t_whdload's last step, from the Mac ROM (the free memory holds the ROM's pattern there, not zeros): game g in play
+    saved into the file State 2 (Command-Control-Shift-2), the Mac started again with the same boot disk, the file loaded
+    before play (Command-Control-2). Returns the detail text"""
+    gd = os.path.join(d, g + '_file')
+    os.makedirs(gd, exist_ok=True)
+    us = os.path.join(gd, 'User-Startup')
+    with open(us, 'w') as f: f.write('cd SYS:Games/%s\nWHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=0\n' % (g, g))
+    subprocess.run([XDF, hdf, 'delete', 's/User-Startup'], capture_output=True)
+    sh([XDF, hdf, 'write', us, 's/User-Startup'])
+    img = boot_copy(gd)
+    disks = scsi(0, img, snapshot=False) + scsi(1, hdf)
+
+    def key(q, k, rx, what):
+        for _ in range(3):                           # a key sent under a high host load can go missing (no ADB key event)
+            at = len(q.log())
+            q.sendkey(k)
+            m = q.wait_log(r'\[sav\] (file|nothing|loaded)[^\n]*\n', 20, start=at)
+            if m: break
+        m = q.wait_log(rx, 5, start=at)
+        check(m, 'Not %s: %s (%s)' % (what, g, ' / '.join(re.findall(r'\[sav\][^\n]*', q.log())) or 'no [sav] line'))
+    with Q.Qemu('whdfile1', os.path.join(gd, '1'), disks) as q:
+        check(q.wait_log(r'\[sav\] baseline: .*\n', 240), 'Not taken: the baseline from the Mac ROM (%s; %s)' % (g, ' / '.join(re.findall(r'\[sav\][^\n]*', q.log()))))
+        time.sleep(5)
+        at = len(q.log())
+        q.sendkey('ctrl-meta_l-j')
+        end, m = time.time() + 90, None
+        while time.time() < end and not m:
+            q.sendkey('spc', 400)
+            m = q.wait_log(WHD_PLAY[g], 4, start=at)
+        check(m, 'Not in play from the Mac ROM: %s' % g)
+        time.sleep(3)
+        key(q, 'ctrl-meta_l-shift-2', r'\[sav\] file 2 saved\n', 'saved into the file')
+        kept = q.screendump(os.path.join(gd, 'saved.ppm'))
+        check(Q.colours(kept) > 16, 'Not the play screen at the save into the file: %s (%d colours)' % (g, Q.colours(kept)))
+        no_bad(q)
+    with Q.Qemu('whdfile2', os.path.join(gd, '2'), disks) as q:
+        check(q.wait_log(r'\[sav\] baseline: .*\n', 240), 'Not taken: the baseline after the reboot (%s)' % g)
+        time.sleep(5)
+        away = Q.compare(q.screendump(os.path.join(gd, 'before.ppm')), kept, 0)
+        check(away > 0.1, 'Not another screen before the load from the file: %s (%.1f %%)' % (g, 100 * away))
+        key(q, 'ctrl-meta_l-2', r'\[sav\] loaded \d+: ', 'loaded from the file after the reboot')
+        time.sleep(1)
+        now = q.screendump(os.path.join(gd, 'loaded.ppm'))
+        off = Q.compare(now, kept, 0)
+        check(off < 0.02, "Not the saved screen after the reboot: %s (%.1f %% of the pixels)" % (g, 100 * off))
+        at, back = len(q.log()), None
+        for _ in range(3):
+            q.sendkey('f10', 300)
+            back = q.wait_log(r'SetSwitch on', 30, start=at)
+            if back: break
+        check(back, 'Not back on the Workbench screen after the load from the file: %s' % g)
+        time.sleep(3)
+        no_bad(q)
+    os.remove(img)
+    return '%s from the Mac ROM saved in play into a file, loaded after a reboot (%.2f %% of the pixels off), F10 back' % (g, 100 * off)
+
+
 def t_whdload(args, d):
     """WHDLoad 20.1 with its requesters (no NoReq) from S:User-Startup, before LoadWB, for Turrican 3 and Zool 2 (WHDownload
     packages): its splash window opens the Workbench screen; SplashDelay=-1 keeps it open until answered. The screen
@@ -2357,7 +2415,7 @@ def t_whdload(args, d):
     vector writes on an open page 0 were not seen, so the tick went to WHDLoad: chip.c low_back): the first run's state
     is there, Command-Control-L loads it and the screen is the one at the save, TIME and the sky's flicker aside; F10
     quits and the Workbench screen comes back; no [alert]/[exc] (the system's pointers of the first run, loaded with
-    the pages they share with the program's data, crashed the second one's end: sav.c sv_each)"""
+    the pages they share with the program's data, crashed the second one's end: sav.c sv_each); then whd_reboot"""
     t = os.path.join(d, 'x')
     os.makedirs(t, exist_ok=True)
     sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad', 'WHDLoad/S/WHDLoad.prefs'])
@@ -2444,6 +2502,7 @@ def t_whdload(args, d):
             time.sleep(3)
             no_bad(q)
         res.append('%s splash %s, game after Return%s, F10 back' % (g, scr, play))
+    res += [whd_reboot(d, hdf, g) for g in WHD_PLAY]
     os.remove(hdf)
     return '; '.join(res)
 
@@ -2531,12 +2590,12 @@ def ext96(b):
     return 0.0 if not m else (-1 if se & 0x8000 else 1) * m / float(1 << 63) * 2.0 ** ((se & 0x7FFF) - 0x3FFF)
 
 
-def sv_state(q, d, ba, sa, what):
+def sv_state(q, d, ba, sa, what, nth=1):
     """qemu stopped: the baseline at ba, the RAM slot at sa and every baseline page dumped (docs/cartridge.md "Save
     states"): the headers right, each baseline page as the dump has it (the slot's page where it holds one, else the
     baseline's; the stack page from the saved A7 up), the custom and CIA cells and the parts that do not change with
     time alone equal to the slot's. what: the moment, for the messages. Returns the slot: CPU longs, FPU part, page
-    table, its header's fields"""
+    table, its header's fields. nth: the slot's count of saves (None: any)"""
     n = [0]
 
     def dump(a, size):
@@ -2560,7 +2619,7 @@ def sv_state(q, d, ba, sa, what):
     hs = dump(sa, 64)
     check(hs[:4] == b'AOSS', 'Not a slot at $%08X: %r' % (sa, hs[:4]))
     _, ver, size, saves, ticks, frames, poff, nparts, toff, npg, soff, cap, skey = struct.unpack('>4s12I', hs[:52])
-    check(saves == 1 and npg <= cap, "Not right: the slot's header (saves %d, pages %d of %d)" % (saves, npg, cap))
+    check(nth in (None, saves) and npg <= cap, "Not right: the slot's header (saves %d, pages %d of %d)" % (saves, npg, cap))
     check(skey == bkey, "Not the baseline's: the slot's key ($%08X, $%08X)" % (skey, bkey))
     slot = dump(sa, size)
     parts, o = {}, poff
@@ -2625,7 +2684,10 @@ def t_savestate(args, d):
     save in every pixel, sv_state again, and vbrtest waits in its first loop: the button gives the second picture
     again, equal to the first time's. A fresh run: the button ends vbrtest, the state stays, WHDLoad starts again with
     the same memory, the second picture, the load key: the screen of the first run's save, sv_state, and vbrtest goes on
-    to its end and to Workbench"""
+    to its end and to Workbench. File slots (sv_files): on a boot disk whose State 1 is 64 KB long, State 3 in two extents
+    and State 4 missing, saves into those and a load from the empty State 2 refused, a save into State 2 and the load
+    from it; of the whole disk only State 2's blocks changed; a second start of the Mac: a damaged file and one of another
+    key refused, State 2 loaded (the first start's screen, sv_state), vbrtest goes on to its end, the disk unchanged"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'vbrtest'), 'c/WHDLoad')], ['WHDLoad SAVE', 'WHDLoad SAVE'])
     with Q.Qemu('savestate', d, bench_args(hdf), bios=False, console='A') as q:
         def shot(name, want=None, what=''):
@@ -2712,10 +2774,127 @@ def t_savestate(args, d):
         check(q.wait_log(r'SetSwitch on', 60, start=at), 'Not reached: Workbench after vbrtest')
         time.sleep(3)
         no_bad(q)
+    files = sv_files(args, d, hdf, first, pic2)
     return ('baseline %d pages in %d runs (%d copied, the rest zero), slot %d pages (%d bytes) of %d, saved %.1f s after the key; '
             % (fig[0], fig[1], fig[2], fig[3], fig[4], fig[5], took) +
             'registers, FP0-FP7 and the baseline pages as the dump; loaded (%d pages, %.1f s after the key): the screen of the save, '
-            'memory and cells as saved, the program goes on; in a fresh run (%d pages) the same; qemu at the dump: PC $%s' % (back, ltook, back2, fig[6]))
+            'memory and cells as saved, the program goes on; in a fresh run (%d pages) the same; qemu at the dump: PC $%s; %s' % (back, ltook, back2, fig[6], files))
+
+
+def sv_files(args, d, hdf, first, pic2):
+    """t_savestate's file phase, on the Mac ROM path with a boot disk of its own that the runs write to (docs/cartridge.md
+    "Save states", file slots). Returns the detail text"""
+    sys.path.insert(0, BOOT)
+    import mkimage as MK
+    img = boot_copy(d)
+    first_blk, nblk = apm_partition(img, b'Apple_HFS')
+
+    def vol():
+        with open(img, 'rb') as f:
+            f.seek(first_blk * 512); return bytearray(f.read(nblk * 512))
+
+    def put(off, data):
+        with open(img, 'r+b') as f:
+            f.seek(first_blk * 512 + off); f.write(data)
+
+    def disk():
+        with open(img, 'rb') as f: return f.read()
+    v = vol()
+    ext = {n: MK.hfs_extent(v, 'State %d' % n) for n in (1, 2, 3, 4)}
+    rec = {n: MK.hfs_record(v, 'State %d' % n) for n in (1, 2, 3, 4)}
+    # State 1 64 KB long, State 3 in two extents (the same blocks), State 4 under another name
+    put(rec[1] + 26, struct.pack('>I', 65536))
+    st, cnt = struct.unpack_from('>HH', v, rec[3] + 74)
+    put(rec[3] + 74, struct.pack('>4H', st, cnt // 2, st + cnt // 2, cnt - cnt // 2))
+    name4 = v.rindex(b'State 4', 0, rec[4])
+    check(rec[4] - name4 <= 8, 'Not next to its record: the name State 4 in the catalog')
+    put(name4, b'State 9')
+    before = disk()
+
+    def run(tag, body):
+        with Q.Qemu('savefile' + tag, d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
+            b = q.wait_log(SV_BASE_RX, 240)
+            check(b, "Not taken: the save states' baseline at the takeover (file phase, start %s)" % tag)
+            check(q.wait_log(SV_WAIT_RX, 60), 'Not reached: vbrtest waiting in its save test (file phase, start %s)' % tag)
+            time.sleep(1.5)
+            body(q, int(b.group(4), 16), int(b.group(5), 16))
+            no_bad(q)
+
+    def key(q, k, rx, what):
+        at, t0 = len(q.log()), time.time()
+        q.sendkey(k)
+        m = q.wait_log(rx, 60, start=at)
+        check(m, 'Not printed: "%s" (%s; %s)' % (rx, what, ' / '.join(re.findall(r'\[sav\][^\n]*', q.log()[at:])) or 'no [sav] line'))
+        return time.time() - t0
+
+    def screen(q, name, want, what):
+        end = time.time() + 15
+        while True:
+            diff = Q.compare(q.screendump(os.path.join(d, name + '.ppm')), want, 0)
+            if not diff: return
+            check(time.time() < end, 'Not the same screen: %s (%.2f %% of the pixels, %s.ppm)' % (what, 100 * diff, name))
+            time.sleep(0.5)
+
+    def button(q, rx, what):
+        at = len(q.log())
+        q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
+        check(q.wait_log(rx, 30, start=at), 'Not reached: %s after the button' % what)
+        time.sleep(1)
+    second = r'\[vbrtest\] save test: the second picture'
+    took = {}
+
+    def start1(q, ba, sa):
+        screen(q, 'file_first', first, "vbrtest's first picture on the Mac ROM path")
+        key(q, 'ctrl-meta_l-2', r'\[sav\] file 2 not loaded: it is empty\n', 'the load from an empty file')
+        none = 'no such file in one piece, or the disk is in use'
+        for k, why, what in ((1, 'too large', 'a file of 64 KB'), (3, none, 'a file in two extents'), (4, none, 'no such file')):
+            key(q, 'ctrl-meta_l-shift-%d' % k, r'\[sav\] file %d not saved: %s\n' % (k, why), what)
+        took['save'] = key(q, 'ctrl-meta_l-shift-2', r'\[sav\] file 2 saved\n', 'the save into the file')
+        took['bytes'] = int(re.findall(r'\[sav\] saved \d+: \d+ pages, (\d+) bytes', q.log())[-1])
+        screen(q, 'file_saved', first, 'after the save into the file')
+        button(q, second, "vbrtest's second picture")
+        screen(q, 'file_second', pic2, 'the second picture before the load from the file')
+        key(q, 'ctrl-meta_l-2', r'\[sav\] loaded \d+: ', 'the load from the file')
+        screen(q, 'file_loaded', first, 'after the load from the file')
+        sv_state(q, d, ba, sa, 'after the load from the file', None)
+    run('1', start1)
+    after = disk()
+    lba, n = first_blk + ext[2][0], ext[2][1]
+    f2 = after[lba * 512:(lba + n) * 512]
+    size = struct.unpack_from('>I', f2, 8)[0]
+    used = (size + 511) // 512
+    changed = [i for i in range(len(after) // 512) if after[i * 512:i * 512 + 512] != before[i * 512:i * 512 + 512]]
+    out = [i for i in changed if not lba <= i < lba + used]
+    check(len(after) == len(before) and not out, "Not only State 2's blocks (%d-%d) written: block %s" % (lba, lba + used - 1, ' '.join(str(i) for i in out[:12])))
+    check(f2[:4] == b'AOSS' and 0 < used <= n and not sum(struct.unpack_from('>%dI' % (size // 4), f2)) & 0xFFFFFFFF,
+          'Not a whole state in State 2: %s, %d bytes' % (f2[:4], size))
+    # the next start: the catalog as built; State 1 the state with one bit other, State 3 the state of another key
+    for n in (1, 3, 4): put(name4 if n == 4 else rec[n], v[name4:name4 + 7] if n == 4 else v[rec[n]:rec[n] + 102])
+    bad = bytearray(f2); bad[size // 2 & ~3] ^= 1
+    put(ext[1][0] * 512, bad)
+    key0, sum0 = struct.unpack_from('>II', f2, 48)
+    other = bytearray(f2); struct.pack_into('>II', other, 48, key0 ^ 1, (sum0 + key0 - (key0 ^ 1)) & 0xFFFFFFFF)
+    put(ext[3][0] * 512, other)
+    before = disk()
+
+    def start2(q, ba, sa):
+        button(q, second, "vbrtest's second picture after the reboot")
+        screen(q, 'file_second2', pic2, 'the second picture after the reboot')
+        key(q, 'ctrl-meta_l-3', r'\[sav\] file 3 not loaded: of another program, memory or version\n', "another program's state")
+        key(q, 'ctrl-meta_l-1', r'\[sav\] file 1 not loaded: read error\n', 'a state whose sum is wrong')
+        key(q, 'ctrl-meta_l-l', r'\[sav\] nothing loaded: no state saved\n', 'the RAM slot after it')
+        screen(q, 'file_still', pic2, 'the second picture after the refused loads')
+        took['load'] = key(q, 'ctrl-meta_l-2', r'\[sav\] loaded \d+: ', 'the load from the file after the reboot')
+        screen(q, 'file_reboot', first, "the first start's state loaded after the reboot")
+        sv_state(q, d, ba, sa, 'after the load from the file after the reboot', None)
+        button(q, second, "vbrtest's second picture after the load after the reboot")
+        screen(q, 'file_second3', pic2, 'the second picture after the load after the reboot')
+        button(q, r'\[vbrtest\] save test: the second button', "the end of vbrtest's save test after the reboot")
+        check(q.wait_log(r'\[vbrtest\] VBR read 0: y, trap on a page-0 stack: y, MOVEC rerouted: y, A-line word to the handler at \$28: y', 60), 'Not right: vbrtest after the load after the reboot')
+    run('2', start2)
+    check(disk() == before, 'Not as before: the boot disk after the start that only loaded')
+    return ('file slot: %d blocks of State 2 written and no other block of the disk, %.1f s after the key; empty, too short, in two '
+            'extents, missing, damaged and of another key refused; loaded after a reboot (%.1f s)' % (used, took['save'], took['load']))
 
 
 def t_beam(args, d):
@@ -4015,7 +4194,7 @@ def t_fdmenu(args, d):
     img = boot_copy(d)
     hfs = os.path.join(d, 'hfs.img')
     with open(img, 'rb') as f:
-        f.seek(96 * 512); part = f.read(8192 * 512)
+        f.seek(96 * 512); part = f.read(apm_partition(img, b'Apple_HFS')[1] * 512)
     with open(hfs, 'wb') as f: f.write(part)
     env = dict(os.environ, HOME=d)
     for c in (['hmount', hfs], ['hmkdir', ':Floppies'], ['hcopy', '-r', blank, ':Floppies:blank.adf'], ['humount']):

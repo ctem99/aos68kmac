@@ -1225,7 +1225,8 @@ COLD void scsi_init(void)
  * taken as dead: the chip is reset first); -1 too while a frame of the network console or the serial link is on the bus
  * (net_busy).
  * Callers run at IPL 7 or in the VIA1 tick, so no task starts a command in between. A CHECK CONDITION (unit
- * attention) is cleared with REQUEST SENSE and the command sent again. Returns 0, -1 bus in use, -2 SCSI error. */
+ * attention) is cleared with REQUEST SENSE and the command sent again. write bit 1: by blind transfer, polled when that
+ * fails (sav.c: megabytes). Returns 0, -1 bus in use, -2 SCSI error. */
 static volatile u8 net_busy;          /* netlog_tick or serlink_tick has a command on the bus */
 #define NET_BUSY net_busy
 int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force)
@@ -1237,11 +1238,13 @@ int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force)
 	for (t = 0; t < 3; t++) {
 		u32 i;
 		for (i = 0; i < 10; i++) cdb[i] = 0;
-		cdb[0] = write ? 0x2A : 0x28;
+		cdb[0] = write & 1 ? 0x2A : 0x28;
 		cdb[2] = (u8)(lba >> 24); cdb[3] = (u8)(lba >> 16); cdb[4] = (u8)(lba >> 8); cdb[5] = (u8)lba;
 		cdb[7] = (u8)(n >> 8); cdb[8] = (u8)n;
-		if (esp_cmd_dir(id, cdb, 10, buf, n * 512, &act, &st, DIR_ANY)) return -2;
-		if (st == 0) return 0;
+		i = (u32)esp_cmd_dir(id, cdb, 10, buf, n * 512, &act, &st, write & 2 ? DIR_ANY | DIR_BLIND : DIR_ANY);
+		if (!i && st == 0 && act == n * 512) return 0;
+		if (write & 2) { write &= 1; if (i || st != 2) continue; }
+		if (i || st == 0) return -2;
 		if (st != 2) return -2;
 		{ u8 rs[6] = { 0x03, 0, 0, 0, 18, 0 }, st2; (void)esp_cmd_dir(id, rs, 6, sense, 18, &act, &st2, DIR_IN); }
 	}
