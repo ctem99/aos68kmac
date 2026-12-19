@@ -19,6 +19,7 @@ sys.path.insert(0, HERE)
 import amivol
 
 TAB = '\t'
+MOST = 20                      # amiga/installer.c MAXEX
 
 
 def script(*path):
@@ -169,6 +170,7 @@ def drawers(build, amiga, template):
         info = [('Title', title), ('Text', text), ('Size', str((size + 1) // 2))] + lines
         out[at + 'Extra'] = (''.join(TAB.join(l) + '\n' for l in info).encode('latin-1'), 0)
         keys.append(key)
+    if len(keys) > MOST: raise amivol.VolError('%d extras, and the installer\'s window has room for %d' % (len(keys), MOST))
     out['Extras/List'] = (''.join(k + '\n' for k in keys).encode('latin-1'), 0)
     with open(os.path.join(build, 'InstallExtras'), 'rb') as f: out['InstallExtras'] = (f.read(), 0)
     return out, empty

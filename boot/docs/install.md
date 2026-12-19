@@ -143,14 +143,15 @@ change is an action in extras.c and here.
     InstallExtras TO <volume or drawer of the system> <extra> [<extra>...] [FROM <drawer>]
     InstallExtras TO <volume or drawer of the system> LIST [FROM <drawer>]
 
-Template `TO/A/K,EXTRAS/M,FROM/K,LIST/S`; FROM is PROGDIR:Extras when left out. It runs from a Shell (or System()), needs
+Template `TO/A/K,EXTRAS/M,FROM/K,LIST/S`; FROM is PROGDIR:Extras when left out. It runs from a Shell (or System(), as the
+installer does), needs
 dos.library 37 and takes a stack of its own. No requester opens: a full or missing volume is an error in the output. The
 target need not be the running system. Extras are named as in List, in any case; they are installed in List's order,
 whatever the order of the arguments, so one that another needs comes first.
 
-LIST changes nothing and writes one line per extra, its fields separated by TABs: name, state, KB, title, text. State is
-`installed` (Mark is there), `open` (an Unless applies: not to be chosen at the start, the last field is the reason instead of
-the text) or `chosen`. Needs is not in the line: the installer reads it from Extra, or leaves it to the call, which refuses.
+LIST changes nothing and writes one line per extra, its fields separated by TABs: name, state, KB, title, text, the name of
+the extra it needs (empty: none). State is `installed` (Mark is there), `open` (an Unless applies: not to be chosen at the
+start, the fifth field is the reason instead of the text) or `chosen`. The installer knows the extras from these lines only.
 
 An install writes one line per extra:
 
@@ -182,10 +183,29 @@ systems with all of them booted.
 Install (amiga/installer.c, `make installer`; on the CD SYS:Install/Install, started from WBStartup) puts
 the systems of the CD on a disk:
 
-- Window "Install": Disk: the disks of macscsi.device units 0-6 with 512-byte blocks (SCSI ID, INQUIRY
-  name, size); a checkbox per system with Size (MB): and its files; Free:; Status:; Install... (requester
-  "All data on SCSI ID n (name) is to be erased.", Install|Cancel) and Cancel. Default size: twice the
-  files plus 100 MB, in 10 MB steps, for the systems that fit in order.
+- Window "Install": Install: the way, Systems on a disk or Extras on a system. Systems on a disk has Disk: the disks of
+  macscsi.device units 0-6 with 512-byte blocks (SCSI ID, INQUIRY name, size); a checkbox per system with Size (MB): and
+  its files; Extras: how many are chosen and their KB, with Extras... for the choice; Free:; Status:; Install... (requester
+  "All data on SCSI ID n (name) is to be erased.", Install|Cancel) and Cancel. Default size: twice the files plus 100 MB, in
+  10 MB steps, for the systems that fit in order.
+- Window "Extras" (Extras...): a checkbox per extra with its KB and "installed" where every chosen system has it already; two
+  lines on what the last one touched is for and what it needs; Use, All, None, Cancel. All are chosen at the start but those
+  whose Unless applies to one of the chosen systems ("The drawers" above); the lines then show the reason. An extra that is
+  chosen brings the one it needs, one taken off the choice takes those with it that need it. The choice goes on every system
+  installed in that run, and stays when other systems are chosen.
+- The chosen extras that a system does not have count in its files, in the default size and in the smallest size: files and
+  extras plus 1 % plus 2 MB. A smaller one is refused before anything is written: `Not installed: <system> (Size below <n> MB)`.
+  What a system on the CD has already is found by InstallExtras' LIST on its partition there.
+- After a system is copied, InstallExtras puts the chosen extras on it. One that fails leaves the system installed; the last
+  requester names it behind its system: `<system>, not installed: <extra>, <extra> (<reason of the first>)`.
+- Extras on a system: the list holds the AmigaDOS volumes of the disks that have S/Startup-Sequence (device, volume name,
+  SCSI ID, size), not those of the CD. Nothing is partitioned or formatted; the chosen extras are put on the one selected,
+  also those that are installed already, which brings WHDLoad's settings to games installed since. Chosen extras that
+  its free room does not take are refused: `Not installed: <volume> (<n> KB free, <n> KB needed)`. The last requester has
+  Restart and Continue, which goes back to the window.
+- With the CD in the drive and a disk that boots, the Mac ROM starts from the disk (qemu, disk at ID 0, CD at ID 3). The install
+  system is then started from the Early Startup Control: Boot Options..., under Select Boot Device the first partition of the
+  CD (DH1 with one partition on the disk), Use, Boot.
 - Partitioning: the Mac part (SYS:Install/Mac Boot: driver descriptor map, partition map, driver, HFS
   boot volume with the save states' slot files (cartridge.md "Save states"), payload, as mkimage.py builds a
   boot disk: 26 MB, written 64 KB at a time) to blocks 0..; the map grown by one AOS31_FFS
@@ -208,8 +228,13 @@ the systems of the CD on a disk:
 - Bootable: the Mac ROM loads the driver and stage 1 from the disk, and the first AmigaDOS partition
   boots (DH0:). The CD is to be removed (or the disk chosen in the Startup Disk control panel) before the
   restart; Restart in the last requester calls ColdReboot.
-- Shell: `Install DISK=<SCSI ID> SYSTEMS=<n>[,<n>...] [SIZES=<MB>[,<MB>...]] [RESTART]` (SYSTEMS: lines
-  of SYS:Install/Systems, 1 = the first; output in the Shell, return code 20 on a failure).
+- Shell: `Install DISK=<SCSI ID> SYSTEMS=<n>[,<n>...] [SIZES=<MB>[,<MB>...]] [EXTRAS=<n>[,<n>...]|ALL|NONE] [RESTART]`
+  (SYSTEMS: lines of SYS:Install/Systems, EXTRAS: lines of SYS:Install/Extras/List, 1 = the first). Without EXTRAS: NONE.
+  ALL: every extra, also those that the window does not choose at the start. An extra brings the one it needs.
+- Shell: `Install TO=<device or volume> EXTRAS=<n>[,<n>...]|ALL [RESTART]`: extras only, on a system that is on a disk. A
+  volume name that several have is refused; the device name then tells them apart.
+- The Shell forms write their progress, InstallExtras' lines included. Return code 0; 10 when an extra is not installed
+  (RESTART is then left out); 20 when nothing was installed.
 - Failures: `Not installed: <system> (<reason>)` in a requester or the Shell.
 
 Tests in qemu (dev build with all three systems on the CD at SCSI ID 3, an empty disk at ID 0, Install DISK=0
