@@ -83,7 +83,8 @@ view of its disk whose block 1 is a one-entry partition map for that volume, so 
 the first Apple_HFS entry finds each volume; it takes writes inside that volume only. cdfs/install.py
 mounts units 8..11 as MAC0:..MAC3: with the filesystem handler (Control = "HFSFIRST"); units without a
 volume stay empty. HFS volumes are read, and written when the mount entry has the WRITE option
-(`cdfs/install.py <hdf> --write`); HFS+ volumes are read. HFS and HFS+ CD-ROMs mount on CD0:.
+(`cdfs/install.py <hdf> --write`; the installer of the install CD sets it on the Workbench partitions that it installs together with
+a Mac volume, install.md "Installer"); HFS+ volumes are read. A drive with blocks larger than 512 bytes gets no Mac partition unit. HFS and HFS+ CD-ROMs mount on CD0:.
 
 ## Filesystem handler
 

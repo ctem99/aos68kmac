@@ -647,10 +647,23 @@ out/p96swap: bench/p96swap.c bench/mkhunk.py stage2.ld out/p96swap.cmd | out
 # amiga/installer.c: the installer of the install CD (Install, mkcd.py); NDK v40 headers for the structures,
 # one HUNK_CODE with RELOC32 (p96/elf2hunk.py)
 installer: $(O)/Install
+# with machfs.c for its Mac volumes: the port's libhfs and what that needs of the filesystem handler (macfs/), compiled here
+# for the installer (out/inst_*.o)
+INSTHFS = $(patsubst %,$(O)/inst_lh_%.o,block btree data file hfs low medium node record volume version)
+INSTOBJ = $(O)/inst_machfs.o $(O)/inst_libc.o $(O)/inst_charset.o $(INSTHFS)
+INSTFL  = -Imacfs/libc -Imacfs -Imacfs/libhfs -fdata-sections -ffunction-sections -fno-auto-inc-dec -Os
+$(O)/inst_machfs.o $(O)/inst_libc.o $(O)/inst_charset.o: CF = $(INSTFL)
+$(INSTHFS): CF = $(INSTFL) -w
+$(O)/inst_machfs.o: amiga/machfs.c $(O)/inst_machfs.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/inst_lh_%.o: macfs/libhfs/%.c $(O)/inst_lh_%.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/inst_%.o: macfs/%.c $(O)/inst_%.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
 $(O)/Install: CF = $(BMFLAGS) -fno-auto-inc-dec
-$(O)/Install: amiga/installer.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/Install.cmd | $(O)
+$(O)/Install: amiga/installer.c $(INSTOBJ) macfs/macfs.ld p96/elf2hunk.py $(O)/Install.cmd | $(O)
 	$(CCMD) $(DEP) -c amiga/installer.c -o $(O)/installer.o
-	$(LD) -q -T bench/hwprobe/hwprobe.ld -o $(O)/installer.elf $(O)/installer.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(LD) -q --gc-sections -e _start -T macfs/macfs.ld -o $(O)/installer.elf $(O)/installer.o $(INSTOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) $(O)/installer.elf
 	$(PY) p96/elf2hunk.py $(O)/installer.elf $@ > /dev/null
 	$(SCAN) $@
