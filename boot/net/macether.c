@@ -399,7 +399,7 @@ static int probe(struct unit *u)
 static int bus_open(struct unit *u)
 {
 	struct bus *b = &u->bus;
-	if (!probe(u) || !(b->mem = (u8 *)AllocMem((PAGES + 1) * PAGE, MEMF_PUBLIC | MEMF_CLEAR))) return 0;
+	if (!probe(u) || !(b->mem = (u8 *)AllocMem((PAGES + 1) * PAGE, MEMF_PUBLIC | MEMF_FAST | MEMF_CLEAR))) return 0;
 	b->pg = (u8 *)(((u32)b->mem + PAGE - 1) & ~(u32)(PAGE - 1));
 	b->a = (volatile struct area *)b->pg;
 	if (super_call(remap, (u32)b)) return 0;

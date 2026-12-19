@@ -148,7 +148,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   macether   bench: the driver of the Mac's own Ethernet port on qemu's DP83932 (net/macether.c): raw frames with
              tests/ethpeer.py beside a busy task, 400 at once, multicast, offline and online; a ColdReboot under
              traffic; AmiTCP with both drivers: lease, a file compared, 1 MB sent and received at once, also with
-             every 50th frame thrown away
+             every 50th frame thrown away, and without a DHCP server on the static address
   daynaport  bench: the same on daynaport.device; AmiTCP with nothing on the Ethernet port goes on to the DaynaPORT
   slip       rom: AmiTCP/IP with SLIP on the modem port (net/slip_install.py --test): ping to the far end,
              played by bench/slip_peer.py
@@ -1756,12 +1756,12 @@ def dayna_nic(netdev):
     return ['-netdev', '%s,id=n4%s' % (t, ',' + o if o else ''), '-device', 'scsi-daynaport,scsi-id=4,netdev=n4,mac=02:00:00:45:54:04']
 
 
-def eth_hdf(args, d, startup):
-    """the test volume with both drivers, the test programs and AmiTCP, which that S:User-Startup starts or leaves"""
+def eth_hdf(args, d, startup, *opts):
+    """the test volume with both drivers, the test programs and AmiTCP, which that S:User-Startup starts or leaves; opts: net/install.py's"""
     net = os.path.join(OUT, 'net')
     hdf = prep_hdf(args, d, [(os.path.join(net, 'ethtest'), 'c/ethtest'), (os.path.join(net, 'netecho'), 'c/netecho'),
                              (os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')])
-    sh([VENV_PY, '-I', os.path.join(BOOT, 'net', 'install.py'), hdf, '--nostart'])
+    sh([VENV_PY, '-I', os.path.join(BOOT, 'net', 'install.py'), hdf, '--nostart'] + list(opts))
     p = os.path.join(d, 'User-Startup')
     with open(p, 'w') as f: f.write(''.join(l + '\n' for l in startup))
     subprocess.run([XDF, hdf, 'delete', 'S/User-Startup'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1822,17 +1822,18 @@ def eth_frames(args, d, name, device, unit, nic, filters):
             % (device, mac, total / 1024 / secs, n, over))
 
 
-def eth_tcp(args, d, name, nics, interface, kb=1024, lose=0):
+def eth_tcp(args, d, name, nics, interface, kb=1024, lose=0, static=False):
     """AmiTCP started by startnet with both drivers on the volume and the ports nics(netdev of ethpeer.Net): the connection
     it chose, its lease, a file fetched over HTTP and compared, then netecho: as much sent as received at the same time;
-    lose: each lose-th frame thrown away in both directions"""
+    lose: each lose-th frame thrown away in both directions; static: no DHCP server there, the address from AmiTCP:db/static-net"""
     import ethpeer
     os.makedirs(d, exist_ok=True)
     data = random.Random(3).randbytes(kb << 10)
     hdf = eth_hdf(args, d, ['FailAt 30', 'Assign AmiTCP: SYS:AmiTCP', 'Path AmiTCP:bin ADD', 'Execute AmiTCP:bin/startnet', 'Copy T:startnet.log SYS:startnet.log',
                             'HWProbe ECHO net started', 'httpget >SYS:get.log 10.0.2.2 /big.bin TO SYS:big.bin',
-                            'netecho >SYS:echo.log 10.0.2.2 7 %d' % kb, 'Echo >SYS:echo.rc "$RC"', 'HWProbe ECHO net done', 'Wait 3600'])
-    net = ethpeer.Net(data, lose)
+                            'netecho >SYS:echo.log 10.0.2.2 7 %d' % kb, 'Echo >SYS:echo.rc "$RC"', 'HWProbe ECHO net done', 'Wait 3600'],
+                  *(['--static', '10.0.2.15/255.255.255.0/10.0.2.2'] if static else []))
+    net = ethpeer.Net(data, lose, not static)
     try:
         with Q.Qemu(name, d, ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + nics(net.netdev()),
                     bios=False, console='A') as q:
@@ -1850,12 +1851,12 @@ def eth_tcp(args, d, name, nics, interface, kb=1024, lose=0):
         subprocess.run([XDF, hdf, 'read', n, l], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         out[n] = open(l, 'rb').read() if os.path.exists(l) else b''
     log = out['startnet.log'].decode('latin-1')
-    check('startnet: done, %s' % interface in log and 'lease 10.0.2.15/' in log, 'Not on %s with a lease: %s' % (interface, ' | '.join(log.split('\n'))[-500:]))
+    check('startnet: done, %s' % interface in log and ('no DHCP lease, AmiTCP:db/static-net on %s' % interface if static else 'lease 10.0.2.15/') in log, 'Not on %s with its address: %s' % (interface, ' | '.join(log.split('\n'))[-500:]))
     check(out['big.bin'] == data, 'Not the file: %d of %d bytes over HTTP (%s)' % (len(out['big.bin']), len(data), out['get.log'].decode('latin-1').strip()[-200:]))
     check(done and out['echo.rc'].strip() == b'0', 'Not back as sent: netecho (%s)' % out['echo.log'].decode('latin-1').strip()[-300:])
     m = re.search(r'(\d+) ticks', out['echo.log'].decode('latin-1'))
-    return '%s chosen, lease, %d KB over HTTP equal, %d KB sent and received at once (%.0f KB/s each way)%s, %d packets whole' % (
-        interface, kb, kb, kb * 50 / max(1, int(m.group(1))), ', %d frames thrown away' % net.lost if lose else '', net.frames)
+    return '%s chosen, %s, %d KB over HTTP equal, %d KB sent and received at once (%.0f KB/s each way)%s, %d packets whole' % (
+        interface, 'the static address' if static else 'lease', kb, kb, kb * 50 / max(1, int(m.group(1))), ', %d frames thrown away' % net.lost if lose else '', net.frames)
 
 
 def eth_reboot(args, d):
@@ -1892,7 +1893,8 @@ def t_macether(args, d):
         lambda: eth_frames(args, os.path.join(d, 'frames'), 'macether', 'DEVS:Networks/macether.device', 0, eth_nic, True),
         lambda: eth_reboot(args, os.path.join(d, 'reboot')),
         lambda: eth_tcp(args, os.path.join(d, 'tcp'), 'macether-tcp', eth_nic, 'macether0'),
-        lambda: eth_tcp(args, os.path.join(d, 'loss'), 'macether-loss', eth_nic, 'macether0', kb=256, lose=50)]))
+        lambda: eth_tcp(args, os.path.join(d, 'loss'), 'macether-loss', eth_nic, 'macether0', kb=256, lose=50),
+        lambda: eth_tcp(args, os.path.join(d, 'static'), 'macether-static', eth_nic, 'macether0', kb=64, static=True)]))
 
 
 def t_daynaport(args, d):
@@ -6070,12 +6072,14 @@ def wait_text(q, d, text, timeout):
 # pre-install image tools/wb31_hdf_prep.py takes the Trashcan from: in the main checkout only, not in git
 WB31_ADFS = os.environ.get('WB31_ADFS', '/Volumes/osport/resources/os/install/amigaos/Workbench-3.1')
 WB31_PRE = os.environ.get('WB31_PRE')
-EX_KEYS = ('Graphics', 'Monitor', 'Tools', 'HWProbe', 'MacDisks', 'DiskImages', 'CD32', 'WiFi', 'AmiTCP', 'MIDI', 'Printer', 'WHDLoad')
+EX_KEYS = ('Graphics', 'Monitor', 'Tools', 'HWProbe', 'MacDisks', 'DiskImages', 'CD32', 'Ethernet', 'WiFi', 'AmiTCP', 'MIDI', 'Printer', 'WHDLoad')
 EX_MUST = ('Monitor', 'Tools', 'MacDisks')                       # the essential ones, and the recommended ones with them (extras.py GROUPS)
-EX_RECOMMENDED = EX_MUST + ('Graphics', 'HWProbe', 'DiskImages', 'WHDLoad')
+EX_RECOMMENDED = EX_MUST + ('Graphics', 'HWProbe', 'DiskImages', 'WHDLoad', 'Ethernet')
+EX_START = EX_RECOMMENDED + ('AmiTCP',)                          # chosen at the start: AmiTCP comes with its first connection
 EX_HOST = {'Graphics': 'p96/install.py', 'Monitor': 'monitor/install.py', 'Tools': 'amiga/install.py', 'HWProbe': 'bench/hwprobe/install.py',
-           'MacDisks': 'cdfs/install.py', 'DiskImages': 'diskimage/install.py', 'CD32': 'cd32/install.py', 'AmiTCP': 'net/install.py',
-           'MIDI': 'amiga/midi_install.py', 'Printer': 'amiga/printer_prefs.py', 'WHDLoad': 'amiga/whdload.py'}    # net/install.py: WiFi too
+           'MacDisks': 'cdfs/install.py', 'DiskImages': 'diskimage/install.py', 'CD32': 'cd32/install.py',
+           'MIDI': 'amiga/midi_install.py', 'Printer': 'amiga/printer_prefs.py', 'WHDLoad': 'amiga/whdload.py'}    # the connections and AmiTCP: ex_host
+EX_DRIVERS = {'Ethernet': 'macether.device', 'WiFi': 'daynaport.device'}
 # what an extra takes from the system and carries a copy of
 EX_SPARE = ('System/NoFastMem.info', 'Devs/DOSDrivers/PIPE.info', 'Storage/Monitors/Multiscan.info', 'Devs/Monitors/NTSC.info', 'Storage/Printers/ImagewriterII',
             'Storage/Printers.info')
@@ -6128,12 +6132,13 @@ def ex_whdload(d):
 
 
 def ex_host(img, keys):
-    """the host's install scripts of those extras, in turn; WiFi without AmiTCP: the driver alone, net/install.py install_driver"""
-    if 'WiFi' in keys and 'AmiTCP' not in keys:
-        sh([VENV_PY, '-I', '-c', 'import sys; sys.path[:0] = [%r, %r]\nimport amivol, install\nwith amivol.Volume(sys.argv[1]) as v: install.install_driver(v)'
-            % (BOOT, os.path.join(BOOT, 'net')), img])
+    """the host's install scripts of those extras, in turn; the connections and AmiTCP each on its own: net/install.py
+    install_driver, install_amitcp"""
     for k in keys:
-        if k in EX_HOST: sh([VENV_PY, '-I', os.path.join(BOOT, *EX_HOST[k].split('/')), img])
+        if k in EX_HOST: sh([VENV_PY, '-I', os.path.join(BOOT, *EX_HOST[k].split('/')), img]); continue
+        call = 'install_amitcp(v)' if k == 'AmiTCP' else 'install_driver(v, driver=%r)' % EX_DRIVERS[k]
+        sh([VENV_PY, '-I', '-c', 'import sys; sys.path[:0] = [%r, %r]\nimport amivol, install\nwith amivol.Volume(sys.argv[1]) as v: install.%s'
+            % (BOOT, os.path.join(BOOT, 'net'), call), img])
 
 
 def mac_writes(img):
@@ -6302,7 +6307,7 @@ def t_extras(args, d):
     copies it carries. On a volume with WHDLoad, an icon that starts it, a commented-out NoMMU and NoVBRMove in
     S:WHDLoad.prefs, an older network block in the middle of S:User-Startup and ClassicWB's IF around the Assign of ENV::
     as the host scripts do it. A volume with 200 KB free: Graphics is not installed and says why, return code 10, the
-    volume as before; so an extra whose need is missing; an unknown extra: 20. A volume left by a run that ended in the
+    volume as before; so an extra whose need is missing, AmiTCP without either connection; an unknown extra: 20. A volume left by a run that ended in the
     middle of its changes: put back, then the extra installed. The volume with all of them then boots to its desktop
     (screen). With --os39 and --advsp: all extras on a copy of that system too, against the host scripts, then the
     system booted from it to its desktop"""
@@ -6322,9 +6327,9 @@ def t_extras(args, d):
         clone(v, h)
         sh([XDF, v, 'relabel', tag])          # AmigaDOS takes two volumes of one name and date for one
         return v, h
-    singles = [('Graphics',), ('Monitor',), ('Tools',), ('HWProbe',), ('MacDisks',), ('MacDisks', 'DiskImages'), ('CD32',), ('WiFi', 'AmiTCP'),
+    singles = [('Graphics',), ('Monitor',), ('Tools',), ('HWProbe',), ('MacDisks',), ('MacDisks', 'DiskImages'), ('CD32',), ('WiFi', 'AmiTCP'), ('Ethernet', 'AmiTCP'),
                ('MIDI',), ('Printer',), ('WHDLoad',)]
-    one = [(ks, volume(ks[-1])) for ks in singles]
+    one = [(ks, volume('_'.join(ks))) for ks in singles]
     all_, all_h = volume('All')
     # Extras.new without its list: a run ended while it was being deleted; only the rest of it goes
     spare, _ = volume('Spare', [[p, None, 0] for p in EX_SPARE] + [['Extras.new/7o', 'old', 0]])
@@ -6366,7 +6371,7 @@ def t_extras(args, d):
     jobs = [lambda: ex_run('extras-1', os.path.join(d, 'run1'), sys_img, [(v, [' '.join(ks)]) for ks, (v, _) in one[:9]]),
             lambda: ex_run('extras-2', os.path.join(d, 'run2'), sys_img, [(v, [' '.join(ks)]) for ks, (v, _) in one[9:]] + [
                 (all_, [every, every, 'LIST']), (spare, [every]), (other, ['LIST', every, every]),
-                (full, ['Graphics DiskImages', 'Nothing']), (cut, ['HWProbe'])]), hosts]
+                (full, ['Graphics DiskImages AmiTCP', 'Nothing']), (cut, ['HWProbe'])]), hosts]
     if extra:
         jobs += [lambda: ex_run('extras-3', os.path.join(d, 'run3'), sys_img, [], [(v, ['LIST', every, every]) for _, (v, _) in extra])]
         jobs += [lambda h=h: sys_host(h) for _, (_, h) in extra]
@@ -6389,17 +6394,18 @@ def t_extras(args, d):
     rows = {l.split('\t')[0]: l.split('\t') for l in r_other[0][1].split('\n') if l.count('\t') == 11}
     check(sorted(rows) == sorted(EX_KEYS), 'Not 12 fields for each extra: LIST (%s)' % r_other[0][1][-400:])
     needs = {k: f[5] for k, f in rows.items() if f[5]}
-    check(needs == {'DiskImages': 'MacDisks', 'AmiTCP': 'WiFi'}, 'Not as in the files Extra: what LIST says the extras need (%s)' % needs)
+    check(needs == {'DiskImages': 'MacDisks', 'AmiTCP': 'Ethernet,WiFi'}, 'Not as in the files Extra: what LIST says the extras need (%s)' % needs)
     levels = {n: {k for k, f in rows.items() if f[8] == n} for n in ('essential', 'recommended')}
     check(levels == {'essential': set(EX_MUST), 'recommended': set(EX_RECOMMENDED) - set(EX_MUST)}, 'Not as in extras.py GROUPS: the levels in LIST (%s)' % levels)
-    check({k: f[9] for k, f in rows.items() if f[9]} == {'AmiTCP': 'WiFi'} and 'no TCP/IP' in rows['AmiTCP'][10] and 'AmiTCP:' in rows['AmiTCP'][11],
-          'Not as in the files Extra: AmiTCP over WiFi and its texts in LIST (%s)' % rows['AmiTCP'])
+    check({k: f[9] for k, f in rows.items() if f[9]} == {'AmiTCP': 'Ethernet,WiFi'} and 'no TCP/IP' in rows['AmiTCP'][10] and 'AmiTCP:' in rows['AmiTCP'][11],
+          'Not as in the files Extra: AmiTCP over its connections and its texts in LIST (%s)' % rows['AmiTCP'])
     check(states == dict({k: 'absent' for k in EX_KEYS}, AmiTCP='open'), 'Not absent but for AmiTCP: LIST of a partition with a TCP/IP stack (%s)' % states)
     ex_installed('all extras on a system with WHDLoad', r_other[1], EX_KEYS)
     ex_installed('all extras on a system with WHDLoad, second run', r_other[2], EX_KEYS, 'No change: ')
     ex_differ('all extras on a system with WHDLoad', ex_list(other), ex_list(other_h))
     rc, text = r_full[0]
-    check(rc == 10 and re.search(r'^Not installed: Mac Graphics \(Picasso96\) \(.*full', text, re.M) and re.search(r'^Not installed: Disk Image Files \(CD-ROM and Mac Volumes is not', text, re.M),
+    check(rc == 10 and re.search(r'^Not installed: Mac Graphics \(Picasso96\) \(.*full', text, re.M) and re.search(r'^Not installed: Disk Image Files \(CD-ROM and Mac Volumes is not', text, re.M)
+          and re.search(r'^Not installed: Internet \(AmiTCP\) \(Ethernet or BlueSCSI Wi-Fi is not', text, re.M),
           'Not refused as it should be on a full volume: return code %d (%s)' % (rc, text.strip()))
     check(r_full[1][0] == 20, 'Not 20: the return code for an unknown extra (%d, %s)' % (r_full[1][0], r_full[1][1].strip()))
     ex_differ('the full volume', ex_list(full), full_was)
@@ -6530,14 +6536,14 @@ def t_cdinstall(args, d):
        disk's first 32 MB held $A5: its Mac part is block for block that of mkimage.py; its partition is the CD's
        with what the extras' host scripts put on it, file by file; the disk alone boots Workbench
     2. the essential extra Tools damaged on the CD: EXTRAS=NONE: 10, the other essential ones on it; then TO=INST0:
-       EXTRAS=9, AmiTCP, which brings WiFi, then EXTRAS=6,12 RESTART: 10 and no restart; these and nothing else on it
+       EXTRAS=10, AmiTCP, which brings Ethernet, then EXTRAS=6,13 RESTART: 10 and no restart; these and nothing else on it
     3. the form without EXTRAS from a CD whose Mac Boot is damaged: 20, and not a block of the disk written
     4. a CD with two releases, disks at ID 0, 1 and 4 and one at ID 2 that is kept. Refused with 20: START with a release that is
        not among SYSTEMS, three lists of extras for two partitions, a disk named twice. EXTRAS=NONE: 0, the essential ones
        on both. Then three disks at once: two Workbench partitions and Work on the first, START=2 putting the second
        release first; a Workbench partition with EXTRAS=RECOMMENDED and Work on the second; Work twice on the third: sizes, order,
        files and names; the kept disk is as it was; the first disk alone starts the second release, the second one alone its own
-    5. twelve Workbench partitions on two disks, each with another list of extras: each one as the host scripts make it"""
+    5. twelve Workbench partitions on two disks, each with another list of extras, the last with two: each one as the host scripts make it"""
     clean = cd_clean(d)
     cd_refused(os.path.join(d, 'refused'), clean)
     sub = lambda n: os.path.join(d, n)
@@ -6552,7 +6558,7 @@ def t_cdinstall(args, d):
         return n
 
     def all_extras():
-        tgt, system, r = cd_shell(args, sub('all'), clean, ['DISK=0 SYSTEMS=1 SIZES=2 EXTRAS=ALL', 'DISK=0 SYSTEMS=1 EXTRAS=13', 'DISK=0 SYSTEMS=1 EXTRAS=ALL'], fill=32)
+        tgt, system, r = cd_shell(args, sub('all'), clean, ['DISK=0 SYSTEMS=1 SIZES=2 EXTRAS=ALL', 'DISK=0 SYSTEMS=1 EXTRAS=14', 'DISK=0 SYSTEMS=1 EXTRAS=ALL'], fill=32)
         check(r[0][0] == 20 and re.search(r'Not installed: Workbench 3\.1 \(Size below \d+ MB\)', r[0][1]), 'Not refused: a size too small (%d, %s)' % (r[0][0], r[0][1].strip()))
         check(r[1][0] == 20 and 'EXTRAS, START or TO not understood' in r[1][1], 'Not refused: an extra that is not there (%d, %s)' % (r[1][0], r[1][1].strip()))
         check(r[2][0] == 0, 'Not installed: return code %d (%s)' % (r[2][0], r[2][1][-300:].strip()))
@@ -6564,11 +6570,11 @@ def t_cdinstall(args, d):
         return n, files
 
     def none_then_one():
-        tgt, system, r = cd_shell(args, sub('none'), clean, ['DISK=0 SYSTEMS=1 EXTRAS=NONE', 'TO=INST0: EXTRAS=9', 'TO=INST0: EXTRAS=6,12 RESTART'], damage=BAD_TOOLS)
-        for k, what in enumerate(('EXTRAS=NONE', 'extra 9 on INST0:', 'the extras 6 and 12')):
+        tgt, system, r = cd_shell(args, sub('none'), clean, ['DISK=0 SYSTEMS=1 EXTRAS=NONE', 'TO=INST0: EXTRAS=10', 'TO=INST0: EXTRAS=6,13 RESTART'], damage=BAD_TOOLS)
+        for k, what in enumerate(('EXTRAS=NONE', 'extra 10 on INST0:', 'the extras 6 and 13')):
             check(r[k][0] == 10 and 'Not installed: Mac Tools ("EnvLinf" not understood)' in r[k][1] and (k == 0) == ('Formatting' in r[k][1]),
                   'Not 10: the return code for %s with an extra that fails (%d, %s)' % (what, r[k][0], r[k][1][-400:].strip()))
-        return holds('EXTRAS=NONE, then 9, then 6,12', tgt, system, ('Monitor', 'MacDisks', 'WiFi', 'AmiTCP', 'DiskImages', 'WHDLoad'))
+        return holds('EXTRAS=NONE, then 10, then 6,13', tgt, system, ('Monitor', 'MacDisks', 'Ethernet', 'AmiTCP', 'DiskImages', 'WHDLoad'))
 
     def damaged():
         tgt, _, r = cd_shell(args, sub('damaged'), clean, ['DISK=0 SYSTEMS=1'], fill=32, damage=(b'MBRL\0\0\0\1', b'MBRL\0\0\0\2'))
@@ -6583,7 +6589,7 @@ def t_cdinstall(args, d):
             with open(p, 'wb') as f: f.truncate(256 << 20)
         was = random_disk(kept, 64)
         tgt, system, r = cd_shell(args, d2, clean, ['DISK=0 SYSTEMS=1 START=2', 'DISK=0 SYSTEMS=1,2 EXTRAS=1/2/3', 'DISK=0,0 SYSTEMS=1/1', 'DISK=0 SYSTEMS=1,2 EXTRAS=NONE',
-                                                    'DISK=0,1,4 SYSTEMS=1,2,0/1,0/0,0 SIZES=60,80,100/70,50/30,40 EXTRAS=6,12/1/RECOMMENDED START=2'],
+                                                    'DISK=0,1,4 SYSTEMS=1,2,0/1,0/0,0 SIZES=60,80,100/70,50/30,40 EXTRAS=6,13/1/RECOMMENDED START=2'],
                                   second=cd_second(d2, clean), disks=((1, one), (2, kept), (4, four)))
         for k, what in ((0, 'START with a release that is not installed'), (1, 'three lists of extras for two partitions'), (2, 'a disk named twice')):
             check(r[k][0] == 20 and 'EXTRAS, START or TO not understood' in r[k][1], 'Not refused: %s (%d, %s)' % (what, r[k][0], r[k][1].strip()))
@@ -6595,7 +6601,7 @@ def t_cdinstall(args, d):
             check(got == want, 'Not as given: the partitions of %s (%s MB)' % (os.path.basename(p), got))
         second = os.path.join(d2, 'second.hdf')
         n = [holds('two partitions, the boot partition', tgt, second, EX_MUST + ('Graphics',)), holds('two partitions, the other', tgt, system, EX_MUST + ('DiskImages', 'WHDLoad'), 1),
-             holds('the second disk', one, system, EX_RECOMMENDED)]
+             holds('the second disk', one, system, EX_START)]
         for k, (p, nth) in enumerate(((tgt, 2), (one, 1), (four, 0), (four, 1))): work_empty('Work partition %d' % (k + 1), p, os.path.join(d2, 'work.hdf'), nth, 'Work' + ('_%d' % (k + 1) if k else ''))
         side_by_side([lambda: disk_boots('cdinstall-first', sub('first-disk'), tgt, says=SECOND), lambda: disk_boots('cdinstall-second', sub('second-disk'), one)])
         return n
@@ -6605,9 +6611,10 @@ def t_cdinstall(args, d):
         os.makedirs(d2, exist_ok=True)
         one = os.path.join(d2, 'one.hda')
         with open(one, 'wb') as f: f.truncate(512 << 20)
-        tgt, system, r = cd_shell(args, d2, clean, ['DISK=0,1 SYSTEMS=1,1,1,1,1,1/1,1,1,1,1,1 EXTRAS=1/2/3/4/5/6/7/8/9/10/11/12'], disks=((1, one),))
+        tgt, system, r = cd_shell(args, d2, clean, ['DISK=0,1 SYSTEMS=1,1,1,1,1,1/1,1,1,1,1,1 EXTRAS=1/2/3/4/5/6/7/8/9/10/11/12,13'], disks=((1, one),))
         check(r[0][0] == 0, 'Not installed: twelve Workbench partitions, return code %d (%s)' % (r[0][0], r[0][1][-300:].strip()))
-        keys = [EX_MUST + (('WiFi',) if k == 'AmiTCP' else ()) + ((k,) if k not in EX_MUST else ()) for k in EX_KEYS]
+        keys = [EX_MUST + (('Ethernet',) if k == 'AmiTCP' else ()) + ((k,) if k not in EX_MUST else ()) for k in EX_KEYS]
+        keys[11] += (EX_KEYS[12],)
         return sum(holds('partition %d of twelve' % (k + 1), (tgt, one)[k // 6], system, keys[k], k % 6) for k in range(12))
     (n, files), few, _, three, many = side_by_side([all_extras, none_then_one, damaged, drives, twelve])
     return ('installed from the CD, %d blocks of the Mac part as mkimage.py makes them; the partition with all extras (%d files) and with the essential ones, then others '
@@ -6819,8 +6826,8 @@ def t_cdgui(args, d):
     page, Proceed not to be used, Fit Sizes makes it right, the second time at the cost of Work. Its edge dragged with the mouse: larger, at
     the cost of Work beside it, then smaller, the rest unused. OS 3.9 is made the
     boot partition (cdgui_partitions). Compatibility: the space bar on an essential one and None leave the three essential ones; BlueSCSI
-    Wi-Fi brings Internet (AmiTCP), which can be taken off, with a text that there is no TCP/IP, goes with the connection and comes
-    back with it; the first partition keeps the driver alone, OS 3.9 the recommended ones (cdgui_compat). The summary (cdgui_summary),
+    Wi-Fi brings Internet (AmiTCP), which can be taken off, with a text that there is no TCP/IP, does not come back with Ethernet, goes with
+    the last connection and comes back with the next first one; the first partition keeps the driver alone, OS 3.9 the recommended ones (cdgui_compat). The summary (cdgui_summary),
     Back: no disk is written to. Proceed With Install with the first disk's answer an error to four writes in the Mac part (as many as
     macscsi.device tries): "hard drive with ID 0 not written"; in the same window once more: the bar only grows, in more than four steps;
     the result (Tools named as not installed: that extra is damaged on this CD; cdgui_done). Both Workbench partitions are the CD's
@@ -6833,6 +6840,9 @@ def t_cdgui(args, d):
     clean = cd_clean(d)
     cd = make_cd(args, d, system=clean, second=cd_second(d, clean))
     cd_change(cd, *BAD_TOOLS)
+    eth = (os.path.getsize(os.path.join(OUT, 'net', 'macether.device')) + 511) // 512 + 1      # extras.py: its blocks and its header, in KB
+    eth = (eth + 1) // 2
+    start = '%d KB' % (1180 + eth + 1375)      # the recommended ones and AmiTCP
     system, second = os.path.join(d, 'system.hdf'), os.path.join(d, 'second.hdf')
     tgt, one, kept, tiny = blank(d, 512), os.path.join(d, 'one.hda'), os.path.join(d, 'kept.hda'), os.path.join(d, 'small.hda')
     with open(one, 'wb') as f: f.truncate(256 << 20)
@@ -6922,19 +6932,23 @@ def t_cdgui(args, d):
         says('Boot partition: Workbench3.9')
         r.append(shot('cdgui_partitions'))
         keys('p', 'left', 'up', 'up', 'up', 'down')      # the first partition, below All Workbench Partitions
-        says('All Workbench Partitions', '1180 KB')
+        says('All Workbench Partitions', start)
         keys('right', 'spc', 'o')              # the first line is an essential one
         says('191 KB')
         press('BlueSCSI Wi-Fi', -12)
-        says('1577 KB')
+        says('1579 KB')
         press('Internet (AmiTCP)', -12)
         says('204 KB', 'no TCP/IP until one is')
+        press('Ethernet', -12)                 # another connection does not bring back what was taken off
+        says('%d KB' % (204 + eth))
+        press('Ethernet', -12)
+        says('204 KB')
         press('BlueSCSI Wi-Fi', -12)
         says('191 KB')
         press('BlueSCSI Wi-Fi', -12)
-        says('1577 KB')
+        says('1579 KB')
         press('Internet (AmiTCP)', -12)
-        says('204 KB', '1180 KB')
+        says('204 KB', start)
         r.append(shot('cdgui_compat'))
         keys('p')
         says('Boot partition: Workbench3.9', 'Kept:')
@@ -6971,7 +6985,7 @@ def t_cdgui(args, d):
     check(file_sum(kept) == was, 'Not left alone: the disk at ID 2')
     check(file_sum(tiny) == tiny_was, 'Not left alone: the disk at ID 4')
     volume = lambda nth, n: first_volume(tgt, os.path.join(d, n), nth=nth)
-    ex_host(second, [k for k in EX_RECOMMENDED if k != 'Tools'])      # Tools: damaged, so nothing of it is on the disk
+    ex_host(second, [k for k in EX_START if k != 'Tools'])      # Tools: damaged, so nothing of it is on the disk
     mac_writes(second)
     files2 = ex_differ('the extras of the boot partition', ex_list(volume(0, 'volume2.hdf')), ex_list(second))
     vol = volume(1, 'volume.hdf')

@@ -45,6 +45,7 @@ static u32 X(s32 lvo, u32 d0, u32 d1, u32 a0, u32 a1, u32 a2)
 #define CreateMsgPort()        X(-666, 0, 0, 0, 0, 0)
 #define DeleteMsgPort(p)       X(-672, 0, 0, (u32)(p), 0, 0)
 #define MEMF_PUBLIC 1
+#define MEMF_FAST 4
 #define MEMF_CLEAR 0x10000
 #define SIGF_SINGLE 0x10
 

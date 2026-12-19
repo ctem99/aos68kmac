@@ -356,7 +356,7 @@ layouttest:
 	$(PY) tests/layout.py $(if $(TEST_HDF),--hdf "$(TEST_HDF)")
 .PHONY: layouttest
 
-# networking over the BlueSCSI DaynaPORT (Wi-Fi): $(O)/net/daynaport.device, dhcpc, httpget
+# networking over the Ethernet port and the BlueSCSI DaynaPORT (Wi-Fi): $(O)/net/macether.device, daynaport.device, dhcpc, httpget
 # (install with AmiTCP/IP 3.0b2: net/install.py <hdf> --id <SCSI ID>)
 net:
 	$(MAKE) -C net O=$(abspath $(O))/net
