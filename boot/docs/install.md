@@ -74,7 +74,7 @@ stock-cwb-advsp and stock-cwb-os39, System.hdf each), in MB of 1,048,576 bytes:
 | Partition | MB |
 |---|---|
 | Boot part: maps, driver, HFS boot volume, payload | 6 |
-| Install, with the twelve extras | 14 |
+| Install, with the thirteen extras | 14 |
 | Workbench 3.1 | 4 |
 | OS 3.9 | 24 |
 | ClassicWB ADVSP | 96 |
@@ -101,13 +101,14 @@ both on any volume image.
 | MacDisks | CD-ROM and Mac Volumes | Essentials, essential | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
 | DiskImages | Disk Image Files: diskimage.device 52.35; needs MacDisks | Workbench, recommended | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
 | CD32 | CD32 Disc Support: cd.device, freeanim.library, cdtest | Software, optional | 23 | DEVS:, LIBS:, C: | cd32/install.py |
+| Ethernet | Ethernet: the SANA-II driver of the Mac's own port (network.md) | Connections, recommended | 17 | DEVS:Networks/macether.device | net/install.py install_driver |
 | WiFi | BlueSCSI Wi-Fi: its SANA-II driver | Connections, network | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
-| AmiTCP | Internet (AmiTCP): AmiTCP/IP 3.0b2; needs WiFi, over it in the window | Connections, optional | 1373 | SYS:AmiTCP, LIBS:usergroup.library, DEVS:netinfo.device; a block in S:User-Startup | net/install.py install_amitcp |
+| AmiTCP | Internet (AmiTCP): AmiTCP/IP 3.0b2; needs Ethernet or WiFi, over both in the window; its startnet takes the one with a link | Connections, optional | 1375 | SYS:AmiTCP, LIBS:usergroup.library, DEVS:netinfo.device; a block in S:User-Startup | net/install.py install_amitcp |
 | MIDI | Mac MIDI Ports: camd.library 40.5, DEVS:Midi/macmidi | Connections, optional | 69 | LIBS:, DEVS:Midi | amiga/midi_install.py |
 | Printer | ImageWriter II on the modem port | Connections, optional | 10 | DEVS:Printers/ImagewriterII, ENVARC:Sys/printer.prefs | amiga/printer_prefs.py |
 | WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
 
-All twelve go on all four systems. WHDLoad itself is not among them.
+All thirteen go on all four systems. WHDLoad itself is not among them.
 
 ### The drawers
 
@@ -131,7 +132,7 @@ Extra describes the extra first:
 | `Over` *text* *name*... | it stands over these extras in the installer: to be chosen only with one of them, chosen with the first of them, and the user can take it off; *text* is shown on a partition that gets one of them without it |
 | `Size` *n* | KB it takes on an FFS volume of 512-byte blocks (data and file headers) |
 | `Mark` *path* | the extra counts as installed on a system that has this file |
-| `Needs` *name* | another extra that has to be on the system (its Mark), or be installed in the same call |
+| `Needs` *name*... | one of these extras has to be on the system (its Mark), or be installed in the same call |
 | `Unless` *text* *reason* | not chosen at the start on a system with this text (any case) in S:User-Startup; *reason* says why. Several lines: any of them |
 
 Then its actions, carried out after the copy of Files, in their order. Paths are relative to the system's root
@@ -160,8 +161,8 @@ dos.library 37 and takes a stack of its own. No requester opens: a full or missi
 target need not be the running system. Extras are named as in List, in any case; they are installed in List's order,
 whatever the order of the arguments, so one that another needs comes first.
 
-LIST changes nothing and writes one line per extra, twelve fields separated by TABs: name, state, KB, title, text, the name of
-the extra it needs, place, group, level, the names of those it is over (divided by commas), the text of Over, the reason of
+LIST changes nothing and writes one line per extra, twelve fields separated by TABs: name, state, KB, title, text, the names
+of those of which it needs one (divided by commas), place, group, level, the names of those it is over (divided by commas), the text of Over, the reason of
 `open`; what does not apply is empty. State is `installed` (Mark is there), `open` (an Unless applies: not to be chosen at
 the start) or `absent`. The installer knows the extras from these lines only.
 
@@ -218,7 +219,8 @@ and nothing is written before Proceed With Install on the last one.
   and Mac at least 2 MB. What a release on the CD has already is found by InstallExtras' LIST on its partition there.
 - Compatibility: on the left the Workbench partitions, "All Workbench Partitions" first when there are more; on the right the extras by
   group. A click on the mark or the space bar changes it for what is selected on the left ("some": chosen for a part of them); All, None and
-  Recommended do so for all extras. The essential ones are always chosen and cannot be taken off. An extra brings the one it needs.
+  Recommended do so for all extras. The essential ones are always chosen and cannot be taken off. An extra brings the one it needs, of
+  several the first one unless one of them is on the partition.
   At the start the essential and the recommended ones are chosen, but none whose Unless applies. Internet (AmiTCP) is empty and ghosted
   without a connection under it, comes with the first one and can be taken off (another TCP/IP stack is to be installed); where the
   partition has a stack already (AmiTCP: or Miami: in S:User-Startup) it does not come by itself, and the text names that stack.
@@ -282,7 +284,7 @@ and nothing is written before Proceed With Install on the last one.
   is refused in every form with its reason: `Not formatted: ID 2 (blocks of 1024 bytes, not 512)`.
 
 Times in qemu on the development host (2026-12-19; release build, the CD with all four releases at SCSI ID 3, an empty 2 GB disk
-at ID 0, all twelve extras, the default sizes; nothing beside it). The installer's window is ready 11 s after the Mac startup. From
+at ID 0, all extras, twelve then, the default sizes; nothing beside it). The installer's window is ready 11 s after the Mac startup. From
 Proceed With Install to the result: all four releases on 120, 160, 300 and 300 MB 114 and 115 s (two runs; 122 s with the
 installer before this one). Each alone, with the installer before this one, one run each:
 

@@ -393,7 +393,7 @@ a key window (KEYS=, 10 s: F11, Shift, Control, Option pressed and released) for
 (page $31) and its error counter log pages, the scratch area write rate (WRITE), the DaynaPORT Wi-Fi
 link (network, RSSI); floppy controller, drive, disk, motor speed from the index (SETMFM), recalibration
 and seek, a track 0 capture; trackloader timing on DF0: (index period and first raw read through
-trackdisk.device); Ethernet PROM; soft power off (POWEROFF switches the Mac off after the report).
+trackdisk.device); Ethernet PROM (its driver: network.md); soft power off (POWEROFF switches the Mac off after the report).
 
 The Mac restart (Full Check..., and the hardware test's end) jumps to ROMBase + $0A as ShutDownMgr.a's
 ShutRestart does, with caches, MMU and transparent translation off and VBR 0. The ROM's restart code takes

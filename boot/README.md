@@ -23,7 +23,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | cart/devices/ | audio.device, serial.device and other devices of the cartridge |
 | p96/ | Mac.card, the Picasso96 board driver |
 | monitor/ | MacChipset, the chip set's monitor driver with modes of the Mac displays' sizes |
-| net/ | daynaport.device, dhcpc, httpget, the AmiTCP/IP installs, the build checks chkautoinc.py and chkops.py |
+| net/ | macether.device and daynaport.device, dhcpc, httpget, the network tests' programs, the AmiTCP/IP installs, the build checks chkautoinc.py and chkops.py |
 | amiga/ | AmigaOS programs and installs: Floppy, ShutDown, LoadRecords, Install, InstallExtras, SystemFolder, macmidi, printer and WHDLoad settings |
 | cd32/, cdfs/, diskimage/ | cd.device and freeanim.library, CD filesystem install, diskimage.device install |
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
@@ -37,7 +37,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
     make ocs        # the same with the OCS chip set: out/ocs/HD00_512.hda, out/ocs/vecs.elf
     make p96        # out/p96/Mac.card (install: p96/install.py <hdf>)
     make macchipset # out/MacChipset (install: monitor/install.py <hdf>)
-    make net        # out/net/daynaport.device, dhcpc, httpget (install: net/install.py <hdf> --id <SCSI ID>)
+    make net        # out/net/macether.device, daynaport.device, dhcpc, httpget (install: net/install.py <hdf> --id <SCSI ID>)
     make folderfs   # out/folderfs/FolderFileSystem (install: folderfs/install.py <hdf> NAME=PATH)
     make parts      # the compiled parts alone, with no ROM file needed (RELEASE=1: the shipped ones)
 
@@ -92,6 +92,7 @@ A release build scans what it produces; a hit fails the build (docs/release.md).
 | docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits | cart/floppy/, amiga/floppy.c, Floppy Options, trackloaders |
 | docs/drives.md | disk image files as hard disks, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
 | docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, SLIP, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
+| docs/network.md | the Ethernet port's and the BlueSCSI Wi-Fi's SANA-II drivers, the choice between them, DP83932 facts, DMA and the data cache | net/, network drivers, AmiTCP |
 | docs/install.md | install CD layout (mkcd.py), the port's additions as extras, installer, OS 3.9 | mkcd.py, extras.py, amiga/extras.c, amiga/installer.c, any install script |
 | docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log, network console | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py, netlog.py |
 | docs/tests.md | test suite and its tests, qemu build and patches, layout test, model test bed, build checks, bench command | tests/, a new test, a failing test |

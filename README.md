@@ -53,7 +53,7 @@ directly on the Mac's hardware (DESIGN.md D1-D6):
 - ADB keyboard and mouse, with a joystick layer for games (boot/docs/devices.md).
 - Sound through the Mac's sound chip; serial and MIDI on the Mac's two serial ports; printing
   (boot/docs/serial-midi.md).
-- Ethernet through the BlueSCSI's DaynaPORT device (boot/net/).
+- Network through the Mac's own Ethernet port or a BlueSCSI's Wi-Fi (boot/docs/network.md).
 - Early Startup Control, the boot menu: display, CPU, memory, floppy and sound settings, profiles, and
   settings kept per program (boot/docs/bootmenu.md).
 - WHDLoad games, with the CPU's vector table and interrupts handled for programs that take the machine
