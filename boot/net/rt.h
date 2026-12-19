@@ -8,7 +8,7 @@ struct regs { u32 d0, d1, d2, d3, d4, a0, a1, a2, a3; };
 u32 lcall(void *base, s32 lvo, struct regs *r);
 #define ENTRY __attribute__((section(".text.entry"), used))
 
-static void *SysBase, *DOSBase, *SockBase;
+__attribute__((unused)) static void *SysBase, *DOSBase, *SockBase;
 
 static u32 X(void *b, s32 lvo, u32 d0, u32 d1, u32 d2, u32 d3, u32 d4, u32 a0, u32 a1, u32 a2, u32 a3)
 {
@@ -62,10 +62,10 @@ struct sockaddr_in { u8 len, family; u16 port; u32 addr; u8 zero[8]; };
 #define SO_BROADCAST 0x20
 
 __attribute__((unused)) static u32 slen(const char *s) { u32 n = 0; while (s[n]) n++; return n; }
-static void mcpy(void *d, const void *s, u32 n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; }
+__attribute__((unused)) static void mcpy(void *d, const void *s, u32 n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; }
 static void mset(void *d, int v, u32 n) { u8 *a = d; while (n--) *a++ = (u8)v; }
 /* printf through VPrintf: up to 6 arguments, %s %ld %lu %lx (RawDoFmt) */
-static void pf(const char *f, u32 a, u32 b, u32 c, u32 d, u32 e, u32 g)
+__attribute__((unused)) static void pf(const char *f, u32 a, u32 b, u32 c, u32 d, u32 e, u32 g)
 {
 	u32 v[6];
 	v[0] = a; v[1] = b; v[2] = c; v[3] = d; v[4] = e; v[5] = g;

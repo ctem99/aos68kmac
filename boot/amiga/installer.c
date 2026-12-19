@@ -857,8 +857,8 @@ static s32 run_command(const char *cmd, const char *out)
 
 /* ---- extras (docs/install.md "InstallExtras") ---- */
 enum { L_OPTIONAL, L_RECOMMENDED, L_ESSENTIAL };
-/* need: the one it needs; over: those it stands over in the window, and the text for a partition that has one of these without it */
-struct extra { char key[24], title[48], text[128], group[24], needs[24], overs[96], without[128]; u32 kb, place; int need, level; set over; };
+/* need: those of which it needs one; over: those it stands over in the window, and the text for a partition that has one of these without it */
+struct extra { char key[24], title[48], text[128], group[24], needs[96], overs[96], without[128]; u32 kb, place; int level; set need, over; };
 static struct extra *ex;                 /* [MAXEX] */
 static int nex;
 #define MAXWHY 32
@@ -890,14 +890,16 @@ static char *next_line(char **p)
 	return s;
 }
 
-/* an extra chosen brings the one it needs, one no longer chosen takes away those that need it; the essential ones stay */
+static int first_of(set m) { int i; for (i = 0; i < nex - 1 && !(m >> i & 1); i++) ; return i; }
+/* an extra chosen brings what it needs (of several the first one, one on the partition before the others), one no longer chosen takes
+ * away those that have nothing left of what they need; the essential ones stay */
 static void choose(struct states *st, int i, int on)
 {
 	int k;
-	if (on) { st->on |= (set)1 << i; if (ex[i].need >= 0 && !(st->on >> ex[i].need & 1)) choose(st, ex[i].need, 1); }
+	if (on) { st->on |= (set)1 << i; if (ex[i].need && !(st->on & ex[i].need)) choose(st, first_of(ex[i].need & st->in ? ex[i].need & st->in : ex[i].need), 1); }
 	else {
 		st->on &= ~((set)1 << i);
-		for (k = 0; k < nex; k++) if ((st->on >> k & 1) && ex[k].need == i) choose(st, k, 0);
+		for (k = 0; k < nex; k++) if ((st->on >> k & 1) && ex[k].need && !(st->on & ex[k].need)) choose(st, k, 0);
 		st->on |= st->must;
 	}
 }
@@ -931,6 +933,22 @@ static void choose_level(struct states *st, int which)
 	if (which == CH_ALL) for (i = 0; i < nex; i++) if (ex[i].over && (st->on & ex[i].over) && (!(st->open >> i & 1) || (was >> i & 1))) choose(st, i, 1);
 }
 static set recommended(const struct states *st) { struct states t = *st; choose_level(&t, CH_RECOMMENDED); return t.on; }
+
+/* the extras whose keys stand in o, divided by commas */
+static set set_of(const char *o)
+{
+	set m = 0;
+	while (*o) {
+		char key[24];
+		u32 c = 0;
+		int k;
+		while (*o && *o != ',') { if (c < sizeof key - 1) key[c++] = *o; o++; }
+		key[c] = 0;
+		if (*o) o++;
+		for (k = 0; k < nex; k++) if (same(ex[k].key, key)) m |= (set)1 << k;
+	}
+	return m;
+}
 
 /* LIST for the Workbench partition on the device dev: the states of its extras in st, chosen as at the start; and the extras
  * themselves, whose order is the same for every partition */
@@ -975,16 +993,8 @@ static int read_states(const char *dev, const char *title, struct states *st)
 	if (!n) return -1;
 	nex = n;
 	for (i = 0; i < n; i++) {
-		char *o = ex[i].overs;
-		for (ex[i].need = -1, k = 0; k < n; k++) if (same(ex[k].key, ex[i].needs)) ex[i].need = k;
-		for (ex[i].over = 0; *o; ) {             /* keys divided by commas */
-			char key[24];
-			u32 c = 0;
-			while (*o && *o != ',') { if (c < sizeof key - 1) key[c++] = *o; o++; }
-			key[c] = 0;
-			if (*o) o++;
-			for (k = 0; k < n; k++) if (same(ex[k].key, key)) ex[i].over |= (set)1 << k;
-		}
+		ex[i].need = set_of(ex[i].needs);
+		ex[i].over = set_of(ex[i].overs);
 	}
 	choose_level(st, CH_RECOMMENDED);
 	st->read = 1;
@@ -2232,14 +2242,14 @@ static void show_about(void)
 	u32 a[2], n;
 	const char *s;
 	if (i < 0) { set_line(T_ABOUT1, ""); set_line(T_ABOUT2, ""); return; }
-	a[0] = (u32)ex[i].text; a[1] = ex[i].need >= 0 ? (u32)ex[ex[i].need].title : 0;
+	a[0] = (u32)ex[i].text; a[1] = ex[i].need ? (u32)ex[first_of(ex[i].need)].title : 0;
 	scpy(t, ex[i].text, sizeof t);
 	if (ex[i].level == L_ESSENTIAL) fmt(t, str[S_ALWAYS], a);
 	else if (ex[i].over) {
 		if (!(st->on & ex[i].over)) fmt(t, str[S_UNDER], a);
 		else if (!(st->on >> i & 1)) scpy(t, st->open >> i & 1 ? whys[st->why[i]] : ex[i].without, sizeof t);
 	} else if ((st->open & ~st->on) >> i & 1) scpy(t, whys[st->why[i]], sizeof t);
-	else if (ex[i].need >= 0) fmt(t, str[S_NEEDS], a);
+	else if (ex[i].need) fmt(t, str[S_NEEDS], a);
 	for (k = 0; k < nex; k++)                /* one of those under k, and k is not chosen with it */
 		if ((ex[k].over >> i & 1) && (st->on >> i & 1) && !((st->on | st->open) >> k & 1)) scpy(t, ex[k].without, sizeof t);
 	for (n = slen(t), k = (int)n; n && (int)TextLength(win->RPort, t, n) > txt[T_ABOUT1].w; n = (u32)k) { for (k = (int)n - 1; k && t[k] != ' '; k--) ; }

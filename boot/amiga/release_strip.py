@@ -3,7 +3,7 @@
 configuration files on a volume image (xdftool), for a release image without working names:
   AmiTCP/bin/startnet, AmiTCP/db/netdb-myhost, AmiTCP/db/static-net   every line starting with ";"
                                                                     (net/install.py STARTNET and its db files)
-  AmiTCP/db/interfaces             the "#" line above the "dayna" entry (net/install.py)
+  AmiTCP/db/interfaces             the "#" lines above the "macether" and "dayna" entries (net/install.py)
   S/User-Startup                   the ";BEGIN"/";END" marker lines of the network block (net/install.py
                                    MARK_B, MARK_E, and those of earlier versions); the block itself stays
 The commands are left as they are. A file missing on the volume is skipped. After this, net/install.py no
@@ -24,7 +24,7 @@ def interfaces(lines):
     out = []
     for i, l in enumerate(lines):
         nxt = lines[i + 1] if i + 1 < len(lines) else ''
-        if l.startswith('#') and nxt.startswith('dayna '): continue
+        if l.startswith('#') and nxt.startswith(('macether ', 'dayna ')): continue
         out.append(l)
     return out
 

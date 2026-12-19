@@ -1945,7 +1945,7 @@ void alert_report(u32 num, u32 caller)
 
 /* Level 3 (GLUE A/UX mapping) is the on-board Ethernet, a DP83932 SONIC at $50F0A000 (qemu q800.c
  * SONIC_BASE, it_shift 2: 16-bit registers at 4-byte steps; Linux macsonic.c: "All onboard cards are
- * at offset 2 with 32 bit DMA", i.e. register n at +4n+2). Nothing here uses it; whatever the Mac left running is silenced at the source the
+ * at offset 2 with 32 bit DMA", i.e. register n at +4n+2). net/macether.c uses it with every interrupt masked; whatever the Mac left running is silenced at the source the
  * first time it interrupts (only then: a machine without the chip never interrupts at level 3):
  * IMR (reg 4) = 0 masks every source, ISR (reg 5) bits are cleared by writing 1s, CR (reg 0) RST
  * (bit 7) puts the chip into software reset, which halts transmit, receive and their DMA
