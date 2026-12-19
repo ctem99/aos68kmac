@@ -10,7 +10,7 @@ usage: python3 -I tests/run.py --hdf WB.hdf [--advsp CWB.hdf] [--os39 OS39.hdf] 
   --only         comma-separated test names (see --list)
   --update-refs  store this run's screenshots as the references (tests/ref/<ROM>/<name>.ppm.gz, cart/ks.rom's
                  folder REF_KS, for a screen that differs from tests/ref/<name>.ppm.gz or has a copy there already;
-                 tests/ref/<name>.ppm.gz for a new one; screen_check) and the speed values with this checkout's
+                 tests/ref/<name>.ppm.gz for a new one; store_ref) and the speed values with this checkout's
                  commit and qemu build (tests/ref/<ROM>/speed.txt; the host-dependent ones, SPEED_HOST_ITEMS, in
                  this host's tests/ref/<ROM>/speed-<arch>.txt only), and the free RAM of three runs per image
                  (tests/ref/<ROM>/ram.txt); only with every pin matching

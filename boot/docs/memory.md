@@ -137,6 +137,10 @@ that is not a suite test names the run.
 tests/ref/40.063/ram.txt (test ramfree, the smallest of three runs; the spread is the largest minus the smallest; rom,
 bench, release and aros, which hold no MacFileSystem: the free fast spreads of six runs, those of the two references of
 2026-12-11).
+tests/ref/40.068-A1200/ram.txt (2026-12-19) holds the figures of 40.068 A1200: 4,096 bytes less free fast RAM than
+40.063 at the same commit in every image but aros (2 Kickstart pages given, not 3), and the loss PLAN.md part "Free fast
+RAM below the ramfree reference" splits (196,592 bytes below the table in rom and bench on 40.063), which the table
+does not.
 Free fast is given with HWProbe's code added back (284,520 bytes in memory, hunks of out/hwp/HWProbe), so a
 changed HWProbe leaves the figures as they are; what the measurement holds besides stays in them: HWProbe's
 32 KB stack (bench/hwprobe/rt.S STK) and the background shell running S:RamFree.
