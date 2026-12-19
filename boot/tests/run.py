@@ -186,6 +186,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   monitors   bench: the 3.1 monitor drivers (Storage/Monitors: Multiscan, VGAOnly, DblNTSC, DblPAL, Euro36, Euro72,
              Super72, PAL, A2024; NTSC) in Devs/Monitors, a boot each, the Workbench on a mode of the driver: the beam its
              header asks for, the Mac screen equal to tests/ref/mon_*, the pointer moved by the mouse
+  macmonitor bench: the Mac display's own monitor driver (monitor/macchipset.c, DEVS:Monitors/MacChipset) on Mac screens of
+             640x480 (also ECS), 800x600 and 1152x870: bench/montest: the display database's entry, a screen of the Mac's size
+             in all its colours 1:1 in every pixel, the VERTB rate; the Workbench on the mode equal to tests/ref/mon_mac*
   eclock     bench: bench/eclocktest: timer.device's ReadEClock called back to back for 3 s (task level, Forbid,
              Disable() held 40-60 ms at a time): never back, within 2 % of CIA-A TOD and the VIA1 tick count
   ntsc       bench: bench/ntsctest with an NTSC Agnus (qemu -append agnus=ntsc) on AGA, OCS and ECS: VPOSR's id,
@@ -2993,6 +2996,49 @@ MONITORS = [
 ]
 
 
+def mon_workbench(args, q, d, name, shot, ref, beam, rows, end):
+    """the Workbench on a monitor driver's mode (monitor_run, macmon_run): the Mac screen equal to the reference ref by end
+    (or stored, with --update-refs), the last beam the console names, the pointer moved; returns the reference, or None when
+    it was stored"""
+    # the Workbench is up when the screen is the reference's; a reference is taken once 4 looks in a row 3 s apart are
+    # equal (with the pointer's colours)
+    want = None
+    if not args.update_refs:
+        check(os.path.exists(ref), 'Not compared: screen (no reference %s; --update-refs)' % ref)
+        with gzip.open(ref, 'rb') as f: data = f.read()
+        with open(os.path.join(d, 'ref.ppm'), 'wb') as f: f.write(data)
+        want = Q.read_ppm(os.path.join(d, 'ref.ppm'))
+    last, n = None, 0
+    while True:
+        img = q.screendump(shot)
+        if want and img == want: break
+        n = n + 1 if img == last and Q.colours(img) >= 5 else 0
+        last = img
+        if not want and n >= 4: break
+        if time.time() > end or not q.alive():
+            check(want, 'Not settled: the screen (%s)' % name)
+            off = px_off(want, img, top=0)
+            raise Fail('Not matched: screen of %s (%d pixels differ, first at %s)' % (name, len(off), off[:3]))
+        time.sleep(3)
+    if not want:
+        with gzip.open(ref, 'wb') as f: f.write(b'P6\n%d %d\n255\n' % img[:2] + img[2])
+    got = re.findall(r'\[vecs\] beam: BEAMCON0 \$(\w+), (\d+) lines of (\d+) colour clocks', q.log())
+    got = (got[-1][0], int(got[-1][1]), int(got[-1][2])) if got else None
+    check(got == beam, 'Not %s: the beam of %s (%s)' % (beam, name, got))
+    # the pointer (sprite 0, scan-doubled on most of these monitors) goes where the mouse moves it, down to the picture's
+    # lower right part; nothing else on the screen changes
+    x, y = img[0] * 3 // 4, rows[0] + rows[1] * 3 // 4
+    a = Q.find_red(img)
+    check(a, 'Not shown: the pointer on %s' % name)
+    p = q.move_to(x, y, shot, tries=60)
+    check(p and abs(p[0] - x) <= 4 and abs(p[1] - y) <= 4, 'Not moved to %d, %d: the pointer on %s (%s)' % (x, y, name, p))
+    off = [o for o in px_off(img, Q.read_ppm(shot), top=0)
+           if not any(c[0] - 8 <= o[0] < c[0] + 40 and c[1] - 8 <= o[1] < c[1] + 48 for c in (a, p))]
+    check(not off, 'Not kept: %d pixels away from the pointer on %s, first at %s' % (len(off), name, off[:3]))
+    no_bad(q)
+    return want
+
+
 def monitor_run(args, d, name, files, mode, w, h, mac, beam, rows):
     """one boot of t_monitors"""
     d = os.path.join(d, name); os.makedirs(d, exist_ok=True)
@@ -3016,42 +3062,7 @@ def monitor_run(args, d, name, files, mode, w, h, mac, beam, rows):
             check(len(seen) >= 3, 'Not switched: the A2024\'s panels (%d different screens)' % len(seen))
             no_bad(q); os.remove(hdf)
             return '%s panels shown as they come' % name
-        # the Workbench is up when the screen is the reference's; a reference is taken once 4 looks in a row 3 s apart are
-        # equal (with the pointer's colours)
-        want = None
-        if not args.update_refs:
-            check(os.path.exists(ref), 'Not compared: screen (no reference %s; --update-refs)' % ref)
-            with gzip.open(ref, 'rb') as f: data = f.read()
-            with open(os.path.join(d, 'ref.ppm'), 'wb') as f: f.write(data)
-            want = Q.read_ppm(os.path.join(d, 'ref.ppm'))
-        last, n = None, 0
-        while True:
-            img = q.screendump(shot)
-            if want and img == want: break
-            n = n + 1 if img == last and Q.colours(img) >= 5 else 0
-            last = img
-            if not want and n >= 4: break
-            if time.time() > end or not q.alive():
-                check(want, 'Not settled: the screen (%s)' % name)
-                off = px_off(want, img, top=0)
-                raise Fail('Not matched: screen of %s (%d pixels differ, first at %s)' % (name, len(off), off[:3]))
-            time.sleep(3)
-        if not want:
-            with gzip.open(ref, 'wb') as f: f.write(b'P6\n%d %d\n255\n' % img[:2] + img[2])
-        got = re.findall(r'\[vecs\] beam: BEAMCON0 \$(\w+), (\d+) lines of (\d+) colour clocks', q.log())
-        got = (got[-1][0], int(got[-1][1]), int(got[-1][2])) if got else None
-        check(got == beam, 'Not %s: the beam of %s (%s)' % (beam, name, got))
-        # the pointer (sprite 0, scan-doubled on most of these monitors) goes where the mouse moves it, down to the picture's
-        # lower right part; nothing else on the screen changes
-        x, y = img[0] * 3 // 4, rows[0] + rows[1] * 3 // 4
-        a = Q.find_red(img)
-        check(a, 'Not shown: the pointer on %s' % name)
-        p = q.move_to(x, y, shot, tries=60)
-        check(p and abs(p[0] - x) <= 4 and abs(p[1] - y) <= 4, 'Not moved to %d, %d: the pointer on %s (%s)' % (x, y, name, p))
-        off = [o for o in px_off(img, Q.read_ppm(shot), top=0)
-               if not any(c[0] - 8 <= o[0] < c[0] + 40 and c[1] - 8 <= o[1] < c[1] + 48 for c in (a, p))]
-        check(not off, 'Not kept: %d pixels away from the pointer on %s, first at %s' % (len(off), name, off[:3]))
-        no_bad(q)
+        want = mon_workbench(args, q, d, name, shot, ref, beam, rows, end)
     os.remove(hdf)
     return '%s %s%s' % (name, '%d x %d' % beam[1:] if beam else 'PAL beam', ' reference stored' if not want else '')
 
@@ -3062,6 +3073,82 @@ def t_monitors(args, d):
     header asks for, the Mac screen equal to tests/ref/mon_<name> pixel by pixel, the pointer moved by the mouse; the A2024's
     panels only shown (nothing puts them together); no [alert]/[exc]"""
     return '; '.join(side_by_side([lambda m=m: monitor_run(args, d, *m) for m in MONITORS]))
+
+
+# the Mac display's own monitor driver (monitor/macchipset.c): per run the chip set, the Mac screen, the planes and the totals its
+# geometry() comes to (the first fetch's end, $28 on AGA and $1D on ECS, the width counted up to the next 64 pixels, 8 pixels a colour
+# clock: $28 + W / 8 + 1; 25 + height)
+MACMON = [('aga', 640, 480, 8, 121, 505), ('aga', 800, 600, 8, 145, 625), ('aga', 1152, 870, 8, 185, 895), ('ecs', 640, 480, 2, 110, 505)]
+
+
+def montest_pattern(w, h, planes=8):
+    """bench/montest.c pattern as the Mac screen shows it 1:1: (w, h, pixels); 2 planes: ECS's super-hires colours of 2 bits
+    a gun (binary 10 shown as $B6)"""
+    def rgb(i):
+        if i == 255: return b'\xff\xff\xff'
+        c = [0, 0, 0]
+        for b in range(8):
+            if i >> b & 1: c[b % 3] |= 0x80 >> b // 3
+        return bytes(c)
+    n = 1 << planes
+    pal = [rgb(i) for i in range(256)] if planes == 8 else [b'\0\0\0', b'\xb6\0\0', b'\0\xb6\0', b'\xff\xff\xff']
+    cw, ch, x0, y0 = w // 16, h // 16, w // 2 - 64, h // 2 - 32
+    rows = []
+    for y in range(h):
+        cy = min(y // ch, 15)
+        r = [(cy * 16 + min(x // cw, 15)) % n for x in range(w)]
+        if y0 <= y < y0 + 64:
+            r[x0:x0 + 64] = [0, n - 1] * 32
+            r[x0 + 64:x0 + 128] = [n - 1 if (y - y0) & 1 else 0] * 64
+        if y in (0, h - 1): r = [n - 1] * w
+        r[0] = r[-1] = n - 1
+        rows.append(b''.join(pal[i] for i in r))
+    return w, h, b''.join(rows)
+
+
+def macmon_run(args, d, chips, w, h, planes, clk, rows):
+    """one boot of t_macmonitor"""
+    name = 'mac%d%s' % (w, '' if chips == 'aga' else '_' + chips)
+    d = os.path.join(d, name); os.makedirs(d, exist_ok=True)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'montest'), 'c/montest')], ['montest'])
+    sh(PY + [os.path.join(BOOT, 'monitor', 'install.py'), hdf, '--workbench', '%dx%d' % (w, h)])
+    shot, ref = os.path.join(d, 'screen.ppm'), os.path.join(REF, 'mon_%s.ppm.gz' % name)
+    with Q.Qemu('macmon-' + name, d, bench_args(hdf, '%dx%dx8' % (w, h)) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else [])
+                + ['-append', 'chipset=' + chips], bios=False, console='A') as q:
+        check(q.wait_log(r'\[montest\] (VERTB .*|not .*|no .*)\n', 400), 'Not run: montest (%s)' % name)
+        log = q.log()
+        m = re.search(r'\[montest\] mode \$(\w+) "(.*)": (\d+) x (\d+), (\d+) planes, not available \$(\w+), total rows (\d+), colour clocks (\d+), first row (\d+)', log)
+        want = ('4D009024', 'MacChipset:%dx%d' % (w, h), str(w), str(h), str(planes), '0000', str(rows), str(clk), '25')
+        check(m and m.groups() == want, 'Not %s: the mode in the display database (%s)' % (want, m.groups() if m else 'no line'))
+        m = re.search(r'\[montest\] screen: OpenScreen error (\d+), MakeScreen (\d+), mode \$(\w+), (\d+) x (\d+) x (\d+),', log)
+        want = ('0', '0', '4D009024', str(w), str(h), str(planes))
+        check(m and m.groups() == want, 'Not %s: the screen of montest (%s)' % (want, m.groups() if m else 'no line'))
+        got = re.findall(r'\[vecs\] beam: BEAMCON0 \$(\w+), (\d+) lines of (\d+) colour clocks', log)
+        check(got and got[-1] == ('1b88', str(rows + 1), str(clk + 1)), 'Not %d lines of %d colour clocks: the beam (%s)' % (rows + 1, clk + 1, got[-1:]))
+        # the pattern 1:1, but for the pointer (sprite 0 at the screen's top left corner, 16 x 16 at 70 ns, scan-doubled)
+        img, pat = q.screendump(shot), montest_pattern(w, h, planes)
+        check(img[:2] == (w, h), 'Not %d x %d: the Mac screen (%d x %d)' % (w, h, *img[:2]))
+        off = [o for o in px_off(pat, img, top=0) if o[0] >= 40 or o[1] >= 40]
+        check(not off, 'Not 1:1: montest\'s pattern on %s (%d pixels differ, first at %s)' % (name, len(off), off[:3]))
+        # VERTB once a frame of the totals (cart/vecs.c beam_set: 50 / 227 VIA clocks a colour clock)
+        vb, e, hz = (int(x) for x in re.search(r'\[montest\] VERTB (\d+) in (\d+) of (\d+) Hz', log).groups())
+        rate, rate_want = vb * hz / e, 783360 * 256 / ((rows + 1) * ((clk + 1) * 12800 // 227))
+        check(abs(rate / rate_want - 1) <= 0.01, 'Not %.2f Hz: VERTB on %s (%.2f Hz by the E-clock)' % (rate_want, name, rate))
+        q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
+        check(q.wait_log(r'\[montest\] done', 120), 'Not closed: the screen of montest (%s)' % name)
+        want = mon_workbench(args, q, d, name, shot, ref, ('1b88', rows + 1, clk + 1), (0, h), time.time() + 400)
+    os.remove(hdf)
+    return '%s %d x %d %.2f Hz%s' % (name, rows + 1, clk + 1, rate, '' if want else ' reference stored')
+
+
+def t_macmonitor(args, d):
+    """the Mac display's own monitor driver (monitor/macchipset.c, put on the volume by monitor/install.py), a boot per line
+    of MACMON (Mac screen, chip set): bench/montest from S:User-Startup: the mode's entry in the display database (its size the
+    Mac screen's, 8 planes, 2 on ECS, the totals), a screen of 256 colours (ECS 4) opened in it, MakeVPort's result 0, the beam of the totals,
+    its pattern on the Mac screen 1:1 in every pixel, VERTB at the totals' rate within 1 % of the E-clock (qemu -icount as
+    the beam test); then the Workbench on the mode by ENVARC:Sys/screenmode.prefs, equal to tests/ref/mon_<run>, the
+    pointer moved by the mouse; no [alert]/[exc]"""
+    return '; '.join(side_by_side([lambda m=m: macmon_run(args, d, *m) for m in MACMON]))
 
 
 def t_eclock(args, d):
@@ -5595,7 +5682,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
-         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
+         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
          ('whdload', 'bench', t_whdload), ('whdload_wbs', 'bench', t_whdload_wbs)]
@@ -5639,8 +5726,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma eclocktest ntsctest p96swap p96ptr loadrecords chkautoinc-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'chkautoinc-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma eclocktest ntsctest p96swap p96ptr loadrecords macchipset montest chkautoinc-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'chkautoinc-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

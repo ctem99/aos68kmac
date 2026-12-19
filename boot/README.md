@@ -20,6 +20,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | cart/floppy/ | trackdisk.device, drive lines, disk DMA, image file reader |
 | cart/devices/ | audio.device, serial.device and other devices of the cartridge |
 | p96/ | Mac.card, the Picasso96 board driver |
+| monitor/ | MacChipset, the chip set's monitor driver with a mode of the Mac display's size |
 | net/ | daynaport.device, dhcpc, httpget, the AmiTCP/IP installs, the build checks chkautoinc.py and chkops.py |
 | amiga/ | AmigaOS programs and installs: Floppy, ShutDown, LoadRecords, Install, macmidi, printer and WHDLoad settings |
 | cd32/, cdfs/, diskimage/ | cd.device and freeanim.library, CD filesystem install, diskimage.device install |
@@ -33,6 +34,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
     make            # needs m68k-elf-gcc/binutils (hfsutils only for tests); AGA chip set (Alice/Lisa)
     make ocs        # the same with the OCS chip set: out/ocs/HD00_512.hda, out/ocs/vecs.elf
     make p96        # out/p96/Mac.card (install: p96/install.py <hdf>)
+    make macchipset # out/MacChipset (install: monitor/install.py <hdf>)
     make net        # out/net/daynaport.device, dhcpc, httpget (install: net/install.py <hdf> --id <SCSI ID>)
     make parts      # the compiled parts alone, with no ROM file needed (RELEASE=1: the shipped ones)
 

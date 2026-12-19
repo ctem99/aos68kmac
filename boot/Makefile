@@ -277,6 +277,19 @@ p96:
 	$(SCAN) $(O)/p96/Mac.card
 .PHONY: p96
 
+# monitor/macchipset.c: the chip set's monitor driver with one mode of the Mac display's size (DEVS:Monitors/MacChipset;
+# docs/cartridge.md "The Mac display's own monitor driver"); NDK v40 headers, one HUNK_CODE with RELOC32
+# (p96/elf2hunk.py); install: monitor/install.py <hdf>
+macchipset: $(O)/MacChipset
+$(O)/MacChipset: CF = $(BMFLAGS) -fno-auto-inc-dec
+$(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/MacChipset.cmd | $(O)
+	$(CCMD) $(DEP) -c monitor/macchipset.c -o $(O)/macchipset.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o $(O)/macchipset.elf $(O)/macchipset.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/macchipset.elf
+	$(PY) p96/elf2hunk.py $(O)/macchipset.elf $@ > /dev/null
+	$(SCAN) $@
+.PHONY: macchipset
+
 # Trace scan (tests/scan.py, word list tests/scan_words.txt, allowlist tests/scan_allow.txt): the release
 # binaries and images, raw bytes; exit 1 with context lines on a hit. "make RELEASE=1 release" builds
 # and scans; SCAN_EXTRA = more files to scan (e.g. a single image built with AMIGA_PART).
@@ -679,6 +692,17 @@ out/dispauto: bench/dispauto.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk
 	$(CHKBIN) out/dispauto.elf
 	$(PY) p96/elf2hunk.py out/dispauto.elf $@ > /dev/null
 .PHONY: dispauto
+
+# bench/montest: the Mac display's monitor driver (monitor/macchipset.c): its entry in the display database, a screen of
+# its size, the VERTB rate; run by tests/run.py macmonitor
+montest: out/montest
+out/montest: CF = $(BMFLAGS) -fno-auto-inc-dec
+out/montest: bench/montest.c monitor/macchipset.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/montest.cmd | out
+	$(CCMD) $(DEP) -c bench/montest.c -o out/montest.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/montest.elf out/montest.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) out/montest.elf
+	$(PY) p96/elf2hunk.py out/montest.elf $@ > /dev/null
+.PHONY: montest
 
 # bench/vbrtest: the virtual VBR 0 of WHDLoad (cart/vbr.c); installed as C:WHDLoad on a test volume
 vbrtest: out/vbrtest
