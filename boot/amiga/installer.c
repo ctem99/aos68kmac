@@ -123,7 +123,7 @@ static const char *const str[S_COUNT] = {
 	[S_MB] = "%ld MB",
 	[S_KB] = "%ld KB",
 	[S_LEAST] = "at least %ld MB",
-	[S_MOST] = "at most %ld MB",
+	[S_MOST] = "%ld MB too much",
 	[S_NOROOM] = "no room for it",
 	[S_B_MAC] = "Mac part",
 	[S_B_FREE] = "Unused",
@@ -158,7 +158,7 @@ static const char *const str[S_COUNT] = {
 	[S_X_DISKS1] = "The marked hard drives are partitioned anew. Everything on them is erased. Nothing is written to the others.",
 	[S_X_DISKS2] = "The lower list shows what is on the hard drive selected.",
 	[S_X_PARTS1] = "Workbench is where system files are stored. Work is where data is stored. Contents, on the right, sets which of them the selected partition is; each release of Workbench on this CD is one choice.",
-	[S_X_PARTS2] = "The bar shows the hard drive of the selected partition; the filled strip is the part in use. The right edge of a partition can be dragged. New Partition makes a further Work partition, Use Entire Drive gives all partitions equal parts, Fit Sizes corrects sizes that are too small or too large.",
+	[S_X_PARTS2] = "The bar shows the hard drive of the selected partition; the filled strip is the part in use. The right edge of a partition can be dragged: it takes what is unused, then from the partition beside it. New Partition makes a further Work partition, Use Entire Drive gives all partitions equal parts, Fit Sizes corrects sizes that are too small, and takes what is too much from Work.",
 	[S_X_PARTS3] = "The mark in the list is the boot partition. It becomes the first partition of its hard drive. Each hard drive with a Workbench partition boots on its own; the Startup Disk control panel of the Mac sets which one.",
 	[S_X_PARTS4] = "AmigaOS uses the first 4 GB of a hard drive.",
 	[S_X_COMP1] = "The additions for this Mac, for each Workbench partition or for all of them. The essentials are always installed. \"some\" marks an addition chosen for a part of the partitions.",
@@ -1123,8 +1123,8 @@ static void whole_disk(int d)
 	for (k = 0; k < npart; k++) if (pt[k].disk == d && !pt[k].mb) { pt[k].mb = (left + n - 1) / n; left -= pt[k].mb; n--; }
 }
 static int sel = -1;
-/* the sizes of a drive made right: those too small grown to the smallest size; what is too much taken from the partition that the
- * page names (wrong), then from Work, then from the others */
+/* the sizes of a drive made right: those too small grown to the smallest size; what is too much taken from Work, then from the
+ * others, and from the partition selected, whose size the user has just given, last */
 static u32 give_up(int k, u32 over)
 {
 	u32 least = smallest_mb(&pt[k]), has = pt[k].mb > least ? pt[k].mb - least : 0;
@@ -1145,8 +1145,9 @@ static void fit_sizes(int d)
 	if (sum <= room) return;
 	if (sel >= 0 && sel < npart && pt[sel].disk == d) named = sel;
 	dk[d].own = 1;
-	over = give_up(named, sum - room);
-	for (pass = 0; pass < 2; pass++) for (k = npart - 1; k >= 0 && over; k--) if (pt[k].disk == d && (pt[k].sys < 0) == !pass) over = give_up(k, over);
+	over = sum - room;
+	for (pass = 0; pass < 2; pass++) for (k = npart - 1; k >= 0 && over; k--) if (pt[k].disk == d && k != named && (pt[k].sys < 0) == !pass) over = give_up(k, over);
+	give_up(named, over);
 }
 
 /* a drive that is to be partitioned anew, as Commodore's HDSetup does it: a Workbench partition with the first release of the CD, when
@@ -1204,7 +1205,9 @@ static int wrong(int k, u32 *a)
 	if (sel >= 0 && sel < npart && pt[sel].disk == p->disk) last = sel;
 	if (left >= 0 || k != last) return 0;
 	a[0] = (u32)((s32)p->mb + left);
-	return (s32)a[0] >= (s32)least ? S_MOST : S_NOROOM;
+	for (i = 0, j = 0; j < npart; j++) if (pt[j].disk == p->disk) i += smallest_mb(&pt[j]);
+	a[0] = (u32)-left;
+	return i <= room_mb(p->disk) ? S_MOST : S_NOROOM;
 }
 
 /* the Mac part with the partition map grown by one AOS31_FFS entry per volume pt[to[0..n)] (Inside Macintosh: Devices,
@@ -1671,6 +1674,8 @@ struct band {
 	u32 mb, px;                              /* MB for so many pixels, the narrowest blocks left out */
 	int held, from;                          /* the block whose right edge is dragged, -1: none; the pointer at the start */
 	u32 held_mb, held_room, held_scale, held_px;      /* at the start: its MB, the free ones, mb and px */
+	int next;                                /* the partition beside the one held, which gives what is not free, -1: none */
+	u32 next_mb;                             /* its MB at the start */
 	u32 drawn;
 };
 
@@ -1758,6 +1763,8 @@ static int band_press(struct band *d, int x, int y)
 	if (d->held < 0) return hit;
 	d->from = x; d->held_mb = d->b[d->held].mb; d->held_scale = d->mb; d->held_px = d->px ? d->px : 1;
 	for (k = 0, d->held_room = 0; k < d->n; k++) if (d->b[k].kind == B_FREE) d->held_room += d->b[k].mb;
+	d->next = d->held + 1 < d->n && d->b[d->held + 1].kind == B_PART ? d->held + 1 : -1;
+	d->next_mb = d->next >= 0 ? d->b[d->next].mb : 0;
 	return d->held;
 }
 /* the MB of the block whose edge is dragged, with the pointer at x */
@@ -1765,6 +1772,7 @@ static u32 band_drag(const struct band *d, int x)
 {
 	s32 mb = (s32)d->held_mb + (x - d->from) * (s32)d->held_scale / (s32)d->held_px, most = (s32)(d->held_mb + d->held_room);
 	u32 least = d->b[d->held].least;
+	if (d->next >= 0 && d->next_mb > d->b[d->next].least) most += (s32)(d->next_mb - d->b[d->next].least);
 	if (mb > most) mb = most;
 	return mb < (s32)least ? least : (u32)mb;
 }
@@ -2431,7 +2439,12 @@ static void band_mouse(u32 cl, u32 code)
 	} else if (d->held >= 0) {
 		u32 mb = band_drag(d, win->MouseX);
 		k = block_part[d->held];
-		if (k >= 0 && mb != pt[k].mb) { dk[curd].own = 1; pt[k].mb = mb; show(0); }
+		if (k >= 0 && mb != pt[k].mb) {
+			u32 has = d->held_mb + d->held_room;
+			dk[curd].own = 1; pt[k].mb = mb;
+			if (d->next >= 0) pt[block_part[d->next]].mb = d->next_mb - (mb > has ? mb - has : 0);
+			show(0);
+		}
 		if (cl == IDCMP_MOUSEBUTTONS) { d->held = -1; ReportMouse(0, win); }
 	}
 }

@@ -206,10 +206,10 @@ and nothing is written before Proceed With Install on the last one.
   marked are partitioned anew, all others are kept: never written to. At the start the first unused one is marked, else the first one.
 - Partitions: the proposal is Commodore's, a Workbench partition with the CD's first release and Work on the rest; a further drive
   gets Work. A bar shows the drive of the selected partition: the Mac part, its partitions (number, name, size, the part in use), what is
-  unused, what lies above 4 GB; a partition's right edge can be dragged, in whole MB, and what is unused gives or takes. The list has every partition of all
+  unused, what lies above 4 GB; a partition's right edge can be dragged, in whole MB: larger takes what is unused, then from the partition beside it, smaller leaves it unused. The list has every partition of all
   drives with a number that it keeps on all pages; the list beside it sets the Contents of the selected one: Work (empty, for data) or a release of
   the CD, as often as wanted. New Partition, Delete Partition, Use Entire Drive (equal parts), Name, Size. A size
-  that is too small or too large is told in its line and below, and Fit Sizes corrects it. The mark in the list is the boot partition: it becomes
+  that is too small or too large is told in its line and below, and Fit Sizes corrects it: what is too much is taken from Work, then from the other partitions, from the selected one last. The mark in the list is the boot partition: it becomes
   the first one of its drive. With several drives that have a Workbench partition the page names the one that is to be the Mac's startup disk.
 - Sizes: a Workbench partition gets twice its files plus 100 MB, in 10 MB steps, at least its files and extras plus 1 % plus 2 MB; Work
   at least 2 MB. What a release on the CD has already is found by InstallExtras' LIST on its partition there.

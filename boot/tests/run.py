@@ -6467,8 +6467,9 @@ def t_cdgui(args, d):
     its disks, with a .backdrop (cd_clean), the second one (cd_second) under the title OS 3.9: Workbench of the install system starts
     the installer from WBStartup and shows no icon of that .backdrop. Its window, by keys but for what is named:
     Install (tests/ref/cdgui). Hard Drives: ID 0 is marked, ID 1 marked too; ID 2 stays kept. Partitions: the proposal, a Workbench
-    partition and Work on ID 0, Work on ID 1; New Partition on ID 0, with OS 3.9. Size 2 MB and 2000 MB of the first one: said on the
-    page, Proceed not to be used, Fit Sizes makes it right. Its edge dragged with the mouse: smaller, the rest unused. OS 3.9 is made the
+    partition and Work on ID 0, Work on ID 1; New Partition on ID 0, with OS 3.9. Size 2 MB and 200 MB of the first one: said on the
+    page, Proceed not to be used, Fit Sizes makes it right, the second time at the cost of Work. Its edge dragged with the mouse: larger, at
+    the cost of Work beside it, then smaller, the rest unused. OS 3.9 is made the
     boot partition (cdgui_partitions). Compatibility: the space bar on an essential one and None leave the three essential ones; BlueSCSI
     Wi-Fi brings Internet (AmiTCP), which can be taken off, with a text that there is no TCP/IP, goes with the connection and comes
     back with it; the first partition keeps the driver alone, OS 3.9 the recommended ones (cdgui_compat). The summary (cdgui_summary),
@@ -6543,16 +6544,25 @@ def t_cdgui(args, d):
         check(not shown('roceed'), 'Not ghosted: Proceed, with a size too small')      # its pattern breaks the text
         keys('ret', 'f')
         says(' MB unused on ID 0. Boot partition: Workbench', 'roceed')
-        size('2000')
-        says('1 Workbench: at most 120 MB')
-        keys('ret', 'f')
-        says('1 Workbench: 120 MB', '0 MB unused on ID 0. ')
-        x, y = wait_text(q, d, '2 Work', 10)   # in the bar, at 4 pixels from the edge of the block
-        check(q.move_to(x - 4, y + 8, ptr), 'Not reached: the edge of the first partition')
-        q.mouse_button(1); time.sleep(0.3)
-        q.move_to(x - 44, y + 8, ptr)
-        q.mouse_button(0); time.sleep(0.5)
-        check(not shown('1 Workbench: 120 MB') and shown('1 Workbench: '), 'Not dragged: the edge of the first partition')
+        size('200')
+        says('1 Workbench: ', ' MB too much')
+        keys('ret', 'f')                       # taken from Work
+        says('1 Workbench: 200 MB', '0 MB unused on ID 0. ')
+
+        def drag(dx):
+            """the edge between the partitions 1 and 2 in the bar, 4 pixels before the number of the second one; the first one's MB"""
+            x, y = wait_text(q, d, '2 Work', 10)
+            check(q.move_to(x - 4, y + 8, ptr), 'Not reached: the edge of the first partition')
+            q.mouse_button(1); time.sleep(0.3)
+            q.move_to(x - 4 + dx, y + 8, ptr)
+            q.mouse_button(0); time.sleep(0.5)
+            img = q.screendump(os.path.join(d, 'text.ppm'))
+            left = text_at(img, '0 MB unused')       # at the left edge of the line: 0 and not 30
+            return next((mb for mb in range(1, 512) if text_at(img, '1 Workbench: %d MB' % mb)), 0), bool(left and left[0] < 20)
+        wide, none_left = drag(40)
+        check(wide > 200 and none_left, 'Not larger at the cost of Work: the first partition with its edge dragged to the right (%d MB)' % wide)
+        small, none_left = drag(-80)
+        check(0 < small < wide and not none_left, 'Not smaller, with the rest unused: the first partition with its edge dragged to the left (%d MB)' % small)
         keys('down', 'down', 'spc')
         says('Boot partition: Workbench3.9')
         r.append(shot('cdgui_partitions'))
@@ -6618,9 +6628,15 @@ def t_cdgui(args, d):
     start, count = apm_partition(tgt, b'AOS31_FFS', 1)
 
     def outside():
-        h = hashlib.sha256()
-        with open(tgt, 'rb') as f: h.update(f.read(start * 512)); f.seek((start + count) * 512); h.update(f.read())
-        return h.hexdigest()
+        """the disk but for that partition and the time of the last change in the root blocks of the others (and their checksums):
+        the Workbench that starts writes that time on every volume, also without the installer on the CD"""
+        with open(tgt, 'rb') as f: b = bytearray(f.read())
+        for k in (0, 2):
+            s, n = apm_partition(tgt, b'AOS31_FFS', k)
+            root = (s + n // 2) * 512
+            b[root + 20:root + 24] = bytes(4); b[root + 472:root + 484] = bytes(12)
+        del b[start * 512:(start + count) * 512]
+        return hashlib.sha256(b).hexdigest()
     before = outside()
     with Q.Qemu('cdgui-extras', os.path.join(d, 'extras'), scsi(0, tgt, snapshot=False) + cdrom(3, cd)) as q:
         boot_from(q, d, 5)                     # DF0, DH0 to DH2 (the disk's partitions), DH3 (the install system)
