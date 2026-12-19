@@ -40,6 +40,8 @@
  *   (diag.h D_FN_C2P) and without; with a check that the Mac screen shows the shortcut's pictures.
  *   Last a frame of a programmed beam the size of Multiscan's 640 x 480 (rnd_beam; analysis/possibilities.md CN2): 2
  *   hires planes on 525 lines, a full redraw each frame, the renderer's time per render.
+ *   Mac modes (MACMODE; sp_macmode, analysis/possibilities.md CN15): the modes of the Mac screen's size that the monitor
+ *   driver monitor/macchipset.c adds, all colours and HAM8: an unchanged frame, a redrawn row, a full frame.
  * - Tick: also its cost with both caches off.
  * - Write forms (FORMS): one write of each form into the custom page (BLTCON0-BLTBPTL cells, $DFF040-$DFF04F) and
  *   into page 0 (vectors 252-255, $3F0-$3FF), with every other interrupt held (Disable): the bytes against the
@@ -56,8 +58,8 @@
  *   bare cost of analysis/gap-plan.md G5's dispatcher), PFLUSHA and PFLUSH (An) (DFC 5) each followed by a read of
  *   the flushed page (its table walk), CPUSHA BC with clean caches and after 4 KB written (copyback lines pushed),
  *   a VIA1 register read (IER) and write (DDRA, its own value). M68040 UM: PFLUSH, CPUSH in section 9 and 7.
- * Parts by name (TICK WRITES RENDER MACCARD SCSI PAULA WORKBENCH VBR0 FORMS BLITTER CPU); none named: all, in the order
- * TICK WRITES BLITTER CPU RENDER MACCARD SCSI PAULA WORKBENCH FORMS VBR0.
+ * Parts by name (TICK WRITES RENDER MACCARD SCSI PAULA WORKBENCH VBR0 FORMS BLITTER CPU MACMODE); none named: all, in the order
+ * TICK WRITES BLITTER CPU RENDER MACMODE MACCARD SCSI PAULA WORKBENCH FORMS VBR0.
  * - Mac.card: graphics.library calls on a screen in the Workbench's display mode (Picasso96 board
  *   functions FillRect, BlitRect, BlitPlanar2Chunky, BlitTemplate, or its CPU paths); the fill and the copy also with
  *   the extension's MOVE16 cell set (diag.h D_MOVE16).
@@ -96,6 +98,7 @@
  * +4, Width +12, Height +14, ViewPort +44, RastPort +84; Window NextWindow +0, LeftEdge +4, TopEdge +6;
  * Task ln_Pri +9. Tags: SA_Dummy and WA_Dummy = TAG_USER + 32 and + 99. */
 #include "hwp.h"
+#include "../../monitor/macchipset.h"
 
 u32 lcx(u32 base, s32 lvo, const u32 *r);           /* rt.S: d0-d7, a0-a5 */
 enum { XD0, XD1, XD2, XD3, XD4, XD5, XD6, XD7, XA0, XA1, XA2, XA3, XA4, XA5 };
@@ -969,21 +972,79 @@ static void rnd_beam(void)
 	else notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NORENDER), T(S_SPM_BEAM));
 }
 
+static int rnd_cells(void)                           /* the extension's render cells; 0: not found */
+{
+	a_clk = dx_addr(D_RND_CLK); a_rend = dx_addr(D_RENDERS); a_rows = dx_addr(D_RND_ROWS);
+	return a_clk && a_rend && a_rows && GfxBase && IntBase;
+}
+
+/* ---- the Mac display's own modes (analysis/possibilities.md CN15: monitor/macchipset.c) ----
+ * The modes of the Mac screen's size, all the colours of 35 ns pixels and HAM8, where DEVS:Monitors/MacChipset runs. A render
+ * of such a screen can take several frames of its beam, so a group goes by the renders, not by the frames: unchanged, 3
+ * groups of 4 renders; full, 3 groups of 4 moves (MoveScreen a line), each until the rows of the screen are drawn again, the
+ * renders that found nothing new taken off at the unchanged frame's cost. */
+static u32 mm_wait(const struct rc *a, struct rc *b, u32 n, u32 rows)      /* until n renders and rows more; 0: not within 200 frames */
+{
+	u32 i;
+	for (i = 0; i < 200; i++) {
+		GFX(-270); rc_get(b);
+		if (b->n - a->n >= n && b->rows - a->rows >= rows) return 1;
+	}
+	return 0;
+}
+static void sp_macmode(void)
+{
+	u32 w = RTGINFO[3], h = RTGINFO[4], depth, k;
+	char nm[64];
+	head(S_SP_H_MACMODE);
+	if (!rnd_cells() || !dx_find(D_CHIPSET)) { notdone(S_NOT_MEASURED, S_SP_H_MACMODE, T(S_R_NODIAG)); return; }
+	depth = dx_get(D_CHIPSET, 0) >= 2 ? 8 : 2;
+	for (k = 0; k < 2 && !brk(); k++) {
+		u32 scr = rnd_open(MC_ID(mc_size(w, h), k ? MC_HAM_KEY : MC_MODE_KEY), depth, k ? S_SPM_MAC_HAM : S_SPM_MAC_C);
+		u32 g, i, uv[3], fv[3], rv[3], nu = 0, nf = 0, un;
+		struct rc a, b;
+		if (!scr) continue;
+		if (k) sfmt(nm, sizeof nm, S_SPM_MAC, w, h, T(S_SPM_MAC_HAM));
+		else { char c[24]; sfmt(c, sizeof c, S_SPM_MAC_N, 1u << depth, T(S_SPM_MAC_C)); sfmt(nm, sizeof nm, S_SPM_MAC, w, h, c); }
+		for (g = 0; g < 3; g++) {
+			rc_get(&a);
+			if (mm_wait(&a, &b, 4, 0)) uv[nu++] = (b.clk - a.clk) / (b.n - a.n);
+		}
+		un = nu ? median(uv, nu) : 0;
+		for (g = 0; g < 3; g++) {
+			u32 ok = 1, c;
+			rc_get(&a);
+			for (i = 0; i < 4 && ok; i++) {
+				struct rc s;
+				rc_get(&s);
+				INTU(-162, [XA0] = scr, [XD0] = 0, [XD1] = g * 4 + i < 6 ? 1 : (u32)-1);          /* MoveScreen */
+				ok = mm_wait(&s, &b, 1, h - 8);
+			}
+			c = b.clk - a.clk; i = (b.n - a.n - 4) * un;
+			if (ok && c > i) { c -= i; rv[nf] = c2ns(c, b.rows - a.rows); fv[nf++] = c / 4; }
+		}
+		if (nu) P(S_SP_RND, nm, T(S_SPK_STILL), c2us(un), T(S_SPU_US_R));
+		if (nf) { P(S_SP_RND, nm, T(S_SPK_ROW), median(rv, nf), T(S_SPU_NS_ROW)); P(S_SP_RND, nm, T(S_SPK_FULL), c2us(median(fv, nf)), T(S_SPU_US_R)); }
+		if (!nu || !nf) notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NORENDER), nm);
+		INTU(-66, [XA0] = scr);
+	}
+}
+
 static void sp_render(void)
 {
 	static const u32 id[8] = { 0x00000000, 0x00008000, 0x00008004, 0x00008020, 0x00000000, 0x00000800, 0x00008800, 0x00000080 };
 	static const u8 depth[8] = { 5, 4, 4, 2, 8, 6, 8, 6 };
 	static const u16 name[8] = { S_SPM_LORES, S_SPM_HIRES, S_SPM_LACE, S_SPM_SHRES, S_SPM_AGA8, S_SPM_HAM6, S_SPM_HAM8, S_SPM_EHB };
-	u32 m;
+	u32 m, k;
 	head(S_SP_H_RND);
-	a_clk = dx_addr(D_RND_CLK); a_rend = dx_addr(D_RENDERS); a_rows = dx_addr(D_RND_ROWS);
+	k = (u32)rnd_cells();
 	a_cop = dx_addr(D_RND_COPCLK); a_bclk = dx_addr(D_RND_BANDCLK); a_brows = dx_addr(D_RND_BANDROWS);
 	a_part = dx_addr(D_RND_PART); a_partn = dx_addr(D_RND_PARTN);
 	{
 		const struct dx_ent *e = dx_find(D_RND_PART), *f = dx_find(D_RND_PARTN);
 		n_part = e && f && e->size == 4 && f->size == 4 && e->count >= RP_LEND && e->count == f->count && e->count <= RP_N ? e->count : 0;
 	}
-	if (!a_clk || !a_rend || !a_rows || !GfxBase || !IntBase) { notdone(S_NOT_MEASURED, S_SP_H_RND, T(S_R_NODIAG)); return; }
+	if (!k) { notdone(S_NOT_MEASURED, S_SP_H_RND, T(S_R_NODIAG)); return; }
 	for (m = 0; m < 8 && !brk(); m++) {
 		u32 scr = rnd_open(id[m], depth[m], name[m]), rp, w, h;
 		if (!scr) continue;
@@ -1695,6 +1756,7 @@ void set_speed(void)
 	if (part(9, S_SP_H_BLIT)) sp_blit();
 	if (part(10, S_SP_H_CPU)) sp_cpu();
 	if (part(2, S_SP_H_RND)) sp_render();
+	if (part(11, S_SP_H_MACMODE)) sp_macmode();
 	if (part(3, S_SP_H_RTG)) sp_rtg();
 	if (part(4, S_SP_H_SCSI)) sp_scsi();
 	if (part(5, S_SP_H_PAULA)) sp_paula();

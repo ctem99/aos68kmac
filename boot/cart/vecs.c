@@ -556,9 +556,13 @@ static u32 t2_acc, cia_acc;         /* t2_acc: VIA clocks x 256 into the current
  * are plain registers whose cells beam_set reads, and again at each frame's start while VARBEAMEN is set
  * (graphics' vertical blank server writes VTOTAL every frame: graphics/c/misc.asm _vbasm). A frame lasts at
  * least 1/300 s (WinUAE custom.cpp 2110-2116 limits its frame rate to 10-300 Hz): VTOTAL raised to that if
- * lower; HTOTAL below 15 is taken as 15. Users: VPOSR/VHPOSR (V8-V10, H), VERTB, the copper's lines
- * (copper_run, cop_lines), CIA-B TOD (HSYNC: the lines). */
+ * lower; HTOTAL below 15 is taken as 15. BEAMCON0 bit 15 (without a use in hard_c) beside VARBEAMEN scales the time
+ * unit: a line lasts HSSTRT / 256 VIA clocks, its HTOTAL + 1 colour clocks with it (a value below 256 is taken as a sync
+ * position: not scaled). Only the Mac display's monitor driver sets it (monitor/macchipset.c line_time: VERTB at the Mac
+ * display's frame rate where the totals have a lower one); graphics writes both from its MonitorSpec. Users: VPOSR/VHPOSR
+ * (V8-V10, H), VERTB, the copper's lines (copper_run, cop_lines), CIA-B TOD (HSYNC: the lines). */
 static u32 beam_lq = 50 << 8;       /* VIA clocks x 256 a line */
+static u32 beam_own = 50 << 8;      /* the same with the Amiga's colour clock: beam_lq unless scaled (render_line) */
 static u16 beam_hcc = 227;          /* colour clocks a line */
 static u16 beam_lines = 312;        /* lines of a short field */
 static u16 frame_lines = 313;       /* lines of the frame the beam is in (LOF is set from the start: a long one) */
@@ -586,6 +590,8 @@ __attribute__((noinline, optimize("Os"))) void beam_set(void)
 		if (hcc < 16) hcc = 16;                 /* a copper line of 8 cycles at least (cop_lines) */
 	}
 	lq = chip_ntsc ? (hcc * 2u + !(bc & 0xA0)) * 14342u >> 9 : hcc * (50u << 8) / 227u;
+	beam_own = lq;
+	if ((bc & 0x8080) == 0x8080 && CR(0x1DE) >> 8) lq = CR(0x1DE);
 	lmin = (783360u / 300u << 8) / lq + 1u;
 	if (lines < lmin) lines = lmin;
 	if (lq == beam_lq && lines == beam_lines && hcc == beam_hcc && beam_var == !!(bc & 0x80) && beam_pal == ((bc & 0xA0) == 0x20)) return;
@@ -4196,7 +4202,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		clut_chk = 1;
 	}
 	firstp = s_firstp; lastp = s_lastp;
-	render_line = firstp > 0 ? (u32)firstp : 0;       /* the tick's wait for the copper's display start */
+	/* the tick's wait for the copper's display start; on a scaled beam as long as with the Amiga's colour clock, so that
+	 * programs have that time between two long renders */
+	render_line = firstp > 0 ? (u32)firstp * beam_own / beam_lq : 0;
 	renders++;
 	rnd_lap(RP_SIG);
 	if (!fb || !rgbl) { rec_ok = 0; return; }

@@ -187,8 +187,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              Super72, PAL, A2024; NTSC) in Devs/Monitors, a boot each, the Workbench on a mode of the driver: the beam its
              header asks for, the Mac screen equal to tests/ref/mon_*, the pointer moved by the mouse
   macmonitor bench: the Mac display's own monitor driver (monitor/macchipset.c, DEVS:Monitors/MacChipset) on Mac screens of
-             640x480 (also ECS), 800x600 and 1152x870: bench/montest: the display database's entry, a screen of the Mac's size
-             in all its colours 1:1 in every pixel, the VERTB rate; the Workbench on the mode equal to tests/ref/mon_mac*
+             640x480 (also ECS), 800x600 and 1152x870, its modes of every Mac size: bench/montest: the display database's
+             entry, a screen in all its colours and in HAM8 1:1 in every pixel, VERTB at the Mac display's rate; the Workbench
+             on the Mac screen's mode equal to tests/ref/mon_mac*
   eclock     bench: bench/eclocktest: timer.device's ReadEClock called back to back for 3 s (task level, Forbid,
              Disable() held 40-60 ms at a time): never back, within 2 % of CIA-A TOD and the VIA1 tick count
   adblost    bench: bench/adbtest: an ADB interrupt taken as not come (cart/diag.h D_ADB_DROP) while a command is sent and
@@ -3078,21 +3079,46 @@ def t_monitors(args, d):
     return '; '.join(side_by_side([lambda m=m: monitor_run(args, d, *m) for m in MONITORS]))
 
 
-# the Mac display's own monitor driver (monitor/macchipset.c): per run the chip set, the Mac screen, the planes and the totals its
-# geometry() comes to (the first fetch's end, $28 on AGA and $1D on ECS, the width counted up to the next 64 pixels, 8 pixels a colour
-# clock: $28 + W / 8 + 1; 25 + height)
-MACMON = [('aga', 640, 480, 8, 121, 505), ('aga', 800, 600, 8, 145, 625), ('aga', 1152, 870, 8, 185, 895), ('ecs', 640, 480, 2, 110, 505)]
+# the Mac display's own monitor driver (monitor/macchipset.c): the Mac displays' sizes and frame rates (p96/macmodes.h), and a
+# run per Mac screen of qemu's q800 (640x480, 800x600, 1152x870 at 8 bits) and chip set; the last run goes through the
+# modes of the other sizes instead, four of which qemu has no Mac screen for, each in the middle of the screen
+MACMODES = [(int(m[0]), int(m[1]), int(m[8]) / (sum(map(int, (m[0],) + m[2:5])) * sum(map(int, (m[1],) + m[5:8]))))
+            for m in re.findall(r'^\t\{' + r' *(\d+),' * 8 + r' *(\d+) *\}', open(os.path.join(BOOT, 'p96', 'macmodes.h')).read(), re.M)]
+MACMON = [('ecs', 640, 480, False), ('aga', 640, 480, False), ('aga', 800, 600, False), ('aga', 1152, 870, False), ('aga', 1152, 870, True)]
 
 
-def montest_pattern(w, h, planes=8):
-    """bench/montest.c pattern as the Mac screen shows it 1:1: (w, h, pixels); 2 planes: ECS's super-hires colours of 2 bits
-    a gun (binary 10 shown as $B6)"""
-    def rgb(i):
-        if i == 255: return b'\xff\xff\xff'
+def macmon_beam(w, h, aga):
+    """(total colour clocks, total rows, line time in VIA clocks x 256, scaled) of the driver's monitor of size w x h
+    (macchipset.c geometry, line_time; cart/vecs.c beam_set): the first fetch's end, $28 on AGA and $1D on ECS, the width
+    (640 at least) counted up to the next 64 pixels, 8 pixels a colour clock; 25 rows and the height; the Mac display's frame rate where
+    the Amiga's colour clock (50 / 227 VIA clocks) gives a lower one"""
+    clk, rows = (0x28 if aga else 0x1D) + (max(w, 640) + 63) // 64 * 8 + 1, 25 + h
+    own = (clk + 1) * 12800 // 227
+    lq = int(783360 * 256 / next(m[2] for m in MACMODES if m[:2] == (w, h)) / (rows + 1))
+    return (clk, rows, lq, True) if lq < own else (clk, rows, own, False)
+
+
+def montest_pattern(w, h, planes=8, ham=False):
+    """bench/montest.c pattern (ham_pattern) as the Mac screen shows it 1:1: (w, h, pixels); 2 planes: ECS's super-hires
+    colours of 2 bits a gun (binary 10 shown as $B6); HAM: through the RGB332 CLUT, as HAM is drawn at 8 bits"""
+    def rgb(i, last=255):
+        if i == last: return b'\xff\xff\xff'
         c = [0, 0, 0]
         for b in range(8):
             if i >> b & 1: c[b % 3] |= 0x80 >> b // 3
         return bytes(c)
+    if ham:
+        c332 = lambda c: bytes((c[0] // 32 * 255 // 7, c[1] // 32 * 255 // 7, c[2] // 64 * 255 // 3))
+        rows, white = [], b'\xff\xff\xff'
+        for y in range(h):
+            b = min(y // (h // 16), 15)
+            c, r = list(rgb(b * 4, 63)), [c332(rgb(b * 4, 63)) * 8]
+            for x in range(1, w // 8):
+                k = (2, 0, 1)[x % 3]                     # control 1 blue, 2 red, 3 green
+                c[k] = ((x * 5 + b * 7) & 63) << 2 | c[k] & 3
+                r.append(c332(c) * 8)
+            rows.append(white * w if y in (0, h - 1) else b''.join(r)[:-3] + white)
+        return w, h, b''.join(rows)
     n = 1 << planes
     pal = [rgb(i) for i in range(256)] if planes == 8 else [b'\0\0\0', b'\xb6\0\0', b'\0\xb6\0', b'\xff\xff\xff']
     cw, ch, x0, y0 = w // 16, h // 16, w // 2 - 64, h // 2 - 32
@@ -3109,48 +3135,76 @@ def montest_pattern(w, h, planes=8):
     return w, h, b''.join(rows)
 
 
-def macmon_run(args, d, chips, w, h, planes, clk, rows):
+def in_middle(img, w, h):
+    """a picture (w, h, pixels) in the middle of a black screen of w x h"""
+    x, y, side = (w - img[0]) // 2, (h - img[1]) // 2, img[0] * 3
+    row = [b'\0' * (3 * x) + img[2][i:i + side] + b'\0' * (3 * (w - x - img[0])) for i in range(0, len(img[2]), side)]
+    return w, h, b'\0' * (3 * w * y) + b''.join(row) + b'\0' * (3 * w * (h - y - img[1]))
+
+
+def macmon_mode(q, name, shot, mac, w, h, planes, ham, aga):
+    """one mode of a macmon_run's boot as montest goes through it, up to the mouse button that closes its screen; its rate"""
+    mid = '4D%02X%s' % (1 + [m[:2] for m in MACMODES].index((w, h)), '9824' if ham else '9024')
+    what = '%s %dx%d%s' % (name, w, h, ' HAM' if ham else '')
+    clk, rows, lq, scaled = macmon_beam(w, h, aga)
+    rx = r'\[montest\] \$%s ' % mid
+    check(q.wait_log(rx + r'(VERTB .*|not .*)\n', 400), 'Not run: montest (%s)' % what)
+    log = q.log()
+    m = re.search(rx + r'"(.*)": (\d+) x (\d+), (\d+) planes, not available \$(\w+), total rows (\d+), colour clocks (\d+), first row (\d+)', log)
+    want = ('MacChipset:%dx%d%s' % (w, h, ' HAM' if ham else ''), str(w), str(h), str(planes), '0000' if aga or not ham else '0001', str(rows), str(clk), '25')
+    check(m and m.groups() == want, 'Not %s: the mode of %s in the display database (%s)' % (want, what, m.groups() if m else 'no line'))
+    if ham and not aga:
+        check(re.search(rx + r'not opened: error 2\n', log), 'Not refused (OSERR_NOCHIPS): %s' % what)
+        return 'HAM not available'
+    m = re.search(rx + r'screen: OpenScreen error (\d+), MakeScreen (\d+), mode \$(\w+), (\d+) x (\d+) x (\d+),', log)
+    want = ('0', '0', mid, str(w), str(h), str(planes))
+    check(m and m.groups() == want, 'Not %s: the screen of %s (%s)' % (want, what, m.groups() if m else 'no line'))
+    got, bc = re.findall(rx + r'beam: BEAMCON0 \$(\w+), (\d+) lines of (\d+) colour clocks', log), '9B88' if scaled else '1B88'
+    check(got and got[-1] == (bc, str(rows + 1), str(clk + 1)), 'Not $%s, %d lines of %d colour clocks: the beam of %s (%s)' % (bc, rows + 1, clk + 1, what, got[-1:]))
+    # the pattern 1:1 in the middle, but for the pointer (sprite 0 at the Amiga screen's top left corner, 16 x 16 at 70 ns, scan-doubled)
+    img, pat = q.screendump(shot), in_middle(montest_pattern(w, h, planes, ham), *mac)
+    check(img[:2] == mac, 'Not %d x %d: the Mac screen (%d x %d)' % (*mac, *img[:2]))
+    x, y = (mac[0] - w) // 2, (mac[1] - h) // 2
+    off = [o for o in px_off(pat, img, top=0) if not (x - 8 <= o[0] < x + 40 and y - 8 <= o[1] < y + 40)]
+    check(not off, 'Not 1:1: montest\'s pattern on %s (%d pixels differ, first at %s)' % (what, len(off), off[:3]))
+    vb, e, hz = (int(x) for x in re.search(rx + r'VERTB (\d+) in (\d+) of (\d+) Hz', log).groups())
+    rate, rate_want = vb * hz / e, 783360 * 256 / ((rows + 1) * lq)
+    check(abs(rate / rate_want - 1) <= 0.01, 'Not %.2f Hz: VERTB on %s (%.2f Hz by the E-clock)' % (rate_want, what, rate))
+    mac_rate = next(m[2] for m in MACMODES if m[:2] == (w, h))
+    check(rate >= mac_rate * 0.99, 'Below the Mac display\'s %.2f Hz: VERTB on %s (%.2f Hz)' % (mac_rate, what, rate))
+    q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
+    check(q.wait_log(rx + 'closed', 120), 'Not closed: the screen of %s' % what)
+    return '%s%d x %d %.2f Hz' % ('HAM ' if ham else '%dx%d ' % (w, h), rows + 1, clk + 1, rate)
+
+
+def macmon_run(args, d, chips, w, h, others):
     """one boot of t_macmonitor"""
-    name = 'mac%d%s' % (w, '' if chips == 'aga' else '_' + chips)
+    name, aga, mac = 'mac%d%s%s' % (w, '' if chips == 'aga' else '_' + chips, '_others' if others else ''), chips == 'aga', (w, h)
     d = os.path.join(d, name); os.makedirs(d, exist_ok=True)
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'montest'), 'c/montest')], ['montest'])
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'montest'), 'c/montest')], ['montest' + (' OTHERS' if others else '')])
     sh(PY + [os.path.join(BOOT, 'monitor', 'install.py'), hdf, '--workbench', '%dx%d' % (w, h)])
     shot, ref = os.path.join(d, 'screen.ppm'), os.path.join(REF, 'mon_%s.ppm.gz' % name)
+    modes = [(a, b, False) for a, b, _ in MACMODES if a <= w and b <= h and (a, b) != mac] if others else [(w, h, False), (w, h, True)]
     with Q.Qemu('macmon-' + name, d, bench_args(hdf, '%dx%dx8' % (w, h)) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else [])
                 + ['-append', 'chipset=' + chips], bios=False, console='A') as q:
-        check(q.wait_log(r'\[montest\] (VERTB .*|not .*|no .*)\n', 400), 'Not run: montest (%s)' % name)
-        log = q.log()
-        m = re.search(r'\[montest\] mode \$(\w+) "(.*)": (\d+) x (\d+), (\d+) planes, not available \$(\w+), total rows (\d+), colour clocks (\d+), first row (\d+)', log)
-        want = ('4D009024', 'MacChipset:%dx%d' % (w, h), str(w), str(h), str(planes), '0000', str(rows), str(clk), '25')
-        check(m and m.groups() == want, 'Not %s: the mode in the display database (%s)' % (want, m.groups() if m else 'no line'))
-        m = re.search(r'\[montest\] screen: OpenScreen error (\d+), MakeScreen (\d+), mode \$(\w+), (\d+) x (\d+) x (\d+),', log)
-        want = ('0', '0', '4D009024', str(w), str(h), str(planes))
-        check(m and m.groups() == want, 'Not %s: the screen of montest (%s)' % (want, m.groups() if m else 'no line'))
-        got = re.findall(r'\[vecs\] beam: BEAMCON0 \$(\w+), (\d+) lines of (\d+) colour clocks', log)
-        check(got and got[-1] == ('1b88', str(rows + 1), str(clk + 1)), 'Not %d lines of %d colour clocks: the beam (%s)' % (rows + 1, clk + 1, got[-1:]))
-        # the pattern 1:1, but for the pointer (sprite 0 at the screen's top left corner, 16 x 16 at 70 ns, scan-doubled)
-        img, pat = q.screendump(shot), montest_pattern(w, h, planes)
-        check(img[:2] == (w, h), 'Not %d x %d: the Mac screen (%d x %d)' % (w, h, *img[:2]))
-        off = [o for o in px_off(pat, img, top=0) if o[0] >= 40 or o[1] >= 40]
-        check(not off, 'Not 1:1: montest\'s pattern on %s (%d pixels differ, first at %s)' % (name, len(off), off[:3]))
-        # VERTB once a frame of the totals (cart/vecs.c beam_set: 50 / 227 VIA clocks a colour clock)
-        vb, e, hz = (int(x) for x in re.search(r'\[montest\] VERTB (\d+) in (\d+) of (\d+) Hz', log).groups())
-        rate, rate_want = vb * hz / e, 783360 * 256 / ((rows + 1) * ((clk + 1) * 12800 // 227))
-        check(abs(rate / rate_want - 1) <= 0.01, 'Not %.2f Hz: VERTB on %s (%.2f Hz by the E-clock)' % (rate_want, name, rate))
-        q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
-        check(q.wait_log(r'\[montest\] done', 120), 'Not closed: the screen of montest (%s)' % name)
-        want = mon_workbench(args, q, d, name, shot, ref, ('1b88', rows + 1, clk + 1), (0, h), time.time() + 400)
+        out = [macmon_mode(q, name, shot, mac, a, b, 8 if aga else 2, ham, aga) for a, b, ham in modes]
+        check(q.wait_log(r'\[montest\] done', 120), 'Not done: montest (%s)' % name)
+        clk, rows, _, scaled = macmon_beam(w, h, aga)
+        want = others or mon_workbench(args, q, d, name, shot, ref, ('9b88' if scaled else '1b88', rows + 1, clk + 1), (0, h), time.time() + 400)
+        no_bad(q)
     os.remove(hdf)
-    return '%s %d x %d %.2f Hz%s' % (name, rows + 1, clk + 1, rate, '' if want else ' reference stored')
+    return '%s %s%s' % (name, ', '.join(out), '' if want else ' reference stored')
 
 
 def t_macmonitor(args, d):
     """the Mac display's own monitor driver (monitor/macchipset.c, put on the volume by monitor/install.py), a boot per line
-    of MACMON (Mac screen, chip set): bench/montest from S:User-Startup: the mode's entry in the display database (its size the
-    Mac screen's, 8 planes, 2 on ECS, the totals), a screen of 256 colours (ECS 4) opened in it, MakeVPort's result 0, the beam of the totals,
-    its pattern on the Mac screen 1:1 in every pixel, VERTB at the totals' rate within 1 % of the E-clock (qemu -icount as
-    the beam test); then the Workbench on the mode by ENVARC:Sys/screenmode.prefs, equal to tests/ref/mon_<run>, the
-    pointer moved by the mouse; no [alert]/[exc]"""
+    of MACMON (chip set, Mac screen): bench/montest from S:User-Startup goes through the modes of the Mac screen's size, 256
+    colours (ECS 4) and HAM8 (ECS: not available), a second boot on 1152x870 through the 256-colour modes of every other Mac
+    size (p96/macmodes.h): the entry in the display database (name, size, planes, totals), a screen opened in it, MakeVPort's
+    result 0, the beam of the totals, its pattern on the Mac screen 1:1 in every pixel (a smaller size in the middle, black
+    around it), VERTB at the Mac display's frame rate, or the totals' own where that is higher, within 1 % of the
+    E-clock (qemu -icount as the beam test); then, but in that second boot, the Workbench on the Mac size's mode by ENVARC:Sys/screenmode.prefs, equal
+    to tests/ref/mon_<run>, the pointer moved by the mouse; no [alert]/[exc]"""
     return '; '.join(side_by_side([lambda m=m: macmon_run(args, d, *m) for m in MACMON]))
 
 
@@ -5329,6 +5383,28 @@ def speed_reference(arch):
     return out
 
 
+def speed_macmode(args, d):
+    """the speed set's second boot: HWProbe SPEED MACMODE on the largest Mac screen, 1152x870, with the Mac display's own
+    monitor driver (monitor/install.py): the renderer in its modes of that size, 256 colours and HAM8; the Speed.txt"""
+    d = os.path.join(d, 'macmode'); os.makedirs(d, exist_ok=True)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')], ['MakeDir S:Probe', 'Run >NIL: HWProbe SPEED MACMODE'])
+    sh(PY + [os.path.join(BOOT, 'monitor', 'install.py'), hdf])
+    sargs = ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '1152x870x8'] + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else [])
+    with Q.Qemu('speed-macmode', d, sargs + scsi(0, boot_img()) + scsi(1, hdf, snapshot=False), bios=False, console='A') as q:
+        check(q.wait_log(r'\[hwp\] SPEED done', 900), 'Not finished: HWProbe SPEED MACMODE (no "[hwp] SPEED done")')
+        time.sleep(2)
+        no_bad(q)
+    p = os.path.join(d, 'Speed.txt')
+    if os.path.exists(p): os.remove(p)
+    subprocess.run([XDF, hdf, 'read', 's/Probe/Speed.txt', p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    check(os.path.exists(p), 'Not written: S:Probe/Speed.txt (SPEED MACMODE)')
+    os.remove(hdf)
+    with open(p, encoding='latin-1') as f: text = f.read()
+    n = [k for k in speed_values(text) if k.startswith('Renderer, MacChipset 1152 x 870, ')]
+    check(len(n) == 6, 'Not 6: values of SPEED MACMODE (%s)' % n)
+    return text
+
+
 def t_speed(args, d):
     """HWProbe SPEED (bench/hwprobe/speed.c) on the -kernel bench, from S:User-Startup through Run once
     the Workbench is quiet: tick, trapped writes, renderer per display mode, Mac.card, macscsi.device
@@ -5336,7 +5412,8 @@ def t_speed(args, d):
     drawer opening (the volume icon at 52,72 as in tests/ref/wb_bench), blitter, exceptions, flushes, VIA, the write
     forms (FORCE: all 15, each "right"), reads on VBR 0, the c2p frames (the shortcut's Mac screen as the program's own
     c2p gave it). qemu runs with
-    -icount SPEED_ICOUNT. Each value of S:Probe/Speed.txt against tests/ref/speed.txt, SPEED_HOST_ITEMS against
+    -icount SPEED_ICOUNT. A second boot (speed_macmode) gives the renderer in the Mac display's own modes of 1152x870.
+    Each value of both S:Probe/Speed.txt against tests/ref/speed.txt, SPEED_HOST_ITEMS against
     tests/ref/speed-<arch>.txt (speed_reference): a cost more than SPEED_MARGIN (15 %) above its reference,
     or a rate that far below, fails; out/tests/speed/compare.txt holds both columns"""
     qemu_now = PIN.qemu_build_id()
@@ -5360,6 +5437,7 @@ def t_speed(args, d):
         no_bad(q)
     os.remove(scratch)
     if os.path.exists(wav): os.remove(wav)
+    mtext = speed_macmode(args, d)
     p = os.path.join(d, 'Speed.txt')
     if os.path.exists(p): os.remove(p)
     subprocess.run([XDF, hdf, 'read', 's/Probe/Speed.txt', p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -5367,6 +5445,7 @@ def t_speed(args, d):
     text = open(p, encoding='latin-1').read()
     got = speed_values(text)
     check(got, 'Not found: values in S:Probe/Speed.txt')
+    got.update(speed_values(mtext))
     # the write forms (FORCE: all 15): each one's bytes as expected
     forms = [l for l in text.split('\n') if l.startswith('Write form, ')]
     wrong = [l for l in forms if ': right, ' not in l]

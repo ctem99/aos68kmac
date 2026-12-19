@@ -20,7 +20,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | cart/floppy/ | trackdisk.device, drive lines, disk DMA, image file reader |
 | cart/devices/ | audio.device, serial.device and other devices of the cartridge |
 | p96/ | Mac.card, the Picasso96 board driver |
-| monitor/ | MacChipset, the chip set's monitor driver with a mode of the Mac display's size |
+| monitor/ | MacChipset, the chip set's monitor driver with modes of the Mac displays' sizes |
 | net/ | daynaport.device, dhcpc, httpget, the AmiTCP/IP installs, the build checks chkautoinc.py and chkops.py |
 | amiga/ | AmigaOS programs and installs: Floppy, ShutDown, LoadRecords, Install, macmidi, printer and WHDLoad settings |
 | cd32/, cdfs/, diskimage/ | cd.device and freeanim.library, CD filesystem install, diskimage.device install |

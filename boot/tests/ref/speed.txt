@@ -185,6 +185,13 @@ Renderer, lores 32 colours with a copper gradient, full frame: 42786 us per rend
 Renderer, lores 256 colours, c2p frame: 27629 us per render
 Renderer, lores 256 colours, c2p frame, shortcut: 18040 us per render
 Renderer, hires 4 colours, 640 x 480 on a 525-line beam, full frame: 41228 us per render
+# renderer in the Mac display's own modes on 1152x870 (SPEED MACMODE, a boot of its own): added by row "Mac monitor driver, all Mac modes (CN15)", 2026-12-19
+Renderer, MacChipset 1152 x 870, 256 colours, unchanged: 1621 us per render
+Renderer, MacChipset 1152 x 870, 256 colours, redrawn row: 420088 ns per row
+Renderer, MacChipset 1152 x 870, 256 colours, full frame: 369688 us per render
+Renderer, MacChipset 1152 x 870, HAM8, unchanged: 1474 us per render
+Renderer, MacChipset 1152 x 870, HAM8, redrawn row: 739580 ns per row
+Renderer, MacChipset 1152 x 870, HAM8, full frame: 645468 us per render
 c2p call, lores 256 colours, program: 17721 us
 c2p call, lores 256 colours, shortcut: 899 us
 Mac.card fill 256 x 256: 826 us per operation

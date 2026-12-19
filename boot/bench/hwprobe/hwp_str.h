@@ -1740,6 +1740,8 @@ enum {
 	S_DX_NTSC,
 	/* CN2: the renderer over a programmed beam (SPEED's 640 x 480 frame on a 525-line beam, rnd_beam) */
 	S_SPM_BEAM, S_SP_R_NOECS,
+	/* CN15: the renderer in the Mac display's own modes (monitor/macchipset.c; SPEED MACMODE, sp_macmode) */
+	K_SP_MACMODE, S_SP_H_MACMODE, S_SPM_MAC, S_SPM_MAC_N, S_SPM_MAC_C, S_SPM_MAC_HAM,
 	/* ADB transactions given up, the lost interrupt's test cell (diag.h D_ADB_LOST, D_ADB_DROP) */
 	S_DX_ADB_LOST, S_DX_ADB_DROP,
 	S__COUNT

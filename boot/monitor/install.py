@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""install.py <hdf> [--driver FILE] [--workbench WxH [DEPTH]]: put MacChipset, the chip set's monitor driver with one mode
-of the Mac display's size (macchipset.c), on an AmigaOS 3.1 volume image.
+"""install.py <hdf> [--driver FILE] [--workbench WxH [DEPTH]]: put MacChipset, the chip set's monitor driver with modes
+of the Mac displays' sizes (macchipset.c), on an AmigaOS 3.1 volume image.
   Devs/Monitors/MacChipset        the driver (../out/MacChipset: make macchipset; --driver: another one, e.g.
                                   ../out/release/MacChipset); S:Startup-Sequence runs what is in DEVS:Monitors
   Devs/Monitors/MacChipset.info   the icon of the volume's Storage/Monitors/Multiscan, else of Devs/Monitors/NTSC; a
                                   volume with neither gets none, with a note
-  --workbench                     also Prefs/Env-Archive/Sys/screenmode.prefs: the Workbench on the driver's mode, WxH the
-                                  Mac display's size, DEPTH planes (2 when left out)
+  --workbench                     also Prefs/Env-Archive/Sys/screenmode.prefs: the Workbench on the driver's mode of that
+                                  size (the Mac display's or a smaller Mac size), DEPTH planes (2 when left out)
 Picasso96 and Mac.card (p96/install.py: Devs/Monitors/Mac) stay as they are.
 Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I install.py work/test.hdf"""
@@ -20,9 +20,17 @@ NAME = 'Devs/Monitors/MacChipset'
 ICONS = ('Storage/Monitors/Multiscan.info', 'Devs/Monitors/NTSC.info')
 
 
-def mode_id():
-    """the mode's display ID (macchipset.h)"""
-    with open(os.path.join(HERE, 'macchipset.h')) as f: return int(re.search(r'#define MC_MODE_ID\s+(0x\w+)', f.read()).group(1), 16)
+def sizes():
+    """the Mac displays' sizes in the order of the driver's monitors (../p96/macmodes.h)"""
+    with open(os.path.join(HERE, '../p96/macmodes.h')) as f:
+        return [(int(w), int(h)) for w, h in re.findall(r'^\t\{ *(\d+), *(\d+),', f.read(), re.M)]
+
+
+def mode_id(w, h, key='MC_MODE_KEY'):
+    """the display ID of the mode of size w x h (macchipset.h MC_ID)"""
+    with open(os.path.join(HERE, 'macchipset.h')) as f: d = dict(re.findall(r'#define (MC_\w+)\s+(0x\w+)', f.read()))
+    n = sizes()
+    return int(d['MC_MONITOR_NUM'], 16) + 1 + (n.index((w, h)) if (w, h) in n else -1) << 16 | int(d[key], 16)
 
 
 def install(vol, driver=os.path.join(HERE, '../out/MacChipset'), workbench=None):
@@ -36,7 +44,7 @@ def install(vol, driver=os.path.join(HERE, '../out/MacChipset'), workbench=None)
         import importlib.util
         spec = importlib.util.spec_from_file_location('p96_install', os.path.join(HERE, '../p96/install.py'))
         p96 = importlib.util.module_from_spec(spec); spec.loader.exec_module(p96)
-        files.append((p96.screenmode_prefs(mode_id(), *workbench), 'Prefs/Env-Archive/Sys/screenmode.prefs'))
+        files.append((p96.screenmode_prefs(mode_id(*workbench[:2]), *workbench), 'Prefs/Env-Archive/Sys/screenmode.prefs'))
     for data, dst in files:
         vol.delete(dst)
         vol.write(dst, data)

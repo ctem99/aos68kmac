@@ -152,7 +152,8 @@ table", at address 0 as on a 68000.
   or AGA Agnus is presented and BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL
   bit clear gives NTSC's 263 lines (262 in a short field of an interlaced frame); VARBEAMEN gives HTOTAL + 1 colour
   clocks a line and VTOTAL + 1 lines a field (up to 2048), one more in a long interlaced field, re-read at each frame's start (graphics' vertical
-  blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. An NTSC Agnus
+  blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. The modes of the
+  Mac display's own monitor driver scale that unit (below). An NTSC Agnus
   (bootmenu.md "NTSC chip set") has the NTSC colour clock (14342/256 VIA clocks), BEAMCON0 $0000 at reset and, on OCS,
   the fixed NTSC beam: 263 lines of 227.5 colour clocks on average (59.83 Hz). The beam
   sets VPOSR (V8-V10) and VHPOSR, the VERTB rate, the copper's lines (it runs over the whole frame, WAITs past lines
@@ -454,33 +455,55 @@ rate is computed from them with the port's colour clock (cart/vecs.c beam_set), 
 ### The Mac display's own monitor driver
 
 DEVS:Monitors/MacChipset (monitor/macchipset.c, `make macchipset`; `python3 -I monitor/install.py <hdf>` puts it on a volume,
-with `--workbench WxH` the Workbench on its mode; no image gets it by itself) adds one mode to the display database: the size
-of the running Mac mode, drawn by the chip set. It is built from the 3.1 sources' way ([V40] workbench/monitors addmonitor.c,
-makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIGN.md D3). The suite's test macmonitor runs it (tests.md).
+with `--workbench WxH` the Workbench on its mode of that size; no image gets it by itself) adds modes of the Mac displays'
+sizes to the display database, drawn by the chip set. It is built from the 3.1 sources' way ([V40] workbench/monitors
+addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIGN.md D3). The suite's test macmonitor runs it
+(tests.md).
 
-- The mode: display ID $4D009024 (macchipset.h), "MacChipset:640x480" (the size of the Mac mode), 35 ns pixels, not interlaced,
-  8 planes on AGA, 2 on ECS; on OCS it is marked not available (DI_AVAIL_NOCHIPS; OpenScreen gives OSERR_NOCHIPS). A
-  Picasso96 mode has the same size, faster ("Mac:640x480"): this one is for programs that need the chip set.
-- The size comes from RTGINFO[3] and [4] (cart/vecs.c) when the driver runs, in S:Startup-Sequence; where no extension runs, or
-  a monitor has the name or the number already, nothing is added.
+- The sizes: the running Mac mode's (RTGINFO[3] and [4], cart/vecs.c, when the driver runs in S:Startup-Sequence) and every
+  size of p96/macmodes.h, Mac.card's table, that fits in it: 512 x 384, 640 x 480, 640 x 870, 800 x 600, 832 x 624,
+  1024 x 768, 1152 x 870. A smaller one shows 1:1 in the middle of the Mac screen. Each size is a monitor with its own totals;
+  where no extension runs nothing is added, nor a monitor whose name or number is there already.
+- The modes of a size: 35 ns pixels, not interlaced, 8 planes on AGA, 2 on ECS ("MacChipset:640x480"), and the same with HAM
+  ("MacChipset:640x480 HAM": HAM8; below AGA's 4x fetches not available, DI_AVAIL_NOCHIPS, OpenScreen gives OSERR_NOCHIPS, as
+  both modes on OCS). Display IDs (macchipset.h MC_ID): $4D01 and up for the sizes in the table's order, $4D00 for a Mac
+  display of another size, then $9024, with HAM $9824: 640 x 480 is $4D029024, 1152 x 870 $4D079024. A Picasso96 mode of the
+  Mac's size is faster ("Mac:640x480"): these are for programs that need the chip set.
 - The totals: TOTCLKS = the first fetch's end ($28 with BUG_ALICE_LHS_PROG, $20 on AGA after VGAOnly, $1D on ECS) + the width
-  counted up to the next 64 pixels / 8 + 1; TOTROWS = 25 + the height (Multiscan's first row). At 640 x 480 they are
-  Multiscan's own (121, 505). A fetch cycle brings 64 pixels at 35 ns ([V40] kickstart/graphics/c/buildvp.c
+  (640 at least) counted up to the next 64 pixels / 8 + 1; TOTROWS = 25 + the height (Multiscan's first row). At 640 x 480 they
+  are Multiscan's own (121, 505). A fetch cycle brings 64 pixels at 35 ns ([V40] kickstart/graphics/c/buildvp.c
   CalcDataFetch), and one that would end past the line is cut off: with 800 counted as 800 DDFSTOP would lose the cycle that
-  scrolling needs. HTOTAL has 8 bits, VTOTAL 11: 1152 x 870, Mac.card's largest, needs 185 and 895.
-- The beam and VERTB (measured over 5 s of E-clock in qemu -icount, as computed by beam_set within 1 %):
+  scrolling needs. In the 25 rows above the display the copper writes 256 colours in two halves and the plane pointers: with
+  the 106 colour clocks a line that 512 pixels need, the display came up a row late. HTOTAL has 8 bits, VTOTAL 11: 1152 x 870
+  needs 185 and 895.
+- VERTB: where the totals at the Amiga's colour clock give a lower rate than the Mac display of that size has (p96/macmodes.h),
+  the beam's time unit is scaled to the Mac display's rate (macchipset.c line_time). The MonitorSpec's BeamCon0 has bit 15 set,
+  which [HRM] hard_c leaves without a use, and its hsync start is the line's time in VIA clocks x 256; graphics writes them into
+  BEAMCON0 and HSSTRT (loadview.c, misc.asm _vbasm), and beam_set takes HSSTRT as the line's time while bit 15 and VARBEAMEN
+  are set. All that counts lines or colour clocks follows: VERTB, VPOSR and VHPOSR, the copper, CIA-B TOD. The CIA timers, CIA-A
+  TOD and Paula keep their time, and every other beam, Multiscan's with the same totals too, is as before. The
+  renderer's wait after VERTB (render_line) keeps the time it has at the Amiga's colour clock, so that programs run as long
+  between two long renders: counted in the shorter lines, montest's pattern took 75 s to draw at 1152 x 870 instead of 56.
+  Measured over 3 s of E-clock in qemu -icount, as computed within 1 %:
 
-| Mac mode | Chip set | Beam (lines x colour clocks) | VERTB Hz |
-|---|---|---|---|
-| 640 x 480 | AGA | 506 x 122 | 57.6 |
-| 640 x 480 | ECS | 506 x 111 | 63.3 |
-| 800 x 600 | AGA | 626 x 146 | 38.9 |
-| 1152 x 870 | AGA | 896 x 186 | 21.3 |
+| Size | Chip set | Beam (lines x colour clocks) | Own rate Hz | Mac display Hz | VERTB Hz |
+|---|---|---|---|---|---|
+| 512 x 384 | AGA | 410 x 122 | 71.1 | 60.15 | 71.10 |
+| 640 x 480 | AGA | 506 x 122 | 57.6 | 66.67 | 66.67 |
+| 640 x 480 | ECS | 506 x 111 | 63.3 | 66.67 | 66.68 |
+| 640 x 870 | AGA | 896 x 122 | 32.5 | 75.00 | 75.00 |
+| 800 x 600 | AGA | 626 x 146 | 38.9 | 60.32 | 60.32 |
+| 832 x 624 | AGA | 650 x 146 | 37.5 | 74.55 | 74.56 |
+| 1024 x 768 | AGA | 794 x 170 | 26.4 | 74.93 | 74.95 |
+| 1152 x 870 | AGA | 896 x 186 | 21.3 | 75.06 | 75.08 |
 
-  The colour clock is the Amiga's, so a larger mode has a lower rate, and with it the programs' frames; the Mac display's own
-  rate does not change.
-- Graphics takes such totals as they are: MakeVPort's result is 0 at all three sizes, DDFSTRT/DDFSTOP $20/$70, $20/$88 and $20/$B0,
-  DIWSTRT to DIWSTOP the width and the height (the stops' high bits in DIWHIGH), and the Mac screen shows the screen 1:1.
+- Graphics takes such totals as they are: MakeVPort's result is 0 at every size, DDFSTRT/DDFSTOP $20/$70 at 640, $20/$88 at 800 and
+  $20/$B0 at 1152, DIWSTRT to DIWSTOP the width and the height (the stops' high bits in DIWHIGH), and the Mac screen shows
+  the screen 1:1.
+- A full frame of 1152 x 870 takes the renderer many frames of the beam (370 ms with 256 colours, 645 ms with HAM8 in qemu
+  -icount; tests/ref/speed.txt): programs that redraw the whole screen are slow there. While such renders follow each other the
+  virtual CIAs owe counts (cart/vecs.c cia_owed) and pay them back after, so the E-clock stands back and then runs
+  fast, at either time unit.
 
 ### Line-A sites
 
