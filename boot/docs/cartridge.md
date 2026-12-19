@@ -106,8 +106,8 @@ table", at address 0 as on a 68000.
   Mac, 1-3. Every other slot jumps to the same
   slot of the Amiga table, with the exception frame unchanged.
 - An instruction that the CPU restarts after a fault on the custom page writes the cells itself, traced, and its writes are
-  then replayed through custom_write: for a MOVEM the whole page, known by CM in the SSW on a 68040 and by the opcode on
-  qemu, which sets no CM (Xenon 2 loads COLOR00-15 with one MOVEM.L: test traps).
+  then replayed through custom_write: for a MOVEM the whole page where the SSW has CM (a 68040), the cells
+  of its registers on qemu, which sets no CM (cart/chip.c movem_range; Xenon 2 loads COLOR00-15 with one MOVEM.L: test traps).
 - The access fault slot's contract (cart/chip.c acc_fault_c): what it does not take
   goes on to the Amiga table's handler, and so does a fault that comes back 16 times in a row with the same PC,
   address and SSW while the instruction it restarted is still traced (the instruction never completes; a fault
