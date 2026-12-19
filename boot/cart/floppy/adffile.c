@@ -3,15 +3,16 @@
  * (cart/bootmenu/: ADF files for the floppy drives; the search and the load, adfsearch.c, are the menu
  * module's and read the partitions through this file's fdf_* entries), written back in place here; and
  * the save states' slot files (fdf_state).
- *  - AmigaDOS (OFS or FFS, 512-byte blocks): the first macscsi.device partition on expansion's
- *    eb_MountList (the boot partition, DH0:), its root block at (blocks + 1) / 2 (Reserved 2); the
+ *  - AmigaDOS (OFS or FFS, 512-byte blocks): the first macscsi.device partition of a drive (units 0-6) on
+ *    expansion's eb_MountList (the boot partition, DH0:), its root block at (blocks + 1) / 2 (Reserved 2); the
  *    block layout as in the ROM filesystem: hash table longs 6-77, name at +432, hash chain +496,
  *    parent +500, secondary type +508 (2 drawer, -3 file), file size +324, data block table longs
  *    6-77 from the end, high_seq +8, extension block +504; OFS data blocks carry a 24-byte header.
  *  - HFS: the first Apple_HFS partition of the Mac's boot disk (HWINFO[16], else SCSI ID 0), its
  *    master directory block at +2 (Inside Macintosh: Files, "Data Organization on Volumes": MDB
  *    drAlBlkSiz +20, drAlBlSt +28, drCTExtRec +150; file record filExtRec +74); data forks in up to
- *    3 extents.
+ *    3 extents here (the search reads the catalog file in any number, drives/hfscat.h; the drives module
+ *    reads an image file's further extents itself).
  * A loaded file's place is kept with the drive (FFS: header block; HFS: extents), so a modified disk
  * goes back into the same blocks (fdf_writeback): on AmigaDOS only FFS files (OFS data blocks carry
  * headers and sums) and only while DOS does not run (C:Floppy writes through DOS later, the disk's
@@ -80,7 +81,7 @@ int fdf_ffs_part(void)
 		fssm = L32(dn + 28) << 2; d = L32(fssm + 4) << 2; env = L32(fssm + 8) << 2;
 		if (!d || !env || (B8(d) != 14 && !(B8(d) == 15 && !B8(d + 15)))) continue;   /* MakeDosNode counts the NUL */
 		for (i = 0; i < 14 && B8(d + 1 + i) == (u8)dev[i]; i++) ;
-		if (i < 14 || L32(env + 4) != 128) continue;
+		if (i < 14 || L32(env + 4) != 128 || L32(fssm) > 6) continue;   /* a partition of a drive: not one inside an image file (unit 16 up) */
 		fp->ffs_id = (int)L32(fssm);
 		fp->ffs_start = L32(env + 36) * L32(env + 12) * L32(env + 20);
 		count = (L32(env + 40) - L32(env + 36) + 1) * L32(env + 12) * L32(env + 20);

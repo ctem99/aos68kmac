@@ -8,15 +8,21 @@
  * from the root block down. HFS (Inside Macintosh: Files, "Data Organization on Volumes": node
  * descriptor ndFLink +0, ndType +8, ndNRecs +10; catalog key length, parent ID, name; directory
  * record dirDirID +6; file record filLgLen +26, filExtRec +74): the catalog B*-tree's leaf nodes are
- * read once, its directory records give the drawers. */
+ * read once, its directory records give the drawers; the catalog file in any number of extents
+ * (drives/hfscat.h: the extents overflow file). A file's data fork in up to 3 extents, more only for a
+ * search with FDF_ANYEXT (the drives module reads an image file's further extents itself). */
 #include "fd.h"
 #include "../bootmenu/bm_cart.h"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "../../drives/hfscat.h"
+#pragma GCC diagnostic pop
 
 #define WK_DIRS 1024
 #define P (bmc->fdf_parts)
 
 static struct fdfile *lst;                                    /* the search: the caller's list */
-static int nff, maxn, stop_;
+static int nff, maxn, stop_, anyext;
 static u32 reads, t0;
 static void (*prog)(int found);
 static int (*ftest)(const char *name, int n, unsigned int size);
@@ -131,15 +137,18 @@ static void ffs_walk(u32 top, int sub)
 }
 
 /* ---------------- HFS ---------------- */
+static struct hcat hc;                                        /* the catalog reader (drives/hfscat.h) */
+static int hc_rd(void *ctx, unsigned int lba, void *buf) { (void)ctx; return rd(P->hfs_id, lba, buf, 1); }
 /* every catalog leaf record to f(key, data) until f returns 1 or the search ends */
 static void hfs_leaves(int (*f)(const u8 *key, const u8 *data))
 {
-	static u8 lb[512];
+	const u8 *lb = hc.nb;
 	u32 node, guard = 0;
-	if (rd(P->hfs_id, bmc->fdf_hfs_sector(P->hfs_cat, 0, 0), lb, 1)) return;
+	hc.rd = hc_rd; hc.ctx = 0; hc.start = P->hfs_start;
+	if (hcat_open(&hc) || hcat_node(&hc, 0)) return;
 	for (node = fdf_bl(lb + 24); node && guard++ < 65536 && !limit(); ) {   /* header node bthFNode, then ndFLink */
 		u32 r, nrec;
-		if (rd(P->hfs_id, bmc->fdf_hfs_sector(P->hfs_cat, node * 512, 0), lb, 1) || (s8)lb[8] != -1) return;
+		if (hcat_node(&hc, node) || (s8)lb[8] != -1) return;
 		nrec = fdf_bw(lb + 10);
 		for (r = 0; r < nrec; r++) {
 			u32 o = fdf_bw(lb + 510 - 2 * r), d = o + 1 + lb[o];
@@ -150,7 +159,8 @@ static void hfs_leaves(int (*f)(const u8 *key, const u8 *data))
 		node = fdf_bl(lb);
 	}
 }
-/* directory records into wk->hd, files that pass ftest into the list (key: parent directory ID) */
+/* directory records into wk->hd, files that pass ftest into the list (key: parent directory ID); a file
+ * in more than 3 extents only for a search with FDF_ANYEXT */
 static int hfs_rec(const u8 *k, const u8 *d)
 {
 	if (d[0] == 1) {
@@ -158,7 +168,7 @@ static int hfs_rec(const u8 *k, const u8 *d)
 	} else if (d[0] == 2 && k[6] <= 31 && ftest((const char *)k + 7, k[6], fdf_bl(d + 26))) {
 		u32 e[6], j, size = fdf_bl(d + 26);
 		for (j = 0; j < 6; j++) e[j] = fdf_bw(d + 74 + 2 * j);
-		if (size && bmc->fdf_hfs_sector(e, size - 1, 0))      /* the data fork in 3 extents */
+		if (size && (anyext || bmc->fdf_hfs_sector(e, size - 1, 0)))
 			add((const char *)k + 7, k[6], "", FD_SRC_HFS, fdf_bl(k + 2), size, d + 74);
 	}
 	return stop_ != 0;
@@ -214,6 +224,8 @@ int fdf_search(const char *path, int sub, int (*test)(const char *name, int n, u
                struct fdfile *list, int max, void (*progress)(int found))
 {
 	int whole = !path;
+	anyext = (sub & FDF_ANYEXT) != 0;
+	sub &= FDF_SUB;
 	lst = list; maxn = max; nff = 0; stop_ = FDF_DONE; reads = 0; t0 = frames_c; prog = progress; ftest = test;
 	wk = (struct work *)bm_ex(-198, sizeof *wk, 1, 0, 0);          /* AllocMem, MEMF_PUBLIC */
 	if (wk) {

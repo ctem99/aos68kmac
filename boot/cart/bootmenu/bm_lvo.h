@@ -49,6 +49,12 @@
 	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -654(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res), "+r"(_r0) : [b] "a"(_b) : "d1", "a1", "memory", "cc"); (APTR)_res; })
 #define DeleteIORequest(_p0) ({ ULONG _v0 = (ULONG)(_p0); void *_b = (void *)(SysBase); register ULONG _r0 __asm__("a0") = _v0; register ULONG _res __asm__("d0"); \
 	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -660(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res), "+r"(_r0) : [b] "a"(_b) : "d1", "a1", "memory", "cc"); (void)0; })
+#define OpenResource(_p0) ({ ULONG _v0 = (ULONG)(_p0); void *_b = (void *)(SysBase); register ULONG _r0 __asm__("a1") = _v0; register ULONG _res __asm__("d0"); \
+	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -498(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res), "+r"(_r0) : [b] "a"(_b) : "d1", "a0", "memory", "cc"); (APTR)_res; })
+#define AddResource(_p0) ({ ULONG _v0 = (ULONG)(_p0); void *_b = (void *)(SysBase); register ULONG _r0 __asm__("a1") = _v0; register ULONG _res __asm__("d0"); \
+	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -486(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res), "+r"(_r0) : [b] "a"(_b) : "d1", "a0", "memory", "cc"); (void)0; })
+#define OpenLibrary(_p0, _p1) ({ ULONG _v0 = (ULONG)(_p0); ULONG _v1 = (ULONG)(_p1); void *_b = (void *)(SysBase); register ULONG _r0 __asm__("a1") = _v0; register ULONG _res __asm__("d0") = _v1; \
+	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -552(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res), "+r"(_r0) : [b] "a"(_b) : "d1", "a0", "memory", "cc"); (struct Library *)_res; })
 #define AddGList(_p0, _p1, _p2, _p3, _p4) ({ ULONG _v0 = (ULONG)(_p0); ULONG _v1 = (ULONG)(_p1); ULONG _v2 = (ULONG)(_p2); ULONG _v3 = (ULONG)(_p3); ULONG _v4 = (ULONG)(_p4); void *_b = (void *)(IntuitionBase); register ULONG _r0 __asm__("a0") = _v0; register ULONG _r1 __asm__("a1") = _v1; register ULONG _r3 __asm__("d1") = _v3; register ULONG _r4 __asm__("a2") = _v4; register ULONG _res __asm__("d0") = _v2; \
 	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -438(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res), "+r"(_r0), "+r"(_r1), "+r"(_r3) : "r"(_r4), [b] "a"(_b) : "memory", "cc"); (UWORD)_res; })
 #define CloseScreen(_p0) ({ ULONG _v0 = (ULONG)(_p0); void *_b = (void *)(IntuitionBase); register ULONG _r0 __asm__("a0") = _v0; register ULONG _res __asm__("d0"); \
@@ -109,6 +115,12 @@
 	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -126(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res), "+r"(_r0), "+r"(_r1) : [b] "a"(_b) : "d1", "memory", "cc"); (APTR)_res; })
 #define FindConfigDev(_p0, _p1, _p2) ({ ULONG _v0 = (ULONG)(_p0); ULONG _v1 = (ULONG)(_p1); ULONG _v2 = (ULONG)(_p2); void *_b = (void *)(ExpansionBase); register ULONG _r0 __asm__("a0") = _v0; register ULONG _r2 __asm__("d1") = _v2; register ULONG _res __asm__("d0") = _v1; \
 	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -72(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res), "+r"(_r0), "+r"(_r2) : [b] "a"(_b) : "a1", "memory", "cc"); (struct ConfigDev *)_res; })
+#define MakeDosNode(_p0) ({ ULONG _v0 = (ULONG)(_p0); void *_b = (void *)(ExpansionBase); register ULONG _r0 __asm__("a0") = _v0; register ULONG _res __asm__("d0"); \
+	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -144(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res), "+r"(_r0) : [b] "a"(_b) : "d1", "a1", "memory", "cc"); (struct DeviceNode *)_res; })
+#define AddBootNode(_p0, _p1, _p2, _p3) ({ ULONG _v0 = (ULONG)(_p0); ULONG _v1 = (ULONG)(_p1); ULONG _v2 = (ULONG)(_p2); ULONG _v3 = (ULONG)(_p3); void *_b = (void *)(ExpansionBase); register ULONG _r1 __asm__("d1") = _v1; register ULONG _r2 __asm__("a0") = _v2; register ULONG _r3 __asm__("a1") = _v3; register ULONG _res __asm__("d0") = _v0; \
+	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -36(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res), "+r"(_r1), "+r"(_r2), "+r"(_r3) : [b] "a"(_b) : "memory", "cc"); (BOOL)_res; })
+#define AllocConfigDev() ({  void *_b = (void *)(ExpansionBase);  register ULONG _res __asm__("d0"); \
+	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -48(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res) : [b] "a"(_b) : "d1", "a0", "a1", "memory", "cc"); (struct ConfigDev *)_res; })
 #define Stricmp(_p0, _p1) ({ ULONG _v0 = (ULONG)(_p0); ULONG _v1 = (ULONG)(_p1); void *_b = (void *)(UtilityBase); register ULONG _r0 __asm__("a0") = _v0; register ULONG _r1 __asm__("a1") = _v1; register ULONG _res __asm__("d0"); \
 	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %[b],%%a6\n\tjsr -162(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+r"(_res), "+r"(_r0), "+r"(_r1) : [b] "a"(_b) : "d1", "memory", "cc"); (LONG)_res; })
 #define Strnicmp(_p0, _p1, _p2) ({ ULONG _v0 = (ULONG)(_p0); ULONG _v1 = (ULONG)(_p1); ULONG _v2 = (ULONG)(_p2); void *_b = (void *)(UtilityBase); register ULONG _r0 __asm__("a0") = _v0; register ULONG _r1 __asm__("a1") = _v1; register ULONG _res __asm__("d0") = _v2; \

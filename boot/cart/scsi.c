@@ -11,7 +11,8 @@
  * Selection is "select without ATN" (no IDENTIFY), so targets never disconnect mid-command.
  *
  * Exec side: units 0-6 = SCSI IDs, unit 7 = first CD-ROM drive, units 8-15 = Mac HFS and HFS+ volumes
- * (partition views, see make_pm; writes only inside the volume); CMD_READ/CMD_WRITE and TD_READ64/
+ * (partition views, see make_pm; writes only inside the volume), units 16-19 = disk image files (a file
+ * of a volume on a drive, block for block through its block list: scsi_file_unit, rw_file); CMD_READ/CMD_WRITE and TD_READ64/
  * TD_WRITE64 (high part of the byte offset in io_Actual, up to 2 TB) in units of the drive's logical
  * block size, TD_GETGEOMETRY, HD_SCSICMD,
  * TD_CHANGENUM/TD_CHANGESTATE/TD_PROTSTATUS/TD_EJECT, TD_ADDCHANGEINT/
@@ -316,8 +317,12 @@ struct unit {
 	u32 start;                 /* first block on the drive (partition units), 0 = whole drive */
 	u32 changenum, notified;
 	u32 chgint[NCHGINT];       /* pending TD_ADDCHANGEINT requests */
-	u32 hstart, hcount;        /* Mac partition unit: the Apple_HFS partition shown in its map */
-	u8 macpart, polled, pad3[2];   /* polled: a blind transfer failed on this drive (rw_unit) */
+	union {
+		struct { u32 hstart, hcount; };   /* Mac partition unit: the Apple_HFS partition shown in its map */
+		struct { const u32 *runs; u32 nruns; };   /* file unit: pairs (first block of the file, block on the
+		                                   * drive), ascending; pair nruns ends the list with the file's block count */
+	};
+	u8 macpart, polled, wprot, file;   /* polled: a blind transfer failed on this drive (rw_unit); file: a file unit */
 	char vendor[29];
 };
 
@@ -327,8 +332,9 @@ struct unit {
 #define WIN_BYTES 0x10000u
 struct win { struct unit *u; u32 lba, n, fill, chg, tick; };
 
-#define NUNITS 16              /* 0-6 = IDs, 7 = no-drive stand-in, 8-15 = Mac partition units */
+#define NUNITS 16              /* in struct dev: 0-6 = IDs, 7 = no-drive stand-in, 8-15 = Mac partition units */
 #define NMACPART 8
+#define NFILE 4                /* units 16-19: file units, in memory taken by the first scsi_file_unit (fu) */
 struct dev {
 	u8 lib[34];                /* struct Library */
 	u8 sem[46];                /* struct SignalSemaphore */
@@ -349,8 +355,10 @@ struct dev {
 #define TASK_STACK 8192
 #define CHG_POLL_SECS 2
 static struct dev *devb;
+static struct unit *fu;        /* the NFILE file units, 0 until one is made (not in struct dev: its size stays) */
+static int nfu;                /* file units made */
 static const char devname[] = "macscsi.device";
-static const char devid[] = "macscsi.device 40.3 (4.12.2026) Quadra 53C96\r\n";
+static const char devid[] = "macscsi.device 40.4 (4.12.2026) Quadra 53C96\r\n";
 
 static void set_media(struct unit *u, int m)
 {
@@ -477,9 +485,44 @@ static void probe(int id)
 	else read_capacity(u);
 }
 
+static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act);
+
+/* A file unit: blocks [lba, lba + count) of the file, run by run on its drive (binary search for the
+ * run of lba, then the runs in order). */
+static COLD __attribute__((noinline)) int rw_file(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act)
+{
+	const u32 *r = u->runs;
+	u32 lo = 0, hi = u->nruns;
+	if (count > u->blocks || lba > u->blocks - count) return 26;      /* TDERR_SeekError */
+	while (hi - lo > 1) { u32 m = (lo + hi) / 2; if (r[2 * m] <= lba) lo = m; else hi = m; }
+	for (r += 2 * lo; count; r += 2) {
+		u32 n = r[2] - lba;
+		int e;
+		if (n > count) n = count;
+		if ((e = rw_unit(&devb->u[u->id], write, r[1] + (lba - r[0]), n, buf, act)) != 0) return e;
+		lba += n; count -= n; buf += n << 9;
+	}
+	return 0;
+}
+
+/* Unit 16 + k for a file on drive id (512-byte blocks): runs as in struct unit, kept by the caller for as
+ * long as the system runs; the unit number, or -1 (no free unit, no such drive, no memory). The file
+ * units' memory is taken at the first call (a system without image files keeps it free). */
+COLD int scsi_file_unit(int id, const u32 *runs, u32 nruns, u32 blocks, int wprot)
+{
+	struct unit *p;
+	if ((unsigned)id > 6 || !devb->u[id].present || devb->u[id].bsize != 512 || nfu == NFILE) return -1;
+	if (!fu && !(fu = (struct unit *)AllocMem(NFILE * sizeof(struct unit), MEMF_PUBLIC | MEMF_CLEAR))) return -1;
+	p = &fu[nfu];
+	p->id = (s8)id; p->bsize = 512; p->bshift = 9; p->media = 1; p->blocks = blocks; p->wprot = (u8)wprot;
+	p->runs = runs; p->nruns = nruns; p->file = 1; p->present = 1;
+	return NUNITS + nfu++;
+}
+
 static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act)
 {
 	u32 done = 0, bs = u->bsize;
+	if (u->file) return rw_file(u, write, lba, count, buf, act);
 	while (done < count) {
 		u32 n = count - done, a = 0, l = u->start + lba + done;
 		u8 cdb[10], st;
@@ -647,7 +690,13 @@ static struct unit *unit_for(u32 unit)
 	if (unit < 7) return devb->u[unit].present ? &devb->u[unit] : 0;
 	if (unit == 7) return &devb->u[(int)devb->cdunit];
 	if (unit < 8 + NMACPART) return unit - 8 < devb->nmac ? &devb->u[unit] : &devb->u[7];
+	if (unit < NUNITS + (u32)nfu) return &fu[unit - NUNITS];
 	return 0;
+}
+/* unit k of the device's units and the file units made (0 past them), for walks over all units */
+static struct unit *unit_k(int k)
+{
+	return k < NUNITS ? &devb->u[k] : k < NUNITS + nfu ? &fu[k - NUNITS] : 0;
 }
 
 /* Partition map view (Inside Macintosh: Devices, "Partition Map Entry"): HFS filesystem handlers find
@@ -674,11 +723,12 @@ static void make_pm(u8 *p, u32 start, u32 count)
 static void patch_map(struct unit *u, u32 off, u32 len, u8 *buf)
 {
 	u8 *p, *q;
-	if (off > 512 || off + len < 1026) return;
+	if (off > 512 || off + len < 1024) return;                /* block 1 is not in the read */
 	p = buf + (512 - off);
+	if (u->macpart) { make_pm(p, u->hstart, u->hcount); return; }
+	if (off + len < 1026) return;                             /* a bare HFS disc is known by block 2 */
 	q = buf + (1024 - off);
-	if (u->macpart) make_pm(p, u->hstart, u->hcount);
-	else if (u->type == 5 && !(p[0] == 'P' && p[1] == 'M') && q[0] == 'B' && q[1] == 'D')
+	if (u->type == 5 && !(p[0] == 'P' && p[1] == 'M') && q[0] == 'B' && q[1] == 'D')
 		make_pm(p, 0, u->blocks << (u->bshift - 9));
 }
 
@@ -722,14 +772,15 @@ void dev_beginio_c(u32 base, u32 io)
 
 /* AbortIO: only pending TD_ADDCHANGEINT requests wait in the device; they are replied with
  * IOERR_ABORTED. Everything else completes in the device task without waiting. */
-u32 dev_abortio_c(u32 base, u32 io)
+COLD u32 dev_abortio_c(u32 base, u32 io)
 {
+	struct unit *u;
 	int k, j;
 	(void)base;
 	Forbid();
-	for (k = 0; k < NUNITS; k++) for (j = 0; j < NCHGINT; j++)
-		if (devb->u[k].chgint[j] == io) {
-			devb->u[k].chgint[j] = 0;
+	for (k = 0; (u = unit_k(k)); k++) for (j = 0; j < NCHGINT; j++)
+		if (u->chgint[j] == io) {
+			u->chgint[j] = 0;
 			devb->nchg--;
 			IO_ERROR(io) = (u8)-2;
 			Permit();
@@ -746,11 +797,11 @@ u32 dev_abortio_c(u32 base, u32 io)
 
 /* Change interrupts: every CHG_POLL_SECS while any TD_ADDCHANGEINT request is pending, the medium of
  * its unit is checked, and each interrupt of a unit whose change count moved is Cause()d. */
-static void poll_changes(void)
+static COLD void poll_changes(void)
 {
 	int k, j;
-	for (k = 0; k < NUNITS; k++) {
-		struct unit *u = &devb->u[k];
+	struct unit *u;
+	for (k = 0; (u = unit_k(k)); k++) {
 		u32 ints[NCHGINT];
 		int n = 0;
 		for (j = 0; j < NCHGINT; j++) if (u->chgint[j]) n++;
@@ -814,7 +865,7 @@ static void perform(u32 io)
 		if ((hi >> 9) || ((IO_OFFSET(io) | IO_LENGTH(io)) & 511)) { err = 26 /* TDERR_SeekError */; break; }
 		/* a Mac partition unit takes writes inside its volume only, and never to block 1, which it shows
 		 * as a partition map (make_pm) */
-		if (wr && (u->type == 5 || (u->macpart && (b512 < 2 || b512 < u->hstart || (IO_LENGTH(io) >> 9) > u->hcount ||
+		if (wr && (u->type == 5 || u->wprot || (u->macpart && (b512 < 2 || b512 < u->hstart || (IO_LENGTH(io) >> 9) > u->hcount ||
 		    b512 - u->hstart > u->hcount - (IO_LENGTH(io) >> 9))))) { err = 28 /* TDERR_WriteProt */; break; }
 		if (u->removable && !u->media) check_media(u);
 		if (u->removable && !u->media) { err = 29 /* TDERR_DiskChanged */; break; }
@@ -870,7 +921,7 @@ static void perform(u32 io)
 		u8 st = 0xff, fl, sense[18], *sb = 0;
 		int r;
 		if (!sc || IO_LENGTH(io) < 30 || (clen = W16(sc + 16)) == 0 || clen > 16) { err = -4 /* IOERR_BADLENGTH */; break; }
-		if (u->macpart) { err = -3 /* IOERR_NOCMD */; break; }   /* the view of one volume of a disk: no raw commands */
+		if (u->macpart || u->file) { err = -3 /* IOERR_NOCMD */; break; }   /* the view of one volume or file of a disk: no raw commands */
 		win_drop(u);                                             /* the command may write or change the medium */
 		fl = B8(sc + 20);
 		slen = W16(sc + 26);
@@ -927,7 +978,7 @@ static void perform(u32 io)
 		check_media(u);
 		act = (u->removable && !u->media) ? 1 : 0;
 		break;
-	case 15: act = u->type == 5 ? 1 : 0; break;       /* TD_PROTSTATUS: a CD-ROM is write protected */
+	case 15: act = u->type == 5 || u->wprot ? 1 : 0; break;   /* TD_PROTSTATUS: a CD-ROM, a write-protected image file */
 	case 17:                                          /* TD_EJECT: io_Length != 0 eject, 0 load (START STOP UNIT LoEj) */
 		if (u->removable) {
 			u8 cdb[6] = { 0x1B, 0, 0, 0, 0, 0 }, st;
@@ -973,9 +1024,11 @@ static s32 boot_pri_for(int id)
 #define MAXBOOTVOL 8
 static u8 bootvol[MAXBOOTVOL][44];
 static int nbootvol;
+/* the root block read into blk: scsi_init's walk has taken what it needs from blk before it calls
+ * mount_part, and reads blk again afterwards (one buffer, cartridge room) */
 static int read_volkey(int id, u32 start, u32 count, u8 *key)
 {
-	static u8 rb[512];
+	u8 *rb = blk;
 	u32 act = 0, i;
 	if (rw512(&devb->u[id], 0, start + (count + 1) / 2, 1, rb, &act)) return 0;
 	if (rb[3] != 2 || rb[511] != 1) return 0;                      /* T_HEADER / ST_ROOT */
@@ -1111,7 +1164,7 @@ COLD void scsi_init(void)
 	B8(base + 8) = 3;                                     /* NT_DEVICE */
 	L32(base + 10) = (u32)devname;
 	B8(base + 14) = 6;                                    /* LIBF_SUMUSED | LIBF_CHANGED */
-	W16(base + 20) = 40; W16(base + 22) = 3;
+	W16(base + 20) = 40; W16(base + 22) = 4;
 	L32(base + 24) = (u32)devid;
 	call(SYSBASE, -558, 0, 0, (u32)devb->sem, 0, 0);      /* InitSemaphore */
 	esp_init();

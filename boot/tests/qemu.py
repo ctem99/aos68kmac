@@ -19,6 +19,10 @@ MEM = int(os.environ.get('TEST_MEM', '64'))
 CHIP = 0
 # runs in the background without a window unless QEMU_DISPLAY=cocoa (screendumps go through the monitor)
 DISPLAY = os.environ.get('QEMU_DISPLAY', 'none')
+# audio backend of a run without a WAV capture: none, so no run depends on the host's audio output. With
+# qemu's default (coreaudio) and an output device that does not play (a sleeping display: "coreaudio:
+# Could not resume playback"), the Mac ROM does not reach stage 2. QEMU_AUDIODEV=coreaudio: audible runs
+AUDIODEV = os.environ.get('QEMU_AUDIODEV', 'none')
 
 
 class Monitor:
@@ -77,9 +81,7 @@ class Qemu:
         sock = os.path.join(self.sockdir, 'm')
         cmd = [QEMU, '-M', 'q800', '-m', str(mem or MEM), '-display', DISPLAY, '-name', name]
         if bios: cmd += ['-bios', MAC_ROM]
-        # sound to a WAV file, or none: qemu's default would play it on the host
-        audio = ('wav,id=snd0,path=' + audio_wav) if audio_wav else 'none,id=snd0'
-        cmd += ['-audiodev', audio, '-machine', 'q800,audiodev=snd0']
+        cmd += ['-audiodev', ('wav,id=snd0,path=' + audio_wav) if audio_wav else AUDIODEV + ',id=snd0', '-machine', 'q800,audiodev=snd0']
         cmd += (extra_serial or ['-serial', 'file:' + self.alog]) + ['-serial', 'file:' + self.blog]
         cmd += ['-monitor', 'unix:%s,server,nowait' % sock] + list(args)
         self.cmdline = cmd

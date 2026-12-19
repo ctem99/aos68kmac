@@ -16,6 +16,8 @@ struct fdfile {
 enum { FDF_DONE, FDF_STOP_TIME, FDF_STOP_READS, FDF_STOP_FULL };
 #define FDF_READS 50000            /* block reads of one search */
 #define FDF_SECS  10               /* seconds of one search */
+#define FDF_SUB    1               /* fdf_search sub: with the drawer's subdrawers */
+#define FDF_ANYEXT 2               /* HFS files in more than 3 extents as well (their ext: the first 3) */
 /* the partitions as adffile.c found them last (fdf_ffs_part, fdf_hfs_part) */
 struct fdf_parts {
 	int          ffs_id, ffs_intl;     /* AmigaDOS: macscsi.device unit, international mode */
@@ -38,7 +40,7 @@ static inline unsigned int fdf_bw(const unsigned char *p) { return ((unsigned in
 static inline unsigned int fdf_bl(const unsigned char *p) { return fdf_be(p, 0); }
 
 /* adfsearch.c (menu module): the files that pass test: on the whole partitions (path 0) or in the
- * drawer path (names with "/" between, from the root; "" = the root; sub: with its subdrawers); at
+ * drawer path (names with "/" between, from the root; "" = the root; sub: FDF_SUB, FDF_ANYEXT); at
  * most max in list, FDF_SECS and FDF_READS; progress(found) every 32 block reads; number found */
 int  fdf_search(const char *path, int sub, int (*test)(const char *name, int n, unsigned int size),
                 struct fdfile *list, int max, void (*progress)(int found));

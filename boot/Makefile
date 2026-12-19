@@ -50,7 +50,7 @@ AMIGA_PART ?= $(HOME)/Documents/WinUAE/HDF/WB31-CLEAN.hdf
 SINGLE  = $(O)/HD0_512-single.hda
 
 all: $(OUT) $(O)/vecs.elf
-	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(HWT) $(OUT)
+	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
 
 ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
@@ -216,6 +216,16 @@ $(O)/bootmenu.mod: $(O)/bootmenu.o $(O)/bm_mod.o $(addprefix $(O)/,$(BMCOBJ)) ca
 	$(CHKBIN) $(O)/bootmenu.elf
 	$(PY) p96/elf2hunk.py $(O)/bootmenu.elf $@ > /dev/null
 
+# Drives module (drives/, docs/drives.md): disk image files as macscsi.device units before DOS; a load
+# file of one hunk on the payload partition (mkimage.py --drives), loaded by the stub (bm_stub.c dv_stub_init)
+$(O)/drives.o: CF = $(BMFLAGS) -fno-auto-inc-dec
+$(O)/drives.o: drives/drives.c $(O)/drives.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/drives.mod: $(O)/drives.o $(O)/bm_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/drives.elf $(O)/drives.o $(O)/bm_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/drives.elf
+	$(PY) p96/elf2hunk.py $(O)/drives.elf $@ > /dev/null
+
 # qemu -kernel bench ELF of the same cartridge (no Mac ROM boot; bootinfo path); no payload, so the ROM data that
 # mkimage.py puts in the payload's cartridge are linked in (mkimage.py --romdata, cart/link_kernel.ld ks_data)
 $(O)/vecs.elf: $(O)/cart.bin cart/link_kernel.ld $(KSROM) $(KSEXT) $(KSSEL) mkimage.py $(ROMDATA)
@@ -246,13 +256,46 @@ $(HWT): $(HWT_OBJ) hwtest/hwtest.ld hwtest/mkimg.py
 	$(CHKBIN) --allow t_cpu:CAS $(O)/hwtest/hwtest.elf
 	$(PY) hwtest/mkimg.py $(O)/hwtest/hwtest.elf $@
 
-$(OUT): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(DRIVER) $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
-	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ --menu $(O)/bootmenu.mod --hwtest $(HWT) $(KSEXTARG)
+# Folder filesystem (folderfs/, docs/drives.md "Folder disks"): a drawer as a volume of its own;
+# $(O)/folderfs/FolderFileSystem, one hunk with RELOC32: L:FolderFileSystem of a mount entry
+# (folderfs/install.py) and module 2 of the boot disk (mkimage.py --folder) for a system folder
+FOLDERFS = $(O)/folderfs/FolderFileSystem
+folderfs: $(FOLDERFS)
+$(O)/folderfs/start.o: CF =
+$(O)/folderfs/handler.o: CF = -fno-auto-inc-dec -fomit-frame-pointer -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign \
+  -Wno-incompatible-pointer-types
+$(O)/folderfs/%.o: folderfs/%.c $(O)/folderfs/%.o.cmd
+	@mkdir -p $(O)/folderfs
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/folderfs/%.o: folderfs/%.S $(O)/folderfs/%.o.cmd
+	@mkdir -p $(O)/folderfs
+	$(CCMD) $(DEP) -c $< -o $@
+$(FOLDERFS): $(O)/folderfs/start.o $(O)/folderfs/handler.o folderfs/folderfs.ld p96/elf2hunk.py
+	$(LD) -q -T folderfs/folderfs.ld -o $(O)/folderfs/folderfs.elf $(O)/folderfs/start.o $(O)/folderfs/handler.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/folderfs/folderfs.elf
+	$(PY) p96/elf2hunk.py $(O)/folderfs/folderfs.elf $@ > /dev/null
+.PHONY: folderfs
+
+# Filesystem handler for Mac volumes as module 3 of the boot disk (mkimage.py --macfs; drives/drives.c MacNode:
+# a system folder on the Mac's HFS partition, docs/drives.md "System folders")
+MACFS = $(O)/macfs/MacFileSystem
+$(MACFS): $(shell find macfs -type f -not -path 'macfs/host/*') p96/elf2hunk.py net/chkops.py deps.mk | $(O)
+	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
+
+MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS)
+IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
+          $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
+$(OUT): $(IMGDEPS)
+	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG)
+# the boot disk with an Apple_HFS partition of N MB (4 to 31) in place of 24 (below 24: no slot files for save
+# states): make out/HD00_512-hfs16.hda
+$(O)/HD00_512-hfs%.hda: $(IMGDEPS)
+	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG) --hfs-mb $*
 
 single: $(SINGLE)
 	$(SCAN) $(SINGLE)
-$(SINGLE): $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(DRIVER) $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
-	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ "$(AMIGA_PART)" --menu $(O)/bootmenu.mod --hwtest $(HWT) $(KSEXTARG)
+$(SINGLE): $(IMGDEPS)
+	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ "$(AMIGA_PART)" $(MODS) --hwtest $(HWT) $(KSEXTARG)
 
 # Install CD (mkcd.py, docs/install.md "Install CD"): the boot pieces of this build, Workbench 3.1 from the six ADFs in
 # CD_ADFS, ClassicWB ADVSP and ClassicWB OS 3.9 from the volume images CD_ADVSP and CD_OS39 when given;
@@ -296,13 +339,14 @@ $(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/d
 release: all p96 macfs
 	$(MAKE) scan
 scan:
-	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
+	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
 	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 
 # Test suite (tests/run.py; docs/tests.md "Test suite"): make test TEST_HDF=<Workbench 3.1 + Picasso96 2.0 hdf>
+# [TEST_ADVSP=<ClassicWB ADVSP hdf>, TEST_OS39=<OS 3.9 hdf>: test sysfolder also starts these systems from a folder]
 test:
-	$(PY) tests/run.py $(if $(TEST_HDF),--hdf "$(TEST_HDF)")
+	$(PY) tests/run.py $(if $(TEST_HDF),--hdf "$(TEST_HDF)") $(if $(TEST_ADVSP),--advsp "$(TEST_ADVSP)") $(if $(TEST_OS39),--os39 "$(TEST_OS39)")
 .PHONY: test
 
 # Layout test (tests/layout.py; docs/tests.md "Test suite"): tests of the suite (serial by default) on cartridges
@@ -514,6 +558,18 @@ $(O)/Floppy: amiga/floppy.c bench/mkhunk.py stage2.ld $(O)/Floppy.cmd | $(O)
 	$(PY) bench/mkhunk.py $(O)/floppy.bin $@
 .PHONY: floppy
 
+# amiga/sysfolder.c: the SystemFolder command (the system folder by assigns when the folder filesystem is
+# not there; docs/drives.md "System folders"); amiga/sysfolder_install.py <hdf> puts it on a volume
+sysfolder: out/SystemFolder
+out/SystemFolder: CF = -mpcrel -fomit-frame-pointer
+out/SystemFolder: amiga/sysfolder.c bench/mkhunk.py stage2.ld out/SystemFolder.cmd | out
+	$(CCMD) $(DEP) -c amiga/sysfolder.c -o out/sysfolder.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/sysfolder.elf out/sysfolder.o
+	$(CHKBIN) out/sysfolder.elf
+	$(OBJCOPY) -O binary out/sysfolder.elf out/sysfolder.bin
+	$(PY) bench/mkhunk.py out/sysfolder.bin $@
+.PHONY: sysfolder
+
 # amiga/loadrecords.c: the LoadRecords command (ENV:Records into the extension's program records table, cart/diag.h
 # D_RECORDS; docs/bootmenu.md "Program records"); NDK v40 headers for the structures, one HUNK_CODE with RELOC32
 # (p96/elf2hunk.py); amiga/install.py <hdf> puts it on a Workbench volume with its S:Startup-Sequence line
@@ -633,6 +689,14 @@ chkautoinc-test:
 	$(PY) net/test_chkautoinc.py
 	$(PY) net/test_chkops.py
 .PHONY: chkautoinc-test
+
+# drives/hfscat.h on the host (tests/hfscat_test.c, tests/hfscat_test.py): files and a catalog file in more
+# than 3 extents on a volume made by hfsutils are found and read through the extents overflow file
+hfscat-test: out/hfscat_test
+	$(PY) tests/hfscat_test.py out/hfscat_test
+out/hfscat_test: tests/hfscat_test.c drives/hfscat.h | out
+	cc -O2 -Wall -Wno-unused-function -o $@ tests/hfscat_test.c
+.PHONY: hfscat-test
 
 # bench/blitpat: the blitter's copy and D-only shapes (fast paths of cart/chip.c and the blits beside them) against a model of
 # the general loop; run by test blitcheck
@@ -810,4 +874,4 @@ clean:
 
 # build dependencies (deps.mk): each compile's flag record and the headers it read
 include deps.mk
--include $(sort $(wildcard $(O)/*.d $(O)/hwtest/*.d out/*.d out/hwp/*.d out/fdhw/*.d))
+-include $(sort $(wildcard $(O)/*.d $(O)/hwtest/*.d $(O)/folderfs/*.d out/*.d out/hwp/*.d out/fdhw/*.d))

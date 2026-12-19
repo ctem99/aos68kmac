@@ -10,7 +10,8 @@ of a CD with an Apple partition map (the install CD, install.md "Install CD"); a
 discs.
 
 - Units: 0-6 = SCSI IDs; unit 7 = the first CD-ROM drive on the bus (lowest ID). Without a CD-ROM
-  drive unit 7 opens as an empty drive, so a mounted CD0: stays empty and silent.
+  drive unit 7 opens as an empty drive, so a mounted CD0: stays empty and silent. Units 8-15: "Mac
+  volumes" below; units 16-19: disk image files (drives.md).
 - Removable media: 2048-byte logical blocks from READ CAPACITY; medium state from TEST UNIT READY and
   the sense data; TD_CHANGENUM, TD_CHANGESTATE, TD_PROTSTATUS (CD-ROM: write protected), TD_EJECT
   (io_Length 1 = eject, 0 = load), TD_ADDCHANGEINT/TD_REMCHANGEINT (medium checked every 2 s while a
@@ -88,8 +89,9 @@ volume stay empty. HFS volumes are read, and written when the mount entry has th
 
 L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 66,148 bytes, 60,216 in memory, one copy for
 every mount; the HFS+ and ISO 9660 back ends in load files of their own, below; "Code size" below;
-docs/memory.md "MacFileSystem per mount"; loaded from the disk: nothing of it is in the cartridge) is one
-AmigaDOS handler for CD-ROMs and Mac volumes on macscsi.device units (and on any
+docs/memory.md "MacFileSystem per mount"; loaded from the disk: nothing of it is in the cartridge; the same file is module 3 of the boot disk,
+loaded before DOS for a system folder on the Mac's HFS partition (HFS is in this file, below), drives.md "System
+folders") is one AmigaDOS handler for CD-ROMs and Mac volumes on macscsi.device units (and on any
 device with CMD_READ and TD_GETGEOMETRY: diskimage.device's ICD0:). It is built on ported code:
 
 | Volume | Code | Access |

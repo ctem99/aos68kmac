@@ -1,6 +1,6 @@
 /* The extension's names for the cartridge sources built into the menu module (cart/diagrun.c,
  * cart/floppy/adfsearch.c; Makefile BMCOBJ): each reaches the extension through the stub's call table
- * (bm_calls.h, version 6), which bootmenu.c's bm_main keeps in bmc. Included after vecs.h. */
+ * (bm_calls.h, version 7), which bootmenu.c's bm_main keeps in bmc. Included after vecs.h. */
 #ifndef BM_CART_H
 #define BM_CART_H
 #include "bm_calls.h"
