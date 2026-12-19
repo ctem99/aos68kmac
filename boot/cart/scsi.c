@@ -356,6 +356,7 @@ struct dev {
 #define CHG_POLL_SECS 2
 static struct dev *devb;
 static struct unit *fu;        /* the NFILE file units, 0 until one is made (not in struct dev: its size stays) */
+static int nfu;                /* file units made */
 static const char devname[] = "macscsi.device";
 static const char devid[] = "macscsi.device 40.4 (4.12.2026) Quadra 53C96\r\n";
 
@@ -488,7 +489,7 @@ static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *
 
 /* A file unit: blocks [lba, lba + count) of the file, run by run on its drive (binary search for the
  * run of lba, then the runs in order). */
-static int rw_file(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act)
+static COLD __attribute__((noinline)) int rw_file(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act)
 {
 	const u32 *r = u->runs;
 	u32 lo = 0, hi = u->nruns;
@@ -507,17 +508,15 @@ static int rw_file(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *
 /* Unit 16 + k for a file on drive id (512-byte blocks): runs as in struct unit, kept by the caller for as
  * long as the system runs; the unit number, or -1 (no free unit, no such drive, no memory). The file
  * units' memory is taken at the first call (a system without image files keeps it free). */
-int scsi_file_unit(int id, const u32 *runs, u32 nruns, u32 blocks, int wprot)
+COLD int scsi_file_unit(int id, const u32 *runs, u32 nruns, u32 blocks, int wprot)
 {
 	struct unit *p;
-	int k;
-	if (id < 0 || id > 6 || !devb->u[id].present || devb->u[id].bsize != 512) return -1;
+	if ((unsigned)id > 6 || !devb->u[id].present || devb->u[id].bsize != 512 || nfu == NFILE) return -1;
 	if (!fu && !(fu = (struct unit *)AllocMem(NFILE * sizeof(struct unit), MEMF_PUBLIC | MEMF_CLEAR))) return -1;
-	for (k = 0, p = fu; k < NFILE && p->present; k++, p++) ;
-	if (k == NFILE) return -1;
+	p = &fu[nfu];
 	p->id = (s8)id; p->bsize = 512; p->bshift = 9; p->media = 1; p->blocks = blocks; p->wprot = (u8)wprot;
 	p->runs = runs; p->nruns = nruns; p->file = 1; p->present = 1;
-	return NUNITS + k;
+	return NUNITS + nfu++;
 }
 
 static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act)
@@ -691,13 +690,13 @@ static struct unit *unit_for(u32 unit)
 	if (unit < 7) return devb->u[unit].present ? &devb->u[unit] : 0;
 	if (unit == 7) return &devb->u[(int)devb->cdunit];
 	if (unit < 8 + NMACPART) return unit - 8 < devb->nmac ? &devb->u[unit] : &devb->u[7];
-	if (unit < NUNITS + NFILE && fu && fu[unit - NUNITS].present) return &fu[unit - NUNITS];
+	if (unit < NUNITS + (u32)nfu) return &fu[unit - NUNITS];
 	return 0;
 }
 /* unit k of the device's units and the file units made (0 past them), for walks over all units */
 static struct unit *unit_k(int k)
 {
-	return k < NUNITS ? &devb->u[k] : k < NUNITS + NFILE && fu ? &fu[k - NUNITS] : 0;
+	return k < NUNITS ? &devb->u[k] : k < NUNITS + nfu ? &fu[k - NUNITS] : 0;
 }
 
 /* Partition map view (Inside Macintosh: Devices, "Partition Map Entry"): HFS filesystem handlers find
@@ -773,14 +772,15 @@ void dev_beginio_c(u32 base, u32 io)
 
 /* AbortIO: only pending TD_ADDCHANGEINT requests wait in the device; they are replied with
  * IOERR_ABORTED. Everything else completes in the device task without waiting. */
-u32 dev_abortio_c(u32 base, u32 io)
+COLD u32 dev_abortio_c(u32 base, u32 io)
 {
+	struct unit *u;
 	int k, j;
 	(void)base;
 	Forbid();
-	for (k = 0; unit_k(k); k++) for (j = 0; j < NCHGINT; j++)
-		if (unit_k(k)->chgint[j] == io) {
-			unit_k(k)->chgint[j] = 0;
+	for (k = 0; (u = unit_k(k)); k++) for (j = 0; j < NCHGINT; j++)
+		if (u->chgint[j] == io) {
+			u->chgint[j] = 0;
 			devb->nchg--;
 			IO_ERROR(io) = (u8)-2;
 			Permit();
@@ -797,11 +797,11 @@ u32 dev_abortio_c(u32 base, u32 io)
 
 /* Change interrupts: every CHG_POLL_SECS while any TD_ADDCHANGEINT request is pending, the medium of
  * its unit is checked, and each interrupt of a unit whose change count moved is Cause()d. */
-static void poll_changes(void)
+static COLD void poll_changes(void)
 {
 	int k, j;
-	for (k = 0; unit_k(k); k++) {
-		struct unit *u = unit_k(k);
+	struct unit *u;
+	for (k = 0; (u = unit_k(k)); k++) {
 		u32 ints[NCHGINT];
 		int n = 0;
 		for (j = 0; j < NCHGINT; j++) if (u->chgint[j]) n++;
@@ -1278,7 +1278,8 @@ COLD void scsi_init(void)
  * taken as dead: the chip is reset first); -1 too while a frame of the network console or the serial link is on the bus
  * (net_busy).
  * Callers run at IPL 7 or in the VIA1 tick, so no task starts a command in between. A CHECK CONDITION (unit
- * attention) is cleared with REQUEST SENSE and the command sent again. Returns 0, -1 bus in use, -2 SCSI error. */
+ * attention) is cleared with REQUEST SENSE and the command sent again. write bit 1: by blind transfer, polled when that
+ * fails (sav.c: megabytes). Returns 0, -1 bus in use, -2 SCSI error. */
 static volatile u8 net_busy;          /* netlog_tick or serlink_tick has a command on the bus */
 #define NET_BUSY net_busy
 int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force)
@@ -1290,11 +1291,13 @@ int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force)
 	for (t = 0; t < 3; t++) {
 		u32 i;
 		for (i = 0; i < 10; i++) cdb[i] = 0;
-		cdb[0] = write ? 0x2A : 0x28;
+		cdb[0] = write & 1 ? 0x2A : 0x28;
 		cdb[2] = (u8)(lba >> 24); cdb[3] = (u8)(lba >> 16); cdb[4] = (u8)(lba >> 8); cdb[5] = (u8)lba;
 		cdb[7] = (u8)(n >> 8); cdb[8] = (u8)n;
-		if (esp_cmd_dir(id, cdb, 10, buf, n * 512, &act, &st, DIR_ANY)) return -2;
-		if (st == 0) return 0;
+		i = (u32)esp_cmd_dir(id, cdb, 10, buf, n * 512, &act, &st, write & 2 ? DIR_ANY | DIR_BLIND : DIR_ANY);
+		if (!i && st == 0 && act == n * 512) return 0;
+		if (write & 2) { write &= 1; if (i || st != 2) continue; }
+		if (i || st == 0) return -2;
 		if (st != 2) return -2;
 		{ u8 rs[6] = { 0x03, 0, 0, 0, 18, 0 }, st2; (void)esp_cmd_dir(id, rs, 6, sense, 18, &act, &st2, DIR_IN); }
 	}

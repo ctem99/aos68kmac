@@ -17,14 +17,46 @@
  * during VBR 0 it writes 12 KB of fast RAM and a page of chip RAM it allocated before the takeover, then waits with
  * INTENA's master bit clear at IPL 0 for the left mouse button (CIA-A PRA bit 6), with D0-D7 $5A5A0000-$5A5A0007,
  * A0-A6 $A5A50000-$A5A50006 and FP0-FP7 257-264, so that a save state taken meanwhile holds those registers and a
- * memory dump taken while it waits equals the state's memory. Result on the debug console (RTGINFO[8]). Built by
+ * memory dump taken while it waits equals the state's memory. Meanwhile it shows its first picture (pic: one lores
+ * bitplane, a copper list with colour changes, sprite 0 whose colours the CPU wrote, AUD0's DMA playing a wave, CIA-B
+ * timer A stopped with its latch set); after the button the second one, every part of it other than in the first
+ * (the bitplane, the list and its place, the display window, the sprite, the colours, the wave's period and length,
+ * the latch, the fast RAM and the page of chip RAM), until the button is pressed again: a state of the first wait
+ * loaded there shows the first picture and waits in the first loop. Result on the debug console (RTGINFO[8]). Built by
  * "make vbrtest", position independent, one hunk. */
 typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 #include "../cart/diag.h"
 #define RTGINFO ((volatile u32 *)0x00F7F100)
-static void say(const char *s) { if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(s); }
+void say(const char *s) { if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(s); }
+/* supervisor mode: a whole line at IPL 7: the cartridge's tick writes lines of its own (the heartbeat) into one that it
+ * interrupts, and tests/run.py would not find it */
+static void say7(const char *s)
+{
+	u16 sr;
+	__asm__ volatile("move.w %%sr, %0\n\tori.w #0x0700, %%sr" : "=d"(sr) :: "memory", "cc");
+	say(s);
+	__asm__ volatile("move.w %0, %%sr" :: "d"(sr) : "memory", "cc");
+}
+/* user mode: the same, through exec Supervisor() */
+void sayu(const char *s);
+__asm__(
+"	.globl	sayu\n"
+"sayu:\n"
+"	move.l	4(%sp), %d0\n"
+"	movem.l	%d2-%d7/%a2-%a6, -(%sp)\n"
+"	move.l	%d0, %d2\n"
+"	move.l	4.w, %a6\n"
+"	lea	1f(%pc), %a5\n"
+"	jsr	-30(%a6)\n"
+"	movem.l	(%sp)+, %d2-%d7/%a2-%a6\n"
+"	rts\n"
+"1:	ori.w	#0x0700, %sr\n"
+"	move.l	%d2, -(%sp)\n"
+"	bsr	say\n"
+"	addq.l	#4, %sp\n"
+"	rte\n");
 
 static const struct dx_ent *cell(u32 id)                 /* the diagnostic table's entry of a cell, or 0 */
 {
@@ -43,37 +75,119 @@ static u32 value(u32 id)
 }
 static const u16 rec_ids[4] = { D_RENDER_DIV, D_PAULA_LEVEL, D_CHIPSET, D_MOVE16 };
 u32 rec_cells[3][4] = { { 1 } };                         /* before, during VBR 0, after the return (.data: in the hunk) */
+extern u32 sv_v[5];
+#define CUST(o) (*(volatile u16 *)(0xDFF000 + (o)))
 /* supervisor mode, from vtest: IPL 0 until 8 VIA1 ticks have gone by (at most 2^24 loops), IPL 7 again, the cells into
  * rec_cells[k] */
 void rec_read(u32 k)
 {
 	u32 t0 = value(D_TICKS), n = 0, i;
+	/* SAVE, during VBR 0: the system's interrupts off: the baseline is copied at a tick in here, and a
+	 * list of the system's they changed after it (timer.device's requests) would count as the program's, so that a load
+	 * into another run put it over that run's */
+	int off = k == 1 && sv_v[0] == 1 && (CUST(0x01C) & 0x4000);
+	if (off) CUST(0x09A) = 0x4000;
 	__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
 	while (value(D_TICKS) - t0 < 8 && ++n < 0x1000000) ;
 	__asm__ volatile("ori.w #0x0700, %%sr" ::: "memory");
+	if (off) CUST(0x09A) = 0xC000;
 	for (i = 0; i < 4; i++) rec_cells[k][i] = value(rec_ids[i]);
 }
 
-/* the save test (SAVE): [0] 1 to run it, [1] the fast RAM buffer, [2] the chip RAM page (.data: in the hunk) */
+/* the save test (SAVE): [0] 1 to run it, [1] the fast RAM buffer, [2] the chip RAM page, [3] the pictures' chip RAM,
+ * [4] graphics' start-up copper list (.data: in the hunk) */
 #define SV_FAST 12288
 #define SV_CHIP 4096
-u32 sv_v[3] = { ~0u };
+#define SV_PIC  20480
+u32 sv_v[5] = { ~0u };
+#define CUSTL(o) (*(volatile u32 *)(0xDFF000 + (o)))
+#define CIAB(r) (*(volatile u8 *)(0xBFD000 + ((r) << 8)))
+static u16 *mv(u16 *c, u32 reg, u32 val) { *c++ = (u16)reg; *c++ = (u16)val; return c; }
+static u16 *mvl(u16 *c, u32 reg, u32 val) { c = mv(c, reg, val >> 16); return mv(c, reg + 2, val & 0xFFFF); }
+/* picture k (0, 1) into the chip RAM at sv_v[3] (the bitplane at 0, 320 x 200; the copper list at 8192 or 9216, the
+ * sprite at 10240, an empty one at 10496, the wave at 10752) and on the screen */
+static void pic(u32 k)
+{
+	u32 m = sv_v[3], i, *pl = (u32 *)m;
+	u16 *c = (u16 *)(m + 8192 + 1024 * k), *s = (u16 *)(m + 10240), *w = (u16 *)(m + 10752);
+	for (i = 0; i < 2000; i++) pl[i] = k ? (i / 10 + i) & 8 ? 0xFF00FF00 : 0x0F0F3333 : (i / 80) & 1 ? 0xFFFF0000 : 0x00FFAA55;
+	for (i = 0; i < 128; i++) w[i] = (u16)(k ? (i & 8 ? 0x1818 : 0xE8E8) : (i & 32 ? 0x1010 : 0xF0F0));
+	s[0] = (u16)(k ? 0x9098 : 0x5060); s[1] = (u16)((k ? 0xA0 : 0x60) << 8);       /* SPR0POS, SPR0CTL: 16 lines */
+	for (i = 0; i < 16; i++) { s[2 + 2 * i] = (u16)(0xFFFF >> (k ? 15 - i : i)); s[3 + 2 * i] = (u16)(0xF00F << k); }
+	s[34] = s[35] = 0;
+	*(u32 *)(m + 10496) = 0;
+	{
+		u16 *b = c;
+		c = mv(c, 0x08E, 0x2C81); c = mv(c, 0x090, k ? 0xD4A1 : 0xF4C1);            /* DIWSTRT, DIWSTOP */
+		c = mv(c, 0x092, 0x0038); c = mv(c, 0x094, 0x00D0);                         /* DDFSTRT, DDFSTOP */
+		c = mv(c, 0x100, 0x1200); c = mv(c, 0x102, 0); c = mv(c, 0x104, 0x0024); c = mv(c, 0x108, 0);
+		c = mvl(c, 0x0E0, m);
+		c = mvl(c, 0x120, (u32)s);
+		for (i = 1; i < 8; i++) c = mvl(c, 0x120 + 4 * i, m + 10496);
+		c = mv(c, 0x180, k ? 0x0520 : 0x0025); c = mv(c, 0x182, k ? 0x0FF0 : 0x0FFF);
+		*c++ = (u16)(k ? 0x6001 : 0x9001); *c++ = 0xFFFE;
+		c = mv(c, 0x180, k ? 0x0252 : 0x0707);
+		*c++ = 0xFFFF; *c++ = 0xFFFE;
+		CUST(0x096) = 0x03A1;                                                      /* off: copper, bitplanes, sprites, AUD0 */
+		CUSTL(0x080) = (u32)b; CUST(0x088) = 0;
+	}
+	CUST(0x1A2) = k ? 0x00F0 : 0x0F00; CUST(0x1A4) = k ? 0x0F0F : 0x0FA0; CUST(0x1A6) = k ? 0x0888 : 0x0AFA;   /* COLOR17-19 */
+	CUSTL(0x0A0) = (u32)w; CUST(0x0A4) = k ? 64 : 128; CUST(0x0A6) = k ? 300 : 800; CUST(0x0A8) = k ? 5 : 9;
+	CIAB(4) = k ? 0x21 : 0x34; CIAB(5) = k ? 0x43 : 0x12;                           /* TALO, TAHI: stopped, the latch */
+	CUST(0x096) = 0x83A1;
+}
 void swait(void);
 extern const char swait_loop[], swait_end[];
+/* the second wait: INTENA's master bit clear, IPL 0, the left button released, then pressed */
+static void bwait(void)
+{
+	u16 ie = CUST(0x01C);
+	CUST(0x09A) = 0x4000;
+	__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
+	while (!(*(volatile u8 *)0xBFE001 & 0x40)) ;
+	say7("[vbrtest] save test: the second picture, waiting for the left mouse button\n");
+	while (*(volatile u8 *)0xBFE001 & 0x40) ;
+	say7("[vbrtest] save test: the second button\n");
+	while (!(*(volatile u8 *)0xBFE001 & 0x40)) ;             /* released: the next run would take it for its own */
+	__asm__ volatile("ori.w #0x0700, %%sr" ::: "memory");
+	if (ie & 0x4000) CUST(0x09A) = 0xC000;
+}
 static void hexs(char *p, u32 v) { u32 n; for (n = 0; n < 8; n++) p[n] = "0123456789ABCDEF"[(v >> (28 - 4 * n)) & 15]; }
 /* supervisor mode, from vtest during VBR 0: the buffers written, then swait */
 void stest(void)
 {
 	static char m[] = "[vbrtest] save test: fast $........-$........, chip $........-$........, loop $........-$........, waiting for the left mouse button\n";
 	u32 i, *f = (u32 *)sv_v[1], *c = (u32 *)sv_v[2];
-	if (sv_v[0] != 1 || !f || !c) return;
+	if (sv_v[0] != 1 || !f || !c || !sv_v[3]) return;
+	{	/* the baseline is copied at the first tick in here (cart/sav.c sv_first): a frame at IPL 0 before the writes */
+		u16 ie = CUST(0x01C);
+		CUST(0x09A) = 0x4000;
+		__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
+		for (i = 0; i < 2; i++) { while (CUST(0x006) >> 8 != 0x40) ; while (CUST(0x006) >> 8 == 0x40) ; }
+		__asm__ volatile("ori.w #0x0700, %%sr" ::: "memory");
+		if (ie & 0x4000) CUST(0x09A) = 0xC000;
+	}
 	for (i = 0; i < SV_FAST / 4; i++) f[i] = 0x5AF00000u + i;
 	for (i = 0; i < SV_CHIP / 4; i++) c[i] = 0xC5C00000u + i;
 	hexs(m + 27, (u32)f); hexs(m + 37, (u32)f + SV_FAST); hexs(m + 53, (u32)c); hexs(m + 63, (u32)c + SV_CHIP);
 	hexs(m + 79, (u32)swait_loop); hexs(m + 89, (u32)swait_end);
 	say(m);
-	swait();
-	say("[vbrtest] save test: the button\n");
+	{
+		u16 dm = CUST(0x002) & 0x03A1;
+		u8 cra = CIAB(14);
+		CIAB(14) = 0;
+		pic(0);
+		swait();
+		say("[vbrtest] save test: the button\n");
+		for (i = 0; i < SV_FAST / 4; i++) f[i] = 0xB0000000u + 3 * i;
+		for (i = 0; i < SV_CHIP / 4; i++) c[i] = 0xBC000000u + 5 * i;
+		pic(1);
+		bwait();
+		CUST(0x096) = 0x03A1; CUST(0x09C) = 0x0080; CUST(0x0A8) = 0;
+		CIAB(4) = 0xFF; CIAB(5) = 0xFF; CIAB(14) = cra;
+		CUSTL(0x080) = sv_v[4]; CUST(0x088) = 0;
+		CUST(0x096) = (u16)(0x8000 | dm);
+	}
 }
 __asm__(
 "	.globl	swait, swait_loop, swait_end\n"
@@ -202,6 +316,17 @@ static void free_mem(u32 p, u32 size)
 	register u32 a6 __asm__("a6") = *(volatile u32 *)4;
 	if (p) __asm__ volatile("jsr -210(%%a6)" : "+d"(d0), "+a"(a1) : "a"(a6) : "d1", "a0", "memory", "cc");
 }
+/* gb_copinit of graphics.library in ExecBase LibList (graphics/gfxbase.h: after the Library, 34 bytes, and gb_ActiView;
+ * exec FindName, LVO -276) */
+static u32 copinit(void)
+{
+	register u32 d0 __asm__("d0");
+	register u32 a0 __asm__("a0") = *(volatile u32 *)4 + 378;
+	register const char *a1 __asm__("a1") = "graphics.library";
+	register u32 a6 __asm__("a6") = *(volatile u32 *)4;
+	__asm__ volatile("jsr -276(%%a6)" : "=d"(d0), "+a"(a0), "+a"(a1) : "a"(a6) : "d1", "memory", "cc");
+	return d0 ? *(volatile u32 *)(d0 + 38) : 0;
+}
 /* offset 0: the load file's entry (mkhunk.py); a0 the command line, d0 its length (dos RunCommand) */
 __asm__(
 "	.section .text.entry, \"ax\"\n"
@@ -222,17 +347,18 @@ int vmain(const char *args, u32 len)
 	u32 i, k, n;
 	say("[vbrtest] start\n");
 	sv_v[0] = len >= 4 && (args[0] | 0x20) == 's' && (args[1] | 0x20) == 'a' && (args[2] | 0x20) == 'v' && (args[3] | 0x20) == 'e';
-	if (sv_v[0]) { sv_v[1] = alloc_mem(SV_FAST, 0x10004); sv_v[2] = alloc_mem(SV_CHIP, 0x10002); }   /* MEMF_CLEAR, FAST / CHIP */
+	if (sv_v[0]) { sv_v[1] = alloc_mem(SV_FAST, 0x10004); sv_v[2] = alloc_mem(SV_CHIP, 0x10002);   /* MEMF_CLEAR, FAST / CHIP */
+	                sv_v[3] = alloc_mem(SV_PIC, 0x10002); sv_v[4] = copinit(); }
 	for (i = 0; i < 4; i++) rec_cells[0][i] = value(rec_ids[i]);
 	r = vtest();
-	if (sv_v[0]) { free_mem(sv_v[1], SV_FAST); free_mem(sv_v[2], SV_CHIP); }
+	if (sv_v[0]) { free_mem(sv_v[1], SV_FAST); free_mem(sv_v[2], SV_CHIP); free_mem(sv_v[3], SV_PIC); }
 	for (p = msg; *p; p++) if (*p == '?') { *p = (r & 1) ? 'y' : 'n'; r >>= 1; }
-	say(msg);
+	sayu(msg);
 	for (p = cl, k = 0; k < 3; k++)
 		for (i = 0; i < 4; i++) {
 			while (*p != '.') p++;
 			for (n = 0; n < 8; n++) *p++ = "0123456789ABCDEF"[(rec_cells[k][i] >> (28 - 4 * n)) & 15];
 		}
-	say(cl);
+	sayu(cl);
 	return 0;
 }

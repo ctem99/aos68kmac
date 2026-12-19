@@ -80,7 +80,6 @@ const struct bm_calls *bmc;
 #define fd_menu_protect(u, w)     bmc->fd_menu_protect(u, w)
 #define fd_load_scsi(u, i, w)     bmc->fd_load_scsi(u, i, w)
 #define fd_scsi_images()          bmc->fd_scsi_images()
-#define fdf_load(u, f, w)         bmc->fdf_load(u, f, w)
 #ifdef RELEASE
 #define puts_(s) ((void)(s))
 #define dec_(v) ((void)(v))
@@ -2672,11 +2671,6 @@ struct SysCtx *c = ctx;
     return SysBlock(c->sc_GD,c->sc_Unit,lba,buf) != 0;
 }
 
-static int SysNoBlock(unsigned int i, unsigned int blk, void *arg)
-{
-    return 1;
-}
-
 /* the AmigaDOS boot partition: its unit, first block, root block and whether names hash internationally */
 static BOOL SysFfsPart(struct GlobalData *gd, LONG *unit, ULONG *start, ULONG *root, BOOL *intl, ULONG *b)
 {
@@ -2750,16 +2744,13 @@ ULONG          i;
 /* the picker's search: the system folders in folder (a path from the root, "" = the root) */
 static LONG SysSearch(struct GlobalData *gd, const char *folder, struct fdfile *list, LONG max)
 {
-struct fdfile   f;
 struct SysCtx   ctx;
 struct hcat    *hc;
 struct hc_ent  *ents;
 ULONG          *d, *b, *e, size, start = 0, root = 0, i, k;
 LONG            unit = -1, n = 0, m, j;
-BOOL            intl = FALSE, ok;
+BOOL            intl = FALSE, ok, hfs;
 const char     *p;
-int             hunit = -1;
-unsigned int    hstart = 0;
 
     size = 3 * 512 + sizeof(*hc) + SYS_DIRS * sizeof(*ents);
     if (!(d = AllocMem(size,MEMF_PUBLIC)))
@@ -2768,9 +2759,9 @@ unsigned int    hstart = 0;
     e    = d + 256;
     hc   = (struct hcat *)(d + 384);
     ents = (struct hc_ent *)(hc + 1);
-    memset(&f,0,sizeof(f));
-    f.kind = DRV_FFS;
-    bmc->fdf_blocks(&f,SysNoBlock,NULL,&hunit,&hstart);          /* the reader's name of the boot partition (fdf_volume) */
+    bmc->fdf_ffs_part();                    /* the reader's name of the boot partition (fdf_volume) */
+    hfs = (BOOL)(bmc->fdf_hfs_part() != 0);
+    bmc->fdf_done();
     if (SysFfsPart(gd,&unit,&start,&root,&intl,b) && !SysBlock(gd,unit,start + root,d))
     {
         for (ok = TRUE, p = folder; ok && *p; )
@@ -2792,16 +2783,14 @@ unsigned int    hstart = 0;
                     n = SysAdd(list,n,(UBYTE *)e + 433,((UBYTE *)e)[432],folder,DRV_FFS,k);
             }
     }
-    f.kind = DRV_HFS;
-    hunit  = -1;
-    if (!bmc->fdf_blocks(&f,SysNoBlock,NULL,&hunit,&hstart) && hunit >= 0)
+    if (hfs)
     {
         unsigned int   id = 2, sid, fsize;
         unsigned short ext[6];
         char           name[32];
 
-        ctx.sc_GD = gd; ctx.sc_Unit = hunit;
-        hc->rd = SysHcRead; hc->ctx = &ctx; hc->start = hstart;
+        ctx.sc_GD = gd; ctx.sc_Unit = bmc->fdf_parts->hfs_id;
+        hc->rd = SysHcRead; hc->ctx = &ctx; hc->start = bmc->fdf_parts->hfs_start;
         ok = !hcat_open(hc);
         for (p = folder; ok && *p; )
         {

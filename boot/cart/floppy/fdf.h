@@ -1,6 +1,6 @@
-/* Files on the boot partitions before DOS runs, for the cartridge (adffile.c: the partitions, load,
- * write back) and the Early Startup Control's file picker (cart/bootmenu/bootmenu.c; the search,
- * adfsearch.c, is built into the menu module and reaches adffile.c through the call table,
+/* Files on the boot partitions before DOS runs, for the cartridge (adffile.c: the partitions, write
+ * back, the save states' slot files) and the Early Startup Control's file picker (cart/bootmenu/bootmenu.c; the
+ * search and the load, adfsearch.c, are built into the menu module and reach adffile.c through the call table,
  * bm_calls.h): AmigaDOS (OFS or FFS) on the boot partition, HFS on the Mac's boot partition. Plain C
  * types: both sides include it. The list memory is the caller's. */
 #ifndef FDF_H
@@ -46,12 +46,7 @@ int  fdf_search(const char *path, int sub, int (*test)(const char *name, int n, 
                 struct fdfile *list, int max, void (*progress)(int found));
 int  fdf_stopped(void);                                  /* why the last search ended: FDF_* */
 const char *fdf_volume(const struct fdfile *f);          /* "DH0:" (the boot partition's name) or "Mac:" */
-/* adffile.c: the blocks of file f in file order (partition-relative 512-byte blocks) to fn(index,
- * block), with the partition's macscsi.device unit and first block, for block I/O on the file in
- * place; AmigaDOS FFS files (OFS data blocks carry headers) and HFS files in up to 3 extents (more:
- * drives/hfscat.h hcat_fork); 0 = done */
-int  fdf_blocks(const struct fdfile *f, int (*fn)(unsigned int i, unsigned int blk, void *arg), void *arg,
-                int *unit, unsigned int *start);
-int  fdf_load(int u, const struct fdfile *f, int wp);   /* an ADF file (901120 bytes) into drive u; 0 = done */
+int  fdf_load(int u, const struct fdfile *f, int wp);   /* adfsearch.c: an ADF file (901120 bytes) into drive u; 0 = done */
+const unsigned char *fdf_state(unsigned int n, unsigned int *loc);   /* adffile.c: a save state's slot file, at a tick (sav.c) */
 int  fdf_writeback(int u);                               /* drive u's modified disk back into its file */
 #endif

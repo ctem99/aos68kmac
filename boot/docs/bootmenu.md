@@ -40,8 +40,8 @@ The menu is a module on the boot disk, not part of the cartridge:
   The module is `$(O)/bootmenu.mod`: bootmenu.c linked at 0 (bm_mod.ld), an AmigaDOS load file of one
   HUNK_CODE with HUNK_RELOC32 (p96/elf2hunk.py), 72,980 bytes with its zeroed data (RELEASE=1 70,520).
 - Code that only the menu runs is built into the module, not the cartridge (Makefile BMCOBJ): the
-  Hardware Diagnostic (cart/diagrun.c) and the file picker's search (cart/floppy/adfsearch.c). They
-  reach the extension through the call table (bm_calls.h version 5, bm_cart.h), so a menu that is
+  Hardware Diagnostic (cart/diagrun.c) and the file picker's search and load (cart/floppy/adfsearch.c). They
+  reach the extension through the call table (bm_calls.h version 7, bm_cart.h), so a menu that is
   not opened costs the cartridge nothing for them. A reboot into the menu (the button held, or the
   menu's own ColdReboot) loads the module with them.
 - The stub then calls the module's entry (bm_main, the first byte) with a call table and frees the
@@ -57,7 +57,7 @@ The menu is a module on the boot disk, not part of the cartridge:
   RomTag name the menu leaves for the next start, block I/O on the boot disk (settings block), the
   console, the chip set, the joystick layer, the memory figures, Hardware Diagnostic, the floppy
   drives, the file picker's reader (cart/floppy/fdf.h) and, for the drives module, a file's block list,
-  the file units of macscsi.device, the boot nodes' DiagArea and the module loader (version 5). The table
+  the file units of macscsi.device, the boot nodes' DiagArea and the module loader (version 7). The table
   carries a version and its size.
   An entry is only added at the end, and BMC_VERSION counts up with it.
   A module refuses a table older than its own version.

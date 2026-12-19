@@ -158,7 +158,7 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
           -Wno-return-type -Wno-implicit-function-declaration -Wno-missing-braces
 
 # cart.bin: -Os for the code that runs once or seldom (crash records, the RomTag patch, the RTC, the
-# ADF files), so the cartridge fits below $F4DC00 (cart/link.ld)
+# ADF files, the save states, the menu module's loader), so the cartridge fits below $F4DC00 (cart/link.ld)
 # cart.bin holds nothing of the ROM: what the cartridge takes from it (the Kickstart write sites of vecs.c patch_plain and
 # ks_aline, where topaz 8 lies for the status overlay) is made by mkimage.py at image time (rom_data: tests/kssites.py,
 # fontgen.py), the same with any ROM (tests/romfree.py)
@@ -169,7 +169,7 @@ $(O)/vecs.o: CF = $(CHIPFLAGS)
 $(O)/chip.o: CF = $(CHIPFLAGS)
 $(O)/crash.o $(O)/romdev.o $(O)/battclock.o $(O)/fd_adf.o $(O)/sav.o: CF = -Os
 $(O)/romtags.o $(O)/selftest.o $(O)/fd_drive.o $(O)/fd_td.o: CF = $(DEVFLAGS)
-$(O)/bm_stub.o: CF = $(CHIPFLAGS) $(BMFLAGS)
+$(O)/bm_stub.o: CF = $(CHIPFLAGS) $(BMFLAGS) -Os
 $(O)/bootlog.o: CF = -fomit-frame-pointer
 $(O)/%.o: cart/%.c $(O)/%.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
@@ -193,7 +193,7 @@ $(O)/fd_tag.o: cart/floppy/fd_tag.S $(O)/fd_tag.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
 $(O)/cart.bin: $(addprefix $(O)/,$(CARTOBJ)) cart/link.ld
 	cd $(O) && $(LD) $(if $(filter 1,$(RELEASE)),--defsym BLOG_RING=0) -T $(CURDIR)/cart/link.ld -o cart.elf $(CARTOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
-	$(CHKBIN) --fpu --allow m16_lines:MOVE16,m16_fill:MOVE16,sav_fpu:FPU $(O)/cart.elf
+	$(CHKBIN) --fpu --allow m16_lines:MOVE16,m16_fill:MOVE16,sav_fpu:FPU,sav_fpl:FPU $(O)/cart.elf
 	$(OBJCOPY) -O binary -j .cart $(O)/cart.elf $@
 	@echo "cartridge: $$(( 0x$$(m68k-elf-nm $(O)/cart.elf | awk '/ cart_room$$/ {print $$1}') )) bytes free before the pages at \$$BFF000 and vbr_tab reach \$$F4DC00 (cart/link.ld cart_room)"
 
@@ -287,7 +287,8 @@ IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/d
           $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 $(OUT): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG)
-# the boot disk with an Apple_HFS partition of N MB (4 to 31) in place of 4: make out/HD00_512-hfs16.hda
+# the boot disk with an Apple_HFS partition of N MB (4 to 31) in place of 24 (below 24: no slot files for save
+# states): make out/HD00_512-hfs16.hda
 $(O)/HD00_512-hfs%.hda: $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG) --hfs-mb $*
 
@@ -318,6 +319,19 @@ p96:
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(SCAN) $(O)/p96/Mac.card
 .PHONY: p96
+
+# monitor/macchipset.c: the chip set's monitor driver with modes of the Mac displays' sizes (DEVS:Monitors/MacChipset;
+# docs/cartridge.md "The Mac display's own monitor driver"); NDK v40 headers, one HUNK_CODE with RELOC32
+# (p96/elf2hunk.py); install: monitor/install.py <hdf>
+macchipset: $(O)/MacChipset
+$(O)/MacChipset: CF = $(BMFLAGS) -fno-auto-inc-dec
+$(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/MacChipset.cmd | $(O)
+	$(CCMD) $(DEP) -c monitor/macchipset.c -o $(O)/macchipset.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o $(O)/macchipset.elf $(O)/macchipset.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/macchipset.elf
+	$(PY) p96/elf2hunk.py $(O)/macchipset.elf $@ > /dev/null
+	$(SCAN) $@
+.PHONY: macchipset
 
 # Trace scan (tests/scan.py, word list tests/scan_words.txt, allowlist tests/scan_allow.txt): the release
 # binaries and images, raw bytes; exit 1 with context lines on a hit. "make RELEASE=1 release" builds
@@ -708,6 +722,18 @@ out/wintest: bench/wintest.c bench/mkhunk.py stage2.ld out/wintest.cmd | out
 	$(PY) bench/mkhunk.py out/wintest.bin $@
 .PHONY: wintest
 
+# bench/dmahigh: blits and a Paula sample above 4 MB of chip RAM (the DMA pointers' 23 bits with 8 MB); run by
+# tests/run.py dmahigh
+dmahigh: out/dmahigh
+out/dmahigh: CF = -mpcrel -fomit-frame-pointer
+out/dmahigh: bench/dmahigh.c bench/mkhunk.py stage2.ld out/dmahigh.cmd | out
+	$(CCMD) $(DEP) -c bench/dmahigh.c -o out/dmahigh.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/dmahigh.elf out/dmahigh.o
+	$(CHKBIN) out/dmahigh.elf
+	$(OBJCOPY) -O binary out/dmahigh.elf out/dmahigh.bin
+	$(PY) bench/mkhunk.py out/dmahigh.bin $@
+.PHONY: dmahigh
+
 # bench/rectest: the cells of the program records at a program's start under the OS (cart/vbr.c rec_cmd_start); NDK
 # v40 headers for the structures, one HUNK_CODE with RELOC32 (p96/elf2hunk.py); installed under several names by the
 # records test (tests/run.py t_records)
@@ -730,6 +756,17 @@ out/dispauto: bench/dispauto.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk
 	$(CHKBIN) out/dispauto.elf
 	$(PY) p96/elf2hunk.py out/dispauto.elf $@ > /dev/null
 .PHONY: dispauto
+
+# bench/montest: the Mac display's monitor driver (monitor/macchipset.c): its entry in the display database, a screen of
+# its size, the VERTB rate; run by tests/run.py macmonitor
+montest: out/montest
+out/montest: CF = $(BMFLAGS) -fno-auto-inc-dec
+out/montest: bench/montest.c monitor/macchipset.h p96/macmodes.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/montest.cmd | out
+	$(CCMD) $(DEP) -c bench/montest.c -o out/montest.o
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o out/montest.elf out/montest.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) out/montest.elf
+	$(PY) p96/elf2hunk.py out/montest.elf $@ > /dev/null
+.PHONY: montest
 
 # bench/vbrtest: the virtual VBR 0 of WHDLoad (cart/vbr.c); installed as C:WHDLoad on a test volume
 vbrtest: out/vbrtest
@@ -774,6 +811,17 @@ out/eclocktest: bench/eclocktest.c bench/mkhunk.py stage2.ld out/eclocktest.cmd 
 	$(OBJCOPY) -O binary out/eclocktest.elf out/eclocktest.bin
 	$(PY) bench/mkhunk.py out/eclocktest.bin $@
 .PHONY: eclocktest
+
+# bench/adbtest: an ADB interrupt lost on purpose, then typed lines; run by tests/run.py adblost
+adbtest: out/adbtest
+out/adbtest: CF = -mpcrel -fomit-frame-pointer
+out/adbtest: bench/adbtest.c bench/mkhunk.py stage2.ld out/adbtest.cmd | out
+	$(CCMD) $(DEP) -c bench/adbtest.c -o out/adbtest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/adbtest.elf out/adbtest.o
+	$(CHKBIN) out/adbtest.elf
+	$(OBJCOPY) -O binary out/adbtest.elf out/adbtest.bin
+	$(PY) bench/mkhunk.py out/adbtest.bin $@
+.PHONY: adbtest
 # bench/copdma: copper moves to the blitter and to Paula's audio registers (cart/vecs.c ci_apply); run by tests/run.py copdma
 copdma: out/copdma
 out/copdma: CF = -mpcrel -fomit-frame-pointer

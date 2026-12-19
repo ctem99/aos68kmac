@@ -8,8 +8,8 @@
  * (FFS) or on the Mac's HFS boot partition. For each file:
  *  - the file is found again: AmigaDOS by its header block (type, own key, secondary type, name), HFS by
  *    its parent directory ID and name in the catalog (hfscat.h);
- *  - its block list (AmigaDOS: cart/floppy/adffile.c fdf_blocks; HFS: its extents, hfscat.h hcat_fork,
- *    the extents overflow file included) becomes a list of runs, and macscsi.device
+ *  - its block list (AmigaDOS: the file header's and the extension blocks' data block tables, FfsRuns;
+ *    HFS: its extents, hfscat.h hcat_fork, the extents overflow file included) becomes a list of runs, and macscsi.device
  *    gets a unit on them (cart/scsi.c scsi_file_unit, units 16-19): reads and writes go to the file's
  *    own blocks, and the file stays where it is;
  *  - block 0 'DOS': the image is one partition, mounted whole as the next free DHn;
@@ -106,21 +106,35 @@ struct Runs
     BOOL   r_Failed;
 };
 
-static int NoBlock(unsigned int i, unsigned int blk, void *arg)
+/* the boot partition of kind (AmigaDOS: FFS, OFS data blocks carry headers), found anew by the
+ * extension (cart/floppy/adffile.c): its macscsi.device unit and first block */
+static BOOL BootPart(LONG kind, int *unit, unsigned int *start)
 {
-    return 1;
+const struct fdf_parts *p = bmc->fdf_parts;
+BOOL                    ok;
+
+    if (kind == DRV_HFS)
+    {
+        ok     = (BOOL)(bmc->fdf_hfs_part() != 0);
+        *unit  = p->hfs_id;
+        *start = p->hfs_start;
+    }
+    else
+    {
+        ok     = (BOOL)(bmc->fdf_ffs_part() && (p->ffs_dostype & 1));
+        *unit  = p->ffs_id;
+        *start = p->ffs_start;
+    }
+    bmc->fdf_done();
+    return ok;
 }
 
-/* fdf_blocks: block i of the file is block blk of the partition; a block that follows the one before
- * it extends the run */
-static int RunBlock(unsigned int i, unsigned int blk, void *arg)
+/* the file's next block is block blk of the partition; one that follows the block before it extends
+ * the run; 0 = done */
+static int RunBlock(unsigned int blk, struct Runs *r)
 {
-struct Runs *r = arg;
-ULONG       *n, phys = r->r_Start + blk;
+ULONG *n, phys = r->r_Start + blk, i = r->r_Blocks++;
 
-    if (i != r->r_Blocks)
-        return 1;
-    r->r_Blocks++;
     if (r->r_Count && phys == r->r_Last + 1)
     {
         r->r_Last = phys;
@@ -145,6 +159,23 @@ ULONG       *n, phys = r->r_Start + blk;
     return 0;
 }
 
+/* the runs of the AmigaDOS file with header block key (FFS; b: one block): the data block tables of the
+ * header and its extension blocks, longs 77 down, high_seq (long 2) of them, the next one in long 126 */
+static BOOL FfsRuns(LONG unit, ULONG key, ULONG *b, struct Runs *r)
+{
+ULONG k;
+
+    for (; key; key = b[126])
+    {
+        if (BlkRead(unit,r->r_Start + key,1,b) || b[2] > 72)
+            return FALSE;
+        for (k = 0; k < b[2]; k++)
+            if (RunBlock(b[77 - k],r))
+                return FALSE;
+    }
+    return TRUE;
+}
+
 /* the runs of an HFS file's data fork: one per extent (the three of its catalog record, then those of
  * the extents overflow file); FALSE = an extent not found, or no memory (r_Failed) */
 static BOOL HfsRuns(struct hcat *hc, unsigned int fid, const unsigned short *ext3, ULONG size, struct Runs *r)
@@ -161,7 +192,7 @@ ULONG        total = (size + 511) >> 9, n;
         n = left * per;
         if (n > total - r->r_Blocks)
             n = total - r->r_Blocks;
-        if (RunBlock(r->r_Blocks,hc->abst + blk * per,r))
+        if (RunBlock(hc->abst + blk * per,r))
             return FALSE;
         r->r_Blocks += n - 1;               /* the extent's other blocks follow the first */
         r->r_Last   += n - 1;
@@ -201,7 +232,7 @@ BOOL          ok;
     memset(&f,0,sizeof(f));
     f.kind = h->kind;
     *why = h->kind == DRV_HFS ? "no HFS partition on the boot disk" : "no FFS boot partition";
-    if (bmc->fdf_blocks(&f,NoBlock,NULL,&unit,&start) || unit < 0)
+    if (!BootPart(h->kind,&unit,&start))
         return -1;
     *why = "no memory";
     if (!(b = AllocMem(512 + sizeof(*hc),MEMF_PUBLIC)))
@@ -238,7 +269,7 @@ BOOL          ok;
     if (h->kind == DRV_HFS)
         ok = HfsRuns(hc,fid,f.ext,f.size,&r);
     else
-        ok = !bmc->fdf_blocks(&f,RunBlock,&r,&unit,&start);
+        ok = FfsRuns(unit,h->key,b,&r);
     FreeMem(b,512 + sizeof(*hc));
     if (!ok || r.r_Failed || !r.r_Blocks)
     {
@@ -700,7 +731,6 @@ char                 name[32];
  * volume. */
 static VOID Folder(const struct drv_rec *r)
 {
-struct fdfile        f;
 struct FileSysEntry  fse;
 const char          *why = "", *dev;
 ULONG               *seg, size = 0, env[21], i, n;
@@ -709,15 +739,13 @@ char                 name[32], mac[40];
 int                  unit = -1;
 unsigned int         start;
 
-    memset(&f,0,sizeof(f));
-    f.kind = r->sys_kind;
-    if ((r->sys_kind != DRV_FFS && r->sys_kind != DRV_HFS) || bmc->fdf_blocks(&f,NoBlock,NULL,&unit,&start) || unit < 0)
+    if ((r->sys_kind != DRV_FFS && r->sys_kind != DRV_HFS) || !BootPart(r->sys_kind,&unit,&start))
     {
         LOGF("[hdf] Not started: system folder %s (%s)\n",(ULONG)r->sys_path,
              (ULONG)(r->sys_kind == DRV_HFS ? "no HFS partition on the boot disk" : "no boot partition"));
         return;
     }
-    dev = bmc->fdf_parts->ffs_dev;          /* "DH0:": the boot partition's name, as fdf_blocks found it (the
+    dev = bmc->fdf_parts->ffs_dev;          /* "DH0:": the boot partition's name, as BootPart found it (the
                                              * call table's fdf_volume gives "" since version 5) */
     if (r->sys_kind == DRV_HFS)
     {

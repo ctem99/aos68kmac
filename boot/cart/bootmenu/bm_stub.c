@@ -41,6 +41,9 @@ extern void fd_menu_eject(int u);
 extern void fd_menu_protect(int u, int wp);
 extern int  fd_load_scsi(int u, int id, int wp);
 extern unsigned int fd_scsi_images(void);
+extern int  fd_insert_from(int u, int (*fill)(UBYTE *buf, void *arg), void (*name)(const UBYTE *buf, void *arg, char *out),
+                           void *arg, int wp, int src, int srcid);
+extern void fd_set_place(int u, const unsigned int *place);
 extern ULONG lvo_call(ULONG base, LONG lvo, ULONG *regs);         /* cart.S */
 extern volatile ULONG ticks_c, frames_c, adb_sr_c;               /* vecs.c, adb.c */
 #ifndef RELEASE
@@ -56,21 +59,20 @@ static ULONG *load(int index, ULONG *size, const char **why);
 
 static const char title[] = "Amiga Early Startup Control";    /* bootmenu.c MSG_MAIN_TITLE */
 
-static int disk_io(int write, unsigned int lba, unsigned int n, void *buf)
+/* one exec I/O request on a device opened for it; 0 = done */
+static int dev_io(const char *name, ULONG unit, int cmd, void *buf, ULONG len, ULONG off)
 {
 struct MsgPort  *mp;
 struct IOStdReq *io;
 int              err = -1;
 
-	if (HWINFO[0] != HW_MAGIC || HWINFO[1] < 3)
-		return -1;
 	if ((mp = CreateMsgPort())) {
 		if ((io = (struct IOStdReq *)CreateIORequest(mp, sizeof(struct IOStdReq)))) {
-			if (!OpenDevice("macscsi.device", HWINFO[16], (struct IORequest *)io, 0)) {
-				io->io_Command = write ? CMD_WRITE : CMD_READ;
+			if (!OpenDevice((STRPTR)name, unit, (struct IORequest *)io, 0)) {
+				io->io_Command = cmd;
 				io->io_Data    = buf;
-				io->io_Length  = n * 512;
-				io->io_Offset  = lba * 512;
+				io->io_Length  = len;
+				io->io_Offset  = off;
 				err = DoIO((struct IORequest *)io);
 				CloseDevice((struct IORequest *)io);
 			}
@@ -79,6 +81,13 @@ int              err = -1;
 		DeleteMsgPort(mp);
 	}
 	return err;
+}
+
+static int disk_io(int write, unsigned int lba, unsigned int n, void *buf)
+{
+	if (HWINFO[0] != HW_MAGIC || HWINFO[1] < 3)
+		return -1;
+	return dev_io("macscsi.device", HWINFO[16], write ? CMD_WRITE : CMD_READ, buf, n * 512, lba * 512);
 }
 
 /* the entries of a module older than version 5 whose code is the module's now (bm_calls.h): no
@@ -92,6 +101,7 @@ int i;
 	return -1;
 }
 static int none(void) { return 0; }
+static int no_load(void) { return -1; }           /* fdf_load up to version 5 */
 static const char *vol_none(const struct fdfile *f) { return ""; }
 
 static const struct bm_calls calls = {
@@ -104,7 +114,7 @@ static const struct bm_calls calls = {
 #endif
 	&chip_set, &joy_on, (int (*)(unsigned char))adb_from_amiga, &mem_info, (int (*)(unsigned char *))diag_none,
 	fd_menu_info, fd_menu_eject, fd_menu_protect, fd_load_scsi, fd_scsi_images,
-	(void *)none, none, vol_none, fdf_load,
+	(void *)none, none, vol_none, (int (*)(int, const struct fdfile *, int))no_load,
 	(volatile unsigned int *)CAPS_ADDR,
 #ifdef CHIPSET_AGA
 	2,
@@ -120,7 +130,8 @@ static const struct bm_calls calls = {
 #endif
 	&dx_tab, (int (*)(unsigned int))vecs_ram_addr, scsi_diag,
 	&fdf_parts, fdf_rd, fdf_ffs_part, fdf_hfs_part, fdf_hfs_sector, fdf_done,
-	fdf_blocks, scsi_file_unit, diag_area, (unsigned int *(*)(int, unsigned int *, const char **))load,
+	fd_insert_from, fd_set_place,
+	scsi_file_unit, diag_area, (unsigned int *(*)(int, unsigned int *, const char **))load,
 };
 
 static ULONG sum(const ULONG *l, ULONG n)
@@ -132,6 +143,7 @@ ULONG s = 0;
 	return s;
 }
 
+static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs" };
 /* module index of the module table (bm_calls.h), relocated into allocated memory: its entry, or 0 and *why */
 static ULONG *load(int index, ULONG *size, const char **why)
 {
@@ -172,7 +184,7 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 								FreeMem(m, *size);
 								m = 0;
 							} else {
-								puts_(index ? "[bootmenu] module " : "[bootmenu] menu module: "); if (index) { dec_(index); puts_(": "); } dec_(bytes); puts_(" bytes from block ");
+								puts_("[bootmenu] "); puts_(modname[index]); puts_(" module: "); dec_(bytes); puts_(" bytes from block ");
 								dec_(lba); puts_("\n");
 								CacheClearU();
 							}
@@ -187,40 +199,37 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 	return m;
 }
 
+/* module index loaded, called with the call table and freed; 0: the stub's RomTag goes on */
+static ULONG run(int index)
+{
+ULONG       *m, size = 0;
+const char  *why;
+
+	if ((m = load(index, &size, &why))) {
+		((ULONG (*)(const struct bm_calls *))m)(&calls);
+		FreeMem(m, size);
+	} else {
+		puts_("[bootmenu] Not loaded: "); puts_(modname[index]); puts_(" module ("); puts_(why); puts_(")\n");
+	}
+	return 0;
+}
+
 /* a number key 1-8 down now (keyboard.device KBD_READMATRIX, devices/keyboard.h: raw key k is bit
  * k & 7 of byte k >> 3; raw keys $01-$08 = 1-8): its number, else 0 */
 static int matrix_key(void)
 {
-struct MsgPort  *mp;
-struct IOStdReq *io;
-UBYTE            mx[16];
-int              k = 0, i;
+UBYTE mx[16];
+int   i;
 
-	for (i = 0; i < 16; i++)
-		mx[i] = 0;
-	if ((mp = CreateMsgPort())) {
-		if ((io = (struct IOStdReq *)CreateIORequest(mp, sizeof(struct IOStdReq)))) {
-			if (!OpenDevice("keyboard.device", 0, (struct IORequest *)io, 0)) {
-				io->io_Command = 10;              /* KBD_READMATRIX */
-				io->io_Data    = mx;
-				io->io_Length  = 16;
-				if (!DoIO((struct IORequest *)io))
-					for (i = 1; i <= 8 && !k; i++)
-						if (mx[i >> 3] & (1 << (i & 7)))
-							k = i;
-				CloseDevice((struct IORequest *)io);
-			}
-			DeleteIORequest((struct IORequest *)io);
-		}
-		DeleteMsgPort(mp);
-	}
-	return k;
+	if (!dev_io("keyboard.device", 0, 10, mx, 16, 0))      /* KBD_READMATRIX */
+		for (i = 1; i <= 8; i++)
+			if (mx[i >> 3] & (1 << (i & 7)))
+				return i;
+	return 0;
 }
 
 ULONG bm_stub_init(void)
 {
-ULONG       *m, size = 0;
-const char  *why;
 int          held = !(*(volatile UBYTE *)0xBFE001 & (1 << 6)), key = 0;
 
 	/* a number key: held at the Mac startup (stage 2 hands it over in HWX[5]) or down at this cold
@@ -232,32 +241,16 @@ int          held = !(*(volatile UBYTE *)0xBFE001 & (1 << 6)), key = 0;
 	}
 	if (!held && !key && !FindResident((STRPTR)title))
 		return 0;
-	if (!(m = load(BMOD_MENU, &size, &why))) {
-		puts_("[bootmenu] Not loaded: menu module ("); puts_(why); puts_(")\n");
-		return 0;
-	}
-	((ULONG (*)(const struct bm_calls *))m)(&calls);
-	FreeMem(m, size);
-	return 0;
+	return run(BMOD_MENU);
 }
 
 /* From the RomTag "trackdisk images" (floppy/fd_tag.S; after macscsi.device, before the strap): the drives module
  * (drives/drives.c) attaches the disk image files and the system folder of the drives record (drives.h).
  * It is loaded at the first cold start after a Mac startup, when the record is still to be read from
- * the boot disk, and afterwards only while the record names something. A module that returns nonzero
- * stays in memory. */
+ * the boot disk, and afterwards only while the record names something. */
 ULONG dv_stub_init(void)
 {
-ULONG       *m, size = 0;
-const char  *why;
-
 	if (HWINFO[0] != HW_MAGIC || !HWINFO[23] || (drv_valid((const struct drv_rec *)DRV_ADDR) && !drv_used((const struct drv_rec *)DRV_ADDR)))
 		return 0;
-	if (!(m = load(BMOD_DRIVES, &size, &why))) {
-		puts_("[bootmenu] Not loaded: drives module ("); puts_(why); puts_(")\n");
-		return 0;
-	}
-	if (!((ULONG (*)(const struct bm_calls *))m)(&calls))
-		FreeMem(m, size);
-	return 0;
+	return run(BMOD_DRIVES);
 }

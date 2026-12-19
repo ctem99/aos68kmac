@@ -63,10 +63,10 @@ drives/drives.c, `$(O)/drives.mod`: an AmigaDOS load file of one hunk, module 1 
   (cart/floppy/fd_tag.S; priority 5: after macscsi.device, before the strap) after its own work, loads it at the first cold start after a Mac
   startup and, after that, only while the record names something. The module is freed when it returns.
 - Per image file it finds the file again (AmigaDOS: header block with the file's key, type and name; HFS:
-  parent directory ID and name in the catalog, drives/hfscat.h), reads its block list (AmigaDOS: through
-  the extension, cart/floppy/adffile.c fdf_blocks; HFS: the file's extents, hfscat.h hcat_fork), makes the
+  parent directory ID and name in the catalog, drives/hfscat.h), reads its block list (AmigaDOS: the data
+  block tables of its header and extension blocks; HFS: the file's extents, hfscat.h hcat_fork), makes the
   runs, gets the unit and mounts the partitions.
-- Call table version 5 (bm_calls.h): fdf_blocks, file_unit, diag_area (the boot nodes' DiagArea) and
+- Call table version 7 (bm_calls.h): file_unit, diag_area (the boot nodes' DiagArea) and
   mod_load (the folder filesystem, module 2; the filesystem handler for Mac volumes, module 3).
 - Console lines: `[hdf] <file>: unit <n>, <blocks> blocks in <runs> runs on unit <id>`, one line per
   partition, `[hdf] Not attached: <file> (<reason>)`, `[hdf] Not mounted: <name> (<reason>)`.
@@ -162,8 +162,9 @@ Workbench shows it as the disk, with the partition as a second disk.
   bits and comments are in the handler's metadata files, so a system is to be copied there through the
   handler (Copy ... ALL CLONE), which writes them. A mount entry MAC<n> of the started system finds the
   device mounted. The handler is loaded only for such a folder (a segment of 127 KB).
-- Room: the boot disk's HFS partition has 4 MB; `make out/HD00_512-hfs<N>.hda` (mkimage.py --hfs-mb N, 4 to
-  31) builds the boot disk with N MB.
+- Room: the boot disk's HFS partition has 24 MB, 20 of them the save states' slot files (cartridge.md "Save
+  states"); `make out/HD00_512-hfs<N>.hda` (mkimage.py --hfs-mb N, 4 to 31) builds the boot disk with N MB,
+  below 24 MB without the slot files.
 - Without the folder filesystem (a boot disk without module 2, or the handler not started): C:SystemFolder
   (amiga/sysfolder.c, `make sysfolder`; amiga/sysfolder_install.py `<hdf>` puts it on a volume image as the
   first line of S/Startup-Sequence). When the partition's root is the boot volume and the record names a

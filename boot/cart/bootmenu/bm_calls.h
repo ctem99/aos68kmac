@@ -10,8 +10,8 @@
 struct fdfile;
 struct fdf_parts;
 #define BMC_MAGIC   0x424D4354              /* 'BMCT' */
-#define BMC_VERSION 6                       /* 5: Hardware Diagnostic and the file search in the module; 6: fdf_blocks,
-                                             * file_unit, diag_area, mod_load (the drives module) */
+#define BMC_VERSION 7                       /* 6: the load of a file picked in the module; 7: file_unit,
+                                             * diag_area, mod_load (the drives module) */
 struct bm_calls {
 	unsigned int   magic;
 	unsigned short version, size;
@@ -37,7 +37,7 @@ struct bm_calls {
 	                   struct fdfile *list, int max, void (*progress)(int found));  /* up to version 4 (floppy/fdf.h); */
 	int  (*fdf_stopped)(void);                                                    /* since 5 no files */
 	const char *(*fdf_volume)(const struct fdfile *f);
-	int  (*fdf_load)(int u, const struct fdfile *f, int wp);
+	int  (*fdf_load)(int u, const struct fdfile *f, int wp);                       /* up to version 5; since 6 not loaded */
 	/* version 2 */
 	volatile unsigned int *caps;            /* capability table, CAPS_ADDR (caps.h) */
 	/* version 3 */
@@ -61,9 +61,11 @@ struct bm_calls {
 	int  (*fdf_hfs_part)(void);
 	unsigned int (*fdf_hfs_sector)(const unsigned int *ext, unsigned int off, unsigned int *left);
 	void (*fdf_done)(void);
-	/* version 6: the drives module (drives/drives.c) */
-	int  (*fdf_blocks)(const struct fdfile *f, int (*fn)(unsigned int i, unsigned int blk, void *arg), void *arg,
-	                   int *unit, unsigned int *start);                             /* floppy/fdf.h */
+	/* version 6: the load of a picked file into a drive (floppy/adfsearch.c fdf_load) is the module's */
+	int  (*fd_insert_from)(int u, int (*fill)(unsigned char *buf, void *arg),
+	                       void (*name)(const unsigned char *buf, void *arg, char *out), void *arg, int wp, int src, int srcid);
+	void (*fd_set_place)(int u, const unsigned int *place);
+	/* version 7: the drives module (drives/drives.c); it walks an image file's blocks itself */
 	int  (*file_unit)(int id, const unsigned int *runs, unsigned int nruns, unsigned int blocks, int wprot);
 	                                        /* scsi.c scsi_file_unit: a macscsi.device unit on a file's blocks */
 	void *diag_area;                        /* cart.S: the DiagArea whose BootPoint starts dos.library (boot nodes) */

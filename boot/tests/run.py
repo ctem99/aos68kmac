@@ -64,6 +64,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              set: super-hires colour registers, sprites, border, plane limits, AGA 8 planes and 35 ns
              sprites; every pixel of the Mac screen of each phase and the CLXDAT values checked against
              bench/check_shrtest.py
+  ham        bench: bench/agatest on the AGA chip set with the Mac's screen at 8 and at 24 bits: 256 colours, HAM8,
+             Extra Half-Brite and HAM6 with a sprite and BPLAM; every pixel against bench/check_agatest.py
   shrgfx     bench: bench/shrgfx on the ECS chip set: a super-hires screen opened through intuition, its pens set
              with graphics.library SetRGB4 (two phases); every pixel of the Mac screen the pen of its bitmap pixel
              (the registers in ECS Denise's super-hires encoding: 40.063's own, the cartridge's for 40.068's AA
@@ -170,6 +172,11 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              across the custom page's start, TAS there on VBR 0 and MOVEM.W of ICR write
              and read the bytes expected; after a
              SERPER write the program goes on (no SCC interrupt storm)
+  dmahigh    bench, 8 MB of chip RAM (chipram=8; --chip 8 as well, not run with --chip 1, 2 or 4): bench/dmahigh
+             takes chip blocks until one starts at $400000 or above and there blits (a plain copy, a D-only fill, a
+             shifted A-B-C blit) against a model and plays a sample by Paula DMA: every D word as the model, the
+             pointer cells at their 23-bit end addresses, 998.6 Hz on qemu's WAV output (20 ms windows); a level-4 handler
+             there that builds a 68000 frame by hand rewritten (cart/m68k.c)
   windows    bench: bench/wintest: a DIWHIGH bar, then a view in a second window: the frame's lines on the screen's height, border below the view;
              copper WAITs past line 255 (VP at or below the line passed at once); a window whose stop
              lies below its start (DIWHIGH clears stop H8) open to the line's end; a sprite in such a
@@ -182,9 +189,21 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   beam       bench: bench/beamtest: the programmable beam (BEAMCON0, HTOTAL, VTOTAL; cart/vecs.c beam_set): per
              phase (PAL; the 3.1 Multiscan driver's totals and its AA totals; VTOTAL 1100; the PAL bit clear,
              without and with LACE; PAL again) the lines of every frame by CIA-B TOD, the frame rate against
-             timer.device's E-clock, VPOSR's highest line (V9, V10); a copper WAIT past line 312 raises COPER there
+             timer.device's E-clock, VPOSR's highest line (V9, V10); a copper WAIT past line 312 raises COPER there;
+             a 525-line frame of 2 hires planes, 640 x 480, its Mac screen against tests/ref/beam480, with 400 lines
+             against tests/ref/beam400 (the renderer's lines past 311, 1:1 rows)
+  monitors   bench: the 3.1 monitor drivers (Storage/Monitors: Multiscan, VGAOnly, DblNTSC, DblPAL, Euro36, Euro72,
+             Super72, PAL, A2024; NTSC) in Devs/Monitors, a boot each, the Workbench on a mode of the driver: the beam its
+             header asks for, the Mac screen equal to tests/ref/mon_*, the pointer moved by the mouse
+  macmonitor bench: the Mac display's own monitor driver (monitor/macchipset.c, DEVS:Monitors/MacChipset) on Mac screens of
+             640x480 (also ECS), 800x600 and 1152x870, its modes of every Mac size: bench/montest: the display database's
+             entry, a screen in all its colours and in HAM8 1:1 in every pixel, VERTB at the Mac display's rate; the Workbench
+             on the Mac screen's mode equal to tests/ref/mon_mac*
   eclock     bench: bench/eclocktest: timer.device's ReadEClock called back to back for 3 s (task level, Forbid,
              Disable() held 40-60 ms at a time): never back, within 2 % of CIA-A TOD and the VIA1 tick count
+  adblost    bench: bench/adbtest: an ADB interrupt taken as not come (cart/diag.h D_ADB_DROP) while a command is sent and
+             while a reply is read: the transaction given up (D_ADB_LOST one more), a line typed after it complete,
+             Shift held over it still held; nothing given up without a drop
   ntsc       bench: bench/ntsctest with an NTSC Agnus (qemu -append agnus=ntsc) on AGA, OCS and ECS: VPOSR's id,
              graphics' NTSC and VBlankFrequency 60, EClockFrequency 715909, a timer.device delay, VERTB 59.83 Hz, 263
              lines, audtest's tone at the NTSC colour clock; a program record's Agnus=NTSC at the takeover
@@ -226,7 +245,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              tests/ref/whdload_* (title bar included), Return starts the game (takeover, chip set display); Turrican 2
              runs into play by fire on the joystick layer; F10 back to the Workbench
 """
-import argparse, collections, hashlib, json, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, threading, time
+import argparse, collections, hashlib, json, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -245,6 +264,7 @@ XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
 PY = [sys.executable, '-I']
 # the RELEASE=1 and AROS builds: tests release, aros and ramfree make them, one make at a time per output
 BUILD_LOCK = threading.Lock()
+SLOTS = threading.Semaphore(3)            # qemu runs at the same time (-j): a test holds one, side_by_side takes more
 BAD = r'\[alert\]|\[exc\]|\[istack\]'      # [istack]: cart/vbr.c istack_check (an overflow, an ISTACKM slot in use)
 
 
@@ -262,6 +282,34 @@ def sh(cmd, **kw):
     return r.stdout
 
 
+def side_by_side(jobs):
+    """the functions of jobs run beside each other, as far as slots of -j are free: one in the test's own, each other
+    thread in a slot it holds; returns their results in order, raises the first failure once all have ended"""
+    left, out, lock = list(enumerate(jobs)), [None] * len(jobs), threading.Lock()
+
+    def work(extra):
+        if extra:
+            while not SLOTS.acquire(timeout=1):
+                if not left: return
+        try:
+            while True:
+                with lock:
+                    if not left: return
+                    i, fn = left.pop(0)
+                try: out[i] = (None, fn())
+                except Exception as e: out[i] = (e, None)
+        finally:
+            if extra: SLOTS.release()
+
+    th = [threading.Thread(target=work, args=(True,)) for _ in jobs[1:]]
+    for t in th: t.start()
+    work(False)
+    for t in th: t.join()
+    bad = [str(e) for e, _ in out if e]
+    if bad: raise Fail('; '.join(bad))
+    return [r for _, r in out]
+
+
 # ---- disks
 def clone(src, dst):
     if os.path.exists(dst): os.remove(dst)
@@ -269,12 +317,13 @@ def clone(src, dst):
         shutil.copyfile(src, dst)
 
 
-def prep_hdf(args, d, files=(), user_startup=None, card=None):
-    """copy of the test volume with this build's Mac.card (or card), extra files and S:User-Startup"""
+def prep_hdf(args, d, files=(), user_startup=None, card=None, mode=()):
+    """copy of the test volume with this build's Mac.card (or card), extra files and S:User-Startup; mode: the
+    Workbench's screen mode (display ID hex, depth, width, height) for ENVARC:Sys/screenmode.prefs, else the card's"""
     hdf = os.path.join(d, 'wb.hdf')
     clone(args.hdf, hdf)
     env = dict(os.environ, MAC_CARD=card) if card else None
-    sh(PY + [os.path.join(BOOT, 'p96', 'install.py'), hdf], env=env)
+    sh(PY + [os.path.join(BOOT, 'p96', 'install.py'), hdf] + [str(x) for x in mode], env=env)
     for local, path in files:
         sh([XDF, hdf, 'write', local, path])
     if user_startup is not None:
@@ -293,8 +342,8 @@ def rom_args(hdf):
     return scsi(0, boot_img()) + scsi(1, hdf)
 
 
-def bench_args(hdf):
-    return ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x8'] + rom_args(hdf)
+def bench_args(hdf, mac='640x480x8'):
+    return ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', mac] + rom_args(hdf)
 
 
 def apm_partition(img, ptype):
@@ -543,15 +592,18 @@ def menu_button(q, timeout=60, what=''):
     countdown: the menu was now and then not opened under host load)"""
     check(q.wait_log(r'taking over', timeout), 'Not reached: stage 2 countdown' + what)
     q.mouse_button(1)
-    check(q.wait_log(r'\[vecs\] Mac mouse button held at takeover', 60), 'Not held at the takeover: the mouse button' + what)
+    m = q.wait_log(r'\[vecs\] Mac mouse button held at takeover', 60)
+    check(m, 'Not held at the takeover: the mouse button' + what)
+    return m
 
 
 def t_menu(args, d):
     hdf = prep_hdf(args, d)
     shot = os.path.join(d, 'p.ppm')
     with Q.Qemu('menu', d, rom_args(hdf)) as q:
-        menu_button(q)
-        n = len(q.log())
+        # the menu's lines from the button's line on, not from the log's length when the wait for it returned: the
+        # menu module line can be in by then (menu at --chip 8, a load of 60: "Not loaded: menu module" twice)
+        n = menu_button(q).end()
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         check(q.wait_log(r'\[bootmenu\] menu module: \d+ bytes from block \d+\n', 5, start=n), 'Not loaded: menu module')
         # capability table (caps.h): stage 2's part (Quadra 800: machine 35, 68040 with FPU and MMU, EASC,
@@ -591,8 +643,8 @@ def t_menu(args, d):
         m = q.wait_log(r'boot settings[^\n]*Mac\.card off', 30, start=m.start())
         check(m, 'Not applied: Picasso96 Disabled (settings line after the reboot)')
         check('fast RAM 16384 KB max' in m.group(0), 'Not applied: Memory 16 MB (settings line after the reboot)')
-        check('display every second frame' in q.wait_log(r'boot settings[^\n]*', 1, start=m.start()).group(0), 'Not applied: Display Updates Every Second Frame (settings line after the reboot)')
-        check('Agnus NTSC' in q.wait_log(r'boot settings[^\n]*', 1, start=m.start()).group(0), 'Not applied: Agnus NTSC (settings line after the reboot)')
+        check('display every second frame' in q.wait_log(r'boot settings[^\n]*(?=\n)', 1, start=m.start()).group(0), 'Not applied: Display Updates Every Second Frame (settings line after the reboot)')
+        check('Agnus NTSC' in q.wait_log(r'boot settings[^\n]*(?=\n)', 1, start=m.start()).group(0), 'Not applied: Agnus NTSC (settings line after the reboot)')
         after = m.start()
         check(q.wait_log(r'fast RAM total 16384 KB', 30, start=after), 'Not applied: Memory 16 MB (fast RAM total)')
         check(q.wait_log(r'DH0: unit', 60, start=after), 'Not booted: DH0 after the reboot')
@@ -793,7 +845,7 @@ def t_auto(args, d):
         check(q.click(165, 355, shot), 'Not clicked: Boot')
         m = q.wait_log(r'boot #02', 60, start=start)
         check(m, 'Not rebooted: no second boot')
-        m2 = q.wait_log(r'boot settings[^\n]*', 30, start=m.start())
+        m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 30, start=m.start())
         check(m2 and 'joystick layer off' in m2.group(0) and 'fast RAM all' in m2.group(0) and 'display updates automatic' in m2.group(0),
               'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'no settings line'))
         no_bad(q)
@@ -804,7 +856,7 @@ def t_auto(args, d):
     with Q.Qemu('auto-later', os.path.join(d, 'later'), scsi(0, img) + scsi(1, hdf)) as q:
         m = q.wait_log(r'\[s2\] automatic settings ([0-9a-f]{8})', 60)
         check(m and m.group(1) == '0000000a', 'Not kept: Display Updates of a version %d block (%s)' % (CFG_VERSION + 1, m.group(0) if m else 'no line'))
-        m2 = q.wait_log(r'\[vecs\] boot settings[^\n]*', 60, start=m.end())
+        m2 = q.wait_log(r'\[vecs\] boot settings[^\n]*(?=\n)', 60, start=m.end())
         check(m2 and 'display every second frame' in m2.group(0), 'Not applied: Display Updates Every Second Frame (%s)' % (m2.group(0) if m2 else 'no settings line'))
         check(q.wait_log(r'SetSwitch on', 120, start=m2.end()), 'Not reached: Workbench drawn every second frame')
         no_bad(q)
@@ -875,7 +927,7 @@ def t_profiles(args, d):
         check(q.click(165, 355, shot), 'Not clicked: Boot')
         m = q.wait_log(r'boot #02', 60, start=start)
         check(m, 'Not rebooted: no second boot')
-        m2 = q.wait_log(r'boot settings[^\n]*', 30, start=m.start())
+        m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 30, start=m.start())
         check(m2 and 'joystick layer off' in m2.group(0) and 'display updates automatic' in m2.group(0), 'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'none'))
         check(q.wait_log(r'SetSwitch on', 120, start=m.start()), 'Not reached: Workbench')
         no_bad(q)
@@ -888,7 +940,7 @@ def t_profiles(args, d):
         check(q.wait_log(r'number key held: profile 1', 20, start=start), 'Not seen: key 1 at the takeover')
         m = q.wait_log(r'\[bootmenu\] profile 1: games \(number key\), ColdReboot', 60, start=start)
         check(m, 'Not chosen: profile 1 by its number key')
-        m2 = q.wait_log(r'boot settings[^\n]*', 60, start=m.end())
+        m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 60, start=m.end())
         check(m2 and 'joystick layer on' in m2.group(0) and 'display every second frame' in m2.group(0), 'Not applied: profile 1 (%s)' % (m2.group(0) if m2 else 'none'))
         check('Early Startup Control (mouse button held)' not in q.log()[start:], 'Opened: the menu on a number-key start')
         check(q.wait_log(r'SetSwitch on', 120, start=m2.end()), 'Not reached: Workbench with profile 1')
@@ -1400,7 +1452,7 @@ def serlink_two(args, d, kermit, files, bridge):
             try: s.close()
             except OSError: pass
         if proc:
-            proc.send_signal(signal.SIGINT)
+            proc.send_signal(signal.SIGTERM)          # not SIGINT: ignored in a child of a shell's background job
             try: proc.wait(20)
             except subprocess.TimeoutExpired: proc.kill(); proc.wait()
             bout.close()
@@ -1463,7 +1515,7 @@ def serlink_bridge_udp(d):
         check(back == data and seqs == list(range(len(seqs))), 'Not bridged (UDP side): %d of 1500 bytes, numbers %s' % (len(back), seqs))
         c.close()
     finally:
-        p.send_signal(signal.SIGINT)
+        p.send_signal(signal.SIGTERM)             # not SIGINT: ignored in a child of a shell's background job
         try: p.wait(10)
         except subprocess.TimeoutExpired: p.kill(); p.wait()
         out.close(); m.close(); t.close()
@@ -1719,7 +1771,7 @@ def t_chiponly(args, d):
     settings_block(img, {2: 3, 3: 2, 4: 1, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 11: 0, 14: 0,
                          48: 0x00FF03FF & ~0x0006, 49: 0})
     with Q.Qemu('chiponly', d, scsi(0, img) + scsi(1, hdf)) as q:
-        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*', 90)
+        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*(?=\n)', 90)
         check(m and 'fast RAM 0 KB max' in m.group(0) and 'Mac.card off' in m.group(0),
               'Not applied: Chip Only, Picasso96 Disabled (%s)' % (m.group(0) if m else 'no settings line'))
         f = q.wait_log(r'fast RAM total (\d+) KB', 30)
@@ -1769,7 +1821,7 @@ def t_blitcheck(args, d):
     settings_block(img, {2: 3, 3: 0, 4: 1, 5: 2, 6: 0x5B575658, 7: 0x31524C41, 8: 0x23454EFF, 9: 0, 11: 0, 14: 0,
                          48: 0x00FF03FF & ~0x0006, 49: 0})
     with Q.Qemu('blitcheck', d, scsi(0, img) + scsi(1, hdf)) as q:
-        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*', 90)
+        m = q.wait_log(r'\[vecs\] boot settings \([^\n]*(?=\n)', 90)
         check(m and 'Mac.card off' in m.group(0), 'Not applied: Picasso96 Disabled (%s)' % (m.group(0) if m else 'no settings line'))
         m = q.wait_log(r'\[blitcheck\] cross-check build: (\d+) bytes', 60)
         check(m and int(m.group(1)) > 0, 'Not a cross-check build with its buffer (%s)' % (m.group(0) if m else 'no "[blitcheck]" line'))
@@ -1823,8 +1875,8 @@ def t_vram512(args, d):
     o = os.path.join(OUT, 'vram512')
     sh(['make', '-s', '-C', BOOT, '-j8', 'O=' + o, 'S2FLAGS=-DVRAMCAP=0x7F000', os.path.join(o, 'HD00_512.hda')])
     notes = []
-    for tag, mask, memx, card in (('vram', 0x00FF7FFB, 0, r'FindCard: fb f9001000 size 0007f000'),
-                                  ('p96mem', 0x00FF77FB, 2, r'FindCard: fb f9001000 board memory in RAM 0017f000')):
+    for tag, mask, memx, card in (('vram', 0x00FFFFFB, 0, r'FindCard: fb f9001000 size 0007f000'),
+                                  ('p96mem', 0x00FFF7FB, 2, r'FindCard: fb f9001000 board memory in RAM 0017f000')):
         dd = os.path.join(d, tag)
         os.makedirs(dd, exist_ok=True)
         img = os.path.join(dd, 'HD00_512.hda')
@@ -2201,6 +2253,64 @@ def t_windows(args, d):
     return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown'
 
 
+def t_dmahigh(args, d):
+    """bench/dmahigh with 8 MB of chip RAM (qemu -append chipram=8, the size of --chip 8; with --chip 1, 2 or 4 there
+    is no chip RAM above 4 MB and the test is not run): the custom chips' DMA pointers above $400000 (23 bits, cart/
+    vecs.c chip_mask $7FFFFE). The program takes 64 KB chip blocks until one starts at $400000 or above; there three
+    blits (a plain copy, the fast path; a D-only fill; A shifted by 4 with B and C, the general loop) are read back
+    against its model, the pointer cells at their end addresses, and Paula channel 0 plays a 32-sample sine from the
+    block at period 111, a buffer of 111 cycles 9 times: 998.6 Hz in qemu's WAV output (tone_windows: the pitch in the 20 ms
+    windows that hold the tone, at least 10; the program counts the 10 interrupts);
+    a level-4 handler in the block that builds a 68000 interrupt frame by hand is entered and rewritten (cart/m68k.c
+    m68k_patch_handler: chip RAM programs up to the chip RAM's end, not 2 MB)"""
+    import re
+    if CHIP and CHIP < 8: return 'not run: --chip %d leaves no chip RAM above 4 MB' % CHIP
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'dmahigh'), 'c/dmahigh')], ['dmahigh'])
+    wav = os.path.join(d, 'dmahigh.wav')
+    if os.path.exists(wav): os.remove(wav)
+    with Q.Qemu('dmahigh', d, bench_args(hdf) + ([] if CHIP else ['-append', 'chipram=8']), bios=False, audio_wav=wav, console='A') as q:
+        check(q.wait_log(r'chip RAM 8192 KB \(exec: 8192 KB\)', 60), 'Not laid out: 8 MB of chip RAM (no "chip RAM 8192 KB (exec: 8192 KB)")')
+        m = q.wait_log(r'\[dmahigh\] (chip block at \$([0-9a-f]{8})|no chip block[^\n]*)', 150)
+        check(m and m.group(2), 'Not had: a chip block above $400000 (%s)' % (m.group(1) if m else 'no "[dmahigh]" line'))
+        blk = int(m.group(2), 16)
+        check(blk >= 0x00400000, 'Not above 4 MB: chip block at $%08x' % blk)
+        e = q.wait_log(r'\[dmahigh\] done, errors ([0-9a-f]{2})', 60)
+        check(e, 'Not done: dmahigh (no "[dmahigh] done")')
+        log = q.log()[m.start():e.end()]
+        bad = re.findall(r'\[dmahigh\] (blit \d (?!ok)[^\n]*|timeout[^\n]*)', log)
+        check(not bad and e.group(1) == '00', 'Not matched: %s' % ('; '.join(bad) or 'errors %s' % e.group(1)))
+        ok = re.findall(r'\[dmahigh\] blit (\d) ok, D at \$([0-9a-f]{8}) to \$([0-9a-f]{8})', log)
+        check(len(ok) == 3, 'Not blitted: %d of 3 blits ok' % len(ok))
+        check(re.search(r'\[dmahigh\] sample played, 000a interrupts', log), 'Not played: 10 AUD0 interrupts (the start and 9 buffer ends)')
+        l4 = re.search(r'\[dmahigh\] level 4 handler at \$([0-9a-f]{8}): entered ([0-9a-f]{4}) times, first word \$([0-9a-f]{4}), (\w+)', log)
+        check(l4 and l4.group(4) == 'rewritten' and re.search(r'68000 interrupt frame built by hand at \$%s' % l4.group(1), log),
+              'Not rewritten: the 68000 interrupt frame of a handler above 4 MB (%s)' % (l4.group(0) if l4 else 'no "[dmahigh] level 4" line'))
+        time.sleep(1)
+        no_bad(q)
+    hz, n = tone_windows(wav)
+    check(n >= 10, 'Not heard: %d windows of 20 ms of the sample (10 wanted)' % n)
+    check(abs(hz - 998.6) <= 998.6 * 0.02, 'Not matched: pitch %.1f Hz (998.6 Hz expected)' % hz)
+    return 'chip block at $%08x; blits %s read back as the model; sample %.1f Hz in %d windows of 20 ms; level 4 handler at $%s rewritten' % (
+        blk, ', '.join('%s (D $%s to $%s)' % b for b in ok), hz, n, l4.group(1))
+
+
+def tone_windows(path):
+    """(median pitch in Hz, windows) of the left channel's 20 ms windows in which every 2 ms holds the tone (a peak above
+    a quarter of the WAV's): a pitch that gaps leave alone. Paula's channel follows the wall clock (cart/paula.c), so
+    under a host load parts of the sample can be missing from the WAV (dmahigh at a load of 89: 572 of its 999 cycles),
+    and tone()'s pitch over the whole span came out at 580.8 Hz, though each window held 1000 Hz"""
+    import statistics
+    rate, x, _ = wav_left(path)
+    thr = max(abs(v) for v in x) // 4 if x else 1
+    check(thr > 250, 'Not heard: WAV silent (peak %d)' % (thr * 4))
+    w, s, fr = rate // 50, rate // 500, []
+    for i in range(0, len(x) - w, w):
+        seg = x[i:i + w]
+        if all(max(abs(v) for v in seg[j:j + s]) > thr for j in range(0, w - s + 1, s)):
+            fr.append(sum(1 for k in range(1, w) if seg[k - 1] < 0 <= seg[k]) * rate / w)
+    return (statistics.median(fr) if fr else 0.0), len(fr)
+
+
 def t_vbr0(args, d):
     """bench/vbrtest as C:WHDLoad: the virtual VBR 0 (cart/vbr.c vbr_movec): after a write into page 0 above the
     vectors, MOVEC D0,VBR with 0 is rerouted, MOVEC VBR,D1 reads 0, a TRAP #0 is taken with its handler at
@@ -2251,6 +2361,64 @@ def whd_gone(img, g, splash):
     return whd_splash(img, g) < 100 or Q.compare(img, splash) > 0.5
 
 
+def whd_reboot(d, hdf, g):
+    """t_whdload's last step, from the Mac ROM (the free memory holds the ROM's pattern there, not zeros): game g in play
+    saved into the file State 2 (Command-Control-Shift-2), the Mac started again with the same boot disk, the file loaded
+    before play (Command-Control-2). Returns the detail text"""
+    gd = os.path.join(d, g + '_file')
+    os.makedirs(gd, exist_ok=True)
+    us = os.path.join(gd, 'User-Startup')
+    with open(us, 'w') as f: f.write('cd SYS:Games/%s\nWHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=0\n' % (g, g))
+    subprocess.run([XDF, hdf, 'delete', 's/User-Startup'], capture_output=True)
+    sh([XDF, hdf, 'write', us, 's/User-Startup'])
+    img = boot_copy(gd)
+    disks = scsi(0, img, snapshot=False) + scsi(1, hdf)
+
+    def key(q, k, rx, what):
+        for _ in range(3):                           # a key sent under a high host load can go missing (no ADB key event)
+            at = len(q.log())
+            q.sendkey(k)
+            m = q.wait_log(r'\[sav\] (file|nothing|loaded)[^\n]*\n', 20, start=at)
+            if m: break
+        m = q.wait_log(rx, 5, start=at)
+        check(m, 'Not %s: %s (%s)' % (what, g, ' / '.join(re.findall(r'\[sav\][^\n]*', q.log())) or 'no [sav] line'))
+    with Q.Qemu('whdfile1', os.path.join(gd, '1'), disks) as q:
+        check(q.wait_log(r'\[sav\] baseline: .*\n', 240), 'Not taken: the baseline from the Mac ROM (%s; %s)' % (g, ' / '.join(re.findall(r'\[sav\][^\n]*', q.log()))))
+        time.sleep(5)
+        at = len(q.log())
+        q.sendkey('ctrl-meta_l-j')
+        end, m = time.time() + 90, None
+        while time.time() < end and not m:
+            q.sendkey('spc', 400)
+            m = q.wait_log(WHD_PLAY[g], 4, start=at)
+        check(m, 'Not in play from the Mac ROM: %s' % g)
+        time.sleep(3)
+        key(q, 'ctrl-meta_l-shift-2', r'\[sav\] file 2 saved\n', 'saved into the file')
+        kept = q.screendump(os.path.join(gd, 'saved.ppm'))
+        check(Q.colours(kept) > 16, 'Not the play screen at the save into the file: %s (%d colours)' % (g, Q.colours(kept)))
+        no_bad(q)
+    with Q.Qemu('whdfile2', os.path.join(gd, '2'), disks) as q:
+        check(q.wait_log(r'\[sav\] baseline: .*\n', 240), 'Not taken: the baseline after the reboot (%s)' % g)
+        time.sleep(5)
+        away = Q.compare(q.screendump(os.path.join(gd, 'before.ppm')), kept, 0)
+        check(away > 0.1, 'Not another screen before the load from the file: %s (%.1f %%)' % (g, 100 * away))
+        key(q, 'ctrl-meta_l-2', r'\[sav\] loaded \d+: ', 'loaded from the file after the reboot')
+        time.sleep(1)
+        now = q.screendump(os.path.join(gd, 'loaded.ppm'))
+        off = Q.compare(now, kept, 0)
+        check(off < 0.02, "Not the saved screen after the reboot: %s (%.1f %% of the pixels)" % (g, 100 * off))
+        at, back = len(q.log()), None
+        for _ in range(3):
+            q.sendkey('f10', 300)
+            back = q.wait_log(r'SetSwitch on', 30, start=at)
+            if back: break
+        check(back, 'Not back on the Workbench screen after the load from the file: %s' % g)
+        time.sleep(3)
+        no_bad(q)
+    os.remove(img)
+    return '%s from the Mac ROM saved in play into a file, loaded after a reboot (%.2f %% of the pixels off), F10 back' % (g, 100 * off)
+
+
 def t_whdload(args, d):
     """WHDLoad 20.1 with its requesters (no NoReq) from S:User-Startup, before LoadWB, for Turrican 3 and Zool 2 (WHDownload
     packages): its splash window opens the Workbench screen; SplashDelay=-1 keeps it open until answered. The screen
@@ -2259,8 +2427,11 @@ def t_whdload(args, d):
     p96/card.c width_fit); Return answers it; the takeover (VBR 0 virtual) and the chip set display follow; Turrican 2
     then runs into play: the joystick layer on, fire until its play screen shows (WHD_PLAY; it had stayed on a black
     screen: its first list's MOVE COP1LC was read as the CPU's, cart/vecs.c ci_cw), a save state there (Command-Control-S,
-    cart/sav.c: its baseline at the takeover, "[sav] saved 1"); F10 quits and the Workbench screen comes back; no
-    [alert]/[exc]"""
+    cart/sav.c: its baseline at the takeover, "[sav] saved 1"); F10 ends it and WHDLoad starts it a second time (its
+    vector writes on an open page 0 were not seen, so the tick went to WHDLoad: chip.c low_back): the first run's state
+    is there, Command-Control-L loads it and the screen is the one at the save, TIME and the sky's flicker aside; F10
+    quits and the Workbench screen comes back; no [alert]/[exc] (the system's pointers of the first run, loaded with
+    the pages they share with the program's data, crashed the second one's end: sav.c sv_each); then whd_reboot"""
     t = os.path.join(d, 'x')
     os.makedirs(t, exist_ok=True)
     sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad', 'WHDLoad/S/WHDLoad.prefs'])
@@ -2278,7 +2449,9 @@ def t_whdload(args, d):
         gd = os.path.join(d, g)
         os.makedirs(gd, exist_ok=True)
         us = os.path.join(gd, 'User-Startup')
-        with open(us, 'w') as f: f.write('cd SYS:Games/%s\nWHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=-1\n' % (g, g))
+        with open(us, 'w') as f:
+            f.write('cd SYS:Games/%s\nWHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=-1\n' % (g, g))
+            if g in WHD_PLAY: f.write('WHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=0\n' % g)      # the fresh run
         subprocess.run([XDF, hdf, 'delete', 's/User-Startup'], capture_output=True)   # none on the test volume
         sh([XDF, hdf, 'write', us, 's/User-Startup'])
         with Q.Qemu('whdload', gd, bench_args(hdf), bios=False, console='A') as q:
@@ -2318,16 +2491,34 @@ def t_whdload(args, d):
                 q.sendkey('ctrl-meta_l-s')                 # a save state in play (cart/sav.c)
                 sv = q.wait_log(r'\[sav\] saved 1: (\d+) pages, (\d+) bytes', 20, start=at)
                 check(sv, 'Not saved: the save key in play (%s)' % g)
-                play = ', in play (%d colours), saved (%s pages)' % (Q.colours(img), sv.group(1))
+                kept = q.screendump(os.path.join(gd, 'saved.ppm'))
+                at, b2 = len(q.log()), None
+                for _ in range(3):
+                    q.sendkey('f10', 300)
+                    b2 = q.wait_log(r"\[sav\] baseline: .*\n", 20, start=at)
+                    if b2: break
+                check(b2, 'Not started again after F10: %s' % g)
+                check("with the last run's state" in b2.group(0), "Not there: the first run's state in the second (%s)" % b2.group(0).strip())
+                time.sleep(3)
+                away = Q.compare(q.screendump(os.path.join(gd, 'run2.ppm')), kept, 0)
+                check(away > 0.1, 'Not another screen before the load: the second run of %s (%.1f %%)' % (g, 100 * away))
+                at = len(q.log())
+                q.sendkey('ctrl-meta_l-l')
+                check(q.wait_log(r'\[sav\] loaded 1: ', 20, start=at), 'Not loaded: the load key in the second run (%s)' % g)
+                time.sleep(1)
+                off = Q.compare(q.screendump(os.path.join(gd, 'loaded.ppm')), kept, 0)
+                check(off < 0.02, "Not the first run's screen after the load: %s (%.1f %% of the pixels)" % (g, 100 * off))
+                play = ', in play (%d colours), saved (%s pages), loaded in a second run (%.2f %% of the pixels off)' % (Q.colours(img), sv.group(1), 100 * off)
             at, back = len(q.log()), None
             for _ in range(3):                       # a key sent under a high host load can go missing (no ADB key event)
                 q.sendkey('f10', 300)
-                back = q.wait_log(r'SetSwitch on, restored bm', 30, start=at)
+                back = q.wait_log(r'SetSwitch on' if g in WHD_PLAY else r'SetSwitch on, restored bm', 30, start=at)
                 if back: break
             check(back, 'Not back on the Workbench screen after F10: %s' % g)
             time.sleep(3)
             no_bad(q)
         res.append('%s splash %s, game after Return%s, F10 back' % (g, scr, play))
+    res += [whd_reboot(d, hdf, g) for g in WHD_PLAY]
     os.remove(hdf)
     return '; '.join(res)
 
@@ -2402,9 +2593,10 @@ def t_whdload_wbs(args, d):
 
 
 SV_REGS = [0x5A5A0000 + i for i in range(8)] + [0xA5A50000 + i for i in range(7)]   # bench/vbrtest swait's D0-D7, A0-A6
-# cells that change with time alone while vbrtest waits (docs/cartridge.md "Save states"): VPOSR, VHPOSR, INTREQR; the CIAs'
+# cells that change with time alone while vbrtest waits (docs/cartridge.md "Save states"): VPOSR, VHPOSR, INTREQR, and
+# CLXDAT (a frame's collisions, whole only once a program or a save asks: cart/sprite.c "Collisions on demand"); the CIAs'
 # timer counters (registers 4-7), TODs (8-10) and ICR (13)
-SV_CUSTOM_LIVE = (0x004, 0x006, 0x01E)
+SV_CUSTOM_LIVE = (0x004, 0x006, 0x00E, 0x01E)
 SV_CIA_LIVE = (4, 5, 6, 7, 8, 9, 10, 13)
 
 
@@ -2414,110 +2606,311 @@ def ext96(b):
     return 0.0 if not m else (-1 if se & 0x8000 else 1) * m / float(1 << 63) * 2.0 ** ((se & 0x7FFF) - 0x3FFF)
 
 
+def sv_state(q, d, ba, sa, what, nth=1):
+    """qemu stopped: the baseline at ba, the RAM slot at sa and every baseline page dumped (docs/cartridge.md "Save
+    states"): the headers right, each baseline page as the dump has it (the slot's page where it holds one, else the
+    baseline's; the stack page from the saved A7 up), the custom and CIA cells and the parts that do not change with
+    time alone equal to the slot's. what: the moment, for the messages. Returns the slot: CPU longs, FPU part, page
+    table, its header's fields. nth: the slot's count of saves (None: any)"""
+    n = [0]
+
+    def dump(a, size):
+        n[0] += 1
+        p = os.path.join(d, 'dump%d.bin' % n[0])
+        r = q.mon.cmd('memsave 0x%x %d "%s"' % (a, size, p))
+        check(os.path.exists(p) and os.path.getsize(p) == size, 'Not dumped: %d bytes at $%08X (%s)' % (size, a, r.strip()))
+        with open(p, 'rb') as f: data = f.read()
+        os.unlink(p)
+        return data
+    q.mon.cmd('stop')
+    regs = q.mon.cmd('info registers')
+    hb = dump(ba, 64)
+    check(hb[:4] == b'AOSB', 'Not a baseline at $%08X: %r' % (ba, hb[:4]))
+    _, ver, size, nruns, npages, moff, doff, xlo, xn, xb, zoff, ncopied, bkey = struct.unpack('>4s12I', hb[:52])
+    base = dump(ba, size)
+    runs = [struct.unpack('>II', base[64 + 8 * i:72 + 8 * i]) for i in range(nruns)]
+    check(sum(r[1] for r in runs) == npages, "Not right: the baseline's runs hold %d pages, its header says %d" % (sum(r[1] for r in runs), npages))
+    zbits = lambda i: struct.unpack('>I', base[zoff + 4 * (i >> 5):zoff + 4 * (i >> 5) + 4])[0] >> (i & 31) & 1
+    check(sum(1 - zbits(i) for i in range(npages)) == ncopied, "Not right: the baseline's pages not zero against its header's %d copied" % ncopied)
+    hs = dump(sa, 64)
+    check(hs[:4] == b'AOSS', 'Not a slot at $%08X: %r' % (sa, hs[:4]))
+    _, ver, size, saves, ticks, frames, poff, nparts, toff, npg, soff, cap, skey = struct.unpack('>4s12I', hs[:52])
+    check(nth in (None, saves) and npg <= cap, "Not right: the slot's header (saves %d, pages %d of %d)" % (saves, npg, cap))
+    check(skey == bkey, "Not the baseline's: the slot's key ($%08X, $%08X)" % (skey, bkey))
+    slot = dump(sa, size)
+    parts, o = {}, poff
+    for i in range(nparts):
+        pid, fl, nb, at = struct.unpack('>BBHI', slot[o:o + 8])
+        parts[pid] = (fl, at, slot[o + 8:o + 8 + nb])
+        o += 8 + ((nb + 3) & ~3)
+    table = list(struct.unpack('>%dI' % npg, slot[toff:toff + 4 * npg]))
+    spage = {a: slot[soff + 4096 * i:soff + 4096 * (i + 1)] for i, a in enumerate(table)}
+    cpu = struct.unpack('>25I', parts[1][2])
+    a7 = cpu[15]
+    # every baseline page against the dump, less the bytes of the cartridge's own exec memory (sav.c own: lo, hi pairs)
+    syms = dict((f[2], int(f[0], 16)) for f in (l.split() for l in sh(['m68k-elf-nm', os.path.join(OUT, 'cart.elf')]).splitlines()) if len(f) == 3)
+    own = [struct.unpack('>II', dump(syms['own'] + 8 * i, 8)) for i in range(dump(syms['own_n'], 1)[0])]
+    bad, k, c, inbase = [], 0, 0, set()
+    for lo, cnt in runs:
+        mem = dump(lo, cnt * 4096)
+        for i in range(cnt):
+            a = lo + 4096 * i
+            inbase.add(a)
+            if zbits(k + i): bp = bytes(4096)
+            else: bp, c = base[doff + 4096 * c:doff + 4096 * (c + 1)], c + 1
+            want = spage.get(a, bp)
+            got = mem[4096 * i:4096 * (i + 1)]
+            f = a7 - a if 0 <= a7 - a < 4096 else 0
+            for ol, oh in own:
+                if ol < a + 4096 and oh > a:
+                    x, y = max(ol - a, 0), min(oh - a, 4096)
+                    want, got = [v[:x] + bytes(y - x) + v[y:] for v in (want, got)]
+            if want[f:] != got[f:]: bad.append(a + next(x for x in range(f, 4096) if want[x] != got[x]))
+        k += cnt
+    # the parts that do not change with time alone, and the cells
+    pbad = [p for p, (fl, at, data) in sorted(parts.items()) if p >= 0x20 and not fl & 1 and at and dump(at, len(data)) != data]
+    # CIA-B timer A (part $32: run, pad, last, latch): stopped, so nothing in it moves
+    if dump(parts[0x32][1], 6) != parts[0x32][2]: pbad.append(0x32)
+    fl, at, cus = parts[0x10]
+    now = dump(at, 512)
+    cbad = ['$%03X' % o for o in range(0, 512, 2) if o not in SV_CUSTOM_LIVE and cus[o:o + 2] != now[o:o + 2]]
+    for pid in (0x11, 0x12):
+        fl, at, cia = parts[pid]
+        cbad += ['%s %d' % ('CIA-A' if pid == 0x11 else 'CIA-B', r) for r in range(16) if r not in SV_CIA_LIVE and dump(at + 256 * r, 1)[0] != cia[r]]
+    q.mon.cmd('cont')
+    check(set(table) <= inbase, 'Not baseline pages: %s in the slot' % ' '.join('$%08X' % a for a in sorted(set(table) - inbase)))
+    check(not bad, 'Not as the dump %s: %d of %d baseline pages (first bytes %s)' % (what, len(bad), npages, ' '.join('$%08X' % a for a in bad[:12])))
+    check(not pbad, "Not as the cartridge's at the dump %s: parts %s" % (what, ' '.join('$%02X' % p for p in pbad)))
+    check(not cbad, 'Not as the cells at the dump %s: %s' % (what, ', '.join(cbad)))
+    pc = re.search(r'PC = ([0-9a-fA-F]{8})', regs)
+    return cpu, parts[2][2], table, (npages, nruns, ncopied, npg, size, cap, pc.group(1) if pc else '?')
+
+
+SV_BASE_RX = r'\[sav\] baseline: (\d+) pages in (\d+) runs, (\d+) copied, at \$(\w+), slot \$(\w+) for (\d+) pages(, with the last run\'s state)?\n'
+SV_WAIT_RX = r'\[vbrtest\] save test: fast \$(\w+)-\$(\w+), chip \$(\w+)-\$(\w+), loop \$(\w+)-\$(\w+)'
+
+
 def t_savestate(args, d):
-    """bench/vbrtest SAVE as C:WHDLoad (as vbr0): the save states' capture (cart/sav.c; docs/cartridge.md "Save states").
-    At the takeover the baseline; vbrtest writes 12 KB of fast RAM and a chip RAM page it allocated before it and waits
-    with known registers; the save key (Command-Control-S) saves into the RAM slot; qemu stopped, a memory dump of
-    every baseline page, the slot and the baseline: the slot's CPU and FPU registers are vbrtest's, its PC in the
-    wait loop, each baseline page as the dump has it (the slot's page where it holds one, else the baseline's; the
-    stack page from the saved A7 up), vbrtest's pages among the slot's, the cells and the parts that do not change
-    with time alone equal to the cartridge's at the dump; the button lets vbrtest go on to Workbench"""
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'vbrtest'), 'c/WHDLoad')], ['WHDLoad SAVE'])
+    """bench/vbrtest SAVE as C:WHDLoad (as vbr0), twice one after the other: the save states (cart/sav.c;
+    docs/cartridge.md "Save states"). Save: at the takeover the baseline; vbrtest writes 12 KB of fast RAM and a chip
+    RAM page it allocated before it, shows its first picture and waits with known registers; the save key
+    (Command-Control-S) saves into the RAM slot; sv_state; the slot's CPU and FPU registers are vbrtest's, its PC in the
+    wait loop, vbrtest's pages among the slot's. Load: the button, vbrtest's second picture (other memory, copper list,
+    window, colours, sprite, sound, timer latch), the load key (Command-Control-L): the screen equal to the one at the
+    save in every pixel, sv_state again, and vbrtest waits in its first loop: the button gives the second picture
+    again, equal to the first time's. A fresh run: the button ends vbrtest, the state stays, WHDLoad starts again with
+    the same memory, the second picture, the load key: the screen of the first run's save, sv_state, and vbrtest goes on
+    to its end and to Workbench. File slots (sv_files): on a boot disk whose State 1 is 64 KB long, State 3 in two extents
+    and State 4 missing, saves into those and a load from the empty State 2 refused, a save into State 2 and the load
+    from it; of the whole disk only State 2's blocks changed; a second start of the Mac: a damaged file and one of another
+    key refused, State 2 loaded (the first start's screen, sv_state), vbrtest goes on to its end, the disk unchanged"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'vbrtest'), 'c/WHDLoad')], ['WHDLoad SAVE', 'WHDLoad SAVE'])
     with Q.Qemu('savestate', d, bench_args(hdf), bios=False, console='A') as q:
-        b = q.wait_log(r'\[sav\] baseline: (\d+) pages in (\d+) runs, (\d+) copied, at \$(\w+), slot \$(\w+) for (\d+) pages', 150)
+        def shot(name, want=None, what=''):
+            """the screen; want: looked at until it is that one in every pixel, 15 s at most"""
+            end = time.time() + 15
+            while True:
+                img = q.screendump(os.path.join(d, name + '.ppm'))
+                if want is None: return img
+                diff = Q.compare(img, want, 0)
+                if not diff: return img
+                check(time.time() < end, 'Not the same screen: %s (%.2f %% of the pixels, %s.ppm)' % (what, 100 * diff, name))
+                time.sleep(0.5)
+
+        def button(rx, what):
+            at = len(q.log())
+            q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
+            check(q.wait_log(rx, 30, start=at), 'Not reached: %s after the button' % what)
+            time.sleep(1)
+
+        def load(what):
+            at, t0 = len(q.log()), time.time()
+            q.sendkey('ctrl-meta_l-l')
+            m = q.wait_log(r'\[sav\] loaded 1: (\d+) pages, PC \$(\w+)', 30, start=at)
+            check(m, 'Not loaded: the load key %s' % what)
+            check(loop[0] <= int(m.group(2), 16) < loop[1], "Not in vbrtest's wait loop: PC $%s loaded %s" % (m.group(2), what))
+            return int(m.group(1)), time.time() - t0
+        second = r'\[vbrtest\] save test: the second picture'
+        b = q.wait_log(SV_BASE_RX, 150)
         check(b, "Not taken: the save states' baseline at the takeover")
-        w = q.wait_log(r'\[vbrtest\] save test: fast \$(\w+)-\$(\w+), chip \$(\w+)-\$(\w+), loop \$(\w+)-\$(\w+)', 60)
+        w = q.wait_log(SV_WAIT_RX, 60)
         check(w, 'Not reached: vbrtest waiting in its save test')
         fast, chip, loop = [(int(w.group(i), 16), int(w.group(i + 1), 16)) for i in (1, 3, 5)]
-        time.sleep(1)
+        ba, sa = int(b.group(4), 16), int(b.group(5), 16)
+        time.sleep(1.5)
+        first = shot('first')
+        check(Q.colours(first) >= 6, "Not vbrtest's first picture: %d colours (first.ppm)" % Q.colours(first))
         t0 = time.time()
         q.sendkey('ctrl-meta_l-s')
         s = q.wait_log(r'\[sav\] saved 1: (\d+) pages, (\d+) bytes, PC \$(\w+)', 30)
         check(s, 'Not saved: the save key while vbrtest waits')
         took = time.time() - t0
-        q.mon.cmd('stop')
-        n = [0]
-
-        def dump(a, size):
-            n[0] += 1
-            p = os.path.join(d, 'dump%d.bin' % n[0])
-            r = q.mon.cmd('memsave 0x%x %d "%s"' % (a, size, p))
-            check(os.path.exists(p) and os.path.getsize(p) == size, 'Not dumped: %d bytes at $%08X (%s)' % (size, a, r.strip()))
-            with open(p, 'rb') as f: data = f.read()
-            os.unlink(p)
-            return data
-        regs = q.mon.cmd('info registers')
-        ba, sa = int(b.group(4), 16), int(b.group(5), 16)
-        hb = dump(ba, 64)
-        check(hb[:4] == b'AOSB', 'Not a baseline at $%08X: %r' % (ba, hb[:4]))
-        _, ver, size, nruns, npages, moff, doff, xlo, xn, xb, zoff, ncopied = struct.unpack('>4s11I', hb[:48])
-        base = dump(ba, size)
-        runs = [struct.unpack('>II', base[64 + 8 * i:72 + 8 * i]) for i in range(nruns)]
-        check(sum(r[1] for r in runs) == npages, "Not right: the baseline's runs hold %d pages, its header says %d" % (sum(r[1] for r in runs), npages))
-        zbits = lambda i: struct.unpack('>I', base[zoff + 4 * (i >> 5):zoff + 4 * (i >> 5) + 4])[0] >> (i & 31) & 1
-        check(sum(1 - zbits(i) for i in range(npages)) == ncopied, "Not right: the baseline's pages not zero against its header's %d copied" % ncopied)
-        hs = dump(sa, 64)
-        check(hs[:4] == b'AOSS', 'Not a slot at $%08X: %r' % (sa, hs[:4]))
-        _, ver, size, saves, ticks, frames, poff, nparts, toff, npg, soff, cap = struct.unpack('>4s11I', hs[:48])
-        slot = dump(sa, size)
-        parts, o = {}, poff
-        for i in range(nparts):
-            pid, fl, nb, at = struct.unpack('>BBHI', slot[o:o + 8])
-            parts[pid] = (fl, at, slot[o + 8:o + 8 + nb])
-            o += 8 + ((nb + 3) & ~3)
-        table = list(struct.unpack('>%dI' % npg, slot[toff:toff + 4 * npg]))
-        spage = {a: slot[soff + 4096 * i:soff + 4096 * (i + 1)] for i, a in enumerate(table)}
-        cpu = struct.unpack('>25I', parts[1][2])
-        a7 = cpu[15]
-        # every baseline page against the dump
-        bad, k, c, inbase = [], 0, 0, set()
-        for lo, cnt in runs:
-            mem = dump(lo, cnt * 4096)
-            for i in range(cnt):
-                a = lo + 4096 * i
-                inbase.add(a)
-                if zbits(k + i): bp = bytes(4096)
-                else: bp, c = base[doff + 4096 * c:doff + 4096 * (c + 1)], c + 1
-                want = spage.get(a, bp)
-                got = mem[4096 * i:4096 * (i + 1)]
-                f = a7 - a if 0 <= a7 - a < 4096 else 0
-                if want[f:] != got[f:]: bad.append(a)
-            k += cnt
-        # the parts that do not change with time alone, and the cells
-        pbad = [p for p, (fl, at, data) in sorted(parts.items()) if p >= 0x20 and not fl & 1 and at and dump(at, len(data)) != data]
-        fl, at, cus = parts[0x10]
-        now = dump(at, 512)
-        cbad = ['$%03X' % o for o in range(0, 512, 2) if o not in SV_CUSTOM_LIVE and cus[o:o + 2] != now[o:o + 2]]
-        for pid in (0x11, 0x12):
-            fl, at, cia = parts[pid]
-            cbad += ['%s %d' % ('CIA-A' if pid == 0x11 else 'CIA-B', r) for r in range(16) if r not in SV_CIA_LIVE and dump(at + 256 * r, 1)[0] != cia[r]]
-        q.mon.cmd('cont')
-        q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
-        check(q.wait_log(r'\[vbrtest\] save test: the button', 30), "Not ended: vbrtest's save test after the button")
-        m = q.wait_log(r'\[vbrtest\] VBR read 0: (\w), trap on a page-0 stack: (\w), MOVEC rerouted: (\w), A-line word to the handler at \$28: (\w)', 60)
+        cpu, fpu, table, fig = sv_state(q, d, ba, sa, 'after the save')
+        shot('saved', first, 'after the save')
+        check(list(cpu[:15]) == SV_REGS, "Not vbrtest's: D0-D7/A0-A6 in the slot: %s" % ' '.join('%08X' % v for v in cpu[:15]))
+        check((cpu[16] >> 16) & 0xFF00 == 0x2000, 'Not supervisor mode at IPL 0: SR $%04X in the slot' % (cpu[16] >> 16))
+        check(loop[0] <= cpu[17] < loop[1], "Not in vbrtest's wait loop ($%08X-$%08X): PC $%08X in the slot" % (loop[0], loop[1], cpu[17]))
+        check(fpu[108] != 0, 'Not saved: the FPU registers (FSAVE gave a null frame)')
+        fp = [ext96(fpu[12 + 12 * i:24 + 12 * i]) for i in range(8)]
+        check(fp == [257.0 + i for i in range(8)], "Not vbrtest's: FP0-FP7 in the slot: %s" % fp)
+        mine = {a for lo, hi in (fast, chip) for a in range(lo & ~0xFFF, hi, 4096)}
+        check(mine <= set(table), 'Not in the slot: pages vbrtest wrote after the takeover: %s' % ' '.join('$%08X' % a for a in sorted(mine - set(table))))
+        # the program goes on, then the state comes back
+        button(second, "vbrtest's second picture")
+        pic2 = shot('second')
+        differ = Q.compare(pic2, first, 0)
+        check(differ > 0.2, "Not another picture: vbrtest's second one (%.1f %% of the pixels differ)" % (100 * differ))
+        back, ltook = load('in the second picture')
+        shot('loaded', first, 'after the load')
+        sv_state(q, d, ba, sa, 'after the load')
+        button(second, "vbrtest's second picture again")
+        shot('second2', pic2, 'the second picture after the load')
+        # a fresh run of the program
+        at = len(q.log())
+        button(r'\[vbrtest\] save test: the second button', "the end of vbrtest's save test")
+        check(q.wait_log(r'\[sav\] the state stays for the next start: (\d+) bytes', 30, start=at), 'Not kept: the state at the end of the run')
+        b2 = q.wait_log(SV_BASE_RX, 60, start=at)
+        check(b2, 'Not taken: the baseline of the second run')
+        check(b2.group(7), "Not there: the first run's state at the second run's takeover")
+        w2 = q.wait_log(SV_WAIT_RX, 60, start=at)
+        check(w2, 'Not reached: vbrtest waiting in its second run')
+        check(w2.groups() == w.groups(), "Not at the same place: the second run's memory (%s, %s)" % (w2.group(0), w.group(0)))
+        time.sleep(1)
+        button(second, "vbrtest's second picture in the second run")
+        shot('run2', pic2, 'the second picture in the second run')
+        back2, _ = load('in the second run')
+        shot('loaded2', first, "the first run's state loaded in the second run")
+        sv_state(q, d, int(b2.group(4), 16), int(b2.group(5), 16), 'after the load in the second run')
+        button(second, "vbrtest's second picture after the load in the second run")
+        shot('second3', pic2, 'the second picture after the load in the second run')
+        at = len(q.log())
+        button(r'\[vbrtest\] save test: the second button', "the end of vbrtest's save test in the second run")
+        m = q.wait_log(r'\[vbrtest\] VBR read 0: (\w), trap on a page-0 stack: (\w), MOVEC rerouted: (\w), A-line word to the handler at \$28: (\w)', 60, start=at)
         check(m and m.groups() == ('y',) * 4, 'Not right: vbrtest after the save test (%s)' % (str(m.groups()) if m else 'no result',))
-        check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench after vbrtest')
+        check(q.wait_log(r'SetSwitch on', 60, start=at), 'Not reached: Workbench after vbrtest')
         time.sleep(3)
         no_bad(q)
-    check(saves == 1 and npg <= cap, "Not right: the slot's header (saves %d, pages %d of %d)" % (saves, npg, cap))
-    check(list(cpu[:15]) == SV_REGS, "Not vbrtest's: D0-D7/A0-A6 in the slot: %s" % ' '.join('%08X' % v for v in cpu[:15]))
-    check((cpu[16] >> 16) & 0xFF00 == 0x2000, 'Not supervisor mode at IPL 0: SR $%04X in the slot' % (cpu[16] >> 16))
-    check(loop[0] <= cpu[17] < loop[1], "Not in vbrtest's wait loop ($%08X-$%08X): PC $%08X in the slot" % (loop[0], loop[1], cpu[17]))
-    fpu = parts[2][2]
-    check(fpu[108] != 0, 'Not saved: the FPU registers (FSAVE gave a null frame)')
-    fp = [ext96(fpu[12 + 12 * i:24 + 12 * i]) for i in range(8)]
-    check(fp == [257.0 + i for i in range(8)], "Not vbrtest's: FP0-FP7 in the slot: %s" % fp)
-    mine = {a for lo, hi in (fast, chip) for a in range(lo & ~0xFFF, hi, 4096)}
-    check(mine <= set(table), 'Not in the slot: pages vbrtest wrote after the takeover: %s' % ' '.join('$%08X' % a for a in sorted(mine - set(table))))
-    check(set(table) <= inbase, 'Not baseline pages: %s in the slot' % ' '.join('$%08X' % a for a in sorted(set(table) - inbase)))
-    check(not bad, 'Not as the dump: %d of %d baseline pages (%s)' % (len(bad), npages, ' '.join('$%08X' % a for a in bad[:12])))
-    check(not pbad, "Not as the cartridge's at the dump: parts %s" % ' '.join('$%02X' % p for p in pbad))
-    check(not cbad, 'Not as the cells at the dump: %s' % ', '.join(cbad))
-    pc = re.search(r'PC = ([0-9a-fA-F]{8})', regs)
-    qr = [int(v, 16) for v in re.findall(r'\b[DA][0-6]\s*=\s*([0-9a-fA-F]{8})', regs)]
-    same = 'qemu at the dump: PC $%s' % (pc.group(1) if pc else '?')
+    files = sv_files(args, d, hdf, first, pic2)
     return ('baseline %d pages in %d runs (%d copied, the rest zero), slot %d pages (%d bytes) of %d, saved %.1f s after the key; '
-            'registers, FP0-FP7 and %d baseline pages as the dump; %s' % (npages, nruns, ncopied, npg, size, cap, took, npages, same))
+            % (fig[0], fig[1], fig[2], fig[3], fig[4], fig[5], took) +
+            'registers, FP0-FP7 and the baseline pages as the dump; loaded (%d pages, %.1f s after the key): the screen of the save, '
+            'memory and cells as saved, the program goes on; in a fresh run (%d pages) the same; qemu at the dump: PC $%s; %s' % (back, ltook, back2, fig[6], files))
+
+
+def sv_files(args, d, hdf, first, pic2):
+    """t_savestate's file phase, on the Mac ROM path with a boot disk of its own that the runs write to (docs/cartridge.md
+    "Save states", file slots). Returns the detail text"""
+    sys.path.insert(0, BOOT)
+    import mkimage as MK
+    img = boot_copy(d)
+    first_blk, nblk = apm_partition(img, b'Apple_HFS')
+
+    def vol():
+        with open(img, 'rb') as f:
+            f.seek(first_blk * 512); return bytearray(f.read(nblk * 512))
+
+    def put(off, data):
+        with open(img, 'r+b') as f:
+            f.seek(first_blk * 512 + off); f.write(data)
+
+    def disk():
+        with open(img, 'rb') as f: return f.read()
+    v = vol()
+    ext = {n: MK.hfs_extent(v, 'State %d' % n) for n in (1, 2, 3, 4)}
+    rec = {n: MK.hfs_record(v, 'State %d' % n) for n in (1, 2, 3, 4)}
+    # State 1 64 KB long, State 3 in two extents (the same blocks), State 4 under another name
+    put(rec[1] + 26, struct.pack('>I', 65536))
+    st, cnt = struct.unpack_from('>HH', v, rec[3] + 74)
+    put(rec[3] + 74, struct.pack('>4H', st, cnt // 2, st + cnt // 2, cnt - cnt // 2))
+    name4 = v.rindex(b'State 4', 0, rec[4])
+    check(rec[4] - name4 <= 8, 'Not next to its record: the name State 4 in the catalog')
+    put(name4, b'State 9')
+    before = disk()
+
+    def run(tag, body):
+        with Q.Qemu('savefile' + tag, d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
+            b = q.wait_log(SV_BASE_RX, 240)
+            check(b, "Not taken: the save states' baseline at the takeover (file phase, start %s)" % tag)
+            check(q.wait_log(SV_WAIT_RX, 60), 'Not reached: vbrtest waiting in its save test (file phase, start %s)' % tag)
+            time.sleep(1.5)
+            body(q, int(b.group(4), 16), int(b.group(5), 16))
+            no_bad(q)
+
+    def key(q, k, rx, what):
+        at, t0 = len(q.log()), time.time()
+        q.sendkey(k)
+        m = q.wait_log(rx, 60, start=at)
+        check(m, 'Not printed: "%s" (%s; %s)' % (rx, what, ' / '.join(re.findall(r'\[sav\][^\n]*', q.log()[at:])) or 'no [sav] line'))
+        return time.time() - t0
+
+    def screen(q, name, want, what):
+        end = time.time() + 15
+        while True:
+            diff = Q.compare(q.screendump(os.path.join(d, name + '.ppm')), want, 0)
+            if not diff: return
+            check(time.time() < end, 'Not the same screen: %s (%.2f %% of the pixels, %s.ppm)' % (what, 100 * diff, name))
+            time.sleep(0.5)
+
+    def button(q, rx, what):
+        at = len(q.log())
+        q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
+        check(q.wait_log(rx, 30, start=at), 'Not reached: %s after the button' % what)
+        time.sleep(1)
+    second = r'\[vbrtest\] save test: the second picture'
+    took = {}
+
+    def start1(q, ba, sa):
+        screen(q, 'file_first', first, "vbrtest's first picture on the Mac ROM path")
+        key(q, 'ctrl-meta_l-2', r'\[sav\] file 2 not loaded: it is empty\n', 'the load from an empty file')
+        none = 'no such file in one piece, or the disk is in use'
+        for k, why, what in ((1, 'too large', 'a file of 64 KB'), (3, none, 'a file in two extents'), (4, none, 'no such file')):
+            key(q, 'ctrl-meta_l-shift-%d' % k, r'\[sav\] file %d not saved: %s\n' % (k, why), what)
+        took['save'] = key(q, 'ctrl-meta_l-shift-2', r'\[sav\] file 2 saved\n', 'the save into the file')
+        took['bytes'] = int(re.findall(r'\[sav\] saved \d+: \d+ pages, (\d+) bytes', q.log())[-1])
+        screen(q, 'file_saved', first, 'after the save into the file')
+        button(q, second, "vbrtest's second picture")
+        screen(q, 'file_second', pic2, 'the second picture before the load from the file')
+        key(q, 'ctrl-meta_l-2', r'\[sav\] loaded \d+: ', 'the load from the file')
+        screen(q, 'file_loaded', first, 'after the load from the file')
+        sv_state(q, d, ba, sa, 'after the load from the file', None)
+    run('1', start1)
+    after = disk()
+    lba, n = first_blk + ext[2][0], ext[2][1]
+    f2 = after[lba * 512:(lba + n) * 512]
+    size = struct.unpack_from('>I', f2, 8)[0]
+    used = (size + 511) // 512
+    changed = [i for i in range(len(after) // 512) if after[i * 512:i * 512 + 512] != before[i * 512:i * 512 + 512]]
+    out = [i for i in changed if not lba <= i < lba + used]
+    check(len(after) == len(before) and not out, "Not only State 2's blocks (%d-%d) written: block %s" % (lba, lba + used - 1, ' '.join(str(i) for i in out[:12])))
+    check(f2[:4] == b'AOSS' and 0 < used <= n and not sum(struct.unpack_from('>%dI' % (size // 4), f2)) & 0xFFFFFFFF,
+          'Not a whole state in State 2: %s, %d bytes' % (f2[:4], size))
+    # the next start: the catalog as built; State 1 the state with one bit other, State 3 the state of another key
+    for n in (1, 3, 4): put(name4 if n == 4 else rec[n], v[name4:name4 + 7] if n == 4 else v[rec[n]:rec[n] + 102])
+    bad = bytearray(f2); bad[size // 2 & ~3] ^= 1
+    put(ext[1][0] * 512, bad)
+    key0, sum0 = struct.unpack_from('>II', f2, 48)
+    other = bytearray(f2); struct.pack_into('>II', other, 48, key0 ^ 1, (sum0 + key0 - (key0 ^ 1)) & 0xFFFFFFFF)
+    put(ext[3][0] * 512, other)
+    before = disk()
+
+    def start2(q, ba, sa):
+        button(q, second, "vbrtest's second picture after the reboot")
+        screen(q, 'file_second2', pic2, 'the second picture after the reboot')
+        key(q, 'ctrl-meta_l-3', r'\[sav\] file 3 not loaded: of another program, memory or version\n', "another program's state")
+        key(q, 'ctrl-meta_l-1', r'\[sav\] file 1 not loaded: read error\n', 'a state whose sum is wrong')
+        key(q, 'ctrl-meta_l-l', r'\[sav\] nothing loaded: no state saved\n', 'the RAM slot after it')
+        screen(q, 'file_still', pic2, 'the second picture after the refused loads')
+        took['load'] = key(q, 'ctrl-meta_l-2', r'\[sav\] loaded \d+: ', 'the load from the file after the reboot')
+        screen(q, 'file_reboot', first, "the first start's state loaded after the reboot")
+        sv_state(q, d, ba, sa, 'after the load from the file after the reboot', None)
+        button(q, second, "vbrtest's second picture after the load after the reboot")
+        screen(q, 'file_second3', pic2, 'the second picture after the load after the reboot')
+        button(q, r'\[vbrtest\] save test: the second button', "the end of vbrtest's save test after the reboot")
+        check(q.wait_log(r'\[vbrtest\] VBR read 0: y, trap on a page-0 stack: y, MOVEC rerouted: y, A-line word to the handler at \$28: y', 60), 'Not right: vbrtest after the load after the reboot')
+    run('2', start2)
+    check(disk() == before, 'Not as before: the boot disk after the start that only loaded')
+    return ('file slot: %d blocks of State 2 written and no other block of the disk, %.1f s after the key; empty, too short, in two '
+            'extents, missing, damaged and of another key refused; loaded after a reboot (%.1f s)' % (used, took['save'], took['load']))
 
 
 def t_beam(args, d):
@@ -2532,7 +2925,10 @@ def t_beam(args, d):
     the system sets, as found, on the test volume with Devs/Monitors/NTSC: the Workbench on the Mac.card has the
     View's monitor Mac:640x480 (rtg.library's, BeamCon0 $0000) and NTSC's 263 lines, as WinUAE 6.1.0 gives for
     Picasso96 2.0 with an RTG screen in front (docs/cartridge.md "The beam"); a default-monitor screen in front has
-    pal.monitor and 313 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200)"""
+    pal.monitor and 313 lines; graphics finds no genlock (DisplayFlags $0014, system_bplcon0 $0200). The renderer over
+    a programmed frame (cart/vecs.c vecs_render: its lines past 311, the row mapping): a 525-line beam with 2 hires
+    planes of 640 x 480 and a test pattern, its Mac screen against tests/ref/beam480 (the 480 lines 1:1 on 480 rows),
+    then with a 400-line window against tests/ref/beam400 (1:1 in the middle, not stretched to the full height)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'beamtest'), 'c/beamtest')], ['Run >NIL: beamtest'])
     check(re.search(r'(?m)^\s*NTSC\s', sh([XDF, hdf, 'list', 'Devs/Monitors'])), 'Not on the volume: Devs/Monitors/NTSC')
     # phase: (lines a frame, colour clocks a line, the highest line at least (V9, V10))
@@ -2544,6 +2940,17 @@ def t_beam(args, d):
     # qemu -icount as the speed test (SPEED_ICOUNT): virtual time from the instructions run, so a host busy with other
     # qemu runs holds no tick back (on the host clock the E-clock rates came out 18-23 % off beside other runs)
     with Q.Qemu('beam', d, bench_args(hdf) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []), bios=False, console='A') as q:
+        # the programmed 525-line frames (beamtest show): the Mac screen against its reference while the program holds
+        # the frame, then the left mouse button lets it go on
+        shots = []
+        for ph, ref in (('hires480', 'beam480'), ('hires400', 'beam400')):
+            m = q.wait_log(r'\[beamtest\] %s: (shown, highest line (\d+)|no memory)' % ph, 240)
+            check(m and m.group(2), 'Not shown: the frame of phase %s (%s)' % (ph, m.group(0) if m else 'no line'))
+            check(int(m.group(2)) == 524, 'Not 524: the highest line in phase %s (%s)' % (ph, m.group(2)))
+            shots.append('%s %s' % (ph, screen_check(args, q, d, ref, top=0)))
+            q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
+            check(q.wait_log(r'\[beamtest\] %s: (no )?button' % ph, 60), 'Not let go: phase %s' % ph)
+            check(not re.search(r'\[beamtest\] %s: no button' % ph, q.log()), 'Not seen: the mouse button in phase %s' % ph)
         check(q.wait_log(r'\[beamtest\] done', 240), 'Not done: beamtest')
         log = q.log()
         got = {m.group(1): [int(x) for x in m.groups()[1:]] for m in re.finditer(rx, log)}
@@ -2578,7 +2985,236 @@ def t_beam(args, d):
         check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench')
         time.sleep(2)
         no_bad(q)
-    return '; '.join(out) + '; COPER at line 320 %d times (%d across frames)' % (cin, cx)
+    return '; '.join(out) + '; COPER at line 320 %d times (%d across frames); %s' % (cin, cx, ', '.join(shots))
+
+
+# the 3.1 monitor drivers (Storage/Monitors; NTSC stands in Devs/Monitors already): per run the files copied to
+# Devs/Monitors, the mode of the Workbench (display ID, width, height: kickstart/graphics/modeid.h, the mode names of
+# workbench/locale/catalogs/monitors.cd), the Mac screen, the beam the driver asks for (BEAMCON0, lines a field, colour clocks a line: its
+# TOTROWS + 1 and TOTCLKS + 1 of workbench/monitors/<driver>.h, the AA totals while graphics has BUG_ALICE_LHS_PROG, which VGAOnly
+# clears; None: the PAL beam of the start) and the rows of the Mac screen its picture fills (top, height)
+MONITORS = [
+    ('multiscan', ('Multiscan',), '39024', 640, 480, '640x480x8', ('1b88', 506, 122), (0, 480)),            # Productivity
+    ('vgaonly', ('VGAOnly', 'Multiscan'), '39024', 640, 480, '640x480x8', ('1b88', 525, 114), (0, 480)),
+    ('dblntsc', ('DblNTSC',), '99004', 640, 400, '640x480x8', ('1b88', 478, 130), (40, 400)),               # High Res No Flicker
+    ('dblntsc_sd', ('DblNTSC',), '99000', 640, 200, '640x480x8', ('1b88', 478, 130), (40, 400)),            # High Res (scan-doubled)
+    ('dblpal', ('DblPAL',), 'a9004', 640, 512, '800x600x8', ('1b88', 574, 130), (44, 512)),                 # High Res No Flicker
+    ('dblntsc_lo', ('DblNTSC',), '91000', 320, 200, '640x480x8', ('1b88', 478, 130), (40, 400)),            # Low Res (scan-doubled)
+    ('euro36', ('Euro36',), '79000', 640, 200, '640x480x8', ('1b80', 217, 227), (40, 400)),                 # 36Hz High Res, two rows a line
+    ('euro72', ('Euro72',), '69024', 640, 400, '640x480x8', ('1b88', 426, 122), (40, 400)),                 # 72Hz Productivity
+    ('super72', ('Super72',), '89024', 800, 600, '800x600x8', ('1b88', 328, 154), (0, 600)),                # Super-High Res Laced
+    ('pal', ('PAL',), '29000', 640, 256, '640x480x8', None, (0, 480)),                                      # High Res
+    ('ntsc', (), '19000', 640, 200, '640x480x8', ('0000', 262, 227), (0, 480)),                             # High Res
+    ('a2024', ('A2024',), '41000', 1024, 1024, '640x480x8', None, None),                                    # 10Hz: its panels
+]
+
+
+def mon_workbench(args, q, d, name, shot, ref, beam, rows, end):
+    """the Workbench on a monitor driver's mode (monitor_run, macmon_run): the Mac screen equal to the reference ref by end
+    (or stored, with --update-refs), the last beam the console names, the pointer moved; returns the reference, or None when
+    it was stored"""
+    # the Workbench is up when the screen is the reference's; a reference is taken once 4 looks in a row 3 s apart are
+    # equal (with the pointer's colours)
+    want = None
+    if not args.update_refs:
+        check(os.path.exists(ref), 'Not compared: screen (no reference %s; --update-refs)' % ref)
+        with gzip.open(ref, 'rb') as f: data = f.read()
+        with open(os.path.join(d, 'ref.ppm'), 'wb') as f: f.write(data)
+        want = Q.read_ppm(os.path.join(d, 'ref.ppm'))
+    last, n = None, 0
+    while True:
+        img = q.screendump(shot)
+        if want and img == want: break
+        n = n + 1 if img == last and Q.colours(img) >= 5 else 0
+        last = img
+        if not want and n >= 4: break
+        if time.time() > end or not q.alive():
+            check(want, 'Not settled: the screen (%s)' % name)
+            off = px_off(want, img, top=0)
+            raise Fail('Not matched: screen of %s (%d pixels differ, first at %s)' % (name, len(off), off[:3]))
+        time.sleep(3)
+    if not want:
+        with gzip.open(ref, 'wb') as f: f.write(b'P6\n%d %d\n255\n' % img[:2] + img[2])
+    got = re.findall(r'\[vecs\] beam: BEAMCON0 \$(\w+), (\d+) lines of (\d+) colour clocks', q.log())
+    got = (got[-1][0], int(got[-1][1]), int(got[-1][2])) if got else None
+    check(got == beam, 'Not %s: the beam of %s (%s)' % (beam, name, got))
+    # the pointer (sprite 0, scan-doubled on most of these monitors) goes where the mouse moves it, down to the picture's
+    # lower right part; nothing else on the screen changes
+    x, y = img[0] * 3 // 4, rows[0] + rows[1] * 3 // 4
+    a = Q.find_red(img)
+    check(a, 'Not shown: the pointer on %s' % name)
+    p = q.move_to(x, y, shot, tries=60)
+    check(p and abs(p[0] - x) <= 4 and abs(p[1] - y) <= 4, 'Not moved to %d, %d: the pointer on %s (%s)' % (x, y, name, p))
+    off = [o for o in px_off(img, Q.read_ppm(shot), top=0)
+           if not any(c[0] - 8 <= o[0] < c[0] + 40 and c[1] - 8 <= o[1] < c[1] + 48 for c in (a, p))]
+    check(not off, 'Not kept: %d pixels away from the pointer on %s, first at %s' % (len(off), name, off[:3]))
+    no_bad(q)
+    return want
+
+
+def monitor_run(args, d, name, files, mode, w, h, mac, beam, rows):
+    """one boot of t_monitors"""
+    d = os.path.join(d, name); os.makedirs(d, exist_ok=True)
+    put = []
+    for m in files:
+        for n in (m, m + '.info'):
+            p = os.path.join(d, n)
+            sh([XDF, args.hdf, 'read', 'Storage/Monitors/' + n, p]); put.append((p, 'Devs/Monitors/' + n))
+    hdf = prep_hdf(args, d, put, mode=(mode, 2, w, h))
+    shot, ref = os.path.join(d, 'screen.ppm'), os.path.join(REF, 'mon_%s.ppm.gz' % name)
+    with Q.Qemu('mon-' + name, d, bench_args(hdf, mac), bios=False, console='A') as q:
+        check(q.wait_log(r'InitCard: ', 240), 'Not reached: Devs/Monitors (%s)' % name)
+        end = time.time() + 240
+        if rows is None:
+            # the A2024's own hires frames of one plane on line 29 (21 + 8 PAL: a2024driver.asm _A2024BuildColours) and a
+            # panel of the 1024 x 1024 bitmap per frame, 6 in turn at 10 Hz: the port shows each panel as it comes
+            check(q.wait_log(r'aga line 01d bplcon0 9200', 240), 'Not shown: the A2024 driver\'s control line')
+            seen = set()
+            while len(seen) < 3 and time.time() < end:
+                seen.add(q.screendump(shot)[2]); time.sleep(1)
+            check(len(seen) >= 3, 'Not switched: the A2024\'s panels (%d different screens)' % len(seen))
+            no_bad(q); os.remove(hdf)
+            return '%s panels shown as they come' % name
+        want = mon_workbench(args, q, d, name, shot, ref, beam, rows, end)
+    os.remove(hdf)
+    return '%s %s%s' % (name, '%d x %d' % beam[1:] if beam else 'PAL beam', ' reference stored' if not want else '')
+
+
+def t_monitors(args, d):
+    """the 3.1 monitor drivers on the chip set display (MONITORS): each copied from the test volume's Storage/Monitors to
+    Devs/Monitors, the Workbench on a mode of it (ENVARC:Sys/screenmode.prefs), one boot each: the beam the driver's
+    header asks for, the Mac screen equal to tests/ref/mon_<name> pixel by pixel, the pointer moved by the mouse; the A2024's
+    panels only shown (nothing puts them together); no [alert]/[exc]"""
+    return '; '.join(side_by_side([lambda m=m: monitor_run(args, d, *m) for m in MONITORS]))
+
+
+# the Mac display's own monitor driver (monitor/macchipset.c): the Mac displays' sizes and frame rates (p96/macmodes.h), and a
+# run per Mac screen of qemu's q800 (640x480, 800x600, 1152x870 at 8 bits) and chip set; the last run goes through the
+# modes of the other sizes instead, four of which qemu has no Mac screen for, each in the middle of the screen
+MACMODES = [(int(m[0]), int(m[1]), int(m[8]) / (sum(map(int, (m[0],) + m[2:5])) * sum(map(int, (m[1],) + m[5:8]))))
+            for m in re.findall(r'^\t\{' + r' *(\d+),' * 8 + r' *(\d+) *\}', open(os.path.join(BOOT, 'p96', 'macmodes.h')).read(), re.M)]
+MACMON = [('ecs', 640, 480, False), ('aga', 640, 480, False), ('aga', 800, 600, False), ('aga', 1152, 870, False), ('aga', 1152, 870, True)]
+
+
+def macmon_beam(w, h, aga):
+    """(total colour clocks, total rows, line time in VIA clocks x 256, scaled) of the driver's monitor of size w x h
+    (macchipset.c geometry, line_time; cart/vecs.c beam_set): the first fetch's end, $28 on AGA and $1D on ECS, the width
+    (640 at least) counted up to the next 64 pixels, 8 pixels a colour clock; 25 rows and the height; the Mac display's frame rate where
+    the Amiga's colour clock (50 / 227 VIA clocks) gives a lower one"""
+    clk, rows = (0x28 if aga else 0x1D) + (max(w, 640) + 63) // 64 * 8 + 1, 25 + h
+    own = (clk + 1) * 12800 // 227
+    lq = int(783360 * 256 / next(m[2] for m in MACMODES if m[:2] == (w, h)) / (rows + 1))
+    return (clk, rows, lq, True) if lq < own else (clk, rows, own, False)
+
+
+def montest_pattern(w, h, planes=8, ham=False):
+    """bench/montest.c pattern (ham_pattern) as the Mac screen shows it 1:1: (w, h, pixels); 2 planes: ECS's super-hires
+    colours of 2 bits a gun (binary 10 shown as $B6); HAM: through the RGB332 CLUT, as HAM is drawn at 8 bits"""
+    def rgb(i, last=255):
+        if i == last: return b'\xff\xff\xff'
+        c = [0, 0, 0]
+        for b in range(8):
+            if i >> b & 1: c[b % 3] |= 0x80 >> b // 3
+        return bytes(c)
+    if ham:
+        c332 = lambda c: bytes((c[0] // 32 * 255 // 7, c[1] // 32 * 255 // 7, c[2] // 64 * 255 // 3))
+        rows, white = [], b'\xff\xff\xff'
+        for y in range(h):
+            b = min(y // (h // 16), 15)
+            c, r = list(rgb(b * 4, 63)), [c332(rgb(b * 4, 63)) * 8]
+            for x in range(1, w // 8):
+                k = (2, 0, 1)[x % 3]                     # control 1 blue, 2 red, 3 green
+                c[k] = ((x * 5 + b * 7) & 63) << 2 | c[k] & 3
+                r.append(c332(c) * 8)
+            rows.append(white * w if y in (0, h - 1) else b''.join(r)[:-3] + white)
+        return w, h, b''.join(rows)
+    n = 1 << planes
+    pal = [rgb(i) for i in range(256)] if planes == 8 else [b'\0\0\0', b'\xb6\0\0', b'\0\xb6\0', b'\xff\xff\xff']
+    cw, ch, x0, y0 = w // 16, h // 16, w // 2 - 64, h // 2 - 32
+    rows = []
+    for y in range(h):
+        cy = min(y // ch, 15)
+        r = [(cy * 16 + min(x // cw, 15)) % n for x in range(w)]
+        if y0 <= y < y0 + 64:
+            r[x0:x0 + 64] = [0, n - 1] * 32
+            r[x0 + 64:x0 + 128] = [n - 1 if (y - y0) & 1 else 0] * 64
+        if y in (0, h - 1): r = [n - 1] * w
+        r[0] = r[-1] = n - 1
+        rows.append(b''.join(pal[i] for i in r))
+    return w, h, b''.join(rows)
+
+
+def in_middle(img, w, h):
+    """a picture (w, h, pixels) in the middle of a black screen of w x h"""
+    x, y, side = (w - img[0]) // 2, (h - img[1]) // 2, img[0] * 3
+    row = [b'\0' * (3 * x) + img[2][i:i + side] + b'\0' * (3 * (w - x - img[0])) for i in range(0, len(img[2]), side)]
+    return w, h, b'\0' * (3 * w * y) + b''.join(row) + b'\0' * (3 * w * (h - y - img[1]))
+
+
+def macmon_mode(q, name, shot, mac, w, h, planes, ham, aga):
+    """one mode of a macmon_run's boot as montest goes through it, up to the mouse button that closes its screen; its rate"""
+    mid = '4D%02X%s' % (1 + [m[:2] for m in MACMODES].index((w, h)), '9824' if ham else '9024')
+    what = '%s %dx%d%s' % (name, w, h, ' HAM' if ham else '')
+    clk, rows, lq, scaled = macmon_beam(w, h, aga)
+    rx = r'\[montest\] \$%s ' % mid
+    check(q.wait_log(rx + r'(VERTB .*|not .*)\n', 400), 'Not run: montest (%s)' % what)
+    log = q.log()
+    m = re.search(rx + r'"(.*)": (\d+) x (\d+), (\d+) planes, not available \$(\w+), total rows (\d+), colour clocks (\d+), first row (\d+)', log)
+    want = ('MacChipset:%dx%d%s' % (w, h, ' HAM' if ham else ''), str(w), str(h), str(planes), '0000' if aga or not ham else '0001', str(rows), str(clk), '25')
+    check(m and m.groups() == want, 'Not %s: the mode of %s in the display database (%s)' % (want, what, m.groups() if m else 'no line'))
+    if ham and not aga:
+        check(re.search(rx + r'not opened: error 2\n', log), 'Not refused (OSERR_NOCHIPS): %s' % what)
+        return 'HAM not available'
+    m = re.search(rx + r'screen: OpenScreen error (\d+), MakeScreen (\d+), mode \$(\w+), (\d+) x (\d+) x (\d+),', log)
+    want = ('0', '0', mid, str(w), str(h), str(planes))
+    check(m and m.groups() == want, 'Not %s: the screen of %s (%s)' % (want, what, m.groups() if m else 'no line'))
+    got, bc = re.findall(rx + r'beam: BEAMCON0 \$(\w+), (\d+) lines of (\d+) colour clocks', log), '9B88' if scaled else '1B88'
+    check(got and got[-1] == (bc, str(rows + 1), str(clk + 1)), 'Not $%s, %d lines of %d colour clocks: the beam of %s (%s)' % (bc, rows + 1, clk + 1, what, got[-1:]))
+    # the pattern 1:1 in the middle, but for the pointer (sprite 0 at the Amiga screen's top left corner, 16 x 16 at 70 ns, scan-doubled)
+    img, pat = q.screendump(shot), in_middle(montest_pattern(w, h, planes, ham), *mac)
+    check(img[:2] == mac, 'Not %d x %d: the Mac screen (%d x %d)' % (*mac, *img[:2]))
+    x, y = (mac[0] - w) // 2, (mac[1] - h) // 2
+    off = [o for o in px_off(pat, img, top=0) if not (x - 8 <= o[0] < x + 40 and y - 8 <= o[1] < y + 40)]
+    check(not off, 'Not 1:1: montest\'s pattern on %s (%d pixels differ, first at %s)' % (what, len(off), off[:3]))
+    vb, e, hz = (int(x) for x in re.search(rx + r'VERTB (\d+) in (\d+) of (\d+) Hz', log).groups())
+    rate, rate_want = vb * hz / e, 783360 * 256 / ((rows + 1) * lq)
+    check(abs(rate / rate_want - 1) <= 0.01, 'Not %.2f Hz: VERTB on %s (%.2f Hz by the E-clock)' % (rate_want, what, rate))
+    mac_rate = next(m[2] for m in MACMODES if m[:2] == (w, h))
+    check(rate >= mac_rate * 0.99, 'Below the Mac display\'s %.2f Hz: VERTB on %s (%.2f Hz)' % (mac_rate, what, rate))
+    q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
+    check(q.wait_log(rx + 'closed', 120), 'Not closed: the screen of %s' % what)
+    return '%s%d x %d %.2f Hz' % ('HAM ' if ham else '%dx%d ' % (w, h), rows + 1, clk + 1, rate)
+
+
+def macmon_run(args, d, chips, w, h, others):
+    """one boot of t_macmonitor"""
+    name, aga, mac = 'mac%d%s%s' % (w, '' if chips == 'aga' else '_' + chips, '_others' if others else ''), chips == 'aga', (w, h)
+    d = os.path.join(d, name); os.makedirs(d, exist_ok=True)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'montest'), 'c/montest')], ['montest' + (' OTHERS' if others else '')])
+    sh(PY + [os.path.join(BOOT, 'monitor', 'install.py'), hdf, '--workbench', '%dx%d' % (w, h)])
+    shot, ref = os.path.join(d, 'screen.ppm'), os.path.join(REF, 'mon_%s.ppm.gz' % name)
+    modes = [(a, b, False) for a, b, _ in MACMODES if a <= w and b <= h and (a, b) != mac] if others else [(w, h, False), (w, h, True)]
+    with Q.Qemu('macmon-' + name, d, bench_args(hdf, '%dx%dx8' % (w, h)) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else [])
+                + ['-append', 'chipset=' + chips], bios=False, console='A') as q:
+        out = [macmon_mode(q, name, shot, mac, a, b, 8 if aga else 2, ham, aga) for a, b, ham in modes]
+        check(q.wait_log(r'\[montest\] done', 120), 'Not done: montest (%s)' % name)
+        clk, rows, _, scaled = macmon_beam(w, h, aga)
+        want = others or mon_workbench(args, q, d, name, shot, ref, ('9b88' if scaled else '1b88', rows + 1, clk + 1), (0, h), time.time() + 400)
+        no_bad(q)
+    os.remove(hdf)
+    return '%s %s%s' % (name, ', '.join(out), '' if want else ' reference stored')
+
+
+def t_macmonitor(args, d):
+    """the Mac display's own monitor driver (monitor/macchipset.c, put on the volume by monitor/install.py), a boot per line
+    of MACMON (chip set, Mac screen): bench/montest from S:User-Startup goes through the modes of the Mac screen's size, 256
+    colours (ECS 4) and HAM8 (ECS: not available), a second boot on 1152x870 through the 256-colour modes of every other Mac
+    size (p96/macmodes.h): the entry in the display database (name, size, planes, totals), a screen opened in it, MakeVPort's
+    result 0, the beam of the totals, its pattern on the Mac screen 1:1 in every pixel (a smaller size in the middle, black
+    around it), VERTB at the Mac display's frame rate, or the totals' own where that is higher, within 1 % of the
+    E-clock (qemu -icount as the beam test); then, but in that second boot, the Workbench on the Mac size's mode by ENVARC:Sys/screenmode.prefs, equal
+    to tests/ref/mon_<run>, the pointer moved by the mouse; no [alert]/[exc]"""
+    return '; '.join(side_by_side([lambda m=m: macmon_run(args, d, *m) for m in MACMON]))
 
 
 def t_eclock(args, d):
@@ -2610,6 +3246,81 @@ def t_eclock(args, d):
         time.sleep(2)
         no_bad(q)
     return '; '.join(out)
+
+
+def t_adblost(args, d):
+    """bench/adbtest (from S:User-Startup), which writes the lines typed into its Shell window to the console and, for a
+    line "1" or "2", has the extension take the next ADB interrupt while a command is sent (A_SENDING) or while a reply is
+    read (A_READING) as not come (cart/diag.h D_ADB_DROP): cart/adb.c adb_tick gives the transaction up (D_ADB_LOST one
+    more) and a line typed afterwards arrives whole; once more with Shift held down from before the drop to after the
+    line, its letters in upper case. With nothing dropped ("0") D_ADB_LOST stays 0. Shift goes through a QMP socket: the
+    monitor's sendkey holds no key while it sends others"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'adbtest'), 'c/adbtest')], ['adbtest'])
+    text = 'the quick brown fox jumps over the lazy dog'
+    sd = tempfile.mkdtemp(prefix='aosq', dir='/tmp')
+    try:
+        with Q.Qemu('adblost', d, bench_args(hdf) + ['-qmp', 'unix:%s/q,server,nowait' % sd], bios=False, console='A') as q:
+            qmp = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            qmp.settimeout(10); qmp.connect(sd + '/q')
+            qf = qmp.makefile('rw')
+            qf.readline()                                  # the greeting
+
+            def command(name, **a):
+                qf.write(json.dumps({'execute': name, 'arguments': a}) + '\n'); qf.flush()
+                while True:
+                    r = json.loads(qf.readline())
+                    check('error' not in r, 'Not taken by qemu: %s (%s)' % (name, r.get('error')))
+                    if 'return' in r: return
+            command('qmp_capabilities')
+
+            def key(k, down):
+                command('input-send-event', events=[{'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': k}}}])
+
+            def line(s, want, what, held=False):
+                """s typed with Return; the line adbtest read"""
+                at = len(q.log())
+                for c in s:
+                    k = {' ': 'spc'}.get(c, c)
+                    key(k, True); time.sleep(0.04); key(k, False); time.sleep(0.04)
+                if held: key('shift', False); time.sleep(0.1)
+                key('ret', True); time.sleep(0.04); key('ret', False)
+                m = q.wait_log(r'\[adbtest\] line ([^\n]*)\n', 10, start=at)
+                check(m, 'Not arrived: the line typed %s' % what)
+                check(m.group(1) == want, 'Not as typed %s: "%s"' % (what, m.group(1)))
+                return at
+
+            def drop(n, more, what, shift=False):
+                at = line(str(n), str(n), 'before %s' % what)
+                if shift: time.sleep(0.3); key('shift', True)
+                m = q.wait_log(r'\[adbtest\] drop %d: taken (\d), lost (\d+) (\d+)\n' % n, 20, start=at)
+                check(m, 'Not reported: %s' % what)
+                taken, l0, l1 = [int(v) for v in m.groups()]
+                check(taken, 'Not taken: %s (the test cell still set)' % what)
+                check(l1 - l0 == more, 'Not %d given up: %d with %s' % (more, l1 - l0, what))
+                return l1
+            m = q.wait_log(r'\[adbtest\] (start, lost (\d+)|no test cells)', 120)
+            check(m and m.group(2), 'Not started: adbtest (%s)' % (m.group(1) if m else 'no line'))
+            check(int(m.group(2)) == 0, 'Given up before any drop: %s transactions' % m.group(2))
+            time.sleep(2)
+            line(text, text, 'with no drop')
+            check(drop(0, 0, 'no drop') == 0, 'Given up without a drop')
+            for n, st in ((1, 'a command was sent'), (2, 'a reply was read')):
+                what = 'the interrupt lost while ' + st
+                drop(n, 1, what)
+                line(text, text, 'after ' + what)
+                drop(n, 1, what + ', Shift held', True)
+                line(text, text.upper(), 'with Shift held over ' + what, True)
+                line(text, text, 'with Shift let go after ' + what)
+            line('q', 'q', 'at the end')
+            check(q.wait_log(r'\[adbtest\] done', 10), 'Not done: adbtest')
+            check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench')
+            time.sleep(2)
+            no_bad(q)
+            qmp.close()
+    finally:
+        shutil.rmtree(sd, ignore_errors=True)
+    return ('no drop: none given up; an interrupt lost while sending and while reading, each without and with Shift held: one '
+            'transaction given up each time (4), the 43-letter line after it whole, upper case with Shift held')
 
 
 NTSC_RX = (r'\[ntsctest\] Agnus id \$([0-9A-F]{2}), DisplayFlags \$([0-9A-F]{4}), VBlankFrequency (\d+), PowerSupplyFrequency (\d+), '
@@ -2951,7 +3662,39 @@ def t_shres(args, d):
     return '%s: every pixel and CLXDAT as expected' % '; '.join(notes)
 
 
+HAM_DEPTHS = (8, 24)
 SHRGFX_PENS = ((0x50A, 0xFA0, 0x0F5, 0xA5F), (0xA0F, 0x5F0, 0xF55, 0x0AA))     # bench/shrgfx.c pens
+
+
+def t_ham(args, d):
+    """bench/agatest, once per depth of the Mac's screen (HAM_DEPTHS, side by side): phase 1 lores 256 colours, 2 HAM8, both
+    with a 64-pixel sprite and BPLAM from line 128 in phase 1, 3 Extra Half-Brite, 4 HAM6, 5 phase 1 with the odd
+    planes scrolled 20 pixels; every pixel of
+    each phase as bench/check_agatest.py computes it. 8 bits: the HAM phases through the RGB332 colour table (cart/vecs.c
+    ham_line, a byte a pixel), 24 bits: exact"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'agatest'), 'c/agatest')], ['Run >NIL: agatest'])
+    res = {}
+    def one(dep):
+        try:
+            b = os.path.join(d, 'd%d' % dep); os.makedirs(b, exist_ok=True)
+            h = os.path.join(b, 'wb.hdf'); clone(hdf, h)
+            with Q.Qemu('ham%d' % dep, b, ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x%d' % dep] + rom_args(h), bios=False, console='A') as q:
+                for ph in range(1, 6):
+                    check(q.wait_log(r'\[agatest\] phase %d ready' % ph, 150 if ph == 1 else 60), 'Not reached: agatest phase %d at %d bits' % (ph, dep))
+                    time.sleep(1.0)
+                    p = os.path.join(b, 'phase%d.ppm' % ph)
+                    q.screendump(p)
+                    r = subprocess.run(PY + [os.path.join(BOOT, 'bench', 'check_agatest.py'), p, str(ph), 'rgb332' if dep == 8 and ph in (2, 4) else 'exact'], capture_output=True, text=True)
+                    m = re.search(r': (\d+)/(\d+) pixels differ', r.stdout)
+                    check(m and m.group(1) == '0' and int(m.group(2)) > 100000, 'Not matched: phase %d at %d bits: %s' % (ph, dep, ' '.join((r.stdout + r.stderr).split())[:300]))
+                no_bad(q)
+        except Exception as e: res[dep] = e
+    ts = [threading.Thread(target=one, args=(dep,)) for dep in HAM_DEPTHS]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    for dep in HAM_DEPTHS:
+        if dep in res: raise res[dep]
+    return 'phases 1-5 (256 colours, HAM8, EHB, HAM6, scrolled) at %s bits: every pixel as expected' % ' and '.join(map(str, HAM_DEPTHS))
 
 
 def t_shrgfx(args, d):
@@ -3394,9 +4137,17 @@ def t_pdmafault(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
                    ['MakeDir S:Probe', 'HWProbe >SER: PDMA SIZE=256 WRITE', 'HWProbe >SER: PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt',
                     'Echo >SER: pdmafault done'])
-    sargs = (scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + cdrom(3, pdma_iso(d)) +
+    iso = pdma_iso(d)
+    # the CD-ROM drive is empty until stage 2 runs: a stall in the Mac ROM's own reads of the disc at startup ends in a
+    # bus error the ROM does not recover from (no boot with the disc in: a stall after every 5000 or 5008 bytes), and the
+    # ROM's transfers are not what this test is about. With the drive empty it starts at 4500, 5000 and 5008; at 6000 a
+    # stall falls into its reads of the boot disk too, so another PDMA_STALL needs a check of the start
+    sargs = (scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) +
+             ['-device', 'scsi-cd,scsi-id=3,drive=cd3', '-drive', 'if=none,id=cd3,media=cdrom,readonly=on'] +
              ['-global', 'sysbus-esp.pdma-stall=%d' % PDMA_STALL])
     with Q.Qemu('pdmafault', d, sargs) as q:
+        check(q.wait_log(r'\[s2\]', 90), 'Not reached: stage 2')
+        q.mon.cmd('change cd3 %s' % iso)
         check(q.wait_log(r'pdmafault done', 600, ch='A'), 'Not finished: HWProbe PDMA (no "pdmafault done" on serial.device unit 0; the sets print there)')
         no_bad(q)
         log = q.log()
@@ -3466,7 +4217,7 @@ def t_profile(args, d):
     with Q.Qemu('profile', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
         check(q.wait_log(r'taking over', 90), 'Not reached: stage 2 countdown')
         q.sendkey('p', 2500)
-        m = q.wait_log(r'Mac profile: (written|not)[^\n]*', 60)
+        m = q.wait_log(r'Mac profile: (written|not)[^\n]*(?=\n)', 60)
         check(m and 'written,' in m.group(0), 'Not written: Mac profile (%s)' % (m.group(0) if m else 'no line'))
         check(q.wait_log(r'cartridge early hook', 60), 'Not taken over after the Mac profile')
     text = reports(img, '--show', 'Mac profile.txt')
@@ -3555,7 +4306,7 @@ def t_diag(args, d):
         check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
         q.mouse_button(0); time.sleep(2)
         check(q.click(175, 214, shot), 'Not clicked: Hardware Diagnostic...')
-        m = q.wait_log(r'\[diag\] report (written|not)[^\n]*', 90)
+        m = q.wait_log(r'\[diag\] report (written|not)[^\n]*(?=\n)', 90)
         check(m and 'written to' in m.group(0), 'Not written: Diagnostics (%s)' % (m.group(0) if m else 'no line'))
         time.sleep(2)
         q.screendump(os.path.join(d, 'hwdiag.ppm'))
@@ -3671,7 +4422,7 @@ def t_fdmenu(args, d):
     img = boot_copy(d)
     hfs = os.path.join(d, 'hfs.img')
     with open(img, 'rb') as f:
-        f.seek(96 * 512); part = f.read(8192 * 512)
+        f.seek(96 * 512); part = f.read(apm_partition(img, b'Apple_HFS')[1] * 512)
     with open(hfs, 'wb') as f: f.write(part)
     env = dict(os.environ, HOME=d)
     for c in (['hmount', hfs], ['hmkdir', ':Floppies'], ['hcopy', '-r', blank, ':Floppies:blank.adf'], ['humount']):
@@ -5332,6 +6083,28 @@ def speed_reference(arch):
     return out
 
 
+def speed_macmode(args, d):
+    """the speed set's second boot: HWProbe SPEED MACMODE on the largest Mac screen, 1152x870, with the Mac display's own
+    monitor driver (monitor/install.py): the renderer in its modes of that size, 256 colours and HAM8; the Speed.txt"""
+    d = os.path.join(d, 'macmode'); os.makedirs(d, exist_ok=True)
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')], ['MakeDir S:Probe', 'Run >NIL: HWProbe SPEED MACMODE'])
+    sh(PY + [os.path.join(BOOT, 'monitor', 'install.py'), hdf])
+    sargs = ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '1152x870x8'] + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else [])
+    with Q.Qemu('speed-macmode', d, sargs + scsi(0, boot_img()) + scsi(1, hdf, snapshot=False), bios=False, console='A') as q:
+        check(q.wait_log(r'\[hwp\] SPEED done', 900), 'Not finished: HWProbe SPEED MACMODE (no "[hwp] SPEED done")')
+        time.sleep(2)
+        no_bad(q)
+    p = os.path.join(d, 'Speed.txt')
+    if os.path.exists(p): os.remove(p)
+    subprocess.run([XDF, hdf, 'read', 's/Probe/Speed.txt', p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    check(os.path.exists(p), 'Not written: S:Probe/Speed.txt (SPEED MACMODE)')
+    os.remove(hdf)
+    with open(p, encoding='latin-1') as f: text = f.read()
+    n = [k for k in speed_values(text) if k.startswith('Renderer, MacChipset 1152 x 870, ')]
+    check(len(n) == 6, 'Not 6: values of SPEED MACMODE (%s)' % n)
+    return text
+
+
 def t_speed(args, d):
     """HWProbe SPEED (bench/hwprobe/speed.c) on the -kernel bench, from S:User-Startup through Run once
     the Workbench is quiet: tick, trapped writes, renderer per display mode, Mac.card, macscsi.device
@@ -5339,7 +6112,8 @@ def t_speed(args, d):
     drawer opening (the volume icon at 52,72 as in tests/ref/wb_bench), blitter, exceptions, flushes, VIA, the write
     forms (FORCE: all 15, each "right"), reads on VBR 0, the c2p frames (the shortcut's Mac screen as the program's own
     c2p gave it). qemu runs with
-    -icount SPEED_ICOUNT. Each value of S:Probe/Speed.txt against tests/ref/speed.txt, SPEED_HOST_ITEMS against
+    -icount SPEED_ICOUNT. A second boot (speed_macmode) gives the renderer in the Mac display's own modes of 1152x870.
+    Each value of both S:Probe/Speed.txt against tests/ref/speed.txt, SPEED_HOST_ITEMS against
     tests/ref/speed-<arch>.txt (speed_reference): a cost more than SPEED_MARGIN (15 %) above its reference,
     or a rate that far below, fails; out/tests/speed/compare.txt holds both columns"""
     qemu_now = PIN.qemu_build_id()
@@ -5363,6 +6137,7 @@ def t_speed(args, d):
         no_bad(q)
     os.remove(scratch)
     if os.path.exists(wav): os.remove(wav)
+    mtext = speed_macmode(args, d)
     p = os.path.join(d, 'Speed.txt')
     if os.path.exists(p): os.remove(p)
     subprocess.run([XDF, hdf, 'read', 's/Probe/Speed.txt', p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -5370,6 +6145,7 @@ def t_speed(args, d):
     text = open(p, encoding='latin-1').read()
     got = speed_values(text)
     check(got, 'Not found: values in S:Probe/Speed.txt')
+    got.update(speed_values(mtext))
     # the write forms (FORCE: all 15): each one's bytes as expected
     forms = [l for l in text.split('\n') if l.startswith('Write form, ')]
     wrong = [l for l in forms if ': right, ' not in l]
@@ -5696,9 +6472,14 @@ def t_ramfree(args, d):
         if CHIP:     # --chip: the references (taken with 2 MB of chip RAM) moved by the chip RAM added, which fast RAM gives,
             # and in fast RAM by the M-bit collector's growth above 2 MB (cart/vecs.c mb_alloc: a byte per 4 KB page and a
             # pointer per 256 KB of chip RAM; 576 bytes at 2 MB, 1120 at 4 MB)
+            # The largest fast block: the fast RAM below $A00000 (from the end of chip RAM, 2 MB at least, less the block's
+            # view in the low placement; memmap.h) is up bytes smaller, and the desktop's fast allocations that no longer
+            # fit there come out of the largest block (at 8 MB 1 MB is left there: rom -1,295,696 bytes); the reference
+            # less at most up
             up = max(CHIP - 2, 0) << 20
             grow = (up >> 12) + (up >> 18) * 4
-            ref = {k: (v + ((CHIP - 2) << 20) * {'free chip': 1, 'free fast': -1}.get(k[1], 0) - (grow if k[1] == 'free fast' else 0), sp)
+            ref = {k: (v + ((CHIP - 2) << 20) * {'free chip': 1, 'free fast': -1}.get(k[1], 0) - (grow if k[1] == 'free fast' else 0)
+                       - (up if k[1] == 'largest fast' else 0), sp)
                    for k, (v, sp) in ref.items()}
     got, again = {}, []
     for image in RAM_IMAGES:
@@ -5747,7 +6528,7 @@ def t_ramfree(args, d):
 
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
-         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres), ('shrgfx', 'bench', t_shrgfx),
+         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres), ('ham', 'bench', t_ham), ('shrgfx', 'bench', t_shrgfx),
          ('release', 'rom', t_release), ('aosmac', 'rom', t_aosmac), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('hdf', 'rom', t_hdf), ('folder', 'rom', t_folder), ('sysfolder', 'rom', t_sysfolder), ('macfolder', 'rom', t_macfolder), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
@@ -5758,7 +6539,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
-         ('windows', 'bench', t_windows), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
+         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
          ('whdload', 'bench', t_whdload), ('whdload_wbs', 'bench', t_whdload_wbs)]
@@ -5807,8 +6588,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx blitpat paulatest traptest cputest shutdown installer wintest vbrtest rectest beamtest copdma dispauto eclocktest ntsctest p96swap p96ptr loadrecords sysfolder chkautoinc-test hfscat-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'sysfolder', 'chkautoinc-test', 'hfscat-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1
@@ -5826,7 +6607,8 @@ def main():
             except OSError:
                 pass
         return not logs
-    sem = threading.Semaphore(max(1, args.j))
+    global SLOTS
+    sem = SLOTS = threading.Semaphore(max(1, args.j))
 
     def run(name, path, fn):
         with sem:

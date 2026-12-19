@@ -35,11 +35,24 @@
  * the even planes match as well), bit 0 even with odd planes. CLXDAT reads clear it on an Amiga; the
  * cell is plain memory here, so each rendered frame writes the collisions it found (bit 15 reads 1), those of the
  * lines gone through for them alone on the first read (Collisions on demand, below).
- * Not modelled: changes within a line (copper writes take effect from the line they are on), the
- * AGA SSCAN2 line doubling, BRDSPRT (sprites in the border). */
+ * Scan doubling (AGA FMODE SSCAN2; graphics sets it for the programmed monitors, MSF_DOUBLE_SPRITES): SPRxPOS bit 7
+ * is then the sprite's doubling bit, not H8: a sprite with it set fetches data on the lines of VSTART's V0 only and
+ * shows it on the next line too, and Lisa leaves H8 (their SH10) out of the comparison for every sprite (Commodore's
+ * AA specification of 06/07/91 p. 4, 5 and 28, which asks for a start and a stop of one parity; Lisa 391227; as WinUAE
+ * custom.cpp generate_sprites, drawing.cpp expand_fmode denise_xposmask, Minimig agnus_spritedma.v spr_sscan2): it
+ * stands at H and at H + 256. The one that reaches the window is shown (spr_x); both could only
+ * in a window over 256 lores pixels, which no line of the programmed monitors has.
+ * Vertical blank: a programmed one (BEAMCON0 VARVBEN, HRM hard_c; AA specification p. 12: it starts the
+ * sprites) ends at VBSTOP, the line of the POS/CTL fetch then (WinUAE custom.cpp agnus_pvb_end_line); 3.1 graphics
+ * sets it to the line above the monitor's first one on AGA (graphics/c/loadview.c
+ * VBLANK_BUG: min_row - 1; Euro36 15, Multiscan 24), so a sprite can start on that one.
+ * Not modelled: changes within a line (copper writes take effect from the line they are on), BRDSPRT (sprites in the
+ * border). */
 #include "vecs.h"
 
-#define VBL_END 25                    /* last line of the PAL vertical blank: sprite POS/CTL fetch */
+#define VBL_END 25                    /* last line of the PAL vertical blank: sprite POS/CTL fetch, */
+static int vbe = VBL_END;             /* or VBSTOP with BEAMCON0 VARVBEN: this frame's */
+static int sdb;                       /* FMODE SSCAN2 */
 #define MAXW 2048
 
 struct spr {
@@ -94,8 +107,8 @@ static void ctlpos(struct spr *s)
  * start it over. */
 int spr_dnx, spr_dm, spr_don;
 
-/* frame start: the registers as the CPU left them (r = the custom cells), FMODE sprite width */
-void spr_frame(const u16 *r, int wb)
+/* frame start: the registers as the CPU left them (r = the custom cells), FMODE sprite width and SSCAN2 */
+void spr_frame(const u16 *r, int wb, int dbl)
 {
 	int n, i;
 	spr_dnx = 0;
@@ -113,7 +126,8 @@ void spr_frame(const u16 *r, int wb)
 			grptab[i] = (u8)((g0 ? 2 : 0) | (g1 ? 4 : 0) | (g2 ? 8 : 0) | (g3 ? 16 : 0));
 		}
 	}
-	fwb = wb;
+	fwb = wb; sdb = dbl;
+	vbe = chip_ecs && (r[0x1DC >> 1] & 0x1000) ? r[0x1CE >> 1] & 0x7FF : VBL_END;
 	spr_clx = 0;
 	spr_pgn = 0;
 	spr_cqn = 0;                          /* the last frame's kept lines: not read, dropped (Collisions on demand) */
@@ -156,16 +170,18 @@ int spr_dma(int y, int on)
 	if (y < spr_dnx && on == spr_don) return spr_dm;
 	for (n = 0; n < 8; n++) {
 		struct spr *s = &S[n];
-		if (y >= VBL_END) {
+		if (y >= vbe) {
 			if (y == s->vstart) s->dma = 1;
-			if (y == s->vstop || y == VBL_END) { s->dma = 0; s->fetch = 1; }
+			if (y == s->vstop || y == vbe) { s->dma = 0; s->fetch = 1; }
 			if (on) {
 				const volatile u8 *p = (const volatile u8 *)s->pt;
-				if (s->dma || s->fetch) {                       /* the pages of the bytes read (2 x fwb at most) */
+				int rep = sdb && s->dma && (s->pos & 0x80) && ((y ^ s->vstart) & 1);   /* doubled: the line before again */
+				if ((s->dma && !rep) || s->fetch) {                       /* the pages of the bytes read (2 x fwb at most) */
 					u32 e = s->pt + 2 * (u32)fwb - 1;
 					if ((s->pt >> 12) != lpg[n] || (e >> 12) != lpg[n]) pg_read(&lpg[n], s->pt, e);
 				}
-				if (s->dma) {
+				if (rep) ;
+				else if (s->dma) {
 					for (i = 0; i < fwb; i++) { s->a[i] = p[i]; s->b[i] = p[fwb + i]; }
 					s->wb = (u8)fwb; s->armed = 1;
 					s->pt = (s->pt + 2 * (u32)fwb) & chip_mask;
@@ -178,7 +194,7 @@ int spr_dma(int y, int on)
 		}
 		if (s->armed) m |= 1 << n;
 		/* the next line where this sprite's state can change */
-		if (y < VBL_END) nx = VBL_END;
+		if (y < vbe) nx = vbe;
 		else if (on && (s->dma || s->fetch)) nx = y + 1;
 		else {
 			if (s->vstart > y && s->vstart < nx) nx = s->vstart;
@@ -190,6 +206,19 @@ int spr_dma(int y, int on)
 }
 
 static u32 sig_add(u32 h, u32 v) { return (h ^ v) * 16777619u; }
+
+/* sprite n's first pixel from x0 in 35 ns units (pw: a sprite pixel's width), but in ECS super-hires; with SSCAN2 without
+ * H8, at H + 256 when it ends left of x0 */
+static __attribute__((noinline, optimize("Os"))) int spr_x(const struct spr *s, int n, int x0, int pw)
+{
+	int a = (((s->pos & 0xFF) << 1) | (s->ctl & 1)) << 2;
+	if (chip_aga) a |= (s->ctl >> 3) & 3;
+	else if (chip_ecs && n <= 3 && (s->ctl & 0x10)) a |= 2;
+	if (sdb) a &= 0x3FF;
+	a -= x0;
+	if (sdb && a + s->wb * 8 * pw <= 0) a += 0x400;
+	return a;
+}
 
 /* signature of what the armed sprites (mask m) show on this line, for the renderer's redraw choice */
 u32 spr_sig(int m)
@@ -233,12 +262,9 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 	for (k = 0; k < 4; k++) att[k] = (S[2 * k + 1].ctl & 0x80) != 0;
 	for (n = 0; n < 8; n++) {
 		struct spr *s = &S[n];
-		int x35, a, b, bits, lo, hi;
+		int a, b, bits, lo, hi;
 		if (!((m >> n) & 1)) continue;
-		x35 = ((((s->pos & 0xFF) << 1) | (s->ctl & 1)) << 2);
-		if (chip_aga) x35 |= (s->ctl >> 3) & 3;
-		else if (chip_ecs && n <= 3 && (s->ctl & 0x10)) x35 |= 2;
-		a = x35 - x0;
+		a = spr_x(s, n, x0, pw);
 		bits = s->wb * 8;
 		for (b = 0; b < bits; b++, a += pw) {
 			u32 v = ((s->a[b >> 3] >> (7 - (b & 7))) & 1) | (((s->b[b >> 3] >> (7 - (b & 7))) & 1) << 1);
@@ -417,13 +443,8 @@ __attribute__((optimize("Os"))) int spr_later(int m, int w, int g0, int g1, int 
 		if (!((m >> n) & 1)) continue;
 		for (i = 0; i < s->wb; i++) any |= q[6 + i] = (u8)(s->a[i] | s->b[i]);
 		if (!any) continue;
-		a = (((s->pos & 0xFF) << 1) | (s->ctl & 1)) << 2;
-		if (eshr) { a = ((a - x0) >> 1) + (n < 4 && (s->ctl & 0x10) ? 1 : 0); q[1] = (u8)(n < 4 ? 1 : 2); }   /* halves */
-		else {
-			if (chip_aga) a |= (s->ctl >> 3) & 3;
-			else if (chip_ecs && n <= 3 && (s->ctl & 0x10)) a |= 2;
-			a -= x0; q[1] = (u8)pw;
-		}
+		if (eshr) { a = ((((((s->pos & 0xFF) << 1) | (s->ctl & 1)) << 2) - x0) >> 1) + (n < 4 && (s->ctl & 0x10) ? 1 : 0); q[1] = (u8)(n < 4 ? 1 : 2); }   /* halves */
+		else { a = spr_x(s, n, x0, pw); q[1] = (u8)pw; }
 		q[0] = (u8)n; *(s16 *)(q + 2) = (s16)a; q[4] = s->wb; q[5] = 0;
 		q += 6 + s->wb; ns++;
 	}

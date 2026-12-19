@@ -65,15 +65,21 @@ bytes (mkimage.py --romdata, cart/link_kernel.ld). 40.063 and 40.068 A1200 take 
 stops mkimage.py.
 
 Blitter: a blit runs inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU time.
-The general loop (blit_gen) takes every blit word by word, the minterm worked out per word. Plain copies take a fast
-path (fast_plan, fast_run): D = A (minterm $F0, no A shift, both A masks $FFFF) or D = B (minterm $CC, no B shift), no
-fill, ascending or descending, with the source and D apart in chip RAM, or overlapping with the same modulo and D
-behind the source in the blit's direction (the scrolls a copy keeps); the rows go by MOVE16 lines (move16.h) or longs.
-It leaves what the general loop leaves, which writes D one word late: memory, the pointer cells, BZERO, the dirty range
-and the serial drain every 32 rows. HWProbe SPEED "Blitter copy, A to D": 3203 -> 79 ns per word (qemu -icount); the
-cookie-cut stays on the general loop (3819 ns per word). In the test runs neither the Workbench, MultiView nor the
-native-screen benches start such a copy (graphics.library's blits use other minterms or masks; test blitcheck): the
-gain is for programs that copy with the blitter themselves. D-only blits (A, B and C off: clears and fills) take a
+The general loop (blit_gen) works a blit word by word, the minterm worked out per word. fast_plan takes a blit off it
+when the result stays the general loop's, which writes D one word late: memory, the pointer cells, BZERO, the dirty
+range and the serial drain every 32 rows. Its conditions: even pointers and modulos, every range in chip RAM with a
+word to spare, and each channel read apart from D, or with D's modulo (not below 0) and D behind it or the same in the
+blit's direction. Plain copies (D = A: minterm $F0, no A shift, both A masks $FFFF; D = B: $CC, no B shift; no fill) go
+by MOVE16 lines (move16.h) or longs (fast_run). The others of 12 words or more go through the blitter's own stages on
+32 bits (long_run; the stages read from Minimig-AGA_MiSTer 375e344, rtl/agnus_blitter*.v): the shift as a rotate joined
+with the long before, the minterm as the sum modulo 2 of its products, the area fill (descending) as a carry chain;
+the cookie cut $CA from A, B and C has its own loop. Instructions a word (bench shapes on an emulated 68040,
+tests/blitref): a 3 x 16 word bob with a shift 144 -> 43, 5 x 32 133 -> 28, 32 x 16 122 -> 17, a shifted scroll 104 ->
+32, an area fill 127 -> 43. Lines (blit_line): 101 -> 67 a pixel; with one dot a line (BLTCON1 bit 1) nothing is
+written for the line's other pixels, and both fill bits at once fill exclusively, as Minimig and WinUAE have it
+(blitter.cpp 1144-1146, 1232). HWProbe SPEED "Blitter cookie-cut, A, B and C to D": 3830 -> 506 ns
+per word (qemu -icount).
+D-only blits (A, B and C off: clears and fills) take a
 second fast path (fill_plan, fill_run): no line or fill mode, a D modulo not below 0, D in chip RAM as above; every D
 word is then one of five values worked out once (BLTADAT with the first and last word's masks and the A shift, B and
 C held): a row's first word (another in the blit's first row), its second, its last, and the run between, which goes
@@ -81,8 +87,9 @@ by MOVE16 lines (move16.h m16_fill) or longs, 32 rows a call. HWProbe SPEED "Bli
 per word (qemu -icount). The Workbench's start already takes it (test blitcheck: 32 or more such blits before
 blitpat starts). The cross-check build (make BLITCHECK=1
 O=out/blitcheck) runs every blit a fast path takes through the general loop as well, on a copy of D, and logs a
-difference ("[blitcheck] mismatch"); test blitcheck boots it through bench/blitpat (26 copy shapes and 13 D-only
-ones against a model of the general loop) and the native-screen benches.
+difference ("[blitcheck] mismatch"); test blitcheck boots it through bench/blitpat (26 copy shapes, 13 D-only ones and
+18 for the longs against a model of the general loop) and the native-screen benches. tests/blitref compares the compiled
+blitter with Minimig's in simulation on random blits and lines (docs/tests.md "Blitter reference").
 
 ## Vector table and interrupts of programs
 
@@ -145,15 +152,17 @@ table", at address 0 as on a 68000.
   or AGA Agnus is presented and BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL
   bit clear gives NTSC's 263 lines (262 in a short field of an interlaced frame); VARBEAMEN gives HTOTAL + 1 colour
   clocks a line and VTOTAL + 1 lines a field (up to 2048), one more in a long interlaced field, re-read at each frame's start (graphics' vertical
-  blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. An NTSC Agnus
+  blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. The modes of the
+  Mac display's own monitor driver scale that unit (below). An NTSC Agnus
   (bootmenu.md "NTSC chip set") has the NTSC colour clock (14342/256 VIA clocks), BEAMCON0 $0000 at reset and, on OCS,
   the fixed NTSC beam: 263 lines of 227.5 colour clocks on average (59.83 Hz). The beam
   sets VPOSR (V8-V10) and VHPOSR, the VERTB rate, the copper's lines (it runs over the whole frame, WAITs past lines
   255 and 511 keep the high bits) and CIA-B TOD (one count a line). A custom-page read that finds the beam in the next
   frame before the tick has ended this one finishes the frame's copper moves itself, and the tick then does not
   again (vecs.c ci_frame: before, both did, and a copper MOVE to INTREQ came twice a frame). frames_c stays a 50 Hz count of real time (crash
-  records, the heartbeat, the overlay's rates). The renderer still draws lines 0-311 (row "Programmable beam:
-  renderer and mapping"). Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
+  records, the heartbeat, the overlay's rates). The renderer goes through a variable beam's lines (VARBEAMEN: those of its
+  long field) up to 1024 (cart/vecs.c rnd_nl, MAXLN; its per-line tables have room for them), else lines 0-311: PAL
+  and NTSC frames as before. Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
   vertical blank server, c/misc.asm _vbasm). A screen of the default monitor in front gets pal.monitor ($0020, 313
   lines): the Workbench on the chip set display, with or without Devs/Monitors/NTSC (its modes only become
   available: workbench/monitors/addmonitor.c; the Workbench's default mode is the default monitor's, intuition
@@ -189,8 +198,11 @@ table", at address 0 as on a 68000.
   once per 625 rows of 908 pixels at 28.375 MHz (amiga.h 489, 504-505; amiga_m.cpp 234-239), 312.5 lines a field.
   VPOSW's LOF is not taken (a program that clears it gets no short fields; none known). The fetched documents:
   ~/.claude/resources/amiga.serveftp.net (390544 specification) and ~/.claude/resources/raw.githubusercontent.com
-  (A1200FuncSpec.txt, also in resources/tools/amiga/Minimig-AGA_MiSTer/doc/amiga/aga); Commodore's Alice
-  specification 391010-01 and the AA chip set specification on the same server did not come down (cut at 180 s).
+  (A1200FuncSpec.txt, also in resources/tools/amiga/Minimig-AGA_MiSTer/doc/amiga/aga; from
+  github.com/nonarkitten/amiga_replacement_project Commodore's AA chip set specification of 06/07/91, 31 scanned pages, a
+  preliminary Alice (8374) specification of March 13, 1991 without a part number, 35 scanned pages, and Lisa 391227 of
+  08/15/91: marked confidential, cited by page of the file and not kept in this repository). The Alice specification
+  391010-01 on the first server did not come down (cut at 180 s).
 - ERSY (BPLCON0 bit 1, "External resync", HRM hard_a): no genlock is fitted, so with ERSY set the beam counters stand
   (VPOSR, VHPOSR keep their values, the CIA TODs count nothing; cart/vecs.c beam_live). Graphics' genlock test
   (cpwrup.c get_genloc) then finds none, as on WinUAE: DisplayFlags $0014 (PAL, REALLY_PAL), system_bplcon0 $0200.
@@ -255,13 +267,14 @@ table", at address 0 as on a 68000.
   at once a frame (mb_take, the renderer's user; below 2 MB of chip RAM also its mirrors, which have descriptors of their own);
   a plane's rows are looked up only where they reach another page. The pages a line layout shows are listed, so
   that a frame with the same layout reads only their descriptors and does no work per
-  line when none was written. The signatures (312 lines x 8 planes), the page bitmaps and the line records of the frame reuse
-  for scrolling (below) and the lines' CLXDAT keys (below) are in exec memory (MEMF_PUBLIC, 40660 bytes, taken at the start with the copper's buffer; the cartridge has no room for them),
+  line when none was written. The signatures (1024 lines x 8 planes: a programmed beam's lines, MAXLN), the page bitmaps and the line records of the frame reuse
+  for scrolling (below) and the lines' CLXDAT keys (below) are in exec memory (MEMF_PUBLIC, 131,084 bytes, 40,660 when they held 312 lines; taken at the start with the copper's buffer; the cartridge has no room for them),
   and so are the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, rnd_alloc)
-  and its tables (struct rtab, 15,488 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
-  holds, the line's sprite pixels, the ECS super-hires table; MEMF_PUBLIC and cleared, fast RAM first) with the frame
-  CLUT behind them (3,104 bytes; 18,592 in all). Without fast RAM (Memory Options Chip Only) the moves (501 of them,
-  with the line of pixels at their end) take the frame CLUT's place: 27,776 bytes of chip RAM, and no frame CLUT. The
+  and its tables (struct rtab, 19,584 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
+  holds, the line's sprite pixels, the ECS super-hires table, the lines' sprite signatures; MEMF_PUBLIC and cleared,
+  fast RAM first) with the frame CLUT behind them (3,104 bytes; 22,688 in all). Without fast RAM (Memory Options Chip
+  Only) the moves (501 of them, with the line of pixels at their end) take the frame CLUT's place: 31,872 bytes of chip
+  RAM, and no frame CLUT. The
   cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
   "no memory for the renderer's tables") the renderer draws nothing. A new
   layout makes every signature unknown: a written page then draws its lines once. A full redraw takes no
@@ -292,8 +305,11 @@ table", at address 0 as on a 68000.
   HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); a window that reaches outside that range
   widens it to the window's lines. A shorter window is a band at its own lines, the rest of the screen the border
   colour, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
-  lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN) the window fills the
-  height; an interlaced frame is drawn 1:1 and centred when its field lines fit twice (NTSC 400 in 480), else scaled.
+  lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN: a programmed frame) the window is
+  drawn 1:1 and centred when its lines fit the Mac screen's rows (Multiscan's 480 lines on 480 rows; 400 lines on 480:
+  40 rows of border above and below; test beam, tests/ref/beam480 and beam400), else it fills the height; each line is shown on two rows where
+  its pixels are that shape ("3.1 monitor drivers"); an interlaced frame is drawn 1:1 and centred when its field lines fit
+  twice (NTSC 400 in 480), else scaled.
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
   enabled in CLXCON the first shown line sets it; else a line not drawn adds what its pixels gave when last looked
   at (a key of its plane pointers, layout and CLXCON per line, in exec memory), and a line with no such look is
@@ -385,6 +401,109 @@ table", at address 0 as on a 68000.
 - Limits: a handler entered through a frame a program builds by hand for a 68000 (6 bytes, then RTE)
   fails on this CPU as on any 68010 or later; chaining to a value read from vbr_tab, from a handler
   installed through vbr_tab, loops.
+
+### 3.1 monitor drivers
+
+The monitor drivers of the Workbench 3.1 Storage disk (Storage/Monitors), copied to Devs/Monitors, work on the chip set
+display; the suite's test monitors boots each (tests.md). [V40] is the 3.1 source (v40_src); a driver's values are
+those of [V40] workbench/monitors/<driver>.h, put into a MonitorSpec by addmonitor.c InitMonitor. The beam is the one
+the console names ("[vecs] beam: ..."): TOTROWS + 1 lines of TOTCLKS + 1 colour clocks, BEAMCON0 $1B88 (Euro36 $1B80); the
+rate is computed from them with the port's colour clock (cart/vecs.c beam_set), a field's for Super72.
+
+| Driver | Mode | Display ID | Screen | Beam (lines x colour clocks) | Hz | On the Mac screen |
+|---|---|---|---|---|---|---|
+| Multiscan | Productivity | $39024 | 640 x 480 | 506 x 122 | 57.6 | 640 x 480, 1:1 |
+| VGAOnly + Multiscan | Productivity | $39024 | 640 x 480 | 525 x 114 | 59.4 | 640 x 480, 1:1 |
+| DblNTSC | High Res No Flicker | $99004 | 640 x 400 | 478 x 130 | 57.2 | 1:1, 40 rows of border above and below |
+| DblNTSC | High Res (scan-doubled) | $99000 | 640 x 200 | 478 x 130 | 57.2 | each row twice: 400 rows, as above |
+| DblNTSC | Low Res (scan-doubled) | $91000 | 320 x 200 | 478 x 130 | 57.2 | each pixel on 2 x 2: 640 x 400, as above |
+| DblPAL | High Res No Flicker | $A9004 | 640 x 512 | 574 x 130 | 47.7 | 800 x 600: 1:1, centred; 640 x 480: scaled to 480 rows |
+| Euro36 | 36Hz High Res | $79000 | 640 x 200 | 217 x 227 | 72.2 | each line on two rows: 400 rows, as DblNTSC |
+| Euro72 | 72Hz Productivity | $69024 | 640 x 400 | 426 x 122 | 68.4 | 1:1, 40 rows of border above and below |
+| Super72 | Super-High Res Laced | $89024 | 800 x 600 | 328 x 154 | 70.4 | 800 x 600: 1:1; 640 x 480: every second pixel, 400 wide, scaled to 480 rows |
+
+- The AA totals: graphics sets GfxBase->Bugs BUG_ALICE_LHS_PROG when it finds a Lisa ([V40] kickstart/graphics/c/cpwrup.c
+  618), and Multiscan, DblNTSC, DblPAL, Euro72 and Super72 then take 8 colour clocks a line more and fewer lines (AATOTCLKS,
+  AATOTROWS, AAMINROW). Their pictures are whole with them. VGAOnly (vgaonly.c) only clears that bit; the
+  Startup-Sequence runs it before the others, which then take their standard totals (Multiscan 525 x 114). Euro36 has one
+  set of totals and leaves BEAMCON0 bit 3 out with BUG_ALICE_LHS.
+- Pixel shape (vecs.c vecs_render, the line's output and the row mapping): the drivers lay their screens out in super-hires
+  pixels (PIX_RES_X, 35 ns), so under a variable beam a hires pixel is shown on two Mac pixels and a lores one on four when
+  that fits (Multiscan Low Res $39004, 320 wide, and Extra-Low Res $31004, 160 wide, on the 640 of Productivity). A
+  line is shown on two rows when they fit and it is about twice as high as the shown pixels are wide: Euro36 (a hires pixel of
+  22 x 44) and Super72 without interlace (17 x 40; 800 x 300 on 600 rows), worked out from the beam alone, as a 4:3
+  monitor would show it: colour clocks a line x Mac pixels on four super-hires pixels x 5 >= lines x 7.
+- PAL and NTSC are the beams of "The beam" above: PAL changes nothing on a PAL Agnus, NTSC ($19000) gives 263 lines; both
+  pictures fill the Mac screen's height.
+- Scan doubling (AGA FMODE; graphics sets it for these monitors: c/buildvp.c MakeAABplcon): BSCAN2 shows each row of a
+  DOUBLESCAN mode on two lines (vecs.c "AGA": the modulos by line, not by plane). SSCAN2 comes with every mode of
+  Multiscan, DblNTSC, DblPAL and Euro72 (MSF_DOUBLE_SPRITES): SPRxPOS bit 7 is then a sprite's doubling bit and H8 counts
+  for none (sprite.c). Commodore's AA specification states both: p. 3 and 16 the modulus by the beam's and DIWSTRT's V0,
+  shared by both playfields, p. 4 and 28 the sprite's DMA only on lines of SPRxPOS's V0, its SH10 (bit 7, H8 here) the
+  enable and left out of Lisa's comparison, start and stop of one parity; the Alice (8374) specification p. 1 items 6 and 7
+  the same in short. Read as H8 it put the pointer 256 lores pixels to the right, off the screen, and without BSCAN2 a
+  doubled mode showed plane 1 from the wrong rows and no plane 2.
+- The sprites' first line: a programmed vertical blank (BEAMCON0 VARVBEN) ends at VBSTOP, where the sprite DMA reads the
+  first SPRxPOS/SPRxCTL (sprite.c vbe), not at line 25: Euro36's screen starts on line 16, Super72's on line 24, and a
+  pointer at their top was lost.
+- The A2024 (A2024:10Hz $41000, 15Hz $49000; 1024 x 1024 on PAL) stays on the PAL beam: its driver shows a panel of
+  the screen per frame, 6 in turn at 10 Hz, 4 at 15 Hz, two pixels of two bits in the colour bits of each hires pixel, with
+  a control line of one hires plane above ([V40] workbench/monitors/a2024driver.asm _A2024BuildColours, convert_to_hedley,
+  _A2024vbasm), and the A2024 monitor puts them together. The port has no such part: the Mac screen shows the coded panels one
+  after the other.
+
+### The Mac display's own monitor driver
+
+DEVS:Monitors/MacChipset (monitor/macchipset.c, `make macchipset`; `python3 -I monitor/install.py <hdf>` puts it on a volume,
+with `--workbench WxH` the Workbench on its mode of that size; no image gets it by itself) adds modes of the Mac displays'
+sizes to the display database, drawn by the chip set. It is built from the 3.1 sources' way ([V40] workbench/monitors
+addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIGN.md D3). The suite's test macmonitor runs it
+(tests.md).
+
+- The sizes: the running Mac mode's (RTGINFO[3] and [4], cart/vecs.c, when the driver runs in S:Startup-Sequence) and every
+  size of p96/macmodes.h, Mac.card's table, that fits in it: 512 x 384, 640 x 480, 640 x 870, 800 x 600, 832 x 624,
+  1024 x 768, 1152 x 870. A smaller one shows 1:1 in the middle of the Mac screen. Each size is a monitor with its own totals;
+  where no extension runs nothing is added, nor a monitor whose name or number is there already.
+- The modes of a size: 35 ns pixels, not interlaced, 8 planes on AGA, 2 on ECS ("MacChipset:640x480"), and the same with HAM
+  ("MacChipset:640x480 HAM": HAM8; below AGA's 4x fetches not available, DI_AVAIL_NOCHIPS, OpenScreen gives OSERR_NOCHIPS, as
+  both modes on OCS). Display IDs (macchipset.h MC_ID): $4D01 and up for the sizes in the table's order, $4D00 for a Mac
+  display of another size, then $9024, with HAM $9824: 640 x 480 is $4D029024, 1152 x 870 $4D079024. A Picasso96 mode of the
+  Mac's size is faster ("Mac:640x480"): these are for programs that need the chip set.
+- The totals: TOTCLKS = the first fetch's end ($28 with BUG_ALICE_LHS_PROG, $20 on AGA after VGAOnly, $1D on ECS) + the width
+  (640 at least) counted up to the next 64 pixels / 8 + 1; TOTROWS = 25 + the height (Multiscan's first row). At 640 x 480 they
+  are Multiscan's own (121, 505). A fetch cycle brings 64 pixels at 35 ns ([V40] kickstart/graphics/c/buildvp.c
+  CalcDataFetch), and one that would end past the line is cut off: with 800 counted as 800 DDFSTOP would lose the cycle that
+  scrolling needs. In the 25 rows above the display the copper writes 256 colours in two halves and the plane pointers: with
+  the 106 colour clocks a line that 512 pixels need, the display came up a row late. HTOTAL has 8 bits, VTOTAL 11: 1152 x 870
+  needs 185 and 895.
+- VERTB: where the totals at the Amiga's colour clock give a lower rate than the Mac display of that size has (p96/macmodes.h),
+  the beam's time unit is scaled to the Mac display's rate (macchipset.c line_time). The MonitorSpec's BeamCon0 has bit 15 set,
+  which [HRM] hard_c leaves without a use, and its hsync start is the line's time in VIA clocks x 256; graphics writes them into
+  BEAMCON0 and HSSTRT (loadview.c, misc.asm _vbasm), and beam_set takes HSSTRT as the line's time while bit 15 and VARBEAMEN
+  are set. All that counts lines or colour clocks follows: VERTB, VPOSR and VHPOSR, the copper, CIA-B TOD. The CIA timers, CIA-A
+  TOD and Paula keep their time, and every other beam, Multiscan's with the same totals too, is as before. The
+  renderer's wait after VERTB (render_line) keeps the time it has at the Amiga's colour clock, so that programs run as long
+  between two long renders: counted in the shorter lines, montest's pattern took 75 s to draw at 1152 x 870 instead of 56.
+  Measured over 3 s of E-clock in qemu -icount, as computed within 1 %:
+
+| Size | Chip set | Beam (lines x colour clocks) | Own rate Hz | Mac display Hz | VERTB Hz |
+|---|---|---|---|---|---|
+| 512 x 384 | AGA | 410 x 122 | 71.1 | 60.15 | 71.10 |
+| 640 x 480 | AGA | 506 x 122 | 57.6 | 66.67 | 66.67 |
+| 640 x 480 | ECS | 506 x 111 | 63.3 | 66.67 | 66.68 |
+| 640 x 870 | AGA | 896 x 122 | 32.5 | 75.00 | 75.00 |
+| 800 x 600 | AGA | 626 x 146 | 38.9 | 60.32 | 60.32 |
+| 832 x 624 | AGA | 650 x 146 | 37.5 | 74.55 | 74.56 |
+| 1024 x 768 | AGA | 794 x 170 | 26.4 | 74.93 | 74.95 |
+| 1152 x 870 | AGA | 896 x 186 | 21.3 | 75.06 | 75.08 |
+
+- Graphics takes such totals as they are: MakeVPort's result is 0 at every size, DDFSTRT/DDFSTOP $20/$70 at 640, $20/$88 at 800 and
+  $20/$B0 at 1152, DIWSTRT to DIWSTOP the width and the height (the stops' high bits in DIWHIGH), and the Mac screen shows
+  the screen 1:1.
+- A full frame of 1152 x 870 takes the renderer many frames of the beam (370 ms with 256 colours, 645 ms with HAM8 in qemu
+  -icount; tests/ref/speed.txt): programs that redraw the whole screen are slow there. While such renders follow each other the
+  virtual CIAs owe counts (cart/vecs.c cia_owed) and pay them back after, so the E-clock stands back and then runs
+  fast, at either time unit.
 
 ### Line-A sites
 
@@ -573,7 +692,8 @@ other than WHDLoad that set VBR 0 themselves and keep code or their supervisor s
 ### Save states
 
 Under WHDLoad (cart/sav.c; analysis/possibilities.md CN7): a save state of the installed program in a RAM slot, while
-the takeover lasts. Loading a state back is not there yet: the slot is written only.
+the takeover lasts, and the state loaded back, also into the next run of the same program; and in one of four files on
+the Mac's boot disk, from which it loads after a reboot too.
 
 - The memory: when WHDLoad starts (cart/vbr.c rec_cmd_start before dos RunCommand of a command whose name ends in
   "WHDLoad", rec_task_start before exec AddTask of a task so named: its start from Workbench) half of the largest free
@@ -582,31 +702,90 @@ the takeover lasts. Loading a state back is not there yet: the slot is written o
   WHDLoad has not loaded yet: with Preload it then takes the largest free block left as its write cache (WHDLoad
   20.1 Docs/History.txt 273-279: "WHDLoad will then allocate the largest free memory block remaining"), so at the
   takeover nothing is free to take: Turrican 2 with PRELOAD in qemu with 64 MB left 49,152 bytes free in the region
-  above 16 MB. With 64 MB in qemu 26,877,952 bytes are kept. Less than 1 MB free at WHDLoad's start: no save states
+  above 16 MB. With 64 MB in qemu 26,877,952 bytes are kept. The
+  largest block left is then cleared (AllocMem with MEMF_CLEAR, FreeMem): after the Mac ROM free memory holds a
+  pattern ($6DB6DB6D...), after another program its data, and the baseline would have to copy the write cache whole
+  (Turrican 2 from the Mac ROM: "no room for save states: 7808 pages"). Less than 1 MB free at WHDLoad's start: no save states
   for that run.
 - The takeover (cart/vbr.c virt_on: WHDLoad's MOVEC to VBR with 0, rerouted, or the tick that finds VBR 0) takes the
   baseline into the kept memory: every page of exec's memory regions (ExecBase MemList) that no free chunk covers
   whole, chip RAM from address 0 (the vectors and the system's area below the chip region), less the pages that the
   cartridge took from exec for itself (vecs.c exec_alloc: the renderer's tables, the M-bit collector; own_add) and
   the kept memory. A page of zeros is a bit in the baseline, any other page is copied: WHDLoad's write cache is pages
-  of zeros until it caches a file (Turrican 2: 7,796 baseline pages, 474 copied; bench/vbrtest: 284 pages, 149
+  of zeros until it caches a file (Turrican 2: 7,795 baseline pages, 469 copied, from the Mac ROM 7,808 and 998; bench/vbrtest: 284 pages, 149
   copied). Free memory is not kept: WHDLoad allocates the installed program's memory before it takes over, and DOS
   and SCSI are idle while the program runs. The rest of the kept memory is the RAM slot (a page and a table long per
-  page it can hold). The return (MOVEC of another value to VBR) ends both; the next takeover of the same WHDLoad run
-  takes a new baseline. A run list longer than 1024 runs or a baseline larger than the kept memory: "[sav] no room
-  for save states: ..." and no save states for that takeover.
+  page it can hold), 256 KB behind the baseline (SV_SLACK). The return (MOVEC of another value to VBR) ends both, but
+  for a state kept for the next run (below); the next takeover of the same WHDLoad run takes a new baseline. A run list
+  longer than 1024 runs or a baseline larger than the kept memory: "[sav] no room for save states: ..." and no save
+  states for that takeover.
+- The baseline's list of pages is made at the MOVEC, while exec's lists lie where ExecBase says; its pages are copied
+  at the first tick that interrupts the program (sav.c sv_first): WHDLoad loads VBR first and then swaps the system's
+  low chip memory with the program's, so the system's memory in WHDLoad's buffer is the baseline's, not the slot's.
 - Pages written since the takeover: the 68040's M bits through the M-bit collector ("Modified pages" above, user
   MBU_SAV): chip RAM in its region (below 2 MB of chip RAM also the mirrors, each counted for its chip RAM page), the
   fast RAM pages in a region of their own (chip.c mb_xr, its bytes in the baseline block, set from the takeover to
   the return: no memory taken at boot). A page once written stays in the baseline's bitmap: each save holds every
   page written since the takeover, and the baseline the others. Page 0 is in every save: the cartridge writes the
   guarded vectors through its alias $DFA000 (vbr.c vbr_low_w), whose descriptor takes the M bit.
-- The save key: Command-Control-S (cart/adb.c; the S press and its release do not reach the Amiga's keyboard). The
-  next VIA1 tick that interrupted the program saves (cart.S l6_handler after the tick's work, sav.c sav_take): not
-  the cartridge's code ($F00000-$F7FFFF), not a tick nested on the interrupt stack, a format 0 frame; a tick that
-  finds none of that leaves it to the next one, for at most 4000 ticks (about 1 s). Console: "[sav] baseline: <n>
-  pages in <r> runs, <c> copied, at $<baseline>, slot $<slot> for <k> pages" at the takeover, "[sav] saved <k>: <n> pages, <bytes> bytes, PC
-  $<pc>" at a save, "[sav] nothing saved: no WHDLoad takeover going on" outside one.
+- The save key: Command-Control-S, the load key Command-Control-L (cart/adb.c; the S or L press and its release do not
+  reach the Amiga's keyboard). The next VIA1 tick that interrupted the program saves (cart.S l6_handler after the
+  tick's work, sav.c sav_take): not the cartridge's code ($F00000-$F7FFFF), not a tick nested on the interrupt stack, a
+  format 0 frame; a tick that finds none of that leaves it to the next one, for at most 4000 ticks (about 1 s).
+  Console: "[sav] baseline: <n> pages in <r> runs, <c> copied, at $<baseline>, slot $<slot> for <k> pages" after the
+  takeover, "[sav] saved <k>: <n> pages, <bytes> bytes, PC $<pc>" at a save, "[sav] nothing saved: no WHDLoad takeover going on" outside one. More pages written than the slot
+  holds: "[sav] nothing saved: more pages written than the slot holds", and no state to load.
+- A load (sav.c sv_load, at a tick as a save's) puts back, in this order: the pages written since the takeover (the
+  slot's, and from the baseline those first written after the save), but not the cartridge's own exec memory, which
+  shares its first and last page with exec's other blocks (sv_put_back: the M-bit collector's bytes, the renderer's
+  tables), then both CPU caches pushed; the custom and CIA cells through their writable aliases, with SERPER and POTGO
+  through custom_write when they differ (the SCC's rate, the CD32 pad); the state beside the cells, the tables' parts
+  below, so that Paula's channels, the timers, the TODs, the beam and the copper go on from the save; what follows from
+  them (cart/vecs.c sav_follow: the port pins, the drive lines, the copper's moves parsed again with the place reached
+  in them, the programs' interrupt handlers looked at again, the picture drawn whole; the time of the load not
+  counted); the FPU, USP, MSP, CACR, SFC and DFC; the tick's frame on the program's stack and its registers. Console:
+  "[sav] loaded <k>: <n> pages, PC $<pc>", without a state "[sav] nothing loaded: no state saved".
+- Left as it is at a load, being the Mac's side: the sound chip's FIFO (it plays out up to 25 ms of the sound before
+  the load), an ADB transfer under way, the keys, buttons and the mouse as they are held now, the wall clock counts.
+- A record's c2p routine (bootmenu.md "Program records") is taken out of the program's code before a save and a load and
+  found again by the next ticks (cart/vecs.c sav_c2p), so that a state holds the program's own code.
+- The next run: a state saved in the first takeover of a WHDLoad run stays when that run ends ("[sav] the state stays
+  for the next start: <bytes> bytes at $<slot>"): the slot alone stays allocated, the kept memory around it is freed. At
+  the next start of WHDLoad the memory around it is taken again at the same addresses (exec AllocAbs), so WHDLoad's and
+  the program's memory come to lie where they did; the state can be loaded in that run's first takeover when exec's
+  allocated pages are the same runs and the chip set is the same (the key, below) and the new baseline ends below the
+  slot ("[sav] baseline: ..., with the last run's state"). Otherwise it is gone, as it is after a second takeover or a
+  reboot; a save of the new run replaces it. A page the program writes can hold values of the run too (WHDLoad's data:
+  pointers to the system's structures, which lie elsewhere in the next run): when the run ends, each slot page gets 128
+  bytes behind the slot's pages, a bit per long, set where the page differs from the baseline, and the next run's
+  baseline gives the longs without a bit (sav.c sv_each).
+- File slots: Command-Control-Shift-1 to -4 saves into the file "State 1" to "State 4", Command-Control-1 to -4 loads
+  from it (cart/adb.c; the digit's press and release do not reach the Amiga's keyboard). A save goes into the RAM slot
+  first and from there into the file, a load reads the file into the RAM slot and puts that back, so either replaces
+  what the RAM slot held. The file holds the RAM slot's bytes with the 128 bytes a page that a run's end puts behind
+  them, so that a load after a reboot gives the longs the program did not write from the new run's baseline.
+  - The files: mkimage.py makes them (STATES, STATE_BLOCKS: 4 of 5 MB, one extent each, at the end of the HFS volume;
+    a page takes 4,224 bytes of one, so about 1,235 pages fit). sav.c never makes one, lengthens or moves it. An image
+    built before them has none; the install CD's own volume has none either, the disk it installs does.
+  - Written without DOS, from the tick, with the 53C96 directly (cart/scsi.c scsi_raw, blind transfer, a failed command
+    again polled); the program stands still meanwhile. At each use the file is looked up by name in the HFS catalog
+    (cart/floppy/adffile.c fdf_state), since Mac OS may have moved it; its data fork must be one extent and start with
+    'AOSS', and every transfer must lie inside that extent (sv_io). The first block is written without a size first and
+    with it last, so a save that breaks off leaves an empty file, not half a state.
+  - Not saved or not loaded, the file left as it was: "[sav] file <n> not saved: <why>" (or "not loaded"): "no such file
+    in one piece, or the disk is in use" (missing, in more than one extent, not a slot file, or a request holds the SCSI
+    bus), "too large" (the state for the file, or the file's state for the kept memory), "it is empty", "of another program,
+    memory or version" (the key), "not the run's first takeover" (as for the next run, below); the RAM slot has the state
+    of a save all the same. "read error" (a SCSI error or a wrong sum): the RAM slot is empty then. "write error": the
+    file may be empty. Done: "[sav] file <n> saved", "[sav] file <n> read" and then "[sav] loaded". A release build prints
+    none of these.
+  - A state belongs to one build of the cartridge (patched programs hold addresses of its stubs) and one layout of
+    exec's memory: after a change of the cartridge, the RAM, the Startup-Sequence or the program's options the key differs
+    and the load is refused.
+- WHDLoad's return leaves page 0 as the system's again, write protected from the next tick on (cart/chip.c
+  custom_rmode, low_back): WHDLoad's next start is seen by its writes into page 0 on VBR 0. While the page stayed open
+  after a run, the second start of WHDLoad in a session was not seen, the Mac's tick went to WHDLoad's vector $78 and
+  WHDLoad ended in a wait for a display line that never came.
 - Not covered: an OS swap of WHDLoad (its MOVEC back to the system's table and then 0 again: file loads without
   Preload) ends the takeover for the cartridge, so the slot goes and the next MOVEC with 0 takes a new baseline; a
   program on the real VBR 0 (not WHDLoad); the Picasso96 board memory.
@@ -615,15 +794,17 @@ The format (all values big-endian; offsets from the block's start, which is page
 
 - The baseline block: 'AOSB', version 1, size (bytes to the end of its last page), runs, pages, the bitmap's offset,
   the pages' offset, the collector's fast RAM region (first page, pages, its bytes' offset), the zero bitmap's
-  offset, the pages copied, 4 longs reserved (64 bytes); then the runs, a long pair each (first page's address,
-  pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
+  offset, the pages copied, the key (a hash of the runs, the chip set and PAL or NTSC, the sum of the cartridge's code and
+  constants and the addresses of its exec memory), 3 longs reserved (64 bytes);
+  then the runs, a long pair each (first page's address, pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
   in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the
   pages' offset the pages not zero, in run order.
 - The RAM slot: 'AOSS', version 1, size (bytes to the end of the last page it holds), saves since the takeover, the
   VIA1 tick count (diag.h D_TICKS) and the 50 Hz count at this save, the first part's offset, the number of parts,
-  the page table's offset, pages held, the pages' offset (page aligned), pages it can hold, 4 longs reserved (64
-  bytes); then the parts; the page table, a long per page held (its address); the pages, 4 KB each, in the table's
-  order.
+  the page table's offset, pages held, the pages' offset (page aligned), pages it can hold, the baseline's key,
+  in a file the long that makes the longs of size bytes add up to 0, 2 longs reserved (64 bytes); size 0: no whole state; then the parts; the page table, a long per page held (its
+  address); the pages, 4 KB each, in the table's order; in a file (and
+  in a slot kept for the next run) 128 bytes a page behind them, which size counts.
 - A part: id (byte), flags (byte; bit 0: it changes with time alone, as a running timer or the beam), bytes (word),
   the address it was read from in this build (long), then its bytes, padded to a multiple of 4:
 
@@ -633,8 +814,8 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $02 | FPU: FPCR, FPSR, FPIAR, FP0-FP7 (96-bit extended, 12 bytes each), from byte 108 the FSAVE frame (up to 100 bytes, the 68040's busy frame; a first byte 0 is the null frame, the registers then 0) | 212 |
 | $10 | the custom chip cells $DFF000-$DFF1FF: every register as last written (write-only ones included) or set by the port | 512 |
 | $11, $12 | CIA-A and CIA-B registers 0-15, as their cells hold them | 16 each |
-| $20-$25 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented | |
-| $30-$41 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt, age) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, last ICR writes, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder | |
+| $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
+| $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt, age) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, last ICR writes, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
 | $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
 
@@ -654,7 +835,8 @@ its exceptions as on any 68040 (cart/m68k.c).
 - The same frame with a word that reads as format 0 is taken without an exception and leaves the stack
   2 bytes off. The usual way to build it in an interrupt handler (pea d16(pc) / move.w sr,-(sp) and a
   jump: Laser Squad's keyboard interrupt calls its music routine so) is rewritten when the cartridge
-  first enters a program's interrupt handler: a JSR to a stub that pushes a format 0 word first. The
+  first enters a program's interrupt handler in chip RAM (up to the end of chip RAM: 2 MB, or 4 or 8 MB
+  above it; test dmahigh at $40C608): a JSR to a stub that pushes a format 0 word first. The
   console says "68000 interrupt frame built by hand at $...".
 - Vectors at address 0: a 68000 program writes its handlers there. When a program has moved VBR
   (SetPatch or 68040.library on Workbench 3.1: the cartridge then uses that table as the Amiga

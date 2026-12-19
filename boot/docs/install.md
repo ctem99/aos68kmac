@@ -20,7 +20,7 @@ installer=...)` returns the layout; `mkcd.repack()` makes a volume of a system's
 | 2048 | partition map of 2048-byte blocks, entry k at byte 2048 k (up to 15): map, driver (block 64), Apple_HFS, AOS31_Payload, one AOS31_FFS per system |
 | 32768 | the driver at 512-byte block 64 |
 | 131072 | the driver at 2048-byte block 64 |
-| 163840 | Apple_HFS boot volume (4 MB, boot blocks = stage 1), then the payload and the AmigaOS partitions, each on a 2048-byte block |
+| 163840 | Apple_HFS boot volume (4 MB, mkimage.py HFS_BASE: without the save states' slot files, which a CD could not take; boot blocks = stage 1), then the payload and the AmigaOS partitions, each on a 2048-byte block |
 
 - The ROM reads ddSize blocks of sbBlkSize bytes from block ddBlock in the drive's own blocks and drops
   the rest of a larger block (SCSIBoot.a SRead ignores SCSIComplete's phase error, BootItt.c ScRead the
@@ -78,7 +78,8 @@ the systems of the CD on a disk:
   "All data on SCSI ID n (name) is to be erased.", Install|Cancel) and Cancel. Default size: twice the
   files plus 100 MB, in 10 MB steps, for the systems that fit in order.
 - Partitioning: the Mac part (SYS:Install/Mac Boot: driver descriptor map, partition map, driver, HFS
-  boot volume, payload, as mkimage.py builds a boot disk) to blocks 0..; the map grown by one AOS31_FFS
+  boot volume with the save states' slot files (cartridge.md "Save states"), payload, as mkimage.py builds a
+  boot disk: 26 MB, read and written 64 KB at a time) to blocks 0..; the map grown by one AOS31_FFS
   entry per system (named after the system), sbBlkCount set to the disk. The partitions start at the first
   1 MB boundary after the Mac part, each a whole number of MB, all below 4 GB (FFS of Kickstart 3.1 uses
   32-bit byte offsets). AmigaDOS devices of the disk as it was are inhibited first.

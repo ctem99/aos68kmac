@@ -269,7 +269,7 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
 
     # partition starts (512-byte blocks, multiples of 4)
     hfs_start = HFS_AT * 4
-    pay_start = hfs_start + MK.HFS_BLOCKS
+    pay_start = hfs_start + MK.HFS_BASE         # the CD's own volume holds no slot files for save states
     pay, cart_off, ks_off = MK.payload(bytearray(s2), cart, ksd, alloc, hw)
     part, lay = MK.payload_part(pay, menu, pay_start, end_align=ALIGN, hw=hw, mods=mods)
     inst_start = pay_start + lay['blocks']
@@ -300,7 +300,7 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
     total = at
     assert total % 4 == 0
 
-    hfs, rpt = MK.boot_volume(s1, s2, cart_off, lay, b'AmigaOS', hfs_start=hfs_start)
+    hfs, rpt = MK.boot_volume(s1, s2, cart_off, lay, b'AmigaOS', hfs_blocks=MK.HFS_BASE, hfs_start=hfs_start, states=0)
 
     # partition maps
     n2 = 4 + len(allparts)
@@ -308,10 +308,10 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
     ddm = MK.ddm(total, 512, DRV_BLOCK, (len(drv) + B - 1) // B)
     m512 = [MK.pm_entry(1, 3, b'Apple', b'Apple_partition_map', 0x37, 3),
             MK.driver_entry(drv, 3, DRV_BLOCK, 4),
-            MK.pm_entry(hfs_start, MK.HFS_BLOCKS, b'AmigaOS', b'Apple_HFS', 0xB7, 3)]
+            MK.pm_entry(hfs_start, MK.HFS_BASE, b'AmigaOS', b'Apple_HFS', 0xB7, 3)]
     m2048 = [MK.pm_entry(1, MAP_MAX, b'Apple', b'Apple_partition_map', 0x37, n2),
              MK.driver_entry(drv, n2, DRV_BLOCK, 1),
-             MK.pm_entry(HFS_AT, MK.HFS_BLOCKS // 4, b'AmigaOS', b'Apple_HFS', 0xB7, n2),
+             MK.pm_entry(HFS_AT, MK.HFS_BASE // 4, b'AmigaOS', b'Apple_HFS', 0xB7, n2),
              MK.pm_entry(pay_start // 4, lay['blocks'] // 4, b'AmigaOS Boot', b'AOS31_Payload', 0x33, n2)]
     for (k, pname, path, blocks), st in zip(allparts, starts):
         m2048.append(MK.pm_entry(st // 4, blocks // 4, pname.encode('latin-1'), b'AOS31_FFS', 0x33, n2))

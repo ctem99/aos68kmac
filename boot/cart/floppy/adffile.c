@@ -1,7 +1,8 @@
 /* Files on the boot partitions before DOS runs (cart/floppy/fd.h, fdf.h), through macscsi.device
- * without a filesystem: found for the Early Startup Control's file picker (cart/bootmenu/: ADF files
- * for the floppy drives; the search, adfsearch.c, is the menu module's and reads the partitions
- * through this file's fdf_* entries), loaded into a drive's image, written back in place.
+ * without a filesystem: found and loaded into a drive's image by the Early Startup Control's file picker
+ * (cart/bootmenu/: ADF files for the floppy drives; the search and the load, adfsearch.c, are the menu
+ * module's and read the partitions through this file's fdf_* entries), written back in place here; and
+ * the save states' slot files (fdf_state).
  *  - AmigaDOS (OFS or FFS, 512-byte blocks): the first macscsi.device partition of a drive (units 0-6) on
  *    expansion's eb_MountList (the boot partition, DH0:), its root block at (blocks + 1) / 2 (Reserved 2); the
  *    block layout as in the ROM filesystem: hash table longs 6-77, name at +432, hash chain +496,
@@ -15,11 +16,11 @@
  * A loaded file's place is kept with the drive (FFS: header block; HFS: extents), so a modified disk
  * goes back into the same blocks (fdf_writeback): on AmigaDOS only FFS files (OFS data blocks carry
  * headers and sums) and only while DOS does not run (C:Floppy writes through DOS later, the disk's
- * name is its DOS path), on HFS whenever the disk leaves the drive. fdf_blocks() gives a file's
- * blocks for block I/O in place. */
+ * name is its DOS path), on HFS whenever the disk leaves the drive. */
 #include "fd.h"
 
 #define L32(a) (*(volatile u32 *)(a))
+#define W16(a) (*(volatile u16 *)(a))
 #define B8(a)  (*(volatile u8 *)(a))
 #define SYSBASE_ (*(u32 *)4)
 
@@ -43,8 +44,11 @@ static int ieq(const char *a, const u8 *b, int n)             /* a (C string) = 
 /* ---------------- macscsi.device blocks ---------------- */
 static struct scsireq sr;
 static int sr_id = -1;
+int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force);
+static u8 raw;                                                /* fdf_state: at a tick, straight to the 53C96 */
 int fdf_rd(int id, u32 blk, u8 *buf, u32 n)
 {
+	if (raw) return scsi_raw(id, 0, blk, n, buf, 0);
 	if (sr_id != id) {
 		if (sr_id >= 0) scsi_close(&sr);
 		sr_id = -1;
@@ -109,43 +113,14 @@ static int ffs_blocks(u32 key, int (*f)(u32 i, u32 blk, void *arg), void *arg)
 	}
 	return 0;
 }
-struct ffsio { u8 *img; u32 pos; int write; };
-static int ffs_data(u32 i, u32 blk, void *arg)
+struct ffsio { const u8 *img; u32 pos; };
+static int ffs_write(u32 i, u32 blk, void *arg)             /* FFS data blocks (OFS ones carry headers and sums) */
 {
 	struct ffsio *x = arg;
 	(void)i;
-	if ((fp->ffs_dostype & 1) == 0) {                             /* OFS: 488 data bytes behind a header */
-		u32 n, k;
-		if (x->write || fdf_rd(fp->ffs_id, fp->ffs_start + blk, blkbuf, 1)) return -1;
-		n = fdf_be(blkbuf, 3);
-		if (n > 488 || x->pos + n > FD_ADF_SIZE) return -1;
-		for (k = 0; k < n; k++) x->img[x->pos + k] = blkbuf[24 + k];
-		x->pos += n;
-		return 0;
-	}
-	if (x->pos + 512 > FD_ADF_SIZE) return -1;
-	if (x->write ? wr(fp->ffs_id, fp->ffs_start + blk, x->img + x->pos, 1) : fdf_rd(fp->ffs_id, fp->ffs_start + blk, x->img + x->pos, 1)) return -1;
+	if (x->pos + 512 > FD_ADF_SIZE || wr(fp->ffs_id, fp->ffs_start + blk, x->img + x->pos, 1)) return -1;
 	x->pos += 512;
 	return 0;
-}
-/* "DH0:drawer/.../name" of file header key, from the parent links */
-static void ffs_path(u32 key, char *out, int len)
-{
-	static char tmp[FD_NAME_LEN];
-	int t = len - 1, i = 0, k;
-	u32 b = key;
-	tmp[t] = 0;
-	while (b && b != fp->ffs_root && t > 0) {
-		int n;
-		if (fdf_rd(fp->ffs_id, fp->ffs_start + b, blkbuf, 1)) break;
-		n = blkbuf[432];
-		if (b != key && t > 0) tmp[--t] = '/';
-		for (k = n - 1; k >= 0 && t > 0; k--) tmp[--t] = (char)blkbuf[433 + k];
-		b = fdf_be(blkbuf, 125);                                    /* parent */
-	}
-	for (k = 0; fp->ffs_dev[k] && i < len - 2; k++) out[i++] = fp->ffs_dev[k];
-	while (tmp[t] && i < len - 1) out[i++] = tmp[t++];
-	out[i] = 0;
 }
 
 /* ---------------- HFS ---------------- */
@@ -179,29 +154,36 @@ u32 fdf_hfs_sector(const u32 *ext, u32 off, u32 *left)
 	return 0;
 }
 
-/* ---------------- load, write back ---------------- */
-int fdf_blocks(const struct fdfile *f, int (*fn)(u32 i, u32 blk, void *arg), void *arg, int *unit, u32 *start)
+/* sav.c, at a VIA1 tick (IPL 6, no DoIO): the file "State <n>" in the root folder of the HFS partition, looked up in
+ * the catalog (its leaf nodes, as adfsearch.c hfs_leaves) at every use, since Mac OS or C:MacFileSystem may have moved
+ * it: loc[0] its first block on the disk, loc[1] its length in blocks, its first block's contents returned. 0: no such
+ * file, a data fork of more than one extent, the bus in use, or a task between two calls of this file (sr_id), whose
+ * blkbuf stays its own */
+const u8 *fdf_state(u32 n, u32 *loc)
 {
-	int e = -1;
-	if (f->kind == FD_SRC_HFS) {
-		u32 off, k, x[6];
-		for (k = 0; k < 6; k++) x[k] = f->ext[k];
-		if (fdf_hfs_part()) {
-			*unit = fp->hfs_id; *start = fp->hfs_start;
-			for (e = 0, k = 0, off = 0; off < f->size && !e; off += 512) {
-				u32 s = fdf_hfs_sector(x, off, 0);
-				e = s ? fn(k++, s - fp->hfs_start, arg) : -1;       /* past the 3 extents: not done */
+	u32 node, guard = 0, r, s;
+	const u8 *ret = 0;
+	if (sr_id >= 0) return 0;
+	raw = 1;
+	if (fdf_hfs_part() && !fdf_rd(fp->hfs_id, fdf_hfs_sector(fp->hfs_cat, 0, 0), blkbuf, 1))
+		for (node = L32(blkbuf + 24); node && guard++ < 65536; node = L32(blkbuf)) {
+			if (!(s = fdf_hfs_sector(fp->hfs_cat, node * 512, 0)) || fdf_rd(fp->hfs_id, s, blkbuf, 1)) break;
+			for (r = 0; r < W16(blkbuf + 10) && r < 64; r++) {
+				const u8 *k = blkbuf + W16(blkbuf + 510 - 2 * r), *d = k + 1 + k[0];
+				if (k > blkbuf + 400 || L32(k + 2) != 2 || k[6] != 7 || !ieq("State ", k + 7, 6) || k[13] != '0' + n || d[0] != 2) continue;
+				loc[0] = fp->hfs_start + fp->hfs_abst + W16(d + 74) * (fp->hfs_ab / 512);
+				loc[1] = L32(d + 26) / 512;
+				if (loc[1] && W16(d + 76) * fp->hfs_ab >= L32(d + 26) && !fdf_rd(fp->hfs_id, loc[0], blkbuf, 1)) ret = blkbuf;
+				goto out;
 			}
 		}
-	} else if (fdf_ffs_part() && (fp->ffs_dostype & 1)) {
-		*unit = fp->ffs_id; *start = fp->ffs_start;
-		e = ffs_blocks(f->key, fn, arg);
-	}
-	fdf_done();
-	return e;
+out:
+	raw = 0;
+	return ret;
 }
 
-static int hfs_io(const u32 *ext, u8 *img, int write)
+/* ---------------- write back ---------------- */
+static int hfs_write(const u32 *ext, const u8 *img)
 {
 	u32 off = 0, left, s;
 	while (off < FD_ADF_SIZE) {
@@ -210,49 +192,11 @@ static int hfs_io(const u32 *ext, u8 *img, int write)
 		if (!s || !left) return -1;
 		n = left * 512 < FD_ADF_SIZE - off ? left : (FD_ADF_SIZE - off) / 512;
 		if (n > 128) n = 128;
-		if (write ? wr(fp->hfs_id, s, img + off, n) : fdf_rd(fp->hfs_id, s, img + off, n)) return -1;
+		if (wr(fp->hfs_id, s, img + off, n)) return -1;
 		off += n * 512;
 	}
 	return 0;
 }
-static int ff_fill(u8 *b, void *arg)
-{
-	const struct fdfile *f = arg;
-	int e = -1;
-	if (f->size != FD_ADF_SIZE) return -1;
-	if (f->kind == FD_SRC_HFS) {
-		u32 x[6], k;
-		for (k = 0; k < 6; k++) x[k] = f->ext[k];
-		e = fdf_hfs_part() ? hfs_io(x, b, 0) : -1;
-	} else if (fdf_ffs_part()) { struct ffsio x = { b, 0, 0 }; e = ffs_blocks(f->key, ffs_data, &x) || x.pos != FD_ADF_SIZE; }
-	fdf_done();
-	return e;
-}
-static void ff_name(const u8 *b, void *arg, char *out)         /* FFS: the DOS path (C:Floppy writes it back) */
-{
-	const struct fdfile *f = arg;
-	static const char mac[] = "Mac:";
-	int i = 0;
-	const char *p;
-	(void)b;
-	if (f->kind == FD_SRC_FFS && fdf_ffs_part()) { ffs_path(f->key, out, FD_NAME_LEN); fdf_done(); return; }
-	for (p = mac; *p; ) out[i++] = *p++;                      /* HFS: "Mac:" and the drawer it is in */
-	for (p = f->dir; *p; ) out[i++] = *p++;
-	if (f->dir[0]) out[i++] = '/';
-	for (p = f->name; *p && i < FD_NAME_LEN - 1; ) out[i++] = *p++;
-	out[i] = 0;
-}
-int fdf_load(int u, const struct fdfile *f, int wp)
-{
-	u32 loc[3];
-	int e;
-	if (f->kind == FD_SRC_HFS) { loc[0] = ((u32)f->ext[0] << 16) | f->ext[1]; loc[1] = ((u32)f->ext[2] << 16) | f->ext[3]; loc[2] = ((u32)f->ext[4] << 16) | f->ext[5]; }
-	else { loc[0] = f->key; loc[1] = loc[2] = 0; }
-	e = fd_insert_from(u, ff_fill, ff_name, (void *)f, wp, f->kind, 0);
-	if (!e) fd_set_place(u, loc);
-	return e;
-}
-
 /* unit u's modified disk back into the blocks of its file: HFS always, FFS while DOS does not run
  * (exec LibList +378 has no dos.library), its file header checked first */
 int fdf_writeback(int u)
@@ -263,11 +207,11 @@ int fdf_writeback(int u)
 	if (f->src == FD_SRC_FFS && ex(-276, 0, 0, SYSBASE_ + 378, (u32)"dos.library")) return 0;   /* FindName */
 	if (f->src == FD_SRC_HFS) {
 		u32 x[6] = { f->place[0] >> 16, f->place[0] & 0xFFFF, f->place[1] >> 16, f->place[1] & 0xFFFF, f->place[2] >> 16, f->place[2] & 0xFFFF };
-		if (fdf_hfs_part()) e = hfs_io(x, f->adf, 1);
+		if (fdf_hfs_part()) e = hfs_write(x, f->adf);
 	} else if (fdf_ffs_part() && (fp->ffs_dostype & 1) && !fdf_rd(fp->ffs_id, fp->ffs_start + f->place[0], blkbuf, 1) &&
 	           fdf_be(blkbuf, 0) == 2 && fdf_be(blkbuf, 1) == f->place[0] && fdf_be(blkbuf, 127) == 0xFFFFFFFD && fdf_be(blkbuf, 81) == FD_ADF_SIZE) {
-		struct ffsio x = { f->adf, 0, 1 };
-		e = ffs_blocks(f->place[0], ffs_data, &x) || x.pos != FD_ADF_SIZE;
+		struct ffsio x = { f->adf, 0 };
+		e = ffs_blocks(f->place[0], ffs_write, &x) || x.pos != FD_ADF_SIZE;
 	}
 	fdf_done();
 	if (!e) { f->modified = 0; fd_handoff_write(u); }

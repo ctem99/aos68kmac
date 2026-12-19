@@ -202,8 +202,8 @@ static int npatch;
 void m68k_patch_handler(u32 h)
 {
 	u32 p;
-	if (!m68k_on || h < 0x400 || h >= 0x00200000) return;   /* chip RAM programs only */
-	for (p = h; p < h + 256 && npatch < MAXPATCH; p += 2) {
+	if (!m68k_on || h < 0x400 || h >= chip_mask + 2) return;   /* chip RAM programs only (2 MB, or the chip RAM above it) */
+	for (p = h; p < h + 256; p += 2) {
 		u32 t, c = p + 6, s;
 		u16 n;
 		if (W16(p) != 0x487A || W16(p + 4) != 0x40E7) continue;
@@ -211,7 +211,10 @@ void m68k_patch_handler(u32 h)
 		if (!((n == 0x2F38 && W16(c + 4) == 0x4E75) || (n == 0x2F39 && W16(c + 6) == 0x4E75) ||
 		      n == 0x4EF9 || n == 0x4EF8 || n == 0x4EFA || (n & 0xFFF8) == 0x4ED0)) continue;
 		t = p + 2 + (u32)(s32)(s16)W16(p + 2);
-		s = (u32)stubs[npatch++];
+		for (n = 0; n < npatch && (L32((u32)stubs[n] + 6) != t || L32((u32)stubs[n] + 14) != c); n++) ;
+		if (n == MAXPATCH) break;
+		s = (u32)stubs[n];                                /* the same pair again: its stub (a state loaded, sav.c) */
+		if (n == npatch) npatch++;
 		W16(s) = 0x588F; W16(s + 2) = 0x4267;
 		W16(s + 4) = 0x4879; L32(s + 6) = t;
 		W16(s + 10) = 0x40E7;

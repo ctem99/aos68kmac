@@ -2,6 +2,7 @@
 # qemu: 11.1.2 + 9 patches, build d6b3ee27bca3
 # renderer unchanged frames (value, copper and signatures, the parts it changed, nested ticks, caches off, rolling band): taken anew by row "Copper list reuse (CN4)", 2026-12-17
 # renderer idle frames (per mode the unchanged frame, its frame setup, caches off; the redrawn row, the c2p frames): taken anew by row "Idle-frame short-circuit (CN4)", 2026-12-17
+# renderer on a 525-line beam (Renderer, hires 4 colours, 640 x 480 on a 525-line beam, full frame): added by row "Programmable beam: renderer and mapping (CN2)", 2026-12-17 (two runs: 41228, 41224 us)
 Tick cost: 18994 ns per tick
 Tick share: 73 per mille
 Interrupt share: 85 per mille
@@ -19,8 +20,9 @@ BLTAFWM word write, PFLUSHA in every path: 16121 ns per write
 BLTAFWM long write, PFLUSHA in every path: 18636 ns per write
 BLTAFWM MOVEM write, PFLUSHA in every path: 18696 ns per write
 CIA-A DDRB write, PFLUSHA in every path: 12133 ns per write
-Blitter copy, A to D: 3203 ns per word
-Blitter cookie-cut, A, B and C to D: 3819 ns per word
+# blitter copy (80 since CN1) and cookie-cut: taken anew with the blitter in longs (cart/chip.c long_run), 2026-12-19
+Blitter copy, A to D: 80 ns per word
+Blitter cookie-cut, A, B and C to D: 506 ns per word
 Blitter fill, D only: 58 ns per word
 A-line exception with RTE: 94 ns per exception
 PFLUSHA with the table walk after it: 31 ns per flush
@@ -129,11 +131,12 @@ Renderer, lores HAM6, unchanged, frame setup: 109 us per render
 Renderer, lores HAM6, unchanged, line loop: 2832 us per render
 Renderer, lores HAM6, unchanged, after the lines: 14 us per render
 Renderer, lores HAM6, unchanged, nested ticks: 214 us per render
-Renderer, lores HAM6, redrawn row: 323476 ns per row
-Renderer, lores HAM6, full frame: 91610 us per render
-Renderer, lores HAM6, scrolling frame: 21103 us per frame
-Renderer, lores HAM6, scrolling frame, sideways: 152509 us per frame
-Renderer, lores HAM6, scrolling frame, no reuse: 149225 us per frame
+# HAM (redrawn row, full and scrolling frames): taken anew with the HAM tables (cart/vecs.c ham_tab), 2026-12-19
+Renderer, lores HAM6, redrawn row: 165113 ns per row
+Renderer, lores HAM6, full frame: 46899 us per render
+Renderer, lores HAM6, scrolling frame: 15612 us per frame
+Renderer, lores HAM6, scrolling frame, sideways: 62905 us per frame
+Renderer, lores HAM6, scrolling frame, no reuse: 60438 us per frame
 Renderer, lores HAM6, scrolling frame, rows unlike a full redraw: 0 rows
 Renderer, hires HAM8, unchanged: 361 us per render
 Renderer, hires HAM8, copper and signatures: 137 us per render
@@ -145,11 +148,11 @@ Renderer, hires HAM8, unchanged, frame setup: 231 us per render
 Renderer, hires HAM8, unchanged, line loop: 3522 us per render
 Renderer, hires HAM8, unchanged, after the lines: 14 us per render
 Renderer, hires HAM8, unchanged, nested ticks: 268 us per render
-Renderer, hires HAM8, redrawn row: 528888 ns per row
-Renderer, hires HAM8, full frame: 137594 us per render
-Renderer, hires HAM8, scrolling frame: 31092 us per frame
-Renderer, hires HAM8, scrolling frame, sideways: 257495 us per frame
-Renderer, hires HAM8, scrolling frame, no reuse: 254042 us per frame
+Renderer, hires HAM8, redrawn row: 225953 ns per row
+Renderer, hires HAM8, full frame: 58998 us per render
+Renderer, hires HAM8, scrolling frame: 21931 us per frame
+Renderer, hires HAM8, scrolling frame, sideways: 111744 us per frame
+Renderer, hires HAM8, scrolling frame, no reuse: 109280 us per frame
 Renderer, hires HAM8, scrolling frame, rows unlike a full redraw: 0 rows
 Renderer, lores EHB, unchanged: 222 us per render
 Renderer, lores EHB, copper and signatures: 135 us per render
@@ -181,6 +184,14 @@ Renderer, lores 32 colours with a copper gradient, redrawn row: 170416 ns per ro
 Renderer, lores 32 colours with a copper gradient, full frame: 42786 us per render
 Renderer, lores 256 colours, c2p frame: 27629 us per render
 Renderer, lores 256 colours, c2p frame, shortcut: 18040 us per render
+Renderer, hires 4 colours, 640 x 480 on a 525-line beam, full frame: 41228 us per render
+# renderer in the Mac display's own modes on 1152x870 (SPEED MACMODE, a boot of its own): added by row "Mac monitor driver, all Mac modes (CN15)", 2026-12-19
+Renderer, MacChipset 1152 x 870, 256 colours, unchanged: 1621 us per render
+Renderer, MacChipset 1152 x 870, 256 colours, redrawn row: 420088 ns per row
+Renderer, MacChipset 1152 x 870, 256 colours, full frame: 369688 us per render
+Renderer, MacChipset 1152 x 870, HAM8, unchanged: 1474 us per render
+Renderer, MacChipset 1152 x 870, HAM8, redrawn row: 739580 ns per row
+Renderer, MacChipset 1152 x 870, HAM8, full frame: 645468 us per render
 c2p call, lores 256 colours, program: 17721 us
 c2p call, lores 256 colours, shortcut: 899 us
 Mac.card fill 256 x 256: 826 us per operation
