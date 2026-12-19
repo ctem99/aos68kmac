@@ -19,7 +19,7 @@ sys.path.insert(0, HERE)
 import amivol
 
 TAB = '\t'
-MOST = 24                      # amiga/installer.c MAXEX
+MOST = 32                      # amiga/extras.c MAXEXTRA
 # the extras as the installer's page Compatibility shows them: by group, in this order (the file Extra's lines Group and
 # Level); network: recommended where the SCSI bus has the BlueSCSI's network device, else optional
 GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('Monitor', 'essential'))),
@@ -180,7 +180,7 @@ def drawers(build, amiga, template):
         info = [('Title', title), ('Text', text)] + group[key] + [('Size', str((size + 1) // 2))] + lines
         out[at + 'Extra'] = (''.join(TAB.join(l) + '\n' for l in info).encode('latin-1'), 0)
         keys.append(key)
-    if len(keys) > MOST: raise amivol.VolError('%d extras, and the installer\'s window has room for %d' % (len(keys), MOST))
+    if len(keys) > MOST: raise amivol.VolError('%d extras, and InstallExtras has room for %d' % (len(keys), MOST))
     out['Extras/List'] = (''.join(k + '\n' for k in keys).encode('latin-1'), 0)
     with open(os.path.join(build, 'InstallExtras'), 'rb') as f: out['InstallExtras'] = (f.read(), 0)
     return out, empty

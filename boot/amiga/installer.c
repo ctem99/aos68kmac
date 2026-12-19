@@ -19,7 +19,7 @@
  *   Workbench partition of each drive);
  *   TO: a Workbench partition that gets the extras, nothing partitioned or formatted; RESTART: ColdReboot when done
  *   and nothing is missing. Return code 0, 10 (extras not installed, named in the output), 20.
- * Extras: the command Install/InstallExtras (extras.c) describes them for a system (LIST) and puts them on it. What an
+ * Extras: the command Install/InstallExtras (extras.c) describes them for a partition (LIST) and puts them on it. What an
  * extra is, when it counts as installed and what it needs is told by LIST's lines only.
  * Partitions: from the first 1 MB boundary after the Mac part, each a whole number of MB, all below 4 GB
  * (FFS of Kickstart 3.1 addresses bytes with 32 bits). The source partitions are found among the
@@ -65,7 +65,7 @@ enum {
 	S_P_FULL, S_P_NOLIST, S_ALLSYS, S_STAR, S_SOME, S_IN, S_NEEDS, S_ALWAYS, S_UNDER, S_NODISKS, S_X_START1, S_X_START2,
 	S_X_DISKS1, S_X_DISKS2, S_X_PARTS1, S_X_PARTS2, S_X_PARTS3, S_X_PARTS4, S_X_COMP1, S_X_COMP2, S_X_COMP3, S_X_SUM1,
 	S_X_KEYS, S_T_KEEP, S_T_ERASE, S_T_SYS, S_T_EMPTY, S_T_ALLX, S_T_RECX, S_T_ESSX, S_T_SOMEX, S_T_WITHOUT, S_T_ONLY,
-	S_T_KEPT, S_T_DISK, S_W_STEP, S_W_PERCENT, S_W_FULL, S_W_NOW, S_W_IN, S_W_LACKS, S_PART, S_FORMAT, S_COPY, S_READING,
+	S_T_KEPT, S_T_DISK, S_W_STEP, S_W_PERCENT, S_W_FULL, S_W_NOW, S_W_IN, S_W_MADE, S_W_LACKS, S_PART, S_FORMAT, S_COPY, S_READING,
 	S_ADDING, S_DONE, S_NOT, S_R_NODISK, S_R_NOSYS, S_R_TOOBIG, S_R_MACBOOT, S_R_SYSTEMS, S_R_WRITE, S_R_MOUNT,
 	S_R_FORMAT, S_R_COPY, S_R_SOURCE, S_R_LIBS, S_R_MEM, S_R_ARGS, S_R_SMALL, S_R_EXTRAS, S_R_NOEXTRA, S_R_FULL,
 	S_R_VOLUME, S_E_X, S_E_XOF, S_E_ADDED, S_E_ADDEDOF, S_E_EMPTY, S_E_WHY, S_E_NOTREACHED, S_E_NOTHING, S_E_BOOT,
@@ -183,7 +183,8 @@ static const char *const str[S_COUNT] = {
 	[S_W_FULL] = "100 %",
 	[S_W_NOW] = "being installed",
 	[S_W_IN] = "installed",
-	[S_W_LACKS] = "installed, %ld additions not",
+	[S_W_MADE] = "formatted",
+	[S_W_LACKS] = "installed, additions missing: %ld",
 	[S_PART] = "Partitioning the hard drive with ID %ld",
 	[S_FORMAT] = "Formatting %s",
 	[S_COPY] = "Copying %s",
@@ -913,7 +914,7 @@ static int read_states(const char *dev, const char *title, struct states *st)
 	return 0;
 }
 
-/* KB that the chosen extras add to a system; of all that are chosen */
+/* KB that the chosen extras add to a partition; of all that are chosen */
 static u32 kb_of(set m) { u32 kb = 0; int i; for (i = 0; i < nex; i++) if (m >> i & 1) kb += ex[i].kb; return kb; }
 static u32 extras_kb(const struct states *st) { return kb_of(st->on & ~st->in); }
 
@@ -987,19 +988,25 @@ enum { K_AMIGA };                        /* kinds of partitions: AOS31_FFS */
 #define MAXPART (7 * 63)                 /* the partition maps of seven drives */
 #define EMPTY_MB 2                       /* the smallest Work partition */
 struct part {
-	int disk, kind, sys;             /* the disk (dk), the system (sy) or -1 */
-	int named, starts;               /* the user gave the name; this system is to start */
+	int disk, kind, sys;             /* the disk (dk), the release (sy) or -1 */
+	int named, starts;               /* the user gave the name; this is the boot partition */
 	u32 mb;
 	char name[32];
-	struct states st;                /* what is put on this system */
+	struct states st;                /* what is put on it */
 };
 static struct part *pt;                  /* [MAXPART] */
 static int npart;
 
-static const char *part_title(const struct part *p) { return p->sys >= 0 ? sy[p->sys].title : p->name; }
+/* a partition in the messages: its release, or its own name where more than one gets that release */
+static const char *part_title(const struct part *p)
+{
+	int k;
+	for (k = 0; k < npart; k++) if (&pt[k] != p && pt[k].sys == p->sys) return p->name;
+	return p->sys >= 0 ? sy[p->sys].title : p->name;
+}
 
-/* MB of a system on its partition with the chosen extras; the smallest partition that takes it: 1 % for the bitmap and
- * the extension blocks of large files, 2 MB for what the extras replace until it is deleted and for the system's work */
+/* MB of a release on its partition with the chosen extras; the smallest partition that takes it: 1 % for the bitmap and
+ * the extension blocks of large files, 2 MB for what the extras replace until it is deleted and for what AmigaOS writes */
 static u32 need_mb(const struct part *p) { return p->sys < 0 ? 0 : (2 * (sy[p->sys].kb + extras_kb(&p->st)) + 2047) / 2048; }
 static u32 smallest_mb(const struct part *p) { u32 n = need_mb(p); return p->sys < 0 ? EMPTY_MB : n + n / 100 + 2; }
 /* default: twice the files plus 100 MB, in 10 MB steps; a Work partition as it is */
@@ -1024,8 +1031,8 @@ static int first_on(int d) { int k; for (k = 0; k < npart; k++) if (pt[k].disk =
 /* a disk's partition map and the list have room for one more */
 static int room_for_one(int d) { return npart < MAXPART && count_on(d) + (int)macboot_nmap < 63; }
 
-/* ord[0..n): the volumes of a disk in the order of their partitions, the one from which the disk starts first: the system that is
- * to start, or else the disk's first system; then the others as in the list */
+/* ord[0..n): the volumes of a disk in the order of their partitions, the one from which the disk starts first: the boot
+ * partition, or else the disk's first Workbench partition; then the others as in the list */
 static int ord[MAXPART];
 static int order(int d, int *to)
 {
@@ -1035,7 +1042,7 @@ static int order(int d, int *to)
 	for (k = 0; k < npart; k++) if (pt[k].disk == d && k != f) to[n++] = k;
 	return n;
 }
-/* one of the systems is to start, when there is one: returns it */
+/* one of the Workbench partitions is the boot partition, when there is one: returns it */
 static int starter(void)
 {
 	int k, f = -1;
@@ -1286,8 +1293,8 @@ static void scan_volumes(void)
 /* KB that a volume needs free for its chosen extras: with extension blocks and drawers */
 static u32 vol_need(const struct vol *v) { u32 kb = extras_kb(&v->st); return kb ? kb + kb / 50 + 16 : 0; }
 
-/* the file .backdrop of a system copied to dev (the icons that its Workbench shows outside their windows), which has another
- * name on the CD, so that the install system's Workbench does not show them; a system without one is as it should be */
+/* the file .backdrop of a release copied to dev (the icons that its Workbench shows outside their windows), which has another
+ * name on the CD, so that the install system's Workbench does not show them; a release without one is as it should be */
 static int put_backdrop(const char *dev)
 {
 	char from[32], to[24];
@@ -1324,7 +1331,7 @@ static int same_disk(const struct disk *d)
 	return !DoIO(io) && g.dg_DeviceType == 0 && g.dg_SectorSize == 512 && g.dg_TotalSectors == d->blocks;
 }
 
-/* a volume made on its partition at block at: formatted, and its system with what is chosen for it */
+/* a volume made on its partition at block at: formatted, and its release with what is chosen for it */
 static int make_volume(int o, u32 at)
 {
 	static char cmd[64], colon[12], name[8];
@@ -1400,7 +1407,7 @@ static int install(void)
 	return 0;
 }
 
-/* the chosen extras on a system that is on a disk */
+/* the chosen extras on a Workbench partition that is there */
 static int install_extras(struct vol *v)
 {
 	lacking = 0; written = 0; work.n = work.at = 1; work.in = work.miss[0] = 0;
@@ -1419,7 +1426,7 @@ static int install_extras(struct vol *v)
 	return 0;
 }
 
-/* a system's extras as they can be had from the CD (sy[k].st): 0, or -1 with the reason */
+/* a release's extras as they can be had from the CD (sy[k].st): 0, or -1 with the reason */
 static int read_system(int k)
 {
 	if (!find_dev(sy[k].start, cdmask, sy[k].dev)) return fail(k, S_R_SOURCE);
@@ -1442,7 +1449,7 @@ static struct TextAttr topaz8 = { (STRPTR)"topaz.font", 8, 0, 0 }, *attr = &topa
 static struct TextFont *font;
 static int fh, lh, bh;                      /* heights: the font, a line of a list, a button */
 static int ix, iy, iw, ih;                  /* the window's inside */
-static int page = P_TEXT, way, curd = -1, curv = -1;     /* the page, the way, the disk shown, the system on a disk */
+static int page = P_TEXT, way, curd = -1, curv = -1;     /* the page, the way, the disk shown, the Workbench partition that is there */
 static u32 fillpen = 3, filltext = 1, shinepen = 2, textpen = 1, highpen = 2;
 static int problem;                         /* Proceed can not be used */
 
@@ -1538,16 +1545,24 @@ static void the_row(struct list *l, int i, struct row *r)
 	r->mark = r->ghost = r->head = r->indent = 0; r->left[0] = r->right[0] = 0;
 	l->row(i, r);
 }
-static void draw_mark(int x, int y, const struct row *r, u32 pen)
+/* an ellipse of w x h pixels, filled; w, h below 200 */
+static void disc(int x, int y, int w, int h, u32 pen)
+{
+	int j, n;
+	for (j = 0; j < h; j++) {
+		int dy = (2 * j + 1 - h) * w, most = w * h;
+		for (n = 0; 2 * n < w - 1; n++) { int dx = (2 * n + 1 - w) * h; if ((u32)(dx * dx) / 4 + (u32)(dy * dy) / 4 <= (u32)(most * most) / 4) break; }
+		fill(x + n, y + j, x + w - 1 - n, y + j, pen);
+	}
+}
+static void draw_mark(int x, int y, const struct row *r, u32 pen, u32 back)
 {
 	int w = fh + 2, b = y + fh - 1, k;
 	if (r->mark == M_NONE || r->mark == M_PLACE) return;
 	if (r->mark == M_RADIO || r->mark == M_RADIOED) {
-		fill(x + 2, y, x + w - 3, y, pen); fill(x + 2, b, x + w - 3, b, pen);
-		fill(x, y + 2, x, b - 2, pen); fill(x + w - 1, y + 2, x + w - 1, b - 2, pen);
-		fill(x + 1, y + 1, x + 1, y + 1, pen); fill(x + w - 2, y + 1, x + w - 2, y + 1, pen);
-		fill(x + 1, b - 1, x + 1, b - 1, pen); fill(x + w - 2, b - 1, x + w - 2, b - 1, pen);
-		if (r->mark == M_RADIOED) fill(x + 3, y + 2, x + w - 4, b - 2, pen);
+		disc(x, y, w, fh, pen);
+		disc(x + 1, y + 1, w - 2, fh - 2, back);
+		if (r->mark == M_RADIOED) disc(x + 3, y + 2, w - 6, fh - 4, pen);
 		return;
 	}
 	box(x, y, x + w - 1, b, pen);
@@ -1569,19 +1584,20 @@ static void draw_list(int which, int whole)
 	for (v = 0; v < l->rows; v++) {
 		static UWORD shade[2] = { 0x8888, 0x2222 };
 		int i = l->top + v, x0 = l->x + 2, x1 = l->x + l->w - 3, y = l->y + 2 + v * lh, x, w, on = i == l->sel && l->sel >= 0, full = on && which == focus;
+		int next = l->sel >= 0 && i + 1 == l->sel && which != focus;      /* the frame of the next line is in this one's last row */
 		u32 h = 5, pen = full ? filltext : textpen;
 		if (i < l->n) {
 			the_row(l, i, &r);
-			h = hash(hash(h * 8 + (u32)r.mark, r.left) * 4 + (u32)r.ghost * 2 + (u32)r.head, r.right) * 4 + (u32)on * 2 + (u32)full;
+			h = hash(hash(h * 8 + (u32)r.mark, r.left) * 4 + (u32)r.ghost * 2 + (u32)r.head, r.right) * 8 + (u32)next * 4 + (u32)on * 2 + (u32)full;
 		}
 		if (!whole && h == l->drawn[v]) continue;
 		l->drawn[v] = h;
 		fill(x0, y, x1, y + lh - 1, full ? fillpen : 0);
+		if (!v) fill(x0, y - 1, x1, y - 1, 0);
 		if (i >= l->n) continue;
-		if (on && !full) box(x0, y, x1, y + lh - 1, textpen);
 		x = x0 + 4 + r.indent * MARK_W;
 		if (r.head && !full) pen = highpen;
-		draw_mark(x, y, &r, pen);
+		draw_mark(x, y, &r, pen, full ? fillpen : 0);
 		if (r.mark) x += MARK_W;
 		w = tw(r.right);
 		if (w) draw_text(x1 - 3 - w, y, w, r.right, pen);
@@ -1594,6 +1610,8 @@ static void draw_list(int which, int whole)
 			rp->AreaPtrn = 0; rp->AreaPtSz = 0; SetDrMd(rp, 1);
 		}
 	}
+	v = l->sel - l->top;                     /* the selected line of the list without the keys: a frame around its text */
+	if (which != focus && l->sel >= 0 && l->sel < l->n && v >= 0 && v < l->rows) box(l->x + 2, l->y + 1 + v * lh, l->x + l->w - 3, l->y + 1 + (v + 1) * lh, textpen);
 	SetAPen(win->RPort, textpen);
 }
 /* the list with another number of lines, or its selected line brought into view */
@@ -1825,7 +1843,7 @@ static void show_status_win(void)
 }
 
 /* ---- the lines of the lists */
-/* what is to be done: install on disks, or one of the systems on the disks */
+/* what is to be done: install on disks, or one of the Workbench partitions on them */
 static void row_start(int i, struct row *r)
 {
 	if (i == 0) { r->mark = way == WAY_DISK ? M_RADIOED : M_RADIO; scpy(r->left, str[S_WAY_DISK], sizeof r->left); return; }
@@ -1938,7 +1956,7 @@ static void make_vis(void)
 		vis[nvis++] = (s8)next;
 	}
 }
-/* how many of the systems shown have the extra chosen, and have it ghosted */
+/* how many of the partitions shown have the extra chosen, and have it ghosted */
 static int col_first(void) { return col_at < 0 ? 0 : col_at; }
 static int col_end(void) { return col_at < 0 ? ncol : col_at + 1; }
 static void row_extra(int v, struct row *r)
@@ -1969,7 +1987,7 @@ static void row_work(int o, struct row *r)
 {
 	u32 a[1] = { work.miss[o] };
 	if (way == WAY_DISK) part_name(ord[o], r->left, sizeof r->left); else scpy(r->left, vo[curv].name, sizeof r->left);
-	if (o < work.in) fmt(r->right, str[work.miss[o] ? S_W_LACKS : S_W_IN], a);
+	if (o < work.in) fmt(r->right, str[work.miss[o] ? S_W_LACKS : way == WAY_DISK && pt[ord[o]].sys < 0 ? S_W_MADE : S_W_IN], a);
 	else if (o + 1 == work.at) scpy(r->right, str[S_W_NOW], sizeof r->right);
 }
 

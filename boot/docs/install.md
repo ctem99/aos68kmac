@@ -92,20 +92,20 @@ on a system. extras.py fills the drawers (mkcd.py install_extras) by running the
 instead of a volume, so files, entries and texts have one source; `extras.py <hdf> [--template <Workbench 3.1 hdf>]` puts
 both on any volume image.
 
-| Drawer | Extra | KB | Writes | Host script |
-|---|---|---|---|---|
-| Graphics | Picasso96 2.0 with Mac.card | 360 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
-| MacMonitor | the chip set's monitor driver for the Mac displays | 9 | DEVS:Monitors/MacChipset | monitor/install.py |
-| Tools | ShutDown, Floppy, LoadRecords | 66 | C:, SYS:Shut Down, SYS:Tools/Floppy; a line in S:Startup-Sequence | amiga/install.py |
-| HWProbe | hardware probe | 340 | C:HWProbe; a line in S:User-Startup | bench/hwprobe/install.py |
-| CDFiles | CD-ROM and Mac volumes | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
-| DiskImages | diskimage.device 52.35; needs CDFiles | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
-| CD32 | cd.device, freeanim.library, cdtest | 23 | DEVS:, LIBS:, C: | cd32/install.py |
-| Network | the SANA-II driver for the BlueSCSI's Wi-Fi | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
-| AmiTCP | AmiTCP/IP 3.0b2; needs Network | 1372 | SYS:AmiTCP, LIBS:usergroup.library, DEVS:netinfo.device; a block in S:User-Startup | net/install.py install_amitcp |
-| MIDI | camd.library 40.5, DEVS:Midi/macmidi | 69 | LIBS:, DEVS:Midi | amiga/midi_install.py |
-| Printer | ImageWriter II on the modem port | 10 | DEVS:Printers/ImagewriterII, ENVARC:Sys/printer.prefs | amiga/printer_prefs.py |
-| WHDLoad | WHDLoad's options (cartridge.md "WHDLoad") | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
+| Drawer | Title in the installer | Group, level | KB | Writes | Host script |
+|---|---|---|---|---|---|
+| Graphics | Mac Graphics (Picasso96): Picasso96 2.0 with Mac.card | Workbench, recommended | 360 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
+| Monitor | Mac Monitor Sizes: the chip set's monitor driver for the Mac displays | Essentials, essential | 9 | DEVS:Monitors/MacChipset | monitor/install.py |
+| Tools | Mac Tools: ShutDown, Floppy, LoadRecords | Essentials, essential | 66 | C:, SYS:Shut Down, SYS:Tools/Floppy; a line in S:Startup-Sequence | amiga/install.py |
+| HWProbe | Hardware Check | Workbench, recommended | 340 | C:HWProbe; a line in S:User-Startup | bench/hwprobe/install.py |
+| MacDisks | CD-ROM and Mac Volumes | Essentials, essential | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
+| DiskImages | Disk Image Files: diskimage.device 52.35; needs MacDisks | Workbench, recommended | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
+| CD32 | CD32 Disc Support: cd.device, freeanim.library, cdtest | Software, optional | 23 | DEVS:, LIBS:, C: | cd32/install.py |
+| WiFi | BlueSCSI Wi-Fi: its SANA-II driver | Connections, network | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
+| AmiTCP | Internet (AmiTCP): AmiTCP/IP 3.0b2; needs WiFi, over it in the window | Connections, optional | 1373 | SYS:AmiTCP, LIBS:usergroup.library, DEVS:netinfo.device; a block in S:User-Startup | net/install.py install_amitcp |
+| MIDI | Mac MIDI Ports: camd.library 40.5, DEVS:Midi/macmidi | Connections, optional | 69 | LIBS:, DEVS:Midi | amiga/midi_install.py |
+| Printer | ImageWriter II on the modem port | Connections, optional | 10 | DEVS:Printers/ImagewriterII, ENVARC:Sys/printer.prefs | amiga/printer_prefs.py |
+| WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
 
 All twelve go on all four systems. WHDLoad itself is not among them.
 
@@ -126,6 +126,9 @@ Extra describes the extra first:
 |---|---|
 | `Title` *text* | its name for the user |
 | `Text` *text* | one sentence on what it is for |
+| `Group` *name* *place* | the heading it stands under in the installer, and its place among all extras there (extras.py GROUPS) |
+| `Level` *level* | `essential`: always installed by the installer; `recommended`: chosen at the start; `optional`: not; `network`: recommended where the SCSI bus shows a DaynaPORT (the BlueSCSI's Wi-Fi), else optional |
+| `Over` *text* *name*... | it stands over these extras in the installer: to be chosen only with one of them, chosen with the first of them, and the user can take it off; *text* is shown on a partition that gets one of them without it |
 | `Size` *n* | KB it takes on an FFS volume of 512-byte blocks (data and file headers) |
 | `Mark` *path* | the extra counts as installed on a system that has this file |
 | `Needs` *name* | another extra that has to be on the system (its Mark), or be installed in the same call |
@@ -157,15 +160,16 @@ dos.library 37 and takes a stack of its own. No requester opens: a full or missi
 target need not be the running system. Extras are named as in List, in any case; they are installed in List's order,
 whatever the order of the arguments, so one that another needs comes first.
 
-LIST changes nothing and writes one line per extra, its fields separated by TABs: name, state, KB, title, text, the name of
-the extra it needs (empty: none). State is `installed` (Mark is there), `open` (an Unless applies: not to be chosen at the
-start, the fifth field is the reason instead of the text) or `chosen`. The installer knows the extras from these lines only.
+LIST changes nothing and writes one line per extra, twelve fields separated by TABs: name, state, KB, title, text, the name of
+the extra it needs, place, group, level, the names of those it is over (divided by commas), the text of Over, the reason of
+`open`; what does not apply is empty. State is `installed` (Mark is there), `open` (an Unless applies: not to be chosen at
+the start) or `absent`. The installer knows the extras from these lines only.
 
 An install writes one line per extra:
 
     Installed: <title>
     No change: <title>                     everything was as wanted already
-    Not installed: <title> (<reason>)      "<path>: <AmigaDOS error text>", or "<title> is not on the system" for Needs
+    Not installed: <title> (<reason>)      "<path>: <AmigaDOS error text>", or "<title> is not on the partition" for Needs
 
 and before them `Put back: the files of a run that was interrupted` when that was so.
 
@@ -188,36 +192,48 @@ systems with all of them booted.
 
 ## Installer
 
-Install (amiga/installer.c, `make installer`; on the CD SYS:Install/Install, started from WBStartup) puts
-the systems of the CD on a disk:
+Install (amiga/installer.c, `make installer`; on the CD SYS:Install/Install, started from WBStartup) partitions hard drives and puts
+the releases of Workbench of the CD on them, each with its own extras (called additions in the window, whose words are those of
+Commodore's HDSetup and HDToolBox: LANGUAGE.md LR-07). The window goes page by page; Proceed, Back, Help... and Abort Install are on each,
+and nothing is written before Proceed With Install on the last one.
 
-- Window "Install": Install: the way, Systems on a disk or Extras on a system. Systems on a disk has Disk: the disks of
-  macscsi.device units 0-6 with 512-byte blocks (SCSI ID, INQUIRY name, size); a checkbox per system with Size (MB): and
-  its files; Extras: how many are chosen and their KB, with Extras... for the choice; Free:; Status:; Install... (requester
-  "All data on SCSI ID n (name) is to be erased.", Install|Cancel) and Cancel. Default size: twice the files plus 100 MB, in
-  10 MB steps, for the systems that fit in order.
-- Window "Extras" (Extras...): a checkbox per extra with its KB and "installed" where every chosen system has it already; two
-  lines on what the last one touched is for and what it needs; Use, All, None, Cancel. All are chosen at the start but those
-  whose Unless applies to one of the chosen systems ("The drawers" above); the lines then show the reason. An extra that is
-  chosen brings the one it needs, one taken off the choice takes those with it that need it. The choice goes on every system
-  installed in that run, and stays when other systems are chosen.
-- The chosen extras that a system does not have count in its files, in the default size and in the smallest size: files and
-  extras plus 1 % plus 2 MB. A smaller one is refused before anything is written: `Not installed: <system> (Size below <n> MB)`.
-  What a system on the CD has already is found by InstallExtras' LIST on its partition there.
-- After a system is copied, InstallExtras puts the chosen extras on it. One that fails leaves the system installed; the last
-  requester names it behind its system: `<system>, not installed: <extra>, <extra> (<reason of the first>)`.
-- Extras on a system: the list holds the AmigaDOS volumes of the disks that have S/Startup-Sequence (device, volume name,
-  SCSI ID, size), not those of the CD. Nothing is partitioned or formatted; the chosen extras are put on the one selected,
-  also those that are installed already, which brings WHDLoad's settings to games installed since. Chosen extras that
-  its free room does not take are refused: `Not installed: <volume> (<n> KB free, <n> KB needed)`. The last requester has
-  Restart and Continue, which goes back to the window.
+- Install: "Install Workbench on one or more hard drives", or "Add Compatibility to a Workbench partition", one of the AmigaDOS volumes
+  with S/Startup-Sequence on the hard drives (not those of the CD). The second way partitions and formats nothing and goes to
+  Compatibility with that partition alone; extras that are there already are put on again, which brings WHDLoad's settings to
+  programs installed since.
+- Hard Drives: the disks of macscsi.device units 0-6 with 512-byte blocks: SCSI ID, what is on it (its mounted AmigaDOS
+  volumes, its Mac volumes, "Unused", or what its first blocks show; nothing is written to find out), INQUIRY name, size. Those
+  marked are partitioned anew, all others are kept: never written to. At the start the first unused one is marked, else the first one.
+- Partitions: the proposal is Commodore's, a Workbench partition with the CD's first release and Work on the rest; a further drive
+  gets Work. A bar shows the drive of the selected partition: the Mac part, its partitions (number, name, size, the part in use), what is
+  unused, what lies above 4 GB; a partition's right edge can be dragged, in whole MB, and what is unused gives or takes. The list has every partition of all
+  drives with a number that it keeps on all pages; the list beside it sets the Contents of the selected one: Work (empty, for data) or a release of
+  the CD, as often as wanted. New Partition, Delete Partition, Use Entire Drive (equal parts), Name, Size. A size
+  that is too small or too large is told in its line and below, and Fit Sizes corrects it. The mark in the list is the boot partition: it becomes
+  the first one of its drive. With several drives that have a Workbench partition the page names the one that is to be the Mac's startup disk.
+- Sizes: a Workbench partition gets twice its files plus 100 MB, in 10 MB steps, at least its files and extras plus 1 % plus 2 MB; Work
+  at least 2 MB. What a release on the CD has already is found by InstallExtras' LIST on its partition there.
+- Compatibility: on the left the Workbench partitions, "All Workbench Partitions" first when there are more; on the right the extras by
+  group. A click on the mark or the space bar changes it for what is selected on the left ("some": chosen for a part of them); All, None and
+  Recommended do so for all extras. The essential ones are always chosen and cannot be taken off. An extra brings the one it needs.
+  At the start the essential and the recommended ones are chosen, but none whose Unless applies. Internet (AmiTCP) is empty and ghosted
+  without a connection under it, comes with the first one and can be taken off (another TCP/IP stack is to be installed); where the
+  partition has a stack already (AmiTCP: or Miami: in S:User-Startup) it does not come by itself, and the text names that stack.
+- Summary: per drive what is erased and what it gets, the drives that are kept, the boot partition. Then the progress: the bar counts the
+  data copied, and the list tells per partition what is done. Then the result, with Restart and Continue, which goes back to the first page.
+- The layout is computed from the screen's font and the window's size (size gadget); the smallest is 640x200 with topaz 8, and a font
+  that the screen has no room for gives way to topaz 8. The lists scroll: the number of drives, partitions (63 in a drive's map less the
+  Mac part's) and extras (32) does not change the window. Keys: the underlined letters, cursor up and down (with Shift a page), left
+  and right or Tab for the list, the space bar for the mark.
+- After a release is copied, InstallExtras puts its chosen extras on it. One that fails leaves the partition installed; the
+  result names it: `Not installed: <extra> (<reason>)`. After a failure of the installation itself the same choice can be tried again in the window.
 - With the CD in the drive and a disk that boots, the Mac ROM starts from the disk (qemu, disk at ID 0, CD at ID 3). The install
   system is then started from the Early Startup Control: Boot Options..., under Select Boot Device the first partition of the
-  CD (DH1 with one partition on the disk), Use, Boot.
+  CD (the device after the disks' partitions), Use, Boot.
 - Partitioning: the Mac part (SYS:Install/Mac Boot: driver descriptor map, partition map, driver, HFS
   boot volume with the save states' slot files (cartridge.md "Save states"), payload, as mkimage.py builds a
   boot disk: 26 MB, written 64 KB at a time) to blocks 0..; the map grown by one AOS31_FFS
-  entry per system (named after the system), sbBlkCount set to the disk. The partitions start at the first
+  entry per partition (named after its release, or itself), sbBlkCount set to the disk. The partitions start at the first
   1 MB boundary after the Mac part, each a whole number of MB, all below 4 GB (FFS of Kickstart 3.1 uses
   32-bit byte offsets). AmigaDOS devices of the disk as it was are inhibited first.
 - Mac Boot leaves out the zeros of the four slot files (all but the first block of each: 4 x 10239 blocks,
@@ -227,24 +243,27 @@ the systems of the CD on a disk:
   block and its blocks, and in the last long the complement of the sum of the others. A file whose table is
   missing, damaged or does not make up that length is refused before anything is written: `Not installed:
   Install (Install/Mac Boot not read)`.
-- After a failure the window stays and Install... can be chosen again (another size, another disk).
 - Each partition: mounted as INSTn: (MakeDosNode, AddDosNode; the DosEnvec macscsi.device uses at boot),
-  formatted (dos.library Format, FFS, the system's volume name), then
+  formatted (dos.library Format, FFS, the partition's name), then for a Workbench partition
   `Copy <partition on the CD>: TO INSTn: ALL CLONE QUIET` (names, dates, protection bits, comments), then
-  backdrop.install renamed to .backdrop where the system has one ("Install CD" above).
+  backdrop.install renamed to .backdrop where the release has one ("Install CD" above).
   The source partitions are found among the macscsi.device DOS devices by their first block (SYS:Install/
   Systems).
 - Bootable: the Mac ROM loads the driver and stage 1 from the disk, and the first AmigaDOS partition
   boots (DH0:). The CD is to be removed (or the disk chosen in the Startup Disk control panel) before the
   restart; Restart in the last requester calls ColdReboot.
-- Shell: `Install DISK=<SCSI ID> SYSTEMS=<n>[,<n>...] [SIZES=<MB>[,<MB>...]] [EXTRAS=<n>[,<n>...]|ALL|NONE] [RESTART]`
-  (SYSTEMS: lines of SYS:Install/Systems, EXTRAS: lines of SYS:Install/Extras/List, 1 = the first). Without EXTRAS: NONE.
-  ALL: every extra, also those that the window does not choose at the start. An extra brings the one it needs.
-- Shell: `Install TO=<device or volume> EXTRAS=<n>[,<n>...]|ALL [RESTART]`: extras only, on a system that is on a disk. A
+- Shell: `Install DISK=<ID>[,<ID>...] SYSTEMS=<list>[/<list>...] [SIZES=<list>[/<list>...]] [EXTRAS=<list>[/<list>...]] [START=<n>] [RESTART]`.
+  SYSTEMS has a list per drive, divided by "/": lines of SYS:Install/Systems (1 = the first), 0 for a Work partition. SIZES: their MB, in
+  the same form. EXTRAS: lines of SYS:Install/Extras/List, those they need with them, or ALL, RECOMMENDED (the window's
+  choice at the start) or NONE, also when left out; the essential ones are always installed. One list is for every Workbench partition, several, divided by "/", are for one each, in the order of
+  SYSTEMS. START: the number in SYSTEMS whose partition is the boot partition; left out, the first Workbench partition of each drive.
+  Example: `Install DISK=0,1 SYSTEMS=1,2,0/0 SIZES=120,160,500/900 EXTRAS=RECOMMENDED/NONE START=2`
+- Shell: `Install TO=<device or volume> EXTRAS=<list> [RESTART]`: extras only, on a Workbench partition that is there. A
   volume name that several have is refused; the device name then tells them apart.
 - The Shell forms write their progress, InstallExtras' lines included. Return code 0; 10 when an extra is not installed
   (RESTART is then left out); 20 when nothing was installed.
-- Failures: `Not installed: <system> (<reason>)` in a requester or the Shell.
+- Failures: `Not installed: <release or partition> (<reason>)` in the window or the Shell; a size too small:
+  `(Size below <n> MB)`, before anything is written.
 
 Times in qemu on the development host (2026-12-19; release build, the CD with all four systems at SCSI ID 3, an empty 2 GB disk
 at ID 0, all twelve extras, the default sizes; one run each, nothing beside it). The installer's window is ready 9 s after the
