@@ -25,7 +25,7 @@ MOST = 32                      # amiga/extras.c MAXEXTRA
 GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('Monitor', 'essential'))),
           ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('HWProbe', 'recommended'))),
           ('Software', (('WHDLoad', 'recommended'), ('CD32', 'optional'))),
-          ('Connections', (('AmiTCP', 'optional'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('MIDI', 'optional'), ('Printer', 'optional'))))
+          ('Connections', (('AmiTCP', 'recommended'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('MIDI', 'optional'), ('Printer', 'optional'))))
 
 
 def script(*path):
@@ -94,6 +94,7 @@ def table(build, amiga):
     fast, pipe = tools.TEMPLATE, 'Devs/DOSDrivers/PIPE.info'
     mount = lambda *names: [('Take', 'Devs/DOSDrivers/%s.info' % n, 'Mount', pipe) for n in names]
     driver = 'Devs/Printers/ImagewriterII'
+    no_stack = ('Beside', 'No TCP/IP with it: Internet (AmiTCP) or another stack is missing', 'AmiTCP')
     return [
         ('Graphics', 'Mac Graphics (Picasso96)', 'Workbench and programs in up to 16 million colors',
          lambda v: p96.install(v, card=b('p96', 'Mac.card')),
@@ -120,14 +121,13 @@ def table(build, amiga):
          [('Mark', 'Devs/cd.device')]),
         ('Ethernet', 'Ethernet', 'Network driver for the Mac\'s own Ethernet port',
          lambda v: net.install_driver(v, b('net'), 'macether.device'),
-         [('Mark', 'Devs/Networks/macether.device')]),
+         [('Mark', 'Devs/Networks/macether.device'), no_stack]),
         ('WiFi', 'BlueSCSI Wi-Fi', 'Network driver for the Wi-Fi of a BlueSCSI',
          lambda v: net.install_driver(v, b('net')),
-         [('Mark', 'Devs/Networks/daynaport.device')]),
+         [('Mark', 'Devs/Networks/daynaport.device'), no_stack]),
         ('AmiTCP', 'Internet (AmiTCP)', 'TCP/IP for internet programs, started at boot',
          lambda v: net.install_amitcp(v, b('net')),
-         [('Mark', 'AmiTCP/AmiTCP'), ('Needs', 'Ethernet', 'WiFi'),
-          ('Over', 'The partition has the network driver, but no TCP/IP until one is installed', 'Ethernet', 'WiFi'),
+         [('Mark', 'AmiTCP/AmiTCP'), ('Beside', 'No network driver with it: Ethernet or BlueSCSI Wi-Fi is missing', 'Ethernet', 'WiFi'),
           ('Unless', 'AmiTCP:', 'The partition has a TCP/IP stack (AmiTCP: in S:User-Startup)'),
           ('Unless', 'Miami:', 'The partition has a TCP/IP stack (Miami: in S:User-Startup)'),
           ('Block', net.MARK_B, net.MARK_E, 'AmiTCP:bin/startnet')]),
