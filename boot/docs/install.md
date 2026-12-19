@@ -4,10 +4,12 @@ mkcd.py, the CD layout, the extras and InstallExtras, the installer Install, OS 
 
 ## Install CD
 
-mkcd.py builds the install CD: an image with an Apple partition map that a 68040 Mac boots like a Mac OS CD, and one read-only AmigaOS partition per system,
-each sized to its files. It needs amitools (the venv python) and a build of the boot pieces:
+mkcd.py builds the install CD: an image with an Apple partition map that a 68040 Mac boots like a Mac OS CD, and one
+read-only AmigaOS partition per system, each sized to its files. It needs amitools (the venv python) and a build of the boot
+pieces:
 
-    make RELEASE=1 cd CD_ADFS=<drawer of the six ADFs> [CD_ADVSP=<volume image>] [CD_OS39=<volume image>]
+    make RELEASE=1 cd CD_ADFS=<drawer of the six ADFs> \
+        [CD_OS39_RETAIL=<volume image>] [CD_ADVSP=<volume image>] [CD_OS39=<volume image>]
     # = <venv>/python -I mkcd.py --build out/release --out out/release/Install.iso --adfs ... --scan
 
 Python callers (the host tool): `mkcd.build_cd(out, build, ks, systems, work, adfs=..., images={...},
@@ -35,13 +37,24 @@ installer=...)` returns the layout; `mkcd.repack()` makes a volume of a system's
   and mounts every AOS31_FFS partition with 512-byte blocks; requests of 512-byte blocks on a drive with
   larger blocks go through a bounce buffer (scsi.c rw512). The partitions of the boot CD are mounted first,
   so DH0:, the install system, boots.
-- Systems: Workbench 3.1 installed from the six ADFs (tools/wb31_hdf_install.py, as on the test volume),
-  ClassicWB ADVSP and ClassicWB OS 3.9 from volume images (volume name System). Each gets Picasso96 2.0
-  with the build's Mac.card, ShutDown, Floppy and LoadRecords (bootmenu.md "Program records"); Workbench 3.1 also the CD filesystems and
-  diskimage.device. The install system is Workbench 3.1 with the drawer Install (the installer, Mac Boot,
-  Systems, and the port's additions: InstallExtras and Extras, "Extras" below) and the installer in WBStartup (tool type DONOTWAIT). Every partition is the system copied file
-  by file (amitools Repacker: names, protection bits, comments and dates) into a volume of its used size
-  plus 1 % and 256 blocks, in whole MB.
+- Systems, in this order: Workbench 3.1 installed from the six ADFs (tools/wb31_hdf_install.py, as on the test volume);
+  OS 3.9 (CD_OS39_RETAIL, --os39retail), ClassicWB ADVSP (CD_ADVSP, --advsp) and ClassicWB OS 3.9 (CD_OS39, --os39) from
+  volume images ("The stock volumes" below). They go on the CD as they are, without anything of the port: its additions
+  are extras ("Extras" below), which the installer puts on. A ClassicWB package that is not set up (its S/Startup-Sequence begins
+  with ";Install ClassicWB") is refused: `Not set up: ...`.
+- Two things of a system differ on the CD:
+  - The volume's name, so that several on one disk are told apart: Workbench (Workbench 3.1), Workbench3.9 (OS 3.9, from
+    "Workbench"), ClassicWB3.1 (ADVSP, from "System"), System (ClassicWB OS 3.9, unchanged: S:Minboot-Sequence has ENVARC: in
+    S:Env-Archive, where AmiDock's programs are named "System:..."). Nothing in the startup files of the renamed
+    ones names the volume.
+  - The file .backdrop, the icons "left out" on the Workbench, is named backdrop.install: Workbench shows those of every
+    volume it finds, so the install system's would have ClassicWB's all over it. The installer gives the file its name back
+    on the disk.
+- The install system is Workbench 3.1 with Picasso96 2.0 and the build's Mac.card (the Workbench on the Mac's own display),
+  ShutDown, Floppy and LoadRecords (bootmenu.md "Program records"), the drawer Install (the installer, Mac Boot,
+  Systems, and the port's additions: InstallExtras and Extras) and the installer in WBStartup (tool type DONOTWAIT).
+- Every partition is the system copied file by file (amitools Repacker: names, protection bits, comments and dates) into
+  a volume of its used size plus 1 % and 256 blocks, in whole MB.
 - AmigaOS partitions start on a whole MB and have a size in whole MB: macscsi.device mounts every
   partition with cylinders of the largest power of two up to 2048 blocks that divides its start and size
   (tracks of up to 32 blocks), and FFS of Kickstart 3.1 takes at most 65535 cylinders (fs/init.asm
@@ -49,32 +62,27 @@ installer=...)` returns the layout; `mkcd.repack()` makes a volume of a system's
   and reads as "Not a DOS disk").
 - `--wb31 <volume image>` takes an installed Workbench 3.1 instead of the ADFs (tests); `--autorun <args>`
   makes the install system run `Install <args>` from S:User-Startup with its output on SER: (tests).
-- `--scan` runs the trace scan (tests/scan.py) on the CD up to the first ClassicWB partition: the
+- `--scan` runs the trace scan (tests/scan.py) on the CD up to the first system that is not Workbench 3.1: the
   ClassicWB file trees carry third-party text that the word list matches (Directory Opus, the gcc guides,
   source code), 6266 hits in the trees of the test build, none in the boot pieces, the install system or
   Workbench 3.1. The extras lie in the install system and are scanned with it; what the word list matches in them
   without cause is in tests/scan_allow.txt (the register name JOYTEST in HWProbe, a path in AmiTCP's help).
 
-Size (release build of 2026-12-19; Workbench 3.1 from the six ADFs, ClassicWB ADVSP from resources'
-ClassicWB_ADVSP_v28/System.hdf, OS 3.9 from a volume with 633 MB in use), read from the image's map of
-2048-byte blocks:
+Size (release build of 2026-12-19; Workbench 3.1 from the six ADFs, the others from boot/release/stock-os39,
+stock-cwb-advsp and stock-cwb-os39, System.hdf each), in MB of 1,048,576 bytes:
 
 | Partition | MB |
 |---|---|
-| Maps, driver, HFS boot volume, payload | 6.3 |
-| Install | 11.5 |
-| Workbench 3.1 | 5.2 |
-| ClassicWB ADVSP | 125.8 |
-| ClassicWB OS 3.9 | 640.7 |
-| Total | 789.6 |
+| Boot part: maps, driver, HFS boot volume, payload | 6 |
+| Install, with the twelve extras | 14 |
+| Workbench 3.1 | 4 |
+| OS 3.9 | 24 |
+| ClassicWB ADVSP | 96 |
+| ClassicWB OS 3.9 | 96 |
+| Total | 240 |
 
-With the extras the Install partition is 14.7 MB (release build of 2026-12-19 with Workbench 3.1 alone, 26,214,400 bytes); the table
-and the sizes below are from before them.
-
-The whole CD is 789,577,728 bytes (753.0 MiB, 385,536 blocks of 2048 bytes). It does not fit a 700 MB disc
-(80 minutes, 360,000 blocks, 703 MiB); it fits an 800 MB disc (90 minutes, 405,000 blocks, 829,440,000 bytes)
-with 39.9 MB left, and a CD image on the BlueSCSI has no size limit. Without ClassicWB OS 3.9 it is 148.9 MB
-and fits either disc.
+The whole image is 251,658,240 bytes, 122,880 blocks of 2048 bytes. It fits a 700 MB disc (80 minutes, 360,000 blocks) and an 800 MB
+disc (90 minutes, 405,000 blocks); a CD image on the BlueSCSI has no size limit.
 
 ## Extras
 
@@ -222,7 +230,8 @@ the systems of the CD on a disk:
 - After a failure the window stays and Install... can be chosen again (another size, another disk).
 - Each partition: mounted as INSTn: (MakeDosNode, AddDosNode; the DosEnvec macscsi.device uses at boot),
   formatted (dos.library Format, FFS, the system's volume name), then
-  `Copy <partition on the CD>: TO INSTn: ALL CLONE QUIET` (names, dates, protection bits, comments).
+  `Copy <partition on the CD>: TO INSTn: ALL CLONE QUIET` (names, dates, protection bits, comments), then
+  backdrop.install renamed to .backdrop where the system has one ("Install CD" above).
   The source partitions are found among the macscsi.device DOS devices by their first block (SYS:Install/
   Systems).
 - Bootable: the Mac ROM loads the driver and stage 1 from the disk, and the first AmigaDOS partition
@@ -237,15 +246,20 @@ the systems of the CD on a disk:
   (RESTART is then left out); 20 when nothing was installed.
 - Failures: `Not installed: <system> (<reason>)` in a requester or the Shell.
 
-Tests in qemu (dev build with all three systems on the CD at SCSI ID 3, an empty disk at ID 0, Install DISK=0
-SYSTEMS=n from S:User-Startup with the default size; then the disk alone; Workbench 3.1 on a 1 GB disk,
-the others on 2 GB):
+Times in qemu on the development host (2026-12-19; release build, the CD with all four systems at SCSI ID 3, an empty 2 GB disk
+at ID 0, all twelve extras, the default sizes; one run each, nothing beside it). The installer's window is ready 9 s after the
+Mac startup; from Install in the requester to the last requester:
 
-| System | Partition | Install (from the Mac startup) | The disk alone |
-|---|---|---|---|
-| Workbench 3.1 | 110 MB | 2 min, 5 MB copied | Workbench 3.1 with Picasso96 |
-| ClassicWB ADVSP | 360 MB | 24 min, 133 MB copied | the Scalos desktop with Picasso96 |
-| ClassicWB OS 3.9 | 1330 MB | 84 min, 633 MB copied | the ClassicWB OS 3.9 desktop with Picasso96 |
+| System | Partition | Files with the extras | Install | The disk alone |
+|---|---|---|---|---|
+| Workbench 3.1 | 120 MB | 7 MB | 20 s | Workbench 3.1 with Picasso96 |
+| OS 3.9 | 160 MB | 26 MB | 26 s | the OS 3.9 desktop with Picasso96 |
+| ClassicWB ADVSP | 300 MB | 97 MB | 60 s | the Scalos desktop with Picasso96 |
+| ClassicWB OS 3.9 | 300 MB | 98 MB | 60 s | the ClassicWB OS 3.9 desktop with Picasso96 |
+| all four | 880 MB | | 122 s | Workbench 3.1, the first partition; the others are mounted |
+
+Times on a real Macintosh are not measured. With several systems on one disk, the Workbench that runs shows the icons that the
+.backdrop files of the ClassicWB volumes name as well (Run, Drawers, Shell, ClearRAM, CXHandler).
 
 Block transfers of macscsi.device and their rates: devices.md "SCSI block transfers (macscsi.device)".
 
@@ -267,15 +281,21 @@ reset, outside everything the cartridge patched in Kickstart's exec: its own Typ
 fault. OS 3.9's own ROM update (44.26: console.device 44.6, ram-handler 44.21, filesystem 45.9) stays and works;
 SetPatch needs no NOROMUPDATE.
 
-### The stock OS 3.9 volumes
+### The stock volumes
 
-stock39.py makes the two OS 3.9 systems of the install CD in qemu, with the systems' own installers driven through
-the monitor (steps, choices and coordinates: the script's header and steps):
+stockadvsp.py and stock39.py make the three systems of the install CD that do not come from the Workbench 3.1 disks alone, in
+qemu, with the systems' own installers driven through the monitor (steps, choices and coordinates: the scripts' headers and steps):
 
-    make all macfs
+    make all macfs floppy
+    <venv>/python -I stockadvsp.py --work <dir> --adfs <the six Workbench 3.1 ADFs> --wb31-pre <mkcd.py's --wb31-pre>
+        --package <ClassicWB_ADVSP_v28/System.hdf>
     <venv>/python -I stock39.py --work <dir> --adfs <the six Workbench 3.1 ADFs> --wb31-pre <mkcd.py's --wb31-pre>
         --cd <AmigaOS3.9_InstallCD.img> --bags <folder of the Boing Bag archives> --package <ClassicWB_OS39_v28/System.hdf>
 
+- stock-cwb-advsp.hdf: ClassicWB ADVSP v28 set up by its own installer, upgraded to Workbench 3.1 with the six disks. The
+  installer runs in the package's startup and asks for one disk after the other in DF0:, so the Mac starts from a volume with
+  C:Floppy and the ADFs, which makes the package SYS: and executes its S/Startup-Sequence; a Shell on the modem port
+  changes the disks. Every file is compared with the package and the six disks.
 - stock-os39.hdf: OS 3.9 as its CD installs it over Workbench 3.1, 500 MB, 23.2 MB in use. No Boing Bag, nothing
   of the port: the CD filesystem the installer read CD0: with is taken off again, every file compared with
   Workbench 3.1 and the CD.
@@ -283,5 +303,5 @@ the monitor (steps, choices and coordinates: the script's header and steps):
   the package's own file "AmigaOS ROM Update.OS39" (44.26) takes the place of DEVS:"AmigaOS ROM Update" (Boing Bag
   2's 44.57, above), as Boing Bag 2's installer leaves it by default. Boing Bag 2's stays beside it as ".BB39-2".
 
-They are kept as boot/release/stock-os39/System.hdf and boot/release/stock-cwb-os39/System.hdf (not in the
+They are kept as System.hdf in boot/release/stock-cwb-advsp, stock-os39 and stock-cwb-os39 (not in the
 repository), each with NOTES.md: the sources with their sha256, every choice, every change.

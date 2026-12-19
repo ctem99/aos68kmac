@@ -25,20 +25,21 @@ Layout (byte offsets; the CD has 2048-byte blocks, a drive may also be set to 51
            AmigaOS partitions, each starting on a whole MB with a size in whole MB (cylinders of 2048 blocks;
            FFS of Kickstart 3.1 takes at most 65535 cylinders)
 
-Systems (SYSTEMS): Workbench 3.1 installed from the six ADFs (tools/wb31_hdf_install.py), ClassicWB ADVSP and
-ClassicWB OS 3.9 from volume images of those systems; each gets Picasso96 2.0 with this build's Mac.card
-(p96/install.py) and the Shell tools ShutDown and Floppy (amiga/install.py); Workbench 3.1 also the CD
-filesystems (cdfs/install.py) and diskimage.device (diskimage/install.py). The install system is the
-Workbench 3.1 system plus the drawer Install: Install (the installer, also in WBStartup), InstallExtras and Extras (the
-port's additions, one drawer each: extras.py), Mac Boot (without the
+Systems (SYSTEMS): Workbench 3.1 installed from the six ADFs (tools/wb31_hdf_install.py), OS 3.9, ClassicWB ADVSP and
+ClassicWB OS 3.9 from volume images of those systems (stock39.py, stockadvsp.py). They go on the CD without anything of
+the port; two things differ from the source: the volume's name (SYSTEMS), so that several on one disk are told apart, and
+the name of the file .backdrop (hide_backdrop). A ClassicWB package that its installer has not set up is refused.
+The install system is the Workbench 3.1 system with Picasso96 2.0 and this build's Mac.card (p96/install.py), ShutDown,
+Floppy and LoadRecords (amiga/install.py), plus the drawer Install: Install (the installer, also in WBStartup),
+InstallExtras and Extras (the port's additions, one drawer each: extras.py), Mac Boot (without the
 zeros of the save states' slot files, about 20 MB, which the installer writes: leave_out), Systems.
 Partition images are copied file by file (amitools Repacker: names, protection bits, comments and dates kept)
-into volumes of their used size plus 1 % and 256 blocks.
+into volumes of their used size plus 1 % and 256 blocks, in whole MB.
 
 Usage (amitools: the venv python; a release build first: make RELEASE=1 all p96 macfs shutdown floppy loadrecords
 installer extras macchipset net cd32 hwprobe macmidi):
-  python -I mkcd.py --out out/release/Install.iso (--adfs DIR | --wb31 HDF) [--advsp HDF] [--os39 HDF]
-                    [--build out/release] [--systems wb31,advsp,os39] [--wb31-pre GZ] [--work DIR] [--keep]
+  python -I mkcd.py --out out/release/Install.iso (--adfs DIR | --wb31 HDF) [--os39retail HDF] [--advsp HDF] [--os39 HDF]
+                    [--build out/release] [--systems wb31,os39retail,advsp,os39] [--wb31-pre GZ] [--work DIR] [--keep]
                     [--autorun ARGS]
 Python: build_cd(out, build, ks, systems, work, adfs=..., images={...}) returns the layout (mkcd.Layout)."""
 import argparse, os, shutil, struct, subprocess, sys, tempfile
@@ -56,12 +57,16 @@ HFS_AT = 80                    # 2048-byte block of the HFS boot volume
 MAP_MAX = 15                   # entries of the 2048-byte map (blocks 1-15, below the driver at byte 32768)
 ALIGN = 2048                   # AmigaDOS partitions: start and size in whole MB (cart/scsi.c mount_part1)
 
-# key, partition name (map), title (installer), volume name
+# key, partition name (map), title (installer), volume name. The last one is the source's own for Workbench 3.1 and
+# ClassicWB OS 3.9, whose S:Minboot-Sequence has ENVARC: in S:Env-Archive, where AmiDock's programs are named "System:...";
+# OS 3.9's source is "Workbench" too, ClassicWB ADVSP's "System": nothing that their startup runs names either
 SYSTEMS = {
     'wb31': ('Workbench 3.1', 'Workbench 3.1', 'Workbench'),
-    'advsp': ('ClassicWB ADVSP', 'ClassicWB ADVSP', 'System'),
+    'os39retail': ('OS 3.9', 'OS 3.9', 'Workbench3.9'),
+    'advsp': ('ClassicWB ADVSP', 'ClassicWB ADVSP', 'ClassicWB3.1'),
     'os39': ('ClassicWB OS 3.9', 'ClassicWB OS 3.9', 'System'),
 }
+BACKDROP, HIDDEN = '.backdrop', 'backdrop.install'      # hide_backdrop; amiga/installer.c S_HIDDEN, S_BACKDROP
 INSTALL = ('Install', 'Install')   # partition name, volume name
 PRE = os.path.join(HERE, '..', 'analysis', 'evidence', 'wb31_hdf_install', 'WB31-CLEAN.pre-install.hdf.gz')
 
@@ -106,28 +111,37 @@ def repack(src, dst, name=None):
     return size // B, used
 
 
-def add_tools(img, build, wb31):
-    """Picasso96 2.0 with this build's Mac.card, ShutDown and Floppy; Workbench 3.1 also the CD filesystems and
-    diskimage.device (as the test images have them)"""
+def add_tools(img, build):
+    """what the install system has of the port: Picasso96 2.0 with this build's Mac.card, for a Workbench on the Mac's own
+    display, whose size the installer's window needs; ShutDown, Floppy and LoadRecords"""
     sh(PY + [os.path.join(HERE, 'p96', 'install.py'), img], env={'MAC_CARD': os.path.join(build, 'p96', 'Mac.card')})
     sh(PY + [os.path.join(HERE, 'amiga', 'install.py'), img, '--build', build])
-    if wb31:
-        sh(PY + [os.path.join(HERE, 'cdfs', 'install.py'), img, '--handler', os.path.join(build, 'macfs', 'MacFileSystem')])
-        sh(PY + [os.path.join(HERE, 'diskimage', 'install.py'), img])
 
 
-def wb31_from_image(src, work, build):
-    """Workbench 3.1 from an installed volume image (test images) instead of the ADFs, with the tools"""
-    img = os.path.join(work, 'wb31.hdf')
-    clone(src, img)
-    add_tools(img, build, False)
-    return img
+def refuse_package(img, title):
+    """a ClassicWB package as downloaded starts its installer, which asks for disks or a second system, and no Workbench"""
+    import amivol
+    try:
+        with amivol.Volume(img) as v: text = v.read('S/Startup-Sequence')
+    except amivol.VolError as e:
+        raise SystemExit('Not a system: %s (%s)' % (title, e))
+    if text.startswith(b';Install ClassicWB'):
+        raise SystemExit('Not set up: %s is the ClassicWB package as downloaded (its S/Startup-Sequence is its installer). Its own '
+                         'installer has to run first: stockadvsp.py and stock39.py do it, docs/install.md "The stock volumes"' % title)
 
 
-def make_wb31(adfs, work, build, pre, size='64Mi', tools=True):
-    """Workbench 3.1 installed from the six ADFs onto a volume of that size (xdftool's size), with the tools unless
-    tools is False: tools/wb31_hdf_prep.py puts the Trashcan and the Installer's Storage.info from the pre-install
-    image pre (.gz) on the formatted volume, tools/wb31_hdf_install.py follows the hard disk path of Install3.1
+def hide_backdrop(img):
+    """Workbench shows the icons that a volume's .backdrop names ("Leave Out") on its own backdrop, of every volume it finds:
+    on the CD the file has another name, which the installer changes back on the disk (amiga/installer.c put_backdrop)"""
+    import amivol
+    with amivol.Volume(img) as v:
+        if v.exists(BACKDROP): v.rename(BACKDROP, HIDDEN)
+
+
+def make_wb31(adfs, work, build, pre, size='64Mi'):
+    """Workbench 3.1 installed from the six ADFs onto a volume of that size (xdftool's size):
+    tools/wb31_hdf_prep.py puts the Trashcan and the Installer's Storage.info from the pre-install image pre (.gz) on the
+    formatted volume, tools/wb31_hdf_install.py follows the hard disk path of Install3.1
     (DESIGN.md D6)"""
     img = os.path.join(work, 'wb31.hdf')
     if os.path.exists(img): os.remove(img)
@@ -139,7 +153,6 @@ def make_wb31(adfs, work, build, pre, size='64Mi', tools=True):
     os.remove(prep)
     sh(PY + [os.path.join(HERE, '..', 'tools', 'wb31_hdf_install.py'), 'install', adfs, img,
              os.path.join(work, 'wb31_manifest.json'), os.path.join(work, 'wb31_install.txt')])
-    if tools: add_tools(img, build, True)
     return img
 
 
@@ -187,9 +200,9 @@ def install_extras(wb31_img, build):
 
 
 def make_install(wb31_img, work, installer, macboot, systems_txt, autorun=None, port=None):
-    """the install system: a copy of the Workbench 3.1 system with the drawer Install (with the extras port:
-    install_extras) and the installer in WBStartup; autorun (test images): S:User-Startup runs "Install <autorun>" with its output and return
-    code on SER: instead"""
+    """the install system: a copy of the Workbench 3.1 system wb31_img (with add_tools) with the drawer Install (with the
+    extras port: install_extras) and the installer in WBStartup; autorun (test images): S:User-Startup runs
+    "Install <autorun>" with its output and return code on SER: instead"""
     img = os.path.join(work, 'install.hdf')
     clone(wb31_img, img)
     xdf(img, 'relabel', INSTALL[1])
@@ -310,21 +323,18 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
     macboot = leave_out(*mac_part(build, boot))
 
     # systems, full size first, then repacked
-    wb31 = wb31_from_image(images['wb31'], work, build) if images.get('wb31') else make_wb31(adfs, work, build, pre or PRE)
-    full = {}
-    for k in systems:
-        if k == 'wb31':
-            full[k] = wb31
-        else:
-            src = images[k]
-            dst = os.path.join(work, k + '.hdf')
-            clone(src, dst)
-            add_tools(dst, build, False)
-            full[k] = dst
+    for k in images:
+        copy = os.path.join(work, k + '.hdf')
+        clone(images[k], copy)
+        os.chmod(copy, 0o644)
+        refuse_package(copy, SYSTEMS[k][1])
+    wb31 = os.path.join(work, 'wb31.hdf')
+    if 'wb31' not in images: make_wb31(adfs, work, build, pre or PRE)
     parts, sizes = [], {}
     for k in systems:
         dst = os.path.join(work, k + '.min.hdf')
-        blocks, used = repack(full[k], dst, SYSTEMS[k][2])
+        blocks, used = repack(os.path.join(work, k + '.hdf'), dst, SYSTEMS[k][2])
+        hide_backdrop(dst)
         parts.append((k, SYSTEMS[k][0], dst, blocks))
         sizes[k] = used
 
@@ -346,9 +356,14 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
     # two passes: the install system's size depends on its files, the Systems file on its size (fixed width
     # numbers would also do; the second pass only changes digits inside the drawer)
     inst_blocks, port = 0, install_extras(wb31, build)
+    base = os.path.join(work, 'install_base.hdf')
+    clone(wb31, base)
+    import amivol
+    with amivol.Volume(base) as v: v.delete(BACKDROP)
+    add_tools(base, build)
     for _ in range(3):
         txt = systems_file(inst_start + inst_blocks)
-        inst_full = make_install(wb31, work, installer, macboot, txt, autorun, port)
+        inst_full = make_install(base, work, installer, macboot, txt, autorun, port)
         nb, _ = repack(inst_full, os.path.join(work, 'install.min.hdf'), INSTALL[1])
         if nb == inst_blocks: break
         inst_blocks = nb
@@ -408,7 +423,8 @@ def main():
     ap.add_argument('--wb31', help='an installed Workbench 3.1 volume image instead of the ADFs (test images)')
     ap.add_argument('--advsp', help='ClassicWB ADVSP volume image')
     ap.add_argument('--os39', help='ClassicWB OS 3.9 volume image')
-    ap.add_argument('--systems', default='wb31,advsp,os39')
+    ap.add_argument('--os39retail', help='OS 3.9 volume image')
+    ap.add_argument('--systems', default=','.join(SYSTEMS))
     ap.add_argument('--wb31-pre', default=PRE, help='pre-install image of tools/wb31_hdf_prep.py (.gz)')
     ap.add_argument('--installer', default=None, help='installer program (default: BUILD/Install when built)')
     ap.add_argument('--autorun', default=None, help='test images: arguments of Install, run from S:User-Startup')
@@ -419,7 +435,7 @@ def main():
     systems = [s for s in a.systems.split(',') if s]
     for s in systems:
         if s not in SYSTEMS: raise SystemExit('Not known: system %s (%s)' % (s, ', '.join(SYSTEMS)))
-    images = {k: getattr(a, k) for k in ('advsp', 'os39') if k in systems}
+    images = {k: getattr(a, k) for k in SYSTEMS if k != 'wb31' and k in systems}
     for k, v in images.items():
         if not v: raise SystemExit('Not given: --%s (volume image of %s)' % (k, SYSTEMS[k][1]))
     if a.wb31: images['wb31'] = a.wb31
@@ -433,11 +449,11 @@ def main():
         if a.scan: rc = scan_own(a.out, L, work)
     finally:
         if not a.keep and not a.work: shutil.rmtree(work, ignore_errors=True)
-    print('CD image %s: %d bytes (%.1f MB, %.1f MiB)%s' % (a.out, L['bytes'], L['bytes'] / 1e6, L['bytes'] / 1048576,
-          '' if inst else '; no installer'))
+    print('CD image %s: %d bytes, %d MB of 1,048,576 bytes%s' % (a.out, L['bytes'], -(-L['bytes'] // (1 << 20)), '' if inst else '; no installer'))
     print('  HFS boot volume at block %d, payload at %d (%d blocks)' % (L['hfs'], L['payload'], L['payload_blocks']))
+    print('  %-18s %14s  %7d MB' % ('Boot part', '', L['parts'][0][1] // ALIGN))
     for pname, st, blocks in L['parts']:
-        print('  %-18s block %8d  %8d blocks  %7.1f MB' % (pname, st, blocks, blocks * B / 1e6))
+        print('  %-18s block %8d  %7d MB' % (pname, st, blocks // ALIGN))
     sys.exit(1 if rc else 0)
 
 

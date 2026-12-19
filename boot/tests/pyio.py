@@ -2,7 +2,7 @@
 """pyio.py --hdf <hdf> [part ...]: the image build's writes done in Python (PLAN.md "Preview release" step 3)
 against the host programs they replace. Parts (every part when none is named):
 
-  install  amiga/install.py, p96/install.py and cdfs/install.py, run as mkcd.py add_tools runs them
+  install  amiga/install.py, p96/install.py and cdfs/install.py, run
            (diskimage/install.py left out), on two copies of each volume: <hdf> and, when it is there, the
            wb31.hdf beside it (the test volume before p96/install.py: the first install's paths). A: the
            scripts' command lines, amitools inside the script's process (../amivol.py), started by the
