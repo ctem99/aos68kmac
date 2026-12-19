@@ -2345,6 +2345,64 @@ def whd_gone(img, g, splash):
     return whd_splash(img, g) < 100 or Q.compare(img, splash) > 0.5
 
 
+def whd_reboot(d, hdf, g):
+    """t_whdload's last step, from the Mac ROM (the free memory holds the ROM's pattern there, not zeros): game g in play
+    saved into the file State 2 (Command-Control-Shift-2), the Mac started again with the same boot disk, the file loaded
+    before play (Command-Control-2). Returns the detail text"""
+    gd = os.path.join(d, g + '_file')
+    os.makedirs(gd, exist_ok=True)
+    us = os.path.join(gd, 'User-Startup')
+    with open(us, 'w') as f: f.write('cd SYS:Games/%s\nWHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=0\n' % (g, g))
+    subprocess.run([XDF, hdf, 'delete', 's/User-Startup'], capture_output=True)
+    sh([XDF, hdf, 'write', us, 's/User-Startup'])
+    img = boot_copy(gd)
+    disks = scsi(0, img, snapshot=False) + scsi(1, hdf)
+
+    def key(q, k, rx, what):
+        for _ in range(3):                           # a key sent under a high host load can go missing (no ADB key event)
+            at = len(q.log())
+            q.sendkey(k)
+            m = q.wait_log(r'\[sav\] (file|nothing|loaded)[^\n]*\n', 20, start=at)
+            if m: break
+        m = q.wait_log(rx, 5, start=at)
+        check(m, 'Not %s: %s (%s)' % (what, g, ' / '.join(re.findall(r'\[sav\][^\n]*', q.log())) or 'no [sav] line'))
+    with Q.Qemu('whdfile1', os.path.join(gd, '1'), disks) as q:
+        check(q.wait_log(r'\[sav\] baseline: .*\n', 240), 'Not taken: the baseline from the Mac ROM (%s; %s)' % (g, ' / '.join(re.findall(r'\[sav\][^\n]*', q.log()))))
+        time.sleep(5)
+        at = len(q.log())
+        q.sendkey('ctrl-meta_l-j')
+        end, m = time.time() + 90, None
+        while time.time() < end and not m:
+            q.sendkey('spc', 400)
+            m = q.wait_log(WHD_PLAY[g], 4, start=at)
+        check(m, 'Not in play from the Mac ROM: %s' % g)
+        time.sleep(3)
+        key(q, 'ctrl-meta_l-shift-2', r'\[sav\] file 2 saved\n', 'saved into the file')
+        kept = q.screendump(os.path.join(gd, 'saved.ppm'))
+        check(Q.colours(kept) > 16, 'Not the play screen at the save into the file: %s (%d colours)' % (g, Q.colours(kept)))
+        no_bad(q)
+    with Q.Qemu('whdfile2', os.path.join(gd, '2'), disks) as q:
+        check(q.wait_log(r'\[sav\] baseline: .*\n', 240), 'Not taken: the baseline after the reboot (%s)' % g)
+        time.sleep(5)
+        away = Q.compare(q.screendump(os.path.join(gd, 'before.ppm')), kept, 0)
+        check(away > 0.1, 'Not another screen before the load from the file: %s (%.1f %%)' % (g, 100 * away))
+        key(q, 'ctrl-meta_l-2', r'\[sav\] loaded \d+: ', 'loaded from the file after the reboot')
+        time.sleep(1)
+        now = q.screendump(os.path.join(gd, 'loaded.ppm'))
+        off = Q.compare(now, kept, 0)
+        check(off < 0.02, "Not the saved screen after the reboot: %s (%.1f %% of the pixels)" % (g, 100 * off))
+        at, back = len(q.log()), None
+        for _ in range(3):
+            q.sendkey('f10', 300)
+            back = q.wait_log(r'SetSwitch on', 30, start=at)
+            if back: break
+        check(back, 'Not back on the Workbench screen after the load from the file: %s' % g)
+        time.sleep(3)
+        no_bad(q)
+    os.remove(img)
+    return '%s from the Mac ROM saved in play into a file, loaded after a reboot (%.2f %% of the pixels off), F10 back' % (g, 100 * off)
+
+
 def t_whdload(args, d):
     """WHDLoad 20.1 with its requesters (no NoReq) from S:User-Startup, before LoadWB, for Turrican 3 and Zool 2 (WHDownload
     packages): its splash window opens the Workbench screen; SplashDelay=-1 keeps it open until answered. The screen
@@ -2357,7 +2415,7 @@ def t_whdload(args, d):
     vector writes on an open page 0 were not seen, so the tick went to WHDLoad: chip.c low_back): the first run's state
     is there, Command-Control-L loads it and the screen is the one at the save, TIME and the sky's flicker aside; F10
     quits and the Workbench screen comes back; no [alert]/[exc] (the system's pointers of the first run, loaded with
-    the pages they share with the program's data, crashed the second one's end: sav.c sv_each)"""
+    the pages they share with the program's data, crashed the second one's end: sav.c sv_each); then whd_reboot"""
     t = os.path.join(d, 'x')
     os.makedirs(t, exist_ok=True)
     sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad', 'WHDLoad/S/WHDLoad.prefs'])
@@ -2444,6 +2502,7 @@ def t_whdload(args, d):
             time.sleep(3)
             no_bad(q)
         res.append('%s splash %s, game after Return%s, F10 back' % (g, scr, play))
+    res += [whd_reboot(d, hdf, g) for g in WHD_PLAY]
     os.remove(hdf)
     return '; '.join(res)
 

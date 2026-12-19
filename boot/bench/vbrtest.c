@@ -82,7 +82,7 @@ extern u32 sv_v[5];
 void rec_read(u32 k)
 {
 	u32 t0 = value(D_TICKS), n = 0, i;
-	/* SAVE, during VBR 0: the system's interrupts off, as under WHDLoad: the baseline is copied at a tick in here, and a
+	/* SAVE, during VBR 0: the system's interrupts off: the baseline is copied at a tick in here, and a
 	 * list of the system's they changed after it (timer.device's requests) would count as the program's, so that a load
 	 * into another run put it over that run's */
 	int off = k == 1 && sv_v[0] == 1 && (CUST(0x01C) & 0x4000);

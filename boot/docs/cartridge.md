@@ -648,14 +648,17 @@ the Mac's boot disk, from which it loads after a reboot too.
   WHDLoad has not loaded yet: with Preload it then takes the largest free block left as its write cache (WHDLoad
   20.1 Docs/History.txt 273-279: "WHDLoad will then allocate the largest free memory block remaining"), so at the
   takeover nothing is free to take: Turrican 2 with PRELOAD in qemu with 64 MB left 49,152 bytes free in the region
-  above 16 MB. With 64 MB in qemu 26,877,952 bytes are kept. Less than 1 MB free at WHDLoad's start: no save states
+  above 16 MB. With 64 MB in qemu 26,877,952 bytes are kept. The
+  largest block left is then cleared (AllocMem with MEMF_CLEAR, FreeMem): after the Mac ROM free memory holds a
+  pattern ($6DB6DB6D...), after another program its data, and the baseline would have to copy the write cache whole
+  (Turrican 2 from the Mac ROM: "no room for save states: 7808 pages"). Less than 1 MB free at WHDLoad's start: no save states
   for that run.
 - The takeover (cart/vbr.c virt_on: WHDLoad's MOVEC to VBR with 0, rerouted, or the tick that finds VBR 0) takes the
   baseline into the kept memory: every page of exec's memory regions (ExecBase MemList) that no free chunk covers
   whole, chip RAM from address 0 (the vectors and the system's area below the chip region), less the pages that the
   cartridge took from exec for itself (vecs.c exec_alloc: the renderer's tables, the M-bit collector; own_add) and
   the kept memory. A page of zeros is a bit in the baseline, any other page is copied: WHDLoad's write cache is pages
-  of zeros until it caches a file (Turrican 2: 7,796 baseline pages, 474 copied; bench/vbrtest: 284 pages, 149
+  of zeros until it caches a file (Turrican 2: 7,795 baseline pages, 469 copied, from the Mac ROM 7,808 and 998; bench/vbrtest: 284 pages, 149
   copied). Free memory is not kept: WHDLoad allocates the installed program's memory before it takes over, and DOS
   and SCSI are idle while the program runs. The rest of the kept memory is the RAM slot (a page and a table long per
   page it can hold), 256 KB behind the baseline (SV_SLACK). The return (MOVEC of another value to VBR) ends both, but

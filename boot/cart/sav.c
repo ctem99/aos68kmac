@@ -191,6 +191,12 @@ COLD void sav_hold(u32 task)
 got:
 	sv_rown = task; sv_rdep = 1;
 	own_add(sv_res, big);
+	/* the largest chunk left, WHDLoad's write cache, cleared (AvailMem, LVO -216, MEMF_FAST + LARGEST; AllocMem with
+	 * MEMF_CLEAR; FreeMem): after the Mac ROM, or a program before, free memory is no zeros, and the baseline would have to
+	 * copy the cache whole */
+	r[1] = 0x20004;
+	r[0] = c = lvo_call(eb, -216, r); r[1] = 0x10004;
+	if ((mh = lvo_call(eb, -198, r))) sv_mem(-210, mh, mh + c);
 	puts_("[sav] kept for save states: "); dec_(big); puts_(" bytes at $"); hex(sv_res, 8); puts_("\n");
 }
 /* vbr.c, task context: task ends; the kept memory goes back when it was kept for it, but a whole slot (sv_kept) */
