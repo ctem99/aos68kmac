@@ -198,7 +198,7 @@ RELEASE=1 (nm):
 
 The cartridge's room (cart_room, the build's "bytes free" line): 34,240 bytes, RELEASE=1 88,976 (the
 renderer's tables are in exec memory, cart/vecs.c rnd_alloc; the Hardware Diagnostic and the file
-search are the menu module's, docs/bootmenu.md; the blitter's fast paths, CN1, about 1.7 KB for copies and 1.1 KB for D-only blits; RELEASE=1
+search are the menu module's, docs/bootmenu.md; the blitter's fast paths, CN1, about 1.7 KB for copies and 1.1 KB for D-only blits, and the longs with the copies' planner 1.4 KB more; RELEASE=1
 links without the RAM log ring). The room is the idle pages' at run time: they are fast RAM until code takes
 them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.
