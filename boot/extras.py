@@ -19,7 +19,13 @@ sys.path.insert(0, HERE)
 import amivol
 
 TAB = '\t'
-MOST = 20                      # amiga/installer.c MAXEX
+MOST = 24                      # amiga/installer.c MAXEX
+# the extras as the installer's page Compatibility shows them: by group, in this order (the file Extra's lines Group and
+# Level); network: recommended where the SCSI bus has the BlueSCSI's network device, else optional
+GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('Monitor', 'essential'))),
+          ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('HWProbe', 'recommended'))),
+          ('Software', (('WHDLoad', 'recommended'), ('CD32', 'optional'))),
+          ('Connections', (('AmiTCP', 'optional'), ('WiFi', 'network'), ('MIDI', 'optional'), ('Printer', 'optional'))))
 
 
 def script(*path):
@@ -89,45 +95,46 @@ def table(build, amiga):
     mount = lambda *names: [('Take', 'Devs/DOSDrivers/%s.info' % n, 'Mount', pipe) for n in names]
     driver = 'Devs/Printers/ImagewriterII'
     return [
-        ('Graphics', 'Graphics: Picasso96', 'Workbench and programs on the Mac display in up to 16 million colors',
+        ('Graphics', 'Mac Graphics (Picasso96)', 'Workbench and programs in up to 16 million colors',
          lambda v: p96.install(v, card=b('p96', 'Mac.card')),
          [('Mark', 'Libs/Picasso96/Mac.card'),
           ('Version', 'Classes/DataTypes/picture.datatype', str(p96.PDT_OLD), str(p96.PDT_KEEP))]),
-        ('MacMonitor', 'Mac monitor driver', 'Chip set screens in the sizes of the Mac displays',
+        ('Monitor', 'Mac Monitor Sizes', 'Chip set screens in the sizes of the Mac displays',
          lambda v: mon.install(v, b('MacChipset')),
          [('Mark', mon.NAME), ('Take', mon.NAME + '.info', 'Copy') + mon.ICONS]),
-        ('Tools', 'Tools: Shut Down, Floppy, LoadRecords', 'Switches the Mac off, puts disk images into the floppy drives, keeps the program records',
+        ('Tools', 'Mac Tools', 'Shut Down, Floppy for disk images, and program records',
          lambda v: tools.install(v, b('ShutDown'), b('Floppy'), b('LoadRecords')),
          [('Mark', 'C/ShutDown'), ('Take', 'Shut Down.info', 'Tool', fast), ('Take', 'Tools/Floppy.info', 'Tool', fast),
           ('EnvLine', tools.RECORDS_LINE)]),
-        ('HWProbe', 'Hardware probe', 'Reports the Mac\'s hardware as AmigaOS sees it; the AmigaOS part of the Full Check',
+        ('HWProbe', 'Hardware Check', 'HWProbe: report of the Mac\'s hardware; part of the Full Check',
          lambda v: probe.install(v, a('hwp', 'HWProbe')),
          [('Mark', 'C/HWProbe'), ('Line', probe.LINE)]),
-        ('CDFiles', 'CD-ROM and Mac volumes', 'Reads CDs (ISO 9660, HFS) and the Mac volumes of the disks',
+        ('MacDisks', 'CD-ROM and Mac Volumes', 'Reading of CDs and of the Mac volumes on the hard drives',
          lambda v: cdfs.install(v, b('macfs', 'MacFileSystem')),
          [('Mark', 'L/MacFileSystem')] + mount('CD0', 'MAC0', 'MAC1', 'MAC2', 'MAC3')),
-        ('DiskImages', 'Disk images', 'Uses ADF, HDF and ISO files as drives',
+        ('DiskImages', 'Disk Image Files', 'ADF, HDF and ISO files as drives',
          lambda v: di.install(v),
-         [('Mark', 'Devs/diskimage.device'), ('Needs', 'CDFiles')] + mount('IDF0', 'ICD0')),
-        ('CD32', 'CD32', 'cd.device, for CD32 programs that run from a disc',
+         [('Mark', 'Devs/diskimage.device'), ('Needs', 'MacDisks')] + mount('IDF0', 'ICD0')),
+        ('CD32', 'CD32 Disc Support', 'cd.device, for CD32 programs started from their disc',
          lambda v: cd32.install(v, lambda f: a(f) if f == 'cdtest' else b(f)),
          [('Mark', 'Devs/cd.device')]),
-        ('Network', 'BlueSCSI network', 'The SANA-II driver for the Wi-Fi of a BlueSCSI',
+        ('WiFi', 'BlueSCSI Wi-Fi', 'Network driver for the Wi-Fi of a BlueSCSI',
          lambda v: net.install_driver(v, b('net')),
          [('Mark', 'Devs/Networks/daynaport.device')]),
-        ('AmiTCP', 'AmiTCP/IP', 'A TCP/IP stack for the BlueSCSI network, started with the system',
+        ('AmiTCP', 'Internet (AmiTCP)', 'TCP/IP for internet programs, started at boot',
          lambda v: net.install_amitcp(v, b('net')),
-         [('Mark', 'AmiTCP/AmiTCP'), ('Needs', 'Network'),
-          ('Unless', 'AmiTCP:', 'The system has a TCP/IP stack (AmiTCP: in S:User-Startup)'),
-          ('Unless', 'Miami:', 'The system has a TCP/IP stack (Miami: in S:User-Startup)'),
+         [('Mark', 'AmiTCP/AmiTCP'), ('Needs', 'WiFi'),
+          ('Over', 'The partition has the network driver, but no TCP/IP until one is installed', 'WiFi'),
+          ('Unless', 'AmiTCP:', 'The partition has a TCP/IP stack (AmiTCP: in S:User-Startup)'),
+          ('Unless', 'Miami:', 'The partition has a TCP/IP stack (Miami: in S:User-Startup)'),
           ('Block', net.MARK_B, net.MARK_E, 'AmiTCP:bin/startnet')]),
-        ('MIDI', 'Mac MIDI', 'MIDI interfaces on the Mac\'s serial ports, for programs that use camd.library',
+        ('MIDI', 'Mac MIDI Ports', 'MIDI interfaces on the Mac\'s serial ports',
          lambda v: midi.install(v, driver=a('macmidi')),
          [('Mark', 'Devs/Midi/macmidi')]),
-        ('Printer', 'ImageWriter II printer', 'The printer driver, set up for an ImageWriter II on the modem port',
+        ('Printer', 'ImageWriter II', 'Printer driver, set up for the modem port',
          lambda v: prn.install(v),
          [('Mark', driver), ('Take', driver, 'Copy', 'Storage/Printers/ImagewriterII', driver)]),
-        ('WHDLoad', 'WHDLoad settings', 'The options that WHDLoad needs here, in Storage; in effect where WHDLoad is installed',
+        ('WHDLoad', 'WHDLoad Settings', 'Options for WHDLoad on this Mac; in effect where WHDLoad is installed',
          whd.install,
          [('Mark', whd.STORE + '/WHDLoad.prefs'), ('Take', whd.STORE + '.info', 'Drawer', 'Storage/Printers.info'),
           ('Take', whd.STORE + '/ReadMe.info', 'Text', fast), ('Take', whd.STORE + '/WHDLoad.prefs.info', 'Text', fast),
@@ -142,6 +149,9 @@ def drawers(build, amiga, template):
     """{path below Install: (data, protection bits)} and the empty drawers the extras make; see above"""
     out, empty, keys = {}, [], []
     entries, net = table(build, amiga)
+    shown = [(k, g, level) for g, ks in GROUPS for k, level in ks]
+    if sorted(k for k, _, _ in shown) != sorted(e[0] for e in entries): raise amivol.VolError('GROUPS does not have each extra once')
+    group = {k: [('Group', g, str(i + 1)), ('Level', level)] for i, (k, g, level) in enumerate(shown)}
     for key, title, text, install, lines in entries:
         v = Recorder(template, ['L/MacFileSystem'])
         with contextlib.redirect_stdout(io.StringIO()): install(v)
@@ -167,7 +177,7 @@ def drawers(build, amiga, template):
             size += (len(data) + 511) // 512 + 1                  # its blocks and its header
         for n, data in spare.items(): out['%sSpare/%s' % (at, n)] = (data, 0)
         empty += ['%sFiles/%s' % (at, d) for d in v.dirs]
-        info = [('Title', title), ('Text', text), ('Size', str((size + 1) // 2))] + lines
+        info = [('Title', title), ('Text', text)] + group[key] + [('Size', str((size + 1) // 2))] + lines
         out[at + 'Extra'] = (''.join(TAB.join(l) + '\n' for l in info).encode('latin-1'), 0)
         keys.append(key)
     if len(keys) > MOST: raise amivol.VolError('%d extras, and the installer\'s window has room for %d' % (len(keys), MOST))
