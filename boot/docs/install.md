@@ -68,6 +68,9 @@ ClassicWB_ADVSP_v28/System.hdf, OS 3.9 from a volume with 633 MB in use), read f
 | ClassicWB OS 3.9 | 640.7 |
 | Total | 789.6 |
 
+With the extras the Install partition is 14.7 MB (release build of 2026-12-19 with Workbench 3.1 alone, 26,214,400 bytes); the table
+and the sizes below are from before them.
+
 The whole CD is 789,577,728 bytes (753.0 MiB, 385,536 blocks of 2048 bytes). It does not fit a 700 MB disc
 (80 minutes, 360,000 blocks, 703 MiB); it fits an 800 MB disc (90 minutes, 405,000 blocks, 829,440,000 bytes)
 with 39.9 MB left, and a CD image on the BlueSCSI has no size limit. Without ClassicWB OS 3.9 it is 148.9 MB
