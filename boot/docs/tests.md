@@ -19,6 +19,7 @@ stops at its installer's "Press RETURN to continue." and the test fails ("Not ru
 Installed ones are the AOS31_FFS partitions of the local release images (boot/release/, not in the
 repository): v0.10.1-cwb-advsp-pristine/HD20_CWB-ADVSP-CLEAN.hda from block 14336, 1024000 blocks, and
 v0.9-cwb-os39-exp/HD00_512.hda from block 12288, 1331200 blocks (`dd bs=512 skip=<first> count=<blocks>`).
+Whole volumes: stock-os39/System.hdf and stock-cwb-os39/System.hdf (install.md "The stock OS 3.9 volumes").
 
 --chip MB: on the Mac ROM path every settings block a test writes holds that chip RAM size, manual (block [14]
 bits 13-15, AUTO_CHIPRAM out of the automatic mask; a test that checks the mask stage 2 prints expects it so), and

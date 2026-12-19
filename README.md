@@ -79,8 +79,8 @@ first), the IIci and IIsi, then 68020 and 68000 Macs (LATER.md section 1).
 - **Workbench 3.1:** the system the whole test suite runs on, installed from the six Workbench 3.1 disks
   (DESIGN.md D6). The image tool takes it today.
 - **AmigaOS 3.9:** installed on a Workbench 3.1 partition of 300 MB or more by the OS 3.9 installer from
-  the OS 3.9 CD, then started like any disk. Picasso96 and Mac.card stay in place. This route has not been
-  tested with an OS 3.9 CD yet (boot/docs/install.md "OS 3.9").
+  the OS 3.9 CD, then started like any disk. Picasso96 and Mac.card stay in place. In qemu the installer runs
+  from the CD to its end and the system starts to its desktop (boot/docs/install.md "OS 3.9").
 - **ClassicWB ADVSP and ClassicWB OS 3.9:** both install from the port's install CD and boot to their
   desktops with Picasso96 in qemu (boot/docs/install.md).
 - **Planned** (PLAN.md "Systems the user supplies"): every AmigaOS system that runs on Kickstart 3.1,
