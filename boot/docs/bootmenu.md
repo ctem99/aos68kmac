@@ -56,7 +56,7 @@ The menu is a module on the boot disk, not part of the cartridge:
   so the module and the cartridge are built separately. It holds the handoff page (HWINFO), the
   RomTag name the menu leaves for the next start, block I/O on the boot disk (settings block), the
   console, the chip set, the joystick layer, the memory figures, Hardware Diagnostic, the floppy
-  drives, the file picker's reader (cart/floppy/fdf.h) and, for the drives module, a file's block list,
+  drives, the file picker's reader (cart/floppy/fdf.h) and, for the drives module,
   the file units of macscsi.device, the boot nodes' DiagArea and the module loader (version 7). The table
   carries a version and its size.
   An entry is only added at the end, and BMC_VERSION counts up with it.
