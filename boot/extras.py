@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""extras.py: the drawer Install/Extras of the install CD, one drawer per extra of the port, from the same build files
+and by the same code as the host's install scripts: each script's install() writes to a Recorder, which keeps the files
+in place of a volume. What depends on the system (an icon made from one of its own, a line of a startup file, a class
+that may be newer there) is an action of the extra's file Extra, which the command InstallExtras (amiga/extras.c)
+carries out on the Amiga; the Recorder checks that each such file is named by an action. Format: docs/install.md
+"Extras".
+
+Python: drawers(build, amiga, template) returns {path below Install: (data, protection bits)}, the command included;
+put(vol, ...) writes them on an open amivol.Volume. template: an open Volume of a Workbench 3.1, whose icons and printer
+driver are the copies an extra carries for a system without them.
+Usage: python3 -I extras.py work/wb.hdf [--build out/release] [--amiga DIR] [--template wb31.hdf]
+puts SYS:Install with InstallExtras and Extras on a volume image (tests). --amiga: the directory of the programs that
+have no release build (hwp/HWProbe, macmidi, cdtest; default out)"""
+import argparse, contextlib, importlib.util, io, os, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import amivol
+
+TAB = '\t'
+
+
+def script(*path):
+    """an install script of the host as a module (most are called install.py)"""
+    spec = importlib.util.spec_from_file_location('_'.join(path).replace('.py', ''), os.path.join(HERE, *path))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+class Recorder:
+    """amivol.Volume's methods over a template volume that is only read; keeps what an install() writes. there: files
+    that the install() is to find besides the template's"""
+
+    def __init__(self, template, there=()):
+        self.template, self.there, self.image = template, {p.lower() for p in there}, 'the extras'
+        self.files, self.dirs, self.bits, self.used = {}, [], {}, []
+
+    def _key(self, path):
+        return next((p for p in self.files if p.lower() == path.lower()), None)
+
+    def exists(self, path):
+        return bool(self._key(path) or path.lower() in self.there or path.lower() in [d.lower() for d in self.dirs]
+                    or self.template.exists(path))
+
+    def read(self, path):
+        k = self._key(path)
+        if k: return self.files[k]
+        if path not in self.used: self.used.append(path)
+        return self.template.read(path)
+
+    def write(self, path, data):
+        self.files[path] = bytes(data)
+
+    def replace(self, path, data):
+        self.write(self._key(path) or path, data)
+
+    def delete(self, path):
+        k = self._key(path)
+        if k: del self.files[k]; self.bits.pop(k, None)
+        return bool(k)
+
+    def makedir(self, path):
+        if path.lower() not in [d.lower() for d in self.dirs]: self.dirs.append(path)
+        return True
+
+    def protect(self, path, bits):
+        self.bits[path] = bits
+
+    def protection(self, path):
+        return self.bits.get(path, 0)
+
+    delete_tooltype = staticmethod(amivol.Volume.delete_tooltype)
+
+
+def table(build, amiga):
+    """the extras in the order they are installed in: (key, title, text, install function, further lines of the file
+    Extra). An action's path (its first field, and those that it names besides: "Version" also <path>.old) is a file that
+    the host script makes from the system's own"""
+    b = lambda *p: os.path.join(build, *p)
+    a = lambda *p: os.path.join(amiga, *p)
+    p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, whd = (
+        script(*p) for p in (('p96', 'install.py'), ('monitor', 'install.py'), ('amiga', 'install.py'), ('bench', 'hwprobe', 'install.py'),
+                             ('cdfs', 'install.py'), ('diskimage', 'install.py'), ('cd32', 'install.py'), ('net', 'install.py'),
+                             ('amiga', 'midi_install.py'), ('amiga', 'printer_prefs.py'), ('amiga', 'whdload.py')))
+    fast, pipe = tools.TEMPLATE, 'Devs/DOSDrivers/PIPE.info'
+    mount = lambda *names: [('Take', 'Devs/DOSDrivers/%s.info' % n, 'Mount', pipe) for n in names]
+    driver = 'Devs/Printers/ImagewriterII'
+    return [
+        ('Graphics', 'Graphics: Picasso96', 'Workbench and programs on the Mac display in up to 16 million colors',
+         lambda v: p96.install(v, card=b('p96', 'Mac.card')),
+         [('Mark', 'Libs/Picasso96/Mac.card'),
+          ('Version', 'Classes/DataTypes/picture.datatype', str(p96.PDT_OLD), str(p96.PDT_KEEP))]),
+        ('MacMonitor', 'Mac monitor driver', 'Chip set screens in the sizes of the Mac displays',
+         lambda v: mon.install(v, b('MacChipset')),
+         [('Mark', mon.NAME), ('Take', mon.NAME + '.info', 'Copy') + mon.ICONS]),
+        ('Tools', 'Tools: Shut Down, Floppy, LoadRecords', 'Switches the Mac off, puts disk images into the floppy drives, keeps the program records',
+         lambda v: tools.install(v, b('ShutDown'), b('Floppy'), b('LoadRecords')),
+         [('Mark', 'C/ShutDown'), ('Take', 'Shut Down.info', 'Tool', fast), ('Take', 'Tools/Floppy.info', 'Tool', fast),
+          ('EnvLine', tools.RECORDS_LINE)]),
+        ('HWProbe', 'Hardware probe', 'Reports the Mac\'s hardware as AmigaOS sees it; the AmigaOS part of the Full Check',
+         lambda v: probe.install(v, a('hwp', 'HWProbe')),
+         [('Mark', 'C/HWProbe'), ('Line', probe.LINE)]),
+        ('CDFiles', 'CD-ROM and Mac volumes', 'Reads CDs (ISO 9660, HFS) and the Mac volumes of the disks',
+         lambda v: cdfs.install(v, b('macfs', 'MacFileSystem')),
+         [('Mark', 'L/MacFileSystem')] + mount('CD0', 'MAC0', 'MAC1', 'MAC2', 'MAC3')),
+        ('DiskImages', 'Disk images', 'Uses ADF, HDF and ISO files as drives',
+         lambda v: di.install(v),
+         [('Mark', 'Devs/diskimage.device'), ('Needs', 'CDFiles')] + mount('IDF0', 'ICD0')),
+        ('CD32', 'CD32', 'cd.device, for CD32 programs that run from a disc',
+         lambda v: cd32.install(v, lambda f: a(f) if f == 'cdtest' else b(f)),
+         [('Mark', 'Devs/cd.device')]),
+        ('Network', 'BlueSCSI network', 'The SANA-II driver for the Wi-Fi of a BlueSCSI',
+         lambda v: net.install_driver(v, b('net')),
+         [('Mark', 'Devs/Networks/daynaport.device')]),
+        ('AmiTCP', 'AmiTCP/IP', 'A TCP/IP stack for the BlueSCSI network, started with the system',
+         lambda v: net.install_amitcp(v, b('net')),
+         [('Mark', 'AmiTCP/AmiTCP'), ('Needs', 'Network'),
+          ('Unless', 'AmiTCP:', 'The system has a TCP/IP stack (AmiTCP: in S:User-Startup)'),
+          ('Unless', 'Miami:', 'The system has a TCP/IP stack (Miami: in S:User-Startup)'),
+          ('Block', net.MARK_B, net.MARK_E, 'AmiTCP:bin/startnet')]),
+        ('MIDI', 'Mac MIDI', 'MIDI interfaces on the Mac\'s serial ports, for programs that use camd.library',
+         lambda v: midi.install(v, driver=a('macmidi')),
+         [('Mark', 'Devs/Midi/macmidi')]),
+        ('Printer', 'ImageWriter II printer', 'The printer driver, set up for an ImageWriter II on the modem port',
+         lambda v: prn.install(v),
+         [('Mark', driver), ('Take', driver, 'Copy', 'Storage/Printers/ImagewriterII', driver)]),
+        ('WHDLoad', 'WHDLoad settings', 'The options that WHDLoad needs here, in Storage; in effect where WHDLoad is installed',
+         whd.install,
+         [('Mark', whd.STORE + '/WHDLoad.prefs'), ('Take', whd.STORE + '.info', 'Drawer', 'Storage/Printers.info'),
+          ('Take', whd.STORE + '/ReadMe.info', 'Text', fast), ('Take', whd.STORE + '/WHDLoad.prefs.info', 'Text', fast),
+          ('WHDLoad',) + whd.TOOLTYPES]),
+    ], net
+
+
+ACTIONS = ('Take', 'Version', 'Line', 'Block', 'EnvLine', 'WHDLoad')
+
+
+def drawers(build, amiga, template):
+    """{path below Install: (data, protection bits)} and the empty drawers the extras make; see above"""
+    out, empty, keys = {}, [], []
+    entries, net = table(build, amiga)
+    for key, title, text, install, lines in entries:
+        v = Recorder(template, ['L/MacFileSystem'])
+        with contextlib.redirect_stdout(io.StringIO()): install(v)
+        at = 'Extras/%s/' % key
+        made, spare = set(), {}
+        for l in lines:
+            if l[0] == 'Take': made.add(l[1]); spare[l[3].rsplit('/', 1)[-1]] = template.read(l[3])
+            elif l[0] == 'Version':
+                made |= {l[1], l[1] + '.old'}
+                spare[l[1].rsplit('/', 1)[-1]] = v.files[l[1]]
+            elif l[0] in ('Line', 'Block'): made.add('S/User-Startup')
+            elif l[0] == 'EnvLine': made.add('S/Startup-Sequence')
+            if l[0] == 'Block': out[at + 'Block'] = (net.start_block().encode('latin-1'), 0)
+        low = {m.lower() for m in made}
+        # the old class is kept, and a startup line added, only where the template has none yet
+        missing = {m for m in low - {p.lower() for p in v.files} if not m.startswith('s/') and not m.endswith('.old')}
+        if missing: raise amivol.VolError('Extra %s: an action for files its script does not write: %s' % (key, ', '.join(sorted(missing))))
+        size = 0
+        for p, data in v.files.items():
+            if p.lower() in low: size += (len(data) + 511) // 512 + 1; continue
+            if p.lower().startswith('s/'): raise amivol.VolError('Extra %s: its script writes %s, and no action does' % (key, p))
+            out['%sFiles/%s' % (at, p)] = (data, v.bits.get(p, 0))
+            size += (len(data) + 511) // 512 + 1                  # its blocks and its header
+        for n, data in spare.items(): out['%sSpare/%s' % (at, n)] = (data, 0)
+        empty += ['%sFiles/%s' % (at, d) for d in v.dirs]
+        info = [('Title', title), ('Text', text), ('Size', str((size + 1) // 2))] + lines
+        out[at + 'Extra'] = (''.join(TAB.join(l) + '\n' for l in info).encode('latin-1'), 0)
+        keys.append(key)
+    out['Extras/List'] = (''.join(k + '\n' for k in keys).encode('latin-1'), 0)
+    with open(os.path.join(build, 'InstallExtras'), 'rb') as f: out['InstallExtras'] = (f.read(), 0)
+    return out, empty
+
+
+def put(vol, files, empty, top='Install'):
+    """the drawers on an open amivol.Volume, below top"""
+    done = set()
+    def make(path):
+        parts = path.split('/')
+        for i in range(1, len(parts) + 1):
+            d = '/'.join(parts[:i])
+            if d.lower() not in done:
+                if not vol.exists(d) and not vol.makedir(d): raise amivol.VolError('Not made: the drawer %s' % d)
+                done.add(d.lower())
+    for d in empty: make('%s/%s' % (top, d))
+    for p, (data, bits) in sorted(files.items()):
+        dst = '%s/%s' % (top, p)
+        make(dst.rsplit('/', 1)[0])
+        vol.delete(dst)
+        vol.write(dst, data)
+        if bits: vol.protect(dst, bits)
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Puts InstallExtras and the extras on a volume image.')
+    ap.add_argument('hdf')
+    ap.add_argument('--build', default=os.path.join(HERE, 'out'))
+    ap.add_argument('--amiga', default=os.path.join(HERE, 'out'))
+    ap.add_argument('--template', help='a Workbench 3.1 volume image (default: the volume itself)')
+    a = ap.parse_args()
+    try:
+        with amivol.Volume(a.template or a.hdf) as t: files, empty = drawers(a.build, a.amiga, t)
+        with amivol.Volume(a.hdf) as vol: put(vol, files, empty)
+    except amivol.VolError as e:
+        sys.exit(str(e))
+    except OSError as e:
+        sys.exit('Not read: %s (%s)' % (e.filename, e.strerror))
+    print('%s: Install/InstallExtras and %d extras, %d KB' % (a.hdf, len([p for p in files if p.endswith('/Extra')]),
+                                                               sum(len(d) for d, _ in files.values()) // 1024))
+
+
+if __name__ == '__main__':
+    main()

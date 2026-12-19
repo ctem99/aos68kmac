@@ -3,7 +3,8 @@
 InstallPicasso96 (Picasso96 2.0) does for one board, and make Workbench use the card's mode.
   Libs/Picasso96/rtg.library, emulation.library, fastlayers.library, Mac.card; Libs/Picasso96API.library
   Devs/Monitors/Mac (+ .info: the installer's tooltypes, BOARDTYPE=Mac)   = the Picasso96 monitor driver
-  Classes/DataTypes/picture.datatype (43.41; a V40 one is kept as picture.datatype.old, as the installer does)
+  Classes/DataTypes/picture.datatype (43.41; a V40 one is kept as picture.datatype.old, one of V44 or above, OS 3.5's
+      and later, stays in its place: both as the installer does)
   Prefs/Env-Archive/Picasso96/*: the installer's defaults, but DoNotSetMMU = Yes (the cartridge owns the MMU;
       video is under DTT1)
   Prefs/Env-Archive/Sys/screenmode.prefs          = the card's 8-bit mode
@@ -14,7 +15,7 @@ Usage: python3 -I install.py work/test.hdf   (needs ../out/p96/Mac.card: make -C
 Mac.card, e.g. ../out/release/p96/Mac.card)
 P96_INSTALL = the Picasso96Install drawer of the Picasso96 2.0 archive. Written in this process through amitools'
 Python modules (../amivol.py)."""
-import os, re, struct, sys
+import os, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(HERE))
@@ -67,9 +68,13 @@ def screenmode_prefs(mode_id, w, h, depth):
     return b'FORM' + struct.pack('>I', len(body)) + body
 
 def lib_version(data):
-    """major version from the $VER string (0 if there is none)"""
-    m = re.search(rb'\$VER: \S+ (\d+)\.', data)
-    return int(m.group(1)) if m else 0
+    """version of a library's or class's file: rt_Version of its RomTag (exec/resident.h: RTC_MATCHWORD $4AFC, rt_Version
+    +11, rt_Type +12, NT_LIBRARY 9); 0 if there is none"""
+    for i in range(0, len(data) - 25, 2):
+        if data[i:i + 2] == b'\x4a\xfc' and data[i + 12] == 9: return data[i + 11]
+    return 0
+
+PDT_OLD, PDT_KEEP = 43, 44              # picture.datatype: below the first kept as .old, from the second on left alone
 
 # the files taken from the archive's Picasso96Install drawer (paths in it)
 P96_FILES = ['Libs/Picasso96/rtg.library', 'Libs/Picasso96/emulation.library', 'Libs/Picasso96/fastlayers.library',
@@ -99,13 +104,14 @@ def install(vol, mode_id=0x50001000, depth=8, width=640, height=480, card=None, 
     ]
     for d in ('Libs/Picasso96', 'Prefs/Env-Archive/Picasso96'):
         vol.makedir(d)
-    # P_InstallPDT: an older (< V43) picture.datatype is kept as picture.datatype.old
+    # P_InstallPDT: an older (< V43) picture.datatype is kept as picture.datatype.old, a V44 one or above left alone
     pdt = 'Classes/DataTypes/picture.datatype'
     if vol.exists(pdt):
         old = vol.read(pdt)
-        if lib_version(old) < 43 and not vol.exists(pdt + '.old'):
+        if lib_version(old) < PDT_OLD and not vol.exists(pdt + '.old'):
             vol.write(pdt + '.old', old)
             print('  %s.old' % pdt)
+        if lib_version(old) >= PDT_KEEP: files = [f for f in files if f[1] != pdt]
     for data, dst in files:
         vol.delete(dst)
         vol.write(dst, data)

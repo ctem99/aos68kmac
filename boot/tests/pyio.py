@@ -86,6 +86,12 @@ class Xdf:
     def makedir(self, path):
         return self._x('makedir', path).returncode == 0
 
+    def replace(self, path, data):
+        bits = re.search(r' ([-hsparwed]{8}) ', self._x('list', path).stdout) if self.exists(path) else None
+        self.delete(path)
+        self.write(path, data)
+        if bits: self._x('protect', path, bits.group(1).replace('-', '') or '-')
+
     def delete_tooltype(self, data, key):
         p = os.path.join(self.t, 'icon.info')
         open(p, 'wb').write(data)

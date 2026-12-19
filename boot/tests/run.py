@@ -4,8 +4,9 @@ expected result; summary table; exit status 1 on any failure (START results incl
 
 usage: python3 -I tests/run.py --hdf WB.hdf [--advsp CWB.hdf] [--os39 OS39.hdf] [-j N] [--only a,b] [--no-build] [--keep] [--update-refs] [--unpinned] [--chip MB]
   --hdf          Workbench 3.1 volume image with Picasso96 2.0 (env TEST_HDF); copied, never modified
-  --advsp        ClassicWB ADVSP volume image (env TEST_ADVSP): test sysfolder also starts it from a folder
-  --os39         OS 3.9 volume image (env TEST_OS39): test sysfolder also starts it from a folder
+  --advsp        ClassicWB ADVSP volume image (env TEST_ADVSP): test sysfolder also starts it from a folder, test
+                 extras puts the extras on it
+  --os39         OS 3.9 volume image (env TEST_OS39): as --advsp
   -j N           qemu runs at the same time (default 3)
   --only         comma-separated test names (see --list)
   --update-refs  store this run's screenshots as the references (tests/ref/<ROM>/<name>.ppm.gz, cart/ks.rom's
@@ -154,6 +155,11 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              against tests/ref/cdgui), Install... with Size 2 MB (Copy fails: "Not installed"), again in the
              same window with 110 MB, the last requester (tests/ref/cdgui_done); the disk alone then boots
              Workbench
+  extras     bench: the extras of the install CD (extras.py) put on volumes by SYS:Install/InstallExtras, on copies of a
+             Workbench 3.1 made from its six disks without additions (WB31_ADFS, WB31_PRE): each and all of them equal
+             to what the host's install scripts leave (files, protection bits, drawers), a second run without a change,
+             from the copies an extra carries, with WHDLoad, on a full volume, after an interrupted run; the volume
+             with all of them alone to its desktop; with --os39, --advsp the same on those systems
   fdmenu     rom: Early Startup Control, Floppy Options: 4 Drives, file picker (Folder, Subdirectories,
              Whole Disk; saved), DF0: an ADF of DH0:Floppies (boots, written back in place across a
              restart), DF1: an ADF of the HFS boot partition's Floppies
@@ -249,7 +255,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              tests/ref/whdload_* (title bar included), Return starts the game (takeover, chip set display); Turrican 2
              runs into play by fire on the joystick layer; F10 back to the Workbench
 """
-import argparse, collections, hashlib, json, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, collections, hashlib, importlib.util, json, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -2586,8 +2592,10 @@ def t_whdload_wbs(args, d):
     hdf = prep_hdf(args, d, files)
     wl = os.path.join(BOOT, 'amiga', 'whdload.py')
     sh(PY + [wl, hdf])
-    ns = {}                                       # amiga/whdload.py's icon functions (the script runs main() when loaded)
-    with open(wl) as f: exec(f.read().split('\ndef main')[0], ns)
+    spec = importlib.util.spec_from_file_location('whdload', wl)
+    whdload = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(whdload)
+    ns = vars(whdload)                            # its icon functions
     ic = os.path.join(d, 'Zool2.info')
     sh([XDF, hdf, 'read', 'WBStartup/Zool2.info', ic])
     with open(ic, 'rb') as f: data = f.read()
@@ -5871,6 +5879,306 @@ def wait_text(q, d, text, timeout):
         time.sleep(1)
 
 
+# ---- the extras of the install CD (extras.py, amiga/extras.c)
+# the six disks of Workbench 3.1, rev 40.42, that a volume without any addition is made from (mkcd.py make_wb31), and the
+# pre-install image tools/wb31_hdf_prep.py takes the Trashcan from: in the main checkout only, not in git
+WB31_ADFS = os.environ.get('WB31_ADFS', '/Volumes/osport/resources/os/install/amigaos/Workbench-3.1')
+WB31_PRE = os.environ.get('WB31_PRE')
+EX_KEYS = ('Graphics', 'MacMonitor', 'Tools', 'HWProbe', 'CDFiles', 'DiskImages', 'CD32', 'Network', 'AmiTCP', 'MIDI', 'Printer', 'WHDLoad')
+EX_HOST = {'Graphics': 'p96/install.py', 'MacMonitor': 'monitor/install.py', 'Tools': 'amiga/install.py', 'HWProbe': 'bench/hwprobe/install.py',
+           'CDFiles': 'cdfs/install.py', 'DiskImages': 'diskimage/install.py', 'CD32': 'cd32/install.py', 'AmiTCP': 'net/install.py',
+           'MIDI': 'amiga/midi_install.py', 'Printer': 'amiga/printer_prefs.py', 'WHDLoad': 'amiga/whdload.py'}    # net/install.py: Network too
+# what an extra takes from the system and carries a copy of
+EX_SPARE = ('System/NoFastMem.info', 'Devs/DOSDrivers/PIPE.info', 'Storage/Monitors/Multiscan.info', 'Devs/Monitors/NTSC.info', 'Storage/Printers/ImagewriterII',
+            'Storage/Printers.info')
+EX_TOOL = """import hashlib, json, os, sys
+sys.path.insert(0, %r)
+import amivol
+what, img = sys.argv[1:3]
+with amivol.Volume(img) as v:
+    if what == 'list':                              # every file (SHA-256, protection bits) and drawer
+        out, drawers = {}, set()
+        for p in v.files():
+            out[p.lower()] = [hashlib.sha256(v.read(p)).hexdigest(), v.protection(p)]
+        def walk(d, p):
+            for e in d.get_entries():
+                if e.is_dir(): drawers.add((p + e.name.get_unicode_name()).lower()); walk(e, p + e.name.get_unicode_name() + '/')
+        walk(v.vol.get_root_dir(), '')
+        json.dump({'files': out, 'drawers': sorted(drawers)}, sys.stdout)
+    else:                                           # changes: [path, contents or None, protection bits]
+        for p, data, bits in json.load(sys.stdin):
+            if data is None: v.delete(p); continue
+            parts = p.split('/')[:-1]
+            for i in range(len(parts)): v.makedir('/'.join(parts[:i + 1]))
+            v.delete(p); v.write(p, data.encode('latin-1'))
+            if bits: v.protect(p, bits)
+""" % BOOT
+
+
+def ex_list(img):
+    r = subprocess.run([VENV_PY, '-I', '-c', EX_TOOL, 'list', img], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    check(not r.returncode, 'Not listed: %s (%s)' % (img, r.stderr[-200:]))
+    return json.loads(r.stdout)
+
+
+def ex_change(img, changes):
+    r = subprocess.run([VENV_PY, '-I', '-c', EX_TOOL, 'change', img], input=json.dumps(changes), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    check(not r.returncode, 'Not changed: %s (%s)' % (img, r.stdout[-200:]))
+
+
+def ex_host(img, keys):
+    """the host's install scripts of those extras, in turn"""
+    for k in keys:
+        if k in EX_HOST: sh([VENV_PY, '-I', os.path.join(BOOT, *EX_HOST[k].split('/')), img])
+
+
+def ex_differ(what, got, want):
+    """the volume an InstallExtras run left against the one wanted: the same files, contents and protection bits (the
+    archive bit, 16, aside), and drawers"""
+    a, b = got['files'], want['files']
+    bad = ['%s missing' % p for p in sorted(set(b) - set(a))] + ['%s besides' % p for p in sorted(set(a) - set(b))]
+    bad += ['%s: other %s' % (p, 'contents' if a[p][0] != b[p][0] else 'bits %d, %d' % (a[p][1], b[p][1]))
+            for p in sorted(set(a) & set(b)) if a[p][0] != b[p][0] or (a[p][1] ^ b[p][1]) & ~16]
+    bad += ['drawer %s' % p for p in sorted(set(got['drawers']) ^ set(want['drawers']))]
+    check(not bad, 'Not as wanted: %s: %d differences (%s)' % (what, len(bad), '; '.join(bad[:6])))
+    return len(b)
+
+
+def ex_clean(d):
+    """a Workbench 3.1 without any addition of the port, made from its six disks (mkcd.py make_wb31 without add_tools), on
+    a volume of 16 MB: the test volume of the suite has Picasso96 and more on it already"""
+    pre = WB31_PRE or os.path.join(os.path.dirname(sh(['git', '-C', BOOT, 'rev-parse', '--path-format=absolute', '--git-common-dir']).strip()),
+                                   'analysis', 'evidence', 'wb31_hdf_install', 'WB31-CLEAN.pre-install.hdf.gz')
+    check(os.path.exists(pre), 'Not found: the pre-install image %s (WB31_PRE)' % pre)
+    adfs, work = os.path.join(d, 'adfs'), os.path.join(d, 'wb31')
+    os.makedirs(adfs, exist_ok=True); os.makedirs(work, exist_ok=True)
+    for n in ('Install', 'Workbench', 'Extras', 'Storage', 'Locale', 'Fonts'):
+        f = [f for f in os.listdir(WB31_ADFS) if 'rev 40.42' in f and f.endswith('(%s)[!].adf' % n)] if os.path.isdir(WB31_ADFS) else []
+        check(len(f) == 1, 'Not found: the disk %s of Workbench 3.1 rev 40.42 in %s (WB31_ADFS)' % (n, WB31_ADFS))
+        clone(os.path.join(WB31_ADFS, f[0]), os.path.join(adfs, 'amiga-wb31_%s.adf' % n.lower()))
+    sh([VENV_PY, '-I', '-c', 'import sys; sys.path.insert(0, %r); import mkcd; mkcd.make_wb31(%r, %r, %r, %r, size="16Mi", tools=False)'
+        % (BOOT, adfs, work, OUT, pre)])
+    return os.path.join(work, 'wb31.hdf')
+
+
+def ex_disk(path, vols):
+    """a disk with a partition map and the volume images as its AOS31_FFS partitions; their (first byte, bytes)"""
+    sys.path.insert(0, BOOT)
+    import mkimage as MK
+    at, ent, where = 2048, [], []
+    for v in vols:
+        n = os.path.getsize(v) // 512
+        ent.append(MK.pm_entry(at, n, b'Extras', b'AOS31_FFS', 0x33, len(vols) + 1)); where.append((at * 512, n * 512)); at += n
+    with open(path, 'wb') as f:
+        f.truncate(at * 512)
+        f.write(MK.ddm(at))
+        f.seek(512); f.write(MK.pm_entry(1, 63, b'Apple', b'Apple_partition_map', 0x37, len(vols) + 1))
+        for k, e in enumerate(ent): f.seek((k + 2) * 512); f.write(e)
+        for v, (o, n) in zip(vols, where):
+            with open(v, 'rb') as s: f.seek(o); shutil.copyfileobj(s, f, 1 << 22)
+    return where
+
+
+def ex_run(name, d, system, targets, disks=()):
+    """the install system (a clean Workbench 3.1 with SYS:Install) in qemu with the targets as DH1: and on, up to nine:
+    partitions of one disk, then those of disks (volume images, changed in place); targets: (volume image, [arguments of
+    InstallExtras after TO]); returns per target [(return code, output)] and leaves the changed volume in its image"""
+    os.makedirs(d, exist_ok=True)
+    hdf = os.path.join(d, 'install.hdf')
+    clone(system, hdf)
+    script = ['FailAt 30', 'MakeDir SYS:out']
+    n = 0
+    for k, (_, runs) in enumerate(list(targets) + list(disks)):
+        for a in runs:
+            script += ['SYS:Install/InstallExtras >SYS:out/%d TO DH%d: %s' % (n, k + 1, a), 'Echo >SYS:out/%d.rc "$RC"' % n]
+            n += 1
+    ex_change(hdf, [['S/User-Startup', ''.join(l + '\n' for l in script + ['HWProbe ECHO extras done', 'Wait 3600']), 0]])   # no Workbench, which writes to the volumes
+    part = os.path.join(d, 'targets.hda')
+    where = ex_disk(part, [v for v, _ in targets]) if targets else []
+    a = bench_args(hdf)[:4] + scsi(0, boot_img()) + scsi(1, hdf, snapshot=False)
+    for i, p in enumerate(([part] if targets else []) + [v for v, _ in disks]): a += scsi(2 + i, p, snapshot=False)
+    with Q.Qemu(name, d, a, bios=False, console='A') as q:
+        done = q.wait_log(r'extras done', 900)
+        if not done: q.screendump(os.path.join(d, 'screen.ppm'))
+        check(done, 'Not ended: InstallExtras from S:User-Startup (no "extras done")')
+        time.sleep(5)                          # the FFS writes its buffers back
+        no_bad(q)
+    with open(part, 'rb') if targets else open(os.devnull, 'rb') as f:
+        for (v, _), (o, size) in zip(targets, where):
+            f.seek(o)
+            with open(v, 'wb') as t: t.write(f.read(size))
+    if targets: os.remove(part)
+    sh([XDF, hdf, 'read', 'out', d])
+    out, n = [], 0
+    for _, runs in list(targets) + list(disks):
+        res = []
+        for _ in runs:
+            with open(os.path.join(d, 'out', '%d.rc' % n)) as f: rc = int(f.read())
+            with open(os.path.join(d, 'out', str(n)), encoding='latin-1') as f: res.append((rc, f.read()))
+            n += 1
+        out.append(res)
+    os.remove(hdf)
+    return out
+
+
+def ex_installed(what, res, keys, first='Installed: '):
+    """a run over those extras ended with 0 and one line each, all beginning with first (or one of them)"""
+    rc, text = res
+    lines = [l for l in text.split('\n') if l]
+    check(rc == 0 and len(lines) == len(keys) and all(l.startswith(first) for l in lines),
+          'Not "%s" for each: %s: return code %d (%s)' % (first if isinstance(first, str) else '" or "'.join(first), what, rc, ' | '.join(lines)[:400]))
+
+
+def ex_desktop(name, d, hdf, timeout=300):
+    """the volume alone to its desktop: "SetSwitch on", then a screen that stays as it is for 12 s, with no message of a
+    Shell on it; no [alert]/[exc]"""
+    with Q.Qemu(name, d, bench_args(hdf), bios=False, console='A') as q:
+        ok = q.wait_log(r'SetSwitch on', timeout)
+        shot = os.path.join(d, name + '.ppm')
+        last, since, end = None, time.time(), time.time() + 180
+        while ok and time.time() < end and q.alive():
+            img = masked(q.screendump(shot))
+            if last is None or Q.compare(img, last) > 0.001: last, since = img, time.time()
+            elif time.time() - since >= 12: break
+            time.sleep(1)
+        if not ok: q.screendump(shot)
+        check(ok, 'Not reached: Workbench of %s (no "SetSwitch on")' % name)
+        no_bad(q)
+        for t in ('object is in use', 'nknown command', 'ot found', 'failed'):      # a startup file's command, in a Shell window
+            check(not text_at(q.screendump(shot), t), 'A message of the startup of %s on the screen: "%s" (%s)' % (name, t, shot))
+        return Q.colours(last)
+
+
+def t_extras(args, d):
+    """the extras of the install CD, put on volumes by SYS:Install/InstallExtras on the Amiga. The targets are copies of a
+    Workbench 3.1 made from its six disks without any addition of the port (ex_clean), not of the test volume, which
+    has Picasso96 and parts of the port already. Each extra (with those it needs) on one: files, contents, protection
+    bits and drawers equal to those that the host's install script of the extra leaves on such a copy. All of them on
+    one: the same against all the scripts in turn; a second run changes nothing ("No change", the volume as before) and
+    LIST says "installed" for each; on a volume without the files an extra takes from the system: the same from the
+    copies it carries. On a volume with WHDLoad, an icon that starts it, a commented-out NoMMU and NoVBRMove in
+    S:WHDLoad.prefs, an older network block in the middle of S:User-Startup and ClassicWB's IF around the Assign of ENV::
+    as the host scripts do it. A volume with 200 KB free: Graphics is not installed and says why, return code 10, the
+    volume as before; so an extra whose need is missing; an unknown extra: 20. A volume left by a run that ended in the
+    middle of its changes: put back, then the extra installed. The volume with all of them then boots to its desktop
+    (screen). With --os39 and --advsp: all extras on a copy of that system too, against the host scripts, then the
+    system booted from it to its desktop"""
+    clean = ex_clean(d)
+    sys_img = os.path.join(d, 'system.hdf')
+    clone(clean, sys_img)
+    sh([VENV_PY, '-I', os.path.join(BOOT, 'extras.py'), sys_img, '--template', clean])
+    sh([XDF, sys_img, 'write', os.path.join(OUT, 'hwp', 'HWProbe'), 'C/HWProbe', '+', 'relabel', 'Install'])
+    base, every = ex_list(clean), ' '.join(EX_KEYS)
+
+    def volume(tag, changes=(), src=clean):
+        """a target and the copy that the host scripts change, both with the changes"""
+        v = os.path.join(d, tag + '.hdf')
+        clone(src, v)
+        if changes: ex_change(v, list(changes))
+        h = os.path.join(d, tag + '-host.hdf')
+        clone(v, h)
+        sh([XDF, v, 'relabel', tag])          # AmigaDOS takes two volumes of one name and date for one
+        return v, h
+    singles = [('Graphics',), ('MacMonitor',), ('Tools',), ('HWProbe',), ('CDFiles',), ('CDFiles', 'DiskImages'), ('CD32',), ('Network', 'AmiTCP'),
+               ('MIDI',), ('Printer',), ('WHDLoad',)]
+    one = [(ks, volume(ks[-1])) for ks in singles]
+    all_, all_h = volume('All')
+    # Extras.new without its list: a run ended while it was being deleted; only the rest of it goes
+    spare, _ = volume('Spare', [[p, None, 0] for p in EX_SPARE] + [['Extras.new/7o', 'old', 0]])
+    # a system with WHDLoad, and startup files as other systems have them
+    t = os.path.join(d, 'x')
+    os.makedirs(t, exist_ok=True)
+    sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad'])
+    sh(['lha', 'xqw=' + t, os.path.join(WHDOWNLOAD, 'Z/Zool2_v1.0_1111.lha')])
+    latin = lambda p: open(p, 'rb').read().decode('latin-1')
+    ss = os.path.join(d, 'Startup-Sequence')
+    sh([XDF, clean, 'read', 'S/Startup-Sequence', ss])
+    seq = latin(ss)
+    put = 'C:Copy >NIL: ENVARC: RAM:ENV ALL NOREQ\n'
+    assign = 'Assign >NIL: ENV: RAM:ENV\n'
+    check(put in seq and assign in seq, 'Not found: the ENVARC: copy and the Assign of ENV: in S:Startup-Sequence')
+    seq = seq.replace(put, '').replace(assign, 'IF EXISTS L:env-handler\n  Mount ENV:\nELSE\n  ' + put + '  ' + assign + 'EndIF\n')
+    other, other_h = volume('Other', [
+        ['C/WHDLoad', latin(os.path.join(t, 'WHDLoad', 'C', 'WHDLoad')), 0],
+        ['S/WHDLoad.prefs', '; settings\n;NoMMU      ; leaves the MMU\nNoVBRMove\n;Expert\n', 0],
+        ['Games/Zool2.info', latin(os.path.join(t, 'Zool2', 'Zool2.info')), 0],
+        ['S/Startup-Sequence', seq, 64],
+        ['S/User-Startup', 'Echo first\n;BEGIN aosmac68k-net\nAssign AmiTCP: SYS:AmiTCP\nRun >NIL: Execute AmiTCP:bin/startnet\n;END aosmac68k-net\nEcho last\n', 64]])
+    full, _ = volume('Full')
+    free = int(re.search(r'free:\s+(\d+)', sh([XDF, full, 'info'])).group(1)) * 512
+    ex_change(full, [['fill', 'x' * (free - 200 * 1024) , 0]])
+    full_was = ex_list(full)
+    # the state in which a run was ended: a drawer made, one file in its place, one old file taken out, one not begun
+    cut, cut_h = volume('Cut')
+    avail = os.path.join(d, 'Avail')
+    sh([XDF, clean, 'read', 'C/Avail', avail])
+    bits = base['files']['c/avail'][1]
+    ex_change(cut, [['Extras.new/Files', 'DNewDrawer\nFS/User-Startup\nFC/Avail\nFNewDrawer/x\n', 0], ['NewDrawer/.keep', '', 0], ['NewDrawer/.keep', None, 0],
+                    ['S/User-Startup', 'Echo new\n', 0], ['C/Avail', None, 0], ['Extras.new/3o', latin(avail), bits], ['Extras.new/3n', 'new', 0],
+                    ['Extras.new/4n', 'new', 0], ['Extras.old/1o', 'old', 0]])
+    systems = [(n, src) for n, src in (('OS 3.9', args.os39), ('ClassicWB ADVSP', args.advsp)) if src]
+    extra = [(n, volume(re.sub(r'\W', '', n), src=src)) for n, src in systems]
+
+    def hosts():
+        for ks, (_, h) in one: ex_host(h, ks)
+        ex_host(all_h, EX_KEYS); ex_host(other_h, EX_KEYS); ex_host(cut_h, ('HWProbe',))
+        return None
+
+    def sys_host(h):
+        ex_host(h, EX_KEYS)
+        return ex_list(h)
+    jobs = [lambda: ex_run('extras-1', os.path.join(d, 'run1'), sys_img, [(v, [' '.join(ks)]) for ks, (v, _) in one[:9]]),
+            lambda: ex_run('extras-2', os.path.join(d, 'run2'), sys_img, [(v, [' '.join(ks)]) for ks, (v, _) in one[9:]] + [
+                (all_, [every, every, 'LIST']), (spare, [every]), (other, ['LIST', every, every]),
+                (full, ['Graphics DiskImages', 'Nothing']), (cut, ['HWProbe'])]), hosts]
+    if extra:
+        jobs += [lambda: ex_run('extras-3', os.path.join(d, 'run3'), sys_img, [], [(v, ['LIST', every, every]) for _, (v, _) in extra])]
+        jobs += [lambda h=h: sys_host(h) for _, (_, h) in extra]
+    res = side_by_side(jobs)
+    r1, r2 = res[0], res[1]
+    for (ks, (v, h)), r in zip(one, r1 + r2):
+        ex_installed(' + '.join(ks), r[0], ks)
+        ex_differ(' + '.join(ks), ex_list(v), ex_list(h))
+    r_all, r_spare, r_other, r_full, r_cut = r2[len(one) - 9:]
+    want = ex_list(all_h)
+    ex_installed('all extras', r_all[0], EX_KEYS)
+    ex_installed('all extras, second run', r_all[1], EX_KEYS, 'No change: ')
+    files = ex_differ('all extras', ex_list(all_), want)
+    states = [l.split('\t')[:2] for l in r_all[2][1].split('\n') if l]
+    check(r_all[2][0] == 0 and states == [[k, 'installed'] for k in EX_KEYS], 'Not "installed" for each: LIST after the run (%s)' % states)
+    ex_installed('all extras from the copies they carry', r_spare[0], EX_KEYS)
+    gone = {p.lower() for p in EX_SPARE}
+    ex_differ('all extras from the copies they carry', ex_list(spare), dict(want, files={p: f for p, f in want['files'].items() if p not in gone}))
+    states = dict(l.split('\t')[:2] for l in r_other[0][1].split('\n') if l)
+    check(states == dict({k: 'chosen' for k in EX_KEYS}, AmiTCP='open'), 'Not chosen but for AmiTCP: LIST of a system with a TCP/IP stack (%s)' % states)
+    ex_installed('all extras on a system with WHDLoad', r_other[1], EX_KEYS)
+    ex_installed('all extras on a system with WHDLoad, second run', r_other[2], EX_KEYS, 'No change: ')
+    ex_differ('all extras on a system with WHDLoad', ex_list(other), ex_list(other_h))
+    rc, text = r_full[0]
+    check(rc == 10 and re.search(r'^Not installed: Graphics: Picasso96 \(.*full', text, re.M) and re.search(r'^Not installed: Disk images \(CD-ROM and Mac volumes is not', text, re.M),
+          'Not refused as it should be on a full volume: return code %d (%s)' % (rc, text.strip()))
+    check(r_full[1][0] == 20, 'Not 20: the return code for an unknown extra (%d, %s)' % (r_full[1][0], r_full[1][1].strip()))
+    ex_differ('the full volume', ex_list(full), full_was)
+    check(r_cut[0][0] == 0 and r_cut[0][1].startswith('Put back: ') and 'Installed: Hardware probe' in r_cut[0][1],
+          'Not put back: the volume of an interrupted run (return code %d, %s)' % (r_cut[0][0], r_cut[0][1].strip()))
+    ex_differ('the volume of an interrupted run', ex_list(cut), ex_list(cut_h))
+    notes = []
+    if extra:
+        for (n, (v, _)), r, w in zip(extra, res[3], res[4:]):
+            states = [l.split('\t')[:2] for l in r[0][1].split('\n') if l]
+            ex_installed('all extras on ' + n, r[1], EX_KEYS, ('Installed: ', 'No change: '))     # the ADVSP image has some
+            ex_installed('all extras on %s, second run' % n, r[2], EX_KEYS, 'No change: ')
+            notes.append('%s: %d files as the host scripts leave them, not chosen there: %s' % (n, ex_differ('all extras on ' + n, ex_list(v), w),
+                                                                                   ', '.join(k for k, s in states if s == 'open') or 'none'))
+    cols = side_by_side([lambda: ex_desktop('extras', os.path.join(d, 'boot'), all_)] +
+                        [lambda n=n, v=v: ex_desktop('extras-' + re.sub(r'\W', '', n), os.path.join(d, 'boot-' + re.sub(r'\W', '', n)), v) for n, (v, _) in extra])
+    for v in [x for _, p in one + extra for x in p] + [all_, all_h, spare, other, other_h, full, cut, cut_h, sys_img]:
+        if os.path.exists(v) and not args.keep: os.remove(v)
+    return ('%d extras each and together as the host scripts install them (%d files), a second run without a change, from carried copies, with '
+            'WHDLoad, on a full volume and after an interrupted run; desktop in %d colours%s' % (len(EX_KEYS), files, cols[0],
+            ''.join('; ' + n for n in notes) or '; OS 3.9 and ADVSP not run (no --os39, --advsp image)'))
+
+
 def t_cdinstall(args, d):
     """the install CD at SCSI ID 3 (2048-byte blocks) with an empty disk at ID 0: the Mac ROM loads the driver
     and the boot blocks from the CD, the install system boots from it and runs Install DISK=0 SYSTEMS=1 from
@@ -6656,7 +6964,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('cpu', 'bench', t_cpu), ('cpumenu', 'rom', t_cpumenu), ('lib040', 'bench', t_lib040),
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('seriallink', 'rom', t_seriallink), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
-         ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui),
+         ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui), ('extras', 'bench', t_extras),
          ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('netlog', 'bench', t_netlog),
          ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
@@ -6668,8 +6976,8 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
 def main():
     ap = argparse.ArgumentParser(description='Builds and runs the qemu test suite.')
     ap.add_argument('--hdf', default=os.environ.get('TEST_HDF'))
-    ap.add_argument('--advsp', default=os.environ.get('TEST_ADVSP'), help='ClassicWB ADVSP volume image (test sysfolder; copied, never modified)')
-    ap.add_argument('--os39', default=os.environ.get('TEST_OS39'), help='OS 3.9 volume image (test sysfolder; copied, never modified)')
+    ap.add_argument('--advsp', default=os.environ.get('TEST_ADVSP'), help='ClassicWB ADVSP volume image (tests sysfolder, extras; copied, never modified)')
+    ap.add_argument('--os39', default=os.environ.get('TEST_OS39'), help='OS 3.9 volume image (tests sysfolder, extras; copied, never modified)')
     ap.add_argument('-j', type=int, default=3)
     ap.add_argument('--only')
     ap.add_argument('--list', action='store_true')
@@ -6707,8 +7015,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test net cd32 extras')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test', 'net', 'cd32', 'extras'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1
