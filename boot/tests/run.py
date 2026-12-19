@@ -2494,9 +2494,10 @@ def t_whdload_wbs(args, d):
 
 
 SV_REGS = [0x5A5A0000 + i for i in range(8)] + [0xA5A50000 + i for i in range(7)]   # bench/vbrtest swait's D0-D7, A0-A6
-# cells that change with time alone while vbrtest waits (docs/cartridge.md "Save states"): VPOSR, VHPOSR, INTREQR; the CIAs'
+# cells that change with time alone while vbrtest waits (docs/cartridge.md "Save states"): VPOSR, VHPOSR, INTREQR, and
+# CLXDAT (a frame's collisions, whole only once a program or a save asks: cart/sprite.c "Collisions on demand"); the CIAs'
 # timer counters (registers 4-7), TODs (8-10) and ICR (13)
-SV_CUSTOM_LIVE = (0x004, 0x006, 0x01E)
+SV_CUSTOM_LIVE = (0x004, 0x006, 0x00E, 0x01E)
 SV_CIA_LIVE = (4, 5, 6, 7, 8, 9, 10, 13)
 
 
@@ -2506,110 +2507,191 @@ def ext96(b):
     return 0.0 if not m else (-1 if se & 0x8000 else 1) * m / float(1 << 63) * 2.0 ** ((se & 0x7FFF) - 0x3FFF)
 
 
+def sv_state(q, d, ba, sa, what):
+    """qemu stopped: the baseline at ba, the RAM slot at sa and every baseline page dumped (docs/cartridge.md "Save
+    states"): the headers right, each baseline page as the dump has it (the slot's page where it holds one, else the
+    baseline's; the stack page from the saved A7 up), the custom and CIA cells and the parts that do not change with
+    time alone equal to the slot's. what: the moment, for the messages. Returns the slot: CPU longs, FPU part, page
+    table, its header's fields"""
+    n = [0]
+
+    def dump(a, size):
+        n[0] += 1
+        p = os.path.join(d, 'dump%d.bin' % n[0])
+        r = q.mon.cmd('memsave 0x%x %d "%s"' % (a, size, p))
+        check(os.path.exists(p) and os.path.getsize(p) == size, 'Not dumped: %d bytes at $%08X (%s)' % (size, a, r.strip()))
+        with open(p, 'rb') as f: data = f.read()
+        os.unlink(p)
+        return data
+    q.mon.cmd('stop')
+    regs = q.mon.cmd('info registers')
+    hb = dump(ba, 64)
+    check(hb[:4] == b'AOSB', 'Not a baseline at $%08X: %r' % (ba, hb[:4]))
+    _, ver, size, nruns, npages, moff, doff, xlo, xn, xb, zoff, ncopied, bkey = struct.unpack('>4s12I', hb[:52])
+    base = dump(ba, size)
+    runs = [struct.unpack('>II', base[64 + 8 * i:72 + 8 * i]) for i in range(nruns)]
+    check(sum(r[1] for r in runs) == npages, "Not right: the baseline's runs hold %d pages, its header says %d" % (sum(r[1] for r in runs), npages))
+    zbits = lambda i: struct.unpack('>I', base[zoff + 4 * (i >> 5):zoff + 4 * (i >> 5) + 4])[0] >> (i & 31) & 1
+    check(sum(1 - zbits(i) for i in range(npages)) == ncopied, "Not right: the baseline's pages not zero against its header's %d copied" % ncopied)
+    hs = dump(sa, 64)
+    check(hs[:4] == b'AOSS', 'Not a slot at $%08X: %r' % (sa, hs[:4]))
+    _, ver, size, saves, ticks, frames, poff, nparts, toff, npg, soff, cap, skey = struct.unpack('>4s12I', hs[:52])
+    check(saves == 1 and npg <= cap, "Not right: the slot's header (saves %d, pages %d of %d)" % (saves, npg, cap))
+    check(skey == bkey, "Not the baseline's: the slot's key ($%08X, $%08X)" % (skey, bkey))
+    slot = dump(sa, size)
+    parts, o = {}, poff
+    for i in range(nparts):
+        pid, fl, nb, at = struct.unpack('>BBHI', slot[o:o + 8])
+        parts[pid] = (fl, at, slot[o + 8:o + 8 + nb])
+        o += 8 + ((nb + 3) & ~3)
+    table = list(struct.unpack('>%dI' % npg, slot[toff:toff + 4 * npg]))
+    spage = {a: slot[soff + 4096 * i:soff + 4096 * (i + 1)] for i, a in enumerate(table)}
+    cpu = struct.unpack('>25I', parts[1][2])
+    a7 = cpu[15]
+    # every baseline page against the dump, less the bytes of the cartridge's own exec memory (sav.c own: lo, hi pairs)
+    syms = dict((f[2], int(f[0], 16)) for f in (l.split() for l in sh(['m68k-elf-nm', os.path.join(OUT, 'cart.elf')]).splitlines()) if len(f) == 3)
+    own = [struct.unpack('>II', dump(syms['own'] + 8 * i, 8)) for i in range(dump(syms['own_n'], 1)[0])]
+    bad, k, c, inbase = [], 0, 0, set()
+    for lo, cnt in runs:
+        mem = dump(lo, cnt * 4096)
+        for i in range(cnt):
+            a = lo + 4096 * i
+            inbase.add(a)
+            if zbits(k + i): bp = bytes(4096)
+            else: bp, c = base[doff + 4096 * c:doff + 4096 * (c + 1)], c + 1
+            want = spage.get(a, bp)
+            got = mem[4096 * i:4096 * (i + 1)]
+            f = a7 - a if 0 <= a7 - a < 4096 else 0
+            for ol, oh in own:
+                if ol < a + 4096 and oh > a:
+                    x, y = max(ol - a, 0), min(oh - a, 4096)
+                    want, got = [v[:x] + bytes(y - x) + v[y:] for v in (want, got)]
+            if want[f:] != got[f:]: bad.append(a + next(x for x in range(f, 4096) if want[x] != got[x]))
+        k += cnt
+    # the parts that do not change with time alone, and the cells
+    pbad = [p for p, (fl, at, data) in sorted(parts.items()) if p >= 0x20 and not fl & 1 and at and dump(at, len(data)) != data]
+    # CIA-B timer A (part $32: run, pad, last, latch): stopped, so nothing in it moves
+    if dump(parts[0x32][1], 6) != parts[0x32][2]: pbad.append(0x32)
+    fl, at, cus = parts[0x10]
+    now = dump(at, 512)
+    cbad = ['$%03X' % o for o in range(0, 512, 2) if o not in SV_CUSTOM_LIVE and cus[o:o + 2] != now[o:o + 2]]
+    for pid in (0x11, 0x12):
+        fl, at, cia = parts[pid]
+        cbad += ['%s %d' % ('CIA-A' if pid == 0x11 else 'CIA-B', r) for r in range(16) if r not in SV_CIA_LIVE and dump(at + 256 * r, 1)[0] != cia[r]]
+    q.mon.cmd('cont')
+    check(set(table) <= inbase, 'Not baseline pages: %s in the slot' % ' '.join('$%08X' % a for a in sorted(set(table) - inbase)))
+    check(not bad, 'Not as the dump %s: %d of %d baseline pages (first bytes %s)' % (what, len(bad), npages, ' '.join('$%08X' % a for a in bad[:12])))
+    check(not pbad, "Not as the cartridge's at the dump %s: parts %s" % (what, ' '.join('$%02X' % p for p in pbad)))
+    check(not cbad, 'Not as the cells at the dump %s: %s' % (what, ', '.join(cbad)))
+    pc = re.search(r'PC = ([0-9a-fA-F]{8})', regs)
+    return cpu, parts[2][2], table, (npages, nruns, ncopied, npg, size, cap, pc.group(1) if pc else '?')
+
+
+SV_BASE_RX = r'\[sav\] baseline: (\d+) pages in (\d+) runs, (\d+) copied, at \$(\w+), slot \$(\w+) for (\d+) pages(, with the last run\'s state)?\n'
+SV_WAIT_RX = r'\[vbrtest\] save test: fast \$(\w+)-\$(\w+), chip \$(\w+)-\$(\w+), loop \$(\w+)-\$(\w+)'
+
+
 def t_savestate(args, d):
-    """bench/vbrtest SAVE as C:WHDLoad (as vbr0): the save states' capture (cart/sav.c; docs/cartridge.md "Save states").
-    At the takeover the baseline; vbrtest writes 12 KB of fast RAM and a chip RAM page it allocated before it and waits
-    with known registers; the save key (Command-Control-S) saves into the RAM slot; qemu stopped, a memory dump of
-    every baseline page, the slot and the baseline: the slot's CPU and FPU registers are vbrtest's, its PC in the
-    wait loop, each baseline page as the dump has it (the slot's page where it holds one, else the baseline's; the
-    stack page from the saved A7 up), vbrtest's pages among the slot's, the cells and the parts that do not change
-    with time alone equal to the cartridge's at the dump; the button lets vbrtest go on to Workbench"""
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'vbrtest'), 'c/WHDLoad')], ['WHDLoad SAVE'])
+    """bench/vbrtest SAVE as C:WHDLoad (as vbr0), twice one after the other: the save states (cart/sav.c;
+    docs/cartridge.md "Save states"). Save: at the takeover the baseline; vbrtest writes 12 KB of fast RAM and a chip
+    RAM page it allocated before it, shows its first picture and waits with known registers; the save key
+    (Command-Control-S) saves into the RAM slot; sv_state; the slot's CPU and FPU registers are vbrtest's, its PC in the
+    wait loop, vbrtest's pages among the slot's. Load: the button, vbrtest's second picture (other memory, copper list,
+    window, colours, sprite, sound, timer latch), the load key (Command-Control-L): the screen equal to the one at the
+    save in every pixel, sv_state again, and vbrtest waits in its first loop: the button gives the second picture
+    again, equal to the first time's. A fresh run: the button ends vbrtest, the state stays, WHDLoad starts again with
+    the same memory, the second picture, the load key: the screen of the first run's save, sv_state, and vbrtest goes on
+    to its end and to Workbench"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'vbrtest'), 'c/WHDLoad')], ['WHDLoad SAVE', 'WHDLoad SAVE'])
     with Q.Qemu('savestate', d, bench_args(hdf), bios=False, console='A') as q:
-        b = q.wait_log(r'\[sav\] baseline: (\d+) pages in (\d+) runs, (\d+) copied, at \$(\w+), slot \$(\w+) for (\d+) pages', 150)
+        def shot(name, want=None, what=''):
+            """the screen; want: looked at until it is that one in every pixel, 15 s at most"""
+            end = time.time() + 15
+            while True:
+                img = q.screendump(os.path.join(d, name + '.ppm'))
+                if want is None: return img
+                diff = Q.compare(img, want, 0)
+                if not diff: return img
+                check(time.time() < end, 'Not the same screen: %s (%.2f %% of the pixels, %s.ppm)' % (what, 100 * diff, name))
+                time.sleep(0.5)
+
+        def button(rx, what):
+            at = len(q.log())
+            q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
+            check(q.wait_log(rx, 30, start=at), 'Not reached: %s after the button' % what)
+            time.sleep(1)
+
+        def load(what):
+            at, t0 = len(q.log()), time.time()
+            q.sendkey('ctrl-meta_l-l')
+            m = q.wait_log(r'\[sav\] loaded 1: (\d+) pages, PC \$(\w+)', 30, start=at)
+            check(m, 'Not loaded: the load key %s' % what)
+            check(loop[0] <= int(m.group(2), 16) < loop[1], "Not in vbrtest's wait loop: PC $%s loaded %s" % (m.group(2), what))
+            return int(m.group(1)), time.time() - t0
+        second = r'\[vbrtest\] save test: the second picture'
+        b = q.wait_log(SV_BASE_RX, 150)
         check(b, "Not taken: the save states' baseline at the takeover")
-        w = q.wait_log(r'\[vbrtest\] save test: fast \$(\w+)-\$(\w+), chip \$(\w+)-\$(\w+), loop \$(\w+)-\$(\w+)', 60)
+        w = q.wait_log(SV_WAIT_RX, 60)
         check(w, 'Not reached: vbrtest waiting in its save test')
         fast, chip, loop = [(int(w.group(i), 16), int(w.group(i + 1), 16)) for i in (1, 3, 5)]
-        time.sleep(1)
+        ba, sa = int(b.group(4), 16), int(b.group(5), 16)
+        time.sleep(1.5)
+        first = shot('first')
+        check(Q.colours(first) >= 6, "Not vbrtest's first picture: %d colours (first.ppm)" % Q.colours(first))
         t0 = time.time()
         q.sendkey('ctrl-meta_l-s')
         s = q.wait_log(r'\[sav\] saved 1: (\d+) pages, (\d+) bytes, PC \$(\w+)', 30)
         check(s, 'Not saved: the save key while vbrtest waits')
         took = time.time() - t0
-        q.mon.cmd('stop')
-        n = [0]
-
-        def dump(a, size):
-            n[0] += 1
-            p = os.path.join(d, 'dump%d.bin' % n[0])
-            r = q.mon.cmd('memsave 0x%x %d "%s"' % (a, size, p))
-            check(os.path.exists(p) and os.path.getsize(p) == size, 'Not dumped: %d bytes at $%08X (%s)' % (size, a, r.strip()))
-            with open(p, 'rb') as f: data = f.read()
-            os.unlink(p)
-            return data
-        regs = q.mon.cmd('info registers')
-        ba, sa = int(b.group(4), 16), int(b.group(5), 16)
-        hb = dump(ba, 64)
-        check(hb[:4] == b'AOSB', 'Not a baseline at $%08X: %r' % (ba, hb[:4]))
-        _, ver, size, nruns, npages, moff, doff, xlo, xn, xb, zoff, ncopied = struct.unpack('>4s11I', hb[:48])
-        base = dump(ba, size)
-        runs = [struct.unpack('>II', base[64 + 8 * i:72 + 8 * i]) for i in range(nruns)]
-        check(sum(r[1] for r in runs) == npages, "Not right: the baseline's runs hold %d pages, its header says %d" % (sum(r[1] for r in runs), npages))
-        zbits = lambda i: struct.unpack('>I', base[zoff + 4 * (i >> 5):zoff + 4 * (i >> 5) + 4])[0] >> (i & 31) & 1
-        check(sum(1 - zbits(i) for i in range(npages)) == ncopied, "Not right: the baseline's pages not zero against its header's %d copied" % ncopied)
-        hs = dump(sa, 64)
-        check(hs[:4] == b'AOSS', 'Not a slot at $%08X: %r' % (sa, hs[:4]))
-        _, ver, size, saves, ticks, frames, poff, nparts, toff, npg, soff, cap = struct.unpack('>4s11I', hs[:48])
-        slot = dump(sa, size)
-        parts, o = {}, poff
-        for i in range(nparts):
-            pid, fl, nb, at = struct.unpack('>BBHI', slot[o:o + 8])
-            parts[pid] = (fl, at, slot[o + 8:o + 8 + nb])
-            o += 8 + ((nb + 3) & ~3)
-        table = list(struct.unpack('>%dI' % npg, slot[toff:toff + 4 * npg]))
-        spage = {a: slot[soff + 4096 * i:soff + 4096 * (i + 1)] for i, a in enumerate(table)}
-        cpu = struct.unpack('>25I', parts[1][2])
-        a7 = cpu[15]
-        # every baseline page against the dump
-        bad, k, c, inbase = [], 0, 0, set()
-        for lo, cnt in runs:
-            mem = dump(lo, cnt * 4096)
-            for i in range(cnt):
-                a = lo + 4096 * i
-                inbase.add(a)
-                if zbits(k + i): bp = bytes(4096)
-                else: bp, c = base[doff + 4096 * c:doff + 4096 * (c + 1)], c + 1
-                want = spage.get(a, bp)
-                got = mem[4096 * i:4096 * (i + 1)]
-                f = a7 - a if 0 <= a7 - a < 4096 else 0
-                if want[f:] != got[f:]: bad.append(a)
-            k += cnt
-        # the parts that do not change with time alone, and the cells
-        pbad = [p for p, (fl, at, data) in sorted(parts.items()) if p >= 0x20 and not fl & 1 and at and dump(at, len(data)) != data]
-        fl, at, cus = parts[0x10]
-        now = dump(at, 512)
-        cbad = ['$%03X' % o for o in range(0, 512, 2) if o not in SV_CUSTOM_LIVE and cus[o:o + 2] != now[o:o + 2]]
-        for pid in (0x11, 0x12):
-            fl, at, cia = parts[pid]
-            cbad += ['%s %d' % ('CIA-A' if pid == 0x11 else 'CIA-B', r) for r in range(16) if r not in SV_CIA_LIVE and dump(at + 256 * r, 1)[0] != cia[r]]
-        q.mon.cmd('cont')
-        q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
-        check(q.wait_log(r'\[vbrtest\] save test: the button', 30), "Not ended: vbrtest's save test after the button")
-        m = q.wait_log(r'\[vbrtest\] VBR read 0: (\w), trap on a page-0 stack: (\w), MOVEC rerouted: (\w), A-line word to the handler at \$28: (\w)', 60)
+        cpu, fpu, table, fig = sv_state(q, d, ba, sa, 'after the save')
+        shot('saved', first, 'after the save')
+        check(list(cpu[:15]) == SV_REGS, "Not vbrtest's: D0-D7/A0-A6 in the slot: %s" % ' '.join('%08X' % v for v in cpu[:15]))
+        check((cpu[16] >> 16) & 0xFF00 == 0x2000, 'Not supervisor mode at IPL 0: SR $%04X in the slot' % (cpu[16] >> 16))
+        check(loop[0] <= cpu[17] < loop[1], "Not in vbrtest's wait loop ($%08X-$%08X): PC $%08X in the slot" % (loop[0], loop[1], cpu[17]))
+        check(fpu[108] != 0, 'Not saved: the FPU registers (FSAVE gave a null frame)')
+        fp = [ext96(fpu[12 + 12 * i:24 + 12 * i]) for i in range(8)]
+        check(fp == [257.0 + i for i in range(8)], "Not vbrtest's: FP0-FP7 in the slot: %s" % fp)
+        mine = {a for lo, hi in (fast, chip) for a in range(lo & ~0xFFF, hi, 4096)}
+        check(mine <= set(table), 'Not in the slot: pages vbrtest wrote after the takeover: %s' % ' '.join('$%08X' % a for a in sorted(mine - set(table))))
+        # the program goes on, then the state comes back
+        button(second, "vbrtest's second picture")
+        pic2 = shot('second')
+        differ = Q.compare(pic2, first, 0)
+        check(differ > 0.2, "Not another picture: vbrtest's second one (%.1f %% of the pixels differ)" % (100 * differ))
+        back, ltook = load('in the second picture')
+        shot('loaded', first, 'after the load')
+        sv_state(q, d, ba, sa, 'after the load')
+        button(second, "vbrtest's second picture again")
+        shot('second2', pic2, 'the second picture after the load')
+        # a fresh run of the program
+        at = len(q.log())
+        button(r'\[vbrtest\] save test: the second button', "the end of vbrtest's save test")
+        check(q.wait_log(r'\[sav\] the state stays for the next start: (\d+) bytes', 30, start=at), 'Not kept: the state at the end of the run')
+        b2 = q.wait_log(SV_BASE_RX, 60, start=at)
+        check(b2, 'Not taken: the baseline of the second run')
+        check(b2.group(7), "Not there: the first run's state at the second run's takeover")
+        w2 = q.wait_log(SV_WAIT_RX, 60, start=at)
+        check(w2, 'Not reached: vbrtest waiting in its second run')
+        check(w2.groups() == w.groups(), "Not at the same place: the second run's memory (%s, %s)" % (w2.group(0), w.group(0)))
+        time.sleep(1)
+        button(second, "vbrtest's second picture in the second run")
+        shot('run2', pic2, 'the second picture in the second run')
+        back2, _ = load('in the second run')
+        shot('loaded2', first, "the first run's state loaded in the second run")
+        sv_state(q, d, int(b2.group(4), 16), int(b2.group(5), 16), 'after the load in the second run')
+        button(second, "vbrtest's second picture after the load in the second run")
+        shot('second3', pic2, 'the second picture after the load in the second run')
+        at = len(q.log())
+        button(r'\[vbrtest\] save test: the second button', "the end of vbrtest's save test in the second run")
+        m = q.wait_log(r'\[vbrtest\] VBR read 0: (\w), trap on a page-0 stack: (\w), MOVEC rerouted: (\w), A-line word to the handler at \$28: (\w)', 60, start=at)
         check(m and m.groups() == ('y',) * 4, 'Not right: vbrtest after the save test (%s)' % (str(m.groups()) if m else 'no result',))
-        check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench after vbrtest')
+        check(q.wait_log(r'SetSwitch on', 60, start=at), 'Not reached: Workbench after vbrtest')
         time.sleep(3)
         no_bad(q)
-    check(saves == 1 and npg <= cap, "Not right: the slot's header (saves %d, pages %d of %d)" % (saves, npg, cap))
-    check(list(cpu[:15]) == SV_REGS, "Not vbrtest's: D0-D7/A0-A6 in the slot: %s" % ' '.join('%08X' % v for v in cpu[:15]))
-    check((cpu[16] >> 16) & 0xFF00 == 0x2000, 'Not supervisor mode at IPL 0: SR $%04X in the slot' % (cpu[16] >> 16))
-    check(loop[0] <= cpu[17] < loop[1], "Not in vbrtest's wait loop ($%08X-$%08X): PC $%08X in the slot" % (loop[0], loop[1], cpu[17]))
-    fpu = parts[2][2]
-    check(fpu[108] != 0, 'Not saved: the FPU registers (FSAVE gave a null frame)')
-    fp = [ext96(fpu[12 + 12 * i:24 + 12 * i]) for i in range(8)]
-    check(fp == [257.0 + i for i in range(8)], "Not vbrtest's: FP0-FP7 in the slot: %s" % fp)
-    mine = {a for lo, hi in (fast, chip) for a in range(lo & ~0xFFF, hi, 4096)}
-    check(mine <= set(table), 'Not in the slot: pages vbrtest wrote after the takeover: %s' % ' '.join('$%08X' % a for a in sorted(mine - set(table))))
-    check(set(table) <= inbase, 'Not baseline pages: %s in the slot' % ' '.join('$%08X' % a for a in sorted(set(table) - inbase)))
-    check(not bad, 'Not as the dump: %d of %d baseline pages (%s)' % (len(bad), npages, ' '.join('$%08X' % a for a in bad[:12])))
-    check(not pbad, "Not as the cartridge's at the dump: parts %s" % ' '.join('$%02X' % p for p in pbad))
-    check(not cbad, 'Not as the cells at the dump: %s' % ', '.join(cbad))
-    pc = re.search(r'PC = ([0-9a-fA-F]{8})', regs)
-    qr = [int(v, 16) for v in re.findall(r'\b[DA][0-6]\s*=\s*([0-9a-fA-F]{8})', regs)]
-    same = 'qemu at the dump: PC $%s' % (pc.group(1) if pc else '?')
     return ('baseline %d pages in %d runs (%d copied, the rest zero), slot %d pages (%d bytes) of %d, saved %.1f s after the key; '
-            'registers, FP0-FP7 and %d baseline pages as the dump; %s' % (npages, nruns, ncopied, npg, size, cap, took, npages, same))
+            % (fig[0], fig[1], fig[2], fig[3], fig[4], fig[5], took) +
+            'registers, FP0-FP7 and the baseline pages as the dump; loaded (%d pages, %.1f s after the key): the screen of the save, '
+            'memory and cells as saved, the program goes on; in a fresh run (%d pages) the same; qemu at the dump: PC $%s' % (back, ltook, back2, fig[6]))
 
 
 def t_beam(args, d):

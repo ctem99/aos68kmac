@@ -74,12 +74,16 @@ struct pch {
 	u8 mq_r, mq_w, mrun, mb;    /* manual: word queue read/write index, playing, byte of the head word */
 	u8 dw, starved, waited;     /* manual: AUDxDAT written since the last take; out of words; blocks waited */
 	u32 idle_clk;               /* manual: VIA clocks out of words with the request set */
-	u16 *mq;                    /* manual: the word queue, 256 words (mq_buf) */
+	u16 *mq;                    /* manual: the word queue, 256 words (paula_mem) */
 };
-/* the queues in .bss: in pc[] they made it .data, which the cartridge keeps twice (vecs.c cart_state's copy) */
-static u16 mq_buf[4][256];
-static struct pch pc[4] = { { .per = 124, .mq = mq_buf[0] }, { .per = 124, .mq = mq_buf[1] },
-                            { .per = 124, .mq = mq_buf[2] }, { .per = 124, .mq = mq_buf[3] } };
+static struct pch pc[4] = { { .per = 124 }, { .per = 124 }, { .per = 124 }, { .per = 124 } };
+/* the queues lie in exec memory with the renderer's tables (vecs.c rnd_alloc): the cartridge has no room for them. None
+ * before it, or without memory: no word is queued, so a manual channel gives its interrupt and stays silent */
+COLD void paula_mem(u16 *q)
+{
+	int c;
+	for (c = 0; c < 4; c++) pc[c].mq = q + 256 * c;
+}
 u8 paula_mixer;                 /* audio.c renders Paula into the sound chip FIFOs */
 u8 paula_level = 1;             /* autocfg.h PAULA_*: 0 Disabled .. 3 Maximum (vecs.c boot settings) */
 static s32 lag;                 /* output samples the wall clock is ahead of rendering */
@@ -109,7 +113,7 @@ static const u8 *wrap(struct pch *p, int c, const u8 *pos)
 static u32 mq_target(struct pch *p) { u32 t = 21280 / p->per + 4; return t > 200 ? 200 : t; }   /* ~12 ms of words */
 static void mq_push(struct pch *p, u16 w)
 {
-	if ((u8)(p->mq_w + 1) != p->mq_r) { p->mq[p->mq_w] = w; p->mq_w++; }
+	if (p->mq && (u8)(p->mq_w + 1) != p->mq_r) { p->mq[p->mq_w] = w; p->mq_w++; }
 }
 /* manual mode: take the word the CPU wrote to AUDxDAT once it has cleared the request, while the
  * queue holds less than about 12 ms */
@@ -354,7 +358,7 @@ const struct dx_part dx_part_paula = { dx_paula, DX_N(dx_paula) };
 /* save states (sav.c; docs/cartridge.md "Save states"): the channels (DMA place and fraction, period, volume, the
  * manual-mode queue's indices), their word queues, the mixer's clock against the wall clock and the output filters */
 const struct sv_ent sv_paula[] = {
-	{ 0x60, SVF_LIVE, sizeof pc, pc }, { 0x61, 0, sizeof mq_buf, mq_buf }, { 0x62, SVF_LIVE, sizeof lag, &lag },
+	{ 0x60, SVF_LIVE, sizeof pc, pc }, { 0x61, SVF_PTR, 4 * 256 * 2, &pc[0].mq }, { 0x62, SVF_LIVE, sizeof lag, &lag },
 	{ 0x63, SVF_LIVE, sizeof wall_acc, &wall_acc }, { 0x64, SVF_LIVE, sizeof f1, f1 }, { 0x65, SVF_LIVE, sizeof fx, fx },
 	{ 0x66, SVF_LIVE, sizeof fy, fy }, { 0 }
 };

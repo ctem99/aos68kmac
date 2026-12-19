@@ -646,8 +646,11 @@ static int vbr_page(u32 a) { return pte_vbr && (a & 0xFFFFF000) == (u32)vbr_tab;
  * A program that writes page 0 above the vector table ($400-$FFF) while VBR is not 0 uses it as
  * its own memory, often its supervisor stack (Laser Squad: SP $690), where an exception frame that
  * faults while it is stacked halts the CPU: the page is then left writable (low_free) until a
- * program runs on VBR 0 (custom_rmode). WHDLoad swaps the vectors after it has set VBR 0. */
+ * program runs on VBR 0 (custom_rmode). WHDLoad swaps the vectors after it has set VBR 0. The return from the
+ * virtual VBR 0 (low_open) protects it again at the next tick, when WHDLoad has put the system's page 0 back (low_back):
+ * its next start is seen by its writes there on VBR 0, and a tick on an open page 0 went to its handler at $78. */
 static int low_free;
+static u8 low_back;
 static volatile u32 *pte_low;
 static int low_page(u32 a) { return pte_low && a < 0x1000; }
 /* a page below 16 MB with nothing behind it (on the zero page) */
@@ -741,13 +744,15 @@ static void cus_restore(void)
 static int rm_pend;                 /* rmode changed while an instruction was traced: trace_c puts the pages right */
 void custom_rmode(int on)
 {
-	if (on == rmode || !pte_custom) return;
-	rmode = on;
-	if (on && low_free && pte_low && !low_tr && !vbr_virt0) {
+	if ((on == rmode && !low_back) || !pte_custom) return;
+	if ((on ? !vbr_virt0 : low_back) && low_free && pte_low && !low_tr) {
 		vbr_low_enter();                              /* the cartridge's handlers into the guarded cells */
 		low_free = 0;
 		pte_put(pte_low, *pte_low | 4u, 0);
 	}
+	low_back = (u8)(!on && rmode && low_free);
+	if (on == rmode) return;
+	rmode = on;
 	if (!tracing) cus_restore();
 	else rm_pend = 1;
 }

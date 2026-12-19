@@ -192,9 +192,10 @@ static void key_event(u8 code)
 		owner[k] = 0;
 		if (o == 3) return;                                     /* the toggle's J or O */
 		if (o == 2) { int f = joy_fn(k); if (f >= 0) joy_bits &= ~(1u << f); return; }
-	} else if ((k == 0x26 || k == 0x1F || k == 0x01) && cmd_down && ctrl_down) {   /* Command + Control + J, + O, + S */
+	} else if ((k == 0x26 || k == 0x1F || k == 0x01 || k == 0x25) && cmd_down && ctrl_down) {   /* Command + Control + J, O, S, L */
 		owner[k] = 3;
-		if (k == 0x01) sav_req = 1;                             /* a save state at the next tick (sav.c) */
+		if (k == 0x01) sav_req = 1;                             /* a state saved or loaded at the next tick (sav.c) */
+		else if (k == 0x25) sav_req = 2;
 		else if (k == 0x26) joy_set(!joy_on);
 		else { ovl_on ^= 1; puts_(ovl_on ? "[vecs] status overlay on\n" : "[vecs] status overlay off\n"); }
 		return;

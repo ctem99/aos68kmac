@@ -815,17 +815,17 @@ static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
  * never-cleared check dropped the bit every 2000 dispatches. There the ROM's own level handler is entered, as a
  * program's (the line "level n interrupts to a program's handler" names it once per level). */
 static u8 ivec_ks;
+static u32 disp_said[8];             /* the program's handler of each level looked at (disp_set) */
 static int disp_set(int b)
 {
 	u32 slot = 24u + alev[b], h = vbr_get((int)slot);
-	static u32 said[8];
 	static u8 said_n;                          /* a program that switches handlers all the time: 16 lines */
 	disp_vec = (u16)(slot * 4);
 	disp_prog = h == vbr_exec_tab[slot] && ivec_ks ? 0 : h;
 	disp_sr = (u16)(0x2000 | ((disp_prog && alev[b] == 6 && on0 ? 6 : lev[b]) << 8));
 	if (h & 1) return -1;                      /* no handler a CPU could enter */
-	if (disp_prog && said[alev[b]] != h) {
-		said[alev[b]] = h;
+	if (disp_prog && disp_said[alev[b]] != h) {
+		disp_said[alev[b]] = h;
 		m68k_patch_handler(h);
 		if (said_n < 16) said_n++; else return b;
 		puts_("[vecs] level "); dec_(alev[b]); puts_(" interrupts to a program's handler at $"); hex(h, 8); puts_("\n");
@@ -2546,6 +2546,7 @@ struct rtab {
 	u16 spx[MAXSP];                         /* vecs_render: the line's sprite pixels' positions (spc: colours) */
 	u16 sv[MAXW + 64];                      /* sprite.c spr_sv */
 	u32 lsig[MAXLN];                        /* vecs_render: sprite content signature per line (sprite.c spr_sig) */
+	u16 mq[4 * 256];                        /* paula.c: the manual-mode word queues (paula_mem) */
 };
 static struct rtab *rtab;
 /* row_x0/row_x1: the columns of each row of the Mac screen that hold a display line. A line drawn narrower than
@@ -2684,7 +2685,7 @@ static COLD void rnd_alloc(void)
 	}
 	puts_("[vecs] renderer's tables: "); dec_(n + (m ? sizeof(struct xmt) : EV_OWN)); puts_(" bytes at $"); hex(t, 8);
 	puts_(m ? ", moves in fast RAM\n" : ", the moves with them\n");
-	rtab = (struct rtab *)t; spr_sv = rtab->sv;
+	rtab = (struct rtab *)t; spr_sv = rtab->sv; paula_mem(rtab->mq);
 	if (m) {
 		ev_buf = (struct cev *)m; ev_max = EV_BIG; m += EV_BIG * sizeof(struct cev); xm = (struct xmt *)(t + n);
 		/* the kept copper lists (Copper list reuse) behind the ci moves; the second one's moves and ci moves apart */
@@ -4773,10 +4774,27 @@ const struct sv_ent sv_vecs[] = {
 	SV(0x34, SVF_LIVE, tod), SV(0x35, SVF_LIVE, tod_lat), SV(0x36, SVF_LIVE, toda_acc), SV(0x37, SVF_LIVE, pend_a),
 	SV(0x38, SVF_LIVE, pend_b), SV(0x39, 0, mask_a), SV(0x3A, 0, mask_b), SV(0x3B, 0, lastw_a), SV(0x3C, 0, lastw_b),
 	SV(0x3D, SVF_LIVE, deliv_a), SV(0x3E, SVF_LIVE, deliv_b), SV(0x3F, SVF_LIVE, icr_taken_a), SV(0x40, SVF_LIVE, icr_taken_b),
-	SV(0x41, SVF_LIVE, cia_acc),
+	SV(0x41, SVF_LIVE, cia_acc), SV(0x42, SVF_LIVE, cia_owed),
 	SV(0x48, SVF_LIVE, vpos_c), SV(0x49, SVF_LIVE, t2_acc), SV(0x4A, 0, beam_lq), SV(0x4B, 0, beam_hcc), SV(0x4C, 0, beam_lines),
 	SV(0x4D, SVF_LIVE, frame_lines), SV(0x4E, 0, beam_pal), SV(0x4F, 0, beam_var),
 	SV(0x51, SVF_LIVE, vbl_n), SV(0x52, SVF_LIVE, vbl_pend), SV(0x53, SVF_LIVE, lof),
 	SV(0x54, 0, ci_lc), SV(0x55, 0, ci_n), SV(0x56, SVF_LIVE, ci_next), SV(0x57, SVF_LIVE, ci_frame), SV(0x58, SVF_LIVE, ci_cw),
 	{ 0 }
 };
+/* before a save or a load: the site of a record's c2p routine taken out of the program's code and looked for again from
+ * the next tick on, so that a state holds the program's own code and a load leaves no site without its word */
+COLD void sav_c2p(void) { if (c2p_rc) c2p_rec(c2p_rc); }
+/* after a load (sav.c sv_load, at the tick, IPL 6): what is worked out from the cells and the memory put back. The
+ * time of the load counts for nothing (t2_last); the port pins and PRA's aliases, the drive lines; a program's interrupt
+ * handlers looked at again (m68k.c: their code may be from before the rewrite); the copper's moves of the list the frame
+ * runs, with the place reached in it (ci_next); the picture drawn whole, the palette with it */
+COLD void sav_follow(void)
+{
+	int i;
+	t2_last = t2_now();
+	pra_dirty = 1; pra_apply();
+	cia_write(1, 1, CIAB(1));
+	for (i = 0; i < 8; i++) disp_said[i] = 0;
+	copper_run();
+	last_sig = 0; pal_gen++;
+}
