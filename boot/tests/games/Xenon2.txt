@@ -3,5 +3,28 @@ batch 1
 package X/Xenon2_v1.12_1Disk_2234.lha
 slave Xenon21Disk/Xenon21Disk.Slave
 ---
-wait 15
+# fire ends each picture of the intro; one more would end the title too
+wait 8
+joy fire 500
+wait 8
+joy fire 500
+wait 8
+joy fire 500
+wait 8
+joy fire 500
+until 60 log cop 00001038                              # the title's copper list
+wait 5
 mark title
+joy fire 500
+wait 5
+mark menu
+joy down 300
+moved select 0.1
+joy up 300
+until 60 change 25 : joy fire 300                      # "GET READY", then the level
+wait 1
+mark play 12
+joy right 1200
+moved flown 2
+joy fire+left 2000
+measure play 10

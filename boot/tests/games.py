@@ -94,7 +94,7 @@ def level(path, a, b):
 
 
 def kickstart(name, d):
-    """the files of DEVS:Kickstarts for WHDLoad's image name: the ROM with the CRC-16 its .RTB is made for is WHDLoad's check"""
+    """the files of DEVS:Kickstarts for WHDLoad's image name: the ROM and its .RTB (WHDLoad checks that the two belong together)"""
     rom, rtb = KICK[name]
     for p in (rom, rtb): R.check(os.path.exists(p), 'Not found: %s (Kickstart image %s)' % (p, name))
     return [(rom, 'Devs/Kickstarts/' + name), (rtb, 'Devs/Kickstarts/' + name + '.RTB')]
@@ -194,7 +194,7 @@ class Run:
         v = [int(x) for x in a.split()]
         for _ in range(v[2] if len(v) > 2 else 1):
             self.q.mouse_move(v[0], v[1])
-            time.sleep(0.05)
+            time.sleep(0.1 + max(map(abs, v[:2])) / 1000)    # a report moves 63 at most; two steps sent close together are one sum
 
     def do_button(self, a):
         b, _, ms = a.partition(' ')
@@ -264,7 +264,8 @@ class Run:
         on = q.wait_log(r'SetSwitch on', 200)            # the Workbench screen WHDLoad's splash window opens; with run, the program's or Workbench's
         R.check(on, 'Not shown: a Workbench screen')
         time.sleep(4)
-        self.last = self.screen('splash' if whd else 'start')
+        shot = self.screen('splash' if whd else 'start')
+        if whd: self.last = shot                         # with run it may be the program's own already
         if whd:
             at, took = len(q.log()), None
             for _ in range(5):
@@ -279,7 +280,10 @@ class Run:
         at, back = len(q.log()), None
         for _ in range(3):
             q.sendkey(k, 300)
-            back = q.wait_log(r'SetSwitch on', 20, start=at)
+            if 'run' not in self.head: back = q.wait_log(r'SetSwitch on', 20, start=at)
+            else:                                        # no takeover to come back from: another screen than the last mark's
+                time.sleep(5)
+                back = 100 * Q.compare(self.screen(), self.last) > 1
             if back: break
         R.check(back, 'Not back on the Workbench screen after %s' % k)
         R.check(q.wait_log(r'\[hb\]', 20, start=len(q.log())), 'Not alive after %s: no heartbeat' % k)

@@ -1311,10 +1311,11 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	 * instruction that reads them first (TAS, CAS; on qemu, which restarts them, ADD, OR, BSET...); the other
 	 * cells the instruction may write (a MOVEM: the whole page; the rest of qemu's MOVE16 line) when they
 	 * changed or, for the strobe cells, were written at all. The whole page is about 30000 instructions per
-	 * write on qemu, whose 68040 restarts the instruction (HWProbe SPEED). */
+	 * write on qemu, whose 68040 restarts the instruction (HWProbe SPEED) and sets no CM for a MOVEM (known by its
+	 * opcode: Xenon 2 loads COLOR00-15 with one). */
 	sent5a = CR(0x040) & 0x00FF;
 	ex_lo = (lo & 0xFFF) >> 1; ex_hi = (((ehi - 1) & 0xFFF) >> 1) + 1;
-	if (ssw & 0x1000) { tr_lo = 0; tr_hi = 256; }
+	if ((ssw & 0x1000) || *(volatile u16 *)F32(2) >> 7 == 0x4880 >> 7) { tr_lo = 0; tr_hi = 256; }
 	else { tr_lo = ex_lo; tr_hi = (((hi - 1) & 0xFFF) >> 1) + 1; if (tr_hi > 256) tr_hi = 256; }
 	for (i = tr_lo; i < tr_hi; i++) { u16 sent; snap[i] = CR(i * 2); if ((i < ex_lo || i >= ex_hi) && strobe(i * 2, &sent)) CW(i * 2) = sent; }
 	pte_put(pte_custom, PTE_CUS_RW, 0x00DFF000);   /* table page noncachable serialized: in RAM now */

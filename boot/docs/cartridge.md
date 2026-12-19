@@ -67,7 +67,9 @@ stops mkimage.py.
 Blitter: a blit runs inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU time.
 The general loop (blit_gen) works a blit word by word, the minterm worked out per word. fast_plan takes a blit off it
 when the result stays the general loop's, which writes D one word late: memory, the pointer cells, BZERO, the dirty
-range and the serial drain every 32 rows. Its conditions: even pointers and modulos, every range in chip RAM with a
+range and the serial drain every 32 rows. Its conditions: even pointers (bit 0 of the modulos is dropped at the blit's
+start, as the registers have none: Minimig agnus_blitter_adrgen.v bltmod [15:1], WinUAE custom.cpp 3860-3891; Turrican II
+blits with BLTDMOD $0021), every range in chip RAM with a
 word to spare, and each channel read apart from D, or with D's modulo (not below 0) and D behind it or the same in the
 blit's direction. Plain copies (D = A: minterm $F0, no A shift, both A masks $FFFF; D = B: $CC, no B shift; no fill) go
 by MOVE16 lines (move16.h) or longs (fast_run). The others of 12 words or more go through the blitter's own stages on
@@ -87,8 +89,8 @@ by MOVE16 lines (move16.h m16_fill) or longs, 32 rows a call. HWProbe SPEED "Bli
 per word (qemu -icount). The Workbench's start already takes it (test blitcheck: 32 or more such blits before
 blitpat starts). The cross-check build (make BLITCHECK=1
 O=out/blitcheck) runs every blit a fast path takes through the general loop as well, on a copy of D, and logs a
-difference ("[blitcheck] mismatch"); test blitcheck boots it through bench/blitpat (26 copy shapes, 13 D-only ones and
-18 for the longs against a model of the general loop) and the native-screen benches. tests/blitref compares the compiled
+difference ("[blitcheck] mismatch"); test blitcheck boots it through bench/blitpat (26 copy shapes, 13 D-only ones,
+18 for the longs and 3 with odd modulos against a model of the general loop) and the native-screen benches. tests/blitref compares the compiled
 blitter with Minimig's in simulation on random blits and lines (docs/tests.md "Blitter reference").
 
 ## Vector table and interrupts of programs
@@ -103,6 +105,9 @@ table", at address 0 as on a 68000.
   levels: 4 (SCC: serial.device's receive interrupt), 5 (sound chip), 6 (VIA1 tick) and, on the real
   Mac, 1-3. Every other slot jumps to the same
   slot of the Amiga table, with the exception frame unchanged.
+- An instruction that the CPU restarts after a fault on the custom page writes the cells itself, traced, and its writes are
+  then replayed through custom_write: for a MOVEM the whole page, known by CM in the SSW on a 68040 and by the opcode on
+  qemu, which sets no CM (Xenon 2 loads COLOR00-15 with one MOVEM.L: test traps).
 - The access fault slot's contract (cart/chip.c acc_fault_c): what it does not take
   goes on to the Amiga table's handler, and so does a fault that comes back 16 times in a row with the same PC,
   address and SSW while the instruction it restarted is still traced (the instruction never completes; a fault
@@ -208,6 +213,10 @@ table", at address 0 as on a 68000.
   (cpwrup.c get_genloc) then finds none, as on WinUAE: DisplayFlags $0014 (PAL, REALLY_PAL), system_bplcon0 $0200.
   Before, the moving counters made it find a genlock ($0016, $0302: ERSY and GAUD in every display's BPLCON0, and
   the modes of an added monitor without DIPF_IS_GENLOCK marked not available, addmonitor.c db_avail).
+- A copper move shows on the line it is made on, for the whole line; one made less than 8 colour clocks (16 lores pixels)
+  before the window's right edge, or after it, shows from the next line (cart/vecs.c cop_lines). Shadow of the Beast's sky
+  sets COLOR00 to $678 at HP $40 and to 0 at HP $D0 of each line, with the window's edge at $D8. Two values of one
+  register side by side on a line are not drawn (PLAN.md "Sprites and colours changed within a line").
 - The copper's moves that act (cart/vecs.c ci_apply): the display model reads the list once a frame (copper_run) and
   keeps the moves to INTREQ, INTENA, DMACON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 256
   a frame (32 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the

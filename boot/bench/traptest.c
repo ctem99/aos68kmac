@@ -53,7 +53,9 @@
  * table is page 0, its slot $28 guarded by the extension: cart/vbr.c vbr_guard_low) the first site again, and
  * another A-line word, which reaches the handler written at $28 (passed on); exec's handler goes back as the VBR 0
  * view of $28 (read from vbr_tab's page, cart/vecs.h VBR_EXEC); last the sites put back, their opcode words as
- * before. Last, at task level: SERPER written, then 50 frames counted on VHPOSR. The Amiga vector table stays page 0 afterwards
+ * before. COLOR16-31 by one MOVEM.L, up and by predecrement, with eight new colours beyond the first 16 bytes: the
+ * extension's palette takes each (diag.h D_PAL_GEN; qemu restarts a MOVEM without CM in the SSW, cart/chip.c acc_take).
+ * Last, at task level: SERPER written, then 50 frames counted on VHPOSR. The Amiga vector table stays page 0 afterwards
  * (vecs.c vecs_service1 at VBR 0). Result on the debug console (RTGINFO[8]). Built by "make
  * traptest", position independent, one hunk. */
 typedef unsigned int u32;
@@ -709,6 +711,35 @@ static u32 aline_test(void)
 
 static void hx(char *p, u32 v, int n) { while (n--) { p[n] = "0123456789ABCDEF"[v & 15]; v >>= 4; } }
 
+/* eight longs from src to the custom cells at dst by one MOVEM.L, up or by predecrement (dst the end then) */
+void movem8(const u32 *src, u32 dst, u32 up);
+__asm__(
+"	.globl	movem8\n"
+"movem8:\n"
+"	movem.l	%d2-%d7, -(%sp)\n"
+"	move.l	28(%sp), %a0\n"
+"	move.l	32(%sp), %a1\n"
+"	tst.l	36(%sp)\n"
+"	movem.l	(%a0), %d0-%d7\n"
+"	beq.s	1f\n"
+"	movem.l	%d0-%d7, (%a1)\n"
+"	bra.s	2f\n"
+"1:	movem.l	%d0-%d7, -(%a1)\n"
+"2:	movem.l	(%sp)+, %d2-%d7\n"
+"	rts\n");
+/* COLOR16-31 by one MOVEM.L, COLOR24-31 (more than 16 bytes after the first access, or before it) each another colour:
+ * how many colours the extension's palette took (its change count at gen) */
+static __attribute__((noinline)) u32 movem_col(u32 gen, u32 up)
+{
+	u32 v[8], n, k;
+	for (k = 0; k < 8; k++) v[k] = ((volatile u32 *)0xDFF1A0)[k];
+	for (k = up ? 4 : 0; k < (up ? 8u : 4u); k++) v[k] ^= 0x01110111;
+	n = *(volatile u32 *)gen;
+	movem8(v, up ? 0xDFF1A0 : 0xDFF1C0, up);
+	n = *(volatile u32 *)gen - n;
+	for (k = up ? 4 : 0; k < (up ? 8u : 4u); k++) ((volatile u32 *)0xDFF1A0)[k] = v[k] ^ 0x01110111;
+	return n;
+}
 int _start(void) __attribute__((section(".text.entry")));    /* offset 0: the load file's entry (mkhunk.py) */
 int _start(void)
 {
@@ -764,6 +795,13 @@ int _start(void)
 		r = p1a();
 		for (p = p1; *p; p++) if (*p == '?') { *p = (r & 1) ? 'y' : 'n'; r >>= 1; }
 		say(p1);
+	}
+	{
+		static char mm[] = "[traptest] MOVEM.L to COLOR16-31: colours taken ? of 8, by -(An) ? of 8\n";
+		u32 a = dx_addr(D_PAL_GEN), n0 = 0, n1 = 0;
+		if (a) { n0 = movem_col(a, 1); n1 = movem_col(a, 0); }
+		mm[48] = (char)('0' + (n0 > 9 ? 9 : n0)); mm[65] = (char)('0' + (n1 > 9 ? 9 : n1));
+		say(mm);
 	}
 	{
 		static char mb[] = "[traptest] M bit at the start: ?; in user mode set after a read ?? of 16, after a read then a write ?? of 16\n";

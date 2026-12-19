@@ -5,7 +5,7 @@ against Minimig-AGA_MiSTer's (rtl/agnus_blitter*.v) in simulation.
 Each blit runs three ways on the same 256 KB of chip RAM: Minimig's module in Verilator (top.sv, sim.cpp: every bus slot
 free), the general loop (blit_gen) and blit_start with its fast paths, both on an emulated 68040 (unicorn). Memory, the
 pointers and BZERO must agree, between general loop and fast paths also the dirty range. The blits: bench/blitpat.c's
-cases, N random ones (shapes, shifts, masks, minterms, overlaps, fills, both directions) and N/2 random lines. Prints
+cases, N random ones (shapes, shifts, masks, minterms, overlaps, fills, both directions, one in five with odd modulos) and N/2 random lines. Prints
 the counts, the first cases that differ and the instructions a word of common shapes; exit status 1 on a difference.
 
 Two things are set so that the two start alike: BLTBDAT is 0 for Minimig when B is read (its shifter takes a BLTBDAT
@@ -36,10 +36,11 @@ static void sr_restore(u16 s) { (void)s; }
 """
 TAIL = r"""
 void init(void) { build_filltab(); }
+static void even(void) { CWL(0x060, CRL(0x060) & 0xFFFEFFFEu); CWL(0x064, CRL(0x064) & 0xFFFEFFFEu); }   /* as blit_start */
 void gen(void)
 {
 	struct bres o; u16 c0 = CR(0x40), c1 = CR(0x42);
-	dr_n = 0;
+	dr_n = 0; even();
 	if (c1 & 1) { blit_line(c0, c1, CR(0x5c)); return; }
 	blit_gen(c0, c1, CR(0x5c), CR(0x5e), &o);
 	CWL(0x050, o.apt); CWL(0x04C, o.bpt); CWL(0x048, o.cpt); CWL(0x054, o.dpt); dmacon = o.zero ? 0x2000 : 0;
@@ -49,6 +50,7 @@ int kind(void)
 {
 	struct fplan p; struct bres o; u16 c0 = CR(0x40), c1 = CR(0x42);
 	if (c1 & 1) return 4;
+	even();
 	return !fast_plan(c0, c1, CR(0x5c), CR(0x5e), &p, &o) ? 0 : p.fill + 1;
 }
 void run(void) { dr_n = 0; blit_start(CR(0x5c), CR(0x5e)); }
@@ -107,6 +109,7 @@ def case(R, lines):
         st=2*w+mods[i]; ext=abs(st)*h+2*w+8
         if ext>0x7000: mods[i]=mods[i]%8*2//2*0
     if k<.35: mods[2]=mods[3]
+    if R.random()<.2: mods=[m|R.choice([0,1]) for m in mods]                  # bit 0 is no part of a modulo
     fw,lw=[R.choice([0xFFFF,0xFFFF,R.randrange(65536)]) for _ in '12']
     return [con0,con1,fw,lw]+[R.choice([0xFFFF,0x8000,R.randrange(65536)]) for _ in range(3)]+sum([[x>>16,x&0xFFFF] for x in p],[])+[m&0xFFFF for m in mods]+[h,w]
 

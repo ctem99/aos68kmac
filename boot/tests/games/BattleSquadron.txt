@@ -4,5 +4,17 @@ package B/BattleSquadron_v1.7_0941.lha
 slave BattleSquadron/BattleSquadron.slave
 quit kp_multiply
 ---
-wait 15
-mark title
+wait 3
+mark title 16
+joy fire 500
+wait 2
+joy fire 500
+until 60 change 60
+wait 14
+mark play 16
+joy right 2500
+moved flown 1
+repeat 6 joy fire 300
+joy up+left 1200
+moved fired 1
+measure play 10
