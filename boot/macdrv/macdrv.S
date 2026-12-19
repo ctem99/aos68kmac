@@ -1,7 +1,8 @@
 /* Disk driver of the driver partition: the Macintosh ROM loads it from an Apple partition map and calls
  * its first byte, it installs a Device Manager driver for its SCSI ID and adds the disk's Apple_HFS
- * partition to the drive queue. The ROM then reads the boot blocks of that partition through it, and
- * the File Manager mounts the volume (Mac profile, Machine reports). Disks and CD-ROM drives with
+ * partitions to the drive queue, each as a drive of its own, in the order of the map. The ROM then reads the boot
+ * blocks of the first one through it and mounts that volume when it starts from it (Mac profile, Machine reports); for
+ * every other one Mac OS mounts on a disk-inserted event, posted the first time SystemTask calls the driver. Disks and CD-ROM drives with
  * logical blocks of 512, 1024, 2048 or 4096 bytes are served as 512-byte blocks.
  *
  * What the ROM expects (SuperMario OS/SCSIMgr/SCSIBoot.a SCSILoad/OpenIt, OS/SCSIMgr4pt3/BootItt.c
@@ -29,8 +30,6 @@
 
 	.equ	G_ID, 0			/* w: SCSI ID */
 	.equ	G_SHIFT, 2		/* w: log2(logical block size / 512) */
-	.equ	G_START, 4		/* l: first 512-byte block of the partition on the drive */
-	.equ	G_SIZE, 8		/* l: 512-byte blocks of the partition */
 	.equ	G_BOUNCE, 12		/* l: one logical block (block sizes above 512) */
 	.equ	G_POLLED, 16		/* w: 1 after a blind transfer failed */
 	.equ	G_STAT, 18		/* w: SCSIComplete status */
@@ -38,8 +37,17 @@
 	.equ	G_CDB, 22		/* 10 bytes */
 	.equ	G_TIB, 32		/* 3 instructions of 10 bytes */
 	.equ	G_BUF, 62		/* 36 bytes: INQUIRY, READ CAPACITY, REQUEST SENSE */
-	.equ	G_DQE, 100		/* drive flags (4 bytes), then the drive queue element (16 bytes) */
-	.equ	G_LEN, 120
+	.equ	G_PART, 100		/* the record of the first partition */
+
+	/* a partition's record; those after the first one are blocks of their own */
+	.equ	P_START, 0		/* l: first 512-byte block of the partition on the drive */
+	.equ	P_SIZE, 4		/* l: its 512-byte blocks */
+	.equ	P_NEXT, 8		/* l: the next partition's record, 0: none */
+	.equ	P_DQE, 12		/* drive flags (4 bytes), then the drive queue element (16 bytes) */
+	.equ	P_LEN, 32
+
+	.equ	G_DQE, G_PART+P_DQE
+	.equ	G_LEN, G_PART+P_LEN
 
 	.equ	MAXBLK, 128		/* logical blocks per command */
 
@@ -54,7 +62,7 @@ _start:
 	bra.w	install
 
 	.align	2
-drvr:	.byte	0x4F, 0			/* dReadEnable, dWritEnable, dCtlEnable, dStatEnable, dNeedLock */
+drvr:	.byte	0x6F, 0			/* dNeedTime, dNeedLock, dStatEnable, dCtlEnable, dWritEnable, dReadEnable */
 	.short	0, 0, 0			/* drvrDelay, drvrEMask, drvrMenu */
 	.short	d_open - drvr, d_prime - drvr, d_ctl - drvr, d_stat - drvr, d_close - drvr
 	.byte	9
@@ -66,11 +74,36 @@ d_open:	moveq	#0, %d0
 d_close: moveq	#-24, %d0		/* closErr: stays open */
 	rts
 
-/* Control: killIO (1) succeeds; everything else is controlErr. */
+/* Control: killIO (1) succeeds; accRun (65, from SystemTask: an application runs and takes events) posts a disk-inserted
+ * event for every partition that no volume is mounted from, once; everything else is controlErr. */
 d_ctl:	moveq	#0, %d0
 	cmp.w	#1, 26(%a0)
 	beq.s	finish
 	moveq	#-17, %d0
+	cmp.w	#65, 26(%a0)
+	bne.s	finish
+	movem.l	%d1-%d2/%a0-%a2, -(%sp)
+	bclr	#5, 4(%a1)		/* dCtlFlags: dNeedTime */
+	move.l	20(%a1), %a2		/* dCtlStorage */
+	lea	G_PART(%a2), %a2
+1:	moveq	#0, %d2
+	move.w	P_DQE+10(%a2), %d2	/* dQDrive */
+	move.l	0x358, %a0		/* VCBQHdr.qHead */
+2:	move.l	%a0, %d0
+	beq.s	3f
+	cmp.w	72(%a0), %d2		/* vcbDrvNum */
+	beq.s	4f
+	move.l	(%a0), %a0
+	bra.s	2b
+3:	moveq	#7, %d0			/* diskInsertEvt, the drive number as its message */
+	move.l	%d0, %a0
+	move.l	%d2, %d0
+	.short	0xA02F			/* _PostEvent */
+4:	move.l	P_NEXT(%a2), %d0
+	move.l	%d0, %a2
+	bne.s	1b
+	movem.l	(%sp)+, %d1-%d2/%a0-%a2
+	moveq	#0, %d0
 	bra.s	finish
 
 /* Status: drvStsCode (8) returns the track word (0) and the 20 bytes from the drive flags through
@@ -78,20 +111,33 @@ d_ctl:	moveq	#0, %d0
 d_stat:	moveq	#-18, %d0
 	cmp.w	#8, 26(%a0)
 	bne.s	finish
-	movem.l	%a2-%a3, -(%sp)
-	move.l	20(%a1), %a2		/* dCtlStorage */
+	movem.l	%a1-%a3, -(%sp)
+	move.l	20(%a1), %a3		/* dCtlStorage */
+	bsr	find
+	lea	P_DQE(%a1), %a2
 	lea	28(%a0), %a3
 	clr.w	(%a3)+
-	lea	G_DQE(%a2), %a2
 	moveq	#4, %d1
 1:	move.l	(%a2)+, (%a3)+
 	dbra	%d1, 1b
-	movem.l	(%sp)+, %a2-%a3
+	movem.l	(%sp)+, %a1-%a3
 	moveq	#0, %d0
 finish:	btst	#1, 6(%a0)		/* ioTrap bit 9: immediate, no IODone */
 	bne.s	1f
 	move.l	0x8FC, -(%sp)		/* jIODone (A1 = DCE, D0 = result) */
 1:	rts
+
+/* find: a1 = the record of the drive that the parameter block a0 names (ioVRefNum +22 = dQDrive), the first partition's
+ * for any other number; a3 = globals; d0 changed */
+find:	lea	G_PART(%a3), %a1
+1:	move.w	P_DQE+10(%a1), %d0
+	cmp.w	22(%a0), %d0
+	beq.s	2f
+	move.l	P_NEXT(%a1), %d0
+	move.l	%d0, %a1
+	bne.s	1b
+	lea	G_PART(%a3), %a1
+2:	rts
 
 /* Prime: dCtlPosition and ioReqCount in whole 512-byte blocks of the partition. */
 d_prime:
@@ -99,6 +145,7 @@ d_prime:
 	move.l	%a1, %a2
 	move.l	%a0, %a4
 	move.l	20(%a2), %a3
+	bsr	find			/* a1 = the partition, until the first transfer */
 	moveq	#0, %d7			/* bytes moved */
 	moveq	#0, %d6
 	cmp.b	#3, 7(%a4)		/* ioTrap $A003: _Write */
@@ -117,14 +164,14 @@ d_prime:
 	lsr.l	%d1, %d4
 	move.l	%d3, %d1
 	add.l	%d4, %d1
-	cmp.l	G_SIZE(%a3), %d1
+	cmp.l	P_SIZE(%a1), %d1
 	bhi	p_end
 	moveq	#-44, %d0		/* wPrErr */
 	tst.b	%d6
 	beq.s	1f
 	tst.b	G_DQE(%a3)
 	bmi	p_end
-1:	add.l	G_START(%a3), %d3
+1:	add.l	P_START(%a1), %d3
 p_loop:	moveq	#0, %d0
 	tst.l	%d4
 	beq	p_end
@@ -432,10 +479,11 @@ install:
 	bpl.s	4f
 	moveq	#2, %d1
 4:	move.w	%d1, G_SHIFT(%a3)
-	/* the Apple_HFS entry: the ROMs with partition map support pass it in A0 (SCSIBoot.a OpenIt); the
+	/* the first Apple_HFS entry: the ROMs with partition map support pass it in A0 (SCSIBoot.a OpenIt); the
 	 * Plus ROM passes its buffer of the map's first block, whatever its type. Any other entry: the map's
 	 * blocks 1 to pmMapBlkCnt (+4) are read for the first Apple_HFS entry. */
 	sub.l	%a5, %a5		/* the map block buffer, when one is taken */
+	move.l	4(%a4), %d3		/* pmMapBlkCnt */
 	bsr	is_hfs
 	beq.s	12f
 	moveq	#2, %d0
@@ -445,7 +493,6 @@ install:
 	move.l	%a0, %d0
 	beq	i_end
 	move.l	%a0, %a5
-	move.l	4(%a4), %d3		/* pmMapBlkCnt */
 	moveq	#1, %d7
 11:	move.l	%d7, %d0
 	moveq	#1, %d1
@@ -462,22 +509,13 @@ install:
 13:	move.l	%a5, %a0
 	.short	0xA01F			/* _DisposPtr */
 	bra	i_end
-12:	move.w	G_SHIFT(%a3), %d1
-	move.l	8(%a4), %d0		/* pmPyPartStart, logical blocks */
-	lsl.l	%d1, %d0
-	move.l	%d0, G_START(%a3)
-	move.l	12(%a4), %d0		/* pmPartBlkCnt */
-	lsl.l	%d1, %d0
-	move.l	%d0, G_SIZE(%a3)
-	move.l	%a5, %d2
+12:	lea	G_PART(%a3), %a1
+	bsr	extent
+	move.l	%a5, %d0
 	beq.s	14f
 	move.l	%a5, %a0
-	.short	0xA01F			/* _DisposPtr: d0 and a0 only (OS trap) */
-	move.l	G_SIZE(%a3), %d0
-14:	move.w	%d0, G_DQE+16(%a3)	/* dQDrvSz */
-	swap	%d0
-	move.w	%d0, G_DQE+18(%a3)	/* dQDrvSz2 */
-	move.w	#1, G_DQE+8(%a3)	/* qType 1: 32-bit size */
+	.short	0xA01F			/* _DisposPtr */
+14:	move.w	G_SHIFT(%a3), %d1
 	tst.w	%d1
 	beq.s	5f
 	moveq	#2, %d0
@@ -485,7 +523,7 @@ install:
 	lsl.l	%d1, %d0
 	.short	0xA51E			/* _NewPtr SYS: the bounce buffer */
 	move.l	%a0, G_BOUNCE(%a3)
-	beq.s	i_end
+	beq	i_end
 5:	moveq	#32, %d7
 	add.w	%d6, %d7		/* unit number */
 	move.w	%d7, %d4
@@ -494,7 +532,7 @@ install:
 	lea	drvr(%pc), %a0
 	.short	0xA03D			/* _DrvrInstall */
 	tst.w	%d0
-	bne.s	i_end
+	bne	i_end
 	move.l	0x11C, %a0		/* UTableBase */
 	lsl.w	#2, %d7
 	move.l	0(%a0, %d7.w), %a0
@@ -504,20 +542,83 @@ install:
 	move.w	(%a0), 4(%a1)		/* dCtlFlags */
 	bset	#5, 5(%a1)		/* dOpened */
 	move.l	%a3, 20(%a1)		/* dCtlStorage */
-	/* drive number: one above every number in the drive queue, at least 5 */
+	lea	G_PART(%a3), %a2
+	bsr	add
+	/* the other Apple_HFS entries of the map, each with a record of its own (a2: the last one); d3 = pmMapBlkCnt. What
+	 * cannot be read or has no memory ends the search: the partitions before it stay */
+	moveq	#2, %d0
+	lsl.l	#8, %d0
+	move.w	G_SHIFT(%a3), %d1
+	lsl.l	%d1, %d0
+	.short	0xA51E			/* _NewPtr SYS: a block of the map */
+	move.l	%a0, %d0
+	beq.s	i_end
+	move.l	%a0, %a5
+	moveq	#1, %d7
+21:	cmp.l	%d3, %d7
+	bhi.s	23f
+	move.l	%d7, %d0
+	moveq	#1, %d1
+	move.l	%a5, %a0
+	moveq	#0, %d2
+	bsr	xfer
+	bne.s	23f
+	move.l	%a5, %a4
+	cmp.w	#0x504D, (%a4)
+	bne.s	23f
+	bsr	is_hfs
+	bne.s	22f
+	move.w	G_SHIFT(%a3), %d1
+	move.l	8(%a4), %d0
+	lsl.l	%d1, %d0
+	cmp.l	G_PART+P_START(%a3), %d0
+	beq.s	22f
+	moveq	#P_LEN, %d0
+	.short	0xA71E			/* _NewPtr SYS CLEAR */
+	move.l	%a0, %d0
+	beq.s	23f
+	move.l	%a0, %a1
+	bsr	extent
+	move.l	G_DQE(%a3), P_DQE(%a1)	/* the drive's flags */
+	move.l	%a1, P_NEXT(%a2)
+	move.l	%a1, %a2
+	bsr	add
+22:	addq.l	#1, %d7
+	bra.s	21b
+23:	move.l	%a5, %a0
+	.short	0xA01F			/* _DisposPtr */
+i_end:	movem.l	(%sp)+, %d1-%d7/%a0-%a6
+	rts
+
+/* extent: start and size of the map entry a4, in the drive's blocks, into the record a1; d0-d1 changed */
+extent:	move.w	G_SHIFT(%a3), %d1
+	move.l	8(%a4), %d0		/* pmPyPartStart */
+	lsl.l	%d1, %d0
+	move.l	%d0, P_START(%a1)
+	move.l	12(%a4), %d0		/* pmPartBlkCnt */
+	lsl.l	%d1, %d0
+	move.l	%d0, P_SIZE(%a1)
+	rts
+
+/* add: the partition a2 into the drive queue, refNum d4, with a drive number one above every number in the queue, at
+ * least 5; d0-d1/a0 changed */
+add:	move.l	P_SIZE(%a2), %d0
+	move.w	%d0, P_DQE+16(%a2)	/* dQDrvSz */
+	swap	%d0
+	move.w	%d0, P_DQE+18(%a2)	/* dQDrvSz2 */
+	move.w	#1, P_DQE+8(%a2)	/* qType 1: 32-bit size */
 	moveq	#4, %d0
 	move.l	0x30A, %a0		/* DrvQHdr.qHead */
-6:	move.l	%a0, %d1
-	beq.s	8f
+1:	move.l	%a0, %d1
+	beq.s	3f
 	cmp.w	6(%a0), %d0
-	bhs.s	7f
+	bhs.s	2f
 	move.w	6(%a0), %d0
-7:	move.l	(%a0), %a0
-	bra.s	6b
-8:	addq.w	#1, %d0
+2:	move.l	(%a0), %a0
+	bra.s	1b
+3:	addq.w	#1, %d0
 	swap	%d0
 	move.w	%d4, %d0
-	lea	G_DQE+4(%a3), %a0
+	lea	P_DQE+4(%a2), %a0
 	.short	0xA04E			/* _AddDrive */
-i_end:	movem.l	(%sp)+, %d1-%d7/%a0-%a6
 	rts
