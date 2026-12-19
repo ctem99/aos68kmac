@@ -272,6 +272,8 @@ import argparse, collections, hashlib, importlib.util, json, random, re, select,
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+sys.path.insert(1, BOOT)
+import amivol                    # starts this script again under the venv's python when amitools is missing: here, before any test runs
 import qemu as Q
 import pins as PIN
 import sites as SITES
@@ -2275,7 +2277,7 @@ def t_traps(args, d):
     window before it underflows (vecs.c CIA_STEP); the fault contract's cases (cart/chip.c acc_fault_c,
     analysis/gap-plan.md P1a): MOVE16 and TAS into the custom page and page 0, a long write whose second half
     is in the custom page, TAS on the custom page on VBR 0, MOVEM.W of CIA-B ICR on VBR 0 (TB seen once, cleared),
-    each by its bytes (qemu has no write-back slots, MA or LK); the M bit (analysis/gap-plan.md G3a): the extension's
+    each by its bytes (qemu has no write-back slots, MA or LK); COLOR16-31 by one MOVEM.L, up and by -(An): every colour taken; the M bit (analysis/gap-plan.md G3a): the extension's
     check at the start right (cart/chip.c mbit_check), and in user mode on a chip RAM page through the collector
     (chip_mod_pages): clear after a read 16 of 16 times, set after a read then a write 16 of 16; Line-A sites
     (analysis/gap-plan.md G5a, cart/cart.S aline_hook): eight writes made sites, each right by the cells it wrote (a plain
@@ -2331,6 +2333,9 @@ def t_traps(args, d):
               'ICR cleared by the MOVEM.W read']
         bad = [p1[i] for i in range(8) if m.group(i + 1) != 'y']
         check(not bad, 'Not right: %s' % ', '.join(bad))
+        m = q.wait_log(r'\[traptest\] MOVEM.L to COLOR16-31: colours taken (\d) of 8, by -\(An\) (\d) of 8', 30)
+        check(m, 'Not run: traptest MOVEM.L to the colour registers')
+        check(m.groups() == ('8', '8'), 'Not taken: colours beyond the first 16 bytes of a MOVEM.L (%s of 8, by -(An) %s of 8)' % m.groups())
         m = q.wait_log(r'\[traptest\] M bit (?:at the start: (\S); in user mode set after a read (\d+) of 16, after a read then a write (\d+) of 16|in user mode: no collector)', 30)
         check(m, 'Not run: traptest M bit step')
         check(m.group(1), 'Not run: traptest M bit step (no collector in the diagnostic table or no chip memory)')
@@ -2367,7 +2372,7 @@ def t_windows(args, d):
     """bench/wintest: a frame of two display windows (a 5-line DIWHIGH bar from line $1E, then a lores view on lines
     $2A-$121): the frame's lines from the bar's first to the normal display's last ($12B) on the screen's height
     (vecs.c vecs_render, the row mapping: the span of its lines with bitplanes, not the first window, widened to the
-    normal display), the view in the middle, border below its last line; then a frame whose window stop lies below
+    normal display), the view in the middle, border below its last line; a colour set 8 colour clocks before the window's right edge shows from the next line; then a frame whose window stop lies below
     its start (DIWSTRT $2C81, DIWSTOP $2C21, DIWHIGH $0100: stop $021, start $081), open to the line's end:
     yellow across the screen; then one closed between $A1 and $C0 (DIWSTRT $2CC1, DIWSTOP $2CA1) with sprite 0 in
     the closed part (not shown, colour 0) and sprite 1 in the open part (red); then two copper gradients on colours 0 and 1 (analysis/gap-plan.md G6, vecs.c
@@ -2388,6 +2393,9 @@ def t_windows(args, d):
         row = lambda line: (line - 0x1E) * h // (0x12C - 0x1E)      # line $1E (the bar's first) to $12B on the height
         bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, row(0x40)), (540, row(0xF8))) if not (rgb(x, y)[1] > 180 and rgb(x, y)[0] < 80)]
         check(not bad, 'Not shown: the view in green across the screen %s' % bad)
+        # lines $60-$67: cyan from HP $40, red from HP $D8 (the window's edge at $E0), which shows from the next line only
+        bad = [(y, rgb(320, y)) for y in range(row(0x61) + 1, row(0x67)) if not (rgb(320, y)[0] < 80 and rgb(320, y)[1] > 180 and rgb(320, y)[2] > 180)]
+        check(not bad, 'Not cyan: lines $61-$66, whose colour 1 turns red 8 colour clocks before the window\'s edge %s' % bad[:4])
         # line $FF (row 400) on: blue after WAIT $FE,$DF passed at once; line $110 (row 430) on: magenta; below the
         # view's last line ($121, row 462 on): the border (colour 0, black)
         blue, mag, bord = rgb(320, row(0x108)), rgb(320, row(0x118)), rgb(320, row(0x122) + 1)

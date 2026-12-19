@@ -514,7 +514,7 @@ void fd_menu_protect(int u, int wp)
 extern const u32 td_vectors[];
 extern const char td_name[], td_id[];
 
-void td_init(void)
+COLD void td_init(void)
 {
 	u32 base;
 	int u, n = 0;

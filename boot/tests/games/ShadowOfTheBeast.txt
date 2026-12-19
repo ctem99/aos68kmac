@@ -1,0 +1,20 @@
+title Shadow of the Beast (Psygnosis 1989)
+batch 1
+package S/ShadowOfTheBeast_v2.4_1357.lha
+slave ShadowOfTheBeast/ShadowOfTheBeast.Slave
+options CUSTOM1=1
+quit kp_multiply
+---
+wait 13
+mark title 16
+until 60 log moves 187 bplcon0 5200 : joy fire 400     # the story, then the copper list of the play screen
+wait 3
+mark play 16
+joy right 1200
+moved run 5
+joy up+right 500
+wait 1
+joy left 2000
+moved back 5
+joy fire 400
+measure play 10

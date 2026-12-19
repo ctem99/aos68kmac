@@ -8,7 +8,7 @@ Tick cost, caches off: 20894 ns per tick
 INTENA write: 17179 ns per write
 BLTAFWM word write: 16464 ns per write
 BLTAFWM long write: 18912 ns per write
-BLTAFWM MOVEM write: 19081 ns per write
+BLTAFWM MOVEM write: 26843 ns per write
 CIA-A DDRB write: 12849 ns per write
 BLTAFWM word write through the alias: 0 ns per write
 BLTAFWM word write, Line-A: 2999 ns per write
@@ -16,7 +16,7 @@ INTREQ write, Line-A: 5125 ns per write
 INTENA write, PFLUSHA in every path: 16515 ns per write
 BLTAFWM word write, PFLUSHA in every path: 15921 ns per write
 BLTAFWM long write, PFLUSHA in every path: 18661 ns per write
-BLTAFWM MOVEM write, PFLUSHA in every path: 18555 ns per write
+BLTAFWM MOVEM write, PFLUSHA in every path: 26314 ns per write
 CIA-A DDRB write, PFLUSHA in every path: 11984 ns per write
 Blitter copy, A to D: 80 ns per word
 Blitter cookie-cut, A, B and C to D: 506 ns per word
