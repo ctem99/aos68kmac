@@ -657,9 +657,13 @@ the takeover lasts, and the state loaded back, also into the next run of the sam
   of zeros until it caches a file (Turrican 2: 7,796 baseline pages, 474 copied; bench/vbrtest: 284 pages, 149
   copied). Free memory is not kept: WHDLoad allocates the installed program's memory before it takes over, and DOS
   and SCSI are idle while the program runs. The rest of the kept memory is the RAM slot (a page and a table long per
-  page it can hold), 256 KB behind the baseline (SV_SLACK). The return (MOVEC of another value to VBR) ends both, but for a state
-  kept for the next run (below); the next takeover of the same WHDLoad run takes a new baseline. A run list longer than 1024 runs or a baseline larger than the kept memory: "[sav] no room
-  for save states: ..." and no save states for that takeover.
+  page it can hold), 256 KB behind the baseline (SV_SLACK). The return (MOVEC of another value to VBR) ends both, but
+  for a state kept for the next run (below); the next takeover of the same WHDLoad run takes a new baseline. A run list
+  longer than 1024 runs or a baseline larger than the kept memory: "[sav] no room for save states: ..." and no save
+  states for that takeover.
+- The baseline's list of pages is made at the MOVEC, while exec's lists lie where ExecBase says; its pages are copied
+  at the first tick that interrupts the program (sav.c sv_first): WHDLoad loads VBR first and then swaps the system's
+  low chip memory with the program's, so the system's memory in WHDLoad's buffer is the baseline's, not the slot's.
 - Pages written since the takeover: the 68040's M bits through the M-bit collector ("Modified pages" above, user
   MBU_SAV): chip RAM in its region (below 2 MB of chip RAM also the mirrors, each counted for its chip RAM page), the
   fast RAM pages in a region of their own (chip.c mb_xr, its bytes in the baseline block, set from the takeover to
@@ -667,12 +671,11 @@ the takeover lasts, and the state loaded back, also into the next run of the sam
   page written since the takeover, and the baseline the others. Page 0 is in every save: the cartridge writes the
   guarded vectors through its alias $DFA000 (vbr.c vbr_low_w), whose descriptor takes the M bit.
 - The save key: Command-Control-S, the load key Command-Control-L (cart/adb.c; the S or L press and its release do not
-  reach the Amiga's keyboard). The
-  next VIA1 tick that interrupted the program saves (cart.S l6_handler after the tick's work, sav.c sav_take): not
-  the cartridge's code ($F00000-$F7FFFF), not a tick nested on the interrupt stack, a format 0 frame; a tick that
-  finds none of that leaves it to the next one, for at most 4000 ticks (about 1 s). Console: "[sav] baseline: <n>
-  pages in <r> runs, <c> copied, at $<baseline>, slot $<slot> for <k> pages" at the takeover, "[sav] saved <k>: <n> pages, <bytes> bytes, PC
-  $<pc>" at a save, "[sav] nothing saved: no WHDLoad takeover going on" outside one. More pages written than the slot
+  reach the Amiga's keyboard). The next VIA1 tick that interrupted the program saves (cart.S l6_handler after the
+  tick's work, sav.c sav_take): not the cartridge's code ($F00000-$F7FFFF), not a tick nested on the interrupt stack, a
+  format 0 frame; a tick that finds none of that leaves it to the next one, for at most 4000 ticks (about 1 s).
+  Console: "[sav] baseline: <n> pages in <r> runs, <c> copied, at $<baseline>, slot $<slot> for <k> pages" after the
+  takeover, "[sav] saved <k>: <n> pages, <bytes> bytes, PC $<pc>" at a save, "[sav] nothing saved: no WHDLoad takeover going on" outside one. More pages written than the slot
   holds: "[sav] nothing saved: more pages written than the slot holds", and no state to load.
 - A load (sav.c sv_load, at a tick as a save's) puts back, in this order: the pages written since the takeover (the
   slot's, and from the baseline those first written after the save), but not the cartridge's own exec memory, which
@@ -693,8 +696,15 @@ the takeover lasts, and the state loaded back, also into the next run of the sam
   the next start of WHDLoad the memory around it is taken again at the same addresses (exec AllocAbs), so WHDLoad's and
   the program's memory come to lie where they did; the state can be loaded in that run's first takeover when exec's
   allocated pages are the same runs and the chip set is the same (the key, below) and the new baseline ends below the
-  slot ("[sav] baseline: ..., with the last run's state"). Otherwise it is gone, as it is after a save of the new run, a
-  second takeover or a reboot.
+  slot ("[sav] baseline: ..., with the last run's state"). Otherwise it is gone, as it is after a second takeover or a
+  reboot; a save of the new run replaces it. A page the program writes can hold values of the run too (WHDLoad's data:
+  pointers to the system's structures, which lie elsewhere in the next run): when the run ends, each slot page gets 128
+  bytes behind the slot's pages, a bit per long, set where the page differs from the baseline, and the next run's
+  baseline gives the longs without a bit (sav.c sv_each).
+- WHDLoad's return leaves page 0 as the system's again, write protected from the next tick on (cart/chip.c
+  custom_rmode, low_back): WHDLoad's next start is seen by its writes into page 0 on VBR 0. While the page stayed open
+  after a run, the second start of WHDLoad in a session was not seen, the Mac's tick went to WHDLoad's vector $78 and
+  WHDLoad ended in a wait for a display line that never came.
 - Not covered: an OS swap of WHDLoad (its MOVEC back to the system's table and then 0 again: file loads without
   Preload) ends the takeover for the cartridge, so the slot goes and the next MOVEC with 0 takes a new baseline; a
   program on the real VBR 0 (not WHDLoad); the Picasso96 board memory.
@@ -703,15 +713,15 @@ The format (all values big-endian; offsets from the block's start, which is page
 
 - The baseline block: 'AOSB', version 1, size (bytes to the end of its last page), runs, pages, the bitmap's offset,
   the pages' offset, the collector's fast RAM region (first page, pages, its bytes' offset), the zero bitmap's
-  offset, the pages copied, the key (a hash of the runs, the chip set and PAL or NTSC), 3 longs reserved (64 bytes); then the runs, a long pair each (first page's address,
-  pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
+  offset, the pages copied, the key (a hash of the runs, the chip set and PAL or NTSC), 3 longs reserved (64 bytes);
+  then the runs, a long pair each (first page's address, pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
   in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the
   pages' offset the pages not zero, in run order.
 - The RAM slot: 'AOSS', version 1, size (bytes to the end of the last page it holds), saves since the takeover, the
   VIA1 tick count (diag.h D_TICKS) and the 50 Hz count at this save, the first part's offset, the number of parts,
   the page table's offset, pages held, the pages' offset (page aligned), pages it can hold, the baseline's key,
-  3 longs reserved (64 bytes); size 0: no whole state; then the parts; the page table, a long per page held (its address); the pages, 4 KB each, in the table's
-  order.
+  3 longs reserved (64 bytes); size 0: no whole state; then the parts; the page table, a long per page held (its
+  address); the pages, 4 KB each, in the table's order.
 - A part: id (byte), flags (byte; bit 0: it changes with time alone, as a running timer or the beam), bytes (word),
   the address it was read from in this build (long), then its bytes, padded to a multiple of 4:
 

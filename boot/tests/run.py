@@ -2351,8 +2351,11 @@ def t_whdload(args, d):
     p96/card.c width_fit); Return answers it; the takeover (VBR 0 virtual) and the chip set display follow; Turrican 2
     then runs into play: the joystick layer on, fire until its play screen shows (WHD_PLAY; it had stayed on a black
     screen: its first list's MOVE COP1LC was read as the CPU's, cart/vecs.c ci_cw), a save state there (Command-Control-S,
-    cart/sav.c: its baseline at the takeover, "[sav] saved 1"); F10 quits and the Workbench screen comes back; no
-    [alert]/[exc]"""
+    cart/sav.c: its baseline at the takeover, "[sav] saved 1"); F10 ends it and WHDLoad starts it a second time (its
+    vector writes on an open page 0 were not seen, so the tick went to WHDLoad: chip.c low_back): the first run's state
+    is there, Command-Control-L loads it and the screen is the one at the save, TIME and the sky's flicker aside; F10
+    quits and the Workbench screen comes back; no [alert]/[exc] (the system's pointers of the first run, loaded with
+    the pages they share with the program's data, crashed the second one's end: sav.c sv_each)"""
     t = os.path.join(d, 'x')
     os.makedirs(t, exist_ok=True)
     sh(['lha', 'xqw=' + t, WHDLOAD_LHA, 'WHDLoad/C/WHDLoad', 'WHDLoad/S/WHDLoad.prefs'])
@@ -2370,7 +2373,9 @@ def t_whdload(args, d):
         gd = os.path.join(d, g)
         os.makedirs(gd, exist_ok=True)
         us = os.path.join(gd, 'User-Startup')
-        with open(us, 'w') as f: f.write('cd SYS:Games/%s\nWHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=-1\n' % (g, g))
+        with open(us, 'w') as f:
+            f.write('cd SYS:Games/%s\nWHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=-1\n' % (g, g))
+            if g in WHD_PLAY: f.write('WHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=0\n' % g)      # the fresh run
         subprocess.run([XDF, hdf, 'delete', 's/User-Startup'], capture_output=True)   # none on the test volume
         sh([XDF, hdf, 'write', us, 's/User-Startup'])
         with Q.Qemu('whdload', gd, bench_args(hdf), bios=False, console='A') as q:
@@ -2410,11 +2415,28 @@ def t_whdload(args, d):
                 q.sendkey('ctrl-meta_l-s')                 # a save state in play (cart/sav.c)
                 sv = q.wait_log(r'\[sav\] saved 1: (\d+) pages, (\d+) bytes', 20, start=at)
                 check(sv, 'Not saved: the save key in play (%s)' % g)
-                play = ', in play (%d colours), saved (%s pages)' % (Q.colours(img), sv.group(1))
+                kept = q.screendump(os.path.join(gd, 'saved.ppm'))
+                at, b2 = len(q.log()), None
+                for _ in range(3):
+                    q.sendkey('f10', 300)
+                    b2 = q.wait_log(r"\[sav\] baseline: .*\n", 20, start=at)
+                    if b2: break
+                check(b2, 'Not started again after F10: %s' % g)
+                check("with the last run's state" in b2.group(0), "Not there: the first run's state in the second (%s)" % b2.group(0).strip())
+                time.sleep(3)
+                away = Q.compare(q.screendump(os.path.join(gd, 'run2.ppm')), kept, 0)
+                check(away > 0.1, 'Not another screen before the load: the second run of %s (%.1f %%)' % (g, 100 * away))
+                at = len(q.log())
+                q.sendkey('ctrl-meta_l-l')
+                check(q.wait_log(r'\[sav\] loaded 1: ', 20, start=at), 'Not loaded: the load key in the second run (%s)' % g)
+                time.sleep(1)
+                off = Q.compare(q.screendump(os.path.join(gd, 'loaded.ppm')), kept, 0)
+                check(off < 0.02, "Not the first run's screen after the load: %s (%.1f %% of the pixels)" % (g, 100 * off))
+                play = ', in play (%d colours), saved (%s pages), loaded in a second run (%.2f %% of the pixels off)' % (Q.colours(img), sv.group(1), 100 * off)
             at, back = len(q.log()), None
             for _ in range(3):                       # a key sent under a high host load can go missing (no ADB key event)
                 q.sendkey('f10', 300)
-                back = q.wait_log(r'SetSwitch on, restored bm', 30, start=at)
+                back = q.wait_log(r'SetSwitch on' if g in WHD_PLAY else r'SetSwitch on, restored bm', 30, start=at)
                 if back: break
             check(back, 'Not back on the Workbench screen after F10: %s' % g)
             time.sleep(3)

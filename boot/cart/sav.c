@@ -219,9 +219,39 @@ static u32 sv_parts(void)                       /* bytes of the parts of the chi
 	return n;
 }
 
+/* the baseline's pages in order with the slot's page of the same address. op 0, the load: the slot's page put back, else
+ * the baseline's when it was written since; the pages put back. A slot kept for the next run, where the system's own
+ * values lie elsewhere (pointers in WHDLoad's data, in pages the program writes too): op 1, the run ends: a bit per long
+ * (128 bytes a page, behind the slot's pages) when the slot's differs from the baseline's, so the program wrote it;
+ * op 2, the next run has its baseline: the longs without a bit from there */
+#define MAP(i) (((u32 *)((u8 *)sb + sb->map))[(i) >> 5] >> ((i) & 31) & 1)
+static u32 sv_each(int op)
+{
+	const u32 *c = (const u32 *)((u8 *)ss + ss->table), *z = (const u32 *)((u8 *)sb + sb->zero);
+	u32 i, j, k, n, d, t, x;
+	for (k = j = n = d = t = 0; k < sb->runs; k++)
+		for (i = 0; i < sb->run[k].n; i++, j++) {
+			u32 a = sb->run[k].lo + (i << 12), s = SV_ZERO, q = 0, *m;
+			if (!(z[j >> 5] >> (j & 31) & 1)) s = (u32)sb + sb->data + (d++ << 12);
+			if (n < ss->n && c[n] == a) q = (u32)ss + ss->data + (n++ << 12);
+			if (!op) {
+				if (q || MAP(j)) { sv_put_back(a, q ? q : s); t++; }
+				continue;
+			}
+			if (!q) continue;
+			m = (u32 *)((u32)ss + ss->data + (ss->n << 12) + (n - 1) * 128);
+			for (x = 0; x < 1024; x++) {
+				u32 v = s == SV_ZERO ? 0 : L32(s + 4 * x), b = 1u << (x & 31);
+				if (op == 1) m[x >> 5] = (x & 31 ? m[x >> 5] : 0) | (L32(q + 4 * x) != v ? b : 0);
+				else if (!(m[x >> 5] & b)) L32(q + 4 * x) = v;
+			}
+		}
+	return t;
+}
 static void sav_end_(void)
 {
 	sv_kept = ss && ss->size && sv_tk == 1 ? ss : 0;
+	if (sv_kept) { (void)sv_each(1); ss->size += ss->n * 128; }
 	mb_xr.n = 0;
 	__asm__ volatile("" ::: "memory");
 	sb = 0; ss = 0;
@@ -295,11 +325,11 @@ static void sv_first(void)
 	/* the slot: the rest */
 	s = sv_kept ? (u32)sv_kept : b + sb->size + SV_SLACK;
 	ss = (struct sv_slot *)s;
-	k = (e - s - ms - 0x1000) / 0x1004;
+	k = (e - s - ms - 0x1000) / (0x1004 + 128);
 	if (!sv_kept) {
 		ss->magic = SV_SLOT; ss->version = SV_VER; ss->saves = 0; ss->cap = k; ss->n = 0; ss->size = 0; ss->key = sb->key;
 		ss->data = PG(ms + k * 4);
-	}
+	} else { (void)sv_each(2); ss->size -= ss->n * 128; }
 	puts_("[sav] baseline: "); dec_(np); puts_(" pages in "); dec_(nr); puts_(" runs, "); dec_(d); puts_(" copied, at $");
 	hex(b, 8); puts_(", slot $"); hex(s, 8); puts_(" for "); dec_(k); puts_(sv_kept ? " pages, with the last run's state\n" : " pages\n");
 }
@@ -339,7 +369,6 @@ static u32 sv_at(u32 a)                         /* the baseline page of address 
 		if (a - sb->run[i].lo < sb->run[i].n << 12) return n + ((a - sb->run[i].lo) >> 12);
 	return ~0u;
 }
-#define MAP(j) (((u32 *)((u8 *)sb + sb->map))[(j) >> 5] >> ((j) & 31) & 1)
 /* the pages written since the takeover: into the baseline's bitmap, 1024 pages a take */
 static void sv_marks(void)
 {
@@ -437,20 +466,12 @@ static void sv_save(u32 *r)
 }
 static void sv_load(u32 *r)
 {
-	u32 i, j, k, n, d, t, sp;
+	u32 i, t, sp;
 	u8 *p = (u8 *)ss + ss->parts;
-	const u32 *c = (const u32 *)((u8 *)ss + ss->table), *z = (const u32 *)((u8 *)sb + sb->zero);
+	const u32 *c;
 	const u16 *w;
 	if (!ss->size) { puts_("[sav] nothing loaded: no state saved\n"); return; }
-	for (k = j = n = d = t = 0; k < sb->runs; k++)
-		for (i = 0; i < sb->run[k].n; i++, j++) {
-			u32 a = sb->run[k].lo + (i << 12), s = SV_ZERO;
-			if (!(z[j >> 5] >> (j & 31) & 1)) s = (u32)sb + sb->data + (d++ << 12);
-			if (n < ss->n && c[n] == a) s = (u32)ss + ss->data + (n++ << 12);
-			else if (!MAP(j)) continue;
-			sv_put_back(a, s);
-			t++;
-		}
+	t = sv_each(0);
 	__asm__ volatile("nop\n\tcpusha %%bc\n\tnop" ::: "memory");   /* the program's code among them */
 	spr_cqn = 0;                                     /* lines kept for a CLXDAT that is not read any more */
 	for (w = (const u16 *)(p + PT_CUS), i = 0; i < 512; i += 2, w++)

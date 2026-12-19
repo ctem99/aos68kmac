@@ -18,8 +18,8 @@
  * + V/B requesters) could not be typed at all. F11 is not on any Amiga keyboard.
  *
  * Status overlay (cart/vecs.c ovl_draw): Command + Control + O toggles it (that O press and its release are
- * consumed, as the J below). Save states (cart/sav.c): Command + Control + S saves one at the next tick (the S
- * consumed the same way).
+ * consumed, as the J below). Save states (cart/sav.c): Command + Control + S saves one at the next tick, Command +
+ * Control + L loads it (the S or L consumed the same way).
  *
  * Joystick layer (port 2): Command + Control + J toggles it (that J press and its release are
  * consumed; boot settings HWINFO[17] bit 9 turn it on at startup). While it is on, the keys in
