@@ -23,12 +23,12 @@ AmiTCP (install.md "Extras").
 AmiTCP:bin/startnet (made by net/install.py) tries the connections in this order, each only when its driver is in
 DEVS:Networks: macether0, then dayna&lt;SCSI ID&gt;. The first one with a DHCP lease is used. The one before it is taken off
 again (its route for 255.255.255.255, its address, `ifconfig down`), so one connection is up at a time. dhcpc's return
-code says what happened: 0 a lease, 5 no answer (four tries of 4 s each), 6 no link, 10 not tried.
+code says what happened: 0 a lease, 5 no answer (eight tries of 4 s each, TIMEOUT 30), 6 no link, 10 not tried.
 
 - No link is known on the Ethernet port only: the chip marks a frame that went out without carrier (NCRS), the driver
   counts these (S2_GETSPECIALSTATS, type $18000), and dhcpc gives up after its first 4 s when every frame it sent was
   one of them. qemu's chip never marks one, so this way is **unverified** until it runs on a Quadra; without it an
-  Ethernet port without a cable costs the four tries before the DaynaPORT's turn.
+  Ethernet port without a cable costs the eight tries, 32 s, before the DaynaPORT's turn.
 - AmiTCP:db/static-net (net/install.py --static) is used when no connection gets a lease, on the first one that has a
   link ($interface).
 - None of them opens: startnet says so and stops AmiTCP.
