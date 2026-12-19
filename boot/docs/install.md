@@ -130,4 +130,28 @@ OS 3.9 itself is installed by its own installer from the OS 3.9 CD, as on an Ami
    as the target.
 4. The Mac is restarted. Picasso96 2.0 and Mac.card stay in LIBS:Picasso96 and DEVS:Monitors.
 
-Not tested: no OS 3.9 CD among the test inputs.
+Boing Bag 2 asks whether its ROM update is to be installed: "Do NOT install" (the default) is the choice for
+this port. Its "AmigaOS ROM Update" 44.57 brings an exec.library 45.20, which starts anew from RAM after SetPatch's
+reset, outside everything the cartridge patched in Kickstart's exec: its own TypeOfCPU writes the TT registers
+(DTT0 $0000C040, the others $00FFC000), the low 16 MB become untranslated and the Mac stops with a double MMU
+fault. OS 3.9's own ROM update (44.26: console.device 44.6, ram-handler 44.21, filesystem 45.9) stays and works;
+SetPatch needs no NOROMUPDATE.
+
+### The stock OS 3.9 volumes
+
+stock39.py makes the two OS 3.9 systems of the install CD in qemu, with the systems' own installers driven through
+the monitor (steps, choices and coordinates: the script's header and steps):
+
+    make all macfs
+    <venv>/python -I stock39.py --work <dir> --adfs <the six Workbench 3.1 ADFs> --wb31-pre <mkcd.py's --wb31-pre>
+        --cd <AmigaOS3.9_InstallCD.img> --bags <folder of the Boing Bag archives> --package <ClassicWB_OS39_v28/System.hdf>
+
+- stock-os39.hdf: OS 3.9 as its CD installs it over Workbench 3.1, 500 MB, 23.2 MB in use. No Boing Bag, nothing
+  of the port: the CD filesystem the installer read CD0: with is taken off again, every file compared with
+  Workbench 3.1 and the CD.
+- stock-cwb-os39.hdf: ClassicWB OS 3.9 v28 set up by Install_CWB39 from OS 3.9 with the Boing Bags 1 and 2. One change:
+  the package's own file "AmigaOS ROM Update.OS39" (44.26) takes the place of DEVS:"AmigaOS ROM Update" (Boing Bag
+  2's 44.57, above), as Boing Bag 2's installer leaves it by default. Boing Bag 2's stays beside it as ".BB39-2".
+
+They are kept as boot/release/stock-os39/System.hdf and boot/release/stock-cwb-os39/System.hdf (not in the
+repository), each with NOTES.md: the sources with their sha256, every choice, every change.

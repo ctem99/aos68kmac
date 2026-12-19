@@ -1058,10 +1058,20 @@ cc_hook:
  * clears all TT registers (lib offsets $5EE, $9F4A, $646). Answer that probe with 0 ("68EC040, no MMU")
  * so the MMU, the TT registers and the Mac I/O mapping stay with the cartridge. 68040.library 44.2
  * (OS 3.5 and 3.9, Extras/Libs) has the same probe ($5F8) and install routine ($650). Other modules
- * that write the MMU registers are refused when loaded (ires_hook below). */
+ * that write the MMU registers are refused when loaded (ires_hook below).
+ * SetPatch 44.38 (OS 3.9, Boing Bag 2; file offset $50A8) ends its ROM update with a routine that starts
+ * "move.w AttnFlags(a6),d1" (322E 0128) and, on a 68040, sets VBR 0 and DTT0 $0000C040 ("movec d1,dtt0" at 28):
+ * the low 16 MB untranslated for data, right for an Amiga. Here the block at $F00000 and the memory at $C00000 lie
+ * elsewhere in the Mac's RAM, so everything up to the ColdReboot that follows, and goaway, worked on the RAM of
+ * other addresses. It is not run: goaway puts the boot tables and the caches in order itself. */
 	.globl	super_hook, super_orig
 super_hook:
-	cmp.l	#0x4E7A1007, (%a5)
+	cmp.l	#0x322E0128, (%a5)
+	bne.s	2f
+	cmp.l	#0x4E7B1006, 28(%a5)
+	bne.s	1f
+	rts
+2:	cmp.l	#0x4E7A1007, (%a5)
 	bne.s	1f
 	cmp.l	#0xC23C009F, 4(%a5)
 	bne.s	1f
