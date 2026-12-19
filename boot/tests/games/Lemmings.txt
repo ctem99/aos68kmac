@@ -1,0 +1,7 @@
+title Lemmings (Psygnosis 1990)
+batch 1
+package L/Lemmings_v1.5_Image_2089.lha
+slave LemmingsImage/LemmingsImage.Slave
+---
+wait 15
+mark title

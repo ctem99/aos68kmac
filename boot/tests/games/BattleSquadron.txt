@@ -1,0 +1,8 @@
+title Battle Squadron (Innerprise 1989)
+batch 1
+package B/BattleSquadron_v1.7_0941.lha
+slave BattleSquadron/BattleSquadron.slave
+quit kp_multiply
+---
+wait 15
+mark title

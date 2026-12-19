@@ -2730,8 +2730,10 @@ static COLD void rnd_alloc(void)
  * Breed 3D's list (7 planes, FMODE 3, DDF $48-$88: 3 blocks, 9 cycles a line) has 104 instructions
  * per two lines, 113 - 9 = 104 copper cycles a line. cop_lines sets, for the lines outside ([0]) and
  * inside ([1]) the display window: the copper cycles of the line, the factors (16.16) from cycles to
- * colour clocks and back, and the cycle from which a move shows only from the next line (DIWSTOP H in
- * lores pixels / 2 colour clocks: the window's right edge). */
+ * colour clocks and back, and the cycle from which a move shows only from the next line (8 colour
+ * clocks, 16 lores pixels, before the window's right edge, DIWSTOP H / 2: a line has one value of each register, and
+ * a move this late changes less of its line than it leaves. Shadow of the Beast's sky: COLOR00 $678 at HP $40, 0 at
+ * HP $D0 of each line, DIWSTOP H $B0). */
 struct cop_ln { u32 ns, kh, ks, lim; };
 static struct cop_ln cop_l[2];
 static int cop_vs, cop_ve;
@@ -2748,7 +2750,7 @@ static void cop_lines(u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
 		struct cop_ln *l = &cop_l[i];
 		l->ns = (u32)(nc - (i ? steal : 0));
 		l->kh = ((u32)hc << 16) / l->ns; l->ks = (l->ns << 16) / (u32)hc;
-		l->lim = ((((u32)we & 0xFF) | 0x100) >> 1) * l->ns / (u32)hc;
+		l->lim = (((((u32)we & 0xFF) | 0x100) >> 1) - 8) * l->ns / (u32)hc;
 	}
 }
 

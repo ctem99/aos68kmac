@@ -256,7 +256,7 @@ static __attribute__((noinline, optimize("Os"))) int fill_plan(u16 con0, u16 con
 	u16 b = desc ? (u16)(bdat << bsh) : (u16)(bdat >> bsh);
 	u32 dp = CRL(0x054);
 	s32 dmod = (s16)CR(0x066), std, dl, dh, d;
-	if ((con1 & 0x19) || !(con0 & 0x100) || dmod < 0 || ((dp | (u32)dmod) & 1)) return 0;
+	if ((con1 & 0x19) || !(con0 & 0x100) || dmod < 0 || (dp & 1)) return 0;
 	std = desc ? -(2 * w + dmod) : 2 * w + dmod;
 	ch_ext(std, h, w, desc, &dl, &dh);
 	d = (s32)(dp & chip_mask);
@@ -296,7 +296,7 @@ static __attribute__((noinline, optimize("Os"))) int fill_plan(u16 con0, u16 con
  * is put back in D after the row (the blit runs at IPL 7), and the r carried on is turned by a word.
  * Taken, as the plain copies, only where the result is the general loop's, which writes D one word late (the read of
  * word k comes after the writes of words 0 to k-2):
- * - pointers and modulos even, every range in chip RAM with CHIP() the identity, a word to spare on both sides, D
+ * - pointers even, every range in chip RAM with CHIP() the identity, a word to spare on both sides, D
  *   not in page 0 (write protected while VBR is 0: vbr.c vbr_guard_low);
  * - each channel read apart from D, or with D's modulo, not negative, and D behind it or the same in the blit's
  *   direction: the addresses run one way, and a word is read before the write that lands on it;
@@ -306,7 +306,7 @@ static __attribute__((noinline, optimize("Os"))) int long_chan(u32 ptr, s32 mod,
 {
 	int desc = p->down;
 	s32 lo, hi, s = (s32)(ptr & chip_mask);
-	if ((ptr | (u32)mod) & 1) return 0;
+	if (ptr & 1) return 0;
 	ch_ext(desc ? -(2 * w + mod) : 2 * w + mod, p->h, w, desc, &lo, &hi);
 	if (s + lo < 2 || (u32)(s + hi) + 4 > chip_mask + 2) return 0;
 	if ((u32)(s + hi) + 2 <= p->dl || (u32)(s + lo) >= p->dh) return 1;          /* apart */
@@ -633,6 +633,8 @@ static void blit_line(u16 con0, u16 con1, int len)
 static void blit_start(int h, int w)
 {
 	u16 con0 = CR(0x040), con1 = CR(0x042);
+	/* the modulos have no bit 0 (Minimig rtl/agnus_blitter_adrgen.v bltmod [15:1]; WinUAE custom.cpp 3860-3891: & 0xFFFE) */
+	__asm__("andl %2,%0\n\tandl %2,%1" : "+m"(CRL(0x060)), "+m"(CRL(0x064)) : "d"(0xFFFEFFFEu) : "cc");
 	if (con1 & 1) blit_line(con0, con1, h);
 	else blit_copy(con0, con1, h, w);
 	blits_c++;

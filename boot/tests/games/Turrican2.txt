@@ -1,0 +1,7 @@
+title Turrican II (Factor 5 / Rainbow Arts 1991)
+batch 1
+package T/Turrican2_v1.7_0029.lha
+slave Turrican2/Turrican2.Slave
+---
+wait 15
+mark title

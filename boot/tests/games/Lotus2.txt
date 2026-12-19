@@ -1,0 +1,8 @@
+title Lotus Turbo Challenge II (Magnetic Fields 1991)
+batch 1
+package L/Lotus2_v1.11_0497.lha
+slave Lotus2/Lotus2.Slave
+quit help
+---
+wait 15
+mark title

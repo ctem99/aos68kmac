@@ -1,0 +1,8 @@
+title Shadow of the Beast (Psygnosis 1989)
+batch 1
+package S/ShadowOfTheBeast_v2.4_1357.lha
+slave ShadowOfTheBeast/ShadowOfTheBeast.Slave
+options CUSTOM1=1
+---
+wait 15
+mark title

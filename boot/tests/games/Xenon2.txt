@@ -1,0 +1,7 @@
+title Xenon 2: Megablast (Bitmap Brothers 1991)
+batch 1
+package X/Xenon2_v1.12_1Disk_2234.lha
+slave Xenon21Disk/Xenon21Disk.Slave
+---
+wait 15
+mark title
