@@ -676,7 +676,7 @@ static int put_extras(const char *dev, const char *title)
 	static char cmd[MAXEX * 25 + 64], why[200], notes[256];
 	char *p, *l;
 	u32 a[1] = { (u32)dev }, n, done = 0;
-	int i, miss = 0;
+	int i, miss = 0, named = 0;
 	fmt(cmd, str[S_PUTCMD], a);
 	for (i = 0, n = slen(cmd); i < nex; i++) if (ex[i].on) { cmd[n++] = ' '; scpy(cmd + n, ex[i].key, sizeof cmd - n); n += slen(cmd + n); }
 	set_status(S_ADDING, title);
@@ -691,12 +691,14 @@ static int put_extras(const char *dev, const char *title)
 			n = slen(notes);
 			scpy(notes + n, "\n", sizeof notes - n); n = slen(notes);
 			scpy(notes + n, l, sizeof notes - n);
-		} else if (!why[0]) {                        /* the first failure's reason without its extra's title */
-			if ((r = after(l, str[S_XNOT])) != 0)
+		} else if (!named) {                         /* the first failure's reason without its extra's title, else the last line */
+			if ((r = after(l, str[S_XNOT])) != 0) {
+				named = 1;
 				for (i = 0; i < nex; i++) {
 					const char *t = after(r, ex[i].title);
 					if (t && t[0] == ' ' && t[1] == '(') { r = t + 2; l[slen(l) - 1] = 0; break; }
 				}
+			}
 			scpy(why, r ? r : l, sizeof why);
 		}
 	}
