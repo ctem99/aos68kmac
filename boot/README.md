@@ -18,6 +18,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | cart/ | the cartridge at $F00000: virtual chips, MMU tables, devices, diagnostics |
 | cart/bootmenu/ | Early Startup Control (menu module and resident stub) |
 | drives/, drives.h | drives module (disk image files as hard disks before DOS, the system folder's device nodes), HFS catalog and extents reader, drives record |
+| kickfile/ | Kickstart file module: a file of Devs/Kickstarts in place of the built-in Kickstart, adapted on the Mac (docs/bootmenu.md "Kickstart files") |
 | folderfs/ | folder filesystem: a drawer as a volume of its own (L:FolderFileSystem; module of the boot disk) |
 | cart/floppy/ | trackdisk.device, drive lines, disk DMA, image file reader |
 | cart/devices/ | audio.device, serial.device and other devices of the cartridge |
@@ -44,6 +45,8 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 
 The ROM (cart/ks.rom, else the AROS ROM of rom/aros/) is read only by mkimage.py, which makes the image from the
 compiled parts and the ROM: no compiled part is made from a ROM (tests/romfree.py; docs/tests.md "ROM-free check").
+The Mac can start from another Kickstart than the image's: a file of Devs/Kickstarts, chosen in the Early Startup
+Control (docs/bootmenu.md "Kickstart files").
 
 Further targets (hwprobe, installer, shutdown, floppy, macmidi, cd32, cd, the bench programs) and the
 build variables (O=, S2FLAGS=, DRIVER=, KEYLOG=, AKIKO=, HTFLAGS=) are named in the topic file of their

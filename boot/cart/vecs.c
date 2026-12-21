@@ -1519,6 +1519,8 @@ extern void romdev_patch(u32 *pages) __attribute__((weak));
  * and clears .bss, so the cartridge starts as it did on the first boot; every start clears .hibss. Runs before
  * anything writes a cartridge variable. */
 #define DATA_COPY_MAGIC 0x41435044   /* 'ACPD' */
+#define DATA_COPY_KICK  0x4143504B   /* 'ACPK' (kickfile/kickfile.c): the copy is there, and the Kickstart in RAM is another
+                                      * one, as the loader puts it there: this start counts as the first (cart_restart 0) */
 extern u32 cart_data[], cart_data_end[], cart_bss_end[], cart_copy[], hibss[], hibss_end[];
 static int cart_restart;              /* this start is a ColdReboot of the same Mac boot */
 static void cart_state(void)
@@ -1527,9 +1529,10 @@ static void cart_state(void)
 	u32 i, n = (u32)(cart_data_end - cart_data);
 	u8 ml, mr;
 	for (p = hibss; p < hibss_end; p++) *p = 0;      /* .hibss (vecs.h HIBSS): not in the image */
-	if (HWINFO[63] != DATA_COPY_MAGIC) {
+	u32 m = HWINFO[63];
+	HWINFO[63] = DATA_COPY_MAGIC;
+	if (m != DATA_COPY_MAGIC && m != DATA_COPY_KICK) {
 		for (i = 0; i < n; i++) c[i] = d[i];
-		HWINFO[63] = DATA_COPY_MAGIC;
 		return;
 	}
 	/* The mouse buttons are physical state, not cartridge state: an ADB mouse reports a button only
@@ -1540,7 +1543,7 @@ static void cart_state(void)
 	for (i = 0; i < n; i++) d[i] = c[i];
 	for (p = cart_data_end; p < cart_bss_end; p++) *p = 0;
 	mouse_left = ml; mouse_right = mr;
-	cart_restart = 1;
+	cart_restart = m == DATA_COPY_MAGIC;
 }
 
 /* qemu -kernel bench, first start: qemu loaded the block at $F00000 and runs with the MMU off. The

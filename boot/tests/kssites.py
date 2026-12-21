@@ -32,7 +32,7 @@ write out): "move.w/move.l Dn/An/#imm/d16(As),..." (cart/vbr.c al_word) that the
   from AL_ROOTS every register. The handler takes the address at each write and completes a write elsewhere too, so
   these need no proof of An, only the evidence that the writes go to the custom page.
 Not taken: an opcode word that is the last word of a page (aline_site refuses it), the other forms (CLR, (An) source),
-and every site in a module that cart/devices/romdev.c hides (its hidden[] names; from the RomTag to its rt_EndSkip): its
+and every site in a module that cart/devices/romdev.c hides (cart/kshidden.h's names; from the RomTag to its rt_EndSkip): its
 code never runs, and the pages wholly inside it read zeros once they are fast RAM (vecs.c give_pages).
 The disassembly is tests/m68kdis.py (Python, what m68k-elf-objdump -D prints); only --check runs objdump."""
 import argparse, hashlib, os, re, subprocess, sys
@@ -394,10 +394,10 @@ def al_sites(d, roots, seen, g4):
 
 
 def hidden(rom):
-    """[tag, rt_EndSkip) of each RomTag in the image named in cart/devices/romdev.c hidden[] (exec/resident.h: rt_MatchTag
+    """[tag, rt_EndSkip) of each RomTag in the image named in cart/kshidden.h ks_hidden[] (exec/resident.h: rt_MatchTag
     +2, rt_EndSkip +6, rt_Name +14)"""
-    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cart', 'devices', 'romdev.c')).read()
-    names = set(re.findall(r'"([^"]+)"', re.search(r'hidden\[\] = \{(.*?)\};', src, re.S).group(1)))
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cart', 'kshidden.h')).read()
+    names = set(re.findall(r'"([^"]+)"', re.search(r'ks_hidden\[\] = \{(.*?)\};', src, re.S).group(1)))
     L = lambda x: int.from_bytes(rom[x:x + 4], 'big')
     out = []
     for x in range(0, len(rom) - 26, 2):

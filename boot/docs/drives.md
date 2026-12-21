@@ -43,7 +43,8 @@ disk of its own: a macscsi.device unit whose blocks are the file's blocks, read 
 
 The choices are one 512-byte record (drives.h): per disk the partition kind (AmigaDOS or HFS), the file's
 header block (AmigaDOS) or parent directory ID (HFS), its name and flags; the system folder ("Folder
-disks" below): the partition kind and the folder's path from the partition's root.
+disks" below): the partition kind and the folder's path from the partition's root; the Kickstart file's name
+(flag DRVF_KICK and kick; bootmenu.md "Kickstart files").
 
 | Place | Use |
 |---|---|
@@ -66,7 +67,9 @@ drives/drives.c, `$(O)/drives.mod`: an AmigaDOS load file of one hunk, module 1 
   parent directory ID and name in the catalog, drives/hfscat.h), reads its block list (AmigaDOS: the data
   block tables of its header and extension blocks; HFS: the file's extents, hfscat.h hcat_fork), makes the
   runs, gets the unit and mounts the partitions.
-- Call table version 7 (bm_calls.h): file_unit, diag_area (the boot nodes' DiagArea) and
+- Before anything else it starts the Kickstart file the record names, when that is not the one that runs (Kickstart();
+  bootmenu.md "Kickstart files").
+- Call table (bm_calls.h): file_unit, diag_area (the boot nodes' DiagArea) and
   mod_load (the folder filesystem, module 2; the filesystem handler for Mac volumes, module 3).
 - Console lines: `[hdf] <file>: unit <n>, <blocks> blocks in <runs> runs on unit <id>`, one line per
   partition, `[hdf] Not attached: <file> (<reason>)`, `[hdf] Not mounted: <name> (<reason>)`.

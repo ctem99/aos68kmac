@@ -304,18 +304,18 @@ def scan_own(out, layout, work):
 
 
 def boot_parts(build, ks):
-    """the boot pieces of the release build directory build and the Kickstart ROM file ks, as mkimage.build_image takes
+    """the boot pieces of the release build directory build and the Kickstart ks (its data, or a ROM file: kickstarts.base), as mkimage.build_image takes
     them: (stage 1, stage 2, cartridge, ROM, stage 1's allocation, menu module, hardware test, other modules), the
     fonts of stage 2 and the hardware test filled from the ROM"""
     rd = MK.rd
     s1, s2, cart = (rd(os.path.join(build, n)) for n in ('stage1.bin', 'stage2.bin', 'cart.bin'))
     menu = rd(os.path.join(build, 'bootmenu.mod'))
     mods = [rd(p) if os.path.exists(p) else None for p in (os.path.join(build, 'drives.mod'), os.path.join(build, 'folderfs', 'FolderFileSystem'),
-                                                           os.path.join(build, 'macfs', 'MacFileSystem'))]
+                                                           os.path.join(build, 'macfs', 'MacFileSystem'), os.path.join(build, 'kickfile.mod'))]
     hwp = os.path.join(build, 'hwtest', 'hwtest.img')
     hw = rd(hwp) if os.path.exists(hwp) else b''
     alloc = int(open(os.path.join(build, 'alloc.txt')).read().strip(), 0)
-    ksd = rd(ks)
+    ksd = ks if isinstance(ks, bytes) else kickstarts.base(ks)[0]
     s2, hw = MK.rom_parts(s2, hw, ksd)
     return s1, s2, cart, ksd, alloc, menu, hw, mods
 
@@ -355,7 +355,7 @@ def leave_out(img, lay):
 
 def build_cd(out, build, ks, systems, work, installer=None, autorun=None, kicks=()):
     """the CD image at out. build: a release build directory (macdrv.bin, stage1.bin, stage2.bin, cart.bin,
-    bootmenu.mod, drives.mod, folderfs/FolderFileSystem and macfs/MacFileSystem when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built,
+    bootmenu.mod, drives.mod, folderfs/FolderFileSystem, macfs/MacFileSystem and kickfile.mod when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built,
     and what the extras are made from: extras.py table); ks: the Kickstart ROM file; systems: [System] in partition
     order; installer: the installer program or None; kicks: kickstarts.collect's items, an extra. Returns the layout."""
     os.makedirs(work, exist_ok=True)
@@ -367,7 +367,7 @@ def build_cd(out, build, ks, systems, work, installer=None, autorun=None, kicks=
     macboot = leave_out(*mac_part(build, boot))
 
     # systems, full size first, then repacked
-    own = installer_base(systems, kickstarts.version(MK.rd(ks)))[0]
+    own = installer_base(systems, kickstarts.version(boot[3]))[0]
     for i, s in enumerate(systems):
         print('%s: %s' % (s.title, s), flush=True)
         clone(s.path, os.path.join(work, 'system%d.hdf' % (i + 1)))
@@ -526,7 +526,7 @@ def command():
     out = target(a.out)
     hosttool.not_an_input(out, [a.ks, a.p96] + [p for p, _ in given] + a.kickstarts)
     ks = kickstart(a.ks)
-    version = kickstarts.version(hosttool.read(a.ks, 'Kickstart'))
+    version = kickstarts.version(kickstarts.base(a.ks)[0])
     on = systems(given)
     if len(on) + 5 > MAP_MAX: raise Refused('Not accepted: %d volume images (the CD has room for %d)' % (len(on), MAP_MAX - 5))
     for s in on:

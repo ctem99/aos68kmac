@@ -9,14 +9,14 @@ Layout (absolute blocks):
            copy of stage 2 alone, read by stage 1 through the boot drive's driver when the SCSI Manager
            read of the payload fails; the save states' slot files "State 1" to "State 4", 5 MB each)
   ...      "AmigaOS Boot" (stage2 + cartridge + Kickstart), read by stage 1 with SCSI READ(10);
-           then the Early Startup Control module (--menu) and the other modules (--drives, --folder, --macfs);
+           then the Early Startup Control module (--menu) and the other modules (--drives, --folder, --macfs, --kick);
            its last twenty blocks are 9 drives record blocks (drives.h: profiles 8-1, then the saved
            settings'), 8 profile blocks (zero = empty; written by the Early Startup Control's Profiles
            page), the module table, the report table and the boot settings block (bootcfg.h; zero =
            nothing saved), written only by "Save" in the Early Startup Control (cart/bootmenu/)
 
 usage: mkimage.py driver stage1.bin stage2.bin cart.bin ks.rom alloc_bytes out.hda [amiga_partition.hdf]
-                  [--menu bootmenu.mod] [--drives drives.mod] [--folder FolderFileSystem] [--macfs MacFileSystem]
+                  [--menu bootmenu.mod] [--drives drives.mod] [--folder FolderFileSystem] [--macfs MacFileSystem] [--kick kickfile.mod]
                   [--hfs-mb N] [--hwtest hwtest.img] [--ext ext.rom]
        mkimage.py --romdata ks.rom out.bin [--ext ext.rom]
 
@@ -48,10 +48,10 @@ into the payload partition after the part stage 1 loads; the module table block 
 before the settings block) records its blocks for the cartridge's stub. Without it the table block is
 zero and the menu does not open.
 
---drives, --folder, --macfs: the drives module (drives/drives.c), the folder filesystem (folderfs/) and the
-filesystem handler for Mac volumes (macfs/), load files of the same form, after the menu module; the
-module table records each (bm_calls.h BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS) and the number of drives
-record blocks.
+--drives, --folder, --macfs, --kick: the drives module (drives/drives.c), the folder filesystem (folderfs/), the
+filesystem handler for Mac volumes (macfs/) and the Kickstart file module (kickfile/), load files of the same form,
+after the menu module; the module table records each (bm_calls.h BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK), the
+blocks of the payload in front of them and the number of drives record blocks.
 --hfs-mb N: the Apple_HFS partition with N MB instead of 24 (4 to 31; room for folders on the Mac's partition). Below
 24 MB the volume has no slot files for save states, which take 20 MB.
 
@@ -409,7 +409,7 @@ def payload_part(pay, menu, pay_start, align=2048, end_align=None, hw=b'', mods=
     file_len = len(pay)
     pay_blocks = (file_len + B - 1) // B
     files = [menu or b''] + [m or b'' for m in mods]
-    assert len(files) <= 4, 'module table: at most 4 modules'
+    assert len(files) <= 5, 'module table: at most 5 modules'
     padded = [m + b'\0' * (-len(m) % B) for m in files]
     menu_len = len(files[0])
     menu = b''.join(padded)
@@ -437,7 +437,7 @@ def payload_part(pay, menu, pay_start, align=2048, end_align=None, hw=b'', mods=
                 struct.pack_into('>4I', modt, 8 + 16 * k, at, len(p) // B, len(m),
                                  ~sum(struct.unpack('>%dI' % (len(p) // 4), p)) & 0xFFFFFFFF)
             at += len(p) // B
-        struct.pack_into('>I', modt, 4 * 18, DRV_RECORDS)          # bm_calls.h BMOD_DRV
+        struct.pack_into('>II', modt, 4 * 119, pay_blocks, DRV_RECORDS)          # bm_calls.h BMOD_PAY, BMOD_DRV
         struct.pack_into('>I', modt, 508, ~sum(struct.unpack('>127I', modt[:508])) & 0xFFFFFFFF)
     p = bytearray(pay)
     struct.pack_into('>I', p, 32, cfg)
@@ -551,7 +551,7 @@ def main(argv):
         menu = rd(argv[i + 1])
         del argv[i:i + 2]
     mods = []
-    for opt in ('--drives', '--folder', '--macfs'):
+    for opt in ('--drives', '--folder', '--macfs', '--kick'):
         mods.append(None)
         if opt in argv:
             i = argv.index(opt)
