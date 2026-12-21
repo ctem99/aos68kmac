@@ -484,7 +484,7 @@ def stage1_alloc(file_len, alloc=0):
 
 
 def build_image(driver, s1, s2, cart, ks, alloc, out=None, amiga=None, menu=None,
-                profile_always=False, amiga_name=b'WB31', hw=b'', mods=(), hfs_blocks=HFS_BLOCKS):
+                profile_always=False, amiga_name=b'Workbench', hw=b'', mods=(), hfs_blocks=HFS_BLOCKS):
     """the boot disk (README.md): returns (image bytes without the Amiga partition, layout dict); written to
     out (followed by the Amiga partition image file amiga) when out is given"""
     hfs_name, pay_name = b'AmigaOS', b'AmigaOS Boot'

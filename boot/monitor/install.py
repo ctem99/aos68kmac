@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """install.py <hdf> [--driver FILE] [--workbench WxH [DEPTH]]: put MacChipset, the chip set's monitor driver with modes
-of the Mac displays' sizes (macchipset.c), on an AmigaOS 3.1 volume image.
+of the Mac displays' sizes (macchipset.c), on an AmigaOS volume image.
   Devs/Monitors/MacChipset        the driver (../out/MacChipset: make macchipset; --driver: another one, e.g.
                                   ../out/release/MacChipset); S:Startup-Sequence runs what is in DEVS:Monitors
   Devs/Monitors/MacChipset.info   the icon of the volume's Storage/Monitors/Multiscan, else of Devs/Monitors/NTSC; a

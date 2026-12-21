@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""printer_prefs.py <hdf> [--driver NAME] [--unit N] [--parallel]: a serial printer on an AmigaOS 3.1 volume
-image: the driver copied from Storage/Printers to Devs/Printers (Workbench 3.1 keeps the drivers
+"""printer_prefs.py <hdf> [--driver NAME] [--unit N] [--parallel]: a serial printer on an AmigaOS volume
+image: the driver copied from Storage/Printers to Devs/Printers (Workbench keeps the drivers
 there, ImagewriterII among them), and Prefs/Env-Archive/Sys/printer.prefs, which the Startup-Sequence
 copies to ENV: and IPrefs hands to printer.device: IFF FORM PREF with PRHD, PTXT (struct PrinterTxtPrefs:
 the driver, serial port, US letter fanfold, 66 lines, pica, 6 lpi, margins 5-75, draft) and PUNT (struct

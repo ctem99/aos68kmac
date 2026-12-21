@@ -152,6 +152,13 @@ def volume(blocks, name, files, date=None):
     """an HFS volume of blocks 512-byte sectors named name (Mac Roman, 1-27 characters) with files (File)
     in its root folder, each in one extent; boot blocks (sectors 0-1) zero. date: creation and
     modification date of the volume and every file (Mac OS seconds; default the current local time)"""
+    v = bytearray(blocks * B)
+    for at, data in pieces(blocks, name, files, date): v[at * B:at * B + len(data)] = data
+    return v
+
+
+def pieces(blocks, name, files=(), date=None):
+    """what volume() holds besides zeros: [(sector, bytes)], for a volume too large for memory"""
     assert 1 <= len(name) <= 27 and b':' not in name, 'HFS volume name'
     date = mac_now() if date is None else date
     lpa = 1 + ((blocks - 6) >> 16)                          # sectors per allocation block
@@ -163,11 +170,9 @@ def volume(blocks, name, files, date=None):
     assert clump, 'volume too small'
     ext = btree([], clump // B, EXT_KEYLEN, lpa)            # the extents tree: empty
     tree_ab = len(ext) // absz
-    v = bytearray(blocks * B)
+    out = []
 
-    def put(ab, data):                                      # data at allocation block ab
-        p = (alblst + ab * lpa) * B
-        v[p:p + len(data)] = data
+    def put(ab, data): out.append((alblst + ab * lpa, data))                # data at allocation block ab
 
     for f in files:
         assert 1 <= len(f.name) <= 31 and b':' not in f.name, 'HFS file name %r' % f.name
@@ -211,7 +216,7 @@ def volume(blocks, name, files, date=None):
 
     bm = bytearray(vbmsz * B)                               # volume bitmap: blocks 0 .. nxt-1 in use
     for a in range(nxt): bm[a >> 3] |= 0x80 >> (a & 7)
-    v[vbmst * B:vbmst * B + len(bm)] = bm
+    out.append((vbmst, bm))
 
     m = bytearray(B)                                        # HFSMasterDirectoryBlock
     struct.pack_into('>2sIIHHHHHIIHIH', m, 0, b'BD', date, date, 0x0100, len(files), vbmst, nxt, nmal,
@@ -221,6 +226,4 @@ def volume(blocks, name, files, date=None):
     struct.pack_into('>IHIIIHII', m, 64, 0, 0, 0, clump, clump, 0, len(files), 0)
     struct.pack_into('>I6H', m, 130, len(ext), 0, tree_ab, 0, 0, 0, 0)
     struct.pack_into('>I6H', m, 146, len(cat), tree_ab, cat_ab, 0, 0, 0, 0)
-    v[2 * B:3 * B] = m
-    v[(blocks - 2) * B:(blocks - 1) * B] = m                # the alternate MDB
-    return v
+    return out + [(2, m), (blocks - 2, m)]                  # the alternate MDB in the last sector but one

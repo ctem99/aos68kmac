@@ -1,7 +1,7 @@
 """formats.py: the file formats of a disk image: raw (.hda, .img: the same bytes) and compressed (.gz, .zip, .xz), which the card
 writers unpack. pack writes one, unpacked reads any of them as the raw bytes. The compressed files hold no date and no path, so the
 same image gives the same file."""
-import gzip, lzma, os, shutil, sys, zipfile
+import gzip, lzma, os, shutil, sys, zipfile, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(1, os.path.join(os.path.dirname(HERE), 'boot'))
@@ -11,6 +11,7 @@ RAW = ('.hda', '.img')
 PACKED = ('.gz', '.zip', '.xz')
 ENDINGS = RAW + tuple('.img' + p for p in PACKED)        # of the names the tool gives
 CHUNK = 1 << 22
+UNREADABLE = (EOFError, OSError, lzma.LZMAError, zipfile.BadZipFile, zlib.error)     # what a damaged compressed file raises when it is read
 XZ_PRESET = 1                                             # an image is mostly the volume's free blocks: a higher one takes several times as long
 
 
@@ -28,8 +29,13 @@ def raw_name(path):
 
 def pack(src, dst, name):
     """the raw image file src compressed as dst, in the format of name's ending"""
+    with open(src, 'rb') as s: pack_stream(s, os.path.getsize(src), dst, name)
+
+
+def pack_stream(s, size, dst, name):
+    """the same from an open file with size bytes to come"""
     e = packed(name)
-    with open(src, 'rb') as s, open(dst, 'wb') as d:
+    with open(dst, 'wb') as d:
         if e == '.gz':
             with gzip.GzipFile(raw_name(name), 'wb', 6, d, mtime=0) as z: shutil.copyfileobj(s, z, CHUNK)
         elif e == '.xz':
@@ -37,10 +43,24 @@ def pack(src, dst, name):
         elif e == '.zip':
             info = zipfile.ZipInfo(raw_name(name), (1980, 1, 1, 0, 0, 0))
             info.compress_type, info.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
-            info.file_size = os.path.getsize(src)
+            info.file_size = size
             with zipfile.ZipFile(d, 'w') as z, z.open(info, 'w') as m: shutil.copyfileobj(s, m, CHUNK)
         else:
             shutil.copyfileobj(s, d, CHUNK)
+
+
+def raw_size(path):
+    """the bytes of the raw image in path; a compressed file is unpacked to count them"""
+    e = packed(path)
+    with unpacked(path) as f:
+        try:
+            if not e: return f.seek(0, 2)
+            n = 0
+            while True:
+                d = f.read(CHUNK)
+                if not d: return n
+                n += len(d)
+        except UNREADABLE as x: raise Refused('Not read: %s (%s)' % (path, x))
 
 
 def unpacked(path):

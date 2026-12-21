@@ -31,15 +31,14 @@ Commands: ../README.md "Release".
 `aosmac build` (../aosmac/aosmac.py; PLAN.md "Preview release" steps 1 and 3) makes one bootable image from the
 user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; --parts another drawer):
 
-    python3 -I aosmac/aosmac.py build --kickstart <rom> --hdf <workbench.hdf> [--p96 <archive or drawer>]
+    python3 -I aosmac/aosmac.py build --kickstart <rom> --hdf <volume.hdf> [--p96 <archive or drawer>]
                                       [--size <MB>] [--workbench <MB>] [--work <MB>] [--kickstarts <file>...]
                                       [--mac-rom <rom>] [--to <image or drawer>] [--mac q800]
 
-- --kickstart: Kickstart 3.1 40.063 only, by its sha256 (aosmac.py KS_SHA256, one of tests/pins.py KS_ROMS); without it the
+- --kickstart: a Kickstart image, taken or refused by what is in it (kickstarts.py base; ../aosmac/README.md "Inputs"); without it the
   AROS ROM of rom/aros (aros-rom.bin and aros-ext.bin, their LICENSE and NOTICE.md beside them).
-- --hdf: an FFS or OFS volume image (DOS\0 to DOS\7; a Rigid Disk Block image is refused) with a Workbench 3.1
-  System: Libs/version.library 40, C/LoadWB, S/Startup-Sequence, System/NoFastMem.info and
-  Devs/DOSDrivers/PIPE.info (aosmac.py WB31_FILES, from the test volume). It is copied, never written.
+- --hdf: an FFS or OFS volume image (DOS\0 to DOS\7; a Rigid Disk Block image is refused) with any system: volumes.py looks at it,
+  and what the port adds is fitted to what is there (../aosmac/README.md "What is read from a volume"). It is copied, never written.
 - --p96: Picasso96 2.0 as its LhA archive (aosmac/lzh.py: header levels 0-2, -lh0-, -lh4- to -lh7-, CRC-16 checked)
   or a drawer (its Picasso96Install drawer or one above it); the files of p96/install.py P96_FILES, rtg.library 40.
   Without it the image has the chip set display only.
