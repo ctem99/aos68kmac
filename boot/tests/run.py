@@ -6916,14 +6916,14 @@ def gui_bare(res, d):
 
 
 def t_gui(args, d):
-    """the window of the image tools (aosmac/aosmac68k.py) driven by tests/guitest.py: a wrong file in each field holds Build (the Mac ROM and qemu:
+    """the window of the image tools (aosmac/aosmac68k.py) driven by tests/guitest.py: its tabs, their marks and keys, all in view at its smallest size; a wrong file in each field holds Build (the Mac ROM and qemu:
     Start in QEMU) back, seven of them refused in the words of the tool's own command line; the list of volume images; a hard drive without a volume image built, with an empty partition, with one not
     formatted and with none; the sizes proposed, their limits, Fit Sizes, Use Entire Drive, names, partitions of each kind; the additions by partition (Compatibility); Kickstart
     files by version and machine, an unknown one and an encrypted one without its rom.key not copied; the Preinstalled Hard Drive with four partitions and the
     Installer CD built, each equal to that of the command line (imgcmp.py; gui_same_cd), of the size shown (the CD within 3 MB); the hard drive's partitions of those
     sizes, Work and Mac empty; an existing file replaced only after the question; a build ended
     leaves the folder as it was; .img, .gz, .zip and .xz of the disk image unpacked by gunzip, unzip and xz to the same bytes. On a Mac, with images attached: the same
-    hard drive built on one of two alike, and Block Copy, each held back until its identifier is typed letter for letter, not written to when another one took its place;
+    hard drive built on one of two alike, and Copy, each held back until its identifier is typed letter for letter, not written to when another one took its place;
     the filter of the drives offered, the copies between all kinds of source and destination and their failures: tests/drivetest.py. qemu started by the
     gadget; the paths and partitions there again in a second window. The Kickstart files with their .RTB files are in Devs/Kickstarts of the disk image byte for byte,
     WHDLoad runs a program from them (gui_whdload), and from a CD the installer puts them on a disk as an extra. The disk image boots to Workbench by
@@ -6979,12 +6979,12 @@ def t_gui(args, d):
     lists = [ex_list(first_volume(res['drive'], os.path.join(d, 'v.hdf')))]
     work_empty('Work of the hard drive image', res['drive'], os.path.join(d, 'v.hdf'), 2, 'Work')
     mac_volume(res['drive'], os.path.join(d, 'v.hfs'), 1, 'Mac', GUI_SIZES[3])
-    if res.get('disk'):                            # the hard drive built on an attached one, and what Block Copy made of the image
+    if res.get('disk'):                            # the hard drive built on an attached one, and what Copy made of the image
         same(res['disk'], 'the attached hard drive that the window built on')
         with open(res['copies'][1], 'rb') as f: check(f.read(2) == b'\x1f\x8b', 'Not compressed: the image file from a hard drive')
-        same(res['copies'][0], 'the hard drive that Block Copy wrote')
+        same(res['copies'][0], 'the hard drive that Copy wrote')
         with open(os.path.join(d, 'unpacked.img'), 'wb') as f: check(subprocess.run(['gunzip', '-c', res['copies'][1]], stdout=f).returncode == 0, 'Not unpacked: %s' % res['copies'][1])
-        same(os.path.join(d, 'unpacked.img'), 'the image file that Block Copy read from the hard drive')
+        same(os.path.join(d, 'unpacked.img'), 'the image file that Copy read from the hard drive')
         for p in (os.path.join(d, 'unpacked.img'), res['disk'], *res['copies']): os.remove(p)
         r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'drivetest.py'), os.path.join(d, 'drives')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         with open(os.path.join(d, 'drivetest.txt'), 'w') as f: f.write(r.stdout)

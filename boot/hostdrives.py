@@ -8,7 +8,7 @@ user's home folder, this program, the folder for temporary files, the image or d
 (an APFS container's, a RAID's); one that cannot be written to; a mounted image that is read only. A volume in a mounted image lies on that image and on the disk that the
 image's file lies on, and so on down (under). Where that cannot be found out for one of these, no disk is offered.
 Identifier: brand and size, HITACHI_10GB (identify). Standard library only."""
-import os, plistlib, re, socket, struct, subprocess, sys, tempfile, unicodedata
+import os, plistlib, re, socket, struct, subprocess, sys, tempfile, time, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -262,8 +262,10 @@ def read_machine():
     listing = said('/usr/sbin/diskutil', 'list', '-plist')
     infos = {}
     for n in listing.get('WholeDisks', ()):
-        try: infos[n] = said('/usr/sbin/diskutil', 'info', '-plist', n)
-        except Refused: pass
+        for last in (False, True):                 # one that macOS is just reading anew has none for a moment
+            try: infos[n] = said('/usr/sbin/diskutil', 'info', '-plist', n)
+            except Refused: last or time.sleep(1)
+            else: break
     return Machine(drives_of(listing, infos, said('/usr/sbin/ioreg', '-a', '-r', '-l', '-c', 'IOBlockStorageDevice'), said('/usr/bin/hdiutil', 'info', '-plist')), of_path)
 
 

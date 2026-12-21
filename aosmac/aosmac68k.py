@@ -67,7 +67,7 @@ TEXT = {
     # what a field takes, as long as it is empty
     'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'aros': 'AROS ROM', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports and Disk Image Files',
     'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image, 512 KB', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
-    'takes.volumes': 'Accepted: volume images (FFS or OFS), one for each system', 'plan.own': "\nInstaller's own system: from %s",
+    'takes.volumes': 'Accepted: volume images (FFS or OFS)', 'plan.own': "\nInstaller's own system: from %s",
     'takes.kickstarts': 'Accepted: Kickstart images, .RTB files, rom.key, drawers and LhA archives of them', 'takes.image': 'disk image, raw or compressed (.gz, .zip, .xz)',
     'p96.is': 'Picasso96 2.0, %d files',
     # the partitions, in the installer's words (boot/amiga/installer.c)
@@ -84,7 +84,7 @@ TEXT = {
     'erased': '%s (%s): %s bytes, %s. Erased: %s', 'novolumes': 'all blocks, no volume known to macOS', 'readfrom': '%s (%s): %s bytes, %s. Volumes: %s', 'novolume': 'none known to macOS',
     'confirm': 'To be typed: the identifier, as in the list', 'mounted': 'mounted image', 'incomplete': '%s, incomplete',
     'plan.drive': '%s (%s): partitions of %d MB. Everything on the hard drive is erased.', 'unconfirmed': 'Not given: Identifier',
-    # Block Copy
+    # Copy
     'copy.isfile': 'Image of %s bytes%s', 'copy.ours': ', partitions fitted to a larger hard drive', 'copy.small': 'Not accepted: %s (%s bytes; the source has %s)', 'copy.blocks': 'Not accepted: %s (blocks of %d bytes, not 512)', 'copy.ready': 'From: %s\nTo: %s',
     'copying': 'Being copied: %s', 'copy.ended': 'Not written: %s (copy ended)',
     # states and messages
@@ -775,7 +775,7 @@ class Drives:
         f = self.frame = ttk.Frame(parent)
         f.columnconfigure(0, weight=1)
         t = self.tree = ttk.Treeview(f, columns=('size', 'bus', 'volumes'), height=3, selectmode='browse')
-        for c, h, n in (('#0', TEXT['column.id'], 230), ('size', TEXT['column.bytes'], 90), ('bus', TEXT['column.bus'], 150), ('volumes', TEXT['column.volumes'], 230)):
+        for c, h, n in (('#0', TEXT['column.id'], 230), ('size', TEXT['column.bytes'], 90), ('bus', TEXT['column.bus'], 150), ('volumes', TEXT['column.volumes'], 120)):
             t.heading(c, text=h, anchor='w')
             t.column(c, width=n, stretch=c == 'volumes')
         win.listed(t).grid(row=0, column=0, sticky='nsew')
@@ -1346,6 +1346,7 @@ class Window:
         c.configure(yscrollcommand=bar.set)
         bar.pack(side='right', fill='y')
         c.pack(side='left', fill='both', expand=True)
+        ttk.Frame(c).place(relwidth=1, relheight=1)            # the ground of the tab below the last row
         f = ttk.Frame(c)
         w = c.create_window(0, 0, window=f, anchor='nw')
         f.bind('<Configure>', lambda e: c.configure(scrollregion=(0, 0, e.width, e.height)))
@@ -1408,7 +1409,7 @@ class Window:
         f.columnconfigure(1, weight=0)
         f.rowconfigure(0, weight=1)
         t = ttk.Treeview(f, columns=('name', 'what'), height=5, selectmode='extended')
-        for c, h, w in (('#0', TEXT['column.file'], 170), ('name', TEXT['column.name'], 150), ('what', TEXT['column.volume.is'], 400)):
+        for c, h, w in (('#0', TEXT['column.file'], 170), ('name', TEXT['column.name'], 150), ('what', TEXT['column.volume.is'], 280)):
             t.heading(c, text=h, anchor='w')
             t.column(c, width=w, stretch=c == 'what')
         self.listed(t).grid(row=0, column=0, sticky='nsew')
@@ -1463,7 +1464,7 @@ class Window:
         f.columnconfigure(1, weight=0)
         f.rowconfigure(0, weight=1)
         t = ttk.Treeview(f, columns=('to', 'what'), height=8, selectmode='extended')
-        for c, h, w in (('#0', TEXT['column.file'], 230), ('to', TEXT['column.name'], 160), ('what', TEXT['column.what'], 330)):
+        for c, h, w in (('#0', TEXT['column.file'], 230), ('to', TEXT['column.name'], 160), ('what', TEXT['column.what'], 210)):
             t.heading(c, text=h, anchor='w')
             t.column(c, width=w, stretch=c == 'what')
         self.listed(t).grid(row=0, column=0, sticky='nsew')

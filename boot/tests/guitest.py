@@ -60,7 +60,16 @@ class Hand:
         w = self.w
         self.root.update()
         self.until(lambda: all(s.state != 'reading' for s in [*w.slots.values(), w.volumes, w.kicks]) and not w.sizes.busy and not w.drives.busy
-                   and not (w.copy and (w.copy.slot.state == 'reading' or w.copy.to_drives.busy or w.copy.from_drives.busy)) and w.summary.cget('text') not in (X['measuring'], X['reading']), 600, 'the files read')
+                   and not (w.copy.slot.state == 'reading' or w.copy.to_drives.busy or w.copy.from_drives.busy) and w.summary.cget('text') not in (X['measuring'], X['reading']), 600, 'the files read')
+
+    def tab(self, k):
+        self.w.select(k)
+        self.settle()
+
+    def marked(self):
+        """the tabs with something missing or wrong"""
+        w = self.w
+        return [k for k in w.shown() if w.tabs.tab(w.frames[k], 'text') == X['marked'] % X['tab.' + k]]
 
     def page(self, k):
         self.gadget(self.w.root, X[k]).invoke()
@@ -86,7 +95,7 @@ class Hand:
         self.settle()
 
     def list(self):
-        """the list of the volume images on the page Installer CD"""
+        """the list of the volume images"""
         return self.w.volume_list
 
     def add(self, *paths):
@@ -133,10 +142,65 @@ def tool(*cmd):
 
 
 def entry(h, i, kind, path=None):
-    """entry kind of the contents of partition i; path: the volume image chosen in the dialog"""
+    """the contents of partition i: kind, an entry's key in TEXT or a volume image of the list; path: the volume image chosen in the dialog"""
     h.ask.next = path
-    c = h.w.sizes.rows[i]['contents']
-    c.current(kind); c.event_generate('<<ComboboxSelected>>'); h.settle()
+    c, attached = h.w.sizes.rows[i]['contents'], h.w.volumes.paths()
+    c.current((attached + list(G.KINDS.values())).index(kind)); c.event_generate('<<ComboboxSelected>>'); h.settle()
+
+
+def tabs(h):
+    """the tabs of each kind of image, the marks, a click on the message, the keys; what was entered stays, and at the window's smallest size nothing is cut off"""
+    w = h.w
+    r, all_of = w.root, list(G.TABS)
+    names = lambda: [w.tabs.tab(f, 'text') for f in w.frames.values() if w.tabs.tab(f, 'state') != 'hidden']
+    h.page('drive')
+    check([n.split(' !')[0] for n in names()] == ['Volumes', 'Partitions', 'Compatibility', 'Kickstarts', 'Destination', 'QEMU', 'Copy'], 'Not the tabs of a hard drive: %s' % names())
+    h.page('cd')
+    check(w.shown() == [k for k in all_of if k != 'partitions'] and len(names()) == 6, 'Not the tabs of an installer CD: %s' % names())
+    check(h.marked() == ['volumes'] + ['compat'] * any(w.slots[k].state == 'empty' for k in ('p96', 'archives')) + ['target'], 'Not marked: the tabs with something missing (%s)' % h.marked())
+    # the message leads to its field
+    for kind, start, tab, is_it in (('drive', 'copy', 'target', lambda x: x.winfo_class() == 'TEntry' and str(x.cget('textvariable')) == str(w.to['drive'])), ('cd', 'target', 'volumes', lambda x: x is w.volume_list.table)):
+        h.page(kind); h.tab(start)
+        w.summary.event_generate('<Button-1>'); h.settle()
+        at = r.focus_lastfor()
+        check(w.tab.get() == tab and is_it(at), 'Not at its field: a click on "%s" (%s, %s)' % (w.summary.cget('text'), w.tab.get(), at))
+    # the keys, by the tabs shown; a tab that goes with the kind of image
+    aqua = r.tk.call('tk', 'windowingsystem') == 'aqua'
+    for kind in G.PAGES:
+        h.page(kind)
+        for i, k in enumerate(w.shown(), 1):
+            check(r.bind('<%s-Key-%d>' % ('Command' if aqua else 'Alt', i)), 'Not bound: the key %d' % i)
+            w.turn_to(i); h.settle()
+            check(w.tab.get() == k and w.tabs.select() == str(w.frames[k]), 'Not by its key: the tab %s' % k)
+    h.page('drive'); h.tab('partitions'); h.page('cd')
+    check(w.tab.get() == 'volumes', 'Not at a tab of the installer CD: %s' % w.tab.get())
+    # what was entered
+    name = w.name['cd'].get()
+    w.disk_mb.set('77'); w.name['cd'].set('Kept.iso'); w.sizes.drive.set('300'); h.settle()
+    for kind in ('drive', 'cd', 'drive', 'cd'):
+        h.page(kind)
+        for k in w.shown(): h.tab(k)
+    check((w.disk_mb.get(), w.name['cd'].get(), w.sizes.drive.get()) == ('77', 'Kept.iso', '300'), 'Not kept: what was entered, with other tabs and kinds')
+    w.disk_mb.set('512'); w.sizes.drive.set('512'); w.name['cd'].set(name); h.settle()
+    fits(h)
+    h.page('drive')
+
+
+def fits(h):
+    """at the smallest size of the window each tab has the room that it asks for"""
+    w, r, was = h.w, h.w.root, h.w.page.get()
+    for kind in G.PAGES:
+        h.page(kind)
+        w.least(); r.geometry('%dx%d' % r.minsize()); h.settle()
+        check(r.winfo_reqheight() <= r.winfo_height() and r.winfo_reqwidth() <= r.winfo_width(), 'Not all in view: the window asks for %d x %d, its smallest size is %d x %d' % (
+            r.winfo_reqwidth(), r.winfo_reqheight(), r.winfo_width(), r.winfo_height()))
+        for k in w.shown():
+            h.tab(k)
+            f = w.frames[k]
+            check(f.winfo_reqheight() <= f.winfo_height() and f.winfo_reqwidth() <= f.winfo_width(), 'Not all in view: the tab %s asks for %d x %d and has %d x %d' % (
+                k, f.winfo_reqwidth(), f.winfo_reqheight(), f.winfo_width(), f.winfo_height()))
+    r.geometry('')
+    h.page(was)
 
 
 def refusals(h):
@@ -149,8 +213,9 @@ def refusals(h):
         h.put(key, bad)
         s = w.slots[key]
         check(s.state == 'bad' and s.text.startswith('Not '), 'Not refused: %s as %s (%s)' % (bad, key, s.text))
-        for page in [k for k in G.PAGES if any(key in keys for _, keys in G.PAGES[k][0])]:
+        for page in G.PAGES:
             h.page(page)
+            check(h.marked() == [next(t for t, (_, keys) in G.TABS.items() if key in keys)], 'Not marked: the tab with a wrong %s alone (%s)' % (key, h.marked()))
             if key in G.EMULATOR: check(h.can_build() and str(w.start_gadget.cget('state')) == 'disabled', 'Not held back: Start in QEMU alone, with a wrong %s (%s)' % (key, w.summary.cget('text')))
             else: check(not h.can_build() and w.title(key) in w.summary.cget('text'), 'Not held back: Build with a wrong %s (%s)' % (key, w.summary.cget('text')))
         h.put(key, was)
@@ -166,8 +231,9 @@ def refusals(h):
         check(not h.can_build() and X['volumes'] in w.summary.cget('text'), 'Not held back: Build with a wrong volume image (%s)' % w.summary.cget('text'))
         rc, said = tool(*cd, '--hdf', bad)
         check(rc == 1 and said == w.volumes.text, "Not the tool's words for %s: window %r, tool (exit %d) %r" % (bad, w.volumes.text, rc, said))
+        check(h.marked() == ['volumes'], 'Not marked: the tab with a wrong volume image alone (%s)' % h.marked())
         h.page('drive')
-        check(h.can_build(), 'Held back: a hard drive, by the list of the CD (%s)' % w.summary.cget('text'))
+        check(not h.can_build() and [x.path for x in w.sizes.plan.parts] == [first, ''], 'Not held back: a hard drive with a wrong volume image in the list (%s)' % [x.path for x in w.sizes.plan.parts])
         h.page('cd')
         h.remove(bad)
         n += 1
@@ -181,11 +247,13 @@ def refusals(h):
     h.page('drive')
     z, p = w.sizes, w.sizes.plan
     for bad in (j['kickstart'], j['p96'] if os.path.isfile(j['p96']) else j['mac_rom']):
-        entry(h, 1, 0, bad)
+        entry(h, 1, 'volume', bad)
         rc, said = tool(MKDISK, '--to', out, '--volume', bad)
         check(rc == 1 and z.refused.get(bad) == said and said in z.about.cget('text'), "Not the tool's words for a volume image: window %r, tool (exit %d) %r" % (z.about.cget('text'), rc, said))
-        check(not h.can_build() and X['unread'] in z.rows[1]['state'].cget('text') and bad in w.summary.cget('text'), 'Not held back: Build with a wrong volume image (%s)' % w.summary.cget('text'))
-        entry(h, 1, 1)
+        check(not h.can_build() and X['unread'] in z.rows[1]['state'].cget('text') and X['volumes'] in w.summary.cget('text'), 'Not held back: Build with a wrong volume image (%s)' % w.summary.cget('text'))
+        h.remove(bad)
+        check([x.path for x in p.parts] == [first], 'Not gone with its volume image: a partition (%s)' % [x.path for x in p.parts])
+        z.touched = False; z.read(); h.settle()
         n += 1
     check(h.can_build(), 'Not to be built: with the wrong volume images away again (%s)' % w.summary.cget('text'))
     check(not os.listdir(out), 'Not refused before a file was written: %s' % os.listdir(out))
@@ -241,7 +309,7 @@ def no_volume(h, folder, res):
     check(z.additions.text.cget('text') == X['nowb'] and str(z.additions.gadget['all'].cget('state')) == 'disabled', 'Not held back: the additions without a volume with a startup')
     z.drive.set('64'); h.settle()
     for k, n in (('work', 1), ('unformatted', 1), ('none', 0)):
-        if k == 'unformatted': entry(h, 0, 3)
+        if k == 'unformatted': entry(h, 0, 'unformatted')
         if not n: z.select(p.parts[0]); z.gadget['delete'].invoke(); h.settle()
         check(len(p.parts) == n and h.can_build(), 'Not to be built: a hard drive without a volume image: %s (%s)' % (k, w.summary.cget('text')))
         said = h.build()
@@ -258,6 +326,7 @@ def partitions(h):
     w = h.w
     z, p = w.sizes, w.sizes.plan
     h.page('drive')
+    h.remove(JOB['images'][1][0])
     get = lambda: [x.mb for x in p.parts]
     said = lambda: w.summary.cget('text')
 
@@ -299,10 +368,12 @@ def partitions(h):
     check([x.name for x in p.parts] == ['First', 'Work', 'Work_2'] and p.left() == 0 and ghosted('new'), 'Not of all that is unused: New Partition (%s)' % get())
     put(2, 100); z.gadget['new'].invoke(); h.settle()
     values = list(z.rows[0]['contents'].cget('values'))
-    check(values == [X[k] for k in ('volume', 'work', 'mac', 'unformatted')], 'Not the contents that can be had: %s' % values)
-    entry(h, 1, 0, '')
+    check(values == [X['volume.is'] % (JOB['images'][0][1], os.path.basename(first[1]))] + [X[k] for k in ('volume', 'work', 'mac', 'unformatted')], 'Not the contents that can be had: %s' % values)
+    entry(h, 1, 'volume', '')
     check(kinds()[1] == ('Work', '') and z.rows[1]['contents'].get() == X['work'], 'Not kept: the contents, with the dialog cancelled')
-    entry(h, 1, 0, second[1]); entry(h, 3, 2)
+    entry(h, 1, 'volume', second[1]); entry(h, 3, 'mac')
+    check(h.w.volumes.images == JOB['images'], 'Not in the list: the volume image of a partition (%s)' % h.w.volumes.images)
+    entry(h, 2, second[1]); check(kinds()[1] == kinds()[2] == second, 'Not set: a volume image of the list (%s)' % kinds()); entry(h, 2, 'work'); z.rows[2]['name'].set('Work_2'); h.settle()
     check(kinds() == [first, second, ('Work', ''), ('Mac', '')] and [x.name for x in p.parts] == ['First', own[1].name, 'Work_2', 'Mac'], 'Not the contents set: %s' % [(x.contents, x.name) for x in p.parts])
     z.select(p.parts[1])
     check(own[1].text in z.about.cget('text'), 'Not shown: what the volume image holds (%s)' % z.about.cget('text'))
@@ -311,7 +382,11 @@ def partitions(h):
     z.rows[2]['name'].set('x' * 28); h.settle()
     check(not h.can_build() and 'longer than 27' in said(), 'Not told: a name too long for a Mac volume (%s)' % said())
     z.gadget['delete'].invoke(); h.settle()
-    for k in (1, 2):
+    h.remove(second[1])
+    check(kinds() == [first], 'Not gone with its volume image: a partition (%s)' % kinds())
+    h.add(second[1])
+    check(kinds() == [first, second], 'Not made: a partition for a volume image that comes into the list (%s)' % kinds())
+    for k in ('work', 'mac'):
         put(len(p.parts) - 1, 100)
         z.gadget['new'].invoke(); h.settle()
         entry(h, len(p.parts) - 1, k)
@@ -485,11 +560,12 @@ def installed_on_drive(h):
     return pc
 
 
-def block_copy(h, image):
-    """the window Block Copy: an image file to a hard drive, that to an image file; one too small and an incomplete one said"""
+def block_copy(h, image, last):
+    """the tab Copy: an image file to a hard drive, that to an image file; one too small and an incomplete one said"""
     w = h.w
-    w.copy_gadget.invoke()
+    h.tab('copy')
     c = w.copy
+    check(c.slot.value() == last and h.marked() == [], 'Not proposed: the image built last as the source (%s, %s)' % (c.slot.value(), h.marked()))
     off = lambda: str(c.gadget.cget('state')) == 'disabled'
     said = lambda: c.summary.cget('text')
 
@@ -532,7 +608,6 @@ def block_copy(h, image):
     end = done()
     check('Written and compared: ' in end and os.path.isfile(back), 'Not copied: a hard drive to an image file (%s)' % end)
     unchanged(ps)
-    c.close()
     DT.detach(dst); DT.detach(small)
     os.remove(ps)
     return p, back
@@ -547,14 +622,15 @@ def main():
     check(list(w.models.cget('values')) == [m['name'] for m in G.A.MODELS.values()] and w.models.get() == G.A.MODELS[w.model]['name'], 'Not the models of aosmac.py: %s' % (w.models.cget('values'),))
     h.page('drive')
     check(not h.can_build() and w.summary.cget('text').startswith('Not given: '), 'Not said: what is missing (%s)' % w.summary.cget('text'))
+    tabs(h)
     h.choose('kickstart', j['kickstart']); h.choose('p96', j['p96'], 'folder'); h.choose('macrom', j['mac_rom']); h.choose('qemu', j['qemu'])
     folder = {k: os.path.join(D, k) for k in G.PAGES}
     for k in folder: h.target(k, folder[k])
     no_volume(h, folder['drive'], res)
     h.ask.next = (j['images'][0][0],)
     w.sizes.gadget['addimage'].invoke(); h.settle()
+    check(w.volumes.paths() == [j['images'][0][0]], 'Not in the list: a volume image by Add Image...')
     h.page('cd')
-    h.add(j['images'][0][0])
     for s in [*w.slots.values()]: check(s.state in ('ok', 'empty'), 'Not taken: %s (%s)' % (s.title, s.text))
     res['refused'] = refusals(h)
     image_list(h)
@@ -562,6 +638,7 @@ def main():
     res['kicks'] = kick_list(h)
     partitions(h)
     additions(h)
+    fits(h)
     # the two kinds
     res['size'] = {}
     for kind in ('drive', 'cd'):
@@ -600,7 +677,7 @@ def main():
     w.ending.set('.hda'); h.settle()
     if sys.platform == 'darwin':
         res['disk'] = installed_on_drive(h)
-        res['copies'] = block_copy(h, res['drive'])
+        res['copies'] = block_copy(h, res['drive'], res['formats']['.img.xz'])
     # qemu, by the window's gadget; a script that is there with another content is replaced after a question only
     w.ending.set('.hda'); h.settle()
     script = G.A.script_name(res['drive'])
@@ -618,6 +695,7 @@ def main():
     h.until(lambda: not w.emulator, 20, 'the end of qemu')
     res['script'] = script
     # the paths and the partitions, in a second window; nothing of a hard drive
+    h.tab('kicks')
     state = lambda w: ([(p.contents, p.path, p.name, p.mb, sorted(p.on)) for p in w.sizes.plan.parts], w.sizes.plan.parts.index(w.sizes.plan.starter()), w.sizes.drive.get())
     res['args'], res['images'], before, images = w.sizes.plan.arguments(), w.volumes.arguments(), state(w), list(w.volumes.images)
     w.close()
@@ -626,7 +704,7 @@ def main():
     h = Hand()
     got = {k: s.value() for k, s in h.w.slots.items()}
     want = dict(got, **{'kickstart': j['kickstart'], 'p96': j['p96'], 'macrom': j['mac_rom'], 'qemu': j['qemu']})
-    check(got == want and h.w.volumes.images == images and h.w.kicks.paths == [p for p in j['kicks'] if os.path.isfile(p)] + [p for p in j['kicks'] if os.path.isdir(p)] and h.w.page.get() == 'drive'
+    check(got == want and h.w.volumes.images == images and h.w.kicks.paths == [p for p in j['kicks'] if os.path.isfile(p)] + [p for p in j['kicks'] if os.path.isdir(p)] and h.w.page.get() == 'drive' and h.w.tab.get() == 'kicks'
           and h.w.to['cd'].get() == folder['cd'], 'Not remembered: the paths (%s)' % got)
     check(state(h.w) == before and h.w.dest.get() == 'file', 'Not remembered: the partitions (%s, were %s)' % (state(h.w), before))
     h.w.close()
