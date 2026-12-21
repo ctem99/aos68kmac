@@ -228,7 +228,17 @@ l6_disp:
 .Lprog:
 	move.w	disp_vec, 6(%sp)
 	move.l	disp_prog, -(%sp)
-	move.w	disp_sr, %sr
+	/* a key waits under WHDLoad: its own handler (vecs.c disp_set), which takes the program's stack only ("Bad stack
+	 * pointer on entering WHDLoad"). sp is the interrupted one here, whichever handler came: on istack the cartridge
+	 * itself was interrupted at the program's IPL (vecs.c c2p_call), and the program's handler is entered as ever */
+	tst.l	disp_whd
+	beq.s	1f
+	cmp.l	#istack, %sp
+	blo.s	2f
+	cmp.l	#istack + ISTACK_SIZE, %sp
+	bls.s	1f
+2:	move.l	disp_whd, (%sp)
+1:	move.w	disp_sr, %sr
 	rts
 /* sav.c sav_take(r): r = d0-d7/a0-a6 here, d2-d7/a2-a6 the interrupted program's again (vecs_service keeps them),
  * then its d0, d1, a0, a1 and the interrupted sp from above */
@@ -1017,9 +1027,12 @@ dos_name:  .asciz "dos.library"
 
 /* Exception reporter and 68000 compatibility (vecs.c exc_report, m68k.c): exc_report returns the
  * handler to continue in, or 0: carried out, resume at the frame; 1: resume at m68k_sp (a finished
- * 68000 RTE). m68k_regs holds d0-d7/a0-a6 of the program for the emulation, which may change them. */
+ * 68000 RTE). m68k_regs holds d0-d7/a0-a6 of the program for the emulation, which may change them. At IPL 7 (an
+ * exception leaves the IPL): a tick here dispatched the program's interrupts with sp on istack, and an exception in one
+ * of those handlers wrote over crash_regs and m68k_regs. The handler gone on in is entered at the IPL it came with. */
 	.globl	exc_hook
 exc_hook:
+	ori.w	#0x0700, %sr
 	subq.l	#4, %sp
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
 	movem.l	%d0-%d7/%a0-%a7, crash_regs	/* registers at the exception (crash.c) */
@@ -1036,6 +1049,10 @@ exc_hook:
 	cmp.l	#1, %d0
 	beq.s	3f
 	move.l	%d0, 16(%sp)
+	move.w	#0x0700, %d0
+	and.w	20(%sp), %d0
+	or.w	#0x2000, %d0
+	move.w	%d0, %sr
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	rts
 2:	lea	20(%sp), %sp
@@ -1063,6 +1080,7 @@ movec_hook:
 	movem.l	(%sp)+, %d0/%a0
 	movem.l	%d0-%d7/%a0-%a6, -(%sp)		/* regs, then the frame at 60 */
 	move.l	%sp, %a1
+	ori.w	#0x0700, %sr
 	ISTACK	%a1
 	move.l	%a1, -(%sp)
 	jsr	vbr_movec
@@ -1183,6 +1201,7 @@ scc_irq:
 /* Mac device interrupts at levels 2-4 (GLUE A/UX mapping): count, try to silence, return */
 	.globl	macirq_hook
 macirq_hook:
+	move.w	#0x2700, %sr
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
 	move.l	%sp, %a1
 	ISTACK	%a1
@@ -1310,6 +1329,8 @@ ist_busy:	.byte	0, 0, 0, 0, 0		/* ISTACKM: bit 0 set while the slot holds the in
 disp_bit:	.word	0
 disp_vec:	.word	0
 disp_prog:	.long	0
+	.globl	disp_whd
+disp_whd:	.long	0			/* 0, or WHDLoad's key handler (vecs.c disp_set) */
 al_bit:		.long	0			/* aline_hook: the bit for l6_disp while the registers go back (IPL 7) */
 	.even
 

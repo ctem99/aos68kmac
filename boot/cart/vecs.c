@@ -852,8 +852,8 @@ static int disp_set(int b)
 	disp_prog = h == vbr_exec_tab[slot] && ivec_ks ? 0 : h;
 	disp_sr = (u16)(0x2000 | ((disp_prog && alev[b] == 6 && on0 ? 6 : lev[b]) << 8));
 	if (h & 1) return -1;                      /* no handler a CPU could enter */
-	if (vbr_virt0 && whd_keys && (intreq & 8)) disp_prog = whd_keys;      /* a key: WHDLoad's QuitKey first (vbr.c) */
-	else if (disp_prog && disp_said[alev[b]] != h) {
+	disp_whd = vbr_virt0 && (intreq & 8) ? whd_keys : 0;       /* a key: WHDLoad's QuitKey first (vbr.c; cart.S .Lprog) */
+	if (disp_prog && disp_said[alev[b]] != h) {
 		disp_said[alev[b]] = h;
 		m68k_patch_handler(h);
 		if (said_n < 16) said_n++; else return b;

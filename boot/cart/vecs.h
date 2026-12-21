@@ -110,7 +110,7 @@ extern u32 vbr_tab[], vbr_init_tab[], vbr_fault_c;
 #define vbr_exec_tab (vbr_tab + VBR_EXEC)        /* vbr_tab's page behind the Line-A sites (vbr.c) */
 extern volatile u32 *vbr_w, *vbr_amiga, rec_tab;
 extern volatile u16 disp_sr, disp_vec;
-extern u32 disp_prog;
+extern u32 disp_prog, disp_whd;
 void vbr_init(void);
 #define IST_SIZE   16384                         /* istack (vbr.c): bytes, cart.S ISTACK_SIZE */
 #define IST_FILL   0x4953544Bu                   /* 'ISTK': istack's fill pattern */

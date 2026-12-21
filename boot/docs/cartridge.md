@@ -713,7 +713,10 @@ install CD (install.md "Extras"), also after new programs have been added.
   the same: cart/vbr.c vbr_whd_patch finds it (whd_keys), and an interrupt dispatched while CIA-A's is pending
   enters it first (cart/vecs.c disp_set; test whdload). A key is put into CIA-A's SDR with a tick that dispatches an
   interrupt of the program, at the latest 25 ms on: read by the program's own handler, it never reached WHDLoad's (Alien
-  Breed II under qemu's -icount: none of three presses quit).
+  Breed II under qemu's -icount: none of three presses quit). WHDLoad's handler takes the program's stack only: cart.S
+  .Lprog enters it with sp there, else the program's own (disp_whd). exc_hook, movec_hook and macirq_hook run at IPL 7 like
+  the other handlers on the interrupt stack: at the program's IPL a tick dispatched the program's interrupts there ("Bad stack pointer on entering
+  WHDLoad", Rise of the Robots), and an exception inside one wrote over the registers exc_hook keeps (test traps).
 
 The custom page is invalid instead of write protected, so reads trap as well; while VBR is 0 the two
 CIA pages are too (and while the TOD read latch holds one, below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an

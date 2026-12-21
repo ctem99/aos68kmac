@@ -784,6 +784,48 @@ static u32 set_int_vector(u32 n, void *is)
 	                 : "+d"(d0), "+a"(a1) :: "d1", "a0", "memory", "cc");
 	return d0;
 }
+/* A program's interrupt runs on the program's stack: exc_hook (cart/cart.S), in which a loop of MOVE from SR in user mode
+ * spends nearly all its time, works on the cartridge's interrupt stack, and a tick there dispatched the program's
+ * interrupts on it (WHDLoad: "Bad stack pointer on entering WHDLoad"; the registers it keeps written over). A VERTB
+ * server counts its calls and those with sp on that stack over 100 frames. */
+__asm__(
+"	.globl	vs_h\n"
+"vs_h:	addq.l	#1, (%a1)\n"				/* a1 is_Data = vs: calls, on istack, istack */
+"	move.l	%sp, %d0\n"
+"	sub.l	8(%a1), %d0\n"
+"	cmp.l	#16384, %d0\n"				/* cart/vecs.h IST_SIZE */
+"	bhi.s	1f\n"
+"	addq.l	#1, 4(%a1)\n"
+"1:	moveq	#0, %d0\n"
+"	rts\n"
+"	.data\n"
+"	.even\n"
+"	.globl	vs\n"
+"vs:	.long 0, 0, 0\n"
+"	.text\n");
+extern volatile u32 vs[3];
+void vs_h(void);
+static void int_server(int lvo_add, void *is)
+{
+	register void *a1 __asm__("a1") = is;
+	register u32 d0 __asm__("d0") = 5;     /* INTB_VERTB */
+	register void *a0 __asm__("a0") = (void *)(*(volatile u32 *)4 + (u32)lvo_add);
+	__asm__ volatile("move.l %%a6, -(%%sp)\n\tmove.l 4.w, %%a6\n\tjsr (%%a0)\n\tmove.l (%%sp)+, %%a6"
+	                 : "+d"(d0), "+a"(a1), "+a"(a0) :: "d1", "memory", "cc");
+}
+static u32 int_stack(void)
+{
+	static u32 is[6];
+	unsigned short *w = (unsigned short *)is;
+	u32 v, n = 0;
+	vs[2] = dx_addr(D_ISTACK);
+	v = (u32)&vs[0]; w[7] = (unsigned short)(v >> 16); w[8] = (unsigned short)v;
+	v = (u32)vs_h; w[9] = (unsigned short)(v >> 16); w[10] = (unsigned short)v;
+	int_server(-168, is);                  /* AddIntServer */
+	while (vs[0] < 100 && ++n < 20000000) __asm__ volatile("move.w %%sr, %0" : "=d"(v) :: "cc");
+	int_server(-174, is);                  /* RemIntServer */
+	return vs[0] << 16 | (vs[1] > 99 ? 99 : vs[1]);
+}
 static u32 soft_ints(void)
 {
 	static u32 is[6];                      /* struct Interrupt: node (14), is_Data at 14, is_Code at 18 */
@@ -865,6 +907,13 @@ int _start(void)
 		sf[60] = (char)('0' + (r & 0xFFFF) / 10 % 10); sf[61] = (char)('0' + (r & 0xFFFF) % 10);
 		sf[80] = (char)('0' + (r >> 16) / 10 % 10); sf[81] = (char)('0' + (r >> 16) % 10);
 		say(sf);
+	}
+	{
+		static char st[] = "[traptest] program interrupts on the cartridge's stack: ?? of ??? frames\n";
+		r = int_stack();
+		st[56] = (char)('0' + (r & 0xFFFF) / 10 % 10); st[57] = (char)('0' + (r & 0xFFFF) % 10);
+		st[62] = (char)('0' + (r >> 16) / 100 % 10); st[63] = (char)('0' + (r >> 16) / 10 % 10); st[64] = (char)('0' + (r >> 16) % 10);
+		say(st);
 	}
 	{
 		static char mb[] = "[traptest] M bit at the start: ?; in user mode set after a read ?? of 16, after a read then a write ?? of 16\n";
