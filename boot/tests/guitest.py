@@ -492,7 +492,17 @@ def ended(h, kind, folder, line):
     check(w.result.cget('text').startswith('Not written: ') and 'build ended' in w.result.cget('text'), 'Not said: that the build was ended (%s)' % w.result.cget('text'))
 
 
+def listed(h, drives, *devs):
+    """the list once macOS names these images: one attached or written to a moment ago may be missing until Update List"""
+    for _ in range(30):
+        if {d.name for d in drives.items} >= set(devs): return
+        time.sleep(1)
+        drives.read(); h.settle()
+    sys.exit('Not in the list of the disks after 30 readings: %s (%s, %s)' % (devs, [d.name for d in drives.items], drives.error))
+
+
 def pick_drive(h, drives, dev):
+    listed(h, drives, dev)
     drives.tree.selection_set(dev)
     drives.tree.event_generate('<<TreeviewSelect>>')
     h.settle()
@@ -529,7 +539,7 @@ def installed_on_drive(h):
     a, pa = like('TARGET.hda', JOB['drive'], 'one')
     b, pb = like('TARGET.hda', JOB['drive'], 'two', 2)
     w.radio.gadget['drive'].invoke(); h.settle()
-    z.read(); h.settle()
+    z.read(); h.settle(); listed(h, z, a, b)
     mb = JOB['drive'] * 1048576 / 1e6
     ids = {d.name: d.identifier for d in z.items}
     check(ids == {x: 'TARGET_%dMB_%s' % (mb + .5, x) for x in (a, b)}, 'Not the two images of this test alone, told apart: %s %s' % (ids, z.error))
@@ -545,7 +555,7 @@ def installed_on_drive(h):
         said = h.build()
         check('another disk since it was chosen' in said, 'Not refused: another hard drive in the place of the one chosen (%s)' % said)
         unchanged(pc, 3)
-    z.read(); h.settle()
+    z.read(); h.settle(); listed(h, z, b, c)
     ids = {d.name: d.identifier for d in z.items}
     pick_drive(h, z, c); z.typed.set(ids[c]); h.settle()
     DT.mine(c)
@@ -576,7 +586,7 @@ def block_copy(h, image, last):
     dst, p = like('COPY.hda', JOB['drive'], 'copy')
     small, ps = like('SMALL.hda', 40, 'copy')
     c.slot.var.set(image); h.settle()
-    c.to_drives.read(); h.settle()
+    c.to_drives.read(); h.settle(); listed(h, c.to_drives, dst, small)
     ids = {d.name: d.identifier for d in c.to_drives.items}
     check(sorted(ids) == sorted((dst, small)) and str(c.to_radio.gadget['file'].cget('state')) == 'disabled', 'Not offered: the two images of this test alone (%s)' % ids)
     pick_drive(h, c.to_drives, small); c.to_drives.typed.set(ids[small]); h.settle()
@@ -590,11 +600,13 @@ def block_copy(h, image, last):
     c.gadget.invoke()
     end = done()
     check(end.startswith('Not complete: ') or 'Written and compared' in end, 'Not said: that the hard drive is incomplete (%s)' % end)
+    listed(h, c.to_drives, dst)
     if end.startswith('Not complete: '): check('incomplete' in c.to_drives.tree.item(dst, 'text'), 'Not marked: the incomplete hard drive (%s)' % c.to_drives.tree.item(dst, 'text'))
     check(c.to_drives.typed.get() == '' and off(), 'Not empty again: the field after a copy')
     pick_drive(h, c.to_drives, dst); c.to_drives.typed.set(ids[dst]); h.settle(); DT.mine(dst)
     c.gadget.invoke()
     end = done()
+    listed(h, c.to_drives, dst)
     check('Written and compared: ' in end and 'incomplete' not in c.to_drives.tree.item(dst, 'text'), 'Not copied: an image file to a hard drive (%s)' % end)
     # from the drive to a compressed image file
     c.from_radio.gadget['drive'].invoke(); h.settle()
