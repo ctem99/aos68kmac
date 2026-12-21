@@ -6864,11 +6864,11 @@ def gui_host(args, d):
     lists = '%s/RECOMMENDED' % ','.join('%d' % (EX_KEYS.index(k) + 1) for k in few)
     tgt, _, r = cd_shell(args, d, clean, ['DISK=0 SYSTEMS=1,2,0,M SIZES=%s EXTRAS=%s START=2' % (','.join(map(str, sizes)), lists)], second=second)
     check(r[0][0] == 0, 'Not installed: by the installer, return code %d (%s)' % (r[0][0], r[0][1][-300:].strip()))
-    for n in range(2):
+    for n in range(2):                             # in their order on the drive: the second one is first, it is started from
         names.append(sh([XDF, first_volume(tgt, os.path.join(d, 'v.hdf'), nth=n), 'list']).split()[0])
         os.remove(os.path.join(d, 'v.hdf'))
     img = os.path.join(d, 'host.hda')
-    said = sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--build', OUT, '--to', img, '--size', '512', '--volume', clean, '--volume', second, '--work', '--mac', '--names', '/'.join(names) + '//',
+    said = sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--build', OUT, '--to', img, '--size', '512', '--volume', clean, '--volume', second, '--work', '--mac', '--names', '/'.join(names[::-1]) + '//',
                '--sizes', ','.join(map(str, sizes)), '--extras', '%s/RECOMMENDED' % ','.join(few), '--start', '2', '--ks', os.path.join(BOOT, 'cart', 'ks.rom'), '--p96', P96_DRAWER])
     with open(os.path.join(d, 'mkdisk.txt'), 'w') as f: f.write(said)
     (a, ma), (b, mb) = gui_map(tgt), gui_map(img)
