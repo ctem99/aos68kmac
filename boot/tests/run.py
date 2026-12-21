@@ -6986,7 +6986,9 @@ def t_gui(args, d):
         with open(os.path.join(d, 'unpacked.img'), 'wb') as f: check(subprocess.run(['gunzip', '-c', res['copies'][1]], stdout=f).returncode == 0, 'Not unpacked: %s' % res['copies'][1])
         same(os.path.join(d, 'unpacked.img'), 'the image file that Copy read from the hard drive')
         for p in (os.path.join(d, 'unpacked.img'), res['disk'], *res['copies']): os.remove(p)
-        r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'drivetest.py'), os.path.join(d, 'drives')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        drives = os.path.realpath(tempfile.mkdtemp(prefix='aosmac-drives-'))        # not on the project's volume: drivetest.py mounts
+        try: r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'drivetest.py'), drives], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        finally: shutil.rmtree(drives, True)
         with open(os.path.join(d, 'drivetest.txt'), 'w') as f: f.write(r.stdout)
         check(r.returncode == 0, 'tests/drivetest.py: ' + r.stdout.strip()[-400:])
     on = {p[len('Devs/Kickstarts/'):]: v[0] for p, v in lists[0]['files'].items() if p.startswith('devs/kickstarts/')}

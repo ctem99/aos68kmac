@@ -281,7 +281,8 @@ def unmount(d):
 
 def mount(d):
     """the volumes of the disk mounted again, as far as macOS knows them"""
-    subprocess.run(['/usr/sbin/diskutil', 'mountDisk', d.name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try: subprocess.run(['/usr/sbin/diskutil', 'mountDisk', d.name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    except subprocess.TimeoutExpired: pass         # the copy is complete all the same
 
 
 def by_dialog(path, flags):
