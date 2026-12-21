@@ -6,7 +6,9 @@ slave SuperStardustAGA/SuperStardustAGA.slave
 wait 12
 joy fire 300                                           # ends the intro
 wait 8
-mark title 16
+until 60 colours 100 : joy fire 300
+wait 2
+mark title 100
 joy fire 300                                           # the options
 wait 4
 joy fire 300                                           # the level's screen, which goes on with fire

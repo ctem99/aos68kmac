@@ -4,8 +4,10 @@ package A/Aladdin_v1.7_AGA_0420.lha
 slave AladdinAGA/AladdinAGA.slave
 quit kp_multiply
 ---
-wait 22
-mark title 16
+wait 16
+until 60 colours 20                                    # after the Disney and Virgin logos
+wait 3
+mark title 20
 joy fire 300                                           # the help screen
 wait 12
 joy fire 300                                           # the story
