@@ -259,14 +259,15 @@ def of_path(path):
 
 def read_machine():
     if sys.platform != 'darwin': raise Refused('Not listed: the disks of this computer (they are read and written on macOS only)')
-    listing = said('/usr/sbin/diskutil', 'list', '-plist')
-    infos = {}
-    for n in listing.get('WholeDisks', ()):
-        for last in (False, True):                 # one that macOS is just reading anew has none for a moment
+    for last in (False, False, True):              # while disks come and go, diskutil or hdiutil leaves one out for a moment
+        listing, infos = said('/usr/sbin/diskutil', 'list', '-plist'), {}
+        for n in listing.get('WholeDisks', ()):
             try: infos[n] = said('/usr/sbin/diskutil', 'info', '-plist', n)
-            except Refused: last or time.sleep(1)
-            else: break
-    return Machine(drives_of(listing, infos, said('/usr/sbin/ioreg', '-a', '-r', '-l', '-c', 'IOBlockStorageDevice'), said('/usr/bin/hdiutil', 'info', '-plist')), of_path)
+            except Refused: pass
+        drives = drives_of(listing, infos, said('/usr/sbin/ioreg', '-a', '-r', '-l', '-c', 'IOBlockStorageDevice'), said('/usr/bin/hdiutil', 'info', '-plist'))
+        if last or len(infos) == len(listing.get('WholeDisks', ())) and all(d.image for d in drives if d.is_image): break
+        time.sleep(1)
+    return Machine(drives, of_path)
 
 
 # ---- a disk opened

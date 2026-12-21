@@ -676,6 +676,7 @@ def main():
     # onto an attached hard drive, and copied block by block
     w.ending.set('.hda'); h.settle()
     if sys.platform == 'darwin':
+        DT.alone()
         res['disk'] = installed_on_drive(h)
         res['copies'] = block_copy(h, res['drive'], res['formats']['.img.xz'])
     # qemu, by the window's gadget; a script that is there with another content is replaced after a question only
