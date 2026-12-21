@@ -51,7 +51,11 @@
  * DMA on, sprite 2 at H $C1 on lines $80-$8F from its data in a page of its own ("[wintest] idle sprite data"), then its
  * POS word in chip RAM written (H $121, "[wintest] idle sprite data moved"); sprite DMA off, the first list again
  * ("[wintest] idle window"), then DIWSTRT $2CA1 and DDFSTRT $48 written: a window 32 lores pixels narrower at the left,
- * centred, colour 0 at both sides ("[wintest] idle window changed"). Then it gives the display back ("[wintest] done").
+ * centred, colour 0 at both sides ("[wintest] idle window changed"). Then two windows as games have them, colour 1 white
+ * and sprite 2 (DMA, red) on lines $80-$8F: a window from $81 with DDFSTRT $38 and scroll 15 (BPLCON1 $00FF; Cannon
+ * Fodder), its first 15 pixels colour 0, the sprite at H $80 over them ("[wintest] scrolled window"); one of 352 lores pixels
+ * (DIWSTRT $2C61, DIWSTOP $2CC1, DDFSTRT $28, DDFSTOP $D0; Project-X has 334), doubled and cropped by 16 at each side,
+ * the sprite at H $80 ("[wintest] overscan window"). Then it gives the display back ("[wintest] done").
  * Built by "make wintest" (bench/), one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -338,6 +342,17 @@ __attribute__((section(".text.entry"))) int _start(void)
 	say("[wintest] idle window changed\n");
 	CUST(0x08E) = 0x2CA1; CUST(0x092) = 0x0048;                              /* 32 lores pixels narrower at the left */
 	dos_delay(dos, 6 * 50);
+	say("[wintest] scrolled window\n");
+	sd[0] = 0x8040; sd[1] = 0x9000;                                         /* H $80 */
+	CUSTL(0x080) = (u32)il2; CUST(0x088) = 0;
+	CUST(0x08E) = 0x2C81; CUST(0x092) = 0x0038; CUST(0x102) = 0x00FF;
+	CUST(0x096) = 0x8220;
+	dos_delay(dos, 6 * 50);
+	say("[wintest] overscan window\n");
+	CUST(0x08E) = 0x2C61; CUST(0x092) = 0x0028; CUST(0x102) = 0;
+	CUST(0x108) = 0xFFFC; CUST(0x10A) = 0xFFFC;                              /* 44 bytes a line, 40 on */
+	dos_delay(dos, 6 * 50);
+	CUST(0x096) = 0x0020;
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */
 	load_view(gfx, oldview);
 	wait_tof(gfx); wait_tof(gfx);
