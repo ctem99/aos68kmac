@@ -229,11 +229,6 @@ table", at address 0 as on a 68000.
 - WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"), the
   "blitter finished" bit counts as met. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
   line bits only, and a SKIP over its COPJMP2 that ends it. Test windows, "copper loop".
-- The bitplane DMA goes by line (cart/vecs.c s_bpl): a list's moves of DMACON's BPLEN begin and end the lines that show planes and
-  move the plane pointers on; the frame's top has the state the list left at its end, for the copper's cycles too (planes whose
-  DMA is off take none). When the list ends with it off, the rows span the lines from the first shown one to the last.
-  A list that never sets BPLEN counts as having it on, whatever the CPU wrote. Worms: The Director's Cut opens its window over
-  the whole frame (DIWSTRT $0081, DIWSTOP $70C1) and has the DMA on lines $2C-$12B, in play in bands from line $1E on.
 - DDFSTOP (cart/vecs.c ddf_stop): bits 7-1 count; one below DDFSTRT or past $D8 is not met, and the fetch ends at the hard stop
   $D8, unless VARBEAMEN or HARDDIS (BEAMCON0) or super-hires switches it off. Aladdin writes $0100.
 - Shadow of the Beast's energy display is not cut by the port: its sprites start in line $2C (the heart) and $2D (the 12 and
@@ -281,6 +276,20 @@ table", at address 0 as on a 68000.
   D_RND_IDLE counts them, and bit 3 of D_RND_BAND switches them off (A/B). The suite's test windows changes a frame after unchanged ones by CPU writes alone: COLOR01,
   SPR2POS of an armed sprite, a DMA sprite's POS word in chip RAM, DIWSTRT with DDFSTRT (bench/wintest); test sprites
   reads CLXDAT after a CLXCON write and the status overlay's rates over unchanged frames (bench/sprtest).
+- Bitplane DMA by line (cart/vecs.c dma_set, dma_start): a copper MOVE to DMACON that changes BPLEN or DMAEN holds from its
+  line on, or from the next one when it comes after the line's fetch has begun; a line without the DMA shows colour 0 and
+  moves no plane pointer on. The frame starts with the state its list's own moves leave, and that state is in the frame's
+  signature. Guardian CD32's second list has it off for two lines below the score, and the view under it was shifted by them.
+  The copper's cycles start from it too (planes whose DMA is off take none), and when the frame starts with it off, the rows span the
+  lines from the first shown one to the last: Worms: The Director's Cut opens its window over the whole frame (DIWSTRT
+  $0081, DIWSTOP $70C1) and has the DMA on lines $2C-$12B, in play in bands from line $1E on. Test windows, "copper loop".
+- COPJMP1 written by the CPU after a new COP1LC (cart/vecs.c cop_jump): the old list's moves still to come are not made. Worms' ends
+  with the bitplane DMA off, which a DMACON write right after the new list lost. Test windows, "idle" after "copper loop".
+- Border blank (cart/vecs.c s_bb): with BPLCON3 bit 5 and BPLCON0 bit 0 on an ECS or AGA chip set the border is black, not
+  COLOR00 (Rise of the Robots).
+- A sprite's POS/CTL fetch falls on its own line (the vertical blank's last, or VSTOP): with the DMA off there it is lost,
+  not made up for later (cart/sprite.c spr_dma; WinUAE custom.cpp generate_sprites). A list that moves POS and CTL itself,
+  points SPRxPT at the data and turns SPREN on below line 25 shows its sprite so (Worms' pointer).
 - Collisions on demand (cart/sprite.c "Collisions on demand"): a line the renderer would go through only for its
   sprites' collisions (not drawn, its playfield not looked at for CLXDAT bit 0, and no plane enabled in CLXCON, so
   that every playfield pixel matches) is kept instead: per sprite that takes part in CLXDAT (the even ones, the odd

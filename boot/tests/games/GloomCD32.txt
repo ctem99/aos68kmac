@@ -1,0 +1,24 @@
+title Gloom CD32 (Black Magic 1995)
+batch 5
+package G/Gloom_v1.2_CD32.lha
+slave GloomCD32/GloomCD32.slave
+quit kp_multiply
+---
+wait 5
+mark title 40
+measure music 9                                        # play has sound only while someone shoots
+joy fire 200
+wait 4
+moved menu 5
+joy fire 200                                           # ONE PLAYER GAME
+wait 4
+mark story 30
+joy fire 200
+wait 6
+mark play 60
+joy up 1500
+moved walked 5
+joy left 1000
+moved turned 5
+repeat 5 joy fire 300
+measure play 10

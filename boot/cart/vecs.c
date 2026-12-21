@@ -752,6 +752,9 @@ static void ci_apply(u32 v)
 	}
 	if (any) CW(0x01E) = intreq;
 }
+/* COPJMP1 by the CPU after a new COP1LC: the copper leaves the old list at once, its moves to come are not made (Worms' list
+ * ends with the bitplane DMA off; a program that starts another list and writes DMACON behind it lost its DMA). */
+__attribute__((optimize("Os"))) void cop_jump(void) { if (ci_lc != COP_LC()) ci_next = ci_n; }
 static u32 copper_run(void);
 static volatile u8 in_render;
 /* BPLCON0 ERSY (bit 1) set: the chips take their sync from outside (HRM hard_a BPLCON0 ERSY "External
@@ -2542,6 +2545,14 @@ static __attribute__((noinline, optimize("Os"))) u16 *xm_at(u32 v)
 	return &x->ht[h];
 }
 
+/* a black entry of the CLUT for a blanked border: the one shown last while it is black, 0 when there is none */
+static __attribute__((noinline, optimize("Os"))) u32 black_px(const u32 *c, u32 k)
+{
+	u32 n = 1u << fbdepth;
+	if (k < n && !c[k]) return k;
+	for (k = n; k--; ) if (!c[k]) return k;
+	return 0;
+}
 static void put_px(u32 row, u32 x, u32 v)
 {
 	switch (fbdepth) {
@@ -2639,7 +2650,8 @@ static int nplanes(u16 c0, u16 fm);
  * chunky) reaches the line each of its moves is made on, and an instruction loop ends at the frame's last line
  * (frame_lines: 313 PAL, up to 2049 with VARBEAMEN; lines past 255 and 511 keep V8-V10 across a WAIT). */
 #define EV_BIG 10880                    /* moves in fast RAM (rnd_alloc): 64 KB */
-struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9 where on its line (EV_AT), 0: at its start; bit 0 free */
+struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9 where on its line (EV_AT), 0: at its start; bit 0:
+                                       * a move to DMACON behind the line's bitplane fetch */
 #define EV_REG(e) ((e).reg & 0x1FEu)
 #define EV_AT(e) ((e).reg >> 9)
 #define EV_KEY(e) (((u32)(e).line << 20) ^ ((u32)(e).reg << 16))      /* line, place and register, for the signatures */
@@ -2759,6 +2771,15 @@ static __attribute__((noinline, optimize("Os"))) int ddf_stop(int ds, int de, u3
  * 5 planes): a MOVE whose second word is read
  * at colour clock c shows from lores pixel 2 c of Denise's counter, the one that DIWSTRT and SPRxPOS count in; a WAIT for HP h
  * takes two free cycles before the next instruction is read, the second from h - 2 on. */
+static __attribute__((noinline, optimize("Os"))) u32 dma_set(u32 d, u32 v) { return (v & 0x8000 ? d | v : d & ~v) & 0x7FFF; }
+/* DMACON as the frame begins: as the list's own moves left it in the frame before */
+static __attribute__((noinline, optimize("Os"))) u32 dma_start(void)
+{
+	u32 d = dmacon;
+	int i;
+	for (i = 0; i < ci_n; i++) if (ci[i].reg == 0x096) d = dma_set(d, *(volatile u16 *)ci[i].at);
+	return d;
+}
 struct cop_ln { u32 ns, lim; int a, ds, nb, blk, f; };
 static struct cop_ln cop_l[2];
 static int cop_vs, cop_ve;
@@ -2887,16 +2908,14 @@ met:
 	return line << 16 | h;
 }
 
-static u8 s_bpl = 1;                            /* the bitplane DMA at the frame's top, as the list left it (vecs_render) */
 static u32 copper_run(void)
 {
 	u32 lc = COP_LC(), pc = lc & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines, x;
-	u16 line = 0, c0 = CR(0x100), fm = CR(0x1FC), ds = CR(0x092), de = CR(0x094), ws = CR(0x08E), we = CR(0x090), dm = dmacon;
+	u16 line = 0, c0 = CR(0x100), fm = CR(0x1FC), ds = CR(0x092), de = CR(0x094), ws = CR(0x08E), we = CR(0x090), dm = (u16)dma_start();     /* before cl_pick: the last list's moves */
 	const struct cop_ln *L;
 	struct cev *ev;
 	struct cslot *s = 0;
 	if (!ev_buf) return 0;                      /* before rnd_alloc */
-	if (!s_bpl) dm &= ~0x0100;                  /* no fetches before the list turns them on */
 	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm)) && s->ok) return s->n;     /* the list kept (Copper list reuse) */
 	cl_rs = pc;
 	ev = ev_buf;
@@ -2939,7 +2958,10 @@ static u32 copper_run(void)
 			else if (reg == 0x094) de = b;
 			else if (reg == 0x08E) ws = b;
 			else if (reg == 0x090) we = b;
-			else if (reg == 0x096) dm = (b & 0x8000) ? (u16)(dm | (b & 0x7FFF)) : (u16)(dm & ~b);
+			else if (reg == 0x096) {
+				if (!x && cop_at(L, (int)sl) > ddf_stop(ds, de, c0)) ev[n - 1].reg |= 1;
+				dm = (u16)dma_set(dm, b);
+			}
 			else continue;
 			x = (u32)cop_at(L, (int)sl);         /* the line's cycles again with the new registers */
 			cop_lines(c0, fm, ds, de, ws, we, dm);
@@ -3677,7 +3699,8 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
  *              custom.cpp bitplane_rga_ptmod, Minimig agnus_bitplanedma.v bpl1mod_bscan); graphics
  *              puts the way back to the row's start into BPL1MOD, so each row shows twice (the 3.1 monitors'
  *              DOUBLESCAN modes). SSCAN2 (bit 15): sprite.c.
- * Not done: border blank. */
+ *   border     BPLCON3 BRDRBLNK with BPLCON0 ECSENA (ECS too): black in place of COLOR00 outside the window
+ *              (Commodore's AA specification of 06/07/91 p. 4 and 18; Rise of the Robots). */
 /* renderer decisions of the last frame (file scope for the diagnostic table, diag.h) */
 static u32 lastcop, lastc2, lastcon, lastn, lastcop_b;   /* lastcop_b: the list before lastcop */
 static int last_direct = -1, s_firstp, s_lastp, s_ham, s_multi, s_xm, pal_ehb;
@@ -4179,7 +4202,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 {
 	static u16 r[256];
 	static u32 lastbg = 0xffffffff;
-	static u32 last_esig, last_gen, last_dsig, dsig, s_bg24, pal_key;
+	static u32 last_esig, last_gen, last_dsig, dsig, s_bg24, s_bb, pal_key;
 	static int pal_valid, clut_chk;
 	static u32 raw32[MAXW / 4 + 8] HIBSS;   /* one line of chunky pixels (colour indexes), 32-bit aligned */
 	u8 *raw = (u8 *)raw32;
@@ -4201,7 +4224,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	struct lcol lcol[LCOL_N];
 	s32 adv1 = 0, adv2 = 0;
 	s16 mod1 = 0, mod2 = 0;
-	u16 dmac, dm0, tc = t2_now(), tb = 0;
+	u16 tc = t2_now(), tb = 0;
+	u32 dmac, dman, dma0;
 	u32 kc = ticks_c, kb = 0;
 
 	lap_t = tc; lap_k = kc; lap_nest = rnd_part[RP_NEST];
@@ -4259,7 +4283,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (i = 0xE0 >> 1; i < (0x100 >> 1); i++) sig = sig_add(sig, r[i]);
 	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) sig = sig_add(sig, r[i]);
 	sig = sig_add(sig, r[0x1E4 >> 1]); sig = sig_add(sig, r[0x1FC >> 1]); sig = sig_add(sig, rnd_bk);
-	ssig = sig == last_sig ? last_ssig : scr_sig(ev, nev, r, cc);   /* the same display setup: the same ssig */
+	dmac = dman = dma0 = dma_start(); sig = sig_add(sig, dma0 & 0x0300);      /* bitplane DMA switched: drawn anew */
+	ssig = sig == last_sig ? last_ssig : sig_add(scr_sig(ev, nev, r, cc), dma0 & 0x0300);   /* the same display setup: the same ssig */
 	/* top-of-frame state for the log line */
 	{
 		u32 k = 0;
@@ -4278,9 +4303,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 	}
 	/* Frame scan, only when the copper moves, the registers or the palette changed: the lines that
-	 * show bitplanes (inside the display window, BPU > 0, the list's BPLEN on: Worms opens its window over the whole frame
-	 * and has the bitplane DMA on lines $2C-$12B only; s_bpl: the DMA at the frame's top, as the list left it, on for a list
-	 * that never sets it, the CPU's then: an interlaced view's window spans the whole
+	 * show bitplanes (inside the display window, BPU > 0, BPLEN on: Worms opens its window over the whole frame
+	 * and has the bitplane DMA on lines $2C-$12B only; bp: DMACON, from dma_start on: an interlaced view's window spans the whole
 	 * field, e.g. 256 lines, while the screen may use fewer, WB 640x400 = 200), the palette at the
 	 * first of them (refpal), whether it changes further down or HAM is used (then one CLUT cannot
 	 * show the frame), and the palette the frame leaves behind: like the registers of the chips, the
@@ -4288,13 +4312,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * take no part in it (ssig). */
 	if (ssig != scan_ssig || !last_sig || esig != last_esig || pal_gen != last_gen) {
 		u16 c0 = r[0x100 >> 1], c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], c4 = r[0x10C >> 1], ds = r[0x8E >> 1], de = r[0x90 >> 1], d2 = 0;
-		int v2 = 0, yy, chg = -1, ehb0 = 0, ehbm = 0, colev = 0, shr0 = 0, bp;
-		u32 k;
-		for (k = 0, bp = 0, s_bpl = 1; k < nev; k++) if (EV_REG(ev[k]) == 0x096 && (ev[k].val & 0x0100)) {
-			bp |= ev[k].val; s_bpl = ev[k].val >> 15;
-		}
-		if (!(bp & 0x8000)) s_bpl = 1;
-		bp = s_bpl; k = 0;
+		int v2 = 0, yy, chg = -1, ehb0 = 0, ehbm = 0, colev = 0, shr0 = 0;
+		u32 k = 0, bp = dma0, bn = dma0;
 		for (i = 0; i < 32; i++) xum[i] = 0;
 		xm_key = ~0u;
 		last_esig = esig; scan_ssig = ssig;
@@ -4303,7 +4322,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i] = aga_pal[i];
 		for (yy = 0; yy < (int)rnd_nl; yy++) {
 			int vs, ve, np;
-			if (yy == 0x20) s_bg24 = T->fpal[0];
+			bp = bn;
+			if (yy == 0x20) { s_bb = chip_ecs && (c0 & 1) && (c3 & 0x20); s_bg24 = s_bb ? 0 : T->fpal[0]; }
 			while (k < nev && ev[k].line <= (u16)yy) {
 				u16 reg = (u16)EV_REG(ev[k]), v = ev[k].val;
 				if (reg >= 0x180 && reg < 0x1C0) {
@@ -4315,13 +4335,13 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				else if (reg == 0x8E) { ds = v; v2 = 0; } else if (reg == 0x90) { de = v; v2 = 0; }
 				else if (reg == 0x1E4) { d2 = v; v2 = chip_ecs; }
 				else if (reg == 0x1FC) s_sfm = v;
-				else if (reg == 0x096 && (v & 0x0100)) bp = v >> 15;
+				else if (reg == 0x096) { bn = dma_set(bn, v); if (!(ev[k].reg & 1)) bp = bn; }
 				k++;
 			}
 			vs = (ds >> 8) | (v2 ? (d2 & 7) << 8 : 0);
 			ve = (de >> 8) | (v2 ? ((d2 >> 8) & 7) << 8 : (de & 0x8000) ? 0 : 0x100);
 			np = nplanes(c0, s_sfm);
-			if (yy >= vs && yy < ve && np && bp) {
+			if (yy >= vs && yy < ve && np && (bp & 0x0300) == 0x0300) {
 				int eh = is_ehb(c0, c2, np);
 				if (s_firstp < 0) { s_firstp = yy; ehb0 = eh; shr0 = (c0 & 0x0040) != 0; for (i = 0; i < 256; i++) T->refpal[i] = T->fpal[i]; xm_k0 = k; xm_c2 = c2; xm_c3 = c3; }
 				else if (eh != ehb0) ehbm = 1;
@@ -4359,7 +4379,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		clut_chk = 0;
 	}
 	clut_direct = direct;
-	bgpx = direct ? 0 : pix24(s_bg24);
+	bgpx = direct ? s_bb ? black_px(direct == 2 ? xm->clut : T->refpal, lastbg) : 0 : pix24(s_bg24);
 	full = sig != last_sig || direct != last_direct || (direct != 1 && dsig != last_dsig);
 	/* only the plane pointers or BPLCON1 changed: the rows are reused (Scrolling, scr_move) */
 	sc = full && last_sig && ssig == last_ssig && direct == last_direct && (direct || dsig == last_dsig) && !s_multi && rec_ok;
@@ -4401,7 +4421,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * line by line. FMODE bits 3-2: 16, 32 or 64 pixels per data word. */
 	swb = !chip_aga || !(s_sfm & 0x000C) ? 2 : (s_sfm & 0x000C) == 0x000C ? 8 : 4;
 	spr_frame(r, swb, chip_aga && (s_sfm & 0x8000));
-	dmac = dm0 = (u16)((dmacon & ~0x0100) | s_bpl << 8);
 	/* line palette: one for the frame (refpal), or replayed from the frame's start when it changes */
 	lp = T->refpal;
 	if (s_multi) { for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i]; lp = T->fpal; pal_valid = 0; }
@@ -4424,6 +4443,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		int hk, hb;                                      /* hb: a HAM line held in bytes */
 		u32 lsig;
 		nlc = 0;
+		if (dmac != dman) { dmac = dman; lay = 0; lm_next = 0; }
 		if (y >= nxe) {                                  /* the copper's moves of this line (nxe: the next one's line) */
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
@@ -4448,7 +4468,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				else if (reg >= 0x140 && EV_AT(ev[e]) >= SPR_LATE(reg)) { if (!nsl) nsl = e + 1; }
 				else spr_move(reg, ev[e].val);
 			}
-			else if (reg == 0x096) dmac = (ev[e].val & 0x8000) ? (u16)(dmac | (ev[e].val & 0x7FFF)) : (u16)(dmac & ~ev[e].val);
+			else if (reg == 0x096) { dman = dma_set(dman, ev[e].val); if (!(ev[e].reg & 1)) dmac = dman; }
 			e++;
 		}
 		nxe = e < nev ? ev[e].line : 0xFFFF;
@@ -4463,7 +4483,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			vstart = (diwstrt >> 8) | (dhv ? (dh & 7) << 8 : 0);
 			vstop = (diwstop >> 8) | (dhv ? ((dh >> 8) & 7) << 8 : (diwstop & 0x8000) ? 0 : 0x100);
 			bplcon0 = r[0x100 >> 1];
-			planes = nplanes(bplcon0, r[0x1FC >> 1]);
+			/* DMACON BPLEN off: no fetch, the plane pointers stand (Guardian: its list switches it off for two lines) */
+			planes = (dmac & 0x0300) == 0x0300 ? nplanes(bplcon0, r[0x1FC >> 1]) : 0;
 			res = (chip_ecs && (bplcon0 & 0x0040)) ? 2 : (bplcon0 & 0x8000) ? 1 : 0;     /* SHRES: ECS Denise and later */
 			mult = 1 << res;
 			bw = chip_aga ? bwsh[r[0x1FC >> 1] & 3] : 0;
@@ -4554,7 +4575,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			}
 		}
 		LLAP(RP_LLAY);
-		if ((int)y < vstart || (int)y >= vstop || lay == 2 || !(dmac & 0x0100)) continue;
+		if ((int)y < vstart || (int)y >= vstop || lay == 2) continue;
 		if (w <= 0) goto next;
 		if (vfirst == VF_NONE) {
 			LLAP(RP_LMAP);
@@ -4574,7 +4595,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			/* a frame of several display windows (Gloom: a 5-line bar whose DIWHIGH ends it at line
 			 * $23, then its view from line $2A), or one that the bitplane DMA ends: the span of the lines that show
 			 * bitplanes */
-			if (!s_bpl || lastp + 1 - (int)y > hfirst) hfirst = lastp + 1 - (int)y;
+			if (!(dma0 & 0x0100) || lastp + 1 - (int)y > hfirst) hfirst = lastp + 1 - (int)y;
 			if (hfirst <= 0) hfirst = 1;
 			lace_frame = (bplcon0 & 4) != 0;
 			if (lace_frame) shf = short_field(cop, cop_c2);
@@ -4880,7 +4901,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 
 		for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 		for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
-		e = 0; lay = 0; lm_next = 0; dhv = 0; vfirst = VF_NONE; dmac = dm0;
+		e = 0; lay = 0; lm_next = 0; dhv = 0; vfirst = VF_NONE; dmac = dman = dma0;
 	}
 	}
 	rnd_lineclk += clk_since(tc, kc);
