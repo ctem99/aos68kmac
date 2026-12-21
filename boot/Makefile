@@ -50,7 +50,7 @@ AMIGA_PART ?= $(HOME)/Documents/WinUAE/HDF/WB31-CLEAN.hdf
 SINGLE  = $(O)/HD0_512-single.hda
 
 all: $(OUT) $(O)/vecs.elf
-	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
+	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
 
 ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
@@ -62,7 +62,7 @@ ocs:
 # (the cartridge's ROM data, the fonts of stage 2's gate and of the hardware test) it makes at image time.
 # "make RELEASE=1 parts": the shipped parts (docs/release.md), in out/release, scanned.
 PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img \
-        $(O)/drives.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
+        $(O)/drives.mod $(O)/kickfile.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
@@ -162,7 +162,7 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
 # cart.bin holds nothing of the ROM: what the cartridge takes from it (the Kickstart write sites of vecs.c patch_plain and
 # ks_aline, where topaz 8 lies for the status overlay) is made by mkimage.py at image time (rom_data: tests/kssites.py,
 # fontgen.py), the same with any ROM (tests/romfree.py)
-ROMDATA = tests/kssites.py tests/m68kdis.py fontgen.py cart/devices/romdev.c
+ROMDATA = tests/kssites.py tests/m68kdis.py fontgen.py cart/kshidden.h
 # the cartridge's objects in link order; each one's flags after $(CFLAGS) in CF (deps.mk)
 CARTOBJ = cart.o vecs.o chip.o sprite.o paula.o scsi.o adb.o vbr.o sav.o m68k.o akiko.o crash.o $(DEVOBJ)
 $(O)/vecs.o: CF = $(CHIPFLAGS)
@@ -225,6 +225,16 @@ $(O)/drives.mod: $(O)/drives.o $(O)/bm_mod.o cart/bootmenu/bm_mod.ld p96/elf2hun
 	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/drives.elf $(O)/drives.o $(O)/bm_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) $(O)/drives.elf
 	$(PY) p96/elf2hunk.py $(O)/drives.elf $@ > /dev/null
+
+# Kickstart file module (kickfile/, docs/bootmenu.md "Kickstart files"): a Kickstart from a file in place of the built-in
+# one; a load file of one hunk on the payload partition (mkimage.py --kick)
+$(O)/kickfile.o: CF = $(BMFLAGS) -fno-auto-inc-dec
+$(O)/kickfile.o: kickfile/kickfile.c $(O)/kickfile.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/kickfile.mod: $(O)/kickfile.o $(O)/bm_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/kickfile.elf $(O)/kickfile.o $(O)/bm_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/kickfile.elf
+	$(PY) p96/elf2hunk.py $(O)/kickfile.elf $@ > /dev/null
 
 # qemu -kernel bench ELF of the same cartridge (no Mac ROM boot; bootinfo path); no payload, so the ROM data that
 # mkimage.py puts in the payload's cartridge are linked in (mkimage.py --romdata, cart/link_kernel.ld ks_data)
@@ -307,8 +317,8 @@ MACFS = $(O)/macfs/MacFileSystem
 $(MACFS): $(shell find macfs -type f -not -path 'macfs/host/*') p96/elf2hunk.py net/chkops.py deps.mk | $(O)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
 
-MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS)
-IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
+MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod
+IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
           $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 $(OUT): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG)
@@ -368,7 +378,7 @@ $(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/d
 release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
-	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
+	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
 	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 

@@ -10,8 +10,8 @@
 struct fdfile;
 struct fdf_parts;
 #define BMC_MAGIC   0x424D4354              /* 'BMCT' */
-#define BMC_VERSION 7                       /* 6: the load of a file picked in the module; 7: file_unit,
-                                             * diag_area, mod_load (the drives module) */
+#define BMC_VERSION 8                       /* 6: the load of a file picked in the module; 7: file_unit,
+                                             * diag_area, mod_load (the drives module); 8: goaway */
 struct bm_calls {
 	unsigned int   magic;
 	unsigned short version, size;
@@ -72,6 +72,8 @@ struct bm_calls {
 	unsigned int *(*mod_load)(int index, unsigned int *size, const char **why);
 	                                        /* bm_stub.c: module index of the module table, relocated into
 	                                         * allocated memory of *size bytes; 0 and *why when not loaded */
+	/* version 8: the Kickstart file module (kickfile/kickfile.c) */
+	void (*goaway)(void);                   /* cart.S: the end of ColdReboot, entered in supervisor mode */
 };
 
 /* the modules on the boot disk (mkimage.py): each an AmigaDOS load file of one HUNK_CODE with
@@ -79,11 +81,13 @@ struct bm_calls {
  * the settings block (HWINFO[23] - 2) says where: longs [0] 'BMOD', [1] version 1, then four longs per
  * module from [2 + 4 * index]: first block (absolute LBA), block count, bytes, ~(sum of the file's longs,
  * zero-padded to a block); [BMOD_DRV] the number of drives record blocks reserved (drives.h; 0 on an
- * image without them), [127] ~(sum of [0..126]). A module that is not on the disk has four zero longs. */
+ * image without them), [BMOD_PAY] the blocks of the payload in front of the menu module, [127] ~(sum of [0..126]). A module that is not on the disk has four zero longs. */
 #define BMOD_MAGIC  0x424D4F44              /* 'BMOD' */
 #define BMOD_TABLE  2                       /* blocks before the settings block */
-enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_N = 4 };   /* module indices: the Early Startup
+enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_N = 5 };   /* module indices: the Early Startup
                                              * Control, the drives module (drives/drives.c), the folder
-                                             * filesystem (folderfs/), the filesystem handler for Mac volumes (macfs/) */
-#define BMOD_DRV    18                      /* table long: drives record blocks (9: the settings' and 8 profiles') */
+                                             * filesystem (folderfs/), the filesystem handler for Mac volumes (macfs/),
+                                             * the Kickstart file module (kickfile/) */
+#define BMOD_PAY    119                     /* table long: payload blocks before the menu module (the built-in Kickstart) */
+#define BMOD_DRV    120                     /* table long: drives record blocks (9: the settings' and 8 profiles') */
 #endif

@@ -2,6 +2,6 @@
  * with RELOC32), the entry bm_main first, bss zero-filled inside the section */
 SECTIONS {
   . = 0;
-  .text : { *(.text.entry) *(.text*) *(.rodata*) *(.data*) *(.bss*) *(COMMON) . = ALIGN(4); }
+  .text : { *(.text.entry) *(.text*) *(.rodata*) *(.data*) *(.bss*) *(COMMON) . = ALIGN(4); bm_mod_end = .; }
   /DISCARD/ : { *(.note*) *(.comment) *(.eh_frame*) }
 }
