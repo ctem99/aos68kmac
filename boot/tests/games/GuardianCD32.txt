@@ -6,8 +6,8 @@ quit kp_multiply
 ---
 wait 6
 mark intro 16
-until 60 colours 120 : joy fire 300                    # the title picture
-wait 2
+joy fire 300
+wait 6
 mark title 120
 joy fire 300                                           # "PRESS START", then START GAME
 wait 4
@@ -15,9 +15,9 @@ joy fire 300
 wait 6
 mark play 40
 joy up 1500
-joy fire+left 2000
+joy left 2000
 moved turned 3
 repeat 4 joy fire 300
-joy fire+right 2500
+joy right 2500
 moved fired 3
 measure play 10
