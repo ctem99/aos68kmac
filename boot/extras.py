@@ -4,9 +4,9 @@ and by the same code as the host's install scripts: each script's install() writ
 in place of a volume. What depends on the system (an icon made from one of its own, a line of a startup file, a class
 that may be newer there) is an action of the extra's file Extra, which the command InstallExtras (amiga/extras.c)
 carries out on the Amiga; the Recorder checks that each such file is named by an action. Format: docs/install.md
-"Extras".
+"Extras". The Kickstart files of the user (kickstarts.py), when there are any, are one more extra.
 
-Python: drawers(build, amiga, template) returns {path below Install: (data, protection bits)}, the command included;
+Python: drawers(build, amiga, template, kicks) returns {path below Install: (data, protection bits)}, the command included;
 put(vol, ...) writes them on an open amivol.Volume. template: an open Volume of a Workbench 3.1, whose icons and printer
 driver are the copies an extra carries for a system without them.
 Usage: python3 -I extras.py work/wb.hdf [--build out/release] [--amiga DIR] [--template wb31.hdf]
@@ -16,7 +16,7 @@ import argparse, contextlib, importlib.util, io, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import amivol
+import amivol, kickstarts
 
 TAB = '\t'
 MOST = 32                      # amiga/extras.c MAXEXTRA
@@ -27,6 +27,9 @@ GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('M
           ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('HWProbe', 'recommended'))),
           ('Software', (('WHDLoad', 'recommended'), ('CD32', 'optional'))),
           ('Connections', (('AmiTCP', 'recommended'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('SharedFolder', 'toolbox'), ('MIDI', 'optional'), ('Printer', 'optional'))))
+
+
+KICKS = ('Software', 'Kickstarts', 'recommended')      # the group, name and level of the extra with the user's Kickstart files
 
 
 def script(*path):
@@ -152,11 +155,22 @@ def table(build, amiga):
 ACTIONS = ('Take', 'Version', 'Line', 'Block', 'EnvLine', 'WHDLoad')
 
 
-def drawers(build, amiga, template):
-    """{path below Install: (data, protection bits)} and the empty drawers the extras make; see above"""
+def kick_extra(kicks):
+    """the row of table() for the user's Kickstart files, kicks: kickstarts.collect's items"""
+    files = [i for i in kicks if i.name]
+    return (KICKS[1], 'Kickstart Files', 'Kickstarts for WHDLoad in DEVS:Kickstarts', lambda v: kickstarts.install(v, files),
+            [('Mark', '%s/%s' % (kickstarts.DRAWER, kickstarts.images(files)[0]))])
+
+
+def drawers(build, amiga, template, kicks=()):
+    """{path below Install: (data, protection bits)} and the empty drawers the extras make; see above. kicks: the Kickstart files that are
+    an extra of their own (kick_extra)"""
     out, empty, keys = {}, [], []
     entries, net = table(build, amiga)
     shown = [(k, g, level) for g, ks in GROUPS for k, level in ks]
+    if kickstarts.images(kicks):
+        entries.append(kick_extra(kicks))
+        shown.insert(max(i for i, s in enumerate(shown) if s[1] == KICKS[0]) + 1, (KICKS[1], KICKS[0], KICKS[2]))
     if sorted(k for k, _, _ in shown) != sorted(e[0] for e in entries): raise amivol.VolError('GROUPS does not have each extra once')
     group = {k: [('Group', g, str(i + 1)), ('Level', level)] for i, (k, g, level) in enumerate(shown)}
     for key, title, text, install, lines in entries:
