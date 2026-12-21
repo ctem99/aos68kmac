@@ -3826,7 +3826,7 @@ def t_sprites(args, d):
     overlay = lambda on: overlay_key(q, on)
     with Q.Qemu('sprites', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[sprtest\] start', 150), 'Not started: sprtest')
-        for ph in (1, 2, 3, 4):
+        for ph in (1, 2, 3, 4, 5):
             m = q.wait_log(r'\[sprtest\] phase %d (ready clxdat ([0-9a-f]{4})|skipped)' % ph, 60)
             check(m, 'Not reached: sprtest phase %d' % ph)
             if 'skipped' in m.group(1): continue

@@ -80,14 +80,14 @@ def compare(path, ph, aga):
     return pos, bad, bb
 
 
-def run(exe, rom, gdbrsp, prog, chip, out, more):
+def run(exe, rom, gdbrsp, prog, chip, out, more, name='shrtest'):
     sysdir = os.path.join(out, 'sys')
     shutil.rmtree(sysdir, ignore_errors=True)
     os.makedirs(os.path.join(sysdir, 'S'))
     os.makedirs(os.path.join(sysdir, 'C'))
-    shutil.copyfile(prog, os.path.join(sysdir, 'C', 'shrtest'))
+    shutil.copyfile(prog, os.path.join(sysdir, 'C', name))
     with open(os.path.join(sysdir, 'S', 'Startup-Sequence'), 'w') as f:
-        f.write('shrtest SER\n')
+        f.write(name + ' SER\n')
     home = os.path.join(out, 'home')
     os.makedirs(home, exist_ok=True)
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', HOME=home)
@@ -113,12 +113,12 @@ def run(exe, rom, gdbrsp, prog, chip, out, more):
                 raise SystemExit('Not connected: WinUAE serial port (TCP %d)' % SER_PORT)
             s.settimeout(1)
             end = time.time() + 240
-            while time.time() < end and p.poll() is None and '[shrtest] done' not in text and 'skipped (no ECS' not in text:
+            while time.time() < end and p.poll() is None and '[%s] done' % name not in text and 'skipped (no ECS' not in text:
                 try:
                     text += s.recv(4096).decode('latin-1')
                 except socket.timeout:
                     pass
-                for m in re.finditer(r'\[shrtest\] phase (\d) ready', text):
+                for m in re.finditer(r'\[%s\] phase (\d) ready' % name, text):
                     ph = int(m.group(1))
                     if ph > seen:
                         seen = ph
