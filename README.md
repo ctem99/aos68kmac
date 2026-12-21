@@ -46,7 +46,8 @@ directly on the Mac's hardware (DESIGN.md D1-D6):
 ## What runs on the Mac's own hardware
 
 - SCSI disks and BlueSCSI images, through macscsi.device; CD-ROM drives, with CD32 programs through
-  cd.device and freeanim.library (boot/docs/devices.md, boot/docs/cd-hfs.md).
+  cd.device and freeanim.library; a program's CD_EJECT changes the disc to the next image of a BlueSCSI's CD
+  folder, tried in qemu only (boot/docs/devices.md, boot/docs/cd-hfs.md).
 - Mac volumes and discs through the port's filesystem handler: HFS read and written, HFS+ and ISO 9660
   read (boot/docs/cd-hfs.md "Filesystem handler").
 - The shared folder of a BlueSCSI's SD card as the disk shared: files read and written, none deleted or

@@ -1,6 +1,6 @@
 # CD-ROM, CD32 programs, Mac HFS volumes, the BlueSCSI's shared folder
 
-CD-ROM units of macscsi.device and the CD filesystems, cd.device for CD32 programs, Mac HFS partitions as
+CD-ROM units of macscsi.device and the CD filesystems, cd.device for CD32 programs and as a disc changer, Mac HFS partitions as
 read-only volumes, the shared folder of a BlueSCSI's SD card as a volume. Index: ../README.md.
 
 ## CD-ROM
@@ -14,7 +14,7 @@ discs.
   volumes" below; units 16-19: disk image files (drives.md).
 - Removable media: 2048-byte logical blocks from READ CAPACITY; medium state from TEST UNIT READY and
   the sense data; TD_CHANGENUM, TD_CHANGESTATE, TD_PROTSTATUS (CD-ROM: write protected), TD_EJECT
-  (io_Length 1 = eject, 0 = load), TD_ADDCHANGEINT/TD_REMCHANGEINT (medium checked every 2 s while a
+  (command 23; io_Length 1 = eject, 0 = load), TD_ADDCHANGEINT/TD_REMCHANGEINT (medium checked every 2 s while a
   change interrupt is registered), HD_SCSICMD with SCSIF_AUTOSENSE for audio/TOC commands. Blocks past
   the end of a disc read as zeros (CD filesystems read ahead in 32 KB chunks).
 - Filesystem: `python3 -I cdfs/install.py <hdf>` puts the filesystem handler ("Filesystem handler" below)
@@ -25,7 +25,7 @@ discs.
 - `--amicdrom`: CD0 and MAC0-MAC3 with AmiCDROM 1.15 (Aminet disk/cdrom; ISO 9660, Rock Ridge, HFS) as
   L:cdrom-handler instead, for comparison.
 - BlueSCSI v2: an image named "CD3 <name>.iso" (or .bin/.cue) on the SD card is a CD-ROM drive at ID 3;
-  a folder CD3 with several images switches to the next image on eject.
+  a folder CD3 with several images switches to the next image on eject, and on cd.device's CD_EJECT ("Disc changer" below).
 - qemu: `-device scsi-cd,scsi-id=3,drive=cd0 -drive if=none,id=cd0,file=<iso>,media=cdrom,readonly=on`;
   monitor `eject -f cd0`, `change cd0 <iso> raw`.
 
@@ -46,9 +46,31 @@ power-on, the CD32 boot animation) is not covered.
   analogue output); CD_PAUSE; CD_QCODELSN and CD_QCODEMSF (READ SUB-CHANNEL); CD_CHANGENUM and
   CD_CHANGESTATE (macscsi.device's); CD_GETGEOMETRY; CD_GETNUMTRACKS. A drive that refuses PLAY AUDIO gets a
   timed play: the request completes after the tracks' length, and CD_QCODE reports the position from the
-  elapsed time, without sound. CD_ATTENUATE, CD_SEARCH, CD_MOTOR, CD_SEEK and CD_EJECT are accepted
-  without effect; CD_ADDCHANGEINT and CD_ADDFRAMEINT are held until removed and never called.
+  elapsed time, without sound. CD_EJECT: "Disc changer" below. CD_ADDCHANGEINT: held until CD_REMCHANGEINT or AbortIO,
+  its interrupt caused (exec Cause) after a disc is taken out or put in, at most 2 s later (one TD_ADDCHANGEINT
+  request of macscsi.device's, kept from the first OpenDevice on). CD_ATTENUATE, CD_SEARCH, CD_MOTOR and CD_SEEK are
+  accepted without effect; CD_ADDFRAMEINT is held until removed and never called.
   `make -C cd32 CDDEBUG=1 O=../out/cd32dbg`: every command (CD_READ: the first 16) on the serial console.
+- Disc changer: CD_EJECT with io_Length 1 (door open) puts the next image of a BlueSCSI's folder CD<id> into the drive, by the
+  Toolbox command SET_NEXT_CD ($D8); io_Length 0 does nothing, io_Actual is 0 (the door was closed). The facts below are
+  those of BlueSCSI-v2 v2026.08.17 (src/BlueSCSI_Toolbox.cpp, src/BlueSCSI_disk.cpp); checked in qemu, not yet on a real card.
+  - Only $D8 is sent, no START STOP UNIT: the card moves on by one image on an eject itself, and both would pass one over.
+    The drive answers the next TEST UNIT READY with "no medium", then it has the new disc: TOC, CD_CHANGENUM, the volume on
+    CD0: and the change interrupt follow as after a disc put in by hand. A play under way ends with CDERR_ABORTED.
+  - "Next" is the card's own order at an eject: by name without case, the first image after the last. $D8 counts in the order of
+    the folder, so the images are listed ($D7) at each change. The list has the first 32 characters of a name; images equal in
+    those follow in the folder's order.
+  - No command tells which image is in the drive. cd.device takes the one whose size is nearest to the disc's number of
+    sectors (2048 bytes a sector for .iso, 2352 for .bin), so a change made by an eject, the card's button or a restart
+    is followed. Images of one size: the one cd.device put in last, at the start the first.
+  - The firmware leaves a .cue out of the list but counts it for $D8 when its name is longer than 32 characters
+    (doCountFiles and get_file_from_index cut the name first). Then the disc's size after each $D8 tells whether the image was
+    met, and the next index is tried: one change can take several switches of the card.
+  - Nothing happens, with error 0, where the drive has no Toolbox (`EnableToolbox` in bluescsi.ini, mode page $31), where the folder
+    CD<id> is missing or has one image, and with images in folders of their own (one with a .cue and several .bin files): $D7
+    lists files only. An image folder of another name (`ImgDir`) is not known to the Toolbox.
+  - bench/cdtest: `cdtest CHANGE n` (n changes, the disc and the interrupt after each, then one more after
+    CD_REMCHANGEINT), `cdtest DRIVE` (TD_EJECT and load, without cd.device). Test cdchange.
 - freeanim.library 40.1: the CD32 library a program opens to release the boot animation's memory; no
   functions.
 - bench/cdtest: CD_INFO, the TOC, CD_READ of the primary volume descriptor and of 100 bytes at an odd

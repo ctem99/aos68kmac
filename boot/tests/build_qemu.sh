@@ -8,7 +8,7 @@
 #   qemu-m68k-fsave.patch         FSAVE writes a null frame in the FPU reset state
 #   qemu-darwin-poll.patch        main-loop timeouts below 1 ms on hosts without ppoll (macOS)
 #   qemu-scsi-daynaport.patch     device scsi-daynaport (BlueSCSI DaynaPORT emulation)
-#   qemu-bluescsi-toolbox.patch   BlueSCSI Toolbox commands on scsi-hd (toolbox-dir; test toolbox)
+#   qemu-bluescsi-toolbox.patch   BlueSCSI Toolbox commands on scsi-hd and scsi-cd (toolbox-dir; tests toolbox, cdchange)
 #   qemu-macfb-dafb-base.patch    the display starts at the DAFB video base registers (Mac.card SetPanning)
 #   qemu-coreaudio-volume.patch   sound output at QEMU_AUDIO_VOLUME per cent (default 0: silent; sound is checked from WAV captures)
 #   qemu-esp-pdma-stall.patch     pseudo-DMA stalls with bus errors (sysbus-esp.pdma-stall; test pdmafault); bus error SSW from 0
