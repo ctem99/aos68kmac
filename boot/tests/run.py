@@ -2387,7 +2387,8 @@ def t_windows(args, d):
     xm_build): 192 colours, each row of the Mac screen in its line's exact colours (the frame CLUT), and 512
     colours, more than the CLUT holds: each row in its line's colours through the RGB332 CLUT; then lists rewritten in
     place between frames (vecs.c "Copper list reuse"): one with COP1LC kept, cyan then orange; two in one page switched
-    every frame, light blue, both rewritten, lime with the second left set; then idle frames (vecs.c "Idle frames"):
+    every frame, light blue, both rewritten, lime with the second left set; then a copper loop (WAITs with comparison
+    enable bits clear, a SKIP over COPJMP2): bands of four lines; then idle frames (vecs.c "Idle frames"):
     after unchanged frames a CPU write of COLOR01, of SPR2POS alone, of a DMA sprite's POS word in chip RAM, of DIWSTRT
     with DDFSTRT, each shown"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'wintest'), 'c/wintest')], ['Run >NIL: wintest'])
@@ -2463,6 +2464,17 @@ def t_windows(args, d):
             w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
             bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, 120), (540, 400)) if not ok(rgb(x, y))]
             check(not bad, 'Not shown: the %s list in %s %s' % (name, want, bad))
+        # the copper loop (cart/vecs.c cop_meet, SKIP): lines $2C-$12B on the rows
+        check(q.wait_log(r'\[wintest\] copper loop', 30), 'Not shown: wintest copper loop')
+        time.sleep(3)
+        w, h, px = q.screendump(os.path.join(d, 'windows-loop.ppm'))
+        cols = {'white': (255, 255, 255), 'cyan': (0, 255, 255), 'orange': (255, 136, 0), 'green': (0, 255, 0)}
+        bad = []
+        for l in range(0x2C, 0x12C):
+            c = 'white' if l < 0x40 else 'green' if l >= 0x78 else 'orange' if l & 4 else 'cyan'
+            y = (l - 0x2C) * h // 256
+            if any(abs(p - v) > 20 for p, v in zip(rgb(320, y), cols[c])): bad.append((hex(l), y, c, rgb(320, y)))
+        check(not bad, 'Not shown: the copper loop of masked WAITs and a SKIP, %d lines, first %s' % (len(bad), bad[:4]))
         # idle frames (cart/vecs.c "Idle frames"): a list of the plane pointer alone, the rest written by the CPU; each
         # change a CPU write after frames that drew nothing. Sprite 2 (colour 21 red) at H $C1, then $121 (shown one lores
         # pixel right of H); with sprite DMA on lines $80-$8F
@@ -2490,7 +2502,7 @@ def t_windows(args, d):
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); a copper loop of masked WAITs and a SKIP: every line's colour; idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown'
 
 
 def t_dmahigh(args, d):

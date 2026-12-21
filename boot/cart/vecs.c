@@ -2620,7 +2620,7 @@ static int nplanes(u16 c0, u16 fm);
  * otherwise; COPJMP1 $088 / COPJMP2 $08A restart at COP1LC / COP2LC; the list ends with WAIT
  * $FFFF,$FFFE). The frame is executed once: every MOVE is recorded with the line it takes effect on,
  * then the renderer replays them line by line. A WAIT compares the low 8 bits of the beam's line
- * with its VP (HRM "Copper": the comparison is "greater than or equal"; V8 is not compared): a VP
+ * with its VP (HRM "Copper": the comparison is "greater than or equal"; V8 is not compared; with enable bits clear, cop_meet): a VP
  * at or below the line the copper is on is passed at once, as Turrican 3's WAIT $FE after its WAIT
  * $FF07 (its status panel below line 255 then starts on time). A WAIT that holds the copper until late
  * in a line (HP $D8 and up, after the last bitplane fetch) leaves it at the next line for the WAIT
@@ -2734,6 +2734,14 @@ static COLD void rnd_alloc(void)
  * clocks, 16 lores pixels, before the window's right edge, DIWSTOP H / 2: a line has one value of each register, and
  * a move this late changes less of its line than it leaves. Shadow of the Beast's sky: COLOR00 $678 at HP $40, 0 at
  * HP $D0 of each line, DIWSTOP H $B0). */
+/* DDFSTOP as Agnus has it: bits 7-1; one that the beam does not meet after DDFSTRT, and any past $D8, leaves the fetch to
+ * the hard stop at $D8 (WinUAE custom.cpp ddf_mask, harddis_h; Minimig agnus_bitplanedma.v hard_stop), which VARBEAMEN,
+ * HARDDIS and super-hires switch off. Aladdin's $0100 is $00: six fetches of 64 pixels, not eight. */
+static __attribute__((noinline, optimize("Os"))) int ddf_stop(int ds, int de, u32 c0)
+{
+	de &= 0xFE;
+	return (de < ds || de > 0xD8) && !(CR(0x1DC) & 0x4080) && !(c0 & 0x0040) ? 0xD8 : de;
+}
 struct cop_ln { u32 ns, kh, ks, lim; };
 static struct cop_ln cop_l[2];
 static int cop_vs, cop_ve;
@@ -2741,7 +2749,7 @@ static void cop_lines(u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
 {
 	static const u8 fu[9] = { 8, 8, 8, 16, 8, 8, 32, 16, 8 }, fs[9] = { 8, 4, 2, 16, 8, 4, 32, 16, 8 }, mp[9] = { 8, 4, 2, 8, 8, 4, 8, 8, 8 };
 	int res = (chip_ecs && (c0 & 0x0040)) ? 2 : (c0 & 0x8000) ? 1 : 0, f = chip_aga ? ((fm & 3) == 3 ? 2 : (fm & 3) ? 1 : 0) : 0;
-	int k = f * 3 + res, np = nplanes(c0, fm), d = (int)de - (int)ds, steal = 0, i, hc = beam_hcc, nc = hc >> 1;
+	int k = f * 3 + res, np = nplanes(c0, fm), d = ddf_stop(ds, de, c0) - (int)ds, steal = 0, i, hc = beam_hcc, nc = hc >> 1;
 	if ((dm & 0x0300) == 0x0300 && d >= 0 && np > mp[k] / 2)
 		steal = ((d + fu[k] - 1) / fu[k] + 1) * fu[k] / fs[k] * (np - mp[k] / 2);
 	if (steal > nc - 4) steal = nc - 4;
@@ -2828,6 +2836,22 @@ static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u
 	s->ok = (u8)ok;
 }
 
+/* The first place of the beam from line, colour clock h on (line << 16 | h; line fl: none) that meets the comparison of a
+ * WAIT or SKIP a, b with its enable bits VE (V7 always compared) and HE (HRM "Copper"). BFD: the blits are done. */
+static __attribute__((noinline, optimize("Os"))) u32 cop_meet(u32 a, u32 b, u32 line, u32 h, u32 fl)
+{
+	b |= 0x8000; a &= b;
+	for (; line < fl; line++, h = 0) {
+		u32 v = line << 8 & b & 0xFF00;
+		if (v > a) break;
+		if (v != (a & 0xFF00)) continue;
+		if (h < (a & 0xFE)) h = a & 0xFE;
+		for (; h < beam_hcc; h += 2) if ((h & b) >= (a & 0xFE)) goto met;
+	}
+met:
+	return line << 16 | h;
+}
+
 static u32 copper_run(void)
 {
 	u32 lc = COP_LC(), pc = lc & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines;
@@ -2883,13 +2907,20 @@ static u32 copper_run(void)
 			cop_lines(c0, fm, ds, de, ws, we, dm);
 			COP_L();
 			sl = (sl * L->ks) >> 16;
-		} else if (!(b & 1)) {
-			u16 v = (u16)((a >> 8) & 0xFF), hp = (u16)(a & 0xFE), h = (u16)((sl * L->kh) >> 16);
+		} else {
+			u32 h = (sl * L->kh) >> 16, x;
 			if (a == 0xFFFF && b == 0xFFFE) break;
+			if (b & 1) {                                        /* SKIP: past the next instruction when met */
+				if (cop_meet(a, b, line, h, line + 1) == (line << 16 | h)) pc += 4;
+				continue;
+			}
 			if (h >= 0xD8) { line++; h = 0; sl = 0; COP_L(); }  /* the beam is on the next line by now */
-			if (v > (line & 0xFF)) { line = (u16)((line & 0xFF00) | v); h = 0; sl = 0; COP_L(); }
-			if (v == (line & 0xFF) && h < hp) sl = (hp * L->ks) >> 16;
+			x = cop_meet(a, b, line, h, fl);
+			if (x == (line << 16 | h)) continue;                /* passed at once */
+			line = (u16)(x >> 16);
 			if (line >= fl) break;
+			COP_L();
+			sl = ((u16)x * L->ks) >> 16;
 		}
 	}
 #undef COP_L
@@ -4323,7 +4354,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			res = (chip_ecs && (bplcon0 & 0x0040)) ? 2 : (bplcon0 & 0x8000) ? 1 : 0;     /* SHRES: ECS Denise and later */
 			mult = 1 << res;
 			bw = chip_aga ? bwsh[r[0x1FC >> 1] & 3] : 0;
-			ddfstrt = r[0x92 >> 1]; ddfstop = r[0x94 >> 1];
+			ddfstrt = r[0x92 >> 1]; ddfstop = (u16)ddf_stop(ddfstrt, r[0x94 >> 1], bplcon0);
 			mod1 = (s16)r[0x108 >> 1]; mod2 = (s16)r[0x10A >> 1];
 			bsc = chip_aga && (r[0x1FC >> 1] & 0x4000);       /* BSCAN2 */
 			if (!chip_aga) words = ((int)(ddfstop - ddfstrt) >> (3 - res)) + (1 << res);   /* 1/2/4 words per 8 colour clocks */
