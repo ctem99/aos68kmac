@@ -2,4 +2,29 @@ title Cannon Fodder (Sensible Software 1993)
 batch 2
 package C/CannonFodder_v2.0_0860.lha
 slave CannonFodder/CannonFodder.Slave
+quit delete
 ---
+# a mouse game: left moves the squad, right fires; the joystick layer has no part
+wait 8
+mark title 16
+button left                                            # Boot Hill
+wait 6
+mark hill 16
+button left
+wait 6
+mark mission 16
+button left
+wait 6
+mark briefing 4
+button left
+wait 6
+mark play 16
+mouse 30 10 4                                          # the first map is the screen's size, the squad small on it:
+wait 1                                                 # low figures, the screens looked at
+button left                                            # the squad walks there
+wait 4
+moved walked 0.7
+mouse 20 -20 4
+button right 1500                                      # and fires, the pointer a cross-hair
+moved fired 0.2
+measure play 10

@@ -2,4 +2,23 @@ title Project-X (Team 17 1992)
 batch 2
 package P/ProjectX_v1.4.1_0886.lha
 slave ProjectX/ProjectX.slave
+quit kp_multiply
 ---
+wait 10
+mark title 8
+joy fire 300                                           # the menu
+wait 6
+mark menu 8
+joy fire 300                                           # START GAME
+wait 10
+mark story 1
+wait 16
+mark ready 8                                           # "GET READY PLAYER 1"
+joy fire 300
+wait 4
+mark play 8
+joy right 1500
+moved flown 5
+repeat 4 joy up+fire 300
+moved fired 2
+measure play 10
