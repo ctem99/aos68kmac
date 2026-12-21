@@ -1,0 +1,39 @@
+title Worms CD32 (Team17 1995)
+batch 5
+package W/Worms_v1.0_CD32_2MB.lha
+slave WormsCD322MB/WormsCD322MB.Slave
+kickstart kick34005.A500
+---
+wait 16
+wait 6
+until 40 colours 50                                    # the picture, "THE PROTECTION BIT"
+wait 3
+mark title 40
+joy fire 300                                           # any answer goes on
+wait 6
+mouse 0 10                                             # the pointer from the screen's middle down onto ENGLISH!
+wait 1
+button left 300
+wait 14
+mouse 0 -14                                            # GAME START
+wait 1
+button left 300
+wait 8
+mouse 0 24 3                                           # TRAINING
+wait 1
+button left 300
+wait 12
+mouse 0 -15 3                                          # the team 1UP
+wait 1
+button left 300
+wait 2
+mouse 0 43 2                                           # OK
+wait 1
+button left 300
+wait 14
+mark play 16
+key right 1500                                         # the worm walks
+key ret 200                                            # and jumps
+wait 1
+moved walked 0.2
+measure play 10
