@@ -101,7 +101,8 @@ def kickstart(name, d):
 
 
 SKICK = os.environ.get('SKICK', '/Volumes/osport/resources/os/install/amigaos/AmigaOS-4.1-FE/Pegasos2InstallCD-53.54/_Dedump/lha_skick346/Kickstarts')
-KICK = {'kick40068.A1200': (os.path.join(R.BOOT, 'cart', 'ks.rom'), os.path.join(SKICK, 'kick40068.A1200.RTB'))}
+KICK = {'kick40068.A1200': (os.path.join(R.BOOT, 'cart', 'ks.rom'), os.path.join(SKICK, 'kick40068.A1200.RTB')),
+        'kick34005.A500': (DUMPS + '/Kick13/Kickstart v1.3 r34.005 (1987-12)(Commodore)(A500-A1000-A2000-CDTV)[!].rom', os.path.join(SKICK, 'kick34005.A500.RTB'))}
 
 
 class Run:

@@ -2534,6 +2534,14 @@ static __attribute__((noinline, optimize("Os"))) u16 *xm_at(u32 v)
 	return &x->ht[h];
 }
 
+/* a black entry of the CLUT for a blanked border: the one shown last while it is black, 0 when there is none */
+static __attribute__((noinline, optimize("Os"))) u32 black_px(const u32 *c, u32 k)
+{
+	u32 n = 1u << fbdepth;
+	if (k < n && !c[k]) return k;
+	for (k = n; k--; ) if (!c[k]) return k;
+	return 0;
+}
 static void put_px(u32 row, u32 x, u32 v)
 {
 	switch (fbdepth) {
@@ -3650,7 +3658,8 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
  *              custom.cpp bitplane_rga_ptmod, Minimig agnus_bitplanedma.v bpl1mod_bscan); graphics
  *              puts the way back to the row's start into BPL1MOD, so each row shows twice (the 3.1 monitors'
  *              DOUBLESCAN modes). SSCAN2 (bit 15): sprite.c.
- * Not done: border blank. */
+ *   border     BPLCON3 BRDRBLNK with BPLCON0 ECSENA (ECS too): black in place of COLOR00 outside the window
+ *              (Commodore's AA specification of 06/07/91 p. 4 and 18; Rise of the Robots). */
 /* renderer decisions of the last frame (file scope for the diagnostic table, diag.h) */
 static u32 lastcop, lastc2, lastcon, lastn, lastcop_b;   /* lastcop_b: the list before lastcop */
 static int last_direct = -1, s_firstp, s_lastp, s_ham, s_multi, s_xm, pal_ehb;
@@ -4146,7 +4155,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 {
 	static u16 r[256];
 	static u32 lastbg = 0xffffffff;
-	static u32 last_esig, last_gen, last_dsig, dsig, s_bg24, pal_key;
+	static u32 last_esig, last_gen, last_dsig, dsig, s_bg24, s_bb, pal_key;
 	static int pal_valid, clut_chk;
 	static u32 raw32[MAXW / 4 + 8] HIBSS;   /* one line of chunky pixels (colour indexes), 32-bit aligned */
 	u8 *raw = (u8 *)raw32;
@@ -4267,7 +4276,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i] = aga_pal[i];
 		for (yy = 0; yy < (int)rnd_nl; yy++) {
 			int vs, ve, np;
-			if (yy == 0x20) s_bg24 = T->fpal[0];
+			if (yy == 0x20) { s_bb = chip_ecs && (c0 & 1) && (c3 & 0x20); s_bg24 = s_bb ? 0 : T->fpal[0]; }
 			while (k < nev && ev[k].line <= (u16)yy) {
 				u16 reg = (u16)EV_REG(ev[k]), v = ev[k].val;
 				if (reg >= 0x180 && reg < 0x1C0) {
@@ -4322,7 +4331,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		clut_chk = 0;
 	}
 	clut_direct = direct;
-	bgpx = direct ? 0 : pix24(s_bg24);
+	bgpx = direct ? s_bb ? black_px(direct == 2 ? xm->clut : T->refpal, lastbg) : 0 : pix24(s_bg24);
 	full = sig != last_sig || direct != last_direct || (direct != 1 && dsig != last_dsig);
 	/* only the plane pointers or BPLCON1 changed: the rows are reused (Scrolling, scr_move) */
 	sc = full && last_sig && ssig == last_ssig && direct == last_direct && (direct || dsig == last_dsig) && !s_multi && rec_ok;

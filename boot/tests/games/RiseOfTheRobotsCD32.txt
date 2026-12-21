@@ -1,0 +1,9 @@
+title Rise of the Robots CD32 (Mirage 1994)
+batch 5
+package R/RiseOfTheRobots_v1.3_CD32.lha
+slave RiseOfTheRobotsCD32/RiseOfTheRobotsCD32.slave
+kickstart kick40068.A1200
+quit kp_multiply
+---
+wait 14
+mark title 60

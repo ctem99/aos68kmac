@@ -50,7 +50,8 @@
  * line's fetch, as Guardian CD32 does (its COP2 list); the plane's rows 24-27 have their right half ones, the others
  * their left half: lines $44-$47 are colour 0 and, as the pointers stood, lines $48-$4B show rows 24-27 ("[wintest] bitplane
  * DMA in a list"); then a view in white whose BPLEN the CPU clears after 6 s of unchanged frames: colour 0 ("[wintest]
- * bitplane DMA off"). Then it gives the display back ("[wintest] done").
+ * bitplane DMA off"). Then the border: the narrower window again with colour 0 blue at both sides ("[wintest] border"),
+ * then BPLCON0 ECSENA and BPLCON3 BRDRBLNK: black there ("[wintest] border blank", Rise of the Robots). Then it gives the display back ("[wintest] done").
  * Built by "make wintest" (bench/), one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -333,6 +334,14 @@ __attribute__((section(".text.entry"))) int _start(void)
 	CUST(0x096) = 0x0100;
 	dos_delay(dos, 6 * 50);
 	CUST(0x096) = 0x8100;
+	say("[wintest] border\n");
+	CUSTL(0x080) = (u32)il; CUST(0x088) = 0;
+	CUST(0x08E) = 0x2CA1; CUST(0x092) = 0x0048; CUST(0x180) = 0x000F;
+	dos_delay(dos, 6 * 50);
+	say("[wintest] border blank\n");
+	CUST(0x100) = 0x1201; CUST(0x106) = 0x0C20;
+	dos_delay(dos, 6 * 50);
+	CUST(0x100) = 0x1200; CUST(0x106) = 0x0C00; CUST(0x180) = 0;
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */
 	load_view(gfx, oldview);
 	wait_tof(gfx); wait_tof(gfx);
