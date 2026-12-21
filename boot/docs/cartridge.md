@@ -247,6 +247,11 @@ table", at address 0 as on a 68000.
   - A copper list is read again when the copper's DMA comes on, before a move of it is carried out: while the DMA is off
     its memory need not hold one (Brian the Lion unpacks its next part over it; ci_off). Only the list's last MOVE to
     COP1LC and to COP2LC is kept (it moves COP1LC on every line). Test copdma.
+- WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"), the
+  "blitter finished" bit counts as met. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
+  line bits only, and a SKIP over its COPJMP2 that ends it. Test windows, "copper loop".
+- DDFSTOP (cart/vecs.c ddf_stop): bits 7-1 count; one below DDFSTRT or past $D8 is not met, and the fetch ends at the hard stop
+  $D8, unless VARBEAMEN or HARDDIS (BEAMCON0) or super-hires switches it off. Aladdin writes $0100.
 - Shadow of the Beast's energy display is not cut by the port: its sprites start in line $2C (the heart) and $2D (the 12 and
   the flasks), the first lines of the display (chip RAM dump in play, 2026-12-21). WinUAE shows no sprite on a line before
   BPL1DAT is written there (drawing.cpp hstart_new, bpl1dat_enable_sprites), so lines above $2C would not show.
@@ -296,6 +301,11 @@ table", at address 0 as on a 68000.
   line on, or from the next one when it comes after the line's fetch has begun; a line without the DMA shows colour 0 and
   moves no plane pointer on. The frame starts with the state its list's own moves leave, and that state is in the frame's
   signature. Guardian CD32's second list has it off for two lines below the score, and the view under it was shifted by them.
+  The copper's cycles start from it too (planes whose DMA is off take none), and when the frame starts with it off, the rows span the
+  lines from the first shown one to the last: Worms: The Director's Cut opens its window over the whole frame (DIWSTRT
+  $0081, DIWSTOP $70C1) and has the DMA on lines $2C-$12B, in play in bands from line $1E on. Test windows, "copper loop".
+- COPJMP1 written by the CPU after a new COP1LC (cart/vecs.c cop_jump): the old list's moves still to come are not made. Worms' ends
+  with the bitplane DMA off, which a DMACON write right after the new list lost. Test windows, "idle" after "copper loop".
 - Border blank (cart/vecs.c s_bb): with BPLCON3 bit 5 and BPLCON0 bit 0 on an ECS or AGA chip set the border is black, not
   COLOR00 (Rise of the Robots).
 - A sprite's POS/CTL fetch falls on its own line (the vertical blank's last, or VSTOP): with the DMA off there it is lost,

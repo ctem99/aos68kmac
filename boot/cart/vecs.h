@@ -191,6 +191,7 @@ void agnus_live(int ntsc);                       /* vecs.c: Agnus PAL or NTSC, i
 int vbr_whd_patch(u32 anchor);
 int  vecs_disp(int ipl, int bit);                /* vecs.c: INTREQ bit set up for cart.S l6_disp from another interrupt, or -1 */
 void beam_live(void);                            /* vecs.c: VPOSR/VHPOSR cells from the VIA clock now */
+void cop_jump(void);                             /* vecs.c: COPJMP1 written by the CPU */
 void beam_set(void);                             /* vecs.c: the beam's lines and line time from BEAMCON0, HTOTAL, VTOTAL */
 void cia_live(void);                             /* vecs.c: CIA timers, ICR cells, INTREQ now (reads at IPL 6-7) */
 
