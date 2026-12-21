@@ -4,7 +4,8 @@
  *  A  DMA, channel 0 (left), volume 64: a one-shot "attack" buffer (1024 words, 64-sample sine cycle,
  *     period 200: 277.1 Hz for 115.5 ms), then the loop buffer written right after the start
  *     interrupt (32 words, two 32-sample sine cycles, period 200: 554.2 Hz), stopped after 1000 loop
- *     interrupts (polled in INTREQR): 115.5 + 1000 x 3.6088 = 3724 ms in all.
+ *     interrupts (polled in INTREQR): 115.5 + 1000 x 3.6088 = 3724 ms in all; the DMA off with the request
+ *     clear gives one more interrupt (the word in hand played), logged.
  *  B  DMA on channels 1, 2, 3 at once: right 436.4 Hz (ch 1, period 254, volume 64) + 346.4 Hz square
  *     (ch 2, 16 samples, period 640, volume 16); left 369.5 Hz (ch 3, period 300, volume 32);
  *     873 channel-1 interrupts = 2001 ms.
@@ -137,8 +138,10 @@ __attribute__((section(".text.entry"))) int _start(void)
 	wait_irq(0x80);
 	REGL(0x0A0) = (u32)s2; REG(0x0A4) = 32;
 	for (k = 0; k < 1001 && wait_irq(0x80); k++) ;
+	REG(0x09C) = 0x0080;                                              /* the DMA's end with the request clear: an interrupt */
 	REG(0x096) = 0x0001;
-	say("[pt] A done\n");
+	for (k = 0; k < 1000000 && !(REG(0x01E) & 0x0080); k++) ;
+	say(k < 1000000 ? "[pt] A done, interrupt at the end\n" : "[pt] A done, no interrupt at the end\n");
 	call(dos, -198, 0, 25, 0, 0);
 
 	say("[pt] B dma ch1+ch2+ch3\n");
