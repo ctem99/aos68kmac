@@ -24,6 +24,16 @@
  *      BPLCON4 $008C (even sprites from colour 128, odd sprites and attached pairs from 192), 256
  *      colours (BPLCON3 banks, LOCT). Sprites 0 x 16, 1 x 24, attached pair 2/3 x 80 (pixel values
  *      i & 15), 4 x 140, 5 x 190, 6 x 230, 7 x 270, y 30 and 150 (30 lines); 32-pixel shape S S.
+ *   5. Moves within a line, at the pixel the beam is at; phase 1's playfield, the lists of l5_* below. y 8-15: sprites 0
+ *      and 1 placed eight times along the line, SPRxDATB, DATA and POS each, colour 17 changed twice (Battle Squadron's
+ *      "1UP HIGH 2UP"), 5 planes, whose fetches take copper cycles; y 20-27 twelve times, DATA and POS, 5 planes, and y
+ *      32-39 with 4 (its digits). y 44-91: a move of SPR2DATA, SPR2POS, SPR2DATA of a disarmed sprite and SPR2CTL, each at
+ *      six beam positions about the sprite's own, even and odd. y 96-103: sprite 3 started again 12 pixels after its
+ *      start. y 108-131: colours 5, 0 and 5 changed on the line. y 136-143: WAITs already passed between two colours. y
+ *      148-163: sprite 6 by DMA, moved behind its place and back on every line. y 168-175: sprite 0 moved 24 times
+ *      without a pause, started again every 8 pixels (the cartridge's 23 pieces a line and the sprite).
+ * With the argument SER the output goes to Paula's serial port at 9600 baud (as bench/shrtest), for a run in WinUAE:
+ * bench/sprtest_winuae.py.
  * Built by "make sprtest" (bench/), position independent, one hunk, no relocations. */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -37,6 +47,9 @@ typedef unsigned int u32;
 #define BPR 40
 #define H 256
 #define PLSZ (BPR * H)
+
+int run(const char *args);
+__asm__(".section .text.entry\n\t.globl _start\n_start:\n\tmove.l %a0,-(%sp)\n\tbsr run\n\taddq.l #4,%sp\n\trts\n\t.text\n");
 
 static __attribute__((noinline)) void *open_lib(void *exec, const char *name, u32 ver)
 {
@@ -84,8 +97,18 @@ static __attribute__((noinline)) void dos_delay(void *dos, u32 ticks)
 	register u32 d1 __asm__("d1") = ticks;
 	__asm__ volatile("jsr -198(%%a6)" : "+d"(d1) : "a"(a6) : "d0", "a0", "a1", "memory", "cc");
 }
-static void say(const char *s) { if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(s); }
-static void hx(u32 v, int n) { if (RTGINFO[9]) ((void (*)(u32, int))RTGINFO[9])(v, n); }
+static int ser;                                       /* output on Paula's serial port */
+static void ser_put(char c) { while (!(CUST(0x018) & 0x2000)) ; CUST(0x030) = (u16)(0x100 | (u8)c); }
+static void say(const char *s)
+{
+	if (!ser) { if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(s); return; }
+	for (; *s; s++) { if (*s == '\n') ser_put('\r'); ser_put(*s); }
+}
+static void hx(u32 v, int n)
+{
+	if (!ser) { if (RTGINFO[9]) ((void (*)(u32, int))RTGINFO[9])(v, n); return; }
+	while (n--) { u32 d = (v >> (4 * n)) & 15; ser_put((char)(d < 10 ? '0' + d : 'a' + d - 10)); }
+}
 
 /* colour register n of phases 1-3 (12 bits): red n & 15, green 3 or 11, blue 15 - (n & 15) */
 static u16 col12(int n) { return (u16)((n & 15) << 8 | ((n >> 4) * 8 + 3) << 4 | (15 - (n & 15))); }
@@ -167,30 +190,106 @@ static u16 *cop_end(u16 *c) { *c++ = 0xFFFF; *c++ = 0xFFFE; return c; }
 static void show(void *gfx, void *dos, u16 *cop, int ph)
 {
 	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
-	dos_delay(dos, 40);
+	dos_delay(dos, 20);
+	(void)CUST(0x00E);                                                      /* cleared on an Amiga: the last phase's collisions */
+	dos_delay(dos, 20);
 	say("[sprtest] phase "); hx((u32)ph, 1); say(" ready clxdat "); hx(CUST(0x00E), 4); say("\n");
 	(void)gfx;
 }
 
-#define MEMSZ (4 * PLSZ + 8 * 1024 + 4 * 4096)
-__attribute__((section(".text.entry"))) int _start(void)
+/* phase 5 (bench/check_sprtest.py copper5 makes the same list) */
+#define M(r, v) (*c++ = (u16)(r), *c++ = (u16)(v))
+#define WT(y, hp) (*c++ = (u16)((0x2C + (y)) << 8 | (hp) | 1), *c++ = 0xFFFE)
+static u16 l5_data(int i, int y) { return (u16)(0x9009 ^ (i * 0x0450) ^ (y << 5)); }
+static u16 *l5_line(u16 *c, int y, const u8 *pos, int n, int datb)
+{
+	int i;
+	WT(y, datb ? 0x34 : 0x30);
+	M(0x1A2, 0xF00 | y);
+	if (!datb) { M(0x146, 0); M(0x14E, 0); }
+	for (i = 0; i < n; i++) {
+		int r = 0x140 + 8 * (i & 1);
+		if (datb ? i == 4 || i == 6 : i == 8) M(0x1A2, (i == 6 ? 0x0F0 : 0x00F) | y << 8);
+		if (datb) M(r + 6, 0x0FF0 >> (i & 3));
+		M(r + 4, l5_data(i, y));
+		M(r, pos[i]);
+	}
+	return c;
+}
+static u16 *l5_list(u16 *c)
+{
+	static const u8 p8[8] = { 0x54, 0x5D, 0x65, 0x88, 0x90, 0xB2, 0xBB, 0xC3 };
+	static const u8 p12[12] = { 0x50, 0x58, 0x60, 0x68, 0x80, 0x88, 0x90, 0x98, 0xAE, 0xB6, 0xBE, 0xC6 };
+	int y, k, odd, i;
+	WT(4, 6); M(0x100, 0x5200);
+	for (y = 8; y < 16; y++) c = l5_line(c, y, p8, 8, 1);
+	WT(16, 6); M(0x142, 0); M(0x14A, 0);
+	for (y = 20; y < 28; y++) c = l5_line(c, y, p12, 12, 0);
+	WT(28, 6); M(0x142, 0); M(0x14A, 0); M(0x100, 0x4200);
+	for (y = 32; y < 40; y++) c = l5_line(c, y, p12, 12, 0);
+	WT(40, 6); M(0x142, 0); M(0x14A, 0);
+	for (y = 44, k = 0; k < 4; k++)
+		for (odd = 0; odd < 2; odd++)
+			for (i = 0; i < 6; i++, y++) {
+				WT(y, 6);
+				M(0x152, odd); M(0x156, 0); M(0x154, 0xFFFF); M(0x150, 0x60);
+				if (k == 2) M(0x152, odd);
+				WT(y, 0x56 + 2 * i);
+				if (k == 1) M(0x150, 0xA0); else if (k == 3) M(0x152, odd); else M(0x154, 0xF0F0);
+				WT(y, 0xC0);
+				M(0x152, 0);
+			}
+	for (y = 96; y < 104; y++) {
+		WT(y, 6);
+		M(0x15A, 0); M(0x15E, 0xFFFF); M(0x15C, 0xFFFF); M(0x158, 0x60);
+		WT(y, 0x5E);
+		M(0x15C, 0xF0F0); M(0x158, 0x66);
+	}
+	WT(104, 6); M(0x15A, 0);
+	for (y = 108; y < 132; y++) {
+		WT(y, 6); M(0x18A, col12(5)); M(0x180, col12(0));
+		WT(y, 0x40 + 2 * (y & 31)); M(0x18A, 0xFF0); M(0x180, 0x0FF);
+		WT(y, 0x90 + (y & 7)); M(0x18A, 0xF0F);
+	}
+	WT(132, 6); M(0x18A, col12(5)); M(0x180, col12(0));
+	for (y = 136; y < 144; y++) {
+		WT(y, 0x50 + 2 * (y & 7)); M(0x18A, 0xFF0); WT(y, 6); M(0x18A, 0xF0F); WT(y, 6); WT(y, 6); M(0x18A, col12(5));
+	}
+	for (y = 148; y < 164; y++) {
+		WT(y, 0x60); M(0x170, 0xA4 + y - 148);
+		WT(y, 0xB4); M(0x170, 0x54);
+	}
+	for (y = 168; y < 176; y++) {
+		WT(y, 6); M(0x142, 0); M(0x146, 0x0FF0); M(0x144, 0xF0F0); M(0x140, 0xD0);
+		WT(y, 0x38);
+		for (i = 0; i < 24; i++) M(0x140, 0x3C + 4 * i);
+	}
+	WT(176, 6); M(0x142, 0);
+	return c;
+}
+
+#define MEMSZ (4 * PLSZ + 32 * 1024 + 4 * 4096)
+int run(const char *args)
 {
 	void *exec = *(void **)4, *gfx, *dos, *oldview;
 	static const u16 sa[2] = { 0xF0F0, 0xF0F0 }, sb[2] = { 0x0FF0, 0x0FF0 };
 	static const u16 a6[1] = { 0x5555 }, b6[1] = { 0x3333 }, a7[1] = { 0x0F0F }, b7[1] = { 0x00FF };
 	static const u16 a2w[2] = { 0x5555, 0x5555 }, b2w[2] = { 0x3333, 0x3333 }, a3w[2] = { 0x0F0F, 0x0F0F }, b3w[2] = { 0x00FF, 0x00FF };
 	static const int x1[6] = { 16, 24, 56, 96, 60, 136 }, y1[3] = { 20, 100, 180 }, y3[2] = { 40, 170 }, y4[2] = { 30, 150 };
+	static const int y5[1] = { 148 };
 	static const int x4[8] = { 16, 24, 80, 80, 140, 190, 230, 270 };
 	u8 *mem, *pl;
 	u16 *cop, *c, *sp[8], *q, *s4 = 0;
 	int i, n, b;
+	ser = args && (args[0] == 'S' || args[0] == 's');
 	gfx = open_lib(exec, "graphics.library", 39);
 	dos = open_lib(exec, "dos.library", 36);
 	if (!gfx || !dos) return 20;
 	mem = alloc_mem(exec, MEMSZ, 0x10002);                                  /* MEMF_CHIP | MEMF_CLEAR */
 	if (!mem) return 20;
 	pl = mem; q = (u16 *)(pl + 4 * PLSZ); cop = (u16 *)(pl + 4 * PLSZ + 4 * 4096);
-	dos_delay(dos, 15 * 50);
+	dos_delay(dos, ser ? 50 : 15 * 50);
+	if (ser) CUST(0x032) = 368;
 	say("[sprtest] start\n");
 	oldview = *(void **)((u8 *)gfx + 34);                                   /* gb_ActiView */
 	load_view(gfx, 0);
@@ -208,9 +307,11 @@ __attribute__((section(".text.entry"))) int _start(void)
 	c = cop_wait(c, 0x2C + 160); *c++ = 0x104; *c++ = 0x0010;
 	cop_end(c);
 	CUST(0x098) = 0;
-	CUST(0x096) = 0x8220;                                                   /* DMAEN, SPREN */
+	CUST(0x096) = 0x83A0;                                                   /* DMAEN, BPLEN, COPEN, SPREN */
 	show(gfx, dos, cop, 1);
 	CUST(0x098) = 0x1082;
+	dos_delay(dos, 5);
+	(void)CUST(0x00E);
 	dos_delay(dos, 10);
 	say("[sprtest] phase 1 clxcon 1082 clxdat "); hx(CUST(0x00E), 4); say("\n");
 	CUST(0x098) = 0;
@@ -288,6 +389,20 @@ __attribute__((section(".text.entry"))) int _start(void)
 		show(gfx, dos, cop, 4);
 		dos_delay(dos, 150);
 	} else say("[sprtest] phase 4 skipped (no AGA)\n");
+
+	/* phase 5: moves within a line */
+	draw(pl, 1);
+	c = q;
+	sp[6] = c; c = spr_list(c, 1, 40, y5, 1, 16, sa, sb, 0);
+	*c = c[1] = 0;
+	for (i = 0; i < 8; i++) if (i != 6) sp[i] = c;
+	c = cop_head(cop, pl, 0x4200, 0, 0x0024, 0, 0x0011, sp);
+	*c++ = 0x0F0; *c++ = (u16)((u32)(pl + PLSZ) >> 16); *c++ = 0x0F2; *c++ = (u16)(u32)(pl + PLSZ);   /* plane 5: plane 2's zeros */
+	c = cop_col12(c);
+	c = l5_list(c);
+	cop_end(c);
+	show(gfx, dos, cop, 5);
+	dos_delay(dos, 150);
 
 	/* give the display back */
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */

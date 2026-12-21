@@ -215,8 +215,20 @@ table", at address 0 as on a 68000.
   the modes of an added monitor without DIPF_IS_GENLOCK marked not available, addmonitor.c db_avail).
 - A copper move shows on the line it is made on, for the whole line; one made less than 8 colour clocks (16 lores pixels)
   before the window's right edge, or after it, shows from the next line (cart/vecs.c cop_lines). Shadow of the Beast's sky
-  sets COLOR00 to $678 at HP $40 and to 0 at HP $D0 of each line, with the window's edge at $D8. Two values of one
-  register side by side on a line are not drawn (PLAN.md "Sprites and colours changed within a line").
+  sets COLOR00 to $678 at HP $40 and to 0 at HP $D0 of each line, with the window's edge at $D8. Two kinds of move show
+  from the pixel the beam is at instead (cart/vecs.c "Moves within a line"):
+  - SPRxPOS, SPRxCTL, SPRxDATA and SPRxDATB after the sprite's DMA slots: the sprite as it stood stays where its position
+    was met before the move (cart/sprite.c spr_cut), up to 23 such pieces a line. Battle Squadron's score panel is sprites
+    0 and 1 moved up to twelve times along each line.
+  - Colours, on a line with up to 8 colour moves from colour clock 56 on (the panel's three gradients in colour 17). A line
+    with more (copper chunky lists) keeps the last value of each; so do HAM lines, ECS super-hires, EHB's half colours and
+    a machine with chip RAM alone. In six games looked at in play (Battle Squadron, Shadow of the Beast, Turrican 2, Lotus
+    2, Lemmings, Xenon 2; 2026-12-21) only Battle Squadron changes a colour inside the window in a way that shows.
+  The beam's place comes from the copper's cycles beside the bitplane fetches (cop_at, cop_ix), measured in WinUAE 6.1.0;
+  bench/sprtest phase 5 checks it. All other registers have one value a line.
+- Shadow of the Beast's energy display is not cut by the port: its sprites start in line $2C (the heart) and $2D (the 12 and
+  the flasks), the first lines of the display (chip RAM dump in play, 2026-12-21). WinUAE shows no sprite on a line before
+  BPL1DAT is written there (drawing.cpp hstart_new, bpl1dat_enable_sprites), so lines above $2C would not show.
 - The copper's moves that act (cart/vecs.c ci_apply): the display model reads the list once a frame (copper_run) and
   keeps the moves to INTREQ, INTENA, DMACON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 256
   a frame (32 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
