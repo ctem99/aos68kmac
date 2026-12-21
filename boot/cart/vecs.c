@@ -235,7 +235,7 @@ static __attribute__((noinline, optimize("Os"))) void logf_(const char *f, ...)
 	__builtin_va_end(a);
 }
 #else
-#define logf_(...) ((void)0)
+static inline void logf_(const char *f, ...) { (void)f; }
 #endif
 static u32 be32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
 

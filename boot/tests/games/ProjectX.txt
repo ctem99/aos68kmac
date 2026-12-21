@@ -12,7 +12,8 @@ mark menu 8
 joy fire 300                                           # START GAME
 wait 10
 mark story 1
-wait 16
+until 90 diw 1c79/35c7                                 # the play screen, the story left by itself
+wait 4
 mark ready 8                                           # "GET READY PLAYER 1"
 joy fire 300
 wait 4
