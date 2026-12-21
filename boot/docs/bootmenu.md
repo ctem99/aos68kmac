@@ -274,6 +274,7 @@ read; the Mac adapts what it loaded, at every Mac startup.
   | needs an extension ROM file | the image is one half of a pair |
   | starts no extension at $F00000 | its cold start does not look there: the port's cartridge would never run |
   | exec.library n, 36 is the lowest supported | the cartridge calls exec functions of version 36 |
+  | did not come up at the last start; starts again and again | the file was started and its Kickstart stopped or restarted (below) |
   | no memory; not found on the boot disk; no room for it in the RAM | this machine or this boot disk |
 
 - The adaptation. Most of it the cartridge does at every start by what it finds in the Kickstart (cart/vecs.c vecs_early,
@@ -283,6 +284,14 @@ read; the Mac adapts what it loaded, at every Mac startup.
   follows the code from the vectors and RomTags, keeps the registers known to hold $DFF000 and takes the writes to registers
   that need no trap. `make kickfile-test` compares its result with the hand-read tables (tests/kickfile_test.py). What a
   rule does not find is not rewritten and goes through the MMU trap, slower and with the same effect.
+- Before that the module changes in the loaded image, by the instructions themselves and in any version, what an Amiga board or
+  a CPU's own MMU setup asks for and the Mac cannot give (kickfile.c Adapt): MOVEC writes to the MMU's registers, the
+  bus error handler for a 68030, the RAM sizing from $08000000 of the A3000 and A4000, the configuration of Zorro III boards, and the
+  modules of one board alone ("... bonus", a second SCSI controller's driver); the checksum is refitted.
+- A Kickstart that does not come up is started once only. Before a saved file is started the saved record is marked (drives.h
+  DRVF_TRY); the drives module clears the mark when the loaded Kickstart has come as far as the disks. A Mac startup that finds
+  the mark starts the built-in Kickstart with the message, and the one after it tries the file again. One that comes as far
+  and restarts, 4 starts less than 30 s apart, gives way to the built-in one the same way.
 - The change (KfSwap): the Kickstart's pages given to fast RAM are taken back, the image and its ROM data written, and
   exec restarted as by ColdReboot; the cartridge counts this start as the first on this Kickstart (vecs.c cart_state). A floppy
   image kept in RAM in one of those pages is dropped.

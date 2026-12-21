@@ -823,7 +823,8 @@ ULONG          *t;
 
 /* the Kickstart file of the record (kickfile/kickfile.c, a module of its own): started unless it runs already or did not
  * start before; then the message of the refusal, once. A mouse button held at the start keeps the Kickstart that runs,
- * so that the Early Startup Control opens whatever is chosen. The change does not return. */
+ * so that the Early Startup Control opens whatever is chosen. The change does not return. Two marks against a Kickstart that does
+ * not come up: DRVF_TRY of the saved record (kickfile.h kf_mark), and starts of the loaded one shortly after each other */
 static VOID Kickstart(VOID)
 {
 struct kf_state *st = KFSTATE;
@@ -831,11 +832,45 @@ const char      *name = kf_choice(DRVREC), *why;
 struct kf_req    rq;
 int            (*kf)(const struct bm_calls *, struct kf_req *);
 unsigned int     size;
-int              known = st->magic == KF_MAGIC;
+int              known = st->magic == KF_MAGIC, back = 0;
+unsigned int     r[6], now;
+ULONG           *b;
 
-    if (kf_same(name,known ? st->loaded : "") || (known && st->fail && st->shown && kf_same(name,st->failed)))
+    if (known && st->loaded[0])                 /* a file's Kickstart runs and has come as far as this */
+    {
+        if (b = AllocMem(512,MEMF_PUBLIC))
+        {
+            kf_mark(bmc,b,st->loaded,0);
+            FreeMem(b,512);
+        }
+        r[0] = r[1] = r[2] = r[4] = r[5] = 0; r[3] = (ULONG)"battclock.resource";
+        if (now = bmc->lvo_call((ULONG)SysBase,-498,r))             /* OpenResource */
+            now = bmc->lvo_call(now,-12,r);                         /* ReadBattClock */
+        st->tries = st->tries && (UWORD)((UWORD)now - st->time) < KF_QUICK ? st->tries + 1 : 1;
+        st->time  = (UWORD)now;
+        back      = st->tries >= KF_TRIES && kf_same(name,st->loaded);
+    }
+    else if (DRVREC->flags & DRVF_TRY)          /* the saved record as it was read at this Mac startup (Record) */
+    {
+        DRVREC->flags &= ~DRVF_TRY;
+        DRVREC->sum = drv_sum(DRVREC);
+        bmc->disk_io(1,HWINFO[23] - DRV_BLOCK,1,DRVREC);
+        if (!known && name[0])
+        {
+            memset(st,0,sizeof(*st));
+            st->magic = KF_MAGIC;
+            strcpy(st->failed,name);
+            strcpy(st->why,"did not come up at the last start");
+            st->fail = 1;
+            known = 1;
+            LOGF("[kick] Not started: %s (%s)\n",(ULONG)name,(ULONG)st->why);
+        }
+    }
+    if (back)
+        ;
+    else if (kf_same(name,known ? st->loaded : "") || (known && st->fail && st->shown && kf_same(name,st->failed)))
         return;
-    if (!(*(volatile UBYTE *)0xBFE001 & (1 << 6)))
+    if (!back && !(*(volatile UBYTE *)0xBFE001 & (1 << 6)))
         return;
     if (!(kf = (APTR)bmc->mod_load(BMOD_KICK,&size,&why)))
     {
@@ -843,9 +878,9 @@ int              known = st->magic == KF_MAGIC;
         return;
     }
     rq.name = name;
-    if (!known || !st->fail || !kf_same(name,st->failed))
+    if (back || !known || !st->fail || !kf_same(name,st->failed))
     {
-        rq.op = KF_START;
+        rq.op = back ? KF_BACK : KF_START;
         kf(bmc,&rq);
     }
     rq.op = KF_SHOW;

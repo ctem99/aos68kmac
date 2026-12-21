@@ -18,6 +18,8 @@
 #define DRVF_BOOT   1                       /* hdf flags: its bootable partition boots before the hard disk's */
 #define DRVF_WPROT  2                       /* write protected */
 #define DRVF_KICK   1                       /* record flags: a Kickstart file is chosen */
+#define DRVF_TRY    2                       /* the saved record alone: its Kickstart file was started and has not come as far as the
+                                             * drives module yet (kickfile/kickfile.h kf_mark) */
 #define DRV_KICK    32                      /* its name, at most 30 characters */
 struct drv_hdf {
 	unsigned char  kind, flags;             /* kind: 0 none, 3 on the AmigaDOS boot partition, 4 on the Mac's HFS boot partition (fdf.h) */

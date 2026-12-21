@@ -781,8 +781,9 @@ def t_kickfile(args, d):
     rom.key: the plain one selected in the Early Startup Control (after a damaged one, refused there with its reason),
     Save, Boot: the same lines, the Workbench; a ColdReboot (C:reboot) keeps it, read from no disk again; the next Mac
     startup starts it from the saved choice. The encrypted one from a saved choice: the same lines, the Workbench. A
-    damaged file, a Kickstart linked for another address and a missing file: the built-in Kickstart with the alert
-    naming file and reason, the Workbench, no second start."""
+    damaged file, a Kickstart linked for another address, a missing file and one whose last start left the mark of a Kickstart that
+    did not come up (drives.h DRVF_TRY): the built-in Kickstart with the alert naming file and reason, the Workbench, no
+    second start; the mark is gone after it, and after a start that came up."""
     sys.path.insert(1, BOOT)
     import kickstarts
     here = PIN.sha256(os.path.join(BOOT, 'cart', 'ks.rom'))
@@ -865,13 +866,15 @@ def t_kickfile(args, d):
         loaded(q, plain, 0, 'the saved choice')
         time.sleep(5)
         no_bad(q)
+    check(saved_drives_record(img)[13] == 1, 'Not cleared: the mark of a start (DRVF_TRY) after the Workbench')
     put_drives_record(img, drives_record(kick=names[crypt]))
     with Q.Qemu('kickfile-key', os.path.join(d, 'key'), scsi(0, img, snapshot=False) + scsi(1, quiet)) as q:
         loaded(q, crypt, 0, 'encrypted, the saved choice')
         time.sleep(5)
         no_bad(q)
-    for name, why in (('broken.rom', 'damaged: checksum'), ('linked.rom', 'linked for $002000d2'), ('missing.rom', 'not in Devs/Kickstarts')):
-        put_drives_record(img, drives_record(kick=name))
+    for name, why in (('broken.rom', 'damaged: checksum'), ('linked.rom', 'linked for $002000D2'), ('missing.rom', 'not in Devs/Kickstarts'),
+                      (names[plain], 'did not come up at the last start')):
+        put_drives_record(img, drives_record(kick=name, tried=name == names[plain]))
         with Q.Qemu('kickfile-' + name, os.path.join(d, name), scsi(0, img, snapshot=False) + scsi(1, quiet)) as q:
             m = q.wait_log(r'\[kick\] Not started: %s \(%s\)\n' % (re.escape(name), re.escape(why)), 120)
             check(m, 'Not refused: %s (%s)' % (name, why))
@@ -883,11 +886,12 @@ def t_kickfile(args, d):
                 except Fail as e: got = str(e)
             check(got == lines, 'Not shown: the message for %s (%r)' % (name, got))
             check(q.wait_log(r'SetSwitch on', 150, start=m.end()), 'Not reached: Workbench after the refusal of ' + name)
+            check(saved_drives_record(img)[13] == 1, 'Not cleared: the mark (DRVF_TRY) after the refusal of ' + name)
             check('boot #02' not in q.log(), 'Started again: the built-in Kickstart after the refusal of ' + name)
             time.sleep(5)
             no_bad(q)
     os.remove(img); os.remove(quiet)
-    return '%s (menu, Save, Boot, ColdReboot, Mac startup) and %s (encrypted) from Devs/Kickstarts changed as built in (%s; %s); damaged, linked elsewhere, missing: the alert, the built-in one' % (
+    return '%s (menu, Save, Boot, ColdReboot, Mac startup) and %s (encrypted) from Devs/Kickstarts changed as built in (%s; %s); damaged, linked elsewhere, missing, not come up before: the alert, the built-in one' % (
         names[plain], names[crypt], *(want[k][-1].split('sites: ')[-1] + ' Line-A sites' for k in others))
 
 
@@ -4980,14 +4984,15 @@ def ffs_key(img, path):
     return blk
 
 
-def drives_record(hdfs=(), sys_kind=0, sys_path='', kick=''):
+def drives_record(hdfs=(), sys_kind=0, sys_path='', kick='', tried=False):
     """a drives record (drives.h): hdfs = (kind, flags, key, size, name, drawer) per disk; kind 3 the AmigaDOS
-    boot partition, 4 the HFS boot partition; flags 1 Boot Device, 2 Write Protected; kick: the Kickstart file's name"""
+    boot partition, 4 the HFS boot partition; flags 1 Boot Device, 2 Write Protected; kick: the Kickstart file's name,
+    tried: marked as started and not come up (DRVF_TRY)"""
     r = bytearray(512)
     struct.pack_into('>II', r, 0, 0x44525653, 1)
     r[12] = sys_kind
     if kick:
-        r[13] = 1
+        r[13] = 3 if tried else 1
         r[380:380 + len(kick)] = kick.encode('latin-1')
     p = sys_path.encode('latin-1')
     r[14:14 + len(p)] = p
@@ -5005,6 +5010,13 @@ def put_drives_record(img, rec, n=0):
     start, count = apm_partition(img, b'AOS31_Payload')
     with open(img, 'r+b') as f:
         f.seek((start + count - 12 - n) * 512); f.write(rec)
+
+
+def saved_drives_record(img):
+    """the saved drives record of a boot image, 512 bytes"""
+    start, count = apm_partition(img, b'AOS31_Payload')
+    with open(img, 'rb') as f:
+        f.seek((start + count - 12) * 512); return f.read(512)
 
 
 def hfs_edit(img, d, cmds):

@@ -70,6 +70,7 @@ static struct kf_req         *rq;
 #define MSG_EXEC    "exec.library %ld, %ld is the lowest supported"
 #define MSG_DISK    "not found on the boot disk"
 #define MSG_LAYOUT  "no room for it in the RAM"
+#define MSG_LOOP    "starts again and again"
 #define MSG_ALERT1  "Not started: Kickstart file %s"
 #define MSG_ALERT2  "(%s)"
 #define MSG_ALERT3  "The built-in Kickstart is in use."
@@ -457,6 +458,77 @@ u32 a, p, i, loc;
     }
 }
 
+/* What an image does to an Amiga board or to a CPU's MMU and the Mac cannot take, made to do nothing, by the instructions and in
+ * any version; the checksum refitted. The cartridge knows the first four by their exact words too (cart/vecs.c
+ * patch_ttregs, patch_a4000) and takes what is written here as already done, the same words at the same places.
+ * 0 "movec Dn/An,TC/ITT0/ITT1/DTT0/DTT1/URP/SRP" (4E7B, control register $003-$007, $806, $807): 2 NOPs. The MMU is the
+ *   cartridge's; exec's TypeOfCPU and its reset code write these on a 68040.
+ * 1 "move.l #$F8xxxx,$8.w" in the cold start: a bus error handler for the 68030's frame; bra.s over it.
+ * 2 "movea.l #$08000000,a0" with "move.b #$80,$DE0000" after it: the RAM sizing of an A3000 or A4000 in expansion.library's
+ *   diag init; bra.w behind the move.
+ * 3 "lea $FF000000,a0; jsr -66(a6)": the configuration of Zorro III boards; Zorro II's $E80000 instead.
+ * 4 RomTags for the hardware of one Amiga board that cart/kshidden.h does not name: "... bonus" (its memory and bus controllers),
+ *   "... scsi.device" (a second SCSI controller beside scsi.device): RT_MATCHWORD cleared. */
+static int Ends(const UBYTE *b, u32 p, const char *end)     /* the name at image address p: ends so, with something before it */
+{
+u32 i, n = strlen(end), l;
+
+    for (l = 0; p + l < 0x80000 && l < 40 && b[p + l]; l++) ;
+    while (l && (b[p + l - 1] == 13 || b[p + l - 1] == 10 || b[p + l - 1] == ' '))
+        l--;
+    if (l <= n || (b[p] == 'A' && b[p + 1] == '4' && l == 11))      /* "A4000 bonus": the cartridge's own (cart/kshidden.h) */
+        return 0;
+    for (i = 0; i < n && (b[p + l - n + i] | 0x20) == (end[i] | 0x20); i++) ;
+    return i == n;
+}
+static VOID Adapt(UBYTE *b)
+{
+u16 *w = (u16 *)b, c;
+u32  i, j, n[5] = { 0, 0, 0, 0, 0 };
+
+    for (i = 0; i < 0x40000 - 0x100; i++)
+    {
+        c = w[i + 1] & 0xFFF;
+        if (w[i] == 0x4E7B && ((c >= 3 && c <= 7) || c == 0x806 || c == 0x807))
+        {
+            w[i] = w[i + 1] = 0x4E71;
+            n[0]++;
+        }
+        else if (i < 0x800 && w[i] == 0x21FC && (w[i + 1] & 0xFFF8) == 0x00F8 && w[i + 3] == 8)
+        {
+            w[i] = 0x6006;
+            n[1]++;
+        }
+        else if (w[i] == 0x207C && w[i + 1] == 0x0800 && !w[i + 2])
+        {
+            for (j = i + 3; j < i + 0x60 && !(w[j] == 0x13FC && w[j + 1] == 0x80 && w[j + 2] == 0xDE && !w[j + 3]); j++) ;
+            if (j < i + 0x60)
+            {
+                w[i] = 0x6000;
+                w[i + 1] = (u16)(2 * (j + 4 - i) - 2);
+                n[2]++;
+                i = j + 3;
+            }
+        }
+        else if (w[i] == 0x41F9 && w[i + 1] == 0xFF00 && !w[i + 2] && w[i + 3] == 0x4EAE && w[i + 4] == 0xFFBE)
+        {
+            w[i + 1] = 0x00E8;
+            n[3]++;
+        }
+        else if (w[i] == RTC_MATCHWORD && L((UBYTE *)(w + i + 1),0) == 0xF80000 + 2 * i &&
+                 (j = L((UBYTE *)(w + i + 7),0) - 0xF80000) < 0x80000 && (Ends(b,j,"bonus") || Ends(b,j,"scsi.device")))
+        {
+            LOGF("[kick] switched off: ROM module at $%08lx, %s\n",0xF80000 + 2 * i,(ULONG)b + j);
+            w[i] = 0;
+            n[4]++;
+        }
+    }
+    ((u32 *)(b + 0x7FFE8))[0] = 0;
+    ((u32 *)(b + 0x7FFE8))[0] = ~Sum(b,0x80000);
+    LOGF("[kick] adapted: %ld MMU register writes, %ld bus error vectors, %ld RAM sizings, %ld Zorro III configurations, %ld board modules\n",
+         n[0],n[1],n[2],n[3],n[4]);
+}
+
 /* the ROM data of the image (cart/vecs.c struct ks_data), n bytes at ksd: 0: done */
 static int RomData(const UBYTE *b, u32 n)
 {
@@ -604,7 +676,7 @@ u32          n = ((volatile u32 *)KSD_SLOT)[1] - *(volatile u32 *)KSD_SLOT;
     if (name[0] ? FileImage(name,&im) : BuiltIn(&im,n))
         return;
     bmc->fdf_done();
-    if (n <= sizeof(ksd) && !(name[0] && RomData(im.buf,n)) && !Layout())
+    if (n <= sizeof(ksd) && !(name[0] && (Adapt(im.buf),RomData(im.buf,n))) && !Layout())
     {
         /* this module, the image and exec's supervisor stack must not lie where the new Kickstart goes */
         if (InBlock((u32)kf_main,(u32)bm_mod_end - (u32)kf_main) || InBlock((u32)im.buf,0x80000) ||
@@ -615,15 +687,18 @@ u32          n = ((volatile u32 *)KSD_SLOT)[1] - *(volatile u32 *)KSD_SLOT;
             CopyMem(State(),&sw.st,sizeof(sw.st));
             if (!sw.st.loaded[0])                       /* the built-in one runs */
             {
-                sw.st.ver = *(volatile u16 *)(MM_KS + 12);
+                sw.st.ver = (UBYTE)*(volatile u16 *)(MM_KS + 12);
                 sw.st.rev = *(volatile u16 *)(MM_KS + 14);
             }
-            memset(sw.st.loaded,0,DRV_KICK);
+            memset(sw.st.loaded,0,KF_NAME);
+            sw.st.tries = 0;
             strcpy(sw.st.loaded,name);
             sw.img = (const u32 *)im.buf;
             sw.ksd = (u32)ksd;
             sw.n   = n;
             LOGF("[kick] Kickstart %ld.%ld (%s): in place, restart\n",(ULONG)W(im.buf + 12),(ULONG)W(im.buf + 14),(ULONG)(name[0] ? name : "built-in"));
+            if (name[0])
+                kf_mark(bmc,blk,name,1);
             KfSuper();
         }
     }
@@ -744,15 +819,20 @@ int              r = 0;
             else
                 Drop(&im);
             break;
+        case KF_BACK:
+            st = State();
+            Why(MSG_LOOP);
+            goto refused;
         case KF_START:
             st = State();
             st->fail = 0;
             Start(q->name);
+        refused:
             r = -1;
             LOGF("[kick] Not started: %s (%s)\n",(ULONG)(q->name[0] ? q->name : "the built-in Kickstart"),(ULONG)q->why);
             if (q->name[0])
             {
-                memset(st->failed,0,DRV_KICK);
+                memset(st->failed,0,KF_NAME);
                 strcpy(st->failed,q->name);
                 strcpy(st->why,q->why);
                 st->fail  = 1;
