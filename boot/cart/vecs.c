@@ -234,6 +234,8 @@ static __attribute__((noinline, optimize("Os"))) void logf_(const char *f, ...)
 	while ((b[0] = *f++)) if (b[0] <= 8) hex(__builtin_va_arg(a, u32), b[0]); else puts_(b);
 	__builtin_va_end(a);
 }
+#else
+#define logf_(...) ((void)0)
 #endif
 static u32 be32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
 
