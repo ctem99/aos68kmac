@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """check_sprtest.py ppm phase [clxdat ...]: compares a qemu screendump (PPM, 640x480, 8-bit Mac mode,
-AGA build: exact colours) of bench/sprtest phase 1-4 with the expected colour of every display pixel
+AGA build: exact colours) of bench/sprtest phase 1-5 with the expected colour of every display pixel
 (lores 320x256 shown 2x wide, 256 -> 480 lines), and the CLXDAT values the program printed with the
-expected ones (phase 1: CLXCON 0 and $1082; phases 2-4: CLXCON 0). Prints the mismatch count and the
+expected ones (phase 1: CLXCON 0 and $1082; the others: CLXCON 0). Prints the mismatch count and the
 first examples; exit status 1 on a mismatch.
 
 The model follows the rules of the Amiga Hardware Reference Manual ("Sprite Hardware", "Interactions
 Among Playfields and Sprites", "Collision Detection", "Dual-Playfield Mode") and the AGA additions
 (BPLCON4 ESPRM/OSPRM, FMODE sprite width): it is written apart from cart/sprite.c on purpose. Sprite
-positions are display pixels: the program writes HSTART $80 + x (HRM "Horizontal Position")."""
+positions are display pixels: the program writes HSTART $80 + x (HRM "Horizontal Position").
+Phase 5 (moves within a line) is worked out pixel by pixel from its copper list: the copper's cycles
+(beam5), then Denise's counter, comparators and shift registers (frame5), as WinUAE has them
+(bench/sprtest_winuae.py: every pixel)."""
 import sys
 
 S16 = ([0xF0F0], [0x0FF0])
@@ -19,6 +22,7 @@ def col12(n):
 
 
 def rgb(ph, i):
+    if ph == 5: return (((i >> 8) & 15) * 17, ((i >> 4) & 15) * 17, (i & 15) * 17)
     if ph == 4:
         return (i, 255 - i, (i * 7) & 255)
     c = col12(i)
@@ -60,6 +64,133 @@ def sprites(ph):
     return L, att
 
 
+def copper5():
+    """bench/sprtest.c l5_list: ('w', y, hp) or (register, value)"""
+    c = []
+    m = lambda r, v: c.append((r, v & 0xFFFF))
+    w = lambda y, hp: c.append(('w', 0x2C + y, hp & 0xFE))
+
+    def line(y, pos, datb):
+        w(y, 0x34 if datb else 0x30)
+        m(0x1A2, 0xF00 | y)
+        if not datb: m(0x146, 0); m(0x14E, 0)
+        for i, p in enumerate(pos):
+            r = 0x140 + 8 * (i & 1)
+            if i in ((4, 6) if datb else (8,)): m(0x1A2, (0x0F0 if i == 6 else 0x00F) | y << 8)
+            if datb: m(r + 6, 0x0FF0 >> (i & 3))
+            m(r + 4, 0x9009 ^ (i * 0x0450) ^ (y << 5))
+            m(r, p)
+
+    def off(y): w(y, 6); m(0x142, 0); m(0x14A, 0)
+    p12 = (0x50, 0x58, 0x60, 0x68, 0x80, 0x88, 0x90, 0x98, 0xAE, 0xB6, 0xBE, 0xC6)
+    w(4, 6); m(0x100, 0x5200)
+    for y in range(8, 16): line(y, (0x54, 0x5D, 0x65, 0x88, 0x90, 0xB2, 0xBB, 0xC3), True)
+    off(16)
+    for y in range(20, 28): line(y, p12, False)
+    off(28); m(0x100, 0x4200)
+    for y in range(32, 40): line(y, p12, False)
+    off(40)
+    y = 44
+    for k in range(4):
+        for odd in range(2):
+            for i in range(6):
+                w(y, 6)
+                m(0x152, odd); m(0x156, 0); m(0x154, 0xFFFF); m(0x150, 0x60)
+                if k == 2: m(0x152, odd)
+                w(y, 0x56 + 2 * i)
+                m(*((0x154, 0xF0F0), (0x150, 0xA0), (0x154, 0xF0F0), (0x152, odd))[k])
+                w(y, 0xC0)
+                m(0x152, 0)
+                y += 1
+    for y in range(96, 104):
+        w(y, 6)
+        m(0x15A, 0); m(0x15E, 0xFFFF); m(0x15C, 0xFFFF); m(0x158, 0x60)
+        w(y, 0x5E)
+        m(0x15C, 0xF0F0); m(0x158, 0x66)
+    w(104, 6); m(0x15A, 0)
+    for y in range(108, 132):
+        w(y, 6); m(0x18A, col12(5)); m(0x180, col12(0))
+        w(y, 0x40 + 2 * (y & 31)); m(0x18A, 0xFF0); m(0x180, 0x0FF)
+        w(y, 0x90 + (y & 7)); m(0x18A, 0xF0F)
+    w(132, 6); m(0x18A, col12(5)); m(0x180, col12(0))
+    for y in range(136, 144):
+        w(y, 0x50 + 2 * (y & 7)); m(0x18A, 0xFF0); w(y, 6); m(0x18A, 0xF0F); w(y, 6); w(y, 6); m(0x18A, col12(5))
+    for y in range(148, 164):
+        w(y, 0x60); m(0x170, 0xA4 + y - 148)
+        w(y, 0xB4); m(0x170, 0x54)
+    for y in range(168, 176):
+        w(y, 6); m(0x142, 0); m(0x146, 0x0FF0); m(0x144, 0xF0F0); m(0x140, 0xD0)
+        w(y, 0x38)
+        for i in range(24): m(0x140, 0x3C + 4 * i)
+    w(176, 6); m(0x142, 0)
+    return c
+
+
+def beam5():
+    """the list's moves as (line, colour clock of the second word's read, register, value): the copper reads a word in each
+    even colour clock that no bitplane fetch has (lores, DDF $38-$D0: 20 blocks of 8 clocks from $38, plane 5 in the 7th);
+    a WAIT takes two more such clocks, the second at the earliest two before the position it waits for"""
+    out, line, clk, planes = [], 0x2C, 0, 4
+
+    def word():
+        nonlocal line, clk
+        while True:
+            if clk >= 226: line += 1; clk = 0
+            at, clk = clk, clk + 2
+            if not (planes == 5 and 0x38 <= at < 0x38 + 160 and (at - 0x38) & 7 == 6): return at
+    for i in copper5():
+        word()
+        at = word()
+        if i[0] != 'w':
+            out.append((line, at) + i)
+            if i[0] == 0x100: planes = i[1] >> 12
+            continue
+        word()
+        if line < i[1]: line, clk = i[1], max(0, i[2] - 2)
+        elif clk < i[2] - 2: clk = i[2] - 2
+        word()
+    return out
+
+
+def frame5():
+    """the 12-bit colour of every display pixel. Denise's counter h is twice the colour clock of a register write; a colour
+    shows from the pixel h; a sprite is compared at every h with the data written before h and the position, control and
+    arming written before h - 1, and its first pixel is h + 1; the display window starts at h $81"""
+    ev = {}
+    for l, at, r, v in beam5(): ev.setdefault(l, []).append((2 * at, r, v))
+    pal, img = [col12(n) for n in range(32)], []
+    pos, ctl, arm, dat = [0] * 8, [0] * 8, [False] * 8, [[0, 0] for _ in range(8)]
+    for y in range(256):
+        q = [(h, 0, r, v) for h, r, v in ev.get(0x2C + y, []) if r >= 0x180]
+        for h, r, v in ev.get(0x2C + y, []):
+            if 0x140 <= r < 0x180:
+                if r & 4: q.append((h + 1, 1, r, v))
+                if r & 6 != 6: q.append((h + 2, 2, r, v))
+        q.sort(key=lambda e: e[0])
+        if y == 148: pos[6], ctl[6], arm[6], dat[6] = 0x54, 0, True, [S16[0][0], S16[1][0]]    # DMA
+        if y == 164: arm[6] = False
+        sh, row = [[0, 0] for _ in range(8)], []
+        for h in range(2, 0x81 + 320):
+            while q and q[0][0] <= h:
+                _, w, r, v = q.pop(0)
+                n = (r >> 3) & 7
+                if w == 0: pal[(r - 0x180) >> 1] = v
+                elif w == 1: dat[n][(r >> 1) & 1] = v
+                elif r & 4: arm[n] = True
+                elif r & 2: ctl[n] = v; arm[n] = False
+                else: pos[n] = v & 0xFF
+            c = pf(1, h - 0x81, y) if h >= 0x81 else 0
+            for n in range(7, -1, -1):
+                v = sh[n][0] >> 15 | (sh[n][1] >> 15) << 1
+                if v: c = 16 + 4 * (n >> 1) + v
+                sh[n] = [(b << 1) & 0xFFFF for b in sh[n]]
+                if arm[n] and h == pos[n] << 1 | ctl[n] & 1: sh[n] = list(dat[n])
+            if h >= 0x81: row.append(pal[c])
+        for _, w, r, v in q: assert False, 'a move behind the window: line %d' % y
+        img.append(row)
+    return img
+
+
 def con2(ph, y):
     if ph == 1:
         return 0x0024 if y < 80 else 0x0000 if y < 160 else 0x0010
@@ -70,6 +201,7 @@ def con2(ph, y):
 
 def frame(ph, clxcon=0):
     """expected colour register of every display pixel (256 rows of 320) and CLXDAT"""
+    if ph == 5: return frame5(), 0x8001 | 1 << 5 | 1 << 1 | 1 << 6 | 1 << 2 | 1 << 8 | 1 << 4
     L, att = sprites(ph)
     eb, ob = (128, 192) if ph == 4 else (16, 16)
     dpf = ph == 3
