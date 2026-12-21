@@ -18,6 +18,7 @@ AUTHOPEN = '/usr/libexec/authopen'                 # authopen(1): the system's d
 ONLY = 'AOSMAC_DRIVES_ONLY'                        # environment: a folder; only mounted images whose files lie in it are offered (tests)
 WHOLE = re.compile(r'(?:/dev/)?r?(disk\d+)(?:s\d+)*\Z')
 IMAGE_BUS = 'Disk Image'
+ANSWER_S = 300                                     # diskutil takes minutes while macOS attends to other disks
 
 
 def whole(dev):
@@ -204,8 +205,8 @@ def again(m, was, files=(), write=True):
 # ---- the disks of this computer
 def said(*cmd):
     """the property list that a command of the system writes"""
-    try: r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as e: raise Refused('Not read: the disks of this computer (%s: %s)' % (cmd[0], getattr(e, 'strerror', None) or 'no answer in 60 s'))
+    try: r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=ANSWER_S)
+    except (OSError, subprocess.TimeoutExpired) as e: raise Refused('Not read: the disks of this computer (%s: %s)' % (cmd[0], getattr(e, 'strerror', None) or 'no answer in %d s' % ANSWER_S))
     if r.returncode: raise Refused('Not read: the disks of this computer (%s, exit %d)' % (' '.join(cmd[:2]), r.returncode))
     try: return plistlib.loads(r.stdout) if r.stdout.strip() else {}
     except (plistlib.InvalidFileException, ValueError): raise Refused('Not read: the disks of this computer (%s: no property list)' % ' '.join(cmd[:2]))
