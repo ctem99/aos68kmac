@@ -159,9 +159,9 @@ def write_drive(out, mac, first, parts, volumes, drive, blocks=None):
     with open(out, 'wb') as f:
         f.write(img)
         at = first
-        for p, v in zip(parts, volumes):
+        for p, v in zip(parts, volumes):               # None: a partition without a volume, its blocks zero
             f.seek(at * MB * B)
-            copy_sparse(v, f)
+            if v: copy_sparse(v, f)
             at += p.mb
         f.truncate((at if blocks else drive) * MB * B)
 

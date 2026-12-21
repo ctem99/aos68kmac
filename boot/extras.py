@@ -41,13 +41,20 @@ def script(*path):
     return m
 
 
+class Files(dict):
+    """the files a Recorder keeps, by path; called, as amivol.Volume.files is: the paths of the template too"""
+
+    def __init__(self, template): super().__init__(); self.template = template
+    def __call__(self): return list(dict.fromkeys([*self.template.files(), *self]))
+
+
 class Recorder:
     """amivol.Volume's methods over a template volume that is only read; keeps what an install() writes. there: files
     that the install() is to find besides the template's"""
 
     def __init__(self, template, there=()):
         self.template, self.there, self.image = template, {p.lower() for p in there}, 'the extras'
-        self.files, self.dirs, self.bits, self.used = {}, [], {}, []
+        self.files, self.dirs, self.bits, self.used = Files(template), [], {}, []
 
     def _key(self, path):
         return next((p for p in self.files if p.lower() == path.lower()), None)
@@ -181,15 +188,21 @@ class Row:
     def __init__(self, key, title, text, install, lines, group, place, level, net):
         self.key, self.title, self.text, self.install, self.lines, self.group, self.place, self.level, self.net = key, title, text, install, lines, group, place, level, net
 
-    def drawer(self, template, newer=False):
-        """({path below Extras/<key>: (data, protection bits)} without the file Extra, the empty drawers, KB on an FFS volume); newer: the template may have a class
-        that stays in the place of the extra's"""
+    def kb(self, vol):
+        """the KB that the extra takes on the open volume, which is not changed; amivol.VolError when it cannot be installed there"""
+        v = Recorder(vol)
+        v.image = vol.image
+        with contextlib.redirect_stdout(io.StringIO()): self.install(v)
+        return (sum((len(d) + 511) // 512 + 1 for d in v.files.values()) + 1) // 2
+
+    def drawer(self, template):
+        """({path below Extras/<key>: (data, protection bits)} without the file Extra, the empty drawers, KB on an FFS volume)"""
         v, key, out = Recorder(template, ['L/MacFileSystem']), self.key, {}
         with contextlib.redirect_stdout(io.StringIO()): self.install(v)
         made, spare = set(), {}
         for l in self.lines:
             if l[0] == 'Take': made.add(l[1]); spare[l[3].rsplit('/', 1)[-1]] = template.read(l[3])
-            elif l[0] == 'Version' and not (newer and l[1] not in v.files):
+            elif l[0] == 'Version':
                 made |= {l[1], l[1] + '.old'}
                 spare[l[1].rsplit('/', 1)[-1]] = v.files[l[1]]
             elif l[0] in ('Line', 'Block'): made.add('S/User-Startup')

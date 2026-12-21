@@ -320,20 +320,23 @@ mkdisk.py makes the hard drive that the installer makes, without its run on the 
 (../aosmac/README.md "Hard drives").
 
     <venv>/python -I mkdisk.py --to <image or drawer> --size 2048 --ks <rom> --p96 <drawer> \
-        --wb31 <volume image> --os39retail <volume image> --partitions wb31,os39retail,work,mac \
+        --volume <volume image> --volume <volume image> --work --mac \
         --sizes 300,400,,100 --names=Workbench/Second --extras RECOMMENDED/ALL --start 2
 
-- `--partitions`: in the order of their numbers, any number: the releases of mkcd.py SYSTEMS, `work`, `mac`; `none` for a hard drive without partitions. Left
-  out: the first release given and Work; without a release Work alone.
+- The partitions stand in the order of their numbers, any number: `--volume` a volume image (FFS or OFS), copied file by file, `--work` an empty AmigaDOS
+  volume, `--mac` an empty HFS volume, `--unformatted` a partition without a volume. `--none`: no partition. None of these: Work alone.
+- What a volume image holds is read from it: name, blocks in use, version.library, whether it has a startup (S/Startup-Sequence). None is refused
+  for its release. Links are not copied; the line that says what the image holds names them.
 - `--sizes`, `--names`: an empty place has the installer's proposal ("Sizes" above; layout.py has the rules once for both tools of the host).
-- `--extras`: names of extras.py, ALL, RECOMMENDED or NONE; one list for all Workbench partitions or one for each, divided by "/". The
-  essential ones are always installed, and one that needs another brings it.
-- `--start`: the boot partition, which lies first on the drive.
+- `--extras`: names of extras.py, ALL, RECOMMENDED or NONE; one list for all volumes that have a startup or one for each, divided by "/". The
+  essential ones are always installed, and one that needs another brings it. What is on a volume already (the extra's Mark), what its S:User-Startup starts
+  (Unless) and what an extra needs of it is looked up in its files; a file for which another of the volumes given has one is taken from there.
+- `--start`: the boot partition, a volume image, which lies first on the drive; default: the first volume with a startup.
 - `--disk <disk> --identifier <identifier>` in place of `--to` and `--size`: the attached hard drive; blockcopy.py `--list` shows both.
 - The extras are put on by their host scripts (extras.py rows), the volumes copied file by file into partitions of their size (amivol.py repack), Work and Mac
   volumes made empty (amivol.py empty, hfswrite.py), and the mount entries of the Mac volumes take writes where the drive has a Mac partition.
 
-The result equals the installer's in its first block, its partition map, its Mac part, and in each partition's files, contents, protection bits, drawers and
+The result equals the installer's in its first block, its partition map (a volume's title there is its name, the installer's that of the CD), its Mac part, and in each partition's files, contents, protection bits, drawers and
 name (test gui). It differs in the dates that the Mac's clock gives and in the places of the files. On a drive with Mac volumes only there is no boot part, as with the installer.
 
 ### OS 3.9
