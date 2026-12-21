@@ -1,11 +1,8 @@
 /* aosmac68k: Kickstart modules switched off, and the framework for Mac-native replacements of hardware-dependent ones.
  *
  * romdev_patch() runs at cold start from vecs_early(), after Kickstart was copied to RAM and before exec scans for
- * RomTags: it clears RT_MATCHWORD of every Kickstart RomTag named in hidden[], so exec does not see the module. Two
- * kinds: a module the cartridge replaces, whose replacement lives in cart/devices/ (or the directory named) with its
- * own RomTag (romtags.S) under the SAME name; and a module for hardware a Mac does not have, which nothing replaces
- * (opening it fails as on an Amiga without that hardware). To switch off another module: add its name here; to replace
- * one, also a RomTag + code. tests/kssites.py reads the names here and leaves out the write sites inside these modules.
+ * RomTags: it clears RT_MATCHWORD of every Kickstart RomTag named in ks_hidden[] (../kshidden.h), so exec does not see
+ * the module.
  *
  * pages (0: none, the AROS ROM and every later start): the bits of the 4 KB pages of $F80000-$FFFFFF (bit i of
  * pages[i / 32]: $F80000 + 4 KB * i) that lie wholly inside a hidden module, from its RomTag to its rt_EndSkip, when its
@@ -15,24 +12,7 @@
  * Sources: exec/resident.h (struct Resident: rt_MatchWord $4AFC, rt_MatchTag +2, rt_EndSkip +6, rt_Name +14,
  * rt_Init +22). */
 #include "devs.h"
-
-static const char *const hidden[] = {
-	/* replaced by the cartridge */
-	"battclock.resource",       /* battclock.c: Macintosh RTC instead of the $DC0000 clock chip */
-	"audio.device",             /* audio.c: native audio.device on the Mac sound chip (ASC/EASC) */
-	"bootmenu",                 /* cart/bootmenu/: the Early Startup Control with the port's own pages */
-	"trackdisk.device",         /* cart/floppy/: DF0:-DF3: on ADF images in RAM, no floppy hardware */
-	/* no such hardware on a Mac; nothing of the port opens them */
-	"scsi.device",              /* the A600/A1200/A4000 IDE (Gayle) driver; disks: macscsi.device (cart/scsi.c) */
-	"card.resource",            /* PCMCIA (Gayle) */
-	"carddisk.device",          /* PCMCIA memory cards, through card.resource */
-	"A4000 bonus",              /* 40.068 A4000: Ramsey's page and burst mode ($DE0003, $DE0043), set from code copied to
-	                             * chip RAM that reads and writes $07F7FFF0-$07F7FFFF */
-	/* serial.device and parallel.device are disk modules in 3.1 (DEVS:): the cartridge residents of
-	 * the same name are simply found first. Not replaced, fine on the virtual chips or absent
-	 * hardware: see the report/README list. */
-	0
-};
+#include "../kshidden.h"
 
 #define KS_BASE 0x00F80000u
 #define KS_SIZE 0x00080000u
@@ -55,10 +35,10 @@ COLD void romdev_patch(u32 *pages)    /* the caller (vecs_early) flushes the cac
 				if (init - KS_BASE < KS_SIZE) PG(init) &= ~BIT(init);
 				continue;
 			}
-			for (k = 0; hidden[k] && !streq(hidden[k], (const char *)L(14)); k++) ;
-			if (!hidden[k]) continue;
+			for (k = 0; ks_hidden[k] && !streq(ks_hidden[k], (const char *)L(14)); k++) ;
+			if (!ks_hidden[k]) continue;
 			*(volatile u16 *)a = 0;      /* no RT_MATCHWORD: exec does not see this module */
-			puts_("[dev] ROM "); puts_(hidden[k]); puts_(" at "); hex(a, 6); puts_(" switched off\n");
+			puts_("[dev] ROM "); puts_(ks_hidden[k]); puts_(" at "); hex(a, 6); puts_(" switched off\n");
 			if (pages && init >= a && init < end && end - KS_BASE <= KS_SIZE)
 				for (p = (a + 0xFFF) & ~0xFFFu; p + 0x1000 <= end; p += 0x1000) PG(p) |= BIT(p);
 		}
