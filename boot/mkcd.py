@@ -43,7 +43,7 @@ Usage (amitools: the venv python; a release build first: make RELEASE=1 cdparts,
                     [--keep] [--autorun ARGS]
 Exit status 0: image written; 1: a file missing or not accepted (one line, LANGUAGE.md LR-06); 2: a usage error.
 Python: build_cd(out, build, ks, systems, work, adfs=..., images={...}) returns the layout (mkcd.Layout). What the window
-(../aosmac/aosmac_gui.py) asks before a build: kickstart, workbench_adfs, system, picasso96, archives, size, target; after it: use."""
+(../aosmac/aosmac68k.py) asks before a build: kickstart, workbench_adfs, system, picasso96, archives, size, target; after it: use."""
 import argparse, hashlib, os, shutil, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))

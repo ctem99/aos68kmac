@@ -12,8 +12,20 @@ pieces:
         [CD_OS39_RETAIL=<volume image>] [CD_ADVSP=<volume image>] [CD_OS39=<volume image>]
     # = <venv>/python -I mkcd.py --build out/release --out out/release/Install.iso --adfs ... --scan
 
-Python callers (the host tool): `mkcd.build_cd(out, build, ks, systems, work, adfs=..., images={...},
-installer=...)` returns the layout; `mkcd.repack()` makes a volume of a system's used size.
+`make RELEASE=1 cdparts` makes the compiled parts alone; `mkcd.py --make-parts` runs it first. The window
+../aosmac/aosmac68k.py builds the CD without a command line (../aosmac/README.md "aosmac68k, the window").
+
+- `--out`: the image, or a drawer for "CD3 AmigaOS Install.iso" (on a BlueSCSI card CD and the SCSI ID begin the name of a CD image, 64 characters at
+  most: bluescsi.com/docs/Usage, 2026-12-21).
+- `--ks`: the ROM the CD boots, one of mkcd.py KS_TAKEN (tests/pins.py KS_ROMS); default cart/ks.rom.
+- `--adfs`: the drawer of the six disks, known by their volume names, with any file names; among several with one name the tested ones win
+  (mkcd.py DISKS). They are installed with the Trashcan and the icon of Storage of an image that is not in git (DESIGN.md D6): `--wb31-pre` or WB31_PRE.
+- `--p96`, `--archives`: Picasso96 2.0, and the drawer of the archives that extras are made from, where they are not at their usual places.
+- `--kickstarts <file>...`: Kickstart files, which make the extra Kickstart Files ("Extras" below).
+- The image gets its name when it is whole; what is there under that name is replaced then.
+
+Python callers: `mkcd.build_cd(out, build, ks, systems, work, adfs=..., images={...}, installer=..., kicks=...)` returns the layout;
+`mkcd.repack()` makes a volume of a system's used size.
 
 | Offset | Contents |
 |---|---|
@@ -109,7 +121,8 @@ both on any volume image.
 | Printer | ImageWriter II on the modem port | Connections, optional | 10 | DEVS:Printers/ImagewriterII, ENVARC:Sys/printer.prefs | amiga/printer_prefs.py |
 | WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
 
-All fourteen go on all four systems. WHDLoad itself is not among them.
+All fourteen go on all four systems. WHDLoad itself is not among them. A CD built with `--kickstarts` has a fifteenth, Kickstart Files
+(Software, recommended): the user's Kickstart and .RTB files in DEVS:Kickstarts, under the names WHDLoad looks for (kickstarts.py).
 
 ### The drawers
 

@@ -12,7 +12,45 @@ boot/README.md), then the tool (Python 3.11 or later with amitools 0.10: boot/am
 
     make -C boot RELEASE=1 parts
     python3 aosmac/aosmac.py build --kickstart <rom> --hdf <workbench.hdf> [--p96 <archive or drawer>]
-                                   [--mac-rom <rom>] [--to <image or drawer>] [--mac q800]
+                                   [--kickstarts <file>...] [--unknown-kickstarts]
+                                   [--mac-rom <rom> [--qemu <program>] [--script]]
+                                   [--to <image or drawer>] [--scsi-id 0-6] [--format .hda|.img|.img.gz|.img.zip|.img.xz]
+                                   [--mac q800] [--make-parts]
+    python3 aosmac/aosmac.py qemu --mac-rom <rom> (<image> | --cd <install CD> [--disk <image>] [--disk-mb <MB>])
+                                  [--qemu <program>] [--script] [--start]
+
+`--make-parts` runs that make first, where the compiler is.
+
+## aosmac68k, the window
+
+    python3 aosmac/aosmac68k.py
+
+It needs a Python 3.11 or later with tkinter and amitools 0.10. Started with another one it starts itself again under the
+amitools venv of boot/amivol.py or a python3.11 to python3.16 on PATH that has both; without one it says in a line what is missing.
+From the source it makes the compiled parts first, where m68k-elf-gcc is.
+
+1. One of three at the top: Install CD, BlueSCSI hard drive, QEMU hard drive.
+2. The files. Needed and optional ones stand apart, each with a text of what it is for. A file that is chosen is read at once: below
+   the field stands what it is, or in red why it is not taken.
+
+   | Image | Needed | Optional |
+   |---|---|---|
+   | Install CD | Kickstart 3.1 (40.068 of the A1200 or A4000, or 40.063); Workbench 3.1 (the folder of its six ADF files, or an installed volume); Picasso96 2.0; the folder of the archives that the additions are made from (boot/docs/install.md "Extras") | OS 3.9, ClassicWB ADVSP, ClassicWB OS 3.9 as volume images; Kickstarts for WHDLoad; Mac ROM and qemu, to try the CD |
+   | BlueSCSI hard drive | Workbench 3.1, an installed volume | Kickstart 3.1 40.063 (else the AROS ROM), Picasso96 2.0, Kickstarts for WHDLoad |
+   | QEMU hard drive | the same, the Mac ROM and qemu | the same |
+
+   Workbench 3.1 from its six ADF files needs one more file, an image with the Trashcan and the icon of Storage, which is not in this
+   repository (DESIGN.md D6); without it an installed volume is given.
+3. The folder and the name of the image. For a BlueSCSI the folder may be the SD card itself; the SCSI ID and the format make the name.
+4. Build. Beside it stand the file, its size and the free space, or what is missing. The build's output is shown; Stop ends it. The image gets
+   its name when it is whole: a build that failed or was ended leaves nothing, and a file that was there as it was. A file with that name is
+   replaced only after a question.
+5. At the end stand the file and what is done with it. Show the File opens its folder, Start in QEMU starts it (a CD with an empty hard drive
+   image beside it, made at the first start).
+
+The build is the tools' own command (boot/mkcd.py, aosmac.py build), so the image is the command line's. The window writes files only, never to
+a disk device. It keeps the paths in ~/Library/Application Support/aosmac68k/window.json (Linux: ~/.config/aosmac68k, Windows: %APPDATA%\aosmac68k;
+AOSMAC_SETTINGS names another file).
 
 ## Executables
 
@@ -59,9 +97,15 @@ the test volume, the Picasso96 drawer), checks it against its own drawer image a
   Devs/DOSDrivers/PIPE.info). It is read, never written: the image gets a copy.
 - `--p96`: Picasso96 2.0, its Aminet LhA archive or a drawer of its files. Without it the image has the chip set
   display only.
+- `--kickstarts`: further Kickstart files for Devs/Kickstarts, where WHDLoad looks for them: ROM images, their .RTB files (Aminet
+  util/boot/skick346.lha), rom.key for encrypted images, drawers or LhA archives of them. A Kickstart is known by its sha256 and gets
+  WHDLoad's name for it (boot/kickstarts.py KNOWN: kick34005.A500, kick40068.A1200 and so on); an .RTB file goes with the Kickstart whose
+  checksum it holds. One that is not known is named and left out, unless `--unknown-kickstarts` is given.
 - `--mac-rom`: the Mac's ROM (the Quadra 800's: stored checksum $F1ACAD13). The image is built without it; with
-  it the ROM is checked and the qemu command that runs the image is printed (below).
-- `--to`: the image file, or a drawer for HD00_512.hda; default HD00_512.hda in the current drawer.
+  it the ROM is checked and the qemu command that runs the image is printed (below); `--script` writes it beside the image too.
+- `--to`: the image file, or a drawer for HD00_512.hda; default HD00_512.hda in the current drawer. In a drawer `--scsi-id` gives the
+  name's first digit and `--format` its ending. .hda and .img are the same bytes; .gz, .zip and .xz hold them compressed: such a file is
+  unpacked before a BlueSCSI or qemu uses it.
 - `--mac`: the Mac model; q800 (the Quadra 800) is the only one.
 - `--parts`: the compiled parts; default boot/out/release.
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""aosmac_gui.py: the window of the image tools: an install CD (../boot/mkcd.py), a hard disk image for a BlueSCSI and one for qemu
-(aosmac.py), from the user's own files. aosmac/README.md "The window".
+"""aosmac68k: the window of the image tools: an install CD (../boot/mkcd.py), a hard disk image for a BlueSCSI and one for qemu
+(aosmac.py), from the user's own files. aosmac/README.md "aosmac68k, the window".
 
-usage: python3 aosmac/aosmac_gui.py
+usage: python3 aosmac/aosmac68k.py
 
 It needs a Python with tkinter and amitools 0.10; started with another one it starts itself again under one that has both, or says in one
 line what is missing. What a file is and whether it is taken, the size, the names and what is done with an image come from the two tools'
@@ -15,29 +15,32 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.join(os.path.dirname(HERE), 'boot')
 sys.path.insert(0, HERE)
 sys.path.insert(1, BOOT)
-import amivol               # amitools: started again under the amitools venv when this Python has none (amivol.py)
 
 PROBE = 'import tkinter, amitools.fs.blkdev.BlkDevFactory'
 
 
-def python_with_tk():
-    """this program started again under a Python that has tkinter and amitools, when this one has no tkinter; without one: a line, status 1"""
-    if importlib.util.find_spec('_tkinter'): return
-    names = [os.path.join(amivol.VENV, 'bin', 'python')] + ['python3.%d' % n for n in range(16, 10, -1)]
+def again(names):
+    """this program started again under the first of these Pythons that has tkinter and amitools"""
     for name in names:
         py = shutil.which(name)
         if py and subprocess.run([py, '-I', '-c', PROBE], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
             os.execv(py, [py, '-I', os.path.abspath(__file__)] + sys.argv[1:])
+
+
+tkinter_here = importlib.util.find_spec('_tkinter')
+if __name__ == '__main__' and not (tkinter_here and importlib.util.find_spec('amitools')): again('python3.%d' % n for n in range(16, 10, -1))
+import amivol               # without amitools it starts the program again under the amitools venv, or ends it with a line
+if __name__ == '__main__' and not tkinter_here:
+    again([os.path.join(amivol.VENV, 'bin', 'python')])
     sys.exit('Not found: tkinter for %s (Python %d.%d), nor another Python 3.11 or later with tkinter and amitools 0.10' % ((sys.executable,) + sys.version_info[:2]))
-
-
-if __name__ == '__main__': python_with_tk()
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 import aosmac as A
 import formats, hosttool, kickstarts, mkcd as CD
 from hosttool import Refused
 
+NAME = 'aosmac68k'
+ABOUT = 'Install CDs and hard drive images of AmigaOS for the 68k Macintosh, from your own files.'
 GOOD, BAD, NOTE, HINT = '#2e8b57', '#d0342c', '#b36b00', '#808080'
 WIDTH = 790                                        # of the window at first, in points
 STOP_S = 20                                        # a tool that has not ended so long after SIGTERM is killed
@@ -46,7 +49,7 @@ STOP_S = 20                                        # a tool that has not ended s
 def settings_file():
     if os.environ.get('AOSMAC_SETTINGS'): return os.environ['AOSMAC_SETTINGS']
     base = {'darwin': '~/Library/Application Support', 'win32': os.environ.get('APPDATA', '~')}.get(sys.platform, os.environ.get('XDG_CONFIG_HOME', '~/.config'))
-    return os.path.join(os.path.expanduser(base), 'aosmac', 'window.json')
+    return os.path.join(os.path.expanduser(base), NAME, 'window.json')
 
 
 # ---- the fields: per key its title, what it is for, how it is chosen (file, folder or both), the tool's function that says what the
@@ -187,7 +190,8 @@ class Window:
         self.stopping, self.planned, self.said = False, 0, []
         self.saved = self.load()
         s = self.saved
-        root.title('aosmac')
+        root.title(NAME)
+        self.menu()
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.page = tk.StringVar(root, s.get('page') if s.get('page') in PAGES else 'cd')
         self.slots = {}
@@ -256,6 +260,19 @@ class Window:
         self.poller = self.root.after(60, self.poll)
 
     # ---- the window
+    def menu(self):
+        """the menu bar of the Mac: About in the application menu; elsewhere the window has none"""
+        if self.root.tk.call('tk', 'windowingsystem') != 'aqua': return
+        bar = tk.Menu(self.root)
+        app = tk.Menu(bar, name='apple', tearoff=False)
+        app.add_command(label='About %s' % NAME, command=self.about)
+        bar.add_cascade(menu=app)
+        self.root.configure(menu=bar)
+        self.root.createcommand('tk::mac::Quit', self.close)
+
+    def about(self):
+        messagebox.showinfo(NAME, NAME, detail=ABOUT)
+
     def draw(self):
         root = self.root
         big, bold = ttk.Style(root), ('TkDefaultFont', 13, 'bold')
@@ -676,11 +693,30 @@ class Window:
         self.root.destroy()
 
 
+def name_process():
+    """NAME in the menu bar of the Mac in the place of the Python program's: Cocoa takes the name from the main bundle's CFBundleName"""
+    if sys.platform != 'darwin': return
+    import ctypes, ctypes.util
+    try:
+        objc = ctypes.CDLL(ctypes.util.find_library('objc'))
+        ctypes.CDLL(ctypes.util.find_library('Foundation'))
+        for f in (objc.objc_getClass, objc.sel_registerName): f.restype, f.argtypes = ctypes.c_void_p, [ctypes.c_char_p]
+
+        def send(to, what, *args):
+            f = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, *[ctypes.c_char_p if isinstance(a, bytes) else ctypes.c_void_p for a in args])(('objc_msgSend', objc))
+            return f(to, objc.sel_registerName(what), *args)
+        text = lambda b: send(objc.objc_getClass(b'NSString'), b'stringWithUTF8String:', b)
+        info = send(send(objc.objc_getClass(b'NSBundle'), b'mainBundle'), b'infoDictionary')
+        if info: send(info, b'setObject:forKey:', text(NAME.encode()), text(b'CFBundleName'))
+    except (OSError, AttributeError): pass
+
+
 def main():
     if len(sys.argv) > 1:
         print(__doc__)
         return 0 if sys.argv[1] in ('-h', '--help') else 2
-    try: root = tk.Tk()
+    name_process()
+    try: root = tk.Tk(className=NAME)
     except tk.TclError as e: sys.exit('Not opened: the window (%s)' % e)
     w = Window(root)
     signal.signal(signal.SIGTERM, lambda *_: root.after(0, w.close))

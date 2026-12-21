@@ -32,7 +32,7 @@ Commands: ../README.md "Release".
 user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; --parts another drawer):
 
     python3 -I aosmac/aosmac.py build --kickstart <rom> --hdf <workbench.hdf> [--p96 <archive or drawer>]
-                                      [--mac-rom <rom>] [--to <image or drawer>] [--mac q800]
+                                      [--kickstarts <file>...] [--mac-rom <rom>] [--to <image or drawer>] [--mac q800]
 
 - --kickstart: Kickstart 3.1 40.063 only, by its sha256 (aosmac.py KS_SHA256, one of tests/pins.py KS_ROMS); without it the
   AROS ROM of rom/aros (aros-rom.bin and aros-ext.bin, their LICENSE and NOTICE.md beside them).
@@ -46,10 +46,17 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
   and with --p96 p96/install.py's Picasso96 2.0 and Mac.card, without
   diskimage/install.py. Every date written on it is the volume's last-change date (amivol.py fixed_dates), so the
   same inputs give the same image apart from the HFS boot volume's dates (tests/imgcmp.py).
+- --kickstarts: files for Devs/Kickstarts (kickstarts.py), on the CD an extra (install.md "Extras").
 - The image: mkimage.build_image, as `make single` makes it; default HD00_512.hda (BlueSCSI: HDxy_512.hda is SCSI ID
   x, LUN y, 512-byte sectors; file names over 64 characters are refused there: bluescsi.com/docs/Usage, 2026-12-11).
   --mac-rom: the ROM checked (stored checksum, the model's $F1ACAD13) and the qemu command printed, with the qemu
   version and the one patch the images need (../aosmac/README.md "qemu": qemu-m68k-movec-68040.patch, for the AROS ROM).
+- The image is written in a temporary drawer beside its place and renamed when whole; SIGTERM ends the tool with that drawer removed
+  (hosttool.py run). ../aosmac/formats.py: the endings .hda, .img, .img.gz, .img.zip, .img.xz.
+- `aosmac qemu`: the command for an image that is there, or for an install CD with an empty disk (CD at SCSI ID 3, disk at 0).
+- The window ../aosmac/aosmac68k.py holds no check of its own: each field calls the tool's function for that file (aosmac.py
+  workbench, kickstart, picasso96, mac_rom, qemu_version; mkcd.py system, workbench_adfs, kickstart, archives; kickstarts.collect), which raises
+  hosttool.Refused with the line that the command line prints; the build is the tool's command in a process group of its own. Test gui.
 - A failure is one line in LANGUAGE.md LR-06's form naming the file missing or wrong; exit 1 (usage errors 2).
 - No host program: amitools for the volume, hfswrite.py for HFS, tests/m68kdis.py for the Kickstart sites, lzh.py
   for LhA (test aosmac runs it with PATH=/usr/bin:/bin).
