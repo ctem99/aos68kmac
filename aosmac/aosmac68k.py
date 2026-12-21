@@ -71,7 +71,7 @@ TEXT = {
     'nomessage': 'no message', 'notmb': 'Not accepted: "%s" (hard drive size, a whole number of MB)', 'notkept': 'Not saved: %s (%s)', 'notshown': 'Not opened: %s (%s)',
     'ask.replace': '%s\n\nThe file exists. It is to be replaced when the new image is complete.', 'ask.script': '%s\n\nThe file exists. It is to be replaced by the script that starts this image.',
     'ask.end': 'The image is not complete. No image is written when the build is ended.',
-    'about.text': 'Install CD and hard drive images of AmigaOS for 68k Macintosh computers',
+    'about.text': 'Preinstalled hard drives and installer CDs of AmigaOS for 68k Macintosh computers',
 }
 FORMATS = {'.hda': '.hda (raw)', '.img': '.img (raw)', '.img.gz': '.img.gz (gzip)', '.img.zip': '.img.zip (zip)', '.img.xz': '.img.xz (xz)'}
 GOOD, BAD, NOTE, HINT = '#2e8b57', '#d0342c', '#b36b00', '#808080'
