@@ -2,7 +2,7 @@
 r"""aosmac: a bootable disk image of AmigaOS for a 68040 Macintosh, built from the user's own files.
 
 usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
-                    [--kickstarts FILE... [--unknown-kickstarts]]
+                    [--kickstarts FILE...]
                     [--mac-rom ROM [--qemu PROGRAM] [--script]] [--to IMAGE] [--format ENDING] [--scsi-id ID] [--mac q800]
                     [--parts DIR] [--make-parts]
        aosmac qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--qemu PROGRAM] [--script] [--start]
@@ -21,9 +21,8 @@ usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--s
   --size       the hard drive in MB of 1,048,576 bytes; --workbench: its Workbench partition; --work: the empty partition Work (0: none).
                With one of the three the volume is copied file by file into a partition of its own size, and what is not given
                is proposed as the installer does (../boot/layout.py). Without them the volume keeps its size and is the only partition.
-  --kickstarts further Kickstarts for the volume's Devs/Kickstarts, where WHDLoad takes them from (../boot/kickstarts.py): ROM
-               images, their .RTB files, rom.key, drawers or LhA archives of them. A ROM image that is not known is left out,
-               unless --unknown-kickstarts is given.
+  --kickstarts further Kickstarts for the volume's Devs/Kickstarts, where WHDLoad takes them from and the Mac can start from them
+               (../boot/kickstarts.py): ROM images, their .RTB files, rom.key, drawers or LhA archives of them.
   --mac-rom    the Mac ROM of the model (its stored checksum, MODELS); with it the qemu command that runs the image is
                printed (aosmac/README.md "qemu": qemu 11.1.2 and the patch it needs). The image is built without it.
                --qemu: the qemu program in that command; --script: the command as a script beside the image (script_name).
@@ -330,7 +329,7 @@ def build(a):
     ks, ks_what = kickstart(a.kickstart)
     found = volumes.look(a.hdf) if a.hdf else None
     if a.mac_rom: mac_rom(a.mac_rom, a.mac)
-    kicks = kickstarts.collect(a.kickstarts, a.unknown_kickstarts)
+    kicks = kickstarts.collect(a.kickstarts)
     kickstarts.report(kicks)
     sized = any(v is not None for v in (a.size, a.workbench, a.work))
     if not sized: hosttool.room(out, size(a.hdf) << 20 if a.hdf and not formats.packed(out) else 0)
@@ -459,7 +458,6 @@ def main(argv=None):
     b.add_argument('--work', type=int, metavar='MB', help='the size of the empty partition Work (default: the rest; 0: none)')
     b.add_argument('--p96', help='Picasso96 2.0: its LhA archive or a drawer of its files')
     b.add_argument('--kickstarts', nargs='+', default=[], metavar='FILE', help='Kickstart files for Devs/Kickstarts: ROM images, .RTB files, rom.key, drawers or LhA archives of them')
-    b.add_argument('--unknown-kickstarts', action='store_true', help='Kickstarts of --kickstarts that are not known are taken too')
     b.add_argument('--mac-rom', help='the Mac ROM: prints the qemu command that runs the image')
     b.add_argument('--qemu', help='the qemu program in that command (default: %s)' % QEMU)
     b.add_argument('--script', action='store_true', help='with --mac-rom: writes the command as a script beside the image')

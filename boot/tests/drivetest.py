@@ -456,8 +456,8 @@ def dialog():
 
 def mounts():
     """a disk with a mounted volume, as the destination and as the source: unmounted for the copy; the source's mounted again is macOS's affair. With the image and
-    the mount point on a volume that is a mounted image itself, diskutil(8) did not answer any program for minutes (twice, 2026-12-21): not tried there"""
-    check(os.stat(D).st_dev == os.stat(tempfile.gettempdir()).st_dev, 'Not tried: a volume mounted in %s (not on the disk of the temporary files)' % D)
+    the mount point on a volume that is a mounted image itself, diskutil(8) did not answer any program for minutes (twice, 2026-12-21): not tried there; nor in /private/var, where a mounted volume counts as the system's"""
+    check(os.stat(D).st_dev == os.stat(tempfile.gettempdir()).st_dev and not os.path.realpath(D).startswith('/private/var/'), 'Not tried: a volume mounted in %s (to be a folder in /private/tmp)' % D)
     p = os.path.join(D, 'mount.img')
     if os.path.exists(p): os.remove(p)
     with open(p, 'wb') as f: f.truncate(12 * MB)

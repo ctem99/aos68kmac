@@ -8,7 +8,7 @@ release, and no release is known here by name (../CLAUDE.md D10).
 usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
                  [--volume IMAGE | --work | --mac | --unformatted]... [--none]
                  [--size MB] [--sizes LIST] [--names NAME/NAME...] [--extras LIST[/LIST...]] [--start N]
-                 [--ks ROM] [--p96 ARCHIVE_OR_DRAWER] [--archives DRAWER] [--kickstarts FILE... [--unknown-kickstarts]]
+                 [--ks ROM] [--p96 ARCHIVE_OR_DRAWER] [--archives DRAWER] [--kickstarts FILE...]
                  [--format ENDING] [--scsi-id ID] [--build out/release] [--make-parts]
 
   --volume, --work, --mac, --unformatted   the partitions in the order of their numbers, each as often as wanted: a volume image, copied file by file; an empty
@@ -511,7 +511,6 @@ def command():
     ap.add_argument('--p96', help='Picasso96 2.0: its LhA archive or a drawer of its files')
     ap.add_argument('--archives', help='drawer of the archives: %s' % ', '.join(n for _, n in CD.ARCHIVES))
     ap.add_argument('--kickstarts', nargs='+', default=[], metavar='FILE', help='Kickstart files for DEVS:Kickstarts, an addition: ROM images, .RTB files, rom.key, drawers or LhA archives of them')
-    ap.add_argument('--unknown-kickstarts', action='store_true', help='Kickstarts of --kickstarts that are not known are taken too')
     ap.add_argument('--format', choices=formats.ENDINGS, default='.hda', help="the ending of the image's name in a drawer (default %(default)s)")
     ap.add_argument('--scsi-id', type=int, choices=A.SCSI_IDS, default=A.BOOT_ID, help="the SCSI ID in the image's name in a drawer (default %(default)s)")
     ap.add_argument('--build', default=BUILD, help='the compiled parts (default %(default)s)')
@@ -532,7 +531,7 @@ def command():
         hosttool.not_an_input(out, files)
     rom, ks = kickstart(a.ks)
     p96 = CD.picasso96(a.p96) if a.p96 else None
-    kicks = kickstarts.collect(a.kickstarts, a.unknown_kickstarts)
+    kicks = kickstarts.collect(a.kickstarts)
     kickstarts.report(kicks)
     if a.make_parts: hosttool.make_parts('cdparts', a.build)
     for n in CD.PART_FILES:

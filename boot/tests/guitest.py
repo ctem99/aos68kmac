@@ -5,7 +5,7 @@ usage: <amitools venv>/bin/python -I tests/guitest.py D JOB.json
 
 It puts paths into the window's fields and answers in the place of its dialogs, uses its gadgets, and reads what it shows. JOB: kickstart, images (two volume
 images with their names on the CD, '' for none; the first without Picasso96), empty (a volume without a file), p96, mac_rom, qemu, kicks (files and folders for
-DEVS:Kickstarts), unknown (a Kickstart that kickstarts.py does not know), crypted and key (an encrypted one with its rom.key), drive (the MB of the hard drive),
+DEVS:Kickstarts), unknown (a Kickstart that WHDLoad has no name for and no image starts from), crypted and key (an encrypted one with its rom.key), drive (the MB of the hard drive),
 sizes (of its partitions: the two volumes, Work and Mac). The images go to D/drive, D/cd; the settings to D/window.json. Hard drives: images that drivetest.py makes in D and attaches, checked by it
 before each trial; the window is offered no other (AOSMAC_DRIVES_ONLY). The last line of the output is JSON: what t_gui checks further.
 Exit 1 with a line "Not ..." at the first failure."""
@@ -441,17 +441,19 @@ def additions(h):
 
 
 def kick_list(h):
-    """the list of Kickstarts: known ones by version and machine with their names, an unknown one only when wanted, an encrypted one with its key"""
+    """the list of Kickstarts: known ones by version and machine with their names, any other by its version under its file's name, an encrypted one with its key"""
     w, j = h.w, JOB
     rows = lambda: {i.path: i for i in w.kicks.items}
-    h.ask.next = (j['unknown'], j['crypted'])
+    with open(j['kickstart'], 'rb') as f: rom = f.read()
+    mixed, bad = os.path.join(D, 'swapped.rom'), os.path.join(D, 'damaged.rom')
+    for p, d in ((mixed, G.kickstarts.swapped(rom)), (bad, rom[:4096] + bytes([rom[4096] ^ 1]) + rom[4097:])):
+        with open(p, 'wb') as f: f.write(d)
+    h.ask.next = (j['unknown'], j['crypted'], mixed, bad)
     w.kick_files(); h.settle()
     r = rows()
-    check('not known' in r[j['unknown']].text and not r[j['unknown']].name, 'Not told: an unknown Kickstart (%s)' % r[j['unknown']].text)
+    for p, what in ((j['unknown'], 'Kickstart version 39.115, 512 KB'), (mixed, 'version 40.68, 512 KB, the bytes of each word swapped'), (bad, 'checksum wrong')):
+        check(what in r[p].text and r[p].name == G.kickstarts.amiga_name(p) and r[p].data == open(p, 'rb').read(), 'Not taken as it is: the Kickstart %s (%s, %s)' % (p, r[p].name, r[p].text))
     check('rom.key' in r[j['crypted']].text and not r[j['crypted']].name, 'Not told: a Kickstart without its rom.key (%s)' % r[j['crypted']].text)
-    w.kicks.unknown.set(True); h.settle()
-    check(rows()[j['unknown']].name, 'Not taken: an unknown Kickstart that is wanted')
-    w.kicks.unknown.set(False)
     h.ask.next = (j['key'],)
     w.kick_files(); h.settle()
     check(rows()[j['crypted']].name and any(i.name == 'rom.key' for i in w.kicks.items), 'Not taken: an encrypted Kickstart with its rom.key (%s)' % rows()[j['crypted']].text)
