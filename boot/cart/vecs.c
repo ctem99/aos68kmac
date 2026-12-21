@@ -3682,6 +3682,10 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
  * Not done: border blank. */
 /* renderer decisions of the last frame (file scope for the diagnostic table, diag.h) */
 static u32 lastcop, lastc2, lastcon, lastn, lastcop_b, lastcop_c;   /* the lists before lastcop */
+/* the display registers that keep the list's last value for the next frame's top (vecs_render's end), a bit each: DIWSTRT,
+ * DIWSTOP, DDFSTRT, DDFSTOP, BPLCON0-4, the modulos, FMODE; s_early: those the list moves before the first line with bitplanes */
+#define KEPT_BIT(reg) ((reg) >= 0x8E && (reg) <= 0x94 ? 1u << (((reg) - 0x8E) >> 1) : (reg) >= 0x100 && (reg) <= 0x10C ? 16u << (((reg) - 0x100) >> 1) : (reg) == 0x1FC ? 0x800u : 0u)
+static u32 s_early;
 static int last_direct = -1, s_firstp, s_lastp, s_ham, s_multi, s_xm, pal_ehb;
 static u32 xm_k0;                           /* the frame scan: the first move after the first display line, */
 static u16 xm_c2, xm_c3;                    /* BPLCON2 and BPLCON3 there (xm_build) */
@@ -4318,7 +4322,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		for (i = 0; i < 32; i++) xum[i] = 0;
 		xm_key = ~0u;
 		last_esig = esig; scan_ssig = ssig;
-		s_firstp = s_lastp = -1; s_ham = 0; s_sfm = r[0x1FC >> 1]; s_bg24 = aga_pal[0];
+		s_firstp = s_lastp = -1; s_early = 0; s_ham = 0; s_sfm = r[0x1FC >> 1]; s_bg24 = aga_pal[0];
 		dsig = 2166136261u;
 		for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i] = aga_pal[i];
 		for (yy = 0; yy < (int)rnd_nl; yy++) {
@@ -4326,6 +4330,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			if (yy == 0x20) s_bg24 = T->fpal[0];
 			while (k < nev && ev[k].line <= (u16)yy) {
 				u16 reg = (u16)EV_REG(ev[k]), v = ev[k].val;
+				if (s_firstp < 0) s_early |= KEPT_BIT(reg);
 				if (reg >= 0x180 && reg < 0x1C0) {
 					colev = 1;
 					if (aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, v, c3, c2) && s_firstp >= 0 && chg < 0) chg = yy;
@@ -4932,11 +4937,15 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* the display registers keep what the list wrote last, for the next frame's top, until the CPU writes them: Slam Tilt's
 	 * intro sets its display up below the picture, at line 300, for the frame after. Not BPLCON3 (the CPU's colour writes go
 	 * by it, at their own time) and BPLCON0's ERSY and LACE (beam_live, the tick). Not from a list read with the copper's
-	 * DMA off, which need not be one (Agony, Zool 2) */
+	 * DMA off, which need not be one (Agony, Zool 2). A register the list moves before the first line with bitplanes stays as
+	 * it is: its value at the top shows nowhere, and a cell changed after the list made each new list two full redraws */
 	if (!ci_off) {
-		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xFC };
-		for (i = 0; i < sizeof kept; i++) { u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i]; CW(k) = r[k >> 1]; }
-		CW(0x100) = (u16)((r[0x100 >> 1] & ~6) | (CR(0x100) & 6));
+		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xFC, 0x00 };
+		u32 no = firstp < 0 ? 0 : s_early;
+		for (i = 0; i < sizeof kept; i++) {
+			u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
+			if (!(no & KEPT_BIT(k))) CW(k) = k == 0x100 ? (u16)((r[0x100 >> 1] & ~6) | (CR(0x100) & 6)) : r[k >> 1];
+		}
 	}
 	rnd_lineclk += clk_since(tc, kc);
 	rnd_lap(RP_LOOP);
