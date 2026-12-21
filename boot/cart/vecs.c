@@ -830,7 +830,6 @@ static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
 #define BLIT_LAG 50
 static __attribute__((noinline, optimize("Os"))) void blit_ran(int ipl, u32 pc)
 {
-	if (!blit_new) return;
 	if (ipl > blit_ipl || (pc == blit_pc && ++blit_new < 10)) blit_t2 = t2_now();
 	else if ((u16)(blit_t2 - t2_now()) >= BLIT_LAG) { blit_new = 0; ir_show(); }
 }
@@ -928,13 +927,13 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
  * write to a CIA page traps (cia_write). An interrupt for a masked flag is not harmless: XTreme Racing ends its music by
  * taking timer A out of CIA-B's mask, the timer runs on, and its level 6 handler, entered for TA, played the module
  * whose memory had gone to the race. */
-static void icr_out(void)
+static inline __attribute__((always_inline)) void icr_out(void)
 {
+	u16 q = (u16)((pend_a & mask_a ? 0x0008 : 0) | (pend_b & mask_b ? 0x2000 : 0));
 	CIAA(0xD) = lastw_a = (u8)(pend_a | (pend_a & mask_a ? 0x80 : 0));
 	CIAB(0xD) = lastw_b = (u8)(pend_b | (pend_b & mask_b ? 0x80 : 0));
-	if (pend_a & mask_a) intreq |= 0x0008;
-	if (pend_b & mask_b) intreq |= 0x2000;
-	ir_show();
+	if (q) intreq |= q;
+	if (blit_new) ir_show(); else CW(0x01E) = intreq;
 }
 /* A CIA-page or custom-page read on VBR 0 by code at IPL 6 or 7 (chip.c acc_fault_c), where no tick
  * comes: the CIA timers and TODs counted up to now, the ICR cells and INTREQ (PORTS, EXTER) as the
@@ -984,7 +983,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 {
 	const u16 ir_in = intreq;            /* INTREQ as this tick found it (for the never-cleared check) */
 	ticks_c++;
-	if (!in_render) blit_ran(ipl, pc);
+	if (blit_new && !in_render) blit_ran(ipl, pc);
 	{
 		u32 vbr;                         /* a program moved VBR: its table becomes the Amiga table (vbr.c) */
 		__asm__ volatile("movec %%vbr, %0" : "=d"(vbr));
@@ -3704,9 +3703,12 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
  *              (Commodore's AA specification of 06/07/91 p. 4 and 18; Rise of the Robots). */
 /* renderer decisions of the last frame (file scope for the diagnostic table, diag.h) */
 static u32 lastcop, lastc2, lastcon, lastn, lastcop_b, lastcop_c;   /* the lists before lastcop */
-/* the display registers that keep the list's last value for the next frame's top (vecs_render's end), a bit each: DIWSTRT,
- * DIWSTOP, DDFSTRT, DDFSTOP, BPLCON0-4, the modulos, FMODE; s_early: those the list moves before the first line with bitplanes */
-#define KEPT_BIT(reg) ((reg) >= 0x8E && (reg) <= 0x94 ? 1u << (((reg) - 0x8E) >> 1) : (reg) >= 0x100 && (reg) <= 0x10C ? 16u << (((reg) - 0x100) >> 1) : (reg) == 0x1FC ? 0x800u : 0u)
+/* the display registers the list moves before the first line with bitplanes (frame scan), a bit each: DIWSTRT, DIWSTOP, DDFSTRT,
+ * DDFSTOP, BPLCON0-2, the modulos, BPLCON4. Their values at the frame's top show nowhere and are left out of sig and ssig:
+ * they are what the last frame's list left (vecs_render's end), so each new list was two full redraws. (The sprites' first control words
+ * go by them: spr_dma's own; BPLCON3 and BPLCON2's RDRAM act on the colour moves above that line) */
+#define EARLY_BIT(reg) ((reg) >= 0x8E && (reg) <= 0x94 ? 1u << (((reg) - 0x8E) >> 1) : (reg) >= 0x100 && (reg) <= 0x10C && (reg) != 0x106 ? 16u << (((reg) - 0x100) >> 1) : 0u)
+#define TOPREG(i) (s_early & EARLY_BIT((i) * 2) ? r[i] & ((i) == 0x104 >> 1 ? 0x0100 : 0) : r[i])
 static u32 s_early;
 static int last_direct = -1, s_firstp, s_lastp, s_ham, s_multi, s_xm, pal_ehb;
 static u32 xm_k0;                           /* the frame scan: the first move after the first display line, */
@@ -3790,8 +3792,8 @@ static __attribute__((noinline, optimize("Os"))) u32 scr_sig(const struct cev *e
 		}
 		if (c) { c->ssg = h; c->sok |= 2; }
 	}
-	for (i = 0x8E >> 1; i <= (0x94 >> 1); i++) h = sig_add(h, r[i]);
-	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) if (i != (0x102 >> 1)) h = sig_add(h, r[i]);
+	for (i = 0x8E >> 1; i <= (0x94 >> 1); i++) h = sig_add(h, TOPREG(i));
+	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) if (i != (0x102 >> 1)) h = sig_add(h, TOPREG(i));
 	return sig_add(sig_add(sig_add(h, r[0x1E4 >> 1]), r[0x1FC >> 1]), rnd_bk);
 }
 /* the plan and the moves of a reused frame (Scrolling, above), per field row: unit u is half u % nh of line u / nh
@@ -4308,9 +4310,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		if (cc) { cc->sig = sig; cc->esig = esig; cc->sok |= 1; }
 	}
-	for (i = 0x8E >> 1; i <= (0x94 >> 1); i++) sig = sig_add(sig, r[i]);
+	for (i = 0x8E >> 1; i <= (0x94 >> 1); i++) sig = sig_add(sig, TOPREG(i));
 	for (i = 0xE0 >> 1; i < (0x100 >> 1); i++) sig = sig_add(sig, r[i]);
-	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) sig = sig_add(sig, r[i]);
+	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) sig = sig_add(sig, TOPREG(i));
 	sig = sig_add(sig, r[0x1E4 >> 1]); sig = sig_add(sig, r[0x1FC >> 1]); sig = sig_add(sig, rnd_bk);
 	dmac = dman = dma0 = dma_start(); sig = sig_add(sig, dma0 & 0x0300);      /* bitplane DMA switched: drawn anew */
 	ssig = sig == last_sig ? last_ssig : scr_sig(ev, nev, r, cc);   /* the same display setup: the same ssig */
@@ -4354,7 +4356,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			if (yy == 0x20) { s_bb = chip_ecs && (c0 & 1) && (c3 & 0x20); s_bg24 = s_bb ? 0 : T->fpal[0]; }
 			while (k < nev && ev[k].line <= (u16)yy) {
 				u16 reg = (u16)EV_REG(ev[k]), v = ev[k].val;
-				if (s_firstp < 0) s_early |= KEPT_BIT(reg);
+				if (s_firstp < 0) s_early |= EARLY_BIT(reg);
 				if (reg >= 0x180 && reg < 0x1C0) {
 					colev = 1;
 					if (aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, v, c3, c2) && s_firstp >= 0 && chg < 0) chg = yy;
@@ -4378,7 +4380,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				if (xm) xm_used(c0, c2, c3, c4, np);           /* the frame CLUT's shown indexes */
 			}
 		}
-		if (s_firstp < 0) for (i = 0; i < 256; i++) T->refpal[i] = T->fpal[i];
+		if (s_firstp < 0) { s_early = 0; for (i = 0; i < 256; i++) T->refpal[i] = T->fpal[i]; }
 		s_multi = ehbm || (chg >= 0 && chg <= s_lastp);
 		for (i = 0; i < 256; i++) dsig = sig_add(dsig, T->refpal[i]);
 		/* ECS Denise shows the border of a super-hires display in the lower two bits of each gun of
@@ -4962,14 +4964,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* the display registers keep what the list wrote last, for the next frame's top, until the CPU writes them: Slam Tilt's
 	 * intro sets its display up below the picture, at line 300, for the frame after. Not BPLCON3 (the CPU's colour writes go
 	 * by it, at their own time) and BPLCON0's ERSY and LACE (beam_live, the tick). Not from a list read with the copper's
-	 * DMA off, which need not be one (Agony, Zool 2). A register the list moves before the first line with bitplanes stays as
-	 * it is: its value at the top shows nowhere, and a cell changed after the list made each new list two full redraws */
+	 * DMA off, which need not be one (Agony, Zool 2) */
 	if (!ci_off) {
 		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xFC, 0x00 };
-		u32 no = firstp < 0 ? 0 : s_early;
 		for (i = 0; i < sizeof kept; i++) {
 			u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
-			if (!(no & KEPT_BIT(k))) CW(k) = k == 0x100 ? (u16)((r[0x100 >> 1] & ~6) | (CR(0x100) & 6)) : r[k >> 1];
+			CW(k) = k == 0x100 ? (u16)((r[0x100 >> 1] & ~6) | (CR(0x100) & 6)) : r[k >> 1];
 		}
 	}
 	rnd_lineclk += clk_since(tc, kc);

@@ -15,6 +15,7 @@ mark story 10                                          # the planet, then the te
 until 90 diw 2cc1/2cc1 : joy fire 300                  # the story and the menu's Start Game
 wait 5
 mark play 16                                           # the score panel: sprites in the left border
+until 40 change 3 : joy fire 300                       # GET READY stands until fire
 joy up 800
 moved run 2
 joy left+fire 1500
