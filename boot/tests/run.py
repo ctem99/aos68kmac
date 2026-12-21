@@ -2389,7 +2389,8 @@ def t_windows(args, d):
     place between frames (vecs.c "Copper list reuse"): one with COP1LC kept, cyan then orange; two in one page switched
     every frame, light blue, both rewritten, lime with the second left set; then idle frames (vecs.c "Idle frames"):
     after unchanged frames a CPU write of COLOR01, of SPR2POS alone, of a DMA sprite's POS word in chip RAM, of DIWSTRT
-    with DDFSTRT, each shown"""
+    with DDFSTRT, each shown; then DMACON BPLEN: off for lines $44-$47 in a copper list (colour 0, the plane pointers stand; on
+    again behind line $47's fetch), and cleared by the CPU (colour 0 everywhere)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'wintest'), 'c/wintest')], ['Run >NIL: wintest'])
     with Q.Qemu('windows', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[wintest\] shown', 150), 'Not shown: wintest display')
@@ -2463,6 +2464,7 @@ def t_windows(args, d):
             w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
             bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, 120), (540, 400)) if not ok(rgb(x, y))]
             check(not bad, 'Not shown: the %s list in %s %s' % (name, want, bad))
+        rl = lambda v: ((v - 0x2C) * h // 256 + (v + 1 - 0x2C) * h // 256) // 2     # the middle of line v ($2C-$12B on the rows)
         # idle frames (cart/vecs.c "Idle frames"): a list of the plane pointer alone, the rest written by the CPU; each
         # change a CPU write after frames that drew nothing. Sprite 2 (colour 21 red) at H $C1, then $121 (shown one lores
         # pixel right of H); with sprite DMA on lines $80-$8F
@@ -2481,7 +2483,12 @@ def t_windows(args, d):
                                                                                                   (b, r88, 'red (DMA sprite 2 at H $121 after its POS word was written)', isred)]),
                                 (r'\[wintest\] idle window\s', 'idle-window', [(16, 240, 'white', isw), (320, 240, 'white', isw), (w - 16, 240, 'white', isw)]),
                                 (r'\[wintest\] idle window changed', 'idle-window-changed', [(16, 240, 'colour 0 left of the window from H $A1', is0),
-                                                                                            (320, 240, 'white', isw), (w - 16, 240, 'colour 0 right of the narrower window', is0)])):
+                                                                                            (320, 240, 'white', isw), (w - 16, 240, 'colour 0 right of the narrower window', is0)]),
+                                (r'\[wintest\] bitplane DMA in a list', 'dma-list',
+                                 [(x, rl(v), what, ok) for v, l, r in ((0x42, isw, is0), (0x45, is0, is0), (0x47, is0, is0), (0x48, is0, isw), (0x4B, is0, isw), (0x4C, isw, is0))
+                                  for x, what, ok in ((208, 'line $%X left' % v, l), (432, 'line $%X right' % v, r))]),
+                                (r'\[wintest\] bitplane DMA on', 'dma-on', [(320, 240, 'white', isw)]),
+                                (r'\[wintest\] bitplane DMA off', 'dma-off', [(16, 240, 'colour 0 (BPLEN off)', is0), (320, 240, 'colour 0 (BPLEN off)', is0)])):
             check(q.wait_log(tag, 30), 'Not shown: wintest %s' % name)
             time.sleep(3)
             w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
@@ -2490,7 +2497,7 @@ def t_windows(args, d):
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; bitplane DMA off for four lines of a list and by the CPU'
 
 
 def t_dmahigh(args, d):

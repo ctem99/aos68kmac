@@ -45,7 +45,12 @@
  * DMA on, sprite 2 at H $C1 on lines $80-$8F from its data in a page of its own ("[wintest] idle sprite data"), then its
  * POS word in chip RAM written (H $121, "[wintest] idle sprite data moved"); sprite DMA off, the first list again
  * ("[wintest] idle window"), then DIWSTRT $2CA1 and DDFSTRT $48 written: a window 32 lores pixels narrower at the left,
- * centred, colour 0 at both sides ("[wintest] idle window changed"). Then it gives the display back ("[wintest] done").
+ * centred, colour 0 at both sides ("[wintest] idle window changed"). Then bitplane DMA switched by DMACON BPLEN: a list
+ * (DDFSTRT $38, DDFSTOP $A0: 14 words) that switches it off at line $44 and on again at HP $C0 of line $47, behind that
+ * line's fetch, as Guardian CD32 does (its COP2 list); the plane's rows 24-27 have their right half ones, the others
+ * their left half: lines $44-$47 are colour 0 and, as the pointers stood, lines $48-$4B show rows 24-27 ("[wintest] bitplane
+ * DMA in a list"); then a view in white whose BPLEN the CPU clears after 6 s of unchanged frames: colour 0 ("[wintest]
+ * bitplane DMA off"). Then it gives the display back ("[wintest] done").
  * Built by "make wintest" (bench/), one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -152,7 +157,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	u8 *mem, *bar, *view;
 	u16 *cop, *cop2, *cop3, *cop4, *c;
 	u8 *gpl;
-	u16 *cop5, *spr, *rw, *ca, *cb, *lr, *la, *lb, *il, *il2, *sd;
+	u16 *cop5, *spr, *rw, *ca, *cb, *lr, *la, *lb, *il, *il2, *sd, *bl;
 	u32 size = BAR + VIEW + 1024 + VIEW + 2 * COPG + 8192, i, j;
 	gfx = open_lib(exec, "graphics.library", 39);
 	dos = open_lib(exec, "dos.library", 36);
@@ -180,6 +185,12 @@ __attribute__((section(".text.entry"))) int _start(void)
 		u16 *s = i == 2 ? sd : sd + 34;
 		*c++ = (u16)(0x120 + 4 * i); *c++ = (u16)((u32)s >> 16); *c++ = (u16)(0x122 + 4 * i); *c++ = (u16)(u32)s;
 	}
+	c[0] = 0xFFFF; c[1] = 0xFFFE;
+	bl = il2 + 48;                                                          /* bitplane DMA off and on in a list */
+	c = one_list(bl, gpl, 0x0FFF) + 1;
+	bl[21] = 0x00A0; bl[23] = 12;                                           /* DDFSTOP, BPL1MOD: 14 of the 20 words */
+	*c++ = 0x4401; *c++ = 0xFFFE; *c++ = 0x096; *c++ = 0x0100;
+	*c++ = 0x47C1; *c++ = 0xFFFE; *c++ = 0x096; *c++ = 0x8100;
 	c[0] = 0xFFFF; c[1] = 0xFFFE;
 	c = cop;
 	*c++ = 0x096; *c++ = 0x0020;                                            /* sprites off */
@@ -310,6 +321,18 @@ __attribute__((section(".text.entry"))) int _start(void)
 	say("[wintest] idle window changed\n");
 	CUST(0x08E) = 0x2CA1; CUST(0x092) = 0x0048;                              /* 32 lores pixels narrower at the left */
 	dos_delay(dos, 6 * 50);
+	for (i = 0; i < 64 * 40; i++) gpl[i] = (i % 40 < 14) == (i / 40 < 24 || i / 40 > 27) ? 0xFF : 0;
+	say("[wintest] bitplane DMA in a list\n");
+	CUSTL(0x080) = (u32)bl; CUST(0x088) = 0;
+	dos_delay(dos, 6 * 50);
+	say("[wintest] bitplane DMA on\n");
+	*lr = 0x0FFF;
+	CUSTL(0x080) = (u32)rw; CUST(0x088) = 0;
+	dos_delay(dos, 6 * 50);
+	say("[wintest] bitplane DMA off\n");
+	CUST(0x096) = 0x0100;
+	dos_delay(dos, 6 * 50);
+	CUST(0x096) = 0x8100;
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */
 	load_view(gfx, oldview);
 	wait_tof(gfx); wait_tof(gfx);
