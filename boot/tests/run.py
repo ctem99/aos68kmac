@@ -1104,7 +1104,7 @@ def t_paula(args, d):
     """Paula levels (cart/paula.c, audio.c; Hardware Options, Paula): one boot per level, the level set in
     a settings block of the boot disk (the other settings automatic); bench/paulatest from
     S:User-Startup with qemu's WAV output. Segment A (channel 0, left, 554.2 Hz loop): Disabled silent
-    on the left (audio.device in segment D still heard on the right); Minimum, Standard and Maximum at
+    on the left (audio.device in segment D still heard on the right); the DMA's end gives an interrupt; Minimum, Standard and Maximum at
     554.2 Hz (2 %), Maximum's filters lowering the high-frequency ratio below Minimum's; the CPU cost of
     each level from the cartridge's log. Segment F (channel 0 at period 80, below the real chip's DMA
     limit of 124): 150 buffer ends of 2048 samples timed by ReadEClock give 3546895 / 80 = 44336 samples/s
@@ -1128,6 +1128,7 @@ def t_paula(args, d):
             m = q.wait_log(r'boot settings[^\n]*Paula (\w+)', 90)
             check(m and m.group(1) == names[lvl], 'Not set: Paula %s (%s)' % (names[lvl], m.group(0) if m else 'no line'))
             check(q.wait_log(r'\[pt\] E2 done', 180), 'Not played: paulatest (%s)' % names[lvl])
+            check(q.wait_log(r'\[pt\] A done, interrupt at the end', 5), 'Not raised: the interrupt when a channel\'s DMA ends (%s)' % names[lvl])
             fm = q.wait_log(r'\[pt\] F done, ([0-9a-f]{8}) buffer ends in E-clock ([0-9a-f]{16}) to ([0-9a-f]{16}) at ([0-9a-f]{8}) Hz', 30)
             check(fm, 'Not played: paulatest segment F (%s)' % names[lvl])
             c = q.wait_log(r'\[paula\] level %s: (\d+) per mille' % names[lvl], 10)
@@ -2396,7 +2397,8 @@ def t_windows(args, d):
     xm_build): 192 colours, each row of the Mac screen in its line's exact colours (the frame CLUT), and 512
     colours, more than the CLUT holds: each row in its line's colours through the RGB332 CLUT; then lists rewritten in
     place between frames (vecs.c "Copper list reuse"): one with COP1LC kept, cyan then orange; two in one page switched
-    every frame, light blue, both rewritten, lime with the second left set; then idle frames (vecs.c "Idle frames"):
+    every frame, light blue, both rewritten, lime with the second left set; then a copper loop (WAITs with comparison
+    enable bits clear, a SKIP over COPJMP2): bands of four lines, in a window open over the whole frame with the bitplane DMA on lines $2C-$12B only; then idle frames (vecs.c "Idle frames"):
     after unchanged frames a CPU write of COLOR01, of SPR2POS alone, of a DMA sprite's POS word in chip RAM, of DIWSTRT
     with DDFSTRT, each shown; then a window from $81 with DDFSTRT $38 and scroll 15 (its first 15 pixels colour 0, a sprite
     over them) and one of 352 lores pixels (doubled, cropped at both sides);
@@ -2476,6 +2478,17 @@ def t_windows(args, d):
             w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
             bad = [(x, y, rgb(x, y)) for x, y in ((320, 240), (100, 120), (540, 400)) if not ok(rgb(x, y))]
             check(not bad, 'Not shown: the %s list in %s %s' % (name, want, bad))
+        # the copper loop (cart/vecs.c cop_meet, SKIP): lines $2C-$12B on the rows
+        check(q.wait_log(r'\[wintest\] copper loop', 30), 'Not shown: wintest copper loop')
+        time.sleep(3)
+        w, h, px = q.screendump(os.path.join(d, 'windows-loop.ppm'))
+        cols = {'white': (255, 255, 255), 'cyan': (0, 255, 255), 'orange': (255, 136, 0), 'green': (0, 255, 0)}
+        bad = []
+        for l in range(0x2C, 0x12C):
+            c = 'white' if l < 0x40 else 'green' if l >= 0x78 else 'orange' if l & 4 else 'cyan'
+            y = (l - 0x2C) * h // 256
+            if any(abs(p - v) > 20 for p, v in zip(rgb(320, y), cols[c])): bad.append((hex(l), y, c, rgb(320, y)))
+        check(not bad, 'Not shown: the copper loop of masked WAITs and a SKIP, %d lines, first %s' % (len(bad), bad[:4]))
         isb = lambda c: c[0] < 80 and c[1] < 80 and c[2] > 180
         rl = lambda v: ((v - 0x2C) * h // 256 + (v + 1 - 0x2C) * h // 256) // 2     # the middle of line v ($2C-$12B on the rows)
         # idle frames (cart/vecs.c "Idle frames"): a list of the plane pointer alone, the rest written by the CPU; each
@@ -2520,7 +2533,7 @@ def t_windows(args, d):
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; a scrolled window whole, its sprite over the blank pixels; 352 lores pixels doubled; bitplane DMA off for four lines of a list and by the CPU; the border in colour 0 and blanked; a sprite whose POS/CTL fetch had no DMA'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); a copper loop of masked WAITs and a SKIP, the lines limited by the bitplane DMA: the colour of every line; idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; a scrolled window whole, its sprite over the blank pixels; 352 lores pixels doubled; bitplane DMA off for four lines of a list and by the CPU; the border in colour 0 and blanked; a sprite whose POS/CTL fetch had no DMA'
 
 
 def t_dmahigh(args, d):

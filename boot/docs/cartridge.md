@@ -231,6 +231,11 @@ table", at address 0 as on a 68000.
     2, Lemmings, Xenon 2; 2026-12-21) only Battle Squadron changes a colour inside the window in a way that shows.
   The beam's place comes from the copper's cycles beside the bitplane fetches (cop_at, cop_ix), measured in WinUAE 6.1.0;
   bench/sprtest phase 5 checks it. All other registers have one value a line.
+- WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"), the
+  "blitter finished" bit counts as met. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
+  line bits only, and a SKIP over its COPJMP2 that ends it. Test windows, "copper loop".
+- DDFSTOP (cart/vecs.c ddf_stop): bits 7-1 count; one below DDFSTRT or past $D8 is not met, and the fetch ends at the hard stop
+  $D8, unless VARBEAMEN or HARDDIS (BEAMCON0) or super-hires switches it off. Aladdin writes $0100.
 - Shadow of the Beast's energy display is not cut by the port: its sprites start in line $2C (the heart) and $2D (the 12 and
   the flasks), the first lines of the display (chip RAM dump in play, 2026-12-21). WinUAE shows no sprite on a line before
   BPL1DAT is written there (drawing.cpp hstart_new, bpl1dat_enable_sprites), so lines above $2C would not show.
@@ -285,6 +290,11 @@ table", at address 0 as on a 68000.
   line on, or from the next one when it comes after the line's fetch has begun; a line without the DMA shows colour 0 and
   moves no plane pointer on. The frame starts with the state its list's own moves leave, and that state is in the frame's
   signature. Guardian CD32's second list has it off for two lines below the score, and the view under it was shifted by them.
+  The copper's cycles start from it too (planes whose DMA is off take none), and when the frame starts with it off, the rows span the
+  lines from the first shown one to the last: Worms: The Director's Cut opens its window over the whole frame (DIWSTRT
+  $0081, DIWSTOP $70C1) and has the DMA on lines $2C-$12B, in play in bands from line $1E on. Test windows, "copper loop".
+- COPJMP1 written by the CPU after a new COP1LC (cart/vecs.c cop_jump): the old list's moves still to come are not made. Worms' ends
+  with the bitplane DMA off, which a DMACON write right after the new list lost. Test windows, "idle" after "copper loop".
 - Border blank (cart/vecs.c s_bb): with BPLCON3 bit 5 and BPLCON0 bit 0 on an ECS or AGA chip set the border is black, not
   COLOR00 (Rise of the Robots).
 - A sprite's POS/CTL fetch falls on its own line (the vertical blank's last, or VSTOP): with the DMA off there it is lost,
@@ -713,7 +723,8 @@ install CD (install.md "Extras"), also after new programs have been added.
   the same: cart/vbr.c vbr_whd_patch finds it (whd_keys), and an interrupt dispatched while CIA-A's is pending
   enters it first (cart/vecs.c disp_set; test whdload). A key is put into CIA-A's SDR with a tick that dispatches an
   interrupt of the program, at the latest 25 ms on: read by the program's own handler, it never reached WHDLoad's (Alien
-  Breed II under qemu's -icount: none of three presses quit). WHDLoad's handler takes the program's stack only: cart.S
+  Breed II under qemu's -icount: none of three presses quit); it is given with SP out of CIA-A's mask too, and sets it, as WHDLoad's handler does
+  at every interrupt (Super Stardust clears the mask in play). WHDLoad's handler takes the program's stack only: cart.S
   .Lprog enters it with sp there, else the program's own (disp_whd). exc_hook, movec_hook and macirq_hook run at IPL 7 like
   the other handlers on the interrupt stack: at the program's IPL a tick dispatched the program's interrupts there ("Bad stack pointer on entering
   WHDLoad", Rise of the Robots), and an exception inside one wrote over the registers exc_hook keeps (test traps).

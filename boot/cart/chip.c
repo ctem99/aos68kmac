@@ -656,12 +656,12 @@ extern void paula_ser_brk(int on) __attribute__((weak));
 /* ---------------- register semantics ---------------- */
 /* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, which custom_write
  * only stores (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
- * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxPER/VOL/DAT,
+ * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxPER/VOL/DAT,
  * BEAMCON0 $1DC) and of
  * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette). The write sites vecs.c
  * patch_plain rewrites to the alias are checked against it, so a register that gets a meaning here, taken out of the
  * table, leaves them too. */
-const u32 cus_plain[8] = { 0xF8FBFFFFu, 0xFFFF4FFFu, 0xC7C717FFu, 0xFFFFC7C7u,
+const u32 cus_plain[8] = { 0xF8FBFFFFu, 0xFFFF4FFFu, 0xC7C717EFu, 0xFFFFC7C7u,
                            0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFFBFFFu };
 /* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
  * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
@@ -712,6 +712,10 @@ void custom_write(u32 off, u16 v)
 	case 0x024:                                              /* DSKLEN: two writes with DMAEN start the disk DMA */
 		CW(0x024) = v;
 		if (fd_dsklen) { s = sr_raise(); fd_dsklen(v); sr_restore(s); }
+		break;
+	case 0x088:                                              /* COPJMP1 */
+		CW(0x088) = v;
+		s = sr_raise(); cop_jump(); sr_restore(s);
 		break;
 	case 0x058:
 		CW(0x058) = v;
