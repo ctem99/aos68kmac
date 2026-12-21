@@ -45,7 +45,8 @@
  * DMA on, sprite 2 at H $C1 on lines $80-$8F from its data in a page of its own ("[wintest] idle sprite data"), then its
  * POS word in chip RAM written (H $121, "[wintest] idle sprite data moved"); sprite DMA off, the first list again
  * ("[wintest] idle window"), then DIWSTRT $2CA1 and DDFSTRT $48 written: a window 32 lores pixels narrower at the left,
- * centred, colour 0 at both sides ("[wintest] idle window changed"). Then it gives the display back ("[wintest] done").
+ * centred, colour 0 at both sides ("[wintest] idle window changed"). Then a lores window wider than the normal 320
+ * pixels, 352 from H $71 ("[wintest] overscan window"): its pixels stay doubled and the screen shows its middle. Then it gives the display back ("[wintest] done").
  * Built by "make wintest" (bench/), one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -309,6 +310,9 @@ __attribute__((section(".text.entry"))) int _start(void)
 	dos_delay(dos, 6 * 50);
 	say("[wintest] idle window changed\n");
 	CUST(0x08E) = 0x2CA1; CUST(0x092) = 0x0048;                              /* 32 lores pixels narrower at the left */
+	dos_delay(dos, 6 * 50);
+	say("[wintest] overscan window\n");
+	CUST(0x08E) = 0x2C71; CUST(0x090) = 0x2CD1; CUST(0x092) = 0x0030; CUST(0x094) = 0x00D8; CUST(0x108) = 0xFFFE; CUST(0x10A) = 0xFFFE;   /* 352 pixels */
 	dos_delay(dos, 6 * 50);
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */
 	load_view(gfx, oldview);

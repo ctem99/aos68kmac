@@ -1,0 +1,26 @@
+title Alien Breed II: The Horror Continues (Team 17 1993)
+batch 3
+package A/AlienBreed2_v1.4_0278.lha
+slave AlienBreed2/AlienBreed2.Slave
+quit kp_multiply
+---
+wait 6
+joy fire 400                                           # past the pictures of the maker's other games
+until 60 log bplcon0 c204 : joy fire 400               # the story, on an interlaced screen
+until 60 colours 28 : joy fire 400                     # the title
+wait 6
+mark title 16
+joy fire 400
+wait 3
+until 30 colours 24                                    # the menu, faded in
+mark menu 16
+joy fire 400                                           # START GAME
+until 90 log diw 287b/2dc5 : joy fire 400              # the picture before the level, its text, the level
+wait 4
+mark play 16
+joy right 1200
+moved right 0.1
+joy up 1000
+moved up 0.1
+joy fire 500
+measure play 10

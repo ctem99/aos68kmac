@@ -55,7 +55,8 @@
  * view of $28 (read from vbr_tab's page, cart/vecs.h VBR_EXEC); last the sites put back, their opcode words as
  * before. COLOR16-31 by one MOVEM.L, up and by predecrement, with eight new colours beyond the first 16 bytes: the
  * extension's palette takes each (diag.h D_PAL_GEN; qemu restarts a MOVEM without CM in the SSW, cart/chip.c acc_take).
- * Last, at task level: SERPER written, then 50 frames counted on VHPOSR. The Amiga vector table stays page 0 afterwards
+ * Then INTREQ with SET and INTENA off right after it, and INTENA with SET and off again with a request pending: the
+ * interrupt comes in between each time (soft_ints). Last, at task level: SERPER written, then 50 frames counted on VHPOSR. The Amiga vector table stays page 0 afterwards
  * (vecs.c vecs_service1 at VBR 0). Result on the debug console (RTGINFO[8]). Built by "make
  * traptest", position independent, one hunk. */
 typedef unsigned int u32;
@@ -740,6 +741,61 @@ static __attribute__((noinline)) u32 movem_col(u32 gen, u32 up)
 	for (k = up ? 4 : 0; k < (up ? 8u : 4u); k++) ((volatile u32 *)0xDFF1A0)[k] = v[k] ^ 0x01110111;
 	return n;
 }
+/* An interrupt asked for by INTREQ with SET and taken out of INTENA by the next instruction comes in between, as on an
+ * Amiga (cart/cart.S trap_irq, cart/chip.c irq_new): INTB_DSKBLK's handler (exec SetIntVector) counts, 16 times each by
+ * the INTREQ write and by an INTENA write with SET while the bit is pending. Result: the first count | the second << 16 */
+u32 req_soft(u32 mode);
+__asm__(
+"	.globl	req_soft\n"
+"req_soft:\n"						/* mode 0: by INTREQ, 1: by INTENA; 1 when the handler ran in between */
+"	lea	0xDFF000, %a0\n"
+"	lea	rs_n(%pc), %a1\n"
+"	move.l	(%a1), %d1\n"
+"	tst.l	4(%sp)\n"
+"	bne.s	1f\n"
+"	move.w	#0x8002, 0x9A(%a0)\n"
+"	move.w	#0x8002, 0x9C(%a0)\n"
+"	move.w	#0x0002, 0x9A(%a0)\n"
+"	bra.s	2f\n"
+"1:	move.w	#0x0002, 0x9A(%a0)\n"
+"	move.w	#0x8002, 0x9C(%a0)\n"
+"	move.w	#0x8002, 0x9A(%a0)\n"
+"	move.w	#0x0002, 0x9A(%a0)\n"
+"2:	move.l	(%a1), %d0\n"
+"	sub.l	%d1, %d0\n"
+"	move.w	#0x0002, 0x9C(%a0)\n"			/* one that did not come: not wanted later */
+"	rts\n"
+"	.globl	rs_h\n"
+"rs_h:	addq.l	#1, (%a1)\n"				/* a1 is_Data, a0 the custom chips */
+"	move.w	#0x0002, 0x9C(%a0)\n"
+"	rts\n"
+"	.data\n"
+"	.even\n"
+"	.globl	rs_n\n"
+"rs_n:	.long 0\n"
+"	.text\n");
+extern volatile u32 rs_n;
+void rs_h(void);
+static u32 set_int_vector(u32 n, void *is)
+{
+	register void *a1 __asm__("a1") = is;
+	register u32 d0 __asm__("d0") = n;
+	__asm__ volatile("move.l %%a6, -(%%sp)\n\tmove.l 4.w, %%a6\n\tjsr -162(%%a6)\n\tmove.l (%%sp)+, %%a6"
+	                 : "+d"(d0), "+a"(a1) :: "d1", "a0", "memory", "cc");
+	return d0;
+}
+static u32 soft_ints(void)
+{
+	static u32 is[6];                      /* struct Interrupt: node (14), is_Data at 14, is_Code at 18 */
+	unsigned short *w = (unsigned short *)is;
+	u32 old, k, a = 0, b = 0, v;
+	v = (u32)&rs_n; w[7] = (unsigned short)(v >> 16); w[8] = (unsigned short)v;
+	v = (u32)rs_h; w[9] = (unsigned short)(v >> 16); w[10] = (unsigned short)v;
+	old = set_int_vector(1, is);
+	for (k = 0; k < 16; k++) { a += req_soft(0); b += req_soft(1); }
+	set_int_vector(1, (void *)old);
+	return a | b << 16;
+}
 int _start(void) __attribute__((section(".text.entry")));    /* offset 0: the load file's entry (mkhunk.py) */
 int _start(void)
 {
@@ -802,6 +858,13 @@ int _start(void)
 		if (a) { n0 = movem_col(a, 1); n1 = movem_col(a, 0); }
 		mm[48] = (char)('0' + (n0 > 9 ? 9 : n0)); mm[65] = (char)('0' + (n1 > 9 ? 9 : n1));
 		say(mm);
+	}
+	{
+		static char sf[] = "[traptest] interrupt before the next instruction: by INTREQ ?? of 16, by INTENA ?? of 16\n";
+		r = soft_ints();
+		sf[60] = (char)('0' + (r & 0xFFFF) / 10 % 10); sf[61] = (char)('0' + (r & 0xFFFF) % 10);
+		sf[80] = (char)('0' + (r >> 16) / 10 % 10); sf[81] = (char)('0' + (r >> 16) % 10);
+		say(sf);
 	}
 	{
 		static char mb[] = "[traptest] M bit at the start: ?; in user mode set after a read ?? of 16, after a read then a write ?? of 16\n";

@@ -1,0 +1,34 @@
+title BMX Simulator (Codemasters 1988)
+batch 3
+package B/BMXSimulator_v1.0.lha
+slave BMXSimulator/BMXSimulator.Slave
+---
+until 60 log bplcon0 6a00                              # the title picture, HAM
+until 30 colours 100
+mark title 100
+until 60 log bplcon0 4200                              # the riders' picture ("Please wait"), then the menu
+wait 3
+mark riders
+until 90 change 60                                     # the demonstration, a race
+wait 2
+measure demo 10                                        # riders under way; Space ends it only then
+mark demo
+key spc                                                # ends it: the menu again, with its full time
+until 30 change 60
+wait 1
+mark menu
+key spc 100                                            # RIDER 2: COMPUTER RIDER
+wait 0.5
+key spc 100                                            # both: joystick
+wait 2
+moved controls 0.3
+key s 300                                              # start
+until 60 change 60
+wait 2
+mark play
+joy fire 3000
+moved started 0.1
+joy fire+left 700
+joy fire 1500
+moved ridden 0.1
+measure play 10

@@ -35,8 +35,13 @@ An interrupt pending and enabled at an ENABLE is taken at once, as on an Amiga, 
 INTENA write: intena_on's A-line word (cart.S intena_al) enters aline_hook, which dispatches it when its level is above
 the caller's IPL (cart/vecs.c vecs_enable), as it does after an INTENA write with SET at a Line-A site. Left to the next
 VIA1 tick, a caller that sits in Disable() most of the time (ReadEClock called back to back) was found disabled by
-nearly every tick, and timer.device's E-clock went back (tests.md eclock). A trapped INTENA write that is no site still
-waits for the tick.
+nearly every tick, and timer.device's E-clock went back (tests.md eclock). A write of INTENA or INTREQ with SET that
+traps or is a Line-A site does the same (cart/chip.c irq_new; cart.S trap_irq, aline_hook): the interrupt comes before the next
+instruction. trap_irq makes the level's format 0 frame of the end of the trap's own (format 7, or format 2 after a
+traced instruction), so a handler finds the stack an Amiga gives it; an access fault frame whose SSW has CP, CU, CT or
+CM set stays, and the tick dispatches. Alien Breed II asks for its COPER handler by INTREQ and turns COPER off in INTENA two
+instructions on; with the tick alone the handler, which copies the drawn map into both display buffers by blits,
+mostly never ran, and a level began with garbage in half the map (test traps, soft_ints).
 
 Kickstart's writes to the custom page that this leaves on the trap become Line-A sites (below;
 cart/vecs.c ks_aline): 106 MOVE.W/MOVE.L of the forms the handler takes (a source register, an immediate or
@@ -245,6 +250,11 @@ table", at address 0 as on a 68000.
   Turrican 2 starts its display through a list of MOVE COP1LC, MOVE COLOR00 and the end; read again at once, every
   frame ran that list, its display list's COPER never came and the game waited on a black screen (test whdload). A
   MOVE to COP2LC serves the list's own COPJMP2 and is not kept past the frame.
+  A list read again within its frame (its page written, another key) goes on behind the line of the last move carried out
+  (vecs.c ci_done, ci_go). Before, it went on at the same place in the row of moves: with a move put in or taken out by the
+  program meanwhile one was left out or carried out twice. The Secret of Monkey Island goes from list to list with MOVE
+  COP1LC and COPJMP1 and at the end sets COP1LC back; with the pair's first half left out COP1LC pointed into nothing, the
+  garbage there switched VERTB off, and about one start in four hung (test copdma, phase changed).
 - Copper list reuse (cart/vecs.c "Copper list reuse"): copper_run keeps the moves and ci moves of the last two lists it
   read, each with its key (COP1LC, COP2LC, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
   chip set, the frame's lines and colour clocks) and the runs of bytes the copper read (up to 8: its start and each
@@ -331,6 +341,9 @@ table", at address 0 as on a 68000.
   40 rows of border above and below; test beam, tests/ref/beam480 and beam400), else it fills the height; each line is shown on two rows where
   its pixels are that shape ("3.1 monitor drivers"); an interlaced frame is drawn 1:1 and centred when its field lines fit
   twice (NTSC 400 in 480), else scaled.
+- Pixels of a line: lores is doubled on a screen of 640 pixels or more, also when the window is wider than the normal 320
+  (overscan: Sensible World of Soccer 336, Alien Breed II 330): the screen shows its middle, both sides cropped evenly. At
+  one Mac pixel a lores pixel, as before, such a game was half as wide as it should be (test windows, "overscan window").
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
   enabled in CLXCON the first shown line sets it; else a line not drawn adds what its pixels gave when last looked
   at (a key of its plane pointers, layout and CLXCON per line, in exec memory), and a line with no such look is
@@ -674,7 +687,11 @@ install CD (install.md "Extras"), also after new programs have been added.
   With a vector table of WHDLoad's own, its level 5 and 6 entries pass the interrupt on to the vector
   at $74 / $78 of the program's memory, which WHDLoad fills with $CCCCCCCC: the first Mac interrupt
   jumps there, WHDLoad ends with an access fault (its exit code 24) and then waits at IPL 7 for a
-  display line that never comes.
+  display line that never comes. With NoVBRMove WHDLoad leaves the quit key to the Slave (20.1 Docs/en/opt.html,
+  QuitKey), and a Slave without key code (Sensible World of Soccer 1.7) could not be quit. WHDLoad's own handler, which
+  compares a key with QuitKey, DebugKey and RestartKey and then enters the program's handler of the level, is in memory all
+  the same: cart/vbr.c vbr_whd_patch finds it (whd_keys), and an interrupt dispatched while CIA-A's is pending
+  enters it first (cart/vecs.c disp_set; test whdload).
 
 The custom page is invalid instead of write protected, so reads trap as well; while VBR is 0 the two
 CIA pages are too (and while the TOD read latch holds one, below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
@@ -840,7 +857,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $11, $12 | CIA-A and CIA-B registers 0-15, as their cells hold them | 16 each |
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt, age) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, last ICR writes, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
-| $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
+| $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
 | $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
 
 The blitter has no part: a blit runs whole at its BLTSIZE or BLTSIZH write (cart/chip.c), so none is in flight at

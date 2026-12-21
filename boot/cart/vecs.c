@@ -1173,11 +1173,11 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	return -1;
 }
 
-/* An ENABLE (cart.S intena_on) or an INTENA write with SET at a Line-A site (cart.S aline_hook), by code at ipl: the
- * INTREQ bit the tick would dispatch, pending, enabled and above ipl, dispatched now (cart.S l6_disp), or -1. On an
- * Amiga the CPU takes such an interrupt after the write; left to the next VIA1 tick, a caller that re-disables at
- * once (ReadEClock back to back) was found disabled by nearly every tick (cart.S intena_on). Not inside a tick (it
- * dispatches at its end, a redraw takes none). */
+/* An ENABLE (cart.S intena_on) or an INTENA or INTREQ write with SET, trapped (cart.S trap_irq) or at a Line-A site
+ * (aline_hook), by code at ipl: the INTREQ bit the tick would dispatch, pending, enabled and above ipl, dispatched now
+ * (cart.S l6_disp), or -1. On an Amiga the CPU takes such an interrupt after the write; left to the next VIA1 tick, a
+ * caller that re-disables at once (ReadEClock back to back) was found disabled by nearly every tick (cart.S intena_on).
+ * Not inside a tick (it dispatches at its end, a redraw takes none). */
 int vecs_enable(int ipl)
 {
 	u16 p = (u16)(intreq & intena & 0x3fff);

@@ -2322,6 +2322,9 @@ def t_traps(args, d):
         check(m.group(1) == 'y', 'Not seen: CIA-B timer B underflow polled in ICR at IPL 6 (the timers count only in the tick)')
         check(m.group(2) == 'y', 'Not cleared: CIA-B ICR after a read at IPL 6')
         check(m.group(3) == 'y', 'Not seen: INTREQR EXTER polled at IPL 7 after a CIA-B timer B underflow')
+        m = q.wait_log(r'\[traptest\] interrupt before the next instruction: by INTREQ (\d\d) of 16, by INTENA (\d\d) of 16', 90)
+        check(m, 'Not run: traptest interrupts by INTREQ and INTENA')
+        check(m.groups() == ('16', '16'), 'Not taken before the next instruction: an interrupt that INTREQ or INTENA with SET lets through (%s and %s of 16; cart/cart.S trap_irq)' % m.groups())
         m = q.wait_log(r'\[traptest\] CIA-B TB one-shot polled after 52 ms without a read: window seen (\S)', 30)
         check(m, 'Not run: traptest CIA-B TB poll after a gap')
         check(m.group(1) != '-', 'Not timed: traptest busy loop (CIA-B TB did not count at IPL 7)')
@@ -2389,7 +2392,7 @@ def t_windows(args, d):
     place between frames (vecs.c "Copper list reuse"): one with COP1LC kept, cyan then orange; two in one page switched
     every frame, light blue, both rewritten, lime with the second left set; then idle frames (vecs.c "Idle frames"):
     after unchanged frames a CPU write of COLOR01, of SPR2POS alone, of a DMA sprite's POS word in chip RAM, of DIWSTRT
-    with DDFSTRT, each shown"""
+    with DDFSTRT, each shown; last a lores window of 352 pixels, doubled over the whole screen"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'wintest'), 'c/wintest')], ['Run >NIL: wintest'])
     with Q.Qemu('windows', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[wintest\] shown', 150), 'Not shown: wintest display')
@@ -2481,7 +2484,9 @@ def t_windows(args, d):
                                                                                                   (b, r88, 'red (DMA sprite 2 at H $121 after its POS word was written)', isred)]),
                                 (r'\[wintest\] idle window\s', 'idle-window', [(16, 240, 'white', isw), (320, 240, 'white', isw), (w - 16, 240, 'white', isw)]),
                                 (r'\[wintest\] idle window changed', 'idle-window-changed', [(16, 240, 'colour 0 left of the window from H $A1', is0),
-                                                                                            (320, 240, 'white', isw), (w - 16, 240, 'colour 0 right of the narrower window', is0)])):
+                                                                                            (320, 240, 'white', isw), (w - 16, 240, 'colour 0 right of the narrower window', is0)]),
+                                (r'\[wintest\] overscan window', 'overscan', [(2, 240, 'white at the left edge (352 lores pixels, doubled)', isw), (320, 240, 'white', isw),
+                                                                            (w - 3, 240, 'white at the right edge', isw)])):
             check(q.wait_log(tag, 30), 'Not shown: wintest %s' % name)
             time.sleep(3)
             w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
@@ -2599,6 +2604,34 @@ def whd_splash(img, g=None):
 def whd_gone(img, g, splash):
     """the splash gone: none of its colour in the middle, or more than half the screen changed from the splash's"""
     return whd_splash(img, g) < 100 or Q.compare(img, splash) > 0.5
+
+
+def whd_key(d, hdf, t):
+    """Sensible World of Soccer 1.7's Slave has no key code of its own (WHDLoad 20.1 Docs/en/opt.html: with NoVBRMove the
+    quit key is the Slave's work): its QuitKey, Del, enters WHDLoad's own handler (cart/vbr.c whd_keys) and quits"""
+    g = 'SensibleWorldOfSoccer'
+    gd = os.path.join(d, g)
+    os.makedirs(gd, exist_ok=True)
+    sh(['lha', 'xqw=' + t, os.path.join(WHDOWNLOAD, 'S/SensibleWorldOfSoccer_v1.7_0840.lha')])
+    sh([XDF, hdf, 'write', os.path.join(t, g), 'Games/' + g])
+    us = os.path.join(gd, 'User-Startup')
+    with open(us, 'w') as f: f.write('cd SYS:Games/%s\nWHDLoad %s.Slave PRELOAD NoVBRMove SplashDelay=0\n' % (g, g))
+    subprocess.run([XDF, hdf, 'delete', 's/User-Startup'], capture_output=True)
+    sh([XDF, hdf, 'write', us, 's/User-Startup'])
+    with Q.Qemu('whdload', gd, bench_args(hdf), bios=False, console='A') as q:
+        m = q.wait_log(r"\[vecs\] VBR 0 virtual[\s\S]*?level 2 interrupts to a program's handler", 200)
+        check(m, 'Not taken over: %s (no level 2 handler of its own)' % g)
+        end = time.time() + 60
+        while time.time() < end and Q.colours(q.screendump(os.path.join(gd, 'game.ppm'))) <= 10: time.sleep(2)
+        at, back = len(q.log()), None
+        for _ in range(3):                       # a key sent under a high host load can go missing (no ADB key event)
+            q.sendkey('delete', 300)
+            back = q.wait_log(r'SetSwitch on', 30, start=at)
+            if back: break
+        check(back, 'Not back on the Workbench screen after Del, the QuitKey of a Slave without key code: %s' % g)
+        time.sleep(3)
+        no_bad(q)
+    return '%s: Del back through WHDLoad\'s handler' % g
 
 
 def whd_reboot(d, hdf, g):
@@ -2759,6 +2792,7 @@ def t_whdload(args, d):
             no_bad(q)
         res.append('%s splash %s, game after Return%s, F10 back' % (g, scr, play))
     res += [whd_reboot(d, hdf, g) for g in WHD_PLAY]
+    res.append(whd_key(d, hdf, t))
     os.remove(hdf)
     return '; '.join(res)
 
@@ -3738,7 +3772,8 @@ def t_copdma(args, d):
     wrote other values first, the channel's DMA off) and $8201 to DMACON: the cells hold the list's values, AUD0's DMA
     is on, Paula's channel 0 (cart/paula.c, from the diagnostic table) plays by DMA at period 400 and volume 64 within
     the buffer the list set (its end at LC + 512), and its buffer ends come (AUD0 interrupts in 30 frames; their rate
-    follows the sound chip's clock, which -icount does not keep: test paula times it)"""
+    follows the sound chip's clock, which -icount does not keep: test paula times it). Changed phase: a list whose second move
+    the CPU makes a NOP and a move again in turn, after it was carried out: the two moves at line 200 come in each of 100 frames"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'copdma'), 'c/copdma')], ['Run >NIL: copdma'])
     rx = (r'\[copdma\] (\w+): set at line 64 (\d+) times, elsewhere (\d+); cleared at line 192 (\d+) times, elsewhere (\d+); '
           r'across frames (\d+); copies wrong (\d+)')
@@ -3779,6 +3814,9 @@ def t_copdma(args, d):
             check(mode == 1 and cper == 400 and cvol == 64 and end == smp + 512 and smp <= pos <= end,
                   'Not played as the copper set it: Paula channel 0 (%s): mode %d, period %d, volume %d, at $%08X to $%08X (buffer $%08X-$%08X)'
                   % (chip.upper(), mode, cper, cvol, pos, end, smp, smp + 512))
+            v = re.search(r'\[copdma\] changed: AUD0LEN (\d+), AUD0PER (\d+) of 100', log)
+            check(v, 'Not run: copdma changed phase (%s)' % chip.upper())
+            check(v.groups() == ('100', '100'), 'Not carried out: moves of a list read again within its frame, a move shorter or longer (%s): AUD0LEN in %s, AUD0PER in %s of 100 frames (cart/vecs.c ci_go)' % (chip.upper(), *v.groups()))
             check(ends >= 2, 'Not ended: AUD0\'s buffer (%s), %d AUD0 interrupts in 30 frames' % (chip.upper(), ends))
             check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench (%s)' % chip.upper())
             time.sleep(2)
