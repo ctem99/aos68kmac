@@ -49,7 +49,7 @@ expect 1 'Not read: missing.rom (Kickstart: ' build --kickstart missing.rom --hd
 expect 1 'Not accepted: zeros.rom (not a Kickstart image, 524288 bytes, sha256 ' build --kickstart zeros.rom --hdf empty.hdf
 expect 1 'Not accepted: short.hdf (1000 bytes, not whole 512-byte blocks of a volume)' build --hdf short.hdf
 # no --kickstart: the AROS ROM and the parts inside the executable are read, the volume through amitools
-expect 1 'Not found: Libs/version.library on empty.hdf (a Workbench 3.1 System has it)' build --hdf empty.hdf --to .
+expect 1 'Not found: Libs/version.library on empty.hdf (part of Workbench 3.1)' build --hdf empty.hdf --to .
 cd /
 rm -rf "$work"
 exit $bad
