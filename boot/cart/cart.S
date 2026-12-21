@@ -549,6 +549,11 @@ acc_fault:
 	jsr	acc_fault_c
 	addq.l	#4, %sp
 	tst.l	%d0
+	beq.s	2f
+	tst.b	irq_new
+	bmi.w	trap_irq
+	moveq	#1, %d0
+2:
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	move.l	(%sp), %sp
 	beq.s	1f
@@ -630,12 +635,44 @@ trace_hook:
 	jsr	trace_c
 	addq.l	#4, %sp
 	tst.l	%d0
+	beq.s	2f
+	tst.b	irq_new
+	bmi.s	trap_irq
+	moveq	#1, %d0
+2:
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	move.l	(%sp), %sp
 	beq.s	1f
 	rte
 1:	move.l	trace_orig, -(%sp)
 	rts
+/* the write of a trap just completed set INTENA or INTREQ bits (chip.c irq_new): the interrupt that is due now is
+ * dispatched, its level's frame (format 0, which l6_disp's handlers return with) made of the trap's at that one's end:
+ * format 2 (the trace, 12 bytes) or 7 (the access fault, 60) */
+trap_irq:
+	move.l	16(%sp), %a0			/* the frame */
+	lea	4(%a0), %a1
+	btst	#6, 6(%a0)
+	beq.s	1f
+	lea	52(%a0), %a1
+	move.b	12(%a0), %d0			/* SSW CP, CU, CT, CM: RTE has more to do with it, the next tick dispatches */
+	and.b	#0xF0, %d0
+	bne.w	.Ldone
+1:	move.l	%a1, -(%sp)
+	moveq	#7, %d0				/* 7 too while an instruction is let through and traced (chip.c tracing) */
+	and.b	(%a0), %d0
+	move.l	%d0, -(%sp)
+	jsr	vecs_enable
+	addq.l	#4, %sp
+	move.l	(%sp)+, %a1
+	tst.l	%d0
+	bmi.w	.Ldone
+	move.l	16(%sp), %a0
+	move.w	4(%a0), 4(%a1)
+	move.l	(%a0), (%a1)
+	clr.w	6(%a1)
+	move.l	%a1, 16(%sp)
+	bra.w	l6_disp
 
 /* Line-A sites (vector 10; analysis/gap-plan.md G5a, docs/cartridge.md "Line-A sites"): a write "move.w/move.l
  * Dn/An/#imm/d16(As),d16(Am)" or "...,abs.l" whose opcode word vbr.c aline_site replaced by an A-line word ($A000-$A7FF;
@@ -806,9 +843,7 @@ aline_hook:
 	move.l	%d6, -(%sp)
 	jsr	custom_write
 	addq.l	#8, %sp
-	cmp.w	#0x09A, %d6			/* INTENA with SET: a pending interrupt it enables is taken now */
-	bne.s	.Lal_done
-	tst.w	%d2
+	tst.b	irq_new				/* INTENA or INTREQ with SET: an interrupt due is taken now */
 	bpl.s	.Lal_done
 	addq.l	#1, aline_n
 	bra.w	.Lal_disp
