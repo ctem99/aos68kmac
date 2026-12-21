@@ -48,7 +48,8 @@
  * VBLANK_BUG: min_row - 1; Euro36 15, Multiscan 24), so a sprite can start on that one.
  * Changes within a line (the copper's moves of SPRxPOS, SPRxCTL, SPRxDATA and SPRxDATB after the channel's DMA slots, vecs.c
  * line_spr): spr_cut, spr_cut_end; up to 23 pieces a line.
- * Not modelled: BRDSPRT (sprites in the border), a move of SPRxPT or of the attach bit (SPRxCTL bit 7) within the line. */
+ * Sprites in the border (BPLCON3 BRDSPRT): left and right of the window, on its lines that fetch (vecs.c bs_fetch).
+ * Not modelled: BRDSPRT above and below the window and on lines without bitplanes, a move of SPRxPT or of the attach bit (SPRxCTL bit 7) within the line. */
 #include "vecs.h"
 
 #define VBL_END 25                    /* last line of the PAL vertical blank: sprite POS/CTL fetch, */

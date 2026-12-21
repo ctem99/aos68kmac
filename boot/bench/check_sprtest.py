@@ -59,7 +59,7 @@ def sprites(ph):
         xs = (16, 24, 80, 80, 140, 190, 230, 270)
         for n in range(8):
             a, b = ([0x5555] * 2, [0x3333] * 2) if n == 2 else ([0x0F0F] * 2, [0x00FF] * 2) if n == 3 else ([0xF0F0] * 2, [0x0FF0] * 2)
-            L[n] = [(xs[n], y, y + 30, a, b) for y in (30, 150)]
+            L[n] = [(xs[n], y, y + 30, a, b) for y in (30, 150, 200)]
         att[3] = True
     return L, att
 
@@ -196,7 +196,7 @@ def con2(ph, y):
         return 0x0024 if y < 80 else 0x0000 if y < 160 else 0x0010
     if ph == 3:
         return 0x0019 if y < 128 else 0x004B
-    return 0x0024
+    return 0 if ph == 4 and y >= 210 else 0x0024
 
 
 def frame(ph, clxcon=0):
@@ -217,7 +217,9 @@ def frame(ph, clxcon=0):
         p1, p2, pri2 = min(c2 & 7, 4), min((c2 >> 3) & 7, 4), bool(c2 & 0x40)
         for x in range(320):
             ap = pf(ph, x, y)
-            if (ap & en) == mv:
+            brd = ph == 4 and y >= 196 and not 64 <= x < 288        # the border of the window there: colour 0, sprites
+            if brd: ap = 0
+            if not brd and (ap & en) == mv:
                 clx |= 1
             # playfield colour
             if dpf:
@@ -227,7 +229,7 @@ def frame(ph, clxcon=0):
                 pcol = (8 + b) if f2 else a
                 code = 4 if ap == 0 else (p2 if f2 else p1)
             else:
-                pcol = ap
+                pcol = ap ^ (0x10 if ph == 4 and y >= 210 and not brd else 0)
                 code = p2 if ap else 4
             # sprite values
             sv = [0] * 8

@@ -4151,6 +4151,29 @@ static __attribute__((noinline, optimize("Os"))) void line_col(const struct cop_
 		s--;
 	}
 }
+/* the pixels of L[0, w) outside [a, b): the border of a line with BRDSPRT */
+static __attribute__((noinline, optimize("Os"))) void bs_edge(u8 *L, int a, int b, int w, u8 v)
+{
+	int k;
+	for (k = 0; k < a; k++) L[k] = v;
+	for (k = b; k < w; k++) L[k] = v;
+}
+/* the playfield pixels of such a line, XORed with am: n8 bytes of each plane from the pixel pad of out on (t: a line's room),
+ * the line from skip (even planes: skip2) on, plane bits 0 outside the fetch and the window [a, b) */
+static __attribute__((noinline, optimize("Os"))) void bs_fetch(u32 *out, u32 *t, const u32 *base, int planes, int n8, int pad, int skip, int skip2, int w, int a, int b, u8 am)
+{
+	u8 *L = (u8 *)out + skip;
+	const u8 *e = (const u8 *)t + skip2;
+	int k, n = ((skip > skip2 ? skip : skip2) + w + 3) >> 2, one = skip == skip2;
+	for (k = 0; k < n; k++) out[k] = am * 0x01010101u;
+	c2p_line(out + (pad >> 2), base, 0, 2 - one, planes, n8, am * 0x01010101u);
+	if (!one) {
+		for (k = 0; k < n; k++) t[k] = 0;
+		c2p_line(t + (pad >> 2), base, 1, 2, planes, n8, 0);
+		for (k = 0; k < w; k++) L[k] ^= e[k];
+	}
+	bs_edge(L, a, b, w, am);
+}
 /* the line's sprite moves of [q, e), its DMA done: what it shows */
 static __attribute__((noinline, optimize("Os"))) int line_spr(const struct cop_ln *l, const struct cev *q, const struct cev *e)
 {
@@ -4185,6 +4208,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u16 bplcon0 = 0, diwstrt, diwstop, ddfstrt = 0, ddfstop = 0, c1, dh = 0;
 	int lay, planes = 0, res = 0, mult, bw, words = 0, w = 0, wd = 0, cx = 0, vstart = 0, vstop = 0, hstart = 0, hstop, xs = 1, ox = 0;
 	int skip = 0, skip2 = 0, cut = 0, ham = 0, ehb = 0, dec = 0, hg0 = 0, hg1 = 0, hgf = 0, bsc = 0, dbl = 0;
+	int bs = 0, bs0 = 0, bs1 = 0, pad = 0;             /* sprites in the border (BRDSPRT) */
 	int nlc;                                    /* moves of colours on the line (lcol; LCOL_N + 1: more) */
 	struct lcol lcol[LCOL_N];
 	s32 adv1 = 0, adv2 = 0;
@@ -4500,12 +4524,31 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 							if (hi < 456) { hg0 = (hi - 2) * mult; hg1 = hgf; }
 						}
 					}
+					/* BPLCON3 BRDSPRT without BRDRBLNK, BPLCON0 ECSENA (WinUAE drawing.cpp bordersprite): sprites show in
+					 * the border, too (Banshee's score panel). The line is then the normal display's 320 pixels from $81,
+					 * wider for a wider window: colour 0 outside the window [bs0, bs1) and the fetch, whose first pixel
+					 * lies at pad of the line's buffer */
+					bs = chip_aga && (bplcon0 & 1) && (r[0x106 >> 1] & 0x22) == 2 && !beam_var && !hgf;
+					pad = 0;
+					if (bs) {
+						bs0 = hs; bs1 = he;
+						if (hs > 0x81) hs = 0x81;
+						if (he < 0x81 + 320) he = 0x81 + 320;
+						bs0 = (bs0 - hs) * mult; bs1 = (bs1 - hs) * mult;
+					}
 					b0 = (hs - 2 * (int)ddfstrt - lead - 1) * 4;
 					skip = (b0 - dl) / (4 >> res); skip2 = (b0 - dl2) / (4 >> res);
 					w = (he - hs) * mult;
 					cut = 0;
+					if (bs) {
+						int s = skip < skip2 ? skip : skip2;
+						if (s < 0) pad = (31 - s) & ~31;
+						skip += pad; skip2 += pad;
+						if (pad + words * 16 > MAXW || skip + w > MAXW) w = 0;
+					} else {
 					if (skip < 0) { w += skip; cut = -skip; skip2 += cut; skip = 0; }
 					if (skip + w > words * 16) w = words * 16 - skip;
+					}
 					if (hgf) { hg0 -= cut; hg1 -= cut; hgf -= cut; }        /* from the first shown pixel (L[0]) */
 					hstart = hs;                                              /* the sprites' x0 below */
 				}
@@ -4600,7 +4643,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				h = sig_add(sig_add(h, ((u32)cx << 16) | (u16)wd), ((u32)ox << 16) | ((u32)xs << 8) | ((u32)dec << 1) | (u32)ham);
 				if (ham) h = sig_add(h, (u32)skip);
 				for (p = 1; p < (u32)planes; p++) h = sig_add(h, (((pt[p] & chip_mask) - (pt[0] & chip_mask)) << 3) + (u32)((p & 1) ? skip2 : skip) - (u32)skip);
-				kk = bsc || dbl || (planes > 1 && adv1 != adv2) ? 0 : h | 1;
+				kk = bsc || dbl || bs || (planes > 1 && adv1 != adv2) ? 0 : h | 1;
 				kd = 0;
 			}
 			q->o = ((pt[0] & chip_mask) << 3) + (u32)skip; q->k = hgf > 0 && (int)y == vstart ? 0 : kk;   /* a closed part of its own: not reused */ q->a = adv1 * 8; q->ox = (u16)ox; q->wm = (u16)(wd * xs);
@@ -4718,7 +4761,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						s32 off = nh == 1 ? 0 : shf ? (half ? 0 : -bpr) : (half ? bpr : 0);
 						base[p] = (pt[p] + (u32)off + (u32)i0 * 4) & chip_mask;
 					}
-					if (skip2 == skip || planes < 2) {
+					if (bs) bs_fetch(raw32, rgbl, base, planes, words * 2, pad, skip, skip2, w, bs0, bs1, am);
+					else if (skip2 == skip || planes < 2) {
 						/* from a c2p copy: the line pixels it has of the fetch (c2p_cl), else the planes */
 						if (cl && nh == 1) c2p_cl(raw32, base, planes, n8, i0, cl, x32);
 						else c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32);
@@ -4746,6 +4790,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				} else {
 					if (half == 0) { if (need) spr_bplcol(raw + skip + pa, pb - pa, am, clx, clx2, 1); else spr_clx |= 1; if (pfq && rsg) rsg->pfk[y] = pf_pk | (u32)(spr_clx & 1) << 1; }
 					if (sm) nsp = spr_pixels(sm, need ? raw + skip : 0, w, g0, g1, x0, res, pw, c2, c4, clx, clx2, dpf, need ? am : 0, half == 0, T->spx, spc, MAXSP);
+					if (bs && am && need) bs_edge(raw + skip, bs0, bs1, w, 0);
 				}
 				LLAP(RP_LSP);
 				if (!out) break;
