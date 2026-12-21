@@ -196,22 +196,24 @@ static void audio_phase(void)
 }
 
 /* Copper lists and the frame's start, the marks COPER (the right list) and AUD3 (the wrong one) in INTREQ, both off in INTENA.
- * off: with COPEN off a frame begins on a list with AUD3 at line 200; in the same frame it is written over (COPER there) and COPEN
- * set: the copper reads the memory as it is then (Brian the Lion). last: a list with 300 moves to COP1LC of a list with AUD3 and one
+ * off: with COPEN off a frame begins on a list with a move to COLOR00 and one to INTREQ at line 36; in the same frame it is
+ * written over (COPER to INTREQ, then the bits of AUD3 to COLOR00) and COPEN set: the copper reads the memory as it is then
+ * (Brian the Lion). last: a list with 300 moves to COP1LC of a list with AUD3 and one
  * to itself behind them: the next frame begins on the last one's (Brian the Lion moves COP1LC on every line). 20 times each. */
 static void list_phase(void)
 {
-	u16 *c, *bad = cop + 1600;
+	u16 *c, *l, *bad = cop + 1600;
 	u32 i, n, oldm = 0, newm = 0, badm = 0, good = 0, v;
 	char b[200], *p;
 	c = wait_line(bad, 200); c = mv(c, 0x09C, 0x8400); *c++ = 0xFFFF; *c++ = 0xFFFE;
 	for (i = 0; i < 20; i++) {
 		CUST(0x096) = 0x0080;                                          /* COPEN off */
-		c = wait_line(cop, 200); c = mv(c, 0x09C, 0x8400); *c++ = 0xFFFF; *c++ = 0xFFFE;
-		CUSTL(0x080) = (u32)cop;
+		l = cop + (i & 1) * 64;                                        /* another list than the last: read at the frame's start */
+		c = wait_line(l, 36); c = mv(c, 0x180, 0); c = mv(c, 0x09C, 0); *c++ = 0xFFFF; *c++ = 0xFFFE;
+		CUSTL(0x080) = (u32)l;
 		new_frames(2);
-		while ((v = vline()) < 20 || v > 150) ;
-		cop[3] = 0x8010;
+		while ((v = vline()) < 5 || v > 20) ;                  /* before the redraw, which reads the list as well */
+		l[2] = 0x09C; l[3] = 0x8010; l[4] = 0x180; l[5] = 0x8400;     /* the old INTREQ move's place: AUD3 for COLOR00 */
 		CUST(0x09C) = 0x0410;
 		CUST(0x096) = 0x8080;
 		while (vline() < 230) ;
