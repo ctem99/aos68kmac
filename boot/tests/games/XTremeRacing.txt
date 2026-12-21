@@ -23,7 +23,7 @@ mark track 60
 until 120 diw 2e81/f6c1 : joy fire 300                 # the race's display
 wait 8
 mark play 30                                           # the grid, the lights
-joy up 3000
+until 40 change 5 : joy up 3000                        # GO after the count to 0
 moved drive 5
 joy up+left 500
 joy up 1500
