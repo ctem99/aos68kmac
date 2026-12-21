@@ -2863,7 +2863,8 @@ static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u
 }
 
 /* The first place of the beam from line, colour clock h on (line << 16 | h; line fl: none) that meets the comparison of a
- * WAIT or SKIP a, b with its enable bits VE (V7 always compared) and HE (HRM "Copper"). BFD: the blits are done. */
+ * WAIT or SKIP a, b with its enable bits VE (V7 always compared) and HE (HRM "Copper"). BFD: the blits are done.
+ * A position past the line's end (WAIT $FF,$DE on a programmed beam of 114 colour clocks) counts as met there. */
 static __attribute__((noinline, optimize("Os"))) u32 cop_meet(u32 a, u32 b, u32 line, u32 h, u32 fl)
 {
 	b |= 0x8000; a &= b;
@@ -2872,7 +2873,7 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_meet(u32 a, u32 b, u32 
 		if (v > a) break;
 		if (v != (a & 0xFF00)) continue;
 		if (h < (a & 0xFE)) h = a & 0xFE;
-		for (; h < beam_hcc; h += 2) if ((h & b) >= (a & 0xFE)) goto met;
+		do { if ((h & b) >= (a & 0xFE)) goto met; } while ((h += 2) < beam_hcc);
 	}
 met:
 	return line << 16 | h;
