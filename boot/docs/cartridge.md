@@ -335,6 +335,17 @@ table", at address 0 as on a 68000.
   enabled in CLXCON the first shown line sets it; else a line not drawn adds what its pixels gave when last looked
   at (a key of its plane pointers, layout and CLXCON per line, in exec memory), and a line with no such look is
   looked at without being drawn, until one matches. A frame that draws no line (M bits) thus still sets it.
+- Display window under a scroll delay (cart/vecs.c vecs_render, the line's layout; games batch 2, 2026-12-21): a window that
+  fits the Mac screen (lores: doubled) is shown whole. The pixels before the first fetched one, those of BPLCON1's delay
+  among them, and those after the last are colour 0 (cart/vecs.c pf_blank). Sprites show from the place of the first pixel
+  without a delay on, as Denise opens them with the line's first write of BPL1DAT (Minimig rtl/denise.v 117-123 display_ena; WinUAE
+  drawing.cpp sprites_hidden). Before, the window was narrowed by the delay: with DDFSTRT $38 and scroll 15 (Cannon
+  Fodder in play, DIW $3081/$10C1, BPLCON1 $00FF) 15 pixels were cut off at the left, and a third of the 48-pixel side panel of
+  sprites 2-7 at H $80, $90 and $A0 with them, and a scroll moved the window instead of the pixels. A window wider than the
+  screen, or open to the line's end, is still limited to the fetch, now by the place without a delay (whole words of delay
+  kept at its right). On a screen of 640 pixels or more every lores window is doubled, one wider than half the screen cropped evenly, as hires
+  overscan is (games batches 2 and 3); before, Project-X (334 pixels) and Agony's title (343) stood 1:1 on half the screen. Lines with blank pixels are
+  reused by Scrolling in place only. Check: test windows ("scrolled window", "overscan window").
 - Display window edges (cart/vecs.c vecs_render): a horizontal stop at or below the start, or past 455, is not met
   after the start on the line (the counter runs from 2 to 455 lores pixels; the window flip-flop set where it equals
   the start, cleared where it equals the stop: Minimig Denise.v, WinUAE drawing.cpp calchdiw), so the window runs

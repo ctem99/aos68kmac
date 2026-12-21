@@ -225,6 +225,17 @@ static void putc_(char c)
 }
 void puts_(const char *s) { while (*s) { if (*s == '\n') putc_('\r'); putc_(*s++); } }
 void hex(u32 v, int n) { static const char h[] = "0123456789abcdef"; while (n--) putc_(h[(v >> (4 * n)) & 15]); }
+/* f, its characters 1-8 each replaced by the next argument in that many hexadecimal digits */
+static __attribute__((noinline, optimize("Os"))) void logf_(const char *f, ...)
+{
+	__builtin_va_list a;
+	char b[2] = { 0, 0 };
+	__builtin_va_start(a, f);
+	while ((b[0] = *f++)) if (b[0] <= 8) hex(__builtin_va_arg(a, u32), b[0]); else puts_(b);
+	__builtin_va_end(a);
+}
+#else
+static inline void logf_(const char *f, ...) { (void)f; }
 #endif
 static u32 be32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
 
@@ -1983,16 +1994,18 @@ int scc_service(int ipl)
 
 static COLD __attribute__((noinline)) void heartbeat(u32 pc, u32 ipl)
 {
+	volatile u8 *v = (volatile u8 *)0x50F00000;
 	u32 eb = *(volatile u32 *)4, i;
-	puts_("[hb] t "); hex(ticks_c, 8); puts_(" frame "); hex(frames_c, 6); puts_(" pc "); hex(pc, 8);
-	puts_(" ipl "); hex(ipl, 1);
+	logf_("[hb] t \010 frame \006 pc \010 ipl \001",
+	      ticks_c, frames_c, pc, ipl);
 	if (eb && ram_addr(eb)) {
 		puts_(" idn "); hex(*(volatile u8 *)(eb + 0x126), 2); puts_(" task "); put_name(*(volatile u32 *)(eb + 0x114));
 	}
 	for (i = 2; i < 6; i++) if (macirq_count[i]) { puts_(" irq"); hex(i, 1); puts_("="); hex(macirq_count[i], 6); }
 	if (l5_c) { puts_(" snd "); hex(l5_c, 6); }
 	if (exc_count) { puts_(" exc "); hex(exc_count, 4); }
-	puts_(" wr "); hex(wfaults_c, 6); puts_(" ciaw "); hex(ciafaults_c, 6); puts_(" blit "); hex(blits_c, 5); puts_(" big "); hex(bigblits_c, 5); puts_(" aud "); hex(aud_irqs_c, 5); puts_(" dma "); hex(dmacon, 4);
+	logf_(" wr \006 ciaw \006 blit \005 big \005 aud \005 dma \004",
+	      wfaults_c, ciafaults_c, blits_c, bigblits_c, aud_irqs_c, dmacon);
 	if (paula_under_c) { puts_(" aund "); hex(paula_under_c, 4); }
 	if (cmfaults_c) { puts_(" movem "); hex(cmfaults_c, 4); }
 	if (trfaults_c) { puts_(" traced "); hex(trfaults_c, 6); }
@@ -2004,13 +2017,8 @@ static COLD __attribute__((noinline)) void heartbeat(u32 pc, u32 ipl)
 	puts_(" is "); hex(ist_deep, 4);     /* vbr.c: the interrupt stack's deepest use, bytes */
 	if (ist_over_c) { puts_(" isover "); hex(ist_over_c, 2); }
 	{ u32 cacr; __asm__ volatile("movec %%cacr, %0" : "=d"(cacr)); puts_(" cacr "); hex(cacr, 8); }   /* tick: supervisor */
-	puts_(" adb "); hex(adb_sr_c, 6); puts_("/"); hex(adb_replies_c, 4); puts_(" st "); hex(adb_last_status, 2); hex(adb_last_state, 1);
-	puts_(" keys "); hex(adb_keys_c, 4); puts_(" mouse "); hex(adb_mouse_c, 4); puts_(" btn "); hex(adb_btn_c, 3);
-	puts_(" kd "); hex(keys_delivered, 3); puts_(" ma "); hex(mask_a, 2); puts_(" mb "); hex(mask_b, 2);
-	puts_(" pra "); hex(CIAA(0), 2); puts_(" ddra "); hex(CIAA(2), 2); puts_(" pot "); hex(CR(0x016), 4);
-	{ volatile u8 *v = (volatile u8 *)0x50F00000; puts_(" via ier "); hex(v[0x1C00], 2); puts_(" ifr "); hex(v[0x1A00], 2); puts_(" acr "); hex(v[0x1600], 2); puts_(" b "); hex(v[0], 2); }
-	puts_(" ie "); hex(intena, 4); puts_(" ir "); hex(intreq, 4);
-	puts_(" rnd "); hex(rnd_clk, 8); puts_("/"); hex(rnd_rows, 6); puts_("/"); hex(rnd_full, 4); puts_("/"); hex(rnd_max, 4);
+	logf_(" adb \006/\004 st \002\001 keys \004 mouse \004 btn \003 kd \003 ma \002 mb \002 pra \002 ddra \002 pot \004 via ier \002 ifr \002 acr \002 b \002 ie \004 ir \004 rnd \010/\006/\004/\004",
+	      adb_sr_c, adb_replies_c, adb_last_status, adb_last_state, adb_keys_c, adb_mouse_c, adb_btn_c, keys_delivered, mask_a, mask_b, CIAA(0), CIAA(2), CR(0x016), v[0x1C00], v[0x1A00], v[0x1600], v[0], intena, intreq, rnd_clk, rnd_rows, rnd_full, rnd_max);
 	puts_("\n");
 }
 
@@ -3825,6 +3833,12 @@ static __attribute__((noinline, optimize("Os"))) u32 scr_move(struct rsig *g, in
 	}
 	return rows;
 }
+/* the window's pixels without a fetched one in a line's raw: [0, a) and [b, e) (whole longs) */
+static __attribute__((noinline, optimize("Os"))) void pf_blank(u32 *raw32, int a, int b, int e, u32 x32)
+{
+	int k;
+	for (k = 0; k < e; k += 4) if (k < a || k >= b) raw32[k >> 2] = x32;
+}
 /* CLXDAT bit 0 for a shown line of vecs_render while CLXCON enables planes: 1 when the line is to be looked at
  * (its key in pf_pk); 0 when the last look at the same pixels holds (rsg pfk; spr_clx bit 0 set when they matched).
  * fresh: the line is drawn whole (its bytes may have changed). Out of vecs_render's line loop: its registers. */
@@ -4150,7 +4164,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * bitplanes, lay 2 none */
 	u16 bplcon0 = 0, diwstrt, diwstop, ddfstrt = 0, ddfstop = 0, c1, dh = 0;
 	int lay, planes = 0, res = 0, mult, bw, words = 0, w = 0, wd = 0, cx = 0, vstart = 0, vstop = 0, hstart = 0, hstop, xs = 1, ox = 0;
-	int skip = 0, skip2 = 0, cut = 0, ham = 0, ehb = 0, dec = 0, hg0 = 0, hg1 = 0, hgf = 0, bsc = 0, dbl = 0;
+	int skip = 0, skip2 = 0, cut = 0, ham = 0, ehb = 0, dec = 0, hg0 = 0, hg1 = 0, hgf = 0, bsc = 0, dbl = 0, hc = 0, po = 0;
 	int nlc;                                    /* moves of colours on the line (lcol; LCOL_N + 1: more) */
 	struct lcol lcol[LCOL_N];
 	s32 adv1 = 0, adv2 = 0;
@@ -4224,10 +4238,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			u16 bplcon0 = t[0x100 >> 1], bg = t[0x180 >> 1];
 			/* two lists in turn (each a frame, a list's MOVE COP1LC to the other: Turrican 2 in play) said once each */
 			if ((cop != lastcop && cop != lastcop_b) || cop_c2 != lastc2 || bplcon0 != lastcon || (nev != lastn && (renders & 63) == 0)) {
-				puts_("[vecs] frame "); hex(frames_c, 6); puts_(" cop "); hex(cop, 8); puts_(" cop2 "); hex(cop_c2, 8);
-				puts_(" moves "); hex(nev, 3); puts_(" bplcon0 "); hex(bplcon0, 4);
-				puts_(" diw "); hex(t[0x8E >> 1], 4); puts_("/"); hex(t[0x90 >> 1], 4); puts_("/"); hex(t[0x1E4 >> 1], 4);
-				puts_(" col0 "); hex(bg, 4); puts_(" blits "); hex(blits_c, 5); puts_("\n");
+				logf_("[vecs] frame \006 cop \010 cop2 \010 moves \003 bplcon0 \004 diw \004/\004/\004 col0 \004 blits \005\n",
+				      frames_c, cop, cop_c2, nev, bplcon0, t[0x8E >> 1], t[0x90 >> 1], t[0x1E4 >> 1], bg, blits_c);
 			}
 			if (cop != lastcop) lastcop_b = lastcop;
 			lastcop = cop; lastc2 = cop_c2; lastcon = bplcon0; lastn = nev;
@@ -4428,7 +4440,14 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			if (lay == 1) {
 				/* all in 35 ns units (1/4 lores pixel), then playfield pixels. BPLCON1: PF1H scrolls the odd
 				 * planes (playfield 1), PF2H the even planes (playfield 2); HRM "Playfield Horizontal Scrolling".
-				 * cut = window pixels left of the first fetched pixel (not shown). */
+				 * The window is shown whole when it fits the screen (lores doubled): the pixels before the first
+				 * fetched one, the scroll delay's among them, and after the last are colour 0. A wider one, or one
+				 * open to the line's end, loses its cut pixels left of the unscrolled fetch and those right of it (a
+				 * delay of whole words kept), so that a scroll moves the pixels and not the window. The sprites
+				 * show from the unscrolled fetch on (hc: BPL1DAT's first write opens them, Minimig denise.v
+				 * display_ena), over the delay's pixels too: Cannon Fodder's side panel is sprites at H $80 in a
+				 * window from $81 with DDFSTRT $38 and scroll 15. po: blank pixels put before the fetch in raw, whole longs
+				 * of the planes. */
 				int m = 2 - res + bw, lead = m >= 2 ? 16 : m == 1 ? 8 : 4, dl, dl2, b0;
 				hstart = (diwstrt & 0xFF) | (dhv ? ((dh >> 5) & 1) << 8 : 0);
 				hstop = (diwstop & 0xFF) | (dhv ? ((dh >> 13) & 1) << 8 : 0x100);
@@ -4448,10 +4467,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				 * colour 0 without sprites (window pixels [hg0, hg1) from hs; on the window's first line [0, hgf)). A start past 455
 				 * never opens it. */
 				{
-					int hs = hstart, he = hstop;
+					int hs = hstart, he = hstop, sb, fit = 1;
 					hg0 = hg1 = hgf = 0;
 					if (hstop <= hstart || hstop > 455) {
 						int hi = hstop > 455 ? 456 : hstop;
+						fit = 0;
 						he = hstart > 455 ? hstart : 456;
 						if (he > hs && (hi - 2 * (int)ddfstrt - lead - 1) * 4 > (dl < dl2 ? dl : dl2)) {
 							hs = 2;
@@ -4460,16 +4480,24 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						}
 					}
 					b0 = (hs - 2 * (int)ddfstrt - lead - 1) * 4;
-					skip = (b0 - dl) / (4 >> res); skip2 = (b0 - dl2) / (4 >> res);
+					sb = b0 / (4 >> res);
 					w = (he - hs) * mult;
-					cut = 0;
-					if (skip < 0) { w += skip; cut = -skip; skip2 += cut; skip = 0; }
-					if (skip + w > words * 16) w = words * 16 - skip;
+					cut = hc = po = 0;
+					if (sb < 0) hc = -sb;
+					if (!fit || w << !res > (int)fbw) {
+						cut = hc; hc = 0; w -= cut; b0 += cut * (4 >> res); sb += cut;
+						fit = words * 16 + (dl & ~63) / (4 >> res) - sb;
+						if (w > fit) w = fit;
+					}
+					skip = (b0 - dl) / (4 >> res); skip2 = (b0 - dl2) / (4 >> res);
+					if (skip < 0) { po = (31 - skip) & ~31; skip += po; skip2 += po; }
+					if (w > MAXW - skip) w = MAXW - skip;
 					if (hgf) { hg0 -= cut; hg1 -= cut; hgf -= cut; }        /* from the first shown pixel (L[0]) */
 					hstart = hs;                                              /* the sprites' x0 below */
 				}
 				ham = is_ham(bplcon0, planes); ehb = is_ehb(bplcon0, r[0x104 >> 1], planes);
-				/* output: super-hires wider than the screen is shown 2:1; lores is doubled when it fits;
+				/* output: super-hires wider than the screen is shown 2:1; lores is doubled when it fits, or when the
+				 * normal 320 pixels would: an overscan window (Sensible World of Soccer, 336) keeps its pixels' shape;
 				 * anything still wider than the screen is cropped evenly on both sides */
 				dec = (res == 2 && w > (int)fbw);
 				/* a programmed beam's screens are laid out in super-hires pixels (3.1 workbench/monitors/<driver>.h
@@ -4477,7 +4505,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				 * line's pixels doubled first; Multiscan's Low Res and Extra-Low Res fill the width) */
 				dbl = beam_var && res == 0 && w * 4 <= (int)fbw;
 				wd = dec ? w >> 1 : w << dbl;
-				xs = ((res == 0 || (beam_var && res == 1)) && wd * 2 <= (int)fbw) ? 2 : 1;
+				xs = ((res == 0 || (beam_var && res == 1)) && (wd * 2 <= (int)fbw || (!beam_var && fbw >= 640))) ? 2 : 1;
 				cx = 0;
 				if (wd * xs > (int)fbw) { cx = (wd - (int)fbw / xs) / 2; wd = (int)fbw / xs; }
 				ox = ((int)fbw - wd * xs) / 2; if (ox < 0) ox = 0;
@@ -4532,12 +4560,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				u32 lay = sig_add(sig_add(sig_add(sig_add(bplcon0, r[0x1FC >> 1]), ((u32)ddfstrt << 16) | ddfstop), ((u32)words << 16) | (u16)mod1), ((u32)skip << 16) | (u32)w);
 				if (lay != lastlay) {
 					lastlay = lay;
-					puts_("[vecs] aga line "); hex(y, 3); puts_(" bplcon0 "); hex(bplcon0, 4); puts_(" fmode "); hex(r[0x1FC >> 1], 4);
-					puts_(" ddf "); hex(ddfstrt, 4); puts_("/"); hex(ddfstop, 4); puts_(" words "); hex((u32)words, 2);
-					puts_(" mod "); hex((u16)mod1, 4); puts_(" skip "); hex((u32)skip, 3); puts_(" w "); hex((u32)w, 3);
-					puts_(" pt "); hex(pt[0], 6); puts_(" "); hex(pt[1], 6);
-					puts_(" diw "); hex(diwstrt, 4); puts_("/"); hex(diwstop, 4); puts_(" diwh "); hex(dhv ? dh : 0xffff, 4);
-					puts_(" con1 "); hex(c1, 4); puts_(" con3 "); hex(r[0x106 >> 1], 4); puts_(" con4 "); hex(r[0x10C >> 1], 4);
+					logf_("[vecs] aga line \003 bplcon0 \004 fmode \004 ddf \004/\004 words \002 mod \004 skip \003 w \003 pt \006 \006 diw \004/\004 diwh \004 con1 \004 con3 \004 con4 \004",
+					      y, bplcon0, r[0x1FC >> 1], ddfstrt, ddfstop, words, (u16)mod1, skip, w, pt[0], pt[1], diwstrt, diwstop, dhv ? dh : 0xffff, c1, r[0x106 >> 1], r[0x10C >> 1]);
 					puts_(direct ? " clut direct\n" : clut_own ? " clut rgb332\n" : "\n");
 				}
 			}
@@ -4562,7 +4586,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				kk = bsc || dbl || (planes > 1 && adv1 != adv2) ? 0 : h | 1;
 				kd = 0;
 			}
-			q->o = ((pt[0] & chip_mask) << 3) + (u32)skip; q->k = hgf > 0 && (int)y == vstart ? 0 : kk;   /* a closed part of its own: not reused */ q->a = adv1 * 8; q->ox = (u16)ox; q->wm = (u16)(wd * xs);
+			q->o = ((pt[0] & chip_mask) << 3) + (u32)(skip - po);
+			/* a closed part of its own: not reused; blank pixels: only in place */
+			q->k = hgf > 0 && (int)y == vstart ? 0 : kk && (po || skip + w > words * 16) ? sig_add(kk, q->o) | 1 : kk; q->a = adv1 * 8; q->ox = (u16)ox; q->wm = (u16)(wd * xs);
 			q->f = (u8)(LF_SHOWN | (xs == 2 ? LF_X2 : 0) | (dec ? LF_DEC : 0)
 			            | ((skip == skip2 || planes < 2) && !ham && !(res == 2 && chip_ecs && !chip_aga) ? LF_ONE : 0));
 		}
@@ -4600,7 +4626,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			if (spr_clx & 1) pfl = 0;                      /* found: no more looking this frame */
 			else if (!(cl & 0x0FC0) && !(cl2 & 0xC0)) { spr_clx |= 1; pfl = 0; }
 			else if (pf_test(r, pt, planes, ((u32)bplcon0 << 16) | r[0x10C >> 1], ((u32)(u16)skip << 16) | (u16)skip2,
-			                 ((u32)(u16)w << 16) | ((u32)shf << 1), y, out && !st)) { pfq = 1; st = 0; }
+			                 ((u32)(u16)w << 16) | ((u32)po << 2) | ((u32)shf << 1), y, out && !st)) { pfq = 1; st = 0; }
 		}
 		if ((out && sp) || (!out && sm)) rnd_sprlines++;
 		if (band && out) { tb = t2_now(); kb = ticks_c; }
@@ -4610,7 +4636,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			int eshr = res == 2 && chip_ecs && !chip_aga;     /* ECS Denise super-hires (ecs_shres_line) */
 			int rr, half, nh = ys == 2 ? 2 : 1, pw, x0, en, need, nb, bpp = fbdepth == 8 ? 1 : fbdepth == 16 ? 2 : 4;
 			/* the window's closed part [g0, g1): playfield colour 0, no sprite pixel (sprite.c spr_pixels) */
-			int g0 = hgf > 0 ? ((int)y == vstart ? 0 : hg0) : 0, g1 = hgf > 0 ? ((int)y == vstart ? hgf : hg1) : 0;
+			int g0 = hgf > 0 && (int)y != vstart ? hg0 : 0, g1 = hgf > 0 ? ((int)y == vstart ? hgf : hg1) : hc;
 			/* the shown pixels [jx, jx + jn) drawn, from the fetched pixels [pa, pb) after skip: the line, or the
 			 * exposed strip of a line moved sideways (Scrolling) */
 			int jx = 0, jn = wd, pa = 0, pb = w;
@@ -4670,7 +4696,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				 * enables planes (none enabled: every pixel matches) */
 				need = out || en;
 				if (need) {
-					int n8 = (skip + w + 7) >> 3, i0 = st ? (skip + pa) >> 5 : 0;      /* a strip: its longs only */
+					int n8 = (skip - po + w + 7) >> 3, i0 = st ? (skip + pa) >> 5 : 0;      /* a strip: its longs only */
+					u32 *ro = raw32 + (po >> 2);
+					if (n8 > words * 2) n8 = words * 2;
+					if (n8 < 0) n8 = 0;
 					if (st) n8 = ((skip + pb + 31) >> 5) * 4 - i0 * 4;
 					for (p = 0; p < (u32)planes; p++) {
 						s32 bpr = (s32)(words * 2 + ((p & 1) ? mod2 : mod1)) / 2;
@@ -4679,17 +4708,20 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					}
 					if (skip2 == skip || planes < 2) {
 						/* from a c2p copy: the line pixels it has of the fetch (c2p_cl), else the planes */
-						if (cl && nh == 1) c2p_cl(raw32, base, planes, n8, i0, cl, x32);
-						else c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32);
+						if (cl && nh == 1) c2p_cl(ro, base, planes, n8, i0, cl, x32);
+						else c2p_line(ro + 8 * i0, base, 0, 1, planes, n8, x32);
 					}
 					else {
 						/* PF1H != PF2H: odd and even planes fetched apart, the even ones shifted */
+						c2p_line(ro, base, 0, 2, planes, n8, 0);
+						c2p_line(rgbl, base, 1, 2, planes, words * 2, 0);
+					}
+					if (po || skip + w > words * 16) pf_blank(raw32, po, po + words * 16, skip + w, skip2 == skip || planes < 2 ? x32 : 0);
+					if (skip2 != skip && planes >= 2) {
 						const u8 *e2 = (const u8 *)rgbl;    /* free until ham_line, after the merge */
 						int lim = words * 16, j;
-						c2p_line(raw32, base, 0, 2, planes, n8, 0);
-						c2p_line(rgbl, base, 1, 2, planes, lim >> 3, 0);
 						for (k = 0; k < w; k++) {
-							j = skip2 + k;
+							j = skip2 - po + k;
 							if (j >= 0 && j < lim) raw[skip + k] |= e2[j];
 							raw[skip + k] ^= am;
 						}
