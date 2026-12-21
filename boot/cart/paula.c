@@ -90,7 +90,7 @@ static s32 lag;                 /* output samples the wall clock is ahead of ren
 static u32 wall_acc;
 u32 aud_irqs_c, paula_under_c;  /* AUDx interrupts raised; manual-mode queue underruns */
 
-static void raise_irq(int c) { intreq |= (u16)(0x80 << c); CW(0x01E) = intreq; aud_irqs_c++; }
+static void raise_irq(int c) { intreq |= (u16)(0x80 << c); ir_show(); aud_irqs_c++; }
 
 static void latch(struct pch *p, int c)
 {

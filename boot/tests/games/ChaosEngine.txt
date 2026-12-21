@@ -1,0 +1,6 @@
+title The Chaos Engine (Bitmap Brothers 1993)
+batch 6
+package C/ChaosEngine_v1.2_AGA_1324.lha
+slave ChaosEngineAGA/ChaosEngineAGA.Slave
+---
+wait 3

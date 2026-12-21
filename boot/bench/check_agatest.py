@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check_agatest.py ppm phase mode: compare a qemu screendump (PPM, 640x480) of bench/agatest phase 1-5
+"""check_agatest.py ppm phase mode: compare a qemu screendump (PPM, 640x480) of bench/agatest phase 1-6
 with the expected colours of every display pixel (lores 320x256 shown 2x wide, 256 -> 480 lines).
 mode 'exact', or 'rgb332' for the HAM phases (2, 4) in the 8-bit Mac mode, where the cartridge maps
 24-bit colours to its RGB332 CLUT. Prints the mismatch count and the first examples."""
@@ -15,6 +15,10 @@ def q(c):
     r, g, b = c; return ((r >> 5) * 255 // 7, (g >> 5) * 255 // 7, (b >> 6) * 85)
 def pixel(ph, x, y):
     if ph == 5: return (pixel(1, x - 20, y) & 0x55) | (pixel(1, x, y) & 0xAA)     # PF1H 20: the odd-numbered planes; PF2H 0
+    # phase 6: a unit fetched from DDFSTRT $48 on is whole half a unit (32 pixels) after that of $38, whose first pixel is at the window position
+    # -64 (DIWSTRT H $81): it goes to the shifters where the position counted from there is the scroll (WinUAE drawing.cpp delayoffset, Minimig
+    # denise_bitplanes.v extra_delay), 40 and 56: 24 and 8 of its pixels lie left of the window
+    if ph == 6: return (pixel(1, x - 64 + 24, y) & 0x55) | (pixel(1, x - 64 + 8, y) & 0xAA)
     band = 2 if y < 85 else 3 if y < 170 else 0
     if ph == 1: return (y >> 4) * 16 + x // 20
     if ph == 2: return ((x // 5) << 2) | band
@@ -22,7 +26,7 @@ def pixel(ph, x, y):
     return (band << 4) | (x // 20)
 def spr(x, y):
     # position 229 = window position 100, shown one lores pixel right of it (HRM "Horizontal Position"; cart/sprite.c)
-    if ph in (1, 2, 5) and 64 <= y < 96 and 101 <= x < 165:
+    if ph in (1, 2, 5, 6) and 64 <= y < 96 and 101 <= x < 165:
         return pal(0xE0 + (1, 2, 3, 1)[(x - 101) // 16])
     return None
 bad = []; n = 0
@@ -31,9 +35,11 @@ for y in range(256):
     c = pal(0)
     for x in range(320):
         v = pixel(ph, x, y)
-        if ph == 5 and x < 20:
+        if ph == 5 and x < 20 or ph == 6 and x < 64 and y >= 128:     # phase 6: BPLAM and the border are not its subject
             continue
-        if ph in (1, 5):
+        if ph == 6 and x < 64:
+            e = pal(0)
+        elif ph in (1, 5, 6):
             e = pal(v ^ 15 if y >= 128 else v)
         elif ph == 3:
             e = pal(v) if v < 32 else half(pal(v - 32))

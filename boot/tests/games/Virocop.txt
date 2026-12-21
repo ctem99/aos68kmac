@@ -1,0 +1,8 @@
+title Virocop (Graftgold 1995)
+batch 6
+package V/Virocop_v1.4_AGA_1920.lha
+slave VirocopAGA/VirocopAGA.slave
+kickstart kick40068.A1200
+quit kp_multiply
+---
+wait 3

@@ -1,0 +1,7 @@
+title Slam Tilt (21st Century 1996)
+batch 6
+package S/SlamTilt_v3.6_AGA_1151.lha
+slave SlamTiltAGA/SlamTiltAGA.Slave
+quit kp_multiply
+---
+wait 3

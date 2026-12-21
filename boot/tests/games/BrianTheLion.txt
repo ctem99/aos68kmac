@@ -1,0 +1,6 @@
+title Brian the Lion (Reflections 1994)
+batch 6
+package B/BrianTheLion_v1.4_AGA_0843.lha
+slave BrianTheLionAGA/BrianTheLionAGA.Slave
+---
+wait 3

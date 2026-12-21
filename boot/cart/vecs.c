@@ -721,10 +721,17 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_lc(void)       /* the l
  * starts the next frame's, once. Before, both did: the read set ci_next to 0 and the tick's end of the frame then
  * carried out every move of the list again at line 0 (bench/beamtest: COPER raised twice a frame). */
 static u32 ci_frame;
+static u32 copper_run(void);
+static volatile u8 in_render;
+/* the list was read with the copper's DMA off, when its memory need not hold a list: read again once the DMA is on,
+ * before a move is carried out. Brian the Lion turns the DMA off and unpacks its next part over the list COP1LC still
+ * names; the code read as a list held BLTSIZE moves, and their blits cleared pieces of that part. */
+static u8 ci_off;
 static void ci_apply(u32 v)
 {
 	int any = 0;
 	if (!((dmacon & 0x0280) == 0x0280)) return;  /* DMAEN + COPEN */
+	if (ci_off) { if (in_render) return; copper_run(); }
 	while (ci_next < ci_n && ci[ci_next].line <= v && (dmacon & 0x0280) == 0x0280) {
 		const struct cim *m = &ci[ci_next++];
 		u16 r = m->reg, w;
@@ -739,10 +746,8 @@ static void ci_apply(u32 v)
 		intreq = (w & 0x8000) ? (u16)(intreq | (w & 0x7FFF)) : (u16)(intreq & ~w);
 		any = 1;
 	}
-	if (any) CW(0x01E) = intreq;
+	if (any) ir_show();
 }
-static u32 copper_run(void);
-static volatile u8 in_render;
 /* BPLCON0 ERSY (bit 1) set: the chips take their sync from outside (HRM hard_a BPLCON0 ERSY "External
  * resync"). No genlock is fitted, so none comes and the beam counters stand (3.1 source graphics/c/cpwrup.c
  * get_genloc: "without a genlock connected, there will not be any clocking and the beam will seem to stop";
@@ -853,6 +858,17 @@ static inline __attribute__((always_inline)) int disp_take(int b)
 	if (b == 5) vbl_pend = 0;
 	return disp_set(b);
 }
+/* INTREQ's bits that can be dispatched. BLIT not before the program has run on for BLIT_LAG VIA clocks (a display line)
+ * from its blit's start: here the blit is done inside the write of BLTSIZE, on an Amiga it takes its time first, and a tick
+ * held off by the blit comes right after the write. Banshee sets the count its level 3 handler goes by in the instruction
+ * after BLTSIZE: the handler found 0, ended the queue, and the game waited for ever. blit_ran looks at the time where the
+ * program was interrupted: at the tick's end its own work (a redraw) counted as the program's. */
+#define BLIT_LAG 50
+static __attribute__((noinline)) void blit_ran(void)
+{
+	if (blit_new && (u16)(blit_t2 - t2_now()) >= BLIT_LAG) { blit_new = 0; ir_show(); }
+}
+static u16 irq_due(void) { return (u16)(intreq & intena & (blit_new ? 0x3fbf : 0x3fff)); }
 int vecs_disp(int ipl, int b)
 {
 	if (in_tick || !(intena & 0x4000) || !((intreq & intena) >> b & 1) || lev[b] <= ipl) return -1;
@@ -892,6 +908,19 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 	toda_acc += d * tod_k; n = toda_acc / 78336; toda_acc -= n * 78336;
 	if (!BEAM_STOPPED()) tod_ticks(lines, n);          /* ERSY: no HSYNC, no VSYNC (beam_live) */
 }
+/* The CIAs' ICR read values and interrupt lines, as an 8520 has them (HRM appendix F, "Interrupt Control"): every flag
+ * shows in ICR, bit 7 and the line (PORTS, EXTER) only with a flag that the mask enables. The masks are exact: every
+ * write to a CIA page traps (cia_write). An interrupt for a masked flag is not harmless: XTreme Racing ends its music by
+ * taking timer A out of CIA-B's mask, the timer runs on, and its level 6 handler, entered for TA, played the module
+ * whose memory had gone to the race. */
+static void icr_out(void)
+{
+	CIAA(0xD) = lastw_a = (u8)(pend_a | (pend_a & mask_a ? 0x80 : 0));
+	CIAB(0xD) = lastw_b = (u8)(pend_b | (pend_b & mask_b ? 0x80 : 0));
+	if (pend_a & mask_a) intreq |= 0x0008;
+	if (pend_b & mask_b) intreq |= 0x2000;
+	ir_show();
+}
 /* A CIA-page or custom-page read on VBR 0 by code at IPL 6 or 7 (chip.c acc_fault_c), where no tick
  * comes: the CIA timers and TODs counted up to now, the ICR cells and INTREQ (PORTS, EXTER) as the
  * tick would leave them. A program's own level 6 handler runs at IPL 6 (disp_set), and WHDLoad's
@@ -912,11 +941,7 @@ void cia_live(void)
 	cia_count(d, l);
 	if (icr_taken_a) { pend_a &= (u8)~icr_taken_a; icr_taken_a = 0; deliv_a = 0; }
 	if (icr_taken_b) { pend_b &= (u8)~icr_taken_b; icr_taken_b = 0; deliv_b = 0; }
-	CIAA(0xD) = lastw_a = (u8)(pend_a ? (0x80 | pend_a) : 0);
-	CIAB(0xD) = lastw_b = (u8)(pend_b ? (0x80 | pend_b) : 0);
-	if (pend_a) intreq |= 0x0008;
-	if (pend_b) intreq |= 0x2000;
-	CW(0x01E) = intreq;
+	icr_out();
 }
 
 static int vecs_service1(int ipl, u32 pc, u32 fv);
@@ -944,6 +969,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 {
 	const u16 ir_in = intreq;            /* INTREQ as this tick found it (for the never-cleared check) */
 	ticks_c++;
+	if (!in_render) blit_ran();
 	{
 		u32 vbr;                         /* a program moved VBR: its table becomes the Amiga table (vbr.c) */
 		__asm__ volatile("movec %%vbr, %0" : "=d"(vbr));
@@ -952,6 +978,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (vbr == 0 && vbr_whd_enter(pc)) vbr = (u32)vbr_tab;   /* WHDLoad: VBR 0 virtual (vbr.c) */
 		custom_rmode(vbr == 0 || vbr_virt0);
 		on0 = vbr == 0 || vbr_virt0;
+		if (vbr_res_a && vbr_virt0) vbr_res_clear();
 		if (on0 != rec_on) rec_take(on0, pc);   /* program records: a takeover on the real VBR 0 begins or ends (vbr.c) */
 		if (rec_on && c2p_rc) c2p_seek(pc);     /* a record's c2p routine not yet found (c2p_rec) */
 		if (vbr == 0) { if (vbr_amiga) vbr_os = vbr_amiga; vbr_amiga = 0; }
@@ -1124,22 +1151,12 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	/* ICR read value: IR bit + flags. Written after the key delivery above: written before it, the
 	 * cell lacked the SP flag the same tick raised the interrupt for, so cia.resource's read in
 	 * that interrupt found no SP and the delivery timeout below could drop the key. */
-	CIAA(0xD) = lastw_a = (u8)(pend_a ? (0x80 | pend_a) : 0);
-	CIAB(0xD) = lastw_b = (u8)(pend_b ? (0x80 | pend_b) : 0);
-	/* CIA ICR state -> INTREQ (PORTS = CIA-A, EXTER = CIA-B); the server chain clears INTREQ */
-	/* Raise the CIA interrupt for any pending flag, not only the ones the inferred ICR mask
-	 * enables: the mask is only seen as the last value in the RAM cell per tick, so two mask writes
-	 * between ticks lost an enable (timer.device never completed; trackdisk and strap hung).
-	 * cia.resource ANDs ICR with its own enable mask and calls only enabled handlers, as on an
-	 * 8520, so extra interrupts are harmless. */
-	if (pend_a) intreq |= 0x0008;
-	if (pend_b) intreq |= 0x2000;
-	CW(0x01E) = intreq;
+	icr_out();
 	if (!(intena & 0x4000) || in_render) return -1;     /* nested in a redraw (IPL 3): after it */
 	{
 		static int last_bit = -1;
 		static u32 same_c;
-		u16 p = (u16)(intreq & intena & 0x3fff);
+		u16 p = irq_due();
 		int k;
 		if (!p) { last_bit = -1; return -1; }
 		for (k = 0; k < 14; k++) {
@@ -1150,7 +1167,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 				 * again, a new event (devices complete requests via PORTS on every tick under load). */
 				if (b == last_bit && ((ir_in >> b) & 1) && ++same_c > 2000) {
 					puts_("[vecs] INTREQ bit "); hex((u32)b, 2); puts_(" never cleared; dropped\n");
-					intreq &= (u16)~(1u << b); CW(0x01E) = intreq; same_c = 0; return -1;
+					intreq &= (u16)~(1u << b); ir_show(); same_c = 0; return -1;
 				}
 				if (b != last_bit || !((ir_in >> b) & 1)) same_c = 0;
 				last_bit = b;
@@ -1168,8 +1185,10 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
  * dispatches at its end, a redraw takes none). */
 int vecs_enable(int ipl)
 {
-	u16 p = (u16)(intreq & intena & 0x3fff);
+	u16 p;
 	int k;
+	if (!in_tick) blit_ran();
+	p = irq_due();
 	if (!p || in_tick || in_render || !(intena & 0x4000)) return -1;
 	for (k = 0; k < 14; k++) {
 		int b = disp_order[k];
@@ -2835,7 +2854,11 @@ static u32 copper_run(void)
 	const struct cop_ln *L;
 	struct cev *ev;
 	struct cslot *s = 0;
+	struct cim c1m[2];
+	int n1;
+	c1m[0].at = c1m[1].at = 0;
 	if (!ev_buf) return 0;                      /* before rnd_alloc */
+	ci_off = (dm & 0x0280) != 0x0280;
 	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm)) && s->ok) return s->n;     /* the list kept (Copper list reuse) */
 	cl_rs = pc;
 	ev = ev_buf;
@@ -2855,20 +2878,30 @@ static u32 copper_run(void)
 			u16 reg = (u16)(a & 0x1FE);
 			ev[n].line = (u16)(line + (sl >= L->lim)); ev[n].reg = reg; ev[n].val = b;
 			/* colours, pointers and the rest of $0A0 up: recorded only (most of a list) */
-			if (reg >= 0x0DC && reg != 0x100 && reg != 0x1FC) { n++; continue; }
+			if (reg >= 0x0DC && reg != 0x100 && reg != 0x1FC) {
+				/* a sprite's pointer after its first DMA slot of the line ($15 + 4 n): for the next line's DMA (bit 0,
+				 * sprite.c spr_move) */
+				if (reg >= 0x120 && reg < 0x140 && sl < L->lim && (sl * L->kh) >> 16 >= 0x15u + ((reg - 0x120u) & ~3u)) ev[n].reg |= 1;
+				n++; continue;
+			}
 			if (reg >= 0x0A0 && reg < 0x0DC) {                                  /* audio: kept for ci_apply as well */
 				if (ci_n < ci_max) { ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++; }
 				n++; continue;
 			}
-			if (reg == 0x088 || reg == 0x08A) { pc = cl_range(s, pc, reg == 0x088 ? c1 : c2); continue; }
+			/* a jump: the fetch under way is dropped and the pointer loaded, two cycles (WinUAE custom.cpp process_copper,
+			 * Minimig agnus_copper.v RESET) */
+			if (reg == 0x088 || reg == 0x08A) { pc = cl_range(s, pc, reg == 0x088 ? c1 : c2); sl += 2; continue; }
 			n++;
 			if (reg == 0x080) c1 = (c1 & 0xFFFF) | ((u32)b << 16);
 			if (reg == 0x082) c1 = (c1 & 0xFFFF0000) | b;
 			if (reg == 0x084) c2 = (c2 & 0xFFFF) | ((u32)b << 16);
 			if (reg == 0x086) c2 = (c2 & 0xFFFF0000) | b;
 			/* COP1LC as well: the register keeps what the list wrote, the next frame starts there (ci_cw); a MOVE to
-			 * COP2LC serves the list's own COPJMP2 (c2) and is not kept past the frame */
-			if ((reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x084)) && ci_n < ci_max) {
+			 * COP2LC serves the list's own COPJMP2 (c2) and is not kept past the frame. Only the list's last COP1LC
+			 * counts (its COPJMP1 uses c1 here) and is kept after the other moves: Brian the Lion moves it on every
+			 * line, more than ci holds, and back to the start at the end */
+			if (reg == 0x080 || reg == 0x082) { struct cim *m = &c1m[reg >> 1 & 1]; m->line = line; m->reg = reg; m->at = pc - 2; }
+			else if ((reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x080)) && ci_n < ci_max) {
 				ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++;
 			}
 			if (reg == 0x100) c0 = b;
@@ -2893,8 +2926,12 @@ static u32 copper_run(void)
 		}
 	}
 #undef COP_L
+	for (n1 = 0; n1 < 2; n1++) if (c1m[n1].at && ci_max) {
+		if (ci_n == ci_max) ci_n = ci_max - 2 + n1;
+		ci[ci_n] = c1m[n1]; ci_n++;
+	}
 	cop_c2 = c2;
-	if (ci_next > ci_n) ci_next = ci_n;
+	if (ci_next > ci_n && !ci_off) ci_next = ci_n;
 	if (s) cl_kept(s, pc, n);
 	return n;
 }
@@ -4064,7 +4101,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u32 dlo[32], dhi[32], bgpx;
 	const u32 *lp;
 	struct lrec *lw;
-	int nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, swb, mb, mq = 0, sc, pass, kd, recd = 0, scx, pfl, pfq;
+	int nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, mb, mq = 0, sc, pass, kd, recd = 0, scx, pfl, pfq;
 	u32 cs = MREC->chip;
 	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1;
 	/* the line layout (worked out again after a copper write; lay 0), kept from line to line: lay 1
@@ -4265,9 +4302,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (i = 0; i < (u32)nd; i++) { dlo[i] = dr_lo[i] - 2; dhi[i] = dr_hi[i] + 2; }
 	dr_n = 0;
 	/* sprites (sprite.c): the registers as the CPU left them; the DMA and the copper's moves follow
-	 * line by line. FMODE bits 3-2: 16, 32 or 64 pixels per data word. */
-	swb = !chip_aga || !(s_sfm & 0x000C) ? 2 : (s_sfm & 0x000C) == 0x000C ? 8 : 4;
-	spr_frame(r, swb, chip_aga && (s_sfm & 0x8000));
+	 * line by line */
+	spr_frame(r);
 	dmac = dmacon;
 	/* line palette: one for the frame (refpal), or replayed from the frame's start when it changes */
 	lp = T->refpal;
@@ -4305,6 +4341,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			else if (reg == 0x8E || reg == 0x90) dhv = 0;
 			else if (reg == 0x1E4) dhv = chip_ecs;          /* DIWHIGH: ECS Agnus and later */
 			else if (reg >= 0x120 && reg < 0x180) { if (pass) spr_move(reg, ev[e].val); }
+			else if (reg == 0x1FC) { if (pass) spr_fmode(ev[e].val); }
 			else if (reg == 0x096) dmac = (ev[e].val & 0x8000) ? (u16)(dmac | (ev[e].val & 0x7FFF)) : (u16)(dmac & ~ev[e].val);
 			e++;
 		}
@@ -4343,9 +4380,15 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				c1 = r[0x102 >> 1];
 				dl = (c1 & 15) << 2; dl2 = ((c1 >> 4) & 15) << 2;
 				if (chip_aga) {                                   /* 16/32/64 lores px */
-					dl = (dl | ((c1 >> 8) & 3) | (((c1 >> 10) & 3) << 6)) & ((64 << bw) - 1);
-					dl2 = (dl2 | ((c1 >> 12) & 3) | (((c1 >> 14) & 3) << 6)) & ((64 << bw) - 1);
+					dl |= ((c1 >> 8) & 3) | (((c1 >> 10) & 3) << 6);
+					dl2 |= ((c1 >> 12) & 3) | (((c1 >> 14) & 3) << 6);
 				}
+				/* The shifters load at places a fetch width (64 << bw >> res) apart that the line's colour clocks
+				 * give (the fetch grid from $18), not DDFSTRT: after a start off the grid the pixels wait for the
+				 * next place of the scroll value (WinUAE drawing.cpp delayoffset, Minimig denise_bitplanes.v
+				 * extra_delay). Banshee's 256 pixels from DDFSTRT $48 with FMODE 3, scroll 32-63. */
+				m = ((64 << bw) >> res) - 1; b0 = ((int)ddfstrt - 0x18) * 8;
+				dl = (dl - b0) & m; dl2 = (dl2 - b0) & m;
 				/* A stop at or below the start, or past 455, is not met after the start on the line: the horizontal
 				 * counter runs from 2 to 455 lores pixels, the window flip-flop is set where it equals the start and
 				 * cleared where it equals the stop, never at a line's end (Minimig Denise.v; WinUAE drawing.cpp
