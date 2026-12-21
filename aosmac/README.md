@@ -31,7 +31,7 @@ aosmac68k builds a preinstalled hard drive (boot/mkdisk.py), as an image file or
 and amitools 0.10. Under another Python it starts itself again under a python3.11 to python3.16 on PATH, or the amitools venv of
 boot/amivol.py, that has both; without one it ends with a line that names what is not found.
 
-- Preinstalled Hard Drive: AmigaOS installed on this computer, with the choices of the installer (boot/docs/install.md "Installation on the host").
+- Preinstalled Hard Drive: made on this computer from any volume images, with the choices of the installer (boot/docs/install.md "Installation on the host").
   Installer CD: the ISO image that installs on hard drives.
   Either file serves a BlueSCSI and qemu alike: the bytes are the same, and only a BlueSCSI reads the SCSI ID out of the name.
 - Macintosh model: the entries of aosmac.py MODELS. It sets the Mac ROM accepted and the qemu machine.
@@ -40,22 +40,25 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
 
   | Image | Fields without a default | Fields that may stay empty |
   |---|---|---|
-  | Preinstalled Hard Drive | none | Kickstart (default: AROS ROM), Picasso96 and the archives (default: without the additions made from them), the volume images |
+  | Preinstalled Hard Drive | none | Kickstart (default: AROS ROM), Picasso96 and the archives (default: without the additions made from them), a volume image for each partition |
   | Installer CD | Kickstart, Picasso96, Additions, archives (boot/docs/install.md "Extras"), at least one volume image | none |
 
-- Volume images: one list for both kinds of image, a system on each. Files... adds images, Up and Down set their order, and the field Name says what the selected
-  one is called, by default its volume's name. The list shows what is read from each ("What is read from a volume" below), and below it stands what
-  keeps one from starting with the Kickstart chosen. On a hard drive any partition can be made from any of them; the CD has all of them, in their
-  order, and its installer runs on a system made from the first one that has the files it needs, which the line beside Build names.
-- Partitions: any number, each with its contents (one of the volume images, Work or Mac, both empty for data), name and size in MB of 1,048,576 bytes; Boot marks the
-  one that AmigaOS starts from. The proposal, the limits and the gadgets are the installer's (boot/docs/install.md "Installer", Sizes): a Workbench partition
+- Installer CD, volume images: a list with a system on each. Files... adds images, Up and Down set their order, and the field Name says what the selected one is
+  called, by default its volume's name. The list shows what is read from each ("What is read from a volume" below), and below it stands what keeps one from
+  starting with the Kickstart chosen. The CD has all of them, in their order, and its installer runs on a system made from the first one that has the files it
+  needs, which the line beside Build names.
+- Preinstalled Hard Drive, partitions: any number, each with its contents, name and size in MB of 1,048,576 bytes. Contents: a volume image (Volume Image..., or
+  Add Image... for one or more further partitions), Work or Mac, both empty for data, or nothing (not formatted). What is read from the volume image and what
+  keeps it from starting is shown for the partition selected, and the volume gives the partition its name. Boot
+  marks the one that AmigaOS starts from. The proposal, the limits and the gadgets are the installer's (boot/docs/install.md "Installer", Sizes): a volume image
   with twice its files plus 100 MB, Work on the rest, all below 4 GB. New Partition, Delete Partition (the one selected, its number in bold), Use
   Entire Drive, Fit Sizes. The proposal follows the files until a partition is changed.
 - A hard drive without a volume image: with empty partitions, or with none. The Kickstart starts and boots from a floppy disk, for example an install disk's ADF on a
-  BlueSCSI (boot/docs/floppy.md "Disks at startup"). From an empty partition without a floppy disk AmigaDOS starts to its Shell; without a partition the
-  Kickstart shows its insert-disk picture.
-- Compatibility: the additions of each Workbench partition, or of all of them at once: the essential ones are always installed, the recommended ones (*) chosen at the
-  start. The line below them says what an addition is, what it needs, and why one cannot be chosen.
+  BlueSCSI (boot/docs/floppy.md "Disks at startup"). Without the floppy disk it shows its insert-disk picture; from an empty formatted partition (Work) AmigaDOS
+  starts to its Shell.
+- Compatibility: the additions of each volume that has a startup (S/Startup-Sequence), or of all of them at once: the essential ones are always installed, the recommended ones (*) chosen at the
+  start. What is on a volume already and what an addition needs of it is found in its files. The line below them says what an addition is, what it needs, and why
+  one cannot be chosen.
 - DEVS:Kickstarts: Kickstart files for WHDLoad (`--kickstarts` below); they are the addition Kickstart Files.
 - Destination, Image File: drawer and name. The drawer may be the mounted SD card of a BlueSCSI. SCSI ID and format change the name.
   Hard Drive: one from the list ("Hard drives" below); its own size stands in place of the size set.

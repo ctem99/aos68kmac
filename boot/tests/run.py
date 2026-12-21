@@ -6843,28 +6843,33 @@ def gui_map(img):
 
 
 def gui_host(args, d):
-    """a hard drive of the installer, run from a CD with two systems, and one of mkdisk.py with the same choices: the same first block and map, the same Mac part, in each
+    """a hard drive of the installer, run from a CD with two systems, and one of mkdisk.py with the same choices: the same first block, the same map but for the volumes' titles, the same Mac part, in each
     partition the same files, an empty Work and an empty Mac volume; the host's then boots the second system, which was put first"""
     clean = cd_clean(d)
     second = cd_second(d, clean)
-    sizes, few = (100, 80, 60, 40), ('Graphics', 'DiskImages')
+    sizes, few, names = (100, 80, 60, 40), ('Graphics', 'DiskImages'), []
     lists = '%s/RECOMMENDED' % ','.join('%d' % (EX_KEYS.index(k) + 1) for k in few)
     tgt, _, r = cd_shell(args, d, clean, ['DISK=0 SYSTEMS=1,2,0,M SIZES=%s EXTRAS=%s START=2' % (','.join(map(str, sizes)), lists)], second=second)
     check(r[0][0] == 0, 'Not installed: by the installer, return code %d (%s)' % (r[0][0], r[0][1][-300:].strip()))
+    for n in range(2):
+        names.append(sh([XDF, first_volume(tgt, os.path.join(d, 'v.hdf'), nth=n), 'list']).split()[0])
+        os.remove(os.path.join(d, 'v.hdf'))
     img = os.path.join(d, 'host.hda')
-    said = sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--build', OUT, '--to', img, '--size', '512', '--hdf', clean, 'Workbench 3.1', '--hdf', second, 'OS 3.9', '--partitions', '1,2,work,mac',
+    said = sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--build', OUT, '--to', img, '--size', '512', '--volume', clean, '--volume', second, '--work', '--mac', '--names', '/'.join(names) + '//',
                '--sizes', ','.join(map(str, sizes)), '--extras', '%s/RECOMMENDED' % ','.join(few), '--start', '2', '--ks', os.path.join(BOOT, 'cart', 'ks.rom'), '--p96', P96_DRAWER])
     with open(os.path.join(d, 'mkdisk.txt'), 'w') as f: f.write(said)
     (a, ma), (b, mb) = gui_map(tgt), gui_map(img)
     check(a == b and len(ma) == len(mb), 'Not the first block of the installer: the hard drive of mkdisk.py')
-    for k, (x, y) in enumerate(zip(ma, mb)): check(x == y, 'Not the map entry %d of the installer: %r, %r' % (k + 1, y[8:136], x[8:136]))
+    # the installer's titles of the volumes in the map are the CD's, mkdisk.py's the names of the volumes: left out
+    bare = lambda e: e[:16] + bytes(32) + e[48:] if e[48:80].rstrip(b'\0') == b'AOS31_FFS' else e
+    for k, (x, y) in enumerate(zip(ma, mb)): check(bare(x) == bare(y), 'Not the map entry %d of the installer: %r, %r' % (k + 1, y[8:136], x[8:136]))
     mac_part_same(tgt); mac_part_same(img)
     files = 0
     for n in range(2):
         v = [first_volume(p, os.path.join(d, 'v%d.hdf' % i), nth=n) for i, p in enumerate((tgt, img))]
         files += ex_differ('partition %d of mkdisk.py' % (n + 1), ex_list(v[1]), ex_list(v[0]))
-        names = [sh([XDF, p, 'list']).split()[0] for p in v]
-        check(names[0] == names[1], 'Not the name that the installer gives: %s, %s' % (names[1], names[0]))
+        got = sh([XDF, v[1], 'list']).split()[0]
+        check(got == names[n], 'Not the name given: %s, %s' % (got, names[n]))
         for p in v: os.remove(p)
     for p in (tgt, img):
         work_empty('Work', p, os.path.join(d, 'v.hdf'), 2, 'Work')
@@ -6876,14 +6881,15 @@ def gui_host(args, d):
 
 
 def gui_bare(res, d):
-    """the hard drives of the window without a volume image: the one without a partition shows the Kickstart's insert-disk screen (its purple and the colours of the
+    """the hard drives of the window without a volume image: the one without a partition and the one whose partition is not formatted show the Kickstart's insert-disk screen (its purple and the colours of the
     tick), and each boots from the Install disk's ADF at SCSI ID 1, which goes into DF0: at startup"""
     os.makedirs(d, exist_ok=True)
     adf = [f for f in os.listdir(WB31_ADFS) if 'rev 40.42' in f and f.endswith('(Install)[!].adf')]
     check(len(adf) == 1, 'Not found: the disk Install in %s' % WB31_ADFS)
     disk = os.path.join(d, 'install.adf')
     clone(os.path.join(WB31_ADFS, adf[0]), disk)
-    for name, img, more in (('none', res['bare0'], []), ('none-adf', res['bare0'], scsi(1, disk)), ('empty-adf', res['bare1'], scsi(1, disk))):
+    for name, img, more in (('none', res['none'], []), ('unformatted', res['unformatted'], []), ('none-adf', res['none'], scsi(1, disk)), ('unformatted-adf', res['unformatted'], scsi(1, disk)),
+                            ('work-adf', res['work'], scsi(1, disk))):
         sd = os.path.join(d, name)
         os.makedirs(sd, exist_ok=True)
         with Q.Qemu('gui-' + name, sd, scsi(0, img) + more) as q:
@@ -6898,8 +6904,8 @@ def gui_bare(res, d):
 
 def t_gui(args, d):
     """the window of the image tools (aosmac/aosmac68k.py) driven by tests/guitest.py: a wrong file in each field holds Build (the Mac ROM and qemu:
-    Start in QEMU) back, six of them refused in the words of the tool's own command line; a hard drive without a volume image built, with an empty partition and with
-    none; the sizes proposed, their limits, Fit Sizes, Use Entire Drive, names, partitions of each kind; the additions by partition (Compatibility); Kickstart
+    Start in QEMU) back, seven of them refused in the words of the tool's own command line; the list of volume images; a hard drive without a volume image built, with an empty partition, with one not
+    formatted and with none; the sizes proposed, their limits, Fit Sizes, Use Entire Drive, names, partitions of each kind; the additions by partition (Compatibility); Kickstart
     files by version and machine, an unknown one and an encrypted one without its rom.key not copied; the Preinstalled Hard Drive with four partitions and the
     Installer CD built, each equal to that of the command line (imgcmp.py; gui_same_cd), of the size shown (the CD within 3 MB); the hard drive's partitions of those
     sizes, Work and Mac empty; an existing file replaced only after the question; a build ended
@@ -6909,7 +6915,7 @@ def t_gui(args, d):
     gadget; the paths and partitions there again in a second window. The Kickstart files with their .RTB files are in Devs/Kickstarts of the disk image byte for byte,
     WHDLoad runs a program from them (gui_whdload), and from a CD the installer puts them on a disk as an extra. The disk image boots to Workbench by
     the arguments of the qemu script, the CD to the installer. A hard drive of the host (mkdisk.py) and one of the installer from a CD with the same choices are equal but for
-    dates and places (gui_host), and the host's boots its second system. The drive without a partition shows the Kickstart's insert-disk screen, and it and the one with an
+    dates and places (gui_host), and the host's boots its second system. The drives without a partition and with one not formatted show the Kickstart's insert-disk screen, and they and the one with an
     empty partition boot from an ADF at SCSI ID 1 (gui_bare)"""
     wb31, k = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf'), {n: os.path.join(KICK_DUMPS, p) for n, p in KICK_FILES.items()}
     check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
@@ -6936,7 +6942,7 @@ def t_gui(args, d):
     ref, cd = os.path.join(d, 'ref'), os.path.join(d, 'ref.iso')
     os.makedirs(ref)
     tail = ['--ks', k['cd'], '--p96', P96_DRAWER, '--kickstarts'] + kicks
-    sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--to', ref, '--size', str(GUI_DRIVE)] + res['images'] + res['args'] + tail)
+    sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--to', ref, '--size', str(GUI_DRIVE)] + res['args'] + tail)
     sh([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--out', cd] + res['images'] + tail)
     hda = os.path.join(ref, 'HD00_512.hda')
 
@@ -6982,7 +6988,7 @@ def t_gui(args, d):
         check(words[words.index('-bios') + 1] == Q.MAC_ROM and at and res['drive'] in ' '.join(words), 'Not the ROM and the image: %s' % res['script'])
         sd = os.path.join(d, 'disk'); os.makedirs(sd, exist_ok=True)
         with Q.Qemu('gui-disk', sd, [x + (',snapshot=on' if x.startswith('if=none') else '') for i in at for x in words[i:i + 2]]) as q:
-            for text in ('Ram Disk', 'Work', 'Workbench', 'Second'): wait_text(q, sd, text, 240)         # the icons of the partitions
+            for text in ('Ram Disk', 'Work', 'First', 'Second'): wait_text(q, sd, text, 240)         # the icons of the partitions
 
     def disc():
         sd = os.path.join(d, 'disc'); os.makedirs(sd, exist_ok=True)
@@ -7003,7 +7009,7 @@ def t_gui(args, d):
         shutil.rmtree(ref)
     return ("window: %d wrong files refused, hard drive of %d MB (partitions of %s MB) and installer CD equal to the command line's (%s MB shown and made; %d files on the CD), 4 further formats the same bytes, builds "
             "ended without a trace; the hard drive boots with both partitions; CD starts the installer; %d Kickstart files in Devs/Kickstarts, by the installer too; %s on kick34005.A500 (%d colours), not without it; "
-            "installed on the host as by the installer (%d files), the second system started; without a volume image: insert-disk screen, the Install disk boots; %s"
+            "installed on the host as by the installer (%d files), the second volume started; without a volume image: insert-disk screen, the Install disk boots; %s"
             % ((res['refused'], GUI_DRIVE, ', '.join(map(str, GUI_SIZES))) + (', '.join('%d/%d' % tuple(v) for v in res['size'].values()), files, len(on), KICK_GAME[0], n, host, 'attached hard drives written to and copied' if res.get('disk') else 'attached hard drives not tried (no Mac)')))
 
 

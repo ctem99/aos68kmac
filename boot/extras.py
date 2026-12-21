@@ -43,13 +43,20 @@ def script(*path):
     return m
 
 
+class Files(dict):
+    """the files a Recorder keeps, by path; called, as amivol.Volume.files is: the paths of the template too"""
+
+    def __init__(self, template): super().__init__(); self.template = template
+    def __call__(self): return list(dict.fromkeys([*self.template.files(), *self]))
+
+
 class Recorder:
     """amivol.Volume's methods over a template (volumes.Blank) that is only read; keeps what an install() writes. there: files
     that the install() is to find besides the template's"""
 
     def __init__(self, template, there=()):
         self.template, self.there, self.image = template, {p.lower() for p in there}, 'the extras'
-        self.files, self.dirs, self.bits, self.used = {}, [], {}, []
+        self.files, self.dirs, self.bits, self.used = Files(template), [], {}, []
 
     def _key(self, path):
         return next((p for p in self.files if p.lower() == path.lower()), None)
@@ -182,6 +189,13 @@ class Row:
 
     def __init__(self, key, title, text, install, lines, group, place, level, net):
         self.key, self.title, self.text, self.install, self.lines, self.group, self.place, self.level, self.net = key, title, text, install, lines, group, place, level, net
+
+    def kb(self, vol):
+        """the KB that the extra takes on the open volume, which is not changed; amivol.VolError when it cannot be installed there"""
+        v = Recorder(vol)
+        v.image = vol.image
+        with contextlib.redirect_stdout(io.StringIO()): self.install(v)
+        return (sum((len(d) + 511) // 512 + 1 for d in v.files.values()) + 1) // 2
 
     def lacks(self, spare):
         """the file that the extra is made from and that is not among the spares, None when it can be made"""

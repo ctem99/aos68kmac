@@ -4,9 +4,9 @@
 usage: <amitools venv>/bin/python -I tests/guitest.py D JOB.json
 
 It puts paths into the window's fields and answers in the place of its dialogs, uses its gadgets, and reads what it shows. JOB: kickstart, images (two volume
-images with their names, '' for none), empty (a volume without a file), p96, mac_rom, qemu, kicks (files and folders for DEVS:Kickstarts), unknown (a Kickstart that
-kickstarts.py does not know), crypted and key (an encrypted one with its rom.key), drive (the MB of the hard drive), sizes (of its partitions: the two volume
-images, Work and Mac). The images go to D/drive, D/cd; the settings to D/window.json. Hard drives: images that drivetest.py makes in D and attaches, checked by it
+images with their names on the CD, '' for none; the first without Picasso96), empty (a volume without a file), p96, mac_rom, qemu, kicks (files and folders for
+DEVS:Kickstarts), unknown (a Kickstart that kickstarts.py does not know), crypted and key (an encrypted one with its rom.key), drive (the MB of the hard drive),
+sizes (of its partitions: the two volumes, Work and Mac). The images go to D/drive, D/cd; the settings to D/window.json. Hard drives: images that drivetest.py makes in D and attaches, checked by it
 before each trial; the window is offered no other (AOSMAC_DRIVES_ONLY). The last line of the output is JSON: what t_gui checks further.
 Exit 1 with a line "Not ..." at the first failure."""
 import json, os, subprocess, sys, time
@@ -86,8 +86,8 @@ class Hand:
         self.settle()
 
     def list(self):
-        """the list of the volume images on the page shown"""
-        return self.w.lists[list(G.PAGES).index(self.w.page.get())]
+        """the list of the volume images on the page Installer CD"""
+        return self.w.volume_list
 
     def add(self, *paths):
         """volume images by the gadget Files... of their list"""
@@ -132,6 +132,13 @@ def tool(*cmd):
     return r.returncode, r.stdout.strip().split('\n')[-1]
 
 
+def entry(h, i, kind, path=None):
+    """entry kind of the contents of partition i; path: the volume image chosen in the dialog"""
+    h.ask.next = path
+    c = h.w.sizes.rows[i]['contents']
+    c.current(kind); c.event_generate('<<ComboboxSelected>>'); h.settle()
+
+
 def refusals(h):
     """a wrong file in every field: Build (for the Mac ROM and qemu: Start in QEMU) is not to be used on each page that has it, and where the tool's command line refuses the same file, in the same words"""
     w, j, n = h.w, JOB, 0
@@ -151,25 +158,36 @@ def refusals(h):
     out = os.path.join(D, 'refused')
     os.makedirs(out, exist_ok=True)
     first = j['images'][0][0]
-    disk, cd = [MKDISK, '--to', out], [MKCD, '--out', out]
+    disk, cd = [MKDISK, '--to', out, '--volume', first], [MKCD, '--out', out, '--hdf', first]
+    h.page('cd')
     for bad in (j['kickstart'], j['mac_rom'], empty + '/none.hdf'):           # in the list, beside one that is taken
         h.add(bad)
         check(w.volumes.state == 'bad' and w.volumes.wrong.get(bad, '').startswith('Not ') and len(w.volumes.systems) == 1, 'Not refused: %s as a volume image (%s)' % (bad, w.volumes.text))
-        for page in G.PAGES:
-            h.page(page)
-            check(not h.can_build() and X['volumes'] in w.summary.cget('text'), 'Not held back: Build with a wrong volume image (%s)' % w.summary.cget('text'))
-        for cmd in (disk, cd):
-            rc, said = tool(*cmd, '--hdf', first, '--hdf', bad)
-            check(rc == 1 and said == w.volumes.text, "Not the tool's words for %s: window %r, tool (exit %d) %r" % (bad, w.volumes.text, rc, said))
+        check(not h.can_build() and X['volumes'] in w.summary.cget('text'), 'Not held back: Build with a wrong volume image (%s)' % w.summary.cget('text'))
+        rc, said = tool(*cd, '--hdf', bad)
+        check(rc == 1 and said == w.volumes.text, "Not the tool's words for %s: window %r, tool (exit %d) %r" % (bad, w.volumes.text, rc, said))
+        h.page('drive')
+        check(h.can_build(), 'Held back: a hard drive, by the list of the CD (%s)' % w.summary.cget('text'))
+        h.page('cd')
         h.remove(bad)
         n += 1
-    for key, bad, cmd in (('kickstart', j['unknown'], disk + ['--hdf', first, '--ks']), ('p96', empty, disk + ['--hdf', first, '--p96']), ('archives', empty, disk + ['--hdf', first, '--archives']),
-                          ('kickstart', j['unknown'], cd + ['--hdf', first, '--ks'])):
+    for key, bad, cmd in (('kickstart', j['unknown'], disk + ['--ks']), ('p96', empty, disk + ['--p96']), ('archives', empty, disk + ['--archives']), ('kickstart', j['unknown'], cd + ['--ks'])):
         was = w.slots[key].value()
         h.put(key, bad)
         rc, said = tool(*cmd, bad)
         check(rc == 1 and said == w.slots[key].text, "Not the tool's words for %s: window %r, tool (exit %d) %r" % (key, w.slots[key].text, rc, said))
         h.put(key, was)
+    # a volume image of a partition
+    h.page('drive')
+    z, p = w.sizes, w.sizes.plan
+    for bad in (j['kickstart'], j['p96'] if os.path.isfile(j['p96']) else j['mac_rom']):
+        entry(h, 1, 0, bad)
+        rc, said = tool(MKDISK, '--to', out, '--volume', bad)
+        check(rc == 1 and z.refused.get(bad) == said and said in z.about.cget('text'), "Not the tool's words for a volume image: window %r, tool (exit %d) %r" % (z.about.cget('text'), rc, said))
+        check(not h.can_build() and X['unread'] in z.rows[1]['state'].cget('text') and bad in w.summary.cget('text'), 'Not held back: Build with a wrong volume image (%s)' % w.summary.cget('text'))
+        entry(h, 1, 1)
+        n += 1
+    check(h.can_build(), 'Not to be built: with the wrong volume images away again (%s)' % w.summary.cget('text'))
     check(not os.listdir(out), 'Not refused before a file was written: %s' % os.listdir(out))
     return n
 
@@ -180,10 +198,9 @@ def image_list(h):
     w, v, j = h.w, h.w.volumes, JOB
     (one, name), (two, _) = j['images']
     row = lambda p: h.list().table.item(p, 'values')
-    for page in G.PAGES:
-        h.page(page)
-        check(v.state == 'ok' and str(G.volumes.look(one)) == row(one)[1] and row(one)[0] == G.volumes.look(one).name, 'Not shown: what is on the volume image (%s)' % (row(one),))
-    # on the page of the CD: the one without a system alone, then before the other
+    h.page('cd')
+    check(v.state == 'ok' and str(G.volumes.look(one)) == row(one)[1] and row(one)[0] == G.volumes.look(one).name, 'Not shown: what is on the volume image (%s)' % (row(one),))
+    # the one without a system alone, then before the other
     h.remove(one); h.add(j['empty'])
     rc, said = tool(MKCD, '--out', D, '--hdf', j['empty'])
     check(v.state == 'ok' and 'S/Startup-Sequence' in h.notes() and not h.can_build() and w.summary.cget('text') == said and said.startswith('Not found: a system for the installer itself') and rc == 1,
@@ -216,21 +233,22 @@ def other_model(h):
     check(w.slots['macrom'].state == w.slots['qemu'].state == 'ok', 'Not taken again: the Mac ROM and qemu')
 
 
-def no_system(h, folder, res):
-    """a hard drive without a volume image: Work alone is proposed, and it is built with that partition and with none"""
+def no_volume(h, folder, res):
+    """a hard drive without a volume image: Work alone is proposed, and it is built with that partition, with one that is not formatted, and with none"""
     w, z, p = h.w, h.w.sizes, h.w.sizes.plan
     check([x.contents for x in p.parts] == ['Work'] and h.can_build(), 'Not to be built: a hard drive with an empty partition alone (%s)' % w.summary.cget('text'))
     check(G.D.NO_WORKBENCH in z.note.cget('text'), 'Not said: how AmigaOS starts from it (%s)' % z.note.cget('text'))
-    check(z.additions.text.cget('text') == X['nowb'] and str(z.additions.gadget['all'].cget('state')) == 'disabled', 'Not held back: the additions without a Workbench partition')
+    check(z.additions.text.cget('text') == X['nowb'] and str(z.additions.gadget['all'].cget('state')) == 'disabled', 'Not held back: the additions without a volume with a startup')
     z.drive.set('64'); h.settle()
-    for n in (1, 0):
+    for k, n in (('work', 1), ('unformatted', 1), ('none', 0)):
+        if k == 'unformatted': entry(h, 0, 3)
         if not n: z.select(p.parts[0]); z.gadget['delete'].invoke(); h.settle()
-        check(len(p.parts) == n and h.can_build(), 'Not to be built: a hard drive with %d empty partitions (%s)' % (n, w.summary.cget('text')))
+        check(len(p.parts) == n and h.can_build(), 'Not to be built: a hard drive without a volume image: %s (%s)' % (k, w.summary.cget('text')))
         said = h.build()
         out = w.built[1]
-        check(said.startswith('Written: ') and 'BlueSCSI' in said and os.path.getsize(out) == 64 << 20, 'Not built: a hard drive with %d empty partitions (%s)' % (n, said))
-        res['bare%d' % n] = os.path.join(D, 'bare%d.hda' % n)
-        os.replace(out, res['bare%d' % n]); h.settle()
+        check(said.startswith('Written: ') and 'BlueSCSI' in said and os.path.getsize(out) == 64 << 20, 'Not built: a hard drive without a volume image: %s (%s)' % (k, said))
+        res[k] = os.path.join(D, 'bare-%s.hda' % k)
+        os.replace(out, res[k]); h.settle()
     z.touched = False
     z.drive.set('512'); z.read(); h.settle()
 
@@ -248,9 +266,11 @@ def partitions(h):
     def drive(mb): z.drive.set(str(mb)); h.settle()
 
     def ghosted(k): return str(z.gadget[k].cget('state')) == 'disabled'
-    wb, (first, second), (own, other) = p.lay()[0], w.volumes.paths(), [s.volume for s in w.volumes.systems]
-    check([x.contents for x in p.parts] == [first, 'Work'] and get() == [wb.default, 512 - p.first - wb.default], 'Not proposed: the first volume image, twice its files plus 100 MB, and Work on the rest (%s)' % get())
-    check([x.name for x in p.parts] == [own, 'Work'] and p.boot is p.parts[0], 'Not named: the partitions proposed')
+    wb, own = p.lay()[0], [G.D.Image(x) for x, _ in JOB['images']]
+    kinds = lambda: [(x.contents, x.path) for x in p.parts]
+    first, second = [('Volume', x) for x, _ in JOB['images']]
+    check(kinds() == [first, ('Work', '')] and get() == [wb.default, 512 - p.first - wb.default], 'Not proposed: the volume image, twice its files plus 100 MB, and Work on the rest (%s)' % get())
+    check([x.name for x in p.parts] == [own[0].name, 'Work'] and p.starter() is p.parts[0], 'Not named: the partitions proposed')
     drive(300)
     check(sum(get()) == 300 - p.first and h.can_build(), 'Not proposed anew: the sizes for another hard drive (%s)' % get())
     drive(9000)
@@ -273,29 +293,31 @@ def partitions(h):
     for name, why in (('', 'no name'), ('a:b', 'in the name'), ('Work', 'name used twice'), ('x' * 31, 'longer than 30'), ('\u0141', 'unknown to AmigaOS')):
         z.rows[0]['name'].set(name); h.settle()
         check(not h.can_build() and why in said(), 'Not told: the name "%s" (%s)' % (name, said()))
-    z.rows[0]['name'].set('Workbench'); h.settle()
+    z.rows[0]['name'].set('First'); h.settle()
     # a further one with each kind of contents
     drive(JOB['drive']); z.gadget['new'].invoke(); h.settle(); z.gadget['new'].invoke(); h.settle()
-    check([x.name for x in p.parts] == ['Workbench', 'Work', 'Work_2'] and p.left() == 0 and ghosted('new'), 'Not of all that is unused: New Partition (%s)' % get())
+    check([x.name for x in p.parts] == ['First', 'Work', 'Work_2'] and p.left() == 0 and ghosted('new'), 'Not of all that is unused: New Partition (%s)' % get())
     put(2, 100); z.gadget['new'].invoke(); h.settle()
     values = list(z.rows[0]['contents'].cget('values'))
-    check(values == [X['work'], X['mac']] + [s.title for s in w.volumes.systems], 'Not the contents that can be had: %s' % values)
-    for i, k in ((1, 3), (3, 1)):
-        c = z.rows[i]['contents']
-        c.current(k); c.event_generate('<<ComboboxSelected>>'); h.settle()
-    check([x.contents for x in p.parts] == [first, second, 'Work', 'Mac'] and [x.name for x in p.parts] == ['Workbench', other, 'Work_2', 'Mac'], 'Not the contents set: %s' % [(x.contents, x.name) for x in p.parts])
+    check(values == [X[k] for k in ('volume', 'work', 'mac', 'unformatted')], 'Not the contents that can be had: %s' % values)
+    entry(h, 1, 0, '')
+    check(kinds()[1] == ('Work', '') and z.rows[1]['contents'].get() == X['work'], 'Not kept: the contents, with the dialog cancelled')
+    entry(h, 1, 0, second[1]); entry(h, 3, 2)
+    check(kinds() == [first, second, ('Work', ''), ('Mac', '')] and [x.name for x in p.parts] == ['First', own[1].name, 'Work_2', 'Mac'], 'Not the contents set: %s' % [(x.contents, x.name) for x in p.parts])
+    z.select(p.parts[1])
+    check(own[1].text in z.about.cget('text'), 'Not shown: what the volume image holds (%s)' % z.about.cget('text'))
     z.select(p.parts[2]); z.gadget['delete'].invoke(); h.settle()
-    check([x.name for x in p.parts] == ['Workbench', other, 'Mac'], 'Not deleted: the partition selected (%s)' % [x.name for x in p.parts])
+    check([x.name for x in p.parts] == ['First', own[1].name, 'Mac'], 'Not deleted: the partition selected (%s)' % [x.name for x in p.parts])
     z.rows[2]['name'].set('x' * 28); h.settle()
     check(not h.can_build() and 'longer than 27' in said(), 'Not told: a name too long for a Mac volume (%s)' % said())
     z.gadget['delete'].invoke(); h.settle()
-    for k in (0, 1):
+    for k in (1, 2):
         put(len(p.parts) - 1, 100)
         z.gadget['new'].invoke(); h.settle()
-        z.rows[-1]['contents'].current(k); z.rows[-1]['contents'].event_generate('<<ComboboxSelected>>'); h.settle()
+        entry(h, len(p.parts) - 1, k)
     for i, mb in enumerate(JOB['sizes']): put(i, mb)
     z.rows[1]['name'].set('Second'); h.settle()
-    check(get() == list(JOB['sizes']) and [x.name for x in p.parts] == ['Workbench', 'Second', 'Work', 'Mac'] and h.can_build(), 'Not taken: the partitions of the job (%s, %s)' % ([(x.name, x.mb) for x in p.parts], said()))
+    check(get() == list(JOB['sizes']) and [x.name for x in p.parts] == ['First', 'Second', 'Work', 'Mac'] and h.can_build(), 'Not taken: the partitions of the job (%s, %s)' % ([(x.name, x.mb) for x in p.parts], said()))
     z.rows[1]['boot'].invoke(); h.settle()
     check(p.order()[0].name == 'Second' and 'Boot partition: Second' in z.note.cget('text'), 'Not the first of the drive: the boot partition')
     z.rows[0]['boot'].invoke(); h.settle()
@@ -309,7 +331,7 @@ def additions(h):
     start = {x.key for x in p.adds if x.recommended}
     check(must == {'Monitor', 'Tools', 'MacDisks'} and start > must and 'Kickstarts' in start, 'Not the levels of extras.py: %s, %s' % (sorted(must), sorted(start)))
     check(keys(0) == start and all(a.marks[k].instate(['disabled']) for k in must), 'Not chosen at the start: the recommended additions (%s)' % sorted(keys(0)))
-    check(a.list.size() == 3 and a.list.get(0) == X['allparts'], 'Not listed: the Workbench partitions, all of them first')
+    check(a.list.size() == 3 and a.list.get(0) == X['allparts'], 'Not listed: the volumes with a startup, all of them first')
 
     def pick(i):
         a.list.selection_clear(0, 'end'); a.list.selection_set(i); a.list.event_generate('<<ListboxSelect>>'); h.settle()
@@ -322,7 +344,7 @@ def additions(h):
     pick(0)
     check(a.marks['AmiTCP'].instate(['alternate']), 'Not marked as chosen for some: an addition of one of two partitions')
     a.marks['AmiTCP'].invoke(); h.settle()
-    check('AmiTCP' in keys(0) & keys(1), 'Not chosen for all: a mark on All Workbench Partitions')
+    check('AmiTCP' in keys(0) & keys(1), 'Not chosen for all: a mark on All Volumes')
     a.gadget['all'].invoke(); h.settle()
     check(keys(0) == {x.key for x in p.adds}, 'Not all of them: All')
     a.gadget['recommended'].invoke(); h.settle()
@@ -528,7 +550,10 @@ def main():
     h.choose('kickstart', j['kickstart']); h.choose('p96', j['p96'], 'folder'); h.choose('macrom', j['mac_rom']); h.choose('qemu', j['qemu'])
     folder = {k: os.path.join(D, k) for k in G.PAGES}
     for k in folder: h.target(k, folder[k])
-    no_system(h, folder['drive'], res)
+    no_volume(h, folder['drive'], res)
+    h.ask.next = (j['images'][0][0],)
+    w.sizes.gadget['addimage'].invoke(); h.settle()
+    h.page('cd')
     h.add(j['images'][0][0])
     for s in [*w.slots.values()]: check(s.state in ('ok', 'empty'), 'Not taken: %s (%s)' % (s.title, s.text))
     res['refused'] = refusals(h)
@@ -593,7 +618,7 @@ def main():
     h.until(lambda: not w.emulator, 20, 'the end of qemu')
     res['script'] = script
     # the paths and the partitions, in a second window; nothing of a hard drive
-    state = lambda w: ([(p.contents, p.name, p.mb, sorted(p.on)) for p in w.sizes.plan.parts], w.sizes.plan.parts.index(w.sizes.plan.boot), w.sizes.drive.get())
+    state = lambda w: ([(p.contents, p.path, p.name, p.mb, sorted(p.on)) for p in w.sizes.plan.parts], w.sizes.plan.parts.index(w.sizes.plan.starter()), w.sizes.drive.get())
     res['args'], res['images'], before, images = w.sizes.plan.arguments(), w.volumes.arguments(), state(w), list(w.volumes.images)
     w.close()
     with open(os.path.join(D, 'window.json')) as f: kept = f.read()
