@@ -66,7 +66,9 @@ how a compile rule is written).
     make RELEASE=1 cd CD_ADFS=<drawer>            # install CD: docs/install.md "Install CD"
     make RELEASE=1 parts && python3 -I ../aosmac/aosmac.py build --kickstart <rom> --hdf <hdf> [--p96 <archive>]
                                                   # one image from the user's files: docs/release.md "Image tool"
-    python3 ../aosmac/aosmac68k.py               # the window for both: ../aosmac/README.md "aosmac68k, the window"
+    python3 -I mkdisk.py --to <image> ...         # installed on the host, with the installer's choices: docs/install.md "Installation on the host"
+    python3 -I blockcopy.py --list                # attached disks copied block by block: ../aosmac/README.md "Block Copy"
+    python3 ../aosmac/aosmac68k.py               # the window for all: ../aosmac/README.md "aosmac68k, the window"
 
 A release build scans what it produces; a hit fails the build (docs/release.md).
 

@@ -121,12 +121,14 @@ measured on Kickstart 3.1 only.
 
 ## Making a disk image or an install CD
 
-aosmac68k builds a preinstalled hard drive (an image for a BlueSCSI and for qemu) or an installer CD (ISO) in a window:
+aosmac68k builds a preinstalled hard drive (an image for a BlueSCSI and for qemu, or a hard drive attached to this computer) or an installer CD (ISO) in a
+window, and copies disks block by block:
 
     python3 aosmac/aosmac68k.py
 
 aosmac/README.md "aosmac68k, the window" describes it. On the command line, `boot/mkcd.py` builds the CD (boot/docs/install.md "Install
-CD") and `aosmac build` the hard drive.
+CD"), `boot/mkdisk.py` the hard drive (boot/docs/install.md "Installation on the host"), `boot/blockcopy.py` copies disks, and `aosmac build` makes an
+image of one volume.
 
 `aosmac build` writes one bootable image from your files: the Mac side (partition map, Mac driver, an HFS
 boot volume with the loader and the cartridge) and a copy of your Workbench volume with the port's Amiga

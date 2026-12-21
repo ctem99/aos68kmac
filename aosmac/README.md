@@ -1,7 +1,7 @@
 # aosmac: the image tool
 
 `aosmac build` makes one bootable disk image of AmigaOS 3.1 for a 68040 Macintosh (the Quadra 800) from the
-user's own files: a Kickstart 3.1 ROM image, a Workbench 3.1 volume image and, if wanted, Picasso96 2.0. The image
+user's own files: a Kickstart 3.1 ROM image and, if wanted, a Workbench 3.1 volume image and Picasso96 2.0. The image
 goes on a BlueSCSI card in the Mac, or runs in qemu's q800 machine with the Mac's own ROM. The tool takes no
 Amiga or Apple file of its own: the ROMs and Workbench come from the user.
 
@@ -11,7 +11,7 @@ From the source, the compiled parts first (boot/docs/release.md "Image tool"; ne
 boot/README.md), then the tool (Python 3.11 or later with amitools 0.10: boot/amivol.py):
 
     make -C boot RELEASE=1 parts
-    python3 aosmac/aosmac.py build --kickstart <rom> --hdf <workbench.hdf> [--p96 <archive or drawer>]
+    python3 aosmac/aosmac.py build [--kickstart <rom>] [--hdf <workbench.hdf>] [--p96 <archive or drawer>]
                                    [--size <MB>] [--workbench <MB>] [--work <MB>]
                                    [--kickstarts <file>...] [--unknown-kickstarts]
                                    [--mac-rom <rom> [--qemu <program>] [--script]]
@@ -26,37 +26,70 @@ boot/README.md), then the tool (Python 3.11 or later with amitools 0.10: boot/am
 
     python3 aosmac/aosmac68k.py
 
-aosmac68k builds a preinstalled hard drive (aosmac.py) or an installer CD (boot/mkcd.py) as an image file. It takes Python 3.11 or later with tkinter
+aosmac68k builds a preinstalled hard drive (boot/mkdisk.py), as an image file or on a hard drive attached to this computer, and an installer CD
+(boot/mkcd.py), and copies disks block by block (boot/blockcopy.py). It takes Python 3.11 or later with tkinter
 and amitools 0.10. Under another Python it starts itself again under a python3.11 to python3.16 on PATH, or the amitools venv of
 boot/amivol.py, that has both; without one it ends with a line that names what is not found.
 
-- Preinstalled Hard Drive: a hard drive image with a Workbench partition that boots. Installer CD: the ISO image that installs on hard drives.
+- Preinstalled Hard Drive: AmigaOS installed on this computer, with the choices of the installer (boot/docs/install.md "Installation on the host").
+  Installer CD: the ISO image that installs on hard drives.
   Either file serves a BlueSCSI and qemu alike: the bytes are the same, and only a BlueSCSI reads the SCSI ID out of the name.
-- Macintosh model: the entries of aosmac.py MODELS. It sets the Mac ROM accepted, the qemu machine and `--mac`.
+- Macintosh model: the entries of aosmac.py MODELS. It sets the Mac ROM accepted and the qemu machine.
 - Files: each is read when it is chosen. Below its field stands what it is, or why it is not accepted, in the words of the command line. An empty
-  field shows what is accepted and its default. The releases and ROMs accepted are those of the two tools.
+  field shows what is accepted and its default. The releases and ROMs accepted are those of the tools. For a hard drive no file is needed.
 
   | Image | Fields without a default | Fields that may stay empty |
   |---|---|---|
-  | Preinstalled Hard Drive | Workbench partition (a volume image) | Kickstart (default: AROS ROM), Picasso96 (default: none) |
-  | Installer CD | Kickstart, Installer's Workbench (a volume image or the drawer of the release's ADF files), Picasso96, Archives of the extras (boot/docs/install.md "Extras") | OS 3.9, ClassicWB ADVSP, ClassicWB OS 3.9 |
+  | Preinstalled Hard Drive | none | Kickstart (default: AROS ROM), Picasso96 and the archives (default: without the additions made from them), each release |
+  | Installer CD | Kickstart, Installer's Workbench (a volume image or the drawer of the release's ADF files), Picasso96, Additions, archives (boot/docs/install.md "Extras") | the releases on the CD |
 
-- Size, of the hard drive, its Workbench partition and Work, in MB of 1,048,576 bytes, with a bar of the drive. The proposal and the limits are the
-  installer's (boot/docs/install.md "Installer", Sizes): Workbench with twice its files plus 100 MB, Work on the rest, all partitions below 4 GB. A
-  size once set stays; Fit Sizes corrects sizes that are too small or too much. Work of 0 MB: no such partition. The size of an installer CD follows from its contents.
-- DEVS:Kickstarts: Kickstart files for WHDLoad (`--kickstarts` below). On an installer CD they are the extra Kickstart Files.
-- Installer's Workbench from ADF files is made with a pre-install image that is not in this repository (DESIGN.md D6; WB31_PRE names it). A volume
+- Partitions: any number, each with its contents (a release that is given, Work or Mac, both empty for data), name and size in MB of 1,048,576 bytes; Boot marks the
+  one that AmigaOS starts from. The proposal, the limits and the gadgets are the installer's (boot/docs/install.md "Installer", Sizes): a Workbench partition
+  with twice its files plus 100 MB, Work on the rest, all below 4 GB. New Partition, Delete Partition (the one selected, its number in bold), Use
+  Entire Drive, Fit Sizes. The proposal follows the files until a partition is changed.
+- A hard drive without a release: with empty partitions, or with none. The Kickstart starts and boots from a floppy disk, for example an install disk's ADF on a
+  BlueSCSI (boot/docs/floppy.md "Disks at startup"). From an empty partition without a floppy disk AmigaDOS starts to its Shell; without a partition the
+  Kickstart shows its insert-disk picture.
+- Compatibility: the additions of each Workbench partition, or of all of them at once: the essential ones are always installed, the recommended ones (*) chosen at the
+  start. The line below them says what an addition is, what it needs, and why one cannot be chosen.
+- DEVS:Kickstarts: Kickstart files for WHDLoad (`--kickstarts` below); they are the addition Kickstart Files.
+- A release from ADF files is made with a pre-install image that is not in this repository (DESIGN.md D6; WB31_PRE names it). A volume
   image is taken without it.
-- Image file: drawer and name. The drawer may be the mounted SD card of a BlueSCSI. SCSI ID and format change the name.
-- Build: ghosted while a file is not given or not accepted, with the reason beside it. The size of the image and the free space stand there before the
+- Destination, Image File: drawer and name. The drawer may be the mounted SD card of a BlueSCSI. SCSI ID and format change the name.
+  Hard Drive: one from the list ("Hard drives" below); its own size stands in place of the size set.
+- Build: ghosted while something is not given or not accepted, with the reason beside it. The size of the image and the free space stand there before the
   build. The output of the tool is shown; Stop ends the build. The image takes its name when it is complete, so a build that failed or was ended leaves
   the drawer as it was. An existing file is replaced after a requester.
 - Show File opens the image's drawer. Start in QEMU, with the Mac ROM and the QEMU program given, starts the image and saves the command as a script
   beside it; an installer CD gets an empty hard drive image of the size set, made beside it at the first start.
 
-The build is the command of the tool (aosmac.py build, boot/mkcd.py). Only files are written, never a disk device. The paths are kept in
+### Block Copy
+
+The gadget Block Copy... opens a window of its own; nothing has to be built for it. Source: an image file, raw or compressed, or a disk attached to this
+computer (a SCSI disk in an adapter, a card, a CD, a mounted image). Destination: an attached hard drive or a mounted image, or, from a disk, a new image file,
+whose ending says whether it is compressed. What was written is read back and compared.
+
+- A destination smaller than the source is refused before the first block. On a larger one the rest stays as it is; an image of this
+  project has its driver descriptor map and its last partition fitted to the hard drive, as far as 4 GB.
+- The same on the command line: `python3 boot/blockcopy.py --list`, then `--from <file or disk> --to <disk or file> --identifier <identifier>`.
+
+### Hard drives
+
+- The list has whole external or removable disks and mounted images. Never in it: the disk that this computer starts from, the one with this project, the one that is read,
+  the one with a file that is read, and a mounted image that cannot be written to.
+- Identifier: brand and size, as HITACHI_10GB. The brand is the vendor that the drive reports, else the first word of its model, else DISK; for a mounted
+  image the name of its file. The size is in decimal units, as on the drive's label. Two that would have the same one have the device's name
+  added: HITACHI_10GB_disk5.
+- Everything on the hard drive is erased. Build and Copy are ghosted until the identifier is typed into the field below the list, letter for letter. The field is
+  empty at first, after each operation and after another selection.
+- Its volumes are unmounted, and it is looked up again right before the first block: another disk in its place ends the operation. macOS asks for an
+  administrator's password in a dialog of its own, for this operation alone.
+- An operation that was ended or failed after the first block leaves the hard drive incomplete: the list and the message say so, with the block it happened at.
+- Hard drives are read and written on macOS only.
+
+Builds and copies are commands of the tools (boot/mkdisk.py, boot/mkcd.py, boot/blockcopy.py). The paths and partitions are kept in
 ~/Library/Application Support/aosmac68k/window.json (Linux: ~/.config/aosmac68k, Windows: %APPDATA%\aosmac68k; AOSMAC_SETTINGS names
-another file).
+another file); an identifier is not.
 
 ## Executables
 
@@ -100,7 +133,8 @@ the test volume, the Picasso96 drawer), checks it against its own drawer image a
   image boots the AROS ROM of boot/rom/aros (its licence in LICENSE and NOTICE.md there).
 - `--hdf`: an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block) holding a Workbench 3.1
   System (Libs/version.library 40, C/LoadWB, S/Startup-Sequence, System/NoFastMem.info,
-  Devs/DOSDrivers/PIPE.info). It is read, never written: the image gets a copy.
+  Devs/DOSDrivers/PIPE.info). It is read, never written: the image gets a copy. Without it the hard drive has no Workbench partition: with
+  `--size` or `--work` the empty partition Work, else none; the Kickstart boots from a floppy disk (boot/docs/floppy.md "Disks at startup").
 - `--size`, `--workbench`, `--work`: MB of the hard drive, of the Workbench partition and of the empty partition Work. With one of them the volume
   is copied file by file into a partition of that size, and what is not given is proposed: a hard drive of 512 MB, Workbench with twice its files plus 100
   MB, Work on the rest (`--work 0`: none). Limits: boot/docs/install.md "Installer", Sizes. Without them the volume keeps its size and is the only
