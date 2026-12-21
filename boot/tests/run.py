@@ -7142,6 +7142,12 @@ def t_gui(args, d):
     the arguments of the qemu script, the CD to the installer. A hard drive of the host (mkdisk.py) and one of the installer from a CD with the same choices are equal but for
     dates and places (gui_host), and the host's boots its second system. The drives without a partition and with one not formatted show the Kickstart's insert-disk screen, and they and the one with an
     empty partition boot from an ADF at SCSI ID 1 (gui_bare)"""
+    drives = os.path.realpath(tempfile.mkdtemp(prefix='aosmac-drives-', dir='/private/tmp'))            # the images that are attached
+    try: return gui_all(args, d, drives)
+    finally: shutil.rmtree(drives, True)
+
+
+def gui_all(args, d, drives):
     wb31, k = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf'), {n: os.path.join(KICK_DUMPS, p) for n, p in KICK_FILES.items()}
     check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
     rtb = os.path.join(SKICK, 'Kickstarts')
@@ -7156,7 +7162,7 @@ def t_gui(args, d):
     empty = os.path.join(d, 'empty.hdf')
     sh([XDF, empty, 'create', 'size=4Mi', '+', 'format', 'Empty', 'ffs'])
     job = dict(kickstart=k['cd'], images=[[wb31, 'First of two'], [args.hdf, '']], empty=empty, p96=P96_DRAWER, mac_rom=Q.MAC_ROM, qemu=Q.QEMU, kicks=kicks, unknown=k['unknown'],
-               crypted=crypted, key=keyfile, drive=GUI_DRIVE, sizes=GUI_SIZES)
+               crypted=crypted, key=keyfile, drive=GUI_DRIVE, sizes=GUI_SIZES, drives=drives)
     with open(os.path.join(d, 'job.json'), 'w') as f: json.dump(job, f)
     with BUILD_LOCK: sh(['make', '-s', '-C', BOOT, '-j8', 'RELEASE=1', 'cdparts'])
     r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'guitest.py'), d, os.path.join(d, 'job.json')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -7198,9 +7204,7 @@ def t_gui(args, d):
         with open(os.path.join(d, 'unpacked.img'), 'wb') as f: check(subprocess.run(['gunzip', '-c', res['copies'][1]], stdout=f).returncode == 0, 'Not unpacked: %s' % res['copies'][1])
         same(os.path.join(d, 'unpacked.img'), 'the image file that Copy read from the hard drive')
         for p in (os.path.join(d, 'unpacked.img'), res['disk'], *res['copies']): os.remove(p)
-        drives = os.path.realpath(tempfile.mkdtemp(prefix='aosmac-drives-', dir='/private/tmp'))        # drivetest.py mounts
-        try: r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'drivetest.py'), drives], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        finally: shutil.rmtree(drives, True)
+        r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'drivetest.py'), drives], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         with open(os.path.join(d, 'drivetest.txt'), 'w') as f: f.write(r.stdout)
         check(r.returncode == 0, 'tests/drivetest.py: ' + r.stdout.strip()[-400:])
     on = {p[len('Devs/Kickstarts/'):]: v[0] for p, v in lists[0]['files'].items() if p.startswith('devs/kickstarts/')}

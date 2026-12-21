@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """drivetest.py: hostdrives.py and blockcopy.py without a person, for test gui (run.py t_gui).
 
-usage: <amitools venv>/bin/python -I tests/drivetest.py D [part...]      D: a folder for its images; parts: rules, trials (default both), or
+usage: <amitools venv>/bin/python -I tests/drivetest.py D [part...]      D: a folder in /private/tmp for its images; parts: rules, trials (default both), or
 trials by name (TRIALS)
 
 rules: what may be written to, the identifiers and the look-up, on made-up descriptions in the forms of diskutil, ioreg and hdiutil (recorded on macOS 27,
@@ -202,6 +202,7 @@ def mine(dev):
 
 
 def attach(path, *more):
+    check(os.path.realpath(path).startswith('/private/tmp/'), 'Not attached: %s (to be in /private/tmp: with images on a volume that is a mounted image itself, diskutil did not answer)' % path)
     r = subprocess.run(['hdiutil', 'attach', '-nomount', '-imagekey', 'diskimage-class=CRawDiskImage', *more, path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     m = re.search(r'^/dev/(disk\d+)\s', r.stdout, re.M)
     check(r.returncode == 0 and m, 'Not attached: %s (%s)' % (path, r.stdout.strip()))

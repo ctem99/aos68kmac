@@ -6,7 +6,7 @@ usage: <amitools venv>/bin/python -I tests/guitest.py D JOB.json
 It puts paths into the window's fields and answers in the place of its dialogs, uses its gadgets, and reads what it shows. JOB: kickstart, images (two volume
 images with their names on the CD, '' for none; the first without Picasso96), empty (a volume without a file), p96, mac_rom, qemu, kicks (files and folders for
 DEVS:Kickstarts), unknown (a Kickstart that WHDLoad has no name for and no image starts from), crypted and key (an encrypted one with its rom.key), drive (the MB of the hard drive),
-sizes (of its partitions: the two volumes, Work and Mac). The images go to D/drive, D/cd; the settings to D/window.json. Hard drives: images that drivetest.py makes in D and attaches, checked by it
+sizes (of its partitions: the two volumes, Work and Mac). The images go to D/drive, D/cd; the settings to D/window.json. Hard drives: images that drivetest.py makes in the folder drives of JOB (in /private/tmp) and attaches, checked by it
 before each trial; the window is offered no other (AOSMAC_DRIVES_ONLY). The last line of the output is JSON: what t_gui checks further.
 Exit 1 with a line "Not ..." at the first failure."""
 import json, os, subprocess, sys, time
@@ -14,10 +14,11 @@ import json, os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
 D, JOB = sys.argv[1], json.load(open(sys.argv[2]))
+sys.argv[1:] = [JOB['drives']]                     # drivetest.py's folder, DT.D
 os.environ['AOSMAC_SETTINGS'] = os.path.join(D, 'window.json')
 sys.path[:0] = [os.path.join(os.path.dirname(BOOT), 'aosmac'), HERE]
 import aosmac68k as G
-import drivetest as DT                             # sets AOSMAC_DRIVES_ONLY to D
+import drivetest as DT                             # sets AOSMAC_DRIVES_ONLY to its folder
 import pins as PIN
 import tkinter as tk
 
@@ -512,7 +513,7 @@ def pick_drive(h, drives, dev):
 
 def like(name, mb, folder, seed=1):
     """an image made here and attached: (device, file); its first MB is random"""
-    p = os.path.join(D, folder, name)
+    p = os.path.join(DT.D, folder, name)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, 'wb') as f:
         f.write(DT.random.Random(seed).randbytes(1 << 20))
@@ -615,7 +616,7 @@ def block_copy(h, image, last):
     pick_drive(h, c.from_drives, dst)
     check(dst not in [d.name for d in c.to_drives.items], 'Offered: the source as the destination')
     c.to_radio.gadget['file'].invoke()
-    back = os.path.join(D, 'copy', 'back.img.gz')
+    back = os.path.join(DT.D, 'copy', 'back.img.gz')
     c.drawer.set(os.path.dirname(back)); c.name.set(os.path.basename(back)); h.settle()
     check(not off(), 'Not to be used: Copy from a hard drive to an image file (%s)' % said())
     c.gadget.invoke()
