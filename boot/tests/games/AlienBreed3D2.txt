@@ -1,0 +1,31 @@
+title Alien Breed 3D II: The Killing Grounds (Team 17 1996)
+batch 6
+package A/AlienBreed3D2_v1.1_AGA_0280.lha
+slave AlienBreed3D2AGA/AlienBreed3D2AGA.slave
+quit kp_multiply
+---
+wait 24                                                # three logos
+joy fire 300
+wait 4
+until 30 colours 20
+mark credits
+joy fire 300
+wait 4
+until 30 colours 30
+mark menu 30
+joy fire 300                                           # Play Game
+wait 8
+mark story 1
+joy fire 300
+wait 6
+joy fire 300                                           # the level's own text
+wait 8
+key k 300                                              # the keyboard: on the port the game takes the joystick for a CD32 pad
+wait 3
+mark play 30
+key up 1200
+moved walk 5
+key left 1000
+moved turn 1
+key alt_r 600                                          # the gun: AMMO goes down
+measure play 10

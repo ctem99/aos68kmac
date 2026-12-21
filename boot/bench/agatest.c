@@ -1,5 +1,5 @@
 /* agatest: AGA register test for the chipset emulation (hardware-banging, run from a CLI or
- * S:User-Startup with "Run >NIL: agatest"). After 5 seconds it replaces the display with its own copper list in four phases, then gives the display back:
+ * S:User-Startup with "Run >NIL: agatest"). After 5 seconds it replaces the display with its own copper list in eight phases, then gives the display back:
  *   1. lores 320x256, 8 planes (BPLCON0 BPU3), FMODE 3 (64-bit fetch, modulo -8 for DDF $38-$D0),
  *      a 16 x 16 grid of all 256 colours loaded through BPLCON3 banks 0-7 with LOCT (high nibbles,
  *      then low nibbles), BPLCON4 BPLAM = $0F from display line 128 (index XOR 15), and a 64-pixel
@@ -8,7 +8,13 @@
  *   3. lores, 6 planes, FMODE 0: Extra Half-Brite (colours 0-31, then 32-63 = half);
  *   4. the same in HAM6: red ramp, green ramp, palette colours 0-15;
  *   5. phase 1 with planes 1, 3, 5, 7 scrolled 20 pixels right by BPLCON1 ($0404: PF1H bits 7-6 and 5-2; PF2H 0) with the fetch
- *      one 64-pixel unit earlier (DDFSTRT $18, DDFSTOP $B8, plane pointers - 8 bytes, modulo -8).
+ *      one 64-pixel unit earlier (DDFSTRT $18, DDFSTOP $B8, plane pointers - 8 bytes, modulo -8);
+ *   6. phase 1 in a window of 256 pixels (DIWSTRT H $C1) with DDFSTRT $48, DDFSTOP $B0: the fetch starts half a 64-pixel unit off
+ *      the grid of the fetches ($18 + 32 n), BPLCON1 $C888 (PF1H 40, PF2H 56 pixels), as Banshee's play window;
+ *   7. phase 1 with its display registers (all but the pointers and colours) set at line 300, below the picture, for the frame
+ *      after, as Slam Tilt's intro sets them;
+ *   8. phase 5 with DDFSTRT $30 and a DDFSTOP past the line's end, $F0: never met, so each line's fetch starts at $18 and ends at the
+ *      hard stop $D8 (7 units, modulo -16), as in Super Street Fighter II.
  * The palette is colour i = R i, G 255-i, B i with its nibbles swapped (every byte needs both
  * nibbles). Each phase is reported on the cartridge's console ("[agatest] phase N ready"); run by tests/run.py ham.
  * Display coordinates: DIW $2C81-$2CC1 (320 x 256). Built by "make agatest" (bench/). */
@@ -104,7 +110,7 @@ static void draw(u8 *pl, int ph, int np)
 
 /* copper list of one phase */
 static u16 *coplist(u16 *c, u8 *pl, int np, u16 con0, u16 con4, u16 fmode, u16 mod, u8 *spr, u8 *blank,
-                    u16 ddfstrt, u16 ddfstop, u16 con1, int ptoff)
+                    u16 ddfstrt, u16 ddfstop, u16 con1, int ptoff, u16 diwstrt)
 {
 	int i, b, n;
 	*c++ = 0x100; *c++ = con0;
@@ -112,7 +118,7 @@ static u16 *coplist(u16 *c, u8 *pl, int np, u16 con0, u16 con4, u16 fmode, u16 m
 	*c++ = 0x104; *c++ = 0x0024;
 	*c++ = 0x10C; *c++ = con4;
 	*c++ = 0x1FC; *c++ = fmode;
-	*c++ = 0x08E; *c++ = 0x2C81;
+	*c++ = 0x08E; *c++ = diwstrt;
 	*c++ = 0x090; *c++ = 0x2CC1;
 	*c++ = 0x092; *c++ = ddfstrt;
 	*c++ = 0x094; *c++ = ddfstop;
@@ -173,27 +179,42 @@ __attribute__((section(".text.entry"))) int _start(void)
 	dos_delay(dos, 5 * 50);
 	oldview = *(void **)((u8 *)gfx + 34);                                   /* gb_ActiView */
 	draw(pl, 1, 8);
-	coplist(cop, pl, 8, 0x0211, 0x00E1, 0x000F, (u16)-8, spr, blank, 0x38, 0xD0, 0, 0);
+	coplist(cop, pl, 8, 0x0211, 0x00E1, 0x000F, (u16)-8, spr, blank, 0x38, 0xD0, 0, 0, 0x2C81);
 	load_view(gfx, 0);
 	wait_tof(gfx); wait_tof(gfx);
 	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
 	ready(dos, "[agatest] phase 1 ready\n");
 	draw(pl, 2, 8);
-	coplist(cop, pl, 8, 0x0A11, 0x00E1, 0x000F, (u16)-8, spr, blank, 0x38, 0xD0, 0, 0);
+	coplist(cop, pl, 8, 0x0A11, 0x00E1, 0x000F, (u16)-8, spr, blank, 0x38, 0xD0, 0, 0, 0x2C81);
 	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
 	ready(dos, "[agatest] phase 2 ready\n");
 	draw(pl, 3, 6);
-	coplist(cop, pl, 6, 0x6201, 0x0011, 0x0000, 0, blank, blank, 0x38, 0xD0, 0, 0);
+	coplist(cop, pl, 6, 0x6201, 0x0011, 0x0000, 0, blank, blank, 0x38, 0xD0, 0, 0, 0x2C81);
 	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
 	ready(dos, "[agatest] phase 3 ready\n");
 	draw(pl, 4, 6);
-	coplist(cop, pl, 6, 0x6A01, 0x0011, 0x0000, 0, blank, blank, 0x38, 0xD0, 0, 0);
+	coplist(cop, pl, 6, 0x6A01, 0x0011, 0x0000, 0, blank, blank, 0x38, 0xD0, 0, 0, 0x2C81);
 	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
 	ready(dos, "[agatest] phase 4 ready\n");
 	draw(pl, 1, 8);
-	coplist(cop, pl, 8, 0x0211, 0x00E1, 0x000F, (u16)-8, spr, blank, 0x18, 0xB8, 0x0404, -8);
+	coplist(cop, pl, 8, 0x0211, 0x00E1, 0x000F, (u16)-8, spr, blank, 0x18, 0xB8, 0x0404, -8, 0x2C81);
 	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
 	ready(dos, "[agatest] phase 5 ready\n");
+	coplist(cop, pl, 8, 0x0211, 0x00E1, 0x000F, 0, spr, blank, 0x48, 0xB0, 0xC888, 0, 0x2CC1);
+	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
+	ready(dos, "[agatest] phase 6 ready\n");
+	{
+		u16 *c = coplist(cop, pl, 8, 0x0211, 0x00E1, 0x000F, (u16)-8, spr, blank, 0x38, 0xD0, 0, 0, 0x2C81) - 2;
+		*c++ = 0xFFDF; *c++ = 0xFFFE;
+		*c++ = 0x2C01; *c++ = 0xFFFE;
+		for (i = 0; i < 22; i++) *c++ = cop[i];                         /* its first 11 moves */
+		*c++ = 0xFFFF; *c++ = 0xFFFE;
+		CUSTL(0x080) = (u32)(cop + 22); CUST(0x088) = 0;
+	}
+	ready(dos, "[agatest] phase 7 ready\n");
+	coplist(cop, pl, 8, 0x0211, 0x00E1, 0x000F, (u16)-16, spr, blank, 0x30, 0xF0, 0x0404, -8, 0x2C81);
+	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
+	ready(dos, "[agatest] phase 8 ready\n");
 	/* give the display back */
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */
 	load_view(gfx, oldview);

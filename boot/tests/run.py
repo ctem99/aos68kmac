@@ -2479,6 +2479,9 @@ def t_traps(args, d):
         check(m.group(1) == 'y', 'Not seen: CIA-B timer B underflow polled in ICR at IPL 6 (the timers count only in the tick)')
         check(m.group(2) == 'y', 'Not cleared: CIA-B ICR after a read at IPL 6')
         check(m.group(3) == 'y', 'Not seen: INTREQR EXTER polled at IPL 7 after a CIA-B timer B underflow')
+        m = q.wait_log(r'\[traptest\] CIA-B TB masked: ICR bit 7 (\w), EXTER (\w)', 30)
+        check(m, 'Not run: traptest masked CIA flag')
+        check(m.groups() == ('n', 'n'), 'Not masked: CIA-B TB with its ICR mask bit clear: ICR bit 7 %s, EXTER raised %s (cart/vecs.c icr_out)' % m.groups())
         m = q.wait_log(r'\[traptest\] CIA-B TB one-shot polled after 52 ms without a read: window seen (\S)', 30)
         check(m, 'Not run: traptest CIA-B TB poll after a gap')
         check(m.group(1) != '-', 'Not timed: traptest busy loop (CIA-B TB did not count at IPL 7)')
@@ -2671,7 +2674,9 @@ def t_windows(args, d):
                                 (r'\[wintest\] bitplane DMA off', 'dma-off', [(16, 240, 'colour 0 (BPLEN off)', is0), (320, 240, 'colour 0 (BPLEN off)', is0)]),
                                 (r'\[wintest\] border\s', 'border', [(16, 240, 'blue left of the window', isb), (320, 240, 'white', isw), (w - 16, 240, 'blue right of the window', isb)]),
                                 (r'\[wintest\] border blank', 'border-blank', [(16, 240, 'black left of the window', is0), (320, 240, 'white', isw), (w - 16, 240, 'black right of the window', is0)]),
-                                (r'\[wintest\] sprite data alone', 'sprite-data-alone', [(a, r88, 'red (sprite 2 at H $C1, POS and CTL by the copper, DMA from line $2C)', isred), (b, r88, 'white', isw)])):
+                                (r'\[wintest\] sprite data alone', 'sprite-data-alone', [(a, r88, 'red (sprite 2 at H $C1, POS and CTL by the copper, DMA from line $2C)', isred), (b, r88, 'white', isw)]),
+                                (r'\[wintest\] tall window', 'tall', [(320, 1, 'white in line $2C', isw), (320, rl(0xF2), 'white in line $F2', isw),
+                                                                      (320, rl(0xF5), 'colour 0 in line $F5, the planes off', is0)])):
             check(q.wait_log(tag, 30), 'Not shown: wintest %s' % name)
             time.sleep(3)
             w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
@@ -2680,7 +2685,7 @@ def t_windows(args, d):
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); a copper loop of masked WAITs and a SKIP, the lines limited by the bitplane DMA: the colour of every line; idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; a scrolled window whole, its sprite over the blank pixels; 352 lores pixels doubled; bitplane DMA off for four lines of a list and by the CPU; the border in colour 0 and blanked; a sprite whose POS/CTL fetch had no DMA'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); a copper loop of masked WAITs and a SKIP, the lines limited by the bitplane DMA: the colour of every line; idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; a scrolled window whole, its sprite over the blank pixels; 352 lores pixels doubled; bitplane DMA off for four lines of a list and by the CPU; the border in colour 0 and blanked; a sprite whose POS/CTL fetch had no DMA; a window taller than the lines with planes'
 
 
 def t_dmahigh(args, d):
@@ -3932,7 +3937,10 @@ def t_copdma(args, d):
     wrote other values first, the channel's DMA off) and $8201 to DMACON: the cells hold the list's values, AUD0's DMA
     is on, Paula's channel 0 (cart/paula.c, from the diagnostic table) plays by DMA at period 400 and volume 64 within
     the buffer the list set (its end at LC + 512), and its buffer ends come (AUD0 interrupts in 30 frames; their rate
-    follows the sound chip's clock, which -icount does not keep: test paula times it)"""
+    follows the sound chip's clock, which -icount does not keep: test paula times it). List phase: a list written over
+    while COPEN is off is read as it is when COPEN comes on; of 301 moves to COP1LC in a frame the last one counts. BLIT
+    interrupt phase: 200 blits with a flag set in the instruction after BLTSIZE: the handler always finds it (cart/vecs.c
+    blit_ran, chip.c ir_show)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'copdma'), 'c/copdma')], ['Run >NIL: copdma'])
     rx = (r'\[copdma\] (\w+): set at line 64 (\d+) times, elsewhere (\d+); cleared at line 192 (\d+) times, elsewhere (\d+); '
           r'across frames (\d+); copies wrong (\d+)')
@@ -3974,6 +3982,14 @@ def t_copdma(args, d):
                   'Not played as the copper set it: Paula channel 0 (%s): mode %d, period %d, volume %d, at $%08X to $%08X (buffer $%08X-$%08X)'
                   % (chip.upper(), mode, cper, cvol, pos, end, smp, smp + 512))
             check(ends >= 2, 'Not ended: AUD0\'s buffer (%s), %d AUD0 interrupts in 30 frames' % (chip.upper(), ends))
+            a = re.search(r'\[copdma\] lists: written while off: old moves (\d+), new (\d+) of 20; last COP1LC of 301: other lists (\d+), its (\d+) of 20', log)
+            check(a, 'Not run: copdma list phase (%s)' % chip.upper())
+            om, nm, bm, gm = map(int, a.groups())
+            check(om == 0 and nm == 20, 'Not read again: a copper list written while COPEN was off (%s): moves of the old list %d, of the new %d of 20 (cart/vecs.c ci_off)' % (chip.upper(), om, nm))
+            check(bm == 0 and gm == 20, 'Not the last: COP1LC after 301 copper moves to it (%s): frames on another list %d, on the last one\'s %d of 20 (cart/vecs.c copper_run)' % (chip.upper(), bm, gm))
+            a = re.search(r'\[copdma\] BLIT interrupts: before the next instruction (\d+), behind it (\d+), none (\d+) of 200', log)
+            check(a, 'Not run: copdma BLIT interrupt phase (%s)' % chip.upper())
+            check(a.groups() == ('0', '200', '0'), 'Not behind the instruction after BLTSIZE: BLIT interrupts (%s): %s before it, %s behind, %s none of 200 (cart/vecs.c blit_ran)' % ((chip.upper(),) + a.groups()))
             check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench (%s)' % chip.upper())
             time.sleep(2)
             no_bad(q)
@@ -4106,7 +4122,8 @@ SHRGFX_PENS = ((0x50A, 0xFA0, 0x0F5, 0xA5F), (0xA0F, 0x5F0, 0xF55, 0x0AA))     #
 def t_ham(args, d):
     """bench/agatest, once per depth of the Mac's screen (HAM_DEPTHS, side by side): phase 1 lores 256 colours, 2 HAM8, both
     with a 64-pixel sprite and BPLAM from line 128 in phase 1, 3 Extra Half-Brite, 4 HAM6, 5 phase 1 with the odd
-    planes scrolled 20 pixels; every pixel of
+    planes scrolled 20 pixels, 6 a fetch started off the 64-pixel grid with scrolls of 40 and 56, 7 phase 1
+    with its display registers set below the picture, for the frame after, 8 phase 5 with a DDFSTOP past the line's end; every pixel of
     each phase as bench/check_agatest.py computes it. 8 bits: the HAM phases through the RGB332 colour table (cart/vecs.c
     ham_line, a byte a pixel), 24 bits: exact"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'agatest'), 'c/agatest')], ['Run >NIL: agatest'])
@@ -4116,7 +4133,7 @@ def t_ham(args, d):
             b = os.path.join(d, 'd%d' % dep); os.makedirs(b, exist_ok=True)
             h = os.path.join(b, 'wb.hdf'); clone(hdf, h)
             with Q.Qemu('ham%d' % dep, b, ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x%d' % dep] + rom_args(h), bios=False, console='A') as q:
-                for ph in range(1, 6):
+                for ph in range(1, 9):
                     check(q.wait_log(r'\[agatest\] phase %d ready' % ph, 150 if ph == 1 else 60), 'Not reached: agatest phase %d at %d bits' % (ph, dep))
                     time.sleep(1.0)
                     p = os.path.join(b, 'phase%d.ppm' % ph)
@@ -4131,7 +4148,7 @@ def t_ham(args, d):
     for t in ts: t.join()
     for dep in HAM_DEPTHS:
         if dep in res: raise res[dep]
-    return 'phases 1-5 (256 colours, HAM8, EHB, HAM6, scrolled) at %s bits: every pixel as expected' % ' and '.join(map(str, HAM_DEPTHS))
+    return 'phases 1-8 (256 colours, HAM8, EHB, HAM6, scrolled, fetch off the grid, registers set below the picture, DDFSTOP never met) at %s bits: every pixel as expected' % ' and '.join(map(str, HAM_DEPTHS))
 
 
 def t_shrgfx(args, d):

@@ -1,0 +1,92 @@
+qemu 11.1.2 (target/m68k): PACK and UNPK (68020-68040), register and memory forms, which stock qemu does not have: their
+opcodes ($8140-$818F with the register bits) went to OR Dn,<ea>, so "UNPK -(A0),-(A2),#0" (8588 0000) ORed D2 into A0 and the
+adjustment word ran as an instruction. Slam Tilt's score (the table's code at $93A378) unpacks its BCD digits with it: its level
+3 handler went on in the middle of an instruction, and WHDLoad ended the game with an access fault (PC $93A398). A 68040
+has both. Meaning: BasiliskII uae_cpu/gencpu.c i_PACK, i_UNPK. Apply in the qemu source tree with patch -p1 (alone or after the
+others of tests/build_qemu.sh).
+
+--- a/target/m68k/translate.c
++++ b/target/m68k/translate.c
+@@ -1779,8 +1779,71 @@
+                 EA_STORE, IS_USER(s));
+ 
+     bcd_flags(dest);
++}
++
++/* PACK: the word plus the adjustment, its bits 11-8 and 3-0 as a byte; the flags stay (M68000PRM) */
++static TCGv gen_pack(TCGv src, int16_t adj)
++{
++    TCGv t = tcg_temp_new(), r = tcg_temp_new();
++
++    tcg_gen_addi_i32(t, src, adj);
++    tcg_gen_shri_i32(r, t, 4);
++    tcg_gen_andi_i32(r, r, 0xf0);
++    tcg_gen_andi_i32(t, t, 0x0f);
++    tcg_gen_or_i32(r, r, t);
++    return r;
+ }
+ 
++/* UNPK: the byte's digits in bits 11-8 and 3-0 of a word, plus the adjustment; the flags stay */
++static TCGv gen_unpk(TCGv src, int16_t adj)
++{
++    TCGv t = tcg_temp_new(), r = tcg_temp_new();
++
++    tcg_gen_shli_i32(r, src, 4);
++    tcg_gen_andi_i32(r, r, 0xf00);
++    tcg_gen_andi_i32(t, src, 0x0f);
++    tcg_gen_or_i32(r, r, t);
++    tcg_gen_addi_i32(r, r, adj);
++    return r;
++}
++
++DISAS_INSN(pack_reg)
++{
++    int16_t adj = read_im16(env, s);
++
++    gen_partset_reg(OS_BYTE, DREG(insn, 9), gen_pack(DREG(insn, 0), adj));
++}
++
++DISAS_INSN(pack_mem)
++{
++    int16_t adj = read_im16(env, s);
++    TCGv src;
++
++    /* two bytes: an odd address is allowed, as for every 68020+ data access */
++    src = gen_ea_mode(env, s, 4, REG(insn, 0), OS_WORD,
++                      NULL_QREG, NULL, EA_LOADU, IS_USER(s));
++    gen_ea_mode(env, s, 4, REG(insn, 9), OS_BYTE, gen_pack(src, adj), NULL,
++                EA_STORE, IS_USER(s));
++}
++
++DISAS_INSN(unpk_reg)
++{
++    int16_t adj = read_im16(env, s);
++
++    gen_partset_reg(OS_WORD, DREG(insn, 9), gen_unpk(DREG(insn, 0), adj));
++}
++
++DISAS_INSN(unpk_mem)
++{
++    int16_t adj = read_im16(env, s);
++    TCGv src;
++
++    src = gen_ea_mode(env, s, 4, REG(insn, 0), OS_BYTE,
++                      NULL_QREG, NULL, EA_LOADU, IS_USER(s));
++    gen_ea_mode(env, s, 4, REG(insn, 9), OS_WORD, gen_unpk(src, adj), NULL,
++                EA_STORE, IS_USER(s));
++}
++
+ DISAS_INSN(nbcd)
+ {
+     TCGv src, dest;
+@@ -5952,6 +6015,10 @@
+     BASE(divw,      80c0, f0c0);
+     INSN(sbcd_reg,  8100, f1f8, M68K);
+     INSN(sbcd_mem,  8108, f1f8, M68K);
++    INSN(pack_reg,  8140, f1f8, M68K);
++    INSN(pack_mem,  8148, f1f8, M68K);
++    INSN(unpk_reg,  8180, f1f8, M68K);
++    INSN(unpk_mem,  8188, f1f8, M68K);
+     BASE(addsub,    9000, f000);
+     INSN(undef,     90c0, f0c0, CF_ISA_A);
+     INSN(subx_reg,  9180, f1f8, CF_ISA_A);
