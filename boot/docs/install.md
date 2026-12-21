@@ -98,9 +98,9 @@ both on any volume image.
 
 | Drawer | Title in the installer | Group, level | KB | Writes | Host script |
 |---|---|---|---|---|---|
-| Graphics | Mac Graphics (Picasso96): Picasso96 2.0 with Mac.card | Workbench, recommended | 360 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
+| Graphics | Mac Graphics (Picasso96): Picasso96 2.0 with Mac.card | Workbench, recommended | 349 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
 | Monitor | Mac Monitor Sizes: the chip set's monitor driver for the Mac displays | Essentials, essential | 9 | DEVS:Monitors/MacChipset | monitor/install.py |
-| Tools | Mac Tools: ShutDown, Floppy, LoadRecords | Essentials, essential | 66 | C:, SYS:Shut Down, SYS:Tools/Floppy; a line in S:Startup-Sequence | amiga/install.py |
+| Tools | Mac Tools: ShutDown, Floppy, LoadRecords | Essentials, essential | 65 | C:, SYS:Shut Down, SYS:Tools/Floppy; a line in S:Startup-Sequence | amiga/install.py |
 | HWProbe | Hardware Check | Workbench, recommended | 340 | C:HWProbe; a line in S:User-Startup | bench/hwprobe/install.py |
 | MacDisks | CD-ROM and Mac Volumes | Essentials, essential | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
 | DiskImages | Disk Image Files: diskimage.device 52.35; needs MacDisks | Workbench, recommended | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
@@ -318,11 +318,12 @@ mkdisk.py makes the hard drive that the installer makes, without its run on the 
 - The partitions stand in the order of their numbers, any number: `--volume` a volume image (FFS or OFS), copied file by file, `--work` an empty AmigaDOS
   volume, `--mac` an empty HFS volume, `--unformatted` a partition without a volume. `--none`: no partition. None of these: Work alone.
 - What a volume image holds is read from it: name, blocks in use, version.library, whether it has a startup (S/Startup-Sequence). None is refused
-  for its release. Links are not copied; the line that says what the image holds names them.
+  for its release; what keeps one from starting with the Kickstart given is said in a line (../aosmac/README.md "What is read from a volume").
 - `--sizes`, `--names`: an empty place has the installer's proposal ("Sizes" above; layout.py has the rules once for both tools of the host).
 - `--extras`: names of extras.py, ALL, RECOMMENDED or NONE; one list for all volumes that have a startup or one for each, divided by "/". The
   essential ones are always installed, and one that needs another brings it. What is on a volume already (the extra's Mark), what its S:User-Startup starts
-  (Unless) and what an extra needs of it is looked up in its files; a file for which another of the volumes given has one is taken from there.
+  (Unless) and what an extra needs of it is looked up in its files; a file that an extra makes another from (Take) and that the volume lacks is taken from another
+  of the volumes given, else it is an icon of the port's own.
 - `--start`: the boot partition, a volume image, which lies first on the drive; default: the first volume with a startup.
 - `--disk <disk> --identifier <identifier>` in place of `--to` and `--size`: the attached hard drive; blockcopy.py `--list` shows both.
 - The extras are put on by their host scripts (extras.py rows), the volumes copied file by file into partitions of their size (amivol.py repack), Work and Mac

@@ -171,8 +171,9 @@ class Blank:
     """a system with the spares and a Startup-Sequence alone, in the place of a volume that is only read: what an install script puts on it is all that it adds"""
     image = 'the volumes given'
 
-    def __init__(self, spare, startup): self.files = {STARTUP.lower(): startup, **{group[0].lower(): data for group, data in spare}}
-    def exists(self, path): return path.lower() in self.files or path.lower() in ('c', 'devs', 'l', 'libs', 's')
+    def __init__(self, spare, startup): self.data = {STARTUP.lower(): startup, **{group[0].lower(): data for group, data in spare}}
+    def files(self): return list(self.data)
+    def exists(self, path): return path.lower() in self.data or path.lower() in ('c', 'devs', 'l', 'libs', 's')
     def read(self, path):
-        if path.lower() not in self.files: raise amivol.VolError('Not found: %s on %s' % (path, self.image))
-        return self.files[path.lower()]
+        if path.lower() not in self.data: raise amivol.VolError('Not found: %s on %s' % (path, self.image))
+        return self.data[path.lower()]
