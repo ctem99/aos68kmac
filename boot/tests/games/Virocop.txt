@@ -5,4 +5,14 @@ slave VirocopAGA/VirocopAGA.slave
 kickstart kick40068.A1200
 quit kp_multiply
 ---
-wait 3
+wait 6
+mark title 16                                          # letters, the player and the bugs over the scrolling picture
+joy fire 300
+wait 7
+mark play 16
+joy right 1000
+moved run 5
+joy down 800
+joy right+fire 800
+moved fight 5
+measure play 10

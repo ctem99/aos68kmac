@@ -3673,7 +3673,7 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
  *              DOUBLESCAN modes). SSCAN2 (bit 15): sprite.c.
  * Not done: border blank. */
 /* renderer decisions of the last frame (file scope for the diagnostic table, diag.h) */
-static u32 lastcop, lastc2, lastcon, lastn, lastcop_b;   /* lastcop_b: the list before lastcop */
+static u32 lastcop, lastc2, lastcon, lastn, lastcop_b, lastcop_c;   /* the lists before lastcop */
 static int last_direct = -1, s_firstp, s_lastp, s_ham, s_multi, s_xm, pal_ehb;
 static u32 xm_k0;                           /* the frame scan: the first move after the first display line, */
 static u16 xm_c2, xm_c3;                    /* BPLCON2 and BPLCON3 there (xm_build) */
@@ -4280,14 +4280,15 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		while (k < nev && ev[k].line < 0x20) { t[EV_REG(ev[k]) >> 1] = ev[k].val; k++; }
 		{
 			u16 bplcon0 = t[0x100 >> 1], bg = t[0x180 >> 1];
-			/* two lists in turn (each a frame, a list's MOVE COP1LC to the other: Turrican 2 in play) said once each */
-			if ((cop != lastcop && cop != lastcop_b) || cop_c2 != lastc2 || bplcon0 != lastcon || (nev != lastn && (renders & 63) == 0)) {
+			/* two or three lists in turn (each a frame, a list's MOVE COP1LC to the other: Turrican 2 in play; Virocop's
+			 * three) said once each */
+			if ((cop != lastcop && cop != lastcop_b && cop != lastcop_c) || (cop == lastcop && cop_c2 != lastc2) || bplcon0 != lastcon || (nev != lastn && (renders & 63) == 0)) {
 				puts_("[vecs] frame "); hex(frames_c, 6); puts_(" cop "); hex(cop, 8); puts_(" cop2 "); hex(cop_c2, 8);
 				puts_(" moves "); hex(nev, 3); puts_(" bplcon0 "); hex(bplcon0, 4);
 				puts_(" diw "); hex(t[0x8E >> 1], 4); puts_("/"); hex(t[0x90 >> 1], 4); puts_("/"); hex(t[0x1E4 >> 1], 4);
 				puts_(" col0 "); hex(bg, 4); puts_(" blits "); hex(blits_c, 5); puts_("\n");
 			}
-			if (cop != lastcop) lastcop_b = lastcop;
+			if (cop != lastcop) { if (cop != lastcop_b) lastcop_c = lastcop_b; lastcop_b = lastcop; }
 			lastcop = cop; lastc2 = cop_c2; lastcon = bplcon0; lastn = nev;
 		}
 	}
