@@ -119,7 +119,14 @@ License 1.1. Its licence, its source and the changes the port makes to its RAM c
 `boot/rom/aros/NOTICE.md`. On the AROS ROM the port reaches AROS's desktop; the port's compatibility is
 measured on Kickstart 3.1 only.
 
-## Making a disk image
+## Making a disk image or an install CD
+
+aosmac68k builds a preinstalled hard drive (an image for a BlueSCSI and for qemu) or an installer CD (ISO) in a window:
+
+    python3 aosmac/aosmac68k.py
+
+aosmac/README.md "aosmac68k, the window" describes it. On the command line, `boot/mkcd.py` builds the CD (boot/docs/install.md "Install
+CD") and `aosmac build` the hard drive.
 
 `aosmac build` writes one bootable image from your files: the Mac side (partition map, Mac driver, an HFS
 boot volume with the loader and the cartridge) and a copy of your Workbench volume with the port's Amiga
@@ -127,7 +134,7 @@ parts installed.
 
     make -C boot RELEASE=1 parts
     python3 aosmac/aosmac.py build --kickstart <rom> --hdf <workbench.hdf> [--p96 <archive or drawer>]
-                                   [--mac-rom <rom>] [--to <image>]
+                                   [--kickstarts <file>...] [--mac-rom <rom>] [--to <image>]
 
 - On the Quadra 800: copy the image to the BlueSCSI's SD card as `HD00_512.hda` and start the Mac.
 - In qemu: qemu 11.1.2 with `boot/tests/qemu-m68k-movec-68040.patch`. `--mac-rom` prints the command
@@ -152,7 +159,7 @@ release build. The topic files are in `boot/docs/`.
 | Path | Holds |
 |---|---|
 | boot/ | the port: loader, cartridge, drivers, Mac.card, AmigaOS programs, tests (boot/README.md) |
-| aosmac/ | the image tool and its build (aosmac/README.md) |
+| aosmac/ | the image tool, the window of the image tools, the tool's build (aosmac/README.md) |
 | DESIGN.md | the design decisions D1-D6 and why |
 | PLAN.md, NEXT.md | the plan for the Quadra 800 build and its work queue |
 | FURTHER.md, LATER.md | the steps after it: further features, other Macs, distribution |
