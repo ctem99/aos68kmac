@@ -1,18 +1,48 @@
 /* cdtest: cd.device check (cd32/cdd.c) on the disc in the first CD-ROM drive. Prints to the
- * cartridge's serial console (RTGINFO[8] puts_, RTGINFO[9] hex, cart/vecs.c): CD_INFO status, the
+ * cartridge's serial console (RTGINFO[8] puts_, cart/vecs.c): CD_INFO status, the
  * TOC (CD_TOCLSN), CD_READ of the primary volume descriptor (sector 16, "CD001") and of 100 bytes at an
  * odd offset against it, CD_READXL over three nodes with an IntCode counter, and CD_PLAYTRACK of
  * track 2 (track 1 on a one-track disc) with CD_QCODELSN after 2 s, CD_PAUSE on and off, AbortIO. Commands and
- * structures: devices/cd.h. Built by "make cd32" (bench/), position independent, one hunk. */
+ * structures: devices/cd.h. Built by "make cd32" (bench/), position independent, one hunk.
+ * cdtest CHANGE <n>: the disc's volume name, its lead-out and whether 100 bytes at an odd offset are the
+ * disc's; then n times (one digit) CD_EJECT with the door open, a wait of up to 10 s for the interrupt of
+ * CD_ADDCHANGEINT with a disc in the drive, and the same of the new disc; CD_REMCHANGEINT with the request that was
+ * added, as cd.doc has it. cdtest DRIVE: the drive's own eject and load (macscsi.device TD_EJECT), without cd.device. */
+__asm__("\t.section .text.entry,\"ax\"\n"
+	"\t.globl\t_start\n"
+	"_start:\tmove.l\t%a0, -(%sp)\n"
+	"\tbsr.l\tmain_c\n"
+	"\taddq.l\t#4, %sp\n"
+	"\trts\n"
+	"\t.text\n");
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
 
 #define RTGINFO ((volatile u32 *)0x00F7F100)
-static void say(const char *s) { if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(s); }
-static void hx(u32 v, int n) { if (RTGINFO[9]) ((void (*)(u32, int))RTGINFO[9])(v, n); }
+/* a line goes to the console in one piece, so that no other output falls into it */
+static char line[200];
+static int at;
+static void say(const char *s)
+{
+	for (; *s; s++) {
+		if (at < (int)sizeof line - 2) line[at++] = *s;
+		if (*s != '\n') continue;
+		line[at - 1] = '\n'; line[at] = 0; at = 0;
+		if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(line);
+	}
+}
+static __attribute__((noinline)) void hx(u32 v, int n)
+{
+	char t[9];
+	int i;
+	for (i = 0; i < n; i++) t[i] = "0123456789abcdef"[v >> 4 * (n - 1 - i) & 15];
+	t[n] = 0;
+	say(t);
+}
 
-static u32 ex(int lvo, u32 d0, u32 d1, u32 a0, u32 a1)
+/* never inlined: a caller with a frame pointer keeps it in a6, which is the library's base here */
+static __attribute__((noinline)) u32 ex(int lvo, u32 d0, u32 d1, u32 a0, u32 a1)
 {
 	register u32 r0 __asm__("d0") = d0;
 	register u32 r1 __asm__("d1") = d1;
@@ -36,14 +66,61 @@ static int run(u32 io, int cmd, u32 data, u32 len, u32 off)
 	ex(-456, 0, 0, 0, io);                       /* DoIO */
 	return (signed char)B(io, 31);
 }
-static void delay_ticks(u32 dos, u32 t)
+static __attribute__((noinline)) void delay_ticks(u32 dos, u32 t)
 {
 	register u32 d1 __asm__("d1") = t;
 	register u32 a6 __asm__("a6") = dos;
 	__asm__ volatile("jsr -198(%%a6)" : "+d"(d1) : "a"(a6) : "d0", "a0", "a1", "memory", "cc");
 }
 
-__attribute__((section(".text.entry"))) int _start(void)
+static volatile u32 chg_calls;
+static void chg_int(void) { chg_calls++; }
+
+static void disc(u32 io)
+{
+	static u8 buf[2048], odd[100], toc[6];
+	int e = run(io, 2, (u32)odd, 100, 16 * 2048 + 1), i;      /* first: from cd.device's read-ahead, were it the old disc's */
+	int e2 = run(io, 2, (u32)buf, 2048, 16 * 2048), e3 = run(io, 35, (u32)toc, 1, 0);
+	for (i = 0; i < 100 && odd[i] == buf[i + 1]; i++) ;
+	buf[72] = 0;
+	say("[cdtest] disc err "); hx(e, 2); hx(e2, 2); hx(e3, 2); say(" leadout "); hx(L(toc, 2), 8);
+	say(i == 100 ? " same" : " differs"); say(" volume "); say((char *)buf + 40); say("\n");
+}
+static int change(u32 port, u32 io, u32 dos, int n)
+{
+	static u32 is[6];
+	u32 ci = ex(-654, 48, 0, port, 0), i, had, num;
+	int e, left;
+	for (i = 20; i < 28; i++) B(ci, i) = B(io, i);
+	B(is, 8) = 2; L(is, 18) = (u32)chg_int;                    /* struct Interrupt: NT_INTERRUPT, is_Code */
+	W(ci, 28) = 20; L(ci, 36) = 22; L(ci, 40) = (u32)is;
+	ex(-462, 0, 0, 0, ci);                                     /* SendIO CD_ADDCHANGEINT */
+	disc(io);
+	for (; n > 0; n--) {
+		had = chg_calls;
+		run(io, 13, 0, 0, 0); num = L(io, 32);                 /* CD_CHANGENUM */
+		e = run(io, 23, 0, 1, 0);                              /* CD_EJECT, door open */
+		say("[cdtest] CD_EJECT err "); hx(e, 2); say(" was "); hx(L(io, 32), 2);
+		for (left = 100; left; left--) {
+			delay_ticks(dos, 5);
+			if (chg_calls != had && !run(io, 14, 0, 0, 0) && !L(io, 32)) break;       /* CD_CHANGESTATE: a disc */
+		}
+		run(io, 13, 0, 0, 0);
+		say(left ? " interrupt" : " no interrupt"); say(L(io, 32) != num ? " changed\n" : " unchanged\n");
+		disc(io);
+	}
+	W(ci, 28) = 21;                                            /* CD_REMCHANGEINT with the request added */
+	ex(-456, 0, 0, 0, ci);
+	say("[cdtest] CD_REMCHANGEINT err "); hx(B(ci, 31), 2);
+	had = chg_calls;
+	run(io, 23, 0, 1, 0);
+	delay_ticks(dos, 300);
+	say(chg_calls == had ? " removed\n" : " still called\n");
+	disc(io);
+	return 0;
+}
+
+__attribute__((used)) int main_c(const char *arg)
 {
 	static u8 buf[4096], odd[100], info[34], toc[6 * 101], q[12];
 	static u32 nodes[3][7], list[3], tags[4];
@@ -51,8 +128,23 @@ __attribute__((section(".text.entry"))) int _start(void)
 	u32 io2 = port ? ex(-654, 48, 0, port, 0) : 0, dos = ex(-552, 36, 0, 0, (u32)"dos.library"), i;
 	int e, ntr;
 	say("[cdtest] start\n");
+	if (arg && arg[0] == 'D' && arg[1] == 'R') {
+		int e2;
+		if (!io || ex(-444, 7, 0, (u32)"macscsi.device", io)) { say("[cdtest] Not opened: macscsi.device\n"); return 20; }
+		e = run(io, 23, 0, 1, 0); e2 = run(io, 23, 0, 0, 0);    /* TD_EJECT: eject, load */
+		say("[cdtest] TD_EJECT err "); hx(e, 2); hx(e2, 2); say("\n");
+		ex(-450, 0, 0, 0, io);
+		return 0;
+	}
 	if (!io || !io2 || ex(-444, 0, 0, (u32)"cd.device", io)) { say("[cdtest] Not opened: cd.device\n"); return 20; }
 	for (i = 20; i < 48; i++) B(io2, i) = B(io, i);
+	if (arg && arg[0] == 'C' && arg[1] == 'H') {
+		for (i = 0; arg[i] >= ' ' && !(arg[i] >= '0' && arg[i] <= '9'); i++) ;
+		change(port, io, dos, arg[i] >= '0' ? arg[i] - '0' : 1);
+		ex(-450, 0, 0, 0, io);
+		say("[cdtest] end\n");
+		return 0;
+	}
 	e = run(io, 32, (u32)info, 34, 0);
 	say("[cdtest] CD_INFO err "); hx(e, 2); say(" status "); hx(W(info, 24), 4); say(" xlspeed "); hx(W(info, 4), 4); say("\n");
 	e = run(io, 35, (u32)toc, 101, 0);

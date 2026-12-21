@@ -979,7 +979,7 @@ static void perform(u32 io)
 		act = (u->removable && !u->media) ? 1 : 0;
 		break;
 	case 15: act = u->type == 5 || u->wprot ? 1 : 0; break;   /* TD_PROTSTATUS: a CD-ROM, a write-protected image file */
-	case 17:                                          /* TD_EJECT: io_Length != 0 eject, 0 load (START STOP UNIT LoEj) */
+	case 23:                                          /* TD_EJECT (CMD_NONSTD+14): io_Length != 0 eject, 0 load (START STOP UNIT LoEj) */
 		if (u->removable) {
 			u8 cdb[6] = { 0x1B, 0, 0, 0, 0, 0 }, st;
 			u32 a;

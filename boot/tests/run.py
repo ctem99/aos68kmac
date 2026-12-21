@@ -108,6 +108,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              from: read in full, copied in, out and into itself while the system copies on the same drive, two files
              open at once, 400 random operations (bench/fstest SHARE), drawers of 100 and more files, what is refused,
              a full card, the requester for a file not saved, an older firmware, a read error, no BlueSCSI
+  cdchange   bench: cd.device's CD_EJECT on a BlueSCSI's folder of CD images (bench/cdtest CHANGE): the next image in the
+             card's order, its TOC, data and volume, the interrupt of CD_ADDCHANGEINT, names over 32 characters with
+             .cue files, an eject by the drive between, images of one size, a drive without the Toolbox
   netlog     bench: the network console through a DaynaPORT (scsi-daynaport, -netdev dgram) to boot/netlog.py
              while bench/fstest LINES reads a CD in 64 KB pieces with a line after each: the text received
              equals the console, no frame missing, nothing lost, the bus found held during the reads, the
@@ -6025,6 +6028,98 @@ def tb_requester(q, d):
     return 'requester with Retry and Cancel'
 
 
+def t_cdchange(args, d):
+    """cd.device's CD_EJECT on a BlueSCSI's CD folder (tests/qemu-bluescsi-toolbox.patch, scsi-cd): each eject puts the next
+    image into the drive, in the card's order (by name without case, the first again after the last; the folder's own order,
+    which $D8 counts by, is another one here), calls the interrupt of CD_ADDCHANGEINT until CD_REMCHANGEINT, and CD0: shows the
+    new disc's volume. Five machines. 1: three images. 2: the volume on CD0:. 3: names over 32 characters with a .cue each, which the card counts and
+    does not list; an eject by the drive itself between two of CD_EJECT, after which the disc's size tells the image. 4: images
+    of one size. 5: a drive without the Toolbox: nothing changes"""
+    names = ('First', 'Second', 'Third')
+    isos, size = [], []
+    for i, n in enumerate(names):
+        tree, iso = os.path.join(d, 'tree' + n), os.path.join(d, n + '.iso')
+        fs_make_tree(tree, i + 1, many=5)
+        with open(os.path.join(tree, 'only ' + n), 'wb') as f: f.write(bytes(300000 * i + 7))
+        sh(['hdiutil', 'makehybrid', '-quiet', '-iso', '-joliet', '-iso-volume-name', n.upper(), '-joliet-volume-name', n, '-o', iso, tree])
+        isos.append(iso)
+        size.append(os.path.getsize(iso) // 2048)
+    check(len(set(size)) == 3, 'Not three sizes: the discs (%s)' % size)
+
+    def machine(sub, files, lines, toolbox=True, same=False, cue=False):
+        e = os.path.join(d, sub)
+        cds = os.path.join(e, 'card', 'CD3')
+        os.makedirs(cds)
+        for iso, f in zip(isos, files):
+            f = os.path.join(cds, f)
+            clone(iso, f)
+            if same: os.truncate(f, max(size) * 2048)
+            if cue:
+                with open(f[:-4] + '.cue', 'w') as c: c.write('FILE "%s" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n' % os.path.basename(f))
+        with open(os.path.join(cds, 'Notes.txt'), 'w') as f: f.write('not an image\n')
+        hdf = prep_hdf(args, e, [(os.path.join(OUT, 'fstest'), 'c/fstest')], lines + ['fstest TREE SYS:S SYS:done.txt'])
+        fs_install(hdf)
+        sh(PY + [os.path.join(BOOT, 'cd32', 'install.py'), hdf])
+        cd = cdrom(3, os.path.join(cds, files[0]))
+        if toolbox: cd[1] += ',toolbox-dir=' + os.path.join(e, 'card')
+        with Q.Qemu('cdchange-' + sub, e, fs_args(hdf) + cd, bios=False, console='A') as q:
+            check(q.wait_log(r'\[fstest\] tree SYS:S: \d+ objects', 400), 'Not completed: %s (%s)' % (sub, ' / '.join(re.findall(r'\[(?:fstest|cdtest)\] [^\n]*', q.log())[-3:])))
+            time.sleep(2)
+            no_bad(q)
+            return e, hdf, q.log()
+
+    def discs(what, log, want):
+        """the discs cdtest saw, one after the other: volume, lead-out from the TOC, data read after the change the disc's own"""
+        got = re.findall(r'\[cdtest\] disc err (\w+) leadout (\w+) (same|differs) volume (\w*)', log)
+        exp = [('000000', '%08X' % (size[i] if what != 'one size' else max(size)), 'same', names[i].upper()) for i in want]
+        check([(a, b.upper(), c, v) for a, b, c, v in got] == exp, 'Not as expected: the discs, %s (%s, expected %s)' % (what, got, exp))
+
+    def ejects(what, log, n, said='interrupt changed'):
+        got = re.findall(r'\[cdtest\] CD_EJECT err 00 was 00 ([^\n]*)', log)
+        check(got == [said] * n, 'Not as expected: CD_EJECT and its interrupt, %s (%s, expected %d x %s)' % (what, got, n, said))
+        check(not re.search(r'CD_REMCHANGEINT err (?!00 removed)', log), 'Not removed: the change interrupt, ' + what)
+
+    def three():
+        # the folder's order (by character code): B, C, a; the card's: a, B, C
+        e, hdf, log = machine('three', ('a first.iso', 'B second.iso', 'C third.iso'), [
+            'fstest TREE CD0: SYS:cd1.txt', 'cdtest CHANGE 2', 'fstest WAIT First: 60', 'fstest TREE First: SYS:cd2.txt'])
+        discs('three images', log, (0, 1, 2, 0))
+        ejects('three images', log, 2)
+        for n in ('cd1.txt', 'cd2.txt'):
+            fs_same(fs_host_tree(os.path.join(d, 'treeFirst'), False), fs_listing(fs_get(hdf, e, n), False), 'the first disc, ' + n)
+        return 'three images in the card\'s order, interrupt called and removed'
+
+    def volume():
+        e, hdf, log = machine('volume', ('one.iso', 'two.iso', 'zero.iso'), [
+            'fstest WAIT First: 60', 'cdtest CHANGE 0', 'fstest WAIT Second: 60', 'fstest TREE Second: SYS:cd2.txt'])
+        discs('the volume', log, (0, 1))
+        check('[fstest] found: Second:' in log, 'Not seen: the volume of the next disc')
+        fs_same(fs_host_tree(os.path.join(d, 'treeSecond'), False), fs_listing(fs_get(hdf, e, 'cd2.txt'), False), 'the second disc')
+        return 'the next disc\'s volume on CD0: equal to the host\'s'
+
+    def long_names():
+        f = tuple('An adventure of some length (Europe) (Disc %d).iso' % i for i in (1, 2, 3))
+        e, hdf, log = machine('long', f, ['cdtest CHANGE 0', 'cdtest DRIVE', 'fstest WAIT Third: 60', 'cdtest CHANGE 1'], cue=True)
+        check('[cdtest] TD_EJECT err 0000' in log, 'Not done: the eject by the drive')
+        discs('long names', log, (0, 1, 2, 0, 1))
+        ejects('long names', log, 1)
+        return 'names over 32 characters with .cue files, an eject by the drive between'
+
+    def one_size():
+        e, hdf, log = machine('size', ('d1.iso', 'd2.iso', 'd3.iso'), ['cdtest CHANGE 2'], same=True)
+        discs('one size', log, (0, 1, 2, 0))
+        ejects('one size', log, 2)
+        return 'images of one size'
+
+    def none():
+        e, hdf, log = machine('none', ('d1.iso', 'd2.iso', 'd3.iso'), ['cdtest CHANGE 1'], toolbox=False)
+        discs('no Toolbox', log, (0, 0, 0))
+        ejects('no Toolbox', log, 1, 'no interrupt unchanged')
+        return 'without the Toolbox no change'
+
+    return '; '.join(side_by_side([three, volume, long_names, one_size, none]))
+
+
 def t_toolbox(args, d):
     """the shared folder of a BlueSCSI as the volume shared: (toolboxfs/; tests/qemu-bluescsi-toolbox.patch, on the drive
     the system runs from). Four machines. 1: the folder read in full, drawers, a drawer of 100 and one of 120 files and
@@ -8056,7 +8151,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('seriallink', 'rom', t_seriallink), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui), ('cdformat', 'rom', t_cdformat), ('extras', 'bench', t_extras),
-         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('toolbox', 'bench', t_toolbox), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
+         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('toolbox', 'bench', t_toolbox), ('cdchange', 'bench', t_cdchange), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
          ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
