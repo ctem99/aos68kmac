@@ -366,8 +366,8 @@ table", at address 0 as on a 68000.
   turns the reuse off (HWProbe SPEED measures both).
 - Rows of a line (cart/vecs.c vecs_render, the row mapping): a non-interlaced frame's lines are as high as the
   normal display's lines, which fill the Mac screen's height (PAL lines $2C-$12B, 256 on 480 rows; NTSC $2C-$F3, 200;
-  HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); a window that reaches outside that range
-  widens it to the window's lines. A shorter window is a band at its own lines, the rest of the screen the border
+  HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); lines with bitplanes outside that
+  range widen it (Monkey Island's window is open on lines $05-$13F, its planes on lines $2C-$F3 alone: the normal height). A shorter window is a band at its own lines, the rest of the screen the border
   colour, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
   lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN: a programmed frame) the window is
   drawn 1:1 and centred when its lines fit the Mac screen's rows (Multiscan's 480 lines on 480 rows; 400 lines on 480:

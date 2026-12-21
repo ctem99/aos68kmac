@@ -4695,10 +4695,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * the width, less a quarter, is C / L >= 7 / 5 of a quarter pixel (m4: Mac pixels on four of them). Interlaced: 2 x the
 			 * field lines; 1:1 and centred when they fit (NTSC 400 in 480), else scaled. */
 			vfirst = (int)y; hfirst = vstop - vstart;
-			/* a frame of several display windows (Gloom: a 5-line bar whose DIWHIGH ends it at line
-			 * $23, then its view from line $2A), or one that the bitplane DMA ends: the span of the lines that show
-			 * bitplanes */
-			if (!(dma0 & 0x0100) || lastp + 1 - (int)y > hfirst) hfirst = lastp + 1 - (int)y;
+			/* the Amiga's beam: the span of the lines that show bitplanes, not the window's (Gloom: a 5-line bar whose
+			 * DIWHIGH ends it at line $23, then its view from line $2A; Monkey Island: a window on lines $05-$13F, its
+			 * planes on from $2C by BPLCON0) */
+			if (!beam_var || !(dma0 & 0x0100) || lastp + 1 - (int)y > hfirst) hfirst = lastp + 1 - (int)y;
 			if (hfirst <= 0) hfirst = 1;
 			lace_frame = (bplcon0 & 4) != 0;
 			if (lace_frame) shf = short_field(cop, cop_c2);
