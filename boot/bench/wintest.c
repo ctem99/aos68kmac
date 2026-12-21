@@ -51,7 +51,9 @@
  * their left half: lines $44-$47 are colour 0 and, as the pointers stood, lines $48-$4B show rows 24-27 ("[wintest] bitplane
  * DMA in a list"); then a view in white whose BPLEN the CPU clears after 6 s of unchanged frames: colour 0 ("[wintest]
  * bitplane DMA off"). Then the border: the narrower window again with colour 0 blue at both sides ("[wintest] border"),
- * then BPLCON0 ECSENA and BPLCON3 BRDRBLNK: black there ("[wintest] border blank", Rise of the Robots). Then it gives the display back ("[wintest] done").
+ * then BPLCON0 ECSENA and BPLCON3 BRDRBLNK: black there ("[wintest] border blank", Rise of the Robots). Then a
+ * sprite whose POS and CTL the copper moves, its pointer to its data alone, sprite DMA off to line $2C (Worms): shown at H $C1,
+ * lines $80-$8F ("[wintest] sprite data alone"). Then it gives the display back ("[wintest] done").
  * Built by "make wintest" (bench/), one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -342,6 +344,17 @@ __attribute__((section(".text.entry"))) int _start(void)
 	CUST(0x100) = 0x1201; CUST(0x106) = 0x0C20;
 	dos_delay(dos, 6 * 50);
 	CUST(0x100) = 0x1200; CUST(0x106) = 0x0C00; CUST(0x180) = 0;
+	for (j = 0; j < 17; j++) { sd[2 * j] = 0xFFFF; sd[2 * j + 1] = 0; }    /* in place of the control words: data */
+	c = one_list(bl, view, 0x0FFF) + 1;
+	*c++ = 0x1AA; *c++ = 0x0F00;
+	*c++ = 0x150; *c++ = 0x8060; *c++ = 0x152; *c++ = 0x9001;
+	*c++ = 0x128; *c++ = (u16)((u32)sd >> 16); *c++ = 0x12A; *c++ = (u16)(u32)sd;
+	*c++ = 0x2C01; *c++ = 0xFFFE; *c++ = 0x096; *c++ = 0x8220;
+	c[0] = 0xFFFF; c[1] = 0xFFFE;
+	say("[wintest] sprite data alone\n");
+	CUSTL(0x080) = (u32)bl; CUST(0x088) = 0;
+	dos_delay(dos, 6 * 50);
+	CUST(0x096) = 0x0020;
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */
 	load_view(gfx, oldview);
 	wait_tof(gfx); wait_tof(gfx);

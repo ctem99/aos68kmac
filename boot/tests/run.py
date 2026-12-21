@@ -2391,7 +2391,7 @@ def t_windows(args, d):
     after unchanged frames a CPU write of COLOR01, of SPR2POS alone, of a DMA sprite's POS word in chip RAM, of DIWSTRT
     with DDFSTRT, each shown; then DMACON BPLEN: off for lines $44-$47 in a copper list (colour 0, the plane pointers stand; on
     again behind line $47's fetch), and cleared by the CPU (colour 0 everywhere); then the border: COLOR00 blue, black with
-    BPLCON3 BRDRBLNK and BPLCON0 ECSENA"""
+    BPLCON3 BRDRBLNK and BPLCON0 ECSENA; then a sprite with POS and CTL from the copper and sprite DMA on from line $2C"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'wintest'), 'c/wintest')], ['Run >NIL: wintest'])
     with Q.Qemu('windows', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[wintest\] shown', 150), 'Not shown: wintest display')
@@ -2492,7 +2492,8 @@ def t_windows(args, d):
                                 (r'\[wintest\] bitplane DMA on', 'dma-on', [(320, 240, 'white', isw)]),
                                 (r'\[wintest\] bitplane DMA off', 'dma-off', [(16, 240, 'colour 0 (BPLEN off)', is0), (320, 240, 'colour 0 (BPLEN off)', is0)]),
                                 (r'\[wintest\] border\s', 'border', [(16, 240, 'blue left of the window', isb), (320, 240, 'white', isw), (w - 16, 240, 'blue right of the window', isb)]),
-                                (r'\[wintest\] border blank', 'border-blank', [(16, 240, 'black left of the window', is0), (320, 240, 'white', isw), (w - 16, 240, 'black right of the window', is0)])):
+                                (r'\[wintest\] border blank', 'border-blank', [(16, 240, 'black left of the window', is0), (320, 240, 'white', isw), (w - 16, 240, 'black right of the window', is0)]),
+                                (r'\[wintest\] sprite data alone', 'sprite-data-alone', [(a, r88, 'red (sprite 2 at H $C1, POS and CTL by the copper, DMA from line $2C)', isred), (b, r88, 'white', isw)])):
             check(q.wait_log(tag, 30), 'Not shown: wintest %s' % name)
             time.sleep(3)
             w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
@@ -2501,7 +2502,7 @@ def t_windows(args, d):
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; bitplane DMA off for four lines of a list and by the CPU; the border in colour 0 and blanked'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; bitplane DMA off for four lines of a list and by the CPU; the border in colour 0 and blanked; a sprite whose POS/CTL fetch had no DMA'
 
 
 def t_dmahigh(args, d):

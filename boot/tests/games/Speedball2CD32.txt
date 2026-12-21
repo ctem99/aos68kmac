@@ -3,6 +3,7 @@ batch 5
 package S/Speedball2_v2.3_CD32.lha
 slave Speedball2CD32/Speedball2CD32.slave
 kickstart kick40068.A1200
+quit kp_multiply
 ---
 until 40 colours 45
 wait 1

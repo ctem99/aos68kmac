@@ -22,6 +22,7 @@ Script: lines "word arguments", "#" a comment. Before the line "---":
   files PATH                 with run: a file or drawer of this machine put under SYS:Games
   boot WORD...               words for the bench's command line (chipset=ecs chipram=4 agnus=ntsc)
   quit KEY                   the key that ends it (default f10)
+  joystick on                the joystick layer switched on before the start (a Slave that looks for a CD32 pad only then)
 After it, the steps, in order:
   wait S                     S seconds
   key KEY [MS]               a key of qemu's sendkey, held MS ms (default 200); KEY-KEY: together
@@ -58,13 +59,13 @@ def read_script(name):
     """(settings, steps) of tests/games/<name>.txt; raises R.Fail on a line it does not know"""
     path = os.path.join(SCRIPTS, name + '.txt')
     R.check(os.path.exists(path), 'Not found: %s' % path)
-    head, steps, body = {'options': '', 'boot': '', 'kickstart': '', 'quit': 'f10', 'title': name, 'batch': ''}, [], False
+    head, steps, body = {'options': '', 'boot': '', 'kickstart': '', 'quit': 'f10', 'title': name, 'batch': '', 'joystick': ''}, [], False
     for n, l in enumerate(open(path), 1):
         l = l.split('#')[0].strip()
         if not l: continue
         if l == '---': body = True; continue
         w, _, rest = l.partition(' ')
-        ok = w in STEPS if body else w in ('title', 'batch', 'package', 'slave', 'options', 'kickstart', 'run', 'files', 'boot', 'quit')
+        ok = w in STEPS if body else w in ('title', 'batch', 'package', 'slave', 'options', 'kickstart', 'run', 'files', 'boot', 'quit', 'joystick')
         R.check(ok, 'Not a line of a script: %s:%d: %s' % (path, n, l))
         if body: steps.append(l)
         else: head[w] = rest.strip()
@@ -177,17 +178,23 @@ class Run:
     def do_key(self, a):
         k, _, ms = a.partition(' ')
         ms = int(ms or 200)
+        # qemu waits MS after every press and every release of a sendkey (ui/input-legacy.c qmp_send_key) and queues what
+        # comes in that time: keys sent faster than that arrive later and later (an "until" with fire, 10 s into the level)
+        time.sleep(max(0, getattr(self, 'keys_end', 0) - time.time()))
+        self.keys_end = time.time() + 2 * (k.count('-') + 1) * ms / 1000
         self.q.sendkey(k, ms)
         time.sleep(ms / 1000 + 0.15)
 
+    def layer(self):
+        for _ in range(3):                               # a key sent under a high host load can go missing (no ADB key event)
+            at = len(self.q.log())
+            self.q.sendkey('ctrl-meta_l-j')
+            self.joy = bool(self.q.wait_log(r'\[vecs\] joystick layer on', 5, start=at))
+            if self.joy: return
+        raise R.Fail('Not switched on: the joystick layer')
+
     def do_joy(self, a):
-        if not self.joy:
-            for _ in range(3):                           # a key sent under a high host load can go missing (no ADB key event)
-                at = len(self.q.log())
-                self.q.sendkey('ctrl-meta_l-j')
-                self.joy = bool(self.q.wait_log(r'\[vecs\] joystick layer on', 5, start=at))
-                if self.joy: break
-            R.check(self.joy, 'Not switched on: the joystick layer')
+        if not self.joy: self.layer()
         what, _, ms = a.partition(' ')
         self.do_key('-'.join(JOY[x] for x in what.split('+')) + (' ' + ms if ms else ''))
 
@@ -266,6 +273,7 @@ class Run:
         R.check(on, 'Not shown: a Workbench screen')
         time.sleep(4)
         shot = self.screen('splash' if whd else 'start')
+        if self.head['joystick']: self.layer()
         if whd: self.last = shot                         # with run it may be the program's own already
         if whd:
             at, took = len(q.log()), None
