@@ -226,6 +226,16 @@ table", at address 0 as on a 68000.
     2, Lemmings, Xenon 2; 2026-12-21) only Battle Squadron changes a colour inside the window in a way that shows.
   The beam's place comes from the copper's cycles beside the bitplane fetches (cop_at, cop_ix), measured in WinUAE 6.1.0;
   bench/sprtest phase 5 checks it. All other registers have one value a line.
+- WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"), the
+  "blitter finished" bit counts as met. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
+  line bits only, and a SKIP over its COPJMP2 that ends it. Test windows, "copper loop".
+- The bitplane DMA goes by line (cart/vecs.c s_bpl): a list's moves of DMACON's BPLEN begin and end the lines that show planes and
+  move the plane pointers on; the frame's top has the state the list left at its end, for the copper's cycles too (planes whose
+  DMA is off take none). When the list ends with it off, the rows span the lines from the first shown one to the last.
+  A list that never sets BPLEN counts as having it on, whatever the CPU wrote. Worms: The Director's Cut opens its window over
+  the whole frame (DIWSTRT $0081, DIWSTOP $70C1) and has the DMA on lines $2C-$12B, in play in bands from line $1E on.
+- DDFSTOP (cart/vecs.c ddf_stop): bits 7-1 count; one below DDFSTRT or past $D8 is not met, and the fetch ends at the hard stop
+  $D8, unless VARBEAMEN or HARDDIS (BEAMCON0) or super-hires switches it off. Aladdin writes $0100.
 - Shadow of the Beast's energy display is not cut by the port: its sprites start in line $2C (the heart) and $2D (the 12 and
   the flasks), the first lines of the display (chip RAM dump in play, 2026-12-21). WinUAE shows no sprite on a line before
   BPL1DAT is written there (drawing.cpp hstart_new, bpl1dat_enable_sprites), so lines above $2C would not show.

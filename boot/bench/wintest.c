@@ -41,7 +41,8 @@
  * ("[wintest] copper loop", 6 s; vecs.c cop_meet): from line $40 on COP2LC's list again and again, colour 1 cyan, orange
  * after a WAIT for V2 alone, the end of the block by WAITs for V2-V0 and for HP $E0 of any line, a SKIP over the COPJMP2
  * from line $74 on: white above, four lines cyan and four orange on $40-$77, green below; its
- * window is open over the whole frame, and the list has the bitplane DMA on for lines $2C-$12B, which fill the screen. Then idle frames (vecs.c
+ * window is open over the whole frame, and the list has the bitplane DMA on for lines $2C-$12B, which fill the screen;
+ * above them 8 planes and 1200 moves, in time only while the copper loses no cycles to planes whose DMA is off (the CPU busy). Then idle frames (vecs.c
  * "Idle frames": a render that finds the last drawn frame again draws nothing): a list of the plane pointer alone, the
  * lores view's other registers written by the CPU, colour 1 white ("[wintest] idle"); after 6 s of unchanged frames each
  * change is a CPU write, held 6 s: COLOR01 magenta ("[wintest] idle colour"); colour 1 white again and sprite 2 armed
@@ -159,7 +160,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	u16 *cop, *cop2, *cop3, *cop4, *c;
 	u8 *gpl;
 	u16 *cop5, *spr, *rw, *ca, *cb, *lr, *la, *lb, *il, *il2, *sd, *lp;
-	u32 size = BAR + VIEW + 1024 + VIEW + 2 * COPG + 8192, i, j;
+	u32 size = BAR + VIEW + 1024 + VIEW + 2 * COPG + 16384, i, j;
 	gfx = open_lib(exec, "graphics.library", 39);
 	dos = open_lib(exec, "dos.library", 36);
 	if (!gfx || !dos) return 20;
@@ -187,9 +188,12 @@ __attribute__((section(".text.entry"))) int _start(void)
 		*c++ = (u16)(0x120 + 4 * i); *c++ = (u16)((u32)s >> 16); *c++ = (u16)(0x122 + 4 * i); *c++ = (u16)(u32)s;
 	}
 	c[0] = 0xFFFF; c[1] = 0xFFFE;
-	lp = c + 4;                                                              /* the copper loop, in the three lists' page */
+	lp = c + 4;                                                              /* the copper loop, from the three lists' page on */
 	c = one_list(lp, view, 0x0FFF) + 1;
 	*c++ = 0x08E; *c++ = 0x0081; *c++ = 0x090; *c++ = 0x70C1;              /* the window open over the whole frame */
+	*c++ = 0x100; *c++ = 0x0210;                                            /* 8 planes, their DMA off: 1200 moves in 22 lines */
+	for (i = 0; i < 1200; i++) { *c++ = 0x1FE; *c++ = 0; }
+	*c++ = 0x100; *c++ = 0x1200;
 	*c++ = 0x2C01; *c++ = 0xFFFE; *c++ = 0x096; *c++ = 0x8100;              /* the bitplane DMA on lines $2C-$12B */
 	*c++ = 0x4001; *c++ = 0xFFFE;
 	i = (u32)(c + 4);
@@ -296,7 +300,8 @@ __attribute__((section(".text.entry"))) int _start(void)
 	dos_delay(dos, 6 * 50);                                                 /* i 49: the second list set */
 	say("[wintest] copper loop\n");
 	CUSTL(0x080) = (u32)lp; CUST(0x088) = 0;
-	dos_delay(dos, 6 * 50);
+	/* 6 s of CIA-A's TOD without a wait: such a frame is drawn, and its list read, with the display begun already */
+	for (i = j = 0; i < 6 * 50; ) { u32 t = *(volatile u8 *)0x00BFE801; if (t != j) { j = t; i++; } }
 	/* idle frames (cart/vecs.c "Idle frames"): each change made by a CPU write after 6 s of frames without one */
 	say("[wintest] idle\n");
 	CUSTL(0x080) = (u32)il; CUST(0x088) = 0;

@@ -2878,6 +2878,7 @@ met:
 	return line << 16 | h;
 }
 
+static u8 s_bpl = 1;                            /* the bitplane DMA at the frame's top, as the list left it (vecs_render) */
 static u32 copper_run(void)
 {
 	u32 lc = COP_LC(), pc = lc & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines, x;
@@ -2886,6 +2887,7 @@ static u32 copper_run(void)
 	struct cev *ev;
 	struct cslot *s = 0;
 	if (!ev_buf) return 0;                      /* before rnd_alloc */
+	if (!s_bpl) dm &= ~0x0100;                  /* no fetches before the list turns them on */
 	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm)) && s->ok) return s->n;     /* the list kept (Copper list reuse) */
 	cl_rs = pc;
 	ev = ev_buf;
@@ -3669,7 +3671,7 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
  * Not done: border blank. */
 /* renderer decisions of the last frame (file scope for the diagnostic table, diag.h) */
 static u32 lastcop, lastc2, lastcon, lastn, lastcop_b;   /* lastcop_b: the list before lastcop */
-static int last_direct = -1, s_bpl, s_firstp, s_lastp, s_ham, s_multi, s_xm, pal_ehb;
+static int last_direct = -1, s_firstp, s_lastp, s_ham, s_multi, s_xm, pal_ehb;
 static u32 xm_k0;                           /* the frame scan: the first move after the first display line, */
 static u16 xm_c2, xm_c3;                    /* BPLCON2 and BPLCON3 there (xm_build) */
 static u16 s_sfm;
@@ -4184,7 +4186,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	struct lcol lcol[LCOL_N];
 	s32 adv1 = 0, adv2 = 0;
 	s16 mod1 = 0, mod2 = 0;
-	u16 dmac, tc = t2_now(), tb = 0;
+	u16 dmac, dm0, tc = t2_now(), tb = 0;
 	u32 kc = ticks_c, kb = 0;
 
 	lap_t = tc; lap_k = kc; lap_nest = rnd_part[RP_NEST];
@@ -4275,12 +4277,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		u16 c0 = r[0x100 >> 1], c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], c4 = r[0x10C >> 1], ds = r[0x8E >> 1], de = r[0x90 >> 1], d2 = 0;
 		int v2 = 0, yy, chg = -1, ehb0 = 0, ehbm = 0, colev = 0, shr0 = 0, bp;
 		u32 k;
-		for (k = nev, bp = s_bpl = -1; k--; ) if (EV_REG(ev[k]) == 0x096 && (ev[k].val & 0x0100)) {
-			if (s_bpl < 0) s_bpl = ev[k].val >> 15;
-			if (ev[k].val & 0x8000) bp = s_bpl;
+		for (k = 0, bp = 0, s_bpl = 1; k < nev; k++) if (EV_REG(ev[k]) == 0x096 && (ev[k].val & 0x0100)) {
+			bp |= ev[k].val; s_bpl = ev[k].val >> 15;
 		}
-		if (bp < 0) bp = 1;
-		s_bpl = bp; k = 0;
+		if (!(bp & 0x8000)) s_bpl = 1;
+		bp = s_bpl; k = 0;
 		for (i = 0; i < 32; i++) xum[i] = 0;
 		xm_key = ~0u;
 		last_esig = esig; scan_ssig = ssig;
@@ -4387,7 +4388,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * line by line. FMODE bits 3-2: 16, 32 or 64 pixels per data word. */
 	swb = !chip_aga || !(s_sfm & 0x000C) ? 2 : (s_sfm & 0x000C) == 0x000C ? 8 : 4;
 	spr_frame(r, swb, chip_aga && (s_sfm & 0x8000));
-	dmac = (u16)((dmacon & ~0x0100) | s_bpl << 8);
+	dmac = dm0 = (u16)((dmacon & ~0x0100) | s_bpl << 8);
 	/* line palette: one for the frame (refpal), or replayed from the frame's start when it changes */
 	lp = T->refpal;
 	if (s_multi) { for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i]; lp = T->fpal; pal_valid = 0; }
@@ -4846,7 +4847,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 
 		for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 		for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
-		e = 0; lay = 0; lm_next = 0; dhv = 0; vfirst = VF_NONE; dmac = (u16)((dmacon & ~0x0100) | s_bpl << 8);
+		e = 0; lay = 0; lm_next = 0; dhv = 0; vfirst = VF_NONE; dmac = dm0;
 	}
 	}
 	rnd_lineclk += clk_since(tc, kc);

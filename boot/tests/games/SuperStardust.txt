@@ -1,0 +1,20 @@
+title Super Stardust (Bloodhouse / Team 17 1994, AGA)
+batch 4
+package S/SuperStardust_v1.2_AGA_0175.lha
+slave SuperStardustAGA/SuperStardustAGA.slave
+---
+wait 12
+joy fire 300                                           # ends the intro
+wait 8
+mark title 16
+joy fire 300                                           # the options
+wait 4
+joy fire 300                                           # the level's screen, which goes on with fire
+wait 8
+joy fire 500
+wait 4
+mark play 16
+joy up+right 800
+moved flown 2
+joy fire 1000
+measure play 10

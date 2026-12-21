@@ -1,0 +1,31 @@
+title Worms: The Director's Cut (Team 17 1997, AGA)
+batch 4
+package W/WormsDirectorsCut_v1.3_AGA_0605.lha
+slave WormsDCAGA/WormsDCAGA.Slave
+kickstart kick40068.A1200
+---
+wait 22
+mark title 16
+button right 300                                       # the menu
+wait 6
+mouse -5 -30
+button left 300                                        # GAME START
+wait 5
+mouse 0 45
+button left 300                                        # FRIENDLY
+wait 5
+button left 300                                        # two teams
+mouse 0 8
+button left 300
+wait 2
+mouse 46 41 2
+button left 300                                        # START: the landscape
+wait 15
+mark landscape
+key spc 300                                            # "SPACE TO PLAY"; the joystick layer takes the space bar as fire
+wait 14
+mark play 16
+joy right 1000
+joy fire 800
+moved shot 1
+measure play 10
