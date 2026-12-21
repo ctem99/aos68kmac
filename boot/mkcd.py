@@ -23,28 +23,27 @@ Layout (byte offsets; the CD has 2048-byte blocks, a drive may also be set to 51
   163840   Apple_HFS boot volume (4 MB; boot blocks = stage 1; the report files of mkimage.py)
   ...      AOS31_Payload (stage 2, cartridge, Kickstart, Early Startup Control module, tables), then the
            AmigaOS partitions, each starting on a whole MB with a size in whole MB (cylinders of 2048 blocks;
-           FFS of Kickstart 3.1 takes at most 65535 cylinders)
+           the FFS in Kickstart takes at most 65535 cylinders)
 
-Systems (SYSTEMS): Workbench 3.1 installed from the six ADFs (tools/wb31_hdf_install.py), OS 3.9, ClassicWB ADVSP and
-ClassicWB OS 3.9 from volume images of those systems (stock39.py, stockadvsp.py). They go on the CD without anything of
-the port; two things differ from the source: the volume's name (SYSTEMS), so that several on one disk are told apart, and
-the name of the file .backdrop (hide_backdrop). A ClassicWB package that its installer has not set up is refused.
-The install system is the Workbench 3.1 system with Picasso96 2.0 and this build's Mac.card (p96/install.py), ShutDown,
-Floppy and LoadRecords (amiga/install.py), plus the drawer Install: Install (the installer, also in WBStartup),
-InstallExtras and Extras (the port's additions, one drawer each: extras.py), Mac Boot (without the
+Systems (System): the volume images given, any number, in their order. What is on one is read from the volume (volumes.py); none is refused for its release, and
+none is needed for another (CLAUDE.md D10). They go on the CD without anything of the port; two things differ from the source: the volume's name when another
+one has it already (volumes.names), and the name of the file .backdrop (hide_backdrop).
+The install system is made from the first of them that has what the installer needs (installer_base): a copy with the drawers of OWN alone and a startup of its own
+(installer_system), with Picasso96 2.0 and this build's Mac.card (p96/install.py), ShutDown, Floppy and LoadRecords (amiga/install.py), plus the drawer Install:
+Install (the installer, also in WBStartup), InstallExtras and Extras (the port's additions, one drawer each: extras.py), Mac Boot (without the
 zeros of the save states' slot files, about 20 MB, which the installer writes: leave_out), Systems.
 Partition images are copied file by file (amitools Repacker: names, protection bits, comments and dates kept)
 into volumes of their used size plus 1 % and 256 blocks, in whole MB.
 
 Usage (amitools: the venv python; a release build first: make RELEASE=1 cdparts, or --make-parts):
-  python -I mkcd.py --out out/release/Install.iso (--adfs DIR | --wb31 HDF) [--os39retail HDF] [--advsp HDF] [--os39 HDF]
-                    [--ks ROM] [--p96 ARCHIVE_OR_DRAWER] [--kickstarts FILE... [--unknown-kickstarts]] [--archives DRAWER]
-                    [--build out/release] [--make-parts] [--systems wb31,os39retail,advsp,os39] [--wb31-pre GZ] [--work DIR]
-                    [--keep] [--autorun ARGS]
+  python -I mkcd.py --out out/release/Install.iso --hdf HDF [NAME] [--hdf HDF [NAME] ...] [--ks ROM] [--p96 ARCHIVE_OR_DRAWER]
+                    [--kickstarts FILE... [--unknown-kickstarts]] [--archives DRAWER] [--build out/release] [--make-parts] [--work DIR]
+                    [--keep] [--autorun ARGS] [--scan]
+  --hdf: a volume image, a system of the CD; NAME: what the installer calls it, by default the volume's own name.
 Exit status 0: image written; 1: a file missing or not accepted (one line, LANGUAGE.md LR-06); 2: a usage error.
-Python: build_cd(out, build, ks, systems, work, adfs=..., images={...}) returns the layout (mkcd.Layout). What the window
-(../aosmac/aosmac68k.py) asks before a build: kickstart, installer_base, system, picasso96, archives, size, target; after it: use."""
-import argparse, hashlib, os, shutil, struct, subprocess, sys, tempfile
+Python: build_cd(out, build, ks, systems, work) returns the layout (mkcd.Layout). What the window
+(../aosmac/aosmac68k.py) asks before a build: kickstart, systems, installer_base, picasso96, archives, size, target; after it: use."""
+import argparse, os, re, shutil, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -61,33 +60,11 @@ HFS_AT = 80                    # 2048-byte block of the HFS boot volume
 MAP_MAX = 15                   # entries of the 2048-byte map (blocks 1-15, below the driver at byte 32768)
 ALIGN = 2048                   # AmigaDOS partitions: start and size in whole MB (cart/scsi.c mount_part1)
 
-# key, partition name (map), title (installer), volume name. The last one is the source's own for Workbench 3.1 and
-# ClassicWB OS 3.9, whose S:Minboot-Sequence has ENVARC: in S:Env-Archive, where AmiDock's programs are named "System:...";
-# OS 3.9's source is "Workbench" too, ClassicWB ADVSP's "System": nothing that their startup runs names either
-SYSTEMS = {
-    'wb31': ('Workbench 3.1', 'Workbench 3.1', 'Workbench'),
-    'os39retail': ('OS 3.9', 'OS 3.9', 'Workbench3.9'),
-    'advsp': ('ClassicWB ADVSP', 'ClassicWB ADVSP', 'ClassicWB3.1'),
-    'os39': ('ClassicWB OS 3.9', 'ClassicWB OS 3.9', 'System'),
-}
-INSTALL_FROM = ('wb31',)          # the keys of SYSTEMS that the installer's own Workbench partition can be made from (installer_base)
-VERSIONS = {'Workbench 3.1': 40, 'OS 3.9': 45, 'ClassicWB ADVSP': 40, 'ClassicWB OS 3.9': 45}      # of Libs/version.library, by title
 BACKDROP, HIDDEN = '.backdrop', 'backdrop.install'      # hide_backdrop; amiga/installer.c S_HIDDEN, S_BACKDROP
 INSTALL = ('Install', 'Install')   # partition name, volume name
 # the file's name when --out names a drawer: BlueSCSI's CDx for SCSI ID x (bluescsi.com/docs/Usage "Image Files", 2026-12-21)
 ISO_TEXT, CD_ID = 'CD%d AmigaOS Install.iso', 3
 ISO_NAME = ISO_TEXT % CD_ID
-# the Kickstarts the port is built and tested with (tests/pins.py KS_ROMS), by sha256
-KS_TAKEN = ('6d43840d4099a74170ea0f0425b6257c3891ebcaa39c4d1840075a9ab22b5707', '71236ed62c85394a3ad7d0d8d65405bac7a10083e06ba6b82120dacc7a00fe9a',
-            '8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee')
-# the six disks of Workbench 3.1: tools/wb31_hdf_install.py's name, the disk's volume name, the sha256 of the disk the port is tested with
-# (rev 40.42, the dump verified in the disk collection, TOSEC's [!]), taken where a drawer has several of the name
-DISKS = (('workbench', 'Workbench3.1', 'a8f167bad2897e8c7f2cfe73de7a9f8dad10c7a5b1f78ca17f818ab17278b985'),
-         ('locale', 'Locale', '17afb13db1cc2f080880291b9b0a843c574c4a47a124498d694a2aa5702b5577'),
-         ('extras', 'Extras3.1', '925827d324fdf231a6757d3483f38096c8e2e399f5e43f2ee94ed0eda977e97c'),
-         ('fonts', 'Fonts', 'fb16055e4ab41ad044c51ce97cf808957ae5a0531b027e890f7f64912fbc1827'),
-         ('storage', 'Storage3.1', 'b41a65b35779296a194da9a582165f94aad2f8085422a71ea41d60c3dd4f3539'),
-         ('install', 'Install3.1', '8f54e735925d733719a321a0ddabd8fd6d1c1c3d3c0a516ed6b77dee89ac9e1e'))
 # what the extras are made from besides the build: the variable each install script takes its archive from, the archive
 ARCHIVES = (('AMITCP_LHA', 'AmiTCP-bin-30b2.lha'), ('CAMD_LHA', 'camd40.lha'), ('DISKIMAGE_TBZ', 'diskimage.m68k-aos.tar.bz2'))
 ARCHIVES_AT = '/Volumes/osport/resources/soft/amigaos/m68k/aminet'
@@ -95,8 +72,36 @@ ARCHIVES_AT = '/Volumes/osport/resources/soft/amigaos/m68k/aminet'
 PART_FILES = ('macdrv.bin', 'stage1.bin', 'stage2.bin', 'cart.bin', 'alloc.txt', 'bootmenu.mod', 'p96/Mac.card', 'ShutDown', 'Floppy', 'LoadRecords',
               'Install', 'InstallExtras')
 MB = ALIGN * B
-BOOT_MB, INSTALL_MB, WB31_MB = 6, 10, 4        # docs/install.md "Size": the boot part, the Install partition beyond its Workbench 3.1, that one
-PRE = os.environ.get('WB31_PRE') or os.path.join(HERE, '..', 'analysis', 'evidence', 'wb31_hdf_install', 'WB31-CLEAN.pre-install.hdf.gz')
+BOOT_MB, INSTALL_MB = 6, 10    # docs/install.md "Size": the boot part, the Install partition beyond its system
+TITLE_MAX = 47                 # of the installer's names (amiga/installer.c struct sys)
+# the installer's own system (installer_system). Of the volume it is made from it keeps the drawers that AmigaOS itself has in its root, and needs the
+# commands of its startup
+OWN = ('c', 'classes', 'devs', 'expansion', 'fonts', 'l', 'libs', 'locale', 'prefs', 'rexxc', 's', 'storage', 'system', 't', 'tools', 'trashcan', 'utilities', 'wbstartup')
+STARTUP = """; Startup of the installer's Workbench (mkcd.py)
+C:SetPatch QUIET
+FailAt 21
+C:MakeDir RAM:T RAM:Clipboards RAM:ENV RAM:ENV/Sys
+C:Copy >NIL: ENVARC: RAM:ENV ALL NOREQ
+C:Assign >NIL: ENV: RAM:ENV
+C:Assign >NIL: T: RAM:T
+C:Assign >NIL: CLIPS: RAM:Clipboards
+C:Assign >NIL: REXX: S:
+C:Assign >NIL: PRINTERS: DEVS:Printers
+C:Assign >NIL: KEYMAPS: DEVS:Keymaps
+C:Assign >NIL: LOCALE: SYS:Locale
+C:Assign >NIL: LIBS: SYS:Classes ADD
+C:Assign >NIL: HELP: LOCALE:Help DEFER
+DEVS:Monitors/Mac
+C:IPrefs
+Path >NIL: RAM: C: SYS:Utilities SYS:Rexxc SYS:System S: SYS:Prefs SYS:WBStartup SYS:Tools SYS:Tools/Commodities
+IF EXISTS S:User-Startup
+  C:Execute S:User-Startup
+EndIF
+C:LoadWB
+EndCLI >NIL:
+"""
+COMMANDS = tuple(sorted(set(l.strip().split()[0] for l in STARTUP.split('\n') if l.strip().startswith('C:'))))
+INSTALLER_NEEDS = tuple(c.replace(':', '/') for c in COMMANDS)
 
 
 def sh(cmd, env=None):
@@ -131,23 +136,37 @@ def add_tools(img, build):
     sh(PY + [os.path.join(HERE, 'amiga', 'install.py'), img, '--build', build])
 
 
-def system(path, title):
-    """(what the volume image at path is, the MB it takes on the CD), refused when it holds no AmigaOS. A ClassicWB package as
-    downloaded starts its installer, which asks for disks or a second system, and no Workbench"""
-    import amivol
-    kind = hosttool.volume_kind(path)
-    try:
-        with amivol.Volume(path, read_only=True) as v:
-            text, lib = v.read('S/Startup-Sequence'), v.read('Libs/version.library')
-            name, used = v.vol.get_volume_name(), v.vol.get_used_blocks()
-    except amivol.VolError as e:
-        raise Refused('Not accepted: %s (no %s: %s)' % (path, title, e))
-    if text.startswith(b';Install ClassicWB'):
-        raise Refused('Not set up: %s is the ClassicWB package as downloaded (its S/Startup-Sequence is its installer). Its own '
-                         'installer has to run first: stockadvsp.py and stock39.py do it, docs/install.md "The stock volumes"' % title)
-    v = hosttool.version(lib) or (0, 0)
-    return '%s volume "%s", version.library %d.%d, %d MB on the CD%s' % (kind, name, v[0], v[1], amivol.mbs(used), '' if v[0] == VERSIONS[title] else
-        '. Note: %s has version.library %d' % (title, VERSIONS[title])), amivol.mbs(used)
+class System:
+    """a system of the CD: what is on its volume image (volumes.Found), what the installer calls it, its volume's name on the CD and the hard drives"""
+
+    def __init__(self, found, title, volume): self.found, self.path, self.title, self.volume = found, found.path, title, volume
+
+    @property
+    def mb(self): return self.found.mb
+
+    def __str__(self): return '%s, %d MB on the CD' % (self.found, self.mb)
+
+
+def systems(given):
+    """[System] of the volume images given as [(path, name or None)]; refused is one that cannot be read or is no AmigaDOS volume"""
+    import volumes
+    return named([volumes.look(p) for p, _ in given], [n for _, n in given])
+
+
+def named(founds, titles):
+    """[System] of volumes that have been looked at, with the names given (None or '': the volume's own); no two have the same name"""
+    import volumes
+    out, used = [], set()
+    vols = volumes.names(founds, [INSTALL[1]])
+    for f, title, vol in zip(founds, titles, vols):
+        title = ' '.join((title or vol).split())
+        try: title.encode('latin-1')
+        except UnicodeEncodeError: raise Refused('Not accepted: the name "%s" (a character unknown to AmigaOS)' % title)
+        name, n = title[:TITLE_MAX], 2
+        while name.lower() in used: name = '%s %d' % (title[:TITLE_MAX - 3], n); n += 1
+        used.add(name.lower())
+        out.append(System(f, name, vol))
+    return out
 
 
 def hide_backdrop(img):
@@ -158,135 +177,73 @@ def hide_backdrop(img):
         if v.exists(BACKDROP): v.rename(BACKDROP, HIDDEN)
 
 
-def adf_volume(path):
-    """the volume name of a double density disk image, None when it is none: its root block 880 (type T_SHORT 2 at 0, secondary type ST_ROOT 1
-    at 508), the name as length and text at byte 432"""
+def own_blocks(vol):
+    """the blocks that installer_system leaves in use on a volume like the open one"""
+    def size(d):
+        return sum(1 + (size(e) if e.is_dir() else -(-e.get_size() // B) if e.is_file() else 0) for e in d.get_entries())
+    root = vol.vol.get_root_dir()
+    return vol.vol.get_used_blocks() - sum(1 + size(e) for e in root.get_entries() if e.is_dir() and e.name.get_unicode_name().lower() not in OWN)
+
+
+def installer_base(systems, kickstart=None):
+    """(the first of the systems that has what the installer's own needs, the MB it takes of it), refused when none has; kickstart: the (version, revision) that the CD
+    starts from. One that does not start with it (volumes.Found.notes) is passed over"""
+    import amivol
+    lacks = []
+    for s in systems:
+        if kickstart and not s.found.runs(kickstart):
+            lacks.append('%s: version %d.%d, and the Kickstart is %d.%d' % ((s.path,) + s.found.version + kickstart)); continue
+        try:
+            with amivol.Volume(s.path, read_only=True) as v:
+                missing = [p for p in INSTALLER_NEEDS if not v.exists(p)]
+                if not missing: return s, amivol.mbs(own_blocks(v))
+        except amivol.VolError as e: raise Refused(str(e))
+        lacks.append('%s: %s' % (s.path, ', '.join(missing)))
+    if not systems: raise Refused('Not given: a volume image for the CD (--hdf)')
+    raise Refused("Not found: a system for the installer itself. Missing on each volume image given: %s" % '; '.join(lacks))
+
+
+def installer_system(img):
+    """makes the volume img, a copy of installer_base's, the installer's own: the drawers of OWN with their icons, a startup of its own (STARTUP),
+    which starts Workbench and nothing that the system was set up to start, and an empty WBStartup. Where LoadWB is a program without a version (the
+    starter of another desktop) and C has LoadWB.orig with one, that one takes its place"""
+    import amivol
     try:
-        if os.path.getsize(path) != 1760 * B: return None
-        with open(path, 'rb') as f: f.seek(880 * B); d = f.read(B)
-    except OSError:
-        return None
-    if struct.unpack_from('>I', d)[0] != 2 or struct.unpack_from('>I', d, 508)[0] != 1: return None
-    return d[433:433 + min(d[432], 30)].decode('latin-1')
-
-
-def wb31_disks(drawer):
-    """({disk of DISKS: path}, what they are) of the ADFs of Workbench 3.1 in a drawer, known by their volume names whatever the files are
-    called. Of several with one name the one of DISKS is taken; without it two that differ are refused"""
-    try: names = sorted(os.listdir(drawer))
-    except OSError as e: raise Refused('Not read: %s (the disks of Workbench 3.1: %s)' % (drawer, e.strerror))
-    found = {}
-    for n in names:
-        p = os.path.join(drawer, n)
-        v = adf_volume(p) if os.path.isfile(p) and not n.startswith('.') else None
-        if v: found.setdefault(v, []).append(p)
-    missing = [v for _, v, _ in DISKS if v not in found]
-    if missing: raise Refused('Not found: %s in %s (Workbench 3.1 disks as ADF files, by volume name)' % (', '.join(missing), drawer))
-    out, tested = {}, 0
-    for k, v, want in DISKS:
-        sums = {hashlib.sha256(hosttool.read(p, 'disk %s' % v)).hexdigest(): p for p in reversed(found[v])}
-        if want not in sums and len(sums) > 1:
-            raise Refused('Not accepted: %s (different disks with the name %s: %s)' % (drawer, v, ', '.join(os.path.basename(p) for p in found[v][:3])))
-        tested += want in sums
-        out[k] = sums.get(want) or found[v][0]
-    return out, 'the six disks of Workbench 3.1%s' % (', rev 40.42' if tested == len(DISKS) else ' (%d of them other than the ones the port is tested with)' % (len(DISKS) - tested))
-
-
-def workbench_adfs(drawer, pre=None):
-    """what the disks in the drawer are, refused when Workbench 3.1 cannot be installed from them (make_wb31)"""
-    text = wb31_disks(drawer)[1]
-    if not os.path.isfile(pre or PRE):
-        raise Refused('Not found: %s (pre-install image, read with the disks and not with a volume image; --wb31-pre)' % os.path.normpath(pre or PRE))
-    return text
-
-
-def installer_base(path):
-    """(key of SYSTEMS, what it is, mkcd.py's arguments for it) of what the installer's own Workbench partition is made from: a volume image, or the
-    drawer of the release's disks"""
-    key = INSTALL_FROM[0]
-    if os.path.isdir(path): return key, workbench_adfs(path), ['--adfs', path]
-    text = system(path, SYSTEMS[key][1])[0]
-    if 'Note:' in text: raise Refused('Not accepted: %s (%s)' % (path, text))
-    return key, text, ['--' + key, path]
-
-
-def installer_takes():
-    """what installer_base takes, in words"""
-    return '%s, volume image or drawer of its ADF files' % ', '.join(SYSTEMS[k][1] for k in INSTALL_FROM)
-
-
-def make_wb31(adfs, work, build, pre, size='64Mi'):
-    """Workbench 3.1 installed from the six ADFs in the drawer adfs (wb31_disks) onto a volume of that size (xdftool's size):
-    tools/wb31_hdf_prep.py puts the Trashcan and the Installer's Storage.info from the pre-install image pre (.gz) on the
-    formatted volume, tools/wb31_hdf_install.py follows the hard disk path of Install3.1
-    (DESIGN.md D6)"""
-    img = os.path.join(work, 'wb31.hdf')
-    if os.path.exists(img): os.remove(img)
-    xdf(img, 'create', 'size=' + size, '+', 'format', SYSTEMS['wb31'][2], 'ffs')
-    prep = os.path.join(work, 'wb31_pre.hdf')
-    import gzip
-    with gzip.open(pre, 'rb') as s, open(prep, 'wb') as d: shutil.copyfileobj(s, d, 1 << 22)
-    sh(PY + [os.path.join(HERE, '..', 'tools', 'wb31_hdf_prep.py'), prep, img])
-    os.remove(prep)
-    disks = os.path.join(work, 'wb31_disks')
-    shutil.rmtree(disks, ignore_errors=True)
-    os.makedirs(disks)
-    for k, p in wb31_disks(adfs)[0].items(): shutil.copyfile(p, os.path.join(disks, 'amiga-wb31_%s.adf' % k))
-    sh(PY + [os.path.join(HERE, '..', 'tools', 'wb31_hdf_install.py'), 'install', disks, img,
-             os.path.join(work, 'wb31_manifest.json'), os.path.join(work, 'wb31_install.txt')])
-    shutil.rmtree(disks)
-    return img
+        with amivol.Volume(img) as v:
+            for n in v.names():
+                low = n.lower()
+                if low != 'disk.info' and (low[:-5] if low.endswith('.info') else low) not in OWN: v.delete(n, all=True)
+            for n in v.names('WBStartup'): v.delete('WBStartup/' + n, all=True)
+            v.makedir('WBStartup')
+            v.delete('S/User-Startup')
+            v.replace('S/Startup-Sequence', STARTUP.encode('latin-1'))
+            if not hosttool.version(v.read('C/LoadWB')) and v.exists('C/LoadWB.orig'): v.replace('C/LoadWB', v.read('C/LoadWB.orig'))
+    except amivol.VolError as e: raise Refused(str(e))
 
 
 def tool_icon(img, tooltypes=()):
-    """a Workbench tool icon (amiga/install.py tool_icon on the volume's System/NoFastMem.info) with the tool
-    types given (workbench/workbench.h DiskObject: do_ToolTypes +54; the array after the gadget images: its
-    size in bytes ((n + 1) * 4), then each string as its length with the NUL and its bytes)"""
-    sys.path.insert(0, os.path.join(HERE, 'amiga'))
-    t = tempfile.mkdtemp(prefix='cdicon')
-    p = os.path.join(t, 'tpl.info')
-    xdf(img, 'read', 'System/NoFastMem.info', p)
-    d = open(p, 'rb').read()
-    shutil.rmtree(t)
-    assert d[:2] == b'\xe3\x10' and struct.unpack_from('>I', d, 66)[0] == 0
-    def image_end(q):
-        w, h, depth = struct.unpack_from('>hhh', d, q + 4)
-        return q + 20 + (((w + 15) // 16) * 2 * h * depth if struct.unpack_from('>I', d, q + 10)[0] else 0)
-    q = 78
-    render, select = struct.unpack_from('>II', d, 22)
-    if render: q = image_end(q)
-    if select: q = image_end(q)
-    out = bytearray(d[:q])
-    out[48] = 3                                          # do_Type WBTOOL
-    struct.pack_into('>II', out, 50, 0, 0)               # no default tool, no tool types
-    struct.pack_into('>ii', out, 58, -0x80000000, -0x80000000)
-    struct.pack_into('>I', out, 74, 16384)               # do_StackSize
-    if tooltypes:
-        struct.pack_into('>I', out, 54, 1)
-        out += struct.pack('>I', (len(tooltypes) + 1) * 4)
-        for t in tooltypes:
-            b = t.encode('latin-1') + b'\0'
-            out += struct.pack('>I', len(b)) + b
-    return bytes(out)
+    """a Workbench tool icon with the tool types given: amiga/install.py tool_icon on the volume's System/NoFastMem.info, or on the port's own icon"""
+    import extras, volumes
+    ami = extras.script('amiga', 'install.py')
+    return ami.tool_icon(dict((g[0], d) for g, d in volumes.spares([img]))[ami.TEMPLATE], tooltypes, 16384)
 
 
-def install_extras(wb31_img, build, kicks=()):
+def install_extras(images, build, kicks=()):
     """the extras of the port and the command InstallExtras that puts them on a system (extras.py drawers), as
-    make_install takes them; kicks: the user's Kickstart files, an extra of their own"""
+    make_install takes them; images: the volume images whose icons and printer driver they carry copies of, for a system without them (volumes.spares);
+    kicks: the user's Kickstart files, an extra of their own"""
     import amivol
-    import extras
-    try:
-        with amivol.Volume(wb31_img) as t: return extras.drawers(build, os.path.join(HERE, 'out'), t, kicks)
-    except (amivol.VolError, OSError) as e:
-        raise Refused('Not made: the extras of the install system (%s)' % e)
+    import extras, volumes
+    try: return extras.drawers(build, os.path.join(HERE, 'out'), volumes.spares(images), kicks)
+    except (amivol.VolError, OSError) as e: raise Refused('Not made: the extras of the install system (%s)' % e)
 
 
-def make_install(wb31_img, work, installer, macboot, systems_txt, autorun=None, port=None):
-    """the install system: a copy of the Workbench 3.1 system wb31_img (with add_tools) with the drawer Install (with the
+def make_install(base, work, installer, macboot, systems_txt, autorun=None, port=None):
+    """the install system: a copy of base (installer_system, with add_tools) with the drawer Install (with the
     extras port: install_extras) and the installer in WBStartup; autorun (test images): S:User-Startup runs
     "Install <autorun>" with its output and return code on SER: instead"""
     img = os.path.join(work, 'install.hdf')
-    clone(wb31_img, img)
+    clone(base, img)
     xdf(img, 'relabel', INSTALL[1])
     t = tempfile.mkdtemp(prefix='cdinst')
     icon = os.path.join(t, 'Install.info')
@@ -321,12 +278,8 @@ class Layout(dict):
 
 def scan_own(out, layout, work):
     """trace scan (tests/scan.py) of the CD's own parts: the maps, the driver, the HFS boot volume, the payload,
-    the install system and Workbench 3.1, which end where the first carried system (ClassicWB) begins; the
-    carried file trees hold third-party text the word list also matches. Returns scan.py's exit status."""
-    own_end = layout['total']
-    for pname, st, blocks in layout['parts']:
-        if pname not in (INSTALL[0], SYSTEMS['wb31'][0]):
-            own_end = min(own_end, st)
+    and the install system; what the word list matches in the files that this one has from the user's volume is theirs. Returns scan.py's exit status."""
+    own_end = sum(layout['parts'][0][1:])
     part = os.path.join(work, 'own.img')
     with open(out, 'rb') as s, open(part, 'wb') as d:
         left = own_end * B
@@ -389,13 +342,11 @@ def leave_out(img, lay):
     return bytes(out)
 
 
-def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=None, pre=None, autorun=None, kicks=()):
+def build_cd(out, build, ks, systems, work, installer=None, autorun=None, kicks=()):
     """the CD image at out. build: a release build directory (macdrv.bin, stage1.bin, stage2.bin, cart.bin,
     bootmenu.mod, drives.mod, folderfs/FolderFileSystem and macfs/MacFileSystem when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built,
-    and what the extras are made from: extras.py table); ks: the Kickstart ROM file; systems: keys of SYSTEMS in partition
-    order; images: {key: volume image} for the systems not built from ADFs; adfs: the ADF drawer for wb31 (and
-    the install system); installer: the installer program or None; kicks: kickstarts.collect's items, an extra. Returns the layout."""
-    images = images or {}
+    and what the extras are made from: extras.py table); ks: the Kickstart ROM file; systems: [System] in partition
+    order; installer: the installer program or None; kicks: kickstarts.collect's items, an extra. Returns the layout."""
     os.makedirs(work, exist_ok=True)
     drv = MK.rd(os.path.join(build, 'macdrv.bin'))
     boot = boot_parts(build, ks)
@@ -405,23 +356,20 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
     macboot = leave_out(*mac_part(build, boot))
 
     # systems, full size first, then repacked
-    for k in images: print('%s: %s' % (SYSTEMS[k][1], system(images[k], SYSTEMS[k][1])[0]), flush=True)
-    for k in images:
-        copy = os.path.join(work, k + '.hdf')
-        clone(images[k], copy)
-        os.chmod(copy, 0o644)
-    wb31 = os.path.join(work, 'wb31.hdf')
-    if 'wb31' not in images:
-        print('Workbench 3.1: installed from its six disks in %s' % adfs, flush=True)
-        make_wb31(adfs, work, build, pre or PRE)
+    own = installer_base(systems, kickstarts.version(MK.rd(ks)))[0]
+    for i, s in enumerate(systems):
+        print('%s: %s' % (s.title, s), flush=True)
+        clone(s.path, os.path.join(work, 'system%d.hdf' % (i + 1)))
+        os.chmod(os.path.join(work, 'system%d.hdf' % (i + 1)), 0o644)
+    import volumes
     parts, sizes = [], {}
-    for k in systems:
-        dst = os.path.join(work, k + '.min.hdf')
-        print('%s: copied file by file' % SYSTEMS[k][1], flush=True)
-        blocks, used = repack(os.path.join(work, k + '.hdf'), dst, SYSTEMS[k][2])
+    for i, s in enumerate(systems):
+        dst = os.path.join(work, 'system%d.min.hdf' % (i + 1))
+        print('%s: copied file by file' % s.title, flush=True)
+        blocks, used = repack(os.path.join(work, 'system%d.hdf' % (i + 1)), dst, s.volume)
         hide_backdrop(dst)
-        parts.append((k, SYSTEMS[k][0], dst, blocks))
-        sizes[k] = used
+        parts.append((s, volumes.map_name(s.title).decode('latin-1'), dst, blocks))
+        sizes[s] = used
 
     # partition starts (512-byte blocks, multiples of 4)
     hfs_start = HFS_AT * 4
@@ -429,23 +377,21 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
     pay, cart_off, ks_off = MK.payload(bytearray(s2), cart, ksd, alloc, hw)
     part, lay = MK.payload_part(pay, menu, pay_start, end_align=ALIGN, hw=hw, mods=mods)
     inst_start = pay_start + lay['blocks']
-    # the install system needs the system starts (Systems file) before it is repacked; its size is that of the
-    # Workbench 3.1 system plus the drawer Install: it is built, repacked, and the others follow it
+    # the install system needs the system starts (Systems file) before it is repacked; its size is that of
+    # its system plus the drawer Install: it is built, repacked, and the others follow it
     def systems_file(first):
         lines, at = [], first
-        for k, pname, path, blocks in parts:
-            used_kb = sizes[k] // 2
-            lines.append('%d %d %d %s\t%s\n' % (at, blocks, used_kb, SYSTEMS[k][2], SYSTEMS[k][1]))
+        for s, pname, path, blocks in parts:
+            lines.append('%d %d %d %s\t%s\n' % (at, blocks, sizes[s] // 2, s.volume, s.title))
             at += blocks
         return ''.join(lines)
     # two passes: the install system's size depends on its files, the Systems file on its size (fixed width
     # numbers would also do; the second pass only changes digits inside the drawer)
-    print('Install: the install system with the extras', flush=True)
-    inst_blocks, port = 0, install_extras(wb31, build, kicks)
+    print('Install: the install system from %s, with the extras' % own.title, flush=True)
+    inst_blocks, port = 0, install_extras([s.path for s in systems], build, kicks)
     base = os.path.join(work, 'install_base.hdf')
-    clone(wb31, base)
-    import amivol
-    with amivol.Volume(base) as v: v.delete(BACKDROP)
+    clone(os.path.join(work, 'system%d.hdf' % (systems.index(own) + 1)), base)
+    installer_system(base)
     add_tools(base, build)
     for _ in range(3):
         txt = systems_file(inst_start + inst_blocks)
@@ -503,7 +449,7 @@ def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=No
 
 def kickstart(path):
     """what the Kickstart at path is, refused when the port does not start it"""
-    return kickstarts.base(path, KS_TAKEN)[1]
+    return kickstarts.base(path)[1]
 
 
 def picasso96(path):
@@ -524,11 +470,9 @@ def archives(drawer=None):
     return 'the archives of AmiTCP, camd.library and diskimage.device in %s' % (drawer or os.path.dirname(at['AMITCP_LHA']))
 
 
-def size(systems, images, kicks=()):
-    """the size of the CD in MB (1,048,576 bytes), to within a few; systems, images: as for build_cd"""
-    if not systems: raise Refused('Not given: a Workbench partition for the CD (%s)' % ', '.join(t for _, t, _ in SYSTEMS.values()))
-    mb = {k: system(images[k], SYSTEMS[k][1])[1] if images.get(k) else WB31_MB for k in set(systems) | {'wb31'}}
-    return BOOT_MB + INSTALL_MB + mb['wb31'] + sum(mb[k] for k in systems) + -(-sum(len(i.data) for i in kicks) // MB)
+def size(systems, kicks=(), kickstart=None):
+    """the size of the CD in MB (1,048,576 bytes), to within a few; systems, kicks: as for build_cd; kickstart: installer_base's"""
+    return BOOT_MB + INSTALL_MB + installer_base(systems, kickstart)[1] + sum(s.mb for s in systems) + -(-sum(len(i.data) for i in kicks) // MB)
 
 
 def target(to):
@@ -556,41 +500,31 @@ def command():
     ap.add_argument('--build', default=os.path.join(HERE, 'out', 'release'))
     ap.add_argument('--ks', default=os.path.join(HERE, 'cart', 'ks.rom'))
     ap.add_argument('--make-parts', action='store_true', help='make RELEASE=1 cdparts first, where the compiler is')
-    ap.add_argument('--adfs', help='drawer of the six Workbench 3.1 ADFs, known by their volume names')
-    ap.add_argument('--wb31', help='an installed Workbench 3.1 volume image instead of the ADFs (test images)')
-    ap.add_argument('--advsp', help='ClassicWB ADVSP volume image')
-    ap.add_argument('--os39', help='ClassicWB OS 3.9 volume image')
-    ap.add_argument('--os39retail', help='OS 3.9 volume image')
+    hosttool.images_option(ap)
     ap.add_argument('--p96', help='Picasso96 2.0: its LhA archive or a drawer of its files (default: $P96_INSTALL)')
     ap.add_argument('--kickstarts', nargs='+', default=[], metavar='FILE', help='Kickstart files for DEVS:Kickstarts, an extra: ROM images, .RTB files, rom.key, drawers or LhA archives of them')
     ap.add_argument('--unknown-kickstarts', action='store_true', help='Kickstarts of --kickstarts that are not known are taken too')
     ap.add_argument('--archives', help='drawer of the archives the extras are made from: %s' % ', '.join(n for _, n in ARCHIVES))
-    ap.add_argument('--systems', default=','.join(SYSTEMS))
-    ap.add_argument('--wb31-pre', default=PRE, help='pre-install image of tools/wb31_hdf_prep.py (.gz)')
     ap.add_argument('--installer', default=None, help='installer program (default: BUILD/Install)')
     ap.add_argument('--autorun', default=None, help='test images: arguments of Install, run from S:User-Startup')
     ap.add_argument('--work', default=None)
     ap.add_argument('--keep', action='store_true', help='keep the work drawer')
-    ap.add_argument('--scan', action='store_true', help='trace scan of the CD up to the first carried system')
+    ap.add_argument('--scan', action='store_true', help='trace scan of the CD up to its first system')
     a = ap.parse_args()
-    systems = [s for s in a.systems.split(',') if s]
-    for s in systems:
-        if s not in SYSTEMS: raise Refused('Not known: system %s (%s)' % (s, ', '.join(SYSTEMS)))
-    if not systems: size(systems, {})
-    images = {k: getattr(a, k) for k in SYSTEMS if k != 'wb31' and k in systems}
-    for k, v in images.items():
-        if not v: raise Refused('Not given: --%s (volume image of %s)' % (k, SYSTEMS[k][1]))
-    if a.wb31: images['wb31'] = a.wb31
-    elif not a.adfs: raise Refused('Not given: --adfs (the Workbench 3.1 ADFs) or --wb31')
+    given = hosttool.images_given(ap, a)
     out = target(a.out)
-    hosttool.not_an_input(out, [a.ks, a.p96] + list(images.values()) + a.kickstarts)
+    hosttool.not_an_input(out, [a.ks, a.p96] + [p for p, _ in given] + a.kickstarts)
     ks = kickstart(a.ks)
-    if 'wb31' not in images: workbench_adfs(a.adfs, a.wb31_pre)
+    version = kickstarts.version(hosttool.read(a.ks, 'Kickstart'))
+    on = systems(given)
+    if len(on) + 5 > MAP_MAX: raise Refused('Not accepted: %d volume images (the CD has room for %d)' % (len(on), MAP_MAX - 5))
+    for s in on:
+        for l in s.found.notes(version): print(l, flush=True)
     p96 = picasso96(a.p96) if a.p96 else None
     archives(a.archives)
     kicks = kickstarts.collect(a.kickstarts, a.unknown_kickstarts)
     kickstarts.report(kicks)
-    hosttool.room(out, size(systems, images, kicks) * MB)
+    hosttool.room(out, size(on, kicks, version) * MB)
     if a.make_parts: hosttool.make_parts('cdparts', a.build)
     for n in PART_FILES:
         if not os.path.isfile(os.path.join(a.build, n)): raise Refused('Not found: %s (the compiled parts: make RELEASE=1 cdparts)' % os.path.join(a.build, n))
@@ -603,8 +537,7 @@ def command():
                 os.makedirs(os.path.dirname(os.path.join(work, 'Picasso96Install', n)), exist_ok=True)
                 with open(os.path.join(work, 'Picasso96Install', n), 'wb') as f: f.write(d)
             os.environ['P96_INSTALL'] = os.path.join(work, 'Picasso96Install')
-        L = build_cd(os.path.join(part, 'cd.iso'), a.build, a.ks, systems, work, adfs=a.adfs, images=images,
-                     installer=a.installer or os.path.join(a.build, 'Install'), pre=a.wb31_pre, autorun=a.autorun, kicks=kicks)
+        L = build_cd(os.path.join(part, 'cd.iso'), a.build, a.ks, on, work, installer=a.installer or os.path.join(a.build, 'Install'), autorun=a.autorun, kicks=kicks)
         os.replace(os.path.join(part, 'cd.iso'), out)
         if a.scan: rc = scan_own(out, L, work)
     finally:

@@ -1,23 +1,16 @@
 # aosmac68k
 
-A bare-metal port of AmigaOS, up to AmigaOS 3.9, to 68k Macintosh computers. No Mac OS runs underneath:
-the Mac's ROM only reads the boot blocks from SCSI, and from then on the machine belongs to AmigaOS. The
-Amiga's own ROM, Kickstart 3.1 (40.063), runs unchanged on the Mac's 68040, with no Amiga chip set in the
-machine.
+A bare-metal port of AmigaOS to 68k Macintosh computers. No Mac OS runs underneath: the Mac's ROM only reads the boot blocks from SCSI, and
+from then on the machine belongs to AmigaOS. The Amiga's own ROM, the Kickstart, runs unchanged on the Mac's 68040, with no Amiga chip set
+in the machine. The port expects no particular AmigaOS: what is on the volume that you give it is read from the volume, and the port adapts to that.
 
-The current build is for the Quadra 800. It is built on Kickstart 3.1 (40.063) and tested with Workbench 3.1.
-Kickstart 3.1 40.068, in its A1200 and A4000 ROMs, is to become the ROM it is built on, with 40.063 still
-accepted (PLAN.md "Kickstart 40.068 for the Quadra 800 build").
+The current build is for the Quadra 800. What it is tested with is under "Status".
 
 ## The names used here
 
 - **AmigaOS** is the whole system: the Kickstart ROM and the Workbench disks.
-- **Kickstart 3.1 (40.063)** is the ROM part: exec, graphics, intuition, dos and the other resident
-  modules. Every AmigaOS version this port runs, 3.1 up to 3.9, runs on this one Kickstart.
-- **Workbench 3.1** is the disk part of AmigaOS 3.1, installed from its six floppy disks. It is the system
-  the test suite runs on; nothing in the port is built from it.
-- **AmigaOS 3.9** is installed on top of a Workbench 3.1 partition by its own installer from the OS 3.9 CD,
-  as on an Amiga. It runs on the same Kickstart 3.1.
+- **Kickstart** is the ROM part: exec, graphics, intuition, dos and the other resident modules.
+- **Workbench** is the disk part: the files on the volume that the Mac starts from.
 - **aosmac68k** is this project: the loader, the cartridge and the drivers that let AmigaOS run on the Mac.
   It is not a version of AmigaOS and adds none of its own.
 - **aosmac** is the project's image tool, which builds a bootable disk image from your own files.
@@ -39,7 +32,7 @@ directly on the Mac's hardware (DESIGN.md D1-D6):
 - **The display.** Native Amiga screens are drawn from the emulated chip set into the Mac's frame buffer.
   Picasso96 2.0 with the port's Mac.card driver draws RTG screens straight into the Mac's video memory
   (boot/docs/p96.md).
-- **Kickstart is not changed on disk.** The ROM image is the stock 40.063. At load time the port disables
+- **Kickstart is not changed on disk.** The ROM image is the stock one. At load time the port disables
   the modules for hardware a Mac lacks and replaces those that drive Mac hardware with its own; nothing in
   Kickstart is rebuilt (DESIGN.md D3).
 
@@ -79,17 +72,12 @@ first), the IIci and IIsi, then 68020 and 68000 Macs (LATER.md section 1).
 
 ## Systems
 
-- **Workbench 3.1:** the system the whole test suite runs on, installed from the six Workbench 3.1 disks
-  (DESIGN.md D6). The image tool takes it today.
-- **AmigaOS 3.9:** installed on a Workbench 3.1 partition of 300 MB or more by the OS 3.9 installer from
-  the OS 3.9 CD, then started like any disk. Picasso96 and Mac.card stay in place. In qemu the installer runs
-  from the CD to its end and the system starts to its desktop (boot/docs/install.md "OS 3.9").
-- **ClassicWB ADVSP and ClassicWB OS 3.9:** both install from the port's install CD and boot to their
-  desktops with Picasso96 in qemu (boot/docs/install.md).
-- **Planned** (PLAN.md "Systems the user supplies"): every AmigaOS system that runs on Kickstart 3.1,
-  supplied by the user as an installed volume image, install disks, or the OS 3.5/3.9 CD with its boot
-  disk: Workbench 3.0 and 3.1, AmigaOS 3.5 and 3.9. Workbench 1.x and 2.x are not accepted. Systems that
-  need another Kickstart (AmigaOS 3.1.4, 3.2) come after the Quadra 800 build (FURTHER.md section 3).
+Any AmigaDOS volume image (FFS or OFS) can be given, whatever system is on it; none is refused for its version. The tools show what they read from
+it (name, size, version number) and fit what the port adds to the files that are there. What keeps a system from starting with the Kickstart
+given, or a part of the port from working on it, is said in a line, and the image is built all the same (aosmac/README.md "What is read from a volume").
+
+A Kickstart can be used when the cartridge has the tables for it (boot/tests/kssites.py TABLES); a file that it has none for is refused with the
+version found in it.
 
 ## Status
 
@@ -108,8 +96,8 @@ In development; no release yet.
 
 No Kickstart, Workbench or Mac ROM is in this repository, and none is shipped. You provide:
 
-- a Kickstart 3.1 (40.063) ROM image;
-- a Workbench 3.1 volume image, or the six Workbench 3.1 disks;
+- a Kickstart ROM image;
+- a volume image with your AmigaOS on it;
 - optionally, Picasso96 2.0 (its Aminet archive);
 - for qemu only, a Quadra 800 ROM image. On the real Mac, its own ROM is used.
 
@@ -117,7 +105,7 @@ Without a Kickstart image the build boots the AROS ROM in `boot/rom/aros/`: the 
 replacement ROM by the AROS Development Team (https://aros.sourceforge.io), unmodified, under the AROS Public
 License 1.1. Its licence, its source and the changes the port makes to its RAM copy at run time are in
 `boot/rom/aros/NOTICE.md`. On the AROS ROM the port reaches AROS's desktop; the port's compatibility is
-measured on Kickstart 3.1 only.
+measured with the Kickstarts of the test suite (boot/tests/pins.py KS_ROMS).
 
 ## Making a disk image or an install CD
 
@@ -135,7 +123,7 @@ boot volume with the loader and the cartridge) and a copy of your Workbench volu
 parts installed.
 
     make -C boot RELEASE=1 parts
-    python3 aosmac/aosmac.py build --kickstart <rom> --hdf <workbench.hdf> [--p96 <archive or drawer>]
+    python3 aosmac/aosmac.py build --kickstart <rom> --hdf <volume.hdf> [--p96 <archive or drawer>]
                                    [--kickstarts <file>...] [--mac-rom <rom>] [--to <image>]
 
 - On the Quadra 800: copy the image to the BlueSCSI's SD card as `HD00_512.hda` and start the Mac.
@@ -166,4 +154,4 @@ release build. The topic files are in `boot/docs/`.
 | PLAN.md, NEXT.md | the plan for the Quadra 800 build and its work queue |
 | FURTHER.md, LATER.md | the steps after it: further features, other Macs, distribution |
 | analysis/ | research: Kickstart comparison, machine data, measurements |
-| tools/ | host tools: the Workbench 3.1 volume install, ROM comparison, publishing |
+| tools/ | host tools: the test volume's install, ROM comparison, publishing |

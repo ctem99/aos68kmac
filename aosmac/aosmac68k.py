@@ -6,13 +6,13 @@ aosmac/README.md "aosmac68k, the window".
 usage: python3 aosmac/aosmac68k.py
 
 It needs a Python with tkinter and amitools 0.10; started with another one it starts itself again under one that has both, or says in one
-line what is missing. What a file is, which releases are taken, the Macintosh models, the partitions with their sizes and additions, the names, the
+line what is missing. What a file is, what is on a volume image, the Macintosh models, the partitions with their sizes and additions, the names, the
 hard drives that may be written to and what is done with an image come from the tools' functions (fields below names them per field), so what the
 tools take later appears here by itself; every other text is in TEXT (LANGUAGE.md LR-10). A build or a copy is the tool's own command in a process
 beside the window, ended by SIGTERM, which the tool answers by removing what it began (hosttool.py run). A hard drive is written to only by such a command, which
 the window starts when the user has typed the drive's identifier into an empty field; the tool checks it again (hostdrives.py).
 The paths and the partitions are kept in settings_file(), an identifier or a hard drive never."""
-import atexit, importlib.util, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading
+import importlib.util, json, os, queue, re, shutil, signal, struct, subprocess, sys, tempfile, threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.join(os.path.dirname(HERE), 'boot')
@@ -40,7 +40,7 @@ import tkinter as tk
 import tkinter.font
 from tkinter import filedialog, messagebox, ttk
 import aosmac as A
-import blockcopy, formats, hostdrives, hosttool, kickstarts, layout, mkcd as CD, mkdisk as D
+import blockcopy, formats, hostdrives, hosttool, kickstarts, layout, mkcd as CD, mkdisk as D, volumes
 from hosttool import Refused
 
 NAME = 'aosmac68k'
@@ -49,31 +49,32 @@ TEXT = {
     'drive': 'Preinstalled Hard Drive', 'drive.what': 'Hard drive with Workbench, Work and Mac partitions, installed on this computer',
     'cd': 'Installer CD', 'cd.what': 'ISO image with the installer and its Workbench partitions',
     # labels
-    'model': 'Macintosh model:', 'source': 'Source', 'releases': 'Releases for Workbench partitions', 'partitions.cd': 'Workbench partitions on the CD', 'emulator': 'QEMU', 'image': 'Image file',
-    'kickstarts': 'DEVS:Kickstarts', 'kickstart': 'Kickstart:', 'base': "Installer's Workbench:", 'p96': 'Picasso96:', 'archives': 'Additions, archives:',
+    'model': 'Macintosh model:', 'source': 'Source', 'volumes': 'Volume images', 'emulator': 'QEMU', 'image': 'Image file',
+    'kickstarts': 'DEVS:Kickstarts', 'kickstart': 'Kickstart:', 'p96': 'Picasso96:', 'archives': 'Additions, archives:',
     'macrom': 'Mac ROM:', 'program': 'QEMU program:', 'drawer': 'Drawer:', 'name': 'Name:', 'id': 'SCSI ID:', 'format': 'Format:', 'empty': 'Empty hard drive (MB):',
     'partitions': 'Partitions', 'drive.mb': 'Hard drive (MB):', 'compat': 'Compatibility: additions for this Mac (* recommended)',
     'column.boot': 'Boot', 'column.contents': 'Contents', 'column.volume': 'Name', 'column.size': 'Size (MB)',
-    'also': "%s, as the installer's", 'unknown': 'Copy unknown Kickstarts', 'column.file': 'File', 'column.name': 'Name', 'column.what': 'Kickstart', 'system': '%s:',
+    'unknown': 'Copy unknown Kickstarts', 'column.file': 'File', 'column.name': 'Name', 'column.what': 'Kickstart', 'column.volume.is': 'Volume', 'image.name': 'Name:',
     # where it goes
     'to.file': 'Image File', 'to.drive': 'Hard Drive', 'destination': 'Destination', 'copy.source': 'Source', 'copy.path': 'Image file:', 'identifier': 'Identifier:',
     'column.id': 'Identifier', 'column.bytes': 'Size', 'column.bus': 'Connection', 'column.volumes': 'Volumes',
     # gadgets and menu
-    'file': 'File...', 'files': 'Files...', 'folder': 'Drawer...', 'remove': 'Remove', 'build': 'Build', 'stop': 'Stop', 'show': 'Show File', 'start': 'Start in QEMU',
+    'file': 'File...', 'files': 'Files...', 'folder': 'Drawer...', 'remove': 'Remove', 'up': 'Up', 'down': 'Down', 'build': 'Build', 'stop': 'Stop', 'show': 'Show File', 'start': 'Start in QEMU',
     'new': 'New Partition', 'delete': 'Delete Partition', 'whole': 'Use Entire Drive', 'fit': 'Fit Sizes', 'all': 'All', 'none': 'None', 'recommended': 'Recommended', 'update': 'Update List',
     'replace': 'Replace', 'end': 'End Build', 'endcopy': 'End Copy', 'cancel': 'Cancel', 'about': 'About %s', 'quit': 'Quit', 'copy': 'Copy', 'blockcopy': 'Block Copy',
     # what a field takes, as long as it is empty
     'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'aros': 'AROS ROM', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports and Disk Image Files',
-    'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.system': 'volume image of %s', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
+    'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image, 512 KB', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
+    'takes.volumes': 'Accepted: volume images (FFS or OFS), one for each system', 'plan.own': "\nInstaller's own system: from %s",
     'takes.kickstarts': 'Accepted: Kickstart images, .RTB files, rom.key, drawers and LhA archives of them', 'takes.image': 'disk image, raw or compressed (.gz, .zip, .xz)',
     'p96.is': 'Picasso96 2.0, %d files',
     # the partitions, in the installer's words (boot/amiga/installer.c)
     'work': 'Work (empty, for data)', 'mac': 'Mac (HFS, for data)',
     'bar.mac': 'Mac part', 'bar.free': 'Unused', 'bar.lost': 'Above 4 GB, not for AmigaOS', 'bar.mb': '%d MB', 'bar.part': '%d %s',
-    'part.files': '%d MB in use', 'part.empty': 'empty', 'part.mac': 'Mac volume, empty', 'left': '%d MB unused', 'nosize': 'not a number of MB', 'notgiven': 'release not given', 'part': 'partition %d (%s)',
+    'part.files': '%d MB in use', 'part.empty': 'empty', 'part.mac': 'Mac volume, empty', 'left': '%d MB unused', 'nosize': 'not a number of MB', 'notgiven': 'volume image not given', 'part': 'partition %d (%s)',
     'boots': '%s. Boot partition: %s',  'macwrites': 'The Workbench partitions write to the Mac volumes.',
     # the additions
-    'allparts': 'All Workbench Partitions', 'star': '%s *', 'needs': '%s. Needs: %s', 'always': '%s. Always installed', 'lacks': '%s. %s', 'is.in': '%s. On the release already',
+    'allparts': 'All Workbench Partitions', 'star': '%s *', 'needs': '%s. Needs: %s', 'always': '%s. Always installed', 'lacks': '%s. %s', 'is.in': '%s. On the volume already',
     'nowb': 'No Workbench partition', 'numbered': '%d %s',
     # the hard drives
     'nodrives': 'No hard drive that can be written to is attached', 'nosources': 'No disk that can be read is attached', 'choose': 'Hard drive: to be selected in the list',
@@ -107,10 +108,6 @@ def settings_file():
 
 
 # ---- the fields
-BASE = CD.INSTALL_FROM                             # the releases of the installer's own partition: a tick, not a field
-CARRIED = [k for k in CD.SYSTEMS if k not in BASE]
-
-
 def label(text): return text.rstrip(':')
 
 
@@ -122,27 +119,21 @@ def fields(model):
     same = lambda text: lambda kind: text
     names = ', '.join(n for _, n in CD.ARCHIVES)
     f = {
-        'kickstart': (same(x['kickstart']), 'file', CD.kickstart, either(kickstarts.takes(CD.KS_TAKEN), x['aros']), os.path.join(BOOT, 'cart', 'ks.rom')),
-        'base': (same(x['base']), 'both', lambda p: CD.installer_base(p)[1], takes(CD.installer_takes()), None),
+        'kickstart': (same(x['kickstart']), 'file', CD.kickstart, either(x['takes.kickstart'], x['aros']), os.path.join(BOOT, 'cart', 'ks.rom')),
         'p96': (same(x['p96']), 'both', lambda p: x['p96.is'] % len(CD.picasso96(p)), either(x['takes.p96'], x['noadditions'] % x['graphics']), A.module('p96_install', os.path.join(BOOT, 'p96', 'install.py')).P96),
         'archives': (same(x['archives']), 'folder', CD.archives, either(names, x['noadditions'] % x['archived']), CD.ARCHIVES_AT),
         'macrom': (same(x['macrom']), 'file', lambda p: A.mac_rom(p, model()), takes(lambda: x['takes.macrom'] % A.MODELS[model()]['name']), None),
         'qemu': (same(x['program']), 'file', lambda p: A.qemu_version(p, model()), takes(lambda: x['takes.qemu'] % (A.QEMU, A.MODELS[model()]['machine'])), A.find_qemu() or ''),
     }
-    for k in CD.SYSTEMS:
-        title = CD.SYSTEMS[k][1]
-        disks = k in BASE                          # its disks are taken too
-        f[k] = (same(x['system'] % title), 'both' if disks else 'file', (lambda p: CD.installer_base(p)[1]) if disks else lambda p, title=title: CD.system(p, title)[0],
-                takes(CD.installer_takes() if disks else x['takes.system'] % title), None)
     return f
 
 
 EMULATOR = ('macrom', 'qemu')
-MADE_OF = ('kickstart', 'p96', 'archives', *CD.SYSTEMS, 'kicks')              # what the partitions and their additions are read from
+MADE_OF = ('kickstart', 'p96', 'archives', 'volumes', 'kicks')              # what the partitions and their additions are read from
 # the kinds of image: their groups of fields (heading, keys) and the keys that a build is held back without
 PAGES = {
-    'drive': ([('source', ['kickstart', 'p96', 'archives']), ('releases', list(CD.SYSTEMS)), ('emulator', list(EMULATOR))], ()),
-    'cd': ([('source', ['kickstart', 'base', 'p96', 'archives']), ('partitions.cd', CARRIED), ('emulator', list(EMULATOR))], ('kickstart', 'base', 'p96', 'archives')),
+    'drive': ([('source', ['kickstart', 'p96', 'archives']), ('volumes', []), ('emulator', list(EMULATOR))], ()),
+    'cd': ([('source', ['kickstart', 'p96', 'archives']), ('volumes', []), ('emulator', list(EMULATOR))], ('kickstart', 'p96', 'archives', 'volumes')),
 }
 
 
@@ -240,41 +231,93 @@ class Kicks(Slot):
         self.put('ok' if ok else 'bad', '' if ok else got)
 
 
-class Made:
-    """what the partitions are made from, read once per file: the releases (mkdisk.Source), the additions, the MB of the Mac part. In the worker's thread"""
+class Volumes(Slot):
+    """the volume images, a list in the user's order: [path, name or '']; one image is one row. systems: mkcd.System of those that can be read"""
 
-    def __init__(self): self.sources, self.parts, self.drawer = {}, {}, None
+    def __init__(self, win, images):
+        self.images, self.systems, self.wrong, self.seen = [list(i) for i in images], [], {}, {}
+        super().__init__(win, 'volumes', TEXT['volumes'], None)
+
+    def value(self): return [tuple(i) for i in self.images]
+    def paths(self): return [p for p, _ in self.images]
+
+    def read(self):
+        self.timer = None
+        given = self.value()
+        if given: self.win.work(self.turn, self, lambda: self.look(given))
+
+    def put(self, state, text):
+        if state == 'empty': self.systems, self.wrong = [], {}
+        super().put(state, text)
+
+    def look(self, given):
+        """([System], {path: why it is not taken}); an image is looked at again when its file has changed. In the worker's thread"""
+        good, wrong = [], {}
+        for p, name in given:
+            try:
+                at = Made.stamp(p)
+                if at not in self.seen: self.seen[at] = volumes.look(p)
+                good.append((self.seen[at], name))
+            except Refused as e: wrong[p] = str(e)
+            except OSError as e: wrong[p] = TEXT['notread'] % '%s (%s)' % (p, e.strerror)
+        return CD.named([f for f, _ in good], [n for _, n in good]), wrong
+
+    def answer(self, turn, ok, got):
+        if turn != self.turn: return
+        if ok: self.systems, self.wrong = got
+        self.put('ok' if ok and not self.wrong else 'bad', got if not ok else '\n'.join(self.wrong.values()))
+
+    def notes(self):
+        """what keeps a system from starting with the Kickstart chosen, or a part of the port from working on it"""
+        return [l for s in self.systems for l in s.found.notes(self.win.kickstart_version())] if self.state == 'ok' else []
+
+    def arguments(self): return [a for p, n in self.images for a in ['--hdf', p] + [n] * bool(n)]
+
+    # ---- changed by the user
+    def add(self, paths):
+        new = [p for p in paths or () if p not in self.paths()]
+        if new:
+            self.win.saved['last'] = new[-1]
+            self.images += [[p, ''] for p in new]
+            self.changed()
+
+    def remove(self, paths):
+        self.images = [i for i in self.images if i[0] not in paths]
+        self.changed()
+
+    def move(self, path, by):
+        at = self.paths().index(path)
+        if 0 <= at + by < len(self.images):
+            self.images.insert(at + by, self.images.pop(at))
+            self.changed()
+
+    def call(self, path, name):
+        """the name that the user gives an image; without one it has its volume's"""
+        i = next(i for i in self.images if i[0] == path)
+        if i[1] != name.strip(): i[1] = name.strip(); self.changed(300)
+
+
+class Made:
+    """what the partitions are made from, read once per file: the volume images (mkdisk.Source), the additions, the MB of the Mac part. In the worker's thread"""
+
+    def __init__(self): self.parts = {}
 
     @staticmethod
     def stamp(path):
         st = os.stat(path)
         return path, st.st_mtime_ns, st.st_size
 
-    def source(self, key, path):
-        """the release at path; its disks are installed once, on a volume image that is there as long as the window"""
-        at = self.stamp(path)
-        if at not in self.sources:
-            s = D.read_source(key, path)
-            if os.path.isdir(path):
-                if not self.drawer:
-                    self.drawer = tempfile.mkdtemp(prefix='aosmac68k-')
-                    atexit.register(shutil.rmtree, self.drawer, True)
-                s = D.installed(s, tempfile.mkdtemp(dir=self.drawer))
-            self.sources[at] = s
-        return self.sources[at]
-
     def first(self, ks):
         """the MB before the first partition; as measured without the compiled parts"""
         if not all(os.path.isfile(os.path.join(D.BUILD, n)) for n in CD.PART_FILES): return 27 if ks else 28
         at = (ks and self.stamp(ks), self.stamp(os.path.join(D.BUILD, 'cart.bin')))
-        if at not in self.parts: self.parts[at] = D.mac_part(D.BUILD, ks)[1]
+        if at not in self.parts: self.parts[at] = D.mac_part(D.BUILD, ks or None)[1]
         return self.parts[at]
 
-    def read(self, given, ks, p96, archives, kicks):
+    def read(self, systems, ks, p96, archives, kicks):
         """([Source], [Addition], MB of the Mac part)"""
-        sources = [self.source(k, given[k]) for k in CD.SYSTEMS if given.get(k)]
-        image = D.template(sources)
-        return sources, D.additions(image, p96 and CD.picasso96(p96), archives, kicks)[0] if image else [], self.first(ks)
+        sources = [D.Source(s) for s in systems]
+        return sources, D.additions(sources, p96 and CD.picasso96(p96), archives, kicks)[0] if sources else [], self.first(ks)
 
 
 class Partitions:
@@ -293,7 +336,7 @@ class Partitions:
             for s in saved.get('parts') or []:
                 p = D.Part(s['contents'], int(s['mb']))
                 p.name, p.named = str(s['name']), bool(s['named'])
-                if p.workbench and p.contents not in CD.SYSTEMS: raise ValueError
+                if p.workbench and not os.path.isabs(p.contents): raise ValueError
                 self.plan.parts.append(p)
                 self.kept.append(list(map(str, s['on'])))
             self.plan.own, self.touched = bool(saved.get('own')), 'parts' in saved
@@ -311,14 +354,14 @@ class Partitions:
 
     # ---- what they are made from
     def read(self):
-        """the releases and the additions anew, after a change of their files"""
+        """the volume images and the additions anew, after a change of their files"""
         w, s = self.win, self.win.slots
         self.turn += 1
         self.busy, self.error = True, ''
-        now = [w.kicks if k == 'kicks' else s[k] for k in MADE_OF]
+        now = [{'kicks': w.kicks, 'volumes': w.volumes}.get(k) or s[k] for k in MADE_OF]
         if any(x.state == 'reading' for x in now): return
-        v = {k: s[k].value() if s[k].state == 'ok' else '' for k in MADE_OF if k != 'kicks'}
-        given, items = {k: v[k] for k in CD.SYSTEMS}, list(w.kicks.items) if w.kicks.state == 'ok' else []
+        v = {k: s[k].value() if s[k].state == 'ok' else '' for k in MADE_OF if k in s}
+        given, items = list(w.volumes.systems), list(w.kicks.items) if w.kicks.state == 'ok' else []
         w.work(self.turn, self, lambda: self.made.read(given, v['kickstart'], v['p96'], v['archives'], items))
 
     def answer(self, turn, ok, got):
@@ -368,14 +411,15 @@ class Partitions:
         self.draw_rows()
 
     def contents(self):
-        """what a partition can hold: Work, Mac, each release that is given"""
-        return [layout.WORK, layout.MAC] + [k for k in CD.SYSTEMS if k in self.plan.sources]
+        """what a partition can hold: Work, Mac, each volume image"""
+        return [layout.WORK, layout.MAC] + list(self.plan.sources)
 
-    @staticmethod
-    def contents_text(k): return {layout.WORK: TEXT['work'], layout.MAC: TEXT['mac']}.get(k) or CD.SYSTEMS[k][1]
+    def contents_text(self, k):
+        s = self.plan.sources.get(k)
+        return {layout.WORK: TEXT['work'], layout.MAC: TEXT['mac']}.get(k) or (s.title if s else os.path.basename(k))
 
     def draw_rows(self):
-        """the rows anew: a partition more or less, or other releases to choose from"""
+        """the rows anew: a partition more or less, or other volume images to choose from"""
         if not hasattr(self, 'table'): return
         t = self.table
         for x in t.winfo_children(): x.destroy()
@@ -783,7 +827,6 @@ class Output:
     def begun(self): return any(l.startswith(BEGUN) for l in self.said)
 
 
-ON_CD = r', \d+ MB on the CD'                       # of mkcd.system's text
 PROGRESS, BEGUN = blockcopy.PROGRESS.replace('%d %%', r'(\d+) %'), blockcopy.BEGUN.replace('%s', '')
 
 
@@ -992,7 +1035,7 @@ class Window:
             p = s['paths'].get(k)
             self.slots[k] = Slot(self, k, label(title('drive')), check, p if p is not None else first if first and os.path.exists(first) else '')
         self.kicks = Kicks(self, s.get('kicks', []), bool(s.get('unknown')))
-        self.also = tk.BooleanVar(root, s.get('also', True))
+        self.volumes = Volumes(self, [i for i in s.get('volumes') or [] if isinstance(i, list) and len(i) == 2 and all(isinstance(x, str) for x in i)])
         ids = s.get('ids', {})
         self.scsi_id = {'drive': tk.IntVar(root, ids.get('drive', A.BOOT_ID)), 'cd': tk.IntVar(root, ids.get('cd', CD.CD_ID))}
         self.disk_mb = tk.StringVar(root, str(s.get('disk_mb', A.DISK_MB)))
@@ -1000,13 +1043,14 @@ class Window:
         self.name = {k: tk.StringVar(root, s.get('name', {}).get(k) or (CD.ISO_NAME if k == 'cd' else A.image_name())) for k in PAGES}
         self.ending = tk.StringVar(root, next((e for e in reversed(formats.ENDINGS) if self.name['drive'].get().endswith(e)), '.hda'))
         self.sizes = Partitions(self, s.get('partitions') if isinstance(s.get('partitions'), dict) else {})
+        self.lists = []                            # the lists of the volume images on the pages
         self.dest = tk.StringVar(root, 'file')     # where the hard drive goes: always an image file at first
         self.draw()
-        for v in [self.also, *self.to.values(), *self.name.values()]: v.trace_add('write', lambda *_: self.changed())
+        for v in [*self.to.values(), *self.name.values()]: v.trace_add('write', lambda *_: self.changed())
         for k, v in self.scsi_id.items(): v.trace_add('write', lambda *_, k=k: self.name_id(k))
         self.ending.trace_add('write', lambda *_: self.name_ending())
         threading.Thread(target=self.worker, daemon=True).start()
-        for slot in [*self.slots.values(), self.kicks]: slot.changed()
+        for slot in [*self.slots.values(), self.volumes, self.kicks]: slot.changed()
         self.show_page()
         self.poll()
 
@@ -1018,17 +1062,15 @@ class Window:
             d = {}
         if not isinstance(d, dict): d = {}
         if not isinstance(d.get('paths'), dict): d['paths'] = {}
-        for k in ('kickstart', 'base', 'p96', 'archives'):         # the names of an earlier version
+        for k in ('kickstart', 'p96', 'archives'):         # the names of an earlier version
             old = d['paths'].get('cd.' + k)
             if old and k not in d['paths']: d['paths'][k] = old
-        for k in BASE:
-            if d['paths'].get('hd.base') and k not in d['paths']: d['paths'][k] = d['paths']['hd.base']
         return d
 
     def save(self):
         try: mb = int(self.disk_mb.get())
         except ValueError: mb = A.DISK_MB
-        d = dict(page=self.page.get(), paths={k: s.value() for k, s in self.slots.items()}, kicks=self.kicks.paths, unknown=self.kicks.unknown.get(), also=self.also.get(), model=self.model,
+        d = dict(page=self.page.get(), paths={k: s.value() for k, s in self.slots.items()}, kicks=self.kicks.paths, unknown=self.kicks.unknown.get(), volumes=self.volumes.images, model=self.model,
                  ids={k: v.get() for k, v in self.scsi_id.items()}, disk_mb=mb, partitions=self.sizes.saved(), copy=self.copy.saved() if self.copy else self.saved.get('copy') or {}, to={k: v.get() for k, v in self.to.items()}, name={k: v.get() for k, v in self.name.items()})
         p = settings_file()
         try:
@@ -1187,15 +1229,15 @@ class Window:
     def draw_page(self, kind, page):
         for title, keys in PAGES[kind][0]:
             f = self.group(page, TEXT[title])
-            if title == 'partitions.cd':
-                ttk.Checkbutton(f, text=TEXT['also'] % ', '.join(CD.SYSTEMS[k][1] for k in BASE), variable=self.also).grid(row=0, column=1, columnspan=2, sticky='w')
             for k in keys: self.draw_field(f, k, kind)
             if title == 'emulator' and kind == 'cd':
                 i = f.grid_size()[1]
                 ttk.Label(f, text=TEXT['empty'], width=21).grid(row=i, column=0, sticky='w', pady=(6, 0))
                 ttk.Entry(f, textvariable=self.disk_mb, width=7).grid(row=i, column=1, sticky='w', pady=(6, 0))
-            if title in ('partitions.cd', 'releases'): self.draw_kicks(self.group(page, TEXT['kickstarts']))
-            if title == 'releases':
+            if title == 'volumes':
+                self.draw_volumes(f)
+                self.draw_kicks(self.group(page, TEXT['kickstarts']))
+            if title == 'volumes' and kind == 'drive':
                 self.sizes.draw(self.group(page, TEXT['partitions']))
                 self.sizes.additions.draw(self.group(page, TEXT['compat']))
 
@@ -1216,9 +1258,63 @@ class Window:
             if slot.state == 'empty': text.configure(text=hint(kind), foreground=HINT)
             else:                                  # the path stands in the field already
                 said = slot.text.replace(slot.value(), os.path.basename(slot.value()) or slot.value())
-                if kind == 'drive': said = re.sub(ON_CD, '', said)          # a size on the CD
                 text.configure(text=said[:1].upper() + said[1:], foreground={'ok': NOTE if 'Note:' in slot.text else GOOD, 'bad': BAD}.get(slot.state, HINT))
         slot.shown.append(show)
+
+    def draw_volumes(self, f):
+        """the list of the volume images: what is read from each, their order, a name for the one selected"""
+        v = self.volumes
+        f.columnconfigure(0, weight=1)
+        f.columnconfigure(1, weight=0)
+        t = ttk.Treeview(f, columns=('name', 'what'), height=3, selectmode='extended')
+        for c, h, w in (('#0', TEXT['column.file'], 170), ('name', TEXT['column.name'], 150), ('what', TEXT['column.volume.is'], 400)):
+            t.heading(c, text=h, anchor='w')
+            t.column(c, width=w, stretch=c == 'what')
+        t.grid(row=0, column=0, sticky='ew')
+        g = ttk.Frame(f)
+        g.grid(row=0, column=1, sticky='n', padx=(6, 0))
+        one = lambda: t.selection()[0] if len(t.selection()) == 1 else None
+        calls = {'files': lambda: v.add(self.ask.files(TEXT['volumes'], self.folder_of(''))), 'remove': lambda: v.remove(t.selection()),
+                 'up': lambda: v.move(one(), -1), 'down': lambda: v.move(one(), 1)}
+        gadget = {k: ttk.Button(g, text=TEXT[k], width=8, command=c) for k, c in calls.items()}
+        for b in gadget.values(): b.pack()
+        n = ttk.Frame(f)
+        n.grid(row=1, column=0, sticky='w', pady=(4, 0))
+        ttk.Label(n, text=TEXT['image.name']).pack(side='left')
+        name = tk.StringVar(self.root)
+        e = ttk.Entry(n, textvariable=name, width=30)
+        e.pack(side='left', padx=(6, 0))
+        text = self.text(f, 70)
+        text.grid(row=2, column=0, columnspan=2, sticky='w')
+        busy = []
+
+        def picked(_=None):
+            p, all_ = one(), v.paths()
+            for k, on in (('remove', t.selection()), ('up', p and p != all_[0]), ('down', p and p != all_[-1])): gadget[k].configure(state='normal' if on else 'disabled')
+            e.configure(state='normal' if p else 'disabled')
+            busy.append(True)
+            given = next((n for q, n in v.images if q == p), '')
+            if name.get().strip() != given or not p: name.set(given)
+            busy.pop()
+
+        def show():
+            chosen, by = [p for p in t.selection() if p in v.paths()], {s.path: s for s in v.systems}
+            t.delete(*t.get_children())
+            for p, n in v.images:
+                s = by.get(p) if v.state != 'reading' else None
+                t.insert('', 'end', iid=p, text=os.path.basename(p), values=(s.title if s else n, s.found if s else v.wrong.get(p, '') if v.state == 'bad' else TEXT['reading']))
+            t.selection_set(chosen)
+            t.configure(height=min(max(len(v.images), 3), 8))
+            notes = v.notes()
+            text.configure(text=v.text if v.state == 'bad' else '\n'.join(notes) or TEXT['takes.volumes'], foreground=BAD if v.state == 'bad' else NOTE if notes else HINT)
+            picked()
+        name.trace_add('write', lambda *_: None if busy or not one() else v.call(one(), name.get()))
+        t.bind('<<TreeviewSelect>>', picked)
+        v.shown.append(show)
+        self.slots['kickstart'].shown.append(show)
+        show()
+        f.table, f.name, f.gadget = t, name, gadget       # for test gui
+        self.lists.append(f)
 
     def draw_kicks(self, f):
         f.columnconfigure(0, weight=1)
@@ -1285,6 +1381,13 @@ class Window:
             if p and os.path.exists(p): return p if os.path.isdir(p) else os.path.dirname(p)
         return os.path.expanduser('~')
 
+    def kickstart_version(self):
+        """(version, revision) of the Kickstart chosen, without one of the AROS ROM; None when it cannot be read"""
+        s = self.slots['kickstart']
+        try:
+            with open(s.value() if s.value() else os.path.join(A.AROS_DIR, 'aros-rom.bin'), 'rb') as f: return kickstarts.version(f.read(16)) if s.state in ('ok', 'empty') else None
+        except (OSError, struct.error): return None
+
     def choose_model(self, key):
         """the model decides the Mac ROM accepted, the qemu machine and --mac"""
         self.model = key
@@ -1335,7 +1438,7 @@ class Window:
     def reads(self):
         """the files that a build of the page reads"""
         keys = [k for g in PAGES[self.page.get()][0] for k in g[1] if k != 'qemu']
-        return [self.slots[k].value() for k in keys if self.slots[k].value()] + self.kicks.value()
+        return [self.slots[k].value() for k in keys if self.slots[k].value()] + self.volumes.paths() + self.kicks.value()
 
     def dest_set(self):
         """Image File or Hard Drive: the partitions follow the size of the one chosen"""
@@ -1357,18 +1460,18 @@ class Window:
         self.sizes.fix(disk.size >> 20 if disk else None)
         if not self.child: self.gadgets()
         keys, needed = [k for _, ks in PAGES[kind][0] for k in ks if k not in EMULATOR], PAGES[kind][1]        # those of qemu are for Start in QEMU
-        bad = [self.title(k) for k in keys if self.slots[k].state == 'bad'] + [self.kicks.title] * (self.kicks.state == 'bad')
-        missing = [self.title(k) for k in needed if self.slots[k].state == 'empty']
+        bad = [self.title(k) for k in keys if self.slots[k].state == 'bad'] + [s.title for s in (self.volumes, self.kicks) if s.state == 'bad']
+        missing = [self.title(k) for k in needed if k in self.slots and self.slots[k].state == 'empty'] + [self.volumes.title] * ('volumes' in needed and self.volumes.state == 'empty')
         if not self.on_drive(): missing += [label(TEXT[n]) for n, v in (('drawer', self.to[kind]), ('name', self.name[kind])) if not v.get().strip()]
         if bad: return self.sum_up(TEXT['bad'] % ', '.join(bad), BAD)
         if missing: return self.sum_up(TEXT['missing'] % ', '.join(missing), NOTE)
-        if any(self.slots[k].state == 'reading' for k in keys) or self.kicks.state == 'reading' or kind == 'drive' and self.sizes.busy: return self.sum_up(TEXT['reading'], HINT)
+        if any(self.slots[k].state == 'reading' for k in keys) or 'reading' in (self.volumes.state, self.kicks.state) or kind == 'drive' and self.sizes.busy: return self.sum_up(TEXT['reading'], HINT)
         if kind == 'drive' and self.sizes.error: return self.sum_up(self.sizes.error, BAD)
         if self.on_drive() and not disk: return self.sum_up(TEXT['reading'] if self.drives.busy else TEXT['missing'] % TEXT['to.drive'], HINT if self.drives.busy else NOTE)
         if kind == 'drive' and self.sizes.why: return self.sum_up(TEXT['bad'] % self.sizes.why, BAD)
         self.sum_up(TEXT['measuring'], HINT)
-        to, name, v, read = self.to[kind].get().strip(), self.name[kind].get().strip(), {k: self.slots[k].value() for k in keys}, self.reads()
-        items, also = self.kicks.items if self.kicks.value() else [], self.also.get()
+        to, name, read = self.to[kind].get().strip(), self.name[kind].get().strip(), self.reads()
+        items, systems, version = self.kicks.items if self.kicks.value() else [], list(self.volumes.systems), self.kickstart_version()
         need, mb = (D.needs(self.sizes.plan), self.sizes.plan.drive) if kind == 'drive' else (0, 0)
 
         def plan():
@@ -1379,10 +1482,8 @@ class Window:
             out = CD.target(out) if kind == 'cd' else A.target(out)
             hosttool.not_an_input(out, read)
             if kind == 'drive': return out, mb, hosttool.room(out, need), None
-            base, _, args = CD.installer_base(v['base'])
-            systems = [k for k in CD.SYSTEMS if (also and k == base) or v.get(k)]
-            size = CD.size(systems, dict({k: v[k] for k in systems if k != base}, **({} if os.path.isdir(v['base']) else {base: v['base']})), items)
-            return out, size, hosttool.room(out, size << 20), args + ['--systems', ','.join(systems)]
+            size = CD.size(systems, items, version)
+            return out, size, hosttool.room(out, size << 20), CD.installer_base(systems, version)[0].title
         self.work(self.planned, self, plan)
 
     def answer(self, turn, ok, got):
@@ -1395,7 +1496,7 @@ class Window:
             text = TEXT['plan.drive'] % (more.identifier, more.name, mb)
             return self.sum_up(text if self.plan else '%s\n%s' % (text, TEXT['unconfirmed']), '' if self.plan else NOTE)
         self.plan = got
-        self.sum_up(TEXT['plan'] % (out, mb, TEXT['before'] if formats.packed(out) else '', free >> 20, TEXT['exists'] if os.path.exists(out) else ''), '')
+        self.sum_up(TEXT['plan'] % (out, mb, TEXT['before'] if formats.packed(out) else '', free >> 20, TEXT['exists'] if os.path.exists(out) else '') + (TEXT['plan.own'] % more if more else ''), '')
 
     def sum_up(self, text, colour):
         if not self.building(): self.summary.configure(text=text, foreground=colour or '')
@@ -1424,14 +1525,13 @@ class Window:
         kicks = (['--kickstarts'] + self.kicks.value() if self.kicks.value() else []) + (['--unknown-kickstarts'] if self.kicks.unknown.get() else [])
         opt = lambda o, k: [o, v[k]] if v[k] else []
         more = opt('--ks', 'kickstart') + opt('--p96', 'p96') + opt('--archives', 'archives')
-        if kind == 'cd': return [os.path.join(BOOT, 'mkcd.py'), '--make-parts', '--out', out] + more + self.plan[3] + [a for k in CARRIED for a in opt('--' + k, k)] + kicks
+        if kind == 'cd': return [os.path.join(BOOT, 'mkcd.py'), '--make-parts', '--out', out] + more + self.volumes.arguments() + kicks
         plan = self.sizes.plan
-        used = {p.contents for p in plan.parts}
         if out: to = ['--to', out, '--size', str(plan.drive)]
         else:
             d = self.plan[3]
             to = ['--disk', d.name, '--identifier', self.drives.typed.get(), '--entry', str(d.entry)]
-        return [os.path.join(BOOT, 'mkdisk.py'), '--make-parts'] + to + [a for k in CD.SYSTEMS if k in used for a in D.argument(k, v[k])] + plan.arguments() + more + kicks
+        return [os.path.join(BOOT, 'mkdisk.py'), '--make-parts'] + to + [a for s in plan.sources.values() for a in ('--hdf', s.path, s.title)] + plan.arguments() + more + kicks
 
     def build_or_stop(self):
         self.stop() if self.building() else self.build()

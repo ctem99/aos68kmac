@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""aosmac: a bootable disk image of AmigaOS 3.1 for a 68040 Macintosh, built from the user's own files.
+r"""aosmac: a bootable disk image of AmigaOS for a 68040 Macintosh, built from the user's own files.
 
 usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
                     [--kickstarts FILE... [--unknown-kickstarts]]
@@ -7,11 +7,12 @@ usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--s
                     [--parts DIR] [--make-parts]
        aosmac qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--qemu PROGRAM] [--script] [--start]
 
-  --kickstart  Kickstart 3.1 40.063 (512 KB, the A500/A600/A2000 ROM), taken by its sha256 only (KS_SHA256). Without
+  --kickstart  a Kickstart of 512 KB that the cartridge has write tables for, known by its sha256 (kickstarts.py base). Without
                it the image boots the AROS ROM (AROS_DIR: aros-rom.bin at $F80000, aros-ext.bin at $E00000; its
                LICENSE and NOTICE.md in the same drawer).
-  --hdf        an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block) holding a Workbench 3.1
-               System: the files of WB31_FILES. Read, never written: the image gets a copy.
+  --hdf        an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block). Read, never written: the image gets a copy. Any
+               system is taken: what is on the volume is read from it and what the port adds is fitted to that (../boot/volumes.py); what keeps
+               it from starting is said in a line. A volume that is too small for the port's files gets a larger partition.
                Without it the hard drive has no Workbench partition: with --size or --work the empty partition Work, else none. The
                Kickstart starts and boots from a floppy disk (../boot/docs/floppy.md "Disks at startup").
   --p96        Picasso96 2.0: its Aminet archive (an LhA archive, read by lzh.py) or a drawer of its files, either the
@@ -67,26 +68,15 @@ BOOT = os.path.join(ROOT, 'boot')
 sys.path.insert(0, HERE)
 sys.path.insert(1, BOOT)
 import amivol               # amitools: started again under the amitools venv when this Python has none (amivol.py)
-import formats, hosttool, kickstarts, layout
-from hosttool import HUNK_HEADER, ICON_MAGIC, Refused, read, version, volume_kind
+import formats, hosttool, kickstarts, layout, volumes
+from hosttool import Refused, read
 
 PARTS = os.path.join(BOOT, 'out', 'release')
 AROS_DIR = os.path.join(BOOT, 'rom', 'aros')
-# Kickstart 3.1 40.063 (A500/A600/A2000), 512 KB: the ROM the port is built and tested with (boot/tests/pins.py
-# KS_SHA256, boot/cart/ks.rom)
-KS_SHA256 = '8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee'
-KS_TAKEN = (KS_SHA256,)
 KS_SIZE = 0x80000
 # Mac models: qemu machine, the ROM's stored checksum (its first long: the sum of its words from offset 4;
 # boot/tests/pins.py MAC_ROM_CHECKSUM), the RAM of the qemu command in MB (the test suite's, boot/tests/qemu.py MEM)
 MODELS = {'q800': dict(name='Quadra 800', machine='q800', rom_checksum=0xF1ACAD13, ram=64)}
-# the files that mark a Workbench 3.1 System, as Workbench 3.1's hard disk install leaves them (the test volume,
-# boot/docs/tests.md "Test volume"): (path, what checks it); version.library 40 is the Workbench version
-# (version.library 40.42 on Workbench 3.1), System/NoFastMem.info and Devs/DOSDrivers/PIPE.info are the icons the
-# install scripts take as templates (amiga/install.py TEMPLATE, cdfs/install.py)
-RELEASES = ('Workbench 3.1',)                   # what --hdf takes (check_wb31)
-WB31_FILES = [('Libs/version.library', 'version 40'), ('C/LoadWB', 'load file'), ('S/Startup-Sequence', None),
-              ('System/NoFastMem.info', 'icon'), ('Devs/DOSDrivers/PIPE.info', 'icon')]
 # the compiled parts (Makefile PARTS, "make RELEASE=1 parts")
 PART_FILES = ['macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'hwtest/hwtest.img',
               'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem', 'macfs/MacFileSystem.hfsplus',
@@ -98,7 +88,7 @@ BOOT_ID = 0                   # the port starts from this one (boot/docs/loader.
 QEMU = 'qemu-system-m68k'
 CD_ID = 3                     # of an install CD in qemu, as in test cdinstall
 DRIVE_MB = 512                # the size of the hard drive when --size does not say it
-DISK_MB = 512                 # an empty hard disk for the installation in qemu: the four systems of the CD and room for more
+DISK_MB = 512                 # an empty hard disk for the installation in qemu: the systems of a CD and room for more
 # the qemu patch the images need (aosmac/README.md "qemu"): the AROS ROM reads PCR with MOVEC at its start, which
 # stock qemu 11.1.2 ends with "Unimplemented control register read 0x808"; the Kickstart image needs none
 QEMU_PATCH = 'qemu-m68k-movec-68040.patch'
@@ -116,44 +106,20 @@ def module(name, path):
 
 # ---- the Kickstart
 def kickstart(path):
-    """(the ROM image for the payload, its name): Kickstart 40.063 (512 KB), or the AROS ROM with its extension image (1 MB)"""
+    """(the ROM image for the payload, its name): a Kickstart (512 KB), or the AROS ROM with its extension image (1 MB)"""
     if path is None:
         rom = read(os.path.join(AROS_DIR, 'aros-rom.bin'), 'the AROS ROM')
         ext = read(os.path.join(AROS_DIR, 'aros-ext.bin'), "the AROS ROM's extension image")
         if len(rom) != KS_SIZE or len(ext) != KS_SIZE:
             raise Refused('Not accepted: %s (the AROS ROM and its extension image are 512 KB each)' % AROS_DIR)
         return rom + ext, 'the AROS ROM (no --kickstart; %s, its licence in LICENSE and NOTICE.md there)' % AROS_DIR
-    return kickstarts.base(path, KS_TAKEN, aros=True)
+    return kickstarts.base(path, aros=True)
 
 
 # ---- the Workbench volume
-def check_wb31(vol, name):
-    """the files of WB31_FILES on the open volume"""
-    for path, kind in WB31_FILES:
-        if not vol.exists(path):
-            raise Refused('Not found: %s on %s (part of Workbench 3.1)' % (path, name))
-        d = vol.read(path)
-        if kind == 'version 40':
-            v = version(d)
-            if not v or v[0] != 40:
-                raise Refused('Not accepted: %s (%s %s; Workbench 3.1 has version 40)'
-                              % (name, path, '%d.%d' % v if v else 'without a version string'))
-        elif kind == 'load file' and d[:4] != HUNK_HEADER:
-            raise Refused('Not accepted: %s on %s (not an AmigaDOS load file)' % (path, name))
-        elif kind == 'icon' and d[:2] != ICON_MAGIC:
-            raise Refused('Not accepted: %s on %s (not a Workbench icon)' % (path, name))
-
-
 def workbench(path):
-    """what the volume image at path is, refused when it holds no Workbench 3.1"""
-    kind = volume_kind(path)
-    try:
-        with amivol.Volume(path, read_only=True) as vol:
-            check_wb31(vol, path)
-            return '%s volume "%s", Workbench %d.%d, %d MB, %d MB of files' % ((kind, vol.vol.get_volume_name()) + version(vol.read('Libs/version.library'))
-                                                                 + (os.path.getsize(path) >> 20, -(-vol.vol.get_used_blocks() // layout.MB)))
-    except amivol.VolError as e:
-        raise Refused(str(e))
+    """what is on the volume image at path (volumes.Found), refused when it is no AmigaDOS volume"""
+    return volumes.look(path)
 
 
 # ---- Picasso96 2.0
@@ -297,11 +263,8 @@ def added_blocks(kicks, p96, pd=PARTS):
 
 def partitions(hdf, kicks=(), p96=None, pd=PARTS):
     """the partitions of the drive as layout.Part, without sizes: the Workbench volume with what is added to it, and Work"""
-    try:
-        with amivol.Volume(hdf, read_only=True) as vol: name, used = vol.vol.get_volume_name(), vol.vol.get_used_blocks()
-    except amivol.VolError as e:
-        raise Refused(str(e))
-    out = [layout.Part(str(name), RELEASES[0], used + added_blocks(kicks, p96, pd)), layout.Part(layout.WORK, layout.WORK)]
+    found = volumes.look(hdf)
+    out = [layout.Part(found.name, found.name, found.used + added_blocks(kicks, p96, pd)), layout.Part(layout.WORK, layout.WORK)]
     layout.names(out)
     out[1].title = out[1].name
     return out
@@ -365,7 +328,10 @@ def build(a):
     for o, v in (('--p96', a.p96), ('--kickstarts', a.kickstarts), ('--workbench', a.workbench)):
         if v and not a.hdf: raise Refused('Not accepted: %s (without --hdf the hard drive has no Workbench partition)' % o)
     ks, ks_what = kickstart(a.kickstart)
-    kind = volume_kind(a.hdf) if a.hdf else None
+    found = volumes.look(a.hdf) if a.hdf else None
+    if found:
+        print('Volume: %s: %s' % (a.hdf, found), flush=True)
+        for l in found.notes(kickstarts.version(ks)): print(l, flush=True)
     if a.mac_rom: mac_rom(a.mac_rom, a.mac)
     kicks = kickstarts.collect(a.kickstarts, a.unknown_kickstarts)
     kickstarts.report(kicks)
@@ -373,7 +339,7 @@ def build(a):
     if not sized: hosttool.room(out, size(a.hdf) << 20 if a.hdf and not formats.packed(out) else 0)
     if a.make_parts: hosttool.make_parts('parts', a.parts)
     pd = parts(a.parts)
-    p96 = None
+    p96, display = None, 'chip set display only (no --p96)'
     if a.p96:
         P96I = module('p96_install', os.path.join(BOOT, 'p96', 'install.py'))
         p96 = hosttool.p96_files(a.p96, P96I.P96_FILES)
@@ -383,6 +349,12 @@ def build(a):
         if a.hdf: pt, drive = sizes(partitions(a.hdf, kicks, p96, pd), first, a.size, a.workbench, a.work)
         else: pt, drive = empty_drive(first, a.size, a.work)
         hosttool.room(out, needs(pt, first))
+    larger = None
+    if a.hdf and not sized:                        # partitions are whole MB (cart/scsi.c mount_part1), and the port's files need room
+        p, has = partitions(a.hdf, kicks, p96, pd)[0], -(-found.size // (layout.MB * B))
+        if found.size % (layout.MB * B) or p.files > has:
+            larger = max(has, p.least)
+            print('Note: the partition gets %d MB (the volume has %d KB, the files need %d KB)' % (larger, found.size >> 10, p.blocks // 2), flush=True)
     import mkimage as MK
     AMI = module('amiga_install', os.path.join(BOOT, 'amiga', 'install.py'))
     CDFS = module('cdfs_install', os.path.join(BOOT, 'cdfs', 'install.py'))
@@ -394,21 +366,27 @@ def build(a):
             if sized:
                 for p in pt: print('Partition: %s, %d MB' % (p.name, p.mb), flush=True)
             if not a.hdf: pass
-            elif sized:
-                amivol.repack(a.hdf, vol_copy, mb=pt[0].mb, fixed_dates=True)
-                print('Volume: %s (%s), copied file by file' % (a.hdf, kind), flush=True)
+            elif sized or larger:
+                amivol.repack(a.hdf, vol_copy, mb=pt[0].mb if sized else larger, fixed_dates=True)
+                print('Volume: copied file by file', flush=True)
             else:
-                print('Volume: %s (%s), copied' % (a.hdf, kind), flush=True)
                 shutil.copyfile(a.hdf, vol_copy)
+                os.chmod(vol_copy, 0o644)
+                print('Volume: copied', flush=True)
             if a.hdf:
-                with amivol.Volume(vol_copy, fixed_dates=True) as vol:
-                    check_wb31(vol, a.hdf)
+                with amivol.Volume(vol_copy, fixed_dates=True) as opened:
+                    vol = volumes.Backed(opened, volumes.spares([a.hdf]))
                     print('Amiga parts:', flush=True)
                     AMI.install(vol, os.path.join(pd, 'ShutDown'), os.path.join(pd, 'Floppy'), os.path.join(pd, 'LoadRecords'))
                     CDFS.install(vol, os.path.join(pd, 'macfs', 'MacFileSystem'))
                     if p96 is not None:
                         print('Picasso96 2.0 (%s) with Mac.card:' % a.p96, flush=True)
                         P96I.install(vol, card=os.path.join(pd, 'p96', 'Mac.card'), p96=lambda n: p96[n])
+                    elif opened.exists(volumes.CARD):
+                        print('Picasso96 of the volume with this Mac.card:', flush=True)
+                        with open(os.path.join(pd, 'p96', 'Mac.card'), 'rb') as f: vol.replace(volumes.CARD, f.read())
+                        display = 'the Picasso96 of the volume with Mac.card'
+                    elif opened.exists(volumes.RTG): print('Note: Picasso96 on %s has no Mac.card: the Mac display needs --p96' % a.hdf, flush=True)
                     if kickstarts.images(kicks):
                         print('Kickstarts:', flush=True)
                         kickstarts.install(vol, kicks)
@@ -428,7 +406,7 @@ def build(a):
             lay = dict(total=drive * layout.MB)
         else:
             img, lay = MK.build_image(os.path.join(pd, 'macdrv.bin'), rd('stage1.bin'), rd('stage2.bin'), rd('cart.bin'), ks,
-                                      alloc, tmp, vol_copy if a.hdf else None, rd('bootmenu.mod'), hw=rd('hwtest/hwtest.img'))
+                                      alloc, tmp, vol_copy if a.hdf else None, rd('bootmenu.mod'), amiga_name=volumes.map_name(found.name) if found else b'', hw=rd('hwtest/hwtest.img'))
             if a.hdf: os.remove(vol_copy)
         if formats.packed(out):
             print('Image: compressed (%s)' % formats.packed(out), flush=True)
@@ -444,7 +422,7 @@ def build(a):
         if beside: shutil.rmtree(beside, ignore_errors=True)
     print('Image: %s, %d blocks (%d MB); %s; %s; Mac model %s' % (
         out, lay['total'], -(-lay['total'] // layout.MB), ks_what,
-        'Picasso96 2.0 with Mac.card' if p96 is not None else 'chip set display only (no --p96)' if a.hdf else 'no Workbench partition (no --hdf)', MODELS[a.mac]['name']))
+        'Picasso96 2.0 with Mac.card' if p96 is not None else display if a.hdf else 'no Workbench partition (no --hdf)', MODELS[a.mac]['name']))
     name = os.path.basename(out)
     if len(name) > BLUESCSI_NAME_MAX:
         print('Note: %s has %d characters; BlueSCSI takes file names of at most %d' % (name, len(name), BLUESCSI_NAME_MAX))
@@ -470,11 +448,11 @@ def start(a):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog='aosmac', description='Builds a bootable AmigaOS 3.1 disk image for a 68040 Macintosh.')
+    ap = argparse.ArgumentParser(prog='aosmac', description='Builds a bootable AmigaOS disk image for a 68040 Macintosh.')
     sub = ap.add_subparsers(dest='cmd', required=True)
     b = sub.add_parser('build', help='build the image')
-    b.add_argument('--kickstart', help='Kickstart 3.1 40.063 (512 KB); without it the AROS ROM')
-    b.add_argument('--hdf', help='a volume image (FFS or OFS) of %s; without it the hard drive has no Workbench partition' % ', '.join(RELEASES))
+    b.add_argument('--kickstart', help='the Kickstart it starts from (512 KB); without it the AROS ROM')
+    b.add_argument('--hdf', help='a volume image (FFS or OFS) with a system; without it the hard drive has no Workbench partition')
     b.add_argument('--size', type=int, metavar='MB', help='the size of the hard drive in MB of 1,048,576 bytes (default with --workbench or --work: %d). '
                    'With one of the three the volume is copied file by file into a partition of its own size; without them it keeps its size and is the only partition' % DRIVE_MB)
     b.add_argument('--workbench', type=int, metavar='MB', help='the size of the Workbench partition (default: twice its files plus 100 MB)')

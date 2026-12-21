@@ -1,7 +1,7 @@
 # aosmac: the image tool
 
-`aosmac build` makes one bootable disk image of AmigaOS 3.1 for a 68040 Macintosh (the Quadra 800) from the
-user's own files: a Kickstart 3.1 ROM image and, if wanted, a Workbench 3.1 volume image and Picasso96 2.0. The image
+`aosmac build` makes one bootable disk image of AmigaOS for a 68040 Macintosh (the Quadra 800) from the
+user's own files: a Kickstart ROM image and, if wanted, a volume image with a system and Picasso96 2.0. The image
 goes on a BlueSCSI card in the Mac, or runs in qemu's q800 machine with the Mac's own ROM. The tool takes no
 Amiga or Apple file of its own: the ROMs and Workbench come from the user.
 
@@ -11,7 +11,7 @@ From the source, the compiled parts first (boot/docs/release.md "Image tool"; ne
 boot/README.md), then the tool (Python 3.11 or later with amitools 0.10: boot/amivol.py):
 
     make -C boot RELEASE=1 parts
-    python3 aosmac/aosmac.py build [--kickstart <rom>] [--hdf <workbench.hdf>] [--p96 <archive or drawer>]
+    python3 aosmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
                                    [--size <MB>] [--workbench <MB>] [--work <MB>]
                                    [--kickstarts <file>...] [--unknown-kickstarts]
                                    [--mac-rom <rom> [--qemu <program>] [--script]]
@@ -36,25 +36,27 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
   Either file serves a BlueSCSI and qemu alike: the bytes are the same, and only a BlueSCSI reads the SCSI ID out of the name.
 - Macintosh model: the entries of aosmac.py MODELS. It sets the Mac ROM accepted and the qemu machine.
 - Files: each is read when it is chosen. Below its field stands what it is, or why it is not accepted, in the words of the command line. An empty
-  field shows what is accepted and its default. The releases and ROMs accepted are those of the tools. For a hard drive no file is needed.
+  field shows what is accepted and its default. A Kickstart is shown with its version number. For a hard drive no file is needed.
 
   | Image | Fields without a default | Fields that may stay empty |
   |---|---|---|
-  | Preinstalled Hard Drive | none | Kickstart (default: AROS ROM), Picasso96 and the archives (default: without the additions made from them), each release |
-  | Installer CD | Kickstart, Installer's Workbench (a volume image or the drawer of the release's ADF files), Picasso96, Additions, archives (boot/docs/install.md "Extras") | the releases on the CD |
+  | Preinstalled Hard Drive | none | Kickstart (default: AROS ROM), Picasso96 and the archives (default: without the additions made from them), the volume images |
+  | Installer CD | Kickstart, Picasso96, Additions, archives (boot/docs/install.md "Extras"), at least one volume image | none |
 
-- Partitions: any number, each with its contents (a release that is given, Work or Mac, both empty for data), name and size in MB of 1,048,576 bytes; Boot marks the
+- Volume images: one list for both kinds of image, a system on each. Files... adds images, Up and Down set their order, and the field Name says what the selected
+  one is called, by default its volume's name. The list shows what is read from each ("What is read from a volume" below), and below it stands what
+  keeps one from starting with the Kickstart chosen. On a hard drive any partition can be made from any of them; the CD has all of them, in their
+  order, and its installer runs on a system made from the first one that has the files it needs, which the line beside Build names.
+- Partitions: any number, each with its contents (one of the volume images, Work or Mac, both empty for data), name and size in MB of 1,048,576 bytes; Boot marks the
   one that AmigaOS starts from. The proposal, the limits and the gadgets are the installer's (boot/docs/install.md "Installer", Sizes): a Workbench partition
   with twice its files plus 100 MB, Work on the rest, all below 4 GB. New Partition, Delete Partition (the one selected, its number in bold), Use
   Entire Drive, Fit Sizes. The proposal follows the files until a partition is changed.
-- A hard drive without a release: with empty partitions, or with none. The Kickstart starts and boots from a floppy disk, for example an install disk's ADF on a
+- A hard drive without a volume image: with empty partitions, or with none. The Kickstart starts and boots from a floppy disk, for example an install disk's ADF on a
   BlueSCSI (boot/docs/floppy.md "Disks at startup"). From an empty partition without a floppy disk AmigaDOS starts to its Shell; without a partition the
   Kickstart shows its insert-disk picture.
 - Compatibility: the additions of each Workbench partition, or of all of them at once: the essential ones are always installed, the recommended ones (*) chosen at the
   start. The line below them says what an addition is, what it needs, and why one cannot be chosen.
 - DEVS:Kickstarts: Kickstart files for WHDLoad (`--kickstarts` below); they are the addition Kickstart Files.
-- A release from ADF files is made with a pre-install image that is not in this repository (DESIGN.md D6; WB31_PRE names it). A volume
-  image is taken without it.
 - Destination, Image File: drawer and name. The drawer may be the mounted SD card of a BlueSCSI. SCSI ID and format change the name.
   Hard Drive: one from the list ("Hard drives" below); its own size stands in place of the size set.
 - Build: ghosted while something is not given or not accepted, with the reason beside it. The size of the image and the free space stand there before the
@@ -116,7 +118,7 @@ The Linux and Windows executables (x86_64) are made by GitHub Actions: .github/w
 (Actions, "Run workflow") with the tag of a pre-release whose assets hold aosmac-parts.zip, frozen on a Mac with
 the m68k compiler. Each job checks out the tag, takes Python 3.14, downloads the zip and runs aosmac/ci.sh: it
 installs PyInstaller and amitools, runs freeze.py on the zip, then runs the executable on its help and on inputs it
-refuses, made on the spot (5 messages); the job uploads the executable to the same release. The Linux job's steps
+refuses or takes with a note, made on the spot; the job uploads the executable to the same release. The Linux job's steps
 run on a Mac in a linux/amd64 container of ubuntu:24.04 (the runner's system) with the runner's Python (the
 actions/python-versions tarball, installed by its setup.sh) and binutils (boot/tests/linux_qemu.sh does so):
 
@@ -129,16 +131,14 @@ the test volume, the Picasso96 drawer), checks it against its own drawer image a
 
 ## Inputs
 
-- `--kickstart`: Kickstart 3.1 40.063, the 512 KB A500/A600/A2000 ROM, taken by its sha256 only. Without it the
-  image boots the AROS ROM of boot/rom/aros (its licence in LICENSE and NOTICE.md there).
-- `--hdf`: an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block) holding a Workbench 3.1
-  System (Libs/version.library 40, C/LoadWB, S/Startup-Sequence, System/NoFastMem.info,
-  Devs/DOSDrivers/PIPE.info). It is read, never written: the image gets a copy. Without it the hard drive has no Workbench partition: with
+- `--kickstart`: a Kickstart of 512 KB that the cartridge has write tables for (boot/tests/kssites.py TABLES, by sha256). Another one is refused with
+  that reason and the version found in the file. Without it the image boots the AROS ROM of boot/rom/aros (its licence in LICENSE and NOTICE.md there).
+- `--hdf`: an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block) with any system ("What is read from a volume" below). It is read, never written: the image gets a copy. Without it the hard drive has no Workbench partition: with
   `--size` or `--work` the empty partition Work, else none; the Kickstart boots from a floppy disk (boot/docs/floppy.md "Disks at startup").
 - `--size`, `--workbench`, `--work`: MB of the hard drive, of the Workbench partition and of the empty partition Work. With one of them the volume
   is copied file by file into a partition of that size, and what is not given is proposed: a hard drive of 512 MB, Workbench with twice its files plus 100
   MB, Work on the rest (`--work 0`: none). Limits: boot/docs/install.md "Installer", Sizes. Without them the volume keeps its size and is the only
-  partition. The image's unused blocks are holes where the host's volume has them.
+  partition; one that is no whole number of MB, or has no room for the port's files, gets a larger partition, with a note. The image's unused blocks are holes where the host's volume has them.
 - `--p96`: Picasso96 2.0, its Aminet LhA archive or a drawer of its files. Without it the image has the chip set
   display only.
 - `--kickstarts`: further Kickstart files for Devs/Kickstarts, where WHDLoad looks for them: ROM images, their .RTB files (Aminet
@@ -152,6 +152,24 @@ the test volume, the Picasso96 drawer), checks it against its own drawer image a
   unpacked before a BlueSCSI or qemu uses it.
 - `--mac`: the Mac model; q800 (the Quadra 800) is the only one.
 - `--parts`: the compiled parts; default boot/out/release.
+
+## What is read from a volume
+
+boot/volumes.py looks at each volume image. A file that cannot be read, or that is no OFS or FFS volume, is refused; nothing else is. Shown are the filesystem,
+the volume's name, its size, the MB in use and the version number of its Libs/version.library. No rule goes by the name of a system:
+
+| Found | What is done |
+|---|---|
+| no S/Startup-Sequence | note: no Workbench is started from it |
+| version.library 46 or later, and later than the Kickstart | note with both versions: such a system is made for a Kickstart of its own version |
+| no file in S that names DEVS:Monitors, or DEVS:DOSDrivers | note: the Mac display, or the CD-ROM drive and the Mac volumes, are not added at startup |
+| no icon or printer driver that an addition makes another from | taken from another volume image given, else one of the port's own; the printer driver: that addition is left out, with a note |
+| a drawer missing that an addition writes to | made |
+| Picasso96 with Mac.card, and no `--p96` | its Mac.card is replaced by this build's |
+| Picasso96 without Mac.card, and no `--p96` | note |
+| links | note: they are not copied |
+| the same volume name twice on a CD | a number after it; the volume whose own startup and settings name it keeps the name |
+| the file .backdrop, on a CD | has another name there (boot/docs/install.md "Install CD") |
 
 ## Outputs
 

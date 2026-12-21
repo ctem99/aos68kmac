@@ -50,11 +50,11 @@ def startup_with_records(text):
     return '\n'.join(lines[:at] + [RECORDS_LINE] + lines[at:])
 
 
-def tool_icon(d):
+def tool_icon(d, more=(), stack=8192):
     """workbench/workbench.h DiskObject (78 bytes, no DrawerData for a tool), then the gadget images, default tool,
     tool types and tool window, which are dropped, but for the picture that newer icons keep there: the tool types of
     NewIcons from their first line on, and the "FORM" of OS 3.5 after everything else (the gadget images of such an
-    icon may be 4 x 4 pixels)."""
+    icon may be 4 x 4 pixels). more: tool types of its own; stack: do_StackSize."""
     assert d[:2] == b'\xe3\x10' and struct.unpack_from('>I', d, 66)[0] == 0
     def image_end(p):
         w, h, depth = struct.unpack_from('>hhh', d, p + 4)
@@ -74,11 +74,13 @@ def tool_icon(d):
     if has_window: p = text_end(p)
     names = [t[4:].split(b'\0')[0] for t in types]
     types = types[max(0, names.index(NEWICON) - (names[names.index(NEWICON) - 1:names.index(NEWICON)] == [b' '])):] if NEWICON in names else []
+    own = [t.encode('latin-1') + b'\0' for t in more]
+    types = [struct.pack('>I', len(t)) + t for t in own] + types
     out[48] = 3                                          # do_Type WBTOOL
     struct.pack_into('>II', out, 50, 0, 1 if types else 0)       # do_DefaultTool, do_ToolTypes
     struct.pack_into('>I', out, 70, 0)                   # do_ToolWindow
     struct.pack_into('>ii', out, 58, -0x80000000, -0x80000000)   # do_CurrentX/Y: NO_ICON_POSITION
-    struct.pack_into('>I', out, 74, 8192)                # do_StackSize
+    struct.pack_into('>I', out, 74, stack)               # do_StackSize
     if types: out += struct.pack('>I', 4 * (len(types) + 1)) + b''.join(types)
     if d[p:p + 4] == b'FORM': out += d[p:]
     return bytes(out)
@@ -93,7 +95,7 @@ def install(vol, prog=os.path.join(HERE, '../out/ShutDown'), floppy=os.path.join
         fl = open(floppy, 'rb').read()
         files += [(fl, 'C/Floppy'), (fl, 'Tools/Floppy'), (icon, 'Tools/Floppy.info')]
     if os.path.exists(records):
-        text = vol.read(STARTUP).decode('latin-1')
+        text = vol.read(STARTUP).decode('latin-1') if vol.exists(STARTUP) else ''
         new = startup_with_records(text)
         files.append((open(records, 'rb').read(), 'C/LoadRecords'))
         if new is None:                                  # C:LoadRecords then runs only when started by hand

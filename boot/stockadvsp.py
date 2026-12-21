@@ -22,7 +22,7 @@ import argparse, os, socket, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, 'tests')]
-import amivol, mkcd, stock39
+import amivol, mkcd, stock39, stockwb31
 import qemu as Q, run as R
 
 DISKS = ('Workbench', 'Extras', 'Fonts', 'Install', 'Locale', 'Storage')      # in the order the installer asks for them
@@ -45,7 +45,7 @@ DH0:C/Execute S:Startup-Sequence
 def base(a, w):
     tmp = w('tmp')
     os.makedirs(tmp, exist_ok=True)
-    os.replace(mkcd.make_wb31(a.adfs, tmp, a.build, a.wb31_pre, size='24Mi'), w('start.hdf'))
+    os.replace(stockwb31.make(a.adfs, tmp, a.wb31_pre, size='24Mi'), w('start.hdf'))
     mkcd.xdf(w('start.hdf'), 'relabel', 'Start')
     with amivol.Volume(w('start.hdf')) as v:
         with open(os.path.join(a.build, 'Floppy'), 'rb') as f: v.write('C/Floppy', f.read())
@@ -161,7 +161,7 @@ STEPS = {'base': base, 'cwb': cwb, 'compare': compare, 'check': check}
 def main():
     p = argparse.ArgumentParser(description='The stock ClassicWB ADVSP volume.')
     p.add_argument('--work', required=True, help='folder of the volumes, the screens and the logs')
-    for n, h in (('--adfs', 'the six Workbench 3.1 ADFs'), ('--wb31-pre', "mkcd.py's pre-install image"), ('--package', "ClassicWB_ADVSP_v28's System.hdf")):
+    for n, h in (('--adfs', 'the six Workbench 3.1 ADFs'), ('--wb31-pre', "stockwb31.py's pre-install image"), ('--package', "ClassicWB_ADVSP_v28's System.hdf")):
         p.add_argument(n, required=True, help=h)
     p.add_argument('--build', default=os.path.join(HERE, 'out'))
     p.add_argument('--steps', default=','.join(STEPS))

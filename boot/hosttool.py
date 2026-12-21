@@ -28,6 +28,14 @@ def version(data):
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
+def rom_tag_version(data):
+    """version of a library's or class's file: rt_Version of its RomTag (exec/resident.h: RTC_MATCHWORD $4AFC, rt_Version
+    +11, rt_Type +12, NT_LIBRARY 9); 0 if there is none"""
+    for i in range(0, len(data) - 25, 2):
+        if data[i:i + 2] == b'\x4a\xfc' and data[i + 12] == 9: return data[i + 11]
+    return 0
+
+
 # ---- volume images
 def volume_kind(path):
     """the DosType of the volume image at path, refused unless OFS or FFS (DOS\\0 to DOS\\7)"""
@@ -136,6 +144,19 @@ def make_parts(target, build):
     r = subprocess.run(['make', '-s', '-C', HERE, '-j%d' % (os.cpu_count() or 1), 'RELEASE=1', target], stdin=subprocess.DEVNULL,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
     if r.returncode: raise Refused('Not made: the compiled parts (make RELEASE=1 %s, exit %d: %s)' % (target, r.returncode, r.stdout.strip()[-800:]))
+
+
+# ---- the volume images of a command line
+def images_option(ap):
+    """--hdf HDF [NAME], any number of times"""
+    ap.add_argument('--hdf', nargs='+', action='append', default=[], metavar=('HDF', 'NAME'), help="a volume image (FFS or OFS) with a system, and what it is called (default: the volume's own name); any number of times")
+
+
+def images_given(ap, a):
+    """[(path, name or None)] of the options --hdf"""
+    for g in a.hdf:
+        if len(g) > 2: ap.error('--hdf %s: one volume image and its name' % ' '.join(g))
+    return [(g[0], g[1] if len(g) > 1 else None) for g in a.hdf]
 
 
 # ---- a tool's run

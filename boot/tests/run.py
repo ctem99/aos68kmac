@@ -162,7 +162,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   gui        rom: the window of the image tools (aosmac/aosmac68k.py, driven by tests/guitest.py): wrong files, the sizes,
              the two kinds of image equal to the command line's, the formats, a build ended, a file replaced only after the
              question, Kickstart files in DEVS:Kickstarts used by WHDLoad; the disk and the CD boot
-  cdinstall  rom: the install CD (mkcd.py: a Workbench 3.1 made from its disks as system and install system) at
+  cdinstall  rom: the install CD (mkcd.py: a volume made from disks as system and install system) at
              SCSI ID 3 with an empty disk at ID 0, Install from S:User-Startup: EXTRAS=ALL (its Mac part from block 64 =
              mkimage.build_image of the same parts, its partition = the host scripts' result, the disk alone boots
              Workbench); the essential extras with one that fails, then TO= with one that needs another; three disks at once
@@ -4051,11 +4051,6 @@ AOSMAC_EXE = os.environ.get('AOSMAC')
 # Linux executable's, made in a linux/amd64 container: aosmac/README.md "Executables"); it must equal the drawer
 # image by imgcmp.py and is the image booted (qemu's snapshot=on leaves the file as it is)
 AOSMAC_IMAGE = os.environ.get('AOSMAC_IMAGE')
-# the ROM the tool takes (aosmac.py KS_SHA256, one of tests/pins.py KS_ROMS) when cart/ks.rom is another accepted ROM:
-# the tool takes 40.063 only until PLAN.md "Kickstart 40.068 for the Quadra 800 build" item 3; this file is the
-# ROM collection's 40.063 (analysis/kickstart-compare.md 13)
-AOSMAC_KS = os.environ.get('AOSMAC_KS', '/Volumes/osport/resources/dumps/amiga/kickstarts/Kick31/'
-                           'Kickstart v3.1 r40.063 (1993-07)(Commodore)(A500-A600-A2000)[!].rom')
 
 
 def aosmac(d, args, env=None, source=False):
@@ -4114,13 +4109,59 @@ def payload_rom_size(image):
     raise Fail('Not found: the AOS31_Payload partition of %s' % image)
 
 
+OWN_NAME = 'Kitchen Table'
+
+
+def own_volume(src, dst):
+    """a volume with a layout, a startup and a name that no code of the port knows, made of the files of src: no Storage, no System, no
+    DEVS:DOSDrivers and DEVS:Monitors, so nothing that the install scripts make icons and entries from, and no version.library in Libs"""
+    code = '''import sys; sys.path.insert(0, sys.argv[1]); import amivol
+amivol.repack(sys.argv[2], sys.argv[3], sys.argv[4], 12)
+with amivol.Volume(sys.argv[3]) as v:
+    for p in ('Storage', 'Devs/DOSDrivers', 'Devs/Monitors', 'System', 'Expansion', 'Libs/Picasso96', 'Prefs/Env-Archive/Picasso96'):
+        if v.exists(p): v.delete(p, all=True)
+    for p in ('System.info', 'Storage.info', 'Expansion.info', 'Libs/version.library', 'S/User-Startup'): v.delete(p)
+    v.makedir('Drawer of mine')
+    v.replace('S/Startup-Sequence', sys.stdin.buffer.read())'''
+    startup = ('C:SetPatch QUIET\nC:MakeDir RAM:T RAM:ENV RAM:Clipboards\nC:Assign ENV: RAM:ENV\nC:Assign T: RAM:T\nC:Assign CLIPS: RAM:Clipboards\nC:Assign REXX: S:\n'
+               'IF EXISTS DEVS:Monitors/Mac\n  DEVS:Monitors/Mac\nEndIF\nC:IPrefs\nC:LoadWB\nEndCLI >NIL:\n')
+    r = subprocess.run([VENV_PY, '-I', '-c', code, BOOT, src, dst, OWN_NAME], input=startup.encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    check(r.returncode == 0, 'Not made: %s (%s)' % (dst, r.stdout.decode()[-300:]))
+
+
+def aosmac_any(d, ks, wb31, base):
+    """the tool on volumes that it knows nothing of: an empty one, one of the size of a floppy disk, one with a version.library of a later system and own_volume, each built, with a
+    line for what keeps it from working; the last one boots to its Workbench on the Mac display"""
+    notes = {'empty': 'Note: no S/Startup-Sequence on ', 'small': 'Note: the partition gets ', 'later': 'is version 47.2, the Kickstart is ', 'own': 'Note: no file in S on '}
+    empty, small, later, own = (os.path.join(d, n + '.hdf') for n in notes)
+    sh([XDF, empty, 'create', 'size=4Mi', '+', 'format', 'Empty', 'ffs'])
+    sh([XDF, small, 'create', 'size=880Ki', '+', 'format', 'Small', 'ofs'])
+    clone(wb31, later)
+    lib = os.path.join(d, 'version.library')
+    with open(lib, 'wb') as f: f.write(b'\0\0\x03\xf3$VER: version.library 47.2 (1.1.2021)\0')
+    sh([XDF, later, 'delete', 'Libs/version.library', '+', 'write', lib, 'Libs/version.library'])
+    own_volume(wb31, own)
+    for n, p in zip(notes, (empty, small, later, own)):
+        img, text = aosmac_image(d, 'any-' + n, ['--kickstart', ks, '--hdf', p] + (['--p96', P96_DRAWER] if n == 'own' else []))
+        check(notes[n] in text and 'Note: ' in text, 'Not said: "%s" for the volume %s (%s)' % (notes[n], n, text[-400:]))
+        have = ex_list(first_volume(img, os.path.join(d, 'v.hdf')))['files']
+        miss = [f for f in ('C/ShutDown', 'Shut Down.info', 'L/MacFileSystem', 'Devs/DOSDrivers/CD0', 'Devs/DOSDrivers/CD0.info', 'Tools/Floppy') if f.lower() not in have]
+        check(not miss, 'Not on the volume %s: %s' % (n, ', '.join(miss)))
+        if n != 'own': os.remove(img)
+    os.remove(os.path.join(d, 'v.hdf')); os.remove(later)
+    sd = os.path.join(d, 'own'); os.makedirs(sd, exist_ok=True)
+    with Q.Qemu('aosmac-own', sd, scsi(0, img)) as q: wait_text(q, sd, OWN_NAME, 240)
+    os.remove(img)
+    return len(notes)
+
+
 def t_aosmac(args, d):
     """the image tool (aosmac/aosmac.py) from the source on the RELEASE=1 parts: the reference Kickstart, the test
     volume without Picasso96 (wb31.hdf beside --hdf) and Picasso96 2.0 as its drawer, as an LhA archive made by LHa
     for UNIX, and again as the drawer with only /usr/bin:/bin on PATH and XDFTOOL, ICONTOOL naming missing files:
     the three images equal by imgcmp.py; the AROS ROM image (no --kickstart, no --p96); the messages of a wrong
-    ROM, a volume without Workbench 3.1, a Picasso96 drawer without rtg.library and Picasso96 without a volume; hard drives without --hdf, with no
-    partition and with Work alone; no 4 KB block of the AROS ROM
+    ROM, a file that is no AmigaDOS volume, a Picasso96 drawer without rtg.library and Picasso96 without a volume; hard drives without --hdf, with no
+    partition and with Work alone; volumes that no code knows (aosmac_any); no 4 KB block of the AROS ROM
     in the Kickstart image or in make's out/HD00_512.hda, none of the Kickstart in the AROS image, the payload's
     ROM 512 KB (nothing at $E00000) with the Kickstart, 1 MB with the AROS ROM; the Kickstart image boots to
     Workbench (screen against tests/ref/aosmac) with no serial output. With AOSMAC=<executable> the executable
@@ -4128,14 +4169,9 @@ def t_aosmac(args, d):
     AOSMAC_IMAGE=<image> that image equals the drawer image by imgcmp.py and boots in its place"""
     wb31 = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf')
     check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
-    tool_sha = re.search(r"^KS_SHA256 = '(\w+)'", open(AOSMAC).read(), re.M).group(1)
-    check(tool_sha in PIN.KS_ROMS, 'Not accepted: aosmac.py KS_SHA256 %s is no ROM of tests/pins.py KS_ROMS' % tool_sha[:12])
-    # cart/ks.rom when the tool takes it, else AOSMAC_KS; the image's screen against that ROM's references
+    import kssites
+    check(set(kssites.TABLES) == set(PIN.KS_ROMS), 'Not the ROMs of tests/pins.py KS_ROMS: kssites.py TABLES, which the tool takes')
     ks = os.path.join(BOOT, 'cart', 'ks.rom')
-    if PIN.sha256(ks) != tool_sha: ks = AOSMAC_KS
-    check(os.path.isfile(ks) and PIN.sha256(ks) == tool_sha, 'Not found: the ROM aosmac.py takes (%s, sha256 %s; AOSMAC_KS=%s)'
-          % (PIN.KS_ROMS[tool_sha][0], tool_sha[:12], AOSMAC_KS))
-    ks_dir = os.path.join(REF, PIN.KS_ROMS[tool_sha][1])
     for n in NOT_NEEDED:
         check(not shutil.which(n, path=BARE_PATH), 'Not bare: %s is on %s' % (n, BARE_PATH))
     check(os.path.exists(LHA), 'Not found: %s (tests/build_lha.sh)' % LHA)
@@ -4167,15 +4203,12 @@ def t_aosmac(args, d):
     # messages
     msgs = []
     rc, text = aosmac(d, ['--kickstart', AROS_FILES[0], '--hdf', wb31, '--to', d])
-    check(rc == 1 and text.startswith('Not accepted: %s (' % AROS_FILES[0]) and 'Kickstart 3.1 40.063' in text,
+    check(rc == 1 and text.startswith('Not accepted: %s (' % AROS_FILES[0]) and 'the AROS ROM' in text and 'when --kickstart is left out' in text,
           'Not refused: a wrong ROM (exit %d: %s)' % (rc, text.strip()[-200:]))
     msgs.append(text.strip())
-    empty = os.path.join(d, 'empty.hdf')
-    sh([XDF, empty, 'create', 'size=4Mi', '+', 'format', 'Empty', 'ffs'])
-    rc, text = aosmac(d, ['--kickstart', ks, '--hdf', empty, '--to', d])
-    check(rc == 1 and text.strip().split('\n')[-1] == 'Not found: Libs/version.library on %s (part of Workbench 3.1)' % empty,
-          'Not refused: a volume without Workbench 3.1 (exit %d: %s)' % (rc, text.strip()[-200:]))
-    msgs.append(text.strip().split('\n')[-1])
+    rc, text = aosmac(d, ['--kickstart', ks, '--hdf', ks, '--to', d])
+    check(rc == 1 and text.strip().startswith('Not accepted: %s (no DosType: its first long is $' % ks), 'Not refused: a file that is no volume (exit %d: %s)' % (rc, text.strip()[-200:]))
+    msgs.append(text.strip())
     bad = os.path.join(d, 'Picasso96Install')
     shutil.copytree(P96_DRAWER, bad)
     os.remove(os.path.join(bad, 'Libs', 'Picasso96', 'rtg.library'))
@@ -4187,12 +4220,13 @@ def t_aosmac(args, d):
     rc, text = aosmac(d, ['--kickstart', ks, '--p96', P96_DRAWER, '--to', d])
     check(rc == 1 and text.strip() == 'Not accepted: --p96 (without --hdf the hard drive has no Workbench partition)', 'Not refused: Picasso96 without a volume (exit %d: %s)' % (rc, text.strip()[-200:]))
     msgs.append(text.strip())
-    for tag, more, parts in (('none', [], 0), ('empty', ['--size', '64'], 1)):         # a hard drive without a release: no partition, and Work alone
+    for tag, more, parts in (('none', [], 0), ('empty', ['--size', '64'], 1)):         # a hard drive without a volume image: no partition, and Work alone
         x, _ = aosmac_image(d, tag, ['--kickstart', ks] + more)
         check(len(gui_map(x)[1]) == 4 + parts and payload_rom_size(x) == 0x80000, 'Not the map of a hard drive with %d empty partitions' % parts)
-        if parts: work_empty('Work of a hard drive without a release', x, os.path.join(d, 'v.hdf'), 0, 'Work')
+        if parts: work_empty('Work of a hard drive without a volume image', x, os.path.join(d, 'v.hdf'), 0, 'Work')
         os.remove(x)
     with open(os.path.join(d, 'messages.txt'), 'w') as f: f.write('\n'.join(msgs) + '\n')
+    known = aosmac_any(d, ks, wb31, base)
     # ROM content
     for img, what in ((a, 'the Kickstart image'), (os.path.join(OUT, 'HD00_512.hda'), "make's out/HD00_512.hda")):
         for rf in AROS_FILES:
@@ -4211,15 +4245,14 @@ def t_aosmac(args, d):
     # volume does not have; so a reference of its own, tests/ref/aosmac
     if not AOSMAC_IMAGE: chip_block(a)       # --chip (a release image: no layout line to check)
     with Q.Qemu('aosmac', d, scsi(0, AOSMAC_IMAGE or a)) as q:
-        wait_screen(args, q, d, 'aosmac', 180, ks_dir=ks_dir)
-        note = screen_check(args, q, d, 'aosmac', ks_dir=ks_dir)
+        wait_screen(args, q, d, 'aosmac', 180)
+        note = screen_check(args, q, d, 'aosmac')
         text = (q.log('A') + q.log('B')).strip()
         check(not text, 'Not silent: serial output %r' % text[:80])
     return ('%s%d images equal (drawer, LhA archive, bare PATH%s%s), %d of the Kickstart\'s blocks in it, no AROS block; '
-            'AROS image without Kickstart blocks; 4 messages; hard drives without a release; %s%s; Kickstart %s%s' % ('%s: ' % os.path.basename(AOSMAC_EXE) if AOSMAC_EXE else '',
+            'AROS image without Kickstart blocks; 4 messages; hard drives without a volume image; %d volumes that no code knows built, the last one booted; %s%s; Kickstart %s' % ('%s: ' % os.path.basename(AOSMAC_EXE) if AOSMAC_EXE else '',
             len(pairs) + 1, ', source' if AOSMAC_EXE else '', ', AOSMAC_IMAGE' if AOSMAC_IMAGE else '', ks_in_a,
-            '%s booted, ' % os.path.basename(AOSMAC_IMAGE) if AOSMAC_IMAGE else '', note, PIN.KS_ROMS[tool_sha][0],
-            ' (AOSMAC_KS)' if ks == AOSMAC_KS else ''))
+            known, '%s booted, ' % os.path.basename(AOSMAC_IMAGE) if AOSMAC_IMAGE else '', note, PIN.KS_ROMS[PIN.sha256(ks)][0]))
 
 
 AROS_REQ = (102, 136, 187)     # the AROS ROM's title bar of an active window (a system requester's)
@@ -6322,21 +6355,21 @@ VENV_PY = os.path.join(os.path.dirname(XDF), 'python')
 
 
 def make_cd(args, d, autorun=None, system=None, second=None, more=()):
-    """an install CD of this build (out/) with the test volume, or system (a volume image), as its Workbench 3.1 system
-    and install system, and second, another volume image, as its OS 3.9 system; with system the ones that went on the CD are
+    """an install CD of this build (out/) with the test volume, or system (a volume image), as its first system, named Workbench 3.1,
+    and install system, and second, another volume image, as its second, named OS 3.9; with system the ones that went on the CD are
     kept as d/system.hdf and d/second.hdf; more: further arguments of mkcd.py"""
     os.makedirs(d, exist_ok=True)
     if system: hdf = os.path.join(d, 'wb.hdf'); clone(system, hdf)
     else: hdf = prep_hdf(args, d)
     cd = os.path.join(d, 'install.hda')
-    cmd = [VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd, '--wb31', hdf, '--systems', 'wb31,os39retail' if second else 'wb31',
+    cmd = [VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd, '--hdf', hdf, 'Workbench 3.1',
            '--work', os.path.join(d, 'work')]
-    if second: cmd += ['--os39retail', second]
+    if second: cmd += ['--hdf', second, 'OS 3.9']
     if autorun: cmd += ['--autorun', autorun]
     sh(cmd + list(more))
     os.remove(hdf)
-    if system: os.rename(os.path.join(d, 'work', 'wb31.hdf'), os.path.join(d, 'system.hdf'))
-    if second: os.rename(os.path.join(d, 'work', 'os39retail.hdf'), os.path.join(d, 'second.hdf'))
+    if system: os.rename(os.path.join(d, 'work', 'system1.hdf'), os.path.join(d, 'system.hdf'))
+    if second: os.rename(os.path.join(d, 'work', 'system2.hdf'), os.path.join(d, 'second.hdf'))
     shutil.rmtree(os.path.join(d, 'work'), ignore_errors=True)
     chip_block(cd)
     return cd
@@ -6411,7 +6444,7 @@ def wait_text(q, d, text, timeout):
 
 
 # ---- the extras of the install CD (extras.py, amiga/extras.c)
-# the six disks of Workbench 3.1, rev 40.42, that a volume without any addition is made from (mkcd.py make_wb31), and the
+# the six disks of Workbench 3.1, rev 40.42, that a volume without any addition is made from (stockwb31.py), and the
 # pre-install image tools/wb31_hdf_prep.py takes the Trashcan from: in the main checkout only, not in git
 WB31_ADFS = os.environ.get('WB31_ADFS', '/Volumes/osport/resources/os/install/amigaos/Workbench-3.1')
 WB31_PRE = os.environ.get('WB31_PRE')
@@ -6503,7 +6536,7 @@ def ex_differ(what, got, want):
 
 
 def ex_clean(d):
-    """a Workbench 3.1 without any addition of the port, made from its six disks (mkcd.py make_wb31), on
+    """a Workbench 3.1 without any addition of the port, made from its six disks (stockwb31.py), on
     a volume of 16 MB: the test volume of the suite has Picasso96 and more on it already"""
     pre = WB31_PRE or os.path.join(os.path.dirname(sh(['git', '-C', BOOT, 'rev-parse', '--path-format=absolute', '--git-common-dir']).strip()),
                                    'analysis', 'evidence', 'wb31_hdf_install', 'WB31-CLEAN.pre-install.hdf.gz')
@@ -6514,8 +6547,8 @@ def ex_clean(d):
         f = [f for f in os.listdir(WB31_ADFS) if 'rev 40.42' in f and f.endswith('(%s)[!].adf' % n)] if os.path.isdir(WB31_ADFS) else []
         check(len(f) == 1, 'Not found: the disk %s of Workbench 3.1 rev 40.42 in %s (WB31_ADFS)' % (n, WB31_ADFS))
         clone(os.path.join(WB31_ADFS, f[0]), os.path.join(adfs, 'amiga-wb31_%s.adf' % n.lower()))
-    sh([VENV_PY, '-I', '-c', 'import sys; sys.path.insert(0, %r); import mkcd; mkcd.make_wb31(%r, %r, %r, %r, size="16Mi")'
-        % (BOOT, adfs, work, OUT, pre)])
+    sh([VENV_PY, '-I', '-c', 'import sys; sys.path.insert(0, %r); import stockwb31; stockwb31.make(%r, %r, %r, size="16Mi")'
+        % (BOOT, adfs, work, pre)])
     return os.path.join(work, 'wb31.hdf')
 
 
@@ -6532,23 +6565,23 @@ SECOND = 'Second system started'
 
 
 def cd_second(d, clean):
-    """the second system of a CD: the same Workbench 3.1, which says on the modem port that it is the one that started"""
+    """the second system of a CD: the same Workbench 3.1 with another volume name, which says on the modem port that it is the one that started"""
     second = os.path.join(d, 'other.hdf')
     clone(clean, second)
     ex_change(second, [['S/User-Startup', 'Echo >SER: "%s"\n' % SECOND, 0]])
+    sh([XDF, second, 'relabel', 'Workbench3.9'])
     return second
 
 
 def cd_refused(d, clean):
-    """mkcd.py on a system whose S/Startup-Sequence begins as the one of a ClassicWB package that is not set up"""
+    """mkcd.py without a volume image, and with one alone that lacks a file of the installer's own system: refused, the file named"""
     os.makedirs(d, exist_ok=True)
-    hdf, cd = os.path.join(d, 'package.hdf'), os.path.join(d, 'refused.iso')
+    hdf, cd = os.path.join(d, 'lacking.hdf'), os.path.join(d, 'refused.iso')
     clone(clean, hdf)
-    ex_change(hdf, [['S/Startup-Sequence', ';Install ClassicWB\n;-----------------\n', 0]])
-    r = subprocess.run([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd, '--wb31', hdf, '--systems', 'wb31'],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    check(r.returncode and 'Not set up: Workbench 3.1 is the ClassicWB package' in r.stdout and not os.path.exists(cd),
-          'Not refused: a ClassicWB package that is not set up (exit %d, %s)' % (r.returncode, r.stdout.strip()[-200:]))
+    sh([XDF, hdf, 'delete', 'C/IPrefs'])
+    for given, want in (([], 'Not given: a volume image for the CD (--hdf)'), (['--hdf', hdf], 'Not found: a system for the installer itself. Missing on each volume image given: %s: C/IPrefs' % hdf)):
+        r = subprocess.run([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd] + given, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        check(r.returncode == 1 and r.stdout.strip().split('\n')[-1] == want and not os.path.exists(cd), 'Not refused as "%s" (exit %d, %s)' % (want, r.returncode, r.stdout.strip()[-300:]))
     os.remove(hdf)
 
 
@@ -6810,8 +6843,8 @@ def gui_map(img):
 
 
 def gui_host(args, d):
-    """a hard drive of the installer, run from a CD with two releases, and one of mkdisk.py with the same choices: the same first block and map, the same Mac part, in each
-    partition the same files, an empty Work and an empty Mac volume; the host's then boots the second release, which was put first"""
+    """a hard drive of the installer, run from a CD with two systems, and one of mkdisk.py with the same choices: the same first block and map, the same Mac part, in each
+    partition the same files, an empty Work and an empty Mac volume; the host's then boots the second system, which was put first"""
     clean = cd_clean(d)
     second = cd_second(d, clean)
     sizes, few = (100, 80, 60, 40), ('Graphics', 'DiskImages')
@@ -6819,7 +6852,7 @@ def gui_host(args, d):
     tgt, _, r = cd_shell(args, d, clean, ['DISK=0 SYSTEMS=1,2,0,M SIZES=%s EXTRAS=%s START=2' % (','.join(map(str, sizes)), lists)], second=second)
     check(r[0][0] == 0, 'Not installed: by the installer, return code %d (%s)' % (r[0][0], r[0][1][-300:].strip()))
     img = os.path.join(d, 'host.hda')
-    said = sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--build', OUT, '--to', img, '--size', '512', '--wb31', clean, '--os39retail', second, '--partitions', 'wb31,os39retail,work,mac',
+    said = sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--build', OUT, '--to', img, '--size', '512', '--hdf', clean, 'Workbench 3.1', '--hdf', second, 'OS 3.9', '--partitions', '1,2,work,mac',
                '--sizes', ','.join(map(str, sizes)), '--extras', '%s/RECOMMENDED' % ','.join(few), '--start', '2', '--ks', os.path.join(BOOT, 'cart', 'ks.rom'), '--p96', P96_DRAWER])
     with open(os.path.join(d, 'mkdisk.txt'), 'w') as f: f.write(said)
     (a, ma), (b, mb) = gui_map(tgt), gui_map(img)
@@ -6843,7 +6876,7 @@ def gui_host(args, d):
 
 
 def gui_bare(res, d):
-    """the hard drives of the window without a release: the one without a partition shows the Kickstart's insert-disk screen (its purple and the colours of the
+    """the hard drives of the window without a volume image: the one without a partition shows the Kickstart's insert-disk screen (its purple and the colours of the
     tick), and each boots from the Install disk's ADF at SCSI ID 1, which goes into DF0: at startup"""
     os.makedirs(d, exist_ok=True)
     adf = [f for f in os.listdir(WB31_ADFS) if 'rev 40.42' in f and f.endswith('(Install)[!].adf')]
@@ -6865,7 +6898,7 @@ def gui_bare(res, d):
 
 def t_gui(args, d):
     """the window of the image tools (aosmac/aosmac68k.py) driven by tests/guitest.py: a wrong file in each field holds Build (the Mac ROM and qemu:
-    Start in QEMU) back, eight of them refused in the words of the tool's own command line; a hard drive without a release built, with an empty partition and with
+    Start in QEMU) back, six of them refused in the words of the tool's own command line; a hard drive without a volume image built, with an empty partition and with
     none; the sizes proposed, their limits, Fit Sizes, Use Entire Drive, names, partitions of each kind; the additions by partition (Compatibility); Kickstart
     files by version and machine, an unknown one and an encrypted one without its rom.key not copied; the Preinstalled Hard Drive with four partitions and the
     Installer CD built, each equal to that of the command line (imgcmp.py; gui_same_cd), of the size shown (the CD within 3 MB); the hard drive's partitions of those
@@ -6876,15 +6909,12 @@ def t_gui(args, d):
     gadget; the paths and partitions there again in a second window. The Kickstart files with their .RTB files are in Devs/Kickstarts of the disk image byte for byte,
     WHDLoad runs a program from them (gui_whdload), and from a CD the installer puts them on a disk as an extra. The disk image boots to Workbench by
     the arguments of the qemu script, the CD to the installer. A hard drive of the host (mkdisk.py) and one of the installer from a CD with the same choices are equal but for
-    dates and places (gui_host), and the host's boots its second release. The drive without a partition shows the Kickstart's insert-disk screen, and it and the one with an
+    dates and places (gui_host), and the host's boots its second system. The drive without a partition shows the Kickstart's insert-disk screen, and it and the one with an
     empty partition boot from an ADF at SCSI ID 1 (gui_bare)"""
     wb31, k = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf'), {n: os.path.join(KICK_DUMPS, p) for n, p in KICK_FILES.items()}
     check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
     rtb = os.path.join(SKICK, 'Kickstarts')
     for p in [*k.values(), rtb]: check(os.path.exists(p), 'Not found: %s' % p)
-    pre = WB31_PRE or os.path.join(os.path.dirname(sh(['git', '-C', BOOT, 'rev-parse', '--path-format=absolute', '--git-common-dir']).strip()),
-                                   'analysis', 'evidence', 'wb31_hdf_install', 'WB31-CLEAN.pre-install.hdf.gz')
-    env = dict(os.environ, WB31_PRE=pre)
     # an encrypted Kickstart ("AMIROMTYPE1", then the ROM XORed with rom.key again and again), with a key of this test
     with open(k['a500'], 'rb') as f: rom = f.read()
     key = bytes((i * 7 + 13) & 255 for i in range(2069))
@@ -6892,11 +6922,13 @@ def t_gui(args, d):
     with open(crypted, 'wb') as f: f.write(b'AMIROMTYPE1' + bytes(c ^ key[i % len(key)] for i, c in enumerate(rom)))
     with open(keyfile, 'wb') as f: f.write(key)
     kicks = [k['cd'], k['a500'], rtb]
-    job = dict(kickstart=k['cd'], wb31=wb31, adfs=WB31_ADFS, p96=P96_DRAWER, mac_rom=Q.MAC_ROM, qemu=Q.QEMU, second=args.hdf, kicks=kicks, unknown=k['unknown'],
+    empty = os.path.join(d, 'empty.hdf')
+    sh([XDF, empty, 'create', 'size=4Mi', '+', 'format', 'Empty', 'ffs'])
+    job = dict(kickstart=k['cd'], images=[[wb31, 'First of two'], [args.hdf, '']], empty=empty, p96=P96_DRAWER, mac_rom=Q.MAC_ROM, qemu=Q.QEMU, kicks=kicks, unknown=k['unknown'],
                crypted=crypted, key=keyfile, drive=GUI_DRIVE, sizes=GUI_SIZES)
     with open(os.path.join(d, 'job.json'), 'w') as f: json.dump(job, f)
     with BUILD_LOCK: sh(['make', '-s', '-C', BOOT, '-j8', 'RELEASE=1', 'cdparts'])
-    r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'guitest.py'), d, os.path.join(d, 'job.json')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'guitest.py'), d, os.path.join(d, 'job.json')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     with open(os.path.join(d, 'guitest.txt'), 'w') as f: f.write(r.stdout)
     check(r.returncode == 0, r.stdout.strip().split('\n')[-1] or 'Not ended: tests/guitest.py (exit %d)' % r.returncode)
     res = json.loads(r.stdout.strip().split('\n')[-1])
@@ -6904,8 +6936,8 @@ def t_gui(args, d):
     ref, cd = os.path.join(d, 'ref'), os.path.join(d, 'ref.iso')
     os.makedirs(ref)
     tail = ['--ks', k['cd'], '--p96', P96_DRAWER, '--kickstarts'] + kicks
-    sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--to', ref, '--size', str(GUI_DRIVE), '--wb31', wb31, '--os39retail', args.hdf] + res['args'] + tail, env=env)
-    sh([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--out', cd, '--adfs', WB31_ADFS, '--os39retail', args.hdf, '--systems', 'wb31,os39retail'] + tail, env=env)
+    sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--to', ref, '--size', str(GUI_DRIVE)] + res['images'] + res['args'] + tail)
+    sh([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--out', cd] + res['images'] + tail)
     hda = os.path.join(ref, 'HD00_512.hda')
 
     def same(x, what):
@@ -6971,7 +7003,7 @@ def t_gui(args, d):
         shutil.rmtree(ref)
     return ("window: %d wrong files refused, hard drive of %d MB (partitions of %s MB) and installer CD equal to the command line's (%s MB shown and made; %d files on the CD), 4 further formats the same bytes, builds "
             "ended without a trace; the hard drive boots with both partitions; CD starts the installer; %d Kickstart files in Devs/Kickstarts, by the installer too; %s on kick34005.A500 (%d colours), not without it; "
-            "installed on the host as by the installer (%d files), the second release started; without a release: insert-disk screen, the Install disk boots; %s"
+            "installed on the host as by the installer (%d files), the second system started; without a volume image: insert-disk screen, the Install disk boots; %s"
             % ((res['refused'], GUI_DRIVE, ', '.join(map(str, GUI_SIZES))) + (', '.join('%d/%d' % tuple(v) for v in res['size'].values()), files, len(on), KICK_GAME[0], n, host, 'attached hard drives written to and copied' if res.get('disk') else 'attached hard drives not tried (no Mac)')))
 
 
@@ -7215,8 +7247,8 @@ def work_empty(what, tgt, out, nth, name):
 def t_cdinstall(args, d):
     """the install CD at SCSI ID 3 (2048-byte blocks) with an empty disk at ID 0: the Mac ROM loads the driver
     and the boot blocks from the CD, the install system boots from it and runs Install from S:User-Startup (return
-    codes on SER:). The CD's Workbench 3.1 is made from its disks, with a .backdrop (cd_clean); a ClassicWB package
-    that is not set up is refused by mkcd.py (cd_refused). Five CDs:
+    codes on SER:). The CD's Workbench 3.1 is made from its disks, with a .backdrop (cd_clean); a CD without a
+    volume image, or with none that has what the installer's own system needs, is refused by mkcd.py (cd_refused). Five CDs:
     1. DISK=0 SYSTEMS=1 EXTRAS=ALL, after two calls that are refused with 20 (SIZES=2, an extra that is not there); the
        disk's first 32 MB held $A5: its Mac part is block for block that of mkimage.py; its partition is the CD's
        with what the extras' host scripts put on it, file by file; the disk alone boots Workbench
@@ -7305,8 +7337,8 @@ def t_cdinstall(args, d):
     (n, files), few, _, three, many = side_by_side([all_extras, none_then_one, damaged, drives, twelve])
     return ('installed from the CD, %d blocks of the Mac part as mkimage.py makes them; the partition with all extras (%d files) and with the essential ones, then others '
             'beside a failing one (%d files), as the host scripts make it, .backdrop among them; three disks at once, with extras of their own (%s files) and Work partitions, '
-            'the boot partition first, two of them booted alone, a fourth disk untouched; twelve Workbench partitions on two disks (%d files); a damaged Mac Boot and a package that is '
-            'not set up refused' % (n, files, few, ', '.join(map(str, three)), many))
+            'the boot partition first, two of them booted alone, a fourth disk untouched; twelve Workbench partitions on two disks (%d files); a damaged Mac Boot and a CD without a '
+            'system for the installer refused' % (n, files, few, ', '.join(map(str, three)), many))
 
 
 def wait_screen(args, q, d, name, timeout, settle=60, limit=0.01, ks_dir=REF_KS):

@@ -2,7 +2,7 @@
 "Installer", Partitions and Sizes) and the drive's image from the Mac part and the partitions' volumes. aosmac.py and mkdisk.py build with it, the
 window aosmac68k shows and sets sizes with it.
 
-The first partition starts at the first whole MB after the Mac part, each is a whole number of MB, all lie below 4 GB (FFS of Kickstart 3.1
+The first partition starts at the first whole MB after the Mac part, each is a whole number of MB, all lie below 4 GB (the FFS in Kickstart
 has 32-bit byte offsets). MB: 1,048,576 bytes, 2048 blocks."""
 import os, struct, sys
 

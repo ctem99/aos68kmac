@@ -20,20 +20,20 @@ RTB_FROM = 'Aminet util/boot/skick346.lha'
 CRYPTED = b'AMIROMTYPE1'
 SIZES = (0x40000, 0x80000, 0x100000)
 NAME_MAX = 30                                      # a file name on an OFS or FFS volume
-# sha256: (Kickstart, version, machines, the name in DEVS:Kickstarts). The dumps marked as verified in the ROM collection
+# sha256: (version, machines, the name in DEVS:Kickstarts). The dumps marked as verified in the ROM collection
 # (TOSEC's [!]); the ones without the mark are the contents of the encrypted Amiga Forever files, which the guide gives the same names
 KNOWN = {
-    '87cddb1f499e32758de20145e73031a84bab299e3f6e5c8487e76d02b2ee9d16': ('1.2', '33.180', 'A500/A1000/A2000', 'kick33180.A500'),
-    'ee05862d8102a08436ac4056da7d549db31625c7d47b24dfb7b3c9a5c113ca53': ('1.3', '34.005', 'A500/A1000/A2000/CDTV', 'kick34005.A500'),
-    '77e887932c8dc94782bbaebe3bc4e7e9f4dac318195db9709a695723a894072d': ('1.2', '33.180', 'Amiga Forever, 512 KB', 'kick33180.A500'),
-    'fafb349f6137eaac97aa54cef2251247d1770b8da90b41266682cf6a82fbe3ec': ('1.3', '34.005', 'Amiga Forever', 'kick34005.A500'),
-    '36fd3939d9703670f5ddf122cc64a55f65ec530fbc874192ca241ed3ad9d0ded': ('1.3', '34.005', 'Amiga Forever, 512 KB', 'kick34005.A500'),
-    'd0b70e8a1772614b897f92c33cb299bed3fc8e3de488fc12f67f97fc2486eb79': ('2.04', '37.175', 'A500+', 'kick37175.A500'),
-    '293beea59d7de4caab3e07223d66e844ad5268eb06a04f405b523a0a1543d64c': ('3.0', '39.106', 'A1200', 'kick39106.A1200'),
-    '8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee': ('3.1', '40.063', 'A500/A600/A2000', 'kick40063.A600'),
-    '6d43840d4099a74170ea0f0425b6257c3891ebcaa39c4d1840075a9ab22b5707': ('3.1', '40.068', 'A1200', 'kick40068.A1200'),
-    '71236ed62c85394a3ad7d0d8d65405bac7a10083e06ba6b82120dacc7a00fe9a': ('3.1', '40.068', 'A4000', 'kick40068.A4000'),
-    'a591a46f69d02875e4ff6e8efe8c7e90b63e3ca41ca7cf5715bf7b3b9a25e241': ('3.1', '40.068', 'A4000, Amiga Forever', 'kick40068.A4000'),
+    '87cddb1f499e32758de20145e73031a84bab299e3f6e5c8487e76d02b2ee9d16': ('33.180', 'A500/A1000/A2000', 'kick33180.A500'),
+    'ee05862d8102a08436ac4056da7d549db31625c7d47b24dfb7b3c9a5c113ca53': ('34.005', 'A500/A1000/A2000/CDTV', 'kick34005.A500'),
+    '77e887932c8dc94782bbaebe3bc4e7e9f4dac318195db9709a695723a894072d': ('33.180', 'Amiga Forever, 512 KB', 'kick33180.A500'),
+    'fafb349f6137eaac97aa54cef2251247d1770b8da90b41266682cf6a82fbe3ec': ('34.005', 'Amiga Forever', 'kick34005.A500'),
+    '36fd3939d9703670f5ddf122cc64a55f65ec530fbc874192ca241ed3ad9d0ded': ('34.005', 'Amiga Forever, 512 KB', 'kick34005.A500'),
+    'd0b70e8a1772614b897f92c33cb299bed3fc8e3de488fc12f67f97fc2486eb79': ('37.175', 'A500+', 'kick37175.A500'),
+    '293beea59d7de4caab3e07223d66e844ad5268eb06a04f405b523a0a1543d64c': ('39.106', 'A1200', 'kick39106.A1200'),
+    '8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee': ('40.063', 'A500/A600/A2000', 'kick40063.A600'),
+    '6d43840d4099a74170ea0f0425b6257c3891ebcaa39c4d1840075a9ab22b5707': ('40.068', 'A1200', 'kick40068.A1200'),
+    '71236ed62c85394a3ad7d0d8d65405bac7a10083e06ba6b82120dacc7a00fe9a': ('40.068', 'A4000', 'kick40068.A4000'),
+    'a591a46f69d02875e4ff6e8efe8c7e90b63e3ca41ca7cf5715bf7b3b9a25e241': ('40.068', 'A4000, Amiga Forever', 'kick40068.A4000'),
 }
 # the first long of the .RTB file for each name
 RTB_SUM = {'kick33180.A500': 0x56F2E2A6, 'kick34005.A500': 0x15267DB3, 'kick37175.A500': 0x000B927C, 'kick39106.A1200': 0x8B56E930,
@@ -45,7 +45,7 @@ def sha(data):
 
 
 def named(entry):
-    return 'Kickstart %s %s (%s)' % entry[:3]
+    return 'Kickstart %s (%s)' % entry[:2]
 
 
 def is_rom(d):
@@ -55,33 +55,29 @@ def is_rom(d):
 
 def rom_text(d):
     """a ROM image that is not in KNOWN, by its header (version and revision at byte 12)"""
-    return 'a ROM image of version %d.%d, %d KB' % (struct.unpack_from('>HH', d, 12) + (len(d) >> 10,))
+    return 'a ROM image of version %d.%d, %d KB' % (version(d) + (len(d) >> 10,))
 
 
 # ---- the Kickstart an image starts from
-def takes(taken):
-    """the Kickstarts of taken (keys of KNOWN), in words"""
-    return ', '.join(named(KNOWN[k]) for k in taken)
-
-
-def base(path, taken, aros=False):
-    """(data, name) of the Kickstart at path, refused unless its sha256 is one of taken (keys of KNOWN); aros: the
+def base(path, aros=False):
+    """(data, name) of the Kickstart at path, refused unless the cartridge has its write tables (tests/kssites.py TABLES, by sha256); aros: the
     AROS ROM is what the image has without a --kickstart"""
+    if os.path.join(HERE, 'tests') not in sys.path: sys.path.insert(1, os.path.join(HERE, 'tests'))
+    import kssites
     d = read(path, 'Kickstart')
     got = sha(d)
-    if got in taken: return d, named(KNOWN[got])
-    if len(taken) == 1:
-        want = '%s, 512 KB, sha256 %s, is taken' % (named(KNOWN[taken[0]]), taken[0])
-    else:
-        want = '%s are taken' % takes(taken)
+    if got in kssites.TABLES: return d, named(KNOWN[got])
     if d[0x18:0x20] == b'AROS ROM' and len(d) >= 0x20:
-        why = 'the AROS ROM %d.%d%s' % (struct.unpack_from('>HH', d, 12) + (', taken when --kickstart is left out' if aros else '',))
-    elif d.startswith(CRYPTED): why = 'an encrypted ROM file (AMIROMTYPE1)'
-    elif got in KNOWN: why = named(KNOWN[got])
-    elif len(d) in SIZES and sha(swapped(d)) in taken: why = '%s with the bytes of each word swapped' % named(KNOWN[sha(swapped(d))])
-    elif is_rom(d): why = rom_text(d)
-    else: why = 'not a Kickstart image, %d bytes' % len(d)
-    raise Refused('Not accepted: %s (%s, sha256 %s; %s)' % (path, why, got, want))
+        raise Refused('Not accepted: %s (the AROS ROM %d.%d%s)' % ((path,) + version(d) + (': it is taken when --kickstart is left out' if aros else '',)))
+    if d.startswith(CRYPTED): raise Refused('Not accepted: %s (an encrypted ROM file, AMIROMTYPE1)' % path)
+    if len(d) in SIZES and is_rom(swapped(d)): raise Refused('Not accepted: %s (a ROM image with the bytes of each word swapped, version %d.%d)' % ((path,) + version(swapped(d))))
+    if not is_rom(d): raise Refused('Not accepted: %s (not a Kickstart image, %d bytes, sha256 %s)' % (path, len(d), got))
+    raise Refused('Not accepted: %s (%s, sha256 %s: the cartridge has no write tables for it)' % (path, named(KNOWN[got]) if got in KNOWN else rom_text(d), got))
+
+
+def version(d):
+    """(version, revision) in the header of a ROM image, bytes 12 to 15"""
+    return struct.unpack_from('>HH', d, 12)
 
 
 def swapped(d):
@@ -151,9 +147,9 @@ def collect(paths, unknown=False):
     names, used, taken = {}, set(), []
     for p, d, plain in roms:
         entry = KNOWN.get(sha(plain))
-        total = RTB_SUM[entry[3]] if entry else struct.unpack_from('>I', plain, len(plain) - 24)[0]
+        total = RTB_SUM[entry[2]] if entry else struct.unpack_from('>I', plain, len(plain) - 24)[0]
         rtb = next((i for i, r in enumerate(rtbs) if struct.unpack_from('>I', r[1])[0] == total), None)
-        name = entry[3] if entry else amiga_name(rtbs[rtb][0][:-4] if rtb is not None else p)
+        name = entry[2] if entry else amiga_name(rtbs[rtb][0][:-4] if rtb is not None else p)
         text = named(entry) if entry else 'not known: %s, sha256 %s' % (rom_text(plain), sha(plain)[:16])
         if not entry and not unknown: items.append(Item(p, text + '; not copied')); continue
         if name.lower() in names:

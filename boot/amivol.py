@@ -126,11 +126,11 @@ class Volume:
         except (FSError, IOError) as e:
             raise VolError('Not written: %s (%s)' % (path, _err(e)))
 
-    def delete(self, path):
-        """xdftool delete <path>: True when it was deleted, False when it could not be (missing)"""
+    def delete(self, path, all=False):
+        """xdftool delete <path> [all]: True when it was deleted, False when it could not be (missing); all: a drawer with what is in it"""
         self._as_opened()
         try:
-            self.vol.delete(FSString(path))
+            self.vol.delete(FSString(path), all=all)
             return True
         except FSError:
             return False
@@ -181,6 +181,11 @@ class Volume:
                 elif e.is_file(): out.append(n)
         walk(self.vol.get_root_dir(), '')
         return out
+
+    def names(self, drawer=''):
+        """the names of the files and drawers in a drawer, by default the root; none when there is no such drawer"""
+        d = self._node(drawer) if drawer else self.vol.get_root_dir()
+        return [e.name.get_unicode_name() for e in d.get_entries()] if d is not None and (not drawer or d.is_dir()) else []
 
     def links(self):
         """the paths of its hard and soft links, which repack does not copy"""
