@@ -4,4 +4,28 @@ package X/XTremeRacing_v1.1_AGA_0164.lha
 slave XTremeRacingAGA/XTremeRacingAGA.slave
 quit kp_multiply
 ---
-wait 3
+wait 6
+mark title 60
+joy fire 300
+wait 6
+mark menu 16
+joy fire 300                                           # Main Options, 1 Player Game, Cup Race, Tortoise Cup, Three Wheeler
+wait 5
+joy fire 300
+wait 5
+joy fire 300
+wait 5
+joy fire 300
+wait 5
+joy fire 300
+wait 7
+mark track 60
+joy fire 300
+wait 12
+mark play 30                                           # the grid, the lights
+joy up 3000
+moved drive 5
+joy up+left 500
+joy up 1500
+moved turn 5
+measure play 10
