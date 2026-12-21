@@ -1,0 +1,27 @@
+title Dark Seed CD32 (Cyberdreams 1994)
+batch 5
+package D/DarkSeed_v1.03_CD32.lha
+slave DarkSeedCD32/DarkSeedCD32.slave
+kickstart kick40068.A1200
+quit kp_multiply
+---
+until 90 colours 14                                    # the CD32 slave starts on Kickstart 3.1 (the ReadMe's 1.3 is the disk one's)
+wait 1
+mark title 9
+joy fire 300                                           # the film
+wait 6
+joy fire 300
+wait 6
+joy fire 300
+until 60 colours 14
+wait 6
+mark play 14
+joy down+right 1000                                    # the pointer
+joy fire 300
+wait 4
+moved walked 1
+joy right 1500
+joy fire 300
+wait 5
+moved on 1
+measure play 10

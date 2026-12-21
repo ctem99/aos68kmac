@@ -102,7 +102,8 @@ def kickstart(name, d):
 
 
 SKICK = os.environ.get('SKICK', '/Volumes/osport/resources/os/install/amigaos/AmigaOS-4.1-FE/Pegasos2InstallCD-53.54/_Dedump/lha_skick346/Kickstarts')
-KICK = {'kick40068.A1200': (os.path.join(R.BOOT, 'cart', 'ks.rom'), os.path.join(SKICK, 'kick40068.A1200.RTB'))}
+KICK = {'kick40068.A1200': (os.path.join(R.BOOT, 'cart', 'ks.rom'), os.path.join(SKICK, 'kick40068.A1200.RTB')),
+        'kick34005.A500': (DUMPS + '/Kick13/Kickstart v1.3 r34.005 (1987-12)(Commodore)(A500-A1000-A2000-CDTV)[!].rom', os.path.join(SKICK, 'kick34005.A500.RTB'))}
 
 
 class Run:
@@ -177,6 +178,10 @@ class Run:
     def do_key(self, a):
         k, _, ms = a.partition(' ')
         ms = int(ms or 200)
+        # qemu waits MS after every press and every release of a sendkey (ui/input-legacy.c qmp_send_key) and queues what
+        # comes in that time: keys sent faster than that arrive later and later (an "until" with fire, 10 s into the level)
+        time.sleep(max(0, getattr(self, 'keys_end', 0) - time.time()))
+        self.keys_end = time.time() + 2 * (k.count('-') + 1) * ms / 1000
         self.q.sendkey(k, ms)
         time.sleep(ms / 1000 + 0.15)
 
