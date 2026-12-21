@@ -49,7 +49,7 @@ extern volatile u8 icr_taken_a, icr_taken_b;
 extern volatile u8 mouse_x, mouse_y, mouse_left, mouse_right;
 extern volatile u32 adb_keys_c, adb_mouse_c, adb_sr_c, adb_replies_c, adb_btn_c;
 extern volatile u8 adb_last_status, adb_last_state;
-int key_pop(void);
+int key_pop(void); extern volatile u8 kq_head, kq_tail;
 void adb_init(void);
 void adb_tick(void);
 
@@ -1141,8 +1141,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * a slow program (Alien Breed II, at IPL 3 nearly all the time) the QuitKey never reached WHDLoad */
 		/* A program under WHDLoad that takes SP out of CIA-A's mask (Super Stardust) gets the key all the same: WHDLoad's handler
 		 * sets it again at every interrupt ("move.b #$88,$BFED01"), here with the key it is entered for */
-		int whd = vbr_virt0 && whd_keys;
-		if (++key_ticks >= 8 && ((mask_a & 0x08) || whd) && !(pend_a & 0x08) && (!whd || !(key_ticks & 127) ||
+		int whd;
+		if (++key_ticks >= 8 && kq_head != kq_tail && ((whd = vbr_virt0 && whd_keys) || (mask_a & 0x08)) && !(pend_a & 0x08) && (!whd || !(key_ticks & 127) ||
 		    (ipl < 3 && (intena & 0x4000) && ((intreq | 8) & intena & 0x3fff) >> (ipl < 2 ? 3 : 4)))) {
 			int k = key_pop();
 			if (k >= 0) {

@@ -72,7 +72,7 @@ static const u8 adb2ami[128] = {
 /* ---- Amiga-side state, read by vecs_service() every tick ---- */
 #define KQ 64
 static u8 kq[KQ];
-static volatile u8 kq_head, kq_tail;
+volatile u8 kq_head, kq_tail;              /* a key waits: not the same (vecs.c, before it asks key_pop) */
 /* key queue (adb_sr_int and the tick both run at IPL 6: no interleaving). A break code is never
  * dropped: a lost key-up leaves the key down on the Amiga side, where input.device repeats it.
  * With the queue full a make code is dropped, and a break code takes the place of the newest
