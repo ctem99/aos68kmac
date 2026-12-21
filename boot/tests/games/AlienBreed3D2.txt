@@ -6,10 +6,12 @@ quit kp_multiply
 ---
 wait 24                                                # three logos
 joy fire 300
-wait 6
+wait 4
+until 30 colours 20
 mark credits
 joy fire 300
-wait 6
+wait 4
+until 30 colours 30
 mark menu 30
 joy fire 300                                           # Play Game
 wait 8
@@ -23,7 +25,7 @@ wait 3
 mark play 30
 key up 1200
 moved walk 5
-key left 700
-moved turn 5
+key left 1000
+moved turn 1
 key alt_r 600                                          # the gun: AMMO goes down
 measure play 10

@@ -10,7 +10,8 @@ mark intro                                             # the torn page: its disp
 wait 9
 until 60 colours 20                                    # Liquid Dezign
 key spc
-wait 7
+wait 5
+until 20 colours 20
 mark credits 16
 key ret
 wait 6

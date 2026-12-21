@@ -232,8 +232,8 @@ table", at address 0 as on a 68000.
     $18), not at DDFSTRT: a start off the grid shows the pixels at the next place of the scroll value (Banshee's 256
     pixels from DDFSTRT $48). Test ham phase 6.
   - The display registers keep what the list wrote last until the CPU writes them, so a list that sets its display up
-    below the picture has it at the top of the next frame (Slam Tilt's intro); not BPLCON3 nor BPLCON0's ERSY and LACE.
-    Test ham phase 7.
+    below the picture has it at the top of the next frame (Slam Tilt's intro); not BPLCON3 nor BPLCON0's ERSY and LACE,
+    and nothing from a list read with the copper's DMA off, which need not be one (Agony, Zool 2). Tests ham phase 7, whdload.
   - FMODE's sprite width and SSCAN2 hold from the line of the copper's move on, not for the frame (XTreme Racing, Brian the
     Lion: 64 pixel sprites over a panel with 16). A sprite pointer moved behind its sprite's slots of the line (SPR_LATE)
     counts for the next line (Brian the Lion). Test sprites phase 4.

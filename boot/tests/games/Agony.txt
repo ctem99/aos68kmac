@@ -3,7 +3,7 @@ batch 2
 package A/Agony_v2.1_0960.lha
 slave Agony/Agony.slave
 ---
-wait 6
+until 40 colours 10
 mark logo 8                                            # Psygnosis
 until 90 log bplcon0 6200 diw 2071/42d1                 # the burning tree
 wait 10

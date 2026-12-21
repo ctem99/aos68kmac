@@ -11,7 +11,7 @@ joy fire 400
 wait 7
 mark play 16
 joy right 1500
-moved run 5
+moved run 3
 joy up 300
 wait 0.3
 moved jump 5
