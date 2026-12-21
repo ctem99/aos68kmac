@@ -1,0 +1,154 @@
+"""hosttool.py: what the host's two image tools share: mkcd.py (the install CD) and ../aosmac/aosmac.py (the disk image). Their
+window, ../aosmac/aosmac68k.py, calls the same functions, so a file is taken, refused and named by one piece of code.
+Standard library only; a volume image is opened through amivol.py (amitools) where a function needs one."""
+import os, re, shutil, signal, struct, subprocess, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.join(os.path.dirname(HERE), 'aosmac'))          # lzh.py, the LhA reader
+B = 512
+HUNK_HEADER = b'\x00\x00\x03\xf3'
+ICON_MAGIC = b'\xe3\x10'
+CC = 'm68k-elf-gcc'                                # the Makefile's compiler
+
+
+class Refused(Exception):
+    """a file missing or not accepted, a step not done: the text is the message (LANGUAGE.md LR-06)"""
+
+
+def read(path, what):
+    try:
+        with open(path, 'rb') as f: return f.read()
+    except OSError as e:
+        raise Refused('Not read: %s (%s: %s)' % (path, what, e.strerror))
+
+
+def version(data):
+    """(major, minor) of a $VER string or a RomTag id string ("name 40.42 (18.2.94)"), else None"""
+    m = re.search(rb'\$VER: \S+ (\d+)\.(\d+)', data) or re.search(rb'[\w.]+ (\d+)\.(\d+) \(\d+\.\d+\.\d+\)', data)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+# ---- volume images
+def volume_kind(path):
+    """the DosType of the volume image at path, refused unless OFS or FFS (DOS\\0 to DOS\\7)"""
+    try:
+        size = os.path.getsize(path)
+        with open(path, 'rb') as f: head = f.read(B)
+    except OSError as e:
+        raise Refused('Not read: %s (%s)' % (path, e.strerror))
+    if size % B or size < 4 * B:
+        raise Refused('Not accepted: %s (%d bytes, not whole 512-byte blocks of a volume)' % (path, size))
+    if head[:4] == b'RDSK':
+        raise Refused('Not accepted: %s (a hard disk image with a Rigid Disk Block; a volume image, one partition, '
+                      'is taken)' % path)
+    if head[:3] != b'DOS' or head[3] > 7:
+        t = ('DosType %s\\%d' % (head[:3].decode('latin-1'), head[3]) if head[:3].isalpha()
+             else 'no DosType: its first long is $%08X' % struct.unpack_from('>I', head)[0])
+        raise Refused('Not accepted: %s (%s; an FFS or OFS volume, DOS\\0 to DOS\\7, is taken)' % (path, t))
+    return 'FFS' if head[3] & 1 else 'OFS'
+
+
+# ---- Picasso96 2.0
+P96_RTG_MAJOR = 40          # rtg.library 40.3945 of Picasso96 2.0 (resources' Picasso96-2.0/_SOURCE.md)
+
+
+def p96_files(path, names):
+    """{name: data} of names (paths in the Picasso96Install drawer) from the archive or drawer at path; names
+    are matched without regard to case, as AmigaDOS does"""
+    entries = {}
+    if os.path.isdir(path):
+        for top, dirs, files in os.walk(path):
+            dirs.sort()
+            for f in sorted(files):
+                full = os.path.join(top, f)
+                entries[os.path.relpath(full, path).replace(os.sep, '/')] = full
+        load = lambda key: read(entries[key], 'Picasso96 2.0')
+    else:
+        data = read(path, 'Picasso96 2.0')
+        if len(data) < 22 or data[2:4] != b'-l' or data[6:7] != b'-':
+            raise Refused('Not accepted: %s (not an LhA archive nor a drawer; Picasso96 2.0 is taken as its Aminet '
+                          'archive or a drawer of its files)' % path)
+        import lzh
+        try:
+            got = lzh.files(data, os.path.basename(path))
+        except lzh.LzhError as e:
+            raise Refused(str(e))
+        entries = dict((k, k) for k in got)
+        load = lambda key: got[key]
+    low = {}
+    for k in entries: low.setdefault(k.lower(), k)
+    # the drawer the files lie in: the shortest prefix before Libs/Picasso96/rtg.library
+    anchor = names[0].lower()
+    tops = sorted((k[:len(k) - len(anchor)] for k in low if k == anchor or k.endswith('/' + anchor)), key=len)
+    top = tops[0] if tops else ''
+    out = {}
+    for n in names:
+        k = low.get((top + n).lower())
+        if k is None:
+            raise Refused('Not found: %s in %s (Picasso96 2.0: its Picasso96Install drawer has it)' % (n, path))
+        out[n] = load(k)
+        d = out[n]
+        if n.endswith('.info'):
+            if d[:2] != ICON_MAGIC: raise Refused('Not accepted: %s in %s (not a Workbench icon)' % (n, path))
+        elif d[:4] != HUNK_HEADER:
+            raise Refused('Not accepted: %s in %s (not an AmigaDOS load file)' % (n, path))
+        if n.endswith('/rtg.library'):
+            v = version(d)
+            if not v or v[0] != P96_RTG_MAJOR:
+                raise Refused('Not accepted: %s in %s (rtg.library %s; Picasso96 2.0 has rtg.library %d)'
+                              % (n, path, '%d.%d' % v if v else 'without a version string', P96_RTG_MAJOR))
+    return out
+
+
+# ---- files the tools write
+def room(path, need):
+    """refuses when the drive of path (a file that is to be written) has less than need bytes free"""
+    d = os.path.dirname(os.path.abspath(path))
+    free = shutil.disk_usage(d).free
+    if free < need: raise Refused('Not written: %s (%.0f MB needed, %.0f MB free)' % (path, need / (1 << 20), free / (1 << 20)))
+    return free
+
+
+def not_an_input(path, inputs):
+    """refuses a file to be written that is one of the files read"""
+    for p in inputs:
+        if p and os.path.exists(path) and os.path.exists(p) and os.path.samefile(path, p):
+            raise Refused('Not written: %s (it is one of the files the image is made from)' % path)
+
+
+def in_drawer(to, name):
+    """the file that --to names: a drawer gets name"""
+    if os.path.isdir(to): return os.path.abspath(os.path.join(to, name))
+    if not os.path.isdir(os.path.dirname(os.path.abspath(to))):
+        raise Refused('Not found: %s (the drawer of the image --to names)' % os.path.dirname(os.path.abspath(to)))
+    return os.path.abspath(to)
+
+
+# ---- the compiled parts
+def make_parts(target, build):
+    """"make RELEASE=1 <target>", which compiles what is missing or older than its sources, when build is the release build's
+    drawer and the compiler is there; else the parts are taken as they are"""
+    if not os.path.isfile(os.path.join(HERE, 'Makefile')) or os.path.realpath(build) != os.path.realpath(os.path.join(HERE, 'out', 'release')): return
+    if not (shutil.which(CC) and shutil.which('make')):
+        print('Compiled parts: %s as they are (no %s)' % (build, CC if shutil.which('make') else 'make'), flush=True)
+        return
+    print('Compiled parts: make RELEASE=1 %s' % target, flush=True)
+    r = subprocess.run(['make', '-s', '-C', HERE, '-j%d' % (os.cpu_count() or 1), 'RELEASE=1', target], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+    if r.returncode: raise Refused('Not made: the compiled parts (make RELEASE=1 %s, exit %d: %s)' % (target, r.returncode, r.stdout.strip()[-800:]))
+
+
+# ---- a tool's run
+def run(work):
+    """work() as a command: its exit status; a refusal is one line on the error output and status 1. SIGTERM, which the window sends to end
+    a build, unwinds the run, so that every temporary file goes (the default action would leave them)"""
+    def end(sig, frame):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise SystemExit(128 + sig)
+    signal.signal(signal.SIGTERM, end)
+    try:
+        return work()
+    except Refused as e:
+        sys.stdout.flush()
+        print(str(e), file=sys.stderr)
+        return 1
