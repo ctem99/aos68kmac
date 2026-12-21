@@ -158,7 +158,7 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
           -Wno-return-type -Wno-implicit-function-declaration -Wno-missing-braces
 
 # cart.bin: -Os for the code that runs once or seldom (crash records, the RomTag patch, the RTC, the
-# ADF files, the save states, the menu module's loader), so the cartridge fits below $F4DC00 (cart/link.ld)
+# ADF files, trackdisk.device's commands (the MFM coder is mfm.c), the save states, the menu module's loader), so the cartridge fits below $F4DC00 (cart/link.ld)
 # cart.bin holds nothing of the ROM: what the cartridge takes from it (the Kickstart write sites of vecs.c patch_plain and
 # ks_aline, where topaz 8 lies for the status overlay) is made by mkimage.py at image time (rom_data: tests/kssites.py,
 # fontgen.py), the same with any ROM (tests/romfree.py)
@@ -168,7 +168,8 @@ CARTOBJ = cart.o vecs.o chip.o sprite.o paula.o scsi.o adb.o vbr.o sav.o m68k.o 
 $(O)/vecs.o: CF = $(CHIPFLAGS)
 $(O)/chip.o: CF = $(CHIPFLAGS)
 $(O)/crash.o $(O)/romdev.o $(O)/battclock.o $(O)/fd_adf.o $(O)/sav.o $(O)/vbr.o: CF = -Os
-$(O)/romtags.o $(O)/selftest.o $(O)/fd_drive.o $(O)/fd_td.o: CF = $(DEVFLAGS)
+$(O)/romtags.o $(O)/selftest.o $(O)/fd_drive.o: CF = $(DEVFLAGS)
+$(O)/fd_td.o: CF = $(DEVFLAGS) -Os
 $(O)/bm_stub.o: CF = $(CHIPFLAGS) $(BMFLAGS) -Os
 $(O)/bootlog.o: CF = -fomit-frame-pointer
 $(O)/%.o: cart/%.c $(O)/%.o.cmd | $(O)
@@ -332,23 +333,14 @@ single: $(SINGLE)
 $(SINGLE): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ "$(AMIGA_PART)" $(MODS) --hwtest $(HWT) $(KSEXTARG)
 
-# Install CD (mkcd.py, docs/install.md "Install CD"): the boot pieces of this build, Workbench 3.1 from the six ADFs in
-# CD_ADFS, OS 3.9, ClassicWB ADVSP and ClassicWB OS 3.9 from the volume images CD_OS39_RETAIL, CD_ADVSP and CD_OS39 when
-# given; $(O)/Install.iso, with RELEASE=1 the trace scan up to the first system that is not Workbench 3.1. CD_WB31_PRE: the
-# pre-install image of tools/wb31_hdf_prep.py (default: analysis/evidence/wb31_hdf_install/)
+# Install CD (mkcd.py, docs/install.md "Install CD"): the boot pieces of this build and the volume images of CD_ARGS, each as
+# --hdf <volume image> ["<name>"]; $(O)/Install.iso, with RELEASE=1 the trace scan up to the first system.
 VENVPY   ?= /Volumes/osport/common/venv$(if $(filter arm64,$(shell uname -m)),-arm64)/bin/python
-CD_ADFS  ?=
-CD_OS39_RETAIL ?=
-CD_ADVSP ?=
-CD_OS39  ?=
-CD_WB31_PRE ?=
-comma := ,
-CD_SYSTEMS = wb31$(if $(CD_OS39_RETAIL),$(comma)os39retail)$(if $(CD_ADVSP),$(comma)advsp)$(if $(CD_OS39),$(comma)os39)
+CD_ARGS  ?=
 cd: all cdparts
-	$(VENVPY) -I mkcd.py --build $(O) --out $(O)/Install.iso --adfs "$(CD_ADFS)" --systems $(CD_SYSTEMS) \
-	  $(if $(CD_OS39_RETAIL),--os39retail "$(CD_OS39_RETAIL)") $(if $(CD_ADVSP),--advsp "$(CD_ADVSP)") $(if $(CD_OS39),--os39 "$(CD_OS39)") \
-	  $(if $(CD_WB31_PRE),--wb31-pre "$(CD_WB31_PRE)") $(if $(filter 1,$(RELEASE)),--scan)
+	$(VENVPY) -I mkcd.py --build $(O) --out $(O)/Install.iso $(CD_ARGS) $(if $(filter 1,$(RELEASE)),--scan)
 .PHONY: cd
+
 # the compiled parts of the install CD, made from no ROM: "make RELEASE=1 cdparts", which mkcd.py --make-parts runs
 cdparts: parts toolboxfs installer extras macchipset net cd32 hwprobe macmidi
 .PHONY: cdparts

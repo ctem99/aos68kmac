@@ -64,7 +64,8 @@ int aga_setcol(u32 *pal, u32 n, u16 v, u16 bplcon3, u16 bplcon2);
 extern u8 spr_arm;                  /* sprites armed by CPU writes (chip.c custom_write) */
 extern u16 spr_clx;                 /* collisions of the frame being rendered (CLXDAT bits) */
 extern u16 *spr_sv;                 /* the sprites' line, in exec memory (vecs.c rnd_alloc) */
-void spr_frame(const u16 *r, int wb, int dbl);
+void spr_frame(const u16 *r);
+void spr_fmode(u16 f);
 void spr_move(u16 reg, u16 v);
 #define SPR_NP 31                        /* sprite.c: entries of a line, the 8 sprites and pieces */
 #define SPR_ENT (SPR_NP * 9 + 256)       /* longs of the entries and of the lines kept for CLXDAT behind them */
@@ -100,6 +101,7 @@ extern u8 paula_busy_tick;
 void paula_render(s16 *l, s16 *r, int n);        /* add n samples at 22254.5 Hz (l = 0: advance only) */
 extern u8 paula_mixer, paula_level;          /* paula_level: autocfg.h PAULA_* */
 void paula_filter(s16 *l, s16 *r, int n);        /* Maximum: the Amiga's output filters */
+void ir_show(void); extern u16 blit_t2; extern u8 blit_new, blit_ipl; extern u32 blit_pc;         /* chip.c blit_start: the last blit's end, for its interrupt (vecs.c irq_due) */
 u16  vecs_t2(void);                              /* vecs.c: VIA1 T2 now (783360 Hz down-counter) */
 extern u32 aud_irqs_c, paula_under_c;
 
@@ -162,6 +164,8 @@ extern u32 mbit_self;                            /* chip.c: M bit self-check at 
 void crash_super(void (*fn)(void));              /* crash.c: fn in supervisor mode at IPL 7 (exec Supervisor) */
 struct rpt_ent;
 extern u8 vbr_virt0; extern u32 whd_keys;         /* vbr.c: a program runs on the virtual VBR 0 (WHDLoad); its key handler */
+extern u32 vbr_res_a;                            /* vbr.c: the program's unused vectors still to clear (vbr_res_clear) */
+void vbr_res_clear(void);
 extern volatile u32 *vbr_os;
 int vbr_whd_enter(u32 anchor);                   /* vbr.c: WHDLoad's MOVEC VBR rerouted, VBR 0 virtual */
 void rec_take(int on, u32 anchor);               /* vbr.c: program records at the takeover (1) and the return (0) */

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check_agatest.py ppm phase mode: compare a qemu screendump (PPM, 640x480) of bench/agatest phase 1-5
+"""check_agatest.py ppm phase mode: compare a qemu screendump (PPM, 640x480) of bench/agatest phase 1-8
 with the expected colours of every display pixel (lores 320x256 shown 2x wide, 256 -> 480 lines).
 mode 'exact', or 'rgb332' for the HAM phases (2, 4) in the 8-bit Mac mode, where the cartridge maps
 24-bit colours to its RGB332 CLUT. Prints the mismatch count and the first examples."""
@@ -7,6 +7,8 @@ import sys
 def rd(p):
     b = open(p, 'rb').read(); parts = b.split(b'\n', 3); w, h = map(int, parts[1].split()); return w, h, parts[3]
 p, ph, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+if ph == 7: ph = 1     # phase 1's picture, its display registers set below the picture for the frame after
+if ph == 8: ph = 5     # phase 5's picture, its fetch from the hard start $18 on because its DDFSTOP is never met
 w, h, d = rd(p)
 def pal(i): return (i, 255 - i, ((i << 4) | (i >> 4)) & 255)
 def half(c): return tuple(v >> 1 for v in c)
@@ -15,6 +17,10 @@ def q(c):
     r, g, b = c; return ((r >> 5) * 255 // 7, (g >> 5) * 255 // 7, (b >> 6) * 85)
 def pixel(ph, x, y):
     if ph == 5: return (pixel(1, x - 20, y) & 0x55) | (pixel(1, x, y) & 0xAA)     # PF1H 20: the odd-numbered planes; PF2H 0
+    # phase 6: a unit fetched from DDFSTRT $48 on is whole half a unit (32 pixels) after that of $38, whose first pixel is at the window position
+    # -64 (DIWSTRT H $81): it goes to the shifters where the position counted from there is the scroll (WinUAE drawing.cpp delayoffset, Minimig
+    # denise_bitplanes.v extra_delay), 40 and 56: 24 and 8 of its pixels lie left of the window
+    if ph == 6: return (pixel(1, x - 64 + 24, y) & 0x55) | (pixel(1, x - 64 + 8, y) & 0xAA)
     band = 2 if y < 85 else 3 if y < 170 else 0
     if ph == 1: return (y >> 4) * 16 + x // 20
     if ph == 2: return ((x // 5) << 2) | band
@@ -22,18 +28,22 @@ def pixel(ph, x, y):
     return (band << 4) | (x // 20)
 def spr(x, y):
     # position 229 = window position 100, shown one lores pixel right of it (HRM "Horizontal Position"; cart/sprite.c)
-    if ph in (1, 2, 5) and 64 <= y < 96 and 101 <= x < 165:
+    if ph in (1, 2, 5, 6) and 64 <= y < 96 and 101 <= x < 165:
         return pal(0xE0 + (1, 2, 3, 1)[(x - 101) // 16])
     return None
 bad = []; n = 0
 for y in range(256):
     Y = ((2 * y + 1) * 480) // 512
     c = pal(0)
-    for x in range(320):
-        v = pixel(ph, x, y)
-        if ph == 5 and x < 20:
+    for sx in range(320):
+        x = sx + 32 if ph == 6 else sx     # phase 6: the 256 pixels of the window are centred on the screen
+        side = ph == 6 and not 64 <= x < 320
+        if ph == 5 and x < 20 or side and y >= 128:     # phase 6: BPLAM and the border are not its subject
             continue
-        if ph in (1, 5):
+        v = 0 if side else pixel(ph, x, y)
+        if side:
+            e = pal(0)
+        elif ph in (1, 5, 6):
             e = pal(v ^ 15 if y >= 128 else v)
         elif ph == 3:
             e = pal(v) if v < 32 else half(pal(v - 32))
@@ -53,10 +63,10 @@ for y in range(256):
             elif k == 2: c = (dd * 17, g, b)
             else: c = (r, dd * 17, b)
             e = c
-        s = spr(x, y)
+        s = None if side else spr(x, y)
         if s: e = s
         e = q(e)
-        for X in (2 * x, 2 * x + 1):
+        for X in (2 * sx, 2 * sx + 1):
             o = (Y * w + X) * 3
             got = tuple(d[o:o + 3])
             n += 1

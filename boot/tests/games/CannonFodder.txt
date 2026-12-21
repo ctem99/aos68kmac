@@ -5,7 +5,7 @@ slave CannonFodder/CannonFodder.Slave
 quit delete
 ---
 # a mouse game: left moves the squad, right fires; the joystick layer has no part
-wait 8
+until 60 colours 20
 mark title 16
 button left                                            # Boot Hill
 wait 6

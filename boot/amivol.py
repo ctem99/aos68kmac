@@ -126,11 +126,11 @@ class Volume:
         except (FSError, IOError) as e:
             raise VolError('Not written: %s (%s)' % (path, _err(e)))
 
-    def delete(self, path):
-        """xdftool delete <path>: True when it was deleted, False when it could not be (missing)"""
+    def delete(self, path, all=False):
+        """xdftool delete <path> [all]: True when it was deleted, False when it could not be (missing); all: a drawer with what is in it"""
         self._as_opened()
         try:
-            self.vol.delete(FSString(path))
+            self.vol.delete(FSString(path), all=all)
             return True
         except FSError:
             return False
@@ -182,6 +182,22 @@ class Volume:
         walk(self.vol.get_root_dir(), '')
         return out
 
+    def names(self, drawer=''):
+        """the names of the files and drawers in a drawer, by default the root; none when there is no such drawer"""
+        d = self._node(drawer) if drawer else self.vol.get_root_dir()
+        return [e.name.get_unicode_name() for e in d.get_entries()] if d is not None and (not drawer or d.is_dir()) else []
+
+    def links(self):
+        """the paths of its hard and soft links, which repack does not copy"""
+        out = []
+        def walk(d, p):
+            for e in d.get_entries():
+                n = p + e.name.get_unicode_name()
+                if e.is_dir(): walk(e, n + '/')
+                elif not e.is_file(): out.append(n)
+        walk(self.vol.get_root_dir(), '')
+        return out
+
     @staticmethod
     def delete_tooltype(data, key):
         """icontool --delete KEY on a .info file's data: every form of the tool type removed; the data is
@@ -202,11 +218,13 @@ def mbs(used):
     return (used + used // 100 + 256 + ALIGN - 1) // ALIGN
 
 
-def repack(src, dst, name=None, mb=None, fixed_dates=False):
+def repack(src, dst, name=None, mb=None, fixed_dates=False, ffs=False):
     """dst = the volume of src copied file by file into a volume of mb MB, by default mbs of its used blocks (whole MB: cylinders of 2048
-    blocks for macscsi.device, at most 65535 of them for FFS); name relabels it; fixed_dates: Volume's. Returns the blocks of dst and the blocks
-    in use."""
+    blocks for macscsi.device, at most 65535 of them for FFS); name relabels it; fixed_dates: Volume's; ffs: an FFS volume (DOS\\1)
+    whatever src is. Returns the blocks of dst and the blocks in use."""
     from amitools.fs.Repacker import Repacker
+    from amitools.fs.VolumeFactory import create_volume
+    from amitools.fs import DosType
     hold = Volume(src, True, True) if fixed_dates else None
     try:
         r = Repacker(src)
@@ -214,7 +232,10 @@ def repack(src, dst, name=None, mb=None, fixed_dates=False):
         used = r.in_volume.get_used_blocks()
         n = (mb or mbs(used)) * ALIGN
         r.create_out_blkdev(dst, options={'size': n * 512})
-        r.create_out_volume()
+        if ffs:
+            iv = r.in_volume
+            r.out_volume = create_volume(r.out_blkdev, iv.get_volume_name(), meta_info=iv.get_meta_info(), dos_type=DosType.DOS_FFS)
+        else: r.create_out_volume()
         r.repack()
         if name is not None: r.out_volume.relabel(FSString(name))
         r.out_volume.close(); r.out_blkdev.close()

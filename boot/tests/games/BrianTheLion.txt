@@ -1,0 +1,25 @@
+title Brian the Lion (Reflections 1994)
+batch 6
+package B/BrianTheLion_v1.4_AGA_0843.lha
+slave BrianTheLionAGA/BrianTheLionAGA.Slave
+quit f10
+---
+wait 6
+mark language 16
+joy fire 300
+wait 6
+until 40 colours 100 : joy fire 300                    # Psygnosis, then the title
+wait 5
+mark title 60
+joy fire 300
+wait 9
+mark map 16                                            # the island, Brian on The Steamy Jungle
+until 60 diw 2c81/fabc : joy fire 300                  # the level's name, then the level
+wait 3
+mark play 60
+joy right 2000
+moved run 2
+joy left 500
+joy up 300
+moved jump 2
+measure play 10

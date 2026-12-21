@@ -63,7 +63,9 @@
  * bitplane DMA off"). Then the border: the narrower window again with colour 0 blue at both sides ("[wintest] border"),
  * then BPLCON0 ECSENA and BPLCON3 BRDRBLNK: black there ("[wintest] border blank", Rise of the Robots). Then a
  * sprite whose POS and CTL the copper moves, its pointer to its data alone, sprite DMA off to line $2C (Worms): shown at H $C1,
- * lines $80-$8F ("[wintest] sprite data alone"). Then it gives the display back ("[wintest] done").
+ * lines $80-$8F ("[wintest] sprite data alone"). Then a window on lines $05-$13F whose list has the plane on for lines
+ * $2C-$F3 alone, by BPLCON0 (Monkey Island): the lines at the height of the normal display's ("[wintest] tall window").
+ * Then it gives the display back ("[wintest] done").
  * Built by "make wintest" (bench/), one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -398,6 +400,14 @@ __attribute__((section(".text.entry"))) int _start(void)
 	CUSTL(0x080) = (u32)bl; CUST(0x088) = 0;
 	dos_delay(dos, 6 * 50);
 	CUST(0x096) = 0x0020;
+	c = one_list(lp, view, 0x0FFF) + 1;
+	*c++ = 0x100; *c++ = 0x0200; *c++ = 0x08E; *c++ = 0x0581; *c++ = 0x090; *c++ = 0x40C1;
+	*c++ = 0x2C01; *c++ = 0xFFFE; *c++ = 0x100; *c++ = 0x1200;
+	*c++ = 0xF401; *c++ = 0xFFFE; *c++ = 0x100; *c++ = 0x0200;
+	c[0] = 0xFFFF; c[1] = 0xFFFE;
+	say("[wintest] tall window\n");
+	CUSTL(0x080) = (u32)lp; CUST(0x088) = 0;
+	dos_delay(dos, 6 * 50);
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */
 	load_view(gfx, oldview);
 	wait_tof(gfx); wait_tof(gfx);

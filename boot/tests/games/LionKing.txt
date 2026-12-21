@@ -1,0 +1,21 @@
+title The Lion King (Virgin 1994)
+batch 6
+package L/LionKing_v1.0_AGA_0527.lha
+slave LionKingAGA/LionKingAGA.Slave
+quit delete
+---
+until 60 colours 40                                    # the title, then its menu
+wait 5
+mark title 16
+until 60 change 50 : joy fire 400
+until 90 colours 30                                    # past the loading screen (Timon, 15 colours)
+wait 3
+mark play 16
+joy right 1500
+moved run 3
+joy up 300
+wait 0.3
+moved jump 5
+joy left 1200
+moved back 5
+measure play 10

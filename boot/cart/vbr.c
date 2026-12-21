@@ -223,6 +223,21 @@ int vbr_whd_patch(u32 anchor)
 	vbr_patched_c += (u32)n;
 	return n;
 }
+/* The vectors no 68040 takes on a Mac or an Amiga (16-23 reserved, 64-255 for devices that give their own number) and
+ * those of exceptions a program has to enable first (48-63: FPU) are zero in a program's page 0, as when WHDLoad moves
+ * the VBR and clears the memory (flag WHDLF_ClearMem, WHDLoad's autodoc): with NoVBRMove it puts its own handler's
+ * address into all of them, and a program that keeps its variables there finds them set. Brian the Lion's loader takes
+ * $40-$4C for the addresses of disks held in memory; its boot block clears them, its Slave does not. WHDLoad copies
+ * the program's low memory into place after the MOVEC, so the tick looks (vecs_service1) until that handler (res_a: near
+ * WHDLoad's MOVEC) stands in the first and last of them; once for each WHDLoad run. */
+u32 vbr_res_a;
+void vbr_res_clear(void)
+{
+	u32 h = vbr_low_w[16], i;
+	if (h != vbr_low_w[23] || h != vbr_low_w[255] || h - vbr_res_a + 0x18000 >= 0x30000) return;
+	vbr_res_a = 0;
+	for (i = 16; i < 256; i++) if (i < 24 || i >= 48) vbr_low_w[i] = 0;
+}
 static void virt_on(u32 anchor)
 {
 	if (vbr_amiga) vbr_os = vbr_amiga;
@@ -240,6 +255,7 @@ int vbr_whd_enter(u32 anchor)
 	int i, n = vbr_whd_patch(anchor);
 	if (!n) n = vbr_whd_patch(*(volatile u32 *)0x10);   /* its illegal-instruction handler (vector 4) */
 	if (!n || !vbr_low_w) return 0;
+	vbr_res_a = anchor;
 	kept_a = 0;                                      /* a new WHDLoad run: its Slave not known yet (whd_kept) */
 	for (i = 0; i < low_n; i++)                      /* the program's values of the guarded cells */
 		if (vbr_ours(low_slot[i], vbr_low_w[low_slot[i]])) vbr_low_w[low_slot[i]] = vbr_low[1][i];

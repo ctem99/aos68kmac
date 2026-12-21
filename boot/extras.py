@@ -6,20 +6,23 @@ that may be newer there) is an action of the extra's file Extra, which the comma
 carries out on the Amiga; the Recorder checks that each such file is named by an action. Format: docs/install.md
 "Extras". The Kickstart files of the user (kickstarts.py), when there are any, are one more extra.
 
-Python: drawers(build, amiga, template, kicks) returns {path below Install: (data, protection bits)}, the command included;
-put(vol, ...) writes them on an open amivol.Volume. template: an open Volume of a Workbench 3.1, whose icons and printer
-driver are the copies an extra carries for a system without them.
-Usage: python3 -I extras.py work/wb.hdf [--build out/release] [--amiga DIR] [--template wb31.hdf]
+Python: rows(build, amiga, kicks) are the extras, which mkdisk.py installs on a volume by their install functions;
+drawers(build, amiga, spare, kicks) returns {path below Install: (data, protection bits)}, the command included; put(vol, ...)
+writes them on an open amivol.Volume. spare: volumes.spares, the icons and the printer driver that an extra carries copies of for a system without them;
+an extra whose file is not among them is left out.
+Usage: python3 -I extras.py work/wb.hdf [--build out/release] [--amiga DIR] [--template system.hdf]
 puts SYS:Install with InstallExtras and Extras on a volume image (tests). --amiga: the directory of the programs that
 have no release build (hwp/HWProbe, macmidi, cdtest; default out)"""
 import argparse, contextlib, importlib.util, io, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import amivol, kickstarts
+import amivol, kickstarts, volumes
 
 TAB = '\t'
 MOST = 32                      # amiga/extras.c MAXEXTRA
+# the Startup-Sequence that the install scripts find while the drawers are made: what is added to it is the text of an action (EnvLine)
+STARTUP = b'C:Copy ENVARC: RAM:ENV ALL\nC:Assign ENV: RAM:ENV\n'
 # the extras as the installer's page Compatibility shows them: by group, in this order (the file Extra's lines Group and
 # Level); network and toolbox: recommended where the SCSI bus has the BlueSCSI's network device, a BlueSCSI with its Toolbox
 # on, else optional
@@ -40,13 +43,20 @@ def script(*path):
     return m
 
 
+class Files(dict):
+    """the files a Recorder keeps, by path; called, as amivol.Volume.files is: the paths of the template too"""
+
+    def __init__(self, template): super().__init__(); self.template = template
+    def __call__(self): return list(dict.fromkeys([*self.template.files(), *self]))
+
+
 class Recorder:
-    """amivol.Volume's methods over a template volume that is only read; keeps what an install() writes. there: files
+    """amivol.Volume's methods over a template (volumes.Blank) that is only read; keeps what an install() writes. there: files
     that the install() is to find besides the template's"""
 
     def __init__(self, template, there=()):
         self.template, self.there, self.image = template, {p.lower() for p in there}, 'the extras'
-        self.files, self.dirs, self.bits, self.used = {}, [], {}, []
+        self.files, self.dirs, self.bits, self.used = Files(template), [], {}, []
 
     def _key(self, path):
         return next((p for p in self.files if p.lower() == path.lower()), None)
@@ -85,10 +95,10 @@ class Recorder:
     delete_tooltype = staticmethod(amivol.Volume.delete_tooltype)
 
 
-def table(build, amiga):
+def table(build, amiga, p96_files=None):
     """the extras in the order they are installed in: (key, title, text, install function, further lines of the file
     Extra). An action's path (its first field, and those that it names besides: "Version" also <path>.old) is a file that
-    the host script makes from the system's own"""
+    the host script makes from the system's own. p96_files: Picasso96 2.0's files {name: data}, else those of $P96_INSTALL"""
     b = lambda *p: os.path.join(build, *p)
     a = lambda *p: os.path.join(amiga, *p)
     p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, whd, tbfs = (
@@ -101,7 +111,7 @@ def table(build, amiga):
     no_stack = ('Beside', 'No TCP/IP with it: Internet (AmiTCP) or another stack is missing', 'AmiTCP')
     return [
         ('Graphics', 'Mac Graphics (Picasso96)', 'Workbench and programs in up to 16 million colors',
-         lambda v: p96.install(v, card=b('p96', 'Mac.card')),
+         lambda v: p96.install(v, card=b('p96', 'Mac.card'), p96=p96_files and p96_files.get),
          [('Mark', 'Libs/Picasso96/Mac.card'),
           ('Version', 'Classes/DataTypes/picture.datatype', str(p96.PDT_OLD), str(p96.PDT_KEEP))]),
         ('Monitor', 'Mac Monitor Sizes', 'Chip set screens in the sizes of the Mac displays',
@@ -162,30 +172,50 @@ def kick_extra(kicks):
             [('Mark', '%s/%s' % (kickstarts.DRAWER, kickstarts.images(files)[0]))])
 
 
-def drawers(build, amiga, template, kicks=()):
-    """{path below Install: (data, protection bits)} and the empty drawers the extras make; see above. kicks: the Kickstart files that are
-    an extra of their own (kick_extra)"""
-    out, empty, keys = {}, [], []
-    entries, net = table(build, amiga)
+def rows(build, amiga, kicks=(), p96=None):
+    """the extras in the order they are installed in, [Row]; kicks: the Kickstart files that are an extra of their own (kick_extra); p96: table"""
+    entries, net = table(build, amiga, p96)
     shown = [(k, g, level) for g, ks in GROUPS for k, level in ks]
     if kickstarts.images(kicks):
         entries.append(kick_extra(kicks))
         shown.insert(max(i for i, s in enumerate(shown) if s[1] == KICKS[0]) + 1, (KICKS[1], KICKS[0], KICKS[2]))
     if sorted(k for k, _, _ in shown) != sorted(e[0] for e in entries): raise amivol.VolError('GROUPS does not have each extra once')
-    group = {k: [('Group', g, str(i + 1)), ('Level', level)] for i, (k, g, level) in enumerate(shown)}
-    for key, title, text, install, lines in entries:
+    group = {k: (g, i + 1, level) for i, (k, g, level) in enumerate(shown)}
+    return [Row(*e, *group[e[0]], net) for e in entries]
+
+
+class Row:
+    """an extra: key, title, text, install function, further lines of the file Extra (table), its group, its place among all, its level"""
+
+    def __init__(self, key, title, text, install, lines, group, place, level, net):
+        self.key, self.title, self.text, self.install, self.lines, self.group, self.place, self.level, self.net = key, title, text, install, lines, group, place, level, net
+
+    def kb(self, vol):
+        """the KB that the extra takes on the open volume, which is not changed; amivol.VolError when it cannot be installed there"""
+        v = Recorder(vol)
+        v.image = vol.image
+        with contextlib.redirect_stdout(io.StringIO()): self.install(v)
+        return (sum((len(d) + 511) // 512 + 1 for d in v.files.values()) + 1) // 2
+
+    def lacks(self, spare):
+        """the file that the extra is made from and that is not among the spares, None when it can be made"""
+        have = {p.lower() for group, _ in spare for p in group}
+        return next((l[3] for l in self.lines if l[0] == 'Take' and l[3].lower() not in have), None)
+
+    def drawer(self, spare):
+        """({path below Extras/<key>: (data, protection bits)} without the file Extra, the empty drawers, KB on an FFS volume)"""
+        template, key, out = volumes.Blank(spare, STARTUP), self.key, {}
         v = Recorder(template, ['L/MacFileSystem'])
-        with contextlib.redirect_stdout(io.StringIO()): install(v)
-        at = 'Extras/%s/' % key
+        with contextlib.redirect_stdout(io.StringIO()): self.install(v)
         made, spare = set(), {}
-        for l in lines:
+        for l in self.lines:
             if l[0] == 'Take': made.add(l[1]); spare[l[3].rsplit('/', 1)[-1]] = template.read(l[3])
             elif l[0] == 'Version':
                 made |= {l[1], l[1] + '.old'}
                 spare[l[1].rsplit('/', 1)[-1]] = v.files[l[1]]
             elif l[0] in ('Line', 'Block'): made.add('S/User-Startup')
             elif l[0] == 'EnvLine': made.add('S/Startup-Sequence')
-            if l[0] == 'Block': out[at + 'Block'] = (net.start_block().encode('latin-1'), 0)
+            if l[0] == 'Block': out['Block'] = (self.net.start_block().encode('latin-1'), 0)
         low = {m.lower() for m in made}
         # the old class is kept, and a startup line added, only where the template has none yet
         missing = {m for m in low - {p.lower() for p in v.files} if not m.startswith('s/') and not m.endswith('.old')}
@@ -194,13 +224,27 @@ def drawers(build, amiga, template, kicks=()):
         for p, data in v.files.items():
             if p.lower() in low: size += (len(data) + 511) // 512 + 1; continue
             if p.lower().startswith('s/'): raise amivol.VolError('Extra %s: its script writes %s, and no action does' % (key, p))
-            out['%sFiles/%s' % (at, p)] = (data, v.bits.get(p, 0))
+            out['Files/%s' % p] = (data, v.bits.get(p, 0))
             size += (len(data) + 511) // 512 + 1                  # its blocks and its header
-        for n, data in spare.items(): out['%sSpare/%s' % (at, n)] = (data, 0)
-        empty += ['%sFiles/%s' % (at, d) for d in v.dirs]
-        info = [('Title', title), ('Text', text)] + group[key] + [('Size', str((size + 1) // 2))] + lines
+        for n, data in spare.items(): out['Spare/%s' % n] = (data, 0)
+        return out, ['Files/%s' % d for d in v.dirs], (size + 1) // 2
+
+
+def drawers(build, amiga, spare, kicks=()):
+    """{path below Install: (data, protection bits)} and the empty drawers the extras make; see above. kicks: rows"""
+    out, empty, keys = {}, [], []
+    for r in rows(build, amiga, kicks):
+        lack = r.lacks(spare)
+        if lack:
+            print('Not on the CD: %s (%s: on none of the volumes given)' % (r.title, lack), flush=True)
+            continue
+        files, dirs, kb = r.drawer(spare)
+        at = 'Extras/%s/' % r.key
+        out.update((at + p, f) for p, f in files.items())
+        empty += [at + d for d in dirs]
+        info = [('Title', r.title), ('Text', r.text), ('Group', r.group, str(r.place)), ('Level', r.level), ('Size', str(kb))] + r.lines
         out[at + 'Extra'] = (''.join(TAB.join(l) + '\n' for l in info).encode('latin-1'), 0)
-        keys.append(key)
+        keys.append(r.key)
     if len(keys) > MOST: raise amivol.VolError('%d extras, and InstallExtras has room for %d' % (len(keys), MOST))
     out['Extras/List'] = (''.join(k + '\n' for k in keys).encode('latin-1'), 0)
     with open(os.path.join(build, 'InstallExtras'), 'rb') as f: out['InstallExtras'] = (f.read(), 0)
@@ -231,12 +275,12 @@ def main():
     ap.add_argument('hdf')
     ap.add_argument('--build', default=os.path.join(HERE, 'out'))
     ap.add_argument('--amiga', default=os.path.join(HERE, 'out'))
-    ap.add_argument('--template', help='a Workbench 3.1 volume image (default: the volume itself)')
+    ap.add_argument('--template', help='a volume image whose icons and printer driver the extras carry copies of (default: the volume itself)')
     a = ap.parse_args()
     try:
-        with amivol.Volume(a.template or a.hdf) as t: files, empty = drawers(a.build, a.amiga, t)
+        files, empty = drawers(a.build, a.amiga, volumes.spares([a.template or a.hdf]))
         with amivol.Volume(a.hdf) as vol: put(vol, files, empty)
-    except amivol.VolError as e:
+    except (amivol.VolError, volumes.Refused) as e:
         sys.exit(str(e))
     except OSError as e:
         sys.exit('Not read: %s (%s)' % (e.filename, e.strerror))

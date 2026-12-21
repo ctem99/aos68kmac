@@ -23,7 +23,8 @@
  *   4. AGA only (Alice id $23 in VPOSR): phase 1's playfield, FMODE $0004 (32-pixel sprites),
  *      BPLCON4 $008C (even sprites from colour 128, odd sprites and attached pairs from 192), 256
  *      colours (BPLCON3 banks, LOCT). Sprites 0 x 16, 1 x 24, attached pair 2/3 x 80 (pixel values
- *      i & 15), 4 x 140, 5 x 190, 6 x 230, 7 x 270, y 30 and 150 (30 lines); 32-pixel shape S S.
+ *      i & 15), 4 x 140, 5 x 190, 6 x 230, 7 x 270, y 30, 150 and 200 (30 lines); 32-pixel shape S S.
+ *      From y 196 a window of 224 pixels from x 64 with the sprites in its border, too (BRDSPRT).
  *   5. Moves within a line, at the pixel the beam is at; phase 1's playfield, the lists of l5_* below. y 8-15: sprites 0
  *      and 1 placed eight times along the line, SPRxDATB, DATA and POS each, colour 17 changed twice (Battle Squadron's
  *      "1UP HIGH 2UP"), 5 planes, whose fetches take copper cycles; y 20-27 twelve times, DATA and POS, 5 planes, and y
@@ -275,11 +276,11 @@ int run(const char *args)
 	static const u16 sa[2] = { 0xF0F0, 0xF0F0 }, sb[2] = { 0x0FF0, 0x0FF0 };
 	static const u16 a6[1] = { 0x5555 }, b6[1] = { 0x3333 }, a7[1] = { 0x0F0F }, b7[1] = { 0x00FF };
 	static const u16 a2w[2] = { 0x5555, 0x5555 }, b2w[2] = { 0x3333, 0x3333 }, a3w[2] = { 0x0F0F, 0x0F0F }, b3w[2] = { 0x00FF, 0x00FF };
-	static const int x1[6] = { 16, 24, 56, 96, 60, 136 }, y1[3] = { 20, 100, 180 }, y3[2] = { 40, 170 }, y4[2] = { 30, 150 };
+	static const int x1[6] = { 16, 24, 56, 96, 60, 136 }, y1[3] = { 20, 100, 180 }, y3[2] = { 40, 170 }, y4[3] = { 30, 150, 200 };
 	static const int y5[1] = { 148 };
 	static const int x4[8] = { 16, 24, 80, 80, 140, 190, 230, 270 };
 	u8 *mem, *pl;
-	u16 *cop, *c, *sp[8], *q;
+	u16 *cop, *c, *sp[8], *q, *s4 = 0;
 	int i, n, b;
 	ser = args && (args[0] == 'S' || args[0] == 's');
 	gfx = open_lib(exec, "graphics.library", 39);
@@ -357,9 +358,13 @@ int run(const char *args)
 		c = q;
 		for (i = 0; i < 8; i++) {
 			sp[i] = c;
-			if (i == 2) c = spr_list(c, 2, x4[i], y4, 2, 30, a2w, b2w, 0);
-			else if (i == 3) c = spr_list(c, 2, x4[i], y4, 2, 30, a3w, b3w, 1);
-			else c = spr_list(c, 2, x4[i], y4, 2, 30, sa, sb, 0);
+			if (i == 2) c = spr_list(c, 2, x4[i], y4, 3, 30, a2w, b2w, 0);
+			else if (i == 3) c = spr_list(c, 2, x4[i], y4, 3, 30, a3w, b3w, 1);
+			else if (i == 4) {                                              /* each appearance a list of its own */
+				c = spr_list(c, 2, x4[i], y4, 1, 30, sa, sb, 0); s4 = c;
+				c = spr_list(c, 2, x4[i], y4 + 1, 2, 30, sa, sb, 0);
+			}
+			else c = spr_list(c, 2, x4[i], y4, 3, 30, sa, sb, 0);
 		}
 		c = cop_head(cop, pl, 0x4200, 0, 0x0024, 0x0004, 0x008C, sp);
 		for (b = 0; b < 8; b++) {
@@ -375,6 +380,18 @@ int run(const char *args)
 			}
 		}
 		*c++ = 0x106; *c++ = 0x0C00;
+		/* sprite 4's second list given in the last line of its first, behind its DMA slots ($25, $27): taken from the next line on
+		 * (Brian the Lion's player) */
+		*c++ = (u16)((0x2C + y4[0] + 29) << 8 | 0x41); *c++ = 0xFFFE;
+		*c++ = 0x130; *c++ = (u16)((u32)s4 >> 16); *c++ = 0x132; *c++ = (u16)(u32)s4;
+		/* 16 pixel sprites below the second one: the width holds from the move's line on, not for the frame (XTreme Racing, Brian) */
+		c = cop_wait(c, 0x2C + y4[1] + 40); *c++ = 0x1FC; *c++ = 0;
+		/* a window of 224 pixels from x 64 with the sprites in its border, too (BPLCON3 BRDSPRT, BPLCON0 ECSENA: Banshee's
+		 * score panel); from y 210 with BPLAM $10 and the sprites behind the playfield */
+		c = cop_wait(c, 0x2C + y4[2] - 4);
+		*c++ = 0x1FC; *c++ = 0x0004; *c++ = 0x08E; *c++ = 0x2CC1; *c++ = 0x090; *c++ = 0x2CA1;
+		*c++ = 0x100; *c++ = 0x4201; *c++ = 0x106; *c++ = 0x0C02;
+		c = cop_wait(c, 0x2C + y4[2] + 10); *c++ = 0x10C; *c++ = 0x108C; *c++ = 0x104; *c++ = 0;
 		cop_end(c);
 		show(gfx, dos, cop, 4);
 		dos_delay(dos, 150);

@@ -50,7 +50,8 @@
  * VBLANK_BUG: min_row - 1; Euro36 15, Multiscan 24), so a sprite can start on that one.
  * Changes within a line (the copper's moves of SPRxPOS, SPRxCTL, SPRxDATA and SPRxDATB after the channel's DMA slots, vecs.c
  * line_spr): spr_cut, spr_cut_end; up to 23 pieces a line.
- * Not modelled: BRDSPRT (sprites in the border), a move of SPRxPT or of the attach bit (SPRxCTL bit 7) within the line. */
+ * Sprites in the border (BPLCON3 BRDSPRT): left and right of the window, on its lines that fetch (vecs.c bs_fetch).
+ * Not modelled: BRDSPRT above and below the window and on lines without bitplanes, a move of SPRxPT or of the attach bit (SPRxCTL bit 7) within the line. */
 #include "vecs.h"
 
 #define VBL_END 25                    /* last line of the PAL vertical blank: sprite POS/CTL fetch, */
@@ -70,7 +71,7 @@ struct spr {
 /* the eight sprites, then the line's pieces (spr_cut); a mask of what a line shows has a bit for each entry
  * (an int that is shifted down to 0: SPR_NP is at most 31) */
 #define S ((struct spr *)(void *)spr_ent)
-static int fwb;                       /* bytes per DMA data word of this frame (FMODE bits 3-2) */
+static int fwb;                       /* bytes per DMA data word (FMODE bits 3-2) from the copper's last FMODE on */
 u8 spr_arm;                           /* chip.c: sprites armed by CPU writes (bit n = sprite n) */
 u32 *spr_ent;                         /* S and behind it cq (Collisions on demand): in exec memory, with spr_sv */
 typedef char spr_ent_size[sizeof(struct spr) * SPR_NP + CQ_N == SPR_ENT * 4 ? 1 : -1];
@@ -117,8 +118,21 @@ static void ctlpos(struct spr *s)
  * start it over. */
 int spr_dnx, spr_dm, spr_don;
 
-/* frame start: the registers as the CPU left them (r = the custom cells), FMODE sprite width and SSCAN2 */
-void spr_frame(const u16 *r, int wb, int dbl)
+/* pointers moved by the copper after their sprite's DMA of the line (spr_move) */
+static u16 late[16];
+static u32 late_m;                    /* late's words in use (bit (reg - $120) / 2) */
+
+/* FMODE's sprite width and SSCAN2, at the frame's start and at the copper's moves: they hold from their line on, as on
+ * the chips (one width for the frame, FMODE's last, gave XTreme Racing's and Brian the Lion's 64 pixel sprites the 16 of
+ * the panel below the view) */
+void spr_fmode(u16 f)
+{
+	fwb = !chip_aga || !(f & 0x000C) ? 2 : (f & 0x000C) == 0x000C ? 8 : 4;
+	sdb = chip_aga && (f & 0x8000);
+	spr_dnx = 0;
+}
+/* frame start: the registers as the CPU left them (r = the custom cells) */
+void spr_frame(const u16 *r)
 {
 	int n, i;
 	spr_dnx = 0;
@@ -136,9 +150,9 @@ void spr_frame(const u16 *r, int wb, int dbl)
 			grptab[i] = (u8)((g0 ? 2 : 0) | (g1 ? 4 : 0) | (g2 ? 8 : 0) | (g3 ? 16 : 0));
 		}
 	}
-	fwb = wb; sdb = dbl;
+	spr_fmode(r[0x1FC >> 1]);
 	vbe = chip_ecs && (r[0x1DC >> 1] & 0x1000) ? r[0x1CE >> 1] & 0x7FF : VBL_END;
-	spr_clx = 0;
+	spr_clx = 0; late_m = 0;
 	spr_pgn = 0;
 	spr_cqn = 0;                          /* the last frame's kept lines: not read, dropped (Collisions on demand) */
 	for (n = 0; n < 8; n++) {
@@ -153,11 +167,15 @@ void spr_frame(const u16 *r, int wb, int dbl)
 	}
 }
 
-/* a copper MOVE to $120-$17E (SPRxPT, SPRxPOS, SPRxCTL, SPRxDATA, SPRxDATB) */
+/* a copper MOVE to $120-$17E (SPRxPT, SPRxPOS, SPRxCTL, SPRxDATA, SPRxDATB); bit 0 of reg: a pointer moved after the
+ * sprite's DMA of the line (vecs.c vecs_render), kept for spr_dma's end. Brian the Lion gives sprites 2 and 3 a new
+ * list in the last line of their old one, behind their slots: taken in front of it, that line's data were the new
+ * list's control words and its data became the control words, and Brian was not seen. */
 void spr_move(u16 reg, u16 v)
 {
 	struct spr *s;
 	spr_dnx = 0;
+	if (reg & 1) { reg = (u16)((reg - 0x120) >> 1); late[reg] = v; late_m |= 1u << reg; return; }
 	if (reg < 0x140) {
 		s = &S[(reg - 0x120) >> 2];
 		if (reg & 2) s->pt = (s->pt & 0xFFFF0000) | (v & 0xFFFE);
@@ -259,6 +277,7 @@ int spr_dma(int y, int on)
 		}
 	}
 	spr_dnx = nx; spr_dm = m; spr_don = on;
+	for (n = 0; late_m; n++, late_m >>= 1) if (late_m & 1) spr_move((u16)(0x120 + 2 * n), late[n]);
 	return m;
 }
 
