@@ -40,9 +40,9 @@ Renderer, lores 32 colours, unchanged, after the lines: 2 us per render
 Renderer, lores 32 colours, unchanged, nested ticks: 0 us per render
 Renderer, lores 32 colours, redrawn row: 115508 ns per row
 Renderer, lores 32 colours, full frame: 28467 us per render
-Renderer, lores 32 colours, scrolling frame: 14048 us per frame
-Renderer, lores 32 colours, scrolling frame, sideways: 18710 us per frame
-Renderer, lores 32 colours, scrolling frame, no reuse: 35174 us per frame
+Renderer, lores 32 colours, scrolling frame: 15700 us per frame
+Renderer, lores 32 colours, scrolling frame, sideways: 28904 us per frame
+Renderer, lores 32 colours, scrolling frame, no reuse: 55080 us per frame
 Renderer, lores 32 colours, scrolling frame, rows unlike a full redraw: 0 rows
 Renderer, lores 32 colours, unchanged, caches off: 209 us per render
 Renderer, lores 32 colours, full frame, caches off: 27479 us per render
@@ -114,9 +114,9 @@ Renderer, lores 256 colours, unchanged, after the lines: 5 us per render
 Renderer, lores 256 colours, unchanged, nested ticks: 19 us per render
 Renderer, lores 256 colours, redrawn row: 126700 ns per row
 Renderer, lores 256 colours, full frame: 33187 us per render
-Renderer, lores 256 colours, scrolling frame: 17261 us per frame
-Renderer, lores 256 colours, scrolling frame, sideways: 25413 us per frame
-Renderer, lores 256 colours, scrolling frame, no reuse: 37622 us per frame
+Renderer, lores 256 colours, scrolling frame: 18991 us per frame
+Renderer, lores 256 colours, scrolling frame, sideways: 33201 us per frame
+Renderer, lores 256 colours, scrolling frame, no reuse: 57725 us per frame
 Renderer, lores 256 colours, scrolling frame, rows unlike a full redraw: 0 rows
 Renderer, lores HAM6, unchanged: 224 us per render
 Renderer, lores HAM6, copper and signatures: 134 us per render
@@ -130,9 +130,9 @@ Renderer, lores HAM6, unchanged, after the lines: 2 us per render
 Renderer, lores HAM6, unchanged, nested ticks: 0 us per render
 Renderer, lores HAM6, redrawn row: 165233 ns per row
 Renderer, lores HAM6, full frame: 46933 us per render
-Renderer, lores HAM6, scrolling frame: 15713 us per frame
-Renderer, lores HAM6, scrolling frame, sideways: 62954 us per frame
-Renderer, lores HAM6, scrolling frame, no reuse: 60461 us per frame
+Renderer, lores HAM6, scrolling frame: 17293 us per frame
+Renderer, lores HAM6, scrolling frame, sideways: 83080 us per frame
+Renderer, lores HAM6, scrolling frame, no reuse: 80411 us per frame
 Renderer, lores HAM6, scrolling frame, rows unlike a full redraw: 0 rows
 Renderer, hires HAM8, unchanged: 363 us per render
 Renderer, hires HAM8, copper and signatures: 132 us per render
@@ -162,9 +162,9 @@ Renderer, lores EHB, unchanged, after the lines: 2 us per render
 Renderer, lores EHB, unchanged, nested ticks: 0 us per render
 Renderer, lores EHB, redrawn row: 115798 ns per row
 Renderer, lores EHB, full frame: 32975 us per render
-Renderer, lores EHB, scrolling frame: 14331 us per frame
-Renderer, lores EHB, scrolling frame, sideways: 23949 us per frame
-Renderer, lores EHB, scrolling frame, no reuse: 35417 us per frame
+Renderer, lores EHB, scrolling frame: 15790 us per frame
+Renderer, lores EHB, scrolling frame, sideways: 29506 us per frame
+Renderer, lores EHB, scrolling frame, no reuse: 55325 us per frame
 Renderer, lores EHB, scrolling frame, rows unlike a full redraw: 0 rows
 Renderer, lores 32 colours with a copper gradient, unchanged: 209 us per render
 Renderer, lores 32 colours with a copper gradient, copper and signatures: 132 us per render

@@ -1,0 +1,33 @@
+title Stunt Car Racer (Microstyle 1989)
+batch 2
+package S/StuntCarRacer_v1.3_0222.lha
+slave StuntCarRacer/StuntCarRacer.Slave
+---
+wait 6
+mark title 8
+joy fire 300                                           # Single Player League, then the name's line
+wait 3
+mark name
+joy fire 300                                           # the drivers
+wait 3
+mark drivers 8
+joy fire 300                                           # Practise, Division 4, The Little Ramp
+wait 3
+joy fire 300
+wait 3
+joy fire 300
+wait 3
+joy fire 300
+wait 3
+mark track 8
+joy fire 300                                           # the crane lowers the car
+wait 16
+mark play 8
+joy fire 300                                           # off the crane
+wait 2
+joy up+fire 5000
+moved driven 5
+joy up+left 2000
+joy up+right 1500
+moved steered 2
+measure play 10
