@@ -11,7 +11,7 @@ until 60 colours 28 : joy fire 400                     # the title
 wait 6
 mark title 16
 joy fire 400
-wait 3
+until 30 change 16
 until 30 colours 24                                    # the menu, faded in
 mark menu 16
 joy fire 400                                           # START GAME
