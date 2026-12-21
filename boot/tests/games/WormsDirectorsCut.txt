@@ -10,6 +10,7 @@ mark title 100
 wait 6
 button right 300                                       # the menu
 wait 8
+measure music 8                                        # play has the effects' sound only
 mouse -100 -100 4                                      # the pointer to the top left corner; one step: a line, two pixels
 wait 1
 mouse 40 25 4
