@@ -5,13 +5,11 @@ slave SuprStrtFtr2TrboAGA/SuprStrtFtr2TrboAGA.slave
 ---
 wait 6
 mark title 16
-joy fire 300                                           # a demo ends in the title
-wait 3
-joy fire 300                                           # the players
-wait 5
-mark players 16
+until 60 colours 100 : joy fire 300                    # a demo ends in the title, then the players
+wait 1
+mark players 100
 joy right 300
-joy fire 600
+until 60 change 50 : joy fire 600                      # the player, then the stage
 wait 35
 mark fight 16
 joy right 1000

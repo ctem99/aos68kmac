@@ -5,9 +5,9 @@ slave WormsDCAGA/WormsDCAGA.Slave
 kickstart kick40068.A1200
 ---
 wait 16
-until 40 colours 200                                   # after the Team 17 logo
-wait 6
+until 60 colours 200                                   # after the Team 17 logo
 mark title 100
+wait 6
 button right 300                                       # the menu
 wait 8
 mouse -100 -100 4                                      # the pointer to the top left corner; one step: a line, two pixels
