@@ -1,7 +1,7 @@
 # boot/: real-Mac boot image (BlueSCSI)
 
 Builds out/HD00_512.hda, an Apple Partition Map disk that a 68040 Mac ROM boots from SCSI. Its boot
-blocks load stock Kickstart 3.1 (40.063) plus the aosmac68k cartridge and hand the machine to
+blocks load the stock Kickstart plus the aosmac68k cartridge and hand the machine to
 exec (DESIGN.md D3, D4).
 
 This file is the index. The topic files in docs/ hold the details; only the one a task needs is to be read.
@@ -31,7 +31,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
 | tests/ | test suite, qemu helpers and patches, trace scan, model test bed, Python write check (pyio.py) |
-| mkimage.py, fontgen.py, hfswrite.py, mkcd.py, extras.py, kickstarts.py, layout.py, hosttool.py, stock39.py, stockadvsp.py, reports.py, serialcap.py, amivol.py | boot disk image (with what it takes from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, the extras on it, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (the install scripts) |
+| mkimage.py, fontgen.py, hfswrite.py, mkcd.py, extras.py, kickstarts.py, layout.py, hosttool.py, volumes.py, stockwb31.py, stock39.py, stockadvsp.py, reports.py, serialcap.py, amivol.py | boot disk image (with what it takes from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, the extras on it, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (the install scripts) |
 
 ## Build
 
@@ -66,10 +66,12 @@ how a compile rule is written).
     make RELEASE=1 && make RELEASE=1 p96          # out/release/, Mac.card in out/release/p96/
     make RELEASE=1 single AMIGA_PART=<hdf>        # out/release/HD0_512-single.hda
     make RELEASE=1 scan                           # trace scan of out/release again
-    make RELEASE=1 cd CD_ADFS=<drawer>            # install CD: docs/install.md "Install CD"
+    make RELEASE=1 cd CD_ARGS='--hdf <hdf> ...'   # install CD: docs/install.md "Install CD"
     make RELEASE=1 parts && python3 -I ../aosmac/aosmac.py build --kickstart <rom> --hdf <hdf> [--p96 <archive>]
                                                   # one image from the user's files: docs/release.md "Image tool"
-    python3 ../aosmac/aosmac68k.py               # the window for both: ../aosmac/README.md "aosmac68k, the window"
+    python3 -I mkdisk.py --to <image> ...         # installed on the host, with the installer's choices: docs/install.md "Installation on the host"
+    python3 -I blockcopy.py --list                # attached disks copied block by block: ../aosmac/README.md "Block Copy"
+    python3 ../aosmac/aosmac68k.py               # the window for all: ../aosmac/README.md "aosmac68k, the window"
 
 A release build scans what it produces; a hit fails the build (docs/release.md).
 
@@ -98,7 +100,7 @@ A release build scans what it produces; a hit fails the build (docs/release.md).
 | docs/drives.md | disk image files as hard disks, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
 | docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, SLIP, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
 | docs/network.md | the Ethernet port's and the BlueSCSI Wi-Fi's SANA-II drivers, the choice between them, DP83932 facts, DMA and the data cache | net/, network drivers, AmiTCP |
-| docs/install.md | install CD layout (mkcd.py), the port's additions as extras, installer, OS 3.9 | mkcd.py, extras.py, amiga/extras.c, amiga/installer.c, any install script |
+| docs/install.md | install CD layout (mkcd.py), the port's additions as extras, installer, installation on the host | mkcd.py, extras.py, amiga/extras.c, amiga/installer.c, any install script |
 | docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log, network console | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py, netlog.py |
 | docs/tests.md | test suite and its tests, qemu build and patches, layout test, model test bed, build checks, bench command | tests/, a new test, a failing test |
 | docs/release.md | -DRELEASE, trace scan, releases | a release, tests/scan.py and its lists |

@@ -20,6 +20,7 @@ import os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(HERE))
 import amivol
+from hosttool import rom_tag_version as lib_version
 
 P96 = os.environ.get('P96_INSTALL', '/Volumes/osport/resources/soft/amigaos/m68k/Picasso96-2.0/Picasso96Install')
 
@@ -66,13 +67,6 @@ def screenmode_prefs(mode_id, w, h, depth):
     scrm = b'SCRM' + struct.pack('>I', 28) + struct.pack('>4I I 4H', 0, 0, 0, 0, mode_id, w, h, depth, 0)
     body = b'PREF' + prhd + scrm
     return b'FORM' + struct.pack('>I', len(body)) + body
-
-def lib_version(data):
-    """version of a library's or class's file: rt_Version of its RomTag (exec/resident.h: RTC_MATCHWORD $4AFC, rt_Version
-    +11, rt_Type +12, NT_LIBRARY 9); 0 if there is none"""
-    for i in range(0, len(data) - 25, 2):
-        if data[i:i + 2] == b'\x4a\xfc' and data[i + 12] == 9: return data[i + 11]
-    return 0
 
 PDT_OLD, PDT_KEEP = 43, 44              # picture.datatype: below the first kept as .old, from the second on left alone
 

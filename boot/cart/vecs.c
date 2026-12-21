@@ -1895,7 +1895,7 @@ extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);        /* cart.S: regs d0, d1
 /* the alert's lines after the module's own (DisplayAlert: x word, y byte, text, 0, 1 = another line); the last one
    ends with its 0 and the continuation byte 0 (3.1 intuition alert.c 174-188), since AllocMem does not clear the buffer */
 static const char ires_txt[] = "\0\x10\x1c" "takes over the MMU and was not started: the Mac's I/O needs the MMU." "\0\1"
-                               "\0\x10\x2a" "68040.library 37.30 (Workbench 3.1) and 44.2 (OS 3.5, 3.9) work." "\0";
+                               "\0\x10\x2a" "Needed: a 68040.library that leaves the MMU as it is." "\0";
 #define IRES_ID 76                                      /* the module's line: at most 76 characters */
 _Static_assert(5 + IRES_ID + sizeof ires_txt <= 256, "ires_check: the alert text exceeds its 256-byte buffer");
 COLD int ires_check(u32 res, u32 seg)

@@ -8,7 +8,7 @@ installer driven through the monitor (mouse and keys; every screen is kept in <w
                       and 2 as DH0:, its own installer Install_CWB39
 
 Steps (--steps, default all; each writes its volume to <work>, the next ones read it from there):
-  base   wb31.hdf: Workbench 3.1 (mkcd.py make_wb31), with the CD filesystem (cdfs/install.py) for the installer;
+  base   wb31.hdf: Workbench 3.1 (stockwb31.py), with the CD filesystem (cdfs/install.py) for the installer;
          os39cd.iso: the CD's raw 2352-byte sectors as 2048-byte ones; work.hdf: the Boing Bag drawers
   os39   os39.hdf: "OS3.9 full installation over OS3.0 or empty HD"; no printer, American keymap, English, backdrops
   retail stock-os39.hdf: without the CD filesystem and the cartridge's S/Boot.log; every file compared with
@@ -19,7 +19,7 @@ Steps (--steps, default all; each writes its volume to <work>, the next ones rea
   cwb    stock-cwb-os39.hdf: iGame artwork Remove, Palette Default 16, Theme None, Copper, Black border and
          StackAttack Disable, AntiClick, CyberBugFix, FreeWheel and MyClock Enable; then its one change: DEVS:
          "AmigaOS ROM Update" is the package's own ".OS39" file, not Boing Bag 2's, whose exec 45.20 starts anew
-         outside the cartridge's patches (docs/install.md "OS 3.9")
+         outside the cartridge's patches (docs/install.md "A system's own installer")
   check  a copy of each result started alone to its desktop: check-os39.ppm, check-cwb.ppm; an [alert] or [exc]
          line in the log ends the script with status 1
 
@@ -30,7 +30,7 @@ import argparse, hashlib, os, shutil, struct, subprocess, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, 'tests')]
-import amivol, mkcd
+import amivol, mkcd, stockwb31
 import qemu as Q
 
 BAGS = ('BoingBag39-1', 'BB3.9-2', 'BB3.9-2-Contribution')
@@ -174,7 +174,7 @@ def cdfs(a, img):
 def base(a, w):
     tmp = w('tmp')
     os.makedirs(tmp, exist_ok=True)
-    os.replace(mkcd.make_wb31(a.adfs, tmp, a.build, a.wb31_pre, size='500Mi'), w('wb31.hdf'))
+    os.replace(stockwb31.make(a.adfs, tmp, a.wb31_pre, size='500Mi'), w('wb31.hdf'))
     copy(w('wb31.hdf'), w('os39.hdf'))
     cdfs(a, w('os39.hdf'))
     cd_sectors(a.cd, w('os39cd.iso'))
@@ -308,7 +308,7 @@ STEPS = {'base': base, 'os39': os39, 'retail': retail, 'bb': bb, 'cwb': cwb, 'ch
 def main():
     p = argparse.ArgumentParser(description='The stock AmigaOS 3.9 volumes: retail and ClassicWB.')
     p.add_argument('--work', required=True, help='folder of the volumes, the screens and the logs')
-    for n, h in (('--adfs', 'the six Workbench 3.1 ADFs'), ('--wb31-pre', "mkcd.py's pre-install image"), ('--cd', 'the OS 3.9 CD, raw 2352-byte sectors'),
+    for n, h in (('--adfs', 'the six Workbench 3.1 ADFs'), ('--wb31-pre', "stockwb31.py's pre-install image"), ('--cd', 'the OS 3.9 CD, raw 2352-byte sectors'),
                  ('--bags', 'folder of the Boing Bag archives'), ('--package', "ClassicWB_OS39_v28's System.hdf")):
         p.add_argument(n, required=True, help=h)
     p.add_argument('--build', default=os.path.join(HERE, 'out'))

@@ -4,7 +4,7 @@ the first CD-ROM drive (macscsi.device unit 7, mounted as CD0: by cdfs/install.p
   DEVS:cd.device             out/cd32/cd.device (CD32 cd.device commands on macscsi.device)
   LIBS:freeanim.library      out/cd32/freeanim.library (the CD32 library with no functions)
   C:cdtest                   out/cdtest (cd.device check on the serial console)
-LIBS:lowlevel.library and LIBS:nonvolatile.library come with Workbench 3.1; their presence is reported.
+LIBS:lowlevel.library and LIBS:nonvolatile.library come with the system; their presence is reported.
 Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I cd32/install.py work/wb.hdf"""
 import os, sys
@@ -35,7 +35,7 @@ def main():
         with amivol.Volume(sys.argv[1]) as vol:
             install(vol)
             for lib in ('lowlevel.library', 'nonvolatile.library'):
-                print('LIBS/%s: %s' % (lib, 'present' if vol.exists('LIBS/' + lib) else 'missing (from the Workbench 3.1 disks)'))
+                print('LIBS/%s: %s' % (lib, 'present' if vol.exists('LIBS/' + lib) else 'missing on the volume'))
     except amivol.VolError as e:
         sys.exit(str(e))
 

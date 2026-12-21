@@ -1,7 +1,7 @@
 #!/bin/bash
 # ci.sh: one job of .github/workflows/aosmac.yml after the checkout and the parts' download: PyInstaller 6.22.3 and
 # amitools 0.10.0 installed into the Python on PATH (PYTHON overrides it), aosmac/freeze.py on aosmac-parts.zip, then
-# a smoke run of the executable: its help and the messages of inputs it refuses, made here, so no Amiga or Mac file
+# a smoke run of the executable: its help, the messages of inputs it refuses and an image of an empty volume, made here, so no Amiga or Mac file
 # is needed (aosmac/README.md "Executables"). The executable stays in aosmac/dist.
 #
 #   bash aosmac/ci.sh <aosmac-parts.zip> <executable name>
@@ -49,7 +49,7 @@ expect 1 'Not read: missing.rom (Kickstart: ' build --kickstart missing.rom --hd
 expect 1 'Not accepted: zeros.rom (not a Kickstart image, 524288 bytes, sha256 ' build --kickstart zeros.rom --hdf empty.hdf
 expect 1 'Not accepted: short.hdf (1000 bytes, not whole 512-byte blocks of a volume)' build --hdf short.hdf
 # no --kickstart: the AROS ROM and the parts inside the executable are read, the volume through amitools
-expect 1 'Not found: Libs/version.library on empty.hdf (part of Workbench 3.1)' build --hdf empty.hdf --to .
+expect 0 'Note: no S/Startup-Sequence on empty.hdf: no Workbench is started from it' build --hdf empty.hdf --to .
 cd /
 rm -rf "$work"
 exit $bad
