@@ -2502,7 +2502,7 @@ def t_windows(args, d):
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); a copper loop of masked WAITs and a SKIP: every line's colour; idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); a copper loop of masked WAITs and a SKIP: the colour of every line; idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown'
 
 
 def t_dmahigh(args, d):
@@ -3838,7 +3838,7 @@ def t_sprites(args, d):
     overlay = lambda on: overlay_key(q, on)
     with Q.Qemu('sprites', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[sprtest\] start', 150), 'Not started: sprtest')
-        for ph in (1, 2, 3, 4):
+        for ph in (1, 2, 3, 4, 5):
             m = q.wait_log(r'\[sprtest\] phase %d (ready clxdat ([0-9a-f]{4})|skipped)' % ph, 60)
             check(m, 'Not reached: sprtest phase %d' % ph)
             if 'skipped' in m.group(1): continue
