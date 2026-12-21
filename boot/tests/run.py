@@ -4340,7 +4340,8 @@ NO_TABLES = '293beea59d7de4caab3e07223d66e844ad5268eb06a04f405b523a0a1543d64c'  
 def aosmac_kick(d, ks, wb31):
     """what the tool takes as a Kickstart: cart/ks.rom with its bytes swapped, at the end of a larger file, and encrypted with a rom.key beside it, each
     the same image as the plain file; refused, each with its reason: damaged, linked for another address, without a start of an extension, encrypted
-    without a key; and one that the cartridge has no write tables for: noted, and it boots to its Workbench"""
+    without a key; and one that the cartridge has no write tables for: noted, and it boots to its Workbench with Picasso96 (on the chip set display it
+    does not: NEXT.md "Chip set display of a version 39 Kickstart")"""
     import kickstarts
     with open(ks, 'rb') as f: rom = f.read()
     at = os.path.join(d, 'kick'); os.makedirs(os.path.join(at, 'key'), exist_ok=True)
@@ -4361,7 +4362,7 @@ def aosmac_kick(d, ks, wb31):
                             ('bare', kick_sum(bare), 'starts no extension at $F00000'), ('crypted', crypt, 'without a rom.key')):
         rc, text = aosmac(d, ['--kickstart', put(name, data), '--hdf', wb31, '--to', d])
         check(rc == 1 and text.startswith('Not accepted: ') and why in text, 'Not refused: a Kickstart, %s (exit %d: %s)' % (name, rc, text.strip()[-200:]))
-    img, text = aosmac_image(d, 'kick-other', ['--kickstart', put('other', kick_dump(NO_TABLES)), '--hdf', wb31])
+    img, text = aosmac_image(d, 'kick-other', ['--kickstart', put('other', kick_dump(NO_TABLES)), '--hdf', wb31, '--p96', P96_DRAWER])
     check(kickstarts.FAST in text, 'Not noted: a Kickstart without write tables (%s)' % text[-400:])
     sd = os.path.join(d, 'kick-other')
     with Q.Qemu('aosmac-kick', sd, scsi(0, img)) as q: wait_text(q, sd, sh([XDF, wb31, 'list']).split()[0], 240, text_on)
@@ -5828,7 +5829,7 @@ def t_lib040(args, d):
                              (ALERT_H - 4) * h // NORMAL_LINES, ALERT_H * h // NORMAL_LINES - 1))
                     want = [m.group(1)[:m.group(1).index(')') + 1][:76],
                             "takes over the MMU and was not started: the Mac's I/O needs the MMU.",
-                            '68040.library 37.30 (Workbench 3.1) and 44.2 (OS 3.5, 3.9) work.']
+                            'Needed: a 68040.library that leaves the MMU as it is.']
                     got = alert_text(img, (0x0E, 0x1C, 0x2A))
                     check(got == want, 'Not the alert text for %s: read %s' % (name.split()[0], got))
             check(q.wait_log(r'lib040 done', 300), 'Not finished: HWProbe FPU (no "lib040 done")')
