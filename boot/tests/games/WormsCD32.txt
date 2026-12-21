@@ -37,5 +37,5 @@ mark play 16
 key right 1500                                         # the worm walks
 wait 1
 moved walked 0.2
-repeat 2 key spc 1200                                      # the bazooka: the level has no sound but its effects
+repeat 2 key spc 1200                                  # the bazooka: the level has no sound but its effects
 measure play 10
