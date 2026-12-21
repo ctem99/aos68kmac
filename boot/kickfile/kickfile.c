@@ -561,7 +561,12 @@ u32            i, v, eb = *(volatile u32 *)4;
     }
     /* exec takes AttnFlags over from the ExecBase it finds (startexec.asm 232): the CPU's own ones (cart/m68k.c) */
     *(volatile u16 *)(eb + 296) = (u16)*bmc->cpu_attn;
+    /* the sound chip's FIFO mode off, its interrupt taken: cart/vecs.c does it for a start on a Kickstart already changed
+     * only, and exec's own level 5 handler cannot end the interrupt */
+    ((volatile u8 *)0x50F14000)[0x801] = 0;
+    (void)((volatile u8 *)0x50F14000)[0x804];
     HWINFO[63] = COPY_KICK;
+    HWINFO[22] &= ~2;                           /* the button at the Mac startup: the cartridge knows it as it is now */
     Push();
     bmc->goaway();
 }
@@ -608,6 +613,11 @@ u32          n = ((volatile u32 *)KSD_SLOT)[1] - *(volatile u32 *)KSD_SLOT;
         else
         {
             CopyMem(State(),&sw.st,sizeof(sw.st));
+            if (!sw.st.loaded[0])                       /* the built-in one runs */
+            {
+                sw.st.ver = *(volatile u16 *)(MM_KS + 12);
+                sw.st.rev = *(volatile u16 *)(MM_KS + 14);
+            }
             memset(sw.st.loaded,0,DRV_KICK);
             strcpy(sw.st.loaded,name);
             sw.img = (const u32 *)im.buf;

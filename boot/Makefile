@@ -762,6 +762,14 @@ out/hfscat_test: tests/hfscat_test.c drives/hfscat.h | out
 	cc -O2 -Wall -Wno-unused-function -o $@ tests/hfscat_test.c
 .PHONY: hfscat-test
 
+# kickfile/kssites.h, the write sites of any Kickstart image by rules, against tests/kssites.py's tables of the images
+# read by hand; run by test kickfile
+kickfile-test: out/kickfile_test
+	$(PY) tests/kickfile_test.py out/kickfile_test
+out/kickfile_test: tests/kickfile_test.c kickfile/kssites.h kickfile/ksdis.h cart/kshidden.h | out
+	cc -O2 -Wall -Wno-unused-function -o $@ tests/kickfile_test.c
+.PHONY: kickfile-test
+
 # bench/blitpat: the blitter's copy and D-only shapes (fast paths of cart/chip.c and the blits beside them) against a model of
 # the general loop; run by test blitcheck
 blitpat: out/blitpat

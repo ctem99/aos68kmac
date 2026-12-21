@@ -17,6 +17,7 @@ struct kf_state {
 	char          failed[DRV_KICK];     /* the file not started */
 	unsigned char fail, shown;          /* 1: failed and why hold a refusal; 1: its message has been on the screen */
 	char          why[KF_WHY];
+	unsigned short ver, rev;            /* the built-in Kickstart's version, while a file runs */
 };
 #define KFSTATE ((struct kf_state *)KF_ADDR)
 
