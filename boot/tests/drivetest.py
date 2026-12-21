@@ -537,8 +537,29 @@ def ours():
     return n + 1
 
 
+def missing():
+    """a disk that diskutil leaves out of its list once, has no information for once, or whose image hdiutil leaves out once: there all the same"""
+    dev, real, n = attach(filled('to.hda', 8, 12)), H.said, 0
+    drive(dev)
+    for tool, word in (('diskutil', 'list'), ('diskutil', 'info'), ('hdiutil', 'info')):
+        left = [1]
+
+        def said(*cmd):
+            got = real(*cmd)
+            if not left or os.path.basename(cmd[0]) != tool or cmd[1] != word or word == 'info' and tool == 'diskutil' and cmd[-1] != dev: return got
+            left.pop()
+            if tool == 'hdiutil': return dict(got, images=[])
+            if word == 'info': raise Refused('Not read: %s' % dev)
+            return dict(got, WholeDisks=[x for x in got['WholeDisks'] if x != dev])
+        with replaced(H, 'said', said): d = H.read_machine().drives.get(dev)
+        check(not left and d and d.image and d.identifier == ident(dev), 'Not there: a disk that %s %s left out once' % (tool, word))
+        n += 1
+    detach(dev)
+    return n
+
+
 TRIALS = ((copies, '%d copies equal'), (held, '%d refused without a byte written'), (broken, '%d broken copies told by their block'), (dialog, '%d by the way of authopen'),
-          (mounts, '%d with a mounted volume'), (ours, '%d fitted'))
+          (missing, '%d left out once'), (mounts, '%d with a mounted volume'), (ours, '%d fitted'))
 
 
 def main():
