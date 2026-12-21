@@ -4163,7 +4163,7 @@ def aosmac_any(d, ks, wb31, base):
         if n != 'own': os.remove(img)
     os.remove(os.path.join(d, 'v.hdf')); os.remove(later)
     sd = os.path.join(d, 'own'); os.makedirs(sd, exist_ok=True)
-    with Q.Qemu('aosmac-own', sd, scsi(0, img)) as q: wait_text(q, sd, OWN_NAME, 240)
+    with Q.Qemu('aosmac-own', sd, scsi(0, img)) as q: wait_text(q, sd, OWN_NAME, 240, text_on)
     os.remove(img)
     return len(notes)
 
@@ -6446,11 +6446,11 @@ def text_on(img, text):
     return text_at(img, text)
 
 
-def wait_text(q, d, text, timeout):
-    """where text_at finds text on the screen within timeout s; a failure without it"""
+def wait_text(q, d, text, timeout, find=text_at):
+    """where text_at (find: text_on for a chip set screen) finds text on the screen within timeout s; a failure without it"""
     end = time.time() + timeout
     while True:
-        at = text_at(q.screendump(os.path.join(d, 'text.ppm')), text)
+        at = find(q.screendump(os.path.join(d, 'text.ppm')), text)
         if at: return at
         check(time.time() < end and q.alive(), 'Not on the screen: "%s"' % text)
         time.sleep(1)
@@ -7579,7 +7579,7 @@ def t_cdgui(args, d):
     cd_change(cd, *BAD_TOOLS)
     eth = (os.path.getsize(os.path.join(OUT, 'net', 'macether.device')) + 511) // 512 + 1      # extras.py: its blocks and its header, in KB
     eth = (eth + 1) // 2
-    start = '%d KB' % (1180 + eth + 1375)      # the recommended ones and AmiTCP
+    start = '%d KB' % (1168 + eth + 1375)      # the recommended ones and AmiTCP
     system, second = os.path.join(d, 'system.hdf'), os.path.join(d, 'second.hdf')
     tgt, one, kept, tiny = blank(d, 512), os.path.join(d, 'one.hda'), os.path.join(d, 'kept.hda'), os.path.join(d, 'small.hda')
     with open(one, 'wb') as f: f.truncate(256 << 20)
@@ -7671,28 +7671,28 @@ def t_cdgui(args, d):
         keys('p', 'left', 'up', 'up', 'up', 'down')      # the first partition, below All Workbench Partitions
         says('All Workbench Partitions', start)
         keys('right', 'spc', 'o')              # the first line is an essential one
-        says('191 KB')
+        says('190 KB')
         wifi, tcp = 'Network driver for the Wi-Fi', 'TCP/IP for internet programs'
         press('BlueSCSI Wi-Fi', -12)
-        says('204 KB', wifi, 'No TCP/IP with it')
+        says('203 KB', wifi, 'No TCP/IP with it')
         press('Internet (AmiTCP)', -12)        # each mark changes its own extra alone
-        says('1579 KB', tcp)
+        says('1578 KB', tcp)
         check(not shown('No network driver'), 'A driver told as missing, with Wi-Fi marked')
         press('BlueSCSI Wi-Fi', 40)
-        says('1579 KB', wifi)
+        says('1578 KB', wifi)
         check(not shown('No TCP/IP'), 'TCP/IP told as missing, with AmiTCP marked')
         press('BlueSCSI Wi-Fi', -12)
-        says('1566 KB', wifi)
+        says('1565 KB', wifi)
         press('Internet (AmiTCP)', 40)
-        says('1566 KB', 'No network driver with it')
+        says('1565 KB', 'No network driver with it')
         press('Ethernet *', -12)
-        says('%d KB' % (1566 + eth))
+        says('%d KB' % (1565 + eth))
         press('Internet (AmiTCP)', -12)
-        says('%d KB' % (191 + eth), tcp)
+        says('%d KB' % (190 + eth), tcp)
         press('Ethernet *', -12)
-        says('191 KB')
+        says('190 KB')
         press('BlueSCSI Wi-Fi', -12)
-        says('204 KB', 'No TCP/IP with it', start)
+        says('203 KB', 'No TCP/IP with it', start)
         r.append(shot('cdgui_compat'))
         keys('p')
         says('Boot partition: Workbench3.9', 'Kept:')
@@ -7711,7 +7711,7 @@ def t_cdgui(args, d):
         keys('p')
         says('Boot partition: Workbench3.9')
         keys('p')
-        says('204 KB')
+        says('203 KB')
         keys('p')
         says('Kept:')
         keys('p')
