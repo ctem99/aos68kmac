@@ -251,7 +251,7 @@ in the payload partition) or a file of Devs/Kickstarts on the AmigaDOS boot part
 read; the Mac adapts what it loaded, at every Mac startup.
 
 - The page lists Built-In first, then every file of the drawer of 256 KB or more by name, each with the version the image
-  holds (bytes 12-15; none shown when the file does not begin as a Kickstart, as an encrypted one does not), "(In Use)" at the one that
+  holds (bytes 12-15; none shown when the file does not begin as a Kickstart, as an encrypted one without its rom.key does not), "(In Use)" at the one that
   runs. A file selected is read and checked at once: `Not usable: <file>` and the reason. Use, Save, Cancel as on every
   page; the choice is part of the drives record (drives.md "Drives record"), so the profiles hold it too.
 - In effect: from the restart that Boot (or a profile's number key) ends with; saved, at every Mac startup, where the
