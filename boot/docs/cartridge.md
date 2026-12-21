@@ -252,6 +252,9 @@ table", at address 0 as on a 68000.
   line bits only, and a SKIP over its COPJMP2 that ends it. Test windows, "copper loop".
 - DDFSTOP (cart/vecs.c ddf_stop): bits 7-1 count; one below DDFSTRT or past $D8 is not met, and the fetch ends at the hard stop
   $D8, unless VARBEAMEN or HARDDIS (BEAMCON0) or super-hires switches it off. Aladdin writes $0100.
+- DDFSTRT (ddf_start) on ECS and AGA sets a flag that a DDFSTOP met on the line clears. One past the line's end ($E4 on) is never met:
+  the flag stands, and each line's fetch starts at the hard start $18. Super Street Fighter II (DDFSTRT $30, DDFSTOP $F0) scrolls
+  0-63 pixels on it; its chip RAM and list shown by WinUAE 6.1.0 at scrolls 1, 23 and 49 have the picture in place. Test ham phase 8.
 - Shadow of the Beast's energy display is not cut by the port: its sprites start in line $2C (the heart) and $2D (the 12 and
   the flasks), the first lines of the display (chip RAM dump in play, 2026-12-21). WinUAE shows no sprite on a line before
   BPL1DAT is written there (drawing.cpp hstart_new, bpl1dat_enable_sprites), so lines above $2C would not show.

@@ -2774,6 +2774,13 @@ static __attribute__((noinline, optimize("Os"))) int ddf_stop(int ds, int de, u3
 	de &= 0xFE;
 	return (de < ds || de > 0xD8) && !(CR(0x1DC) & 0x4080) && !(c0 & 0x0040) ? 0xD8 : de;
 }
+/* DDFSTRT likewise: from ECS on it sets a flag that only a DDFSTOP met on the line clears. One past the line's end ($E4 on) never is, so the
+ * flag stands and each line's fetch starts at the hard start $18 (WinUAE custom.cpp decide_bpl ddf_enable_on, Minimig softena).
+ * Super Street Fighter II: DDFSTRT $30, DDFSTOP $F0, 7 fetches of 64 pixels, scroll 0-63. */
+static __attribute__((noinline, optimize("Os"))) u16 ddf_start(u16 ds, u16 de, u32 c0)
+{
+	return chip_ecs && ds > 0x18 && (de & 0xFE) > 0xE2 && ddf_stop(ds, de, c0) == 0xD8 ? 0x18 : ds;
+}
 /* Beam time of the copper (WinUAE custom.cpp generate_copper): it reads a word in each cycle of one
  * parity whose slot is free, 113 of the 227 colour clocks of a PAL line (half the beam's beam_hcc), so an instruction takes 4
  * colour clocks on a free bus. Bitplane fetches (create_cycle_diagram_table: per fetch block of
@@ -2824,7 +2831,8 @@ static __attribute__((noinline, optimize("Os"))) void cop_lines(u16 c0, u16 fm, 
 {
 	static const u8 fu[9] = { 8, 8, 8, 16, 8, 8, 32, 16, 8 }, fs[9] = { 8, 4, 2, 16, 8, 4, 32, 16, 8 }, mp[9] = { 8, 4, 2, 8, 8, 4, 8, 8, 8 };
 	int res = (chip_ecs && (c0 & 0x0040)) ? 2 : (c0 & 0x8000) ? 1 : 0, f = chip_aga ? ((fm & 3) == 3 ? 2 : (fm & 3) ? 1 : 0) : 0;
-	int k = f * 3 + res, np = nplanes(c0, fm) - mp[k] / 2, d = ddf_stop(ds, de, c0) - (int)ds, i, nc = beam_hcc >> 1;
+	int k = f * 3 + res, np = nplanes(c0, fm) - mp[k] / 2, d, i, nc = beam_hcc >> 1;
+	ds = ddf_start(ds, de, c0); d = ddf_stop(ds, de, c0) - (int)ds;
 	cop_key = 0;
 	cop_vs = ws >> 8; cop_ve = (we >> 8) | ((we & 0x8000) ? 0 : 0x100);
 	for (i = 0; i < 2; i++) {
@@ -4555,7 +4563,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			res = (chip_ecs && (bplcon0 & 0x0040)) ? 2 : (bplcon0 & 0x8000) ? 1 : 0;     /* SHRES: ECS Denise and later */
 			mult = 1 << res;
 			bw = chip_aga ? bwsh[r[0x1FC >> 1] & 3] : 0;
-			ddfstrt = r[0x92 >> 1]; ddfstop = (u16)ddf_stop(ddfstrt, r[0x94 >> 1], bplcon0);
+			ddfstrt = ddf_start(r[0x92 >> 1], r[0x94 >> 1], bplcon0); ddfstop = (u16)ddf_stop(ddfstrt, r[0x94 >> 1], bplcon0);
 			mod1 = (s16)r[0x108 >> 1]; mod2 = (s16)r[0x10A >> 1];
 			bsc = chip_aga && (r[0x1FC >> 1] & 0x4000);       /* BSCAN2 */
 			if (!chip_aga) words = ((int)(ddfstop - ddfstrt) >> (3 - res)) + (1 << res);   /* 1/2/4 words per 8 colour clocks */

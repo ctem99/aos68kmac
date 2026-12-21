@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check_agatest.py ppm phase mode: compare a qemu screendump (PPM, 640x480) of bench/agatest phase 1-7
+"""check_agatest.py ppm phase mode: compare a qemu screendump (PPM, 640x480) of bench/agatest phase 1-8
 with the expected colours of every display pixel (lores 320x256 shown 2x wide, 256 -> 480 lines).
 mode 'exact', or 'rgb332' for the HAM phases (2, 4) in the 8-bit Mac mode, where the cartridge maps
 24-bit colours to its RGB332 CLUT. Prints the mismatch count and the first examples."""
@@ -8,6 +8,7 @@ def rd(p):
     b = open(p, 'rb').read(); parts = b.split(b'\n', 3); w, h = map(int, parts[1].split()); return w, h, parts[3]
 p, ph, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 if ph == 7: ph = 1     # phase 1's picture, its display registers set below the picture for the frame after
+if ph == 8: ph = 5     # phase 5's picture, its fetch from the hard start $18 on because its DDFSTOP is never met
 w, h, d = rd(p)
 def pal(i): return (i, 255 - i, ((i << 4) | (i >> 4)) & 255)
 def half(c): return tuple(v >> 1 for v in c)
