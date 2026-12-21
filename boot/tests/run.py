@@ -1101,7 +1101,7 @@ def t_paula(args, d):
     """Paula levels (cart/paula.c, audio.c; Hardware Options, Paula): one boot per level, the level set in
     a settings block of the boot disk (the other settings automatic); bench/paulatest from
     S:User-Startup with qemu's WAV output. Segment A (channel 0, left, 554.2 Hz loop): Disabled silent
-    on the left (audio.device in segment D still heard on the right); Minimum, Standard and Maximum at
+    on the left (audio.device in segment D still heard on the right); the DMA's end gives an interrupt; Minimum, Standard and Maximum at
     554.2 Hz (2 %), Maximum's filters lowering the high-frequency ratio below Minimum's; the CPU cost of
     each level from the cartridge's log. Segment F (channel 0 at period 80, below the real chip's DMA
     limit of 124): 150 buffer ends of 2048 samples timed by ReadEClock give 3546895 / 80 = 44336 samples/s
@@ -1125,6 +1125,7 @@ def t_paula(args, d):
             m = q.wait_log(r'boot settings[^\n]*Paula (\w+)', 90)
             check(m and m.group(1) == names[lvl], 'Not set: Paula %s (%s)' % (names[lvl], m.group(0) if m else 'no line'))
             check(q.wait_log(r'\[pt\] E2 done', 180), 'Not played: paulatest (%s)' % names[lvl])
+            check(q.wait_log(r'\[pt\] A done, interrupt at the end', 5), 'Not raised: the interrupt when a channel\'s DMA ends (%s)' % names[lvl])
             fm = q.wait_log(r'\[pt\] F done, ([0-9a-f]{8}) buffer ends in E-clock ([0-9a-f]{16}) to ([0-9a-f]{16}) at ([0-9a-f]{8}) Hz', 30)
             check(fm, 'Not played: paulatest segment F (%s)' % names[lvl])
             c = q.wait_log(r'\[paula\] level %s: (\d+) per mille' % names[lvl], 10)
