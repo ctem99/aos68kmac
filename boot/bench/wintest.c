@@ -40,7 +40,8 @@
  * ("[wintest] two lists, changed", 6 s): a list kept while the other was in use is read again too. Then a copper loop
  * ("[wintest] copper loop", 6 s; vecs.c cop_meet): from line $40 on COP2LC's list again and again, colour 1 cyan, orange
  * after a WAIT for V2 alone, the end of the block by WAITs for V2-V0 and for HP $E0 of any line, a SKIP over the COPJMP2
- * from line $74 on: white above, four lines cyan and four orange on $40-$77, green below. Then idle frames (vecs.c
+ * from line $74 on: white above, four lines cyan and four orange on $40-$77, green below; its
+ * window is open over the whole frame, and the list has the bitplane DMA on for lines $2C-$12B, which fill the screen. Then idle frames (vecs.c
  * "Idle frames": a render that finds the last drawn frame again draws nothing): a list of the plane pointer alone, the
  * lores view's other registers written by the CPU, colour 1 white ("[wintest] idle"); after 6 s of unchanged frames each
  * change is a CPU write, held 6 s: COLOR01 magenta ("[wintest] idle colour"); colour 1 white again and sprite 2 armed
@@ -188,6 +189,8 @@ __attribute__((section(".text.entry"))) int _start(void)
 	c[0] = 0xFFFF; c[1] = 0xFFFE;
 	lp = c + 4;                                                              /* the copper loop, in the three lists' page */
 	c = one_list(lp, view, 0x0FFF) + 1;
+	*c++ = 0x08E; *c++ = 0x0081; *c++ = 0x090; *c++ = 0x70C1;              /* the window open over the whole frame */
+	*c++ = 0x2C01; *c++ = 0xFFFE; *c++ = 0x096; *c++ = 0x8100;              /* the bitplane DMA on lines $2C-$12B */
 	*c++ = 0x4001; *c++ = 0xFFFE;
 	i = (u32)(c + 4);
 	*c++ = 0x084; *c++ = (u16)(i >> 16); *c++ = 0x086; *c++ = (u16)i;
@@ -196,6 +199,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	*c++ = 0x0701; *c++ = 0x8700; *c++ = 0x00E1; *c++ = 0x80FE;             /* the end of a line with V2-V0 set */
 	*c++ = 0x7401; *c++ = 0xFFFF; *c++ = 0x08A; *c++ = 0;                   /* again but from line $74 on */
 	*c++ = 0x182; *c++ = 0x00F0;                                            /* green */
+	*c++ = 0xFFE1; *c++ = 0xFFFE; *c++ = 0x2C01; *c++ = 0xFFFE; *c++ = 0x096; *c++ = 0x0100;
 	*c++ = 0xFFFF; *c++ = 0xFFFE;
 	c = cop;
 	*c++ = 0x096; *c++ = 0x0020;                                            /* sprites off */
@@ -296,7 +300,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	/* idle frames (cart/vecs.c "Idle frames"): each change made by a CPU write after 6 s of frames without one */
 	say("[wintest] idle\n");
 	CUSTL(0x080) = (u32)il; CUST(0x088) = 0;
-	CUST(0x096) = 0x0020;                                                   /* sprite DMA off */
+	CUST(0x096) = 0x0020; CUST(0x096) = 0x8100;                            /* sprite DMA off, bitplane DMA on */
 	CUST(0x100) = 0x1200; CUST(0x102) = 0; CUST(0x104) = 0x0024; CUST(0x106) = 0x0C00; CUST(0x10C) = 0x0011; CUST(0x1FC) = 0;
 	CUST(0x08E) = 0x2C81; CUST(0x090) = 0x2CC1; CUST(0x092) = 0x0038; CUST(0x094) = 0x00D0; CUST(0x108) = 0; CUST(0x10A) = 0;
 	CUST(0x180) = 0x0000; CUST(0x182) = 0x0FFF; CUST(0x1AA) = 0x0F00;      /* colour 1 white, colour 21 red */
