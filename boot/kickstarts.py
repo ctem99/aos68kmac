@@ -59,6 +59,11 @@ def rom_text(d):
 
 
 # ---- the Kickstart an image starts from
+def takes(taken):
+    """the Kickstarts of taken (keys of KNOWN), in words"""
+    return ', '.join(named(KNOWN[k]) for k in taken)
+
+
 def base(path, taken, aros=False):
     """(data, name) of the Kickstart at path, refused unless its sha256 is one of taken (keys of KNOWN); aros: the
     AROS ROM is what the image has without a --kickstart"""
@@ -68,7 +73,7 @@ def base(path, taken, aros=False):
     if len(taken) == 1:
         want = '%s, 512 KB, sha256 %s, is taken' % (named(KNOWN[taken[0]]), taken[0])
     else:
-        want = '%s are taken' % ', '.join(named(KNOWN[k]) for k in taken)
+        want = '%s are taken' % takes(taken)
     if d[0x18:0x20] == b'AROS ROM' and len(d) >= 0x20:
         why = 'the AROS ROM %d.%d%s' % (struct.unpack_from('>HH', d, 12) + (', taken when --kickstart is left out' if aros else '',))
     elif d.startswith(CRYPTED): why = 'an encrypted ROM file (AMIROMTYPE1)'

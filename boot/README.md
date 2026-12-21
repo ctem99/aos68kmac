@@ -30,7 +30,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
 | tests/ | test suite, qemu helpers and patches, trace scan, model test bed, Python write check (pyio.py) |
-| mkimage.py, fontgen.py, hfswrite.py, mkcd.py, extras.py, kickstarts.py, hosttool.py, stock39.py, stockadvsp.py, reports.py, serialcap.py, amivol.py | boot disk image (with what it takes from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, the extras on it, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (the install scripts) |
+| mkimage.py, fontgen.py, hfswrite.py, mkcd.py, extras.py, kickstarts.py, layout.py, hosttool.py, stock39.py, stockadvsp.py, reports.py, serialcap.py, amivol.py | boot disk image (with what it takes from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, the extras on it, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (the install scripts) |
 
 ## Build
 

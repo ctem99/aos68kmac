@@ -105,7 +105,7 @@ def room(path, need):
     """refuses when the drive of path (a file that is to be written) has less than need bytes free"""
     d = os.path.dirname(os.path.abspath(path))
     free = shutil.disk_usage(d).free
-    if free < need: raise Refused('Not written: %s (%.0f MB needed, %.0f MB free)' % (path, need / 1e6, free / 1e6))
+    if free < need: raise Refused('Not written: %s (%.0f MB needed, %.0f MB free)' % (path, need / (1 << 20), free / (1 << 20)))
     return free
 
 

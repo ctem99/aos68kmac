@@ -191,3 +191,52 @@ class Volume:
         icon.tool_types.delete(key)
         new = icon.to_bytes()
         return bytes(data) if new == before or new == icon.original_bytes else new
+
+
+# ---- volumes made anew
+ALIGN = 2048                   # blocks of a MB: a partition is a whole number of them (docs/install.md "Install CD")
+
+
+def mbs(used):
+    """the MB of the smallest volume for so many blocks in use: 1 % and 256 blocks more"""
+    return (used + used // 100 + 256 + ALIGN - 1) // ALIGN
+
+
+def repack(src, dst, name=None, mb=None, fixed_dates=False):
+    """dst = the volume of src copied file by file into a volume of mb MB, by default mbs of its used blocks (whole MB: cylinders of 2048
+    blocks for macscsi.device, at most 65535 of them for FFS); name relabels it; fixed_dates: Volume's. Returns the blocks of dst and the blocks
+    in use."""
+    from amitools.fs.Repacker import Repacker
+    hold = Volume(src, True, True) if fixed_dates else None
+    try:
+        r = Repacker(src)
+        if not r.create_in(): raise VolError('Not read: %s (no AmigaDOS volume)' % src)
+        used = r.in_volume.get_used_blocks()
+        n = (mb or mbs(used)) * ALIGN
+        r.create_out_blkdev(dst, options={'size': n * 512})
+        r.create_out_volume()
+        r.repack()
+        if name is not None: r.out_volume.relabel(FSString(name))
+        r.out_volume.close(); r.out_blkdev.close()
+        r.in_volume.close(); r.in_blkdev.close()
+    except (FSError, IOError) as e:
+        raise VolError('Not copied: %s (%s)' % (src, _err(e)))
+    finally:
+        if hold: hold.close()
+    if os.path.getsize(dst) != n * 512: raise VolError('Not copied: %s (%d bytes, not whole MB)' % (src, os.path.getsize(dst)))
+    return n, used
+
+
+def empty(dst, name, mb, dates_of=None):
+    """dst = an empty FFS volume (DOS\\1) of mb MB; dates_of: a volume image whose last-change date it gets (Volume's fixed_dates)"""
+    from amitools.fs.VolumeFactory import create_volume
+    from amitools.fs import DosType
+    hold = Volume(dates_of, True, True) if dates_of else None
+    try:
+        dev = BlkDevFactory().create(dst, options={'size': mb * ALIGN * 512})
+        vol = create_volume(dev, FSString(name), dos_type=DosType.DOS_FFS)
+        vol.close(); dev.close()
+    except (FSError, IOError) as e:
+        raise VolError('Not formatted: %s (%s)' % (name, _err(e)))
+    finally:
+        if hold: hold.close()

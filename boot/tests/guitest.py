@@ -6,7 +6,7 @@ usage: <amitools venv>/bin/python -I tests/guitest.py D JOB.json
 It puts paths into the window's fields and answers in the place of its dialogs, uses its gadgets, and reads what it shows. JOB: kickstart (the
 one aosmac.py takes), cd_kickstart, wb31 (a volume without Picasso96), adfs, p96, mac_rom, qemu, second (a volume, as OS 3.9), kicks (files
 and folders for DEVS:Kickstarts), unknown (a Kickstart that kickstarts.py does not know), crypted and key (an encrypted one with its rom.key).
-The images go to D/bluescsi, D/qemu, D/cd; the settings to D/window.json. The last line of the output is JSON: what t_gui checks further.
+sizes: (the hard drive, the Workbench partition, Work) in MB. The images go to D/drive, D/cd; the settings to D/window.json. The last line of the output is JSON: what t_gui checks further.
 Exit 1 with a line "Not ..." at the first failure."""
 import json, os, subprocess, sys, time
 
@@ -19,6 +19,7 @@ import aosmac68k as G
 import pins as PIN
 import tkinter as tk
 
+X = G.TEXT
 AOSMAC, MKCD = os.path.join(G.HERE, 'aosmac.py'), os.path.join(BOOT, 'mkcd.py')
 
 
@@ -56,11 +57,11 @@ class Hand:
     def settle(self):
         w = self.w
         self.root.update()
-        self.until(lambda: all(s.state != 'reading' for s in [*w.slots.values(), w.kicks]) and w.summary.cget('text') not in
-                   ('The size is being worked out.', 'The files are being read.'), 120, 'the files read')
+        self.until(lambda: all(s.state != 'reading' for s in [*w.slots.values(), w.kicks]) and not w.sizes.busy and w.summary.cget('text') not in
+                   (X['measuring'], X['reading']), 120, 'the files read')
 
     def page(self, k):
-        self.gadget(self.w.root, G.PAGES[k][0]).invoke()
+        self.gadget(self.w.root, X[k]).invoke()
         self.settle()
 
     def gadget(self, top, text):
@@ -108,31 +109,32 @@ def tool(*cmd):
 
 
 def refusals(h):
-    """a wrong file in every field: Build is not to be used, and where the tool's command line refuses the same file, in the same words"""
+    """a wrong file in every field: Build (for the Mac ROM and qemu: Start in QEMU) is not to be used, and where the tool's command line refuses the same file, in the same words"""
     w, j, n = h.w, JOB, 0
     empty = os.path.join(D, 'nothing')
     os.makedirs(empty, exist_ok=True)
-    for key, bad in (('cd.kickstart', j['unknown']), ('cd.workbench', empty), ('cd.workbench', j['cd_kickstart']), ('p96', empty), ('p96', j['kickstart']), ('archives', empty),
-                     ('os39retail', j['kickstart']), ('advsp', empty + '/none.hdf'), ('os39', j['mac_rom']), ('hd.kickstart', j['mac_rom']), ('hd.workbench', j['kickstart']),
+    for key, bad in (('cd.kickstart', j['unknown']), ('cd.base', empty), ('cd.base', j['cd_kickstart']), ('cd.p96', empty), ('hd.p96', j['kickstart']), ('archives', empty),
+                     ('os39retail', j['kickstart']), ('advsp', empty + '/none.hdf'), ('os39', j['mac_rom']), ('hd.kickstart', j['mac_rom']), ('hd.base', j['kickstart']),
                      ('macrom', j['kickstart']), ('qemu', '/bin/ls')):
         was = w.slots[key].value()
         h.put(key, bad)
         s = w.slots[key]
         check(s.state == 'bad' and s.text.startswith('Not '), 'Not refused: %s as %s (%s)' % (bad, key, s.text))
-        page = next(k for k in G.PAGES if any(key in g[2] for g in G.PAGES[k][2] + ([G.TRY] if k == 'cd' else [])))
+        page = next(k for k in G.PAGES if any(key in keys for _, keys in G.PAGES[k][0]))
         h.page(page)
-        check(not h.can_build() and s.title in w.summary.cget('text'), 'Not held back: Build with a wrong %s (%s)' % (key, w.summary.cget('text')))
+        if key in G.EMULATOR: check(h.can_build() and str(w.start_gadget.cget('state')) == 'disabled', 'Not held back: Start in QEMU alone, with a wrong %s' % key)
+        else: check(not h.can_build() and s.title in w.summary.cget('text'), 'Not held back: Build with a wrong %s (%s)' % (key, w.summary.cget('text')))
         h.put(key, was)
         n += 1
     out = os.path.join(D, 'refused')
     os.makedirs(out, exist_ok=True)
     for key, bad, cmd in (('hd.kickstart', j['cd_kickstart'], [AOSMAC, 'build', '--to', out, '--hdf', j['wb31'], '--kickstart']),
-                          ('hd.workbench', j['kickstart'], [AOSMAC, 'build', '--to', out, '--hdf']),
+                          ('hd.base', j['kickstart'], [AOSMAC, 'build', '--to', out, '--hdf']),
                           ('macrom', j['kickstart'], [AOSMAC, 'build', '--to', out, '--hdf', j['wb31'], '--mac-rom']),
-                          ('p96', empty, [AOSMAC, 'build', '--to', out, '--hdf', j['wb31'], '--p96']),
+                          ('hd.p96', empty, [AOSMAC, 'build', '--to', out, '--hdf', j['wb31'], '--p96']),
                           ('cd.kickstart', j['unknown'], [MKCD, '--out', out, '--adfs', j['adfs'], '--systems', 'wb31', '--ks']),
                           ('os39retail', j['kickstart'], [MKCD, '--out', out, '--adfs', j['adfs'], '--systems', 'os39retail', '--os39retail']),
-                          ('cd.workbench', empty, [MKCD, '--out', out, '--systems', 'wb31', '--adfs'])):
+                          ('cd.base', empty, [MKCD, '--out', out, '--systems', 'wb31', '--adfs'])):
         was = w.slots[key].value()
         h.put(key, bad)
         rc, said = tool(*cmd, bad)
@@ -140,6 +142,53 @@ def refusals(h):
         h.put(key, was)
     check(not os.listdir(out), 'Not refused before a file was written: %s' % os.listdir(out))
     return n
+
+
+def other_model(h):
+    """a second entry in aosmac.py's MODELS, with another ROM and machine: the Mac ROM and qemu are read again for it, and --mac names it"""
+    w, m = h.w, G.A.MODELS
+    first, m['test'] = w.model, dict(m[w.model], name='Test', machine='q999', rom_checksum=1)
+    w.choose_model('test'); h.settle()
+    check(w.slots['macrom'].state == w.slots['qemu'].state == 'bad' and 'Test' in w.slots['macrom'].text and 'q999' in w.slots['qemu'].text, 'Not by the model: the Mac ROM and qemu accepted')
+    h.page('drive')
+    c = w.command('x')
+    check(c[c.index('--mac') + 1] == 'test', 'Not by the model: --mac')
+    w.choose_model(first); h.settle()
+    del m['test']
+    check(w.slots['macrom'].state == w.slots['qemu'].state == 'ok', 'Not taken again: the Mac ROM and qemu')
+
+
+def sizes(h, want):
+    """the proposal, the limits and Fit Sizes of the hard drive; then the sizes want"""
+    w = h.w
+    z = w.sizes
+    h.page('drive')
+    get = lambda: [int(v.get()) for v in z.mb]
+
+    def put(drive, *mb):
+        z.drive.set(str(drive))
+        for v, n in reversed(list(zip(z.mb, mb))): v.set(str(n))        # the Workbench one last: Fit Sizes keeps it longest
+        h.settle()
+    wb = z.parts[0]
+    check(get() == [2 * wb.files // 10 * 10 + 100 + (10 if 2 * wb.files % 10 else 0), 512 - z.first - get()[0]], 'Not proposed: twice the files plus 100 MB, Work on the rest (%s)' % get())
+    z.drive.set('300'); h.settle()
+    check(sum(get()) == 300 - z.first and h.can_build(), 'Not proposed anew: the sizes for another hard drive (%s)' % get())
+    z.drive.set('9000'); h.settle()
+    check(sum(get()) + z.first == 4095, 'Not below 4 GB: the partitions of a hard drive of 9000 MB (%s)' % get())
+    put(256, 200, 100)
+    check(not h.can_build() and 'MB too much' in w.summary.cget('text') and get() == [200, 100], 'Not told: sizes that are too much (%s)' % w.summary.cget('text'))
+    z.fit_gadget.invoke(); h.settle()
+    check(get() == [200, 256 - z.first - 200] and h.can_build(), 'Not taken from Work: what is too much, by Fit Sizes (%s)' % get())
+    put(256, 1, 50)
+    check(not h.can_build() and 'at least %d MB' % wb.least in w.summary.cget('text'), 'Not told: a size too small (%s)' % w.summary.cget('text'))
+    z.fit_gadget.invoke(); h.settle()
+    check(get() == [wb.least, 50] and h.can_build(), 'Not grown to the smallest size, by Fit Sizes (%s)' % get())
+    put(20, 50, 50)
+    check(not h.can_build(), 'Not told: a hard drive below 32 MB')
+    put('x', 50, 50)
+    check(not h.can_build(), 'Not told: a size that is no number')
+    put(*want)
+    check(h.can_build() and get() == list(want[1:]), 'Not taken: the sizes %s (%s)' % (want, w.summary.cget('text')))
 
 
 def kick_list(h):
@@ -182,7 +231,7 @@ def ended(h, kind, folder, line):
     check(p, 'Not started: the build to be ended (%s)' % w.summary.cget('text'))
     h.until(lambda: any(l.startswith(line) for l in w.said) or not w.child, 300, 'the line "%s"' % line)
     check(w.child, 'Not running any more at "%s": the build to be ended' % line)
-    check(w.build_gadget.cget('text') == 'Stop', 'Not shown: Stop during a build')
+    check(w.build_gadget.cget('text') == X['stop'], 'Not shown: Stop during a build')
     w.build_gadget.invoke()
     h.until(lambda: not w.child, G.STOP_S + 10, 'the end after Stop')
     h.settle()
@@ -191,7 +240,7 @@ def ended(h, kind, folder, line):
     check(not left, 'Not ended: a process of the build (%s)' % kind)
     now = {n: (os.path.getsize(os.path.join(folder, n)), os.stat(os.path.join(folder, n)).st_mtime_ns) for n in os.listdir(folder)}
     check(now == was, 'Not as before the build that was ended: %s (%s, was %s)' % (folder, sorted(now), sorted(was)))
-    check(w.result.cget('text').startswith('Ended before the image was whole'), 'Not said: that the build was ended (%s)' % w.result.cget('text'))
+    check(w.result.cget('text').startswith('Not written: ') and 'build ended' in w.result.cget('text'), 'Not said: that the build was ended (%s)' % w.result.cget('text'))
 
 
 def main():
@@ -199,54 +248,62 @@ def main():
     check(set(G.CD.KS_TAKEN) == set(PIN.KS_ROMS), 'Not the ROMs of tests/pins.py KS_ROMS: mkcd.py KS_TAKEN')
     h = Hand()
     w = h.w
-    check(len(set(p[0] for p in G.PAGES.values())) == 3, 'Not three kinds of image')
-    h.page('qemu')
-    check(not h.can_build() and w.summary.cget('text').startswith('Missing: '), 'Not said: what is missing (%s)' % w.summary.cget('text'))
-    h.choose('cd.kickstart', j['cd_kickstart']); h.choose('cd.workbench', j['adfs'], 'folder'); h.choose('p96', j['p96'], 'folder')
-    h.choose('hd.kickstart', j['kickstart']); h.choose('hd.workbench', j['wb31']); h.choose('macrom', j['mac_rom']); h.choose('qemu', j['qemu'])
+    check([X[k] for k in G.PAGES] == ['Preinstalled Hard Drive', 'Installer CD'], 'Not the two kinds of image')
+    check(list(w.models.cget('values')) == [m['name'] for m in G.A.MODELS.values()] and w.models.get() == G.A.MODELS[w.model]['name'], 'Not the models of aosmac.py: %s' % (w.models.cget('values'),))
+    h.page('drive')
+    check(not h.can_build() and w.summary.cget('text').startswith('Not given: '), 'Not said: what is missing (%s)' % w.summary.cget('text'))
+    h.choose('cd.kickstart', j['cd_kickstart']); h.choose('cd.base', j['adfs'], 'folder'); h.choose('cd.p96', j['p96'], 'folder'); h.choose('hd.p96', j['p96'], 'folder')
+    h.choose('hd.kickstart', j['kickstart']); h.choose('hd.base', j['wb31']); h.choose('macrom', j['mac_rom']); h.choose('qemu', j['qemu'])
     h.choose('os39retail', j['second'])
     folder = {k: os.path.join(D, k) for k in G.PAGES}
     for k in folder: h.target(k, folder[k])
     for s in [*w.slots.values()]: check(s.state in ('ok', 'empty'), 'Not taken: %s (%s)' % (s.title, s.text))
     res['refused'] = refusals(h)
+    other_model(h)
     res['kicks'] = kick_list(h)
-    # the three kinds
+    sizes(h, j['sizes'])
+    # the two kinds
     res['size'] = {}
-    for kind, scsi_id in (('bluescsi', 2), ('qemu', None), ('cd', None)):
+    for kind in ('drive', 'cd'):
         h.page(kind)
-        if scsi_id is not None:
-            w.scsi_id.set(scsi_id); h.settle()
-            check(w.name[kind].get() == 'HD%d0_512.hda' % scsi_id, 'Not named for SCSI ID %d: %s' % (scsi_id, w.name[kind].get()))
-        out, mb, _ = w.plan
+        for i in (2, {'drive': 0, 'cd': 3}[kind]):
+            w.scsi_id[kind].set(i); h.settle()
+            check(w.name[kind].get().startswith(('HD%d0_512.hda' if kind == 'drive' else 'CD%d ') % i), 'Not named for SCSI ID %d: %s' % (i, w.name[kind].get()))
+        out, mb = w.plan[:2]
         check(out in w.summary.cget('text') and '%d MB' % mb in w.summary.cget('text'), 'Not shown: the file and its size (%s)' % w.summary.cget('text'))
         said = h.build()
-        check(said.startswith('Done: %s, ' % out) and os.path.isfile(out), 'Not built: %s (%s)' % (kind, said))
+        check(said.startswith('Written: %s (' % out) and os.path.isfile(out), 'Not built: %s (%s)' % (kind, said))
         real = -(-os.path.getsize(out) >> 20)
-        check(abs(real - mb) <= 3, 'Not the size shown before the build: %s, %d MB, shown %d' % (kind, real, mb))
+        check(real == mb if kind == 'drive' else abs(real - mb) <= 3, 'Not the size shown before the build: %s, %d MB, shown %d' % (kind, real, mb))
         res[kind], res['size'][kind] = out, [mb, real]
-        res['asked'] = len(h.ask.asked)
-    check('SCSI ID 3' in said and 'To burn' in said, 'Not said: what is done with the CD (%s)' % said)
+    check('SCSI ID 3' in said and 'burned' in said, 'Not said: what is done with the CD (%s)' % said)
     # an existing file: kept without the answer, and kept when the build is ended
-    h.page('bluescsi')
-    was = PIN.sha256(res['bluescsi'])
+    h.page('drive')
+    was = PIN.sha256(res['drive'])
     h.ask.next, n = False, len(h.ask.asked)
     w.build_gadget.invoke()
-    check(not w.child and len(h.ask.asked) == n + 1 and res['bluescsi'] in h.ask.asked[-1][1] and h.ask.asked[-1][2] == 'Replace', 'Not asked: before a file is replaced')
-    check(PIN.sha256(res['bluescsi']) == was, 'Not kept: the file, with Cancel')
-    ended(h, 'bluescsi', folder['bluescsi'], 'Kickstart')
+    check(not w.child and len(h.ask.asked) == n + 1 and res['drive'] in h.ask.asked[-1][1] and h.ask.asked[-1][2] == X['replace'], 'Not asked: before a file is replaced')
+    check(PIN.sha256(res['drive']) == was, 'Not kept: the file, with Cancel')
+    ended(h, 'drive', folder['drive'], 'Volume')
     h.page('cd')
     ended(h, 'cd', folder['cd'], 'Workbench 3.1: copied')
     # the formats
-    h.page('bluescsi')
+    h.page('drive')
     res['formats'] = {}
     for e in ('.img', '.img.gz', '.img.zip', '.img.xz'):
-        w.ending['bluescsi'].set(e); h.settle()
+        w.ending.set(e); h.settle()
         said = h.build()
-        check(said.startswith('Done: '), 'Not built: %s (%s)' % (e, said))
+        check(said.startswith('Written: '), 'Not built: %s (%s)' % (e, said))
         check(('unpacked' in said) == (e != '.img'), 'Not said: that a compressed image is unpacked first (%s)' % said)
         res['formats'][e] = w.plan[0]
-    # qemu, by the window's gadget
-    h.page('qemu')
+    # qemu, by the window's gadget; a script that is there with another content is replaced after a question only
+    w.ending.set('.hda'); h.settle()
+    script = G.A.script_name(res['drive'])
+    with open(script, 'w') as f: f.write('other')
+    h.ask.next = False
+    w.start_gadget.invoke()
+    check(not w.emulator and open(script).read() == 'other' and script in h.ask.asked[-1][1], 'Not asked: before the script is replaced')
+    h.ask.next = True
     w.start_gadget.invoke()
     check(w.emulator, 'Not started: qemu (%s)' % w.result.cget('text'))
     q, end = w.emulator, time.time() + 5
@@ -254,15 +311,15 @@ def main():
     check(q.poll() is None, 'Not running after 5 s: qemu (%s)' % w.result.cget('text'))
     q.terminate()
     h.until(lambda: not w.emulator, 20, 'the end of qemu')
-    res['script'] = G.A.script_name(res['qemu'])
+    res['script'] = script
     # the paths, in a second window
     w.close()
     h = Hand()
     got = {k: s.value() for k, s in h.w.slots.items()}
-    want = dict(got, **{'cd.kickstart': j['cd_kickstart'], 'cd.workbench': j['adfs'], 'p96': j['p96'], 'hd.kickstart': j['kickstart'], 'hd.workbench': j['wb31'], 'macrom': j['mac_rom'],
+    want = dict(got, **{'cd.kickstart': j['cd_kickstart'], 'cd.base': j['adfs'], 'cd.p96': j['p96'], 'hd.p96': j['p96'], 'hd.kickstart': j['kickstart'], 'hd.base': j['wb31'], 'macrom': j['mac_rom'],
                         'qemu': j['qemu'], 'os39retail': j['second']})
-    check(got == want and h.w.kicks.paths == [p for p in j['kicks'] if os.path.isfile(p)] + [p for p in j['kicks'] if os.path.isdir(p)] and h.w.page.get() == 'qemu'
-          and h.w.scsi_id.get() == 2 and h.w.to['cd'].get() == folder['cd'], 'Not remembered: the paths (%s)' % got)
+    check(got == want and h.w.kicks.paths == [p for p in j['kicks'] if os.path.isfile(p)] + [p for p in j['kicks'] if os.path.isdir(p)] and h.w.page.get() == 'drive'
+          and [h.w.sizes.drive.get()] + [v.get() for v in h.w.sizes.mb] == [str(n) for n in j['sizes']] and h.w.to['cd'].get() == folder['cd'], 'Not remembered: the paths (%s)' % got)
     h.w.close()
     print(json.dumps(res))
 

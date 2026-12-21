@@ -12,6 +12,7 @@ boot/README.md), then the tool (Python 3.11 or later with amitools 0.10: boot/am
 
     make -C boot RELEASE=1 parts
     python3 aosmac/aosmac.py build --kickstart <rom> --hdf <workbench.hdf> [--p96 <archive or drawer>]
+                                   [--size <MB>] [--workbench <MB>] [--work <MB>]
                                    [--kickstarts <file>...] [--unknown-kickstarts]
                                    [--mac-rom <rom> [--qemu <program>] [--script]]
                                    [--to <image or drawer>] [--scsi-id 0-6] [--format .hda|.img|.img.gz|.img.zip|.img.xz]
@@ -25,32 +26,37 @@ boot/README.md), then the tool (Python 3.11 or later with amitools 0.10: boot/am
 
     python3 aosmac/aosmac68k.py
 
-It needs a Python 3.11 or later with tkinter and amitools 0.10. Started with another one it starts itself again under the
-amitools venv of boot/amivol.py or a python3.11 to python3.16 on PATH that has both; without one it says in a line what is missing.
-From the source it makes the compiled parts first, where m68k-elf-gcc is.
+aosmac68k builds a preinstalled hard drive (aosmac.py) or an installer CD (boot/mkcd.py) as an image file. It takes Python 3.11 or later with tkinter
+and amitools 0.10. Under another Python it starts itself again under a python3.11 to python3.16 on PATH, or the amitools venv of
+boot/amivol.py, that has both; without one it ends with a line that names what is not found.
 
-1. One of three at the top: Install CD, BlueSCSI hard drive, QEMU hard drive.
-2. The files. Needed and optional ones stand apart, each with a text of what it is for. A file that is chosen is read at once: below
-   the field stands what it is, or in red why it is not taken.
+- Preinstalled Hard Drive: a hard drive image with a Workbench partition that boots. Installer CD: the ISO image that installs on hard drives.
+  Either file serves a BlueSCSI and qemu alike: the bytes are the same, and only a BlueSCSI reads the SCSI ID out of the name.
+- Macintosh model: the entries of aosmac.py MODELS. It sets the Mac ROM accepted, the qemu machine and `--mac`.
+- Files: each is read when it is chosen. Below its field stands what it is, or why it is not accepted, in the words of the command line. An empty
+  field shows what is accepted and its default. The releases and ROMs accepted are those of the two tools.
 
-   | Image | Needed | Optional |
-   |---|---|---|
-   | Install CD | Kickstart 3.1 (40.068 of the A1200 or A4000, or 40.063); Workbench 3.1 (the folder of its six ADF files, or an installed volume); Picasso96 2.0; the folder of the archives that the additions are made from (boot/docs/install.md "Extras") | OS 3.9, ClassicWB ADVSP, ClassicWB OS 3.9 as volume images; Kickstarts for WHDLoad; Mac ROM and qemu, to try the CD |
-   | BlueSCSI hard drive | Workbench 3.1, an installed volume | Kickstart 3.1 40.063 (else the AROS ROM), Picasso96 2.0, Kickstarts for WHDLoad |
-   | QEMU hard drive | the same, the Mac ROM and qemu | the same |
+  | Image | Fields without a default | Fields that may stay empty |
+  |---|---|---|
+  | Preinstalled Hard Drive | Workbench partition (a volume image) | Kickstart (default: AROS ROM), Picasso96 (default: none) |
+  | Installer CD | Kickstart, Installer's Workbench (a volume image or the drawer of the release's ADF files), Picasso96, Archives of the extras (boot/docs/install.md "Extras") | OS 3.9, ClassicWB ADVSP, ClassicWB OS 3.9 |
 
-   Workbench 3.1 from its six ADF files needs one more file, an image with the Trashcan and the icon of Storage, which is not in this
-   repository (DESIGN.md D6); without it an installed volume is given.
-3. The folder and the name of the image. For a BlueSCSI the folder may be the SD card itself; the SCSI ID and the format make the name.
-4. Build. Beside it stand the file, its size and the free space, or what is missing. The build's output is shown; Stop ends it. The image gets
-   its name when it is whole: a build that failed or was ended leaves nothing, and a file that was there as it was. A file with that name is
-   replaced only after a question.
-5. At the end stand the file and what is done with it. Show the File opens its folder, Start in QEMU starts it (a CD with an empty hard drive
-   image beside it, made at the first start).
+- Size, of the hard drive, its Workbench partition and Work, in MB of 1,048,576 bytes, with a bar of the drive. The proposal and the limits are the
+  installer's (boot/docs/install.md "Installer", Sizes): Workbench with twice its files plus 100 MB, Work on the rest, all partitions below 4 GB. A
+  size once set stays; Fit Sizes corrects sizes that are too small or too much. Work of 0 MB: no such partition. The size of an installer CD follows from its contents.
+- DEVS:Kickstarts: Kickstart files for WHDLoad (`--kickstarts` below). On an installer CD they are the extra Kickstart Files.
+- Installer's Workbench from ADF files is made with a pre-install image that is not in this repository (DESIGN.md D6; WB31_PRE names it). A volume
+  image is taken without it.
+- Image file: drawer and name. The drawer may be the mounted SD card of a BlueSCSI. SCSI ID and format change the name.
+- Build: ghosted while a file is not given or not accepted, with the reason beside it. The size of the image and the free space stand there before the
+  build. The output of the tool is shown; Stop ends the build. The image takes its name when it is complete, so a build that failed or was ended leaves
+  the drawer as it was. An existing file is replaced after a requester.
+- Show File opens the image's drawer. Start in QEMU, with the Mac ROM and the QEMU program given, starts the image and saves the command as a script
+  beside it; an installer CD gets an empty hard drive image of the size set, made beside it at the first start.
 
-The build is the tools' own command (boot/mkcd.py, aosmac.py build), so the image is the command line's. The window writes files only, never to
-a disk device. It keeps the paths in ~/Library/Application Support/aosmac68k/window.json (Linux: ~/.config/aosmac68k, Windows: %APPDATA%\aosmac68k;
-AOSMAC_SETTINGS names another file).
+The build is the command of the tool (aosmac.py build, boot/mkcd.py). Only files are written, never a disk device. The paths are kept in
+~/Library/Application Support/aosmac68k/window.json (Linux: ~/.config/aosmac68k, Windows: %APPDATA%\aosmac68k; AOSMAC_SETTINGS names
+another file).
 
 ## Executables
 
@@ -95,6 +101,10 @@ the test volume, the Picasso96 drawer), checks it against its own drawer image a
 - `--hdf`: an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block) holding a Workbench 3.1
   System (Libs/version.library 40, C/LoadWB, S/Startup-Sequence, System/NoFastMem.info,
   Devs/DOSDrivers/PIPE.info). It is read, never written: the image gets a copy.
+- `--size`, `--workbench`, `--work`: MB of the hard drive, of the Workbench partition and of the empty partition Work. With one of them the volume
+  is copied file by file into a partition of that size, and what is not given is proposed: a hard drive of 512 MB, Workbench with twice its files plus 100
+  MB, Work on the rest (`--work 0`: none). Limits: boot/docs/install.md "Installer", Sizes. Without them the volume keeps its size and is the only
+  partition. The image's unused blocks are holes where the host's volume has them.
 - `--p96`: Picasso96 2.0, its Aminet LhA archive or a drawer of its files. Without it the image has the chip set
   display only.
 - `--kickstarts`: further Kickstart files for Devs/Kickstarts, where WHDLoad looks for them: ROM images, their .RTB files (Aminet
@@ -114,7 +124,7 @@ the test volume, the Picasso96 drawer), checks it against its own drawer image a
 One image file (default HD00_512.hda: BlueSCSI's name for SCSI ID 0, LUN 0, 512-byte sectors). It holds the
 Apple partition map, the Mac driver, an HFS boot volume, the port's payload (loader, cartridge, the ROM) and the
 Workbench volume's copy with the port's Amiga parts (ShutDown, Floppy, LoadRecords, MacFileSystem and its
-DOSDrivers entries; with `--p96` Picasso96 2.0 and Mac.card) as the AmigaOS partition. Exit status 0: image
+DOSDrivers entries; with `--p96` Picasso96 2.0 and Mac.card) as the AmigaOS partition; with a size given the empty partition Work after it. Exit status 0: image
 written; 1: a file missing or not accepted, said in one line; 2: a usage error.
 
 ## qemu

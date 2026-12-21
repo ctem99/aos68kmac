@@ -121,8 +121,7 @@ measured on Kickstart 3.1 only.
 
 ## Making a disk image or an install CD
 
-The app aosmac68k builds the three kinds of image from your files, in a window: an install CD (ISO), a hard drive for a BlueSCSI, and one for
-qemu with the command that starts it. It says of each file what it is, or what is wrong with it.
+aosmac68k builds a preinstalled hard drive (an image for a BlueSCSI and for qemu) or an installer CD (ISO) in a window:
 
     python3 aosmac/aosmac68k.py
 

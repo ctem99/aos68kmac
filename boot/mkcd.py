@@ -43,7 +43,7 @@ Usage (amitools: the venv python; a release build first: make RELEASE=1 cdparts,
                     [--keep] [--autorun ARGS]
 Exit status 0: image written; 1: a file missing or not accepted (one line, LANGUAGE.md LR-06); 2: a usage error.
 Python: build_cd(out, build, ks, systems, work, adfs=..., images={...}) returns the layout (mkcd.Layout). What the window
-(../aosmac/aosmac68k.py) asks before a build: kickstart, workbench_adfs, system, picasso96, archives, size, target; after it: use."""
+(../aosmac/aosmac68k.py) asks before a build: kickstart, installer_base, system, picasso96, archives, size, target; after it: use."""
 import argparse, hashlib, os, shutil, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -70,11 +70,13 @@ SYSTEMS = {
     'advsp': ('ClassicWB ADVSP', 'ClassicWB ADVSP', 'ClassicWB3.1'),
     'os39': ('ClassicWB OS 3.9', 'ClassicWB OS 3.9', 'System'),
 }
+INSTALL_FROM = ('wb31',)          # the keys of SYSTEMS that the installer's own Workbench partition can be made from (installer_base)
 VERSIONS = {'Workbench 3.1': 40, 'OS 3.9': 45, 'ClassicWB ADVSP': 40, 'ClassicWB OS 3.9': 45}      # of Libs/version.library, by title
 BACKDROP, HIDDEN = '.backdrop', 'backdrop.install'      # hide_backdrop; amiga/installer.c S_HIDDEN, S_BACKDROP
 INSTALL = ('Install', 'Install')   # partition name, volume name
 # the file's name when --out names a drawer: BlueSCSI's CDx for SCSI ID x (bluescsi.com/docs/Usage "Image Files", 2026-12-21)
-ISO_NAME = 'CD3 AmigaOS Install.iso'
+ISO_TEXT, CD_ID = 'CD%d AmigaOS Install.iso', 3
+ISO_NAME = ISO_TEXT % CD_ID
 # the Kickstarts the port is built and tested with (tests/pins.py KS_ROMS), by sha256
 KS_TAKEN = ('6d43840d4099a74170ea0f0425b6257c3891ebcaa39c4d1840075a9ab22b5707', '71236ed62c85394a3ad7d0d8d65405bac7a10083e06ba6b82120dacc7a00fe9a',
             '8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee')
@@ -116,25 +118,10 @@ def xdf(img, *args):
 
 
 def repack(src, dst, name=None):
-    """dst = the volume of src copied file by file into a volume of the used size plus 1 % and 256 blocks,
-    in whole MB (2048 blocks: cylinders of 2048 blocks for macscsi.device, at most 65535 of them for FFS);
-    name relabels it. Returns the blocks of dst and the blocks in use."""
-    from amitools.fs.Repacker import Repacker
-    r = Repacker(src)
-    if not r.create_in(): raise Refused('Not read: %s (no AmigaDOS volume)' % src)
-    used = r.in_volume.get_used_blocks()
-    n = (used + used // 100 + 256 + ALIGN - 1) // ALIGN * ALIGN
-    blk = r.create_out_blkdev(dst, options={'size': n * B})
-    r.create_out_volume()
-    r.repack()
-    if name is not None:
-        from amitools.fs.FSString import FSString
-        r.out_volume.relabel(FSString(name))
-    r.out_volume.close(); r.out_blkdev.close()
-    r.in_volume.close(); r.in_blkdev.close()
-    size = os.path.getsize(dst)
-    assert size % (ALIGN * B) == 0, 'repacked volume not whole MB'
-    return size // B, used
+    """amivol.repack into the smallest whole number of MB"""
+    import amivol
+    try: return amivol.repack(src, dst, name)
+    except amivol.VolError as e: raise Refused(str(e))
 
 
 def add_tools(img, build):
@@ -144,13 +131,8 @@ def add_tools(img, build):
     sh(PY + [os.path.join(HERE, 'amiga', 'install.py'), img, '--build', build])
 
 
-def mbs(used):
-    """the MB of a partition for so many blocks in use (repack)"""
-    return (used + used // 100 + 256 + ALIGN - 1) // ALIGN
-
-
 def system(path, title):
-    """(what the volume image at path is, the MB it takes on the CD), refused when it is no system. A ClassicWB package as
+    """(what the volume image at path is, the MB it takes on the CD), refused when it holds no AmigaOS. A ClassicWB package as
     downloaded starts its installer, which asks for disks or a second system, and no Workbench"""
     import amivol
     kind = hosttool.volume_kind(path)
@@ -159,13 +141,13 @@ def system(path, title):
             text, lib = v.read('S/Startup-Sequence'), v.read('Libs/version.library')
             name, used = v.vol.get_volume_name(), v.vol.get_used_blocks()
     except amivol.VolError as e:
-        raise Refused('Not a system: %s (%s)' % (title, e))
+        raise Refused('Not accepted: %s (no %s: %s)' % (path, title, e))
     if text.startswith(b';Install ClassicWB'):
         raise Refused('Not set up: %s is the ClassicWB package as downloaded (its S/Startup-Sequence is its installer). Its own '
                          'installer has to run first: stockadvsp.py and stock39.py do it, docs/install.md "The stock volumes"' % title)
     v = hosttool.version(lib) or (0, 0)
-    return '%s volume "%s", system version %d.%d, %d MB on the CD%s' % (kind, name, v[0], v[1], mbs(used), '' if v[0] == VERSIONS[title] else
-        '. Note: %s has system version %d' % (title, VERSIONS[title])), mbs(used)
+    return '%s volume "%s", version.library %d.%d, %d MB on the CD%s' % (kind, name, v[0], v[1], amivol.mbs(used), '' if v[0] == VERSIONS[title] else
+        '. Note: %s has version.library %d' % (title, VERSIONS[title])), amivol.mbs(used)
 
 
 def hide_backdrop(img):
@@ -199,7 +181,7 @@ def wb31_disks(drawer):
         v = adf_volume(p) if os.path.isfile(p) and not n.startswith('.') else None
         if v: found.setdefault(v, []).append(p)
     missing = [v for _, v, _ in DISKS if v not in found]
-    if missing: raise Refused('Not found: %s in %s (ADF files of the Workbench 3.1 disks, by volume name)' % (', '.join(missing), drawer))
+    if missing: raise Refused('Not found: %s in %s (Workbench 3.1 disks as ADF files, by volume name)' % (', '.join(missing), drawer))
     out, tested = {}, 0
     for k, v, want in DISKS:
         sums = {hashlib.sha256(hosttool.read(p, 'disk %s' % v)).hexdigest(): p for p in reversed(found[v])}
@@ -214,9 +196,23 @@ def workbench_adfs(drawer, pre=None):
     """what the disks in the drawer are, refused when Workbench 3.1 cannot be installed from them (make_wb31)"""
     text = wb31_disks(drawer)[1]
     if not os.path.isfile(pre or PRE):
-        raise Refused('Not found: %s (the image with the Trashcan and the icon of Storage, for a Workbench 3.1 from its disks: DESIGN.md D6). '
-                      'An installed Workbench 3.1 volume is taken without it' % os.path.normpath(pre or PRE))
+        raise Refused('Not found: %s (pre-install image, read with the disks and not with a volume image; --wb31-pre)' % os.path.normpath(pre or PRE))
     return text
+
+
+def installer_base(path):
+    """(key of SYSTEMS, what it is, mkcd.py's arguments for it) of what the installer's own Workbench partition is made from: a volume image, or the
+    drawer of the release's disks"""
+    key = INSTALL_FROM[0]
+    if os.path.isdir(path): return key, workbench_adfs(path), ['--adfs', path]
+    text = system(path, SYSTEMS[key][1])[0]
+    if 'Note:' in text: raise Refused('Not accepted: %s (%s)' % (path, text))
+    return key, text, ['--' + key, path]
+
+
+def installer_takes():
+    """what installer_base takes, in words"""
+    return '%s, volume image or drawer of its ADF files' % ', '.join(SYSTEMS[k][1] for k in INSTALL_FROM)
 
 
 def make_wb31(adfs, work, build, pre, size='64Mi'):
@@ -530,7 +526,7 @@ def archives(drawer=None):
 
 def size(systems, images, kicks=()):
     """the size of the CD in MB (1,048,576 bytes), to within a few; systems, images: as for build_cd"""
-    if not systems: raise Refused('Not given: a system for the CD (%s)' % ', '.join(t for _, t, _ in SYSTEMS.values()))
+    if not systems: raise Refused('Not given: a Workbench partition for the CD (%s)' % ', '.join(t for _, t, _ in SYSTEMS.values()))
     mb = {k: system(images[k], SYSTEMS[k][1])[1] if images.get(k) else WB31_MB for k in set(systems) | {'wb31'}}
     return BOOT_MB + INSTALL_MB + mb['wb31'] + sum(mb[k] for k in systems) + -(-sum(len(i.data) for i in kicks) // MB)
 
@@ -544,11 +540,9 @@ def use(out, mb):
     """what is done with the CD image, as lines"""
     name = os.path.basename(out)
     ok = len(name) <= 64 and name[:2].upper() == 'CD' and name[2:3] in tuple('0123456') and name.lower().endswith('.iso')
-    return ['To burn: written to a disc as an image by the burning program, not as a file on a data disc; %d MB, %s.' % (
-                mb, 'a 700 MB disc holds it' if mb <= 700 else 'more than a 700 MB disc holds'),
-            'BlueSCSI: %s in the root of the card; the CD-ROM drive has SCSI ID %s.' % (
-                'the file' if ok else 'the file, named %s,' % ISO_NAME, name[2] if ok else ISO_NAME[2]),
-            'The Mac starts from the CD into a Workbench with the installer.']
+    return ['Disc: the file is to be burned as a disc image (%d MB%s).' % (mb, '' if mb <= 700 else '; a 700 MB disc is too small'),
+            'BlueSCSI: the file %s in the root directory of the SD card. The CD-ROM drive has SCSI ID %s.' % (
+                'belongs' if ok else 'is to be named %s and belongs' % ISO_NAME, name[2] if ok else ISO_NAME[2])]
 
 
 def main():
