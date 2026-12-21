@@ -1,6 +1,6 @@
 """layout.py: the partitions of a hard drive made on the host: their sizes by the rules of the installer (amiga/installer.c, docs/install.md
-"Installer", Partitions and Sizes) and the drive's image from the Mac part and the partitions' volumes. aosmac.py builds with it, the window
-aosmac68k shows and sets sizes with it.
+"Installer", Partitions and Sizes) and the drive's image from the Mac part and the partitions' volumes. aosmac.py and mkdisk.py build with it, the
+window aosmac68k shows and sets sizes with it.
 
 The first partition starts at the first whole MB after the Mac part, each is a whole number of MB, all lie below 4 GB (FFS of Kickstart 3.1
 has 32-bit byte offsets). MB: 1,048,576 bytes, 2048 blocks."""
@@ -15,15 +15,18 @@ B, MB = 512, 2048                                  # bytes of a block, blocks of
 EMPTY_MB = 2                                       # the smallest empty partition (installer.c EMPTY_MB)
 LIMIT_MB = 4095                                    # the end of the last partition (installer.c room_mb)
 LEAST_DRIVE, MOST_DRIVE = 32, 65536                # MB of a drive: the installer takes none below 32
-WORK = 'Work'
+WORK, MAC = 'Work', 'Mac'
 CHUNK = 1 << 20
+MAC_FIRST = 1                                      # MB before the volumes of a drive with Mac volumes only (installer.c head_blocks)
+MAPPED = 63                                        # the most entries of a drive's partition map (installer.c room_for_one)
 
 
 class Part:
-    """one partition: the name of its volume, its title in the partition map, the blocks its files take (None: Work, empty), its size in MB"""
+    """one partition: the name of its volume, its title in the partition map, the blocks its files take (None: Work or Mac, empty), its size in MB.
+    mac: a Mac volume; cd: the blocks that the proposal doubles, its volume's on an install CD with the additions (None: blocks)"""
 
-    def __init__(self, name, title, blocks=None, mb=0):
-        self.name, self.title, self.blocks, self.mb = name, title, blocks, mb
+    def __init__(self, name, title, blocks=None, mb=0, mac=False, cd=None):
+        self.name, self.title, self.blocks, self.mb, self.mac, self.cd = name, title, blocks, mb, mac, cd
 
     @property
     def files(self):
@@ -38,7 +41,7 @@ class Part:
     @property
     def default(self):
         """twice the files plus 100 MB, in 10 MB steps (installer.c default_mb)"""
-        return EMPTY_MB if self.blocks is None else (2 * self.files + 100 + 9) // 10 * 10
+        return EMPTY_MB if self.blocks is None else (2 * -(-(self.cd or self.blocks) // MB) + 100 + 9) // 10 * 10
 
 
 def room(drive, first):
@@ -80,6 +83,21 @@ def fit(parts, drive, first, last=None):
         over -= take
 
 
+def whole(parts, drive, first):
+    """Use Entire Drive (installer.c whole_disk): the room in equal parts, none below its smallest size"""
+    have, todo = room(drive, first), list(parts)
+    while True:
+        big = next((p for p in todo if p.least > have // len(todo)), None)
+        if not big: break
+        big.mb = big.least
+        have = max(0, have - big.mb)
+        todo.remove(big)
+        if not todo: return
+    for i, p in enumerate(todo):
+        p.mb = -(-have // (len(todo) - i))
+        have -= p.mb
+
+
 def wrong(parts, drive, first):
     """[what is wrong with the size of each partition, or None], as the installer says it; the last one has what is wrong with all"""
     out = ['at least %d MB' % p.least if p.mb < p.least else None for p in parts]
@@ -116,20 +134,28 @@ def copy_sparse(src, f):
             else: f.write(d)
 
 
-def write_drive(out, mac, first, parts, volumes, drive):
-    """the drive of so many MB at out: mac, the Mac part (mkimage.build_image without a partition), its map grown by an AOS31_FFS entry for each of parts (installer.c
-    partition), then the volume images. A size may be more than the partitions take; the rest of the drive is unused"""
+def write_drive(out, mac, first, parts, volumes, drive, blocks=None):
+    """the drive of so many MB at out: mac, the Mac part (mkimage.build_image without a partition), its map grown by an entry for each of parts, AOS31_FFS or
+    Apple_HFS (installer.c partition), then the volume images. A size may be more than the partitions take; the rest of the drive is unused. blocks: those
+    of the hard drive that the image is to be written to, whose map gets them; the image then ends with the last partition. A drive with Mac volumes
+    only has the maps and the Mac disk driver of the Mac part, without the entries of its boot volume and payload"""
     img = bytearray(mac)
     n = struct.unpack_from('>I', img, B + 4)[0]
-    if n + len(parts) > 62: raise Refused('Not written: %s (%d partitions)' % (out, len(parts)))
-    struct.pack_into('>I', img, 4, drive * MB)     # sbBlkCount
+    entries = [bytes(img[(1 + i) * B:(2 + i) * B]) for i in range(n)]
+    if parts and all(p.mac for p in parts):
+        entries = [e for e in entries if e[48:80].split(b'\0')[0] not in (b'Apple_HFS', b'AOS31_Payload')]
+        img = img[:mkimage.HFS_START * B]
+    if len(entries) + len(parts) > MAPPED: raise Refused('Not written: %s (%d partitions)' % (out, len(parts)))
+    struct.pack_into('>I', img, 4, blocks or drive * MB)     # sbBlkCount
     at = first
-    for i, p in enumerate(parts):
-        e = (1 + n + i) * B
-        title = p.title.encode('mac_roman', 'replace')[:31]
-        img[e:e + B] = mkimage.pm_entry(at * MB, p.mb * MB, title, b'AOS31_FFS', 0x33, 0)
+    for p in parts:
+        title = p.title.encode('latin-1', 'replace')[:31]
+        entries.append(mkimage.pm_entry(at * MB, p.mb * MB, title, b'Apple_HFS' if p.mac else b'AOS31_FFS', 0xB7 if p.mac else 0x33, 0))
         at += p.mb
-    for i in range(n + len(parts)): struct.pack_into('>I', img, (1 + i) * B + 4, n + len(parts))
+    img[B:64 * B] = bytes(63 * B)
+    for i, e in enumerate(entries):
+        img[(1 + i) * B:(2 + i) * B] = e
+        struct.pack_into('>I', img, (1 + i) * B + 4, len(entries))
     with open(out, 'wb') as f:
         f.write(img)
         at = first
@@ -137,4 +163,12 @@ def write_drive(out, mac, first, parts, volumes, drive):
             f.seek(at * MB * B)
             copy_sparse(v, f)
             at += p.mb
-        f.truncate(drive * MB * B)
+        f.truncate((at if blocks else drive) * MB * B)
+
+
+def mac_volume(out, name, mb, date=None):
+    """out = an empty HFS volume of mb MB (hfswrite.py), as the installer formats a Mac partition (amiga/machfs.c)"""
+    import hfswrite
+    with open(out, 'wb') as f:
+        for at, d in hfswrite.pieces(mb * MB, name.encode('mac_roman'), date=date): f.seek(at * B); f.write(d)
+        f.truncate(mb * MB * B)
