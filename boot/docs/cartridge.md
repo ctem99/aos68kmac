@@ -600,7 +600,7 @@ addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIG
 - A full frame of 1152 x 870 takes the renderer many frames of the beam (370 ms with 256 colours, 645 ms with HAM8 in qemu
   -icount; tests/ref/40.063/speed.txt): programs that redraw the whole screen are slow there. While such renders follow each other the
   virtual CIAs owe counts (cart/vecs.c cia_owed) and pay them back after, so the E-clock stands back and then runs
-  fast, at either time unit.
+  fast, at either time unit. CIA-A's TOD counts the counts paid (cia_count), so it keeps step with the timers.
 
 ### Line-A sites
 
@@ -795,6 +795,12 @@ a write to the TOD, or the third tick after it (0.77 ms; ticks inside a redraw n
 reader that read TODHI before that tick gets the old count whole (timer.device's, under Disable(), goes on
 right after the tick). CIA-B's TOD carries every 256 lines
 (16.4 ms), CIA-A's every 5.12 s; while the page traps, a read of it costs what a trapped read costs.
+
+CIA-A's TOD counts 50 (NTSC 60) for every 709,379 (715,909) counts that the CIA timers take, not the clock (vecs.c cia_count).
+The timers take at most $2000 counts a tick and none in a redraw, the rest is owed to later ticks. With the TOD on the clock, a timer
+started when 32,768 counts or more were owed (a redraw or a stall of about 60 ms: 46.2 ms and what the first tick after it takes) went
+through them in about a millisecond while the TOD, already up to date, stood. Kickstart 1.3's timer.device takes that for a missing power-line tick: alert $15000002, a game's start under WHDLoad
+that stopped now and then. Check: test traps, "CIA-A TOD stood while timer B took what a stall of 71 ms left owed".
 
 Not covered: WHDLoad without these options; WHDLoad's MMU features (Snoop, memory protection,
 ChipNoCache); programs that poll the beam with interrupts masked without setting VBR 0; programs

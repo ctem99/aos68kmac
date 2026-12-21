@@ -919,7 +919,7 @@ int vecs_disp(int ipl, int b)
  * stalled host) took the counter past 0, the one-shot timer stopped at $FFFF, and the loop never
  * ended. The counts not taken stay owed (cia_owed) and later ticks and reads take them, so the
  * timers lose no time. CIA-A's TOD counts the counts taken, not the clock: counted at once, it stood still while a timer
- * started after a redraw or a stall took what was owed, 18,600 counts or more in a millisecond. Kickstart 1.3's timer.device waits for TODLO to
+ * started after a redraw or a stall took what was owed, 32768 counts in about a millisecond. Kickstart 1.3's timer.device waits for TODLO to
  * change with CIA-B's timer B run from $FFFF and gives alert $15000002 (AN_TMBadSupply) when TBHI falls below $80 first ($FE8F8E-$FE8FAC). */
 #define CIA_STEP 0x2000
 static u32 cia_owed;

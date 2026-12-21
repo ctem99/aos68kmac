@@ -2439,7 +2439,7 @@ def t_traps(args, d):
     timer B's flag (chip.c, CIA pages on VBR 0); a level 6 handler written at $78 runs at IPL 6
     (vecs.c disp_set); at IPL 6 a polled CIA-B timer B underflows and shows in ICR, at IPL 7 in
     INTREQR (vecs.c cia_live); after 52 ms without a CIA read, a polled one-shot timer is found in its
-    window before it underflows (vecs.c CIA_STEP); after 70 ms without a tick CIA-A's TOD counts with the timers; the fault contract's cases (cart/chip.c acc_fault_c,
+    window before it underflows (vecs.c CIA_STEP); after 71 ms without a tick CIA-A's TOD counts with the timers; the fault contract's cases (cart/chip.c acc_fault_c,
     analysis/gap-plan.md P1a): MOVE16 and TAS into the custom page and page 0, a long write whose second half
     is in the custom page, TAS on the custom page on VBR 0, MOVEM.W of CIA-B ICR on VBR 0 (TB seen once, cleared),
     each by its bytes (qemu has no write-back slots, MA or LK); COLOR16-31 by one MOVEM.L, up and by -(An): every colour taken; the M bit (analysis/gap-plan.md G3a): the extension's
@@ -2485,8 +2485,9 @@ def t_traps(args, d):
         m = q.wait_log(r"\[traptest\] program interrupts on the cartridge's stack: (\d\d) of (\d{3}) frames", 90)
         check(m and int(m.group(2)) >= 100, 'Not run: traptest VERTB server over a loop of MOVE from SR')
         check(m.group(1) == '00', "Not on the program's stack: %s of %s VERTB interrupts over a loop of MOVE from SR (cart/cart.S exc_hook at IPL 7)" % m.groups())
-        m = q.wait_log(r'\[traptest\] CIA-A TOD stood while timer B ran 46 ms, after 70 ms without a tick: (.) of (.)', 90)
-        check(m and m.group(2) == '4', 'Not run: traptest CIA-A TOD after a stall')
+        m = q.wait_log(r'\[traptest\] CIA-A TOD stood while timer B took what a stall of 71 ms left owed: (.) of (.) stalls', 90)
+        check(m, 'Not run: traptest CIA-A TOD after a stall')
+        check(m.group(2) == '8', 'Not provoked: %s of 8 stalls of 71 ms left the CIA timers counts owed (bench/traptest.c tod_stall)' % m.group(2))
         check(m.group(1) == '0', 'Not counted with the timers: CIA-A TOD stood %s of %s times while timer B took what was owed (cart/vecs.c cia_count)' % m.groups())
         m = q.wait_log(r'\[traptest\] CIA-B TB masked: ICR bit 7 (\w), EXTER (\w)', 30)
         check(m, 'Not run: traptest masked CIA flag')
