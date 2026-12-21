@@ -2319,6 +2319,9 @@ def t_traps(args, d):
         check(m.group(1) == 'y', 'Not seen: CIA-B timer B underflow polled in ICR at IPL 6 (the timers count only in the tick)')
         check(m.group(2) == 'y', 'Not cleared: CIA-B ICR after a read at IPL 6')
         check(m.group(3) == 'y', 'Not seen: INTREQR EXTER polled at IPL 7 after a CIA-B timer B underflow')
+        m = q.wait_log(r'\[traptest\] CIA-B TB masked: ICR bit 7 (\w), EXTER (\w)', 30)
+        check(m, 'Not run: traptest masked CIA flag')
+        check(m.groups() == ('n', 'n'), 'Not masked: CIA-B TB with its ICR mask bit clear: ICR bit 7 %s, EXTER raised %s (cart/vecs.c icr_out)' % m.groups())
         m = q.wait_log(r'\[traptest\] CIA-B TB one-shot polled after 52 ms without a read: window seen (\S)', 30)
         check(m, 'Not run: traptest CIA-B TB poll after a gap')
         check(m.group(1) != '-', 'Not timed: traptest busy loop (CIA-B TB did not count at IPL 7)')
@@ -3735,7 +3738,10 @@ def t_copdma(args, d):
     wrote other values first, the channel's DMA off) and $8201 to DMACON: the cells hold the list's values, AUD0's DMA
     is on, Paula's channel 0 (cart/paula.c, from the diagnostic table) plays by DMA at period 400 and volume 64 within
     the buffer the list set (its end at LC + 512), and its buffer ends come (AUD0 interrupts in 30 frames; their rate
-    follows the sound chip's clock, which -icount does not keep: test paula times it)"""
+    follows the sound chip's clock, which -icount does not keep: test paula times it). List phase: a list written over
+    while COPEN is off is read as it is when COPEN comes on; of 301 moves to COP1LC in a frame the last one counts. BLIT
+    interrupt phase: 200 blits with a flag set in the instruction after BLTSIZE: the handler always finds it (cart/vecs.c
+    blit_ran, chip.c ir_show)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'copdma'), 'c/copdma')], ['Run >NIL: copdma'])
     rx = (r'\[copdma\] (\w+): set at line 64 (\d+) times, elsewhere (\d+); cleared at line 192 (\d+) times, elsewhere (\d+); '
           r'across frames (\d+); copies wrong (\d+)')
@@ -3777,6 +3783,14 @@ def t_copdma(args, d):
                   'Not played as the copper set it: Paula channel 0 (%s): mode %d, period %d, volume %d, at $%08X to $%08X (buffer $%08X-$%08X)'
                   % (chip.upper(), mode, cper, cvol, pos, end, smp, smp + 512))
             check(ends >= 2, 'Not ended: AUD0\'s buffer (%s), %d AUD0 interrupts in 30 frames' % (chip.upper(), ends))
+            a = re.search(r'\[copdma\] lists: written while off: old moves (\d+), new (\d+) of 20; last COP1LC of 301: other lists (\d+), its (\d+) of 20', log)
+            check(a, 'Not run: copdma list phase (%s)' % chip.upper())
+            om, nm, bm, gm = map(int, a.groups())
+            check(om == 0 and nm == 20, 'Not read again: a copper list written while COPEN was off (%s): moves of the old list %d, of the new %d of 20 (cart/vecs.c ci_off)' % (chip.upper(), om, nm))
+            check(bm == 0 and gm == 20, 'Not the last: COP1LC after 301 copper moves to it (%s): frames on another list %d, on the last one\'s %d of 20 (cart/vecs.c copper_run)' % (chip.upper(), bm, gm))
+            a = re.search(r'\[copdma\] BLIT interrupts: before the next instruction (\d+), behind it (\d+), none (\d+) of 200', log)
+            check(a, 'Not run: copdma BLIT interrupt phase (%s)' % chip.upper())
+            check(a.groups() == ('0', '200', '0'), 'Not behind the instruction after BLTSIZE: BLIT interrupts (%s): %s before it, %s behind, %s none of 200 (cart/vecs.c blit_ran)' % ((chip.upper(),) + a.groups()))
             check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench (%s)' % chip.upper())
             time.sleep(2)
             no_bad(q)

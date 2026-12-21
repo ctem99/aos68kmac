@@ -182,7 +182,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	static const int x1[6] = { 16, 24, 56, 96, 60, 136 }, y1[3] = { 20, 100, 180 }, y3[2] = { 40, 170 }, y4[2] = { 30, 150 };
 	static const int x4[8] = { 16, 24, 80, 80, 140, 190, 230, 270 };
 	u8 *mem, *pl;
-	u16 *cop, *c, *sp[8], *q;
+	u16 *cop, *c, *sp[8], *q, *s4 = 0;
 	int i, n, b;
 	gfx = open_lib(exec, "graphics.library", 39);
 	dos = open_lib(exec, "dos.library", 36);
@@ -258,6 +258,10 @@ __attribute__((section(".text.entry"))) int _start(void)
 			sp[i] = c;
 			if (i == 2) c = spr_list(c, 2, x4[i], y4, 2, 30, a2w, b2w, 0);
 			else if (i == 3) c = spr_list(c, 2, x4[i], y4, 2, 30, a3w, b3w, 1);
+			else if (i == 4) {                                              /* each appearance a list of its own */
+				c = spr_list(c, 2, x4[i], y4, 1, 30, sa, sb, 0); s4 = c;
+				c = spr_list(c, 2, x4[i], y4 + 1, 1, 30, sa, sb, 0);
+			}
 			else c = spr_list(c, 2, x4[i], y4, 2, 30, sa, sb, 0);
 		}
 		c = cop_head(cop, pl, 0x4200, 0, 0x0024, 0x0004, 0x008C, sp);
@@ -274,6 +278,12 @@ __attribute__((section(".text.entry"))) int _start(void)
 			}
 		}
 		*c++ = 0x106; *c++ = 0x0C00;
+		/* sprite 4's second list given in the last line of its first, behind its DMA slots ($25, $27): taken from the next line on
+		 * (Brian the Lion's player) */
+		*c++ = (u16)((0x2C + y4[0] + 29) << 8 | 0x41); *c++ = 0xFFFE;
+		*c++ = 0x130; *c++ = (u16)((u32)s4 >> 16); *c++ = 0x132; *c++ = (u16)(u32)s4;
+		/* 16 pixel sprites below the last one: the width holds from the move's line on, not for the frame (XTreme Racing, Brian) */
+		c = cop_wait(c, 0x2C + y4[1] + 40); *c++ = 0x1FC; *c++ = 0;
 		cop_end(c);
 		show(gfx, dos, cop, 4);
 		dos_delay(dos, 150);
