@@ -7200,7 +7200,7 @@ def cd_shell(args, d, clean, runs, fill=0, damage=None, second=None, disks=(), t
     with Q.Qemu('cdinstall', d, scsi(0, tgt, snapshot=False) + more + cdrom(3, cd)) as q:
         out, at = [], 0
         for a in runs:
-            m = q.wait_log(r'Install return code (\d+)', 900, ch='A', start=at)
+            m = q.wait_log(r'Install return code (\d+)\s', 900, ch='A', start=at)
             check(m, 'Not ended: Install %s (no return code on the modem port)' % a)
             out.append((int(m.group(1)), q.log('A')[at:m.start()])); at = m.end()
         check(q.wait_log(r'\[scsi\] DH0: unit 3', 1), 'Not booted: the install system from the CD')
