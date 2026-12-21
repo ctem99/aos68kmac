@@ -9,7 +9,7 @@ wait 6
 until 40 colours 50                                    # the picture, "THE PROTECTION BIT"
 wait 3
 mark title 40
-joy fire 300                                           # any answer goes on
+key ret 200                                            # any answer goes on; no joystick layer here, it takes the space bar as fire
 wait 6
 mouse 0 10                                             # the pointer from the screen's middle down onto ENGLISH!
 wait 1
@@ -30,10 +30,12 @@ wait 2
 mouse 0 43 2                                           # OK
 wait 1
 button left 300
-wait 14
+wait 28
+key spc 200                                            # ends "GET 'EM"
+wait 6
 mark play 16
 key right 1500                                         # the worm walks
-key ret 200                                            # and jumps
 wait 1
 moved walked 0.2
+repeat 2 key spc 1200                                      # the bazooka: the level has no sound but its effects
 measure play 10

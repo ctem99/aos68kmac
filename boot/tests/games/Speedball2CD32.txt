@@ -5,12 +5,12 @@ slave Speedball2CD32/Speedball2CD32.slave
 kickstart kick40068.A1200
 quit kp_multiply
 ---
-until 40 colours 45
+until 120 colours 45
 wait 1
 mark title 30
 wait 8
 mark story 16
-until 40 colours 60 : joy fire 300                     # the story, the menus, the fixture, then the gym
+until 120 colours 60 : joy fire 300                     # the story, the menus, the fixture, then the gym
 wait 2
 mark gym 40
 joy up 300                                             # from "FIX" to "ESC"

@@ -6,6 +6,7 @@ quit kp_multiply
 ---
 wait 5
 mark title 40
+measure music 9                                        # play has sound only while someone shoots
 joy fire 200
 wait 4
 moved menu 5
