@@ -57,16 +57,16 @@ def _err(e):
 
 
 class Volume:
-    """the volume of an image file, open for writing until close(); every write goes to the file at once
+    """the volume of an image file, open for writing (read_only: for reading) until close(); every write goes to the file at once
     (ADFSNode.flush), the bitmap at close(). fixed_dates: every date written is the volume's last-change date
     (see _stamp above), until close(); one such volume open at a time."""
 
-    def __init__(self, image, fixed_dates=False):
+    def __init__(self, image, fixed_dates=False, read_only=False):
         global _stamp
         self.vol = self.blkdev = None
         if not os.path.isfile(image): raise VolError('Not found: %s' % image)
         try:
-            self.blkdev = BlkDevFactory().open(image, read_only=False)
+            self.blkdev = BlkDevFactory().open(image, read_only=read_only)
             self.vol = open_volume(self.blkdev)
         except (FSError, IOError) as e:
             if self.blkdev: self.blkdev.close()

@@ -18,8 +18,8 @@ opt = ap.parse_args()
 ROOT = os.path.dirname(os.path.abspath(SPECPATH))
 SCRIPT = 'aosmac/aosmac.py'
 # the project's modules the tool imports, directly or through the install scripts aosmac.py loads by path
-MODULES = ['aosmac/lzh.py', 'boot/amivol.py', 'boot/mkimage.py', 'boot/hfswrite.py', 'boot/fontgen.py',
-           'boot/tests/kssites.py', 'boot/tests/m68kdis.py', 'boot/amiga/install.py', 'boot/cdfs/install.py',
+MODULES = ['aosmac/lzh.py', 'aosmac/formats.py', 'boot/amivol.py', 'boot/hosttool.py', 'boot/kickstarts.py', 'boot/mkimage.py',
+           'boot/hfswrite.py', 'boot/fontgen.py', 'boot/tests/kssites.py', 'boot/tests/m68kdis.py', 'boot/amiga/install.py', 'boot/cdfs/install.py',
            'boot/p96/install.py']
 # the files they read: mkimage.py the report codes (report.h), kssites.py the names romdev.c hides, aosmac.py the
 # AROS ROM without --kickstart (with its licence, LICENSE and NOTICE.md, and the acknowledgements NOTICE.md names)
