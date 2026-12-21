@@ -347,7 +347,7 @@ def boot_parts(build, ks):
     s1, s2, cart = (rd(os.path.join(build, n)) for n in ('stage1.bin', 'stage2.bin', 'cart.bin'))
     menu = rd(os.path.join(build, 'bootmenu.mod'))
     mods = [rd(p) if os.path.exists(p) else None for p in (os.path.join(build, 'drives.mod'), os.path.join(build, 'folderfs', 'FolderFileSystem'),
-                                                           os.path.join(build, 'macfs', 'MacFileSystem'))]
+                                                           os.path.join(build, 'macfs', 'MacFileSystem'), os.path.join(build, 'kickfile.mod'))]
     hwp = os.path.join(build, 'hwtest', 'hwtest.img')
     hw = rd(hwp) if os.path.exists(hwp) else b''
     alloc = int(open(os.path.join(build, 'alloc.txt')).read().strip(), 0)
@@ -391,7 +391,7 @@ def leave_out(img, lay):
 
 def build_cd(out, build, ks, systems, work, adfs=None, images=None, installer=None, pre=None, autorun=None, kicks=()):
     """the CD image at out. build: a release build directory (macdrv.bin, stage1.bin, stage2.bin, cart.bin,
-    bootmenu.mod, drives.mod, folderfs/FolderFileSystem and macfs/MacFileSystem when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built,
+    bootmenu.mod, drives.mod, folderfs/FolderFileSystem, macfs/MacFileSystem and kickfile.mod when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built,
     and what the extras are made from: extras.py table); ks: the Kickstart ROM file; systems: keys of SYSTEMS in partition
     order; images: {key: volume image} for the systems not built from ADFs; adfs: the ADF drawer for wb31 (and
     the install system); installer: the installer program or None; kicks: kickstarts.collect's items, an extra. Returns the layout."""

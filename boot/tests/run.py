@@ -56,6 +56,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   blitcheck  rom: the cross-check build (make BLITCHECK=1 O=out/blitcheck), Picasso96 Disabled: bench/blitpat (copy
              and D-only shapes against a model of the general loop), sprtest, wintest, shrtest and MultiView's picture; every
              blit a fast path takes compared with the general loop on a copy: no "[blitcheck] mismatch" line
+  kickfile   rom: the other ROMs of tests/pins.py KS_ROMS from Devs/Kickstarts (kickfile/kickfile.c): changed as when built in,
+             chosen in the menu, saved, kept across a ColdReboot, encrypted with rom.key; a damaged, a misplaced and a
+             missing file: the alert and the built-in Kickstart
   reboot     rom: bench/reboot calls ColdReboot from S:User-Startup; the second boot reaches Workbench;
              no menu module is loaded on either start
   sprites    bench: bench/sprtest draws all 8 sprites (DMA and manual mode, attached pairs,
@@ -742,6 +745,156 @@ def t_menu(args, d):
     return 'Picasso96 Disabled, Memory 16 MB, Display Updates Every Second Frame and Agnus NTSC applied via ColdReboot; no module: logged, Workbench'
 
 
+def kick_dump(sha):
+    """a ROM of tests/pins.py KS_ROMS by its sha256: cart/ks.rom, else a file of the ROM collection"""
+    for p in [os.path.join(BOOT, 'cart', 'ks.rom')] + [os.path.join(r, n) for r, _, fs in os.walk(KICK_DUMPS) for n in sorted(fs)]:
+        if os.path.getsize(p) == 0x80000 and PIN.sha256(p) == sha:
+            with open(p, 'rb') as f: return f.read()
+    raise Fail('Not found: %s (sha256 %s) in %s' % (PIN.KS_ROMS[sha][0], sha[:12], KICK_DUMPS))
+
+
+def kick_sum(rom):
+    """rom with its checksum longword ($18 before the end) refitted (exec: the sum with carry is $FFFFFFFF)"""
+    b = bytearray(rom)
+    struct.pack_into('>I', b, len(b) - 24, 0)
+    s = 0
+    for v in struct.unpack('>%dI' % (len(b) // 4), b):
+        s += v
+        s = (s & 0xFFFFFFFF) + (s >> 32)
+    struct.pack_into('>I', b, len(b) - 24, ~s & 0xFFFFFFFF)
+    return bytes(b)
+
+
+def kick_lines(q, what, start=0):
+    """what the cartridge found and changed in a Kickstart at its first start (cart/vecs.c vecs_early, romdev.c): the
+    log's lines from the early hook at start on up to the Line-A sites', without the start's number and the settings"""
+    m = q.wait_log(r'Kickstart writes made Line-A sites: \S+', 90, start=start)
+    check(m, 'Not reached: resident init with %s' % what)
+    keep = re.compile(r'switched off|ColdReboot/CrashReset|pages given|skipped|kept|not found|sizing|graphics\.library|ICR reads|RAM summary|Line-A sites')
+    return [l for l in q.log()[start:m.end()].split('\n') if keep.search(l)]
+
+
+def t_kickfile(args, d):
+    """Kickstart files (kickfile/kickfile.c, docs/bootmenu.md "Kickstart files"). For each of the other ROMs of
+    tests/pins.py KS_ROMS an image built with it: what the cartridge changes in it at its start (kick_lines). Then the
+    image built with cart/ks.rom and the ROMs as files of Devs/Kickstarts, one plain, one encrypted with an invented
+    rom.key: the plain one selected in the Early Startup Control (after a damaged one, refused there with its reason),
+    Save, Boot: the same lines, the Workbench; a ColdReboot (C:reboot) keeps it, read from no disk again; the next Mac
+    startup starts it from the saved choice. The encrypted one from a saved choice: the same lines, the Workbench. A
+    damaged file, a Kickstart linked for another address, a missing file and one whose last start left the mark of a Kickstart that
+    did not come up (drives.h DRVF_TRY): the built-in Kickstart with the alert naming file and reason, the Workbench, no
+    second start; the mark is gone after it, and after a start that came up."""
+    sys.path.insert(1, BOOT)
+    import kickstarts
+    here = PIN.sha256(os.path.join(BOOT, 'cart', 'ks.rom'))
+    others = [k for k in PIN.KS_ROMS if k != here]
+    roms = {k: kick_dump(k) for k in others}
+    names = {k: kickstarts.KNOWN[k][3] for k in others}
+    plain, crypt = others
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'reboot'), 'c/reboot')], ['reboot 2'])
+    os.makedirs(os.path.join(d, 'quiet'))
+    quiet = prep_hdf(args, os.path.join(d, 'quiet'))
+    # the same Kickstarts built in
+    want, img = {}, os.path.join(d, 'built.hda')
+    for k in others:
+        rp = os.path.join(d, 'built.rom')
+        with open(rp, 'wb') as f: f.write(roms[k])
+        with open(os.path.join(OUT, 'alloc.txt')) as f: alloc = f.read().strip()
+        o = lambda *n: os.path.join(OUT, *n)
+        sh(PY + [os.path.join(BOOT, 'mkimage.py'), o('macdrv.bin'), o('stage1.bin'), o('stage2.bin'), o('cart.bin'), rp, alloc, img,
+                 '--menu', o('bootmenu.mod'), '--drives', o('drives.mod'), '--folder', o('folderfs', 'FolderFileSystem'),
+                 '--macfs', o('macfs', 'MacFileSystem'), '--kick', o('kickfile.mod'), '--hwtest', o('hwtest', 'hwtest.img')])
+        with Q.Qemu('kickfile', os.path.join(d, 'built-' + names[k]), scsi(0, img) + scsi(1, quiet)) as q:
+            want[k] = kick_lines(q, '%s built in' % names[k])
+        os.remove(img); os.remove(rp)
+    # the files
+    key = random.Random(1).randbytes(2069)
+    broken = bytearray(roms[plain]); broken[0x40000] ^= 0x10
+    linked = bytearray(roms[plain]); struct.pack_into('>I', linked, 4, 0x002000D2)
+    files = {names[plain]: roms[plain], 'rom.key': key, 'broken.rom': bytes(broken), 'linked.rom': kick_sum(linked),
+             names[crypt]: b'AMIROMTYPE1' + bytes(a ^ b for a, b in zip(roms[crypt], key * 254))}
+    listed = sorted((n for n in files if n != 'rom.key'), key=str.lower)
+    for vol in (hdf, quiet):
+        sh([XDF, vol, 'makedir', 'Devs/Kickstarts'])
+        for n, b in files.items():
+            t = os.path.join(d, 'file')
+            with open(t, 'wb') as f: f.write(b)
+            sh([XDF, vol, 'write', t, 'Devs/Kickstarts/' + n])
+            os.remove(t)
+
+    def loaded(q, k, start, what):
+        """the start of the file of k from the log's start on: put in place, the lines of the built-in one, the Workbench"""
+        m = q.wait_log(r'\[kick\] Kickstart [^\n]*\(%s\): in place, restart\n' % re.escape(names[k]), 60, start=start)
+        check(m, 'Not put in place: %s (%s)' % (names[k], what))
+        got = kick_lines(q, names[k] + ' from its file', m.end())
+        check(got == want[k], 'Not changed as built in: %s (%s; %s)' % (names[k], what, [l for l in got + want[k] if (l in got) != (l in want[k])][:3]))
+        w = q.wait_log(r'SetSwitch on', 120, start=m.end())
+        check(w, 'Not reached: Workbench with %s (%s)' % (names[k], what))
+        return m, w
+    img = boot_copy(d)
+    shot = os.path.join(d, 'p.ppm')
+    row = lambda n: 109 + 15 * listed.index(n) + listed.index(n) // 2
+    with Q.Qemu('kickfile', d, scsi(0, img, snapshot=False) + scsi(1, hdf)) as q:
+        menu_button(q)
+        check(q.wait_log(r'Early Startup Control', 60), 'Not opened: Early Startup Control')
+        q.mouse_button(0); time.sleep(2)
+        n = len(q.log())
+        check(q.click(465, 287, shot), 'Not clicked: Kickstart Options...')
+        check(q.wait_log(r'\[bootmenu\] Kickstart files: %d\n' % len(listed), 30, start=n), 'Not listed: %d files' % len(listed))
+        time.sleep(1)
+        check(q.click(200, row('broken.rom'), shot), 'Not clicked: broken.rom in the list')
+        check(q.wait_log(r'\[kick\] Not usable: broken\.rom \(damaged: checksum\)', 30, start=n), 'Not refused in the menu: broken.rom')
+        time.sleep(1)
+        q.screendump(os.path.join(d, 'kickstart_options.ppm'))
+        check(q.click(200, row(names[plain]), shot), 'Not clicked: %s in the list' % names[plain])
+        time.sleep(2)
+        check(q.click(319, 355, shot), 'Not clicked: Save (Kickstart Options)')
+        check(q.wait_log(r'\[bootmenu\] Kickstart: %s\n' % re.escape(names[plain]), 10, start=n), 'Not taken: ' + names[plain])
+        check(q.wait_log(r'settings saved to block', 20, start=n), 'Not saved: settings')
+        time.sleep(1)
+        start = len(q.log())
+        check(q.click(165, 355, shot), 'Not clicked: Boot')
+        m, w = loaded(q, plain, start, 'Boot')
+        b = q.wait_log(r'cartridge early hook[^\n]*boot #03', 120, start=m.end())
+        check(b, 'Not rebooted: C:reboot with %s' % names[plain])
+        check(q.wait_log(r'SetSwitch on', 120, start=b.end()), 'Not reached: Workbench after the ColdReboot')
+        check('[kick]' not in q.log()[b.end():] and 'ICR reads rewritten to read-clear stubs: 00' in q.log()[b.end():],
+              'Not kept across the ColdReboot: ' + names[plain])
+        time.sleep(5)
+        no_bad(q)
+    with Q.Qemu('kickfile-saved', os.path.join(d, 'saved'), scsi(0, img, snapshot=False) + scsi(1, quiet)) as q:
+        loaded(q, plain, 0, 'the saved choice')
+        time.sleep(5)
+        no_bad(q)
+    check(saved_drives_record(img)[13] == 1, 'Not cleared: the mark of a start (DRVF_TRY) after the Workbench')
+    put_drives_record(img, drives_record(kick=names[crypt]))
+    with Q.Qemu('kickfile-key', os.path.join(d, 'key'), scsi(0, img, snapshot=False) + scsi(1, quiet)) as q:
+        loaded(q, crypt, 0, 'encrypted, the saved choice')
+        time.sleep(5)
+        no_bad(q)
+    for name, why in (('broken.rom', 'damaged: checksum'), ('linked.rom', 'linked for $002000D2'), ('missing.rom', 'not in Devs/Kickstarts'),
+                      (names[plain], 'did not come up at the last start')):
+        put_drives_record(img, drives_record(kick=name, tried=name == names[plain]))
+        with Q.Qemu('kickfile-' + name, os.path.join(d, name), scsi(0, img, snapshot=False) + scsi(1, quiet)) as q:
+            m = q.wait_log(r'\[kick\] Not started: %s \(%s\)\n' % (re.escape(name), re.escape(why)), 120)
+            check(m, 'Not refused: %s (%s)' % (name, why))
+            lines = ['Not started: Kickstart file ' + name, '(%s)' % why, 'The built-in Kickstart is in use.']
+            end, got = time.time() + 30, None
+            while got != lines and time.time() < end:
+                time.sleep(1)
+                try: got = alert_text(q.screendump(os.path.join(d, name, 'alert.ppm')), (0x0E, 0x1C, 0x2A))
+                except Fail as e: got = str(e)
+            check(got == lines, 'Not shown: the message for %s (%r)' % (name, got))
+            check(q.wait_log(r'SetSwitch on', 150, start=m.end()), 'Not reached: Workbench after the refusal of ' + name)
+            check(saved_drives_record(img)[13] == 1, 'Not cleared: the mark (DRVF_TRY) after the refusal of ' + name)
+            check('boot #02' not in q.log(), 'Started again: the built-in Kickstart after the refusal of ' + name)
+            time.sleep(5)
+            no_bad(q)
+    os.remove(img); os.remove(quiet)
+    return '%s (menu, Save, Boot, ColdReboot, Mac startup) and %s (encrypted) from Devs/Kickstarts changed as built in (%s; %s); damaged, linked elsewhere, missing, not come up before: the alert, the built-in one' % (
+        names[plain], names[crypt], *(want[k][-1].split('sites: ')[-1] + ' Line-A sites' for k in others))
+
+
 def t_ghost(args, d):
     """ghosting with faked capabilities: a boot image whose stage 2 reports no serial port, no video
     chip and no sound chip (make S2FLAGS=-DCAPS_FAKE=...): Serial Options... ghosted (a click opens
@@ -910,7 +1063,7 @@ def t_auto(args, d):
         check(q.click(111, 355, shot), 'Not clicked: Use (Joystick Options)')
         time.sleep(1)
         n = len(q.log())
-        check(q.click(320, 287, shot), 'Not clicked: Optimal Settings')
+        check(q.click(175, 287, shot), 'Not clicked: Optimal Settings')
         check(q.wait_log(r'Optimal Settings: every setting Automatic', 5, start=n), 'Not set: Optimal Settings')
         time.sleep(1)
         start = len(q.log())
@@ -993,7 +1146,7 @@ def t_profiles(args, d):
         time.sleep(1)
         check(q.click(527, 355, shot), 'Not clicked: Cancel (Profiles)')
         time.sleep(1)
-        check(q.click(320, 287, shot), 'Not clicked: Optimal Settings')
+        check(q.click(175, 287, shot), 'Not clicked: Optimal Settings')
         time.sleep(1)
         start = len(q.log())
         check(q.click(165, 355, shot), 'Not clicked: Boot')
@@ -4844,12 +4997,16 @@ def ffs_key(img, path):
     return blk
 
 
-def drives_record(hdfs=(), sys_kind=0, sys_path=''):
+def drives_record(hdfs=(), sys_kind=0, sys_path='', kick='', tried=False):
     """a drives record (drives.h): hdfs = (kind, flags, key, size, name, drawer) per disk; kind 3 the AmigaDOS
-    boot partition, 4 the HFS boot partition; flags 1 Boot Device, 2 Write Protected"""
+    boot partition, 4 the HFS boot partition; flags 1 Boot Device, 2 Write Protected; kick: the Kickstart file's name,
+    tried: marked as started and not come up (DRVF_TRY)"""
     r = bytearray(512)
     struct.pack_into('>II', r, 0, 0x44525653, 1)
     r[12] = sys_kind
+    if kick:
+        r[13] = 3 if tried else 1
+        r[380:380 + len(kick)] = kick.encode('latin-1')
     p = sys_path.encode('latin-1')
     r[14:14 + len(p)] = p
     for i, (kind, flags, key, size, name, drawer) in enumerate(hdfs):
@@ -4866,6 +5023,13 @@ def put_drives_record(img, rec, n=0):
     start, count = apm_partition(img, b'AOS31_Payload')
     with open(img, 'r+b') as f:
         f.seek((start + count - 12 - n) * 512); f.write(rec)
+
+
+def saved_drives_record(img):
+    """the saved drives record of a boot image, 512 bytes"""
+    start, count = apm_partition(img, b'AOS31_Payload')
+    with open(img, 'rb') as f:
+        f.seek((start + count - 12) * 512); return f.read(512)
 
 
 def hfs_edit(img, d, cmds):
@@ -8380,7 +8544,7 @@ def t_ramfree(args, d):
         '; booted again: %s' % ', '.join(again) if again else '')
 
 
-TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu),
+TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu), ('kickfile', 'rom', t_kickfile),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
          ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres), ('ham', 'bench', t_ham), ('shrgfx', 'bench', t_shrgfx),
          ('release', 'rom', t_release), ('aosmac', 'rom', t_aosmac), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
@@ -8442,8 +8606,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test net cd32 extras')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'toolboxfs', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test', 'net', 'cd32', 'extras'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test kickfile-test net cd32 extras')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'toolboxfs', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test', 'kickfile-test', 'net', 'cd32', 'extras'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1
