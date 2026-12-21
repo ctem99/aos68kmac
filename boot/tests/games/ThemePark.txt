@@ -1,0 +1,45 @@
+title Theme Park (Bullfrog 1994)
+batch 5
+package T/ThemePark_v2.0_AGA_0153.lha
+slave ThemeParkAGA/ThemeParkAGA.Slave
+kickstart kick40068.A1200
+quit kp_multiply
+---
+wait 12
+mark intro 12
+measure film 8                                         # the park is silent without visitors
+until 90 log diw 3681/ : button left 300                # ends the film, then the title's copper list
+wait 6
+button left 300
+wait 4
+mark title 16
+key f1                                                 # "SETUP NEW THEME PARK"
+wait 5
+mark details 16
+mouse -700 -600                                        # the pointer to the top left corner
+mouse 568 314                                          # the tick
+button left 500
+wait 5
+mark world 20
+mouse -700 -600
+mouse 280 76                                           # the United Kingdom
+button left 500
+wait 4
+mark country 16
+mouse -700 -600
+mouse 60 300                                           # "BUY LAND"
+button left 500
+wait 5
+mouse -700 -600
+mouse 568 314                                          # the tick of the sheet, then the one of the map
+button left 500
+wait 7
+mouse -700 -600
+mouse 604 370
+button left 500
+wait 8
+mark play 24
+mouse 0 -600                                           # at the top edge: the park scrolls
+wait 4
+moved scrolled 5
+measure play 10

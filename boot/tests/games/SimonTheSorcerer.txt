@@ -1,0 +1,29 @@
+title Simon the Sorcerer (Adventure Soft 1993)
+batch 5
+package S/SimonTheSorcerer_v1.3_AGA_0898.lha
+slave SimonTheSorcererAGA/SimonTheSorcererAGA.Slave
+kickstart kick40068.A1200
+---
+wait 12
+mark compass 8
+mouse -700 -600                                        # the pointer to the top left corner
+mouse 318 128                                          # on the compass's north point: any point is taken as right
+until 60 colours 28 : button left 500                  # some questions, then the title
+mark title 20
+wait 8
+until 120 colours 60 : button right 300                # ends the credits, then the first room
+wait 5
+mark play 60
+repeat 3 button right 300                              # the letter read out
+wait 6
+button right 300
+wait 6
+mouse -40 60
+button left 200
+wait 4
+moved walked 1
+mouse 90 0
+button left 200
+wait 4
+moved back 1
+measure play 10

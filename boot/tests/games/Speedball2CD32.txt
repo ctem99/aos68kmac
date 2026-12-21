@@ -1,0 +1,28 @@
+title Speedball 2 CD32 (Renegade 1993)
+batch 5
+package S/Speedball2_v2.3_CD32.lha
+slave Speedball2CD32/Speedball2CD32.slave
+kickstart kick40068.A1200
+---
+until 40 colours 45
+wait 1
+mark title 30
+wait 8
+mark story 16
+until 40 colours 60 : joy fire 300                     # the story, the menus, the fixture, then the gym
+wait 2
+mark gym 40
+joy up 300                                             # from "FIX" to "ESC"
+wait 1
+joy fire 300
+wait 12
+mark play 40
+joy fire 300
+wait 4
+joy up+left 1500
+moved run 5
+joy fire+down 600
+wait 1
+joy right 1500
+moved back 5
+measure play 10
