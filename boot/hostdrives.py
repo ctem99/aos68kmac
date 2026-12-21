@@ -131,8 +131,8 @@ def kept(m, files=()):
 
 def why_not(m, d, keep):
     """why the disk is not one to be written to, None when it is; keep: kept()"""
-    if d.derived: return 'made of other disks by the system'
-    if d.name in keep: return 'in use by the system, this program or the files that are read'
+    if d.derived: return 'made of other disks'
+    if d.name in keep: return 'in use by this computer, this program or the files that are read'
     if d.is_image:
         if not d.image or not os.path.exists(d.image): return 'a mounted image without a file'
         if not d.writable: return 'mounted image, read only'
@@ -182,7 +182,7 @@ def find(m, name, files=(), entry=None, write=True):
     if not d: raise Refused('%s: %s (not attached)' % (what, name))
     if entry and d.entry != entry: raise Refused('%s: %s (another disk since it was chosen)' % (what, name))
     if d.name not in [x.name for x in (destinations(m, files) if write else sources(m))]:
-        why = (why_not(m, d, set()) or 'in use by the system, this program or the files that are read') if write else 'the disk of the system'
+        why = (why_not(m, d, set()) or 'in use by this computer, this program or the files that are read') if write else 'the disk that this computer starts from'
         raise Refused('%s: %s (%s)' % (what, name, why))
     return d
 

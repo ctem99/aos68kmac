@@ -10,8 +10,9 @@ usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
                  [--ks ROM] [--p96 ARCHIVE_OR_DRAWER] [--archives DRAWER] [--kickstarts FILE... [--unknown-kickstarts]]
                  [--format ENDING] [--scsi-id ID] [--build out/release] [--make-parts]
 
-  --adfs, --wb31, --os39retail, --advsp, --os39   the systems, as mkcd.py takes them; those are needed that --partitions names
-  --partitions  in the order of their numbers: wb31, os39retail, advsp, os39, work, mac, divided by commas; default: the first system given, work
+  --adfs, --wb31, --os39retail, --advsp, --os39   the releases, as mkcd.py takes them; those are needed that --partitions names
+  --partitions  in the order of their numbers: wb31, os39retail, advsp, os39, work, mac, divided by commas, or none; default: the first release
+                given and work, without one work alone
   --sizes       their MB; an empty place or left out: the installer's proposal (twice the files plus 100 MB, Work and Mac the rest)
   --names       the names of the volumes, divided by "/"; an empty place: the proposal
   --extras      the additions of the Workbench partitions, by their names in extras.py, divided by commas, or ALL, RECOMMENDED (the choice at the start)
@@ -116,7 +117,7 @@ class Addition:
 
 
 def spares(rows, template):
-    """[(candidates of a Take line, the first one's data)]: the files that an addition makes others from, for a system without them"""
+    """[(candidates of a Take line, the first one's data)]: the files that an addition makes others from, for a release without them"""
     out = []
     for r in rows:
         for l in r.lines:

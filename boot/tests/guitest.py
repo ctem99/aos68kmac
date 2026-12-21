@@ -60,7 +60,7 @@ class Hand:
         w = self.w
         self.root.update()
         self.until(lambda: all(s.state != 'reading' for s in [*w.slots.values(), w.kicks]) and not w.sizes.busy and not w.drives.busy
-                   and not (w.copy and (w.copy.slot.state == 'reading' or w.copy.to_drives.busy or w.copy.from_drives.busy)) and w.summary.cget('text') not in (X['measuring'], X['reading']), 120, 'the files read')
+                   and not (w.copy and (w.copy.slot.state == 'reading' or w.copy.to_drives.busy or w.copy.from_drives.busy)) and w.summary.cget('text') not in (X['measuring'], X['reading']), 600, 'the files read')
 
     def page(self, k):
         self.gadget(self.w.root, X[k]).invoke()

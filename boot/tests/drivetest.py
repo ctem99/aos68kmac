@@ -117,7 +117,7 @@ def rules(d):
                       ('disk10', 'read only'), ('disk13', 'inside the computer'), ('disk14', 'made of other disks'), ('disk16', 'no medium'), ('disk17', 'without a file'), ('disk20', 'made of'), ('disk99', 'not attached')):
         if name in ('disk0', 'disk4', 'disk5'): why = {'disk0': 'inside the computer'}.get(name, why)
         refused(lambda: H.find(m, name), name, why); n += 1
-    refused(lambda: H.find(m, 'disk0', write=False), 'the disk of the system')
+    refused(lambda: H.find(m, 'disk0', write=False), 'the disk that this computer starts from')
     # the source, by device, by the volume its file lies on, and as the file that is mounted
     for f in ('disk7', '/dev/disk7', '/Volumes/Work/x.img'): check('disk7' not in names(H.destinations(m, [f])), 'Offered: the disk of the source %s' % f)
     check('disk11' not in names(H.destinations(m, [files['HD00_512.hda']])), 'Offered: the source, which is mounted')
