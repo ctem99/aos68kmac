@@ -49,10 +49,12 @@ TEXT = {
     'drive': 'Preinstalled Hard Drive', 'drive.what': 'Hard drive with partitions from volume images, for data and for the Mac, made on this computer',
     'cd': 'Installer CD', 'cd.what': 'ISO image with the installer and its Workbench partitions',
     # labels
-    'model': 'Macintosh model:', 'source': 'Source', 'volumes': 'Volume images', 'emulator': 'QEMU', 'image': 'Image file',
+    'tab.volumes': 'Volumes', 'tab.partitions': 'Partitions', 'tab.compat': 'Compatibility', 'tab.kicks': 'Kickstarts', 'tab.target': 'Destination', 'tab.emulator': 'QEMU',
+    'tab.copy': 'Copy', 'marked': '%s !',
+    'model': 'Macintosh model:', 'volumes': 'Volume images', 'image': 'Image file',
     'kickstarts': 'DEVS:Kickstarts', 'kickstart': 'Kickstart:', 'p96': 'Picasso96:', 'archives': 'Additions, archives:',
     'macrom': 'Mac ROM:', 'program': 'QEMU program:', 'drawer': 'Drawer:', 'name': 'Name:', 'id': 'SCSI ID:', 'format': 'Format:', 'empty': 'Empty hard drive (MB):',
-    'partitions': 'Partitions', 'drive.mb': 'Hard drive (MB):', 'compat': 'Compatibility: additions for this Mac (* recommended)',
+    'drive.mb': 'Hard drive (MB):', 'compat': 'Additions for this Mac (* recommended)',
     'column.boot': 'Boot', 'column.contents': 'Contents', 'column.volume': 'Name', 'column.size': 'Size (MB)',
     'unknown': 'Copy unknown Kickstarts', 'column.file': 'File', 'column.name': 'Name', 'column.what': 'Kickstart', 'column.volume.is': 'Volume', 'image.name': 'Name:',
     # where it goes
@@ -61,7 +63,7 @@ TEXT = {
     # gadgets and menu
     'file': 'File...', 'files': 'Files...', 'folder': 'Drawer...', 'remove': 'Remove', 'up': 'Up', 'down': 'Down', 'build': 'Build', 'stop': 'Stop', 'show': 'Show File', 'start': 'Start in QEMU',
     'new': 'New Partition', 'delete': 'Delete Partition', 'whole': 'Use Entire Drive', 'fit': 'Fit Sizes', 'all': 'All', 'none': 'None', 'recommended': 'Recommended', 'update': 'Update List',
-    'replace': 'Replace', 'end': 'End Build', 'endcopy': 'End Copy', 'cancel': 'Cancel', 'about': 'About %s', 'quit': 'Quit', 'copy': 'Copy', 'blockcopy': 'Block Copy',
+    'replace': 'Replace', 'end': 'End Build', 'endcopy': 'End Copy', 'cancel': 'Cancel', 'about': 'About %s', 'quit': 'Quit', 'copy': 'Copy',
     # what a field takes, as long as it is empty
     'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'aros': 'AROS ROM', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports and Disk Image Files',
     'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image, 512 KB', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
@@ -70,7 +72,7 @@ TEXT = {
     'p96.is': 'Picasso96 2.0, %d files',
     # the partitions, in the installer's words (boot/amiga/installer.c)
     'volume': 'Volume Image...', 'work': 'Work (empty, for data)', 'mac': 'Mac (HFS, for data)', 'unformatted': 'Not formatted', 'addimage': 'Add Image...',
-    'volume.file': 'Volume image', 'part.text': 'Partition %d: %s\n%s', 'part.none': 'not formatted',
+    'volume.file': 'Volume image', 'volume.is': '%s (%s)', 'part.text': 'Partition %d: %s\n%s', 'part.none': 'not formatted',
     'bar.mac': 'Mac part', 'bar.free': 'Unused', 'bar.lost': 'Above 4 GB, not for AmigaOS', 'bar.mb': '%d MB', 'bar.part': '%d %s',
     'part.files': '%d MB in use', 'part.empty': 'empty', 'part.mac': 'Mac volume, empty', 'left': '%d MB unused', 'nosize': 'not a number of MB', 'unread': 'Volume image: not read', 'part': 'partition %d (%s)',
     'boots': '%s. Boot partition: %s',  'macwrites': 'The volumes with a startup write to the Mac volumes.',
@@ -130,12 +132,13 @@ def fields(model):
 
 
 EMULATOR = ('macrom', 'qemu')
-MADE_OF = ('kickstart', 'p96', 'archives', 'kicks')         # what the partitions and their additions are read from, beside the volume images
-# the kinds of image: their groups of fields (heading, keys) and the keys that a build is held back without
-PAGES = {
-    'drive': ([('source', ['kickstart', 'p96', 'archives']), ('emulator', list(EMULATOR))], ()),
-    'cd': ([('source', ['kickstart', 'p96', 'archives']), ('volumes', []), ('emulator', list(EMULATOR))], ('kickstart', 'p96', 'archives', 'volumes')),
-}
+MADE_OF = ('kickstart', 'p96', 'archives', 'volumes', 'kicks')        # what the partitions and their additions are read from
+# the kinds of image and what a build of each is held back without
+PAGES = {'drive': (), 'cd': ('kickstart', 'p96', 'archives', 'volumes')}
+# the tabs in the order of the work: the kinds of image that each has a meaning for, and its fields
+TABS = {'volumes': (('drive', 'cd'), ('kickstart',)), 'partitions': (('drive',), ()), 'compat': (('drive', 'cd'), ('p96', 'archives')), 'kicks': (('drive', 'cd'), ()),
+        'target': (('drive', 'cd'), ()), 'emulator': (('drive', 'cd'), EMULATOR), 'copy': (('drive', 'cd'), ())}
+READ = [k for _, keys in TABS.values() for k in keys if k not in EMULATOR]        # the fields that a build reads
 
 
 def whole_number(text):
@@ -233,10 +236,11 @@ class Kicks(Slot):
 
 
 class Volumes(Slot):
-    """the volume images, a list in the user's order: [path, name or '']; one image is one row. systems: mkcd.System of those that can be read"""
+    """the volume images, a list in the user's order: [path, name or '']; one image is one row. systems: mkcd.System of those that can be read. An installer CD has them all; on a
+    hard drive each gets a partition when it comes into the list, which goes with it"""
 
     def __init__(self, win, images):
-        self.images, self.systems, self.wrong, self.seen = [list(i) for i in images], [], {}, {}
+        self.images, self.systems, self.wrong = [list(i) for i in images], [], {}
         super().__init__(win, 'volumes', TEXT['volumes'], None)
 
     def value(self): return [tuple(i) for i in self.images]
@@ -252,15 +256,12 @@ class Volumes(Slot):
         super().put(state, text)
 
     def look(self, given):
-        """([System], {path: why it is not taken}); an image is looked at again when its file has changed. In the worker's thread"""
+        """([System], {path: why it is not taken}). In the worker's thread"""
         good, wrong = [], {}
         for p, name in given:
-            try:
-                at = Made.stamp(p)
-                if at not in self.seen: self.seen[at] = volumes.look(p)
-                good.append((self.seen[at], name))
-            except Refused as e: wrong[p] = str(e)
-            except OSError as e: wrong[p] = TEXT['notread'] % '%s (%s)' % (p, e.strerror)
+            i = self.win.made.image(p)
+            if isinstance(i, D.Image): good.append((i.found, name))
+            else: wrong[p] = i
         return CD.named([f for f, _ in good], [n for _, n in good]), wrong
 
     def answer(self, turn, ok, got):
@@ -280,11 +281,18 @@ class Volumes(Slot):
         if new:
             self.win.saved['last'] = new[-1]
             self.images += [[p, ''] for p in new]
+            self.win.sizes.attached(new)
             self.changed()
 
     def remove(self, paths):
         self.images = [i for i in self.images if i[0] not in paths]
+        self.win.sizes.removed(paths)
         self.changed()
+
+    def entry(self, path):
+        """an image in the list of what a partition can hold: the name of its volume and its file"""
+        s = next((s for s in self.systems if s.path == path), None)
+        return TEXT['volume.is'] % (s.title, os.path.basename(path)) if s else os.path.basename(path)
 
     def move(self, path, by):
         at = self.paths().index(path)
@@ -339,7 +347,7 @@ class Partitions:
     volumes with a startup. Until the user changes one they are the proposal"""
 
     def __init__(self, win, saved):
-        self.win, self.made, self.turn, self.setting = win, Made(), 0, False
+        self.win, self.made, self.turn, self.setting = win, win.made, 0, False
         self.busy, self.error, self.why, self.sel, self.rows = False, '', '', None, []
         self.plan = D.Plan(drive=whole_number(saved.get('drive', A.DRIVE_MB)))
         self.drive = tk.StringVar(win.root, str(saved.get('drive', A.DRIVE_MB)))
@@ -372,15 +380,15 @@ class Partitions:
         w, s = self.win, self.win.slots
         self.turn += 1
         self.busy, self.error = True, ''
-        now = [w.kicks if k == 'kicks' else s[k] for k in MADE_OF]
+        now = [{'kicks': w.kicks, 'volumes': w.volumes}.get(k) or s[k] for k in MADE_OF]
         if any(x.state == 'reading' for x in now): return
-        v = {k: s[k].value() if s[k].state == 'ok' else '' for k in MADE_OF if k != 'kicks'}
+        v = {k: s[k].value() if s[k].state == 'ok' else '' for k in MADE_OF if k in s}
         paths, items = self.paths(), list(w.kicks.items) if w.kicks.state == 'ok' else []
         w.work(self.turn, self, lambda: self.made.read(paths, v['kickstart'], v['p96'], v['archives'], items))
 
     def paths(self):
-        """the volume images of the partitions, each once"""
-        return list(dict.fromkeys(p.path for p in self.plan.parts if p.volume and p.path))
+        """the volume images in the list and those of the partitions, each once"""
+        return list(dict.fromkeys(self.win.volumes.paths() + [p.path for p in self.plan.parts if p.volume and p.path]))
 
     def answer(self, turn, ok, got):
         if turn != self.turn: return
@@ -396,8 +404,11 @@ class Partitions:
                 for k in on:
                     if k in self.plan.add: self.plan.choose(p, k, True)
             self.kept = []
-            if not self.touched: self.plan.propose()
-            else: self.plan.auto()
+            if not self.touched:                   # the proposal: a partition for each volume image and Work
+                self.plan.propose()
+                for p in self.win.volumes.paths():
+                    if p in self.plan.images: self.plan.new(D.VOLUME, p)
+            self.plan.auto()
             if self.sel not in self.plan.parts: self.sel = self.plan.parts[0] if self.plan.parts else None
         self.draw_rows()
         self.win.changed()
@@ -410,10 +421,11 @@ class Partitions:
         ttk.Label(top, text=TEXT['drive.mb'], width=21).pack(side='left', pady=(4, 0))
         self.drive_entry = ttk.Entry(top, textvariable=self.drive, width=8)
         self.drive_entry.pack(side='left', pady=(4, 0))
+        self.field = self.drive_entry              # that of what is wrong first
         self.line = ttk.Label(top)
         self.line.pack(side='left', padx=8, pady=(4, 0))
-        self.table = ttk.Frame(f)
-        self.table.pack(fill='x', pady=(6, 0))
+        outer, self.table, self.rows_seen = self.win.scrolled(f, 150)
+        outer.pack(fill='both', expand=True, pady=(6, 0))
         self.table.columnconfigure(5, weight=1)
         self.bar = tk.Canvas(f, height=44, highlightthickness=0, background=ttk.Style(self.win.root).lookup('TFrame', 'background') or self.win.root['background'])
         self.bar.pack(fill='x', pady=(10, 2))
@@ -430,10 +442,14 @@ class Partitions:
         self.note.pack(anchor='w', pady=(6, 0))
         self.draw_rows()
 
-    @staticmethod
-    def contents_text(p):
-        """what a partition holds: a volume image by the name of its file"""
-        return os.path.basename(p.path) if p.volume else TEXT[KINDS[p.contents]]
+    def contents_text(self, p):
+        """what a partition holds"""
+        return self.win.volumes.entry(p.path) if p.volume else TEXT[KINDS[p.contents]]
+
+    def entries(self):
+        """[(entry, contents, path)] for a partition: each volume image in the list, another one, Work, Mac, nothing"""
+        v = self.win.volumes
+        return [(v.entry(p), D.VOLUME, p) for p in v.paths()] + [(TEXT[t], k, '') for k, t in KINDS.items()]
 
     def draw_rows(self):
         """the rows anew: a partition more or less, or other contents"""
@@ -442,15 +458,15 @@ class Partitions:
         for x in t.winfo_children(): x.destroy()
         for c, k in enumerate(('column.boot', None, 'column.contents', 'column.volume', 'column.size')):
             if k: ttk.Label(t, text=TEXT[k], foreground=HINT).grid(row=0, column=c, sticky='w', padx=(0, 8))
-        self.rows = []
+        self.rows, entries = [], self.entries()
         for i, p in enumerate(self.plan.parts):
             r = dict(part=p, name=tk.StringVar(t, p.name), mb=tk.StringVar(t, str(p.mb)))
             r['boot'] = ttk.Radiobutton(t, variable=self.boot, value=i, command=self.boot_set)
             r['number'] = ttk.Label(t, text='%d' % (i + 1), width=3, anchor='e')
-            r['contents'] = ttk.Combobox(t, state='readonly', width=22, values=[TEXT[k] for k in KINDS.values()])
+            r['contents'] = ttk.Combobox(t, state='readonly', width=24, values=[e[0] for e in entries])
             r['contents'].set(self.contents_text(p))
-            r['contents'].bind('<<ComboboxSelected>>', lambda _, r=r: self.contents_set(r, list(KINDS)[r['contents'].current()]))
-            r['entry'], r['size'] = ttk.Entry(t, textvariable=r['name'], width=22), ttk.Entry(t, textvariable=r['mb'], width=8)
+            r['contents'].bind('<<ComboboxSelected>>', lambda _, r=r: self.contents_set(r, *entries[r['contents'].current()][1:]))
+            r['entry'], r['size'] = ttk.Entry(t, textvariable=r['name'], width=18), ttk.Entry(t, textvariable=r['mb'], width=7)
             r['state'] = ttk.Label(t)
             for c, k in enumerate(('boot', 'number', 'contents', 'entry', 'size', 'state')):
                 r[k].grid(row=i + 1, column=c, sticky='w', padx=(0, 8), pady=(4, 0))
@@ -461,6 +477,12 @@ class Partitions:
             self.rows.append(r)
         self.additions.partitions()
         self.show()
+        self.win.root.after_idle(self.in_view)
+
+    def in_view(self):
+        """the row of the partition selected into view"""
+        r = next((r for r in self.rows if r['part'] is self.sel), None)
+        if r and r['size'].winfo_exists(): self.rows_seen(r['size'])
 
     def put(self):
         """the names and sizes of the plan into the fields"""
@@ -481,7 +503,7 @@ class Partitions:
         if not p.own and p.drive >= layout.LEAST_DRIVE: p.auto()
         self.put()
         wrong, sizes, self.why = p.wrong(self.sel) if p.drive >= 0 else [None] * len(p.parts), p.lay(), ''
-        boot = p.starter()
+        self.field, boot = self.drive_entry, p.starter()
         self.boot.set(p.parts.index(boot) if boot else -1)
         for i, (r, no, l) in enumerate(zip(self.rows, wrong, sizes)):
             x = r['part']
@@ -490,11 +512,11 @@ class Partitions:
             r['state'].configure(text=no or (TEXT['part.files'] % l.files if x.volume else TEXT[{layout.MAC: 'part.mac', layout.WORK: 'part.empty'}.get(x.contents, 'part.none')]), foreground=BAD if no else HINT)
             r['boot'].configure(state='normal' if x.volume else 'disabled')
             r['number'].configure(font=('TkDefaultFont', 13, 'bold') if x is self.sel else 'TkDefaultFont')
-            if no and not self.why: self.why = self.refused.get(x.path) or TEXT['part'] % (i + 1, no)
+            if no and not self.why: self.why, self.field = self.refused.get(x.path) or TEXT['part'] % (i + 1, no), r['contents' if x.volume and not x.image else 'size']
         left = p.left() if p.drive >= 0 else 0
         self.line.configure(text=TEXT['nosize'] if p.drive < 0 else TEXT['left'] % left if left > 0 else '', foreground=BAD if p.drive < 0 else HINT)
         self.drive_entry.configure(state='disabled' if self.fixed is not None else 'normal')
-        if p.drive < 0: self.why = '%s (%s)' % (label(TEXT['drive.mb']), TEXT['nosize'])
+        if p.drive < 0: self.why, self.field = '%s (%s)' % (label(TEXT['drive.mb']), TEXT['nosize']), self.drive_entry
         if not self.why and not self.busy: self.why = (p.problem() or '').partition(': ')[2]
         fits = p.drive >= layout.LEAST_DRIVE and bool(p.parts) and not any(x.mb < 0 for x in p.parts)
         room = p.drive >= layout.LEAST_DRIVE and p.can_add()
@@ -507,8 +529,7 @@ class Partitions:
         self.note.configure(text=said, foreground=HINT)
         x = self.sel
         about = x in p.parts and x.volume and (x.path, self.refused.get(x.path) or x.image and x.image.text or TEXT['reading'])
-        notes = x.image.found.notes(self.win.kickstart_version()) if about and x.image else []
-        self.about.configure(text='\n'.join([TEXT['part.text'] % (p.parts.index(x) + 1, *about)] + notes) if about else '', foreground=BAD if about and x.path in self.refused else NOTE if notes else GOOD)
+        self.about.configure(text=TEXT['part.text'] % (p.parts.index(x) + 1, *about) if about else '\n', foreground=BAD if about and x.path in self.refused else GOOD)
         self.draw_bar()
 
     def draw_bar(self):
@@ -564,28 +585,37 @@ class Partitions:
         self.plan.boot = self.plan.parts[self.boot.get()]
         self.edited()
 
-    def contents_set(self, r, kind):
-        """another content; a volume image is chosen in a requester, and without a file the content stays"""
+    def contents_set(self, r, kind, path):
+        """another content; a volume image that is not in the list is chosen in a requester and comes into it, and without a file the content stays"""
         p = self.sel = r['part']
-        path = self.win.ask.file(TEXT['volume.file'], self.win.folder_of(p.path)) if kind == D.VOLUME else ''
-        if kind == D.VOLUME and not path or (kind, path) == (p.contents, p.path):
+        other = kind == D.VOLUME and not path
+        if other: path = self.win.ask.file(TEXT['volume.file'], self.win.folder_of(p.path))
+        if other and not path or (kind, path) == (p.contents, p.path):
             r['contents'].set(self.contents_text(p))
             return self.show()
         self.plan.set_contents(p, kind, path)
         self.touched = True
-        self.read()
+        if other: self.win.volumes.add([path])
         self.edited(True)
 
     def add_image(self):
-        """a partition for each volume image chosen, before the empty ones"""
-        for path in self.win.ask.files(TEXT['volume.file'], self.win.folder_of('')):
-            if not self.plan.can_add(): break
-            self.sel = self.plan.new(D.VOLUME, path)
-            self.win.saved['last'] = os.path.dirname(path)
-            self.touched = True
-        self.read()
+        """further volume images into the list, each with a partition"""
+        self.win.volumes.add(self.win.ask.files(TEXT['volume.file'], self.win.folder_of('')))
+
+    def attached(self, paths):
+        """volume images that came into the list: a partition for each that none is made from, before the empty ones"""
+        if not self.touched: return
+        for p in paths:
+            if self.plan.can_add() and not any(x.path == p for x in self.plan.parts): self.sel = self.plan.new(D.VOLUME, p)
         self.plan.auto()
-        self.edited(True)
+        self.draw_rows()
+
+    def removed(self, paths):
+        """volume images that went out of the list: their partitions with them"""
+        for p in [p for p in self.plan.parts if p.volume and p.path in paths]: self.plan.drop(p)
+        if self.sel not in self.plan.parts: self.sel = self.plan.parts[0] if self.plan.parts else None
+        self.plan.auto()
+        self.draw_rows()
 
     def name_set(self, r):
         if self.setting: return
@@ -748,7 +778,7 @@ class Drives:
         for c, h, n in (('#0', TEXT['column.id'], 230), ('size', TEXT['column.bytes'], 90), ('bus', TEXT['column.bus'], 150), ('volumes', TEXT['column.volumes'], 230)):
             t.heading(c, text=h, anchor='w')
             t.column(c, width=n, stretch=c == 'volumes')
-        t.grid(row=0, column=0, sticky='ew')
+        win.listed(t).grid(row=0, column=0, sticky='nsew')
         t.bind('<<TreeviewSelect>>', lambda _: self.picked())
         ttk.Button(f, text=TEXT['update'], width=10, command=self.read).grid(row=0, column=1, sticky='n', padx=(6, 0))
         self.text = win.text(f, 60)
@@ -785,7 +815,6 @@ class Drives:
         for d in self.items:
             name = TEXT['incomplete'] % d.identifier if d.entry in self.incomplete else d.identifier
             self.tree.insert('', 'end', iid=d.name, text=name, values=(hostdrives.size_text(d.size), TEXT['mounted'] if d.is_image else d.bus, ', '.join(n for n, _ in d.volumes)))
-        self.tree.configure(height=min(max(len(self.items), 2), 6))
         d = next((d for d in self.items if was and d.state == was.state), None)
         self.was = d
         if d: self.tree.selection_set(d.name)
@@ -889,22 +918,17 @@ class Radio:
 
 
 class BlockCopy:
-    """the window Block Copy: a source (an image file, a disk attached or mounted), a destination (a disk attached or mounted; from a disk a new image file too),
-    Copy (blockcopy.py)"""
+    """the tab Copy: a source (an image file, a disk attached or mounted), a destination (a disk attached or mounted; from a disk a new image file too),
+    Copy (blockcopy.py). Its output is the window's; the disks are read when the tab is seen first"""
 
-    def __init__(self, win):
-        self.win, self.planned, self.ready, self.built = win, 0, False, None
-        t = self.top = tk.Toplevel(win.root)
-        t.title(TEXT['blockcopy'])
-        t.columnconfigure(0, weight=1)
-        t.protocol('WM_DELETE_WINDOW', self.close)
-        f = ttk.Frame(t, padding=(16, 12, 16, 12))
-        f.grid(sticky='nsew')
+    def __init__(self, win, f):
+        self.win, self.ready, self.built, self.seen, self.go, self.out = win, False, None, False, None, win.out
+        t = win.root
         f.columnconfigure(0, weight=1)
         s, self.bytes = win.saved.get('copy') or {}, {}
         self.source, self.to = tk.StringVar(t, 'file'), tk.StringVar(t, 'drive')
-        built = win.plan[0] if win.plan and win.plan[0] and os.path.isfile(win.plan[0]) else ''
-        self.slot = Slot(win, 'copy', label(TEXT['copy.path']), self.image, built or s.get('path', ''))
+        self.slot = Slot(win, 'copy', label(TEXT['copy.path']), self.image, s.get('path', '') if os.path.isfile(s.get('path', '')) else '')
+        self.offered = ''                          # the image built last, the source until another one is chosen
         self.slot.shown.append(self.path_shown)
         self.drawer, self.name = tk.StringVar(t, s.get('to', '')), tk.StringVar(t, s.get('name', ''))
         self.named = bool(self.name.get())
@@ -942,15 +966,22 @@ class BlockCopy:
         self.summary.grid(row=0, column=0, sticky='w')
         self.gadget = ttk.Button(low, text=TEXT['copy'], width=14, command=self.copy_or_stop)
         self.gadget.grid(row=0, column=1, sticky='ne', padx=(8, 0))
-        self.out = Output(win, f, 5)
-        self.out.frame.grid(sticky='ew')
         self.ready = True
         for v in (self.drawer, self.name): v.trace_add('write', lambda *_: self.changed())
         self.from_radio.show(False)
         self.to_radio.show(False)
         self.slot.changed()
+
+    def show(self):
+        """the tab is seen"""
+        if self.seen: return
+        self.seen = True
         self.from_drives.read()
         self.to_drives.read()
+
+    def offer(self, path):
+        if self.slot.value() in ('', self.offered): self.slot.var.set(path)
+        self.offered = path
 
     # ---- what is chosen
     def image(self, path):
@@ -987,7 +1018,7 @@ class BlockCopy:
         """what is missing or wrong, else from where to where"""
         if not self.ready: return
         self.to_radio.gadget['file'].configure(state='normal' if self.source.get() == 'drive' else 'disabled')
-        self.to_drives.follow()
+        if self.seen: self.to_drives.follow()
         self.go = None
         text, colour = self.why()
         if not self.win.child: self.summary.configure(text=text, foreground=colour)
@@ -1027,7 +1058,7 @@ class BlockCopy:
     def copy_or_stop(self):
         if self.win.child: return self.win.stop()
         name, to, args, d = self.go
-        if not d and os.path.exists(to) and not self.win.ask.confirm(self.top, TEXT['copy'], TEXT['ask.replace'] % to, TEXT['replace']): return
+        if not d and os.path.exists(to) and not self.win.ask.confirm(self.win.root, TEXT['copy'], TEXT['ask.replace'] % to, TEXT['replace']): return
         self.built = self.go
         self.win.launch([os.path.join(BOOT, 'blockcopy.py')] + args, self)
         self.to_drives.forget()
@@ -1049,12 +1080,6 @@ class BlockCopy:
 
     def saved(self): return dict(path=self.slot.value(), to=self.drawer.get(), name=self.name.get())
 
-    def close(self):
-        if self.win.child and self.win.owner is self: return
-        self.win.saved['copy'] = self.saved()
-        self.win.copy = None
-        self.top.destroy()
-
 
 class Window:
     def __init__(self, root, dialogs=None):
@@ -1062,6 +1087,7 @@ class Window:
         self.jobs, self.answers = queue.Queue(), queue.Queue()
         self.child = self.owner = self.emulator = self.plan = self.copy = None      # child: the tool that runs; owner: the window whose it is
         self.ready = False                         # the gadgets are there
+        self.made, self.at, self.fault = Made(), {}, None      # at: {what the message can name: (its tab, its field)}; fault: the one that the message shown names
         self.stopping, self.planned = False, 0
         self.saved = self.load()
         s = self.saved
@@ -1082,7 +1108,9 @@ class Window:
         self.to = {k: tk.StringVar(root, s.get('to', {}).get(k, '')) for k in PAGES}
         self.name = {k: tk.StringVar(root, s.get('name', {}).get(k) or (CD.ISO_NAME if k == 'cd' else A.image_name())) for k in PAGES}
         self.ending = tk.StringVar(root, next((e for e in reversed(formats.ENDINGS) if self.name['drive'].get().endswith(e)), '.hda'))
+        self.tab = tk.StringVar(root, s.get('tab') if s.get('tab') in TABS else next(iter(TABS)))
         self.sizes = Partitions(self, s.get('partitions') if isinstance(s.get('partitions'), dict) else {})
+        self.volumes.images += [[p, ''] for p in self.sizes.paths() if p not in self.volumes.paths()]
         self.dest = tk.StringVar(root, 'file')     # where the hard drive goes: always an image file at first
         self.draw()
         for v in [*self.to.values(), *self.name.values()]: v.trace_add('write', lambda *_: self.changed())
@@ -1109,8 +1137,8 @@ class Window:
     def save(self):
         try: mb = int(self.disk_mb.get())
         except ValueError: mb = A.DISK_MB
-        d = dict(page=self.page.get(), paths={k: s.value() for k, s in self.slots.items()}, kicks=self.kicks.paths, unknown=self.kicks.unknown.get(), volumes=self.volumes.images, model=self.model,
-                 ids={k: v.get() for k, v in self.scsi_id.items()}, disk_mb=mb, partitions=self.sizes.saved(), copy=self.copy.saved() if self.copy else self.saved.get('copy') or {}, to={k: v.get() for k, v in self.to.items()}, name={k: v.get() for k, v in self.name.items()})
+        d = dict(page=self.page.get(), tab=self.tab.get(), paths={k: s.value() for k, s in self.slots.items()}, kicks=self.kicks.paths, unknown=self.kicks.unknown.get(), volumes=self.volumes.images, model=self.model,
+                 ids={k: v.get() for k, v in self.scsi_id.items()}, disk_mb=mb, partitions=self.sizes.saved(), copy=self.copy.saved(), to={k: v.get() for k, v in self.to.items()}, name={k: v.get() for k, v in self.name.items()})
         p = settings_file()
         try:
             os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -1177,44 +1205,110 @@ class Window:
         self.models.current(list(A.MODELS).index(self.model))
         self.models.bind('<<ComboboxSelected>>', lambda _: self.choose_model(list(A.MODELS)[self.models.current()]))
         self.models.pack(side='left', padx=(6, 0))
-        self.copy_gadget = ttk.Button(top, text=TEXT['blockcopy'] + '...', command=self.block_copy)
-        self.copy_gadget.grid(row=1, column=1, sticky='e', padx=4, pady=(6, 0))
         self.wraps = []                            # (label, the width of what stands beside it)
-        self.pages = {k: self.scrolled(root) for k in PAGES}
-        for k in PAGES: self.draw_page(k, self.pages[k][1])
         low = ttk.Frame(root, padding=(16, 8, 16, 12))
         low.grid(row=2, column=0, sticky='ew')
         low.columnconfigure(0, weight=1)
-        self.targets = {}
-        for k in PAGES:
-            self.targets[k] = ttk.LabelFrame(low, text=TEXT['image' if k == 'cd' else 'destination'], padding=(10, 4, 10, 6))
-            if k == 'cd':
-                self.targets[k].columnconfigure(1, weight=1)
-                self.draw_target(self.targets[k], k)
-                continue
-            f, box = ttk.Frame(self.targets[k]), self.targets[k]
-            box.columnconfigure(0, weight=1)
-            f.columnconfigure(1, weight=1)
-            self.draw_target(f, k)
-            self.drives = Drives(self, box, True, self.reads, self.changed)
-            self.radio = Radio(box, self.dest, {'file': f, 'drive': self.drives.frame}, self.dest_set)
-            self.radio.row.grid(row=0, column=0, sticky='w')
-            for x in (f, self.drives.frame): x.grid(row=1, column=0, sticky='ew')
-            self.radio.show(False)
         self.summary = self.text(low, 200)
-        self.summary.grid(row=1, column=0, sticky='w', pady=(6, 0))
+        self.summary.grid(row=0, column=0, sticky='w')
+        self.summary.bind('<Button-1>', lambda _: self.go())
         self.build_gadget = ttk.Button(low, text=TEXT['build'], command=self.build_or_stop, width=14)
-        self.build_gadget.grid(row=1, column=1, sticky='ne', padx=(8, 0), pady=(6, 0))
+        self.build_gadget.grid(row=0, column=1, sticky='ne', padx=(8, 0))
         self.out = Output(self, low, 4)
-        self.out.frame.grid(row=2, column=0, columnspan=2, sticky='ew')
+        self.out.frame.grid(row=1, column=0, sticky='ew')
         self.result = self.out.result
-        self.after = ttk.Frame(low)
-        self.after.grid(row=5, column=0, columnspan=2, sticky='e', pady=(6, 0))
-        self.show_gadget = ttk.Button(self.after, text=TEXT['show'], command=self.show_file)
-        self.start_gadget = ttk.Button(self.after, text=TEXT['start'], command=self.start)
-        self.show_gadget.pack(side='left', padx=4)
-        self.start_gadget.pack(side='left')
+        self.show_gadget = ttk.Button(low, text=TEXT['show'], command=self.show_file, width=14)
+        self.show_gadget.grid(row=1, column=1, sticky='ne', padx=(8, 0), pady=(6, 0))
+        n = self.tabs = ttk.Notebook(root, width=WIDTH)
+        n.grid(row=1, column=0, sticky='nsew', padx=12)
+        self.frames = {k: ttk.Frame(n, padding=(12, 8, 12, 8)) for k in TABS}
+        for k, f in self.frames.items():
+            n.add(f, text=TEXT['tab.' + k], sticky='nsew')
+            f.columnconfigure(0, weight=1)
+            getattr(self, 'draw_' + k)(f)
+        n.enable_traversal()                       # Control-Tab, Control-Shift-Tab; the arrow keys when the tabs have the focus
+        for i in range(1, len(TABS) + 1): root.bind('<%s-Key-%d>' % ('Command' if root.tk.call('tk', 'windowingsystem') == 'aqua' else 'Alt', i), lambda _, i=i: self.turn_to(i))
+        n.bind('<<NotebookTabChanged>>', lambda _: self.tab_seen())
+        n.bind('<Configure>', lambda e: self.wrap(e.width))
+        low.bind('<Configure>', lambda _: root.after_idle(self.least))
         self.ready = True
+
+    # ---- the tabs
+    def shown(self): return [k for k, (kinds, _) in TABS.items() if self.page.get() in kinds]
+
+    def turn_to(self, n):
+        """the n-th of the tabs shown"""
+        if n <= len(self.shown()): self.select(self.shown()[n - 1])
+        return 'break'
+
+    def select(self, tab): self.tabs.select(self.frames[tab])
+
+    def tab_seen(self):
+        self.tab.set(next(k for k, f in self.frames.items() if str(f) == self.tabs.select()))
+        if self.tab.get() == 'copy': self.copy.show()
+
+    def go(self):
+        """to the field that the message names"""
+        if self.fault not in self.at: return
+        tab, field = self.at[self.fault]
+        self.select(tab)
+        field().focus_set()
+        self.sizes.in_view()
+
+    def least(self):
+        """the window is never smaller than all that the tab and the message need, as far as the screen goes"""
+        r = self.root
+        if r.winfo_exists(): r.minsize(min(r.winfo_reqwidth(), r.winfo_screenwidth()), min(r.winfo_reqheight(), r.winfo_screenheight() - 100))
+
+    def draw_volumes(self, f):
+        self.draw_list(self.group(f, TEXT['volumes'], True))
+        g = ttk.Frame(f)
+        g.pack(fill='x')
+        g.columnconfigure(1, weight=1)
+        self.draw_field(g, 'kickstart', 'volumes')
+
+    def draw_partitions(self, f):
+        self.sizes.draw(f)
+        self.at['partitions'] = 'partitions', lambda: self.sizes.field
+
+    def draw_compat(self, f):
+        g = ttk.Frame(f)
+        g.pack(fill='x')
+        g.columnconfigure(1, weight=1)
+        for k in TABS['compat'][1]: self.draw_field(g, k, 'compat')
+        self.additions_frame = self.group(f, TEXT['compat'], True)
+        self.sizes.additions.draw(self.additions_frame)
+
+    def draw_target(self, f):
+        self.targets = {k: ttk.Frame(f) for k in PAGES}
+        for k, box in self.targets.items():
+            if k == 'cd':
+                box.columnconfigure(1, weight=1)
+                self.draw_file(box, k)
+                continue
+            box.columnconfigure(0, weight=1)
+            g = ttk.Frame(box)
+            g.columnconfigure(1, weight=1)
+            self.draw_file(g, k)
+            self.drives = Drives(self, box, True, self.reads, self.changed)
+            self.at['drives'] = 'target', lambda: self.drives.entry if self.drives.chosen() else self.drives.tree
+            self.radio = Radio(box, self.dest, {'file': g, 'drive': self.drives.frame}, self.dest_set)
+            self.radio.row.grid(row=0, column=0, sticky='w')
+            for x in (g, self.drives.frame): x.grid(row=1, column=0, sticky='ew')
+            self.radio.show(False)
+
+    def draw_emulator(self, f):
+        g = ttk.Frame(f)
+        g.pack(fill='x')
+        g.columnconfigure(1, weight=1)
+        for k in EMULATOR: self.draw_field(g, k, 'emulator')
+        h = self.empty_drive = ttk.Frame(f)
+        ttk.Label(h, text=TEXT['empty'], width=21).pack(side='left')
+        ttk.Entry(h, textvariable=self.disk_mb, width=7).pack(side='left')
+        self.start_gadget = ttk.Button(f, text=TEXT['start'], command=self.start)
+        self.start_gadget.pack(anchor='e', pady=(10, 0))
+
+    def draw_copy(self, f): self.copy = BlockCopy(self, f)
 
     def text(self, parent, beside):
         """a text as wide as the window less beside"""
@@ -1233,17 +1327,29 @@ class Window:
     def wrap(self, width):
         for l, beside in self.wraps: l.configure(wraplength=max(200, width - beside))
 
-    def scrolled(self, root):
-        outer = ttk.Frame(root)
-        c = tk.Canvas(outer, highlightthickness=0, borderwidth=0, width=WIDTH, height=400, background=ttk.Style(root).lookup('TFrame', 'background') or root['background'])
+    def listed(self, tree):
+        """a list with its bar, as high as it is made; its frame"""
+        f = tree.master
+        g = ttk.Frame(f)
+        bar = ttk.Scrollbar(g, orient='vertical', command=tree.yview)
+        tree.configure(yscrollcommand=bar.set)
+        bar.pack(side='right', fill='y')
+        tree.pack(in_=g, side='left', fill='both', expand=True)
+        tree.lift()
+        return g
+
+    def scrolled(self, parent, height):
+        """a frame of rows, of which height is seen: (the frame around it, the frame, the function that brings a row into view)"""
+        root, outer = self.root, ttk.Frame(parent)
+        c = tk.Canvas(outer, highlightthickness=0, borderwidth=0, width=WIDTH - 60, height=height, background=ttk.Style(root).lookup('TFrame', 'background') or root['background'])
         bar = ttk.Scrollbar(outer, orient='vertical', command=c.yview)
         c.configure(yscrollcommand=bar.set)
         bar.pack(side='right', fill='y')
         c.pack(side='left', fill='both', expand=True)
-        f = ttk.Frame(c, padding=(16, 0, 16, 8))
+        f = ttk.Frame(c)
         w = c.create_window(0, 0, window=f, anchor='nw')
         f.bind('<Configure>', lambda e: c.configure(scrollregion=(0, 0, e.width, e.height)))
-        c.bind('<Configure>', lambda e: (c.itemconfigure(w, width=e.width), self.wrap(e.width)))
+        c.bind('<Configure>', lambda e: c.itemconfigure(w, width=e.width))
 
         def wheel(e):
             if f.winfo_height() > c.winfo_height(): c.yview_scroll(-1 if e.delta > 0 or e.num == 4 else 1, 'units')
@@ -1251,39 +1357,35 @@ class Window:
         def pad(e):                                # Tk 9: two deltas in one number
             dy = root.tk.call('tk::PreciseScrollDeltas', e.delta)[1]
             if dy and f.winfo_height() > c.winfo_height(): c.yview_moveto(c.yview()[0] - float(dy) / f.winfo_height())
+
+        def see(row):
+            f.update_idletasks()
+            top, end, high = row.winfo_y(), row.winfo_y() + row.winfo_height(), max(1, f.winfo_height())
+            if top < c.canvasy(0): c.yview_moveto(top / high)
+            elif end > c.canvasy(c.winfo_height()): c.yview_moveto((end - c.winfo_height()) / high)
         c.configure(yscrollincrement=20)
         outer.bind('<Enter>', lambda _: self.wheels(wheel, pad))
-        return outer, f
+        outer.bind('<Leave>', lambda e: e.detail == 'NotifyInferior' or self.wheels())
+        return outer, f, see
 
-    def wheels(self, wheel, pad):
-        for ev in ('<MouseWheel>', '<Button-4>', '<Button-5>'): self.root.bind_all(ev, wheel)
-        if tk.TkVersion >= 9: self.root.bind_all('<TouchpadScroll>', pad)
+    def wheels(self, wheel=None, pad=None):
+        """the wheel for the rows below the pointer, without them for the lists as ever"""
+        for ev, call in [(e, wheel) for e in ('<MouseWheel>', '<Button-4>', '<Button-5>')] + [('<TouchpadScroll>', pad)] * (tk.TkVersion >= 9):
+            if call: self.root.bind_all(ev, call)
+            else: self.root.unbind_all(ev)
 
-    def group(self, page, title):
+    def group(self, page, title, grows=False):
         f = ttk.LabelFrame(page, text=title, padding=(10, 4, 10, 6))
-        f.pack(fill='x', pady=(8, 0))
+        f.pack(fill='both' if grows else 'x', expand=grows, pady=(0, 8))
         f.columnconfigure(1, weight=1)
         return f
 
-    def draw_page(self, kind, page):
-        for title, keys in PAGES[kind][0]:
-            f = self.group(page, TEXT[title])
-            for k in keys: self.draw_field(f, k, kind)
-            if title == 'emulator' and kind == 'cd':
-                i = f.grid_size()[1]
-                ttk.Label(f, text=TEXT['empty'], width=21).grid(row=i, column=0, sticky='w', pady=(6, 0))
-                ttk.Entry(f, textvariable=self.disk_mb, width=7).grid(row=i, column=1, sticky='w', pady=(6, 0))
-            if title == 'volumes': self.draw_volumes(f)
-            if title == ('volumes' if kind == 'cd' else 'source'): self.draw_kicks(self.group(page, TEXT['kickstarts']))
-            if title == 'source' and kind == 'drive':
-                self.sizes.draw(self.group(page, TEXT['partitions']))
-                self.sizes.additions.draw(self.group(page, TEXT['compat']))
-
-    def draw_field(self, f, key, kind):
+    def draw_field(self, f, key, tab):
         title, way, _, hint, _ = self.fields[key]
         slot, i = self.slots[key], f.grid_size()[1]
-        ttk.Label(f, text=title(kind), width=21).grid(row=i, column=0, sticky='w', pady=(6, 0))
+        ttk.Label(f, text=title(self.page.get()), width=21).grid(row=i, column=0, sticky='w', pady=(6, 0))
         e = self.entry(f, slot.var)
+        self.at[key] = tab, lambda: e
         e.grid(row=i, column=1, sticky='ew', pady=(6, 0))
         g = ttk.Frame(f)
         g.grid(row=i, column=2, sticky='e', padx=(6, 0), pady=(6, 0))
@@ -1293,22 +1395,24 @@ class Window:
         text.grid(row=i + 1, column=1, columnspan=2, sticky='w')
 
         def show():
-            if slot.state == 'empty': text.configure(text=hint(kind), foreground=HINT)
+            if slot.state == 'empty': text.configure(text=hint(self.page.get()), foreground=HINT)
             else:                                  # the path stands in the field already
                 said = slot.text.replace(slot.value(), os.path.basename(slot.value()) or slot.value())
                 text.configure(text=said[:1].upper() + said[1:], foreground={'ok': NOTE if 'Note:' in slot.text else GOOD, 'bad': BAD}.get(slot.state, HINT))
         slot.shown.append(show)
 
-    def draw_volumes(self, f):
+    def draw_list(self, f):
         """the list of the volume images: what is read from each, their order, a name for the one selected"""
         v = self.volumes
         f.columnconfigure(0, weight=1)
         f.columnconfigure(1, weight=0)
-        t = ttk.Treeview(f, columns=('name', 'what'), height=3, selectmode='extended')
+        f.rowconfigure(0, weight=1)
+        t = ttk.Treeview(f, columns=('name', 'what'), height=5, selectmode='extended')
         for c, h, w in (('#0', TEXT['column.file'], 170), ('name', TEXT['column.name'], 150), ('what', TEXT['column.volume.is'], 400)):
             t.heading(c, text=h, anchor='w')
             t.column(c, width=w, stretch=c == 'what')
-        t.grid(row=0, column=0, sticky='ew')
+        self.listed(t).grid(row=0, column=0, sticky='nsew')
+        self.at['volumes'] = 'volumes', lambda: t
         g = ttk.Frame(f)
         g.grid(row=0, column=1, sticky='n', padx=(6, 0))
         one = lambda: t.selection()[0] if len(t.selection()) == 1 else None
@@ -1334,6 +1438,8 @@ class Window:
             given = next((n for q, n in v.images if q == p), '')
             if name.get().strip() != given or not p: name.set(given)
             busy.pop()
+            notes, s = v.notes(), next((s for s in v.systems if s.path == p), None)
+            text.configure(text=v.text if v.state == 'bad' else '\n'.join(([str(s.found)] if s else []) + notes) or TEXT['takes.volumes'], foreground=BAD if v.state == 'bad' else NOTE if notes else GOOD if s else HINT)
 
         def show():
             chosen, by = [p for p in t.selection() if p in v.paths()], {s.path: s for s in v.systems}
@@ -1342,9 +1448,6 @@ class Window:
                 s = by.get(p) if v.state != 'reading' else None
                 t.insert('', 'end', iid=p, text=os.path.basename(p), values=(s.title if s else n, s.found if s else v.wrong.get(p, '') if v.state == 'bad' else TEXT['reading']))
             t.selection_set(chosen)
-            t.configure(height=min(max(len(v.images), 3), 8))
-            notes = v.notes()
-            text.configure(text=v.text if v.state == 'bad' else '\n'.join(notes) or TEXT['takes.volumes'], foreground=BAD if v.state == 'bad' else NOTE if notes else HINT)
             picked()
         name.trace_add('write', lambda *_: None if busy or not one() else v.call(one(), name.get()))
         t.bind('<<TreeviewSelect>>', picked)
@@ -1352,16 +1455,19 @@ class Window:
         self.slots['kickstart'].shown.append(show)
         show()
         f.table, f.name, f.gadget = t, name, gadget       # for test gui
-        self.volume_list = f
+        self.volume_list, self.volume_name = f, n
 
     def draw_kicks(self, f):
+        f = self.group(f, TEXT['kickstarts'], True)
         f.columnconfigure(0, weight=1)
         f.columnconfigure(1, weight=0)
-        t = ttk.Treeview(f, columns=('to', 'what'), height=3, selectmode='extended')
+        f.rowconfigure(0, weight=1)
+        t = ttk.Treeview(f, columns=('to', 'what'), height=8, selectmode='extended')
         for c, h, w in (('#0', TEXT['column.file'], 230), ('to', TEXT['column.name'], 160), ('what', TEXT['column.what'], 330)):
             t.heading(c, text=h, anchor='w')
             t.column(c, width=w, stretch=c == 'what')
-        t.grid(row=0, column=0, sticky='ew')
+        self.listed(t).grid(row=0, column=0, sticky='nsew')
+        self.at['kicks'] = 'kicks', lambda: t
         g = ttk.Frame(f)
         g.grid(row=0, column=1, sticky='n', padx=(6, 0))
         remove = lambda: self.kick_remove(sorted({self.kicks.paths[int(i.split(':')[0])] for i in t.selection()}))
@@ -1374,22 +1480,24 @@ class Window:
             of = lambda p: next((i for i, q in enumerate(self.kicks.paths) if p == q or p.startswith((q + os.sep, q + ': '))), 0)
             rows = [(of(i.path), i.path, i.name or '-', i.text) for i in self.kicks.items] if self.kicks.state == 'ok' else [(n, p, '', '') for n, p in enumerate(self.kicks.paths)]
             for n, (k, p, name, what) in enumerate(rows): t.insert('', 'end', iid='%d:%d' % (k, n), text=os.path.basename(p), values=(name, what))
-            t.configure(height=min(max(len(rows), 2), 8))
             left = [i for i in self.kicks.items if not i.name]
             if left and self.kicks.state == 'ok':
                 text.configure(text=TEXT['notcopied'] % '; '.join('%s (%s)' % (os.path.basename(i.path), i.text.removesuffix('; not copied')) for i in left), foreground=NOTE)
             else: text.configure(text=self.kicks.text if self.kicks.state == 'bad' else TEXT['takes.kickstarts'], foreground=BAD if self.kicks.state == 'bad' else HINT)
         self.kicks.shown.append(show)
 
-    def draw_target(self, f, kind):
+    def draw_file(self, f, kind):
         ttk.Label(f, text=TEXT['drawer'], width=8).grid(row=0, column=0, sticky='w', pady=(4, 0))
-        self.entry(f, self.to[kind]).grid(row=0, column=1, sticky='ew', pady=(4, 0))
+        to = self.entry(f, self.to[kind])
+        to.grid(row=0, column=1, sticky='ew', pady=(4, 0))
         ttk.Button(f, text=TEXT['folder'], width=8, command=lambda: self.choose_target(kind)).grid(row=0, column=2, padx=(6, 0), pady=(4, 0))
         ttk.Label(f, text=TEXT['name']).grid(row=1, column=0, sticky='w', pady=(6, 0))
         g = ttk.Frame(f)
         g.grid(row=1, column=1, columnspan=2, sticky='ew', pady=(6, 0))
         g.columnconfigure(0, weight=1)
-        ttk.Entry(g, textvariable=self.name[kind]).grid(row=0, column=0, sticky='ew')
+        name = ttk.Entry(g, textvariable=self.name[kind])
+        name.grid(row=0, column=0, sticky='ew')
+        self.at.update({('drawer', kind): ('target', lambda: to), ('name', kind): ('target', lambda: name)})
         g = ttk.Frame(f)
         g.grid(row=2, column=1, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Label(g, text=TEXT['id']).pack(side='left')
@@ -1402,13 +1510,17 @@ class Window:
             c.current(formats.ENDINGS.index(self.ending.get()))
 
     def show_page(self):
-        for k, (outer, _) in self.pages.items():
-            if k == self.page.get():
-                outer.grid(row=1, column=0, sticky='nsew')
-                self.targets[k].grid(row=0, column=0, columnspan=2, sticky='ew')
-            else:
-                outer.grid_forget()
-                self.targets[k].grid_forget()
+        """the kind of image is another: its tabs, and the fields that only it has"""
+        kind, there = self.page.get(), self.shown()
+        for k, f in self.targets.items(): f.pack(fill='x') if k == kind else f.pack_forget()
+        for f, on, how in ((self.additions_frame, kind == 'drive', dict(fill='both', expand=True, pady=(8, 0))), (self.empty_drive, kind == 'cd', dict(fill='x', pady=(8, 0), before=self.start_gadget))):
+            f.pack(**how) if on else f.pack_forget()
+        self.volume_name.grid() if kind == 'cd' else self.volume_name.grid_remove()       # the installer's name for a volume
+        at = self.tab.get() if self.tab.get() in there else there[0]
+        for k, f in self.frames.items(): self.tabs.tab(f, state='normal' if k in there else 'hidden')
+        self.select(at)
+        for s in self.slots.values():
+            for show in s.shown: show()
         self.result.configure(text='')
         self.changed()
 
@@ -1475,8 +1587,7 @@ class Window:
 
     def reads(self):
         """the files that a build of the page reads"""
-        keys = [k for g in PAGES[self.page.get()][0] for k in g[1] if k != 'qemu']
-        return [self.slots[k].value() for k in keys if self.slots[k].value()] + self.kicks.value() + (self.sizes if self.page.get() == 'drive' else self.volumes).paths()
+        return [self.slots[k].value() for k in READ if self.slots[k].value()] + self.volumes.paths() + self.kicks.value()
 
     def dest_set(self):
         """Image File or Hard Drive: the partitions follow the size of the one chosen"""
@@ -1487,8 +1598,8 @@ class Window:
 
     def changed(self):
         """the summary is made again: from the fields at once what is missing, then from the tool the size and the room for it"""
-        if self.copy: self.copy.gadgets()
         if not self.ready: return
+        self.copy.gadgets()
         kind, disk = self.page.get(), None
         self.planned += 1
         self.plan = None
@@ -1497,17 +1608,18 @@ class Window:
             disk = self.drives.chosen()
         self.sizes.fix(disk.size >> 20 if disk else None)
         if not self.child: self.gadgets()
-        keys, needed = [k for _, ks in PAGES[kind][0] for k in ks if k not in EMULATOR], PAGES[kind][1]        # those of qemu are for Start in QEMU
-        lists = [self.kicks] if kind == 'drive' else [self.volumes, self.kicks]
-        bad = [self.title(k) for k in keys if self.slots[k].state == 'bad'] + [s.title for s in lists if s.state == 'bad']
-        missing = [self.title(k) for k in needed if k in self.slots and self.slots[k].state == 'empty'] + [self.volumes.title] * ('volumes' in needed and self.volumes.state == 'empty')
-        if not self.on_drive(): missing += [label(TEXT[n]) for n, v in (('drawer', self.to[kind]), ('name', self.name[kind])) if not v.get().strip()]
-        if bad: return self.sum_up(TEXT['bad'] % ', '.join(bad), BAD)
-        if missing: return self.sum_up(TEXT['missing'] % ', '.join(missing), NOTE)
-        if any(self.slots[k].state == 'reading' for k in keys) or 'reading' in [s.state for s in lists] or kind == 'drive' and self.sizes.busy: return self.sum_up(TEXT['reading'], HINT)
-        if kind == 'drive' and self.sizes.error: return self.sum_up(self.sizes.error, BAD)
-        if self.on_drive() and not disk: return self.sum_up(TEXT['reading'] if self.drives.busy else TEXT['missing'] % TEXT['to.drive'], HINT if self.drives.busy else NOTE)
-        if kind == 'drive' and self.sizes.why: return self.sum_up(self.sizes.why if self.sizes.why in self.sizes.refused.values() else TEXT['bad'] % self.sizes.why, BAD)
+        lists, sizes, on = {'volumes': self.volumes, 'kicks': self.kicks}, self.sizes, kind == 'drive'
+        state = {**{k: self.slots[k].state for k in READ}, **{k: s.state for k, s in lists.items()}}
+        bad, missing = [k for k, s in state.items() if s == 'bad'], [k for k in PAGES[kind] if state[k] == 'empty']
+        if not self.on_drive(): missing += [(n, kind) for n, v in (('drawer', self.to[kind]), ('name', self.name[kind])) if not v.get().strip()]
+        elif not disk and not self.drives.busy: missing.append('drives')
+        wrong = ['partitions'] if on and not sizes.busy and (sizes.error or sizes.why) else []
+        self.mark_tabs(bad + missing + wrong + [k for k in EMULATOR if self.slots[k].state == 'bad'])
+        said = lambda ks: ', '.join(TEXT['to.drive'] if k == 'drives' else label(TEXT[k[0]]) if isinstance(k, tuple) else self.title(k) if k in self.fields else lists[k].title for k in ks)
+        if bad: return self.sum_up(TEXT['bad'] % said(bad), BAD, bad[0])
+        if missing: return self.sum_up(TEXT['missing'] % said(missing), NOTE, missing[0])
+        if 'reading' in state.values() or on and sizes.busy or self.on_drive() and not disk: return self.sum_up(TEXT['reading'], HINT)
+        if wrong: return self.sum_up(sizes.error or (sizes.why if sizes.why in sizes.refused.values() else TEXT['bad'] % sizes.why), BAD, 'partitions')
         self.sum_up(TEXT['measuring'], HINT)
         to, name, read = self.to[kind].get().strip(), self.name[kind].get().strip(), self.reads()
         items, systems, version = self.kicks.items if self.kicks.value() else [], list(self.volumes.systems), self.kickstart_version()
@@ -1521,24 +1633,38 @@ class Window:
             out = CD.target(out) if kind == 'cd' else A.target(out)
             hosttool.not_an_input(out, read)
             if kind == 'drive': return out, mb, hosttool.room(out, need), None
-            size = CD.size(systems, items, version)
-            return out, size, hosttool.room(out, size << 20), CD.installer_base(systems, version)[0].title
+            try: size, own = CD.size(systems, items, version), CD.installer_base(systems, version)[0].title
+            except Refused as e: return 'volumes', str(e)
+            return out, size, hosttool.room(out, size << 20), own
         self.work(self.planned, self, plan)
 
     def answer(self, turn, ok, got):
         """plan's answer (work)"""
         if turn != self.planned: return
-        if not ok: return self.sum_up(got, BAD)
+        kind = self.page.get()
+        if not ok or len(got) == 2:                # the folder, the name or the room for it; or (what is wrong, why)
+            at, why = got if ok else ('drives' if self.on_drive() else ('drawer', kind), got)
+            self.mark_tabs([at] + [k for k in EMULATOR if self.slots[k].state == 'bad'])
+            return self.sum_up(why, BAD, at)
         out, mb, free, more = got
         if not out:                                # a hard drive: it can be written to when its identifier stands in the field
             self.plan = got if self.drives.confirmed() else None
             text = TEXT['plan.drive'] % (more.identifier, more.name, mb)
-            return self.sum_up(text if self.plan else '%s\n%s' % (text, TEXT['unconfirmed']), '' if self.plan else NOTE)
+            return self.sum_up(text if self.plan else '%s\n%s' % (text, TEXT['unconfirmed']), '' if self.plan else NOTE, None if self.plan else 'drives')
         self.plan = got
         self.sum_up(TEXT['plan'] % (out, mb, TEXT['before'] if formats.packed(out) else '', free >> 20, TEXT['exists'] if os.path.exists(out) else '') + (TEXT['plan.own'] % more if more else ''), '')
 
-    def sum_up(self, text, colour):
-        if not self.building(): self.summary.configure(text=text, foreground=colour or '')
+    def mark_tabs(self, wrong):
+        """the tabs of what is missing or wrong"""
+        tabs = {self.at[k][0] for k in wrong} | ({'copy'} if self.copy.slot.state == 'bad' else set())
+        for k, f in self.frames.items(): self.tabs.tab(f, text=TEXT['marked'] % TEXT['tab.' + k] if k in tabs else TEXT['tab.' + k])
+
+    def sum_up(self, text, colour, at=None):
+        """the message; at: what it names, where a click on it goes"""
+        if not self.building():
+            self.fault = at
+            hand = 'pointinghand' if self.root.tk.call('tk', 'windowingsystem') == 'aqua' else 'hand2'
+            self.summary.configure(text=text, foreground=colour or '', cursor=hand if at else '')
         self.gadgets()
 
     def building(self): return self.child and self.owner is self
@@ -1550,12 +1676,7 @@ class Window:
         self.show_gadget.configure(state='normal' if there else 'disabled')
         q = there and not formats.packed(self.plan[0]) and all(self.slots[k].state == 'ok' for k in EMULATOR) and not self.emulator
         self.start_gadget.configure(state='normal' if q else 'disabled')
-        if self.copy: self.copy.gadgets()
-
-    def block_copy(self):
-        """the window Block Copy, one of it"""
-        if not self.copy: self.copy = BlockCopy(self)
-        self.copy.top.lift()
+        self.copy.gadgets()
 
     # ---- the build
     def command(self, out):
@@ -1652,6 +1773,7 @@ class Window:
             lines = [TEXT['written'] % (out, mb)]
             lines += CD.use(out, mb) if kind == 'cd' else A.use(out) if not self.sizes.plan.bare else []
             self.outcome('\n'.join(lines), GOOD)
+            self.copy.offer(out)
         elif stopped and not (disk and self.out.begun()): self.outcome(TEXT['ended'] % what, NOTE)
         else: self.outcome(self.out.last() or TEXT['failed'] % (what, status), BAD)
 
@@ -1733,8 +1855,7 @@ def main():
     except tk.TclError as e: sys.exit('Not opened: the window (%s)' % e)
     w = Window(root)
     signal.signal(signal.SIGTERM, lambda *_: root.after(0, w.close))
-    root.minsize(root.winfo_reqwidth(), 560)
-    root.maxsize(root.winfo_screenwidth(), root.winfo_screenheight() - 100)     # the menu bar and the title; the fields scroll
+    root.maxsize(root.winfo_screenwidth(), root.winfo_screenheight() - 100)     # the menu bar and the title
     root.mainloop()
     return 0
 

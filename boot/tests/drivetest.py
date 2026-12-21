@@ -223,7 +223,13 @@ def data(p, n=None):
     with open(p, 'rb') as f: return f.read() if n is None else f.read(n)
 
 
-def ident(dev): return H.read_machine().drives[dev].identifier
+def ident(dev):
+    """its identifier, once macOS has it in its list"""
+    for _ in range(60):
+        d = H.read_machine().drives.get(dev)
+        if d: return d.identifier
+        time.sleep(1)
+    sys.exit('Not in the list of the disks after 60 s: %s' % dev)
 
 
 def run(source, to, *more, end=None):
@@ -410,6 +416,7 @@ def dialog():
     src, p = filled('source.hda', 7, 2), filled('to.hda', 8, 13)
     was, dev = data(p), attach(p)
     helper, log = os.path.join(D, 'authopen'), os.path.join(D, 'authopen.txt')
+    if os.path.exists(log + '.no'): os.remove(log + '.no')          # of an earlier run in the same drawer
     with open(helper, 'w') as f:
         f.write('#!%s -I\nimport os, socket, sys\nopen(%r, "w").write(repr(sys.argv[1:]))\ns = socket.socket(fileno=os.dup(1))\n'
                 'if os.path.exists(%r): sys.stderr.write("cancelled\\n"); sys.exit(1)\nfd = os.open(sys.argv[4], int(sys.argv[3]))\nsocket.send_fds(s, [b"\\0"], [fd])\n' % (sys.executable, log, log + '.no'))
@@ -433,15 +440,15 @@ def dialog():
 
 def mounts():
     """a disk with a mounted volume, as the destination and as the source: unmounted for the copy; the source's mounted again is macOS's affair"""
-    p = os.path.join(D, 'fat.img')
+    p = os.path.join(D, 'mount.img')
     if os.path.exists(p): os.remove(p)
     with open(p, 'wb') as f: f.truncate(12 * MB)
     dev, at = attach(p), os.path.join(D, 'mnt')
     os.makedirs(at, exist_ok=True)
-    r = subprocess.run(['/sbin/newfs_msdos', '-v', 'TRIAL', '/dev/r' + mine(dev)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    r = subprocess.run(['/sbin/newfs_hfs', '-v', 'TRIAL', '/dev/r' + mine(dev)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     check(r.returncode == 0, 'Not formatted: the image of this test (%s)' % r.stdout[-200:])
     detach(dev); dev = attach(p)
-    r = subprocess.run(['/usr/sbin/diskutil', 'mount', '-mountPoint', at, mine(dev)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    r = subprocess.run(['/usr/sbin/diskutil', 'mount', '-mountPoint', at, mine(dev)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
     check(r.returncode == 0 and os.path.ismount(at), 'Not mounted: the volume of this test (%s)' % r.stdout[-200:])
     check('TRIAL' in '\n'.join(H.described(H.read_machine().drives[dev])), 'Not shown: the volume that is erased')
     src = filled('source.hda', 7, 2)
