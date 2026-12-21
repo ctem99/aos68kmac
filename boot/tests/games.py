@@ -21,7 +21,7 @@ Script: lines "word arguments", "#" a comment. Before the line "---":
   run COMMAND                instead of slave: a Shell command, for programs of AmigaOS (Picasso96 screens: no takeover expected)
   files PATH                 with run: a file or drawer of this machine put under SYS:Games
   boot WORD...               words for the bench's command line (chipset=ecs chipram=4 agnus=ntsc)
-  quit KEY                   the key that ends it (default f10)
+  quit KEY                   the key that ends it (default f10; none: the run ends without it)
 After it, the steps, in order:
   wait S                     S seconds
   key KEY [MS]               a key of qemu's sendkey, held MS ms (default 200); KEY-KEY: together
