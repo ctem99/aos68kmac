@@ -329,9 +329,6 @@ def build(a):
         if v and not a.hdf: raise Refused('Not accepted: %s (without --hdf the hard drive has no Workbench partition)' % o)
     ks, ks_what = kickstart(a.kickstart)
     found = volumes.look(a.hdf) if a.hdf else None
-    if found:
-        print('Volume: %s: %s' % (a.hdf, found), flush=True)
-        for l in found.notes(kickstarts.version(ks)): print(l, flush=True)
     if a.mac_rom: mac_rom(a.mac_rom, a.mac)
     kicks = kickstarts.collect(a.kickstarts, a.unknown_kickstarts)
     kickstarts.report(kicks)
@@ -349,6 +346,9 @@ def build(a):
         if a.hdf: pt, drive = sizes(partitions(a.hdf, kicks, p96, pd), first, a.size, a.workbench, a.work)
         else: pt, drive = empty_drive(first, a.size, a.work)
         hosttool.room(out, needs(pt, first))
+    if found:
+        print('Volume: %s: %s' % (a.hdf, found), flush=True)
+        for l in found.notes(kickstarts.version(ks)): print(l, flush=True)
     larger = None
     if a.hdf and not sized:                        # partitions are whole MB (cart/scsi.c mount_part1), and the port's files need room
         p, has = partitions(a.hdf, kicks, p96, pd)[0], -(-found.size // (layout.MB * B))
