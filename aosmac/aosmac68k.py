@@ -434,9 +434,9 @@ class Partitions:
         for k, call in (('addimage', self.add_image), ('new', self.new), ('delete', self.delete), ('whole', self.whole), ('fit', self.fit)):
             self.gadget[k] = ttk.Button(g, text=TEXT[k], command=call)
             self.gadget[k].pack(side='left', padx=(0, 6))
-        self.about = self.win.text(f, 60)
+        self.about = self.win.text(f, 75)
         self.about.pack(anchor='w', pady=(6, 0))
-        self.note = self.win.text(f, 60)
+        self.note = self.win.text(f, 75)
         self.note.pack(anchor='w', pady=(6, 0))
         self.draw_rows()
 
@@ -669,7 +669,7 @@ class Additions:
         for k in ('all', 'none', 'recommended'):
             self.gadget[k] = ttk.Button(g, text=TEXT[k], command=lambda k=k: self.level(k.upper()))
             self.gadget[k].pack(side='left', padx=(0, 6))
-        self.text = self.win.text(f, 60)
+        self.text = self.win.text(f, 110)
         self.text.grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
         self.partitions()
 
@@ -779,7 +779,7 @@ class Drives:
         win.listed(t).grid(row=0, column=0, sticky='nsew')
         t.bind('<<TreeviewSelect>>', lambda _: self.picked())
         ttk.Button(f, text=TEXT['update'], width=10, command=self.read).grid(row=0, column=1, sticky='n', padx=(6, 0))
-        self.text = win.text(f, 60)
+        self.text = win.text(f, 110)
         self.text.grid(row=1, column=0, columnspan=2, sticky='w', pady=(4, 0))
         self.typed, self.was = tk.StringVar(win.root, ''), None
         if write:
@@ -861,7 +861,7 @@ class Output:
         self.bar = ttk.Progressbar(f, mode='indeterminate')
         self.log = tk.Text(f, height=height, wrap='word', state='disabled', font='TkFixedFont', borderwidth=1, relief='solid')
         self.log.grid(row=1, column=0, sticky='ew', pady=(6, 0))
-        self.result = win.text(f, 40)
+        self.result = win.text(f, 75)
         self.result.grid(row=2, column=0, sticky='w', pady=(6, 0))
 
     def begin(self):
@@ -938,7 +938,7 @@ class BlockCopy:
         ttk.Label(g, text=TEXT['copy.path'], width=12).grid(row=0, column=0, sticky='w')
         win.entry(g, self.slot.var).grid(row=0, column=1, sticky='ew')
         ttk.Button(g, text=TEXT['file'], width=8, command=self.choose_file).grid(row=0, column=2, padx=(6, 0))
-        self.path_text = win.text(g, 200)
+        self.path_text = win.text(g, 220)
         self.path_text.grid(row=1, column=1, columnspan=2, sticky='w')
         self.from_drives = Drives(win, a, False, lambda: (), self.changed)
         self.from_radio = Radio(a, self.source, {'file': g, 'drive': self.from_drives.frame}, self.source_set)
@@ -1390,7 +1390,7 @@ class Window:
         g.grid(row=i, column=2, sticky='e', padx=(6, 0), pady=(6, 0))
         if way != 'folder': ttk.Button(g, text=TEXT['file'], width=8, command=lambda: self.choose(key, 'file')).pack(side='left')
         if way != 'file': ttk.Button(g, text=TEXT['folder'], width=8, command=lambda: self.choose(key, 'folder')).pack(side='left')
-        text = self.text(f, 260)
+        text = self.text(f, 280)
         text.grid(row=i + 1, column=1, columnspan=2, sticky='w')
 
         def show():
@@ -1425,7 +1425,7 @@ class Window:
         name = tk.StringVar(self.root)
         e = ttk.Entry(n, textvariable=name, width=30)
         e.pack(side='left', padx=(6, 0))
-        text = self.text(f, 70)
+        text = self.text(f, 95)
         text.grid(row=2, column=0, columnspan=2, sticky='w')
         busy = []
 
@@ -1471,7 +1471,7 @@ class Window:
         g.grid(row=0, column=1, sticky='n', padx=(6, 0))
         remove = lambda: self.kick_remove(sorted({self.kicks.paths[int(i.split(':')[0])] for i in t.selection()}))
         for text, call in ((TEXT['files'], self.kick_files), (TEXT['folder'], self.kick_folder), (TEXT['remove'], remove)): ttk.Button(g, text=text, width=8, command=call).pack()
-        text = self.text(f, 70)
+        text = self.text(f, 95)
         text.grid(row=2, column=0, columnspan=2, sticky='w')
         def show():
             t.delete(*t.get_children())

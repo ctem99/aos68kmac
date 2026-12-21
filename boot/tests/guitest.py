@@ -200,6 +200,13 @@ def fits(h):
             f = w.frames[k]
             check(f.winfo_reqheight() <= f.winfo_height() and f.winfo_reqwidth() <= f.winfo_width(), 'Not all in view: the tab %s asks for %d x %d and has %d x %d' % (
                 k, f.winfo_reqwidth(), f.winfo_reqheight(), f.winfo_width(), f.winfo_height()))
+            for l, _ in w.wraps:                   # a text that goes on over lines stays inside its frame, however long
+                if not str(l).startswith(str(f) + '.') or not l.winfo_ismapped(): continue
+                text = l.cget('text')
+                l.configure(text='i ' * 400); r.update_idletasks()
+                over = l.winfo_rootx() + l.winfo_reqwidth() - l.master.winfo_rootx() - l.master.winfo_width()
+                l.configure(text=text); r.update_idletasks()
+                check(over <= 0, 'Not all in view: a long text in the tab %s, %d points (%s)' % (k, over, text))
     r.geometry('')
     h.page(was)
 
