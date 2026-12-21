@@ -909,8 +909,7 @@ int vecs_disp(int ipl, int b)
  * Agnus's E-clock (agnus_live), 715909 / 783360 = 0.9138948 = 59893 / 65536 (-6 ppm). CIA-A TOD 60 Hz there.
  * It was 927 / 1024 (0.9052734): the virtual CIAs, and with them timer.device's E-clock based
  * system time, ran 316 ppm slow, so the Workbench clock fell behind by about 1.1 s an hour (27 s a
- * day). d <= 60000: d * 59347 + 65535 < 2^32. CIA-B TOD counts HSYNC (the lines), CIA-A TOD 50 Hz
- * (783360 / 50 = 78336 / 5 VIA clocks).
+ * day). d <= 60000: d * 59347 + 65535 < 2^32. CIA-B TOD counts HSYNC (the lines), CIA-A TOD 50 Hz.
  * The timers take at most CIA_STEP counts (11.5 ms of the E-clock) at a time, and none while a
  * tick interrupts a redraw. On an Amiga a program that polls a timer sees every count; here it
  * sees the counter only between ticks or reads. graphics.library's TOD test (Kickstart 40.063
@@ -919,11 +918,14 @@ int vecs_disp(int ipl, int b)
  * than that at once (a long redraw with ticks nested in it, console output from the tick, a
  * stalled host) took the counter past 0, the one-shot timer stopped at $FFFF, and the loop never
  * ended. The counts not taken stay owed (cia_owed) and later ticks and reads take them, so the
- * timers lose no time. */
+ * timers lose no time. CIA-A's TOD counts the counts taken, not the clock: counted at once, it stood still while a timer
+ * started after a redraw or a stall took what was owed, 18,600 counts or more in a millisecond. Kickstart 1.3's timer.device waits for TODLO to
+ * change with CIA-B's timer B run from $FFFF and gives alert $15000002 (AN_TMBadSupply) when TBHI falls below $80 first ($FE8F8E-$FE8FAC). */
 #define CIA_STEP 0x2000
 static u32 cia_owed;
 static u16 eclk_k = 59347;          /* the E-clock in VIA clocks x 65536 (agnus_live) */
-static u8 tod_k = 5;                /* CIA-A TOD: 5 (50 Hz) or 6 (60 Hz) counts in 78336 VIA clocks */
+static u8 tod_k = 50;               /* CIA-A TOD in Hz, and the E-clock's: a count every eclk_hz / tod_k E-clocks */
+static u32 eclk_hz = 709379;
 static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 {
 	u32 cdec, n;
@@ -934,7 +936,7 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 	tick_timer(&CIAA(6), &CIAA(7), &CIAA(0xF), &tb_a, &pend_a, 0x02, (u16)cdec);
 	tick_timer(&CIAB(4), &CIAB(5), &CIAB(0xE), &ta_b, &pend_b, 0x01, (u16)cdec);
 	tick_timer(&CIAB(6), &CIAB(7), &CIAB(0xF), &tb_b, &pend_b, 0x02, (u16)cdec);
-	toda_acc += d * tod_k; n = toda_acc / 78336; toda_acc -= n * 78336;
+	toda_acc += cdec * tod_k; n = toda_acc >= eclk_hz; if (n) toda_acc -= eclk_hz;     /* CIA_STEP * 60 < eclk_hz: one at most */
 	if (!BEAM_STOPPED()) tod_ticks(lines, n);          /* ERSY: no HSYNC, no VSYNC (beam_live) */
 }
 /* The CIAs' ICR read values and interrupt lines, as an 8520 has them (HRM appendix F, "Interrupt Control"): every flag
@@ -2368,7 +2370,8 @@ static void agnus_clocks(int ntsc)
 	cclk_hz = chip_ntsc ? 3579545u : 3546895u;
 	paula_k = chip_ntsc ? PAULA_K_NTSC : PAULA_K_PAL;
 	eclk_k = chip_ntsc ? 59893 : 59347;
-	tod_k = chip_ntsc ? 6 : 5;
+	eclk_hz = chip_ntsc ? 715909 : 709379;
+	tod_k = chip_ntsc ? 60 : 50;
 }
 static u16 agnus_bc;                /* BEAMCON0 before a program record's Agnus, back at the return */
 static u8 agnus_bc_kept;

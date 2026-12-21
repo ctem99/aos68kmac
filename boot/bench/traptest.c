@@ -243,6 +243,8 @@ __asm__(
 "	bra.s	28f\n"
 "24:	mulu.l	#37000, %d1:%d7\n"			/* passes for 37000 counts (52 ms) */
 "	divu.l	%d6, %d1:%d7\n"
+"	lea	ts_n(%pc), %a1\n"
+"	move.l	%d7, (%a1)\n"				/* for tod_stall */
 "	move.b	#0x00, 0xBFDF00\n"			/* TB one-shot from $6000 */
 "	move.b	#0x00, 0xBFD600\n"
 "	move.b	#0x60, 0xBFD700\n"
@@ -836,6 +838,52 @@ static u32 int_stack(void)
 	int_server(-174, is);                  /* RemIntServer */
 	return vs[0] << 16 | (vs[1] > 99 ? 99 : vs[1]);
 }
+/* CIA-A's TOD against a timer after a stall (vecs.c cia_count): 70 ms at IPL 7 without a tick (the loop timed in the 52 ms step
+ * above, ts_n), then Kickstart 1.3's test ($FE8F8E): CIA-B timer B from $FFFF, TODLO must change before TBHI is below $80 (46 ms).
+ * Four times. Result: tests failed; ~0: no loop count. */
+u32 tod_stall(void);
+__asm__(
+"	.text\n	.even\n"
+"tod_stall:	movem.l	%d2-%d7/%a2-%a6, -(%sp)\n"
+"	lea	1f(%pc), %a5\n"
+"	move.l	4.w, %a6\n"
+"	jsr	-30(%a6)\n"
+"	movem.l	(%sp)+, %d2-%d7/%a2-%a6\n"
+"	rts\n"
+"1:	move.w	%sr, %d3\n"
+"	move.b	0xBFDF00, %d4\n"
+"	moveq	#-1, %d2\n"
+"	move.l	ts_n(%pc), %d7\n"
+"	beq	8f\n"
+"	mulu.l	#49600, %d1:%d7\n"			/* 49600 counts: 70 ms (the tick takes up to 76) */
+"	divu.l	#37000, %d1:%d7\n"
+"	moveq	#0, %d2\n"
+"	moveq	#4, %d6\n"
+"5:	move.l	%d7, %d1\n"
+"	ori.w	#0x0700, %sr\n"
+"6:	subq.l	#1, %d1\n"
+"	bne	6b\n"
+"	move.w	%d3, %sr\n"				/* the held tick comes here */
+"	nop\n"
+"	move.b	#0x00, 0xBFDF00\n"
+"	move.b	#0xFF, 0xBFD600\n"
+"	move.b	#0xFF, 0xBFD700\n"
+"	move.b	#0x19, 0xBFDF00\n"
+"	move.b	0xBFE801, %d0\n"
+"7:	cmp.b	0xBFE801, %d0\n"
+"	bne	71f\n"
+"	tst.b	0xBFD700\n"
+"	bmi	7b\n"
+"	addq.l	#1, %d2\n"
+"71:	move.b	#0x00, 0xBFDF00\n"
+"	subq.l	#1, %d6\n"
+"	bne	5b\n"
+"8:	move.b	%d4, 0xBFDF00\n"
+"	move.l	%d2, %d0\n"
+"	rte\n"
+"	.data\n"
+"ts_n:	.long	0\n"
+"	.text\n");
 static u32 soft_ints(void)
 {
 	static u32 is[6];                      /* struct Interrupt: node (14), is_Data at 14, is_Code at 18 */
@@ -929,6 +977,12 @@ int _start(void)
 		st[56] = (char)('0' + (r & 0xFFFF) / 10 % 10); st[57] = (char)('0' + (r & 0xFFFF) % 10);
 		st[62] = (char)('0' + (r >> 16) / 100 % 10); st[63] = (char)('0' + (r >> 16) / 10 % 10); st[64] = (char)('0' + (r >> 16) % 10);
 		say(st);
+	}
+	{
+		static char ts[] = "[traptest] CIA-A TOD stood while timer B ran 46 ms, after 70 ms without a tick: ? of ?\n";
+		r = tod_stall();
+		if (r != ~0u) { ts[80] = (char)('0' + (r & 15)); ts[85] = '4'; }
+		say(ts);
 	}
 	{
 		static char mb[] = "[traptest] M bit at the start: ?; in user mode set after a read ?? of 16, after a read then a write ?? of 16\n";
