@@ -1,5 +1,6 @@
 """kickstarts.py: the Kickstart files a user supplies: the one an image starts from (base) and the further ones for the drawer
-Devs/Kickstarts of its systems (collect, install), which WHDLoad reads. A file is known by its sha256, never by its name.
+Devs/Kickstarts of its systems (collect, install), which WHDLoad reads and the Mac can start from (docs/bootmenu.md "Kickstart files"):
+every Kickstart is copied. WHDLoad's name for one is known by its sha256, never by the file's name.
 
 DEVS:Kickstarts as WHDLoad 20.1's guide has it (Docs/en/need.html "Kickstart Emulation"): kick33180.A500 (1.2), kick34005.A500 (1.3),
 kick40063.A600, kick40068.A1200 and kick40068.A4000 (3.1), each with the relocation file of the same name and .RTB (Aminet
@@ -19,6 +20,7 @@ DRAWER = 'Devs/Kickstarts'
 RTB_FROM = 'Aminet util/boot/skick346.lha'
 CRYPTED = b'AMIROMTYPE1'
 SIZES = (0x40000, 0x80000, 0x100000)
+FILE_MAX = 0x100000 + 8192                         # the largest file that kickfile/kickfile.c reads
 NAME_MAX = 30                                      # a file name on an OFS or FFS volume
 # sha256: (version, machines, the name in DEVS:Kickstarts). The dumps marked as verified in the ROM collection
 # (TOSEC's [!]); the ones without the mark are the contents of the encrypted Amiga Forever files, which the guide gives the same names
@@ -181,9 +183,29 @@ def version(d):
 
 
 def swapped(d):
+    d = d[:len(d) & ~1]
     out = bytearray(len(d))
     out[0::2], out[1::2] = d[1::2], d[0::2]
     return bytes(out)
+
+
+def found(d):
+    """(image, what) of the first Kickstart in a file as kickfile/kickfile.c Shape looks for one, whole at a multiple of 256 KB, in either byte order; None without one"""
+    if not SIZES[0] <= len(d) <= FILE_MAX: return None
+    head, first = lambda b: b[:2] in (b'\x11\x11', b'\x11\x14', b'\x11\x16') and b[2:4] == b'\x4e\xf9', None
+    for at in range(0, len(d) - SIZES[0] + 1, SIZES[0]):
+        for b, order in ((d[at:at + SIZES[1]], ''), (swapped(d[at:at + SIZES[1]]), ', the bytes of each word swapped')):
+            for n in (SIZES[1], SIZES[0]):
+                if len(b) < n or not head(b): continue
+                got = b[:n], ('without a version number' if version(b) == (0xFFFF, 0xFFFF) else 'version %d.%d' % version(b)) + ', %d KB' % (n >> 10) + order
+                if checksum(got[0]): return got
+                first = first or (got[0], got[1] + ', its checksum wrong')
+    return first
+
+
+def checksum(d):
+    """exec's: the longs added, each carry added again, give $FFFFFFFF"""
+    return sum(struct.unpack('>%dI' % (len(d) // 4), d)) % 0xFFFFFFFF == 0
 
 
 # ---- the files for Devs/Kickstarts
@@ -209,7 +231,7 @@ def sources(path):
             dirs.sort()
             for f in sorted(files):
                 p = os.path.join(top, f)
-                if os.path.getsize(p) <= SIZES[-1] + len(CRYPTED): out.append((p, read(p, 'Kickstart file')))
+                if os.path.getsize(p) <= FILE_MAX: out.append((p, read(p, 'Kickstart file')))
         return out, True
     d = read(path, 'Kickstart file')
     if len(d) > 22 and d[2:4] == b'-l' and d[6:7] == b'-':
@@ -219,41 +241,45 @@ def sources(path):
     return [(path, d)], False
 
 
-def collect(paths, unknown=False):
+def collect(paths):
     """[Item] of the files at paths: Kickstart images, .RTB files, rom.key; of a drawer or an LhA archive what it holds of them, its other
-    files passed over. A Kickstart that is not in KNOWN is copied with unknown only, under its .RTB file's name or its own"""
+    files passed over. A Kickstart that is not in KNOWN is copied under its .RTB file's name or its own, with a number when two would
+    have the same one"""
     roms, rtbs, key, crypted, items = [], [], None, [], []
     for path in paths:
         got, many = sources(path)
-        found = 0
+        n = 0
         for p, d in got:
             low = p.lower()
             if re.split(r'[/\\ ]', low)[-1] == 'rom.key': key = key or (p, d)
             elif low.endswith('.rtb') and len(d) > 8: rtbs.append((p, d, path if many else None))
             elif d.startswith(CRYPTED): crypted.append((p, d))
-            elif is_rom(d) or sha(d) in KNOWN: roms.append((p, d, d))
+            elif sha(d) in KNOWN: roms.append((p, d, d, ''))
+            elif found(d): roms.append((p, d) + found(d))
             elif many: continue
             else: raise Refused('Not accepted: %s (no Kickstart image, .RTB file, rom.key, drawer or LhA archive of them; %d bytes)' % (p, len(d)))
-            found += 1
-        if not found: raise Refused('Not accepted: %s (no Kickstart image, .RTB file or rom.key in it)' % path)
+            n += 1
+        if not n: raise Refused('Not accepted: %s (no Kickstart image, .RTB file or rom.key in it)' % path)
     for p, d in crypted:
         if not key: items.append(Item(p, 'an encrypted ROM file, AMIROMTYPE1, without its rom.key among the files given; not copied')); continue
         plain = decrypted(d, key[1])
         if not is_rom(plain): raise Refused('Not accepted: %s (no Kickstart with this rom.key: %s)' % (p, key[0]))
-        roms.append((p, d, plain))
+        roms.append((p, d, plain, '' if sha(plain) in KNOWN else found(plain)[1]))
     if key: items.append(Item(key[0], 'the key of the encrypted Kickstarts', 'rom.key', key[1]))
-    names, used, taken = {}, set(), []
-    for p, d, plain in roms:
-        entry = KNOWN.get(sha(plain))
+    names, plains, used, taken = {}, {}, set(), []
+    for p, d, plain, what in roms:
+        entry = KNOWN.get(sha(plain)) if not what else None
         total = RTB_SUM[entry[2]] if entry else struct.unpack_from('>I', plain, len(plain) - 24)[0]
         rtb = next((i for i, r in enumerate(rtbs) if struct.unpack_from('>I', r[1])[0] == total), None)
         name = entry[2] if entry else amiga_name(rtbs[rtb][0][:-4] if rtb is not None else p)
-        text = named(entry) if entry else 'not known: %s, sha256 %s' % (rom_text(plain), sha(plain)[:16])
-        if not entry and not unknown: items.append(Item(p, text + '; not copied')); continue
+        text = named(entry) if entry else 'Kickstart ' + what
+        if sha(d) in names.values(): continue
+        k, own = 1, name
+        while not entry and name.lower() in names: k += 1; name = '%s_%d' % (own[:NAME_MAX - 3], k)
         if name.lower() in names:
-            if names[name.lower()] != sha(plain): items.append(Item(p, '%s; another file given has its name %s; not copied' % (text, name)))
+            if plains[name.lower()] != sha(plain): items.append(Item(p, '%s; another file given has its name %s; not copied' % (text, name)))
             continue
-        names[name.lower()] = sha(plain)
+        names[name.lower()], plains[name.lower()] = sha(d), sha(plain)
         if entry and rtb is None: text += '; for WHDLoad without its file %s.RTB (%s)' % (name, RTB_FROM)
         items.append(Item(p, text, name, d))
         if rtb is not None:

@@ -13,7 +13,7 @@ boot/README.md), then the tool (Python 3.11 or later with amitools 0.10: boot/am
     make -C boot RELEASE=1 parts
     python3 aosmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
                                    [--size <MB>] [--workbench <MB>] [--work <MB>]
-                                   [--kickstarts <file>...] [--unknown-kickstarts]
+                                   [--kickstarts <file>...]
                                    [--mac-rom <rom> [--qemu <program>] [--script]]
                                    [--to <image or drawer>] [--scsi-id 0-6] [--format .hda|.img|.img.gz|.img.zip|.img.xz]
                                    [--mac q800] [--make-parts]
@@ -59,7 +59,7 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
 - Compatibility: the additions of each volume that has a startup (S/Startup-Sequence), or of all of them at once: the essential ones are always installed, the recommended ones (*) chosen at the
   start. What is on a volume already and what an addition needs of it is found in its files. The line below them says what an addition is, what it needs, and why
   one cannot be chosen.
-- DEVS:Kickstarts: Kickstart files for WHDLoad (`--kickstarts` below); they are the addition Kickstart Files.
+- DEVS:Kickstarts: files for Devs/Kickstarts (`--kickstarts` below), with what is read from each; they are the addition Kickstart Files.
 - Destination, Image File: drawer and name. The drawer may be the mounted SD card of a BlueSCSI. SCSI ID and format change the name.
   Hard Drive: one from the list ("Hard drives" below); its own size stands in place of the size set.
 - Build: ghosted while something is not given or not accepted, with the reason beside it. The size of the image and the free space stand there before the
@@ -146,10 +146,11 @@ the test volume, the Picasso96 drawer), checks it against its own drawer image a
   partition; one that is no whole number of MB, or has no room for the port's files, gets a larger partition, with a note. The image's unused blocks are holes where the host's volume has them.
 - `--p96`: Picasso96 2.0, its Aminet LhA archive or a drawer of its files. Without it the image has the chip set
   display only.
-- `--kickstarts`: further Kickstart files for Devs/Kickstarts, where WHDLoad looks for them: ROM images, their .RTB files (Aminet
+- `--kickstarts`: further Kickstart files for Devs/Kickstarts, where WHDLoad looks for them and the Mac can start from them (boot/docs/bootmenu.md "Kickstart files"): ROM images, their .RTB files (Aminet
   util/boot/skick346.lha), rom.key for encrypted images, drawers or LhA archives of them. A Kickstart is known by its sha256 and gets
   WHDLoad's name for it (boot/kickstarts.py KNOWN: kick34005.A500, kick40068.A1200 and so on); an .RTB file goes with the Kickstart whose
-  checksum it holds. One that is not known is named and left out, unless `--unknown-kickstarts` is given.
+  checksum it holds. Any other keeps its file's name. One with its bytes swapped, or in a larger file, is copied as it is; an encrypted one without its
+  rom.key is named and left out.
 - `--mac-rom`: the Mac's ROM (the Quadra 800's: stored checksum $F1ACAD13). The image is built without it; with
   it the ROM is checked and the qemu command that runs the image is printed (below); `--script` writes it beside the image too.
 - `--to`: the image file, or a drawer for HD00_512.hda; default HD00_512.hda in the current drawer. In a drawer `--scsi-id` gives the

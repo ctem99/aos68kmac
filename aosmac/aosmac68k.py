@@ -54,7 +54,7 @@ TEXT = {
     'macrom': 'Mac ROM:', 'program': 'QEMU program:', 'drawer': 'Drawer:', 'name': 'Name:', 'id': 'SCSI ID:', 'format': 'Format:', 'empty': 'Empty hard drive (MB):',
     'partitions': 'Partitions', 'drive.mb': 'Hard drive (MB):', 'compat': 'Compatibility: additions for this Mac (* recommended)',
     'column.boot': 'Boot', 'column.contents': 'Contents', 'column.volume': 'Name', 'column.size': 'Size (MB)',
-    'unknown': 'Copy unknown Kickstarts', 'column.file': 'File', 'column.name': 'Name', 'column.what': 'Kickstart', 'column.volume.is': 'Volume', 'image.name': 'Name:',
+    'column.file': 'File', 'column.name': 'Name', 'column.what': 'Kickstart', 'column.volume.is': 'Volume', 'image.name': 'Name:',
     # where it goes
     'to.file': 'Image File', 'to.drive': 'Hard Drive', 'destination': 'Destination', 'copy.source': 'Source', 'copy.path': 'Image file:', 'identifier': 'Identifier:',
     'column.id': 'Identifier', 'column.bytes': 'Size', 'column.bus': 'Connection', 'column.volumes': 'Volumes',
@@ -213,18 +213,16 @@ class Slot:
 class Kicks(Slot):
     """the Kickstart files for DEVS:Kickstarts: a list, checked together (an .RTB file belongs to a Kickstart beside it)"""
 
-    def __init__(self, win, paths, unknown):
+    def __init__(self, win, paths):
         self.paths, self.items = list(paths), []
-        self.unknown = tk.BooleanVar(win.root, unknown)
         super().__init__(win, 'kicks', TEXT['kickstarts'], None)
-        self.unknown.trace_add('write', lambda *_: self.changed())
 
     def value(self): return list(self.paths)
 
     def read(self):
         self.timer = None
-        paths, unknown = self.value(), self.unknown.get()
-        if paths: self.win.work(self.turn, self, lambda: kickstarts.collect(paths, unknown))
+        paths = self.value()
+        if paths: self.win.work(self.turn, self, lambda: kickstarts.collect(paths))
 
     def answer(self, turn, ok, got):
         if turn != self.turn: return
@@ -1074,7 +1072,7 @@ class Window:
         for k, (title, _, check, _, first) in self.fields.items():
             p = s['paths'].get(k)
             self.slots[k] = Slot(self, k, label(title('drive')), check, p if p is not None else first if first and os.path.exists(first) else '')
-        self.kicks = Kicks(self, s.get('kicks', []), bool(s.get('unknown')))
+        self.kicks = Kicks(self, s.get('kicks', []))
         self.volumes = Volumes(self, [i for i in s.get('volumes') or [] if isinstance(i, list) and len(i) == 2 and all(isinstance(x, str) for x in i)])
         ids = s.get('ids', {})
         self.scsi_id = {'drive': tk.IntVar(root, ids.get('drive', A.BOOT_ID)), 'cd': tk.IntVar(root, ids.get('cd', CD.CD_ID))}
@@ -1109,7 +1107,7 @@ class Window:
     def save(self):
         try: mb = int(self.disk_mb.get())
         except ValueError: mb = A.DISK_MB
-        d = dict(page=self.page.get(), paths={k: s.value() for k, s in self.slots.items()}, kicks=self.kicks.paths, unknown=self.kicks.unknown.get(), volumes=self.volumes.images, model=self.model,
+        d = dict(page=self.page.get(), paths={k: s.value() for k, s in self.slots.items()}, kicks=self.kicks.paths, volumes=self.volumes.images, model=self.model,
                  ids={k: v.get() for k, v in self.scsi_id.items()}, disk_mb=mb, partitions=self.sizes.saved(), copy=self.copy.saved() if self.copy else self.saved.get('copy') or {}, to={k: v.get() for k, v in self.to.items()}, name={k: v.get() for k, v in self.name.items()})
         p = settings_file()
         try:
@@ -1366,7 +1364,6 @@ class Window:
         g.grid(row=0, column=1, sticky='n', padx=(6, 0))
         remove = lambda: self.kick_remove(sorted({self.kicks.paths[int(i.split(':')[0])] for i in t.selection()}))
         for text, call in ((TEXT['files'], self.kick_files), (TEXT['folder'], self.kick_folder), (TEXT['remove'], remove)): ttk.Button(g, text=text, width=8, command=call).pack()
-        ttk.Checkbutton(f, text=TEXT['unknown'], variable=self.kicks.unknown).grid(row=1, column=0, sticky='w', pady=(4, 0))
         text = self.text(f, 70)
         text.grid(row=2, column=0, columnspan=2, sticky='w')
         def show():
@@ -1560,7 +1557,7 @@ class Window:
     def command(self, out):
         """the tool's command line for the fields as they are; out: the image file, None: the hard drive selected"""
         kind, v = self.page.get(), {k: s.value() for k, s in self.slots.items()}
-        kicks = (['--kickstarts'] + self.kicks.value() if self.kicks.value() else []) + (['--unknown-kickstarts'] if self.kicks.unknown.get() else [])
+        kicks = ['--kickstarts'] + self.kicks.value() if self.kicks.value() else []
         opt = lambda o, k: [o, v[k]] if v[k] else []
         more = opt('--ks', 'kickstart') + opt('--p96', 'p96') + opt('--archives', 'archives')
         if kind == 'cd': return [os.path.join(BOOT, 'mkcd.py'), '--make-parts', '--out', out] + more + self.volumes.arguments() + kicks

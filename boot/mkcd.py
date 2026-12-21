@@ -37,7 +37,7 @@ into volumes of their used size plus 1 % and 256 blocks, in whole MB.
 
 Usage (amitools: the venv python; a release build first: make RELEASE=1 cdparts, or --make-parts):
   python -I mkcd.py --out out/release/Install.iso --hdf HDF [NAME] [--hdf HDF [NAME] ...] [--ks ROM] [--p96 ARCHIVE_OR_DRAWER]
-                    [--kickstarts FILE... [--unknown-kickstarts]] [--archives DRAWER] [--build out/release] [--make-parts] [--work DIR]
+                    [--kickstarts FILE...] [--archives DRAWER] [--build out/release] [--make-parts] [--work DIR]
                     [--keep] [--autorun ARGS] [--scan]
   --hdf: a volume image, a system of the CD; NAME: what the installer calls it, by default the volume's own name.
 Exit status 0: image written; 1: a file missing or not accepted (one line, LANGUAGE.md LR-06); 2: a usage error.
@@ -514,7 +514,6 @@ def command():
     hosttool.images_option(ap)
     ap.add_argument('--p96', help='Picasso96 2.0: its LhA archive or a drawer of its files (default: $P96_INSTALL)')
     ap.add_argument('--kickstarts', nargs='+', default=[], metavar='FILE', help='Kickstart files for DEVS:Kickstarts, an extra: ROM images, .RTB files, rom.key, drawers or LhA archives of them')
-    ap.add_argument('--unknown-kickstarts', action='store_true', help='Kickstarts of --kickstarts that are not known are taken too')
     ap.add_argument('--archives', help='drawer of the archives the extras are made from: %s' % ', '.join(n for _, n in ARCHIVES))
     ap.add_argument('--installer', default=None, help='installer program (default: BUILD/Install)')
     ap.add_argument('--autorun', default=None, help='test images: arguments of Install, run from S:User-Startup')
@@ -533,7 +532,7 @@ def command():
         for l in s.found.notes(version): print(l, flush=True)
     p96 = picasso96(a.p96) if a.p96 else None
     archives(a.archives)
-    kicks = kickstarts.collect(a.kickstarts, a.unknown_kickstarts)
+    kicks = kickstarts.collect(a.kickstarts)
     kickstarts.report(kicks)
     hosttool.room(out, size(on, kicks, version) * MB)
     if a.make_parts: hosttool.make_parts('cdparts', a.build)

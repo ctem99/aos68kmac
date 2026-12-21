@@ -7131,7 +7131,7 @@ def t_gui(args, d):
     """the window of the image tools (aosmac/aosmac68k.py) driven by tests/guitest.py: a wrong file in each field holds Build (the Mac ROM and qemu:
     Start in QEMU) back, seven of them refused in the words of the tool's own command line; the list of volume images; a hard drive without a volume image built, with an empty partition, with one not
     formatted and with none; the sizes proposed, their limits, Fit Sizes, Use Entire Drive, names, partitions of each kind; the additions by partition (Compatibility); Kickstart
-    files by version and machine, an unknown one and an encrypted one without its rom.key not copied; the Preinstalled Hard Drive with four partitions and the
+    files by version and machine, one that WHDLoad has no name for, one with its bytes swapped, a damaged one, an encrypted one without its rom.key not copied; the Preinstalled Hard Drive with four partitions and the
     Installer CD built, each equal to that of the command line (imgcmp.py; gui_same_cd), of the size shown (the CD within 3 MB); the hard drive's partitions of those
     sizes, Work and Mac empty; an existing file replaced only after the question; a build ended
     leaves the folder as it was; .img, .gz, .zip and .xz of the disk image unpacked by gunzip, unzip and xz to the same bytes. On a Mac, with images attached: the same
@@ -7198,7 +7198,7 @@ def t_gui(args, d):
         with open(os.path.join(d, 'unpacked.img'), 'wb') as f: check(subprocess.run(['gunzip', '-c', res['copies'][1]], stdout=f).returncode == 0, 'Not unpacked: %s' % res['copies'][1])
         same(os.path.join(d, 'unpacked.img'), 'the image file that Block Copy read from the hard drive')
         for p in (os.path.join(d, 'unpacked.img'), res['disk'], *res['copies']): os.remove(p)
-        drives = os.path.realpath(tempfile.mkdtemp(prefix='aosmac-drives-'))        # not on the project's volume: drivetest.py mounts
+        drives = os.path.realpath(tempfile.mkdtemp(prefix='aosmac-drives-', dir='/private/tmp'))        # drivetest.py mounts
         try: r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'drivetest.py'), drives], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         finally: shutil.rmtree(drives, True)
         with open(os.path.join(d, 'drivetest.txt'), 'w') as f: f.write(r.stdout)
