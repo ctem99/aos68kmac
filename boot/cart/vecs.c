@@ -809,6 +809,21 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
  * here so the VIA tick (IPL 6) can always nest; alev: the level of the Amiga vector table's slot */
 static const u8 lev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5 };
 static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
+/* INTREQ's bits that can be dispatched. BLIT not before the program has run on for BLIT_LAG VIA clocks (a display line)
+ * from its blit's start: here the blit is done inside the write of BLTSIZE, on an Amiga it takes its time first, and an
+ * interrupt held off by the blit comes right after the write. Banshee sets the count its level 3 handler goes by in the
+ * instruction after BLTSIZE: the handler found 0, ended the queue, and the game waited for ever. blit_ran (at the tick's
+ * start, for the code it interrupted) counts no time in which the program stood: in a handler above the blit's level, and up
+ * to a tick that finds it at the instruction after the write still (the sound chip's interrupt, a redraw, VERTB's servers
+ * came first); that at most 8 times, for a program that waits there in one instruction. */
+#define BLIT_LAG 50
+static __attribute__((noinline, optimize("Os"))) void blit_ran(int ipl, u32 pc)
+{
+	if (!blit_new) return;
+	if (ipl > blit_ipl || (pc == blit_pc && ++blit_new < 10)) blit_t2 = t2_now();
+	else if ((u16)(blit_t2 - t2_now()) >= BLIT_LAG) { blit_new = 0; ir_show(); }
+}
+static u16 irq_due(void) { return (u16)(intreq & intena & (blit_new ? 0x3fbf : 0x3fff)); }
 /* disp_sr, disp_vec, disp_prog for INTREQ bit b: the handler of its level in the Amiga vector table
  * (vbr.c), exec's (IntVects, cart.S) or a program's own (entered as an autovector); b, or -1.
  * A program's own level 6 handler on VBR 0 runs at IPL 6, as on an Amiga: at 5 the VIA1 tick
@@ -858,17 +873,6 @@ static inline __attribute__((always_inline)) int disp_take(int b)
 	if (b == 5) vbl_pend = 0;
 	return disp_set(b);
 }
-/* INTREQ's bits that can be dispatched. BLIT not before the program has run on for BLIT_LAG VIA clocks (a display line)
- * from its blit's start: here the blit is done inside the write of BLTSIZE, on an Amiga it takes its time first, and a tick
- * held off by the blit comes right after the write. Banshee sets the count its level 3 handler goes by in the instruction
- * after BLTSIZE: the handler found 0, ended the queue, and the game waited for ever. blit_ran looks at the time where the
- * program was interrupted: at the tick's end its own work (a redraw) counted as the program's. */
-#define BLIT_LAG 50
-static __attribute__((noinline)) void blit_ran(void)
-{
-	if (blit_new && (u16)(blit_t2 - t2_now()) >= BLIT_LAG) { blit_new = 0; ir_show(); }
-}
-static u16 irq_due(void) { return (u16)(intreq & intena & (blit_new ? 0x3fbf : 0x3fff)); }
 int vecs_disp(int ipl, int b)
 {
 	if (in_tick || !(intena & 0x4000) || !((intreq & intena) >> b & 1) || lev[b] <= ipl) return -1;
@@ -969,7 +973,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 {
 	const u16 ir_in = intreq;            /* INTREQ as this tick found it (for the never-cleared check) */
 	ticks_c++;
-	if (!in_render) blit_ran();
+	if (!in_render) blit_ran(ipl, pc);
 	{
 		u32 vbr;                         /* a program moved VBR: its table becomes the Amiga table (vbr.c) */
 		__asm__ volatile("movec %%vbr, %0" : "=d"(vbr));
@@ -1185,10 +1189,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
  * dispatches at its end, a redraw takes none). */
 int vecs_enable(int ipl)
 {
-	u16 p;
+	u16 p = irq_due();
 	int k;
-	if (!in_tick) blit_ran();
-	p = irq_due();
 	if (!p || in_tick || in_render || !(intena & 0x4000)) return -1;
 	for (k = 0; k < 14; k++) {
 		int b = disp_order[k];

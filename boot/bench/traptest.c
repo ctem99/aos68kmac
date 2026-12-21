@@ -780,7 +780,7 @@ int _start(void)
 	}
 	{
 		static char cm[] = "[traptest] CIA-B TB masked: ICR bit 7 ?, EXTER ?\n";
-		cm[39] = cl_res[3] & 1 ? 'y' : 'n'; cm[48] = cl_res[3] & 2 ? 'y' : 'n';
+		cm[38] = cl_res[3] & 1 ? 'y' : 'n'; cm[47] = cl_res[3] & 2 ? 'y' : 'n';
 		say(cm);
 	}
 	{

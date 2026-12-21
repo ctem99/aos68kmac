@@ -33,11 +33,13 @@ bad = []; n = 0
 for y in range(256):
     Y = ((2 * y + 1) * 480) // 512
     c = pal(0)
-    for x in range(320):
-        v = pixel(ph, x, y)
-        if ph == 5 and x < 20 or ph == 6 and x < 64 and y >= 128:     # phase 6: BPLAM and the border are not its subject
+    for sx in range(320):
+        x = sx + 32 if ph == 6 else sx     # phase 6: the 256 pixels of the window are centred on the screen
+        side = ph == 6 and not 64 <= x < 320
+        if ph == 5 and x < 20 or side and y >= 128:     # phase 6: BPLAM and the border are not its subject
             continue
-        if ph == 6 and x < 64:
+        v = 0 if side else pixel(ph, x, y)
+        if side:
             e = pal(0)
         elif ph in (1, 5, 6):
             e = pal(v ^ 15 if y >= 128 else v)
@@ -59,10 +61,10 @@ for y in range(256):
             elif k == 2: c = (dd * 17, g, b)
             else: c = (r, dd * 17, b)
             e = c
-        s = spr(x, y)
+        s = None if side else spr(x, y)
         if s: e = s
         e = q(e)
-        for X in (2 * x, 2 * x + 1):
+        for X in (2 * sx, 2 * sx + 1):
             o = (Y * w + X) * 3
             got = tuple(d[o:o + 3])
             n += 1

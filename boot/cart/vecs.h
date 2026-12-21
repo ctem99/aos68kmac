@@ -96,7 +96,7 @@ extern u8 paula_busy_tick;
 void paula_render(s16 *l, s16 *r, int n);        /* add n samples at 22254.5 Hz (l = 0: advance only) */
 extern u8 paula_mixer, paula_level;          /* paula_level: autocfg.h PAULA_* */
 void paula_filter(s16 *l, s16 *r, int n);        /* Maximum: the Amiga's output filters */
-void ir_show(void); extern u16 blit_t2; extern u8 blit_new;         /* chip.c blit_start: the last blit's end, for its interrupt (vecs.c irq_due) */
+void ir_show(void); extern u16 blit_t2; extern u8 blit_new, blit_ipl; extern u32 blit_pc;         /* chip.c blit_start: the last blit's end, for its interrupt (vecs.c irq_due) */
 u16  vecs_t2(void);                              /* vecs.c: VIA1 T2 now (783360 Hz down-counter) */
 extern u32 aud_irqs_c, paula_under_c;
 

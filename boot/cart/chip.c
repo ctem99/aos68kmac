@@ -631,7 +631,9 @@ static void blit_line(u16 con0, u16 con1, int len)
 }
 
 u16 blit_t2;                                           /* VIA1 T2 at the last blit's end (vecs.c irq_due) */
-u8 blit_new;
+u32 blit_pc;                                           /* the instruction after its write, the level it runs at */
+u8 blit_new, blit_ipl;
+static u32 trap_fr;                                    /* the frame of the write trap at work */
 /* INTREQR: BLIT not shown while its interrupt waits: exec's level 3 code asks for BLIT first, so a VERTB in that time
  * went to the blit's handler */
 void ir_show(void) { CW(0x01E) = blit_new ? (u16)(intreq & ~0x0040) : intreq; }
@@ -645,7 +647,7 @@ static void blit_start(int h, int w)
 	blits_c++;
 	CW(0x002) = (u16)(dmacon & ~0x4000);          /* DMACONR: BBUSY clear, BZERO as computed */
 	intreq |= 0x0040;                              /* BLIT done: the interrupt a little later (vecs.c irq_due) */
-	if (intena & 0x0040) { blit_t2 = vecs_t2(); blit_new = 1; }
+	if (intena & 0x0040) { blit_t2 = vecs_t2(); blit_new = 1; blit_pc = *(u32 *)(trap_fr + 2); blit_ipl = *(u8 *)trap_fr & 7; }
 	ir_show();
 }
 
@@ -1403,6 +1405,7 @@ static int __attribute__((noinline)) fault_loop(u32 frame)
 int acc_fault_c(u32 frame)
 {
 	int r;
+	trap_fr = frame;
 	if (tracing && (F16(0) & 0x8000) && loop_seen(frame)) return fault_loop(frame);
 #ifndef RELEASE
 	if (loop_test && F32(0x14) == loop_test && (F16(6) >> 12) == 7) r = 1;
@@ -1416,6 +1419,7 @@ int acc_fault_c(u32 frame)
 int trace_c(u32 frame)
 {
 	u32 i;
+	trap_fr = frame;
 	if (!tracing) return 0;
 	tracing = 0;
 	lp_n = 0;                                   /* the instruction completed (fault-loop guard) */
