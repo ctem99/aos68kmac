@@ -314,6 +314,28 @@ Times on a real Macintosh are not measured. With several Workbench partitions on
 
 Block transfers of macscsi.device and their rates: devices.md "SCSI block transfers (macscsi.device)".
 
+### Installation on the host
+
+mkdisk.py makes the hard drive that the installer makes, without its run on the Mac: as an image file, or on a hard drive attached to this computer
+(../aosmac/README.md "Hard drives").
+
+    <venv>/python -I mkdisk.py --to <image or drawer> --size 2048 --ks <rom> --p96 <drawer> \
+        --wb31 <volume image> --os39retail <volume image> --partitions wb31,os39retail,work,mac \
+        --sizes 300,400,,100 --names=Workbench/Second --extras RECOMMENDED/ALL --start 2
+
+- `--partitions`: in the order of their numbers, any number: the releases of mkcd.py SYSTEMS, `work`, `mac`; `none` for a hard drive without partitions. Left
+  out: the first release given and Work; without a release Work alone.
+- `--sizes`, `--names`: an empty place has the installer's proposal ("Sizes" above; layout.py has the rules once for both tools of the host).
+- `--extras`: names of extras.py, ALL, RECOMMENDED or NONE; one list for all Workbench partitions or one for each, divided by "/". The
+  essential ones are always installed, and one that needs another brings it.
+- `--start`: the boot partition, which lies first on the drive.
+- `--disk <disk> --identifier <identifier>` in place of `--to` and `--size`: the attached hard drive; blockcopy.py `--list` shows both.
+- The extras are put on by their host scripts (extras.py rows), the volumes copied file by file into partitions of their size (amivol.py repack), Work and Mac
+  volumes made empty (amivol.py empty, hfswrite.py), and the mount entries of the Mac volumes take writes where the drive has a Mac partition.
+
+The result equals the installer's in its first block, its partition map, its Mac part, and in each partition's files, contents, protection bits, drawers and
+name (test gui). It differs in the dates that the Mac's clock gives and in the places of the files. On a drive with Mac volumes only there is no boot part, as with the installer.
+
 ### OS 3.9
 
 OS 3.9 itself is installed by its own installer from the OS 3.9 CD, as on an Amiga:

@@ -42,8 +42,9 @@ from layout import MAC, MB, WORK
 BUILD = os.path.join(HERE, 'out', 'release')
 AMIGA = os.path.join(HERE, 'out')                  # the programs without a release build (extras.py)
 NAME_MAX, MAC_NAME = 30, 27                        # characters of a volume's name: AmigaDOS, HFS (installer.c)
-ADFS_BLOCKS = 4540                                 # in use on a Workbench 3.1 from its six disks (measured 2026-12-21, rev 40.42)
 STARTUP = 'S/User-Startup'
+# a drive without a Workbench partition: with the Mac part the Kickstart starts, and with Mac volumes only nothing does
+NO_WORKBENCH, NO_BOOT = 'No Workbench partition: AmigaOS boots from a floppy disk', 'Mac volumes only: the hard drive does not boot'
 HFSFIRST, HFSWRITE = b'"HFSFIRST"', b'"HFSFIRST WRITE"'       # Control of the mount entries of the Mac volumes: installer.c mac_writes
 LEVELS = ('NONE', 'RECOMMENDED', 'ALL')
 # what a partition's size, name or contents can have wrong, as the installer says it (S_...)
@@ -52,10 +53,10 @@ TEXT = {
 }
 
 
-# ---- the systems
+# ---- the releases
 class Source:
-    """a release that a Workbench partition can be made from: its key of mkcd.SYSTEMS, the volume image or the drawer of its disks, what it is, the blocks
-    in use, the MB it takes on a CD (which the installer's proposal doubles), the Marks of the additions that are on it, its S:User-Startup"""
+    """a release that a Workbench partition can be made from: its key of mkcd.SYSTEMS, the volume image or the drawer of its disks (installed makes an image of
+    it), what it is, the blocks in use, the MB it takes on a CD (which the installer's proposal doubles), the Marks of the additions that are on it, its S:User-Startup"""
 
     def __init__(self, key, path, text, blocks, cd):
         self.key, self.path, self.text, self.blocks, self.cd = key, path, text, blocks, cd
@@ -66,7 +67,7 @@ class Source:
 def read_source(key, path, pre=None):
     """the Source at path, refused as mkcd.py refuses it"""
     if key in CD.INSTALL_FROM and os.path.isdir(path):
-        return Source(key, path, CD.workbench_adfs(path, pre), ADFS_BLOCKS, CD.WB31_MB)
+        return Source(key, path, CD.workbench_adfs(path, pre), 0, 0)
     text = CD.installer_base(path)[1] if key in CD.INSTALL_FROM else CD.system(path, CD.SYSTEMS[key][1])[0]
     try:
         with amivol.Volume(path, read_only=True) as v:
@@ -81,16 +82,24 @@ def read_source(key, path, pre=None):
 
 
 def installed(source, work, build=BUILD, pre=None):
-    """the Source of the drawer of disks as the volume image that Workbench 3.1 is installed on from them, in work"""
-    print('%s: installed from its six disks in %s' % (source.title, source.path), flush=True)
+    """the Source of the drawer of disks as the volume image that the release is installed on from them, in the drawer work"""
     s = read_source(source.key, CD.make_wb31(source.path, work, build, pre or CD.PRE))
     s.text = source.text
     return s
 
 
 def template(sources):
-    """the volume image that the additions take their icons from where a release has none of its own, None without one: the releases of 3.1 first"""
-    return next((s.path for k in ('wb31', 'advsp', *CD.SYSTEMS) for s in sources if s.key == k and not os.path.isdir(s.path)), None)
+    """the volume image that the additions take their icons from where a release has none of its own, None without one: of the
+    release with the lowest version, whose files run on the later ones too"""
+    return next((s.path for s in sorted(sources, key=lambda s: CD.VERSIONS[s.title])), None)
+
+
+def option(key): return '--adfs or --%s' % key if key in CD.INSTALL_FROM else '--' + key
+
+
+def argument(key, path):
+    """the release at path as arguments of this program"""
+    return ['--adfs' if os.path.isdir(path) else '--' + key, path]
 
 
 # ---- the additions
@@ -117,9 +126,10 @@ def spares(rows, template):
 
 def additions(template, p96=None, archives=None, kicks=(), build=BUILD, amiga=AMIGA):
     """([Addition] in the order they are installed in, spares) for the files given: template, a volume image with Workbench; p96: Picasso96 2.0's files (mkcd.picasso96), else
-    none of it; archives: a drawer, else where the install scripts look. An addition made of a compiled part that is not there yet has 0 KB"""
+    none of it; archives: a drawer, None: where the install scripts look, '': none of the additions made from them. An addition made of a compiled part that is not there yet has 0 KB"""
     hidden = []
-    try: CD.archives(archives)
+    if archives == '': hidden.append('Not given: %s' % ', '.join(n for _, n in CD.ARCHIVES))
+    try: CD.archives(archives) if not hidden else None
     except Refused as e:
         if archives: raise
         hidden.append(str(e))
@@ -160,6 +170,7 @@ class Part:
 
     def __init__(self, contents, mb=0):
         self.contents, self.name, self.named, self.mb, self.on, self.have, self.open = contents, '', False, mb, set(), set(), {}
+        self.wish = {}                             # the choice for each addition that could be had once, for when its files are given again
 
     @property
     def workbench(self): return self.contents not in (WORK, MAC)
@@ -262,7 +273,7 @@ class Plan:
         while any(q is not p and q.name.lower() == p.name.lower() for q in self.parts): p.name = '%s_%d' % (base, n); n += 1
 
     def set_contents(self, p, contents):
-        p.contents = contents
+        p.contents, p.wish = contents, {}
         self.states(p)
         if not p.named: self.give_name(p, CD.SYSTEMS[contents][2] if p.workbench else contents)
         self.starter()
@@ -300,18 +311,20 @@ class Plan:
         self.auto()
 
     def use(self, sources, adds):
-        """other files for the same choice: the partitions stay; one whose release is new gets the choice at the start, and so does an addition that is new"""
+        """other files for the same choice: the partitions stay; one whose release is another gets the choice at the start, and so does an addition that is new"""
         was = {k: (s.path, s.blocks) for k, s in self.sources.items()}
         old, had = {k for k, a in self.add.items() if not a.missing}, bool(self.adds)
         self.sources, self.adds = {s.key: s for s in sources}, list(adds)
         self.add = {a.key: a for a in self.adds}
         for p in self.parts:
-            on = p.on
+            p.wish.update({k: k in p.on for k in old})
             self.states(p)
             s = self.sources.get(p.contents)
-            if not s or not had or was.get(p.contents) != (s.path, s.blocks): continue
+            if not s or not had: continue
+            if was.get(p.contents, (s.path, s.blocks)) != (s.path, s.blocks): p.wish = {}; continue
             start, p.on = p.on, {a.key for a in self.adds if a.essential}
-            for k in [k for k in self.add if k in on or k in start and k not in old]: self.choose(p, k, True)
+            for k in self.add:
+                if p.wish.get(k, k in start): self.choose(p, k, True)
 
     def order(self):
         """the partitions as they lie on the drive: the boot partition first (installer.c order)"""
@@ -345,7 +358,6 @@ class Plan:
         """the first thing that keeps the drive from being made, None when nothing does"""
         if not layout.LEAST_DRIVE <= self.drive <= layout.MOST_DRIVE and not self.fixed: return 'Not accepted: hard drive of %d MB (%d to %d MB are taken)' % (self.drive, layout.LEAST_DRIVE, layout.MOST_DRIVE)
         if self.drive < layout.LEAST_DRIVE: return 'Not accepted: hard drive of %d MB (smaller than %d MB)' % (self.drive, layout.LEAST_DRIVE)
-        if not self.parts: return 'Not given: a partition for the hard drive'
         for p in self.parts:
             if p.workbench and p.contents not in self.sources: return 'Not given: %s for partition %d' % (CD.SYSTEMS[p.contents][1], self.parts.index(p) + 1)
         for i, (p, why) in enumerate(zip(self.parts, self.wrong())):
@@ -357,8 +369,9 @@ class Plan:
     def arguments(self):
         """the choice as arguments of this program"""
         p = self.parts
+        if not p: return ['--partitions', 'none']
         wb = [x for x in p if x.workbench]
-        out = ['--partitions', ','.join(x.contents.lower() for x in p), '--sizes', ','.join('%d' % x.mb for x in p), '--names', '/'.join(x.name for x in p)]
+        out = ['--partitions', ','.join(x.contents.lower() for x in p), '--sizes', ','.join('%d' % x.mb for x in p), '--names=' + '/'.join(x.name for x in p)]
         if wb: out += ['--extras', '/'.join(','.join(a.key for a in self.adds if a.key in x.on and not a.essential) or 'NONE' for x in wb), '--start', '%d' % (p.index(self.starter()) + 1)]
         return out
 
@@ -458,12 +471,11 @@ def build(plan, spare, out, ks=None, parts=BUILD, disk=None, files=()):
 # ---- the command
 def choice(a, plan):
     """the plan with the partitions of the arguments"""
-    if a.partitions is None and a.sizes is None and a.names is None and a.extras is None and a.start is None: a.partitions = ''
-    kinds = [k for k in (a.partitions or '').lower().split(',') if k] or [k for k in CD.SYSTEMS if k in plan.sources][:1] + ['work']
+    kinds = [] if (a.partitions or '').lower() == 'none' else [k for k in (a.partitions or '').lower().split(',') if k] or [k for k in CD.SYSTEMS if k in plan.sources][:1] + ['work']
     known = {**{k: k for k in CD.SYSTEMS}, 'work': WORK, 'mac': MAC}
     for k in kinds:
         if k not in known: raise Refused('Not known: partition %s (%s)' % (k, ', '.join(known)))
-        if k in CD.SYSTEMS and k not in plan.sources: raise Refused('Not given: --%s (%s)' % (k if k != 'wb31' else 'adfs or --wb31', CD.SYSTEMS[k][1]))
+        if k in CD.SYSTEMS and k not in plan.sources: raise Refused('Not given: %s (%s)' % (option(k), CD.SYSTEMS[k][1]))
     for k in kinds: plan.new(known[k])
     names = a.names.split('/') if a.names else []
     sizes = a.sizes.split(',') if a.sizes else []
@@ -500,7 +512,7 @@ def said(plan):
     lines = ['Hard drive: %d MB, %d MB of them the Mac part, %d MB unused' % (plan.drive, plan.first, plan.left())]
     for i, p in enumerate(plan.order()):
         lines.append('  %d %s: %s, %d MB%s' % (i + 1, p.name, CD.SYSTEMS[p.contents][1] if p.workbench else p.contents, p.mb, '' if not p.workbench else ', additions: ' + (', '.join(a.title for a in plan.adds if a.key in p.on) or 'none')))
-    lines.append('Boot partition: %s' % plan.boot.name if plan.boot else 'No Workbench partition: the hard drive does not boot')
+    lines.append('Boot partition: %s' % plan.boot.name if plan.boot else NO_BOOT if plan.bare else NO_WORKBENCH)
     return lines
 
 
@@ -510,10 +522,10 @@ def command():
     ap.add_argument('--disk', help='an attached hard drive instead (disk5; blockcopy.py --list)')
     ap.add_argument('--identifier', default='', help='with --disk: its identifier, letter for letter')
     ap.add_argument('--entry', type=int, help='with --disk: its number in the I/O registry when it was chosen')
-    ap.add_argument('--adfs', help='drawer of the six Workbench 3.1 ADFs, known by their volume names')
+    ap.add_argument('--adfs', help='drawer of the ADF files of %s, known by their volume names' % CD.SYSTEMS[CD.INSTALL_FROM[0]][1])
     for k in CD.SYSTEMS: ap.add_argument('--' + k, help='%s volume image' % CD.SYSTEMS[k][1])
     ap.add_argument('--size', type=int, metavar='MB', help='the size of the hard drive in the image file (default %d)' % A.DRIVE_MB)
-    ap.add_argument('--partitions', help='%s, work, mac, divided by commas' % ', '.join(CD.SYSTEMS))
+    ap.add_argument('--partitions', help='%s, work, mac, divided by commas, or none' % ', '.join(CD.SYSTEMS))
     ap.add_argument('--sizes', help='their MB, divided by commas')
     ap.add_argument('--names', help='their names, divided by "/"')
     ap.add_argument('--extras', help='additions, divided by commas, or ALL, RECOMMENDED, NONE; a list for each Workbench partition, divided by "/"')
@@ -532,8 +544,9 @@ def command():
     if bool(a.to) == bool(a.disk): ap.error('--to or --disk')
     if a.disk and a.size: ap.error('--size: the hard drive has its own')
     given = {k: getattr(a, k) for k in CD.SYSTEMS if getattr(a, k)}
-    if a.adfs and 'wb31' in given: ap.error('--adfs or --wb31')
-    if a.adfs: given = {'wb31': a.adfs, **given}
+    disks = CD.INSTALL_FROM[0]                     # the release that --adfs has the disks of
+    if a.adfs and disks in given: ap.error(option(disks))
+    if a.adfs: given = {disks: a.adfs, **given}
     files = [p for p in [a.ks, a.p96, a.archives, *given.values(), *a.kickstarts] if p]
     disk = out = None
     if a.disk:
@@ -555,7 +568,10 @@ def command():
         sources = [read_source(k, given[k], a.wb31_pre) for k in CD.SYSTEMS if k in given]
         for s in sources: print('%s: %s' % (s.title, s.text), flush=True)
         print('Starts from: %s' % ks, flush=True)
-        sources = [installed(s, cache, a.build, a.wb31_pre) if os.path.isdir(s.path) else s for s in sources]
+        for i, s in enumerate(sources):
+            if not os.path.isdir(s.path): continue
+            print('%s: installed from its disks in %s' % (s.title, s.path), flush=True)
+            sources[i] = installed(s, cache, a.build, a.wb31_pre)
         adds, spare = additions(template(sources), p96, a.archives, kicks, a.build) if sources else ([], [])
         plan = Plan(sources, adds, disk.size >> 20 if disk else a.size or A.DRIVE_MB, mac_part(a.build, a.ks)[1])
         plan.fixed = bool(disk)
@@ -567,7 +583,7 @@ def command():
     finally: shutil.rmtree(cache, ignore_errors=True)
     if out:
         print('Image: %s, %d blocks (%d MB)' % (out, plan.drive * MB, plan.drive))
-        if plan.boot:
+        if not plan.bare:
             for l in A.use(out): print(l)
     return 0
 
