@@ -5,7 +5,7 @@ import argparse, gzip, hashlib, os, shutil, struct, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import mkcd
+import hosttool, mkcd
 from hosttool import Refused, read
 
 B = 512
@@ -83,11 +83,12 @@ def main():
     ap.add_argument('--adfs', required=True); ap.add_argument('--out', required=True)
     ap.add_argument('--wb31-pre', default=PRE); ap.add_argument('--size', default='64Mi')
     a = ap.parse_args()
+    if not os.path.isfile(a.wb31_pre): raise Refused('Not found: %s (the pre-install image: --wb31-pre)' % a.wb31_pre)
     with tempfile.TemporaryDirectory(prefix='stockwb31-') as d: shutil.move(make(a.adfs, d, a.wb31_pre, a.size), a.out)
     print(a.out)
     return 0
 
 
 if __name__ == '__main__':
-    import amivol, hosttool                        # amitools, or this program started again under a Python that has it
+    import amivol                                  # amitools, or this program started again under a Python that has it
     sys.exit(hosttool.run(main))
