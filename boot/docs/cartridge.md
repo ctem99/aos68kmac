@@ -289,6 +289,15 @@ table", at address 0 as on a 68000.
   D_RND_IDLE counts them, and bit 3 of D_RND_BAND switches them off (A/B). The suite's test windows changes a frame after unchanged ones by CPU writes alone: COLOR01,
   SPR2POS of an armed sprite, a DMA sprite's POS word in chip RAM, DIWSTRT with DDFSTRT (bench/wintest); test sprites
   reads CLXDAT after a CLXCON write and the status overlay's rates over unchanged frames (bench/sprtest).
+- Bitplane DMA by line (cart/vecs.c dma_set, dma_start): a copper MOVE to DMACON that changes BPLEN or DMAEN holds from its
+  line on, or from the next one when it comes after the line's fetch has begun; a line without the DMA shows colour 0 and
+  moves no plane pointer on. The frame starts with the state its list's own moves leave, and that state is in the frame's
+  signature. Guardian CD32's second list has it off for two lines below the score, and the view under it was shifted by them.
+- Border blank (cart/vecs.c s_bb): with BPLCON3 bit 5 and BPLCON0 bit 0 on an ECS or AGA chip set the border is black, not
+  COLOR00 (Rise of the Robots).
+- A sprite's POS/CTL fetch falls on its own line (the vertical blank's last, or VSTOP): with the DMA off there it is lost,
+  not made up for later (cart/sprite.c spr_dma; WinUAE custom.cpp generate_sprites). A list that moves POS and CTL itself,
+  points SPRxPT at the data and turns SPREN on below line 25 shows its sprite so (Worms' pointer).
 - Collisions on demand (cart/sprite.c "Collisions on demand"): a line the renderer would go through only for its
   sprites' collisions (not drawn, its playfield not looked at for CLXDAT bit 0, and no plane enabled in CLXCON, so
   that every playfield pixel matches) is kept instead: per sprite that takes part in CLXDAT (the even ones, the odd

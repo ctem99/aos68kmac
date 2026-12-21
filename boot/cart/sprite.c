@@ -7,7 +7,9 @@
  * fetches the next SPRxPOS/SPRxCTL pair (sprite reuse further down; 0/0 ends the list). VSTART and
  * VSTOP have 9 bits (SPRxCTL bits 2 and 1), ECS 10 bits (bits 6 and 5). Each fetch is one data word
  * per register, 16, 32 or 64 bits wide with AGA FMODE bits 3-2. Fetches need DMACON DMAEN and
- * SPREN; the VSTART/VSTOP comparisons run without them.
+ * SPREN; the VSTART/VSTOP comparisons run without them, and a POS/CTL pair not fetched on its line is not fetched
+ * later (WinUAE custom.cpp generate_sprites, dmacycle): Worms has SPREN off on line 25, moves its pointer's POS and CTL
+ * by the copper and SPRxPT to the data alone, then turns SPREN on at line $2C.
  * Registers (Denise; HRM "Sprite Hardware", WinUAE drawing.cpp sprwrite): a write to SPRxCTL
  * disarms the sprite, a write to SPRxDATA arms it; an armed sprite shows SPRxDATA/SPRxDATB on every
  * line at its horizontal position. The DMA writes the same registers, so DMA and manual mode are one
@@ -259,15 +261,16 @@ int spr_dma(int y, int on)
 					s->pt = (s->pt + 2 * (u32)fwb) & chip_mask;
 				} else if (s->fetch) {
 					s->pos = *(const volatile u16 *)p; s->ctl = *(const volatile u16 *)(p + fwb);
-					ctlpos(s); s->armed = 0; s->fetch = 0;
+					ctlpos(s); s->armed = 0;
 					s->pt = (s->pt + 2 * (u32)fwb) & chip_mask;
 				}
 			}
+			s->fetch = 0;
 		}
 		if (s->armed) m |= 1 << n;
 		/* the next line where this sprite's state can change */
 		if (y < vbe) nx = vbe;
-		else if (on && (s->dma || s->fetch)) nx = y + 1;
+		else if (on && s->dma) nx = y + 1;
 		else {
 			if (s->vstart > y && s->vstart < nx) nx = s->vstart;
 			if (s->vstop > y && s->vstop < nx) nx = s->vstop;
