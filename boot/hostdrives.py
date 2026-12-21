@@ -18,6 +18,7 @@ AUTHOPEN = '/usr/libexec/authopen'                 # authopen(1): the system's d
 ONLY = 'AOSMAC_DRIVES_ONLY'                        # environment: a folder; only mounted images whose files lie in it are offered (tests)
 WHOLE = re.compile(r'(?:/dev/)?r?(disk\d+)(?:s\d+)*\Z')
 IMAGE_BUS = 'Disk Image'
+ANSWER_S = 300                                     # diskutil takes minutes while macOS attends to other disks
 
 
 def whole(dev):
@@ -204,8 +205,8 @@ def again(m, was, files=(), write=True):
 # ---- the disks of this computer
 def said(*cmd):
     """the property list that a command of the system writes"""
-    try: r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as e: raise Refused('Not read: the disks of this computer (%s: %s)' % (cmd[0], getattr(e, 'strerror', None) or 'no answer in 60 s'))
+    try: r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=ANSWER_S)
+    except (OSError, subprocess.TimeoutExpired) as e: raise Refused('Not read: the disks of this computer (%s: %s)' % (cmd[0], getattr(e, 'strerror', None) or 'no answer in %d s' % ANSWER_S))
     if r.returncode: raise Refused('Not read: the disks of this computer (%s, exit %d)' % (' '.join(cmd[:2]), r.returncode))
     try: return plistlib.loads(r.stdout) if r.stdout.strip() else {}
     except (plistlib.InvalidFileException, ValueError): raise Refused('Not read: the disks of this computer (%s: no property list)' % ' '.join(cmd[:2]))
@@ -259,14 +260,15 @@ def of_path(path):
 
 def read_machine():
     if sys.platform != 'darwin': raise Refused('Not listed: the disks of this computer (they are read and written on macOS only)')
-    listing = said('/usr/sbin/diskutil', 'list', '-plist')
-    infos = {}
-    for n in listing.get('WholeDisks', ()):
-        for last in (False, True):                 # one that macOS is just reading anew has none for a moment
+    for last in (False, False, True):              # while disks come and go, diskutil or hdiutil leaves one out for a moment
+        listing, infos = said('/usr/sbin/diskutil', 'list', '-plist'), {}
+        for n in listing.get('WholeDisks', ()):
             try: infos[n] = said('/usr/sbin/diskutil', 'info', '-plist', n)
-            except Refused: last or time.sleep(1)
-            else: break
-    return Machine(drives_of(listing, infos, said('/usr/sbin/ioreg', '-a', '-r', '-l', '-c', 'IOBlockStorageDevice'), said('/usr/bin/hdiutil', 'info', '-plist')), of_path)
+            except Refused: pass
+        drives = drives_of(listing, infos, said('/usr/sbin/ioreg', '-a', '-r', '-l', '-c', 'IOBlockStorageDevice'), said('/usr/bin/hdiutil', 'info', '-plist'))
+        if last or len(infos) == len(listing.get('WholeDisks', ())) and all(d.image for d in drives if d.is_image): break
+        time.sleep(1)
+    return Machine(drives, of_path)
 
 
 # ---- a disk opened
@@ -279,7 +281,8 @@ def unmount(d):
 
 def mount(d):
     """the volumes of the disk mounted again, as far as macOS knows them"""
-    subprocess.run(['/usr/sbin/diskutil', 'mountDisk', d.name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try: subprocess.run(['/usr/sbin/diskutil', 'mountDisk', d.name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    except subprocess.TimeoutExpired: pass         # the copy is complete all the same
 
 
 def by_dialog(path, flags):

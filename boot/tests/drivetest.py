@@ -10,7 +10,7 @@ trials: copies on images that it makes in D and attaches with "hdiutil attach -n
 nothing else; before each trial the device is checked to be the one that hdiutil gives for the image made here (mine); only these are detached. No other disk
 is written to, unmounted or ejected. The program that would ask for an administrator is replaced by one of this test.
 Exit 1 with a line "Not ..." at the first failure; the last line says what was done."""
-import atexit, contextlib, hashlib, io, os, plistlib, random, re, shutil, signal, struct, subprocess, sys, time
+import atexit, contextlib, hashlib, io, os, plistlib, random, re, shutil, signal, struct, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -175,6 +175,16 @@ def rules(d):
 attached = {}                                      # device: the image file made here
 
 
+def alone():
+    """waits until no other run on this computer, of another work tree too, has images like these attached: two alike have other identifiers. Until the program ends"""
+    import fcntl
+    LOCK.append(open(os.path.join(tempfile.gettempdir(), 'aosmac68k-drivetest.lock'), 'w'))
+    fcntl.flock(LOCK[-1], fcntl.LOCK_EX)
+
+
+LOCK = []
+
+
 def info():
     r = subprocess.run(['hdiutil', 'info', '-plist'], stdout=subprocess.PIPE, check=True)
     return {H.whole(e['dev-entry']): i for i in plistlib.loads(r.stdout).get('images', ()) for e in i.get('system-entities', ())}
@@ -182,8 +192,11 @@ def info():
 
 def mine(dev):
     """the device is the one that hdiutil gives for the image made here; else the test ends, before anything is tried on it"""
-    i = info().get(dev)
     path = attached.get(dev)
+    for _ in range(20):                            # hdiutil leaves one out for a moment while others are attached and detached on this computer
+        i = info().get(dev)
+        if i or not path: break
+        time.sleep(1)
     if not i or not path or not os.path.samefile(i['image-path'], path) or not H.inside(path, D): sys.exit('Not tried: %s is not the image %s of this test' % (dev, path))
     return dev
 
@@ -223,13 +236,16 @@ def data(p, n=None):
     with open(p, 'rb') as f: return f.read() if n is None else f.read(n)
 
 
-def ident(dev):
-    """its identifier, once macOS has it in its list"""
+def drive(dev):
+    """the disk, once macOS has it in its list, with its image"""
     for _ in range(60):
         d = H.read_machine().drives.get(dev)
-        if d: return d.identifier
+        if d and d.image: return d
         time.sleep(1)
     sys.exit('Not in the list of the disks after 60 s: %s' % dev)
+
+
+def ident(dev): return drive(dev).identifier
 
 
 def run(source, to, *more, end=None):
@@ -331,7 +347,7 @@ def held():
     check(rc == 1 and 'in use' in out, 'Not refused: the source as the destination (exit %d, %s)' % (rc, out[-300:])); n += 1
     rc, out = run(attached[a], a, '--identifier', ia)
     check(rc == 1 and 'in use' in out, 'Not refused: the file that is mounted (exit %d, %s)' % (rc, out[-300:])); n += 1
-    entry = H.read_machine().drives[a].entry
+    entry = drive(a).entry
     rc, out = run(src, a, '--identifier', ia, '--entry', str(entry + 1))
     check(rc == 1 and 'another disk since it was chosen' in out, 'Not refused: a disk attached since (exit %d, %s)' % (rc, out[-300:])); n += 1
 
@@ -439,7 +455,9 @@ def dialog():
 
 
 def mounts():
-    """a disk with a mounted volume, as the destination and as the source: unmounted for the copy; the source's mounted again is macOS's affair"""
+    """a disk with a mounted volume, as the destination and as the source: unmounted for the copy; the source's mounted again is macOS's affair. With the image and
+    the mount point on a volume that is a mounted image itself, diskutil(8) did not answer any program for minutes (twice, 2026-12-21): not tried there"""
+    check(os.stat(D).st_dev == os.stat(tempfile.gettempdir()).st_dev, 'Not tried: a volume mounted in %s (not on the disk of the temporary files)' % D)
     p = os.path.join(D, 'mount.img')
     if os.path.exists(p): os.remove(p)
     with open(p, 'wb') as f: f.truncate(12 * MB)
@@ -450,7 +468,7 @@ def mounts():
     detach(dev); dev = attach(p)
     r = subprocess.run(['/usr/sbin/diskutil', 'mount', '-mountPoint', at, mine(dev)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
     check(r.returncode == 0 and os.path.ismount(at), 'Not mounted: the volume of this test (%s)' % r.stdout[-200:])
-    check('TRIAL' in '\n'.join(H.described(H.read_machine().drives[dev])), 'Not shown: the volume that is erased')
+    check('TRIAL' in '\n'.join(H.described(drive(dev))), 'Not shown: the volume that is erased')
     src = filled('source.hda', 7, 2)
     rc, out = run(src, dev, '--identifier', ident(dev))
     check(rc == 0 and not os.path.ismount(at) and data(p)[:7 * MB] == data(src), 'Not unmounted and written: a disk with a mounted volume (exit %d, %s)' % (rc, out[-300:]))
@@ -530,6 +548,7 @@ def main():
         d = os.path.join(D, 'rules')
         os.makedirs(d, exist_ok=True)
         said.append('%d refusals on made-up computers' % rules(d))
+    if parts != ['rules']: alone()
     for call, text in TRIALS:
         if 'trials' not in parts and call.__name__ not in parts: continue
         check(sys.platform == 'darwin', 'Not tried: hdiutil is on macOS only')
