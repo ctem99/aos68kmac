@@ -14,7 +14,10 @@
  *    last word it latches AUDxLC/AUDxLEN
  *    again and raises the interrupt again, so a player writes the next buffer (or the loop) in the
  *    interrupt or after the start (WinUAE does both one word earlier, at the fetch of the last word).
- *    1->0 stops the channel.
+ *    1->0 stops the channel, with its interrupt when no request is set: Paula plays the word in hand to its end, then
+ *    raises it (WinUAE audio_state_channel2 case 3, Minimig paula_audio_channel.v AUDIO_STATE_3; a request set by then:
+ *    idle, none). Here at once, not up to two periods later: Worms' player sets AUDxPER 1, clears the request, ends the
+ *    DMA and waits for it at IPL 6, for ever without.
  *  - manual (DMA off): an AUDxDAT write to an idle channel starts it and raises the interrupt, at
  *    once with the request clear, else when the CPU clears the request; each time the channel takes a
  *    word it raises the interrupt again, and it takes the next word once the CPU has written AUDxDAT
@@ -149,7 +152,7 @@ void paula_dmacon(u16 old, u16 now)
 			p->frac = 0; p->alt = 0; p->mlast = 0;
 			latch(p, c);
 			raise_irq(c);
-		} else if (!is && was) p->mode = P_IDLE;
+		} else if (!is && was) { p->mode = P_IDLE; if (!(intreq & (0x80 << c))) raise_irq(c); }
 	}
 }
 void paula_reg(u32 off, u16 v)          /* AUDxPER, AUDxVOL, AUDxDAT; the cell is already written */
