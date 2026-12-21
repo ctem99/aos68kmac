@@ -9,8 +9,8 @@ until 60 colours 100 : joy fire 300                    # a demo ends in the titl
 wait 1
 mark players 100
 joy right 300
-until 60 change 50 : joy fire 600                      # the player, then the stage
-wait 35
+until 180 log diw 2580/25c0 : joy fire 600             # the player, the stage, then the fight's window
+wait 8
 mark fight 16
 joy right 1000
 joy fire 400
