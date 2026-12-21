@@ -132,8 +132,19 @@ def repack(src, dst, name=None):
 def add_tools(img, build):
     """what the install system has of the port: Picasso96 2.0 with this build's Mac.card, for a Workbench on the Mac's own
     display, whose size the installer's window needs; ShutDown, Floppy and LoadRecords"""
-    sh(PY + [os.path.join(HERE, 'p96', 'install.py'), img], env={'MAC_CARD': os.path.join(build, 'p96', 'Mac.card')})
-    sh(PY + [os.path.join(HERE, 'amiga', 'install.py'), img, '--build', build])
+    import amivol, contextlib, extras, io, volumes
+    p96, drawer = extras.script('p96', 'install.py'), os.environ.get('P96_INSTALL')
+
+    def file(name):
+        with open(os.path.join(drawer or p96.P96, name), 'rb') as f: return f.read()
+    try:
+        spare = volumes.spares([img])
+        with contextlib.redirect_stdout(io.StringIO()), amivol.Volume(img) as v:
+            vol = volumes.Backed(v, spare)
+            p96.install(vol, card=os.path.join(build, 'p96', 'Mac.card'), p96=file)
+            extras.script('amiga', 'install.py').install(vol, *(os.path.join(build, n) for n in ('ShutDown', 'Floppy', 'LoadRecords')))
+    except amivol.VolError as e: raise Refused(str(e))
+    except OSError as e: raise Refused('Not read: %s (%s)' % (e.filename, e.strerror))
 
 
 class System:

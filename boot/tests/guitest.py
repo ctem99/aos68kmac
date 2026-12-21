@@ -457,7 +457,7 @@ def installed_on_drive(h):
     z.read(); h.settle()
     mb = JOB['drive'] * 1048576 / 1e6
     ids = {d.name: d.identifier for d in z.items}
-    check(ids == {x: 'TARGET_%dMB_%s' % (mb + .5, x) for x in (a, b)}, 'Not the two images of this test alone, told apart: %s' % ids)
+    check(ids == {x: 'TARGET_%dMB_%s' % (mb + .5, x) for x in (a, b)}, 'Not the two images of this test alone, told apart: %s %s' % (ids, z.error))
     check(not h.can_build() and X['to.drive'] in w.summary.cget('text'), 'Not said: that no hard drive is selected (%s)' % w.summary.cget('text'))
     pick_drive(h, z, b); z.typed.set(ids[b]); h.settle(); check(h.can_build(), 'Not to be built: on %s' % b)
     pick_drive(h, z, a)
