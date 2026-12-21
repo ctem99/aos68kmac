@@ -334,11 +334,14 @@ CD_OS39  ?=
 CD_WB31_PRE ?=
 comma := ,
 CD_SYSTEMS = wb31$(if $(CD_OS39_RETAIL),$(comma)os39retail)$(if $(CD_ADVSP),$(comma)advsp)$(if $(CD_OS39),$(comma)os39)
-cd: all p96 macfs toolboxfs shutdown floppy loadrecords installer extras macchipset net cd32 hwprobe macmidi
+cd: all cdparts
 	$(VENVPY) -I mkcd.py --build $(O) --out $(O)/Install.iso --adfs "$(CD_ADFS)" --systems $(CD_SYSTEMS) \
 	  $(if $(CD_OS39_RETAIL),--os39retail "$(CD_OS39_RETAIL)") $(if $(CD_ADVSP),--advsp "$(CD_ADVSP)") $(if $(CD_OS39),--os39 "$(CD_OS39)") \
 	  $(if $(CD_WB31_PRE),--wb31-pre "$(CD_WB31_PRE)") $(if $(filter 1,$(RELEASE)),--scan)
 .PHONY: cd
+# the compiled parts of the install CD, made from no ROM: "make RELEASE=1 cdparts", which mkcd.py --make-parts runs
+cdparts: parts toolboxfs installer extras macchipset net cd32 hwprobe macmidi
+.PHONY: cdparts
 
 # Picasso96 board driver for the Mac framebuffer: $(O)/p96/Mac.card (install: p96/install.py <hdf>)
 p96:
