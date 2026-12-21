@@ -20,8 +20,8 @@ wait 5
 joy fire 300
 wait 7
 mark track 60
-joy fire 300
-wait 12
+until 120 diw 2e81/f6c1 : joy fire 300                 # the race's display
+wait 8
 mark play 30                                           # the grid, the lights
 joy up 3000
 moved drive 5

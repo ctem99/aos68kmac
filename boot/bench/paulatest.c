@@ -141,7 +141,10 @@ __attribute__((section(".text.entry"))) int _start(void)
 	REG(0x09C) = 0x0080;                                              /* the DMA's end with the request clear: an interrupt */
 	REG(0x096) = 0x0001;
 	for (k = 0; k < 1000000 && !(REG(0x01E) & 0x0080); k++) ;
-	say(k < 1000000 ? "[pt] A done, interrupt at the end\n" : "[pt] A done, no interrupt at the end\n");
+	for (i = 0; i < 2; i++) {                                         /* twice: a line of the cartridge's can fall into one */
+		say(k < 1000000 ? "[pt] A done, interrupt at the end\n" : "[pt] A done, no interrupt at the end\n");
+		call(dos, -198, 0, 5, 0, 0);
+	}
 	call(dos, -198, 0, 25, 0, 0);
 
 	say("[pt] B dma ch1+ch2+ch3\n");

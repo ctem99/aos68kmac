@@ -8,7 +8,8 @@ until 60 colours 40                                    # the title, then its men
 wait 5
 mark title 16
 until 60 change 50 : joy fire 400
-wait 6
+until 90 colours 30                                    # past the loading screen (Timon, 15 colours)
+wait 3
 mark play 16
 joy right 1500
 moved run 3

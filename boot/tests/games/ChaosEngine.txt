@@ -3,7 +3,9 @@ batch 6
 package C/ChaosEngine_v1.2_AGA_1324.lha
 slave ChaosEngineAGA/ChaosEngineAGA.Slave
 ---
-wait 12                                                # the story, white on black (a portrait at other times)
+wait 8
+until 60 colours 3                                     # the story, white on black (a portrait at other times)
+wait 1
 mark intro 3
 joy fire 400
 wait 8
