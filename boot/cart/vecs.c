@@ -702,6 +702,16 @@ struct cim { u16 line, reg; u32 at; };   /* the line, the register, the address 
 static struct cim *ci;                   /* none (ci_max 0) before rnd_alloc: the list is not read then (copper_run) */
 static int ci_n, ci_next, ci_max;
 static u32 ci_lc = 1;                 /* COP1LC of the list the moves come from (1: none parsed) */
+/* the line after the last move carried out this frame (0: none): a list read again within its frame goes on there (ci_go).
+ * By its place in ci it went wrong when the program had put a move in or taken one out meanwhile: Monkey Island's lists set
+ * COP1LC on to the next and at the end back; the pair's first half was left out, and the frames after ran garbage. */
+static int ci_done;
+static __attribute__((noinline, optimize("Os"))) void ci_go(void)
+{
+	int k;
+	for (k = 0; k < ci_n && ci[k].line < ci_done; k++) ;
+	ci_next = k;
+}
 /* COP1LC as a move of the copper itself left it this frame (0: none). The copper starts at COP1LC at the vertical
  * blank and a write to it takes effect there ([HRM] hard_2 "About Copper restart": "At the start of each vertical
  * blanking interval, COP1LC is automatically used to start the program counter"): the frame keeps the list it began with (ci_lc), the new one runs from the
@@ -728,6 +738,7 @@ static void ci_apply(u32 v)
 	while (ci_next < ci_n && ci[ci_next].line <= v && (dmacon & 0x0280) == 0x0280) {
 		const struct cim *m = &ci[ci_next++];
 		u16 r = m->reg, w;
+		ci_done = m->line + 1;
 		if ((*(volatile u16 *)(m->at - 2) & 0x1FF) != r) continue;   /* no longer this move */
 		w = *(volatile u16 *)m->at;
 		if (r < 0x080 && !chip_ecs && !(CR(0x02E) & 2)) continue;   /* the blitter on OCS: CDANG */
@@ -763,7 +774,7 @@ void beam_live(void)
 	while (v >= frame_lines) { v -= frame_lines; f++; }
 	CW(0x004) = (u16)((CR(0x004) & 0xFFF8) | ((v >> 8) & 7));
 	CW(0x006) = (u16)((v << 8) | ((acc - n * beam_lq) * beam_hcc / beam_lq));
-	if (f != ci_frame) { ci_apply(frame_lines - 1u); ci_next = 0; ci_frame = f; ci_cw = 0; }   /* a new frame: the list runs again */
+	if (f != ci_frame) { ci_apply(frame_lines - 1u); ci_next = ci_done = 0; ci_frame = f; ci_cw = 0; }   /* a new frame: the list runs again */
 	if (!in_render && ci_lc != COP_LC()) copper_run();
 	ci_apply(v);
 }
@@ -1024,7 +1035,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * the frames of the fixed PAL beam, else VIA time (313 x 50 = 15650 VIA clocks) */
 		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15650) { rt_acc -= 15650; frames_c++; } }
 		while (vpos_c >= frame_lines) {
-			if (ci_frame == vbl_n) { ci_apply(frame_lines - 1u); ci_next = 0; ci_frame = vbl_n + 1; ci_cw = 0; }   /* the rest of the frame's moves, unless a read did it */
+			if (ci_frame == vbl_n) { ci_apply(frame_lines - 1u); ci_next = ci_done = 0; ci_frame = vbl_n + 1; ci_cw = 0; }   /* the rest of the frame's moves, unless a read did it */
 			vpos_c -= frame_lines;
 			if (beam_pal) frames_c++;
 			lof = (on0 && (CR(0x100) & 4)) ? (u16)(lof ^ 0x8000) : 0x8000;
@@ -2835,9 +2846,9 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");   /* the tick's ci_apply */
 	ev_buf = s->ev; ci = s->ci; cl_cur = (int)(s - cl_s);
 	if ((cl_hit = s->ok)) {
-		if (ci_lc != k[0]) ci_next = 0;
+		if (ci_lc != k[0]) ci_done = 0;
 		ci_lc = k[0]; ci_n = (int)s->cin; cop_c2 = s->c2;
-		if (ci_next > ci_n) ci_next = ci_n;
+		ci_go();
 	} else ci_n = 0;
 	__asm__ volatile("move.w %0,%%sr" :: "d"(sr) : "memory");
 	return s;
@@ -2872,8 +2883,8 @@ static u32 copper_run(void)
 	cop_lines(c0, fm, ds, de, ws, we, dm);
 	COP_L();
 	/* the same list as before keeps the frame's progress (its earlier moves were applied already) */
-	if (ci_lc != lc) ci_next = 0;
-	ci_n = 0; ci_lc = lc;
+	if (ci_lc != lc) ci_done = 0;
+	ci_next = ci_max; ci_n = 0; ci_lc = lc;     /* a tick meanwhile carries out none */
 	while (steps++ < 20000 && n < ev_max && pc && pc <= chip_mask) {
 		u16 a = *(volatile u16 *)pc, b = *(volatile u16 *)(pc + 2);
 		pc += 4;
@@ -2924,7 +2935,7 @@ static u32 copper_run(void)
 	}
 #undef COP_L
 	cop_c2 = c2;
-	if (ci_next > ci_n) ci_next = ci_n;
+	ci_go();
 	if (s) cl_kept(s, pc, n);
 	return n;
 }
@@ -4903,7 +4914,7 @@ const struct sv_ent sv_vecs[] = {
 	SV(0x48, SVF_LIVE, vpos_c), SV(0x49, SVF_LIVE, t2_acc), SV(0x4A, 0, beam_lq), SV(0x4B, 0, beam_hcc), SV(0x4C, 0, beam_lines),
 	SV(0x4D, SVF_LIVE, frame_lines), SV(0x4E, 0, beam_pal), SV(0x4F, 0, beam_var),
 	SV(0x51, SVF_LIVE, vbl_n), SV(0x52, SVF_LIVE, vbl_pend), SV(0x53, SVF_LIVE, lof),
-	SV(0x54, 0, ci_lc), SV(0x55, 0, ci_n), SV(0x56, SVF_LIVE, ci_next), SV(0x57, SVF_LIVE, ci_frame), SV(0x58, SVF_LIVE, ci_cw),
+	SV(0x54, 0, ci_lc), SV(0x55, 0, ci_n), SV(0x56, SVF_LIVE, ci_next), SV(0x57, SVF_LIVE, ci_frame), SV(0x58, SVF_LIVE, ci_cw), SV(0x59, SVF_LIVE, ci_done),
 	{ 0 }
 };
 /* before a save or a load: the site of a record's c2p routine taken out of the program's code and looked for again from
@@ -4912,7 +4923,7 @@ COLD void sav_c2p(void) { if (c2p_rc) c2p_rec(c2p_rc); }
 /* after a load (sav.c sv_load, at the tick, IPL 6): what is worked out from the cells and the memory put back. The
  * time of the load counts for nothing (t2_last); the port pins and PRA's aliases, the drive lines; a program's interrupt
  * handlers looked at again (m68k.c: their code may be from before the rewrite); the copper's moves of the list the frame
- * runs, with the place reached in it (ci_next); the picture drawn whole, the palette with it */
+ * runs, with the line reached in it (ci_done); the picture drawn whole, the palette with it */
 COLD void sav_follow(void)
 {
 	int i;
