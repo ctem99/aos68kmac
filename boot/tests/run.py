@@ -3926,7 +3926,8 @@ SHRGFX_PENS = ((0x50A, 0xFA0, 0x0F5, 0xA5F), (0xA0F, 0x5F0, 0xF55, 0x0AA))     #
 def t_ham(args, d):
     """bench/agatest, once per depth of the Mac's screen (HAM_DEPTHS, side by side): phase 1 lores 256 colours, 2 HAM8, both
     with a 64-pixel sprite and BPLAM from line 128 in phase 1, 3 Extra Half-Brite, 4 HAM6, 5 phase 1 with the odd
-    planes scrolled 20 pixels, 6 a fetch started off the 64-pixel grid with scrolls of 40 and 56; every pixel of
+    planes scrolled 20 pixels, 6 a fetch started off the 64-pixel grid with scrolls of 40 and 56, 7 phase 1
+    with its display registers set below the picture, for the frame after; every pixel of
     each phase as bench/check_agatest.py computes it. 8 bits: the HAM phases through the RGB332 colour table (cart/vecs.c
     ham_line, a byte a pixel), 24 bits: exact"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'agatest'), 'c/agatest')], ['Run >NIL: agatest'])
@@ -3936,7 +3937,7 @@ def t_ham(args, d):
             b = os.path.join(d, 'd%d' % dep); os.makedirs(b, exist_ok=True)
             h = os.path.join(b, 'wb.hdf'); clone(hdf, h)
             with Q.Qemu('ham%d' % dep, b, ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', '640x480x%d' % dep] + rom_args(h), bios=False, console='A') as q:
-                for ph in range(1, 7):
+                for ph in range(1, 8):
                     check(q.wait_log(r'\[agatest\] phase %d ready' % ph, 150 if ph == 1 else 60), 'Not reached: agatest phase %d at %d bits' % (ph, dep))
                     time.sleep(1.0)
                     p = os.path.join(b, 'phase%d.ppm' % ph)
@@ -3951,7 +3952,7 @@ def t_ham(args, d):
     for t in ts: t.join()
     for dep in HAM_DEPTHS:
         if dep in res: raise res[dep]
-    return 'phases 1-6 (256 colours, HAM8, EHB, HAM6, scrolled, fetch off the grid) at %s bits: every pixel as expected' % ' and '.join(map(str, HAM_DEPTHS))
+    return 'phases 1-7 (256 colours, HAM8, EHB, HAM6, scrolled, fetch off the grid, registers set below the picture) at %s bits: every pixel as expected' % ' and '.join(map(str, HAM_DEPTHS))
 
 
 def t_shrgfx(args, d):

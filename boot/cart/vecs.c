@@ -4761,6 +4761,14 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		e = 0; lay = 0; lm_next = 0; dhv = 0; vfirst = VF_NONE; dmac = dmacon;
 	}
 	}
+	/* the display registers keep what the list wrote last, for the next frame's top, until the CPU writes them: Slam Tilt's
+	 * intro sets its display up below the picture, at line 300, for the frame after. Not BPLCON3 (the CPU's colour writes go
+	 * by it, at their own time) and BPLCON0's ERSY and LACE (beam_live, the tick) */
+	{
+		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xFC };
+		for (i = 0; i < sizeof kept; i++) { u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i]; CW(k) = r[k >> 1]; }
+		CW(0x100) = (u16)((r[0x100 >> 1] & ~6) | (CR(0x100) & 6));
+	}
 	rnd_lineclk += clk_since(tc, kc);
 	rnd_lap(RP_LOOP);
 	if (c2p_t) for (i = 0; i < c2p_t->nrec; i++) c2p_t->rec[i].shown = c2p_t->rec[i].gen;    /* the copies drawn */

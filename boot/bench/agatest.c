@@ -1,5 +1,5 @@
 /* agatest: AGA register test for the chipset emulation (hardware-banging, run from a CLI or
- * S:User-Startup with "Run >NIL: agatest"). After 5 seconds it replaces the display with its own copper list in six phases, then gives the display back:
+ * S:User-Startup with "Run >NIL: agatest"). After 5 seconds it replaces the display with its own copper list in seven phases, then gives the display back:
  *   1. lores 320x256, 8 planes (BPLCON0 BPU3), FMODE 3 (64-bit fetch, modulo -8 for DDF $38-$D0),
  *      a 16 x 16 grid of all 256 colours loaded through BPLCON3 banks 0-7 with LOCT (high nibbles,
  *      then low nibbles), BPLCON4 BPLAM = $0F from display line 128 (index XOR 15), and a 64-pixel
@@ -10,7 +10,9 @@
  *   5. phase 1 with planes 1, 3, 5, 7 scrolled 20 pixels right by BPLCON1 ($0404: PF1H bits 7-6 and 5-2; PF2H 0) with the fetch
  *      one 64-pixel unit earlier (DDFSTRT $18, DDFSTOP $B8, plane pointers - 8 bytes, modulo -8);
  *   6. phase 1 in a window of 256 pixels (DIWSTRT H $C1) with DDFSTRT $48, DDFSTOP $B0: the fetch starts half a 64-pixel unit off
- *      the grid of the fetches ($18 + 32 n), BPLCON1 $C888 (PF1H 40, PF2H 56 pixels), as Banshee's play window.
+ *      the grid of the fetches ($18 + 32 n), BPLCON1 $C888 (PF1H 40, PF2H 56 pixels), as Banshee's play window;
+ *   7. phase 1 with its display registers (all but the pointers and colours) set at line 300, below the picture, for the frame
+ *      after, as Slam Tilt's intro sets them.
  * The palette is colour i = R i, G 255-i, B i with its nibbles swapped (every byte needs both
  * nibbles). Each phase is reported on the cartridge's console ("[agatest] phase N ready"); run by tests/run.py ham.
  * Display coordinates: DIW $2C81-$2CC1 (320 x 256). Built by "make agatest" (bench/). */
@@ -199,6 +201,15 @@ __attribute__((section(".text.entry"))) int _start(void)
 	coplist(cop, pl, 8, 0x0211, 0x00E1, 0x000F, 0, spr, blank, 0x48, 0xB0, 0xC888, 0, 0x2CC1);
 	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
 	ready(dos, "[agatest] phase 6 ready\n");
+	{
+		u16 *c = coplist(cop, pl, 8, 0x0211, 0x00E1, 0x000F, (u16)-8, spr, blank, 0x38, 0xD0, 0, 0, 0x2C81) - 2;
+		*c++ = 0xFFDF; *c++ = 0xFFFE;
+		*c++ = 0x2C01; *c++ = 0xFFFE;
+		for (i = 0; i < 22; i++) *c++ = cop[i];                         /* its first 11 moves */
+		*c++ = 0xFFFF; *c++ = 0xFFFE;
+		CUSTL(0x080) = (u32)(cop + 22); CUST(0x088) = 0;
+	}
+	ready(dos, "[agatest] phase 7 ready\n");
 	/* give the display back */
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */
 	load_view(gfx, oldview);
