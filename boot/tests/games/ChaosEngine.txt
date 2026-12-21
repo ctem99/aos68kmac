@@ -3,8 +3,8 @@ batch 6
 package C/ChaosEngine_v1.2_AGA_1324.lha
 slave ChaosEngineAGA/ChaosEngineAGA.Slave
 ---
-wait 12                                                # the text and portraits of the intro
-mark title
+wait 12                                                # the story, white on black (a portrait at other times)
+mark intro 3
 joy fire 400
 wait 8
 mark players 16

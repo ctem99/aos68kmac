@@ -5,7 +5,7 @@ package S/SlamTilt_v3.6_AGA_1151.lha
 slave SlamTiltAGA/SlamTiltAGA.Slave
 quit kp_multiply
 ---
-wait 1
+until 20 colours 4
 mark intro                                             # the torn page: its display is set up below the picture before
 wait 9
 until 60 colours 20                                    # Liquid Dezign
@@ -26,11 +26,7 @@ wait 7
 key ret 1500                                           # the plunger
 wait 1
 mark play 16
-key alt 150
+key alt 150                                            # the flippers, the ball on its way
 key meta_r 150
+moved ball 1
 measure play 10
-key f1
-wait 3
-key ret 1500
-wait 1
-moved second 5
