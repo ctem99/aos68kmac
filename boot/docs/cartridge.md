@@ -11,7 +11,7 @@ the 68000 rules and CPU Options. Index: ../README.md.
 | macscsi.device | Second RomTag in the cartridge: 53C96 driver (block data by blind transfer, the rest polled), device task, mounts "DOS" disks as DHn for booting; CD-ROM units (unit 7 = first CD-ROM drive) for a CD filesystem | cart/scsi.c |
 | cartridge | $F00000: virtual ECS/CIA (VIA1 T1 tick, T2 real-time clock), 040 MMU tables of the memory layout (memmap.h), all fast RAM of the layout on exec's list, custom-page write trap through the 040 MMU, blitter, copper interpreter and renderer, diagnostics (exceptions, Alert(), Mac interrupts, 5 s heartbeat) | cart/ (vecs.c, chip.c, cart.S) |
 
-Kickstart modules switched off (cart/devices/romdev.c hidden[]; RT_MATCHWORD cleared at the first start, before
+Kickstart modules switched off (cart/kshidden.h, for cart/devices/romdev.c and kickfile/kssites.h; RT_MATCHWORD cleared at the first start, before
 exec scans for RomTags): battclock.resource, audio.device, bootmenu and trackdisk.device, which the cartridge
 replaces under the same name, and scsi.device (the A600/A1200/A4000 IDE driver; disks: macscsi.device),
 card.resource and carddisk.device (PCMCIA), for hardware a Mac does not have: opening one of these three fails

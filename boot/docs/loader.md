@@ -14,6 +14,9 @@ output and Shut Down. Index: ../README.md.
 
 The parts that run after the takeover: cartridge.md "Cartridge".
 
+Stage 2 always starts the Kickstart of the payload, the built-in one. When a file of Devs/Kickstarts is saved as the choice,
+the drives module puts it in its place before DOS and exec restarts with it: bootmenu.md "Kickstart files".
+
 ## Use
 
 - Requirements: a Quadra 800, Quadra 610 or 650, or Centris 610 or 650 (Gestalt machine types 35, 53, 36, 52,
