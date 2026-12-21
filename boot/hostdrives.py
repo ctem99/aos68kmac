@@ -260,13 +260,14 @@ def of_path(path):
 
 def read_machine():
     if sys.platform != 'darwin': raise Refused('Not listed: the disks of this computer (they are read and written on macOS only)')
-    for last in (False, False, True):              # while disks come and go, diskutil or hdiutil leaves one out for a moment
+    for _ in range(6):                             # while disks come and go, diskutil or hdiutil leaves one out for some seconds
+        there = {n for n in os.listdir('/dev') if whole(n) == n}
         listing, infos = said('/usr/sbin/diskutil', 'list', '-plist'), {}
         for n in listing.get('WholeDisks', ()):
             try: infos[n] = said('/usr/sbin/diskutil', 'info', '-plist', n)
             except Refused: pass
         drives = drives_of(listing, infos, said('/usr/sbin/ioreg', '-a', '-r', '-l', '-c', 'IOBlockStorageDevice'), said('/usr/bin/hdiutil', 'info', '-plist'))
-        if last or len(infos) == len(listing.get('WholeDisks', ())) and all(d.image for d in drives if d.is_image): break
+        if there <= set(infos) and all(d.image for d in drives if d.is_image): break
         time.sleep(1)
     return Machine(drives, of_path)
 
