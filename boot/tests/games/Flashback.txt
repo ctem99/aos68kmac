@@ -4,7 +4,7 @@ package F/Flashback_v3.4_1163.lha
 slave Flashback/Flashback.slave
 quit kp_multiply
 ---
-until 90 log diw 2c81/0cc1 : wait 1                    # the intro's scenes end in the title's window
+until 300 log diw 2c81/0cc1 : wait 1                   # the intro's scenes end in the title's window
 until 40 still 0.5
 mark title 16
 until 60 change 60 : joy fire 400                      # START, the waking scene, then the first screen

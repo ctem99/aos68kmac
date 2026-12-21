@@ -1133,7 +1133,11 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		}
 		CW(0x00A) = (u16)((mouse_y << 8) | mouse_x);                          /* JOY0DAT */
 		CW(0x00C) = (u16)((pr << 1) | (pl << 9) | (((pb >> JOY_DOWN) & 1) ^ pr) | ((((pb >> JOY_UP) & 1) ^ pl) << 8));   /* JOY1DAT (HRM) */
-		if (++key_ticks >= 8 && (mask_a & 0x08) && !(pend_a & 0x08)) {
+		/* under WHDLoad with the tick that dispatches an interrupt of the program, or after 25 ms: its handler (disp_set)
+		 * is entered with the key waiting. One that came while the program's own handler ran was read by that one, and with
+		 * a slow program (Alien Breed II, at IPL 3 nearly all the time) the QuitKey never reached WHDLoad */
+		if (++key_ticks >= 8 && (mask_a & 0x08) && !(pend_a & 0x08) && (!vbr_virt0 || !whd_keys || !(key_ticks & 127) ||
+		    (ipl < 3 && (intena & 0x4000) && ((intreq | 8) & intena & 0x3fff) >> (ipl < 2 ? 3 : 4)))) {
 			int k = key_pop();
 			if (k >= 0) {
 				u8 raw = (u8)k;

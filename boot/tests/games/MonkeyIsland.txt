@@ -14,7 +14,9 @@ until 40 change 25
 wait 3
 mark lookout 12
 until 60 change 25 : key esc 300                       # Part One
-wait 12
+wait 4
+until 90 colours 14                                    # the quay, after the chapter's name
+wait 6
 mark play 12
 mouse 60 30 8
 button left 200                                        # walk there, to the SCUMM Bar's door

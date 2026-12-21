@@ -702,7 +702,9 @@ install CD (install.md "Extras"), also after new programs have been added.
   QuitKey), and a Slave without key code (Sensible World of Soccer 1.7) could not be quit. WHDLoad's own handler, which
   compares a key with QuitKey, DebugKey and RestartKey and then enters the program's handler of the level, is in memory all
   the same: cart/vbr.c vbr_whd_patch finds it (whd_keys), and an interrupt dispatched while CIA-A's is pending
-  enters it first (cart/vecs.c disp_set; test whdload).
+  enters it first (cart/vecs.c disp_set; test whdload). A key is put into CIA-A's SDR with a tick that dispatches an
+  interrupt of the program, at the latest 25 ms on: read by the program's own handler, it never reached WHDLoad's (Alien
+  Breed II under qemu's -icount: none of three presses quit).
 
 The custom page is invalid instead of write protected, so reads trap as well; while VBR is 0 the two
 CIA pages are too (and while the TOD read latch holds one, below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an

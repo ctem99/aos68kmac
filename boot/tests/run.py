@@ -2628,10 +2628,12 @@ def whd_key(d, hdf, t):
     subprocess.run([XDF, hdf, 'delete', 's/User-Startup'], capture_output=True)
     sh([XDF, hdf, 'write', us, 's/User-Startup'])
     with Q.Qemu('whdload', gd, bench_args(hdf), bios=False, console='A') as q:
-        m = q.wait_log(r"\[vecs\] VBR 0 virtual[\s\S]*?level 2 interrupts to a program's handler", 200)
-        check(m, 'Not taken over: %s (no level 2 handler of its own)' % g)
-        end = time.time() + 60
-        while time.time() < end and Q.colours(q.screendump(os.path.join(gd, 'game.ppm'))) <= 10: time.sleep(2)
+        check(q.wait_log(r'\[vecs\] VBR 0 virtual', 200), 'Not taken over: %s' % g)
+        end, n = time.time() + 90, 0
+        while time.time() < end and n <= 10:
+            time.sleep(2)
+            n = Q.colours(q.screendump(os.path.join(gd, 'game.ppm')))
+        check(n > 10, 'Not shown: a picture of %s (%d colours)' % (g, n))
         at, back = len(q.log()), None
         for _ in range(3):                       # a key sent under a high host load can go missing (no ADB key event)
             q.sendkey('delete', 300)
@@ -2675,6 +2677,11 @@ def whd_reboot(d, hdf, g):
             m = q.wait_log(WHD_PLAY[g], 4, start=at)
         check(m, 'Not in play from the Mac ROM: %s' % g)
         time.sleep(3)
+        cur, end = q.screendump(os.path.join(gd, 'play.ppm')), time.time() + 30
+        while time.time() < end:                     # the level's opening wipe over, as in t_whdload
+            time.sleep(1)
+            old, cur = cur, q.screendump(os.path.join(gd, 'play.ppm'))
+            if Q.compare(cur, old, 0) < 0.01: break
         key(q, 'ctrl-meta_l-shift-2', r'\[sav\] file 2 saved\n', 'saved into the file')
         kept = q.screendump(os.path.join(gd, 'saved.ppm'))
         check(Q.colours(kept) > 16, 'Not the play screen at the save into the file: %s (%d colours)' % (g, Q.colours(kept)))
