@@ -2733,7 +2733,11 @@ def t_whdload(args, d):
                     m = q.wait_log(WHD_PLAY[g], 4, start=at)
                 check(m, 'Not in play: %s (no frame with its play screen\'s display window after fire)' % g)
                 time.sleep(3)
-                img = q.screendump(os.path.join(gd, 'play.ppm'))
+                img, end = q.screendump(os.path.join(gd, 'play.ppm')), time.time() + 30
+                while time.time() < end:               # the level's opening wipe over: 1 s apart the same screen (a loaded host: later)
+                    time.sleep(1)
+                    old, img = img, q.screendump(os.path.join(gd, 'play.ppm'))
+                    if Q.compare(img, old, 0) < 0.01: break
                 check(Q.colours(img) > 16, 'Not the play screen: %s (%d colours)' % (g, Q.colours(img)))
                 at = len(q.log())
                 q.sendkey('ctrl-meta_l-s')                 # a save state in play (cart/sav.c)

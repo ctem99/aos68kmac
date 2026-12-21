@@ -4494,7 +4494,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					hstart = hs;                                              /* the sprites' x0 below */
 				}
 				ham = is_ham(bplcon0, planes); ehb = is_ehb(bplcon0, r[0x104 >> 1], planes);
-				/* output: super-hires wider than the screen is shown 2:1; lores is doubled when it fits;
+				/* output: super-hires wider than the screen is shown 2:1; lores is doubled when it fits, or when the
+				 * normal 320 pixels would: an overscan window (Sensible World of Soccer, 336) keeps its pixels' shape;
 				 * anything still wider than the screen is cropped evenly on both sides */
 				dec = (res == 2 && w > (int)fbw);
 				/* a programmed beam's screens are laid out in super-hires pixels (3.1 workbench/monitors/<driver>.h
@@ -4502,9 +4503,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				 * line's pixels doubled first; Multiscan's Low Res and Extra-Low Res fill the width) */
 				dbl = beam_var && res == 0 && w * 4 <= (int)fbw;
 				wd = dec ? w >> 1 : w << dbl;
-				/* a lores window up to 3/16 wider than half the screen is doubled as well and cropped, as a hires one is
-				 * (Project-X: 334 pixels) */
-				xs = ((res == 0 || (beam_var && res == 1)) && wd * 2 <= (int)fbw + (beam_var ? 0 : (int)fbw * 3 >> 4)) ? 2 : 1;
+				xs = ((res == 0 || (beam_var && res == 1)) && (wd * 2 <= (int)fbw || (!beam_var && fbw >= 640))) ? 2 : 1;
 				cx = 0;
 				if (wd * xs > (int)fbw) { cx = (wd - (int)fbw / xs) / 2; wd = (int)fbw / xs; }
 				ox = ((int)fbw - wd * xs) / 2; if (ox < 0) ox = 0;
