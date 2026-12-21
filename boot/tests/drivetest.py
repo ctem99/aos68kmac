@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """drivetest.py: hostdrives.py and blockcopy.py without a person, for test gui (run.py t_gui).
 
-usage: <amitools venv>/bin/python -I tests/drivetest.py D [part...]      D: a folder for its images; parts: rules, trials (default both), or
+usage: <amitools venv>/bin/python -I tests/drivetest.py D [part...]      D: a folder in /private/tmp for its images; parts: rules, trials (default both), or
 trials by name (TRIALS)
 
 rules: what may be written to, the identifiers and the look-up, on made-up descriptions in the forms of diskutil, ioreg and hdiutil (recorded on macOS 27,
@@ -176,18 +176,37 @@ attached = {}                                      # device: the image file made
 
 
 def alone():
-    """waits until no other run on this computer, of another work tree too, has images like these attached: two alike have other identifiers. Until the program ends"""
+    """waits until no other run on this computer, of another work tree too, has images like these attached: two alike have other identifiers. Until the program ends. Then the
+    images of a run that was cut off are detached (left_over); this one, ended by a signal, detaches its own (all_detached)"""
     import fcntl
     LOCK.append(open(os.path.join(tempfile.gettempdir(), 'aosmac68k-drivetest.lock'), 'w'))
     fcntl.flock(LOCK[-1], fcntl.LOCK_EX)
+    for n in (signal.SIGTERM, signal.SIGHUP): signal.signal(n, lambda *_: sys.exit('Not ended: stopped by a signal'))
+    left_over()
 
 
 LOCK = []
 
 
 def info():
+    """{disk: image} of hdiutil; an image that is being attached or detached has no device for a moment"""
     r = subprocess.run(['hdiutil', 'info', '-plist'], stdout=subprocess.PIPE, check=True)
-    return {H.whole(e['dev-entry']): i for i in plistlib.loads(r.stdout).get('images', ()) for e in i.get('system-entities', ())}
+    return {H.whole(e['dev-entry']): i for i in plistlib.loads(r.stdout).get('images', ()) for e in i.get('system-entities', ()) if e.get('dev-entry')}
+
+
+FOLDER = r'/private/tmp/aosmac-drives-[^/]+/'        # of the images that run.py's gui has attached
+
+
+def left_over():
+    """with the lock held no other run has an image attached: those in a folder of FOLDER but not in D are of one that was cut off. Told by the file's path alone, asked for again
+    right before; the folder may be gone. How many were detached"""
+    def cut(dev):
+        path = (info().get(dev) or {}).get('image-path') or ''
+        return re.match(FOLDER, path) and not H.inside(path, D)
+    n = 0
+    for dev in list(info()):
+        if cut(dev) and subprocess.run(['hdiutil', 'detach', dev], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0: n += 1
+    return n
 
 
 def mine(dev):
@@ -202,6 +221,7 @@ def mine(dev):
 
 
 def attach(path, *more):
+    check(os.path.realpath(path).startswith('/private/tmp/'), 'Not attached: %s (to be in /private/tmp: with images on a volume that is a mounted image itself, diskutil did not answer)' % path)
     r = subprocess.run(['hdiutil', 'attach', '-nomount', '-imagekey', 'diskimage-class=CRawDiskImage', *more, path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     m = re.search(r'^/dev/(disk\d+)\s', r.stdout, re.M)
     check(r.returncode == 0 and m, 'Not attached: %s (%s)' % (path, r.stdout.strip()))
@@ -221,7 +241,7 @@ def detach(dev):
 @atexit.register
 def all_detached():
     for dev in list(attached):
-        with contextlib.suppress(SystemExit): detach(dev)
+        with contextlib.suppress(SystemExit, OSError, subprocess.SubprocessError, plistlib.InvalidFileException): detach(dev)
 
 
 def filled(name, mb, seed=1, folder=None):
@@ -558,7 +578,22 @@ def missing():
     return n
 
 
-TRIALS = ((copies, '%d copies equal'), (held, '%d refused without a byte written'), (broken, '%d broken copies told by their block'), (dialog, '%d by the way of authopen'),
+def cut_off():
+    """an image of a run that was cut off, its folder gone: detached by left_over; one of this run stays"""
+    check(re.match(FOLDER, D + '/'), 'Not tried: %s is not named as the folders of test gui' % D)
+    here, old = attach(filled('to.hda', 8, 12)), os.path.realpath(tempfile.mkdtemp(prefix='aosmac-drives-', dir='/private/tmp'))
+    p = filled('left.hda', 3, 2, old)
+    try: r = subprocess.run(['hdiutil', 'attach', '-nomount', '-imagekey', 'diskimage-class=CRawDiskImage', p], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    finally: shutil.rmtree(old)
+    there = lambda: [d for d, i in info().items() if i.get('image-path') == p]
+    check(r.returncode == 0 and there(), 'Not attached: %s (%s)' % (p, r.stdout.strip()))
+    check(left_over() == 1 and not there(), 'Not detached: the image of a run that was cut off (%s)' % p)
+    mine(here)
+    detach(here)
+    return 1
+
+
+TRIALS = ((cut_off, '%d of a run cut off detached'), (copies, '%d copies equal'), (held, '%d refused without a byte written'), (broken, '%d broken copies told by their block'), (dialog, '%d by the way of authopen'),
           (missing, '%d left out once'), (mounts, '%d with a mounted volume'), (ours, '%d fitted'))
 
 

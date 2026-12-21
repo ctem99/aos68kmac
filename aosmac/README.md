@@ -34,6 +34,20 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
 - Preinstalled Hard Drive: made on this computer from any volume images, with the choices of the installer (boot/docs/install.md "Installation on the host").
   Installer CD: the ISO image that installs on hard drives.
   Either file serves a BlueSCSI and qemu alike: the bytes are the same, and only a BlueSCSI reads the SCSI ID out of the name.
+- Above the tabs stand the kind of image and the Macintosh model, below them what is missing or wrong, the progress, and Build. The tabs, in the order of the work:
+
+  | Tab | Contents |
+  |---|---|
+  | Volumes | the volume images, one list for both kinds of image; the Kickstart started from |
+  | Partitions (not for an installer CD) | sizes, contents and names, the bar |
+  | Compatibility | Picasso96, the archives, the additions of each partition (for an installer CD the installer has that choice) |
+  | Kickstarts | the files for DEVS:Kickstarts |
+  | Destination | an image file or a hard drive |
+  | QEMU | Mac ROM, program, Start in QEMU |
+  | Copy | disks copied block by block |
+
+  A tab with something missing or wrong has a ! after its name, and a click on the message leads to the field that it names. Command-1 to Command-7 (Linux and
+  Windows: Alt) lead to a tab, Control-Tab and Control-Shift-Tab to the next and the previous one. What was entered stays with another tab or kind of image.
 - Macintosh model: the entries of aosmac.py MODELS. It sets the Mac ROM accepted and the qemu machine.
 - Files: each is read when it is chosen. Below its field stands what it is, or why it is not accepted, in the words of the command line. An empty
   field shows what is accepted and its default. A Kickstart is shown with its version number. For a hard drive no file is needed.
@@ -43,14 +57,14 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
   | Preinstalled Hard Drive | none | Kickstart (default: AROS ROM), Picasso96 and the archives (default: without the additions made from them), a volume image for each partition |
   | Installer CD | Kickstart, Picasso96, Additions, archives (boot/docs/install.md "Extras"), at least one volume image | none |
 
-- Installer CD, volume images: a list with a system on each. Files... adds images, Up and Down set their order, and the field Name says what the selected one is
-  called, by default its volume's name. The list shows what is read from each ("What is read from a volume" below), and below it stands what keeps one from
-  starting with the Kickstart chosen. The CD has all of them, in their order, and its installer runs on a system made from the first one that has the files it
-  needs, which the line beside Build names.
-- Preinstalled Hard Drive, partitions: any number, each with its contents, name and size in MB of 1,048,576 bytes. Contents: a volume image (Volume Image..., or
-  Add Image... for one or more further partitions), Work or Mac, both empty for data, or nothing (not formatted). What is read from the volume image and what
-  keeps it from starting is shown for the partition selected, and the volume gives the partition its name. Boot
-  marks the one that AmigaOS starts from. The proposal, the limits and the gadgets are the installer's (boot/docs/install.md "Installer", Sizes): a volume image
+- Volume images: Files... adds images to the list, Up and Down set their order. The list shows what is read from each ("What is read from a volume" below), and
+  below it stands what keeps one from starting with the Kickstart chosen. An installer CD has all of them, in their order, each called by the field Name, by
+  default as its volume; its installer runs on a system made from the first one that has the files it needs, which the line beside Build names. On a hard drive
+  an image gets a partition when it comes into the list, which goes with it.
+- Partitions: any number, each with its contents, name and size in MB of 1,048,576 bytes. Contents: a volume image of the list, another one (Volume Image..., or
+  Add Image... for one or more further partitions; they come into the list), Work or Mac, both empty for data, or nothing (not formatted). What is read from the volume image is shown for
+  the partition selected, and the volume gives the partition its name. Boot
+  marks the one that AmigaOS starts from. The proposal, the limits and the gadgets are the installer's (boot/docs/install.md "Installer", Sizes): each volume image
   with twice its files plus 100 MB, Work on the rest, all below 4 GB. New Partition, Delete Partition (the one selected, its number in bold), Use
   Entire Drive, Fit Sizes. The proposal follows the files until a partition is changed.
 - A hard drive without a volume image: with empty partitions, or with none. The Kickstart starts and boots from a floppy disk, for example an install disk's ADF on a
@@ -59,7 +73,7 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
 - Compatibility: the additions of each volume that has a startup (S/Startup-Sequence), or of all of them at once: the essential ones are always installed, the recommended ones (*) chosen at the
   start. What is on a volume already and what an addition needs of it is found in its files. The line below them says what an addition is, what it needs, and why
   one cannot be chosen.
-- DEVS:Kickstarts: files for Devs/Kickstarts (`--kickstarts` below), with what is read from each; they are the addition Kickstart Files.
+- Kickstarts: files for Devs/Kickstarts (`--kickstarts` below), with what is read from each; they are the addition Kickstart Files.
 - Destination, Image File: drawer and name. The drawer may be the mounted SD card of a BlueSCSI. SCSI ID and format change the name.
   Hard Drive: one from the list ("Hard drives" below); its own size stands in place of the size set.
 - Build: ghosted while something is not given or not accepted, with the reason beside it. The size of the image and the free space stand there before the
@@ -68,9 +82,9 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
 - Show File opens the image's drawer. Start in QEMU, with the Mac ROM and the QEMU program given, starts the image and saves the command as a script
   beside it; an installer CD gets an empty hard drive image of the size set, made beside it at the first start.
 
-### Block Copy
+### Copy
 
-The gadget Block Copy... opens a window of its own; nothing has to be built for it. Source: an image file, raw or compressed, or a disk attached to this
+The tab Copy copies disks block by block; nothing has to be built for it. Source: an image file (at first the one built last), raw or compressed, or a disk attached to this
 computer (a SCSI disk in an adapter, a card, a CD, a mounted image). Destination: an attached hard drive or a mounted image, or, from a disk, a new image file,
 whose ending says whether it is compressed. What was written is read back and compared.
 
