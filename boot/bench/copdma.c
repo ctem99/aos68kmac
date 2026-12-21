@@ -195,17 +195,105 @@ static void audio_phase(void)
 	say(b);
 }
 
+/* Copper lists and the frame's start, the marks COPER (the right list) and AUD3 (the wrong one) in INTREQ, both off in INTENA.
+ * off: with COPEN off a frame begins on a list with a move to COLOR00 and one to INTREQ at line 36; in the same frame it is
+ * written over (COPER to INTREQ, then the bits of AUD3 to COLOR00) and COPEN set: the copper reads the memory as it is then
+ * (Brian the Lion). last: a list with 300 moves to COP1LC of a list with AUD3 and one
+ * to itself behind them: the next frame begins on the last one's (Brian the Lion moves COP1LC on every line). 20 times each. */
+static void list_phase(void)
+{
+	u16 *c, *l, *bad = cop + 1600;
+	u32 i, n, oldm = 0, newm = 0, badm = 0, good = 0, v;
+	char b[200], *p;
+	c = wait_line(bad, 200); c = mv(c, 0x09C, 0x8400); *c++ = 0xFFFF; *c++ = 0xFFFE;
+	for (i = 0; i < 20; i++) {
+		CUST(0x096) = 0x0080;                                          /* COPEN off */
+		l = cop + (i & 1) * 64;                                        /* another list than the last: read at the frame's start */
+		c = wait_line(l, 36); c = mv(c, 0x180, 0); c = mv(c, 0x09C, 0); *c++ = 0xFFFF; *c++ = 0xFFFE;
+		CUSTL(0x080) = (u32)l;
+		new_frames(2);
+		while ((v = vline()) < 5 || v > 20) ;                  /* before the redraw, which reads the list as well */
+		l[2] = 0x09C; l[3] = 0x8010; l[4] = 0x180; l[5] = 0x8400;     /* the old INTREQ move's place: AUD3 for COLOR00 */
+		CUST(0x09C) = 0x0410;
+		CUST(0x096) = 0x8080;
+		while (vline() < 230) ;
+		v = CUST(0x01E);
+		if (v & 0x0400) oldm++;
+		if (v & 0x0010) newm++;
+	}
+	c = mv(cop, 0x09C, 0x8010);
+	for (n = 0; n < 300; n++) c = mvl(c, 0x080, (u32)bad);
+	c = mvl(c, 0x080, (u32)cop);
+	*c++ = 0xFFFF; *c++ = 0xFFFE;
+	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
+	new_frames(2);
+	for (i = 0; i < 20; i++) {
+		CUST(0x09C) = 0x0410;
+		new_frames(1);
+		while ((v = vline()) < 220) ;
+		v = CUST(0x01E);
+		if (v & 0x0400) badm++;
+		if (v & 0x0010) good++;
+	}
+	CUST(0x09C) = 0x0410;
+	p = str(b, "[copdma] lists: written while off: old moves "); p = dec(p, oldm); p = str(p, ", new "); p = dec(p, newm);
+	p = str(p, " of 20; last COP1LC of 301: other lists "); p = dec(p, badm); p = str(p, ", its "); p = dec(p, good);
+	p = str(p, " of 20\n"); *p = 0;
+	say(b);
+}
+
+/* The BLIT interrupt against the program behind BLTSIZE (Banshee): 200 blits of 32 KB, so that a VIA1 tick is due at the end of
+ * most, each with a flag set in the instruction after BLTSIZE; the handler, entered by exec's level 3 code (which asks INTREQR for
+ * BLIT before VERTB), counts the flag found 0 and 1. On an Amiga the blit takes 4 ms: the flag is always set. */
+static volatile u32 bl[3];                               /* the flag; found 0; found 1 */
+void bl_int(void);
+__asm__(
+"	.globl	bl_int\n"
+"bl_int: tst.l	(%a1)\n"
+"	bne.s	1f\n"
+"	addq.l	#1, 4(%a1)\n"
+"	bra.s	2f\n"
+"1:	addq.l	#1, 8(%a1)\n"
+"2:	move.w	#0x0040, 0xDFF09C\n"
+"	rts\n");
+static void lag_phase(void *exec, u16 *big)
+{
+	static struct { void *s, *p; u8 type; signed char pri; char *name; void *data; void (*code)(void); } is;
+	void *old;
+	u32 i, k, lost = 0;
+	char b[160], *p;
+	is.type = 2; is.name = 0; is.data = (void *)bl; is.code = bl_int;    /* NT_INTERRUPT */
+	old = (void *)lib(exec, -162, 6, 0, 0, &is);                        /* SetIntVector(INTB_BLIT) */
+	CUST(0x09C) = 0x0040; CUST(0x09A) = 0x8040;
+	for (i = 0; i < 200; i++) {
+		u32 n = bl[1] + bl[2];
+		bl[0] = 0;
+		CUSTL(0x040) = 0x01000000; CUSTL(0x054) = (u32)big; CUST(0x066) = 0;
+		CUST(0x058) = (u16)(256 << 6);                                  /* 64 words, 256 rows */
+		bl[0] = 1;
+		for (k = 0; k < 2000000 && bl[1] + bl[2] == n; k++) ;
+		if (bl[1] + bl[2] == n) lost++;
+	}
+	CUST(0x09A) = 0x0040;
+	lib(exec, -162, 6, 0, 0, old);
+	CUST(0x09C) = 0x0040;
+	p = str(b, "[copdma] BLIT interrupts: before the next instruction "); p = dec(p, bl[1]); p = str(p, ", behind it ");
+	p = dec(p, bl[2]); p = str(p, ", none "); p = dec(p, lost); p = str(p, " of 200\n"); *p = 0;
+	say(b);
+}
+
 __attribute__((section(".text.entry"))) int _start(void)
 {
 	void *exec = *(void **)4, *gfx, *dos, *oldview;
-	u16 intena, dmacon, copcon, *mem;
+	u16 intena, dmacon, copcon, *mem, *big;
 	u32 i;
 	gfx = open_lib(exec, "graphics.library", 39);
 	dos = open_lib(exec, "dos.library", 36);
 	if (!gfx || !dos) return 20;
 	dos_delay(dos, 5 * 50);                               /* the Workbench up first (IPrefs, LoadWB) */
-	mem = alloc_mem(exec, 2048, 0x10002);                 /* MEMF_CHIP | MEMF_CLEAR */
-	if (!mem) { close_lib(exec, dos); close_lib(exec, gfx); return 20; }
+	mem = alloc_mem(exec, 8192, 0x10002);                 /* MEMF_CHIP | MEMF_CLEAR */
+	big = alloc_mem(exec, 32768, 2);
+	if (!mem || !big) { close_lib(exec, dos); close_lib(exec, gfx); return 20; }
 	src = mem; dst = mem + 256; smp = mem + 512; cop = mem + 768;
 	for (i = 0; i < BW * BH; i++) src[i] = (u16)(0x1357 * (i + 1) + 0x2468) | 1;
 	say("[copdma] start\n");
@@ -222,6 +310,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	blit_phase("on", 0x0002, 0);
 	blit_phase("big", 0x0002, 1);
 	audio_phase();
+	list_phase();
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;    /* gb_copinit */
 	new_frames(1);
 	CUST(0x096) = 0x0001; CUST(0x0A8) = 0;                /* AUD0 off */
@@ -229,11 +318,12 @@ __attribute__((section(".text.entry"))) int _start(void)
 	CUST(0x096) = (u16)(0x02C0 & ~dmacon);
 	CUST(0x09C) = 0x00F0;
 	CUST(0x09A) = (u16)(0x8000 | (intena & 0x00F0));
+	lag_phase(exec, big);
 	exec_call(exec, -138);                                /* Permit */
 	load_view(gfx, oldview);
 	wait_tof(gfx); wait_tof(gfx);
 	gfx_call(gfx, -462);                                  /* DisownBlitter */
-	free_mem(exec, mem, 2048);
+	free_mem(exec, mem, 8192); free_mem(exec, big, 32768);
 	close_lib(exec, dos);
 	close_lib(exec, gfx);
 	say("[copdma] done\n");

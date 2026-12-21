@@ -21,7 +21,7 @@
  * INTREQ write trap at IPL 6. The VBR 0 view of $78 keeps the handler afterwards: a write of the
  * cartridge's value read from the cell changes nothing (vbr.c), and nothing runs on VBR 0 after
  * the test. ICR mask, CRB and INTENA get their values back. Then at IPL 6 (no VIA1 tick), CIA-B
- * timer B one-shot: ICR read until TB shows, then once more (gone); at IPL 7 with TB on in the
+ * timer B one-shot, masked: ICR read until TB shows (bit 7 clear, EXTER not raised), then once more (gone); at IPL 7 with TB on in the
  * ICR mask: INTREQR read until EXTER shows (vecs.c cia_live: the CIA timers count on reads at IPL
  * 6-7). Then at IPL 7, CIA-B timer B one-shot from $6000, 52 ms without a CIA read (a loop timed
  * against TB first), then TBHI read until it is below $30: the counts of a gap reach the timers in
@@ -172,6 +172,7 @@ __asm__(
 "	move.b	#0x40, 0xBFD600\n"			/* TB latch $0040 */
 "	move.b	#0x00, 0xBFD700\n"
 "	tst.b	0xBFDD00\n"
+"	move.w	#0x2000, 0xDFF09C\n"			/* INTREQ: EXTER off */
 "	move.b	#0x19, 0xBFDF00\n"			/* one-shot, load, start */
 "	move.l	#200000, %d1\n"
 "15:	move.b	0xBFDD00, %d5\n"
@@ -181,7 +182,16 @@ __asm__(
 "	bne.s	15b\n"
 "	moveq	#0, %d5\n"
 "	bra.s	17f\n"
-"16:	moveq	#1, %d5\n"				/* TB seen */
+"16:	lea	cl_res(%pc), %a0\n"			/* TB is masked: no ICR bit 7 (1), no EXTER (2) */
+"	moveq	#0, %d1\n"
+"	btst	#7, %d5\n"
+"	beq.s	30f\n"
+"	moveq	#1, %d1\n"
+"30:	btst	#5, 0xDFF01E\n"
+"	beq.s	31f\n"
+"	addq.l	#2, %d1\n"
+"31:	move.b	%d1, 3(%a0)\n"
+"	moveq	#1, %d5\n"				/* TB seen */
 "	move.b	0xBFDD00, %d1\n"
 "	btst	#1, %d1\n"
 "	beq.s	17f\n"
@@ -767,6 +777,11 @@ int _start(void)
 		static char cl[] = "[traptest] CIA-B TB at IPL 6: seen ?, cleared by a read ?; INTREQR EXTER at IPL 7: ?\n";
 		cl[35] = cl_res[0] & 1 ? 'y' : 'n'; cl[56] = cl_res[0] == 1 ? 'y' : 'n'; cl[83] = cl_res[1] ? 'y' : 'n';
 		say(cl);
+	}
+	{
+		static char cm[] = "[traptest] CIA-B TB masked: ICR bit 7 ?, EXTER ?\n";
+		cm[38] = cl_res[3] & 1 ? 'y' : 'n'; cm[47] = cl_res[3] & 2 ? 'y' : 'n';
+		say(cm);
 	}
 	{
 		static char cg[] = "[traptest] CIA-B TB one-shot polled after 52 ms without a read: window seen ?\n";

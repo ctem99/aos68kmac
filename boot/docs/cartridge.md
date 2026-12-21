@@ -226,11 +226,35 @@ table", at address 0 as on a 68000.
     2, Lemmings, Xenon 2; 2026-12-21) only Battle Squadron changes a colour inside the window in a way that shows.
   The beam's place comes from the copper's cycles beside the bitplane fetches (cop_at, cop_ix), measured in WinUAE 6.1.0;
   bench/sprtest phase 5 checks it. All other registers have one value a line.
+- What eight AGA games needed (2026-12-21; analysis/whdload-rounds.md, games 28-35; each in cart/vecs.c or cart/sprite.c
+  at the comment that names the game):
+  - A line's bitplane fetch loads the shifters on the grid of its fetch width (64 pixels with FMODE 3, from colour clock
+    $18), not at DDFSTRT: a start off the grid shows the pixels at the next place of the scroll value (Banshee's 256
+    pixels from DDFSTRT $48). Test ham phase 6.
+  - The display registers keep what the list wrote last until the CPU writes them, so a list that sets its display up
+    below the picture has it at the top of the next frame (Slam Tilt's intro); not BPLCON3 nor BPLCON0's ERSY and LACE,
+    and nothing from a list read with the copper's DMA off, which need not be one (Agony, Zool 2). Tests ham phase 7, whdload.
+    The values at the top of a register that the list moves before the first line with bitplanes are left out of the redraw
+    signatures (vecs.c EARLY_BIT, TOPREG): counted, each new list was two full redraws (test speed, the full frame values). The
+    registers themselves are kept all the same: not kept, Banshee's score panel had wrong colours.
+  - FMODE's sprite width and SSCAN2 hold from the line of the copper's move on, not for the frame (XTreme Racing, Brian the
+    Lion: 64 pixel sprites over a panel with 16). A sprite pointer moved behind its sprite's slots of the line (SPR_LATE)
+    counts for the next line (Brian the Lion). Test sprites phase 4.
+  - Sprites in the border: BPLCON3 BRDSPRT with BPLCON0 ECSENA and without BRDRBLNK shows them left and right of the window
+    on lines that fetch (bs_fetch, bs_edge; the rule: WinUAE drawing.cpp bordersprite). Banshee's score panel. Not
+    modelled: above and below the window and on lines without bitplanes. Such a line is not reused by scrolling. Test
+    sprites phase 4.
+  - A copper list is read again when the copper's DMA comes on, before a move of it is carried out: while the DMA is off
+    its memory need not hold one (Brian the Lion unpacks its next part over it; ci_off). Only the list's last MOVE to
+    COP1LC and to COP2LC is kept (it moves COP1LC on every line). Test copdma.
 - WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"), the
   "blitter finished" bit counts as met. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
   line bits only, and a SKIP over its COPJMP2 that ends it. Test windows, "copper loop".
 - DDFSTOP (cart/vecs.c ddf_stop): bits 7-1 count; one below DDFSTRT or past $D8 is not met, and the fetch ends at the hard stop
   $D8, unless VARBEAMEN or HARDDIS (BEAMCON0) or super-hires switches it off. Aladdin writes $0100.
+- DDFSTRT (ddf_start) on ECS and AGA sets a flag that a DDFSTOP met on the line clears. One past the line's end ($E4 on) is never met:
+  the flag stands, and each line's fetch starts at the hard start $18. Super Street Fighter II (DDFSTRT $30, DDFSTOP $F0) scrolls
+  0-63 pixels on it; its chip RAM and list shown by WinUAE 6.1.0 at scrolls 1, 23 and 49 have the picture in place. Test ham phase 8.
 - Shadow of the Beast's energy display is not cut by the port: its sprites start in line $2C (the heart) and $2D (the 12 and
   the flasks), the first lines of the display (chip RAM dump in play, 2026-12-21). WinUAE shows no sprite on a line before
   BPL1DAT is written there (drawing.cpp hstart_new, bpl1dat_enable_sprites), so lines above $2C would not show.
@@ -342,8 +366,8 @@ table", at address 0 as on a 68000.
   turns the reuse off (HWProbe SPEED measures both).
 - Rows of a line (cart/vecs.c vecs_render, the row mapping): a non-interlaced frame's lines are as high as the
   normal display's lines, which fill the Mac screen's height (PAL lines $2C-$12B, 256 on 480 rows; NTSC $2C-$F3, 200;
-  HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); a window that reaches outside that range
-  widens it to the window's lines. A shorter window is a band at its own lines, the rest of the screen the border
+  HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); lines with bitplanes outside that
+  range widen it (Monkey Island's window is open on lines $05-$13F, its planes on lines $2C-$F3 alone: the normal height). A shorter window is a band at its own lines, the rest of the screen the border
   colour, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
   lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN: a programmed frame) the window is
   drawn 1:1 and centred when its lines fit the Mac screen's rows (Multiscan's 480 lines on 480 rows; 400 lines on 480:
@@ -442,6 +466,15 @@ table", at address 0 as on a 68000.
   IPL 6 or 7 also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would
   (vecs.c cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that
   polls a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5.
+- The BLIT interrupt (cart/vecs.c irq_due, BLIT_LAG): a blit is done inside the write of BLTSIZE, its interrupt comes a
+  display line of the program's own running time later, as on an Amiga the instructions after BLTSIZE run before the blit
+  ends. Banshee sets the count its level 3 handler goes by in the instruction after BLTSIZE and waited for ever. Until
+  then INTREQR shows no BLIT (chip.c ir_show). Tests traps, copdma.
+- The CIAs' ICR shows every flag, bit 7 and the interrupt line only one the mask enables (vecs.c icr_out): XTreme Racing
+  ends its music by taking timer A out of CIA-B's mask while the timer runs on. Test traps.
+- Vectors no 68040 takes on a Mac (16-23, 64-255) and the FPU's (48-63) are zero in a program's page 0 once WHDLoad has
+  put its own handler into all of them (vbr.c vbr_res_clear), as they are when WHDLoad moves the VBR: Brian the Lion's
+  loader keeps its table there.
 - Turrican 3's WHDLoad requester "Line 1111 Emulator at $4" is the game's own race: its main loop
   tests the per-frame routine pointer at $7BE2 ($AEA tst.l), loads it again two instructions later
   ($AF4 movea.l, $AF8 jsr (a0)), and its level 6 handler can change the intro state in between
@@ -626,7 +659,8 @@ Line-A forms above), so a call of the routine lands in the extension instead of 
   the planes.
 - What the planes do not get: a program that draws into the planes after the routine (a status panel over the
   view), reads them back, or blits from them gets what the planes held before. Such a program is not for this
-  shortcut. A line that starts left of a record's first byte (a view inside a wider screen) takes the copy's row for
+  shortcut. Nor does a change of the program's own to another routine reach the screen while the last copies' planes are
+  shown (Alien Breed 3D II's keys F6 and F10). A line that starts left of a record's first byte (a view inside a wider screen) takes the copy's row for
   the pixels from that byte on and converts the planes on either side.
 - A table with a context (cbase, diag.h DX_C2P_PC: the entry's address, else a register) reads the call's values
   from the program's memory at the call: the chunky buffer, the width, rows and plane offset of this copy (at most
