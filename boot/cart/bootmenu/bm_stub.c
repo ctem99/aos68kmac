@@ -55,6 +55,7 @@ extern int vecs_ram_addr(ULONG a);
 extern int scsi_diag(int id, const UBYTE *cdb, int clen, UBYTE *buf, ULONG len, UBYTE *st);
 extern int  scsi_file_unit(int id, const unsigned int *runs, unsigned int nruns, unsigned int blocks, int wprot);   /* scsi.c */
 extern UBYTE diag_area[];                    /* cart.S */
+extern void goaway(void);                    /* cart.S */
 static ULONG *load(int index, ULONG *size, const char **why);
 
 static const char title[] = "Amiga Early Startup Control";    /* bootmenu.c MSG_MAIN_TITLE */
@@ -132,6 +133,7 @@ static const struct bm_calls calls = {
 	&fdf_parts, fdf_rd, fdf_ffs_part, fdf_hfs_part, fdf_hfs_sector, fdf_done,
 	fd_insert_from, fd_set_place,
 	scsi_file_unit, diag_area, (unsigned int *(*)(int, unsigned int *, const char **))load,
+	goaway,
 };
 
 static ULONG sum(const ULONG *l, ULONG n)
@@ -143,7 +145,7 @@ ULONG s = 0;
 	return s;
 }
 
-static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs" };
+static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick" };
 /* module index of the module table (bm_calls.h), relocated into allocated memory: its entry, or 0 and *why */
 static ULONG *load(int index, ULONG *size, const char **why)
 {
@@ -245,7 +247,8 @@ int          held = !(*(volatile UBYTE *)0xBFE001 & (1 << 6)), key = 0;
 }
 
 /* From the RomTag "trackdisk images" (floppy/fd_tag.S; after macscsi.device, before the strap): the drives module
- * (drives/drives.c) attaches the disk image files and the system folder of the drives record (drives.h).
+ * (drives/drives.c) attaches the disk image files and the system folder of the drives record (drives.h) and has its
+ * Kickstart file started (kickfile/).
  * It is loaded at the first cold start after a Mac startup, when the record is still to be read from
  * the boot disk, and afterwards only while the record names something. */
 ULONG dv_stub_init(void)

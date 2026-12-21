@@ -60,6 +60,7 @@
 #include "../../caps.h"
 #include "../../autocfg.h"
 #include "../../drives.h"
+#include "../../kickfile/kickfile.h"
 #include "../../drives/hfscat.h"
 typedef unsigned int u32;
 #include "../../memmap.h"
@@ -470,6 +471,15 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_PROF_NONAME        "Not saved: profile (no name)"
 #define MSG_PROF_IOERR         "Not written: profile (disk error)"
 #define MSG_OPTIMAL            "Optimal Settings"
+#define MSG_KF                 "Kickstart Options..."
+#define MSG_KF_TITLE           "Kickstart Options"
+#define MSG_KF_LIST            "Kickstart                       Version               "
+#define MSG_KF_BUILTIN         "Built-In"
+#define MSG_KF_INFO            "(Built-In or a file of Devs/Kickstarts on the AmigaDOS boot partition)"
+#define MSG_KF_NOLIST          "Not listed: Kickstart files"
+#define MSG_KF_NOTFOUND        "Not found: %s"
+#define MSG_KF_NOTUSABLE       "Not usable: %s"
+#define MSG_KF_WHY             "(%s)"
 
 
 /*****************************************************************************/
@@ -561,6 +571,11 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define HW_PAULA_ID           110     /* Hardware Options: Paula */
 #define HW_UPDATES_ID         111     /* Hardware Options: Display Updates */
 #define HW_AGNUS_ID           112     /* Hardware Options: Agnus */
+#define KF_USE_ID             190     /* Kickstart Options; Use, Save, Cancel: consecutive (OurButtons) */
+#define KF_SAVE_ID            191
+#define KF_CANCEL_ID          192
+#define KF_LIST_ID            193
+#define MAIN_KF_ID            194
 #define SER_MIDICLK_ID        160     /* Serial Options: MIDI Clock, Paula Serial (160-169) */
 #define SER_PAULA_ID          161
 #define SER_LINK_ID           162     /* Serial Options: Wi-Fi Link Peer (string) */
@@ -1054,7 +1069,8 @@ struct NewGadget ng;
     gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
 
     /* two columns (aosmac68k): Kickstart's entries and the diagnostics on the left, the port's
-     * settings pages on the right; Optimal Settings below. Both columns use the rows 56, 73, 90, 107 and 124. */
+     * settings pages on the right; Optimal Settings and the Kickstart below. Both columns use the rows 56, 73, 90, 107,
+     * 124 and 146. */
     ng.ng_LeftEdge   = 40;
     ng.ng_TopEdge    = 56;
     ng.ng_Width      = 270;
@@ -1113,8 +1129,12 @@ struct NewGadget ng;
     ng.ng_GadgetID   = MAIN_CPU_ID;
     gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
 
-    ng.ng_LeftEdge   = 185;
     ng.ng_TopEdge    = 146;
+    ng.ng_GadgetText = MSG_KF;
+    ng.ng_GadgetID   = MAIN_KF_ID;
+    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+
+    ng.ng_LeftEdge   = 40;
     ng.ng_GadgetText = MSG_OPTIMAL;
     ng.ng_GadgetID   = MAIN_OPTIMAL_ID;
     gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
@@ -2540,7 +2560,7 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
     }
     fdKept = FALSE;
     ng.ng_Width = 87;
-    PutText(gd,MSG_FD_INFO,0,153,WIDTH,1);
+    PutText(gd,MSG_FD_INFO,0,156,WIDTH,1);
     DrawBevelBox(&screen->RastPort,8,52,624,84,
                                     GT_VisualInfo,  visualInfo,
                                     GTBB_Recessed,  TRUE,
@@ -4085,6 +4105,159 @@ ULONG *b, n = profSel;
     LOGF("[bootmenu] profile %ld in use\n",n);
 }
 
+/* aosmac68k: Kickstart Options (docs/bootmenu.md "Kickstart files"): the built-in Kickstart or a file of Devs/Kickstarts
+ * on the AmigaDOS boot partition. The list, the check of a file when it is selected and the change to it are the
+ * Kickstart file module's (kickfile/kickfile.c), loaded when it is first needed; the choice is part of the drives record
+ * (drives.h), so Use, Save and the profiles hold it with the rest. */
+#define KF_MAX 64
+static int        (*kfMod)(const struct bm_calls *t, struct kf_req *rq);
+static struct kf_file kfFiles[KF_MAX];
+static struct Node    kfNodes[KF_MAX + 1];
+static char           kfText[KF_MAX + 1][56];
+static struct List    kfList;
+static LONG           kfN, kfSel;           /* files; the entry selected: 0 the built-in one, -1 none (the choice stays) */
+
+static int KfCall(int op, const char *name, struct kf_req *rq)
+{
+unsigned int size;
+const char  *why;
+
+    rq->op   = op;
+    rq->name = name;
+    rq->list = kfFiles;
+    rq->max  = KF_MAX;
+    if (!kfMod && !(kfMod = (APTR)bmc->mod_load(BMOD_KICK,&size,&why)))
+    {
+        strcpy(rq->why,why);
+        return -1;
+    }
+    return kfMod(bmc,rq);
+}
+
+/* the end of the menu: the Kickstart chosen put in place when it is not the one that runs (this does not return), else
+ * a ColdReboot, as after a refusal, which the start then shows (drives/drives.c Kickstart) */
+static VOID Restart(VOID)
+{
+struct GlobalData  global;
+struct GlobalData *gd = &global;
+struct kf_state   *st = KFSTATE;
+const char        *name = kf_choice(DrvRecord());
+struct kf_req      rq;
+
+    SysBase = (*((struct ExecBase **) 4));
+    if (!kf_same(name,st->magic == KF_MAGIC ? st->loaded : ""))
+        KfCall(KF_START,name,&rq);
+    ColdReboot();
+}
+
+static VOID KfMessage(struct GlobalData *gd, STRPTR fmt, const char *name, const char *why)
+{
+static const char blank[] = "                                                            ";
+char t[80];
+
+    PutText(gd,(STRPTR)blank,0,145,WIDTH,1);
+    PutText(gd,(STRPTR)blank,0,156,WIDTH,1);
+    if (!fmt)
+        return;
+    sprintf(t,fmt,(ULONG)name);
+    PutText(gd,t,0,145,WIDTH,1);
+    LOGF("[bootmenu] %s\n",(ULONG)t);
+    if (why)
+    {
+        sprintf(t,MSG_KF_WHY,(ULONG)why);
+        PutText(gd,t,0,156,WIDTH,1);
+        LOGF("[bootmenu] %s\n",(ULONG)t);
+    }
+}
+
+static VOID KfEntry(struct GlobalData *gd, LONG i, const char *name, ULONG ver, ULONG rev, BOOL use)
+{
+char v[24];
+
+    v[0] = 0;
+    if (ver != 0xFFFF)
+        sprintf(v,"%ld.%ld",ver,rev);
+    sprintf(kfText[i],"%-31s %s%s",(ULONG)name,(ULONG)v,(ULONG)(use ? MSG_PROF_MARKUSE : ""));
+    kfNodes[i].ln_Name = kfText[i];
+    AddTail(&kfList,&kfNodes[i]);
+}
+
+static VOID KfPage(struct GlobalData *gd)
+{
+struct NewGadget  ng;
+struct kf_state  *st = KFSTATE;
+const char       *name = kf_choice(DrvRecord()), *run = st->magic == KF_MAGIC ? st->loaded : "";
+volatile UWORD   *ks = (volatile UWORD *)0x00F80000;
+struct kf_req     rq;
+LONG              i;
+
+    kfN   = KfCall(KF_LIST,"",&rq);
+    kfSel = name[0] ? -1 : 0;
+    NewList(&kfList);
+    KfEntry(gd,0,MSG_KF_BUILTIN,run[0] ? st->ver : ks[6],run[0] ? st->rev : ks[7],!run[0]);
+    for (i = 0; i < kfN; i++)
+    {
+        KfEntry(gd,i + 1,kfFiles[i].name,kfFiles[i].ver,kfFiles[i].rev,run[0] && kf_same(run,kfFiles[i].name));
+        if (kf_same(name,kfFiles[i].name))
+            kfSel = i + 1;
+    }
+    LOGF("[bootmenu] Kickstart files: %ld\n",kfN);
+    PreparePage(gd,&ng,MSG_KF_TITLE);
+    OurButtons(gd,&ng,KF_USE_ID);
+
+    ng.ng_LeftEdge   = 100;
+    ng.ng_TopEdge    = 44;
+    ng.ng_Width      = 440;
+    ng.ng_Height     = 92;
+    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
+    ng.ng_GadgetText = MSG_KF_LIST;
+    ng.ng_GadgetID   = KF_LIST_ID;
+    gd->gd_LastAdded = BMCreateGadget(gd,LISTVIEW_KIND,
+                                      GTLV_Labels,       &kfList,
+                                      GTLV_ShowSelected, NULL,
+                                      GTLV_Selected,     kfSel < 0 ? ~0 : kfSel,
+                                      TAG_DONE);
+    PutText(gd,MSG_KF_INFO,0,168,WIDTH,1);
+    CompletePage(gd);
+    if (kfN < 0)
+        KfMessage(gd,MSG_KF_NOLIST,"",rq.why);
+    else if (kfSel < 0)
+        KfMessage(gd,MSG_KF_NOTFOUND,name,NULL);
+}
+
+/* an entry of the list: a file is read and checked at once */
+static VOID KfSelect(struct GlobalData *gd, UWORD i)
+{
+struct kf_req rq;
+
+    if (i > kfN)
+        return;
+    kfSel = i;
+    KfMessage(gd,NULL,NULL,NULL);
+    if (i && KfCall(KF_CHECK,kfFiles[i - 1].name,&rq))
+        KfMessage(gd,MSG_KF_NOTUSABLE,kfFiles[i - 1].name,rq.why);
+}
+
+static VOID KfUse(struct GlobalData *gd)
+{
+struct drv_rec *r = DrvRecord();
+
+    if (kfSel >= 0)
+    {
+        memset(r->kick,0,sizeof(r->kick));
+        r->flags &= ~DRVF_KICK;
+        if (kfSel)
+        {
+            r->flags |= DRVF_KICK;
+            strcpy(r->kick,kfFiles[kfSel - 1].name);
+        }
+        r->sum = drv_sum(r);
+    }
+    LOGF("[bootmenu] Kickstart: %s\n",(ULONG)(kf_choice(r)[0] ? r->kick : MSG_KF_BUILTIN));
+}
+
+/*****************************************************************************/
+
 /* a number key n held at startup (stage 2 or the stub: HWX[5]): profile n in effect, then
  * ColdReboot, which applies it as Boot after Use does; an empty slot starts as usual */
 static VOID ProfileKey(ULONG n)
@@ -4101,7 +4274,7 @@ ULONG             *b;
     {
         ProfileApply(b,n);
         LOGF("[bootmenu] profile %ld: %s (number key), ColdReboot\n",n,(UBYTE *)b + PROF_NAME);
-        ColdReboot();
+        Restart();
     }
     LOGF("[bootmenu] Not found: profile %ld (empty slot)\n",n);
     FreeMem(b,512);
@@ -4185,6 +4358,21 @@ STRPTR               state;
 
                     case CPU_USE_ID      : CpuUse(gd);
                     case CPU_CANCEL_ID   : MainPage(gd);
+                                           break;
+
+                    case MAIN_KF_ID      : KfPage(gd);
+                                           break;
+
+                    case KF_LIST_ID      : KfSelect(gd,icode);
+                                           break;
+
+                    case KF_SAVE_ID      : KfUse(gd);
+                                           SaveSettings(gd);
+                                           MainPage(gd);
+                                           break;
+
+                    case KF_USE_ID       : KfUse(gd);
+                    case KF_CANCEL_ID    : MainPage(gd);
                                            break;
 
                     case MAIN_JOY_ID     : JoyPage(gd);
@@ -4693,7 +4881,7 @@ struct BMConfig          *config;
 
         MainPage(gd);
         EventLoop(gd,FALSE);
-        ColdReboot();
+        Restart();
     }
 #if 0
     else if (!((1<<8) & reg))     /* check middle button */
