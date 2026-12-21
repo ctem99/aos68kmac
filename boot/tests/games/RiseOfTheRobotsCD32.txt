@@ -1,0 +1,19 @@
+title Rise of the Robots CD32 (Mirage 1994)
+batch 5
+package R/RiseOfTheRobots_v1.3_CD32.lha
+slave RiseOfTheRobotsCD32/RiseOfTheRobotsCD32.slave
+kickstart kick40068.A1200
+quit kp_multiply
+---
+until 60 colours 100                                   # after the credits
+wait 2
+mark title 60
+until 400 colours 130 : joy fire 300                   # a scene each, the menu (1 PLAYER, MISSION BRIEFING), then the fight
+wait 9
+mark play 130
+joy right 2000
+moved walked 3
+repeat 4 joy fire 300
+joy left 1000
+moved fought 3
+measure play 10
