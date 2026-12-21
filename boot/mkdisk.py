@@ -344,12 +344,8 @@ OPTIONS = {WORK: '--work', MAC: '--mac', NONE: '--unformatted'}      # the conte
 # ---- the drive
 def mac_part(build, ks):
     """(bytes of the Mac part, MB before the first partition) from the Kickstart file ks, None: the AROS ROM"""
-    with tempfile.TemporaryDirectory(prefix='mkdisk-') as d:
-        if ks is None:
-            ks = os.path.join(d, 'ks')
-            with open(ks, 'wb') as f: f.write(A.kickstart(None)[0])
-        try: img, lay = CD.mac_part(build, CD.boot_parts(build, ks))
-        except OSError as e: raise Refused('Not read: %s (compiled part: %s)' % (e.filename, e.strerror))
+    try: img, lay = CD.mac_part(build, CD.boot_parts(build, A.kickstart(ks)[0]))
+    except OSError as e: raise Refused('Not read: %s (compiled part: %s)' % (e.filename, e.strerror))
     return img, -(-len(img) // (MB * layout.B))
 
 

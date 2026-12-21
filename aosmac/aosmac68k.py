@@ -66,7 +66,7 @@ TEXT = {
     'replace': 'Replace', 'end': 'End Build', 'endcopy': 'End Copy', 'cancel': 'Cancel', 'about': 'About %s', 'quit': 'Quit', 'copy': 'Copy',
     # what a field takes, as long as it is empty
     'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'aros': 'AROS ROM', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports and Disk Image Files',
-    'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image, 512 KB', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
+    'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
     'takes.volumes': 'Accepted: volume images (FFS or OFS)', 'plan.own': "\nInstaller's own system: from %s",
     'takes.kickstarts': 'Accepted: Kickstart images, .RTB files, rom.key, drawers and LhA archives of them', 'takes.image': 'disk image, raw or compressed (.gz, .zip, .xz)',
     'p96.is': 'Picasso96 2.0, %d files',
@@ -1532,9 +1532,8 @@ class Window:
     def kickstart_version(self):
         """(version, revision) of the Kickstart chosen, without one of the AROS ROM; None when it cannot be read"""
         s = self.slots['kickstart']
-        try:
-            with open(s.value() if s.value() else os.path.join(A.AROS_DIR, 'aros-rom.bin'), 'rb') as f: return kickstarts.version(f.read(16)) if s.state in ('ok', 'empty') else None
-        except (OSError, struct.error): return None
+        try: return kickstarts.version(A.kickstart(s.value() or None)[0]) if s.state in ('ok', 'empty') else None
+        except hosttool.Refused: return None
 
     def choose_model(self, key):
         """the model decides the Mac ROM accepted, the qemu machine and --mac"""

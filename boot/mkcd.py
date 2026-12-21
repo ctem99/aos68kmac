@@ -304,7 +304,7 @@ def scan_own(out, layout, work):
 
 
 def boot_parts(build, ks):
-    """the boot pieces of the release build directory build and the Kickstart ROM file ks, as mkimage.build_image takes
+    """the boot pieces of the release build directory build and the Kickstart ks (its data, or a ROM file: kickstarts.base), as mkimage.build_image takes
     them: (stage 1, stage 2, cartridge, ROM, stage 1's allocation, menu module, hardware test, other modules), the
     fonts of stage 2 and the hardware test filled from the ROM"""
     rd = MK.rd
@@ -315,7 +315,7 @@ def boot_parts(build, ks):
     hwp = os.path.join(build, 'hwtest', 'hwtest.img')
     hw = rd(hwp) if os.path.exists(hwp) else b''
     alloc = int(open(os.path.join(build, 'alloc.txt')).read().strip(), 0)
-    ksd = rd(ks)
+    ksd = ks if isinstance(ks, bytes) else kickstarts.base(ks)[0]
     s2, hw = MK.rom_parts(s2, hw, ksd)
     return s1, s2, cart, ksd, alloc, menu, hw, mods
 
@@ -367,7 +367,7 @@ def build_cd(out, build, ks, systems, work, installer=None, autorun=None, kicks=
     macboot = leave_out(*mac_part(build, boot))
 
     # systems, full size first, then repacked
-    own = installer_base(systems, kickstarts.version(MK.rd(ks)))[0]
+    own = installer_base(systems, kickstarts.version(boot[3]))[0]
     for i, s in enumerate(systems):
         print('%s: %s' % (s.title, s), flush=True)
         clone(s.path, os.path.join(work, 'system%d.hdf' % (i + 1)))
@@ -525,7 +525,7 @@ def command():
     out = target(a.out)
     hosttool.not_an_input(out, [a.ks, a.p96] + [p for p, _ in given] + a.kickstarts)
     ks = kickstart(a.ks)
-    version = kickstarts.version(hosttool.read(a.ks, 'Kickstart'))
+    version = kickstarts.version(kickstarts.base(a.ks)[0])
     on = systems(given)
     if len(on) + 5 > MAP_MAX: raise Refused('Not accepted: %d volume images (the CD has room for %d)' % (len(on), MAP_MAX - 5))
     for s in on:

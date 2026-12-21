@@ -148,8 +148,10 @@ the test volume, the Picasso96 drawer), checks it against its own drawer image a
 
 ## Inputs
 
-- `--kickstart`: a Kickstart of 512 KB that the cartridge has write tables for (boot/tests/kssites.py TABLES, by sha256). Another one is refused with
-  that reason and the version found in the file. Without it the image boots the AROS ROM of boot/rom/aros (its licence in LICENSE and NOTICE.md there).
+- `--kickstart`: a Kickstart image, decided by what is in the file, with the rules for a file of Devs/Kickstarts (boot/docs/bootmenu.md "Kickstart
+  files": sizes, swapped bytes, encrypted with the rom.key in the same drawer, what is refused and why), and never by its release. One that the
+  cartridge has no write tables for (boot/tests/kssites.py) is adapted in the same way (boot/kickstarts.py adapted) and noted: it is slower, since all its
+  writes to the chips go through the MMU. What came up and what did not: analysis/kickstart-compare.md section 10. Without it the image boots the AROS ROM of boot/rom/aros (its licence in LICENSE and NOTICE.md there).
 - `--hdf`: an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block) with any system ("What is read from a volume" below). It is read, never written: the image gets a copy. Without it the hard drive has no Workbench partition: with
   `--size` or `--work` the empty partition Work, else none; the Kickstart boots from a floppy disk (boot/docs/floppy.md "Disks at startup").
 - `--size`, `--workbench`, `--work`: MB of the hard drive, of the Workbench partition and of the empty partition Work. With one of them the volume

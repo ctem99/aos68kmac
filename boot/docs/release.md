@@ -35,7 +35,7 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
                                       [--size <MB>] [--workbench <MB>] [--work <MB>] [--kickstarts <file>...]
                                       [--mac-rom <rom>] [--to <image or drawer>] [--mac q800]
 
-- --kickstart: a ROM that the cartridge has write tables for, by its sha256 (kickstarts.py base; tests/kssites.py TABLES); without it the
+- --kickstart: a Kickstart image, taken or refused by what is in it (kickstarts.py base; ../aosmac/README.md "Inputs"); without it the
   AROS ROM of rom/aros (aros-rom.bin and aros-ext.bin, their LICENSE and NOTICE.md beside them).
 - --hdf: an FFS or OFS volume image (DOS\0 to DOS\7; a Rigid Disk Block image is refused) with any system: volumes.py looks at it,
   and what the port adds is fitted to what is there (../aosmac/README.md "What is read from a volume"). It is copied, never written.

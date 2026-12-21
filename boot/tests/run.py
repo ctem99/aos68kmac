@@ -746,11 +746,11 @@ def t_menu(args, d):
 
 
 def kick_dump(sha):
-    """a ROM of tests/pins.py KS_ROMS by its sha256: cart/ks.rom, else a file of the ROM collection"""
+    """a ROM by its sha256: cart/ks.rom, else a file of the ROM collection"""
     for p in [os.path.join(BOOT, 'cart', 'ks.rom')] + [os.path.join(r, n) for r, _, fs in os.walk(KICK_DUMPS) for n in sorted(fs)]:
         if os.path.getsize(p) == 0x80000 and PIN.sha256(p) == sha:
             with open(p, 'rb') as f: return f.read()
-    raise Fail('Not found: %s (sha256 %s) in %s' % (PIN.KS_ROMS[sha][0], sha[:12], KICK_DUMPS))
+    raise Fail('Not found: %s (sha256 %s) in %s' % (PIN.KS_ROMS.get(sha, ('a Kickstart',))[0], sha[:12], KICK_DUMPS))
 
 
 def kick_sum(rom):
@@ -789,7 +789,7 @@ def t_kickfile(args, d):
     here = PIN.sha256(os.path.join(BOOT, 'cart', 'ks.rom'))
     others = [k for k in PIN.KS_ROMS if k != here]
     roms = {k: kick_dump(k) for k in others}
-    names = {k: kickstarts.KNOWN[k][3] for k in others}
+    names = {k: kickstarts.KNOWN[k][2] for k in others}
     plain, crypt = others
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'reboot'), 'c/reboot')], ['reboot 2'])
     os.makedirs(os.path.join(d, 'quiet'))
@@ -4334,13 +4334,47 @@ def aosmac_any(d, ks, wb31, base):
     return len(notes)
 
 
+NO_TABLES = '293beea59d7de4caab3e07223d66e844ad5268eb06a04f405b523a0a1543d64c'     # a Kickstart of the ROM collection without write tables (tests/kssites.py)
+
+
+def aosmac_kick(d, ks, wb31):
+    """what the tool takes as a Kickstart: cart/ks.rom with its bytes swapped, at the end of a larger file, and encrypted with a rom.key beside it, each
+    the same image as the plain file; refused, each with its reason: damaged, linked for another address, without a start of an extension, encrypted
+    without a key; and one that the cartridge has no write tables for: noted, and it boots to its Workbench"""
+    import kickstarts
+    with open(ks, 'rb') as f: rom = f.read()
+    at = os.path.join(d, 'kick'); os.makedirs(os.path.join(at, 'key'), exist_ok=True)
+    def put(name, data):
+        with open(os.path.join(at, name), 'wb') as f: f.write(data)
+        return os.path.join(at, name)
+    key = random.Random(1).randbytes(2069)
+    crypt = b'AMIROMTYPE1' + bytes(a ^ b for a, b in zip(rom, key * 254))
+    put('key/rom.key', key)
+    for name, data in (('swapped', kickstarts.swapped(rom)), ('behind', bytes(0x80000) + rom), ('key/crypted', crypt)):
+        got = kickstarts.base(put(name, data))
+        check(got == (rom, kickstarts.base(ks)[1]), 'Not taken as the plain file: the Kickstart %s (%s)' % (name, got[1]))
+    broken, linked, bare = bytearray(rom), bytearray(rom), bytearray(rom)
+    broken[0x40000] ^= 0x10
+    struct.pack_into('>I', linked, 4, 0x002000D2)
+    bare[:0x440] = bare[:0x440].replace(bytes.fromhex('43f900f00000'), bytes.fromhex('43f900f00002'))
+    for name, data, why in (('broken', bytes(broken), 'damaged: its checksum is wrong'), ('linked', kick_sum(linked), 'linked for $002000D2'),
+                            ('bare', kick_sum(bare), 'starts no extension at $F00000'), ('crypted', crypt, 'without a rom.key')):
+        rc, text = aosmac(d, ['--kickstart', put(name, data), '--hdf', wb31, '--to', d])
+        check(rc == 1 and text.startswith('Not accepted: ') and why in text, 'Not refused: a Kickstart, %s (exit %d: %s)' % (name, rc, text.strip()[-200:]))
+    img, text = aosmac_image(d, 'kick-other', ['--kickstart', put('other', kick_dump(NO_TABLES)), '--hdf', wb31])
+    check(kickstarts.FAST in text, 'Not noted: a Kickstart without write tables (%s)' % text[-400:])
+    sd = os.path.join(d, 'kick-other')
+    with Q.Qemu('aosmac-kick', sd, scsi(0, img)) as q: wait_text(q, sd, sh([XDF, wb31, 'list']).split()[0], 240, text_on)
+    os.remove(img); shutil.rmtree(at)
+
+
 def t_aosmac(args, d):
     """the image tool (aosmac/aosmac.py) from the source on the RELEASE=1 parts: the reference Kickstart, the test
     volume without Picasso96 (wb31.hdf beside --hdf) and Picasso96 2.0 as its drawer, as an LhA archive made by LHa
     for UNIX, and again as the drawer with only /usr/bin:/bin on PATH and XDFTOOL, ICONTOOL naming missing files:
     the three images equal by imgcmp.py; the AROS ROM image (no --kickstart, no --p96); the messages of a wrong
     ROM, a file that is no AmigaDOS volume, a Picasso96 drawer without rtg.library and Picasso96 without a volume; hard drives without --hdf, with no
-    partition and with Work alone; volumes that no code knows (aosmac_any); no 4 KB block of the AROS ROM
+    partition and with Work alone; volumes that no code knows (aosmac_any); Kickstarts by their content (aosmac_kick); no 4 KB block of the AROS ROM
     in the Kickstart image or in make's out/HD00_512.hda, none of the Kickstart in the AROS image, the payload's
     ROM 512 KB (nothing at $E00000) with the Kickstart, 1 MB with the AROS ROM; the Kickstart image boots to
     Workbench (screen against tests/ref/aosmac) with no serial output. With AOSMAC=<executable> the executable
@@ -4349,7 +4383,7 @@ def t_aosmac(args, d):
     wb31 = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf')
     check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
     import kssites
-    check(set(kssites.TABLES) == set(PIN.KS_ROMS), 'Not the ROMs of tests/pins.py KS_ROMS: kssites.py TABLES, which the tool takes')
+    check(set(kssites.TABLES) == set(PIN.KS_ROMS), 'Not the ROMs of tests/pins.py KS_ROMS: kssites.py TABLES')
     ks = os.path.join(BOOT, 'cart', 'ks.rom')
     for n in NOT_NEEDED:
         check(not shutil.which(n, path=BARE_PATH), 'Not bare: %s is on %s' % (n, BARE_PATH))
@@ -4406,6 +4440,7 @@ def t_aosmac(args, d):
         os.remove(x)
     with open(os.path.join(d, 'messages.txt'), 'w') as f: f.write('\n'.join(msgs) + '\n')
     known = aosmac_any(d, ks, wb31, base)
+    aosmac_kick(d, ks, wb31)
     # ROM content
     for img, what in ((a, 'the Kickstart image'), (os.path.join(OUT, 'HD00_512.hda'), "make's out/HD00_512.hda")):
         for rf in AROS_FILES:
@@ -4429,7 +4464,7 @@ def t_aosmac(args, d):
         text = (q.log('A') + q.log('B')).strip()
         check(not text, 'Not silent: serial output %r' % text[:80])
     return ('%s%d images equal (drawer, LhA archive, bare PATH%s%s), %d of the Kickstart\'s blocks in it, no AROS block; '
-            'AROS image without Kickstart blocks; 4 messages; hard drives without a volume image; %d volumes that no code knows built, the last one booted; %s%s; Kickstart %s' % ('%s: ' % os.path.basename(AOSMAC_EXE) if AOSMAC_EXE else '',
+            'AROS image without Kickstart blocks; 4 messages; hard drives without a volume image; %d volumes that no code knows built, the last one booted; a Kickstart swapped, in a larger file and encrypted taken as the plain one, 4 refused, one without write tables booted; %s%s; Kickstart %s' % ('%s: ' % os.path.basename(AOSMAC_EXE) if AOSMAC_EXE else '',
             len(pairs) + 1, ', source' if AOSMAC_EXE else '', ', AOSMAC_IMAGE' if AOSMAC_IMAGE else '', ks_in_a,
             known, '%s booted, ' % os.path.basename(AOSMAC_IMAGE) if AOSMAC_IMAGE else '', note, PIN.KS_ROMS[PIN.sha256(ks)][0]))
 

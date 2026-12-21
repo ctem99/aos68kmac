@@ -7,7 +7,7 @@ usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--s
                     [--parts DIR] [--make-parts]
        aosmac qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--qemu PROGRAM] [--script] [--start]
 
-  --kickstart  a Kickstart of 512 KB that the cartridge has write tables for, known by its sha256 (kickstarts.py base). Without
+  --kickstart  a Kickstart image (../aosmac/README.md "Inputs"; kickstarts.py base): taken or refused by what is in it. Without
                it the image boots the AROS ROM (AROS_DIR: aros-rom.bin at $F80000, aros-ext.bin at $E00000; its
                LICENSE and NOTICE.md in the same drawer).
   --hdf        an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block). Read, never written: the image gets a copy. Any

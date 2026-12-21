@@ -16,7 +16,7 @@ pieces:
 
 - `--out`: the image, or a drawer for "CD3 AmigaOS Install.iso" (on a BlueSCSI card CD and the SCSI ID begin the name of a CD image, 64 characters at
   most: bluescsi.com/docs/Usage, 2026-12-21).
-- `--ks`: the ROM the CD boots, one that the cartridge has write tables for (kickstarts.py base); default cart/ks.rom.
+- `--ks`: the Kickstart the CD boots (../aosmac/README.md "Inputs", `--kickstart`); default cart/ks.rom.
 - `--hdf <volume image> [<name>]`: a system of the CD, any number of times, in this order; the name is what the installer calls it, by default the
   volume's own. What is on it is read from the volume, and none is refused for its release (volumes.py; ../aosmac/README.md "What is read from a volume").
 - `--p96`, `--archives`: Picasso96 2.0, and the drawer of the archives that extras are made from, where they are not at their usual places.
