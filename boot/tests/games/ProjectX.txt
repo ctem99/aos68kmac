@@ -1,0 +1,5 @@
+title Project-X (Team 17 1992)
+batch 2
+package P/ProjectX_v1.4.1_0886.lha
+slave ProjectX/ProjectX.slave
+---

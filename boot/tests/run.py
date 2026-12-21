@@ -2389,7 +2389,8 @@ def t_windows(args, d):
     place between frames (vecs.c "Copper list reuse"): one with COP1LC kept, cyan then orange; two in one page switched
     every frame, light blue, both rewritten, lime with the second left set; then idle frames (vecs.c "Idle frames"):
     after unchanged frames a CPU write of COLOR01, of SPR2POS alone, of a DMA sprite's POS word in chip RAM, of DIWSTRT
-    with DDFSTRT, each shown"""
+    with DDFSTRT, each shown; then a window from $81 with DDFSTRT $38 and scroll 15 (its first 15 pixels colour 0, a sprite
+    over them) and one of 352 lores pixels (doubled, cropped at both sides)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'wintest'), 'c/wintest')], ['Run >NIL: wintest'])
     with Q.Qemu('windows', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[wintest\] shown', 150), 'Not shown: wintest display')
@@ -2481,7 +2482,14 @@ def t_windows(args, d):
                                                                                                   (b, r88, 'red (DMA sprite 2 at H $121 after its POS word was written)', isred)]),
                                 (r'\[wintest\] idle window\s', 'idle-window', [(16, 240, 'white', isw), (320, 240, 'white', isw), (w - 16, 240, 'white', isw)]),
                                 (r'\[wintest\] idle window changed', 'idle-window-changed', [(16, 240, 'colour 0 left of the window from H $A1', is0),
-                                                                                            (320, 240, 'white', isw), (w - 16, 240, 'colour 0 right of the narrower window', is0)])):
+                                                                                            (320, 240, 'white', isw), (w - 16, 240, 'colour 0 right of the narrower window', is0)]),
+                                # windows as games have them (cart/vecs.c vecs_render, the line's layout): pixels 0-14 the
+                                # scroll's, sprite 2 over 0-15; 352 lores pixels doubled, 16 off each side, sprite 2 at 32-47 of them
+                                (r'\[wintest\] scrolled window', 'scrolled', [(2, 240, 'colour 0, the scroll 15 blank pixels', is0), (27, 240, 'colour 0', is0),
+                                                                              (32, 240, 'white from pixel 15 on', isw), (w - 2, 240, 'white', isw),
+                                                                              (2, r88, 'red (sprite 2 at H $80 over the blank pixels)', isred), (29, r88, 'red', isred), (34, r88, 'white', isw)]),
+                                (r'\[wintest\] overscan window', 'overscan', [(1, 240, 'white', isw), (w - 2, 240, 'white', isw), (28, r88, 'white', isw),
+                                                                              (34, r88, 'red (sprite 2 at H $80)', isred), (61, r88, 'red', isred), (66, r88, 'white', isw)])):
             check(q.wait_log(tag, 30), 'Not shown: wintest %s' % name)
             time.sleep(3)
             w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
@@ -2490,7 +2498,7 @@ def t_windows(args, d):
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; a scrolled window whole, its sprite over the blank pixels; 352 lores pixels doubled'
 
 
 def t_dmahigh(args, d):

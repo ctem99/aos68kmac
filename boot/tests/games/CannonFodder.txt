@@ -1,0 +1,5 @@
+title Cannon Fodder (Sensible Software 1993)
+batch 2
+package C/CannonFodder_v2.0_0860.lha
+slave CannonFodder/CannonFodder.Slave
+---
