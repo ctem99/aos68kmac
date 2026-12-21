@@ -2,7 +2,7 @@
 
 The menu module, the capability table, ghosting and Automatic, Paula levels, profiles, program records. Memory Options and
 24-bit addressing: memory.md. Picasso96 Memory: p96.md. CPU Options: cartridge.md. Floppy Options:
-floppy.md. Hard Disk Options: drives.md. Serial Options: serial-midi.md. Index: ../README.md.
+floppy.md. Hard Disk Options: drives.md. Kickstart Options: "Kickstart files" below. Serial Options: serial-midi.md. Index: ../README.md.
 
 ## Early Startup Control and boot settings
 
@@ -41,7 +41,7 @@ The menu is a module on the boot disk, not part of the cartridge:
   HUNK_CODE with HUNK_RELOC32 (p96/elf2hunk.py), 72,980 bytes with its zeroed data (RELEASE=1 70,520).
 - Code that only the menu runs is built into the module, not the cartridge (Makefile BMCOBJ): the
   Hardware Diagnostic (cart/diagrun.c) and the file picker's search and load (cart/floppy/adfsearch.c). They
-  reach the extension through the call table (bm_calls.h version 7, bm_cart.h), so a menu that is
+  reach the extension through the call table (bm_calls.h version 8, bm_cart.h), so a menu that is
   not opened costs the cartridge nothing for them. A reboot into the menu (the button held, or the
   menu's own ColdReboot) loads the module with them.
 - The stub then calls the module's entry (bm_main, the first byte) with a call table and frees the
@@ -50,14 +50,16 @@ The menu is a module on the boot disk, not part of the cartridge:
   module table block, 2 blocks before the settings block, records first block, block count, length
   and checksum of each module (cart/bootmenu/bm_calls.h: index 0 the menu, 1 the drives module of
   drives.md, loaded by the same stub code, 2 the folder filesystem and 3 the filesystem handler for Mac
-  volumes, both loaded by the drives module when a system folder needs them). A disk without the module boots on, with the log line
+  volumes, both loaded by the drives module when a system folder needs them, 4 the Kickstart file module, "Kickstart
+  files" below). A disk without the module boots on, with the log line
   `[bootmenu] Not loaded: menu module (no module table on the boot disk)`.
 - Call table (struct bm_calls, bm_calls.h): everything the menu uses from the cartridge goes through it,
   so the module and the cartridge are built separately. It holds the handoff page (HWINFO), the
   RomTag name the menu leaves for the next start, block I/O on the boot disk (settings block), the
   console, the chip set, the joystick layer, the memory figures, Hardware Diagnostic, the floppy
   drives, the file picker's reader (cart/floppy/fdf.h) and, for the drives module,
-  the file units of macscsi.device, the boot nodes' DiagArea and the module loader (version 7). The table
+  the file units of macscsi.device, the boot nodes' DiagArea and the module loader (version 7), and for the Kickstart
+  file module exec's restart code (goaway, version 8). The table
   carries a version and its size.
   An entry is only added at the end, and BMC_VERSION counts up with it.
   A module refuses a table older than its own version.
@@ -158,7 +160,7 @@ E-clock, 715909, in EClockFrequency, as it does unless graphics says REALLY_PAL 
 | autocfg.h `auto_apply`, `auto_fit`, `paula_ghost`, `auto_paula` | the resolution itself, shared with stage 2 |
 
 Main page: Kickstart's entries and Hardware Diagnostic... on the left, the port's settings pages and
-Profiles... on the right, Optimal Settings below them; row 124 is free in both columns.
+Profiles... on the right; below them Optimal Settings (left) and Kickstart Options... (right); row 124 is free in both columns.
 
 ### Display Updates Automatic
 
@@ -241,6 +243,65 @@ every page, the automatic mask and the Paula level included), stored next to the
   profile in effect and restarts with ColdReboot. An empty slot starts as usual, with a log line. The
   mouse button held as well opens the menu instead. A key still held after that ColdReboot is not
   taken again (HWX[4]: the profile in use).
+
+### Kickstart files
+
+Early Startup Control ▸ Kickstart Options...: the Kickstart the Amiga side starts from, the built-in one (the image's,
+in the payload partition) or a file of Devs/Kickstarts on the AmigaDOS boot partition, WHDLoad's drawer. The file is only
+read; the Mac adapts what it loaded, at every Mac startup.
+
+- The page lists Built-In first, then every file of the drawer of 256 KB or more by name, each with the version the image
+  holds (bytes 12-15; none shown when the file does not begin as a Kickstart, as an encrypted one without its rom.key does not), "(In Use)" at the one that
+  runs. A file selected is read and checked at once: `Not usable: <file>` and the reason. Use, Save, Cancel as on every
+  page; the choice is part of the drives record (drives.md "Drives record"), so the profiles hold it too.
+- In effect: from the restart that Boot (or a profile's number key) ends with; saved, at every Mac startup, where the
+  built-in Kickstart starts first, the drives module reads the choice before DOS and the restart with the file follows.
+  Every later ColdReboot keeps the Kickstart in RAM and reads nothing. With the mouse button held the Kickstart that
+  runs goes on, so the menu always opens.
+- The module: kickfile/kickfile.c, `$(O)/kickfile.mod`, module 4 of the module table (mkimage.py --kick), loaded by the menu
+  for its page and by the drives module for a saved choice (cart/bootmenu/bm_calls.h mod_load). The cartridge holds none of it.
+- What is taken is decided by what is in the file, never by a list of releases. Accepted: an image of 512 KB or of 256 KB
+  (then twice in the 512 KB), alone or inside a larger file; with its bytes swapped; encrypted (`AMIROMTYPE1`) with rom.key in the
+  same drawer. Refused, with the reason shown:
+
+  | Reason | What was found |
+  |---|---|
+  | not in Devs/Kickstarts; no drawer Devs/Kickstarts; no AmigaDOS boot partition; read error | the file is not there or not readable |
+  | no Kickstart | no part of the file begins as a Kickstart ($1111, $1114 or $1116, then a JMP) |
+  | damaged: checksum | exec's checksum over the image is not $FFFFFFFF |
+  | linked for $xxxxxxxx | the image runs at another address than $F80000 or $FC0000 |
+  | encrypted, no rom.key; not the Kickstart of rom.key | the key is missing, or the file decrypted by it is no Kickstart |
+  | needs an extension ROM file | the image is one half of a pair |
+  | starts no extension at $F00000 | its cold start does not look there: the port's cartridge would never run |
+  | exec.library n, 36 is the lowest supported | the cartridge calls exec functions of version 36 |
+  | did not come up at the last start; starts again and again | the file was started and its Kickstart stopped or restarted (below) |
+  | no memory; not found on the boot disk; no room for it in the RAM | this machine or this boot disk |
+
+- The adaptation. Most of it the cartridge does at every start by what it finds in the Kickstart (cart/vecs.c vecs_early,
+  cart/devices/romdev.c). The rest is the ROM data area (cart/vecs.c struct ks_data: topaz 8's place, the write sites that become
+  Line-A traps, the direct writes that go to the alias), which mkimage.py writes for the built-in Kickstart from tests/kssites.py's
+  tables and the module makes for a file by the same rules in C (kickfile/kssites.h, on the 68000 decoder kickfile/ksdis.h): it
+  follows the code from the vectors and RomTags, keeps the registers known to hold $DFF000 and takes the writes to registers
+  that need no trap. `make kickfile-test` compares its result with the hand-read tables (tests/kickfile_test.py). What a
+  rule does not find is not rewritten and goes through the MMU trap, slower and with the same effect.
+- Before that the module changes in the loaded image, by the instructions themselves and in any version, what an Amiga board or
+  a CPU's own MMU setup asks for and the Mac cannot give (kickfile.c Adapt): MOVEC writes to the MMU's registers, the
+  bus error handler for a 68030, the RAM sizing from $08000000 of the A3000 and A4000, the configuration of Zorro III boards, and the
+  modules of one board alone ("... bonus", a second SCSI controller's driver); the checksum is refitted.
+- A Kickstart that does not come up is started once only. Before a saved file is started the saved record is marked (drives.h
+  DRVF_TRY); the drives module clears the mark when the loaded Kickstart has come as far as the disks. A Mac startup that finds
+  the mark starts the built-in Kickstart with the message, and the one after it tries the file again. One that comes as far
+  and restarts, 4 starts less than 30 s apart, gives way to the built-in one the same way.
+- The change (KfSwap): the Kickstart's pages given to fast RAM are taken back, the image and its ROM data written, and
+  exec restarted as by ColdReboot; the cartridge counts this start as the first on this Kickstart (vecs.c cart_state). A floppy
+  image kept in RAM in one of those pages is dropped.
+- A saved or chosen file that cannot be started: the built-in Kickstart starts, and an alert names the file and the reason
+  for 10 s (a mouse button ends it): `Not started: Kickstart file <file>`, `(<reason>)`, `The built-in Kickstart is in use.` It is
+  shown once per Mac startup.
+- Console: `[kick] ROM data: 213 and 112 of 213 and 112 write sites, ...`, `[kick] Kickstart <version> (<file>): in place, restart`,
+  `[kick] Not started: <file> (<reason>)`, `[kick] Not usable: <file> (<reason>)`.
+- State: handoff page $F7F788 (kickfile.h struct kf_state): the file that runs, the one refused and why.
+- Test "kickfile" (tests.md).
 
 ### Program records
 

@@ -4,7 +4,8 @@
  * images", priority 5: after macscsi.device has mounted the drives, before the strap). Everything it takes from
  * the extension goes through the call table (cart/bootmenu/bm_calls.h).
  *
- * The drives record (../drives.h) names up to four image files, each on the AmigaDOS boot partition
+ * The drives record (../drives.h) names a Kickstart file, which the module of kickfile/ starts before anything
+ * is mounted (Kickstart, below), and up to four image files, each on the AmigaDOS boot partition
  * (FFS) or on the Mac's HFS boot partition. For each file:
  *  - the file is found again: AmigaDOS by its header block (type, own key, secondary type, name), HFS by
  *    its parent directory ID and name in the catalog (hfscat.h);
@@ -38,6 +39,7 @@
 #include "../cart/floppy/fdf.h"
 #include "../cart/bootmenu/bm_calls.h"
 #include "../drives.h"
+#include "../kickfile/kickfile.h"
 #include "hfscat.h"
 
 #define HW_MAGIC    0x414F5348
@@ -819,6 +821,73 @@ ULONG          *t;
     r->sum     = drv_sum(r);
 }
 
+/* the Kickstart file of the record (kickfile/kickfile.c, a module of its own): started unless it runs already or did not
+ * start before; then the message of the refusal, once. A mouse button held at the start keeps the Kickstart that runs,
+ * so that the Early Startup Control opens whatever is chosen. The change does not return. Two marks against a Kickstart that does
+ * not come up: DRVF_TRY of the saved record (kickfile.h kf_mark), and starts of the loaded one shortly after each other */
+static VOID Kickstart(VOID)
+{
+struct kf_state *st = KFSTATE;
+const char      *name = kf_choice(DRVREC), *why;
+struct kf_req    rq;
+int            (*kf)(const struct bm_calls *, struct kf_req *);
+unsigned int     size;
+int              known = st->magic == KF_MAGIC, back = 0;
+unsigned int     r[6], now;
+ULONG           *b;
+
+    if (known && st->loaded[0])                 /* a file's Kickstart runs and has come as far as this */
+    {
+        if (b = AllocMem(512,MEMF_PUBLIC))
+        {
+            kf_mark(bmc,b,st->loaded,0);
+            FreeMem(b,512);
+        }
+        r[0] = r[1] = r[2] = r[4] = r[5] = 0; r[3] = (ULONG)"battclock.resource";
+        if (now = bmc->lvo_call((ULONG)SysBase,-498,r))             /* OpenResource */
+            now = bmc->lvo_call(now,-12,r);                         /* ReadBattClock */
+        st->tries = st->tries && (UWORD)((UWORD)now - st->time) < KF_QUICK ? st->tries + 1 : 1;
+        st->time  = (UWORD)now;
+        back      = st->tries >= KF_TRIES && kf_same(name,st->loaded);
+    }
+    else if (DRVREC->flags & DRVF_TRY)          /* the saved record as it was read at this Mac startup (Record) */
+    {
+        DRVREC->flags &= ~DRVF_TRY;
+        DRVREC->sum = drv_sum(DRVREC);
+        bmc->disk_io(1,HWINFO[23] - DRV_BLOCK,1,DRVREC);
+        if (!known && name[0])
+        {
+            memset(st,0,sizeof(*st));
+            st->magic = KF_MAGIC;
+            strcpy(st->failed,name);
+            strcpy(st->why,"did not come up at the last start");
+            st->fail = 1;
+            known = 1;
+            LOGF("[kick] Not started: %s (%s)\n",(ULONG)name,(ULONG)st->why);
+        }
+    }
+    if (back)
+        ;
+    else if (kf_same(name,known ? st->loaded : "") || (known && st->fail && st->shown && kf_same(name,st->failed)))
+        return;
+    if (!back && !(*(volatile UBYTE *)0xBFE001 & (1 << 6)))
+        return;
+    if (!(kf = (APTR)bmc->mod_load(BMOD_KICK,&size,&why)))
+    {
+        LOGF("[kick] Not loaded: module (%s)\n",(ULONG)why);
+        return;
+    }
+    rq.name = name;
+    if (back || !known || !st->fail || !kf_same(name,st->failed))
+    {
+        rq.op = back ? KF_BACK : KF_START;
+        kf(bmc,&rq);
+    }
+    rq.op = KF_SHOW;
+    kf(bmc,&rq);
+    FreeMem(kf,size);
+}
+
 /* the module's entry (bm_mod.ld puts .text.entry first); 0: the stub frees the module */
 __attribute__((section(".text.entry"))) ULONG dv_main(const struct bm_calls *t)
 {
@@ -831,6 +900,7 @@ ULONG i;
     if (HWINFO[0] != HW_MAGIC || !HWINFO[23])
         return 0;
     Record();
+    Kickstart();
     if (!drv_used(DRVREC) || !(ExpansionBase = (struct ExpansionBase *)OpenLibrary("expansion.library",0)))
         return 0;
     for (i = 0; i < DRV_HDF; i++)
