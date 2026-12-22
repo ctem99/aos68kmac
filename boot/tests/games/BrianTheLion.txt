@@ -2,7 +2,7 @@ title Brian the Lion (Reflections 1994)
 batch 6
 package B/BrianTheLion_v1.4_AGA_0843.lha
 slave BrianTheLionAGA/BrianTheLionAGA.Slave
-quit none                                              # its Slave leaves F10 to WHDLoad, which reads no key with NoVBRMove
+quit f10
 ---
 wait 6
 mark language 16

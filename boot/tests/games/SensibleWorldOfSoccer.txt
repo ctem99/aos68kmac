@@ -1,0 +1,51 @@
+title Sensible World of Soccer (Sensible Software 1994-97)
+batch 3
+package S/SensibleWorldOfSoccer_v1.7_0840.lha
+slave SensibleWorldOfSoccer/SensibleWorldOfSoccer.Slave
+quit delete
+---
+until 40 colours 10                                    # after the credits' text: a picture
+mark title
+joy fire 500
+until 60 log blit 0(0[4-9a-f]|[1-9a-f].)..             # the menu is drawn by blits, the credits are not
+wait 2
+mark menu
+joy fire 300                                           # FRIENDLY
+wait 2
+joy fire 300                                           # OK
+wait 2
+joy fire 300                                           # CHOOSE TEAMS
+wait 2
+joy fire 300                                           # CLUB TEAMS
+wait 2
+joy fire 300                                           # EUROPE
+wait 2
+joy fire 300                                           # GERMANY
+wait 2
+joy fire 300                                           # DIVISION 1
+wait 2
+joy fire 300                                           # DYNAMO DRESDEN, for the computer
+wait 2
+joy down 200
+joy fire 300
+wait 1
+joy fire 300                                           # the team below it: the computer, then the player
+wait 1
+mark teams
+repeat 5 joy down 120
+joy right 200
+joy down 150
+joy fire 300                                           # PLAY FRIENDLY
+wait 6
+joy fire 300                                           # the squad: OK
+wait 4
+joy fire 300                                           # the two teams
+until 60 log ddf 0028/00d0                             # the pitch scrolls
+wait 12
+mark play
+joy fire 300
+joy up 1500
+joy down 1500
+joy fire+left 800
+moved kicked 5
+measure play 10

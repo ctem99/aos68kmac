@@ -8,7 +8,7 @@ quit kp_multiply
 wait 30
 joy fire 300
 wait 12
-mark title 16
+mark title 8                                           # the credits: 15 to 18 colours, by the moment
 key f1 300                                             # the first table
 wait 18
 mark table 16

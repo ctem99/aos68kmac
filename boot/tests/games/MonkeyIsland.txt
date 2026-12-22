@@ -1,0 +1,31 @@
+title The Secret of Monkey Island (Lucasfilm Games 1990)
+batch 3
+package S/SecretOfMonkeyIsland_v3.5_1625.lha
+slave SecretOfMonkeyIsland/SecretOfMonkeyIsland.slave
+kickstart kick34005.A500
+quit kp_multiply
+---
+until 90 colours 14                                    # past the company's name: the island
+wait 6
+measure title 8                                        # the theme; the quay is silent
+mark title 12
+key esc 300                                            # past the credits: the lookout
+until 40 change 25
+wait 3
+mark lookout 12
+until 60 change 25 : key esc 300                       # Part One
+wait 4
+until 90 colours 14                                    # the quay, after the chapter's name
+wait 6
+mark play 12
+mouse 60 30 8
+button left 200                                        # walk there, to the SCUMM Bar's door
+wait 6
+until 20 change 0.3 : button left 200                  # again: a click can go missing on a busy host
+moved walk 0.3
+mouse -60 0 4
+button left 200
+wait 4
+until 20 change 0.3 : button left 200
+moved back 0.3
+measure play 10

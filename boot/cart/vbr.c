@@ -190,6 +190,13 @@ static int task_whd(u32 t)
 	return s && vecs_ram_addr(s) && ends_whd((volatile u8 *)(s + 1), *(volatile u8 *)s);
 }
 static int is_whdload(void) { return task_whd(this_task()); }
+/* WHDLoad's own handler of the Amiga interrupt levels, 0: not found. With its vector table moved WHDLoad enters every
+ * level there: a key waiting in CIA-A is compared with its QuitKey, DebugKey and RestartKey, then the program's handler is
+ * entered from the vector at the frame's vector offset. With NoVBRMove it is in memory unused, and a Slave without key
+ * code of its own (Sensible World of Soccer 1.7) could not be quit; disp_set (vecs.c) enters it while a key waits. Found
+ * by its start (WHDLoad 20.1, $9F1210 under that game): subq.l #8,sp; move sr,(sp); ori #$700,sr; movem.l d0/a0-a1,-(sp);
+ * movea.l d16(pc),a0 (the entries of single levels test their INTREQ bit there). */
+u32 whd_keys;
 int vbr_whd_patch(u32 anchor)
 {
 	u32 a, lo, hi, ok = 0;
@@ -197,6 +204,7 @@ int vbr_whd_patch(u32 anchor)
 	if (anchor < 0x1000 || anchor >= 0x00F00000 || !vecs_prog_ram(anchor) || !is_whdload()) return 0;
 	lo = (anchor > 0x19000 ? anchor - 0x18000 : 0x1000) & ~1u;
 	hi = anchor + 0x18000 < 0x00F00000 ? anchor + 0x18000 : 0x00F00000;
+	whd_keys = 0;
 	for (a = lo; a + 4 <= hi; a += 2) {
 		u16 w;
 		/* a page of a program's RAM: the block's read-only view (memmap.h MMX_VIEW, 1 MB above the
@@ -205,6 +213,7 @@ int vbr_whd_patch(u32 anchor)
 		if (a == lo || !(a & 0xFFF)) ok = vecs_prog_ram(a) && vecs_prog_ram(a | 0xFFF);
 		if (!ok) continue;
 		w = *(volatile u16 *)a;
+		if (*(volatile u32 *)a == 0x007C0700 && *(volatile u32 *)(a + 6) == 0x80C0207A) whd_keys = a - 4;
 		if ((w & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(a + 2) & 0x0FFF) == 0x0801) {
 			*(volatile u16 *)(a + 2) |= MOVEC_VIRT;
 			n++;

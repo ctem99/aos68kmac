@@ -20,6 +20,11 @@
  *           cells as the port holds them; Paula's channel 0 from the cartridge's diagnostic table, cart/paula.c
  *           struct pch: mode 1 is DMA, A the next byte, E the end of the buffer it latched; B: AUD0 interrupts
  *           polled over the next 30 new frames, at 3546895 / 400 / 512 = 17.3 a second about 10).
+ *   changed AUD0's DMA off, a list that moves AUD0VOL twice at the frame's start and at line 200 AUD0LEN 256 and AUD0PER
+ *           400; the second move is made a NOP (register $1FE) or a move again by the CPU after it was carried out, in
+ *           turn, in 100 frames, so that the renderer reads the list again within the frame, a move shorter or longer:
+ *           "[copdma] changed: AUD0LEN n, AUD0PER n of 100", the frames after whose line 210 the cell held the
+ *           list's value, both cells set to others before by the CPU (cart/vecs.c ci_go).
  * Then the copper list, COPCON, DMACON, INTENA as found, Permit, the old View, DisownBlitter, "[copdma] done".
  * tests/run.py test copdma runs it on OCS, ECS and AGA (qemu -append chipset=...) and checks the figures. Built by
  * "make copdma", one hunk. */
@@ -195,6 +200,32 @@ static void audio_phase(void)
 	say(b);
 }
 
+static void changed_phase(void)
+{
+	u16 *c = cop, *x;
+	u32 k, a = 0, e = 0;
+	char b[80], *p;
+	CUST(0x096) = 0x0001;
+	c = wait_line(c, 2);
+	c = mv(c, 0x0A8, 0); x = c; c = mv(c, 0x0A8, 0);
+	c = wait_line(c, 200);
+	c = mv(c, 0x0A4, 256); c = mv(c, 0x0A6, 400);
+	*c++ = 0xFFFF; *c++ = 0xFFFE;
+	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
+	new_frames(2);
+	for (k = 0; k < 100; k++) {
+		new_frames(1);
+		while (vline() < 4) ;
+		*(volatile u16 *)x = k & 1 ? 0x0A8 : 0x1FE;
+		CUST(0x0A4) = 1; CUST(0x0A6) = 0x1000;
+		while (vline() < 210) ;
+		if (CUST(0x0A4) == 256) a++;
+		if (CUST(0x0A6) == 400) e++;
+	}
+	p = str(b, "[copdma] changed: AUD0LEN "); p = dec(p, a); p = str(p, ", AUD0PER "); p = dec(p, e); p = str(p, " of 100\n"); *p = 0;
+	say(b);
+}
+
 /* Copper lists and the frame's start, the marks COPER (the right list) and AUD3 (the wrong one) in INTREQ, both off in INTENA.
  * off: with COPEN off a frame begins on a list with a move to COLOR00 and one to INTREQ at line 36; in the same frame it is
  * written over (COPER to INTREQ, then the bits of AUD3 to COLOR00) and COPEN set: the copper reads the memory as it is then
@@ -310,6 +341,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	blit_phase("on", 0x0002, 0);
 	blit_phase("big", 0x0002, 1);
 	audio_phase();
+	changed_phase();
 	list_phase();
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;    /* gb_copinit */
 	new_frames(1);

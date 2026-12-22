@@ -2,7 +2,7 @@ title The Lion King (Virgin 1994)
 batch 6
 package L/LionKing_v1.0_AGA_0527.lha
 slave LionKingAGA/LionKingAGA.Slave
-quit none                                              # its Slave leaves the quit key (Del) to WHDLoad, which needs its own vector table
+quit delete
 ---
 until 60 colours 40                                    # the title, then its menu
 wait 5

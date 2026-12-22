@@ -55,7 +55,8 @@
  * view of $28 (read from vbr_tab's page, cart/vecs.h VBR_EXEC); last the sites put back, their opcode words as
  * before. COLOR16-31 by one MOVEM.L, up and by predecrement, with eight new colours beyond the first 16 bytes: the
  * extension's palette takes each (diag.h D_PAL_GEN; qemu restarts a MOVEM without CM in the SSW, cart/chip.c acc_take).
- * Last, at task level: SERPER written, then 50 frames counted on VHPOSR. The Amiga vector table stays page 0 afterwards
+ * Then INTREQ with SET and INTENA off right after it, and INTENA with SET and off again with a request pending: the
+ * interrupt comes in between each time (soft_ints). Last, at task level: SERPER written, then 50 frames counted on VHPOSR. The Amiga vector table stays page 0 afterwards
  * (vecs.c vecs_service1 at VBR 0). Result on the debug console (RTGINFO[8]). Built by "make
  * traptest", position independent, one hunk. */
 typedef unsigned int u32;
@@ -750,6 +751,185 @@ static __attribute__((noinline)) u32 movem_col(u32 gen, u32 up)
 	for (k = up ? 4 : 0; k < (up ? 8u : 4u); k++) ((volatile u32 *)0xDFF1A0)[k] = v[k] ^ 0x01110111;
 	return n;
 }
+/* An interrupt asked for by INTREQ with SET and taken out of INTENA by the next instruction comes in between, as on an
+ * Amiga (cart/cart.S trap_irq, cart/chip.c irq_new): INTB_DSKBLK's handler (exec SetIntVector) counts, 16 times each by
+ * the INTREQ write and by an INTENA write with SET while the bit is pending. Result: the first count | the second << 16 */
+u32 req_soft(u32 mode);
+__asm__(
+"	.globl	req_soft\n"
+"req_soft:\n"						/* mode 0: by INTREQ, 1: by INTENA; 1 when the handler ran in between */
+"	lea	0xDFF000, %a0\n"
+"	lea	rs_n(%pc), %a1\n"
+"	move.l	(%a1), %d1\n"
+"	tst.l	4(%sp)\n"
+"	bne.s	1f\n"
+"	move.w	#0x8002, 0x9A(%a0)\n"
+"	move.w	#0x8002, 0x9C(%a0)\n"
+"	move.w	#0x0002, 0x9A(%a0)\n"
+"	bra.s	2f\n"
+"1:	move.w	#0x0002, 0x9A(%a0)\n"
+"	move.w	#0x8002, 0x9C(%a0)\n"
+"	move.w	#0x8002, 0x9A(%a0)\n"
+"	move.w	#0x0002, 0x9A(%a0)\n"
+"2:	move.l	(%a1), %d0\n"
+"	sub.l	%d1, %d0\n"
+"	move.w	#0x0002, 0x9C(%a0)\n"			/* one that did not come: not wanted later */
+"	rts\n"
+"	.globl	rs_h\n"
+"rs_h:	addq.l	#1, (%a1)\n"				/* a1 is_Data, a0 the custom chips */
+"	move.w	#0x0002, 0x9C(%a0)\n"
+"	rts\n"
+"	.data\n"
+"	.even\n"
+"	.globl	rs_n\n"
+"rs_n:	.long 0\n"
+"	.text\n");
+extern volatile u32 rs_n;
+void rs_h(void);
+static u32 set_int_vector(u32 n, void *is)
+{
+	register void *a1 __asm__("a1") = is;
+	register u32 d0 __asm__("d0") = n;
+	__asm__ volatile("move.l %%a6, -(%%sp)\n\tmove.l 4.w, %%a6\n\tjsr -162(%%a6)\n\tmove.l (%%sp)+, %%a6"
+	                 : "+d"(d0), "+a"(a1) :: "d1", "a0", "memory", "cc");
+	return d0;
+}
+/* A program's interrupt runs on the program's stack: exc_hook (cart/cart.S), in which a loop of MOVE from SR in user mode
+ * spends nearly all its time, works on the cartridge's interrupt stack, and a tick there dispatched the program's
+ * interrupts on it (WHDLoad: "Bad stack pointer on entering WHDLoad"; the registers it keeps written over). A VERTB
+ * server counts its calls and those with sp on that stack over 100 frames. */
+__asm__(
+"	.globl	vs_h\n"
+"vs_h:	addq.l	#1, (%a1)\n"				/* a1 is_Data = vs: calls, on istack, istack */
+"	move.l	%sp, %d0\n"
+"	sub.l	8(%a1), %d0\n"
+"	cmp.l	#16384, %d0\n"				/* cart/vecs.h IST_SIZE */
+"	bhi.s	1f\n"
+"	addq.l	#1, 4(%a1)\n"
+"1:	moveq	#0, %d0\n"
+"	rts\n"
+"	.data\n"
+"	.even\n"
+"	.globl	vs\n"
+"vs:	.long 0, 0, 0\n"
+"	.text\n");
+extern volatile u32 vs[3];
+void vs_h(void);
+static void int_server(int lvo_add, void *is)
+{
+	register void *a1 __asm__("a1") = is;
+	register u32 d0 __asm__("d0") = 5;     /* INTB_VERTB */
+	register void *a0 __asm__("a0") = (void *)(*(volatile u32 *)4 + (u32)lvo_add);
+	__asm__ volatile("move.l %%a6, -(%%sp)\n\tmove.l 4.w, %%a6\n\tjsr (%%a0)\n\tmove.l (%%sp)+, %%a6"
+	                 : "+d"(d0), "+a"(a1), "+a"(a0) :: "d1", "memory", "cc");
+}
+static u32 int_stack(void)
+{
+	static u32 is[6];
+	unsigned short *w = (unsigned short *)is;
+	u32 v, n = 0;
+	vs[2] = dx_addr(D_ISTACK);
+	v = (u32)&vs[0]; w[7] = (unsigned short)(v >> 16); w[8] = (unsigned short)v;
+	v = (u32)vs_h; w[9] = (unsigned short)(v >> 16); w[10] = (unsigned short)v;
+	int_server(-168, is);                  /* AddIntServer */
+	while (vs[0] < 100 && ++n < 20000000) __asm__ volatile("move.w %%sr, %0" : "=d"(v) :: "cc");
+	int_server(-174, is);                  /* RemIntServer */
+	return vs[0] << 16 | (vs[1] > 99 ? 99 : vs[1]);
+}
+/* CIA-A's TOD against a timer after a stall (vecs.c cia_count): 71 ms at IPL 7 without a tick, 56000 clocks read from VIA1's T2,
+ * then Kickstart 1.3's test ($FE8F8E): CIA-B timer B from $FFFF, TODLO must change before TBHI is below $80 (46 ms). At IPL 5: the
+ * held tick and those after it come, but no interrupt of the Amiga's and no redraw, in which the ticks would take what the stall
+ * left owed before the timer starts. A stall counts when the test failed or it left something owed: at the test's end timer B has
+ * taken more than four counts a VIA clock since its start (0.9 without). A tick may come between the loop's two reads: a test
+ * fails only when TODLO, read again with the ticks held, has not changed over the 32768 counts either (2.3 TOD counts). Up to 32 stalls for 8 that count.
+ * Result: tests failed | stalls that count << 16. */
+u32 tod_stall(void);
+__asm__(
+"	.text\n	.even\n"
+"tod_stall:	movem.l	%d2-%d7/%a2-%a6, -(%sp)\n"
+"	lea	1f(%pc), %a5\n"
+"	move.l	4.w, %a6\n"
+"	jsr	-30(%a6)\n"
+"	movem.l	(%sp)+, %d2-%d7/%a2-%a6\n"
+"	rts\n"
+"1:	move.w	%sr, %d3\n"
+"	move.b	0xBFDF00, %d4\n"
+"	moveq	#0, %d2\n"
+"	moveq	#32, %d6\n"
+"2:	ori.w	#0x0700, %sr\n"
+"	bsr	rdt2\n"
+"	move.w	%d0, %d7\n"
+"3:	bsr	rdt2\n"
+"	move.w	%d7, %d1\n"
+"	sub.w	%d0, %d1\n"
+"	cmp.w	#56000, %d1\n"
+"	bcs	3b\n"
+"	move.w	#0x2500, %sr\n"				/* the held tick comes here */
+"	nop\n"
+"	move.b	#0x00, 0xBFDF00\n"
+"	move.b	#0xFF, 0xBFD600\n"
+"	move.b	#0xFF, 0xBFD700\n"
+"	ori.w	#0x0700, %sr\n"				/* no tick between the start and the first TODLO */
+"	bsr	rdt2\n"
+"	move.w	%d0, %d7\n"
+"	tst.b	0xBFE801\n"				/* frees the read latch, should a carry be held back */
+"	move.b	#0x19, 0xBFDF00\n"
+"	move.b	0xBFE801, %d5\n"
+"	move.w	#0x2500, %sr\n"
+"4:	cmp.b	0xBFE801, %d5\n"
+"	bne	5f\n"
+"	tst.b	0xBFD700\n"
+"	bmi	4b\n"
+"	ori.w	#0x0700, %sr\n"
+"	tst.b	0xBFE801\n"
+"	cmp.b	0xBFE801, %d5\n"
+"	bne	5f\n"
+"	add.l	#0x10001, %d2\n"			/* the alert, and TODLO stood */
+"	move.b	#0x00, 0xBFDF00\n"
+"	bra	8f\n"
+"5:	ori.w	#0x0700, %sr\n"
+"	bsr	rdt2\n"
+"	sub.w	%d0, %d7\n"				/* VIA clocks since the start */
+"	and.l	#0xFFFF, %d7\n"
+"	lsl.l	#2, %d7\n"
+"	moveq	#0, %d0\n"
+"	move.b	0xBFD700, %d0\n"
+"	lsl.w	#8, %d0\n"
+"	move.b	0xBFD600, %d0\n"
+"	not.w	%d0\n"					/* counts since the start */
+"	move.b	#0x00, 0xBFDF00\n"
+"	cmp.l	%d7, %d0\n"
+"	bls	6f\n"
+"	add.l	#0x10000, %d2\n"
+"8:	cmp.l	#0x80000, %d2\n"
+"	bcc	7f\n"
+"6:	move.w	%d3, %sr\n"
+"	subq.l	#1, %d6\n"
+"	bne	2b\n"
+"7:	move.b	%d4, 0xBFDF00\n"
+"	move.w	%d3, %sr\n"
+"	move.l	%d2, %d0\n"
+"	rte\n"
+"rdt2:	move.b	0x50F01200, %d1\n"			/* d0.w: VIA1 T2, 783360 Hz, down */
+"	moveq	#0, %d0\n"
+"	move.b	0x50F01000, %d0\n"
+"	cmp.b	0x50F01200, %d1\n"
+"	bne	rdt2\n"
+"	lsl.w	#8, %d1\n"
+"	or.w	%d1, %d0\n"
+"	rts\n");
+static u32 soft_ints(void)
+{
+	static u32 is[6];                      /* struct Interrupt: node (14), is_Data at 14, is_Code at 18 */
+	unsigned short *w = (unsigned short *)is;
+	u32 old, k, a = 0, b = 0, v;
+	v = (u32)&rs_n; w[7] = (unsigned short)(v >> 16); w[8] = (unsigned short)v;
+	v = (u32)rs_h; w[9] = (unsigned short)(v >> 16); w[10] = (unsigned short)v;
+	old = set_int_vector(1, is);
+	for (k = 0; k < 16; k++) { a += req_soft(0); b += req_soft(1); }
+	set_int_vector(1, (void *)old);
+	return a | b << 16;
+}
 int _start(void) __attribute__((section(".text.entry")));    /* offset 0: the load file's entry (mkhunk.py) */
 int _start(void)
 {
@@ -817,6 +997,26 @@ int _start(void)
 		if (a) { n0 = movem_col(a, 1); n1 = movem_col(a, 0); }
 		mm[48] = (char)('0' + (n0 > 9 ? 9 : n0)); mm[65] = (char)('0' + (n1 > 9 ? 9 : n1));
 		say(mm);
+	}
+	{
+		static char sf[] = "[traptest] interrupt before the next instruction: by INTREQ ?? of 16, by INTENA ?? of 16\n";
+		r = soft_ints();
+		sf[60] = (char)('0' + (r & 0xFFFF) / 10 % 10); sf[61] = (char)('0' + (r & 0xFFFF) % 10);
+		sf[80] = (char)('0' + (r >> 16) / 10 % 10); sf[81] = (char)('0' + (r >> 16) % 10);
+		say(sf);
+	}
+	{
+		static char st[] = "[traptest] program interrupts on the cartridge's stack: ?? of ??? frames\n";
+		r = int_stack();
+		st[56] = (char)('0' + (r & 0xFFFF) / 10 % 10); st[57] = (char)('0' + (r & 0xFFFF) % 10);
+		st[62] = (char)('0' + (r >> 16) / 100 % 10); st[63] = (char)('0' + (r >> 16) / 10 % 10); st[64] = (char)('0' + (r >> 16) % 10);
+		say(st);
+	}
+	{
+		static char ts[] = "[traptest] CIA-A TOD stood while timer B took what a stall of 71 ms left owed: ? of ? stalls\n";
+		r = tod_stall();
+		ts[79] = (char)('0' + (r & 63)); ts[84] = (char)('0' + (r >> 16));
+		say(ts);
 	}
 	{
 		static char mb[] = "[traptest] M bit at the start: ?; in user mode set after a read ?? of 16, after a read then a write ?? of 16\n";

@@ -112,7 +112,7 @@ extern u32 vbr_tab[], vbr_init_tab[], vbr_fault_c;
 #define vbr_exec_tab (vbr_tab + VBR_EXEC)        /* vbr_tab's page behind the Line-A sites (vbr.c) */
 extern volatile u32 *vbr_w, *vbr_amiga, rec_tab;
 extern volatile u16 disp_sr, disp_vec;
-extern u32 disp_prog;
+extern u32 disp_prog, disp_whd;
 void vbr_init(void);
 #define IST_SIZE   16384                         /* istack (vbr.c): bytes, cart.S ISTACK_SIZE */
 #define IST_FILL   0x4953544Bu                   /* 'ISTK': istack's fill pattern */
@@ -163,7 +163,7 @@ u32 mb_take(u32 id, u32 lo, u32 hi, u32 *bm);
 extern u32 mbit_self;                            /* chip.c: M bit self-check at the start, 1 right */
 void crash_super(void (*fn)(void));              /* crash.c: fn in supervisor mode at IPL 7 (exec Supervisor) */
 struct rpt_ent;
-extern u8 vbr_virt0;                             /* vbr.c: a program runs on the virtual VBR 0 (WHDLoad) */
+extern u8 vbr_virt0; extern u32 whd_keys;         /* vbr.c: a program runs on the virtual VBR 0 (WHDLoad); its key handler */
 extern u32 vbr_res_a;                            /* vbr.c: the program's unused vectors still to clear (vbr_res_clear) */
 void vbr_res_clear(void);
 extern volatile u32 *vbr_os;
@@ -189,6 +189,7 @@ extern u8 rec_on;                                /* vbr.c: a takeover is going o
 void chip_live(int set);                         /* vecs.c: chip set changed while programs run (program records) */
 void agnus_live(int ntsc);                       /* vecs.c: Agnus PAL or NTSC, its clocks (boot settings, program records) */
 int vbr_whd_patch(u32 anchor);
+extern signed char irq_new;                              /* chip.c custom_write: INTENA or INTREQ written with SET */
 int  vecs_disp(int ipl, int bit);                /* vecs.c: INTREQ bit set up for cart.S l6_disp from another interrupt, or -1 */
 void beam_live(void);                            /* vecs.c: VPOSR/VHPOSR cells from the VIA clock now */
 void cop_jump(void);                             /* vecs.c: COPJMP1 written by the CPU */

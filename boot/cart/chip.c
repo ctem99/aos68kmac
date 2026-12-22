@@ -671,6 +671,11 @@ extern void paula_ser_brk(int on) __attribute__((weak));
  * table, leaves them too. */
 const u32 cus_plain[8] = { 0xF8FBFFFFu, 0xFFFF4FFFu, 0xC7C717EFu, 0xFFFFC7C7u,
                            0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFFBFFFu };
+/* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
+ * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
+ * copy what the CPU has drawn, and turns COPER off in INTENA two instructions later: left to the next tick, the
+ * interrupt never came and most of the level's first screen was missing. */
+signed char irq_new;                                 /* negative: such a write came */
 void custom_write(u32 off, u16 v)
 {
 	u16 s;
@@ -688,14 +693,16 @@ void custom_write(u32 off, u16 v)
 		s = sr_raise(); paula_reg(off, v); sr_restore(s);
 		break;
 	case 0x09A:
-		s = sr_raise(); intena = (u16)(setclr(intena, v) & 0x7fff); CW(0x01C) = intena; CW(0x09A) = v; sr_restore(s);
+		s = sr_raise(); intena = (u16)(setclr(intena, v) & 0x7fff); CW(0x01C) = intena; CW(0x09A) = v;
+	irq_set:
+		irq_new |= (signed char)(v >> 8);
+		sr_restore(s);
 		break;
 	case 0x09C:
 		s = sr_raise(); intreq = (u16)(setclr(intreq, v) & 0x7fff); if (v & 0x0040) blit_new = 0; ir_show(); CW(0x09C) = v;
 		if (!(v & 0x8000) && (v & 0x0780)) paula_ack(v);
 		if (!(v & 0x8000) && (v & 0x0800) && paula_ser_ack) paula_ser_ack();
-		sr_restore(s);
-		break;
+		goto irq_set;
 	case 0x09E:
 		s = sr_raise();
 		{ u16 old = adkcon; adkcon = (u16)(setclr(adkcon, v) & 0x7fff);

@@ -1,5 +1,5 @@
 qemu 11.1.2 (target/m68k/helper.c): the 68040 MMU sets the modified bit (M, bit 4) of a page descriptor at the
-first write to a page whose ATC entry a read made (aosmac68k analysis/gap-plan.md G3a; the
+first write to a page whose ATC entry a read made (aosmac68k analysis/gap-plan.md G3a, analysis/pitfalls.md M5; the
 Kickstart extension's M bit collector, cart/chip.c chip_mod_pages, and its check at every start, mbit_check). Stock
 get_physical_address starts every walk with PAGE_READ | PAGE_WRITE and clears PAGE_WRITE only for a write-protected
 descriptor, so a read through a clean writable page enters it into the TLB with write permission, and the write
