@@ -132,7 +132,7 @@ value, "CIA writes per second from Kickstart +$<offset>, Workbench part"; the wr
 extension's fault count (`FORCE`: also a long across the custom page's start, MOVE16 and TAS, which cart/chip.c
 acc_fault_c completes from a 68040's write-back slots; until a real 68040 has run them, `HWProbe SPEED FORMS FORCE`
 runs them on their own, so that a hang loses no other value); CIA-A PRA and VHPOSR reads on VBR 0, VHPOSR reads on
-the extension's table (trapped there too, analysis/gap-plan.md G9), and a raster wait (VHPOSR's line byte read until
+the extension's table (trapped there too), and a raster wait (VHPOSR's line byte read until
 it changes, 312 times) on VBR 0 and on the extension's table: its reads per line and the lines it did not see per
 frame, which a wait for one exact line misses. The reference
 holds qemu's values; those of the real machine are to be measured. Last, the section "Trapped custom-register writes" of a

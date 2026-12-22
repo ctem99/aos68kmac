@@ -1,4 +1,4 @@
-/* MOVE16 line copies and fills (analysis/gap-plan.md G8), shared by the cartridge (cart/vecs.c: the renderer's row
+/* MOVE16 line copies and fills, shared by the cartridge (cart/vecs.c: the renderer's row
  * output, its row moves and row fills; cart/chip.c rtg_shadow through vecs.c's copy) and Mac.card (p96/card.c: board
  * memory saved and put back, BlitRect, FillRect). Header only; u32 from the includer. M16_DEFINE: the file defines
  * m16_lines and m16_fill (cart/vecs.c for the cartridge, with M16_SCOPE empty so that chip.c reaches them; p96/card.c
@@ -19,7 +19,7 @@
  * - source and destination in one copyback line of a write-protected page can lose dirty data (item 4): the
  *   destinations here are the frame buffer, board memory and RAM buffers, never a protected page.
  * - a MOVE16 write to an invalid page can invalidate a dirty line (item 12): every invalid descriptor points at
- *   MM_NEVER (memmap.h, analysis/gap-plan.md P1b).
+ *   MM_NEVER (memmap.h).
  * - the table search of a MOVE16 write can corrupt the line when the descriptors are copyback (UM 3.2.1): the tables
  *   are noncachable serialized (memmap.h MM_NCS).
  * - a NOP before the first MOVE16 of a run, as Apple's BlockMove68040 has it ("sync the pipeline for defective

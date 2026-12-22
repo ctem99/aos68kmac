@@ -36,18 +36,25 @@ longer fit there come out of the largest block (rom at 8 MB: 1,295,696 bytes). R
 
 ### Test volume
 
-Built in a scratch folder <d> (DESIGN.md D6; xdftool and python of the amitools venv, one per host architecture: Makefile VENVPY):
+Built in a scratch folder <d> (xdftool and python of the amitools venv, one per host architecture: Makefile VENVPY):
 
     mkdir -p <d>/adfs   # amiga-wb31_{install,workbench,extras,storage,locale,fonts}.adf: links to the six ADFs
                         # Workbench v3.1 rev 40.42 (1994)(Commodore)(M10) [!]
-    gunzip -c <pre-install image>.hdf.gz > <d>/pre.hdf   # not in this repository: DESIGN.md D6
+    gunzip -c <pre-install image>.hdf.gz > <d>/pre.hdf   # not in this repository; see below
     xdftool <d>/wb31.hdf create size=350Mi + format WB31 ffs
     python -I tools/wb31_hdf_prep.py <d>/pre.hdf <d>/wb31.hdf
     python -I tools/wb31_hdf_install.py install <d>/adfs <d>/wb31.hdf <d>/manifest.json <d>/install.txt
     cp <d>/wb31.hdf <d>/wb31_p96.hdf && python3 -I boot/p96/install.py <d>/wb31_p96.hdf   # after make p96
 
-Check: `wb31_hdf_install.py verify` gives 572 files, 92 directories, 3335024 bytes. boot/cart/ks.rom is not in
-the repository; every checkout needs its own copy.
+- tools/wb31_hdf_install.py follows the hard disk path of Install3.1:Install/Install with the defaults (English, no
+  printer drivers, no keymaps, NTSC monitor in Devs/Monitors). Two deviations: the whole Locale disk and the whole
+  Storage disk are copied. Protection bits, dates and comments are those of the disk images.
+- tools/wb31_hdf_prep.py first puts on the formatted volume what Format and the Installer leave and no disk holds: the
+  Trashcan drawer, Trashcan.info and Storage.info. Their bytes come from <pre-install image>, the volume of an
+  earlier Install3.1 run, taken before any disk was copied.
+
+Check: `wb31_hdf_install.py verify` gives 572 files, 92 directories, 3335024 bytes and matches all 571 manifest
+files; `xdftool fsck` is clean. boot/cart/ks.rom is not in the repository; every checkout needs its own copy.
 
 ### Pinned versions
 

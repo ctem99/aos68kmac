@@ -69,7 +69,7 @@ extern void takeover(void *h) __attribute__((noreturn));
 /* gate.c: the message on the screen, then back to the ROM (the Mac starts from its next disk) */
 extern void gate_stop(const char *l1) __attribute__((noreturn));
 
-/* screen strings (LANGUAGE.md LR-10) */
+/* screen strings */
 #define S_PAYLOAD "Not started: Kickstart (startup partition damaged)."
 #define S_RAM     "Not started: Kickstart (at least 8 MB of RAM needed)."
 #define S_MAP     "Not started: Kickstart (memory map not supported)."

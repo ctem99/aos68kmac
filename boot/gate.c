@@ -13,7 +13,7 @@
  *    $0075-$067C then boot the same volume with the boot-block header, find no System file on it, eject
  *    the disk or clear its BootMask bit and search again; $077D ROMs go to ReBoot at once (SuperMario
  *    OS/StartMgr/StartBoot.a 362-399). Either way the Mac starts from its next startup device
- *    (analysis/machines.md section 8, ROM offsets per version).
+ *    (ROM offsets per version).
  * Machine facts: low memory (SuperMario Interfaces/AIncludes/SysEqu.a: CPUFlag $12F, ROMBase $2AE,
  * ROM85 $28E, ScreenRow $106, ScrnBase $824, CrsrPin $834, MainDevice $8A4, MMU32Bit $CB2, Ticks $16A),
  * Gestalt (GestaltEqu.a: 'mach' 534-575, 'mmu ', 'rom '), the ROM header (checksum at +0, version word
@@ -48,7 +48,7 @@ extern long mac_profile(int always, u32 scsi_id, u32 *bytes, u8 *buf, u32 room);
 extern int key_p(void);
 extern u32 rpt_flags(u32 scsi_id, u32 cfg_lba);
 
-/* screen strings (LANGUAGE.md LR-10): the gate's string table */
+/* screen strings: the gate's string table */
 #define G_NOTSUP   " is not supported yet."
 #define G_NEXT     "Startup continues with the next disk."
 #define G_ROMDIFF  "The ROM differs from its checksum."
@@ -79,7 +79,7 @@ static const struct { u8 id; char n[25]; } models[] = {
 	{ 95, "Macintosh Quadra 605" }, { 98, "Macintosh Quadra 630" }, { 99, "Macintosh LC 580" },
 	{ 102, "PowerBook Duo 280" }, { 103, "PowerBook Duo 280c" }, { 115, "PowerBook 150" },
 };
-/* ROMs without Gestalt: the ROM checksum (analysis/machines.md section 2) */
+/* ROMs without Gestalt: the ROM checksum */
 static const struct { u32 sum; char n[33]; } romnames[] = {
 	{ 0x28BA61CE, "Macintosh 128K" }, { 0x28BA4E50, "Macintosh 512K" }, { 0x4D1EEEE1, "Macintosh Plus" },
 	{ 0x4D1EEAE1, "Macintosh Plus" }, { 0x4D1F8172, "Macintosh Plus" }, { 0xB2E362A8, "Macintosh SE" },
@@ -89,7 +89,7 @@ static const struct { u32 sum; char n[33]; } romnames[] = {
 	{ 0x4147DD77, "Macintosh IIfx" }, { 0x350EACF0, "Macintosh LC" }, { 0x36B7FB6C, "Macintosh IIsi" },
 };
 /* the supported family: Quadra 800 and the Centris/Quadra 610 and 650 of the same ROM and logic board
- * family (analysis/machines.md section 5, order 1) */
+ * family */
 static const u8 family[] = { 35, 30, 36, 52, 53 };
 
 struct gate_info { u32 rombase, romsum, romver, romsize, cpu, gest, mach, mmu, sumok, ok; };
@@ -315,7 +315,7 @@ int gate(u32 base, u32 scsi_id, u32 partial, u32 s1err)
 	gi.mmu = gate_gestalt(0x6D6D7520);                        /* 'mmu ' */
 	gi.romsize = gate_romsize();
 	status(1);
-	/* the ROM checksum: the sum of the 16-bit words after the first long (machines.md section 2) */
+	/* the ROM checksum: the sum of the 16-bit words after the first long */
 	if (gi.romsize) {
 		u32 s = 0, a, e = gi.rombase + gi.romsize;
 		for (a = gi.rombase + 4; a < e; a += 2) s += LM16(a);

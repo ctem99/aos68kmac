@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""stockadvsp.py: makes the stock ClassicWB ADVSP volume of the install CD (CLAUDE.md D9) in qemu: the package's
+"""stockadvsp.py: makes the stock ClassicWB ADVSP volume of the install CD in qemu: the package's
 System.hdf set up by its own installer (its S/Startup-Sequence) with the six Workbench 3.1 disks, driven through the
 monitor as stock39.py does it; every screen is kept in <work>/shots. Nothing of the port is on the result.
 

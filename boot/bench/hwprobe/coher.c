@@ -1,9 +1,9 @@
-/* Hardware probe: cache coherency (HWProbe COHERENCY), analysis/gap-plan.md H3, pitfalls.md R1 (C1, C2, C3);
+/* Hardware probe: cache coherency (HWProbe COHERENCY);
  * docs/diagnostics.md "Coherency and FPU sets". Each case runs in supervisor mode at IPL 7 (rt.S coh_code,
  * coh_loop) on a 256-byte block of chip and of fast memory: code written as data through the data cache and run
  * with and without a push (C1), CACR written by MOVEC while a line is dirty (C2), a loop inside the first six
  * bytes of a half-line with the instruction cache off (C3). Each line gives what was read and what it means;
- * qemu has no cache model (every case reads as written). The answer decides the cache policy (pitfalls.md 4.1). */
+ * qemu has no cache model (every case reads as written). The answer decides the cache policy. */
 #include "hwp.h"
 
 struct coh { u32 line, cell, r[8]; };

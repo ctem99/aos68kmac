@@ -275,7 +275,7 @@ nmi_h:
 	movem.l	(%sp)+, %d0-%d1
 	rte
 
-/* HWProbe COHERENCY (coher.c; pitfalls.md R1, C1 and C2): u32 coh_code(u32 a), supervisor at IPL 7 (sv);
+/* HWProbe COHERENCY (coher.c): u32 coh_code(u32 a), supervisor at IPL 7 (sv);
  * a = struct coh { u32 line, cell, r[8]; }, line and cell 16-byte aligned in separate cache lines.
  * C1: code written as data through the data cache, run without a push, after CPUSHA BC, written again while the
  * instruction cache holds the line, after CPUSHL DC only, after CINVL IC (r[0]-r[4]: the moveq value it returned).
@@ -385,7 +385,7 @@ coh_loop:
 	movem.l	(%sp)+, %d2-%d4
 	rts
 
-/* HWProbe FPU (fpu.c; pitfalls.md R4, F1 and F2). u32 fpu_frames(u32 out[2]), supervisor (sv): the first long of
+/* HWProbe FPU (fpu.c). u32 fpu_frames(u32 out[2]), supervisor (sv): the first long of
  * an FSAVE after FRESTORE of a null frame, and after an FMOVE (a nonconditional instruction: idle frame, M68040 UM
  * 9.8); the FPU registers kept (FMOVEM), the FPU left in its null state with them. */
 	.globl	fpu_frames, fl_count, fl_skip

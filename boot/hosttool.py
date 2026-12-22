@@ -12,7 +12,7 @@ CC = 'm68k-elf-gcc'                                # the Makefile's compiler
 
 
 class Refused(Exception):
-    """a file missing or not accepted, a step not done: the text is the message (LANGUAGE.md LR-06)"""
+    """a file missing or not accepted, a step not done: the text is the message"""
 
 
 def read(path, what):

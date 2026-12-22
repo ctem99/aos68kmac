@@ -31,7 +31,7 @@ struct dx_adb { unsigned int tick; unsigned char cmd, len, b[8]; unsigned short 
 #define DX_SITE_SMP 7
 struct dx_site { unsigned int pc, n; unsigned short reg; unsigned char form, pad; };
 struct dx_traps { unsigned int reg[256], lost; struct dx_site site[DX_SITES]; };
-/* trapped CIA writes (chip.c cia_note; development builds; analysis/possibilities.md CN13), recorded while on is not 0
+/* trapped CIA writes (chip.c cia_note; development builds), recorded while on is not 0
  * (HWProbe SPEED sets it for its Workbench part, so that the trap costs no more elsewhere): writes per register, index
  * 0-15 CIA-A ($BFE001 + $100 x index), 16-31 CIA-B ($BFD000 + $100 x (index - 16)), the samples no site holds, and the
  * sites as in struct dx_traps (reg: the index of the site's first write) */
@@ -104,26 +104,26 @@ enum dx_id {
 	/* chip.c: access fault loops given up (the fault-loop guard, acc_fault_c); development builds: the address whose
 	 * fault is taken doing nothing, so that it comes back (bench/crashtest's loop step) */
 	D_FAULT_LOOPS, D_LOOP_TEST,
-	/* chip.c: not 0: every descriptor change of the trap paths flushes with PFLUSHA instead of PFLUSH (An) of its page
-	 * (analysis/gap-plan.md G2); bit 0 the cell's own (HWProbe SPEED measures both), bit 1 set with 24-bit user tables */
+	/* chip.c: not 0: every descriptor change of the trap paths flushes with PFLUSHA instead of PFLUSH (An) of its page;
+	 * bit 0 the cell's own (HWProbe SPEED measures both), bit 1 set with 24-bit user tables */
 	D_FLUSH_ALL,
 	/* chip.c: the M bit self-check at the start (mbit_check: 1 right, 2 M clear after a write that followed a read, 3
 	 * M set by a read, 0 not run) and the modified-page collector u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm),
-	 * supervisor mode (analysis/gap-plan.md G3a): the pages written since its last call, a user of its own of the
+	 * supervisor mode: the pages written since its last call, a user of its own of the
 	 * M-bit collector (chip.c mb_take), so that it takes no page from the renderer or rtg_shadow */
 	D_MBIT_SELF, D_FN_MOD_PAGES,
-	/* vecs.c: the renderer on the M bits (analysis/gap-plan.md G3b): bit 0 the rolling band instead (A/B), bit 1 no
+	/* vecs.c: the renderer on the M bits: bit 0 the rolling band instead (A/B), bit 1 no
 	 * frame reuse for scrolling (A/B), bit 2 no copper list reuse (A/B, vecs.c "Copper list reuse"), bit 3 no idle frames
 	 * (A/B, vecs.c "Idle frames"); the written pages it
 	 * found and the lines it drew for a changed row signature */
 	D_RND_BAND, D_RND_MPAGES, D_RND_MLINES,
 	/* vecs.c: frame reuse for scrolling (cart/vecs.c "Scrolling", scr_move): renders whose rows were reused, rows moved */
 	D_RND_SCROLL, D_RND_SCRROWS,
-	/* vbr.c: the interrupt stack (analysis/gap-plan.md P6): its address (IST_SIZE bytes, the lowest 64 the canary),
+	/* vbr.c: the interrupt stack: its address (IST_SIZE bytes, the lowest 64 the canary),
 	 * its deepest use in bytes (from its fill pattern), the overflows found (canary overwritten); development builds:
 	 * the entries of each ISTACKM slot (cart.S: l6_sp, acc_sp, trace_sp, scc_sp) that found it in use */
 	D_ISTACK, D_ISTACK_DEEP, D_ISTACK_OVER, D_ISTACKM_REENT,
-	/* vbr.c: Line-A sites (analysis/gap-plan.md G5a; cart.S aline_hook): the writes carried out (Kickstart's sites', G5b,
+	/* vbr.c: Line-A sites (cart.S aline_hook): the writes carried out (Kickstart's sites', G5b,
 	 * among them), the sites in the set (programs' only), and
 	 * u32 aline_site(u32 pc, u32 on), supervisor mode: on 1 makes the write at pc a site, 0 puts it back; 1 done */
 	D_ALINE_N, D_ALINE_SITES, D_FN_ALINE,
@@ -132,7 +132,7 @@ enum dx_id {
 	D_MOVE16,
 	/* vbr.c: the program records' table (struct rc_tab below; 0: none), written by C:LoadRecords, cleared at every start */
 	D_RECORDS,
-	/* vecs.c: the c2p shortcut (analysis/gap-plan.md G11): u32 c2p_site(u32 pc, struct dx_c2p *t), supervisor mode */
+	/* vecs.c: the c2p shortcut: u32 c2p_site(u32 pc, struct dx_c2p *t), supervisor mode */
 	D_FN_C2P,
 	/* vecs.c: the render's parts without the interrupts nested in it (VIA clocks, RP_* below; analysis/possibilities.md
 	 * CN4) and the laps that closed each; D_RND_LPARTS (1) only in a build that clocks the line loop's parts as well
@@ -149,7 +149,7 @@ enum dx_id {
 	 * peer's IPv4 */
 	D_S_LINK, D_SL_DROP, D_SERLINK,
 	/* chip.c: trapped CIA writes since the start (ciafaults_c); by register and site (struct dx_ciatraps; development
-	 * builds; analysis/possibilities.md CN13) */
+	 * builds) */
 	D_CIAFAULTS, D_CIA_TRAPS,
 	/* vecs.c: the render divisor in effect (1 or 2; with D_RENDER_DIV 3, Display Updates Automatic, chosen by the
 	 * render time: cart/vecs.c render_cur) */
@@ -194,7 +194,7 @@ struct rc_ent { char key[RC_KEY]; unsigned short n, pad; unsigned int line; stru
 /* size: bytes allocated; lines: lines of ENV:Records read; bad: lines not taken (LoadRecords named each on the console) */
 struct rc_tab { unsigned int magic; unsigned short version, pad; unsigned int n, size, lines, bad; struct rc_ent ent[]; };
 
-/* The c2p shortcut (analysis/gap-plan.md G11; docs/cartridge.md "c2p shortcut"). c2p_site(pc, t) makes the first word of
+/* The c2p shortcut (docs/cartridge.md "c2p shortcut"). c2p_site(pc, t) makes the first word of
  * a program's chunky-to-planar routine at pc the A-line word $A800 (a Line-A site, cart.S aline_hook): a call of the
  * routine then copies the chunky buffer into one of the program's record buffers and returns to the caller as its
  * RTS would, without writing the planes; the renderer shows that copy on the lines whose plane pointers lie in the

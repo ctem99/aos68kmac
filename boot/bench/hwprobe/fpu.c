@@ -1,4 +1,4 @@
-/* Hardware probe: FPU (HWProbe FPU), analysis/gap-plan.md H3, pitfalls.md R4 (F1, F2); docs/diagnostics.md
+/* Hardware probe: FPU (HWProbe FPU); docs/diagnostics.md
  * "Coherency and FPU sets". The MC68040 leaves the instructions of M68040 UM table 9-10 (FSIN, FCOS, FTAN, FATAN,
  * FETOX, FLOGN, FTWOTOX, FASIN and others) to software: each raises an unimplemented floating-point instruction
  * exception, vector 11 with a format $2 frame whose PC is the next instruction's (UM 9.6.1), which an FPSP

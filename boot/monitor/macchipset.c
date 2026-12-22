@@ -1,5 +1,5 @@
 /* MacChipset: a monitor driver for AmigaOS 3.1 with modes of the Mac displays' sizes (DEVS:Monitors/MacChipset;
- * docs/cartridge.md "The Mac display's own monitor driver"; analysis/possibilities.md CN15). S:Startup-Sequence runs it
+ * docs/cartridge.md "The Mac display's own monitor driver"). S:Startup-Sequence runs it
  * with the other files of DEVS:Monitors. The chip set draws the modes; Picasso96's modes ("Mac:") are the card's.
  *
  * After the 3.1 source (v40_src/workbench/monitors: addmonitor.c AddMonitor, InitMonitor, db_avail, BindNames;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sites.py: the site list of trapped custom-register writes (analysis/gap-plan.md G1) from HWProbe reports.
+"""sites.py: the site list of trapped custom-register writes from HWProbe reports.
 
 usage: python3 -I tests/sites.py REPORT... [--rom ks.rom] [-o FILE]
   REPORT  S:Probe/Speed.txt (HWProbe SPEED) or S:Probe/Extension.txt (HWProbe CART) of a development build:

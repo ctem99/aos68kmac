@@ -3,16 +3,16 @@
 (chkautoinc.decoded: the instructions inside the STT_FUNC symbols with a size, switch tables left out):
 - the auto-increment miscompile of m68k-elf-gcc 16.2 -O2 (chkautoinc.py);
 - MOVE16: a MOVE16 into a write-protected page (custom, CIA, guarded page 0, vbr page, void page) is not
-  handled by the cartridge's access fault path (analysis/pitfalls.md X1);
+  handled by the cartridge's access fault path;
 - TAS, CAS, CAS2: the read of a read-modify-write is reported with RW = 1 and LK = 1 and faults on a
-  write-protected page, which the access fault path does not treat as a write (pitfalls.md X2);
+  write-protected page, which the access fault path does not treat as a write;
 - TRAP #7: m68k-elf-gcc's trap (__builtin_trap), which -O2 also puts on a path it proves dereferences a
   null pointer (-fisolate-erroneous-paths-dereference, on only with -fdelete-null-pointer-checks; address 0
-  is memory here, pitfalls.md T2);
+  is memory here);
 - ILLEGAL: no compiled code needs it; a RomTag's match word, the same $4AFC, is data outside the functions
   and is not read here;
 - with --fpu, FPU instructions (objdump's mnemonics starting with f): code that runs in an exception or
-  interrupt (the cartridge) would change the FPU state of the task it interrupted (pitfalls.md F3);
+  interrupt (the cartridge) would change the FPU state of the task it interrupted;
   m68k-elf-gcc -mcpu=68040 uses the FPU for float and double.
 --allow function:RULE: an instruction a test program uses on purpose (RULE as in the report, e.g.
 child_illegal:ILLEGAL), accepted in that function only. Assembler code outside function symbols (no

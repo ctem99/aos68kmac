@@ -16,7 +16,7 @@
  *    with the header below (bbSysName, bbCntFCBs, bbCntEvts, heap sizes), find no System file, eject the
  *    disk or clear its BootMask bit and search again; $077D ROMs go to ReBoot at once (StartBoot.a
  *    362-399). The registers (A6, A5, D7 are read there) and the stack are kept for that return
- *    (analysis/machines.md section 8).
+ *   .
  *  - Fallback when the payload cannot be read with the SCSI Manager (an emulator without SCSI, a disk
  *    on another bus, an error): a copy of stage 2 alone, an invisible file of the HFS volume, is read
  *    through the boot drive's driver (_Read A002 on BtDskRfn $B34 / BootDrive, Private.a, FSEqu.a

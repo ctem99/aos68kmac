@@ -45,7 +45,7 @@ bench):
   ROM; not under the AROS ROM. 40.068 A1200: 2 pages, 8192 bytes ($FB6000-$FB6FFF in scsi.device,
   $FC5000-$FC5FFF in trackdisk.device); 40.063: 3 pages, 12288 bytes ($FB6000-$FB7FFF in scsi.device,
   $FC5000-$FC5FFF in trackdisk.device); the other modules hold no whole page. 40.068 A4000: 3 pages
-  ($F88000-$F89FFF, $FCC000-$FCCFFF; analysis/kickstart-compare.md section 6). Kickstart's write sites inside these modules are not rewritten
+  ($F88000-$F89FFF, $FCC000-$FCCFFF). Kickstart's write sites inside these modules are not rewritten
   (tests/kssites.py leaves them out).
 - The cartridge's idle pages given to fast RAM: the whole pages from the end of vbr_tab's page up to .hibss at
   $F4D000 hold nothing ("The 1 MB block" below), so vecs.c idle_pages sets them in give[] beside the Kickstart

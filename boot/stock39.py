@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""stock39.py: makes the two stock AmigaOS 3.9 volumes of the install CD (CLAUDE.md D9) in qemu, each system's own
+"""stock39.py: makes the two stock AmigaOS 3.9 volumes of the install CD in qemu, each system's own
 installer driven through the monitor (mouse and keys; every screen is kept in <work>/shots):
 
   stock-os39.hdf      AmigaOS 3.9 retail: Workbench 3.1 from the six ADFs on 500 MB, then the installer of the

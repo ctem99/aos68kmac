@@ -1,4 +1,4 @@
-"""funcmp.py: a library compared function by function between two images (analysis/kickstart-compare.md section 2).
+"""funcmp.py: a library compared function by function between two images.
 
 For each library vector (LVO -6 * (n + 1)) of the function table (the longest table dis.tables finds in the module;
 the two images' tables must have the same length) the routine is followed from its entry: every instruction reached

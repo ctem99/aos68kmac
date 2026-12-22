@@ -6,7 +6,7 @@
  * at $80 and the supervisor stack at $600, in page 0 (WHDLoad's Kickstart emulation keeps its stack at
  * $400: a frame stacked into a write-protected page 0 halts the CPU); an A-line word with its handler written at $28
  * (the extension's Line-A dispatcher, cart/cart.S aline_hook, passes a word that is no site on to the program's
- * handler; analysis/gap-plan.md G5a); MOVEC of the old value back.
+ * handler); MOVEC of the old value back.
  * Program records at the takeover (cart/vbr.c rec_take; docs/bootmenu.md "Program records"): the cells a record can
  * set (Display Updates, Paula, Chip Set, MOVE16: diag.h D_RENDER_DIV, D_PAULA_LEVEL, D_CHIPSET, D_MOVE16) read through
  * the diagnostic table before, during VBR 0 and after the return; before each read in supervisor mode the interrupts

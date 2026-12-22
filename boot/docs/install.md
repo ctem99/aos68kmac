@@ -347,7 +347,7 @@ itself (44.26: console.device 44.6, ram-handler 44.21, filesystem 45.9) works.
 
 ### The stock volumes
 
-stockadvsp.py and stock39.py make the three systems of the user's reference CD (CLAUDE.md D9) that do not come from the Workbench 3.1 disks alone, in
+stockadvsp.py and stock39.py make the three systems of the user's reference CD that do not come from the Workbench 3.1 disks alone, in
 qemu, as test material, with the systems' own installers driven through the monitor (steps, choices and coordinates: the scripts' headers and steps):
 
     make all macfs floppy
