@@ -1,7 +1,7 @@
 # aosmac68k
 
 A bare-metal port of AmigaOS to 68k Macintosh computers. The Mac's ROM reads the boot blocks from the SCSI
-disk; from there on AmigaOS has the machine, and Mac OS is not started. The Kickstart ROM image runs from RAM on
+disk. Mac OS is not started. The Kickstart ROM image runs from RAM on
 the Mac's 68040, and the Amiga's custom chips are emulated.
 
 The port is bound to no AmigaOS release. The contents of a volume and of a Kickstart file are read from the
@@ -88,7 +88,7 @@ The repository holds no Kickstart, Workbench or Mac ROM. An image is built from 
 | Kickstart ROM image | optional; without it the AROS ROM is used |
 | AmigaDOS volume image (FFS or OFS) | optional for a hard drive, at least one for an installer CD |
 | Picasso96 2.0, the Aminet archive | optional; RTG screens |
-| Quadra 800 ROM image | qemu only |
+| Quadra 800 ROM image | needed for qemu only |
 
 - **Volumes.** No volume is refused for its release. Name, size and version numbers are shown as read. A condition that keeps
   a volume from starting is reported, and the image is built (aosmac/README.md "What is read from a volume").

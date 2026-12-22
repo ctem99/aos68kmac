@@ -10,7 +10,7 @@ are in ACKNOWLEDGEMENTS.
 The images are not part of aosmac68k and are not covered by its terms. They are distributed here as
 executables, unmodified, as the AROS project published them.
 
-## Where they come from
+## Origin
 
 | File | sha256 |
 |---|---|
@@ -28,12 +28,12 @@ executables, unmodified, as the AROS project published them.
   79f9976d5b1ae5303d9dc292329456253b0acae1 (2026-12-09), the revision the ROM names ("Version Git
   79f9976d5b"). The m68k Amiga parts are in arch/m68k-amiga/.
 
-## What aosmac68k does with them at run time
+## Changes at run time
 
-The files stay unmodified. When aosmac68k starts the AROS ROM on a Macintosh, its loader reads the two
-images into RAM, changes these words of that copy (boot/stage2.c aros_patch, in this repository), adds code
-in the free space at the end of the main ROM (boot/stage2.S aros_blob) and copies it to the ROM's addresses.
-The changes are made because the Mac has no Amiga chipset:
+The files are not modified. At the start of the AROS ROM on a Macintosh, the loader of aosmac68k reads the two
+images into RAM, changes the words listed below in that copy (boot/stage2.c aros_patch, in this repository), adds
+code in the free space at the end of the main ROM (boot/stage2.S aros_blob) and copies it to the ROM's addresses.
+Reason for the changes: a Mac has no Amiga chip set.
 
 - arch/m68k-amiga/boot/cpu_detect.S: the four MOVECs to the transparent translation registers become
   NOPs (the cartridge's MMU set-up keeps its own);
