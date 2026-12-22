@@ -31,13 +31,7 @@
  *
  * With cia=<addr> (the cartridge's trace_ipl, chip.c) the reads of the CIAs' registers made outside the cartridge are counted. Each
  * snapshot then has "T <addr> <0 CIA-A, 1 CIA-B> <register> <IPL> <1: trapped> <n>"; a trapped read runs traced at IPL 7, its own IPL is
- * in trace_ipl.
- *
- * With conv=<addr>:<chip> (the cartridge's c2p_line, the size of chip RAM) each long a conversion takes is compared with the
- * same words when they were last converted, for the same planes at the same distances, wherever the line then stood on the
- * screen: what a chunky copy of the bitmaps, kept beside the screen, would hold already. "K <calls> <longs> <longs with a bit set> <longs as last converted> <those
- * with a bit set> <longs not written since then> <those with a bit set> <longs in no page written since> <those with a bit
- * set> <calls all of whose longs are as last converted> <the longs with a bit set in them> <plane longs read>". */
+ * in trace_ipl. */
 #include <glib.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -93,24 +87,6 @@ static void on_plane(unsigned int vcpu, qemu_plugin_meminfo_t info, uint64_t va,
 	if (va < m_chip) shown[va >> 5] = 1;
 }
 
-/* conv=: a word (16 pixels) of plane p0 as last converted */
-struct kept { uint16_t d[8]; uint32_t tag, when; };
-static struct kept *kept;
-static uint32_t *wr_at, *pg_at, k_chip, k_seq;   /* by chip RAM word, by page: the conversion after which it was last written */
-#define NK 24
-static uint64_t a_conv, kn[NK];
-struct memo { uint32_t d[8], np; };
-static struct memo *memo[10];
-static const uint8_t mlg[10] = { 11, 12, 13, 14, 15, 16, 12, 14, 12, 14 };     /* 0-5 by address, 6-7 without the alignment, 8-9 rows of planes in turn closed up */
-
-static void on_write(unsigned int vcpu, qemu_plugin_meminfo_t info, uint64_t va, void *u)
-{
-	uint32_t n = 1u << qemu_plugin_mem_size_shift(info);
-	if (va >= k_chip) return;
-	for (uint32_t a = (uint32_t)va >> 1, e = ((uint32_t)va + n + 1) >> 1; a < e && a < k_chip / 2; a++) wr_at[a] = k_seq;
-	pg_at[va >> 12] = k_seq;
-}
-
 static uint32_t rd32(uint64_t a, GByteArray *b)
 {
 	if (!qemu_plugin_read_memory_vaddr(a, b, 4)) return 0xFFFFFFFFu;
@@ -146,72 +122,6 @@ static void on_blit(unsigned int vcpu, void *u)
 		for (int i = 0; i < 0x36; i += 2) fprintf(blog, " %02x%02x", b->data[i], b->data[i + 1]);
 	fputc('\n', blog);
 	blit_at = total(0);
-}
-
-/* c2p_line(out, base, p0, step, planes, n8, x32) at its first instruction */
-static void on_conv(unsigned int vcpu, void *u)
-{
-	g_autoptr(GByteArray) b = g_byte_array_new();
-	static uint8_t pl[8][4096];
-	uint32_t arg[7], ad[8], np = 0, tag = 2166136261u, sp;
-	if (!r_sp || !qemu_plugin_read_register(r_sp, b)) return;
-	sp = (uint32_t)b->data[0] << 24 | b->data[1] << 16 | b->data[2] << 8 | b->data[3];
-	for (int i = 0; i < 7; i++) arg[i] = rd32(sp + 4 + 4 * i, b);
-	int32_t n = ((int32_t)arg[5] + 3) >> 2;
-	if (n <= 0 || n > 1024 || !arg[3]) return;
-	for (uint32_t p = arg[2]; p < arg[4] && np < 8; p += arg[3], np++) {
-		ad[np] = rd32(arg[1] + 4 * p, b);
-		if (ad[np] + 4 * n > k_chip || !qemu_plugin_read_memory_vaddr(ad[np], b, 4 * n)) return;
-		memcpy(pl[np], b->data, 4 * n);
-		tag = (tag ^ (ad[np] - ad[0])) * 16777619u;
-	}
-	if (!np) return;
-	tag = ((tag ^ np) * 16777619u) | 1;
-	k_seq++; kn[0]++; kn[11] += (uint64_t)n * np;
-	uint64_t set_n = 0, whole = 1;
-	uint32_t dl = np > 1 ? ad[1] - ad[0] : 0, il = dl && dl <= 1024;
-	kn[23] += il;
-	for (int al = 0; al < 2; al++) {
-		uint32_t s0 = al ? 0 : ad[0] & 2, m = n + (s0 != 0);
-		static uint8_t q[8][4200];
-		for (uint32_t p = 0; p < np; p++) { if (!qemu_plugin_read_memory_vaddr(ad[p] - s0, b, 4 * m)) return; memcpy(q[p], b->data, 4 * m); }
-		if (!al) kn[22] += m;
-		for (int t = 0; t < 10; t++) {
-			if ((t == 6 || t == 7) != al) continue;
-			uint32_t x = (ad[0] - s0) >> 2;
-			if (t >= 8 && il) { uint32_t pi = dl * np / 4; if (pi) x = x / pi * (dl / 4) + x % pi; }
-			for (uint32_t i = 0; i < m; i++) {
-				struct memo *e = &memo[t][(x + i) & ((1u << mlg[t]) - 1)];
-				uint32_t v[8] = { 0 };
-				for (uint32_t p = 0; p < np; p++) memcpy(&v[p], q[p] + 4 * i, 4);
-				if (e->np == np && !memcmp(e->d, v, 4 * np)) kn[12 + t]++;
-				memcpy(e->d, v, 4 * np); e->np = np;
-			}
-		}
-	}
-	for (int32_t i = 0; i < n; i++) {
-		int set = 0, same = 1, clean = 1, pclean = 1;
-		for (int h = 0; h < 2; h++) {
-			struct kept *k = &kept[ad[0] / 2 + 2 * i + h];
-			int known = k->tag == tag;
-			if (!known) same = clean = pclean = 0;
-			for (uint32_t p = 0; p < np; p++) {
-				uint32_t w = ad[p] / 2 + 2 * i + h;
-				uint16_t v = (uint16_t)(pl[p][4 * i + 2 * h] << 8 | pl[p][4 * i + 2 * h + 1]);
-				if (v) set = 1;
-				if (known && k->d[p] != v) same = 0;
-				if (wr_at[w] >= k->when) clean = 0;
-				if (pg_at[w >> 11] >= k->when) pclean = 0;
-				k->d[p] = v;
-			}
-			k->tag = tag; k->when = k_seq;
-		}
-		kn[1]++; kn[2] += set; set_n += set;
-		if (same) { kn[3]++; kn[4] += set; } else whole = 0;
-		if (clean) { kn[5]++; kn[6] += set; }
-		if (pclean) { kn[7]++; kn[8] += set; }
-	}
-	if (whole) { kn[9]++; kn[10] += set_n; }
 }
 
 static void on_render(unsigned int vcpu, void *u)
@@ -353,11 +263,6 @@ static void snapshot(const char *path)
 	g_autoptr(GByteArray) b = g_byte_array_new();
 	for (uint32_t i = 0; i < ncell; i++) fprintf(f, " %u", rd32(a_cell[i], b));
 	fputc('\n', f);
-	if (kept) {
-		fputc('K', f);
-		for (int i = 0; i < NK; i++) fprintf(f, " %" PRIu64, kn[i]);
-		fputc('\n', f);
-	}
 	g_mutex_unlock(&lock);
 	fclose(f);
 	rename(tmp, path);
@@ -422,10 +327,6 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *u)
 			qemu_plugin_register_vcpu_insn_exec_cb(in, pc == a_blit ? on_blit : on_render, QEMU_PLUGIN_CB_R_REGS, NULL);
 		for (int k = 0; blog && k < nbend; k++) if (pc == a_bend[k]) qemu_plugin_register_vcpu_insn_exec_cb(in, on_bend, QEMU_PLUGIN_CB_NO_REGS, NULL);
 		if (pc == a_tick) qemu_plugin_register_vcpu_insn_exec_cb(in, on_tick, QEMU_PLUGIN_CB_RW_REGS, NULL);
-		if (kept) {
-			if (pc == a_conv) qemu_plugin_register_vcpu_insn_exec_cb(in, on_conv, QEMU_PLUGIN_CB_R_REGS, NULL);
-			qemu_plugin_register_vcpu_mem_cb(in, on_write, QEMU_PLUGIN_CB_NO_REGS, QEMU_PLUGIN_MEM_W, NULL);
-		}
 		if (macc && pc < 0xF00000) {               /* the program's code */
 			struct macc *m = &macc[s - 1];
 			if (!m->len) { m->len = (uint8_t)qemu_plugin_insn_data(in, m->code, sizeof m->code); m->rlo = m->wlo = ~0u; }
@@ -466,15 +367,6 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 		else if (!strncmp(argv[i], "cia=", 4)) a_trace = strtoull(argv[i] + 4, NULL, 16);
 		else if (!strncmp(argv[i], "pages=", 6)) pages = argv[i][6] == '1';
 		else if (!strncmp(argv[i], "log=", 4)) blog = fopen(argv[i] + 4, "w");
-		else if (!strncmp(argv[i], "conv=", 5)) {
-			char *p = argv[i] + 5;
-			a_conv = strtoull(p, &p, 16);
-			k_chip = *p ? (uint32_t)strtoul(p + 1, &p, 16) : 0;
-			kept = k_chip ? calloc(k_chip / 2 + 2048, sizeof *kept) : NULL;
-			for (int m = 0; m < 10; m++) memo[m] = calloc(1u << mlg[m], sizeof **memo);
-			wr_at = calloc(k_chip / 2 + 1, 4); pg_at = calloc((k_chip >> 12) + 1, 4);
-			if (!kept || !wr_at || !pg_at) { fprintf(stderr, "qprof: conv=\n"); return -1; }
-		}
 		else if (!strncmp(argv[i], "mem=", 4)) {
 			char *p = argv[i] + 4;
 			m_chip = (uint32_t)strtoul(p, &p, 16);
