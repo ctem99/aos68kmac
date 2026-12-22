@@ -38,7 +38,7 @@ class Monitor:
                 self.s.close()
                 if time.time() > end: raise
                 time.sleep(0.1)
-        self.s.settimeout(10)
+        self.s.settimeout(120)          # a busy host lets qemu answer late; only one that hangs is given up
         self.lock = threading.Lock()
         self._read()
 

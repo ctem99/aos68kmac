@@ -4748,7 +4748,7 @@ def t_hwprobe(args, d):
     NMI reports written to S:Probe, every blitter pattern matching its reference, the DAFB set's qemu values (docs/tests.md), the system running on (serial.device answers afterwards)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
                    ['MakeDir S:Probe', 'HWProbe SYSTEM', 'HWProbe CART', 'HWProbe TEST', 'HWProbe SCSI', 'HWProbe DAFB',
-                    'HWProbe DISPLAY50 SECS=2', 'HWProbe PDMA SIZE=256 WRITE', 'HWProbe PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt',
+                    'HWProbe PDMA SIZE=256 WRITE', 'HWProbe PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt',
                     'HWProbe EASC', 'HWProbe COHERENCY', 'HWProbe FPU', 'Echo >SER: nmi window', 'HWProbe NMI SECS=6', 'Echo >SER: done'])
     sargs = scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + cdrom(3, pdma_iso(d))
     with Q.Qemu('hwprobe', d, sargs) as q:
@@ -4758,20 +4758,36 @@ def t_hwprobe(args, d):
         check(q.wait_log(r'done', 120, ch='A'), 'Not finished: HWProbe runs (no "done" on serial.device unit 0)')
         no_bad(q)
     reps = {}
-    for n in ('System', 'Extension', 'Test', 'SCSI', 'DAFB', 'Display50', 'PDMA', 'PDMA_CD', 'EASC', 'NMI', 'Coherency', 'FPU'):
+    for n in ('System', 'Extension', 'Test', 'SCSI', 'DAFB', 'PDMA', 'PDMA_CD', 'EASC', 'NMI', 'Coherency', 'FPU'):
         p = os.path.join(d, n + '.txt')
         if os.path.exists(p): os.remove(p)
         subprocess.run([XDF, hdf, 'read', 's/Probe/%s.txt' % n, p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         check(os.path.exists(p), 'Not written: S:Probe/%s.txt' % n)
         reps[n] = open(p, encoding='latin-1').read()
-    dafb, d50 = reps['DAFB'], reps['Display50']
+    dafb = reps['DAFB']
     want = ['Mac ROM checksum: $F1ACAD13', 'the frame buffer base: yes', '(a field, specification figure 61): yes',
             'Bit 2 (cursor line): asserted', 'cleared by a write to +$10C', 'Block write: none', 'read back $41424344',
             'Long writes in sequence, page mode off:', 'MOVE16 VRAM to RAM, page mode on:', 'the reads equal',
             'without NOP between the bytes (as Mac.card writes): 0 of 768', 'Put back: mask $4, cursor line 515']
     miss = [w for w in want if w not in dafb]
     check(not miss and 'access fault' not in dafb, 'Not in S:Probe/DAFB.txt: %s' % (miss or 'an access fault'))
-    per = re.search(r'Frame period (\d+) us \(([0-9.]+) Hz, bit 2\)', dafb)
+    # the frame period and the 50 Hz trial in a run of their own on qemu's instruction counter (SPEED_ICOUNT): on the host's clock a busy host delivers the
+    # cursor line's interrupt late, and the period measured is the host's
+    sub = os.path.join(d, 'icount')
+    os.makedirs(sub, exist_ok=True)
+    hdf = prep_hdf(args, sub, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')], ['MakeDir S:Probe', 'HWProbe DAFB', 'HWProbe DISPLAY50 SECS=2', 'Echo >SER: done'])
+    with Q.Qemu('hwprobe-icount', sub, scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else [])) as q:
+        check(q.wait_log(r'done', 600, ch='A'), 'Not finished: HWProbe DAFB with -icount (no "done" on serial.device unit 0)')
+        no_bad(q)
+    timed = {}
+    for n in ('DAFB', 'Display50'):
+        p = os.path.join(sub, n + '.txt')
+        if os.path.exists(p): os.remove(p)
+        subprocess.run([XDF, hdf, 'read', 's/Probe/%s.txt' % n, p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        check(os.path.exists(p), 'Not written: S:Probe/%s.txt with -icount' % n)
+        timed[n] = open(p, encoding='latin-1').read()
+    d50 = timed['Display50']
+    per = re.search(r'Frame period (\d+) us \(([0-9.]+) Hz, bit 2\)', timed['DAFB'])
     check(per and abs(int(per.group(1)) - 16626) < 300, 'Not matched: frame period %s (qemu macfb 16626 us)' % (per.group(0) if per else 'none'))
     # qemu takes no Swatch timing: DISPLAY50 puts the registers back at once
     f = re.search(r'Vertical registers as found: (.*)', d50)
@@ -4779,7 +4795,7 @@ def t_hwprobe(args, d):
     vh = re.search(r'Set: VHLINE (\d+)', d50)
     check(f and n and f.group(1) == n.group(1) and 'Previous timing back at once' in d50,
           'Not put back: DISPLAY50 (%s)' % d50.strip().splitlines()[-1:])
-    # from the period that it measured just before (on a busy host longer than the 16626 us that the DAFB set is held to above)
+    # from the period that it measured just before
     us = re.search(r'Frame period as found: (\d+) us', d50)
     w50 = 1050 * 20000 / int(us.group(1)) if us else 0
     check(vh and w50 and abs(int(vh.group(1)) - w50) <= 3, 'Not matched: DISPLAY50 VHLINE %s (1050 lines x 20000 us / the period found = %.0f)' % (vh.group(1) if vh else 'none', w50))
@@ -7836,6 +7852,9 @@ def work_empty(what, tgt, out, nth, name):
 MEDIA_CD = OS39_CD[:-4] + '.cue'          # the CD whose installer media_cd's clicks drive
 
 
+OPENED = 20000                            # pixels of 640x480: the windows opened here change 32000 and more, a selected icon with its window's title fewer
+
+
 def media_hands():
     """stock39.Run's mouse (the pointer found by its colour, a click and a still screen after it) on a qemu of these arguments; every screen kept in d/shots"""
     sys.path.insert(0, BOOT)
@@ -7848,7 +7867,24 @@ def media_hands():
             self.q = Q.Qemu('media ' + name, os.path.join(d, 'run-' + name), args)
 
         def fail(self, what): raise Fail('%s, step %d: %s (the screens in %s)' % (self.name, self.n, what, self.shots))
-        def dbl(self, x, y, secs=3, limit=120, same=False): self.click(x, y, 2, secs, limit, same)
+        def dbl(self, x, y, secs=3, limit=120):
+            """a double click that opens a window (OPENED pixels changed). On a busy host the second click can reach the Amiga after its double
+            click time: the icon is then only selected, and the double click is repeated"""
+            for _ in range(5):
+                self.aim(x, y)
+                before = self.shot()[2]
+                self.click(x, y, 2, secs, limit, same=True)
+                after = self.shot()[2]
+                if len(after) != len(before) or sum(after[i:i + 3] != before[i:i + 3] for i in range(0, len(after), 3)) >= OPENED: return
+            self.fail('no window opened by the double click at %d,%d' % (x, y))
+
+        def dbl_log(self, x, y, pattern, what):
+            """a double click, repeated as in dbl, until the pattern stands in the log"""
+            n = len(self.q.log())
+            for _ in range(3):
+                self.click(x, y, 2, 0)
+                if self.q.wait_log(pattern, 120, start=n): return
+            self.fail(what)
 
         def starts(self): return len(re.findall(r'boot #\d+', self.q.log()))
 
@@ -7906,13 +7942,13 @@ def media_floppies(args, d):
     def put(r, label):
         """a double click on the icon of the volume Floppies above that label, its window brought in front first when the label is hidden"""
         at = text_on(r.shot(), label)
-        if not at:
-            r.dbl(30, 134, same=True)          # the volume Floppies again: its window comes to the front
+        for _ in range(5):
+            if at: break
+            r.click(30, 134, 2, same=True)     # the volume Floppies again: its window comes to the front (repeated as in Hands.dbl)
             at = text_on(r.shot(), label)
         if not at: r.fail('Not on the screen: the icon "%s"' % label)
-        n = len(r.q.log())
-        r.dbl(at[0] + 4 * len(label), at[1] - 16, secs=0)
-        if not r.q.wait_log(r'\[fd\] DF0: ' + ('ejected' if label == media.EJECT else 'inserted Floppies:' + re.escape(label)), 120, start=n): r.fail('not in DF0: "%s"' % label)
+        r.dbl_log(at[0] + 4 * len(label), at[1] - 16, r'\[fd\] DF0: ' + ('ejected' if label == media.EJECT else 'inserted Floppies:' + re.escape(label)),
+                  'not in DF0: "%s"' % label)
         r.still(3, 120)
 
     with Hands('floppies', d, scsi(0, got['drive'], False) + scsi(1, got['floppy'], False)) as r:
@@ -7982,9 +8018,7 @@ def media_cd(args, d):
         r.click(390, 436, secs=10, limit=600)  # the boot disk in its drive: Proceed; the end, with the request to take the disk out
         r.click(628, 14)                       # the Workbench's screen in front
         r.dbl(38, 340)                         # Floppies
-        n = len(r.q.log())
-        r.dbl(460, 152)                        # Eject
-        if not r.q.wait_log(r'\[fd\] DF0: ejected', 60, start=n): r.fail('DF0: not empty')
+        r.dbl_log(460, 152, r'\[fd\] DF0: ejected', 'DF0: not empty')      # Eject
         r.click(628, 14)                       # the installer's screen
         n = r.starts()
         r.click(265, 455, secs=0)              # Proceed: the restart, with the ROM update still in memory
@@ -8706,7 +8740,8 @@ def t_hwtest(args, d):
     img = boot_copy(d)
     wav = os.path.join(d, 'sound.wav')
     if os.path.exists(wav): os.remove(wav)
-    with Q.Qemu('hwtest', d, scsi(0, img, snapshot=False), audio_wav=wav) as q:
+    # qemu's instruction counter, as the beam test: the checks time one chip's timer against another's, which a busy host lets run apart
+    with Q.Qemu('hwtest', d, scsi(0, img, snapshot=False) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []), audio_wav=wav) as q:
         check(q.wait_log(r'taking over', 90), 'Not reached: stage 2 countdown')
         for _ in range(5):
             q.sendkey('d', 600); time.sleep(0.4)
