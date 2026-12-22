@@ -498,6 +498,12 @@ table", at address 0 as on a 68000.
   IPL 6 or 7 also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would
   (vecs.c cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that
   polls a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5.
+- timer.device's ReadEClock and GetSysTime (LVO -60 and -66) are led by SetFunction through cart.S clk_eclock and
+  clk_systime (vecs.c clk_hook, as dos.library comes): the CIAs are counted up to now first (cia_now, by a Line-A word at
+  any IPL; the tick leaves out what was counted), an interrupt due by that is taken, then the original reads its timer. The
+  tick alone moves the count every 181 E-clocks (3916.8 Hz), so two calls one after the other mostly gave the same
+  time; WolfPac's frame limiter divides by the difference and ended at a divide by zero. No two calls give the same
+  time now, as each reads the timer three times on an Amiga. Test eclock.
 - The BLIT interrupt (cart/vecs.c irq_due, BLIT_LAG): a blit is done inside the write of BLTSIZE, its interrupt comes a
   display line of the program's own running time later, as on an Amiga the instructions after BLTSIZE run before the blit
   ends. Banshee sets the count its level 3 handler goes by in the instruction after BLTSIZE and waited for ever. Until

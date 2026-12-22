@@ -1041,10 +1041,37 @@ void cia_live(void)
 	if (d > 60000) d = 60000;
 	live_frac += d << 8; l = live_frac / beam_lq; live_frac -= l * beam_lq;
 	live_d += d; live_l += l;
-	cia_count(d, l);
 	if (icr_taken_a) { pend_a &= (u8)~icr_taken_a; icr_taken_a = 0; deliv_a = 0; }
 	if (icr_taken_b) { pend_b &= (u8)~icr_taken_b; icr_taken_b = 0; deliv_b = 0; }
+	cia_count(d, l);
 	icr_out();
+}
+/* timer.device's ReadEClock and GetSysTime (cart.S clk_al), at any IPL: at least one count past the last. Each reads CIA-A's timer B
+ * three times ([V40] kickstart/timer/micro.asm ReadEClockTime), so on an Amiga no two calls find the same count; a program divides
+ * by the difference (WolfPac's frame limiter). Two VIA clocks are 1.8 counts. */
+void cia_now(void)
+{
+	u16 t = live_d ? live_t2 : t2_last;
+	while ((u16)(t - t2_now()) < 2) ;
+	cia_live();
+}
+extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);
+extern void clk_eclock(void), clk_systime(void);
+extern u32 clk_orig[2];
+/* vbr.c rec_newlib, as dos.library comes: timer.device is there. One older than V36 has neither function: lib_NegSize */
+COLD void clk_hook(void)
+{
+	static const char name[] = "timer.device";
+	u32 eb = *(volatile u32 *)4, r[6], l;
+	r[2] = eb + 350; r[3] = (u32)name;                                              /* FindName(&DeviceList, name) */
+	l = lvo_call(eb, -276, r);
+	if (!l || *(volatile u16 *)(l + 16) < 66) return;
+	clk_orig[0] = *(volatile u32 *)(l - 58); clk_orig[1] = *(volatile u32 *)(l - 64);   /* the vectors' JMPs, before a call can come */
+	r[3] = l;
+	r[0] = (u32)clk_eclock; r[2] = (u32)-60; lvo_call(eb, -420, r);                 /* SetFunction */
+	r[0] = (u32)clk_systime; r[2] = (u32)-66; lvo_call(eb, -420, r);
+	lvo_call(eb, -636, r);                                                          /* CacheClearU */
+	puts_("[vecs] timer.device clock led\n");
 }
 
 /* INTREQR read (chip.c acc_take; frame: the access fault's) by code that VERTB's interrupt can interrupt, IPL 0-3. A program that polls it for VERTB while the

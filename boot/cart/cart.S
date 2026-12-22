@@ -785,6 +785,8 @@ aline_hook:
 	cmp.l	#0x00F80000, %d0
 	bhs.s	.Lal_hi
 .Lal_hash:
+	cmp.l	#clk_al, %d0
+	beq.w	.Lal_clk
 	move.l	%d0, %d1
 	lsr.l	#1, %d1
 	move.l	%d1, %d2
@@ -943,6 +945,9 @@ aline_hook:
 	jsr	aline_wb			/* (address, value, size, sr) */
 	lea	16(%sp), %sp
 	bra.s	.Lal_done
+.Lal_clk:					/* clk_eclock's and clk_systime's A-line word: the CIAs up to now */
+	jsr	cia_now
+	move.l	64(%sp), %a0
 .Lal_en:					/* intena_on's A-line word: on after it */
 	addq.l	#2, 2(%a0)
 .Lal_disp:					/* vecs.c vecs_enable(IPL of the stacked SR): l6_disp's bit, or -1 */
@@ -1320,6 +1325,18 @@ ll_readjoyport:
 	rts
 1:	move.l	ll_readjoyport_orig, -(%sp)
 	rts
+/* timer.device ReadEClock (LVO -60, a0) and GetSysTime (LVO -66, a0), led here by vecs.c clk_hook: the virtual CIAs
+ * counted up to now (vecs.c cia_now, in supervisor mode at IPL 7 by the A-line word), an interrupt due by that taken,
+ * then the original, every register as it came */
+	.globl	clk_eclock, clk_systime, clk_orig
+clk_eclock:
+	move.l	clk_orig, -(%sp)
+	bra.s	clk_al
+clk_systime:
+	move.l	clk_orig + 4, -(%sp)
+clk_al:	.word	0xA000
+	rts
+clk_orig:		.long	0, 0
 	.even
 addlib_orig:		.long	0
 ll_readjoyport_orig:	.long	0
