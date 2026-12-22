@@ -319,12 +319,28 @@ static void scc_init(void)
 struct ciat { u8 run; u16 last, lat; };
 static struct ciat ta_a = { 0, 0, 0xffff }, tb_a = { 0, 0, 0xffff }, ta_b = { 0, 0, 0xffff }, tb_b = { 0, 0, 0xffff };
 
-/* A continuous timer that went past 0 by over counts: its period is lat + 1, lat twice. The underflows << 16 | the count.
- * Not inlined: rare, and tick_timer is in the cartridge eight times */
-static __attribute__((noinline)) u32 tick_wrap(u32 over, u32 lat)
+/* A timer whose count v is met or passed by dec counts. One-shot: reload and stop. Continuous: its period is lat + 1, one count
+ * of it at 0 (a tick that ends there leaves 0, its underflow told). The underflows << 16 | the count. Not inlined: rare, and
+ * tick_timer is in the cartridge eight times */
+static __attribute__((noinline, optimize("Os"))) u32 tick_under(volatile u8 *cr, struct ciat *t, u8 *pend, u8 flag, u32 dec, u32 v)
 {
-	u32 p = lat + 1, q = over % p;
-	return (over / p + 1) << 16 | (q ? p - q : lat);
+	u32 p = t->lat + 1u, over = dec - v, q = over % p, un = 1;
+	if (*cr & 0x08) { t->run = 0; *cr &= (u8)~1; v = t->lat; }
+	else { un = over / p + (v != 0); v = q ? p - q : 0; }
+	if (un) *pend |= flag;
+	return un << 16 | v;
+}
+/* Timer B on timer A's underflows, ua of them: it stands at 0 until the next one, which is its own underflow; the first comes
+ * after count + 1, as the later ones (Minimig cia_timerb.v "underflow = zero & start & count"; WinUAE cia.cpp
+ * CIA_update_check, "timer == 0 && (cr & (CR_INMODE | CR_INMODE1))") */
+static __attribute__((noinline, optimize("Os"))) void tick_casc(volatile u8 *lo, struct ciat *t, u8 *pend, u32 v, u32 ua)
+{
+	if (v < ua) {
+		*pend |= 0x02;
+		if (lo[0x900] & 0x08) { t->run = 0; lo[0x900] &= (u8)~1; v = t->lat; }
+		else v = t->lat - (ua - v - 1) % (t->lat + 1u);
+	} else v -= ua;
+	t->last = (u16)v; lo[0] = (u8)v; lo[0x100] = (u8)(v >> 8);
 }
 /* inlined: four calls a tick, whose arguments each cost more than a running timer's count. inm: the control register's INMODE
  * bits, ua timer A's underflows for a timer B that counts them (cia_count); returned: the underflows of this timer */
@@ -335,14 +351,15 @@ static inline __attribute__((always_inline)) u32 tick_timer(volatile u8 *lo, vol
 	u32 un = 0;
 	if (c & (0x10 | inm)) {                                     /* one test for both in the running case */
 		if (c & 0x10) { v = t->lat; c &= (u8)~0x10; *cr = c; }  /* FORCE LOAD (cia_write handles it at once) */
-		if (c & inm) dec = c & inm & 0x40 ? (u16)ua : 0;
+		if (c & inm) {
+			if ((c & inm & 0x40) && (c & 0x01)) { t->run = 1; tick_casc(lo, t, pend, v, ua); return 0; }
+			dec = 0;
+		}
 	}
 	t->run = c & 0x01;                                          /* START clear: stopped, the counter holds */
 	if (t->run) {
 		if (v <= dec && dec) {                              /* no counts (CNT, a cascade, a redraw): no underflow */
-			*pend |= flag;
-			if (c & 0x08) { t->run = 0; *cr = (u8)(c & ~1); v = t->lat; un = 1; }   /* one-shot: reload, stop */
-			else { un = tick_wrap((u32)(dec - v), t->lat); v = (u16)un; un >>= 16; }
+			un = tick_under(cr, t, pend, flag, dec, v); v = (u16)un; un >>= 16;
 		} else {
 			v = (u16)(v - dec);
 		}
