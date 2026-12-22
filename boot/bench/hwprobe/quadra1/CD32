@@ -1,0 +1,28 @@
+; CD32: the sheet's last part: Execute S:CD32, after a start with Chip Set CD32 and a data CD in a drive. C:akitest
+; (bench/akitest.c) reads the CD over Akiko, first under AmigaOS, then with AmigaOS off; it writes only to the debug
+; console. The console's text is kept in the RAM log, which HWProbe RAMLOG writes to S:Probe/RAMLog.txt: that goes on as
+; S:Probe/Akiko.txt, and the RAMLog.txt of S:Quadra1 is put back.
+FailAt 30
+IF NOT EXISTS S:Probe
+  C:MakeDir S:Probe
+ENDIF
+IF EXISTS S:Probe/RAMLog.txt
+  C:Copy >NIL: S:Probe/RAMLog.txt T:RAMLog.keep
+ENDIF
+Echo "The test runs: about half a minute without a sign."
+C:Wait 5
+C:akitest
+C:Wait 2
+C:HWProbe >NIL: RAMLOG
+C:Copy >NIL: S:Probe/RAMLog.txt S:Probe/Akiko.txt
+IF WARN
+  Echo "Not saved: Akiko"
+  Quit 0
+ENDIF
+IF EXISTS T:RAMLog.keep
+  C:Copy >NIL: T:RAMLog.keep S:Probe/RAMLog.txt
+  C:Delete >NIL: T:RAMLog.keep
+ENDIF
+C:Search S:Probe/Akiko.txt "[akitest]"
+C:Wait 5
+Echo "Saved: Akiko"

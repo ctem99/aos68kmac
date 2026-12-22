@@ -154,6 +154,21 @@ one-shot request byte; the replies come from its transaction log (cart/adb.c), s
 drives the VIA1 shift register itself. Reports hold numbers as read: under qemu the floppy status lines,
 the SCC loopback rate, the cache timings and the sound chip status bits do not show Quadra 800 behaviour.
 
+### The card for a run on the real Mac
+
+`python3 -I bench/hwprobe/quadra1.py --hdf <Workbench volume> --out <folder>` builds a card for the Quadra 800: a single
+image with the volume, Picasso96, C:HWProbe and the scripts of bench/hwprobe/quadra1/, a CD image for `PDMA UNIT=3`, and
+the sheet of steps (quadra1/sheet.md). `Execute S:Quadra1` on the Workbench runs every measurement that needs nobody, one
+after the other, the reports in S:Probe. S:Probe/Progress.txt gets a line before and after each: after a hang and a
+restart the same command goes on behind the one that hung. Reports are written in RAM and copied afterwards, because a
+hang with a file open on the volume can leave it with a bad block that stops the validator, and with it every later write.
+`Execute S:Q <name> <command>` does the same for one command typed by hand, the interrupt button's `HWProbe NMI` included. `Execute
+S:CD32`, after a start with Chip Set CD32, runs C:akitest (bench/akitest.c) on the data CD; its lines go to the debug console only,
+so the script takes them from the RAM log (`HWProbe RAMLOG`) into S:Probe/Akiko.txt. Test: `python3 -I tests/quadra1.py --card <folder>
+--work <folder>`: the whole script in one start; then with two hangs, a crash and a failed command put into it, over four
+starts; then the sheet's parts for a person, typed and clicked, with the monitor command `nmi` for the interrupt button and a
+comparison of the parameter RAM and of a second disk before and after.
+
 ### DAFB set
 
 `HWProbe DAFB` (bench/hwprobe/dafb.c) measures the DAFB and Swatch behaviour listed below on the real Quadra;

@@ -1,0 +1,22 @@
+.KEY name/A,command/A/F
+.BRA {
+.KET }
+; Q: one command of the sheet's parts B to G: Execute S:Q <name> <HWProbe command>. Its report is written in RAM and
+; copied to S:Probe/<name>.txt at the end (why: Quadra1-Step); it may be run again and then replaces the report.
+FailAt 30
+IF NOT EXISTS S:Probe
+  C:MakeDir S:Probe
+ENDIF
+C:HWProbe {command} TO=T:{name}.txt
+IF EXISTS T:{name}.txt
+  C:Copy >NIL: T:{name}.txt S:Probe/{name}.txt
+  IF WARN
+    Echo "Not saved: {name}"
+  ELSE
+    C:Delete >NIL: T:{name}.txt
+    C:Wait 5
+    Echo "Saved: {name}"
+  ENDIF
+ELSE
+  Echo "Not saved: {name} (no report)"
+ENDIF
