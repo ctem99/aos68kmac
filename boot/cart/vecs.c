@@ -4447,7 +4447,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u32 dlo[32], dhi[32], bgpx;
 	const u32 *lp;
 	struct lrec *lw;
-	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, mb, mq = 0, sc, pass, kd, recd = 0, scx, vw;
+	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, mb, mq = 0, sc, pass, kd, recd = 0, scx, b0, vw;
 	u32 cs = MREC->chip;
 	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1;
 	/* the line layout (worked out again after a copper write; lay 0), kept from line to line: lay 1
@@ -4690,10 +4690,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (pass = sc ? 0 : 1; pass < 2; pass++) {
 	lw = rsg && (!pass || full) ? rsg->lr[lr_cur] : 0;          /* the lines recorded: a reused frame, a full redraw */
 	if (lw) { recd = 1; for (y = 0; y < rnd_nl; y++) lw[y].f = 0; }
-	kd = 1; scx = lw || sc; nxe = 0; vw = 0;
+	kd = 1; scx = lw || sc; b0 = pass; nxe = 0; vw = 0;
 	for (y = 0; y < rnd_nl; y++) {
-		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st, en, b0;
-		u16 clx, clx2;
+		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
 		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
 		const u32 *lpal;
 		int hk, hb;                                      /* hb: a HAM line held in bytes */
@@ -4978,22 +4977,22 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		out = draw && row >= 0 && rowe > row;
 		/* CLXDAT (sprite.c "Collisions on demand"): the collisions of every shown line, also of the lines not drawn. Bit 0
 		 * (b0: looked for): with no plane enabled in CLXCON every pixel matches */
-		clx = r[0x098 >> 1]; clx2 = r[0x10E >> 1];
-		en = ((clx >> 6) & 63) | (chip_aga ? (clx2 & 0xC0) : 0);
-		if (pass && !en) spr_clx |= 1;
-		b0 = pass && !(spr_clx & 1);
+		if (b0) {
+			if (!(spr_clx & 1) && !(r[0x098 >> 1] & 0x0FC0) && !(chip_aga && (r[0x10E >> 1] & 0xC0))) spr_clx |= 1;
+			if (spr_clx & 1) b0 = 0;                       /* found: no more looking this frame */
+		}
 		if ((out && sp) || (!out && sm)) rnd_sprlines++;
 		if (band && out) { tb = t2_now(); kb = ticks_c; }
 		LLAP(RP_LSEL);
 		if (out || sm || b0) {
 			int eshr = res == 2 && chip_ecs && !chip_aga;     /* ECS Denise super-hires (ecs_shres_line) */
-			int rr, half, nh = ys == 2 ? 2 : 1, pw, x0, cxp, nb, bpp = fbdepth == 8 ? 1 : fbdepth == 16 ? 2 : 4;
+			int rr, half, nh = ys == 2 ? 2 : 1, pw, x0, en, cxp, nb, bpp = fbdepth == 8 ? 1 : fbdepth == 16 ? 2 : 4;
 			/* the window's closed part [g0, g1): playfield colour 0, no sprite pixel (sprite.c spr_pixels) */
 			int g0 = hgf > 0 && (int)y != vstart ? hg0 : 0, g1 = hgf > 0 ? ((int)y == vstart ? hgf : hg1) : hc;
 			/* the shown pixels [jx, jx + jn) drawn, from the fetched pixels [pa, pb) after skip: the line, or the
 			 * exposed strip of a line moved sideways (Scrolling) */
 			int jx = 0, jn = wd, pa = 0, pb = w;
-			u16 c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], c4 = r[0x10C >> 1];
+			u16 c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], c4 = r[0x10C >> 1], clx = r[0x098 >> 1], clx2 = r[0x10E >> 1];
 			u8 am;
 			dpf = (bplcon0 & 0x0C00) == 0x0400 && !eshr;  /* BPLCON0 DBLPF; without effect in ECS super-hires (WinUAE drawing.cpp setbplmode) */
 			am = chip_aga && !dpf ? (u8)(c4 >> 8) : 0;       /* BPLAM (not in dual playfield) */
@@ -5006,6 +5005,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * $81 starts at sprite pixel 64 = SPRxPOS bits 7-0 $40, position $80; WinUAE drawing.cpp
 			 * spr_arms "Sprite start always has 1 lores pixel delay") */
 			x0 = (hstart - 1) * 4 + cut * (4 >> res);
+			en = ((clx >> 6) & 63) | (chip_aga ? (clx2 & 0xC0) : 0);
 			/* its collisions: from its pixels, made below (cxp), or kept for later with its planes */
 			cxp = en && (eshr ? sm != 0 : cl && clx_rd && nh == 1 && !bs && (skip2 == skip || planes < 2));
 			if (cxp) st = 0;                                 /* the whole line, not a strip */
