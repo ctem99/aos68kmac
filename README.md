@@ -110,7 +110,7 @@ CD (ISO), and copies images to and from attached drives (aosmac/README.md "aosma
 On the command line:
 
     make -C boot RELEASE=1 parts
-    python3 aosmac/aosmac.py build --kickstart <rom> --hdf <volume.hdf> [--p96 <archive or drawer>]
+    python3 aosmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
                                    [--kickstarts <file>...] [--mac-rom <rom>] [--to <image>]
 
 `aosmac build` writes a startup image with one volume: the Mac part (partition map, disk driver, HFS volume with the
