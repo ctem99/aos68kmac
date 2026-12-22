@@ -492,6 +492,7 @@ COLD void rec_take(int on, u32 anchor)
 	char k[RC_KEY];
 	if (on == rec_on) return;
 	rec_on = (u8)on;
+	clx_rd = 0;                                      /* sprite.c "Collisions on demand" */
 	if (!on) {
 		c2p_rec(0);
 		if (!rec_n) return;

@@ -74,7 +74,11 @@ void spr_frame(const u16 *r);
 void spr_fmode(u16 f);
 void spr_move(u16 reg, u16 v);
 #define SPR_NP 31                        /* sprite.c: entries of a line, the 8 sprites and pieces */
-#define SPR_ENT (SPR_NP * 9 + 256)       /* longs of the entries and of the lines kept for CLXDAT behind them */
+#define SPR_CQ 24576                     /* bytes of the lines kept for CLXDAT in fast RAM (spr_cq); without it the last SPR_CQ0 longs of SPR_ENT */
+#define SPR_CQ0 256
+#define SPR_ENT (SPR_NP * 9 + 82 * 4 + SPR_CQ0)   /* longs of the entries, of a line's sprites by groups and of SPR_CQ0 */
+extern u8 *spr_cq;                       /* sprite.c Collisions on demand */
+extern int spr_cqm;
 extern u32 *spr_ent;                     /* in exec memory (vecs.c rnd_alloc) */
 void spr_cut(u16 reg, u16 v, int p);
 int spr_cut_end(void);
@@ -82,16 +86,21 @@ int spr_dma(int y, int on);
 extern int spr_dnx, spr_dm, spr_don;   /* spr_dma: up to line spr_dnx (DMA on as spr_don) the armed sprites stay spr_dm */
 #define spr_dmaq(y, on) ((int)(y) < spr_dnx && (on) == spr_don ? spr_dm : spr_dma((int)(y), (on)))
 extern int spr_cqn;                  /* sprite.c Collisions on demand: lines kept for the next CLXDAT read (bytes; 0: none) */
-int spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u16 clx, int eshr);
+extern u8 clx_rd, spr_cqp;           /* the program has read CLXDAT since the takeover; planes among the lines kept */
+#define CX_DPF 1                         /* spr_later fl */
+#define CX_B0 2
+#define CX_ES 4
+void spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u32 clx, int fl, const u8 *px, u8 am,
+               const u32 *pt, const s32 *d, int planes, int a, int b, int o1, int o2, int lim);
 void spr_late(void);
 u32 spr_sig(int m);
 #define SPR_PGN 16                       /* sprite.c spr_pg: pages the sprite DMA read in a frame, at most */
 extern u16 spr_pg[SPR_PGN];          /* their page numbers (address >> 12, within the chip RAM size), for idle frames (vecs.c) */
 extern int spr_pgn;                  /* their number; SPR_PGN + 1: more */
-int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int pw, u16 con2, u16 con4, u16 clx, u16 clx2,
-               int dpf, u8 bplam, int col, u16 *px, u8 *pc, int max);
-void spr_bplcol(const u8 *L, int w, u8 bplam, u16 clx, u16 clx2, int step);
-int spr_ecs_shres(int m, u8 *L, int w, int g0, int g1, int x0, u16 con2, u16 clx, int col, u16 *px, u8 *pc, int max);
+int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int pw, u16 con2, u16 con4,
+               int dpf, u8 bplam, u16 *px, u8 *pc, int max);
+void spr_bplcol(const u8 *L, int w, u16 clx);
+int spr_ecs_shres(int m, u8 *L, int w, int g0, int g1, int x0, u16 con2, u16 *px, u8 *pc, int max);
 extern volatile u32 dr_lo[], dr_hi[];
 extern volatile int dr_n;
 void chip_init(void);

@@ -317,7 +317,7 @@ def main():
     for n in args.names:
         pd = os.path.join(args.out, n)
         os.makedirs(pd, exist_ok=True)
-        ga = argparse.Namespace(hdf=args.hdf, keep=False, verbose=True, j=1)
+        ga = argparse.Namespace(hdf=args.hdf, keep=False, verbose=True, j=1, icount=False)
         r = PRun(ga, n)
         r.pd, r.chip, r.sym, r.plugin, r.pokes, r.keep = pd, chip_of(r.head), sym, args.plugin, args.poke, args.keep_state
         r.settle, r.windows, r.frames, r.limit, r.blits = args.settle, args.windows, args.frames, args.limit, args.blits
