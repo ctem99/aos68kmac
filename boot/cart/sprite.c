@@ -68,7 +68,8 @@ struct spr {
 	s16 vstart, vstop;
 	u8 dma, fetch, armed, wb;     /* data lines running; POS/CTL fetch due; armed; bytes per data word */
 	u8 a[8], b[8];                /* SPRxDATA, SPRxDATB (the first wb bytes) */
-	u16 n, t;                     /* the sprite's number; beam position of its last move within the line (spr_cut), 0: none */
+	u16 n, t;                     /* the sprite's number; beam position of its last move within the line (spr_cut), 0: none;
+	                               * a piece: how far it shows before the sprite's next start, 35 ns units, 0: whole */
 };
 /* the eight sprites, then the line's pieces (spr_cut); a mask of what a line shows has a bit for each entry
  * (an int that is shifted down to 0: SPR_NP is at most 31) */
@@ -201,16 +202,12 @@ void spr_move(u16 reg, u16 v)
  * sprwrite_data_arm; measured there, bench/sprtest_winuae.py): when it was met since the sprite's last move (t), they
  * become a piece, an entry of its own behind S[8]. */
 static __attribute__((noinline)) int spr_h(const struct spr *s) { return ((s->pos & 0xFF) << 1) | (s->ctl & 1); }
-/* sprite s starts: what its last piece had still to show is not (the shift register loaded anew; lores sprite pixels) */
+/* sprite s starts: what its last piece had still to show is not (the shift register loaded anew) */
 static __attribute__((noinline, optimize("Os"))) void spr_over(const struct spr *s)
 {
-	int i;
 	struct spr *q;
 	for (q = &S[spr_np - 1]; q > &S[7]; q--)
-		if (q->n == s->n) {
-			for (i = spr_h(s) - spr_h(q); i < 64; i++) { u8 k = (u8)~(0x80 >> (i & 7)); q->a[i >> 3] &= k; q->b[i >> 3] &= k; }
-			return;
-		}
+		if (q->n == s->n) { q->t = (u16)((spr_h(s) - spr_h(q)) << 2); return; }
 }
 __attribute__((optimize("Os"))) void spr_cut(u16 reg, u16 v, int p)
 {
@@ -221,6 +218,7 @@ __attribute__((optimize("Os"))) void spr_cut(u16 reg, u16 v, int p)
 		u32 *d;
 		spr_over(s);
 		for (d = (u32 *)(void *)&S[spr_np++]; d < (u32 *)(void *)&S[spr_np]; ) *d++ = *q++;
+		S[spr_np - 1].t = 0;
 	}
 	s->t = (u16)t;
 	spr_move(reg, v);
@@ -307,7 +305,7 @@ u32 spr_sig(int m)
 	const struct spr *s;
 	for (s = S; m; s++, m >>= 1) {
 		if (!(m & 1)) continue;
-		h = sig_add(h, ((u32)s->n << 28) ^ ((u32)s->pos << 8) ^ (s->ctl & 0xFF) ^ ((u32)s->wb << 24));
+		h = sig_add(h, ((u32)s->n << 28) ^ ((u32)s->pos << 8) ^ (s->ctl & 0xFF) ^ ((u32)s->wb << 24) ^ ((u32)s->t << 12));
 		for (i = 0; i < s->wb; i += 2) h = sig_add(h, ((u32)s->a[i] << 24) | ((u32)s->a[i + 1] << 16) | ((u32)s->b[i] << 8) | s->b[i + 1]);
 	}
 	return h;
@@ -340,15 +338,18 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 	if (p2 > 4) p2 = 4;
 	for (k = 0; k < 4; k++) att[k] = (S[2 * k + 1].ctl & 0x80) != 0;
 	for (const struct spr *s = S; m; s++, m >>= 1) {
-		int a, b, bits, lo, hi;
+		int a, b, bits, lo, hi, end;
 		if (!(m & 1)) continue;
 		n = s->n;
 		a = spr_x(s, n, x0, pw);
 		bits = s->wb * 8;
+		end = s->t ? a + s->t : 0x7FFF;
 		for (b = 0; b < bits; b++, a += pw) {
 			u32 v = ((s->a[b >> 3] >> (7 - (b & 7))) & 1) | (((s->b[b >> 3] >> (7 - (b & 7))) & 1) << 1);
-			if (!v || a + pw <= 0) continue;
-			lo = a < 0 ? 0 : a / unit; hi = (a + pw - 1) / unit;
+			hi = a + pw; if (hi > end) hi = end;
+			if (!v || hi <= 0 || hi <= a) continue;
+			lo = a < 0 ? 0 : a / unit;
+			hi = (hi - 1) / unit;
 			if (hi >= w) hi = w - 1;
 			if (lo > hi) continue;
 			if (lo < xmin) xmin = lo;
@@ -434,15 +435,17 @@ int spr_ecs_shres(int m, u8 *L, int w, int g0, int g1, int x0, u16 con2, u16 clx
 	u8 en = (u8)((clx >> 6) & 63), mv = (u8)(clx & 63 & (clx >> 6)), vis = (u8)(p2 >= 2 ? 0xFF : p2 ? 0x0F : 0);
 	int att0 = (S[1].ctl & 0x80) != 0, att1 = (S[3].ctl & 0x80) != 0;
 	for (const struct spr *s = S; m; s++, m >>= 1) {
-		int h, b, bits, hw = (n = s->n) < 4 ? 1 : 2;           /* halves of a lores pixel per sprite pixel */
+		int h, b, bits, end, hw = (n = s->n) < 4 ? 1 : 2;           /* halves of a lores pixel per sprite pixel */
 		if (!(m & 1)) continue;
 		h = ((((s->pos & 0xFF) << 1) | (s->ctl & 1)) << 2) - x0;
 		h = (h >> 1) + (n < 4 && (s->ctl & 0x10) ? 1 : 0);
 		bits = s->wb * 8;
+		end = s->t ? h + (s->t >> 1) : 0x7FFF;
 		for (b = 0; b < bits; b++, h += hw) {
 			u32 v = ((s->a[b >> 3] >> (7 - (b & 7))) & 1) | (((s->b[b >> 3] >> (7 - (b & 7))) & 1) << 1);
 			int lo = h < 0 ? 0 : h, hi = h + hw - 1;
 			if (!v) continue;
+			if (hi >= end) hi = end - 1;
 			if (hi >= nh) hi = nh - 1;
 			if (lo > hi) continue;
 			if (lo < hmin) hmin = lo;
