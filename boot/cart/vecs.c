@@ -2692,12 +2692,13 @@ static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
 /* The frame CLUT (above): clut its entries, ht a hash from a colour to its entry + 1 (0: none), m0 the index -> entry
  * map at the first display line, map the one of the line being drawn (xm_nd: its indexes that differ from their own;
  * 0: the line's indexes are its pixels), fl the free entries (xm_build), dl the xm_dn indexes the moves changed since
- * map was made (db: as bits), made when a line is drawn (xm_line; xm_fresh: map made this frame); xum the indexes the
+ * map was made (db: as bits), made when a line is drawn (xm_line; xm_fresh: map made this frame); with two playfields
+ * fl then holds dpf_map's table and map in one for the first xm_two pixel values (xm_dpf; 0: not made); xum the indexes the
  * frame's lines can show (xm_used) */
 struct xmt { u32 clut[256]; u16 ht[512]; u8 m0[256], map[256], fl[256], dl[256], db[32]; };
 static struct xmt *xm;                  /* behind rtab when the moves are in fast RAM (rnd_alloc); else none */
 static u8 xum[32];
-static int xm_nd, xm_nd0, xm_ehb, xm_dn, xm_fresh;
+static int xm_nd, xm_nd0, xm_ehb, xm_dn, xm_fresh, xm_two;
 static u32 xm_key;                      /* xm_used: the setup of the line before (~0: none) */
 static __attribute__((noinline, optimize("Os"))) u16 *xm_at(u32 v)
 {
@@ -3298,8 +3299,7 @@ static __attribute__((noinline)) void ham_line(u8 *idx, int n, u32 *out)
 _Static_assert(RGBL_N == MAXW + 16 && (EV_BIG * 6) % 4 == 0 && EV_OWN % 4 == 0 && sizeof(struct rtab) % 4 == 0,
                "rgbl, xm, the moves behind rtab (rnd_alloc)");
 
-/* Planar -> chunky, 32 pixels at a time: a long of each plane (planes p0, p0 + step, ... below
- * planes; the others 0), transposed as a bit matrix by 5 rounds of merges. A merge swaps a bit of
+/* Planar -> chunky, 32 pixels at a time: a long of each plane (from planes on: 0), transposed as a bit matrix by 5 rounds of merges. A merge swaps a bit of
  * the long's number with a bit of the bit position: plane bits 0, 1, 2 with position bits 0, 1, 2
  * (the pixel in its byte), then the pixel's bits 1, 0 (now in the long's number) with position
  * bits 4, 3 (its byte). Longs that start as 0 (above the planes taken: up to 2 planes 2-7, up to
@@ -3308,12 +3308,12 @@ _Static_assert(RGBL_N == MAXW + 16 && (EV_BIG * 6) % 4 == 0 && EV_OWN % 4 == 0 &
 #define C2P_MRG(a, b, s, m) do { u32 t_ = (((a) >> (s)) ^ (b)) & (m); (b) ^= t_; (a) ^= t_ << (s); } while (0)
 #define C2P_SPL(a, b, s, m) do { (b) = ((a) >> (s)) & (m); (a) &= ~((m) << (s)); } while (0)
 static u32 c2p_zero[64] HIBSS;                   /* the planes not taken: never written */
-static void c2p_line(u32 *out, const u32 *base, int p0, int step, int planes, int n8, u32 x32)
+static __attribute__((noinline)) void c2p_line(u32 *out, const u32 *base, int planes, int n8, u32 x32)
 {
 	const volatile u32 *q[8];
 	int i, p, n = (n8 + 3) >> 2;
 	for (p = 0; p < 8; p++) q[p] = c2p_zero;
-	for (p = p0; p < planes; p += step) q[p] = (const volatile u32 *)base[p];
+	for (p = 0; p < planes; p++) q[p] = (const volatile u32 *)base[p];
 	for (i = 0; i < n; i++) {
 		u32 a0 = q[0][i], a1 = q[1][i], a2, a3, a4, a5, a6, a7;
 		C2P_MRG(a0, a1, 1, 0x55555555u);
@@ -3337,6 +3337,21 @@ static void c2p_line(u32 *out, const u32 *base, int p0, int step, int planes, in
 		out[4] = a5 ^ x32; out[5] = a1 ^ x32; out[6] = a4 ^ x32; out[7] = a0 ^ x32;
 		out += 8;
 	}
+}
+
+/* A plane's row moved by whole pixels: the longs o[0, m), bit i of them bit i + d of the words s (nw 16-bit words),
+ * 0 outside of these; o[-1] is written too. Returns o. */
+static __attribute__((noinline)) u32 pl_shift(u32 *o, const volatile u32 *s, int nw, int d, int m)
+{
+	int i, x = d >> 5, n = (nw - 1) >> 1, l = d & 31, r = 31 - l;
+	u32 a = 0, b, last = s[n];
+	if (nw & 1) last &= 0xFFFF0000u;
+	for (i = -1; i < m; i++, x++) {
+		b = (u32)x < (u32)n ? s[x] : x == n ? last : 0;
+		o[i] = a << l | (b >> 1) >> r;
+		a = b;
+	}
+	return (u32)o;
 }
 
 /* The c2p shortcut (diag.h struct dx_c2p, docs/cartridge.md "c2p shortcut"): a program's
@@ -3432,11 +3447,11 @@ static __attribute__((noinline)) void c2p_cl(u32 *raw32, const u32 *base, int pl
 {
 	u32 nb = (u32)((n8 + 3) >> 2) * 32, o = (u32)i0 * 32, lo = c2p_x0, hi = lo + c2p_n, b2[8], k;
 	u32 g = (lo + 31) >> 5, gh = hi >> 5, ge = (o + nb) >> 5;
-	if (hi <= o || lo >= o + nb) { c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32); return; }
-	if (g > (u32)i0) c2p_line(raw32 + 8 * i0, base, 0, 1, planes, (int)(g - (u32)i0) * 4, x32);
+	if (hi <= o || lo >= o + nb) { c2p_line(raw32 + 8 * i0, base, planes, n8, x32); return; }
+	if (g > (u32)i0) c2p_line(raw32 + 8 * i0, base, planes, (int)(g - (u32)i0) * 4, x32);
 	if (gh < ge) {
 		for (k = 0; k < (u32)planes; k++) b2[k] = base[k] + (gh - (u32)i0) * 4;
-		c2p_line(raw32 + 8 * gh, b2, 0, 1, planes, (int)(ge - gh) * 4, x32);
+		c2p_line(raw32 + 8 * gh, b2, planes, (int)(ge - gh) * 4, x32);
 	}
 	for (k = lo > o ? lo : o, nb = hi < o + nb ? hi : o + nb; k < nb; k += 4) raw32[k >> 2] = *(const u32 *)(cl + k - lo) ^ x32;
 }
@@ -3511,7 +3526,7 @@ static const u8 *dpf_map(u16 c2, u16 c3)
 	static const u8 ofs[8] = { 0, 2, 4, 8, 16, 32, 64, 128 };
 	u32 k = (u32)(c2 & 0x7F) | ((u32)(c3 & 0x1C00) << 8) | ((u32)chip_set << 24), i;
 	if (k == key) return t;
-	key = k;
+	key = k; xm_two = 0;
 	for (i = 0; i < 256; i++) {
 		u32 a = (i & 1) | ((i >> 1) & 2) | ((i >> 2) & 4) | ((i >> 3) & 8);
 		u32 b = ((i >> 1) & 1) | ((i >> 2) & 2) | ((i >> 3) & 4) | ((i >> 4) & 8), v, code;
@@ -4207,6 +4222,7 @@ static __attribute__((noinline, optimize("Os"))) void xm_mark(u32 reg, u16 c3)
 static void xm_set(u32 n, u8 t)
 {
 	u8 *m = &xm->map[n];
+	if (*m != t) xm_two = 0;
 	xm_nd += (t != n) - (*m != n); *m = t;
 }
 /* before a line is drawn: map made from m0 once a frame, then each noted index to its colour's entry in the line
@@ -4219,7 +4235,7 @@ static __attribute__((noinline, optimize("Os"))) void xm_line(const u32 *f, int 
 		for (n = 0; n < 32; n++) x->db[n] = 0;
 		if (frame) { xm_dn = 0; xm_fresh = 0; return; }
 		for (n = 0; n < 256; n++) x->map[n] = x->m0[n];
-		xm_nd = xm_nd0; xm_fresh = 1;
+		xm_nd = xm_nd0; xm_fresh = 1; xm_two = 0;
 	}
 	while (xm_dn) {
 		n = x->dl[--xm_dn];
@@ -4232,7 +4248,21 @@ static __attribute__((noinline, optimize("Os"))) void xm_line(const u32 *f, int 
 		}
 	}
 }
-static __attribute__((noinline)) void map8(u8 *p, int n, const u8 *t) { for (; n > 0; n--, p++) *p = t[*p]; }
+/* dpf_map's table t and the line's map in one, for lines of n pixel values */
+static __attribute__((noinline, optimize("Os"))) const u8 *xm_dpf(const u8 *t, int n)
+{
+	u8 *d = xm->fl;
+	if (xm_two < n) for (xm_two = n; --n >= 0; ) d[n] = xm->map[t[n]];
+	return d;
+}
+/* n pixels, rounded up to 4, through the table t: 9 instructions for 4 */
+static __attribute__((noinline)) void map8(u8 *p, int n, const u8 *t)
+{
+	u32 v = 0;
+#define MAP1 "move.b (%0),%1; move.b (%2,%1.l),(%0)+; "
+	for (n = (n + 3) >> 2; n > 0; n--) __asm__ volatile(MAP1 MAP1 MAP1 MAP1 : "+a"(p), "+d"(v) : "a"(t) : "cc", "memory");
+#undef MAP1
+}
 
 /* Status overlay (adb.c: Command + Control + O): one line of text in the bottom OVL_H rows of
  * the Mac screen, which the picture leaves to it while it is shown (rlim: the renderer and the scrolling moves write
@@ -4420,22 +4450,6 @@ static __attribute__((noinline, optimize("Os"))) void bs_edge(u8 *L, int a, int 
 	int k;
 	for (k = 0; k < a; k++) L[k] = v;
 	for (k = b; k < w; k++) L[k] = v;
-}
-/* the playfield pixels of such a line, XORed with am: n8 bytes of each plane from the pixel pad of out on (t: a line's room),
- * the line from skip (even planes: skip2) on, plane bits 0 outside the fetch and the window [a, b) */
-static __attribute__((noinline, optimize("Os"))) void bs_fetch(u32 *out, u32 *t, const u32 *base, int planes, int n8, int pad, int skip, int skip2, int w, int a, int b, u8 am)
-{
-	u8 *L = (u8 *)out + skip;
-	const u8 *e = (const u8 *)t + skip2;
-	int k, n = ((skip > skip2 ? skip : skip2) + w + 3) >> 2, one = skip == skip2;
-	for (k = 0; k < n; k++) out[k] = am * 0x01010101u;
-	c2p_line(out + (pad >> 2), base, 0, 2 - one, planes, n8, am * 0x01010101u);
-	if (!one) {
-		for (k = 0; k < n; k++) t[k] = 0;
-		c2p_line(t + (pad >> 2), base, 1, 2, planes, n8, 0);
-		for (k = 0; k < w; k++) L[k] ^= e[k];
-	}
-	bs_edge(L, a, b, w, am);
 }
 /* the line's sprite moves of [q, e), its DMA done: what it shows */
 static __attribute__((noinline, optimize("Os"))) int line_spr(const struct cop_ln *l, const struct cev *q, const struct cev *e)
@@ -5080,26 +5094,21 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						s32 off = nh == 1 ? 0 : shf ? (half ? 0 : -bpr) : (half ? bpr : 0);
 						base[p] = (pt[p] + (u32)off + (u32)i0 * 4) & chip_mask;
 					}
-					if (bs) bs_fetch(raw32, rgbl, base, planes, words * 2, pad, skip, skip2, w, bs0, bs1, am);
-					else if (skip2 == skip || planes < 2) {
+					if (bs || (skip2 != skip && planes >= 2)) {
+						/* PF1H != PF2H, the even planes shifted against the odd ones, or a line with the border's
+						 * sprites: the planes' rows laid in line first (pl_shift; rgbl is free until ham_line),
+						 * plane bits 0 outside the fetch, then converted once */
+						int o = bs ? pad : po, m = (skip + w + 31) >> 5;
+						for (p = 0; p < (u32)planes; p++)
+							if (((p & 1) && skip2 != skip) || o || skip + w > words * 16)
+								base[p] = pl_shift(rgbl + 1 + p * (MAXW / 32 + 2), (const volatile u32 *)base[p], words, ((p & 1) ? skip2 - skip : 0) - o, m);
+						c2p_line(raw32, base, planes, m * 4, x32);
+						if (bs) bs_edge(raw + skip, bs0, bs1, w, am);
+					} else {
 						/* from a c2p copy: the line pixels it has of the fetch (c2p_cl), else the planes */
 						if (cl && nh == 1) c2p_cl(ro, base, planes, n8, i0, cl, x32);
-						else c2p_line(ro + 8 * i0, base, 0, 1, planes, n8, x32);
-					}
-					else {
-						/* PF1H != PF2H: odd and even planes fetched apart, the even ones shifted */
-						c2p_line(ro, base, 0, 2, planes, n8, 0);
-						c2p_line(rgbl, base, 1, 2, planes, words * 2, 0);
-					}
-					if (!bs && (po || skip + w > words * 16)) pf_blank(raw32, po, po + words * 16, skip + w, skip2 == skip || planes < 2 ? x32 : 0);
-					if (!bs && skip2 != skip && planes >= 2) {
-						const u8 *e2 = (const u8 *)rgbl;    /* free until ham_line, after the merge */
-						int lim = words * 16, j;
-						for (k = 0; k < w; k++) {
-							j = skip2 - po + k;
-							if (j >= 0 && j < lim) raw[skip + k] |= e2[j];
-							raw[skip + k] ^= am;
-						}
+						else c2p_line(ro + 8 * i0, base, planes, n8, x32);
+						if (po || skip + w > words * 16) pf_blank(raw32, po, po + words * 16, skip + w, x32);
 					}
 					for (k = g0 < 0 ? 0 : g0; k < g1 && k < w; k++) raw[skip + k] = 0;     /* the window's closed part */
 				}
@@ -5148,13 +5157,19 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						else for (k = 0; k < nsp; k++) if (!(T->spx[k] & 1)) L[T->spx[k] >> 1] = spc[k];
 					} else {
 						if (hb) ham_line(raw, skip + w, 0);
-						if (dpf) { const u8 *t = dpf_map(c2, c3); for (k = pa; k < pb; k++) L[k] = t[L[k]]; }
+						const u8 *m = 0;                        /* playfields and frame CLUT in one table */
+						int lc = nlc && nlc <= LCOL_N && xm && !ham;
+						if (direct == 2) xm_line(T->fpal, 0);
+						if (dpf) {
+							const u8 *t = dpf_map(c2, c3);
+							if (direct == 2 && xm_nd && !lc) { m = xm->map; t = xm_dpf(t, 1 << planes); }
+							map8(L + pa, pb - pa, t);
+						}
 						else if (swiv) for (k = pa; k < pb; k++) if (L[k] & 0x10) L[k] = 0x10;
 						if (hb) for (k = 0; k < nsp; k++) L[T->spx[k]] = (u8)ham_px(lp[spc[k]]);
-						else for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
-						if (direct == 2) xm_line(T->fpal, 0);
-						if (nlc && nlc <= LCOL_N && xm && !ham) line_col(line_cop(r, dmac, y), L, w, (hstart << res) + cut, res, lcol, nlc);
-						if (direct == 2) { if (xm_nd) map8(L + pa, pb - pa, xm->map); }     /* the frame CLUT: the line's colours */
+						else for (k = 0; k < nsp; k++) L[T->spx[k]] = m ? m[spc[k]] : spc[k];
+						if (lc) line_col(line_cop(r, dmac, y), L, w, (hstart << res) + cut, res, lcol, nlc);
+						if (direct == 2 && xm_nd && !m) map8(L + pa, pb - pa, xm->map);     /* the frame CLUT: the line's colours */
 						if (dec) dec8(L, w >> 1);
 						if (dbl) for (k = w - 1; k >= 0; k--) L[2 * k] = L[2 * k + 1] = L[k];
 					}
