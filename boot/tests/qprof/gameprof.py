@@ -24,7 +24,7 @@ instruction, an exception's entry, a cache miss and the video memory's wait coun
 Results: <out>/<name>/<measure>.txt (the table over all windows, with each group's spread between them), <measure>.0 to .<n>
 (the plugin's snapshots), .png (the screen at the end; <measure>-at.png the one the state was taken at), with --blits blits.txt
 (every blit's registers and every render, by frame: qprof.c), with --mem <measure>-loops.txt (the program's loops that
-write planes shown: loops() below), the run's own files in
+write planes shown: loops() below), with --cia <measure>-cia.txt (the reads of the CIAs: cia_reads() below), the run's own files in
 out/tests/games/<name>/ as tests/games.py leaves them. The groups (GROUPS below) are the cartridge's parts by source file
 and line; vecs_render's own instructions include what the compiler inlined into it (the render's parts by the cartridge's
 own clocks: diag.h D_RND_PART)."""
@@ -40,7 +40,7 @@ import qemu as Q
 CART = os.path.join(R.BOOT, 'cart')
 SHIFT, NS = 5, 32                        # -icount shift; ns an instruction
 CELLS = ('frames_c ticks_c wfaults_c blits_c rnd_clk rnd_rows rnd_full rnd_scroll rnd_scrrows rnd_idle rnd_mlines renders').split()
-MORE = 'rnd_flip rnd_fliphit rnd_chk rnd_chkbad rnd_chkrow'.split()       # read where the build has them
+MORE = 'rnd_flip rnd_fliphit rnd_chk rnd_chkbad rnd_chkrow ciardfaults_c'.split()       # read where the build has them
 
 # the cartridge's parts: (file, first line, the line behind the last, each by its number or by a text in it, group); the first that holds a function's definition decides
 GROUPS = [('vecs.c', 'void cia_write(', 'frame_len(', 'CIA writes'), ('vecs.c', 'int vecs_service(', 'int vecs_enable(', 'tick service'),
@@ -143,6 +143,7 @@ def snap(path):
         elif p[0] in 'EQ': c[p[0]][(int(p[1], 16), int(p[2], 16))] = int(p[3])
         elif p[0] == 'M': c.setdefault('M', {})[int(p[1], 16)] = [int(x) for x in p[2:8]] + [int(x, 16) for x in p[8:]]
         elif p[0] == 'B': c.setdefault('B', {})[int(p[1], 16)] = bytes.fromhex(p[2])
+        elif p[0] == 'T': c.setdefault('T', {})[int(p[1], 16), int(p[2]), int(p[3], 16), int(p[4]), int(p[5])] = int(p[6])
         elif p[0] == 'C': c['C'] = dict(zip(CELLS + SYMS.more, (int(x) for x in p[1:])))
     return c
 
@@ -415,6 +416,7 @@ class PRun(G.Run):
         if self.blits: pa += ',blit=%x,render=%x,frames=%x,log=%s-blits.txt,bend=%s,pages=%d' % (
             self.sym['blit_start'], self.sym['vecs_render'], self.sym['frames_c'], base, ':'.join(blit_ends(self.sym)), self.pages)
         if self.mem: pa += ',mem=%x' % self.chip + ''.join(':%x:%x' % self.span[f] for f in PLANE_READERS)
+        if self.cia: pa += ',cia=%x' % self.sym['trace_ipl']
         extra = ['-append', self.head['boot']] if self.head['boot'] else []
         load, last = os.getloadavg()[0], '%s.%d' % (base, self.windows)
         with open(base + '.info', 'w') as f: f.write('%d %.0f %s\n' % (self.chip, load, pk))
@@ -435,8 +437,28 @@ class PRun(G.Run):
         open(base + '.txt', 'w').write(t)
         if self.mem:
             with open(base + '-loops.txt', 'w') as f: f.write(loops(base, SYMS))
+        if self.cia:
+            with open(base + '-cia.txt', 'w') as f: f.write(cia_reads(base, '%s %s' % (self.name, name)))
         self.figs.append(t.splitlines()[0])
         self.say('figure', True, t.splitlines()[0])
+
+
+CIA_REGS = 'PRA PRB DDRA DDRB TALO TAHI TBLO TBHI TODLO TODMID TODHI - SDR ICR CRA CRB'.split()
+
+
+def cia_reads(base, title):
+    """the reads of the CIAs made outside the cartridge, a frame, from the first and the last snapshot of --cia: the timers' registers
+    (at IPL 0-5, of these trapped; at IPL 6-7, of these trapped), all the others, the cartridge's own count of trapped reads; then each place that reads a timer"""
+    n = max(int(f.rsplit('.', 1)[1]) for f in os.listdir(os.path.dirname(base)) if re.match(re.escape(os.path.basename(base)) + r'\.\d+$', f))
+    a, b = snap(base + '.0'), snap('%s.%d' % (base, n))
+    fr = b['C']['frames_c'] - a['C']['frames_c']
+    d = {k: (v - a.get('T', {}).get(k, 0)) / fr for k, v in b.get('T', {}).items()}
+    tm = lambda f: sum(v for k, v in d.items() if 4 <= k[2] <= 7 and f(k))
+    out = ['%-34s %8.2f %8.2f %8.2f %8.2f %8.2f' % (title, tm(lambda k: k[3] < 6), tm(lambda k: k[3] < 6 and k[4]), tm(lambda k: k[3] > 5),
+           tm(lambda k: k[3] > 5 and k[4]), sum(v for k, v in d.items() if not 4 <= k[2] <= 7)) + ' %8.2f' % ((b['C'].get('ciardfaults_c', 0) - a['C'].get('ciardfaults_c', 0)) / fr)]
+    out += ['    %08x CIA-%s %s IPL %d%s %.2f' % (k[0], 'AB'[k[1]], CIA_REGS[k[2]], k[3], ' trapped' if k[4] else '', v)
+            for k, v in sorted(d.items()) if 4 <= k[2] <= 7 and v]
+    return '\n'.join(out) + '\n'
 
 
 def blit_ends(sym):
@@ -476,6 +498,7 @@ def main():
     ap.add_argument('--whole', action='store_true', help='names: files of --pages; the whole pages copied and cleared, one line each')
     ap.add_argument('--hold', help='a key of qemu\'s sendkey (left; kp_4 with the joystick layer; joined with "-"): held while the state runs, for a picture that moves')
     ap.add_argument('--mem', action='store_true', help="the program's data accesses too: its loops that write planes shown (slower)")
+    ap.add_argument('--cia', action='store_true', help="the reads of the CIAs' registers, those of the timers by place and IPL")
     ap.add_argument('--summary', action='store_true', help='names: tables (.txt) of finished profiles, one line each')
     args = ap.parse_args()
     if args.summary: print(summary(args.names)); return 0
@@ -496,7 +519,7 @@ def main():
         r.pd, r.chip, r.sym, r.plugin, r.pokes, r.keep = pd, chip_of(r.head), sym, args.plugin, args.poke, args.keep_state
         r.settle, r.windows, r.frames, r.limit, r.blits = args.settle, args.windows, args.frames, args.limit, args.blits or args.pages
         r.pages = args.pages
-        r.hold = args.hold
+        r.hold, r.cia = args.hold, args.cia
         r.mem, r.span = args.mem, {f: (sym[f], sym[f] + size[f]) for f in PLANE_READERS}
         res.append(r.go())
     print('%d of %d passed' % (sum(res), len(res)))

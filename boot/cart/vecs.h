@@ -218,6 +218,7 @@ void beam_set(void);                             /* vecs.c: the beam's lines and
 void beam_vposw(u16 v);                          /* vecs.c: VPOSW written by the CPU (LOF) */
 void joy_test(u16 v);                            /* vecs.c: JOYTEST written by the CPU (the four counters' bits 7-2) */
 void cia_live(void);                             /* vecs.c: CIA timers, ICR cells, INTREQ now (reads at IPL 6-7) */
+void clk_hook(void);                             /* vecs.c: timer.device's ReadEClock and GetSysTime through cia_now */
 
 /* 68000 compatibility and CPU Options (m68k.c) */
 int  m68k_compat(u32 frame, u32 vec);

@@ -11,6 +11,10 @@
  *   forbid   the same under Forbid() (an early bench/beamtest, CN2, saw the E-clock stop there)
  *   disable  Disable() held for 3 TOD counts (40-60 ms, below one period) with ReadEClock called inside, Enable(),
  *            again
+ * Then 20000 pairs of calls one after the other, of ReadEClock and of GetSysTime (LVO -66):
+ * "[eclocktest] pairs <function>: 20000, equal E, backward B" (E: the second reading the first's; B: below it). An 8520's
+ * timer goes on between two calls; the virtual CIAs count at the VIA1 ticks, 181 counts apart, and in these two functions
+ * (cart/vecs.c cia_now).
  * tests/run.py test eclock checks the figures. Built by "make eclocktest", one hunk. */
 typedef unsigned char u8;
 typedef unsigned int u32;
@@ -94,6 +98,21 @@ static void phase(const char *name, int mode)
 	say(b);
 }
 
+static void pairs(const char *name, int lvo)
+{
+	u32 a[2], z[2], i, eq = 0, back = 0;
+	char b[120], *p = b;
+	for (i = 0; i < 20000; i++) {
+		lib(timer_base, lvo, 0, 0, a, 0);
+		lib(timer_base, lvo, 0, 0, z, 0);
+		if (z[0] == a[0] && z[1] == a[1]) eq++;
+		else if (z[0] < a[0] || (z[0] == a[0] && z[1] < a[1])) back++;
+	}
+	p = str(p, "[eclocktest] pairs "); p = str(p, name); p = str(p, ": "); p = dec(p, i); p = str(p, ", equal ");
+	p = dec(p, eq); p = str(p, ", backward "); p = dec(p, back); p = str(p, "\n"); *p = 0;
+	say(b);
+}
+
 __attribute__((section(".text.entry"))) int _start(void)
 {
 	u32 tio[10] = { 0 };                                  /* struct timerequest (40 bytes) */
@@ -106,6 +125,8 @@ __attribute__((section(".text.entry"))) int _start(void)
 	phase("task", 0);
 	phase("forbid", 1);
 	phase("disable", 2);
+	pairs("ReadEClock", -60);
+	pairs("GetSysTime", -66);
 	lib(exec, -450, 0, 0, 0, tio);                        /* CloseDevice */
 	say("[eclocktest] done\n");
 	return 0;

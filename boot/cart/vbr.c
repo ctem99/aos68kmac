@@ -677,6 +677,7 @@ COLD void rec_newlib(u32 lib)
 	runcmd_orig = lvo_call(*(volatile u32 *)4, -420, r);                            /* SetFunction */
 	lvo_call(*(volatile u32 *)4, -636, r);                                          /* CacheClearU */
 	rs_dos = lib;
+	clk_hook();                                                                     /* timer.device (vecs.c) */
 	rs_forbid(0);
 	puts_("[vecs] program records: dos RunCommand patched\n");
 }
