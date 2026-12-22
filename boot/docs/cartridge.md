@@ -246,7 +246,7 @@ table", at address 0 as on a 68000.
     Lion: 64 pixel sprites over a panel with 16). A sprite pointer moved behind its sprite's slots of the line (SPR_LATE)
     counts for the next line (Brian the Lion). Test sprites phase 4.
   - Sprites in the border: BPLCON3 BRDSPRT with BPLCON0 ECSENA and without BRDRBLNK shows them left and right of the window
-    on lines that fetch (bs_fetch, bs_edge; the rule: WinUAE drawing.cpp bordersprite). Banshee's score panel. Not
+    on lines that fetch (vecs_render, bs_edge; the rule: WinUAE drawing.cpp bordersprite). Banshee's score panel. Not
     modelled: above and below the window and on lines without bitplanes. Such a line is not reused by scrolling. Test
     sprites phase 4.
   - A copper list is read again when the copper's DMA comes on, before a move of it is carried out: while the DMA is off
@@ -323,17 +323,19 @@ table", at address 0 as on a 68000.
 - A sprite's POS/CTL fetch falls on its own line (the vertical blank's last, or VSTOP): with the DMA off there it is lost,
   not made up for later (cart/sprite.c spr_dma; WinUAE custom.cpp generate_sprites). A list that moves POS and CTL itself,
   points SPRxPT at the data and turns SPREN on below line 25 shows its sprite so (Worms' pointer).
-- Collisions on demand (cart/sprite.c "Collisions on demand"): a line the renderer would go through only for its
-  sprites' collisions (not drawn, its playfield not looked at for CLXDAT bit 0, and no plane enabled in CLXCON, so
-  that every playfield pixel matches) is kept instead: per sprite that takes part in CLXDAT (the even ones, the odd
-  ones CLXCON's ENSPx enables) with a pixel set, its position against the line's first pixel and the bits where it
-  has a pixel (1 KB in the cartridge, about 18 bytes a line of the Workbench pointer; a line that finds no room is
-  gone through at once, as before). The program's first read of CLXDAT after the render (the custom page traps every
-  read; an access that covers $DFF00E or $DFF00F) works out their collisions and adds them to the cell, as does a
-  save state before it saves the cells; a frame whose CLXDAT nobody reads before the next render does not pay for
-  them. A lores frame with the pointer paid 697 us for its 16 lines in qemu (hires 1040, super-hires 1714).
-  The suite's tests sprites and shres read CLXDAT with CLXCON 0 (kept lines) and
-  with planes enabled (gone through).
+- Collisions on demand (cart/sprite.c "Collisions on demand"): no pixel is gone through for CLXDAT while a frame is
+  rendered. Each shown line that can add to it, drawn or not, is kept: per sprite that takes part in CLXDAT (the even
+  ones, the odd ones CLXCON's ENSPx enables) with a pixel set, its position, control word and data, and with planes
+  enabled in CLXCON where those planes' bits lie. They are kept in 24 KB behind the copper's moves in their fast RAM block, in 1 KB
+  of the renderer's tables without fast RAM; a line that finds no room has the kept ones worked out first. The program's
+  first read of CLXDAT after the render (the custom page traps every read; an access that covers $DFF00E or $DFF00F)
+  works them out, the planes read as they stand then, and adds them to the cell, as does a save state before it saves
+  the cells; a frame whose CLXDAT nobody reads before the next render does not pay for them. A program that has read
+  CLXDAT once since the takeover may read it again after it has drawn over the planes: from then on lines with planes enabled are
+  worked out at the end of each render. It goes by words of 32 pixels: a word of each sprite group's pixels, one of
+  where the even planes match and one of where the odd planes do, and an AND for each pair. The line's converted pixels take
+  the place of its planes in ECS super-hires, and after a first read where a c2p copy stands for them; before it such planes count
+  as they are in chip RAM. The suite's tests sprites and shres read CLXDAT with CLXCON 0 and with planes enabled.
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame, by the program or a blit, and that row's 32-bit signature changed. Each page is looked
@@ -341,12 +343,12 @@ table", at address 0 as on a 68000.
   a plane's rows are looked up only where they reach another page. The pages a line layout shows are listed, so
   that a frame with the same layout reads only their descriptors and does no work per
   line when none was written. The signatures (1024 lines x 8 planes: a programmed beam's lines, MAXLN), the page bitmaps and the line records of the frame reuse
-  for scrolling (below) and the lines' CLXDAT keys (below) are in exec memory (MEMF_PUBLIC, 131,084 bytes, 40,660 when they held 312 lines; taken at the start with the copper's buffer; the cartridge has no room for them),
+  for scrolling (below) are in exec memory (MEMF_PUBLIC, 135,180 bytes; taken at the start with the copper's buffer; the cartridge has no room for them),
   and so are the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, rnd_alloc)
-  and its tables (struct rtab, 19,584 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
+  and its tables (struct rtab, 25,084 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
   holds, the line's sprite pixels, the ECS super-hires table, the lines' sprite signatures; MEMF_PUBLIC and cleared,
-  fast RAM first) with the frame CLUT behind them (3,104 bytes; 22,688 in all). Without fast RAM (Memory Options Chip
-  Only) the moves (501 of them, with the line of pixels at their end) take the frame CLUT's place: 31,872 bytes of chip
+  fast RAM first) with the frame CLUT behind them (3,104 bytes; 28,188 in all). Without fast RAM (Memory Options Chip
+  Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 37,372 bytes of chip
   RAM, and no frame CLUT. The
   cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
   "no memory for the renderer's tables") the renderer draws nothing. A new
@@ -397,9 +399,14 @@ table", at address 0 as on a 68000.
   (overscan: Sensible World of Soccer 336, Alien Breed II 330): the screen shows its middle, both sides cropped evenly. At
   one Mac pixel a lores pixel, as before, such a game was half as wide as it should be (test windows, "overscan window").
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
-  enabled in CLXCON the first shown line sets it; else a line not drawn adds what its pixels gave when last looked
-  at (a key of its plane pointers, layout and CLXCON per line, in exec memory), and a line with no such look is
-  looked at without being drawn, until one matches. A frame that draws no line (M bits) thus still sets it.
+  enabled in CLXCON the first shown line sets it; else each line is kept for it (Collisions on demand) and looked at
+  when CLXDAT is read, until one matches. A frame that draws no line (M bits) thus still sets it.
+- Two playfields with a scroll of their own (BPLCON1 PF1H and PF2H differ): the rows of the even planes are shifted by longs
+  into line with the odd ones (cart/vecs.c pl_shift), and one conversion makes the line; no second conversion and no merge of
+  the two pixel by pixel. The shifted rows stand in the renderer's line of 24-bit pixels, which is not in use yet. With a
+  frame CLUT the step from the planes' bits to the playfields' colours (dpf_map) and that to the CLUT's entries are one table
+  (xm_dpf), except on a line whose colours change within it. Conversion and the renderer's own part
+  in instructions a line: Agony 16,200 before, 8,700 now; Brian the Lion 18,600 and 10,400.
 - Display window under a scroll delay (cart/vecs.c vecs_render, the line's layout; games batch 2, 2026-12-21): a window that
   fits the Mac screen (lores: doubled) is shown whole. The pixels before the first fetched one, those of BPLCON1's delay
   among them, and those after the last are colour 0 (cart/vecs.c pf_blank). Sprites show from the place of the first pixel

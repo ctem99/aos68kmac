@@ -2709,12 +2709,13 @@ static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
 /* The frame CLUT (above): clut its entries, ht a hash from a colour to its entry + 1 (0: none), m0 the index -> entry
  * map at the first display line, map the one of the line being drawn (xm_nd: its indexes that differ from their own;
  * 0: the line's indexes are its pixels), fl the free entries (xm_build), dl the xm_dn indexes the moves changed since
- * map was made (db: as bits), made when a line is drawn (xm_line; xm_fresh: map made this frame); xum the indexes the
+ * map was made (db: as bits), made when a line is drawn (xm_line; xm_fresh: map made this frame); with two playfields
+ * fl then holds dpf_map's table and map in one for the first xm_two pixel values (xm_dpf; 0: not made); xum the indexes the
  * frame's lines can show (xm_used) */
 struct xmt { u32 clut[256]; u16 ht[512]; u8 m0[256], map[256], fl[256], dl[256], db[32]; };
 static struct xmt *xm;                  /* behind rtab when the moves are in fast RAM (rnd_alloc); else none */
 static u8 xum[32];
-static int xm_nd, xm_nd0, xm_ehb, xm_dn, xm_fresh;
+static int xm_nd, xm_nd0, xm_ehb, xm_dn, xm_fresh, xm_two;
 static u32 xm_key;                      /* xm_used: the setup of the line before (~0: none) */
 static __attribute__((noinline, optimize("Os"))) u16 *xm_at(u32 v)
 {
@@ -2897,7 +2898,7 @@ static COLD void rnd_alloc(void)
 		puts_("[blitcheck] cross-check build: "); dec_(bc_size); puts_(" bytes for the copies at $"); hex(bc_buf, 8); puts_("\n");
 	}
 #endif
-	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP + CI_BIG * sizeof(struct cim) + 2 * sizeof(struct cslot), 0x0005);
+	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP + CI_BIG * sizeof(struct cim) + 2 * sizeof(struct cslot) + SPR_CQ, 0x0005);
 	if (m) { ci = (struct cim *)(m + EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP); ci_max = CI_BIG; }
 	t = exec_alloc(n + (m ? sizeof(struct xmt) : EV_OWN), 0x10001);
 	if (!t) {
@@ -2908,10 +2909,12 @@ static COLD void rnd_alloc(void)
 	puts_("[vecs] renderer's tables: "); dec_(n + (m ? sizeof(struct xmt) : EV_OWN)); puts_(" bytes at $"); hex(t, 8);
 	puts_(m ? ", moves in fast RAM\n" : ", the moves with them\n");
 	rtab = (struct rtab *)t; spr_sv = rtab->sv; spr_ent = rtab->ent; paula_mem(rtab->mq);
+	spr_cq = (u8 *)(rtab->ent + SPR_ENT - SPR_CQ0); spr_cqm = SPR_CQ0 * 4;
 	if (m) {
 		ev_buf = (struct cev *)m; ev_max = EV_BIG; m += EV_BIG * sizeof(struct cev); xm = (struct xmt *)(t + n);
 		/* the kept copper lists (Copper list reuse) behind the ci moves; the second one's moves and ci moves apart */
 		cl_s = (struct cslot *)(ci + CI_BIG);
+		spr_cq = (u8 *)(cl_s + 2); spr_cqm = SPR_CQ;     /* the lines kept for CLXDAT (sprite.c) */
 		cl_s[0].ev = ev_buf; cl_s[0].ci = ci; cl_s[0].ok = cl_s[1].ok = 0; cl_s[0].nr = cl_s[1].nr = 0; cl_n = 1;
 		t = exec_alloc(EV_BIG * sizeof(struct cev) + CI_BIG * sizeof(struct cim), 0x0005);
 		if (t) { cl_s[1].ev = (struct cev *)t; cl_s[1].ci = (struct cim *)(t + EV_BIG * sizeof(struct cev)); cl_n = 2; }
@@ -3315,8 +3318,7 @@ static __attribute__((noinline)) void ham_line(u8 *idx, int n, u32 *out)
 _Static_assert(RGBL_N == MAXW + 16 && (EV_BIG * 6) % 4 == 0 && EV_OWN % 4 == 0 && sizeof(struct rtab) % 4 == 0,
                "rgbl, xm, the moves behind rtab (rnd_alloc)");
 
-/* Planar -> chunky, 32 pixels at a time: a long of each plane (planes p0, p0 + step, ... below
- * planes; the others 0), transposed as a bit matrix by 5 rounds of merges. A merge swaps a bit of
+/* Planar -> chunky, 32 pixels at a time: a long of each plane (from planes on: 0), transposed as a bit matrix by 5 rounds of merges. A merge swaps a bit of
  * the long's number with a bit of the bit position: plane bits 0, 1, 2 with position bits 0, 1, 2
  * (the pixel in its byte), then the pixel's bits 1, 0 (now in the long's number) with position
  * bits 4, 3 (its byte). Longs that start as 0 (above the planes taken: up to 2 planes 2-7, up to
@@ -3325,12 +3327,12 @@ _Static_assert(RGBL_N == MAXW + 16 && (EV_BIG * 6) % 4 == 0 && EV_OWN % 4 == 0 &
 #define C2P_MRG(a, b, s, m) do { u32 t_ = (((a) >> (s)) ^ (b)) & (m); (b) ^= t_; (a) ^= t_ << (s); } while (0)
 #define C2P_SPL(a, b, s, m) do { (b) = ((a) >> (s)) & (m); (a) &= ~((m) << (s)); } while (0)
 static u32 c2p_zero[64] HIBSS;                   /* the planes not taken: never written */
-static void c2p_line(u32 *out, const u32 *base, int p0, int step, int planes, int n8, u32 x32)
+static __attribute__((noinline)) void c2p_line(u32 *out, const u32 *base, int planes, int n8, u32 x32)
 {
 	const volatile u32 *q[8];
 	int i, p, n = (n8 + 3) >> 2;
 	for (p = 0; p < 8; p++) q[p] = c2p_zero;
-	for (p = p0; p < planes; p += step) q[p] = (const volatile u32 *)base[p];
+	for (p = 0; p < planes; p++) q[p] = (const volatile u32 *)base[p];
 	for (i = 0; i < n; i++) {
 		u32 a0 = q[0][i], a1 = q[1][i], a2, a3, a4, a5, a6, a7;
 		C2P_MRG(a0, a1, 1, 0x55555555u);
@@ -3354,6 +3356,21 @@ static void c2p_line(u32 *out, const u32 *base, int p0, int step, int planes, in
 		out[4] = a5 ^ x32; out[5] = a1 ^ x32; out[6] = a4 ^ x32; out[7] = a0 ^ x32;
 		out += 8;
 	}
+}
+
+/* A plane's row moved by whole pixels: the longs o[0, m), bit i of them bit i + d of the words s (nw 16-bit words),
+ * 0 outside of these; o[-1] is written too. Returns o. */
+static __attribute__((noinline)) u32 pl_shift(u32 *o, const volatile u32 *s, int nw, int d, int m)
+{
+	int i, x = d >> 5, n = (nw - 1) >> 1, l = d & 31, r = 31 - l;
+	u32 a = 0, b, last = s[n];
+	if (nw & 1) last &= 0xFFFF0000u;
+	for (i = -1; i < m; i++, x++) {
+		b = (u32)x < (u32)n ? s[x] : x == n ? last : 0;
+		o[i] = a << l | (b >> 1) >> r;
+		a = b;
+	}
+	return (u32)o;
 }
 
 /* The c2p shortcut (diag.h struct dx_c2p, docs/cartridge.md "c2p shortcut"): a program's
@@ -3449,11 +3466,11 @@ static __attribute__((noinline)) void c2p_cl(u32 *raw32, const u32 *base, int pl
 {
 	u32 nb = (u32)((n8 + 3) >> 2) * 32, o = (u32)i0 * 32, lo = c2p_x0, hi = lo + c2p_n, b2[8], k;
 	u32 g = (lo + 31) >> 5, gh = hi >> 5, ge = (o + nb) >> 5;
-	if (hi <= o || lo >= o + nb) { c2p_line(raw32 + 8 * i0, base, 0, 1, planes, n8, x32); return; }
-	if (g > (u32)i0) c2p_line(raw32 + 8 * i0, base, 0, 1, planes, (int)(g - (u32)i0) * 4, x32);
+	if (hi <= o || lo >= o + nb) { c2p_line(raw32 + 8 * i0, base, planes, n8, x32); return; }
+	if (g > (u32)i0) c2p_line(raw32 + 8 * i0, base, planes, (int)(g - (u32)i0) * 4, x32);
 	if (gh < ge) {
 		for (k = 0; k < (u32)planes; k++) b2[k] = base[k] + (gh - (u32)i0) * 4;
-		c2p_line(raw32 + 8 * gh, b2, 0, 1, planes, (int)(ge - gh) * 4, x32);
+		c2p_line(raw32 + 8 * gh, b2, planes, (int)(ge - gh) * 4, x32);
 	}
 	for (k = lo > o ? lo : o, nb = hi < o + nb ? hi : o + nb; k < nb; k += 4) raw32[k >> 2] = *(const u32 *)(cl + k - lo) ^ x32;
 }
@@ -3528,7 +3545,7 @@ static const u8 *dpf_map(u16 c2, u16 c3)
 	static const u8 ofs[8] = { 0, 2, 4, 8, 16, 32, 64, 128 };
 	u32 k = (u32)(c2 & 0x7F) | ((u32)(c3 & 0x1C00) << 8) | ((u32)chip_set << 24), i;
 	if (k == key) return t;
-	key = k;
+	key = k; xm_two = 0;
 	for (i = 0; i < 256; i++) {
 		u32 a = (i & 1) | ((i >> 1) & 2) | ((i >> 2) & 4) | ((i >> 3) & 8);
 		u32 b = ((i >> 1) & 1) | ((i >> 2) & 2) | ((i >> 3) & 4) | ((i >> 4) & 8), v, code;
@@ -3598,7 +3615,6 @@ struct rsig {
 	u8 uact[2 * MAXLN];                         /* per field row: SA_* | SA_WR */
 	u32 tsig[MAXLN][8];                         /* the signatures before the moves */
 	u8 tok[MAXLN];
-	u32 pfk[MAXLN];                             /* CLXDAT bit 0: the key of the line's pixels when last looked at, bit 1 their match (0: unknown) */
 };
 static struct rsig *rsg;
 static u32 rnd_bk;                              /* the beam for the display setup's signature: the row and pixel mapping go by it */
@@ -3612,7 +3628,6 @@ static COLD void sig_alloc(void)
 #endif
 	rsg = (struct rsig *)exec_alloc(sizeof(struct rsig), 0x0001);      /* MEMF_PUBLIC: fast RAM first */
 	if (!rsg) puts_("[vecs] no memory for the row signatures: rolling band\n");
-	else { u32 i; for (i = 0; i < MAXLN; i++) rsg->pfk[i] = 0; }
 }
 /* The M-bit collector's regions (chip.c mb_take): a byte per page, a bit per user, in
  * exec memory (MEMF_PUBLIC | MEMF_CLEAR; the cartridge has no room for it): chip RAM with its mirrors below 2 MB (512
@@ -4139,22 +4154,6 @@ static __attribute__((noinline, optimize("Os"))) void pf_blank(u32 *raw32, int a
 	int k;
 	for (k = 0; k < e; k += 4) if (k < a || k >= b) raw32[k >> 2] = x32;
 }
-/* CLXDAT bit 0 for a shown line of vecs_render while CLXCON enables planes: 1 when the line is to be looked at
- * (its key in pf_pk); 0 when the last look at the same pixels holds (rsg pfk; spr_clx bit 0 set when they matched).
- * fresh: the line is drawn whole (its bytes may have changed). Out of vecs_render's line loop: its registers. */
-static u32 pf_pk;
-static __attribute__((noinline, optimize("Os"))) int pf_test(const u16 *r, const u32 *pt, int planes, u32 a, u32 b, u32 c, u32 y, int fresh)
-{
-	u32 cl2 = chip_aga ? r[0x10E >> 1] : 0, pk = sig_add(sig_add(sig_add(((u32)r[0x098 >> 1] << 16) | cl2, a), b), c), k;
-	int p;
-	for (p = 0; p < planes; p++) pk = sig_add(pk, pt[p] & chip_mask);
-	pf_pk = pk = (pk & ~3u) | 1;
-	if (!rsg || fresh) return 1;
-	k = rsg->pfk[y];
-	if ((k & ~2u) != pk) return 1;
-	if (k & 2) spr_clx |= 1;
-	return 0;
-}
 /* The indexes a line can show into xum (the frame CLUT): its playfield's (after BPLAM, or through dpf_map), the
  * sprites' two colour banks (BPLCON4 ESPRM, OSPRM; sprite.c) and colour 0 (the border, a closed window part) */
 static __attribute__((noinline, optimize("Os"))) void xm_used(u16 c0, u16 c2, u16 c3, u16 c4, int np)
@@ -4224,6 +4223,7 @@ static __attribute__((noinline, optimize("Os"))) void xm_mark(u32 reg, u16 c3)
 static void xm_set(u32 n, u8 t)
 {
 	u8 *m = &xm->map[n];
+	if (*m != t) xm_two = 0;
 	xm_nd += (t != n) - (*m != n); *m = t;
 }
 /* before a line is drawn: map made from m0 once a frame, then each noted index to its colour's entry in the line
@@ -4236,7 +4236,7 @@ static __attribute__((noinline, optimize("Os"))) void xm_line(const u32 *f, int 
 		for (n = 0; n < 32; n++) x->db[n] = 0;
 		if (frame) { xm_dn = 0; xm_fresh = 0; return; }
 		for (n = 0; n < 256; n++) x->map[n] = x->m0[n];
-		xm_nd = xm_nd0; xm_fresh = 1;
+		xm_nd = xm_nd0; xm_fresh = 1; xm_two = 0;
 	}
 	while (xm_dn) {
 		n = x->dl[--xm_dn];
@@ -4249,7 +4249,21 @@ static __attribute__((noinline, optimize("Os"))) void xm_line(const u32 *f, int 
 		}
 	}
 }
-static __attribute__((noinline)) void map8(u8 *p, int n, const u8 *t) { for (; n > 0; n--, p++) *p = t[*p]; }
+/* dpf_map's table t and the line's map in one, for lines of n pixel values */
+static __attribute__((noinline, optimize("Os"))) const u8 *xm_dpf(const u8 *t, int n)
+{
+	u8 *d = xm->fl;
+	if (xm_two < n) for (xm_two = n; --n >= 0; ) d[n] = xm->map[t[n]];
+	return d;
+}
+/* n pixels, rounded up to 4, through the table t: 9 instructions for 4 */
+static __attribute__((noinline)) void map8(u8 *p, int n, const u8 *t)
+{
+	u32 v = 0;
+#define MAP1 "move.b (%0),%1; move.b (%2,%1.l),(%0)+; "
+	for (n = (n + 3) >> 2; n > 0; n--) __asm__ volatile(MAP1 MAP1 MAP1 MAP1 : "+a"(p), "+d"(v) : "a"(t) : "cc", "memory");
+#undef MAP1
+}
 
 /* Status overlay (adb.c: Command + Control + O): one line of text in the bottom OVL_H rows of
  * the Mac screen, which the picture leaves to it while it is shown (rlim: the renderer and the scrolling moves write
@@ -4438,22 +4452,6 @@ static __attribute__((noinline, optimize("Os"))) void bs_edge(u8 *L, int a, int 
 	for (k = 0; k < a; k++) L[k] = v;
 	for (k = b; k < w; k++) L[k] = v;
 }
-/* the playfield pixels of such a line, XORed with am: n8 bytes of each plane from the pixel pad of out on (t: a line's room),
- * the line from skip (even planes: skip2) on, plane bits 0 outside the fetch and the window [a, b) */
-static __attribute__((noinline, optimize("Os"))) void bs_fetch(u32 *out, u32 *t, const u32 *base, int planes, int n8, int pad, int skip, int skip2, int w, int a, int b, u8 am)
-{
-	u8 *L = (u8 *)out + skip;
-	const u8 *e = (const u8 *)t + skip2;
-	int k, n = ((skip > skip2 ? skip : skip2) + w + 3) >> 2, one = skip == skip2;
-	for (k = 0; k < n; k++) out[k] = am * 0x01010101u;
-	c2p_line(out + (pad >> 2), base, 0, 2 - one, planes, n8, am * 0x01010101u);
-	if (!one) {
-		for (k = 0; k < n; k++) t[k] = 0;
-		c2p_line(t + (pad >> 2), base, 1, 2, planes, n8, 0);
-		for (k = 0; k < w; k++) L[k] ^= e[k];
-	}
-	bs_edge(L, a, b, w, am);
-}
 /* the line's sprite moves of [q, e), its DMA done: what it shows */
 static __attribute__((noinline, optimize("Os"))) int line_spr(const struct cop_ln *l, const struct cev *q, const struct cev *e)
 {
@@ -4480,7 +4478,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u32 dlo[32], dhi[32], bgpx;
 	const u32 *lp;
 	struct lrec *lw;
-	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, mb, mq = 0, sc, pass, kd, recd = 0, scx, pfl, pfq, vw;
+	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, mb, mq = 0, sc, pass, kd, recd = 0, scx, b0, vw;
 	u32 cs = MREC->chip;
 	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1;
 	/* the line layout (worked out again after a copper write; lay 0), kept from line to line: lay 1
@@ -4723,7 +4721,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (pass = sc ? 0 : 1; pass < 2; pass++) {
 	lw = rsg && (!pass || full) ? rsg->lr[lr_cur] : 0;          /* the lines recorded: a reused frame, a full redraw */
 	if (lw) { recd = 1; for (y = 0; y < rnd_nl; y++) lw[y].f = 0; }
-	kd = 1; scx = lw || sc; pfl = pass; pfq = 0; nxe = 0; vw = 0;
+	kd = 1; scx = lw || sc; b0 = pass; nxe = 0; vw = 0;
 	for (y = 0; y < rnd_nl; y++) {
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
 		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
@@ -5009,24 +5007,18 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (st) { if (draw) st = 0; else draw = 1; }     /* the exposed strip alone (Scrolling) */
 		if (rowe > (int)rlim) rowe = (int)rlim;
 		out = draw && row >= 0 && rowe > row;
-		/* CLXDAT bit 0 (sprite.c spr_bplcol) from every shown line, also the lines not drawn: no plane enabled in
-		 * CLXCON, every pixel matches; else a line not drawn whose pixels were looked at before (pfk: their key and
-		 * whether they matched) adds what they gave, any other is looked at (pfq: whole, without drawing it when not
-		 * out), until one matches (pfl 0) */
-		if (pfl) {
-			u16 cl = r[0x098 >> 1], cl2 = chip_aga ? r[0x10E >> 1] : 0;
-			if (spr_clx & 1) pfl = 0;                      /* found: no more looking this frame */
-			else if (!(cl & 0x0FC0) && !(cl2 & 0xC0)) { spr_clx |= 1; pfl = 0; }
-			else if (pf_test(r, pt, planes, ((u32)bplcon0 << 16) | r[0x10C >> 1], ((u32)(u16)skip << 16) | (u16)skip2,
-			                 ((u32)(u16)w << 16) | ((u32)po << 2) | ((u32)shf << 1), y, out && !st)) { pfq = 1; st = 0; }
+		/* CLXDAT (sprite.c "Collisions on demand"): the collisions of every shown line, also of the lines not drawn. Bit 0
+		 * (b0: looked for): with no plane enabled in CLXCON every pixel matches */
+		if (b0) {
+			if (!(spr_clx & 1) && !(r[0x098 >> 1] & 0x0FC0) && !(chip_aga && (r[0x10E >> 1] & 0xC0))) spr_clx |= 1;
+			if (spr_clx & 1) b0 = 0;                       /* found: no more looking this frame */
 		}
 		if ((out && sp) || (!out && sm)) rnd_sprlines++;
 		if (band && out) { tb = t2_now(); kb = ticks_c; }
 		LLAP(RP_LSEL);
-		/* a line with sprites is gone through even when it is not redrawn: their collisions */
-		if (out || sm || pfq) {
+		if (out || sm || b0) {
 			int eshr = res == 2 && chip_ecs && !chip_aga;     /* ECS Denise super-hires (ecs_shres_line) */
-			int rr, half, nh = ys == 2 ? 2 : 1, pw, x0, en, need, nb, bpp = fbdepth == 8 ? 1 : fbdepth == 16 ? 2 : 4;
+			int rr, half, nh = ys == 2 ? 2 : 1, pw, x0, en, cxp, nb, bpp = fbdepth == 8 ? 1 : fbdepth == 16 ? 2 : 4;
 			/* the window's closed part [g0, g1): playfield colour 0, no sprite pixel (sprite.c spr_pixels) */
 			int g0 = hgf > 0 && (int)y != vstart ? hg0 : 0, g1 = hgf > 0 ? ((int)y == vstart ? hgf : hg1) : hc;
 			/* the shown pixels [jx, jx + jn) drawn, from the fetched pixels [pa, pb) after skip: the line, or the
@@ -5034,7 +5026,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			int jx = 0, jn = wd, pa = 0, pb = w;
 			u16 c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], c4 = r[0x10C >> 1], clx = r[0x098 >> 1], clx2 = r[0x10E >> 1];
 			u8 am;
-			if (out && !pfq && rsg) rsg->pfk[y] = 0;          /* drawn, not looked at: unknown */
 			dpf = (bplcon0 & 0x0C00) == 0x0400 && !eshr;  /* BPLCON0 DBLPF; without effect in ECS super-hires (WinUAE drawing.cpp setbplmode) */
 			am = chip_aga && !dpf ? (u8)(c4 >> 8) : 0;       /* BPLAM (not in dual playfield) */
 			u32 x32 = am * 0x01010101u;
@@ -5047,9 +5038,17 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * spr_arms "Sprite start always has 1 lores pixel delay") */
 			x0 = (hstart - 1) * 4 + cut * (4 >> res);
 			en = ((clx >> 6) & 63) | (chip_aga ? (clx2 & 0xC0) : 0);
-			/* gone through for the sprites' collisions alone, with no plane enabled: kept for the program's first read of
-			 * CLXDAT (sprite.c "Collisions on demand"); bit 0, every pixel matching, as below */
-			if (!out && !pfq && !en && spr_later(sm, w, g0, g1, x0, res, pw, clx, eshr)) { spr_clx |= 1; nh = 0; }
+			/* its collisions: from its pixels, made below (cxp), or kept for later with its planes */
+			cxp = en && (eshr ? sm != 0 : cl && clx_rd && nh == 1 && !bs && (skip2 == skip || planes < 2));
+			if (cxp) st = 0;                                 /* the whole line, not a strip */
+			else {
+				s32 d[2] = { 0, 0 };
+				int o = bs ? pad : po;
+				if (ys == 2 && shf) { d[0] = -((s32)(words * 2 + mod1) / 2); d[1] = -((s32)(words * 2 + mod2) / 2); }
+				if (sm || b0) spr_later(sm, w, g0, g1, x0, res, pw, (u32)clx << 16 | clx2, (dpf ? CX_DPF : 0) | (b0 ? CX_B0 : 0) | (eshr ? CX_ES : 0), 0, 0,
+				                        pt, d, planes, bs ? bs0 : 0, bs ? bs1 : w, skip - o, skip2 - o, words * 16);
+				if (!out) nh = 0;
+			}
 			/* OCS/ECS, single playfield, 5 or more planes, PF2P 5-7: a pixel with plane 5 set shows
 			 * colour 16 (WinUAE drawing.cpp decode_denise_specials, "SWIV" scoreboard) */
 			swiv = !chip_aga && !dpf && !ham && planes >= 5 && ((c2 >> 3) & 7) >= 5;
@@ -5084,10 +5083,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				const u8 *src, *Li = 0;
 				u32 *Lh = 0;
 				if (half && !out) break;
-				/* the playfield pixels: for the display, or for sprite/playfield collisions when CLXCON
-				 * enables planes (none enabled: every pixel matches) */
-				need = out || en;
-				if (need) {
+				/* the playfield pixels: for the display, or for collisions (cxp) */
+				{
 					int n8 = (skip - po + w + 7) >> 3, i0 = st ? (skip + pa) >> 5 : 0;      /* a strip: its longs only */
 					u32 *ro = raw32 + (po >> 2);
 					if (n8 > words * 2) n8 = words * 2;
@@ -5098,39 +5095,33 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						s32 off = nh == 1 ? 0 : shf ? (half ? 0 : -bpr) : (half ? bpr : 0);
 						base[p] = (pt[p] + (u32)off + (u32)i0 * 4) & chip_mask;
 					}
-					if (bs) bs_fetch(raw32, rgbl, base, planes, words * 2, pad, skip, skip2, w, bs0, bs1, am);
-					else if (skip2 == skip || planes < 2) {
+					if (bs || (skip2 != skip && planes >= 2)) {
+						/* PF1H != PF2H, the even planes shifted against the odd ones, or a line with the border's
+						 * sprites: the planes' rows laid in line first (pl_shift; rgbl is free until ham_line),
+						 * plane bits 0 outside the fetch, then converted once */
+						int o = bs ? pad : po, m = (skip + w + 31) >> 5;
+						for (p = 0; p < (u32)planes; p++)
+							if (((p & 1) && skip2 != skip) || o || skip + w > words * 16)
+								base[p] = pl_shift(rgbl + 1 + p * (MAXW / 32 + 2), (const volatile u32 *)base[p], words, ((p & 1) ? skip2 - skip : 0) - o, m);
+						c2p_line(raw32, base, planes, m * 4, x32);
+						if (bs) bs_edge(raw + skip, bs0, bs1, w, am);
+					} else {
 						/* from a c2p copy: the line pixels it has of the fetch (c2p_cl), else the planes */
 						if (cl && nh == 1) c2p_cl(ro, base, planes, n8, i0, cl, x32);
-						else c2p_line(ro + 8 * i0, base, 0, 1, planes, n8, x32);
-					}
-					else {
-						/* PF1H != PF2H: odd and even planes fetched apart, the even ones shifted */
-						c2p_line(ro, base, 0, 2, planes, n8, 0);
-						c2p_line(rgbl, base, 1, 2, planes, words * 2, 0);
-					}
-					if (!bs && (po || skip + w > words * 16)) pf_blank(raw32, po, po + words * 16, skip + w, skip2 == skip || planes < 2 ? x32 : 0);
-					if (!bs && skip2 != skip && planes >= 2) {
-						const u8 *e2 = (const u8 *)rgbl;    /* free until ham_line, after the merge */
-						int lim = words * 16, j;
-						for (k = 0; k < w; k++) {
-							j = skip2 - po + k;
-							if (j >= 0 && j < lim) raw[skip + k] |= e2[j];
-							raw[skip + k] ^= am;
-						}
+						else c2p_line(ro + 8 * i0, base, planes, n8, x32);
+						if (po || skip + w > words * 16) pf_blank(raw32, po, po + words * 16, skip + w, x32);
 					}
 					for (k = g0 < 0 ? 0 : g0; k < g1 && k < w; k++) raw[skip + k] = 0;     /* the window's closed part */
 				}
 				LLAP(RP_LPF);
+				if (cxp && !half) spr_later(sm, w, g0, g1, x0, res, pw, (u32)clx << 16 | clx2, (dpf ? CX_DPF : 0) | (eshr ? CX_ES : b0 ? CX_B0 : 0), raw + skip, am, 0, 0, 0, 0, 0, 0, 0, 0);
 				if (eshr) {
-					/* the sprites first: they clear playfield pixels, which then count as 0 in CLXDAT
-					 * bit 0; that bit sees the first pixel of each lores pixel (sprite.c spr_ecs_shres) */
-					if (sm) nsp = spr_ecs_shres(sm, need ? raw + skip : 0, w, g0, g1, x0, c2, clx, half == 0, T->spx, spc, MAXSP);
-					if (half == 0) { if (need) spr_bplcol(raw + skip, w, 0, clx, clx2, 4); else spr_clx |= 1; if (pfq && rsg) rsg->pfk[y] = pf_pk | (u32)(spr_clx & 1) << 1; }
+					/* the sprites first: they clear playfield pixels, which then count as 0 in CLXDAT bit 0 */
+					if (sm) nsp = spr_ecs_shres(sm, raw + skip, w, g0, g1, x0, c2, T->spx, spc, MAXSP);
+					if (cxp && !half) spr_bplcol(raw + skip, w, clx);
 				} else {
-					if (half == 0) { if (need) spr_bplcol(raw + skip + pa, pb - pa, am, clx, clx2, 1); else spr_clx |= 1; if (pfq && rsg) rsg->pfk[y] = pf_pk | (u32)(spr_clx & 1) << 1; }
-					if (sm) nsp = spr_pixels(sm, need ? raw + skip : 0, w, g0, g1, x0, res, pw, c2, c4, clx, clx2, dpf, need ? am : 0, half == 0, T->spx, spc, MAXSP);
-					if (bs && am && need) bs_edge(raw + skip, bs0, bs1, w, 0);
+					if (sm) nsp = spr_pixels(sm, raw + skip, w, g0, g1, x0, res, pw, c2, c4, dpf, am, T->spx, spc, MAXSP);
+					if (bs && am) bs_edge(raw + skip, bs0, bs1, w, 0);
 				}
 				LLAP(RP_LSP);
 				if (!out) break;
@@ -5166,13 +5157,19 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						else for (k = 0; k < nsp; k++) if (!(T->spx[k] & 1)) L[T->spx[k] >> 1] = spc[k];
 					} else {
 						if (hb) ham_line(raw, skip + w, 0);
-						if (dpf) { const u8 *t = dpf_map(c2, c3); for (k = pa; k < pb; k++) L[k] = t[L[k]]; }
+						const u8 *m = 0;                        /* playfields and frame CLUT in one table */
+						int lc = nlc && nlc <= LCOL_N && xm && !ham;
+						if (direct == 2) xm_line(T->fpal, 0);
+						if (dpf) {
+							const u8 *t = dpf_map(c2, c3);
+							if (direct == 2 && xm_nd && !lc) { m = xm->map; t = xm_dpf(t, 1 << planes); }
+							map8(L + pa, pb - pa, t);
+						}
 						else if (swiv) for (k = pa; k < pb; k++) if (L[k] & 0x10) L[k] = 0x10;
 						if (hb) for (k = 0; k < nsp; k++) L[T->spx[k]] = (u8)ham_px(lp[spc[k]]);
-						else for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
-						if (direct == 2) xm_line(T->fpal, 0);
-						if (nlc && nlc <= LCOL_N && xm && !ham) line_col(line_cop(r, dmac, y), L, w, (hstart << res) + cut, res, lcol, nlc);
-						if (direct == 2) { if (xm_nd) map8(L + pa, pb - pa, xm->map); }     /* the frame CLUT: the line's colours */
+						else for (k = 0; k < nsp; k++) L[T->spx[k]] = m ? m[spc[k]] : spc[k];
+						if (lc) line_col(line_cop(r, dmac, y), L, w, (hstart << res) + cut, res, lcol, nlc);
+						if (direct == 2 && xm_nd && !m) map8(L + pa, pb - pa, xm->map);     /* the frame CLUT: the line's colours */
 						if (dec) dec8(L, w >> 1);
 						if (dbl) for (k = w - 1; k >= 0; k--) L[2 * k] = L[2 * k + 1] = L[k];
 					}
@@ -5193,7 +5190,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				}
 #undef M16_AT
 			}
-			pfq = 0;                                         /* set only in the test above (pfl) */
 			LLAP(RP_LPIX);
 		}
 		if (band && out) { rnd_bandclk += clk_since(tb, kb); rnd_bandrows += (u32)(rowe - row); }
@@ -5274,7 +5270,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		rows_now[i] = 0;
 	}
 	if (ovl_on) ovl_draw(bgpx, s_bg24);
-	CW(0x00E) = (u16)(spr_clx | 0x8000);             /* CLXDAT: this frame's collisions (sprite.c) */
+	if (clx_rd && spr_cqp) spr_late();               /* CLXDAT: a program that reads it, with planes enabled (sprite.c) */
+	CW(0x00E) = (u16)(spr_clx | 0x8000);
 	rnd_lap(RP_END);
 	(void)ys; (void)oy;
 }
