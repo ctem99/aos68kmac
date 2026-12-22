@@ -143,8 +143,8 @@ tests/ref/40.063/ram.txt (test ramfree, the smallest of three runs; the spread i
 bench, release and aros, which hold no MacFileSystem: the free fast spreads of six runs, those of the two references of
 2026-12-11).
 tests/ref/40.068-A1200/ram.txt (2026-12-19) holds the figures of 40.068 A1200: 4,096 bytes less free fast RAM than
-40.063 at the same commit in every image but aros (2 Kickstart pages given, not 3), and the loss PLAN.md part "Free fast
-RAM below the ramfree reference" splits (196,592 bytes below the table in rom and bench on 40.063), which the table
+40.063 at the same commit in every image but aros (2 Kickstart pages given, not 3), and a loss whose cause is
+open (196,592 bytes below the table in rom and bench on 40.063), which the table
 does not.
 Free fast is given with HWProbe's code added back (284,520 bytes in memory, hunks of out/hwp/HWProbe), so a
 changed HWProbe leaves the figures as they are; what the measurement holds besides stays in them: HWProbe's
@@ -347,8 +347,8 @@ arrived (no "[bootmenu] menu module" line): the test presses it during the count
 With 8 MB of chip RAM (tests/run.py --chip 8, 64 MB of RAM, qemu, 2026-12-19; mm_chip_fits: 8 MB of chip RAM and the 2
 MB beside it fit in 64 MB, no test needed 128) the suite passes but for ramfree, which falls short of
 tests/ref/40.063/ram.txt by the same bytes as at the default size (that file is still RAM 6's, 681fd52: rom free fast
-99,992 bytes short at 8 MB, 100,024 at the default size, the other images alike within 32; PLAN.md part "Free fast RAM
-below the ramfree reference" splits that shortfall); against the same build's figures at the default size free fast is
+99,992 bytes short at 8 MB, 100,024 at the default size, the other images alike within 32; the cause
+is open); against the same build's figures at the default size free fast is
 0 to 32 bytes above what the sizes give. Every boot's layout line reads "chip RAM 8192 KB (exec: 8192 KB)". Free chip
 RAM at the Workbench is 8,370,360 bytes, 8 MB minus the same 18,248; free fast RAM is 6 MB + 1,632 bytes less (the
 M-bit collector: 2,208 bytes against 576). The largest fast block shrinks: the fast RAM below $A00000 is then

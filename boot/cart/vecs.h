@@ -151,7 +151,7 @@ extern volatile u32 *vbr_low_w;
 void custom_rmode(int on);                       /* chip.c: custom-page reads trapped too (VBR 0) */
 void low_open(void);                             /* chip.c: page 0 writable (the program's own memory) */
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
-/* chip.c: the M-bit collector (analysis/possibilities.md CN8): users (bits of a byte per page) over regions, in exec
+/* chip.c: the M-bit collector: users (bits of a byte per page) over regions, in exec
  * memory (vecs.c mb_alloc); mb_take: the pages of [lo, hi) written since user id took them last */
 enum { MBU_RND, MBU_DX, MBU_RTG, MBU_COP, MBU_SPR, MBU_SAV };   /* renderer, diagnostic table (chip_mod_pages), rtg_shadow,
                                                        * copper list reuse, idle frames (sprite pages), save states

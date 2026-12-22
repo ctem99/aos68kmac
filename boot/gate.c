@@ -5,8 +5,8 @@
  *    MMU; the ROM matches its checksum): returns 0 and the loader goes on (stage2_main). In 24-bit mode
  *    it first sets 32-bit addressing in PRAM ($8A |= 5) and restarts the Mac through ROMBase+$0A, the
  *    ReStart entry ShutDownMgr.a ShutRestart uses (mactrap.inc mac_restart). EMILE first/32bitmode.i
- *    jumps to ROMBase+$90, which on the $067C ROMs skips StartBoot's MOVE #$2700,SR (analysis/machines.md
- *    section 8): the ROM's startup then runs at the boot blocks' interrupt level, open to the interrupts of
+ *    jumps to ROMBase+$90, which on the $067C ROMs skips StartBoot's MOVE #$2700,SR:
+ *    the ROM's startup then runs at the boot blocks' interrupt level, open to the interrupts of
  *    the devices its first start set up.
  *  - Any other machine or emulator: a short message on the screen, the Mac profile when P is held or the
  *    report table asks for it (s2prof.c), then returns 1 and the boot blocks return to the ROM. ROMs

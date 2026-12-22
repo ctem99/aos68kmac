@@ -19,10 +19,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
 
 GCC = '16.2.0'
-# the Kickstart ROMs accepted as cart/ks.rom, by sha256 (analysis/kickstart-compare.md 13-15): the name check_ks
+# the Kickstart ROMs accepted as cart/ks.rom, by sha256: the name check_ks
 # gives and the folder of the ROM's own references under tests/ref (tests/run.py REF_KS: speed.txt, speed-<arch>.txt,
 # ram.txt and the screens that differ on it). The port is built and measured on 40.068 A1200, the main checkout's
-# cart/ks.rom; 40.068 A4000 and 40.063 are accepted (PLAN.md "Kickstart 40.068 for the Quadra 800 build")
+# cart/ks.rom; 40.068 A4000 and 40.063 are accepted
 KS_ROMS = {'6d43840d4099a74170ea0f0425b6257c3891ebcaa39c4d1840075a9ab22b5707': ('40.068 A1200', '40.068-A1200'),
            '71236ed62c85394a3ad7d0d8d65405bac7a10083e06ba6b82120dacc7a00fe9a': ('40.068 A4000', '40.068-A4000'),
            '8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee': ('40.063', '40.063')}

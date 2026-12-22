@@ -57,7 +57,7 @@ cartridge, the ROM with what the cartridge takes from it, the Early Startup Cont
 and the volume as the AOS31_FFS partition; with a size given the partitions of layout.write_drive.
 
 Everything runs in this process (Python and amitools 0.10): no cross compiler, hfsutils, xdftool, icontool, lha or
-other host program. Exit status 0: image written; 1: a file missing or not accepted (one line, LANGUAGE.md LR-06);
+other host program. Exit status 0: image written; 1: a file missing or not accepted (one line);
 2: a usage error."""
 import argparse, importlib.util, os, shlex, shutil, struct, subprocess, sys, tempfile
 

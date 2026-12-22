@@ -1,4 +1,4 @@
-/* Save states under WHDLoad (analysis/possibilities.md CN7; docs/cartridge.md "Save states").
+/* Save states under WHDLoad (docs/cartridge.md "Save states").
  * Their memory: when WHDLoad starts (vbr.c rec_cmd_start, rec_task_start: dos RunCommand or exec AddTask of a task
  * named WHDLoad) half of the largest free fast RAM chunk is taken with AllocMem and kept until that task ends (vbr.c
  * rec_end, rec_task_end), before WHDLoad's Preload takes the largest free block left as its write cache (WHDLoad 20.1

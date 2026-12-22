@@ -27,22 +27,22 @@
  * against TB first), then TBHI read until it is below $30: the counts of a gap reach the timers in
  * steps of at most CIA_STEP (vecs.c cia_count), so the poll finds the counter in its window, as
  * graphics.library's TOD test (Kickstart 40.063 $F8C4B8, 40.068 A1200 $F8BBCC) finds TAHI below $80. Then CIA-B's TOD read across 16
- * carries into TODMID, on the Amiga table and on VBR 0 at IPL 5 and 7 (todrd: the 8520's read latch, analysis/gap-plan.md
- * P10). Then p1a, the fault contract's
- * cases (cart/chip.c acc_fault_c; analysis/gap-plan.md P1a, [PIT] X1-X4), each checked by its bytes (qemu has no
+ * carries into TODMID, on the Amiga table and on VBR 0 at IPL 5 and 7 (todrd: the 8520's read latch).
+ * Then p1a, the fault contract's
+ * cases (cart/chip.c acc_fault_c), each checked by its bytes (qemu has no
  * write-back slots, MA or LK, so there they check the data; the real 68040's frames are the Quadra's, HWProbe
  * SPEED FORMS): at IPL 7, MOVE16 into the custom page (COLOR24-31, sprites 4-7) and TAS on its last cell, MOVE16
  * into page 0 (vectors 252-255) and TAS there, a long written at $DFEFFE (its first half in the cells' alias page,
  * the second in the custom page: on a 68040 an MA fault); on VBR 0 TAS on the custom page (invalid there, a locked
  * read), and at IPL 6 (no level 6 handler reads ICR) MOVEM.W from CIA-B ICR after a timer B one-shot: TB seen, gone
- * at the next read. Cells and vectors get their values back. Then the M bit in user mode (analysis/gap-plan.md G3a;
- * [PIT] M5, qemu issue 3486): a chip RAM page of its own; the extension's collector (cart/chip.c chip_mod_pages,
+ * at the next read. Cells and vectors get their values back. Then the M bit in user mode
+ * (qemu issue 3486): a chip RAM page of its own; the extension's collector (cart/chip.c chip_mod_pages,
  * found in the diagnostic table, diag.h D_FN_MOD_PAGES, called in supervisor mode through Supervisor()) clears the
  * page's M and flushes it, then in user mode a read of the page (the ATC entry made by a read) and the collector again:
  * M must be clear; the same with a write of the value read right after the read: M must be set. 16 times each (an
  * interrupt that flushes the ATC between the read and the write would hide a wrong result once, not 16 times). With
- * it the result of the extension's own check at the start (diag.h D_MBIT_SELF). Then the Line-A sites (analysis/gap-plan.md
- * G5a; cart/cart.S aline_hook, cart/vbr.c aline_site): eight writes of this program made sites through the diagnostic
+ * it the result of the extension's own check at the start (diag.h D_MBIT_SELF). Then the Line-A sites
+ * (cart/cart.S aline_hook, cart/vbr.c aline_site): eight writes of this program made sites through the diagnostic
  * table (diag.h D_FN_ALINE, in supervisor mode), each run in user mode and checked by the cells it wrote: BLTAFWM by
  * "move.w d1,$44(a0)" (N and Z of the CCR after it as MOVE sets them), BLTCPT by a long, INTENA off by "move.w
  * #$4000,$9A(a0)" and on again by "move.w #$C000,$DFF09A" (INTENAR: custom_write ran), BLTBPT by "move.l
@@ -316,7 +316,7 @@ extern volatile u32 l6_c, l6_sr;
 extern volatile unsigned short l6_fv;
 extern volatile unsigned char cl_res[4];
 
-/* TOD read across carries (analysis/gap-plan.md P10; [PIT] K3): CIA-B's TOD (lines) read HI, MID, LO in a loop until
+/* TOD read across carries: CIA-B's TOD (lines) read HI, MID, LO in a loop until
  * its count has carried into TODMID 16 times (256 lines, 16.4 ms each), at IPL 5 (the VIA1 tick counts it, no Amiga
  * interrupt, so graphics' vertical blank does not set it), mode 0 on the Amiga table, 1 on VBR 0 (every read trapped),
  * 2 on VBR 0 at IPL 7 (no tick: each read counts, vecs.c cia_live). A BRA after the TODHI read and a DBF loop of 1000

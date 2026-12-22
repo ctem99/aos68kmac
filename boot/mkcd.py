@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mkcd.py: the install CD (route B of analysis/roadmap_1.0.md, section 4): a CD image with an Apple partition map
+"""mkcd.py: the install CD: a CD image with an Apple partition map
 that a 68040 Mac boots like a Mac OS CD, and one read-only AmigaOS partition per system, each sized to its files.
 
 The Mac ROM loads the driver (macdrv/macdrv.S) and the boot blocks of the HFS partition (stage 1), stage 1 the
@@ -26,7 +26,7 @@ Layout (byte offsets; the CD has 2048-byte blocks, a drive may also be set to 51
            the FFS in Kickstart takes at most 65535 cylinders)
 
 Systems (System): the volume images given, any number, in their order. What is on one is read from the volume (volumes.py); none is refused for its release, and
-none is needed for another (CLAUDE.md D10). They go on the CD without anything of the port; two things differ from the source: the volume's name when another
+none is needed for another. They go on the CD without anything of the port; two things differ from the source: the volume's name when another
 one has it already (volumes.names), and the name of the file .backdrop (hide_backdrop).
 The install system is made from the first of them that has what the installer needs (installer_base): a copy with the drawers of OWN alone and a startup of its own
 (installer_system), with Picasso96 2.0 and this build's Mac.card (p96/install.py), ShutDown, Floppy and LoadRecords (amiga/install.py), plus the drawer Install:
@@ -40,7 +40,7 @@ Usage (amitools: the venv python; a release build first: make RELEASE=1 cdparts,
                     [--kickstarts FILE...] [--archives DRAWER] [--build out/release] [--make-parts] [--work DIR]
                     [--keep] [--autorun ARGS] [--scan]
   --hdf: a volume image, a system of the CD; NAME: what the installer calls it, by default the volume's own name.
-Exit status 0: image written; 1: a file missing or not accepted (one line, LANGUAGE.md LR-06); 2: a usage error.
+Exit status 0: image written; 1: a file missing or not accepted (one line); 2: a usage error.
 Python: build_cd(out, build, ks, systems, work) returns the layout (mkcd.Layout). What the window
 (../aosmac/aosmac68k.py) asks before a build: kickstart, systems, installer_base, picasso96, archives, size, target; after it: use."""
 import argparse, os, re, shutil, struct, subprocess, sys, tempfile

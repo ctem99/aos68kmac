@@ -1,4 +1,4 @@
-/* Hardware probe: PDMA set (HWProbe PDMA), analysis/gap-plan.md H4 (docs/diagnostics.md
+/* Hardware probe: PDMA set (HWProbe PDMA; docs/diagnostics.md
  * "PDMA, EASC and NMI sets").
  * macscsi.device (cart/scsi.c) moves the blocks of an HD_SCSICMD READ or WRITE whose scsi_Length is exactly the
  * blocks the command names by blind transfer through the 53C96's pseudo-DMA port (blind_cdb, esp_blind: long

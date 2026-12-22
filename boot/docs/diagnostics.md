@@ -93,7 +93,7 @@ the registers and copper run, the signatures and frame scan, the frame setup, th
 VIA ticks nested in the renders, with a line "parts: <sum> of <render> us per render" that is not a value (an idle frame,
 cartridge.md "Idle frames", has no frame setup or line loop of its own: its time after the signatures is in "after the lines"); a build of
 `make RNDLAPS=1` (diag.h D_RND_LPARTS) adds the line loop's parts, each with its laps per render and the laps' own cost
-in it, about 1.8 us a lap in qemu, for analysis/possibilities.md CN4 (its unchanged frames go through their lines: the
+in it, about 1.8 us a lap in qemu, to show where the line loop's time goes (its unchanged frames go through their lines: the
 extension's idle frames off for them, bit 3 of D_RND_BAND): `make RNDLAPS=1`, `tests/run.py --only speed
 --no-build` (out/tests/speed/Speed.txt; the comparison fails on the laps' cost), `make` again; a redrawn row, a full frame; on the lores screen an unchanged and a full
 frame with both caches off, an unchanged frame with the extension's rolling band cell set, diag.h D_RND_BAND, and the
@@ -124,8 +124,8 @@ Paula mixer per level, a Workbench window drag, 64 pointer moves and a drawer op
 the first opening, then the later ones), the trapped custom-register writes per second on the idle Workbench and in
 a window drag, likewise the trapped CIA writes per second (diag.h D_CIAFAULTS), also over the whole Workbench part, with
 their time per ms at the CIA-A DDRB write's cost ("CIA write time", ns per ms), and from a development build's table
-(diag.h D_CIA_TRAPS, cart/chip.c cia_note, recorded while HWProbe sets the table's cell "on" for the part;
-analysis/possibilities.md CN13) the part's CIA writes by register and its sites from one write in 7 with the five words at
+(diag.h D_CIA_TRAPS, cart/chip.c cia_note, recorded while HWProbe sets the table's cell "on" for the part)
+the part's CIA writes by register and its sites from one write in 7 with the five words at
 the PC (lines that are not values), each Kickstart site with a tenth of the samples or more also as a
 value, "CIA writes per second from Kickstart +$<offset>, Workbench part"; the write forms: one byte, word, long, long at an odd address and MOVEM.L write into the custom page
 ($DFF040-$DFF04F) and into page 0 (vectors 252-255), each "right" or "wrong" against the bytes expected, with the

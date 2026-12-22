@@ -3,7 +3,7 @@
 install CD made (amiga/installer.c; docs/install.md "Installer"): the Mac part, then any number of partitions, each a volume image that the user gives,
 Work or Mac, empty for data, or not formatted, and on each volume with a startup its choice of the additions (the CD's extras: extras.py), which the window calls
 Compatibility. It goes into an image file or onto a hard drive attached to this computer. What an image holds is read from it; none is refused for its
-release, and no release is known here by name (../CLAUDE.md D10).
+release, and no release is known here by name.
 
 usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
                  [--volume IMAGE | --work | --mac | --unformatted]... [--none] [--media IMAGE...]

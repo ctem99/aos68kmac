@@ -2080,8 +2080,8 @@ char  sum[AUTO_TEXT];
     HwInfo(gd,cact);
 
     /* Display Updates: the Amiga display drawn onto the Mac screen every frame or every second frame
-     * (the cartridge's render divisor, HWINFO[14]; analysis/gap-plan.md G7), Automatic by the render time
-     * (UPD_AUTO, cart/vecs.c render_cur; analysis/possibilities.md CN11); the program's frames stay 50 Hz */
+     * (the cartridge's render divisor, HWINFO[14]), Automatic by the render time
+     * (UPD_AUTO, cart/vecs.c render_cur); the program's frames stay 50 Hz */
     PutText(gd,MSG_HW_UPDATES,30,112,-1,2);    /* at the left of its row: Agnus is at the right */
     ng.ng_LeftEdge   = 30;
     ng.ng_TopEdge    = 124;

@@ -1,5 +1,5 @@
 """hostdrives.py: the disks attached to the computer the tools run on, and the images it has mounted: what they are, which of them may be
-written to, the identifier that the user types before one is (PLAN.md "A window for the image tools", point 7). blockcopy.py copies to and
+written to, the identifier that the user types before one is. blockcopy.py copies to and
 from them, mkdisk.py installs on them, the window ../aosmac/aosmac68k.py lists them. macOS only: read_machine asks diskutil(8), ioreg(8)
 and hdiutil(1), none of which changes anything; every rule is a function of the Machine it returns (tests/drivetest.py: recorded forms).
 

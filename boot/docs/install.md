@@ -72,7 +72,7 @@ Python callers: `mkcd.build_cd(out, build, ks, systems, work, installer=..., kic
   The extras lie in the install system and are scanned with it; what the word list matches in them
   without cause is in tests/scan_allow.txt (the register name JOYTEST in HWProbe, a path in AmiTCP's help).
 
-Size (release build of 2026-12-19 with the systems of the reference CD, CLAUDE.md D9: Workbench 3.1 from its six disks, the others from boot/release/stock-os39,
+Size (release build of 2026-12-19 with the systems of the reference CD: Workbench 3.1 from its six disks, the others from boot/release/stock-os39,
 stock-cwb-advsp and stock-cwb-os39, System.hdf each), in MB of 1,048,576 bytes:
 
 | Partition | MB |
@@ -201,7 +201,7 @@ systems with all of them booted.
 
 Install (amiga/installer.c, `make installer`; on the CD SYS:Install/Install, started from WBStartup) partitions hard drives and puts
 the systems of the CD on them, each with its own extras (called additions in the window, whose words are those of
-Commodore's HDSetup and HDToolBox: LANGUAGE.md LR-07). The window goes page by page; Proceed, Back, Help... and Abort Install are on each,
+Commodore's HDSetup and HDToolBox). The window goes page by page; Proceed, Back, Help... and Abort Install are on each,
 and nothing is written before Proceed With Install on the last one.
 
 - Install: "Install Workbench on one or more hard drives", or "Add Compatibility to a Workbench partition", one of the AmigaDOS volumes
@@ -289,7 +289,7 @@ and nothing is written before Proceed With Install on the last one.
   `(Size below <n> MB)`, before anything is written. With FORMAT: `Not formatted: <name or ID> (<reason>)`. A drive that cannot be used
   is refused in every form with its reason: `Not formatted: ID 2 (blocks of 1024 bytes, not 512)`.
 
-Times in qemu on the development host (2026-12-19; release build, the CD with four of the systems of CLAUDE.md D9 at SCSI ID 3, an empty 2 GB disk
+Times in qemu on the development host (2026-12-19; release build, the CD with four of the reference CD's systems at SCSI ID 3, an empty 2 GB disk
 at ID 0, all extras, twelve then, the default sizes; nothing beside it). The installer's window is ready 11 s after the Mac startup. From
 Proceed With Install to the result: all four systems on 120, 160, 300 and 300 MB 114 and 115 s (two runs; 122 s with the
 installer before this one). Each alone, with the installer before this one, one run each:
@@ -369,7 +369,7 @@ qemu, as test material, with the systems' own installers driven through the moni
 
 The reference CD is made of these three and of a Workbench 3.1 from its disks, all as any other volume image:
 
-    <venv>/python -I stockwb31.py --adfs <the six Workbench 3.1 ADFs> --out wb31.hdf
+    <venv>/python -I stockwb31.py --adfs <the six Workbench 3.1 ADFs> --wb31-pre <pre-install image>.hdf.gz --out wb31.hdf
     make RELEASE=1 cd CD_ARGS='--hdf wb31.hdf "Workbench 3.1" --hdf <stock-os39> "OS 3.9" --hdf <stock-cwb-advsp> "ClassicWB ADVSP" --hdf <stock-cwb-os39> "ClassicWB OS 3.9"'
 
 They are kept as System.hdf in boot/release/stock-cwb-advsp, stock-os39 and stock-cwb-os39 (not in the

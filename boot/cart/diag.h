@@ -128,15 +128,15 @@ enum dx_id {
 	 * among them), the sites in the set (programs' only), and
 	 * u32 aline_site(u32 pc, u32 on), supervisor mode: on 1 makes the write at pc a site, 0 puts it back; 1 done */
 	D_ALINE_N, D_ALINE_SITES, D_FN_ALINE,
-	/* move16.h: not 0 = no MOVE16 in the renderer's row copies and fills, rtg_shadow and Mac.card (analysis/gap-plan.md
-	 * G8: the A/B; HWProbe SPEED measures both); the cell is RTGINFO[16] ($00F7F140), which Mac.card reads too */
+	/* move16.h: not 0 = no MOVE16 in the renderer's row copies and fills, rtg_shadow and Mac.card
+	 * (for comparison: HWProbe SPEED measures both); the cell is RTGINFO[16] ($00F7F140), which Mac.card reads too */
 	D_MOVE16,
 	/* vbr.c: the program records' table (struct rc_tab below; 0: none), written by C:LoadRecords, cleared at every start */
 	D_RECORDS,
 	/* vecs.c: the c2p shortcut: u32 c2p_site(u32 pc, struct dx_c2p *t), supervisor mode */
 	D_FN_C2P,
-	/* vecs.c: the render's parts without the interrupts nested in it (VIA clocks, RP_* below; analysis/possibilities.md
-	 * CN4) and the laps that closed each; D_RND_LPARTS (1) only in a build that clocks the line loop's parts as well
+	/* vecs.c: the render's parts without the interrupts nested in it (VIA clocks, RP_* below)
+	 * and the laps that closed each; D_RND_LPARTS (1) only in a build that clocks the line loop's parts as well
 	 * (make RNDLAPS=1; each lap's own cost in the part it closes) */
 	D_RND_PART, D_RND_PARTN, D_RND_LPARTS,
 	/* scsi.c: the network console (development builds; docs/diagnostics.md "Network console"): u32[6], the switch (1 on,

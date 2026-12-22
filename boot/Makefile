@@ -4,7 +4,7 @@ LD      = m68k-elf-ld
 OBJCOPY = m68k-elf-objcopy
 # -fno-delete-null-pointer-checks: address 0 is memory here (vectors, page 0). Without it -O2 drops a null
 # test that follows a dereference and puts a trap (TRAP #7) on a path that reads through a null pointer
-# (-fisolate-erroneous-paths-dereference needs -fdelete-null-pointer-checks; analysis/pitfalls.md T2).
+# (-fisolate-erroneous-paths-dereference needs -fdelete-null-pointer-checks).
 # -Werror=sequence-point: a variable changed and read in one expression without a sequence point (C11 6.5p2: undefined)
 # fails the build; -Wall only warned of P7's "m[3 + i] = id[i++]" (cart/vecs.c ires_check), which dropped the ')'
 CFLAGS  = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks \

@@ -128,7 +128,7 @@ table", at address 0 as on a 68000.
   for more than 8 RTG pages at once (rtg_shadow), and while bit 0 of the diagnostic cell "flush all" (diag.h
   D_FLUSH_ALL) is set: HWProbe SPEED sets it to measure both ways in one start. With 24-bit user tables
   mmu_enable sets bit 1 of that cell.
-- Modified pages, one owner for the M bits (cart/chip.c mb_take; analysis/possibilities.md CN8): the 68040 sets M
+- Modified pages, one owner for the M bits (cart/chip.c mb_take): the 68040 sets M
   in a page descriptor at the first write through the page, and a user that cleared M itself took it from every
   other user of the page. Each user (vecs.h MBU_*: the renderer, the diagnostic table's collector, rtg_shadow, the
   copper list reuse, the idle frames' sprite pages, the save states; ids 6-7 free) has a bitmap over the collector's regions, kept as a byte per page with a bit per user, in exec memory
@@ -206,9 +206,9 @@ table", at address 0 as on a 68000.
   Position", hard_3: "PAL has 312 lines normally") gives the short field; its VPOSR entry "PAL line counts (313)"
   (hard_7). MAME 0.289 settles nothing here: it toggles LOF with LACE only (amiga_v.cpp 498-500) and raises VERTB
   once per 625 rows of 908 pixels at 28.375 MHz (amiga.h 489, 504-505; amiga_m.cpp 234-239), 312.5 lines a field.
-  VPOSW's LOF is not taken (a program that clears it gets no short fields; none known). The fetched documents:
-  ~/.claude/resources/amiga.serveftp.net (390544 specification) and ~/.claude/resources/raw.githubusercontent.com
-  (A1200FuncSpec.txt, also in resources/tools/amiga/Minimig-AGA_MiSTer/doc/amiga/aga; from
+  VPOSW's LOF is not taken (a program that clears it gets no short fields; none known). The documents: from
+  amiga.serveftp.net the 390544 specification, from github.com/MiSTer-devel/Minimig-AGA_MiSTer the A1200 one
+  (doc/amiga/aga/A1200FuncSpec.txt; from
   github.com/nonarkitten/amiga_replacement_project Commodore's AA chip set specification of 06/07/91, 31 scanned pages, a
   preliminary Alice (8374) specification of March 13, 1991 without a part number, 35 scanned pages, and Lisa 391227 of
   08/15/91: marked confidential, cited by page of the file and not kept in this repository). The Alice specification
@@ -231,7 +231,7 @@ table", at address 0 as on a 68000.
     2, Lemmings, Xenon 2; 2026-12-21) only Battle Squadron changes a colour inside the window in a way that shows.
   The beam's place comes from the copper's cycles beside the bitplane fetches (cop_at, cop_ix), measured in WinUAE 6.1.0;
   bench/sprtest phase 5 checks it. All other registers have one value a line.
-- What eight AGA games needed (2026-12-21; analysis/whdload-rounds.md, games 28-35; each in cart/vecs.c or cart/sprite.c
+- What eight AGA games needed (2026-12-21; each in cart/vecs.c or cart/sprite.c
   at the comment that names the game):
   - A line's bitplane fetch loads the shifters on the grid of its fetch width (64 pixels with FMODE 3, from colour clock
     $18), not at DDFSTRT: a start off the grid shows the pixels at the next place of the scroll value (Banshee's 256
@@ -331,8 +331,8 @@ table", at address 0 as on a 68000.
   gone through at once, as before). The program's first read of CLXDAT after the render (the custom page traps every
   read; an access that covers $DFF00E or $DFF00F) works out their collisions and adds them to the cell, as does a
   save state before it saves the cells; a frame whose CLXDAT nobody reads before the next render does not pay for
-  them. A lores frame with the pointer paid 697 us for its 16 lines in qemu (hires 1040, super-hires 1714;
-  analysis/possibilities.md CN4). The suite's tests sprites and shres read CLXDAT with CLXCON 0 (kept lines) and
+  them. A lores frame with the pointer paid 697 us for its 16 lines in qemu (hires 1040, super-hires 1714).
+  The suite's tests sprites and shres read CLXDAT with CLXCON 0 (kept lines) and
   with planes enabled (gone through).
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when its sprites changed, or one of its plane rows
@@ -664,7 +664,7 @@ the program's stack) instead of the write trap's access fault (format 7, 60 byte
 
 ### c2p shortcut
 
-A program's chunky-to-planar routine can be made a site of its own (analysis/gap-plan.md G11; cart/vecs.c
+A program's chunky-to-planar routine can be made a site of its own (cart/vecs.c
 c2p_site, c2p_call, c2p_at; diag.h struct dx_c2p): its first word becomes the A-line word $A800 (bit 11 of the
 Line-A forms above), so a call of the routine lands in the extension instead of converting.
 
@@ -838,7 +838,7 @@ until no enabled flag is left; the Kickstart's own reads go through the read-cle
 the custom page gives VPOSR/VHPOSR as the beam stands at that moment (WHDLoad's kernel waits for display
 lines with interrupts masked, when no VIA1 tick moves the counter), and the copper's writes to INTREQ up
 to that line take effect (WHDLoad restores the display through a copper list ending in MOVE $8004,INTREQ
-and waits for that bit). On the cartridge's own table too (analysis/gap-plan.md G9): there the cells
+and waits for that bit). On the cartridge's own table too: there the cells
 moved only in the VIA1 tick, 4 lines at a time, so a program that waits for one exact line (a game booted
 from a floppy image, which leaves VBR alone) saw a quarter of the lines, the same quarter in every frame:
 HWProbe SPEED's "Line wait on the extension's table, lines skipped" went from 234 to 1 line per frame
@@ -876,7 +876,7 @@ other than WHDLoad that set VBR 0 themselves and keep code or their supervisor s
 
 ### Save states
 
-Under WHDLoad (cart/sav.c; analysis/possibilities.md CN7): a save state of the installed program in a RAM slot, while
+Under WHDLoad (cart/sav.c): a save state of the installed program in a RAM slot, while
 the takeover lasts, and the state loaded back, also into the next run of the same program; and in one of four files on
 the Mac's boot disk, from which it loads after a reboot too.
 

@@ -1,5 +1,5 @@
-/* The write sites of a Kickstart image that cart/vecs.c patch_plain and ks_aline rewrite (analysis/gap-plan.md G4,
- * G5b), found by rules in the image itself: what tests/kssites.py takes from its tables of three images, which were
+/* The write sites of a Kickstart image that cart/vecs.c patch_plain and ks_aline rewrite,
+ * found by rules in the image itself: what tests/kssites.py takes from its tables of three images, which were
  * read by hand, comes from the code here, for any image. Plain C, static functions only: the Kickstart file module
  * (kickfile.c) and the host test (tests/kickfile_test.c, tests/kickfile_test.py) include it.
  *

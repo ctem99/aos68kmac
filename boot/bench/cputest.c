@@ -10,7 +10,7 @@
  *  4. A level-4 handler written at $70(VBR): an AUD3 interrupt (INTREQ bit 10 set by the program,
  *     INTENA AUD3 on) reaches it as an autovector, at IPL 4.
  *  5. An A-line handler written at $28(VBR): an A-line word that is no Line-A site of the extension
- *     (cart/cart.S aline_hook, analysis/gap-plan.md G5a) reaches it, the frame's PC at the word; the
+ *     (cart/cart.S aline_hook) reaches it, the frame's PC at the word; the
  *     slot of the private table keeps the cartridge's value.
  *  6. A Line-F word that no 68040 knows ($FE3F, how programs look for a 68080), with a tc_TrapCode of its own: the handler
  *     is entered once, the program goes on. 68040.library passes such a word on to the handler that it saved from the

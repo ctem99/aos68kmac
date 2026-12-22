@@ -2,7 +2,7 @@
 """models.py: the boot image on every 68k Mac ROM and emulator combination that starts.
 
 usage: python3 -I tests/models.py [--emu qemu,mame] [--only NAME,..] [-j N] [--no-profile]
-                                  [--sys DISK] [--hdf HDF] [--db] [--list] [--no-build] [--report]
+                                  [--sys DISK] [--hdf HDF] [--db DIR] [--list] [--no-build] [--report]
   --emu       emulators to run (default: all that are installed)
   --only      run names (see --list) or substrings of them
   -j N        emulator runs at the same time (default 3; every window visible)
@@ -11,8 +11,8 @@ usage: python3 -I tests/models.py [--emu qemu,mame] [--only NAME,..] [-j N] [--n
               loader hands control back to the ROM (env SYS_DISK)
   --hdf HDF   AmigaOS volume image (Workbench 3.1 + Picasso96 2.0) for machines that reach Kickstart
               (env TEST_HDF); copied, never modified
-  --db        the Mac profiles written into analysis/machines-db/<model>_<emulator>.txt, marked as
-              emulated data
+  --db DIR    the Mac profiles written into DIR/<model>_<emulator>.txt, marked as emulated data; those of an
+              earlier --db there are replaced
 Output: out/models/<run>/ (marks.txt, shots, Mac profile.txt, result.json), out/models/summary.md (the
 table), out/models/sheet.png (one screen per run, labelled with the run name).
 
@@ -26,7 +26,6 @@ import argparse, json, os, re, shutil, struct, subprocess, sys, threading, time,
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
-ROOT = os.path.dirname(BOOT)
 sys.path.insert(0, HERE)
 sys.path.insert(0, BOOT)
 import qemu as Q
@@ -34,7 +33,6 @@ import reports as R
 
 OUT = os.path.join(BOOT, 'out', 'models')
 IMG = os.path.join(BOOT, 'out', 'HD00_512.hda')
-DB = os.path.join(ROOT, 'analysis', 'machines-db')
 ROMDIR = os.environ.get('MAC_ROMS', '/Volumes/osport/resources/dumps/oldworldmac')
 MAME = os.environ.get('MAME') or shutil.which('mame') or 'mame'
 MAME_ROMPATH = os.environ.get('MAME_ROMPATH', '/Volumes/osport/resources/dumps/mame-macintosh/roms_nm')
@@ -454,7 +452,7 @@ def main():
     ap.add_argument('--no-profile', dest='profile', action='store_false')
     ap.add_argument('--sys', default=os.environ.get('SYS_DISK', ''))
     ap.add_argument('--hdf', default=os.environ.get('TEST_HDF', ''))
-    ap.add_argument('--db', action='store_true')
+    ap.add_argument('--db', metavar='DIR')
     ap.add_argument('--list', action='store_true')
     ap.add_argument('--no-build', dest='build', action='store_false')
     ap.add_argument('--report', action='store_true')
@@ -521,11 +519,11 @@ def report(args, runs, results):
         items.append(('%s: %s' % (r['run'][5:] if r['run'].startswith('mame-') else r['run'], r['far']), img))
     sheet(os.path.join(OUT, 'sheet.png'), items)
     if args.db:
-        # analysis/machines-db/<model>_<emulator>.txt: MAME's name of the set, or the machine the profile
+        # <DIR>/<model>_<emulator>.txt: MAME's name of the set, or the machine the profile
         # names and the ROM for qemu; the files of an earlier --db are replaced
-        os.makedirs(DB, exist_ok=True)
-        for f in os.listdir(DB):
-            if re.search(r'_(mame|qemu-[0-9A-F]{8})\.txt$', f): os.remove(os.path.join(DB, f))
+        os.makedirs(args.db, exist_ok=True)
+        for f in os.listdir(args.db):
+            if re.search(r'_(mame|qemu-[0-9A-F]{8})\.txt$', f): os.remove(os.path.join(args.db, f))
         sets = [r['model'] for r in results if r['emulator'].startswith('MAME')]
         out = subprocess.run([MAME, '-listfull'] + sets, capture_output=True, text=True).stdout if sets else ''
         full = dict(re.findall(r'^(\S+)\s+"(.*)"$', out, re.M))
@@ -538,7 +536,7 @@ def report(args, runs, results):
                 m = re.search(r'^Machine: (.*?)( \(Gestalt|$)', text, re.M)
                 name, emu = (m.group(1) if m else r['model']), 'qemu-' + r['rom']
             slug = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')
-            with open(os.path.join(DB, '%s_%s.txt' % (slug, emu)), 'w') as o:
+            with open(os.path.join(args.db, '%s_%s.txt' % (slug, emu)), 'w') as o:
                 o.write('Emulated data: %s%s, not a real machine. Collected by boot/tests/models.py (Mac profile of\n'
                         'the loader, boot/docs/diagnostics.md "Machine reports"); the emulator\'s model can differ from the machine.\n\n'
                         % (r['emulator'], ', ROM ' + r['rom'] if r['rom'] else ''))
