@@ -247,7 +247,7 @@ $(O)/ak_mod.o: cd32/akiko.c $(O)/ak_mod.o.cmd | $(O)
 $(O)/akiko.mod: $(O)/ak_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
 	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/akiko.elf $(O)/ak_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) $(O)/akiko.elf
-	$(PY) p96/elf2hunk.py $(O)/akiko.elf $@ > /dev/null
+	$(PY) p96/elf2hunk.py --bss $(O)/akiko.elf $@ > /dev/null
 
 # qemu -kernel bench ELF of the same cartridge (no Mac ROM boot; bootinfo path); no payload, so the ROM data that
 # mkimage.py puts in the payload's cartridge are linked in (mkimage.py --romdata, cart/link_kernel.ld ks_data)

@@ -117,6 +117,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   akiko      rom: the chip set CD32 (cd32/akiko.c) with an ISO 9660 disc: bench/akitest under AmigaOS and with it off:
              registers, chunky to planar against a reference, NVRAM over a restart, rings, 40 sectors, INT2; a save
              state; absent with AGA but for a program with the record Chip Set=CD32
+  cdda       rom: a disc's audio tracks (cd32/cdda.h) mixed into the Mac's sound beside Paula's tone, through cd.device
+             (bench/cdtest PLAY) and Akiko (bench/akitest PLAY), in the WAV: pitch, level, position, pause, end; the
+             drive's own play (setting CD Audio); a save state and an eject during a play
   netlog     bench: the network console through a DaynaPORT (scsi-daynaport, -netdev dgram) to boot/netlog.py
              while bench/fstest LINES reads a CD in 64 KB pieces with a line after each: the text received
              equals the console, no frame missing, nothing lost, the bus found held during the reads, the
@@ -288,7 +291,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              tests/ref/whdload_* (title bar included), Return starts the game (takeover, chip set display); Turrican 2
              runs into play by fire on the joystick layer; F10 back to the Workbench
 """
-import argparse, collections, hashlib, importlib.util, json, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, collections, hashlib, importlib.util, json, math, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, statistics, struct, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -6949,6 +6952,220 @@ def make_cd(args, d, autorun=None, system=None, second=None, more=()):
     return cd
 
 
+CDDA_STAIR = [1000 + 100 * k for k in range(9)]         # Hz, left channel of the test disc's track 2, a second each
+
+
+def cdda_disc(d):
+    """a disc of three tracks as a cue sheet with an ISO and two WAV files, and its list for the drive (tests/cue.py):
+    track 2 (9 s after 2 s that are in no file) a sine of CDDA_STAIR on the left, 3000 Hz on the right; track 3 (after 2 s of
+    silence in its file) 4 s of 2500 Hz; amplitude 16000. -> (ISO, list)"""
+    tree = os.path.join(d, 'tree')
+    os.makedirs(tree, exist_ok=True)
+    with open(os.path.join(tree, 'random.bin'), 'wb') as f: f.write(random.Random(32).randbytes(1 << 20))
+    iso, cue, lst = (os.path.join(d, 'music.' + x) for x in ('iso', 'cue', 'txt'))
+    sh(['hdiutil', 'makehybrid', '-quiet', '-ov', '-iso', '-joliet', '-iso-volume-name', 'MUSIC', '-joliet-volume-name', 'Music', '-o', iso, tree])
+
+    def wav(name, secs):
+        """secs: (Hz left, Hz right) of each second, 0 silence"""
+        pcm, a, b = [], 0.0, 0.0
+        for l, r in secs:
+            for _ in range(44100):
+                a += l / 44100; b += r / 44100
+                pcm += (round(16000 * math.sin(2 * math.pi * a)) if l else 0, round(16000 * math.sin(2 * math.pi * b)) if r else 0)
+        raw = struct.pack('<%dh' % len(pcm), *pcm)
+        note = b'LIST' + struct.pack('<I', 5) + b'INFOx\0'                # a chunk of odd length before the samples
+        with open(os.path.join(d, name), 'wb') as f:
+            f.write(b'RIFF' + struct.pack('<I', 36 + len(note) + len(raw)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 2, 44100, 176400, 4, 16)
+                    + note + b'data' + struct.pack('<I', len(raw)) + raw)
+    wav('track 2.wav', [(f, 3000) for f in CDDA_STAIR])
+    wav('track 3.wav', [(0, 0)] * 2 + [(2500, 2500)] * 4)
+    with open(cue, 'w') as f:
+        f.write('FILE "music.iso" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\nFILE "track 2.wav" WAVE\n  TRACK 02 AUDIO\n    PREGAP 00:02:00\n'
+                '    INDEX 01 00:00:00\nFILE "track 3.wav" WAVE\n  TRACK 03 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n')
+    sh(PY + [os.path.join(HERE, 'cue.py'), cue, lst])
+    return iso, lst
+
+
+def cdda_heard(path):
+    """what a WAV holds of cdda_disc's tones: per 20 ms the left amplitudes of CDDA_STAIR, of 2500 Hz and of Paula's 554.2 Hz,
+    and the right one of 3000 Hz -> (rate, samples left, [(second, stair or None, its amplitude, 2500 Hz, Paula, 3000 Hz)])"""
+    rate, x, y = wav_left(path)
+    n, out = rate // 50, []
+    tab = {f: ([math.cos(2 * math.pi * f * i / rate) for i in range(n)], [math.sin(2 * math.pi * f * i / rate) for i in range(n)])
+           for f in CDDA_STAIR + [2500, 554.22, 3000]}
+
+    def amp(z, f): return 2 / n * math.hypot(math.sumprod(z, tab[f][0]), math.sumprod(z, tab[f][1]))
+    for i in range(0, min(len(x), len(y)) - n, n):
+        z, r = x[i:i + n], y[i:i + n]
+        if max(z) - min(z) < 100 and max(r) - min(r) < 100: out.append((i / rate, None, 0, 0, 0, 0)); continue
+        a, k = max((amp(z, f), k) for k, f in enumerate(CDDA_STAIR))
+        right = amp(r, 3000)
+        # a stair only beside the track's right channel: the Mac's startup sound is none
+        out.append((i / rate, k if a > 500 and right > 500 else None, a, amp(z, 2500), amp(z, 554.22), right))
+    return rate, x, out
+
+
+def cdda_pitch(rate, x, f, at):
+    """the frequency near f in the 0.4 s from second at on: by the phase of its first and its second half"""
+    n = rate // 5
+    ph = []
+    for h in (0, 1):
+        i0 = int(at * rate) + h * n
+        z = x[i0:i0 + n]
+        ph.append(math.atan2(-sum(v * math.sin(2 * math.pi * f * (i0 + i) / rate) for i, v in enumerate(z)),
+                             sum(v * math.cos(2 * math.pi * f * (i0 + i) / rate) for i, v in enumerate(z))))
+    dp = (ph[1] - ph[0] + math.pi) % (2 * math.pi) - math.pi
+    return f + dp / (2 * math.pi * n / rate)
+
+
+def t_cdda(args, d):
+    """A disc's audio tracks (cd32/cdda.h, cart/devices/audio.c; docs/cartridge.md "Chip set CD32") from the Mac ROM: a CD-ROM drive
+    with a data and two audio tracks (cdda_disc, tests/qemu-scsi-cd-audio.patch), the chip set CD32, qemu's WAV output. bench/cdtest PLAY
+    through cd.device, bench/akitest PLAY through Akiko with AmigaOS off. CD Audio Automatic: the track's steps heard one after the
+    other at their pitch (0.1 %), a second each, the right channel's tone on the right only, beside a tone of Paula's as loud as one of its voices;
+    where Paula's tone begins the sound is at the position the program is told (3 sectors); silence and the same position during a
+    pause; CD_ATTENUATE's half level and the way back; the end after the whole track, told to the program; an aborted play silent.
+    CD-ROM Drive with a drive that plays: PLAY AUDIO, PAUSE/RESUME and no READ CD in qemu's trace, the positions the drive's, nothing of
+    the track in the WAV. CD-ROM Drive with one that refuses: heard all the same; a save state loaded during a play goes on from its
+    position; the disc taken out: the play ends with an error"""
+    iso, lst = cdda_disc(d)
+    with open(lst) as f: start = [int(l.split()[0]) for l in f]
+    img = os.path.join(d, 'boot.hda')
+    clone(boot_img(), img)
+
+    def boot(name, drive, plays, lines):
+        words = dict(CFG_AUTO)
+        words[48] = AUTO_ALL & ~1                       # autocfg.h AUTO_CHIPSET
+        words[14] = 0x40000                             # bootcfg.h CFG_CD32
+        if drive: words[14] |= 0x100000; words[48] &= ~0x80000          # CFG_CDDRV, AUTO_CDAUDIO
+        settings_block(img, words, CFG_VERSION)
+        hdf = prep_hdf(args, d, [(os.path.join(OUT, 'cdtest'), 'c/cdtest')] + [(os.path.join(OUT, 'akitest'), 'c/' + n) for n in ('akitest', 'WHDLoad')], lines)
+        sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
+        sh(PY + [os.path.join(BOOT, 'cd32', 'install.py'), hdf])
+        cd = cdrom(3, iso)
+        cd[1] += ',audio-tracks=' + lst + (',audio-play=on' if plays else '')
+        wav, trace = os.path.join(d, name + '.wav'), os.path.join(d, name + '.trace')
+        for f in (wav, trace):
+            if os.path.exists(f): os.remove(f)
+        # guest time by instructions: no gaps in the WAV on a busy host
+        q = Q.Qemu(name, d, scsi(0, img, snapshot=False) + scsi(1, hdf) + cd + ['-trace', 'scsi_req_parsed', '-D', trace]
+                   + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []), audio_wav=wav)
+        return q, wav, trace
+
+    def line(q, rx, secs=300, at=0):
+        m = q.wait_log(rx, secs, start=at)
+        check(m, 'Not reached: %s (%s)' % (rx[:60], ' / '.join(re.findall(r'\[(?:cdtest|akitest)\][^\n]*', q.log())[-3:]) or 'no line'))
+        return m
+
+    def cd_places(log):
+        return {m[0]: (int(m[1], 16) - start[0], int(m[2], 16), int(m[3], 16), int(m[4], 16)) for m in
+                re.findall(r'\[cdtest\] ([a-z3 ]+) err 00 at (\w{8}) rel (\w{8}) track (\w\w) status (\w{4})', log)}
+
+    def ak_places(log):
+        """[(what, sector of track 2, track)] of akitest's position replies"""
+        out = []
+        for what, v in re.findall(r'\[akitest\] off play: (tone|paused|still paused|at)((?: \w{8}){4}) ok', log):
+            b = bytes.fromhex(v.replace(' ', ''))
+            n = [(c >> 4) * 10 + (c & 15) for c in b]
+            out.append((what, (n[10] * 60 + n[11]) * 75 + n[12] - 150 - start[0], n[4]))
+        return out
+
+    def track(heard, what, secs, tone_at):
+        """a play of track 2 in the WAV: its steps, their length, the place at Paula's onset"""
+        steps = [(t, k) for t, k, a, _, _, _ in heard if k is not None]
+        check(steps, 'Not heard: %s' % what)
+        got = sorted({k for _, k in steps})
+        n = [sum(1 for _, k in steps if k == g) / 50 for g in got]
+        check(got == list(range(secs)) and all(abs(v - 1) <= 0.05 for v in n) and [k for _, k in steps] == sorted(k for _, k in steps),
+              'Not as recorded: the steps of %s %s, seconds of each %s' % (what, got, n))
+        on = next((t for t, _, _, _, p, _ in heard if p > 3000 and t > steps[0][0]), None)
+        check(on is not None, "Not heard: Paula's tone beside %s" % what)
+        k = next(k for t, k in steps if t >= on)
+        at = 75 * (k + on - min(t for t, j in steps if j == k))
+        check(abs(at - tone_at) <= 3, 'Not the position told: %s at sector %.1f, told %d' % (what, at, tone_at))
+        return steps, on, at
+
+    res = []
+    q, wav, trace = boot('mixed', False, False, ['cdtest PLAY', 'akitest PLAY'])
+    with q:
+        line(q, r'\[akitest\] os end 00000000', 400)
+        time.sleep(1)
+        no_bad(q)
+        log = q.log()
+    p, a = cd_places(log), ak_places(log)
+    check(re.findall(r'play ended err (\w\w)', log) == ['00', 'fe'], 'Not as expected: how the plays ended, %s' % re.findall(r'play ended err (\w\w)', log))
+    check(all(p[n][0] == p[n][1] and p[n][2] == 2 for n in ('tone', 'paused', 'louder')) and p['track 3'][2] == 3, 'Not the place in the track: %s' % p)
+    check(p['paused'][0] == p['still paused'][0] and p['paused'][3] != p['tone'][3], 'Not held: the position in a pause, %s' % p)
+    check('[cdtest] CD_ATTENUATE err 00' in log and '[cdtest] CD_ATTENUATE at 7fff' in log, 'Not set: CD_ATTENUATE')
+    rate, x, heard = cdda_heard(wav)
+    # cd.device's play and Akiko's: track 3 lies between them
+    mid = [t for t, _, _, b, _, _ in heard if b > 3000]
+    check(mid and 0.9 <= len(mid) / 50 <= 1.5, 'Not as long as played: track 3, %.2f s' % (len(mid) / 50))
+    one, two = [h for h in heard if h[0] < mid[0]], [h for h in heard if h[0] > mid[-1]]
+    ak = dict((w, v) for w, v, _ in a)
+    for what, h, secs, told, paused in (('the track by cd.device', one, 9, p['tone'][0], p['paused'][0]), ('the track by Akiko', two, 8, ak['tone'], ak['paused'])):
+        steps, on, at = track(h, what, secs, told)
+        first = min(t for t, k in steps if k == 0)
+        f = cdda_pitch(rate, x, CDDA_STAIR[0], first + 0.3)
+        check(abs(f - CDDA_STAIR[0]) <= 1, 'Not at its pitch: %s, %.2f Hz' % (what, f))
+        alone = statistics.median(v for t, k, v, _, _, _ in h if k == 0)
+        both = statistics.median(v for _, _, _, _, v, _ in h if v > 3000)
+        check(abs(alone / both - 16000 / 16256) <= 0.05, "Not as loud as Paula's voice: %s %.0f, Paula %.0f" % (what, alone, both))
+        gap = max(b - c for (c, _), (b, _) in zip(steps, steps[1:]))
+        check(0.9 <= gap <= 1.15, 'Not silent for the pause: %s, %.2f s' % (what, gap))
+        res.append('%s %.2f Hz, sector %.1f told %d, level %.3f of a Paula voice' % (what, f, at, told, alone / both))
+    v = [round(m / statistics.median(a for _, k, a, _, _, _ in one if k == 0), 2) for _, k, m, _, _, _ in one if k is not None]
+    low = [i for i, r in enumerate(v) if abs(r - 0.5) <= 0.03]
+    check(0.9 <= len(low) / 50 <= 1.3 and all(r >= 0.95 for r in v[low[-1] + 60:-2]) and all(b >= c - 0.03 for c, b in zip(v[low[-1]:-2], v[low[-1] + 1:-1])),
+          'Not as set by CD_ATTENUATE: half the level for %.2f s, then %s' % (len(low) / 50, v[low[-1]:low[-1] + 60:6] if low else v[::25]))
+    check(max(h[5] for h in heard if h[1] is not None) > 14000 * 0.45 and ak['paused'] == ak['still paused'], 'Not held or not on the right: Akiko %s' % ak)
+
+    q, wav, trace = boot('drive', True, True, ['cdtest PLAY', 'akitest PLAY'])
+    with q:
+        line(q, r'\[akitest\] os end 00000000', 400)
+        time.sleep(1)
+        no_bad(q)
+        log = q.log()
+    with open(trace) as f: ops = [int(x) for x in re.findall(r'scsi_req_parsed target 3 lun 0 tag \d+ command (\d+)', f.read())]
+    p, a = cd_places(log), dict((w, v) for w, v, _ in ak_places(log))
+    check({0x47, 0x4B, 0x4E} <= set(ops) and 0xA5 in ops and 0xBE not in ops, 'Not the drive asked: commands %s' % sorted(set(ops)))
+    check(re.findall(r'play ended err (\w\w)', log) == ['00', 'fe'], 'Not as expected: how the drive\'s plays ended, %s' % re.findall(r'play ended err (\w\w)', log))
+    for what, w in (('cd.device', {k: v[0] for k, v in p.items()}), ('Akiko', a)):
+        check(abs(w['tone'] - 113) <= 12 and abs(w['paused'] - 188) <= 15 and w['paused'] == w['still paused'], 'Not the drive\'s position: %s %s' % (what, w))
+    check(not [h for h in cdda_heard(wav)[2] if h[1] is not None], 'Heard in the Mac\'s sound: a track the drive plays')
+    res.append('the drive\'s own play by PLAY AUDIO, silent here')
+
+    q, wav, trace = boot('other', True, False, ['WHDLoad PLAY', 'cdtest END'])
+    with q:
+        line(q, r'\[akitest\] off play: at')
+        q.sendkey('ctrl-meta_l-s')
+        check(q.wait_log(r'\[sav\] saved 1: ', 60), 'Not saved: the save key during a play')
+        at = len(q.log())
+        for _ in range(3): at = line(q, r'\[akitest\] off play: at[^\n]*\n', 60, at).end()
+        q.sendkey('ctrl-meta_l-l')
+        m = q.wait_log(r'\[sav\] loaded 1: ', 60)
+        check(m, 'Not loaded: the load key during a play')
+        line(q, r'\[akitest\] off play: ended 00000001 ok', 60, m.end())
+        line(q, r'\[cdtest\] playing')
+        at = len(q.log())
+        time.sleep(1)
+        q.mon.cmd('eject -f cd3')
+        e = line(q, r'\[cdtest\] play ended err (\w\w)', 60, at)
+        time.sleep(1)
+        no_bad(q)
+        log = q.log()
+    check(e.group(1) not in ('00', 'fe'), 'Not an error: a play whose disc is taken out ended with %s' % e.group(1))
+    cut = log.index('[sav] loaded 1')
+    old, new = [v for w, v, _ in ak_places(log[:cut])], [v for w, v, _ in ak_places(log[cut:])]
+    check(new and new[0] < old[-1] and new == sorted(new), 'Not from the state\'s position: %s after %s' % (new, old[-3:]))
+    seq = [k for _, k, _, _, _, _ in cdda_heard(wav)[2] if k is not None]
+    back = [i for i in range(1, len(seq)) if seq[i] < seq[i - 1]]
+    check(back and seq[back[0] - 1] - seq[back[0]] >= 1 and 7 in seq, 'Not heard: the track after the state was loaded, steps %s' % seq[::25])
+    res.append('heard with a drive that refuses, from the state\'s sector %d after %d; the disc out: error %s' % (new[0], old[-1], e.group(1)))
+    os.remove(img)
+    return '; '.join(res)
+
+
 def cdrom(i, path):
     return ['-device', 'scsi-cd,scsi-id=%d,drive=cd%d' % (i, i), '-drive',
             'if=none,id=cd%d,file=%s,media=cdrom,readonly=on' % (i, path)]
@@ -9280,7 +9497,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('seriallink', 'rom', t_seriallink), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('gui', 'rom', t_gui), ('media', 'rom', t_media), ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui), ('cdformat', 'rom', t_cdformat), ('extras', 'bench', t_extras),
-         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('toolbox', 'bench', t_toolbox), ('cdchange', 'bench', t_cdchange), ('akiko', 'rom', t_akiko), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
+         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('toolbox', 'bench', t_toolbox), ('cdchange', 'bench', t_cdchange), ('cdda', 'rom', t_cdda), ('akiko', 'rom', t_akiko), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
          ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('regs', 'bench', t_regs), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),

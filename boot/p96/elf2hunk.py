@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""elf2hunk.py in.elf out: m68k ELF linked at 0 with --emit-relocs -> AmigaOS hunk executable.
+"""elf2hunk.py [--bss] in.elf out: m68k ELF linked at 0 with --emit-relocs -> AmigaOS hunk executable.
 One HUNK_CODE (the .text output section, bss already zero-filled inside it by the linker script),
 HUNK_RELOC32 for every R_68K_32, HUNK_END. PC-relative relocations need nothing; any other
-absolute relocation is an error. Hunk layout: dos/doshunks.h (HUNK_HEADER $3F3, HUNK_CODE $3E9,
+absolute relocation is an error. --bss: the zeros at the end are left out of the code and stay in the
+hunk's size in the header, which the loader allocates cleared (cart/bootmenu/bm_stub.c load). Hunk layout: dos/doshunks.h (HUNK_HEADER $3F3, HUNK_CODE $3E9,
 HUNK_RELOC32 $3EC, HUNK_END $3F2)."""
 import struct, sys
 
@@ -10,7 +11,8 @@ R_68K_32 = 1
 PCREL = {4, 5, 6}            # R_68K_PC32, PC16, PC8
 
 def main():
-    src, dst = sys.argv[1], sys.argv[2]
+    bss = sys.argv[1] == '--bss'
+    src, dst = sys.argv[1 + bss:]
     e = open(src, 'rb').read()
     assert e[:6] == b'\x7fELF\x01\x02', 'not a big-endian ELF32'
     shoff, = struct.unpack_from('>I', e, 32)
@@ -32,8 +34,11 @@ def main():
                 if t == R_68K_32: relocs.append(r_off)
                 elif t not in PCREL and t != 0: sys.exit('unsupported relocation type %d at %#x' % (t, r_off))
     relocs.sort()
-    n = len(code) // 4
-    out = struct.pack('>6I', 0x3F3, 0, 1, 0, 0, n) + struct.pack('>2I', 0x3E9, n) + bytes(code)
+    size = n = len(code) // 4
+    if bss:
+        n = max(-(-len(code.rstrip(b'\0')) // 4), relocs[-1] // 4 + 1 if relocs else 1)
+        del code[4 * n:]
+    out = struct.pack('>6I', 0x3F3, 0, 1, 0, 0, size) + struct.pack('>2I', 0x3E9, n) + bytes(code)
     if relocs:
         out += struct.pack('>3I', 0x3EC, len(relocs), 0) + b''.join(struct.pack('>I', r) for r in relocs) + struct.pack('>I', 0)
     out += struct.pack('>I', 0x3F2)

@@ -1,0 +1,363 @@
+qemu 11.1.2 (hw/scsi/scsi-disk.c, applied after qemu-bluescsi-toolbox.patch): audio tracks on scsi-cd, for the
+tests of the disc's music (tests/run.py test cdda). Two properties, both off by default, and without them the
+device behaves as before:
+  audio-tracks=<file>  a text file with one line "<start> <first> <end> <offset> <file>" per audio track: its
+                       address in the TOC (INDEX 01), the sectors stored in the file from the byte offset on
+                       (2352 bytes each; first < start when the pregap is stored). tests/cue.py makes it from a
+                       cue sheet. Track 1 is the data track, the drive's medium.
+  audio-play=on        PLAY AUDIO(10), (12) and MSF, PAUSE/RESUME run a position by the virtual clock, without
+                       sound; off: refused with ILLEGAL REQUEST 00/00, as a BlueSCSI without audio output does.
+Answered then: READ TOC format 0 with all tracks and the lead-out, READ CD ($BE) of CD-DA sectors (type 1, 2352
+bytes) and of data sectors (2048), READ SUB-CHANNEL with the position, PLAY AUDIO, PAUSE/RESUME, STOP PLAY.
+Statuses and sense codes are those of BlueSCSI-v2 v2026.08.17, src/BlueSCSI_cdrom.cpp (doPlayAudio,
+doPauseResumeAudio, doReadCD, doReadSubchannel, doReadTOC): 64/00 for a sector of the other kind, 21/00 past the
+end, 2C/00 for a pause without a play; a READ CD ends a play. A READ CD is at most 65536 bytes (qemu's limit
+for an emulated command). Apply with patch -p1.
+
+diff -ru a/hw/scsi/scsi-disk.c b/hw/scsi/scsi-disk.c
+--- a/hw/scsi/scsi-disk.c
++++ b/hw/scsi/scsi-disk.c
+@@ -121,6 +121,12 @@
+     char *toolbox_image;        /* scsi-cd: the image of the CD folder in the drive (NULL: the eject order's first) */
+     bool toolbox_reinsert;      /* scsi-cd: open after $D8, closed by the next TEST UNIT READY */
+     bool toolbox_ua;            /* scsi-cd: closed since: UNIT ATTENTION 28 for the next command */
++    char *audio_tracks;         /* scsi-cd: the list of the disc's audio tracks (NULL: a data disc) */
++    bool audio_play;            /* scsi-cd: PLAY AUDIO and what belongs to it are served, by the clock, without sound */
++    GArray *audio;              /* CDAudioTrack */
++    uint8_t audio_state;        /* SUB-CHANNEL status: 0x11 plays, 0x12 paused, 0x13 done (told once), 0x15 none */
++    uint32_t audio_from, audio_to;      /* sectors of the play */
++    int64_t audio_t0;           /* virtual clock at audio_from */
+     bool tray_open;
+     bool tray_locked;
+     /*
+@@ -1690,8 +1696,265 @@
+         return false;
+     }
+     return true;
++}
++
++/*
++ * Audio tracks of a scsi-cd: "audio-tracks" names a text file with one line per audio track,
++ *   <start> <first> <end> <offset> <file>
++ * start: the track's address in the TOC (INDEX 01); first, end: the sectors stored in the file, from the byte
++ * offset on, 2352 bytes each (first < start when the pregap is stored). Addresses are logical blocks. The data
++ * track before them is the drive's medium. The answers are the BlueSCSI firmware's (BlueSCSI_cdrom.cpp).
++ */
++typedef struct CDAudioTrack {
++    uint32_t start, first, end;
++    uint64_t offset;
++    FILE *f;
++} CDAudioTrack;
++
++#define CD_RAW 2352
++
++static bool cd_audio_load(SCSIDiskState *s, Error **errp)
++{
++    g_autofree char *text = NULL;
++    g_auto(GStrv) lines = NULL;
++    GError *gerr = NULL;
++    int i;
++
++    if (!g_file_get_contents(s->audio_tracks, &text, NULL, &gerr)) {
++        error_setg(errp, "audio-tracks: %s", gerr->message);
++        g_error_free(gerr);
++        return false;
++    }
++    s->audio = g_array_new(false, true, sizeof(CDAudioTrack));
++    s->audio_state = 0x15;
++    lines = g_strsplit(text, "\n", -1);
++    for (i = 0; lines[i]; i++) {
++        CDAudioTrack t = { 0 };
++        int at = 0;
++
++        if (!lines[i][0]) {
++            continue;
++        }
++        if (sscanf(lines[i], "%" SCNu32 " %" SCNu32 " %" SCNu32 " %" SCNu64 " %n",
++                   &t.start, &t.first, &t.end, &t.offset, &at) != 4 || !at ||
++            t.first > t.start || t.start >= t.end || !(t.f = fopen(lines[i] + at, "rb"))) {
++            error_setg(errp, "audio-tracks: line %d of %s", i + 1, s->audio_tracks);
++            return false;
++        }
++        g_array_append_val(s->audio, t);
++    }
++    if (!s->audio->len || s->audio->len > 98) {
++        error_setg(errp, "audio-tracks: no track, or too many, in %s", s->audio_tracks);
++        return false;
++    }
++    return true;
++}
++
++static CDAudioTrack *cd_audio_track(SCSIDiskState *s, uint32_t lba, int *number)
++{
++    int i;
++
++    for (i = s->audio->len - 1; i >= 0; i--) {
++        CDAudioTrack *t = &g_array_index(s->audio, CDAudioTrack, i);
++        if (lba >= t->first) {
++            *number = i + 2;
++            return t;
++        }
++    }
++    *number = 1;
++    return NULL;
++}
++
++static uint32_t cd_audio_end(SCSIDiskState *s)
++{
++    return g_array_index(s->audio, CDAudioTrack, s->audio->len - 1).end;
+ }
+ 
++static uint32_t cd_audio_pos(SCSIDiskState *s)
++{
++    if (s->audio_state == 0x11) {
++        uint64_t n = (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->audio_t0) * 75 / NANOSECONDS_PER_SECOND;
++        if (n < s->audio_to - s->audio_from) {
++            return s->audio_from + n;
++        }
++        s->audio_from = s->audio_to;
++        s->audio_state = 0x13;
++    }
++    return s->audio_from;
++}
++
++static void cd_address(uint8_t *p, int32_t lba, bool msf, int add)
++{
++    if (msf) {
++        lba = abs(lba) + add;
++        p[0] = 0;
++        p[1] = lba / 75 / 60;
++        p[2] = lba / 75 % 60;
++        p[3] = lba % 75;
++    } else {
++        stl_be_p(p, lba);
++    }
++}
++
++static int cd_audio_toc(SCSIDiskState *s, uint8_t *out, bool msf, int from)
++{
++    int i, n = s->audio->len + 1;
++    uint8_t *p = out + 4;
++
++    if (from > n && from != 0xAA) {
++        return -1;
++    }
++    for (i = MAX(from, 1); i <= n + 1; i++) {
++        if (i > n || from != 0xAA) {
++            p[1] = i == 1 ? 0x14 : 0x10;
++            p[2] = i > n ? 0xAA : i;
++            cd_address(p + 4, i == 1 ? 0 : i > n ? cd_audio_end(s) : g_array_index(s->audio, CDAudioTrack, i - 2).start,
++                       msf, 150);
++            p += 8;
++        }
++        if (from == 0xAA) {
++            i = n;
++            from = 0;
++        }
++    }
++    out[2] = 1;
++    out[3] = n;
++    stw_be_p(out, p - out - 2);
++    return p - out;
++}
++
++static bool cd_audio_command(const uint8_t *cdb)
++{
++    switch (cdb[0]) {
++    case READ_CD:
++    case 0x42:      /* READ SUB-CHANNEL */
++    case 0x45:      /* PLAY AUDIO(10) */
++    case 0x47:      /* PLAY AUDIO MSF */
++    case 0x4B:      /* PAUSE/RESUME */
++    case 0x4E:      /* STOP PLAY */
++    case 0xA5:      /* PLAY AUDIO(12) */
++        return true;
++    }
++    return false;
++}
++
++static uint32_t cd_audio_xfer(const uint8_t *cdb)
++{
++    uint32_t n = cdb[6] << 16 | cdb[7] << 8 | cdb[8];
++
++    if (cdb[0] == READ_CD) {
++        return cdb[9] ? n * ((cdb[1] >> 2 & 7) == 1 ? CD_RAW : 2048) : 0;
++    }
++    return cdb[0] == 0x42 ? lduw_be_p(cdb + 7) : 0;
++}
++
++/* The bytes of the answer; -1: CHECK CONDITION with *sense */
++static int cd_audio_emulate(SCSIDiskState *s, const uint8_t *cdb, uint8_t *out, uint32_t xfer, SCSISense *sense)
++{
++    uint32_t a = ldl_be_p(cdb + 2), b;
++    CDAudioTrack *t;
++    int n;
++
++    *sense = (SCSISense) { ILLEGAL_REQUEST, 0x00, 0x00 };
++    if (cdb[0] == READ_CD) {
++        uint32_t i, len = cdb[6] << 16 | cdb[7] << 8 | cdb[8];
++
++        s->audio_state = 0x15;
++        if (cdb[10]) {
++            *sense = SENSE_CODE(INVALID_FIELD);
++            return -1;
++        }
++        if (a >= cd_audio_end(s) || len > cd_audio_end(s) - a) {
++            *sense = SENSE_CODE(LBA_OUT_OF_RANGE);
++            return -1;
++        }
++        for (i = 0; i < len && xfer; i++) {
++            t = cd_audio_track(s, a + i, &n);
++            if ((cdb[1] >> 2 & 7) == 1) {
++                if (!t) {
++                    *sense = (SCSISense) { ILLEGAL_REQUEST, 0x64, 0x00 };
++                    return -1;
++                }
++                if (a + i >= t->end) {      /* a pregap that no file stores */
++                    memset(out + i * CD_RAW, 0, CD_RAW);
++                } else if (fseeko(t->f, t->offset + (off_t)(a + i - t->first) * CD_RAW, SEEK_SET) != 0 ||
++                           fread(out + i * CD_RAW, 1, CD_RAW, t->f) != CD_RAW) {
++                    *sense = (SCSISense) { MEDIUM_ERROR, 0x11, 0x06 };
++                    return -1;
++                }
++            } else if (t) {
++                *sense = (SCSISense) { ILLEGAL_REQUEST, 0x64, 0x00 };
++                return -1;
++            } else if (blk_pread(s->qdev.conf.blk, (int64_t)(a + i) * 2048, 2048, out + i * 2048, 0) < 0) {
++                *sense = (SCSISense) { MEDIUM_ERROR, 0x11, 0x06 };
++                return -1;
++            }
++        }
++        return xfer;
++    }
++    if (cdb[0] == 0x42) {
++        bool msf = cdb[1] & 2;
++
++        if (cdb[3] > 1) {
++            *sense = SENSE_CODE(INVALID_FIELD);
++            return -1;
++        }
++        a = s->audio_play ? cd_audio_pos(s) : 0;
++        out[1] = s->audio_play ? s->audio_state : 0;
++        if (s->audio_state == 0x13) {
++            s->audio_state = 0x15;
++        }
++        if (cdb[2] & 0x40) {
++            t = cd_audio_track(s, a, &n);
++            out[3] = 12;
++            out[4] = cdb[3];
++            out[5] = t ? 0x10 : 0x14;
++            out[6] = n;
++            out[7] = !t || a >= t->start;
++            cd_address(out + 8, a, msf, 150);
++            cd_address(out + 12, a - (t ? t->start : 0), msf, 0);
++        }
++        return cdb[2] & 0x40 ? 16 : 4;
++    }
++    if (cdb[0] == 0x4E) {
++        s->audio_state = 0x15;
++        return 0;
++    }
++    if (!s->audio_play) {
++        return -1;
++    }
++    if (cdb[0] == 0x4B) {
++        a = cd_audio_pos(s);
++        if (s->audio_state != 0x11 && s->audio_state != 0x12) {
++            sense->asc = 0x2C;
++            return -1;
++        }
++        s->audio_from = a;
++        s->audio_t0 = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        s->audio_state = cdb[8] & 1 ? 0x11 : 0x12;
++        return 0;
++    }
++    if (cdb[0] == 0x47) {
++        a = (cdb[3] * 60 + cdb[4]) * 75 + cdb[5] - 150;
++        b = (cdb[6] * 60 + cdb[7]) * 75 + cdb[8] - 150;
++    } else {
++        b = a + (cdb[0] == 0xA5 ? ldl_be_p(cdb + 6) : lduw_be_p(cdb + 7));
++    }
++    if (b < a || a >= cd_audio_end(s)) {
++        *sense = SENSE_CODE(LBA_OUT_OF_RANGE);
++        return -1;
++    }
++    if (a != b && !cd_audio_track(s, a, &n)) {
++        *sense = (SCSISense) { ILLEGAL_REQUEST, 0x64, 0x00 };
++        return -1;
++    }
++    s->audio_from = a;
++    s->audio_to = MIN(b, cd_audio_end(s));
++    s->audio_t0 = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    s->audio_state = a == b ? 0x15 : 0x11;
++    return 0;
++}
++
+ static int scsi_toolbox_parse_cdb(SCSIDevice *d, SCSICommand *cmd, uint8_t *buf,
+                              size_t buf_len, void *hba_private)
+ {
+@@ -1705,6 +1968,14 @@
+         cmd->mode = !cmd->xfer ? SCSI_XFER_NONE : scsi_toolbox_out(buf) ? SCSI_XFER_TO_DEV : SCSI_XFER_FROM_DEV;
+         return 0;
+     }
++    if (s->audio_tracks && cd_audio_command(buf) && buf_len >= (buf[0] >= 0xA0 ? 12 : 10)) {
++        cmd->len = buf[0] >= 0xA0 ? 12 : 10;
++        memcpy(cmd->buf, buf, cmd->len);
++        cmd->lba = ldl_be_p(buf + 2);
++        cmd->xfer = cd_audio_xfer(buf);
++        cmd->mode = cmd->xfer ? SCSI_XFER_FROM_DEV : SCSI_XFER_NONE;
++        return 0;
++    }
+     return scsi_req_parse_cdb(d, cmd, buf, buf_len);
+ }
+ 
+@@ -2049,6 +2320,9 @@
+     nb_sectors /= s->qdev.blocksize / BDRV_SECTOR_SIZE;
+     switch (format) {
+     case 0:
++        if (s->audio) {
++            return cd_audio_toc(s, outbuf, msf, start_track);
++        }
+         toclen = cdrom_read_toc(nb_sectors, outbuf, msf, start_track);
+         break;
+     case 1:
+@@ -2718,6 +2992,20 @@
+         }
+         return r->iov.iov_len;
+     }
++    if (s->audio && cd_audio_command(req->cmd.buf)) {
++        SCSISense sense;
++
++        buflen = cd_audio_emulate(s, req->cmd.buf, outbuf, req->cmd.xfer, &sense);
++        if (buflen < 0) {
++            scsi_check_condition(r, sense);
++            return 0;
++        }
++        r->iov.iov_len = MIN(buflen, req->cmd.xfer);
++        if (r->iov.iov_len == 0) {
++            scsi_req_complete(&r->req, GOOD);
++        }
++        return r->iov.iov_len;
++    }
+     switch (req->cmd.buf[0]) {
+     case TEST_UNIT_READY:
+         assert(blk_is_available(s->qdev.conf.blk));
+@@ -3301,6 +3589,9 @@
+     s->features |= 1 << SCSI_DISK_F_REMOVABLE;
+     if (!s->product) {
+         s->product = g_strdup("QEMU CD-ROM");
++    }
++    if (s->audio_tracks && !cd_audio_load(s, errp)) {
++        return;
+     }
+     scsi_realize(&s->qdev, errp);
+ }
+@@ -4009,6 +4300,8 @@
+                       5),
+     DEFINE_PROP_STRING("toolbox-dir", SCSIDiskState, toolbox_dir),
+     DEFINE_PROP_UINT8("toolbox-caps", SCSIDiskState, toolbox_caps, 7),
++    DEFINE_PROP_STRING("audio-tracks", SCSIDiskState, audio_tracks),
++    DEFINE_PROP_BOOL("audio-play", SCSIDiskState, audio_play, false),
+     DEFINE_PROP_BIT("quirk_mode_page_apple_vendor", SCSIDiskState, quirks,
+                     SCSI_DISK_QUIRK_MODE_PAGE_APPLE_VENDOR, 0),
+     DEFINE_PROP_BIT("quirk_mode_sense_rom_use_dbd", SCSIDiskState, quirks,

@@ -334,6 +334,9 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_HW_TITLE           "Hardware Options"
 #define MSG_HW_CHIPSET         "Chip Set"
 #define MSG_HW_AGNUS           "Agnus"
+#define MSG_HW_CDAUDIO         "CD Audio"
+#define MSG_HW_CDMAC           "Mac Sound"
+#define MSG_HW_CDDRIVE         "CD-ROM Drive"
 #define MSG_HW_ORIGINAL        "OCS"
 #define MSG_HW_ECS             "ECS"
 #define MSG_HW_AGA             "AGA"
@@ -574,6 +577,7 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define HW_PAULA_ID           110     /* Hardware Options: Paula */
 #define HW_UPDATES_ID         111     /* Hardware Options: Display Updates */
 #define HW_AGNUS_ID           112     /* Hardware Options: Agnus */
+#define HW_CDAUDIO_ID         113     /* Hardware Options: CD Audio */
 #define KF_USE_ID             190     /* Kickstart Options; Use, Save, Cancel: consecutive (OurButtons) */
 #define KF_SAVE_ID            191
 #define KF_CANCEL_ID          192
@@ -1540,9 +1544,10 @@ volatile ULONG *rec = (volatile ULONG *)MM_REC_ADDR;
 
 static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, MSG_HW_CD32, NULL };
 static STRPTR chipAuto[6], p96Auto[4], drivesAuto[6], layerAuto[4], layoutAuto[5], consoleAuto[4], baudAuto[14];
-static char   autoText[11][AUTO_TEXT], serAutoText[AUTO_TEXT], midiAutoText[AUTO_TEXT], portAutoText[AUTO_TEXT];
+static char   autoText[12][AUTO_TEXT], serAutoText[AUTO_TEXT], midiAutoText[AUTO_TEXT], portAutoText[AUTO_TEXT];
 static STRPTR paulaLabels[]   = { MSG_DISABLED, MSG_HW_MINIMUM, MSG_HW_STANDARD, MSG_HW_MAXIMUM, NULL };
-static STRPTR paulaAuto[6], midiAuto[6], portAuto[4], updAuto[4], agnusAuto[4];
+static STRPTR paulaAuto[6], midiAuto[6], portAuto[4], updAuto[4], agnusAuto[4], cdAuto[4];
+static STRPTR cdLabels[]      = { MSG_HW_CDMAC, MSG_HW_CDDRIVE, NULL };   /* HWINFO[17] bit 5: who plays a CD's audio tracks (cd32/cdda.h) */
 static STRPTR agnusLabels[]   = { MSG_GFX_PAL, MSG_GFX_NTSC, NULL };   /* HWINFO[17] bit 2: Agnus PAL 0, NTSC 1 */
 static STRPTR updLabels[]     = { MSG_HW_EVERY, MSG_HW_EVERY2, NULL };   /* HWINFO[14] render divisor 1, 2; Automatic 3 (autocfg.h UPD_AUTO) */
 static STRPTR midiLabels[]    = { MSG_SER_NONE, MSG_SER_05MHZ, MSG_SER_1MHZ, MSG_SER_2MHZ, NULL };   /* HWINFO[48] bits 16-19 */
@@ -1556,7 +1561,7 @@ static STRPTR joyFunctions[11] = { "Up", "Down", "Left", "Right", "Red", "Blue",
 static const UBYTE keysKeypad[11] = { 0x5B, 0x57, 0x56, 0x58, 0x31, 0x52, 0x4C, 0x41, 0x23, 0x45, 0x4E };   /* raw ADB codes */
 static const UBYTE keysCursor[11] = { 0x3E, 0x3D, 0x3B, 0x3C, 0x31, 0x7C, 0x4C, 0x41, 0x23, 0x45, 0x4E };
 
-static struct Gadget *ourGad[7];
+static struct Gadget *ourGad[8];
 static STRPTR         dmLabels[DM_MAX + 3];
 static ULONG          dmModes[DM_MAX + 2];
 static char           dmText[DM_MAX][24];
@@ -1694,7 +1699,7 @@ struct mem_info
 #define MEM_LINES 72
 #define MEM_TIER_MIN 0x00100000
 static BOOL           hwKept;               /* Hardware Options choices kept over Memory Options */
-static ULONG          hwKeep[6];
+static ULONG          hwKeep[7];
 static struct MinList memList;
 static struct Node    memNodes[MEM_LINES];
 static char           memText[MEM_LINES][52];
@@ -2105,9 +2110,21 @@ char  sum[AUTO_TEXT];
                                       GTCY_Labels,     AutoLabels(agnusAuto,agnusLabels,MSG_GFX_PAL,autoText[10]),
                                       GTCY_Active,     hwKept ? hwKeep[5] : AutoActive(AUTO_NTSC,(HWINFO[17] >> 2) & 1),
                                       TAG_DONE);
+
+    /* CD Audio: a CD's audio tracks read as data and mixed into the Mac's sound, or played by the drive at its own
+     * output (HWINFO[17] bit 5; cd32/cdda.h) */
+    ng.ng_LeftEdge   = 110;
+    ng.ng_TopEdge    = 139;
+    ng.ng_Width      = 250;
+    ng.ng_GadgetText = MSG_HW_CDAUDIO;
+    ng.ng_GadgetID   = HW_CDAUDIO_ID;
+    ourGad[7] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
+                                      GTCY_Labels,     AutoLabels(cdAuto,cdLabels,MSG_HW_CDMAC,autoText[11]),
+                                      GTCY_Active,     hwKept ? hwKeep[6] : AutoActive(AUTO_CDAUDIO,(HWINFO[17] >> 5) & 1),
+                                      TAG_DONE);
     hwKept = FALSE;
 
-    DrawBevelBox(&screen->RastPort,20,30,600,123,
+    DrawBevelBox(&screen->RastPort,20,30,600,125,
                                     GT_VisualInfo,  visualInfo,
                                     GTBB_Recessed,  TRUE,
                                     GTBB_FrameType, BBFT_RIDGE,
@@ -3353,6 +3370,10 @@ LONG  v;
     GT_GetGadgetAttrs(ourGad[6],window,NULL,GTCY_Active,&u,TAG_DONE);
     if ((v = AutoTake(AUTO_NTSC,u)) >= 0)
         HWINFO[17] = (HWINFO[17] & ~4) | (v ? 4 : 0);
+    u = 0;
+    GT_GetGadgetAttrs(ourGad[7],window,NULL,GTCY_Active,&u,TAG_DONE);
+    if ((v = AutoTake(AUTO_CDAUDIO,u)) >= 0)
+        HWINFO[17] = (HWINFO[17] & ~0x20) | (v ? 0x20 : 0);
     HWINFO[17] = (HWINFO[17] & ~0x30000) | 0x20000;
     AutoResolve();
 }
@@ -3367,6 +3388,7 @@ static VOID HwKeep(struct GlobalData *gd)
     GT_GetGadgetAttrs(ourGad[4],window,NULL,GTMX_Active,&hwKeep[3],TAG_DONE);
     GT_GetGadgetAttrs(ourGad[5],window,NULL,GTCY_Active,&hwKeep[4],TAG_DONE);
     GT_GetGadgetAttrs(ourGad[6],window,NULL,GTCY_Active,&hwKeep[5],TAG_DONE);
+    GT_GetGadgetAttrs(ourGad[7],window,NULL,GTCY_Active,&hwKeep[6],TAG_DONE);
     hwKept = TRUE;
 }
 
@@ -3805,6 +3827,7 @@ struct PickRec   *pr;
           | ((HWINFO[17] >> 29) & 7) << 13     /* machine settings: floppy drives, CPU Options, chip RAM size, */
           | (HWINFO[14] == 2 ? 0x10000 : 0)    /* Display Updates (version 6), */
           | (HWINFO[17] & 4 ? 0x20000 : 0)     /* Agnus NTSC (version 9), */
+          | (HWINFO[17] & 0x20 ? 0x100000 : 0) /* CD Audio by the drive, */
           | (hwChip() == 3 ? 0x40000 : 0);     /* the chip set CD32 (version 10) */
     for (s2 = 0, i = 0; i < 15; i++)
         s2 += b[i];
@@ -3876,6 +3899,7 @@ static VOID ProfileApply(const ULONG *b, ULONG n)
     {
         HWINFO[17] = (HWINFO[17] & ~0x0F733307) | (b[2] & 3) | (b[1] >= 9 && (b[14] & 0x20000) ? 4 : 0) | ((b[4] & 1) ? 0x100 : 0) | ((b[4] & 2) ? 0x200 : 0)
                    | ((b[5] & 3) << 12) | (((b[14] >> 4) & 7) << 20) | ((b[14] & 7) <= 6 ? (b[14] & 0xF) << 24 : 0);
+        HWINFO[17] = (HWINFO[17] & ~0x20) | (b[14] & 0x100000 ? 0x20 : 0);   /* CD Audio */
         HWINFO[18] = b[3] == 0 ? 0xFFFFFFFF : b[3] == 1 ? 0x00800000 : b[3] == 2 ? 0 : b[3];
         HWINFO[19] = b[6]; HWINFO[20] = b[7]; HWINFO[21] = b[8] | 0xFF;
         HWINFO[48] = b[9] & (b[1] >= 8 ? 0x3FFF03 : b[1] >= 5 ? 0x1FFF03 : 0xFF03);   /* bootcfg.h CFG_SER; MIDI bits from version 5, the Wi-Fi link from 8 */
