@@ -839,8 +839,8 @@ static u32 int_stack(void)
 /* CIA-A's TOD against a timer after a stall (vecs.c cia_count): 71 ms at IPL 7 without a tick, 56000 clocks read from VIA1's T2,
  * then Kickstart 1.3's test ($FE8F8E): CIA-B timer B from $FFFF, TODLO must change before TBHI is below $80 (46 ms). At IPL 5: the
  * held tick and those after it come, but no interrupt of the Amiga's and no redraw, in which the ticks would take what the stall
- * left owed before the timer starts. A stall counts when it left something owed: at the test's end timer B has taken more than
- * four counts a VIA clock since its start (0.9 without). Up to 32 stalls for 8 that count.
+ * left owed before the timer starts. A stall counts when the test failed or it left something owed: at the test's end timer B has
+ * taken more than four counts a VIA clock since its start (0.9 without). Up to 32 stalls for 8 that count.
  * Result: tests failed | stalls that count << 16. */
 u32 tod_stall(void);
 __asm__(
@@ -876,7 +876,10 @@ __asm__(
 "	bne	5f\n"
 "	tst.b	0xBFD700\n"
 "	bmi	4b\n"
-"	addq.l	#1, %d2\n"				/* the alert */
+"	add.l	#0x10001, %d2\n"			/* the alert */
+"	ori.w	#0x0700, %sr\n"
+"	move.b	#0x00, 0xBFDF00\n"
+"	bra	8f\n"
 "5:	ori.w	#0x0700, %sr\n"
 "	bsr	rdt2\n"
 "	sub.w	%d0, %d7\n"				/* VIA clocks since the start */
@@ -891,7 +894,7 @@ __asm__(
 "	cmp.l	%d7, %d0\n"
 "	bls	6f\n"
 "	add.l	#0x10000, %d2\n"
-"	cmp.l	#0x80000, %d2\n"
+"8:	cmp.l	#0x80000, %d2\n"
 "	bcc	7f\n"
 "6:	move.w	%d3, %sr\n"
 "	subq.l	#1, %d6\n"
