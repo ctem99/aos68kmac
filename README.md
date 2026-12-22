@@ -1,157 +1,148 @@
 # aosmac68k
 
-A bare-metal port of AmigaOS to 68k Macintosh computers. No Mac OS runs underneath: the Mac's ROM only reads the boot blocks from SCSI, and
-from then on the machine belongs to AmigaOS. The Amiga's own ROM, the Kickstart, runs unchanged on the Mac's 68040, with no Amiga chip set
-in the machine. The port expects no particular AmigaOS: what is on the volume that you give it is read from the volume, and the port adapts to that.
+A bare-metal port of AmigaOS to 68k Macintosh computers. The Mac's ROM reads the boot blocks from the SCSI
+disk; from there on AmigaOS has the machine, and Mac OS is not started. The Kickstart ROM image runs from RAM on
+the Mac's 68040, and the Amiga's custom chips are emulated.
 
-The current build is for the Quadra 800. What it is tested with is under "Status".
+The port is bound to no AmigaOS release. The contents of a volume and of a Kickstart file are read from the
+file, and the port's additions are fitted to them.
 
-## The names used here
+Target of the present build: the Quadra 800.
 
-- **AmigaOS** is the whole system: the Kickstart ROM and the Workbench disks.
-- **Kickstart** is the ROM part: exec, graphics, intuition, dos and the other resident modules.
-- **Workbench** is the disk part: the files on the volume that the Mac starts from.
-- **aosmac68k** is this project: the loader, the cartridge and the drivers that let AmigaOS run on the Mac.
-  It is not a version of AmigaOS and adds none of its own.
-- **aosmac** is the project's image tool, which builds a bootable disk image from your own files.
+## Terms
 
-## How it works
+| Term | Meaning |
+|---|---|
+| AmigaOS | the Kickstart ROM and the Workbench disks |
+| Kickstart | the ROM part: exec, graphics, intuition, dos and the other resident modules |
+| Workbench | the disk part: the files on the startup volume |
+| aosmac68k | this project (the loader, the cartridge, the drivers), and its image tool with a window |
+| cartridge | the port's code at $F00000, found there by exec like an Amiga expansion ROM |
+| aosmac | the image tool for the command line |
 
-A 68k Mac has none of the Amiga's custom chips. The port supplies them in software and runs AmigaOS
-directly on the Mac's hardware (DESIGN.md D1-D6):
+## Operation
 
-- **Boot.** The disk's boot blocks are loaded by the Mac ROM. They read the port's payload, check the
-  machine, and take it over: Mac OS is never started. Kickstart is copied into RAM at its Amiga address
-  $F80000 and the port's cartridge to $F00000, where exec finds it by itself (DESIGN.md D3, D4;
-  boot/docs/loader.md).
-- **The chip set.** The Amiga's custom chips and CIAs are emulated at their Amiga addresses under the
-  68040's MMU. A read from a chip register is a plain memory access; a write traps into the cartridge, which
-  gives it its hardware meaning: copper, blitter, sprites, Paula's audio, disk and serial, the CIA timers
-  (DESIGN.md D2, D5; boot/docs/cartridge.md). The default build presents the AGA chip set; an OCS build is
-  available (`make ocs`).
-- **The display.** Native Amiga screens are drawn from the emulated chip set into the Mac's frame buffer.
-  Picasso96 2.0 with the port's Mac.card driver draws RTG screens straight into the Mac's video memory
-  (boot/docs/p96.md).
-- **Kickstart is not changed on disk.** The ROM image is the stock one. At load time the port disables
-  the modules for hardware a Mac lacks and replaces those that drive Mac hardware with its own; nothing in
-  Kickstart is rebuilt (DESIGN.md D3).
+- **Startup.** The Mac's ROM loads the boot blocks. The loader reads the payload, checks the machine and takes it
+  over. The Kickstart is copied to RAM at $F80000, the cartridge to $F00000 (DESIGN.md D3, D4; boot/docs/loader.md).
+- **Chip set.** The custom chips and the CIAs stand at their Amiga addresses as pages protected by the 68040's MMU.
+  An access that needs the hardware's effect raises an access fault, and the cartridge carries it out: copper,
+  blitter, sprites, Paula's audio, disk and serial, the CIA timers (DESIGN.md D2, D5; boot/docs/cartridge.md). The
+  chip set is chosen in the Early Startup Control: OCS, ECS or AGA (boot/docs/bootmenu.md).
+- **Display.** Native Amiga screens are drawn from the emulated chip set into the Mac's frame buffer. RTG screens are
+  drawn by Picasso96 2.0 with the port's driver, Mac.card (boot/docs/p96.md).
+- **Kickstart.** The ROM file is not changed. In the RAM copy, modules for hardware that a Mac lacks are disabled,
+  modules for hardware that the Mac provides are replaced, and frequent chip register writes are redirected to the
+  cartridge (DESIGN.md D3, D4).
 
-## What runs on the Mac's own hardware
+## Functions
 
-- SCSI disks and BlueSCSI images, through macscsi.device; CD-ROM drives, with CD32 programs through
-  cd.device and freeanim.library; a program's CD_EJECT changes the disc to the next image of a BlueSCSI's CD
-  folder, tried in qemu only (boot/docs/devices.md, boot/docs/cd-hfs.md).
-- Mac volumes and discs through the port's filesystem handler: HFS read and written, HFS+ and ISO 9660
-  read (boot/docs/cd-hfs.md "Filesystem handler").
-- The shared folder of a BlueSCSI's SD card as the disk shared: files read and written, none deleted or
-  renamed; tried in qemu only (boot/docs/cd-hfs.md "BlueSCSI shared folder").
-- Floppy drives DF0: to DF3: on ADF images held in RAM (boot/docs/floppy.md).
-- ADB keyboard and mouse, with a joystick layer for games (boot/docs/devices.md).
-- Sound through the Mac's sound chip; serial and MIDI on the Mac's two serial ports; printing
-  (boot/docs/serial-midi.md).
-- Network through the Mac's own Ethernet port or a BlueSCSI's Wi-Fi (boot/docs/network.md).
-- Early Startup Control, the boot menu: display, CPU, memory, floppy and sound settings, profiles, and
-  settings kept per program (boot/docs/bootmenu.md).
-- WHDLoad games, with the CPU's vector table and interrupts handled for programs that take the machine
-  over (boot/docs/cartridge.md "WHDLoad").
-- Diagnostics: HWProbe, machine reports, crash capture, the Full Check and a hardware test that runs
-  without AmigaOS (boot/docs/diagnostics.md).
+| Function | Extent | Document |
+|---|---|---|
+| Hard drives | SCSI drives and BlueSCSI images, through macscsi.device | boot/docs/devices.md |
+| CD-ROM | data discs; CD32 programs through cd.device and freeanim.library; change of the disc image on a BlueSCSI (qemu only) | boot/docs/cd-hfs.md |
+| Mac volumes | HFS read and written; HFS+ and ISO 9660 read | boot/docs/cd-hfs.md |
+| BlueSCSI shared folder | files read and written, not deleted or renamed (qemu only) | boot/docs/cd-hfs.md |
+| Floppy drives | DF0: to DF3: on ADF images in RAM | boot/docs/floppy.md |
+| Drives and folders | disk image files and Mac folders as Amiga volumes | boot/docs/drives.md |
+| Input | ADB keyboard and mouse; a joystick layer for games | boot/docs/devices.md |
+| Sound, serial, MIDI | the Mac's sound chip; both serial ports; printing | boot/docs/serial-midi.md |
+| Network | the Mac's Ethernet port; the Wi-Fi of a BlueSCSI | boot/docs/network.md |
+| Early Startup Control | display, CPU, memory, floppy and sound settings; profiles; settings for single programs; the Kickstart started from | boot/docs/bootmenu.md |
+| WHDLoad | programs that take over the machine; save states | boot/docs/cartridge.md |
+| Diagnostics | HWProbe, machine reports, crash records, Full Check, a hardware test without AmigaOS | boot/docs/diagnostics.md |
+
+"qemu only": tested in qemu, not on a BlueSCSI.
 
 ## Machines
 
-- **Quadra 800:** the current target.
-- **Quadra and Centris 610 and 650:** the same ROM as the Quadra 800. The loader starts on them, but they
-  are not tested on their own.
-- Every other Mac is turned back to its ROM with a message (boot/docs/loader.md "Other Macs").
+| Machine | State |
+|---|---|
+| Quadra 800 | target of the present build |
+| Quadra 610, 650; Centris 610, 650 | same ROM as the Quadra 800; accepted by the loader, not tested |
+| other Macs | not supported; returned to the Mac's ROM with a message (boot/docs/loader.md "Other Macs") |
 
-Requirements: at least 8 MB of RAM, and the boot disk at SCSI ID 0 (on a BlueSCSI card: `HD00_512.hda`).
-The floppy drive is to be empty at startup (boot/docs/loader.md "Use").
+Planned, in this order: Quadra 700; Quadra 605 and LC 475; 68030 Macs, the SE/30 first; IIci and IIsi; 68020 and
+68000 Macs.
 
-Other 68k Macs follow, in this order: the Quadra 700, the Quadra 605 and LC 475, 68030 Macs (the SE/30
-first), the IIci and IIsi, then 68020 and 68000 Macs (LATER.md section 1).
+Requirements (boot/docs/loader.md "Use"):
 
-## Systems
-
-Any AmigaDOS volume image (FFS or OFS) can be given, whatever system is on it; none is refused for its version. The tools show what they read from
-it (name, size, version number) and fit what the port adds to the files that are there. What keeps a system from starting with the Kickstart
-given, or a part of the port from working on it, is said in a line, and the image is built all the same (aosmac/README.md "What is read from a volume").
-
-A Kickstart can be used when the cartridge has the tables for it (boot/tests/kssites.py TABLES); a file that it has none for is refused with the
-version found in it.
+- at least 8 MB of RAM;
+- the startup disk at SCSI ID 0 (on a BlueSCSI card: the file `HD00_512.hda`);
+- no disk in the floppy drive at startup.
 
 ## Status
 
-In development; no release yet.
+In development. No release.
 
-- **qemu:** the test suite passed 52 of 52 on 2026-12-17, in qemu 11.1.2 with the project's patches,
-  Kickstart 40.063, Workbench 3.1 with Picasso96 2.0 and 64 MB of RAM (aosmac/PREVIEW.md "State";
-  boot/docs/tests.md). It covers the boot to Workbench, chip set and Picasso96 screens, the boot menu,
-  sound, serial, MIDI, SLIP, floppy images, CD-ROM and HFS volumes, crash reports, the Full Check and the
-  hardware test, free RAM and speed.
-- **Real Quadra 800:** no measurement from the real machine is recorded yet. Until the first real run, the
-  port's behaviour and speed are known from qemu only. Speed figures from qemu count instructions, not bus
-  cycles.
+- **qemu.** Test suite: 52 of 52 tests passed on 2026-12-17, in qemu 11.1.2 with the project's patches
+  (aosmac/PREVIEW.md "State", with the test material; boot/docs/tests.md).
+- **Quadra 800.** No measurement on the machine recorded. Behaviour and speed are known from qemu only. Speed
+  figures from qemu count instructions, not bus cycles.
 
-## What you need
+## Files not included
 
-No Kickstart, Workbench or Mac ROM is in this repository, and none is shipped. You provide:
+The repository holds no Kickstart, Workbench or Mac ROM. An image is built from files supplied by the user:
 
-- a Kickstart ROM image;
-- a volume image with your AmigaOS on it;
-- optionally, Picasso96 2.0 (its Aminet archive);
-- for qemu only, a Quadra 800 ROM image. On the real Mac, its own ROM is used.
+| File | Use |
+|---|---|
+| Kickstart ROM image | optional; without it the AROS ROM is used |
+| AmigaDOS volume image (FFS or OFS) | optional for a hard drive, at least one for an installer CD |
+| Picasso96 2.0, the Aminet archive | optional; RTG screens |
+| Quadra 800 ROM image | qemu only |
 
-Without a Kickstart image the build boots the AROS ROM in `boot/rom/aros/`: the AROS Kickstart
-replacement ROM by the AROS Development Team (https://aros.sourceforge.io), unmodified, under the AROS Public
-License 1.1. Its licence, its source and the changes the port makes to its RAM copy at run time are in
-`boot/rom/aros/NOTICE.md`. On the AROS ROM the port reaches AROS's desktop; the port's compatibility is
-measured with the Kickstarts of the test suite (boot/tests/pins.py KS_ROMS).
+- **Volumes.** No volume is refused for its release. Name, size and version numbers are shown as read. A condition that keeps
+  a volume from starting is reported, and the image is built (aosmac/README.md "What is read from a volume").
+- **Kickstarts.** A Kickstart file is accepted or refused by its contents, a refusal with its reason
+  (boot/docs/bootmenu.md "Kickstart files").
+- **AROS ROM.** `boot/rom/aros/` holds the Kickstart replacement ROM of the AROS Development Team
+  (https://aros.sourceforge.io), unmodified, under the AROS Public License 1.1. Licence, source and the changes made to its
+  RAM copy: `boot/rom/aros/NOTICE.md`.
 
-## Making a disk image or an install CD
+## Disk images and installer CDs
 
-aosmac68k builds a preinstalled hard drive (an image for a BlueSCSI and for qemu, or a hard drive attached to this computer) or an installer CD (ISO) in a
-window, and copies disks block by block:
+With a window:
 
     python3 aosmac/aosmac68k.py
 
-aosmac/README.md "aosmac68k, the window" describes it. On the command line, `boot/mkcd.py` builds the CD (boot/docs/install.md "Install
-CD"), `boot/mkdisk.py` the hard drive (boot/docs/install.md "Installation on the host"), `boot/blockcopy.py` copies disks, and `aosmac build` makes an
-image of one volume.
+The window builds a preinstalled hard drive (an image for a BlueSCSI or qemu, or an attached drive) or an installer
+CD (ISO), and copies images to and from attached drives (aosmac/README.md "aosmac68k, the window").
 
-`aosmac build` writes one bootable image from your files: the Mac side (partition map, Mac driver, an HFS
-boot volume with the loader and the cartridge) and a copy of your Workbench volume with the port's Amiga
-parts installed.
+On the command line:
 
     make -C boot RELEASE=1 parts
     python3 aosmac/aosmac.py build --kickstart <rom> --hdf <volume.hdf> [--p96 <archive or drawer>]
                                    [--kickstarts <file>...] [--mac-rom <rom>] [--to <image>]
 
-- On the Quadra 800: copy the image to the BlueSCSI's SD card as `HD00_512.hda` and start the Mac.
-- In qemu: qemu 11.1.2 with `boot/tests/qemu-m68k-movec-68040.patch`. `--mac-rom` prints the command
-  line for the image.
+`aosmac build` writes a startup image with one volume: the Mac part (partition map, disk driver, HFS volume with the
+loader and the cartridge) and a copy of the volume with the port's additions.
 
-aosmac/README.md has the inputs, the outputs, the qemu build for macOS and Linux, and how the stand-alone
-executables for macOS, Linux and Windows are made.
+| Tool | Output | Document |
+|---|---|---|
+| `boot/mkdisk.py` | hard drive with several partitions | boot/docs/install.md "Installation on the host" |
+| `boot/mkcd.py` | installer CD | boot/docs/install.md "Install CD" |
+| `boot/blockcopy.py` | block copy of a disk or an image | aosmac/README.md "Copy" |
 
-## Building from source
+Use of the image:
 
-Needs m68k-elf-gcc and binutils, and Python with amitools 0.10 (boot/README.md "Build").
+- Quadra 800 with a BlueSCSI: the image on the SD card as `HD00_512.hda`.
+- qemu: the build made by `boot/tests/build_qemu.sh`; the command line for the image is printed with `--mac-rom`.
 
-    make -C boot                      # the boot image, AGA chip set: boot/out/HD00_512.hda
+Stand-alone executables for macOS, Linux and Windows: aosmac/README.md "Executables".
+
+## Build
+
+Requirements: m68k-elf-gcc and binutils; Python with amitools 0.10 (boot/README.md "Build").
+
+    make -C boot                      # startup image: boot/out/HD00_512.hda
     make -C boot p96                  # Mac.card, the Picasso96 driver
-    make -C boot test TEST_HDF=<hdf>  # the test suite in qemu
+    make -C boot test TEST_HDF=<hdf>  # test suite in qemu
 
-`boot/README.md` is the index of the source: its parts, every build target, the test suite and the
-release build. The topic files are in `boot/docs/`.
+## Contents
 
-## Files in this repository
-
-| Path | Holds |
+| Path | Contents |
 |---|---|
-| boot/ | the port: loader, cartridge, drivers, Mac.card, AmigaOS programs, tests (boot/README.md) |
-| aosmac/ | the image tool, the window of the image tools, the tool's build (aosmac/README.md) |
-| DESIGN.md | the design decisions D1-D6 and why |
-| PLAN.md, NEXT.md | the plan for the Quadra 800 build and its work queue |
-| FURTHER.md, LATER.md | the steps after it: further features, other Macs, distribution |
-| analysis/ | research: Kickstart comparison, machine data, measurements |
-| tools/ | host tools: the test volume's install, ROM comparison, publishing |
+| boot/ | the port: loader, cartridge, drivers, Mac.card, Amiga programs, tests; index in boot/README.md, topics in boot/docs/ |
+| aosmac/ | the image tools and their build (aosmac/README.md) |
+| tools/ | host tools: ROM comparison, preparation of the test volume, publishing |
+| DESIGN.md | design decisions D1 to D6 with their reasons |
+| FURTHER.md | further steps |
