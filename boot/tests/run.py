@@ -1292,8 +1292,10 @@ def t_paula(args, d):
     at every level (10 %: the channel follows the wall clock within 50 ms, and a catch-up after a stall
     of qemu's sound chip can join two buffer ends into one interrupt, -5.7 % seen beside other qemu runs),
     its tone 692.8 Hz (2 %) in the WAV at Minimum, Standard and Maximum (a period raised to 124: 28604
-    samples/s, 447.0 Hz)"""
+    samples/s, 447.0 Hz). Segments E1 and E2 (attached channels) at the three levels: the envelope's time and levels, the two
+    periods and how long each lasts, as WinUAE plays them (bench/winref.py attach, tests/ref/winuae/paulatest-aga.txt)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'paulatest'), 'c/paulatest')], ['paulatest'])
+    sys.path.insert(0, os.path.join(BOOT, 'bench'))
     names = ['Disabled', 'Minimum', 'Standard', 'Maximum']
     res = {}
     for lvl in range(4):
@@ -1340,6 +1342,11 @@ def t_paula(args, d):
             check(abs(f - 554.2) <= 554.2 * 0.02, 'Not matched: %s pitch %.1f Hz (554.2 Hz)' % (names[lvl], f))
             ff = segment_f(rate, x)
             check(abs(ff - 692.8) <= 692.8 * 0.02, 'Not matched: %s period 80 pitch %.1f Hz (692.8 Hz)' % (names[lvl], ff))
+            import winref
+            got, want = winref.attach(rate, x, y), [float(v) for v in winref.lines('paulatest', 'aga')[-1].split()[1:]]
+            # E1, E2: ms, levels to the highest, ms a cycle, ms a period lasts (one more cycle or less at its ends)
+            check(all(abs(g - v) <= t for g, v, t in zip(got, want, (1.3, .03, .03, .03, .03, .02, .04, 1.2, 1.2))), 'Not as in WinUAE: attached channels (%s): %s, WinUAE %s'
+                  % (names[lvl], ' '.join('%.3f' % v for v in got), ' '.join('%.3f' % v for v in want)))
             res[lvl] = (f, hf, cost, sps, ff)
     check(res[2][1] < res[1][1], 'Not resampled cleanly: Standard high-frequency ratio %.3f, Minimum %.3f' % (res[2][1], res[1][1]))
     check(res[3][1] < res[2][1], 'Not filtered: Maximum high-frequency ratio %.3f, Standard %.3f' % (res[3][1], res[2][1]))
@@ -2770,6 +2777,9 @@ def t_windows(args, d):
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
+    sys.path.insert(0, os.path.join(BOOT, 'bench'))
+    import winref
+    winuae_pictures('wintest', 'aga', [(os.path.join(d, 'windows%s.ppm' % ('-' + k if k else '')), *v) for k, v in winref.WINTEST.items()])
     return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); a copper loop of masked WAITs and a SKIP, the lines limited by the bitplane DMA: the colour of every line; idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; a scrolled window whole, its sprite over the blank pixels; 352 lores pixels doubled; bitplane DMA off for four lines of a list and by the CPU; the border in colour 0 and blanked; a sprite whose POS/CTL fetch had no DMA; a window taller than the lines with planes; the vertical window a flip-flop: a stop moved above the beam, a stop above the start; a sprite from line $16 of an NTSC beam'
 
 
@@ -3830,6 +3840,8 @@ def t_regs(args, d):
         names = [g[0] for g in got]
         check(names == ['joytest', 'vposw', 'clxcon2', 'cascade', 'cnt'], 'Not run: checks %s of joytest, vposw, clxcon2, cascade, cnt' % names)
         check(not bad and m.group(1) == '00', 'Not right: %s' % '; '.join(bad))
+        sys.path.insert(0, os.path.join(BOOT, 'bench'))
+        winuae_lines('regtest', 'aga', r'\[regs\] ((?:joytest|vposw|cnt) [^\n]*)', log)
         time.sleep(1)
         no_bad(q)
     return '; '.join(re.findall(r'\[regs\] ([^\n]*) ok', log))
@@ -4143,6 +4155,8 @@ def t_copdma(args, d):
             a = re.search(r'\[copdma\] BLIT interrupts: before the next instruction (\d+), behind it (\d+), none (\d+) of 200', log)
             check(a, 'Not run: copdma BLIT interrupt phase (%s)' % chip.upper())
             check(a.groups() == ('0', '200', '0'), 'Not behind the instruction after BLTSIZE: BLIT interrupts (%s): %s before it, %s behind, %s none of 200 (cart/vecs.c blit_ran)' % ((chip.upper(),) + a.groups()))
+            sys.path.insert(0, os.path.join(BOOT, 'bench'))
+            winuae_lines('copdma', chip, r'\[copdma\] (?:lists: written while off: old moves \d+, new \d+|BLIT interrupts: [^\n]*)', log)
             a = re.search(r'\[copdma\] raised in its handler: taken at its end (\d+) of 200; never cleared: the program on, (\w+)', log)
             check(a, 'Not run: copdma raise phase (%s)' % chip.upper())
             check(a.groups() == ('200', 'yes'), 'Not taken at the handler\'s end: a BLIT interrupt raised in it (%s): %s of 200; never cleared, the program on: %s (cart/cart.S .Lexit)' % ((chip.upper(),) + a.groups()))
@@ -4185,12 +4199,28 @@ def t_reboot(args, d):
     return 'the lent boot tables\' %d bytes written over, second boot reached Workbench, no menu module loaded, %d Kickstart Line-A sites made at both starts, put back at the second' % (int(lent.group(2), 16), int(made[0], 16))
 
 
+def winuae_pictures(prog, chip, shots):
+    """pictures of a bench program, [(file, WinUAE's name of it, how bench/winref.py compare reads it)], against WinUAE's of the
+    same frames (tests/ref/winuae, bench/winref.py): every pixel but those that the table there leaves out, with the reason"""
+    import winref
+    for p, name, how in shots:
+        bad, n = winref.compare(p, prog, chip, name, **how)
+        check(not bad and n > 70000, 'Not as in WinUAE: %s, %d of %d pixels (%s)' % (os.path.basename(p)[:-4], len(bad), n, 'first X %d Y %d, lores x %d, line %d: WinUAE %s, here %s' % bad[0] if bad else 'too few compared'))
+
+
+def winuae_lines(prog, chip, rx, log):
+    """what rx finds in a bench program's lines, against the lines of the same program in WinUAE (tests/ref/winuae)"""
+    import winref
+    want, got = (re.findall(rx, x) for x in ('\n'.join(winref.lines(prog, chip)) + '\n', log))
+    check(want and got == want, 'Not as in WinUAE: %s (%s): %s, WinUAE %s' % (prog, chip, got, want))
+
+
 def t_sprites(args, d):
     import re
     sys.path.insert(0, os.path.join(BOOT, 'bench'))
     import check_sprtest as C
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'sprtest'), 'c/sprtest')], ['Run >NIL: sprtest'])
-    shots, clx, ovl = [], {}, {}
+    shots, clx, ovl, judge = [], {}, {}, []
 
     overlay = lambda on: overlay_key(q, on)
     with Q.Qemu('sprites', d, bench_args(hdf), bios=False, console='A') as q:
@@ -4203,6 +4233,7 @@ def t_sprites(args, d):
             p = os.path.join(d, 'phase%d.ppm' % ph)
             img = q.screendump(p)
             shots.append((ph, p, img[1] - OVL_H if ph in (3, 4) else None))
+            judge.append((p, str(ph), dict(rows=shots[-1][2])))
             clx[ph] = [int(m.group(2), 16)]
             if ph in (3, 4): ovl[ph] = overlay_text(img)
             if ph == 1:
@@ -4218,19 +4249,22 @@ def t_sprites(args, d):
                 shots.append((4, p, None))
         check(q.wait_log(r'\[sprtest\] done', 60), 'Not completed: sprtest')
         no_bad(q)
+        log = q.log()
     for ph, p, rows in shots:
         bad, n = C.check(p, ph, rows)
         if bad:
             raise Fail('Not matched: %s, %d of %d pixels (first x %d y %d colour %d want %s got %s)' % ((os.path.basename(p)[:-4], len(bad), n) + bad[0][:2] + bad[0][4:]))
         want = C.expected_clx(ph)
         check(clx[ph] == want, 'Not matched: phase %d CLXDAT %s (expected %s)' % (ph, ' '.join('%04x' % v for v in clx[ph]), ' '.join('%04x' % v for v in want)))
+    winuae_pictures('sprtest', 'aga', judge)
+    winuae_lines('sprtest', 'aga', r'\[sprtest\] (phase \d (?:ready|clxcon \w+) clxdat \w{4})', log)
     for ph, text in ovl.items():
         m = OVL_RX.match(text)
         check(m, 'Not read: status overlay line in phase %d (%r)' % (ph, text))
         rend, us = int(m.group(2)), int(m.group(3))
         check(40 <= rend <= 50, 'Not in range: overlay renders per second %d in phase %d (40-50)' % (rend, ph))
         check(0 < us < 20000, 'Not in range: overlay render time %d us in phase %d' % (us, ph))
-    return '%s: every pixel (with the overlay: above it) and CLXDAT as expected; overlay %s' % (
+    return '%s: every pixel (with the overlay: above it) and CLXDAT as expected and as in WinUAE; overlay %s' % (
         ','.join(os.path.basename(p)[:-4] for ph, p, r in shots), '; '.join('phase %d "%s"' % (ph, ' '.join(t.split())) for ph, t in ovl.items()))
 
 
@@ -4264,14 +4298,18 @@ def t_shres(args, d):
                     clx[2].append(int(m.group(1), 16))
             check(q.wait_log(r'\[shrtest\] done', 60), 'Not completed: shrtest (%s)' % chip)
             no_bad(q)
+            log = q.log()
         for ph, p in shots:
             bad, n = C.check(p, aga, ph)
             if bad:
                 raise Fail('Not matched: %s phase %d, %d of %d pixels (first X %d Y %d want %s got %s)' % ((chip, ph, len(bad), n) + bad[0]))
             want = C.expected_clx(ph, aga)
             check(clx[ph] == want, 'Not matched: %s phase %d CLXDAT %s (expected %s)' % (chip, ph, ' '.join('%04x' % v for v in clx[ph]), ' '.join('%04x' % v for v in want)))
+        size = {ph: C.geometry(ph)[:2] for ph, _ in shots}         # the window's first position, its super-hires pixels
+        winuae_pictures('shrtest', chip, [(p, str(ph), dict(hs=size[ph][0], width=size[ph][1] // 4, step=2 if size[ph][1] > 640 else 1, half=True, rgb332=not aga)) for ph, p in shots])
+        winuae_lines('shrtest', chip, r'\[shrtest\] (phase \d (?:ready|clxcon \w+) clxdat \w{4})', log)
         notes.append('%s phases %s' % (chip.upper(), ','.join(str(ph) for ph, _ in shots)))
-    return '%s: every pixel and CLXDAT as expected' % '; '.join(notes)
+    return '%s: every pixel and CLXDAT as expected and as in WinUAE' % '; '.join(notes)
 
 
 HAM_DEPTHS = (8, 24)
@@ -4307,6 +4345,9 @@ def t_ham(args, d):
     for t in ts: t.join()
     for dep in HAM_DEPTHS:
         if dep in res: raise res[dep]
+    sys.path.insert(0, os.path.join(BOOT, 'bench'))
+    import winref
+    winuae_pictures('agatest', 'aga', [(os.path.join(d, 'd24', 'phase%d.ppm' % ph), str(ph), winref.AGATEST.get(ph, {})) for ph in range(1, 9)])
     return 'phases 1-8 (256 colours, HAM8, EHB, HAM6, scrolled, fetch off the grid, registers set below the picture, DDFSTOP never met) at %s bits: every pixel as expected' % ' and '.join(map(str, HAM_DEPTHS))
 
 

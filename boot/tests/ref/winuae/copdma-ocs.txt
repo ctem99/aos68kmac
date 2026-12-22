@@ -1,7 +1,7 @@
 # bench/copdma in WinUAE 6.1.0 by bench/winref.py: chipset=ocs, PAL, 68020, 4 MB chip RAM, collision_level=full
 [copdma] start
 [copdma] off: set at line 64 0 times, elsewhere 0; cleared at line 192 0 times, elsewhere 0; across frames 0; copies wrong 0
-[copdma] on: set at line 64 0 times, elsewhere 77; cleared at line 192 0 times, elsewhere 77; across frames 0; copies wrong 0
+[copdma] on: set at line 64 0 times, elsewhere 78; cleared at line 192 0 times, elsewhere 78; across frames 0; copies wrong 0
 [copdma] big: set at line 64 0 times, elsewhere 0; cleared at line 192 0 times, elsewhere 0; across frames 0; copies wrong 0
 [copdma] audio: LC $FFFFFFFF of $00014C58, LEN 65535, PER 65535, VOL 65535, DMACONR $03F1; channel 0 mode 0, period 0, volume 0, at $00000000 to $00000000; buffer ends 10 in 30 frames
 [copdma] changed: AUD0LEN 0, AUD0PER 0 of 100
