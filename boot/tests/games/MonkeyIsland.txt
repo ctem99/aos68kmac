@@ -21,9 +21,11 @@ mark play 12
 mouse 60 30 8
 button left 200                                        # walk there, to the SCUMM Bar's door
 wait 6
+until 20 change 0.3 : button left 200                  # again: a click can go missing on a busy host
 moved walk 0.3
 mouse -60 0 4
 button left 200
 wait 4
+until 20 change 0.3 : button left 200
 moved back 0.3
 measure play 10
