@@ -102,4 +102,5 @@ The output of a release build is scanned for the words of the trace scan; a hit 
 | docs/install.md | install CD layout (mkcd.py), the port's additions as extras, installer, installation on the host | mkcd.py, extras.py, amiga/extras.c, amiga/installer.c, any install script |
 | docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log, network console | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py, netlog.py |
 | docs/tests.md | the test suite, qemu build and patches, layout test, model test bed, build checks, bench command | tests/ |
+| docs/test-results.md | test machine, totals of the suite, earlier speed and memory figures | tests/history/, tests/ref/ |
 | docs/release.md | -DRELEASE, trace scan, releases | release builds, tests/scan.py and its lists |
