@@ -2,7 +2,7 @@
 
 Test machine, totals of the test suite and earlier speed and memory figures. The tests: tests.md. Index: ../README.md.
 
-All figures are from qemu. No measurement on a Quadra 800 is recorded.
+All figures are from qemu. No measurement on a Quadra 800 is recorded; its specifications are below for comparison.
 
 ## Test machine
 
@@ -18,6 +18,29 @@ All figures are from qemu. No measurement on a Quadra 800 is recorded.
 | Host before 2026-12-10 | macOS on x86_64; model not recorded |
 
 The versions in use are checked at each start of the suite (tests.md "Pinned versions").
+
+## Quadra 800: specifications
+
+The machine that the port is made for, as built by Apple. Source: Apple's developer note for the Macintosh Centris 610,
+Centris 650 and Quadra 800, chapter 1 (Tables 1-1 and 1-4) and chapter 2.
+
+| Part | Quadra 800 |
+|---|---|
+| Processor | MC68040, 33.33 MHz, with FPU and MMU; instruction and data cache of 4 KB each |
+| RAM | 8 MB, up to 136 MB with 4 SIMMs, 60 ns; interleaved access with bank pairs of equal size |
+| Video RAM | 512 KB, up to 1 MB, 80 ns |
+| Built-in video | up to 16 bits per pixel |
+| Pixel depth at 640 x 480, 800 x 600, 832 x 624 | 8 bits with 512 KB, 16 bits with 1 MB (colour) |
+| Pixel depth at 1024 x 768, 1152 x 870 | 4 bits with 512 KB, 8 bits with 1 MB |
+| Sound | 8-bit mono input, 8-bit stereo output |
+| SCSI | 53C96 controller; 3 internal drives, 1 external port |
+| Floppy disk drive | 1 internal, 1.44 MB |
+| Ethernet | built in, AUI connector |
+| Ports | 2 ADB, 2 serial |
+| Expansion | 3 NuBus slots, 1 processor-direct slot |
+
+Differences of the emulated machine that concern the tests: qemu has no model of the caches and of the bus timing, and
+offers 8 and 32 bits per pixel, not 16.
 
 ## Suite totals
 
@@ -47,8 +70,34 @@ when repeated.
 | 2026-12-17 | 8 MB of chip RAM | 57 of 57 | 53 in the whole run; netlog, eclock and windows after a build of their programs, ramfree against a new reference |
 | 2026-12-17 | 8 MB of chip RAM | 58 of 58 | 57 in the whole run, sprites, seriallink and dmahigh on their second run; ramfree against a new reference |
 
-The list holds the totals on record; runs without a recorded total are not in it. No total of the whole suite is on
-record after 2026-12-17.
+The list holds the totals on record. The later runs are below; for them no total was recorded.
+
+## Runs since 2026-12-17
+
+Runs of the whole suite, and runs of the tests that a change concerns. The date is that of the record. "Layouts": `make
+layouttest`, tests of the suite on 9 perturbed memory layouts.
+
+| Date | Run | Result |
+|---|---|---|
+| 2026-12-17 | two machines on the serial link: seriallink, xfer; layouts | passed; 9 of 9 |
+| 2026-12-17 | status overlay on RTG screens: wb_rom, p96sprite, sprites; layouts | passed; 9 of 9 |
+| 2026-12-17 | super-hires colours on 40.063 and 40.068 A1200: shrgfx, shres; layouts | passed; 9 of 9 |
+| 2026-12-17 | write sites of 40.068 A4000: kssites on three Kickstarts, romfree; layouts | no difference; passed; 9 of 9 |
+| 2026-12-17 | CIA write rate: speed (211 values); layouts | passed; 9 of 9 |
+| 2026-12-17 | automatic display updates: dispauto, menu, profiles, auto, wb_bench; layouts | passed |
+| 2026-12-17 | fixed costs of the line loop: sprites, shres, windows, multiview, speed; layouts | passed |
+| 2026-12-17 | lines of a field: beam (PAL 50.05 Hz, NTSC 59.57 Hz), wb_bench | passed |
+| 2026-12-17 | c2p shortcut in games: wb_bench, speed, sprites, records; layouts | passed; 9 of 9 |
+| 2026-12-17 | NTSC chip set: ntsc, menu, profiles, traps, sound, paula, wb_bench, auto, records, hwprobe, eclock, beam, speed; layouts | passed; 9 of 9 |
+| 2026-12-19 | whole suite, 8 MB of chip RAM | passed but for ramfree, which was short of its reference by the same amount at the default size; layouts 9 of 9 |
+| 2026-12-19 | speed after that change, 216 values | 211 equal, the others within +1.0 % |
+| 2026-12-19 | whole suite with two further systems, for the drives and folders | carried out before the merge; result not recorded in figures |
+| 2026-12-19 | installer, Mac volumes: profile, cdfs, macvol | passed |
+| 2026-12-21 | disc changer: cdchange, cdfs, cdinstall, toolbox, extras, macvol; layouts | passed; 9 of 9 |
+| 2026-12-21 | window of the image tools: gui, aosmac, cdinstall | passed |
+| 2026-12-22 | speed on 40.068 A1200, 223 values within 15 % of the reference | passed on the second run; in the first one value was outside the limit, SCSI reads of 512 bytes, 11,276 a second against 14,348 |
+
+Tests of work not yet merged are not listed.
 
 ## Speed
 
