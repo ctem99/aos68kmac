@@ -19,7 +19,15 @@
  * "W <frame> <pc> <page> <kind> <source page> <instructions>" for each 4 KB page whose every word was stored again: kind C, each
  * word with the value last loaded from the same place of one other page; Z, one long all over; M, copied from one distance
  * that is no multiple of 4 KB; G, anything else. <instructions>: those run outside the cartridge for the page's stores, each
- * store with what ran since the one before it. Looked at when a page's first or last word is stored, and for every page stored to when a frame ends. */
+ * store with what ran since the one before it. Looked at when a page's first or last word is stored (<pc>: that store), and
+ * for every page stored to when a frame ends (<pc> 0: not filled in the order of its addresses).
+ *
+ * With mem=<chip>:<lo>:<hi>[:<lo>:<hi>...] (the size of chip RAM; the address ranges of the renderer's code that reads the
+ * planes) the data accesses of the program's own code (below the cartridge) are counted too. A plane shown is 32 bytes of
+ * chip RAM that the renderer's code has read before. Each snapshot then has "M <addr> <bytes read from fast RAM> <written
+ * there> <read from planes shown> <written there> <read from other chip RAM> <written there> <lowest, highest address read
+ * in fast RAM> <lowest, highest plane address written>" and "B <addr> <the instruction's bytes>" for each address with a
+ * count. */
 #include <glib.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -48,6 +56,32 @@ static int pages;
 static uint64_t total(int i) { return ((uint64_t *)qemu_plugin_scoreboard_find(tots, 0))[i]; }
 static FILE *blog;
 static struct qemu_plugin_register *r_sp;
+struct macc { uint64_t n[6]; uint32_t rlo, rhi, wlo, whi; uint8_t code[22], len; };
+static struct macc *macc;                      /* mem=: by slot */
+static uint32_t m_chip, m_rng[16], nrng;
+static uint8_t shown[1u << 18];                /* 32 bytes of chip RAM each, up to 8 MB */
+
+/* the program's data access: u the slot */
+static void on_mem(unsigned int vcpu, qemu_plugin_meminfo_t info, uint64_t va, void *u)
+{
+	struct macc *m = &macc[GPOINTER_TO_UINT(u)];
+	uint32_t a = (uint32_t)va, n = 1u << qemu_plugin_mem_size_shift(info);
+	int st = qemu_plugin_mem_is_store(info);
+	if (a < m_chip) {
+		if (!shown[a >> 5]) { m->n[4 + st] += n; return; }
+		m->n[2 + st] += n;
+		if (st) { if (a < m->wlo) m->wlo = a; if (a > m->whi) m->whi = a; }
+	} else if (a < 0xA00000 || (a >= 0xC00000 && a < 0xD80000) || a >= 0x1000000) {
+		m->n[st] += n;
+		if (!st) { if (a < m->rlo) m->rlo = a; if (a > m->rhi) m->rhi = a; }
+	}
+}
+
+/* the renderer reads a plane */
+static void on_plane(unsigned int vcpu, qemu_plugin_meminfo_t info, uint64_t va, void *u)
+{
+	if (va < m_chip) shown[va >> 5] = 1;
+}
 
 static uint32_t rd32(uint64_t a, GByteArray *b)
 {
@@ -178,6 +212,18 @@ static void snapshot(const char *path)
 	g_mutex_lock(&lock);
 	for (uint32_t i = 0; i < nslot; i++)
 		if (c[i]) fprintf(f, "I %x %" PRIu64 "\n", slot_pc[i], c[i]);
+	for (uint32_t i = 0; macc && i < nslot; i++) {
+		struct macc *m = &macc[i];
+		if (!c[i] || !m->len) continue;
+		if (m->n[0] | m->n[1] | m->n[2] | m->n[3] | m->n[4] | m->n[5]) {
+			fprintf(f, "M %x", slot_pc[i]);
+			for (int k = 0; k < 6; k++) fprintf(f, " %" PRIu64, m->n[k]);
+			fprintf(f, " %x %x %x %x\n", m->rlo, m->rhi, m->wlo, m->whi);
+		}
+		fprintf(f, "B %x ", slot_pc[i]);
+		for (int k = 0; k < m->len; k++) fprintf(f, "%02x", m->code[k]);
+		fputc('\n', f);
+	}
 	put_tab(f, excs, 'E');
 	put_tab(f, irqs, 'Q');
 	if (blog) fflush(blog);
@@ -247,6 +293,17 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *u)
 			qemu_plugin_register_vcpu_insn_exec_cb(in, pc == a_blit ? on_blit : on_render, QEMU_PLUGIN_CB_R_REGS, NULL);
 		for (int k = 0; blog && k < nbend; k++) if (pc == a_bend[k]) qemu_plugin_register_vcpu_insn_exec_cb(in, on_bend, QEMU_PLUGIN_CB_NO_REGS, NULL);
 		if (pc == a_tick) qemu_plugin_register_vcpu_insn_exec_cb(in, on_tick, QEMU_PLUGIN_CB_RW_REGS, NULL);
+		if (macc && pc < 0xF00000) {               /* the program's code */
+			struct macc *m = &macc[s - 1];
+			if (!m->len) { m->len = (uint8_t)qemu_plugin_insn_data(in, m->code, sizeof m->code); m->rlo = m->wlo = ~0u; }
+			qemu_plugin_register_vcpu_mem_cb(in, on_mem, QEMU_PLUGIN_CB_NO_REGS, QEMU_PLUGIN_MEM_RW, GUINT_TO_POINTER(s - 1));
+		} else if (macc) {
+			for (uint32_t k = 0; k + 1 < nrng; k += 2)
+				if (pc >= m_rng[k] && pc < m_rng[k + 1]) {
+					qemu_plugin_register_vcpu_mem_cb(in, on_plane, QEMU_PLUGIN_CB_NO_REGS, QEMU_PLUGIN_MEM_R, NULL);
+					break;
+				}
+		}
 		qemu_plugin_u64 e = { sb, (s - 1) * sizeof(uint64_t) };
 		qemu_plugin_register_vcpu_insn_exec_inline_per_vcpu(in, QEMU_PLUGIN_INLINE_ADD_U64, e, 1);
 		if (!blog) continue;
@@ -273,6 +330,13 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 		else if (!strncmp(argv[i], "bend=", 5)) for (char *p = argv[i] + 4; *p && nbend < 4; ) a_bend[nbend++] = strtoull(p + 1, &p, 16);
 		else if (!strncmp(argv[i], "pages=", 6)) pages = argv[i][6] == '1';
 		else if (!strncmp(argv[i], "log=", 4)) blog = fopen(argv[i] + 4, "w");
+		else if (!strncmp(argv[i], "mem=", 4)) {
+			char *p = argv[i] + 4;
+			m_chip = (uint32_t)strtoul(p, &p, 16);
+			while (*p && nrng < 16) m_rng[nrng++] = (uint32_t)strtoul(p + 1, &p, 16);
+			macc = calloc(NSLOT, sizeof *macc);
+			if (!macc || m_chip > 0x800000) { fprintf(stderr, "qprof: mem=\n"); return -1; }
+		}
 	if (!a_tick || !ncell || !snap) { fprintf(stderr, "qprof: tick=, cells= and snap= needed\n"); return -1; }
 	sb = qemu_plugin_scoreboard_new(NSLOT * sizeof(uint64_t));
 	tots = qemu_plugin_scoreboard_new(2 * sizeof(uint64_t));

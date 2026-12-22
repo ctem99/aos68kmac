@@ -7,7 +7,7 @@ per frame.
 The script's steps run at the host's speed, without -icount and without the plugin (under -icount most scripts fail before
 `measure`: loading takes the guest several times as long, so timed steps come too early). At `measure` qemu is stopped and
 its state written by qemu's migration to a file; a second qemu takes the state on under -icount shift=5,sleep=off with the
-plugin, --settle frames, then --windows windows of --frames frames, no input. There the guest's time is its instructions x 32
+plugin, --settle frames, then --windows windows of --frames frames, no input but a key named by --hold. There the guest's time is its instructions x 32
 ns (the speed test's -icount shift) and the host's load changes nothing. --poke starts the same state with cells of the
 cartridge changed, for two ways of one build side by side. What a figure stands for: work, in instructions, and the share of
 the frame it takes on a CPU that runs every instruction in 32 ns. A 68040 does not: a MOVEM or MOVE16 counts as one
@@ -15,6 +15,7 @@ instruction, an exception's entry, a cache miss and the video memory's wait coun
 
     sh tests/qprof/build.sh <dir>
     python3 -I tests/qprof/gameprof.py --hdf <hdf> --plugin <dir>/libqprof.dylib --out <dir> Lemmings ...
+    python3 -I tests/qprof/gameprof.py --hdf <hdf> --plugin <dir>/libqprof.dylib --out <dir> --mem AlienBreed3D2 ...
     python3 -I tests/qprof/gameprof.py --summary <dir>/*/*.txt           # the finished tables, a line each
     python3 -I tests/qprof/gameprof.py --show <dir>/<name>/<measure>     # the table again from its snapshots
     python3 -I tests/qprof/gameprof.py --pages ... --out <dir> Lemmings ...   # with the whole pages copied or cleared
@@ -22,7 +23,8 @@ instruction, an exception's entry, a cache miss and the video memory's wait coun
 
 Results: <out>/<name>/<measure>.txt (the table over all windows, with each group's spread between them), <measure>.0 to .<n>
 (the plugin's snapshots), .png (the screen at the end; <measure>-at.png the one the state was taken at), with --blits blits.txt
-(every blit's registers and every render, by frame: qprof.c), the run's own files in
+(every blit's registers and every render, by frame: qprof.c), with --mem <measure>-loops.txt (the program's loops that
+write planes shown: loops() below), the run's own files in
 out/tests/games/<name>/ as tests/games.py leaves them. The groups (GROUPS below) are the cartridge's parts by source file
 and line; vecs_render's own instructions include what the compiler inlined into it (the render's parts by the cartridge's
 own clocks: diag.h D_RND_PART)."""
@@ -52,6 +54,7 @@ RENDER = {'render: conversion': 'c2p_line line_px c2p_cl c2p_at c2p_place ham_ta
           'render: copper': 'copper_run cop_at cop_ix cop_lines cl_range cl_look cl_pick cl_kept cop_meet scr_sig line_cop line_col ci_run xm_used xm_build xm_mark xm_line',
           'render: signatures, M bits': 'row_sig line_m line_mod pg_look pg_written pg_steps pg_list pg_frame idl_sig idl_same line_rows'}
 RENDER = {f: g for g, l in RENDER.items() for f in l.split()}
+PLANE_READERS = ('c2p_line', 'row_sig')                  # --mem: what they read in chip RAM is a plane shown
 SYMGROUP = {'acc_fault': 'trapped writes', 'l6_handler': 'tick service', 'l6_disp': 'tick service'}
 
 
@@ -138,6 +141,8 @@ def snap(path):
         p = l.split()
         if p[0] == 'I': c['I'][int(p[1], 16)] = int(p[2])
         elif p[0] in 'EQ': c[p[0]][(int(p[1], 16), int(p[2], 16))] = int(p[3])
+        elif p[0] == 'M': c.setdefault('M', {})[int(p[1], 16)] = [int(x) for x in p[2:8]] + [int(x, 16) for x in p[8:]]
+        elif p[0] == 'B': c.setdefault('B', {})[int(p[1], 16)] = bytes.fromhex(p[2])
         elif p[0] == 'C': c['C'] = dict(zip(CELLS + SYMS.more, (int(x) for x in p[1:])))
     return c
 
@@ -190,6 +195,55 @@ def table(base, syms, title):
         out += ['', '%s a frame by handler: %s' % (what, ', '.join('%s %.1f' % (x, n / fr) for x, n in h.most_common(8)))]
         for (t, fname, f), n in src.most_common(12):
             out.append('  %-20s from %08x %-26s %8.1f/frame' % (t, f, fname, n / fr))
+    return '\n'.join(out) + '\n'
+
+
+def loops(base, syms):
+    """the program's loops that write planes shown (snapshots with mem=): a loop is the code from a branch's target to the
+    branch, where it goes back; its instructions are those run between the two addresses, routines it calls elsewhere left
+    out. By loop: ms a frame, bytes a frame read from fast RAM, written to planes shown, read from and written to chip RAM
+    that is not shown, read from planes shown, the ranges read and written, how deep it lies in other such loops. First the
+    sums over the outermost ones: all, and those that read a quarter as much fast RAM as they write planes or more (a
+    conversion reads as much as it writes with 8 planes, less with a buffer of pixels packed or doubled, more with fewer
+    planes)"""
+    import m68kdis
+    sn, i = [], 0
+    while os.path.exists('%s.%d' % (base, i)): sn.append(snap('%s.%d' % (base, i))); i += 1
+    a, b = sn[0], sn[-1]
+    fr = b['C']['frames_c'] - a['C']['frames_c']
+    n = {pc: v - a['I'].get(pc, 0) for pc, v in b['I'].items() if pc < 0xF00000 and v > a['I'].get(pc, 0)}
+    old = a.get('M', {})
+    m = {pc: [x - y for x, y in zip(v[:6], old.get(pc, [0] * 6))] + v[6:] for pc, v in b.get('M', {}).items() if pc in n}
+    pcs, back = sorted(n), {}
+    for pc in pcs:
+        t = m68kdis.decode(b['B'][pc] + bytes(24), pc, pc)[1]
+        k = re.match(r'(?:b(?:ra|cc|cs|eq|ge|gt|hi|le|ls|lt|mi|ne|pl|vc|vs)|db\w+|fb\w+)[bwslx]? (?:%\w+,)?0x([0-9a-f]+)$', t)
+        if k and int(k.group(1), 16) <= pc < int(k.group(1), 16) + 0x8000: back[int(k.group(1), 16)] = max(pc, back.get(int(k.group(1), 16), 0))
+    res = []
+    for lo, hi in back.items():
+        own = pcs[bisect.bisect_left(pcs, lo):bisect.bisect_right(pcs, hi)]
+        acc = [m[p] for p in own if p in m]
+        s = [sum(x[k] for x in acc) / fr for k in range(6)]
+        if s[3] < 16: continue
+        rd, wr = [x for x in acc if x[0]], [x for x in acc if x[3]]
+        res.append((lo, hi, sum(n[p] for p in own) * NS / 1e6 / fr, s, min((x[6] for x in rd), default=0), max((x[7] for x in rd), default=0),
+                    min(x[8] for x in wr), max(x[9] for x in wr)))
+    res.sort(key=lambda x: (x[0], -x[1]))
+    top, end = [], -1
+    for r in res:
+        if r[0] > end: top.append(r); end = r[1]
+        elif r[1] > end: end = r[1]                      # overlapping, none inside the other: counted by the first alone
+    allw = sum(v[3] for v in m.values()) / fr
+    conv = [r for r in top if r[3][0] * 4 >= r[3][3]]
+    out = ['the program: %.2f ms a frame; %.0f bytes a frame written to planes shown, %.0f to other chip RAM' % (
+        sum(n.values()) * NS / 1e6 / fr, allw, sum(v[5] for v in m.values()) / fr),
+        'loops that write planes shown: %.2f ms, %.0f bytes; of these that read fast RAM: %.2f ms, %.0f bytes' % (
+        sum(r[2] for r in top), sum(r[3][3] for r in top), sum(r[2] for r in conv), sum(r[3][3] for r in conv)),
+        'loop                    ms/frame  rd fast  wr shown  rd shown  rd chip  wr chip  fast RAM read         planes written']
+    for r in sorted(res, key=lambda x: -x[2])[:40]:
+        deep = sum(1 for q in res if q is not r and q[0] <= r[0] and q[1] >= r[1])
+        s = r[3]
+        out.append('%-22s %8.2f %8.0f %9.0f %9.0f %8.0f %8.0f  %08x-%08x  %06x-%06x' % ('  ' * min(deep, 3) + '%x-%x' % r[:2], r[2], s[0], s[3], s[2], s[4], s[5], *r[4:]))
     return '\n'.join(out) + '\n'
 
 
@@ -360,6 +414,7 @@ class PRun(G.Run):
         if pk: pa += ',poke=' + ':'.join('%x:%x' % (self.sym[k], int(v, 0)) for k, v in (x.split('=') for x in pk.split('+')))
         if self.blits: pa += ',blit=%x,render=%x,frames=%x,log=%s-blits.txt,bend=%s,pages=%d' % (
             self.sym['blit_start'], self.sym['vecs_render'], self.sym['frames_c'], base, ':'.join(blit_ends(self.sym)), self.pages)
+        if self.mem: pa += ',mem=%x' % self.chip + ''.join(':%x:%x' % self.span[f] for f in PLANE_READERS)
         extra = ['-append', self.head['boot']] if self.head['boot'] else []
         load, last = os.getloadavg()[0], '%s.%d' % (base, self.windows)
         with open(base + '.info', 'w') as f: f.write('%d %.0f %s\n' % (self.chip, load, pk))
@@ -368,6 +423,7 @@ class PRun(G.Run):
             end = time.time() + self.limit
             while 'inmigrate' in q.mon.cmd('info status'): time.sleep(0.2)
             q.mon.cmd('cont')                            # the state was taken from a stopped qemu: this one waits, too
+            if self.hold: q.mon.cmd('sendkey %s 600000' % self.hold)      # held in the guest's time, past the last window
             while not os.path.exists(last):
                 R.check(q.alive(), 'Not running: qemu with the state (%s)' % open(os.path.join(self.d, 'prof', 'qemu.txt')).read()[-300:])
                 R.check(time.time() < end, 'Not measured in %d s: %s' % (self.limit, name))
@@ -377,6 +433,8 @@ class PRun(G.Run):
         G.png(base + '.png', img); os.remove(base + '.ppm')
         t = table(base, SYMS, '%s %s%s' % (self.name, name, ' ' + pk if pk else ''))
         open(base + '.txt', 'w').write(t)
+        if self.mem:
+            with open(base + '-loops.txt', 'w') as f: f.write(loops(base, SYMS))
         self.figs.append(t.splitlines()[0])
         self.say('figure', True, t.splitlines()[0])
 
@@ -416,16 +474,19 @@ def main():
     ap.add_argument('--blits', action='store_true', help='each blit and render into <out>/<name>/blits.txt (qprof log=)')
     ap.add_argument('--pages', action='store_true', help='--blits, and the 4 KB pages the program itself stores whole (qprof pages=)')
     ap.add_argument('--whole', action='store_true', help='names: files of --pages; the whole pages copied and cleared, one line each')
+    ap.add_argument('--hold', help='a key of qemu\'s sendkey (left; kp_4 with the joystick layer; joined with "-"): held while the state runs, for a picture that moves')
+    ap.add_argument('--mem', action='store_true', help="the program's data accesses too: its loops that write planes shown (slower)")
     ap.add_argument('--summary', action='store_true', help='names: tables (.txt) of finished profiles, one line each')
     args = ap.parse_args()
     if args.summary: print(summary(args.names)); return 0
     if args.whole: print(whole_table(args.names)); return 0
     SYMS = Syms(os.path.join(R.OUT, 'vecs.elf'), os.path.join(CART, 'ks.rom'))
     if args.show:
-        print(table(args.show, SYMS, args.show), end='')
+        print(loops(args.show, SYMS) if args.mem else table(args.show, SYMS, args.show), end='')
         return 0
     R.check(args.plugin and args.out and args.hdf, 'Needed: --plugin, --out, --hdf')
     sym = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.run(['m68k-elf-nm', os.path.join(R.OUT, 'vecs.elf')], capture_output=True, text=True).stdout.splitlines() if len(l.split()) == 3}
+    size = {l.split()[3]: int(l.split()[1], 16) for l in subprocess.run(['m68k-elf-nm', '-S', os.path.join(R.OUT, 'vecs.elf')], capture_output=True, text=True).stdout.splitlines() if len(l.split()) == 4}
     res = []
     for n in args.names:
         pd = os.path.join(args.out, n)
@@ -435,6 +496,8 @@ def main():
         r.pd, r.chip, r.sym, r.plugin, r.pokes, r.keep = pd, chip_of(r.head), sym, args.plugin, args.poke, args.keep_state
         r.settle, r.windows, r.frames, r.limit, r.blits = args.settle, args.windows, args.frames, args.limit, args.blits or args.pages
         r.pages = args.pages
+        r.hold = args.hold
+        r.mem, r.span = args.mem, {f: (sym[f], sym[f] + size[f]) for f in PLANE_READERS}
         res.append(r.go())
     print('%d of %d passed' % (sum(res), len(res)))
     return 0 if all(res) else 1
