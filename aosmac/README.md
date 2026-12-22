@@ -110,8 +110,8 @@ compressed or not by its ending. The blocks written are read back and compared.
 - Hard drives are read and written on macOS only.
 
 Builds and copies are commands of the tools (boot/mkdisk.py, boot/mkcd.py, boot/blockcopy.py). The paths and partitions are kept in
-~/Library/Application Support/aosmac68k/window.json (Linux: ~/.config/aosmac68k, Windows: %APPDATA%\aosmac68k; AOSMAC_SETTINGS names
-another file); an identifier is not.
+aosmac68k-settings/window.json beside aosmac68k.py (AOSMAC_SETTINGS names another file), so the program's directory must be writable;
+an identifier is not kept.
 
 ## Executables
 

@@ -11,7 +11,7 @@ hard drives that may be written to and what is done with an image come from the 
 tools take later appears here by itself; every other text is in TEXT (LANGUAGE.md LR-10). A build or a copy is the tool's own command in a process
 beside the window, ended by SIGTERM, which the tool answers by removing what it began (hosttool.py run). A hard drive is written to only by such a command, which
 the window starts when the user has typed the drive's identifier into an empty field; the tool checks it again (hostdrives.py).
-The paths and the partitions are kept in settings_file(), an identifier or a hard drive never."""
+The paths and the partitions are kept in settings_file(), in a directory beside this file, an identifier or a hard drive never."""
 import importlib.util, json, os, queue, re, shutil, signal, struct, subprocess, sys, tempfile, threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -110,8 +110,7 @@ STOP_S = 20                                        # a tool that has not ended s
 
 def settings_file():
     if os.environ.get('AOSMAC_SETTINGS'): return os.environ['AOSMAC_SETTINGS']
-    base = {'darwin': '~/Library/Application Support', 'win32': os.environ.get('APPDATA', '~')}.get(sys.platform, os.environ.get('XDG_CONFIG_HOME', '~/.config'))
-    return os.path.join(os.path.expanduser(base), NAME, 'window.json')
+    return os.path.join(HERE, NAME + '-settings', 'window.json')          # beside this file, nowhere else
 
 
 # ---- the fields

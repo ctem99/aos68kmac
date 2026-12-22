@@ -16,6 +16,8 @@ boot/runs/
 __pycache__/
 # the image tool's executables and aosmac-parts.zip (aosmac/freeze.py)
 aosmac/dist/
+# the window's settings, beside its program (aosmac/README.md)
+aosmac/*-settings/
 .DS_Store
 # agent worktrees and local Claude files; the adapted design rules and the project hook are tracked
 .claude/*

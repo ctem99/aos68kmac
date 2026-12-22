@@ -772,6 +772,14 @@ def main():
     check(got == want and h.w.volumes.images == images and h.w.kicks.paths == [p for p in j['kicks'] if os.path.isfile(p)] + [p for p in j['kicks'] if os.path.isdir(p)] and h.w.page.get() == 'drive' and h.w.tab.get() == 'kicks'
           and h.w.to['cd'].get() == folder['cd'], 'Not remembered: the paths (%s)' % got)
     check(state(h.w) == before and h.w.dest.get() == 'file', 'Not remembered: the partitions (%s, were %s)' % (state(h.w), before))
+    # without AOSMAC_SETTINGS they lie in a directory beside the program, made when they are first saved
+    own, here = os.environ.pop('AOSMAC_SETTINGS'), G.HERE
+    rel = os.path.join(G.NAME + '-settings', 'window.json')
+    check(G.settings_file() == os.path.join(os.path.dirname(os.path.abspath(G.__file__)), rel), 'Not beside the program: the settings (%s)' % G.settings_file())
+    G.HERE = os.path.join(D, 'program')
+    h.w.save()
+    check(os.path.isfile(os.path.join(G.HERE, rel)) and h.w.load() == json.load(open(own)), 'Not saved or not read beside the program: the settings')
+    os.environ['AOSMAC_SETTINGS'], G.HERE = own, here
     h.w.close()
     print(json.dumps(res))
 
