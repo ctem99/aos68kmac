@@ -70,6 +70,7 @@ when repeated.
 | 2026-12-17 | 8 MB of chip RAM | 57 of 57 | 53 in the whole run; netlog, eclock and windows after a build of their programs, ramfree against a new reference |
 | 2026-12-17 | 8 MB of chip RAM | 58 of 58 | 57 in the whole run, sprites, seriallink and dmahigh on their second run; ramfree against a new reference |
 | 2026-12-22 | other runs beside it | 82 of 83 | 78 in the whole run; sound and hwprobe, which the load of the host had failed, on repeats; traps and macmonitor after corrections of the tests: a program's line in the log split by a line of the cartridge, the field bit read while the system's vertical blank server sets it, and a wait for the tick that ended without one. ramfree fails: see below |
+| 2026-12-22 | host load 23 to 92 | 82 of 83 | 80 in the whole run; hwprobe and hwtest, which timed against the host's clock, after they were put on qemu's instruction counter. ramfree fails: the same free fast RAM as in the row before, see below. Its repeat ended early, as the test took the desktop of AROS in NTSC for one with a window open; corrected |
 
 The list holds the totals on record. The later runs are below; for them no total was recorded.
 

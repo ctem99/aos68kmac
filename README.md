@@ -64,8 +64,8 @@ Requirements (boot/docs/loader.md "Use"):
 
 In development. No release.
 
-- **qemu.** Test suite: 52 of 52 tests passed on 2026-12-17, in qemu 11.1.2 with the project's patches
-  (boot/docs/tests.md). Test machine, earlier totals, speed and memory figures: boot/docs/test-results.md.
+- **qemu.** Test suite: 82 of 83 tests passed on 2026-12-22, in qemu 11.1.2 with the project's patches
+  (boot/docs/tests.md). The one that fails, ramfree, finds about 10 KB less free fast RAM than its reference. Test machine, earlier totals, speed and memory figures: boot/docs/test-results.md.
 - **Quadra 800.** No measurement on the machine recorded. Behaviour and speed are known from qemu only. Speed
   figures from qemu count instructions, not bus cycles.
 

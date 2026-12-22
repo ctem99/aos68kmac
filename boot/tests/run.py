@@ -4652,7 +4652,8 @@ AROS_REQ = (102, 136, 187)     # the AROS ROM's title bar of an active window (a
 def aros_screen(img):
     """what the AROS ROM shows: 'req' (a system requester: a title bar of 200 or more active-window pixels in a row
     of the screen's middle, y 120-359; requesters are centred), 'workbook' (the screen title bar white, the rest
-    below the icons grey but for the pointer: no window open) or None"""
+    below the icons grey but for the pointer: no window open; the icons' names end at y 100 in PAL, 128 in NTSC, which
+    AROS takes when a busy host delays its measuring of the beam) or None"""
     w, h, px = img
     row = lambda y: px[3 * w * y:3 * w * (y + 1)]
     blue = bytes(AROS_REQ)
@@ -4661,7 +4662,7 @@ def aros_screen(img):
         if sum(1 for x in range(0, w * 3, 3) if r[x:x + 3] == blue) >= 200: return 'req'
     grey = bytes((170, 170, 170))
     white = sum(1 for x in range(0, w * 3, 3) if row(14)[x:x + 3] == bytes((255, 255, 255)))
-    other = sum(1 for y in range(110, h) for x in range(0, w * 3, 3) if row(y)[x:x + 3] != grey)
+    other = sum(1 for y in range(136, h) for x in range(0, w * 3, 3) if row(y)[x:x + 3] != grey)
     return 'workbook' if white >= w // 2 and other <= 400 else None
 
 
