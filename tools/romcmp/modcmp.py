@@ -1,5 +1,5 @@
-"""modcmp.py: a module compared between two images as normalised instruction streams (analysis/kickstart-compare.md
-section 2): moved code and relocated addresses are told apart from real changes.
+"""modcmp.py: a module compared between two images as normalised instruction streams:
+moved code and relocated addresses are told apart from real changes.
 
 Each image's module chunk becomes a token list: at an instruction start that dis.py's descent reached (R, J, H), the
 instruction with every address inside the module (branch targets, PC-relative operands, absolute longs, decimal

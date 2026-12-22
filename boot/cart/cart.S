@@ -128,7 +128,7 @@ rt_init:
 	bclr	#0, ist_busy + \slot
 #endif
 .endm
-/* Nesting counter per ISTACKM slot (development builds; analysis/pitfalls.md 4.5): ist_busy[slot] is set from
+/* Nesting counter per ISTACKM slot (development builds): ist_busy[slot] is set from
  * before the save into the slot to after the push of its value, ist_reent[slot] counts the entries that found it
  * set, that is a nested entry of the same handler that overwrote the slot before the outer one pushed it (slots:
  * 0 l6_sp, 1 acc_sp, 2 trace_sp, 3 scc_sp, 4 al_sp). The handlers below cannot do that: each raises the IPL to 7
@@ -636,7 +636,7 @@ ak_hook:
 	.long	0x2F2F0010
 	.popsection
 
-/* Bus errors that code expects (analysis/pitfalls.md 4.2; Linux __ex_table): fix_tab lists {first, end, resume}:
+/* Bus errors that code expects (Linux __ex_table): fix_tab lists {first, end, resume}:
  * a bus error (TEA, SSW ATC = 0) whose stacked PC lies in [first, end) resumes at resume, with the registers as
  * they were at the fault (chip.c fix_fault, which counts it in fix_tea_c). The stacked PC of a read fault is the
  * reading instruction, which has changed no register (RTE would restart it; a read of a serialized page is aborted
@@ -749,10 +749,10 @@ trap_irq:
 	move.l	%a1, 16(%sp)
 	bra.w	l6_disp
 
-/* Line-A sites (vector 10; analysis/gap-plan.md G5a, docs/cartridge.md "Line-A sites"): a write "move.w/move.l
+/* Line-A sites (vector 10, docs/cartridge.md "Line-A sites"): a write "move.w/move.l
  * Dn/An/#imm/d16(As),d16(Am)" or "...,abs.l" whose opcode word vbr.c aline_site replaced by an A-line word ($A000-$A7FF;
  * bits 2-0 Am, 6-3 the source register (D0-D7 0-7, A0-A7 8-15), 7 an immediate source, 8 long, 9 abs.l, 10 a d16(As)
- * source with As in bits 5-3, read here in supervisor mode; analysis/gap-plan.md G5b), its
+ * source with As in bits 5-3, read here in supervisor mode), its
  * extension words kept, is carried out here instead of through the write trap: a format 0 frame of 8 bytes on the
  * interrupted stack instead of the access fault's 60. The stacked PC, the A-line word's address (as
  * bench/hwprobe/speed.c aline_h has it), is looked up in the site set (vbr.c: {pc, A-line word << 16 | the original word} per site in vbr_tab's page, hashed
@@ -760,11 +760,11 @@ trap_irq:
  * the entry's. The operands: the source register from the registers saved here (a7: USP, or the sp before the frame),
  * the immediate and the address from the extension words; the frame's PC steps past them, and N and Z of the
  * stacked SR are set as the MOVE sets them, V and C cleared, X kept. A PC in the Kickstart image ($F80000-$FFFFFF) needs
- * no entry: an A-line word $A000-$A7FF there is one of vecs.c ks_aline's sites (analysis/gap-plan.md G5b). A plain register (chip.c cus_plain) at an even
+ * no entry: an A-line word $A000-$A7FF there is one of vecs.c ks_aline's sites. A plain register (chip.c cus_plain) at an even
  * address of the custom page is written through the cells' alias $DFE000, the whole write; one with side effects
  * goes to custom_write (a long as two words); any other write to chip.c aline_wb, which completes it as the trap
  * completes a write-back. A site whose word is $A800 (bit 11) is the entry of a program's chunky-to-planar routine
- * (analysis/gap-plan.md G11, vecs.c c2p_site): vecs.c c2p_call takes the call, then the routine's RTS is carried out
+ * (vecs.c c2p_site): vecs.c c2p_call takes the call, then the routine's RTS is carried out
  * here (the return address popped from the program's stack; from supervisor mode the frame moves up by its 4 bytes),
  * every register as it was; a call it does not take goes on at the address it returns (the routine's first
  * instructions elsewhere, then its rest), every register as at the entry. An A-line word that is not a site goes on to exc_hook as it came, at the IPL it came with. IPL 7 from

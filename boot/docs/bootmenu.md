@@ -332,7 +332,7 @@ machine over (below).
   | Joystick Layout | 1 Button, 2 Buttons, CD32 | D_JOY_LAYOUT (Joystick Options' Layout) |
 
   Automatic has no place in a record: a setting the record does not name keeps the boot's value. The per-game write
-  lists (analysis/gap-plan.md G10) are to be entries of the same file, in the form G10 gives them.
+  lists are to be entries of the same file: per write its address, the instruction's bytes and the form of the write.
 - `C2P=` names the program's chunky-to-planar routine for the c2p shortcut (cartridge.md "c2p shortcut"; cart/diag.h
   struct rc_c2p and struct dx_c2p): its first 8 to 32 bytes in hex, then `name:value` parts separated by spaces
   (numbers decimal or hex after `$`, registers d0-d7 and a0-a7, `@n` the 4 bytes at offset n of the context,

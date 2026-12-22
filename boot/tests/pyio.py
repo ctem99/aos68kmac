@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pyio.py --hdf <hdf> [part ...]: the image build's writes done in Python (PLAN.md "Preview release" step 3)
+"""pyio.py --hdf <hdf> [part ...]: the image build's writes done in Python
 against the host programs they replace. Parts (every part when none is named):
 
   install  amiga/install.py, p96/install.py and cdfs/install.py, run

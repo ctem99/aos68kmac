@@ -1,5 +1,5 @@
-/* Hardware probe: sound chip set (HWProbe EASC), analysis/gap-plan.md H4 (possibilities.md section 5 question 8,
- * BN7; docs/diagnostics.md "PDMA, EASC and NMI sets").
+/* Hardware probe: sound chip set (HWProbe EASC; docs/diagnostics.md
+ * "PDMA, EASC and NMI sets").
  * Registers ([EASC]: bitsavers mess/Enhanced_Apple_Sound_Chip_EASC.html; NetBSD sys/arch/mac68k/obio/ascreg.h 1.5):
  * $800 version ($B0; NetBSD reads recorded samples at FIFO_A_ALT $1000 on version $BB, at $000 otherwise), $801
  * mode (1 FIFO), $803 bit 7 FIFO clear, $804 FIFO status (bit 0 A half, 1 A full/empty, 2 B half, 3 B full/empty),

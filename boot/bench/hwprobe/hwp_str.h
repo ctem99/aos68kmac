@@ -1,4 +1,4 @@
-/* Hardware probe: string table (LANGUAGE.md LR-10): every text the tool shows, one id each
+/* Hardware probe: string table: every text the tool shows, one id each
  * (strings.c). */
 #ifndef HWP_STR_H
 #define HWP_STR_H

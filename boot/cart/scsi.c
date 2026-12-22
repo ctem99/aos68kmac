@@ -121,8 +121,8 @@ static void esp_init(void)
  * 512-byte block the FIFO shows the target's data (data in: a move's worth, 4 or 2 bytes) or has been
  * emptied (data out), the same wait at every block boundary as the Mac's SCSIRBlind/SCSIWBlind with one
  * scInc per block (macdrv/macdrv.S); inside a block the port's handshake paces the moves.
- * A target that pauses inside a block longer than the port waits makes the move a bus error (analysis/
- * pitfalls.md H1, 4.2): cart.S fix_tab resumes after the move loop (chip.c fix_fault, counted in fix_tea_c).
+ * A target that pauses inside a block longer than the port waits makes the move a bus error:
+ * cart.S fix_tab resumes after the move loop (chip.c fix_fault, counted in fix_tea_c).
  * The bytes moved are then those before the faulted read (data in: the loop's end address), or what the chip
  * took by its transfer counter once its FIFO has emptied (data out, as Linux mac_esp.c does after its loop);
  * the wait for the FIFO follows as at a block boundary, and the block goes on from there (16 bus errors in a

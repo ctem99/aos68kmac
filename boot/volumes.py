@@ -1,5 +1,5 @@
 """volumes.py: what a volume image holds, read from the volume itself (look), for the tools that put one on a hard drive or a CD (../aosmac/aosmac.py, mkcd.py,
-mkdisk.py). A volume is not judged by the release of AmigaOS on it (CLAUDE.md D10): each is taken, what the port adds is fitted to what is
+mkdisk.py). A volume is not judged by the release of AmigaOS on it: each is taken, what the port adds is fitted to what is
 found, and what keeps it from working is said in a line (notes). Refused is a file that cannot be read or is no AmigaDOS volume."""
 import os, re, struct
 
@@ -7,7 +7,7 @@ import amivol, hosttool
 from hosttool import Refused
 
 VERSION, STARTUP, RTG, CARD = 'Libs/version.library', 'S/Startup-Sequence', 'Libs/Picasso96/rtg.library', 'Libs/Picasso96/Mac.card'
-OWN_ROM = 46                   # a system from this version on asks for a Kickstart of its own version (FURTHER.md section 3)
+OWN_ROM = 46                   # a system from this version on asks for a Kickstart of its own version
 # drawers that only a startup file makes work: the words by which one does
 STARTED = (('Devs/Monitors', rb'monitors|loadmondrvs', 'the Mac display and the chip set monitors are not added at startup'),
            ('Devs/DOSDrivers', rb'dosdrivers', 'the CD-ROM drive and the Mac volumes are not mounted at startup'))

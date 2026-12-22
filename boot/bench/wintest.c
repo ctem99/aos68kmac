@@ -25,8 +25,8 @@
  * colour 1 (register 17, red $F00) on lines $40-$4F. Sprites are clipped to the display window (HRM
  * "Sprite Hardware", "Horizontal Position"; vecs.c vecs_render, sprite.c spr_pixels): sprite 0 is not
  * shown, sprite 1 is. Then two frames
- * of 6 s each with a copper gradient (the renderer's frame CLUT in the 8-bit mode, analysis/gap-plan.md
- * G6; vecs.c xm_build): a lores view of lines $2C-$12B, one plane, its left half ones and its right half
+ * of 6 s each with a copper gradient (the renderer's frame CLUT in the 8-bit mode,
+ * vecs.c xm_build): a lores view of lines $2C-$12B, one plane, its left half ones and its right half
  * zeros; "[wintest] gradient": colour 0 set every second line to one of 128 colours (grad0) and colour 1
  * every fourth line to one of 64 (grad1), 192 colours that a 2-colour screen's free CLUT entries hold:
  * shown exactly; "[wintest] gradient, too many": both set every line to one of 256 each (over0, over1),

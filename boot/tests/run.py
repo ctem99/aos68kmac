@@ -563,7 +563,7 @@ def istack_use(q):
 
 
 def name_hits(img):
-    """the project's name on the Amiga side (user, 2026-12-11): every "aosmac" in the image's raw bytes (partition
+    """the project's name on the Amiga side: every "aosmac" in the image's raw bytes (partition
     map, HFS volume, payload, Amiga partition with what the boot wrote), but the Mac boot blocks' file names
     (stage1.S, blocks 0-1 of the Apple_HFS partition: Mac side); a list of 'block N: context'"""
     import scan
@@ -2287,7 +2287,7 @@ def runs(w, h, px, rgb, n=32):
 
 
 def t_vram512(args, d):
-    """RTG with 512 KB of video RAM (analysis/gap-plan.md P9, pitfalls.md H5): qemu's macfb has 4 MiB and
+    """RTG with 512 KB of video RAM: qemu's macfb has 4 MiB and
     its declaration ROM gives the video sResource a MinorLength of 1920 KB, so every Mac ROM boot has a
     board memory of $1E0000; a real Quadra 800 has 512 KB (1 MB expanded). A boot image whose stage 2
     cuts the video RAM to $7F000 bytes from the minor base (make S2FLAGS=-DVRAMCAP=0x7F000; the video RAM
@@ -2416,7 +2416,7 @@ def ptr_seen(img, tpl):
 
 
 def t_p96sprite(args, d):
-    """Mac.card's virtual hardware sprite (docs/p96.md "Pointer"; analysis/possibilities.md CN5): on the -kernel bench at
+    """Mac.card's virtual hardware sprite (docs/p96.md "Pointer"): on the -kernel bench at
     8 and 24 bits (P96SPRITE_DEPTHS), once with the video RAM alone (rtg.library's soft sprite) and once with Picasso96
     Memory + 1 MB ("p96mem=1", cart/vecs.c kernel_layout: the board memory in system RAM, Mac.card declares the
     sprite and the cartridge draws the pointer into the video RAM, cart/chip.c rtg_shadow). bench/p96ptr from
@@ -2483,18 +2483,18 @@ def t_traps(args, d):
     timer B's flag (chip.c, CIA pages on VBR 0); a level 6 handler written at $78 runs at IPL 6
     (vecs.c disp_set); at IPL 6 a polled CIA-B timer B underflows and shows in ICR, at IPL 7 in
     INTREQR (vecs.c cia_live); after 52 ms without a CIA read, a polled one-shot timer is found in its
-    window before it underflows (vecs.c CIA_STEP); after 71 ms without a tick CIA-A's TOD counts with the timers; the fault contract's cases (cart/chip.c acc_fault_c,
-    analysis/gap-plan.md P1a): MOVE16 and TAS into the custom page and page 0, a long write whose second half
+    window before it underflows (vecs.c CIA_STEP); after 71 ms without a tick CIA-A's TOD counts with the timers; the fault contract's cases (cart/chip.c acc_fault_c):
+    MOVE16 and TAS into the custom page and page 0, a long write whose second half
     is in the custom page, TAS on the custom page on VBR 0, MOVEM.W of CIA-B ICR on VBR 0 (TB seen once, cleared),
-    each by its bytes (qemu has no write-back slots, MA or LK); COLOR16-31 by one MOVEM.L, up and by -(An): every colour taken; the M bit (analysis/gap-plan.md G3a): the extension's
+    each by its bytes (qemu has no write-back slots, MA or LK); COLOR16-31 by one MOVEM.L, up and by -(An): every colour taken; the M bit: the extension's
     check at the start right (cart/chip.c mbit_check), and in user mode on a chip RAM page through the collector
     (chip_mod_pages): clear after a read 16 of 16 times, set after a read then a write 16 of 16; Line-A sites
-    (analysis/gap-plan.md G5a, cart/cart.S aline_hook): eight writes made sites, each right by the cells it wrote (a plain
-    register, INTENA through custom_write, word, long, immediate, an address register, a d16(As) source word and long
-    (G5b), the CCR, RAM, supervisor mode),
+    (cart/cart.S aline_hook): eight writes made sites, each right by the cells it wrote (a plain
+    register, INTENA through custom_write, word, long, immediate, an address register, a d16(As) source word and long,
+    the CCR, RAM, supervisor mode),
     counted, on VBR 0 too (slot $28 guarded) with another A-line word passed on to the handler at $28, put back; CIA-B's TOD read
     HI, MID, LO across 16 carries on the Amiga table and on VBR 0 at IPL 5 and 7: no value below the one before (the 8520's read
-    latch, vecs.c tod_hi; analysis/gap-plan.md P10); after a SERPER write on the Mac ROM start (console on
+    latch, vecs.c tod_hi); after a SERPER write on the Mac ROM start (console on
     SCC channel B) the program goes on (devices/serial.c macser_irq, Tx IP reset by RR0)"""
     import re
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'traptest'), 'c/traptest')], ['traptest'])
@@ -2605,7 +2605,7 @@ def t_windows(args, d):
     normal display), the view in the middle, border below its last line; a colour set 8 colour clocks before the window's right edge shows from the next line; then a frame whose window stop lies below
     its start (DIWSTRT $2C81, DIWSTOP $2C21, DIWHIGH $0100: stop $021, start $081), open to the line's end:
     yellow across the screen; then one closed between $A1 and $C0 (DIWSTRT $2CC1, DIWSTOP $2CA1) with sprite 0 in
-    the closed part (not shown, colour 0) and sprite 1 in the open part (red); then two copper gradients on colours 0 and 1 (analysis/gap-plan.md G6, vecs.c
+    the closed part (not shown, colour 0) and sprite 1 in the open part (red); then two copper gradients on colours 0 and 1 (vecs.c
     xm_build): 192 colours, each row of the Mac screen in its line's exact colours (the frame CLUT), and 512
     colours, more than the CLUT holds: each row in its line's colours through the RGB332 CLUT; then lists rewritten in
     place between frames (vecs.c "Copper list reuse"): one with COP1LC kept, cyan then orange; two in one page switched
@@ -2857,8 +2857,8 @@ def t_vbr0(args, d):
 
 WHDLOAD_LHA = os.environ.get('WHDLOAD_LHA', '/Volumes/osport/resources/soft/amigaos/m68k/WHDLoad/WHDLoad_20.1_usr.lha')
 WHDOWNLOAD = os.environ.get('WHDOWNLOAD', '/Volumes/osport/resources/soft/amigaos/m68k/WHDownload')
-WHD_GAMES = [('Turrican3', 'T/Turrican3_v1.5_2633.lha'), ('Zool2', 'Z/Zool2_v1.0_1111.lha'),   # analysis/gap-plan.md G9
-             ('Turrican2', 'T/Turrican2_v1.7_0029.lha')]                                       # analysis/whdload-rounds.md
+WHD_GAMES = [('Turrican3', 'T/Turrican3_v1.5_2633.lha'), ('Zool2', 'Z/Zool2_v1.0_1111.lha'),
+             ('Turrican2', 'T/Turrican2_v1.7_0029.lha')]
 # Turrican 2 in play: its play screen's display window (DIWSTRT $2C91, DIWSTOP $04C1 from its in-play copper lists, the
 # renderer's frame line), the title's being $2C81/$01C1; fire is Space on the joystick layer (cart/adb.c, Cmd-Ctrl-J)
 WHD_PLAY = {'Turrican2': r'\[vecs\] frame \w+ cop \w+ cop2 \w+ moves \w+ bplcon0 \w+ diw 2c91/04c1/'}
@@ -3090,7 +3090,7 @@ WBS_RUNS = 6
 def t_whdload_wbs(args, d):
     """WHDLoad 20.1 and Zool 2 started from SYS:WBStartup (the game's drawer's files there; its icon with the tool type
     NoWriteInfo, so that WHDLoad writes no icon back: an icon written while Workbench waits for a WBStartup program
-    makes Workbench 3.1 raise Alert 31000001, analysis/whdload-rounds.md), WBS_RUNS runs under qemu -icount WBS_ICOUNT:
+    makes Workbench 3.1 raise Alert 31000001), WBS_RUNS runs under qemu -icount WBS_ICOUNT:
     each reaches the game's display after "VBR 0 virtual" (its level 3 handler taken, more than 4 colours on the
     screen) and F10 brings the Workbench screen back ("SetSwitch on, restored bm"); no [alert]/[exc]. At shift 5
     the takeover stalled: WHDLoad polled the beam with INTENA 0 ($9EF264-$9EF278: V8 set, V8 clear, a line byte not 0)
@@ -4171,7 +4171,7 @@ def t_reboot(args, d):
         time.sleep(3)
         no_bad(q)
         check('[bootmenu] menu module' not in q.log(), 'Loaded: menu module without the mouse button')
-        # Kickstart's Line-A sites (analysis/gap-plan.md G5b, cart/vecs.c ks_aline): made at each start, their original
+        # Kickstart's Line-A sites (cart/vecs.c ks_aline): made at each start, their original
         # words put back first at the second (exec runs on its own Line-A handler until vecs_init); a ROM without
         # tests/kssites.py tables (the AROS ROM) has none: 00 made and put back at both starts
         made = re.findall(r'Kickstart writes made Line-A sites: (\S+)', q.log())
@@ -4517,7 +4517,7 @@ def aosmac_kick(d, ks, wb31):
     """what the tool takes as a Kickstart: cart/ks.rom with its bytes swapped, at the end of a larger file, and encrypted with a rom.key beside it, each
     the same image as the plain file; refused, each with its reason: damaged, linked for another address, without a start of an extension, encrypted
     without a key; and one that the cartridge has no write tables for: noted, and it boots to its Workbench with Picasso96 (on the chip set display it
-    does not: NEXT.md "Chip set display of a version 39 Kickstart")"""
+    does not yet: the screen stays grey)"""
     import kickstarts
     with open(ks, 'rb') as f: rom = f.read()
     at = os.path.join(d, 'kick'); os.makedirs(os.path.join(at, 'key'), exist_ok=True)
@@ -4687,7 +4687,7 @@ def aros_workbook(q, d):
         if seen == 'req':
             check(answered < 8, 'Not ending: system requesters (%d answered)' % answered)
             q.screendump(os.path.join(d, 'req%d.ppm' % (answered + 1)))
-            q.sendkey('f11-b', 300); answered += 1     # held as a hand does: no repeat into the shell (analysis/aros-rom.md)
+            q.sendkey('f11-b', 300); answered += 1     # held as a hand does: no repeat into the shell
             time.sleep(3)
         elif seen == 'workbook':
             break
@@ -4700,7 +4700,7 @@ def aros_workbook(q, d):
 def t_aros(args, d):
     """the public build's ROM: built without cart/ks.rom (KSROM=rom/aros/aros-rom.bin, its extension image at
     $E00000; out/aros), the test volume at SCSI ID 1: AROS runs its Startup-Sequence; each system requester on the
-    way (IPrefs's screen resets: 2 or 3; analysis/aros-rom.md) answered with Left Amiga (F11) + B, the negative gadget
+    way (IPrefs's screen resets: 2 or 3) answered with Left Amiga (F11) + B, the negative gadget
     (AROS rom/intuition/sysrequest_intern.c: LCOMMAND + IControl ic_ReqFalse); AROS's Workbook with no window,
     screen against tests/ref/aros.ppm.gz (title bar masked: memory figures), no [alert]/[exc]"""
     sel = aros_build()
@@ -4833,7 +4833,7 @@ PDMA_STALL = 5000      # bytes of pseudo-DMA data between the 2 ms stalls of tes
 
 
 def t_pdmafault(args, d):
-    """macscsi.device's blind transfers through bus errors in the pseudo-DMA loops (analysis/gap-plan.md P2): qemu's
+    """macscsi.device's blind transfers through bus errors in the pseudo-DMA loops: qemu's
     53C96 stops filling or emptying its FIFO for 2 ms after every PDMA_STALL bytes, and a move the FIFO cannot serve
     ends in a bus error (tests/qemu-esp-pdma-stall.patch, -global sysbus-esp.pdma-stall); the boot and HWProbe PDMA
     on the Workbench disk (with the write compare) and on a CD-ROM run through them (their output on serial.device unit
@@ -7002,7 +7002,7 @@ def wait_text(q, d, text, timeout, find=text_at):
 
 # ---- the extras of the install CD (extras.py, amiga/extras.c)
 # the six disks of Workbench 3.1, rev 40.42, that a volume without any addition is made from (stockwb31.py), and the
-# pre-install image tools/wb31_hdf_prep.py takes the Trashcan from: in the main checkout only, not in git
+# pre-install image tools/wb31_hdf_prep.py takes the Trashcan from (docs/tests.md "Test volume"): not in the repository, WB31_PRE names it
 WB31_ADFS = os.environ.get('WB31_ADFS', '/Volumes/osport/resources/os/install/amigaos/Workbench-3.1')
 WB31_PRE = os.environ.get('WB31_PRE')
 EX_KEYS = ('Graphics', 'Monitor', 'Tools', 'HWProbe', 'MacDisks', 'DiskImages', 'CD32', 'Ethernet', 'WiFi', 'AmiTCP', 'MIDI', 'Printer', 'WHDLoad', 'SharedFolder')
@@ -7095,9 +7095,9 @@ def ex_differ(what, got, want):
 def ex_clean(d):
     """a Workbench 3.1 without any addition of the port, made from its six disks (stockwb31.py), on
     a volume of 16 MB: the test volume of the suite has Picasso96 and more on it already"""
-    pre = WB31_PRE or os.path.join(os.path.dirname(sh(['git', '-C', BOOT, 'rev-parse', '--path-format=absolute', '--git-common-dir']).strip()),
-                                   'analysis', 'evidence', 'wb31_hdf_install', 'WB31-CLEAN.pre-install.hdf.gz')
-    check(os.path.exists(pre), 'Not found: the pre-install image %s (WB31_PRE)' % pre)
+    check(WB31_PRE, 'Not given: the pre-install image. Set WB31_PRE to it (a .hdf.gz; docs/tests.md "Test suite")')
+    pre = os.path.abspath(WB31_PRE)
+    check(os.path.isfile(pre), 'Not found: the pre-install image %s (WB31_PRE)' % pre)
     adfs, work = os.path.join(d, 'adfs'), os.path.join(d, 'wb31')
     os.makedirs(adfs, exist_ok=True); os.makedirs(work, exist_ok=True)
     for n in ('Install', 'Workbench', 'Extras', 'Storage', 'Locale', 'Fonts'):

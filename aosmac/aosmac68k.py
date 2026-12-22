@@ -8,7 +8,7 @@ usage: python3 aosmac/aosmac68k.py
 It needs a Python with tkinter and amitools 0.10; started with another one it starts itself again under one that has both, or says in one
 line what is missing. What a file is, what is on a volume image, the Macintosh models, the partitions with their sizes and additions, the names, the
 hard drives that may be written to and what is done with an image come from the tools' functions (fields below names them per field), so what the
-tools take later appears here by itself; every other text is in TEXT (LANGUAGE.md LR-10). A build or a copy is the tool's own command in a process
+tools take later appears here by itself; every other text is in TEXT. A build or a copy is the tool's own command in a process
 beside the window, ended by SIGTERM, which the tool answers by removing what it began (hosttool.py run). A hard drive is written to only by such a command, which
 the window starts when the user has typed the drive's identifier into an empty field; the tool checks it again (hostdrives.py).
 The paths and the partitions are kept in settings_file(), in a directory beside this file, an identifier or a hard drive never."""
@@ -160,7 +160,7 @@ class Dialogs:
     def folder(self, title, folder): return filedialog.askdirectory(title=title, initialdir=folder, mustexist=True)
 
     def confirm(self, root, title, text, gadget):
-        """a requester with two gadgets, the operation by its name and Cancel (LANGUAGE.md LR-15), which tk_messageBox does not have on the Mac"""
+        """a requester with two gadgets, the operation by its name and Cancel, which tk_messageBox does not have on the Mac"""
         d, said = tk.Toplevel(root), []
         d.title(title)
         d.transient(root)

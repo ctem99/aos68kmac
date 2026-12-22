@@ -1,0 +1,41 @@
+.KEY name/A,command/A/F
+.BRA {
+.KET }
+; Quadra1-Step: one measurement of S:Quadra1-Run, at most once. S:Probe/Progress.txt gets "start <name> <command>"
+; before it (on the disk before the command runs: Wait 5) and "end <name> <return code>" after it. A start without an
+; end is a command that hung before the last restart: it gets "hung <name>" and is not run again.
+; The report is written in RAM (T:) and copied to S:Probe afterwards, so that no block of the volume is on its way
+; while a measurement runs: a hang with a report open on the volume leaves it with a bad block ("Error validating"),
+; and nothing can be written to it after the restart. (RAMLOG and CART write S:Probe/RAMLog.txt themselves, at their end.)
+FailAt 30
+C:Search >NIL: S:Probe/Progress.txt "end {name} "
+IF NOT WARN
+  Echo "{name}: done before"
+  SKIP out
+ENDIF
+C:Search >NIL: S:Probe/Progress.txt "start {name} "
+IF NOT WARN
+  Echo "{name}: hung before the restart, left out"
+  C:Search >NIL: S:Probe/Progress.txt "hung {name} "
+  IF WARN
+    Echo >>S:Probe/Progress.txt "hung {name} "
+    C:HWProbe >NIL: ECHO [quadra1] hung {name}
+  ENDIF
+  SKIP out
+ENDIF
+Echo >>S:Probe/Progress.txt "start {name} HWProbe {command} " NOLINE
+C:Date >>S:Probe/Progress.txt
+Echo "{name} " NOLINE
+C:Date
+C:HWProbe >NIL: ECHO [quadra1] start {name}
+C:Wait 5
+C:HWProbe >NIL: {command} TO=T:{name}.txt
+Echo >T:Quadra1-End "end {name} return code $RC " NOLINE
+IF EXISTS T:{name}.txt
+  C:Copy >NIL: T:{name}.txt S:Probe/{name}.txt
+  C:Delete >NIL: T:{name}.txt
+ENDIF
+C:Type >>S:Probe/Progress.txt T:Quadra1-End
+C:Date >>S:Probe/Progress.txt
+C:HWProbe >NIL: ECHO [quadra1] end {name}
+LAB out

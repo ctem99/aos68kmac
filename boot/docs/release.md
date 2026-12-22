@@ -28,7 +28,7 @@ Commands: ../README.md "Release".
 
 ## Image tool
 
-`aosmac build` (../aosmac/aosmac.py; PLAN.md "Preview release" steps 1 and 3) makes one bootable image from the
+`aosmac build` (../aosmac/aosmac.py) makes one bootable image from the
 user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; --parts another drawer):
 
     python3 -I aosmac/aosmac.py build --kickstart <rom> --hdf <volume.hdf> [--p96 <archive or drawer>]
@@ -60,7 +60,7 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
 - The window ../aosmac/aosmac68k.py holds no check of its own: each field calls the tool's function for that file (aosmac.py
   workbench, kickstart, picasso96, mac_rom, qemu_version; mkcd.py installer_base, system, kickstart, archives; kickstarts.collect), which raises
   hosttool.Refused with the line that the command line prints; the build is the tool's command in a process group of its own. Test gui.
-- A failure is one line in LANGUAGE.md LR-06's form naming the file missing or wrong; exit 1 (usage errors 2).
+- A failure is one line naming the file missing or wrong; exit 1 (usage errors 2).
 - No host program: amitools for the volume, hfswrite.py for HFS, tests/m68kdis.py for the Kickstart sites, lzh.py
   for LhA (test aosmac runs it with PATH=/usr/bin:/bin).
 - Executables (../aosmac/README.md "Executables"): ../aosmac/freeze.py freezes the tool, its modules, the parts and

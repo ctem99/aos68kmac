@@ -6,7 +6,7 @@
  * - Tick: passes of a counting loop at IPL 7 (no interrupt), under Disable() (the VIA1 tick only)
  *   and under Forbid() (every interrupt); the share lost, and per tick.
  * - Trapped writes: loops of custom-register and CIA writes against the same loop writing RAM; BLTAFWM also
- *   through the cells' writable alias $DFE000 (no trap: the mechanism of analysis/gap-plan.md G4), that one and its
+ *   through the cells' writable alias $DFE000 (no trap: what cart/vecs.c patch_plain makes of Kickstart's writes), that one and its
  *   RAM loop at IPL 7; BLTAFWM and INTREQ also as Line-A sites (the extension's A-line
  *   dispatcher, cart/cart.S aline_hook; the loops' write instructions made sites through diag.h D_FN_ALINE for the
  *   measurement and put back after it), a plain register and one with side effects (custom_write).
@@ -17,18 +17,18 @@
  *   drawn into a buffer and then shown, as chunky-to-planar games do, costs). Of an unchanged frame also its
  *   parts (D_RND_COPCLK, D_RND_BANDCLK, D_RND_BANDROWS): the copper run and the signatures, and the rolling
  *   band (every 64th line redrawn each frame; 0 rows when the renderer reads the M bits)
- *   with its rows, and the render's parts without the interrupts nested in it (D_RND_PART, D_RND_PARTN; rnd_parts,
- *   analysis/possibilities.md CN4): of the median group, the line loop's parts too from a make RNDLAPS=1 build (whose
+ *   with its rows, and the render's parts without the interrupts nested in it (D_RND_PART, D_RND_PARTN; rnd_parts):
+ *   of the median group, the line loop's parts too from a make RNDLAPS=1 build (whose
  *   unchanged frames go through their lines: the extension's idle frames off for them, bit 3 of D_RND_BAND). On the lores screen last: the frames until a change drawn by the CPU into a bitplane shows on the
- *   Mac screen (cpu_shown); both also with the extension's rolling band cell set (diag.h D_RND_BAND: the A/B of G3b).
- *   A full frame also with the extension's MOVE16 cell set (diag.h D_MOVE16: the A/B of G8, rows copied and filled by
+ *   Mac screen (cpu_shown); both also with the extension's rolling band cell set (diag.h D_RND_BAND, for comparison).
+ *   A full frame also with the extension's MOVE16 cell set (diag.h D_MOVE16, for comparison: rows copied and filled by
  *   longs instead of MOVE16 lines; Mac.card's fill and copy below likewise).
  *   Then the CPU share the renderer takes with the screen changed each frame, with Display Updates every frame and
  *   every second frame (rnd_share).
  *   Also on the lores screen: an unchanged and a full frame with both caches off (exec CacheControl), the cost a
- *   program that turns them off has ([PIT] C6: WHDLoad with NoMMU and a noncachable region); and the M-bit scan of
- *   its five planes (the extension's collector, diag.h D_FN_MOD_PAGES, cart/chip.c chip_mod_pages; analysis/gap-plan.md
- *   G3a), the scan the renderer of G3b makes each frame: with no page written since the last scan, and with one long
+ *   program that turns them off has (WHDLoad with NoMMU and a noncachable region); and the M-bit scan of
+ *   its five planes (the extension's collector, diag.h D_FN_MOD_PAGES, cart/chip.c chip_mod_pages),
+ *   the scan the renderer makes each frame: with no page written since the last scan, and with one long
  *   written into each page before it (every page found, its M cleared, the pages flushed).
  *   Per mode also the scrolling frames (rnd_scroll): a taller bitmap moved by ScrollVPort a line, then a pixel, each
  *   frame (the extension reuses the drawn rows: cart/vecs.c "Scrolling"), the first also without the reuse (the A/B),
@@ -47,7 +47,7 @@
  *   into page 0 (vectors 252-255, $3F0-$3FF), with every other interrupt held (Disable): the bytes against the
  *   ones expected, and the extension's fault count (diag.h D_WFAULTS, D_LOWFAULTS). Byte, word, long, long at an odd
  *   address, MOVEM.L, and with FORCE also the forms the extension did not complete on a 68040 with write-back
- *   slots before analysis/gap-plan.md P1a ([PIT] X1-X3; cart/chip.c acc_fault_c since): a long across the custom
+ *   slots before cart/chip.c acc_fault_c took them: a long across the custom
  *   page's start (from the cells' alias), MOVE16 and TAS. FORCE stays until a real 68040 has run them: a hang there
  *   loses the whole report ("SPEED FORMS FORCE" runs them alone).
  * - Blitter: CPU time per word of a blit (the extension emulates it inside the trapped BLTSIZE write, cart/chip.c
@@ -55,7 +55,7 @@
  *   (D = BLTADAT, A, B and C off: cart/chip.c fill_plan).
  * - CPU: at IPL 7 in supervisor mode, loops of 1000 (CPUSHA: 200, the 4 KB write: 32) against the same loop without
  *   the operation: an A-line exception with RTE through a private vector table (the handler steps the PC; the
- *   bare cost of analysis/gap-plan.md G5's dispatcher), PFLUSHA and PFLUSH (An) (DFC 5) each followed by a read of
+ *   bare cost of a dispatcher as the Line-A sites have), PFLUSHA and PFLUSH (An) (DFC 5) each followed by a read of
  *   the flushed page (its table walk), CPUSHA BC with clean caches and after 4 KB written (copyback lines pushed),
  *   a VIA1 register read (IER) and write (DDRA, its own value). M68040 UM: PFLUSH, CPUSH in section 9 and 7.
  * Parts by name (TICK WRITES RENDER MACCARD SCSI PAULA WORKBENCH VBR0 FORMS BLITTER CPU MACMODE); none named: all, in the order
@@ -90,7 +90,7 @@
  * - VBR 0: CIA-A PRA and VHPOSR reads with the CPU on the vector table at 0, where the extension
  *   traps reads of those pages (docs/cartridge.md "WHDLoad"); last, as the Amiga vector table stays
  *   page 0 afterwards. VHPOSR reads also on the extension's table, where the custom page traps reads too (cart/chip.c,
- *   analysis/gap-plan.md G9: the beam position as it is at the read, not as the last VIA1 tick left it; [PIT] S3). Then
+ *   beam_live: the beam position as it is at the read, not as the last VIA1 tick left it). Then
  *   a raster wait (lpoll_run: VHPOSR's line byte read by one instruction until it changes, 312 times) on VBR 0 and on
  *   the extension's table: its reads per line (the extension's polling wait, cart/chip.c poll_wait) and the lines it
  *   did not see per frame (an exact-line wait misses those).
@@ -1460,7 +1460,7 @@ static u32 vbr0_run(u32 n)
 	if (vbr0_on) __asm__ volatile("movec %0,%%vbr" :: "d"(vbr) : "memory");
 	return 0;
 }
-/* A raster wait ([PIT] S3): VHPOSR's line byte read by one instruction until it changes,
+/* A raster wait: VHPOSR's line byte read by one instruction until it changes,
  * LPOLL_N changes in a row, at IPL 0; on VBR 0 (on0) or on the extension's table. lres: VIA clocks, reads, changes */
 #define LPOLL_N 312u
 static u32 lres[3];

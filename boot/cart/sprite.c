@@ -488,7 +488,7 @@ int spr_ecs_shres(int m, u8 *L, int w, int g0, int g1, int x0, u16 con2, u16 clx
 	return cnt;
 }
 
-/* Collisions on demand (analysis/possibilities.md CN4, the line loop's fixed costs). A line that vecs_render goes
+/* Collisions on demand (the line loop's fixed costs). A line that vecs_render goes
  * through for its sprites' collisions alone (not drawn, its playfield not looked at for CLXDAT bit 0, and no plane
  * enabled in CLXCON, so that every playfield pixel matches and none is needed) is kept here instead (spr_later): per
  * sprite that takes part (the even ones, the odd ones that CLXCON ENSPx enables) with a pixel set, its position

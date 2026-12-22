@@ -226,7 +226,7 @@ static __attribute__((noinline)) void blit_gen(u16 con0, u16 con1, int h, int w,
 	o->apt = apt; o->bpt = bpt; o->cpt = cpt; o->dpt = dpt; o->zero = zero;
 }
 
-/* Fast path for plain copies (analysis/possibilities.md CN1): D = A (minterm $F0, A on, no A shift, both A masks
+/* Fast path for plain copies: D = A (minterm $F0, A on, no A shift, both A masks
  * $FFFF) or D = B (minterm $CC, B on, no B shift), D on, no line mode, no fill, ascending or descending, where
  * fast_plan's conditions hold (below). The other minterm's channels do not reach D: a channel that is on but unused only
  * moves its pointer (its reads change nothing). The rows in order, each by MOVE16 lines (boot/move16.h m16_copy: rows of
@@ -244,7 +244,7 @@ static void ch_ext(s32 st, int h, int w, int desc, s32 *lo, s32 *hi)
 	*hi = (r > 0 ? r : 0) + (desc ? 0 : rw);
 }
 
-/* Fast path for D-only blits (analysis/possibilities.md CN1): A, B and C off, D on, no line mode, no fill mode, the D
+/* Fast path for D-only blits: A, B and C off, D on, no line mode, no fill mode, the D
  * modulo not negative (rows apart: the order of the writes changes nothing), every D address in chip RAM with CHIP()
  * the identity and D not in page 0 (as fast_plan). The general loop's words are then fixed values: A is BLTADAT with
  * the first word's and last word's masks, shifted with the word before it (the last word of the row before for a
@@ -820,7 +820,7 @@ u32 voidfaults_c;
 /* Custom page descriptors. The page is invalid, so reads trap as well as writes, and a read refreshes VPOSR/VHPOSR from
  * the VIA clock (beam_live). A program that polls the beam position with interrupts masked gets no VIA tick that would
  * move it (WHDLoad waits for a display line at IPL 7 on VBR 0 before it switches the display back). With reads as plain
- * RAM reads on the cartridge's table (before analysis/gap-plan.md G9; [PIT] S3) the tick moved the beam 4 lines at a
+ * RAM reads on the cartridge's table, as they once were, the tick moved the beam 4 lines at a
  * time (200 VIA clocks, 50 a line; 312 lines a frame), so a wait for one exact line saw the same quarter of the lines
  * frame after frame: 234 of 312 lines skipped per frame (HWProbe SPEED "Line wait on the extension's table"). The cost
  * of the reads trapped there, measured in qemu: 200 a second on the idle Workbench, up to about 1500 while screens open
@@ -840,7 +840,7 @@ int tracing;
  * ICR is cleared on a read"; vecs.c cia_icr_read). The Kickstart's own ICR reads go through the read-clear stubs (cart.S); a program
  * on VBR 0 reads the cells: WHDLoad's Kickstart emulation (kick31: cia.resource reads ICR again
  * until no enabled flag is left) looped in its level 2 server for ever on a flag that stayed set. */
-/* Warm ATC (analysis/gap-plan.md G2): a descriptor the trap paths change is flushed from the ATCs by its own page,
+/* Warm ATC: a descriptor the trap paths change is flushed from the ATCs by its own page,
  * not with PFLUSHA, so that the entries of every other page stay (the tick's, the interrupted program's): each table
  * search a PFLUSHA makes necessary costs about 25 clocks (UM 10.5, PTESTR/W with four-clock memory). PFLUSH (An)
  * invalidates "the entry in each address translation cache" (instruction and data) for An and the function code in
@@ -993,7 +993,7 @@ static void do_wb1(u32 a, u32 d, u32 size, int slot1, int custom_only, int skip_
 /* A write-back. One that crosses a page boundary (a misaligned write: UM 8.4.6.2 MA, 8.4.6.4: the slot holds the
  * whole operand at its first byte) goes out in the pieces the bus would write, a byte at an odd address, then words,
  * a last byte, so that each page's own rule takes its part: a plain write into the trapped page would fault again
- * inside this handler ([PIT] X3, X8). A line (SIZE 3, MOVE16) is never written here: complete_wbs leaves it to the
+ * inside this handler. A line (SIZE 3, MOVE16) is never written here: complete_wbs leaves it to the
  * restarted instruction (UM Table 8-6 note d). */
 static void do_wb(u32 a, u32 d, u32 size, int slot1, int custom_only, int skip_custom)
 {
@@ -1021,7 +1021,7 @@ static int complete_wbs(u32 frame, int skip_custom)
 		if (!(st & 0x80)) continue;
 		/* a MOVE16 write (TT 01, only ever in WB2): "do no write-backs and allow the instruction to restart"
 		 * (UM 8.4.6.7 case 5, Table 8-6 "Write Page Fault"; it reads its RAM source again). Written and counted,
-		 * RTE would restart it into the same protected page for ever ([PIT] X1). */
+		 * RTE would restart it into the same protected page for ever. */
 		if ((st & 0x18) == 0x08) { wb_line = 1; continue; }
 		do_wb(F32(ao[s]), F32(dofs[s]), (st >> 5) & 3, s == 0, 0, skip_custom);
 		F16(so[s]) = (u16)(st & ~0x80);
@@ -1077,8 +1077,8 @@ volatile u32 *void_tr;              /* tracing a write to a page with nothing be
 u32 void_old;                       /* its value between traces */
 static u32 cia_tr_a, cia_tr_n;
 #ifndef RELEASE
-/* Trapped writes by register and by site (diag.h struct dx_traps), for the A4000 gap's measurements
- * (analysis/gap-plan.md G1). Every write counts for its register; one write in DX_SITE_SMP (a count, odd so
+/* Trapped writes by register and by site (diag.h struct dx_traps), to measure what the traps cost.
+ * Every write counts for its register; one write in DX_SITE_SMP (a count, odd so
  * that a loop over two or four sites does not show only one of them) is looked up as a site, in four slots
  * from a hash of its PC: a hit counts it, a new site takes a free slot, else the one with the fewest samples
  * among the four loses one and the new site takes it at 0 (Misra-Gries within the four slots: a hot site keeps
@@ -1114,7 +1114,7 @@ static inline void trap_note(u32 frame, u32 fa, u16 ssw, int wb)
 	trap_site(trap_tab.site, DX_SITES - 1, &trap_tab.lost, F32(2), o << 1, ssw, wb);
 }
 #define TRAP_NOTE(wb) trap_note(frame, lo, ssw, wb)
-/* Trapped CIA writes likewise (diag.h struct dx_ciatraps; analysis/possibilities.md CN13: which sites take them in
+/* Trapped CIA writes likewise (diag.h struct dx_ciatraps: which sites take them in
  * HWProbe SPEED's Workbench part), while the table's cell "on" is set: per register (cia 1 CIA-A, 2 CIA-B; the faulted
  * address's register), one write in DX_SITE_SMP looked up as a site. Recorded on every write it cost the speed set's
  * "CIA-A DDRB write" 8 % (12955 to 14006 ns in qemu), so the cell keeps it to the measurement */
@@ -1208,7 +1208,7 @@ static __attribute__((noinline)) void movem_range(const u16 *pc)
 	if ((op & 0x38) != 0x20) tr_hi = ex_lo + n;
 	else tr_lo = ex_hi > n ? ex_hi - n : 0;
 }
-/* The access fault contract (M68040 UM 8.4.6, Table 8-6; [PIT] 4.3): what acc_fault_c takes. Everything else goes to
+/* The access fault contract (M68040 UM 8.4.6, Table 8-6): what acc_fault_c takes. Everything else goes to
  * the old vector (cart.S acc_orig: the program's or Kickstart's handler, else the crash record), and so does a fault
  * that the fault-loop guard (acc_fault_c, below) finds coming back without its instruction completing.
  * - An ATC fault on a write, or on the read of a locked read-modify-write (LK), into the custom page, a CIA page,
@@ -1227,9 +1227,9 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	int cia, rd;
 	if ((fv >> 12) != 7) return 0;
 	/* LK: the read cycle of a locked read-modify-write (TAS, CAS, CAS2), which the 68040 checks as a write: RW and
-	 * LK both set (UM 8.4.6.7; [PIT] X2). It takes the write paths; as a read it would find the page readable and
+	 * LK both set (UM 8.4.6.7). It takes the write paths; as a read it would find the page readable and
 	 * fault again for ever. MA: a misaligned access that faulted on its second page, FA its first byte (UM
-	 * 8.4.6.2, 8.4.6.4; [PIT] X3): the page that faulted is the next one. */
+	 * 8.4.6.2, 8.4.6.4): the page that faulted is the next one. */
 	rd = (ssw & 0x0300) == 0x0100;
 	pg = (fa & 0xFFFFF000u) + ((ssw & 0x0800) ? 0x1000u : 0);
 	if ((ssw & 0x0400) && rd) {
@@ -1373,7 +1373,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	return 1;
 }
 
-/* The fault-loop guard ([PIT] 4.3, X13; analysis/gap-plan.md P1b). A case the contract above gets wrong shows as the
+/* The fault-loop guard. A case the contract above gets wrong shows as the
  * same access fault (PC, fault address, SSW) coming back for ever: a hang that the test suite saw only as a timeout.
  * - A fault while the instruction it restarted is still traced (tracing, and T1 in the stacked SR: a restarted
  *   instruction's trace exception comes after it completes) is that instruction's next fault; the same one LOOP_N
@@ -1543,7 +1543,7 @@ u32 mmu_cacr_and = 0xFFFFFFFF, mmu_cacr_or = 0x80008000;
  * table, 0 when the room ran out. */
 int mmu_a24;
 
-/* cart.S aline_hook (vector 10; analysis/gap-plan.md G5a): a Line-A site's write that is not to a plain register of
+/* cart.S aline_hook (vector 10): a Line-A site's write that is not to a plain register of
  * the custom page, completed as the write trap completes a write-back (do_wb, at IPL 7): custom_write for a register
  * with side effects, the cells' rules for a CIA page, page 0 and the vector table, dropped on a page with nothing
  * behind it, a plain write elsewhere. size as the SSW has it (2 word, 0 long); sr the stacked SR: from user mode with
@@ -1588,7 +1588,7 @@ static u32 mmu_user_tables(void)
 /* page descriptor slot of logical a in the full tables (tables taken as needed); 0: no room */
 static volatile u32 *mmu_pte(u32 a) { return mm_slot(&mt, a, 1); }
 
-/* M bit self-check (analysis/gap-plan.md G3a; [PIT] M5): the 68040 sets M (bit 4) in a page descriptor at the first
+/* M bit self-check: the 68040 sets M (bit 4) in a page descriptor at the first
  * write through the page (M68040 UM 3.2.2.3), also when the page's ATC entry was made by a read before it (UM 3.3). qemu 11.1.2
  * did not: a read entered a clean writable page into its TLB with write permission, so the write after it found the
  * entry and set no M (target/m68k/helper.c get_physical_address; qemu issue 3486; tests/qemu-m68k-tlb-modified.patch).
@@ -1707,7 +1707,7 @@ COLD int mmu_enable(void)
 	return res != MME_OK;
 }
 
-/* The M-bit collector (analysis/possibilities.md CN8): one owner for the M bits of the page descriptors. The 68040 sets
+/* The M-bit collector: one owner for the M bits of the page descriptors. The 68040 sets
  * M (bit 4) in a page descriptor at the first write through the page (M68040 UM 3.2.2.3); a user that read and cleared
  * M itself took the bit from every other user of the page. Each user (vecs.h MBU_*, up to 8) has a bitmap over the
  * collector's regions (chip RAM with its mirrors below 2 MB; the Picasso96 board memory in system RAM), kept
@@ -2009,7 +2009,7 @@ void rtg_rows(u32 y0, u32 y1)
 	vs_rows(r);
 }
 
-/* Modified pages (analysis/gap-plan.md G3a) for the diagnostic table (D_FN_MOD_PAGES: bench/traptest, HWProbe SPEED):
+/* Modified pages for the diagnostic table (D_FN_MOD_PAGES: bench/traptest, HWProbe SPEED):
  * the pages of [lo, hi) written since its last call, by the collector (mb_take, user MBU_DX), so that it takes no
  * page from the renderer or rtg_shadow. */
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm)

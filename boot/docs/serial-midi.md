@@ -161,7 +161,7 @@ the other, in 285 ms (230 KB/s); at a load average of 52-74, 17.0, 18.7, 16.2 an
 and 3.4 us for each further one, 32768 bytes each way in 928 ms. The fixed part is the link's own pacing more than the network: a byte waits up to 1 ms for more before
 its frame goes out (SL_WAIT, 4 VIA1 ticks) and the far end reads the DaynaPORT every 2 ms while no frame comes
 (SL_POLL, 8 ticks), then the far task wakes for its read. On a real BlueSCSI the Wi-Fi's own delay comes on top
-(measured by the steps under "For the user" in NEXT.md).
+(not measured yet).
 
 #### A machine and an emulator
 

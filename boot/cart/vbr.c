@@ -704,7 +704,7 @@ void vbr_init(void)
 	aline_sites = 0;
 }
 
-/* Line-A sites (analysis/gap-plan.md G5a; cart.S aline_hook, docs/cartridge.md "Line-A sites"). A site is a write
+/* Line-A sites (cart.S aline_hook, docs/cartridge.md "Line-A sites"). A site is a write
  * "move.w/move.l Dn/An/#imm/d16(As),d16(Am)" or "...,abs.l" whose opcode word became an A-line word $A000-$A7FF (bits
  * 2-0 Am, 6-3 the source register, D0-D7 0-7 and A0-A7 8-15, 7 an immediate source, 8 long, 9 abs.l, 10 a d16(As)
  * source with As in bits 5-3, G5b); its extension words stay, so the instruction keeps its length. Kickstart's sites
@@ -739,8 +739,8 @@ u16 al_orig(u16 w)
  * opcode word back; on above 1 is the A-line word itself, for any instruction (vecs.c c2p_site: $A800). 1 done (or
  * already so), 0 not: not a form above, not in RAM a program owns (vecs_prog_ram), the
  * opcode word the last word of a page (an A-line word there is not taken at once when the next page is not resident:
- * analysis/possibilities.md 1.1, M68040 UM 3.5), or the set full. Both caches pushed after a change. Kickstart's
- * sites have no entry (vecs.c ks_aline, analysis/gap-plan.md G5b; cart.S aline_hook takes an A-line word in the
+ * M68040 UM 3.5), or the set full. Both caches pushed after a change. Kickstart's
+ * sites have no entry (vecs.c ks_aline; cart.S aline_hook takes an A-line word in the
  * image as one). */
 COLD u32 aline_site(u32 pc, u32 on)
 {
@@ -770,7 +770,7 @@ COLD u32 aline_site(u32 pc, u32 on)
 
 void vbr_set(int n, u32 handler) { vbr_w[n] = handler; if (n < 32) vbr_chain[n] = 0; }
 
-/* Interrupt stack checks (analysis/pitfalls.md 4.5; docs/cartridge.md "Interrupt stack"). istack is filled
+/* Interrupt stack checks (docs/cartridge.md "Interrupt stack"). istack is filled
  * with IST_FILL at every cold start (vecs_early), before a handler runs on it. Its lowest IST_CANARY longs are
  * the canary: every 256th VIA1 tick (vecs_service1, 65 ms) compares the highest and the lowest of them, and
  * istack_check runs when one differs and at every 4096th tick (about 1 s). istack_check compares all of them; a changed canary is an

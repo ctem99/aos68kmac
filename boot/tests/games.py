@@ -13,7 +13,7 @@ A.log, sound.wav; the last line of result.txt goes to the console too. Exit 1 wh
 
 Script: lines "word arguments", "#" a comment. Before the line "---":
   title TEXT                 the program's name
-  batch N                    its batch in analysis/whdload-rounds.md
+  batch N                    the group it runs with (--batch N)
   package PATH               the .lha below WHDownload
   slave PATH                 the Slave in the unpacked package: <drawer>/<file>
   options WORD...            further WHDLoad options

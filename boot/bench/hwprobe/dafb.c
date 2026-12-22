@@ -1,5 +1,5 @@
 /* Hardware probe: DAFB set (HWProbe DAFB) and the 50 Hz display trial (HWProbe DISPLAY50),
- * analysis/gap-plan.md H2 (docs/diagnostics.md "DAFB set").
+ * docs/diagnostics.md "DAFB set".
  * Sources:
  * - Apple, DAFB II specification, drawing 343S0128-A (bitsavers DAFBII_ACDC.pdf), "[DAFB2]": 6.5.4 page mode
  *   (rows of 256 longs, Table 12), 6.5.5 block write (a write with block write enabled stores colour register

@@ -9,7 +9,7 @@
  *    PAL, 3579545 Hz NTSC: vecs.c agnus_live; 0 = 65536). A period below 124 plays as written: the real chip's DMA takes one word per
  *    channel per line and below 124 reuses the previous sample (HRM "Limitations on Selection of
  *    Sampling Period"); here the channel takes one word per two samples at any period, so the buffer
- *    and its interrupt follow the period (analysis/possibilities.md "Paula periods below 124": the
+ *    and its interrupt follow the period (programs that set such periods: the
  *    ProTracker notes at 108-123, AHI's paula.audio at 62 in 31 kHz modes, games at 1-23). After the
  *    last word it latches AUDxLC/AUDxLEN
  *    again and raises the interrupt again, so a player writes the next buffer (or the loop) in the

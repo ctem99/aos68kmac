@@ -1,4 +1,4 @@
-"""roms.py: the three Kickstart 3.1 ROM files compared in analysis/kickstart-compare.md, and RomTag parsing.
+"""roms.py: the three Kickstart 3.1 ROM files that the tools here compare, and RomTag parsing.
 
 struct Resident (exec/resident.h, 3.1 NDK): rt_MatchWord $4AFC +0, rt_MatchTag +2, rt_EndSkip +6, rt_Flags +10,
 rt_Version +11, rt_Type +12, rt_Pri +13, rt_Name +14, rt_IdString +18, rt_Init +22. RTF_AUTOINIT $80, RTF_AFTERDOS $04,

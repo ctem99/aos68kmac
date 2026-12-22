@@ -1,5 +1,4 @@
-"""dis.py: code/data separation and an instruction list per module of a Kickstart image (analysis/kickstart-compare.md
-sections 2-5).
+"""dis.py: code/data separation and an instruction list per module of a Kickstart image.
 
 Code is found by recursive descent (m68k-elf-objdump -m m68k, all of 68000-68060 with FPU and 68851/68030 MMU, decodes
 each instruction; an instruction's decoding depends only on the bytes at its address, so decodings are cached).

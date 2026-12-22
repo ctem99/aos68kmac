@@ -150,7 +150,7 @@ static int rtg_off;                  /* boot settings: P96 Mac.card off (RTGINFO
 volatile u8 asc_irq_st, asc_dead;
 static volatile u32 l5_c, l5_tick;
 static u8 l5_said;
-/* interrupts per Mac level that no source of the extension claimed (diag.h D_IRQ_UNEXP; [PIT] R7, H10: the NuBus
+/* interrupts per Mac level that no source of the extension claimed (diag.h D_IRQ_UNEXP; the NuBus
  * controller's write-buffer error interrupt has no documented level): 0 the spurious interrupt (vector 24), 1 and 6
  * VIA1 without its shift register or timer 1 flag (cart.S l6_handler), 2 and 3 every one (macirq_report), 4 the SCC
  * without serial.device, 5 the sound chip with no status bit, 7 the level 7 autovector (passed on) */
@@ -1403,7 +1403,7 @@ struct ks_data { u32 tf, data, mod, site_sum, al_sum; u16 site_n, al_n, al_off, 
 extern const struct ks_data ks_data;
 
 /* Kickstart's writes to plain custom registers (vecs.h CUS_PLAIN: custom_write only stores the cell) -> the same
- * write through the cells' writable alias $DFE000 (analysis/gap-plan.md G4): the cell is the whole write, so the
+ * write through the cells' writable alias $DFE000: the cell is the whole write, so the
  * access fault and, on qemu, the trace exception of the trapped write go (on qemu 15.7-18.6 us a write). The sites
  * (ks_data ks_site, from tests/kssites.py at image time): "move/clr ...,$00DFFxxx", whose address word $Fxxx
  * becomes $Exxx, and "move/clr ...,d16(An)" with An the custom base on every path to it (graphics.library's blitter,
@@ -1443,8 +1443,8 @@ static void ks_sum_fix(u32 o, u32 v)
 	*slot = ~eac(eac(~*slot, ~o), v);
 }
 
-/* Kickstart's writes to the custom page that the alias rewrite leaves on the trap, as Line-A sites (analysis/gap-plan.md
- * G5b; ks_data ks_al, from tests/kssites.py at image time; vbr.c al_word, cart.S aline_hook): "move.w/move.l
+/* Kickstart's writes to the custom page that the alias rewrite leaves on the trap, as Line-A sites
+ * (ks_data ks_al, from tests/kssites.py at image time; vbr.c al_word, cart.S aline_hook): "move.w/move.l
  * Dn/An/#imm/d16(As),$00DFFxxx" to a register with side effects (INTREQ, INTENA but DISABLE and ENABLE, DMACON, BLTSIZE,
  * BLTSIZH, ADKCON, SERDAT, SERPER, DSKLEN, COLOR00), and "...,d16(An)" with An the custom base (graphics.library's
  * blitter code) or loaded from a structure (graphics.library's display and sprite setup,
@@ -1571,7 +1571,7 @@ static u32 ks_find(u32 lo, u32 hi, const u16 *pat, u32 len, const u16 *rep, u32 
  * A1200 $F8395E) probes 32-bit RAM at $08000000 with no AttnFlags or board test before it: suba.l a2,a2;
  * movea.l #$08000000,a0; it inverts that longword (not.l (a0)), returns to the mirror path (bne.s to the
  * board list walk at +$66) when location 0 changed, else sizes RAM up in 1 MB steps and gives it to
- * AddMemList (analysis/kickstart-compare.md "diag init"). On the Mac that address is the cartridge's or
+ * AddMemList. On the Mac that address is the cartridge's or
  * nothing's, never RAM for exec: the first word becomes bra.s to where the mirror path goes, so nothing is
  * read or written there and no memory is added. Same words but the first, so the patch is found again at a
  * ColdReboot; checksum refit by ks_checksum. 40.063 has no such probe. Address of the probe, 0 = none. */
@@ -1583,7 +1583,7 @@ static u32 patch_ramprobe(void)
 }
 
 /* Kickstart 40.068 A4000, built with A3000_ROMS (3.1 source: exec/coldstart.asm 594-688, expansion/config.asm 117-119,
- * 234-239, 330-484; analysis/kickstart-compare.md "exec.library: A4000 against 063/A1200" and "diag init"): three places
+ * 234-239, 330-484): three places
  * that reach for A3000/A4000 hardware or a 68020/68030 frame, each found by its words and made to do nothing; the
  * patched words are taken as found, so a ColdReboot finds them again; checksum refit by ks_checksum. The other ROMs
  * hold none of them. a[0..2]: the addresses, 0 = not found.
@@ -2658,7 +2658,7 @@ static u32 pix(u16 c)                                      /* 12-bit Amiga colou
  *   direct: the CLUT holds the Amiga palette and a framebuffer byte is the colour index. Exact
  *     24-bit colours for up to 256 colours, no palette lookup per pixel, and a palette change
  *     (LoadRGB, fades, colour cycling) costs 768 register writes instead of a redraw;
- *   frame CLUT (analysis/gap-plan.md G6): a frame whose palette changes below its first display line
+ *   frame CLUT: a frame whose palette changes below its first display line
  *     (copper gradients and splits, a second screen dragged into view) with at most 256 distinct
  *     colours in its shown indexes: the frame's first palette at its own indexes, each other colour
  *     in an index no line shows (xm_build), a line whose palette differs from the first maps its
@@ -2819,7 +2819,7 @@ struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9
 #define EV_KEY(e) (((u32)(e).line << 20) ^ ((u32)(e).reg << 16))      /* line, place and register, for the signatures */
 static struct cev *ev_buf;            /* read into a local (ev) by its users: a global pointer is loaded again at every use */
 static u32 ev_max, cop_c2;            /* none (0) before rnd_alloc */
-/* Copper list reuse (analysis/possibilities.md CN4): copper_run reads a list again only when it may give other moves.
+/* Copper list reuse: copper_run reads a list again only when it may give other moves.
  * A list's moves and ci moves are kept (struct cslot) with the key they were read under: COP1LC, COP2LC and the cells
  * copper_run starts from (BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the chip set: the
  * copper's beam time, cop_lines), and the frame's lines and colour clocks (frame_lines, beam_hcc: BEAMCON0 and the
@@ -3339,7 +3339,7 @@ static void c2p_line(u32 *out, const u32 *base, int p0, int step, int planes, in
 	}
 }
 
-/* The c2p shortcut (analysis/gap-plan.md G11, diag.h struct dx_c2p, docs/cartridge.md "c2p shortcut"): a program's
+/* The c2p shortcut (diag.h struct dx_c2p, docs/cartridge.md "c2p shortcut"): a program's
  * chunky-to-planar routine made a Line-A site ($A800, cart.S aline_hook) hands its chunky buffer here instead of
  * writing the planes. c2p_call copies it into the record of the planes it was given (the oldest record when none has
  * them) at the interrupted IPL, then numbers the copy; the renderer takes a line's pixels from the copy of the record
@@ -3526,7 +3526,7 @@ static const u8 *dpf_map(u16 c2, u16 c3)
 
 /* Render policy (dirty lines): a full redraw when the display setup changes (copper moves or the
  * display/colour registers), but for a new buffer (line_f); otherwise only the rows under the pointer's old and new position, and the lines whose bitplane
- * bytes the CPU or a blit changed (analysis/gap-plan.md G3b): the 68040 sets M in a page descriptor at the
+ * bytes the CPU or a blit changed: the 68040 sets M in a page descriptor at the
  * first write through the page (M68040 UM 3.2.2.3), so each frame the M bits of the chip RAM pages
  * under the displayed plane rows are taken through the M-bit collector (chip.c mb_take, user MBU_RND, every page once
  * a frame, and its mirrors below 2 MB), and a line with a plane row in a written page is drawn when
@@ -3597,7 +3597,7 @@ static COLD void sig_alloc(void)
 	if (!rsg) puts_("[vecs] no memory for the row signatures: rolling band\n");
 	else { u32 i; for (i = 0; i < MAXLN; i++) rsg->pfk[i] = 0; }
 }
-/* The M-bit collector's regions (chip.c mb_take; analysis/possibilities.md CN8): a byte per page, a bit per user, in
+/* The M-bit collector's regions (chip.c mb_take): a byte per page, a bit per user, in
  * exec memory (MEMF_PUBLIC | MEMF_CLEAR; the cartridge has no room for it): chip RAM with its mirrors below 2 MB (512
  * bytes at 2 MB of chip RAM, 2048 at 8 MB) and the Picasso96 board memory in system RAM (RTGINFO[11], [12]: a byte
  * per 4 KB), and the chip RAM's page tables (a pointer per 256 KB). Without it every user reads and clears M alone,
@@ -3794,7 +3794,7 @@ static u32 gfx_base;
  * node and name only in RAM, the walk at most 256 nodes; and there is no search during a takeover (on0, vbr_virt0),
  * where location 4 and the lists are the program's memory. Turrican 2 after a fast boot met it: the Workbench on the
  * Mac.card had left no render to find GfxBase before its takeover, the first search ran in it, WHDLoad quit at once
- * and the system hung in WaitTOF (analysis/whdload-rounds.md). */
+ * and the system hung in WaitTOF. */
 static __attribute__((noinline, optimize("Os"))) u32 find_gfx(void)
 {
 	u32 sys = *(volatile u32 *)4, n, k;
@@ -4234,7 +4234,7 @@ static __attribute__((noinline, optimize("Os"))) void xm_line(const u32 *f, int 
 }
 static __attribute__((noinline)) void map8(u8 *p, int n, const u8 *t) { for (; n > 0; n--, p++) *p = t[*p]; }
 
-/* Status overlay (analysis/gap-plan.md AN5; adb.c: Command + Control + O): one line of text in the bottom OVL_H rows of
+/* Status overlay (adb.c: Command + Control + O): one line of text in the bottom OVL_H rows of
  * the Mac screen, which the picture leaves to it while it is shown (rlim: the renderer and the scrolling moves write
  * only the rows above; switching it on or off fills the screen and redraws the frame whole). Per second: VIA1 ticks
  * lost (ticks_lost_c), renders and their mean time (rnd_clk), trapped custom-chip writes (chip.c wfaults_c, as HWProbe
@@ -4343,7 +4343,7 @@ void ovl_counts(u32 *v)
 }
 #endif
 
-/* Idle frames (analysis/possibilities.md CN4, the idle-frame short-circuit): a render that finds the last drawn frame
+/* Idle frames (the idle-frame short-circuit): a render that finds the last drawn frame
  * again draws nothing and goes through no line; it keeps that frame's collisions (CLXDAT) and draws the status overlay.
  * The frame is the same when the renderer is on the M bits (mb) and: the copper list was reused (copper_run: cl_hit),
  * the kept list of the last drawn frame; no full redraw is due (the display setup's signature, the CLUT, the colours
