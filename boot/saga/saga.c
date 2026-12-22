@@ -60,6 +60,7 @@ static struct { u32 w, h, step, xm, wo, ho, x0, y0; s32 row; u32 rb, lo, hi; } g
 #define LINE     2048                             /* pixels of the widest Mac screen */
 static u32 bm[BM_PAGES / 32], line[LINE];
 static u32 tab[256];                              /* the pixel of a colour index */
+static u16 dbl[256];                              /* on 8 bits the same pixel twice */
 static u8 tab4[4096];                             /* up to 8 bits: the pixel of 4 bits of red, green, blue each */
 
 /* the picture on w x h Mac pixels: each pixel xm times across, or every step-th pixel of every step-th row where it is
@@ -133,6 +134,11 @@ static void row_conv(const volatile u8 *p)
 	u32 i, k, v, per;
 	const u8 *q = (const u8 *)line;
 	u8 *d = (u8 *)line;
+	if (now.depth == 8 && g.xm == 2 && g.step == 1 && (now.mode & 255) == F_CLUT8) {     /* widths are multiples of 4 */
+		u16 *e = (u16 *)line;
+		for (i = g.w >> 2; i; i--) { *e++ = dbl[*p++]; *e++ = dbl[*p++]; *e++ = dbl[*p++]; *e++ = dbl[*p++]; }
+		return;
+	}
 	switch (now.mode & 255) { CONV(F_CLUT8); CONV(F_565); CONV(F_1555); CONV(F_888); CONV(F_8888); }
 	if (now.depth >= 8) return;
 	per = 8 / now.depth;
@@ -162,7 +168,7 @@ static int colours(int own, int all)
 	if (clut && own) {
 		c->clut_set(cur);
 		for (i = 0; i < 256; i++) {               /* the border: the darkest colour */
-			tab[i] = i;
+			tab[i] = i; dbl[i] = (u16)(i * 0x101);
 			l = (cur[i] >> 16) + (cur[i] >> 8 & 255) + (cur[i] & 255);
 			if (l < best) { best = l; k = i; }
 		}
@@ -170,7 +176,7 @@ static int colours(int own, int all)
 		return border != b;
 	}
 	if (own && all) { c->clut_set(0); border = c->pix24(0); }
-	if (clut) for (i = 0; i < 256; i++) tab[i] = c->pix24(cur[i]);
+	if (clut) for (i = 0; i < 256; i++) { tab[i] = c->pix24(cur[i]); dbl[i] = (u16)((tab[i] & 255) * 0x101); }
 	else if (all && now.depth <= 8) for (i = 0; i < 4096; i++) tab4[i] = (u8)c->pix24((i >> 8) * 0x110000 | (i >> 4 & 15) * 0x1100 | (i & 15) * 0x11);
 	return clut;
 }

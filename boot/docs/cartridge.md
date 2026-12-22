@@ -790,6 +790,9 @@ the module is not loaded.
   RGB332, below that to greys.
 - Drawn are the rows in pages written since the last frame, found by the M bits (chip.c mb_take, user MBU_SAGA), all
   of them after a change of address, modulo or mode.
+- Cost (test saga, qemu -icount, 8 bits): a 320x256 picture shown twice as large takes 6.9 ms a render when all of it was written,
+  0.09 ms unchanged; the Amiga's own 32-colour lores picture takes 28.5 and 0.21 ms (tests/ref/40.068-A1200/speed.txt), after
+  the program's conversion to planes.
 - It covers an RTG screen that Picasso96 keeps in system RAM. An RTG screen in the video RAM itself stays in front, since the
   picture would destroy it.
 - Test saga (bench/sagatest). qemu's Quadra 800 has no 16-bit screen, and the settings choose none below 8 bits: the rows for 16, 4
