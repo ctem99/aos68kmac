@@ -7,12 +7,13 @@ quit kp_multiply
 wait 6
 joy fire 400                                           # past the pictures of the maker's other games
 until 60 log bplcon0 c204 : joy fire 400               # the story, on an interlaced screen
-until 60 colours 28 : joy fire 400                     # the title
-wait 6
+until 60 log bplcon0 6200 : joy fire 400               # the title: no fire more while it fades in, it calls up the menu
+until 30 colours 28
+wait 4
 mark title 16
 joy fire 400
-until 30 change 16
-until 30 colours 24                                    # the menu, faded in
+wait 3
+until 30 change 1 : joy fire 400                       # START GAME and OPTIONS on the same picture; again: a key can go missing
 mark menu 16
 joy fire 400                                           # START GAME
 until 90 log diw 287b/2dc5 : joy fire 400              # the picture before the level, its text, the level
