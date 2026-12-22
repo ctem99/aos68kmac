@@ -9,21 +9,10 @@ file, and the port's additions are fitted to them.
 
 Target of the present build: the Quadra 800.
 
-## Terms
-
-| Term | Meaning |
-|---|---|
-| AmigaOS | the Kickstart ROM and the Workbench disks |
-| Kickstart | the ROM part: exec, graphics, intuition, dos and the other resident modules |
-| Workbench | the disk part: the files on the startup volume |
-| aosmac68k | this project (the loader, the cartridge, the drivers), and its image tool with a window |
-| cartridge | the port's code at $F00000, found there by exec like an Amiga expansion ROM |
-| aosmac | the image tool for the command line |
-
 ## Operation
 
 - **Startup.** The Mac's ROM loads the boot blocks. The loader reads the payload, checks the machine and takes it
-  over. The Kickstart is copied to RAM at $F80000, the cartridge to $F00000 (DESIGN.md D3, D4; boot/docs/loader.md).
+  over. The Kickstart is copied to RAM at $F80000, the cartridge (the port's code) to $F00000 (DESIGN.md D3, D4; boot/docs/loader.md).
 - **Chip set.** The custom chips and the CIAs stand at their Amiga addresses as pages protected by the 68040's MMU.
   An access that needs the hardware's effect raises an access fault, and the cartridge carries it out: copper,
   blitter, sprites, Paula's audio, disk and serial, the CIA timers (DESIGN.md D2, D5; boot/docs/cartridge.md). The
