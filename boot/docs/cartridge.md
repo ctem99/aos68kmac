@@ -323,6 +323,9 @@ table", at address 0 as on a 68000.
 - A sprite's POS/CTL fetch falls on its own line (the vertical blank's last, or VSTOP): with the DMA off there it is lost,
   not made up for later (cart/sprite.c spr_dma; WinUAE custom.cpp generate_sprites). A list that moves POS and CTL itself,
   points SPRxPT at the data and turns SPREN on below line 25 shows its sprite so (Worms' pointer).
+- A sprite used again in a line ends where the new one starts, on the 35 ns unit; VSTART and VSTOP are compared all through the
+  line, so a control word that names the line it comes in starts or ends the data's DMA with it; with SSCAN2 a move within the
+  line works on the doubled sprite where it is shown (cart/sprite.c; tests.md "Chip reference").
 - Collisions on demand (cart/sprite.c "Collisions on demand"): no pixel is gone through for CLXDAT while a frame is
   rendered. Each shown line that can add to it, drawn or not, is kept: per sprite that takes part in CLXDAT (the even
   ones, the odd ones CLXCON's ENSPx enables) with a pixel set, its position, control word and data, and with planes
@@ -510,7 +513,9 @@ table", at address 0 as on a 68000.
   any IPL; the tick leaves out what was counted), an interrupt due by that is taken, then the original reads its timer. The
   tick alone moves the count every 181 E-clocks (3916.8 Hz), so two calls one after the other mostly gave the same
   time; WolfPac's frame limiter divides by the difference and ended at a divide by zero. No two calls give the same
-  time now, as each reads the timer three times on an Amiga. Test eclock.
+  time now, as each reads the timer three times on an Amiga. The underflow is told with the count after 0, not at 0
+  (tick_timer; so in Minimig's cia_timera.v): ReadEClock adds a period for a pending one, so told at 0 the time was 92 ms ahead
+  there and the next one below it, by which WolfPac's divisor became 0 too. Test eclock.
 - The BLIT interrupt (cart/vecs.c irq_due, BLIT_LAG): a blit is done inside the write of BLTSIZE, its interrupt comes a
   display line of the program's own running time later, as on an Amiga the instructions after BLTSIZE run before the blit
   ends. Banshee sets the count its level 3 handler goes by in the instruction after BLTSIZE and waited for ever. Until

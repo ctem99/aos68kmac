@@ -3806,7 +3806,7 @@ def t_eclock(args, d):
     the E-clock's seconds equal to CIA-A TOD's (50 Hz) and to the VIA1 tick count's (3916.8 Hz) within 2 %. timer.device
     counts the E-clock in CIA-A timer B's interrupt ([V40] kickstart/timer/micro.asm EClock_Int); an interrupt pending at
     an ENABLE that waited for the next VIA1 tick never came while the caller sat in ReadEClock's Disable() (cart.S
-    intena_on). Of 20000 pairs of ReadEClock and of GetSysTime none equal and none backward: a program divides by the
+    intena_on). Of 100000 pairs of ReadEClock and of GetSysTime none equal and none backward: a program divides by the
     difference (WolfPac)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'eclocktest'), 'c/eclocktest')], ['eclocktest'])
     rx = r'\[eclocktest\] (\w+): reads (\d+), E-clock (\d+) of (\d+) Hz, TOD-A (\d+), ticks (\d+), backward (\d+), largest step (\d+)'
@@ -3830,7 +3830,7 @@ def t_eclock(args, d):
             m = re.search(r'\[eclocktest\] pairs %s: (\d+), equal (\d+), backward (\d+)' % fn, log)
             check(m, 'Not measured: pairs of ' + fn)
             check(m.group(2) == '0', 'Equal: the readings of %s of %s pairs of %s (cart/vecs.c cia_now)' % (m.group(2), m.group(1), fn))
-            check(m.group(3) == '0', 'Went back: the second reading of %s of %s pairs of %s' % (m.group(3), m.group(1), fn))
+            check(m.group(3) == '0', 'Went back: %s readings in %s pairs of %s' % (m.group(3), m.group(1), fn))
             out.append('%s pairs of %s, none equal' % (m.group(1), fn))
         check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench')
         time.sleep(2)

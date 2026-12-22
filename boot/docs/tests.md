@@ -400,8 +400,8 @@ CIA in Verilator, on random cases (seed and count as arguments). What is left ou
 Reference Manual, stands in the .cpp files with its reason. `--faults` puts each fault of its list into the cartridge's code and fails when
 a comparison does not find it. For every change of cart/sprite.c, cart/paula.c and the CIA code of cart/vecs.c. Needs verilator and a
 Python with machine68k. What it found, all corrected: a sprite used again in a line ended on whole sprite pixels; VSTART and VSTOP were
-compared at the line's start only; moves within the line of doubled sprites were at another place than shown; two sprite pixels in one of the
-playfield had their colours ORed; a CIA timer lost the count at 0, and told its underflow there, not with the count after it.
+compared at the line's start only; moves within the line of doubled sprites were at another place than shown; a CIA timer lost the count at 0, and told its underflow there, not with the count after it. No
+case here and no test of the suite has two sprite pixels of different colours in one playfield pixel (cart/sprite.c: the first one's is shown).
 
 ### WinUAE's references
 
