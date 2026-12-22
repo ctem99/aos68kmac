@@ -814,7 +814,7 @@ int v_resolve(hfsvol **vol, const char *path,
       if (nptr - path > HFS_MAX_VLEN)
 	ERROR(ENAMETOOLONG, 0);
 
-      /* aosmac68k: the path stays on the volume it was given for. hfsutils took the volume of that name
+      /* aos68kmac: the path stays on the volume it was given for. hfsutils took the volume of that name
        * from hfs_mounts, which holds the volumes of every unit the handler process serves (macfs/handler.c
        * "Process-wide state") */
     }

@@ -179,7 +179,7 @@ def alone():
     """waits until no other run on this computer, of another work tree too, has images like these attached: two alike have other identifiers. Until the program ends. Then the
     images of a run that was cut off are detached (left_over); this one, ended by a signal, detaches its own (all_detached)"""
     import fcntl
-    LOCK.append(open(os.path.join(tempfile.gettempdir(), 'aosmac68k-drivetest.lock'), 'w'))
+    LOCK.append(open(os.path.join(tempfile.gettempdir(), 'aos68kmac-drivetest.lock'), 'w'))
     fcntl.flock(LOCK[-1], fcntl.LOCK_EX)
     for n in (signal.SIGTERM, signal.SIGHUP): signal.signal(n, lambda *_: sys.exit('Not ended: stopped by a signal'))
     left_over()

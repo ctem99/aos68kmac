@@ -1,4 +1,4 @@
-/* aosmac68k: Kickstart modules switched off, and the framework for Mac-native replacements of hardware-dependent ones.
+/* aos68kmac: Kickstart modules switched off, and the framework for Mac-native replacements of hardware-dependent ones.
  *
  * romdev_patch() runs at cold start from vecs_early(), after Kickstart was copied to RAM and before exec scans for
  * RomTags: it clears RT_MATCHWORD of every Kickstart RomTag named in ks_hidden[] (../kshidden.h), so exec does not see

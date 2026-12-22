@@ -21,11 +21,11 @@ for the tool Python 3.11 or later with amitools 0.10 (boot/amivol.py).
 
 `--make-parts` makes the compiled parts before the image; the compiler is needed.
 
-## aosmac68k, the window
+## aos68kmac, the window
 
-    python3 aosmac/aosmac68k.py
+    python3 aosmac/aos68kmac.py
 
-aosmac68k builds a preinstalled hard drive (boot/mkdisk.py), as an image file or on a hard drive attached to this computer, and an installer CD
+aos68kmac builds a preinstalled hard drive (boot/mkdisk.py), as an image file or on a hard drive attached to this computer, and an installer CD
 (boot/mkcd.py), and copies disks block by block (boot/blockcopy.py). Requirements: Python 3.11 or later with tkinter
 and amitools 0.10. Under a Python without them the program is started again under a python3.11 to python3.16 on PATH, or the amitools venv of
 boot/amivol.py, that has both; without one it ends with a line that names what is not found.
@@ -110,7 +110,7 @@ compressed or not by its ending. The blocks written are read back and compared.
 - Hard drives are read and written on macOS only.
 
 Builds and copies are commands of the tools (boot/mkdisk.py, boot/mkcd.py, boot/blockcopy.py). The paths and partitions are kept in
-aosmac68k-settings/window.json beside aosmac68k.py (AOSMAC_SETTINGS names another file), so the program's directory must be writable;
+aos68kmac-settings/window.json beside aos68kmac.py (AOSMAC_SETTINGS names another file), so the program's directory must be writable;
 an identifier is not kept.
 
 ## Executables

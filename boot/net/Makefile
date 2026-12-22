@@ -1,4 +1,4 @@
-# aosmac68k networking over the Mac's own Ethernet port and the BlueSCSI DaynaPORT (Wi-Fi):
+# aos68kmac networking over the Mac's own Ethernet port and the BlueSCSI DaynaPORT (Wi-Fi):
 #   ../out/net/macether.device, daynaport.device   SANA-II drivers (DEVS:Networks; sana2.c, device.S), linked like
 #                                 p96/Mac.card (one hunk + RELOC32)
 #   ../out/net/dhcpc, httpget     AmiTCP tools (position independent, one code hunk each, as bench/)

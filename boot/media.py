@@ -319,7 +319,7 @@ def cdfs():
     return m
 
 
-OWN_STARTUP = """; Starts the system on the CD: made by aosmac68k from the CD's own files
+OWN_STARTUP = """; Starts the system on the CD: made by aos68kmac from the CD's own files
 C:Mount >NIL: DEVS:DOSDrivers/%(entry)s
 C:Assign >NIL: SYS: "%(cd)s:"
 C:Assign >NIL: C: SYS:C

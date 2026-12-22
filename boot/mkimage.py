@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the aosmac68k BlueSCSI disk image (Apple Partition Map, 512-byte blocks).
+"""Build the aos68kmac BlueSCSI disk image (Apple Partition Map, 512-byte blocks).
 
 Layout (absolute blocks):
   0        DDM (from the donor disk, sbBlkCount updated)

@@ -78,7 +78,7 @@ when it opens.
 ### Ghosting and Automatic (helpers for every page)
 
 What this machine or configuration cannot do is ghosted (cart/bootmenu/bootmenu.c, section
-"aosmac68k: ghosting"). Helpers, for every page including later ones:
+"aos68kmac: ghosting"). Helpers, for every page including later ones:
 
 | Helper | Use |
 |---|---|
@@ -151,7 +151,7 @@ E-clock, 715909, in EClockFrequency, as it does unless graphics says REALLY_PAL 
 439, 658). Measured (test ntsc): VERTB 59.80 Hz in the E-clock's seconds (59.83 computed), audtest's tone 1007.0 Hz
 (1007.8 computed, PAL 997.8 measured).
 
-| Helper (bootmenu.c, "aosmac68k: Automatic") | Use |
+| Helper (bootmenu.c, "aos68kmac: Automatic") | Use |
 |---|---|
 | `AutoLabels(out, labels, resolved, buf)` | label array for an MX or cycle gadget: "Automatic (resolved)" first (text in buf, AUTO_TEXT bytes), then labels |
 | `AutoText(buf, resolved)` | the "Automatic (resolved)" text alone (a list built in place, as Memory Options does) |

@@ -1,4 +1,4 @@
-# aosmac68k real-Mac boot image (BlueSCSI). See README.md.
+# aos68kmac real-Mac boot image (BlueSCSI). See README.md.
 CC      = m68k-elf-gcc
 LD      = m68k-elf-ld
 OBJCOPY = m68k-elf-objcopy

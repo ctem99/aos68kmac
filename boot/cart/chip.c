@@ -1,4 +1,4 @@
-/* aosmac68k: custom-chip access trap (DESIGN.md D2, shadow page) and virtual blitter.
+/* aos68kmac: custom-chip access trap (DESIGN.md D2, shadow page) and virtual blitter.
  *
  * The custom registers live in RAM cells at $DFF000 (exec and graphics read and write them there).
  * With the 68040 MMU on, the page $DFF000-$DFFFFF is invalid: a read raises an access error that

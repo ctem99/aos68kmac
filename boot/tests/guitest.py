@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""guitest.py: drives the window of the image tools (../aosmac/aosmac68k.py) without a person, for test gui (run.py t_gui).
+"""guitest.py: drives the window of the image tools (../aosmac/aos68kmac.py) without a person, for test gui (run.py t_gui).
 
 usage: <amitools venv>/bin/python -I tests/guitest.py D JOB.json
 
@@ -17,7 +17,7 @@ D, JOB = sys.argv[1], json.load(open(sys.argv[2]))
 sys.argv[1:] = [JOB['drives']]                     # drivetest.py's folder, DT.D
 os.environ['AOSMAC_SETTINGS'] = os.path.join(D, 'window.json')
 sys.path[:0] = [os.path.join(os.path.dirname(BOOT), 'aosmac'), HERE]
-import aosmac68k as G
+import aos68kmac as G
 import drivetest as DT                             # sets AOSMAC_DRIVES_ONLY to its folder
 import pins as PIN
 import tkinter as tk

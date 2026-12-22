@@ -1,4 +1,4 @@
-/* aosmac68k net tools: tiny runtime for AmigaOS commands built with m68k-elf-gcc -mpcrel
+/* aos68kmac net tools: tiny runtime for AmigaOS commands built with m68k-elf-gcc -mpcrel
  * (one code hunk, no relocations: no initialised pointers in static data). */
 typedef unsigned int u32;
 typedef int s32;

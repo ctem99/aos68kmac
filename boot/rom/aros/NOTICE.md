@@ -7,7 +7,7 @@ licensed under the AROS Public License version 1.1: the file LICENSE here, also 
 https://aros.sourceforge.io/license.html. The AROS distribution's acknowledgements of third-party code
 are in ACKNOWLEDGEMENTS.
 
-The images are not part of aosmac68k and are not covered by its terms. They are distributed here as
+The images are not part of aos68kmac and are not covered by its terms. They are distributed here as
 executables, unmodified, as the AROS project published them.
 
 ## Origin
@@ -30,7 +30,7 @@ executables, unmodified, as the AROS project published them.
 
 ## Changes at run time
 
-The files are not modified. At the start of the AROS ROM on a Macintosh, the loader of aosmac68k reads the two
+The files are not modified. At the start of the AROS ROM on a Macintosh, the loader of aos68kmac reads the two
 images into RAM, changes the words listed below in that copy (boot/stage2.c aros_patch, in this repository), adds
 code in the free space at the end of the main ROM (boot/stage2.S aros_blob) and copies it to the ROM's addresses.
 Reason for the changes: a Mac has no Amiga chip set.

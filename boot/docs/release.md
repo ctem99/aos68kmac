@@ -18,7 +18,7 @@ Commands: ../README.md "Release".
   the partition types AOS31_Payload / AOS31_FFS stay, stage 1 and macscsi.device look for them), the
   network block of S:User-Startup between ";BEGIN network" and ";END network" (net/install.py; the
   markers of earlier versions, ";BEGIN aosmac68k-net", are still replaced). The wb_rom test finds no
-  "aosmac" in its image after the boot but in the Mac boot blocks' development names (stage1.S).
+  "aos68kmac" or "aosmac" in its image after the boot but in the Mac boot blocks' development names (stage1.S).
 - Trace scan: tests/scan.py searches raw bytes (all partitions, free blocks included) for the words of
   tests/scan_words.txt (case-insensitive) and allows a hit only inside an entry of
   tests/scan_allow.txt (required names, third-party text). Each hit is printed with offset, block and
@@ -57,7 +57,7 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
 - The image is written in a temporary drawer beside its place and renamed when whole; SIGTERM ends the tool with that drawer removed
   (hosttool.py run). ../aosmac/formats.py: the endings .hda, .img, .img.gz, .img.zip, .img.xz.
 - `aosmac qemu`: the command for an image that is there, or for an install CD with an empty disk (CD at SCSI ID 3, disk at 0).
-- The window ../aosmac/aosmac68k.py holds no check of its own: each field calls the tool's function for that file (aosmac.py
+- The window ../aosmac/aos68kmac.py holds no check of its own: each field calls the tool's function for that file (aosmac.py
   workbench, kickstart, picasso96, mac_rom, qemu_version; mkcd.py installer_base, system, kickstart, archives; kickstarts.collect), which raises
   hosttool.Refused with the line that the command line prints; the build is the tool's command in a process group of its own. Test gui.
 - A failure is one line naming the file missing or wrong; exit 1 (usage errors 2).

@@ -1,4 +1,4 @@
-# aosmac68k
+# aos68kmac
 
 A bare-metal port of AmigaOS to 68k Macintosh computers. The Mac's ROM reads the boot blocks from the SCSI
 disk. Mac OS is not started. The Kickstart ROM image runs from RAM on
@@ -91,10 +91,10 @@ The repository holds no Kickstart, Workbench or Mac ROM. An image is built from 
 
 With a window:
 
-    python3 aosmac/aosmac68k.py
+    python3 aosmac/aos68kmac.py
 
 The window builds a preinstalled hard drive (an image for a BlueSCSI or qemu, or an attached drive) or an installer
-CD (ISO), and copies images to and from attached drives (aosmac/README.md "aosmac68k, the window").
+CD (ISO), and copies images to and from attached drives (aosmac/README.md "aos68kmac, the window").
 
 On the command line:
 

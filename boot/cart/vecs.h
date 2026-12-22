@@ -1,4 +1,4 @@
-/* aosmac68k cartridge: shared declarations */
+/* aos68kmac cartridge: shared declarations */
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef short s16; typedef int s32;
 /* code run once per cold start: gcc optimises a cold function for size (GCC manual, "Common Function
  * Attributes", cold), which keeps the cartridge below $F4DC00 (cart/link.ld) */

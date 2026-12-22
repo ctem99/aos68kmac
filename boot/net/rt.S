@@ -1,4 +1,4 @@
-| aosmac68k net tools: library call helper for position-independent C (built like bench/).
+| aos68kmac net tools: library call helper for position-independent C (built like bench/).
 | u32 lcall(void *base, s32 lvo, struct regs *r): d0-d4 and a0-a3 from r, jsr lvo(base), result d0.
 	.text
 	.globl	lcall

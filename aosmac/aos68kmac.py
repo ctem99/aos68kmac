@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""aosmac68k: the window of the image tools: a preinstalled hard drive (../boot/mkdisk.py), as an image file or on a hard drive attached to this
+"""aos68kmac: the window of the image tools: a preinstalled hard drive (../boot/mkdisk.py), as an image file or on a hard drive attached to this
 computer, an installer CD (../boot/mkcd.py), both made from the user's own files, and the copy of a disk block by block (../boot/blockcopy.py).
-aosmac/README.md "aosmac68k, the window".
+aosmac/README.md "aos68kmac, the window".
 
-usage: python3 aosmac/aosmac68k.py
+usage: python3 aosmac/aos68kmac.py
 
 It needs a Python with tkinter and amitools 0.10; started with another one it starts itself again under one that has both, or says in one
 line what is missing. What a file is, what is on a volume image, the Macintosh models, the partitions with their sizes and additions, the names, the
@@ -43,7 +43,7 @@ import aosmac as A
 import blockcopy, formats, hostdrives, hosttool, kickstarts, layout, media, mkcd as CD, mkdisk as D, volumes
 from hosttool import Refused
 
-NAME = 'aosmac68k'
+NAME = 'aos68kmac'
 TEXT = {
     # the kinds of image: their entry and what it is
     'drive': 'Preinstalled Hard Drive', 'drive.what': 'Hard drive with partitions from volume images, for data and for the Mac, made on this computer',

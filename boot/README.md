@@ -1,7 +1,7 @@
 # boot/: startup image for the Mac
 
 Source of out/HD00_512.hda, a disk image with an Apple partition map that a 68040 Mac's ROM starts from SCSI. Its
-boot blocks load the Kickstart and the aosmac68k cartridge and start exec (../DESIGN.md D3, D4).
+boot blocks load the Kickstart and the aos68kmac cartridge and start exec (../DESIGN.md D3, D4).
 
 Index of the source. Details: the topic files in docs/.
 
@@ -70,7 +70,7 @@ rule).
                                                   # one image from the user's files: docs/release.md "Image tool"
     python3 -I mkdisk.py --to <image> ...         # installed on the host, with the installer's choices: docs/install.md "Installation on the host"
     python3 -I blockcopy.py --list                # attached disks copied block by block: ../aosmac/README.md "Copy"
-    python3 ../aosmac/aosmac68k.py               # the window for these tools: ../aosmac/README.md "aosmac68k, the window"
+    python3 ../aosmac/aos68kmac.py               # the window for these tools: ../aosmac/README.md "aos68kmac, the window"
 
 The output of a release build is scanned for the words of the trace scan; a hit fails the build (docs/release.md).
 

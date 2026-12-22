@@ -1,4 +1,4 @@
-/* aosmac68k: macscsi.device - Amiga exec device for the Macintosh Quadra 53C96 (ESP) SCSI bus.
+/* aos68kmac: macscsi.device - Amiga exec device for the Macintosh Quadra 53C96 (ESP) SCSI bus.
  *
  * Hardware (no interrupts; block data by blind transfer through the pseudo-DMA port, esp_blind):
  *  - Linux drivers/scsi/mac_esp.c: Quadra ESP registers at $50F10000, one register every 16 bytes,

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Publish bugs to the public repo (github.com/ctem99/aosmac68k) as its main branch.
+# Publish bugs to the public repo (github.com/ctem99/aos68kmac) as its main branch.
 #
 # The public history is bugs's history filtered by git filter-repo: without the working files
 # (PLAN.md, NEXT.md, LATER.md, LANGUAGE.md, CLAUDE.md, FURTHER.md, .claude/, analysis/, logs/) and without bench/q800-*,
@@ -12,9 +12,9 @@
 #   tools/publish.sh --push   the same, then push (needs `gh auth login` and `gh auth setup-git`)
 set -euo pipefail
 
-REMOTE=https://github.com/ctem99/aosmac68k.git
+REMOTE=https://github.com/ctem99/aos68kmac.git
 root=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
-work=${TMPDIR:-/tmp}/aosmac68k-publish
+work=${TMPDIR:-/tmp}/aos68kmac-publish
 rm -rf "$work"
 git clone -q --no-local --single-branch --branch bugs "$root" "$work"
 cd "$work"

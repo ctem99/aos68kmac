@@ -1,4 +1,4 @@
-/* aosmac68k: Paula's four audio channels (Amiga HRM "Audio Hardware"), played on the Mac sound chip.
+/* aos68kmac: Paula's four audio channels (Amiga HRM "Audio Hardware"), played on the Mac sound chip.
  *
  * custom_write (chip.c) hands over DMACON (AUDxEN, DMAEN), AUDxPER, AUDxVOL and AUDxDAT; AUDxLC and
  * AUDxLEN stay in their cells and are read when the channel latches them. Channel state machine after

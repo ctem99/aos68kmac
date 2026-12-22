@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""install.py <hdf> [options]: networking for aosmac68k over the Mac's Ethernet port and BlueSCSI's Wi-Fi DaynaPORT, written
+"""install.py <hdf> [options]: networking for aos68kmac over the Mac's Ethernet port and BlueSCSI's Wi-Fi DaynaPORT, written
 onto an AmigaOS system volume image (an HDF / partition image):
 
   SYS:AmiTCP/...                      AmiTCP/IP 3.0b2 (Aminet comm/net/AmiTCP-bin-30b2.lha: AmiTCP, bin/, db/,

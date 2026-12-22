@@ -1,4 +1,5 @@
 aosmac
+aos68kmac
 aos31
 aosq
 [vecs]

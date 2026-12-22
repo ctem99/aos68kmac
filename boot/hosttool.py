@@ -1,5 +1,5 @@
 """hosttool.py: what the host's two image tools share: mkcd.py (the install CD) and ../aosmac/aosmac.py (the disk image). Their
-window, ../aosmac/aosmac68k.py, calls the same functions, so a file is taken, refused and named by one piece of code.
+window, ../aosmac/aos68kmac.py, calls the same functions, so a file is taken, refused and named by one piece of code.
 Standard library only; a volume image is opened through amivol.py (amitools) where a function needs one."""
 import os, re, shutil, signal, struct, subprocess, sys
 

@@ -1,4 +1,4 @@
-# aosmac68k: design decisions
+# aos68kmac: design decisions
 
 Each entry states what holds now and why. How it works in detail: the code named, and boot/README.md.
 

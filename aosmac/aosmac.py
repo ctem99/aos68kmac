@@ -44,7 +44,7 @@ usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--s
 
 aosmac qemu prints the command for an image, or for an install CD (../boot/mkcd.py) with a hard disk image to install on: --disk,
 made empty with --disk-mb when it is not there (default: the CD's name with "-disk.hda"); --floppy: a floppy image for DF0:. --start runs it.
-The window aosmac68k.py calls the functions of this file; what it asks before a build: kickstart, workbench, picasso96,
+The window aos68kmac.py calls the functions of this file; what it asks before a build: kickstart, workbench, picasso96,
 mac_rom, qemu_version, partitions, first_mb, needs, target; after it: use, qemu_files.
 
 The volume copy gets the port's Amiga parts, as the install scripts put them on a volume (boot/amiga/install.py:
@@ -210,7 +210,7 @@ def write_script(path, args):
 
 
 def script_text(args):
-    return ('rem aosmac68k in qemu\r\n%s\r\n' if os.name == 'nt' else '#!/bin/sh\n# aosmac68k in qemu\nexec %s\n') % qemu_command(args)
+    return ('rem aos68kmac in qemu\r\n%s\r\n' if os.name == 'nt' else '#!/bin/sh\n# aos68kmac in qemu\nexec %s\n') % qemu_command(args)
 
 
 def qemu_files(rom, image=None, cd=None, disk_mb=DISK_MB, qemu=None, script=True, model='q800', floppy=None):

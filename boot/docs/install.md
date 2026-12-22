@@ -12,7 +12,7 @@ pieces:
     # = <venv>/python -I mkcd.py --build out/release --out out/release/Install.iso --hdf ... --scan
 
 `make RELEASE=1 cdparts` makes the compiled parts alone; `mkcd.py --make-parts` runs it first. The window
-../aosmac/aosmac68k.py builds the CD without a command line (../aosmac/README.md "aosmac68k, the window").
+../aosmac/aos68kmac.py builds the CD without a command line (../aosmac/README.md "aos68kmac, the window").
 
 - `--out`: the image, or a drawer for "CD3 AmigaOS Install.iso" (on a BlueSCSI card CD and the SCSI ID begin the name of a CD image, 64 characters at
   most: bluescsi.com/docs/Usage, 2026-12-21).

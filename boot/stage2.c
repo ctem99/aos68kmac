@@ -1,4 +1,4 @@
-/* aosmac68k stage 2 loader (D4: Mac-side loader, A/UX-Startup style but from boot blocks).
+/* aos68kmac stage 2 loader (D4: Mac-side loader, A/UX-Startup style but from boot blocks).
  * Runs with the Mac ROM alive (boot-block environment, supervisor, 32-bit mode), after gate.c has
  * found a machine of the supported family (stage2.S entry). It:
  *  1. sets up the SCC (both ports, 57600 8N1) and prints what it finds;

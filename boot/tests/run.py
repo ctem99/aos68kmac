@@ -165,7 +165,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   daynaport  bench: the same on daynaport.device; AmiTCP with nothing on the Ethernet port goes on to the DaynaPORT
   slip       rom: AmiTCP/IP with SLIP on the modem port (net/slip_install.py --test): ping to the far end,
              played by bench/slip_peer.py
-  gui        rom: the window of the image tools (aosmac/aosmac68k.py, driven by tests/guitest.py): wrong files, the sizes,
+  gui        rom: the window of the image tools (aosmac/aos68kmac.py, driven by tests/guitest.py): wrong files, the sizes,
              the two kinds of image equal to the command line's, the formats, a build ended, a file replaced only after the
              question, Kickstart files in DEVS:Kickstarts used by WHDLoad; the disk and the CD boot
   media      rom: floppy and CD images as they are (media.py): the six Workbench 3.1 disks by aosmac.py build --media,
@@ -563,7 +563,7 @@ def istack_use(q):
 
 
 def name_hits(img):
-    """the project's name on the Amiga side: every "aosmac" in the image's raw bytes (partition
+    """the project's name on the Amiga side: every "aos68kmac" or "aosmac" in the image's raw bytes (partition
     map, HFS volume, payload, Amiga partition with what the boot wrote), but the Mac boot blocks' file names
     (stage1.S, blocks 0-1 of the Apple_HFS partition: Mac side); a list of 'block N: context'"""
     import scan
@@ -572,7 +572,7 @@ def name_hits(img):
     out = []
     with open(img, 'rb') as f:
         buf = f.read()
-    for a, b, _ in scan.matches(buf, re.compile(b'aosmac')):
+    for a, b, _ in scan.matches(buf, re.compile(b'aosmac|aos68kmac')):
         if a // 512 not in (mkimage.HFS_START, mkimage.HFS_START + 1):
             out.append('block %d: %s' % (a // 512, scan.context(buf, a, b)))
     return out
@@ -648,11 +648,11 @@ def t_wb_rom(args, d):
     missing = [l for l in lines if l not in console]
     check(not missing, 'Not in the console log: %d S:Boot.log line(s), first %r' % (len(missing), missing[:1]))
     named = name_hits(img)
-    check(not named, 'Found: "aosmac" in the image after the boot (%s)' % '; '.join(named[:3]))
+    check(not named, 'Found: "aos68kmac" or "aosmac" in the image after the boot (%s)' % '; '.join(named[:3]))
     os.remove(img)
     ovl = wb_rom_ovl(os.path.join(d, 'rtg'), img2)
     os.remove(img2)
-    return note + ', S:Boot.log %d lines, no "aosmac" in the image, %s' % (len(lines), ovl)
+    return note + ', S:Boot.log %d lines, no "aos68kmac" or "aosmac" in the image, %s' % (len(lines), ovl)
 
 
 def t_wb_bench(args, d):
@@ -7460,7 +7460,7 @@ def gui_bare(res, d):
 
 
 def t_gui(args, d):
-    """the window of the image tools (aosmac/aosmac68k.py) driven by tests/guitest.py: its tabs, their marks and keys, all in view at its smallest size; a wrong file in each field holds Build (the Mac ROM and qemu:
+    """the window of the image tools (aosmac/aos68kmac.py) driven by tests/guitest.py: its tabs, their marks and keys, all in view at its smallest size; a wrong file in each field holds Build (the Mac ROM and qemu:
     Start in QEMU) back, seven of them refused in the words of the tool's own command line; the list of volume images; a hard drive without a volume image built, with an empty partition, with one not
     formatted and with none; the sizes proposed, their limits, Fit Sizes, Use Entire Drive, names, partitions of each kind; the additions by partition (Compatibility); Kickstart
     files by version and machine, one that WHDLoad has no name for, one with its bytes swapped, a damaged one, an encrypted one without its rom.key not copied; the Preinstalled Hard Drive with four partitions and the
@@ -9060,7 +9060,7 @@ def t_records(args, d):
     check([l for l in r2 if l.startswith('Line ')] == ['Line %d: %s' % (i + 1, r) for i, r in enumerate(RECORDS2)],
           'Not listed: the second table\'s records (%s)' % ' | '.join(r2[-3:]))
     lr = open(os.path.join(OUT, 'LoadRecords'), 'rb').read()
-    check(b'aosmac' not in lr.lower(), 'Found: "aosmac" in C:LoadRecords')
+    check(not re.search(b'aosmac|aos68kmac', lr.lower()), 'Found: "aos68kmac" or "aosmac" in C:LoadRecords')
     os.remove(hdf)
     return ('6 records listed as written, the bad line named (line 5); at a program\'s start under the OS the record '
             'without the Chip Set, the latest started winning (rectest over reclong %s, recl2 over reclong %s), the '

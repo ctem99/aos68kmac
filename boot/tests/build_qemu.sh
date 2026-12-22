@@ -76,7 +76,7 @@ while pgrep -f "^$PREFIX/bin/qemu-system-m68k " >/dev/null; do sleep 1; done
 make install
 
 {
-	echo "qemu $VER, built by aosmac68k boot/tests/build_qemu.sh"
+	echo "qemu $VER, built by aos68kmac boot/tests/build_qemu.sh"
 	echo "tarball sha256 $SHA"
 	for p in $PATCHES; do echo "$p sha256 $(shasum -a 256 "$HERE/$p" | cut -d' ' -f1)"; done
 	"$PREFIX/bin/qemu-system-m68k" --version | head -1

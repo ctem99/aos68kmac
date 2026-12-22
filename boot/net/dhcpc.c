@@ -1,4 +1,4 @@
-/* dhcpc - minimal DHCP client (RFC 2131) for AmiTCP/IP 3.0b2 (bsdsocket.library), aosmac68k.
+/* dhcpc - minimal DHCP client (RFC 2131) for AmiTCP/IP 3.0b2 (bsdsocket.library), aos68kmac.
  *
  * dhcpc INTERFACE/A,DEVICE/A,UNIT/N,TO/K,TIMEOUT/N
  *   INTERFACE  AmiTCP interface for the generated commands, e.g. dayna4 (AmiTCP:db/interfaces)
