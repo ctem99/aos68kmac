@@ -33,6 +33,7 @@
  * Simplifications: ADIOF_SYNCCYCLE is honoured for ADCMD_FINISH only (ADCMD_PERVOL applies at once);
  * CMD_STOP/CMD_START pause and resume instead of restarting the write. */
 #include "devs.h"
+#include "../../cd32/cdda.h"
 
 struct ioa { struct ioreq r; s16 key; u8 *data; u32 length; u16 period, volume, cycles; struct msg wmsg; };
 _Static_assert(sizeof(struct ioa) == 68, "struct IOAudio");
@@ -136,6 +137,13 @@ static void paula_cost(int busy, u32 clk, int n)
 	pc_clk = pc_smp = 0;
 }
 
+/* the player of a CD's audio track (cd32/cdda.h), or 0 */
+static struct cdda_hook *cdda(void)
+{
+	struct cdda_hook *h = (struct cdda_hook *)((volatile u32 *)0x00F7F100)[CDDA_SLOT];
+	return h && h->magic == CDDA_MAGIC ? h : 0;
+}
+
 static void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
 {
 	static s16 acc[2][CHUNK];
@@ -170,6 +178,10 @@ static void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
 		t1 = vecs_t2();
 		paula_cost(paula_busy(), (u16)(t0 - t1), n);
 	}
+	{
+		struct cdda_hook *h = cdda();
+		if (h) h->mix(h, acc[0], acc[1], n);
+	}
 	if (!asc_dead)
 		for (i = 0; i < n; i++) {
 			s16 a, b;
@@ -199,7 +211,7 @@ void macaudio_tick(u32 d)
 {
 	int act;
 	if (!asc_up) return;
-	act = paula_busy_tick ||                  /* paula.c audio_tick, earlier in the same tick */
+	act = paula_busy_tick || cdda() ||                 /* paula.c audio_tick, earlier in the same tick */
 	      (ch[0].cur && !ch[0].stopped) || (ch[1].cur && !ch[1].stopped) ||
 	      (ch[2].cur && !ch[2].stopped) || (ch[3].cur && !ch[3].stopped);
 	if (act) tail = 800;                     /* then ~0.2 s of silence, and the chip is switched off again */

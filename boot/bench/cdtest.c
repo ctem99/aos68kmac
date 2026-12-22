@@ -7,7 +7,8 @@
  * cdtest CHANGE <n>: the disc's volume name, its lead-out and whether 100 bytes at an odd offset are the
  * disc's; then n times (one digit) CD_EJECT with the door open, a wait of up to 10 s for the interrupt of
  * CD_ADDCHANGEINT with a disc in the drive, and the same of the new disc; CD_REMCHANGEINT with the request that was
- * added, as cd.doc has it. cdtest DRIVE: the drive's own eject and load (macscsi.device TD_EJECT), without cd.device. */
+ * added, as cd.doc has it. cdtest PLAY: tracks 2 and 3 beside a tone of Paula's, for the test cdda of
+ * tests/run.py; cdtest END: track 2 to its end. cdtest DRIVE: the drive's own eject and load (macscsi.device TD_EJECT), without cd.device. */
 __asm__("\t.section .text.entry,\"ax\"\n"
 	"\t.globl\t_start\n"
 	"_start:\tmove.l\t%a0, -(%sp)\n"
@@ -120,6 +121,68 @@ static int change(u32 port, u32 io, u32 dos, int n)
 	return 0;
 }
 
+/* the play's place: CD_QCODELSN's address on the disc and in the track, the track, CD_INFO's status */
+static void place(u32 io, const char *s)
+{
+	static u8 q[12], info[34];
+	int e = run(io, 43, (u32)q, 12, 0);
+	run(io, 32, (u32)info, 34, 0);
+	say("[cdtest] "); say(s); say(" err "); hx(e, 2); say(" at "); hx(L(q, 8), 8); say(" rel "); hx(L(q, 4), 8);
+	say(" track "); hx(q[1], 2); say(" status "); hx(W(info, 24), 4); say("\n");
+}
+static void ended(u32 io2)
+{
+	ex(-474, 0, 0, 0, io2);                      /* WaitIO */
+	say("[cdtest] play ended err "); hx(B(io2, 31), 2); say("\n");
+}
+static void play_send(u32 io2, int cmd, u32 off, u32 len)
+{
+	W(io2, 28) = (u16)cmd; L(io2, 44) = off; L(io2, 36) = len;
+	ex(-462, 0, 0, 0, io2);                      /* SendIO */
+}
+/* track 2 (9 s): 1.5 s, half a second of a 554.2 Hz sine on Paula's channel 0 (left, as loud as one voice gets), a
+ * pause of 1 s, half the level, the full one again within 1 s, the end; then track 3 from its 75th sector, aborted */
+static int music(u32 io, u32 io2, u32 dos)
+{
+	static const signed char sine[32] = { 0, 25, 49, 71, 90, 106, 117, 125, 127, 125, 117, 106, 90, 71, 49, 25, 0, -25, -49, -71, -90, -106, -117, -125, -127, -125, -117, -106, -90, -71, -49, -25 };
+	u32 chip = ex(-198, 32, 2, 0, 0), i;         /* AllocMem, MEMF_CHIP */
+	static u8 toc[12];
+	if (!chip) return 20;
+	for (i = 0; i < 32; i++) B(chip, i) = (u8)sine[i];
+	run(io, 35, (u32)toc, 1, 3);
+	play_send(io2, 37, 2, 1);                    /* CD_PLAYTRACK */
+	delay_ticks(dos, 75);
+	L(0xDFF000, 0xA0) = chip; W(0xDFF000, 0xA4) = 16; W(0xDFF000, 0xA6) = 200; W(0xDFF000, 0xA8) = 64;
+	W(0xDFF000, 0x96) = 0x8201;
+	place(io, "tone");
+	delay_ticks(dos, 25);
+	W(0xDFF000, 0x96) = 0x0001; W(0xDFF000, 0xA8) = 0;
+	delay_ticks(dos, 25);
+	run(io, 40, 0, 1, 0);                        /* CD_PAUSE */
+	place(io, "paused");
+	delay_ticks(dos, 50);
+	place(io, "still paused");
+	run(io, 40, 0, 0, 0);
+	delay_ticks(dos, 25);
+	i = (u32)run(io, 44, 0, 0, 0x3FFF);          /* CD_ATTENUATE */
+	delay_ticks(dos, 50);
+	run(io, 44, 0, 75, 0x7FFF);
+	say("[cdtest] CD_ATTENUATE err "); hx(i, 2); say("\n");
+	delay_ticks(dos, 100);
+	run(io, 44, 0, 0, 0xFFFFFFFF);
+	say("[cdtest] CD_ATTENUATE at "); hx(L(io, 32), 4); say("\n");
+	place(io, "louder");
+	ended(io2);
+	place(io, "after the end");
+	play_send(io2, 39, L(toc, 2) + 75, 100000);  /* CD_PLAYLSN */
+	delay_ticks(dos, 50);
+	place(io, "track 3");
+	ex(-480, 0, 0, 0, io2);                      /* AbortIO */
+	ended(io2);
+	ex(-210, 32, 0, 0, chip);                    /* FreeMem */
+	return 0;
+}
+
 __attribute__((used)) int main_c(const char *arg)
 {
 	static u8 buf[4096], odd[100], info[34], toc[6 * 101], q[12];
@@ -141,6 +204,13 @@ __attribute__((used)) int main_c(const char *arg)
 	if (arg && arg[0] == 'C' && arg[1] == 'H') {
 		for (i = 0; arg[i] >= ' ' && !(arg[i] >= '0' && arg[i] <= '9'); i++) ;
 		change(port, io, dos, arg[i] >= '0' ? arg[i] - '0' : 1);
+		ex(-450, 0, 0, 0, io);
+		say("[cdtest] end\n");
+		return 0;
+	}
+	if (arg && (arg[0] == 'P' || arg[0] == 'E') && (arg[1] == 'L' || arg[1] == 'N')) {
+		if (arg[0] == 'P') music(io, io2, dos);
+		else { play_send(io2, 37, 2, 1); say("[cdtest] playing\n"); ended(io2); }
 		ex(-450, 0, 0, 0, io);
 		say("[cdtest] end\n");
 		return 0;

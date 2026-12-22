@@ -2612,6 +2612,7 @@ COLD void vecs_init(void)
 	RTGINFO[13] = 0; RTGINFO[14] = 0;
 	RTGINFO[VS_SLOT] = 0;                 /* Mac.card's virtual hardware sprite: none until its InitCard (../vsprite.h) */
 	RTGINFO[VS_CLUT] = 0;                 /* Mac.card's CLUT: none until its InitCard (status overlay, ovl_rtg) */
+	RTGINFO[19] = 0;                      /* no CD audio track played (../cd32/cdda.h CDDA_SLOT) */
 	M16_OFF = 0;                          /* RTGINFO[16]: MOVE16 on (move16.h; diag.h D_MOVE16) */
 	dx_fill();
 	RTGINFO[DX_SLOT] = (u32)&dx_tab;      /* diagnostic table (diag.h) */

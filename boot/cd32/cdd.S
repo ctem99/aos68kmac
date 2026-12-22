@@ -11,7 +11,7 @@
 	.equ	cd_SegList, 34
 	.equ	cd_SIZEOF, 38
 	.equ	VERSION, 40
-	.equ	REVISION, 2
+	.equ	REVISION, 3
 
 	.section .head, "ax"
 	moveq	#-1, %d0		/* not an executable */
@@ -30,7 +30,7 @@ romtag:
 	.globl	devname
 devname:  .asciz "cd.device"
 	.ascii	"$VER: "
-idstring: .asciz "cd.device 40.2 (21.12.2026)\r\n"
+idstring: .asciz "cd.device 40.3 (23.12.2026)\r\n"
 	.even
 inittable:
 	.long	cd_SIZEOF
