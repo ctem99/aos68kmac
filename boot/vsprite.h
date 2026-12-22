@@ -1,4 +1,4 @@
-/* The virtual hardware sprite of Mac.card (analysis/possibilities.md CN5; docs/p96.md "Pointer"): with the
+/* The virtual hardware sprite of Mac.card (docs/p96.md "Pointer"): with the
  * Picasso96 board memory in system RAM (docs/p96.md "Picasso96 Memory") Mac.card declares a hardware sprite
  * (BIF_HARDWARESPRITE), and rtg.library 40.3945 then draws no pointer into the bitmap: it calls SetSprite,
  * SetSpritePosition, SetSpriteImage and SetSpriteColor instead (p96/card.c spr_op). Mac.card keeps the pointer

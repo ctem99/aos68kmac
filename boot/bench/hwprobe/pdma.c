@@ -1,4 +1,4 @@
-/* Hardware probe: PDMA set (HWProbe PDMA), analysis/gap-plan.md H4 (pitfalls.md R3, H1, H2; docs/diagnostics.md
+/* Hardware probe: PDMA set (HWProbe PDMA), analysis/gap-plan.md H4 (docs/diagnostics.md
  * "PDMA, EASC and NMI sets").
  * macscsi.device (cart/scsi.c) moves the blocks of an HD_SCSICMD READ or WRITE whose scsi_Length is exactly the
  * blocks the command names by blind transfer through the 53C96's pseudo-DMA port (blind_cdb, esp_blind: long
@@ -14,7 +14,7 @@
  * - Commands that end before their data: READ(10) (and with WRITE a WRITE(10)) past the last block, the
  *   following TEST UNIT READY and a compared read.
  * - The bus errors in the port loops during the set, resumed by the fix-up table (diag.h D_FIX_TEA; cart.S fix_tab, P2).
- * A data phase that ends inside a 512-byte block (pitfalls.md H1: a bus error in the port loop) cannot be
+ * A data phase that ends inside a 512-byte block (a bus error in the port loop) cannot be
  * made with a BlueSCSI target: firmware v2026.08.17 sends data in whole sectors (src/BlueSCSI_disk.cpp
  * diskDataIn_callback, "Macintosh SCSI driver can get confused if pauses occur in middle of a sector"), rejects a
  * READ past the end before the data phase, and ends a READ inside its data phase only on an SD card read failure,

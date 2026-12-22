@@ -1,7 +1,7 @@
 /* Hardware probe: level 7 interrupt counter (HWProbe NMI [SECS=n]), analysis/gap-plan.md H4 (possibilities.md
  * section 5 question 7, A5; docs/diagnostics.md "PDMA, EASC and NMI sets").
  * The interrupt button of the Quadra 700 and 800 (front panel) raises the NMI, level 7 in both GLUE mappings
- * (possibilities.md section 1: cart/vecs.c, qemu hw/m68k/q800-glue.c). The cartridge passes the level 7 autovector
+ * (cart/vecs.c, qemu hw/m68k/q800-glue.c). The cartridge passes the level 7 autovector
  * on to slot 31 of the Amiga table and counts it (vecs.c exc_report, diag.h D_IRQ_UNEXP[7]); the set puts its own
  * handler there (rt.S nmi_h: counts, keeps the stacked SR and format/vector word) for two windows of n seconds
  * (15): the interrupt button, then Command-Power (an NMI from the keyboard is unverified on this model:

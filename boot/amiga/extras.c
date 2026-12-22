@@ -34,7 +34,7 @@ typedef int s32;
 #define MAXEXTRA 32
 #define MAXFIELD 8
 
-/* ---- strings (LANGUAGE.md LR-10) ---- */
+/* ---- strings ---- */
 enum {
 	S_DOS, S_TEMPLATE, S_FROM, S_LIST, S_EXTRA, S_FILES, S_SPARE, S_BLOCKFILE, S_TMP, S_NEW, S_OLD, S_JOURNAL, S_NEWN, S_OLDN,
 	S_USER, S_STARTUP, S_DID, S_SAME, S_NOT, S_UNDONE, S_NOTBACK, S_NOTE, S_R_ARGS, S_R_TARGET, S_R_LIST, S_R_UNKNOWN, S_R_EXTRA,

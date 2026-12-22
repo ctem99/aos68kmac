@@ -60,7 +60,7 @@ typedef signed char s8;
 typedef unsigned long long set;        /* a bit per extra */
 #define ADNF_STARTPROC 1        /* libraries/expansion.h */
 
-/* ---- strings (LANGUAGE.md LR-10) ---- */
+/* ---- strings ---- */
 enum {
 	S_TITLE, S_PROCEED, S_BACK, S_HELP, S_ABORT, S_GO, S_RESTART, S_CONTINUE, S_NEW, S_DELETE, S_WHOLE, S_FIT,
 	S_ALL, S_NONE, S_RECOMMENDED, S_VOLNAME, S_SIZE, S_OK, S_H_START, S_H_DISKS, S_H_PARTS, S_H_COMPAT, S_H_SUMMARY,

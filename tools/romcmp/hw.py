@@ -1,4 +1,4 @@
-"""hw.py: absolute hardware addresses per module of a Kickstart image (analysis/kickstart-compare.md section 4).
+"""hw.py: absolute hardware addresses per module of a Kickstart image.
 
 Every longword at an even offset whose value lies in a hardware range is taken; the instruction that holds it is
 found by decoding at the 1-4 words before it (the decoding whose operands name the value; preferred: one that

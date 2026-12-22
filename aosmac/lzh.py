@@ -20,7 +20,7 @@ offset table (4-bit count for -lh4- and -lh5-, 5-bit for -lh6- and -lh7-); then 
 else a match of code - 253 bytes at the distance the offset code gives (the canonical codes of LHa for UNIX
 maketbl.c, shorter codes first, in symbol order within a length). CRC-16: polynomial $A001 (reflected), start 0.
 
-Errors: LzhError with the text "Not read: <what> (<reason>)" (LANGUAGE.md LR-06)."""
+Errors: LzhError with the text "Not read: <what> (<reason>)"."""
 import struct
 
 METHODS = {b'-lh4-': (4, 14), b'-lh5-': (4, 14), b'-lh6-': (5, 16), b'-lh7-': (5, 17)}   # offset table: count bits, codes

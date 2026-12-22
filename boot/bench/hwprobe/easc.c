@@ -12,7 +12,7 @@
  * increment $812F ("22.254.5454 kHz"), FIFO control $80 ("Sample Rate Conversion"; [EASC]: CD-XA decompression).
  * Every step writes in that order and puts back what it found; interrupt control is not written.
  * The rate of an increment: an output engine at 44100 Hz with a 16-bit fraction gives 44100 x increment / 65536
- * ($812F: 22254.4 Hz), an inference (possibilities.md section 1.1) that each step measures two ways: the bytes
+ * ($812F: 22254.4 Hz), an inference that each step measures two ways: the bytes
  * FIFO B takes, refilled by 256 whenever status bit 2 shows it less than half full, between the first and the last
  * refill; and the movement of the read pointers. Record: the movement of A's write pointer over the first 40 ms
  * after a clear (1024 samples last 46 ms at 22 kHz), the status bits per 1 ms, 512 samples read at the end.

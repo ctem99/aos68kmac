@@ -29,7 +29,7 @@ extern void gate_model(char *d);
 extern int gate_ok(void);
 extern int gate_sumok(void);
 
-/* report strings (LANGUAGE.md LR-10): the profile's string table */
+/* report strings: the profile's string table */
 #define T_TITLE    "Mac profile (level 1: Mac ROM, before AmigaOS starts)"
 #define T_SUB      "Written by the boot loader under the Mac ROM; raw records in Mac profile.bin."
 #define T_H_MACH   "== Machine =="

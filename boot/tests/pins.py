@@ -1,4 +1,4 @@
-"""pins.py: the versions the test suite and its references are pinned to (analysis/pitfalls.md 4.8), checked at
+"""pins.py: the versions the test suite and its references are pinned to, checked at
 every start of tests/run.py (docs/tests.md "Pinned versions"). A changed item is changed here on purpose, in
 the same commit as the references it moves (tests/ref/<ROM>/speed.txt and this host's speed-<arch>.txt: --update-refs;
 after a qemu build change the other host's speed-<arch>.txt stays "Not comparable" until that host runs

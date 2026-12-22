@@ -1,4 +1,4 @@
-"""census.py: instructions beyond the 68000 per module (analysis/kickstart-compare.md section 3), in the code dis.py
+"""census.py: instructions beyond the 68000 per module, in the code dis.py
 finds (classes R, J, H) and, apart, in the bytes it does not reach decoded linearly (class U: data, or code reached in
 ways dis.py does not follow).
 

@@ -4,7 +4,7 @@
  *  1. a child process executes ILLEGAL (vector 4): DOS's trap handler ends it with its requester;
  *     the report is written at once;
  *  1a. a child process ("crashtest A-line") executes the A-line word $A123, which is no Line-A site of the extension
- *     (cart/cart.S aline_hook, analysis/gap-plan.md G5a): it is reported ("[exc] vector 0A") and passed on to
+ *     (cart/cart.S aline_hook): it is reported ("[exc] vector 0A") and passed on to
  *     exec's handler as before, and the report is written at once;
  *  1b. a child process ("crashtest loop") writes the custom register $DFF1FE after putting that address into the
  *     extension's fault loop test cell (cart/diag.h D_LOOP_TEST, found through the diagnostic table at RTGINFO[15];

@@ -1,5 +1,5 @@
 # clangd (editors): the sources here are m68k code for m68k-elf-gcc (Makefile CFLAGS), so clangd parses them
-# for that target, not the host's (analysis/pitfalls.md T8, 4.12). clang has no -mpcrel,
+# for that target, not the host's. clang has no -mpcrel,
 # -fno-tree-loop-distribute-patterns or -fno-auto-inc-dec and ignores -fno-merge-constants;
 # -fpack-struct=2 gives gcc's m68k layout (16-bit alignment of int, long and pointers: the static size
 # checks of the OS structures hold). The include paths of the Makefiles follow, relative to each file's

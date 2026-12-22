@@ -7,7 +7,7 @@
  *   and under Forbid() (every interrupt); the share lost, and per tick.
  * - Trapped writes: loops of custom-register and CIA writes against the same loop writing RAM; BLTAFWM also
  *   through the cells' writable alias $DFE000 (no trap: the mechanism of analysis/gap-plan.md G4), that one and its
- *   RAM loop at IPL 7; BLTAFWM and INTREQ also as Line-A sites (analysis/gap-plan.md G5a: the extension's A-line
+ *   RAM loop at IPL 7; BLTAFWM and INTREQ also as Line-A sites (the extension's A-line
  *   dispatcher, cart/cart.S aline_hook; the loops' write instructions made sites through diag.h D_FN_ALINE for the
  *   measurement and put back after it), a plain register and one with side effects (custom_write).
  * - Renderer: a screen per display mode, 12 frames unchanged, then 24 frames of each of three kinds
@@ -16,7 +16,7 @@
  *   of an unchanged frame, of a redrawn row above it, and of a full frame (a moved one: what a frame
  *   drawn into a buffer and then shown, as chunky-to-planar games do, costs). Of an unchanged frame also its
  *   parts (D_RND_COPCLK, D_RND_BANDCLK, D_RND_BANDROWS): the copper run and the signatures, and the rolling
- *   band (every 64th line redrawn each frame; 0 rows when the renderer reads the M bits, analysis/gap-plan.md G3b)
+ *   band (every 64th line redrawn each frame; 0 rows when the renderer reads the M bits)
  *   with its rows, and the render's parts without the interrupts nested in it (D_RND_PART, D_RND_PARTN; rnd_parts,
  *   analysis/possibilities.md CN4): of the median group, the line loop's parts too from a make RNDLAPS=1 build (whose
  *   unchanged frames go through their lines: the extension's idle frames off for them, bit 3 of D_RND_BAND). On the lores screen last: the frames until a change drawn by the CPU into a bitplane shows on the
@@ -24,7 +24,7 @@
  *   A full frame also with the extension's MOVE16 cell set (diag.h D_MOVE16: the A/B of G8, rows copied and filled by
  *   longs instead of MOVE16 lines; Mac.card's fill and copy below likewise).
  *   Then the CPU share the renderer takes with the screen changed each frame, with Display Updates every frame and
- *   every second frame (rnd_share; analysis/gap-plan.md G7).
+ *   every second frame (rnd_share).
  *   Also on the lores screen: an unchanged and a full frame with both caches off (exec CacheControl), the cost a
  *   program that turns them off has ([PIT] C6: WHDLoad with NoMMU and a noncachable region); and the M-bit scan of
  *   its five planes (the extension's collector, diag.h D_FN_MOD_PAGES, cart/chip.c chip_mod_pages; analysis/gap-plan.md
@@ -33,14 +33,14 @@
  *   Per mode also the scrolling frames (rnd_scroll): a taller bitmap moved by ScrollVPort a line, then a pixel, each
  *   frame (the extension reuses the drawn rows: cart/vecs.c "Scrolling"), the first also without the reuse (the A/B),
  *   and the rows of a reused frame unlike a full redraw of it. Last a lores screen with a copper gradient (rnd_grad: 192
- *   colours down the frame, which the extension's 8-bit mode shows through its frame CLUT, analysis/gap-plan.md G6):
+ *   colours down the frame, which the extension's 8-bit mode shows through its frame CLUT):
  *   the unchanged and the moved frames.
- *   Then the c2p frames (rnd_c2p, analysis/gap-plan.md G11): the lores 256-colour screen drawn each frame by a chunky-to-
+ *   Then the c2p frames (rnd_c2p): the lores 256-colour screen drawn each frame by a chunky-to-
  *   planar routine of the probe's own, the renderer's time per render and the call's, with the extension's c2p shortcut
  *   (diag.h D_FN_C2P) and without; with a check that the Mac screen shows the shortcut's pictures.
- *   Last a frame of a programmed beam the size of Multiscan's 640 x 480 (rnd_beam; analysis/possibilities.md CN2): 2
+ *   Last a frame of a programmed beam the size of Multiscan's 640 x 480 (rnd_beam): 2
  *   hires planes on 525 lines, a full redraw each frame, the renderer's time per render.
- *   Mac modes (MACMODE; sp_macmode, analysis/possibilities.md CN15): the modes of the Mac screen's size that the monitor
+ *   Mac modes (MACMODE; sp_macmode): the modes of the Mac screen's size that the monitor
  *   driver monitor/macchipset.c adds, all colours and HAM8: an unchanged frame, a redrawn row, a full frame.
  * - Tick: also its cost with both caches off.
  * - Write forms (FORMS): one write of each form into the custom page (BLTCON0-BLTBPTL cells, $DFF040-$DFF04F) and
@@ -75,7 +75,7 @@
  *   drawer is opened. The value is the busy time (bz_poll) up to the last work before 50 ms without any.
  *   Trapped custom-register writes per second (diag.h D_WFAULTS): on the idle Workbench (the median of REPS half
  *   seconds), and over the drags' windows (all REPS together, each to the end of its quiet span).
- *   Trapped CIA writes per second (diag.h D_CIAFAULTS; analysis/possibilities.md CN13) likewise, and over the whole
+ *   Trapped CIA writes per second (diag.h D_CIAFAULTS) likewise, and over the whole
  *   part (the drags, the pointer moves, the drawer openings and the waits between them); their time per ms, from
  *   the CIA-A DDRB write's cost of the trapped-writes part; and from a development build's table (diag.h D_CIA_TRAPS,
  *   cart/chip.c cia_note; its cell "on" set for the part) the part's CIA writes by register and its sampled sites with
@@ -228,11 +228,11 @@ static void wloop(u32 n, int kind, u32 v, u32 v2)
 		break;
 	case 5: while (n--) __asm__ volatile("move.b %0,0xBFE301" :: "d"(v) : "memory"); break;
 	/* the same register through the cells' writable alias (cart/chip.c): a plain register has no effect beyond
-	 * its cell, so this is the whole write, without a trap (analysis/gap-plan.md G4's mechanism) */
+	 * its cell, so this is the whole write, without a trap */
 	case 6: while (n--) { __asm__ volatile("move.w %0,0xDFE044" :: "d"(v) : "memory"); v ^= 1; } break;
 	}
 }
-/* Line-A sites (analysis/gap-plan.md G5a): "move.w d1,$44(a0)" (BLTAFWM, a plain register) and "move.w #$4000,$9C(a0)"
+/* Line-A sites: "move.w d1,$44(a0)" (BLTAFWM, a plain register) and "move.w #$4000,$9C(a0)"
  * (INTREQ through custom_write: bit 14, which no interrupt uses, cleared) with a0 = $DFF000, in loops of n writes; the
  * extension makes the two writes sites (diag.h D_FN_ALINE, supervisor mode) for the measurement and puts them back
  * after it. Each on a 16-byte boundary: an A-line word may not be the last word of a page (cart/vbr.c aline_site). */
@@ -262,7 +262,7 @@ static u32 wal_run(u32 n)
 }
 /* the extension's "flush all" cell (diag.h D_FLUSH_ALL, cart/chip.c atc_flush_n): set, every descriptor change of the
  * trap paths flushes with PFLUSHA again instead of PFLUSH (An) of its page; the trapped writes and the VBR 0 reads are
- * measured once more that way (analysis/gap-plan.md G2: the Quadra compares both in one start) */
+ * measured once more that way (the Quadra compares both in one start) */
 static int flush_all(u32 on)
 {
 	u32 a = dx_addr(D_FLUSH_ALL);
@@ -382,7 +382,7 @@ static u32 mid_idx(const u32 *v, u32 n)
 	}
 	return 0;
 }
-/* The unchanged frame's parts (diag.h D_RND_PART, RP_*; analysis/possibilities.md CN4) from the median group (by the
+/* The unchanged frame's parts (diag.h D_RND_PART, RP_*) from the median group (by the
  * render's clocks): pd, the parts' VIA clocks per render, pn their laps in the group's n renders, tot the render's clocks
  * per render. Each part, the VIA ticks nested in the renders, and the parts' sum against the render's clocks (a line of
  * its own, not a value: what no part holds is the tick's own code around the render and other interrupts, a few us).
@@ -474,7 +474,7 @@ static void rnd_mscan(u32 rp, int nm)
 	P(S_SP_RND, T(nm), T(S_SPK_MSCANW), c2us(median(v[1], REPS)), T(S_SPU_US_R));
 }
 /* the extension's rolling band (diag.h D_RND_BAND, cart/vecs.c "Render policy"): set, the renderer redraws every 64th
- * line each frame instead of reading the M bits of the bitplane pages (analysis/gap-plan.md G3b: the Quadra compares
+ * line each frame instead of reading the M bits of the bitplane pages (the Quadra compares
  * both in one start); 0: the cell is not there */
 static u32 band_on(u32 on)
 {
@@ -498,7 +498,7 @@ static void rnd_band(int nm)
 	band_on(0);
 	if (ng) P(S_SP_RND, T(nm), T(S_SPK_STILL_BAND), c2us(median(gv, ng)), T(S_SPU_US_R));
 }
-/* the extension's MOVE16 switch (diag.h D_MOVE16, boot/move16.h; analysis/gap-plan.md G8): set, the renderer's row
+/* the extension's MOVE16 switch (diag.h D_MOVE16, boot/move16.h): set, the renderer's row
  * copies and fills, rtg_shadow and Mac.card move longs instead of MOVE16 lines (the Quadra compares both in one start);
  * 0: the cell is not there */
 static u32 m16_off(u32 off)
@@ -524,7 +524,7 @@ static void rnd_m16(u32 scr, int nm)
 	if (ng) P(S_SP_RND, T(nm), T(S_SPK_FULL_NOM16), c2us(median(gv, ng)), T(S_SPU_US_R));
 }
 /* The renderer's share of the CPU with the display changed each frame, with Display Updates every frame and every
- * second frame (analysis/gap-plan.md G7: the extension's render divisor, diag.h D_RENDER_DIV, set for the measurement
+ * second frame (the extension's render divisor, diag.h D_RENDER_DIV, set for the measurement
  * and put back): the counting loop of the tick part under Disable() (the VIA1 tick only, which holds the renderer)
  * over 6 frames, writing the frame number (diag.h D_FRAMES) into the first long of SH_LINES lines in the middle of
  * plane 0 at its start and at each new frame (so that every frame of the window has its write, whichever frame a
@@ -760,7 +760,7 @@ static u32 rnd_open(u32 id, u32 depth, u16 nm)
 	for (i = 0; i < 10; i++) GFX(-270);
 	return scr;
 }
-/* The lores screen with a copper gradient (the extension's frame CLUT in the 8-bit mode, analysis/gap-plan.md G6): a
+/* The lores screen with a copper gradient (the extension's frame CLUT in the 8-bit mode): a
  * user copper list (graphics/copper.h struct UCopList, 12 bytes, MEMF_PUBLIC | MEMF_CLEAR as CINIT asks;
  * UCopperListInit -594, CWait -378, CMove -372, CBump -366, CEND = CWAIT(10000, 255); ViewPort UCopIns +20, graphics/
  * view.h) that sets colour 0 every second line to one of 128 colours and colour 1 every fourth line to one of 64,
@@ -789,7 +789,7 @@ static void rnd_grad(void)
 	INTU(-66, [XA0] = scr);
 }
 
-/* ---- c2p shortcut (analysis/gap-plan.md G11) ----
+/* ---- c2p shortcut ----
  * The lores 256-colour screen drawn as a chunky-to-planar game draws it: a chunky buffer of the screen's size, filled
  * each frame, converted into the screen's 8 planes by c2p_e, a merge c2p (the extension's planar-to-chunky, cart/vecs.c
  * c2p_line, in reverse order: each merge is its own inverse). Each frame: fill, c2p_e (timed at IPL 7 in supervisor mode,
@@ -917,7 +917,7 @@ out:
 	INTU(-66, [XA0] = scr);
 }
 
-/* ---- a programmed beam's frame (analysis/possibilities.md CN2: cart/vecs.c beam_set, the renderer's lines past 311) ----
+/* ---- a programmed beam's frame (cart/vecs.c beam_set, the renderer's lines past 311) ----
  * A frame of the 3.1 Multiscan driver's size ([V40] workbench/monitors/multiscan.h VGA_TOTAL_ROWS 524: 525 lines;
  * 640 x 480), made by the probe itself (the test volume has no Devs/Monitors/Multiscan): LoadView(NULL), Forbid,
  * VERTB off in INTENA (graphics' vertical blank server writes VTOTAL every frame), BEAMCON0 $1B88 (VARBEAMEN), HTOTAL
@@ -978,7 +978,7 @@ static int rnd_cells(void)                           /* the extension's render c
 	return a_clk && a_rend && a_rows && GfxBase && IntBase;
 }
 
-/* ---- the Mac display's own modes (analysis/possibilities.md CN15: monitor/macchipset.c) ----
+/* ---- the Mac display's own modes (monitor/macchipset.c) ----
  * The modes of the Mac screen's size, all the colours of 35 ns pixels and HAM8, where DEVS:Monitors/MacChipset runs. A render
  * of such a screen can take several frames of its beam, so a group goes by the renders, not by the frames: unchanged, 3
  * groups of 4 renders; full, 3 groups of 4 moves (MoveScreen a line), each until the rows of the screen are drawn again, the
@@ -1460,7 +1460,7 @@ static u32 vbr0_run(u32 n)
 	if (vbr0_on) __asm__ volatile("movec %0,%%vbr" :: "d"(vbr) : "memory");
 	return 0;
 }
-/* A raster wait (analysis/gap-plan.md G9, [PIT] S3): VHPOSR's line byte read by one instruction until it changes,
+/* A raster wait ([PIT] S3): VHPOSR's line byte read by one instruction until it changes,
  * LPOLL_N changes in a row, at IPL 0; on VBR 0 (on0) or on the extension's table. lres: VIA clocks, reads, changes */
 #define LPOLL_N 312u
 static u32 lres[3];

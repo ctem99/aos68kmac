@@ -1,4 +1,4 @@
-"""align.py: relocation-aware alignment of two Kickstart images (analysis/kickstart-compare.md section 2).
+"""align.py: relocation-aware alignment of two Kickstart images.
 
 Both images are taken as words with every longword that addresses the image masked (roms.masked). Runs of equal masked
 words are found from anchors (a 24-word masked sequence that occurs exactly once in each image) and extended both ways;

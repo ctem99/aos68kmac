@@ -25,7 +25,7 @@
 #include "vecs.h"
 #include "../report.h"
 
-/* report strings (LANGUAGE.md LR-10): the crash report's string table */
+/* report strings: the crash report's string table */
 #define C_TITLE    "Crash report 000000 (level 2: Kickstart extension, independent of AmigaOS DOS)"
 #define C_H_EVENT  "== Event =="
 #define C_H_TASK   "== Task =="

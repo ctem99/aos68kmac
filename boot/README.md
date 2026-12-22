@@ -1,10 +1,9 @@
-# boot/: real-Mac boot image (BlueSCSI)
+# boot/: startup image for the Mac
 
-Builds out/HD00_512.hda, an Apple Partition Map disk that a 68040 Mac ROM boots from SCSI. Its boot
-blocks load the stock Kickstart plus the aosmac68k cartridge and hand the machine to
-exec (DESIGN.md D3, D4).
+Source of out/HD00_512.hda, a disk image with an Apple partition map that a 68040 Mac's ROM starts from SCSI. Its
+boot blocks load the Kickstart and the aosmac68k cartridge and start exec (../DESIGN.md D3, D4).
 
-This file is the index. The topic files in docs/ hold the details; only the one a task needs is to be read.
+Index of the source. Details: the topic files in docs/.
 
 ## Parts
 
@@ -31,7 +30,7 @@ This file is the index. The topic files in docs/ hold the details; only the one 
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
 | tests/ | test suite, qemu helpers and patches, trace scan, model test bed, Python write check (pyio.py) |
-| mkimage.py, fontgen.py, hfswrite.py, mkcd.py, extras.py, kickstarts.py, layout.py, hosttool.py, volumes.py, stockwb31.py, stock39.py, stockadvsp.py, reports.py, serialcap.py, amivol.py | boot disk image (with what it takes from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, the extras on it, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (the install scripts) |
+| mkimage.py, fontgen.py, hfswrite.py, mkcd.py, extras.py, kickstarts.py, layout.py, hosttool.py, volumes.py, stockwb31.py, stock39.py, stockadvsp.py, reports.py, serialcap.py, amivol.py | boot disk image (with the data made from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, the extras on it, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (the install scripts) |
 
 ## Build
 
@@ -43,18 +42,18 @@ This file is the index. The topic files in docs/ hold the details; only the one 
     make folderfs   # out/folderfs/FolderFileSystem (install: folderfs/install.py <hdf> NAME=PATH)
     make parts      # the compiled parts alone, with no ROM file needed (RELEASE=1: the shipped ones)
 
-The ROM (cart/ks.rom, else the AROS ROM of rom/aros/) is read only by mkimage.py, which makes the image from the
-compiled parts and the ROM: no compiled part is made from a ROM (tests/romfree.py; docs/tests.md "ROM-free check").
-The Mac can start from another Kickstart than the image's: a file of Devs/Kickstarts, chosen in the Early Startup
-Control (docs/bootmenu.md "Kickstart files").
+The ROM (cart/ks.rom, else the AROS ROM of rom/aros/) is read by mkimage.py alone, which makes the image from the
+compiled parts and the ROM. No compiled part is made from a ROM (tests/romfree.py; docs/tests.md "ROM-free check").
+A file of Devs/Kickstarts, chosen in the Early Startup Control, is started in place of the image's Kickstart
+(docs/bootmenu.md "Kickstart files").
 
 Further targets (hwprobe, installer, shutdown, floppy, macmidi, cd32, cd, the bench programs) and the
 build variables (O=, S2FLAGS=, DRIVER=, KEYLOG=, AKIKO=, HTFLAGS=) are named in the topic file of their
 area and in the Makefile.
 
-A changed header, compile flag, build variable or compiler rebuilds exactly the outputs that use it: each
-compile records its flags and the headers it read, so no "make clean" is needed (deps.mk, which also says
-how a compile rule is written).
+A changed header, compile flag, build variable or compiler rebuilds the outputs that use it, and no others. Each
+compile records its flags and the headers read; "make clean" is not needed (deps.mk, with the form of a compile
+rule).
 
 ## Test
 
@@ -71,23 +70,23 @@ how a compile rule is written).
                                                   # one image from the user's files: docs/release.md "Image tool"
     python3 -I mkdisk.py --to <image> ...         # installed on the host, with the installer's choices: docs/install.md "Installation on the host"
     python3 -I blockcopy.py --list                # attached disks copied block by block: ../aosmac/README.md "Copy"
-    python3 ../aosmac/aosmac68k.py               # the window for all: ../aosmac/README.md "aosmac68k, the window"
+    python3 ../aosmac/aosmac68k.py               # the window for these tools: ../aosmac/README.md "aosmac68k, the window"
 
-A release build scans what it produces; a hit fails the build (docs/release.md).
+The output of a release build is scanned for the words of the trace scan; a hit fails the build (docs/release.md).
 
 ## Rules for every change
 
-- Stage 2 must be position independent. The Makefile links it at two addresses and the two
-  binaries must be identical.
-- Rules of one area stand in its topic file: the menu's call table (docs/bootmenu.md), the report files
+- Stage 2 is position independent. The Makefile links it at two addresses; a difference between the two
+  binaries fails the build.
+- The rules of one area are in its topic file: the menu's call table (docs/bootmenu.md), the report files
   (docs/diagnostics.md "Machine reports"), release builds and the scan lists (docs/release.md), the test
   volume image (docs/tests.md).
-- A fact stands in one topic file; other files cite it as `<file>.md "Section"`. Section names that
-  code comments cite keep their names.
+- A fact is stated in one topic file. Other files cite it as `<file>.md "Section"`. A section name cited in a
+  code comment is not changed.
 
 ## Topic files
 
-| File | Covers | To be read for work on |
+| File | Subject | Source and settings concerned |
 |---|---|---|
 | docs/loader.md | boot path (ROM, stage 1, gate, stage 2), use and requirements, other Macs, disk driver, expected serial output, Shut Down | stage1.S, gate.c, stage2.*, macdrv/, startup keys, startup failures |
 | docs/cartridge.md | parts of the cartridge, vector table and interrupts of programs, WHDLoad, 68000 compatibility, CPU Options | cart/vbr.c, cart/m68k.c, cart.S, exceptions, games and WHDLoad |
@@ -102,5 +101,5 @@ A release build scans what it produces; a hit fails the build (docs/release.md).
 | docs/network.md | the Ethernet port's and the BlueSCSI Wi-Fi's SANA-II drivers, the choice between them, DP83932 facts, DMA and the data cache | net/, network drivers, AmiTCP |
 | docs/install.md | install CD layout (mkcd.py), the port's additions as extras, installer, installation on the host | mkcd.py, extras.py, amiga/extras.c, amiga/installer.c, any install script |
 | docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log, network console | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py, netlog.py |
-| docs/tests.md | test suite and its tests, qemu build and patches, layout test, model test bed, build checks, bench command | tests/, a new test, a failing test |
-| docs/release.md | -DRELEASE, trace scan, releases | a release, tests/scan.py and its lists |
+| docs/tests.md | the test suite, qemu build and patches, layout test, model test bed, build checks, bench command | tests/ |
+| docs/release.md | -DRELEASE, trace scan, releases | release builds, tests/scan.py and its lists |

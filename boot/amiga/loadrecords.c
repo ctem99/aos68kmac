@@ -28,7 +28,7 @@ typedef int s32;
 #define MAXFILE (1u << 20)
 #define MAXC2P  (1u << 20)                                      /* bytes of a c2p routine's record buffers at most */
 
-/* ---- strings (LANGUAGE.md LR-10) ---- */
+/* ---- strings ---- */
 enum {
 	S_DOS, S_PATH, S_NOT_TAKEN, S_NOT_READ, S_NOT_HANDED, S_R_NOKEY, S_R_QUOTE, S_R_LONGKEY, S_R_TWICEKEY, S_R_NOSET,
 	S_R_MANY, S_R_NOEQ, S_R_EMPTY, S_R_UNKNOWN, S_R_VALUE, S_R_TWICE, S_R_BIG, S_R_NOMEM, S_R_NODIAG, S_R_NOCELL,

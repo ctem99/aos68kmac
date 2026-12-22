@@ -1,4 +1,4 @@
-"""tags.py: the RomTag list of each of the three ROMs (analysis/kickstart-compare.md section 1)."""
+"""tags.py: the RomTag list of each of the three ROMs."""
 import hashlib, sys
 sys.path.insert(0, __import__('os').path.dirname(__file__))
 from roms import *

@@ -1,6 +1,6 @@
 """libver.py: which library each module of an image names in a LEA to A0-A2 (PC-relative or absolute), and the
 #n moved to D0 within the 6 instructions before or after it (the minimum version of an OpenLibrary/OpenResource/
-OpenDevice, when the LEA feeds one) (analysis/kickstart-compare.md, mixing modules).
+OpenDevice, when the LEA feeds one) (mixing modules).
 
 usage: python3 -I libver.py ROM"""
 import os, re, sys, collections, struct

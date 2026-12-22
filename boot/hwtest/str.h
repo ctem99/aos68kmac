@@ -1,4 +1,4 @@
-/* Hardware test: string table (LANGUAGE.md LR-10): every text the test shows on the screen, on the
+/* Hardware test: string table: every text the test shows on the screen, on the
  * serial console and in its report. Item lines: status, name, measured value, expected range. */
 #ifndef HT_STR_H
 #define HT_STR_H

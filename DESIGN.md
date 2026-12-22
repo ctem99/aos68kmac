@@ -2,15 +2,16 @@
 
 Each entry states what holds now and why. How it works in detail: the code named, and boot/README.md.
 
-## D1. AmigaOS 3.1 with no Amiga chipset; the display from the Mac's video hardware
+## D1. AmigaOS without an Amiga chipset; the display from the Mac's video hardware
 
-- A 68k Mac has no OCS/ECS/AGA chipset. AmigaOS 3.1 runs without it, and its display comes from the Mac's
+- A 68k Mac has no OCS, ECS or AGA chipset. AmigaOS runs on an emulated one, and its display comes from the Mac's
   own video hardware.
-- The MacroSystem DraCo is an analogy (AmigaOS on 68k hardware that is not an Amiga), not a template. None
-  of its choices binds the design: its extension ROM makes graphics.library's blitter, copper and sprite
-  calls no-ops and shows everything through an RTG system.
-- Chosen: two display paths side by side (D5). Native Amiga screens come from the emulated chipset;
-  Picasso96 2.0 with the port's Mac.card draws RTG screens in the Mac frame buffer.
+- No AmigaOS release is a condition. A volume and a Kickstart file are judged by their contents, and the port's
+  additions are fitted to them.
+- Two display paths stand side by side (D5): native Amiga screens from the emulated chipset, and RTG screens drawn
+  by Picasso96 2.0 with the port's Mac.card in the Mac's frame buffer.
+- The MacroSystem DraCo (AmigaOS on 68k hardware that is not an Amiga) is an analogy, not a template. Its extension
+  ROM makes graphics.library's blitter, copper and sprite calls no-ops and shows everything through an RTG system.
 
 ## D2. Custom chips and CIAs as protected pages under the 68040 MMU
 
@@ -18,11 +19,11 @@ Each entry states what holds now and why. How it works in detail: the code named
   directly (exec/ables.i 33-61) and are compiled into ROM modules and applications. Cause() works through an
   INTREQ bit (tasks.asm 822). Interrupt servers expect A0 = $DFF000 (interrupts.asm 1115). The registers
   therefore exist at their Amiga addresses, and no code is patched. tools/hwscan.py and hwscan2.py list
-  where the 3.1 Kickstart source touches the custom chips and CIAs, per module.
+  where the Kickstart 3.1 source touches the custom chips and CIAs, per module.
 - The custom page $DFF000 and the CIA pages $BFE000/$BFD000 are RAM cells. The CIA pages are mapped read
   only, so a read is a plain memory access; the custom page is mapped invalid, so a read raises an access
   fault that brings VPOSR/VHPOSR to the beam's position at that moment and lets the instruction read the
-  cells once (analysis/gap-plan.md G9). A write raises an access fault (format $7 frame); the handler
+  cells once. A write raises an access fault (format $7 frame); the handler
   completes the pending write-backs through custom_write() and cia_write(), which give the registers their
   hardware meaning (boot/cart/chip.c, vecs.c). A MOVEM to a page runs once with the page writable under
   trace, and the changed cells are replayed. On VBR 0, and while the TOD read latch holds them, the CIA pages
@@ -39,13 +40,14 @@ Each entry states what holds now and why. How it works in detail: the code named
   1043-1059) and, when the word at $F00000 is $1111, jumps to $F00002 early in its cold start
   (coldstart.asm 428-441). The Mac layer needs no change to exec: it is $1111, a JMP to the early hook and
   residents with RomTags (boot/cart/cart.S).
-- Kickstart is a stock 3.1 image, copied to RAM at $F80000: 40.068 A1200, on which the port is built and measured;
-  40.068 A4000 and 40.063 are accepted (boot/tests/pins.py KS_ROMS, by sha256). Changes at load time only: the
-  RomTags of modules replaced by Mac-native ones (battclock.resource, audio.device, bootmenu,
-  trackdisk.device) and of modules for hardware a Mac lacks (scsi.device, card.resource, carddisk.device) are
-  disabled by name (boot/cart/devices/romdev.c), the 4 KB pages wholly inside them become fast RAM (40.068 A1200: 2,
-  8 KB; 40.063: 3, 12 KB; boot/docs/memory.md), exec's MOVECs to the TT registers are made
-  NOPs by the early hook, register write sites are rewritten (D4), and the checksum is refitted at a ColdReboot.
+- The Kickstart is an unchanged ROM image, copied to RAM at $F80000: the one built into the disk image, or a file of
+  Devs/Kickstarts chosen in the Early Startup Control (boot/docs/bootmenu.md "Kickstart files"). A file is accepted
+  or refused by its contents.
+- Changes are made to the RAM copy only, at load time. The RomTags of modules replaced by Mac-native ones
+  (battclock.resource, audio.device, bootmenu, trackdisk.device) and of modules for hardware that a Mac lacks
+  (scsi.device, card.resource, carddisk.device) are disabled by name (boot/cart/devices/romdev.c). The 4 KB pages
+  wholly inside them become fast RAM (boot/docs/memory.md). exec's MOVECs to the TT registers are made NOPs by the
+  early hook, register write sites are rewritten (D4), and the checksum is refitted at a ColdReboot.
 - Mac-native modules are residents of the cartridge (boot/cart/devices/, scsi.c, floppy/), under the
   Kickstart module's name where they replace one.
 - $F00000-$FFFFFF is one 1 MB block of physical RAM: cartridge, register cells, MMU tables, handoff page and
@@ -68,19 +70,16 @@ Each entry states what holds now and why. How it works in detail: the code named
 - A Mac OS application as loader is not built. It is planned as an installation route that needs no
   repartitioning: a System 7 application that starts the loader and Kickstart from its folder.
 - The qemu q800 -kernel bench stays the fast path for development.
-- Kickstart's write sites are rewritten at load time by the early hook (boot/cart/vecs.c vecs_early), so that
-  they take no trap (D2). Stock Kickstart 40.068 A1200 holds 171 `move.w #imm,$DFF09A` sites: the 75 DISABLE
-  (`33FC 4000 00DF F09A`) and 86 ENABLE (`33FC C000 00DF F09A`) become `jsr intena_off.l` or
-  `jsr intena_on.l` and a NOP (cart.S); 40.068 A4000 holds 63 and 72. 213 MOVE and CLR sites to plain registers
-  (those custom_write only stores: chip.c cus_plain) write through the register cells' alias $DFE000 instead, one
-  word changed each: 71 with an absolute address, 142 through an address register that holds $DFF000 on every
-  path to them (boot/tests/kssites.py; outside the modules cart/devices/romdev.c switches off). 112 other MOVE
-  sites to the custom page (65 with an absolute address to a register with side effects, among them the other
-  INTENA writes and the $DFF09C sites, and 47 through an address register) become Line-A sites at each start
-  (vecs.c ks_aline, cart.S aline_hook): one word each. The A-line exception carries the write out. 40.063 and
-  40.068 A4000 have the same 213 and 112, the same code at other addresses (kssites.py's tables per ROM, by sha256;
-  the A4000 lacks card.resource, whose 2 Line-A sites romdev.c switches off in the others). Kickstart's CLR sites
-  to such registers and a "(An)" source stay on the trap.
+- The Kickstart's register write sites are rewritten at load time by the early hook (boot/cart/vecs.c vecs_early), so
+  that they take no trap (D2), in three ways:
+  - DISABLE and ENABLE (`move.w #imm,$DFF09A`) become a JSR to intena_off or intena_on and a NOP (boot/cart/cart.S).
+  - MOVE and CLR to a plain register, one that custom_write only stores (boot/cart/chip.c cus_plain), write through the
+    register cells' alias $DFE000. One word changes for each site.
+  - MOVE to a register with side effects becomes a Line-A site: one word, and the A-line exception carries the write
+    out (vecs.c ks_aline, cart.S aline_hook).
+  A CLR to a register with side effects and a "(An)" source stay on the trap. The sites are found per ROM image
+  (boot/tests/kssites.py for the built-in Kickstart, boot/kickfile/kssites.h for a file); an image without a table
+  takes the trap at every write and is slower. Counts and details: boot/docs/cartridge.md.
 - Open as speed measures: lazy masking (the cell's page write protected only while a Mac interrupt is pending),
   and the same rewrites for loaded programs through a LoadSeg hook (per-game Line-A lists).
 
@@ -99,13 +98,7 @@ Each entry states what holds now and why. How it works in detail: the code named
    graphics.library is not patched to draw into the frame buffer.
 3. A real chipset on an FPGA card in the processor direct slot: an idea only, not planned.
 
-## D6. The Workbench 3.1 volume from the six ADFs
+## D6. The test volume from the original disks
 
-- tools/wb31_hdf_install.py follows the hard disk path of Install3.1:Install/Install with the defaults
-  (English, no printer drivers, no keymaps, NTSC monitor in Devs/Monitors). Two deviations: the whole Locale
-  disk and the whole Storage disk are copied. Protection bits, dates and comments are those of the ADFs.
-- tools/wb31_hdf_prep.py first puts on the formatted volume what Format and the Installer leave and no ADF
-  holds: the Trashcan drawer, Trashcan.info and Storage.info. Their bytes come from the volume image of an
-  earlier Install3.1 run, taken before any disk was copied (not in this repository).
-- Check values of the result: 572 files, 92 directories, 3335024 bytes of file data; `verify` matches all
-  571 manifest files, and `xdftool fsck` is clean.
+- The volume of the test suite is installed from the six original Workbench disk images by scripts, not by hand, so
+  that it can be made again byte for byte. Steps, deviations and check values: boot/docs/tests.md "Test volume".

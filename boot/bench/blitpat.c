@@ -1,5 +1,5 @@
 /* blitpat: the blitter's copy and fill shapes against a model of the general loop (cart/chip.c blit_gen), for the fast
- * paths of plain copies and of D-only blits (cart/chip.c fast_plan, fill_plan, analysis/possibilities.md CN1) and the
+ * paths of plain copies and of D-only blits (cart/chip.c fast_plan, fill_plan) and the
  * blits next to them that the fast
  * paths leave to the general loop. Each case fills 128 KB of chip RAM with a pattern of its own, copies it to a
  * second buffer, runs the blit (graphics.library OwnBlitter/WaitBlit; BLTSIZE, or BLTSIZV and BLTSIZH for a big

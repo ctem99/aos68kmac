@@ -1,5 +1,5 @@
 """stockwb31.py: a volume made from the six disks of Workbench 3.1, test material for the suite (tests/run.py) and the ground on which stock39.py and
-stockadvsp.py install the systems of the user's reference CD (CLAUDE.md D9). No tool that builds a hard drive or a CD uses it.
+stockadvsp.py install the systems of the user's reference CD. No tool that builds a hard drive or a CD uses it.
 Usage: <venv>/bin/python -I stockwb31.py --adfs <the six disks as ADF files> --out <volume image> [--wb31-pre <image.gz>] [--size 64Mi]"""
 import argparse, gzip, hashlib, os, shutil, struct, sys, tempfile
 
@@ -59,7 +59,7 @@ def make(adfs, work, pre=None, size='64Mi'):
     """Workbench 3.1 installed from the six ADFs in the drawer adfs (find) onto a volume of that size (xdftool's size):
     tools/wb31_hdf_prep.py puts the Trashcan and the Installer's Storage.info from the pre-install image pre (.gz, default PRE) on the
     formatted volume, tools/wb31_hdf_install.py follows the hard disk path of Install3.1
-    (DESIGN.md D6)"""
+    (docs/tests.md "Test volume")"""
     os.makedirs(work, exist_ok=True)
     img = os.path.join(work, 'wb31.hdf')
     if os.path.exists(img): os.remove(img)
