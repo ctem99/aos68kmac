@@ -45,7 +45,7 @@ GROUPS = [('vecs.c', 'void cia_write(', 'frame_len(', 'CIA writes'), ('vecs.c', 
           ('audio.c', 1, 99999, 'sound'), ('vbr.c', 1, 99999, 'program interrupts (vbr.c)'), ('scsi.c', 1, 99999, 'SCSI'),
           ('adb.c', 1, 99999, 'ADB')]
 # the renderer's parts by function; its other functions (vecs_render itself with what is inlined into it) stay "renderer, other"
-RENDER = {'render: conversion': 'c2p_line line_px c2p_cl c2p_at c2p_place ham_tab ham_line dec8 dec32 map8 dpf_map ecs_shres_line bs_fetch pf_blank pf_test',
+RENDER = {'render: conversion': 'c2p_line line_px c2p_cl c2p_at c2p_place ham_tab ham_line dec8 dec32 map8 dpf_map ecs_shres_line pl_shift xm_dpf pf_blank pf_test',
           'render: rows to the screen': 'out_line out_rgb row_move row_span fill_span fill_rows m16_lines m16_fill scr_move put_px',
           'render: copper': 'copper_run cop_at cop_ix cop_lines cl_range cl_look cl_pick cl_kept cop_meet scr_sig line_cop line_col ci_run xm_used xm_build xm_mark xm_line',
           'render: signatures, M bits': 'row_sig line_m line_mod pg_look pg_written pg_steps pg_list pg_frame idl_sig idl_same line_rows'}
@@ -317,7 +317,7 @@ def main():
     for n in args.names:
         pd = os.path.join(args.out, n)
         os.makedirs(pd, exist_ok=True)
-        ga = argparse.Namespace(hdf=args.hdf, keep=False, verbose=True, j=1)
+        ga = argparse.Namespace(hdf=args.hdf, keep=False, verbose=True, j=1, icount=False)
         r = PRun(ga, n)
         r.pd, r.chip, r.sym, r.plugin, r.pokes, r.keep = pd, chip_of(r.head), sym, args.plugin, args.poke, args.keep_state
         r.settle, r.windows, r.frames, r.limit, r.blits = args.settle, args.windows, args.frames, args.limit, args.blits
