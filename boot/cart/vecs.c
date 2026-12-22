@@ -3405,6 +3405,60 @@ static __attribute__((noinline)) u32 pl_shift(u32 *o, const volatile u32 *s, int
 	return (u32)o;
 }
 
+/* Converted longs kept (docs/cartridge.md "Kept longs"): what c2p_line made of the bitmaps' longs, by the address of the first
+ * plane's long, in blocks of 16 longs: the planes' longs as they were converted (s) and their 512 pixels (c). A line's longs are
+ * compared with s; what is unlike goes into s and is converted from there, then the line is copied from c. So c is what s gives
+ * whatever is written to chip RAM meanwhile, and the address only has to find the block: the bitmap at another place on the
+ * screen, or shown again. A block of 0 is right for every number of planes (kp_key). Where less than a quarter of KP_TRY longs is
+ * found, the next KP_OFF calls convert as without it. */
+#ifdef RNDCHECK
+#define KP_FORCE rnd_force                      /* the check's redraw */
+#else
+#define KP_FORCE 0
+#endif
+#define KP_N 2048
+#define KP_TRY 8192
+#define KP_OFF 16384
+struct kpb { u32 c[16][8], s[8][16]; };
+static struct kpb *kp;                           /* exec memory (sig_alloc), KP_N keys behind it; 0: none */
+static u32 kp_n, kp_miss, kp_off;
+static __attribute__((noinline, optimize("Os"))) void c2p_kept(u32 *out, const u32 *base, int p0, int step, int planes, int n8, u32 x32)
+{
+	int n = (n8 + 3) >> 2, p, m, l;
+	u32 j = base[p0] >> 2, key = (u32)(planes | p0 << 8 | step << 16), i = 0, *o = out, *c;
+	if (kp_off) kp_off--;
+	if (!kp || kp_off || (rnd_band & 0x40) || KP_FORCE) { c2p_line(out, base, p0, step, planes, n8, x32); return; }
+	for (; n > 0; n -= m, i += (u32)m, j += (u32)m) {
+		u32 b = (j >> 4) & (KP_N - 1), miss = 0, *k = (u32 *)(kp + KP_N) + b, sb[8];
+		struct kpb *q = kp + b;
+		b = j & 15; m = 16 - (int)b; if (m > n) m = n;
+		if (*k != key) { *k = key; for (c = q->c[0]; c < (u32 *)(q + 1); ) *c++ = 0; }
+		for (p = p0; p < planes; p += step) {
+			const u32 *x = (const u32 *)base[p] + i;
+			u32 *y = &q->s[p][b];
+			sb[p] = (u32)y;
+			l = m - 1;
+			__asm__ volatile("1: cmpm.l (%0)+,(%1)+\n\tdbne %2,1b\n\tbeq.s 2f\n\tmove.l -4(%0),-4(%1)\n\tbset %2,%3\n\tdbra %2,1b\n2:"
+			                 : "+a"(x), "+a"(y), "+d"(l), "+d"(miss) : : "memory", "cc");
+		}
+		kp_n += (u32)m;
+		c = q->c[b];
+		if (miss) {                                     /* from the first unlike long to the last one; bit m - 1 is the first */
+			u32 z = (u32)__builtin_clz(miss) + (u32)m - 32;
+			l = m - (int)z - __builtin_ctz(miss);
+			for (p = p0; p < planes; p += step) sb[p] += 4 * z;
+			c2p_line(c + 8 * z, sb, p0, step, planes, l * 4, 0);
+			kp_miss += (u32)l;
+		}
+		l = m - 1;
+		__asm__ volatile("1: move.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\t"
+		                 "move.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\tdbra %2,1b"
+		                 : "+a"(c), "+a"(o), "+d"(l) : : "memory", "cc");
+	}
+	if (x32) while (o > out) *--o ^= x32;
+	if (kp_n >= KP_TRY) { if (kp_miss * 4 > kp_n * 3) kp_off = KP_OFF; kp_n = kp_miss = 0; }
+}
+
 /* The c2p shortcut (diag.h struct dx_c2p, docs/cartridge.md "c2p shortcut"): a program's
  * chunky-to-planar routine made a Line-A site ($A800, cart.S aline_hook) hands its chunky buffer here instead of
  * writing the planes. c2p_call copies it into the record of the planes it was given (the oldest record when none has
@@ -3608,7 +3662,8 @@ static const u8 *dpf_map(u16 c2, u16 c3)
  * one long frame. */
 static u32 last_sig, roll;
 u32 rnd_band;                                   /* diag.h D_RND_BAND: bit 0 the rolling band, also with M bits; bit 1 no reuse for scrolling; bit 2 no copper list reuse;
-                                                * bit 3 no idle frames; bit 4 a new buffer drawn whole (line_f); bit 5 the blits' ranges with M bits too */
+                                                * bit 3 no idle frames; bit 4 a new buffer drawn whole (line_f); bit 5 the blits' ranges with M bits too;
+                                                * bit 6 no kept longs (c2p_kept) */
 u32 rnd_mpages, rnd_mlines;                     /* diag.h D_RND_MPAGES, D_RND_MLINES: written pages found, lines they drew */
 u32 rnd_scroll, rnd_scrrows;                    /* diag.h D_RND_SCROLL, D_RND_SCRROWS: frames reused for scrolling, rows moved */
 #define PG_BITS 2048                            /* chip RAM pages (8 MB) */
@@ -3653,6 +3708,14 @@ static u32 rnd_bk;                              /* the beam for the display setu
 static u32 rnd_nl = 312;                        /* the lines vecs_render goes through this frame (MAXLN; its per-line tables) */
 static u32 map_key;
 static u32 exec_alloc(u32 size, u32 req);
+/* the kept longs' blocks, where a piece of fast RAM of 24 MB or more is free. Not inlined: its frame in vecs_init made gcc take a6
+ * for a frame pointer there, which the exec calls written out in it (add_mem) load */
+static __attribute__((noinline, optimize("Os"))) void kp_alloc(void)
+{
+	u32 a[6];
+	a[1] = 0x20004;                                  /* AvailMem(MEMF_FAST | MEMF_LARGEST) */
+	if (lvo_call(*(volatile u32 *)4, -216, a) >= 0x01800000u) kp = (struct kpb *)exec_alloc(KP_N * (sizeof(struct kpb) + 4), 0x10005);
+}
 static COLD void sig_alloc(void)
 {
 #ifdef RNDCHECK
@@ -3660,6 +3723,7 @@ static COLD void sig_alloc(void)
 #endif
 	rsg = (struct rsig *)exec_alloc(sizeof(struct rsig), 0x0001);      /* MEMF_PUBLIC: fast RAM first */
 	if (!rsg) puts_("[vecs] no memory for the row signatures: rolling band\n");
+	kp_alloc();
 }
 /* The M-bit collector's regions (chip.c mb_take): a byte per page, a bit per user, in
  * exec memory (MEMF_PUBLIC | MEMF_CLEAR; the cartridge has no room for it): chip RAM with its mirrors below 2 MB (512
@@ -5149,6 +5213,22 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						if (cl && nh == 1) c2p_cl(ro, base, planes, n8, i0, cl, x32);
 						else c2p_line(ro + 8 * i0, base, planes, n8, x32);
 						if (po || skip + w > words * 16) pf_blank(raw32, po, po + words * 16, skip + w, x32);
+						else c2p_kept(ro + 8 * i0, base, 0, 1, planes, n8, x32);
+					}
+					else {
+						/* PF1H != PF2H: odd and even planes fetched apart, the even ones shifted */
+						c2p_kept(ro, base, 0, 2, planes, n8, 0);
+						c2p_kept(rgbl, base, 1, 2, planes, words * 2, 0);
+					}
+					if (!bs && (po || skip + w > words * 16)) pf_blank(raw32, po, po + words * 16, skip + w, skip2 == skip || planes < 2 ? x32 : 0);
+					if (!bs && skip2 != skip && planes >= 2) {
+						const u8 *e2 = (const u8 *)rgbl;    /* free until ham_line, after the merge */
+						int lim = words * 16, j;
+						for (k = 0; k < w; k++) {
+							j = skip2 - po + k;
+							if (j >= 0 && j < lim) raw[skip + k] |= e2[j];
+							raw[skip + k] ^= am;
+						}
 					}
 					for (k = g0 < 0 ? 0 : g0; k < g1 && k < w; k++) raw[skip + k] = 0;     /* the window's closed part */
 				}

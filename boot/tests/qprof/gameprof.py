@@ -24,7 +24,8 @@ instruction, an exception's entry, a cache miss and the video memory's wait coun
 Results: <out>/<name>/<measure>.txt (the table over all windows, with each group's spread between them), <measure>.0 to .<n>
 (the plugin's snapshots), .png (the screen at the end; <measure>-at.png the one the state was taken at), with --blits blits.txt
 (every blit's registers and every render, by frame: qprof.c), with --mem <measure>-loops.txt (the program's loops that
-write planes shown: loops() below), with --cia <measure>-cia.txt (the reads of the CIAs: cia_reads() below), the run's own files in
+write planes shown: loops() below), with --cia <measure>-cia.txt (the reads of the CIAs: cia_reads() below), with --kept a line at the table's end: how much of what the
+renderer converts is as it was when last converted, wherever it then stood on the screen (qprof.c conv=), the run's own files in
 out/tests/games/<name>/ as tests/games.py leaves them. The groups (GROUPS below) are the cartridge's parts by source file
 and line; vecs_render's own instructions include what the compiler inlined into it (the render's parts by the cartridge's
 own clocks: diag.h D_RND_PART)."""
@@ -49,7 +50,7 @@ GROUPS = [('vecs.c', 'void cia_write(', 'frame_len(', 'CIA writes'), ('vecs.c', 
           ('audio.c', 1, 99999, 'sound'), ('vbr.c', 1, 99999, 'program interrupts (vbr.c)'), ('scsi.c', 1, 99999, 'SCSI'),
           ('adb.c', 1, 99999, 'ADB')]
 # the renderer's parts by function; its other functions (vecs_render itself with what is inlined into it) stay "renderer, other"
-RENDER = {'render: conversion': 'c2p_line line_px c2p_cl c2p_at c2p_place ham_tab ham_line dec8 dec32 map8 dpf_map ecs_shres_line pl_shift xm_dpf pf_blank pf_test',
+RENDER = {'render: conversion': 'c2p_line c2p_kept line_px c2p_cl c2p_at c2p_place ham_tab ham_line dec8 dec32 map8 dpf_map ecs_shres_line pl_shift xm_dpf pf_blank pf_test',
           'render: rows to the screen': 'out_line out_rgb row_move row_span fill_span fill_rows m16_lines m16_fill scr_move put_px',
           'render: copper': 'copper_run cop_at cop_ix cop_lines cl_range cl_look cl_pick cl_kept cop_meet scr_sig line_cop line_col ci_run xm_used xm_build xm_mark xm_line',
           'render: signatures, M bits': 'row_sig line_m line_mod pg_look pg_written pg_steps pg_list pg_frame idl_sig idl_same line_rows'}
@@ -144,6 +145,7 @@ def snap(path):
         elif p[0] == 'M': c.setdefault('M', {})[int(p[1], 16)] = [int(x) for x in p[2:8]] + [int(x, 16) for x in p[8:]]
         elif p[0] == 'B': c.setdefault('B', {})[int(p[1], 16)] = bytes.fromhex(p[2])
         elif p[0] == 'T': c.setdefault('T', {})[int(p[1], 16), int(p[2]), int(p[3], 16), int(p[4]), int(p[5])] = int(p[6])
+        elif p[0] == 'K': c['K'] = [int(x) for x in p[1:]]
         elif p[0] == 'C': c['C'] = dict(zip(CELLS + SYMS.more, (int(x) for x in p[1:])))
     return c
 
@@ -196,7 +198,19 @@ def table(base, syms, title):
         out += ['', '%s a frame by handler: %s' % (what, ', '.join('%s %.1f' % (x, n / fr) for x, n in h.most_common(8)))]
         for (t, fname, f), n in src.most_common(12):
             out.append('  %-20s from %08x %-26s %8.1f/frame' % (t, f, fname, n / fr))
+    if 'K' in b: out += ['', kept(a['K'], b['K'], fr, sum(n for (g, f), n in fn.items() if f == 'c2p_line'))]
     return '\n'.join(out) + '\n'
+
+
+def kept(a, b, fr, conv):
+    """--kept: the longs converted a frame and the shares of them that a chunky copy beside the screen would hold (qprof.c conv=);
+    conv: the instructions of c2p_line"""
+    k = [y - x for x, y in zip(a, b)]
+    n = max(k[1], 1)
+    share = lambda i: '%.1f %% (%.1f %% not empty)' % (100 * k[i] / n, 100 * k[i + 1] / n)
+    return ('kept copy, a frame: %.1f lines converted, %.0f longs of 32 pixels (%.1f %% not empty; %.1f planes; %.1f instructions each); as when last converted %s; '
+            'not written since %s; in no page written since %s; lines wholly as when last converted %.1f %%, with %.1f %% of the longs, not empty; found at the address in 2048 to 65536 entries, unaligned 4096 and 16384, closed up 4096 and 16384 %s %%; %.1f longs aligned, %.0f %% calls interleaved' % (
+                k[0] / fr, k[1] / fr, 100 * k[2] / n, k[11] / n, conv / n, share(3), share(5), share(7), 100 * k[9] / max(k[0], 1), 100 * k[10] / n, ' '.join('%.1f' % (100 * x / n) for x in k[12:22]), k[22] / fr, 100 * k[23] / max(k[0], 1)))
 
 
 def loops(base, syms):
@@ -412,6 +426,7 @@ class PRun(G.Run):
             if re.match(re.escape(os.path.basename(base)) + r'\.\d+$', f): os.remove(os.path.join(self.pd, f))
         pa = '%s,tick=%x,cells=%s,win=%d:%d:%d,snap=%s' % (self.plugin, self.sym['vecs_service'], ':'.join('%x' % self.sym[c] for c in CELLS + SYMS.more),
                                                           self.settle, self.frames, self.windows, base)
+        if self.kept: pa += ',conv=%x:%x' % (self.sym['c2p_line'], self.chip)
         if pk: pa += ',poke=' + ':'.join('%x:%x' % (self.sym[k], int(v, 0)) for k, v in (x.split('=') for x in pk.split('+')))
         if self.blits: pa += ',blit=%x,render=%x,frames=%x,log=%s-blits.txt,bend=%s,pages=%d' % (
             self.sym['blit_start'], self.sym['vecs_render'], self.sym['frames_c'], base, ':'.join(blit_ends(self.sym)), self.pages)
@@ -499,6 +514,7 @@ def main():
     ap.add_argument('--hold', help='a key of qemu\'s sendkey (left; kp_4 with the joystick layer; joined with "-"): held while the state runs, for a picture that moves')
     ap.add_argument('--mem', action='store_true', help="the program's data accesses too: its loops that write planes shown (slower)")
     ap.add_argument('--cia', action='store_true', help="the reads of the CIAs' registers, those of the timers by place and IPL")
+    ap.add_argument('--kept', action='store_true', help='how much of what the renderer converts it had converted before (slower)')
     ap.add_argument('--summary', action='store_true', help='names: tables (.txt) of finished profiles, one line each')
     args = ap.parse_args()
     if args.summary: print(summary(args.names)); return 0
@@ -519,7 +535,7 @@ def main():
         r.pd, r.chip, r.sym, r.plugin, r.pokes, r.keep = pd, chip_of(r.head), sym, args.plugin, args.poke, args.keep_state
         r.settle, r.windows, r.frames, r.limit, r.blits = args.settle, args.windows, args.frames, args.limit, args.blits or args.pages
         r.pages = args.pages
-        r.hold, r.cia = args.hold, args.cia
+        r.hold, r.cia, r.kept = args.hold, args.cia, args.kept
         r.mem, r.span = args.mem, {f: (sym[f], sym[f] + size[f]) for f in PLANE_READERS}
         res.append(r.go())
     print('%d of %d passed' % (sum(res), len(res)))
