@@ -373,7 +373,7 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 			if (lo > hi) continue;
 			if (lo < xmin) xmin = lo;
 			if (hi > xmax) xmax = hi;
-			for (; lo <= hi; lo++) sv[lo] |= (u16)(v << (2 * n));
+			for (; lo <= hi; lo++) if (!(sv[lo] & (3 << (2 * n)))) sv[lo] |= (u16)(v << (2 * n));      /* finer than the playfield's: the first one's colour */
 		}
 	}
 	for (k = xmin; k <= xmax; k++) {
