@@ -347,8 +347,8 @@ arrived (no "[bootmenu] menu module" line): the test presses it during the count
 With 8 MB of chip RAM (tests/run.py --chip 8, 64 MB of RAM, qemu, 2026-12-19; mm_chip_fits: 8 MB of chip RAM and the 2
 MB beside it fit in 64 MB, no test needed 128) the suite passes but for ramfree, which falls short of
 tests/ref/40.063/ram.txt by the same bytes as at the default size (that file is still RAM 6's, 681fd52: rom free fast
-99,992 bytes short at 8 MB, 100,024 at the default size, the other images alike within 32; the cause
-is open); against the same build's figures at the default size free fast is
+99,992 bytes short at 8 MB, 100,024 at the default size, the other images alike within 32; it is
+memory the renderer takes at every start, cartridge pages no longer idle, and Mac.card's code); against the same build's figures at the default size free fast is
 0 to 32 bytes above what the sizes give. Every boot's layout line reads "chip RAM 8192 KB (exec: 8192 KB)". Free chip
 RAM at the Workbench is 8,370,360 bytes, 8 MB minus the same 18,248; free fast RAM is 6 MB + 1,632 bytes less (the
 M-bit collector: 2,208 bytes against 576). The largest fast block shrinks: the fast RAM below $A00000 is then
