@@ -338,6 +338,7 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_HW_ECS             "ECS"
 #define MSG_HW_AGA             "AGA"
 #define MSG_HW_CD32            "CD32"
+#define MSG_HW_SAGA            "SAGA"
 #define MSG_HW_MEMORY          "Memory"
 #define MSG_HW_MAXIMUM         "Maximum"
 #define MSG_HW_CHIPONLY        "Chip Only"
@@ -1538,8 +1539,8 @@ volatile ULONG *rec = (volatile ULONG *)MM_REC_ADDR;
 #define DM_D(m) ((m) & 0xFF)
 #define HW_DM_SLOT(i) ((i) < 4 ? 44 + (i) : 56 + (i) - 4)
 
-static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, MSG_HW_CD32, NULL };
-static STRPTR chipAuto[6], p96Auto[4], drivesAuto[6], layerAuto[4], layoutAuto[5], consoleAuto[4], baudAuto[14];
+static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, MSG_HW_CD32, MSG_HW_SAGA, NULL };
+static STRPTR chipAuto[7], p96Auto[4], drivesAuto[6], layerAuto[4], layoutAuto[5], consoleAuto[4], baudAuto[14];
 static char   autoText[11][AUTO_TEXT], serAutoText[AUTO_TEXT], midiAutoText[AUTO_TEXT], portAutoText[AUTO_TEXT];
 static STRPTR paulaLabels[]   = { MSG_DISABLED, MSG_HW_MINIMUM, MSG_HW_STANDARD, MSG_HW_MAXIMUM, NULL };
 static STRPTR paulaAuto[6], midiAuto[6], portAuto[4], updAuto[4], agnusAuto[4];
@@ -1655,7 +1656,7 @@ ULONG i;
     puts_("\n");
 }
 #endif
-static ULONG hwChip(void)  { ULONG c = HWINFO[17] & 11; return c == 11 ? 3 : (c & 3) ? (c & 3) - 1 : (ULONG)chip_set; }
+static ULONG hwChip(void)  { ULONG c = HWINFO[17] & 27; return c == 19 ? 4 : c == 11 ? 3 : (c & 3) ? (c & 3) - 1 : (ULONG)chip_set; }
 static ULONG hwDisplay(void)    /* Display Mode labels from the loader's list; -> active label */
 {
 ULONG i, n = 2, act = 1, m;
@@ -2007,7 +2008,7 @@ char  sum[AUTO_TEXT];
     ourGad[0] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
                                       GTMX_Labels,     chipAuto,
                                       GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    5,
+                                      GTMX_Spacing,    2,
                                       GTMX_Active,     cact,
                                       TAG_DONE);
 
@@ -3343,7 +3344,7 @@ LONG  v;
     if ((v = AutoTake(AUTO_DISPLAY,d)) >= 0 && HWINFO[1] >= 4 && d <= DM_MAX + 1 && dmLabels[d])
         HWINFO[41] = dmModes[d];
     if ((v = AutoTake(AUTO_CHIPSET,c)) >= 0)
-        HWINFO[17] = (HWINFO[17] & ~11) | (v == 3 ? 11 : v + 1);      /* CD32: AGA and bit 3 (bootcfg.h) */
+        HWINFO[17] = (HWINFO[17] & ~27) | (v == 4 ? 19 : v == 3 ? 11 : v + 1);      /* CD32, SAGA: AGA and bit 3, 4 (bootcfg.h) */
     if ((v = AutoTake(AUTO_P96,p)) >= 0)
         HWINFO[17] = (HWINFO[17] & ~0x100) | (v ? 0x100 : 0);
     GT_GetGadgetAttrs(ourGad[5],window,NULL,GTCY_Active,&u,TAG_DONE);
@@ -3785,8 +3786,8 @@ struct PickRec   *pr;
         return FALSE;
     pr = PickRecord(gd);                     /* the file pickers' search choices (read first) */
     memset(b,0,512);
-    b[0] = 0x414F5343;                     /* 'AOSC', version 10 (bootcfg.h CFG_VERSION) */
-    b[1] = 10;
+    b[0] = 0x414F5343;                     /* 'AOSC', version 11 (bootcfg.h CFG_VERSION) */
+    b[1] = 11;
     b[2] = hwChip() < 3 ? hwChip() + 1 : 3;
     l    = HWINFO[18];                     /* bootcfg.h: 0 all, 1 8 MB, 2 chip only, else the limit in bytes */
     b[3] = l == 0xFFFFFFFF ? 0 : l == 0 ? 2 : l == 0x00800000 ? 1 : l;
@@ -3805,7 +3806,8 @@ struct PickRec   *pr;
           | ((HWINFO[17] >> 29) & 7) << 13     /* machine settings: floppy drives, CPU Options, chip RAM size, */
           | (HWINFO[14] == 2 ? 0x10000 : 0)    /* Display Updates (version 6), */
           | (HWINFO[17] & 4 ? 0x20000 : 0)     /* Agnus NTSC (version 9), */
-          | (hwChip() == 3 ? 0x40000 : 0);     /* the chip set CD32 (version 10) */
+          | (hwChip() == 3 ? 0x40000 : 0)      /* the chip set CD32 (version 10), */
+          | (hwChip() == 4 ? 0x80000 : 0);     /* SAGA (version 11) */
     for (s2 = 0, i = 0; i < 15; i++)
         s2 += b[i];
     b[15] = ~s2;
@@ -3874,7 +3876,8 @@ static VOID ProfileApply(const ULONG *b, ULONG n)
     HwxInit();
     if (n)
     {
-        HWINFO[17] = (HWINFO[17] & ~0x0F733307) | (b[2] & 3) | (b[1] >= 9 && (b[14] & 0x20000) ? 4 : 0) | ((b[4] & 1) ? 0x100 : 0) | ((b[4] & 2) ? 0x200 : 0)
+        HWINFO[17] = (HWINFO[17] & ~0x0F73331F) | (b[2] & 3) | (b[2] != 3 ? 0 : b[1] >= 11 && (b[14] & 0x80000) ? 16 : b[1] >= 10 && (b[14] & 0x40000) ? 8 : 0)
+                   | (b[1] >= 9 && (b[14] & 0x20000) ? 4 : 0) | ((b[4] & 1) ? 0x100 : 0) | ((b[4] & 2) ? 0x200 : 0)
                    | ((b[5] & 3) << 12) | (((b[14] >> 4) & 7) << 20) | ((b[14] & 7) <= 6 ? (b[14] & 0xF) << 24 : 0);
         HWINFO[18] = b[3] == 0 ? 0xFFFFFFFF : b[3] == 1 ? 0x00800000 : b[3] == 2 ? 0 : b[3];
         HWINFO[19] = b[6]; HWINFO[20] = b[7]; HWINFO[21] = b[8] | 0xFF;

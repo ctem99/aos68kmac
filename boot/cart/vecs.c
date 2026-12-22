@@ -16,6 +16,7 @@
 #include "../move16.h"
 #include "../vsprite.h"
 #include "../cd32/akiko.h"
+#include "../saga/saga.h"
 #define MREC ((struct mm_rec *)MM_REC_ADDR)
 extern u32 mmu_mapped[];              /* chip.c */
 extern int mmu_a24;                   /* chip.c: 24-bit addressing in user mode */
@@ -616,7 +617,7 @@ static RC_COLD void rnd_check(void)
 static void rnd_alloc(void), sig_alloc(void), mb_alloc(void);
 static void fill_screen(u16 c12);
 static void clut_rgb332(void);
-static int clut_own;                /* AGA build, 8-bit DAFB video: the cartridge loads the CLUT itself */
+int clut_own;                       /* AGA build, 8-bit DAFB video: the cartridge loads the CLUT itself */
 static u8 clut_dafb;                /* 8-bit DAFB video: clut_own follows the chip set (vecs_init, chip_live) */
 
 /* ---- per-tick service, called from l6_handler at IPL 6 ----
@@ -2431,18 +2432,18 @@ static COLD void add_fast_ram(void)
 }
 
 /* Boot settings (HWINFO format 3, written by the boot selector in stage 2; bootsel.h):
- * [17] bits 0-1 chip set (0 = this build's, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32), bit 8 P96 Mac.card off, bit 9 game
+ * [17] bits 0-1 chip set (0 = this build's, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32, with bit 4 SAGA), bit 8 P96 Mac.card off, bit 9 game
  * pad layer on at startup, bits 12-13 layout (0 joystick 1 button, 1 joystick 2 buttons, 2 CD32),
  * bits 16-17 source (0 built-in defaults, 1 saved on the boot disk, 2 chosen in the selector);
  * [18] fast RAM limit in bytes ($FFFFFFFF = all); [19..21] pad keys (raw ADB codes, MSB first:
  * up down left right / red blue green yellow / play forward reverse -; $FF = none). */
-static const char *const cs_name[4] = { "OCS", "ECS", "AGA", "CD32" };
+static const char *const cs_name[5] = { "OCS", "ECS", "AGA", "CD32", "SAGA" };
 static COLD void boot_settings(void)
 {
 	u32 f = HWINFO[17], i;
 	static const char *const src_name[4] = { "built-in defaults", "saved on the boot disk", "boot selector", "?" };
 	if (!have_hw || HWINFO[1] < 3) return;
-	if (f & 3) chip_select(f & 8 ? 3 : (int)(f & 3) - 1);
+	if (f & 3) chip_select(f & 16 ? 4 : f & 8 ? 3 : (int)(f & 3) - 1);
 	if (f & 4) chip_ntsc = 1;                 /* Agnus NTSC (vecs_init: agnus_boot) */
 	fast_limit = HWINFO[18];
 	mmu_a24 = (hwx7() & MM_A24) != 0;
@@ -2478,8 +2479,10 @@ COLD void chip_live(int set)
 {
 	int was = chip_aga;
 	u16 sr;
-	chip_select(set == 3 && !ak ? 2 : set);        /* its module is loaded at the program's start (rec_cmd_start) */
+	/* CD32 and SAGA: their module is loaded at the program's start (rec_cmd_start) */
+	chip_select((set == 3 && !ak) || (set == 4 && !sg) ? 2 : set);
 	if (ak) ak->on(chip_set == 3);
+	if (sg) { sg->on(chip_set == 4); sg_p = chip_set == 4 ? sg : 0; }
 	/* the beam: OCS has no BEAMCON0 (PAL), ECS and AGA take the BEAMCON0 written last (the Workbench's may be NTSC) */
 	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
 	beam_set();
@@ -2644,7 +2647,7 @@ COLD void vecs_init(void)
  * 8 uses the RGB332 CLUT (clut_mode 1: set by the loader, or by clut_rgb332() here) else the Mac
  * standard CLUT (6x6x6 cube at 0..214 from white, black at 255); 4/2 use the loader's gray ramp
  * (clut_mode 2, 0 = black) else the Mac default (0 = white); 1 is Mac mono (1 = black). */
-static u32 pix24(u32 c)
+u32 pix24(u32 c)
 {
 	u32 r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, l;
 	switch (fbdepth) {
@@ -2704,6 +2707,8 @@ static void clut_load(const u32 *rgb)
 	}
 	clut_valid = 1;
 }
+/* the SAGA module's colours (saga/saga.c), whatever the CLUT holds: rgb the pixels' own, 0 RGB332 */
+COLD void clut_set(const u32 *rgb) { clut_valid = 0; clut_direct = rgb != 0; clut_load(rgb); }
 static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
 
 /* The frame CLUT (above): clut its entries, ht a hash from a colour to its entry + 1 (0: none), m0 the index -> entry
@@ -3282,8 +3287,7 @@ static __attribute__((noinline)) int line_px(u8 *buf, int cap, int wd, int xs, c
 /* super-hires shown 2:1: every other pixel of a line, n kept */
 static __attribute__((noinline)) void dec8(u8 *L, int n) { const u8 *s = L; for (; n > 0; n--) { *L++ = *s; s += 2; } }
 static __attribute__((noinline)) void dec32(u32 *L, int n) { const u32 *s = L; for (; n > 0; n--) { *L++ = *s; s += 2; } }
-/* n bytes to the framebuffer at dst (row_move, below) */
-static void row_move(u32 d, u32 s, u32 n);
+/* n bytes to the framebuffer at dst (row_move, below; vecs.h) */
 static void row_put(u32 dst, const u8 *src, int n) { row_move(dst, (u32)src, (u32)n); }
 
 /* Hold-and-modify (HRM "Hold-And-Modify Mode"; AGA: WinUAE drawing.cpp decode_ham_pixel_aga_fast).
@@ -3992,7 +3996,7 @@ static u16 s_sfm;
  * lines when d and s lie a multiple of 16 bytes apart and the copy may go upward (move16.h m16_copy); else MOVEM.L of
  * 32 bytes at a time (one instruction for eight longs; on the 68040 misaligned operands are allowed), from the start
  * when d lies below s or apart, else from the end */
-static __attribute__((noinline)) void row_move(u32 d, u32 s, u32 n)
+__attribute__((noinline)) void row_move(u32 d, u32 s, u32 n)
 {
 	register u32 a0 __asm__("a0"), a1 __asm__("a1"), d0 __asm__("d0");
 	if (d == s || !n) return;
@@ -4497,10 +4501,17 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 
 	lap_t = tc; lap_k = kc; lap_nest = rnd_part[RP_NEST];
 	/* P96 Mac.card: while its RTG screen is switched in, the framebuffer (and the CLUT) is not ours;
-	 * when it is switched back out, force one full redraw (background fill and CLUT included). */
+	 * when it is switched back out, force one full redraw (background fill and CLUT included). The chunky plane of the
+	 * chip set SAGA (saga/saga.c; rtg_was 2) lies in front of both. */
 	{
 		static u32 rtg_was;
-		if (RTGINFO[6]) { ovl_rtg(rtg_shadow(!rtg_was), !rtg_was); rtg_was = 1; rec_ok = 0; render_line = 0; return; }
+		u32 r = 0;
+		if (sg_p && (r = sg_p->render(rlim = ovl_on ? fbh - OVL_H : fbh))) {
+			ovl_dirty |= (r >> 1) & 1;
+			if (ovl_on) ovl_draw(r >> 8, 0);
+			renders++; rtg_was = 2;
+		} else if (RTGINFO[6]) { r = rtg_was != 1; ovl_rtg(rtg_shadow((int)r), (int)r); r = rtg_was = 1; }
+		if (r) { rec_ok = 0; render_line = 0; return; }
 		if (rtg_was) { rtg_was = 0; last_sig = 0; lastbg = 0xffffffff; clut_valid = 0; }   /* new signature -> full redraw */
 	}
 	/* the status overlay switched on or off: the screen filled with the background (also rows the picture leaves, which

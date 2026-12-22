@@ -114,6 +114,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   cdchange   bench: cd.device's CD_EJECT on a BlueSCSI's folder of CD images (bench/cdtest CHANGE): the next image in the
              card's order, its TOC, data and volume, the interrupt of CD_ADDCHANGEINT, names over 32 characters with
              .cue files, an eject by the drive between, images of one size, a drive without the Toolbox
+  saga       rom: the chip set SAGA (saga/saga.c): bench/sagatest's chunky planes on screens of 8 and 24 bits against
+             computed pictures, a save state, the record Chip Set=SAGA, nothing of it with the chip set AGA
   akiko      rom: the chip set CD32 (cd32/akiko.c) with an ISO 9660 disc: bench/akitest under AmigaOS and with it off:
              registers, chunky to planar against a reference, NVRAM over a restart, rings, 40 sectors, INT2; a save
              state; absent with AGA but for a program with the record Chip Set=CD32
@@ -699,7 +701,7 @@ def t_menu(args, d):
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
         time.sleep(1)
         check(q.click(388, 140, shot), 'Not clicked: Picasso96 Disabled')
-        check(q.click(38, 188, shot), 'Not clicked: Chip Set CD32')
+        check(q.click(38, 165, shot), 'Not clicked: Chip Set CD32')
         check(q.wait_log(r'\[bootmenu\] CD32 NVRAM: kept in its file\n', 10), 'Not found: the file CD32 NVRAM of the boot disk')
         # Display Updates (a cycle gadget): Automatic (Every Frame) -> Every Frame -> Every Second Frame
         check(q.click(195, 244, shot), 'Not clicked: Display Updates')
@@ -747,7 +749,7 @@ def t_menu(args, d):
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options... (no NVRAM file)')
         time.sleep(1)
-        check(q.click(38, 188, shot), 'Not clicked: Chip Set CD32 (no NVRAM file)')
+        check(q.click(38, 165, shot), 'Not clicked: Chip Set CD32 (no NVRAM file)')
         check(q.wait_log(r'\[bootmenu\] CD32 NVRAM: no file on the boot disk\n', 10), 'Not said: no file CD32 NVRAM on the boot disk')
         time.sleep(1)
         q.screendump(os.path.join(d, 'nonvram.ppm'))
@@ -830,7 +832,7 @@ def t_kickfile(args, d):
         o = lambda *n: os.path.join(OUT, *n)
         sh(PY + [os.path.join(BOOT, 'mkimage.py'), o('macdrv.bin'), o('stage1.bin'), o('stage2.bin'), o('cart.bin'), rp, alloc, img,
                  '--menu', o('bootmenu.mod'), '--drives', o('drives.mod'), '--folder', o('folderfs', 'FolderFileSystem'),
-                 '--macfs', o('macfs', 'MacFileSystem'), '--kick', o('kickfile.mod'), '--akiko', o('akiko.mod'), '--hwtest', o('hwtest', 'hwtest.img')])
+                 '--macfs', o('macfs', 'MacFileSystem'), '--kick', o('kickfile.mod'), '--akiko', o('akiko.mod'), '--saga', o('saga.mod'), '--hwtest', o('hwtest', 'hwtest.img')])
         with Q.Qemu('kickfile', os.path.join(d, 'built-' + names[k]), scsi(0, img) + scsi(1, quiet)) as q:
             want[k] = kick_lines(q, '%s built in' % names[k])
         os.remove(img); os.remove(rp)
@@ -1118,11 +1120,11 @@ def t_auto(args, d):
 
 def t_profiles(args, d):
     """Profiles page (bootmenu.c, docs/bootmenu.md "Profiles"): Joystick Options Layer Enabled, Use; Hardware Options
-    Display Updates Every Second Frame, Use; Profiles...,
+    Chip Set SAGA, Display Updates Every Second Frame, Use; Profiles...,
     Save As "game" (profile 1), Save As "gamex" (profile 2), Delete profile 2, Rename profile 1 to
-    "games"; Cancel, Optimal Settings, Boot: the layer is off and Display Updates Automatic after the ColdReboot.
+    "games"; Cancel, Optimal Settings, Boot: the chip set is AGA, the layer off and Display Updates Automatic after the ColdReboot.
     Then a Mac restart with key 1 held through the stage 2 countdown: profile 1 in effect without the menu
-    (ColdReboot), the layer is on and every second frame drawn"""
+    (ColdReboot), the chip set is SAGA, the layer on and every second frame drawn"""
     hdf = prep_hdf(args, d)
     img = boot_copy(d)
     shot = os.path.join(d, 'p.ppm')
@@ -1139,9 +1141,11 @@ def t_profiles(args, d):
         time.sleep(1)
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
         time.sleep(1)
+        check(q.click(38, 184, shot), 'Not clicked: Chip Set SAGA')
         for i in range(2):                      # Display Updates: Every Frame, then Every Second Frame
             check(q.click(195, 244, shot), 'Not clicked: Display Updates')
             time.sleep(0.5)
+        q.screendump(os.path.join(d, 'hardware.ppm'))
         check(q.click(111, 355, shot), 'Not clicked: Use (Hardware Options)')
         time.sleep(1)
         check(q.click(465, 214, shot), 'Not clicked: Profiles...')
@@ -1180,7 +1184,7 @@ def t_profiles(args, d):
         m = q.wait_log(r'boot #02', 60, start=start)
         check(m, 'Not rebooted: no second boot')
         m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 30, start=m.start())
-        check(m2 and 'joystick layer off' in m2.group(0) and 'display updates automatic' in m2.group(0), 'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'none'))
+        check(m2 and 'chip set AGA' in m2.group(0) and 'joystick layer off' in m2.group(0) and 'display updates automatic' in m2.group(0), 'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'none'))
         check(q.wait_log(r'SetSwitch on', 120, start=m.start()), 'Not reached: Workbench')
         no_bad(q)
     # a Mac restart (a new qemu on the same boot disk; qemu's system_reset aborts in translate.c with
@@ -1193,7 +1197,7 @@ def t_profiles(args, d):
         m = q.wait_log(r'\[bootmenu\] profile 1: games \(number key\), ColdReboot', 60, start=start)
         check(m, 'Not chosen: profile 1 by its number key')
         m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 60, start=m.end())
-        check(m2 and 'joystick layer on' in m2.group(0) and 'display every second frame' in m2.group(0), 'Not applied: profile 1 (%s)' % (m2.group(0) if m2 else 'none'))
+        check(m2 and 'chip set SAGA' in m2.group(0) and 'joystick layer on' in m2.group(0) and 'display every second frame' in m2.group(0), 'Not applied: profile 1 (%s)' % (m2.group(0) if m2 else 'none'))
         check('Early Startup Control (mouse button held)' not in q.log()[start:], 'Opened: the menu on a number-key start')
         check(q.wait_log(r'SetSwitch on', 120, start=m2.end()), 'Not reached: Workbench with profile 1')
         no_bad(q)
@@ -6372,6 +6376,152 @@ def t_cdfs(args, d):
     return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again, a loaded copy handed over, the ISO 9660 back end loaded %d times and unloaded while not used' % iso.count('loaded')
 
 
+def saga_picture(line, depth, x=0, rows=(0, 0), white=False):
+    """what bench/sagatest's picture is on the Mac screen, by the log line of the module: (left, top, width, height, the
+    rows as RGB bytes); rows: these drawn with their colours XOR $55, x: all, white: colour 7 white"""
+    w, h, f, wo, ho, x0, y0 = [int(v) for v in line]
+    xm = 2 if wo >= 2 * w else 1
+    step = w * xm // wo
+    n5, n6 = [v << 3 | v >> 2 for v in range(32)], [v << 2 | v >> 4 for v in range(64)]
+    own = depth == 8 and f == 1                         # the CLUT is the picture's
+    if own or depth == 24: lv = (range(256),) * 3
+    else: lv = ([(v >> 5) * 255 // 7 for v in range(256)],) * 2 + ([(v >> 6) * 85 for v in range(256)],)
+    out, done = [], {}
+    for r in range(ho):
+        y = r * h // ho
+        if y not in done:
+            b, k = bytearray(), x ^ (0x55 if rows[0] <= y < rows[1] else 0)
+            for i in range(0, wo // xm * step, step):
+                if f == 1:
+                    c = (3 * i + 5 * y & 255) ^ k
+                    p = (255, 255, 255) if white and c == 7 else (c, 255 - c, (c << 4 | c >> 4) & 255)
+                else:
+                    p = (i ^ y) & 255, (i + 2 * y) & 255, (3 * i + y) & 255
+                    if f == 2: p = n5[p[0] >> 3], n6[p[1] >> 2], n5[p[2] >> 3]
+                    if f == 3: p = n5[p[0] >> 3], n5[p[1] >> 3], n5[p[2] >> 3]
+                b += bytes((lv[0][p[0]], lv[1][p[1]], lv[2][p[2]])) * xm
+            done[y] = bytes(b)
+        out.append(done[y])
+    return x0, y0, wo, ho, out
+
+
+def saga_same(img, want):
+    """'' where the picture lies on the screen as wanted with one colour around it, else the first difference"""
+    x0, y0, wo, ho, rows = want
+    w, h, px = img
+    edge = set()
+    for y in range(h):
+        row = px[y * w * 3:(y + 1) * w * 3]
+        if y0 <= y < y0 + ho:
+            got = row[x0 * 3:(x0 + wo) * 3]
+            if got != rows[y - y0]:
+                i = next(i for i in range(wo) if got[i * 3:i * 3 + 3] != rows[y - y0][i * 3:i * 3 + 3])
+                return 'at %d,%d of the picture %s, wanted %s' % (i, y - y0, got[i * 3:i * 3 + 3].hex(), rows[y - y0][i * 3:i * 3 + 3].hex())
+            row = row[:x0 * 3] + row[(x0 + wo) * 3:]
+        edge |= set(row[i:i + 3] for i in range(0, len(row), 3))
+    return '' if len(edge) < 2 else '%d colours around the picture' % len(edge)
+
+
+def t_saga(args, d):
+    """the chip set SAGA (saga/saga.c; docs/cartridge.md "Chip set SAGA") from the Mac ROM, set in the settings block:
+    bench/sagatest on screens of 8 and 24 bits: the board number, the chunky plane in the formats 1 to 5, shown twice
+    as large, as it is and every second pixel, with a modulo and from the last row up, rows and a colour changed while it is
+    shown, each picture equal to the one computed here; a format not taken shows none, and the desktop is back at the end. A save state
+    taken in sagatest SAVE (as C:WHDLoad) brings back picture, palette and mode. With the chip set AGA: no board number, no
+    picture, no module read; a program with the record Chip Set=SAGA has that chip set during its takeover. The time of a render of
+    a 320x256 picture shown twice as large on 8 bits, all of it written: under half a 50 Hz frame (qemu -icount)"""
+    img, rec, shot = os.path.join(d, 'boot.hda'), os.path.join(d, 'Records'), os.path.join(d, 'p.ppm')
+    clone(boot_img(), img)
+    with open(rec, 'w') as f: f.write('vbrtest Chip Set=SAGA\n')
+
+    def start(name, saga, lines, depth=8, extra=()):
+        words = dict(CFG_AUTO)
+        words[48] = AUTO_ALL & ~1 & ~8                  # autocfg.h AUTO_CHIPSET, AUTO_DISPLAY
+        words[11] = 640 << 20 | 480 << 8 | (32 if depth == 24 else depth)
+        if saga: words[14] = 0x80000                    # bootcfg.h CFG_SAGA
+        settings_block(img, words, CFG_VERSION)
+        hdf = prep_hdf(args, d, [(os.path.join(OUT, 'sagatest'), 'c/' + n) for n in ('sagatest', 'WHDLoad')]
+                       + [(os.path.join(OUT, 'vbrtest'), 'c/vbrtest'), (rec, 'prefs/env-archive/Records')], lines)
+        sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
+        return Q.Qemu(name, d, ['-g', '640x480x%d' % depth] + scsi(0, img, snapshot=False) + scsi(1, hdf) + list(extra))
+
+    def line(q, rx, secs=60, at=0):
+        m = q.wait_log(r'\[sagatest\] ' + rx, secs, start=at)
+        check(m, 'Not reached: sagatest %s (%s)' % (rx, ' / '.join(re.findall(r'\[sagatest\][^\n]*', q.log())[-3:]) or 'no line'))
+        return m
+
+    def button(q):
+        q.mouse_button(1); time.sleep(0.3); q.mouse_button(0)
+
+    def picture(q, depth, what, **kw):
+        """the screen as computed, awaited up to 10 s: a frame is drawn after the line on the console"""
+        end = time.time() + 10
+        while True:
+            p = re.findall(r'\[saga\] chunky plane (\d+)x(\d+) format (\d) on (\d+)x(\d+) at (\d+),(\d+)', q.log())
+            bad = saga_same(q.screendump(shot), saga_picture(p[-1], depth, **kw)) if p else 'no picture'
+            if not bad or time.time() > end: break
+        if bad: os.replace(shot, os.path.join(d, 'bad-%d-%s.ppm' % (depth, what.replace(' ', '-'))))
+        return ['%d bits, %s: %s' % (depth, what, bad)] if bad else []
+    bad = []
+    for depth in (8, 24):
+        with start('saga%d' % depth, True, ['sagatest'], depth) as q:
+            check(line(q, r'id (\w+) (ok|BAD)', 300).group(2) == 'ok', 'Not there: the board number')
+            for n in range(1, 9):
+                m = line(q, r'phase %08x (ok|BAD)' % n)
+                if m.group(1) != 'ok': bad.append('phase %d: not read back at $DFE1xx' % n)
+                bad += picture(q, depth, 'phase %d' % n)
+                button(q)
+                if n == 7:
+                    line(q, 'rows'); bad += picture(q, depth, 'rows', rows=(100, 140)); button(q)
+                    line(q, 'colour'); bad += picture(q, depth, 'colour', rows=(100, 140), white=True); button(q)
+            m = line(q, 'none')
+            if not q.wait_log(r'\[saga\] chunky plane off', 10, start=m.start() - 200): bad.append('%d bits: a picture for the format 6' % depth)
+            button(q)
+            line(q, 'end 00000000')
+            time.sleep(1)
+            a = q.screendump(shot)
+            if Q.colours(a) > 40: bad.append('%d bits: %d colours on the desktop afterwards' % (depth, Q.colours(a)))
+            no_bad(q)
+    check(not bad, 'Not as computed: ' + '; '.join(bad))
+    with start('saga-sav', True, ['WHDLoad SAVE']) as q:
+        line(q, 'save 00000001 ok', 300)
+        bad += picture(q, 8, 'before the save')
+        q.sendkey('ctrl-meta_l-s')
+        check(q.wait_log(r'\[sav\] saved 1: ', 30), 'Not saved: the save key while sagatest waits')
+        button(q)
+        line(q, 'changed')
+        check(q.wait_log(r'\[saga\] chunky plane 320x240 format 1', 10), 'Not shown: the changed picture')
+        at = len(q.log())
+        q.sendkey('ctrl-meta_l-l')
+        check(q.wait_log(r'\[sav\] loaded 1: ', 30, start=at), 'Not loaded: the load key')
+        check(q.wait_log(r'\[saga\] chunky plane 320x256 format 1', 10, start=at), 'Not shown again: the picture of the save')
+        bad += picture(q, 8, 'after the load')
+        check(not bad, 'Not as computed: ' + '; '.join(bad))
+        button(q)
+        line(q, 'changed', at=at)
+        time.sleep(1)
+        button(q)
+        line(q, 'end 00000000', at=at)
+        no_bad(q)
+    with start('saga-aga', False, ['sagatest ID', 'vbrtest', 'sagatest ID']) as q:
+        m = line(q, r'id (\w{8})', 300)
+        check(m.group(1) != '00000501', 'Not absent: the board number with the chip set AGA')
+        check('[saga]' not in q.log()[:m.start()] and 'saga module' not in q.log()[:m.start()], 'Not absent: the chunky plane with the chip set AGA')
+        c = q.wait_log(VBRTEST_CELLS, 60)
+        check(c, 'Not run: vbrtest under its record')
+        cells = [x[2] for x in vbrtest_cells(c)]        # vbrtest.c rec_ids: the chip set
+        check(cells == [2, 4, 2], 'Not as its record: the chip set before, during and after the takeover of vbrtest: %s' % cells)
+        check(q.wait_log(r'\[bootmenu\] saga module: ', 1), 'Not loaded for the record: the saga module')
+        m = line(q, r'id (\w{8})', at=c.end())
+        check(m.group(1) != '00000501' and '[saga]' not in q.log(), 'Not absent again: SAGA after the program with a record')
+        no_bad(q)
+    with start('saga-render', True, ['sagatest RENDER'], extra=['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []) as q:
+        us = [int(line(q, k + r' (\w{8})', 900).group(1), 16) * 1000000 // 783360 for k in ('unchanged', 'written')]
+        check(0 < us[0] < us[1] < 10000, 'Not within half a frame: a render of 320x256 in %d us, unchanged %d us' % (us[1], us[0]))
+        no_bad(q)
+    return ('8 planes, rows and a colour changed, on 8 and 24 bits as computed; back after a save state; only for its record with the '
+            'chip set AGA; 320x256 twice as large: %d us a render, unchanged %d us' % (us[1], us[0]))
+
 
 def t_akiko(args, d):
     """the chip set CD32 (cd32/akiko.c; docs/cartridge.md "Chip set CD32") from the Mac ROM, set in the settings block, a
@@ -9321,7 +9471,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('seriallink', 'rom', t_seriallink), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('gui', 'rom', t_gui), ('media', 'rom', t_media), ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui), ('cdformat', 'rom', t_cdformat), ('extras', 'bench', t_extras),
-         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('toolbox', 'bench', t_toolbox), ('cdchange', 'bench', t_cdchange), ('akiko', 'rom', t_akiko), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
+         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('toolbox', 'bench', t_toolbox), ('cdchange', 'bench', t_cdchange), ('akiko', 'rom', t_akiko), ('saga', 'rom', t_saga), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
          ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('regs', 'bench', t_regs), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
@@ -9371,8 +9521,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest regtest akitest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test kickfile-test net cd32 extras')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'toolboxfs', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'regtest', 'akitest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test', 'kickfile-test', 'net', 'cd32', 'extras'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest sagatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest regtest akitest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test kickfile-test net cd32 extras')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'toolboxfs', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'sagatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'regtest', 'akitest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test', 'kickfile-test', 'net', 'cd32', 'extras'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

@@ -455,7 +455,7 @@ static COLD void rec_said(const char *k, const struct rc_ent *r, u32 n, const ch
 /* a setting a record may carry: amiga/records.h's cells with their values */
 static COLD int rec_ok(u32 id, u32 v)
 {
-	return id == D_RENDER_DIV ? v - 1 < 2 : id == D_PAULA_LEVEL ? v < 4 : id == D_CHIPSET ? v < 4 : id == D_JOY_ON ? v < 2
+	return id == D_RENDER_DIV ? v - 1 < 2 : id == D_PAULA_LEVEL ? v < 4 : id == D_CHIPSET ? v < 5 : id == D_JOY_ON ? v < 2
 	       : id == D_JOY_LAYOUT ? v < 3 : id == D_NTSC ? v < 2 : id == D_MOVE16;
 }
 static COLD void cell_put(u32 id, u32 a, u32 size, u32 v)
@@ -546,7 +546,7 @@ COLD void rec_end(u32 tok);
 static const u16 rs_ids[RS_N] = { D_RENDER_DIV, D_PAULA_LEVEL, D_MOVE16, D_JOY_ON, D_JOY_LAYOUT };
 static struct { u32 owner, tok; u8 has, val[RS_N]; } rs_p[RS_MAX];
 static u32 rs_base[RS_N], rs_tok, rs_dos;
-static u8 rs_n, rs_kept, rs_ak;           /* rs_ak: the record names the chip set CD32, whose module is loaded now (ak_load) */
+static u8 rs_n, rs_kept, rs_ak;           /* rs_ak: the chip set the record names, CD32 or SAGA, whose module is loaded now (cs_load) */
 extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);
 static u32 rs_r[6];                     /* registers of Forbid and Permit, which take none */
 static COLD void rs_forbid(int on) { lvo_call(*(volatile u32 *)4, on ? -132 : -138, rs_r); }
@@ -572,7 +572,7 @@ static COLD u32 rs_start(u32 owner, const char *k, const char *how)
 	const struct rc_ent *r = rec_find(k);
 	u32 m, c, tok = 0, n = 0;
 	if (!r) return 0;
-	for (m = 0; m < r->n && m < RC_SETS; m++) if (r->set[m].id == D_CHIPSET && r->set[m].val == 3) rs_ak = 1;
+	for (m = 0; m < r->n && m < RC_SETS; m++) if (r->set[m].id == D_CHIPSET && r->set[m].val >= 3) rs_ak = (u8)r->set[m].val;
 	if (rs_n == RS_MAX) return 0;
 	rs_p[rs_n].has = 0;
 	for (m = 0; m < r->n && m < RC_SETS; m++)
@@ -614,13 +614,13 @@ static COLD void rs_end(u32 tok, u32 owner)
 COLD u32 rec_cmd_start(u32 args)
 {
 	char k[RC_KEY];
-	u32 t = this_task(), tok = 0, w = task_whd(t);
+	u32 t = this_task(), tok = 0, w = task_whd(t), m;
 	if (w) sav_hold(t);                              /* WHDLoad: memory for the save states (sav.c) */
 	if (rec_tab) {
 		rs_forbid(1);
 		if (rec_key(k, 0, t, args)) tok = rs_start(t, k, " settings at the command's start\n");
 		rs_forbid(0);
-		if (rs_ak) { rs_ak = 0; ak_load(); }
+		if (rs_ak) { m = rs_ak; rs_ak = 0; cs_load((int)m); }
 	}
 	return tok ? tok : w ? RS_NONE : 0;
 }
@@ -634,7 +634,7 @@ COLD void rec_cmd_end(u32 tok)
 COLD u32 rec_task_start(u32 t)
 {
 	char k[RC_KEY];
-	u32 s, n = 0, tok = 0;
+	u32 s, n = 0, tok = 0, m;
 	if (!vecs_ram_addr(t)) return 0;
 	if (task_whd(t)) sav_hold(t);                    /* WHDLoad from Workbench: its process (sav.c) */
 	if (!rec_tab) return 0;
@@ -645,7 +645,7 @@ COLD u32 rec_task_start(u32 t)
 		if (put_key(k, (const volatile u8 *)s, n)) tok = rs_start(t, k, " settings at the task's start\n");
 	}
 	rs_forbid(0);
-	if (rs_ak) { rs_ak = 0; ak_load(); }
+	if (rs_ak) { m = rs_ak; rs_ak = 0; cs_load((int)m); }
 	return tok;
 }
 /* cart.S runcmd_hook after RunCommand, addtask_hook when AddTask failed */

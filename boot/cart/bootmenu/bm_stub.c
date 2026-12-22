@@ -19,6 +19,7 @@
 #include "../../autocfg.h"
 #include "../../drives.h"
 #include "../../cd32/akiko.h"
+#include "../../saga/saga.h"
 
 #define HWINFO   ((volatile ULONG *)0x00F7F000)
 #define HW_MAGIC 0x414F5348
@@ -73,7 +74,12 @@ extern int (*ak_acc)(ULONG *r, ULONG frame);
 extern unsigned int *ak_hook[3];                         /* cart.S */
 extern void chip_live(int set);                           /* vecs.c */
 extern struct ak_ops *ak;
-extern const struct sv_ent *sv_tabs[4];                   /* sav.c */
+extern struct sg_ops *sg;
+extern unsigned int mb_take(unsigned int id, unsigned int lo, unsigned int hi, unsigned int *bm);   /* chip.c */
+extern unsigned int pix24(unsigned int c);                /* vecs.c */
+extern void row_move(unsigned int d, unsigned int s, unsigned int n), clut_set(const unsigned int *rgb);
+extern int clut_own;
+extern const struct sv_ent *sv_tabs[5];                   /* sav.c */
 extern void own_add(ULONG lo, ULONG size);
 extern void crash_super(void (*fn)(void));                /* crash.c */
 static ULONG *load(int index, ULONG *size, const char **why);
@@ -157,6 +163,7 @@ static const struct bm_calls calls = {
 	vecs_t2, scsi_tick, scsi_raw, fdf_state, aline_wb,
 	&ak_acc, ak_hook, &pte_ak, &void_tr, &void_old, &scratch_phys, &tracing, &trace_ipl,
 	cia_live, custom_rmode, &intreq, vbr_virtual, &vbr_virt0,
+	mb_take, pix24, row_move, clut_set, &clut_own,
 };
 
 static ULONG sum(const ULONG *l, ULONG n)
@@ -168,7 +175,7 @@ ULONG s = 0;
 	return s;
 }
 
-static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick", "akiko" };
+static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick", "akiko", "saga" };
 /* module index of the module table (bm_calls.h), relocated into allocated memory: its entry, or 0 and *why */
 static ULONG *load(int index, ULONG *size, const char **why)
 {
@@ -242,23 +249,28 @@ const char  *why;
 	return 0;
 }
 
-/* the chip set CD32: its Akiko (cd32/akiko.c) loaded and kept, at the first cold start with it chosen (dv_stub_init) or
- * at the start of a program whose record names it (vbr.c rec_cmd_start). Without it the chip set is AGA */
-static void ak_boot(void) { if (chip_set == 3) chip_live(3); }      /* AGA without the module */
-void ak_load(void)
+/* the chip sets CD32 (3) and SAGA (4): the module, Akiko (cd32/akiko.c) or the chunky plane (saga/saga.c), loaded and
+ * kept, at the first cold start with it chosen (dv_stub_init) or at the start of a program whose record names it (vbr.c
+ * rec_cmd_start). Without it the chip set is AGA */
+static void cs_boot(void) { if (chip_set >= 3) chip_live(chip_set); }      /* AGA without the module */
+void cs_load(int set)
 {
 ULONG       *m, size = 0;
 const char  *why;
+int          index = BMOD_AKIKO + set - 3;
 
-	if (ak)
+	if (set == 3 ? ak != 0 : sg != 0)
 		return;
-	if ((m = load(BMOD_AKIKO, &size, &why))) {
+	if ((m = load(index, &size, &why))) {
+		void *ops = ((void *(*)(const struct bm_calls *))m)(&calls);
 		own_add((ULONG)m, size);
-		ak = ((struct ak_ops *(*)(const struct bm_calls *))m)(&calls);
-		sv_tabs[3] = ak->sv;
+		if (set == 3)
+			sv_tabs[3] = (ak = ops)->sv;
+		else
+			sv_tabs[4] = (sg = ops)->sv;
 	} else
-		unloaded(BMOD_AKIKO, why);
-	crash_super(ak_boot);
+		unloaded(index, why);
+	crash_super(cs_boot);
 }
 
 /* a number key 1-8 down now (keyboard.device KBD_READMATRIX, devices/keyboard.h: raw key k is bit
@@ -298,8 +310,8 @@ int          held = !(*(volatile UBYTE *)0xBFE001 & (1 << 6)), key = 0;
  * the boot disk, and afterwards only while the record names something. */
 ULONG dv_stub_init(void)
 {
-	if (chip_set == 3)
-		ak_load();
+	if (chip_set >= 3)
+		cs_load(chip_set);
 	if (HWINFO[0] != HW_MAGIC || !HWINFO[23] || (drv_valid((const struct drv_rec *)DRV_ADDR) && !drv_used((const struct drv_rec *)DRV_ADDR)))
 		return 0;
 	return run(BMOD_DRIVES);

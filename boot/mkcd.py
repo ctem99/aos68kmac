@@ -312,7 +312,7 @@ def boot_parts(build, ks):
     menu = rd(os.path.join(build, 'bootmenu.mod'))
     mods = [rd(p) if os.path.exists(p) else None for p in (os.path.join(build, 'drives.mod'), os.path.join(build, 'folderfs', 'FolderFileSystem'),
                                                            os.path.join(build, 'macfs', 'MacFileSystem'), os.path.join(build, 'kickfile.mod'),
-                                                           os.path.join(build, 'akiko.mod'))]
+                                                           os.path.join(build, 'akiko.mod'), os.path.join(build, 'saga.mod'))]
     hwp = os.path.join(build, 'hwtest', 'hwtest.img')
     hw = rd(hwp) if os.path.exists(hwp) else b''
     alloc = int(open(os.path.join(build, 'alloc.txt')).read().strip(), 0)
@@ -356,7 +356,7 @@ def leave_out(img, lay):
 
 def build_cd(out, build, ks, systems, work, installer=None, autorun=None, kicks=()):
     """the CD image at out. build: a release build directory (macdrv.bin, stage1.bin, stage2.bin, cart.bin,
-    bootmenu.mod, drives.mod, folderfs/FolderFileSystem, macfs/MacFileSystem, kickfile.mod and akiko.mod when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built,
+    bootmenu.mod, drives.mod, folderfs/FolderFileSystem, macfs/MacFileSystem, kickfile.mod, akiko.mod and saga.mod when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built,
     and what the extras are made from: extras.py table); ks: the Kickstart ROM file; systems: [System] in partition
     order; installer: the installer program or None; kicks: kickstarts.collect's items, an extra. Returns the layout."""
     os.makedirs(work, exist_ok=True)

@@ -10,9 +10,9 @@
 struct fdfile;
 struct fdf_parts;
 #define BMC_MAGIC   0x424D4354              /* 'BMCT' */
-#define BMC_VERSION 9                       /* 6: the load of a file picked in the module; 7: file_unit,
+#define BMC_VERSION 10                      /* 6: the load of a file picked in the module; 7: file_unit,
                                              * diag_area, mod_load (the drives module); 8: goaway;
-                                             * 9: what Akiko takes */
+                                             * 9: what Akiko takes; 10: what SAGA takes */
 struct bm_calls {
 	unsigned int   magic;
 	unsigned short version, size;
@@ -24,7 +24,7 @@ struct bm_calls {
 	                                         * the settings block (HWINFO[23]) and the blocks next to it; 0 = done */
 	void (*puts)(const char *s);            /* debug console (0 in a release build) */
 	void (*dec)(unsigned int v);
-	int  *chip_set;                         /* chip.c: chip set presented, 0 OCS, 1 ECS, 2 AGA, 3 CD32 */
+	int  *chip_set;                         /* chip.c: chip set presented, 0 OCS, 1 ECS, 2 AGA, 3 CD32, 4 SAGA */
 	volatile unsigned char *joy_on;         /* adb.c: joystick layer on */
 	int  (*adb_from_amiga)(unsigned char raw);
 	void *mem_info;                         /* vecs.c struct mem_info: the Memory Options figures */
@@ -93,6 +93,12 @@ struct bm_calls {
 	unsigned short *intreq;                        /* vecs.c: the Amiga's INTREQ */
 	int  (*vbr_virtual)(int on, unsigned int pc);  /* vbr.c: page 0 is the vector table of the program that runs */
 	unsigned char *vbr_virt0;                      /* it is */
+	/* version 10: the SAGA module (saga/saga.c), resident; its entry returns its struct sg_ops */
+	unsigned int (*mb_take)(unsigned int id, unsigned int lo, unsigned int hi, unsigned int *bm);   /* chip.c */
+	unsigned int (*pix24)(unsigned int rgb);       /* vecs.c, from here on */
+	void (*row_move)(unsigned int d, unsigned int s, unsigned int n);
+	void (*clut_set)(const unsigned int *rgb);
+	int  *clut_own;                                /* 8-bit video whose CLUT the cartridge loads */
 };
 
 /* the modules on the boot disk (mkimage.py): each an AmigaDOS load file of one HUNK_CODE with
@@ -103,10 +109,11 @@ struct bm_calls {
  * image without them), [BMOD_PAY] the blocks of the payload in front of the menu module, [127] ~(sum of [0..126]). A module that is not on the disk has four zero longs. */
 #define BMOD_MAGIC  0x424D4F44              /* 'BMOD' */
 #define BMOD_TABLE  2                       /* blocks before the settings block */
-enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_N };   /* module indices: the Early Startup
+enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_SAGA, BMOD_N };   /* module indices: the Early Startup
                                              * Control, the drives module (drives/drives.c), the folder
                                              * filesystem (folderfs/), the filesystem handler for Mac volumes (macfs/),
-                                             * the Kickstart file module (kickfile/), the CD32's Akiko (cd32/akiko.c) */
+                                             * the Kickstart file module (kickfile/), the CD32's Akiko (cd32/akiko.c),
+                                             * SAGA's chunky plane (saga/saga.c) */
 #define BMOD_PAY    119                     /* table long: payload blocks before the menu module (the built-in Kickstart) */
 #define BMOD_DRV    120                     /* table long: drives record blocks (9: the settings' and 8 profiles') */
 #endif

@@ -37,10 +37,13 @@ void custom_write(u32 off, u16 v);
  * write (chip.c cus_plain; vecs.c patch_plain rewrites Kickstart's write sites to them). off even. */
 extern const u32 cus_plain[8];
 #define CUS_PLAIN(off) ((off) < 0x200 && (cus_plain[(off) >> 6] >> (((off) >> 1) & 31) & 1))
-extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 2 AGA, 3 CD32 (chip.c) */
+extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 2 AGA, 3 CD32, 4 SAGA (chip.c) */
+extern struct sg_ops *sg, *sg_p;           /* chip.c: the SAGA module, and only while its chip set is presented */
+u32 pix24(u32 c);                          /* vecs.c: the Mac screen's pixel for a 24-bit colour */
+void row_move(u32 d, u32 s, u32 n);        /* vecs.c: n bytes into the frame buffer */
 extern struct ak_ops *ak;                        /* chip.c: the Akiko module (cd32/akiko.h) */
 extern int (*ak_acc)(u32 *r, u32 frame);
-void ak_load(void);                              /* bootmenu/bm_stub.c */
+void cs_load(int set);                           /* bootmenu/bm_stub.c */
 extern u8 chip_ntsc;                       /* Agnus: 0 PAL, 1 NTSC (chip.c; vecs.c agnus_live) */
 extern u32 cclk_hz, paula_k;               /* the colour clock in Hz; Paula's 16.16 step x period (chip.c) */
 /* Paula's 16.16 step (samples of the channel per output sample of the sound chip at 22254.5 Hz) times the period: the
@@ -163,7 +166,7 @@ void low_open(void);                             /* chip.c: page 0 writable (the
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
 /* chip.c: the M-bit collector: users (bits of a byte per page) over regions, in exec
  * memory (vecs.c mb_alloc); mb_take: the pages of [lo, hi) written since user id took them last */
-enum { MBU_RND, MBU_DX, MBU_RTG, MBU_COP, MBU_SPR, MBU_SAV };   /* renderer, diagnostic table (chip_mod_pages), rtg_shadow,
+enum { MBU_RND, MBU_DX, MBU_RTG, MBU_COP, MBU_SPR, MBU_SAV, MBU_SAGA };   /* renderer, diagnostic table (chip_mod_pages), rtg_shadow,
                                                        * copper list reuse, idle frames (sprite pages), save states
                                                        * (sav.c); 6-7 free */
 #define MB_REGIONS 2                             /* chip RAM with its mirrors below 2 MB; Picasso96 board memory in RAM */
