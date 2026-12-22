@@ -13,6 +13,7 @@ click 68 199                                           # the requester's first m
 wait 10
 mark title 60
 key spc
+until 60 colours 140
 until 20 still 0.5
 mark first 140                                         # its menu
 until 40 change 3 : key ret / 10                       # Start Game

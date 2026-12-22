@@ -752,9 +752,14 @@ branch against the state before Akiko, chip set AGA: trapped writes and reads an
 - The disc: the first CD-ROM drive, read with READ(10) straight on the 53C96 when no task has the bus (cart/scsi.c scsi_tick), one
   sector ahead of the program. TEST UNIT READY, READ CAPACITY and READ TOC at the program's first access to a CD register,
   then once a second while it uses them and reads nothing. A sector gets its sync, header and data; the EDC and ECC bytes are 0.
-  Audio commands go to the drive (PLAY AUDIO MSF, PAUSE/RESUME, STOP PLAY); the position, the subcode and the end of the
-  play are counted here, so that a drive without audio plays silence. The seek of a real drive holds the
-  machine while the command runs (not measured).
+- Music from the disc's audio tracks, for Akiko and for cd.device (cd-hfs.md): cd32/cdda.h, one player each. The sectors are read as data
+  (READ CD, 2352 bytes) into a ring (Akiko 16 sectors, one a tick; cd.device 64, 16 at once) and the mixer adds them to Paula's
+  sound (cart/devices/audio.c mix; the player is found through the handoff page's CDDA_SLOT). A track at full scale is as loud as
+  two of Paula's voices of a side at full volume (MAME's mixture). The position told to the program is the sector the mixer is at.
+  Hardware Options, CD Audio: Automatic (Mac Sound) or CD-ROM Drive, which puts the drive's own PLAY AUDIO first, heard at its
+  output only (HWINFO[17] bit 5). A way the drive refuses is followed by the other; when it refuses both, the play runs silent: position,
+  subcode and end are counted. A pause ends up to 25 ms late, by what the sound chip's FIFO holds. A real drive's seek, and what the
+  transfer costs on a real Mac, are not measured. Legends' music, 258 s in qemu, is its disc's track 2 (envelope and samples compared).
 - NVRAM: 1 KB, the file "CD32 NVRAM" on the Mac's boot disk (mkimage.py; a block with 'AKNV', then the bytes), read
   at the first ticks and written a quarter of a second after the last change. Without a file it can use (a boot disk
   made before it, the file deleted, in more than one piece or not one of mkimage.py's; a boot disk that cannot be written, such as
@@ -771,7 +776,7 @@ branch against the state before Akiko, chip set AGA: trapped writes and reads an
 - `make AKLOG=<n> O=out/aklog`: the first n accesses to the CD registers on the console (PC, R or W with the
   size, offset, value). Every build but the release one logs the controller's commands ("[akiko] command", each byte as two
   nibbles).
-- Test akiko (bench/akitest).
+- Tests akiko and cdda (bench/akitest, bench/cdtest).
 
 ### Chip set SAGA
 

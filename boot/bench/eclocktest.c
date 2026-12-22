@@ -11,8 +11,9 @@
  *   forbid   the same under Forbid() (an early bench/beamtest, CN2, saw the E-clock stop there)
  *   disable  Disable() held for 3 TOD counts (40-60 ms, below one period) with ReadEClock called inside, Enable(),
  *            again
- * Then 20000 pairs of calls one after the other, of ReadEClock and of GetSysTime (LVO -66):
- * "[eclocktest] pairs <function>: 20000, equal E, backward B" (E: the second reading the first's; B: below it). An 8520's
+ * Then 100000 pairs of calls one after the other, of ReadEClock and of GetSysTime (LVO -66):
+ * "[eclocktest] pairs <function>: 100000, equal E, backward B" (E: the second reading the first's; B: a reading below the
+ * one before it, as where timer B stands at 0 with its underflow already told). An 8520's
  * timer goes on between two calls; the virtual CIAs count at the VIA1 ticks, 181 counts apart, and in these two functions
  * (cart/vecs.c cia_now).
  * tests/run.py test eclock checks the figures. Built by "make eclocktest", one hunk. */
@@ -100,10 +101,11 @@ static void phase(const char *name, int mode)
 
 static void pairs(const char *name, int lvo)
 {
-	u32 a[2], z[2], i, eq = 0, back = 0;
+	u32 a[2], z[2] = { 0, 0 }, i, eq = 0, back = 0;
 	char b[120], *p = b;
-	for (i = 0; i < 20000; i++) {
+	for (i = 0; i < 100000; i++) {
 		lib(timer_base, lvo, 0, 0, a, 0);
+		if (a[0] < z[0] || (a[0] == z[0] && a[1] < z[1])) back++;
 		lib(timer_base, lvo, 0, 0, z, 0);
 		if (z[0] == a[0] && z[1] == a[1]) eq++;
 		else if (z[0] < a[0] || (z[0] == a[0] && z[1] < a[1])) back++;

@@ -309,10 +309,11 @@ static void scc_init(void)
  *  - A timer counts while START (bit 0) is set, and only then: clearing START stops it and the
  *    counter holds its value. (Before, a write was inferred from a changed cell, and a stopped timer
  *    went on counting: a one-shot timer restarted with the count it held was never seen to restart.)
- *  - The count that reaches 0 sets the pending ICR flag and reloads the counter from the latch; a
- *    one-shot timer then stops (START cleared). A continuous timer's reload takes one count, so its
- *    period is latch + 1 counts (WinUAE cia.cpp CIA_update_check: ICR on reaching 0, "period is
- *    latch + 1"); timer.device's E-clock time counts $10000 per underflow of latch $FFFF.
+ *  - The count after 0 sets the pending ICR flag and reloads the counter from the latch; a one-shot
+ *    timer then stops (START cleared). The period is latch + 1 counts (Minimig cia_timera.v "underflow =
+ *    zero & start & count"). A timer that stands at 0 has not told its underflow: timer.device's
+ *    ReadEClock adds $10000 for a pending one, so told at 0 the time was a period (92 ms) ahead there
+ *    and the next reading below it (WolfPac divides by the frames a second worked out from it).
  *  - ICR writes set or clear mask bits (bit 7 SET/CLR) at once; the cell keeps the read value.
  *  - CIA-A PRA/DDRA writes: the input bits read the pins at once (pra_apply).
  * The timers count the E-clock (709379 Hz) from VIA T2 time, at most CIA_STEP counts at a time
@@ -320,15 +321,14 @@ static void scc_init(void)
 struct ciat { u8 run; u16 last, lat; };
 static struct ciat ta_a = { 0, 0, 0xffff }, tb_a = { 0, 0, 0xffff }, ta_b = { 0, 0, 0xffff }, tb_b = { 0, 0, 0xffff };
 
-/* A timer whose count v is met or passed by dec counts. One-shot: reload and stop. Continuous: its period is lat + 1, one count
- * of it at 0 (a tick that ends there leaves 0, its underflow told). The underflows << 16 | the count. Not inlined: rare, and
- * tick_timer is in the cartridge eight times */
+/* A timer whose count v is passed by dec counts. One-shot: reload and stop. Continuous: its period is lat + 1, one count
+ * of it at 0. The underflows << 16 | the count. Not inlined: rare, and tick_timer is in the cartridge eight times */
 static __attribute__((noinline, optimize("Os"))) u32 tick_under(volatile u8 *cr, struct ciat *t, u8 *pend, u8 flag, u32 dec, u32 v)
 {
-	u32 p = t->lat + 1u, over = dec - v, q = over % p, un = 1;
+	u32 p = t->lat + 1u, over = dec - v - 1, un = 1;
 	if (*cr & 0x08) { t->run = 0; *cr &= (u8)~1; v = t->lat; }
-	else { un = over / p + (v != 0); v = q ? p - q : 0; }
-	if (un) *pend |= flag;
+	else { un = over / p + 1; v = t->lat - over % p; }
+	*pend |= flag;
 	return un << 16 | v;
 }
 /* Timer B on timer A's underflows, ua of them: it stands at 0 until the next one, which is its own underflow; the first comes
@@ -359,7 +359,7 @@ static inline __attribute__((always_inline)) u32 tick_timer(volatile u8 *lo, vol
 	}
 	t->run = c & 0x01;                                          /* START clear: stopped, the counter holds */
 	if (t->run) {
-		if (v <= dec && dec) {                              /* no counts (CNT, a cascade, a redraw): no underflow */
+		if (v < dec) {
 			un = tick_under(cr, t, pend, flag, dec, v); v = (u16)un; un >>= 16;
 		} else {
 			v = (u16)(v - dec);

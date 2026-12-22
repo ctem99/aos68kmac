@@ -495,7 +495,8 @@ def cia(R, n, fault=None, tag=''):
     return cia_compare('cia', [cia_case(R) for _ in range(n)], part_cart('cia', 'vecs.c', fault, tag, CIA_PARTS))
 
 
-PARTS = {   # the comparison, its module and Minimig's files, the cases of a run with a fault, the faults (what, old, new)
+PARTS = {   # the comparison, its module and Minimig's files, the cases of a run with a fault, the faults (what, old, new; more cases where few differ).
+            # Several sprite pixels in one of the playfield (hires sprites over lores) are in no case: Minimig shows each
     'sprites': (sprites, 'denise', ['denise'] + ['denise_' + x for x in 'sprites sprites_shifter playfields spritepriority collision colortable hamgenerator'.split()] + ['agnus_spritedma'], 1500, (
         ('VSTART not compared behind a control word fetched', 's->armed = 0; spr_now(s, y);', 's->armed = 0;'),
         ('VSTOP not compared behind a move', 'ctlpos(s); spr_now(s, spr_ln);', 'ctlpos(s);'),
@@ -503,8 +504,7 @@ PARTS = {   # the comparison, its module and Minimig's files, the cases of a run
         ('a doubled sprite moved in the line at its other place', '(spr_x(s, s->n, spr_wx, 4) + spr_wx) >> 2', '((s->pos & 0xFF) << 1) | (s->ctl & 1)'),
         ('attached by the even sprite', 'int att = S[n | 1].ctl & 0x80, i', 'int att = S[n & ~1].ctl & 0x80, i'),
         ('PF2PRI the other way round', '(u32)(pf2pri ? (f2', '(u32)(!pf2pri ? (f2'),
-        ('of two sprite pixels in one playfield pixel the second one\'s colour', 'for (b = 7; b >= 0; b--, d0 >>= 1, d1 >>= 1) {\n\t\t\t\t\tu32 v = (d0 & 1) | (d1 & 1) << 1;', 'for (b = 0; b < 8; b++, d0 <<= 1, d1 <<= 1) {\n\t\t\t\t\tu32 v = (d0 >> 7 & 1) | (d1 >> 7 & 1) << 1;'),
-        ('collision of a sprite beyond its new position', 'end = end ? a + end : 0x7FFF;', 'end = 0x7FFF;'),
+        ('collision of a sprite beyond its new position', 'end = end ? a + end : 0x7FFF;', 'end = 0x7FFF;', 15000),
         ('collision without the planes\' enable', '*p ^ q->am) & q->en)', '*p ^ q->am))'),
         ('collision with the odd planes at the even ones\' place', '(k & 1 ? q->o2 : q->o1)', 'q->o1'))),
     'paula': (paula, 'paula', ['paula_audio', 'paula_audio_channel', 'paula_audio_mixer', 'paula_audio_volume', 'agnus_audiodma'], 1000, (
@@ -513,8 +513,9 @@ PARTS = {   # the comparison, its module and Minimig's files, the cases of a run
         ('a buffer a word short', 'p->end = p->pos + (len ? len : 65536) * 2;', 'p->end = p->pos + (len > 1 ? len - 1 : len ? len : 65536) * 2;'),
         ('a period one too long', 'case 6: p->per = v ? v : 65536;', 'case 6: p->per = v ? v + 1 : 65536;'))),
     'cia': (cia, 'cia', ['cia_int', 'cia_timera', 'cia_timerb', 'cia_timerd'], 400, (
-        ('a period one short at 0', 'v = q ? p - q : 0;', 'v = q ? p - q : t->lat;'),
-        ('an underflow told twice', 'over / p + (v != 0)', 'over / p + 1'),
+        ('a period one too long', 'u32 p = t->lat + 1u, over', 'u32 p = t->lat + 2u, over'),
+        ('an underflow too many', 'un = over / p + 1;', 'un = over / p + 2;'),
+        ('the underflow told at 0', 'if (v < dec) {', 'if (v <= dec && dec) {'),
         ('the cascade one underflow early', 'if (v < ua) {', 'if (v <= ua) {'),
         ('one-shot not stopped', '{ t->run = 0; *cr &= (u8)~1; v = t->lat; }', 'v = t->lat;'),
         ('the alarm one count late', '((t->alarm - was - 1) & 0xFFFFFF) < n', '((t->alarm - was) & 0xFFFFFF) < n'),
@@ -534,8 +535,8 @@ def main():
         f, module, rtl, few, faults = PARTS[part]
         verilate(module, a.minimig, rtl)
         if not a.faults: bad += f(random.Random(a.seed), a.n); continue
-        for i, (what, *change) in enumerate(faults):
-            with contextlib.redirect_stdout(io.StringIO()): d = f(random.Random(a.seed), few, change, '_f%d' % i)
+        for i, (what, old, new, *n) in enumerate(faults):
+            with contextlib.redirect_stdout(io.StringIO()): d = f(random.Random(a.seed), n[0] if n else few, (old, new), '_f%d' % i)
             print('%s, fault put in (%s): %s' % (part, what, '%d differ' % d if d else 'NOT FOUND'), flush=True)
             bad += not d
     sys.exit(1 if bad else 0)

@@ -8,7 +8,7 @@ floppy.md. Hard Disk Options: drives.md. Kickstart Options: "Kickstart files" be
 
 With the mouse button held while Kickstart starts (from the loader's countdown on; stage 2 hands the
 button state over in HWINFO[22]), the fork of Kickstart 3.1's Early Startup Control (cart/bootmenu/,
-built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its own pages are unchanged; added: Hardware Options (Chip Set OCS/ECS/AGA/CD32/SAGA (cartridge.md "Chip set CD32", "Chip set SAGA"), Agnus PAL/NTSC ("NTSC chip set"), Memory: the
+built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its own pages are unchanged; added: Hardware Options (Chip Set OCS/ECS/AGA/CD32/SAGA (cartridge.md "Chip set CD32", "Chip set SAGA"), Agnus PAL/NTSC ("NTSC chip set"), CD Audio: a disc's music by Mac Sound or by the CD-ROM Drive (cartridge.md "Chip set CD32"), Memory: the
 setting in effect and Memory Options..., Floppy Options..., Hard Disk Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Automatic (By Render Time), Every Frame or Every Second Frame: how
 often the Amiga display is drawn onto the Mac screen, HWINFO[14], the cartridge's render divisor ("Display Updates Automatic"); the program's
 frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default or one of the Mac
