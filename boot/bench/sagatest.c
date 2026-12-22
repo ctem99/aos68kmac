@@ -4,8 +4,10 @@
  * The picture: at x, y red x ^ y, green x + 2y, blue 3x + y; in the 8-bit format colour 3x + 5y, colour i being red i,
  * green 255 - i, blue i with its nibbles swapped (written through $DFF388).
  * With ID on the command line the board number, and a chunky plane for half a second. With SAVE, with AmigaOS off (IPL 0,
- * INTENA clear, an own vector in page 0: cart/vbr.c vbr_virtual) phase 1, and after the button another picture, palette and mode
- * (a save state is taken before and loaded after). Built by "make sagatest", position independent, one hunk. */
+ * INTENA clear, VBR 0 as under WHDLoad: run as C:WHDLoad, cart/vbr.c vbr_whd_enter) phase 1, and after the button another picture, palette and mode
+ * (a save state is taken before and loaded after). With RENDER the time of the cartridge's render for phase 1's picture: VIA clocks
+ * a render over 50 frames, unchanged and with all its pages written each frame (cart/diag.h D_RND_CLK, D_RENDERS). Built by "make sagatest", position independent, one hunk. */
+#include "../cart/diag.h"
 typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
@@ -143,22 +145,53 @@ static void phases(struct wk *w)
 	button();
 	CUST(0x1F4) = 0;
 }
-__asm__("	.globl	int3\nint3:	move.w	#0x0070, 0xDFF09C\n	rte\n");
-extern void int3(void);
+static volatile u32 *cell(u32 id)                        /* a cell of the diagnostic table, 0 when it is not there */
+{
+	const struct dx_tab *t = (const struct dx_tab *)RTGINFO[DX_SLOT];
+	u32 p, i;
+	if (!t || t->magic != DX_MAGIC) return 0;
+	for (p = 0; p < t->nparts && p < 8; p++)
+		for (i = 0; i < t->part[p].n; i++)
+			if (t->part[p].ent[i].id == id) return (volatile u32 *)t->part[p].ent[i].addr;
+	return 0;
+}
+static void render(struct wk *w)
+{
+	volatile u32 *const clk = cell(D_RND_CLK), *const cnt = cell(D_RENDERS);
+	u32 k, i, a, c0, n0;
+	if (!clk || !cnt) { out(w, "render", 0, 0); return; }
+	palette(0);
+	draw(w->buf, &ph[0], 0, 256, 0);
+	(void)show(w->buf, &ph[0]);
+	for (k = 0; k < 2; k++) {
+		frames(5);
+		c0 = *clk; n0 = *cnt;
+		for (i = 0; i < 50; i++) {
+			if (k) for (a = 0; a < 320 * 256; a += 1024) ((volatile u8 *)w->buf)[a] = (u8)i;
+			frames(1);
+		}
+		n0 = *cnt - n0;
+		out(w, k ? "written" : "unchanged", n0 ? (*clk - c0) / n0 : 0, -1);
+	}
+	CUST(0x1F4) = 0;
+}
 static void save(void *arg)
 {
 	struct wk *w = arg;
 	const u16 e = CUST(0x01C);
-	const u32 l3 = *(volatile u32 *)0x6C;
+	u32 vbr;
 	u16 sr;
 	__asm__ volatile("move.w %%sr, %0\n\tori.w #0x0700, %%sr" : "=d"(sr) :: "memory", "cc");
 	CUST(0x09A) = 0x7FFF;
-	*(volatile u32 *)0x6C = (u32)int3;
+	__asm__ volatile("movec %%vbr, %0" : "=d"(vbr));
+	__asm__ volatile("movec %0, %%vbr" :: "d"(0));    /* the takeover, seen by the next tick (cart/vecs.c vecs_service1) */
 	w->mode = 1;
 	palette(0);
 	draw(w->buf, &ph[0], 0, 256, 0);
-	out(w, "save", 1, (int)show(w->buf, &ph[0]));
+	(void)show(w->buf, &ph[0]);
 	__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
+	frames(5);
+	out(w, "save", 1, BACK(0x1F4) == ph[0].mode);
 	button();
 	palette(0xFF);
 	draw(w->buf, &ph[0], 0, 256, 0x33);
@@ -167,10 +200,7 @@ static void save(void *arg)
 	button();
 	CUST(0x1F4) = 0;
 	__asm__ volatile("ori.w #0x0700, %%sr" ::: "memory");
-	*(volatile u32 *)0x6C = l3;
-	__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
-	frames(2);                              /* the cartridge finds the system's vector again */
-	__asm__ volatile("ori.w #0x0700, %%sr" ::: "memory");
+	__asm__ volatile("movec %0, %%vbr" :: "d"(vbr));
 	CUST(0x09A) = (u16)(0x8000 | e);
 	w->mode = 0;
 	__asm__ volatile("move.w %0, %%sr" :: "d"(sr) : "memory", "cc");
@@ -199,6 +229,7 @@ int smain(const char *args, u32 len)
 		CUST(0x1F4) = 0;
 		out(w, "id", CUST(0x3FC), -1);
 	} else if (a0 == 's') super(save, w);
+	else if (a0 == 'r') render(w);
 	else {
 		out(w, "id", CUST(0x3FC), CUST(0x3FC) >> 8 == 5);
 		phases(w);

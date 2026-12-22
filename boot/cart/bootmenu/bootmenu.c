@@ -2008,7 +2008,7 @@ char  sum[AUTO_TEXT];
     ourGad[0] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
                                       GTMX_Labels,     chipAuto,
                                       GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    3,
+                                      GTMX_Spacing,    2,
                                       GTMX_Active,     cact,
                                       TAG_DONE);
 

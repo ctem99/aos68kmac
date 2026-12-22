@@ -4494,7 +4494,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (sg_p && (r = sg_p->render(rlim = ovl_on ? fbh - OVL_H : fbh))) {
 			ovl_dirty |= (r >> 1) & 1;
 			if (ovl_on) ovl_draw(r >> 8, 0);
-			rtg_was = 2;
+			renders++; rtg_was = 2;
 		} else if (RTGINFO[6]) { r = rtg_was != 1; ovl_rtg(rtg_shadow((int)r), (int)r); r = rtg_was = 1; }
 		if (r) { rec_ok = 0; render_line = 0; return; }
 		if (rtg_was) { rtg_was = 0; last_sig = 0; lastbg = 0xffffffff; clut_valid = 0; }   /* new signature -> full redraw */

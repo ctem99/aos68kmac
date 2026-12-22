@@ -701,7 +701,7 @@ def t_menu(args, d):
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
         time.sleep(1)
         check(q.click(388, 140, shot), 'Not clicked: Picasso96 Disabled')
-        check(q.click(38, 172, shot), 'Not clicked: Chip Set CD32')
+        check(q.click(38, 165, shot), 'Not clicked: Chip Set CD32')
         check(q.wait_log(r'\[bootmenu\] CD32 NVRAM: kept in its file\n', 10), 'Not found: the file CD32 NVRAM of the boot disk')
         # Display Updates (a cycle gadget): Automatic (Every Frame) -> Every Frame -> Every Second Frame
         check(q.click(195, 244, shot), 'Not clicked: Display Updates')
@@ -749,7 +749,7 @@ def t_menu(args, d):
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options... (no NVRAM file)')
         time.sleep(1)
-        check(q.click(38, 172, shot), 'Not clicked: Chip Set CD32 (no NVRAM file)')
+        check(q.click(38, 165, shot), 'Not clicked: Chip Set CD32 (no NVRAM file)')
         check(q.wait_log(r'\[bootmenu\] CD32 NVRAM: no file on the boot disk\n', 10), 'Not said: no file CD32 NVRAM on the boot disk')
         time.sleep(1)
         q.screendump(os.path.join(d, 'nonvram.ppm'))
@@ -1141,7 +1141,7 @@ def t_profiles(args, d):
         time.sleep(1)
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
         time.sleep(1)
-        check(q.click(38, 193, shot), 'Not clicked: Chip Set SAGA')
+        check(q.click(38, 184, shot), 'Not clicked: Chip Set SAGA')
         for i in range(2):                      # Display Updates: Every Frame, then Every Second Frame
             check(q.click(195, 244, shot), 'Not clicked: Display Updates')
             time.sleep(0.5)
@@ -6387,12 +6387,13 @@ def t_saga(args, d):
     as large, as it is and every second pixel, with a modulo and from the last row up, rows and a colour changed while it is
     shown, each picture equal to the one computed here; a format not taken shows none, and the desktop is back at the end. A save state
     taken in sagatest SAVE (as C:WHDLoad) brings back picture, palette and mode. With the chip set AGA: no board number, no
-    picture, no module read; a program with the record Chip Set=SAGA has that chip set during its takeover"""
+    picture, no module read; a program with the record Chip Set=SAGA has that chip set during its takeover. The time of a render of
+    a 320x256 picture shown twice as large on 8 bits, all of it written: under half a 50 Hz frame (qemu -icount)"""
     img, rec, shot = os.path.join(d, 'boot.hda'), os.path.join(d, 'Records'), os.path.join(d, 'p.ppm')
     clone(boot_img(), img)
     with open(rec, 'w') as f: f.write('vbrtest Chip Set=SAGA\n')
 
-    def start(name, saga, lines, depth=8):
+    def start(name, saga, lines, depth=8, extra=()):
         words = dict(CFG_AUTO)
         words[48] = AUTO_ALL & ~1 & ~8                  # autocfg.h AUTO_CHIPSET, AUTO_DISPLAY
         words[11] = 640 << 20 | 480 << 8 | (32 if depth == 24 else depth)
@@ -6401,7 +6402,7 @@ def t_saga(args, d):
         hdf = prep_hdf(args, d, [(os.path.join(OUT, 'sagatest'), 'c/' + n) for n in ('sagatest', 'WHDLoad')]
                        + [(os.path.join(OUT, 'vbrtest'), 'c/vbrtest'), (rec, 'prefs/env-archive/Records')], lines)
         sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
-        return Q.Qemu(name, d, ['-g', '640x480x%d' % depth] + scsi(0, img, snapshot=False) + scsi(1, hdf))
+        return Q.Qemu(name, d, ['-g', '640x480x%d' % depth] + scsi(0, img, snapshot=False) + scsi(1, hdf) + list(extra))
 
     def line(q, rx, secs=60, at=0):
         m = q.wait_log(r'\[sagatest\] ' + rx, secs, start=at)
@@ -6473,7 +6474,12 @@ def t_saga(args, d):
         m = line(q, r'id (\w{8})', at=c.end())
         check(m.group(1) != '00000501' and '[saga]' not in q.log(), 'Not absent again: SAGA after the program with a record')
         no_bad(q)
-    return '8 planes, rows and a colour changed, on 8 and 24 bits as computed; back after a save state; only for its record with the chip set AGA'
+    with start('saga-render', True, ['sagatest RENDER'], extra=['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []) as q:
+        us = [int(line(q, k + r' (\w{8})', 900).group(1), 16) * 1000000 // 783360 for k in ('unchanged', 'written')]
+        check(0 < us[0] < us[1] < 10000, 'Not within half a frame: a render of 320x256 in %d us, unchanged %d us' % (us[1], us[0]))
+        no_bad(q)
+    return ('8 planes, rows and a colour changed, on 8 and 24 bits as computed; back after a save state; only for its record with the '
+            'chip set AGA; 320x256 twice as large: %d us a render, unchanged %d us' % (us[1], us[0]))
 
 
 def t_akiko(args, d):
