@@ -96,6 +96,7 @@ static u8  tmp[1024] __attribute__((aligned(4)));
 #define NV_BYTES 1024
 #define NV_MAGIC 0x414B4E56             /* 'AKNV' */
 static u8  nv[NV_BYTES] __attribute__((aligned(4)));
+static u8  nv_ch[NV_BYTES / 8];          /* the bytes written before the file was read: kept when it is */
 static u8  nv_dirty, nv_state;          /* nv_state: 0 not looked for, 1 kept, 2 no file */
 static u32 nv_wait, nv_try;
 
@@ -161,6 +162,7 @@ static int i2c(int clock, int v)
 			else { s.est = E_WORD; s.ea = (u16)(((s.dev >> 1) & 3) << 8); }
 		} else if (s.est == E_WORD) { s.est = E_DATA; s.ea = (u16)((s.ea & 0x300) | s.buf); }
 		else if (!(s.dev & 1)) {
+			if (!nv_state) nv_ch[s.ea >> 3] |= (u8)(1 << (s.ea & 7));
 			if (nv[s.ea] != s.buf) { nv[s.ea] = s.buf; nv_dirty = 1; nv_wait = 0; }
 			s.ea = (u16)((s.ea & ~15) | ((s.ea + 1) & 15));    /* within the page of 16 bytes */
 		}
@@ -186,14 +188,18 @@ static void nv_file(u32 clk)
 	nv_wait = 0;
 	h = c->fdf_state(AK_NVNAME, loc);
 	if (h && fdf_be(h, 0) == NV_MAGIC && fdf_be(h, 1) == 1 && fdf_be(h, 2) == NV_BYTES && loc[1] >= 1 + NV_BYTES / 512) {
-		if (nv_dirty) {
+		if (nv_state) {
 			int e = c->scsi_raw(c->fdf_parts->hfs_id, 1, loc[0] + 1, NV_BYTES / 512, nv, 0);
 			if (e == -1) return;
 			if (e) { nv_state = 2; SAY("[akiko] NVRAM file not written: not kept\n"); return; }
 			nv_dirty = 0;
 		} else {
 			if (c->scsi_raw(c->fdf_parts->hfs_id, 0, loc[0] + 1, NV_BYTES / 512, tmp, 0)) return;
-			for (i = 0; i < NV_BYTES; i++) nv[i] = tmp[i];
+			nv_dirty = 0;
+			for (i = 0; i < NV_BYTES; i++) {
+				if (!(nv_ch[i >> 3] & 1 << (i & 7))) nv[i] = tmp[i];
+				else if (nv[i] != tmp[i]) nv_dirty = 1;
+			}
 			SAY("[akiko] NVRAM read from its file\n");
 		}
 		nv_state = 1;

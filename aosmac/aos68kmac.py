@@ -1795,8 +1795,11 @@ class Window:
         if self.on_drive(): what = disk.identifier
         else: what, disk = out, None
         if out and os.path.exists(out) and not self.ask.confirm(self.root, TEXT['build'], TEXT['ask.replace'] % out, TEXT['replace']): return
+        beside = media.existing(self.sizes.plan.media, out) if out and self.page.get() != 'cd' and self.sizes.plan.media else []       # the floppy disk and the CD
+        for x in beside:
+            if not self.ask.confirm(self.root, TEXT['build'], TEXT['ask.replace'] % x, TEXT['replace']): return
         self.save()
-        command = self.command(out)
+        command = self.command(out) + (['--replace-media'] if beside else [])
         self.built = self.page.get(), out, mb, disk, what
         self.built_media = self.sizes.plan.media
         self.launch(command, self)

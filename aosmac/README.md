@@ -81,7 +81,7 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
   Hard Drive: one from the list ("Hard drives" below); its size is used in place of the size set.
 - Build: ghosted while something is not given or not accepted, with the reason beside it. The size of the image and the free space are shown there before the
   build. The output of the tool is shown; Stop ends the build. The image is given its name when it is complete: a failed or ended build leaves
-  the drawer unchanged. An existing file is replaced after a requester.
+  the drawer unchanged. An existing file is replaced after a requester, one for each: the image, the floppy disk and the CD beside it.
 - Show File opens the image's drawer. Start in QEMU, with the Mac ROM and the QEMU program given, starts the image and saves the command as a script
   beside it; an installer CD gets an empty hard drive image of the size set, made beside it at the first start.
 
@@ -180,7 +180,8 @@ the test volume, the Picasso96 drawer), compared with the test's own image and t
   disk as SCSI ID 1 (`HD10_512.hda`, in DF0: when the Mac starts) and the CD as SCSI ID 3 (`CD3 <volume>.iso`); all floppy disks lie on the
   partition Floppies with an icon each that puts it into DF0:, and Eject. A CD with the files of a boot floppy disk gets one made from them
   (boot/docs/floppy.md "A system's installer from its floppy or CD images"). With `--hdf` they start beside its system; without it the partitions are
-  empty for an installer.
+  empty for an installer. A file that exists beside the image under one of these names is not replaced, and the build is refused; with
+  `--replace-media` it is. The SCSI ID of the hard drive's own name is another one than theirs.
 
 ## What is read from a volume
 

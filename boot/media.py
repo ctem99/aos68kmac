@@ -112,6 +112,7 @@ class Sectors:
             d = self.f.read(n - len(out) if self.size == SECTOR else SECTOR)
             if not d: break
             out += d
+            if len(d) % SECTOR: break            # the image ends inside a sector
             at += len(d) // SECTOR
         return out[:n]
 
@@ -186,7 +187,7 @@ class CD:
 
     def _ridge(self, d, text):
         """the name (NM) and the Amiga's protection bits (AS) of a directory record's system use fields"""
-        name, bits, more = b'', None, [d]
+        name, bits, more, seen = b'', None, [d], set()
         while more:
             d = more.pop(0)
             while len(d) >= 4 and d[2] >= 4:
@@ -195,12 +196,15 @@ class CD:
                 elif f[:2] == b'AS' and f[4] & 1: bits = struct.unpack_from('>I', f, 5)[0]
                 elif f[:2] == b'CE':
                     at, off, n = (struct.unpack_from('>I', f, k)[0] for k in (8, 16, 24))
-                    more.append(self.sectors.read(at, off + n)[off:])
+                    if (at, off) not in seen and len(seen) < 64: more.append(self.sectors.read(at, off + n)[off:])       # one that leads back to itself ends
+                    seen.add((at, off))
         return name.decode('latin-1') or text, bits
 
     def read(self, path):
         e = self.files[path.lower()]
-        return self.sectors.read(e.at, e.size)
+        d = self.sectors.read(e.at, e.size)
+        if len(d) < e.size: raise Refused('Not read: %s on %s (the image ends inside the file)' % (e.path, self.path))
+        return d
 
     def _find_tree(self):
         for f in sorted(self.files):
@@ -405,8 +409,24 @@ def placed(media, image):
     return out
 
 
-def place(media, image, handler):
+def existing(media, image):
+    """the files that place would replace"""
+    p = placed(media, image)
+    return [x for x in (p.floppy, None if media.cd and media.cd.plain else p.cd) if x and os.path.lexists(x)]
+
+
+def free(media, image, replace=False):
+    """refuses an image whose files beside it exist, unless they are to be replaced, or whose name has the SCSI ID of one of them"""
+    p, own = placed(media, image), re.match(r'HD(\d)', os.path.basename(image), re.I)
+    for x, i, what in ((p.floppy, FLOPPY_ID, 'floppy disk'), (p.cd, CD_ID, 'CD')):
+        if x and own and int(own.group(1)) == i: raise Refused('Not accepted: --media with %s (SCSI ID %d is that of the %s)' % (image, i, what))
+    there = [] if replace else existing(media, image)
+    if there: raise Refused('Not written: %s (the file exists; --replace-media replaces it)' % ', '.join(there))
+
+
+def place(media, image, handler, replace=False):
     """writes what the images given need beside the hard drive image: the disk for DF0:, the CD's data track when its sectors are raw. Returns the Placed"""
+    free(media, image, replace)
     out = Placed()
     floppy, cd = names(image, media.cd.name if media.cd else '')
     def make(path, write):

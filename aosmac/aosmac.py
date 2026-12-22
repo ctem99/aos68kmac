@@ -2,7 +2,7 @@
 r"""aosmac: a bootable disk image of AmigaOS for a 68040 Macintosh, built from the user's own files.
 
 usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
-                    [--kickstarts FILE...] [--media IMAGE...]
+                    [--kickstarts FILE...] [--media IMAGE... [--replace-media]]
                     [--mac-rom ROM [--qemu PROGRAM] [--script]] [--to IMAGE] [--format ENDING] [--scsi-id ID] [--mac q800]
                     [--parts DIR] [--make-parts]
        aosmac qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--floppy ADF] [--qemu PROGRAM] [--script] [--start]
@@ -27,7 +27,8 @@ usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--s
                written (../boot/media.py). The first floppy image starts from DF0:, the others are changed on the Mac from the volume Floppies.
                A CD with raw sectors (alone, or by its .cue or .ccd) is written out in sectors of 2048 bytes; one with the files of a boot floppy
                disk, or with a startup of its own, gets that disk made. Without --hdf the hard drive gets the empty partitions Workbench and Work.
-               The files are made beside the image; the command and the script of --mac-rom start them with it.
+               The files are made beside the image; the command and the script of --mac-rom start them with it. One that exists is replaced
+               with --replace-media only.
   --mac-rom    the Mac ROM of the model (its stored checksum, MODELS); with it the qemu command that runs the image is
                printed (aosmac/README.md "qemu": qemu 11.1.2 and the patch it needs). The image is built without it.
                --qemu: the qemu program in that command; --script: the command as a script beside the image (script_name).
@@ -356,6 +357,7 @@ def build(a):
     hosttool.not_an_input(out, [a.kickstart, a.hdf, a.p96, a.mac_rom] + a.kickstarts + a.media)
     given = media.Media(a.media)
     if given and formats.packed(out): raise Refused('Not accepted: --media with %s (the hard drive that images start with is not compressed)' % out)
+    media.free(given, out, a.replace_media)
     for o, v in (('--p96', a.p96), ('--kickstarts', a.kickstarts), ('--workbench', a.workbench and not given)):
         if v and not a.hdf: raise Refused('Not accepted: %s (without --hdf the hard drive has no Workbench partition)' % o)
     ks, ks_what = kickstart(a.kickstart)
@@ -446,7 +448,7 @@ def build(a):
             print('Image: compressed (%s)' % formats.packed(out), flush=True)
             formats.pack(tmp, os.path.join(beside, 'packed'), out)
             tmp = os.path.join(beside, 'packed')
-        placed = media.place(given, out, os.path.join(pd, 'macfs'))
+        placed = media.place(given, out, os.path.join(pd, 'macfs'), a.replace_media)
         os.replace(tmp, out)
     except amivol.VolError as e:
         raise Refused(str(e))
@@ -497,6 +499,7 @@ def main(argv=None):
     b.add_argument('--media', nargs='+', default=[], metavar='IMAGE', help='floppy images and one CD image that start on the Mac as they are, with empty partitions (or beside --hdf); .cue and .ccd are taken')
     b.add_argument('--mac-rom', help='the Mac ROM: prints the qemu command that runs the image')
     b.add_argument('--qemu', help='the qemu program in that command (default: %s)' % QEMU)
+    b.add_argument('--replace-media', action='store_true', help='with --media: replaces the floppy disk and the CD that exist beside the image')
     b.add_argument('--script', action='store_true', help='with --mac-rom: writes the command as a script beside the image')
     b.add_argument('--to', help='the image file, or a drawer for %s (default: %s here); .gz, .zip, .xz: compressed' % (DEFAULT_NAME, DEFAULT_NAME))
     b.add_argument('--format', choices=formats.ENDINGS, default='.hda', help="the ending of the image's name in a drawer (default %(default)s)")

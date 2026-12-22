@@ -36,13 +36,13 @@ bad=$(git rev-list --objects bugs | git cat-file --batch-check='%(objecttype) %(
 if [ -n "$bad" ]; then echo "ROM image in the history, not published:"; echo "$bad"; exit 1; fi
 
 # Check: no file of the filtered tree refers to one that stays out: by its path or name, by the name of a document of analysis/ alone (the tree
-# has none of that name), or by a mark that only those documents explain ([PIT], LR-<n>). Not looked at: .gitignore and this script, which name
+# has none of that name), or by a mark that only those documents explain ([PIT], LR-<n>, PLAN step <n>). Not looked at: .gitignore and this script, which name
 # what stays out, and two qemu patches, which are pinned by their sha256.
 kept='(CLAUDE|NEXT|PLAN|FURTHER|LATER|LANGUAGE)\.md|\.claude/|(analysis|logs)/'
 docs=$(git -C "$root" ls-tree -r --name-only bugs -- analysis | sed -n 's|.*/\([^/]*\.md\)$|\1|p' | sort -u |
     grep -vxF -f <(git ls-tree -r --name-only bugs | sed 's|.*/||') | sed 's/\./\\./g' | paste -sd '|' - || true)
 rc=0
-refs=$(git grep -nE "(^|[^A-Za-z0-9_-])($kept${docs:+|$docs})|['\"](analysis|logs)['\"]|\[(PIT|GAP|NMIKEY)\]|(^|[^A-Za-z0-9_-])LR-[0-9]" bugs -- . \
+refs=$(git grep -nE "(^|[^A-Za-z0-9_-])($kept${docs:+|$docs})|['\"](analysis|logs)['\"]|\[(PIT|GAP|NMIKEY)\]|(^|[^A-Za-z0-9_-])(LR-[0-9]|PLAN (step )?P?[0-9])" bugs -- . \
     ':!.gitignore' ':!tools/publish.sh' ':!boot/tests/qemu-esp-pdma-stall.patch' ':!boot/tests/qemu-m68k-tlb-modified.patch') || rc=$?
 if [ $rc -gt 1 ]; then echo "references to files that stay out: not checked (git grep: exit $rc)"; exit 1; fi
 if [ -n "$refs" ]; then echo "Refers to a file that stays out, not published:"; echo "$refs" | sed 's/^bugs://' | cut -c1-220; exit 1; fi

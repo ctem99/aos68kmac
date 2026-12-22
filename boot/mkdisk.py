@@ -21,7 +21,8 @@ usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
   --start       the number of the boot partition; it becomes the first one of the drive. Default: the first volume with a startup
   --size        the MB of the hard drive in the image file (32 to 65536)
   --media       floppy images and one CD image, of a system's own installer or any other (media.py): the drive gets the partition Floppies at its end, and
-                the files that start them are made beside the image file. Without partitions given: the empty partitions Workbench and Work for the installer
+                the files that start them are made beside the image file. Without partitions given: the empty partitions Workbench and Work for the installer.
+                One of these files that exists is replaced with --replace-media only
   --disk        the hard drive (disk5) instead of an image file: its size is the drive's. --identifier: hostdrives.py; blockcopy.py --list shows it.
                 It is written block by block, read back and compared as blockcopy.py does, whose exit status 3 says that it is incomplete
   --ks          the Kickstart ROM image that the drive starts from (kickstarts.py base); without it the AROS ROM
@@ -427,9 +428,9 @@ def filled(plan, order, spare, work, parts=BUILD):
     return out
 
 
-def build(plan, spare, out, ks=None, parts=BUILD, disk=None, files=()):
+def build(plan, spare, out, ks=None, parts=BUILD, disk=None, files=(), replace=False):
     """the drive of the plan as the image file out (compressed when its name says so), or on the attached hard drive disk (hostdrives.Drive), whose identifier the user has given;
-    files: those that are read. Returns the media.Placed of the floppy and CD images, made beside out"""
+    files: those that are read; replace: the files beside out that exist. Returns the media.Placed of the floppy and CD images, made beside out"""
     if plan.problem(): raise Refused(plan.problem())
     order, work, beside = plan.order(), tempfile.mkdtemp(prefix='mkdisk-'), None
     try:
@@ -450,7 +451,7 @@ def build(plan, spare, out, ks=None, parts=BUILD, disk=None, files=()):
             print('Image: compressed (%s)' % formats.packed(out), flush=True)
             formats.pack(tmp, os.path.join(beside, 'packed'), out)
             tmp = os.path.join(beside, 'packed')
-        placed = media.place(plan.media, out, os.path.join(parts, 'macfs'))
+        placed = media.place(plan.media, out, os.path.join(parts, 'macfs'), replace)
         os.replace(tmp, out)
         return placed
     except amivol.VolError as e: raise Refused(str(e))
@@ -540,6 +541,7 @@ def command():
     ap.add_argument('--archives', help='drawer of the archives: %s' % ', '.join(n for _, n in CD.ARCHIVES))
     ap.add_argument('--kickstarts', nargs='+', default=[], metavar='FILE', help='Kickstart files for DEVS:Kickstarts, an addition: ROM images, .RTB files, rom.key, drawers or LhA archives of them')
     ap.add_argument('--format', choices=formats.ENDINGS, default='.hda', help="the ending of the image's name in a drawer (default %(default)s)")
+    ap.add_argument('--replace-media', action='store_true', help='with --media: replaces the floppy disk and the CD that exist beside the image')
     ap.add_argument('--scsi-id', type=int, choices=A.SCSI_IDS, default=A.BOOT_ID, help="the SCSI ID in the image's name in a drawer (default %(default)s)")
     ap.add_argument('--build', default=BUILD, help='the compiled parts (default %(default)s)')
     ap.add_argument('--make-parts', action='store_true', help='make RELEASE=1 cdparts first, where the compiler is')
@@ -561,6 +563,7 @@ def command():
     else:
         out = A.target(a.to, a.scsi_id, a.format)
         hosttool.not_an_input(out, files)
+        media.free(taken, out, a.replace_media)
     rom, ks = kickstart(a.ks)
     p96 = CD.picasso96(a.p96) if a.p96 else None
     kicks = kickstarts.collect(a.kickstarts)
@@ -578,7 +581,7 @@ def command():
     if plan.problem(): raise Refused(plan.problem())
     hosttool.room(out or os.path.join(tempfile.gettempdir(), 'x'), needs(plan))
     for l in said(plan): print(l, flush=True)
-    placed = build(plan, spare, out, a.ks, a.build, disk, files)
+    placed = build(plan, spare, out, a.ks, a.build, disk, files, a.replace_media)
     if out:
         print('Image: %s, %d blocks (%d MB)' % (out, plan.drive * MB, plan.drive))
         if not plan.bare:
