@@ -2881,7 +2881,7 @@ static COLD void rnd_alloc(void)
 		puts_("[blitcheck] cross-check build: "); dec_(bc_size); puts_(" bytes for the copies at $"); hex(bc_buf, 8); puts_("\n");
 	}
 #endif
-	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP + CI_BIG * sizeof(struct cim) + 2 * sizeof(struct cslot), 0x0005);
+	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP + CI_BIG * sizeof(struct cim) + 2 * sizeof(struct cslot) + SPR_CQ, 0x0005);
 	if (m) { ci = (struct cim *)(m + EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP); ci_max = CI_BIG; }
 	t = exec_alloc(n + (m ? sizeof(struct xmt) : EV_OWN), 0x10001);
 	if (!t) {
@@ -2892,10 +2892,12 @@ static COLD void rnd_alloc(void)
 	puts_("[vecs] renderer's tables: "); dec_(n + (m ? sizeof(struct xmt) : EV_OWN)); puts_(" bytes at $"); hex(t, 8);
 	puts_(m ? ", moves in fast RAM\n" : ", the moves with them\n");
 	rtab = (struct rtab *)t; spr_sv = rtab->sv; spr_ent = rtab->ent; paula_mem(rtab->mq);
+	spr_cq = (u8 *)(rtab->ent + SPR_ENT - SPR_CQ0); spr_cqm = SPR_CQ0 * 4;
 	if (m) {
 		ev_buf = (struct cev *)m; ev_max = EV_BIG; m += EV_BIG * sizeof(struct cev); xm = (struct xmt *)(t + n);
 		/* the kept copper lists (Copper list reuse) behind the ci moves; the second one's moves and ci moves apart */
 		cl_s = (struct cslot *)(ci + CI_BIG);
+		spr_cq = (u8 *)(cl_s + 2); spr_cqm = SPR_CQ;     /* the lines kept for CLXDAT (sprite.c) */
 		cl_s[0].ev = ev_buf; cl_s[0].ci = ci; cl_s[0].ok = cl_s[1].ok = 0; cl_s[0].nr = cl_s[1].nr = 0; cl_n = 1;
 		t = exec_alloc(EV_BIG * sizeof(struct cev) + CI_BIG * sizeof(struct cim), 0x0005);
 		if (t) { cl_s[1].ev = (struct cev *)t; cl_s[1].ci = (struct cim *)(t + EV_BIG * sizeof(struct cev)); cl_n = 2; }
@@ -3596,7 +3598,6 @@ struct rsig {
 	u8 uact[2 * MAXLN];                         /* per field row: SA_* | SA_WR */
 	u32 tsig[MAXLN][8];                         /* the signatures before the moves */
 	u8 tok[MAXLN];
-	u32 pfk[MAXLN];                             /* CLXDAT bit 0: the key of the line's pixels when last looked at, bit 1 their match (0: unknown) */
 };
 static struct rsig *rsg;
 static u32 rnd_bk;                              /* the beam for the display setup's signature: the row and pixel mapping go by it */
@@ -3610,7 +3611,6 @@ static COLD void sig_alloc(void)
 #endif
 	rsg = (struct rsig *)exec_alloc(sizeof(struct rsig), 0x0001);      /* MEMF_PUBLIC: fast RAM first */
 	if (!rsg) puts_("[vecs] no memory for the row signatures: rolling band\n");
-	else { u32 i; for (i = 0; i < MAXLN; i++) rsg->pfk[i] = 0; }
 }
 /* The M-bit collector's regions (chip.c mb_take): a byte per page, a bit per user, in
  * exec memory (MEMF_PUBLIC | MEMF_CLEAR; the cartridge has no room for it): chip RAM with its mirrors below 2 MB (512
@@ -4137,22 +4137,6 @@ static __attribute__((noinline, optimize("Os"))) void pf_blank(u32 *raw32, int a
 	int k;
 	for (k = 0; k < e; k += 4) if (k < a || k >= b) raw32[k >> 2] = x32;
 }
-/* CLXDAT bit 0 for a shown line of vecs_render while CLXCON enables planes: 1 when the line is to be looked at
- * (its key in pf_pk); 0 when the last look at the same pixels holds (rsg pfk; spr_clx bit 0 set when they matched).
- * fresh: the line is drawn whole (its bytes may have changed). Out of vecs_render's line loop: its registers. */
-static u32 pf_pk;
-static __attribute__((noinline, optimize("Os"))) int pf_test(const u16 *r, const u32 *pt, int planes, u32 a, u32 b, u32 c, u32 y, int fresh)
-{
-	u32 cl2 = chip_aga ? r[0x10E >> 1] : 0, pk = sig_add(sig_add(sig_add(((u32)r[0x098 >> 1] << 16) | cl2, a), b), c), k;
-	int p;
-	for (p = 0; p < planes; p++) pk = sig_add(pk, pt[p] & chip_mask);
-	pf_pk = pk = (pk & ~3u) | 1;
-	if (!rsg || fresh) return 1;
-	k = rsg->pfk[y];
-	if ((k & ~2u) != pk) return 1;
-	if (k & 2) spr_clx |= 1;
-	return 0;
-}
 /* The indexes a line can show into xum (the frame CLUT): its playfield's (after BPLAM, or through dpf_map), the
  * sprites' two colour banks (BPLCON4 ESPRM, OSPRM; sprite.c) and colour 0 (the border, a closed window part) */
 static __attribute__((noinline, optimize("Os"))) void xm_used(u16 c0, u16 c2, u16 c3, u16 c4, int np)
@@ -4477,7 +4461,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u32 dlo[32], dhi[32], bgpx;
 	const u32 *lp;
 	struct lrec *lw;
-	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, mb, mq = 0, sc, pass, kd, recd = 0, scx, pfl, pfq, vw;
+	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, mb, mq = 0, sc, pass, kd, recd = 0, scx, b0, vw;
 	u32 cs = MREC->chip;
 	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1;
 	/* the line layout (worked out again after a copper write; lay 0), kept from line to line: lay 1
@@ -4720,7 +4704,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (pass = sc ? 0 : 1; pass < 2; pass++) {
 	lw = rsg && (!pass || full) ? rsg->lr[lr_cur] : 0;          /* the lines recorded: a reused frame, a full redraw */
 	if (lw) { recd = 1; for (y = 0; y < rnd_nl; y++) lw[y].f = 0; }
-	kd = 1; scx = lw || sc; pfl = pass; pfq = 0; nxe = 0; vw = 0;
+	kd = 1; scx = lw || sc; b0 = pass; nxe = 0; vw = 0;
 	for (y = 0; y < rnd_nl; y++) {
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
 		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
@@ -5005,24 +4989,18 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (st) { if (draw) st = 0; else draw = 1; }     /* the exposed strip alone (Scrolling) */
 		if (rowe > (int)rlim) rowe = (int)rlim;
 		out = draw && row >= 0 && rowe > row;
-		/* CLXDAT bit 0 (sprite.c spr_bplcol) from every shown line, also the lines not drawn: no plane enabled in
-		 * CLXCON, every pixel matches; else a line not drawn whose pixels were looked at before (pfk: their key and
-		 * whether they matched) adds what they gave, any other is looked at (pfq: whole, without drawing it when not
-		 * out), until one matches (pfl 0) */
-		if (pfl) {
-			u16 cl = r[0x098 >> 1], cl2 = chip_aga ? r[0x10E >> 1] : 0;
-			if (spr_clx & 1) pfl = 0;                      /* found: no more looking this frame */
-			else if (!(cl & 0x0FC0) && !(cl2 & 0xC0)) { spr_clx |= 1; pfl = 0; }
-			else if (pf_test(r, pt, planes, ((u32)bplcon0 << 16) | r[0x10C >> 1], ((u32)(u16)skip << 16) | (u16)skip2,
-			                 ((u32)(u16)w << 16) | ((u32)po << 2) | ((u32)shf << 1), y, out && !st)) { pfq = 1; st = 0; }
+		/* CLXDAT (sprite.c "Collisions on demand"): the collisions of every shown line, also of the lines not drawn. Bit 0
+		 * (b0: looked for): with no plane enabled in CLXCON every pixel matches */
+		if (b0) {
+			if (!(spr_clx & 1) && !(r[0x098 >> 1] & 0x0FC0) && !(chip_aga && (r[0x10E >> 1] & 0xC0))) spr_clx |= 1;
+			if (spr_clx & 1) b0 = 0;                       /* found: no more looking this frame */
 		}
 		if ((out && sp) || (!out && sm)) rnd_sprlines++;
 		if (band && out) { tb = t2_now(); kb = ticks_c; }
 		LLAP(RP_LSEL);
-		/* a line with sprites is gone through even when it is not redrawn: their collisions */
-		if (out || sm || pfq) {
+		if (out || sm || b0) {
 			int eshr = res == 2 && chip_ecs && !chip_aga;     /* ECS Denise super-hires (ecs_shres_line) */
-			int rr, half, nh = ys == 2 ? 2 : 1, pw, x0, en, need, nb, bpp = fbdepth == 8 ? 1 : fbdepth == 16 ? 2 : 4;
+			int rr, half, nh = ys == 2 ? 2 : 1, pw, x0, en, cxp, nb, bpp = fbdepth == 8 ? 1 : fbdepth == 16 ? 2 : 4;
 			/* the window's closed part [g0, g1): playfield colour 0, no sprite pixel (sprite.c spr_pixels) */
 			int g0 = hgf > 0 && (int)y != vstart ? hg0 : 0, g1 = hgf > 0 ? ((int)y == vstart ? hgf : hg1) : hc;
 			/* the shown pixels [jx, jx + jn) drawn, from the fetched pixels [pa, pb) after skip: the line, or the
@@ -5030,7 +5008,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			int jx = 0, jn = wd, pa = 0, pb = w;
 			u16 c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], c4 = r[0x10C >> 1], clx = r[0x098 >> 1], clx2 = r[0x10E >> 1];
 			u8 am;
-			if (out && !pfq && rsg) rsg->pfk[y] = 0;          /* drawn, not looked at: unknown */
 			dpf = (bplcon0 & 0x0C00) == 0x0400 && !eshr;  /* BPLCON0 DBLPF; without effect in ECS super-hires (WinUAE drawing.cpp setbplmode) */
 			am = chip_aga && !dpf ? (u8)(c4 >> 8) : 0;       /* BPLAM (not in dual playfield) */
 			u32 x32 = am * 0x01010101u;
@@ -5043,9 +5020,17 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * spr_arms "Sprite start always has 1 lores pixel delay") */
 			x0 = (hstart - 1) * 4 + cut * (4 >> res);
 			en = ((clx >> 6) & 63) | (chip_aga ? (clx2 & 0xC0) : 0);
-			/* gone through for the sprites' collisions alone, with no plane enabled: kept for the program's first read of
-			 * CLXDAT (sprite.c "Collisions on demand"); bit 0, every pixel matching, as below */
-			if (!out && !pfq && !en && spr_later(sm, w, g0, g1, x0, res, pw, clx, eshr)) { spr_clx |= 1; nh = 0; }
+			/* its collisions: from its pixels, made below (cxp), or kept for later with its planes */
+			cxp = en && (eshr ? sm != 0 : cl && clx_rd && nh == 1 && !bs && (skip2 == skip || planes < 2));
+			if (cxp) st = 0;                                 /* the whole line, not a strip */
+			else {
+				s32 d[2] = { 0, 0 };
+				int o = bs ? pad : po;
+				if (ys == 2 && shf) { d[0] = -((s32)(words * 2 + mod1) / 2); d[1] = -((s32)(words * 2 + mod2) / 2); }
+				if (sm || b0) spr_later(sm, w, g0, g1, x0, res, pw, (u32)clx << 16 | clx2, (dpf ? CX_DPF : 0) | (b0 ? CX_B0 : 0) | (eshr ? CX_ES : 0), 0, 0,
+				                        pt, d, planes, bs ? bs0 : 0, bs ? bs1 : w, skip - o, skip2 - o, words * 16);
+				if (!out) nh = 0;
+			}
 			/* OCS/ECS, single playfield, 5 or more planes, PF2P 5-7: a pixel with plane 5 set shows
 			 * colour 16 (WinUAE drawing.cpp decode_denise_specials, "SWIV" scoreboard) */
 			swiv = !chip_aga && !dpf && !ham && planes >= 5 && ((c2 >> 3) & 7) >= 5;
@@ -5080,10 +5065,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				const u8 *src, *Li = 0;
 				u32 *Lh = 0;
 				if (half && !out) break;
-				/* the playfield pixels: for the display, or for sprite/playfield collisions when CLXCON
-				 * enables planes (none enabled: every pixel matches) */
-				need = out || en;
-				if (need) {
+				/* the playfield pixels: for the display, or for collisions (cxp) */
+				{
 					int n8 = (skip - po + w + 7) >> 3, i0 = st ? (skip + pa) >> 5 : 0;      /* a strip: its longs only */
 					u32 *ro = raw32 + (po >> 2);
 					if (n8 > words * 2) n8 = words * 2;
@@ -5113,15 +5096,14 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					for (k = g0 < 0 ? 0 : g0; k < g1 && k < w; k++) raw[skip + k] = 0;     /* the window's closed part */
 				}
 				LLAP(RP_LPF);
+				if (cxp && !half) spr_later(sm, w, g0, g1, x0, res, pw, (u32)clx << 16 | clx2, (dpf ? CX_DPF : 0) | (eshr ? CX_ES : b0 ? CX_B0 : 0), raw + skip, am, 0, 0, 0, 0, 0, 0, 0, 0);
 				if (eshr) {
-					/* the sprites first: they clear playfield pixels, which then count as 0 in CLXDAT
-					 * bit 0; that bit sees the first pixel of each lores pixel (sprite.c spr_ecs_shres) */
-					if (sm) nsp = spr_ecs_shres(sm, need ? raw + skip : 0, w, g0, g1, x0, c2, clx, half == 0, T->spx, spc, MAXSP);
-					if (half == 0) { if (need) spr_bplcol(raw + skip, w, 0, clx, clx2, 4); else spr_clx |= 1; if (pfq && rsg) rsg->pfk[y] = pf_pk | (u32)(spr_clx & 1) << 1; }
+					/* the sprites first: they clear playfield pixels, which then count as 0 in CLXDAT bit 0 */
+					if (sm) nsp = spr_ecs_shres(sm, raw + skip, w, g0, g1, x0, c2, T->spx, spc, MAXSP);
+					if (cxp && !half) spr_bplcol(raw + skip, w, clx);
 				} else {
-					if (half == 0) { if (need) spr_bplcol(raw + skip + pa, pb - pa, am, clx, clx2, 1); else spr_clx |= 1; if (pfq && rsg) rsg->pfk[y] = pf_pk | (u32)(spr_clx & 1) << 1; }
-					if (sm) nsp = spr_pixels(sm, need ? raw + skip : 0, w, g0, g1, x0, res, pw, c2, c4, clx, clx2, dpf, need ? am : 0, half == 0, T->spx, spc, MAXSP);
-					if (bs && am && need) bs_edge(raw + skip, bs0, bs1, w, 0);
+					if (sm) nsp = spr_pixels(sm, raw + skip, w, g0, g1, x0, res, pw, c2, c4, dpf, am, T->spx, spc, MAXSP);
+					if (bs && am) bs_edge(raw + skip, bs0, bs1, w, 0);
 				}
 				LLAP(RP_LSP);
 				if (!out) break;
@@ -5190,7 +5172,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				}
 #undef M16_AT
 			}
-			pfq = 0;                                         /* set only in the test above (pfl) */
 			LLAP(RP_LPIX);
 		}
 		if (band && out) { rnd_bandclk += clk_since(tb, kb); rnd_bandrows += (u32)(rowe - row); }
@@ -5271,7 +5252,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		rows_now[i] = 0;
 	}
 	if (ovl_on) ovl_draw(bgpx, s_bg24);
-	CW(0x00E) = (u16)(spr_clx | 0x8000);             /* CLXDAT: this frame's collisions (sprite.c) */
+	if (clx_rd && spr_cqp) spr_late();               /* CLXDAT: a program that reads it, with planes enabled (sprite.c) */
+	CW(0x00E) = (u16)(spr_clx | 0x8000);
 	rnd_lap(RP_END);
 	(void)ys; (void)oy;
 }
