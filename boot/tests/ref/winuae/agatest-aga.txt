@@ -1,0 +1,17 @@
+# bench/agatest in WinUAE 6.1.0 by bench/winref.py: chipset=aga, PAL, 68020, 4 MB chip RAM, collision_level=full
+[agatest] phase 1 ready
+[agatest] phase 1 ready
+[agatest] phase 2 ready
+[agatest] phase 2 ready
+[agatest] phase 3 ready
+[agatest] phase 3 ready
+[agatest] phase 4 ready
+[agatest] phase 4 ready
+[agatest] phase 5 ready
+[agatest] phase 5 ready
+[agatest] phase 6 ready
+[agatest] phase 6 ready
+[agatest] phase 7 ready
+[agatest] phase 7 ready
+[agatest] phase 8 ready
+[agatest] phase 8 ready

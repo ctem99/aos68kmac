@@ -428,6 +428,17 @@ out/sprtest: bench/sprtest.c bench/mkhunk.py stage2.ld out/sprtest.cmd | out
 	$(PY) bench/mkhunk.py out/sprtest.bin $@
 .PHONY: sprtest
 
+# bench/uaecon: the console of the bench programs in WinUAE, for the references bench/winref.py records
+uaecon: out/uaecon
+out/uaecon: CF = -mpcrel -fomit-frame-pointer -fno-auto-inc-dec
+out/uaecon: bench/uaecon.c bench/mkhunk.py stage2.ld out/uaecon.cmd | out
+	$(CCMD) $(DEP) -c bench/uaecon.c -o out/uaecon.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/uaecon.elf out/uaecon.o
+	$(CHKBIN) out/uaecon.elf
+	$(OBJCOPY) -O binary out/uaecon.elf out/uaecon.bin
+	$(PY) bench/mkhunk.py out/uaecon.bin $@
+.PHONY: uaecon
+
 # bench/shrtest: super-hires test (ECS Denise colour registers, sprites, border, plane limits; AGA 8
 # planes and 35 ns sprites); expected pixels in bench/check_shrtest.py
 shrtest: out/shrtest

@@ -1,0 +1,9 @@
+# bench/sprtest in WinUAE 6.1.0 by bench/winref.py: chipset=ecs, PAL, 68020, 4 MB chip RAM, collision_level=full
+[sprtest] start
+[sprtest] phase 1 ready clxdat 91ff
+[sprtest] phase 1 clxcon 1082 clxdat 9000
+[sprtest] phase 2 ready clxdat 8001
+[sprtest] phase 3 ready clxdat 81ff
+[sprtest] phase 4 skipped (no AGA)
+[sprtest] phase 5 ready clxdat 8177
+[sprtest] done
