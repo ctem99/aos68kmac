@@ -2,7 +2,7 @@
 # Publish bugs to the public repo (github.com/ctem99/aosmac68k) as its main branch.
 #
 # The public history is bugs's history filtered by git filter-repo: without the working files
-# (PLAN.md, NEXT.md, LATER.md, LANGUAGE.md, .claude/, analysis/, logs/) and without bench/q800-*,
+# (PLAN.md, NEXT.md, LATER.md, LANGUAGE.md, CLAUDE.md, FURTHER.md, .claude/, analysis/, logs/) and without bench/q800-*,
 # whose first commit held a Kickstart image; the Makefile's old AMIGA_PART default under /Users/<name>/
 # becomes $(HOME)/ as it is now. boot/tests/ref/whdload_* (pictures of commercial games) stay out too (user, 2026-12-22);
 # the test whdload needs them made anew. filter-repo gives the same commits for the same input,
@@ -21,7 +21,7 @@ cd "$work"
 git remote remove origin
 printf '%s\n' 'literal:$(HOME)/==>$(HOME)/' > "$work.replace"
 git filter-repo --quiet --force --refs bugs --replace-text "$work.replace" --invert-paths \
-    --path PLAN.md --path NEXT.md --path LATER.md --path LANGUAGE.md \
+    --path PLAN.md --path NEXT.md --path LATER.md --path LANGUAGE.md --path CLAUDE.md --path FURTHER.md \
     --path .claude/ --path analysis/ --path logs/ --path-glob 'bench/q800-*' \
     --path-glob 'boot/tests/ref/whdload_*'
 git reflog expire --expire=now --all && git gc -q --prune=now

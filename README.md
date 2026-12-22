@@ -145,4 +145,3 @@ Requirements: m68k-elf-gcc and binutils; Python with amitools 0.10 (boot/README.
 | aosmac/ | the image tools and their build (aosmac/README.md) |
 | tools/ | host tools: ROM comparison, preparation of the test volume, publishing |
 | DESIGN.md | design decisions D1 to D6 with their reasons |
-| FURTHER.md | further steps |
