@@ -37,6 +37,7 @@
 #include "../vsprite.h"
 #include "diag.h"
 #include "../cd32/akiko.h"
+#include "../saga/saga.h"
 #define MREC ((const struct mm_rec *)MM_REC_ADDR)
 
 volatile u16 *cw = (volatile u16 *)0x00DFF000;
@@ -52,6 +53,9 @@ extern u8 cia_none_page[];                        /* link.ld: RAM behind $BFF000
  * is not loaded; ak_acc, its access fault entry (cart.S acc_fault), only while the chip set is presented, when its page
  * is invalid; otherwise the page is one with nothing behind it like its neighbours */
 struct ak_ops *ak;
+/* the SAGA module (saga/saga.c, docs/cartridge.md "Chip set SAGA"): sg its operations, 0 while it is not loaded, sg_p
+ * the same only while the chip set is presented */
+struct sg_ops *sg, *sg_p;
 int (*ak_acc)(u32 *, u32);
 volatile u32 *pte_ak;
 extern u32 *const ak_hook[3];                     /* cart.S acc_fault */
@@ -60,7 +64,8 @@ u16 intena = 0x4004, intreq, adkcon;              /* INTEN + SOFTINT: what exec 
 u16 dmacon = 0x0200;                              /* DMAEN: exec sets it before us (KS 40.063 and 40.068 A1200 $F80722 move.w #$8200,$96(a0)) */
 u32 blits_c, wfaults_c, cmfaults_c, bigblits_c;    /* bigblits_c: blits started by BLTSIZH (ECS/AGA) */
 
-/* Chip set presented to the OS: chip_set CS_OCS 0, CS_ECS 1, CS_AGA 2, CS_CD32 3 (AGA with Akiko, ak_set below). The build gives the default
+/* Chip set presented to the OS: chip_set CS_OCS 0, CS_ECS 1, CS_AGA 2, CS_CD32 3 (AGA with Akiko, ak above), CS_SAGA 4 (AGA
+ * with SAGA's chunky plane, sg above). The build gives the default
  * (make: AGA, -DCHIPSET_AGA; make ocs: OCS); the Early Startup Control's Hardware Options (HWINFO[17], bootcfg.h)
  * replaces it at run time through chip_select() in vecs_init, before graphics.library starts.
  * chip_aga: the AGA register semantics below and in the renderer (Lisa palette banks/LOCT, FMODE,
@@ -769,6 +774,7 @@ void custom_write(u32 off, u16 v)
 		if (off >= 0x140 && off < 0x180 && (off & 6) == 2) spr_arm &= (u8)~(1 << ((off - 0x140) >> 3));
 		if (off >= 0x140 && off < 0x180 && (off & 6) == 4) spr_arm |= (u8)(1 << ((off - 0x140) >> 3));
 		if (off < 0x200) CW(off) = v;
+		else if (sg_p) sg_p->wr(off, v);
 	}
 }
 
@@ -1510,6 +1516,8 @@ int trace_c(u32 frame)
 		snap[i] = v;
 	}
 	for (i = tr_lo; i < tr_hi; i++) if (replay[i]) custom_write(i * 2, snap[i]);
+	/* above the chips' cells only SAGA has registers */
+	if (sg_p && !tr_drop) for (i = ex_lo < 256 ? 256 : ex_lo; i < ex_hi; i++) sg_p->wr((u32)i * 2, CR(i * 2));
 	return 1;
 }
 

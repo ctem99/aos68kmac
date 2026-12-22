@@ -720,7 +720,7 @@ presented, one of its instructions is a branch to Akiko's test: cart.S ak_hook, 
 branch against the state before Akiko, chip set AGA: trapped writes and reads and the tick between 0.8 % faster and 0.1 % slower.
 
 - Module cd32/akiko.c (out/akiko.mod, index BMOD_AKIKO of the boot disk's module table; cart/bootmenu/bm_stub.c
-  ak_load), loaded by the drives module's start when the chip set of the boot is CD32, or at the start of a program whose
+  cs_load), loaded by the drives module's start when the chip set of the boot is CD32, or at the start of a program whose
   record names it (cart/vbr.c rs_ak), and kept from then on. Not loaded (an older boot disk): the console says so and
   the chip set is AGA. The cartridge calls it through struct ak_ops (cd32/akiko.h): an access, the end of a traced
   instruction, the chip set coming or going (chip_live), the VIA1 tick, its state for the save states (sav.c, entry $40).
@@ -759,6 +759,36 @@ branch against the state before Akiko, chip set AGA: trapped writes and reads an
   size, offset, value). Every build but the release one logs the controller's commands ("[akiko] command", each byte as two
   nibbles).
 - Test akiko (bench/akitest).
+
+### Chip set SAGA
+
+The fifth choice (Hardware Options, a program record's Chip Set): AGA's chips and the chunky plane of Apollo's SAGA, a
+picture of a byte or more a pixel from any RAM, fast RAM too, in front of the Amiga's. Only what a 68040 can serve: a program that
+uses the 68080's own instructions does not run. With another chip set its registers read and write as on AGA, and
+the module is not loaded.
+
+- Module saga/saga.c (out/saga.mod, index BMOD_SAGA), loaded and kept as Akiko's is (cart/bootmenu/bm_stub.c cs_load);
+  without it the chip set is AGA. The cartridge calls it through struct sg_ops (saga/saga.h): a write from $DFF200 on (chip.c
+  custom_write, and at the end of a traced instruction), a frame (vecs.c vecs_render), the chip set coming or going
+  (chip_live), its state for the save states (sav.c, entry $48).
+- Registers (Apollo's sagadoc and knowledge base, named in saga.c): BPLHMOD $DFF1E6, BPLHPT $DFF1EC and GFXMODE $DFF1F4, plain
+  cells read once a frame and read back at $DFE1xx, the page's alias; the colours through $DFF388; the board number at
+  $DFF3FC, $05 (V4 Standalone): programs take 1, 2 and 6 for a V2, whose GFXMODE has no resolution.
+- GFXMODE: the 21 resolutions of its table and the formats 1 to 5 (8 bits with a palette, R5G6B5, 1R5G5B5, R8G8B8,
+  A8R8G8B8). Another value shows no chunky plane. Not there: the YUV formats, GFXMODE's planar ones, picture in picture, the 16
+  audio channels. A program that finds the board number and plays through those channels is silent.
+- On the screen: in the middle, black around it. The resolutions SAGA doubles are doubled where they fit; a larger one
+  shows every second (third, ...) pixel and row. Up to an eighth of the rows is left out before that: 256 lines twice on 480.
+- A row goes into the video RAM as it is where the formats agree: 8 bits on an 8-bit screen whose CLUT the cartridge
+  loads (it then holds the program's palette), 1R5G5B5 on 16 bits, A8R8G8B8 on 24 and 32. Any other is converted, on 8 bits to
+  RGB332, below that to greys.
+- Drawn are the rows in pages written since the last frame, found by the M bits (chip.c mb_take, user MBU_SAGA), all
+  of them after a change of address, modulo or mode.
+- It covers an RTG screen that Picasso96 keeps in system RAM. An RTG screen in the video RAM itself stays in front, since the
+  picture would destroy it.
+- Test saga (bench/sagatest). qemu's Quadra 800 has no 16-bit screen, and the settings choose none below 8 bits: the rows for 16, 4
+  and 1 bits were compared once, with a module that wrote them into the 8-bit video RAM (2026-12-23), and are in no
+  test. Not yet run on a real Mac.
 
 ### Interrupt stack
 
