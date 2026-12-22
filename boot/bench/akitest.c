@@ -77,9 +77,11 @@ static void out(struct wk *w, const char *s, int ok, u32 n, const u32 *v)
 }
 static u32 rnd(struct wk *w) { u32 x = w->seed; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return w->seed = x; }
 /* PAL frames by the beam counter: 1/50 s */
-static void frames(u32 n)
+static void frames(u32 n)               /* by the line's fall to 0, seen whatever a tick takes; one certain line can be missed */
 {
-	while (n--) { while (CUST(0x006) >> 8 != 0x40) ; while (CUST(0x006) >> 8 == 0x40) ; }
+	u32 at = *(volatile u32 *)0xDFF004 >> 8 & 0x1FF, last = at, l;
+	for (; n; last = l) if ((l = *(volatile u32 *)0xDFF004 >> 8 & 0x1FF) < last) n--;
+	for (; l < at && l >= last; last = l) l = *(volatile u32 *)0xDFF004 >> 8 & 0x1FF;
 }
 
 /* CIA-B timer A one-shot, 716 counts of the E-clock (about 1 ms), awaited n times by its START bit; the scan lines gone
@@ -360,9 +362,9 @@ static void t_play(struct wk *w)
 	u32 v[4], i, l3 = *(volatile u32 *)0x6C, a = 0;
 	int r;
 	*(volatile u32 *)0x6C = (u32)int2;
-	__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
-	A32(8) = 0; A32(0x24) = 0x68000000;
+	A32(8) = 0; A32(0x24) = 0x68000000;             /* at IPL 7: page 0 becomes the vectors here, a save state can be taken */
 	A32(0x10) = w->data; A32(0x14) = w->misc;
+	__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
 	w->tx = A8(0x19); w->rx = A8(0x1A);
 	while ((r = packet(w, 10)) != 0 && r > 0) ;
 	A8(0x1F) = w->rx; w->given = 0;
