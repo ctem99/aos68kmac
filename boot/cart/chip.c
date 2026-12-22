@@ -1249,7 +1249,10 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			rdfaults_c++;
 			if (((fa - 4) & 0xFFF) < 4) beam_rd = 1;       /* VPOSR, VHPOSR: a beam poll (vecs.c beam_rd) */
 			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) vb_poll(frame);   /* INTREQR (vecs.c) */
-			if (spr_cqn && ((fa - 0x00B) & 0xFFF) < 5) spr_late();   /* CLXDAT: the lines kept for it (sprite.c) */
+			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines kept for it (sprite.c) */
+				clx_rd = 1;
+				if (spr_cqn) spr_late();
+			}
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
 			beam_live();
 			pte_put(pte_custom, PTE_CUS_WP, 0x00DFF000);

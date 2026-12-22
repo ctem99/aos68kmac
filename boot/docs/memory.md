@@ -360,6 +360,9 @@ The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take 
 (ramfree, rom image, 64 MB, 2026-12-19: 194,544 bytes below tests/ref/40.063/ram.txt against 100,024 before): struct rsig
 131,084 bytes against 40,660, and 4,096 for the lines' sprite signatures in struct rtab (cart/vecs.c MAXLN, 1024 lines,
 taken once at the start, so that a beam set later needs no allocation). tests/ref/40.063/ram.txt is as it was.
+The lines kept for CLXDAT (cartridge.md "Collisions on demand") take 20,768 bytes more (ramfree, rom image, 64 MB,
+2026-12-23: 62,026,688 against 62,047,456): 24,576 behind the copper's moves and 1,312 in struct rtab, 4,096 fewer in
+struct rsig.
 DMA above 4 MB (test dmahigh, every run of the suite: -append chipram=8 on the -kernel bench): bench/dmahigh takes 64
 KB chip blocks until one starts at $400000 or above ($402608, after 64 blocks), blits there (a plain copy, a D-only
 fill, an A-shifted A-B-C blit) and reads every D word back as its model, the pointer cells at their end addresses
