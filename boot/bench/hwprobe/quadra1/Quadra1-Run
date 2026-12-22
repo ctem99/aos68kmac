@@ -1,0 +1,50 @@
+; Quadra1-Run: one line per measurement: name, then the HWProbe command (S:Quadra1-Step runs it once and keeps
+; S:Probe/Progress.txt). Started by S:Quadra1.
+; Order: the ADB count of the use before the start first (CART_adb); the speed parts while nothing has touched the
+; machine, each a report of its own, so that a hang loses one part; the chips, the caches and the SCSI bus, each of
+; which puts back what it found; then the write forms a 68040 may not survive (FORCE); last the reads on VBR 0, which
+; leave the Amiga vector table at page 0 until the next restart; then the counters and the log of the whole run.
+; Of SPEED's parts MACMODE is left out: without the monitor driver MacChipset it measures nothing.
+FailAt 30
+IF NOT EXISTS S:Probe
+  C:MakeDir S:Probe
+ENDIF
+; after a hang the volume may still be validated: write only when it takes a file
+LAB volume
+Echo >S:Probe/Writable "yes"
+IF WARN
+  Echo "The volume is not ready to be written yet; next try in 10 seconds."
+  C:Wait 10
+  SKIP volume BACK
+ENDIF
+Echo >>S:Probe/Progress.txt "run " NOLINE
+C:Date >>S:Probe/Progress.txt
+C:Type >>S:Probe/Progress.txt S:Quadra1-Build
+Echo "Please leave the mouse and the keyboard alone until *"All done*"."
+C:Execute S:Quadra1-Step CART_adb CART
+C:Execute S:Quadra1-Step Speed_tick SPEED TICK
+C:Execute S:Quadra1-Step Speed_workbench SPEED WRITES WORKBENCH ICON=$Quadra1Icon
+C:Execute S:Quadra1-Step Speed_blitter SPEED BLITTER
+C:Execute S:Quadra1-Step Speed_cpu SPEED CPU
+C:Execute S:Quadra1-Step Speed_render SPEED RENDER
+C:Execute S:Quadra1-Step Speed_maccard SPEED MACCARD
+C:Execute S:Quadra1-Step Speed_scsi SPEED SCSI UNIT=0
+C:Execute S:Quadra1-Step Speed_paula SPEED PAULA
+C:Execute S:Quadra1-Step Speed_forms SPEED FORMS
+C:Execute S:Quadra1-Step Extension CART
+C:Execute S:Quadra1-Step DAFB_default DAFB
+C:Execute S:Quadra1-Step FPU FPU
+C:Execute S:Quadra1-Step Coherency COHERENCY
+C:Execute S:Quadra1-Step PDMA PDMA WRITE SIZE=8192
+C:Execute S:Quadra1-Step PDMA_CD PDMA UNIT=3
+C:Execute S:Quadra1-Step PDMA_CD5 PDMA UNIT=5
+C:Execute S:Quadra1-Step EASC EASC
+C:Execute S:Quadra1-Step Forms SPEED FORMS FORCE
+C:Execute S:Quadra1-Step Speed_vbr0 SPEED VBR0
+C:Execute S:Quadra1-Step Extension_end CART
+C:Execute S:Quadra1-Step RAMLog RAMLOG
+Echo >>S:Probe/Progress.txt "all done " NOLINE
+C:Date >>S:Probe/Progress.txt
+C:Wait 5
+C:HWProbe >NIL: ECHO [quadra1] all done
+Echo "All done. Switch the Mac off and on, then go on with the sheet."

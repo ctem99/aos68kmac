@@ -1,0 +1,12 @@
+.KEY ICON/K
+.BRA {
+.KET }
+.DEF ICON "52,72"
+; Quadra1: the measurements of the test card that need nobody (quadra1.py, sheet.md).
+; Execute S:Quadra1 [ICON=x,y]   (ICON: the volume icon's place on the screen, if not at 52,72)
+; Prints nothing: the Workbench would open its output window over the volume icon.
+; Opens a window of its own at the bottom of the screen and runs S:Quadra1-Run there. The same line
+; after a hang and a restart goes on behind the command that hung.
+FailAt 30
+SetEnv >NIL: Quadra1Icon "{ICON}"
+NewShell >NIL: "CON:0/400/640/80/Quadra run 1" FROM S:Quadra1-Run
