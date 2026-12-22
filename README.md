@@ -16,7 +16,7 @@ Target of the present build: the Quadra 800.
 - **Chip set.** The custom chips and the CIAs stand at their Amiga addresses as pages protected by the 68040's MMU.
   An access that needs the hardware's effect raises an access fault, and the cartridge carries it out: copper,
   blitter, sprites, Paula's audio, disk and serial, the CIA timers (DESIGN.md D2, D5; boot/docs/cartridge.md). The
-  chip set is chosen in the Early Startup Control: OCS, ECS or AGA (boot/docs/bootmenu.md).
+  chip set is chosen in the Early Startup Control: OCS, ECS, AGA or CD32, which is AGA with Akiko (boot/docs/bootmenu.md).
 - **Display.** Native Amiga screens are drawn from the emulated chip set into the Mac's frame buffer. RTG screens are
   drawn by Picasso96 2.0 with the port's driver, Mac.card (boot/docs/p96.md).
 - **Kickstart.** The ROM file is not changed. In the RAM copy, modules for hardware that a Mac lacks are disabled,
@@ -28,10 +28,11 @@ Target of the present build: the Quadra 800.
 | Function | Extent | Document |
 |---|---|---|
 | Hard drives | SCSI drives and BlueSCSI images, through macscsi.device | boot/docs/devices.md |
-| CD-ROM | data discs; CD32 programs through cd.device and freeanim.library; change of the disc image on a BlueSCSI (qemu only) | boot/docs/cd-hfs.md |
+| CD-ROM | data discs; CD32 programs through cd.device and freeanim.library, or through Akiko's CD controller with the chip set CD32; change of the disc image on a BlueSCSI (qemu only) | boot/docs/cd-hfs.md |
 | Mac volumes | HFS read and written; HFS+ and ISO 9660 read | boot/docs/cd-hfs.md |
 | BlueSCSI shared folder | files read and written, not deleted or renamed (qemu only) | boot/docs/cd-hfs.md |
 | Floppy drives | DF0: to DF3: on ADF images in RAM | boot/docs/floppy.md |
+| Floppy and CD images | attached to the hard drive's image as they are, for a system's own installer on empty partitions or beside an installed system | boot/docs/floppy.md |
 | Drives and folders | disk image files and Mac folders as Amiga volumes | boot/docs/drives.md |
 | Input | ADB keyboard and mouse; a joystick layer for games | boot/docs/devices.md |
 | Sound, serial, MIDI | the Mac's sound chip; both serial ports; printing | boot/docs/serial-midi.md |
