@@ -171,6 +171,18 @@ void spr_frame(const u16 *r)
 	}
 }
 
+/* The comparators see VSTART and VSTOP all through line y, not in the sprite's slots alone: a control word fetched on the
+ * line itself with that VSTART starts the data's fetches with the next line (the sprite shows one line less), and so does a
+ * move of SPRxPOS or SPRxCTL, before it with the old value and behind it with the new one; VSTOP met ends them, and POS and
+ * CTL are fetched only when it stands in the slots (WinUAE custom.cpp sprstartstop; Minimig agnus_spritedma.v dmastate_in) */
+int spr_ln;                           /* the line of spr_move's and spr_cut's moves */
+static __attribute__((noinline, optimize("Os"))) void spr_now(struct spr *s, int y)
+{
+	if (y <= vbe) return;
+	if (y == s->vstart) s->dma = 1;
+	if (y == s->vstop) s->dma = 0;
+}
+
 /* a copper MOVE to $120-$17E (SPRxPT, SPRxPOS, SPRxCTL, SPRxDATA, SPRxDATB); bit 0 of reg: a pointer moved after the
  * sprite's DMA of the line (vecs.c vecs_render), kept for spr_dma's end. Brian the Lion gives sprites 2 and 3 a new
  * list in the last line of their old one, behind their slots: taken in front of it, that line's data were the new
@@ -187,9 +199,13 @@ void spr_move(u16 reg, u16 v)
 		return;
 	}
 	s = &S[(reg - 0x140) >> 3];
+	if (!(reg & 4)) {
+		spr_now(s, spr_ln);
+		if (reg & 2) { s->ctl = v; s->armed = 0; } else s->pos = v;
+		ctlpos(s); spr_now(s, spr_ln);
+		return;
+	}
 	switch (reg & 6) {
-	case 0: s->pos = v; ctlpos(s); break;
-	case 2: s->ctl = v; ctlpos(s); s->armed = 0; break;
 	case 4: s->a[0] = (u8)(v >> 8); s->a[1] = (u8)v; s->wb = 2; s->armed = 1; break;
 	default: s->b[0] = (u8)(v >> 8); s->b[1] = (u8)v; s->wb = 2; break;
 	}
@@ -262,7 +278,7 @@ int spr_dma(int y, int on)
 					s->pt = (s->pt + 2 * (u32)fwb) & chip_mask;
 				} else if (s->fetch) {
 					s->pos = *(const volatile u16 *)p; s->ctl = *(const volatile u16 *)(p + fwb);
-					ctlpos(s); s->armed = 0;
+					ctlpos(s); s->armed = 0; spr_now(s, y);
 					s->pt = (s->pt + 2 * (u32)fwb) & chip_mask;
 				}
 			}

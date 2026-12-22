@@ -78,6 +78,7 @@ void spr_move(u16 reg, u16 v);
 extern u32 *spr_ent;                     /* in exec memory (vecs.c rnd_alloc) */
 void spr_cut(u16 reg, u16 v, int p);
 int spr_cut_end(void);
+extern int spr_ln;                      /* the line of spr_move's moves */
 int spr_dma(int y, int on);
 extern int spr_dnx, spr_dm, spr_don;   /* spr_dma: up to line spr_dnx (DMA on as spr_don) the armed sprites stay spr_dm */
 #define spr_dmaq(y, on) ((int)(y) < spr_dnx && (on) == spr_don ? spr_dm : spr_dma((int)(y), (on)))

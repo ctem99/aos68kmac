@@ -4736,6 +4736,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			else if (reg == 0x1E4) dhv = chip_ecs;          /* DIWHIGH: ECS Agnus and later */
 			else if (reg == 0x098 && chip_aga) r[0x10E >> 1] = 0;     /* CLXCON resets CLXCON2 (AA p. 18; chip.c custom_write) */
 			else if (reg >= 0x120 && reg < 0x180) {
+				spr_ln = (int)y;
 				if (!pass) ;
 				else if (EV_AT(ev[e]) < SPR_LATE(reg < 0x140 ? reg * 2u : reg)) spr_move(reg, ev[e].val);
 				else if (reg < 0x140) spr_move(reg | 1, ev[e].val);     /* a pointer behind its first slot: the next line's */
