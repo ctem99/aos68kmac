@@ -85,12 +85,18 @@ def verilate(name, mm, rtl):
         except subprocess.CalledProcessError: sys.exit('Not built: ' + d + '.log')
 
 
+RAN = {}                                 # Minimig's answers: the same cases again (--faults) are not simulated again
+
+
 def simulate(name, mode, data, tag):
+    k = (name, mode, data)
+    if k in RAN: return RAN[k]
     f = [os.path.join(OUT, '%s_%s_%d.%s' % (name, tag, os.getpid(), x)) for x in ('in', 'out')]
     open(f[0], 'wb').write(data)
     sh(os.path.join(OUT, name, 'Vtop'), mode, *f)
     r = open(f[1], 'rb').read()
     for x in f: os.remove(x)
+    RAN[k] = r
     return r
 
 
