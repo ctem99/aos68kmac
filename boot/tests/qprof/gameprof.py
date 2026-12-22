@@ -40,7 +40,7 @@ import qemu as Q
 CART = os.path.join(R.BOOT, 'cart')
 SHIFT, NS = 5, 32                        # -icount shift; ns an instruction
 CELLS = ('frames_c ticks_c wfaults_c blits_c rnd_clk rnd_rows rnd_full rnd_scroll rnd_scrrows rnd_idle rnd_mlines renders').split()
-MORE = 'rnd_flip rnd_fliphit rnd_chk rnd_chkbad rnd_chkrow'.split()       # read where the build has them
+MORE = 'rnd_flip rnd_fliphit rnd_chk rnd_chkbad rnd_chkrow ciardfaults_c'.split()       # read where the build has them
 
 # the cartridge's parts: (file, first line, the line behind the last, each by its number or by a text in it, group); the first that holds a function's definition decides
 GROUPS = [('vecs.c', 'void cia_write(', 'frame_len(', 'CIA writes'), ('vecs.c', 'int vecs_service(', 'int vecs_enable(', 'tick service'),
@@ -448,14 +448,14 @@ CIA_REGS = 'PRA PRB DDRA DDRB TALO TAHI TBLO TBHI TODLO TODMID TODHI - SDR ICR C
 
 def cia_reads(base, title):
     """the reads of the CIAs made outside the cartridge, a frame, from the first and the last snapshot of --cia: the timers' registers
-    (at IPL 0-5, of these trapped; at IPL 6-7, of these trapped) and all the others, then each place that reads a timer"""
+    (at IPL 0-5, of these trapped; at IPL 6-7, of these trapped), all the others, the cartridge's own count of trapped reads; then each place that reads a timer"""
     n = max(int(f.rsplit('.', 1)[1]) for f in os.listdir(os.path.dirname(base)) if re.match(re.escape(os.path.basename(base)) + r'\.\d+$', f))
     a, b = snap(base + '.0'), snap('%s.%d' % (base, n))
     fr = b['C']['frames_c'] - a['C']['frames_c']
     d = {k: (v - a.get('T', {}).get(k, 0)) / fr for k, v in b.get('T', {}).items()}
     tm = lambda f: sum(v for k, v in d.items() if 4 <= k[2] <= 7 and f(k))
     out = ['%-34s %8.2f %8.2f %8.2f %8.2f %8.2f' % (title, tm(lambda k: k[3] < 6), tm(lambda k: k[3] < 6 and k[4]), tm(lambda k: k[3] > 5),
-           tm(lambda k: k[3] > 5 and k[4]), sum(v for k, v in d.items() if not 4 <= k[2] <= 7))]
+           tm(lambda k: k[3] > 5 and k[4]), sum(v for k, v in d.items() if not 4 <= k[2] <= 7)) + ' %8.2f' % ((b['C'].get('ciardfaults_c', 0) - a['C'].get('ciardfaults_c', 0)) / fr)]
     out += ['    %08x CIA-%s %s IPL %d%s %.2f' % (k[0], 'AB'[k[1]], CIA_REGS[k[2]], k[3], ' trapped' if k[4] else '', v)
             for k, v in sorted(d.items()) if 4 <= k[2] <= 7 and v]
     return '\n'.join(out) + '\n'
