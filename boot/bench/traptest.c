@@ -840,7 +840,8 @@ static u32 int_stack(void)
  * then Kickstart 1.3's test ($FE8F8E): CIA-B timer B from $FFFF, TODLO must change before TBHI is below $80 (46 ms). At IPL 5: the
  * held tick and those after it come, but no interrupt of the Amiga's and no redraw, in which the ticks would take what the stall
  * left owed before the timer starts. A stall counts when the test failed or it left something owed: at the test's end timer B has
- * taken more than four counts a VIA clock since its start (0.9 without). Up to 32 stalls for 8 that count.
+ * taken more than four counts a VIA clock since its start (0.9 without). A tick may come between the loop's two reads: a test
+ * fails only when TODLO, read again with the ticks held, has not changed over the 32768 counts either (2.3 TOD counts). Up to 32 stalls for 8 that count.
  * Result: tests failed | stalls that count << 16. */
 u32 tod_stall(void);
 __asm__(
@@ -868,16 +869,22 @@ __asm__(
 "	move.b	#0x00, 0xBFDF00\n"
 "	move.b	#0xFF, 0xBFD600\n"
 "	move.b	#0xFF, 0xBFD700\n"
+"	ori.w	#0x0700, %sr\n"				/* no tick between the start and the first TODLO */
 "	bsr	rdt2\n"
 "	move.w	%d0, %d7\n"
+"	tst.b	0xBFE801\n"				/* frees the read latch, should a carry be held back */
 "	move.b	#0x19, 0xBFDF00\n"
 "	move.b	0xBFE801, %d5\n"
+"	move.w	#0x2500, %sr\n"
 "4:	cmp.b	0xBFE801, %d5\n"
 "	bne	5f\n"
 "	tst.b	0xBFD700\n"
 "	bmi	4b\n"
-"	add.l	#0x10001, %d2\n"			/* the alert */
 "	ori.w	#0x0700, %sr\n"
+"	tst.b	0xBFE801\n"
+"	cmp.b	0xBFE801, %d5\n"
+"	bne	5f\n"
+"	add.l	#0x10001, %d2\n"			/* the alert, and TODLO stood */
 "	move.b	#0x00, 0xBFDF00\n"
 "	bra	8f\n"
 "5:	ori.w	#0x0700, %sr\n"
