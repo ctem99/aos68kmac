@@ -7198,8 +7198,8 @@ def cdda_heard(path):
         if max(z) - min(z) < 100 and max(r) - min(r) < 100: out.append((i / rate, None, 0, 0, 0, 0)); continue
         a, k = max((amp(z, f), k) for k, f in enumerate(CDDA_STAIR))
         right = amp(r, 3000)
-        # a stair only beside the track's right channel: the Mac's startup sound is none
-        out.append((i / rate, k if a > 500 and right > 500 else None, a, amp(z, 2500), amp(z, 554.22), right))
+        # a stair only beside the track's right channel, which the left one is without: the Mac's startup sound is none
+        out.append((i / rate, k if a > 500 and right > 500 and amp(z, 3000) < 0.1 * right else None, a, amp(z, 2500), amp(z, 554.22), right))
     return rate, x, out
 
 
@@ -7308,15 +7308,20 @@ def t_cdda(args, d):
         check(abs(f - CDDA_STAIR[0]) <= 1, 'Not at its pitch: %s, %.2f Hz' % (what, f))
         alone = statistics.median(v for t, k, v, _, _, _ in h if k == 0)
         both = statistics.median(v for _, _, _, _, v, _ in h if v > 3000)
+        # 3000 Hz: 0.95 of 1000 Hz by the average of two samples and the hold of one at 22254.5 Hz, less what the nearest sample costs
+        right = statistics.median(v for _, k, _, _, _, v in h if k == 0) / alone
+        check(0.85 <= right <= 1, 'Not on the right: %s, %.2f of the left' % (what, right))
         check(abs(alone / both - 16000 / 16256) <= 0.05, "Not as loud as Paula's voice: %s %.0f, Paula %.0f" % (what, alone, both))
         gap = max(b - c for (c, _), (b, _) in zip(steps, steps[1:]))
         check(0.9 <= gap <= 1.15, 'Not silent for the pause: %s, %.2f s' % (what, gap))
         res.append('%s %.2f Hz, sector %.1f told %d, level %.3f of a Paula voice' % (what, f, at, told, alone / both))
-    v = [round(m / statistics.median(a for _, k, a, _, _, _ in one if k == 0), 2) for _, k, m, _, _, _ in one if k is not None]
+    full = statistics.median(a for _, k, a, _, _, _ in one if k == 0)
+    # a window with a step's edge or the pause's in it holds less of its tone: only those between two of the same step
+    v = [round(b[2] / full, 2) for a, b, c in zip(one, one[1:], one[2:]) if b[1] is not None and a[1] == b[1] == c[1]]
     low = [i for i, r in enumerate(v) if abs(r - 0.5) <= 0.03]
     check(0.9 <= len(low) / 50 <= 1.3 and all(r >= 0.95 for r in v[low[-1] + 60:-2]) and all(b >= c - 0.03 for c, b in zip(v[low[-1]:-2], v[low[-1] + 1:-1])),
           'Not as set by CD_ATTENUATE: half the level for %.2f s, then %s' % (len(low) / 50, v[low[-1]:low[-1] + 60:6] if low else v[::25]))
-    check(max(h[5] for h in heard if h[1] is not None) > 14000 * 0.45 and ak['paused'] == ak['still paused'], 'Not held or not on the right: Akiko %s' % ak)
+    check(ak['paused'] == ak['still paused'], 'Not held: Akiko %s' % ak)
 
     q, wav, trace = boot('drive', True, True, ['cdtest PLAY', 'akitest PLAY'])
     with q:

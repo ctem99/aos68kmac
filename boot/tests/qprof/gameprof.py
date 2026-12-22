@@ -44,7 +44,7 @@ MORE = 'rnd_flip rnd_fliphit rnd_chk rnd_chkbad rnd_chkrow ciardfaults_c'.split(
 
 # the cartridge's parts: (file, first line, the line behind the last, each by its number or by a text in it, group); the first that holds a function's definition decides
 GROUPS = [('vecs.c', 'void cia_write(', 'frame_len(', 'CIA writes'), ('vecs.c', 'int vecs_service(', 'int vecs_enable(', 'tick service'),
-          ('vecs.c', 'static u32 pix24(', 'struct dx_ent dx_vecs', 'renderer, other'), ('sprite.c', 1, 99999, 'render: sprites'), ('chip.c', 'void chip_select(', 'void custom_write(', 'blitter'), ('chip.c', 'void custom_write(', 'u32 mmu_user_tables(', 'trapped writes'),
+          ('vecs.c', 'u32 pix24(', 'struct dx_ent dx_vecs', 'renderer, other'), ('sprite.c', 1, 99999, 'render: sprites'), ('chip.c', 'void chip_select(', 'void custom_write(', 'blitter'), ('chip.c', 'void custom_write(', 'u32 mmu_user_tables(', 'trapped writes'),
           ('chip.c', 'u32 mmu_user_tables(', 'int vs_rect(', 'M bits, MMU'), ('chip.c', 'int vs_rect(', 99999, 'RTG shadow'), ('paula.c', 1, 99999, 'sound'),
           ('audio.c', 1, 99999, 'sound'), ('vbr.c', 1, 99999, 'program interrupts (vbr.c)'), ('scsi.c', 1, 99999, 'SCSI'),
           ('adb.c', 1, 99999, 'ADB')]

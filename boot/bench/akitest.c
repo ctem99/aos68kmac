@@ -29,6 +29,7 @@ struct wk {
 	u8  pk[32];                     /* the last reply */
 	u32 seed, bad, ints, mode;
 	u32 told;                       /* the last packet 4 the controller sent itself: its state, 0 none */
+	u32 given;                      /* 0x100 + the reply ring's end a wait without a byte left given, 0 none */
 	volatile u32 *vec;              /* an own vector table, never freed: the cartridge keeps it (vbr.c vbr_adopt) */
 	char line[160];
 };
@@ -182,11 +183,23 @@ static int wait_req(u32 bits, u32 n)            /* until one of INTREQ's bits is
 	}
 	return 1;
 }
-/* n bytes of the reply ring into pk + at */
+/* n bytes of the reply ring into pk + at. After a wait that found none the ring's end is given already: a byte that came since
+ * has raised its request, which giving the end again takes back, so then the controller's index is waited for */
 static int take(struct wk *w, u32 at, u32 n, u32 fr)
 {
-	A8(0x1F) = (u8)(w->rx + n);
-	if (!wait_req(0x10000000, fr)) return 0;
+	u8 e = (u8)(w->rx + n);
+	u32 last, l;
+	if (w->given == 0x100 + e) {
+		for (last = CUST(0x006) >> 8; A8(0x1A) != e; last = l) {
+			l = CUST(0x006) >> 8;
+			if (l < last && !fr--) return 0;
+		}
+	} else {
+		A8(0x1F) = e;
+		w->given = 0x100 + e;
+		if (!wait_req(0x10000000, fr)) return 0;
+	}
+	w->given = 0;
 	while (n--) w->pk[at++] = *(volatile u8 *)(w->misc + w->rx++);
 	return 1;
 }
@@ -257,7 +270,7 @@ static void t_cd(struct wk *w)
 	A32(0x10) = w->data; A32(0x14) = w->misc;
 	w->tx = A8(0x19); w->rx = A8(0x1A);
 	while ((r = packet(w, 10)) != 0 && r > 0) ;     /* what the controller sent before */
-	A8(0x1F) = w->rx;
+	A8(0x1F) = w->rx; w->given = 0;
 	r = ask(w, info, 1);
 	v[0] = (u32)r; v[1] = long_at(w->pk + 2); v[2] = long_at(w->pk + 6);
 	out(w, "info", r == 21 && v[1] == 0x4348494E, 3, v);            /* "CHIN" */
@@ -352,7 +365,7 @@ static void t_play(struct wk *w)
 	A32(0x10) = w->data; A32(0x14) = w->misc;
 	w->tx = A8(0x19); w->rx = A8(0x1A);
 	while ((r = packet(w, 10)) != 0 && r > 0) ;
-	A8(0x1F) = w->rx;
+	A8(0x1F) = w->rx; w->given = 0;
 	(void)ask(w, info, 1);
 	(void)ask(w, toc, 12);
 	for (i = 0; i < 400 && (r = packet(w, 100)) > 0; i++)
