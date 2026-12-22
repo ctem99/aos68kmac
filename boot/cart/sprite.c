@@ -217,13 +217,15 @@ void spr_move(u16 reg, u16 v)
  * registers as they stood therefore hold for a position up to p + 1, for data up to p (WinUAE drawing.cpp sprwrite,
  * sprwrite_data_arm; measured there, bench/sprtest_winuae.py): when it was met since the sprite's last move (t), they
  * become a piece, an entry of its own behind S[8]. */
-static __attribute__((noinline)) int spr_h(const struct spr *s) { return ((s->pos & 0xFF) << 1) | (s->ctl & 1); }
+static int spr_x(const struct spr *s, int n, int x0, int pw);
+static int spr_wx;                    /* x0 of the last line drawn: which of a doubled sprite's two places is in the window (spr_x) */
+static __attribute__((noinline)) int spr_h(const struct spr *s) { return (spr_x(s, s->n, spr_wx, 4) + spr_wx) >> 2; }
 /* sprite s starts: what its last piece had still to show is not (the shift register loaded anew) */
 static __attribute__((noinline, optimize("Os"))) void spr_over(const struct spr *s)
 {
 	struct spr *q;
 	for (q = &S[spr_np - 1]; q > &S[7]; q--)
-		if (q->n == s->n) { q->t = (u16)((spr_h(s) - spr_h(q)) << 2); return; }
+		if (q->n == s->n) { q->t = (u16)(spr_x(s, s->n, spr_wx, 4) - spr_x(q, s->n, spr_wx, 4)); return; }
 }
 __attribute__((optimize("Os"))) void spr_cut(u16 reg, u16 v, int p)
 {
@@ -350,6 +352,7 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 	u16 eb = 16, ob = 16;
 	if (chip_aga) { en |= (u8)(clx2 & 0xC0); mv |= (u8)((clx2 & 3) << 6); eb = (u16)((con4 >> 4) & 15) << 4; ob = (u16)(con4 & 15) << 4; }
 	mv &= en;
+	spr_wx = x0;
 	if (p1 > 4) p1 = 4;
 	if (p2 > 4) p2 = 4;
 	for (k = 0; k < 4; k++) att[k] = (S[2 * k + 1].ctl & 0x80) != 0;
