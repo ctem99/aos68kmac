@@ -64,7 +64,17 @@ u32 istack[IST_SIZE / 4] __attribute__((aligned(16)));   /* the handlers' own st
 extern u8 vbr_stubs[];                  /* cart.S: 10 bytes per slot */
 
 static u32 stub(int n) { return (u32)vbr_stubs + 10 * (u32)n; }
-int vbr_ours(int n, u32 v) { return v == stub(n) || v == vbr_w[n]; }
+extern void exc_hook(void), exc_hook2(void);
+u32 vbr_chain[32];                      /* the handler that a program which saved exc_hook from slot n means by it */
+int vbr_ours(int n, u32 v) { return v == stub(n) || v == vbr_w[n] || (v == (u32)exc_hook && n < 32 && vbr_chain[n]); }
+/* A program has read slot n of vbr_tab and put a handler of its own before what it found (68040.library: a Line-F word that it does
+ * not emulate goes to the handler it saved). The CPU enters exc_hook2 from now on, so that an entry at exc_hook is that
+ * program's call, and goes to the handler the Amiga table had then; the program's own again would be a loop without end. One such
+ * program a slot: a second one would save exc_hook2 */
+static void chained(int n)
+{
+	if (n < 32 && vbr_w[n] == (u32)exc_hook) { vbr_chain[n] = vbr_get(n); vbr_w[n] = (u32)exc_hook2; }
+}
 
 u8 vbr_guard[256];                      /* guarded slot of page 0: its index in vbr_low + 1 (cart.S vbr_common) */
 u32 vbr_low[2][16];                     /* Amiga view of the guarded slots: [0] VBR on vbr_tab, [1] VBR 0 */
@@ -238,7 +248,7 @@ void vbr_res_clear(void)
 	vbr_res_a = 0;
 	for (i = 16; i < 256; i++) if (i < 24 || i >= 48) vbr_low_w[i] = 0;
 }
-static void virt_on(u32 anchor)
+COLD static void virt_on(u32 anchor)
 {
 	if (vbr_amiga) vbr_os = vbr_amiga;
 	vbr_amiga = 0;
@@ -248,17 +258,40 @@ static void virt_on(u32 anchor)
 	rec_take(1, anchor);
 	sav_base();                                      /* the save states' baseline (sav.c) */
 }
+COLD static void virt_off(u32 pc) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); sav_end(); }
+/* the program's values of the guarded cells of page 0, from state s of vbr_low */
+COLD static void low_own(const u32 *s)
+{
+	int i;
+	for (i = 0; i < low_n; i++)
+		if (vbr_ours(low_slot[i], vbr_low_w[low_slot[i]])) vbr_low_w[low_slot[i]] = s[i];
+}
+/* on: a program at pc that took the machine over with its vectors in page 0 while the Amiga table is elsewhere (68040.library's),
+ * seen by cd32/akiko.c: the virtual VBR 0 as under WHDLoad (the CD32's own VBR is 0), when its $6C is no longer in the
+ * ROM; else the end, the system's handlers in the guarded cells' views again. 1: done */
+COLD int vbr_virtual(int on, u32 pc)
+{
+	int i;
+	if (on) {
+		if (!vbr_low_w || vbr_low[0][vbr_guard[27] - 1] >= 0x00E00000) return 0;
+		low_own(vbr_low[0]);
+		virt_on(pc);
+	} else {
+		virt_off(pc);
+		for (i = 0; i < low_n; i++) vbr_low[0][i] = vbr_init_tab[low_slot[i]];
+	}
+	return 1;
+}
 /* VBR is 0 (a MOVEC not patched yet); anchor: an address in the code that set it. 1 when the
  * program now runs on the virtual VBR 0, with VBR on vbr_tab. */
 int vbr_whd_enter(u32 anchor)
 {
-	int i, n = vbr_whd_patch(anchor);
+	int n = vbr_whd_patch(anchor);
 	if (!n) n = vbr_whd_patch(*(volatile u32 *)0x10);   /* its illegal-instruction handler (vector 4) */
 	if (!n || !vbr_low_w) return 0;
 	vbr_res_a = anchor;
 	kept_a = 0;                                      /* a new WHDLoad run: its Slave not known yet (whd_kept) */
-	for (i = 0; i < low_n; i++)                      /* the program's values of the guarded cells */
-		if (vbr_ours(low_slot[i], vbr_low_w[low_slot[i]])) vbr_low_w[low_slot[i]] = vbr_low[1][i];
+	low_own(vbr_low[1]);
 	__asm__ volatile("movec %0, %%vbr" :: "d"((u32)vbr_tab));
 	virt_on(anchor);
 	puts_("[vecs] VBR 0 virtual: "); dec_((u32)n); puts_(" MOVEC to/from VBR rerouted near $"); hex(anchor, 8); puts_("\n");
@@ -278,7 +311,7 @@ void vbr_movec(u32 *regs)
 		v = rn < 15 ? regs[rn] : frame + 8;
 		if (!v) { if (!vbr_virt0) virt_on(pc); }
 		else {
-			if (vbr_virt0) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); sav_end(); }
+			if (vbr_virt0) virt_off(pc);
 			if (v != (u32)vbr_tab) __asm__ volatile("movec %0, %%vbr" :: "d"(v));   /* adopted by the next tick */
 		}
 	}
@@ -422,7 +455,7 @@ static COLD void rec_said(const char *k, const struct rc_ent *r, u32 n, const ch
 /* a setting a record may carry: amiga/records.h's cells with their values */
 static COLD int rec_ok(u32 id, u32 v)
 {
-	return id == D_RENDER_DIV ? v - 1 < 2 : id == D_PAULA_LEVEL ? v < 4 : id == D_CHIPSET ? v < 3 : id == D_JOY_ON ? v < 2
+	return id == D_RENDER_DIV ? v - 1 < 2 : id == D_PAULA_LEVEL ? v < 4 : id == D_CHIPSET ? v < 4 : id == D_JOY_ON ? v < 2
 	       : id == D_JOY_LAYOUT ? v < 3 : id == D_NTSC ? v < 2 : id == D_MOVE16;
 }
 static COLD void cell_put(u32 id, u32 a, u32 size, u32 v)
@@ -512,7 +545,7 @@ COLD void rec_end(u32 tok);
 static const u16 rs_ids[RS_N] = { D_RENDER_DIV, D_PAULA_LEVEL, D_MOVE16, D_JOY_ON, D_JOY_LAYOUT };
 static struct { u32 owner, tok; u8 has, val[RS_N]; } rs_p[RS_MAX];
 static u32 rs_base[RS_N], rs_tok, rs_dos;
-static u8 rs_n, rs_kept;
+static u8 rs_n, rs_kept, rs_ak;           /* rs_ak: the record names the chip set CD32, whose module is loaded now (ak_load) */
 extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);
 static u32 rs_r[6];                     /* registers of Forbid and Permit, which take none */
 static COLD void rs_forbid(int on) { lvo_call(*(volatile u32 *)4, on ? -132 : -138, rs_r); }
@@ -537,7 +570,9 @@ static COLD u32 rs_start(u32 owner, const char *k, const char *how)
 {
 	const struct rc_ent *r = rec_find(k);
 	u32 m, c, tok = 0, n = 0;
-	if (!r || rs_n == RS_MAX) return 0;
+	if (!r) return 0;
+	for (m = 0; m < r->n && m < RC_SETS; m++) if (r->set[m].id == D_CHIPSET && r->set[m].val == 3) rs_ak = 1;
+	if (rs_n == RS_MAX) return 0;
 	rs_p[rs_n].has = 0;
 	for (m = 0; m < r->n && m < RC_SETS; m++)
 		for (c = 0; c < RS_N; c++)
@@ -584,6 +619,7 @@ COLD u32 rec_cmd_start(u32 args)
 		rs_forbid(1);
 		if (rec_key(k, 0, t, args)) tok = rs_start(t, k, " settings at the command's start\n");
 		rs_forbid(0);
+		if (rs_ak) { rs_ak = 0; ak_load(); }
 	}
 	return tok ? tok : w ? RS_NONE : 0;
 }
@@ -608,6 +644,7 @@ COLD u32 rec_task_start(u32 t)
 		if (put_key(k, (const volatile u8 *)s, n)) tok = rs_start(t, k, " settings at the task's start\n");
 	}
 	rs_forbid(0);
+	if (rs_ak) { rs_ak = 0; ak_load(); }
 	return tok;
 }
 /* cart.S runcmd_hook after RunCommand, addtask_hook when AddTask failed */
@@ -731,7 +768,7 @@ COLD u32 aline_site(u32 pc, u32 on)
 	return 1;
 }
 
-void vbr_set(int n, u32 handler) { vbr_w[n] = handler; }
+void vbr_set(int n, u32 handler) { vbr_w[n] = handler; if (n < 32) vbr_chain[n] = 0; }
 
 /* Interrupt stack checks (analysis/pitfalls.md 4.5; docs/cartridge.md "Interrupt stack"). istack is filled
  * with IST_FILL at every cold start (vecs_early), before a handler runs on it. Its lowest IST_CANARY longs are
@@ -786,7 +823,9 @@ void istack_check(u32 pc)
 /* a long v written by a program into slot n of vbr_tab (the slot holds the cartridge's value again) */
 void vbr_wrote(int n, u32 v)
 {
-	vbr_put(n, vbr_ours(n, v) ? vbr_init_tab[n] : v);
+	int o = vbr_ours(n, v);
+	if (!o) chained(n);
+	vbr_put(n, o ? vbr_init_tab[n] : v);
 }
 
 /* the table t becomes the Amiga table */
@@ -795,7 +834,9 @@ void vbr_adopt(u32 t)
 	volatile u32 *nt = (volatile u32 *)t;
 	int n;
 	for (n = 0; n < 256; n++) {
-		if (vbr_ours(n, nt[n])) nt[n] = vbr_get(n);
+		int o = vbr_ours(n, nt[n]);
+		chained(n);
+		if (o) nt[n] = vbr_get(n);
 		vbr_init_tab[n] = nt[n];
 	}
 	vbr_amiga = nt;

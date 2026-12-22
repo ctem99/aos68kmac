@@ -3,6 +3,8 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 /* code run once per cold start: gcc optimises a cold function for size (GCC manual, "Common Function
  * Attributes", cold), which keeps the cartridge below $F4DC00 (cart/link.ld) */
 #define COLD __attribute__((cold))
+/* a function that runs for a device's command, a key or a queued frame, not per tick, pixel or trapped access: made small */
+#define SMALL __attribute__((noinline, optimize("Os")))
 /* zeroed state behind vbr_tab's page, outside the image (cart/link.ld .hibss, $F4D000-$F4DBFF; vecs.c cart_state
  * clears it at every start): for buffers that need not lie in the image, so that they take none of its room */
 #define HIBSS __attribute__((section(".hibss")))
@@ -21,6 +23,7 @@ extern volatile u8 *ciaa_p, *ciab_p;
 void cia_write(int b, u32 reg, u8 v);
 void cia_icr_read(int b);
 extern u8 beam_rd;                             /* vecs.c: the beam position read on VBR 0 since the last render (chip.c) */
+void vb_poll(u32 frame);                       /* vecs.c: INTREQR read */
 extern u8 tod_lat[2];                          /* vecs.c: the TOD read latch of CIA b is set (chip.c traps the page's reads) */
 void tod_hi(int b), tod_free(int b);           /* vecs.c: a read of TODHI (before it) or of TODLO (after it) */
 
@@ -34,7 +37,10 @@ void custom_write(u32 off, u16 v);
  * write (chip.c cus_plain; vecs.c patch_plain rewrites Kickstart's write sites to them). off even. */
 extern const u32 cus_plain[8];
 #define CUS_PLAIN(off) ((off) < 0x200 && (cus_plain[(off) >> 6] >> (((off) >> 1) & 31) & 1))
-extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 2 AGA (chip.c) */
+extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 2 AGA, 3 CD32 (chip.c) */
+extern struct ak_ops *ak;                        /* chip.c: the Akiko module (cd32/akiko.h) */
+extern int (*ak_acc)(u32 *r, u32 frame);
+void ak_load(void);                              /* bootmenu/bm_stub.c */
 extern u8 chip_ntsc;                       /* Agnus: 0 PAL, 1 NTSC (chip.c; vecs.c agnus_live) */
 extern u32 cclk_hz, paula_k;               /* the colour clock in Hz; Paula's 16.16 step x period (chip.c) */
 /* Paula's 16.16 step (samples of the channel per output sample of the sound chip at 22254.5 Hz) times the period: the
@@ -97,6 +103,7 @@ void paula_dmacon(u16 old, u16 now);
 void paula_reg(u32 off, u16 v);                  /* AUDxPER, AUDxVOL, AUDxDAT */
 void paula_ack(u16 intreq_clr);
 int  paula_busy(void);
+void paula_dev_irq(int c);                       /* audio.device's channel c at a buffer's end */
 extern u8 paula_busy_tick;
 void paula_render(s16 *l, s16 *r, int n);        /* add n samples at 22254.5 Hz (l = 0: advance only) */
 extern u8 paula_mixer, paula_level;          /* paula_level: autocfg.h PAULA_* */
@@ -107,7 +114,7 @@ extern u32 aud_irqs_c, paula_under_c;
 
 /* private vector table (vbr.c): the CPU's table, the Amiga table programs see, the dispatch to a
  * program's own autovector (cart.S l6_handler) */
-extern u32 vbr_tab[], vbr_init_tab[], vbr_fault_c;
+extern u32 vbr_tab[], vbr_init_tab[], vbr_chain[], vbr_fault_c;
 #define VBR_EXEC 768                             /* vbr_exec_tab: the Amiga table's handlers at start (exec's), in */
 #define vbr_exec_tab (vbr_tab + VBR_EXEC)        /* vbr_tab's page behind the Line-A sites (vbr.c) */
 extern volatile u32 *vbr_w, *vbr_amiga, rec_tab;
@@ -189,11 +196,14 @@ extern u8 rec_on;                                /* vbr.c: a takeover is going o
 void chip_live(int set);                         /* vecs.c: chip set changed while programs run (program records) */
 void agnus_live(int ntsc);                       /* vecs.c: Agnus PAL or NTSC, its clocks (boot settings, program records) */
 int vbr_whd_patch(u32 anchor);
+extern u16 irq_soft;
 extern signed char irq_new;                              /* chip.c custom_write: INTENA or INTREQ written with SET */
 int  vecs_disp(int ipl, int bit);                /* vecs.c: INTREQ bit set up for cart.S l6_disp from another interrupt, or -1 */
 void beam_live(void);                            /* vecs.c: VPOSR/VHPOSR cells from the VIA clock now */
 void cop_jump(void);                             /* vecs.c: COPJMP1 written by the CPU */
 void beam_set(void);                             /* vecs.c: the beam's lines and line time from BEAMCON0, HTOTAL, VTOTAL */
+void beam_vposw(u16 v);                          /* vecs.c: VPOSW written by the CPU (LOF) */
+void joy_test(u16 v);                            /* vecs.c: JOYTEST written by the CPU (the four counters' bits 7-2) */
 void cia_live(void);                             /* vecs.c: CIA timers, ICR cells, INTREQ now (reads at IPL 6-7) */
 
 /* 68000 compatibility and CPU Options (m68k.c) */

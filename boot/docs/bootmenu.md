@@ -8,11 +8,12 @@ floppy.md. Hard Disk Options: drives.md. Kickstart Options: "Kickstart files" be
 
 With the mouse button held while Kickstart starts (from the loader's countdown on; stage 2 hands the
 button state over in HWINFO[22]), the fork of Kickstart 3.1's Early Startup Control (cart/bootmenu/,
-built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its own pages are unchanged; added: Hardware Options (Chip Set OCS/ECS/AGA, Agnus PAL/NTSC ("NTSC chip set"), Memory: the
+built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its own pages are unchanged; added: Hardware Options (Chip Set OCS/ECS/AGA/CD32 (cartridge.md "Chip set CD32"), Agnus PAL/NTSC ("NTSC chip set"), Memory: the
 setting in effect and Memory Options..., Floppy Options..., Hard Disk Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Automatic (By Render Time), Every Frame or Every Second Frame: how
 often the Amiga display is drawn onto the Mac screen, HWINFO[14], the cartridge's render divisor ("Display Updates Automatic"); the program's
 frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default or one of the Mac
-video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM), Memory Options
+video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM; the line below it says when
+Chip Set CD32 is chosen and the boot disk has no file for its saved games: cartridge.md "Chip set CD32", NVRAM), Memory Options
 (reached from Hardware Options; Use and Save return there), Joystick Options (keyboard joystick on port 2:
 layer, Layout 1 Button/2 Buttons/CD32, keys, presets; Command-Control-J toggles it in AmigaOS;
 lowlevel.library ReadJoyPort is redirected for port 1; in layout CD32 the pad's serial protocol answers
@@ -298,7 +299,7 @@ read; the Mac adapts what it loaded, at every Mac startup.
 - A saved or chosen file that cannot be started: the built-in Kickstart starts, and an alert names the file and the reason
   for 10 s (a mouse button ends it): `Not started: Kickstart file <file>`, `(<reason>)`, `The built-in Kickstart is in use.` It is
   shown once per Mac startup.
-- Console: `[kick] ROM data: 213 and 112 of 213 and 112 write sites, ...`, `[kick] Kickstart <version> (<file>): in place, restart`,
+- Console: `[kick] ROM data: 211 and 114 of 211 and 114 write sites, ...`, `[kick] Kickstart <version> (<file>): in place, restart`,
   `[kick] Not started: <file> (<reason>)`, `[kick] Not usable: <file> (<reason>)`.
 - State: handoff page $F7F788 (kickfile.h struct kf_state): the file that runs, the one refused and why.
 - Test "kickfile" (tests.md).
@@ -324,7 +325,7 @@ machine over (below).
   |---|---|---|
   | Display Updates | Every Frame, Every Second Frame | D_RENDER_DIV (1, 2) |
   | Paula | Disabled, Minimum, Standard, Maximum | D_PAULA_LEVEL (autocfg.h PAULA_*) |
-  | Chip Set | OCS, ECS, AGA | D_CHIPSET (chip.c chip_set) |
+  | Chip Set | OCS, ECS, AGA, CD32 | D_CHIPSET (chip.c chip_set: 0-3) |
   | Agnus | PAL, NTSC | D_NTSC (chip.c chip_ntsc) |
   | MOVE16 | Enabled, Disabled | D_MOVE16 (not 0: off; no menu entry) |
   | Joystick Layer | Disabled, Enabled | D_JOY_ON (Joystick Options' Layer; cart/adb.c joy_set) |
@@ -379,7 +380,8 @@ machine over (below).
   command line (as below); for a Workbench start the task name, the program's name (WHDLoad started from Workbench is
   "WHDLoad" then: its Slave is found at the takeover only). Only the settings that need no restart are applied: Display
   Updates, Paula, MOVE16, Joystick Layer and Layout; the Chip Set and Agnus wait for the takeover (programs started
-  before would see them change under them; the memory layout needs a reboot and has no setting). Several programs at once: for
+  before would see them change under them; the memory layout needs a reboot and has no setting). Of Chip Set=CD32 only the
+  Akiko module is loaded here (cart/bootmenu/bm_stub.c ak_load): the takeover is found in a trap or at a tick, where no device can be asked. Several programs at once: for
   each cell the program started last that sets it wins; as one ends, the cells go to the values of the others still
   running, and a cell none of them sets any more gets the value it had before the first. A command's record ends when
   RunCommand returns (dos Exit returns there too), a Workbench program's when its process ends, and both when their

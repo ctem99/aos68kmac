@@ -20,23 +20,38 @@ Script: lines "word arguments", "#" a comment. Before the line "---":
   kickstart NAME...          images for DEVS:Kickstarts, from KICK below
   run COMMAND                instead of slave: a Shell command, for programs of AmigaOS (Picasso96 screens: no takeover expected)
   files PATH                 with run: a file or drawer of this machine put under SYS:Games
+  put ARCHIVE PATH DEST      with run: a file or drawer out of an .lha below AMINET, written to DEST on the volume; as often as needed
+  cd PATH                    with run: the disc in the CD-ROM drive, CD0: (below RTG): an .iso, or a .bin of 2352-byte sectors (track 1)
+  shell LINE                 with run: a Shell line before the command; as often as needed
+  mac WxHxD                  the Mac's display (default 640x480x8)
+  mem MB                     the Mac's RAM (default: the suite's)
   boot WORD...               words for the bench's command line (chipset=ecs chipram=4 agnus=ntsc)
-  quit KEY                   the key that ends it (default f10; none: the run ends without it)
+  quit KEY                   the key that ends it (default f10); none: the steps end it (step workbench)
   joystick on                the joystick layer switched on before the start (a Slave that looks for a CD32 pad only then)
 After it, the steps, in order:
   wait S                     S seconds
   key KEY [MS]               a key of qemu's sendkey, held MS ms (default 200); KEY-KEY: together
   joy WHAT [MS]              the joystick layer: up down left right fire blue, joined with "+"; the layer is switched on first
   mouse DX DY [N]            the mouse moved N times (default 1); button left|right [MS]: a button held
+  click X Y [N]              the pointer (red) moved to X, Y and the left button clicked N times (default 1); point X Y: moved only
+  type TEXT                  the characters of TEXT, one key each (US keymap)
   repeat N STEP              a step N times
-  until S COND [: STEP]      wait up to S seconds for COND, with STEP done again and again; COND one of
+  until S COND [: STEP [| STEP] [/ T]]
+                             wait up to S seconds for COND, with STEP done again and again; with T, COND has T seconds after
+                             each STEP before the next one (an input that is only late is not given twice); with "|" the
+                             two in turn (down | up: a cursor that went one row too far comes back); COND one of
                                diw XXXX/XXXX   a frame logged with that DIWSTRT/DIWSTOP from here on
                                log REGEX       that in the console log from here on
                                change P        more than P % of the screen other than the last mark's
                                still P         less than P % of the screen other than 2 s before
                                colours N       more than N colours on the screen
-  mark NAME [N]              the screen NAME.png, with more than N colours (default 4) and other than the last mark's
-  moved NAME P               the screen NAME.png, with more than P % other than the last mark's (the program followed a step)
+                               area RRGGBB P   more than P % of the screen in that colour
+                             the last four with "in X Y W H" behind them: that part of the screen only, in the Mac's pixels
+  mark NAME [N] [: COND]     the screen NAME.png, with more than N colours (default 4) and other than the last mark's; with
+                             COND (change, colours, area) that met by the same picture instead of "other than the last"
+  moved NAME P [in X Y W H] [: COND]
+                             the screen NAME.png, with more than P % other than the last mark's (the program followed a step)
+  workbench S                wait up to S seconds for the Workbench's window title: the program returned to the Shell; the mark quit
   measure NAME S             S seconds (none of the steps' input): renderer, ticks, sound level of that time"""
 import argparse, os, re, shlex, struct, subprocess, sys, threading, time, zlib
 
@@ -48,9 +63,13 @@ import pins as PIN
 
 SCRIPTS = os.path.join(HERE, 'games')
 GOUT = os.path.join(R.TOUT, 'games')
+AMINET = '/Volumes/osport/resources/soft/amigaos/m68k/aminet-games'
+RTG = '/Volumes/osport/resources/soft/amigaos/m68k/rtg-games'
 DUMPS = '/Volumes/osport/resources/dumps/amiga/kickstarts'
 JOY = {'up': 'kp_8', 'down': 'kp_5', 'left': 'kp_4', 'right': 'kp_6', 'fire': 'spc', 'blue': 'kp_0'}   # cart/adb.c joy_keys
 BUTTON = {'left': 1, 'right': 2}                           # HMP mouse_button: bit 0 left, bit 1 right
+SHIFTED = dict(zip('!@#$%^&*()_+:"?><|~', ('1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'minus', 'equal', 'semicolon', 'apostrophe', 'slash', 'dot', 'comma', 'backslash', 'grave_accent')))
+NAMED = {' ': 'spc', '-': 'minus', '=': 'equal', '.': 'dot', ',': 'comma', '/': 'slash', ';': 'semicolon', "'": 'apostrophe', '\\': 'backslash', '`': 'grave_accent'}
 VIA_US, TICK, FRAME = 1307 / 1024, 200, 15650              # VIA clock in us; VIA clocks of a tick and a 50 Hz frame (cart/vecs.c)
 HB = re.compile(r'\[hb\] t (\w+) frame (\w+) [^\n]*? wr (\w+) [^\n]*? blit (\w+) [^\n]*? rnd (\w+)/(\w+)/(\w+)/(\w+)\n')
 
@@ -59,15 +78,18 @@ def read_script(name):
     """(settings, steps) of tests/games/<name>.txt; raises R.Fail on a line it does not know"""
     path = os.path.join(SCRIPTS, name + '.txt')
     R.check(os.path.exists(path), 'Not found: %s' % path)
-    head, steps, body = {'options': '', 'boot': '', 'kickstart': '', 'quit': 'f10', 'title': name, 'batch': '', 'joystick': ''}, [], False
+    head, steps, body = {'options': '', 'boot': '', 'kickstart': '', 'quit': 'f10', 'title': name, 'batch': '', 'joystick': '',
+                          'mac': '640x480x8', 'mem': '', 'cd': '', 'put': [], 'shell': []}, [], False
     for n, l in enumerate(open(path), 1):
         l = l.split('#')[0].strip()
         if not l: continue
         if l == '---': body = True; continue
         w, _, rest = l.partition(' ')
-        ok = w in STEPS if body else w in ('title', 'batch', 'package', 'slave', 'options', 'kickstart', 'run', 'files', 'boot', 'quit', 'joystick')
+        ok = w in STEPS if body else w in ('title', 'batch', 'package', 'slave', 'options', 'kickstart', 'run', 'files', 'boot', 'quit', 'joystick',
+                                              'mac', 'mem', 'cd', 'put', 'shell')
         R.check(ok, 'Not a line of a script: %s:%d: %s' % (path, n, l))
         if body: steps.append(l)
+        elif w in ('put', 'shell'): head[w].append(rest.strip())
         else: head[w] = rest.strip()
     R.check(('slave' in head and 'package' in head) != ('run' in head), 'Neither a package with its slave nor a command: %s' % path)
     return head, steps
@@ -92,6 +114,17 @@ def level(path, a, b):
     w = rate // 50 * 2
     p = [max(max(x[i:i + w]), -min(x[i:i + w])) for i in range(0, len(x) - w + 1, w)]
     return (max(p), sum(1 for v in p if v > 500) / len(p)) if p else (0, 0.0)
+
+
+def iso(src, dst):
+    """the data of a track of 2352-byte sectors (mode 1: 16 bytes sync and header, 2048 of data) as an ISO image"""
+    with open(src, 'rb') as f, open(dst, 'wb') as o:
+        while True:
+            b = f.read(2352 * 4096)
+            if not b: break
+            R.check(b[:12] == b'\0' + b'\xff' * 10 + b'\0' and b[15] == 1, 'Not a track of mode 1 sectors: %s' % src)
+            o.write(b''.join(b[i + 16:i + 2064] for i in range(0, len(b), 2352)))
+    return dst
 
 
 def kickstart(name, d):
@@ -131,7 +164,12 @@ class Run:
         R.sh([R.XDF, hdf, 'makedir', 'Games'])
         if 'run' in h:
             if 'files' in h: R.sh([R.XDF, hdf, 'write', h['files'], 'Games/' + os.path.basename(h['files'])])
-            return hdf, [h['run']]
+            for l in h['put']: self.put(hdf, t, *shlex.split(l))
+            if h['cd']:
+                src = os.path.join(RTG, h['cd'])
+                self.disc = src if src.endswith('.iso') else iso(src, os.path.join(self.d, 'cd.iso'))
+                R.fs_install(hdf)
+            return hdf, h['shell'] + [h['run']]
         p = os.path.join(t, 'p')
         os.makedirs(p)
         R.sh(['lha', 'xqw=' + p, os.path.join(R.WHDOWNLOAD, h['package'])])
@@ -146,20 +184,47 @@ class Run:
         R.sh(R.PY + [os.path.join(R.BOOT, 'amiga', 'whdload.py'), hdf])
         return hdf, ['cd SYS:Games/' + drawer, ('WHDLoad %s PRELOAD NoVBRMove SplashDelay=-1 %s' % (slave, h['options'])).strip()]
 
+    def put(self, hdf, t, lha, path, dest):
+        d = os.path.join(t, lha[:-4])
+        if not os.path.isdir(d):
+            os.makedirs(d)
+            R.sh(['unar', '-q', '-D', '-o', d, os.path.join(AMINET, lha)])      # Latin-1 names whole; lha drops them on a Mac volume
+        R.check(os.path.exists(os.path.join(d, path)), 'Not in %s: %s' % (lha, path))
+        up = dest.split('/')[:-1]
+        for i in range(len(up)): subprocess.run([R.XDF, hdf, 'makedir', '/'.join(up[:i + 1])], capture_output=True)    # there already
+        R.sh([R.XDF, hdf, 'write', os.path.join(d, path), dest])
+
     # ---- screens and conditions
+    def part(self, a):
+        """the arguments before "in X Y W H" and that part of the screen, (x, y, w, h) or None"""
+        a, _, p = a.partition(' in ')
+        return a.strip(), tuple(int(x) for x in p.split()) if p else None
+
+    def crop(self, img, p):
+        if not p: return img
+        x, y, w, h = p
+        R.check(x + w <= img[0] and y + h <= img[1], 'Not on the screen of %d x %d: the part %d %d %d %d' % (img[:2] + p))
+        return w, h, b''.join(img[2][(j * img[0] + x) * 3:(j * img[0] + x + w) * 3] for j in range(y, y + h))
+
     def screen(self, name=None):
         p = os.path.join(self.d, (name or 'now') + '.ppm')
         img = self.q.screendump(p)
         if name: png(p[:-4] + '.png', img); os.remove(p)
         return img
 
-    def met(self, cond, at, old):
-        """is the condition met? at: the log's length at the step's start; old: [screen of the test before, its time]"""
+    def met(self, cond, at, old, img=None):
+        """is the condition met? at: the log's length at the step's start; old: [screen of the test before, its time];
+        img: the picture to look at, else the screen now"""
         w, _, arg = cond.partition(' ')
         if w == 'diw': return bool(re.search(r'\[vecs\] frame [^\n]* diw %s/' % re.escape(arg.lower()), self.q.log()[at:]))
         if w == 'log': return bool(re.search(arg, self.q.log()[at:]))
-        img = self.screen()
-        if w == 'change': return self.last is not None and 100 * Q.compare(img, self.last) > float(arg)
+        arg, p = self.part(arg)
+        img = self.crop(img or self.screen(), p)
+        if w == 'change': return self.last is not None and 100 * Q.compare(img, self.crop(self.last, p)) > float(arg)
+        if w == 'area':
+            c, n = arg.split()
+            one = img[:2] + (bytes.fromhex(c) * (img[0] * img[1]),)
+            return 100 * (1 - Q.compare(img, one)) > float(n)
         if w == 'colours': return Q.colours(img) > int(arg)
         if w == 'still':
             if old and time.time() - old[1] < 2: return False
@@ -211,6 +276,27 @@ class Run:
         self.q.mouse_button(0)
         time.sleep(0.15)
 
+    def do_point(self, a):
+        x, y = map(int, a.split())
+        p = self.q.move_to(x, y, os.path.join(self.d, 'now.ppm'))
+        R.check(p and abs(p[0] - x) < 5 and abs(p[1] - y) < 5, 'Not at %d, %d: the pointer (%s)' % (x, y, p))
+
+    def do_click(self, a):
+        v = [int(x) for x in a.split()]
+        self.do_point('%d %d' % tuple(v[:2]))
+        for _ in range(v[2] if len(v) > 2 else 1): self.do_button('left 120')
+
+    def do_type(self, a):
+        for c in a: self.do_key(('shift-' + c.lower() if c.isupper() else 'shift-' + SHIFTED[c] if c in SHIFTED else NAMED.get(c, c)) + ' 30')
+
+    def do_workbench(self, a):
+        end = time.time() + float(a)
+        while not R.text_at(self.screen(), 'Workbench'):
+            R.check(self.q.alive() and time.time() < end, 'Not back on the Workbench in %s s' % a)
+            time.sleep(1)
+        R.check(self.q.wait_log(r'\[hb\]', 20, start=len(self.q.log())), 'Not alive on the Workbench: no heartbeat')
+        self.say('quit', True, 'the Workbench screen back (%d colours)' % Q.colours(self.screen('quit')))
+
     def do_repeat(self, a):
         n, _, l = a.partition(' ')
         for _ in range(int(n)): self.step(l)
@@ -218,29 +304,49 @@ class Run:
     def do_until(self, a):
         s, _, rest = a.partition(' ')
         cond, _, l = rest.partition(' : ')
-        at, old, end = len(self.q.log()), [], time.time() + float(s)
+        l, _, gap = l.partition(' / ')
+        ways = [x.strip() for x in l.split(' | ') if x.strip()]
+        at, old, end, again = len(self.q.log()), [], time.time() + float(s), 0
         while not self.met(cond.strip(), at, old):
             R.check(self.q.alive(), 'Not running: qemu')
             R.check(time.time() < end, 'Not met in %s s: %s' % (s, cond.strip()))
-            if l: self.step(l.strip())
+            if ways and time.time() >= again:
+                self.step(ways[0])
+                ways.append(ways.pop(0))
+                again = time.time() + float(gap or 0)
             else: time.sleep(0.3)
 
     def do_mark(self, a):
-        name, _, n = a.partition(' ')
+        a, _, cond = a.partition(' : ')
+        name, _, n = a.strip().partition(' ')
         img = self.screen(name)
         c, off = Q.colours(img), 100 * Q.compare(img, self.last) if self.last else 100.0
-        self.last = img
-        ok = c > int(n or 4) and off > 1
+        old, self.last = self.last, img
+        ok = c > int(n or 4) and (off > 1 or bool(cond))
         self.say(name, ok, '%d colours, %.0f %% other than the mark before' % (c, off))
         R.check(ok, 'Not a screen of its own: %s (%d colours, %.1f %% other than the mark before)' % (name, c, off))
+        self.shows(name, cond, img, old)
+
+    def shows(self, name, cond, img, old):
+        """the condition behind a mark, on the mark's own picture; "change" there is against the mark before (old)"""
+        if not cond: return
+        self.last, last = old, self.last
+        ok = self.met(cond.strip(), 0, None, img)
+        self.last = last
+        if not ok: self.say(name, False, 'not met: %s' % cond.strip())
+        R.check(ok, 'Not on the screen of %s: %s' % (name, cond.strip()))
 
     def do_moved(self, a):
+        a, _, cond = a.partition(' : ')
+        a, part = self.part(a)
         name, p = a.split()
         img = self.screen(name)
-        off = 100 * Q.compare(img, self.last)
-        self.last = img
-        self.say(name, off > float(p), '%.0f %% of the screen other after the input' % off)
-        R.check(off > float(p), 'Not followed: the input before %s (%.1f %% of the screen other)' % (name, off))
+        off = 100 * Q.compare(self.crop(img, part), self.crop(self.last, part))
+        old, self.last = self.last, img
+        where = 'the screen' + (' at %d %d %d %d' % part if part else '')
+        self.say(name, off > float(p), '%.0f %% of %s other after the input' % (off, where))
+        R.check(off > float(p), 'Not followed: the input before %s (%.1f %% of %s other)' % (name, off, where))
+        self.shows(name, cond, img, old)
 
     def hb(self):
         """the last heartbeat: ticks, frames, trapped writes, blits, the renderer's VIA clocks, rows, full redraws, longest"""
@@ -313,7 +419,9 @@ class Run:
             subprocess.run([R.XDF, hdf, 'delete', 's/User-Startup'], capture_output=True)        # none on the test volume
             R.sh([R.XDF, hdf, 'write', us, 's/User-Startup'])
             extra = ['-append', self.head['boot']] if self.head['boot'] else []
-            with Q.Qemu('games-' + self.name, self.d, R.bench_args(hdf) + extra, bios=False, console='A', audio_wav=self.wav) as q:
+            if self.args.icount: extra += ['-icount', R.SPEED_ICOUNT]
+            if self.head['cd']: extra += R.cdrom(3, self.disc)
+            with Q.Qemu('games-' + self.name, self.d, R.bench_args(hdf, self.head['mac']) + extra, mem=int(self.head['mem'] or 0) or None, bios=False, console='A', audio_wav=self.wav) as q:
                 self.q, self.t0 = q, time.time()
                 try:
                     self.start()
@@ -335,7 +443,7 @@ class Run:
         except Exception as e:
             self.bad = str(e) if isinstance(e, R.Fail) else 'Not completed: %r' % e
         if not self.args.keep:
-            for f in ('wb.hdf', 'now.ppm'):
+            for f in ('wb.hdf', 'now.ppm', 'cd.iso'):
                 if os.path.exists(os.path.join(self.d, f)): os.remove(os.path.join(self.d, f))
             shutil.rmtree(os.path.join(self.d, 'x'), ignore_errors=True)
         log = ''
@@ -360,6 +468,7 @@ def main():
     ap.add_argument('--list', action='store_true')
     ap.add_argument('-j', type=int, default=1, help='runs beside each other (default 1: the figures of "measure" count only then)')
     ap.add_argument('--keep', action='store_true', help='keep the volume and the unpacked package')
+    ap.add_argument('--icount', action='store_true', help='qemu counts instructions (32 ns each): figures that do not follow the host')
     ap.add_argument('-v', dest='verbose', action='store_true', help='each mark as it is reached')
     args = ap.parse_args()
     every = sorted(f[:-4] for f in os.listdir(SCRIPTS) if f.endswith('.txt'))

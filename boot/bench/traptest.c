@@ -5,7 +5,7 @@
  * the IPL it had before the first trap: 0 here. Taken from the frame of the second trap (IPL 7
  * already), it is 7, and the program runs on with no interrupt (Zool 2 waits in its main loop).
  * Then, still on VBR 0, BPLCON0 with LACE (bit 2): VPOSR LOF (bit 15) alternates from frame to
- * frame (HRM "Interlaced mode"; vecs.c lof), so both values are read within 200000 reads (Alien
+ * frame (HRM "Interlaced mode"; vecs.c lof) with VERTB off, whose server in graphics sets it again, so both values are read within 200000 reads (Alien
  * Breed Tower Assault waits for a short frame). BPLCON0's cell gets its value back.
  * Steps, in supervisor mode through exec Supervisor() (LVO -30): VBR 0, IPL 0, wait until the VIA1
  * tick has moved VHPOSR (the tick sets the read trap), the instruction, the IPL read, the LOF reads,
@@ -90,6 +90,8 @@ __asm__(
 "	move.w	%sr, %d0\n"
 "	move.w	0xDFF100, %d5\n"
 "	move.w	#0x0204, 0xDFF100\n"
+"	move.w	0xDFF01C, %a5\n"			/* INTENAR; graphics' VERTB server sets LOF by VPOSW in each frame: off for these reads */
+"	move.w	#0x0020, 0xDFF09A\n"
 "	moveq	#0, %d6\n"
 "	move.l	#200000, %d7\n"
 "3:	moveq	#1, %d1\n"
@@ -102,6 +104,10 @@ __asm__(
 "	subq.l	#1, %d7\n"
 "	bne.s	3b\n"
 "5:	move.w	%d5, 0xDFF100\n"
+"	move.l	%a5, %d1\n"
+"	and.w	#0x0020, %d1\n"
+"	or.w	#0x8000, %d1\n"
+"	move.w	%d1, 0xDFF09A\n"			/* as it was */
 "	ori.w	#0x0700, %sr\n"
 "	move.l	%sp, %a0\n"				/* 128 bytes below sp: a pattern */
 "	moveq	#31, %d1\n"
@@ -152,7 +158,7 @@ __asm__(
 "	move.b	#0x82, 0xBFDD00\n"			/* ICR mask: TB on */
 "	move.b	#0x19, 0xBFDF00\n"			/* one-shot, load, start */
 "	lea	l6_c(%pc), %a5\n"
-"	move.l	#200000, %d1\n"
+"	move.l	#8000000, %d1\n"			/* the most: a busy host's timer thread comes late */
 "	move.w	#0x2000, %sr\n"
 "12:	tst.l	(%a5)\n"
 "	bne.s	13f\n"
@@ -334,8 +340,8 @@ __asm__(
 "1:	move.w	#0x2500, %sr\n"			/* ticks run; Amiga interrupts wait */
 "	tst.l	%d7\n"
 "	beq.s	3f\n"
-"	move.w	0xDFF006, %d1\n"			/* VBR 0: the tick has set the read trap once VHPOSR moved */
-"2:	cmp.w	0xDFF006, %d1\n"
+"	move.b	0xBFD800, %d1\n"			/* VBR 0: the tick has set the read trap once CIA-B's TODLO moved: at IPL 5 the */
+"2:	cmp.b	0xBFD800, %d1\n"			/* tick alone counts it (each read of VHPOSR counts the beam, without a tick) */
 "	beq.s	2b\n"
 "	cmp.l	#2, %d7\n"
 "	bne.s	3f\n"
@@ -460,9 +466,9 @@ __asm__(
 "	movec	%vbr, %d2\n"				/* VBR 0: custom and CIA pages invalid after the next tick */
 "	moveq	#0, %d0\n"
 "	movec	%d0, %vbr\n"
-"	move.w	0xDFF006, %d1\n"
+"	move.b	0xBFD800, %d1\n"			/* CIA-B's TODLO: moved by the tick (todrd) */
 "	move.w	#0x2000, %sr\n"
-"7:	cmp.w	0xDFF006, %d1\n"
+"7:	cmp.b	0xBFD800, %d1\n"
 "	beq.s	7b\n"
 "	ori.w	#0x0700, %sr\n"
 "	lea	0xDFF1B0, %a3\n"

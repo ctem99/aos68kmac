@@ -1282,12 +1282,17 @@ COLD void scsi_init(void)
  * fails (sav.c: megabytes). Returns 0, -1 bus in use, -2 SCSI error. */
 static volatile u8 net_busy;          /* netlog_tick or serlink_tick has a command on the bus */
 #define NET_BUSY net_busy
+static __attribute__((noinline)) int scsi_bus(int force)
+{
+	if (devb && !force && ((s16)W16((u32)devb->sem + 44) >= 0 || NET_BUSY)) return -1;
+	if (!esp_ok || force) esp_init();
+	return 0;
+}
 int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force)
 {
 	u8 cdb[10], st, sense[18];
 	u32 act, t;
-	if (devb && !force && ((s16)W16((u32)devb->sem + 44) >= 0 || NET_BUSY)) return -1;
-	if (!esp_ok || force) esp_init();
+	if (scsi_bus(force)) return -1;
 	for (t = 0; t < 3; t++) {
 		u32 i;
 		for (i = 0; i < 10; i++) cdb[i] = 0;
@@ -1302,6 +1307,15 @@ int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force)
 		{ u8 rs[6] = { 0x03, 0, 0, 0, 18, 0 }, st2; (void)esp_cmd_dir(id, rs, 6, sense, 18, &act, &st2, DIR_IN); }
 	}
 	return -2;
+}
+
+/* One command to the first CD-ROM drive (unit 7) at a tick, for the Akiko module (cd32/akiko.c), under scsi_raw's
+ * conditions: -1 the bus is in use, -2 no such drive, else esp_cmd_dir's result */
+int scsi_tick(const u8 *cdb, int clen, u8 *buf, u32 len, u32 *act, u8 *st, int force)
+{
+	if (!devb || devb->cdunit == 7) return -2;
+	if (scsi_bus(force)) return -1;
+	return esp_cmd_dir(devb->cdunit, cdb, clen, buf, len, act, st, DIR_ANY) ? -3 : 0;
 }
 
 /* One command for the diagnostic run (diagrun.c, from the Early Startup Control: a task, DOS not
@@ -1430,7 +1444,7 @@ static COLD void netlog_find(void)
 
 /* VIA1 tick, IPL 6, while netlog[0] is set: one frame when the bus is free, the first of: a piece of a finished crash
  * record not sent yet, the counters once a second, text that is due */
-void netlog_tick(void)
+SMALL void netlog_tick(void)
 {
 	struct nl_frame *f = nl_f;
 	volatile u32 *hw = (volatile u32 *)0x00F7F000;
@@ -1614,7 +1628,7 @@ static void sl_in(const u8 *f, u32 n)
 }
 
 /* VIA1 tick, IPL 6, while serlink[0] is set: a frame out when its bytes are due, then the frames that wait */
-void serlink_tick(void)
+SMALL void serlink_tick(void)
 {
 	struct sl_frame *f = sl_f;
 	u32 n, len, k, i;

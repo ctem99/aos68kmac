@@ -2,7 +2,7 @@
  * manual mode, attached pairs, priority against the playfields, collisions.
  *
  * DMA (Agnus; WinUAE custom.cpp generate_sprites, sprstartstop): on the last line of the vertical
- * blank (line 25 PAL) each channel fetches SPRxPOS/SPRxCTL from SPRxPT. On the line VSTART the
+ * blank (line 25 PAL, 20 NTSC) each channel fetches SPRxPOS/SPRxCTL from SPRxPT. On the line VSTART the
  * channel starts fetching SPRxDATA/SPRxDATB, one pair per line, until the line VSTOP, where it
  * fetches the next SPRxPOS/SPRxCTL pair (sprite reuse further down; 0/0 ends the list). VSTART and
  * VSTOP have 9 bits (SPRxCTL bits 2 and 1), ECS 10 bits (bits 6 and 5). Each fetch is one data word
@@ -54,8 +54,10 @@
  * Not modelled: BRDSPRT above and below the window and on lines without bitplanes, a move of SPRxPT or of the attach bit (SPRxCTL bit 7) within the line. */
 #include "vecs.h"
 
-#define VBL_END 25                    /* last line of the PAL vertical blank: sprite POS/CTL fetch, */
-static int vbe = VBL_END;             /* or VBSTOP with BEAMCON0 VARVBEN: this frame's */
+/* last line of the vertical blank: sprite POS/CTL fetch, this frame's: VBSTOP with BEAMCON0 VARVBEN, else line 25 of a PAL
+ * beam and 20 of an NTSC one (Minimig agnus_beamcounter.v VBSTOP_PAL_VAL, VBSTOP_NTSC_VAL, WinUAE custom.h VBLANK_ENDLINE_*
+ * less 1). With 25 for both an NTSC program's sprite that starts on lines 21-25 was not shown */
+static int vbe = 25;
 static int sdb;                       /* FMODE SSCAN2 */
 #define MAXW 2048
 #define CQ_N 1024                     /* cq's bytes */
@@ -151,7 +153,8 @@ void spr_frame(const u16 *r)
 		}
 	}
 	spr_fmode(r[0x1FC >> 1]);
-	vbe = chip_ecs && (r[0x1DC >> 1] & 0x1000) ? r[0x1CE >> 1] & 0x7FF : VBL_END;
+	i = chip_ecs ? r[0x1DC >> 1] : chip_ntsc ? 0 : 0x0020;                /* BEAMCON0, as vecs.c beam_set */
+	vbe = i & 0x1000 ? r[0x1CE >> 1] & 0x7FF : i & 0x0020 ? 25 : 20;
 	spr_clx = 0; late_m = 0;
 	spr_pgn = 0;
 	spr_cqn = 0;                          /* the last frame's kept lines: not read, dropped (Collisions on demand) */

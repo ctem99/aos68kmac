@@ -77,22 +77,12 @@ power-on, the CD32 boot animation) is not covered.
   offset, CD_READXL over three nodes, CD_PLAYTRACK with CD_QCODELSN, CD_PAUSE and AbortIO, on the console.
 - qemu's scsi-cd serves one data track (an ISO image): CD audio tracks are on a BlueSCSI "CD3 <name>.cue"
   image or a real disc only.
-- Akiko trace (test builds): `make AKIKO=1 O=out/akiko1` (no Akiko: the ID reads 0) or
-  `make AKIKO=2 O=out/akiko2` (ID $C0CACAFE, the chunky-to-planar register at $B80038, NVRAM I2C lines
-  reading high, CD registers without interrupts) make the page $B80000 invalid: every access by a program
-  is logged ("[akiko] read/write", then counts per register) and carried out once on the page made valid,
-  traced (cart/akiko.c).
-- Discs that take over the machine: a program that clears ExecBase and reads the disc through Akiko's CD
-  controller itself (command and status rings, DMA buffers and interrupt flags at $B80004-$B80024) gets no
-  answer, because no CD controller is behind $B80000. Last Ninja 3 (System 3, 1994) is one: its NINJA3,
-  started by the disc's S:Startup-Sequence, writes $0 to address 4, sets SR to $2700, reads the pad through
-  CIA-A PRA bit 7 and POTGO, then opens "cd0:" and loads NINJA.A with its own CD driver, repeating each
-  call until it succeeds. The screen stays black. Traced with `make AKIKO=2`:
-  writes to $B80010, $B80014, $B8001D, $B8001F, $B80024, $B80008 and $B80020, reads of the ring indices
-  $B80019, $B8001A and $B8001F. Its NVRAM routine uses $B80030. Such discs need
-  Akiko's CD controller on macscsi.device, which is planned as part of a CD32 Kickstart profile. The WHDLoad install LastNinja3CD32 runs the same game files (its Disk.1 and
-  Disk.2 are the disc's NINJA.A and NINJA.B, byte for byte).
-- Not covered: Akiko in normal builds; CD audio as digital samples. The CD32 controller's serial protocol
+- Discs that take over the machine: a program that reads the disc through Akiko's CD controller itself needs the chip
+  set CD32 (Hardware Options; cartridge.md "Chip set CD32"). Last Ninja 3 (System 3, 1994) is one: its NINJA3, started by the
+  disc's S:Startup-Sequence, writes $0 to address 4, sets SR to $2700 and loads NINJA.A with its own CD driver. The disc's
+  data come from the first CD-ROM drive, as for CD0:. With OCS, ECS or AGA its screen stays black. The WHDLoad install LastNinja3CD32 runs
+  the same game files (its Disk.1 and Disk.2 are the disc's NINJA.A and NINJA.B, byte for byte).
+- Not covered: CD audio as digital samples. The CD32 controller's serial protocol
   (programs that clock the pad through CIA-A PRA bit 7 and POTGO, WHDLoad CD32 installs among them) is on
   the joystick layer in layout CD32 (cart/adb.c "CD32 pad serial protocol").
 
@@ -206,7 +196,8 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 - Volume search: the Apple partition map (512-byte or 2048-byte entries) or a bare volume for HFS and HFS+,
   the volume descriptors from sector 16 for ISO 9660. Names of an ISO 9660 disc: Rock Ridge when the root
   directory has NM entries; the ISO 9660 names as written when it has Amiga AS entries (Amiga mastering
-  programs keep mixed-case names there); else Joliet; else ISO 9660 (without ";1").
+  programs keep mixed-case names there); else Joliet; else ISO 9660 (without ";1"). A lock's fl_Key is the
+  object's first sector there: CD programs take it to read the file by CD_READXL (Zool 2's animation player cdgsxl).
 - Names are shown in ISO Latin-1: Mac Roman (HFS), decomposed UTF-16 (HFS+), UCS-2 (Joliet), UTF-8 or ISO
   Latin-1 (Rock Ridge). A character without an ISO Latin-1 code gets a look-alike or "_", "/" and ":" in a
   name become "_"; such an object is found by its shown name. Names on an HFS volume: up to 31 characters,
@@ -232,6 +223,11 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   back its change interrupt, devices and memory and ends, packets sent to it after ACTION_DIE fail with
   error 218, and the next use of the device starts it again).
   Links and record locks are not served.
+- Paths: a name with a device or assign before the colon starts at the lock dos.library hands over with it (SYS:C, with
+  SYS: assigned to a drawer of the CD, is that drawer's C), a name with a volume's own name at its root. A drawer
+  missing in the middle of a path is "object not found" (205), as on FFS and RAM:: dos.library tries the next
+  drawer of a multi-assign after that error alone (LIBS:gadgets/... in Libs, then Classes). The BlueSCSI's shared
+  folder (toolboxfs) does the same. A boot floppy disk made from an installer CD's drawer (boot/media.py) needs both.
 - Processes: one process and one copy of the code serve every mount entry of DosType 0x4D414300 (CD0,
   MAC0-MAC3, ICD0). The first handler dos.library starts becomes the server (macfs/handler.c
   handler_entry): before it answers its own startup packet it adds a public port "MacFileSystem" and a

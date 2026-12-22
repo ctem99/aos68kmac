@@ -363,7 +363,8 @@ static int lookup_ent(struct vol *v, struct node *dir, const char *name, struct 
 	return err;
 }
 
-/* Path of AmigaDOS: text up to a ":" names the volume, "/" between names, an empty name is the parent.
+/* Path of AmigaDOS: "/" between names, an empty name is the parent. dos.library keeps the name before a ":" and gives the lock that it
+ * stands for: the drawer of an assign (SYS:C with SYS: on a drawer), none for the volume. A path that begins with ":" is from the root.
  * parent != 0: stops at the directory of the last name and returns that name in leaf. */
 static int walk(struct vol *v, struct node *from, const char *path, struct node **out, char *leaf)
 {
@@ -372,7 +373,8 @@ static int walk(struct vol *v, struct node *from, const char *path, struct node 
 	struct ent e;
 	int err;
 	if (!LIVE(v)) return E_NOTMOUNTED;
-	if (p) { path = p + 1; cur = v->root; } else cur = from ? from : v->root;
+	cur = from && p != path ? from : v->root;
+	if (p) path = p + 1;
 	if (cur->gone || cur->vol != v) return E_NOTMOUNTED;
 	node_ref(cur);
 	while (*path) {
@@ -390,7 +392,9 @@ static int walk(struct vol *v, struct node *from, const char *path, struct node 
 		if (leaf && !*path) { strcpy(leaf, comp); *out = cur; return 0; }
 		if ((err = lookup_ent(v, cur, comp, &e, 0))) {
 			node_put(cur);
-			return (err == E_NOTFOUND && *path) ? E_NODIR : err;
+			/* a missing drawer in the middle is "object not found" as on FFS and RAM:. dos.library tries the next drawer
+			 * of an assign (LIBS:gadgets/... in Libs, then Classes) after that error alone */
+			return err;
 		}
 		nx = node_get(v, cur, &e);
 		node_put(cur);

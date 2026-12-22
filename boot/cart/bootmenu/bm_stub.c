@@ -18,6 +18,7 @@
 #include "../../caps.h"
 #include "../../autocfg.h"
 #include "../../drives.h"
+#include "../../cd32/akiko.h"
 
 #define HWINFO   ((volatile ULONG *)0x00F7F000)
 #define HW_MAGIC 0x414F5348
@@ -56,6 +57,25 @@ extern int scsi_diag(int id, const UBYTE *cdb, int clen, UBYTE *buf, ULONG len, 
 extern int  scsi_file_unit(int id, const unsigned int *runs, unsigned int nruns, unsigned int blocks, int wprot);   /* scsi.c */
 extern UBYTE diag_area[];                    /* cart.S */
 extern void goaway(void);                    /* cart.S */
+extern UWORD vecs_t2(void);
+extern int scsi_tick(const UBYTE *cdb, int clen, UBYTE *buf, ULONG len, ULONG *act, UBYTE *st, int force);   /* scsi.c */
+extern int scsi_raw(int id, int write, ULONG lba, ULONG n, UBYTE *buf, int force);
+extern void aline_wb(ULONG a, ULONG d, ULONG size, ULONG sr);   /* chip.c */
+extern volatile ULONG *pte_ak, *void_tr;
+extern ULONG void_old, scratch_phys;
+extern int tracing;
+extern UWORD trace_ipl;
+extern void cia_live(void), custom_rmode(int on);        /* vecs.c, chip.c */
+extern UWORD intreq;
+extern int vbr_virtual(int on, ULONG pc);                /* vbr.c */
+extern UBYTE vbr_virt0;
+extern int (*ak_acc)(ULONG *r, ULONG frame);
+extern unsigned int *ak_hook[3];                         /* cart.S */
+extern void chip_live(int set);                           /* vecs.c */
+extern struct ak_ops *ak;
+extern const struct sv_ent *sv_tabs[4];                   /* sav.c */
+extern void own_add(ULONG lo, ULONG size);
+extern void crash_super(void (*fn)(void));                /* crash.c */
 static ULONG *load(int index, ULONG *size, const char **why);
 
 static const char title[] = "Amiga Early Startup Control";    /* bootmenu.c MSG_MAIN_TITLE */
@@ -134,6 +154,9 @@ static const struct bm_calls calls = {
 	fd_insert_from, fd_set_place,
 	scsi_file_unit, diag_area, (unsigned int *(*)(int, unsigned int *, const char **))load,
 	goaway,
+	vecs_t2, scsi_tick, scsi_raw, fdf_state, aline_wb,
+	&ak_acc, ak_hook, &pte_ak, &void_tr, &void_old, &scratch_phys, &tracing, &trace_ipl,
+	cia_live, custom_rmode, &intreq, vbr_virtual, &vbr_virt0,
 };
 
 static ULONG sum(const ULONG *l, ULONG n)
@@ -145,7 +168,7 @@ ULONG s = 0;
 	return s;
 }
 
-static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick" };
+static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick", "akiko" };
 /* module index of the module table (bm_calls.h), relocated into allocated memory: its entry, or 0 and *why */
 static ULONG *load(int index, ULONG *size, const char **why)
 {
@@ -201,6 +224,10 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 	return m;
 }
 
+static void __attribute__((noinline)) unloaded(int index, const char *why)
+{
+	puts_("[bootmenu] Not loaded: "); puts_(modname[index]); puts_(" module ("); puts_(why); puts_(")\n");
+}
 /* module index loaded, called with the call table and freed; 0: the stub's RomTag goes on */
 static ULONG run(int index)
 {
@@ -210,10 +237,28 @@ const char  *why;
 	if ((m = load(index, &size, &why))) {
 		((ULONG (*)(const struct bm_calls *))m)(&calls);
 		FreeMem(m, size);
-	} else {
-		puts_("[bootmenu] Not loaded: "); puts_(modname[index]); puts_(" module ("); puts_(why); puts_(")\n");
-	}
+	} else
+		unloaded(index, why);
 	return 0;
+}
+
+/* the chip set CD32: its Akiko (cd32/akiko.c) loaded and kept, at the first cold start with it chosen (dv_stub_init) or
+ * at the start of a program whose record names it (vbr.c rec_cmd_start). Without it the chip set is AGA */
+static void ak_boot(void) { if (chip_set == 3) chip_live(3); }      /* AGA without the module */
+void ak_load(void)
+{
+ULONG       *m, size = 0;
+const char  *why;
+
+	if (ak)
+		return;
+	if ((m = load(BMOD_AKIKO, &size, &why))) {
+		own_add((ULONG)m, size);
+		ak = ((struct ak_ops *(*)(const struct bm_calls *))m)(&calls);
+		sv_tabs[3] = ak->sv;
+	} else
+		unloaded(BMOD_AKIKO, why);
+	crash_super(ak_boot);
 }
 
 /* a number key 1-8 down now (keyboard.device KBD_READMATRIX, devices/keyboard.h: raw key k is bit
@@ -253,6 +298,8 @@ int          held = !(*(volatile UBYTE *)0xBFE001 & (1 << 6)), key = 0;
  * the boot disk, and afterwards only while the record names something. */
 ULONG dv_stub_init(void)
 {
+	if (chip_set == 3)
+		ak_load();
 	if (HWINFO[0] != HW_MAGIC || !HWINFO[23] || (drv_valid((const struct drv_rec *)DRV_ADDR) && !drv_used((const struct drv_rec *)DRV_ADDR)))
 		return 0;
 	return run(BMOD_DRIVES);

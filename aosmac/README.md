@@ -41,11 +41,12 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
   | Partitions (not for an installer CD) | sizes, contents and names, the bar |
   | Compatibility | Picasso96, the archives, the additions of each partition (for an installer CD the installer has that choice) |
   | Kickstarts | the files for DEVS:Kickstarts |
+  | Floppies and CD (not for an installer CD) | floppy and CD images that start with the hard drive as they are |
   | Destination | an image file or a hard drive |
   | QEMU | Mac ROM, program, Start in QEMU |
   | Copy | disks copied block by block |
 
-  A tab with something missing or wrong has a ! after its name, and a click on the message leads to the field that it names. Command-1 to Command-7 (Linux and
+  A tab with something missing or wrong has a ! after its name, and a click on the message leads to the field that it names. Command-1 to Command-8 (Linux and
   Windows: Alt) lead to a tab, Control-Tab and Control-Shift-Tab to the next and the previous one. What was entered stays with another tab or kind of image.
 - Macintosh model: the entries of aosmac.py MODELS. It sets the Mac ROM accepted and the qemu machine.
 - Files: each is read when it is chosen. Below its field its contents are named, or the reason why it is not accepted, in the wording of the command line. An empty
@@ -73,6 +74,9 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
   start. What is on a volume already and what an addition needs of it is found in its files. The line below them names what an addition is, what it needs, and why
   one cannot be chosen.
 - Kickstarts: files for Devs/Kickstarts (`--kickstarts` below), with what is read from each; they are the addition Kickstart Files.
+- Floppies and CD: floppy images and one CD image (`--media` below), with what is read from each; Up and Down set the order of the floppy disks, the first
+  of which is in DF0: at the start. A hard drive without volumes gets the empty partitions Workbench and Work, and every one at its end Floppies; the bar shows it. An image file
+  only, not compressed; Start in QEMU attaches the floppy disk and the CD made beside it.
 - Destination, Image File: drawer and name. The drawer may be the mounted SD card of a BlueSCSI. SCSI ID and format change the name.
   Hard Drive: one from the list ("Hard drives" below); its size is used in place of the size set.
 - Build: ghosted while something is not given or not accepted, with the reason beside it. The size of the image and the free space are shown there before the
@@ -171,6 +175,12 @@ the test volume, the Picasso96 drawer), compared with the test's own image and t
   unpacked before a BlueSCSI or qemu uses it.
 - `--mac`: the Mac model; q800 (the Quadra 800) is the only one.
 - `--parts`: the compiled parts; default boot/out/release.
+- `--media`: floppy images (ADF, 901,120 bytes) and one CD image (sectors of 2048 bytes, or raw ones of 2352 alone or by their .cue or .ccd), taken for
+  what is in them, of any system: its own installer installs it on the empty partitions Workbench and Work. Beside the image file go the first floppy
+  disk as SCSI ID 1 (`HD10_512.hda`, in DF0: when the Mac starts) and the CD as SCSI ID 3 (`CD3 <volume>.iso`); all floppy disks lie on the
+  partition Floppies with an icon each that puts it into DF0:, and Eject. A CD with the files of a boot floppy disk gets one made from them
+  (boot/docs/floppy.md "A system's installer from its floppy or CD images"). With `--hdf` they start beside its system; without it the partitions are
+  empty for an installer.
 
 ## What is read from a volume
 

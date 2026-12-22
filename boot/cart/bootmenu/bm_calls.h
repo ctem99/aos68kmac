@@ -10,8 +10,9 @@
 struct fdfile;
 struct fdf_parts;
 #define BMC_MAGIC   0x424D4354              /* 'BMCT' */
-#define BMC_VERSION 8                       /* 6: the load of a file picked in the module; 7: file_unit,
-                                             * diag_area, mod_load (the drives module); 8: goaway */
+#define BMC_VERSION 9                       /* 6: the load of a file picked in the module; 7: file_unit,
+                                             * diag_area, mod_load (the drives module); 8: goaway;
+                                             * 9: what Akiko takes */
 struct bm_calls {
 	unsigned int   magic;
 	unsigned short version, size;
@@ -23,7 +24,7 @@ struct bm_calls {
 	                                         * the settings block (HWINFO[23]) and the blocks next to it; 0 = done */
 	void (*puts)(const char *s);            /* debug console (0 in a release build) */
 	void (*dec)(unsigned int v);
-	int  *chip_set;                         /* chip.c: chip set presented, 0 OCS, 1 ECS, 2 AGA */
+	int  *chip_set;                         /* chip.c: chip set presented, 0 OCS, 1 ECS, 2 AGA, 3 CD32 */
 	volatile unsigned char *joy_on;         /* adb.c: joystick layer on */
 	int  (*adb_from_amiga)(unsigned char raw);
 	void *mem_info;                         /* vecs.c struct mem_info: the Memory Options figures */
@@ -74,6 +75,24 @@ struct bm_calls {
 	                                         * allocated memory of *size bytes; 0 and *why when not loaded */
 	/* version 8: the Kickstart file module (kickfile/kickfile.c) */
 	void (*goaway)(void);                   /* cart.S: the end of ColdReboot, entered in supervisor mode */
+	/* version 9: the Akiko module (cd32/akiko.c), resident; its entry returns its struct ak_ops */
+	unsigned short (*t2)(void);             /* vecs.c: VIA1 timer 2, 783360 Hz, counting down */
+	int  (*scsi_tick)(const unsigned char *cdb, int clen, unsigned char *buf, unsigned int len, unsigned int *act,
+	                  unsigned char *st, int force);          /* scsi.c: a command to the first CD-ROM drive at a tick */
+	int  (*scsi_raw)(int id, int write, unsigned int lba, unsigned int n, unsigned char *buf, int force);
+	const unsigned char *(*fdf_state)(const unsigned char *name, unsigned int *loc);      /* floppy/adffile.c */
+	void (*wb)(unsigned int a, unsigned int d, unsigned int size, unsigned int sr);       /* chip.c aline_wb */
+	int  (**ak_acc)(unsigned int *r, unsigned int frame);                                 /* chip.c, from here on: */
+	unsigned int **ak_hook;                        /* cart.S: where acc_fault is changed to call it */
+	volatile unsigned int **ak_pte, **void_tr;     /* the descriptor of Akiko's page; the one the traced instruction uses, */
+	unsigned int *void_old, *scratch_phys;         /* what trace_c puts back into it; the scratch page */
+	int  *tracing;                                 /* as chip.c trace_one sets them */
+	unsigned short *trace_ipl;
+	void (*cia_live)(void);                        /* vecs.c: the CIAs counted up to now, where no tick comes */
+	void (*custom_rmode)(int on);                  /* chip.c: 2: reads of the CIA pages trapped until the next tick */
+	unsigned short *intreq;                        /* vecs.c: the Amiga's INTREQ */
+	int  (*vbr_virtual)(int on, unsigned int pc);  /* vbr.c: page 0 is the vector table of the program that runs */
+	unsigned char *vbr_virt0;                      /* it is */
 };
 
 /* the modules on the boot disk (mkimage.py): each an AmigaDOS load file of one HUNK_CODE with
@@ -84,10 +103,10 @@ struct bm_calls {
  * image without them), [BMOD_PAY] the blocks of the payload in front of the menu module, [127] ~(sum of [0..126]). A module that is not on the disk has four zero longs. */
 #define BMOD_MAGIC  0x424D4F44              /* 'BMOD' */
 #define BMOD_TABLE  2                       /* blocks before the settings block */
-enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_N = 5 };   /* module indices: the Early Startup
+enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_N };   /* module indices: the Early Startup
                                              * Control, the drives module (drives/drives.c), the folder
                                              * filesystem (folderfs/), the filesystem handler for Mac volumes (macfs/),
-                                             * the Kickstart file module (kickfile/) */
+                                             * the Kickstart file module (kickfile/), the CD32's Akiko (cd32/akiko.c) */
 #define BMOD_PAY    119                     /* table long: payload blocks before the menu module (the built-in Kickstart) */
 #define BMOD_DRV    120                     /* table long: drives record blocks (9: the settings' and 8 profiles') */
 #endif

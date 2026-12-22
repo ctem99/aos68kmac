@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""Where a frame's time goes in a program run: tests/games.py's
+scripts run with the qprof plugin (tests/qprof/qprof.c), and each `measure` step of a script is profiled: the instructions
+run in it by place (the cartridge's functions, Kickstart's modules, the program's RAM), the exceptions and interrupts taken,
+per frame.
+
+The script's steps run at the host's speed, without -icount and without the plugin (under -icount most scripts fail before
+`measure`: loading takes the guest several times as long, so timed steps come too early). At `measure` qemu is stopped and
+its state written by qemu's migration to a file; a second qemu takes the state on under -icount shift=5,sleep=off with the
+plugin, --settle frames, then --windows windows of --frames frames, no input. There the guest's time is its instructions x 32
+ns (the speed test's -icount shift) and the host's load changes nothing. --poke starts the same state with cells of the
+cartridge changed, for two ways of one build side by side. What a figure stands for: work, in instructions, and the share of
+the frame it takes on a CPU that runs every instruction in 32 ns. A 68040 does not: a MOVEM or MOVE16 counts as one
+instruction, an exception's entry, a cache miss and the video memory's wait count nothing.
+
+    sh tests/qprof/build.sh <dir>
+    python3 -I tests/qprof/gameprof.py --hdf <hdf> --plugin <dir>/libqprof.dylib --out <dir> Lemmings ...
+    python3 -I tests/qprof/gameprof.py --summary <dir>/*/*.txt           # the finished tables, a line each
+    python3 -I tests/qprof/gameprof.py --show <dir>/<name>/<measure>     # the table again from its snapshots
+
+Results: <out>/<name>/<measure>.txt (the table over all windows, with each group's spread between them), <measure>.0 to .<n>
+(the plugin's snapshots), .png (the screen at the end; <measure>-at.png the one the state was taken at), with --blits blits.txt
+(every blit's registers and every render, by frame: qprof.c), the run's own files in
+out/tests/games/<name>/ as tests/games.py leaves them. The groups (GROUPS below) are the cartridge's parts by source file
+and line; vecs_render's own instructions include what the compiler inlined into it (the render's parts by the cartridge's
+own clocks: diag.h D_RND_PART)."""
+import argparse, bisect, collections, os, re, shutil, struct, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TESTS = os.path.dirname(HERE)
+sys.path.insert(0, TESTS)
+import run as R
+import games as G
+import qemu as Q
+
+CART = os.path.join(R.BOOT, 'cart')
+SHIFT, NS = 5, 32                        # -icount shift; ns an instruction
+CELLS = ('frames_c ticks_c wfaults_c blits_c rnd_clk rnd_rows rnd_full rnd_scroll rnd_scrrows rnd_idle rnd_mlines renders').split()
+MORE = 'rnd_flip rnd_fliphit rnd_chk rnd_chkbad rnd_chkrow'.split()       # read where the build has them
+
+# the cartridge's parts: (file, first line, the line behind the last, each by its number or by a text in it, group); the first that holds a function's definition decides
+GROUPS = [('vecs.c', 'void cia_write(', 'frame_len(', 'CIA writes'), ('vecs.c', 'int vecs_service(', 'int vecs_enable(', 'tick service'),
+          ('vecs.c', 'static u32 pix24(', 'struct dx_ent dx_vecs', 'renderer, other'), ('sprite.c', 1, 99999, 'render: sprites'), ('chip.c', 'void chip_select(', 'void custom_write(', 'blitter'), ('chip.c', 'void custom_write(', 'u32 mmu_user_tables(', 'trapped writes'),
+          ('chip.c', 'u32 mmu_user_tables(', 'int vs_rect(', 'M bits, MMU'), ('chip.c', 'int vs_rect(', 99999, 'RTG shadow'), ('paula.c', 1, 99999, 'sound'),
+          ('audio.c', 1, 99999, 'sound'), ('vbr.c', 1, 99999, 'program interrupts (vbr.c)'), ('scsi.c', 1, 99999, 'SCSI'),
+          ('adb.c', 1, 99999, 'ADB')]
+# the renderer's parts by function; its other functions (vecs_render itself with what is inlined into it) stay "renderer, other"
+RENDER = {'render: conversion': 'c2p_line line_px c2p_cl c2p_at c2p_place ham_tab ham_line dec8 dec32 map8 dpf_map ecs_shres_line bs_fetch pf_blank pf_test',
+          'render: rows to the screen': 'out_line out_rgb row_move row_span fill_span fill_rows m16_lines m16_fill scr_move put_px',
+          'render: copper': 'copper_run cop_at cop_ix cop_lines cl_range cl_look cl_pick cl_kept cop_meet scr_sig line_cop line_col ci_run xm_used xm_build xm_mark xm_line',
+          'render: signatures, M bits': 'row_sig line_m line_mod pg_look pg_written pg_steps pg_list pg_frame idl_sig idl_same line_rows'}
+RENDER = {f: g for g, l in RENDER.items() for f in l.split()}
+SYMGROUP = {'acc_fault': 'trapped writes', 'l6_handler': 'tick service', 'l6_disp': 'tick service'}
+
+
+def defs(path):
+    """function name -> line of its definition in a C file"""
+    d = {}
+    for n, l in enumerate(open(path, encoding='latin-1'), 1):
+        if l.startswith((' ', '\t', '#', '/', '*')) or ';' in l.split('{')[0] or '=' in l.split('(')[0]: continue
+        names = [x for x in re.findall(r'(\w+)\s*\(', l) if x not in ('__attribute__', 'optimize', 'noinline', 'aligned', 'section', 'always_inline')]
+        if names and re.match(r'[A-Za-z_]', l): d.setdefault(names[0], n)
+    return d
+
+
+def border(path, x):
+    """the line number a border of GROUPS stands for: a number, or the first line with the text that is no declaration"""
+    if isinstance(x, int): return x
+    for n, l in enumerate(open(path, encoding='latin-1'), 1):
+        if x in l and not l.startswith((' ', '\t', '/')) and not l.rstrip().endswith(';'): return n
+    raise SystemExit('Not in %s: %s (GROUPS)' % (path, x))
+
+
+class Syms:
+    """the cartridge's text symbols (out/vecs.elf) with their file and group; Kickstart's modules (cart/ks.rom)"""
+    def __init__(self, elf, rom):
+        tab = subprocess.run(['m68k-elf-objdump', '-t', elf], capture_output=True, text=True, check=True).stdout
+        fil, sy = None, []
+        for l in tab.splitlines():
+            m = re.match(r'([0-9a-f]{8}) (.)(.{6}) (\S+)\t[0-9a-f]{8} (\S+)$', l)
+            if not m: continue
+            a, scope, kind, sec, name = int(m.group(1), 16), m.group(2), m.group(3), m.group(4), m.group(5)
+            if 'f' in kind and sec == '*ABS*': fil = name.replace('.o', '.S') if name.endswith('.o') else name; continue
+            if sec.startswith('*') or not 0xF00000 <= a < 0xF4DC00: continue
+            sy.append((a, name, fil if scope == 'l' else None))
+        objs = {}
+        for o in os.listdir(os.path.join(R.BOOT, 'out')):
+            if o.endswith('.o'):
+                for l in subprocess.run(['m68k-elf-nm', '--defined-only', os.path.join(R.BOOT, 'out', o)], capture_output=True, text=True).stdout.splitlines():
+                    p = l.split()
+                    if len(p) == 3 and p[1] == 'T': objs.setdefault(p[2], o[:-2] + '.c')
+        src = {}
+        for f in set(g[0] for g in GROUPS):
+            p = os.path.join(CART, f) if os.path.exists(os.path.join(CART, f)) else os.path.join(CART, 'devices', f)
+            src[f] = defs(p) if os.path.exists(p) else {}
+        groups = [(f, border(os.path.join(CART, f), lo), border(os.path.join(CART, f), hi), g) for f, lo, hi, g in GROUPS]
+        self.more = [k for k in MORE if re.search(r'\s%s$' % k, tab, re.M)]
+        self.sy = sorted((a, n, f or objs.get(n, '?')) for a, n, f in sy)
+        self.addr = [s[0] for s in self.sy]
+        self.grp = {}
+        for a, n, f in self.sy:
+            b = n.split('.')[0]                          # the compiler's copies: scr_sig.constprop.0
+            g = SYMGROUP.get(b) or RENDER.get(b)
+            if not g:
+                ln = src.get(f, {}).get(b)
+                for gf, lo, hi, gg in groups:
+                    if gf == f and ln and lo <= ln < hi: g = gg; break
+            self.grp[n] = g or 'cartridge, other'
+        self.mods = []                                   # (start, end, name) of Kickstart's residents
+        d = open(rom, 'rb').read()
+        base = 0x1000000 - len(d)
+        for o in range(0, len(d) - 26, 2):
+            if d[o:o + 2] == b'\x4a\xfc' and struct.unpack('>I', d[o + 2:o + 6])[0] == base + o:
+                end, nm = struct.unpack('>I', d[o + 6:o + 10])[0], struct.unpack('>I', d[o + 14:o + 18])[0]
+                name = d[nm - base:nm - base + 40].split(b'\0')[0].decode('latin-1').strip() if base <= nm < 0x1000000 else '?'
+                self.mods.append((base + o, min(end, 0x1000000), name))
+        self.mods.sort()
+
+    def place(self, a, chip):
+        """(group, name) of an address"""
+        if 0xF00000 <= a < 0xF4DC00:
+            i = bisect.bisect_right(self.addr, a) - 1
+            n = self.sy[i][1] if i >= 0 else '?'
+            return self.grp.get(n, 'cartridge, other'), n
+        if 0xF80000 <= a < 0x1000000:
+            i = bisect.bisect_right([m[0] for m in self.mods], a) - 1
+            return 'Kickstart', self.mods[i][2] if i >= 0 else '(before the first module)'   # a module's code runs on past its rt_EndSkip
+        if a < chip: return 'program, chip RAM', 'chip RAM'
+        if 0xC00000 <= a < 0xDC0000: return 'program, $C00000 RAM', '$C00000 RAM'
+        return 'program, fast RAM', 'fast RAM'
+
+
+def snap(path):
+    c = {'I': collections.Counter(), 'E': collections.Counter(), 'Q': collections.Counter()}
+    for l in open(path):
+        p = l.split()
+        if p[0] == 'I': c['I'][int(p[1], 16)] = int(p[2])
+        elif p[0] in 'EQ': c[p[0]][(int(p[1], 16), int(p[2], 16))] = int(p[3])
+        elif p[0] == 'C': c['C'] = dict(zip(CELLS + SYMS.more, (int(x) for x in p[1:])))
+    return c
+
+
+def table(base, syms, title):
+    """the profile of a measure step from its snapshots base.0 to base.<n>; base.info: the size of chip RAM, the host's load"""
+    chip, load = (int(x) for x in open(base + '.info').read().split()[:2])
+    sn, i = [], 0
+    while os.path.exists('%s.%d' % (base, i)): sn.append(snap('%s.%d' % (base, i))); i += 1
+    a, b = sn[0], sn[-1]
+    c = {k: b['C'][k] - a['C'][k] for k in CELLS + syms.more if k in b['C']}
+    fr = c['frames_c']
+    d = {k: b[k] - a[k] for k in 'IEQ'}
+    ms = c['ticks_c'] * G.TICK * G.VIA_US / 1000         # guest time of all windows
+    tot = sum(d['I'].values())
+    grp, fn, win = collections.Counter(), collections.Counter(), []
+    for i in range(1, len(sn)):
+        w, f = collections.Counter(), sn[i]['C']['frames_c'] - sn[i - 1]['C']['frames_c']
+        for pc, n in sn[i]['I'].items():
+            n -= sn[i - 1]['I'].get(pc, 0)
+            if n: w[syms.place(pc, chip)[0]] += n / f
+        win.append(w)
+    own = collections.Counter()
+    for pc, n in d['I'].items():
+        g, f = syms.place(pc, chip)
+        grp[g] += n; fn[(g, f)] += n
+        if g.startswith('program'): own[pc] += n
+    per = lambda k: c[k] / fr
+    out = ['%s: %d frames, %.0f ms; %.1f M instructions: %.0f %% busy at %d ns each; load %d' % (
+        title, fr, ms, tot / 1e6, 100 * tot * NS / 1e6 / ms, NS, load),
+        'cells, a frame: %.2f renders (%.0f %% of the time), %.2f full redraws, %.2f scroll reuses (%.0f rows moved), %.2f idle, %.1f rows drawn, %.1f lines by M bits, %.1f trapped writes, %.1f blits' % (
+            per('renders'), 100 * per('rnd_clk') / G.FRAME, per('rnd_full'), per('rnd_scroll'), per('rnd_scrrows'), per('rnd_idle'), per('rnd_rows'), per('rnd_mlines'), per('wfaults_c'), per('blits_c')),
+        ', '.join('%s %d' % (k, c[k]) for k in syms.more if k in c),
+        'group                              instr/frame  ms/frame  share of busy  spread between windows (instr/frame)']
+    for g, n in grp.most_common():
+        v = [w[g] for w in win]
+        out.append('%-34s %11.0f %9.2f %6.1f %%          %.0f-%.0f' % (g, n / fr, n * NS / 1e6 / fr, 100 * n / tot, min(v), max(v)))
+    if own:                                              # a wait is a few addresses run again and again
+        hot, t = own.most_common(1)[0][0], sum(own.values())
+        near = sum(n for pc, n in own.items() if hot - 32 <= pc <= hot + 32)
+        out += ['', 'the program: %.0f %% of its instructions within 32 bytes of %08x' % (100 * near / t, hot)]
+    out += ['', 'functions and places (top 40):']
+    for (g, f), n in fn.most_common(40):
+        out.append('  %-30s %-28s %10.0f/frame %5.1f %%' % (f, g, n / fr, 100 * n / tot))
+    for k, what in (('E', 'exceptions'), ('Q', 'interrupts')):
+        h, src = collections.Counter(), collections.Counter()
+        for (f, t), n in d[k].items():
+            if n <= 0: continue
+            h[syms.place(t, chip)[1]] += n; src[(syms.place(t, chip)[1], syms.place(f, chip)[1], f)] += n
+        out += ['', '%s a frame by handler: %s' % (what, ', '.join('%s %.1f' % (x, n / fr) for x, n in h.most_common(8)))]
+        for (t, fname, f), n in src.most_common(12):
+            out.append('  %-20s from %08x %-26s %8.1f/frame' % (t, f, fname, n / fr))
+    return '\n'.join(out) + '\n'
+
+
+COLS = (('conv', 'render: conversion'), ('rend', 'renderer, other'), ('rows', 'render: rows to the screen'), ('spr', 'render: sprites'),
+        ('cop', 'render: copper'), ('sig', 'render: signatures, M bits'), ('blit', 'blitter'), ('trap', 'trapped writes'),
+        ('tick', 'tick service'), ('snd', 'sound'))
+
+
+def summary(paths):
+    """one line a profile (its .txt): cells a frame, the groups' milliseconds of a 50 Hz frame, the program's own"""
+    out = ['%-34s %4s %5s %5s %5s %5s %5s | %s %5s %5s %5s' % ('ms of a frame of 20 ms', 'rnd%', 'rend', 'full', 'rows', 'wr', 'blits',
+           ' '.join('%5s' % c for c, _ in COLS), 'rest', 'prog', 'idle')]
+    for p in paths:
+        l = open(p).read().split('\n')
+        c = {k: v for v, k in re.findall(r'([\d.]+) (renders|full|rows drawn|trapped|blits)', l[1])}
+        g = {m.group(1).strip(): float(m.group(3)) for m in (re.match(r'(.{34}) +(\d+) +([\d.]+)', x) for x in l[4:l.index('', 4)]) if m}
+        prog = sum(v for k, v in g.items() if k.startswith('program,') or k == 'Kickstart')
+        known = sum(g.get(k, 0) for _, k in COLS)
+        out.append('%-34s %4s %5s %5s %5s %5s %5s | %s %5.2f %5.2f %5.2f' % (l[0].split(':')[0][:34], re.search(r'\((\d+) % of', l[1]).group(1), c['renders'], c['full'],
+                   c['rows drawn'], c['trapped'], c['blits'], ' '.join('%5.2f' % g.get(k, 0) for _, k in COLS), sum(g.values()) - known - prog, prog, max(0, 20.0 - sum(g.values()))))
+    return '\n'.join(out)
+
+
+def icount_state(src, dst):
+    """a migration stream of a run without -icount made one that -icount takes: the section "timer" (qemu system/cpu-timers.c
+    vmstate_timers: cpu_ticks_offset, 8 bytes unused, cpu_clock_offset) gets the subsection "timer/icount" (qemu_icount_bias,
+    the virtual clock's time; qemu_icount), without which that clock starts at 0 and every timer lies in the far future"""
+    head = re.compile(rb'\x04....\x05timer\0\0\0\0\0\0\0\x02', re.S)      # QEMU_VM_SECTION_FULL, id, name, instance 0, version 2
+    d = open(src, 'rb').read()
+    m = list(head.finditer(d))
+    R.check(len(m) == 1, 'Not found once: the section "timer" in the state (%d)' % len(m))
+    e = m[0].end() + 24
+    R.check(d[e] == 0x7E, 'Not as expected: the section "timer" (no footer after its 24 bytes)')
+    sub = b'\x05\x0ctimer/icount' + struct.pack('>Iqq', 1, struct.unpack('>q', d[e - 8:e])[0], 0)
+    with open(dst, 'wb') as f: f.write(d[:e] + sub + d[e:])
+
+
+class PRun(G.Run):
+    """a games.py run whose measure steps are profiled on a second qemu that takes the run's state on"""
+    def quit(self): pass                                 # the profiles are what counts here
+
+    def do_moved(self, a):
+        """said, not failed: how far an input took the program is the pictures' to show here"""
+        try: G.Run.do_moved(self, a)
+        except R.Fail: pass
+
+    def do_measure(self, a):
+        name = a.split()[0]
+        base, st = os.path.join(self.pd, name), os.path.join(self.d, name)
+        self.screen(name + '-at'); shutil.move(st + '-at.png', base + '-at.png')
+        mon = self.q.mon
+        mon.cmd('stop')
+        mon.cmd('migrate -d file:%s.raw' % st)
+        end = time.time() + 120
+        while 'completed' not in mon.cmd('info migrate'):
+            R.check(time.time() < end, 'Not written in 120 s: the state (%s)' % mon.cmd('info migrate'))
+            time.sleep(0.3)
+        icount_state(st + '.raw', st + '.state'); os.remove(st + '.raw')
+        hdf = os.path.join(self.d, 'wb.hdf')
+        for i, pk in enumerate(self.pokes or ['']): self.profile(name, base + ('-poke%d' % i if pk else ''), st + '.state', hdf, pk)
+        if self.keep:
+            shutil.move(st + '.state', base + '.state'); shutil.copyfile(hdf, base + '.hdf')
+        else: os.remove(st + '.state')
+        mon.cmd('cont')
+
+    def profile(self, name, base, state, hdf, pk):
+        for f in os.listdir(self.pd):
+            if re.match(re.escape(os.path.basename(base)) + r'\.\d+$', f): os.remove(os.path.join(self.pd, f))
+        pa = '%s,tick=%x,cells=%s,win=%d:%d:%d,snap=%s' % (self.plugin, self.sym['vecs_service'], ':'.join('%x' % self.sym[c] for c in CELLS + SYMS.more),
+                                                          self.settle, self.frames, self.windows, base)
+        if pk: pa += ',poke=' + ':'.join('%x:%x' % (self.sym[k], int(v, 0)) for k, v in (x.split('=') for x in pk.split('+')))
+        if self.blits: pa += ',blit=%x,render=%x,frames=%x,log=%s-blits.txt' % (self.sym['blit_start'], self.sym['vecs_render'], self.sym['frames_c'], base)
+        extra = ['-append', self.head['boot']] if self.head['boot'] else []
+        load, last = os.getloadavg()[0], '%s.%d' % (base, self.windows)
+        with open(base + '.info', 'w') as f: f.write('%d %.0f %s\n' % (self.chip, load, pk))
+        with Q.Qemu('prof-' + self.name, os.path.join(self.d, 'prof'), R.bench_args(hdf) + extra + ['-snapshot', '-incoming', 'file:' + state,
+                    '-plugin', pa, '-icount', 'shift=%d,align=off,sleep=off' % SHIFT], bios=False, console='A') as q:
+            end = time.time() + self.limit
+            while 'inmigrate' in q.mon.cmd('info status'): time.sleep(0.2)
+            q.mon.cmd('cont')                            # the state was taken from a stopped qemu: this one waits, too
+            while not os.path.exists(last):
+                R.check(q.alive(), 'Not running: qemu with the state (%s)' % open(os.path.join(self.d, 'prof', 'qemu.txt')).read()[-300:])
+                R.check(time.time() < end, 'Not measured in %d s: %s' % (self.limit, name))
+                time.sleep(0.2)
+            q.mon.cmd('stop')
+            img = q.screendump(base + '.ppm')
+        G.png(base + '.png', img); os.remove(base + '.ppm')
+        t = table(base, SYMS, '%s %s%s' % (self.name, name, ' ' + pk if pk else ''))
+        open(base + '.txt', 'w').write(t)
+        self.figs.append(t.splitlines()[0])
+        self.say('figure', True, t.splitlines()[0])
+
+
+def chip_of(head):
+    m = re.search(r'chipram=(\d+)', head.get('boot', ''))
+    return int(m.group(1)) * 0x100000 if m else 0x200000
+
+
+SYMS = None
+
+
+def main():
+    global SYMS
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('names', nargs='*')
+    ap.add_argument('--hdf', default=os.environ.get('TEST_HDF'))
+    ap.add_argument('--plugin')
+    ap.add_argument('--out')
+    ap.add_argument('--settle', type=int, default=100, help='frames before the first window')
+    ap.add_argument('--windows', type=int, default=3)
+    ap.add_argument('--frames', type=int, default=250, help='length of a window')
+    ap.add_argument('--limit', type=int, default=900, help='seconds of the host for one profile')
+    ap.add_argument('--poke', action='append', help='<cell>=<long>[+...]: the state run with these; given again: once more')
+    ap.add_argument('--keep-state', action='store_true', help='<measure>.state and .hdf kept')
+    ap.add_argument('--show')
+    ap.add_argument('--blits', action='store_true', help='each blit and render into <out>/<name>/blits.txt (qprof log=)')
+    ap.add_argument('--summary', action='store_true', help='names: tables (.txt) of finished profiles, one line each')
+    args = ap.parse_args()
+    if args.summary: print(summary(args.names)); return 0
+    SYMS = Syms(os.path.join(R.OUT, 'vecs.elf'), os.path.join(CART, 'ks.rom'))
+    if args.show:
+        print(table(args.show, SYMS, args.show), end='')
+        return 0
+    R.check(args.plugin and args.out and args.hdf, 'Needed: --plugin, --out, --hdf')
+    sym = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.run(['m68k-elf-nm', os.path.join(R.OUT, 'vecs.elf')], capture_output=True, text=True).stdout.splitlines() if len(l.split()) == 3}
+    res = []
+    for n in args.names:
+        pd = os.path.join(args.out, n)
+        os.makedirs(pd, exist_ok=True)
+        ga = argparse.Namespace(hdf=args.hdf, keep=False, verbose=True, j=1)
+        r = PRun(ga, n)
+        r.pd, r.chip, r.sym, r.plugin, r.pokes, r.keep = pd, chip_of(r.head), sym, args.plugin, args.poke, args.keep_state
+        r.settle, r.windows, r.frames, r.limit, r.blits = args.settle, args.windows, args.frames, args.limit, args.blits
+        res.append(r.go())
+    print('%d of %d passed' % (sum(res), len(res)))
+    return 0 if all(res) else 1
+
+
+if __name__ == '__main__':
+    try: sys.exit(main())
+    except R.Fail as e: sys.exit(str(e))

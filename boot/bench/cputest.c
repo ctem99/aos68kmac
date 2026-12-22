@@ -12,6 +12,9 @@
  *  5. An A-line handler written at $28(VBR): an A-line word that is no Line-A site of the extension
  *     (cart/cart.S aline_hook, analysis/gap-plan.md G5a) reaches it, the frame's PC at the word; the
  *     slot of the private table keeps the cartridge's value.
+ *  6. A Line-F word that no 68040 knows ($FE3F, how programs look for a 68080), with a tc_TrapCode of its own: the handler
+ *     is entered once, the program goes on. 68040.library passes such a word on to the handler that it saved from the
+ *     vector table, the cartridge's (cart/vbr.c chained): given back to 68040.library, it was a loop without end.
  * "cputest INFO": one line instead, "[cputest] AttnFlags $xxxx CacheControl $xxxxxxxx" (exec
  * ExecBase +296; CacheControl(0, 0) gives the cache bits), for the CPU Options test; with REBOOT
  * also ColdReboot on the cartridge's second boot of the session (HWINFO[13] = 2), once the mouse button
@@ -36,8 +39,8 @@ static u32 super(void (*fn)(void))
 	__asm__ volatile("jsr -30(%%a6)" : "=d"(d0) : "a"(a5), "a"(a6) : "d1", "a0", "a1", "memory", "cc");
 	return d0;
 }
-extern void sv_vbr(void), sv_rte(void), trap_h(void), l4_h(void), al_h(void);
-extern volatile u32 trap_c, l4_c, l4_sr, al_c, al_pc;
+extern void sv_vbr(void), sv_rte(void), trap_h(void), l4_h(void), al_h(void), tc_h(void);
+extern volatile u32 trap_c, l4_c, l4_sr, al_c, al_pc, tc_c, tc_n;
 __asm__(
 	"	.text\n"
 	"sv_vbr:	movec	%vbr, %d0\n"
@@ -78,8 +81,18 @@ __asm__(
 	"	addq.l	#2, 6(%sp)\n"
 	"	move.l	(%sp)+, %a0\n"
 	"	rte\n"
+	"tc_h:	move.l	%a0, -(%sp)\n"                  /* tc_TrapCode: the trap's number on the stack, then the frame */
+	"	lea	tc_c(%pc), %a0\n"
+	"	addq.l	#1, (%a0)\n"
+	"	move.l	4(%sp), 4(%a0)\n"
+	"	addq.l	#2, 10(%sp)\n"
+	"	move.l	(%sp)+, %a0\n"
+	"	addq.l	#4, %sp\n"
+	"	rte\n"
 	"	.data\n"
 	"	.even\n"
+	"tc_c:	.long 0\n"
+	"tc_n:	.long 0\n"
 	"al_c:	.long 0\n"
 	"al_pc:	.long 0\n"
 	"trap_c:	.long 0\n"
@@ -195,6 +208,16 @@ int cmain(const char *arg, u32 len)
 		check(al_c == 1 && al_pc == at, "A-line word that is no Line-A site to the handler written at $28(VBR)");
 	}
 	*(volatile u32 *)(vbr + 0x28) = old;
+
+	{
+		volatile u32 *tc = (volatile u32 *)(*(volatile u32 *)(*(volatile u32 *)4 + 276) + 50);   /* ThisTask->tc_TrapCode */
+		old = *tc;
+		*tc = (u32)tc_h;
+		__asm__ volatile(".short 0xFE3F" ::: "memory");
+		*tc = old;
+		say("[cputest] Line-F: "); hx(tc_c, 4); say(" trap "); hx(tc_n, 8); say("\n");
+		check(tc_c == 1 && tc_n == 11, "Line-F word no CPU here knows to the program's tc_TrapCode, once");
+	}
 
 	say("[cputest] done, errors "); hx((u32)errors, 4); say("\n");
 	return 0;

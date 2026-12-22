@@ -19,6 +19,7 @@
  *   fstest FILL <file> <KB>                      writes <file> in 64 KB pieces; the error of the write and of the close
  *   fstest DIE <device>                          ACTION_DIE to the device's handler (dos/dosextens.h): the
  *                                                handler ends; the next use of the device starts it again
+ *   fstest KEY <path>                            fl_Key of a lock on <path>: on a CD its first sector
  * No requester is shown for a volume that is not there (pr_WindowPtr -1).
  * One hunk with RELOC32 (bench/hwprobe/hwprobe.ld, p96/elf2hunk.py). Structure offsets: dos/dos.h
  * (FileInfoBlock, DateStamp). */
@@ -282,7 +283,7 @@ static void share(u32 ops)
 	sh_is("name of 32 characters", -x_create("abcdefghijklmnopqrstuvwxyz012345"), 210);
 	sh_is("accented name", x_mkdir("caf\351"), 210);
 	sh_is("file as drawer", x_mkdir("file0/x"), 212);
-	sh_is("no such drawer", -x_create("none/x"), 204);
+	sh_is("no such drawer", -x_create("none/x"), 205);          /* as FFS and RAM: (toolboxfs/handler.c walk) */
 	for (k = 0; k < SH_N; k++) sh_whole(k);
 	say("[fstest] share: ways of access done, "); num(sh_bad); say(" mismatches\n");
 	for (i = 0; i < ops; i++) {
@@ -469,6 +470,13 @@ int main_c(const char *args, u32 len)
 		say("[fstest] lines "); say(a1); say(": "); num(n); say(got < 0 ? " lines, read error\n" : " lines\n");
 		return got < 0 ? 20 : 0;
 	}
+	if (same(cmd, "KEY")) {
+		u32 l = D(-84, a1, -2, 0);                     /* Lock, SHARED_LOCK */
+		if (!l) { say("[fstest] key "); say(a1); say(": no lock\n"); return 20; }
+		say("[fstest] key "); say(a1); say(": "); num(((u32 *)(l << 2))[1]); say("\n");
+		D(-90, l, 0, 0);                               /* UnLock */
+		return 0;
+	}
 	if (same(cmd, "DIE")) {
 		/* DeviceProc (-174), then DoPkt (-240) with d1 = port, d2 = ACTION_DIE (5); lvo() leaves d4-d7, the
 		 * arguments ACTION_DIE does not take */
@@ -517,6 +525,6 @@ int main_c(const char *args, u32 len)
 		say(ok == 2 ? "[fstest] notify passed\n" : "[fstest] notify FAILED\n");
 		return ok == 2 ? 0 : 20;
 	}
-	say("[fstest] usage: fstest STRESS <dir> <seed> <ops> [<bytes>] | TREE <path> <file> | READ <file> | LINES <file> <rounds> | WAIT <path> <seconds> | NOTIFY <dir> | SHARE <dir> <seed> <ops> | FILL <file> <KB> | DIE <device>\n");
+	say("[fstest] usage: fstest STRESS <dir> <seed> <ops> [<bytes>] | TREE <path> <file> | READ <file> | LINES <file> <rounds> | WAIT <path> <seconds> | NOTIFY <dir> | SHARE <dir> <seed> <ops> | FILL <file> <KB> | DIE <device> | KEY <path>\n");
 	return 20;
 }

@@ -113,7 +113,11 @@ enum { BLIT_ScrollPlanar, BLIT_UpdatePlanar = 2, BLIT_BlitPlanar2Chunky = 4, BLI
 #define BIF_INDISPLAYCHAIN    (1u << 20)
 #define BIF_GRANTDIRECTACCESS (1u << 26)
 #define BMEF_SPRITESAVED 0x2000     /* BitMapExtra flag (boardinfo.h): background saved under the soft sprite */
-#define BT_Reserved 24               /* no board type is allocated for this card */
+/* No board type is allocated for this card. Picasso96 2.0 looks the type up in tables of 22 words, types 0-21 (emulation.library
+ * file offsets $3B16 and $561C, Picasso96API.library $F80), and takes only boards of priority 0-5 there for a program that asks
+ * for the best mode: with a type past them (24, BT_Reserved) BestCModeIDTagList answered INVALID_ID to everything. 14, the plain
+ * frame buffer without a chip of its own, has priority 0; the code of the libraries treats only 10 and 16 apart */
+#define BT_uaegfx 14
 
 /* cartridge info block (cart/vecs.c RTGINFO); [0] stays 0 when the boot settings switch P96 off, so
  * FindCard finds no card and Workbench uses the chip set display */

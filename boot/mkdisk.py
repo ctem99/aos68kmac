@@ -6,7 +6,7 @@ Compatibility. It goes into an image file or onto a hard drive attached to this 
 release, and no release is known here by name (../CLAUDE.md D10).
 
 usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
-                 [--volume IMAGE | --work | --mac | --unformatted]... [--none]
+                 [--volume IMAGE | --work | --mac | --unformatted]... [--none] [--media IMAGE...]
                  [--size MB] [--sizes LIST] [--names NAME/NAME...] [--extras LIST[/LIST...]] [--start N]
                  [--ks ROM] [--p96 ARCHIVE_OR_DRAWER] [--archives DRAWER] [--kickstarts FILE...]
                  [--format ENDING] [--scsi-id ID] [--build out/release] [--make-parts]
@@ -20,6 +20,8 @@ usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
                 for each of these volumes; several, divided by "/", are for one each
   --start       the number of the boot partition; it becomes the first one of the drive. Default: the first volume with a startup
   --size        the MB of the hard drive in the image file (32 to 65536)
+  --media       floppy images and one CD image, of a system's own installer or any other (media.py): the drive gets the partition Floppies at its end, and
+                the files that start them are made beside the image file. Without partitions given: the empty partitions Workbench and Work for the installer
   --disk        the hard drive (disk5) instead of an image file: its size is the drive's. --identifier: hostdrives.py; blockcopy.py --list shows it.
                 It is written block by block, read back and compared as blockcopy.py does, whose exit status 3 says that it is incomplete
   --ks          the Kickstart ROM image that the drive starts from (kickstarts.py base); without it the AROS ROM
@@ -27,7 +29,7 @@ usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
 
 Python: read_image and additions say what is there; Plan holds the choice and its rules (the window ../aosmac/aosmac68k.py shows one); build makes the drive.
 Differences from a drive that the installer made: the dates of volumes and of files that are made here (amivol.py fixed_dates: the image's own
-last-change date), and the free blocks and the places of files, which the filesystem of the Mac chose there. Test: tests/run.py gui."""
+last-change date, or that of the floppy and CD images' files), and the free blocks and the places of files, which the filesystem of the Mac chose there. Test: tests/run.py gui."""
 import argparse, contextlib, io, os, shutil, struct, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,7 +37,7 @@ sys.path.insert(0, HERE)
 import hosttool, layout                            # and the path of aosmac.py and formats.py
 import amivol
 import aosmac as A
-import extras, formats, hostdrives, kickstarts
+import extras, formats, hostdrives, kickstarts, media
 import mkcd as CD
 import volumes
 from hosttool import Refused
@@ -136,8 +138,9 @@ class Part:
 class Plan:
     """the hard drive that is to be made. drive: its MB; full: the MB before the first partition, with the whole Mac part; own: the user set a size, so none is proposed again"""
 
-    def __init__(self, images=(), adds=(), drive=A.DRIVE_MB, full=27):
+    def __init__(self, images=(), adds=(), drive=A.DRIVE_MB, full=27, given=None):
         self.images, self.adds, self.drive, self.full = {i.path: i for i in images}, list(adds), drive, full
+        self.media = given or media.Media()        # floppy and CD images: the partition Floppies at the end of the drive
         self.parts, self.own, self.boot = [], False, None
         self.add = {a.key: a for a in self.adds}
 
@@ -215,17 +218,27 @@ class Plan:
 
     def auto(self):
         """the sizes proposed, unless the user set one"""
-        if not self.own and self.parts: self._sizes(lambda l: layout.propose(l, self.drive, self.first))
+        if not self.own and self.parts: self._sizes(lambda l: layout.propose(l, self.space, self.first))
 
     def fit(self, last=None):
-        if self.parts: self._sizes(lambda l: layout.fit(l, self.drive, self.first, l[self.parts.index(last)] if last in self.parts else None))
+        if self.parts: self._sizes(lambda l: layout.fit(l, self.space, self.first, l[self.parts.index(last)] if last in self.parts else None))
         self.own = True
 
     def whole(self):
-        if self.parts: self._sizes(lambda l: layout.whole(l, self.drive, self.first))
+        if self.parts: self._sizes(lambda l: layout.whole(l, self.space, self.first))
         self.own = True
 
-    def left(self): return layout.left(self.lay(), self.drive, self.first)
+    def left(self): return layout.left(self.lay(), self.space, self.first)
+
+    @property
+    def space(self):
+        """the MB of the drive that the partitions here have: all but those of Floppies"""
+        return self.drive - self.media.mb
+
+    def floppies(self):
+        """the partition Floppies as a layout.Part, None without images that need it"""
+        mb = self.media.mb
+        return layout.Part(media.FLOPPIES, media.FLOPPIES, mb * MB, mb, full=True) if mb else None
 
     def give_name(self, p, name):
         base, n = name[:MAC_NAME - 3 if p.contents == MAC else 27], 2
@@ -246,9 +259,9 @@ class Plan:
 
     def can_add(self):
         """installer.c can_add: on a drive whose sizes are the user's what is unused, else a part of Work's"""
-        if len(self.parts) + (2 if self.bare else 4) >= layout.MAPPED: return False
+        if len(self.parts) + (2 if self.bare else 4) + bool(self.media.mb) >= layout.MAPPED: return False
         if self.own: return self.left() >= layout.EMPTY_MB
-        return layout.EMPTY_MB + sum(l.least for l in self.lay()) <= layout.room(self.drive, self.first)
+        return layout.EMPTY_MB + sum(l.least for l in self.lay()) <= layout.room(self.space, self.first)
 
     def new(self, contents=WORK, path='', mb=None):
         """a partition more; a volume image before the empty partitions at the end"""
@@ -263,10 +276,16 @@ class Plan:
         self.starter()
 
     def propose(self):
-        """a Work partition on the whole drive, which the images given then take their room from (installer.c propose)"""
+        """a Work partition on the whole drive, which the images given then take their room from (installer.c propose); with floppy or CD images
+        the empty partition Workbench before it, for their installer"""
         self.parts, self.own, self.boot = [], False, None
-        self.new()
+        self.empties()
         self.auto()
+
+    def empties(self):
+        """the empty partitions that a drive without others gets"""
+        if self.media: self.give_name(self.new(), A.WORKBENCH)
+        self.new()
 
     def use(self, images, adds):
         """other files for the same choice: the partitions stay; one whose volume is another gets the choice at the start, and so does an addition that is new"""
@@ -297,9 +316,9 @@ class Plan:
         if not lay: return out
         sizes = [('at least %d MB' % l.least) if l.mb < l.least else None for l in lay]
         for p, size in zip(self.parts, sizes): out.append(self.name_wrong(p) or size)
-        all_ = layout.wrong(lay, self.drive, self.first)[-1]
+        all_ = layout.wrong(lay, self.space, self.first)[-1]
         at = self.parts.index(sel) if sel in self.parts else len(lay) - 1
-        if self.left() < 0 and not out[at]: out[at] = all_ if sizes[-1] is None else 'no room for it' if sum(l.least for l in lay) > layout.room(self.drive, self.first) else '%d MB too much' % -self.left()
+        if self.left() < 0 and not out[at]: out[at] = all_ if sizes[-1] is None else 'no room for it' if sum(l.least for l in lay) > layout.room(self.space, self.first) else '%d MB too much' % -self.left()
         return out
 
     def name_wrong(self, p):
@@ -318,6 +337,7 @@ class Plan:
         """the first thing that keeps the drive from being made, None when nothing does"""
         if not layout.LEAST_DRIVE <= self.drive <= layout.MOST_DRIVE and not self.fixed: return 'Not accepted: hard drive of %d MB (%d to %d MB are taken)' % (self.drive, layout.LEAST_DRIVE, layout.MOST_DRIVE)
         if self.drive < layout.LEAST_DRIVE: return 'Not accepted: hard drive of %d MB (smaller than %d MB)' % (self.drive, layout.LEAST_DRIVE)
+        if self.media and self.bare: return 'Not accepted: floppy and CD images with Mac volumes only (the hard drive does not start)'
         for i, p in enumerate(self.parts):
             if p.volume and not p.image: return 'Not read: %s (volume image of partition %d)' % (p.path or 'no file', i + 1)
         for i, (p, why) in enumerate(zip(self.parts, self.wrong())):
@@ -335,6 +355,7 @@ class Plan:
         wb = [x for x in p if x.workbench]
         if wb: out += ['--extras', '/'.join(','.join(a.key for a in self.adds if a.key in x.on and not a.essential) or 'NONE' for x in wb)]
         if self.starter(): out += ['--start', '%d' % (p.index(self.starter()) + 1)]
+        if self.media: out += ['--media'] + [os.path.abspath(x) for x in self.media.paths]
         return out
 
 
@@ -382,9 +403,9 @@ def mac_writes(vol, name):
     if done < 4: print('Not set: writing to Mac volumes (%s)' % name)
 
 
-def filled(plan, order, spare, work):
-    """the volume images of the partitions in work, in their order on the drive"""
-    out, dated = [], next((p.path for p in order if p.volume), None)
+def filled(plan, order, spare, work, parts=BUILD):
+    """the volume images of the partitions in work, in their order on the drive, then that of Floppies"""
+    out, dated = [], next((p.path for p in order if p.volume), None) or (amivol.file_date(plan.media.files) if plan.media else None)
     for i, (p, l) in enumerate(zip(order, plan.lay(order))):
         img = os.path.join(work, 'part%d.hdf' % i)
         out.append(img if p.contents != NONE else None)
@@ -398,33 +419,40 @@ def filled(plan, order, spare, work):
         with amivol.Volume(img, fixed_dates=True) as v:
             put_additions(v, plan, p, spare)
             if any(q.contents == MAC for q in plan.parts): mac_writes(v, p.name)
+    f = plan.floppies()
+    if f:
+        out.append(os.path.join(work, 'floppies.hdf'))
+        print('Partition %s, %d MB' % (f.name, f.mb), flush=True)
+        media.partition(plan.media.disks(os.path.join(parts, 'macfs')), os.path.join(parts, 'Floppy'), out[-1], f.name, f.mb, dated)
     return out
 
 
 def build(plan, spare, out, ks=None, parts=BUILD, disk=None, files=()):
     """the drive of the plan as the image file out (compressed when its name says so), or on the attached hard drive disk (hostdrives.Drive), whose identifier the user has given;
-    files: those that are read"""
+    files: those that are read. Returns the media.Placed of the floppy and CD images, made beside out"""
     if plan.problem(): raise Refused(plan.problem())
     order, work, beside = plan.order(), tempfile.mkdtemp(prefix='mkdisk-'), None
     try:
         mac, first = mac_part(parts, ks)
         if first != plan.full: raise Refused('Not completed: the Mac part (%d MB, %d expected)' % (first, plan.full))
-        images = filled(plan, order, spare, work)
+        images = filled(plan, order, spare, work, parts)
         if out: beside = tempfile.mkdtemp(prefix='.mkdisk-', dir=os.path.dirname(out))      # the image takes its name when it is whole
         tmp = os.path.join(beside if out and not formats.packed(out) else work, 'image.hda')
         print('Image: written' if out else 'Hard drive: its blocks put together', flush=True)
-        layout.write_drive(tmp, mac, plan.first, plan.lay(order), images, plan.drive, disk and disk.size // layout.B)
+        layout.write_drive(tmp, mac, plan.first, plan.lay(order) + [f for f in [plan.floppies()] if f], images, plan.drive, disk and disk.size // layout.B)
         for p in images:
             if p: os.remove(p)
         if disk:
             import blockcopy
             with open(tmp, 'rb') as f: blockcopy.to_drive(disk, blockcopy.Stream(f), os.path.getsize(tmp), files, 'the installation', fit=False)
-            return
+            return media.Placed()
         if formats.packed(out):
             print('Image: compressed (%s)' % formats.packed(out), flush=True)
             formats.pack(tmp, os.path.join(beside, 'packed'), out)
             tmp = os.path.join(beside, 'packed')
+        placed = media.place(plan.media, out, os.path.join(parts, 'macfs'))
         os.replace(tmp, out)
+        return placed
     except amivol.VolError as e: raise Refused(str(e))
     except OSError as e: raise Refused('Not written: %s (%s)' % (e.filename or out or disk.identifier, e.strerror or e))
     finally:
@@ -443,9 +471,10 @@ class Contents(argparse.Action):
 
 def choice(a, plan):
     """the plan with the partitions of the arguments"""
-    for kind, path in a.partitions or ([] if a.none else [(WORK, '')]):
+    for kind, path in a.partitions or []:
         plan.parts.append(Part(kind))
         plan.set_contents(plan.parts[-1], kind, path)
+    if not a.partitions and not a.none: plan.empties()
     names = a.names.split('/') if a.names else []
     sizes = a.sizes.split(',') if a.sizes else []
     for what, l in (('--names', names), ('--sizes', sizes)):
@@ -483,6 +512,8 @@ def said(plan):
         lines.append('  %d %s: %s, %d MB%s' % (i + 1, p.name, p.path if p.volume else p.contents, p.mb, '' if not p.workbench else ', additions: ' + (', '.join(a.title for a in plan.adds if a.key in p.on) or 'none')))
         for a in plan.adds:
             if p.workbench and a.essential and a.key not in p.on: lines.append('     Not available: %s (%s)' % (a.title, plan.missing(p, a.key)))
+    f = plan.floppies()
+    if f: lines.append('  %d %s: %s, %d MB' % (len(plan.parts) + 1, f.name, plan.media.on_floppies(), f.mb))
     lines.append('Boot partition: %s' % plan.starter().name if plan.starter() else NO_BOOT if plan.bare else NO_WORKBENCH)
     return lines
 
@@ -498,6 +529,7 @@ def command():
     ap.add_argument('--mac', dest='partitions', action=Contents, nargs=0, help='an empty Mac partition (HFS)')
     ap.add_argument('--unformatted', dest='partitions', action=Contents, nargs=0, help='a partition without a volume, to be formatted on the Mac')
     ap.add_argument('--none', action='store_true', help='no partition (without this and the four above: a Work partition)')
+    ap.add_argument('--media', nargs='+', default=[], metavar='IMAGE', help="floppy images and one CD image (media.py), of a system's own installer or any other")
     ap.add_argument('--size', type=int, metavar='MB', help='the size of the hard drive in the image file (default %d)' % A.DRIVE_MB)
     ap.add_argument('--sizes', help='their MB, divided by commas')
     ap.add_argument('--names', help='their names, divided by "/"')
@@ -516,7 +548,11 @@ def command():
     if a.disk and a.size: ap.error('--size: the hard drive has its own')
     if a.none and a.partitions: ap.error('--none or partitions')
     given = list(dict.fromkeys(p for k, p in a.partitions or () if k == VOLUME))
-    files = [p for p in [a.ks, a.p96, a.archives, *given, *a.kickstarts] if p]
+    files = [p for p in [a.ks, a.p96, a.archives, *given, *a.kickstarts, *a.media] if p]
+    taken = media.Media(a.media)
+    if taken and a.disk: raise Refused('Not accepted: --media with --disk (the files that start the images are made beside an image file)')
+    if taken and formats.packed(a.to): raise Refused('Not accepted: --media with %s (the hard drive that images start with is not compressed)' % a.to)
+    for l in taken.lines(): print(l, flush=True)
     disk = out = None
     if a.disk:
         disk = hostdrives.find(hostdrives.read_machine(), a.disk, files, a.entry)
@@ -536,17 +572,17 @@ def command():
     for i in images: print('\n'.join(['Volume: %s: %s' % (i.path, i.text)] + i.found.notes(rom)), flush=True)
     print('Starts from: %s' % ks, flush=True)
     adds, spare = additions(images, p96, a.archives, kicks, a.build)
-    plan = Plan(images, adds, disk.size >> 20 if disk else a.size or A.DRIVE_MB, mac_part(a.build, a.ks)[1])
+    plan = Plan(images, adds, disk.size >> 20 if disk else a.size or A.DRIVE_MB, mac_part(a.build, a.ks)[1], taken)
     plan.fixed = bool(disk)
     choice(a, plan)
     if plan.problem(): raise Refused(plan.problem())
     hosttool.room(out or os.path.join(tempfile.gettempdir(), 'x'), needs(plan))
     for l in said(plan): print(l, flush=True)
-    build(plan, spare, out, a.ks, a.build, disk, files)
+    placed = build(plan, spare, out, a.ks, a.build, disk, files)
     if out:
         print('Image: %s, %d blocks (%d MB)' % (out, plan.drive * MB, plan.drive))
         if not plan.bare:
-            for l in A.use(out): print(l)
+            for l in A.use(out) + media.use(taken, placed, out): print(l)
     return 0
 
 

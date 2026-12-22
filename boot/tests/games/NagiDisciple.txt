@@ -1,0 +1,31 @@
+title NAGI 2.06.2 (AGI adventures): "disciple", a window on the Workbench
+batch 7
+put NAGI-68k.lha NAGI-68k_v2.06.2/bin Games/NAGI
+put ixemul-48.0.lha ixemul-040-fpu.library Libs/ixemul.library
+shell LoadWB
+shell wait 8
+shell stack 200000
+shell cd SYS:Games/NAGI
+run nagi_020-60
+quit none
+---
+wait 22
+mark menu
+key ret
+wait 9
+mark question
+key ret
+wait 8
+mark title 10
+key ret
+wait 6
+mark play 10
+key right 500
+wait 4
+moved walked 0.2
+type quit
+key ret
+wait 3
+mark asked 6
+key ret
+workbench 30

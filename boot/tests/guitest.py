@@ -6,7 +6,7 @@ usage: <amitools venv>/bin/python -I tests/guitest.py D JOB.json
 It puts paths into the window's fields and answers in the place of its dialogs, uses its gadgets, and reads what it shows. JOB: kickstart, images (two volume
 images with their names on the CD, '' for none; the first without Picasso96), empty (a volume without a file), p96, mac_rom, qemu, kicks (files and folders for
 DEVS:Kickstarts), unknown (a Kickstart that WHDLoad has no name for and no image starts from), crypted and key (an encrypted one with its rom.key), drive (the MB of the hard drive),
-sizes (of its partitions: the two volumes, Work and Mac). The images go to D/drive, D/cd; the settings to D/window.json. Hard drives: images that drivetest.py makes in the folder drives of JOB (in /private/tmp) and attaches, checked by it
+sizes (of its partitions: the two volumes, Work and Mac), media (two floppy images, a CD image by its .cue, a second CD image). The images go to D/drive, D/cd; the settings to D/window.json. Hard drives: images that drivetest.py makes in the folder drives of JOB (in /private/tmp) and attaches, checked by it
 before each trial; the window is offered no other (AOSMAC_DRIVES_ONLY). The last line of the output is JSON: what t_gui checks further.
 Exit 1 with a line "Not ..." at the first failure."""
 import json, os, subprocess, sys, time
@@ -60,7 +60,7 @@ class Hand:
     def settle(self):
         w = self.w
         self.root.update()
-        self.until(lambda: all(s.state != 'reading' for s in [*w.slots.values(), w.volumes, w.kicks]) and not w.sizes.busy and not w.drives.busy
+        self.until(lambda: all(s.state != 'reading' for s in [*w.slots.values(), w.volumes, w.kicks, w.disks]) and not w.sizes.busy and not w.drives.busy
                    and not (w.copy.slot.state == 'reading' or w.copy.to_drives.busy or w.copy.from_drives.busy) and w.summary.cget('text') not in (X['measuring'], X['reading']), 600, 'the files read')
 
     def tab(self, k):
@@ -155,9 +155,9 @@ def tabs(h):
     r, all_of = w.root, list(G.TABS)
     names = lambda: [w.tabs.tab(f, 'text') for f in w.frames.values() if w.tabs.tab(f, 'state') != 'hidden']
     h.page('drive')
-    check([n.split(' !')[0] for n in names()] == ['Volumes', 'Partitions', 'Compatibility', 'Kickstarts', 'Destination', 'QEMU', 'Copy'], 'Not the tabs of a hard drive: %s' % names())
+    check([n.split(' !')[0] for n in names()] == ['Volumes', 'Floppies and CD', 'Partitions', 'Compatibility', 'Kickstarts', 'Destination', 'QEMU', 'Copy'], 'Not the tabs of a hard drive: %s' % names())
     h.page('cd')
-    check(w.shown() == [k for k in all_of if k != 'partitions'] and len(names()) == 6, 'Not the tabs of an installer CD: %s' % names())
+    check(w.shown() == [k for k in all_of if k not in ('partitions', 'media')] and len(names()) == 6, 'Not the tabs of an installer CD: %s' % names())
     check(h.marked() == ['volumes'] + ['compat'] * any(w.slots[k].state == 'empty' for k in ('p96', 'archives')) + ['target'], 'Not marked: the tabs with something missing (%s)' % h.marked())
     # the message leads to its field
     for kind, start, tab, is_it in (('drive', 'copy', 'target', lambda x: x.winfo_class() == 'TEntry' and str(x.cget('textvariable')) == str(w.to['drive'])), ('cd', 'target', 'volumes', lambda x: x is w.volume_list.table)):
@@ -327,6 +327,47 @@ def no_volume(h, folder, res):
         os.replace(out, res[k]); h.settle()
     z.touched = False
     z.drive.set('512'); z.read(); h.settle()
+
+
+def floppies_and_cd(h, res):
+    """floppy images and a CD image by its .cue in the list, each shown as the tool reads it; a second CD refused in the tool's words; the empty partitions Workbench
+    and Work proposed, Floppies at the end of the bar; held back with a compressed image file; the hard drive built, equal to the command line's with the same choice,
+    the first floppy image and the CD's data track beside it"""
+    w, d, (one, two, cue, other) = h.w, h.w.disks, JOB['media']
+    p, z, out = h.w.sizes.plan, h.w.sizes, os.path.join(D, 'media')
+    os.makedirs(out, exist_ok=True)
+    h.page('drive'); h.tab('media')
+    h.ask.next = (one, two, cue)
+    w.media_list.gadget['files'].invoke(); h.settle()
+    t = w.media_list.table
+    check(d.state == 'ok' and [t.item(x, 'values')[0] for x in (one, two, cue)] == [str(G.media.look(x)) for x in (one, two, cue)], 'Not shown: what each floppy and CD image is (%s)' % [t.item(x, 'values') for x in t.get_children()])
+    check([(x.contents, x.name) for x in p.parts] == [('Work', 'Workbench'), ('Work', 'Work')] and p.floppies().mb == d.taken.mb > 0, 'Not proposed: Workbench and Work beside Floppies (%s)' % [(x.contents, x.name) for x in p.parts])
+    check(h.can_build() and G.D.NO_WORKBENCH in z.note.cget('text'), 'Not to be built: a hard drive with floppy and CD images (%s)' % w.summary.cget('text'))
+    h.ask.next = (other,)
+    w.media_list.gadget['files'].invoke(); h.settle()
+    rc, said = tool(MKDISK, '--to', out, '--media', one, two, cue, other)
+    check(d.state == 'bad' and rc == 1 and said == d.text and not h.can_build() and h.marked() == ['media'], "Not refused in the tool's words: a second CD image (window %r, tool %r, %s)" % (d.text, said, h.marked()))
+    t.selection_set((other,)); t.event_generate('<<TreeviewSelect>>'); w.media_list.gadget['remove'].invoke(); h.settle()
+    w.ending.set('.img.gz'); h.settle()
+    check(not h.can_build() and w.summary.cget('text') == X['media.packed'], 'Not held back: floppy and CD images with a compressed image file (%s)' % w.summary.cget('text'))
+    w.ending.set('.hda'); h.settle()
+    said = h.build()
+    image = w.built[1]
+    beside = G.media.placed(d.taken, image)
+    check(said.startswith('Written: ') and beside.floppy in said and beside.cd in said, 'Not said: the files beside the image (%s)' % said)
+    check(PIN.sha256(beside.floppy) == PIN.sha256(one), 'Not the first floppy image: %s' % beside.floppy)
+    cmd = [x for x in w.command(os.path.join(out, os.path.basename(image))) if x != '--make-parts']
+    rc, said = tool(*cmd)
+    check(rc == 0, 'Not built: the command line of the window (%s)' % said)
+    r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'imgcmp.py'), image, os.path.join(out, os.path.basename(image)), '-q'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    check(r.returncode == 0, "Not equal to the command line's: the hard drive with floppy and CD images (%s)" % r.stdout.strip()[-300:])
+    there = G.media.placed(d.taken, os.path.join(out, os.path.basename(image)))
+    check(PIN.sha256(beside.cd) == PIN.sha256(there.cd) and PIN.sha256(beside.floppy) == PIN.sha256(there.floppy), "Not equal to the command line's: the files beside the image")
+    res['media'] = dict(image=image, floppy=beside.floppy, cd=beside.cd, args=cmd)
+    for f in (beside.floppy, beside.cd, there.floppy, there.cd, os.path.join(out, os.path.basename(image))): os.remove(f)
+    os.replace(image, os.path.join(D, 'media.hda')); res['media']['image'] = os.path.join(D, 'media.hda')
+    t.selection_set(t.get_children()); t.event_generate('<<TreeviewSelect>>'); w.media_list.gadget['remove'].invoke(); h.settle()
+    check(d.state == 'empty' and [x.name for x in p.parts] == ['Work'] and not p.floppies(), 'Not as before: the hard drive without floppy and CD images (%s)' % [x.name for x in p.parts])
 
 
 def partitions(h):
@@ -649,6 +690,7 @@ def main():
     folder = {k: os.path.join(D, k) for k in G.PAGES}
     for k in folder: h.target(k, folder[k])
     no_volume(h, folder['drive'], res)
+    floppies_and_cd(h, res)
     h.ask.next = (j['images'][0][0],)
     w.sizes.gadget['addimage'].invoke(); h.settle()
     check(w.volumes.paths() == [j['images'][0][0]], 'Not in the list: a volume image by Add Image...')

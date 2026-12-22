@@ -30,14 +30,14 @@ CFLAGS += $(if $(filter 1,$(KEYLOG)),-DKEYLOG)
 # make BLITCHECK=1 O=out/blitcheck: test build that runs every blit a fast path takes also through the general loop
 # and compares the two (cart/chip.c blit_check; test blitcheck)
 CFLAGS += $(if $(filter 1,$(BLITCHECK)),-DBLITCHECK)
-# make AKIKO=1 O=out/akiko1 (no Akiko) or AKIKO=2 O=out/akiko2 (Akiko ID and C2P): test build that traces
-# every access to the CD32 Akiko registers at $B80000 on the console (cart/akiko.c)
-AKIKO ?=
-CFLAGS += $(if $(AKIKO),-DAKIKO=$(AKIKO))
 # make RNDLAPS=1: test build whose renderer clocks its line loop's parts as well (cart/diag.h D_RND_LPARTS; HWProbe SPEED
 # prints them; about 1.8 us a lap in qemu, three to ten a line; run as docs/diagnostics.md "Speed set" says, then make)
 RNDLAPS ?=
 CFLAGS += $(if $(filter 1,$(RNDLAPS)),-DRNDLAPS)
+# make RNDCHECK=1: test build whose renderer draws every 8th frame that left rows as they were whole again and compares
+# (cart/vecs.c rnd_check; tests/qprof/gameprof.py shows rnd_chk and rnd_chkbad)
+RNDCHECK ?=
+CFLAGS += $(if $(filter 1,$(RNDCHECK)),-DRNDCHECK)
 # Output directory and chip set. "make" = $(O)/ with the AGA chip set presented (Alice/Lisa ids,
 # -DCHIPSET_AGA); "make ocs" = the same sources with the OCS chip set: a separate BlueSCSI image,
 # out/ocs/HD00_512.hda (and out/ocs/vecs.elf).
@@ -50,7 +50,7 @@ AMIGA_PART ?= $(HOME)/Documents/WinUAE/HDF/WB31-CLEAN.hdf
 SINGLE  = $(O)/HD0_512-single.hda
 
 all: $(OUT) $(O)/vecs.elf
-	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
+	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
 
 ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
@@ -62,7 +62,7 @@ ocs:
 # (the cartridge's ROM data, the fonts of stage 2's gate and of the hardware test) it makes at image time.
 # "make RELEASE=1 parts": the shipped parts (docs/release.md), in out/release, scanned.
 PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img \
-        $(O)/drives.mod $(O)/kickfile.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
+        $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
@@ -164,7 +164,7 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
 # fontgen.py), the same with any ROM (tests/romfree.py)
 ROMDATA = tests/kssites.py tests/m68kdis.py fontgen.py cart/kshidden.h
 # the cartridge's objects in link order; each one's flags after $(CFLAGS) in CF (deps.mk)
-CARTOBJ = cart.o vecs.o chip.o sprite.o paula.o scsi.o adb.o vbr.o sav.o m68k.o akiko.o crash.o $(DEVOBJ)
+CARTOBJ = cart.o vecs.o chip.o sprite.o paula.o scsi.o adb.o vbr.o sav.o m68k.o crash.o $(DEVOBJ)
 $(O)/vecs.o: CF = $(CHIPFLAGS)
 $(O)/chip.o: CF = $(CHIPFLAGS)
 $(O)/crash.o $(O)/romdev.o $(O)/battclock.o $(O)/fd_adf.o $(O)/sav.o $(O)/vbr.o: CF = -Os
@@ -236,6 +236,18 @@ $(O)/kickfile.mod: $(O)/kickfile.o $(O)/bm_mod.o cart/bootmenu/bm_mod.ld p96/elf
 	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/kickfile.elf $(O)/kickfile.o $(O)/bm_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) $(O)/kickfile.elf
 	$(PY) p96/elf2hunk.py $(O)/kickfile.elf $@ > /dev/null
+
+# Akiko module (cd32/akiko.c, docs/cartridge.md "Chip set CD32"): the CD32's Akiko, loaded only for that chip set; a load
+# file of one hunk on the payload partition (mkimage.py --akiko). ak_mod.o: out/akiko.o is an older build's object
+# make AKLOG=<n> O=out/aklog: the first n accesses to its CD registers on the console
+AKLOG ?=
+$(O)/ak_mod.o: CF = -fno-auto-inc-dec -fomit-frame-pointer $(if $(AKLOG),-DAKLOG=$(AKLOG))
+$(O)/ak_mod.o: cd32/akiko.c $(O)/ak_mod.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/akiko.mod: $(O)/ak_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/akiko.elf $(O)/ak_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/akiko.elf
+	$(PY) p96/elf2hunk.py $(O)/akiko.elf $@ > /dev/null
 
 # qemu -kernel bench ELF of the same cartridge (no Mac ROM boot; bootinfo path); no payload, so the ROM data that
 # mkimage.py puts in the payload's cartridge are linked in (mkimage.py --romdata, cart/link_kernel.ld ks_data)
@@ -318,8 +330,8 @@ MACFS = $(O)/macfs/MacFileSystem
 $(MACFS): $(shell find macfs -type f -not -path 'macfs/host/*') p96/elf2hunk.py net/chkops.py deps.mk | $(O)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
 
-MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod
-IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
+MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod
+IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
           $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 $(OUT): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG)
@@ -370,7 +382,7 @@ $(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/d
 release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
-	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
+	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
 	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 
@@ -842,6 +854,29 @@ out/vbrtest: bench/vbrtest.c bench/mkhunk.py stage2.ld out/vbrtest.cmd | out
 	$(OBJCOPY) -O binary out/vbrtest.elf out/vbrtest.bin
 	$(PY) bench/mkhunk.py out/vbrtest.bin $@
 .PHONY: vbrtest
+
+# bench/regtest: register semantics of the chip register audit: JOYTEST, VPOSW, CLXCON2, CIA INMODE
+regtest: out/regtest
+out/regtest: CF = -mpcrel -fomit-frame-pointer
+out/regtest: bench/regtest.c bench/mkhunk.py stage2.ld out/regtest.cmd | out
+	$(CCMD) $(DEP) -c bench/regtest.c -o out/regtest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/regtest.elf out/regtest.o
+	$(CHKBIN) out/regtest.elf
+	$(OBJCOPY) -O binary out/regtest.elf out/regtest.bin
+	$(PY) bench/mkhunk.py out/regtest.bin $@
+.PHONY: regtest
+
+# bench/akitest: Akiko of the chip set CD32 (cd32/akiko.c): registers, chunky to planar, NVRAM, rings, sectors; run by
+# tests/run.py akiko
+akitest: out/akitest
+out/akitest: CF = -mpcrel -fomit-frame-pointer
+out/akitest: bench/akitest.c cart/diag.h bench/mkhunk.py stage2.ld out/akitest.cmd | out
+	$(CCMD) $(DEP) -c bench/akitest.c -o out/akitest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/akitest.elf out/akitest.o
+	$(CHKBIN) out/akitest.elf
+	$(OBJCOPY) -O binary out/akitest.elf out/akitest.bin
+	$(PY) bench/mkhunk.py out/akitest.bin $@
+.PHONY: akitest
 
 # bench/ntsctest: the Agnus presented (VPOSR id, graphics' and exec's PAL/NTSC, the E-clock, VERTB, a timer.device delay,
 # a program record's Agnus at the takeover); run by tests/run.py ntsc

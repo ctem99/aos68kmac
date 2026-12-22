@@ -65,6 +65,15 @@
  * sprite whose POS and CTL the copper moves, its pointer to its data alone, sprite DMA off to line $2C (Worms): shown at H $C1,
  * lines $80-$8F ("[wintest] sprite data alone"). Then a window on lines $05-$13F whose list has the plane on for lines
  * $2C-$F3 alone, by BPLCON0 (Monkey Island): the lines at the height of the normal display's ("[wintest] tall window").
+ * Then the vertical window as a flip-flop: a view of lines $2C-$12B whose list writes DIWHIGH $2000 at line $60, its stop
+ * $02C then passed: open to the frame's end ("[wintest] stop passed", vAmigaTS diwsub); and one whose stop lies above
+ * its start (DIWSTRT $A081, DIWSTOP $80C1): open from line $A0 to the frame's end ("[wintest] stop above start").
+ * Then the NTSC beam (BEAMCON0 $0000) and a window on lines $15-$F3 with sprite 2 by DMA on lines $16-$25: its control
+ * words are fetched on line $14 there, $19 on PAL ("[wintest] ntsc sprite"); BEAMCON0 back to $0020.
+ * Then two buffers shown in turn (vecs.c line_f): alike but for rows 20-27 ("[wintest] new buffer"); rows written by the CPU
+ * and the blitter into the one not shown, then it is ("[wintest] new buffer, written"); the first again, written before and
+ * while it is shown ("[wintest] new buffer, written while shown"); one each frame for 4 s, a bar moving down ("[wintest]
+ * new buffer each frame").
  * Then it gives the display back ("[wintest] done").
  * Built by "make wintest" (bench/), one hunk. */
 typedef unsigned char u8;
@@ -166,6 +175,22 @@ static u16 *grad_list(u16 *c, u8 *pl, u16 (*c0)(u32), u32 d0, u16 (*c1)(u32), u3
 	}
 	*c++ = 0xFFFF; *c++ = 0xFFFE;
 	return c;
+}
+/* rows y0 to y1 of a 40-byte plane: bytes b0 to b1 set to v by the CPU, or words by the blitter (D alone, all ones or none) */
+static void cpu_rows(u8 *pl, u32 y0, u32 y1, u32 b0, u32 b1, u8 v)
+{
+	u32 y, b;
+	for (y = y0; y <= y1; y++) for (b = b0; b <= b1; b++) pl[y * 40 + b] = v;
+}
+static void blit(u8 *pl, u32 y0, u32 y1, u32 b0, u32 b1, u8 v)
+{
+	while (CUST(0x002) & 0x4000) ;
+	CUST(0x096) = 0x8240;
+	CUST(0x040) = v ? 0x01FF : 0x0100; CUST(0x042) = 0; CUST(0x044) = 0xFFFF; CUST(0x046) = 0xFFFF;
+	CUST(0x066) = (u16)(40 - (b1 + 1 - b0));
+	CUSTL(0x054) = (u32)(pl + y0 * 40 + b0);
+	CUST(0x058) = (u16)((y1 + 1 - y0) << 6 | (b1 + 1 - b0) / 2);
+	while (CUST(0x002) & 0x4000) ;
 }
 __attribute__((section(".text.entry"))) int _start(void)
 {
@@ -407,6 +432,69 @@ __attribute__((section(".text.entry"))) int _start(void)
 	c[0] = 0xFFFF; c[1] = 0xFFFE;
 	say("[wintest] tall window\n");
 	CUSTL(0x080) = (u32)lp; CUST(0x088) = 0;
+	dos_delay(dos, 6 * 50);
+	/* the vertical window a flip-flop (cart/vecs.c vecs_render, vw): DIWHIGH $2000 from line $60 makes the stop $02C, which the beam
+	 * has passed: the window stays open to the frame's end (vAmigaTS diwsub) */
+	c = one_list(lp, view, 0x0FFF) + 1;
+	*c++ = 0x6001; *c++ = 0xFFFE; *c++ = 0x1E4; *c++ = 0x2000;
+	c[0] = 0xFFFF; c[1] = 0xFFFE;
+	say("[wintest] stop passed\n");
+	CUSTL(0x080) = (u32)lp; CUST(0x088) = 0;
+	dos_delay(dos, 6 * 50);
+	/* a stop above the start (DIWSTRT $A081, DIWSTOP $80C1: stop $080): open from line $A0 to the frame's end */
+	c = one_list(lp, view, 0x0FFF) + 1;
+	*c++ = 0x08E; *c++ = 0xA081; *c++ = 0x090; *c++ = 0x80C1;
+	c[0] = 0xFFFF; c[1] = 0xFFFE;
+	say("[wintest] stop above start\n");
+	CUSTL(0x080) = (u32)lp; CUST(0x088) = 0;
+	dos_delay(dos, 6 * 50);
+	/* the NTSC beam: sprite 2 from line $16, its control words read on line $14 (cart/sprite.c vbe) */
+	sd[0] = 0x1660; sd[1] = 0x2601;
+	for (j = 1; j < 17; j++) { sd[2 * j] = 0xFFFF; sd[2 * j + 1] = 0; }
+	for (j = 34; j < 40; j++) sd[j] = 0;
+	c = one_list(lp, view, 0x0FFF) + 1;
+	*c++ = 0x08E; *c++ = 0x1581; *c++ = 0x090; *c++ = 0xF4C1; *c++ = 0x1AA; *c++ = 0x0F00;
+	for (i = 0; i < 8; i++) {
+		u16 *s = i == 2 ? sd : sd + 36;
+		*c++ = (u16)(0x120 + 4 * i); *c++ = (u16)((u32)s >> 16); *c++ = (u16)(0x122 + 4 * i); *c++ = (u16)(u32)s;
+	}
+	*c++ = 0x096; *c++ = 0x8220;
+	c[0] = 0xFFFF; c[1] = 0xFFFE;
+	say("[wintest] ntsc sprite\n");
+	CUSTL(0x080) = (u32)lp; CUST(0x088) = 0; CUST(0x1DC) = 0x0000;
+	dos_delay(dos, 6 * 50);
+	CUST(0x1DC) = 0x0020; CUST(0x096) = 0x0020;
+	/* two buffers shown in turn (cart/vecs.c line_f), one plane, the left half ones: rows 20-27 with 8 pixels more, at 176 in
+	 * one buffer and 27 to the right in the other (5 bits on in the next long: a row signature that rotates by 5 and
+	 * combines by EOR alone takes the two rows for the same) */
+	one_list(rw, view, 0x0FFF); one_list(ca, gpl, 0x0FFF);
+	for (i = 0; i < 2; i++) { u8 *p = i ? gpl : view; cpu_rows(p, 0, 255, 0, 19, 0xFF); cpu_rows(p, 0, 255, 20, 39, 0); }
+	cpu_rows(view, 20, 27, 22, 22, 0xFF);
+	cpu_rows(gpl, 20, 27, 25, 25, 0x1F); cpu_rows(gpl, 20, 27, 26, 26, 0xE0);
+	for (i = 0; i < 20; i++) { CUSTL(0x080) = (u32)(i & 1 ? ca : rw); CUST(0x088) = 0; for (j = 0; j < 5; j++) wait_tof(gfx); }
+	say("[wintest] new buffer\n");                                         /* gpl shown */
+	dos_delay(dos, 6 * 50);
+	cpu_rows(view, 40, 59, 20, 39, 0xFF); blit(view, 100, 119, 20, 39, 0xFF);    /* into the one not shown, then that one */
+	CUSTL(0x080) = (u32)rw; CUST(0x088) = 0;
+	say("[wintest] new buffer, written\n");
+	dos_delay(dos, 6 * 50);
+	blit(gpl, 160, 179, 20, 39, 0xFF);
+	CUSTL(0x080) = (u32)ca; CUST(0x088) = 0;
+	for (j = 0; j < 5; j++) wait_tof(gfx);
+	cpu_rows(gpl, 200, 203, 20, 39, 0xFF); blit(gpl, 204, 207, 20, 39, 0xFF);    /* into the one shown */
+	blit(gpl, 0, 19, 0, 19, 0);
+	say("[wintest] new buffer, written while shown\n");
+	dos_delay(dos, 6 * 50);
+	/* a new buffer each frame, a bar of 8 rows further down in each, the one of two frames before cleared by the blitter */
+	for (i = 0; i < 2; i++) cpu_rows(i ? gpl : view, 0, 255, 20, 39, 0);
+	for (i = 0; i < 200; i++) {
+		u8 *p = i & 1 ? gpl : view;
+		if (i > 1) blit(p, (i - 2) % 25 * 8, (i - 2) % 25 * 8 + 7, 20, 39, 0);
+		if (i & 2) cpu_rows(p, i % 25 * 8, i % 25 * 8 + 7, 20, 39, 0xFF); else blit(p, i % 25 * 8, i % 25 * 8 + 7, 20, 39, 0xFF);
+		CUSTL(0x080) = (u32)(i & 1 ? ca : rw); CUST(0x088) = 0;
+		wait_tof(gfx);
+	}
+	say("[wintest] new buffer each frame\n");                              /* i 199: rows 192-199 */
 	dos_delay(dos, 6 * 50);
 	CUSTL(0x080) = *(u32 *)((u8 *)gfx + 38); CUST(0x088) = 0;              /* gb_copinit */
 	load_view(gfx, oldview);

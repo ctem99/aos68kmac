@@ -62,9 +62,15 @@ class Monitor:
         except OSError: pass
 
 
+# cartridge lines that begin inside another line, with those that follow them at once
+SPLIT = re.compile(r'(?<=[^\n])(?:\[(?:vecs|hb)\] [^\n]*\n)+')
+
+
 class Qemu:
     """One qemu run. args: machine-specific arguments (disks, -kernel, ...). out: directory for
     A.log, B.log, cmdline.txt, screenshots. Use as a context manager: the process is always stopped."""
+    whole = False      # True: log() puts a program's line together again that lines of the cartridge, written from an interrupt, split
+
     def __init__(self, name, out, args, mem=None, bios=True, extra_serial=None, audio_wav=None, console='B'):
         """console: the SCC channel of the debug console, B with the Mac ROM (both channels set up by
         stage 2), A on the -kernel bench (cart/vecs.c putc_)"""
@@ -126,9 +132,10 @@ class Qemu:
         ch = ch or self.console
         try:
             with open(self.alog if ch == 'A' else self.blog, 'rb') as f:
-                return f.read().decode('latin-1').replace('\r', '')
+                t = f.read().decode('latin-1').replace('\r', '')
         except FileNotFoundError:
             return ''
+        return SPLIT.sub('', t) if self.whole else t
 
     def wait_log(self, pattern, timeout, ch=None, start=0):
         """wait until regex pattern matches the log (from offset start); returns the match or None"""

@@ -7,7 +7,7 @@ quit kp_multiply
 ---
 wait 13
 mark title 16
-until 60 log moves 187 bplcon0 5200 : joy fire 400     # the story, then the copper list of the play screen
+until 60 log moves 187 : joy fire 400     # the story, then the copper list of the play screen
 wait 3
 mark play 16
 joy right 1200

@@ -184,7 +184,7 @@ void joy_set(int on)
 volatile u32 adb_keys_c, adb_mouse_c, adb_sr_c, adb_replies_c, adb_btn_c;
 volatile u8 adb_last_status, adb_last_state;
 
-static void key_event(u8 code)
+static SMALL void key_event(u8 code)
 {
 	u8 k = code & 0x7f, up = code & 0x80, a;
 	if (code == 0xff) return;

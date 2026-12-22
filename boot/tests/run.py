@@ -114,6 +114,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   cdchange   bench: cd.device's CD_EJECT on a BlueSCSI's folder of CD images (bench/cdtest CHANGE): the next image in the
              card's order, its TOC, data and volume, the interrupt of CD_ADDCHANGEINT, names over 32 characters with
              .cue files, an eject by the drive between, images of one size, a drive without the Toolbox
+  akiko      rom: the chip set CD32 (cd32/akiko.c) with an ISO 9660 disc: bench/akitest under AmigaOS and with it off:
+             registers, chunky to planar against a reference, NVRAM over a restart, rings, 40 sectors, INT2; a save
+             state; absent with AGA but for a program with the record Chip Set=CD32
   netlog     bench: the network console through a DaynaPORT (scsi-daynaport, -netdev dgram) to boot/netlog.py
              while bench/fstest LINES reads a CD in 64 KB pieces with a line after each: the text received
              equals the console, no frame missing, nothing lost, the bus found held during the reads, the
@@ -165,6 +168,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   gui        rom: the window of the image tools (aosmac/aosmac68k.py, driven by tests/guitest.py): wrong files, the sizes,
              the two kinds of image equal to the command line's, the formats, a build ended, a file replaced only after the
              question, Kickstart files in DEVS:Kickstarts used by WHDLoad; the disk and the CD boot
+  media      rom: floppy and CD images as they are (media.py): the six Workbench 3.1 disks by aosmac.py build --media,
+             changed on the volume Floppies, Eject; a system's CD by its .cue by aosmac.py build --media, started by the boot floppy disk
+             made from its own drawer; each driven through its own installer to a hard drive that then starts alone
   cdinstall  rom: the install CD (mkcd.py: a volume made from disks as system and install system) at
              SCSI ID 3 with an empty disk at ID 0, Install from S:User-Startup: EXTRAS=ALL (its Mac part from block 64 =
              mkimage.build_image of the same parts, its partition = the host scripts' result, the disk alone boots
@@ -253,7 +259,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   cpumenu    rom: Early Startup Control, CPU Options: 68000 (AttnFlags 0, caches off, after the reboot;
              cputest INFO), then 68040 (Equipped) again (68040 AttnFlags, both caches on)
   cpu        bench: bench/cputest from S:User-Startup: MOVE from SR in user mode, 68000 RTE after a
-             format error, vectors written at VBR, a program's own level-4 autovector
+             format error, vectors written at VBR, a program's own level-4 autovector, an unknown Line-F word past
+             68040.library to the program's tc_TrapCode
   lib040     bench: LIBS:68040.library 44.2 of the OS 3.9 CD: its MMU probe answered once, loaded (HWProbe FPU);
              MMULib's 68040.library 47.1 and mmu.library: both refused at InitResident with the alert on screen
              (a band of its 52 lines at the top, its text read back), no 68040.library loaded; the Workbench up in both runs, no Alert or exception
@@ -692,6 +699,8 @@ def t_menu(args, d):
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
         time.sleep(1)
         check(q.click(388, 140, shot), 'Not clicked: Picasso96 Disabled')
+        check(q.click(38, 188, shot), 'Not clicked: Chip Set CD32')
+        check(q.wait_log(r'\[bootmenu\] CD32 NVRAM: kept in its file\n', 10), 'Not found: the file CD32 NVRAM of the boot disk')
         # Display Updates (a cycle gadget): Automatic (Every Frame) -> Every Frame -> Every Second Frame
         check(q.click(195, 244, shot), 'Not clicked: Display Updates')
         time.sleep(0.5)
@@ -721,11 +730,29 @@ def t_menu(args, d):
         check('display every second frame' in q.wait_log(r'boot settings[^\n]*(?=\n)', 1, start=m.start()).group(0), 'Not applied: Display Updates Every Second Frame (settings line after the reboot)')
         check('Agnus NTSC' in q.wait_log(r'boot settings[^\n]*(?=\n)', 1, start=m.start()).group(0), 'Not applied: Agnus NTSC (settings line after the reboot)')
         after = m.start()
+        check(q.wait_log(r'boot settings[^\n]*chip set CD32,', 1, start=q.log().rfind('\n', 0, after)), 'Not applied: Chip Set CD32 (settings line after the reboot)')
+        check(q.wait_log(r'\[bootmenu\] akiko module: ', 30, start=after), 'Not loaded: the akiko module after the reboot')
         check(q.wait_log(r'fast RAM total 16384 KB', 30, start=after), 'Not applied: Memory 16 MB (fast RAM total)')
         check(q.wait_log(r'DH0: unit', 60, start=after), 'Not booted: DH0 after the reboot')
         time.sleep(20)
         check('SetSwitch on' not in q.log()[after:], 'Not applied: Mac.card started after the reboot')
         no_bad(q)
+    # a boot disk without the file CD32 NVRAM (nvram_header): Hardware Options says so when CD32 is chosen
+    img = boot_copy(d)
+    nvram_header(img, b'no NVRAM ...')
+    with Q.Qemu('menu-nonvram', os.path.join(d, 'nonvram'), scsi(0, img) + scsi(1, hdf)) as q:
+        n = menu_button(q, what=' (no NVRAM file)').end()
+        check(q.wait_log(r'\[bootmenu\] menu module: ', 60, start=n), 'Not loaded: menu module (no NVRAM file)')
+        check(q.wait_log(r'\[bootmenu\] capabilities:', 10, start=n), 'Not opened: Early Startup Control (no NVRAM file)')
+        q.mouse_button(0); time.sleep(2)
+        check(q.click(465, 118, shot), 'Not clicked: Hardware Options... (no NVRAM file)')
+        time.sleep(1)
+        check(q.click(38, 188, shot), 'Not clicked: Chip Set CD32 (no NVRAM file)')
+        check(q.wait_log(r'\[bootmenu\] CD32 NVRAM: no file on the boot disk\n', 10), 'Not said: no file CD32 NVRAM on the boot disk')
+        time.sleep(1)
+        q.screendump(os.path.join(d, 'nonvram.ppm'))
+        no_bad(q)
+    os.remove(img)
     # a boot disk without the module: the module table block (bm_calls.h BMOD_TABLE, 2 blocks before the
     # settings block, the payload partition's last block) cleared
     img = boot_copy(d)
@@ -742,7 +769,7 @@ def t_menu(args, d):
         check(q.wait_log(r'SetSwitch on', 90, start=m.start()), 'Not reached: Workbench without the menu module')
         no_bad(q)
     os.remove(img)
-    return 'Picasso96 Disabled, Memory 16 MB, Display Updates Every Second Frame and Agnus NTSC applied via ColdReboot; no module: logged, Workbench'
+    return 'Chip Set CD32, Picasso96 Disabled, Memory 16 MB, Display Updates Every Second Frame and Agnus NTSC applied via ColdReboot; no NVRAM file: said when CD32 is chosen; no module: logged, Workbench'
 
 
 def kick_dump(sha):
@@ -803,7 +830,7 @@ def t_kickfile(args, d):
         o = lambda *n: os.path.join(OUT, *n)
         sh(PY + [os.path.join(BOOT, 'mkimage.py'), o('macdrv.bin'), o('stage1.bin'), o('stage2.bin'), o('cart.bin'), rp, alloc, img,
                  '--menu', o('bootmenu.mod'), '--drives', o('drives.mod'), '--folder', o('folderfs', 'FolderFileSystem'),
-                 '--macfs', o('macfs', 'MacFileSystem'), '--kick', o('kickfile.mod'), '--hwtest', o('hwtest', 'hwtest.img')])
+                 '--macfs', o('macfs', 'MacFileSystem'), '--kick', o('kickfile.mod'), '--akiko', o('akiko.mod'), '--hwtest', o('hwtest', 'hwtest.img')])
         with Q.Qemu('kickfile', os.path.join(d, 'built-' + names[k]), scsi(0, img) + scsi(1, quiet)) as q:
             want[k] = kick_lines(q, '%s built in' % names[k])
         os.remove(img); os.remove(rp)
@@ -1257,7 +1284,8 @@ def t_paula(args, d):
     """Paula levels (cart/paula.c, audio.c; Hardware Options, Paula): one boot per level, the level set in
     a settings block of the boot disk (the other settings automatic); bench/paulatest from
     S:User-Startup with qemu's WAV output. Segment A (channel 0, left, 554.2 Hz loop): Disabled silent
-    on the left (audio.device in segment D still heard on the right); the DMA's end gives an interrupt; Minimum, Standard and Maximum at
+    on the left (audio.device in segment D still heard on the right); the DMA's end gives an interrupt,
+    audio.device one at each buffer's end to a program that enabled it (segment D, 600 cycles); Minimum, Standard and Maximum at
     554.2 Hz (2 %), Maximum's filters lowering the high-frequency ratio below Minimum's; the CPU cost of
     each level from the cartridge's log. Segment F (channel 0 at period 80, below the real chip's DMA
     limit of 124): 150 buffer ends of 2048 samples timed by ReadEClock give 3546895 / 80 = 44336 samples/s
@@ -1282,6 +1310,9 @@ def t_paula(args, d):
             check(m and m.group(1) == names[lvl], 'Not set: Paula %s (%s)' % (names[lvl], m.group(0) if m else 'no line'))
             check(q.wait_log(r'\[pt\] E2 done', 180), 'Not played: paulatest (%s)' % names[lvl])
             check(q.wait_log(r'\[pt\] A done, interrupt at the end', 5), 'Not raised: the interrupt when a channel\'s DMA ends (%s)' % names[lvl])
+            dm = q.wait_log(r'\[pt\] D done, write error 00, AUD0 handler calls [0-9a-f]{8}, AUD1 ([0-9a-f]{8})', 5)
+            check(dm and 300 <= int(dm.group(1), 16) <= 600, 'Not raised: audio.device\'s interrupts at its 600 buffer ends (%s): %s'
+                  % (names[lvl], int(dm.group(1), 16) if dm else 'no line'))
             fm = q.wait_log(r'\[pt\] F done, ([0-9a-f]{8}) buffer ends in E-clock ([0-9a-f]{16}) to ([0-9a-f]{16}) at ([0-9a-f]{8}) Hz', 30)
             check(fm, 'Not played: paulatest segment F (%s)' % names[lvl])
             c = q.wait_log(r'\[paula\] level %s: (\d+) per mille' % names[lvl], 10)
@@ -1316,9 +1347,10 @@ def t_paula(args, d):
                      res[l][2], res[l][3], (' %.1f Hz' % res[l][4]) if l else '') for l in range(4))
 
 
-def tone(path):
+def tone(path, pitch=False):
     """(frequency, duration) of the tone in a 16-bit PCM WAV; the RIFF sizes are not used (a WAV
-    of a qemu that did not quit cleanly has them 0)"""
+    of a qemu that did not quit cleanly has them 0). The frequency is the periods over the whole duration, so a gap lowers it;
+    pitch: the median over every 20 periods in a row, which the gaps of a busy host leave as it is"""
     d = open(path, 'rb').read()
     check(d[:4] == b'RIFF' and d[8:12] == b'WAVE' and d[12:16] == b'fmt ', 'Not analysed: no WAV header')
     _, ch, rate, _, _, bits = struct.unpack('<HHIIHH', d[20:36])
@@ -1338,6 +1370,11 @@ def tone(path):
     seg = left[a:b]
     cross = sum(1 for i in range(1, len(seg)) if seg[i - 1] < 0 <= seg[i])
     dur = (b - a) / rate
+    if pitch:
+        at = [i - seg[i] / (seg[i] - seg[i - 1]) for i in range(1, len(seg)) if seg[i - 1] < 0 <= seg[i]]
+        n = sorted(y - x for x, y in zip(at, at[20:]))
+        check(len(n) > 200, 'Not analysed: %d periods' % len(n))
+        return 20 * rate / n[len(n) // 2], dur
     return cross / dur if dur else 0, dur
 
 
@@ -1348,7 +1385,7 @@ def t_sound(args, d):
     with Q.Qemu('sound', d, bench_args(hdf), bios=False, audio_wav=wav, console='A') as q:
         check(q.wait_log(r'\[audtest\] done, errors 0000', 120), 'Not played: audtest (no "done, errors 0000")')
         time.sleep(1)
-    hz, dur = tone(wav)
+    hz, dur = tone(wav, pitch=True)              # the gaps of a busy host count in the duration alone
     check(abs(hz - 998.6) <= 998.6 * 0.02, 'Not matched: pitch %.1f Hz (998.6 Hz expected)' % hz)
     check(abs(dur - 1.0) <= 0.15, 'Not matched: duration %.2f s (1.00 s expected)' % dur)
     return '%.1f Hz, %.2f s' % (hz, dur)
@@ -2261,7 +2298,8 @@ def t_vram512(args, d):
     Picasso96 Automatic is Disabled below 1 MB (autocfg.h), so a saved settings block (version 6, every
     other setting Automatic) chooses Enabled, and stage 2 keeps it (automatic mask without AUTO_P96).
     Once with the video RAM alone, once with Picasso96 Memory + 1 MB saved too (board memory in system
-    RAM, the video RAM's share $7F000 added, rtg_shadow copying into the video RAM). Workbench afterwards
+    RAM, the video RAM's share $7F000 added, rtg_shadow copying into the video RAM; there a screen written whole over and
+    over reaches the video RAM's last row at least every half second). Workbench afterwards
     = tests/ref/vram512.ppm.gz both times, no [alert]/[exc]"""
     o = os.path.join(OUT, 'vram512')
     sh(['make', '-s', '-C', BOOT, '-j8', 'O=' + o, 'S2FLAGS=-DVRAMCAP=0x7F000', os.path.join(o, 'HD00_512.hda')])
@@ -2288,6 +2326,12 @@ def t_vram512(args, d):
             log = q.log()
             fails = [l for l in log.split('\n') if l.startswith('[p96swap] FAIL')]
             oks = log.count('[p96swap] ok ')
+            check('[p96swap] best mode ok: ' in log, 'Not passed: p96swap, no mode from BestCModeIDTagList %s (%s)' % (tag, fails[-1:]))
+            check('[p96swap] planar writes ok: ' in log, 'Not passed: p96swap, chunky pixels into a planar bitmap %s (%s)' % (tag, fails[-1:]))
+            if tag == 'p96mem':
+                w = re.search(r'\[p96swap\] whole writes ok: ([0-9a-f]+) longest stand ([0-9a-f]+)', log)
+                check(w, 'Not passed: p96swap, a screen written whole all the time (%s; %s)' % (tag, fails[-1:]))
+                notes.append('written whole %d times in 2 s, last row still %d ms at most' % (int(w.group(1), 16), 20 * int(w.group(2), 16)))
             check(int(m.group(1), 16) == 0 and oks == 6, 'Not passed: p96swap %s (%d of 6 ok; %s)' % (tag, oks, fails[:1] or m.group(0)))
             time.sleep(20)
             no_bad(q)
@@ -2455,6 +2499,7 @@ def t_traps(args, d):
     import re
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'traptest'), 'c/traptest')], ['traptest'])
     with Q.Qemu('traps', d, rom_args(hdf)) as q:
+        q.whole = True
         m = q.wait_log(r'\[traptest\] IPL after the instruction: (\d)', 150)
         check(m, 'Not run: traptest')
         check(m.group(1) == '0', 'Not restored: IPL after the instruction that trapped twice is %s' % m.group(1))
@@ -2546,6 +2591,13 @@ def wt_grad(over):
         (lambda l: (15 - (l >> 4)) << 8 | ((l >> 2 & 3) * 4 + 1) << 4 | 9)
 
 
+def wt_rows(rl, rows):
+    """bench/wintest's buffers: per row (left half white, right half white), points for the check; rl: a display line's middle row"""
+    ok = (lambda c: max(c) < 40, lambda c: min(c) > 180)
+    return [(x, rl(0x2C + r), 'row %d, %s half: %s' % (r, side, ('colour 0', 'white')[v]), ok[v])
+            for r, lr in rows.items() for x, side, v in ((100, 'left', lr[0]), (540, 'right', lr[1]))]
+
+
 def t_windows(args, d):
     """bench/wintest: a frame of two display windows (a 5-line DIWHIGH bar from line $1E, then a lores view on lines
     $2A-$121): the frame's lines from the bar's first to the normal display's last ($12B) on the screen's height
@@ -2564,7 +2616,11 @@ def t_windows(args, d):
     over them) and one of 352 lores pixels (doubled, cropped at both sides);
     then DMACON BPLEN: off for lines $44-$47 in a copper list (colour 0, the plane pointers stand; on
     again behind line $47's fetch), and cleared by the CPU (colour 0 everywhere); then the border: COLOR00 blue, black with
-    BPLCON3 BRDRBLNK and BPLCON0 ECSENA; then a sprite with POS and CTL from the copper and sprite DMA on from line $2C"""
+    BPLCON3 BRDRBLNK and BPLCON0 ECSENA; then a sprite with POS and CTL from the copper and sprite DMA on from line $2C;
+    then the vertical window as a flip-flop (vecs.c vw): DIWHIGH $2000 at line $60 moving the stop to the passed line
+    $02C (open to the frame's end, vAmigaTS diwsub), and a stop $080 above the start $0A0 (open from $A0 to the end);
+    then the NTSC beam: a sprite from line $16, whose control words are fetched on line $14 (PAL $19);
+    then two buffers shown in turn, alike but for some rows, written by the CPU and the blitter while hidden and while shown"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'wintest'), 'c/wintest')], ['Run >NIL: wintest'])
     with Q.Qemu('windows', d, bench_args(hdf), bios=False, console='A') as q:
         check(q.wait_log(r'\[wintest\] shown', 150), 'Not shown: wintest display')
@@ -2651,6 +2707,8 @@ def t_windows(args, d):
         check(not bad, 'Not shown: the copper loop of masked WAITs and a SKIP, %d lines, first %s' % (len(bad), bad[:4]))
         isb = lambda c: c[0] < 80 and c[1] < 80 and c[2] > 180
         rl = lambda v: ((v - 0x2C) * h // 256 + (v + 1 - 0x2C) * h // 256) // 2     # the middle of line v ($2C-$12B on the rows)
+        rt = lambda v: ((v - 0x2C) * h // 268 + (v + 1 - 0x2C) * h // 268) // 2     # the same for lines $2C-$137
+        rn = lambda v: ((v - 0x15) * h // 223 + (v + 1 - 0x15) * h // 223) // 2     # the same for lines $15-$F3
         # idle frames (cart/vecs.c "Idle frames"): a list of the plane pointer alone, the rest written by the CPU; each
         # change a CPU write after frames that drew nothing. Sprite 2 (colour 21 red) at H $C1, then $121 (shown one lores
         # pixel right of H); with sprite DMA on lines $80-$8F
@@ -2686,7 +2744,24 @@ def t_windows(args, d):
                                 (r'\[wintest\] border blank', 'border-blank', [(16, 240, 'black left of the window', is0), (320, 240, 'white', isw), (w - 16, 240, 'black right of the window', is0)]),
                                 (r'\[wintest\] sprite data alone', 'sprite-data-alone', [(a, r88, 'red (sprite 2 at H $C1, POS and CTL by the copper, DMA from line $2C)', isred), (b, r88, 'white', isw)]),
                                 (r'\[wintest\] tall window', 'tall', [(320, 1, 'white in line $2C', isw), (320, rl(0xF2), 'white in line $F2', isw),
-                                                                      (320, rl(0xF5), 'colour 0 in line $F5, the planes off', is0)])):
+                                                                      (320, rl(0xF5), 'colour 0 in line $F5, the planes off', is0)]),
+                                # the vertical window a flip-flop (cart/vecs.c vw; lines $2C-$137, the frame's last, on the rows; Minimig agnus_bitplanedma.v vdiwena, WinUAE check_bpl_vdiw)
+                                (r'\[wintest\] stop passed', 'stop-passed', [(320, rt(0x40), 'white in line $40', isw),
+                                                                             (320, rt(0x80), 'white in line $80, the stop moved above the beam at $60', isw),
+                                                                             (320, rt(0x120), 'white in line $120', isw)]),
+                                (r'\[wintest\] stop above start', 'stop-above', [(320, rt(0x60), 'colour 0 in line $60, above the start', is0),
+                                                                                 (320, rt(0xC0), 'white in line $C0, the stop $080 above the start $0A0', isw),
+                                                                                 (320, rt(0x120), 'white in line $120', isw)]),
+                                # the NTSC beam: lines $15-$F3 on the rows (cart/sprite.c vbe)
+                                (r'\[wintest\] ntsc sprite', 'ntsc-sprite', [(a, rn(0x1E), 'red in line $1E (NTSC: sprite 2 on lines $16-$25, its control words fetched on line $14)', isred),
+                                                                             (b, rn(0x1E), 'white in line $1E beside it', isw), (a, rn(0x40), 'white in line $40 below it', isw)]),
+                                # two buffers in turn (cart/vecs.c line_f): rows as (row, left white, right white)
+                                (r'\[wintest\] new buffer\s', 'buffer', wt_rows(rl, {10: (1, 0), 23: (1, 0), 30: (1, 0), 50: (1, 0), 110: (1, 0)}) +
+                                 [(206 * 2, rl(0x2C + 23), 'white: row 23 at 206', isw), (180 * 2, rl(0x2C + 23), 'colour 0: row 23 at 180, where the other buffer has it', is0)]),
+                                (r'\[wintest\] new buffer, written\s', 'buffer-written', wt_rows(rl, {10: (1, 0), 30: (1, 0), 41: (1, 1), 58: (1, 1), 61: (1, 0), 101: (1, 1), 118: (1, 1), 121: (1, 0), 170: (1, 0)}) +
+                                 [(206 * 2, rl(0x2C + 23), 'colour 0: row 23 at 206', is0), (180 * 2, rl(0x2C + 23), 'white: row 23 at 180', isw)]),
+                                (r'\[wintest\] new buffer, written while shown', 'buffer-shown', wt_rows(rl, {10: (0, 0), 30: (1, 0), 50: (1, 0), 110: (1, 0), 161: (1, 1), 178: (1, 1), 190: (1, 0), 201: (1, 1), 206: (1, 1), 210: (1, 0)})),
+                                (r'\[wintest\] new buffer each frame', 'buffer-frames', wt_rows(rl, dict([(8 * k + 4, (0 if k < 2 else 1, 0)) for k in range(24)] + [(193, (1, 1)), (198, (1, 1)), (202, (1, 0)), (240, (1, 0))])))):
             check(q.wait_log(tag, 30), 'Not shown: wintest %s' % name)
             time.sleep(3)
             w, h, px = q.screendump(os.path.join(d, 'windows-%s.ppm' % name))
@@ -2695,7 +2770,7 @@ def t_windows(args, d):
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
-    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); a copper loop of masked WAITs and a SKIP, the lines limited by the bitplane DMA: the colour of every line; idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; a scrolled window whole, its sprite over the blank pixels; 352 lores pixels doubled; bitplane DMA off for four lines of a list and by the CPU; the border in colour 0 and blanked; a sprite whose POS/CTL fetch had no DMA; a window taller than the lines with planes'
+    return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); a copper loop of masked WAITs and a SKIP, the lines limited by the bitplane DMA: the colour of every line; idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; a scrolled window whole, its sprite over the blank pixels; 352 lores pixels doubled; bitplane DMA off for four lines of a list and by the CPU; the border in colour 0 and blanked; a sprite whose POS/CTL fetch had no DMA; a window taller than the lines with planes; the vertical window a flip-flop: a stop moved above the beam, a stop above the start; a sprite from line $16 of an NTSC beam'
 
 
 def t_dmahigh(args, d):
@@ -3644,6 +3719,7 @@ def macmon_mode(q, name, shot, mac, w, h, planes, ham, aga):
     mid = '4D%02X%s' % (1 + [m[:2] for m in MACMODES].index((w, h)), '9824' if ham else '9024')
     what = '%s %dx%d%s' % (name, w, h, ' HAM' if ham else '')
     clk, rows, lq, scaled = macmon_beam(w, h, aga)
+    q.whole = True
     rx = r'\[montest\] \$%s ' % mid
     check(q.wait_log(rx + r'(VERTB .*|not .*)\n', 400), 'Not run: montest (%s)' % what)
     log = q.log()
@@ -3669,8 +3745,10 @@ def macmon_mode(q, name, shot, mac, w, h, planes, ham, aga):
     check(abs(rate / rate_want - 1) <= 0.01, 'Not %.2f Hz: VERTB on %s (%.2f Hz by the E-clock)' % (rate_want, what, rate))
     mac_rate = next(m[2] for m in MACMODES if m[:2] == (w, h))
     check(rate >= mac_rate * 0.99, 'Below the Mac display\'s %.2f Hz: VERTB on %s (%.2f Hz)' % (mac_rate, what, rate))
-    q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
-    check(q.wait_log(rx + 'closed', 120), 'Not closed: the screen of %s' % what)
+    q.mouse_button(1)                              # held until the program has seen it
+    seen = q.wait_log(rx + 'button down', 120)
+    q.mouse_button(0)
+    check(seen and q.wait_log(rx + 'closed', 120), 'Not closed: the screen of %s' % what)
     return '%s%d x %d %.2f Hz' % ('HAM ' if ham else '%dx%d ' % (w, h), rows + 1, clk + 1, rate)
 
 
@@ -3734,6 +3812,27 @@ def t_eclock(args, d):
         time.sleep(2)
         no_bad(q)
     return '; '.join(out)
+
+
+def t_regs(args, d):
+    """bench/regtest (from S:User-Startup), register semantics the chip register audit fixed, each
+    as a program sees it: JOYTEST $A8A8 in JOY0DAT and JOY1DAT bits 15-10 and 7-2 (AA p. 26); VPOSW clearing and setting
+    VPOSR's LOF (AA p. 29); on AGA a CLXCON write clearing CLXCON2 (AA p. 4 and 18; through its cell); a CIA's timer B with
+    INMODE 10 counting timer A's underflows, 100-1000 of them in two dos ticks at a period of 100 E-clocks, and timer A
+    with INMODE 1 counting no CNT edges (8520 data sheet, CRA and CRB). Each check failed before its fix"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'regtest'), 'c/regtest')], ['regtest'])
+    with Q.Qemu('regs', d, bench_args(hdf), bios=False, console='A') as q:
+        m = q.wait_log(r'\[regs\] done, errors ([0-9a-f]{2})', 240)
+        check(m, 'Not done: regtest (no "[regs] done")')
+        log = q.log()
+        got = re.findall(r'\[regs\] (\w+) [^\n]*?(ok|BAD)\n', log)
+        bad = [l for l in re.findall(r'\[regs\] [^\n]*', log) if l.endswith('BAD') or ' no ' in l or 'not AGA' in l]
+        names = [g[0] for g in got]
+        check(names == ['joytest', 'vposw', 'clxcon2', 'cascade', 'cnt'], 'Not run: checks %s of joytest, vposw, clxcon2, cascade, cnt' % names)
+        check(not bad and m.group(1) == '00', 'Not right: %s' % '; '.join(bad))
+        time.sleep(1)
+        no_bad(q)
+    return '; '.join(re.findall(r'\[regs\] ([^\n]*) ok', log))
 
 
 def t_adblost(args, d):
@@ -3903,7 +4002,7 @@ def t_ntsc(args, d):
         time.sleep(1)
         no_bad(q)
     os.remove(hdf)
-    hz, dur = tone(wav)
+    hz, dur = tone(wav, pitch=True)
     check(abs(hz / NTSC_TONE - 1) <= 0.004, 'Not %.1f Hz: the tone of audtest (%.1f Hz)' % (NTSC_TONE, hz))
     out.append('ECS $30 DisplayFlags $%04X, tone %.1f Hz' % (df, hz))
     # a program record's Agnus at the takeover on a PAL AGA machine
@@ -3937,7 +4036,7 @@ AU_UP_US, AU_DOWN_US = 7800 * 1307 >> 10, 3900 * 1307 >> 10    # cart/vecs.c AU_
 def t_dispauto(args, d):
     """bench/dispauto: Display Updates Automatic (cart/vecs.c render_cur; docs/bootmenu.md "Display Updates Automatic"),
     qemu -icount as test speed. A hires HAM8 screen, per phase the render divisor cell (diag.h D_RENDER_DIV) set and 50
-    frames heavy (moved a line each frame: full redraws), rows (6 rows filled each frame) or light (unchanged): Every
+    frames heavy (moved a line each frame: full redraws), rows (19 rows filled each frame) or light (unchanged): Every
     Frame light and heavy, Automatic heavy (from 1: the divisor in effect, D_RENDER_CUR, reaches 2), Automatic light
     (back to 1), Every Frame rows, Automatic rows (from 1 to 2: the renderer's share of the time falls to at most 75 %
     of Every Frame's), Every Second Frame heavy and light. Each phase: its divisor reached (Automatic within 400 frames) and held in all 50 frames (no switch
@@ -3967,7 +4066,7 @@ def t_dispauto(args, d):
         check(got['automatic, heavy'][6] > AU_UP_US, "Not heavy: Automatic heavy phase's render %d us, AU_UP %d us" % (got['automatic, heavy'][6], AU_UP_US))
         check(got['automatic, light'][6] < AU_DOWN_US, "Not light: Automatic light phase's render %d us, AU_DOWN %d us" % (got['automatic, light'][6], AU_DOWN_US))
         sf, sa = got['every frame, rows'][7], got['automatic, rows'][7]
-        check(sa * 4 <= sf * 3, "Not lowered: the renderer's share with 6 rows a frame, Automatic %d against Every Frame %d per mille" % (sa, sf))
+        check(sa * 4 <= sf * 3, "Not lowered: the renderer's share with 19 rows a frame, Automatic %d against Every Frame %d per mille" % (sa, sf))
         no_bad(q)
     return '; '.join(res)
 
@@ -3988,7 +4087,10 @@ def t_copdma(args, d):
     List phase: a list written over
     while COPEN is off is read as it is when COPEN comes on; of 301 moves to COP1LC in a frame the last one counts. BLIT
     interrupt phase: 200 blits with a flag set in the instruction after BLTSIZE: the handler always finds it (cart/vecs.c
-    blit_ran, chip.c ir_show)"""
+    blit_ran, chip.c ir_show). Raise phase: a BLIT interrupt its handler raises again is taken at the handler's end, before the
+    program's next instruction, 200 times (cart/cart.S .Lexit); one that is never cleared leaves the program running. Queue phase:
+    graphics' QBlit with a node of two blits: its cleanup is done when WaitBlit returns, 300 times (else a node freed there is
+    followed later, a jump through old memory)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'copdma'), 'c/copdma')], ['Run >NIL: copdma'])
     rx = (r'\[copdma\] (\w+): set at line 64 (\d+) times, elsewhere (\d+); cleared at line 192 (\d+) times, elsewhere (\d+); '
           r'across frames (\d+); copies wrong (\d+)')
@@ -4041,6 +4143,12 @@ def t_copdma(args, d):
             a = re.search(r'\[copdma\] BLIT interrupts: before the next instruction (\d+), behind it (\d+), none (\d+) of 200', log)
             check(a, 'Not run: copdma BLIT interrupt phase (%s)' % chip.upper())
             check(a.groups() == ('0', '200', '0'), 'Not behind the instruction after BLTSIZE: BLIT interrupts (%s): %s before it, %s behind, %s none of 200 (cart/vecs.c blit_ran)' % ((chip.upper(),) + a.groups()))
+            a = re.search(r'\[copdma\] raised in its handler: taken at its end (\d+) of 200; never cleared: the program on, (\w+)', log)
+            check(a, 'Not run: copdma raise phase (%s)' % chip.upper())
+            check(a.groups() == ('200', 'yes'), 'Not taken at the handler\'s end: a BLIT interrupt raised in it (%s): %s of 200; never cleared, the program on: %s (cart/cart.S .Lexit)' % ((chip.upper(),) + a.groups()))
+            a = re.search(r'\[copdma\] blit queue: done by WaitBlit\'s return (\d+) of 300', log)
+            check(a, 'Not run: copdma queue phase (%s)' % chip.upper())
+            check(a.group(1) == '300', 'Not done when WaitBlit returned: a QBlit node (%s), %s of 300 (cart/cart.S .Lexit)' % (chip.upper(), a.group(1)))
             check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench (%s)' % chip.upper())
             time.sleep(2)
             no_bad(q)
@@ -4671,7 +4779,10 @@ def t_hwprobe(args, d):
     vh = re.search(r'Set: VHLINE (\d+)', d50)
     check(f and n and f.group(1) == n.group(1) and 'Previous timing back at once' in d50,
           'Not put back: DISPLAY50 (%s)' % d50.strip().splitlines()[-1:])
-    check(vh and 1240 <= int(vh.group(1)) <= 1290, 'Not matched: DISPLAY50 VHLINE %s (1050 x 60 / 50 = 1260)' % (vh.group(1) if vh else 'none'))
+    # from the period that it measured just before (on a busy host longer than the 16626 us that the DAFB set is held to above)
+    us = re.search(r'Frame period as found: (\d+) us', d50)
+    w50 = 1050 * 20000 / int(us.group(1)) if us else 0
+    check(vh and w50 and abs(int(vh.group(1)) - w50) <= 3, 'Not matched: DISPLAY50 VHLINE %s (1050 lines x 20000 us / the period found = %.0f)' % (vh.group(1) if vh else 'none', w50))
     passes = reps['Test'].count(' pass')
     check(passes == 10 and ' fail' not in reps['Test'], 'Not matched: blitter patterns (%d of 10 pass)' % passes)
     check('Tasks (' in reps['System'] and 'MMU translation' in reps['Extension'] and 'SCSI ID 0' in reps['SCSI'],
@@ -4771,6 +4882,20 @@ def boot_copy(d):
     img = os.path.join(d, 'HD00_512.hda')
     clone(boot_img(), img)
     return img
+
+
+def nvram_header(img, new=None):
+    """the 1024 bytes that the file "CD32 NVRAM" of the boot image img holds behind its first block (mkimage.py nvram_file);
+    new replaces the first 12 bytes of the file, which the Akiko module and the menu know it by"""
+    import mkimage
+    start, count = apm_partition(img, b'Apple_HFS')
+    with open(img, 'r+b') as f:
+        f.seek(start * 512)
+        at, n = mkimage.hfs_extent(f.read(count * 512), 'CD32 NVRAM')
+        check(n == 3, 'Not three blocks: the file CD32 NVRAM (%d)' % n)
+        f.seek((start + at) * 512); block = f.read(3 * 512)
+        if new is not None: f.seek((start + at) * 512); f.write(new)
+    return block[512:]
 
 
 def later_table(img):
@@ -4956,21 +5081,34 @@ def t_snapshot(args, d):
     return 'Software.txt, Snapshot.txt (%d KB, also on the HFS partition), level 1 copied; report table of version 3 read and kept' % (len(reps['Snapshot.txt']) >> 10)
 
 
+CHANGES = 6             # test floppy: disks changed while a program writes to the old one
+
 def t_floppy(args, d):
     """floppy drives (cart/floppy/): a trackloader-style boot with the hardware test (bench/fdhw) from an
     ADF on SCSI ID 4, trackdisk.device and DOS on images inserted by C:Floppy (bench/fdtest), the
-    image written back to its file, a disk kept across ColdReboot (Floppy ... BOOT) and booted"""
+    image written back to its file, a disk changed while a program writes to it (the new disk stays as its
+    file is), a disk kept across ColdReboot (Floppy ... BOOT) and booted"""
     fd = os.path.join(OUT, 'fdhw')
     test_adf = os.path.join(d, 'test.adf')
     hello = os.path.join(d, 'hello.txt')
     with open(hello, 'w') as f: f.write('Hello from a floppy image.\n')
     if os.path.exists(test_adf): os.remove(test_adf)
     sh([XDF, test_adf, 'create', '+', 'format', 'Test Disk', 'ffs', '+', 'write', hello, 'hello.txt'])
+    waitw, one, two = (os.path.join(d, n) for n in ('waitw', 'one.adf', 'two.adf'))
+    # the next change comes when a file on the old disk is whole since it is back (fdtest WRITE is in the middle of the one after), not
+    # after a time: on a busy host nothing had been written in 2 s
+    with open(waitw, 'w') as f: f.write('Delete >NIL: SYS:wrote QUIET\nLab again\nIf NOT EXISTS SYS:wrote\nWait 1\nSkip again BACK\nEndIf\n')
+    for adf, name in ((one, 'One'), (two, 'Two')):
+        if os.path.exists(adf): os.remove(adf)
+        sh([XDF, adf, 'create', '+', 'format', name, 'ffs', '+', 'write', hello, 'hello.txt'])
+    changes = [c for n in range(CHANGES) for c in ('Floppy DF1: SYS:two.adf NOSAVE', 'Wait 2',
+                                                   'Floppy DF1: SAVE SYS:two-%d.adf' % n, 'Floppy DF1: SYS:one.adf NOSAVE', 'Execute SYS:waitw')]
     script = ['If NOT EXISTS SYS:floppy.done', 'Floppy DF0: SYS:blank.adf', 'Floppy DF1: SYS:test.adf', 'fdtest',
-              'Floppy DF1: EJECT', 'Floppy', 'Echo >SYS:floppy.done 1', 'Floppy DF0: SYS:hw2.adf BOOT', 'EndIf',
+              'Floppy DF1: EJECT', 'Floppy DF1: SYS:one.adf', 'Run >NIL: fdtest WRITE', 'Execute SYS:waitw'] + changes + [
+              'Floppy DF1: EJECT NOSAVE', 'Floppy', 'Echo >SYS:floppy.done 1', 'Floppy DF0: SYS:hw2.adf BOOT', 'EndIf',
               'fdtest LATE']
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'Floppy'), 'c/Floppy'), (os.path.join(OUT, 'fdtest'), 'c/fdtest'),
-                             (test_adf, 'test.adf'), (os.path.join(fd, 'blank.adf'), 'blank.adf'),
+                             (one, 'one.adf'), (two, 'two.adf'), (waitw, 'waitw'), (test_adf, 'test.adf'), (os.path.join(fd, 'blank.adf'), 'blank.adf'),
                              (os.path.join(fd, 'fdhw2.adf'), 'hw2.adf')], script)
     # Mac ROM path: images kept across ColdReboot are tested on the real-Mac boot path
     qargs = scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + scsi(4, os.path.join(fd, 'fdhw.adf'))
@@ -4983,7 +5121,7 @@ def t_floppy(args, d):
         check(m, 'Not run: fdtest (no "[fdtest] done")')
         fails = [l for l in q.log().split('\n') if '] FAIL' in l]
         check(m.group(1) == '0000', 'Not passed: trackdisk.device test %s' % fails[:1])
-        m = q.wait_log(r'\[fdhw\] kept image booted', 120, start=m.end())
+        m = q.wait_log(r'\[fdhw\] kept image booted', 600, start=m.end())
         check(m, 'Not booted: the image kept across ColdReboot')
         check(q.wait_log(r'\[fdtest\] later boot', 180, start=m.end()), 'Not reached: Workbench after the kept-image boot')
         time.sleep(2)
@@ -4994,8 +5132,15 @@ def t_floppy(args, d):
     sh([XDF, hdf, 'read', 'test.adf', out])
     sh([XDF, out, 'read', 'new.txt', new])
     check(open(new).read() == 'Written by fdtest.\n', 'Not saved: DF1: written back to test.adf')
+    def differ(name, base):
+        with amivol.Volume(hdf, read_only=True) as v: a = v.read(name)
+        with open(base, 'rb') as f: b = f.read()
+        return [n for n in range(1760) if a[n * 512:n * 512 + 512] != b[n * 512:n * 512 + 512]]
+    for n in range(CHANGES):
+        bad = differ('two-%d.adf' % n, two)
+        check(not bad, 'Written on the new disk in DF1: by the filesystem of the old one, change %d: blocks %s' % (n + 1, bad[:8]))
     os.remove(hdf)
-    return 'trackloader boot, trackdisk.device, write-back to the file, kept image boot'
+    return 'trackloader boot, trackdisk.device, write-back to the file, a disk changed while it is written to, kept image boot'
 
 
 def t_fdmenu(args, d):
@@ -5808,8 +5953,10 @@ def t_cpu(args, d):
         check(m, 'Not finished: cputest (no "done")')
         fails = [l for l in q.log().split('\n') if l.startswith('[cputest] FAIL')]
         check(m.group(1) == '0000', 'Not passed: %s' % (fails[:1] or m.group(0)))
-        no_bad(q)
-    return 'MOVE from SR, 68000 RTE, writes at VBR, program autovector, A-line word passed on'
+        bad = [l for l in q.log().split('\n') if re.search(BAD, l)]                # the Line-F word is logged, once
+        check(len(bad) == 1 and '[exc] vector 0b' in bad[0], 'Alert or exception: %s' % bad[:3])
+        check('[crash]' not in q.log(), 'Recorded as a crash: the Line-F word that the program handles')
+    return 'MOVE from SR, 68000 RTE, writes at VBR, program autovector, A-line word passed on, Line-F word to tc_TrapCode'
 
 
 OS39_CD = os.environ.get('OS39_CD', '/Volumes/osport/resources/os/install/amigaos/AmigaOS-3.9/AmigaOS3.9_InstallCD.img')
@@ -6123,7 +6270,8 @@ def t_cdfs(args, d):
                 'Activate = 1\nForceLoad = 1\n')
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'fstest'), 'c/fstest'), (x0, 's/X0')],
                    ['Mount S:X0', 'fstest DIE X0:',
-                    'fstest TREE CD0: SYS:cd1.txt', 'fstest TREE MAC1: SYS:mac.txt', 'fstest STRESS MAC1:x 1 5',
+                    'fstest TREE CD0: SYS:cd1.txt', 'fstest KEY CD0:big.dat', 'Assign IN: CD0:Drawer/Sub', 'Copy IN:Deeper/Deepest/leaf.txt SYS:leaf.txt',
+                    'Assign IN: REMOVE', 'fstest TREE MAC1: SYS:mac.txt', 'fstest STRESS MAC1:x 1 5',
                     'fstest WAIT Second: 120', 'fstest TREE Second: SYS:cd2.txt',
                     'fstest WAIT HFSDisc: 120', 'fstest TREE HFSDisc: SYS:cd3.txt',
                     'fstest DIE CD0:', 'fstest TREE CD0: SYS:cd4.txt', 'fstest WAIT First: 120'])
@@ -6134,6 +6282,10 @@ def t_cdfs(args, d):
         check(q.wait_log(r'\[fs\] copy of the code unloaded', 1), 'Not handed over: the copy X0: loaded (ForceLoad) to the server')
         check(q.wait_log(r'\[fstest\] tree CD0:: \d+ objects, \d+ bytes, 0 problems', 240), 'Not read: the first disc on CD0:')
         check(q.wait_log(r'\[fs\] L:MacFileSystem\.iso loaded', 1), 'Not loaded: the ISO 9660 back end (L:MacFileSystem.iso) for the first disc')
+        m = q.wait_log(r'\[fstest\] key CD0:big\.dat: (\d+)', 30)
+        with open(cd1, 'rb') as f, open(os.path.join(t1, 'big.dat'), 'rb') as g:
+            f.seek(2048 * int(m.group(1) if m else 0))
+            check(m and f.read(1 << 20) == g.read(1 << 20), "Not the file's first sector: fl_Key of a lock on the disc (%s)" % (m.group(1) if m else 'no answer'))
         check(q.wait_log(r'\[fstest\] not made: MAC1:x \(error 214\)', 60), 'Not refused: a write to a Mac volume without the WRITE option')
         q.mon.cmd('eject -f cd3'); time.sleep(1); q.mon.cmd('change cd3 %s' % cd2)
         check(q.wait_log(r'\[fstest\] tree Second:: \d+ objects, \d+ bytes, 0 problems', 200), 'Not read: the second disc after the medium change')
@@ -6152,12 +6304,120 @@ def t_cdfs(args, d):
         time.sleep(2)
         no_bad(q)
     fs_same(fs_host_tree(t1, False), fs_listing(fs_get(hdf, d, 'cd1.txt'), False), 'the first disc (Joliet names, checksums)')
+    leaf = [open(p, 'rb').read() for p in (os.path.join(t1, 'Drawer/Sub/Deeper/Deepest/leaf.txt'), fs_get(hdf, d, 'leaf.txt'))]
+    check(leaf[0] == leaf[1], 'Not equal: a file read by an assign to a drawer of the disc')
     fs_same(fs_host_tree(t2, False), fs_listing(fs_get(hdf, d, 'cd2.txt'), False), 'the second disc')
     h = fs_host_tree(t1, False)
     fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd3.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc')
     fs_same({k: h[k] for k in ('Read Me', 'big.dat')}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'cd4.txt'), False).items() if not k.startswith('Desktop')}, 'the HFS disc on the handler started again')
     fs_same({'one': h['one']}, {k: v for k, v in fs_listing(fs_get(hdf, d, 'mac.txt'), False).items() if not k.startswith('Desktop')}, 'the Mac volume')
     return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again, a loaded copy handed over, the ISO 9660 back end loaded %d times and unloaded while not used' % iso.count('loaded')
+
+
+
+def t_akiko(args, d):
+    """the chip set CD32 (cd32/akiko.c; docs/cartridge.md "Chip set CD32") from the Mac ROM, set in the settings block, a
+    CD-ROM drive with an ISO 9660 disc of random bytes. bench/akitest under AmigaOS and with AmigaOS off (IPL 7): the
+    identification, INTENA, a CIA timer awaited at IPL 7, 64 conversions chunky to planar equal to a bitwise reference,
+    16 bytes of NVRAM, the drive's name, the table of contents, 40 sectors with their counters and headers, their checksum
+    that of the image, the interrupt (INT2). The Mac started again: the NVRAM's bytes are there; a save state (cart/sav.c)
+    taken in akitest SAVE (as C:WHDLoad: memory for save states is reserved for that name) holds the conversion and INTENA. With the chip set AGA: no
+    identification, no module read; a program with the record Chip Set=CD32 has that chip set during its takeover. A boot disk
+    without a file for the NVRAM: akitest's NVRAM reads back all the same, the console says that it is not kept, and the disk
+    stays as it was"""
+    tree, iso = os.path.join(d, 'tree'), os.path.join(d, 'akiko.iso')
+    os.makedirs(tree, exist_ok=True)
+    with open(os.path.join(tree, 'random.bin'), 'wb') as f: f.write(random.Random(32).randbytes(1 << 20))
+    sh(['hdiutil', 'makehybrid', '-quiet', '-ov', '-iso', '-joliet', '-iso-volume-name', 'AKIKO', '-joliet-volume-name', 'Akiko', '-o', iso, tree])
+    want = 0
+    with open(iso, 'rb') as f:
+        f.seek(16 * 2048)
+        for v in struct.unpack('>20480I', f.read(40 * 2048)): want = ((want << 1 | want >> 31) + v) & 0xFFFFFFFF
+    img, rec = os.path.join(d, 'boot.hda'), os.path.join(d, 'Records')
+    clone(boot_img(), img)
+    with open(rec, 'w') as f: f.write('vbrtest Chip Set=CD32\n')
+
+    def start(name, cd32, lines):
+        """a start with that chip set and those lines in S:User-Startup"""
+        words = dict(CFG_AUTO)
+        words[48] = AUTO_ALL & ~1                       # autocfg.h AUTO_CHIPSET
+        if cd32: words[14] = 0x40000                    # bootcfg.h CFG_CD32
+        settings_block(img, words, CFG_VERSION)
+        hdf = prep_hdf(args, d, [(os.path.join(OUT, 'akitest'), 'c/' + n) for n in ('akitest', 'WHDLoad')]
+                       + [(os.path.join(OUT, 'vbrtest'), 'c/vbrtest'), (rec, 'prefs/env-archive/Records')], lines)
+        sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
+        # qemu -icount as test beam: the timer's lines are counted against the beam's, which a busy host lets run apart
+        return Q.Qemu(name, d, scsi(0, img, snapshot=False) + scsi(1, hdf) + cdrom(3, iso) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []))
+
+    def line(q, rx, what, secs=60):
+        m = q.wait_log(r'\[akitest\] ' + rx, secs)
+        check(m, 'Not reached: akitest %s (%s)' % (what, ' / '.join(re.findall(r'\[akitest\][^\n]*', q.log())[-3:]) or 'no line'))
+        return m
+    nv = {}
+    with start('akiko1', True, ['akitest']) as q:
+        line(q, r'os end (\w+)', 'to its end', 300)
+        log = q.log()
+        for w in ('os', 'off'):
+            for part in ['id', 'intena', 'c2p', 'nvram', 'info', 'toc', 'sectors'] + ([] if w == 'os' else ['cia timer', 'interrupt']):
+                m = re.search(r'\[akitest\] %s %s((?: \w{8})*) (ok|BAD)' % (w, part), log)
+                check(m, 'No line: akitest %s %s' % (w, part))
+                check(m.group(2) == 'ok', 'Not right: akitest %s %s:%s' % (w, part, m.group(1)))
+                v = m.group(1).split()
+                if part == 'nvram': nv[w] = v
+                if part == 'sectors': check(int(v[3], 16) == want, 'Not the disc: 40 sectors read %s, checksum $%s, the image $%08x' % (w, v[3], want))
+        time.sleep(3)                                   # the NVRAM's file is written 0.25 s after the last change
+        no_bad(q)
+    with start('akiko2', True, ['akitest NV', 'WHDLoad SAVE']) as q:
+        a, b = line(q, r'os nvram((?: \w{8}){4})', 'NV', 300), line(q, r'os nvram2((?: \w{8}){4})', 'NV')
+        for w, m in (('os', a), ('off', b)): check(m.group(1).split() == nv[w], 'Not kept over the restart: the NVRAM written %s: %s, read %s' % (w, ' '.join(nv[w]), m.group(1)))
+        line(q, 'off save: waiting', 'SAVE waiting')
+        time.sleep(2)
+
+        def button():
+            q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
+        q.sendkey('ctrl-meta_l-s')
+        check(q.wait_log(r'\[sav\] saved 1: ', 30), 'Not saved: the save key while akitest waits')
+        button()
+        m = line(q, r'off save: after the button (\w+) (\w+) (ok|BAD)', 'after the button')
+        check(m.group(3) == 'ok', 'Not right before the load: %s' % m.group(0))
+        line(q, 'off save: changed', 'with other values')
+        at = len(q.log())
+        q.sendkey('ctrl-meta_l-l')
+        check(q.wait_log(r'\[sav\] loaded 1: ', 30, start=at), 'Not loaded: the load key')
+        time.sleep(1)
+        button()
+        m = q.wait_log(r'\[akitest\] off save: after the button (\w+) (\w+) (ok|BAD)', 30, start=at)
+        check(m and m.group(3) == 'ok', "Not Akiko's state of the save after the load: %s" % (m.group(0) if m else 'no line'))
+        time.sleep(1)
+        button()
+        line(q, r'os end 00000000', 'SAVE to its end')
+        time.sleep(3)
+        no_bad(q)
+    with start('akiko3', False, ['akitest ID', 'vbrtest', 'akitest ID']) as q:
+        m = line(q, r'os id (\w{8})', 'ID', 300)
+        check(m.group(1) != 'c0cacafe', 'Not absent: Akiko with the chip set AGA')
+        check('akiko module' not in q.log()[:m.start()], 'Read from the boot disk: the akiko module with the chip set AGA')
+        c = q.wait_log(VBRTEST_CELLS, 60)
+        check(c, 'Not run: vbrtest under its record')
+        cells = [x[2] for x in vbrtest_cells(c)]        # vbrtest.c rec_ids: the chip set
+        check(cells == [2, 3, 2], 'Not as its record: the chip set before, during and after the takeover of vbrtest: %s' % cells)
+        check(q.wait_log(r'\[bootmenu\] akiko module: ', 1), 'Not loaded for the record: the akiko module')
+        m = q.wait_log(r'\[akitest\] os id (\w{8})', 60, start=c.end())
+        check(m and m.group(1) != 'c0cacafe', 'Not absent again: Akiko after the program with a record')
+        no_bad(q)
+    kept = nvram_header(img, b'no NVRAM ...')           # as a file of another content: the module may not write into it
+    with start('akiko4', True, ['akitest', 'akitest NV']) as q:
+        line(q, r'os end 00000000', 'to its end (no NVRAM file)', 300)
+        a, b = line(q, r'os nvram((?: \w{8}){4})\n', 'NV (no NVRAM file)'), line(q, r'os nvram2((?: \w{8}){4})', 'NV (no NVRAM file)')
+        for w, m in (('os', a), ('off', b)):
+            x = q.wait_log(r'\[akitest\] %s nvram((?: \w{8}){4}) ok' % w, 1)
+            check(x and m.group(1) == x.group(1), 'Not read back without a file: the NVRAM written %s' % w)
+        check(q.wait_log(r"\[akiko\] no NVRAM file on the Mac's boot disk: not kept\n", 30), 'Not said: no NVRAM file')
+        time.sleep(3)
+        no_bad(q)
+    check(nvram_header(img) == kept, 'Written: a boot disk without an NVRAM file')
+    os.remove(img)
+    return 'registers, 128 conversions, NVRAM, 80 sectors and the interrupt right under AmigaOS and with it off; the NVRAM kept over a restart, the state saved and loaded; absent with AGA, there for a record; without a file the NVRAM not kept, the disk not written'
 
 
 def t_netlog(args, d):
@@ -6497,6 +6757,7 @@ def t_toolbox(args, d):
     def full():
         e, hdf, card = disk('all', [
             'FailAt 21', 'fstest WAIT shared: 20', 'fstest READ shared:big.dat', 'fstest TREE shared: SYS:t0.txt',
+            'Assign IN: shared:Tree/Sub', 'Copy IN:Deeper/Deepest/leaf.txt SYS:leaf.txt', 'Assign IN: REMOVE',
             'Copy shared:Tree SYS:In ALL QUIET', 'fstest TREE SYS:In SYS:in.txt',
             'Run >NIL: <NIL: Execute S:bg',
             'MakeDir shared:Work', 'fstest SHARE shared:Work 7 400',
@@ -6519,6 +6780,8 @@ def t_toolbox(args, d):
             shot = tb_window(q, e)
             no_bad(q)
         fs_same(before, fs_listing(fs_get(hdf, e, 't0.txt')), 'the shared folder')
+        leaf = [open(p, 'rb').read() for p in (os.path.join(card, 'Tree/Sub/Deeper/Deepest/leaf.txt'), fs_get(hdf, e, 'leaf.txt'))]
+        check(leaf[0] == leaf[1], 'Not equal: a file read by an assign to a drawer of the folder')
         after = tb_want(card)
         fs_same(after, fs_listing(fs_get(hdf, e, 't1.txt')), 'the shared folder after the writes')
         sub = lambda t, p: {k[len(p):]: v for k, v in t.items() if k.startswith(p)}
@@ -7216,6 +7479,26 @@ def t_gui(args, d):
     finally: shutil.rmtree(drives, True)
 
 
+def gui_media(d):
+    """[two floppy images, a CD image of raw sectors by its .cue, another CD image] for the tab Floppies and CD: empty bootable floppy disks, a CD of one file"""
+    out, tree = [], os.path.join(d, 'mediatree')
+    for n in ('One', 'Two'):
+        out.append(os.path.join(d, n.lower() + '.adf'))
+        amivol.floppy(out[-1], n)
+    shutil.rmtree(tree, ignore_errors=True); os.makedirs(tree)
+    with open(os.path.join(tree, 'ReadMe'), 'w') as f: f.write('a CD of test gui\n')
+    iso, raw = os.path.join(d, 'media.iso'), os.path.join(d, 'media.bin')
+    if os.path.exists(iso): os.remove(iso)
+    sh(['hdiutil', 'makehybrid', '-quiet', '-iso', '-iso-volume-name', 'MEDIA', '-o', iso, tree])
+    sync = b'\0' + b'\xff' * 10 + b'\0'
+    with open(iso, 'rb') as f, open(raw, 'wb') as o:          # mode 1 sectors of 2352 bytes: sync, header, data; EDC and ECC left zero, which no reader here checks
+        for n, data in enumerate(iter(lambda: f.read(2048), b'')):
+            m, s_ = divmod(n + 150, 75 * 60)
+            o.write(sync + bytes(int('%d' % x, 16) for x in (m, s_ // 75, s_ % 75)) + b'\1' + data + bytes(288))
+    with open(os.path.join(d, 'media.cue'), 'w') as f: f.write('FILE "media.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+    return out + [os.path.join(d, 'media.cue'), iso]
+
+
 def gui_all(args, d, drives):
     wb31, k = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf'), {n: os.path.join(KICK_DUMPS, p) for n, p in KICK_FILES.items()}
     check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
@@ -7231,7 +7514,7 @@ def gui_all(args, d, drives):
     empty = os.path.join(d, 'empty.hdf')
     sh([XDF, empty, 'create', 'size=4Mi', '+', 'format', 'Empty', 'ffs'])
     job = dict(kickstart=k['cd'], images=[[wb31, 'First of two'], [args.hdf, '']], empty=empty, p96=P96_DRAWER, mac_rom=Q.MAC_ROM, qemu=Q.QEMU, kicks=kicks, unknown=k['unknown'],
-               crypted=crypted, key=keyfile, drive=GUI_DRIVE, sizes=GUI_SIZES, drives=drives)
+               crypted=crypted, key=keyfile, drive=GUI_DRIVE, sizes=GUI_SIZES, drives=drives, media=gui_media(d))
     with open(os.path.join(d, 'job.json'), 'w') as f: json.dump(job, f)
     with BUILD_LOCK: sh(['make', '-s', '-C', BOOT, '-j8', 'RELEASE=1', 'cdparts'])
     r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'guitest.py'), d, os.path.join(d, 'job.json')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -7548,6 +7831,179 @@ def work_empty(what, tgt, out, nth, name):
     check(not l['files'] and not l['drawers'], 'Not empty: %s (%s)' % (what, list(l['files'])[:4]))
     check(sh([XDF, vol, 'list']).split()[0] == name, 'Not "%s": the name of %s' % (name, what))
     os.remove(vol)
+
+# ---- floppy and CD images as they are (media.py): a system's own installer drives an empty hard drive
+MEDIA_CD = OS39_CD[:-4] + '.cue'          # the CD whose installer media_cd's clicks drive
+
+
+def media_hands():
+    """stock39.Run's mouse (the pointer found by its colour, a click and a still screen after it) on a qemu of these arguments; every screen kept in d/shots"""
+    sys.path.insert(0, BOOT)
+    import stock39
+
+    class Hands(stock39.Run):
+        def __init__(self, name, d, args):
+            self.name, self.n, self.shots = name, 0, os.path.join(d, 'shots')
+            os.makedirs(self.shots, exist_ok=True)
+            self.q = Q.Qemu('media ' + name, os.path.join(d, 'run-' + name), args)
+
+        def fail(self, what): raise Fail('%s, step %d: %s (the screens in %s)' % (self.name, self.n, what, self.shots))
+        def dbl(self, x, y, secs=3, limit=120, same=False): self.click(x, y, 2, secs, limit, same)
+
+        def starts(self): return len(re.findall(r'boot #\d+', self.q.log()))
+
+        def started(self, starts=1, before=0, limit=500):
+            """so many starts of the Mac after the first ones before (a system's ROM update starts it once more), then a still screen"""
+            if not self.q.wait_log(r'(?s)(boot #\d+.*){%d}RAM summary' % (before + starts), limit): self.fail('no start')
+            self.still(12, limit)
+            if self.starts() != before + starts: self.fail('%d starts, not %d' % (self.starts() - before, starts))
+
+        def text(self, text, limit=300):
+            """until text stands on the screen in topaz"""
+            end = time.time() + limit
+            while not text_on(self.shot(), text):
+                if time.time() > end: self.fail('Not on the screen: "%s"' % text)
+                time.sleep(1)
+    return Hands
+
+
+def media_build(out, paths):
+    """the hard drive and the files beside it, by aosmac.py build on make's parts (their console on the serial port; mkdisk.py --media's drive equals the
+    window's in test gui); {'drive', 'floppy', 'cd'}"""
+    said = sh([VENV_PY, '-I', os.path.join(os.path.dirname(BOOT), 'aosmac', 'aosmac.py'), 'build', '--kickstart', os.path.join(BOOT, 'cart', 'ks.rom'),
+               '--parts', OUT, '--to', out, '--size', '600', '--media'] + paths)
+    got = {'drive': os.path.join(out, 'HD00_512.hda')}
+    for k, line in (('floppy', 'Floppy disk: '), ('cd', 'CD: ')):
+        got[k] = next((l[len(line):].split(' (')[0].split('. On a')[0] for l in said.splitlines() if l.startswith(line)), None)
+    check(os.path.isfile(got['drive']) and os.path.isfile(got['floppy']), 'Not made: the hard drive and its floppy disk (%s)' % said.strip()[-400:])
+    return got, said
+
+
+def media_installed(drive, d, files, hold={}):
+    """the partition Workbench of the drive holds files (paths) that an installer put there, and those of hold with these bytes in them"""
+    with amivol.Volume(first_volume(drive, os.path.join(d, 'wb.hdf')), read_only=True) as v:
+        missing = [f for f in files if not v.exists(f)] + [f for f, b in hold.items() if not v.exists(f) or b not in v.read(f)]
+    check(not missing, 'Not installed on the partition Workbench: %s' % ', '.join(missing))
+    os.remove(os.path.join(d, 'wb.hdf'))
+
+
+def media_floppies(args, d):
+    """the six disks of Workbench 3.1 (WB31_ADFS) by aosmac.py build --media: the first in DF0: at the start, the others put in by a double click
+    on the volume Floppies as Commodore's installer asks for each, Eject before its restart; the hard drive then starts alone"""
+    adfs, disks = [], ('Install', 'Workbench', 'Extras', 'Storage', 'Locale', 'Fonts')
+    for n in disks:
+        f = [f for f in os.listdir(WB31_ADFS) if 'rev 40.42' in f and f.endswith('(%s)[!].adf' % n)] if os.path.isdir(WB31_ADFS) else []
+        check(len(f) == 1, 'Not found: the disk %s of Workbench 3.1 rev 40.42 in %s (WB31_ADFS)' % (n, WB31_ADFS))
+        adfs.append(os.path.join(WB31_ADFS, f[0]))
+    out = os.path.join(d, 'wb31'); os.makedirs(out, exist_ok=True)
+    got, said = media_build(out, adfs)
+    check('Partition: Floppies' in said and 'Partition: Workbench' in said, 'Not made: the partitions Workbench and Floppies (%s)' % said[-300:])
+    Hands = media_hands()
+    sys.path.insert(0, BOOT)
+    import media
+    labels = ['%d %s' % (i + 1, media.look(a).title[:16]) for i, a in enumerate(adfs)] + [media.EJECT]
+
+    def put(r, label):
+        """a double click on the icon of the volume Floppies above that label, its window brought in front first when the label is hidden"""
+        at = text_on(r.shot(), label)
+        if not at:
+            r.dbl(30, 134, same=True)          # the volume Floppies again: its window comes to the front
+            at = text_on(r.shot(), label)
+        if not at: r.fail('Not on the screen: the icon "%s"' % label)
+        n = len(r.q.log())
+        r.dbl(at[0] + 4 * len(label), at[1] - 16, secs=0)
+        if not r.q.wait_log(r'\[fd\] DF0: ' + ('ejected' if label == media.EJECT else 'inserted Floppies:' + re.escape(label)), 120, start=n): r.fail('not in DF0: "%s"' % label)
+        r.still(3, 120)
+
+    with Hands('floppies', d, scsi(0, got['drive'], False) + scsi(1, got['floppy'], False)) as r:
+        r.started()
+        r.dbl(30, 134)                         # Floppies
+        r.dbl(46, 330)                         # the disk in DF0:
+        r.dbl(94, 115)                         # its drawer Install
+        r.dbl(360, 212, secs=6)                # English: the installer
+        r.click(210, 370)                      # Proceed
+        r.click(210, 344)                      # Install Release 3.1
+        r.click(200, 344)                      # Novice User, Proceed With Install
+        for _ in range(3): r.click(200, 344)   # languages, printers, keymaps
+        end = time.time() + 1800
+        while True:                            # each disk the installer asks for by its words, from the volume Floppies
+            img = r.shot()
+            if text_on(img, 'now complete'): break
+            asked = [i for i, n in enumerate(disks) if text_on(img, '"Amiga %s"' % n)]
+            if asked:
+                put(r, labels[asked[0]])
+                r.click(622, 105, same=True)   # the depth gadget of the window Floppies: the installer's in front again
+                if text_on(r.shot(), '"Amiga %s"' % disks[asked[0]]): r.click(210, 344, secs=0)      # Proceed
+                gone = time.time() + 120
+                while text_on(r.shot(), '"Amiga %s"' % disks[asked[0]]):
+                    if time.time() > gone: r.fail('the installer does not take the disk "%s"' % labels[asked[0]])
+                    time.sleep(1)
+            elif time.time() > end: r.fail('neither a disk asked for nor the end of the installation')
+            else: time.sleep(2)
+        put(r, media.EJECT)
+        n = r.starts()
+        r.click(150, 372, secs=0)              # Proceed: the restart
+        r.started(before=n)
+        r.clean()
+    media_installed(got['drive'], d, ['C/LoadWB', 'S/Startup-Sequence', 'Libs/version.library', 'Prefs/Env-Archive', 'Devs/Keymaps', 'Locale'])
+    with Hands('floppies-alone', d, scsi(0, got['drive'])) as r:
+        r.started()
+        r.text('Workbench', 60)                # its screen's title
+        r.clean()
+    return '%d floppy disks installed' % len(adfs)
+
+
+def media_cd(args, d):
+    """the CD of a system (MEDIA_CD) by its .cue through aosmac.py build --media: its data track written out, a boot floppy disk made from its own drawer and in DF0:
+    at the start; its installer's full installation onto the empty partition Workbench, with a mount entry of its own CD filesystem for the drive that the boot disk's entry
+    names, Eject on the volume Floppies before the restart; the hard drive then starts without the floppy disk"""
+    check(os.path.isfile(MEDIA_CD), 'Not found: %s' % MEDIA_CD)
+    out = os.path.join(d, 'cd'); os.makedirs(out, exist_ok=True)
+    got, said = media_build(out, [MEDIA_CD])
+    check(got['cd'] and os.path.isfile(got['cd']) and 'boot floppy disk' in said, 'Not made: the CD and its boot floppy disk (%s)' % said[-400:])
+    Hands = media_hands()
+    with Hands('cd', d, scsi(0, got['drive'], False) + scsi(1, got['floppy'], False) + cdrom(3, got['cd'])) as r:
+        r.started(2)                           # the boot disk's SetPatch loads the CD's ROM update: the Mac starts a second time, the disk kept in DF0:
+        r.dbl(75, 228)                         # the CD
+        r.dbl(160, 200)                        # its drawer of the system
+        r.dbl(277, 195, secs=8)                # the installation
+        r.click(624, 32)                       # its window in front of the picture
+        r.click(201, 257, same=True)           # full installation over an older release or an empty hard drive
+        r.click(265, 419)                      # Proceed
+        r.click(265, 455)                      # the introduction
+        r.click(265, 419)                      # the licence: Accept
+        r.click(265, 419)                      # Install for Real, no log
+        r.click(624, 32)                       # the partitions in front of the picture
+        r.click(205, 120, same=True)           # DH0: Workbench
+        r.click(225, 384)                      # Proceed
+        for _ in range(3): r.click(240, 419)   # languages, printers, keymaps
+        r.click(240, 419, secs=15, limit=1800) # backdrops: Yes; the files
+        r.click(240, 419, secs=10, limit=600)  # the CD driver of the boot disk: Install
+        r.click(390, 436, secs=10, limit=600)  # the boot disk in its drive: Proceed; the end, with the request to take the disk out
+        r.click(628, 14)                       # the Workbench's screen in front
+        r.dbl(38, 340)                         # Floppies
+        n = len(r.q.log())
+        r.dbl(460, 152)                        # Eject
+        if not r.q.wait_log(r'\[fd\] DF0: ejected', 60, start=n): r.fail('DF0: not empty')
+        r.click(628, 14)                       # the installer's screen
+        n = r.starts()
+        r.click(265, 455, secs=0)              # Proceed: the restart, with the ROM update still in memory
+        r.started(1, n)
+        r.clean()
+    media_installed(got['drive'], d, ['C/LoadWB', 'S/Startup-Sequence', 'Libs/workbench.library', 'L/CacheCDFS'], {'Devs/DOSDrivers/EMERGENCY_CD': b'"macscsi.device"'})
+    with Hands('cd-alone', d, scsi(0, got['drive']) + cdrom(3, got['cd'])) as r:
+        r.started(2)
+        r.clean()
+    return 'the CD installed'
+
+
+def t_media(args, d):
+    """floppy and CD images attached as they are (media.py), each driven through its own installer to a hard drive that starts: the six disks of
+    Workbench 3.1 (WB31_ADFS) by aosmac.py build --media, changed on the volume Floppies, Eject before the restart; a system's CD by its .cue (MEDIA_CD:
+    the OS 3.9 CD) by aosmac.py build --media, started by the boot floppy disk made from its own drawer; each hard drive then starts alone. The systems are test
+    material, no sign of support for them"""
+    return '; '.join([media_floppies(args, d), media_cd(args, d)])     # one after the other: one qemu at a time
+
 
 
 def t_cdinstall(args, d):
@@ -7866,7 +8322,7 @@ def t_cdgui(args, d):
     cd_change(cd, *BAD_TOOLS)
     eth = (os.path.getsize(os.path.join(OUT, 'net', 'macether.device')) + 511) // 512 + 1      # extras.py: its blocks and its header, in KB
     eth = (eth + 1) // 2
-    start = '%d KB' % (1168 + eth + 1375)      # the recommended ones and AmiTCP
+    start = '%d KB' % (1171 + eth + 1375)      # the recommended ones and AmiTCP
     system, second = os.path.join(d, 'system.hdf'), os.path.join(d, 'second.hdf')
     tgt, one, kept, tiny = blank(d, 512), os.path.join(d, 'one.hda'), os.path.join(d, 'kept.hda'), os.path.join(d, 'small.hda')
     with open(one, 'wb') as f: f.truncate(256 << 20)
@@ -7958,28 +8414,28 @@ def t_cdgui(args, d):
         keys('p', 'left', 'up', 'up', 'up', 'down')      # the first partition, below All Workbench Partitions
         says('All Workbench Partitions', start)
         keys('right', 'spc', 'o')              # the first line is an essential one
-        says('190 KB')
+        says('192 KB')
         wifi, tcp = 'Network driver for the Wi-Fi', 'TCP/IP for internet programs'
         press('BlueSCSI Wi-Fi', -12)
-        says('203 KB', wifi, 'No TCP/IP with it')
+        says('205 KB', wifi, 'No TCP/IP with it')
         press('Internet (AmiTCP)', -12)        # each mark changes its own extra alone
-        says('1578 KB', tcp)
+        says('1580 KB', tcp)
         check(not shown('No network driver'), 'A driver told as missing, with Wi-Fi marked')
         press('BlueSCSI Wi-Fi', 40)
-        says('1578 KB', wifi)
+        says('1580 KB', wifi)
         check(not shown('No TCP/IP'), 'TCP/IP told as missing, with AmiTCP marked')
         press('BlueSCSI Wi-Fi', -12)
-        says('1565 KB', wifi)
+        says('1567 KB', wifi)
         press('Internet (AmiTCP)', 40)
-        says('1565 KB', 'No network driver with it')
+        says('1567 KB', 'No network driver with it')
         press('Ethernet *', -12)
-        says('%d KB' % (1565 + eth))
+        says('%d KB' % (1567 + eth))
         press('Internet (AmiTCP)', -12)
-        says('%d KB' % (190 + eth), tcp)
+        says('%d KB' % (192 + eth), tcp)
         press('Ethernet *', -12)
-        says('190 KB')
+        says('192 KB')
         press('BlueSCSI Wi-Fi', -12)
-        says('203 KB', 'No TCP/IP with it', start)
+        says('205 KB', 'No TCP/IP with it', start)
         r.append(shot('cdgui_compat'))
         keys('p')
         says('Boot partition: Workbench3.9', 'Kept:')
@@ -7998,7 +8454,7 @@ def t_cdgui(args, d):
         keys('p')
         says('Boot partition: Workbench3.9')
         keys('p')
-        says('203 KB')
+        says('205 KB')
         keys('p')
         says('Kept:')
         keys('p')
@@ -8787,9 +9243,9 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('cpu', 'bench', t_cpu), ('cpumenu', 'rom', t_cpumenu), ('lib040', 'bench', t_lib040),
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('seriallink', 'rom', t_seriallink), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
-         ('gui', 'rom', t_gui), ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui), ('cdformat', 'rom', t_cdformat), ('extras', 'bench', t_extras),
-         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('toolbox', 'bench', t_toolbox), ('cdchange', 'bench', t_cdchange), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
-         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
+         ('gui', 'rom', t_gui), ('media', 'rom', t_media), ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui), ('cdformat', 'rom', t_cdformat), ('extras', 'bench', t_extras),
+         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('toolbox', 'bench', t_toolbox), ('cdchange', 'bench', t_cdchange), ('akiko', 'rom', t_akiko), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
+         ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('regs', 'bench', t_regs), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
          ('whdload', 'bench', t_whdload), ('whdload_wbs', 'bench', t_whdload_wbs)]
@@ -8838,8 +9294,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test kickfile-test net cd32 extras')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'toolboxfs', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test', 'kickfile-test', 'net', 'cd32', 'extras'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest regtest akitest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test kickfile-test net cd32 extras')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'toolboxfs', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'regtest', 'akitest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test', 'kickfile-test', 'net', 'cd32', 'extras'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

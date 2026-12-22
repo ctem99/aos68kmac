@@ -166,7 +166,8 @@ static void bstr_get(u32 bptr, char *out, int max)
 
 /* ---- paths ---- */
 
-/* Path of AmigaDOS: text up to a ":" names the volume, "/" between names, an empty name is the parent. leaf != 0: stops
+/* Path of AmigaDOS: "/" between names, an empty name is the parent. dos.library keeps the name before a ":" and gives the lock that it
+ * stands for: the drawer of an assign (SYS:C with SYS: on a drawer), none for the volume. A path that begins with ":" is from the root. leaf != 0: stops
  * at the drawer of the last name and returns that name there. */
 static int walk(struct tnode *from, const char *path, struct tnode **out, char *leaf)
 {
@@ -174,7 +175,8 @@ static int walk(struct tnode *from, const char *path, struct tnode **out, char *
 	struct tnode *cur, *nx;
 	struct tent e;
 	int err;
-	if (p) { path = p + 1; from = root; }
+	if (p == path) from = root;
+	if (p) path = p + 1;
 	cur = node_hold(from);
 	while (*path) {
 		char comp[108];
@@ -195,7 +197,9 @@ static int walk(struct tnode *from, const char *path, struct tnode **out, char *
 		}
 		if ((err = dir_find(cur, comp, &e))) {
 			node_drop(cur);
-			return err == E_NOTFOUND && *path ? E_NODIR : err;
+			/* a missing drawer in the middle is "object not found" as on FFS and RAM:. dos.library tries the next drawer
+			 * of an assign (LIBS:gadgets/... in Libs, then Classes) after that error alone */
+			return err;
 		}
 		nx = node_make(cur, &e);
 		node_drop(cur);

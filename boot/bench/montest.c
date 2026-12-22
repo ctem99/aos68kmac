@@ -14,7 +14,8 @@
  *      a new beam comes 16 times at most)
  *   "[montest] $IIIIIIII VERTB N in C of F Hz; renders R, idle I, full U, rows W, VIA clocks V"   vertical blanks (a server
  *      on INTB_VERTB) over 3 s of E-clock, once that clock runs evenly (settle), the pattern shown; the renderer's counters
- *   "[montest] $IIIIIIII closed"     once the left mouse button went down and up again
+ *   "[montest] $IIIIIIII button down" when the left mouse button is held,
+ *   "[montest] $IIIIIIII closed"     once it went up again
  * "[montest] done" at the end, or "[montest] $IIIIIIII not found" / "... not opened: error E" for a mode (the next one
  * follows). Library calls by register per the AmigaOS 3.1 autodocs (v40/fd); one HUNK_CODE (p96/elf2hunk.py). Built by
  * "make montest". */
@@ -228,6 +229,7 @@ static void mode(u32 id)
 	for (i = 0; i < 5; i++) { static const char *const nm[5] = { "", ", idle ", ", full ", ", rows ", ", VIA clocks " }; s_(nm[i]); d_(cell(cid[i]) - c0[i]); }
 	out();
 	while (CIAA_PRA & 0x40) GF(-270, 0, 0, 0, 0, 0, 0);
+	id_(id); s_(" button down"); out();
 	while (!(CIAA_PRA & 0x40)) GF(-270, 0, 0, 0, 0, 0, 0);
 	lc(IntBase, -66, 0, 0, 0, 0, (u32)sc, 0);                                    /* CloseScreen */
 	id_(id); s_(" closed"); out();

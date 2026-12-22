@@ -93,25 +93,26 @@ def map_name(name):
 # each group: paths that serve alike, the first one found is taken (extras.py table, "Take")
 SPARE = (('System/NoFastMem.info',), ('Devs/DOSDrivers/PIPE.info',), ('Storage/Monitors/Multiscan.info', 'Devs/Monitors/NTSC.info'),
          ('Storage/Printers/ImagewriterII', 'Devs/Printers/ImagewriterII'), ('Storage/Printers.info',))
-WBDRAWER, WBTOOL, WBPROJECT = 2, 3, 4              # workbench/workbench.h
+WBDISK, WBDRAWER, WBTOOL, WBPROJECT = 1, 2, 3, 4              # workbench/workbench.h
 
 
-def icon(kind, tool=None, types=()):
-    """a plain icon of the port's own, in the four colours of Workbench: a frame with a bar (workbench/workbench.h DiskObject, DrawerData, intuition Image)"""
-    w, h = 40, 20
+def icon(kind, tool=None, types=(), at=(-0x80000000, -0x80000000), window=(50, 50, 400, 100)):
+    """a plain icon of the port's own, in the four colours of Workbench: a frame with a bar (workbench/workbench.h DiskObject, DrawerData, intuition Image).
+    at: its place in the window it lies in (none: where there is room); window: the left and top edge, width and height of its own"""
+    w, h, own = 40, 20, kind in (WBDISK, WBDRAWER)
     dark = [[x in (0, w - 1) or y in (0, h - 1) for x in range(w)] for y in range(h)]
     blue = [[3 <= x < w - 3 and 3 <= y < 7 for x in range(w)] for y in range(h)]
     row = lambda bits: bytes(sum(b << (7 - k) for k, b in enumerate(bits[i:i + 8])) for i in range(0, w, 8)) + bytes(-(w // 8) % 2)
     planes = b''.join(row([a or b for a, b in zip(d, f)]) for d, f in zip(dark, blue)) + b''.join(row(f) for f in blue)
     gadget = struct.pack('>IhhhhHHHIIIiIHI', 0, 0, 0, w, h, 4, 3, 1, 1, 0, 0, 0, 0, 0, 1)      # GFLG_GADGIMAGE, GACT_RELVERIFY | IMMEDIATE, BOOLGADGET; UserData: revision 1
     head = struct.pack('>HH', 0xE310, 1) + gadget
-    head += struct.pack('>BxIIiiIII', kind, bool(tool), bool(types), -0x80000000, -0x80000000, 1 if kind == WBDRAWER else 0, 0, 4096)
-    # NewWindow: 50, 50, 400 x 100, sizeable from 90 x 40, on the Workbench screen; dd_CurrentX, dd_CurrentY
-    window = struct.pack('>hhhhBBIIIIIIIhhHHHii', 50, 50, 400, 100, 255, 255, 0, 0x2407F, 0, 0, 0, 0, 0, 90, 40, 65535, 65535, 1, 0, 0) if kind == WBDRAWER else b''
+    head += struct.pack('>BxIIiiIII', kind, bool(tool), bool(types), *at, 1 if own else 0, 0, 4096)
+    # NewWindow: sizeable from 90 x 40, on the Workbench screen; dd_CurrentX, dd_CurrentY
+    window = struct.pack('>hhhhBBIIIIIIIhhHHHii', *window, 255, 255, 0, 0x2407F, 0, 0, 0, 0, 0, 90, 40, 65535, 65535, 1, 0, 0) if own else b''
     out = head + window + struct.pack('>hhhhhIBBI', 0, 0, w, h, 2, 1, 3, 0, 0) + planes
     if tool: out += struct.pack('>I', len(tool) + 1) + tool.encode('latin-1') + b'\0'
     if types: out += struct.pack('>I', 4 * (len(types) + 1)) + b''.join(struct.pack('>I', len(t) + 1) + t.encode('latin-1') + b'\0' for t in types)
-    if kind == WBDRAWER: out += struct.pack('>IH', 0, 0)       # dd_Flags, dd_ViewModes
+    if own: out += struct.pack('>IH', 0, 0)       # dd_Flags, dd_ViewModes
     return out
 
 

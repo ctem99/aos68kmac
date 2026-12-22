@@ -11,10 +11,8 @@ until 60 log bplcon0 6200 : joy fire 400               # the title: no fire more
 until 30 colours 28
 wait 4
 mark title 16
-joy fire 400
-wait 3
-until 30 change 1 : joy fire 400                       # START GAME and OPTIONS on the same picture; again: a key can go missing
-mark menu 16
+until 40 area 999999 35 in 390 300 110 32 : joy fire 400 / 8     # OPTIONS, grey, under START GAME on the same picture
+mark menu 16 : area 999999 35 in 390 300 110 32
 joy fire 400                                           # START GAME
 until 90 log diw 287b/2dc5 : joy fire 400              # the picture before the level, its text, the level
 wait 4

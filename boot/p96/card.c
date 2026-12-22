@@ -148,7 +148,7 @@ int init_card(struct BoardInfo *bi)
 	int i;
 
 	bi->BoardName = "Mac";
-	bi->BoardType = BT_Reserved;
+	bi->BoardType = BT_uaegfx;
 	bi->PaletteChipType = 0;
 	bi->GraphicsControllerType = 0;
 	bi->BitsPerCannon = 8;
@@ -1001,6 +1001,24 @@ static u32 fnv(const u8 *p, u32 n, u32 zero)   /* FNV-1a over n bytes, the 4 byt
 	return h;
 }
 
+/* Chunky pixels into a planar bitmap (WriteChunkyPixels, WritePixelArray to a native screen): rtg.library 40.3945
+ * (hunk 1 + $129B8) takes the code that reads the pixels of a write inside one word from a table by its first column,
+ * each entry a list by the last column. For columns 8-15 the table begins at + $12FB0, but the instruction at + $12B8A
+ * (MOVEA.L (bd,PC,D1.W*4),A1) reads 4 bytes further on: a write that starts in column 8-14 and ends in the same word
+ * gets the pixels of the column after it, one pixel in column 15 a jump to code read as an address ($38029644). The
+ * displacement is set 4 lower when the instruction and the table's first two entries are the expected ones. */
+static void patch_c2p(u8 *h1)
+{
+	u16 *f = (u16 *)(h1 + 0x12B8A);
+	const u32 *l = (const u32 *)(h1 + 0x12FB0);
+	if (f[0] != 0x227B || f[1] != 0x1520 || f[2] != 0x0408 || l[0] != (u32)(h1 + 0x12FD0) || l[1] != (u32)(h1 + 0x12FEC)) {
+		dbg("[Mac.card] Not patched: rtg.library planar write at "); dbgx((u32)f); dbg(" (other code)\n"); return;
+	}
+	f[2] = 0x0404;
+	exec_cacheclear();
+	dbg("[Mac.card] rtg.library planar write at "); dbgx((u32)f); dbg(" patched\n");
+}
+
 static void patch_mask_copy(struct BoardInfo *bi)
 {
 	static const struct { u32 entry, from, len, zero, hash; void (*stub)(void); } t[2] = {
@@ -1032,6 +1050,7 @@ static void patch_mask_copy(struct BoardInfo *bi)
 		exec_permit();
 		dbg("[Mac.card] rtg.library masked copy at "); dbgx((u32)f); dbg(" patched\n");
 	}
+	patch_c2p(h1);
 	patch_ps(h0, h1);
 }
 

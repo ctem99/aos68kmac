@@ -550,7 +550,7 @@ static void getpar(struct unit *u, struct ioser *io)
 }
 
 /* validate, then set all parameters of p with io_SerFlags f (task context, dev_lock clear) */
-static s8 apply(struct unit *u, const struct ioser *p, u8 f)
+static SMALL s8 apply(struct unit *u, const struct ioser *p, u8 f)
 {
 	static const u8 rxb[] = { 0x00, 0x80, 0x40, 0xC0 }, txb[] = { 0x00, 0x40, 0x20, 0x60 };    /* 5-8 bits */
 	u8 ms = (p->extflags & SEXTF_MSPON) != 0, *nb = 0, *ob = 0, mclk;
@@ -721,7 +721,7 @@ u32 macser_close(u32 base, struct ioser *io)
 	return 0;
 }
 
-void macser_begin(u32 base, struct ioser *io)
+SMALL void macser_begin(u32 base, struct ioser *io)
 {
 	struct unit *u = (struct unit *)io->s.r.unit;
 	u32 n;

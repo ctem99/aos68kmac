@@ -154,12 +154,12 @@ u32 fdf_hfs_sector(const u32 *ext, u32 off, u32 *left)
 	return 0;
 }
 
-/* sav.c, at a VIA1 tick (IPL 6, no DoIO): the file "State <n>" in the root folder of the HFS partition, looked up in
+/* sav.c, at a VIA1 tick (IPL 6, no DoIO): the file name (its length, then its characters) in the root folder of the HFS partition, looked up in
  * the catalog (its leaf nodes, as adfsearch.c hfs_leaves) at every use, since Mac OS or C:MacFileSystem may have moved
  * it: loc[0] its first block on the disk, loc[1] its length in blocks, its first block's contents returned. 0: no such
  * file, a data fork of more than one extent, the bus in use, or a task between two calls of this file (sr_id), whose
  * blkbuf stays its own */
-const u8 *fdf_state(u32 n, u32 *loc)
+const u8 *fdf_state(const u8 *name, u32 *loc)
 {
 	u32 node, guard = 0, r, s;
 	const u8 *ret = 0;
@@ -170,7 +170,7 @@ const u8 *fdf_state(u32 n, u32 *loc)
 			if (!(s = fdf_hfs_sector(fp->hfs_cat, node * 512, 0)) || fdf_rd(fp->hfs_id, s, blkbuf, 1)) break;
 			for (r = 0; r < W16(blkbuf + 10) && r < 64; r++) {
 				const u8 *k = blkbuf + W16(blkbuf + 510 - 2 * r), *d = k + 1 + k[0];
-				if (k > blkbuf + 400 || L32(k + 2) != 2 || k[6] != 7 || !ieq("State ", k + 7, 6) || k[13] != '0' + n || d[0] != 2) continue;
+				if (k > blkbuf + 400 || L32(k + 2) != 2 || k[6] != name[0] || !ieq((const char *)name + 1, k + 7, name[0]) || d[0] != 2) continue;
 				loc[0] = fp->hfs_start + fp->hfs_abst + W16(d + 74) * (fp->hfs_ab / 512);
 				loc[1] = L32(d + 26) / 512;
 				if (loc[1] && W16(d + 76) * fp->hfs_ab >= L32(d + 26) && !fdf_rd(fp->hfs_id, loc[0], blkbuf, 1)) ret = blkbuf;

@@ -313,6 +313,88 @@ static void lag_phase(void *exec, u16 *big)
 	say(b);
 }
 
+/* A BLIT interrupt raised by its own handler (cart/cart.S .Lexit). raise: the handler clears BLIT, counts, and the first time
+ * sets it again: entered twice before the instruction behind the program's write of INTREQ, as the CPU takes the second at the
+ * first one's RTE. stuck: the handler sets BLIT each time and never clears it: the program goes on all the same. */
+static volatile u32 rs[3];                               /* times entered; times it still raises BLIT; 1: BLIT is not cleared */
+void rs_int(void);
+__asm__(
+"	.globl	rs_int\n"
+"rs_int: addq.l	#1, (%a1)\n"
+"	tst.l	8(%a1)\n"
+"	bne.s	1f\n"
+"	move.w	#0x0040, 0xDFF09C\n"
+"1:	tst.l	4(%a1)\n"
+"	beq.s	2f\n"
+"	subq.l	#1, 4(%a1)\n"
+"	move.w	#0x8040, 0xDFF09C\n"
+"2:	rts\n");
+static void raise_phase(void *exec)
+{
+	static struct { void *s, *p; u8 type; signed char pri; char *name; void *data; void (*code)(void); } is;
+	void *old;
+	u32 i, k, twice = 0, on = 0;
+	char b[160], *p;
+	is.type = 2; is.name = 0; is.data = (void *)rs; is.code = rs_int;
+	old = (void *)lib(exec, -162, 6, 0, 0, &is);                        /* SetIntVector(INTB_BLIT) */
+	CUST(0x09C) = 0x0040; CUST(0x09A) = 0x8040;
+	for (i = 0; i < 200; i++) {
+		rs[0] = 0; rs[1] = 1;
+		CUST(0x09C) = 0x8040;
+		if (rs[0] == 2) twice++;
+		for (k = 0; k < 2000000 && rs[0] < 2; k++) ;
+	}
+	rs[0] = 0; rs[1] = ~0u; rs[2] = 1;
+	CUST(0x09C) = 0x8040;
+	for (k = 0; k < 2000000 && rs[0] < 20; k++) on++;
+	CUST(0x09A) = 0x0040;
+	rs[1] = rs[2] = 0;
+	lib(exec, -162, 6, 0, 0, old);
+	CUST(0x09C) = 0x0040;
+	p = str(b, "[copdma] raised in its handler: taken at its end "); p = dec(p, twice); p = str(p, " of 200; never cleared: the program on, ");
+	p = str(p, on ? "yes" : "no"); p = str(p, "\n"); *p = 0;
+	say(b);
+}
+/* graphics' blit queue: a node of two blits by QBlit, its memory given back (here: filled with odd words, as the next
+ * AllocMem may) right after WaitBlit, 300 times. The node's cleanup has to be done by then. */
+struct bn { struct bn *n; int (*fn)(void); char stat; short size, beam; int (*clean)(void); u32 left, done; };
+int bn_fn(void), bn_clean(void);
+__asm__(
+"	.globl	bn_fn, bn_clean\n"
+"bn_fn:	lea	0xDFF000, %a0\n"                       /* a1: the node; the second blit is its last: 0 returned */
+"	move.l	#0x01000000, 0x40(%a0)\n"
+"	move.l	bn_mem(%pc), 0x54(%a0)\n"
+"	clr.w	0x66(%a0)\n"
+"	move.w	#0x1008, 0x58(%a0)\n"
+"	subq.l	#1, 18(%a1)\n"
+"	move.l	18(%a1), %d0\n"
+"	rts\n"
+"bn_clean: addq.l	#1, 22(%a1)\n"
+"	lea	bn_n(%pc), %a0\n"
+"	addq.l	#1, (%a0)\n"
+"	rts\n"
+"	.globl	bn_mem, bn_n\n"
+"bn_mem: .long	0\n"
+"bn_n:	.long	0\n");
+extern volatile u32 bn_mem, bn_n;
+static void queue_phase(void *gfx, u16 *big)
+{
+	static struct bn n;
+	u32 i, k, ok = 0;
+	char b[120], *p;
+	bn_mem = (u32)big;
+	for (i = 0; i < 300; i++) {
+		u32 at = bn_n;
+		n.n = 0; n.fn = bn_fn; n.stat = 0x40; n.size = 0; n.beam = 0; n.clean = bn_clean; n.left = 2; n.done = 0;
+		lib(gfx, -276, 0, 0, 0, &n);                                /* QBlit */
+		gfx_call(gfx, -228);                                        /* WaitBlit */
+		if (bn_n == at + 1) ok++;
+		for (k = 0; k < 2000000 && bn_n == at; k++) ;               /* late: waited for, so that the check itself does no harm */
+	}
+	p = str(b, "[copdma] blit queue: done by WaitBlit's return "); p = dec(p, ok); p = str(p, " of 300\n"); *p = 0;
+	say(b);
+}
+
 __attribute__((section(".text.entry"))) int _start(void)
 {
 	void *exec = *(void **)4, *gfx, *dos, *oldview;
@@ -351,10 +433,12 @@ __attribute__((section(".text.entry"))) int _start(void)
 	CUST(0x09C) = 0x00F0;
 	CUST(0x09A) = (u16)(0x8000 | (intena & 0x00F0));
 	lag_phase(exec, big);
+	raise_phase(exec);
 	exec_call(exec, -138);                                /* Permit */
 	load_view(gfx, oldview);
 	wait_tof(gfx); wait_tof(gfx);
 	gfx_call(gfx, -462);                                  /* DisownBlitter */
+	queue_phase(gfx, big);
 	free_mem(exec, mem, 8192); free_mem(exec, big, 32768);
 	close_lib(exec, dos);
 	close_lib(exec, gfx);

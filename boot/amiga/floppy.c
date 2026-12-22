@@ -13,9 +13,10 @@
  *                               the drives, and a bootable disk in DF0: boots (Kickstart strap)
  * A disk that was written to since it came from a file is written back to that file before it
  * leaves the drive (EJECT, or another IMAGE), unless NOSAVE. The drive's filesystem is flushed
- * first (ACTION_FLUSH), so what DOS holds is on the disk.
+ * first (ACTION_FLUSH), so what DOS holds is on the disk, and inhibited until the change is done.
  * Workbench: icons selected with the tool (or a project whose default tool is Floppy) go into
- * DF0:, DF1:, ... in order; started alone, a file requester chooses the image for DF0:. The disk's
+ * DF0:, DF1:, ... in order; an empty file among them ejects the disk of its drive (the icon Eject on the
+ * volume Floppies, media.py); started alone, a file requester chooses the image for DF0:. The disk's
  * icon on Workbench shows the result; a failure is shown in a requester.
  * Position independent, one hunk, no relocations (bench/mkhunk.py): the strings are arrays in
  * one structure, pointers are made at run time. */
@@ -138,17 +139,34 @@ static int td_do(struct td *t, u16 cmd, u32 data, u32 len, u32 off, u32 count, u
 }
 struct info { u32 flags, counter; char name[NAME_LEN]; };
 
-/* ACTION_FLUSH (27) to the filesystem of DFu: (dos/dosextens.h): what DOS holds goes on the disk */
-static void fs_flush(int u)
+/* a packet (dos/dosextens.h) to the filesystem of DFu:; its result, 1 when none is started */
+static u32 fs_packet(int u, u32 type, u32 arg)
 {
 	char n[4] = { 'D', 'F', (char)('0' + u), 0 };
-	u32 dl, port = 0;
+	u32 dl, port = 0, r[12] = { 0 };
 	dl = dc(-654, 5, 0, 0, 0);                                    /* LockDosList(LDF_DEVICES | LDF_READ) */
 	dl = dc(-684, dl, (u32)n, 4, 0);                              /* FindDosEntry(dl, "DFn", LDF_DEVICES): no requester */
 	if (dl) port = *(volatile u32 *)(dl + 8);                     /* dol_Task: the handler, 0 while not started */
 	dc(-660, 5, 0, 0, 0);                                         /* UnLockDosList */
-	if (port) { u32 r[12] = { 0, port, 27 }; lvocall(dos, -240, r); }  /* DoPkt(port, ACTION_FLUSH) */
+	r[1] = port; r[2] = type; r[3] = arg;
+	return port ? lvocall(dos, -240, r) : 1;                      /* DoPkt(port, type, arg) */
 }
+static void fs_flush(int u) { fs_packet(u, 27, 0); }              /* ACTION_FLUSH: what DOS holds goes on the disk */
+
+/* ACTION_INHIBIT: the filesystem leaves the drive alone while its disk changes, and looks at the disk afresh
+ * afterwards. A disk goes out and the next one in at once here, without the empty drive of a change by hand that
+ * makes a late write fail: a program that still writes to the old disk would have its blocks put on the new one.
+ * Refused while a file on the disk is open for writing: up to 5 s for it to be closed. 1 = inhibited */
+static int fs_inhibit(int u)
+{
+	int i;
+	for (i = 0; i < 50; i++) {
+		if (fs_packet(u, 31, 0xFFFFFFFF)) return 1;
+		dc(-198, 5, 0, 0, 0);                                 /* Delay(0.1 s) */
+	}
+	return 0;
+}
+static void fs_uninhibit(int u, int inhibited) { if (inhibited) fs_packet(u, 31, 0); }
 
 /* the disk of drive u into file (0: its own file); 0 = written */
 static int save(struct td *t, int u, const struct info *in, const char *file)
@@ -177,14 +195,26 @@ static int save(struct td *t, int u, const struct info *in, const char *file)
 	return 0;
 }
 
-/* before a disk leaves drive u: the filesystem flushed, a modified disk back into its file */
-static int before_out(struct td *t, int u, int nosave)
+/* before a disk leaves drive u: the filesystem flushed and off the drive (*inhibited, until fs_uninhibit), a modified disk back into its file */
+static int before_out(struct td *t, int u, int nosave, int *inhibited)
 {
 	struct info in;
 	fs_flush(u);
+	*inhibited = fs_inhibit(u);
 	if (td_do(t, TDX_INFO, (u32)&in, sizeof in, 0, 0, 0)) return 0;
 	if (!(in.flags & 1) || !(in.flags & 8) || nosave || !is_dos_src(in.flags)) return 0;
 	return save(t, u, &in, 0);
+}
+
+/* the disk of drive u out: 0 = done */
+static int eject(struct td *t, int u, int nosave)
+{
+	int inhibited, e = before_out(t, u, nosave, &inhibited) ? -1 : td_do(t, TD_EJECT, 0, 1, 0, 0, 0);
+	fs_uninhibit(u, inhibited);
+	if (e == -1) return -1;
+	if (e) { put(S.not_ejected); put_drive(u); put(S.lp); put(S.nodisk2); put(S.rp); return -1; }
+	put_drive(u); put(S.ejected);
+	return 0;
 }
 
 static int insert(int u, const char *file, int prot, int nosave)
@@ -192,12 +222,14 @@ static int insert(int u, const char *file, int prot, int nosave)
 	struct td t;
 	u8 *b = 0;
 	u32 lock, fh = 0, ok = 0;
+	int inhibited;
 	static u32 fib[65];                                                /* FileInfoBlock, 260 bytes, longword aligned */
 	static char path[NAME_LEN];
 	if (td_open(&t, u)) { put(S.not_inserted); put_drive(u); put(S.lp); put(S.nodriveerr); put(S.rp); return -1; }
 	lock = dc(-84, (u32)file, (u32)-2, 0, 0);                     /* Lock(ACCESS_READ) */
 	if (!lock || !dc(-102, lock, (u32)fib, 0, 0)) goto ioerr;    /* Examine */
-	if (fib[31] != ADF_SIZE) {                                         /* fib_Size at +124 */
+	if (wb && !fib[31]) { ok = !eject(&t, u, nosave); goto out; }        /* fib_Size at +124 */
+	if (fib[31] != ADF_SIZE) {
 		put(S.not_inserted); put_drive(u); put(S.lp); put(file); put(S.colon); put(S.badsize); put(S.rp);
 		goto out;
 	}
@@ -206,11 +238,17 @@ static int insert(int u, const char *file, int prot, int nosave)
 	if (!b) { put(S.not_inserted); put_drive(u); put(S.lp); put(S.nomem); put(S.rp); goto out; }
 	fh = dc(-30, (u32)file, 1005, 0, 0);                          /* Open(MODE_OLDFILE) */
 	if (!fh || dc(-42, fh, (u32)b, ADF_SIZE, 0) != ADF_SIZE) goto ioerr;   /* Read */
-	if (before_out(&t, u, nosave) == 0) {
-		int e = td_do(&t, TDX_INSERT, (u32)b, ADF_SIZE, prot ? 1 : 0, FD_SRC_FILE, (u32)path);
+	if (before_out(&t, u, nosave, &inhibited) == 0) {
+		int e;
+		if (!inhibited) {                                     /* still written to: the drive empty for 2 s, as by hand */
+			td_do(&t, TD_EJECT, 0, 1, 0, 0, 0);
+			dc(-198, 100, 0, 0, 0);                       /* Delay */
+		}
+		e = td_do(&t, TDX_INSERT, (u32)b, ADF_SIZE, prot ? 1 : 0, FD_SRC_FILE, (u32)path);
 		if (e) { put(S.not_inserted); put_drive(u); put(S.lp); put(S.nomem); put(S.rp); }
 		else { put_drive(u); put(S.inserted); put(path); put(prot ? S.wprot : ""); put(S.nl); ok = 1; }
 	}
+	fs_uninhibit(u, inhibited);
 	goto out;
 ioerr:
 	put(S.not_inserted); put_drive(u); put(S.lp); put(file); put(S.colon); put_ioerr(); put(S.rp);
@@ -317,9 +355,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 					else { put_drive(u); put(a[5] ? S.protected_ : S.unprotected); }
 				}
 				if (a[2] && !rc) {
-					if (before_out(&t, u, a[4] != 0)) rc = 10;
-					else if (td_do(&t, TD_EJECT, 0, 1, 0, 0, 0)) { put(S.not_ejected); put_drive(u); put(S.lp); put(S.nodisk2); put(S.rp); rc = 10; }
-					else { put_drive(u); put(S.ejected); }
+					if (eject(&t, u, a[4] != 0)) rc = 10;
 				}
 				if (!a[2] && !a[3] && !a[5] && !a[6]) list();
 				td_close(&t);

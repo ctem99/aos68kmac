@@ -9,14 +9,14 @@ Layout (absolute blocks):
            copy of stage 2 alone, read by stage 1 through the boot drive's driver when the SCSI Manager
            read of the payload fails; the save states' slot files "State 1" to "State 4", 5 MB each)
   ...      "AmigaOS Boot" (stage2 + cartridge + Kickstart), read by stage 1 with SCSI READ(10);
-           then the Early Startup Control module (--menu) and the other modules (--drives, --folder, --macfs, --kick);
+           then the Early Startup Control module (--menu) and the other modules (--drives, --folder, --macfs, --kick, --akiko);
            its last twenty blocks are 9 drives record blocks (drives.h: profiles 8-1, then the saved
            settings'), 8 profile blocks (zero = empty; written by the Early Startup Control's Profiles
            page), the module table, the report table and the boot settings block (bootcfg.h; zero =
            nothing saved), written only by "Save" in the Early Startup Control (cart/bootmenu/)
 
 usage: mkimage.py driver stage1.bin stage2.bin cart.bin ks.rom alloc_bytes out.hda [amiga_partition.hdf]
-                  [--menu bootmenu.mod] [--drives drives.mod] [--folder FolderFileSystem] [--macfs MacFileSystem] [--kick kickfile.mod]
+                  [--menu bootmenu.mod] [--drives drives.mod] [--folder FolderFileSystem] [--macfs MacFileSystem] [--kick kickfile.mod] [--akiko akiko.mod]
                   [--hfs-mb N] [--hwtest hwtest.img] [--ext ext.rom]
        mkimage.py --romdata ks.rom out.bin [--ext ext.rom]
 
@@ -48,9 +48,9 @@ into the payload partition after the part stage 1 loads; the module table block 
 before the settings block) records its blocks for the cartridge's stub. Without it the table block is
 zero and the menu does not open.
 
---drives, --folder, --macfs, --kick: the drives module (drives/drives.c), the folder filesystem (folderfs/), the
-filesystem handler for Mac volumes (macfs/) and the Kickstart file module (kickfile/), load files of the same form,
-after the menu module; the module table records each (bm_calls.h BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK), the
+--drives, --folder, --macfs, --kick, --akiko: the drives module (drives/drives.c), the folder filesystem (folderfs/), the
+filesystem handler for Mac volumes (macfs/), the Kickstart file module (kickfile/) and the CD32's Akiko (cd32/akiko.c), load files of the same form,
+after the menu module; the module table records each (bm_calls.h BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO), the
 blocks of the payload in front of them and the number of drives record blocks.
 --hfs-mb N: the Apple_HFS partition with N MB instead of 24 (4 to 31; room for folders on the Mac's partition). Below
 24 MB the volume has no slot files for save states, which take 20 MB.
@@ -230,10 +230,16 @@ def state_file():
     return struct.pack('>4sII', b'AOSS', 1, 0) + bytes(STATE_BLOCKS * B - 12)
 
 
+def nvram_file():
+    """the CD32's NVRAM (cd32/akiko.c nv_file, akiko.h AK_NVNAME: 'AKNV', version 1, 1024 bytes in the second and third
+    block), empty: the module writes only into a file that starts so"""
+    return struct.pack('>4sII', b'AKNV', 1, 1024) + bytes(3 * B - 12)
+
+
 def hfs_files(loader=None, states=STATES):
     """the files of the HFS volume in order (hfswrite.File): the report files (text files TEXT/ttxt, binary
     ones ????/UNIX, as hcopy -r and hattrib made them), then "Loader" (stage 2 alone, whole blocks;
-    invisible) when loader is given, then the save states' slot files "State 1" to "State <states>" """
+    invisible) when loader is given, then "CD32 NVRAM" and the save states' slot files "State 1" to "State <states>" """
     fs = []
     for kind, fname, size, slots, top in REPORTS:
         if top is not None:
@@ -242,6 +248,7 @@ def hfs_files(loader=None, states=STATES):
             fs.append(HW.File(fname.encode('mac_roman'), bytes(size)))
     if loader is not None:
         fs.append(HW.File(b'Loader', loader, flags=HW.INVISIBLE))
+    fs.append(HW.File(b'CD32 NVRAM', nvram_file()))
     for i in range(states):
         fs.append(HW.File(b'State %d' % (i + 1), state_file()))
     return fs
@@ -409,7 +416,7 @@ def payload_part(pay, menu, pay_start, align=2048, end_align=None, hw=b'', mods=
     file_len = len(pay)
     pay_blocks = (file_len + B - 1) // B
     files = [menu or b''] + [m or b'' for m in mods]
-    assert len(files) <= 5, 'module table: at most 5 modules'
+    assert len(files) <= 6, 'module table: at most 6 modules'
     padded = [m + b'\0' * (-len(m) % B) for m in files]
     menu_len = len(files[0])
     menu = b''.join(padded)
@@ -551,7 +558,7 @@ def main(argv):
         menu = rd(argv[i + 1])
         del argv[i:i + 2]
     mods = []
-    for opt in ('--drives', '--folder', '--macfs', '--kick'):
+    for opt in ('--drives', '--folder', '--macfs', '--kick', '--akiko'):
         mods.append(None)
         if opt in argv:
             i = argv.index(opt)

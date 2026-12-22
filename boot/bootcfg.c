@@ -50,6 +50,7 @@ void cfg_hwinfo(const struct cfg *c, int src, u32 *hw)
 	hw[17] |= (((c->mach >> 4) & 7) << 20) | ((c->mach & 0xF) << 24);   /* CPU Caches: HWX[6] (stage2.c) */
 	hw[17] |= ((c->mach >> 13) & 7) << 29;          /* chip RAM size (memmap.h mm_chip_bytes) */
 	hw[17] |= c->mach & CFG_NTSC ? 4u : 0;          /* Agnus NTSC */
+	if ((hw[17] & 3) == CS_AGA && (c->mach & CFG_CD32)) hw[17] |= 8;
 	hw[14] = c->autom & AUTO_UPDATES ? UPD_AUTO : c->mach & CFG_UPD2 ? 2 : 1;   /* Display Updates: the render divisor, or Automatic */
 }
 
@@ -128,7 +129,7 @@ int cfg_load(u32 scsi_id, u32 lba, struct cfg *c)
 	if (blk[1] >= 2) { c->disp = blk[11]; c->disp_try = blk[12]; }
 	if (blk[1] >= 3 && ((blk[14] >> 4) & 7) <= 4 && (blk[14] & 7) <= 6 && ((blk[14] >> 8) & 7) <= 4)
 		c->mach = (blk[14] & 0x77F) | (((blk[14] >> 13) & 7) < 6 ? blk[14] & 0xE000 : 0) | (blk[1] >= 6 ? blk[14] & CFG_UPD2 : 0)
-		          | (blk[1] >= 9 ? blk[14] & CFG_NTSC : 0);
+		          | (blk[1] >= 9 ? blk[14] & CFG_NTSC : 0) | (blk[1] >= 10 ? blk[14] & CFG_CD32 : 0);
 	c->autom = AUTO_PAULA | AUTO_CPU | AUTO_CHIPRAM | AUTO_P96MEM;   /* versions 1-3: manual choices; Paula, CPU and the RAM layout came later */
 	c->paula = PAULA_MINIMUM;
 	if (blk[1] >= 4 && blk[54] == ~blk[53]) c->memx = blk[53] & 0x107;   /* memmap.h: HWX[7] */

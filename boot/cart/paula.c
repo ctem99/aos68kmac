@@ -95,6 +95,12 @@ u32 aud_irqs_c, paula_under_c;  /* AUDx interrupts raised; manual-mode queue und
 
 static void raise_irq(int c) { intreq |= (u16)(0x80 << c); ir_show(); aud_irqs_c++; }
 
+/* audio.c: an audio.device channel begins its buffer again or ends it. On Paula the device's sound is DMA too and
+ * raises the channel's interrupt there; a program may take that over (SetIntVector) and follow its buffer by it
+ * (Quake68k 2.30 waits for it for ever). Raised only while the program has it enabled: the device needs none itself,
+ * and a request left set would keep a channel used by hand afterwards from starting (man_start) */
+void paula_dev_irq(int c) { if (intena & (0x80 << c)) raise_irq(c); }
+
 static void latch(struct pch *p, int c)
 {
 	u32 len = CR(0x0A4 + c * 16);

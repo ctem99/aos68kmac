@@ -198,6 +198,7 @@ l6_disp:
 	move.w	%d0, disp_bit
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	move.l	(%sp), %sp
+.Ldisp:
 	tst.l	disp_prog
 	bne.w	.Lprog
 	/* enter exec's dispatch for that bit exactly as exec's DOINT/IFINT would */
@@ -216,9 +217,36 @@ l6_disp:
 	move.l	%a5, %d0
 	beq.w	.Lnoserver
 	move.l	%a6, -(%sp)
-	pea	LVOExitIntr(%a6)
+	pea	.Lexit(%pc)
 	move.w	disp_sr, %sr			/* run the Amiga handler at its own level, so ticks nest */
 	jmp	(%a5)
+/* The handler has returned. An interrupt it raised itself by INTREQ (chip.c irq_soft), enabled and above the interrupted
+ * code's IPL, is taken now, as the CPU takes it at the RTE, not at the next tick: graphics' blitter interrupt starts the
+ * last blit of a queue's node, finds it done and sets BLIT for its end, and the task whose WaitBlit returns gives the
+ * node's memory back (bench/copdma queue_phase). Else exec's ExitIntr, at the handler's level */
+.Lexit:
+	tst.w	irq_soft
+	bne.s	.Lexit_soft
+.Lexit_go:
+	move.l	(%sp), %a6
+	jmp	LVOExitIntr(%a6)
+.Lexit_soft:
+	move.w	%sr, -(%sp)
+	move.w	#0x2700, %sr
+	moveq	#7, %d0
+	and.b	30(%sp), %d0			/* the stacked SR above the SR here, a6 and REGSAVE */
+	move.l	%d0, -(%sp)
+	jsr	vecs_exit			/* d0 = the bit, or -1 */
+	addq.l	#4, %sp
+	tst.l	%d0
+	bpl.s	.Lexit_disp
+	move.w	(%sp)+, %sr
+	bra.s	.Lexit_go
+.Lexit_disp:
+	move.w	%d0, disp_bit
+	addq.l	#6, %sp
+	movem.l	(%sp)+, %d0/%d1/%a0/%a1/%a5/%a6
+	bra.w	.Ldisp
 .Lnoserver:
 	movem.l	(%sp)+, %d0/%d1/%a0/%a1/%a5/%a6
 	rte
@@ -555,7 +583,9 @@ acc_fault:
 	ori.w	#0x0700, %sr
 	ISTACKM	acc_sp, 1
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
-	move.l	16(%sp), -(%sp)			/* the frame */
+.Lacc_frame:
+	move.l	16(%sp), -(%sp)			/* the frame; under the chip set CD32 "bra.w .Lacc_ak" (ak_hook) */
+.Lacc_c:
 	jsr	acc_fault_c
 	addq.l	#4, %sp
 	tst.l	%d0
@@ -570,6 +600,41 @@ acc_fault:
 	rte
 1:	move.l	acc_orig, -(%sp)
 	rts
+	/* chip set CD32 */
+.Lacc_ak:
+	move.l	16(%sp), %a0			/* Akiko's page (cd32/akiko.c)? */
+	move.l	0x14(%a0), %d0			/* the fault address */
+	sub.l	#0x00B80000, %d0
+	cmp.l	#0x1000, %d0
+	bhs.s	5f
+	movem.l	%d2-%d7/%a2-%a6, -(%sp)
+	move.l	%sp, %a1
+	move.l	%a0, -(%sp)
+	move.l	%a1, -(%sp)
+	move.l	ak_acc, %a1
+	jsr	(%a1)
+	addq.l	#8, %sp
+	movem.l	(%sp)+, %d2-%d7/%a2-%a6
+	tst.l	%d0
+	beq.s	5f
+	tst.b	irq_new				/* a write-back to INTENA or INTREQ beside Akiko's */
+	bmi.w	trap_irq
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	move.l	(%sp), %sp
+	rte
+5:	move.l	16(%sp), -(%sp)
+	bra.s	.Lacc_c
+
+/* the instruction in acc_fault that sends the faults past Akiko: its address, its long under the chip set CD32 (cd32/akiko.c
+ * ak_on writes it), its long else (chip.c mmu_enable, at every start). The other chip sets run no instruction for Akiko */
+	.pushsection .data
+	.balign	4
+	.globl	ak_hook
+ak_hook:
+	.long	.Lacc_frame
+	.word	0x6000, .Lacc_ak - .Lacc_frame - 2
+	.long	0x2F2F0010
+	.popsection
 
 /* Bus errors that code expects (analysis/pitfalls.md 4.2; Linux __ex_table): fix_tab lists {first, end, resume}:
  * a bus error (TEA, SSW ATC = 0) whose stacked PC lies in [first, end) resumes at resume, with the registers as
@@ -1029,11 +1094,20 @@ dos_name:  .asciz "dos.library"
  * handler to continue in, or 0: carried out, resume at the frame; 1: resume at m68k_sp (a finished
  * 68000 RTE). m68k_regs holds d0-d7/a0-a6 of the program for the emulation, which may change them. At IPL 7 (an
  * exception leaves the IPL): a tick here dispatched the program's interrupts with sp on istack, and an exception in one
- * of those handlers wrote over crash_regs and m68k_regs. The handler gone on in is entered at the IPL it came with. */
-	.globl	exc_hook
+ * of those handlers wrote over crash_regs and m68k_regs. The handler gone on in is entered at the IPL it came with:
+ * the interrupted one, but 7 for the level 7 interrupt (vector $7C): below 7 a request that is still held comes in again before the
+ * handler's first instruction, until the stack is full.
+ * exc_hook2: the CPU's entry once a program has read the table and may call exc_hook as the handler
+ * before its own (vbr.c chained); exc_old, set at IPL 7 too, tells exc_report which of the two it was. */
+	.globl	exc_hook, exc_hook2
 exc_hook:
 	ori.w	#0x0700, %sr
-	subq.l	#4, %sp
+	st	exc_old
+	bra.s	1f
+exc_hook2:
+	ori.w	#0x0700, %sr
+	sf	exc_old
+1:	subq.l	#4, %sp
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
 	movem.l	%d0-%d7/%a0-%a7, crash_regs	/* registers at the exception (crash.c) */
 	move.l	%sp, %a1
@@ -1049,11 +1123,13 @@ exc_hook:
 	cmp.l	#1, %d0
 	beq.s	3f
 	move.l	%d0, 16(%sp)
+	cmp.w	#0x007C, 26(%sp)
+	beq.s	4f
 	move.w	#0x0700, %d0
 	and.w	20(%sp), %d0
 	or.w	#0x2000, %d0
 	move.w	%d0, %sr
-	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+4:	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	rts
 2:	lea	20(%sp), %sp
 	movem.l	m68k_regs, %d0-%d7/%a0-%a6

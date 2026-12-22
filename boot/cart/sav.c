@@ -82,7 +82,7 @@ static struct sv_slot *sv_kept;         /* a whole slot of an ended run (its fir
 static u8 sv_tk;                        /* takeovers of this WHDLoad run */
 static u32 sv_wait;
 static u32 sv_e;                        /* the kept memory's end while the baseline's pages are still to copy (sv_first) */
-#define OWN_N 10
+#define OWN_N 11
 #define SV_RUNS 1024
 static u32 own[2 * OWN_N];              /* exec memory of the cartridge's own: start, end */
 static u8 own_n;
@@ -110,7 +110,9 @@ static const struct sv_ent sv_chip[] = {
 	{ 0x20, 0, 2, &intena }, { 0x21, SVF_LIVE, 2, &intreq }, { 0x22, 0, 2, &dmacon }, { 0x23, 0, 2, &adkcon },
 	{ 0x24, 0, sizeof aga_pal, aga_pal }, { 0x25, 0, sizeof chip_set, &chip_set }, { 0x26, 0, 1, &spr_arm }, { 0 }
 };
-static const struct sv_ent *const sv_tabs[3] = { sv_chip, sv_vecs, sv_paula };
+/* the last: Akiko's (bm_stub.c ak_load), empty without its module */
+static const struct sv_ent sv_none = { 0 };
+const struct sv_ent *sv_tabs[4] = { sv_chip, sv_vecs, sv_paula, &sv_none };
 
 /* the runs of the pages exec has allocated, less the cartridge's own: into r (at most max; 0: counted only);
  * *np: their pages; *xl, *xh: the span of the regions outside chip RAM */
@@ -236,7 +238,7 @@ static u32 sv_parts(void)                       /* bytes of the parts of the chi
 {
 	u32 n = 8 + 100 + 8 + 212 + 8 + 512 + 2 * (8 + 16), t;
 	const struct sv_ent *e;
-	for (t = 0; t < 3; t++) for (e = sv_tabs[t]; e->id; e++) n += 8 + ((e->bytes + 3u) & ~3u);
+	for (t = 0; t < 4; t++) for (e = sv_tabs[t]; e->id; e++) n += 8 + ((e->bytes + 3u) & ~3u);
 	return n;
 }
 
@@ -434,7 +436,7 @@ static u32 sv_tables(u8 *p, int load)
 {
 	u32 k, i, n = 0;
 	const struct sv_ent *e;
-	for (k = 0; k < 3; k++)
+	for (k = 0; k < 4; k++)
 		for (e = sv_tabs[k]; e->id; e++, n++) {
 			u8 *q = e->flags & SVF_PTR ? *(u8 **)e->at : (u8 *)e->at;
 			if (!load) sv_part(p, e->id, e->flags & SVF_LIVE, e->bytes, (u32)q);
@@ -539,7 +541,8 @@ static int sv_io(int write, u32 b, u32 n)        /* blocks [b, b + n) of it from
 }
 static const char *sv_file(u32 n, int write)
 {
-	const struct sv_slot *h = (const struct sv_slot *)fdf_state(n, sv_loc);
+	static u8 nm[] = "\7State 0";
+	const struct sv_slot *h = (nm[7] = (u8)('0' + n), (const struct sv_slot *)fdf_state(nm, sv_loc));
 	u32 z = write ? ss->size + ss->n * 128 : 0, k;
 	if (sv_tk != 1) return "not the run's first takeover";      /* the pages written before it are in no slot */
 	if (!h || h->magic != SV_SLOT || h->version != SV_VER) return "no such file in one piece, or the disk is in use";

@@ -69,6 +69,7 @@ when repeated.
 | 2026-12-17 | 8 MB of chip RAM | 50 of 52 | hwtest under a host load of 55; ramfree |
 | 2026-12-17 | 8 MB of chip RAM | 57 of 57 | 53 in the whole run; netlog, eclock and windows after a build of their programs, ramfree against a new reference |
 | 2026-12-17 | 8 MB of chip RAM | 58 of 58 | 57 in the whole run, sprites, seriallink and dmahigh on their second run; ramfree against a new reference |
+| 2026-12-22 | other runs beside it | 82 of 83 | 78 in the whole run; sound and hwprobe, which the load of the host had failed, on repeats; traps and macmonitor after corrections of the tests: a program's line in the log split by a line of the cartridge, the field bit read while the system's vertical blank server sets it, and a wait for the tick that ended without one. ramfree fails: see below |
 
 The list holds the totals on record. The later runs are below; for them no total was recorded.
 
@@ -96,6 +97,11 @@ layouttest`, tests of the suite on 9 perturbed memory layouts.
 | 2026-12-21 | disc changer: cdchange, cdfs, cdinstall, toolbox, extras, macvol; layouts | passed; 9 of 9 |
 | 2026-12-21 | window of the image tools: gui, aosmac, cdinstall | passed |
 | 2026-12-22 | speed on 40.068 A1200, 223 values within 15 % of the reference | passed on the second run; in the first one value was outside the limit, SCSI reads of 512 bytes, 11,276 a second against 14,348 |
+| 2026-12-22 | supplied images driven through their own installers by hand, beside the test media: a set of 6 floppy disks with version 3.0 of the system, the CD of version 3.5 | both start from the hard drive alone. The CD's installer updates an installed 3.1 and refuses an empty partition; with the CD out its desktop asks for the CD's volume, as the background picture's setting that the installer leaves names a file on it |
+| 2026-12-22 | the Litil Divil CD32 disc started on a loaded host: 20 at once in real time, 16 at once in guest time (-icount) | 6 and 16 went past the logos: the program waits for one exact count of frames, which a slow round misses |
+| 2026-12-22 | layouts, chip set CD32, new renderer paths and the chip register fixes in | 9 of 9 |
+| 2026-12-22 | ramfree on 40.068 A1200 against the state before the day's changes | free fast RAM 8,632 bytes less (images rom and bench: 62,047,456 and 62,047,488), 8,296 less (release: 62,111,472); both states are below the reference, the one before by 1,632 to 2,144 bytes |
+| 2026-12-22 | speed on 40.068 A1200 in turn with the state before the day's changes, two runs each, one core of the host busy with other work; 223 values, 40 of them zero in every run | 152 of the 183 others within 2 %. Shorter: a scrolling frame without reuse in 32 colours 55,487 to 12,155 us, hires 16 colours 47,985 to 12,959, hires interlace 97,144 to 22,423; full frame in lores 256 colours 38,406 to 34,358, super-hires 57,281 to 51,205. Longer: at most 3.4 %, among them full frame in lores 32 colours 29,196 to 30,187 us and scrolling frames 2.0 to 3.4 %; two counts of 1 to 5 grew by one. All values are equal in both runs of a state but the SCSI reads of 512 bytes, 13,441 and 13,228 a second before, 11,885 and 13,214 after; that value alone was outside the limit of 15 % in one of the two runs |
 
 Tests of work not yet merged are not listed.
 

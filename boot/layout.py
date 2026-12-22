@@ -23,10 +23,11 @@ MAPPED = 63                                        # the most entries of a drive
 
 class Part:
     """one partition: the name of its volume, its title in the partition map, the blocks its files take (None: Work or Mac, empty), its size in MB.
-    mac: a Mac volume; cd: the blocks that the proposal doubles, its volume's on an install CD with the additions (None: blocks)"""
+    mac: a Mac volume; cd: the blocks that the proposal doubles, its volume's on an install CD with the additions (None: blocks); full: a volume to which nothing
+    is added, of its smallest size"""
 
-    def __init__(self, name, title, blocks=None, mb=0, mac=False, cd=None):
-        self.name, self.title, self.blocks, self.mb, self.mac, self.cd = name, title, blocks, mb, mac, cd
+    def __init__(self, name, title, blocks=None, mb=0, mac=False, cd=None, full=False):
+        self.name, self.title, self.blocks, self.mb, self.mac, self.cd, self.full = name, title, blocks, mb, mac, cd, full
 
     @property
     def files(self):
@@ -36,11 +37,12 @@ class Part:
     @property
     def least(self):
         """the smallest size: 1 % for the bitmap and the extension blocks, 2 MB for what is replaced until it is deleted (installer.c smallest_mb)"""
-        return EMPTY_MB if self.blocks is None else self.files + self.files // 100 + 2
+        return EMPTY_MB if self.blocks is None else self.files if self.full else self.files + self.files // 100 + 2
 
     @property
     def default(self):
         """twice the files plus 100 MB, in 10 MB steps (installer.c default_mb)"""
+        if self.full: return self.least
         return EMPTY_MB if self.blocks is None else (2 * -(-(self.cd or self.blocks) // MB) + 100 + 9) // 10 * 10
 
 

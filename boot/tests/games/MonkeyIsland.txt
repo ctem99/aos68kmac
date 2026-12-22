@@ -15,17 +15,16 @@ wait 3
 mark lookout 12
 until 60 change 25 : key esc 300                       # Part One
 wait 4
-until 90 colours 14                                    # the quay, after the chapter's name
-wait 6
+# the quay, after the chapter's name: the figure walks in by itself, from the cliff to the middle of the screen, and stands
+# there; it is looked for by its white shirt, above the pointer
+until 120 area ffffff 12 in 306 210 30 21
+wait 5
+until 30 area ffffff 12 in 306 210 30 21
 mark play 12
-mouse 60 30 8
-button left 200                                        # walk there, to the SCUMM Bar's door
-wait 6
-until 20 change 0.3 : button left 200                  # again: a click can go missing on a busy host
-moved walk 0.3
-mouse -60 0 4
-button left 200
-wait 4
-until 20 change 0.3 : button left 200
-moved back 0.3
+mouse 60 30 8                                          # to the right of it
+until 60 area ffffff 12 in 460 210 32 21 : button left 200 / 8   # it walks there; again: a click can go missing on a busy host
+moved walk 5 in 460 210 32 21 : area ffffff 12 in 460 210 32 21
+mouse -60 0 4                                          # left of where it stood
+until 60 area ffffff 12 in 230 210 32 21 : button left 200 / 8
+moved back 5 in 230 210 32 21 : area ffffff 12 in 230 210 32 21
 measure play 10

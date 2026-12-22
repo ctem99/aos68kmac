@@ -9,7 +9,7 @@
  * Automatic (auto_fit). Bits 16-23 belong to CPU Options (its own resolution). */
 #ifndef AUTOCFG_H
 #define AUTOCFG_H
-#define AUTO_CHIPSET   0x0001        /* build default: HWINFO[17] bits 0-1 = 0 */
+#define AUTO_CHIPSET   0x0001        /* build default: HWINFO[17] bits 0-1 and 3 = 0 */
 #define AUTO_MEMORY    0x0002        /* Maximum: HWINFO[18] = all */
 #define AUTO_P96       0x0004        /* Enabled with a video chip and at least 1 MB of video RAM */
 #define AUTO_DISPLAY   0x0008        /* Mac Default: the mode the ROM chose from the monitor sense lines */
@@ -99,7 +99,7 @@ static __attribute__((unused)) int auto_p96_off(const volatile unsigned int *c)
 /* the resolved values of the automatic settings into HWINFO (hw) and HWX (x) */
 static __attribute__((unused)) void auto_apply(const volatile unsigned int *c, unsigned int mask, volatile unsigned int *hw, volatile unsigned int *x)
 {
-	if (mask & AUTO_CHIPSET)   hw[17] &= ~3u;
+	if (mask & AUTO_CHIPSET)   hw[17] &= ~11u;
 	if (mask & AUTO_MEMORY)    hw[18] = 0xFFFFFFFFu;
 	if (mask & AUTO_P96)       hw[17] = (hw[17] & ~0x100u) | (auto_p96_off(c) ? 0x100u : 0);
 	if (mask & AUTO_DISPLAY)   hw[41] = 0;

@@ -62,6 +62,7 @@
 #include "../../drives.h"
 #include "../../kickfile/kickfile.h"
 #include "../../drives/hfscat.h"
+#include "../../cd32/akiko.h"
 typedef unsigned int u32;
 #include "../../memmap.h"
 
@@ -336,6 +337,7 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_HW_ORIGINAL        "OCS"
 #define MSG_HW_ECS             "ECS"
 #define MSG_HW_AGA             "AGA"
+#define MSG_HW_CD32            "CD32"
 #define MSG_HW_MEMORY          "Memory"
 #define MSG_HW_MAXIMUM         "Maximum"
 #define MSG_HW_CHIPONLY        "Chip Only"
@@ -426,6 +428,7 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_HW_DISPLAY         "Display Mode"
 #define MSG_HW_MACMODE         "Mac Default"
 #define MSG_HW_DISPLAY_INFO    "(Display Mode: used at the next Mac startup after Save)"
+#define MSG_HW_NONVRAM         "(CD32 saved games are lost at a restart: no file \"CD32 NVRAM\" on the boot disk)"
 #define MSG_HW_UPDATES         "Display Updates"
 #define MSG_HW_EVERY           "Every Frame"
 #define MSG_HW_EVERY2          "Every Second Frame"
@@ -1535,8 +1538,8 @@ volatile ULONG *rec = (volatile ULONG *)MM_REC_ADDR;
 #define DM_D(m) ((m) & 0xFF)
 #define HW_DM_SLOT(i) ((i) < 4 ? 44 + (i) : 56 + (i) - 4)
 
-static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, NULL };
-static STRPTR chipAuto[5], p96Auto[4], drivesAuto[6], layerAuto[4], layoutAuto[5], consoleAuto[4], baudAuto[14];
+static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, MSG_HW_CD32, NULL };
+static STRPTR chipAuto[6], p96Auto[4], drivesAuto[6], layerAuto[4], layoutAuto[5], consoleAuto[4], baudAuto[14];
 static char   autoText[11][AUTO_TEXT], serAutoText[AUTO_TEXT], midiAutoText[AUTO_TEXT], portAutoText[AUTO_TEXT];
 static STRPTR paulaLabels[]   = { MSG_DISABLED, MSG_HW_MINIMUM, MSG_HW_STANDARD, MSG_HW_MAXIMUM, NULL };
 static STRPTR paulaAuto[6], midiAuto[6], portAuto[4], updAuto[4], agnusAuto[4];
@@ -1652,7 +1655,7 @@ ULONG i;
     puts_("\n");
 }
 #endif
-static ULONG hwChip(void)  { ULONG c = HWINFO[17] & 3; return c ? c - 1 : (ULONG)chip_set; }
+static ULONG hwChip(void)  { ULONG c = HWINFO[17] & 11; return c == 11 ? 3 : (c & 3) ? (c & 3) - 1 : (ULONG)chip_set; }
 static ULONG hwDisplay(void)    /* Display Mode labels from the loader's list; -> active label */
 {
 ULONG i, n = 2, act = 1, m;
@@ -1983,13 +1986,15 @@ static VOID OurButtons(struct GlobalData *gd, struct NewGadget *ng, UWORD useID)
     gd->gd_LastAdded  = BMCreateGadget2(gd,BUTTON_KIND);
 }
 
+static VOID HwInfo(struct GlobalData *gd, ULONG chip);
 static VOID HwPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
-ULONG dact, pact, lact, lghost;
+ULONG dact, pact, lact, lghost, cact;
 char  sum[AUTO_TEXT];
 
     dact = hwDisplay();
+    cact = hwKept ? hwKeep[0] : AutoActive(AUTO_CHIPSET,hwChip());
     PreparePage(gd,&ng,MSG_HW_TITLE);
     OurButtons(gd,&ng,HW_USE_ID);
 
@@ -2003,7 +2008,7 @@ char  sum[AUTO_TEXT];
                                       GTMX_Labels,     chipAuto,
                                       GTMX_TitlePlace, PLACETEXT_ABOVE,
                                       GTMX_Spacing,    5,
-                                      GTMX_Active,     hwKept ? hwKeep[0] : AutoActive(AUTO_CHIPSET,hwChip()),
+                                      GTMX_Active,     cact,
                                       TAG_DONE);
 
     /* Memory: the setting in effect and the button of its page (Memory Options); Floppy Options */
@@ -2072,7 +2077,7 @@ char  sum[AUTO_TEXT];
                                       GTCY_Labels,     dmLabels,
                                       GTCY_Active,     hwKept ? hwKeep[2] : dact,
                                       TAG_DONE);
-    PutText(gd,MSG_HW_DISPLAY_INFO,0,174,WIDTH,1);
+    HwInfo(gd,cact);
 
     /* Display Updates: the Amiga display drawn onto the Mac screen every frame or every second frame
      * (the cartridge's render divisor, HWINFO[14]; analysis/gap-plan.md G7), Automatic by the render time
@@ -2833,6 +2838,49 @@ const char     *p;
     LOGF("[bootmenu] system folders in %s: %ld\n",(ULONG)(*folder ? folder : "the root"),n);
     return n;
 }
+/* the file that keeps the CD32's NVRAM (cd32/akiko.c nv_file takes it under the same conditions; mkimage.py makes it) is on
+ * the Mac's boot disk. Looked for once, when CD32 is first chosen on the page */
+static BOOL NvramFile(struct GlobalData *gd)
+{
+static BYTE     found = -1;
+struct SysCtx   ctx;
+struct hcat    *hc;
+unsigned int    size;
+unsigned short  ext[6];
+ULONG          *b;
+
+    if (found >= 0)
+        return found;
+    if (!(b = AllocMem(512 + sizeof(*hc),MEMF_PUBLIC)))
+        return TRUE;
+    hc = (struct hcat *)(b + 128);
+    found = 0;
+    if (bmc->fdf_hfs_part())
+    {
+        ctx.sc_GD = gd; ctx.sc_Unit = bmc->fdf_parts->hfs_id;
+        hc->rd = SysHcRead; hc->ctx = &ctx; hc->start = bmc->fdf_parts->hfs_start;
+        if (!hcat_open(hc) && !hcat_file(hc,2,(const char *)AK_NVNAME + 1,ext,&size,NULL) && size >= 3 * 512 && ext[1] * hc->ab >= size
+            && !SysBlock(gd,ctx.sc_Unit,hc->start + hc->abst + ext[0] * (hc->ab / 512),b) && b[0] == 0x414B4E56 && b[1] == 1 && b[2] == 1024)
+            found = 1;
+    }
+    bmc->fdf_done();
+    SysClose(gd);
+    FreeMem(b,512 + sizeof(*hc));
+    puts_(found ? "[bootmenu] CD32 NVRAM: kept in its file\n" : "[bootmenu] CD32 NVRAM: no file on the boot disk\n");
+    return found;
+}
+
+/* the line under Display Mode: with CD32 chosen and no file for its NVRAM, that saved games do not last */
+static VOID HwInfo(struct GlobalData *gd, ULONG chip)
+{
+    SetAPen(&screen->RastPort,0);
+    RectFill(&screen->RastPort,0,172,WIDTH - 1,180);
+    if (chip == 4 && !NvramFile(gd))        /* the entry after Automatic, OCS, ECS and AGA */
+        PutText(gd,MSG_HW_NONVRAM,0,179,WIDTH,2);
+    else
+        PutText(gd,MSG_HW_DISPLAY_INFO,0,179,WIDTH,1);
+}
+
 static const struct PickSpec sysPick = { 2, MSG_PK_SYS, "Storage", NULL, SysSearch, MSG_PK_SYSHEAD };
 
 /* Hard Disk Options (docs/drives.md): disk image files as hard disks. Up to DRV_HDF files, each an image
@@ -3295,7 +3343,7 @@ LONG  v;
     if ((v = AutoTake(AUTO_DISPLAY,d)) >= 0 && HWINFO[1] >= 4 && d <= DM_MAX + 1 && dmLabels[d])
         HWINFO[41] = dmModes[d];
     if ((v = AutoTake(AUTO_CHIPSET,c)) >= 0)
-        HWINFO[17] = (HWINFO[17] & ~3) | (v + 1);
+        HWINFO[17] = (HWINFO[17] & ~11) | (v == 3 ? 11 : v + 1);      /* CD32: AGA and bit 3 (bootcfg.h) */
     if ((v = AutoTake(AUTO_P96,p)) >= 0)
         HWINFO[17] = (HWINFO[17] & ~0x100) | (v ? 0x100 : 0);
     GT_GetGadgetAttrs(ourGad[5],window,NULL,GTCY_Active,&u,TAG_DONE);
@@ -3726,7 +3774,7 @@ LONG  l;
     AutoResolve();
 }
 
-/* the settings in effect as a settings block (bootcfg.h, version 9): the settings block and profiles */
+/* the settings in effect as a settings block (bootcfg.h, version 10): the settings block and profiles */
 static BOOL BuildSettings(struct GlobalData *gd, ULONG *b)
 {
 static const char tag[] = "Boot settings (Early Startup Control)";
@@ -3737,9 +3785,9 @@ struct PickRec   *pr;
         return FALSE;
     pr = PickRecord(gd);                     /* the file pickers' search choices (read first) */
     memset(b,0,512);
-    b[0] = 0x414F5343;                     /* 'AOSC', version 9 (bootcfg.h CFG_VERSION) */
-    b[1] = 9;
-    b[2] = hwChip() + 1;
+    b[0] = 0x414F5343;                     /* 'AOSC', version 10 (bootcfg.h CFG_VERSION) */
+    b[1] = 10;
+    b[2] = hwChip() < 3 ? hwChip() + 1 : 3;
     l    = HWINFO[18];                     /* bootcfg.h: 0 all, 1 8 MB, 2 chip only, else the limit in bytes */
     b[3] = l == 0xFFFFFFFF ? 0 : l == 0 ? 2 : l == 0x00800000 ? 1 : l;
     b[4] = (HWINFO[17] >> 8) & 3;          /* bit 0 P96 off, bit 1 joystick layer on */
@@ -3756,7 +3804,8 @@ struct PickRec   *pr;
     b[14] = (((HWINFO[17] >> 20) & 7) << 4) | ((HWINFO[17] >> 24) & 0xF) | ((hwxValid() ? HWX[6] & 7 : 0) << 8)
           | ((HWINFO[17] >> 29) & 7) << 13     /* machine settings: floppy drives, CPU Options, chip RAM size, */
           | (HWINFO[14] == 2 ? 0x10000 : 0)    /* Display Updates (version 6), */
-          | (HWINFO[17] & 4 ? 0x20000 : 0);    /* Agnus NTSC (version 9) */
+          | (HWINFO[17] & 4 ? 0x20000 : 0)     /* Agnus NTSC (version 9), */
+          | (hwChip() == 3 ? 0x40000 : 0);     /* the chip set CD32 (version 10) */
     for (s2 = 0, i = 0; i < 15; i++)
         s2 += b[i];
     b[15] = ~s2;
@@ -4325,6 +4374,10 @@ STRPTR               state;
             else if ((class == IDCMP_GADGETUP || class == IDCMP_GADGETDOWN) && gad && GhostEvent(gd,gad,&icode))
             {
                 /* a ghosted entry: refused (GhostEvent) */
+            }
+            else if (class == IDCMP_GADGETDOWN && gad && gad->GadgetID == HW_CHIPSET_ID)
+            {
+                HwInfo(gd,icode);
             }
             else if (class == IDCMP_GADGETDOWN && gad && gad->GadgetID == CPU_CPU_ID)
             {

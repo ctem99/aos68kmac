@@ -87,7 +87,7 @@ Each entry states what holds now and why. How it works in detail: the code named
 
 1. Virtual chipset (boot/cart/): register writes are emulated at the D2 trap. Blits run at once in software,
    the copper list is interpreted per frame, and the renderer converts the bitplanes in chip RAM to the Mac
-   frame buffer. OCS, ECS and AGA are presented; the choice is made in Hardware Options, and AGA is the
+   frame buffer. OCS, ECS, AGA and CD32 (AGA with Akiko) are presented; the choice is made in Hardware Options, and AGA is the
    build default.
    - Chip RAM is ordinary Mac RAM and VRAM holds only the converted frame, so VRAM size does not limit the
      Amiga modes. The limits are CPU time per converted pixel and VRAM write bandwidth.

@@ -8,7 +8,9 @@
  *    write protection (TDX_PROTECT: the change interrupt, TD_PROTSTATUS, TDERR_WriteProt),
  *    TD_REMCHANGEINT; TD_EJECT (TD_CHANGESTATE, TDERR_DiskChanged), TDX_INSERT; TD_MOTOR, TD_SEEK;
  *  DF1: reads hello.txt through DOS, writes new.txt and reads it back.
- * "fdtest LATE": one line, for the boot after the ColdReboot. Built by "make fdtest", position
+ * "fdtest LATE": one line, for the boot after the ColdReboot.
+ * "fdtest WRITE": One:big written again and again (200 KB), without the requesters that ask for the volume (they stay up when the disk is
+ * back, and a program that waits there writes no more); after each whole file SYS:wrote is made. Built by "make fdtest", position
  * independent, one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -139,6 +141,24 @@ __asm__("	.section .text.entry\n"
 	"	addq.l	#8, %sp\n"
 	"	rts\n"
 	"	.text\n");
+static void write_on(u8 *buf)
+{
+	static const char big[] = "One:big", wrote[] = "SYS:wrote";
+	void *dos = (void *)EX(-552, 37, 0, 0, (u32)dosname);
+	u32 me = EX(-294, 0, 0, 0, 0), fh, i, ok, e, was = 0;                    /* FindTask(0) */
+	if (!dos || !me || !buf) return;
+	*(u32 *)(me + 184) = 0xFFFFFFFF;                            /* pr_WindowPtr: no requesters */
+	for (;;) {
+		fh = lvo(dos, -30, 0, (u32)big, 0, 0, 1006, 0);
+		for (ok = fh != 0, i = 0; ok && i < 50; i++) ok = lvo(dos, -48, 0, fh, 0, 0, (u32)buf, 4096) == 4096;
+		if (fh && !lvo(dos, -36, 0, fh, 0, 0, 0, 0)) ok = 0;
+		if (ok && (fh = lvo(dos, -30, 0, (u32)wrote, 0, 0, 1006, 0))) lvo(dos, -36, 0, fh, 0, 0, 0, 0);
+		e = ok ? 0 : lvo(dos, -132, 0, 0, 0, 0, 0, 0);          /* IoErr */
+		if (e != was) { say("[fdtest] One: error "); hx(e, 4); say("\n"); was = e; }
+		lvo(dos, -198, 0, 10, 0, 0, 0, 0);                      /* Delay: a moment with no file open, as between two files of a Copy */
+	}
+}
+
 int main_c(char *arg, u32 argl)
 {
 	u32 port, i, n, cc;
@@ -149,6 +169,7 @@ int main_c(char *arg, u32 argl)
 	void *dos;
 	sys = *(void **)4;
 	if (argl >= 4 && arg[0] == 'L') { say("[fdtest] later boot\n"); return 0; }
+	if (argl >= 5 && arg[0] == 'W') { write_on((u8 *)EX(-198, 4096, 0x10001, 0, 0)); return 0; }
 	say("[fdtest] start\n");
 	port = EX(-666, 0, 0, 0, 0);                                /* CreateMsgPort */
 	io = (u8 *)EX(-654, 56, 0, port, 0);                        /* CreateIORequest */

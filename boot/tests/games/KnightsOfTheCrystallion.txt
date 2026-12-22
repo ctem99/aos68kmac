@@ -32,7 +32,7 @@ wait 8
 mark play 60
 mouse 30 0 6
 wait 1
-moved point 0.05
+moved point 0.05 : area 000000 8 in 306 190 44 36      # the eye, black, over the sky; the clouds drift by themselves
 button left 200
 wait 2
 measure play 10

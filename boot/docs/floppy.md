@@ -46,6 +46,30 @@ A disk that was written to goes back to its file before it leaves the drive (EJE
 image), unless NOSAVE; the drive's filesystem is flushed first. From Workbench, icons selected
 together with the tool go into DF0:, DF1:, ...; started alone, the tool opens a file requester for
 DF0:.
+An empty file as the project of an icon empties the drive: the Eject icon of the volume Floppies (below).
+
+### A system's installer from its floppy or CD images
+
+The image tools take floppy and CD images as they are (`aosmac.py build --media`, `mkdisk.py --media`, the window's
+tab Floppies and CD; boot/media.py). What each image is comes from what is in it: no release is known
+by name. The drive gets the empty partitions Workbench and Work for the installer, and at its end the small
+partition Floppies; beside the drive's image file:
+
+- the first floppy image as the SCSI disk with ID 1 (on a BlueSCSI `HD10_512.hda`): in DF0: when the Mac starts
+  (Disks at startup);
+- a CD image as the SCSI CD-ROM with ID 3 (`CD3 <volume>.iso`): one of raw sectors (alone, by its .cue or .ccd)
+  written out in sectors of 2048 bytes, its data track alone; one of 2048-byte sectors is used where it is.
+
+Kickstart has no CD filesystem, so a CD starts from a floppy disk. It is made from the CD's own files when they have
+one: a drawer with a floppy disk's tree, whose S/Startup-Sequence goes on by the CD's volume name after a mount
+entry in DEVS:DOSDrivers that the drawer lacks (the entry made is the port's, L:MacFileSystem on the first CD-ROM
+drive, under the name the startup mounts); or a CD that is a system disk itself (S/Startup-Sequence, C/Mount,
+C/Assign in its root), which a small disk mounts and hands over to. A CD with neither is attached without one.
+
+The volume Floppies holds every floppy image (or the boot disk made from the CD), each with an icon whose double
+click puts it into DF0: (the tool Floppy beside them), and the icon Eject, which empties DF0:. When an installer
+asks for the next disk, its icon is double-clicked; before the restart at the end, Eject lets the Mac start from
+the hard drive. Without the SCSI disk with ID 1 the Mac starts from it anyway. Test media.
 
 ### Disks at startup
 

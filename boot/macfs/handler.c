@@ -434,7 +434,9 @@ static int lock_new(struct unit *u, struct mvol *mv, struct node *n, s32 access,
 	if (access == EXCLUSIVE_LOCK ? (n->shared || n->excl) : n->excl) return E_INUSE;
 	if (!(l = calloc(1, sizeof *l))) return E_NOMEM;
 	l->magic = LOCK_MAGIC;
-	l->fl.fl_Key = (LONG)n;
+	/* on a CD the object's first sector, as CD programs take it from the lock to read the file by CD_READXL (cdgsxl 1.48,
+	 * Zool 2's animation player); else, and for an empty file, a number that is the object's own */
+	l->fl.fl_Key = n->p2 ? (LONG)n->p1 : (LONG)n;
 	l->fl.fl_Access = access;
 	l->fl.fl_Task = u->port;
 	l->fl.fl_Volume = MKBADDR_(mv->dl);

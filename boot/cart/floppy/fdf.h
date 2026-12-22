@@ -47,6 +47,6 @@ int  fdf_search(const char *path, int sub, int (*test)(const char *name, int n, 
 int  fdf_stopped(void);                                  /* why the last search ended: FDF_* */
 const char *fdf_volume(const struct fdfile *f);          /* "DH0:" (the boot partition's name) or "Mac:" */
 int  fdf_load(int u, const struct fdfile *f, int wp);   /* adfsearch.c: an ADF file (901120 bytes) into drive u; 0 = done */
-const unsigned char *fdf_state(unsigned int n, unsigned int *loc);   /* adffile.c: a save state's slot file, at a tick (sav.c) */
+const unsigned char *fdf_state(const unsigned char *name, unsigned int *loc);   /* adffile.c: a file of the HFS root, at a tick (sav.c, cd32/akiko.c) */
 int  fdf_writeback(int u);                               /* drive u's modified disk back into its file */
 #endif

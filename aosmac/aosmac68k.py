@@ -40,7 +40,7 @@ import tkinter as tk
 import tkinter.font
 from tkinter import filedialog, messagebox, ttk
 import aosmac as A
-import blockcopy, formats, hostdrives, hosttool, kickstarts, layout, mkcd as CD, mkdisk as D, volumes
+import blockcopy, formats, hostdrives, hosttool, kickstarts, layout, media, mkcd as CD, mkdisk as D, volumes
 from hosttool import Refused
 
 NAME = 'aosmac68k'
@@ -49,7 +49,7 @@ TEXT = {
     'drive': 'Preinstalled Hard Drive', 'drive.what': 'Hard drive with partitions from volume images, for data and for the Mac, made on this computer',
     'cd': 'Installer CD', 'cd.what': 'ISO image with the installer and its Workbench partitions',
     # labels
-    'tab.volumes': 'Volumes', 'tab.partitions': 'Partitions', 'tab.compat': 'Compatibility', 'tab.kicks': 'Kickstarts', 'tab.target': 'Destination', 'tab.emulator': 'QEMU',
+    'tab.volumes': 'Volumes', 'tab.media': 'Floppies and CD', 'tab.partitions': 'Partitions', 'tab.compat': 'Compatibility', 'tab.kicks': 'Kickstarts', 'tab.target': 'Destination', 'tab.emulator': 'QEMU',
     'tab.copy': 'Copy', 'marked': '%s !',
     'model': 'Macintosh model:', 'volumes': 'Volume images', 'image': 'Image file',
     'kickstarts': 'DEVS:Kickstarts', 'kickstart': 'Kickstart:', 'p96': 'Picasso96:', 'archives': 'Additions, archives:',
@@ -67,7 +67,11 @@ TEXT = {
     # what a field takes, as long as it is empty
     'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'aros': 'AROS ROM', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports and Disk Image Files',
     'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
-    'takes.volumes': 'Accepted: volume images (FFS or OFS)', 'plan.own': "\nInstaller's own system: from %s",
+    'takes.volumes': 'Accepted: volume images (FFS or OFS)', 'media': 'Floppy and CD images', 'column.media.is': 'Contents',
+    'takes.media': 'Accepted: floppy images of 880 KB, raw or compressed, and one CD image (2048-byte or raw sectors, alone or by its .cue or .ccd). '
+                   'The first floppy image is in DF0: when the Mac starts; all lie on the partition Floppies, from which they are changed. A CD gets a boot floppy disk where its files have one',
+    'media.drive': 'Not accepted: Floppy and CD images on a hard drive (the files that start them are made beside an image file)',
+    'media.packed': 'Not accepted: Floppy and CD images with a compressed image file (the hard drive that they start with is not compressed)', 'plan.own': "\nInstaller's own system: from %s",
     'takes.kickstarts': 'Accepted: Kickstart images, .RTB files, rom.key, drawers and LhA archives of them', 'takes.image': 'disk image, raw or compressed (.gz, .zip, .xz)',
     'p96.is': 'Picasso96 2.0, %d files',
     # the partitions, in the installer's words (boot/amiga/installer.c)
@@ -93,14 +97,14 @@ TEXT = {
     'notcopied': 'Not copied: %s', 'notread': 'Not read: %s',
     'building': 'Being built: %s', 'ending': 'Being ended: %s', 'written': 'Written: %s (%d MB)', 'ended': 'Not written: %s (build ended)', 'failed': 'Not written: %s (exit %d)',
     'nostart': 'Not started: %s (%s)', 'started': 'Started: QEMU, by the command above. The command is in the script %s.', 'notrunning': 'Not running: QEMU (exit %d: %s)',
-    'nomessage': 'no message', 'notmb': 'Not accepted: "%s" (hard drive size, a whole number of MB)', 'notkept': 'Not saved: %s (%s)', 'notshown': 'Not opened: %s (%s)',
+    'nomessage': 'no message', 'notbuilt': 'not made yet: Build', 'notmb': 'Not accepted: "%s" (hard drive size, a whole number of MB)', 'notkept': 'Not saved: %s (%s)', 'notshown': 'Not opened: %s (%s)',
     'ask.replace': '%s\n\nThe file exists. It is to be replaced when the new image is complete.', 'ask.script': '%s\n\nThe file exists. It is to be replaced by the script that starts this image.',
     'ask.end': 'The image is not complete. No image is written when the build is ended.', 'ask.enddrive': '%s\n\nThe hard drive is not complete. It is left incomplete when the operation is ended.',
     'about.text': 'Preinstalled hard drives and installer CDs of AmigaOS for 68k Macintosh computers',
 }
 FORMATS = {'.hda': '.hda (raw)', '.img': '.img (raw)', '.img.gz': '.img.gz (gzip)', '.img.zip': '.img.zip (zip)', '.img.xz': '.img.xz (xz)'}
 GOOD, BAD, NOTE, HINT = '#2e8b57', '#d0342c', '#b36b00', '#808080'
-WIDTH = 790                                        # of the window at first, in points
+WIDTH = 800                                        # of the window at first, in points
 STOP_S = 20                                        # a tool that has not ended so long after SIGTERM is killed
 
 
@@ -136,7 +140,7 @@ MADE_OF = ('kickstart', 'p96', 'archives', 'volumes', 'kicks')        # what the
 # the kinds of image and what a build of each is held back without
 PAGES = {'drive': (), 'cd': ('kickstart', 'p96', 'archives', 'volumes')}
 # the tabs in the order of the work: the kinds of image that each has a meaning for, and its fields
-TABS = {'volumes': (('drive', 'cd'), ('kickstart',)), 'partitions': (('drive',), ()), 'compat': (('drive', 'cd'), ('p96', 'archives')), 'kicks': (('drive', 'cd'), ()),
+TABS = {'volumes': (('drive', 'cd'), ('kickstart',)), 'media': (('drive',), ()), 'partitions': (('drive',), ()), 'compat': (('drive', 'cd'), ('p96', 'archives')), 'kicks': (('drive', 'cd'), ()),
         'target': (('drive', 'cd'), ()), 'emulator': (('drive', 'cd'), EMULATOR), 'copy': (('drive', 'cd'), ())}
 READ = [k for _, keys in TABS.values() for k in keys if k not in EMULATOR]        # the fields that a build reads
 
@@ -231,6 +235,49 @@ class Kicks(Slot):
         if turn != self.turn: return
         self.items = got if ok else []
         self.put('ok' if ok else 'bad', '' if ok else got)
+
+
+class Disks(Slot):
+    """the floppy and CD images for the installer of a system, a list in the user's order: read together (media.Media), as one CD is taken and the first
+    floppy image goes into DF0:; taken: the Media, which the partitions get"""
+
+    def __init__(self, win, paths):
+        self.paths, self.taken = list(paths), media.Media()
+        super().__init__(win, 'media', TEXT['media'], None)
+
+    def value(self): return list(self.paths)
+
+    def read(self):
+        self.timer = None
+        paths = self.value()
+        if paths: self.win.work(self.turn, self, lambda: media.Media(paths))
+
+    def answer(self, turn, ok, got):
+        if turn != self.turn: return
+        self.taken = got if ok else media.Media()
+        self.put('ok' if ok else 'bad', '' if ok else got)
+
+    def put(self, state, text):
+        if state == 'empty': self.taken = media.Media()
+        if state != 'reading': self.win.sizes.media_set(self.taken)
+        super().put(state, text)
+
+    def add(self, paths):
+        new = [p for p in paths or () if p not in self.paths]
+        if new:
+            self.win.saved['last'] = new[-1]
+            self.paths += new
+            self.changed()
+
+    def remove(self, paths):
+        self.paths = [p for p in self.paths if p not in paths]
+        self.changed()
+
+    def move(self, path, by):
+        at = self.paths.index(path)
+        if 0 <= at + by < len(self.paths):
+            self.paths.insert(at + by, self.paths.pop(at))
+            self.changed()
 
 
 class Volumes(Slot):
@@ -388,6 +435,12 @@ class Partitions:
         """the volume images in the list and those of the partitions, each once"""
         return list(dict.fromkeys(self.win.volumes.paths() + [p.path for p in self.plan.parts if p.volume and p.path]))
 
+    def media_set(self, taken):
+        """other floppy and CD images: the partition Floppies, and in the proposal the empty partition Workbench for their installer"""
+        if taken is self.plan.media: return
+        self.plan.media = taken
+        self.read()
+
     def answer(self, turn, ok, got):
         if turn != self.turn: return
         self.busy = False
@@ -539,6 +592,8 @@ class Partitions:
         files = {id(p): l.files for p, l in zip(plan.parts, plan.lay())}
         blocks = [(TEXT['bar.mac'], plan.first, None, '#b8b8b8', None)]
         blocks += [(TEXT['bar.part'] % (plan.parts.index(p) + 1, p.name), p.mb, files[id(p)], '#ffffff', p) for p in plan.order()]
+        f = plan.floppies()
+        if f: blocks.append((TEXT['bar.part'] % (len(plan.parts) + 1, f.name), f.mb, f.mb, '#ffffff', None))
         free = plan.left()
         if free > 0: blocks.append((TEXT['bar.free'], free, None, '#e4e4e4', None))
         if plan.drive > layout.LIMIT_MB: blocks.append((TEXT['bar.lost'], plan.drive - layout.LIMIT_MB, None, '#8c8c8c', None))
@@ -1099,6 +1154,7 @@ class Window:
             p = s['paths'].get(k)
             self.slots[k] = Slot(self, k, label(title('drive')), check, p if p is not None else first if first and os.path.exists(first) else '')
         self.kicks = Kicks(self, s.get('kicks', []))
+        self.disks = Disks(self, [p for p in s.get('media') or [] if isinstance(p, str)])
         self.volumes = Volumes(self, [i for i in s.get('volumes') or [] if isinstance(i, list) and len(i) == 2 and all(isinstance(x, str) for x in i)])
         ids = s.get('ids', {})
         self.scsi_id = {'drive': tk.IntVar(root, ids.get('drive', A.BOOT_ID)), 'cd': tk.IntVar(root, ids.get('cd', CD.CD_ID))}
@@ -1115,7 +1171,7 @@ class Window:
         for k, v in self.scsi_id.items(): v.trace_add('write', lambda *_, k=k: self.name_id(k))
         self.ending.trace_add('write', lambda *_: self.name_ending())
         threading.Thread(target=self.worker, daemon=True).start()
-        for slot in [*self.slots.values(), self.volumes, self.kicks]: slot.changed()
+        for slot in [*self.slots.values(), self.volumes, self.kicks, self.disks]: slot.changed()
         self.show_page()
         self.poll()
 
@@ -1135,7 +1191,7 @@ class Window:
     def save(self):
         try: mb = int(self.disk_mb.get())
         except ValueError: mb = A.DISK_MB
-        d = dict(page=self.page.get(), tab=self.tab.get(), paths={k: s.value() for k, s in self.slots.items()}, kicks=self.kicks.paths, volumes=self.volumes.images, model=self.model,
+        d = dict(page=self.page.get(), tab=self.tab.get(), paths={k: s.value() for k, s in self.slots.items()}, kicks=self.kicks.paths, media=self.disks.paths, volumes=self.volumes.images, model=self.model,
                  ids={k: v.get() for k, v in self.scsi_id.items()}, disk_mb=mb, partitions=self.sizes.saved(), copy=self.copy.saved(), to={k: v.get() for k, v in self.to.items()}, name={k: v.get() for k, v in self.name.items()})
         p = settings_file()
         try:
@@ -1456,6 +1512,45 @@ class Window:
         f.table, f.name, f.gadget = t, name, gadget       # for test gui
         self.volume_list, self.volume_name = f, n
 
+    def draw_media(self, f):
+        """the list of the floppy and CD images: what is read from each, their order"""
+        d, f = self.disks, self.group(f, TEXT['media'], True)
+        f.columnconfigure(0, weight=1)
+        f.columnconfigure(1, weight=0)
+        f.rowconfigure(0, weight=1)
+        t = ttk.Treeview(f, columns=('what',), height=8, selectmode='extended')
+        for c, h, w in (('#0', TEXT['column.file'], 260), ('what', TEXT['column.media.is'], 320)):
+            t.heading(c, text=h, anchor='w')
+            t.column(c, width=w, stretch=c == 'what')
+        self.listed(t).grid(row=0, column=0, sticky='nsew')
+        self.at['media'] = 'media', lambda: t
+        g = ttk.Frame(f)
+        g.grid(row=0, column=1, sticky='n', padx=(6, 0))
+        one = lambda: t.selection()[0] if len(t.selection()) == 1 else None
+        calls = {'files': lambda: d.add(self.ask.files(TEXT['media'], self.folder_of(''))), 'remove': lambda: d.remove(t.selection()),
+                 'up': lambda: d.move(one(), -1), 'down': lambda: d.move(one(), 1)}
+        gadget = {k: ttk.Button(g, text=TEXT[k], width=8, command=c) for k, c in calls.items()}
+        for b in gadget.values(): b.pack()
+        text = self.text(f, 95)
+        text.grid(row=1, column=0, columnspan=2, sticky='w', pady=(4, 0))
+
+        def picked(_=None):
+            p = one()
+            for k, on in (('remove', t.selection()), ('up', p and p != d.paths[0]), ('down', p and p != d.paths[-1])): gadget[k].configure(state='normal' if on else 'disabled')
+
+        def show():
+            chosen, by = [p for p in t.selection() if p in d.paths], {x: str(m) for x, m in zip(d.taken.paths, d.taken.all)}
+            t.delete(*t.get_children())
+            for p in d.paths: t.insert('', 'end', iid=p, text=os.path.basename(p), values=(by.get(p, TEXT['reading'] if d.state == 'reading' else ''),))
+            t.selection_set(chosen)
+            notes = d.taken.notes() if d.state == 'ok' else []
+            text.configure(text=d.text if d.state == 'bad' else '\n'.join(n.removeprefix('Note: ') for n in notes) or TEXT['takes.media'], foreground=BAD if d.state == 'bad' else NOTE if notes else HINT)
+            picked()
+        t.bind('<<TreeviewSelect>>', picked)
+        d.shown.append(show)
+        f.table, f.gadget = t, gadget              # for test gui
+        self.media_list = f
+
     def draw_kicks(self, f):
         f = self.group(f, TEXT['kickstarts'], True)
         f.columnconfigure(0, weight=1)
@@ -1584,7 +1679,7 @@ class Window:
 
     def reads(self):
         """the files that a build of the page reads"""
-        return [self.slots[k].value() for k in READ if self.slots[k].value()] + self.volumes.paths() + self.kicks.value()
+        return [self.slots[k].value() for k in READ if self.slots[k].value()] + self.volumes.paths() + self.kicks.value() + (self.disks.value() if self.page.get() == 'drive' else [])
 
     def dest_set(self):
         """Image File or Hard Drive: the partitions follow the size of the one chosen"""
@@ -1605,7 +1700,7 @@ class Window:
             disk = self.drives.chosen()
         self.sizes.fix(disk.size >> 20 if disk else None)
         if not self.child: self.gadgets()
-        lists, sizes, on = {'volumes': self.volumes, 'kicks': self.kicks}, self.sizes, kind == 'drive'
+        lists, sizes, on = {'volumes': self.volumes, 'kicks': self.kicks, **({'media': self.disks} if kind == 'drive' else {})}, self.sizes, kind == 'drive'
         state = {**{k: self.slots[k].state for k in READ}, **{k: s.state for k, s in lists.items()}}
         bad, missing = [k for k, s in state.items() if s == 'bad'], [k for k in PAGES[kind] if state[k] == 'empty']
         if not self.on_drive(): missing += [(n, kind) for n, v in (('drawer', self.to[kind]), ('name', self.name[kind])) if not v.get().strip()]
@@ -1621,8 +1716,11 @@ class Window:
         to, name, read = self.to[kind].get().strip(), self.name[kind].get().strip(), self.reads()
         items, systems, version = self.kicks.items if self.kicks.value() else [], list(self.volumes.systems), self.kickstart_version()
         need, mb = (D.needs(self.sizes.plan), self.sizes.plan.drive) if kind == 'drive' else (0, 0)
+        given = on and bool(self.disks.taken)
 
         def plan():
+            if given and disk: return 'media', TEXT['media.drive']
+            if given and formats.packed(name): return 'media', TEXT['media.packed']
             if disk: return None, mb, hosttool.room(os.path.join(tempfile.gettempdir(), 'x'), need), disk
             if not os.path.isdir(to): raise Refused(TEXT['nodrawer'] % to)
             if os.path.basename(name) != name: raise Refused(TEXT['notaname'] % name)
@@ -1701,6 +1799,7 @@ class Window:
         self.save()
         command = self.command(out)
         self.built = self.page.get(), out, mb, disk, what
+        self.built_media = self.sizes.plan.media
         self.launch(command, self)
         self.drives.forget()                       # the identifier is to be typed again each time
         if self.building(): self.summary.configure(text=TEXT['building'] % what, foreground='')
@@ -1768,7 +1867,7 @@ class Window:
         elif status == 0:
             mb = -(-os.path.getsize(out) >> 20)
             lines = [TEXT['written'] % (out, mb)]
-            lines += CD.use(out, mb) if kind == 'cd' else A.use(out) if not self.sizes.plan.bare else []
+            lines += CD.use(out, mb) if kind == 'cd' else A.use(out) + media.use(self.built_media, media.placed(self.built_media, out), out) if not self.sizes.plan.bare else []
             self.outcome('\n'.join(lines), GOOD)
             self.copy.offer(out)
         elif stopped and not (disk and self.out.begun()): self.outcome(TEXT['ended'] % what, NOTE)
@@ -1792,11 +1891,14 @@ class Window:
             try: mb = int(self.disk_mb.get())
             except ValueError: raise Refused(TEXT['notmb'] % self.disk_mb.get())
             rom, qemu, script = self.slots['macrom'].value(), self.slots['qemu'].value(), A.script_name(p)
-            text = A.script_text(A.qemu_args(self.model, rom, A.disk_name(p) if cd else p, p if cd else None, qemu))
+            beside = media.placed(self.disks.taken, p) if not cd else media.Placed()      # the files that start the floppy and CD images
+            for x in (beside.floppy, beside.cd):
+                if x and not os.path.isfile(x): raise Refused(TEXT['nostart'] % (x, TEXT['notbuilt']))
+            text = A.script_text(A.qemu_args(self.model, rom, A.disk_name(p) if cd else p, p if cd else beside.cd, qemu, beside.floppy))
             if os.path.exists(script):
                 with open(script, encoding='utf-8', errors='replace', newline='') as f: same = f.read() == text
                 if not same and not self.ask.confirm(self.root, TEXT['start'], TEXT['ask.script'] % script, TEXT['replace']): return
-            args, script, notes = A.qemu_files(rom, None if cd else p, p if cd else None, mb, qemu, model=self.model)
+            args, script, notes = A.qemu_files(rom, None if cd else p, p if cd else beside.cd, mb, qemu, model=self.model, floppy=beside.floppy)
             self.emulator = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
         except (Refused, OSError) as e:
             return self.outcome(str(e) if isinstance(e, Refused) else TEXT['nostart'] % (self.slots['qemu'].value(), e.strerror), BAD)

@@ -22,8 +22,8 @@ RAM (memory.md "Kickstart pages given to fast RAM").
 Kickstart's register writes rewritten at load time (cart/vecs.c vecs_early, before exec goes on; found again
 rewritten at a ColdReboot, the checksum refitted): its ICR reads to read-clear stubs, DISABLE and ENABLE to the stubs
 intena_off and intena_on (cart.S), and its writes to plain custom registers, the ones custom_write only stores
-(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 213 sites, all of graphics.library (blitter,
-line drawing, display setup, the vertical blank server; POTGO and BEAMCON0 have side effects, their sites in
+(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 211 sites, all of graphics.library (blitter,
+line drawing, display setup, the vertical blank server; POTGO, BEAMCON0 and VPOSW have side effects, their sites in
 potgo.resource, syscheck and graphics are Line-A sites), none in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
 becomes the displacement - $1000). The sites are made by tests/kssites.py at image time from the ROM the image is made
 with ("ROM data" below); the hook
@@ -301,8 +301,7 @@ table", at address 0 as on a 68000.
   through no line; it writes that frame's collisions to CLXDAT again and draws the status overlay. The frame is the
   same when the renderer is on the M bits, the copper list was reused (the same kept list as the last drawn frame's),
   no full redraw is due (display setup, CLUT, the colours shown, the background), the sprite registers (pointers,
-  POS, CTL, DATA, DATB and the CPU's arming), CLXCON, CLXCON2 and DMACON are as then, no blit ran since (dirty
-  ranges), no c2p copy is newer than the one drawn, an interlaced frame shows the same field, and no chip RAM page the
+  POS, CTL, DATA, DATB and the CPU's arming), CLXCON, CLXCON2 and DMACON are as then, no c2p copy is newer than the one drawn, an interlaced frame shows the same field, and no chip RAM page the
   frame reads was written since: the pages of its plane rows (the renderer's page list of the line layout, taken as
   a frame that is not redrawn takes them) and the pages the sprite DMA read in the last drawn frame (up to 16; the
   M-bit collector's user MBU_SPR, below 2 MB of chip RAM also the mirrors). A page found written that the frame does
@@ -336,8 +335,8 @@ table", at address 0 as on a 68000.
   analysis/possibilities.md CN4). The suite's tests sprites and shres read CLXDAT with CLXCON 0 (kept lines) and
   with planes enabled (gone through).
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
-  that is not a full redraw when a blit wrote its rows (dr_lo/dr_hi), its sprites changed, or one of its plane rows
-  lies in a chip RAM page written since the last frame and that row's 32-bit signature changed. Each page is looked
+  that is not a full redraw when its sprites changed, or one of its plane rows
+  lies in a chip RAM page written since the last frame, by the program or a blit, and that row's 32-bit signature changed. Each page is looked
   at once a frame (mb_take, the renderer's user; below 2 MB of chip RAM also its mirrors, which have descriptors of their own);
   a plane's rows are looked up only where they reach another page. The pages a line layout shows are listed, so
   that a frame with the same layout reads only their descriptors and does no work per
@@ -354,7 +353,7 @@ table", at address 0 as on a 68000.
   layout makes every signature unknown: a written page then draws its lines once. A full redraw takes no
   signatures and looks at no line's pages; it clears the M bits of the old layout's listed pages. The rolling band
   (every 64th line each frame) is used instead when the start's M bit check failed, without that memory, or while
-  the diagnostic cell D_RND_BAND is not 0 (HWProbe SPEED measures both); D_RND_MPAGES and D_RND_MLINES count the
+  bit 0 of the diagnostic cell D_RND_BAND is set (HWProbe SPEED measures both); then the lines in the ranges the blits wrote (chip.c dr_lo/dr_hi, 32 of them) are drawn as well, and with bit 5 with M bits too (A/B); D_RND_MPAGES and D_RND_MLINES count the
   written pages found and the lines drawn for a changed signature. A CPU write into a bitplane shows at the next
   frame instead of within 64. At every start,
   after the MMU is on, mbit_check clears M on the page at $BFF000, reads it, writes the value back and reads the
@@ -374,6 +373,16 @@ table", at address 0 as on a 68000.
   redraw; the Mac.card display base (SetPanning) is not used, since a line spans no whole number of rows (256
   lines on 480). D_RND_SCROLL and D_RND_SCRROWS count the reused renders and the moved rows; bit 1 of D_RND_BAND
   turns the reuse off (HWProbe SPEED measures both).
+- A new buffer (cart/vecs.c line_f): a frame that differs from the last drawn one only in the plane pointers and BPLCON1,
+  and of which no row can be moved, comes from a program that draws one bitmap while it shows another. Each line's row
+  signatures are taken from the new bitmap, and a line with the signatures, the key and the place in the fetch of the line
+  shown there is not drawn. The M bits of the bitmap's pages are cleared before its bytes are read, so that the next frame
+  with the same pointers draws what was written since; before, it found every page written and drew the whole screen a second time.
+  Where a new buffer comes with every frame its pages are not looked at, and where less than an eighth of the lines stay as well, the
+  next 60 new buffers are drawn without signatures. Bit 4 of D_RND_BAND draws a new buffer whole (the A/B); make RNDCHECK=1 builds a
+  renderer that draws every 8th frame that left rows as they were whole again and counts the frames with unlike rows. Check: test windows ("new buffer").
+- Row signatures (cart/vecs.c row_sig): 32 bits of two running values, one that rotates by 5 and combines by EOR, and the sum of its
+  states. The first alone takes 8 pixels moved by 27 for the same row.
 - Rows of a line (cart/vecs.c vecs_render, the row mapping): a non-interlaced frame's lines are as high as the
   normal display's lines, which fill the Mac screen's height (PAL lines $2C-$12B, 256 on 480 rows; NTSC $2C-$F3, 200;
   HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); lines with bitplanes outside that
@@ -429,7 +438,12 @@ table", at address 0 as on a 68000.
   program put its own handler there, that handler is entered as the
   CPU enters an autovector (format 0 frame, vector offset $60 + 4n, the SR of the interrupted code
   stacked, the level's IPL; EXTER at IPL 5 so the VIA1 tick can nest, except a program's own level 6
-  handler on VBR 0, entered at IPL 6 as on an Amiga: the stack note below).
+  handler on VBR 0, entered at IPL 6 as on an Amiga: the stack note below). A handler entered through IntVects
+  returns to cart.S .Lexit: an interrupt it raised itself by writing INTREQ (chip.c irq_soft: a bit INTREQR showed
+  clear), enabled and above the interrupted code's IPL, is dispatched then, as the CPU takes it at the RTE, and only
+  then follows exec's ExitIntr. graphics' blitter interrupt raises the end of a blit queue's node so; dispatched at the
+  next tick instead, it came after the task's WaitBlit had returned and the node's memory was given back (a jump through
+  old memory). An interrupt raised in a program's own handler (its RTE is its own) waits for the next tick.
 - Writes into vbr_tab (a program that reads VBR with MOVEC and writes, for example, $6C(VBR)): the page is
   write protected; each long written goes into the same slot of the Amiga table and vbr_tab keeps its
   value. Writing back a value read from vbr_tab restores the handler the Amiga table had at start.
@@ -438,6 +452,11 @@ table", at address 0 as on a 68000.
   hold the cartridge's values get the previous Amiga table's handlers. This needs the new table to send
   level 6 to the cartridge (a copy of the table found does); a new table with its own handler at $78
   cannot be caught (MOVEC is not trapped).
+- A handler that calls the one before it: a program that read an error vector from vbr_tab holds the address of exc_hook.
+  68040.library passes a Line-F word that it does not emulate on to it (a program that looks for a 68080 runs one behind a
+  tc_TrapCode of its own); taken for a new exception, it went back to 68040.library, without end (Kobo Deluxe). So from the
+  adoption, or the program's write into the slot, on the CPU enters exc_hook2, and an entry at exc_hook goes to the handler
+  that the Amiga table had until then (vbr.c chained, vbr_chain; one such program a slot). Check: test cpu.
 - VBR 0 (a program running on the table at address 0 itself, as WHDLoad's installed program does with
   NoVBRMove): page 0 is write protected and the cartridge's slots there (access fault, trace, the Mac
   interrupt levels) keep its handlers, so the CPU reaches the cartridge on that table too. A long a
@@ -692,6 +711,55 @@ Line-A forms above), so a call of the routine lands in the extension instead of 
 - HWProbe SPEED (bench/hwprobe/speed.c rnd_c2p) measures it on the lores 256-colour screen with a merge c2p of its
   own, and checks that the Mac screen shows the shortcut's pictures (docs/diagnostics.md "Speed set").
 
+### Chip set CD32
+
+The fourth choice beside OCS, ECS and AGA (Hardware Options, a program record's Chip Set): AGA's chips and Akiko at
+$B80000-$B8003F, for every program, under AmigaOS and after a takeover. With another chip set the page reads as one
+with nothing behind it, at no cost: the module is not loaded, and acc_fault has no instruction for it (while the chip set is
+presented, one of its instructions is a branch to Akiko's test: cart.S ak_hook, cd32/akiko.c ak_on). Speed set of 2026-12-22, the
+branch against the state before Akiko, chip set AGA: trapped writes and reads and the tick between 0.8 % faster and 0.1 % slower.
+
+- Module cd32/akiko.c (out/akiko.mod, index BMOD_AKIKO of the boot disk's module table; cart/bootmenu/bm_stub.c
+  ak_load), loaded by the drives module's start when the chip set of the boot is CD32, or at the start of a program whose
+  record names it (cart/vbr.c rs_ak), and kept from then on. Not loaded (an older boot disk): the console says so and
+  the chip set is AGA. The cartridge calls it through struct ak_ops (cd32/akiko.h): an access, the end of a traced
+  instruction, the chip set coming or going (chip_live), the VIA1 tick, its state for the save states (sav.c, entry $40).
+- An access. The page is invalid while the chip set is presented (chip.c pte_ak). MOVE.B/W/L between an Akiko register
+  and a register, an immediate or RAM is carried out in the fault handler, with up to 32 MOVEs behind it that touch Akiko too:
+  a conversion of 8 longs in and 8 out is one fault. Any other instruction runs once, traced, on the scratch page with
+  the registers' values; what it wrote is replayed. A write that a real 68040 left in the fault frame's write-backs is
+  taken from there (not yet run on a real one).
+- Registers: WinUAE's model (akiko.cpp), checked against Minimig's (rtl/akiko.v, akiko_nvram.v): identification
+  $C0CACAFE, INTREQ/INTENA, the subcode, command and reply rings with their compare registers, PBX and the sector slots, CONFIG,
+  the byte-wide command port, the I2C lines, chunky to planar. One difference from WinUAE: an I2C START in the middle of a
+  transfer (random read) begins with the device's address again, as a 24C08 does.
+- Time is VIA timer 2's: every access and every tick does the scan line steps since the last one, so a program that
+  polls with interrupts off sees the controller work.
+- Interrupt: PORTS (INT2) from the tick while INTREQ & INTENA is not 0.
+- The disc: the first CD-ROM drive, read with READ(10) straight on the 53C96 when no task has the bus (cart/scsi.c scsi_tick), one
+  sector ahead of the program. TEST UNIT READY, READ CAPACITY and READ TOC at the program's first access to a CD register,
+  then once a second while it uses them and reads nothing. A sector gets its sync, header and data; the EDC and ECC bytes are 0.
+  Audio commands go to the drive (PLAY AUDIO MSF, PAUSE/RESUME, STOP PLAY); the position, the subcode and the end of the
+  play are counted here, so that a drive without audio plays silence. The seek of a real drive holds the
+  machine while the command runs (not measured).
+- NVRAM: 1 KB, the file "CD32 NVRAM" on the Mac's boot disk (mkimage.py; a block with 'AKNV', then the bytes), read
+  at the first ticks and written a quarter of a second after the last change. Without a file it can use (a boot disk
+  made before it, the file deleted, in more than one piece or not one of mkimage.py's; a boot disk that cannot be written, such as
+  a CD) a program finds an empty NVRAM, saves into it and reads it back until the restart, and nothing is written to the disk.
+  The user sees it in Hardware Options: with CD32 chosen, the line under Display Mode reads "(CD32 saved games are lost at a
+  restart: no file "CD32 NVRAM" on the boot disk)" (bootmenu.c NvramFile, the same conditions; a disk that cannot be
+  written is found at the first save only); a development build's console says it too. A new boot disk has the file; the
+  old one's saved games are kept by copying its file "CD32 NVRAM" over the new one's in Mac OS.
+- A program with interrupts masked (IPL 6-7) gets no tick, which counts the CIAs. After an access to Akiko at IPL 6-7 the CIA
+  pages' reads trap as on VBR 0 until the next tick (chip.c custom_rmode), so its timers run (Last Ninja 3 waits on CIA-B
+  timer A between its polls).
+- Vectors: the CD32's VBR is 0. When a program at IPL 6-7 uses Akiko and has written $6C in page 0 while the system's table is
+  elsewhere (68040.library's), page 0 becomes its table as under WHDLoad (vbr.c vbr_virtual), until $6C holds the ROM's again.
+- `make AKLOG=<n> O=out/aklog`: the first n accesses to the CD registers on the console (PC, R or W with the
+  size, offset, value). Every build but the release one logs the controller's commands ("[akiko] command", each byte as two
+  nibbles).
+- Test akiko (bench/akitest).
+
 ### Interrupt stack
 
 The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACK and ISTACKM) is checked in every build:
@@ -729,7 +797,7 @@ The handlers on istack (cart/vecs.c install_diag and vecs_init, cart/chip.c; vec
 | Level 5, 29: sound chip | l5_handler | 5; 7 from its first instruction | none (ISTACK, a register) | levels 6-7 before the first instruction |
 | Levels 2-3, 26-27 (Mac boot): Mac devices | macirq_hook | 2 or 3 | none (ISTACK) | yes |
 | Line-A, 10 | aline_hook (an A-line word that is no site: exc_hook below, at the IPL it came with) | unchanged; 7 from its first instruction | al_sp | an interrupt before the first instruction (whose Amiga handler may run sites itself: their entries end before the outer one starts) |
-| Exceptions 3, 5-8, 10 (from aline_hook), 11, 14, 24 (spurious), 31 (level 7) | exc_hook | unchanged | none (ISTACK) | yes |
+| Exceptions 3, 5-8, 10 (from aline_hook), 11, 14, 24 (spurious), 31 (level 7) | exc_hook, exc_hook2 | unchanged | none (ISTACK) | yes |
 | Illegal instruction, 4 | movec_hook | unchanged | none (ISTACK) | yes |
 
 The other slots of vbr_tab lead to the Amiga table (cart.S vbr_stubs) without touching istack.
@@ -958,9 +1026,7 @@ its exceptions as on any 68040 (cart/m68k.c).
 - Vectors at address 0: a 68000 program writes its handlers there. When a program has moved VBR
   (SetPatch or 68040.library on Workbench 3.1: the cartridge then uses that table as the Amiga
   table), an exception whose slot at address 0 a program wrote since goes to that handler. Last
-  Ninja 3 (CD32) sets $20 and enters supervisor mode with MOVE #$2700,SR in user mode; it then
-  drives the CD32's Akiko NVRAM (I2C at $B80030), which the Mac does not have. That is planned as part of a
-  CD32 Kickstart profile (cd-hfs.md "CD32 programs").
+  Ninja 3 (CD32) sets $20 and enters supervisor mode with MOVE #$2700,SR in user mode ("Chip set CD32").
 
 ### CPU Options
 

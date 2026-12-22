@@ -20,10 +20,10 @@ SCRIPT = 'aosmac/aosmac.py'
 # the project's modules the tool imports, directly or through the install scripts aosmac.py loads by path
 MODULES = ['aosmac/lzh.py', 'aosmac/formats.py', 'boot/amivol.py', 'boot/hosttool.py', 'boot/kickstarts.py', 'boot/layout.py', 'boot/volumes.py', 'boot/mkimage.py',
            'boot/hfswrite.py', 'boot/fontgen.py', 'boot/tests/kssites.py', 'boot/tests/m68kdis.py', 'boot/amiga/install.py', 'boot/cdfs/install.py',
-           'boot/p96/install.py']
-# the files they read: mkimage.py the report codes (report.h), kssites.py the names romdev.c hides, aosmac.py the
+           'boot/p96/install.py', 'boot/media.py']
+# the files they read: mkimage.py the report codes (report.h), kssites.py the names of the modules switched off (kshidden.h), aosmac.py the
 # AROS ROM without --kickstart (with its licence, LICENSE and NOTICE.md, and the acknowledgements NOTICE.md names)
-FILES = ['boot/report.h', 'boot/cart/devices/romdev.c'] + ['boot/rom/aros/' + n for n in
+FILES = ['boot/report.h', 'boot/cart/kshidden.h'] + ['boot/rom/aros/' + n for n in
          ('aros-rom.bin', 'aros-ext.bin', 'LICENSE', 'NOTICE.md', 'ACKNOWLEDGEMENTS')]
 LOCAL = sorted(set(os.path.splitext(os.path.basename(m))[0] for m in MODULES))
 
@@ -51,6 +51,8 @@ hidden = set()
 for m in [SCRIPT] + MODULES: hidden |= imports(os.path.join(ROOT, m))
 hidden = sorted(h for h in hidden if h.split('.')[0] not in LOCAL)
 datas = [(os.path.join(ROOT, f), os.path.dirname(f)) for f in MODULES + FILES]
+from PyInstaller.utils.hooks import collect_data_files
+datas += collect_data_files('amitools.fs.block', includes=['bootcode/*'])     # the boot block of a floppy disk that media.py makes (amivol.floppy)
 for top, dirs, files in os.walk(opt.parts):
     dirs.sort()
     for f in sorted(files):

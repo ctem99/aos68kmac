@@ -48,7 +48,7 @@ A file of Devs/Kickstarts, chosen in the Early Startup Control, is started in pl
 (docs/bootmenu.md "Kickstart files").
 
 Further targets (hwprobe, installer, shutdown, floppy, macmidi, cd32, cd, the bench programs) and the
-build variables (O=, S2FLAGS=, DRIVER=, KEYLOG=, AKIKO=, HTFLAGS=) are named in the topic file of their
+build variables (O=, S2FLAGS=, DRIVER=, KEYLOG=, AKLOG=, HTFLAGS=) are named in the topic file of their
 area and in the Makefile.
 
 A changed header, compile flag, build variable or compiler rebuilds the outputs that use it, and no others. Each
@@ -94,7 +94,7 @@ The output of a release build is scanned for the words of the trace scan; a hit 
 | docs/bootmenu.md | Early Startup Control, menu module and call table, capability table, ghosting, Automatic, settings block, Paula levels, profiles, program records (ENVARC:Records, LoadRecords) | cart/bootmenu/, autocfg.h, bootcfg.h, caps.h, a new setting or page, sound output |
 | docs/p96.md | Picasso96 Memory, board memory, DAFB video base | p96/, RTG display |
 | docs/devices.md | ADB keyboard and mouse, SCSI block transfers of macscsi.device, diskimage.device | cart/adb.c, cart/scsi.c transfers, disk image files |
-| docs/cd-hfs.md | CD-ROM units, CD32 programs (cd.device, disc changer, Akiko trace), Mac volumes, the filesystem handler (HFS read/write, HFS+, ISO 9660), the BlueSCSI's shared folder as a volume | cart/scsi.c units, macfs/, cdfs/, cd32/, toolboxfs/ |
+| docs/cd-hfs.md | CD-ROM units, CD32 programs (cd.device, disc changer, discs that take over), Mac volumes, the filesystem handler (HFS read/write, HFS+, ISO 9660), the BlueSCSI's shared folder as a volume | cart/scsi.c units, macfs/, cdfs/, cd32/, toolboxfs/ |
 | docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits | cart/floppy/, amiga/floppy.c, Floppy Options, trackloaders |
 | docs/drives.md | disk image files as hard disks, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
 | docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, SLIP, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |

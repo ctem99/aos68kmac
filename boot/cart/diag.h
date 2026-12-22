@@ -114,7 +114,8 @@ enum dx_id {
 	D_MBIT_SELF, D_FN_MOD_PAGES,
 	/* vecs.c: the renderer on the M bits: bit 0 the rolling band instead (A/B), bit 1 no
 	 * frame reuse for scrolling (A/B), bit 2 no copper list reuse (A/B, vecs.c "Copper list reuse"), bit 3 no idle frames
-	 * (A/B, vecs.c "Idle frames"); the written pages it
+	 * (A/B, vecs.c "Idle frames"), bit 4 a new buffer drawn whole (A/B, vecs.c line_f), bit 5 the lines in the blits'
+	 * ranges drawn with M bits too (A/B, vecs.c "Render policy"); the written pages it
 	 * found and the lines it drew for a changed row signature */
 	D_RND_BAND, D_RND_MPAGES, D_RND_MLINES,
 	/* vecs.c: frame reuse for scrolling (cart/vecs.c "Scrolling", scr_move): renders whose rows were reused, rows moved */

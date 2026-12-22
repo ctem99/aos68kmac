@@ -2,7 +2,7 @@
  * CN11), run by tests/run.py dispauto. A hires HAM8 screen (display ID $8800, 8 planes; HWProbe SPEED's mode, whose
  * full frame is the costliest of its modes) in front, and per phase the extension's render divisor cell (diag.h
  * D_RENDER_DIV: 1 Every Frame, 2 Every Second Frame, 3 Automatic) set, then frames heavy (the screen moved a line
- * down or up each frame by MoveScreen: each frame a full redraw), rows (6 rows, 8-13, filled with another colour each
+ * down or up each frame by MoveScreen: each frame a full redraw), rows (19 rows, 8-26, filled with one of 3 colours in turn each
  * frame: a render of them takes more than half a frame and less than a whole one, two frames' changes in one render no
  * longer) or light (the
  * screen unchanged). An Automatic
@@ -103,8 +103,8 @@ static void frame(int kind)                  /* one frame of the program: moved 
 {
 	if (kind == HEAVY) INTU(-162, [XA0] = scr, [XD0] = 0, [XD1] = (frame_n & 1) ? (u32)-1 : 1);   /* MoveScreen */
 	if (kind == ROWS) {
-		GFX(-342, [XA1] = scr + 84, [XD0] = (frame_n & 1) ? 3 : 200);                           /* SetAPen */
-		GFX(-306, [XA1] = scr + 84, [XD0] = 0, [XD1] = 8, [XD2] = 63, [XD3] = 13);             /* RectFill */
+		GFX(-342, [XA1] = scr + 84, [XD0] = frame_n % 3 * 98 + 3);                              /* SetAPen */
+		GFX(-306, [XA1] = scr + 84, [XD0] = 0, [XD1] = 8, [XD2] = 63, [XD3] = 26);             /* RectFill */
 	}
 	frame_n++;
 	GFX(-270);                                                                           /* WaitTOF */

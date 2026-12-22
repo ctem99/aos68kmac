@@ -9,6 +9,7 @@
  * directly) into the same stream: per side the two audio.device channels plus the two Paula channels
  * (left 0 and 3, right 1 and 2), each at volume 64 half the 8-bit range as on the Amiga, the sum
  * clipped. While only Paula plays, the mixer runs as it does for audio.device.
+ * A buffer's end raises the channel's audio interrupt for a program that has enabled it (paula.c paula_dev_irq).
  * ASC: qemu hw/audio/asc.c (registers at +$800: 1 MODE (1 = FIFO), 3 FIFOMODE ($80 = clear),
  * 4 FIFOIRQ status: bit 0 = FIFO A less than half full, cleared by reading; FIFO A +$000, B +$400).
  *
@@ -107,6 +108,7 @@ static void cycle_end(struct chan *p)
 	struct ioa *io;
 	p->idx -= p->len;
 	if (p->idx >= p->len) p->idx = 0;
+	paula_dev_irq((int)(p - ch));
 	while ((io = p->waith)) { p->waith = NEXT(io); dev_done(io); }
 	if (p->cycles && --p->cycles == 0) {
 		dev_done(p->cur);
@@ -341,7 +343,7 @@ u32 macaudio_close(u32 base, struct ioa *io)
 	return 0;
 }
 
-void macaudio_begin(u32 base, struct ioa *io)
+SMALL void macaudio_begin(u32 base, struct ioa *io)
 {
 	u16 cmd = io->r.cmd;
 	u32 u;

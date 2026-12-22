@@ -1026,6 +1026,7 @@ enum {
 	S_BT_CS1,
 	S_BT_CS2,
 	S_BT_CS3,
+	S_BT_CS4,
 	S_BT_P96,
 	S_BT_JOY,
 	S_BT_SRC,

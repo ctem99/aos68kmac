@@ -57,7 +57,7 @@ static void handoff(void)
 	if (HWINFO[0] != HW_MAGIC || HWINFO[1] < 3) return;
 	head(S_H_BOOT);
 	f = HWINFO[17];
-	P(S_BT_CS, T((f & 3) == 0 ? S_BT_CS0 : (f & 3) == 1 ? S_BT_CS1 : (f & 3) == 2 ? S_BT_CS2 : S_BT_CS3));
+	P(S_BT_CS, T((f & 3) == 0 ? S_BT_CS0 : (f & 3) == 1 ? S_BT_CS1 : (f & 3) == 2 ? S_BT_CS2 : f & 8 ? S_BT_CS4 : S_BT_CS3));
 	P(S_BT_P96, T(f & 0x100 ? S_OFF : S_ON));
 	P(S_BT_JOY, T(f & 0x200 ? S_ON : S_OFF), (f >> 12) & 3);
 	m = (f >> 16) & 3;

@@ -36,6 +36,7 @@
 #include "../move16.h"
 #include "../vsprite.h"
 #include "diag.h"
+#include "../cd32/akiko.h"
 #define MREC ((const struct mm_rec *)MM_REC_ADDR)
 
 volatile u16 *cw = (volatile u16 *)0x00DFF000;
@@ -47,17 +48,19 @@ volatile u8 *ciaa_p = (volatile u8 *)0x00BFE001, *ciab_p = (volatile u8 *)0x00BF
 static volatile u32 *pte_ciaa, *pte_ciab, *pte_vbr;
 static u32 cia_pte_v[2];                          /* the CIA pages' descriptors, resident and write protected */
 extern u8 cia_none_page[];                        /* link.ld: RAM behind $BFF000 (mmu_enable) */
-#ifdef AKIKO
-void akiko_init(volatile u32 *pte);           /* akiko.c: Akiko register trace, test builds */
-int akiko_fault(u32 frame, u32 fa, u16 ssw);
-int akiko_traced(void);
-#endif
+/* The CD32's Akiko (chip set CD32; cd32/akiko.c, docs/cartridge.md "Chip set CD32"): the module's operations, 0 while it
+ * is not loaded; ak_acc, its access fault entry (cart.S acc_fault), only while the chip set is presented, when its page
+ * is invalid; otherwise the page is one with nothing behind it like its neighbours */
+struct ak_ops *ak;
+int (*ak_acc)(u32 *, u32);
+volatile u32 *pte_ak;
+extern u32 *const ak_hook[3];                     /* cart.S acc_fault */
 u32 ciafaults_c;
 u16 intena = 0x4004, intreq, adkcon;              /* INTEN + SOFTINT: what exec enabled before us */
 u16 dmacon = 0x0200;                              /* DMAEN: exec sets it before us (KS 40.063 and 40.068 A1200 $F80722 move.w #$8200,$96(a0)) */
 u32 blits_c, wfaults_c, cmfaults_c, bigblits_c;    /* bigblits_c: blits started by BLTSIZH (ECS/AGA) */
 
-/* Chip set presented to the OS: chip_set CS_OCS 0, CS_ECS 1, CS_AGA 2. The build gives the default
+/* Chip set presented to the OS: chip_set CS_OCS 0, CS_ECS 1, CS_AGA 2, CS_CD32 3 (AGA with Akiko, ak_set below). The build gives the default
  * (make: AGA, -DCHIPSET_AGA; make ocs: OCS); the Early Startup Control's Hardware Options (HWINFO[17], bootcfg.h)
  * replaces it at run time through chip_select() in vecs_init, before graphics.library starts.
  * chip_aga: the AGA register semantics below and in the renderer (Lisa palette banks/LOCT, FMODE,
@@ -73,10 +76,10 @@ int chip_set = 0, chip_aga = 0, chip_ecs = 0;
  * times the period (vecs.h PAULA_K_PAL, PAULA_K_NTSC) */
 u8 chip_ntsc;
 u32 cclk_hz = 3546895, paula_k = PAULA_K_PAL;
-void chip_select(int set)
+COLD void chip_select(int set)
 {
 	chip_set = set;
-	chip_aga = set == 2;
+	chip_aga = set >= 2;
 	chip_ecs = set >= 1;
 }
 
@@ -101,7 +104,8 @@ int aga_setcol(u32 *pal, u32 n, u16 v, u16 con3, u16 con2)
 }
 
 static struct mm_tab mt;              /* the full tables (memmap.h) */
-static u32 cells_phys, zero_phys, scratch_phys;   /* custom chip cells, zero page, scratch page */
+static u32 cells_phys, zero_phys;
+u32 scratch_phys;                    /* custom chip cells, zero page, scratch page */
 u32 mmu_mapped[MM_MAXX];              /* bytes the full tables map of each extent of the layout */
 static volatile u32 *pte_custom;     /* page descriptor of $DFF000 */
 extern void mmu_on(u32 srp, u32 urp, u32 tt0, u32 tt1);
@@ -665,16 +669,20 @@ extern void paula_ser_brk(int on) __attribute__((weak));
 /* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, which custom_write
  * only stores (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
  * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxPER/VOL/DAT,
- * BEAMCON0 $1DC) and of
+ * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098) and of
  * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette). The write sites vecs.c
  * patch_plain rewrites to the alias are checked against it, so a register that gets a meaning here, taken out of the
  * table, leaves them too. */
-const u32 cus_plain[8] = { 0xF8FBFFFFu, 0xFFFF4FFFu, 0xC7C717EFu, 0xFFFFC7C7u,
+const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC7C707EFu, 0xFFFFC7C7u,
                            0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFFBFFFu };
 /* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
  * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
  * copy what the CPU has drawn, and turns COPER off in INTENA two instructions later: left to the next tick, the
  * interrupt never came and most of the level's first screen was missing. */
+u16 irq_soft;                                        /* INTREQ bits that a write set and INTREQR showed clear before (the end of a
+                                                      * blit just started too: ir_show), until they are dispatched or cleared: taken at a
+                                                      * handler's end (cart.S .Lexit). Not a bit set again while it shows: a handler that
+                                                      * never clears its own is not entered again at its end, or nothing else would run */
 signed char irq_new;                                 /* negative: such a write came */
 void custom_write(u32 off, u16 v)
 {
@@ -699,7 +707,8 @@ void custom_write(u32 off, u16 v)
 		sr_restore(s);
 		break;
 	case 0x09C:
-		s = sr_raise(); intreq = (u16)(setclr(intreq, v) & 0x7fff); if (v & 0x0040) blit_new = 0; ir_show(); CW(0x09C) = v;
+		s = sr_raise(); if (v & 0x8000) irq_soft |= (u16)(v & ~CR(0x01E));
+		intreq = (u16)(setclr(intreq, v) & 0x7fff); irq_soft &= intreq; if (v & 0x0040) blit_new = 0; ir_show(); CW(0x09C) = v;
 		if (!(v & 0x8000) && (v & 0x0780)) paula_ack(v);
 		if (!(v & 0x8000) && (v & 0x0800) && paula_ser_ack) paula_ser_ack();
 		goto irq_set;
@@ -732,6 +741,18 @@ void custom_write(u32 off, u16 v)
 	case 0x05A:                                              /* BLTCON0L (ECS; byte at $05B): BLTCON0's minterm byte */
 		CW(0x05A) = v;
 		if (chip_ecs) CW(0x040) = (u16)((CR(0x040) & 0xFF00) | (v & 0x00FF));
+		break;
+	case 0x02A:                                              /* VPOSW: LOF (AA p. 29, "frame flop") */
+		CW(0x02A) = v;
+		s = sr_raise(); beam_vposw(v); sr_restore(s);
+		break;
+	case 0x036:                                              /* JOYTEST: bits 7-2 of all four counters (AA p. 26) */
+		CW(0x036) = v;
+		s = sr_raise(); joy_test(v); sr_restore(s);
+		break;
+	case 0x098:                                              /* CLXCON: "Writing to this register resets the bits in CLXCON2" (AA p. 18, p. 4) */
+		CW(0x098) = v;
+		if (chip_aga) CW(0x10E) = 0;
 		break;
 	case 0x1DC:                                              /* BEAMCON0 (ECS Agnus): the beam's lines and line time */
 		CW(0x1DC) = v;
@@ -812,8 +833,8 @@ u32 voidfaults_c;
 int rmode;                          /* a program runs on VBR 0 (custom_rmode); vecs.c tod_count */
 static int rd_tr, cus_tr;
 static int low_tr;                  /* tracing a write to page 0 */
-static u16 trace_ipl;
-static int tracing;
+u16 trace_ipl;
+int tracing;
 /* The CIA pages are invalid on VBR 0 (rmode; also while vecs.c's TOD read latch holds them), so that
  * a read of ICR clears the flags as an 8520 does (8520 data sheet, interrupt control register: "the
  * ICR is cleared on a read"; vecs.c cia_icr_read). The Kickstart's own ICR reads go through the read-clear stubs (cart.S); a program
@@ -873,17 +894,18 @@ static void cus_restore(void)
 	pte_put(pte_custom, PTE_CUS_INV, 0x00DFF000);
 	cia_restore(0); cia_restore(1);
 }
-/* on = a program runs on VBR 0; called by the tick and after writes into page 0 (supervisor) */
+/* on = 1: a program runs on VBR 0; called by the tick and after writes into page 0 (supervisor). 2: until the next tick,
+ * the pages' reads only (cd32/akiko.c, a program at IPL 6-7) */
 static int rm_pend;                 /* rmode changed while an instruction was traced: trace_c puts the pages right */
-void custom_rmode(int on)
+__attribute__((noinline, optimize("Os"))) void custom_rmode(int on)
 {
 	if ((on == rmode && !low_back) || !pte_custom) return;
-	if ((on ? !vbr_virt0 : low_back) && low_free && pte_low && !low_tr) {
+	if ((on ? on == 1 && !vbr_virt0 : low_back) && low_free && pte_low && !low_tr) {
 		vbr_low_enter();                              /* the cartridge's handlers into the guarded cells */
 		low_free = 0;
 		pte_put(pte_low, *pte_low | 4u, 0);
 	}
-	low_back = (u8)(!on && rmode && low_free);
+	low_back = (u8)(!on && rmode == 1 && low_free);
 	if (on == rmode) return;
 	rmode = on;
 	if (!tracing) cus_restore();
@@ -1040,6 +1062,7 @@ static int strobe(u32 off, u16 *sent)
 	case 0x096: case 0x09A: case 0x09C: case 0x09E: *sent = 0; return 1;
 	case 0x0AA: case 0x0BA: case 0x0CA: case 0x0DA: *sent = 0xF5A5; return 1;     /* AUDxDAT: every write plays */
 	case 0x030: *sent = 0xF5A5; return 1;   /* SERDAT: every write sends a character (two equal ones in a row) */
+	case 0x02A: case 0x036: case 0x098: *sent = 0xF5A5; return 1;     /* VPOSW, JOYTEST, CLXCON: the same value again sets LOF, the counters, CLXCON2 again */
 	}
 	if (off >= 0x140 && off < 0x180 && ((off & 6) == 2 || (off & 6) == 4)) { *sent = 0xF5A5; return 1; }   /* SPRxCTL/SPRxDATA: (dis)arm */
 	if (off >= 0x180 && off < 0x1C0) { *sent = 0xF5A5; return 1; }
@@ -1050,7 +1073,8 @@ static int cia_tr;                  /* tracing a write to a CIA page: 1 CIA-A, 2
 static int cia_rd, cia_icr, cia_lo; /* tracing a read of a CIA page (bit 0 CIA-A, bit 1 CIA-B), of its ICR, of its TODLO */
 u32 ciardfaults_c;
 static int vbr_tr;                  /* tracing a write to the private vector table */
-static volatile u32 *void_tr;       /* tracing a write to a page with nothing behind it: its descriptor */
+volatile u32 *void_tr;              /* tracing a write to a page with nothing behind it (or Akiko's): its descriptor, */
+u32 void_old;                       /* its value between traces */
 static u32 cia_tr_a, cia_tr_n;
 #ifndef RELEASE
 /* Trapped writes by register and by site (diag.h struct dx_traps), for the A4000 gap's measurements
@@ -1194,7 +1218,7 @@ static __attribute__((noinline)) void movem_range(const u16 *pc)
  * - An ATC fault on a read of the custom page, or of a CIA page on VBR 0 (rmode) or while the TOD read latch traps it
  *   (vecs.c tod_lat): the page readable for the restarted instruction, traced.
  * - A bus error (ATC 0) inside a range of cart.S fix_tab: resumed there (fix_fault).
- * - Test builds: Akiko's registers.
+ * - Akiko's page under the chip set CD32 does not come here (cart.S acc_fault, ak_acc).
  * The page that faulted is FA's, or with MA the next one. */
 static inline __attribute__((always_inline)) int acc_take(u32 frame)
 {
@@ -1202,12 +1226,6 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	u32 fa = F32(0x14), i, lo, hi, ehi, pg, x;
 	int cia, rd;
 	if ((fv >> 12) != 7) return 0;
-#ifdef AKIKO
-	if ((fa & 0xFFFFF000) == 0x00B80000 && akiko_fault(frame, fa, ssw)) {   /* akiko.c, test builds */
-		if (!tracing) { trace_ipl = (u16)(F16(0) & 0x0700); F16(0) |= 0x8700; tracing = 1; }
-		return 1;
-	}
-#endif
 	/* LK: the read cycle of a locked read-modify-write (TAS, CAS, CAS2), which the 68040 checks as a write: RW and
 	 * LK both set (UM 8.4.6.7; [PIT] X2). It takes the write paths; as a read it would find the page readable and
 	 * fault again for ever. MA: a misaligned access that faulted on its second page, FA its first byte (UM
@@ -1224,6 +1242,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			 * restarted instruction (traced; trace_c makes it invalid again) */
 			rdfaults_c++;
 			if (((fa - 4) & 0xFFF) < 4) beam_rd = 1;       /* VPOSR, VHPOSR: a beam poll (vecs.c beam_rd) */
+			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) vb_poll(frame);   /* INTREQR (vecs.c) */
 			if (spr_cqn && ((fa - 0x00B) & 0xFFF) < 5) spr_late();   /* CLXDAT: the lines kept for it (sprite.c) */
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
 			beam_live();
@@ -1313,6 +1332,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 		if (wbs_done(frame, ssw)) return 1;
 		for (i = 0; i < 1024; i++) ((volatile u32 *)MM_SCRATCH_PAGE)[i] = 0;
 		void_tr = mm_slot(&mt, pg, 0);
+		void_old = *void_tr;
 		*void_tr = scratch_phys | MM_CB;
 		/* PFLUSHA: the descriptor may be in the page table that every empty 256 KB span shares (memmap.h mm_void),
 		 * so other logical pages use it too */
@@ -1437,9 +1457,6 @@ int trace_c(u32 frame)
 	F16(0) = (u16)((F16(0) & 0x38ff) | trace_ipl);
 	/* every kind the instruction trapped for (one instruction can take several: a custom-page read
 	 * on VBR 0 and a write into page 0 or a CIA page) */
-#ifdef AKIKO
-	(void)akiko_traced();                       /* test builds: the Akiko trace is one of the kinds too */
-#endif
 	if (low_tr) {
 		pte_put(pte_low, *pte_low | 4u, 0);
 		if (low_tr == 2) __asm__ volatile("movec %0, %%vbr" :: "d"(0));
@@ -1454,7 +1471,8 @@ int trace_c(u32 frame)
 		vbr_took((u32)vbr_tab, 1024);
 	}
 	if (void_tr) {
-		*void_tr = zero_phys | MM_CB | MM_WP;
+		*void_tr = void_old;
+		if (ak_acc) ak->traced(tr_drop);
 		void_tr = 0;
 		__asm__ volatile("nop\n\tpflusha" ::: "memory");                /* the shared page table: as above */
 	}
@@ -1656,9 +1674,8 @@ COLD int mmu_enable(void)
 	for (i = 0; i < 1024; i++) ((volatile u32 *)cia_none_page)[i] = 0;
 	*mmu_pte(0x00BFF000) = mm_phys(r, (u32)cia_none_page) | pg_ram;
 	pte_low = mmu_pte(0); *pte_low |= MM_WP;          /* page 0: write protected (vbr.c vbr_guard_low; low_free) */
-#ifdef AKIKO
-	akiko_init(mmu_pte(0x00B80000));                 /* akiko.c, test builds */
-#endif
+	pte_ak = mmu_pte(AK_PAGE);                       /* its own page table: cd32/akiko.c ak_on changes it alone */
+	*ak_hook[0] = (u32)ak_hook[2];                   /* the start before may have had the chip set CD32 (mmu_on pushes the caches) */
 	puts_("[mmu] full tables: "); dec_(mt.next); puts_(" of "); dec_(mt.size); puts_(" bytes at $");
 	hex(MM_FULL_TAB, 8); puts_(" (physical $"); hex(mt.p, 8); puts_(")\n");
 	for (i = 0; i < r->n; i++)
@@ -1831,12 +1848,13 @@ u32 mb_take(u32 id, u32 lo, u32 hi, u32 *bm)
  * tick of an RTG display copies the pages of that bitmap the CPU wrote since the last one: their M
  * bits through the collector (user MBU_RTG, above; cleared and the ATC flushed before the copy, so a
  * write during the copy marks its page again). full: every page (a new bitmap in front, or the RTG
- * display switched in). At most RS_MAX pages a tick: the rest follow at the next ticks (every page from the first
- * one left, by pend; a part of the bitmap not taken yet keeps its M bits). A page goes by MOVE16 lines when the bitmap
+ * display switched in). At most RS_MAX pages a tick: the next tick goes on at the page after the last one looked at,
+ * round the bitmap (cur), so that a program writing the whole of it at every tick has every part of it shown in turn
+ * (from its start each time, Payback's 640x480 screens kept their lower half for seconds). No more pages are taken
+ * than there is room for: the others keep their M bits. A page goes by MOVE16 lines when the bitmap
  * and the frame buffer
  * lie a multiple of 16 bytes apart (../move16.h m16_copy), else long by long. */
 #define RS_MAX 64
-#define RS_BW 32                               /* bitmap words a take (bm on the interrupt stack: 128 bytes) */
 #define RTGINFO ((volatile u32 *)0x00F7F100)   /* vecs.c */
 u32 rtg_copied_c;
 
@@ -1945,28 +1963,31 @@ static VS_COLD void vs_update(void)
  * overlay, vecs.c ovl_rtg, draws itself again when they reach its rows) */
 u32 rtg_shadow(int full)
 {
-	static u32 shown, pend;
-	u32 src = RTGINFO[13], n = RTGINFO[14], fbp = RTGINFO[1], a, lo = src & ~0xFFFu, hi = src + n, pg[RS_MAX], k = 0, i;
-	u32 bm[RS_BW], c, e, j, rlo = 0, rhi = 0, top = 0;
+	static u32 shown, cur, all;                            /* all: pages still to copy, written or not */
+	u32 src = RTGINFO[13], n = RTGINFO[14], fbp = RTGINFO[1], lo = src & ~0xFFFu, hi = src + n, pg[RS_MAX], k = 0, i;
+	u32 bm[RS_MAX / 32], left, e, j, rlo = 0, rhi = 0, top = 0;
 	const struct vspr *v = (const struct vspr *)RTGINFO[VS_SLOT];
 	if (!RTGINFO[11] || !src || !n || !fbp) return 0;
-	if (src != shown || full) { shown = src; pend = lo; vd[1] = 0; vd_gen = ~0u; }   /* the video RAM holds no pointer then */
+	left = (hi - lo + 0xFFF) >> 12;                        /* the bitmap's pages */
+	if (src != shown || full) { shown = src; cur = lo; all = left; vd[1] = 0; vd_gen = ~0u; }   /* the video RAM holds no pointer then */
+	if (cur >= hi) cur = lo;
 	vs_src = src; vs_fb = fbp; vs_row = RTGINFO[2];
 	if (v) vs_take(v, src, &rlo, &rhi);
-	for (c = lo; c < hi && k < RS_MAX; c = e) {           /* RS_BW * 32 pages a take */
-		e = hi - c > RS_BW * 32 * 0x1000u ? c + RS_BW * 32 * 0x1000u : hi;
-		(void)mb_take(MBU_RTG, c, e, bm);
-		for (a = c, j = 0; a < e; a += 0x1000, j++) {
-			if (!(bm[j >> 5] >> (j & 31) & 1) && a < pend) continue;
-			if (k == RS_MAX) { if (a < pend) pend = a; break; }   /* the rest from here on at the next ticks */
-			pg[k++] = a;
-			if (a >= pend) pend = a + 0x1000;
+	while (left && k < RS_MAX) {
+		e = (hi - cur + 0xFFF) >> 12;                      /* pages to the bitmap's end */
+		if (e > left) e = left;
+		if (e > RS_MAX - k) e = RS_MAX - k;
+		left -= e;
+		(void)mb_take(MBU_RTG, cur, cur + (e << 12), bm);
+		for (j = 0; j < e; j++, cur += 0x1000) {
+			if (all) all--; else if (!(bm[j >> 5] >> (j & 31) & 1)) continue;
+			pg[k++] = cur;
 		}
+		if (cur >= hi) cur = lo;
 	}
-	if (pend >= hi) pend = 0xFFFFFFFFu;
 	for (i = 0; i < k; i++) {
 		u32 s = pg[i] < src ? src : pg[i], e = pg[i] + 0x1000 > hi ? hi : pg[i] + 0x1000;
-		top = e;                                           /* pg ascending */
+		if (e > top) top = e;
 		if (e > rlo && s < rhi) { vs_range(s, e); continue; }   /* a page under the pointer: with it */
 		vs_plain(s, e);                                    /* by MOVE16 lines when the two meet (../move16.h) */
 	}

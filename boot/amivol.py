@@ -248,11 +248,20 @@ def repack(src, dst, name=None, mb=None, fixed_dates=False, ffs=False):
     return n, used
 
 
+def file_date(paths):
+    """the date of the newest of these files, in UTC as (days, minutes, ticks): for a volume made beside them, so that the same files give the same bytes"""
+    t = max(0, int(max(os.path.getmtime(p) for p in paths)) - 252460800)          # 1978-01-01
+    return t // 86400, t % 86400 // 60, t % 60 * 50
+
+
 def empty(dst, name, mb, dates_of=None):
-    """dst = an empty FFS volume (DOS\\1) of mb MB; dates_of: a volume image whose last-change date it gets (Volume's fixed_dates)"""
+    """dst = an empty FFS volume (DOS\\1) of mb MB; dates_of: a volume image whose last-change date it gets (Volume's fixed_dates), or the date itself,
+    (days, minutes, ticks); None: the time of the run"""
+    global _stamp
     from amitools.fs.VolumeFactory import create_volume
     from amitools.fs import DosType
-    hold = Volume(dates_of, True, True) if dates_of else None
+    hold = Volume(dates_of, True, True) if isinstance(dates_of, str) else None
+    if isinstance(dates_of, tuple): _stamp = dates_of
     try:
         dev = BlkDevFactory().create(dst, options={'size': mb * ALIGN * 512})
         vol = create_volume(dev, FSString(name), dos_type=DosType.DOS_FFS)
@@ -261,3 +270,25 @@ def empty(dst, name, mb, dates_of=None):
         raise VolError('Not formatted: %s (%s)' % (name, _err(e)))
     finally:
         if hold: hold.close()
+        if isinstance(dates_of, tuple): _stamp = None
+
+
+def floppy(dst, name, stamp=(0, 0, 0)):
+    """dst = an empty FFS volume (DOS\\1) of 880 KB that boots, dated stamp: days, minutes and ticks"""
+    global _stamp
+    from amitools.fs.VolumeFactory import create_volume
+    from amitools.fs import DosType
+    import amitools.fs.block.BootBlock as boot
+    _stamp = stamp
+    try:
+        dev = BlkDevFactory().create(dst, options={'size': 1760 * 512})
+        vol = create_volume(dev, FSString(name), dos_type=DosType.DOS_FFS)
+        vol.close()
+        with open(os.path.join(os.path.dirname(boot.__file__), 'bootcode', 'boot2x3x.bin'), 'rb') as f: code = f.read()
+        block = boot.BootBlock(dev)
+        block.create(DosType.DOS_FFS, None, code)
+        block.write()
+        dev.close()
+    except (FSError, IOError) as e:
+        raise VolError('Not formatted: %s (%s)' % (name, _err(e)))
+    finally: _stamp = None

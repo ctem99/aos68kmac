@@ -6,41 +6,26 @@ quit delete
 ---
 until 40 colours 10                                    # after the credits' text: a picture
 mark title
-joy fire 500
-until 60 log blit 0(0[4-9a-f]|[1-9a-f].)..             # the menu is drawn by blits, the credits are not
-wait 2
-mark menu
-joy fire 300                                           # FRIENDLY
-wait 2
-joy fire 300                                           # OK
-wait 2
-joy fire 300                                           # CHOOSE TEAMS
-wait 2
-joy fire 300                                           # CLUB TEAMS
-wait 2
-joy fire 300                                           # EUROPE
-wait 2
-joy fire 300                                           # GERMANY
-wait 2
-joy fire 300                                           # DIVISION 1
-wait 2
-joy fire 300                                           # DYNAMO DRESDEN, for the computer
-wait 2
-joy down 200
-joy fire 300
-wait 1
-joy fire 300                                           # the team below it: the computer, then the player
-wait 1
-mark teams
-repeat 5 joy down 120
-joy right 200
-joy down 150
-joy fire 300                                           # PLAY FRIENDLY
-wait 6
-joy fire 300                                           # the squad: OK
-wait 4
-joy fire 300                                           # the two teams
-until 60 log ddf 0028/00d0                             # the pitch scrolls
+# each menu is known by the colour of its buttons before the next input; a press that a busy host leaves no frames of the game
+# is not seen by it, so one without effect is made again
+until 90 area 770022 50 in 344 183 236 24 : joy fire 500 / 20
+mark menu : area 770022 50 in 344 183 236 24
+until 60 area 338800 50 in 273 358 123 24 : joy fire 300 / 8     # FRIENDLY
+until 60 area 338800 50 in 15 394 238 22 : joy fire 300 / 8      # OK
+until 60 area 338800 50 in 217 130 240 42 : joy fire 300 / 8     # CHOOSE TEAMS
+until 60 area 772211 50 in 236 200 200 92 : joy fire 300 / 8     # CLUB TEAMS: the continents
+until 60 area 772211 50 in 236 140 200 12 : joy fire 300 / 8     # EUROPE: the countries
+until 60 area 338800 50 in 187 228 300 28 : joy fire 300 / 8     # GERMANY: the divisions
+until 60 area 444455 35 in 237 223 200 12 : joy fire 300 / 8     # DIVISION 1: the teams
+until 60 area ff0000 35 in 237 223 200 12 : joy fire 300 / 8     # DYNAMO DRESDEN, for the computer: red
+until 120 area aaaabb 90 in 241 254 188 1 : joy down 250 | joy up 250 / 6   # the frame, grey to white in turn, round the team below it; one row too far: back
+until 60 area ff0000 35 in 237 241 200 12 : joy fire 300 / 8     # the computer
+until 60 area 0000ff 35 in 237 241 200 12 : joy fire 300 / 8     # then the player: blue
+mark teams : area 338800 60 in 402 392 234 22                    # PLAY FRIENDLY is there with two teams only
+until 90 area aaaabb 90 in 280 414 110 1 : joy down 250 / 2      # the frame round EXIT, the lowest row
+until 60 area aaaabb 90 in 410 414 220 1 : joy right 250 / 4     # round PLAY FRIENDLY
+until 60 area 338800 50 in 380 90 240 200 : joy fire 300 / 8     # the squad
+until 90 log ddf 0028/00d0 : joy fire 300 / 8                   # OK, then the two teams, until the pitch scrolls
 wait 12
 mark play
 joy fire 300

@@ -15,7 +15,8 @@
  *  D  audio.device and Paula together: audio.device channel 1 (right) CMD_WRITE 32-sample sine,
  *     period 400, 600 cycles = 277.1 Hz for 2165 ms, while Paula channel 0 (left) loops 554.2 Hz with
  *     its interrupt taken over (SetIntVector INTB_AUD0, INTENA on) and counted by the handler
- *     (32-word loop, 3.6088 ms: about 600 calls).
+ *     (32-word loop, 3.6088 ms: about 600 calls). Channel 1's interrupt is taken over too: audio.device
+ *     raises it at the end of each of its 600 cycles.
  *  E1 attach, volume: channel 0 modulates channel 1's volume (ADKCON USE0V1): 64 words 0..63, period
  *     3546 (one word per 2 periods = 2 ms: a 128 ms saw envelope) on channel 1's 436.4 Hz (right),
  *     436 channel-1 interrupts = 999 ms.
@@ -51,8 +52,9 @@ static void say(const char *s) { if (RTGINFO[8]) ((void (*)(const char *))RTGINF
 static void hx(u32 v, int n) { if (RTGINFO[9]) ((void (*)(u32, int))RTGINFO[9])(v, n); }
 
 static const s8 sin64[64] = { 0, 12, 25, 37, 49, 60, 71, 81, 90, 98, 106, 112, 117, 122, 125, 126, 127, 126, 125, 122, 117, 112, 106, 98, 90, 81, 71, 60, 49, 37, 25, 12, 0, -12, -25, -37, -49, -60, -71, -81, -90, -98, -106, -112, -117, -122, -125, -126, -127, -126, -125, -122, -117, -112, -106, -98, -90, -81, -71, -60, -49, -37, -25, -12 };
-static volatile u32 h_count;
+static volatile u32 h_count, h_dev;
 static void aud0_handler(void) { REG(0x09C) = 0x0080; h_count++; }    /* exec level-4 dispatch */
+static void aud1_handler(void) { REG(0x09C) = 0x0100; h_dev++; }
 
 static int fails;
 static int wait_irq(u16 bit)            /* poll INTREQR, then clear the request */
@@ -73,8 +75,8 @@ static void dev_test(void *exec, u8 *mem, u8 *s32, u8 *s2, int paula, u32 cycles
 {
 	u32 i, port = call(exec, -666, 0, 0, 0, 0);                   /* CreateMsgPort */
 	u8 *io = mem + 2048 + 512, chans[1] = { 2 };
-	struct { u32 succ, pred; u8 type; s8 pri; const char *name; u32 data; void (*code)(void); } __attribute__((packed)) is;
-	u32 old = 0, err;
+	struct { u32 succ, pred; u8 type; s8 pri; const char *name; u32 data; void (*code)(void); } __attribute__((packed)) is, is1;
+	u32 old = 0, old1 = 0, err;
 	say(paula ? "[pt] D audio.device ch1 + paula ch0 with SetIntVector(AUD0)\n" : "[pt] D audio.device ch1 alone\n");
 	for (i = 0; i < 68; i++) io[i] = 0;
 	*(u32 *)(io + 14) = port; *(u16 *)(io + 18) = 68;
@@ -85,10 +87,12 @@ static void dev_test(void *exec, u8 *mem, u8 *s32, u8 *s2, int paula, u32 cycles
 	else if (*(u32 *)(io + 24) != 2) { say("[pt] D allocated channel mask "); hx(*(u32 *)(io + 24), 8); say(", not 2\n"); fails++; }
 	else {
 		is.succ = is.pred = 0; is.type = 2; is.pri = 0; is.name = "paulatest"; is.data = 0; is.code = aud0_handler;
-		h_count = 0;
+		is1 = is; is1.code = aud1_handler;
+		h_count = h_dev = 0;
 		if (paula) {
 			old = call(exec, -162, 7, 0, 0, (u32)&is);        /* SetIntVector(INTB_AUD0) */
-			REG(0x09C) = 0x0080; REG(0x09A) = 0x8080;
+			old1 = call(exec, -162, 8, 0, 0, (u32)&is1);      /* INTB_AUD1 */
+			REG(0x09C) = 0x0180; REG(0x09A) = 0x8180;
 		}
 		*(u16 *)(io + 28) = 3; io[30] = 0x10;                     /* CMD_WRITE, ADIOF_PERVOL */
 		*(u32 *)(io + 34) = (u32)s32; *(u32 *)(io + 38) = 32;
@@ -97,8 +101,8 @@ static void dev_test(void *exec, u8 *mem, u8 *s32, u8 *s2, int paula, u32 cycles
 		call(*(void **)(io + 20), -30, 0, 0, 0, (u32)io);         /* BeginIO, ADIOF_PERVOL kept */
 		if (paula) { chan(0, s2, 32, 200, 64); REG(0x096) = 0x8201; }
 		call(exec, -474, 0, 0, 0, (u32)io);                       /* WaitIO */
-		if (paula) { REG(0x096) = 0x0001; REG(0x09A) = 0x0080; call(exec, -162, 7, 0, 0, old); }
-		say("[pt] D done, write error "); hx(io[31], 2); say(", AUD0 handler calls "); hx(h_count, 8); say("\n");
+		if (paula) { REG(0x096) = 0x0001; REG(0x09A) = 0x0180; call(exec, -162, 7, 0, 0, old); call(exec, -162, 8, 0, 0, old1); }
+		say("[pt] D done, write error "); hx(io[31], 2); say(", AUD0 handler calls "); hx(h_count, 8); say(", AUD1 "); hx(h_dev, 8); say("\n");
 		call(exec, -450, 0, 0, 0, (u32)io);                       /* CloseDevice */
 	}
 	if (port) call(exec, -672, 0, 0, port, 0);
