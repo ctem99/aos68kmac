@@ -246,7 +246,7 @@ table", at address 0 as on a 68000.
     Lion: 64 pixel sprites over a panel with 16). A sprite pointer moved behind its sprite's slots of the line (SPR_LATE)
     counts for the next line (Brian the Lion). Test sprites phase 4.
   - Sprites in the border: BPLCON3 BRDSPRT with BPLCON0 ECSENA and without BRDRBLNK shows them left and right of the window
-    on lines that fetch (bs_fetch, bs_edge; the rule: WinUAE drawing.cpp bordersprite). Banshee's score panel. Not
+    on lines that fetch (vecs_render, bs_edge; the rule: WinUAE drawing.cpp bordersprite). Banshee's score panel. Not
     modelled: above and below the window and on lines without bitplanes. Such a line is not reused by scrolling. Test
     sprites phase 4.
   - A copper list is read again when the copper's DMA comes on, before a move of it is carried out: while the DMA is off
@@ -400,6 +400,12 @@ table", at address 0 as on a 68000.
   enabled in CLXCON the first shown line sets it; else a line not drawn adds what its pixels gave when last looked
   at (a key of its plane pointers, layout and CLXCON per line, in exec memory), and a line with no such look is
   looked at without being drawn, until one matches. A frame that draws no line (M bits) thus still sets it.
+- Two playfields with a scroll of their own (BPLCON1 PF1H and PF2H differ): the rows of the even planes are shifted by longs
+  into line with the odd ones (cart/vecs.c pl_shift), and one conversion makes the line; no second conversion and no merge of
+  the two pixel by pixel. The shifted rows stand in the renderer's line of 24-bit pixels, which is not in use yet. With a
+  frame CLUT the step from the planes' bits to the playfields' colours (dpf_map) and that to the CLUT's entries are one table
+  (xm_dpf), except on a line whose colours change within it. Conversion and the renderer's own part
+  in instructions a line: Agony 16,200 before, 8,700 now; Brian the Lion 18,600 and 10,400.
 - Display window under a scroll delay (cart/vecs.c vecs_render, the line's layout; games batch 2, 2026-12-21): a window that
   fits the Mac screen (lores: doubled) is shown whole. The pixels before the first fetched one, those of BPLCON1's delay
   among them, and those after the last are colour 0 (cart/vecs.c pf_blank). Sprites show from the place of the first pixel
