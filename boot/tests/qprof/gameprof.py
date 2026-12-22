@@ -18,6 +18,8 @@ instruction, an exception's entry, a cache miss and the video memory's wait coun
     python3 -I tests/qprof/gameprof.py --hdf <hdf> --plugin <dir>/libqprof.dylib --out <dir> --mem AlienBreed3D2 ...
     python3 -I tests/qprof/gameprof.py --summary <dir>/*/*.txt           # the finished tables, a line each
     python3 -I tests/qprof/gameprof.py --show <dir>/<name>/<measure>     # the table again from its snapshots
+    python3 -I tests/qprof/gameprof.py --pages ... --out <dir> Lemmings ...   # with the whole pages copied or cleared
+    python3 -I tests/qprof/gameprof.py --whole <dir>/*/*-blits.txt       # their table, a line each
 
 Results: <out>/<name>/<measure>.txt (the table over all windows, with each group's spread between them), <measure>.0 to .<n>
 (the plugin's snapshots), .png (the screen at the end; <measure>-at.png the one the state was taken at), with --blits blits.txt
@@ -265,6 +267,103 @@ def summary(paths):
     return '\n'.join(out)
 
 
+def s16(x): return x - 65536 if x & 0x8000 else x
+
+
+def blit_kind(r):
+    """of a blit's registers BLTCON0 to BLTADAT: ('C', the one source channel) - D gets that channel's words as they are -, ('Z', the
+    word) - D gets one word all over -, or None"""
+    c0, c1 = r[0], r[1]
+    if c1 & 0x19 or not c0 & 0x100: return None          # line, fill, nothing written
+    on, dat, masks = c0 >> 9 & 7, (r[26], r[25], r[24]), r[2] == r[3] == 0xFFFF       # channels A 4, B 2, C 1; their data registers
+    def f(a, b, c):
+        v = 0
+        for i in range(8):
+            if c0 >> i & 1: v |= (a if i & 4 else ~a) & (b if i & 2 else ~b) & (c if i & 1 else ~c)
+        return v & 0xFFFF
+    x = [None if on & (4 >> i) else dat[i] for i in range(3)]
+    vals = {f(*[v if v is not None else w for v, w in zip(x, t)]) for t in ((p, q, s) for p in (0, 0xFFFF) for q in (0, 0xFFFF) for s in (0, 0xFFFF))}
+    if len(vals) == 1 and (on & 4 or masks or (c0 >> 4 & 15) == (c0 & 15)): return 'Z', vals.pop()
+    for i in range(3):
+        if on != 4 >> i: continue
+        lo, hi = (f(*[w if k == i else x[k] for k in range(3)]) for w in (0, 0xFFFF))
+        if lo == 0 and hi == 0xFFFF and (i == 2 or not (c0 if i == 0 else c1) >> 12) and (i or masks): return 'C', i
+    return None
+
+
+def whole(path):
+    """the whole 4 KB pages that blits and the program's loops copied from the same place of another page, or cleared, from a file
+    of --pages: (frames, blits, their instructions, per kind (pages, instructions)). "oneC", "oneZ": copied, cleared by one blit
+    without modulos; "oneM": pages such a blit writes whole that cannot be remapped (from another place in a page, shifted,
+    worked out from several channels); "joined": the page's words all copied from one page, or all cleared, by any number of blits
+    of any shape, looked for when a frame ends; the blits may lie frames apart, so it is an upper bound, and it holds oneC and
+    oneZ again; "pC pZ pM pG": the program's own (qprof.c).
+    Instructions of a blit are shared out over its words"""
+    fr, nb, ins, first, last = None, 0, 0.0, None, None
+    n, t = collections.Counter(), collections.Counter()
+    key, cost, new, b = {}, {}, set(), None              # page -> [per word its last writer's key], [its cost]
+    def close():
+        for pg in new:
+            k = key[pg]
+            if k[0] and k[0][0] in 'CZ' and k.count(k[0]) == 2048:
+                n['joined'] += 1; t['joined'] += sum(cost[pg]); del key[pg]
+        new.clear()
+    for l in open(path):
+        q = l.split()
+        if q[0] in 'BRW' and len(q) > 1:
+            f = int(q[1])
+            if first is None: first = f
+            if last is not None and f != last: close()
+            last = f
+        if q[0] == 'B' and len(q) == 31: b = int(q[2]), int(q[3]), [int(x, 16) for x in q[4:]]
+        elif q[0] == 'W':
+            n['p' + q[4]] += 1; t['p' + q[4]] += int(q[6])
+        elif q[0] == 'E' and b:
+            (h, w, r), e, b = b, int(q[1]), None
+            nb += 1; ins += e
+            if r[1] & 1 or not r[0] & 0x100: continue
+            ptr = [(r[i] << 16 | r[i + 1]) & 0x1FFFFE for i in (8, 6, 4, 10)]            # A B C D
+            mod = [s16(r[i]) & ~1 for i in (18, 17, 16, 19)]
+            kd, down = blit_kind(r), bool(r[1] & 2)
+            each, src = e / (h * w), None
+            if kd and kd[0] == 'C':
+                if (ptr[kd[1]] - ptr[3]) & 0xFFF == 0 and mod[kd[1]] == mod[3]: src = ('C', (ptr[kd[1]] - ptr[3]) >> 12)
+                else: kd = None
+            elif kd: src = kd
+            if not mod[3] or h == 1:
+                lo = ptr[3] - 2 * (h * w - 1) if down else ptr[3]
+                pp = max(0, (lo + 2 * h * w) // 4096 - (lo + 4095) // 4096)
+                one = 'one' + (src[0] if src else 'M')
+                if pp: n[one] += pp; t[one] += pp * 2048 * each
+            st = -1 if down else 1
+            for y in range(h):
+                a = ptr[3] + st * y * (2 * w + mod[3])
+                if down: a -= 2 * (w - 1)
+                a &= 0x1FFFFE; end = a + 2 * w
+                while a < end:
+                    pg, o = a >> 12, (a & 4095) >> 1
+                    c = min(2048 - o, (end - a) >> 1)
+                    if pg not in key: key[pg], cost[pg] = [None] * 2048, [0.0] * 2048
+                    new.add(pg)
+                    key[pg][o:o + c] = [src or ('G',)] * c
+                    cost[pg][o:o + c] = [each] * c
+                    a += 2 * c
+    close()
+    return (last or 0) - (first or 0) + 1, nb, ins, n, t
+
+
+def whole_table(paths):
+    """milliseconds of a frame of 20 (pages a frame) for each file of --pages"""
+    cols = 'oneC oneZ joined oneM pC pZ pM pG'.split()
+    out = ['%-36s %6s %6s %6s | %s' % ('ms of a frame of 20 (pages a frame)', 'frames', 'blits', 'ms', ' '.join('%12s' % c for c in cols))]
+    for p in paths:
+        fr, nb, ins, n, t = whole(p)
+        ms = NS / 1e6 / fr
+        out.append('%-36s %6d %6.1f %6.2f | %s' % ('/'.join(p.split('/')[-2:]).replace('-blits.txt', '')[:36], fr, nb / fr, ins * ms,
+                   ' '.join('%5.2f (%4.1f)' % (t[c] * ms, n[c] / fr) for c in cols)))
+    return '\n'.join(out)
+
+
 def icount_state(src, dst):
     """a migration stream of a run without -icount made one that -icount takes: the section "timer" (qemu system/cpu-timers.c
     vmstate_timers: cpu_ticks_offset, 8 bytes unused, cpu_clock_offset) gets the subsection "timer/icount" (qemu_icount_bias,
@@ -313,7 +412,8 @@ class PRun(G.Run):
         pa = '%s,tick=%x,cells=%s,win=%d:%d:%d,snap=%s' % (self.plugin, self.sym['vecs_service'], ':'.join('%x' % self.sym[c] for c in CELLS + SYMS.more),
                                                           self.settle, self.frames, self.windows, base)
         if pk: pa += ',poke=' + ':'.join('%x:%x' % (self.sym[k], int(v, 0)) for k, v in (x.split('=') for x in pk.split('+')))
-        if self.blits: pa += ',blit=%x,render=%x,frames=%x,log=%s-blits.txt' % (self.sym['blit_start'], self.sym['vecs_render'], self.sym['frames_c'], base)
+        if self.blits: pa += ',blit=%x,render=%x,frames=%x,log=%s-blits.txt,bend=%s,pages=%d' % (
+            self.sym['blit_start'], self.sym['vecs_render'], self.sym['frames_c'], base, ':'.join(blit_ends(self.sym)), self.pages)
         if self.mem: pa += ',mem=%x' % self.chip + ''.join(':%x:%x' % self.span[f] for f in PLANE_READERS)
         extra = ['-append', self.head['boot']] if self.head['boot'] else []
         load, last = os.getloadavg()[0], '%s.%d' % (base, self.windows)
@@ -339,6 +439,16 @@ class PRun(G.Run):
         self.say('figure', True, t.splitlines()[0])
 
 
+def blit_ends(sym):
+    """the addresses in blit_start behind its work: where it counts the blit (blits_c++)"""
+    d = subprocess.run(['m68k-elf-objdump', '-d', '--start-address=0x%x' % sym['blit_start'], '--stop-address=0x%x' % (sym['blit_start'] + 0x2000),
+                        os.path.join(R.OUT, 'vecs.elf')], capture_output=True, text=True, check=True).stdout
+    d = re.split(r'\n\n', d[d.index('<blit_start>:'):])[0]
+    e = re.findall(r'^\s*([0-9a-f]+):.*addql #1,\S+ <blits_c>', d, re.M)
+    R.check(0 < len(e) <= 4, 'Not found: blits_c++ in blit_start (%d)' % len(e))
+    return e
+
+
 def chip_of(head):
     m = re.search(r'chipram=(\d+)', head.get('boot', ''))
     return int(m.group(1)) * 0x100000 if m else 0x200000
@@ -362,11 +472,14 @@ def main():
     ap.add_argument('--keep-state', action='store_true', help='<measure>.state and .hdf kept')
     ap.add_argument('--show')
     ap.add_argument('--blits', action='store_true', help='each blit and render into <out>/<name>/blits.txt (qprof log=)')
+    ap.add_argument('--pages', action='store_true', help='--blits, and the 4 KB pages the program itself stores whole (qprof pages=)')
+    ap.add_argument('--whole', action='store_true', help='names: files of --pages; the whole pages copied and cleared, one line each')
     ap.add_argument('--hold', help='a key of qemu\'s sendkey (left; kp_4 with the joystick layer; joined with "-"): held while the state runs, for a picture that moves')
     ap.add_argument('--mem', action='store_true', help="the program's data accesses too: its loops that write planes shown (slower)")
     ap.add_argument('--summary', action='store_true', help='names: tables (.txt) of finished profiles, one line each')
     args = ap.parse_args()
     if args.summary: print(summary(args.names)); return 0
+    if args.whole: print(whole_table(args.names)); return 0
     SYMS = Syms(os.path.join(R.OUT, 'vecs.elf'), os.path.join(CART, 'ks.rom'))
     if args.show:
         print(loops(args.show, SYMS) if args.mem else table(args.show, SYMS, args.show), end='')
@@ -381,7 +494,8 @@ def main():
         ga = argparse.Namespace(hdf=args.hdf, keep=False, verbose=True, j=1, icount=False)
         r = PRun(ga, n)
         r.pd, r.chip, r.sym, r.plugin, r.pokes, r.keep = pd, chip_of(r.head), sym, args.plugin, args.poke, args.keep_state
-        r.settle, r.windows, r.frames, r.limit, r.blits = args.settle, args.windows, args.frames, args.limit, args.blits
+        r.settle, r.windows, r.frames, r.limit, r.blits = args.settle, args.windows, args.frames, args.limit, args.blits or args.pages
+        r.pages = args.pages
         r.hold = args.hold
         r.mem, r.span = args.mem, {f: (sym[f], sym[f] + size[f]) for f in PLANE_READERS}
         res.append(r.go())
