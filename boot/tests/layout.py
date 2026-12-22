@@ -3,13 +3,14 @@
 depends on where code and data land (a variable sharing a write-protected page, a stack overflowing into its
 neighbour, an uninitialised read) shows as a difference between layouts.
 
-usage: python3 -I tests/layout.py --hdf WB.hdf [--only serial] [--pads 0,16,32,64,4096] [-j N] [--retries N]
+usage: python3 -I tests/layout.py --hdf WB.hdf [--only serial] [--pads 0,16,32,64,4096] [-j N] [--retries N] [--unpinned]
   --hdf      Workbench 3.1 volume image with Picasso96 2.0 (env TEST_HDF); copied, never modified
   --only     tests of tests/run.py run on every layout (default: serial)
   --pads     pad sizes in bytes (even)
   -j N       layouts tested at the same time (default 3)
   --retries  runs of a failed test repeated (tests/run.py --retries, default 1: the Mac ROM boot on qemu
              stops at the happy Mac now and then); the first run's failure stays in the detail column
+  --unpinned as tests/run.py's
 Layouts: "base" (no pad); "text N": N bytes of NOP instructions in the code of cart/vecs.c (all code linked
 after it, the read-only data, .data and .bss move by N); "bss N": an N-byte array at the end of the
 cartridge's .bss (cart/bootlog.c, the last object of the link). Each layout is a copy of boot/ (without out/)
@@ -60,6 +61,7 @@ def main():
     ap.add_argument('--pads', default='0,16,32,64,4096')
     ap.add_argument('-j', type=int, default=3)
     ap.add_argument('--retries', type=int, default=1)
+    ap.add_argument('--unpinned', action='store_true')
     args = ap.parse_args()
     if not args.hdf or not os.path.exists(args.hdf):
         print('Not started: no Workbench volume image (--hdf or TEST_HDF)'); return 2
@@ -74,7 +76,7 @@ def main():
         with sem:
             t0 = time.time()
             boot = make_tree(name, kind, pad)
-            r = subprocess.run([sys.executable, '-I', os.path.join(boot, 'tests', 'run.py'), '--hdf', args.hdf,
+            r = subprocess.run([sys.executable, '-I', os.path.join(boot, 'tests', 'run.py'), *(['--unpinned'] if args.unpinned else []), '--hdf', args.hdf,
                                 '--only', args.only, '-j', '1', '--retries', str(args.retries)],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             rows = [l for l in r.stdout.splitlines() if re.match(r'\S+\s+(rom|bench)\s+(PASS|FAIL)\s', l)]

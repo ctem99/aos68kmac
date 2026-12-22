@@ -1315,11 +1315,12 @@ def t_paula(args, d):
         wav = os.path.join(sub, 'paula.wav')
         if os.path.exists(wav): os.remove(wav)
         with Q.Qemu('paula-' + names[lvl], sub, scsi(0, img) + scsi(1, hdf), audio_wav=wav) as q:
-            m = q.wait_log(r'boot settings[^\n]*Paula (\w+)', 90)
+            m = q.wait_log(r'boot settings[^\n]*Paula (\w+)\W', 90)   # \W: the word received whole
             check(m and m.group(1) == names[lvl], 'Not set: Paula %s (%s)' % (names[lvl], m.group(0) if m else 'no line'))
             check(q.wait_log(r'\[pt\] E2 done', 180), 'Not played: paulatest (%s)' % names[lvl])
             check(q.wait_log(r'\[pt\] A done, interrupt at the end', 5), 'Not raised: the interrupt when a channel\'s DMA ends (%s)' % names[lvl])
-            dm = q.wait_log(r'\[pt\] D done, write error 00, AUD0 handler calls [0-9a-f]{8}, AUD1 ([0-9a-f]{8})', 5)
+            rx = r'\[pt\] D done, write error 00, AUD0 handler calls [0-9a-f]{8}, AUD1 ([0-9a-f]{8})'
+            dm = q.wait_log(rx, 5) or re.search(rx, re.sub(r'\[paula\] level[^\n]*\n', '', q.log()))   # the tick's line within it
             check(dm and 300 <= int(dm.group(1), 16) <= 600, 'Not raised: audio.device\'s interrupts at its 600 buffer ends (%s): %s'
                   % (names[lvl], int(dm.group(1), 16) if dm else 'no line'))
             fm = q.wait_log(r'\[pt\] F done, ([0-9a-f]{8}) buffer ends in E-clock ([0-9a-f]{16}) to ([0-9a-f]{16}) at ([0-9a-f]{8}) Hz', 30)
