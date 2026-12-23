@@ -61,7 +61,7 @@ volatile u32 *pte_ak;
 extern u32 *const ak_hook[3];                     /* cart.S acc_fault */
 u32 ciafaults_c;
 u16 intena = 0x4004, intreq, adkcon;              /* INTEN + SOFTINT: what exec enabled before us */
-u16 dmacon = 0x0200;                              /* DMAEN: exec sets it before us (KS 40.063 and 40.068 A1200 $F80722 move.w #$8200,$96(a0)) */
+u16 dmacon = 0x0200;                              /* DMAEN: exec sets it before us (KS 40.063 and 40.068 A1200 $F80722, A4000 $F80702 move.w #$8200,$96(a0)) */
 u32 blits_c, wfaults_c, cmfaults_c, bigblits_c;    /* bigblits_c: blits started by BLTSIZH (ECS/AGA) */
 
 /* Chip set presented to the OS: chip_set CS_OCS 0, CS_ECS 1, CS_AGA 2, CS_CD32 3 (AGA with Akiko, ak above), CS_SAGA 4 (AGA

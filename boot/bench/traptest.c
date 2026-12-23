@@ -26,7 +26,7 @@
  * 6-7). Then at IPL 7, CIA-B timer B one-shot from $6000, 52 ms without a CIA read (a loop timed
  * against TB first), then TBHI read until it is below $30: the counts of a gap reach the timers in
  * steps of at most CIA_STEP (vecs.c cia_count), so the poll finds the counter in its window, as
- * graphics.library's TOD test (Kickstart 40.063 $F8C4B8, 40.068 A1200 $F8BBCC) finds TAHI below $80. Then CIA-B's TOD read across 16
+ * graphics.library's TOD test (Kickstart 40.063 $F8C4B8, 40.068 A1200 $F8BBCC, A4000 $FAB124) finds TAHI below $80. Then CIA-B's TOD read across 16
  * carries into TODMID, on the Amiga table and on VBR 0 at IPL 5 and 7 (todrd: the 8520's read latch).
  * Then p1a, the fault contract's
  * cases (cart/chip.c acc_fault_c), each checked by its bytes (qemu has no

@@ -45,8 +45,8 @@ bench):
   ROM; not under the AROS ROM. 40.068 A1200: 2 pages, 8192 bytes ($FB6000-$FB6FFF in scsi.device,
   $FC5000-$FC5FFF in trackdisk.device); 40.063: 3 pages, 12288 bytes ($FB6000-$FB7FFF in scsi.device,
   $FC5000-$FC5FFF in trackdisk.device); the other modules hold no whole page. 40.068 A4000: 3 pages
-  ($F88000-$F89FFF, $FCC000-$FCCFFF). Kickstart's write sites inside these modules are not rewritten
-  (tests/kssites.py leaves them out).
+  (12288 bytes; $F88000-$F89FFF in scsi.device, $FCC000-$FCCFFF in trackdisk.device). Kickstart's write sites
+  inside these modules are not rewritten (tests/kssites.py leaves them out).
 - The cartridge's idle pages given to fast RAM: the whole pages from the end of vbr_tab's page up to .hibss at
   $F4D000 hold nothing ("The 1 MB block" below), so vecs.c idle_pages sets them in give[] beside the Kickstart
   pages at the first start of a Mac boot and of the -kernel bench, under the AROS ROM too; they come first after
@@ -155,6 +155,8 @@ tests/ref/40.068-A1200/ram.txt (2026-12-19) holds the figures of 40.068 A1200: 4
 40.063 at the same commit in every image but aros (2 Kickstart pages given, not 3), and a loss whose cause is
 open (196,592 bytes below the table in rom and bench on 40.063), which the table
 does not.
+tests/ref/40.068-A4000/ram.txt (2026-12-23) holds those of 40.068 A4000 (3 Kickstart pages given, as with 40.063): rom
+229,672 bytes of free fast RAM below the table, aros, which holds no Kickstart, 227,032.
 Free fast is given with HWProbe's code added back (284,520 bytes in memory, hunks of out/hwp/HWProbe), so a
 changed HWProbe leaves the figures as they are; what the measurement holds besides stays in them: HWProbe's
 32 KB stack (bench/hwprobe/rt.S STK) and the background shell running S:RamFree.
