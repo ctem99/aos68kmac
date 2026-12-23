@@ -4,6 +4,11 @@
     python3 -I tests/games.py --hdf <hdf> Lemmings        # one or more names of tests/games/<name>.txt; none: all
     python3 -I tests/games.py --hdf <hdf> --batch 1       # the scripts whose "batch" line says 1
     python3 -I tests/games.py --hdf <hdf> --times 5 -j 5 Lemmings   # five runs at once: every mark must be the same machine
+    python3 -I tests/games.py --hdf <hdf> --collect       # every script to its end or failure, then the failures by kind
+    python3 -I tests/games.py --hdf <hdf> --proof Lemmings          # each mark's steps without their input first: they must fail
+    python3 -I tests/games.py --hdf <hdf> --mute Lemmings           # the whole script without its input: it must fail
+    python3 -I tests/games.py --hdf <hdf> --find play Lemmings      # the memory cells that follow the input before the mark "play"
+    python3 -I tests/games.py --open Lemmings regs mem:c0:32        # gdbrsp.py's commands on the machine a failed run left
     python3 -I tests/games.py --list
 
 A run: a copy of the test volume with WHDLoad 20.1 (the archive and the pin of test whdload), the package under SYS:Games,
@@ -13,8 +18,11 @@ the volume or the head of the script is another) and every run goes on from ther
 seconds are 50 frames of the machine each, whatever the host has to do, and the same input meets the same instruction in every
 run. The script says what is pressed and when a screen is taken. Results, always in this form, in
 out/tests/games/<name>/: result.txt (one line per mark: start, title, play, sound, quit; its second, eight digits for the registers
-and the chip memory), each screen as <mark>.png,
-A.log, sound.wav; the last line of result.txt goes to the console too. Exit 1 when a mark failed.
+and the chip memory), A.log, sound.wav; the last line of result.txt goes to the console too. Exit 1 when a mark failed.
+Each mark's screen is held against the picture that chipdraw.py draws from the chips' registers and memory; where they differ, the
+screen (<mark>.png), the drawn one (<mark>.chips.png) and what the chips held (<mark>.chips) are kept; with --screens every mark's
+screen is. A failed run leaves failed/: failed.txt (where the program was, registers, copper lists, the log's end), the screen, and
+the machine for --open.
 
 Script: lines "word arguments", "#" a comment. Before the line "---":
   title TEXT                 the program's name
@@ -47,15 +55,19 @@ After it, the steps, in order; S: seconds of the guest, MS: its milliseconds:
                              two in turn (down | up: a cursor that went one row too far comes back); COND one of
                                diw XXXX/XXXX   a frame logged with that DIWSTRT/DIWSTOP from here on
                                log REGEX       that in the console log from here on
+                               mem ADDR SIZE OP VALUE
+                                               a cell of memory, b w or l wide, = != < > VALUE or with bits of it (&); numbers
+                                               decimal or $hex; old, old+N, old-N: what the cell held at the last mark
                                change P        more than P % of the screen other than the last mark's
                                still P         less than P % of the screen other than 2 s before
                                colours N       more than N colours on the screen
                                area RRGGBB P   more than P % of the screen in that colour
                              the last four with "in X Y W H" behind them: that part of the screen only, in the Mac's pixels
-  mark NAME [N] [: COND]     the screen NAME.png, with more than N colours (default 4) and other than the last mark's; with
-                             COND (change, colours, area) that met by the same picture instead of "other than the last"
-  moved NAME P [in X Y W H] [: COND]
-                             the screen NAME.png, with more than P % other than the last mark's (the program followed a step)
+  mark NAME [N] [: COND]     the screen, with more than N colours (default 4) and other than the last mark's; with
+                             COND (mem, change, colours, area) that met as well instead of "other than the last"
+  moved NAME [P [in X Y W H]] [: COND]
+                             the screen, with more than P % other than the last mark's, or COND met: the program followed a step
+  other N                    from here on up to N rows of a mark may differ from the picture drawn from the chips (the reason: a comment)
   workbench S                wait up to S seconds for the Workbench's window title: the program returned to the Shell; the mark quit
   measure NAME S             S seconds (none of the steps' input): renderer, ticks, sound level of that time"""
 import argparse, fcntl, hashlib, json, multiprocessing, os, re, shlex, shutil, socket, struct, subprocess, sys, time, zlib

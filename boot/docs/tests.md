@@ -374,12 +374,22 @@ program is started from S:User-Startup, and Return answers WHDLoad's splash wind
 A program is a script, tests/games/<name>.txt: first what is run (`title`, `batch`, `package`, `slave`, `options`,
 `kickstart`, `boot`, `quit`, and `joystick on` for a Slave that looks for a CD32 pad at its start only; for a program of AmigaOS, on a Picasso96 screen too, `run` and `files` instead of the package),
 after a line `---` the steps in their order: `wait`, `key`, `joy` (the joystick layer), `mouse`, `button`, `repeat`, `until`
-(a log line, a share of the screen changed, a still screen, a number of colours, or a DIWSTRT/DIWSTOP), `mark` (a screen of
-its own), `moved` (the screen followed the input), `measure`. The words and their arguments: the head of tests/games.py. A
+(a cell of memory, a log line, a share of the screen changed, a still screen, a number of colours, or a DIWSTRT/DIWSTOP), `mark`
+(a screen of its own), `moved` (the program followed the input), `measure`. The words and their arguments: the head of tests/games.py. A
 step that waits for a screen takes the program's own copper list line of the log ("[vecs] frame ... cop ...") where there is
 one, not a time; else the colour of a part of the screen (`area RRGGBB P in X Y W H`: a button, a frame round it, a figure's
 shirt), which `mark` and `moved` take behind a colon too. A share of the whole screen says only that something moved: a
-pointer, a line of text or clouds are enough for it.
+pointer, a line of text or clouds are enough for it. That the program followed an input is read from its memory: `moved run : mem
+$CC w > old+8` is the place of Turrican2's figure, `old` the cell at the last mark. `--find <mark>` finds such cells: it plays the
+steps before that mark four times from one saved machine (without input, whole, half as long, the other way round) and lists in
+find.txt the words that stay at rest without the input and after it, and follow it otherwise. Only addresses in the program's own
+memory at a fixed place are taken, not the cartridge's copies in fast memory or what the program allocated.
+
+An input is proved by leaving it out. `--proof` saves the machine before each mark's steps, plays them without the input, which must
+fail, goes back and plays them with it; `--mute` leaves out every input of a script. This showed that three marks of Turrican2 had
+passed on the curtain of blocks before the level and on the scenes of its title, CannonFodder's `briefing` and `fired` and
+SuperStardust's `flown` on what the program does by itself. The five scripts named below are proved so; the others still
+have shares of the screen.
 
 A run has the guest's own time (tests/guest.py). qemu counts 32 ns an instruction (`-icount shift=5,sleep=off`, as in the speed
 test), and the machine stands between the steps: the driver writes the cartridge's cell hb_frame so that heartbeat() is called in
@@ -397,12 +407,27 @@ ten at once, 15 runs fifteen at once 65 s. With `sleep` left on, five at once to
 
 Results, the same for every program, in out/tests/games/<name>/: result.txt with a line for each mark (start, the script's
 marks, the figures, sound, quit; "ok" or "BAD", the guest's seconds since the takeover, the machine's digits) and "PASS" or "FAIL" with the reason last; a PNG
-for each mark; A.log; sound.wav. A run fails on a mark not reached, on [alert], [exc], [crash] or [istack] in the log, on
-silence in the measured time, and when the quit key does not bring the Workbench screen back. The screens are looked at as
-well: a wrong colour or sprite passes every check here. The figures of `measure` come from the cartridge's cells: the renderer's
+of a mark that differs from the drawn picture, or of each mark with `--screens`; A.log; sound.wav. A run fails on a mark not reached, on [alert], [exc], [crash] or [istack] in the log, on
+silence in the measured time, on a picture not as drawn, and when the quit key does not bring the Workbench screen back. The figures of `measure` come from the cartridge's cells: the renderer's
 share of the time and its longest render, the ticks lost (ticks against frames: a render or a blit that held the tick off),
 trapped writes and blits a frame, the sound's peak. They are counted in instructions, the same at any load and with `-j N`: they compare builds,
 and say nothing of a real machine's speed.
+
+The picture is checked by tests/chipdraw.py: from the registers, the palette and the 2 MB of chip memory that the cartridge's
+renderer is about to use (a breakpoint at vecs_render) the host runs the copper list and draws every line, planes, HAM, dual
+playfield, AGA palettes and sprites, colours and registers changed within a line; the Mac's screen after that render must be the
+same, row by row. It is written from the hardware's rules, not from the cartridge's code, so a fault of the renderer does not repeat in it.
+It does not say whether the program set the chips up rightly. Sprites finer than the planes' pixels are also drawn at the planes'
+resolution, as the cartridge does (sprite.c); such rows are counted apart. Interlace, super-hires and a screen that is not 640
+wide are not drawn and named in the mark's line. `other N` in a script allows N rows that differ, with the reason.
+`python3 -I tests/chipdraw.py <mark>.chips <out.png>` draws a kept mark again.
+
+A run that fails keeps, at its first fault, in failed/: failed.txt (the program's interrupted address with its function, from the
+cartridge's symbols, the jump tables of the libraries and devices of the system that started it, and the ROM's modules: tests/where.py;
+the registers, the chips' registers, both copper lists, the log's end), the screen, and the machine (`savevm` in disk images of its
+own). `--open <name> <command>...` starts qemu standing on that machine and gives the commands to gdbrsp.py, as often as needed:
+`--open Turrican2 regs mem:c0:32 bp:52e0 cont:5`. It holds the cartridge it was made with: it serves to find a cause, not to test a changed cartridge.
+`--collect` runs every script to its end or failure and prints the failures by kind (out/tests/games/collect.txt).
 
 ### Blitter reference
 
