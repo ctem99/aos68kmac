@@ -1,0 +1,19 @@
+# commit: ad28fff390b7 with uncommitted changes
+# Kickstart: 40.068 A4000
+# mem: 64
+# per image and item: the smallest value of 3 runs and their spread (largest - smallest)
+rom free chip: 2078904 0
+rom free fast: 62029248 512
+rom largest fast: 54804448 0
+bench free chip: 2078904 0
+bench free fast: 62029792 0
+bench largest fast: 53755872 0
+release free chip: 2078904 0
+release free fast: 62089680 0
+release largest fast: 54861792 0
+aros free chip: 2043688 0
+aros free fast: 62594760 0
+aros largest fast: 54267872 0
+macfs free chip: 2078696 0
+macfs free fast: 61551936 0
+macfs largest fast: 54804448 0

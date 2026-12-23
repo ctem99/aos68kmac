@@ -3860,7 +3860,10 @@ def t_regs(args, d):
         check(names == ['joytest', 'vposw', 'clxcon2', 'cascade', 'cnt'], 'Not run: checks %s of joytest, vposw, clxcon2, cascade, cnt' % names)
         check(not bad and m.group(1) == '00', 'Not right: %s' % '; '.join(bad))
         sys.path.insert(0, os.path.join(BOOT, 'bench'))
-        winuae_lines('regtest', 'aga', r'\[regs\] ((?:joytest|vposw|cnt) [^\n]*)', log)
+        # VPOSR's bits 2-0 are the beam's line (V10-V8) at the reading, by chance above 255: not compared
+        beam = lambda m: '%s%04x $%04x' % (m[1], int(m[2], 16) & 0xFFF8, int(m[3], 16) & 0xFFF8)
+        winuae_lines('regtest', 'aga', r'\[regs\] ((?:joytest|vposw|cnt) [^\n]*)',
+                     re.sub(r'(vposw VPOSR after \$0000 and \$8000 \$)(\w{4}) \$(\w{4})', beam, log))
         time.sleep(1)
         no_bad(q)
     return '; '.join(re.findall(r'\[regs\] ([^\n]*) ok', log))
