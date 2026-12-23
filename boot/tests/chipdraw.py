@@ -175,7 +175,9 @@ class Frame:
         on = self.dma & 0x0220 == 0x0220 and y >= SPR0
         if fm & 0x8000 and on: raise Unknown('sprites scan-doubled')
         for n in range(8):
-            if not on or 0x15 + 4 * n + 2 >= first: continue           # the planes' fetch took its cycles (hard_3, figure of the DMA time slots)
+            if not on or 0x15 + 4 * n + 2 >= first:            # the planes' fetch took its cycles (hard_3, figure of the DMA time slots)
+                self.meet(n)
+                continue
             p = self.sp[n] & ~(2 * wide - 1)
             get = lambda q: int.from_bytes(b''.join(self.mem[(q + 2 * i) & self.mask:((q + 2 * i) & self.mask) + 2] for i in range(wide)), 'big') << 16 * (4 - wide)
             if y == SPR0 or y == self.ends(n)[1]:       # the stop: the next two control words

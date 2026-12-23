@@ -17,6 +17,6 @@ joy fire 500
 wait 4
 mark play 16
 joy up+right 1600                                      # it gathers way slowly
-moved flown : mem $41ADE w < old-5                                  # the ship's height
+moved flown : mem $41ADE w < old                        # the ship's height: it stays without the input, how far it gets differs
 joy fire 1000
 measure play 10

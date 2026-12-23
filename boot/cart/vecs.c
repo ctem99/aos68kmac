@@ -4884,9 +4884,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		nxe = e < nev ? ev[e].line : 0xFFFF;
 		}
 		LLAP(RP_LEND);
-		sm = pass ? spr_dmaq(y, (dmac & 0x0220) == 0x0220) : 0;          /* DMACON DMAEN + SPREN */
-		if (nsl) { sm = line_spr(line_cop(r, dmac, y), &ev[nsl - 1], &ev[e]); nsl = 0; }
-		LLAP(RP_LSPR);
 		if (!lay) {
 			/* the line's layout from the registers: it holds until the copper's next write */
 			diwstrt = r[0x8E >> 1]; diwstop = r[0x90 >> 1]; dh = r[0x1E4 >> 1];
@@ -5009,6 +5006,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				kd = 1;
 			}
 		}
+		/* DMACON DMAEN + SPREN: the sprites with DMA. A line's bitplane fetch takes the cycles of those whose slots it reaches
+		 * (sprite n's at $15 + 4n and two behind; WinUAE custom.cpp bprun). Worms: from DDFSTRT $28 sprites 5-7 have none. */
+		sm = !pass ? 0 : spr_dmaq(y, (dmac & 0x0220) != 0x0220 ? 0 : lay == 1 && ddfstrt < 0x34 && y >= vstart && y < vstop ? (ddfstrt - 0x14) >> 2 : 8);
+		if (nsl) { sm = line_spr(line_cop(r, dmac, y), &ev[nsl - 1], &ev[e]); nsl = 0; }
+		LLAP(RP_LSPR);
 		LLAP(RP_LLAY);
 		if ((int)y == vstop) vw = 0; else if ((int)y == vstart) vw = 1;
 		if (!vw || lay == 2) continue;

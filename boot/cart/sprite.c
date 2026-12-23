@@ -244,14 +244,15 @@ __attribute__((optimize("Os"))) int spr_cut_end(void)
 	return m;
 }
 
-/* sprite DMA of line y; on = DMACON DMAEN and SPREN. Returns the armed sprites (bit n). */
+/* sprite DMA of line y for the sprites below on (DMACON, the bitplane fetch: vecs.c vecs_render). Returns the armed sprites (bit n). */
 int spr_dma(int y, int on)
 {
 	int n, i, m = 0, nx = 0x7FFF;
 	if (y < spr_dnx && on == spr_don) return spr_dm;
 	for (n = 0; n < 8; n++) {
 		struct spr *s = &S[n];
-		if (on && y > vbe && s->dma && y != s->vstop && !sdb && fwb != 2 && (s->pt ^ lpg[n] << 12) + 2 * (u32)fwb <= 0x1000) {
+		const int o = n < on;
+		if (o && y > vbe && s->dma && y != s->vstop && !sdb && fwb != 2 && (s->pt ^ lpg[n] << 12) + 2 * (u32)fwb <= 0x1000) {
 			/* one that goes on, within the page of its last read */
 			const volatile u32 *p = (const volatile u32 *)s->pt;
 			u32 *a = (u32 *)(void *)s->a, *b = (u32 *)(void *)s->b;
@@ -267,7 +268,7 @@ int spr_dma(int y, int on)
 		if (y >= vbe) {
 			if (y == s->vstart) s->dma = 1;
 			if (y == s->vstop || y == vbe) { s->dma = 0; s->fetch = 1; }
-			if (on) {
+			if (o) {
 				const volatile u8 *p = (const volatile u8 *)s->pt;
 				int rep = sdb && s->dma && (s->pos & 0x80) && ((y ^ s->vstart) & 1);   /* doubled: the line before again */
 				if ((s->dma && !rep) || s->fetch) {                       /* the pages of the bytes read (2 x fwb at most) */
@@ -294,7 +295,7 @@ int spr_dma(int y, int on)
 		if (s->armed) m |= 1 << n;
 		/* the next line where this sprite's state can change */
 		if (y < vbe) nx = vbe;
-		else if (on && s->dma) nx = y + 1;
+		else if (o && s->dma) nx = y + 1;
 		else {
 			if (s->vstart > y && s->vstart < nx) nx = s->vstart;
 			if (s->vstop > y && s->vstop < nx) nx = s->vstop;
