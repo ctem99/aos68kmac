@@ -1249,6 +1249,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			 * restarted instruction (traced; trace_c makes it invalid again) */
 			rdfaults_c++;
 			if (((fa - 4) & 0xFFF) < 4) beam_rd = 1;       /* VPOSR, VHPOSR: a beam poll (vecs.c beam_rd) */
+			else if ((F16(0) & 0x0700) < 0x0300) beam_n = 0;
 			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) vb_poll(frame);   /* INTREQR (vecs.c) */
 			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines kept for it (sprite.c) */
 				clx_rd = 1;
@@ -1357,6 +1358,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	}
 	if (pg != 0x00DFF000) return 0;
 	wfaults_c++;
+	if ((F16(0) & 0x0700) < 0x0300) beam_n = 0;        /* the program goes on (vecs.c beam_n) */
 	acc_range(fa, ssw, pg, &lo, &hi, &ehi);
 	if (wbs_done(frame, ssw)) { TRAP_NOTE(1); return 1; }
 	/* No write-back completed the write: RTE restarts the instruction (qemu's 68040 restarts it instead of

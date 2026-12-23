@@ -919,8 +919,12 @@ static volatile u8 in_render, render_due, render_late;
  * a render of 96 % of each frame (no row drawn: the armed sprites' collisions on every line, sprite.c spr_pixels)
  * from line 41 to line 29 of the next, it saw lines 29-40 only and waited for ever. So a render that ran past the start
  * of the next frame, with the beam read since the render before (beam_rd: a VPOSR/VHPOSR read on VBR 0, chip.c), leaves
- * that frame undrawn: the program sees a whole frame of the beam before the next render. */
-u8 beam_rd;
+ * that frame undrawn: the program sees a whole frame of the beam before the next render.
+ * A render within its frame hides lines too, the same ones each time: Lemmings' loader waits until VHPOSR's line byte equals
+ * the one at its start and two more ($79218-$79236), and when that was line 57, behind the display's first (44), it waited
+ * for ever. So of the frames in which a program below level 3 does nothing to the chips but read the beam, every 17th is left undrawn
+ * (beam_n: the renders since it did more; 16 at most). */
+u8 beam_rd, beam_n;
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
 /* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
@@ -1277,7 +1281,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		ci_apply(vpos_c);
 		if (render) {
 			if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
-			render_due = 1; render_wait = 0; render_gap = 0;
+			render_due = beam_n < 16; render_wait = 0; render_gap = 0;
+			if (!render_due) beam_n = 0;                   /* a frame whose every line a beam poll sees */
 		}
 		/* Draw after graphics' VBlank server has run, not in the frame's first tick: for an
 		 * interlaced view it loads COP2LC (LOF/SHF list) only while the beam is still above the
@@ -1312,6 +1317,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 #endif
 			__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
 			in_render = 0;
+			beam_n = (u8)(beam_n + polled);
 			if (polled && vbl_n != v0) render_due = 0;     /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
 			{
 				/* T2 wraps after 65536 clocks (84 ms; a full redraw can take longer): the
@@ -2939,8 +2945,7 @@ static int nplanes(u16 c0, u16 fm);
  * chunky) reaches the line each of its moves is made on, and an instruction loop ends at the frame's last line
  * (frame_lines: 313 PAL, up to 2049 with VARBEAMEN; lines past 255 and 511 keep V8-V10 across a WAIT). */
 #define EV_BIG 10880                    /* moves in fast RAM (rnd_alloc): 64 KB */
-struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9 where on its line (EV_AT), 0: at its start; bit 0:
-                                       * a move to DMACON behind the line's bitplane fetch */
+struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9 where on its line (EV_AT), 0: at its start */
 #define EV_REG(e) ((e).reg & 0x1FEu)
 #define EV_AT(e) ((e).reg >> 9)
 #define EV_KEY(e) (((u32)(e).line << 20) ^ ((u32)(e).reg << 16))      /* line, place and register, for the signatures */
@@ -3063,7 +3068,9 @@ static __attribute__((noinline, optimize("Os"))) u16 ddf_start(u16 ds, u16 de, u
  * colour clock ds; nb blocks of blk clocks with f free cycles each) and the cycle from which a move shows only from the next
  * line (8 colour clocks, 16 lores pixels, before the window's right edge, DIWSTOP H / 2: a line has one value of each
  * register but the sprites' and a few colours (Moves within a line), and a move this late changes less of its line than it
- * leaves. Shadow of the Beast's sky: COLOR00 $678 at HP $40, 0 at HP $D0 of each line, DIWSTOP H $B0).
+ * leaves. Shadow of the Beast's sky: COLOR00 $678 at HP $40, 0 at HP $D0 of each line, DIWSTOP H $B0); plm likewise for the
+ * registers of the planes and DMACON, from the start of the line's last fetch on, which they come too late for (Guardian's and
+ * Project-X's plane pointers for the next line, moved before the window's right edge).
  * cop_at: the colour clock of the line's copper cycle s; cop_ix: the first cycle at or after colour clock h. Measured
  * in WinUAE 6.1.0 with lores of 4 to 6 planes and hires of 2 and 3, 32 WAITs each (bench/sprtest_winuae.py checks lores of 4 and
  * 5 planes): a MOVE whose second word is read
@@ -3078,7 +3085,7 @@ static __attribute__((noinline, optimize("Os"))) u32 dma_start(void)
 	for (i = 0; i < ci_n; i++) if (ci[i].reg == 0x096) d = dma_set(d, *(volatile u16 *)ci[i].at);
 	return d;
 }
-struct cop_ln { u32 ns, lim; int a, ds, nb, blk, f; };
+struct cop_ln { u32 ns, lim, plm; int a, ds, nb, blk, f; };
 static struct cop_ln cop_l[2];
 static int cop_vs, cop_ve;
 static u32 cop_key;                             /* the registers cop_l is made from (line_cop); 0: copper_run's */
@@ -3112,7 +3119,8 @@ static __attribute__((noinline, optimize("Os"))) void cop_lines(u16 c0, u16 fm, 
 		if (i && (dm & 0x0300) == 0x0300 && d >= 0 && np > 0) { l->nb = ((d + fu[k] - 1) / fu[k] + 1) * fu[k] / fs[k]; l->f -= np; }
 		l->ns = (u32)(nc - l->nb * ((fs[k] >> 1) - l->f));
 		if ((int)l->ns < 4) l->ns = 4;
-		l->lim = cop_ix(l, (int)(((we & 0xFFu) | 0x100) >> 1) - 8);
+		l->lim = l->plm = cop_ix(l, (int)(((we & 0xFFu) | 0x100) >> 1) - 8);
+		if (d > 0) l->plm = cop_ix(l, ds + d);
 	}
 }
 
@@ -3209,7 +3217,7 @@ met:
 
 static u32 copper_run(void)
 {
-	u32 lc = COP_LC(), pc = lc & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines, x;
+	u32 lc = COP_LC(), pc = lc & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines, x, k;
 	u16 line = 0, c0 = CR(0x100), fm = CR(0x1FC), ds = CR(0x092), de = CR(0x094), ws = CR(0x08E), we = CR(0x090), dm = (u16)dma_start();     /* before cl_pick: the last list's moves */
 	const struct cop_ln *L;
 	struct cev *ev;
@@ -3236,8 +3244,10 @@ static u32 copper_run(void)
 		if (sl >= L->ns) { sl -= L->ns; if (++line >= fl) break; COP_L(); }
 		if (!(a & 1)) {
 			u16 reg = (u16)(a & 0x1FE);
-			x = sl >= L->lim;
-			ev[n].line = (u16)(line + x); ev[n].reg = x ? reg : (u16)(reg | sl << 9); ev[n].val = b;
+			/* a plane register or DMACON behind the line's last fetch, any other but a sprite's from lim on: the next line's */
+			x = (u32)(reg - 0x140) < 0x40 ? 0 : sl >= L->lim || (sl >= L->plm && (((u32)(reg - 0x0E0) < 0x2C && reg != 0x106) || reg == 0x096));
+			for (k = n; k && ev[k - 1].line > line + x; k--) ev[k] = ev[k - 1];      /* in the order of the lines */
+			ev[k].line = (u16)(line + x); ev[k].reg = x ? reg : (u16)(reg | sl << 9); ev[k].val = b;
 			/* colours, pointers and the rest of $0A0 up: recorded only (most of a list) */
 			if (reg >= 0x0DC && reg != 0x100 && reg != 0x1FC) { n++; continue; }
 			if (reg >= 0x0A0 && reg < 0x0DC) {                                  /* audio: kept for ci_apply as well */
@@ -3266,10 +3276,7 @@ static u32 copper_run(void)
 			else if (reg == 0x094) de = b;
 			else if (reg == 0x08E) ws = b;
 			else if (reg == 0x090) we = b;
-			else if (reg == 0x096) {
-				if (!x && cop_at(L, (int)sl) > ddf_stop(ds, de, c0)) ev[n - 1].reg |= 1;
-				dm = (u16)dma_set(dm, b);
-			}
+			else if (reg == 0x096) dm = (u16)dma_set(dm, b);
 			else continue;
 			x = (u32)cop_at(L, (int)sl);         /* the line's cycles again with the new registers */
 			cop_lines(c0, fm, ds, de, ws, we, dm);
@@ -4600,7 +4607,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	s32 adv1 = 0, adv2 = 0;
 	s16 mod1 = 0, mod2 = 0;
 	u16 tc = t2_now(), tb = 0;
-	u32 dmac, dman, dma0;
+	u32 dmac, dma0;
 	u32 kc = ticks_c, kb = 0;
 
 	lap_t = tc; lap_k = kc; lap_nest = rnd_part[RP_NEST];
@@ -4668,7 +4675,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (i = 0xE0 >> 1; i < (0x100 >> 1); i++) sig = sig_add(sig, r[i]);
 	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) sig = sig_add(sig, TOPREG(i));
 	sig = sig_add(sig, r[0x1E4 >> 1]); sig = sig_add(sig, r[0x1FC >> 1]); sig = sig_add(sig, rnd_bk);
-	dmac = dman = dma0 = dma_start(); sig = sig_add(sig, dma0 & 0x0300);      /* bitplane DMA switched: drawn anew */
+	dmac = dma0 = dma_start(); sig = sig_add(sig, dma0 & 0x0300);      /* bitplane DMA switched: drawn anew */
 	ssig = sig == last_sig ? last_ssig : sig_add(scr_sig(ev, nev, r, cc), dma0 & 0x0300);   /* the same display setup: the same ssig */
 	/* top-of-frame state for the log line */
 	{
@@ -4699,7 +4706,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (ssig != scan_ssig || !last_sig || esig != last_esig || pal_gen != last_gen) {
 		u16 c0 = r[0x100 >> 1], c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], c4 = r[0x10C >> 1], ds = r[0x8E >> 1], de = r[0x90 >> 1], d2 = 0;
 		int v2 = 0, yy, chg = -1, ehb0 = 0, ehbm = 0, colev = 0, shr0 = 0, vw = 0;
-		u32 k = 0, bp = dma0, bn = dma0;
+		u32 k = 0, bp = dma0;
 		for (i = 0; i < 32; i++) xum[i] = 0;
 		xm_key = ~0u;
 		last_esig = esig; scan_ssig = ssig;
@@ -4708,7 +4715,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i] = aga_pal[i];
 		for (yy = 0; yy < (int)rnd_nl; yy++) {
 			int vs, ve, np;
-			bp = bn;
 			if (yy == 0x20) { s_bb = chip_ecs && (c0 & 1) && (c3 & 0x20); s_bg24 = s_bb ? 0 : T->fpal[0]; }
 			while (k < nev && ev[k].line <= (u16)yy) {
 				u16 reg = (u16)EV_REG(ev[k]), v = ev[k].val;
@@ -4722,7 +4728,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				else if (reg == 0x8E) { ds = v; v2 = 0; } else if (reg == 0x90) { de = v; v2 = 0; }
 				else if (reg == 0x1E4) { d2 = v; v2 = chip_ecs; }
 				else if (reg == 0x1FC) s_sfm = v;
-				else if (reg == 0x096) { bn = dma_set(bn, v); if (!(ev[k].reg & 1)) bp = bn; }
+				else if (reg == 0x096) bp = dma_set(bp, v);
 				k++;
 			}
 			vs = (ds >> 8) | (v2 ? (d2 & 7) << 8 : 0);
@@ -4754,11 +4760,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		dsig = sig_add(dsig, s_bg24);
 		if (ehb0 && !ehbm) for (i = 0; i < 32; i++) T->refpal[32 + i] = half24(T->refpal[i]);    /* for the CLUT */
 		if (chip_ecs && !chip_aga) ecs_shres_pal(T->refpal, T->refpal);                                  /* ECS super-hires */
+		last_gen = pal_gen;                /* before the frame's own last colours, which the next one begins with (pal0) */
 		if (colev) for (i = 0; i < 256; i++) if (aga_pal[i] != T->fpal[i]) { aga_pal[i] = T->fpal[i]; pal_gen++; }
 		/* a palette that changes down the frame: the frame CLUT when its colours fit (fpal free from here) */
 		xm_ehb = ehb0;
 		s_xm = clut_own && xm && s_multi && !s_ham && !ehbm && xm_build(nev);
-		last_gen = pal_gen;
 		clut_chk = 1;
 	}
 	firstp = s_firstp; lastp = s_lastp;
@@ -4844,7 +4850,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		int hk, hb;                                      /* hb: a HAM line held in bytes */
 		u32 lsig;
 		nlc = 0;
-		if (dmac != dman) { dmac = dman; lay = 0; lm_next = 0; }
 		if (y >= nxe) {                                  /* the copper's moves of this line (nxe: the next one's line) */
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
@@ -4873,7 +4878,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				else if (!nsl) nsl = e + 1;
 			}
 			else if (reg == 0x1FC) { if (pass) spr_fmode(ev[e].val); }
-			else if (reg == 0x096) { dman = dma_set(dman, ev[e].val); if (!(ev[e].reg & 1)) dmac = dman; }
+			else if (reg == 0x096) dmac = dma_set(dmac, ev[e].val);
 			e++;
 		}
 		nxe = e < nev ? ev[e].line : 0xFFFF;
@@ -5344,7 +5349,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 
 		for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 		for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
-		e = 0; lay = 0; lm_next = 0; dhv = 0; vfirst = VF_NONE; dmac = dman = dma0;
+		e = 0; lay = 0; lm_next = 0; dhv = 0; vfirst = VF_NONE; dmac = dma0;
 	}
 	}
 	/* the display registers keep what the list wrote last, for the next frame's top, until the CPU writes them: Slam Tilt's

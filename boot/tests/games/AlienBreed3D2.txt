@@ -14,7 +14,8 @@ wait 4
 until 30 colours 30
 mark menu 20                                           # the fire has 26 to 31 colours
 joy fire 300                                           # Play Game
-wait 8
+until 40 colours 4                                     # after the loading
+wait 2
 mark story 1
 joy fire 300
 wait 6

@@ -7,8 +7,8 @@ quit kp_multiply
 ---
 wait 5
 mark title 60
-joy fire 300
-wait 5
+until 40 change 3 : joy fire 300 / 5
+wait 1
 mark language 6
 joy fire 300                                           # English
 until 60 colours 60

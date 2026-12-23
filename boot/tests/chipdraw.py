@@ -8,16 +8,19 @@ modulos), the window as a flip-flop, one playfield, two, half-bright, HAM6 and H
 further down), the palette of 256 colours of 24 bits. A colour changed inside a line is drawn a little before its place, and once
 more COP_LATE pixels further on: the copper's cycles taken by planes, sprites and the blitter are not counted, so any place between
 passes. What the cartridge shows otherwise by design is followed: a window's place on the screen (column), whole pixels of a finer
-scroll, a pointer written during the fetch, the fixed colour table of an 8-bit screen (fixed).
+scroll, a pointer written during the fetch, the fixed colour table of an 8-bit screen (fixed), a line on which the copper sets more
+colours than the cartridge draws at their places (MANY).
 Not drawn, and said so (Unknown): interlace, scan doubling, super-hires. Memory and registers are those at the start of the
-cartridge's drawing: rows that a program changes while they are drawn differ.
+cartridge's drawing; no program runs until it is done, so nothing changes meanwhile.
 
     python3 -I tests/chipdraw.py <kept chips> <out.png>    # draws again what tests/games.py kept of a mark (<mark>.chips)"""
-import struct, sys, zlib
+import math, struct, sys, zlib
 
 COP_LATE, COP_SOON = 48, 8                                 # hires pixels: 12 and 2 colour clocks
 INTO = 24                                                  # colour clocks: a register (no colour) written this far into the fetch counts as before it
 FETCH0, SPR0 = 0x18, 25                                    # first colour clock of a fetch (hard_3); first line of the sprites' DMA (hard_4), PAL
+
+MANY, MANY0 = 8, 56                                        # docs/cartridge.md "Moves within a line": more colour moves than these from this colour clock on
 
 
 class Unknown(Exception): pass
@@ -46,25 +49,48 @@ class Frame:
         self.spr = [None] * 8                              # [vstart, vstop, x, attached, data A, data B, width] of a sprite armed
         self.dma = self.reg(0x002)                         # DMACONR: the bits set, not the last word written
         self.at = []                                       # of each line, the pixel at the screen's left edge
+        self.many = {}                                     # line: its ways with one palette for the whole line, after each of its colour moves
         self.half = []                                     # as out, the sprites' pixels at the planes' resolution where that differs
+        for v in [e[2] for ev in self.copper() for e in ev if e[1] == 0x096]:      # the frame begins as the list's own moves left it in the one before
+            self.dma = self.dma | v & 0x7FFF if v & 0x8000 else self.dma & ~v
         self.out = [self.line(y, ev) for y, ev in enumerate(self.copper())]
 
     def reg(self, a): return self.r[a >> 1]
     def long(self, a): return self.r[a >> 1] << 16 | self.r[(a >> 1) + 1]
     def word(self, a): a &= self.mask; return self.mem[a] << 8 | self.mem[a + 1]
 
-    # ---- the copper: [(colour clock, register, value)] of each line
+    # ---- the copper: [(colour clock from which it acts, register, value, colour clock of the write)] of each line
     def copper(self):
         ev = [[] for _ in range(self.lines)]
         if self.dma & 0x0280 != 0x0280: return ev
         pc, y, h, n = self.long(0x080), 0, 0, 0
         lc1, lc2 = pc, self.long(0x084)
+        own = {a: self.reg(a) for a in (0x08E, 0x090, 0x092, 0x094, 0x100, 0x1FC)}       # as the list leaves them: they say which cycles the planes take
+        dma, got = self.dma, None
+        def step(y, h):
+            """the copper's next cycle: every other colour clock but those in which planes are fetched (hard_3, figure of the DMA time
+            slots: lores 8 4 6 2 7 3 5 1, hires 4 2 3 1 twice, the copper's the 1st, 3rd, 5th, 7th; a wider fetch leaves the rest of its round free, AA 21)"""
+            h += 2
+            if h >= 226: y, h = y + 1, h - 226
+            a, b, u, take = got
+            while a <= y & 511 < b and h >= u[0] and h < u[1] and (h - u[0]) % u[2] >> 1 in take: h += 2
+            return y, h
+        def slots():
+            a, b, c0, fm = own[0x08E], own[0x090], own[0x100], own[0x1FC] if self.aga else 0
+            hires, np = c0 >> 15, c0 >> 12 & 7 | (c0 & 0x10 if self.aga else 0) >> 1
+            strt, stop = max(own[0x092] & 0xFE, FETCH0), min(own[0x094] & 0xFE, 0xD8)
+            if self.aga and own[0x094] & 0xFE > 0xE2: strt = FETCH0        # as in line()
+            unit = max(8, (4 if hires else 8) * (1, 2, 2, 4)[fm & 3])
+            take = [i for i, p in enumerate((4, 3, 4, 3) if hires and unit == 8 and not fm & 3 else (8, 6, 7, 5)) if p <= np] if dma & 0x0300 == 0x0300 else []
+            return a >> 8, b >> 8 | (0 if b & 0x8000 else 0x100), (strt, strt + ((max(0, stop - strt) + unit - 1) // unit + 1) * unit, unit), take
+        got = slots()
         while y < self.lines and n < 30000:
             n += 1
             a, b = self.word(pc), self.word(pc + 2)
             pc += 4
-            h += 4                                         # a move: two memory cycles, every other colour clock (hard_2)
-            if h >= 227: h -= 227; y += 1
+            y0, at = step(y, h)                            # a move: two memory cycles, every other colour clock (hard_2); the second at `at`
+            y, h = step(y0, at)
+            if y > y0: at = 0
             if y >= self.lines: break
             if not a & 1:
                 reg = a & 0x1FE
@@ -75,7 +101,11 @@ class Frame:
                 if reg == 0x082: lc1 = lc1 & 0xFFFF0000 | b
                 if reg == 0x084: lc2 = lc2 & 0xFFFF | b << 16
                 if reg == 0x086: lc2 = lc2 & 0xFFFF0000 | b
-                ev[y].append((h, reg, b))
+                ev[y].append((h, reg, b, at))
+                if reg in own or reg == 0x096:
+                    if reg in own: own[reg] = b
+                    else: dma = dma | b & 0x7FFF if b & 0x8000 else dma & ~b
+                    got = slots()
                 continue
             if (a, b) == (0xFFFF, 0xFFFE): break
             vp, hp, ve, he = a >> 8, a & 0xFE, b >> 8 & 0x7F | 0x80, b & 0xFE
@@ -83,13 +113,14 @@ class Frame:
             if b & 1:                                      # SKIP
                 if past(y, h): pc += 4
                 continue
-            if past(y, h): h += 2; continue
-            while y < self.lines:                          # WAIT
+            y, h = step(*step(y, h))                       # WAIT
+            if past(y, h): continue
+            while y < self.lines:
                 if (y & ve & 255) < (vp & ve): y, h = y + 1, 0; continue
                 while h < 227 and not past(y, h): h += 2
                 if h < 227: break
                 y, h = y + 1, 0
-            h += 2
+            y, h = step(y, max(h - 2, 0))                  # its last cycle: the first free one from there on
         return ev
 
     # ---- registers
@@ -156,6 +187,22 @@ class Frame:
                 self.spr[n] = [0, 0, self.sprx(n), self.r[(0x142 >> 1) + 4 * n] >> 7 & 1, get(p), get(p + 2 * wide), 16 * wide]
                 self.sp[n] = p + 4 * wide
 
+    def pieces(self, moves):
+        """[[what sprite n shows on the line, from left to right]]: its data are taken when the beam meets its position, so a sprite moved
+        by the copper behind that shows again further on (hard_4, sprites reused)"""
+        out, last = [[] for _ in range(8)], [0] * 8
+        def met(n, to):
+            s = self.spr[n]
+            if s and s[6] and last[n] <= s[2] - 2 < to: out[n].append(list(s))
+        for h, reg, v, at in moves:                        # the counter's pixel two colour clocks' half behind the write (WinUAE 6.1.0, bench/sprtest_winuae.py)
+            n = (reg - 0x140) >> 3
+            x = 4 * at + 4 - (2 if reg & 4 and self.spr[n] and self.spr[n][6] else 0)
+            met(n, x)
+            last[n] = x
+            self.write(reg, v)
+        for n in range(8): met(n, 9999)
+        return out
+
     # ---- a line: [(R, G, B rows)] in hires pixels, one or two ways
     def line(self, y, ev):
         aga = self.aga
@@ -163,12 +210,16 @@ class Frame:
         self.y, f0 = y, max(strt, FETCH0)
         # a plane pointer written while the line is fetched: the whole line's, as in the cartridge
         end = self.reg(0x094) & 0xFE
+        moves = [e for e in ev if 0x140 <= e[1] < 0x180 and e[0] >= 0x17 + 4 * (e[1] - 0x140 >> 3)]       # behind the sprite's DMA
+        late = [e for e in ev if 0x120 <= e[1] < 0x140 and e[0] >= 0x15 + 4 * (e[1] - 0x120 >> 2)]        # a pointer: the next line's
+        ev = [e for e in ev if e not in moves and e not in late]
         first = [e[0] < (f0 - 4 if 0x180 <= e[1] < 0x1C0 or e[1] == 0x106 else end if 0x0E0 <= e[1] < 0x100 else f0 + INTO) for e in ev]
+        con3 = [e[2] for e in ev if e[1] == 0x106 and e[0] < f0 + INTO]        # for the colours behind it in the list at once, for the picture the line's
         for e, now in zip(ev, first):
-            if now: self.write(*e[1:])
+            if now: self.write(*e[1:3])
         ev = [e for e, now in zip(ev, first) if not now]
         c0, c1, c2 = self.reg(0x100), self.reg(0x102), self.reg(0x104)
-        c3, c4, fm = (self.reg(0x106), self.reg(0x10C), self.reg(0x1FC)) if aga else (0x0C00, 0x0011, 0)
+        c3, c4, fm = (con3[-1] if con3 else self.reg(0x106), self.reg(0x10C), self.reg(0x1FC)) if aga else (0x0C00, 0x0011, 0)
         hires, np = c0 >> 15, c0 >> 12 & 7 | (c0 & 0x10 if aga else 0) >> 1
         if c0 & 4: raise Unknown('interlace')
         # the window (hard_3; DIWHIGH: AA 7)
@@ -178,12 +229,15 @@ class Frame:
         if self.d2:
             vs, ve = a >> 8 | (hi & 7) << 8, b >> 8 | (hi & 0x700)
             hs, he = hs + (hi >> 5 & 1) * 512, (b & 255) * 2 + (hi >> 13 & 1) * 512
+        if he > 910: hs, he = hs if y == vs else 4, 912      # a stop past 455 is never met: open on to the next line (Minimig Denise.v)
         self.at.append(self.at[-1] if self.at else 258)
         if y == 0: self.open = False
         if y == vs: self.open = True
         if y == ve: self.open = False
         fetch = self.open and np and self.dma & 0x0300 == 0x0300
         self.sprites(y, max(self.reg(0x092) & 0xFE, FETCH0) if fetch else 0xFF)
+        for e in late: self.write(*e[1:3])
+        self.show = self.pieces(moves)
         W = 1024
         idx, rgb, draws = bytearray(W), None, []
         if fetch:
@@ -212,6 +266,7 @@ class Frame:
             lim = (64 * wide >> hires) - 1                 # no further than a round's pixels
             # the shifters load at places a round apart counted from $18, not from DDFSTRT (WinUAE drawing.cpp delayoffset)
             # The cartridge shows whole pixels: of a finer scroll the part of a pixel is left out at the window's start
+            wait = (sh[0] - (strt - FETCH0) * 8 & lim & ~63) // 2      # whole 16 lores pixels before the first fetched one
             border = aga and c0 & 1 and c3 & 0x22 == 2      # BRDSPRT: sprites show in the border, too (AA, BPLCON3)
             q, w0 = 1 if hires else 2, min(hs, 0x102) if border else hs
             sh = [w0 - x0 - q * int(((w0 - x0) * 2 - (s - (strt - FETCH0) * 8 & lim)) / (2 * q)) for s in sh]
@@ -226,7 +281,7 @@ class Frame:
                 f = bytes(max(0, x0 + sh[k])) + c[max(0, -x0 - sh[k]):]
                 field.append((f + bytes(W))[:W])
             lo, hx = max(0, hs), min(W, he)
-            self.at[-1] = self.column(hs, he, x0, 8 * nbyte * px, hires, border)
+            self.at[-1] = self.column(4 if he == 912 else hs, he, x0, 8 * nbyte * px + wait, hires, border)
             one, two = field[0][lo:hx], field[1][lo:hx]
             if border:
                 a, b = min(lo, 0x102), max(hx, 0x102 + 640)
@@ -246,7 +301,7 @@ class Frame:
             xor = c4 >> 8
             idx[lo:hx] = pix.translate(bytes(v ^ xor for v in range(256))) if xor else pix
             if ham: rgb = self.hold(idx, lo, hx, 1 if hires else 2, np)
-            for k in (0, px if any(self.spr) else 0):
+            for k in (0, px if any(self.show) else 0):
                 try: over = self.over(lo, hx, m1, m2, c2, c3, c4, k)
                 except Unknown: over = None                # 35 ns: only at the planes' resolution
                 if k and over == draws[0][2]: continue
@@ -258,37 +313,42 @@ class Frame:
         else: lo, hx, draws = 0, 0, [(idx, None, {})]
         ehb = fetch and np == 6 and not hires and not c0 & 0xC00 and not (aga and c2 & 0x200)
         # colours inside the line
+        def drawn(idx, rgb, cuts):
+            if ehb:
+                for _, _, pal in cuts: pal[32:64] = [c >> 1 & 0x7F7F7F for c in pal[:32]]
+            way = [bytearray(), bytearray(), bytearray()]
+            for g, s in enumerate((16, 8, 0)):
+                for x, to, pal in cuts: way[g] += idx[x:to].translate(bytes(c >> s & 255 for c in pal))
+                if rgb: way[g][lo:hx] = bytes(c >> s & 255 for c in rgb[lo:hx])
+                if c0 & 1 and c3 & 0x20: way[g][:lo], way[g][hx:] = bytes(lo), bytes(W - hx)     # BRDRBLNK
+            return way
         ways, half, start = [], [], list(self.pal)
         cols = [e for e in ev if 0x180 <= e[1] < 0x1C0 or e[1] == 0x106]
         for late in ((-COP_SOON, COP_LATE) if cols else (0,)):
             self.pal[:] = start
-            keep, cuts, x = self.reg(0x106), [], 0
-            for h, reg, v in cols:
+            keep, cuts, x, pals, n = self.reg(0x106), [], 0, [list(start)], 0
+            for h, reg, v, _ in cols:
                 to = max(0, min(W, 4 * h + late))
                 if to > x: cuts.append((x, to, list(self.pal))); x = to
                 if reg == 0x106: self.r[0x106 >> 1] = v
                 else: self.setcol(self.pal, (reg - 0x180) >> 1, v)
+                if self.pal != pals[-1]:
+                    pals.append(list(self.pal))
+                    n += h >= MANY0
             cuts.append((x, W, list(self.pal)))
             self.r[0x106 >> 1] = keep
-            if ehb:
-                for _, _, pal in cuts: pal[32:64] = [c >> 1 & 0x7F7F7F for c in pal[:32]]
-            for k, (idx, rgb, over) in enumerate(draws):
-                if over is None: continue
-                way = [bytearray(), bytearray(), bytearray()]
-                for g, s in enumerate((16, 8, 0)):
-                    for x, to, pal in cuts: way[g] += idx[x:to].translate(bytes(c >> s & 255 for c in pal))
-                    if rgb: way[g][lo:hx] = bytes(c >> s & 255 for c in rgb[lo:hx])
-                    if c0 & 1 and c3 & 0x20: way[g][:lo], way[g][hx:] = bytes(lo), bytes(W - hx)     # BRDRBLNK
-                (half if k else ways).append(way)
+            for k, (i2, rgb2, over) in enumerate(draws):
+                if over is not None: (half if k else ways).append(drawn(i2, rgb2, cuts))
+            if n > MANY: self.many[y] = lambda: ([drawn(i2, rgb2, [(0, W, list(p))])] for p in pals[::-1] for i2, rgb2, over in draws if over is not None)
         for e in ev:
-            if not 0x180 <= e[1] < 0x1C0: self.write(*e[1:])
+            if not 0x180 <= e[1] < 0x1C0: self.write(*e[1:3])
         self.half.append(half)
         return ways
 
     @staticmethod
     def column(hs, he, x0, n, hires, border):
         """the hires pixel at the screen's left edge: the cartridge shows a window in the screen's middle, one wider than the screen
-        without its pixels beside the n fetched ones, and cuts what is still too wide on both sides (cart/vecs.c, the line's
+        without its pixels beside the n from the fetch's start to its last, and cuts what is still too wide on both sides (cart/vecs.c, the line's
         layout). border: sprites show in the border, the normal display's 320 pixels at least are shown"""
         if border: hs, he = min(hs, 0x102), max(he, 0x102 + 640)
         elif he - hs > 640: hs = max(hs, x0); he = min(he, x0 + n)
@@ -312,27 +372,27 @@ class Frame:
     def over(self, lo, hx, m1, m2, c2, c3, c4, unit=0):
         """{x: colour register} of the sprites that show in front of the playfields (BPLCON2: hard_4). unit: a plane's pixel in
         hires ones, into which finer sprite pixels go, the first that shows of each (the cartridge's, sprite.c spr_pixels)"""
-        got, sp = {}, self.spr
+        got, sp = {}, self.show
         if not any(sp): return got
         px = (2, 2, 1, .5)[c3 >> 6 & 3]
         if not unit and px < 1: raise Unknown('sprites of 35 ns')
         def bits(n):
-            s = sp[n]
             d = {}
-            if s and s[6]:
-                a, b = s[4], s[5]
+            for j, s in enumerate(sp[n]):
+                a, b, new, end = s[4], s[5], {}, sp[n][j + 1][2] if j + 1 < len(sp[n]) else 9999
                 for i in range(s[6]):
                     v = a >> 63 - i & 1 | (b >> 63 - i & 1) << 1
-                    if v:
-                        if px < unit:
-                            x = lo + int(s[2] + i * px - lo) // unit * unit
-                            for k in range(unit): d.setdefault(x + k, v)
-                        else:
-                            for k in range(px): d[s[2] + i * px + k] = v
+                    x = s[2] + i * px
+                    if not v or x >= end: continue
+                    if unit:                               # every plane's pixel that it touches
+                        for k in range(int(x - lo) // unit * unit, math.ceil((min(x + px, end) - lo) / unit) * unit): new.setdefault(lo + k, v)
+                    else:
+                        for k in range(px): new[x + k] = v
+                d.update(new)
             return d
         for pair in range(4):
             e, o = bits(2 * pair), bits(2 * pair + 1)
-            if sp[2 * pair + 1] and sp[2 * pair + 1][3]:
+            if sp[2 * pair + 1] and sp[2 * pair + 1][0][3]:
                 lay = {x: (e.get(x, 0) | o.get(x, 0) << 2) + (c4 & 15) * 16 for x in {*e, *o}}
             else:
                 lay = {x: v + 4 * pair + (c4 & 15) * 16 for x, v in o.items()}
@@ -363,6 +423,10 @@ def compare(frame, img):
             now = {y for y in may if frame.half[y] and row(y, frame.half[y], s)}
             coarse += bool(now)
         if not now:
+            for y in may & set(frame.many):
+                if callable(frame.many[y]): frame.many[y] = list(frame.many[y]())        # drawn when first asked for
+            now = {y for y in may & set(frame.many) if any(row(y, x, s) for x in frame.many[y])}
+        if not now:
             bad.append(r)
             may = {y + k for y in may for k in (0, 1, 2) if y + k < frame.lines}
             if len(may) > 40: may = set(range(frame.lines))
@@ -379,8 +443,9 @@ def fixed(frame, img):
     """the frame's lines in the colours of the fixed table, when the screen has no others; else False"""
     w, h, px = img
     if not all(set(px[g::3]) <= set(t) for g, t in enumerate((RG3, RG3, B2))): return False
-    for ways in frame.out + [x for x in frame.half if x]:
-        for x in ways: x[:] = [bytes(l).translate(t) for l, t in zip(x, (RG3, RG3, B2))]
+    table = lambda ways: [[bytes(l).translate(t) for l, t in zip(x, (RG3, RG3, B2))] for x in ways]
+    for ways in frame.out + [x for x in frame.half if x]: ways[:] = table(ways)
+    frame.many = {y: lambda f=f: [table(ways) for ways in (f() if callable(f) else f)] for y, f in frame.many.items()}
     return True
 
 
