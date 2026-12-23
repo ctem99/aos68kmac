@@ -3,6 +3,7 @@ batch 2
 package P/PinballDreams_v1.5_0377.lha
 slave PinballDreams/PinballDreams.Slave
 joystick on
+speed 125
 ---
 # the Slave makes the table's keys of a CD32 pad: left and blue the flippers, down the spring, fire a player more
 until 30 colours 2
