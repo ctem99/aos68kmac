@@ -155,6 +155,8 @@ tests/ref/40.068-A1200/ram.txt (2026-12-19) holds the figures of 40.068 A1200: 4
 40.063 at the same commit in every image but aros (2 Kickstart pages given, not 3), and a loss whose cause is
 open (196,592 bytes below the table in rom and bench on 40.063), which the table
 does not.
+tests/ref/40.068-A4000/ram.txt (2026-12-23) holds those of 40.068 A4000 (3 Kickstart pages given, as with 40.063): rom
+229,672 bytes of free fast RAM below the table, aros, which holds no Kickstart, 227,032.
 Free fast is given with HWProbe's code added back (284,520 bytes in memory, hunks of out/hwp/HWProbe), so a
 changed HWProbe leaves the figures as they are; what the measurement holds besides stays in them: HWProbe's
 32 KB stack (bench/hwprobe/rt.S STK) and the background shell running S:RamFree.
