@@ -100,6 +100,11 @@ after a qemu build change the other host's file stays "Not comparable" until tha
 and then: a group gives 18.7, 21.3 or 23.3 ms for lores 32 colours by where the frames fall. A larger table in exec memory
 alone, with no code changed, moves it from 18,692 to 23,304 us (2026-12-21), beyond the limit of the reference 18,710; the
 groups are in Speed.txt.
+The two ROMs compared (2026-12-23, the same code and qemu build, in turn on one arm64 host, five runs of 40.068 A1200 and six of 40.063): no
+value differs beyond the runs' spread but one trapped write by 0.1 %; window drag 665 us per step, pointer move 255 us, 298 trapped writes per
+second on the idle Workbench, blitter copy 82 ns per word on both. A single run can still show 3 to 4 % on "full frame" of lores 256 colours
+(34.1 to 36.0 ms) and of the copper gradient (38.8 to 40.7 ms), and 12 % on "scrolling frame, sideways": levels that come from the renders
+and frames that fall into the window; the time per redrawn row is the same on both. Such a value is judged by several runs of each side, not by one.
 A missing file for this host fails "Not compared: no reference tests/ref/<ROM>/speed-<arch>.txt" (40.068 A1200 has
 speed-arm64.txt only, taken on this arm64 host: an x86_64 host runs --update-refs on it first).
 A qemu patch changed in place (patched into the build tree by hand) fails the BUILD.txt check; the build is
