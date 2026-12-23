@@ -53,7 +53,7 @@ extern volatile u32 adb_keys_c, adb_mouse_c, adb_sr_c, adb_replies_c, adb_btn_c;
 extern volatile u8 adb_last_status, adb_last_state;
 int key_pop(void); extern volatile u8 kq_head, kq_tail;
 void adb_init(void);
-void adb_tick(u32 d);
+void adb_tick(void);
 
 static u32 fb, fbrow, fbw, fbh, fbdepth, scc;
 static u32 ram_size;                /* bytes of Mac RAM (HWINFO[12] or the first bootinfo BI_MEMCHUNK) */
@@ -1201,7 +1201,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	}
 	{
 		static u32 hb_frame;
-		if (frames_c - hb_frame >= 250) { hb_frame = frames_c; heartbeat(pc, (u32)ipl); }   /* every 5 s (50 Hz) */
+		/* every 5 s (50 Hz); a line that someone is writing is waited for, up to 1 s */
+		if (frames_c - hb_frame >= (blog_buf[(blog_pos - 1) & (BLOG_SIZE - 1)] == '\n' ? 250 : 300)) { hb_frame = frames_c; heartbeat(pc, (u32)ipl); }
 #ifndef RELEASE
 		if (con_pos != con_end && (*(volatile u8 *)(dual_scc ? scc : scc + 2) & 4)) con_send(con_pos + 1);
 #endif
@@ -1233,9 +1234,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	/* Real elapsed time from VIA1 T2 (free-running down-counter at 783360 Hz), so virtual time keeps
 	 * pace with the wall clock whatever the tick rate: the beam's lines (beam_lq: 50 VIA clocks a PAL
 	 * line, 15667 lines/s), CIA E-clock 709379 Hz (= 0.9056 VIA clocks, 59347/65536). */
-	u32 d = via_elapsed();
 	{
-		u32 lines, render = 0;
+		u32 d = via_elapsed(), lines, render = 0;
 		if (d >= 400) ticks_lost_c += d / 200 - 1;      /* held off past the next period: those periods had no tick */
 		/* T2 is 16 bits (83.7 ms): deltas up to 60000 (76 ms) are real time. The old 25 ms clamp
 		 * dropped time whenever a tick was held off longer (e.g. a full redraw in the tick). */
@@ -1335,7 +1335,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	CW(0x006) = (u16)((vpos_c << 8) | (u16)(t2_acc * beam_hcc / beam_lq));
 	}
 
-	adb_tick(d);
+	adb_tick();
 	/* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
 	{
 		static u32 key_ticks;

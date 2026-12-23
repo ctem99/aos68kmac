@@ -21,6 +21,8 @@ KEYS = {'spc': 'space', 'ret': 'return', 'shift': 'shift', 'esc': 'esc', 'ctrl':
 class Mame(Q.Qemu):
     """One run. disks: {SCSI ID: image}, written to (give copies); cd: an image for the drive at ID 3, which is always there;
     sound: a WAV file for what the speaker gets. A.log and B.log: the modem and the printer port, 9600 8N1."""
+    HOLD = 0.08        # seconds a key is held: the keyboard is looked at when it is polled alone (macadb.cpp adb_talk), up to 51 ms apart (cart/adb.c adb_tick)
+
     def __init__(self, name, out, disks, cd=None, sound=None, mem=None, args=()):
         self.name, self.out, self.console, self.now = name, out, 'B', 0.0
         os.makedirs(out, exist_ok=True)
@@ -100,9 +102,9 @@ class Mame(Q.Qemu):
             if r or self.now >= end: return r or None
             self.sleep(every)
 
-    def wait_log(self, pattern, timeout, ch=None, start=0):
+    def wait_log(self, pattern, timeout, ch=None, start=0, step=STEP):
         rx = re.compile(pattern)
-        return self.wait(lambda: rx.search(self.log(ch), start), timeout)
+        return self.wait(lambda: rx.search(self.log(ch), start), timeout, step)
 
     def read(self, a, n): return bytes.fromhex(self.lua('return bed.read(0x%x,%d)' % (a, n)))
     def write(self, a, b): self.lua('bed.write(0x%x,"%s")' % (a, b.hex()))

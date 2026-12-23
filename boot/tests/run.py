@@ -1239,7 +1239,20 @@ def wav_left(path):
     raw = d[p + 8:]
     raw = raw[:len(raw) // (2 * ch) * 2 * ch]
     a = struct.unpack('<%dh' % (len(raw) // 2), raw)
-    return rate, a[::ch], a[ch - 1::ch]
+    return rate, a[::ch], a[min(1, ch - 1)::ch]                # MAME writes a third channel, silent
+
+
+def unheld(x, rate, start):
+    """MAME's WAV, which begins with the machine: nothing before start (seconds: the Mac's chime), and 0 where the sound chip holds
+    a level, 5 ms and longer (its FIFO is empty: it repeats the last sample, as the real one does)"""
+    x, i, n = list(x), int(start * rate), rate // 200
+    x[:i] = [0] * i
+    while i < len(x):
+        j = i
+        while j < len(x) and x[j] == x[i]: j += 1
+        if j - i >= n: x[i:j] = [0] * (j - i)
+        i = j
+    return x
 
 
 def peaks(rate, x, y, skip):
@@ -1335,6 +1348,7 @@ def t_paula(args, d):
         if os.path.exists(wav): os.remove(wav)
         with machine(args, 'paula-' + names[lvl], sub, hdf, img=img, wav=wav) as q:
             m = q.wait_log(r'boot settings[^\n]*Paula (\w+)\W', 90)   # \W: the word received whole
+            start = q.now if args.bed == 'mame' else 0
             check(m and m.group(1) == names[lvl], 'Not set: Paula %s (%s)' % (names[lvl], m.group(0) if m else 'no line'))
             check(q.wait_log(r'\[pt\] E2 done', 180), 'Not played: paulatest (%s)' % names[lvl])
             check(q.wait_log(r'\[pt\] A done, interrupt at the end', 5), 'Not raised: the interrupt when a channel\'s DMA ends (%s)' % names[lvl])
@@ -1350,6 +1364,7 @@ def t_paula(args, d):
             no_bad(q)
         os.remove(img)
         rate, x, y = wav_left(wav)
+        if args.bed == 'mame': x, y = (unheld(v, rate, start) for v in (x, y))
         cost = int(c.group(1))
         ends = int(fm.group(1), 16)
         et = int(fm.group(3), 16) - int(fm.group(2), 16)
@@ -1416,7 +1431,11 @@ def t_sound(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'audtest'), 'c/audtest')], ['audtest'])
     wav = os.path.join(d, 'sound.wav')
     if os.path.exists(wav): os.remove(wav)
-    with machine(args, 'sound', d, hdf, bench=True, wav=wav) as q:
+    img = None
+    if args.bed == 'mame':                        # Automatic takes Maximum there, whose filter this CPU does not keep up with (docs/tests.md)
+        img = boot_copy(d)
+        settings_block(img, {**CFG_AUTO, 48: AUTO_ALL & ~0x200, 49: 2}, CFG_VERSION)
+    with machine(args, 'sound', d, hdf, img=img, bench=True, wav=wav) as q:
         # MAME's WAV begins with the machine: the Mac's chime, and the level the empty FIFO holds until the first write
         check(q.wait_log(r'\[audtest\] tone', 120), 'Not reached: audtest')
         start = q.now if args.bed == 'mame' else 0
@@ -3548,7 +3567,8 @@ def t_beam(args, d):
         for ph, ref in (('hires480', 'beam480'), ('hires400', 'beam400')):
             m = q.wait_log(r'\[beamtest\] %s: (shown, highest line (\d+)|no memory)' % ph, 240)
             check(m and m.group(2), 'Not shown: the frame of phase %s (%s)' % (ph, m.group(0) if m else 'no line'))
-            check(int(m.group(2)) == 524, 'Not 524: the highest line in phase %s (%s)' % (ph, m.group(2)))
+            # of 10 frames alone: MAME's CPU, in the tick at the time, can miss the last line in each
+            check(int(m.group(2)) in ((523, 524) if args.bed == 'mame' else (524,)), 'Not 524: the highest line in phase %s (%s)' % (ph, m.group(2)))
             shots.append('%s %s' % (ph, screen_check(args, q, d, ref, top=0)))
             q.mouse_button(1); q.sleep(0.5); q.mouse_button(0)
             check(q.wait_log(r'\[beamtest\] %s: (no )?button' % ph, 60), 'Not let go: phase %s' % ph)
@@ -3823,6 +3843,24 @@ def t_macmonitor(args, d):
     return '; '.join(side_by_side([lambda m=m: macmon_run(args, d, *m) for m in MACMON]))
 
 
+def eclock_phases(q):
+    """MAME: {phase: seconds of the machine} of eclocktest's phases forbid and disable, from the last character of the line
+    before to the first of its own (looked at every 10 ms). A phase whose line had to wait for a heartbeat's text is left out"""
+    out, last, sizes = {}, None, [0, 0]
+    check(q.wait_log(r'\[eclocktest\] ', 120), 'Not started: eclocktest')
+    for prev, ph in (('task', 'forbid'), ('forbid', 'disable')):
+        check(q.wait_log(r'\[eclocktest\] %s: [^\n]*\n' % prev, 30, step=0.01), 'Not measured: phase %s' % prev)
+        t0, sizes = q.now, [0, 1]
+        while q.now < t0 + 30:
+            log = q.log()
+            if '\n[e' in log.split('[eclocktest] %s:' % prev)[1]: break
+            sizes = [sizes[1], len(log)]
+            q.sleep(0.01)
+        if sizes[0] == sizes[1]: out[ph] = q.now - t0
+    check(out, 'Not measured: the phases by the machine\'s clock')
+    return out
+
+
 def t_eclock(args, d):
     """bench/eclocktest: timer.device's ReadEClock called back to back for 3 s of CIA-A TOD per phase (at task level, under
     Forbid, and with Disable() held 40-60 ms at a time, below one CIA-A timer B period): never below the read before, and
@@ -3836,6 +3874,7 @@ def t_eclock(args, d):
     # qemu -icount as the beam test: virtual time from the instructions run, so a host busy with other qemu runs holds no
     # tick back
     with machine(args, 'eclock', d, hdf, bench=True, icount=True) as q:
+        bed = eclock_phases(q) if args.bed == 'mame' else {}
         check(q.wait_log(r'\[eclocktest\] done', 240), 'Not done: eclocktest')
         log = q.log()
         check('[eclocktest] no tick count' not in log, 'Not found: the tick count in the diagnostic table (diag.h D_TICKS)')
@@ -3847,7 +3886,11 @@ def t_eclock(args, d):
             se, st, sk = e / hz, tod / 50, ticks / 3916.8
             check(back == 0, 'Went back: the E-clock in phase %s, %d of %d reads below the read before' % (ph, back, reads))
             check(abs(se / st - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against CIA-A TOD (%.3f s, %d reads)' % (st, ph, se, reads))
-            check(abs(se / sk - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against the VIA1 ticks (%.3f s)' % (sk, ph, se))
+            if args.bed != 'mame':
+                check(abs(se / sk - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against the VIA1 ticks (%.3f s)' % (sk, ph, se))
+            elif ph in bed:                       # its CPU loses ticks: the machine's own clock instead
+                check(abs(se / bed[ph] - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against the machine\'s clock (%.3f s)' % (bed[ph], ph, se))
+                out.append('%s %.3f s by the machine\'s clock' % (ph, bed[ph]))
             out.append('%s %d reads, E-clock %.3f s, TOD-A %.2f s, ticks %.3f s, largest step %d' % (ph, reads, se, st, sk, step))
         for fn in ('ReadEClock', 'GetSysTime'):
             m = re.search(r'\[eclocktest\] pairs %s: (\d+), equal (\d+), backward (\d+)' % fn, log)
@@ -3958,9 +4001,9 @@ def t_adblost(args, d):
                 at = len(q.log())
                 for c in s:
                     k = {' ': 'spc'}.get(c, c)
-                    key(k, True); q.sleep(0.04); key(k, False); q.sleep(0.04)
+                    key(k, True); q.sleep(q.HOLD); key(k, False); q.sleep(q.HOLD)
                 if held: key('shift', False); q.sleep(0.1)
-                key('ret', True); q.sleep(0.04); key('ret', False)
+                key('ret', True); q.sleep(q.HOLD); key('ret', False)
                 m = q.wait_log(r'\[adbtest\] line ([^\n]*)\n', 10, start=at)
                 check(m, 'Not arrived: the line typed %s' % what)
                 check(m.group(1) == want, 'Not as typed %s: "%s"' % (what, m.group(1)))

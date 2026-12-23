@@ -69,6 +69,7 @@ SPLIT = re.compile(r'(?<=[^\n])(?:\[(?:vecs|hb)\] [^\n]*\n)+')
 class Qemu:
     """One qemu run. args: machine-specific arguments (disks, -kernel, ...). out: directory for
     A.log, B.log, cmdline.txt, screenshots. Use as a context manager: the process is always stopped."""
+    HOLD = 0.04        # seconds a key is held, and let go before the next, in a typed line
     whole = False      # True: log() puts a program's line together again that lines of the cartridge, written from an interrupt, split
 
     def __init__(self, name, out, args, mem=None, bios=True, extra_serial=None, audio_wav=None, console='B'):

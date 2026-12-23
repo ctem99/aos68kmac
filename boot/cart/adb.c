@@ -366,11 +366,9 @@ static void adb_start(u8 cmd)
 
 /* via-macii macii_queue_poll(): switch to the other device when it raised SRQ during our poll;
  * otherwise leave the bus idle and let the transceiver autopoll the last device. adb_tick()
- * forces a switch after ADB_IDLE VIA clocks, so each device is polled at least ~20 times a second even
- * when no SRQ is seen (seen under qemu and MAME). By the time that ran, not by ticks: a tick that comes while one runs is
- * lost, and with MAME's slow CPU 100 ticks took 97 ms, a key pressed and released between two polls. */
-#define ADB_IDLE 20000                 /* 25.5 ms at 783360 Hz */
-static u32 adb_idle;
+ * forces a switch after ~25 ms idle, so each device is polled at least ~20 times a second even
+ * when no SRQ is seen (seen under qemu). */
+static u32 adb_idle_ticks;
 
 static void adb_bus_idle(void)      /* the shift register to input and read, the state lines to idle */
 {
@@ -405,25 +403,25 @@ static volatile u8 adb_drop;        /* development builds: 1 or 2, the next inte
 #endif
 
 /* VIA1 T1 tick (IPL 6, ~3917 Hz) */
-void adb_tick(u32 d)                /* d: VIA clocks since the last tick */
+void adb_tick(void)
 {
 	u8 addr;
-	adb_idle += d;
+	adb_idle_ticks++;
 	if (astate != A_IDLE) {
 		if (++adb_wait <= ADB_WAIT) return;
 		/* the bus idle again, the next tick starts a Talk; keys and buttons held stay as they are */
 		adb_lost_c++;
 		rlen = bus_timeout = srq = 0;
 		astate = A_IDLE;
-		adb_idle = ADB_IDLE;
+		adb_idle_ticks = 99;
 		adb_bus_idle();
 		return;
 	}
 	adb_wait = 0;
 	if (adb_req) { addr = adb_req; adb_req = 0; adb_start(addr); return; }
-	/* time since the polled device last changed (autopoll replies keep the bus busy, so idle
+	/* ticks since the polled device last changed (autopoll replies keep the bus busy, so idle
 	 * time alone never runs out under qemu's 50 Hz autopoll) */
-	if (adb_idle < ADB_IDLE) return;
+	if (adb_idle_ticks < 100) return;
 	addr = (u8)((last_poll_cmd >> 4) & 15);
 	addr = addr == 2 ? 3 : 2;
 	adb_start((u8)((addr << 4) | 0x0c));
@@ -449,7 +447,7 @@ void adb_sr_int(void)
 		break;
 	case A_SENDING:
 		if (status == (ST_CMD | CTLR_IRQ)) {
-			if (((last_poll_cmd ^ cur_cmd) & 0xf0) != 0) adb_idle = 0;   /* device switched */
+			if (((last_poll_cmd ^ cur_cmd) & 0xf0) != 0) adb_idle_ticks = 0;   /* device switched */
 			last_cmd = cur_cmd;
 			if ((cur_cmd & 0x0c) == 0x0c) { last_talk_cmd = cur_cmd; if ((cur_cmd & 0x0f) == 0x0c) last_poll_cmd = cur_cmd; }
 		}
