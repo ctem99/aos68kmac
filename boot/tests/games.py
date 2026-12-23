@@ -38,6 +38,8 @@ Script: lines "word arguments", "#" a comment. Before the line "---":
   shell LINE                 with run: a Shell line before the command; as often as needed
   mac WxHxD                  the Mac's display (default 640x480x8)
   mem MB                     the Mac's RAM (default: the suite's)
+  speed N                    the processor's speed in million instructions a second: 31 (default), 62 or 125, for a program
+                             that has too little time on the slower ones; the higher, the longer the run takes on the host
   boot WORD...               words for the bench's command line (chipset=ecs chipram=4 agnus=ntsc)
   quit KEY                   the key that ends it (default f10); none: the steps end it (step workbench)
   joystick on                the joystick layer switched on before the start (a Slave that looks for a CD32 pad only then)
@@ -98,19 +100,20 @@ def read_script(name):
     path = os.path.join(SCRIPTS, name + '.txt')
     R.check(os.path.exists(path), 'Not found: %s' % path)
     head, steps, body = {'options': '', 'boot': '', 'kickstart': '', 'quit': 'f10', 'title': name, 'batch': '', 'joystick': '',
-                          'mac': '640x480x8', 'mem': '', 'cd': '', 'put': [], 'shell': []}, [], False
+                          'mac': '640x480x8', 'mem': '', 'speed': '31', 'cd': '', 'put': [], 'shell': []}, [], False
     for n, l in enumerate(open(path), 1):
         l = l.split('#')[0].strip()
         if not l: continue
         if l == '---': body = True; continue
         w, _, rest = l.partition(' ')
         ok = w in STEPS if body else w in ('title', 'batch', 'package', 'slave', 'options', 'kickstart', 'run', 'files', 'boot', 'quit', 'joystick',
-                                              'mac', 'mem', 'cd', 'put', 'shell')
+                                              'mac', 'mem', 'speed', 'cd', 'put', 'shell')
         R.check(ok, 'Not a line of a script: %s:%d: %s' % (path, n, l))
         if body: steps.append(l)
         elif w in ('put', 'shell'): head[w].append(rest.strip())
         else: head[w] = rest.strip()
     R.check(('slave' in head and 'package' in head) != ('run' in head), 'Neither a package with its slave nor a command: %s' % path)
+    R.check(head['speed'] in SPEEDS, 'Not a speed of the processor (%s): %s in %s' % (', '.join(SPEEDS), head['speed'], path))
     return head, steps
 
 
@@ -452,7 +455,7 @@ class Run:
         for i, p in enumerate(disks): a += ['-device', 'scsi-hd,scsi-id=%d,drive=hd%d' % (i, i), '-drive', 'if=none,id=hd%d,file=%s,format=qcow2,cache=unsafe' % (i, p)]
         if self.head['boot']: a += ['-append', self.head['boot']]
         if self.head['cd']: a += R.cdrom(3, json.load(open(os.path.join(d, 'start.json')))['disc'])
-        return G.Guest(name, kw.pop('out'), a, os.path.join(d, 'vecs.elf'), mem=int(self.head['mem'] or 0) or None, **kw)
+        return G.Guest(name, kw.pop('out'), a, os.path.join(d, 'vecs.elf'), mem=int(self.head['mem'] or 0) or None, icount=SPEEDS[self.head['speed']], **kw)
 
     def start(self):
         """the machine saved where the program takes over (with run: where its screen is on), made when there is none for this key:
@@ -703,6 +706,7 @@ class Run:
 
 STEPS = [m[3:] for m in dir(Run) if m.startswith('do_')]
 MEMORY = 0xA00000                                          # what find looks through: chip memory and the fast memory behind it
+SPEEDS = {'31': None, '62': 'shift=4,sleep=off', '125': 'shift=3,sleep=off'}     # qemu -icount: 2^shift ns an instruction (31: run.py SPEED_ICOUNT)
 BOARD = 0xF7F118                                          # not 0: the graphics board's screen is shown (cart/vecs.c RTGINFO[6])
 SETTLE = 25                                                # frames between an input's end and what find reads
 INPUT = 'key', 'joy', 'mouse', 'button', 'point', 'click', 'type'

@@ -2,6 +2,7 @@ title Agony (Psygnosis 1992)
 batch 2
 package A/Agony_v2.1_0960.lha
 slave Agony/Agony.slave
+speed 125
 ---
 until 40 colours 10
 mark logo 8                                            # Psygnosis

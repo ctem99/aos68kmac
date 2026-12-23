@@ -212,8 +212,9 @@ class Frame:
             lim = (64 * wide >> hires) - 1                 # no further than a round's pixels
             # the shifters load at places a round apart counted from $18, not from DDFSTRT (WinUAE drawing.cpp delayoffset)
             # The cartridge shows whole pixels: of a finer scroll the part of a pixel is left out at the window's start
-            q = 1 if hires else 2
-            sh = [hs - x0 - q * int(((hs - x0) * 2 - (s - (strt - FETCH0) * 8 & lim)) / (2 * q)) for s in sh]
+            border = aga and c0 & 1 and c3 & 0x22 == 2      # BRDSPRT: sprites show in the border, too (AA, BPLCON3)
+            q, w0 = 1 if hires else 2, min(hs, 0x102) if border else hs
+            sh = [w0 - x0 - q * int(((w0 - x0) * 2 - (s - (strt - FETCH0) * 8 & lim)) / (2 * q)) for s in sh]
             px = 1 if hires else 2
             dual, ham = c0 & 0x400 and not c0 & 0x800, c0 & 0x800
             field = []
@@ -225,7 +226,6 @@ class Frame:
                 f = bytes(max(0, x0 + sh[k])) + c[max(0, -x0 - sh[k]):]
                 field.append((f + bytes(W))[:W])
             lo, hx = max(0, hs), min(W, he)
-            border = aga and c0 & 1 and c3 & 0x22 == 2      # BRDSPRT: sprites show in the border, too (AA, BPLCON3)
             self.at[-1] = self.column(hs, he, x0, 8 * nbyte * px, hires, border)
             one, two = field[0][lo:hx], field[1][lo:hx]
             if border:

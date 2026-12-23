@@ -3,6 +3,7 @@ batch 4
 package A/Aladdin_v1.7_AGA_0420.lha
 slave AladdinAGA/AladdinAGA.slave
 quit kp_multiply
+speed 125
 ---
 wait 16
 until 60 colours 20                                    # after the Disney and Virgin logos

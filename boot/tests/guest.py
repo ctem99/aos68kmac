@@ -67,14 +67,14 @@ def overlay(base, path):
 
 class Guest(Q.Qemu):
     """a -kernel bench run that stands at its start and after each call. args: R.bench_args and the like, without -icount"""
-    def __init__(self, name, out, args, elf, load=None, attach=True, **kw):
-        """attach: False: the gdb server at .port is left to another client, and the machine stands"""
+    def __init__(self, name, out, args, elf, load=None, attach=True, icount=None, **kw):
+        """icount: another processor's speed than run.py SPEED_ICOUNT; attach: False: the gdb server at .port is left to another client, and the machine stands"""
         s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()
         self.u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); self.u.bind(('127.0.0.1', 0)); self.u.settimeout(60)
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 0)); self.up = s.getsockname()[1]; s.close()
         self.port, self.sym = port, symbols(elf)
         args = list(args) + ['-chardev', 'udp,id=inp,host=127.0.0.1,port=%d,localaddr=127.0.0.1,localport=%d' % (self.u.getsockname()[1], self.up), '-mon', 'chardev=inp,mode=readline']
-        super().__init__(name, out, list(args) + ['-icount', R.SPEED_ICOUNT, '-S', '-gdb', 'tcp:127.0.0.1:%d' % port] + (['-loadvm', load] if load else []),
+        super().__init__(name, out, list(args) + ['-icount', icount or R.SPEED_ICOUNT, '-S', '-gdb', 'tcp:127.0.0.1:%d' % port] + (['-loadvm', load] if load else []),
                          bios=False, console='A', **kw)
         try:
             self._run = False                              # no "info status" beside the steps

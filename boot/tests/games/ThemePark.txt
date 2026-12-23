@@ -4,6 +4,7 @@ package T/ThemePark_v2.0_AGA_0153.lha
 slave ThemeParkAGA/ThemeParkAGA.Slave
 kickstart kick40068.A1200
 quit kp_multiply
+speed 125
 ---
 wait 12
 mark intro 12
