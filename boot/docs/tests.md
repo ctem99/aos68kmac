@@ -510,7 +510,9 @@ Tests that ask less or something else of MAME: eclock compares the E-clock with 
 sound and hwprobe run with the Paula level set, not Automatic: at Maximum the filter of one channel needs more than the CPU has (17,440 of 22,257 samples a
 second); paula runs Disabled and Minimum only: at Standard, with three channels and the chip set's picture drawn, no task gets the CPU (of 3000
 samples of the PC, drawing 57 %, mixing 17 %). The WAV begins with the machine, startup sound included, and is read from the test's
-first line on. A key is held 80 ms, since MAME looks at the keyboard only when the ADB asks it. hwprobe prints to NIL:, a scrolled line takes this CPU 0.15-0.5 s.
+first line on. A key is held 80 ms, since MAME looks at the keyboard only when the ADB asks it. hwprobe prints to NIL: (a scrolled
+line takes this CPU 0.15-0.5 s), so no RTG screen is in front in its DAFB set. The TEST set's copper part counts 0 COPER interrupts in 3 frames there, 3 on qemu
+with the same settings; open whether the picture is drawn too seldom for the list to be read in that time (test beam gets every one of its 238).
 
 MAME's gdbstub refuses the 68040, and `-debugscript` does nothing without a window. Its debugger's commands work from Lua: with
 `args=('-debug', '-debugger', 'none', '-debuglog')` for `Mame`, `q.lua("manager.machine.debugger:command('trace t.txt')")`, likewise `trace off`,

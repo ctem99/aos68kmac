@@ -1201,8 +1201,11 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	}
 	{
 		static u32 hb_frame;
-		/* every 5 s (50 Hz); a line that someone is writing is waited for, up to 1 s */
-		if (frames_c - hb_frame >= (blog_buf[(blog_pos - 1) & (BLOG_SIZE - 1)] == '\n' ? 250 : 300)) { hb_frame = frames_c; heartbeat(pc, (u32)ipl); }
+		u32 due = 250;                                       /* every 5 s (50 Hz) */
+#ifndef RELEASE
+		if (blog_buf[(blog_pos - 1) & (BLOG_SIZE - 1)] != '\n') due = 300;   /* a line that someone is writing is waited for, up to 1 s */
+#endif
+		if (frames_c - hb_frame >= due) { hb_frame = frames_c; heartbeat(pc, (u32)ipl); }
 #ifndef RELEASE
 		if (con_pos != con_end && (*(volatile u8 *)(dual_scc ? scc : scc + 2) & 4)) con_send(con_pos + 1);
 #endif

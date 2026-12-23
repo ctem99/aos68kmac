@@ -5039,10 +5039,11 @@ def t_hwprobe(args, d):
     """bench/hwprobe on the Workbench volume: SYSTEM, CART, TEST, SCSI, DAFB, DISPLAY50, PDMA, EASC, COHERENCY, FPU and
     NMI reports written to S:Probe, every blitter pattern matching its reference, the DAFB set's qemu values (docs/tests.md), the system running on (serial.device answers afterwards)"""
     mame = args.bed == 'mame'
-    # what the reports print goes nowhere: MAME's CPU takes 0.15-0.5 s to scroll the Shell's window by a line
+    # on MAME what the reports print goes nowhere: its CPU takes 0.15-0.5 s to scroll the Shell's window by a line. On qemu the window
+    # brings the Workbench's RTG screen to the front, which a part of the DAFB set needs
     sets = ['SYSTEM', 'CART', 'TEST', 'SCSI', 'DAFB', 'PDMA SIZE=256 WRITE', 'PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt', 'EASC', 'COHERENCY', 'FPU']
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
-                   ['MakeDir S:Probe'] + ['HWProbe >NIL: ' + x for x in sets] +
+                   ['MakeDir S:Probe'] + ['HWProbe %s' % ('>NIL: ' if mame else '') + x for x in sets] +
                    (['HWProbe >NIL: DISPLAY50 SECS=2'] if mame else ['Echo >SER: nmi window', 'HWProbe NMI SECS=6']) + ['Echo >SER: done'])
     img = None
     if mame:                    # Automatic takes Maximum there, which this CPU does not keep up with (docs/tests.md)
