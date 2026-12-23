@@ -1337,7 +1337,9 @@ def t_paula(args, d):
     sys.path.insert(0, os.path.join(BOOT, 'bench'))
     names = ['Disabled', 'Minimum', 'Standard', 'Maximum']
     res = {}
-    for lvl in range(4):
+    # MAME's 68040 has no time left for the tasks at Standard with three channels and the chip set's picture drawn (docs/tests.md)
+    levels = range(2) if args.bed == 'mame' else range(4)
+    for lvl in levels:
         sub = os.path.join(d, names[lvl].lower())
         os.makedirs(sub, exist_ok=True)
         img = os.path.join(sub, 'HD00_512.hda')
@@ -1390,10 +1392,10 @@ def t_paula(args, d):
             check(all(abs(g - v) <= t for g, v, t in zip(got, want, (1.3, .03, .03, .03, .03, .02, .04, 1.2, 1.2))), 'Not as in WinUAE: attached channels (%s): %s, WinUAE %s'
                   % (names[lvl], ' '.join('%.3f' % v for v in got), ' '.join('%.3f' % v for v in want)))
             res[lvl] = (f, hf, cost, sps, ff)
-    check(res[2][1] < res[1][1], 'Not resampled cleanly: Standard high-frequency ratio %.3f, Minimum %.3f' % (res[2][1], res[1][1]))
-    check(res[3][1] < res[2][1], 'Not filtered: Maximum high-frequency ratio %.3f, Standard %.3f' % (res[3][1], res[2][1]))
+    if len(res) == 4: check(res[2][1] < res[1][1], 'Not resampled cleanly: Standard high-frequency ratio %.3f, Minimum %.3f' % (res[2][1], res[1][1]))
+    if len(res) == 4: check(res[3][1] < res[2][1], 'Not filtered: Maximum high-frequency ratio %.3f, Standard %.3f' % (res[3][1], res[2][1]))
     return '; '.join('%s %s%d per mille, period 80 %.0f samples/s%s' % (names[l], ('%.1f Hz hf %.3f, ' % res[l][:2]) if l else 'silent, ',
-                     res[l][2], res[l][3], (' %.1f Hz' % res[l][4]) if l else '') for l in range(4))
+                     res[l][2], res[l][3], (' %.1f Hz' % res[l][4]) if l else '') for l in levels)
 
 
 def tone(path, pitch=False, start=0):
@@ -4970,44 +4972,91 @@ def pdma_iso(d):
     return iso
 
 
-def check_pdma(pd, cdr):
+def check_pdma(pd, cdr, mame=False):
     """HWProbe PDMA SIZE=256 WRITE (pd) and PDMA UNIT=3 SIZE=1024 (cdr): blind reads (long and word moves) equal to
-    the polled ones, the write compare, a READ past the end; returns pd's KB/s per kind"""
+    the polled ones, the write compare, a READ past the end; returns pd's KB/s per kind.
+    MAME's disc answers such a READ with $24 (SCSI-2 lists $21), its CD-ROM drive with good (docs/tests.md)"""
     rates = dict((m.group(1), int(m.group(2))) for m in re.finditer(r'^(Blind read, long moves|Blind read, word moves|Polled read|Blind write, long moves|Blind write, word moves): \d+ KB in \d+ commands, \d+ ms = (\d+) KB/s; longest command \d+ us; errors 0$', pd, re.M))
     check(len(rates) == 5 and pd.count('Bytes different from the polled read: 0 in 0 commands') == 2 and
           pd.count('0 bytes different in 0 commands (errors 0); ') == 2 and pd.count('0 bytes different in 0 commands (errors 0)\n') == 2,
           'Not matched: PDMA read and write compare (%s)' % [l for l in pd.splitlines() if 'Error' in l or 'different' in l][:4])
-    check(re.search(r'READ\(10\) of 16 blocks at block \d+ \(past the end\): io_Error 45, status 2, status \$02, sense key 5, ASC \$21', pd) and
+    check(re.search(r'READ\(10\) of 16 blocks at block \d+ \(past the end\): io_Error 45, status 2, status \$02, sense key 5, ASC \$%s' % ('24' if mame else '21'), pd) and
           pd.count('TEST UNIT READY after it: io_Error 0, status 0') == 2 and pd.count('by blind transfer after it: 0 bytes different') == 2,
           'Not matched: PDMA commands past the end (%s)' % [l for l in pd.splitlines() if 'past the end' in l or 'after it' in l])
     check(re.search(r'ID 3: .*type 5, \d+ blocks of 2048 bytes', cdr) and cdr.count('Bytes different from the polled read: 0 in 0 commands') == 2 and
           len(re.findall(r'^(Blind read, long moves|Blind read, word moves|Polled read): 1024 KB in \d+ commands, .*errors 0$', cdr, re.M)) == 3 and
-          'past the end): io_Error 45, status 2' in cdr and 'by blind transfer after it: 0 bytes different' in cdr,
+          (mame or 'past the end): io_Error 45, status 2' in cdr) and 'by blind transfer after it: 0 bytes different' in cdr,
           'Not matched: PDMA of the CD-ROM (%s)' % [l for l in cdr.splitlines() if 'ID 3' in l or 'rror' in l or 'different' in l][:4])
     return rates
 
 
-def t_hwprobe(args, d):
-    """bench/hwprobe on the Workbench volume: SYSTEM, CART, TEST, SCSI, DAFB, DISPLAY50, PDMA, EASC, COHERENCY, FPU and
-    NMI reports written to S:Probe, every blitter pattern matching its reference, the DAFB set's qemu values (docs/tests.md), the system running on (serial.device answers afterwards)"""
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
-                   ['MakeDir S:Probe', 'HWProbe SYSTEM', 'HWProbe CART', 'HWProbe TEST', 'HWProbe SCSI', 'HWProbe DAFB',
-                    'HWProbe PDMA SIZE=256 WRITE', 'HWProbe PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt',
-                    'HWProbe EASC', 'HWProbe COHERENCY', 'HWProbe FPU', 'Echo >SER: nmi window', 'HWProbe NMI SECS=6', 'Echo >SER: done'])
-    sargs = scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + cdrom(3, pdma_iso(d))
-    with Q.Qemu('hwprobe', d, sargs) as q:
-        check(q.wait_log(r'nmi window', 600, ch='A'), 'Not reached: HWProbe NMI (no "nmi window" on serial.device unit 0)')
-        time.sleep(2.5)
-        q.mon.cmd('nmi')        # inside window 1 (6 s): qemu holds the NMI 100 ms of its clock, the storm of entries delays the release
-        check(q.wait_log(r'done', 120, ch='A'), 'Not finished: HWProbe runs (no "done" on serial.device unit 0)')
-        no_bad(q)
+def probe_reports(hdf, d, names):
+    """{name: text} of HWProbe's reports in S:Probe of the volume, each copied into d"""
     reps = {}
-    for n in ('System', 'Extension', 'Test', 'SCSI', 'DAFB', 'PDMA', 'PDMA_CD', 'EASC', 'NMI', 'Coherency', 'FPU'):
+    for n in names:
         p = os.path.join(d, n + '.txt')
         if os.path.exists(p): os.remove(p)
         subprocess.run([XDF, hdf, 'read', 's/Probe/%s.txt' % n, p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         check(os.path.exists(p), 'Not written: S:Probe/%s.txt' % n)
         reps[n] = open(p, encoding='latin-1').read()
+    return reps
+
+
+def hwprobe_mame(reps):
+    """t_hwprobe's checks on MAME: what it does otherwise than qemu, and the document each difference stands beside, is in docs/tests.md"""
+    te, dafb, d50, ea, co, fp = (reps[n] for n in ('Test', 'DAFB', 'Display50', 'EASC', 'Coherency', 'FPU'))
+    check(te.count(' pass') == 10 and ' fail' not in te and not re.search(r'mismatched [1-9]|errors [1-9]', te) and te.count(': same') == 2,
+          'Not matched: TEST (%d of 10 patterns pass; %s)' % (te.count(' pass'), [l for l in te.splitlines() if re.search(r'mismatched [1-9]|errors [1-9]', l)][:3]))
+    # the loopback runs at the baud rate: 8N1, the first character's start included
+    baud = [(int(a), int(b)) for a, b in re.findall(r'^ *(\d+) baud \(TC .*measured (\d+) baud', te, re.M)]
+    check(len(baud) == 7 and all(0.8 * a <= b <= 1.02 * a for a, b in baud), 'Not matched: SCC loopback %s' % baud)
+    check('Tasks (' in reps['System'] and 'MMU translation' in reps['Extension'] and 'SCSI ID 0' in reps['SCSI'], 'Not complete: a report misses a section')
+    want = ['Mac ROM checksum: $F1ACAD13', 'the frame buffer base: yes', '(a field, specification figure 61): yes', 'cleared by a write to +$114',
+            'cleared by a write to +$10C', 'Block write: none', 'Put back: mask $0']
+    per = re.search(r'Frame period (\d+) us', dafb)
+    check(all(w in dafb for w in want) and 'access fault' not in dafb and per and abs(int(per.group(1)) - 15000) < 200,
+          'Not matched: DAFB (%s; frame %s us, 15000 is 66.67 Hz)' % ([w for w in want if w not in dafb], per and per.group(1)))
+    f, n, vh, us = (re.search(r, d50) for r in (r'Vertical registers as found: (.*)', r'Vertical registers now: (.*)', r'Set: VHLINE (\d+)', r'Frame period as found: (\d+) us'))
+    check(f and n and f.group(1) == n.group(1) and vh and us and abs(int(vh.group(1)) - 1050 * 20000 / int(us.group(1))) <= 3,
+          'Not matched: DISPLAY50 (%s)' % d50.strip().splitlines()[-1:])
+    rates = check_pdma(reps['PDMA'], reps['PDMA_CD'], mame=True)
+    # the rate is 44100 Hz x the increment / 65536 (EASC specification, sample rate time increment), at most a FIFO's 256 bytes off
+    step = [(int(a, 16), int(b)) for a, b in re.findall(r'\$([0-9A-F]{4})\b[^\n]*\n(?:(?!  FIFO B refilled)[^\n]*\n){0,3}?  FIFO B refilled \d+ times by 256 bytes: (\d+) bytes a second', ea)]
+    check('version $B0' in ea and len(step) >= 8 and all(abs(b - 44100 * a / 65536) < 0.02 * b + 60 for a, b in step), 'Not matched: EASC rates %s' % step)
+    check(ea.count('Read back $') == 6 and ea.count(': equal') == 6 and re.search(r'^Put back: .*: as found$', ea, re.M) and 'access fault' not in ea,
+          'Not matched: EASC pan or put back (%s)' % ea.strip().splitlines()[-1:])
+    check(co.count(': d0 = 1 (') == 4 and co.count(': d0 = 2 (') == 6 and co.count('the new one in 999 of 999 passes') == 8 and 'Not run' not in co,
+          'Not matched: COHERENCY')
+    nt = re.findall(r'^\S+ +not trapped: \$[0-9A-F]{16}, expected \$[0-9A-F]{16}: (equal|within 4 ulp)$', fp, re.M)
+    check(len(nt) == 12 and 'FPU registers kept: yes' in fp and 'Put back: slot 11' in fp, 'Not matched: FPU (%d of 12)' % len(nt))
+    return ('10 blitter patterns, 12 reports; SCC loopback %d-%d baud; DAFB frame %s us, DISPLAY50 VHLINE %s, put back; PDMA KB/s blind %d/%d polled %d, '
+            'write %d/%d, equal; EASC %d-%d bytes/s by the increment; COHERENCY as written, FPU 0 of 12 trapped') % (
+        baud[0][1], baud[-1][1], per.group(1), vh.group(1), rates['Blind read, long moves'], rates['Blind read, word moves'], rates['Polled read'],
+        rates['Blind write, long moves'], rates['Blind write, word moves'], min(b for _, b in step), max(b for _, b in step))
+
+
+def t_hwprobe(args, d):
+    """bench/hwprobe on the Workbench volume: SYSTEM, CART, TEST, SCSI, DAFB, DISPLAY50, PDMA, EASC, COHERENCY, FPU and
+    NMI reports written to S:Probe, every blitter pattern matching its reference, the DAFB set's qemu values (docs/tests.md), the system running on (serial.device answers afterwards)"""
+    mame = args.bed == 'mame'
+    # what the reports print goes nowhere: MAME's CPU takes 0.15-0.5 s to scroll the Shell's window by a line
+    sets = ['SYSTEM', 'CART', 'TEST', 'SCSI', 'DAFB', 'PDMA SIZE=256 WRITE', 'PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt', 'EASC', 'COHERENCY', 'FPU']
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
+                   ['MakeDir S:Probe'] + ['HWProbe >NIL: ' + x for x in sets] +
+                   (['HWProbe >NIL: DISPLAY50 SECS=2'] if mame else ['Echo >SER: nmi window', 'HWProbe NMI SECS=6']) + ['Echo >SER: done'])
+    img = None
+    if mame:                    # Automatic takes Maximum there, which this CPU does not keep up with (docs/tests.md)
+        img = boot_copy(d)
+        settings_block(img, {**CFG_AUTO, 48: AUTO_ALL & ~0x200, 49: 1}, CFG_VERSION)
+    with machine(args, 'hwprobe', d, hdf, img=img, snapshot=False, cd=pdma_iso(d)) as q:
+        if not mame:            # MAME's Quadra 800 has no NMI input
+            check(q.wait_log(r'nmi window', 600, ch='A'), 'Not reached: HWProbe NMI (no "nmi window" on serial.device unit 0)')
+            time.sleep(2.5)
+            q.mon.cmd('nmi')    # inside window 1 (6 s): qemu holds the NMI 100 ms of its clock, the storm of entries delays the release
+        check(q.wait_log(r'done', 600 if mame else 120, ch='A'), 'Not finished: HWProbe runs (no "done" on serial.device unit 0)')
+        no_bad(q)
+    reps = probe_reports(hdf, d, ['System', 'Extension', 'Test', 'SCSI', 'DAFB', 'PDMA', 'PDMA_CD', 'EASC', 'Coherency', 'FPU'] + (['Display50'] if mame else ['NMI']))
+    if mame: return hwprobe_mame(reps)
     dafb = reps['DAFB']
     want = ['Mac ROM checksum: $F1ACAD13', 'the frame buffer base: yes', '(a field, specification figure 61): yes',
             'Bit 2 (cursor line): asserted', 'cleared by a write to +$10C', 'Block write: none', 'read back $41424344',
@@ -5023,13 +5072,7 @@ def t_hwprobe(args, d):
     with Q.Qemu('hwprobe-icount', sub, scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else [])) as q:
         check(q.wait_log(r'done', 600, ch='A'), 'Not finished: HWProbe DAFB with -icount (no "done" on serial.device unit 0)')
         no_bad(q)
-    timed = {}
-    for n in ('DAFB', 'Display50'):
-        p = os.path.join(sub, n + '.txt')
-        if os.path.exists(p): os.remove(p)
-        subprocess.run([XDF, hdf, 'read', 's/Probe/%s.txt' % n, p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        check(os.path.exists(p), 'Not written: S:Probe/%s.txt with -icount' % n)
-        timed[n] = open(p, encoding='latin-1').read()
+    timed = probe_reports(hdf, sub, ('DAFB', 'Display50'))
     d50 = timed['Display50']
     per = re.search(r'Frame period (\d+) us \(([0-9.]+) Hz, bit 2\)', timed['DAFB'])
     check(per and abs(int(per.group(1)) - 16626) < 300, 'Not matched: frame period %s (qemu macfb 16626 us)' % (per.group(0) if per else 'none'))
@@ -5111,22 +5154,20 @@ def t_pdmafault(args, d):
     sargs = (scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) +
              ['-device', 'scsi-cd,scsi-id=3,drive=cd3', '-drive', 'if=none,id=cd3,media=cdrom,readonly=on'] +
              ['-global', 'sysbus-esp.pdma-stall=%d' % PDMA_STALL])
-    with Q.Qemu('pdmafault', d, sargs) as q:
+    mame = args.bed == 'mame'
+    with machine(args, 'pdmafault', d, hdf, snapshot=False, cd=iso) if mame else Q.Qemu('pdmafault', d, sargs) as q:
         check(q.wait_log(r'\[s2\]', 90), 'Not reached: stage 2')
-        q.mon.cmd('change cd3 %s' % iso)
+        if not mame: q.mon.cmd('change cd3 %s' % iso)
         check(q.wait_log(r'pdmafault done', 600, ch='A'), 'Not finished: HWProbe PDMA (no "pdmafault done" on serial.device unit 0; the sets print there)')
         no_bad(q)
         log = q.log()
     check('polled from now on' not in log, 'Not kept: blind transfers (%s)' % [l for l in log.splitlines() if 'polled from now on' in l][:2])
-    reps = {}
-    for n in ('PDMA', 'PDMA_CD'):
-        p = os.path.join(d, n + '.txt')
-        if os.path.exists(p): os.remove(p)
-        subprocess.run([XDF, hdf, 'read', 's/Probe/%s.txt' % n, p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        check(os.path.exists(p), 'Not written: S:Probe/%s.txt' % n)
-        reps[n] = open(p, encoding='latin-1').read()
-    check_pdma(reps['PDMA'], reps['PDMA_CD'])
+    reps = probe_reports(hdf, d, ('PDMA', 'PDMA_CD'))
+    check_pdma(reps['PDMA'], reps['PDMA_CD'], mame)
     tea = [re.search(r'resumed by the fix-up table \(cart.S fix_tab\): (\d+)', reps[n]) for n in ('PDMA', 'PDMA_CD')]
+    if mame:                    # its 53C96 holds the CPU's access until the FIFO can serve it (docs/tests.md): no bus error to resume
+        check(all(t and int(t.group(1)) == 0 for t in tea), 'Not expected: a bus error in a pseudo-DMA loop (%s)' % [t.group(0) if t else None for t in tea])
+        return 'no bus error, every compare clean, blind transfers kept'
     check(all(t and int(t.group(1)) > 0 for t in tea), 'Not counted: bus errors resumed (%s)' % [t.group(0) if t else None for t in tea])
     return 'bus errors resumed: disk set %s, CD-ROM set %s; every compare clean, blind transfers kept' % (tea[0].group(1), tea[1].group(1))
 

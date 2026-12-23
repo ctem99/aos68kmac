@@ -145,6 +145,10 @@ taps[#taps + 1] = sp:install_write_tap(VIA1 + 0x1600, VIA1 + 0x1603, "acr", func
   coroutine.wrap(function() emu.wait(5e-6); mend_t1() end)()
 end)
 
+-- dafb.cpp ends MAME with a fatal error when the animation line's interrupt (Swatch interrupt mask +$104, bit 1) is enabled:
+-- the bit is taken out of the write, so that interrupt never comes on this bed
+taps[#taps + 1] = sp:install_write_tap(0xF9800104, 0xF9800107, "swatch", function(_, data) return data & ~2 end)
+
 local env = setmetatable({ bed = bed, m = m, cpu = cpu, sp = sp }, { __index = _G })
 local STEP = emu.attotime.from_msec(20)
 local function serve()

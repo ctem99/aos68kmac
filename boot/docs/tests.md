@@ -464,6 +464,58 @@ Python with machine68k. What it found, all corrected: a sprite used again in a l
 compared at the line's start only; moves within the line of doubled sprites were at another place than shown; a CIA timer lost the count at 0, and told its underflow there, not with the count after it. No
 case here and no test of the suite has two sprite pixels of different colours in one playfield pixel (cart/sprite.c: the first one's is shown).
 
+### MAME's Quadra 800
+
+    python3 -I tests/run.py --bed mame --hdf <hdf>          # bed, beam, eclock, sound, paula, adblost, pdmafault, hwprobe on MAME
+    python3 -I tests/run.py --bed mame --hdf <hdf> --only beam
+
+A second emulator beside qemu, whose DAFB, sound chip, VIAs, ADB and 53C96 are written apart from qemu's: MAME 0.289 (pinned as qemu is),
+driver macqd800, ROM set from MAME_ROMPATH. tests/mame.py has the interface of tests/qemu.py (wait for a line of a serial port, keys, mouse,
+memory, a picture), tests/mame.lua is its half inside MAME; a test takes its machine from `machine()` of run.py. Every run starts from
+the Mac ROM with the boot image; the console is the printer port (B.log), serial.device unit 0 the modem port (A.log). The machine
+stands still while the host decides, so every wait is in the machine's time and the run is not slowed down to the real one. Test `bed`
+checks the runner: a serial line, one that does not come (reported after its time), memory, keys, the mouse, the Workbench's picture
+against qemu's, the heartbeats 5 s apart.
+
+MAME's faults that the runner mends, so that a test sees the chip:
+
+| Fault (MAME 0.289) | The document | Mended by |
+|---|---|---|
+| access fault frame of the 68040: SIZE 0 for every access, m68kcpu.h | M68040 User's Manual 8.4.6.2: "The SIZE field corresponds to the original access size." | the size is put into the frame from the instruction (`bed.sized`) |
+| VIA timer 1 stands still for 65536 clocks (83.8 ms) when the ACR is written in the last three clocks before it runs out (6522via.cpp, VIA_ACR); the Mac's ADB writes it several times a second, and the extension's tick is this timer | Guide to the Macintosh Family Hardware, 2nd edition, timer T1: it reloads "automatically each time it counts down to 0" | the count is started again (`bed.t1_mended`) |
+| DAFB: the animation line's interrupt enable (Swatch +$104, bit 1) ends MAME with a fatal error (dafb.cpp) | DAFB II specification 6.6.2.1 | the bit is taken out of the write |
+
+What stays different, and what decides it:
+
+| Item | MAME | qemu | Decided by |
+|---|---|---|---|
+| CPU | index 48-49 (100: 68040 at 25 MHz), its cycle table is for the most part the 68030's; a third of the 3916.8 Hz ticks is lost on the Workbench | faster than any Quadra | M68040 User's Manual section 10: MAME's times are too long. No speed is taken from either |
+| CACR | keeps every bit written, so the Kickstart takes the CPU for a 68030 and 68040.library is not loaded | bits 31 and 15 only | the manual (figure 4-4) calls the others undefined |
+| write-backs, CM, LK of the fault frame | none | not compared | M68040 User's Manual 8.4.6 has them: the write-back path is not tested on MAME |
+| pseudo-DMA without DREQ | holds the CPU's access: no bus error, test pdmafault sees none | bus error | the Mac ROM's SCSI Manager: "We need 16 guaranteed DREQs to safely transfer 16 bytes without bus error" (SCSIMgrHW96.a) and its bus error handler: qemu's way |
+| READ past the end of a disk | sense key 5, ASC $24 | ASC $21 | SCSI-2 table 71 lists $21: qemu |
+| WRITE past the end of a disk, READ past that of a CD-ROM | good | CHECK CONDITION, sense key 5 | SCSI-2 chapter 9, an invalid logical block address is an ILLEGAL REQUEST: qemu |
+| EASC rate | 44100 Hz x increment / 65536 (5522 to 44201 bytes a second) | 22257 bytes a second at any increment | EASC specification, sample rate time increment: MAME |
+| EASC with an empty FIFO | repeats the last sample, so a recording holds a level | silence | open: the specification says "repeat last sample output infinitely" of mode 0 (disable) only |
+| SCC loopback | takes the time of the baud rate (285 to 47729 baud for 300 to 57600) | at once | the baud rate generator's formula: MAME |
+| DISPLAY50 | the frame period does not change, put back | the same | open for a real Quadra |
+| frame | 14.90 ms (67.1 Hz) | 16.63 ms | 640 x 480 at 66.7 Hz: MAME within 0.7 % |
+| highest beam line of a 525-line frame | 523 or 524 | 524 | the lost ticks: a line is missed |
+| DAFB interrupts | VBL and cursor line | cursor line | DAFB II specification 6.6.2.1 has both, and the animation line's: MAME is nearer |
+| DAFB colour registers, page mode enable, block write enable | read 0 after a write | read back | open; no block write on either |
+| A/UX interrupt mapping of the IOSB, NMI button | none | both | the Mac ROM's interrupt handlers; test hwprobe leaves NMI out |
+| video RAM | 1 MB | 2 MB | both exist |
+
+Tests that ask less or something else of MAME: eclock compares the E-clock with the machine's own clock, since the count of ticks is short;
+sound and hwprobe run with the Paula level set, not Automatic: at Maximum the filter of one channel needs more than the CPU has (17,440 of 22,257 samples a
+second); paula runs Disabled and Minimum only: at Standard, with three channels and the chip set's picture drawn, no task gets the CPU (of 3000
+samples of the PC, drawing 57 %, mixing 17 %). The WAV begins with the machine, startup sound included, and is read from the test's
+first line on. A key is held 80 ms, since MAME looks at the keyboard only when the ADB asks it. hwprobe prints to NIL:, a scrolled line takes this CPU 0.15-0.5 s.
+
+MAME's gdbstub refuses the 68040, and `-debugscript` does nothing without a window. Its debugger's commands work from Lua: with
+`args=('-debug', '-debugger', 'none', '-debuglog')` for `Mame`, `q.lua("manager.machine.debugger:command('trace t.txt')")`, likewise `trace off`,
+`dump m.txt,40800000,20` and `printf "pc=%08X",pc`; what they print goes to debug.log in the working directory.
+
 ### WinUAE's references
 
 tests/ref/winuae: what the port's own bench programs print and show in WinUAE 6.1.0 (sprtest, shrtest, agatest, wintest, regtest, copdma,

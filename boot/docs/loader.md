@@ -136,7 +136,7 @@ requests: the A/UX driver's figures match polled transfers. Not measured on a Qu
     [vecs] MMU on: custom-chip writes trapped (D2), blitter emulated
     [vecs] first VIA1 tick via vector offset 078 (level 6: GLUE A/UX mapping)
     [vecs] frame ... cop2 00035fe8 ...         (strap's insert-disk view)
-    [hb] t ... frame ... wr ... blit ...       (every 5 s)
+    [hb] t ... frame ... wr ... blit ...       (every 5 s, up to 1 s later after a line that has not ended; sent a character a tick)
 
 The screen then shows Kickstart 3.1's insert-disk picture (purple background, rainbow checkmark,
 disk going into the drive).
