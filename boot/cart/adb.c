@@ -175,7 +175,7 @@ static int joy_fn(u8 k)             /* the pad function of key k for the current
 	return -1;
 }
 
-void joy_set(int on)
+COLD void joy_set(int on)
 {
 	joy_on = (u8)on;
 	if (!on) joy_bits = 0, pad_mode = 0;   /* every direction and button released; no pad on the port */
@@ -479,7 +479,7 @@ void adb_sr_int(void)
 	if (astate == A_IDLE) adb_idle_next();
 }
 
-void adb_init(void)
+COLD void adb_init(void)
 {
 	u8 x;
 	VIA1[vDirB] = (u8)((VIA1[vDirB] | ST_EVEN | ST_ODD) & ~CTLR_IRQ);

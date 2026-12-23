@@ -92,7 +92,7 @@ static int esp_wait(u8 *st, u8 *ir)
 	return -1;
 }
 
-static void esp_init(void)
+static COLD void esp_init(void)
 {
 	u8 st, ir;
 	EW(CMD, C_RESET);
@@ -366,7 +366,7 @@ static void set_media(struct unit *u, int m)
 }
 
 /* sense data (fixed format): key byte 2 bits 0-3, ASC byte 12 */
-static void note_sense(struct unit *u, const u8 *sense, u32 n)
+static COLD void note_sense(struct unit *u, const u8 *sense, u32 n)
 {
 	if (!u->removable || n < 3) return;
 	if ((sense[2] & 15) == 6) { u->media = 0; u->changenum++; }             /* UNIT ATTENTION */
@@ -419,7 +419,7 @@ static int do_scsi(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u32 *act, 
 	return do_scsi_u(&devb->u[id], cdb, clen, buf, len, act, stat);
 }
 
-static void read_capacity(struct unit *u)
+static COLD void read_capacity(struct unit *u)
 {
 	u8 cdb[10], buf[8], st;
 	u32 act, i, bs;
@@ -707,7 +707,7 @@ static struct unit *unit_k(int k)
  * map whose block 2 holds an HFS master directory block (a bare HFS disc) block 1 is replaced the same
  * way. Fields: pmSig 0, pmMapBlkCnt 4, pmPyPartStart 8, pmPartBlkCnt 12, pmPartName 16, pmParType 48,
  * pmDataCnt 84, pmPartStatus 88 (valid, allocated, in use, readable). */
-static void make_pm(u8 *p, u32 start, u32 count)
+static COLD void make_pm(u8 *p, u32 start, u32 count)
 {
 	static const char type[] = "Apple_HFS", name[] = "MacHFS";
 	u32 i;
@@ -732,7 +732,7 @@ static void patch_map(struct unit *u, u32 off, u32 len, u8 *buf)
 		make_pm(p, 0, u->blocks << (u->bshift - 9));
 }
 
-void dev_open_c(u32 base, u32 io, u32 unit, u32 flags)
+COLD void dev_open_c(u32 base, u32 io, u32 unit, u32 flags)
 {
 	struct unit *u = unit_for(unit);
 	(void)flags;
@@ -748,7 +748,7 @@ void dev_open_c(u32 base, u32 io, u32 unit, u32 flags)
 	B8(base + 14) &= (u8)~8;                          /* clear LIBF_DELEXP */
 }
 
-u32 dev_close_c(u32 base, u32 io)
+COLD u32 dev_close_c(u32 base, u32 io)
 {
 	struct unit *u = (struct unit *)IO_UNIT(io);
 	if (u) u->opencnt--;
@@ -1288,7 +1288,7 @@ static __attribute__((noinline)) int scsi_bus(int force)
 	if (!esp_ok || force) esp_init();
 	return 0;
 }
-int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force)
+COLD int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force)
 {
 	u8 cdb[10], st, sense[18];
 	u32 act, t;
@@ -1322,7 +1322,7 @@ int scsi_tick(const u8 *cdb, int clen, u8 *buf, u32 len, u32 *act, u8 *st, int f
  * started): under the device's semaphore when the device exists, straight to the chip before. A CHECK
  * CONDITION is answered with REQUEST SENSE and the command sent once more. Returns 0 and the status
  * byte in *st, or E_*. */
-int scsi_diag(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u8 *st)
+COLD int scsi_diag(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u8 *st)
 {
 	u32 act;
 	int r, t;
@@ -1664,7 +1664,7 @@ SMALL void serlink_tick(void)
 }
 
 /* serial.c macser_close: the counters on the console */
-void serlink_log(void)
+COLD void serlink_log(void)
 {
 	static const char *const name[] = { "frames sent ", ", taken ", ", lost ", ", dropped ", ", not taken ", "; bytes sent ",
 	                                    ", taken ", "; ARP answers ", ", READ(6) ", ", bus held ", ", failed " };

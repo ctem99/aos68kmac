@@ -1422,12 +1422,12 @@ static int patch_icr_reads(void)
  * these two make up nearly all trapped writes of a running system (HWProbe SPEED, a count by
  * register). Returns the sites rewritten; 0 when the image is patched already (a warm reboot). */
 extern void intena_off(void), intena_on(void);
-static int patch_intena(void)
+static COLD int patch_intena(u32 lo, u32 hi)
 {
-	volatile u16 *w = (volatile u16 *)0x00F80000;
+	volatile u16 *w = (volatile u16 *)lo;
 	int n = 0;
 	u32 i;
-	for (i = 0; i + 4 < 0x80000 / 2; i++)
+	for (i = 0; i + 4 < (hi - lo) / 2; i++)
 		if (w[i] == 0x33FC && (w[i + 1] == 0x4000 || w[i + 1] == 0xC000) && w[i + 2] == 0x00DF && w[i + 3] == 0xF09A) {
 			u32 s = w[i + 1] == 0x4000 ? (u32)intena_off : (u32)intena_on;
 			w[i] = 0x4EB9; w[i + 1] = (u16)(s >> 16); w[i + 2] = (u16)s; w[i + 3] = 0x4E71;   /* jsr stub.l; nop */
@@ -1541,64 +1541,9 @@ static void ks_checksum(void)
 	*slot = ~s;
 }
 
-/* exec's ColdReboot and CrashReset end in GoAway (exceptions.asm, MagicResetCode): RESET, then a jump
- * to ColdStart, at the interrupt level of the caller. RESET does not quiet the Mac's interrupt sources
- * (qemu: the VIAs keep running), so the cartridge's VIA1 tick went on interrupting exec's ColdStart
- * (its 1 KB TEMP_SUP_STACK at $400, the MMU still on) up to the early hook. GoAway becomes a JMP to
- * cart.S goaway: IPL 7, as the loader enters a cold boot, the data cache pushed and off (copyback
- * RAM), then RESET and the jump to the ColdStart address from the Kickstart header ($F80004).
- * 1 = patched. */
-extern void goaway(void);
-static int patch_goaway(void)
-{
-	static const u16 pat[10] = { 0x41F9, 0x0100, 0x0000, 0x91E8, 0xFFEC, 0x2068, 0x0004, 0x5588, 0x4E70, 0x4ED0 };
-	volatile u16 *p;
-	int i;
-	for (p = (volatile u16 *)0x00F80000; p < (volatile u16 *)0x00FFFFE8; p += 2) {     /* CNOP 0,4 */
-		for (i = 0; i < 10 && p[i] == pat[i]; i++) ;
-		if (i == 10) {
-			p[0] = 0x4EF9; p[1] = (u16)((u32)goaway >> 16); p[2] = (u16)(u32)goaway;   /* jmp goaway.l */
-			for (i = 3; i < 10; i++) p[i] = 0x4E71;
-			return 1;
-		}
-	}
-	return 0;
-}
-
-/* Boot setting fast RAM limit (HWINFO[18]; 0 = Chip Only). Exec's cold start sizes the A500-style
- * "$C00000" memory itself (coldstart.asm sizeExtMem, $C00000-$DC0000 in 256 KB blocks:
- * romconstants.i EXT_MEM_LOWER/UPPER, EXT_MEM_BLOCK) before any module runs, and on the Mac that range
- * is RAM, so it found all 1792 KB there whatever the setting. The call becomes "lea the end,a4": $C00000 + the limit in
- * whole 256 KB blocks (at most $DC0000), what sizeExtMem found there; with no whole block (Chip Only) "suba.l a4,a4"
- * (A4 = 0: MaxExtMem 0, cs_NoExtMem). sizeExtMem itself looks for the custom chips' mirror with writes of INTENA at
- * $F09A from each block's end: at every ColdReboot it left $7FFF at $DBF09A, inside the modules a program had put on
- * KickMemPtr there (OS 3.9's "AmigaOS ROM Update", filesystem 45.9; SetPatch 44.38 sums them: Alert $01000003). The
- * limit counts that memory first (add_fast_ram). Same length, so the patch is found again at a ColdReboot; checksum
- * refit by ks_checksum. 1 = done. */
-#define EXT_LO    0x00C00000
-#define EXT_HI    0x00DC0000
-#define EXT_BLOCK 0x00040000
-static int patch_extmem(u32 limit)
-{
-	u32 blocks = limit / EXT_BLOCK;
-	volatile u16 *p;
-	if (blocks > (EXT_HI - EXT_LO) / EXT_BLOCK) blocks = (EXT_HI - EXT_LO) / EXT_BLOCK;
-	for (p = (volatile u16 *)0x00F80000; p < (volatile u16 *)0x00F80800; p++) {
-		/* lea $C00000,a0; lea $DC0000,a1; bsr.s sizeExtMem; move.l a4,MaxExtMem(a6). Patched: lea the end,a4; nop, or
-		 * suba.l a4,a4 for the call */
-		if (p[0] == 0x41F9 && p[1] == 0x00C0 && p[2] == 0 && (p[3] == 0x43F9 || p[3] == 0x49F9) && p[4] >= 0x00C4
-		    && p[4] <= 0x00DC && p[5] == 0 && (p[6] == 0x615E || p[6] == 0x4E71 || p[6] == 0x99CC) && p[7] == 0x2D4C) {
-			if (blocks) { p[3] = 0x49F9; p[4] = (u16)((EXT_LO + blocks * EXT_BLOCK) >> 16); }
-			p[6] = blocks ? 0x4E71 : 0x99CC;
-			return 1;
-		}
-	}
-	return 0;
-}
-
 /* The first place in [lo, hi) that holds the len words of pat, its first n words pat's or rep's (rep: put there by a
  * start before, a ColdReboot); with put, rep's n words are put there. Address, 0 = none. */
-static u32 ks_find(u32 lo, u32 hi, const u16 *pat, u32 len, const u16 *rep, u32 n, int put)
+static COLD u32 ks_find(u32 lo, u32 hi, const u16 *pat, u32 len, const u16 *rep, u32 n, int put)
 {
 	volatile u16 *p;
 	u32 i;
@@ -1610,6 +1555,63 @@ static u32 ks_find(u32 lo, u32 hi, const u16 *pat, u32 len, const u16 *rep, u32 
 		}
 	}
 	return 0;
+}
+
+#define KS_END 0x00FFFFE8             /* the Kickstart's end for a search: its checksum longword */
+
+/* The patches of exec's cold start and reset code (patch_goaway, patch_extmem, patch_locmem, patch_ttregs; DISABLE and
+ * ENABLE: patch_intena) take the range [lo, hi) that holds the exec: the Kickstart, or a module kept in RAM (kept_exec). */
+
+/* exec's ColdReboot and CrashReset end in GoAway (exceptions.asm, MagicResetCode: "lea $1000000,a0; suba.l -$14(a0),a0;
+ * movea.l 4(a0),a0; subq.l #2,a0; reset; jmp (a0)"): RESET, then a jump
+ * to ColdStart, at the interrupt level of the caller. RESET does not quiet the Mac's interrupt sources
+ * (qemu: the VIAs keep running), so the cartridge's VIA1 tick went on interrupting exec's ColdStart
+ * (its 1 KB TEMP_SUP_STACK at $400, the MMU still on) up to the early hook. GoAway becomes a JMP to
+ * cart.S goaway: IPL 7, as the loader enters a cold boot, the data cache pushed and off (copyback
+ * RAM), then RESET and the jump to the ColdStart address from the Kickstart header ($F80004). Found by its last four words;
+ * the longword at +8 (the end of the SUBA, the start of the MOVEA) is run no more: KEPT_FIT.
+ * Its address (CNOP 0,4), + 1 when it was unpatched; 0 = none. */
+#define KEPT_FIT 8
+extern void goaway(void);
+static COLD u32 patch_goaway(u32 lo, u32 hi)
+{
+	static const u16 pat[4] = { 0x0004, 0x5588, 0x4E70, 0x4ED0 };
+	u32 p = ks_find(lo, hi, pat, 4, pat, 0, 0), w;
+	if (!p) return 0;
+	p -= 12;
+	w = *(volatile u32 *)p;
+	if (w >> 16 == 0x4EF9) return p;
+	if (w != 0x41F90100) return 0;
+	*(volatile u16 *)p = 0x4EF9; *(volatile u32 *)(p + 2) = (u32)goaway;   /* jmp goaway.l */
+	return p + 1;
+}
+
+/* Boot setting fast RAM limit (HWINFO[18]; 0 = Chip Only). Exec's cold start sizes the A500-style
+ * "$C00000" memory itself (coldstart.asm sizeExtMem, $C00000-$DC0000 in 256 KB blocks:
+ * romconstants.i EXT_MEM_LOWER/UPPER, EXT_MEM_BLOCK) before any module runs, and on the Mac that range
+ * is RAM, so it found all 1792 KB there whatever the setting. The call becomes "lea the end,a4": $C00000 + the limit in
+ * whole 256 KB blocks (at most $DC0000), what sizeExtMem found there; with no whole block (Chip Only) "suba.l a4,a4"
+ * (A4 = 0: MaxExtMem 0, cs_NoExtMem). sizeExtMem itself looks for the custom chips' mirror with writes of INTENA at
+ * $F09A from each block's end: at every ColdReboot it left $7FFF at $DBF09A, inside the modules a program had put on
+ * KickMemPtr there (OS 3.9's "AmigaOS ROM Update", filesystem 45.9; SetPatch 44.38 sums them: Alert $01000003). The
+ * limit counts that memory first (add_fast_ram). Same length, so the patch is found again at a ColdReboot; checksum
+ * refit by ks_checksum. The call is a BSR.S (Kickstart) or a BSR.W (exec.library 45.20). 1 = done. */
+#define EXT_LO    0x00C00000
+#define EXT_HI    0x00DC0000
+#define EXT_BLOCK 0x00040000
+static COLD int patch_extmem(u32 lo, u32 limit)
+{
+	/* lea $C00000,a0; lea $DC0000,a1; bsr sizeExtMem; move.l a4,MaxExtMem(a6). Patched: lea the end,a4; nop, or
+	 * suba.l a4,a4 for the call */
+	static const u16 pat[4] = { 0x41F9, 0x00C0, 0x0000, 0x43F9 }, rep[4] = { 0x41F9, 0x00C0, 0x0000, 0x49F9 };
+	u32 blocks = limit / EXT_BLOCK;
+	volatile u16 *p = (volatile u16 *)ks_find(lo, lo + 0x800, pat, 4, rep, 4, 0);
+	if (!p || (p[7] != 0x2D4C && p[8] != 0x2D4C)) return 0;
+	if (blocks > (EXT_HI - EXT_LO) / EXT_BLOCK) blocks = (EXT_HI - EXT_LO) / EXT_BLOCK;
+	if (blocks) { p[3] = 0x49F9; p[4] = (u16)((EXT_LO + blocks * EXT_BLOCK) >> 16); }
+	p[6] = blocks ? 0x4E71 : 0x99CC;
+	if (p[7] != 0x2D4C) p[7] = 0x4E71;
+	return 1;
 }
 
 /* Kickstart 40.068 A1200 (and the CD32 ROM): diag init (expansion.library, after the autoconfig pass,
@@ -1823,8 +1825,8 @@ static COLD int boot_tables(struct mm_rec *r)
  * zero page at the Kickstart pages, so that a ColdReboot, which goes back to them, reads zeros there and not the fast
  * RAM. The record keeps them across a ColdReboot. Kickstart's checksum (ks_checksum) and exec's sum at a ColdReboot
  * read those zeros: the zero page is clear then (stage 2 clears the block, mmu_enable the page, which the full tables
- * keep read only up to the reset; exec's first write to a page with nothing behind it, "move.b #1,$DA8000", comes
- * after the sum and after this hook). */
+ * keep read only up to the reset; exec's writes to a page with nothing behind it come after the sum and after this
+ * hook). */
 static const char give_noroom[] = "[vecs] no extent left: pages kept";
 /* The cartridge's idle pages, given beside them: the whole pages from the end of vbr_tab's page up to .hibss ($F4D000),
  * which hold nothing (cart/link.ld: below them the image, the data copy, the RAM log ring (none in a RELEASE=1 build),
@@ -1907,45 +1909,75 @@ static COLD void relayout(u32 chip, u32 p96)
  * it has called the cartridge at $F00000 (arch/m68k-amiga/boot/rom_init.S: "move.l #0x00200000,%a1",
  * "move.l #0x00040000,%d0", "jsr __MemoryTest"; at $F801F8 in boot/rom/aros/aros-rom.bin): the same bound.
  * Found again patched at a ColdReboot. */
-static int patch_locmem(u32 chip)
+static COLD int patch_locmem(u32 lo, u32 chip)
 {
-	volatile u16 *p;
-	u16 top = (u16)((chip > 0x00200000u ? chip : 0x00200000u) >> 16);
-	for (p = (volatile u16 *)MM_KS; p < (volatile u16 *)(MM_KS + 0x2000); p++) {
-		if (p[0] == 0x47EB && p[1] == 0x4000 && p[2] == 0xB7FC && p[3] >= 0x0020 && p[3] <= 0x0080 && p[4] == 0) {
-			p[3] = top;
-			return 1;
-		}
-		if (p[0] == 0x227C && p[1] >= 0x0020 && p[1] <= 0x0080 && p[2] == 0 && p[3] == 0x203C && p[4] == 0x0004 && p[5] == 0) {
-			p[1] = top;
-			return 1;
-		}
-	}
-	return 0;
+	static const u16 ks[3] = { 0x47EB, 0x4000, 0xB7FC }, ar[4] = { 0x0000, 0x203C, 0x0004, 0x0000 };
+	u32 p = ks_find(lo, lo + 0x2000, ks, 3, ks, 0, 0);
+	if (p) p += 6;
+	else if (!(p = ks_find(lo, lo + 0x2000, ar, 4, ar, 0, 0)) || *(volatile u16 *)(p -= 2, p - 2) != 0x227C) return 0;
+	*(volatile u16 *)p = (u16)((chip > 0x00200000u ? chip : 0x00200000u) >> 16);
+	return 1;
 }
 
 /* exec's TypeOfCPU sets DTT0 = $0000C040, DTT1 = ITT0 = ITT1 = $00FFC000 on a 68040 ("effectively
  * turns off the MMU": exceptions.asm 518-530), which would leave the block at $F00000 and every
  * other mapping of memmap.h behind: the four MOVECs become NOPs, so the TT registers stay as the
  * boot tables set them. Runs before TypeOfCPU (the cartridge hook precedes it in ColdStart,
- * coldstart.asm 437 and 845). The words are found again patched at a ColdReboot. 1 = done. */
-static int patch_ttregs(void)
+ * coldstart.asm 437 and 845). The words are found again patched at a ColdReboot. Their address, 0 = none. */
+static COLD u32 patch_ttregs(u32 lo, u32 hi)
 {
 	static const u16 pat[14] = { 0x223C, 0x0000, 0xC040, 0x4E7B, 0x1006, 0x223C, 0x00FF, 0xC000,
 	                             0x4E7B, 0x1007, 0x4E7B, 0x1004, 0x4E7B, 0x1005 };
-	volatile u16 *p;
-	int i;
-	for (p = (volatile u16 *)MM_KS; p < (volatile u16 *)(MM_KS + 0x80000 - 28); p++) {
-		for (i = 0; i < 14; i++) {
-			if (p[i] == pat[i]) continue;
-			if (pat[i] == 0x4E7B && p[i] == 0x4E71 && p[i + 1] == 0x4E71) { i++; continue; }
-			break;
-		}
-		if (i < 14) continue;
-		for (i = 0; i < 14; i++) if (pat[i] == 0x4E7B) { p[i] = 0x4E71; p[i + 1] = 0x4E71; i++; }
-		return 1;
-	}
+	static const u16 rep[14] = { 0x223C, 0x0000, 0xC040, 0x4E71, 0x4E71, 0x223C, 0x00FF, 0xC000,
+	                             0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x4E71, 0x4E71 };
+	return ks_find(lo, hi - 28, pat, 14, rep, 14, 1);
+}
+
+/* An exec.library kept in RAM. A program can put modules on ExecBase's KickMemPtr list, which exec keeps across a
+ * ColdReboot (SetPatch with DEVS:"AmigaOS ROM Update"), and an exec among them starts through ColdCapture: Kickstart's
+ * exec calls the cartridge's early hook, then ColdCapture, and that one jumps into the kept exec's own cold start,
+ * behind its call of $F00000 (exec.library 45.20). So the early hook gives it what Kickstart's exec gets: the TT registers stay, GoAway to the cartridge, the $C00000 and chip RAM sizes of the layout,
+ * DISABLE and ENABLE to the stubs. An exec is known by TypeOfCPU's words (patch_ttregs), not by a name or a version;
+ * one patched at a start before is found again. SetPatch sums the longwords of the modules (Alert $01000003 when one
+ * changed): the difference goes into the longword behind GoAway's JMP (KEPT_FIT); m68k.c exec_reads does the same.
+ * ExecBase is taken as exec takes it (ChkBase, startexec.asm: even, its complement at +38), and every address must
+ * lie in the layout's RAM: after a crash or a new layout the list may be anything. */
+struct kept_exec kept_x;
+u32 kept_sum(void)
+{
+	u32 a, s = 0;
+	for (a = kept_x.lo; a < kept_x.hi; a += 4) s += *(volatile u32 *)a;
+	return s;
+}
+void kept_fit(u32 s) { if (kept_x.fit) *(volatile u32 *)kept_x.fit += s - kept_sum(); }
+static COLD int early_ram(u32 a)            /* a longword at a in the layout's RAM; the boot tables map it */
+{
+	u32 i;
+	for (i = 0; i < MREC->n; i++) if (!(a & 1) && a - MREC->x[i].log < MREC->x[i].len - 3) return 1;
 	return 0;
+}
+static COLD void kept_exec(u32 lim)
+{
+	u32 eb = *(volatile u32 *)4, m, k, i = 0, s;
+	if (!early_ram(eb) || *(volatile u32 *)(eb + 38) != ~eb) return;
+	for (m = *(volatile u32 *)(eb + 546); m && early_ram(m) && ++i < 256; m = *(volatile u32 *)m)      /* struct MemList */
+		for (k = 0; k < *(volatile u16 *)(m + 14) && early_ram(m + 20 + 8 * k); k++) {
+			kept_x.lo = *(volatile u32 *)(m + 16 + 8 * k);
+			kept_x.hi = kept_x.lo + (*(volatile u32 *)(m + 20 + 8 * k) & ~3u);
+			if (kept_x.hi - kept_x.lo - 0x800 > 0x20000 || !early_ram(kept_x.lo) || !early_ram(kept_x.hi - 4)) continue;
+			s = kept_sum();
+			if (!patch_ttregs(kept_x.lo, kept_x.hi)) continue;
+			patch_locmem(kept_x.lo, MREC->chip);
+			patch_extmem(kept_x.lo, lim);
+			puts_("[vecs] exec kept in RAM at $"); hex(kept_x.lo, 8);
+			puts_(": patched as Kickstart's, DISABLE/ENABLE to stubs: "); hex((u32)patch_intena(kept_x.lo, kept_x.hi), 2);
+			if ((kept_x.fit = patch_goaway(kept_x.lo, kept_x.hi) & ~1u) != 0) kept_x.fit += KEPT_FIT;
+			else puts_(", GoAway not found");
+			puts_("\n");
+			kept_fit(s);
+			return;
+		}
+	kept_x.lo = kept_x.hi = 0;
 }
 
 COLD void vecs_early(void)
@@ -1973,6 +2005,13 @@ COLD void vecs_early(void)
 	{
 		int n, ni, np, aros = *(volatile u32 *)(MM_KS + 0x18) == 0x41524F53u;   /* the AROS ROM ("AROS" at $F80018) */
 		u32 na, pr, i4, pg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+		/* exec sizes no more of $C00000 than the layout put RAM behind (memmap.h), nor more than
+		 * the boot settings' fast RAM limit */
+		u32 lim = have_hw && HWINFO[1] >= 3 ? HWINFO[18] : 0xFFFFFFFFu;
+		/* Kickstart's exec writes "move.b #1,$DA8000" (a PCMCIA register of the A600 and A1200) right after this hook:
+		 * here RAM that a module kept across the ColdReboot may lie in (KickMemPtr; SetPatch sums them: Alert
+		 * $01000003), so NOPs */
+		static const u16 pcm[4] = { 0x13FC, 0x0001, 0x00DA, 0x8000 }, nops[4] = { 0x4E71, 0x4E71, 0x4E71, 0x4E71 };
 		/* Start exec the way a cold boot does: on the boot tables (no write protection: custom-chip
 		 * writes are trapped only from vecs_init's mmu_enable), VBR 0 (above). ColdReboot's RESET
 		 * instruction leaves the MMU and VBR as they were; with the full tables exec's first
@@ -1982,7 +2021,7 @@ COLD void vecs_early(void)
 		 * through garbage: a reboot loop, or a double fault that halts the CPU. */
 		if (MREC->magic != MM_MAGIC) kernel_layout();
 		else if (have_hw) relayout(mm_chip_bytes(HWINFO[17] >> MM_CHIP_SHIFT), mm_p96_bytes(hwx7() & MM_X7_P96));
-		if (!patch_locmem(MREC->chip)) puts_("[vecs] chip RAM sizing not found\n");
+		if (!patch_locmem(MM_KS, MREC->chip)) puts_("[vecs] chip RAM sizing not found\n");
 		/* and the VIAs quiet, as the loader hands them over: else the cartridge's VIA1 tick (level 6)
 		 * keeps interrupting exec's own level-6 handler, which cannot clear it, before vecs_init */
 		{
@@ -2002,7 +2041,7 @@ COLD void vecs_early(void)
 			*ca = 1; *ca = 0x00; *cb = 1; *cb = 0x00;
 		}
 		n = patch_icr_reads();
-		ni = patch_intena();
+		ni = patch_intena(MM_KS, MM_KS + 0x80000);
 		np = patch_plain(cart_restart);
 		na = ks_aline(0);        /* Line-A words a start before left: exec's own Line-A handler is in place until vecs_init */
 		asc_quiet();             /* IPL 7 here: nothing the Mac left in the sound chip may interrupt later */
@@ -2014,8 +2053,10 @@ COLD void vecs_early(void)
 			(void)ASC[0x804];
 		}
 		if (romdev_patch) romdev_patch(cart_restart || aros || MREC->magic != MM_MAGIC ? 0 : pg + MM_KS_PG / 32);
+		if (lim > MREC->ext) lim = MREC->ext;
+		kept_exec(lim);
 		cpu_rom_restore();       /* CPU Options: exec's AttnFlags reads as Kickstart has them (m68k.c) */
-		if (patch_goaway()) {    /* found unpatched: the first start (give_pages) */
+		if (patch_goaway(MM_KS, KS_END) & 1) {    /* found unpatched: the first start (give_pages) */
 			puts_("[vecs] ColdReboot/CrashReset: IPL 7, data cache pushed and off before RESET\n");
 			pg[MM_LENT_PG / 32] |= MM_LENT_BITS;
 		}
@@ -2023,16 +2064,11 @@ COLD void vecs_early(void)
 		/* the AROS ROM ("AROS" at $F80018; stage 2 changed its code, stage2.c aros_fix): SERDATR with TBE and TSRE (Paula
 		 * at rest), as its DebugPutChar polls TBE before each character from its first line on */
 		if (aros) *(volatile u16 *)0x00DFF018 = 0x3800;
-		else if (!patch_ttregs()) puts_("[vecs] TypeOfCPU's TT register setup not found\n");
-		{
-			/* exec sizes no more of $C00000 than the layout put RAM behind (memmap.h), nor more than
-			 * the boot settings' fast RAM limit */
-			u32 lim = have_hw && HWINFO[1] >= 3 ? HWINFO[18] : 0xFFFFFFFFu;
-			if (lim > MREC->ext) lim = MREC->ext;
-			if (!patch_extmem(lim)) puts_("[vecs] $C00000 memory sizing not found: the fast RAM limit cannot cover it\n");
-			else if (lim == 0) puts_("[vecs] no $C00000 memory: exec's sizing skipped\n");
-			else if (lim < EXT_HI - EXT_LO) { puts_("[vecs] exec's $C00000 memory sizing up to $"); hex(EXT_LO + lim / EXT_BLOCK * EXT_BLOCK, 8); puts_("\n"); }
-		}
+		else if (!patch_ttregs(MM_KS, KS_END)) puts_("[vecs] TypeOfCPU's TT register setup not found\n");
+		if (!patch_extmem(MM_KS, lim)) puts_("[vecs] $C00000 memory sizing not found: the fast RAM limit cannot cover it\n");
+		else if (lim == 0) puts_("[vecs] no $C00000 memory: exec's sizing skipped\n");
+		else if (lim < EXT_HI - EXT_LO) { puts_("[vecs] exec's $C00000 memory sizing up to $"); hex(EXT_LO + lim / EXT_BLOCK * EXT_BLOCK, 8); puts_("\n"); }
+		ks_find(MM_KS, MM_KS + 0x800, pcm, 4, nops, 4, 1);
 		if ((pr = patch_ramprobe()) != 0) { puts_("[vecs] diag init's RAM probe at $08000000 skipped ($"); hex(pr, 8); puts_(")\n"); }
 		{
 			static const char *const what[3] = { "bus error vector kept", "Zorro III configuration skipped",

@@ -285,7 +285,7 @@ u8 fd_tick(u32 via_clocks)
 }
 
 /* ---------------- disks ---------------- */
-void fd_insert(int u, u8 *adf, int wprot, int src, int srcid, const char *name, int kept)
+COLD void fd_insert(int u, u8 *adf, int wprot, int src, int srcid, const char *name, int kept)
 {
 	struct fdrive *f = &fd[u];
 	int i;
@@ -302,7 +302,7 @@ void fd_insert(int u, u8 *adf, int wprot, int src, int srcid, const char *name, 
 	pra_apply();
 }
 
-u8 *fd_eject(int u, int *kept)
+COLD u8 *fd_eject(int u, int *kept)
 {
 	struct fdrive *f = &fd[u];
 	u8 *b;
@@ -342,7 +342,7 @@ int fd_keepable(u32 b)
 }
 static u32 fdi_check(int u) { return ~(FDI(u)[0] + FDI(u)[1] + (u32)u + 0x46440000u); }
 
-void fd_handoff_write(int u)
+COLD void fd_handoff_write(int u)
 {
 	struct fdrive *f = &fd[u];
 	volatile u32 *r = FDI(u);
@@ -365,7 +365,7 @@ void fd_handoff_write(int u)
 }
 
 int fd_handoff_valid(void) { return FDINFO[0] == FDI_MAGIC && FDINFO[1] == 1; }
-u32 fd_handoff_flags(int u) { return fd_handoff_valid() && FDI(u)[2] == fdi_check(u) ? FDI(u)[0] : 0; }
+COLD u32 fd_handoff_flags(int u) { return fd_handoff_valid() && FDI(u)[2] == fdi_check(u) ? FDI(u)[0] : 0; }
 u8 *fd_handoff_buf(int u) { return (u8 *)FDI(u)[1]; }
 const char *fd_handoff_name(int u) { return (const char *)(FDI(u) + 4); }
 const u32 *fd_handoff_place(int u) { return (const u32 *)(FDI(u) + 29); }
@@ -387,7 +387,7 @@ int fd_drives_setting(void)
 /* vecs.c add_fast_ram, resident init at priority 90 (before disk.resource, 70): the drives present
  * (disk.resource reads their IDs at its init) and the kept image buffers left out of exec's
  * memory. A record whose buffer is not mapped RAM loses its buffer. */
-void fd_reserve(int (*mapped)(u32 lo, u32 hi), void (*res)(u32 lo, u32 hi))
+COLD void fd_reserve(int (*mapped)(u32 lo, u32 hi), void (*res)(u32 lo, u32 hi))
 {
 	int u, n = fd_drives_setting();
 	for (u = 0; u < FD_UNITS; u++) { fd[u].present = u < n; fd[u].chng = 1; fd[u].mfm_track = -1; }

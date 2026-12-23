@@ -617,7 +617,7 @@ static void enqueue(struct ioser **h, struct ioser **t, struct ioser *io)
 	*t = io;
 }
 
-static s8 setparams(struct unit *u, struct ioser *io)
+static COLD s8 setparams(struct unit *u, struct ioser *io)
 {
 	u8 f = io->serflags, busy;
 	s8 e;
@@ -635,7 +635,7 @@ static s8 setparams(struct unit *u, struct ioser *io)
 	return e;
 }
 
-static s8 reset(struct unit *u, struct ioser *io)
+static COLD s8 reset(struct unit *u, struct ioser *io)
 {
 	struct ioser p;
 	s8 e;
@@ -698,7 +698,7 @@ COLD u32 macser_open(u32 base, struct ioser *io, u32 unit, u32 flags)
 	return 0;
 }
 
-u32 macser_close(u32 base, struct ioser *io)
+COLD u32 macser_close(u32 base, struct ioser *io)
 {
 	struct unit *u = (struct unit *)io->s.r.unit;
 	u8 *ob = 0;
@@ -772,7 +772,7 @@ SMALL void macser_begin(u32 base, struct ioser *io)
 	dev_leave();
 }
 
-u32 macser_abort(u32 base, struct ioser *io)
+COLD u32 macser_abort(u32 base, struct ioser *io)
 {
 	struct unit *u = (struct unit *)io->s.r.unit;
 	struct ioser *t;

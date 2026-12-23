@@ -283,7 +283,7 @@ static void unlock(struct ioa *io, s8 err)
 	for (k = 0; k < 4; k++) if (ch[k].lockio == io) ch[k].lockio = 0;
 	abort_io(io, err);
 }
-static void free_chan(struct chan *p, s8 lockerr)
+static COLD void free_chan(struct chan *p, s8 lockerr)
 {
 	flush_chan(p);
 	unlock(p->lockio, lockerr);
@@ -292,7 +292,7 @@ static void free_chan(struct chan *p, s8 lockerr)
 
 /* channel combinations ioa_Data[0..ioa_Length): the first one that is free, else the first one
  * whose channels all have a lower precedence (those are stolen) */
-static int try_alloc(struct ioa *io)
+static COLD int try_alloc(struct ioa *io)
 {
 	u32 i, n = io->length;
 	s8 prec = io->r.m.n.pri;
@@ -316,7 +316,7 @@ static int try_alloc(struct ioa *io)
 	if (!n) { io->r.unit = 0; return 1; }
 	return 0;
 }
-static void retry_allocs(void)
+static COLD void retry_allocs(void)
 {
 	void **pp = (void **)&allocq;
 	struct ioa *io;
@@ -327,7 +327,7 @@ static void retry_allocs(void)
 }
 static int key_ok(struct ioa *io, int c) { return ch[c].key && ch[c].key == io->key; }
 
-u32 macaudio_open(u32 base, struct ioa *io, u32 unit, u32 flags)
+COLD u32 macaudio_open(u32 base, struct ioa *io, u32 unit, u32 flags)
 {
 	(void)unit; (void)flags;
 	io->r.error = 0;
@@ -343,7 +343,7 @@ u32 macaudio_open(u32 base, struct ioa *io, u32 unit, u32 flags)
 	return (u32)(s32)io->r.error;
 }
 
-u32 macaudio_close(u32 base, struct ioa *io)
+COLD u32 macaudio_close(u32 base, struct ioa *io)
 {
 	int c;
 	dev_enter();
@@ -415,7 +415,7 @@ SMALL void macaudio_begin(u32 base, struct ioa *io)
 	dev_leave();
 }
 
-u32 macaudio_abort(u32 base, struct ioa *io)
+COLD u32 macaudio_abort(u32 base, struct ioa *io)
 {
 	int c, k, found;
 	(void)base;
@@ -484,7 +484,7 @@ COLD u32 macaudio_init(void)
  * real hardware tells which register is missing. 1 = as built (Mac volume, $B4 if none); 2 = 1 + volume $B4 (5 in both 3-bit
  * fields, NetBSD's default); 3 = 2 + Batman housekeeping, FIFO "non-compressed" ($803 bit 1, NetBSD)
  * and test register $80F = 0; 4 = 2 + FIFO fed by elapsed time instead of the status register. */
-void macaudio_variant(int v)
+COLD void macaudio_variant(int v)
 {
 	dev_enter();
 	maud_time_pace = v == 4;

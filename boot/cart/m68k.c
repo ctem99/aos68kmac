@@ -34,7 +34,7 @@ static const char *const cache_name[5] = { "Copyback", "Write-Through", "Data On
 
 /* boot_settings (vecs.c): HWINFO[17] bits 24-26 CPU, bit 27 68000 Compatibility off; HWX[6]
  * ($F7F900 'AOSX', autocfg.h) bits 0-2 CPU Caches, resolved by stage 2 (without HWX: the CPU's default) */
-void cpu_settings(u32 f)
+COLD void cpu_settings(u32 f)
 {
 	volatile u32 *hwx = (volatile u32 *)0x00F7F900;
 	u32 c = (f >> 24) & 7, k = hwx[0] == 0x414F5358 ? hwx[6] & 7 : 7;
@@ -70,23 +70,29 @@ static int exec_range(u32 *lo, u32 *hi)
 	return 0;
 }
 /* the reads of AttnFlags in exec's code: to the copy (to = 1) or back to AttnFlags (to = 0, every
- * cold start in vecs_early: exec starts on its own flags, the copy is not set yet); number changed */
-static u32 exec_reads(int to)
+ * cold start in vecs_early: exec starts on its own flags, the copy is not set yet); number changed. Both in the
+ * Kickstart's exec and in one kept in RAM (vecs.c kept_exec), of which one runs; the kept one's sum stays */
+static COLD u32 reads_in(u32 p, u32 hi, int to)
 {
-	u32 lo, hi, p, n = 0;
+	u32 n = 0;
 	u16 b = to ? 0x0129 : EB_REAL + 1, w2 = to ? 0x0128 : EB_REAL;
-	if (!exec_range(&lo, &hi)) return 0;
-	for (p = lo; p + 6 <= hi; p += 2) {
+	for (; p + 6 <= hi; p += 2) {
 		u16 w = W16(p), x = W16(p + 2);
 		if (w == 0x082E && x < 8 && W16(p + 4) == b) { W16(p + 4) = (u16)(b ^ 0x0129 ^ (EB_REAL + 1)); n++; }
 		else if (((w & 0xF1FF) == 0x302E || w == 0x4A6E) && x == w2) { W16(p + 2) = (u16)(w2 ^ 0x0128 ^ EB_REAL); n++; }
 	}
 	return n;
 }
-/* cart.S goaway (ColdReboot, CrashReset; caches off, still on the full tables): exec's ColdStart calls CacheControl
+static COLD u32 exec_reads(int to)
+{
+	u32 lo, hi, s = kept_sum(), n = reads_in(kept_x.lo, kept_x.hi, to);
+	kept_fit(s);
+	return exec_range(&lo, &hi) ? n + reads_in(lo, hi, to) : n;
+}
+/* cart.S goaway (ColdReboot, CrashReset; caches off, on the boot tables): exec's ColdStart calls CacheControl
  * before the cartridge's early hook, on a fresh ExecBase without the copy */
-void cpu_rom_reset(void) { exec_reads(0); }
-void cpu_rom_restore(void)
+COLD void cpu_rom_reset(void) { exec_reads(0); }
+COLD void cpu_rom_restore(void)
 {
 	u32 n = exec_reads(0), eb = *(volatile u32 *)4;
 	if (!n) return;
@@ -97,7 +103,7 @@ void cpu_rom_restore(void)
 }
 
 /* install_diag (vecs.c, exec's library base ready): AttnFlags (ExecBase +296) and CacheControl */
-void cpu_apply(u32 eb)
+COLD void cpu_apply(u32 eb)
 {
 	static const u16 attn[7] = { 0, 0x0000, 0x0001, 0x0003, 0x0003, 0x0007, 0 };   /* AFF_68010 .. 68030 */
 	static const u32 allow[5] = { 0xFFFFFFFF, 0xFFFFFFFF, ~0x11u, ~0x1100u, ~0x1111u };   /* CACRF_EnableI/IBE, EnableD/DBE */

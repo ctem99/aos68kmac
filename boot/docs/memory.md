@@ -64,6 +64,14 @@ bench):
   page at its own physical address (the boot tables map that page there too) and jumps to $F800D2.
   exec's TypeOfCPU would set the TT registers over the whole address space (exceptions.asm 518-530):
   the cartridge's early hook makes those MOVECs NOPs before TypeOfCPU runs.
+- An exec.library kept in RAM. SetPatch puts the modules of DEVS:"AmigaOS ROM Update" on ExecBase's KickMemPtr list and calls ColdReboot;
+  an exec among them (45.20) starts through ColdCapture: Kickstart's exec calls the cartridge's early hook, then ColdCapture, and the
+  kept exec runs its own cold start without a call of $F00000. So the early hook patches it as Kickstart's (cart/vecs.c
+  kept_exec): TypeOfCPU's TT registers, GoAway (cart.S goaway), the sizes of chip RAM and of $C00000, DISABLE and ENABLE, and with a CPU chosen in CPU Options
+  its reads of AttnFlags (cart/m68k.c). It is found on the list by TypeOfCPU's words; each address must lie in the layout's RAM. SetPatch sums the
+  modules at the next start (Alert $01000003 when one changed): a longword behind GoAway's JMP, which no code reaches, takes the difference.
+- Kickstart's exec writes `move.b #1,$DA8000` right after the early hook (40.068 A1200; a PCMCIA register there). Here $DA8000 is RAM
+  exec sizes as $C00000 memory, where kept modules may lie: NOPs.
 - The boot tables (no write protection) run exec's cold start up to the cartridge's resident init,
   which builds the full tables and switches to them. A ColdReboot goes back to the boot tables
   (cart.S goaway), so the mapping stays.
@@ -109,7 +117,8 @@ the cartridge. Two hooks keep them:
   ColdReboot of its ROM update: `move.w AttnFlags(a6),d1` first, then VBR 0 and, on a 68040, DTT0 $0000C040
   (4E7B 1006 at 28; file offset $50A8), which makes the low 16 MB untranslated for data. With it run, the
   cartridge's data, its stack and the fast RAM at $C00000 were the RAM of other addresses: access faults in
-  goaway's boot_rebuild and no second start. SetPatch 44.13 and 44.17 have no such routine.
+  goaway's boot_rebuild and no second start. SetPatch 44.13 and 44.17 have no such routine. ColdReboot of exec.library 45.20
+  runs the same one; the hook compares its first word only, as the read may be of the copy of AttnFlags (CPU Options).
 - exec InitResident() (cart.S ires_hook, vecs.c ires_check): a module loaded from disk (a seglist given,
   ramlib's path for every library and device opened from LIBS: or DEVS:) whose code writes TC, URP, SRP,
   ITT0/1 or DTT0/1 by MOVEC and has no copy of that probe is not started: InitResident returns 0, ramlib

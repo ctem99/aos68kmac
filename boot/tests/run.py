@@ -2,11 +2,13 @@
 """run.py: build everything and run the standard checks in qemu (visible windows), each against its
 expected result; summary table; exit status 1 on any failure (START results included).
 
-usage: python3 -I tests/run.py --hdf WB.hdf [--advsp CWB.hdf] [--os39 OS39.hdf] [-j N] [--only a,b] [--no-build] [--keep] [--update-refs] [--unpinned] [--chip MB]
+usage: python3 -I tests/run.py --hdf WB.hdf [--advsp CWB.hdf] [--os39 OS39.hdf] [--kept HDF] [-j N] [--only a,b] [--no-build] [--keep] [--update-refs] [--unpinned] [--chip MB]
   --hdf          Workbench 3.1 volume image with Picasso96 2.0 (env TEST_HDF); copied, never modified
   --advsp        ClassicWB ADVSP volume image (env TEST_ADVSP): test sysfolder also starts it from a folder, test
                  extras puts the extras on it
   --os39         OS 3.9 volume image (env TEST_OS39): as --advsp
+  --kept         a system's volume image whose SetPatch puts an exec.library into RAM (DEVS:"AmigaOS ROM Update";
+                 env TEST_KEPT): test keptexec, on a copy
   -j N           qemu runs at the same time (default 3)
   --only         comma-separated test names (see --list)
   --update-refs  store this run's screenshots as the references (tests/ref/<ROM>/<name>.ppm.gz, cart/ks.rom's
@@ -61,6 +63,8 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              missing file: the alert and the built-in Kickstart
   reboot     rom: bench/reboot calls ColdReboot from S:User-Startup; the second boot reaches Workbench;
              no menu module is loaded on either start
+  keptexec   rom: with --kept: SetPatch puts an exec.library into RAM and calls ColdReboot; patched there by the cartridge, its
+             desktop at that start and at one more, ExecBase in RAM, no alert; the same with the CPU 68020 chosen
   sprites    bench: bench/sprtest draws all 8 sprites (DMA and manual mode, attached pairs,
              priorities, dual playfield, AGA colour banks); every display pixel of each phase and the
              CLXDAT values checked against bench/check_sprtest.py; the status overlay (Command-Control-O)
@@ -4212,6 +4216,88 @@ def t_reboot(args, d):
         check(len(made) >= 2 and made[0] == made[1] and made[0] not in ('00', '--'), 'Not made at both starts: Kickstart Line-A sites %s' % made)
         check(len(back) >= 2 and back[0] == '00' and back[1] == made[0], 'Not put back at the second start: Line-A words %s (sites %s)' % (back, made))
     return 'the lent boot tables\' %d bytes written over, second boot reached Workbench, no menu module loaded, %d Kickstart Line-A sites made at both starts, put back at the second' % (int(lent.group(2), 16), int(made[0], 16))
+
+
+def t_keptexec(args, d):
+    """The system of --kept: its SetPatch puts modules, an exec.library among them, into RAM and calls ColdReboot; Kickstart's exec
+    starts them (cart/vecs.c kept_exec). Its desktop at the start after that and at one more ColdReboot (bench/reboot.c, 60 s
+    of the guest after S:User-Startup): each time the cartridge reports the exec patched, ExecBase is that exec's, no alert
+    (SetPatch sums the modules again, Alert $01000003) and no more restart than these two. The residents in RAM, read from the
+    memory, are in the result. The same with the CPU 68020 chosen: exec's AttnFlags reads changed in RAM too (cart/m68k.c)"""
+    if not args.kept: return 'not run (no --kept image)'
+    hdf = os.path.join(d, 'kept.hdf')
+    clone(args.kept, hdf)
+    v = amivol.Volume(hdf)
+    try:
+        us = v.read('S/User-Startup')
+        v.delete('S/User-Startup')
+        v.write('S/User-Startup', b'Run >NIL: <NIL: C:Execute S:kept-again\n' + us)
+        v.write('S/kept-again', b'Wait 60\nC:kept-reboot 2\n')
+        with open(os.path.join(OUT, 'reboot'), 'rb') as f: v.write('C/kept-reboot', f.read())
+    finally: v.close()
+
+    def words(q, a, n, size='w'):
+        out = q.mon.cmd('x /%dx%s 0x%x' % (n, size, a))
+        return [int(x, 16) for l in out.splitlines() if ':' in l for x in l.split(':', 1)[1].split()]
+
+    def text(q, a):
+        return bytes(words(q, a, 40, 'b')).split(b'\0')[0].split(b'\r')[0].split(b'\n')[0].decode('latin-1').strip()
+
+    def desktop(q, dd, what, start, before):
+        """the screen once it stands still for 10 s below the title bar, before the log's next [reboot] line (before)"""
+        path, last, same, t0 = os.path.join(dd, 'desktop.ppm'), None, 0, time.time()
+        while same < 2:
+            check(time.time() - t0 < 300, 'Not settled: the screen at the %s' % what)
+            check(not before or '[reboot] calling' not in q.log()[start:], 'Not settled before the ColdReboot: the screen at the %s' % what)
+            time.sleep(5)
+            w, h, rgb = q.screendump(path)
+            now, n = rgb[3 * w * 16:], Q.colours((w, h, rgb))
+            same = same + 1 if now == last and n >= 4 else 0
+            last = now
+        no_bad(q)
+        return n
+
+    def one(tag, cpu):
+        dd = os.path.join(d, tag)
+        os.makedirs(dd, exist_ok=True)
+        img = boot_img()
+        if cpu:
+            img = os.path.join(dd, 'boot.hda')
+            clone(boot_img(), img)
+            w = dict(CFG_AUTO)
+            w.update({14: cpu, 48: AUTO_ALL & ~0x10000})     # bootcfg.h [14] bits 0-2; autocfg.h AUTO_CPUSEL out
+            settings_block(img, w, CFG_VERSION)
+        with Q.Qemu(tag, dd, scsi(0, img) + scsi(1, hdf)) as q:
+            out = []
+            for i, what in ((2, 'start after SetPatch\'s'), (3, 'second start')):
+                m = q.wait_log(r'boot #%02d' % i, 240)
+                check(m, 'Not started again: boot %d' % i)
+                k = q.wait_log(r'\[vecs\] exec kept in RAM at \$([0-9A-Fa-f]+): patched[^\n]*\n', 30, start=m.start())
+                check(k and 'not found' not in k.group(0), 'Not patched: the exec kept in RAM (boot %d)' % i)
+                n = desktop(q, dd, what, m.start(), i == 2)
+                out.append(n)
+                if cpu: check(q.wait_log(r'exec reads the real AttnFlags at ', 1, start=m.start()), 'Not set: the CPU of the CPU Options (boot %d)' % i)
+                eb = words(q, 4, 1)[0]
+                name = words(q, eb + 10, 1)[0]
+                check(text(q, name) == 'exec.library' and name < 0xF00000, 'Not the kept exec: ExecBase $%08X, its name at $%08X' % (eb, name))
+                ver = '%d.%d' % tuple(words(q, eb + 20, 2, 'h'))
+            res, p = [], words(q, eb + 300, 1)[0]
+            for _ in range(400):
+                x = words(q, p, 1)[0]
+                if not x: break
+                if x & 0x80000000: p = x & 0x7FFFFFFF; continue
+                p += 4
+                if x < 0xF00000:
+                    ids = words(q, x + 18, 1)[0]
+                    res.append(text(q, ids) if ids else '$%X' % x)
+            check(q.wait_log(r'\[reboot\] later boot', 120, start=m.start()), 'Not reached: 60 s after the last start')
+            no_bad(q)
+            check('boot #04' not in q.log(), 'Restarted once more than asked')
+        return out, ver, res
+
+    a, b = side_by_side([lambda: one('keptexec', 0), lambda: one('keptexec-020', 4)])
+    check(a[1:] == b[1:], 'Not the same modules with the CPU 68020: %s, %s' % (a[1:], b[1:]))
+    return 'desktop at both starts (%d and %d colours; CPU 68020: %d and %d) on exec.library %s in RAM, no alert; residents in RAM: %s' % (*a[0], *b[0], a[1], '; '.join(a[2]))
 
 
 def winuae_pictures(prog, chip, shots):
@@ -9693,7 +9779,7 @@ def t_ramfree(args, d):
 
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu), ('kickfile', 'rom', t_kickfile),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
-         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres), ('ham', 'bench', t_ham), ('shrgfx', 'bench', t_shrgfx),
+         ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('keptexec', 'rom', t_keptexec), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres), ('ham', 'bench', t_ham), ('shrgfx', 'bench', t_shrgfx),
          ('release', 'rom', t_release), ('aosmac', 'rom', t_aosmac), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('hdf', 'rom', t_hdf), ('folder', 'rom', t_folder), ('sysfolder', 'rom', t_sysfolder), ('macfolder', 'rom', t_macfolder), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
@@ -9716,6 +9802,7 @@ def main():
     ap.add_argument('--hdf', default=os.environ.get('TEST_HDF'))
     ap.add_argument('--advsp', default=os.environ.get('TEST_ADVSP'), help='ClassicWB ADVSP volume image (tests sysfolder, extras; copied, never modified)')
     ap.add_argument('--os39', default=os.environ.get('TEST_OS39'), help='OS 3.9 volume image (tests sysfolder, extras; copied, never modified)')
+    ap.add_argument('--kept', default=os.environ.get('TEST_KEPT'), help='volume image of a system whose SetPatch puts an exec.library into RAM (test keptexec; copied, never modified)')
     ap.add_argument('-j', type=int, default=3)
     ap.add_argument('--only')
     ap.add_argument('--list', action='store_true')

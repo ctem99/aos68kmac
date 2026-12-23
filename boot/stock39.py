@@ -18,8 +18,8 @@ Steps (--steps, default all; each writes its volume to <work>, the next ones rea
          the next step
   cwb    stock-cwb-os39.hdf: iGame artwork Remove, Palette Default 16, Theme None, Copper, Black border and
          StackAttack Disable, AntiClick, CyberBugFix, FreeWheel and MyClock Enable; then its one change: DEVS:
-         "AmigaOS ROM Update" is the package's own ".OS39" file, not Boing Bag 2's, whose exec 45.20 starts anew
-         outside the cartridge's patches (docs/install.md "A system's own installer")
+         "AmigaOS ROM Update" is the package's own ".OS39" file, not Boing Bag 2's (as its installer's
+         default leaves it; either starts, docs/install.md "The stock volumes")
   check  a copy of each result started alone to its desktop: check-os39.ppm, check-cwb.ppm; an [alert] or [exc]
          line in the log ends the script with status 1
 
