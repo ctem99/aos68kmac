@@ -52,7 +52,9 @@
 #ifndef MEMMAP_H
 #define MEMMAP_H
 
+#ifndef MM_FN                    /* the cartridge's own, for size: cart/vecs.h */
 #define MM_FN static __attribute__((unused))
+#endif
 
 #define MM_BLOCK        0x00F00000u
 #define MM_BLOCK_SIZE   0x00100000u
@@ -414,8 +416,9 @@ MM_FN void mm_tab_init(struct mm_tab *t, u32 w, u32 p, u32 size)
 }
 
 /* the page descriptor slot of logical a; make: tables taken as needed, a span on the shared
- * empty-span page table gets a page table of its own. 0: no slot (or no room). */
-MM_FN volatile u32 *mm_slot(struct mm_tab *t, u32 a, int make)
+ * empty-span page table gets a page table of its own. 0: no slot (or no room). Not MM_FN: the cartridge's access
+ * fault path calls it, and marked cold it changes gcc's code for that whole path (1 to 3 % per trapped access) */
+static __attribute__((unused)) volatile u32 *mm_slot(struct mm_tab *t, u32 a, int make)
 {
 	volatile u32 *root = (volatile u32 *)t->w, *ptr, *pt;
 	u32 ri = a >> 25, pi = (a >> 18) & 127, x, i;

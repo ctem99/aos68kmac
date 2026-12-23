@@ -338,12 +338,12 @@ An installer that comes with a system on its CD runs on the Mac as on an Amiga: 
 drive (on a BlueSCSI: an image "CD3 <name>.iso") and mounts as CD0: (cdfs/install.py: macscsi.device unit 7, the first CD-ROM drive), its installer is started
 with that partition as the target, and the Mac is restarted. Picasso96 2.0 and Mac.card stay in LIBS:Picasso96 and DEVS:Monitors.
 
-A replacement of Kickstart modules from a file (DEVS:"AmigaOS ROM Update", loaded by SetPatch) works as long as it leaves exec.library alone. Found with the
-one of Boing Bag 2 for OS 3.9, 44.57: its exec.library 45.20 starts anew from RAM after SetPatch's
-reset, outside everything the cartridge patched in Kickstart's exec: its own TypeOfCPU writes the TT registers
-(DTT0 $0000C040, the others $00FFC000), the low 16 MB become untranslated and the Mac stops with a double MMU
-fault. Its installer's question about the ROM update is answered "Do NOT install" (the default). The update of the OS 3.9 CD
-itself (44.26: console.device 44.6, ram-handler 44.21, filesystem 45.9) works.
+A replacement of Kickstart modules from a file (DEVS:"AmigaOS ROM Update", which SetPatch puts into RAM, with a ColdReboot after
+it) works, one with an exec.library too. That exec starts anew from RAM after the ColdReboot and brings its own cold start code; the
+cartridge finds it among the kept modules by its code words, not by a name or a version, and patches it as it patches
+Kickstart's exec before it starts (memory.md "An exec.library kept in RAM"). The log has a line
+`[vecs] exec kept in RAM at $...: patched as Kickstart's`. Tried with a file 44.57 (exec.library 45.20, console 44.8, ram 44.23,
+filesystem 45.13, shell 45.7, filesystem.resource 45.10) and a file 44.26 (console.device 44.6, ram-handler 44.21, filesystem 45.9).
 
 ### The stock volumes
 
@@ -365,7 +365,7 @@ qemu, as test material, with the systems' own installers driven through the moni
   Workbench 3.1 and the CD.
 - stock-cwb-os39.hdf: ClassicWB OS 3.9 v28 set up by Install_CWB39 from OS 3.9 with the Boing Bags 1 and 2. One change:
   the package's own file "AmigaOS ROM Update.OS39" (44.26) takes the place of DEVS:"AmigaOS ROM Update" (Boing Bag
-  2's 44.57, above), as Boing Bag 2's installer leaves it by default. Boing Bag 2's stays beside it as ".BB39-2".
+  2's 44.57), as Boing Bag 2's installer leaves it by default; either starts (test keptexec). Boing Bag 2's stays beside it as ".BB39-2".
 
 The reference CD is made of these three and of a Workbench 3.1 from its disks, all as any other volume image:
 

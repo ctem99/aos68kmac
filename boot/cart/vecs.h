@@ -5,6 +5,8 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 #define COLD __attribute__((cold))
 /* a function that runs for a device's command, a key or a queued frame, not per tick, pixel or trapped access: made small */
 #define SMALL __attribute__((noinline, optimize("Os")))
+/* memmap.h's functions in the cartridge: they build tables at a cold start (mm_slot, for faults too, is not among them) */
+#define MM_FN static __attribute__((unused, cold))
 /* zeroed state behind vbr_tab's page, outside the image (cart/link.ld .hibss, $F4D000-$F4DBFF; vecs.c cart_state
  * clears it at every start): for buffers that need not lie in the image, so that they take none of its room */
 #define HIBSS __attribute__((section(".hibss")))
@@ -226,6 +228,11 @@ void m68k_patch_handler(u32 h);
 void cpu_settings(u32 hwinfo17);
 void cpu_apply(u32 execbase);
 void cpu_rom_restore(void);
+/* vecs.c kept_exec: the exec.library kept in RAM that this start patched, [lo, hi) and the longword that keeps its sum (0: none) */
+struct kept_exec { u32 lo, hi, fit; };
+extern struct kept_exec kept_x;
+u32  kept_sum(void);
+void kept_fit(u32 s);
 u32  m68k_handler(int n);
 extern int cache_mode, cpu_sel, m68k_on;   /* CPU Caches 0-4 (chip.c), CPU 0-6, 68000 Compatibility */
 extern u32 cpu_attn_real, cc_allow, cc_orig;

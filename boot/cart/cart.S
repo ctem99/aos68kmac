@@ -560,13 +560,14 @@ goaway_eth:
 	move.w	#0x0080, 0x50F0A002	/* SONIC CR = RST: macether.device's receiver writes no more to the RAM */
 	nop
 goaway_eth_end:
-	jsr	cpu_rom_reset	/* exec's AttnFlags reads as Kickstart has them (m68k.c, CPU Options) */
 	jsr	boot_rebuild
 	move.l	0x00F7FC18, %d0		/* struct mm_rec boot_root */
 	movec	%d0, %urp
 	movec	%d0, %srp
 	pflusha
 	nop
+	jsr	cpu_rom_reset	/* exec's AttnFlags reads as Kickstart has them (m68k.c, CPU Options); on the boot
+				 * tables: they map an exec kept in RAM, a program's own need not */
 	movea.l	0x00F80004, %a0
 	subq.l	#2, %a0
 	.balignw 4, 0x4E71
@@ -1204,10 +1205,12 @@ cc_hook:
  * "move.w AttnFlags(a6),d1" (322E 0128) and, on a 68040, sets VBR 0 and DTT0 $0000C040 ("movec d1,dtt0" at 28):
  * the low 16 MB untranslated for data, right for an Amiga. Here the block at $F00000 and the memory at $C00000 lie
  * elsewhere in the Mac's RAM, so everything up to the ColdReboot that follows, and goaway, worked on the RAM of
- * other addresses. It is not run: goaway puts the boot tables and the caches in order itself. */
+ * other addresses. It is not run: goaway puts the boot tables and the caches in order itself. ColdReboot of
+ * exec.library 45.20 (vecs.c kept_exec) runs the same routine; there the read may be of the copy of AttnFlags,
+ * 322E 0264 (m68k.c exec_reads): only its first word is compared. */
 	.globl	super_hook, super_orig
 super_hook:
-	cmp.l	#0x322E0128, (%a5)
+	cmp.w	#0x322E, (%a5)
 	bne.s	2f
 	cmp.l	#0x4E7B1006, 28(%a5)
 	bne.s	1f
