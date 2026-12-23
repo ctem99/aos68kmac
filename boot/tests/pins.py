@@ -6,6 +6,7 @@ after a qemu build change the other host's speed-<arch>.txt stays "Not comparabl
   qemu         the binary tests/qemu.py runs is the project's build: its version line is VER of
                tests/build_qemu.sh, and PREFIX/BUILD.txt names the script's tarball, its patch list in order
                with the sha256 of each patch file of this checkout, and the binary's sha256
+  MAME         (--bed mame, in qemu's place) its version and mame -verifyroms macqd800
   gcc          m68k-elf-gcc --version
   Kickstart    cart/ks.rom: its sha256 one of KS_ROMS (named in the line); the ROM header's version and its checksum
                (sum with carry = $FFFFFFFF)
@@ -19,6 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
 
 GCC = '16.2.0'
+MAME = '0.289'
 # the Kickstart ROMs accepted as cart/ks.rom, by sha256: the name check_ks
 # gives and the folder of the ROM's own references under tests/ref (tests/run.py REF_KS: speed.txt, speed-<arch>.txt,
 # ram.txt and the screens that differ on it). The port is built and measured on 40.068 A1200, the main checkout's
@@ -167,9 +169,21 @@ def check_volume(hdf, xdf):
     return out
 
 
-def check_all(hdf, xdf, qemu_binary, aos_qemu, mac_rom):
+def check_mame():
+    import mame
+    try:
+        v = subprocess.run([mame.MAME, '-version'], stdout=subprocess.PIPE, text=True).stdout.split()
+        r = subprocess.run([mame.MAME, '-rompath', mame.ROMPATH, '-verifyroms', 'macqd800'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    except OSError as e:
+        return 'MAME %s' % mame.MAME, ['not started: %s' % e]
+    bad = [] if v[:1] == [MAME] else ['pinned %s' % MAME]
+    if 'romset macqd800 is good' not in r.stdout: bad.append('macqd800 in %s: %s' % (mame.ROMPATH, ' '.join(r.stdout.split())[-120:]))
+    return 'MAME %s, macqd800 ROMs' % ' '.join(v), bad
+
+
+def check_all(hdf, xdf, qemu_binary, aos_qemu, mac_rom, bed='qemu'):
     """[(what, problems)] for every pinned item, problems empty when it matches"""
-    return ([check_qemu(qemu_binary, aos_qemu), check_gcc(), check_ks(), check_mac_rom(mac_rom)]
+    return ([check_mame() if bed == 'mame' else check_qemu(qemu_binary, aos_qemu), check_gcc(), check_ks(), check_mac_rom(mac_rom)]
             + check_volume(hdf, xdf))
 
 

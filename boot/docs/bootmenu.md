@@ -109,7 +109,7 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
 | Chip Set | the cartridge build's chip set (AGA; OCS for `make ocs`) |
 | Agnus | PAL |
 | Memory | Maximum |
-| Picasso96 | Enabled with a video chip and at least 1 MB of video RAM, else Disabled |
+| Picasso96 | Enabled with a video chip and more than 512 KB of video RAM (the video sResource's MinorLength: 960 KB at 640x480 with 1 MB), else Disabled |
 | Display Mode | Mac Default: the mode the ROM chose from the monitor sense lines |
 | Floppy drives | 2 Drives |
 | Joystick Layer, Layout | Disabled, CD32 |
