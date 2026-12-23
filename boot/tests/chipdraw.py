@@ -1,0 +1,322 @@
+"""The Amiga's picture drawn by the host from the chip memory and the chip registers of a stopped machine, to be held against the
+Mac's screen (compare). It shares nothing with the cartridge's renderer: the rules are those of the Hardware Reference Manual
+(resources/docs/amiga/AmigaDevDocs: hard_2 copper, hard_3 playfields, hard_4 sprites, hard_a registers) and of the AA chip set's
+specification of 06/07/91 (AA, page of the PDF; resources/tools/amiga/amiga_replacement_project).
+
+A frame is gone through line by line: the copper's moves with their place on the line, the bitplanes' fetch (DDFSTRT, DDFSTOP, FMODE,
+modulos), the window as a flip-flop, one playfield, two, half-bright, HAM6 and HAM8, eight sprites (attached, wide, used again
+further down), the palette of 256 colours of 24 bits. A colour changed inside a line is drawn at its place, and once more COP_LATE
+pixels further on: the copper's cycles taken by planes, sprites and the blitter are not counted, so either passes.
+Not drawn, and said so (Unknown): interlace, scan doubling, super-hires, planes and registers changed inside the fetch."""
+import struct
+
+COP_LATE = 48                                              # hires pixels: 12 colour clocks
+FETCH0, SPR0 = 0x18, 25                                    # first colour clock of a fetch (hard_3); first line of the sprites' DMA (hard_4), PAL
+
+
+class Unknown(Exception): pass
+
+
+SPREAD = [int.from_bytes(bytes((v >> (7 - i)) & 1 for i in range(8)), 'big') for v in range(256)]    # a plane's byte as eight pixels
+BYTES = [[(s << p).to_bytes(8, 'big') for s in SPREAD] for p in range(8)]
+
+
+def chunky(rows):
+    """[(plane's number, its bytes)] of one length as a byte a pixel"""
+    n, v = 0, 0
+    for p, r in rows:
+        t = BYTES[p]
+        n, v = len(r) * 8, v | int.from_bytes(b''.join([t[b] for b in r]), 'big')
+    return v.to_bytes(n, 'big')
+
+
+class Frame:
+    """mem: the chip memory; cus: the 256 register cells as words; pal: the 256 colours, 24 bits; aga: Alice and Lisa there"""
+    def __init__(self, mem, cus, pal, aga, lines=312):
+        self.mem, self.mask, self.r, self.pal, self.aga, self.lines = mem, len(mem) - 2, list(cus), list(pal), aga, lines
+        self.d2, self.latch, self.said = bool(aga), [0] * 32, set()
+        self.pt = [self.long(0xE0 + 4 * p) for p in range(8)]
+        self.sp = [self.long(0x120 + 4 * n) for n in range(8)]
+        self.spr = [None] * 8                              # [vstart, vstop, x, attached, data A, data B, width] of a sprite armed
+        self.dma = self.reg(0x096)
+        self.out = [self.line(y, ev) for y, ev in enumerate(self.copper())]
+
+    def reg(self, a): return self.r[a >> 1]
+    def long(self, a): return self.r[a >> 1] << 16 | self.r[(a >> 1) + 1]
+    def word(self, a): a &= self.mask; return self.mem[a] << 8 | self.mem[a + 1]
+
+    # ---- the copper: [(colour clock, register, value)] of each line
+    def copper(self):
+        ev = [[] for _ in range(self.lines)]
+        if self.reg(0x096) & 0x0280 != 0x0280: return ev
+        pc, y, h, n = self.long(0x080), 0, 0, 0
+        lc2, danger = self.long(0x084), 0x40 if not self.aga else 0
+        while y < self.lines and n < 30000:
+            n += 1
+            a, b = self.word(pc), self.word(pc + 2)
+            pc += 4
+            h += 4                                         # a move: two memory cycles, every other colour clock (hard_2)
+            if h >= 227: h -= 227; y += 1
+            if y >= self.lines: break
+            if not a & 1:
+                reg = a & 0x1FE
+                if reg < 0x40 and not (self.reg(0x02E) & 2 and reg >= danger): break
+                if reg == 0x088: pc = self.long(0x080); continue
+                if reg == 0x08A: pc = lc2; continue
+                if reg == 0x084: lc2 = lc2 & 0xFFFF | b << 16
+                if reg == 0x086: lc2 = lc2 & 0xFFFF0000 | b
+                ev[y].append((h, reg, b))
+                continue
+            if (a, b) == (0xFFFF, 0xFFFE): break
+            vp, hp, ve, he = a >> 8, a & 0xFE, b >> 8 & 0x7F | 0x80, b & 0xFE
+            past = lambda y, h: ((y & ve & 255) << 8 | h & he) >= ((vp & ve) << 8 | hp & he)
+            if b & 1:                                      # SKIP
+                if past(y, h): pc += 4
+                continue
+            if past(y, h): h += 2; continue
+            while y < self.lines:                          # WAIT
+                if (y & ve & 255) > (vp & ve): y, h = y + 1, 0; continue
+                if (y & ve & 255) < (vp & ve): y, h = y + 1, 0; continue
+                while h < 227 and not past(y, h): h += 2
+                if h < 227: break
+                y, h = y + 1, 0
+            h += 2
+        return ev
+
+    # ---- registers
+    def setcol(self, pal, n, v):
+        c3 = self.reg(0x106) if self.aga else 0
+        n |= (c3 >> 13) << 5
+        c = (v >> 8 & 15) << 16 | (v >> 4 & 15) << 8 | v & 15
+        pal[n] = pal[n] & 0xF0F0F0 | c if c3 & 0x200 else c * 17         # LOCT: the low four bits of each gun (AA 17)
+
+    def write(self, reg, v):
+        self.r[reg >> 1] = v
+        if 0x180 <= reg < 0x1C0: self.setcol(self.pal, (reg - 0x180) >> 1, v)
+        elif 0x0E0 <= reg < 0x100: self.pt[(reg - 0x0E0) >> 2] = self.long(reg & ~3)
+        elif 0x120 <= reg < 0x140: self.sp[(reg - 0x120) >> 2] = self.long(reg & ~3)
+        elif reg == 0x096: self.dma = self.dma | v & 0x7FFF if v & 0x8000 else self.dma & ~v
+        elif reg in (0x08E, 0x090): self.d2 = False
+        elif reg == 0x1E4: self.d2 = True
+        elif 0x140 <= reg < 0x180:                         # a sprite's registers written by the copper
+            n, k = (reg - 0x140) >> 3, reg & 6
+            s = self.spr[n]
+            if k == 2 and s: s[6] = 0                      # CTL disarms, DATA arms (hard_4)
+            elif k == 4: self.arm(n, None, v)
+            if s and k in (0, 2): s[2] = self.sprx(n)
+            if s and k == 6: s[5] = v << 48
+
+    def sprx(self, n):
+        pos, ctl = self.r[(0x140 >> 1) + 4 * n], self.r[(0x142 >> 1) + 4 * n]
+        x = (pos & 255) << 3 | (ctl & 1) << 2 | (ctl >> 4 & 1) | (ctl >> 3 & 1) << 1       # SH10 to SH0 in 35 ns (AA 9)
+        return (x >> 1) + 2                                # in hires pixels; one lores pixel later than the window's count
+
+    def arm(self, n, a, v):
+        self.spr[n] = [0, 0, self.sprx(n), self.r[(0x142 >> 1) + 4 * n] >> 7 & 1, v << 48, self.r[(0x146 >> 1) + 4 * n] << 48, 16]
+
+    # ---- sprites' DMA of a line
+    def sprites(self, y, first):
+        fm = self.reg(0x1FC) if self.aga else 0
+        wide = (1, 2, 2, 4)[fm >> 2 & 3]                   # words of a fetch (AA 23)
+        on = self.dma & 0x0220 == 0x0220 and y >= SPR0
+        if fm & 0x8000 and on: raise Unknown('sprites scan-doubled')
+        for n in range(8):
+            if not on or 0x15 + 4 * n + 2 >= first: continue           # the planes' fetch took its cycles (hard_3, figure of the DMA time slots)
+            st = self.latch[4 * n:4 * n + 4]               # vstart, vstop, showing, loaded
+            p = self.sp[n] & ~(2 * wide - 1)
+            get = lambda q: int.from_bytes(b''.join(self.mem[(q + 2 * i) & self.mask:((q + 2 * i) & self.mask) + 2] for i in range(wide)), 'big') << 16 * (4 - wide)
+            if y == SPR0 or (st[3] and y == st[1]):
+                pos, ctl = self.word(p), self.word(p + 2 * wide)
+                self.r[(0x140 >> 1) + 4 * n], self.r[(0x142 >> 1) + 4 * n] = pos, ctl
+                vs = pos >> 8 | (ctl & 4) << 6 | (ctl & 0x40) << 3
+                ve = ctl >> 8 | (ctl & 2) << 7 | (ctl & 0x20) << 4
+                self.sp[n] = p + 4 * wide
+                self.latch[4 * n:4 * n + 4] = [vs, ve, 0, 1]
+                self.spr[n] = None
+                continue
+            if st[3] and y == st[0]: self.latch[4 * n + 2] = 1
+            if st[3] and self.latch[4 * n + 2]:
+                self.spr[n] = [0, 0, self.sprx(n), self.r[(0x142 >> 1) + 4 * n] >> 7 & 1, get(p), get(p + 2 * wide), 16 * wide]
+                self.sp[n] = p + 4 * wide
+
+    # ---- a line: [(R, G, B rows)] in hires pixels, one or two ways
+    def line(self, y, ev):
+        aga = self.aga
+        strt = self.reg(0x092) & (0xFE if aga else 0xFC)
+        i = 0
+        while i < len(ev) and ev[i][0] < max(strt, FETCH0) - 4: self.write(*ev[i][1:]); i += 1
+        c0, c1, c2 = self.reg(0x100), self.reg(0x102), self.reg(0x104)
+        c3, c4, fm = (self.reg(0x106), self.reg(0x10C), self.reg(0x1FC)) if aga else (0x0C00, 0x0011, 0)
+        hires, np = c0 >> 15, c0 >> 12 & 7 | (c0 & 0x10 if aga else 0) >> 1
+        if c0 & 4: self.said.add('interlace')
+        # the window (hard_3; DIWHIGH: AA 7)
+        a, b, hi = self.reg(0x08E), self.reg(0x090), self.reg(0x1E4)
+        vs, ve = a >> 8, b >> 8 | (0 if b & 0x8000 else 0x100)
+        hs, he = (a & 255) * 2, (b & 255) * 2 + 512
+        if self.d2:
+            vs, ve = a >> 8 | (hi & 7) << 8, b >> 8 | (hi & 0x700)
+            hs, he = hs + (hi >> 5 & 1) * 512, (b & 255) * 2 + (hi >> 13 & 1) * 512
+        if y == 0: self.open = False
+        if y == vs: self.open = True
+        if y == ve: self.open = False
+        fetch = self.open and np and self.dma & 0x0300 == 0x0300
+        self.sprites(y, max(self.reg(0x092) & 0xFE, FETCH0) if fetch else 0xFF)
+        W = 1024
+        idx, rgb = bytearray(W), None
+        if fetch:
+            if c0 & 0x40 and aga: raise Unknown('super-hires')
+            if fm & 0x4000: raise Unknown('planes scan-doubled')
+            stop = min(self.reg(0x094) & (0xFE if aga else 0xFC), 0xD8)
+            strt = max(strt, FETCH0)
+            wide = (1, 2, 2, 4)[fm & 3]
+            unit = 8 * wide if not hires else max(8, 4 * wide)         # colour clocks of one round of fetches (AA 21)
+            words = ((max(0, stop - strt) + unit - 1) // unit + 1) * (unit >> (2 if hires else 3))
+            nbyte, rows = 2 * words, []
+            if np > 8: raise Unknown('%d planes' % np)
+            for p in range(np):
+                q = self.pt[p] & self.mask & ~(2 * wide - 1)
+                rows.append((p, (self.mem[q:q + nbyte] + bytes(nbyte))[:nbyte]))
+                self.pt[p] = (q + nbyte + struct.unpack('>h', struct.pack('>H', self.reg(0x10A if p & 1 else 0x108) & 0xFFFE))[0]) & 0xFFFFFFFF
+            # the first pixel: 8.5 colour clocks after DDFSTRT in lores, 4.5 in hires (hard_3), in hires pixels, the window's count
+            x0 = 4 * strt + (18 if hires else 34)
+            late = lambda v: (v >> 8 & 3 | (v & 15) << 2 | (v >> 10 & 3) << 6) if aga else (v & 15) << 2     # 35 ns (AA 16)
+            sh = [late(c1 & 0x0F0F), late(c1 >> 4 & 0x0F0F)]
+            lim = (64 * wide >> hires) - 1                 # no further than a round's pixels
+            sh = [(s & lim) >> 1 for s in sh]
+            px = 1 if hires else 2
+            dual, ham = c0 & 0x400 and not c0 & 0x800, c0 & 0x800
+            field = []
+            for k in (0, 1):
+                part = [(p, r) for p, r in rows if p & 1 == k]
+                c = chunky(part) if part else bytes(nbyte * 8)
+                if px == 2:
+                    t = bytearray(2 * len(c)); t[0::2] = c; t[1::2] = c; c = bytes(t)
+                f = bytes(x0 + sh[k]) + c
+                field.append((f + bytes(W))[:W])
+            lo, hx = max(0, hs), min(W, he)
+            one, two = field[0][lo:hx], field[1][lo:hx]
+            ebit = bytes([0]) + bytes([1]) * 255
+            if dual:
+                n1 = bytes((v & 1) | (v >> 1 & 2) | (v >> 2 & 4) | (v >> 3 & 8) for v in range(256))
+                of = (0, 2, 4, 8, 16, 32, 64, 128)[c3 >> 10 & 7]
+                n2 = bytes(0 if not v & 0xAA else ((v >> 1 & 1) | (v >> 2 & 2) | (v >> 3 & 4) | (v >> 4 & 8)) + of & 255 for v in range(256))
+                p1, p2 = one.translate(n1), two.translate(n2)
+                front, back = (p2, p1) if c2 & 0x40 else (p1, p2)
+                pix = bytes([f or g for f, g in zip(front, back)])
+                m1, m2 = p1, p2
+            else:
+                pix = (int.from_bytes(one, 'big') | int.from_bytes(two, 'big')).to_bytes(hx - lo, 'big')
+                m1, m2 = bytes(hx - lo), pix               # one playfield: PF2P rules (hard_4)
+            xor = c4 >> 8
+            idx[lo:hx] = pix.translate(bytes(v ^ xor for v in range(256))) if xor else pix
+            if ham: rgb = self.hold(idx, lo, hx, 1 if hires else 2, np)
+            over = self.over(lo, hx, m1, m2, c2, c3, c4)
+            for x, c in over.items():
+                idx[x] = c
+                if rgb: rgb[x] = self.pal[c]
+        elif self.open or True: lo = hx = 0
+        ehb = fetch and np == 6 and not hires and not c0 & 0xC00 and not (aga and c2 & 0x200)
+        # colours inside the line
+        ways, start = [], list(self.pal)
+        cols = [e for e in ev[i:] if 0x180 <= e[1] < 0x1C0 or e[1] == 0x106]
+        for late_ in ((0, COP_LATE) if cols else (0,)):
+            self.pal[:] = start
+            keep, cuts, x = self.reg(0x106), [], 0
+            for h, reg, v in cols:
+                to = min(W, 4 * h + late_)
+                if to > x: cuts.append((x, to, list(self.pal))); x = to
+                if reg == 0x106: self.r[0x106 >> 1] = v
+                else: self.setcol(self.pal, (reg - 0x180) >> 1, v)
+            cuts.append((x, W, list(self.pal)))
+            self.r[0x106 >> 1] = keep
+            way = [bytearray(), bytearray(), bytearray()]
+            for x, to, pal in cuts:
+                if ehb: pal[32:64] = [c >> 1 & 0x7F7F7F for c in pal[:32]]
+                for g, s in enumerate((16, 8, 0)):
+                    way[g] += bytes(idx[x:to]).translate(bytes(c >> s & 255 for c in pal))
+            if rgb:
+                for g, s in enumerate((16, 8, 0)): way[g][lo:hx] = bytes(c >> s & 255 for c in rgb[lo:hx])
+            if c0 & 1 and c3 & 0x20:                       # BRDRBLNK
+                for g in way: g[:lo] = bytes(lo); g[hx:] = bytes(W - hx)
+            ways.append(way)
+        for e in ev[i:]: self.write(*e[1:]) if not (0x180 <= e[1] < 0x1C0) else None
+        if not aga or not ways: pass
+        return ways
+
+    def hold(self, idx, lo, hx, px, np):
+        """hold and modify (hard_3; eight planes: AA 30, the two control bits in planes 1 and 2)"""
+        out, c, eight = [0] * 1024, self.pal[0], np == 8
+        for x in range(lo, hx):
+            if (x - lo) % px == 0 or x == lo:
+                v = idx[x]
+                k, d = (v & 3, v >> 2) if eight else (v >> 4 & 3, v & 15)
+                if k == 0: c = self.pal[d]
+                else:
+                    s = (0, 0, 16, 8)[k]                   # 1 blue, 2 red, 3 green
+                    c = c & ~(0xFC << s) | d << 2 + s if eight else c & ~(0xFF << s) | d * 17 << s
+            out[x] = c
+        return out
+
+    def over(self, lo, hx, m1, m2, c2, c3, c4):
+        """{x: colour register} of the sprites that show in front of the playfields (BPLCON2: hard_4)"""
+        got, sp = {}, self.spr
+        if not any(sp): return got
+        px = (2, 2, 1, 0)[c3 >> 6 & 3]
+        if not px: raise Unknown('sprites in super-hires')
+        def bits(n):
+            s = sp[n]
+            d = {}
+            if s and s[6]:
+                a, b = s[4], s[5]
+                for i in range(s[6]):
+                    v = a >> 63 - i & 1 | (b >> 63 - i & 1) << 1
+                    if v:
+                        for k in range(px): d[s[2] + i * px + k] = v
+            return d
+        for pair in range(4):
+            e, o = bits(2 * pair), bits(2 * pair + 1)
+            if sp[2 * pair + 1] and sp[2 * pair + 1][3]:
+                lay = {x: (e.get(x, 0) | o.get(x, 0) << 2) + (c4 & 15) * 16 for x in {*e, *o}}
+            else:
+                lay = {x: v + 4 * pair + (c4 & 15) * 16 for x, v in o.items()}
+                lay.update({x: v + 4 * pair + (c4 >> 4 & 15) * 16 for x, v in e.items()})
+            f1, f2 = pair < (c2 & 7), pair < (c2 >> 3 & 7)
+            for x, c in lay.items():
+                if lo <= x < hx and x not in got:
+                    got[x] = c if (f1 or not m1[x - lo]) and (f2 or not m2[x - lo]) else -1
+        return {x: c for x, c in got.items() if c >= 0}
+
+
+def compare(frame, img, near=0, rows=None):
+    """(rows of the screen that are none of the picture's lines near their place, the column the screen begins at, their numbers).
+    Each row is held against the lines that may follow the ones the row before may be: the same one, the next, the one after"""
+    w, h, px = img
+    rows = rows or range(h)
+    scr = {r: [px[r * w * 3 + g:(r + 1) * w * 3:3] for g in range(3)] for r in rows}
+    def like(way, r, ox):
+        s = scr[r]
+        return all(way[g][ox:ox + w] == s[g] for g in range(3))
+    def row(ways, r, ox):
+        if any(like(x, r, ox) for x in ways): return True
+        if len(ways) < 2: return False
+        s, (a, b) = scr[r], ways                           # a change inside the line: each pixel one of the two ways
+        return all(p == q or p == t for g in range(3) for p, q, t in zip(s[g], a[g][ox:ox + w], b[g][ox:ox + w]))
+    # the column: the one at which most of some rows from the middle have a line
+    probe, best = list(rows)[len(rows) // 4:len(rows) * 3 // 4:max(1, len(rows) // 24)], (-1, 0)
+    busy = [(y, l) for y, l in enumerate(frame.out)]
+    for ox in sorted(range(160, 320), key=lambda o: abs(o - 258)):
+        n = 0
+        keys = {(bytes(x[0][ox:ox + w]), bytes(x[1][ox:ox + w]), bytes(x[2][ox:ox + w])) for _, l in busy for x in l}
+        for r in probe: n += tuple(scr[r]) in keys
+        if n > best[0]: best = (n, ox)
+        if n == len(probe): break
+    ox = best[1]
+    bad, may = [], set(range(frame.lines))
+    for r in rows:
+        now = {y for y in may if row(frame.out[y], r, ox)}
+        if not now:
+            bad.append(r)
+            may = {y + k for y in may for k in (0, 1, 2) if y + k < frame.lines}
+            if len(may) > 40: may = set(range(frame.lines))
+        else: may = {y + k for y in now for k in (0, 1, 2) if y + k < frame.lines}
+    return bad, ox, best[0], len(probe)

@@ -369,7 +369,7 @@ the -kernel bench, one command a program; no name: every script, `--batch N`: th
 whdload), the package below SYS:Games, amiga/whdload.py's settings and the Kickstart images that the script names; the
 program is started from S:User-Startup, and Return answers WHDLoad's splash window. A program of AmigaOS (`run` instead of
 `slave`; batch 7, games on Picasso96 screens) is taken out of its archive under resources/soft/amigaos/m68k/aminet-games by `put`;
-`cd` puts a disc into the drive, `--icount` makes a frame rate read from the program's own counter comparable between runs.
+`cd` puts a disc into the drive.
 
 A program is a script, tests/games/<name>.txt: first what is run (`title`, `batch`, `package`, `slave`, `options`,
 `kickstart`, `boot`, `quit`, and `joystick on` for a Slave that looks for a CD32 pad at its start only; for a program of AmigaOS, on a Picasso96 screen too, `run` and `files` instead of the package),
@@ -381,20 +381,28 @@ one, not a time; else the colour of a part of the screen (`area RRGGBB P in X Y 
 shirt), which `mark` and `moved` take behind a colon too. A share of the whole screen says only that something moved: a
 pointer, a line of text or clouds are enough for it.
 
-An input is a time on the host, and a program reads the joystick once a frame of its own. In Sensible World of Soccer's team
-menu at a host load of 40 to 57 (2026-12-22) each of 40 presses of 120 ms came to the joystick layer once and in order; 32 moved
-the frame by one and 8 did not move it: in those the machine had 8 to 40 ticks where 470 are due, and 0 to 3 vertical blanks.
-None moved it twice. So a script counts no presses: `until S COND : STEP / T` waits for what the press brings and makes it
-again after T seconds without it.
+A run has the guest's own time (tests/guest.py). qemu counts 32 ns an instruction (`-icount shift=5,sleep=off`, as in the speed
+test), and the machine stands between the steps: the driver writes the cartridge's cell hb_frame so that heartbeat() is called in
+the first tick after the frames wanted, and stops there by a breakpoint. A step's second is 50 frames (frames_c). A key, a mouse
+move or a button goes in with "cont" before and "stop" behind it in one datagram to a monitor of its own, so no instruction runs
+between the stop and the input. What still follows the host is the disks' answers in the boot: so the machine is saved at the
+takeover (`savevm`, out/tests/games-start/<name>, 4 to 16 s to make) and every run goes on from there; a new build, volume or script head
+makes a new one, which is not the same machine to the bit. result.txt gives each mark eight digits, a hash of the registers and
+of the 2 MB of chip memory; `--times N` runs each script N times and fails when a mark's digits differ between them.
+
+Measured on Turrican2, ShadowOfTheBeast, CannonFodder, MonkeyIsland and SuperStardust (2026-12-23, ten processors, other work on the
+host at loads of 25 to 60): 70 runs, one, five, ten and fifteen at once, gave the same digits at every mark. One run took 64 to
+80 s before, start included; now 8 to 24 s at a load of 17 to 25. The 25 runs of five each took 180 s five at once and 104 s
+ten at once, 15 runs fifteen at once 65 s. With `sleep` left on, five at once took 40 to 52 s each instead of 20 to 28 s.
 
 Results, the same for every program, in out/tests/games/<name>/: result.txt with a line for each mark (start, the script's
-marks, the figures, sound, quit; "ok" or "BAD", seconds since qemu's start) and "PASS" or "FAIL" with the reason last; a PNG
+marks, the figures, sound, quit; "ok" or "BAD", the guest's seconds since the takeover, the machine's digits) and "PASS" or "FAIL" with the reason last; a PNG
 for each mark; A.log; sound.wav. A run fails on a mark not reached, on [alert], [exc], [crash] or [istack] in the log, on
 silence in the measured time, and when the quit key does not bring the Workbench screen back. The screens are looked at as
-well: a wrong colour or sprite passes every check here. The figures of `measure` come from the heartbeat: the renderer's
+well: a wrong colour or sprite passes every check here. The figures of `measure` come from the cartridge's cells: the renderer's
 share of the time and its longest render, the ticks lost (ticks against frames: a render or a blit that held the tick off),
-trapped writes and blits a frame, the sound's peak. They count from a run on its own (`-j 1`, the default) with nothing else
-on the host; `-j N` is for the marks alone.
+trapped writes and blits a frame, the sound's peak. They are counted in instructions, the same at any load and with `-j N`: they compare builds,
+and say nothing of a real machine's speed.
 
 ### Blitter reference
 

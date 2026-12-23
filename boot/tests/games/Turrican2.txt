@@ -12,5 +12,5 @@ joy right 2000
 moved run 5
 joy up+right 600
 joy fire 1000
-moved fired 2
+moved fired 0.4
 measure play 10

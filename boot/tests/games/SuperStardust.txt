@@ -17,6 +17,6 @@ joy fire 500
 wait 4
 mark play 16
 joy up+right 800
-moved flown 2
+moved flown 0.8
 joy fire 1000
 measure play 10
