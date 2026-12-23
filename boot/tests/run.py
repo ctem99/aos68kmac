@@ -4902,7 +4902,7 @@ def t_hwprobe(args, d):
         rates['Blind write, long moves'], rates['Blind write, word moves'], hz[0], w1.group(1), hold.group(1)) + '; COHERENCY as written, FPU 0 of 12 trapped'
 
 
-PDMA_STALL = 5000      # bytes of pseudo-DMA data between the 2 ms stalls of test pdmafault (not a multiple of 512)
+PDMA_STALL = 8820      # bytes of pseudo-DMA data between the 2 ms stalls of test pdmafault (not a multiple of 512)
 
 
 def t_pdmafault(args, d):
@@ -4917,9 +4917,10 @@ def t_pdmafault(args, d):
                     'Echo >SER: pdmafault done'])
     iso = pdma_iso(d)
     # the CD-ROM drive is empty until stage 2 runs: a stall in the Mac ROM's own reads of the disc at startup ends in a
-    # bus error the ROM does not recover from (no boot with the disc in: a stall after every 5000 or 5008 bytes), and the
-    # ROM's transfers are not what this test is about. With the drive empty it starts at 4500, 5000 and 5008; at 6000 a
-    # stall falls into its reads of the boot disk too, so another PDMA_STALL needs a check of the start
+    # bus error the ROM does not recover from, and the ROM's transfers are not what this test is about. A stall in its reads
+    # of the boot disk ends the start too, and where it falls moves with the boot image: of 30 values from 3100 to 9860 the
+    # image of 84e9874 started at 11, that of 8151624 at 8 (2026-12-23), both at 8300, 8560, 8820, 9080 and 9600, only the first at
+    # 5000, the value until then. "Not started" here: another value first
     sargs = (scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) +
              ['-device', 'scsi-cd,scsi-id=3,drive=cd3', '-drive', 'if=none,id=cd3,media=cdrom,readonly=on'] +
              ['-global', 'sysbus-esp.pdma-stall=%d' % PDMA_STALL])

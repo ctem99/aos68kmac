@@ -10,7 +10,7 @@ All figures are from qemu. No measurement on a Quadra 800 is recorded; its speci
 |---|---|
 | Emulated Mac | qemu machine q800: Quadra 800, 68040, 64 MB of RAM unless another size is stated |
 | Mac ROM | Quadra 800, checksum $F1ACAD13, 1 MB; tests on the -kernel bench run without it (tests.md "Bench") |
-| Emulator | qemu 11.1.2 with the project's 9 patches (tests/build_qemu.sh); 7 patches on 2026-12-07, 9 since 2026-12-08 |
+| Emulator | qemu 11.1.2 with the project's 10 patches (tests/build_qemu.sh); 7 patches on 2026-12-07, 9 since 2026-12-08, 10 since 2026-12-23 |
 | Kickstart | 40.063; 40.068 A1200 also since 2026-12-17; the AROS ROM in its own tests |
 | Test volume | Workbench 3.1 with Picasso96 2.0 (tests.md "Test volume") |
 | Compiler | m68k-elf-gcc 16.2.0 |
