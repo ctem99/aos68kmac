@@ -142,11 +142,38 @@ class Guest(Q.Qemu):
         self.mon.cmd('screendump ' + path)
         return Q.read_ppm(path)
 
+    def drawn(self, path, wait=100):
+        """the Mac's screen right after the next render, and what the chips held right before it: (picture, (memory, register
+        cells, palette)); without a render in so many frames (picture, None)"""
+        s, f0 = self.sym, self.now
+        def on(at):
+            self.g.pipe(['Z0,%x,2' % at])
+            r = self.g.pipe(['M%x,4:%08x' % (s['hb_frame'], (f0 + wait - BEAT) & 0xffffffff), 'c'], 300)[-1]
+            R.check(r[:3] == 'T05', 'Not at the renderer: %s' % r)
+            regs = bytes.fromhex(self.g.pipe(['g', 'z0,%x,2' % at])[0])
+            self.now = self.cell('frames_c')
+            return struct.unpack('>I', regs[68:72])[0], struct.unpack('>I', self.read(struct.unpack('>I', regs[60:64])[0], 4))[0]
+        pc, ret = on(s['vecs_render'])
+        if pc != s['vecs_render']:                         # the alarm: its return as in run
+            sp = struct.unpack('>I', bytes.fromhex(self.g.pipe(['g'])[0])[60:64])[0]
+            self.g.pipe(['Pf=%08x' % (sp + 4), 'P11=%08x' % ret])
+            return self.screendump(path), None
+        mem = self.memory(path + '.mem')
+        chips = mem, struct.unpack('>256H', self.read(0xDFE000, 512)), struct.unpack('>256I', self.read(s['aga_pal'], 1024))
+        f0 = self.now
+        on(ret)
+        return self.screendump(path), chips
+
+    def memory(self, path, n=0x200000):
+        self.mon.cmd('memsave 0 %d "%s"' % (n, path))
+        b = open(path, 'rb').read()
+        os.remove(path)
+        return b
+
     def state(self, path, n=0x200000):
         """eight digits for the registers and the first n bytes of memory: equal in two runs that did the same"""
         regs = self.g.pipe(['g'])[0]
-        self.mon.cmd('memsave 0 %d "%s"' % (n, path))
-        return hashlib.sha256(regs.encode() + open(path, 'rb').read()).hexdigest()[:8]
+        return hashlib.sha256(regs.encode() + self.memory(path, n)).hexdigest()[:8]
 
     def save(self, name):
         r = self.mon.cmd('savevm ' + name)
