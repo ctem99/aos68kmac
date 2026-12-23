@@ -904,7 +904,7 @@ static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
 /* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
  * moved the beam on, pc: where it interrupted the Amiga's code. That code waits in STOP ($4E72 #imm, 4 bytes: exec's
- * idle loop, $F81472 in 40.063 and 40.068 A1200) when the stacked pc follows one; read only within pc's own page, which held the
+ * idle loop, $F81472 in 40.063 and 40.068 A1200, $F8147A in A4000) when the stacked pc follows one; read only within pc's own page, which held the
  * instruction before it. */
 static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 lines, u32 pc)
 {
@@ -998,7 +998,7 @@ int vecs_disp(int ipl, int b)
  * The timers take at most CIA_STEP counts (11.5 ms of the E-clock) at a time, and none while a
  * tick interrupts a redraw. On an Amiga a program that polls a timer sees every count; here it
  * sees the counter only between ticks or reads. graphics.library's TOD test (Kickstart 40.063
- * $F8C4B8-$F8C4FA, 40.068 A1200 $F8BBCC-$F8BC0E) starts CIA-A timer A one-shot from $FFFF and loops until TAHI reads below $80:
+ * $F8C4B8-$F8C4FA, 40.068 A1200 $F8BBCC-$F8BC0E, A4000 $FAB124-$FAB166) starts CIA-A timer A one-shot from $FFFF and loops until TAHI reads below $80:
  * the counter stands in that window for 32768 counts (46 ms). A tick or read that counted more
  * than that at once (a long redraw with ticks nested in it, console output from the tick, a
  * stalled host) took the counter past 0, the one-shot timer stopped at $FFFF, and the loop never
@@ -1258,7 +1258,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * up. And only once the program woken by the vertical blank (WaitTOF) has had its time to
 		 * change its copper list: the renderer reads the list when it draws, and drawn in the middle
 		 * of such a change (graphics' ScrollVPort writes the planes' pointer moves one by one,
-		 * $F86162-$F86208 in 40.063, $F868DA-$F86980 in 40.068 A1200, from a task) it showed a frame with some planes moved and the
+		 * $F86162-$F86208 in 40.063, $F868DA-$F86980 in 40.068 A1200, $FA5E32-$FA5ED8 in A4000, from a task) it showed a frame with some planes moved and the
 		 * others not; after a long render, which holds VERTB back, the program runs just when the
 		 * next render is due. So: a tick that interrupted code below Amiga level 3 with VERTB taken
 		 * and either the CPU waiting in STOP (the program done: exec's idle loop) or as many lines
@@ -1306,7 +1306,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	CW(0x004) = (u16)(lof | (chip_aga ? 0x2300 : chip_ecs ? 0x2000 : 0) | (chip_ntsc << 12) | ((vpos_c >> 8) & 7));   /* VPOSR: LOF + V10-V8 (hard_c:154); Agnus id 0 (OCS PAL), $20 (ECS 8372 PAL) or $23 (Alice PAL), $10 more for NTSC (hard_c:160-162; WinUAE custom.cpp VPOSR 2516-2517) */
 	/* VHPOSR: V7-V0 and the horizontal position H8-H1 in colour clocks (beam_hcc a line, 227 PAL), from the
 	 * part of the current line VIA T2 has run (t2_acc): graphics busy-waits on H with interrupts disabled
-	 * (e.g. graphics.library at $F87CB6 in 40.063, $F88436 in 40.068 A1200). */
+	 * (e.g. graphics.library at $F87CB6 in 40.063, $F88436 in 40.068 A1200, $FA798E in A4000). */
 	CW(0x006) = (u16)((vpos_c << 8) | (u16)(t2_acc * beam_hcc / beam_lq));
 	}
 
@@ -1416,7 +1416,7 @@ static int patch_icr_reads(void)
 }
 
 /* DISABLE and ENABLE (exec/ables.i: "move.w #$4000,$DFF09A" 33FC 4000 00DF F09A, "move.w #$C000,$DFF09A"
- * 33FC C000 00DF F09A; 75 and 86 sites in Kickstart 40.068 A1200 and in 40.063, DESIGN.md D4) -> "jsr intena_off.l" or
+ * 33FC C000 00DF F09A; 75 and 86 sites in Kickstart 40.068 A1200 and in 40.063, 63 and 72 in 40.068 A4000, DESIGN.md D4) -> "jsr intena_off.l" or
  * "jsr intena_on.l" (cart.S) and a NOP: the write trap costs an access fault and a trace exception
  * per site (on qemu, whose 68040 restarts the faulting instruction, about 550 instructions), and
  * these two make up nearly all trapped writes of a running system (HWProbe SPEED, a count by
@@ -1527,7 +1527,7 @@ static COLD u32 ks_aline(u32 make)
 	return n;
 }
 
-/* exec's coldstart check ($F800DA, tested at $F801A6; 40.063 and 40.068 A1200 alike): the end-around-carry sum of the 512K Kickstart
+/* exec's coldstart check ($F800DA, tested at $F801A6 in 40.063 and 40.068 A1200, $F80180 in A4000): the end-around-carry sum of the 512K Kickstart
  * must be $FFFFFFFF, or exec shows the red screen and resets. The cold boot passes it with the image
  * the loader copied; the patches above then change that image in RAM, so every warm reboot
  * (ColdReboot, Ctrl-Amiga-Amiga, an Alert dead end) failed it and reset again: a reboot loop. Refit
@@ -1680,7 +1680,7 @@ static void patch_a4000(u32 *a)
  * bsr.w), from which the copper lists' colour moves are loaded; the renderer decodes the encoding (ecs_shres_line).
  * 40.063, the general build, has the routine (bsr.w at $F89816 to $F89F7A, its loop at $F89F82). 40.068's AA build
  * (graphics/lmkfile 91, graphics_aa.ld: newcolorstuff.aa, AA_ONLY; newcolorstuff.asm 1853-1898) keeps the calls but
- * the routine is a bare rts (A1200: bsr.w at $F85870 to $F85EDE, rts), so on ECS the lists got 32 words of an
+ * the routine is a bare rts (A1200: bsr.w at $F85870 to $F85EDE, rts; A4000: $FA4DC8 to $FA5436), so on ECS the lists got 32 words of an
  * uninitialised stack area instead of the pens. Found by the calls' words and the first word of their target: in the AA
  * build "move.l a6,a0" and the two calls (7 words) become "jsr shr_scramble.l" (cart.S: the same 32 registers as
  * _scramble_colors) and 4 NOPs. MakeVPort (graphics/c/buildvp.c 1352-1353), which writes the colours into the list it
@@ -1914,7 +1914,11 @@ static COLD int patch_locmem(u32 lo, u32 chip)
 	static const u16 ks[3] = { 0x47EB, 0x4000, 0xB7FC }, ar[4] = { 0x0000, 0x203C, 0x0004, 0x0000 };
 	u32 p = ks_find(lo, lo + 0x2000, ks, 3, ks, 0, 0);
 	if (p) p += 6;
-	else if (!(p = ks_find(lo, lo + 0x2000, ar, 4, ar, 0, 0)) || *(volatile u16 *)(p -= 2, p - 2) != 0x227C) return 0;
+	else for (p = lo; ; p += 4) {        /* AROS sizes $C00000 with the same words before (its bound 00DC) */
+		if (!(p = ks_find(p, lo + 0x2000, ar, 4, ar, 0, 0))) return 0;
+		p -= 2;
+		if (*(volatile u16 *)(p - 2) == 0x227C && *(volatile u16 *)p - 0x20u <= 0x60) break;
+	}
 	*(volatile u16 *)p = (u16)((chip > 0x00200000u ? chip : 0x00200000u) >> 16);
 	return 1;
 }

@@ -2486,7 +2486,7 @@ def t_p96sprite(args, d):
 def t_fpu(args, d):
     """stage 2 (stage2.S fsave_reset): FRESTORE of a null frame, then FSAVE; a 68040 writes a null frame.
     An idle frame (stock qemu 11.1) makes exec store the FPU registers at every task switch, and the ROM
-    FastFileSystem's 512-byte coroutine stacks overflow (access faults at $FAEA60 on DH0; 40.068 A1200: $FAE174)"""
+    FastFileSystem's 512-byte coroutine stacks overflow (access faults at $FAEA60 on DH0; 40.068 A1200: $FAE174, A4000: $FA469C)"""
     with Q.Qemu('fpu', d, scsi(0, boot_img())) as q:
         m = q.wait_log(r'\[s2\] FPU reset state: FSAVE frame ([0-9a-f]{8})', 90)
         check(m, 'Not found: "[s2] FPU reset state" line')

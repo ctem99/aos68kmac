@@ -75,7 +75,7 @@ cache_push:	/* void cache_push(void): both caches written back and invalidated (
  * that state writes a null frame, first long 0 (M68000 Family Programmer's Reference Manual,
  * FRESTORE and FSAVE; a 68040 frame is a version byte, a size byte and size bytes more). Returns
  * the first long of the saved frame; the frame is taken off the stack. AmigaOS exec stores the FPU
- * registers at a task switch only for a frame that is not null (Kickstart 40.063 and 40.068 A1200 $F815CC), so a
+ * registers at a task switch only for a frame that is not null (Kickstart 40.063 and 40.068 A1200 $F815CC, A4000 $F815D4), so a
  * non-null frame here costs every task 112 bytes of stack at each switch. The Mac OS FPU state is
  * not used after the takeover. */
 	.globl	fsave_reset

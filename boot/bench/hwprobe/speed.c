@@ -1235,8 +1235,8 @@ static u32 wb_task;
  * on an idle Workbench stay below it. The operation ends at the last such step before a span without one; its
  * busy time is the time up to there less the idle time.
  * Idle time is left out because Intuition waits for the vertical blank inside the operations: SetWindowPointerA
- * (intuition.library LVO -816, ROM $FCF90E in Kickstart 40.063, $FCFCBE in 40.068 A1200) calls graphics.library
- * WaitTOF at $FE120A ($FE15BA) before it frees the previous pointer, which Workbench reaches once per drawer opening.
+ * (intuition.library LVO -816, ROM $FCF90E in Kickstart 40.063, $FCFCBE in 40.068 A1200, $FCE9AA in A4000) calls graphics.library
+ * WaitTOF at $FE120A ($FE15BA, $FE02A6) before it frees the previous pointer, which Workbench reaches once per drawer opening.
  * The wait lasts up to one frame (312 lines, 20 ms) by where in the frame the operation started. */
 #define GAP 60u
 #define WORK 783u

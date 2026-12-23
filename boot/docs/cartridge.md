@@ -149,7 +149,7 @@ table", at address 0 as on a 68000.
   starts below the top (on an Amiga the copper reads the plane pointers there); a frame whose wait passed undrawn
   (code at level 3 or above to its end) lets the next one draw without it. The renderer reads the copper list when
   it draws: drawn at the first tick after VERTB it caught graphics' ScrollVPort writing the plane pointer moves one
-  by one ($F86162-$F86208 in 40.063, $F868DA-$F86980 in 40.068 A1200) and showed some planes moved and the others not, a frame whose lines no scroll
+  by one ($F86162-$F86208 in 40.063, $F868DA-$F86980 in 40.068 A1200, $FA5E32-$FA5ED8 in A4000) and showed some planes moved and the others not, a frame whose lines no scroll
   reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe
   SPEED's hires HAM8 scrolling frame 31085-35429 or 93817-97023 us at 56-128 MB). Since, 31007-31092 us at
   56-128 MB, and every render of a line scroll is reused in every mode (a record of each render's reuse decision).
