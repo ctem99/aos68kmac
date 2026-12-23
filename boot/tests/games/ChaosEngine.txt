@@ -2,6 +2,7 @@ title The Chaos Engine (Bitmap Brothers 1993)
 batch 6
 package C/ChaosEngine_v1.2_AGA_1324.lha
 slave ChaosEngineAGA/ChaosEngineAGA.Slave
+speed 125
 ---
 wait 8
 until 60 colours 3                                     # the story, white on black (a portrait at other times)
@@ -13,7 +14,8 @@ mark players 16
 joy fire 400
 wait 3
 joy fire 400
-wait 4
+until 60 colours 60 : joy fire 400 / 5                                    # after "LOADING"
+wait 1
 mark hire 60
 joy fire 400                                           # the brigand, then the mercenary for the computer
 wait 3

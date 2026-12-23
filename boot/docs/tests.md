@@ -369,32 +369,80 @@ the -kernel bench, one command a program; no name: every script, `--batch N`: th
 whdload), the package below SYS:Games, amiga/whdload.py's settings and the Kickstart images that the script names; the
 program is started from S:User-Startup, and Return answers WHDLoad's splash window. A program of AmigaOS (`run` instead of
 `slave`; batch 7, games on Picasso96 screens) is taken out of its archive under resources/soft/amigaos/m68k/aminet-games by `put`;
-`cd` puts a disc into the drive, `--icount` makes a frame rate read from the program's own counter comparable between runs.
+`cd` puts a disc into the drive.
 
 A program is a script, tests/games/<name>.txt: first what is run (`title`, `batch`, `package`, `slave`, `options`,
 `kickstart`, `boot`, `quit`, and `joystick on` for a Slave that looks for a CD32 pad at its start only; for a program of AmigaOS, on a Picasso96 screen too, `run` and `files` instead of the package),
 after a line `---` the steps in their order: `wait`, `key`, `joy` (the joystick layer), `mouse`, `button`, `repeat`, `until`
-(a log line, a share of the screen changed, a still screen, a number of colours, or a DIWSTRT/DIWSTOP), `mark` (a screen of
-its own), `moved` (the screen followed the input), `measure`. The words and their arguments: the head of tests/games.py. A
+(a cell of memory, a log line, a share of the screen changed, a still screen, a number of colours, or a DIWSTRT/DIWSTOP), `mark`
+(a screen of its own), `moved` (the program followed the input), `measure`. The words and their arguments: the head of tests/games.py. A
 step that waits for a screen takes the program's own copper list line of the log ("[vecs] frame ... cop ...") where there is
 one, not a time; else the colour of a part of the screen (`area RRGGBB P in X Y W H`: a button, a frame round it, a figure's
 shirt), which `mark` and `moved` take behind a colon too. A share of the whole screen says only that something moved: a
-pointer, a line of text or clouds are enough for it.
+pointer, a line of text or clouds are enough for it. That the program followed an input is read from its memory: `moved run : mem
+$CC w > old+8` is the place of Turrican2's figure, `old` the cell at the last mark. `--find <mark>` finds such cells: it plays the
+steps before that mark four times from one saved machine (without input, whole, half as long, the other way round) and lists in
+find.txt the words that stay at rest without the input and after it, and follow it otherwise. Only addresses in the program's own
+memory at a fixed place are taken, not the cartridge's copies in fast memory or what the program allocated.
 
-An input is a time on the host, and a program reads the joystick once a frame of its own. In Sensible World of Soccer's team
-menu at a host load of 40 to 57 (2026-12-22) each of 40 presses of 120 ms came to the joystick layer once and in order; 32 moved
-the frame by one and 8 did not move it: in those the machine had 8 to 40 ticks where 470 are due, and 0 to 3 vertical blanks.
-None moved it twice. So a script counts no presses: `until S COND : STEP / T` waits for what the press brings and makes it
-again after T seconds without it.
+An input is proved by leaving it out. `--proof` saves the machine before each mark's steps, plays them without the input, which must
+fail, goes back and plays them with it; `--mute` leaves out every input of a script. This showed that three marks of Turrican2 had
+passed on the curtain of blocks before the level and on the scenes of its title, CannonFodder's `briefing` and `fired` and
+SuperStardust's `flown` on what the program does by itself. The five scripts named below are proved so; the others still
+have shares of the screen.
+
+A run has the guest's own time (tests/guest.py). qemu counts 32 ns an instruction (`-icount shift=5,sleep=off`, as in the speed
+test), and the machine stands between the steps: the driver writes the cartridge's cell hb_frame so that heartbeat() is called in
+the first tick after the frames wanted, and stops there by a breakpoint. A step's second is 50 frames (frames_c). A key, a mouse
+move or a button goes in with "cont" before and "stop" behind it in one datagram to a monitor of its own, so no instruction runs
+between the stop and the input. What still follows the host is the disks' answers in the boot: so the machine is saved at the
+takeover (`savevm`, out/tests/games-start/<name>, 4 to 16 s to make) and every run goes on from there; a new build, volume or script head
+makes a new one, which is not the same machine to the bit. result.txt gives each mark eight digits, a hash of the registers and
+of the 2 MB of chip memory; `--times N` runs each script N times and fails when a mark's digits differ between them.
+
+A program that has too little time at this speed (Agony stays on a red screen, its interrupts take all of the processor; the scenes of
+Aladdin, ThemePark and PinballDreams come too late or not at all) gets a faster processor by the line `speed 62` or `speed 125`, in
+million instructions a second; the default is 31. The run then takes the host longer: more instructions for the same seconds.
+
+Measured on Turrican2, ShadowOfTheBeast, CannonFodder, MonkeyIsland and SuperStardust (2026-12-23, ten processors, other work on the
+host at loads of 25 to 60): 70 runs, one, five, ten and fifteen at once, gave the same digits at every mark. One run took 64 to
+80 s before, start included; now 8 to 24 s at a load of 17 to 25. The 25 runs of five each took 180 s five at once and 104 s
+ten at once, 15 runs fifteen at once 65 s. With `sleep` left on, five at once took
+40 to 52 s each instead of 20 to 28 s in one pass and 27 to 37 s instead of 25 to 35 s in another: never faster.
+The mark `quit` is left out of the comparison: after the program the system writes to its disk, whose answers follow the host.
+
+The whole set of 45 scripts, eight at once, took 12 minutes at a load of 26 to 43; 30 passed. Of the 15 others 11 differ from the drawn
+picture only, in 1 to 104 rows of 480 (PinballIllusions 418: it changes its copper list while it is shown), and four stop at
+a step: AlienBreed3D2, ChaosEngine, SlamTilt and WormsCD32; the last two passed in other runs.
+SuperStardust's intro crashes from some starts (the program at $2000, the copper pointer $C0FFCFE0): the machine stands in exceptions
+without a tick, once before any input. A saved start that has it has it each time; one newly made may not.
 
 Results, the same for every program, in out/tests/games/<name>/: result.txt with a line for each mark (start, the script's
-marks, the figures, sound, quit; "ok" or "BAD", seconds since qemu's start) and "PASS" or "FAIL" with the reason last; a PNG
-for each mark; A.log; sound.wav. A run fails on a mark not reached, on [alert], [exc], [crash] or [istack] in the log, on
-silence in the measured time, and when the quit key does not bring the Workbench screen back. The screens are looked at as
-well: a wrong colour or sprite passes every check here. The figures of `measure` come from the heartbeat: the renderer's
+marks, the figures, sound, quit; "ok" or "BAD", the guest's seconds since the takeover, the machine's digits) and "PASS" or "FAIL" with the reason last; a PNG
+of a mark that differs from the drawn picture, or of each mark with `--screens`; A.log; sound.wav. A run fails on a mark not reached, on [alert], [exc], [crash] or [istack] in the log, on
+silence in the measured time, on a picture not as drawn, and when the quit key does not bring the Workbench screen back. The figures of `measure` come from the cartridge's cells: the renderer's
 share of the time and its longest render, the ticks lost (ticks against frames: a render or a blit that held the tick off),
-trapped writes and blits a frame, the sound's peak. They count from a run on its own (`-j 1`, the default) with nothing else
-on the host; `-j N` is for the marks alone.
+trapped writes and blits a frame, the sound's peak. They are counted in instructions, the same at any load and with `-j N`: they compare builds,
+and say nothing of a real machine's speed.
+
+The picture is checked by tests/chipdraw.py: from the registers, the palette and the 2 MB of chip memory that the cartridge's
+renderer is about to use (a breakpoint at vecs_render) the host runs the copper list and draws every line, planes, HAM, dual
+playfield, AGA palettes and sprites, colours and registers changed within a line; the Mac's screen after that render must be the
+same, row by row. It is written from the hardware's rules, not from the cartridge's code, so a fault of the renderer does not repeat in it.
+What the cartridge shows otherwise by design is followed: where a window stands on the screen, a finer scroll in whole pixels, and
+on an 8-bit screen the fixed table of 256 colours for HAM and for frames with more colours (there a colour is compared by 3 bits of
+red and green and 2 of blue only). Rows that the program changes while they are drawn differ, as do colour moves more than 12 colour clocks late.
+It does not say whether the program set the chips up rightly. Sprites finer than the planes' pixels are also drawn at the planes'
+resolution, as the cartridge does (sprite.c); such rows are counted apart. Interlace, super-hires, a screen that is not 640
+wide and the screen of the graphics board are not drawn and named in the mark's line. `other N` in a script allows N rows that differ, with the reason.
+`python3 -I tests/chipdraw.py <mark>.chips <out.png>` draws a kept mark again.
+
+A run that fails keeps, at its first fault, in failed/: failed.txt (the program's interrupted address with its function, from the
+cartridge's symbols, the jump tables of the libraries and devices of the system that started it, and the ROM's modules: tests/where.py;
+the registers, the chips' registers, both copper lists, the log's end), the screen, and the machine (`savevm` in disk images of its
+own). `--open <name> <command>...` starts qemu standing on that machine and gives the commands to gdbrsp.py, as often as needed:
+`--open Turrican2 regs mem:c0:32 bp:52e0 cont:5`. It holds the cartridge it was made with: it serves to find a cause, not to test a changed cartridge.
+`--collect` runs every script to its end or failure and prints the failures by kind (out/tests/games/collect.txt).
 
 ### Blitter reference
 

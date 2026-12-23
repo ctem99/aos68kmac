@@ -11,10 +11,10 @@ until 60 log moves 187 : joy fire 400     # the story, then the copper list of t
 wait 3
 mark play 16
 joy right 1200
-moved run 5
+moved run : mem $382C8 w > old+4                                 # the place on the map
 joy up+right 500
 wait 1
 joy left 2000
-moved back 5
+moved back : mem $382C8 w < old-4
 joy fire 400
 measure play 10

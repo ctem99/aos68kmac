@@ -12,7 +12,7 @@ mark credits
 joy fire 300
 wait 4
 until 30 colours 30
-mark menu 30
+mark menu 20                                           # the fire has 26 to 31 colours
 joy fire 300                                           # Play Game
 wait 8
 mark story 1
@@ -22,7 +22,7 @@ joy fire 300                                           # the level's own text
 wait 8
 key k 300                                              # the keyboard: on the port the game takes the joystick for a CD32 pad
 wait 3
-mark play 30
+mark play 24
 key up 1200
 moved walk 5
 key left 1000
