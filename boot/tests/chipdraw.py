@@ -5,14 +5,17 @@ specification of 06/07/91 (AA, page of the PDF; resources/tools/amiga/amiga_repl
 
 A frame is gone through line by line: the copper's moves with their place on the line, the bitplanes' fetch (DDFSTRT, DDFSTOP, FMODE,
 modulos), the window as a flip-flop, one playfield, two, half-bright, HAM6 and HAM8, eight sprites (attached, wide, used again
-further down), the palette of 256 colours of 24 bits. A colour changed inside a line is drawn at its place, and once more COP_LATE
-pixels further on: the copper's cycles taken by planes, sprites and the blitter are not counted, so either passes.
-Not drawn, and said so (Unknown): interlace, scan doubling, super-hires.
+further down), the palette of 256 colours of 24 bits. A colour changed inside a line is drawn a little before its place, and once
+more COP_LATE pixels further on: the copper's cycles taken by planes, sprites and the blitter are not counted, so any place between
+passes. What the cartridge shows otherwise by design is followed: a window's place on the screen (column), whole pixels of a finer
+scroll, a pointer written during the fetch, the fixed colour table of an 8-bit screen (fixed).
+Not drawn, and said so (Unknown): interlace, scan doubling, super-hires. Memory and registers are those at the start of the
+cartridge's drawing: rows that a program changes while they are drawn differ.
 
     python3 -I tests/chipdraw.py <kept chips> <out.png>    # draws again what tests/games.py kept of a mark (<mark>.chips)"""
 import struct, sys, zlib
 
-COP_LATE = 48                                              # hires pixels: 12 colour clocks
+COP_LATE, COP_SOON = 48, 8                                 # hires pixels: 12 and 2 colour clocks
 INTO = 24                                                  # colour clocks: a register (no colour) written this far into the fetch counts as before it
 FETCH0, SPR0 = 0x18, 25                                    # first colour clock of a fetch (hard_3); first line of the sprites' DMA (hard_4), PAL
 
@@ -37,11 +40,12 @@ class Frame:
     """mem: the chip memory; cus: the 256 register cells as words; pal: the 256 colours, 24 bits; aga: Alice and Lisa there"""
     def __init__(self, mem, cus, pal, aga, lines=312):
         self.mem, self.mask, self.r, self.pal, self.aga, self.lines = mem, len(mem) - 2, list(cus), list(pal), aga, lines
-        self.d2, self.runs = bool(aga), [False] * 8
+        self.d2, self.runs = False, [False] * 8
         self.pt = [self.long(0xE0 + 4 * p) for p in range(8)]
         self.sp = [self.long(0x120 + 4 * n) for n in range(8)]
         self.spr = [None] * 8                              # [vstart, vstop, x, attached, data A, data B, width] of a sprite armed
         self.dma = self.reg(0x002)                         # DMACONR: the bits set, not the last word written
+        self.at = []                                       # of each line, the pixel at the screen's left edge
         self.half = []                                     # as out, the sprites' pixels at the planes' resolution where that differs
         self.out = [self.line(y, ev) for y, ev in enumerate(self.copper())]
 
@@ -157,7 +161,9 @@ class Frame:
         aga = self.aga
         strt = self.reg(0x092) & (0xFE if aga else 0xFC)
         self.y, f0 = y, max(strt, FETCH0)
-        first = [e[0] < f0 + (-4 if 0x180 <= e[1] < 0x1C0 or e[1] == 0x106 else INTO) for e in ev]
+        # a plane pointer written while the line is fetched: the whole line's, as in the cartridge
+        end = self.reg(0x094) & 0xFE
+        first = [e[0] < (f0 - 4 if 0x180 <= e[1] < 0x1C0 or e[1] == 0x106 else end if 0x0E0 <= e[1] < 0x100 else f0 + INTO) for e in ev]
         for e, now in zip(ev, first):
             if now: self.write(*e[1:])
         ev = [e for e, now in zip(ev, first) if not now]
@@ -172,6 +178,7 @@ class Frame:
         if self.d2:
             vs, ve = a >> 8 | (hi & 7) << 8, b >> 8 | (hi & 0x700)
             hs, he = hs + (hi >> 5 & 1) * 512, (b & 255) * 2 + (hi >> 13 & 1) * 512
+        self.at.append(self.at[-1] if self.at else 258)
         if y == 0: self.open = False
         if y == vs: self.open = True
         if y == ve: self.open = False
@@ -184,6 +191,9 @@ class Frame:
             if fm & 0x4000: raise Unknown('planes scan-doubled')
             strt = self.reg(0x092) & (0xFE if aga else 0xFC)
             stop = min(self.reg(0x094) & (0xFE if aga else 0xFC), 0xD8)
+            # ECS and AGA: a start past $18 with a stop past $E2 is met only in the line after, so the fetch goes on from $18
+            # (cart/vecs.c ddf_start)
+            if aga and strt > FETCH0 and self.reg(0x094) & 0xFE > 0xE2: strt = FETCH0
             strt = max(strt, FETCH0)
             wide = (1, 2, 2, 4)[fm & 3]
             unit = 8 * wide if not hires else max(8, 4 * wide)         # colour clocks of one round of fetches (AA 21)
@@ -194,12 +204,16 @@ class Frame:
                 q = self.pt[p] & self.mask & ~(2 * wide - 1)
                 rows.append((p, (self.mem[q:q + nbyte] + bytes(nbyte))[:nbyte]))
                 self.pt[p] = (q + nbyte + struct.unpack('>h', struct.pack('>H', self.reg(0x10A if p & 1 else 0x108) & 0xFFFE))[0]) & 0xFFFFFFFF
-            # the first pixel: 8.5 colour clocks after DDFSTRT in lores, 4.5 in hires (hard_3), in hires pixels, the window's count
-            x0 = 4 * strt + (18 if hires else 34)
+            # the first pixel: 8.5 colour clocks after DDFSTRT in lores, 4.5 in hires (hard_3), 8.5 again in hires with wide
+            # fetches (cart/vecs.c lead), in hires pixels, the window's count
+            x0 = 4 * strt + (18 if hires and wide == 1 else 34)
             late = lambda v: (v >> 8 & 3 | (v & 15) << 2 | (v >> 10 & 3) << 6) if aga else (v & 15) << 2     # 35 ns (AA 16)
             sh = [late(c1 & 0x0F0F), late(c1 >> 4 & 0x0F0F)]
             lim = (64 * wide >> hires) - 1                 # no further than a round's pixels
-            sh = [(s & lim) >> 1 for s in sh]
+            # the shifters load at places a round apart counted from $18, not from DDFSTRT (WinUAE drawing.cpp delayoffset)
+            # The cartridge shows whole pixels: of a finer scroll the part of a pixel is left out at the window's start
+            q = 1 if hires else 2
+            sh = [hs - x0 - q * int(((hs - x0) * 2 - (s - (strt - FETCH0) * 8 & lim)) / (2 * q)) for s in sh]
             px = 1 if hires else 2
             dual, ham = c0 & 0x400 and not c0 & 0x800, c0 & 0x800
             field = []
@@ -208,9 +222,10 @@ class Frame:
                 c = chunky(part) if part else bytes(nbyte * 8)
                 if px == 2:
                     t = bytearray(2 * len(c)); t[0::2] = c; t[1::2] = c; c = bytes(t)
-                f = bytes(x0 + sh[k]) + c
+                f = bytes(max(0, x0 + sh[k])) + c[max(0, -x0 - sh[k]):]
                 field.append((f + bytes(W))[:W])
             lo, hx = max(0, hs), min(W, he)
+            self.at[-1] = self.column(hs, he, x0, 8 * nbyte * px, hires, aga and c0 & 1 and c3 & 0x22 == 2)
             one, two = field[0][lo:hx], field[1][lo:hx]
             ebit = bytes([0]) + bytes([1]) * 255
             if dual:
@@ -241,11 +256,11 @@ class Frame:
         # colours inside the line
         ways, half, start = [], [], list(self.pal)
         cols = [e for e in ev if 0x180 <= e[1] < 0x1C0 or e[1] == 0x106]
-        for late in ((0, COP_LATE) if cols else (0,)):
+        for late in ((-COP_SOON, COP_LATE) if cols else (0,)):
             self.pal[:] = start
             keep, cuts, x = self.reg(0x106), [], 0
             for h, reg, v in cols:
-                to = min(W, 4 * h + late)
+                to = max(0, min(W, 4 * h + late))
                 if to > x: cuts.append((x, to, list(self.pal))); x = to
                 if reg == 0x106: self.r[0x106 >> 1] = v
                 else: self.setcol(self.pal, (reg - 0x180) >> 1, v)
@@ -265,6 +280,16 @@ class Frame:
             if not 0x180 <= e[1] < 0x1C0: self.write(*e[1:])
         self.half.append(half)
         return ways
+
+    @staticmethod
+    def column(hs, he, x0, n, hires, border):
+        """the hires pixel at the screen's left edge: the cartridge shows a window in the screen's middle, one wider than the screen
+        without its pixels beside the n fetched ones, and cuts what is still too wide on both sides (cart/vecs.c, the line's
+        layout). border: sprites show in the border, the normal display's 320 pixels at least are shown"""
+        if border: hs, he = min(hs, 0x102), max(he, 0x102 + 640)
+        elif he - hs > 640: hs = max(hs, x0); he = min(he, x0 + n)
+        over = he - hs - 640
+        return hs + (over // 2 if hires or over < 0 else over // 4 * 2)
 
     def hold(self, idx, lo, hx, px, np):
         """hold and modify (hard_3; eight planes: AA 30, the two control bits in planes 1 and 2)"""
@@ -315,43 +340,44 @@ class Frame:
         return {x: c for x, c in got.items() if c >= 0}
 
 
-def compare(frame, img, near=0, rows=None):
+def compare(frame, img):
     """(rows of the screen that are none of the picture's lines near their place, rows that are one with the sprites at the
-    planes' resolution, the column the screen begins at, the probe's rows found, the probe's rows).
-    Each row is held against the lines that may follow the ones the row before may be: the same one, the next, the one after"""
+    planes' resolution). Each row is held against the lines that may follow the ones the row before may be: the same one, the
+    next, the one after"""
     w, h, px = img
-    rows = rows or range(h)
-    scr = {r: [px[r * w * 3 + g:(r + 1) * w * 3:3] for g in range(3)] for r in rows}
-    def like(way, r, ox):
-        s = scr[r]
-        return all(way[g][ox:ox + w] == s[g] for g in range(3))
-    def row(ways, r, ox):
-        if any(like(x, r, ox) for x in ways): return True
+    def row(y, ways, s):
+        ox = frame.at[y]
+        if any(all(x[g][ox:ox + w] == s[g] for g in range(3)) for x in ways): return True
         if len(ways) < 2: return False
-        s, (a, b) = scr[r], ways                           # a change inside the line: each pixel one of the two ways
+        a, b = ways                                        # a change inside the line: each pixel one of the two ways
         return all(p == q or p == t for g in range(3) for p, q, t in zip(s[g], a[g][ox:ox + w], b[g][ox:ox + w]))
-    # the column: the one at which most of some rows from the middle have a line
-    probe, best = list(rows)[len(rows) // 4:len(rows) * 3 // 4:max(1, len(rows) // 24)], (-1, 0)
-    busy = [(y, l) for y, l in enumerate(frame.out)]
-    for ox in sorted(range(160, 320), key=lambda o: abs(o - 258)):
-        n = 0
-        keys = {(bytes(x[0][ox:ox + w]), bytes(x[1][ox:ox + w]), bytes(x[2][ox:ox + w])) for _, l in busy for x in l}
-        for r in probe: n += tuple(scr[r]) in keys
-        if n > best[0]: best = (n, ox)
-        if n == len(probe): break
-    ox = best[1]
     coarse, bad, may = 0, [], set(range(frame.lines))
-    for r in rows:
-        now = {y for y in may if row(frame.out[y], r, ox)}
+    for r in range(h):
+        s = [px[r * w * 3 + g:(r + 1) * w * 3:3] for g in range(3)]
+        now = {y for y in may if row(y, frame.out[y], s)}
         if not now:
-            now = {y for y in may if frame.half[y] and row(frame.half[y], r, ox)}
+            now = {y for y in may if frame.half[y] and row(y, frame.half[y], s)}
             coarse += bool(now)
         if not now:
             bad.append(r)
             may = {y + k for y in may for k in (0, 1, 2) if y + k < frame.lines}
             if len(may) > 40: may = set(range(frame.lines))
         else: may = {y + k for y in now for k in (0, 1, 2) if y + k < frame.lines}
-    return bad, coarse, ox, best[0], len(probe)
+    return bad, coarse
+
+
+# The cartridge's fixed colour table on an 8-bit screen, for HAM and for more colours in a frame than a table holds: 3 bits of red
+# and green, 2 of blue (cart/vecs.c pix24, rgb332)
+RG3, B2 = bytes((v >> 5) * 255 // 7 for v in range(256)), bytes((v >> 6) * 85 for v in range(256))
+
+
+def fixed(frame, img):
+    """the frame's lines in the colours of the fixed table, when the screen has no others; else False"""
+    w, h, px = img
+    if not all(set(px[g::3]) <= set(t) for g, t in enumerate((RG3, RG3, B2))): return False
+    for ways in frame.out + [x for x in frame.half if x]:
+        for x in ways: x[:] = [bytes(l).translate(t) for l, t in zip(x, (RG3, RG3, B2))]
+    return True
 
 
 def check(chips, img):
@@ -360,15 +386,16 @@ def check(chips, img):
     mem, cus, pal = chips
     if img[0] != 640: raise Unknown('a screen %d pixels wide' % img[0])
     f = Frame(mem, cus, pal, (cus[2] >> 8 & 0x7F) >= 0x22)
-    bad, coarse, ox, _, _ = compare(f, img)
-    return bad, coarse, picture(f, ox, img[0]) if bad else None
+    bad, coarse = compare(f, img)
+    if bad and fixed(f, img): bad, coarse = compare(f, img)
+    return bad, coarse, picture(f, img[0]) if bad else None
 
 
-def picture(f, ox=258, w=640):
+def picture(f, w=640):
     out = bytearray()
     for y in range(26, f.lines):
         b = bytearray(3 * w)
-        for g in range(3): b[g::3] = f.out[y][0][g][ox:ox + w]
+        for g in range(3): b[g::3] = f.out[y][0][g][f.at[y]:f.at[y] + w]
         out += b * 2
     return w, 2 * (f.lines - 26), bytes(out)
 

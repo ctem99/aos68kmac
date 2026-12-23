@@ -55,9 +55,9 @@ def tables(read):
 
 def name(pc, system, symbols):
     """the function pc lies in: system: tables(); symbols: {name: address} of the cartridge"""
-    own = sorted((a, 'the cartridge\'s ' + n) for n, a in symbols.items())
-    end = symbols.get('_end', own[-1][0] if own else 0)
-    for t, last in ((own, end), (system, 1 << 32)):
+    start = symbols['cart_start']                          # below it only constants: offsets, vectors, registers
+    own = sorted((a, 'the cartridge\'s ' + n) for n, a in symbols.items() if start <= a < ROM[0])
+    for t, last in ((own, ROM[0]), (system, 1 << 32)):
         i = bisect.bisect_right([a for a, _ in t], pc) - 1
         if i >= 0 and pc < last and pc - t[i][0] < FAR: return '%s + $%X' % (t[i][1], pc - t[i][0])
-    return 'the program\'s' if pc < 0x200000 else 'no name within $%X' % FAR
+    return 'the program\'s' if pc < start else 'no name within $%X' % FAR

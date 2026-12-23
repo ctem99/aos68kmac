@@ -231,6 +231,7 @@ class Run:
         if self.mute: return self.screen(), ''
         img, chips = self.q.drawn(os.path.join(self.d, 'now.ppm'))
         if self.args.screens: D.png(os.path.join(self.d, name + '.png'), img)
+        if self.value((BOARD, 4)): return img, ', not drawn beside it: the graphics board\'s screen'
         if not chips: return img, ', not drawn beside it: no picture of the chips'
         try: bad, coarse, mine = D.check(chips, img)
         except D.Unknown as e: return img, ', not drawn beside it: %s' % e
@@ -702,6 +703,7 @@ class Run:
 
 STEPS = [m[3:] for m in dir(Run) if m.startswith('do_')]
 MEMORY = 0xA00000                                          # what find looks through: chip memory and the fast memory behind it
+BOARD = 0xF7F118                                          # not 0: the graphics board's screen is shown (cart/vecs.c RTGINFO[6])
 SETTLE = 25                                                # frames between an input's end and what find reads
 INPUT = 'key', 'joy', 'mouse', 'button', 'point', 'click', 'type'
 KINDS = [('alert or exception', 'Alert or exception'), ('the emulator ended', 'Not running'), ('the machine stands', 'No tick'), ('not started', 'Not taken over|Not shown'),
