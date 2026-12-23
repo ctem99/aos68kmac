@@ -297,7 +297,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              tests/ref/whdload_* (title bar included), Return starts the game (takeover, chip set display); Turrican 2
              runs into play by fire on the joystick layer; F10 back to the Workbench
 """
-import argparse, collections, hashlib, importlib.util, json, math, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, statistics, struct, subprocess, sys, tempfile, threading, time
+import argparse, collections, contextlib, hashlib, importlib.util, json, math, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, statistics, struct, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -403,6 +403,21 @@ def rom_args(hdf):
 
 def bench_args(hdf, mac='640x480x8'):
     return ['-kernel', os.path.join(OUT, 'vecs.elf'), '-g', mac] + rom_args(hdf)
+
+
+def machine(args, name, d, hdf, img=None, bench=False, icount=False, snapshot=True, cd=None, wav=None, more=()):
+    """one run on the bed --bed names. qemu: the Mac ROM and the console on port B, or with bench the cartridge started as a kernel and the
+    console on port A; icount: virtual time from the instructions run (SPEED_ICOUNT); more: further arguments. MAME (tests/mame.py): always the
+    Mac ROM, port B and the machine's own time; the disks written to are copies in d (snapshot: hdf stays as it is)"""
+    if args.bed == 'mame':
+        import mame
+        if not img: img = boot_copy(d)
+        if snapshot:
+            clone(hdf, os.path.join(d, 'run.hdf')); hdf = os.path.join(d, 'run.hdf')
+        return mame.Mame(name, d, {0: img, 1: hdf}, cd=cd, sound=wav)
+    a = bench_args(hdf) if bench else scsi(0, img or boot_img()) + scsi(1, hdf, snapshot=snapshot) + (cdrom(3, cd) if cd else [])
+    if icount and SPEED_ICOUNT: a += ['-icount', SPEED_ICOUNT]
+    return Q.Qemu(name, d, a + list(more), bios=not bench, audio_wav=wav, console='A' if bench else 'B')
 
 
 def apm_partition(img, ptype, nth=0):
@@ -1224,7 +1239,20 @@ def wav_left(path):
     raw = d[p + 8:]
     raw = raw[:len(raw) // (2 * ch) * 2 * ch]
     a = struct.unpack('<%dh' % (len(raw) // 2), raw)
-    return rate, a[::ch], a[ch - 1::ch]
+    return rate, a[::ch], a[min(1, ch - 1)::ch]                # MAME writes a third channel, silent
+
+
+def unheld(x, rate, start):
+    """MAME's WAV, which begins with the machine: nothing before start (seconds: the Mac's chime), and 0 where the sound chip holds
+    a level, 5 ms and longer (its FIFO is empty: it repeats the last sample, as the real one does)"""
+    x, i, n = list(x), int(start * rate), rate // 200
+    x[:i] = [0] * i
+    while i < len(x):
+        j = i
+        while j < len(x) and x[j] == x[i]: j += 1
+        if j - i >= n: x[i:j] = [0] * (j - i)
+        i = j
+    return x
 
 
 def peaks(rate, x, y, skip):
@@ -1309,7 +1337,9 @@ def t_paula(args, d):
     sys.path.insert(0, os.path.join(BOOT, 'bench'))
     names = ['Disabled', 'Minimum', 'Standard', 'Maximum']
     res = {}
-    for lvl in range(4):
+    # MAME's 68040 has no time left for the tasks at Standard with three channels and the chip set's picture drawn (docs/tests.md)
+    levels = range(2) if args.bed == 'mame' else range(4)
+    for lvl in levels:
         sub = os.path.join(d, names[lvl].lower())
         os.makedirs(sub, exist_ok=True)
         img = os.path.join(sub, 'HD00_512.hda')
@@ -1318,8 +1348,9 @@ def t_paula(args, d):
                              48: 0x00FF03FF & ~0x0200, 49: lvl})
         wav = os.path.join(sub, 'paula.wav')
         if os.path.exists(wav): os.remove(wav)
-        with Q.Qemu('paula-' + names[lvl], sub, scsi(0, img) + scsi(1, hdf), audio_wav=wav) as q:
+        with machine(args, 'paula-' + names[lvl], sub, hdf, img=img, wav=wav) as q:
             m = q.wait_log(r'boot settings[^\n]*Paula (\w+)\W', 90)   # \W: the word received whole
+            start = q.now if args.bed == 'mame' else 0
             check(m and m.group(1) == names[lvl], 'Not set: Paula %s (%s)' % (names[lvl], m.group(0) if m else 'no line'))
             check(q.wait_log(r'\[pt\] E2 done', 180), 'Not played: paulatest (%s)' % names[lvl])
             check(q.wait_log(r'\[pt\] A done, interrupt at the end', 5), 'Not raised: the interrupt when a channel\'s DMA ends (%s)' % names[lvl])
@@ -1331,10 +1362,11 @@ def t_paula(args, d):
             check(fm, 'Not played: paulatest segment F (%s)' % names[lvl])
             c = q.wait_log(r'\[paula\] level %s: (\d+) per mille' % names[lvl], 10)
             check(c, 'Not measured: CPU cost of %s' % names[lvl])
-            time.sleep(1)
+            q.sleep(1)
             no_bad(q)
         os.remove(img)
         rate, x, y = wav_left(wav)
+        if args.bed == 'mame': x, y = (unheld(v, rate, start) for v in (x, y))
         cost = int(c.group(1))
         ends = int(fm.group(1), 16)
         et = int(fm.group(3), 16) - int(fm.group(2), 16)
@@ -1360,16 +1392,16 @@ def t_paula(args, d):
             check(all(abs(g - v) <= t for g, v, t in zip(got, want, (1.3, .03, .03, .03, .03, .02, .04, 1.2, 1.2))), 'Not as in WinUAE: attached channels (%s): %s, WinUAE %s'
                   % (names[lvl], ' '.join('%.3f' % v for v in got), ' '.join('%.3f' % v for v in want)))
             res[lvl] = (f, hf, cost, sps, ff)
-    check(res[2][1] < res[1][1], 'Not resampled cleanly: Standard high-frequency ratio %.3f, Minimum %.3f' % (res[2][1], res[1][1]))
-    check(res[3][1] < res[2][1], 'Not filtered: Maximum high-frequency ratio %.3f, Standard %.3f' % (res[3][1], res[2][1]))
+    if len(res) == 4: check(res[2][1] < res[1][1], 'Not resampled cleanly: Standard high-frequency ratio %.3f, Minimum %.3f' % (res[2][1], res[1][1]))
+    if len(res) == 4: check(res[3][1] < res[2][1], 'Not filtered: Maximum high-frequency ratio %.3f, Standard %.3f' % (res[3][1], res[2][1]))
     return '; '.join('%s %s%d per mille, period 80 %.0f samples/s%s' % (names[l], ('%.1f Hz hf %.3f, ' % res[l][:2]) if l else 'silent, ',
-                     res[l][2], res[l][3], (' %.1f Hz' % res[l][4]) if l else '') for l in range(4))
+                     res[l][2], res[l][3], (' %.1f Hz' % res[l][4]) if l else '') for l in levels)
 
 
-def tone(path, pitch=False):
+def tone(path, pitch=False, start=0):
     """(frequency, duration) of the tone in a 16-bit PCM WAV; the RIFF sizes are not used (a WAV
     of a qemu that did not quit cleanly has them 0). The frequency is the periods over the whole duration, so a gap lowers it;
-    pitch: the median over every 20 periods in a row, which the gaps of a busy host leave as it is"""
+    pitch: the median over every 20 periods in a row, which the gaps of a busy host leave as it is; start: seconds of the WAV left out"""
     d = open(path, 'rb').read()
     check(d[:4] == b'RIFF' and d[8:12] == b'WAVE' and d[12:16] == b'fmt ', 'Not analysed: no WAV header')
     _, ch, rate, _, _, bits = struct.unpack('<HHIIHH', d[20:36])
@@ -1377,7 +1409,7 @@ def tone(path, pitch=False):
     p = 12
     while p + 8 <= len(d) and d[p:p + 4] != b'data':
         p += 8 + struct.unpack('<I', d[p + 4:p + 8])[0]
-    raw = d[p + 8:]
+    raw = d[p + 8 + int(start * rate) * 2 * ch:]
     raw = raw[:len(raw) // (2 * ch) * 2 * ch]
     check(sw == 2, 'Not analysed: WAV sample width %d' % sw)
     left = struct.unpack('<%dh' % (len(raw) // 2), raw)[::ch]
@@ -1401,10 +1433,17 @@ def t_sound(args, d):
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'audtest'), 'c/audtest')], ['audtest'])
     wav = os.path.join(d, 'sound.wav')
     if os.path.exists(wav): os.remove(wav)
-    with Q.Qemu('sound', d, bench_args(hdf), bios=False, audio_wav=wav, console='A') as q:
+    img = None
+    if args.bed == 'mame':                        # Automatic takes Maximum there, whose filter this CPU does not keep up with (docs/tests.md)
+        img = boot_copy(d)
+        settings_block(img, {**CFG_AUTO, 48: AUTO_ALL & ~0x200, 49: 2}, CFG_VERSION)
+    with machine(args, 'sound', d, hdf, img=img, bench=True, wav=wav) as q:
+        # MAME's WAV begins with the machine: the Mac's chime, and the level the empty FIFO holds until the first write
+        check(q.wait_log(r'\[audtest\] tone', 120), 'Not reached: audtest')
+        start = q.now if args.bed == 'mame' else 0
         check(q.wait_log(r'\[audtest\] done, errors 0000', 120), 'Not played: audtest (no "done, errors 0000")')
-        time.sleep(1)
-    hz, dur = tone(wav, pitch=True)              # the gaps of a busy host count in the duration alone
+        q.sleep(1)
+    hz, dur = tone(wav, pitch=True, start=start)              # the gaps of a busy host count in the duration alone
     check(abs(hz - 998.6) <= 998.6 * 0.02, 'Not matched: pitch %.1f Hz (998.6 Hz expected)' % hz)
     check(abs(dur - 1.0) <= 0.15, 'Not matched: duration %.2f s (1.00 s expected)' % dur)
     return '%.1f Hz, %.2f s' % (hz, dur)
@@ -2314,7 +2353,7 @@ def t_vram512(args, d):
     Mac.card's board memory is $7F000 (p96/card.c find_card), the Workbench bitmap (BytesPerRow 1024 x 480)
     is the only screen that fits, and bench/p96swap's three screens are copied on and off the board by
     Picasso96: each shown where the DAFB displays when in front, the one drawn while behind too.
-    Picasso96 Automatic is Disabled below 1 MB (autocfg.h), so a saved settings block (version 6, every
+    Picasso96 Automatic is Disabled with it (autocfg.h), so a saved settings block (version 6, every
     other setting Automatic) chooses Enabled, and stage 2 keeps it (automatic mask without AUTO_P96).
     Once with the video RAM alone, once with Picasso96 Memory + 1 MB saved too (board memory in system
     RAM, the video RAM's share $7F000 added, rtg_shadow copying into the video RAM; there a screen written whole over and
@@ -3523,16 +3562,17 @@ def t_beam(args, d):
     rx = r'\[beamtest\] (\w+): E-clock (\d+) of (\d+) Hz, lines (\d+) in (\d+) new frames, VERTB (\d+), highest line (\d+)'
     # qemu -icount as the speed test (SPEED_ICOUNT): virtual time from the instructions run, so a host busy with other
     # qemu runs holds no tick back (on the host clock the E-clock rates came out 18-23 % off beside other runs)
-    with Q.Qemu('beam', d, bench_args(hdf) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []), bios=False, console='A') as q:
+    with machine(args, 'beam', d, hdf, bench=True, icount=True) as q:
         # the programmed 525-line frames (beamtest show): the Mac screen against its reference while the program holds
         # the frame, then the left mouse button lets it go on
         shots = []
         for ph, ref in (('hires480', 'beam480'), ('hires400', 'beam400')):
             m = q.wait_log(r'\[beamtest\] %s: (shown, highest line (\d+)|no memory)' % ph, 240)
             check(m and m.group(2), 'Not shown: the frame of phase %s (%s)' % (ph, m.group(0) if m else 'no line'))
-            check(int(m.group(2)) == 524, 'Not 524: the highest line in phase %s (%s)' % (ph, m.group(2)))
+            # of 10 frames alone: MAME's CPU, in the tick at the time, can miss the last line in each
+            check(int(m.group(2)) in ((523, 524) if args.bed == 'mame' else (524,)), 'Not 524: the highest line in phase %s (%s)' % (ph, m.group(2)))
             shots.append('%s %s' % (ph, screen_check(args, q, d, ref, top=0)))
-            q.mouse_button(1); time.sleep(0.5); q.mouse_button(0)
+            q.mouse_button(1); q.sleep(0.5); q.mouse_button(0)
             check(q.wait_log(r'\[beamtest\] %s: (no )?button' % ph, 60), 'Not let go: phase %s' % ph)
             check(not re.search(r'\[beamtest\] %s: no button' % ph, q.log()), 'Not seen: the mouse button in phase %s' % ph)
         check(q.wait_log(r'\[beamtest\] done', 240), 'Not done: beamtest')
@@ -3567,7 +3607,7 @@ def t_beam(args, d):
         cin, cout, cx = (int(x) for x in m.groups())
         check(cin >= 50 and cout == 0, 'Not raised at line 320: COPER from the copper past line 313 (%d times there, %d elsewhere in a frame, %d across frames)' % (cin, cout, cx))
         check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench')
-        time.sleep(2)
+        q.sleep(2)
         no_bad(q)
     return '; '.join(out) + '; COPER at line 320 %d times (%d across frames); %s' % (cin, cx, ', '.join(shots))
 
@@ -3805,6 +3845,24 @@ def t_macmonitor(args, d):
     return '; '.join(side_by_side([lambda m=m: macmon_run(args, d, *m) for m in MACMON]))
 
 
+def eclock_phases(q):
+    """MAME: {phase: seconds of the machine} of eclocktest's phases forbid and disable, from the last character of the line
+    before to the first of its own (looked at every 10 ms). A phase whose line had to wait for a heartbeat's text is left out"""
+    out, last, sizes = {}, None, [0, 0]
+    check(q.wait_log(r'\[eclocktest\] ', 120), 'Not started: eclocktest')
+    for prev, ph in (('task', 'forbid'), ('forbid', 'disable')):
+        check(q.wait_log(r'\[eclocktest\] %s: [^\n]*\n' % prev, 30, step=0.01), 'Not measured: phase %s' % prev)
+        t0, sizes = q.now, [0, 1]
+        while q.now < t0 + 30:
+            log = q.log()
+            if '\n[e' in log.split('[eclocktest] %s:' % prev)[1]: break
+            sizes = [sizes[1], len(log)]
+            q.sleep(0.01)
+        if sizes[0] == sizes[1]: out[ph] = q.now - t0
+    check(out, 'Not measured: the phases by the machine\'s clock')
+    return out
+
+
 def t_eclock(args, d):
     """bench/eclocktest: timer.device's ReadEClock called back to back for 3 s of CIA-A TOD per phase (at task level, under
     Forbid, and with Disable() held 40-60 ms at a time, below one CIA-A timer B period): never below the read before, and
@@ -3817,7 +3875,8 @@ def t_eclock(args, d):
     rx = r'\[eclocktest\] (\w+): reads (\d+), E-clock (\d+) of (\d+) Hz, TOD-A (\d+), ticks (\d+), backward (\d+), largest step (\d+)'
     # qemu -icount as the beam test: virtual time from the instructions run, so a host busy with other qemu runs holds no
     # tick back
-    with Q.Qemu('eclock', d, bench_args(hdf) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []), bios=False, console='A') as q:
+    with machine(args, 'eclock', d, hdf, bench=True, icount=True) as q:
+        bed = eclock_phases(q) if args.bed == 'mame' else {}
         check(q.wait_log(r'\[eclocktest\] done', 240), 'Not done: eclocktest')
         log = q.log()
         check('[eclocktest] no tick count' not in log, 'Not found: the tick count in the diagnostic table (diag.h D_TICKS)')
@@ -3829,7 +3888,11 @@ def t_eclock(args, d):
             se, st, sk = e / hz, tod / 50, ticks / 3916.8
             check(back == 0, 'Went back: the E-clock in phase %s, %d of %d reads below the read before' % (ph, back, reads))
             check(abs(se / st - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against CIA-A TOD (%.3f s, %d reads)' % (st, ph, se, reads))
-            check(abs(se / sk - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against the VIA1 ticks (%.3f s)' % (sk, ph, se))
+            if args.bed != 'mame':
+                check(abs(se / sk - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against the VIA1 ticks (%.3f s)' % (sk, ph, se))
+            elif ph in bed:                       # its CPU loses ticks: the machine's own clock instead
+                check(abs(se / bed[ph] - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against the machine\'s clock (%.3f s)' % (bed[ph], ph, se))
+                out.append('%s %.3f s by the machine\'s clock' % (ph, bed[ph]))
             out.append('%s %d reads, E-clock %.3f s, TOD-A %.2f s, ticks %.3f s, largest step %d' % (ph, reads, se, st, sk, step))
         for fn in ('ReadEClock', 'GetSysTime'):
             m = re.search(r'\[eclocktest\] pairs %s: (\d+), equal (\d+), backward (\d+)' % fn, log)
@@ -3838,7 +3901,7 @@ def t_eclock(args, d):
             check(m.group(3) == '0', 'Went back: %s readings in %s pairs of %s' % (m.group(3), m.group(1), fn))
             out.append('%s pairs of %s, none equal' % (m.group(1), fn))
         check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench')
-        time.sleep(2)
+        q.sleep(2)
         no_bad(q)
     return '; '.join(out)
 
@@ -3869,42 +3932,80 @@ def t_regs(args, d):
     return '; '.join(re.findall(r'\[regs\] ([^\n]*) ok', log))
 
 
+def t_bed(args, d):
+    """tests/mame.py itself, on the boot image and the volume as they are: a wait for a line that does not come ends without a result after its seconds
+    of the machine's time and not before; the heartbeats (250 frames of 50 Hz, cart/vecs.c) stand 5.00 s apart on that clock; the operand size
+    of the access faults is filled in (mame.lua fill_size); memory reads back what was written, and the registers are the cartridge's; the
+    mouse goes where it is sent; Workbench on the DAFB is qemu's picture (tests/ref/wb_rom.ppm.gz)"""
+    hdf = prep_hdf(args, d)
+    with machine(args, 'bed', d, hdf) as q:
+        t0 = q.now
+        check(q.wait_log(r'no such line', 5) is None and abs(q.now - t0 - 5) < 0.2, 'Not right: a wait of 5 s for a line that does not come (%.2f s)' % (q.now - t0))
+        check(q.wait_log(r'SetSwitch on', 180), 'Not reached: Workbench (no "SetSwitch on")')
+        up = q.now
+        q.sleep(15)
+        note = screen_check(args, q, d, 'wb_rom')
+        beats = []
+        for _ in range(3):
+            check(q.wait_log(r'\[hb\] [^\n]*\n', 12, start=len(q.log())), 'No heartbeat in 12 s')
+            beats.append(q.now)
+        gaps = [b - a for a, b in zip(beats, beats[1:])]
+        check(all(abs(g - 5) < 0.25 for g in gaps), 'Not matched: heartbeats %s s apart (5.00)' % gaps)
+        sized = int(q.lua('return bed.sized'))
+        check(sized > 0, 'No access fault seen by mame.lua')
+        ex = struct.unpack('>I', q.read(4, 4))[0]                      # AbsExecBase; the word at SysBase + $26 is its complement (ChkBase)
+        check(struct.unpack('>I', q.read(ex + 0x26, 4))[0] == ex ^ 0xFFFFFFFF, 'Not read: ExecBase $%08x (ChkBase)' % ex)
+        old = q.read(0x100, 4)                                         # user vector 64: unused by the cartridge and by the system
+        q.write(0x100, b'\x12\x34\x56\x78'); back = q.read(0x100, 4); q.write(0x100, old)
+        check(back == b'\x12\x34\x56\x78' and q.read(0x100, 4) == old, 'Not written: $100 reads %s' % back.hex())
+        check(q.regs().get('VBR', 0) or q.regs().get('PC', 0), 'No registers')
+        at = q.move_to(200, 150, os.path.join(d, 'p.ppm'))
+        check(at and abs(at[0] - 200) <= 3 and abs(at[1] - 150) <= 3, 'Not moved: the pointer is at %s, sent to (200, 150)' % (at,))
+        no_bad(q)
+    return '%s; Workbench after %.0f s of the machine, heartbeats %s s apart, %d faults sized, pointer at %s' % (
+        note, up, '/'.join('%.2f' % g for g in gaps), sized, at)
+
+
+@contextlib.contextmanager
+def key_input(q, sock):
+    """key(name, down) for the machine: MAME's own; qemu's through the QMP socket, since the monitor's sendkey holds no key while it sends others"""
+    if not hasattr(q, 'mon'):
+        yield q.key
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
+        qmp.settimeout(10); qmp.connect(sock)
+        qf = qmp.makefile('rw')
+        qf.readline()                                  # the greeting
+
+        def command(name, **a):
+            qf.write(json.dumps({'execute': name, 'arguments': a}) + '\n'); qf.flush()
+            while True:
+                r = json.loads(qf.readline())
+                check('error' not in r, 'Not taken by qemu: %s (%s)' % (name, r.get('error')))
+                if 'return' in r: return
+        command('qmp_capabilities')
+        yield lambda k, down: command('input-send-event', events=[{'type': 'key', 'data': {'down': bool(down), 'key': {'type': 'qcode', 'data': k}}}])
+
+
 def t_adblost(args, d):
     """bench/adbtest (from S:User-Startup), which writes the lines typed into its Shell window to the console and, for a
     line "1" or "2", has the extension take the next ADB interrupt while a command is sent (A_SENDING) or while a reply is
     read (A_READING) as not come (cart/diag.h D_ADB_DROP): cart/adb.c adb_tick gives the transaction up (D_ADB_LOST one
     more) and a line typed afterwards arrives whole; once more with Shift held down from before the drop to after the
-    line, its letters in upper case. With nothing dropped ("0") D_ADB_LOST stays 0. Shift goes through a QMP socket: the
-    monitor's sendkey holds no key while it sends others"""
+    line, its letters in upper case. With nothing dropped ("0") D_ADB_LOST stays 0. Shift goes through key_input"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'adbtest'), 'c/adbtest')], ['adbtest'])
     text = 'the quick brown fox jumps over the lazy dog'
     sd = tempfile.mkdtemp(prefix='aosq', dir='/tmp')
     try:
-        with Q.Qemu('adblost', d, bench_args(hdf) + ['-qmp', 'unix:%s/q,server,nowait' % sd], bios=False, console='A') as q:
-            qmp = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            qmp.settimeout(10); qmp.connect(sd + '/q')
-            qf = qmp.makefile('rw')
-            qf.readline()                                  # the greeting
-
-            def command(name, **a):
-                qf.write(json.dumps({'execute': name, 'arguments': a}) + '\n'); qf.flush()
-                while True:
-                    r = json.loads(qf.readline())
-                    check('error' not in r, 'Not taken by qemu: %s (%s)' % (name, r.get('error')))
-                    if 'return' in r: return
-            command('qmp_capabilities')
-
-            def key(k, down):
-                command('input-send-event', events=[{'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': k}}}])
-
+        with machine(args, 'adblost', d, hdf, bench=True, more=['-qmp', 'unix:%s/q,server,nowait' % sd]) as q, key_input(q, sd + '/q') as key:
             def line(s, want, what, held=False):
                 """s typed with Return; the line adbtest read"""
                 at = len(q.log())
                 for c in s:
                     k = {' ': 'spc'}.get(c, c)
-                    key(k, True); time.sleep(0.04); key(k, False); time.sleep(0.04)
-                if held: key('shift', False); time.sleep(0.1)
-                key('ret', True); time.sleep(0.04); key('ret', False)
+                    key(k, True); q.sleep(q.HOLD); key(k, False); q.sleep(q.HOLD)
+                if held: key('shift', False); q.sleep(0.1)
+                key('ret', True); q.sleep(q.HOLD); key('ret', False)
                 m = q.wait_log(r'\[adbtest\] line ([^\n]*)\n', 10, start=at)
                 check(m, 'Not arrived: the line typed %s' % what)
                 check(m.group(1) == want, 'Not as typed %s: "%s"' % (what, m.group(1)))
@@ -3912,7 +4013,7 @@ def t_adblost(args, d):
 
             def drop(n, more, what, shift=False):
                 at = line(str(n), str(n), 'before %s' % what)
-                if shift: time.sleep(0.3); key('shift', True)
+                if shift: q.sleep(0.3); key('shift', True)
                 m = q.wait_log(r'\[adbtest\] drop %d: taken (\d), lost (\d+) (\d+)\n' % n, 20, start=at)
                 check(m, 'Not reported: %s' % what)
                 taken, l0, l1 = [int(v) for v in m.groups()]
@@ -3922,7 +4023,7 @@ def t_adblost(args, d):
             m = q.wait_log(r'\[adbtest\] (start, lost (\d+)|no test cells)', 120)
             check(m and m.group(2), 'Not started: adbtest (%s)' % (m.group(1) if m else 'no line'))
             check(int(m.group(2)) == 0, 'Given up before any drop: %s transactions' % m.group(2))
-            time.sleep(2)
+            q.sleep(2)
             line(text, text, 'with no drop')
             check(drop(0, 0, 'no drop') == 0, 'Given up without a drop')
             for n, st in ((1, 'a command was sent'), (2, 'a reply was read')):
@@ -3935,9 +4036,8 @@ def t_adblost(args, d):
             line('q', 'q', 'at the end')
             check(q.wait_log(r'\[adbtest\] done', 10), 'Not done: adbtest')
             check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench')
-            time.sleep(2)
+            q.sleep(2)
             no_bad(q)
-            qmp.close()
     finally:
         shutil.rmtree(sd, ignore_errors=True)
     return ('no drop: none given up; an interrupt lost while sending and while reading, each without and with Shift held: one '
@@ -4872,44 +4972,92 @@ def pdma_iso(d):
     return iso
 
 
-def check_pdma(pd, cdr):
+def check_pdma(pd, cdr, mame=False):
     """HWProbe PDMA SIZE=256 WRITE (pd) and PDMA UNIT=3 SIZE=1024 (cdr): blind reads (long and word moves) equal to
-    the polled ones, the write compare, a READ past the end; returns pd's KB/s per kind"""
+    the polled ones, the write compare, a READ past the end; returns pd's KB/s per kind.
+    MAME's disc answers such a READ with $24 (SCSI-2 lists $21), its CD-ROM drive with good (docs/tests.md)"""
     rates = dict((m.group(1), int(m.group(2))) for m in re.finditer(r'^(Blind read, long moves|Blind read, word moves|Polled read|Blind write, long moves|Blind write, word moves): \d+ KB in \d+ commands, \d+ ms = (\d+) KB/s; longest command \d+ us; errors 0$', pd, re.M))
     check(len(rates) == 5 and pd.count('Bytes different from the polled read: 0 in 0 commands') == 2 and
           pd.count('0 bytes different in 0 commands (errors 0); ') == 2 and pd.count('0 bytes different in 0 commands (errors 0)\n') == 2,
           'Not matched: PDMA read and write compare (%s)' % [l for l in pd.splitlines() if 'Error' in l or 'different' in l][:4])
-    check(re.search(r'READ\(10\) of 16 blocks at block \d+ \(past the end\): io_Error 45, status 2, status \$02, sense key 5, ASC \$21', pd) and
+    check(re.search(r'READ\(10\) of 16 blocks at block \d+ \(past the end\): io_Error 45, status 2, status \$02, sense key 5, ASC \$%s' % ('24' if mame else '21'), pd) and
           pd.count('TEST UNIT READY after it: io_Error 0, status 0') == 2 and pd.count('by blind transfer after it: 0 bytes different') == 2,
           'Not matched: PDMA commands past the end (%s)' % [l for l in pd.splitlines() if 'past the end' in l or 'after it' in l])
     check(re.search(r'ID 3: .*type 5, \d+ blocks of 2048 bytes', cdr) and cdr.count('Bytes different from the polled read: 0 in 0 commands') == 2 and
           len(re.findall(r'^(Blind read, long moves|Blind read, word moves|Polled read): 1024 KB in \d+ commands, .*errors 0$', cdr, re.M)) == 3 and
-          'past the end): io_Error 45, status 2' in cdr and 'by blind transfer after it: 0 bytes different' in cdr,
+          (mame or 'past the end): io_Error 45, status 2' in cdr) and 'by blind transfer after it: 0 bytes different' in cdr,
           'Not matched: PDMA of the CD-ROM (%s)' % [l for l in cdr.splitlines() if 'ID 3' in l or 'rror' in l or 'different' in l][:4])
     return rates
 
 
-def t_hwprobe(args, d):
-    """bench/hwprobe on the Workbench volume: SYSTEM, CART, TEST, SCSI, DAFB, DISPLAY50, PDMA, EASC, COHERENCY, FPU and
-    NMI reports written to S:Probe, every blitter pattern matching its reference, the DAFB set's qemu values (docs/tests.md), the system running on (serial.device answers afterwards)"""
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
-                   ['MakeDir S:Probe', 'HWProbe SYSTEM', 'HWProbe CART', 'HWProbe TEST', 'HWProbe SCSI', 'HWProbe DAFB',
-                    'HWProbe PDMA SIZE=256 WRITE', 'HWProbe PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt',
-                    'HWProbe EASC', 'HWProbe COHERENCY', 'HWProbe FPU', 'Echo >SER: nmi window', 'HWProbe NMI SECS=6', 'Echo >SER: done'])
-    sargs = scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + cdrom(3, pdma_iso(d))
-    with Q.Qemu('hwprobe', d, sargs) as q:
-        check(q.wait_log(r'nmi window', 600, ch='A'), 'Not reached: HWProbe NMI (no "nmi window" on serial.device unit 0)')
-        time.sleep(2.5)
-        q.mon.cmd('nmi')        # inside window 1 (6 s): qemu holds the NMI 100 ms of its clock, the storm of entries delays the release
-        check(q.wait_log(r'done', 120, ch='A'), 'Not finished: HWProbe runs (no "done" on serial.device unit 0)')
-        no_bad(q)
+def probe_reports(hdf, d, names):
+    """{name: text} of HWProbe's reports in S:Probe of the volume, each copied into d"""
     reps = {}
-    for n in ('System', 'Extension', 'Test', 'SCSI', 'DAFB', 'PDMA', 'PDMA_CD', 'EASC', 'NMI', 'Coherency', 'FPU'):
+    for n in names:
         p = os.path.join(d, n + '.txt')
         if os.path.exists(p): os.remove(p)
         subprocess.run([XDF, hdf, 'read', 's/Probe/%s.txt' % n, p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         check(os.path.exists(p), 'Not written: S:Probe/%s.txt' % n)
         reps[n] = open(p, encoding='latin-1').read()
+    return reps
+
+
+def hwprobe_mame(reps):
+    """t_hwprobe's checks on MAME: what it does otherwise than qemu, and the document each difference stands beside, is in docs/tests.md"""
+    te, dafb, d50, ea, co, fp = (reps[n] for n in ('Test', 'DAFB', 'Display50', 'EASC', 'Coherency', 'FPU'))
+    check(te.count(' pass') == 10 and ' fail' not in te and not re.search(r'mismatched [1-9]|errors [1-9]', te) and te.count(': same') == 2,
+          'Not matched: TEST (%d of 10 patterns pass; %s)' % (te.count(' pass'), [l for l in te.splitlines() if re.search(r'mismatched [1-9]|errors [1-9]', l)][:3]))
+    # the loopback runs at the baud rate: 8N1, the first character's start included
+    baud = [(int(a), int(b)) for a, b in re.findall(r'^ *(\d+) baud \(TC .*measured (\d+) baud', te, re.M)]
+    check(len(baud) == 7 and all(0.8 * a <= b <= 1.02 * a for a, b in baud), 'Not matched: SCC loopback %s' % baud)
+    check('Tasks (' in reps['System'] and 'MMU translation' in reps['Extension'] and 'SCSI ID 0' in reps['SCSI'], 'Not complete: a report misses a section')
+    want = ['Mac ROM checksum: $F1ACAD13', 'the frame buffer base: yes', '(a field, specification figure 61): yes', 'cleared by a write to +$114',
+            'cleared by a write to +$10C', 'Block write: none', 'Put back: mask $0']
+    per = re.search(r'Frame period (\d+) us', dafb)
+    check(all(w in dafb for w in want) and 'access fault' not in dafb and per and abs(int(per.group(1)) - 15000) < 200,
+          'Not matched: DAFB (%s; frame %s us, 15000 is 66.67 Hz)' % ([w for w in want if w not in dafb], per and per.group(1)))
+    f, n, vh, us = (re.search(r, d50) for r in (r'Vertical registers as found: (.*)', r'Vertical registers now: (.*)', r'Set: VHLINE (\d+)', r'Frame period as found: (\d+) us'))
+    check(f and n and f.group(1) == n.group(1) and vh and us and abs(int(vh.group(1)) - 1050 * 20000 / int(us.group(1))) <= 3,
+          'Not matched: DISPLAY50 (%s)' % d50.strip().splitlines()[-1:])
+    rates = check_pdma(reps['PDMA'], reps['PDMA_CD'], mame=True)
+    # the rate is 44100 Hz x the increment / 65536 (EASC specification, sample rate time increment), at most a FIFO's 256 bytes off
+    step = [(int(a, 16), int(b)) for a, b in re.findall(r'\$([0-9A-F]{4})\b[^\n]*\n(?:(?!  FIFO B refilled)[^\n]*\n){0,3}?  FIFO B refilled \d+ times by 256 bytes: (\d+) bytes a second', ea)]
+    check('version $B0' in ea and len(step) >= 8 and all(abs(b - 44100 * a / 65536) < 0.02 * b + 60 for a, b in step), 'Not matched: EASC rates %s' % step)
+    check(ea.count('Read back $') == 6 and ea.count(': equal') == 6 and re.search(r'^Put back: .*: as found$', ea, re.M) and 'access fault' not in ea,
+          'Not matched: EASC pan or put back (%s)' % ea.strip().splitlines()[-1:])
+    check(co.count(': d0 = 1 (') == 4 and co.count(': d0 = 2 (') == 6 and co.count('the new one in 999 of 999 passes') == 8 and 'Not run' not in co,
+          'Not matched: COHERENCY')
+    nt = re.findall(r'^\S+ +not trapped: \$[0-9A-F]{16}, expected \$[0-9A-F]{16}: (equal|within 4 ulp)$', fp, re.M)
+    check(len(nt) == 12 and 'FPU registers kept: yes' in fp and 'Put back: slot 11' in fp, 'Not matched: FPU (%d of 12)' % len(nt))
+    return ('10 blitter patterns, 12 reports; SCC loopback %d-%d baud; DAFB frame %s us, DISPLAY50 VHLINE %s, put back; PDMA KB/s blind %d/%d polled %d, '
+            'write %d/%d, equal; EASC %d-%d bytes/s by the increment; COHERENCY as written, FPU 0 of 12 trapped') % (
+        baud[0][1], baud[-1][1], per.group(1), vh.group(1), rates['Blind read, long moves'], rates['Blind read, word moves'], rates['Polled read'],
+        rates['Blind write, long moves'], rates['Blind write, word moves'], min(b for _, b in step), max(b for _, b in step))
+
+
+def t_hwprobe(args, d):
+    """bench/hwprobe on the Workbench volume: SYSTEM, CART, TEST, SCSI, DAFB, DISPLAY50, PDMA, EASC, COHERENCY, FPU and
+    NMI reports written to S:Probe, every blitter pattern matching its reference, the DAFB set's qemu values (docs/tests.md), the system running on (serial.device answers afterwards)"""
+    mame = args.bed == 'mame'
+    # on MAME what the reports print goes nowhere: its CPU takes 0.15-0.5 s to scroll the Shell's window by a line. On qemu the window
+    # brings the Workbench's RTG screen to the front, which a part of the DAFB set needs
+    sets = ['SYSTEM', 'CART', 'TEST', 'SCSI', 'DAFB', 'PDMA SIZE=256 WRITE', 'PDMA UNIT=3 SIZE=1024 TO=S:Probe/PDMA_CD.txt', 'EASC', 'COHERENCY', 'FPU']
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'hwp', 'HWProbe'), 'c/HWProbe')],
+                   ['MakeDir S:Probe'] + ['HWProbe %s' % ('>NIL: ' if mame else '') + x for x in sets] +
+                   (['HWProbe >NIL: DISPLAY50 SECS=2'] if mame else ['Echo >SER: nmi window', 'HWProbe NMI SECS=6']) + ['Echo >SER: done'])
+    img = None
+    if mame:                    # Automatic takes Maximum there, which this CPU does not keep up with (docs/tests.md)
+        img = boot_copy(d)
+        settings_block(img, {**CFG_AUTO, 48: AUTO_ALL & ~0x200, 49: 1}, CFG_VERSION)
+    with machine(args, 'hwprobe', d, hdf, img=img, snapshot=False, cd=pdma_iso(d)) as q:
+        if not mame:            # MAME's Quadra 800 has no NMI input
+            check(q.wait_log(r'nmi window', 600, ch='A'), 'Not reached: HWProbe NMI (no "nmi window" on serial.device unit 0)')
+            time.sleep(2.5)
+            q.mon.cmd('nmi')    # inside window 1 (6 s): qemu holds the NMI 100 ms of its clock, the storm of entries delays the release
+        check(q.wait_log(r'done', 600 if mame else 120, ch='A'), 'Not finished: HWProbe runs (no "done" on serial.device unit 0)')
+        no_bad(q)
+    reps = probe_reports(hdf, d, ['System', 'Extension', 'Test', 'SCSI', 'DAFB', 'PDMA', 'PDMA_CD', 'EASC', 'Coherency', 'FPU'] + (['Display50'] if mame else ['NMI']))
+    if mame: return hwprobe_mame(reps)
     dafb = reps['DAFB']
     want = ['Mac ROM checksum: $F1ACAD13', 'the frame buffer base: yes', '(a field, specification figure 61): yes',
             'Bit 2 (cursor line): asserted', 'cleared by a write to +$10C', 'Block write: none', 'read back $41424344',
@@ -4925,13 +5073,7 @@ def t_hwprobe(args, d):
     with Q.Qemu('hwprobe-icount', sub, scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else [])) as q:
         check(q.wait_log(r'done', 600, ch='A'), 'Not finished: HWProbe DAFB with -icount (no "done" on serial.device unit 0)')
         no_bad(q)
-    timed = {}
-    for n in ('DAFB', 'Display50'):
-        p = os.path.join(sub, n + '.txt')
-        if os.path.exists(p): os.remove(p)
-        subprocess.run([XDF, hdf, 'read', 's/Probe/%s.txt' % n, p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        check(os.path.exists(p), 'Not written: S:Probe/%s.txt with -icount' % n)
-        timed[n] = open(p, encoding='latin-1').read()
+    timed = probe_reports(hdf, sub, ('DAFB', 'Display50'))
     d50 = timed['Display50']
     per = re.search(r'Frame period (\d+) us \(([0-9.]+) Hz, bit 2\)', timed['DAFB'])
     check(per and abs(int(per.group(1)) - 16626) < 300, 'Not matched: frame period %s (qemu macfb 16626 us)' % (per.group(0) if per else 'none'))
@@ -5013,22 +5155,20 @@ def t_pdmafault(args, d):
     sargs = (scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) +
              ['-device', 'scsi-cd,scsi-id=3,drive=cd3', '-drive', 'if=none,id=cd3,media=cdrom,readonly=on'] +
              ['-global', 'sysbus-esp.pdma-stall=%d' % PDMA_STALL])
-    with Q.Qemu('pdmafault', d, sargs) as q:
+    mame = args.bed == 'mame'
+    with machine(args, 'pdmafault', d, hdf, snapshot=False, cd=iso) if mame else Q.Qemu('pdmafault', d, sargs) as q:
         check(q.wait_log(r'\[s2\]', 90), 'Not reached: stage 2')
-        q.mon.cmd('change cd3 %s' % iso)
+        if not mame: q.mon.cmd('change cd3 %s' % iso)
         check(q.wait_log(r'pdmafault done', 600, ch='A'), 'Not finished: HWProbe PDMA (no "pdmafault done" on serial.device unit 0; the sets print there)')
         no_bad(q)
         log = q.log()
     check('polled from now on' not in log, 'Not kept: blind transfers (%s)' % [l for l in log.splitlines() if 'polled from now on' in l][:2])
-    reps = {}
-    for n in ('PDMA', 'PDMA_CD'):
-        p = os.path.join(d, n + '.txt')
-        if os.path.exists(p): os.remove(p)
-        subprocess.run([XDF, hdf, 'read', 's/Probe/%s.txt' % n, p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        check(os.path.exists(p), 'Not written: S:Probe/%s.txt' % n)
-        reps[n] = open(p, encoding='latin-1').read()
-    check_pdma(reps['PDMA'], reps['PDMA_CD'])
+    reps = probe_reports(hdf, d, ('PDMA', 'PDMA_CD'))
+    check_pdma(reps['PDMA'], reps['PDMA_CD'], mame)
     tea = [re.search(r'resumed by the fix-up table \(cart.S fix_tab\): (\d+)', reps[n]) for n in ('PDMA', 'PDMA_CD')]
+    if mame:                    # its 53C96 holds the CPU's access until the FIFO can serve it (docs/tests.md): no bus error to resume
+        check(all(t and int(t.group(1)) == 0 for t in tea), 'Not expected: a bus error in a pseudo-DMA loop (%s)' % [t.group(0) if t else None for t in tea])
+        return 'no bus error, every compare clean, blind transfers kept'
     check(all(t and int(t.group(1)) > 0 for t in tea), 'Not counted: bus errors resumed (%s)' % [t.group(0) if t else None for t in tea])
     return 'bus errors resumed: disk set %s, CD-ROM set %s; every compare clean, blind transfers kept' % (tea[0].group(1), tea[1].group(1))
 
@@ -9800,6 +9940,10 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
 
 
 
+# the tests of --bed mame: the chips' own programmer's view, which MAME emulates apart from qemu
+MAME_TESTS = [('bed', 'rom', t_bed)] + [t for t in TESTS if t[0] in ('beam', 'eclock', 'sound', 'paula', 'adblost', 'pdmafault', 'hwprobe')]
+
+
 def main():
     ap = argparse.ArgumentParser(description='Builds and runs the qemu test suite.')
     ap.add_argument('--hdf', default=os.environ.get('TEST_HDF'))
@@ -9808,6 +9952,7 @@ def main():
     ap.add_argument('--kept', default=os.environ.get('TEST_KEPT'), help='volume image of a system whose SetPatch puts an exec.library into RAM (test keptexec; copied, never modified)')
     ap.add_argument('-j', type=int, default=3)
     ap.add_argument('--only')
+    ap.add_argument('--bed', choices=('qemu', 'mame'), default='qemu', help='the emulator (docs/tests.md "MAME\'s Quadra 800"); mame runs the tests of MAME_TESTS')
     ap.add_argument('--list', action='store_true')
     ap.add_argument('--no-build', action='store_true')
     ap.add_argument('--keep', action='store_true')
@@ -9823,16 +9968,21 @@ def main():
     if args.chip:
         global CHIP
         CHIP = Q.CHIP = args.chip
+    listed = TESTS
+    if args.bed == 'mame':
+        global TOUT
+        listed, TOUT = MAME_TESTS, os.path.join(OUT, 'tests-mame')
+        if args.update_refs or args.chip: print('Not started: --update-refs and --chip are for qemu'); return 2
     if args.list:
-        for n, p, _ in TESTS: print('%-10s %s' % (n, p))
+        for n, p, _ in listed: print('%-10s %s' % (n, p))
         return 0
     if not args.hdf or not os.path.exists(args.hdf):
         print('Not started: no Workbench volume image (--hdf or TEST_HDF)'); return 2
-    tests = [t for t in TESTS if not args.only or t[0] in args.only.split(',')]
+    tests = [t for t in listed if not args.only or t[0] in args.only.split(',')]
     # macOS: no idle sleep and no system sleep while the suite runs (docs/tests.md "Test suite": Host)
     if sys.platform == 'darwin' and shutil.which('caffeinate'):
         subprocess.Popen(['caffeinate', '-i', '-s', '-w', str(os.getpid())], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    pinned = PIN.check_all(args.hdf, XDF, Q.QEMU, Q.AOS_QEMU, Q.MAC_ROM)
+    pinned = PIN.check_all(args.hdf, XDF, Q.QEMU, Q.AOS_QEMU, Q.MAC_ROM, bed=args.bed)
     pin_lines = ['pin %-4s %s%s' % ('BAD' if bad else 'ok', what, ': ' + '; '.join(bad) if bad else '') for what, bad in pinned]
     print('\n'.join(pin_lines), flush=True)
     os.makedirs(TOUT, exist_ok=True)

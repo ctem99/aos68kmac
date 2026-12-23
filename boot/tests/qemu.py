@@ -69,6 +69,7 @@ SPLIT = re.compile(r'(?<=[^\n])(?:\[(?:vecs|hb)\] [^\n]*\n)+')
 class Qemu:
     """One qemu run. args: machine-specific arguments (disks, -kernel, ...). out: directory for
     A.log, B.log, cmdline.txt, screenshots. Use as a context manager: the process is always stopped."""
+    HOLD = 0.04        # seconds a key is held, and let go before the next, in a typed line
     whole = False      # True: log() puts a program's line together again that lines of the cartridge, written from an interrupt, split
 
     def __init__(self, name, out, args, mem=None, bios=True, extra_serial=None, audio_wav=None, console='B'):
@@ -146,6 +147,10 @@ class Qemu:
             if m or time.time() > end or not self.alive(): return m
             time.sleep(0.3)
 
+    def sleep(self, s):
+        """s seconds on: the host's here, the machine's on the other bed (tests/mame.py)"""
+        time.sleep(s)
+
     # ---- input
     def sendkey(self, k, hold_ms=None):
         self.mon.cmd('sendkey %s%s' % (k, '' if hold_ms is None else ' %d' % hold_ms))
@@ -168,14 +173,14 @@ class Qemu:
             sx = max(-40, min(40, int(dx * 0.6) or (1 if dx > 0 else -1 if dx < 0 else 0)))
             sy = max(-40, min(40, int(dy * 0.6) or (1 if dy > 0 else -1 if dy < 0 else 0)))
             self.mouse_move(sx if abs(dx) > tol else 0, sy if abs(dy) > tol else 0)
-            time.sleep(0.25)
+            self.sleep(0.25)
             p = self.pointer(path)
         return p
 
     def click(self, x, y, path):
         p = self.move_to(x, y, path)
         if p is None or abs(p[0] - x) > 4 or abs(p[1] - y) > 4: return False
-        self.mouse_button(1); time.sleep(0.25); self.mouse_button(0); time.sleep(0.5)
+        self.mouse_button(1); self.sleep(0.25); self.mouse_button(0); self.sleep(0.5)
         return True
 
     # ---- screen

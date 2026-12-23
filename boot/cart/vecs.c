@@ -188,8 +188,10 @@ static void asc_quiet(void)              /* nothing may interrupt later; pending
 /* A transmitter that never reports "Tx buffer empty" (no clock, absent chip) must not stall the
  * caller, which is often the IPL 6 tick: after 4 timeouts in a row that channel is dropped. */
 static __attribute__((unused)) u8 scc_dead[2], scc_to[2];
-/* Console output from the VIA tick (heartbeat) waits ~1 ms a character at 9600 baud with the tick
- * held off: meanwhile it keeps draining the serial.device receivers (3-byte FIFOs). */
+/* Console output from the VIA tick waits ~1 ms a character at 9600 baud with the tick
+ * held off: meanwhile it keeps draining the serial.device receivers (3-byte FIFOs). The heartbeat does not wait:
+ * its 400 characters took 0.4 s, in which timer 2 (16 bits, 83.7 ms) went round, and every clock here lost that time
+ * once in 5 s (seen on MAME, whose serial port takes its time as a Mac's does; qemu's takes none). */
 static volatile u8 in_tick;
 extern void macser_rx(void) __attribute__((weak));
 #ifndef RELEASE
@@ -214,19 +216,38 @@ static void blog_put(char c)
 	if (c == '\r') return;
 	blog_buf[blog_pos++ & (BLOG_SIZE - 1)] = (u8)c;
 }
-static void putc_(char c)
+/* both ports set up (real Mac): console on the printer port (B); the modem port (A) belongs to
+ * serial.device (cart/devices/serial.c). Otherwise (qemu -kernel bench) channel A. HWINFO[48]
+ * bits 0-1 = 1 (boot selector; layout in serial.c): console off, the SCC is left alone and both
+ * ports belong to serial.device. */
+static __attribute__((noinline, optimize("Os"))) void putc2(char c)
+{
+	u32 p = dual_scc ? scc : scc + 2;
+	putc1(p, p + 4, c);
+}
+/* The heartbeat's text goes into the RAM log alone and from there to the console, a character a tick when the port takes one.
+ * Text of anyone else meanwhile sends what is left first, so the order stays. */
+static u8 con_late;
+static volatile u32 con_pos, con_end;           /* RAM log positions: the next character to send, the end */
+static __attribute__((noinline, optimize("Os"))) void con_send(u32 e)          /* up to position e */
+{
+	u32 p = con_pos;
+	con_pos = e;                             /* first: a tick in the loop then has nothing left to send */
+	for (; p != e; p++) {
+		char c = (char)blog_buf[p & (BLOG_SIZE - 1)];
+		if (c == '\n') putc2('\r');
+		putc2(c);
+	}
+}
+static __attribute__((noinline, optimize("Os"))) void putc_(char c)
 {
 	blog_put(c);
-	if (!scc || cons_off) return;
-	/* both ports set up (real Mac): console on the printer port (B); the modem port (A) belongs to
-	 * serial.device (cart/devices/serial.c). Otherwise (qemu -kernel bench) channel A. HWINFO[48]
-	 * bits 0-1 = 1 (boot selector; layout in serial.c): console off, the SCC is left alone and both
-	 * ports belong to serial.device. */
-	if (dual_scc) putc1(scc, scc + 4, c);
-	else putc1(scc + 2, scc + 6, c);
+	if (!scc || cons_off || con_late) return;
+	if (con_pos != con_end) con_send(con_end);
+	putc2(c);
 }
-void puts_(const char *s) { while (*s) { if (*s == '\n') putc_('\r'); putc_(*s++); } }
-void hex(u32 v, int n) { static const char h[] = "0123456789abcdef"; while (n--) putc_(h[(v >> (4 * n)) & 15]); }
+__attribute__((noinline)) void puts_(const char *s) { while (*s) { if (*s == '\n') putc_('\r'); putc_(*s++); } }
+__attribute__((noinline)) void hex(u32 v, int n) { static const char h[] = "0123456789abcdef"; while (n--) putc_(h[(v >> (4 * n)) & 15]); }
 /* f, its characters 1-8 each replaced by the next argument in that many hexadecimal digits */
 static __attribute__((noinline, optimize("Os"))) void logf_(const char *f, ...)
 {
@@ -1180,7 +1201,14 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	}
 	{
 		static u32 hb_frame;
-		if (frames_c - hb_frame >= 250) { hb_frame = frames_c; heartbeat(pc, (u32)ipl); }   /* every 5 s (50 Hz) */
+		u32 due = 250;                                       /* every 5 s (50 Hz) */
+#ifndef RELEASE
+		if (blog_buf[(blog_pos - 1) & (BLOG_SIZE - 1)] != '\n') due = 300;   /* a line that someone is writing is waited for, up to 1 s */
+#endif
+		if (frames_c - hb_frame >= due) { hb_frame = frames_c; heartbeat(pc, (u32)ipl); }
+#ifndef RELEASE
+		if (con_pos != con_end && (*(volatile u8 *)(dual_scc ? scc : scc + 2) & 4)) con_send(con_pos + 1);
+#endif
 	}
 	if (!(ticks_c & 255)) {
 		crash_tick();                    /* crash.c: a crash report waiting for the SCSI bus (every 256th tick) */
@@ -2245,6 +2273,10 @@ static COLD __attribute__((noinline)) void heartbeat(u32 pc, u32 ipl)
 {
 	volatile u8 *v = (volatile u8 *)0x50F00000;
 	u32 eb = *(volatile u32 *)4, i;
+#ifndef RELEASE
+	if (con_pos == con_end) con_pos = blog_pos;      /* else the one before still goes out */
+	con_late = 1;
+#endif
 	logf_("[hb] t \010 frame \006 pc \010 ipl \001",
 	      ticks_c, frames_c, pc, ipl);
 	if (eb && ram_addr(eb)) {
@@ -2269,6 +2301,10 @@ static COLD __attribute__((noinline)) void heartbeat(u32 pc, u32 ipl)
 	logf_(" adb \006/\004 st \002\001 keys \004 mouse \004 btn \003 kd \003 ma \002 mb \002 pra \002 ddra \002 pot \004 via ier \002 ifr \002 acr \002 b \002 ie \004 ir \004 rnd \010/\006/\004/\004",
 	      adb_sr_c, adb_replies_c, adb_last_status, adb_last_state, adb_keys_c, adb_mouse_c, adb_btn_c, keys_delivered, mask_a, mask_b, CIAA(0), CIAA(2), CR(0x016), v[0x1C00], v[0x1A00], v[0x1600], v[0], intena, intreq, rnd_clk, rnd_rows, rnd_full, rnd_max);
 	puts_("\n");
+#ifndef RELEASE
+	con_late = 0;
+	con_end = scc && !cons_off ? blog_pos : con_pos;
+#endif
 }
 
 /* The CPU's vector table becomes vbr_tab (vbr.c) with the cartridge's slots; the Amiga table at 0
