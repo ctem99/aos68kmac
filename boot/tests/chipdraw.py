@@ -225,8 +225,12 @@ class Frame:
                 f = bytes(max(0, x0 + sh[k])) + c[max(0, -x0 - sh[k]):]
                 field.append((f + bytes(W))[:W])
             lo, hx = max(0, hs), min(W, he)
-            self.at[-1] = self.column(hs, he, x0, 8 * nbyte * px, hires, aga and c0 & 1 and c3 & 0x22 == 2)
+            border = aga and c0 & 1 and c3 & 0x22 == 2      # BRDSPRT: sprites show in the border, too (AA, BPLCON3)
+            self.at[-1] = self.column(hs, he, x0, 8 * nbyte * px, hires, border)
             one, two = field[0][lo:hx], field[1][lo:hx]
+            if border:
+                a, b = min(lo, 0x102), max(hx, 0x102 + 640)
+                one, two = (bytes(lo - a) + f + bytes(b - hx) for f in (one, two)); lo, hx = a, b
             ebit = bytes([0]) + bytes([1]) * 255
             if dual:
                 n1 = bytes((v & 1) | (v >> 1 & 2) | (v >> 2 & 4) | (v >> 3 & 8) for v in range(256))

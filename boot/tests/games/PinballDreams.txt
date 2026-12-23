@@ -5,8 +5,8 @@ slave PinballDreams/PinballDreams.Slave
 joystick on
 ---
 # the Slave makes the table's keys of a CD32 pad: left and blue the flippers, down the spring, fire a player more
-until 30 colours 3
-mark logo 3
+until 30 colours 2
+mark logo 2
 until 60 log bplcon0 6200 diw 2c81/2cd1                 # Digital Illusions, then the title's picture
 wait 9
 mark title 24
