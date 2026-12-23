@@ -400,11 +400,22 @@ takeover (`savevm`, out/tests/games-start/<name>, 4 to 16 s to make) and every r
 makes a new one, which is not the same machine to the bit. result.txt gives each mark eight digits, a hash of the registers and
 of the 2 MB of chip memory; `--times N` runs each script N times and fails when a mark's digits differ between them.
 
+A program that has too little time at this speed (Agony stays on a red screen, its interrupts take all of the processor; the scenes of
+Aladdin, ThemePark and PinballDreams come too late or not at all) gets a faster processor by the line `speed 62` or `speed 125`, in
+million instructions a second; the default is 31. The run then takes the host longer: more instructions for the same seconds.
+
 Measured on Turrican2, ShadowOfTheBeast, CannonFodder, MonkeyIsland and SuperStardust (2026-12-23, ten processors, other work on the
 host at loads of 25 to 60): 70 runs, one, five, ten and fifteen at once, gave the same digits at every mark. One run took 64 to
 80 s before, start included; now 8 to 24 s at a load of 17 to 25. The 25 runs of five each took 180 s five at once and 104 s
 ten at once, 15 runs fifteen at once 65 s. With `sleep` left on, five at once took
 40 to 52 s each instead of 20 to 28 s in one pass and 27 to 37 s instead of 25 to 35 s in another: never faster.
+The mark `quit` is left out of the comparison: after the program the system writes to its disk, whose answers follow the host.
+
+The whole set of 45 scripts, eight at once, took 12 minutes at a load of 26 to 43; 30 passed. Of the 15 others 11 differ from the drawn
+picture only, in 1 to 104 rows of 480 (PinballIllusions 418: it changes its copper list while it is shown), and four stop at
+a step: AlienBreed3D2, ChaosEngine, SlamTilt and WormsCD32; the last two passed in other runs.
+SuperStardust's intro crashes from some starts (the program at $2000, the copper pointer $C0FFCFE0): the machine stands in exceptions
+without a tick, once before any input. A saved start that has it has it each time; one newly made may not.
 
 Results, the same for every program, in out/tests/games/<name>/: result.txt with a line for each mark (start, the script's
 marks, the figures, sound, quit; "ok" or "BAD", the guest's seconds since the takeover, the machine's digits) and "PASS" or "FAIL" with the reason last; a PNG

@@ -701,7 +701,8 @@ class Run:
         last = '%-22s %s  %s' % (self.name, 'FAIL' if self.bad else 'PASS', self.bad if self.bad else ', '.join(done))
         with open(os.path.join(self.d, 'result.txt'), 'w') as f: f.write('\n'.join([self.head['title']] + self.lines + [last]) + '\n')
         print(last + ('  (%.0f s of the guest in %.0f s, start %.0f s)' % (self.took[2], self.took[1], self.took[0]) if hasattr(self, 'took') else ''), flush=True)
-        return not self.bad, [l for l in self.lines if l[7:9] in ('ok', 'BA')], self.bad or ''
+        # quit is left out: after the program the system writes to its disk again, whose answers follow the host
+        return not self.bad, [l for l in self.lines if l[7:9] in ('ok', 'BA') and not l.startswith('quit')], self.bad or ''
 
 
 STEPS = [m[3:] for m in dir(Run) if m.startswith('do_')]
