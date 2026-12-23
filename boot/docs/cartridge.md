@@ -519,7 +519,11 @@ table", at address 0 as on a 68000.
 - The BLIT interrupt (cart/vecs.c irq_due, BLIT_LAG): a blit is done inside the write of BLTSIZE, its interrupt comes a
   display line of the program's own running time later, as on an Amiga the instructions after BLTSIZE run before the blit
   ends. Banshee sets the count its level 3 handler goes by in the instruction after BLTSIZE and waited for ever. Until
-  then INTREQR shows no BLIT (chip.c ir_show). Tests traps, copdma.
+  then INTREQR shows no BLIT (chip.c ir_show). A read of DMACONR in that time ends it: the read shows BBUSY, BLIT is
+  shown and its interrupt taken right after the instruction (chip.c acc_fault_c, trace_c), as on an Amiga BBUSY falls and
+  BLIT comes together. SuperStardust's intro waits for BBUSY and sets up its next blit; BLIT came amid that, its handler's
+  own blit left its control words behind, and the program's BLTSIZH filled downwards over the copper list and the
+  vectors. Tests traps, copdma.
 - The CIAs' ICR shows every flag, bit 7 and the interrupt line only one the mask enables (vecs.c icr_out): XTreme Racing
   ends its music by taking timer A out of CIA-B's mask while the timer runs on. Test traps.
 - Vectors no 68040 takes on a Mac (16-23, 64-255) and the FPU's (48-63) are zero in a program's page 0 once WHDLoad has
