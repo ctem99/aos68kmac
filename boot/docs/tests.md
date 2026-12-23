@@ -403,7 +403,8 @@ of the 2 MB of chip memory; `--times N` runs each script N times and fails when 
 Measured on Turrican2, ShadowOfTheBeast, CannonFodder, MonkeyIsland and SuperStardust (2026-12-23, ten processors, other work on the
 host at loads of 25 to 60): 70 runs, one, five, ten and fifteen at once, gave the same digits at every mark. One run took 64 to
 80 s before, start included; now 8 to 24 s at a load of 17 to 25. The 25 runs of five each took 180 s five at once and 104 s
-ten at once, 15 runs fifteen at once 65 s. With `sleep` left on, five at once took 40 to 52 s each instead of 20 to 28 s.
+ten at once, 15 runs fifteen at once 65 s. With `sleep` left on, five at once took
+40 to 52 s each instead of 20 to 28 s in one pass and 27 to 37 s instead of 25 to 35 s in another: never faster.
 
 Results, the same for every program, in out/tests/games/<name>/: result.txt with a line for each mark (start, the script's
 marks, the figures, sound, quit; "ok" or "BAD", the guest's seconds since the takeover, the machine's digits) and "PASS" or "FAIL" with the reason last; a PNG
@@ -417,9 +418,12 @@ The picture is checked by tests/chipdraw.py: from the registers, the palette and
 renderer is about to use (a breakpoint at vecs_render) the host runs the copper list and draws every line, planes, HAM, dual
 playfield, AGA palettes and sprites, colours and registers changed within a line; the Mac's screen after that render must be the
 same, row by row. It is written from the hardware's rules, not from the cartridge's code, so a fault of the renderer does not repeat in it.
+What the cartridge shows otherwise by design is followed: where a window stands on the screen, a finer scroll in whole pixels, and
+on an 8-bit screen the fixed table of 256 colours for HAM and for frames with more colours (there a colour is compared by 3 bits of
+red and green and 2 of blue only). Rows that the program changes while they are drawn differ, as do colour moves more than 12 colour clocks late.
 It does not say whether the program set the chips up rightly. Sprites finer than the planes' pixels are also drawn at the planes'
-resolution, as the cartridge does (sprite.c); such rows are counted apart. Interlace, super-hires and a screen that is not 640
-wide are not drawn and named in the mark's line. `other N` in a script allows N rows that differ, with the reason.
+resolution, as the cartridge does (sprite.c); such rows are counted apart. Interlace, super-hires, a screen that is not 640
+wide and the screen of the graphics board are not drawn and named in the mark's line. `other N` in a script allows N rows that differ, with the reason.
 `python3 -I tests/chipdraw.py <mark>.chips <out.png>` draws a kept mark again.
 
 A run that fails keeps, at its first fault, in failed/: failed.txt (the program's interrupted address with its function, from the

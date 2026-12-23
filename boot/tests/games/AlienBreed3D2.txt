@@ -12,7 +12,7 @@ mark credits
 joy fire 300
 wait 4
 until 30 colours 30
-mark menu 30
+mark menu 20                                           # the fire has 26 to 31 colours
 joy fire 300                                           # Play Game
 wait 8
 mark story 1

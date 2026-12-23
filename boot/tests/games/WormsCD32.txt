@@ -4,38 +4,38 @@ package W/Worms_v1.0_CD32_2MB.lha
 slave WormsCD322MB/WormsCD322MB.Slave
 kickstart kick34005.A500
 ---
-wait 16
-wait 6
+wait 25
+wait 10
 until 40 colours 50                                    # the picture, "THE PROTECTION BIT"
-wait 3
+wait 6
 mark title 40
 key ret 200                                            # any answer goes on; no joystick layer here, it takes the space bar as fire
-wait 6
+wait 10
 mouse 0 10                                             # the pointer from the screen's middle down onto ENGLISH!
-wait 1
-button left 300
-wait 14
-mouse 0 -14                                            # GAME START
-wait 1
-button left 300
-wait 8
-mouse 0 24 3                                           # TRAINING
-wait 1
-button left 300
-wait 12
-mouse 0 -15 3                                          # the team 1UP
-wait 1
-button left 300
 wait 2
-mouse 0 43 2                                           # OK
-wait 1
 button left 300
-wait 28
+wait 22
+mouse 0 -14                                            # GAME START
+wait 2
+button left 300
+wait 13
+mouse 0 24 3                                           # TRAINING
+wait 2
+button left 300
+wait 19
+mouse 0 -15 3                                          # the team 1UP
+wait 2
+button left 300
+wait 4
+mouse 0 43 2                                           # OK
+wait 2
+button left 300
+wait 43
 key spc 200                                            # ends "GET 'EM"
-wait 6
+wait 10
 mark play 16
 key right 1500                                         # the worm walks
-wait 1
+wait 2
 moved walked 0.2
 key spc 1200                                           # the bazooka: the level has no sound but its effects, heard at once
 measure play 20

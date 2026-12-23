@@ -5,15 +5,15 @@ slave BansheeAGA/BansheeAGA.slave
 kickstart kick40068.A1200
 quit kp_multiply
 ---
-wait 5
+wait 8
 mark title 60
 joy fire 300
-wait 8
+wait 13
 until 40 colours 10
-wait 6
+wait 10
 mark story 10                                          # the planet, then the text over it
 until 90 diw 2cc1/2cc1 : joy fire 300                  # the story and the menu's Start Game
-wait 5
+wait 8
 mark play 16                                           # the score panel: sprites in the left border
 until 40 change 3 : joy fire 300                       # GET READY stands until fire
 joy up 800

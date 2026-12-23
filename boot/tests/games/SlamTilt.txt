@@ -7,25 +7,25 @@ quit kp_multiply
 ---
 until 20 colours 4
 mark intro                                             # the torn page: its display is set up below the picture before
-wait 9
+wait 14
 until 60 colours 20                                    # Liquid Dezign
 key spc
-wait 5
+wait 8
 until 20 colours 20
 mark credits 16
 key ret
-wait 6
+wait 10
 mark menu 16
 key ret                                                # SELECT TABLE
-wait 8
+wait 13
 mark tables 16
 key ret                                                # MEAN MACHINES
-wait 9
+wait 14
 mark table 16
 key f1                                                 # one player
-wait 7
+wait 12
 key ret 1500                                           # the plunger
-wait 1
+wait 2
 mark play 16
 key alt 150                                            # the flippers, the ball on its way
 key meta_r 150

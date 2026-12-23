@@ -11,7 +11,7 @@ wait 2
 joy fire 500
 until 60 change 60
 wait 14
-mark play 16
+mark play 12
 joy right 2500
 moved flown 1
 repeat 6 joy fire 300

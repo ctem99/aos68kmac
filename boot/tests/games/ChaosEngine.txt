@@ -13,7 +13,8 @@ mark players 16
 joy fire 400
 wait 3
 joy fire 400
-wait 4
+until 90 colours 60                                    # after "LOADING"
+wait 1
 mark hire 60
 joy fire 400                                           # the brigand, then the mercenary for the computer
 wait 3
