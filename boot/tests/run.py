@@ -114,9 +114,14 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
   cdchange   bench: cd.device's CD_EJECT on a BlueSCSI's folder of CD images (bench/cdtest CHANGE): the next image in the
              card's order, its TOC, data and volume, the interrupt of CD_ADDCHANGEINT, names over 32 characters with
              .cue files, an eject by the drive between, images of one size, a drive without the Toolbox
+  saga       rom: the chip set SAGA (saga/saga.c): bench/sagatest's chunky planes on screens of 8 and 24 bits against
+             computed pictures, a save state, the record Chip Set=SAGA, nothing of it with the chip set AGA
   akiko      rom: the chip set CD32 (cd32/akiko.c) with an ISO 9660 disc: bench/akitest under AmigaOS and with it off:
              registers, chunky to planar against a reference, NVRAM over a restart, rings, 40 sectors, INT2; a save
              state; absent with AGA but for a program with the record Chip Set=CD32
+  cdda       rom: a disc's audio tracks (cd32/cdda.h) mixed into the Mac's sound beside Paula's tone, through cd.device
+             (bench/cdtest PLAY) and Akiko (bench/akitest PLAY), in the WAV: pitch, level, position, pause, end; the
+             drive's own play (setting CD Audio); a save state and an eject during a play
   netlog     bench: the network console through a DaynaPORT (scsi-daynaport, -netdev dgram) to boot/netlog.py
              while bench/fstest LINES reads a CD in 64 KB pieces with a line after each: the text received
              equals the console, no frame missing, nothing lost, the bus found held during the reads, the
@@ -288,7 +293,7 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              tests/ref/whdload_* (title bar included), Return starts the game (takeover, chip set display); Turrican 2
              runs into play by fire on the joystick layer; F10 back to the Workbench
 """
-import argparse, collections, hashlib, importlib.util, json, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import argparse, collections, hashlib, importlib.util, json, math, random, re, select, signal, unicodedata, zlib, gzip, os, platform, shutil, socket, statistics, struct, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -699,7 +704,7 @@ def t_menu(args, d):
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
         time.sleep(1)
         check(q.click(388, 140, shot), 'Not clicked: Picasso96 Disabled')
-        check(q.click(38, 188, shot), 'Not clicked: Chip Set CD32')
+        check(q.click(38, 165, shot), 'Not clicked: Chip Set CD32')
         check(q.wait_log(r'\[bootmenu\] CD32 NVRAM: kept in its file\n', 10), 'Not found: the file CD32 NVRAM of the boot disk')
         # Display Updates (a cycle gadget): Automatic (Every Frame) -> Every Frame -> Every Second Frame
         check(q.click(195, 244, shot), 'Not clicked: Display Updates')
@@ -747,7 +752,7 @@ def t_menu(args, d):
         q.mouse_button(0); time.sleep(2)
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options... (no NVRAM file)')
         time.sleep(1)
-        check(q.click(38, 188, shot), 'Not clicked: Chip Set CD32 (no NVRAM file)')
+        check(q.click(38, 165, shot), 'Not clicked: Chip Set CD32 (no NVRAM file)')
         check(q.wait_log(r'\[bootmenu\] CD32 NVRAM: no file on the boot disk\n', 10), 'Not said: no file CD32 NVRAM on the boot disk')
         time.sleep(1)
         q.screendump(os.path.join(d, 'nonvram.ppm'))
@@ -830,7 +835,7 @@ def t_kickfile(args, d):
         o = lambda *n: os.path.join(OUT, *n)
         sh(PY + [os.path.join(BOOT, 'mkimage.py'), o('macdrv.bin'), o('stage1.bin'), o('stage2.bin'), o('cart.bin'), rp, alloc, img,
                  '--menu', o('bootmenu.mod'), '--drives', o('drives.mod'), '--folder', o('folderfs', 'FolderFileSystem'),
-                 '--macfs', o('macfs', 'MacFileSystem'), '--kick', o('kickfile.mod'), '--akiko', o('akiko.mod'), '--hwtest', o('hwtest', 'hwtest.img')])
+                 '--macfs', o('macfs', 'MacFileSystem'), '--kick', o('kickfile.mod'), '--akiko', o('akiko.mod'), '--saga', o('saga.mod'), '--hwtest', o('hwtest', 'hwtest.img')])
         with Q.Qemu('kickfile', os.path.join(d, 'built-' + names[k]), scsi(0, img) + scsi(1, quiet)) as q:
             want[k] = kick_lines(q, '%s built in' % names[k])
         os.remove(img); os.remove(rp)
@@ -1118,11 +1123,11 @@ def t_auto(args, d):
 
 def t_profiles(args, d):
     """Profiles page (bootmenu.c, docs/bootmenu.md "Profiles"): Joystick Options Layer Enabled, Use; Hardware Options
-    Display Updates Every Second Frame, Use; Profiles...,
+    Chip Set SAGA, Display Updates Every Second Frame, Use; Profiles...,
     Save As "game" (profile 1), Save As "gamex" (profile 2), Delete profile 2, Rename profile 1 to
-    "games"; Cancel, Optimal Settings, Boot: the layer is off and Display Updates Automatic after the ColdReboot.
+    "games"; Cancel, Optimal Settings, Boot: the chip set is AGA, the layer off and Display Updates Automatic after the ColdReboot.
     Then a Mac restart with key 1 held through the stage 2 countdown: profile 1 in effect without the menu
-    (ColdReboot), the layer is on and every second frame drawn"""
+    (ColdReboot), the chip set is SAGA, the layer on and every second frame drawn"""
     hdf = prep_hdf(args, d)
     img = boot_copy(d)
     shot = os.path.join(d, 'p.ppm')
@@ -1139,9 +1144,11 @@ def t_profiles(args, d):
         time.sleep(1)
         check(q.click(465, 118, shot), 'Not clicked: Hardware Options...')
         time.sleep(1)
+        check(q.click(38, 184, shot), 'Not clicked: Chip Set SAGA')
         for i in range(2):                      # Display Updates: Every Frame, then Every Second Frame
             check(q.click(195, 244, shot), 'Not clicked: Display Updates')
             time.sleep(0.5)
+        q.screendump(os.path.join(d, 'hardware.ppm'))
         check(q.click(111, 355, shot), 'Not clicked: Use (Hardware Options)')
         time.sleep(1)
         check(q.click(465, 214, shot), 'Not clicked: Profiles...')
@@ -1180,7 +1187,7 @@ def t_profiles(args, d):
         m = q.wait_log(r'boot #02', 60, start=start)
         check(m, 'Not rebooted: no second boot')
         m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 30, start=m.start())
-        check(m2 and 'joystick layer off' in m2.group(0) and 'display updates automatic' in m2.group(0), 'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'none'))
+        check(m2 and 'chip set AGA' in m2.group(0) and 'joystick layer off' in m2.group(0) and 'display updates automatic' in m2.group(0), 'Not applied: Optimal Settings (%s)' % (m2.group(0) if m2 else 'none'))
         check(q.wait_log(r'SetSwitch on', 120, start=m.start()), 'Not reached: Workbench')
         no_bad(q)
     # a Mac restart (a new qemu on the same boot disk; qemu's system_reset aborts in translate.c with
@@ -1193,7 +1200,7 @@ def t_profiles(args, d):
         m = q.wait_log(r'\[bootmenu\] profile 1: games \(number key\), ColdReboot', 60, start=start)
         check(m, 'Not chosen: profile 1 by its number key')
         m2 = q.wait_log(r'boot settings[^\n]*(?=\n)', 60, start=m.end())
-        check(m2 and 'joystick layer on' in m2.group(0) and 'display every second frame' in m2.group(0), 'Not applied: profile 1 (%s)' % (m2.group(0) if m2 else 'none'))
+        check(m2 and 'chip set SAGA' in m2.group(0) and 'joystick layer on' in m2.group(0) and 'display every second frame' in m2.group(0), 'Not applied: profile 1 (%s)' % (m2.group(0) if m2 else 'none'))
         check('Early Startup Control (mouse button held)' not in q.log()[start:], 'Opened: the menu on a number-key start')
         check(q.wait_log(r'SetSwitch on', 120, start=m2.end()), 'Not reached: Workbench with profile 1')
         no_bad(q)
@@ -1292,8 +1299,10 @@ def t_paula(args, d):
     at every level (10 %: the channel follows the wall clock within 50 ms, and a catch-up after a stall
     of qemu's sound chip can join two buffer ends into one interrupt, -5.7 % seen beside other qemu runs),
     its tone 692.8 Hz (2 %) in the WAV at Minimum, Standard and Maximum (a period raised to 124: 28604
-    samples/s, 447.0 Hz)"""
+    samples/s, 447.0 Hz). Segments E1 and E2 (attached channels) at the three levels: the envelope's time and levels, the two
+    periods and how long each lasts, as WinUAE plays them (bench/winref.py attach, tests/ref/winuae/paulatest-aga.txt)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'paulatest'), 'c/paulatest')], ['paulatest'])
+    sys.path.insert(0, os.path.join(BOOT, 'bench'))
     names = ['Disabled', 'Minimum', 'Standard', 'Maximum']
     res = {}
     for lvl in range(4):
@@ -1306,11 +1315,12 @@ def t_paula(args, d):
         wav = os.path.join(sub, 'paula.wav')
         if os.path.exists(wav): os.remove(wav)
         with Q.Qemu('paula-' + names[lvl], sub, scsi(0, img) + scsi(1, hdf), audio_wav=wav) as q:
-            m = q.wait_log(r'boot settings[^\n]*Paula (\w+)', 90)
+            m = q.wait_log(r'boot settings[^\n]*Paula (\w+)\W', 90)   # \W: the word received whole
             check(m and m.group(1) == names[lvl], 'Not set: Paula %s (%s)' % (names[lvl], m.group(0) if m else 'no line'))
             check(q.wait_log(r'\[pt\] E2 done', 180), 'Not played: paulatest (%s)' % names[lvl])
             check(q.wait_log(r'\[pt\] A done, interrupt at the end', 5), 'Not raised: the interrupt when a channel\'s DMA ends (%s)' % names[lvl])
-            dm = q.wait_log(r'\[pt\] D done, write error 00, AUD0 handler calls [0-9a-f]{8}, AUD1 ([0-9a-f]{8})', 5)
+            rx = r'\[pt\] D done, write error 00, AUD0 handler calls [0-9a-f]{8}, AUD1 ([0-9a-f]{8})'
+            dm = q.wait_log(rx, 5) or re.search(rx, re.sub(r'\[paula\] level[^\n]*\n', '', q.log()))   # the tick's line within it
             check(dm and 300 <= int(dm.group(1), 16) <= 600, 'Not raised: audio.device\'s interrupts at its 600 buffer ends (%s): %s'
                   % (names[lvl], int(dm.group(1), 16) if dm else 'no line'))
             fm = q.wait_log(r'\[pt\] F done, ([0-9a-f]{8}) buffer ends in E-clock ([0-9a-f]{16}) to ([0-9a-f]{16}) at ([0-9a-f]{8}) Hz', 30)
@@ -1340,6 +1350,11 @@ def t_paula(args, d):
             check(abs(f - 554.2) <= 554.2 * 0.02, 'Not matched: %s pitch %.1f Hz (554.2 Hz)' % (names[lvl], f))
             ff = segment_f(rate, x)
             check(abs(ff - 692.8) <= 692.8 * 0.02, 'Not matched: %s period 80 pitch %.1f Hz (692.8 Hz)' % (names[lvl], ff))
+            import winref
+            got, want = winref.attach(rate, x, y), [float(v) for v in winref.lines('paulatest', 'aga')[-1].split()[1:]]
+            # E1, E2: ms, levels to the highest, ms a cycle, ms a period lasts (one more cycle or less at its ends)
+            check(all(abs(g - v) <= t for g, v, t in zip(got, want, (1.3, .03, .03, .03, .03, .02, .04, 1.2, 1.2))), 'Not as in WinUAE: attached channels (%s): %s, WinUAE %s'
+                  % (names[lvl], ' '.join('%.3f' % v for v in got), ' '.join('%.3f' % v for v in want)))
             res[lvl] = (f, hf, cost, sps, ff)
     check(res[2][1] < res[1][1], 'Not resampled cleanly: Standard high-frequency ratio %.3f, Minimum %.3f' % (res[2][1], res[1][1]))
     check(res[3][1] < res[2][1], 'Not filtered: Maximum high-frequency ratio %.3f, Standard %.3f' % (res[3][1], res[2][1]))
@@ -2770,6 +2785,9 @@ def t_windows(args, d):
         check(q.wait_log(r'\[wintest\] done', 30), 'Not done: wintest')
         time.sleep(2)
         no_bad(q)
+    sys.path.insert(0, os.path.join(BOOT, 'bench'))
+    import winref
+    winuae_pictures('wintest', 'aga', [(os.path.join(d, 'windows%s.ppm' % ('-' + k if k else '')), *v) for k, v in winref.WINTEST.items()])
     return 'view of the second window across the screen (green at the centre); copper waits past line 255: blue from $FF, magenta from $110; stop below the start: yellow at the centre and at x 600; sprites in a wrapped window: the one in the closed part hidden, the one in the open part red; copper gradients: 192 colours exact, 512 through RGB332, every row; lists rewritten in place: one (cyan, then orange), two switched every frame (light blue, then lime); a copper loop of masked WAITs and a SKIP, the lines limited by the bitplane DMA: the colour of every line; idle frames: COLOR01, SPR2POS alone, a DMA sprite\'s POS word and DIWSTRT with DDFSTRT written by the CPU, each shown; a scrolled window whole, its sprite over the blank pixels; 352 lores pixels doubled; bitplane DMA off for four lines of a list and by the CPU; the border in colour 0 and blanked; a sprite whose POS/CTL fetch had no DMA; a window taller than the lines with planes; the vertical window a flip-flop: a stop moved above the beam, a stop above the start; a sprite from line $16 of an NTSC beam'
 
 
@@ -3789,7 +3807,8 @@ def t_eclock(args, d):
     the E-clock's seconds equal to CIA-A TOD's (50 Hz) and to the VIA1 tick count's (3916.8 Hz) within 2 %. timer.device
     counts the E-clock in CIA-A timer B's interrupt ([V40] kickstart/timer/micro.asm EClock_Int); an interrupt pending at
     an ENABLE that waited for the next VIA1 tick never came while the caller sat in ReadEClock's Disable() (cart.S
-    intena_on)"""
+    intena_on). Of 100000 pairs of ReadEClock and of GetSysTime none equal and none backward: a program divides by the
+    difference (WolfPac)"""
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'eclocktest'), 'c/eclocktest')], ['eclocktest'])
     rx = r'\[eclocktest\] (\w+): reads (\d+), E-clock (\d+) of (\d+) Hz, TOD-A (\d+), ticks (\d+), backward (\d+), largest step (\d+)'
     # qemu -icount as the beam test: virtual time from the instructions run, so a host busy with other qemu runs holds no
@@ -3808,6 +3827,12 @@ def t_eclock(args, d):
             check(abs(se / st - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against CIA-A TOD (%.3f s, %d reads)' % (st, ph, se, reads))
             check(abs(se / sk - 1) <= 0.02, 'Not %.2f s: the E-clock in phase %s against the VIA1 ticks (%.3f s)' % (sk, ph, se))
             out.append('%s %d reads, E-clock %.3f s, TOD-A %.2f s, ticks %.3f s, largest step %d' % (ph, reads, se, st, sk, step))
+        for fn in ('ReadEClock', 'GetSysTime'):
+            m = re.search(r'\[eclocktest\] pairs %s: (\d+), equal (\d+), backward (\d+)' % fn, log)
+            check(m, 'Not measured: pairs of ' + fn)
+            check(m.group(2) == '0', 'Equal: the readings of %s of %s pairs of %s (cart/vecs.c cia_now)' % (m.group(2), m.group(1), fn))
+            check(m.group(3) == '0', 'Went back: %s readings in %s pairs of %s' % (m.group(3), m.group(1), fn))
+            out.append('%s pairs of %s, none equal' % (m.group(1), fn))
         check(q.wait_log(r'SetSwitch on', 120), 'Not reached: Workbench')
         time.sleep(2)
         no_bad(q)
@@ -3830,6 +3855,8 @@ def t_regs(args, d):
         names = [g[0] for g in got]
         check(names == ['joytest', 'vposw', 'clxcon2', 'cascade', 'cnt'], 'Not run: checks %s of joytest, vposw, clxcon2, cascade, cnt' % names)
         check(not bad and m.group(1) == '00', 'Not right: %s' % '; '.join(bad))
+        sys.path.insert(0, os.path.join(BOOT, 'bench'))
+        winuae_lines('regtest', 'aga', r'\[regs\] ((?:joytest|vposw|cnt) [^\n]*)', log)
         time.sleep(1)
         no_bad(q)
     return '; '.join(re.findall(r'\[regs\] ([^\n]*) ok', log))
@@ -4143,6 +4170,8 @@ def t_copdma(args, d):
             a = re.search(r'\[copdma\] BLIT interrupts: before the next instruction (\d+), behind it (\d+), none (\d+) of 200', log)
             check(a, 'Not run: copdma BLIT interrupt phase (%s)' % chip.upper())
             check(a.groups() == ('0', '200', '0'), 'Not behind the instruction after BLTSIZE: BLIT interrupts (%s): %s before it, %s behind, %s none of 200 (cart/vecs.c blit_ran)' % ((chip.upper(),) + a.groups()))
+            sys.path.insert(0, os.path.join(BOOT, 'bench'))
+            winuae_lines('copdma', chip, r'\[copdma\] (?:lists: written while off: old moves \d+, new \d+|BLIT interrupts: [^\n]*)', log)
             a = re.search(r'\[copdma\] raised in its handler: taken at its end (\d+) of 200; never cleared: the program on, (\w+)', log)
             check(a, 'Not run: copdma raise phase (%s)' % chip.upper())
             check(a.groups() == ('200', 'yes'), 'Not taken at the handler\'s end: a BLIT interrupt raised in it (%s): %s of 200; never cleared, the program on: %s (cart/cart.S .Lexit)' % ((chip.upper(),) + a.groups()))
@@ -4185,12 +4214,28 @@ def t_reboot(args, d):
     return 'the lent boot tables\' %d bytes written over, second boot reached Workbench, no menu module loaded, %d Kickstart Line-A sites made at both starts, put back at the second' % (int(lent.group(2), 16), int(made[0], 16))
 
 
+def winuae_pictures(prog, chip, shots):
+    """pictures of a bench program, [(file, WinUAE's name of it, how bench/winref.py compare reads it)], against WinUAE's of the
+    same frames (tests/ref/winuae, bench/winref.py): every pixel but those that the table there leaves out, with the reason"""
+    import winref
+    for p, name, how in shots:
+        bad, n = winref.compare(p, prog, chip, name, **how)
+        check(not bad and n > 70000, 'Not as in WinUAE: %s, %d of %d pixels (%s)' % (os.path.basename(p)[:-4], len(bad), n, 'first X %d Y %d, lores x %d, line %d: WinUAE %s, here %s' % bad[0] if bad else 'too few compared'))
+
+
+def winuae_lines(prog, chip, rx, log):
+    """what rx finds in a bench program's lines, against the lines of the same program in WinUAE (tests/ref/winuae)"""
+    import winref
+    want, got = (re.findall(rx, x) for x in ('\n'.join(winref.lines(prog, chip)) + '\n', log))
+    check(want and got == want, 'Not as in WinUAE: %s (%s): %s, WinUAE %s' % (prog, chip, got, want))
+
+
 def t_sprites(args, d):
     import re
     sys.path.insert(0, os.path.join(BOOT, 'bench'))
     import check_sprtest as C
     hdf = prep_hdf(args, d, [(os.path.join(OUT, 'sprtest'), 'c/sprtest')], ['Run >NIL: sprtest'])
-    shots, clx, ovl = [], {}, {}
+    shots, clx, ovl, judge = [], {}, {}, []
 
     overlay = lambda on: overlay_key(q, on)
     with Q.Qemu('sprites', d, bench_args(hdf), bios=False, console='A') as q:
@@ -4203,6 +4248,7 @@ def t_sprites(args, d):
             p = os.path.join(d, 'phase%d.ppm' % ph)
             img = q.screendump(p)
             shots.append((ph, p, img[1] - OVL_H if ph in (3, 4) else None))
+            judge.append((p, str(ph), dict(rows=shots[-1][2])))
             clx[ph] = [int(m.group(2), 16)]
             if ph in (3, 4): ovl[ph] = overlay_text(img)
             if ph == 1:
@@ -4218,19 +4264,22 @@ def t_sprites(args, d):
                 shots.append((4, p, None))
         check(q.wait_log(r'\[sprtest\] done', 60), 'Not completed: sprtest')
         no_bad(q)
+        log = q.log()
     for ph, p, rows in shots:
         bad, n = C.check(p, ph, rows)
         if bad:
             raise Fail('Not matched: %s, %d of %d pixels (first x %d y %d colour %d want %s got %s)' % ((os.path.basename(p)[:-4], len(bad), n) + bad[0][:2] + bad[0][4:]))
         want = C.expected_clx(ph)
         check(clx[ph] == want, 'Not matched: phase %d CLXDAT %s (expected %s)' % (ph, ' '.join('%04x' % v for v in clx[ph]), ' '.join('%04x' % v for v in want)))
+    winuae_pictures('sprtest', 'aga', judge)
+    winuae_lines('sprtest', 'aga', r'\[sprtest\] (phase \d (?:ready|clxcon \w+) clxdat \w{4})', log)
     for ph, text in ovl.items():
         m = OVL_RX.match(text)
         check(m, 'Not read: status overlay line in phase %d (%r)' % (ph, text))
         rend, us = int(m.group(2)), int(m.group(3))
         check(40 <= rend <= 50, 'Not in range: overlay renders per second %d in phase %d (40-50)' % (rend, ph))
         check(0 < us < 20000, 'Not in range: overlay render time %d us in phase %d' % (us, ph))
-    return '%s: every pixel (with the overlay: above it) and CLXDAT as expected; overlay %s' % (
+    return '%s: every pixel (with the overlay: above it) and CLXDAT as expected and as in WinUAE; overlay %s' % (
         ','.join(os.path.basename(p)[:-4] for ph, p, r in shots), '; '.join('phase %d "%s"' % (ph, ' '.join(t.split())) for ph, t in ovl.items()))
 
 
@@ -4264,14 +4313,18 @@ def t_shres(args, d):
                     clx[2].append(int(m.group(1), 16))
             check(q.wait_log(r'\[shrtest\] done', 60), 'Not completed: shrtest (%s)' % chip)
             no_bad(q)
+            log = q.log()
         for ph, p in shots:
             bad, n = C.check(p, aga, ph)
             if bad:
                 raise Fail('Not matched: %s phase %d, %d of %d pixels (first X %d Y %d want %s got %s)' % ((chip, ph, len(bad), n) + bad[0]))
             want = C.expected_clx(ph, aga)
             check(clx[ph] == want, 'Not matched: %s phase %d CLXDAT %s (expected %s)' % (chip, ph, ' '.join('%04x' % v for v in clx[ph]), ' '.join('%04x' % v for v in want)))
+        size = {ph: C.geometry(ph)[:2] for ph, _ in shots}         # the window's first position, its super-hires pixels
+        winuae_pictures('shrtest', chip, [(p, str(ph), dict(hs=size[ph][0], width=size[ph][1] // 4, step=2 if size[ph][1] > 640 else 1, half=True, rgb332=not aga)) for ph, p in shots])
+        winuae_lines('shrtest', chip, r'\[shrtest\] (phase \d (?:ready|clxcon \w+) clxdat \w{4})', log)
         notes.append('%s phases %s' % (chip.upper(), ','.join(str(ph) for ph, _ in shots)))
-    return '%s: every pixel and CLXDAT as expected' % '; '.join(notes)
+    return '%s: every pixel and CLXDAT as expected and as in WinUAE' % '; '.join(notes)
 
 
 HAM_DEPTHS = (8, 24)
@@ -4307,6 +4360,9 @@ def t_ham(args, d):
     for t in ts: t.join()
     for dep in HAM_DEPTHS:
         if dep in res: raise res[dep]
+    sys.path.insert(0, os.path.join(BOOT, 'bench'))
+    import winref
+    winuae_pictures('agatest', 'aga', [(os.path.join(d, 'd24', 'phase%d.ppm' % ph), str(ph), winref.AGATEST.get(ph, {})) for ph in range(1, 9)])
     return 'phases 1-8 (256 colours, HAM8, EHB, HAM6, scrolled, fetch off the grid, registers set below the picture, DDFSTOP never met) at %s bits: every pixel as expected' % ' and '.join(map(str, HAM_DEPTHS))
 
 
@@ -4846,7 +4902,7 @@ def t_hwprobe(args, d):
         rates['Blind write, long moves'], rates['Blind write, word moves'], hz[0], w1.group(1), hold.group(1)) + '; COHERENCY as written, FPU 0 of 12 trapped'
 
 
-PDMA_STALL = 5000      # bytes of pseudo-DMA data between the 2 ms stalls of test pdmafault (not a multiple of 512)
+PDMA_STALL = 8820      # bytes of pseudo-DMA data between the 2 ms stalls of test pdmafault (not a multiple of 512)
 
 
 def t_pdmafault(args, d):
@@ -4861,9 +4917,10 @@ def t_pdmafault(args, d):
                     'Echo >SER: pdmafault done'])
     iso = pdma_iso(d)
     # the CD-ROM drive is empty until stage 2 runs: a stall in the Mac ROM's own reads of the disc at startup ends in a
-    # bus error the ROM does not recover from (no boot with the disc in: a stall after every 5000 or 5008 bytes), and the
-    # ROM's transfers are not what this test is about. With the drive empty it starts at 4500, 5000 and 5008; at 6000 a
-    # stall falls into its reads of the boot disk too, so another PDMA_STALL needs a check of the start
+    # bus error the ROM does not recover from, and the ROM's transfers are not what this test is about. A stall in its reads
+    # of the boot disk ends the start too, and where it falls moves with the boot image: of 30 values from 3100 to 9860 the
+    # image of 84e9874 started at 11, that of 8151624 at 8 (2026-12-23), both at 8300, 8560, 8820, 9080 and 9600, only the first at
+    # 5000, the value until then. "Not started" here: another value first
     sargs = (scsi(0, boot_img()) + scsi(1, hdf, snapshot=False) +
              ['-device', 'scsi-cd,scsi-id=3,drive=cd3', '-drive', 'if=none,id=cd3,media=cdrom,readonly=on'] +
              ['-global', 'sysbus-esp.pdma-stall=%d' % PDMA_STALL])
@@ -6331,6 +6388,152 @@ def t_cdfs(args, d):
     return '3 discs read with equal checksums (ISO 9660 with Joliet twice, HFS), medium changes followed, write refused without WRITE, handler ended and started again, a loaded copy handed over, the ISO 9660 back end loaded %d times and unloaded while not used' % iso.count('loaded')
 
 
+def saga_picture(line, depth, x=0, rows=(0, 0), white=False):
+    """what bench/sagatest's picture is on the Mac screen, by the log line of the module: (left, top, width, height, the
+    rows as RGB bytes); rows: these drawn with their colours XOR $55, x: all, white: colour 7 white"""
+    w, h, f, wo, ho, x0, y0 = [int(v) for v in line]
+    xm = 2 if wo >= 2 * w else 1
+    step = w * xm // wo
+    n5, n6 = [v << 3 | v >> 2 for v in range(32)], [v << 2 | v >> 4 for v in range(64)]
+    own = depth == 8 and f == 1                         # the CLUT is the picture's
+    if own or depth == 24: lv = (range(256),) * 3
+    else: lv = ([(v >> 5) * 255 // 7 for v in range(256)],) * 2 + ([(v >> 6) * 85 for v in range(256)],)
+    out, done = [], {}
+    for r in range(ho):
+        y = r * h // ho
+        if y not in done:
+            b, k = bytearray(), x ^ (0x55 if rows[0] <= y < rows[1] else 0)
+            for i in range(0, wo // xm * step, step):
+                if f == 1:
+                    c = (3 * i + 5 * y & 255) ^ k
+                    p = (255, 255, 255) if white and c == 7 else (c, 255 - c, (c << 4 | c >> 4) & 255)
+                else:
+                    p = (i ^ y) & 255, (i + 2 * y) & 255, (3 * i + y) & 255
+                    if f == 2: p = n5[p[0] >> 3], n6[p[1] >> 2], n5[p[2] >> 3]
+                    if f == 3: p = n5[p[0] >> 3], n5[p[1] >> 3], n5[p[2] >> 3]
+                b += bytes((lv[0][p[0]], lv[1][p[1]], lv[2][p[2]])) * xm
+            done[y] = bytes(b)
+        out.append(done[y])
+    return x0, y0, wo, ho, out
+
+
+def saga_same(img, want):
+    """'' where the picture lies on the screen as wanted with one colour around it, else the first difference"""
+    x0, y0, wo, ho, rows = want
+    w, h, px = img
+    edge = set()
+    for y in range(h):
+        row = px[y * w * 3:(y + 1) * w * 3]
+        if y0 <= y < y0 + ho:
+            got = row[x0 * 3:(x0 + wo) * 3]
+            if got != rows[y - y0]:
+                i = next(i for i in range(wo) if got[i * 3:i * 3 + 3] != rows[y - y0][i * 3:i * 3 + 3])
+                return 'at %d,%d of the picture %s, wanted %s' % (i, y - y0, got[i * 3:i * 3 + 3].hex(), rows[y - y0][i * 3:i * 3 + 3].hex())
+            row = row[:x0 * 3] + row[(x0 + wo) * 3:]
+        edge |= set(row[i:i + 3] for i in range(0, len(row), 3))
+    return '' if len(edge) < 2 else '%d colours around the picture' % len(edge)
+
+
+def t_saga(args, d):
+    """the chip set SAGA (saga/saga.c; docs/cartridge.md "Chip set SAGA") from the Mac ROM, set in the settings block:
+    bench/sagatest on screens of 8 and 24 bits: the board number, the chunky plane in the formats 1 to 5, shown twice
+    as large, as it is and every second pixel, with a modulo and from the last row up, rows and a colour changed while it is
+    shown, each picture equal to the one computed here; a format not taken shows none, and the desktop is back at the end. A save state
+    taken in sagatest SAVE (as C:WHDLoad) brings back picture, palette and mode. With the chip set AGA: no board number, no
+    picture, no module read; a program with the record Chip Set=SAGA has that chip set during its takeover. The time of a render of
+    a 320x256 picture shown twice as large on 8 bits, all of it written: under half a 50 Hz frame (qemu -icount)"""
+    img, rec, shot = os.path.join(d, 'boot.hda'), os.path.join(d, 'Records'), os.path.join(d, 'p.ppm')
+    clone(boot_img(), img)
+    with open(rec, 'w') as f: f.write('vbrtest Chip Set=SAGA\n')
+
+    def start(name, saga, lines, depth=8, extra=()):
+        words = dict(CFG_AUTO)
+        words[48] = AUTO_ALL & ~1 & ~8                  # autocfg.h AUTO_CHIPSET, AUTO_DISPLAY
+        words[11] = 640 << 20 | 480 << 8 | (32 if depth == 24 else depth)
+        if saga: words[14] = 0x80000                    # bootcfg.h CFG_SAGA
+        settings_block(img, words, CFG_VERSION)
+        hdf = prep_hdf(args, d, [(os.path.join(OUT, 'sagatest'), 'c/' + n) for n in ('sagatest', 'WHDLoad')]
+                       + [(os.path.join(OUT, 'vbrtest'), 'c/vbrtest'), (rec, 'prefs/env-archive/Records')], lines)
+        sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
+        return Q.Qemu(name, d, ['-g', '640x480x%d' % depth] + scsi(0, img, snapshot=False) + scsi(1, hdf) + list(extra))
+
+    def line(q, rx, secs=60, at=0):
+        m = q.wait_log(r'\[sagatest\] ' + rx, secs, start=at)
+        check(m, 'Not reached: sagatest %s (%s)' % (rx, ' / '.join(re.findall(r'\[sagatest\][^\n]*', q.log())[-3:]) or 'no line'))
+        return m
+
+    def button(q):
+        q.mouse_button(1); time.sleep(0.3); q.mouse_button(0)
+
+    def picture(q, depth, what, **kw):
+        """the screen as computed, awaited up to 10 s: a frame is drawn after the line on the console"""
+        end = time.time() + 10
+        while True:
+            p = re.findall(r'\[saga\] chunky plane (\d+)x(\d+) format (\d) on (\d+)x(\d+) at (\d+),(\d+)', q.log())
+            bad = saga_same(q.screendump(shot), saga_picture(p[-1], depth, **kw)) if p else 'no picture'
+            if not bad or time.time() > end: break
+        if bad: os.replace(shot, os.path.join(d, 'bad-%d-%s.ppm' % (depth, what.replace(' ', '-'))))
+        return ['%d bits, %s: %s' % (depth, what, bad)] if bad else []
+    bad = []
+    for depth in (8, 24):
+        with start('saga%d' % depth, True, ['sagatest'], depth) as q:
+            check(line(q, r'id (\w+) (ok|BAD)', 300).group(2) == 'ok', 'Not there: the board number')
+            for n in range(1, 9):
+                m = line(q, r'phase %08x (ok|BAD)' % n)
+                if m.group(1) != 'ok': bad.append('phase %d: not read back at $DFE1xx' % n)
+                bad += picture(q, depth, 'phase %d' % n)
+                button(q)
+                if n == 7:
+                    line(q, 'rows'); bad += picture(q, depth, 'rows', rows=(100, 140)); button(q)
+                    line(q, 'colour'); bad += picture(q, depth, 'colour', rows=(100, 140), white=True); button(q)
+            m = line(q, 'none')
+            if not q.wait_log(r'\[saga\] chunky plane off', 10, start=m.start() - 200): bad.append('%d bits: a picture for the format 6' % depth)
+            button(q)
+            line(q, 'end 00000000')
+            time.sleep(1)
+            a = q.screendump(shot)
+            if Q.colours(a) > 40: bad.append('%d bits: %d colours on the desktop afterwards' % (depth, Q.colours(a)))
+            no_bad(q)
+    check(not bad, 'Not as computed: ' + '; '.join(bad))
+    with start('saga-sav', True, ['WHDLoad SAVE']) as q:
+        line(q, 'save 00000001 ok', 300)
+        bad += picture(q, 8, 'before the save')
+        q.sendkey('ctrl-meta_l-s')
+        check(q.wait_log(r'\[sav\] saved 1: ', 30), 'Not saved: the save key while sagatest waits')
+        button(q)
+        line(q, 'changed')
+        check(q.wait_log(r'\[saga\] chunky plane 320x240 format 1', 10), 'Not shown: the changed picture')
+        at = len(q.log())
+        q.sendkey('ctrl-meta_l-l')
+        check(q.wait_log(r'\[sav\] loaded 1: ', 30, start=at), 'Not loaded: the load key')
+        check(q.wait_log(r'\[saga\] chunky plane 320x256 format 1', 10, start=at), 'Not shown again: the picture of the save')
+        bad += picture(q, 8, 'after the load')
+        check(not bad, 'Not as computed: ' + '; '.join(bad))
+        button(q)
+        line(q, 'changed', at=at)
+        time.sleep(1)
+        button(q)
+        line(q, 'end 00000000', at=at)
+        no_bad(q)
+    with start('saga-aga', False, ['sagatest ID', 'vbrtest', 'sagatest ID']) as q:
+        m = line(q, r'id (\w{8})', 300)
+        check(m.group(1) != '00000501', 'Not absent: the board number with the chip set AGA')
+        check('[saga]' not in q.log()[:m.start()] and 'saga module' not in q.log()[:m.start()], 'Not absent: the chunky plane with the chip set AGA')
+        c = q.wait_log(VBRTEST_CELLS, 60)
+        check(c, 'Not run: vbrtest under its record')
+        cells = [x[2] for x in vbrtest_cells(c)]        # vbrtest.c rec_ids: the chip set
+        check(cells == [2, 4, 2], 'Not as its record: the chip set before, during and after the takeover of vbrtest: %s' % cells)
+        check(q.wait_log(r'\[bootmenu\] saga module: ', 1), 'Not loaded for the record: the saga module')
+        m = line(q, r'id (\w{8})', at=c.end())
+        check(m.group(1) != '00000501' and '[saga]' not in q.log(), 'Not absent again: SAGA after the program with a record')
+        no_bad(q)
+    with start('saga-render', True, ['sagatest RENDER'], extra=['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []) as q:
+        us = [int(line(q, k + r' (\w{8})', 900).group(1), 16) * 1000000 // 783360 for k in ('unchanged', 'written')]
+        check(0 < us[0] < us[1] < 10000, 'Not within half a frame: a render of 320x256 in %d us, unchanged %d us' % (us[1], us[0]))
+        no_bad(q)
+    return ('8 planes, rows and a colour changed, on 8 and 24 bits as computed; back after a save state; only for its record with the '
+            'chip set AGA; 320x256 twice as large: %d us a render, unchanged %d us' % (us[1], us[0]))
+
 
 def t_akiko(args, d):
     """the chip set CD32 (cd32/akiko.c; docs/cartridge.md "Chip set CD32") from the Mac ROM, set in the settings block, a
@@ -6947,6 +7150,226 @@ def make_cd(args, d, autorun=None, system=None, second=None, more=()):
     shutil.rmtree(os.path.join(d, 'work'), ignore_errors=True)
     chip_block(cd)
     return cd
+
+
+CDDA_STAIR = [1000 + 100 * k for k in range(9)]         # Hz, left channel of the test disc's track 2, a second each
+
+
+def cdda_disc(d):
+    """a disc of three tracks as a cue sheet with an ISO and two WAV files, and its list for the drive (tests/cue.py):
+    track 2 (9 s after 2 s that are in no file) a sine of CDDA_STAIR on the left, 3000 Hz on the right; track 3 (after 2 s of
+    silence in its file) 4 s of 2500 Hz; amplitude 16000. -> (ISO, list)"""
+    tree = os.path.join(d, 'tree')
+    os.makedirs(tree, exist_ok=True)
+    with open(os.path.join(tree, 'random.bin'), 'wb') as f: f.write(random.Random(32).randbytes(1 << 20))
+    iso, cue, lst = (os.path.join(d, 'music.' + x) for x in ('iso', 'cue', 'txt'))
+    sh(['hdiutil', 'makehybrid', '-quiet', '-ov', '-iso', '-joliet', '-iso-volume-name', 'MUSIC', '-joliet-volume-name', 'Music', '-o', iso, tree])
+
+    def wav(name, secs):
+        """secs: (Hz left, Hz right) of each second, 0 silence"""
+        pcm, a, b = [], 0.0, 0.0
+        for l, r in secs:
+            for _ in range(44100):
+                a += l / 44100; b += r / 44100
+                pcm += (round(16000 * math.sin(2 * math.pi * a)) if l else 0, round(16000 * math.sin(2 * math.pi * b)) if r else 0)
+        raw = struct.pack('<%dh' % len(pcm), *pcm)
+        note = b'LIST' + struct.pack('<I', 5) + b'INFOx\0'                # a chunk of odd length before the samples
+        with open(os.path.join(d, name), 'wb') as f:
+            f.write(b'RIFF' + struct.pack('<I', 36 + len(note) + len(raw)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 2, 44100, 176400, 4, 16)
+                    + note + b'data' + struct.pack('<I', len(raw)) + raw)
+    wav('track 2.wav', [(f, 3000) for f in CDDA_STAIR])
+    wav('track 3.wav', [(0, 0)] * 2 + [(2500, 2500)] * 4)
+    with open(cue, 'w') as f:
+        f.write('FILE "music.iso" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\nFILE "track 2.wav" WAVE\n  TRACK 02 AUDIO\n    PREGAP 00:02:00\n'
+                '    INDEX 01 00:00:00\nFILE "track 3.wav" WAVE\n  TRACK 03 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n')
+    sh(PY + [os.path.join(HERE, 'cue.py'), cue, lst])
+    return iso, lst
+
+
+def cdda_heard(path):
+    """what a WAV holds of cdda_disc's tones: per 20 ms the left amplitudes of CDDA_STAIR, of 2500 Hz and of Paula's 554.2 Hz,
+    and the right one of 3000 Hz -> (rate, samples left, [(second, stair or None, its amplitude, 2500 Hz, Paula, 3000 Hz)])"""
+    rate, x, y = wav_left(path)
+    n, out = rate // 50, []
+    tab = {f: ([math.cos(2 * math.pi * f * i / rate) for i in range(n)], [math.sin(2 * math.pi * f * i / rate) for i in range(n)])
+           for f in CDDA_STAIR + [2500, 554.22, 3000]}
+
+    def amp(z, f): return 2 / n * math.hypot(math.sumprod(z, tab[f][0]), math.sumprod(z, tab[f][1]))
+    for i in range(0, min(len(x), len(y)) - n, n):
+        z, r = x[i:i + n], y[i:i + n]
+        if max(z) - min(z) < 100 and max(r) - min(r) < 100: out.append((i / rate, None, 0, 0, 0, 0)); continue
+        a, k = max((amp(z, f), k) for k, f in enumerate(CDDA_STAIR))
+        right = amp(r, 3000)
+        # a stair only beside the track's right channel, which the left one is without: the Mac's startup sound is none
+        out.append((i / rate, k if a > 500 and right > 500 and amp(z, 3000) < 0.1 * right else None, a, amp(z, 2500), amp(z, 554.22), right))
+    return rate, x, out
+
+
+def cdda_pitch(rate, x, f, at):
+    """the frequency near f in the 0.4 s from second at on: by the phase of its first and its second half"""
+    n = rate // 5
+    ph = []
+    for h in (0, 1):
+        i0 = int(at * rate) + h * n
+        z = x[i0:i0 + n]
+        ph.append(math.atan2(-sum(v * math.sin(2 * math.pi * f * (i0 + i) / rate) for i, v in enumerate(z)),
+                             sum(v * math.cos(2 * math.pi * f * (i0 + i) / rate) for i, v in enumerate(z))))
+    dp = (ph[1] - ph[0] + math.pi) % (2 * math.pi) - math.pi
+    return f + dp / (2 * math.pi * n / rate)
+
+
+def t_cdda(args, d):
+    """A disc's audio tracks (cd32/cdda.h, cart/devices/audio.c; docs/cartridge.md "Chip set CD32") from the Mac ROM: a CD-ROM drive
+    with a data and two audio tracks (cdda_disc, tests/qemu-scsi-cd-audio.patch), the chip set CD32, qemu's WAV output. bench/cdtest PLAY
+    through cd.device, bench/akitest PLAY through Akiko with AmigaOS off. CD Audio Automatic: the track's steps heard one after the
+    other at their pitch (0.1 %), a second each, the right channel's tone on the right only, beside a tone of Paula's as loud as one of its voices;
+    where Paula's tone begins the sound is at the position the program is told (3 sectors); silence and the same position during a
+    pause; CD_ATTENUATE's half level and the way back; the end after the whole track, told to the program; an aborted play silent.
+    CD-ROM Drive with a drive that plays: PLAY AUDIO, PAUSE/RESUME and no READ CD in qemu's trace, the positions the drive's, nothing of
+    the track in the WAV. CD-ROM Drive with one that refuses: heard all the same; a save state loaded during a play goes on from its
+    position; the disc taken out: the play ends with an error"""
+    iso, lst = cdda_disc(d)
+    with open(lst) as f: start = [int(l.split()[0]) for l in f]
+    img = os.path.join(d, 'boot.hda')
+    clone(boot_img(), img)
+
+    def boot(name, drive, plays, lines):
+        words = dict(CFG_AUTO)
+        words[48] = AUTO_ALL & ~1                       # autocfg.h AUTO_CHIPSET
+        words[14] = 0x40000                             # bootcfg.h CFG_CD32
+        if drive: words[14] |= 0x100000; words[48] &= ~0x80000          # CFG_CDDRV, AUTO_CDAUDIO
+        settings_block(img, words, CFG_VERSION)
+        hdf = prep_hdf(args, d, [(os.path.join(OUT, 'cdtest'), 'c/cdtest')] + [(os.path.join(OUT, 'akitest'), 'c/' + n) for n in ('akitest', 'WHDLoad')], lines)
+        sh(PY + [os.path.join(BOOT, 'amiga', 'install.py'), hdf])
+        sh(PY + [os.path.join(BOOT, 'cd32', 'install.py'), hdf])
+        cd = cdrom(3, iso)
+        cd[1] += ',audio-tracks=' + lst + (',audio-play=on' if plays else '')
+        wav, trace = os.path.join(d, name + '.wav'), os.path.join(d, name + '.trace')
+        for f in (wav, trace):
+            if os.path.exists(f): os.remove(f)
+        # guest time by instructions: no gaps in the WAV on a busy host
+        q = Q.Qemu(name, d, scsi(0, img, snapshot=False) + scsi(1, hdf) + cd + ['-trace', 'scsi_req_parsed', '-D', trace]
+                   + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []), audio_wav=wav)
+        return q, wav, trace
+
+    def line(q, rx, secs=300, at=0):
+        m = q.wait_log(rx, secs, start=at)
+        check(m, 'Not reached: %s (%s)' % (rx[:60], ' / '.join(re.findall(r'\[(?:cdtest|akitest)\][^\n]*', q.log())[-3:]) or 'no line'))
+        return m
+
+    def cd_places(log):
+        return {m[0]: (int(m[1], 16) - start[0], int(m[2], 16), int(m[3], 16), int(m[4], 16)) for m in
+                re.findall(r'\[cdtest\] ([a-z3 ]+) err 00 at (\w{8}) rel (\w{8}) track (\w\w) status (\w{4})', log)}
+
+    def ak_places(log):
+        """[(what, sector of track 2, track)] of akitest's position replies"""
+        out = []
+        for what, v in re.findall(r'\[akitest\] off play: (tone|paused|still paused|at)((?: \w{8}){4}) ok', log):
+            b = bytes.fromhex(v.replace(' ', ''))
+            n = [(c >> 4) * 10 + (c & 15) for c in b]
+            out.append((what, (n[10] * 60 + n[11]) * 75 + n[12] - 150 - start[0], n[4]))
+        return out
+
+    def track(heard, what, secs, tone_at):
+        """a play of track 2 in the WAV: its steps, their length, the place at Paula's onset"""
+        steps = [(t, k) for t, k, a, _, _, _ in heard if k is not None]
+        check(steps, 'Not heard: %s' % what)
+        got = sorted({k for _, k in steps})
+        n = [sum(1 for _, k in steps if k == g) / 50 for g in got]
+        check(got == list(range(secs)) and all(abs(v - 1) <= 0.05 for v in n) and [k for _, k in steps] == sorted(k for _, k in steps),
+              'Not as recorded: the steps of %s %s, seconds of each %s' % (what, got, n))
+        on = next((t for t, _, _, _, p, _ in heard if p > 3000 and t > steps[0][0]), None)
+        check(on is not None, "Not heard: Paula's tone beside %s" % what)
+        k = next(k for t, k in steps if t >= on)
+        at = 75 * (k + on - min(t for t, j in steps if j == k))
+        check(abs(at - tone_at) <= 3, 'Not the position told: %s at sector %.1f, told %d' % (what, at, tone_at))
+        return steps, on, at
+
+    res = []
+    q, wav, trace = boot('mixed', False, False, ['cdtest PLAY', 'akitest PLAY'])
+    with q:
+        line(q, r'\[akitest\] os end 00000000', 400)
+        time.sleep(1)
+        no_bad(q)
+        log = q.log()
+    p, a = cd_places(log), ak_places(log)
+    check(re.findall(r'play ended err (\w\w)', log) == ['00', 'fe'], 'Not as expected: how the plays ended, %s' % re.findall(r'play ended err (\w\w)', log))
+    check(all(p[n][0] == p[n][1] and p[n][2] == 2 for n in ('tone', 'paused', 'louder')) and p['track 3'][2] == 3, 'Not the place in the track: %s' % p)
+    check(p['paused'][0] == p['still paused'][0] and p['paused'][3] != p['tone'][3], 'Not held: the position in a pause, %s' % p)
+    check('[cdtest] CD_ATTENUATE err 00' in log and '[cdtest] CD_ATTENUATE at 7fff' in log, 'Not set: CD_ATTENUATE')
+    rate, x, heard = cdda_heard(wav)
+    # cd.device's play and Akiko's: track 3 lies between them
+    mid = [t for t, _, _, b, _, _ in heard if b > 3000]
+    check(mid and 0.9 <= len(mid) / 50 <= 1.5, 'Not as long as played: track 3, %.2f s' % (len(mid) / 50))
+    one, two = [h for h in heard if h[0] < mid[0]], [h for h in heard if h[0] > mid[-1]]
+    ak = dict((w, v) for w, v, _ in a)
+    for what, h, secs, told, paused in (('the track by cd.device', one, 9, p['tone'][0], p['paused'][0]), ('the track by Akiko', two, 8, ak['tone'], ak['paused'])):
+        steps, on, at = track(h, what, secs, told)
+        first = min(t for t, k in steps if k == 0)
+        f = cdda_pitch(rate, x, CDDA_STAIR[0], first + 0.3)
+        check(abs(f - CDDA_STAIR[0]) <= 1, 'Not at its pitch: %s, %.2f Hz' % (what, f))
+        alone = statistics.median(v for t, k, v, _, _, _ in h if k == 0)
+        both = statistics.median(v for _, _, _, _, v, _ in h if v > 3000)
+        # 3000 Hz: 0.95 of 1000 Hz by the average of two samples and the hold of one at 22254.5 Hz, less what the nearest sample costs
+        right = statistics.median(v for _, k, _, _, _, v in h if k == 0) / alone
+        check(0.85 <= right <= 1, 'Not on the right: %s, %.2f of the left' % (what, right))
+        check(abs(alone / both - 16000 / 16256) <= 0.05, "Not as loud as Paula's voice: %s %.0f, Paula %.0f" % (what, alone, both))
+        gap = max(b - c for (c, _), (b, _) in zip(steps, steps[1:]))
+        # the sound chip, off 0.2 s into the pause, starts again without the 25 ms its FIFO held; measured 0.88 to 0.94, 1.00 with it kept on
+        check(0.85 <= gap <= 1.15, 'Not silent for the pause: %s, %.2f s' % (what, gap))
+        res.append('%s %.2f Hz, sector %.1f told %d, level %.3f of a Paula voice' % (what, f, at, told, alone / both))
+    full = statistics.median(a for _, k, a, _, _, _ in one if k == 0)
+    # a window with a step's edge or the pause's in it holds less of its tone: only those between two of the same step
+    v = [round(b[2] / full, 2) for a, b, c in zip(one, one[1:], one[2:]) if b[1] is not None and a[1] == b[1] == c[1]]
+    low = [i for i, r in enumerate(v) if abs(r - 0.5) <= 0.03]
+    check(0.9 <= len(low) / 50 <= 1.3 and all(r >= 0.95 for r in v[low[-1] + 60:-2]) and all(b >= c - 0.03 for c, b in zip(v[low[-1]:-2], v[low[-1] + 1:-1])),
+          'Not as set by CD_ATTENUATE: half the level for %.2f s, then %s' % (len(low) / 50, v[low[-1]:low[-1] + 60:6] if low else v[::25]))
+    check(ak['paused'] == ak['still paused'], 'Not held: Akiko %s' % ak)
+
+    q, wav, trace = boot('drive', True, True, ['cdtest PLAY', 'akitest PLAY'])
+    with q:
+        line(q, r'\[akitest\] os end 00000000', 400)
+        time.sleep(1)
+        no_bad(q)
+        log = q.log()
+    with open(trace) as f: ops = [int(x) for x in re.findall(r'scsi_req_parsed target 3 lun 0 tag \d+ command (\d+)', f.read())]
+    p, a = cd_places(log), dict((w, v) for w, v, _ in ak_places(log))
+    check({0x47, 0x4B} <= set(ops) and 0xA5 in ops and 0xBE not in ops, 'Not the drive asked: commands %s' % sorted(set(ops)))
+    check(re.findall(r'play ended err (\w\w)', log) == ['00', 'fe'], 'Not as expected: how the drive\'s plays ended, %s' % re.findall(r'play ended err (\w\w)', log))
+    for what, w in (('cd.device', {k: v[0] for k, v in p.items()}), ('Akiko', a)):
+        check(abs(w['tone'] - 113) <= 12 and abs(w['paused'] - 188) <= 15 and w['paused'] == w['still paused'], 'Not the drive\'s position: %s %s' % (what, w))
+    check(not [h for h in cdda_heard(wav)[2] if h[1] is not None], 'Heard in the Mac\'s sound: a track the drive plays')
+    res.append('the drive\'s own play by PLAY AUDIO, silent here')
+
+    q, wav, trace = boot('other', True, False, ['WHDLoad PLAY', 'cdtest END'])
+    with q:
+        line(q, r'\[akitest\] off play: at')
+        q.sendkey('ctrl-meta_l-s')
+        check(q.wait_log(r'\[sav\] saved 1: ', 60), 'Not saved: the save key during a play')
+        at = len(q.log())
+        for _ in range(3): at = line(q, r'\[akitest\] off play: at[^\n]*\n', 60, at).end()
+        q.sendkey('ctrl-meta_l-l')
+        m = q.wait_log(r'\[sav\] loaded 1: ', 60)
+        check(m, 'Not loaded: the load key during a play')
+        line(q, r'\[akitest\] off play: ended 00000001 ok', 60, m.end())
+        line(q, r'\[cdtest\] playing')
+        at = len(q.log())
+        time.sleep(1)
+        q.mon.cmd('eject -f cd3')
+        e = line(q, r'\[cdtest\] play ended err (\w\w)', 60, at)
+        time.sleep(1)
+        no_bad(q)
+        log = q.log()
+    check(e.group(1) not in ('00', 'fe'), 'Not an error: a play whose disc is taken out ended with %s' % e.group(1))
+    cut = log.index('[sav] loaded 1')
+    old, new = [v for w, v, _ in ak_places(log[:cut])], [v for w, v, _ in ak_places(log[cut:])]
+    check(new and new[0] < old[-1] and new == sorted(new), 'Not from the state\'s position: %s after %s' % (new, old[-3:]))
+    seq = [k for _, k, _, _, _, _ in cdda_heard(wav)[2] if k is not None]
+    back = [i for i in range(1, len(seq)) if seq[i] < seq[i - 1]]
+    check(back and seq[back[0] - 1] - seq[back[0]] >= 1 and 7 in seq, 'Not heard: the track after the state was loaded, steps %s' % seq[::25])
+    res.append('heard with a drive that refuses, from the state\'s sector %d after %d; the disc out: error %s' % (new[0], old[-1], e.group(1)))
+    os.remove(img)
+    return '; '.join(res)
 
 
 def cdrom(i, path):
@@ -9280,7 +9703,7 @@ TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu'
          ('midi', 'rom', t_midi), ('paulaser', 'rom', t_paulaser), ('seriallink', 'rom', t_seriallink), ('camd', 'rom', t_camd),
          ('print', 'rom', t_print), ('xfer', 'rom', t_xfer), ('slip', 'rom', t_slip),
          ('gui', 'rom', t_gui), ('media', 'rom', t_media), ('cdinstall', 'rom', t_cdinstall), ('cdgui', 'rom', t_cdgui), ('cdformat', 'rom', t_cdformat), ('extras', 'bench', t_extras),
-         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('toolbox', 'bench', t_toolbox), ('cdchange', 'bench', t_cdchange), ('akiko', 'rom', t_akiko), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
+         ('cdfs', 'bench', t_cdfs), ('macvol', 'bench', t_macvol), ('toolbox', 'bench', t_toolbox), ('cdchange', 'bench', t_cdchange), ('cdda', 'rom', t_cdda), ('akiko', 'rom', t_akiko), ('saga', 'rom', t_saga), ('netlog', 'bench', t_netlog), ('macether', 'bench', t_macether), ('daynaport', 'bench', t_daynaport),
          ('windows', 'bench', t_windows), ('dmahigh', 'bench', t_dmahigh), ('vbr0', 'bench', t_vbr0), ('savestate', 'bench', t_savestate), ('beam', 'bench', t_beam), ('monitors', 'bench', t_monitors), ('macmonitor', 'bench', t_macmonitor), ('copdma', 'bench', t_copdma), ('dispauto', 'bench', t_dispauto), ('eclock', 'bench', t_eclock), ('regs', 'bench', t_regs), ('adblost', 'bench', t_adblost), ('ntsc', 'bench', t_ntsc), ('speed', 'bench', t_speed),
          ('fullcheck', 'rom', t_fullcheck), ('validate', 'rom', t_validate), ('hwtest', 'rom', t_hwtest),
          ('aros', 'rom', t_aros), ('ramfree', 'rom', t_ramfree), ('records', 'bench', t_records),
@@ -9330,8 +9753,8 @@ def main():
               % (nbad, '; references are stored only from a pinned run' if args.update_refs else '; --unpinned runs anyway'))
         return 2
     if not args.no_build:
-        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest regtest akitest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test kickfile-test net cd32 extras')
-        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'toolboxfs', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'regtest', 'akitest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test', 'kickfile-test', 'net', 'cd32', 'extras'],
+        print('build: make all p96 macfs macfs-host audtest sertest paulaser serlink camdtest macmidi joytest reboot hwprobe crashtest fdhw fdtest floppy sprtest shrtest shrgfx agatest sagatest blitpat paulatest traptest cputest shutdown installer wintest dmahigh vbrtest regtest akitest rectest beamtest copdma dispauto eclocktest adbtest ntsctest p96swap p96ptr loadrecords macchipset montest sysfolder chkautoinc-test hfscat-test kickfile-test net cd32 extras')
+        r = subprocess.run(['make', '-s', '-C', BOOT, '-j8', 'all', 'p96', 'macfs', 'macfs-host', 'toolboxfs', 'audtest', 'sertest', 'paulaser', 'serlink', 'camdtest', 'macmidi', 'joytest', 'reboot', 'hwprobe', 'crashtest', 'fdhw', 'fdtest', 'floppy', 'sprtest', 'shrtest', 'shrgfx', 'agatest', 'sagatest', 'blitpat', 'paulatest', 'traptest', 'cputest', 'shutdown', 'installer', 'wintest', 'dmahigh', 'vbrtest', 'regtest', 'akitest', 'rectest', 'beamtest', 'copdma', 'dispauto', 'eclocktest', 'adbtest', 'ntsctest', 'p96swap', 'p96ptr', 'loadrecords', 'macchipset', 'montest', 'sysfolder', 'chkautoinc-test', 'hfscat-test', 'kickfile-test', 'net', 'cd32', 'extras'],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if r.returncode:
             print(r.stdout[-2000:]); print('Not built: make exit %d' % r.returncode); return 1

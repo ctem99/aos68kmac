@@ -31,6 +31,8 @@
  *     clock (cart/paula.c audio_tick), so no two buffer ends share one interrupt.
  * "paulatest dev" runs only the audio.device write of D, 1800 cycles (6.5 s), without Paula and with
  * allocation precedence 127: for running beside a player that has allocated the channels.
+ * "paulatest attach" runs E1 and E2 alone (bench/winref.py: in WinUAE, whose audio.device waits for ever
+ * in D, its channel's interrupt taken over).
  * Built by "make paulatest" (bench/), position independent, one hunk, no relocations. */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -112,7 +114,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 {
 	void *exec = *(void **)4, *dos;
 	u8 *mem, *atk, *s32, *sq16, *ramp, *pers, *s2;
-	u32 i, k;
+	u32 i, k, attach = 0;
 	dos = (void *)call(exec, -552, 36, 0, 0, (u32)"dos.library");
 	mem = (u8 *)call(exec, -198, 4096, 0x10002, 0, 0);                  /* AllocMem CHIP|CLEAR */
 	if (!dos || !mem) { say("[pt] no dos or chip memory\n"); return 20; }
@@ -131,10 +133,12 @@ __attribute__((section(".text.entry"))) int _start(void)
 			call(exec, -414, 0, 0, 0, (u32)dos);
 			return 0;
 		}
+		attach = a && a[0] == 'a';
 	}
 	REG(0x096) = 0x000F; REG(0x09A) = 0x0780; REG(0x09C) = 0x0780; REG(0x09E) = 0x00FF;
 	say("[pt] paulatest start\n");
 	call(dos, -198, 0, 50, 0, 0);
+	if (attach) goto e1;
 
 	say("[pt] A dma ch0 attack+loop\n");
 	chan(0, atk, 1024, 200, 64);
@@ -188,7 +192,7 @@ __attribute__((section(".text.entry"))) int _start(void)
 	dev_test(exec, mem, s32, s2, 1, 600);
 	call(dos, -198, 0, 25, 0, 0);
 
-	say("[pt] E1 ch0 modulates ch1 volume\n");
+e1:	say("[pt] E1 ch0 modulates ch1 volume\n");
 	REG(0x09E) = 0x8001;
 	chan(0, ramp, 64, 3546, 0); chan(1, s32, 16, 254, 0);
 	REG(0x09C) = 0x0180;
@@ -207,8 +211,8 @@ __attribute__((section(".text.entry"))) int _start(void)
 	say("[pt] E2 done\n");
 	call(dos, -198, 0, 25, 0, 0);
 
-	say("[pt] F dma ch0 period 80\n");
-	{
+	if (!attach) {
+		say("[pt] F dma ch0 period 80\n");
 		u8 *tio = mem + 2700;                                     /* struct timerequest, 40 bytes */
 		u32 *ev = (u32 *)(mem + 2744), ef, n;                     /* two EClockVals */
 		for (i = 0; i < 40; i++) tio[i] = 0;

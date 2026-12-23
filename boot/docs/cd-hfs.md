@@ -42,14 +42,14 @@ power-on, the CD32 boot animation) is not covered.
   device task. CD_READ at any byte offset (whole sectors straight into the buffer, the rest through a
   16-sector read-ahead); CD_READXL (each CDXL node filled in turn, its IntCode called with a1 = IntData and
   a2 = the node, paced at the CD_CONFIG XL speed, 75 or 150 sectors per second); CD_INFO; CD_CONFIG;
-  CD_TOCLSN and CD_TOCMSF (READ TOC); CD_PLAYTRACK, CD_PLAYMSF and CD_PLAYLSN (PLAY AUDIO(12) to the drive's
-  analogue output); CD_PAUSE; CD_QCODELSN and CD_QCODEMSF (READ SUB-CHANNEL); CD_CHANGENUM and
-  CD_CHANGESTATE (macscsi.device's); CD_GETGEOMETRY; CD_GETNUMTRACKS. A drive that refuses PLAY AUDIO gets a
+  CD_TOCLSN and CD_TOCMSF (READ TOC); CD_PLAYTRACK, CD_PLAYMSF and CD_PLAYLSN (the tracks
+  read as data and mixed into the Mac's sound, or PLAY AUDIO(12) to the drive's analogue output: cartridge.md "Chip set CD32", CD Audio); CD_PAUSE; CD_QCODELSN and CD_QCODEMSF (READ SUB-CHANNEL); CD_CHANGENUM and
+  CD_CHANGESTATE (macscsi.device's); CD_GETGEOMETRY; CD_GETNUMTRACKS. A drive that refuses both gets a
   timed play: the request completes after the tracks' length, and CD_QCODE reports the position from the
   elapsed time, without sound. CD_EJECT: "Disc changer" below. CD_ADDCHANGEINT: held until CD_REMCHANGEINT or AbortIO,
   its interrupt caused (exec Cause) after a disc is taken out or put in, at most 2 s later (one TD_ADDCHANGEINT
-  request of macscsi.device's, kept from the first OpenDevice on). CD_ATTENUATE, CD_SEARCH, CD_MOTOR and CD_SEEK are
-  accepted without effect; CD_ADDFRAMEINT is held until removed and never called.
+  request of macscsi.device's, kept from the first OpenDevice on). CD_ATTENUATE sets the level of
+  a track mixed here, at once or over the sectors given; CD_SEARCH, CD_MOTOR and CD_SEEK are accepted without effect; CD_ADDFRAMEINT is held until removed and never called.
   `make -C cd32 CDDEBUG=1 O=../out/cd32dbg`: every command (CD_READ: the first 16) on the serial console.
 - Disc changer: CD_EJECT with io_Length 1 (door open) puts the next image of a BlueSCSI's folder CD<id> into the drive, by the
   Toolbox command SET_NEXT_CD ($D8); io_Length 0 does nothing, io_Actual is 0 (the door was closed). The facts below are
@@ -74,15 +74,15 @@ power-on, the CD32 boot animation) is not covered.
 - freeanim.library 40.1: the CD32 library a program opens to release the boot animation's memory; no
   functions.
 - bench/cdtest: CD_INFO, the TOC, CD_READ of the primary volume descriptor and of 100 bytes at an odd
-  offset, CD_READXL over three nodes, CD_PLAYTRACK with CD_QCODELSN, CD_PAUSE and AbortIO, on the console.
-- qemu's scsi-cd serves one data track (an ISO image): CD audio tracks are on a BlueSCSI "CD3 <name>.cue"
-  image or a real disc only.
+  offset, CD_READXL over three nodes, CD_PLAYTRACK with CD_QCODELSN, CD_PAUSE and AbortIO, on the console; PLAY and END: test cdda.
+- Audio tracks: a real disc, a BlueSCSI "CD3 <name>.cue" image, or qemu's scsi-cd with `audio-tracks=<list>`
+  (tests/qemu-scsi-cd-audio.patch; tests/cue.py makes the list from a cue sheet).
 - Discs that take over the machine: a program that reads the disc through Akiko's CD controller itself needs the chip
   set CD32 (Hardware Options; cartridge.md "Chip set CD32"). Last Ninja 3 (System 3, 1994) is one: its NINJA3, started by the
   disc's S:Startup-Sequence, writes $0 to address 4, sets SR to $2700 and loads NINJA.A with its own CD driver. The disc's
   data come from the first CD-ROM drive, as for CD0:. With OCS, ECS or AGA its screen stays black. The WHDLoad install LastNinja3CD32 runs
   the same game files (its Disk.1 and Disk.2 are the disc's NINJA.A and NINJA.B, byte for byte).
-- Not covered: CD audio as digital samples. The CD32 controller's serial protocol
+- The CD32 controller's serial protocol
   (programs that clock the pad through CIA-A PRA bit 7 and POTGO, WHDLoad CD32 installs among them) is on
   the joystick layer in layout CD32 (cart/adb.c "CD32 pad serial protocol").
 

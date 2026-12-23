@@ -13,20 +13,22 @@ click 68 199                                           # the requester's first m
 wait 10
 mark title 60
 key spc
-wait 3
-key ret                                                # Start Game
-wait 4
+until 60 colours 140
+until 20 still 0.5
+mark first 140                                         # its menu
+until 40 change 3 : key ret / 10                       # Start Game
+until 20 still 0.5
 mark map
-key ret
-wait 4
-mark play 30
+until 60 colours 60 : key ret / 20
+wait 2
+mark play 60
 key s                                                  # frames a second, top left
-key right 700
+key right 2500                                         # it turns by whole degrees a frame, gathering speed by 1 a frame above 75 a second: no degree in the first second there
 moved turned 2                                         # the picture is a fifth of the screen
 key up 1500
-key esc                                                # no measure: it sounds only on a pill and at Quit, both during input (sound.wav)
-wait 5
-mark menu 60
+until 30 colours 140 : key esc / 10                     # no measure: it sounds only on a pill and at Quit, both during input (sound.wav)
+until 20 still 0.5
+mark menu 140
 repeat 3 key down
 key ret                                                # Quit
 workbench 30

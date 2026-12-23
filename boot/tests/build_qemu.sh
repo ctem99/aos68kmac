@@ -9,6 +9,7 @@
 #   qemu-darwin-poll.patch        main-loop timeouts below 1 ms on hosts without ppoll (macOS)
 #   qemu-scsi-daynaport.patch     device scsi-daynaport (BlueSCSI DaynaPORT emulation)
 #   qemu-bluescsi-toolbox.patch   BlueSCSI Toolbox commands on scsi-hd and scsi-cd (toolbox-dir; tests toolbox, cdchange)
+#   qemu-scsi-cd-audio.patch      audio tracks on scsi-cd: READ CD, TOC, play position (audio-tracks; test cdda)
 #   qemu-macfb-dafb-base.patch    the display starts at the DAFB video base registers (Mac.card SetPanning)
 #   qemu-coreaudio-volume.patch   sound output at QEMU_AUDIO_VOLUME per cent (default 0: silent; sound is checked from WAV captures)
 #   qemu-esp-pdma-stall.patch     pseudo-DMA stalls with bus errors (sysbus-esp.pdma-stall; test pdmafault); bus error SSW from 0
@@ -25,7 +26,7 @@ set -eu
 VER=11.1.2
 SHA=731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016
 URL=https://download.qemu.org/qemu-$VER.tar.xz
-PATCHES="qemu-m68k-movec-68040.patch qemu-m68k-fsave.patch qemu-darwin-poll.patch qemu-scsi-daynaport.patch qemu-bluescsi-toolbox.patch qemu-macfb-dafb-base.patch qemu-coreaudio-volume.patch qemu-esp-pdma-stall.patch qemu-m68k-tlb-modified.patch"
+PATCHES="qemu-m68k-movec-68040.patch qemu-m68k-fsave.patch qemu-darwin-poll.patch qemu-scsi-daynaport.patch qemu-bluescsi-toolbox.patch qemu-scsi-cd-audio.patch qemu-macfb-dafb-base.patch qemu-coreaudio-volume.patch qemu-esp-pdma-stall.patch qemu-m68k-tlb-modified.patch"
 case $(uname -m) in arm64) DEFPREFIX=/Volumes/osport/common/qemu-aos-arm64 ;; *) DEFPREFIX=/Volumes/osport/common/qemu-aos ;; esac
 PREFIX=${1:-$DEFPREFIX}
 # QEMU_PATCHES set (empty: stock qemu): only those patches, in that order, and only into a PREFIX of its own, never

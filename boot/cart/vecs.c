@@ -16,6 +16,7 @@
 #include "../move16.h"
 #include "../vsprite.h"
 #include "../cd32/akiko.h"
+#include "../saga/saga.h"
 #define MREC ((struct mm_rec *)MM_REC_ADDR)
 extern u32 mmu_mapped[];              /* chip.c */
 extern int mmu_a24;                   /* chip.c: 24-bit addressing in user mode */
@@ -308,10 +309,11 @@ static void scc_init(void)
  *  - A timer counts while START (bit 0) is set, and only then: clearing START stops it and the
  *    counter holds its value. (Before, a write was inferred from a changed cell, and a stopped timer
  *    went on counting: a one-shot timer restarted with the count it held was never seen to restart.)
- *  - The count that reaches 0 sets the pending ICR flag and reloads the counter from the latch; a
- *    one-shot timer then stops (START cleared). A continuous timer's reload takes one count, so its
- *    period is latch + 1 counts (WinUAE cia.cpp CIA_update_check: ICR on reaching 0, "period is
- *    latch + 1"); timer.device's E-clock time counts $10000 per underflow of latch $FFFF.
+ *  - The count after 0 sets the pending ICR flag and reloads the counter from the latch; a one-shot
+ *    timer then stops (START cleared). The period is latch + 1 counts (Minimig cia_timera.v "underflow =
+ *    zero & start & count"). A timer that stands at 0 has not told its underflow: timer.device's
+ *    ReadEClock adds $10000 for a pending one, so told at 0 the time was a period (92 ms) ahead there
+ *    and the next reading below it (WolfPac divides by the frames a second worked out from it).
  *  - ICR writes set or clear mask bits (bit 7 SET/CLR) at once; the cell keeps the read value.
  *  - CIA-A PRA/DDRA writes: the input bits read the pins at once (pra_apply).
  * The timers count the E-clock (709379 Hz) from VIA T2 time, at most CIA_STEP counts at a time
@@ -319,12 +321,27 @@ static void scc_init(void)
 struct ciat { u8 run; u16 last, lat; };
 static struct ciat ta_a = { 0, 0, 0xffff }, tb_a = { 0, 0, 0xffff }, ta_b = { 0, 0, 0xffff }, tb_b = { 0, 0, 0xffff };
 
-/* A continuous timer that went past 0 by over counts: its period is lat + 1, lat twice. The underflows << 16 | the count.
- * Not inlined: rare, and tick_timer is in the cartridge eight times */
-static __attribute__((noinline)) u32 tick_wrap(u32 over, u32 lat)
+/* A timer whose count v is passed by dec counts. One-shot: reload and stop. Continuous: its period is lat + 1, one count
+ * of it at 0. The underflows << 16 | the count. Not inlined: rare, and tick_timer is in the cartridge eight times */
+static __attribute__((noinline, optimize("Os"))) u32 tick_under(volatile u8 *cr, struct ciat *t, u8 *pend, u8 flag, u32 dec, u32 v)
 {
-	u32 p = lat + 1, q = over % p;
-	return (over / p + 1) << 16 | (q ? p - q : lat);
+	u32 p = t->lat + 1u, over = dec - v - 1, un = 1;
+	if (*cr & 0x08) { t->run = 0; *cr &= (u8)~1; v = t->lat; }
+	else { un = over / p + 1; v = t->lat - over % p; }
+	*pend |= flag;
+	return un << 16 | v;
+}
+/* Timer B on timer A's underflows, ua of them: it stands at 0 until the next one, which is its own underflow; the first comes
+ * after count + 1, as the later ones (Minimig cia_timerb.v "underflow = zero & start & count"; WinUAE cia.cpp
+ * CIA_update_check, "timer == 0 && (cr & (CR_INMODE | CR_INMODE1))") */
+static __attribute__((noinline, optimize("Os"))) void tick_casc(volatile u8 *lo, struct ciat *t, u8 *pend, u32 v, u32 ua)
+{
+	if (v < ua) {
+		*pend |= 0x02;
+		if (lo[0x900] & 0x08) { t->run = 0; lo[0x900] &= (u8)~1; v = t->lat; }
+		else v = t->lat - (ua - v - 1) % (t->lat + 1u);
+	} else v -= ua;
+	t->last = (u16)v; lo[0] = (u8)v; lo[0x100] = (u8)(v >> 8);
 }
 /* inlined: four calls a tick, whose arguments each cost more than a running timer's count. inm: the control register's INMODE
  * bits, ua timer A's underflows for a timer B that counts them (cia_count); returned: the underflows of this timer */
@@ -335,14 +352,15 @@ static inline __attribute__((always_inline)) u32 tick_timer(volatile u8 *lo, vol
 	u32 un = 0;
 	if (c & (0x10 | inm)) {                                     /* one test for both in the running case */
 		if (c & 0x10) { v = t->lat; c &= (u8)~0x10; *cr = c; }  /* FORCE LOAD (cia_write handles it at once) */
-		if (c & inm) dec = c & inm & 0x40 ? (u16)ua : 0;
+		if (c & inm) {
+			if ((c & inm & 0x40) && (c & 0x01)) { t->run = 1; tick_casc(lo, t, pend, v, ua); return 0; }
+			dec = 0;
+		}
 	}
 	t->run = c & 0x01;                                          /* START clear: stopped, the counter holds */
 	if (t->run) {
-		if (v <= dec && dec) {                              /* no counts (CNT, a cascade, a redraw): no underflow */
-			*pend |= flag;
-			if (c & 0x08) { t->run = 0; *cr = (u8)(c & ~1); v = t->lat; un = 1; }   /* one-shot: reload, stop */
-			else { un = tick_wrap((u32)(dec - v), t->lat); v = (u16)un; un >>= 16; }
+		if (v < dec) {
+			un = tick_under(cr, t, pend, flag, dec, v); v = (u16)un; un >>= 16;
 		} else {
 			v = (u16)(v - dec);
 		}
@@ -599,7 +617,7 @@ static RC_COLD void rnd_check(void)
 static void rnd_alloc(void), sig_alloc(void), mb_alloc(void);
 static void fill_screen(u16 c12);
 static void clut_rgb332(void);
-static int clut_own;                /* AGA build, 8-bit DAFB video: the cartridge loads the CLUT itself */
+int clut_own;                       /* AGA build, 8-bit DAFB video: the cartridge loads the CLUT itself */
 static u8 clut_dafb;                /* 8-bit DAFB video: clut_own follows the chip set (vecs_init, chip_live) */
 
 /* ---- per-tick service, called from l6_handler at IPL 6 ----
@@ -1041,10 +1059,37 @@ void cia_live(void)
 	if (d > 60000) d = 60000;
 	live_frac += d << 8; l = live_frac / beam_lq; live_frac -= l * beam_lq;
 	live_d += d; live_l += l;
-	cia_count(d, l);
 	if (icr_taken_a) { pend_a &= (u8)~icr_taken_a; icr_taken_a = 0; deliv_a = 0; }
 	if (icr_taken_b) { pend_b &= (u8)~icr_taken_b; icr_taken_b = 0; deliv_b = 0; }
+	cia_count(d, l);
 	icr_out();
+}
+/* timer.device's ReadEClock and GetSysTime (cart.S clk_al), at any IPL: at least one count past the last. Each reads CIA-A's timer B
+ * three times ([V40] kickstart/timer/micro.asm ReadEClockTime), so on an Amiga no two calls find the same count; a program divides
+ * by the difference (WolfPac's frame limiter). Two VIA clocks are 1.8 counts. */
+void cia_now(void)
+{
+	u16 t = live_d ? live_t2 : t2_last;
+	while ((u16)(t - t2_now()) < 2) ;
+	cia_live();
+}
+extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);
+extern void clk_eclock(void), clk_systime(void);
+extern u32 clk_orig[2];
+/* vbr.c rec_newlib, as dos.library comes: timer.device is there. One older than V36 has neither function: lib_NegSize */
+COLD void clk_hook(void)
+{
+	static const char name[] = "timer.device";
+	u32 eb = *(volatile u32 *)4, r[6], l;
+	r[2] = eb + 350; r[3] = (u32)name;                                              /* FindName(&DeviceList, name) */
+	l = lvo_call(eb, -276, r);
+	if (!l || *(volatile u16 *)(l + 16) < 66) return;
+	clk_orig[0] = *(volatile u32 *)(l - 58); clk_orig[1] = *(volatile u32 *)(l - 64);   /* the vectors' JMPs, before a call can come */
+	r[3] = l;
+	r[0] = (u32)clk_eclock; r[2] = (u32)-60; lvo_call(eb, -420, r);                 /* SetFunction */
+	r[0] = (u32)clk_systime; r[2] = (u32)-66; lvo_call(eb, -420, r);
+	lvo_call(eb, -636, r);                                                          /* CacheClearU */
+	puts_("[vecs] timer.device clock led\n");
 }
 
 /* INTREQR read (chip.c acc_take; frame: the access fault's) by code that VERTB's interrupt can interrupt, IPL 0-3. A program that polls it for VERTB while the
@@ -2414,18 +2459,18 @@ static COLD void add_fast_ram(void)
 }
 
 /* Boot settings (HWINFO format 3, written by the boot selector in stage 2; bootsel.h):
- * [17] bits 0-1 chip set (0 = this build's, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32), bit 8 P96 Mac.card off, bit 9 game
+ * [17] bits 0-1 chip set (0 = this build's, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32, with bit 4 SAGA), bit 8 P96 Mac.card off, bit 9 game
  * pad layer on at startup, bits 12-13 layout (0 joystick 1 button, 1 joystick 2 buttons, 2 CD32),
  * bits 16-17 source (0 built-in defaults, 1 saved on the boot disk, 2 chosen in the selector);
  * [18] fast RAM limit in bytes ($FFFFFFFF = all); [19..21] pad keys (raw ADB codes, MSB first:
  * up down left right / red blue green yellow / play forward reverse -; $FF = none). */
-static const char *const cs_name[4] = { "OCS", "ECS", "AGA", "CD32" };
+static const char *const cs_name[5] = { "OCS", "ECS", "AGA", "CD32", "SAGA" };
 static COLD void boot_settings(void)
 {
 	u32 f = HWINFO[17], i;
 	static const char *const src_name[4] = { "built-in defaults", "saved on the boot disk", "boot selector", "?" };
 	if (!have_hw || HWINFO[1] < 3) return;
-	if (f & 3) chip_select(f & 8 ? 3 : (int)(f & 3) - 1);
+	if (f & 3) chip_select(f & 16 ? 4 : f & 8 ? 3 : (int)(f & 3) - 1);
 	if (f & 4) chip_ntsc = 1;                 /* Agnus NTSC (vecs_init: agnus_boot) */
 	fast_limit = HWINFO[18];
 	mmu_a24 = (hwx7() & MM_A24) != 0;
@@ -2461,8 +2506,10 @@ COLD void chip_live(int set)
 {
 	int was = chip_aga;
 	u16 sr;
-	chip_select(set == 3 && !ak ? 2 : set);        /* its module is loaded at the program's start (rec_cmd_start) */
+	/* CD32 and SAGA: their module is loaded at the program's start (rec_cmd_start) */
+	chip_select((set == 3 && !ak) || (set == 4 && !sg) ? 2 : set);
 	if (ak) ak->on(chip_set == 3);
+	if (sg) { sg->on(chip_set == 4); sg_p = chip_set == 4 ? sg : 0; }
 	/* the beam: OCS has no BEAMCON0 (PAL), ECS and AGA take the BEAMCON0 written last (the Workbench's may be NTSC) */
 	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
 	beam_set();
@@ -2565,6 +2612,7 @@ COLD void vecs_init(void)
 	RTGINFO[13] = 0; RTGINFO[14] = 0;
 	RTGINFO[VS_SLOT] = 0;                 /* Mac.card's virtual hardware sprite: none until its InitCard (../vsprite.h) */
 	RTGINFO[VS_CLUT] = 0;                 /* Mac.card's CLUT: none until its InitCard (status overlay, ovl_rtg) */
+	RTGINFO[19] = 0;                      /* no CD audio track played (../cd32/cdda.h CDDA_SLOT) */
 	M16_OFF = 0;                          /* RTGINFO[16]: MOVE16 on (move16.h; diag.h D_MOVE16) */
 	dx_fill();
 	RTGINFO[DX_SLOT] = (u32)&dx_tab;      /* diagnostic table (diag.h) */
@@ -2627,7 +2675,7 @@ COLD void vecs_init(void)
  * 8 uses the RGB332 CLUT (clut_mode 1: set by the loader, or by clut_rgb332() here) else the Mac
  * standard CLUT (6x6x6 cube at 0..214 from white, black at 255); 4/2 use the loader's gray ramp
  * (clut_mode 2, 0 = black) else the Mac default (0 = white); 1 is Mac mono (1 = black). */
-static u32 pix24(u32 c)
+u32 pix24(u32 c)
 {
 	u32 r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, l;
 	switch (fbdepth) {
@@ -2687,6 +2735,8 @@ static void clut_load(const u32 *rgb)
 	}
 	clut_valid = 1;
 }
+/* the SAGA module's colours (saga/saga.c), whatever the CLUT holds: rgb the pixels' own, 0 RGB332 */
+COLD void clut_set(const u32 *rgb) { clut_valid = 0; clut_direct = rgb != 0; clut_load(rgb); }
 static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
 
 /* The frame CLUT (above): clut its entries, ht a hash from a colour to its entry + 1 (0: none), m0 the index -> entry
@@ -3265,8 +3315,7 @@ static __attribute__((noinline)) int line_px(u8 *buf, int cap, int wd, int xs, c
 /* super-hires shown 2:1: every other pixel of a line, n kept */
 static __attribute__((noinline)) void dec8(u8 *L, int n) { const u8 *s = L; for (; n > 0; n--) { *L++ = *s; s += 2; } }
 static __attribute__((noinline)) void dec32(u32 *L, int n) { const u32 *s = L; for (; n > 0; n--) { *L++ = *s; s += 2; } }
-/* n bytes to the framebuffer at dst (row_move, below) */
-static void row_move(u32 d, u32 s, u32 n);
+/* n bytes to the framebuffer at dst (row_move, below; vecs.h) */
 static void row_put(u32 dst, const u8 *src, int n) { row_move(dst, (u32)src, (u32)n); }
 
 /* Hold-and-modify (HRM "Hold-And-Modify Mode"; AGA: WinUAE drawing.cpp decode_ham_pixel_aga_fast).
@@ -3975,7 +4024,7 @@ static u16 s_sfm;
  * lines when d and s lie a multiple of 16 bytes apart and the copy may go upward (move16.h m16_copy); else MOVEM.L of
  * 32 bytes at a time (one instruction for eight longs; on the 68040 misaligned operands are allowed), from the start
  * when d lies below s or apart, else from the end */
-static __attribute__((noinline)) void row_move(u32 d, u32 s, u32 n)
+__attribute__((noinline)) void row_move(u32 d, u32 s, u32 n)
 {
 	register u32 a0 __asm__("a0"), a1 __asm__("a1"), d0 __asm__("d0");
 	if (d == s || !n) return;
@@ -4480,10 +4529,17 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 
 	lap_t = tc; lap_k = kc; lap_nest = rnd_part[RP_NEST];
 	/* P96 Mac.card: while its RTG screen is switched in, the framebuffer (and the CLUT) is not ours;
-	 * when it is switched back out, force one full redraw (background fill and CLUT included). */
+	 * when it is switched back out, force one full redraw (background fill and CLUT included). The chunky plane of the
+	 * chip set SAGA (saga/saga.c; rtg_was 2) lies in front of both. */
 	{
 		static u32 rtg_was;
-		if (RTGINFO[6]) { ovl_rtg(rtg_shadow(!rtg_was), !rtg_was); rtg_was = 1; rec_ok = 0; render_line = 0; return; }
+		u32 r = 0;
+		if (sg_p && (r = sg_p->render(rlim = ovl_on ? fbh - OVL_H : fbh))) {
+			ovl_dirty |= (r >> 1) & 1;
+			if (ovl_on) ovl_draw(r >> 8, 0);
+			renders++; rtg_was = 2;
+		} else if (RTGINFO[6]) { r = rtg_was != 1; ovl_rtg(rtg_shadow((int)r), (int)r); r = rtg_was = 1; }
+		if (r) { rec_ok = 0; render_line = 0; return; }
 		if (rtg_was) { rtg_was = 0; last_sig = 0; lastbg = 0xffffffff; clut_valid = 0; }   /* new signature -> full redraw */
 	}
 	/* the status overlay switched on or off: the screen filled with the background (also rows the picture leaves, which
@@ -4734,6 +4790,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			else if (reg == 0x1E4) dhv = chip_ecs;          /* DIWHIGH: ECS Agnus and later */
 			else if (reg == 0x098 && chip_aga) r[0x10E >> 1] = 0;     /* CLXCON resets CLXCON2 (AA p. 18; chip.c custom_write) */
 			else if (reg >= 0x120 && reg < 0x180) {
+				spr_ln = (int)y;
 				if (!pass) ;
 				else if (EV_AT(ev[e]) < SPR_LATE(reg < 0x140 ? reg * 2u : reg)) spr_move(reg, ev[e].val);
 				else if (reg < 0x140) spr_move(reg | 1, ev[e].val);     /* a pointer behind its first slot: the next line's */

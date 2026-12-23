@@ -2,8 +2,9 @@
  * Requests go to a device task (cd_task), which reads data with CMD_READ on macscsi.device unit 7 (the
  * first CD-ROM drive) and sends audio and TOC commands as HD_SCSICMD (SCSI-2, section 14: READ TOC
  * $43, READ SUB-CHANNEL $42, PLAY AUDIO(12) $A5, PAUSE/RESUME $4B).
- * Audio: PLAY goes to the drive (its analogue output). A drive that refuses it (qemu's scsi-cd has no
- * audio commands) gets a timed play instead: the request completes after the tracks' length and
+ * Audio: a track is read as data and mixed into the Mac's sound (cdda.h), or played by the drive at its
+ * analogue output (PLAY AUDIO), as the user's choice CD Audio has it; a drive that refuses the one gets the
+ * other. One that refuses both gets a timed play: the request completes after the tracks' length and
  * CD_QCODE reports the position from the elapsed time, without sound.
  * CD_READXL: each CDXL node is filled in turn and its IntCode called (a1 = IntData, a2 = node),
  * paced at the CD_CONFIG XL speed (75 or 150 sectors per second, 2048 bytes each).
@@ -19,6 +20,8 @@ extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);
 extern void int_call(u32 code, u32 data, u32 node);
 extern void task_entry(void);
 extern const char devname[];
+#define CDDA_PLAYER
+#include "cdda.h"
 
 #define SYSBASE (*(volatile u32 *)4)
 #define B(p, o)  (*(volatile u8 *)((u32)(p) + (o)))
@@ -147,8 +150,15 @@ static u32 toc_change = 0xFFFFFFFF;
 static u16 play_speed = 75, read_speed = 150, xl_speed = 75, sector_size = 2048, xl_ecc = 1, eject_reset = 0;
 static volatile u32 play_req, xl_req;
 static volatile u8 play_abort, xl_abort;
-static u8 play_sim, paused;
+static u8 paused;                   /* CD_PAUSE's mode: holds a play begun later too (cd.doc) */
+static u8 play_ring, play_sim;      /* the play goes through cdda.h, is timed; neither: the drive plays */
+static u8 play_tried;               /* bit 0 cdda.h, bit 1 the drive: had its turn at this play */
+static u8 play_err;                 /* what the play ends with */
 static u32 play_start, play_end, play_base_fr, play_t0;  /* timed play: start/end LSN, frames before t0, t0 in frames */
+static struct cdda cd;
+static u32 cd_heard, cd_since, cd_disc;   /* cd.heard as last seen, since when (frames); the disc's change count */
+#define CD_SECS 64                  /* cd's ring: 0.85 s, 150 KB, allocated at the first play */
+#define CD_READ_SECS 16             /* read at once */
 #define NPEND 8
 static volatile u32 chg_req[NPEND], frm_req[NPEND];
 static u8 *cache;                   /* 16 sectors read ahead for byte-addressed reads */
@@ -224,9 +234,11 @@ static u32 td_cmd(int cmd)
 	DoIO(scsi_io);
 	return L(scsi_io, IO_ACTUAL);
 }
+static void ring_fill(void);
 /* sectors [lsn, lsn + n) into dst; 0 = read */
 static int read_secs(u32 lsn, u32 n, void *dst)
 {
+	ring_fill();
 	W(scsi_io, IO_COMMAND) = 2;                  /* CMD_READ */
 	L(scsi_io, IO_DATA) = (u32)dst; L(scsi_io, IO_LENGTH) = n * 2048; L(scsi_io, IO_OFFSET) = lsn * 2048;
 	DoIO(scsi_io);
@@ -324,15 +336,18 @@ static void sleep_us(u32 us)
 }
 
 /* ---- audio ---- */
-static u32 play_pos(void)           /* current LSN of the play (timed play: from the elapsed time) */
+static u32 play_pos(void)           /* current LSN of the play (cdda.h's, timed play: from the elapsed time) */
 {
-	u32 f = play_base_fr + (paused ? 0 : now_fr() - play_t0);
+	u32 f;
+	if (play_ring) return cd.start + cd.out;
+	f = play_base_fr + (paused ? 0 : now_fr() - play_t0);
 	return play_start + f;
 }
 static void play_done(int err)
 {
 	u32 io = play_req;
 	play_req = 0;
+	if (play_ring) { cdda_stop(&cd); play_ring = 0; }
 	if (!io) return;
 	B(io, IO_ERROR) = (u8)err;
 	ReplyMsg(io);
@@ -340,22 +355,83 @@ static void play_done(int err)
 static void play_stop_drive(void)
 {
 	static const u8 pause[10] = { 0x4B, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-	if (!play_sim) scsi(pause, 10, 0, 0, 1);
+	if (!play_sim && !play_ring) scsi(pause, 10, 0, 0, 1);
 }
-static void play_begin(u32 io, u32 s, u32 e)
+/* the next sectors of the play into cd's ring; 0: refused */
+static int ring_read(void)
 {
 	u8 cdb[12];
-	u32 n = e > s ? e - s : 0;
-	if (play_req) { play_stop_drive(); play_done(CDERR_ABORTED); }
-	if (!n) { B(io, IO_ERROR) = (u8)CDERR_BADLENGTH; ReplyMsg(io); return; }
+	u32 n;
+	while ((n = cdda_room(&cd, CD_READ_SECS)) != 0) {
+		cdda_cdb(&cd, cdb, n);
+		sense[2] = 0;
+		if (scsi(cdb, 12, cdda_at(&cd), n * CDDA_RAW, 1) || scsi_act != n * CDDA_RAW) return 0;
+		cdda_got(&cd, n);
+	}
+	return 1;
+}
+/* the ring of a play kept full. Another disc, or sectors that cannot be read: the play ends with an error after those read */
+static void ring_fill(void)
+{
+	if (!play_req || !play_ring || cd.in == cd.total) return;
+	if (td_cmd(TD_CHANGENUM) == cd_disc && (ring_read() || (sense[2] & 15) == 6 || ring_read())) {
+		if (cd.in == cd.total || td_cmd(TD_CHANGENUM) == cd_disc) return;
+	}
+	cd.total = cd.in;
+	play_err = CDERR_NotSpecified;
+}
+static int ring_play(u32 s)
+{
+	int i;
+	if (!cd.ring) {
+		cd.ring = (unsigned int *)E4(LVO_AllocMem, CD_SECS * CDDA_RAW, 1, 0, 0);
+		if (!cd.ring) return 0;
+		cd.mask = CD_SECS - 1;
+	}
+	cdda_start(&cd, s, play_end - s);
+	cdda_hold(&cd, paused);
+	for (i = 0; i < 4 && !ring_read(); i++)
+		if ((sense[2] & 15) != 6) break;             /* only UNIT ATTENTION is asked again */
+	if (!cd.in) return 0;
+	cd_disc = td_cmd(TD_CHANGENUM);
+	cd_heard = 0; cd_since = now_fr();
+	return 1;
+}
+static int drive_play(u32 s)
+{
+	static const u8 pause[10] = { 0x4B, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+	u8 cdb[12];
+	u32 n = play_end - s;
 	cdb[0] = 0xA5; cdb[1] = 0;
 	cdb[2] = (u8)(s >> 24); cdb[3] = (u8)(s >> 16); cdb[4] = (u8)(s >> 8); cdb[5] = (u8)s;
 	cdb[6] = (u8)(n >> 24); cdb[7] = (u8)(n >> 16); cdb[8] = (u8)(n >> 8); cdb[9] = (u8)n;
 	cdb[10] = 0; cdb[11] = 0;
-	play_sim = scsi(cdb, 12, 0, 0, 1) != 0;
-	play_start = s; play_end = e; play_base_fr = 0; play_t0 = now_fr(); paused = 0;
-	play_abort = 0;
+	if (scsi(cdb, 12, 0, 0, 1)) return 0;
+	if (paused) scsi(pause, 10, 0, 0, 1);
+	return 1;
+}
+/* the play from sector s on, in the first way not tried yet that does it */
+static void play_go(u32 s)
+{
+	int i, drive = CDDA_BY_DRIVE();
+	play_ring = play_sim = 0;
+	for (i = 0; i < 2; i++, drive = !drive) {
+		if (play_tried & (1 << drive)) continue;
+		play_tried |= (u8)(1 << drive);
+		if (drive ? drive_play(s) : ring_play(s)) { play_ring = (u8)!drive; return; }
+	}
+	play_sim = 1;
+	play_base_fr = s - play_start; play_t0 = now_fr();
+}
+static void play_begin(u32 io, u32 s, u32 e)
+{
+	u32 n = e > s ? e - s : 0;
+	if (play_req) { play_stop_drive(); play_done(CDERR_ABORTED); }
+	if (!n) { B(io, IO_ERROR) = (u8)CDERR_BADLENGTH; ReplyMsg(io); return; }
+	play_start = s; play_end = e;
+	play_abort = play_tried = play_err = 0;
 	play_req = io;
+	play_go(s);
 }
 /* the drive's audio status (READ SUB-CHANNEL, current position); fills q (QCode, LSN form) */
 static int subq(u8 *st, u8 *q)
@@ -376,6 +452,14 @@ static void play_service(void)
 	u8 st;
 	if (!play_req) return;
 	if (play_abort) { play_stop_drive(); play_done(CDERR_ABORTED); return; }
+	if (play_ring) {
+		u32 t = now_fr();
+		ring_fill();
+		if (cd.out == cd.total) { play_done(play_err); return; }
+		if (paused || cd.heard != cd_heard) { cd_heard = cd.heard; cd_since = t; }
+		else if (t - cd_since > 75) { t = play_pos(); cdda_stop(&cd); play_go(t); }   /* the mixer asks for nothing: no sound chip */
+		return;
+	}
 	if (paused) return;
 	if (play_sim) { if (play_pos() >= play_end) play_done(0); return; }
 	if (subq(&st, 0) || (st != 0x11 && st != 0x12)) play_done(0);   /* $11 playing, $12 paused */
@@ -635,11 +719,11 @@ static void dispatch(u32 io)
 		static u8 cdb[10] = { 0x4B, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 		L(io, IO_ACTUAL) = paused;
 		if (len && !paused) {
-			if (play_req) { play_base_fr = play_pos() - play_start; cdb[8] = 0; if (!play_sim) scsi(cdb, 10, 0, 0, 1); }
+			if (play_req) { play_base_fr = play_pos() - play_start; cdb[8] = 0; if (play_ring) cdda_hold(&cd, 1); else if (!play_sim) scsi(cdb, 10, 0, 0, 1); }
 			paused = 1;
 		} else if (!len && paused) {
 			paused = 0;
-			if (play_req) { play_t0 = now_fr(); cdb[8] = 1; if (!play_sim) scsi(cdb, 10, 0, 0, 1); }
+			if (play_req) { play_t0 = now_fr(); cdb[8] = 1; if (play_ring) cdda_hold(&cd, 0); else if (!play_sim) scsi(cdb, 10, 0, 0, 1); }
 		}
 		break;
 	}
@@ -647,7 +731,7 @@ static void dispatch(u32 io)
 		u8 q[12], st;
 		u32 i;
 		if (!play_req) { err = CDERR_InvalidState; break; }
-		if (play_sim) {
+		if (play_sim || play_ring) {
 			u32 p = play_pos();
 			int t;
 			if (p >= play_end) p = play_end - 1;
@@ -660,8 +744,12 @@ static void dispatch(u32 io)
 		L(io, IO_ACTUAL) = 12;
 		break;
 	}
-	case CD_ATTENUATE:
-		L(io, IO_ACTUAL) = 0x7FFF;
+	case CD_ATTENUATE:                  /* cd.doc: io_Offset the level to reach, -1 none, in io_Length frames of a play */
+		if (off <= CDDA_FULL) {
+			cd.fade = 0; cd.goal = (int)off;
+			if (len) cd.fade = len; else cd.gain = (int)off;
+		}
+		L(io, IO_ACTUAL) = play_req && !play_ring ? CDDA_FULL : (u32)cd.gain;   /* the drive's level is its own */
 		break;
 	case CD_CHANGENUM:
 		L(io, IO_ACTUAL) = td_cmd(TD_CHANGENUM);
@@ -741,6 +829,7 @@ void cd_task(void)
 		for (i = 20; i < 32; i++) B(clk_io, i) = B(tmr_io, i);
 	}
 	watch_disc();
+	cd.gain = CDDA_FULL;
 	cd_port = port;
 	task_up = 1;
 	E4(LVO_Signal, SIGF_SINGLE, 0, 0, opener);
@@ -751,7 +840,11 @@ void cd_task(void)
 		if (tmr_busy && E4(LVO_CheckIO, 0, 0, 0, tmr_io)) { E4(LVO_WaitIO, 0, 0, 0, tmr_io); tmr_busy = 0; }
 		while ((io = E4(LVO_GetMsg, 0, 0, port, 0)) != 0) dispatch(io);
 		play_service();
-		if (play_req && !tmr_busy) { tmr_start(200000); tmr_busy = 1; }
+		if (play_req && !tmr_busy) {
+			u32 n = cd.total - cd.out;                 /* the end of a play through cdda.h on its frame */
+			tmr_start(!play_ring || paused ? 200000 : n < 8 ? (n + 1) * 13334 : 100000);
+			tmr_busy = 1;
+		}
 	}
 }
 

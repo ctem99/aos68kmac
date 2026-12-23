@@ -68,7 +68,8 @@ struct spr {
 	s16 vstart, vstop;
 	u8 dma, fetch, armed, wb;     /* data lines running; POS/CTL fetch due; armed; bytes per data word */
 	u8 a[8], b[8];                /* SPRxDATA, SPRxDATB (the first wb bytes) */
-	u16 n, t;                     /* the sprite's number; beam position of its last move within the line (spr_cut), 0: none */
+	u16 n, t;                     /* the sprite's number; beam position of its last move within the line (spr_cut), 0: none;
+	                               * a piece: how far it shows before the sprite's next start, 35 ns units, 0: whole */
 };
 /* the eight sprites, then the line's pieces (spr_cut); a mask of what a line shows has a bit for each entry
  * (an int that is shifted down to 0: SPR_NP is at most 31) */
@@ -158,6 +159,18 @@ void spr_frame(const u16 *r)
 	}
 }
 
+/* The comparators see VSTART and VSTOP all through line y, not in the sprite's slots alone: a control word fetched on the
+ * line itself with that VSTART starts the data's fetches with the next line (the sprite shows one line less), and so does a
+ * move of SPRxPOS or SPRxCTL, before it with the old value and behind it with the new one; VSTOP met ends them, and POS and
+ * CTL are fetched only when it stands in the slots (WinUAE custom.cpp sprstartstop; Minimig agnus_spritedma.v dmastate_in) */
+int spr_ln;                           /* the line of spr_move's and spr_cut's moves */
+static __attribute__((noinline, optimize("Os"))) void spr_now(struct spr *s, int y)
+{
+	if (y <= vbe) return;
+	if (y == s->vstart) s->dma = 1;
+	if (y == s->vstop) s->dma = 0;
+}
+
 /* a copper MOVE to $120-$17E (SPRxPT, SPRxPOS, SPRxCTL, SPRxDATA, SPRxDATB); bit 0 of reg: a pointer moved after the
  * sprite's DMA of the line (vecs.c vecs_render), kept for spr_dma's end. Brian the Lion gives sprites 2 and 3 a new
  * list in the last line of their old one, behind their slots: taken in front of it, that line's data were the new
@@ -174,9 +187,13 @@ void spr_move(u16 reg, u16 v)
 		return;
 	}
 	s = &S[(reg - 0x140) >> 3];
+	if (!(reg & 4)) {
+		spr_now(s, spr_ln);
+		if (reg & 2) { s->ctl = v; s->armed = 0; } else s->pos = v;
+		ctlpos(s); spr_now(s, spr_ln);
+		return;
+	}
 	switch (reg & 6) {
-	case 0: s->pos = v; ctlpos(s); break;
-	case 2: s->ctl = v; ctlpos(s); s->armed = 0; break;
 	case 4: s->a[0] = (u8)(v >> 8); s->a[1] = (u8)v; s->wb = 2; s->armed = 1; break;
 	default: s->b[0] = (u8)(v >> 8); s->b[1] = (u8)v; s->wb = 2; break;
 	}
@@ -188,17 +205,15 @@ void spr_move(u16 reg, u16 v)
  * registers as they stood therefore hold for a position up to p + 1, for data up to p (WinUAE drawing.cpp sprwrite,
  * sprwrite_data_arm; measured there, bench/sprtest_winuae.py): when it was met since the sprite's last move (t), they
  * become a piece, an entry of its own behind S[8]. */
-static __attribute__((noinline)) int spr_h(const struct spr *s) { return ((s->pos & 0xFF) << 1) | (s->ctl & 1); }
-/* sprite s starts: what its last piece had still to show is not (the shift register loaded anew; lores sprite pixels) */
+static int spr_x(const struct spr *s, int n, int x0, int pw);
+static int spr_wx;                    /* x0 of the last line drawn: which of a doubled sprite's two places is in the window (spr_x) */
+static __attribute__((noinline)) int spr_h(const struct spr *s) { return (spr_x(s, s->n, spr_wx, 4) + spr_wx) >> 2; }
+/* sprite s starts: what its last piece had still to show is not (the shift register loaded anew) */
 static __attribute__((noinline, optimize("Os"))) void spr_over(const struct spr *s)
 {
-	int i;
 	struct spr *q;
 	for (q = &S[spr_np - 1]; q > &S[7]; q--)
-		if (q->n == s->n) {
-			for (i = spr_h(s) - spr_h(q); i < 64; i++) { u8 k = (u8)~(0x80 >> (i & 7)); q->a[i >> 3] &= k; q->b[i >> 3] &= k; }
-			return;
-		}
+		if (q->n == s->n) { q->t = (u16)(spr_x(s, s->n, spr_wx, 4) - spr_x(q, s->n, spr_wx, 4)); return; }
 }
 __attribute__((optimize("Os"))) void spr_cut(u16 reg, u16 v, int p)
 {
@@ -209,6 +224,7 @@ __attribute__((optimize("Os"))) void spr_cut(u16 reg, u16 v, int p)
 		u32 *d;
 		spr_over(s);
 		for (d = (u32 *)(void *)&S[spr_np++]; d < (u32 *)(void *)&S[spr_np]; ) *d++ = *q++;
+		S[spr_np - 1].t = 0;
 	}
 	s->t = (u16)t;
 	spr_move(reg, v);
@@ -269,7 +285,7 @@ int spr_dma(int y, int on)
 					s->pt = (s->pt + 2 * (u32)fwb) & chip_mask;
 				} else if (s->fetch) {
 					s->pos = *(const volatile u16 *)p; s->ctl = *(const volatile u16 *)(p + fwb);
-					ctlpos(s); s->armed = 0;
+					ctlpos(s); s->armed = 0; spr_now(s, y);
 					s->pt = (s->pt + 2 * (u32)fwb) & chip_mask;
 				}
 			}
@@ -312,7 +328,7 @@ u32 spr_sig(int m)
 	const struct spr *s;
 	for (s = S; m; s++, m >>= 1) {
 		if (!(m & 1)) continue;
-		h = sig_add(h, ((u32)s->n << 28) ^ ((u32)s->pos << 8) ^ (s->ctl & 0xFF) ^ ((u32)s->wb << 24));
+		h = sig_add(h, ((u32)s->n << 28) ^ ((u32)s->pos << 8) ^ (s->ctl & 0xFF) ^ ((u32)s->wb << 24) ^ ((u32)s->t << 12));
 		if (s->wb == 2) h = sig_add(h, ((u32)*(const u16 *)(const void *)s->a << 16) | *(const u16 *)(const void *)s->b);
 		else for (i = 0; i < s->wb; i += 4) h = sig_add(sig_add(h, *(const u32 *)(const void *)(s->a + i)), *(const u32 *)(const void *)(s->b + i));
 	}
@@ -336,26 +352,32 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 	int n, k, xmin = MAXW, xmax = -1, us = 2 - res, unit = 1 << us, cnt = 0, eb = 16, ob = 16;
 	int p1 = con2 & 7, p2 = (con2 >> 3) & 7, pf2pri = (con2 & 0x40) != 0;
 	u32 hid;
+	spr_wx = x0;
 	if (chip_aga) { eb = con4 & 0xF0; ob = (con4 & 15) << 4; }
 	if (p1 > 4) p1 = 4;
 	if (p2 > 4) p2 = 4;
 	/* from the last sprite to the first, so that the one in front is left in sv: its number + 1 and its colour register;
-	 * an attached pair's two add their bits */
+	 * an attached pair's two add their bits. Each from its last pixel to its first: of several in one playfield pixel
+	 * the first one's colour stays */
 	for (n = 7; n >= 0; n--) {
 		int att = S[n | 1].ctl & 0x80, i = m >> 8 ? SPR_NP - 1 : n;
 		u32 base = ((u32)n + 1) << 8 | (u32)(att ? ob : (n & 1 ? ob : eb) + 2 * (n & 6));
 		for (; i >= 0; i = i > 8 ? i - 1 : i == n ? -1 : n) {
 			const struct spr *s = &S[i];
-			int a, b, by, sc = att && (n & 1) ? 2 : 0;
+			int a, b, by, end, sc = att && (n & 1) ? 2 : 0;
 			if (!((m >> i) & 1) || s->n != n) continue;
 			a = spr_x(s, n, x0, pw);
-			for (by = 0; by < s->wb; by++, a += 8 * pw) {
+			end = s->t ? a + s->t : 0x7FFF;                  /* cut off where the sprite was placed anew */
+			by = s->wb; a += by * 8 * pw;
+			while (--by >= 0) {
 				u32 d0 = s->a[by], d1 = s->b[by];
-				int lo = a >> us, hi = (a + 8 * pw - 1) >> us;
+				int lo, hi;
+				a -= 8 * pw;
+				lo = a >> us; hi = (a + 8 * pw - 1) >> us;
 				if (!(d0 | d1) || hi < 0 || lo >= w) continue;
 				if (lo < xmin) xmin = lo;
 				if (hi > xmax) xmax = hi;
-				if (pw == unit && lo >= 0 && hi < w && !(a & (unit - 1)) && (!att || sc)) {      /* a pixel each, whole */
+				if (pw == unit && lo >= 0 && hi < w && !(a & (unit - 1)) && (!att || sc) && a + 8 * pw <= end) {      /* a pixel each, whole */
 					u16 *q = sv + lo;
 					d1 <<= 1;
 					for (; d0 | d1; d0 = d0 << 1 & 0xFF, d1 = d1 << 1 & 0x1FF, q++) {
@@ -364,16 +386,17 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 					}
 					continue;
 				}
-				for (b = 0; b < 8; b++) {
-					u32 v = ((d0 >> (7 - b)) & 1) | ((d1 >> (7 - b)) & 1) << 1;
+				for (b = 7; b >= 0; b--, d0 >>= 1, d1 >>= 1) {
+					u32 v = (d0 & 1) | (d1 & 1) << 1;
 					int x = a + b * pw;
-					if (!v || x + pw <= 0) continue;
-					hi = (x + pw - 1) >> us;
+					hi = x + pw; if (hi > end) hi = end;
+					if (!v || hi <= 0 || hi <= x) continue;
+					hi = (hi - 1) >> us;
 					if (hi >= w) hi = w - 1;
 					for (x = x < 0 ? 0 : x >> us; x <= hi; x++) {
-						u32 o = sv[x], t = o >> 8;
-						/* more than one of its pixels here, or the pair's other sprite: added */
-						sv[x] = (u16)(t == (u32)n + 1 || (att && t == ((u32)n | 1) + 1) ? o | v << sc : base + (v << sc));
+						u32 o = sv[x];
+						/* the pair's bits here: the other sprite's stay */
+						sv[x] = (u16)(att && o && (((o >> 8) - 1) ^ (u32)n) < 2 ? (o & ~(3u << sc)) | v << sc : base + (v << sc));
 					}
 				}
 			}
@@ -438,15 +461,17 @@ int spr_ecs_shres(int m, u8 *L, int w, int g0, int g1, int x0, u16 con2, u16 *px
 	u8 vis = (u8)(p2 >= 2 ? 0xFF : p2 ? 0x0F : 0);
 	int att0 = (S[1].ctl & 0x80) != 0, att1 = (S[3].ctl & 0x80) != 0;
 	for (const struct spr *s = S; m; s++, m >>= 1) {
-		int h, b, bits, hw = (n = s->n) < 4 ? 1 : 2;           /* halves of a lores pixel per sprite pixel */
+		int h, b, bits, end, hw = (n = s->n) < 4 ? 1 : 2;           /* halves of a lores pixel per sprite pixel */
 		if (!(m & 1)) continue;
 		h = ((((s->pos & 0xFF) << 1) | (s->ctl & 1)) << 2) - x0;
 		h = (h >> 1) + (n < 4 && (s->ctl & 0x10) ? 1 : 0);
 		bits = s->wb * 8;
+		end = s->t ? h + (s->t >> 1) : 0x7FFF;
 		for (b = 0; b < bits; b++, h += hw) {
 			u32 v = ((s->a[b >> 3] >> (7 - (b & 7))) & 1) | (((s->b[b >> 3] >> (7 - (b & 7))) & 1) << 1);
 			int lo = h < 0 ? 0 : h, hi = h + hw - 1;
 			if (!v) continue;
+			if (hi >= end) hi = end - 1;
 			if (hi >= nh) hi = nh - 1;
 			if (lo > hi) continue;
 			if (lo < hmin) hmin = lo;
@@ -506,7 +531,7 @@ struct cx {
 	u8 res, pw;
 	const u8 *px;
 };
-struct cxs { u16 pos, ctl, n, wb; };      /* then wb bytes of SPRxDATA | SPRxDATB, to whole longs */
+struct cxs { u16 pos, ctl, n, wb; };      /* n: with struct spr t << 3; then wb bytes of SPRxDATA | SPRxDATB, to whole longs */
 #define CX_SDB 0x10                       /* FMODE SSCAN2 */
 #define CX_EV0 0x20                       /* an even, odd plane that is not shown is to be 1: no match */
 #define CX_OD0 0x40
@@ -541,19 +566,20 @@ static __attribute__((noinline, optimize("Os"))) void cx_spr(const struct cx *q,
 	int i, b, eshr = q->fl & CX_ES, us = eshr ? 1 : 2 - q->res, sd = sdb;
 	sdb = q->fl & CX_SDB;
 	for (i = q->ns; i; i--) {
-		int st = q->pw, a, bits = e->wb * 8, x, y;
+		int st = q->pw, a, bits = e->wb * 8, x, y, n = e->n & 7, end = e->n >> 3;
 		const u8 *d = (const u8 *)(e + 1);
 		struct spr t;
-		u32 *g = cxw + 32 + (e->n >> 1);
+		u32 *g = cxw + 32 + (n >> 1);
 		t.pos = e->pos; t.ctl = e->ctl; t.wb = (u8)e->wb;
-		if (eshr) { a = ((((((t.pos & 0xFF) << 1) | (t.ctl & 1)) << 2) - q->x0) >> 1) + (e->n < 4 && (t.ctl & 0x10) ? 1 : 0); st = e->n < 4 ? 1 : 2; }   /* halves */
-		else a = spr_x(&t, e->n, q->x0, st);
+		if (eshr) { a = ((((((t.pos & 0xFF) << 1) | (t.ctl & 1)) << 2) - q->x0) >> 1) + (n < 4 && (t.ctl & 0x10) ? 1 : 0); st = n < 4 ? 1 : 2; end >>= 1; }   /* halves */
+		else a = spr_x(&t, n, q->x0, st);
+		end = end ? a + end : 0x7FFF;
 		e = (const struct cxs *)(const void *)(d + ((e->wb + 3) & ~3));
 		if (a + bits * st <= 0 || a >> us >= W) continue;
 		x = a >> us >> 5; y = ((a + bits * st) >> us >> 5) + 1;
 		if (x < *lo) *lo = x;
 		if (y > *hi) *hi = y;
-		if (!eshr && st >> us) {                 /* a sprite pixel is one cell, or 2 or 4: by bytes */
+		if (!eshr && st >> us && a + bits * st <= end) {                 /* a sprite pixel is one cell, or 2 or 4: by bytes */
 			int n = (st >> us) * 8, k, two = a & ((1 << us) - 1);
 			for (b = a >> us; bits; bits -= 8, b += n) {
 				u32 v = *d++;
@@ -574,7 +600,9 @@ static __attribute__((noinline, optimize("Os"))) void cx_spr(const struct cx *q,
 		}
 		for (b = 0; b < bits; b++, a += st) {
 			if (!((d[b >> 3] << (b & 7)) & 0x80)) continue;
-			for (x = (a + (eshr != 0)) >> us, y = (a + st - 1) >> us; x <= y; x++) g[4 * (x >> 5)] |= 0x80000000u >> (x & 31);
+			y = a + st; if (y > end) y = end;
+			if (y <= a) break;
+			for (x = (a + (eshr != 0)) >> us, y = (y - 1) >> us; x <= y; x++) g[4 * (x >> 5)] |= 0x80000000u >> (x & 31);
 		}
 	}
 	sdb = sd;
@@ -588,7 +616,7 @@ static __attribute__((noinline, optimize("Os"))) void cx_work(const struct cx *q
 	int b0 = q->fl & CX_B0;
 	u32 g[4], any;
 	g[0] = g[1] = g[2] = g[3] = 0;
-	for (i = q->ns; i; i--) { g[t->n >> 1] = 1; t = (const struct cxs *)(const void *)((const u8 *)(t + 1) + ((t->wb + 3) & ~3)); }
+	for (i = q->ns; i; i--) { g[(t->n & 7) >> 1] = 1; t = (const struct cxs *)(const void *)((const u8 *)(t + 1) + ((t->wb + 3) & ~3)); }
 	if (cx_bits(g, 1, 1) & ~spr_clx) cx_spr(q, e, W, &lo, &hi);
 	for (i = 0, s = 0; s < W; i++, s += 32) {
 		u32 *c = cxw + 32 + 4 * i, m, cm, ev, od;
@@ -672,7 +700,7 @@ __attribute__((optimize("Os"))) void spr_later(int m, int w, int g0, int g1, int
 		else { v = z[2] = *sa | *sb; if (s->wb == 8) v |= z[3] = sa[1] | sb[1]; }
 		if (!v) continue;
 		((struct cxs *)(void *)z)->pos = s->pos; ((struct cxs *)(void *)z)->ctl = s->ctl;
-		((struct cxs *)(void *)z)->n = s->n; ((struct cxs *)(void *)z)->wb = s->wb;
+		((struct cxs *)(void *)z)->n = (u16)(s->n | s->t << 3); ((struct cxs *)(void *)z)->wb = s->wb;
 		z += s->wb == 8 ? 4 : 3;
 		q->ns++;
 	}

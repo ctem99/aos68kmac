@@ -16,7 +16,8 @@ Target of the present build: the Quadra 800.
 - **Chip set.** The custom chips and the CIAs stand at their Amiga addresses as pages protected by the 68040's MMU.
   An access that needs the hardware's effect raises an access fault, and the cartridge carries it out: copper,
   blitter, sprites, Paula's audio, disk and serial, the CIA timers (DESIGN.md D2, D5; boot/docs/cartridge.md). The
-  chip set is chosen in the Early Startup Control: OCS, ECS, AGA or CD32, which is AGA with Akiko (boot/docs/bootmenu.md).
+  chip set is chosen in the Early Startup Control: OCS, ECS, AGA, CD32, which is AGA with Akiko, or SAGA, which is AGA with
+  the chunky screens of the Vampire cards (boot/docs/cartridge.md "Chip set SAGA").
 - **Display.** Native Amiga screens are drawn from the emulated chip set into the Mac's frame buffer. RTG screens are
   drawn by Picasso96 2.0 with the port's driver, Mac.card (boot/docs/p96.md).
 - **Kickstart.** The ROM file is not changed. In the RAM copy, modules for hardware that a Mac lacks are disabled,

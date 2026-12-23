@@ -8,6 +8,8 @@
  * With NV on the command line it only prints the NVRAM's 16 + 16 bytes; with ID only the identification.
  * With SAVE, with AmigaOS off and a vector of its own in page 0 (cart/vbr.c vbr_virtual): a conversion written and not read, INTENA, the rings' bases, then it waits at IPL 0 for the
  * left mouse button and reads them back (a save state is taken and loaded meanwhile).
+ * With PLAY, with AmigaOS off and a vector of its own in page 0, IPL 0: track 2 played from its start for 8 s, a tone
+ * on Paula's channel 0 (left) after 1.5 s, a pause of 1 s, then the position twice a second until the controller tells the end.
  * Result on the debug console (RTGINFO[8]). Built by "make akitest", position independent, one hunk. */
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -26,6 +28,8 @@ struct wk {
 	u8  tx, rx, seq, os;            /* ring positions, the command's sequence number; os: AmigaOS is on */
 	u8  pk[32];                     /* the last reply */
 	u32 seed, bad, ints, mode;
+	u32 told;                       /* the last packet 4 the controller sent itself: its state, 0 none */
+	u32 given;                      /* 0x100 + the reply ring's end a wait without a byte left given, 0 none */
 	volatile u32 *vec;              /* an own vector table, never freed: the cartridge keeps it (vbr.c vbr_adopt) */
 	char line[160];
 };
@@ -73,9 +77,11 @@ static void out(struct wk *w, const char *s, int ok, u32 n, const u32 *v)
 }
 static u32 rnd(struct wk *w) { u32 x = w->seed; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return w->seed = x; }
 /* PAL frames by the beam counter: 1/50 s */
-static void frames(u32 n)
+static void frames(u32 n)               /* by the line's fall to 0, seen whatever a tick takes; one certain line can be missed */
 {
-	while (n--) { while (CUST(0x006) >> 8 != 0x40) ; while (CUST(0x006) >> 8 == 0x40) ; }
+	u32 at = *(volatile u32 *)0xDFF004 >> 8 & 0x1FF, last = at, l;
+	for (; n; last = l) if ((l = *(volatile u32 *)0xDFF004 >> 8 & 0x1FF) < last) n--;
+	for (; l < at && l >= last; last = l) l = *(volatile u32 *)0xDFF004 >> 8 & 0x1FF;
 }
 
 /* CIA-B timer A one-shot, 716 counts of the E-clock (about 1 ms), awaited n times by its START bit; the scan lines gone
@@ -179,11 +185,23 @@ static int wait_req(u32 bits, u32 n)            /* until one of INTREQ's bits is
 	}
 	return 1;
 }
-/* n bytes of the reply ring into pk + at */
+/* n bytes of the reply ring into pk + at. After a wait that found none the ring's end is given already: a byte that came since
+ * has raised its request, which giving the end again takes back, so then the controller's index is waited for */
 static int take(struct wk *w, u32 at, u32 n, u32 fr)
 {
-	A8(0x1F) = (u8)(w->rx + n);
-	if (!wait_req(0x10000000, fr)) return 0;
+	u8 e = (u8)(w->rx + n);
+	u32 last, l;
+	if (w->given == 0x100 + e) {
+		for (last = CUST(0x006) >> 8; A8(0x1A) != e; last = l) {
+			l = CUST(0x006) >> 8;
+			if (l < last && !fr--) return 0;
+		}
+	} else {
+		A8(0x1F) = e;
+		w->given = 0x100 + e;
+		if (!wait_req(0x10000000, fr)) return 0;
+	}
+	w->given = 0;
 	while (n--) w->pk[at++] = *(volatile u8 *)(w->misc + w->rx++);
 	return 1;
 }
@@ -219,6 +237,7 @@ static int ask(struct wk *w, const u8 *c, u32 n)
 		k = packet(w, 200);
 		if (k <= 0) return k;
 		if (w->pk[0] == (c[0] | w->seq << 4)) return k;
+		if (w->pk[0] == 4) w->told = w->pk[1];
 	}
 	return -1;
 }
@@ -253,7 +272,7 @@ static void t_cd(struct wk *w)
 	A32(0x10) = w->data; A32(0x14) = w->misc;
 	w->tx = A8(0x19); w->rx = A8(0x1A);
 	while ((r = packet(w, 10)) != 0 && r > 0) ;     /* what the controller sent before */
-	A8(0x1F) = w->rx;
+	A8(0x1F) = w->rx; w->given = 0;
 	r = ask(w, info, 1);
 	v[0] = (u32)r; v[1] = long_at(w->pk + 2); v[2] = long_at(w->pk + 6);
 	out(w, "info", r == 21 && v[1] == 0x4348494E, 3, v);            /* "CHIN" */
@@ -325,6 +344,70 @@ static void t_cd(struct wk *w)
 	(void)A32(4);
 }
 
+/* ---------------- an audio play ---------------- */
+/* the position (command 6): the reply's first 16 bytes */
+static void place(struct wk *w, const char *s)
+{
+	static const u8 sub[1] = { 6 };
+	u32 v[4], i;
+	int r = ask(w, sub, 1);
+	for (i = 0; i < 4; i++) v[i] = long_at(w->pk + 4 * i);
+	out(w, s, r == 16, 4, v);
+}
+static void t_play(struct wk *w)
+{
+	static const signed char sine[32] = { 0, 25, 49, 71, 90, 106, 117, 125, 127, 125, 117, 106, 90, 71, 49, 25, 0, -25, -49, -71, -90, -106, -117, -125, -127, -125, -117, -106, -90, -71, -49, -25 };
+	static const u8 info[1] = { 7 }, toc[12] = { 4, 0, 0, 0, 0, 0, 0, 0, 0x03, 0, 0, 0 }, pause[1] = { 2 }, cont[1] = { 3 };
+	u8 pl[12];
+	u32 v[4], i, l3 = *(volatile u32 *)0x6C, a = 0;
+	int r;
+	*(volatile u32 *)0x6C = (u32)int2;
+	A32(8) = 0; A32(0x24) = 0x68000000;             /* at IPL 7: page 0 becomes the vectors here, a save state can be taken */
+	A32(0x10) = w->data; A32(0x14) = w->misc;
+	__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
+	w->tx = A8(0x19); w->rx = A8(0x1A);
+	while ((r = packet(w, 10)) != 0 && r > 0) ;
+	A8(0x1F) = w->rx; w->given = 0;
+	(void)ask(w, info, 1);
+	(void)ask(w, toc, 12);
+	for (i = 0; i < 400 && (r = packet(w, 100)) > 0; i++)
+		if ((w->pk[0] & 15) == 6 && w->pk[5] == 2) { a = (u32)w->pk[10] << 16 | (u32)w->pk[11] << 8 | w->pk[12]; break; }
+	out(w, "play: track 2", a != 0, 1, &a);
+	(void)ask(w, pause, 1); (void)ask(w, cont, 1);
+	while (packet(w, 10) > 0) ;                     /* the table's packets on their way */
+	for (i = 0; i < 12; i++) pl[i] = 0;
+	pl[0] = 4; pl[1] = (u8)(a >> 16); pl[2] = (u8)(a >> 8); pl[3] = (u8)a;
+	i = (pl[1] >> 4) * 45000 + (pl[1] & 15) * 4500 + ((pl[2] >> 4) * 10 + (pl[2] & 15)) * 75 + (pl[3] >> 4) * 10 + (pl[3] & 15);
+	msf(pl + 4, i - 150 + 600); pl[10] = 4;
+	r = ask(w, pl, 12); v[0] = long_at(w->pk);
+	r = r == 3 ? packet(w, 200) : -1; v[1] = long_at(w->pk);
+	out(w, "play: started", r == 3 && w->pk[1] == 0x0B, 2, v);
+	frames(75);
+	for (i = 0; i < 32; i++) *(volatile u8 *)(w->misc + 0x400 + i) = (u8)sine[i];
+	*(volatile u32 *)0xDFF0A0 = w->misc + 0x400; CUST(0x0A4) = 16; CUST(0x0A6) = 200; CUST(0x0A8) = 64;
+	CUST(0x096) = 0x8201;
+	place(w, "play: tone");
+	frames(25);
+	CUST(0x096) = 0x0001; CUST(0x0A8) = 0;
+	frames(25);
+	(void)ask(w, pause, 1);
+	place(w, "play: paused");
+	frames(50);
+	place(w, "play: still paused");
+	(void)ask(w, cont, 1);
+	for (w->told = 0, i = 0; i < 40 && !w->told; i++) {
+		if (packet(w, 25) == 3 && w->pk[0] == 4) w->told = w->pk[1];
+		else place(w, "play: at");
+	}
+	out(w, "play: ended", w->told == 1, 1, &w->told);
+	__asm__ volatile("ori.w #0x0700, %%sr" ::: "memory");
+	A32(0x24) = 0;
+	*(volatile u32 *)0x6C = l3;
+	__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
+	frames(2);
+	__asm__ volatile("ori.w #0x0700, %%sr" ::: "memory");
+}
+
 /* ---------------- save state ---------------- */
 static void t_save(struct wk *w)
 {
@@ -365,6 +448,7 @@ static void off(void *arg)
 	CUST(0x09A) = 0x7FFF;
 	w->os = 0;
 	if (w->mode == 1) t_save(w);
+	else if (w->mode == 2) t_play(w);
 	else { t_regs(w); v = ciawait(8); out(w, "cia timer", v > 100 && v < 260, 1, &v); t_c2p(w); t_nv(w); t_cd(w); }
 	CUST(0x09A) = (u16)(0x8000 | e);
 	__asm__ volatile("move.w %0, %%sr" :: "d"(sr) : "memory", "cc");
@@ -410,7 +494,7 @@ int amain(const char *args, u32 len)
 	w->data = (b + 0xFFF) & ~0xFFFu; w->misc = w->data + 0x10000;
 	if (a0 == 'i') { v[0] = A32(0); out(w, "id", -1, 1, v); }
 	else if (a0 == 'n') { nv_get(0x120, (u8 *)v, 16); out(w, "nvram", -1, 4, v); nv_get(0x3F0, (u8 *)v, 16); w->os = 1; out(w, "nvram2", -1, 4, v); }
-	else if (a0 == 's') { w->mode = 1; super(off, w); }
+	else if (a0 == 's' || a0 == 'p') { w->mode = a0 == 's' ? 1 : 2; super(off, w); }
 	else {
 		t_regs(w); t_c2p(w); t_nv(w); t_cd(w);
 		super(off, w);

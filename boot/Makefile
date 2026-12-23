@@ -50,7 +50,7 @@ AMIGA_PART ?= $(HOME)/Documents/WinUAE/HDF/WB31-CLEAN.hdf
 SINGLE  = $(O)/HD0_512-single.hda
 
 all: $(OUT) $(O)/vecs.elf
-	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
+	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
 
 ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
@@ -62,7 +62,7 @@ ocs:
 # (the cartridge's ROM data, the fonts of stage 2's gate and of the hardware test) it makes at image time.
 # "make RELEASE=1 parts": the shipped parts (docs/release.md), in out/release, scanned.
 PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img \
-        $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
+        $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
@@ -247,7 +247,17 @@ $(O)/ak_mod.o: cd32/akiko.c $(O)/ak_mod.o.cmd | $(O)
 $(O)/akiko.mod: $(O)/ak_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
 	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/akiko.elf $(O)/ak_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) $(O)/akiko.elf
-	$(PY) p96/elf2hunk.py $(O)/akiko.elf $@ > /dev/null
+	$(PY) p96/elf2hunk.py --bss $(O)/akiko.elf $@ > /dev/null
+
+# SAGA module (saga/saga.c, docs/cartridge.md "Chip set SAGA"): SAGA's chunky plane, loaded only for that chip set; a load
+# file like Akiko's (mkimage.py --saga)
+$(O)/sg_mod.o: CF = -fno-auto-inc-dec -fomit-frame-pointer
+$(O)/sg_mod.o: saga/saga.c $(O)/sg_mod.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/saga.mod: $(O)/sg_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/saga.elf $(O)/sg_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/saga.elf
+	$(PY) p96/elf2hunk.py $(O)/saga.elf $@ > /dev/null
 
 # qemu -kernel bench ELF of the same cartridge (no Mac ROM boot; bootinfo path); no payload, so the ROM data that
 # mkimage.py puts in the payload's cartridge are linked in (mkimage.py --romdata, cart/link_kernel.ld ks_data)
@@ -330,8 +340,8 @@ MACFS = $(O)/macfs/MacFileSystem
 $(MACFS): $(shell find macfs -type f -not -path 'macfs/host/*') p96/elf2hunk.py net/chkops.py deps.mk | $(O)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
 
-MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod
-IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
+MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod --saga $(O)/saga.mod
+IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
           $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 $(OUT): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG)
@@ -382,7 +392,7 @@ $(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/d
 release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
-	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
+	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
 	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 
@@ -427,6 +437,17 @@ out/sprtest: bench/sprtest.c bench/mkhunk.py stage2.ld out/sprtest.cmd | out
 	$(OBJCOPY) -O binary out/sprtest.elf out/sprtest.bin
 	$(PY) bench/mkhunk.py out/sprtest.bin $@
 .PHONY: sprtest
+
+# bench/uaecon: the console of the bench programs in WinUAE, for the references bench/winref.py records
+uaecon: out/uaecon
+out/uaecon: CF = -mpcrel -fomit-frame-pointer -fno-auto-inc-dec
+out/uaecon: bench/uaecon.c bench/mkhunk.py stage2.ld out/uaecon.cmd | out
+	$(CCMD) $(DEP) -c bench/uaecon.c -o out/uaecon.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/uaecon.elf out/uaecon.o
+	$(CHKBIN) out/uaecon.elf
+	$(OBJCOPY) -O binary out/uaecon.elf out/uaecon.bin
+	$(PY) bench/mkhunk.py out/uaecon.bin $@
+.PHONY: uaecon
 
 # bench/shrtest: super-hires test (ECS Denise colour registers, sprites, border, plane limits; AGA 8
 # planes and 35 ns sprites); expected pixels in bench/check_shrtest.py
@@ -877,6 +898,18 @@ out/akitest: bench/akitest.c cart/diag.h bench/mkhunk.py stage2.ld out/akitest.c
 	$(OBJCOPY) -O binary out/akitest.elf out/akitest.bin
 	$(PY) bench/mkhunk.py out/akitest.bin $@
 .PHONY: akitest
+
+# bench/sagatest: the chunky plane of the chip set SAGA (saga/saga.c): formats, resolutions, modulo, colours; run by
+# tests/run.py saga
+sagatest: out/sagatest
+out/sagatest: CF = -mpcrel -fomit-frame-pointer
+out/sagatest: bench/sagatest.c bench/mkhunk.py stage2.ld out/sagatest.cmd | out
+	$(CCMD) $(DEP) -c bench/sagatest.c -o out/sagatest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/sagatest.elf out/sagatest.o
+	$(CHKBIN) out/sagatest.elf
+	$(OBJCOPY) -O binary out/sagatest.elf out/sagatest.bin
+	$(PY) bench/mkhunk.py out/sagatest.bin $@
+.PHONY: sagatest
 
 # bench/ntsctest: the Agnus presented (VPOSR id, graphics' and exec's PAL/NTSC, the E-clock, VERTB, a timer.device delay,
 # a program record's Agnus at the takeover); run by tests/run.py ntsc

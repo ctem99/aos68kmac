@@ -9,7 +9,7 @@
  * Automatic (auto_fit). Bits 16-23 belong to CPU Options (its own resolution). */
 #ifndef AUTOCFG_H
 #define AUTOCFG_H
-#define AUTO_CHIPSET   0x0001        /* build default: HWINFO[17] bits 0-1 and 3 = 0 */
+#define AUTO_CHIPSET   0x0001        /* build default: HWINFO[17] bits 0-1, 3 and 4 = 0 */
 #define AUTO_MEMORY    0x0002        /* Maximum: HWINFO[18] = all */
 #define AUTO_P96       0x0004        /* Enabled with a video chip and at least 1 MB of video RAM */
 #define AUTO_DISPLAY   0x0008        /* Mac Default: the mode the ROM chose from the monitor sense lines */
@@ -29,7 +29,8 @@
 #define AUTO_CPUSEL    0x00010000    /*   CPU: the CPU equipped (HWINFO[17] bits 24-26 = 0; 24-bit addressing off) */
 #define AUTO_CACHES    0x00020000    /*   CPU Caches: the CPU's default (auto_cpu_caches) */
 #define AUTO_COMPAT    0x00040000    /*   68000 Compatibility: Enabled */
-#define AUTO_ALL       (0xFFFF | AUTO_CPU)
+#define AUTO_CDAUDIO   0x00080000    /* CD Audio: the Mac's sound chip (HWINFO[17] bit 5 = 0; cd32/cdda.h) */
+#define AUTO_ALL       (0xFFFF | AUTO_CPU)     /* AUTO_CDAUDIO lies in the bits of AUTO_CPU */
 #define UPD_AUTO       3             /* HWINFO[14]: Display Updates Automatic, the cartridge draws every frame or every second
                                       * frame by the measured render time (cart/vecs.c "Display Updates Automatic") */
 
@@ -99,7 +100,7 @@ static __attribute__((unused)) int auto_p96_off(const volatile unsigned int *c)
 /* the resolved values of the automatic settings into HWINFO (hw) and HWX (x) */
 static __attribute__((unused)) void auto_apply(const volatile unsigned int *c, unsigned int mask, volatile unsigned int *hw, volatile unsigned int *x)
 {
-	if (mask & AUTO_CHIPSET)   hw[17] &= ~11u;
+	if (mask & AUTO_CHIPSET)   hw[17] &= ~27u;
 	if (mask & AUTO_MEMORY)    hw[18] = 0xFFFFFFFFu;
 	if (mask & AUTO_P96)       hw[17] = (hw[17] & ~0x100u) | (auto_p96_off(c) ? 0x100u : 0);
 	if (mask & AUTO_DISPLAY)   hw[41] = 0;
@@ -118,6 +119,7 @@ static __attribute__((unused)) void auto_apply(const volatile unsigned int *c, u
 	if (mask & AUTO_PAULASER)  hw[48] = (hw[48] & ~0x100000u) | (!auto_midi(c, 0) && auto_midi(c, 1) ? 0x100000u : 0);
 	if (mask & AUTO_UPDATES)   hw[14] = UPD_AUTO;
 	if (mask & AUTO_NTSC)      hw[17] &= ~4u;
+	if (mask & AUTO_CDAUDIO)   hw[17] &= ~0x20u;
 	x[2] = mask;
 }
 

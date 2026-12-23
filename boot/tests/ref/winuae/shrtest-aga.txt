@@ -1,0 +1,9 @@
+# bench/shrtest in WinUAE 6.1.0 by bench/winref.py: chipset=aga, PAL, 68020, 4 MB chip RAM, collision_level=full
+[shrtest] start aga
+[shrtest] phase 1 ready clxdat 8001
+[shrtest] phase 2 ready clxdat a1ff
+[shrtest] phase 2 clxcon 1041 clxdat a1ff
+[shrtest] phase 3 ready clxdat 8023
+[shrtest] phase 4 ready clxdat 8001
+[shrtest] phase 5 ready clxdat 81ff
+[shrtest] done

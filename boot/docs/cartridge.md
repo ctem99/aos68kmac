@@ -323,6 +323,9 @@ table", at address 0 as on a 68000.
 - A sprite's POS/CTL fetch falls on its own line (the vertical blank's last, or VSTOP): with the DMA off there it is lost,
   not made up for later (cart/sprite.c spr_dma; WinUAE custom.cpp generate_sprites). A list that moves POS and CTL itself,
   points SPRxPT at the data and turns SPREN on below line 25 shows its sprite so (Worms' pointer).
+- A sprite used again in a line ends where the new one starts, on the 35 ns unit; VSTART and VSTOP are compared all through the
+  line, so a control word that names the line it comes in starts or ends the data's DMA with it; with SSCAN2 a move within the
+  line works on the doubled sprite where it is shown (cart/sprite.c; tests.md "Chip reference").
 - Collisions on demand (cart/sprite.c "Collisions on demand"): no pixel is gone through for CLXDAT while a frame is
   rendered. Each shown line that can add to it, drawn or not, is kept: per sprite that takes part in CLXDAT (the even
   ones, the odd ones CLXCON's ENSPx enables) with a pixel set, its position, control word and data, and with planes
@@ -505,6 +508,14 @@ table", at address 0 as on a 68000.
   IPL 6 or 7 also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would
   (vecs.c cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that
   polls a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5.
+- timer.device's ReadEClock and GetSysTime (LVO -60 and -66) are led by SetFunction through cart.S clk_eclock and
+  clk_systime (vecs.c clk_hook, as dos.library comes): the CIAs are counted up to now first (cia_now, by a Line-A word at
+  any IPL; the tick leaves out what was counted), an interrupt due by that is taken, then the original reads its timer. The
+  tick alone moves the count every 181 E-clocks (3916.8 Hz), so two calls one after the other mostly gave the same
+  time; WolfPac's frame limiter divides by the difference and ended at a divide by zero. No two calls give the same
+  time now, as each reads the timer three times on an Amiga. The underflow is told with the count after 0, not at 0
+  (tick_timer; so in Minimig's cia_timera.v): ReadEClock adds a period for a pending one, so told at 0 the time was 92 ms ahead
+  there and the next one below it, by which WolfPac's divisor became 0 too. Test eclock.
 - The BLIT interrupt (cart/vecs.c irq_due, BLIT_LAG): a blit is done inside the write of BLTSIZE, its interrupt comes a
   display line of the program's own running time later, as on an Amiga the instructions after BLTSIZE run before the blit
   ends. Banshee sets the count its level 3 handler goes by in the instruction after BLTSIZE and waited for ever. Until
@@ -727,7 +738,7 @@ presented, one of its instructions is a branch to Akiko's test: cart.S ak_hook, 
 branch against the state before Akiko, chip set AGA: trapped writes and reads and the tick between 0.8 % faster and 0.1 % slower.
 
 - Module cd32/akiko.c (out/akiko.mod, index BMOD_AKIKO of the boot disk's module table; cart/bootmenu/bm_stub.c
-  ak_load), loaded by the drives module's start when the chip set of the boot is CD32, or at the start of a program whose
+  cs_load), loaded by the drives module's start when the chip set of the boot is CD32, or at the start of a program whose
   record names it (cart/vbr.c rs_ak), and kept from then on. Not loaded (an older boot disk): the console says so and
   the chip set is AGA. The cartridge calls it through struct ak_ops (cd32/akiko.h): an access, the end of a traced
   instruction, the chip set coming or going (chip_live), the VIA1 tick, its state for the save states (sav.c, entry $40).
@@ -746,9 +757,14 @@ branch against the state before Akiko, chip set AGA: trapped writes and reads an
 - The disc: the first CD-ROM drive, read with READ(10) straight on the 53C96 when no task has the bus (cart/scsi.c scsi_tick), one
   sector ahead of the program. TEST UNIT READY, READ CAPACITY and READ TOC at the program's first access to a CD register,
   then once a second while it uses them and reads nothing. A sector gets its sync, header and data; the EDC and ECC bytes are 0.
-  Audio commands go to the drive (PLAY AUDIO MSF, PAUSE/RESUME, STOP PLAY); the position, the subcode and the end of the
-  play are counted here, so that a drive without audio plays silence. The seek of a real drive holds the
-  machine while the command runs (not measured).
+- Music from the disc's audio tracks, for Akiko and for cd.device (cd-hfs.md): cd32/cdda.h, one player each. The sectors are read as data
+  (READ CD, 2352 bytes) into a ring (Akiko 16 sectors, one a tick; cd.device 64, 16 at once) and the mixer adds them to Paula's
+  sound (cart/devices/audio.c mix; the player is found through the handoff page's CDDA_SLOT). A track at full scale is as loud as
+  two of Paula's voices of a side at full volume (MAME's mixture). The position told to the program is the sector the mixer is at.
+  Hardware Options, CD Audio: Automatic (Mac Sound) or CD-ROM Drive, which puts the drive's own PLAY AUDIO first, heard at its
+  output only (HWINFO[17] bit 5). A way the drive refuses is followed by the other; when it refuses both, the play runs silent: position,
+  subcode and end are counted. A pause ends up to 25 ms late, by what the sound chip's FIFO holds. A real drive's seek, and what the
+  transfer costs on a real Mac, are not measured. Legends' music, 258 s in qemu, is its disc's track 2 (envelope and samples compared).
 - NVRAM: 1 KB, the file "CD32 NVRAM" on the Mac's boot disk (mkimage.py; a block with 'AKNV', then the bytes), read
   at the first ticks and written a quarter of a second after the last change. Without a file it can use (a boot disk
   made before it, the file deleted, in more than one piece or not one of mkimage.py's; a boot disk that cannot be written, such as
@@ -765,7 +781,40 @@ branch against the state before Akiko, chip set AGA: trapped writes and reads an
 - `make AKLOG=<n> O=out/aklog`: the first n accesses to the CD registers on the console (PC, R or W with the
   size, offset, value). Every build but the release one logs the controller's commands ("[akiko] command", each byte as two
   nibbles).
-- Test akiko (bench/akitest).
+- Tests akiko and cdda (bench/akitest, bench/cdtest).
+
+### Chip set SAGA
+
+The fifth choice (Hardware Options, a program record's Chip Set): AGA's chips and the chunky plane of Apollo's SAGA, a
+picture of a byte or more a pixel from any RAM, fast RAM too, in front of the Amiga's. Only what a 68040 can serve: a program that
+uses the 68080's own instructions does not run. With another chip set its registers read and write as on AGA, and
+the module is not loaded.
+
+- Module saga/saga.c (out/saga.mod, index BMOD_SAGA), loaded and kept as Akiko's is (cart/bootmenu/bm_stub.c cs_load);
+  without it the chip set is AGA. The cartridge calls it through struct sg_ops (saga/saga.h): a write from $DFF200 on (chip.c
+  custom_write, and at the end of a traced instruction), a frame (vecs.c vecs_render), the chip set coming or going
+  (chip_live), its state for the save states (sav.c, entry $48).
+- Registers (Apollo's sagadoc and knowledge base, named in saga.c): BPLHMOD $DFF1E6, BPLHPT $DFF1EC and GFXMODE $DFF1F4, plain
+  cells read once a frame and read back at $DFE1xx, the page's alias; the colours through $DFF388; the board number at
+  $DFF3FC, $05 (V4 Standalone): programs take 1, 2 and 6 for a V2, whose GFXMODE has no resolution.
+- GFXMODE: the 21 resolutions of its table and the formats 1 to 5 (8 bits with a palette, R5G6B5, 1R5G5B5, R8G8B8,
+  A8R8G8B8). Another value shows no chunky plane. Not there: the YUV formats, GFXMODE's planar ones, picture in picture, the 16
+  audio channels. A program that finds the board number and plays through those channels is silent.
+- On the screen: in the middle, black around it. The resolutions SAGA doubles are doubled where they fit; a larger one
+  shows every second (third, ...) pixel and row. Up to an eighth of the rows is left out before that: 256 lines twice on 480.
+- A row goes into the video RAM as it is where the formats agree: 8 bits on an 8-bit screen whose CLUT the cartridge
+  loads (it then holds the program's palette), 1R5G5B5 on 16 bits, A8R8G8B8 on 24 and 32. Any other is converted, on 8 bits to
+  RGB332, below that to greys.
+- Drawn are the rows in pages written since the last frame, found by the M bits (chip.c mb_take, user MBU_SAGA), all
+  of them after a change of address, modulo or mode.
+- Cost (test saga, qemu -icount, 8 bits): a 320x256 picture shown twice as large takes 6.9 ms a render when all of it was written,
+  0.09 ms unchanged; the Amiga's own 32-colour lores picture takes 28.5 and 0.21 ms (tests/ref/40.068-A1200/speed.txt), after
+  the program's conversion to planes.
+- It covers an RTG screen that Picasso96 keeps in system RAM. An RTG screen in the video RAM itself stays in front, since the
+  picture would destroy it.
+- Test saga (bench/sagatest). qemu's Quadra 800 has no 16-bit screen, and the settings choose none below 8 bits: the rows for 16, 4
+  and 1 bits were compared once, with a module that wrote them into the 8-bit video RAM (2026-12-23), and are in no
+  test. Not yet run on a real Mac.
 
 ### Interrupt stack
 

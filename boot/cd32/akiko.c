@@ -14,8 +14,10 @@
  * Time is VIA timer 2's (783360 Hz): ak_run, at every access and VIA1 tick, does WinUAE's scan line step every 50
  * clocks, so a program that polls with interrupts off goes on too. The disc is the Mac's CD-ROM drive, read with
  * READ(10) straight on the 53C96 when no task has the bus (cart/scsi.c scsi_tick). A raw sector is made from its
- * 2048 bytes: sync, header (mode 1), data; the EDC and ECC bytes are 0. Audio goes to the drive (PLAY AUDIO MSF); the
- * position is counted here, so a drive that refuses the command plays silence. */
+ * 2048 bytes: sync, header (mode 1), data; the EDC and ECC bytes are 0. An audio play is read as data, a sector a
+ * tick, and mixed into the Mac's sound (cdda.h), its position the sector heard; or the drive plays (PLAY AUDIO MSF),
+ * as the user's choice CD Audio has it, and the position is counted here. A drive that refuses the one gets the
+ * other, and one that refuses both plays silence. */
 #include "../cart/bootmenu/bm_calls.h"
 #include "../cart/floppy/fdf.h"
 typedef unsigned char u8;
@@ -24,6 +26,8 @@ typedef unsigned int u32;
 typedef int s32;
 #include "../memmap.h"
 #include "akiko.h"
+#define CDDA_PLAYER
+#include "cdda.h"
 struct sv_ent { u8 id, flags; u16 bytes; const void *at; };      /* cart/vecs.h */
 
 static const struct bm_calls *c;
@@ -93,6 +97,12 @@ static u32 errt;                        /* clocks to wait after a read error */
 #define NONE 0xFFFFFFFFu
 static u8  sect[2048] __attribute__((aligned(16)));
 static u8  tmp[1024] __attribute__((aligned(4)));
+static struct cdda cd;                  /* the audio play's sectors; a loaded state's are read again from s.ppos */
+#define CD_SECS 16
+static u32 cd_ring[CD_SECS * CDDA_RAW / 4];
+static u8  ringp, pick, tried, fails;   /* the play goes through cd; its way is to be chosen; bit 0 cd, bit 1 the drive:
+                                         * had its turn; reads failed */
+static u32 cd_heard, cd_still;          /* cd.heard as last seen, clocks since it changed */
 #define NV_BYTES 1024
 #define NV_MAGIC 0x414B4E56             /* 'AKNV' */
 static u8  nv[NV_BYTES] __attribute__((aligned(4)));
@@ -300,12 +310,71 @@ static int sector(u32 l)
 	have = l;
 	return 0;
 }
-/* the drive's part of an audio play (s.aop); it may refuse it */
+/* a play's way: the user's choice first, then the other */
+static void way(void)
+{
+	int drive = CDDA_BY_DRIVE();
+	if (tried & (1 << drive)) drive = !drive;
+	ringp = !drive;
+	pick = 0;
+	tried |= (u8)(1 << drive);
+	fails = 0;
+	if (ringp) {
+		cd.ring = cd_ring; cd.mask = CD_SECS - 1; cd.gain = CDDA_FULL;
+		cd_heard = cd_still = 0;
+		cdda_start(&cd, s.ppos, s.pend > s.ppos ? s.pend - s.ppos : 0);
+		cdda_hold(&cd, s.pause);
+	}
+}
+/* the way in use does not go: the one left; neither: the drive's, silent */
+static void other(int bit)
+{
+	cdda_stop(&cd);
+	ringp = 0;
+	if (!(tried & bit)) { s.aop = 1; pick = 1; }
+}
+/* the play in cd, at every tick: the next sector read, the position */
+static void ring(u32 clk)
+{
+	u8 cdb[12], key;
+	u32 act;
+	int e;
+	if (cdda_room(&cd, 1) && !errt) {
+		cdda_cdb(&cd, cdb, 1);
+		e = cmd(cdb, 12, cdda_at(&cd), CDDA_RAW, &act, &key);
+		if (!e && act == CDDA_RAW) { cdda_got(&cd, 1); fails = 0; }
+		else if (e != 1 && (++fails == 3 || (key == 6 && cd.in))) {
+			if (!cd.in) { other(2); return; }                    /* refused */
+			cd.total = cd.in;                                    /* unreadable, another disc: what was read, then the end */
+			if (key == 6) (void)disc(1);
+		} else if (e < 0 && key != 5 && key != 6) errt = 78336;
+	}
+	if (s.pause || s.play != 2 || cd.heard != cd_heard) { cd_heard = cd.heard; cd_still = 0; }
+	else if ((cd_still += clk) > 783360) {                           /* the mixer asks for nothing: no sound chip */
+		other(2);
+		return;
+	}
+	if (s.play == 2) {
+		s.ppos = cd.start + cd.out;
+		if (cd.out == cd.total) { s.ppos = s.pend; s.atime = -1; ringp = 0; cdda_stop(&cd); }
+	}
+}
+/* what a command left to do for the audio play (s.aop); the drive may refuse its part */
 static void audio(void)
 {
 	u8 cdb[10], key;
 	u32 act;
 	int i;
+	if (s.aop == 1 && pick) {
+		cdda_stop(&cd);
+		way();
+	}
+	if (ringp) {
+		if (s.aop == 2) { cdda_stop(&cd); ringp = 0; }
+		else if (s.aop > 2) cdda_hold(&cd, s.aop == 3);
+		s.aop = 0;
+		return;
+	}
 	for (i = 0; i < 10; i++) cdb[i] = 0;
 	if (s.aop == 1) {
 		u8 t[3];
@@ -314,7 +383,11 @@ static void audio(void)
 		msf(t, s.pend + 150); for (i = 0; i < 3; i++) cdb[6 + i] = (u8)unbcd(t[i]);
 	} else if (s.aop == 2) cdb[0] = 0x4E;
 	else { cdb[0] = 0x4B; cdb[8] = s.aop == 4; }
-	if (cmd(cdb, 10, 0, 0, &act, &key) != 1) s.aop = 0;
+	i = cmd(cdb, 10, 0, 0, &act, &key);
+	if (i == 1) return;
+	if (i && s.aop == 1) { s.aop = 0; other(1); return; }
+	if (s.aop == 1 && s.pause) { s.aop = 3; return; }
+	s.aop = 0;
 }
 
 /* ---------------- subcode ---------------- */
@@ -389,7 +462,7 @@ static void play(s32 a, s32 e)
 	s.pend = (u32)e < leadout ? (u32)e : leadout;
 	s.pclk = 0;
 	s.atime = 10;
-	s.aop = 1;
+	s.aop = 1; pick = 1; tried = 0;
 }
 static void command(void)
 {
@@ -532,14 +605,15 @@ static void ak_run(void)
 	u32 clk = (u16)(t2_last - now), per = FRAME / s.speed, n;
 	int frame = 0;
 	t2_last = now;
-	if (s.stamp != stamp_now) { have = NONE; tocn = 0; media = 0; if (s.used) (void)disc(1); if (s.play) s.aop = 1; }   /* a state was loaded */
+	if (s.stamp != stamp_now) { have = NONE; tocn = 0; media = 0; if (s.used) (void)disc(1); if (s.play) { s.aop = 1; pick = 1; tried = 0; } }   /* a state was loaded */
 	stamp_now = ++s.stamp;
 	nv_file(clk);
 	if (!s.used) return;
 	idle += clk; looked += clk; busyt += clk;
 	errt = errt > clk ? errt - clk : 0;
 	if (s.aop) audio();
-	if (s.play == 2 && !s.pause) {
+	if (ringp) ring(clk);
+	else if (s.play == 2 && !s.pause) {
 		for (s.pclk += clk; s.pclk >= FRAME; s.pclk -= FRAME) {
 			if (++s.ppos >= s.pend) { s.ppos = s.pend; s.atime = -1; s.pclk = 0; break; }
 		}
@@ -895,7 +969,7 @@ static void ak_on(int on)
 	if (on) *c->ak_acc = ak_acc;                                /* before acc_fault can call it */
 	*c->ak_hook[0] = (u32)c->ak_hook[on ? 1 : 2];
 	__asm__ volatile("nop\n\tcpusha %%bc" ::: "memory");
-	if (!on) *c->ak_acc = 0;
+	if (!on) { *c->ak_acc = 0; cdda_stop(&cd); ringp = 0; }
 	**c->ak_pte = on ? MM_NEVER : zero;
 	__asm__ volatile("nop\n\tpflusha" ::: "memory");
 }

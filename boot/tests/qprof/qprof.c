@@ -27,7 +27,11 @@
  * chip RAM that the renderer's code has read before. Each snapshot then has "M <addr> <bytes read from fast RAM> <written
  * there> <read from planes shown> <written there> <read from other chip RAM> <written there> <lowest, highest address read
  * in fast RAM> <lowest, highest plane address written>" and "B <addr> <the instruction's bytes>" for each address with a
- * count. */
+ * count.
+ *
+ * With cia=<addr> (the cartridge's trace_ipl, chip.c) the reads of the CIAs' registers made outside the cartridge are counted. Each
+ * snapshot then has "T <addr> <0 CIA-A, 1 CIA-B> <register> <IPL> <1: trapped> <n>"; a trapped read runs traced at IPL 7, its own IPL is
+ * in trace_ipl. */
 #include <glib.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -87,6 +91,24 @@ static uint32_t rd32(uint64_t a, GByteArray *b)
 {
 	if (!qemu_plugin_read_memory_vaddr(a, b, 4)) return 0xFFFFFFFFu;
 	return (uint32_t)b->data[0] << 24 | b->data[1] << 16 | b->data[2] << 8 | b->data[3];
+}
+
+/* a read of a CIA page (CIA-A at odd addresses of $BFE000, CIA-B at even ones of $BFD000) by the instruction at pc u */
+static uint64_t a_trace;
+static struct qemu_plugin_register *r_ps;
+static GHashTable *cias;                       /* pc << 16 | CIA << 12 | register << 8 | trapped << 4 | IPL -> count */
+static void on_cia(unsigned int vcpu, qemu_plugin_meminfo_t info, uint64_t va, void *u)
+{
+	uint32_t a = (uint32_t)va & 0xFFFFFF, cia = a >> 12 == 0xBFD;
+	if ((!cia && a >> 12 != 0xBFE) || qemu_plugin_mem_is_store(info)) return;
+	g_autoptr(GByteArray) b = g_byte_array_new();
+	if (!qemu_plugin_read_register(r_ps, b) || b->len < 2) return;
+	uint32_t sr = b->data[b->len - 2] << 8 | b->data[b->len - 1], tr = sr >> 15;
+	if (tr) { g_byte_array_set_size(b, 0); sr = rd32(a_trace, b) >> 16; }
+	gpointer k = GSIZE_TO_POINTER((guint64)GPOINTER_TO_UINT(u) << 16 | cia << 12 | (a >> 8 & 15) << 8 | tr << 4 | (sr >> 8 & 7));
+	g_mutex_lock(&lock);
+	g_hash_table_insert(cias, k, GSIZE_TO_POINTER(GPOINTER_TO_SIZE(g_hash_table_lookup(cias, k)) + 1));
+	g_mutex_unlock(&lock);
 }
 
 static void on_blit(unsigned int vcpu, void *u)
@@ -226,6 +248,16 @@ static void snapshot(const char *path)
 	}
 	put_tab(f, excs, 'E');
 	put_tab(f, irqs, 'Q');
+	if (a_trace) {
+		GHashTableIter it;
+		gpointer k, v;
+		g_hash_table_iter_init(&it, cias);
+		while (g_hash_table_iter_next(&it, &k, &v)) {
+			guint64 x = GPOINTER_TO_SIZE(k);
+			fprintf(f, "T %x %u %x %u %u %" PRIu64 "\n", (unsigned)(x >> 16), (unsigned)(x >> 12 & 1), (unsigned)(x >> 8 & 15), (unsigned)(x & 7),
+			        (unsigned)(x >> 4 & 1), (uint64_t)GPOINTER_TO_SIZE(v));
+		}
+	}
 	if (blog) fflush(blog);
 	fprintf(f, "S %u %u\nC", nslot, NSLOT);
 	g_autoptr(GByteArray) b = g_byte_array_new();
@@ -261,8 +293,10 @@ static void vcpu_init(unsigned int vcpu, void *u)
 	for (guint i = 0; i < regs->len; i++) {
 		qemu_plugin_reg_descriptor *r = &g_array_index(regs, qemu_plugin_reg_descriptor, i);
 		if (!strcmp(r->name, "sp") || !strcmp(r->name, "a7")) r_sp = r->handle;
+		if (!strcmp(r->name, "ps") || !strcmp(r->name, "sr")) r_ps = r->handle;
 	}
 	if (!r_sp) fprintf(stderr, "qprof: no register sp\n");
+	if (a_trace && !r_ps) fprintf(stderr, "qprof: no register ps\n");
 }
 
 static void vcpu_discon(unsigned int vcpu, enum qemu_plugin_discon_type type, uint64_t from, uint64_t to, void *u)
@@ -304,6 +338,8 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *u)
 					break;
 				}
 		}
+		if (a_trace && r_ps && (pc < 0xF00000 || pc >= 0xF4DC00))
+			qemu_plugin_register_vcpu_mem_cb(in, on_cia, QEMU_PLUGIN_CB_R_REGS, QEMU_PLUGIN_MEM_R, GUINT_TO_POINTER(pc));
 		qemu_plugin_u64 e = { sb, (s - 1) * sizeof(uint64_t) };
 		qemu_plugin_register_vcpu_insn_exec_inline_per_vcpu(in, QEMU_PLUGIN_INLINE_ADD_U64, e, 1);
 		if (!blog) continue;
@@ -328,6 +364,7 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 		else if (!strncmp(argv[i], "render=", 7)) a_render = strtoull(argv[i] + 7, NULL, 16);
 		else if (!strncmp(argv[i], "frames=", 7)) a_frames = strtoull(argv[i] + 7, NULL, 16);
 		else if (!strncmp(argv[i], "bend=", 5)) for (char *p = argv[i] + 4; *p && nbend < 4; ) a_bend[nbend++] = strtoull(p + 1, &p, 16);
+		else if (!strncmp(argv[i], "cia=", 4)) a_trace = strtoull(argv[i] + 4, NULL, 16);
 		else if (!strncmp(argv[i], "pages=", 6)) pages = argv[i][6] == '1';
 		else if (!strncmp(argv[i], "log=", 4)) blog = fopen(argv[i] + 4, "w");
 		else if (!strncmp(argv[i], "mem=", 4)) {
@@ -344,6 +381,7 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 	slots = g_hash_table_new(NULL, NULL);
 	excs = g_hash_table_new(NULL, NULL);
 	irqs = g_hash_table_new(NULL, NULL);
+	cias = g_hash_table_new(NULL, NULL);
 	qemu_plugin_register_vcpu_init_cb(id, vcpu_init, NULL);
 	qemu_plugin_register_vcpu_tb_trans_cb(id, tb_trans, NULL);
 	qemu_plugin_register_vcpu_discon_cb(id, QEMU_PLUGIN_DISCON_EXCEPTION | QEMU_PLUGIN_DISCON_INTERRUPT, vcpu_discon, NULL);
