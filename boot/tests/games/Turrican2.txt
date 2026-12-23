@@ -6,11 +6,12 @@ slave Turrican2/Turrican2.Slave
 wait 18
 mark title 16
 until 60 colours 40 : joy fire 400
-wait 3
-mark play 24
-joy right 2000
-moved run 5
+wait 15                                                 # the curtain of blocks, then the figure
+mark play 24 : mem $CC w = $B4                          # the figure where the level starts, not on its way in the title's scenes
+joy right 1000
+moved run : mem $CC w > old+8                           # the figure's place on the map
 joy up+right 600
+moved jump : mem $CC w > old
 joy fire 1000
-moved fired 0.4
+moved fired : mem $9B90 w != old                       # a shot under way: 0 without one
 measure play 10

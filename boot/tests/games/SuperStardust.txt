@@ -16,7 +16,8 @@ wait 8
 joy fire 500
 wait 4
 mark play 16
+other 40                                                            # colour $BE, a palette the cartridge draws a frame late
 joy up+right 800
-moved flown 0.8
+moved flown : mem $41ADE w < old-5                                  # the ship's height
 joy fire 1000
 measure play 10

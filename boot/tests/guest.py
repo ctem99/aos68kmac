@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, '/Volumes/osport/common/tools/gdb']
 import run as R
 import qemu as Q
+import gdbrsp
 from gdbrsp import RSP
 
 HZ = 50                                                    # frames_c: 50 a second
@@ -66,7 +67,8 @@ def overlay(base, path):
 
 class Guest(Q.Qemu):
     """a -kernel bench run that stands at its start and after each call. args: R.bench_args and the like, without -icount"""
-    def __init__(self, name, out, args, elf, load=None, **kw):
+    def __init__(self, name, out, args, elf, load=None, attach=True, **kw):
+        """attach: False: the gdb server at .port is left to another client, and the machine stands"""
         s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()
         self.u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); self.u.bind(('127.0.0.1', 0)); self.u.settimeout(60)
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 0)); self.up = s.getsockname()[1]; s.close()
@@ -76,9 +78,11 @@ class Guest(Q.Qemu):
                          bios=False, console='A', **kw)
         try:
             self._run = False                              # no "info status" beside the steps
+            self.now = self.beat = self.pc = self.ipl = 0  # pc, ipl: what the alarm's tick interrupted
+            if not attach: return
             self.g = Gdb(port)
             self.g.pipe(['?', 'Z0,%x,2' % self.sym['heartbeat']])
-            self.now = self.beat = self.cell('frames_c') if load else 0
+            if load: self.now = self.beat = self.cell('frames_c')
         except Exception:
             self.stop(); raise
 
@@ -111,12 +115,12 @@ class Guest(Q.Qemu):
             regs, fr = self.g.pipe(['g', 'm%x,4' % s['frames_c']])
             self.now = int(fr, 16)
             sp = struct.unpack('>I', bytes.fromhex(regs)[60:64])[0]
+            f = self.g.pipe(['m%x,c' % sp])[0]              # the return address, then heartbeat(pc, ipl)'s two
+            self.pc, self.ipl = int(f[8:16], 16), int(f[16:24], 16)
             if self.now - self.beat >= BEAT:
                 self.beat, before = self.now, []
                 self.g.pipe(['s'])                         # off the breakpoint: the line is written
-            else:
-                ret = self.g.pipe(['m%x,4' % sp])[0]
-                self.g.pipe(['Pf=%08x' % (sp + 4), 'P11=' + ret])
+            else: self.g.pipe(['Pf=%08x' % (sp + 4), 'P11=' + f[:8]])
 
     def wait_log(self, pattern, seconds, ch=None, start=0, every=5):
         """as Qemu.wait_log, in seconds of the guest"""
@@ -178,3 +182,10 @@ class Guest(Q.Qemu):
     def save(self, name):
         r = self.mon.cmd('savevm ' + name)
         R.check('rror' not in r, 'Not saved: the machine (%s)' % r.strip())
+        return name, self.now, self.beat
+
+    def load(self, saved):
+        """back to what save gave; the logs and the sound go on behind what they hold"""
+        name, self.now, self.beat = saved
+        r = self.mon.cmd('loadvm ' + name)
+        R.check('rror' not in r, 'Not loaded: the machine (%s)' % r.strip())

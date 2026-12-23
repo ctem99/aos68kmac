@@ -22,9 +22,9 @@ wait 5
 until 30 area ffffff 12 in 306 210 30 21
 mark play 12
 mouse 60 30 8                                          # to the right of it
-until 60 area ffffff 12 in 460 210 32 21 : button left 200 / 8   # it walks there; again: a click can go missing on a busy host
-moved walk 5 in 460 210 32 21 : area ffffff 12 in 460 210 32 21
+until 60 area ffffff 12 in 460 210 32 21 : button left 200 / 8   # it walks there
+moved walk : area ffffff 12 in 460 210 32 21
 mouse -60 0 4                                          # left of where it stood
 until 60 area ffffff 12 in 230 210 32 21 : button left 200 / 8
-moved back 5 in 230 210 32 21 : area ffffff 12 in 230 210 32 21
+moved back : area ffffff 12 in 230 210 32 21
 measure play 10

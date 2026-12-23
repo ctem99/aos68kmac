@@ -7,8 +7,10 @@ A frame is gone through line by line: the copper's moves with their place on the
 modulos), the window as a flip-flop, one playfield, two, half-bright, HAM6 and HAM8, eight sprites (attached, wide, used again
 further down), the palette of 256 colours of 24 bits. A colour changed inside a line is drawn at its place, and once more COP_LATE
 pixels further on: the copper's cycles taken by planes, sprites and the blitter are not counted, so either passes.
-Not drawn, and said so (Unknown): interlace, scan doubling, super-hires, planes and registers changed inside the fetch."""
-import struct
+Not drawn, and said so (Unknown): interlace, scan doubling, super-hires.
+
+    python3 -I tests/chipdraw.py <kept chips> <out.png>    # draws again what tests/games.py kept of a mark (<mark>.chips)"""
+import struct, sys, zlib
 
 COP_LATE = 48                                              # hires pixels: 12 colour clocks
 INTO = 24                                                  # colour clocks: a register (no colour) written this far into the fetch counts as before it
@@ -35,7 +37,7 @@ class Frame:
     """mem: the chip memory; cus: the 256 register cells as words; pal: the 256 colours, 24 bits; aga: Alice and Lisa there"""
     def __init__(self, mem, cus, pal, aga, lines=312):
         self.mem, self.mask, self.r, self.pal, self.aga, self.lines = mem, len(mem) - 2, list(cus), list(pal), aga, lines
-        self.d2, self.runs, self.said = bool(aga), [False] * 8, set()
+        self.d2, self.runs = bool(aga), [False] * 8
         self.pt = [self.long(0xE0 + 4 * p) for p in range(8)]
         self.sp = [self.long(0x120 + 4 * n) for n in range(8)]
         self.spr = [None] * 8                              # [vstart, vstop, x, attached, data A, data B, width] of a sprite armed
@@ -162,7 +164,7 @@ class Frame:
         c0, c1, c2 = self.reg(0x100), self.reg(0x102), self.reg(0x104)
         c3, c4, fm = (self.reg(0x106), self.reg(0x10C), self.reg(0x1FC)) if aga else (0x0C00, 0x0011, 0)
         hires, np = c0 >> 15, c0 >> 12 & 7 | (c0 & 0x10 if aga else 0) >> 1
-        if c0 & 4: self.said.add('interlace')
+        if c0 & 4: raise Unknown('interlace')
         # the window (hard_3; DIWHIGH: AA 7)
         a, b, hi = self.reg(0x08E), self.reg(0x090), self.reg(0x1E4)
         vs, ve = a >> 8, b >> 8 | (0 if b & 0x8000 else 0x100)
@@ -350,3 +352,44 @@ def compare(frame, img, near=0, rows=None):
             if len(may) > 40: may = set(range(frame.lines))
         else: may = {y + k for y in now for k in (0, 1, 2) if y + k < frame.lines}
     return bad, coarse, ox, best[0], len(probe)
+
+
+def check(chips, img):
+    """(rows other, rows with the sprites at the planes' resolution, the picture drawn at the screen's size) for the screen img and
+    guest.py's chips; Unknown when it cannot be drawn or held against that screen"""
+    mem, cus, pal = chips
+    if img[0] != 640: raise Unknown('a screen %d pixels wide' % img[0])
+    f = Frame(mem, cus, pal, (cus[2] >> 8 & 0x7F) >= 0x22)
+    bad, coarse, ox, _, _ = compare(f, img)
+    return bad, coarse, picture(f, ox, img[0]) if bad else None
+
+
+def picture(f, ox=258, w=640):
+    out = bytearray()
+    for y in range(26, f.lines):
+        b = bytearray(3 * w)
+        for g in range(3): b[g::3] = f.out[y][0][g][ox:ox + w]
+        out += b * 2
+    return w, 2 * (f.lines - 26), bytes(out)
+
+
+def pack(chips): return struct.pack('>I', len(chips[0])) + chips[0] + struct.pack('>256H256I', *chips[1], *chips[2])
+
+
+def unpack(b):
+    n = struct.unpack('>I', b[:4])[0]
+    v = struct.unpack('>256H256I', b[4 + n:4 + n + 1536])
+    return b[4:4 + n], v[:256], v[256:]
+
+
+def png(path, img):
+    w, h, px = img
+    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    rows = b''.join(b'\0' + px[y * w * 3:(y + 1) * w * 3] for y in range(h))
+    with open(path, 'wb') as f:
+        f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
+if __name__ == '__main__':
+    mem, cus, pal = unpack(open(sys.argv[1], 'rb').read())
+    png(sys.argv[2], picture(Frame(mem, cus, pal, (cus[2] >> 8 & 0x7F) >= 0x22)))

@@ -65,6 +65,8 @@ sys.path.insert(0, HERE)
 import run as R
 import qemu as Q
 import guest as G
+import chipdraw as D
+import where as W
 import pins as PIN
 
 SCRIPTS = os.path.join(HERE, 'games')
@@ -98,14 +100,6 @@ def read_script(name):
         else: head[w] = rest.strip()
     R.check(('slave' in head and 'package' in head) != ('run' in head), 'Neither a package with its slave nor a command: %s' % path)
     return head, steps
-
-
-def png(path, img):
-    w, h, px = img
-    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
-    rows = b''.join(b'\0' + px[y * w * 3:(y + 1) * w * 3] for y in range(h))
-    with open(path, 'wb') as f:
-        f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
 
 
 def level(path, a, b):
@@ -151,6 +145,8 @@ class Run:
         self.head, self.steps = read_script(name)
         self.d = os.path.join(GOUT, name + ('.%d' % nr if nr > 1 else ''))
         self.lines, self.figs, self.joy, self.last, self.bad = [], [], False, None, None
+        self.mute, self.other, self.faults, self.pc = args.mute, 0, [], ''      # mute: the inputs take their time and are not given
+        self.cells, self.old = sorted({self.cell_of(c) for l in self.steps for c in re.findall(r'\bmem (\S+ [bwl])\b', l)}), {}
 
     def say(self, mark, ok, text):
         self.lines.append('%-6s %-5s %6.1f s  %s  %s' % (mark, 'ok' if ok else 'BAD', (self.q.now - self.f0) / G.HZ, self.q.state(os.path.join(self.d, 'now.mem')), text))
@@ -212,10 +208,51 @@ class Run:
         return w, h, b''.join(img[2][(j * img[0] + x) * 3:(j * img[0] + x + w) * 3] for j in range(y, y + h))
 
     def screen(self, name=None):
-        p = os.path.join(self.d, (name or 'now') + '.ppm')
-        img = self.q.screendump(p)
-        if name: png(p[:-4] + '.png', img); os.remove(p)
+        """the Mac's screen; with a name kept as <name>.png"""
+        img = self.q.screendump(os.path.join(self.d, 'now.ppm'))
+        if name: D.png(os.path.join(self.d, name + '.png'), img)
         return img
+
+    def shown(self, name):
+        """(the screen after the next render, a word on it): held against the picture drawn from the chips' registers and memory; where
+        more rows differ than "other" allows, both pictures and what the chips held are kept, and the run fails at its end"""
+        if self.mute: return self.screen(), ''
+        img, chips = self.q.drawn(os.path.join(self.d, 'now.ppm'))
+        if self.args.screens: D.png(os.path.join(self.d, name + '.png'), img)
+        if not chips: return img, ', not drawn beside it: no picture of the chips'
+        try: bad, coarse, mine = D.check(chips, img)
+        except D.Unknown as e: return img, ', not drawn beside it: %s' % e
+        half = ', %d rows with sprite pixels at the planes\' resolution' % coarse if coarse else ''
+        if not bad: return img, ', every row as drawn from the chips' + half
+        p = os.path.join(self.d, name)
+        D.png(p + '.png', img); D.png(p + '.chips.png', mine)
+        with open(p + '.chips', 'wb') as f: f.write(D.pack(chips))
+        if len(bad) > self.other:
+            self.faults.append('Not as drawn from the chips: %s, %d of %d rows' % (name, len(bad), img[1]))
+            self.evidence(self.faults[-1])
+        return img, ', %d of %d rows not as drawn from the chips%s%s' % (len(bad), img[1], ' (%d allowed)' % self.other if self.other else '', half)
+
+    # ---- memory
+    def cell_of(self, a):
+        """(address, bytes) of "ADDR SIZE" """
+        at, size = a.split()
+        return int(at.replace('$', '0x'), 0), {'b': 1, 'w': 2, 'l': 4}[size]
+
+    def value(self, c): return int.from_bytes(self.q.read(*c), 'big')
+
+    def seen(self):
+        """a mark: what "old" means from here on"""
+        self.old = {c: self.value(c) for c in self.cells}
+
+    def mem(self, arg):
+        at, size, op, v = arg.split()
+        c = self.cell_of(at + ' ' + size)
+        m = re.fullmatch(r'old([+-]\S+)?|(\S+)', v)
+        num = lambda t: int(t.replace('$', '0x'), 0)
+        v = num(m[2]) if m[2] else self.old[c] + num(m[1] or '0')
+        x = self.value(c)
+        self.saw = 'mem %s %s is $%X, was $%X' % (at, size, x, self.old[c])
+        return {'=': x == v, '!=': x != v, '<': x < v, '>': x > v, '&': bool(x & v)}[op]
 
     def met(self, cond, at, old, img=None):
         """is the condition met? at: the log's length at the step's start; old: [screen of the test before, its time];
@@ -223,6 +260,7 @@ class Run:
         w, _, arg = cond.partition(' ')
         if w == 'diw': return bool(re.search(r'\[vecs\] frame [^\n]* diw %s/' % re.escape(arg.lower()), self.q.log()[at:]))
         if w == 'log': return bool(re.search(arg, self.q.log()[at:]))
+        if w == 'mem': return self.mem(arg)
         arg, p = self.part(arg)
         img = self.crop(img or self.screen(), p)
         if w == 'change': return self.last is not None and 100 * Q.compare(img, self.crop(self.last, p)) > float(arg)
@@ -254,7 +292,7 @@ class Run:
         # comes in that time: keys sent faster than that would arrive later and later
         if self.keys_end > self.q.now: self.q.run(self.keys_end - self.q.now)
         self.keys_end = self.q.now + 2 * (k.count('-') + 1) * ms * G.HZ // 1000 + 1
-        self.q.sendkey(k, ms)
+        if not self.mute: self.q.sendkey(k, ms)
         self.rest(ms / 1000 + 0.15)
 
     def layer(self):
@@ -265,26 +303,27 @@ class Run:
         self.keys_end = self.q.now + G.HZ
 
     def do_joy(self, a):
-        if not self.joy: self.layer()
+        if not self.joy and not self.mute: self.layer()
         what, _, ms = a.partition(' ')
         self.do_key('-'.join(JOY[x] for x in what.split('+')) + (' ' + ms if ms else ''))
 
     def do_mouse(self, a):
         v = [int(x) for x in a.split()]
         for _ in range(v[2] if len(v) > 2 else 1):
-            self.q.mouse_move(v[0], v[1])
+            if not self.mute: self.q.mouse_move(v[0], v[1])
             self.rest(0.1 + max(map(abs, v[:2])) / 1000)     # a report moves 63 at most; two steps sent close together are one sum
 
     def do_button(self, a):
         b, _, ms = a.partition(' ')
-        self.q.mouse_button(BUTTON[b])
+        if not self.mute: self.q.mouse_button(BUTTON[b])
         self.rest(int(ms or 200) / 1000)
-        self.q.mouse_button(0)
+        if not self.mute: self.q.mouse_button(0)
         self.rest(0.15)
 
     def do_point(self, a):
         """relative steps (Intuition's acceleration unknown) until the pointer, its red looked for on the screen, is there"""
         x, y = map(int, a.split())
+        if self.mute: return
         for _ in range(25):
             p = Q.find_red(self.screen())
             R.check(p, 'Not seen: the pointer')
@@ -308,7 +347,7 @@ class Run:
             R.check(self.q.alive() and self.q.now < end, 'Not back on the Workbench in %s s' % a)
             self.rest(1)
         R.check(self.q.wait_log(r'\[hb\]', 20, start=len(self.q.log())), 'Not alive on the Workbench: no heartbeat')
-        self.say('quit', True, 'the Workbench screen back (%d colours)' % Q.colours(self.screen('quit')))
+        self.say('quit', True, 'the Workbench screen back (%d colours)' % Q.colours(self.screen('quit' if self.args.screens else None)))
 
     def do_repeat(self, a):
         n, _, l = a.partition(' ')
@@ -329,37 +368,42 @@ class Run:
                 again = self.q.now + float(gap or 0) * G.HZ
             else: self.rest(0.3)
 
+    def do_other(self, a): self.other = int(a)
+
     def do_mark(self, a):
         a, _, cond = a.partition(' : ')
         name, _, n = a.strip().partition(' ')
-        img = self.screen(name)
+        img, drawn = self.shown(name)
         c, off = Q.colours(img), 100 * Q.compare(img, self.last) if self.last else 100.0
         old, self.last = self.last, img
         ok = c > int(n or 4) and (off > 1 or bool(cond))
-        self.say(name, ok, '%d colours, %.0f %% other than the mark before' % (c, off))
+        self.say(name, ok, '%d colours, %.0f %% other than the mark before%s%s' % (c, off, self.shows(name, cond, img, old) if ok else '', drawn))
         R.check(ok, 'Not a screen of its own: %s (%d colours, %.1f %% other than the mark before)' % (name, c, off))
-        self.shows(name, cond, img, old)
+        self.seen()
 
     def shows(self, name, cond, img, old):
         """the condition behind a mark, on the mark's own picture; "change" there is against the mark before (old)"""
-        if not cond: return
-        self.last, last = old, self.last
+        if not cond: return ''
+        self.last, last, self.saw = old, self.last, ''
         ok = self.met(cond.strip(), 0, None, img)
         self.last = last
-        if not ok: self.say(name, False, 'not met: %s' % cond.strip())
-        R.check(ok, 'Not on the screen of %s: %s' % (name, cond.strip()))
+        if not ok: self.say(name, ok, self.saw or 'not met: %s' % cond.strip())
+        R.check(ok, 'Not followed: the input before %s (%s%s)' % (name, cond.strip(), '; ' + self.saw if self.saw else ''))
+        return ', ' + (self.saw or cond.strip())
 
     def do_moved(self, a):
         a, _, cond = a.partition(' : ')
         a, part = self.part(a)
-        name, p = a.split()
-        img = self.screen(name)
+        name, _, p = a.partition(' ')
+        R.check(p or cond, 'Not a line of a script: moved %s without a share or a condition' % name)
+        img, drawn = self.shown(name)
         off = 100 * Q.compare(self.crop(img, part), self.crop(self.last, part))
         old, self.last = self.last, img
         where = 'the screen' + (' at %d %d %d %d' % part if part else '')
-        self.say(name, off > float(p), '%.0f %% of %s other after the input' % (off, where))
-        R.check(off > float(p), 'Not followed: the input before %s (%.1f %% of %s other)' % (name, off, where))
-        self.shows(name, cond, img, old)
+        ok = not p or off > float(p)
+        self.say(name, ok, '%.0f %% of %s other after the input%s%s' % (off, where, self.shows(name, cond, img, old) if ok else '', drawn))
+        R.check(ok, 'Not followed: the input before %s (%.1f %% of %s other)' % (name, off, where))
+        self.seen()
 
     def figures(self):
         """ticks, frames, trapped writes, blits, the renderer's VIA clocks and its longest render, from the cartridge's cells"""
@@ -369,6 +413,7 @@ class Run:
         name, s = a.split()
         h0 = self.figures()
         self.rest(float(s))
+        if self.mute: return
         h1 = self.figures()
         fr = h1[1] - h0[1]
         tk = fr * FRAME / TICK
@@ -404,7 +449,7 @@ class Run:
         os.makedirs(os.path.dirname(d), exist_ok=True)
         with open(d + '.lock', 'w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if os.path.exists(note) and json.load(open(note)).get('key') == key and 'log' in json.load(open(note)): return d
+            if os.path.exists(note) and json.load(open(note)).get('key') == key and 'log' in json.load(open(note)) and os.path.exists(os.path.join(d, 'system.json')): return d
             shutil.rmtree(d, ignore_errors=True)
             os.makedirs(d)
             keep, self.d = self.d, d
@@ -416,14 +461,14 @@ class Run:
             shutil.rmtree(os.path.join(d, 'x'), ignore_errors=True)
             R.clone(R.boot_img(), os.path.join(d, 'boot.hda'))
             R.clone(os.path.join(R.OUT, 'vecs.elf'), os.path.join(d, 'vecs.elf'))
-            with open(note, 'w') as f: json.dump({'disc': getattr(self, 'disc', None)}, f)
+            with open(note, 'w') as f: json.dump({'disc': getattr(self, 'disc', None), 'volume': hdf}, f)
             disks = [G.overlay(b, os.path.join(d, n)) for b, n in ((os.path.join(d, 'boot.hda'), 'hd0.qcow2'), (hdf, 'hd1.qcow2'))]
             with self.machine('start-' + self.name, d, disks, out=d, audio_wav=os.path.join(d, 'sound.wav')) as q:
                 self.q, self.f0 = q, 0
                 self.takeover()
                 R.no_bad(q)
                 q.save('start')
-                x = {'key': key, 'log': len(q.log()), 'joy': self.joy, 'disc': getattr(self, 'disc', None), 'frame': q.now}
+                x = {'key': key, 'log': len(q.log()), 'joy': self.joy, 'disc': getattr(self, 'disc', None), 'volume': hdf, 'frame': q.now}
             with open(note, 'w') as f: json.dump(x, f)
             self.d = keep
         return d
@@ -433,7 +478,8 @@ class Run:
         on = q.wait_log(r'SetSwitch on', 200)            # the Workbench screen WHDLoad's splash window opens; with run, the program's or Workbench's
         R.check(on, 'Not shown: a Workbench screen')
         self.rest(4)
-        Q.write_ppm(os.path.join(self.d, 'splash.ppm'), self.screen('splash' if whd else 'start'))
+        with open(os.path.join(self.d, 'system.json'), 'w') as f: json.dump(W.tables(q.read), f)
+        Q.write_ppm(os.path.join(self.d, 'splash.ppm'), self.screen())
         if self.head['joystick']: self.layer()
         if whd:
             at, took = len(q.log()), None
@@ -456,16 +502,141 @@ class Run:
         R.check(back, 'Not back on the Workbench screen after %s' % k)
         R.check(q.wait_log(r'\[hb\]', 20, start=len(q.log())), 'Not alive after %s: no heartbeat' % k)
         self.rest(6)                                     # LoadWB after the program's return
-        img = self.screen('quit')
+        img = self.screen('quit' if self.args.screens else None)
         self.say('quit', Q.colours(img) > 2, '%s, the Workbench screen back (%d colours)' % (k, Q.colours(img)))
         R.check(Q.colours(img) > 2, 'Not the Workbench after %s: one colour' % k)
+
+    def parts(self):
+        """the steps cut behind each mark"""
+        out = [[]]
+        for l in self.steps:
+            out[-1].append(l)
+            if l.split()[0] in ('mark', 'moved', 'workbench'): out.append([])
+        return [p for p in out if p]
+
+    def play(self, part):
+        for l in part:
+            try: self.step(l)
+            except R.Fail as e: raise R.Fail('%s (step "%s")' % (e, l))
+            R.no_bad(self.q)
+
+    def rewind(self, saved):
+        """back to a saved machine, once qemu's queue of keys is empty: it is no part of what is saved"""
+        if self.keys_end >= self.q.now: self.q.run(self.keys_end + 1 - self.q.now)
+        self.q.load(saved)
+
+    def proof(self, part):
+        """the steps up to a mark without their input: they must fail; then back to the machine before them"""
+        if not re.search(r'\b(?:%s) ' % '|'.join(INPUT), '\n'.join(part)): return
+        name, keep = part[-1].split()[1], (self.joy, self.last, self.keys_end, dict(self.old), list(self.lines))
+        if part[-1].split()[0] not in ('mark', 'moved'): return
+        saved, self.mute, why = self.q.save('part'), True, None
+        try: self.play(part)
+        except R.Fail as e: why = str(e)
+        self.mute = False
+        self.rewind(saved)
+        self.joy, self.last, self.keys_end, self.old, self.lines = keep
+        self.lines.append('proof  %-5s %s without its input: %s' % ('ok' if why else 'BAD', name, why or 'passes as well'))
+        if self.args.verbose: print('%s: %s' % (self.name, self.lines[-1]), flush=True)
+        if not why: self.faults.append('Not proved: %s passes without its input' % name)
+
+    def find(self, part):
+        """cells of the memory that follow the input before a mark, in find.txt: played from one machine without it, whole, at half
+        its length and the other way round. A cell counts that stays at rest without the input and after it, and goes one way with it:
+        half as long no further, the other way round not the same way"""
+        saved, back, got = self.q.save('part'), {'left': 'right', 'right': 'left', 'up': 'down', 'down': 'up'}, {}
+        joy, end = self.joy, self.keys_end
+        def words(): return self.q.memory(os.path.join(self.d, 'now.mem'), MEMORY)
+        for way in ('none', 'whole', 'half', 'back'):
+            self.rewind(saved)
+            self.joy, self.keys_end, self.mute = joy, end, way == 'none'
+            if way == 'none': got['before'] = words()
+            t0 = self.q.now
+            for l in part[:-1]:
+                w, _, rest = l.partition(' ')
+                after = None
+                if w == 'until':                           # its input once, and the time it waits for the next
+                    l, _, after = rest.partition(' : ')[2].partition(' / ')
+                    w, _, rest = (l.split(' | ')[0].strip() or 'wait 1').partition(' ')
+                v = rest.split()
+                if way == 'back' and w == 'joy': v[0] = '+'.join(back.get(x, x) for x in v[0].split('+'))
+                if way == 'back' and w == 'mouse': v[0], v[1] = str(-int(v[0])), str(-int(v[1]))
+                if way == 'half' and w == 'joy': v = [v[0], str(int(v[1] if len(v) > 1 else 200) // 2)]
+                if way == 'half' and w == 'mouse' and len(v) > 2: v[2] = str(max(1, int(v[2]) // 2))
+                self.step(' '.join([w] + v))
+                self.rest(float(after or 0))
+            if way == 'none': span = self.q.now - t0
+            self.q.run(max(1, span + SETTLE - (self.q.now - t0)))
+            got[way] = words()
+            if way == 'whole': self.q.run(10); got['later'] = words()
+        self.mute, out = False, []
+        s16 = lambda v: v - 0x10000 if v & 0x8000 else v
+        ways = [got[k] for k in ('before', 'none', 'half', 'whole', 'back', 'later')]
+        changed = (p + i for p in range(0, MEMORY, 4096) if ways[1][p:p + 4096] != ways[3][p:p + 4096] for i in range(0, 4096, 2))
+        for i in changed:
+            v = [w[i] << 8 | w[i + 1] for w in ways]
+            if v[0] != v[1] or v[1] == v[3]: continue
+            _, n, h, a, b, t = map(s16, v)
+            if (a - n) * (h - n) >= 0 and abs(h - n) <= abs(a - n) and (b - n) * (a - n) <= 0 and (t - a) * (a - n) >= 0:
+                out.append('$%06X w  none %04X  half %04X  whole %04X  back %04X' % (i, v[1], v[2], v[3], v[4]))
+        if self.args.keep:
+            for k, v in got.items(): open(os.path.join(self.d, 'find.%s.mem' % k), 'wb').write(v)
+        with open(os.path.join(self.d, 'find.txt'), 'w') as f: f.write('\n'.join(out) + '\n')
+        self.lines.append('find   ok    %d cells in find.txt' % len(out))
+
+    def evidence(self, why):
+        """what a failed run leaves in failed/, of its first fault: the machine (games.py --open) and, in failed.txt, its state in words"""
+        if hasattr(self, 'kept'): return
+        q, at, d = self.q, self.at, os.path.join(self.d, 'failed')
+        os.makedirs(d, exist_ok=True)
+        out, sym, system = ['%s: %s' % (self.name, why)], q.sym, json.load(open(os.path.join(at, 'system.json')))
+        try:
+            if 'No tick' not in why: q.run(1); pc = q.pc
+            else: pc = q.g.regs_m68k()[1]['pc']
+            self.pc = '$%X, %s' % (pc, W.name(pc, system, sym))
+            out += ['the program at ' + self.pc, 'at IPL %d, %.1f s after its start' % (q.ipl, (q.now - self.f0) / G.HZ), '', q.mon.cmd('info registers').replace('\r', '').strip(), '']
+            v = struct.unpack('>256H', q.read(0xDFE000, 512))
+            out += ['the chips\' registers, $DFF000 on:'] + ['%03X  %s' % (2 * i, ' '.join('%04X' % x for x in v[i:i + 16])) for i in range(0, 256, 16)]
+            for n, i in (('first', 0x40), ('second', 0x42)):
+                a, l = (v[i] << 16 | v[i + 1]) & 0x1FFFFE, []
+                w = struct.unpack('>800H', q.read(min(a, 0x200000 - 1600), 1600))
+                for k in range(0, 800, 2):
+                    l.append('%04X,%04X' % w[k:k + 2])
+                    if w[k:k + 2] == (0xFFFF, 0xFFFE): break
+                out += ['', 'the copper\'s %s list, $%X:' % (n, a)] + [' '.join(l[k:k + 12]) for k in range(0, len(l), 12)]
+            self.screen('failed')
+            os.replace(os.path.join(self.d, 'failed.png'), os.path.join(d, 'failed.png'))
+            q.save('failed')
+        except Exception as e: out.append('Not completed: %r' % e)
+        out += ['', 'the log\'s end:'] + q.log().replace('\r', '').split('\n')[-40:]
+        with open(os.path.join(d, 'failed.txt'), 'w') as f: f.write('\n'.join(out) + '\n')
+        note = json.load(open(os.path.join(at, 'start.json')))
+        for f in ('vecs.elf', 'boot.hda', os.path.basename(note['volume'])): R.clone(os.path.join(at, f), os.path.join(d, f))
+        with open(os.path.join(d, 'start.json'), 'w') as f: json.dump(note, f)
+        self.kept = d
+
+    def open(self, cmds):
+        """the machine a failed run left, for the commands of gdbrsp.py; it stays as it is and can be opened again"""
+        d = os.path.join(self.d, 'failed')
+        R.check(os.path.exists(os.path.join(d, 'hd0.qcow2')), 'Not kept: a failed run of %s (%s)' % (self.name, d))
+        x = os.path.join(self.d, 'open')
+        shutil.rmtree(x, ignore_errors=True)
+        os.makedirs(x)
+        disks = [os.path.join(x, n) for n in ('hd0.qcow2', 'hd1.qcow2')]
+        for p in disks: R.clone(os.path.join(d, os.path.basename(p)), p)
+        with self.machine('open-' + self.name, d, disks, out=x, load='failed', attach=False) as q:
+            said = os.path.join(x, 'said.txt')
+            r = subprocess.run([sys.executable, '-I', G.gdbrsp.__file__, str(q.port), said] + (cmds or ['regs']))
+            print(open(said).read())
+        for p in disks: os.remove(p)
+        return r.returncode
 
     def go(self):
         if os.path.isdir(self.d): shutil.rmtree(self.d)
         os.makedirs(self.d)
         t0, self.wav = time.time(), os.path.join(self.d, 'sound.wav')
         try:
-            at = self.start()
+            at = self.at = self.start()
             t1, note = time.time(), json.load(open(os.path.join(at, 'start.json')))
             disks = [os.path.join(self.d, n) for n in ('hd0.qcow2', 'hd1.qcow2')]
             for p in disks: R.clone(os.path.join(at, os.path.basename(p)), p)
@@ -473,21 +644,24 @@ class Run:
                 self.q, self.f0, self.joy, self.keys_end = q, q.now, note['joy'], q.now + G.HZ
                 if 'run' not in self.head: self.last = Q.read_ppm(os.path.join(at, 'splash.ppm'))     # with run it may be the program's own already
                 self.say('start', True, 'the Workbench screen on' if 'run' in self.head else 'taken over ("VBR 0 virtual")')
+                self.seen()
                 try:
-                    for l in self.steps:
-                        try: self.step(l)
-                        except R.Fail as e: raise R.Fail('%s (step "%s")' % (e, l))
-                        R.no_bad(q)
+                    for part in self.parts():
+                        if self.args.proof: self.proof(part)
+                        found = part[-1].split()[1:2] == [self.args.find]
+                        if found: self.find(part); break
+                        self.play(part)
+                    if self.args.find:
+                        R.check(found, 'Not in the script: the mark %s' % self.args.find)
+                        self.faults, self.head['quit'] = [], 'none'
                     if hasattr(self, 'sound'):
                         self.say('sound', self.sound[0] > 500, 'peak %d, %.0f %% of the time (%s)' % (self.sound[0], 100 * self.sound[1], self.sound[2]))
                     if self.head['quit'] != 'none': self.quit()
                     R.no_bad(q)
-                    if hasattr(self, 'sound'): R.check(self.sound[0] > 500, 'Not heard: any sound in the measured times')
-                except R.Fail:
-                    try: self.screen('failed')
-                    except Exception: pass
-                    try: open(os.path.join(self.d, 'registers.txt'), 'w').write(q.mon.cmd('info registers'))
-                    except Exception: pass
+                    if hasattr(self, 'sound') and not self.args.find: R.check(self.sound[0] > 500, 'Not heard: any sound in the measured times')
+                    R.check(not self.faults, '; '.join(self.faults))
+                except R.Fail as e:
+                    if not self.args.mute: self.evidence(str(e))
                     raise
                 finally: self.took = (t1 - t0, time.time() - t1, (q.now - self.f0) / G.HZ)
         except (EOFError, ConnectionError, socket.timeout) as e:   # qemu itself ended: "DOUBLE MMU FAULT" and the like
@@ -495,6 +669,10 @@ class Run:
             self.bad = 'Not running: qemu, %s' % (next((l for l in said if 'fatal' in l.lower() or 'fault' in l.lower()), repr(e)))
         except Exception as e:
             self.bad = str(e) if isinstance(e, R.Fail) else 'Not completed: %r' % e
+        if hasattr(self, 'kept'):                          # the disks' files hold the saved machine
+            for p in disks:
+                R.sh([G.QEMU_IMG, 'rebase', '-u', '-F', 'raw', '-b', os.path.join(self.kept, 'boot.hda' if '0' in os.path.basename(p) else os.path.basename(note['volume'])), p])
+                os.rename(p, os.path.join(self.kept, os.path.basename(p)))
         if not self.args.keep:
             for f in ('hd0.qcow2', 'hd1.qcow2', 'now.ppm', 'now.mem'):
                 if os.path.exists(os.path.join(self.d, f)): os.remove(os.path.join(self.d, f))
@@ -503,13 +681,30 @@ class Run:
         said = re.findall(r'\[(?:alert|exc|crash|istack)\][^\r\n]*', log)
         self.lines += ['log    %s' % s for s in said[:10]]
         done = [l.split()[0] for l in self.lines if l.split()[1:2] == ['ok'] and not l.startswith('figure')]
+        if self.pc: self.bad += '; the program at ' + self.pc
         last = '%-22s %s  %s' % (self.name, 'FAIL' if self.bad else 'PASS', self.bad if self.bad else ', '.join(done))
         with open(os.path.join(self.d, 'result.txt'), 'w') as f: f.write('\n'.join([self.head['title']] + self.lines + [last]) + '\n')
         print(last + ('  (%.0f s of the guest in %.0f s, start %.0f s)' % (self.took[2], self.took[1], self.took[0]) if hasattr(self, 'took') else ''), flush=True)
-        return not self.bad, [l for l in self.lines if l[7:9] in ('ok', 'BA')]
+        return not self.bad, [l for l in self.lines if l[7:9] in ('ok', 'BA')], self.bad or ''
 
 
 STEPS = [m[3:] for m in dir(Run) if m.startswith('do_')]
+MEMORY = 0xA00000                                          # what find looks through: chip memory and the fast memory behind it
+SETTLE = 25                                                # frames between an input's end and what find reads
+INPUT = 'key', 'joy', 'mouse', 'button', 'point', 'click', 'type'
+KINDS = [('alert or exception', 'Alert or exception'), ('the emulator ended', 'Not running'), ('the machine stands', 'No tick'), ('not started', 'Not taken over|Not shown'),
+         ('input not followed', 'Not followed|Not at'), ('condition not met', 'Not met'), ('not a screen', 'Not a screen'), ('picture', 'Not as drawn'),
+         ('no sound', 'Not heard'), ('not ended', 'Not back|Not alive|Not the Workbench'), ('not proved', 'Not proved'), ('the test itself', '')]
+
+
+def table(runs, res):
+    """the failures by kind, a line a run"""
+    out, left = [], [(r, x[2]) for r, x in zip(runs, res) if not x[0]]
+    for kind, rx in KINDS:
+        got = [(r, why) for r, why in left if re.match(rx, why)]
+        left = [x for x in left if x not in got]
+        if got: out += ['%s: %d' % (kind, len(got))] + ['  %-22s %s' % (r.name, why[:200]) for r, why in got]
+    return out
 
 
 def main():
@@ -521,12 +716,19 @@ def main():
     ap.add_argument('-j', type=int, default=1, help='runs beside each other (default 1)')
     ap.add_argument('--times', type=int, default=1, help='each script so many times; the marks of its runs must be the same machine')
     ap.add_argument('--keep', action='store_true', help='keep the volume and the unpacked package')
+    ap.add_argument('--collect', action='store_true', help='a table of the failures by kind at the end, also in out/tests/games/collect.txt')
+    ap.add_argument('--screens', action='store_true', help='keep each mark as <mark>.png, not only what differs or fails')
+    ap.add_argument('--proof', action='store_true', help='play the steps before each mark without their input first: they must fail')
+    ap.add_argument('--mute', action='store_true', help='the whole script without its input: it must fail')
+    ap.add_argument('--find', metavar='MARK', help='list the memory cells that follow the input before MARK (find.txt)')
+    ap.add_argument('--open', action='store_true', help='NAME COMMAND...: the commands of gdbrsp.py on the machine the failed run NAME left')
     ap.add_argument('-v', dest='verbose', action='store_true', help='each mark as it is reached')
     args = ap.parse_args()
     every = sorted(f[:-4] for f in os.listdir(SCRIPTS) if f.endswith('.txt'))
     if args.list:
         for n in every: h = read_script(n)[0]; print('%-22s %-3s %s' % (n, h['batch'], h['title']))
         return 0
+    if args.open: return Run(args, args.names[0]).open(args.names[1:])
     names = args.names or [n for n in every if not args.batch or read_script(n)[0]['batch'] == args.batch]
     if not args.hdf or not os.path.exists(args.hdf): print('Not started: no Workbench volume image (--hdf or TEST_HDF)'); return 2
     if not os.path.exists(os.path.join(R.OUT, 'vecs.elf')): print('Not started: no build (tests/run.py or make all p96)'); return 2
@@ -535,6 +737,14 @@ def main():
         with multiprocessing.get_context('fork').Pool(args.j) as pool: res = pool.map(Run.go, runs, 1)
     else: res = [r.go() for r in runs]
     print('%d of %d passed' % (sum(r[0] for r in res), len(runs)))
+    if args.mute:
+        good = [r.name for r, x in zip(runs, res) if x[0]]
+        print('without input %s' % ('passes as well: ' + ', '.join(good) if good else 'every script fails, as it must'))
+        return 1 if good else 0
+    if args.collect:
+        t = table(runs, res)
+        with open(os.path.join(GOUT, 'collect.txt'), 'w') as f: f.write('\n'.join(t) + '\n')
+        print('\n'.join(t))
     other = 0
     for i, n in enumerate(names if args.times > 1 else []):
         one, *more = [r[1] for r in res[i * args.times:(i + 1) * args.times]]
