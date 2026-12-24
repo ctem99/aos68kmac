@@ -3230,6 +3230,7 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 	return s;
 }
 static u8 cop_halt;                      /* the last list read ended at a move the copper may not make (cslot ok 2) */
+static u32 cop_jn;                       /* copper_run: the moves read before the last jump */
 /* a list read into s (n moves, its last run ending at pc): kept with its key when its runs were few enough and no page
  * of them was written meanwhile */
 static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u32 pc, u32 n)
@@ -3313,7 +3314,7 @@ static u32 copper_run(void)
 			}
 			/* a jump: the fetch under way is dropped and the pointer loaded, two cycles (WinUAE custom.cpp process_copper,
 			 * Minimig agnus_copper.v RESET) */
-			if (reg == 0x088 || reg == 0x08A) { pc = cl_range(s, pc, reg == 0x088 ? c1 : c2); sl += 2; continue; }
+			if (reg == 0x088 || reg == 0x08A) { cop_jn = n; pc = cl_range(s, pc, reg == 0x088 ? c1 : c2); sl += 2; continue; }
 			n++;
 			if (reg == 0x080) c1 = (c1 & 0xFFFF) | ((u32)b << 16);
 			if (reg == 0x082) c1 = (c1 & 0xFFFF0000) | b;
@@ -4056,7 +4057,9 @@ static __attribute__((noinline, optimize("Os"))) u32 find_gfx(void)
 	}
 	return 0;
 }
-static __attribute__((noinline, optimize("Os"))) int short_field(u32 cop1, u32 cop2)
+/* this frame's list, at cop1 or COP2LC, is the view's for the short field. COP2LC as the frame began, not cop_c2: graphics' LOF
+ * list ends with a MOVE of the SHF list to it (the picture stood a line too low, a foreign line on top) */
+static __attribute__((noinline, optimize("Os"))) int short_field(u32 cop1)
 {
 	u32 v, l;
 	if (!gfx_base && frames_c > 50) gfx_base = find_gfx();
@@ -4066,7 +4069,7 @@ static __attribute__((noinline, optimize("Os"))) int short_field(u32 cop1, u32 c
 	l = *(volatile u32 *)(v + 8);                       /* SHFCprList */
 	if (!l || !ram_addr(l)) return 0;
 	l = *(volatile u32 *)(l + 4);                       /* ->start */
-	return l && ((cop2 & chip_mask) == (l & chip_mask) || (cop1 & chip_mask) == (l & chip_mask));
+	return l && (!((CRL(0x084) ^ l) & chip_mask) || !((cop1 ^ l) & chip_mask));
 }
 
 static const u8 bwsh[4] = { 0, 1, 1, 2 };        /* FMODE bits 1-0: bitplane fetches of 16 << n bits */
@@ -4624,7 +4627,7 @@ static __attribute__((noinline, optimize("Os"))) int idl_same(u32 cop, u32 cs)
 	u32 i, al, n = 0, top = cs < 0x00200000u ? 0x00200000u : cs;
 	if ((dr_n && (rnd_band & 0x20)) || !rsg->pl_ok) return 0;
 	if (c2p_t) for (i = 0; i < c2p_t->nrec; i++) if (c2p_t->rec[i].gen != c2p_t->rec[i].shown) return 0;
-	if (idl_shf && (u32)short_field(cop, cop_c2) + 1 != idl_shf) return 0;
+	if (idl_shf && (u32)short_field(cop) + 1 != idl_shf) return 0;
 	for (i = 0; i < (u32)spr_pgn && i < SPR_PGN; i++)
 		for (al = ((u32)spr_pg[i] << 12) & (cs - 1); al < top; al += cs) n += mb_take(MBU_SPR, al, al + 1, 0);
 	rsg->rec = 0;                                         /* the look lists no page (pg_frame sets it again) */
@@ -4683,6 +4686,50 @@ static __attribute__((noinline, optimize("Os"))) int line_spr(const struct cop_l
 		if (reg >= 0x140 && reg < 0x180 && EV_AT(*q) >= SPR_LATE(reg)) spr_cut((u16)reg, q->val, 2 * cop_at(l, (int)EV_AT(*q) - 1));
 	}
 	return spr_cut_end();
+}
+
+/* A frame of a list that is not the view's. A long render holds VERTB back: graphics' server then leaves COP2LC as it was
+ * ("too far?", vecs_service1), and it can name an interlaced view's list that the program has freed since. Its first words
+ * are a free chunk's header, a MOVE to $000 or so, and the copper halts; or the memory is in use again, and what stands
+ * there is another number of moves. An Amiga's copper is through the list by then. After an interlaced frame under the OS
+ * such a COP2LC is known: it is neither GfxBase's LOFlist nor its SHFlist (the lists of the view shown now); else by the late
+ * VERTB. The frame is drawn from the last drawn frame's moves: they stand in ev_buf still (wev; cl_pick gives the same lists
+ * the same room) but for the first list's, read anew (cop_jn), if the freed list gave none. Only if one of the view's lists
+ * loads every plane pointer that they load behind the first list, in their order: the planes are the view's still.
+ * Else the picture stays for this frame. Neither twice in a row. Returns the number of moves to draw, -1: none. */
+static u8 cop_old;                          /* the last frame's moves again: their field + 1 */
+static __attribute__((noinline, optimize("Os"))) int cop_again(u32 nev)
+{
+	static const struct cev *wev;
+	static u8 kept;
+	const struct cev *q = ev_buf, *const qe = q + lastn;
+	const volatile u32 *const l = (const volatile u32 *)(gfx_base + 50);     /* LOFlist, SHFlist */
+	const int lv = idl_shf && gfx_base;
+	int bad = cop_halt;
+	u32 k, p, x = CRL(0x084);
+	u16 n;
+	cop_old = 0;
+	if (lv && !on0 && x != l[0] && x != l[1]) { if (nev != lastn) bad = 1; }
+	else if ((s32)(vpos_c - render_gap) <= 21) bad = 0;
+	if (!bad || kept) { kept = 0; wev = cop_halt ? 0 : q; return (int)nev; }
+	kept = 1;
+	if (q == wev && nev == cop_jn && lv)
+		for (k = 0; k < 2; k++) {
+			p = l[k];
+			for (q = ev_buf + nev, n = 2048; q < qe; q++) {
+				if (EV_REG(*q) - 0x0E0 >= 0x20) continue;
+				do {
+					x = *(volatile u32 *)(p & chip_mask);
+					p += 4;
+					if (!--n || x >= 0xFFFF0000u) goto next;
+				} while (x != (EV_REG(*q) << 16 | q->val));
+			}
+			if (cl_s) cl_s[0].ok = cl_s[1].ok = 0;      /* read anew next time */
+			cop_old = (u8)(k + 1);
+			return (int)lastn;
+next:			;
+		}
+	return -1;
 }
 
 /* vecs_render is built for size (the cartridge's room); its per-pixel loops are in the functions it
@@ -4759,16 +4806,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rnd_nl = beam_nl(); rsg = ln_n >= rnd_nl ? rsm : 0;
 	rnd_bk = beam_var ? (u32)beam_hcc << 16 | beam_lines : 312;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
-	nev = copper_run();
-	/* The copper halted in a frame whose VERTB was taken late (a long render held it back): graphics' server leaves COP2LC
-	 * as it was then ("too far?", vecs_service1), and it can name an interlaced view's list that the program has freed
-	 * since; its first words are a free chunk's header, a MOVE to $000 or so. An Amiga's copper is through them by
-	 * then. The picture stays for this frame, not twice in a row. */
-	{
-		static u8 kept;
-		if (cop_halt && !kept && (s32)(vpos_c - render_gap) > 21) { kept = 1; return; }
-		kept = 0;
-	}
+	if ((int)(nev = (u32)cop_again(copper_run())) < 0) return;
 	rnd_lap(RP_COPPER);
 	const struct cev *const ev = ev_buf;
 	for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
@@ -5151,7 +5189,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			if (!beam_var || !(dma0 & 0x0100) || lastp + 1 - (int)y > hfirst) hfirst = lastp + 1 - (int)y;
 			if (hfirst <= 0) hfirst = 1;
 			lace_frame = (bplcon0 & 4) != 0;
-			if (lace_frame) shf = short_field(cop, cop_c2);
+			if (lace_frame) shf = cop_old ? cop_old - 1 : short_field(cop);
 			ys = lace_frame ? 2 : 1;
 			hl = (firstp >= 0 && lastp >= firstp) ? lastp - firstp + 1 : hfirst;
 			oy = (lace_frame && 2 * hl <= (int)fbh) ? ((int)fbh - 2 * hl) / 2 : -1;
