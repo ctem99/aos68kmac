@@ -310,7 +310,7 @@ sResource, disabled ones too: type, name, driver, hwDevId, flags, minor and majo
 Level 2 (crash capture). An exception is recorded when it reaches exec's handler and the task's
 trap code ends the task (exec's default, a dead-end alert, or dos.library's "Software Failure"
 requester, both in the ROM) or the CPU was in supervisor mode; a program's own trap handler may
-resume, so its exceptions are not recorded. Alert() through its vector is recorded when it is a dead
+resume, so its exceptions are not recorded. One of the extension's own handlers is recorded always (cartridge.md "Interrupt stack"). Alert() through its vector is recorded when it is a dead
 end, unless it repeats the exception just recorded. One entry: Event (vector or alert number, SR, PC,
 frame format, access address and SSW), Task (name, CLI command, state, stack, trap code, nesting),
 Registers, Segment (program and hunk with offset, a Kickstart module by RomTag, the Kickstart

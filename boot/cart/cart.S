@@ -566,6 +566,13 @@ goaway_eth_end:
 	movec	%d0, %srp
 	pflusha
 	nop
+	move.l	own_alert, %d0		/* the alert of an exception in the cartridge's handlers (vecs.c exc_report), left as */
+	beq.s	1f			/* exec's Alert leaves it for ColdStart: 'HELP' at 0, number and stack pointer at $100 */
+	clr.l	own_alert
+	move.l	#0x48454C50, 0.w
+	move.l	%d0, 0x100.w
+	move.l	own_alert + 4, 0x104.w
+1:
 	jsr	cpu_rom_reset	/* exec's AttnFlags reads as Kickstart has them (m68k.c, CPU Options); on the boot
 				 * tables: they map an exec kept in RAM, a program's own need not */
 	movea.l	0x00F80004, %a0
