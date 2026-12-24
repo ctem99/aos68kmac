@@ -33,6 +33,8 @@ for the tool Python 3.11 or later with amitools 0.10 (boot/amivol.py).
 
     python3 aosmac/aos68kmac.py
 
+or the executable aos68kmac ("Executables" below), which needs no Python.
+
 aos68kmac builds a preinstalled hard drive (boot/mkdisk.py), as an image file or on a hard drive attached to this computer, and an installer CD
 (boot/mkcd.py), and copies disks block by block (boot/blockcopy.py). Requirements: Python 3.11 or later with tkinter
 and amitools 0.10. Under a Python without them the program is started again under a python3.11 to python3.16 on PATH, or the amitools venv of
@@ -120,7 +122,7 @@ compressed or not by its ending. The blocks written are read back and compared.
 - Hard drives are read and written on macOS only.
 
 Builds and copies are commands of the tools (boot/mkdisk.py, boot/mkcd.py, boot/blockcopy.py). The paths and partitions are kept in
-aos68kmac-settings/window.json beside aos68kmac.py (AOSMAC_SETTINGS names another file), so the program's directory is to be writable;
+aos68kmac-settings/window.json beside aos68kmac.py or the executable (AOSMAC_SETTINGS names another file), so the program's directory is to be writable;
 an identifier is not kept.
 
 ## Kickstart export
@@ -184,29 +186,35 @@ is after the changes, `--save-changes <file>` writes the list.
 
 ## Executables
 
-`aosmac/freeze.py` freezes the tool with PyInstaller 6.22.3 (aosmac/aosmac.spec) into one executable file that holds
-the Python it runs on, amitools 0.10, the tool's modules (aosmac.py and those that aosmac.spec lists in MODULES), the
-compiled parts and the AROS ROM with its LICENSE, NOTICE.md and ACKNOWLEDGEMENTS. Its options are those
-of "Inputs"; the default of `--parts` is the parts inside it. At each start those files are unpacked into a temporary drawer.
+`aosmac/freeze.py` freezes two executables with PyInstaller 6.22.3 (aosmac/aosmac.spec), one file each: `aosmac`, the command line tool, and
+`aos68kmac`, the window. Each holds the Python it runs on, amitools 0.10, its modules (aosmac.spec finds them by the import
+statements), the compiled parts and the AROS ROM with its LICENSE, NOTICE.md and ACKNOWLEDGEMENTS; the window also tkinter with
+Tcl/Tk and the tools that it runs (boot/mkdisk.py, boot/mkcd.py, boot/blockcopy.py). At each start those files are unpacked into a temporary drawer.
 
-    make -C boot RELEASE=1 parts
+- `aosmac`: its options are those of "Inputs"; the default of `--parts` is the parts inside it.
+- `aos68kmac`: started without arguments. It keeps its settings in aos68kmac-settings/window.json beside itself, so its
+  drawer is to be writable. `aos68kmac --tool <mkdisk.py|mkcd.py|blockcopy.py> <options>` runs one of the tools without the window.
+
+To make them:
+
+    make -C boot RELEASE=1 cdparts
     python3 -I aosmac/freeze.py --python <python>
 
-`<python>` has pyinstaller==6.22.3 and amitools==0.10.0 installed (a venv). PyInstaller does not cross-compile. The
-executable is for the system and architecture of that Python: aosmac/dist/aosmac-macos-arm64, aosmac-macos-x86_64,
-aosmac-linux-x86_64 or aosmac-windows-x86_64.exe. An x86_64 Mac executable is frozen with an x86_64 Python (on an
+`<python>` has tkinter, and pyinstaller==6.22.3 and amitools==0.10.0 installed (a venv). PyInstaller does not cross-compile. The
+executables are for the system and architecture of that Python: in aosmac/dist, aosmac-<target> and aos68kmac-<target> with the target
+macos-arm64, macos-x86_64, linux-x86_64 or windows-x86_64.exe. x86_64 Mac executables are frozen with an x86_64 Python (on an
 arm64 Mac one run under Rosetta). From boot/out/release freeze.py also packs the parts as aosmac/dist/aosmac-parts.zip;
 on a host without the m68k compiler they are read from it with `--parts aosmac-parts.zip`.
 
 The Linux and Windows executables (x86_64) are made by GitHub Actions: .github/workflows/aosmac.yml, started
 manually (Actions ▸ Run workflow) with the tag of a pre-release whose assets hold aosmac-parts.zip, frozen on a Mac with
 the m68k compiler. Each job checks out the tag, installs Python 3.14, downloads the zip and runs aosmac/ci.sh, which
-installs PyInstaller and amitools, runs freeze.py on the zip and tests the executable with its help and with
-generated inputs, refused ones and ones accepted with a note. The job uploads the executable to the same release. The Linux job's steps
+installs PyInstaller and amitools, runs freeze.py on the zip, which starts each executable once (the window as one of its tools, without opening it),
+and tests aosmac with its help and with generated inputs, refused ones and ones accepted with a note. The job uploads both executables to the same release. The Linux job's steps
 run on a Mac in a linux/amd64 container of ubuntu:24.04 (the runner's system) with the runner's Python (the
-actions/python-versions tarball, installed by its setup.sh) and binutils:
+actions/python-versions tarball, installed by its setup.sh), binutils and tk:
 
-    bash aosmac/ci.sh <aosmac-parts.zip> aosmac-linux-x86_64
+    bash aosmac/ci.sh <aosmac-parts.zip> linux-x86_64
 
 ## Inputs
 

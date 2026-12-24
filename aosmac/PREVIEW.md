@@ -1,7 +1,8 @@
 # aos68kmac preview
 
 State of development, not a release: AmigaOS on a 68040 Macintosh, the Quadra 800. The pre-release holds the image
-tool for the command line, `aosmac`, which builds a startup disk image from files supplied by the user. Neither the
+tool for the command line, `aosmac`, which builds a startup disk image from files supplied by the user, and the window
+`aos68kmac`, which builds hard drives and installer CDs and copies disks. Neither the
 pre-release nor the source holds a Kickstart, Workbench, Picasso96 or Mac ROM file.
 
 ## Subject
@@ -18,14 +19,15 @@ cartridge) and a copy of the volume supplied, with the port's additions.
 
 | File | Use |
 |---|---|
-| aosmac-macos-arm64 | macOS on Apple silicon |
-| aosmac-macos-x86_64 | macOS on Intel |
-| aosmac-linux-x86_64 | Linux x86_64 (made by the GitHub Actions workflow aosmac.yml) |
-| aosmac-windows-x86_64.exe | Windows x86_64 (made by the same workflow) |
+| aosmac-macos-arm64, aos68kmac-macos-arm64 | macOS on Apple silicon |
+| aosmac-macos-x86_64, aos68kmac-macos-x86_64 | macOS on Intel |
+| aosmac-linux-x86_64, aos68kmac-linux-x86_64 | Linux x86_64 (made by the GitHub Actions workflow aosmac.yml) |
+| aosmac-windows-x86_64.exe, aos68kmac-windows-x86_64.exe | Windows x86_64 (made by the same workflow) |
 | aosmac-parts.zip | the port's compiled parts, as in the executables; input of `aosmac/freeze.py --parts` on a host without the m68k compiler |
 
-Each executable is one file with Python, amitools 0.10, the tool and the compiled parts. Source: aosmac/aosmac.py.
-Making of the executables: aosmac/README.md "Executables".
+Each executable is one file with Python, amitools 0.10, the tool and the compiled parts; the window's also has tkinter with
+Tcl/Tk. Sources: aosmac/aosmac.py, aosmac/aos68kmac.py. The window keeps its settings in the drawer aos68kmac-settings
+beside its executable; its use: aosmac/README.md "aos68kmac, the window". Making of the executables: aosmac/README.md "Executables".
 
 ## Inputs
 
