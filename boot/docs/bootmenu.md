@@ -280,10 +280,10 @@ read; the Mac adapts what it loaded, at every Mac startup.
 
 - The adaptation. Most of it the cartridge does at every start by what it finds in the Kickstart (cart/vecs.c vecs_early,
   cart/devices/romdev.c). The rest is the ROM data area (cart/vecs.c struct ks_data: topaz 8's place, the write sites that become
-  Line-A traps, the direct writes that go to the alias), which mkimage.py writes for the built-in Kickstart from kssites.py's
-  tables and the module makes for a file by the same rules in C (kickfile/kssites.h, on the 68000 decoder kickfile/ksdis.h): it
-  follows the code from the vectors and RomTags, keeps the registers known to hold $DFF000 and takes the writes to registers
-  that need no trap. What a
+  Line-A traps, the direct writes that go to the alias), which mkimage.py writes for the built-in Kickstart (kssites.py)
+  and the module makes for a file by the same rules in C (kickfile/kssites.h, on the 68000 decoder kickfile/ksdis.h): they
+  follow the code from each place where an address register is given $DFF000 until it is changed, and take the writes to registers
+  that need no trap, or a cheaper one. What a
   rule does not find is not rewritten and goes through the MMU trap, slower and with the same effect.
 - Before that the module changes in the loaded image, by the instructions themselves and in any version, what an Amiga board or
   a CPU's own MMU setup asks for and the Mac cannot give (kickfile.c Adapt): MOVEC writes to the MMU's registers, the

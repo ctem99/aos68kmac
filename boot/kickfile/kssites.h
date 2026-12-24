@@ -1,6 +1,6 @@
 /* The write sites of a Kickstart image that cart/vecs.c patch_plain and ks_aline rewrite,
- * found by rules in the image itself: what kssites.py takes from its tables of three images, which were
- * read by hand, comes from the code here, for any image. Plain C, static functions only: the Kickstart file module
+ * found by rules in the image itself, whatever its version. ../kssites.py has the same rules in Python for the Kickstart
+ * that an image starts from: a change here is made there too. Plain C, static functions only: the Kickstart file module
  * (kickfile.c) includes it.
  *
  * Plain sites (one word becomes the address of the cells' alias): MOVE and CLR to $00DFFxxx, decoded at each occurrence
@@ -10,10 +10,10 @@
  *  - the return of a call to a subroutine that sets An so on every path (its LEA within its first KS_NEAR bytes).
  * A region is taken when no word anywhere in the image that reads as a branch, call or address, and no instruction in
  * front that runs on, leads into it before a site from outside (the regions of the same An count as inside), and it
- * holds no computed jump. kssites.py stops there; here the region's sites become Line-A sites.
+ * holds no computed jump; else the region's sites become Line-A sites.
  * Line-A sites (the handler takes the address at each write and completes one elsewhere too, so they need no proof):
  * al_word's forms to $00DFFxxx with a side effect, and to d16(An) from the roots above (registers with side effects, in
- * the regions that hold a plain site: kssites.py's), and from these every register: a region not taken; the return of a call that sets An on some path only (unless
+ * the regions that hold a plain site), and from these every register: a region not taken; the return of a call that sets An on some path only (unless
  * the instruction in front reads through An: An is another pointer there, on the paths that leave it); a
  * "movea.l d(A5),An" in a function whose local d(A5) is set to $DFF000.
  * No site lies in a module that cart/devices/romdev.c hides, nor in the last word of a page (vbr.c aline_site). */
@@ -301,7 +301,7 @@ static void kss_roots(struct kss *s)
 
 /* target -> the words that, read as a branch, a DBcc, a JSR/JMP abs.l or a PC-relative JSR/JMP/LEA/PEA, lead there
  * (kssites.py branch_words), for the targets marked in s->any. A word that is the low half of the address of a
- * JSR or JMP abs.l into the image is that address and no branch (kssites.py OPERANDS) */
+ * JSR or JMP abs.l into the image is that address and no branch */
 static void kss_branches(struct kss *s)
 {
 	unsigned int a, w, t, h;
@@ -426,7 +426,7 @@ static void kss_find(struct kss *s, const unsigned char *rom)
 	}
 }
 
-/* the sites in the encoding of cart/vecs.c struct ks_data's tab (kssites.py generate): the plain ones, the offset
+/* the sites in the encoding of cart/vecs.c struct ks_data's tab (kssites.py tables): the plain ones, the offset
  * of the Line-A ones at an even place, those; as many as fit in room bytes, *ns and *na of them, *h the hash of the
  * Line-A sites' words. Returns the bytes */
 static int kss_encode(const struct kss *s, unsigned char *o, int room, int *ns, int *na, int *aoff, unsigned int *h)

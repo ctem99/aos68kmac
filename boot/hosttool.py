@@ -161,6 +161,28 @@ def in_drawer(to, name):
 
 
 # ---- the compiled parts
+# The one list of them: aosmac.py, mkcd.py, mkdisk.py and mkimage.py take, ask for and tools/pack/pack.py packs what stands here.
+# The modules that the cartridge loads from the disk beside the Early Startup Control, in the order of the module table (mkimage.py payload_part)
+MODULES = ('drives.mod', 'folderfs/FolderFileSystem', 'macfs/MacFileSystem', 'kickfile.mod', 'akiko.mod', 'saga.mod')
+# what every image is made from ("make RELEASE=1 parts"): the boot disk's pieces and the port's files for the Amiga
+PARTS = ('macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'hwtest/hwtest.img') + MODULES + (
+    'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem.hfsplus', 'macfs/MacFileSystem.iso')
+# further ("make RELEASE=1 cdparts"): the installer's programs, and what the additions are made from: extras.py says which one is not there when a part of it is missing
+CD_PARTS = ('Install', 'InstallExtras')
+EXTRAS = ('toolboxfs/ToolboxFileSystem', 'MacChipset', 'cd32/cd.device', 'cd32/freeanim.library', 'net/macether.device', 'net/daynaport.device', 'net/dhcpc', 'net/httpget')
+BENCH = ('hwp/HWProbe', 'cdtest', 'macmidi')       # these beside the release build's drawer: one build for both
+
+
+def lacking(build, names):
+    """the path of the first of the parts names that is not in the drawer build; None: all are there"""
+    return next((p for p in (os.path.join(build, n) for n in names) if not os.path.isfile(p)), None)
+
+
+def need_parts(build, names, target):
+    p = lacking(build, names)
+    if p: raise Refused('Not found: %s (the compiled parts: make RELEASE=1 %s)' % (p, target))
+
+
 def make_parts(target, build):
     """"make RELEASE=1 <target>", which compiles what is missing or older than its sources, when build is the release build's
     drawer and the compiler is there; else the parts are taken as they are"""

@@ -77,9 +77,9 @@ Each entry states what holds now and why. How it works in detail: the code named
     register cells' alias $DFE000. One word changes for each site.
   - MOVE to a register with side effects becomes a Line-A site: one word, and the A-line exception carries the write
     out (vecs.c ks_aline, cart.S aline_hook).
-  A CLR to a register with side effects and a "(An)" source stay on the trap. The sites are found per ROM image
-  (boot/kssites.py for the built-in Kickstart, boot/kickfile/kssites.h for a file); an image without a table
-  takes the trap at every write and is slower. Counts and details: boot/docs/cartridge.md.
+  A CLR to a register with side effects and a "(An)" source stay on the trap. The sites are found in each ROM image by
+  the same rules (boot/kssites.py for the built-in Kickstart, boot/kickfile/kssites.h for a file); a write that they do not find
+  takes the trap. Counts and details: boot/docs/cartridge.md.
 - Open as speed measures: lazy masking (the cell's page write protected only while a Mac interrupt is pending),
   and the same rewrites for loaded programs through a LoadSeg hook (per-game Line-A lists).
 
