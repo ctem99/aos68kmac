@@ -1,7 +1,7 @@
-"""kickwin.py: the two windows for a Kickstart alone, opened from aos68kmac.py: Kickstart Export and Kickstart Editor, on ../boot/romedit.py.
+"""kickwin.py: the two windows for a Kickstart alone, opened from window.py: Kickstart Export and Kickstart Editor, on ../boot/romedit.py.
 
 Neither needs a build or a field of the main window. Every call of romedit.py runs in the main window's worker thread, one at a time, and gives what the window
-shows (View); while one runs, the gadgets are ghosted. The texts are in TEXT of aos68kmac.py, the messages of a refusal are romedit.py's."""
+shows (View); while one runs, the gadgets are ghosted. The texts are in TEXT of window.py, the messages of a refusal are romedit.py's."""
 import collections, os, tkinter as tk, tkinter.font
 from tkinter import ttk
 

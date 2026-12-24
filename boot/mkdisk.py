@@ -1,35 +1,12 @@
-#!/usr/bin/env python3
 """mkdisk.py: the installation on the host: a hard drive that starts without the installer's run on the Mac, equal to one that the installer of the
 install CD made (amiga/installer.c; docs/install.md "Installer"): the Mac part, then any number of partitions, each a volume image that the user gives,
 Work or Mac, empty for data, or not formatted, and on each volume with a startup its choice of the additions (the CD's extras: extras.py), which the window calls
 Compatibility. It goes into an image file or onto a hard drive attached to this computer. What an image holds is read from it; none is refused for its
 release, and no release is known here by name.
 
-usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
-                 [--volume IMAGE | --work | --mac | --unformatted]... [--none] [--media IMAGE...]
-                 [--size MB] [--sizes LIST] [--names NAME/NAME...] [--extras LIST[/LIST...]] [--start N]
-                 [--ks ROM] [--p96 ARCHIVE_OR_DRAWER] [--archives DRAWER] [--kickstarts FILE...]
-                 [--replace] [--format ENDING] [--scsi-id ID] [--build out/release] [--make-parts]
+It is the command "aosmac.py drive" (../aos68kmac/aosmac.py has its options).
 
-  --volume, --work, --mac, --unformatted   the partitions in the order of their numbers, each as often as wanted: a volume image, copied file by file; an empty
-                AmigaDOS volume; an empty HFS volume; a partition that AmigaOS asks to be formatted. Without one: a Work partition. --none: no partition
-  --sizes       their MB, divided by commas; an empty place or left out: the installer's proposal (twice the files plus 100 MB, the empty ones the rest)
-  --names       the names of the volumes, divided by "/"; an empty place: the image's own, Work, Mac
-  --extras      the additions of the volumes that have a startup (S/Startup-Sequence), by their names in extras.py, divided by commas, or ALL, RECOMMENDED
-                (the choice at the start) or NONE, also when left out: the essential ones are always installed, and an addition brings the one it needs. One list is
-                for each of these volumes; several, divided by "/", are for one each
-  --start       the number of the boot partition; it becomes the first one of the drive. Default: the first volume with a startup
-  --size        the MB of the hard drive in the image file (32 to 65536)
-  --replace     replaces the image file when it exists; without it that one is not changed
-  --media       floppy images and one CD image, of a system's own installer or any other (media.py): the drive gets the partition Floppies at its end, and
-                the files that start them are made beside the image file. Without partitions given: the empty partitions Workbench and Work for the installer.
-                One of these files that exists is replaced with --replace-media only
-  --disk        the hard drive (disk5) instead of an image file: its size is the drive's. --identifier: hostdrives.py; blockcopy.py --list shows it.
-                It is written block by block, read back and compared as blockcopy.py does, whose exit status 3 says that it is incomplete
-  --ks          the Kickstart ROM image that the drive starts from (kickstarts.py base); without it the AROS ROM
-  --p96, --archives, --kickstarts   what additions are made from; those whose files are missing are not among the ones that can be chosen
-
-Python: read_image and additions say what is there; Plan holds the choice and its rules (the window ../aos68kmac/aos68kmac.py shows one); build makes the drive.
+Python: read_image and additions say what is there; Plan holds the choice and its rules (the window ../aos68kmac/window.py shows one); build makes the drive.
 Differences from a drive that the installer made: the dates of volumes and of files that are made here (amivol.py fixed_dates: the image's own
 last-change date, or that of the floppy and CD images' files), and the free blocks and the places of files, which the filesystem of the Mac chose there."""
 import argparse, contextlib, io, os, shutil, struct, sys, tempfile
@@ -518,10 +495,10 @@ def said(plan):
     return lines
 
 
-def command():
-    ap = argparse.ArgumentParser(description='Installs AmigaOS on a hard drive image, or on a hard drive attached to this computer.')
+def command(argv, prog):
+    ap = argparse.ArgumentParser(prog=prog, description='Installs AmigaOS on a hard drive image, or on a hard drive attached to this computer.')
     ap.add_argument('--to', help='the image file, or a drawer for %s; .gz, .zip, .xz: compressed' % A.DEFAULT_NAME)
-    ap.add_argument('--disk', help='an attached hard drive instead (disk5; blockcopy.py --list)')
+    ap.add_argument('--disk', help='an attached hard drive instead (disk5; aosmac.py copy --list)')
     ap.add_argument('--identifier', default='', help='with --disk: its identifier, letter for letter')
     ap.add_argument('--entry', type=int, help='with --disk: its number in the I/O registry when it was chosen')
     ap.add_argument('--volume', dest='partitions', action=Contents, metavar='IMAGE', help='a partition from a volume image (FFS or OFS), copied file by file; in order with the next three')
@@ -529,7 +506,7 @@ def command():
     ap.add_argument('--mac', dest='partitions', action=Contents, nargs=0, help='an empty Mac partition (HFS)')
     ap.add_argument('--unformatted', dest='partitions', action=Contents, nargs=0, help='a partition without a volume, to be formatted on the Mac')
     ap.add_argument('--none', action='store_true', help='no partition (without this and the four above: a Work partition)')
-    ap.add_argument('--media', nargs='+', default=[], metavar='IMAGE', help="floppy images and one CD image (media.py), of an AmigaOS installer or any other")
+    ap.add_argument('--media', nargs='+', default=[], metavar='IMAGE', help="floppy images and one CD image, of an AmigaOS installer or any other")
     ap.add_argument('--size', type=int, metavar='MB', help='the size of the hard drive in the image file (default %d)' % A.DRIVE_MB)
     ap.add_argument('--sizes', help='their MB, divided by commas')
     ap.add_argument('--names', help='their names, divided by "/"')
@@ -545,7 +522,7 @@ def command():
     ap.add_argument('--scsi-id', type=int, choices=A.SCSI_IDS, default=A.BOOT_ID, help="the SCSI ID in the image's name in a drawer (default %(default)s)")
     ap.add_argument('--build', default=BUILD, help='the compiled parts (default %(default)s)')
     ap.add_argument('--make-parts', action='store_true', help='make RELEASE=1 cdparts first, where the compiler is')
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     if bool(a.to) == bool(a.disk): ap.error('--to or --disk')
     if a.disk and a.size: ap.error('--size: the hard drive has its own')
     if a.none and a.partitions: ap.error('--none or partitions')
@@ -590,10 +567,6 @@ def command():
     return 0
 
 
-def main():
+def main(argv, prog):
     import blockcopy
-    return hosttool.run(lambda: blockcopy.in_words(command))
-
-
-if __name__ == '__main__':
-    sys.exit(main())
+    return hosttool.run(lambda: blockcopy.in_words(lambda: command(argv, prog)))

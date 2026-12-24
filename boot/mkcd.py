@@ -35,20 +35,15 @@ zeros of the save states' slot files, about 20 MB, which the installer writes: l
 Partition images are copied file by file (amitools Repacker: names, protection bits, comments and dates kept)
 into volumes of their used size plus 1 % and 256 blocks, in whole MB.
 
-Usage (amitools: the venv python; a release build first: make RELEASE=1 cdparts, or --make-parts):
-  python -I mkcd.py --out out/release/Install.iso --hdf HDF [NAME] [--hdf HDF [NAME] ...] [--ks ROM] [--p96 ARCHIVE_OR_DRAWER]
-                    [--kickstarts FILE...] [--archives DRAWER] [--build out/release] [--make-parts] [--work DIR]
-                    [--keep] [--autorun ARGS] [--scan]
-  --hdf: a volume image, a system of the CD; NAME: what the installer calls it, by default the volume's own name.
-Exit status 0: image written; 1: a file missing or not accepted (one line); 2: a usage error.
+It is the command "aosmac.py cd" (../aos68kmac/aosmac.py has its options); the Makefile runs this file for "make cd".
 Python: build_cd(out, build, ks, systems, work) returns the layout (mkcd.Layout). What the window
-(../aos68kmac/aos68kmac.py) asks before a build: kickstart, systems, installer_base, picasso96, archives, size, target; after it: use."""
+(../aos68kmac/window.py) asks before a build: kickstart, systems, installer_base, picasso96, archives, size, target; after it: use."""
 import argparse, os, re, shutil, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import mkimage as MK
-import hosttool, kickstarts
+import hostpaths, hosttool, kickstarts
 from hosttool import Refused
 
 B = 512
@@ -67,7 +62,9 @@ ISO_TEXT, CD_ID = 'CD%d AmigaOS Install.iso', 3
 ISO_NAME = ISO_TEXT % CD_ID
 # what the extras are made from besides the build: the variable each install script takes its archive from, the archive
 ARCHIVES = (('AMITCP_LHA', 'AmiTCP-bin-30b2.lha'), ('CAMD_LHA', 'camd40.lha'), ('DISKIMAGE_TBZ', 'diskimage.m68k-aos.tar.bz2'))
-ARCHIVES_AT = '/Volumes/osport/resources/soft/amigaos/m68k/aminet'
+ARCHIVES_AT = os.path.dirname(hostpaths.AMINET)
+SCAN = os.path.join(HERE, 'scan.py')               # the trace scan; the packed tool is without it
+KS = os.path.join(HERE, 'cart', 'ks.rom')
 # the compiled parts every CD has (Makefile cdparts); what an extra misses of the build, install_extras says
 PART_FILES = ('macdrv.bin', 'stage1.bin', 'stage2.bin', 'cart.bin', 'alloc.txt', 'bootmenu.mod', 'p96/Mac.card', 'ShutDown', 'Floppy', 'LoadRecords',
               'Install', 'InstallExtras')
@@ -292,7 +289,7 @@ def scan_own(out, layout, work):
             b = s.read(min(left, 1 << 22))
             if not b: break
             d.write(b); left -= len(b)
-    r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'scan.py'), part])
+    r = subprocess.run([sys.executable, '-I', SCAN, part])
     os.remove(part)
     return r.returncode
 
@@ -493,17 +490,17 @@ def use(out, mb):
                 'belongs' if ok else 'is to be named %s and belongs' % ISO_NAME, name[2] if ok else ISO_NAME[2])]
 
 
-def main():
+def main(argv=None, prog=None):
     import amivol                                  # amitools, or this program started again under a Python that has it (amivol.py)
-    return hosttool.run(command)
+    return hosttool.run(lambda: command(argv, prog))
 
 
-def command():
-    ap = argparse.ArgumentParser(description='Builds the install CD image.')
+def command(argv, prog):
+    ap = argparse.ArgumentParser(prog=prog, description='Builds the install CD image.')
     ap.add_argument('--out', required=True, help='the image file, or a drawer for "%s"' % ISO_NAME)
     ap.add_argument('--replace', action='store_true', help='replaces the image file when it exists')
-    ap.add_argument('--build', default=os.path.join(HERE, 'out', 'release'))
-    ap.add_argument('--ks', default=os.path.join(HERE, 'cart', 'ks.rom'))
+    ap.add_argument('--build', default=os.path.join(HERE, 'out', 'release'), help='the compiled parts (default %(default)s)')
+    ap.add_argument('--ks', default=KS, required=not os.path.isfile(KS), help='the Kickstart ROM image that the CD starts from')
     ap.add_argument('--make-parts', action='store_true', help='make RELEASE=1 cdparts first, where the compiler is')
     hosttool.images_option(ap)
     ap.add_argument('--p96', help='Picasso96 2.0: its LhA archive or a drawer of its files (default: $P96_INSTALL)')
@@ -511,10 +508,11 @@ def command():
     ap.add_argument('--archives', help='drawer of the archives the extras are made from: %s' % ', '.join(n for _, n in ARCHIVES))
     ap.add_argument('--installer', default=None, help='installer program (default: BUILD/Install)')
     ap.add_argument('--autorun', default=None, help='test images: arguments of Install, run from S:User-Startup')
-    ap.add_argument('--work', default=None)
+    ap.add_argument('--work', default=None, help='the work drawer, which is kept (default: a temporary one)')
     ap.add_argument('--keep', action='store_true', help='keep the work drawer')
-    ap.add_argument('--scan', action='store_true', help='trace scan of the CD up to its first Workbench partition')
-    a = ap.parse_args()
+    ap.set_defaults(scan=False)
+    if os.path.isfile(SCAN): ap.add_argument('--scan', action='store_true', help='trace scan of the CD up to its first Workbench partition')
+    a = ap.parse_args(argv)
     given = hosttool.images_given(ap, a)
     out = target(a.out)
     hosttool.not_an_input(out, [a.ks, a.p96] + [p for p, _ in given] + a.kickstarts)
@@ -525,6 +523,8 @@ def command():
     if len(on) + 5 > MAP_MAX: raise Refused('Not accepted: %d volume images (the CD has room for %d)' % (len(on), MAP_MAX - 5))
     for s in on:
         for l in s.found.notes(version): print(l, flush=True)
+    if not (a.p96 or hostpaths.P96 or os.environ.get('P96_INSTALL')): raise Refused('Not given: Picasso96 2.0 (--p96), for the installer on the CD')
+    if not (a.archives or ARCHIVES_AT or all(v in os.environ for v, _ in ARCHIVES)): raise Refused('Not given: the drawer of %s (--archives), for the additions on the CD' % ', '.join(n for _, n in ARCHIVES))
     p96 = picasso96(a.p96) if a.p96 else None
     archives(a.archives)
     kicks = kickstarts.collect(a.kickstarts)

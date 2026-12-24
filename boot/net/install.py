@@ -37,11 +37,11 @@ import os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(HERE))
-import amivol
+import amivol, hostpaths
 from hosttool import Refused, lha_files
 
 BUILD = os.path.join(HERE, '..', 'out', 'net')
-AMITCP = os.environ.get('AMITCP_LHA', '/Volumes/osport/resources/soft/amigaos/m68k/aminet/AmiTCP-bin-30b2.lha')
+AMITCP = os.environ.get('AMITCP_LHA', hostpaths.AMINET + 'AmiTCP-bin-30b2.lha')
 STARTUP = 'S/User-Startup'
 FIBF_SCRIPT = 64                        # dos/dos.h; stopnet, netstat and ch_nfsctl of the archive are scripts too
 SCRIPTS = ('AmiTCP/bin/startnet', 'AmiTCP/bin/stopnet', 'AmiTCP/bin/netstat', 'AmiTCP/bin/ch_nfsctl', 'AmiTCP/db/static-net',

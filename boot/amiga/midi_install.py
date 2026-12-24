@@ -12,11 +12,10 @@ import argparse, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(HERE))
-import amivol
+import amivol, hostpaths
 from hosttool import Refused, lha_files
 
-AMINET = '/Volumes/osport/resources/soft/amigaos/m68k/aminet/'
-CAMD = os.environ.get('CAMD_LHA', AMINET + 'camd40.lha')
+CAMD = os.environ.get('CAMD_LHA', hostpaths.AMINET + 'camd40.lha')
 DRIVER = os.path.join(HERE, '..', 'out', 'macmidi')
 
 

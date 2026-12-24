@@ -1,19 +1,7 @@
-#!/usr/bin/env python3
 """blockcopy.py: a disk copied block by block, read back and compared: from an image file (compressed ones too: ../aos68kmac/formats.py), a disk attached
-to this computer or an image that is mounted, to an attached disk, a mounted image or, from a disk, a new image file. The window
-../aos68kmac/aos68kmac.py runs it (../aos68kmac/README.md "Copy"); mkdisk.py calls copy() for an installation on a disk.
-
-usage: python3 -I blockcopy.py --list
-       python3 -I blockcopy.py --from FILE --to DISK --identifier TEXT
-       python3 -I blockcopy.py --from DISK --to DISK --identifier TEXT
-       python3 -I blockcopy.py --from DISK --to FILE [--replace]
-
-  DISK          disk5 or /dev/disk5, a whole one; a file of such a name is given as ./disk5
-  --identifier  the identifier of the disk that is written to (--list shows it): its brand and size, HITACHI_10GB. Nothing is written
-                without it, letter for letter
-  --entry, --from-entry  the numbers of the two disks in the I/O registry when they were chosen: a disk attached since is refused
-  --replace     replaces FILE when it exists; without it that one is not changed
-  --list        the disks that may be written to (hostdrives.py: never the system's, this program's, the source's), with their identifiers
+to this computer or an image that is mounted, to an attached disk, a mounted image or, from a disk, a new image file. It is
+the command "aosmac.py copy" (../aos68kmac/aosmac.py has its options; ../aos68kmac/README.md "Copy"), which the window runs too; mkdisk.py calls
+copy() for an installation on a disk.
 
 A disk smaller than the source is refused before anything is written; on a larger one the rest stays as it is. An image of this project (a partition map
 with AOS31 partitions) is fitted to a larger disk: its driver descriptor map gets the disk's size, and its last partition reaches to the end of the disk or
@@ -399,9 +387,8 @@ def copy(source, to, identifier='', entry=None, from_entry=None, replace=False):
     return 0
 
 
-def main():
-    import amivol                                  # amitools, or this program started again under a Python that has it (amivol.py)
-    ap = argparse.ArgumentParser(description='Copies a disk block by block, reads it back and compares it.')
+def main(argv, prog):
+    ap = argparse.ArgumentParser(prog=prog, description='Copies a disk block by block, reads it back and compares it.')
     ap.add_argument('--list', action='store_true', help='the disks that may be written to, with their identifiers')
     ap.add_argument('--from', dest='source', metavar='FILE_OR_DISK', help='the image file (raw, .gz, .zip, .xz) or the disk (disk5) that is read')
     ap.add_argument('--to', metavar='DISK_OR_FILE', help='the disk that is written to or, from a disk, the new image file')
@@ -409,7 +396,7 @@ def main():
     ap.add_argument('--entry', type=int, help='its number in the I/O registry when it was chosen')
     ap.add_argument('--from-entry', type=int, help='the same of the disk that is read')
     ap.add_argument('--replace', action='store_true', help='replaces the image file that is written when it exists')
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     if a.list:
         def show():
             for d in hostdrives.destinations(hostdrives.read_machine()): print('\n  '.join(hostdrives.described(d)))
@@ -417,7 +404,3 @@ def main():
         return hosttool.run(show)
     if not a.source or not a.to: ap.error('--list, or --from and --to')
     return hosttool.run(lambda: in_words(lambda: copy(a.source, a.to, a.identifier, a.entry, a.from_entry, a.replace)))
-
-
-if __name__ == '__main__':
-    sys.exit(main())

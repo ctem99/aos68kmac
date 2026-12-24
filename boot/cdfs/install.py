@@ -24,10 +24,9 @@ import os, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(HERE))
-import amivol
+import amivol, hostpaths
 
-AMINET = '/Volumes/osport/resources/soft/amigaos/m68k/aminet/'
-AMICDROM_LHA = os.environ.get('AMICDROM_LHA', AMINET + 'AmiCDROM-1.15.lha')
+AMICDROM_LHA = os.environ.get('AMICDROM_LHA', hostpaths.AMINET + 'AmiCDROM-1.15.lha')
 HANDLER = os.path.join(os.path.dirname(HERE), 'out', 'macfs', 'MacFileSystem')
 BACK_ENDS = ('.hfsplus', '.iso')      # L:MacFileSystem.hfsplus, L:MacFileSystem.iso: the handler's file name and these
 
