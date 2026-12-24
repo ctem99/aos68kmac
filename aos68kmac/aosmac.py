@@ -155,10 +155,6 @@ KS_SIZE = 0x80000
 # Mac models: qemu machine, the ROM's stored checksum (its first long: the sum of its words from offset 4;
 # the checksum of the Mac ROM), the RAM of the qemu command in MB (boot/qemu.py MEM)
 MODELS = {'q800': dict(name='Quadra 800', machine='q800', rom_checksum=0xF1ACAD13, ram=64)}
-# the compiled parts (Makefile PARTS, "make RELEASE=1 parts")
-PART_FILES = ['macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'hwtest/hwtest.img',
-              'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem', 'macfs/MacFileSystem.hfsplus',
-              'macfs/MacFileSystem.iso']
 NAME = 'HD%d0_512'            # BlueSCSI's name: SCSI ID, LUN 0, 512-byte sectors
 DEFAULT_NAME = NAME % 0 + '.hda'
 SCSI_IDS = tuple(range(7))    # 7 is the Mac's own
@@ -209,9 +205,7 @@ def picasso96(path):
 
 # ---- the parts
 def parts(d):
-    for n in PART_FILES:
-        if not os.path.isfile(os.path.join(d, n)):
-            raise Refused('Not found: %s (the compiled parts: make RELEASE=1 parts)' % os.path.join(d, n))
+    hosttool.need_parts(d, hosttool.PARTS, 'parts')
     return d
 
 
@@ -340,9 +334,7 @@ def first_mb(parts=PARTS):
 def mac_part(pd, ks):
     """(bytes, layout) of the drive's blocks before its partitions (mkimage.build_image): maps, driver, HFS boot volume, payload"""
     import mkimage as MK
-    rd = lambda n: read(os.path.join(pd, n), 'compiled part')
-    return MK.build_image(os.path.join(pd, 'macdrv.bin'), rd('stage1.bin'), rd('stage2.bin'), rd('cart.bin'), ks, int(rd('alloc.txt').decode().strip(), 0),
-                          None, None, rd('bootmenu.mod'), hw=rd('hwtest/hwtest.img'))
+    return MK.build_disk(pd, ks)
 
 
 def added_blocks(kicks, p96, pd=PARTS):
@@ -509,8 +501,6 @@ def build(a):
                         kickstarts.install(vol, kicks)
         except amivol.VolError as e:
             raise Refused(str(e).replace(vol_copy, a.hdf))
-        rd = lambda n: read(os.path.join(pd, n), 'compiled part')
-        alloc = int(rd('alloc.txt').decode().strip(), 0)
         tmp = os.path.join(work if formats.packed(out) else beside, 'image.hda')
         print('Image: written', flush=True)
         if sized:
@@ -523,8 +513,7 @@ def build(a):
             for p in images: os.remove(p)
             lay = dict(total=drive * layout.MB)
         else:
-            img, lay = MK.build_image(os.path.join(pd, 'macdrv.bin'), rd('stage1.bin'), rd('stage2.bin'), rd('cart.bin'), ks,
-                                      alloc, tmp, vol_copy if a.hdf else None, rd('bootmenu.mod'), amiga_name=volumes.map_name(found.name) if found else b'', hw=rd('hwtest/hwtest.img'))
+            img, lay = MK.build_disk(pd, ks, out=tmp, amiga=vol_copy if a.hdf else None, amiga_name=volumes.map_name(found.name) if found else b'')
             if a.hdf: os.remove(vol_copy)
         if formats.packed(out):
             print('Image: compressed (%s)' % formats.packed(out), flush=True)

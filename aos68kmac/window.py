@@ -387,7 +387,7 @@ class Made:
 
     def first(self, ks):
         """the MB before the first partition; as measured without the compiled parts"""
-        if not all(os.path.isfile(os.path.join(D.BUILD, n)) for n in CD.PART_FILES): return 27 if ks else 28
+        if hosttool.lacking(D.BUILD, hosttool.PARTS): return 27 if ks else 28
         at = (ks and self.stamp(ks), self.stamp(os.path.join(D.BUILD, 'cart.bin')))
         if at not in self.parts: self.parts[at] = D.mac_part(D.BUILD, ks or None)[1]
         return self.parts[at]

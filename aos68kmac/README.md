@@ -173,7 +173,6 @@ the one of the tab Volumes. The sources are those of the export. The file opened
 - Moved and extracted as load files are the modules of a Kickstart whose checksum amitools knows (its split data): only there are the places of their addresses known.
   Any other is extracted as raw bytes. A saved edited image has another checksum, so after it is opened again its original modules can no longer
   be moved or extracted as load files: the original and the list of changes are kept for further work.
-- An edited Kickstart has no write tables in the cartridge: it is slower, as all writes to the chips go through the MMU (boot/kickstarts.py).
 
 On the command line the changes are made in the order given, all of them or none. A module is a name or the address of its RomTag:
 
@@ -227,9 +226,9 @@ Python versions run with the packed tool on 2026-12-24, each with one hard drive
 ## Inputs
 
 - `--kickstart`: a Kickstart image, accepted or refused by the contents of the file, by the rules for a file of Devs/Kickstarts (boot/docs/bootmenu.md "Kickstart
-  files": sizes, swapped bytes, encrypted with the rom.key in the same drawer, what is refused and why), not by its release. One that the
-  cartridge has no write tables for (boot/kssites.py) is adapted in the same way (boot/kickstarts.py adapted) and noted: it is slower, since all its
-  writes to the chips go through the MMU. Without `--kickstart` the image starts the AROS ROM of boot/rom/aros (its licence in LICENSE and NOTICE.md there).
+  files": sizes, swapped bytes, encrypted with the rom.key in the same drawer, what is refused and why), not by its release. Every one is
+  adapted in the same way (boot/kickstarts.py adapted), and its writes to the chips that need no trap are found by the same rules in its code
+  (boot/kssites.py). It is shown by the version number in its header and its size. Without `--kickstart` the image starts the AROS ROM of boot/rom/aros (its licence in LICENSE and NOTICE.md there).
 - `--hdf`: an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block) with any contents ("What is read from a volume" below). It is read, not written; the image holds a copy. Without it the hard drive has no Workbench partition: with
   `--size` or `--work` the empty partition Work, else none; the Kickstart boots from a floppy disk (boot/docs/floppy.md "Disks at startup").
 - `--size`, `--workbench`, `--work`: MB of the hard drive, of the Workbench partition and of the empty partition Work. With one of them the volume
@@ -240,7 +239,7 @@ Python versions run with the packed tool on 2026-12-24, each with one hard drive
   display only.
 - `--kickstarts`: further Kickstart files for Devs/Kickstarts, where WHDLoad looks for them and the Mac can start from them (boot/docs/bootmenu.md "Kickstart files"): ROM images, their .RTB files (Aminet
   util/boot/skick346.lha), rom.key for encrypted images, drawers or LhA archives of them. A Kickstart is known by its sha256 and gets
-  WHDLoad's name for it (boot/kickstarts.py KNOWN: kick34005.A500, kick40068.A1200 and others); an .RTB file is assigned to the Kickstart whose
+  WHDLoad's name for it (boot/kickstarts.py WHDLOAD: kick34005.A500, kick40068.A1200 and others); an .RTB file is assigned to the Kickstart whose
   checksum it holds. Any other keeps its file's name. One with its bytes swapped, or in a larger file, is copied as it is; an encrypted one without its
   rom.key is named and left out.
 - `--mac-rom`: the Mac's ROM (the Quadra 800's: stored checksum $F1ACAD13). Not needed for the image. With

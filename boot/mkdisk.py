@@ -16,7 +16,7 @@ sys.path.insert(0, HERE)
 import hosttool, layout                            # and the path of aosmac.py and formats.py
 import amivol
 import aosmac as A
-import extras, formats, hostdrives, kickstarts, media
+import extras, formats, hostdrives, kickstarts, media, mkimage as MK
 import mkcd as CD
 import volumes
 from hosttool import Refused
@@ -73,7 +73,7 @@ def additions(images, p96=None, archives=None, kicks=(), build=BUILD, amiga=AMIG
     except Refused as e:
         if archives: raise
         hidden.append(str(e))
-    whole = all(os.path.isfile(os.path.join(build, n)) for n in CD.PART_FILES)
+    whole = not hosttool.lacking(build, hosttool.PARTS)
     rows, out, vols, spare = extras.rows(build, amiga, kicks, p96), [], [], volumes.spares([i.path for i in images])
     try:
         for i in images: vols.append(amivol.Volume(i.path, read_only=True))
@@ -344,7 +344,7 @@ OPTIONS = {WORK: '--work', MAC: '--mac', NONE: '--unformatted'}      # the conte
 # ---- the drive
 def mac_part(build, ks):
     """(bytes of the Mac part, MB before the first partition) from the Kickstart file ks, None: the AROS ROM"""
-    try: img, lay = CD.mac_part(build, CD.boot_parts(build, A.kickstart(ks)[0]))
+    try: img, lay = MK.build_disk(build, A.kickstart(ks)[0])
     except OSError as e: raise Refused('Not read: %s (compiled part: %s)' % (e.filename, e.strerror))
     return img, -(-len(img) // (MB * layout.B))
 
@@ -547,8 +547,7 @@ def command(argv, prog):
     kicks = kickstarts.collect(a.kickstarts)
     kickstarts.report(kicks)
     if a.make_parts: hosttool.make_parts('cdparts', a.build)
-    for n in CD.PART_FILES:
-        if not os.path.isfile(os.path.join(a.build, n)): raise Refused('Not found: %s (the compiled parts: make RELEASE=1 cdparts)' % os.path.join(a.build, n))
+    hosttool.need_parts(a.build, hosttool.PARTS, 'cdparts')
     images = [Image(p) for p in given]
     for i in images: print('\n'.join(['Volume: %s: %s' % (i.path, i.text)] + i.found.notes(rom)), flush=True)
     print('Starts from: %s' % ks, flush=True)

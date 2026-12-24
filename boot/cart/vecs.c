@@ -1478,9 +1478,8 @@ static COLD int patch_intena(u32 lo, u32 hi)
  * (mkimage.py rom_data), so that the cartridge itself holds nothing of a ROM; stage 2 copies them with the cartridge.
  * tf, data, mod: topaz 8's TextFont, tf_CharData and tf_Modulo (fontgen.py location; ovl_draw). site_sum, site_n: the
  * image's checksum longword and the sites of patch_plain, in tab from 0. al_sum, al_n: the hash of the Line-A sites'
- * original words and their count for ks_aline, in tab from al_off. The encodings: kssites.py (tables, and the
- * header text it prints). A ROM without tables there has no sites (n 0, sums 0); all zeros, an image without
- * the data, change nothing either. */
+ * original words and their count for ks_aline, in tab from al_off. The encodings: kssites.py tables.
+ * All zeros, an image without the data, change nothing. */
 struct ks_data { u32 tf, data, mod, site_sum, al_sum; u16 site_n, al_n, al_off, pad; u8 tab[]; };
 extern const struct ks_data ks_data;
 
@@ -1504,7 +1503,7 @@ static COLD int patch_plain(int restart)
 	if (*(volatile u32 *)0x00FFFFE8 != ks_data.site_sum) return -1;
 	for (i = 0; i < m; i++) {
 		b = *p++;
-		if (b < 4) {        /* far: the distance in two bytes, b 2 + long in three (40.068 A4000's first site) */
+		if (b < 4) {        /* far: the distance in two bytes, b 2 + long in three */
 			r = b & 2 ? *p++ : 0;
 			b = (b & 1) | (r << 16 | (u32)p[0] << 8 | p[1]) << 1;
 			p += 2;

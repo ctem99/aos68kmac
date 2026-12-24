@@ -1,5 +1,5 @@
 /* Lengths, branches and address registers written of 68000-68040 instructions, for the search of a Kickstart image's
- * write sites (kssites.h): what m68kdis.py's text gives kssites.py, decoded from the words. Plain C, static
+ * write sites (kssites.h): what m68kdis.py's text gives kssites.py for the built-in Kickstart, decoded from the words. Plain C, static
  * functions only: the Kickstart file module
  * (kickfile.c) includes it. Encodings: M68000 Family Programmer's Reference Manual. */
 #ifndef KSDIS_H
