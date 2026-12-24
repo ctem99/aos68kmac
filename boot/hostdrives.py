@@ -121,7 +121,8 @@ def kept(m, files=()):
     folder for temporary files and the files; and what is mounted
     as a part of the system"""
     out = set()
-    for p in ['/', os.path.expanduser('~'), HERE, tempfile.gettempdir(), *[f for f in files if f]]:
+    program = [HERE] + [sys.executable] * getattr(sys, 'frozen', False)            # an executable runs from its folder for temporary files
+    for p in ['/', os.path.expanduser('~'), *program, tempfile.gettempdir(), *[f for f in files if f]]:
         out |= under_path(m, p)
     for d in m.drives.values():
         if any(at == '/' or at.startswith(('/System/', '/private/var/')) for _, at in d.volumes):

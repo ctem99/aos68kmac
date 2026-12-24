@@ -1,31 +1,37 @@
 # -*- mode: python ; coding: utf-8 -*-
-# aosmac.spec: the PyInstaller 6.22.3 spec of the aosmac executable, one file (aosmac/README.md "Executables").
-# aosmac/freeze.py runs it:  python -I -m PyInstaller aosmac/aosmac.spec -- --parts <drawer> --name <name>
+# aosmac.spec: the PyInstaller 6.22.3 spec of the two executables, one file each (aosmac/README.md "Executables"): the
+# command line tool aosmac and the window aos68kmac. aosmac/freeze.py runs it:
+#   python -I -m PyInstaller aosmac/aosmac.spec -- --tool aosmac|aos68kmac --parts <drawer> --name <name>
 #
-# The executable unpacks the files of the tree it needs under the folder it runs from (sys._MEIPASS) at their
+# An executable unpacks the files of the tree it needs under the folder it runs from (sys._MEIPASS) at their
 # paths in the source (aosmac/..., boot/...), so every path a module takes from its own __file__ holds there as
-# in the source. The project's modules go in as source files (datas) and are imported from those paths (aosmac.py
-# puts aosmac/ and boot/ on sys.path, mkimage.py boot/tests/), not from the PYZ archive (excludes); what they
-# import (amitools, the standard library) is collected by PyInstaller from hiddenimports, read here from their
-# import statements.
-import argparse, ast, importlib.util, os
+# in the source. The project's modules go in as source files (datas) and are imported from those paths (the program
+# puts aosmac/ and boot/ on sys.path, mkimage.py boot/tests/), not from the PYZ archive (excludes); they are found from the import statements,
+# and what they import (amitools, tkinter with Tcl/Tk, the standard library) is collected by PyInstaller from hiddenimports.
+import argparse, ast, importlib.util, os, sys
 
 ap = argparse.ArgumentParser(prog='aosmac.spec')
-ap.add_argument('--parts', required=True, help='a drawer of the compiled parts, as in boot/out/release (freeze.py)')
+ap.add_argument('--tool', required=True, choices=('aosmac', 'aos68kmac'))
+ap.add_argument('--parts', required=True, help='a drawer of the compiled parts: those of boot/out/release, in amiga/ those of boot/out (freeze.py)')
 ap.add_argument('--name', required=True, help="the executable's name")
 opt = ap.parse_args()
 
 ROOT = os.path.dirname(os.path.abspath(SPECPATH))
-SCRIPT = 'aosmac/aosmac.py'
-# the project's modules the tool imports, directly or through the install scripts aosmac.py loads by path
-MODULES = ['aosmac/lzh.py', 'aosmac/formats.py', 'boot/amivol.py', 'boot/hosttool.py', 'boot/kickstarts.py', 'boot/layout.py', 'boot/volumes.py', 'boot/mkimage.py',
-           'boot/hfswrite.py', 'boot/fontgen.py', 'boot/tests/kssites.py', 'boot/tests/m68kdis.py', 'boot/amiga/install.py', 'boot/cdfs/install.py',
-           'boot/p96/install.py', 'boot/media.py', 'boot/romedit.py']
+WINDOW = opt.tool == 'aos68kmac'
+SCRIPT = 'aosmac/%s.py' % opt.tool
+# what no import statement names: the install scripts, loaded by path (aosmac.py module, media.py, extras.py script), and the tools that the window
+# runs in a process of their own
+BY_PATH = ['boot/amiga/install.py', 'boot/cdfs/install.py', 'boot/p96/install.py']
+if WINDOW:
+    BY_PATH += ['boot/mkcd.py', 'boot/mkdisk.py', 'boot/blockcopy.py', 'boot/monitor/install.py', 'boot/bench/hwprobe/install.py', 'boot/diskimage/install.py',
+                'boot/cd32/install.py', 'boot/net/install.py', 'boot/toolboxfs/install.py', 'boot/amiga/midi_install.py', 'boot/amiga/printer_prefs.py',
+                'boot/amiga/whdload.py']
+WITHOUT = {'qemu'}            # the test suite's module, which aosmac.py find_qemu does without
 # the files they read: mkimage.py the report codes (report.h), kssites.py the names of the modules switched off (kshidden.h), aosmac.py the
 # AROS ROM without --kickstart (with its licence, LICENSE and NOTICE.md, and the acknowledgements NOTICE.md names)
 FILES = ['boot/report.h', 'boot/cart/kshidden.h'] + ['boot/rom/aros/' + n for n in
          ('aros-rom.bin', 'aros-ext.bin', 'LICENSE', 'NOTICE.md', 'ACKNOWLEDGEMENTS')]
-LOCAL = sorted(set(os.path.splitext(os.path.basename(m))[0] for m in MODULES))
+if WINDOW: FILES += ['boot/p96/macmodes.h', 'boot/monitor/macchipset.h']      # monitor/install.py: the sizes of the Mac displays
 
 
 def is_module(name):
@@ -47,9 +53,23 @@ def imports(path):
     return out
 
 
-hidden = set()
-for m in [SCRIPT] + MODULES: hidden |= imports(os.path.join(ROOT, m))
-hidden = sorted(h for h in hidden if h.split('.')[0] not in LOCAL)
+def own(name):
+    """the project's module of that name, by the order of sys.path in the programs; None: it is none"""
+    return next((p for p in ('%s/%s.py' % (d, name) for d in ('aosmac', 'boot', 'boot/tests')) if os.path.isfile(os.path.join(ROOT, p))), None)
+
+
+hidden, MODULES, todo = set(), set(), [SCRIPT] + BY_PATH
+while todo:
+    m = todo.pop()
+    if m in MODULES: continue
+    MODULES.add(m)
+    for h in imports(os.path.join(ROOT, m)):
+        name = h.split('.')[0]
+        if own(name): todo += [own(name)] * (name not in WITHOUT)
+        else: hidden.add(h)
+MODULES = sorted(MODULES - {SCRIPT})
+hidden = sorted(hidden)
+LOCAL = sorted(set(os.path.splitext(os.path.basename(m))[0] for m in MODULES) | WITHOUT)
 datas = [(os.path.join(ROOT, f), os.path.dirname(f)) for f in MODULES + FILES]
 from PyInstaller.utils.hooks import collect_data_files
 datas += collect_data_files('amitools.fs.block', includes=['bootcode/*'])     # the boot block of a floppy disk that media.py makes (amivol.floppy)
@@ -57,8 +77,9 @@ datas += collect_data_files('amitools', includes=['data/splitdata/*'])        # 
 for top, dirs, files in os.walk(opt.parts):
     dirs.sort()
     for f in sorted(files):
-        rel = os.path.relpath(top, opt.parts)
-        datas.append((os.path.join(top, f), os.path.normpath(os.path.join('boot', 'out', 'release', rel))))
+        rel = os.path.relpath(top, opt.parts).split(os.sep)
+        rel = rel[1:] if rel[0] == 'amiga' else ['release'] + rel
+        datas.append((os.path.join(top, f), os.path.normpath(os.path.join('boot', 'out', *rel))))
 
 a = Analysis(
     [os.path.join(ROOT, SCRIPT)],
@@ -88,7 +109,7 @@ exe = EXE(
     upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=True,
+    console=not (WINDOW and sys.platform == 'win32'),          # Windows opens a console window for a program that has one
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

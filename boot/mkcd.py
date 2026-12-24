@@ -114,8 +114,9 @@ def sh(cmd, env=None):
 
 def clone(src, dst):
     if os.path.exists(dst): os.remove(dst)
-    if subprocess.run(['cp', '-c', src, dst], stderr=subprocess.DEVNULL).returncode:
-        shutil.copyfile(src, dst)
+    try: made = subprocess.run(['cp', '-c', src, dst], stderr=subprocess.DEVNULL).returncode == 0
+    except OSError: made = False                   # no program cp
+    if not made: shutil.copyfile(src, dst)
 
 
 def xdf(img, *args):
@@ -256,31 +257,23 @@ def make_install(base, work, installer, macboot, systems_txt, autorun=None, port
     "Install <autorun>" with its output and return code on SER: instead"""
     img = os.path.join(work, 'install.hdf')
     clone(base, img)
-    xdf(img, 'relabel', INSTALL[1])
-    t = tempfile.mkdtemp(prefix='cdinst')
-    icon = os.path.join(t, 'Install.info')
-    open(icon, 'wb').write(tool_icon(img))
-    wbicon = os.path.join(t, 'WBStartup.info')
-    open(wbicon, 'wb').write(tool_icon(img, ['DONOTWAIT']))   # Workbench does not wait for it to return
-    mb = os.path.join(t, 'Mac Boot'); open(mb, 'wb').write(macboot)
-    st = os.path.join(t, 'Systems'); open(st, 'w', encoding='latin-1').write(systems_txt)
-    xdf(img, 'makedir', 'Install')
-    files = [(mb, 'Install/Mac Boot'), (st, 'Install/Systems')]
+    icon, wbicon = tool_icon(img), tool_icon(img, ['DONOTWAIT'])   # Workbench does not wait for the second to return
+    files = [('Install/Mac Boot', macboot), ('Install/Systems', systems_txt.encode('latin-1'))]
     if installer:
-        files += [(installer, 'Install/Install'), (icon, 'Install/Install.info')]
-        if autorun is None:
-            files += [(installer, 'WBStartup/Install'), (wbicon, 'WBStartup/Install.info')]
-        else:
-            us = os.path.join(t, 'User-Startup')
-            open(us, 'w').write('SYS:Install/Install %s >SER:\nEcho "Install return code $RC" >SER:\n' % autorun)
-            files += [(us, 'S/User-Startup')]
-    for src, dst in files:
-        xdf(img, 'write', src, dst)
-    shutil.rmtree(t)
-    if port:
-        import amivol
-        import extras
-        with amivol.Volume(img) as vol: extras.put(vol, *port)
+        with open(installer, 'rb') as f: program = f.read()
+        files += [('Install/Install', program), ('Install/Install.info', icon)]
+        if autorun is None: files += [('WBStartup/Install', program), ('WBStartup/Install.info', wbicon)]
+        else: files += [('S/User-Startup', ('SYS:Install/Install %s >SER:\nEcho "Install return code $RC" >SER:\n' % autorun).encode())]
+    import amivol
+    try:
+        with amivol.Volume(img) as vol:
+            vol.relabel(INSTALL[1])
+            vol.makedir('Install')
+            for dst, data in files: vol.write(dst, data)
+            if port:
+                import extras
+                extras.put(vol, *port)
+    except amivol.VolError as e: raise Refused('Not made: the partition of the installer (%s)' % e)
     return img
 
 
@@ -477,8 +470,6 @@ def archives(drawer=None):
     at = {v: os.path.join(drawer, n) if drawer else os.environ.get(v, os.path.join(ARCHIVES_AT, n)) for v, n in ARCHIVES}
     missing = [p for p in at.values() if not os.path.isfile(p)]
     if missing: raise Refused('Not found: %s (archives of AmiTCP, camd.library and diskimage.device, for the additions on the CD)' % ', '.join(missing))
-    lha = os.environ.get('LHA', 'lha')
-    if not shutil.which(lha): raise Refused('Not found: the program %s, which unpacks the archives of the additions' % lha)
     os.environ.update(at)
     return 'the archives of AmiTCP, camd.library and diskimage.device in %s' % (drawer or os.path.dirname(at['AMITCP_LHA']))
 

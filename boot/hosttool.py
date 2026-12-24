@@ -60,6 +60,13 @@ def volume_kind(path):
 P96_RTG_MAJOR = 40          # rtg.library 40.3945 of Picasso96 2.0 (resources' Picasso96-2.0/_SOURCE.md)
 
 
+def lha_files(path):
+    """{path: data} of an LhA archive's files (../aosmac/lzh.py)"""
+    import lzh
+    try: return lzh.files(read(path, 'LhA archive'), os.path.basename(path))
+    except lzh.LzhError as e: raise Refused(str(e))
+
+
 def p96_files(path, names):
     """{name: data} of names (paths in the Picasso96Install drawer) from the archive or drawer at path; names
     are matched without regard to case, as AmigaDOS does"""
@@ -76,11 +83,7 @@ def p96_files(path, names):
         if len(data) < 22 or data[2:4] != b'-l' or data[6:7] != b'-':
             raise Refused('Not accepted: %s (not an LhA archive nor a drawer; Picasso96 2.0 is taken as its Aminet '
                           'archive or a drawer of its files)' % path)
-        import lzh
-        try:
-            got = lzh.files(data, os.path.basename(path))
-        except lzh.LzhError as e:
-            raise Refused(str(e))
+        got = lha_files(path)
         entries = dict((k, k) for k in got)
         load = lambda key: got[key]
     low = {}

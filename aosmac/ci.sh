@@ -1,23 +1,25 @@
 #!/bin/bash
 # ci.sh: one job of .github/workflows/aosmac.yml after the checkout and the parts' download: PyInstaller 6.22.3 and
-# amitools 0.10.0 installed into the Python on PATH (PYTHON overrides it), aosmac/freeze.py on aosmac-parts.zip, then
-# a smoke run of the executable: its help, the messages of inputs it refuses and an image of an empty volume, made here, so no Amiga or Mac file
-# is needed (aosmac/README.md "Executables"). The executable stays in aosmac/dist.
+# amitools 0.10.0 installed into the Python on PATH (PYTHON overrides it; it has tkinter), aosmac/freeze.py on aosmac-parts.zip, which starts
+# both executables once, then a smoke run of the command line tool: its help, the messages of inputs it refuses and an image of an empty volume,
+# made here, so no Amiga or Mac file is needed (aosmac/README.md "Executables"). The executables stay in aosmac/dist.
 #
-#   bash aosmac/ci.sh <aosmac-parts.zip> <executable name>
+#   bash aosmac/ci.sh <aosmac-parts.zip> <system>-<architecture>[.exe]
 #
 # Exit status 0: frozen and every check as expected; 1: a step failed (its output, or "Not as expected:" lines);
 # 2: a usage error.
 set -euo pipefail
-if [ $# -ne 2 ]; then echo "usage: aosmac/ci.sh <aosmac-parts.zip> <executable name>" >&2; exit 2; fi
+if [ $# -ne 2 ]; then echo "usage: aosmac/ci.sh <aosmac-parts.zip> <system>-<architecture>[.exe]" >&2; exit 2; fi
 parts=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 here=$(cd "$(dirname "$0")" && pwd)
 py=${PYTHON:-python}
-exe=$here/dist/$2
+exe=$here/dist/aosmac-$2
 
 "$py" -m pip install --disable-pip-version-check pyinstaller==6.22.3 amitools==0.10.0
 "$py" -I "$here/freeze.py" --parts "$parts"
-if [ ! -f "$exe" ]; then echo "Not found: $exe (freeze.py names it after the Python's system and machine)"; exit 1; fi
+for x in "$exe" "$here/dist/aos68kmac-$2"; do
+    if [ ! -f "$x" ]; then echo "Not found: $x (freeze.py names it after the Python's system and machine)"; exit 1; fi
+done
 
 work=$(mktemp -d)
 cd "$work"

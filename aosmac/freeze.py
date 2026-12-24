@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""freeze.py: the aosmac executable, one file, frozen by PyInstaller 6.22.3 from aosmac/aosmac.spec: the tool, its
-Python modules (amitools 0.10, the HFS writer, the LhA reader), the compiled parts and the AROS ROM with its LICENSE
-and NOTICE.md inside (aosmac/README.md "Executables").
+"""freeze.py: the two executables, one file each, frozen by PyInstaller 6.22.3 from aosmac/aosmac.spec: the command line tool aosmac
+and the window aos68kmac. Each has its Python modules (amitools 0.10, the HFS writer, the LhA reader), the compiled parts and the AROS ROM with
+its LICENSE and NOTICE.md inside, the window also tkinter with Tcl/Tk (aosmac/README.md "Executables").
 
 usage: freeze.py [--python PY] [--parts DRAWER_OR_ZIP] [--dist DRAWER]
 
-  --python  the Python that freezes it, with pyinstaller==6.22.3 and amitools==0.10.0 (a venv). PyInstaller is not a
-            cross-compiler: the executable is for that Python's system and architecture,
-            aosmac-<macos|linux|windows>-<arm64|x86_64> (.exe on Windows). Default: the Python running freeze.py.
-  --parts   the compiled parts (aosmac.py PART_FILES): a drawer ("make -C boot RELEASE=1 parts" leaves them in
-            boot/out/release, the default) or an aosmac-parts.zip. From a drawer they are also packed as
+  --python  the Python that freezes them, with tkinter, pyinstaller==6.22.3 and amitools==0.10.0 (a venv). PyInstaller is not a
+            cross-compiler: the executables are for that Python's system and architecture,
+            <aosmac|aos68kmac>-<macos|linux|windows>-<arm64|x86_64> (.exe on Windows). Default: the Python running freeze.py.
+  --parts   the compiled parts (aosmac.py PART_FILES, WINDOW_FILES and AMIGA_FILES here): a drawer ("make -C boot RELEASE=1 cdparts" leaves
+            them in boot/out/release, the default, and in the drawer above it) or an aosmac-parts.zip. From a drawer they are also packed as
             <dist>/aosmac-parts.zip, for a host without the m68k compiler.
-  --dist    the drawer for the executable and aosmac-parts.zip; default aosmac/dist.
+  --dist    the drawer for the executables and aosmac-parts.zip; default aosmac/dist.
 
-Exit status 0: executable written; 1: a part, the Python or its PyInstaller missing or not accepted (one line)."""
+Exit status 0: executables written; 1: a part, the Python or its PyInstaller missing or not accepted (one line)."""
 import argparse, ast, hashlib, os, shutil, subprocess, sys, tempfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -22,11 +22,18 @@ SPEC = os.path.join(HERE, 'aosmac.spec')
 PYINSTALLER = '6.22.3'
 AMITOOLS = '0.10.0'
 PARTS_ZIP = 'aosmac-parts.zip'
+# the parts that the window takes beside aosmac.py PART_FILES, for mkcd.py, mkdisk.py and the additions (extras.py)
+WINDOW_FILES = ['drives.mod', 'kickfile.mod', 'akiko.mod', 'saga.mod', 'folderfs/FolderFileSystem', 'toolboxfs/ToolboxFileSystem', 'Install', 'InstallExtras',
+                'MacChipset', 'cd32/cd.device', 'cd32/freeanim.library', 'net/macether.device', 'net/daynaport.device', 'net/dhcpc', 'net/httpget']
+# its programs without a release build (boot/out, mkdisk.py AMIGA); in the zip in AMIGA/
+AMIGA = 'amiga'
+AMIGA_FILES = ['hwp/HWProbe', 'cdtest', 'macmidi']
 SYSTEMS = {'darwin': 'macos', 'linux': 'linux', 'win32': 'windows'}
 ARCHS = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'arm64': 'arm64', 'aarch64': 'arm64'}
 PROBE = ('import sys, platform, importlib.metadata as m; '
          'print(sys.platform, platform.machine(), sys.version.split()[0], '
          '*(m.version(p) if any(True for _ in m.distributions(name=p)) else "-" for p in ("pyinstaller", "amitools")))')
+TK = 'import tkinter; print(tkinter.Tcl().call("info", "patchlevel"))'
 
 
 class Refused(Exception):
@@ -43,17 +50,17 @@ def part_files():
 
 
 def stage_parts(src, names, stage, dist):
-    """the parts in stage: copied from the drawer src (and packed as dist/PARTS_ZIP) or unpacked from the zip src"""
+    """the parts in stage: copied from the drawer src (and packed as dist/PARTS_ZIP) or unpacked from the zip src; names: {name in the zip:
+    its path from a drawer src}"""
     if os.path.isdir(src):
-        for n in names:
-            if not os.path.isfile(os.path.join(src, n)):
-                raise Refused('Not found: %s (the compiled parts: make -C boot RELEASE=1 parts)' % os.path.join(src, n))
-        for n in names:
+        for n, at in names.items():
+            at = os.path.normpath(os.path.join(src, at))
+            if not os.path.isfile(at): raise Refused('Not found: %s (the compiled parts: make -C boot RELEASE=1 cdparts)' % at)
             os.makedirs(os.path.dirname(os.path.join(stage, n)), exist_ok=True)
-            shutil.copyfile(os.path.join(src, n), os.path.join(stage, n))
+            shutil.copyfile(at, os.path.join(stage, n))
         out = os.path.join(dist, PARTS_ZIP)
         with zipfile.ZipFile(out + '.tmp', 'w', zipfile.ZIP_DEFLATED) as z:
-            for n in names: z.write(os.path.join(src, n), n)
+            for n in names: z.write(os.path.join(stage, n), n)
         os.replace(out + '.tmp', out)
         return out
     try:
@@ -64,11 +71,26 @@ def stage_parts(src, names, stage, dist):
         have = set(z.namelist())
         for n in names:
             if n not in have:
-                raise Refused('Not found: %s in %s (%s holds the parts of make -C boot RELEASE=1 parts)' % (n, src, PARTS_ZIP))
+                raise Refused('Not found: %s in %s (%s holds the parts of make -C boot RELEASE=1 cdparts)' % (n, src, PARTS_ZIP))
         for n in names:
             os.makedirs(os.path.dirname(os.path.join(stage, n)), exist_ok=True)
             with open(os.path.join(stage, n), 'wb') as f: f.write(z.read(n))
     return None
+
+
+def frozen(python, tool, name, parts, dist, work, env):
+    """one executable frozen and started once: a line with its size"""
+    r = subprocess.run([python, '-I', '-m', 'PyInstaller', '--noconfirm', '--clean', '--log-level', 'WARN',
+                        '--distpath', dist, '--workpath', os.path.join(work, 'build-' + tool), SPEC,
+                        '--', '--tool', tool, '--parts', parts, '--name', name], cwd=work, env=env)
+    if r.returncode: raise Refused('Not frozen: %s (PyInstaller exit %d)' % (name, r.returncode))
+    exe = os.path.join(dist, name + ('.exe' if os.name == 'nt' else ''))
+    ask, usage = (['build', '--help'], 'usage: aosmac build') if tool == 'aosmac' else (['--tool', 'mkdisk.py', '--help'], 'usage: mkdisk')     # the window as it runs a tool
+    r = subprocess.run([exe] + ask, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
+    if r.returncode or usage not in r.stdout:
+        raise Refused('Not run: %s %s (exit %d: %s)' % (exe, ' '.join(ask), r.returncode, r.stdout.strip()[-200:]))
+    with open(exe, 'rb') as f: data = f.read()
+    return 'Executable: %s, %d bytes, sha256 %s' % (exe, len(data), hashlib.sha256(data).hexdigest())
 
 
 def rosetta_tools(plat, mach, work):
@@ -88,10 +110,10 @@ def rosetta_tools(plat, mach, work):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog='freeze.py', description='Freezes the aosmac tool into one executable (PyInstaller %s).' % PYINSTALLER)
-    ap.add_argument('--python', default=sys.executable, help='the Python with pyinstaller==%s and amitools==%s (default: this one)' % (PYINSTALLER, AMITOOLS))
+    ap = argparse.ArgumentParser(prog='freeze.py', description='Freezes the command line tool aosmac and the window aos68kmac into one executable each (PyInstaller %s).' % PYINSTALLER)
+    ap.add_argument('--python', default=sys.executable, help='the Python with tkinter, pyinstaller==%s and amitools==%s (default: this one)' % (PYINSTALLER, AMITOOLS))
     ap.add_argument('--parts', default=os.path.join(ROOT, 'boot', 'out', 'release'), help='a drawer of the parts or %s (default %%(default)s)' % PARTS_ZIP)
-    ap.add_argument('--dist', default=os.path.join(HERE, 'dist'), help='where the executable goes (default %(default)s)')
+    ap.add_argument('--dist', default=os.path.join(HERE, 'dist'), help='where the executables go (default %(default)s)')
     a = ap.parse_args(argv)
     try:
         try:
@@ -106,25 +128,26 @@ def main(argv=None):
                           % (a.python, pyi, ami, PYINSTALLER, AMITOOLS))
         if plat not in SYSTEMS or mach.lower() not in ARCHS:
             raise Refused('Not accepted: %s (system %s, machine %s: no executable name for it)' % (a.python, plat, mach))
-        name = 'aosmac-%s-%s' % (SYSTEMS[plat], ARCHS[mach.lower()])
+        r = subprocess.run([a.python, '-I', '-c', TK], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if r.returncode: raise Refused('Not accepted: %s (without tkinter, which the window needs: %s)' % (a.python, r.stdout.strip()[-200:]))
+        tcl = r.stdout.strip()
+        target = '%s-%s' % (SYSTEMS[plat], ARCHS[mach.lower()])
         os.makedirs(a.dist, exist_ok=True)
+        dist = os.path.abspath(a.dist)
         work = tempfile.mkdtemp(prefix='aosmac-freeze-')
         try:
-            stage = os.path.join(work, 'parts')
-            packed = stage_parts(a.parts, part_files(), stage, a.dist)
-            print('Freezing %s: Python %s (%s), PyInstaller %s, parts from %s' % (name, pyver, a.python, pyi, a.parts), flush=True)
-            r = subprocess.run([a.python, '-I', '-m', 'PyInstaller', '--noconfirm', '--clean', '--log-level', 'WARN',
-                                '--distpath', a.dist, '--workpath', os.path.join(work, 'build'), SPEC,
-                                '--', '--parts', stage, '--name', name], cwd=work, env=rosetta_tools(plat, mach, work))
-            if r.returncode: raise Refused('Not frozen: %s (PyInstaller exit %d)' % (name, r.returncode))
+            own = {n: n for n in part_files()}
+            every = dict(own, **{n: n for n in WINDOW_FILES}, **{AMIGA + '/' + n: os.path.join('..', n) for n in AMIGA_FILES})
+            stage = {'aos68kmac': os.path.join(work, 'parts'), 'aosmac': os.path.join(work, 'parts-aosmac')}
+            packed = stage_parts(a.parts, every, stage['aos68kmac'], dist)
+            for n in own:
+                os.makedirs(os.path.dirname(os.path.join(stage['aosmac'], n)), exist_ok=True)
+                shutil.copyfile(os.path.join(stage['aos68kmac'], n), os.path.join(stage['aosmac'], n))
+            print('Freezing for %s: Python %s (%s), Tcl/Tk %s, PyInstaller %s, parts from %s' % (target, pyver, a.python, tcl, pyi, a.parts), flush=True)
+            env = rosetta_tools(plat, mach, work)
+            for tool in ('aosmac', 'aos68kmac'): print(frozen(a.python, tool, '%s-%s' % (tool, target), stage[tool], dist, work, env), flush=True)
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        exe = os.path.join(a.dist, name + ('.exe' if plat == 'win32' else ''))
-        r = subprocess.run([exe, 'build', '--help'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if r.returncode or 'usage: aosmac build' not in r.stdout:
-            raise Refused('Not run: %s build --help (exit %d: %s)' % (exe, r.returncode, r.stdout.strip()[-200:]))
-        data = open(exe, 'rb').read()
-        print('Executable: %s, %d bytes, sha256 %s' % (exe, len(data), hashlib.sha256(data).hexdigest()))
         if packed: print('Parts: %s' % packed)
         return 0
     except Refused as e:

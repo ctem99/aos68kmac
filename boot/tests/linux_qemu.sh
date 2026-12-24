@@ -1,12 +1,12 @@
 #!/bin/bash
 # linux_qemu.sh: the image tool on Linux end to end, in a linux/amd64 container of ubuntu:24.04 (the GitHub runner's
 # system: aosmac/README.md "Executables"):
-#   1. on this Mac: make RELEASE=1 parts and aosmac/freeze.py on them (a macOS executable and aosmac-parts.zip), and
+#   1. on this Mac: make RELEASE=1 cdparts and aosmac/freeze.py on them (a macOS executable and aosmac-parts.zip), and
 #      the Python the workflow's setup-python '3.14' installs: the newest stable 3.14 of actions/python-versions'
 #      versions-manifest.json for linux 24.04 x64;
 #   2. in the container, as a Linux user: qemu 11.1.2 built by the lines of aosmac/README.md "qemu" after "On Linux",
 #      run as written (<source>: this checkout's tracked files; sudo is root there, apt-get answers yes);
-#   3. the workflow's Linux job (.github/workflows/aosmac.yml): binutils, that Python by its setup.sh, then
+#   3. the workflow's Linux job (.github/workflows/aosmac.yml): binutils, tk, that Python by its setup.sh, then
 #      aosmac/ci.sh on aosmac-parts.zip: aosmac-linux-x86_64 frozen and its smoke run;
 #   4. aosmac-linux-x86_64 builds the image from the reference Kickstart (cart/ks.rom), wb31.hdf beside the test
 #      volume and the Picasso96 drawer, with the Mac ROM (the qemu command it prints is logged);
@@ -46,7 +46,7 @@ P96=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import run; pr
 [ -d "$P96" ] || fail "not found: the Picasso96 drawer $P96 (P96_INSTALL)"
 cp "$BOOT/cart/ks.rom" "$W/in/ks.rom"; cp "$MACROM" "$W/in/mac.rom"; cp "$WB31" "$W/in/wb31.hdf"; cp -R "$P96" "$W/in/Picasso96Install"
 (cd "$ROOT" && git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$W/src")
-make -s -C "$BOOT" -j8 RELEASE=1 parts > "$W/parts.log" 2>&1 || fail "make RELEASE=1 parts" "$W/parts.log"
+make -s -C "$BOOT" -j8 RELEASE=1 cdparts > "$W/parts.log" 2>&1 || fail "make RELEASE=1 cdparts" "$W/parts.log"
 "$PYI" -I "$ROOT/aosmac/freeze.py" --dist "$W/dist" > "$W/freeze-mac.log" 2>&1 || fail "freeze.py on this Mac" "$W/freeze-mac.log"
 [ -f "$W/dist/aosmac-parts.zip" ] || fail "not made: aosmac-parts.zip" "$W/freeze-mac.log"
 curl -fsSL -o "$W/manifest.json" https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json || fail "not fetched: actions/python-versions versions-manifest.json"
@@ -78,12 +78,12 @@ QEMU=/root/qemu-aosmac/bin/qemu-system-m68k
 v=$("$QEMU" --version 2>&1 | head -1)
 case $v in *" 11.1.2"*) ;; *) fail "qemu: $QEMU --version: $v" /w/qemu-build.log ;; esac
 say "PASS  qemu by the README's Linux lines: $v, $(( $(date +%s) - s )) s"
-# 3. the workflow's Linux job: the runner's binutils and Python, then aosmac/ci.sh
+# 3. the workflow's Linux job: the runner's binutils, Tcl/Tk and Python, then aosmac/ci.sh
 s=$(date +%s)
-{ apt-get install -qq binutils ca-certificates && mkdir /tmp/py && tar -xzf /w/python.tar.gz -C /tmp/py \
+{ apt-get install -qq binutils ca-certificates tk && mkdir /tmp/py && tar -xzf /w/python.tar.gz -C /tmp/py \
     && (cd /tmp/py && RUNNER_TOOL_CACHE=/opt/hostedtoolcache bash setup.sh); } > /w/runner.log 2>&1 || fail "the runner's Python" /w/runner.log
 PYBIN=$(echo /opt/hostedtoolcache/Python/*/x64/bin)
-(cd /src && PATH=$PYBIN:$PATH bash aosmac/ci.sh /w/dist/aosmac-parts.zip aosmac-linux-x86_64) > /w/ci.log 2>&1 || fail "aosmac/ci.sh" /w/ci.log
+(cd /src && PATH=$PYBIN:$PATH bash aosmac/ci.sh /w/dist/aosmac-parts.zip linux-x86_64) > /w/ci.log 2>&1 || fail "aosmac/ci.sh" /w/ci.log
 EXE=/src/aosmac/dist/aosmac-linux-x86_64
 say "PASS  workflow Linux job: $("$PYBIN/python" --version), aosmac-linux-x86_64 $(wc -c < "$EXE") bytes, $(grep -c '^as expected' /w/ci.log) smoke checks, $(( $(date +%s) - s )) s"
 # 4. the image
