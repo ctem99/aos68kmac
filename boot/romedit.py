@@ -1,6 +1,6 @@
 """romedit.py: the Kickstart export and the core of the Kickstart editor, without a window or a command line.
 
-Export: sources(path) gives the Kickstarts in a file, export(source, ...) the bytes of one in the form asked for, write() the files.
+Export: sources(path) gives the Kickstarts in a file, export(source, ...) the bytes of one in the form asked for, write_export() the files.
 Editor: opened(path) or Kickstart(data, name) gives an image; its modules, free room and bytes are read, and each change is a
 method that returns a list of notes, or raises Refused and leaves the image as it was. Nothing is written but by write(), which refuses a file that
 was read and, without replace, any file that is there.
@@ -55,6 +55,44 @@ def hexbytes(text):
     t = re.sub(r'[\s$]', '', text)
     if not t or len(t) % 2 or re.search(r'[^0-9a-fA-F]', t): raise Refused('Not accepted: %s (bytes as pairs of hexadecimal digits are taken)' % (_shown(text[:40]) or 'an empty text'))
     return bytes.fromhex(t)
+
+
+def address_of(text):
+    """the address in a text: hexadecimal digits, with or without $ or 0x"""
+    t = text.strip()
+    t = t[1:] if t.startswith('$') else t[2:] if t[:2] in ('0x', '0X') else t
+    if not re.fullmatch(r'[0-9a-fA-F]{1,8}', t): raise Refused('Not accepted: %s (an address as hexadecimal digits is taken)' % (_shown(text.strip()[:40]) or 'an empty text'))
+    return int(t, 16)
+
+
+def flag_names(flags):
+    """rt_Flags in words, the bits without a name in hexadecimal"""
+    rest = flags & ~sum(b for b, _ in FLAGS)
+    return '+'.join([n for b, n in FLAGS if flags & b] + ['$%02X' % rest] * bool(rest)) or '0'
+
+
+def value_of(field, text):
+    """what change() takes for a field, from a text: a number, decimal or hexadecimal with $ or 0x; the type and the flags by their names too"""
+    if field not in SETS: return text
+    t = text.strip()
+    names = {n: k for k, n in TYPES.items()} if field == 'type' else {n.lower(): b for b, n in FLAGS} if field == 'flags' else {}
+    out = 0
+    for w in t.split('+') if field == 'flags' else [t]:
+        w = w.strip().lower()
+        n = names.get(w)
+        if n is None:
+            try: n = int(w[1:], 16) if re.fullmatch(r'\$[0-9a-f]+', w) else int(w, 16) if w.startswith('0x') else int(w)
+            except ValueError: raise Refused('Not accepted: %s (%s: a number%s is taken)' % (_shown(t[:40]) or 'an empty text', field, ', or %s' % ', '.join(names) if names else ''))
+        if n < 0 or field != 'flags': out = n; break
+        out |= n
+    return out
+
+
+def version_of(text):
+    """(version, revision) of a text such as 40.70"""
+    m = re.fullmatch(r'\s*(\d{1,5})\.(\d{1,5})\s*', text)
+    if not m: raise Refused('Not accepted: %s (a version and a revision with a point between them are taken)' % (_shown(text[:40]) or 'an empty text'))
+    return int(m[1]), int(m[2])
 
 
 def _tag(d, base):
@@ -785,6 +823,17 @@ class Kickstart:
                 raise Refused('Not applied: %s (change %d of %d: %s)' % (name, n + 1, len(ops), e))
         return notes
 
+    def together(self, calls):
+        """several changes (calls of the methods above), all of them or none; their notes"""
+        count, back, notes = len(self.done), self.undone, []
+        try:
+            for call in calls: notes += call()
+        except Refused:
+            while len(self.done) > count: self.undo()
+            self.undone = back
+            raise
+        return notes
+
     # ---- another image
     def difference(self, other):
         """[(address, bytes here, bytes there)] where two images differ, runs up to 3 equal bytes apart as one; a part only one of them has is given whole, with b'' for the other"""
@@ -849,11 +898,16 @@ class Kickstart:
             for a in p.places: d[a:a + len(f)] = f
         return K.CRYPTED + K.decrypted(K.CRYPTED + bytes(d), self.key) if self.crypted else bytes(d)
 
+    def notes_of(self, path):
+        """what to know of the image written to path: warnings(), and that an encrypted one is read with its rom.key"""
+        there = not self.crypted or any(n.lower() == 'rom.key' for n in os.listdir(os.path.dirname(os.path.abspath(path))))
+        return self.warnings() + ([] if there else ['The image is encrypted as its file was: it is read with its rom.key in the same drawer'])
+
     def save(self, path, replace=False):
-        """the image written in the form of its file"""
+        """the image written in the form of its file; notes_of()"""
         write(path, self.file(), [self.path], replace)
         self.saved()
-        return self.warnings()
+        return self.notes_of(path)
 
 
 def _changes(data, name):
@@ -899,49 +953,93 @@ def write(path, data, sources=(), replace=False):
 MAGIC = b'AOSB'                                    # stage2.S: the head of the payload, its longs +20 and +24 where the Kickstart is
 
 
-def _payloads(f, size):
-    """the start bytes of the payload partitions in a disk image: Apple partition map in blocks of 512 or, on an install CD, 2048 bytes (mkimage.py, mkcd.py)"""
+def _partitions(f, size):
+    """[(type, start, bytes)] of the partitions in a disk image: an Apple partition map in blocks of 512 or, on an install CD, 2048 bytes (mkimage.py, mkcd.py), or a Rigid Disk Block"""
+    out = []
     for b in (512, 2048):
         for n in range(1, 64):
             f.seek(n * b)
             e = f.read(80)
             if e[:2] != b'PM' or len(e) < 80: break
             first, count = struct.unpack_from('>II', e, 8)
-            if e[48:80].split(b'\0')[0] == b'AOS31_Payload' and first * b < size: yield first * b, count * b
+            p = e[48:80].split(b'\0')[0], first * b, min(count * b, size - first * b)
+            if p[2] > 0 and p not in out: out.append(p)
+    f.seek(0)
+    return out or _rigid(f.read(16 * 512), f.name, size)
+
+
+def _rigid(head, path, size):
+    """the partitions of a disk with a Rigid Disk Block, which lies in one of its first 16 blocks (devices/hardblocks.h RDB_LOCATION_LIMIT)"""
+    if not any(head[n:n + 4] == b'RDSK' for n in range(0, len(head), 512)): return []
+    from amitools.fs.blkdev.RawBlockDevice import RawBlockDevice
+    from amitools.fs.rdb.RDisk import RDisk
+    dev, out = RawBlockDevice(path, read_only=True), []
+    dev.open()
+    try:
+        disk = RDisk(dev)
+        disk.open()
+        for p in disk.parts:
+            e = p.part_blk.dos_env
+            track = e.surfaces * e.blk_per_trk * 512
+            first, count = e.low_cyl * track, (e.high_cyl - e.low_cyl + 1) * track
+            if 0 < first < size and count > 0: out.append((b'RDB', first, min(count, size - first)))
+    except Exception: pass                         # a damaged one: amitools raises errors of many kinds; the partitions read before it stand
+    finally: dev.close()
+    return out
+
+
+def _started(f, path, parts):
+    """the Kickstart that a disk image or install CD of the tools starts from, [Source] or []"""
+    for kind, at, room in parts:
+        if kind != b'AOS31_Payload': continue
+        f.seek(at)
+        h = f.read(32)
+        if h[4:8] != MAGIC or len(h) < 32: continue
+        off, n = struct.unpack_from('>II', h, 20)
+        if n not in K.SIZES or off + n > room: continue
+        f.seek(at + off)
+        d = f.read(n)
+        got = K.found(d) if len(d) == n else None
+        if not got: raise Refused('Not accepted: %s (the Kickstart it starts from is damaged)' % path)
+        return [Source(path, os.path.basename(path), 'the Kickstart it starts from, ' + got[1], d, None, True)]
+    return []
+
+
+def _on_volume(path, at=None):
+    """[Source] of Devs/Kickstarts on a volume: the image at path, or its partition at (start, bytes)"""
+    with amivol.Volume(path, read_only=True, at=at) as vol:
+        names, on = vol.names(K.DRAWER), ' on ' + str(vol.vol.get_volume_name()) if at else ''
+        files = [(n, vol.read(K.DRAWER + '/' + n)) for n in sorted(names) if vol.exists(K.DRAWER + '/' + n)]
+    key = next((d for n, d in files if n.lower() == 'rom.key'), None)
+    out = []
+    for n, d in files:
+        if not d: continue
+        try: got = K.found(_plain(d, n, key))
+        except Refused: got = None
+        if got: out.append(Source(path, n, 'a file of %s%s, %s' % (K.DRAWER, on, got[1]), d, key if d.startswith(K.CRYPTED) else None, False))
+    return out
 
 
 def sources(path):
-    """[Source] of what can be exported from path: a ROM file; the Kickstart a disk image or install CD made by the tools starts from; the files of Devs/Kickstarts on a volume image"""
+    """[Source] of what can be exported from path: a ROM file; the Kickstart a disk image or install CD made by the tools starts from; the files of Devs/Kickstarts on a volume image
+    and on the volumes (OFS or FFS) in a disk image"""
     try:
         size = os.path.getsize(path)
         with open(path, 'rb') as f:
             head = f.read(4)
-            for at, room in _payloads(f, size):
+            parts = _partitions(f, size) if head[:3] != b'DOS' else []
+            out = _started(f, path, parts)
+            for kind, at, room in parts:
                 f.seek(at)
-                h = f.read(32)
-                if h[4:8] != MAGIC or len(h) < 32: continue
-                off, n = struct.unpack_from('>II', h, 20)
-                if n not in K.SIZES or off + n > room: continue
-                f.seek(at + off)
-                d = f.read(n)
-                got = K.found(d) if len(d) == n else None
-                if not got: raise Refused('Not accepted: %s (the Kickstart it starts from is damaged)' % path)
-                return [Source(path, os.path.basename(path), 'the Kickstart it starts from, ' + got[1], d, None, True)]
+                if f.read(3) != b'DOS': continue
+                try: out += _on_volume(path, (at, room))
+                except Exception: pass             # a damaged volume keeps nothing back of what the others hold
     except OSError as e: raise Refused('Not read: %s (%s)' % (path, e.strerror))
+    if out: return out
+    if parts: raise Refused('Not found: a Kickstart in %s (a disk image with no Kickstart to start from, and none in %s)' % (path, K.DRAWER))
     if head[:3] == b'DOS':
-        try:
-            vol = amivol.Volume(path, read_only=True)
-            names = vol.names(K.DRAWER)
-            files = [(n, vol.read(K.DRAWER + '/' + n)) for n in sorted(names) if vol.exists(K.DRAWER + '/' + n)]
-        except Refused: raise
+        try: out = _on_volume(path)
         except Exception: raise Refused('Not read: %s (a damaged volume, or none of OFS or FFS)' % path)          # amitools raises errors of many kinds
-        key = next((d for n, d in files if n.lower() == 'rom.key'), None)
-        out = []
-        for n, d in files:
-            if not d: continue
-            try: got = K.found(_plain(d, n, key))
-            except Refused: got = None
-            if got: out.append(Source(path, n, 'a file of %s, %s' % (K.DRAWER, got[1]), d, key if d.startswith(K.CRYPTED) else None, False))
         if not out: raise Refused('Not found: a Kickstart in %s on %s' % (K.DRAWER, path))
         return out
     if size > OPEN_MAX: raise Refused('Not found: a Kickstart in %s (%d bytes, without a payload partition of the tools)' % (path, size))

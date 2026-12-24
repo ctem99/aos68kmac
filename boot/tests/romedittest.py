@@ -2,7 +2,7 @@
 undo, the list of changes, every refusal by its text, relocation against amitools' ROM builder, damaged input, the export's forms and sources.
 usage: tests/romedittest.py
 Images made here are always tested; cart/ks.rom and the ROM collection of the resources where they are, each skip with its reason. Exit status 1 on a failure."""
-import base64, io, json, os, random, shutil, struct, sys, tempfile, time, traceback
+import base64, io, json, os, random, shutil, struct, subprocess, sys, tempfile, time, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.dirname(HERE)
@@ -563,13 +563,14 @@ def files():
                 got = refused(R.sources, put('cut.img', disk[:cut]))
                 assert got.startswith('Not '), (cut, got)
         volume(p)
+        in_disks(p)
         if os.path.isfile(KSROM):
             s, = R.sources(KSROM)
             assert R.export(s, adapted=True) == [('', K.base(KSROM)[0])] and R.export(s) == [('', data_of(KSROM))]
         hda = os.path.join(BOOT, 'out', 'HD00_512.hda')
         real = ''
         if os.path.isfile(hda): s, = R.sources(hda); assert s.started and K.is_rom(s.data); real = ', out/HD00_512.hda'
-        return 'forms, encrypted, disk images with maps of 512 and 2048 bytes%s, a volume' % (real or ' (out/HD00_512.hda absent)')
+        return 'forms, encrypted, disk images with maps of 512 and 2048 bytes%s, a volume' % (real or ' (out/HD00_512.hda absent)') + ', volumes in disk images'
     finally: shutil.rmtree(t)
 
 
@@ -592,10 +593,117 @@ def volume(p):
         assert refused(R.sources, p('v2.hdf')).startswith('Not '), cut
 
 
+def in_disks(p):
+    """Kickstarts on the volumes inside a disk image: an Apple partition map with a payload before them, a Rigid Disk Block, and what is damaged or absent"""
+    vol, b = data_of(p('v.hdf')), 512
+    def put(n, d):
+        with open(p(n), 'wb') as f: f.write(d)
+        return p(n)
+    def entry(kind, at, size):
+        e = bytearray(b); e[:2] = b'PM'; struct.pack_into('>III', e, 4, 3, at // b, size // b); e[48:48 + len(kind)] = kind
+        return bytes(e)
+    head = bytearray(32); head[4:8] = R.MAGIC
+    struct.pack_into('>II', head, 20, 0x1000, len(LARGE))
+    pay, at = bytes(head).ljust(0x1000, b'\0') + LARGE, (1 << 20, 2 << 20, 6 << 20)
+    def disk(payload, broken=b''):
+        d = bytearray(at[2] + len(vol))
+        d[b:4 * b] = entry(b'AOS31_Payload' if payload else b'Apple_Free', at[0], 1 << 20) + entry(b'AOS31_FFS', at[1], len(vol)) + entry(b'AOS31_FFS', at[2], len(vol))
+        d[at[0]:at[0] + len(pay)] = pay
+        d[at[1]:at[1] + len(vol)] = broken or vol
+        d[at[2]:at[2] + len(vol)] = vol
+        return bytes(d)
+    got = R.sources(put('map.img', disk(True)))
+    assert [(s.name, s.started) for s in got] == [('map.img', True)] + [('one', False), ('two', False)] * 2 and 'on Meadow' in got[1].what, got
+    assert [R.export(s) for s in got] == [[('', LARGE)]] + [[('', SMALL)], [('', LARGE)]] * 2
+    assert [s.name for s in R.sources(put('map.img', disk(False)))] == ['one', 'two'] * 2
+    assert [s.name for s in R.sources(put('map.img', disk(False, b'DOS\1' + b'\xff' * (len(vol) - 4))))] == ['one', 'two']
+    bare = bytes(b)
+    got = refused(R.sources, put('map.img', bare + entry(b'Apple_Free', at[0], 1 << 20) + bytes(3 << 20)))
+    assert got == 'Not found: a Kickstart in %s (a disk image with no Kickstart to start from, and none in %s)' % (p('map.img'), K.DRAWER), got
+    # the volume as the first partition behind a Rigid Disk Block: amitools makes the block, the bytes go into the cylinders it gives
+    tool = os.path.join(os.path.dirname(sys.executable), 'rdbtool')
+    if not os.path.isfile(tool): tool = os.path.join(R.amivol.VENV, 'bin', 'rdbtool')
+    if os.path.exists(p('rigid.img')): os.remove(p('rigid.img'))
+    r = subprocess.run([tool, p('rigid.img'), 'create', 'size=10Mi', '+', 'init', '+', 'add', 'size=3MiB', 'dostype=DOS1'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert r.returncode == 0, r.stdout
+    with open(p('rigid.img'), 'rb') as f: (kind, first, size), = R._partitions(f, os.path.getsize(p('rigid.img')))
+    assert kind == b'RDB' and size >= 2 << 20 and first % b == 0, (kind, first, size)
+    from amitools.fs.ADFSVolume import ADFSVolume
+    from amitools.fs.blkdev.BlkDevFactory import BlkDevFactory
+    from amitools.fs.FSString import FSString
+    dev = BlkDevFactory().open(p('rigid.img'), options={'part': '0'})
+    v = ADFSVolume(dev)
+    v.create(FSString('Orchard'), dos_type=0x444F5301)
+    v.create_dir(FSString('Devs')); v.create_dir(FSString('Devs/Kickstarts')); v.write_file(SMALL, FSString('Devs/Kickstarts/one'))
+    v.close(); dev.close()
+    s, = R.sources(p('rigid.img'))
+    assert s.name == 'one' and 'on Orchard' in s.what and R.export(s) == [('', SMALL)], s
+    d = data_of(p('rigid.img'))
+    for cut in (512, 4096, first + 100, len(d) // 4): assert refused(R.sources, put('cut.img', d[:cut])).startswith('Not '), cut
+
+
+def command_line():
+    """aosmac list, export and edit: each change, the files written, what is refused and that nothing is written then"""
+    tool, t = os.path.join(BOOT, '..', 'aosmac', 'aosmac.py'), tempfile.mkdtemp(prefix='romedittest')
+    p = lambda n: os.path.join(t, n)
+
+    def run(*a, status=0):
+        r = subprocess.run([sys.executable, '-I', tool, *a], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
+        assert r.returncode == status, '%s: exit %d, %s' % (' '.join(a), r.returncode, r.stdout[-600:])
+        return r.stdout
+    try:
+        for n, d in (('a.rom', LARGE), ('new.module', tiny('pasture.library'))):
+            with open(p(n), 'wb') as f: f.write(d)
+        k = R.opened(p('a.rom'))
+        out = run('list', p('a.rom'), '--free')
+        assert all(m.name in out for m in k.modules) and all('$%06X' % at in out for at, _ in k.free), out
+        m, base = k.module('quarry'), k.headers[0][0]
+        out = run('list', p('a.rom'), '--dump', '$%06X' % base, '32', '--search', 'QUARRY', '--search-bytes', '4a fc')
+        assert k.dump(base, 32)[1] in out and all('$%06X' % x in out for x in k.search('quarry')), out
+        # the changes in their order, and the same through the core
+        edits = ['--off', 'quarry', '--set', '0x%06X' % m.address, 'priority', '-7', '--set', 'quarry', 'flags', 'COLDSTART+AUTOINIT', '--header', '41.5', '--add', p('new.module')]
+        out = run('edit', p('a.rom'), *edits, '--to', p('b.rom'), '--save-changes', p('b.changes'), '--extract', 'pasture.library', p('out.module'))
+        k.switch('quarry', False); k.change('quarry', 'priority', -7); k.change('quarry', 'flags', 0x81); k.set_header(41, 5)
+        with open(p('new.module'), 'rb') as f: k.add(f.read(), 'new.module')
+        assert data_of(p('b.rom')) == k.file() and data_of(p('b.changes')) == k.change_list() and data_of(p('out.module')) == k.extract('pasture.library').data, out
+        assert all(c in out for c in k.changes), out
+        run('edit', p('a.rom'), '--changes', p('b.changes'), '--to', p('c.rom'))
+        assert data_of(p('c.rom')) == data_of(p('b.rom'))
+        out = run('list', p('a.rom'), '--compare', p('b.rom'))
+        assert 'quarry: priority, flags, on' in out and 'pasture.library: only in %s' % p('b.rom') in out, out
+        run('edit', p('b.rom'), '--on', 'quarry', '--remove', 'pasture.library', '--put', '0x%06X' % (base + 16), 'DEAD BEEF', '--to', p('d.rom'))
+        d = R.opened(p('d.rom'))
+        assert d.module('quarry').on and 'pasture.library' not in [x.name for x in d.modules] and d.bytes(base + 16, 4) == b'\xde\xad\xbe\xef'
+        # refused: a file that is there, a file that is read, an unknown module; no file is written then
+        there = sorted(os.listdir(t)), data_of(p('b.rom'))
+        assert run('edit', p('a.rom'), '--off', 'quarry', '--save-changes', p('z.changes'), '--to', p('b.rom'), status=1) == '%s: switched off\nNot written: %s (the file exists; --replace replaces it)\n' % ('quarry', p('b.rom'))
+        assert 'it is one of the files the image is made from' in run('edit', p('a.rom'), '--to', p('a.rom'), '--replace', status=1)
+        assert 'Not found: meadow (no module of this name in the image)' in run('edit', p('a.rom'), '--off', 'meadow', '--to', p('z.rom'), status=1)
+        run('edit', p('a.rom'), '--set', 'quarry', 'version', status=2)
+        assert (sorted(os.listdir(t)), data_of(p('b.rom'))) == there
+        run('edit', p('a.rom'), '--to', p('b.rom'), '--replace')
+        assert data_of(p('b.rom')) == LARGE
+        # the export
+        run('export', p('a.rom'), '--to', p('e.bin'), '--pair', '--swap')
+        assert [data_of(p('e%s.bin' % e)) for e in ('_hi', '_lo')] == [d for _, d in R.export(R.sources(p('a.rom'))[0], swap=True, pair=True)]
+        os.unlink(p('e_hi.bin'))
+        run('export', p('a.rom'), '--to', p('e.bin'), '--pair', status=1)
+        assert not os.path.exists(p('e_hi.bin'))
+        run('export', p('a.rom'), '--to', p('e.bin'), '--size', '1024')
+        assert data_of(p('e.bin')) == LARGE * 2
+        volume(p)
+        assert run('list', p('v.hdf')).splitlines()[0].split()[0] == 'one'
+        assert '--name says which one' in run('export', p('v.hdf'), '--to', p('g.rom'), status=1)
+        run('export', p('v.hdf'), '--name', 'two', '--to', p('g.rom'))
+        assert data_of(p('g.rom')) == LARGE
+        return 'list, export, edit'
+    finally: shutil.rmtree(t)
+
+
 def main():
     start = time.time()
     for name, f in (('opened and written', same_bytes), ('the ROM collection', collection), ('values', values), ('changes', changes), ('relocation', relocation), ('moved and back', moved_real), ('exec.library replaced', replaced_exec),
-                    ('refusals', refusals), ('files and export', files), ('damaged input', damaged)):
+                    ('refusals', refusals), ('files and export', files), ('command line', command_line), ('damaged input', damaged)):
         at = time.time()
         try: print('ok    %s: %s (%.1f s)' % (name, f(), time.time() - at), flush=True)
         except Skip as e: print('skip  %s: %s' % (name, e), flush=True)

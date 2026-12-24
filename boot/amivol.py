@@ -60,17 +60,33 @@ def _err(e):
     return 'damaged' if isinstance(e, DAMAGED) else getattr(e, 'strerror', None) or str(e)
 
 
+class Slice:
+    """a run of bytes of a file, read as a file of its own"""
+
+    def __init__(self, path, start, size): self.f, self.start, self.size, self.at = open(path, 'rb'), start, size, 0
+    def seek(self, to, whence=0): self.at = to + (0, self.at, self.size)[whence]; return self.at
+    def tell(self): return self.at
+    def close(self): self.f.close()
+
+    def read(self, n=-1):
+        self.f.seek(self.start + self.at)
+        d = self.f.read(max(0, self.size - self.at if n < 0 else min(n, self.size - self.at)))
+        self.at += len(d)
+        return d
+
+
 class Volume:
     """the volume of an image file, open for writing (read_only: for reading) until close(); every write goes to the file at once
     (ADFSNode.flush), the bitmap at close(). fixed_dates: every date written is the volume's last-change date
-    (see _stamp above), until close(); one such volume open at a time."""
+    (see _stamp above), until close(); one such volume open at a time. at: (start, size) in bytes of the
+    partition it lies in, in the image of a disk; such a volume is read only."""
 
-    def __init__(self, image, fixed_dates=False, read_only=False):
+    def __init__(self, image, fixed_dates=False, read_only=False, at=None):
         global _stamp
         self.vol = self.blkdev = None
         if not os.path.isfile(image): raise VolError('Not found: %s' % image)
         try:
-            self.blkdev = BlkDevFactory().open(image, read_only=read_only)
+            self.blkdev = BlkDevFactory().open(image, read_only=True, options={'type': 'hdf'}, fobj=Slice(image, *at)) if at else BlkDevFactory().open(image, read_only=read_only)
             self.vol = open_volume(self.blkdev)
         except (FSError, IOError) + DAMAGED as e:
             if self.blkdev: self.blkdev.close()
