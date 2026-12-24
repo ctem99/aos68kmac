@@ -114,6 +114,7 @@ u32 scratch_phys;                    /* custom chip cells, zero page, scratch pa
 u32 mmu_mapped[MM_MAXX];              /* bytes the full tables map of each extent of the layout */
 static volatile u32 *pte_custom;     /* page descriptor of $DFF000 */
 extern void mmu_on(u32 srp, u32 urp, u32 tt0, u32 tt1);
+extern int mm_full(struct mm_tab *t, const struct mm_rec *r, u32 *mapped, u32 ram);     /* vecs.c: the full tables */
 extern void acc_fault(void), trace_hook(void);
 extern u32 acc_orig, trace_orig;
 
@@ -1434,6 +1435,7 @@ static void __attribute__((noinline)) loop_probe(u32 frame)
 {
 	u32 pc = F32(2), fa = F32(0x14);
 	u16 ssw = F16(0x0C);
+	if (ln_due) ln_fit(F16(0), 0);                       /* a beam with more lines set by a program (vecs.c) */
 	if (pc == lq_pc && fa == lq_fa && ssw == lq_ssw) {
 		if (++lq_n >= LOOP_PROBE) { lq_n = 0; trace_one(frame); }
 		return;
@@ -1533,6 +1535,7 @@ int trace_c(u32 frame)
 	for (i = tr_lo; i < tr_hi; i++) if (replay[i]) custom_write(i * 2, snap[i]);
 	/* above the chips' cells only SAGA has registers */
 	if (sg_p && !tr_drop) for (i = ex_lo < 256 ? 256 : ex_lo; i < ex_hi; i++) sg_p->wr((u32)i * 2, CR(i * 2));
+	if (ln_due) ln_fit(F16(0), 0);              /* as loop_probe */
 	return 1;
 }
 
@@ -1681,7 +1684,7 @@ SMALL int mmu_enable(void)
 	 *   TypeOfCPU clears CACR and runs CINVA, no push), so it must be in RAM whatever reset path is
 	 *   taken. */
 	mm_tab_init(&mt, MM_FULL_TAB, MM_BPHYS(r, MM_FULL_TAB), MM_TAB_END - MM_FULL_TAB);
-	res = mm_build(&mt, r, 1, mmu_mapped, pg_ram);
+	res = mm_full(&mt, r, mmu_mapped, pg_ram);
 	zero_phys = MM_BPHYS(r, MM_ZERO_PAGE);
 	pte_custom = mmu_pte(0x00DFF000);
 	*pte_custom = PTE_CUS_INV;                       /* custom page: reads and writes trap */

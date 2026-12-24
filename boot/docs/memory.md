@@ -138,27 +138,33 @@ the cartridge. Two hooks keep them:
 ## RAM use
 
 What takes the Mac's RAM, part by part, at 64 MB in qemu with Kickstart 40.063 and the test volume
-(bench.md "Test volume"), measured 2026-12-11 (tests/ref/40.063/ram.txt names the commit). Sources: "ramfree" =
-S:Probe/System.txt of test ramfree (tests.md "ramfree": the Memory, Tasks and Libraries sections of HWProbe SYSTEM at the
-desktop; out/tests/ramfree/<image><run>/); "nm" = m68k-elf-nm on out/cart.elf (development build) and
-out/release/cart.elf (RELEASE=1), the cart/link.ld symbols; "hunks" = the hunk header of the file on the
-test volume or in out/: LoadSeg takes each hunk's size plus 8 bytes, in exec's 8-byte steps (tests/run.py
-hunk_mem). A figure from one run of an image
-that is not a suite test names the run.
+(bench.md "Test volume"), measured 2026-12-11 at commit 681fd52 unless a date stands beside it. Sources: "ramfree" = the
+Memory, Tasks and Libraries sections of HWProbe SYSTEM at the desktop, written by a former automatic test of that name
+(removed with its reference files on 2026-12-24; its figures are kept here); "nm" = m68k-elf-nm on out/cart.elf (development
+build) and out/release/cart.elf (RELEASE=1), the cart/link.ld symbols; "hunks" = the hunk header of the file on the
+test volume or in out/: LoadSeg takes each hunk's size plus 8 bytes, in exec's 8-byte steps. A figure from one run of an
+image names the run.
 
 ### Free at the desktop
 
-tests/ref/40.063/ram.txt (test ramfree, the smallest of three runs; the spread is the largest minus the smallest; rom,
-bench, release and aros, which hold no MacFileSystem: the free fast spreads of six runs, those of the two references of
-2026-12-11).
-tests/ref/40.068-A1200/ram.txt (2026-12-19) holds the figures of 40.068 A1200: 4,096 bytes less free fast RAM than
-40.063 at the same commit in every image but aros (2 Kickstart pages given, not 3), and a loss whose cause is
-open (196,592 bytes below the table in rom and bench on 40.063), which the table
-does not.
-tests/ref/40.068-A4000/ram.txt (2026-12-23) holds those of 40.068 A4000 (3 Kickstart pages given, as with 40.063): rom
-229,672 bytes of free fast RAM below the table, aros, which holds no Kickstart, 227,032.
+Now (2026-12-24, one run each):
+
+| Image, Kickstart | Free chip | Free fast | Largest fast block | Free fast below 681fd52 |
+|---|---|---|---|---|
+| bench: -kernel, 40.063 | 2,078,904 | 62,191,144 | 53,755,872 | 67,808 |
+| release: RELEASE=1, single image, 40.063 | 2,078,904 | 62,251,032 | 54,861,792 | 63,008 |
+| bench, 40.068 A1200 | 2,078,904 | 62,187,048 | 53,751,776 | |
+| release, 40.068 A1200 | 2,078,904 | 62,246,936 | 54,857,696 | |
+
+40.068 A1200 gives 2 Kickstart pages to fast RAM, 40.063 gives 3: 4,096 bytes. The images rom, aros and macfs were not run
+again; they make the same allocations. Free fast RAM was 161,352 bytes less in each of the four before the renderer's
+per-line tables were made for 312 lines and the two kept copper lists shared one buffer ("What the renderer and the
+cartridge took since", below).
+
+At commit 681fd52 (2026-12-17; the smallest of three runs; the spread is the largest minus the smallest; rom, bench,
+release and aros, which hold no MacFileSystem: the free fast spreads of six runs) the table below.
 Free fast is given with HWProbe's code added back (284,520 bytes in memory, hunks of out/hwp/HWProbe), so a
-changed HWProbe leaves the figures as they are; what the measurement holds besides stays in them: HWProbe's
+changed HWProbe leaves the figures as they are (the same for the figures above); what the measurement holds besides stays in them: HWProbe's
 32 KB stack (bench/hwprobe/rt.S STK) and the background shell running S:RamFree.
 
 | Image | Free chip | Free fast | Largest fast block | Spread (chip, fast) |
@@ -190,6 +196,29 @@ among them, and the renderer's tables, 18,592 bytes (cart/vecs.c rnd_alloc; Syst
 bench alike; release 2,047,568). The memory in use lies in the
 first two lists; the top list is free as a whole and is the largest fast block (54,833,120 bytes; bench
 53,784,544, where the block lies where qemu loaded it, at $F00000, and the first list runs $200020-$9FFFFF).
+
+### What the renderer and the cartridge took since
+
+Free fast RAM at the desktop below 681fd52, 40.063, by what holds it (bytes; the sums are the measured differences; an
+idle page is a whole 4 KB page of the cartridge's room given to fast RAM):
+
+| Held by | bench | release | Why it stays |
+|---|---|---|---|
+| idle cartridge pages that code took: 7, RELEASE=1 6 | 28,672 | 24,576 | the code of the save states, ReadEClock, the serial link, the virtual sprite, the c2p shortcut and others; a page comes back when cart_room reaches the next multiple of 4,096 |
+| the lines kept for CLXDAT (cart/vecs.h SPR_CQ) and their fields in struct rtab | 25,888 | 25,888 | a program that reads CLXDAT gets its collisions worked out only when it reads it, not at every line of every frame; such programs run where exec cannot be called, so the memory is taken at the start |
+| per-line tables, 312 lines (43,208 against 40,664) | 2,544 | 2,544 | the line records' second key and the sprite signatures of the lines |
+| the second kept copper list: its ci moves, two records | 2,312 | 2,312 | programs that switch between two lists (interlace, double buffering) have neither read again |
+| the copper interrupt moves (ci, 256 of 8 bytes) | 2,048 | 2,048 | moved out of the cartridge, which has no room for them |
+| Paula's manual-mode queues | 2,048 | 2,048 | the same |
+| the sprite entries of a line | 2,144 | 2,144 | the same |
+| Mac.card's code | 2,152 | 1,448 | WHDLoad without NoReq, the virtual sprite, the overlay, later repairs |
+| sum | 67,808 | 63,008 | |
+
+Taken back on 2026-12-24, 161,352 bytes in every image:
+- 96,072: the per-line tables (cart/vecs.c struct rsig) had 1,024 lines from the start, for a programmed beam; the desktop
+  uses 312. They start with 312 now and grow when a beam has more lines (cartridge.md "The beam").
+- 65,280: the second kept copper list had a buffer of its own for 10,880 moves. Both share one now (cartridge.md "Copper
+  list reuse").
 
 ### The 1 MB block
 
@@ -223,7 +252,7 @@ search are the menu module's, docs/bootmenu.md; the blitter's fast paths, CN1, a
 links without the RAM log ring; 4,352 and 66,560 with the save states' file slots, CN7, after the load of a picked
 ADF file went into the menu module; 4,560 and 66,448 with the save states' load, CN7, which took 224 bytes after Paula's
 manual-mode queues, 2,048 bytes, went to the renderer's tables in exec memory: 2,048 bytes less free fast RAM in every
-image). The room is the idle pages' at run time: they are fast RAM until code takes
+image; 4,256 and 64,576 on 2026-12-24, after memmap.h's mm_build, which vecs.c and chip.c each held, was made one: mm_full). The room is the idle pages' at run time: they are fast RAM until code takes
 them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.
 
@@ -356,7 +385,7 @@ arrived (no "[bootmenu] menu module" line): the test presses it during the count
 
 With 8 MB of chip RAM (tests/run.py --chip 8, 64 MB of RAM, qemu, 2026-12-19; mm_chip_fits: 8 MB of chip RAM and the 2
 MB beside it fit in 64 MB, no test needed 128) the suite passes but for ramfree, which falls short of
-tests/ref/40.063/ram.txt by the same bytes as at the default size (that file is still RAM 6's, 681fd52: rom free fast
+its reference by the same bytes as at the default size (the figures of 681fd52: rom free fast
 99,992 bytes short at 8 MB, 100,024 at the default size, the other images alike within 32; it is
 memory the renderer takes at every start, cartridge pages no longer idle, and Mac.card's code); against the same build's figures at the default size free fast is
 0 to 32 bytes above what the sizes give. Every boot's layout line reads "chip RAM 8192 KB (exec: 8192 KB)". Free chip
@@ -366,13 +395,9 @@ $800000-$8FFFFF beside the block's view at $900000 (memmap.h, low placement; 7 M
 desktop's fast allocations that no longer fit there come out of the largest block: rom and release 1,295,696 bytes
 less, macfs 1,592,008, bench 312,648, aros 32,840 (ramfree compares it with its reference less at most the chip RAM
 added).
-The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take 94,520 bytes of fast RAM more
-(ramfree, rom image, 64 MB, 2026-12-19: 194,544 bytes below tests/ref/40.063/ram.txt against 100,024 before): struct rsig
-131,084 bytes against 40,660, and 4,096 for the lines' sprite signatures in struct rtab (cart/vecs.c MAXLN, 1024 lines,
-taken once at the start, so that a beam set later needs no allocation). tests/ref/40.063/ram.txt is as it was.
-The lines kept for CLXDAT (cartridge.md "Collisions on demand") take 20,768 bytes more (ramfree, rom image, 64 MB,
-2026-12-23: 62,026,688 against 62,047,456): 24,576 behind the copper's moves and 1,312 in struct rtab, 4,096 fewer in
-struct rsig.
+The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take fast RAM only once a beam has them: 1,088
+bytes and 135 a line, 43,208 for the 312 lines of the start, 72,100 for 526 lines, 139,328 for 1,024 (cart/vecs.c ln_set, ln_fit).
+The lines kept for CLXDAT (cartridge.md "Collisions on demand") take 24,576 bytes behind the copper's moves and 1,312 in struct rtab.
 DMA above 4 MB (test dmahigh, every run of the suite: -append chipram=8 on the -kernel bench): bench/dmahigh takes 64
 KB chip blocks until one starts at $400000 or above ($402608, after 64 blocks), blits there (a plain copy, a D-only
 fill, an A-shifted A-B-C blit) and reads every D word back as its model, the pointer cells at their end addresses

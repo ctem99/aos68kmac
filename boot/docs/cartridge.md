@@ -180,8 +180,13 @@ table", at address 0 as on a 68000.
   frame before the tick has ended this one finishes the frame's copper moves itself, and the tick then does not
   again (vecs.c ci_frame: before, both did, and a copper MOVE to INTREQ came twice a frame). frames_c stays a 50 Hz count of real time (crash
   records, the heartbeat, the overlay's rates). The renderer goes through a variable beam's lines (VARBEAMEN: those of its
-  long field) up to 1024 (cart/vecs.c rnd_nl, MAXLN; its per-line tables have room for them), else lines 0-311: PAL
-  and NTSC frames as before. Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
+  long field) up to 1024 (cart/vecs.c beam_nl, MAXLN), else lines 0-311: PAL
+  and NTSC frames as before. Its per-line tables (struct rsig) have room for 312 lines at the start. A beam with more sets
+  ln_due (beam_set), and ln_fit takes larger tables for exactly its lines from exec's fast RAM and gives the old ones back:
+  at the end of the trap of the program's own write in user mode, or, where graphics' vertical blank server wrote BEAMCON0, in the first
+  tick that interrupts a task or exec's idle loop with neither Forbid nor Disable in effect ("[vecs] per-line tables: n lines").
+  They stay that large until the next start. Until then, without memory, and in a program that has the machine for itself (VBR 0, its own
+  ExecBase), a frame with more lines than the tables have is drawn whole every time: the same picture, slower. Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
   vertical blank server, c/misc.asm _vbasm). A screen of the default monitor in front gets pal.monitor ($0020, 313
   lines): the Workbench on the chip set display, with or without Devs/Monitors/NTSC (its modes only become
   available: workbench/monitors/addmonitor.c; the Workbench's default mode is the default monitor's, intuition
@@ -249,6 +254,9 @@ table", at address 0 as on a 68000.
   showed freed memory as sprite 5); phase 5, lines 192 to 199.
 - Limit: the border above and below the window has one colour a frame, COLOR00 at line $20 (cart/vecs.c s_bg24). Lemmings' list sets
   COLOR00 to $003 there and to 0 further down: the 19 rows below its window show $003 where the chips give black.
+  With the frame CLUT it is an entry with that colour, kept for it when any is free (cart/vecs.c bord_px): Shadow of the Beast
+  III changes COLOR00 within its lines, and entry 0, COLOR00 of the first display line, gave the border its sky's colour where
+  the chips give black. With one palette for all lines on a CLUT screen it is entry 0.
 - What eight AGA games needed (2026-12-21; each in cart/vecs.c or cart/sprite.c
   at the comment that names the game):
   - A line's bitplane fetch loads the shifters on the grid of its fetch width (64 pixels with FMODE 3, from colour clock
@@ -257,6 +265,8 @@ table", at address 0 as on a 68000.
   - The display registers keep what the list wrote last until the CPU writes them, so a list that sets its display up
     below the picture has it at the top of the next frame (Slam Tilt's intro); not BPLCON3 nor BPLCON0's ERSY and LACE,
     and nothing from a list read with the copper's DMA off, which need not be one (Agony, Zool 2). Tests ham phase 7, whdload.
+    A DMACON move found in such a list counts as little (cart/vecs.c dma_start): Shadow of the Beast III loads over its list
+    with the DMA off, a word there switched it on, and BPLCON4 kept a value that no list had set.
     The values at the top of a register that the list moves before the first line with bitplanes are left out of the redraw
     signatures (vecs.c EARLY_BIT, TOPREG): counted, each new list was two full redraws (test speed, the full frame values). The
     registers themselves are kept all the same: not kept, Banshee's score panel had wrong colours.
@@ -316,9 +326,10 @@ table", at address 0 as on a 68000.
   jump), and the renderer keeps its signatures of those moves with them. At every read the M-bit collector's user
   MBU_COP looks at the pages of those runs (below 2 MB of chip RAM also their mirrors): a page written since drops
   every kept list that reads it; a list with the same key and no page written gives its moves and signatures again,
-  and its ci moves are carried out each frame as before. The second list has 67,328 bytes of its own in fast RAM
-  (MEMF_PUBLIC | MEMF_FAST, taken at the start beside the first list's block; the kept lists' records, 2 x 132 bytes,
-  behind the ci moves there); the one not used last is replaced ("[vecs] copper lists kept: 2" at the start). Without
+  and its ci moves are carried out each frame as before. The two share the buffer of 10,880 moves in fast RAM: the first
+  list's from its start, the second's from its half on; the ci moves of both and their records, 2 x 132 bytes, lie behind it. The
+  one not used last is replaced. A list with more than 5,440 moves is always the first and leaves no room for a second: of two
+  lists shown in turn, one of them that long, each is read every frame. Without
   fast RAM, without the collector or M bits, for a list that reads page 0 (written through an alias while it is
   write-protected) and while bit 2 of the diagnostic cell D_RND_BAND is set (A/B), every frame reads the list as
   before. The suite's test windows rewrites a list in place with COP1LC kept, and two lists in one page switched
@@ -371,19 +382,19 @@ table", at address 0 as on a 68000.
   at once a frame (mb_take, the renderer's user; below 2 MB of chip RAM also its mirrors, which have descriptors of their own);
   a plane's rows are looked up only where they reach another page. The pages a line layout shows are listed, so
   that a frame with the same layout reads only their descriptors and does no work per
-  line when none was written. The signatures (1024 lines x 8 planes: a programmed beam's lines, MAXLN), the page bitmaps and the line records of the frame reuse
-  for scrolling (below) are in exec memory (MEMF_PUBLIC, 135,180 bytes; taken at the start with the copper's buffer; the cartridge has no room for them),
+  line when none was written. The signatures (312 lines x 8 planes, more for a programmed beam: "The beam"), the page bitmaps and the line records of the frame reuse
+  for scrolling (below) are in exec memory (MEMF_PUBLIC, 43,208 bytes for 312 lines; taken at the start with the copper's buffer; the cartridge has no room for them),
   and so are the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, rnd_alloc)
-  and its tables (struct rtab, 25,084 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
-  holds, the line's sprite pixels, the ECS super-hires table, the lines' sprite signatures; MEMF_PUBLIC and cleared,
-  fast RAM first) with the frame CLUT behind them (3,104 bytes; 28,188 in all). Without fast RAM (Memory Options Chip
-  Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 37,372 bytes of chip
+  and its tables (struct rtab, 20,988 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
+  holds, the line's sprite pixels, the ECS super-hires table; MEMF_PUBLIC and cleared,
+  fast RAM first) with the frame CLUT behind them (3,104 bytes; 24,092 in all). Without fast RAM (Memory Options Chip
+  Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 33,276 bytes of chip
   RAM, and no frame CLUT. The
   cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
   "no memory for the renderer's tables") the renderer draws nothing. A new
   layout makes every signature unknown: a written page then draws its lines once. A full redraw takes no
   signatures and looks at no line's pages; it clears the M bits of the old layout's listed pages. The rolling band
-  (every 64th line each frame) is used instead when the start's M bit check failed, without that memory, or while
+  (every 64th line each frame) is used instead when the start's M bit check failed or while
   bit 0 of the diagnostic cell D_RND_BAND is set (HWProbe SPEED measures both); then the lines in the ranges the blits wrote (chip.c dr_lo/dr_hi, 32 of them) are drawn as well, and with bit 5 with M bits too (A/B); D_RND_MPAGES and D_RND_MLINES count the
   written pages found and the lines drawn for a changed signature. A CPU write into a bitplane shows at the next
   frame instead of within 64. At every start,
@@ -552,6 +563,11 @@ table", at address 0 as on a 68000.
   vectors. Tests traps, copdma.
 - The CIAs' ICR shows every flag, bit 7 and the interrupt line only one the mask enables (vecs.c icr_out): XTreme Racing
   ends its music by taking timer A out of CIA-B's mask while the timer runs on. Test traps.
+  A flag whose interrupt was taken raises PORTS or EXTER again only for code below that interrupt's level: Foundation's
+  Waste's level 2 handler clears PORTS first and reads the ICR after; a tick between the two left PORTS set, and the
+  interrupt came again when the program had put WHDLoad's own handler back.
+- A program that polls INTREQR for VERTB sees it once a frame although the tick takes the interrupt first (vecs.c vb_poll):
+  with VERTB enabled, or COPER alone, whose handler can start in the same tick and clear both (Foundation's Waste).
 - Vectors no 68040 takes on a Mac (16-23, 64-255) and the FPU's (48-63) are zero in a program's page 0 once WHDLoad has
   put its own handler into all of them (vbr.c vbr_res_clear), as they are when WHDLoad moves the VBR: Brian the Lion's
   loader keeps its table there.

@@ -685,6 +685,8 @@ static u16 frame_lines = 313;       /* lines of the frame the beam is in (LOF is
 static u8 beam_pal = 1;             /* the fixed PAL beam: frames_c is its frame count */
 static u8 beam_var;                 /* VARBEAMEN: a long field has a line more only when laced */
 static u16 beam_said;
+static u32 ln_n;                    /* lines the renderer's per-line tables have room for (0: none), */
+u8 ln_due;                          /* fewer than the beam has: ln_fit takes larger ones */
 static u32 vbl_n;                   /* frames of the beam (VERTB), for render_cur */
 /* Display Updates Automatic (render_div UPD_AUTO, autocfg.h): the mean render time (VIA T2 clocks, as rnd_clk) of
  * each AU_RENDERS renders decides the divisor in effect: above AU_UP every second frame is drawn, below AU_DOWN every
@@ -696,6 +698,15 @@ static u32 vbl_n;                   /* frames of the beam (VERTB), for render_cu
 #define AU_UP      7800
 #define AU_DOWN    3900
 static u32 au_clk, au_n;
+/* the lines of a frame the renderer goes through: a variable beam's long field (VARBEAMEN), MAXLN at most; else 312 (PAL
+ * and NTSC frames) */
+#define LN_PAL 312u
+#define MAXLN 1024u
+static __attribute__((noinline, optimize("Os"))) u32 beam_nl(void)
+{
+	u32 n = beam_var ? beam_lines + 1u : 0;
+	return n <= LN_PAL ? LN_PAL : n < MAXLN ? n : MAXLN;
+}
 __attribute__((noinline, optimize("Os"))) void beam_set(void)
 {
 	u16 bc = chip_ecs ? CR(0x1DC) : chip_ntsc ? 0x0000 : 0x0020;
@@ -714,6 +725,7 @@ __attribute__((noinline, optimize("Os"))) void beam_set(void)
 	beam_lq = lq; beam_hcc = (u16)hcc; beam_lines = (u16)lines;
 	beam_var = !!(bc & 0x80); beam_pal = (bc & 0xA0) == 0x20;
 	if (frame_lines < beam_lines || frame_lines > beam_lines + 1u) frame_lines = beam_lines;
+	ln_due = ln_n && ln_n < beam_nl();
 	if (beam_said < 16) {                       /* a program that switches the beam all the time: 16 lines */
 		beam_said++;
 		puts_("[vecs] beam: BEAMCON0 $"); hex(bc, 4); puts_(", "); dec_(lines); puts_(" lines of ");
@@ -930,16 +942,18 @@ static volatile u8 in_render, render_due, render_late;
 u8 beam_rd, beam_n;
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
-/* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
- * moved the beam on, pc: where it interrupted the Amiga's code. That code waits in STOP ($4E72 #imm, 4 bytes: exec's
+/* pc: where a tick interrupted the Amiga's code. That code waits in STOP ($4E72 #imm, 4 bytes: exec's
  * idle loop, $F81472 in 40.063 and 40.068 A1200, $F8147A in A4000) when the stacked pc follows one; read only within pc's own page, which held the
  * instruction before it. */
+static __attribute__((noinline, optimize("Os"))) int in_stop(u32 pc) { return (pc & 0xFFF) >= 4 && *(volatile u16 *)(pc - 4) == 0x4E72; }
+/* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
+ * moved the beam on, pc: where it interrupted the Amiga's code */
 static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 lines, u32 pc)
 {
 	if ((intreq & intena & 0x0020) && (intena & 0x4000)) ipl = 3;      /* VERTB not taken yet: not now */
 	else render_gap += lines;
 	return render_due && !in_render && ((ipl < 3 && (render_late || render_gap >= render_line
-	        || ((pc & 0xFFF) >= 4 && *(volatile u16 *)(pc - 4) == 0x4E72))) || ++render_wait > 80);
+	        || in_stop(pc))) || ++render_wait > 80);
 }
 
 /* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6, run at 5
@@ -1061,10 +1075,14 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
  * shows in ICR, bit 7 and the line (PORTS, EXTER) only with a flag that the mask enables. The masks are exact: every
  * write to a CIA page traps (cia_write). An interrupt for a masked flag is not harmless: XTreme Racing ends its music by
  * taking timer A out of CIA-B's mask, the timer runs on, and its level 6 handler, entered for TA, played the module
- * whose memory had gone to the race. */
-static inline __attribute__((always_inline)) void icr_out(void)
+ * whose memory had gone to the race.
+ * ipl: the level of the code interrupted. A flag whose interrupt was taken (deliv_a, deliv_b) raises INTREQ again only for
+ * code that the interrupt can stop: inside a handler that clears INTREQ first and reads ICR after, a tick between the
+ * two left PORTS set with no flag behind it, and the interrupt came once more some lines after the handler's end
+ * (Foundation's Waste had put another handler into the vector by then). On an Amiga it comes at the RTE if at all. */
+static inline __attribute__((always_inline)) void icr_out(int ipl)
 {
-	u16 q = (u16)((pend_a & mask_a ? 0x0008 : 0) | (pend_b & mask_b ? 0x2000 : 0));
+	u16 q = (u16)((pend_a & mask_a && !(deliv_a && ipl >= 2) ? 0x0008 : 0) | (pend_b & mask_b && !(deliv_b && ipl >= 5) ? 0x2000 : 0));
 	CIAA(0xD) = lastw_a = (u8)(pend_a | (pend_a & mask_a ? 0x80 : 0));
 	CIAB(0xD) = lastw_b = (u8)(pend_b | (pend_b & mask_b ? 0x80 : 0));
 	if (q) intreq |= q;
@@ -1079,7 +1097,7 @@ static inline __attribute__((always_inline)) void icr_out(void)
  * tick drops them, so a second read does not find them again (8520: ICR is cleared on a read). */
 static u16 live_t2;
 static u32 live_d, live_l, live_frac;
-void cia_live(void)
+__attribute__((optimize("Os"))) void cia_live(void)
 {
 	u16 now = t2_now();
 	u32 d = (u16)((live_d ? live_t2 : t2_last) - now), l;
@@ -1090,7 +1108,7 @@ void cia_live(void)
 	if (icr_taken_a) { pend_a &= (u8)~icr_taken_a; icr_taken_a = 0; deliv_a = 0; }
 	if (icr_taken_b) { pend_b &= (u8)~icr_taken_b; icr_taken_b = 0; deliv_b = 0; }
 	cia_count(d, l);
-	icr_out();
+	icr_out(6);
 }
 /* timer.device's ReadEClock and GetSysTime (cart.S clk_al), at any IPL: at least one count past the last. Each reads CIA-A's timer B
  * three times ([V40] kickstart/timer/micro.asm ReadEClockTime), so on an Amiga no two calls find the same count; a program divides
@@ -1120,18 +1138,20 @@ COLD void clk_hook(void)
 	puts_("[vecs] timer.device clock led\n");
 }
 
-/* INTREQR read (chip.c acc_take; frame: the access fault's) by code that VERTB's interrupt can interrupt, IPL 0-3. A program that polls it for VERTB while the
+/* INTREQR read (chip.c acc_take; frame: the access fault's) by code that VERTB's interrupt can interrupt, IPL 0-2. A program that polls it for VERTB while the
  * interrupt is enabled (Alien Breed 3D under AmigaOS) finds the bit on an Amiga when a read falls between the vertical
  * blank and the interrupt's start; here the interrupt starts in the tick that sets the bit, so the bit was never seen.
- * One that also read it in the frame before gets it once in the new frame. */
+ * One that also read it in the frame before gets it once in the new frame. The same with COPER enabled alone: a list that
+ * raises it at the frame's top has its handler start in that tick too, and Foundation's Waste's clears both bits. That
+ * handler reads INTREQR itself, at IPL 3: no poll, it would take the bit from the loop it interrupted. */
 __attribute__((optimize("Os"))) void vb_poll(u32 frame)
 {
 	static u32 last;
 	u32 n = vbl_n;
-	if (*(volatile u16 *)frame & 0x0400) return;
+	if ((*(volatile u16 *)frame & 0x0700) >= 0x0300) return;
 	beam_live();                                     /* first: a copper move to INTREQ up to now writes the cell */
 	ir_show();
-	if (n == last + 1 && (intena & 0x4020) == 0x4020) CW(0x01E) |= 0x0020;
+	if (n == last + 1 && (intena & 0x4000) && (intena & 0x0030)) CW(0x01E) |= 0x0020;
 	last = n;
 }
 
@@ -1199,6 +1219,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			__asm__ volatile("movec %0, %%vbr" :: "d"((u32)vbr_tab));
 		}
 	}
+	if (ln_due) ln_fit(fv >> 16, pc);
 	l5_tick = 0;
 	if (asc_dead && !l5_said) { l5_said = 1; puts_("[vecs] sound chip interrupt storm (level 5): FIFO mode off, audio.device silent\n"); }
 	if (!fv_seen) {
@@ -1384,7 +1405,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	 * cell lacked the SP flag the same tick raised the interrupt for, so cia.resource's read in
 	 * that interrupt found no SP and the delivery timeout below could drop the key. */
 	if (ak_acc && ak->tick()) intreq |= 0x0008;      /* chip set CD32: Akiko on INT2 (cd32/akiko.c) */
-	icr_out();
+	icr_out(ipl);
 	if (!(intena & 0x4000) || in_render) return -1;     /* nested in a redraw (IPL 3): after it */
 	{
 		static int last_bit = -1;
@@ -1836,6 +1857,8 @@ static COLD void kernel_layout(void)
 	mmu_boot(MM_BOOT_TAB);
 }
 
+/* the full tables, for chip.c: memmap.h's mm_build is in the cartridge once */
+COLD int mm_full(struct mm_tab *t, const struct mm_rec *r, u32 *mapped, u32 ram) { return mm_build(t, r, 1, mapped, ram); }
 /* The boot tables of layout r built and switched to: first in the full tables' area, which nothing uses before
  * resident init, then in their own: the tables in use are never written. 1: no room (the tables in use stay). */
 static COLD int boot_tables(struct mm_rec *r)
@@ -2842,12 +2865,15 @@ static __attribute__((noinline, optimize("Os"))) u16 *xm_at(u32 v)
 	return &x->ht[h];
 }
 
-/* a black entry of the CLUT for a blanked border: the one shown last while it is black, 0 when there is none */
-static __attribute__((noinline, optimize("Os"))) u32 black_px(const u32 *c, u32 k)
+/* an entry of the CLUT c with the border's colour v (black for a blanked one): the one shown last while it has it, 0 when there
+ * is none. In the frame CLUT entry 0, COLOR00 of the first display line with the moves in it, need not be the border's:
+ * Shadow of the Beast III sets a sky colour inside each line and black behind the window. With one palette for all lines entry 0
+ * is it: Dungeons of Avalon II's COLOR00 is black at line $20 and brown from the window's top to its end. */
+static __attribute__((noinline, optimize("Os"))) u32 bord_px(const u32 *c, u32 k, u32 v)
 {
 	u32 n = 1u << fbdepth;
-	if (k < n && !c[k]) return k;
-	for (k = n; k--; ) if (!c[k]) return k;
+	if (k < n && c[k] == v) return k;
+	for (k = 0; k < n; k++) if (c[k] == v) return k;
 	return 0;
 }
 static void put_px(u32 row, u32 x, u32 v)
@@ -2862,8 +2888,6 @@ static void put_px(u32 row, u32 x, u32 v)
 	}
 }
 #define MAXROWS 1024
-#define MAXLN 1024                              /* lines of a frame the renderer goes through (rnd_nl): a programmed beam's (VARBEAMEN,
-                                                 * frame_lines up to 2048) up to this; 312 for the fixed PAL and NTSC beams */
 #define MAXW 2048                               /* pixels in one fetched line (super-hires overscan is < 1500) */
 #define MAXSP 1024                              /* visible sprite pixels in one line (8 sprites x 64 x 2 hires pixels) */
 #define EV_OWN 12288                            /* the moves' fallback without fast RAM (rnd_alloc): 458 moves (CI_OWN at the end); one 256-colour
@@ -2881,7 +2905,6 @@ struct rtab {
 	u16 spx[MAXSP];                         /* vecs_render: the line's sprite pixels' positions (spc: colours) */
 	u16 sv[MAXW + 64];                      /* sprite.c spr_sv */
 	u32 ent[SPR_ENT];                       /* sprite.c spr_ent */
-	u32 lsig[MAXLN];                        /* vecs_render: sprite content signature per line (sprite.c spr_sig) */
 	u16 mq[4 * 256];                        /* paula.c: the manual-mode word queues (paula_mem) */
 };
 static struct rtab *rtab;
@@ -2965,12 +2988,16 @@ static u32 ev_max, cop_c2;            /* none (0) before rnd_alloc */
  * renderer's signatures of them (vecs_render: sig and esig, scr_sig's part; sok); the ci moves stay and are carried
  * out each frame as before (ci_apply reads their words when the beam reaches them). Two lists are kept, for programs
  * that switch between two every frame (graphics.library's interlaced views: COP2LC on the long and the short field's
- * list), each with its own 64 KB of moves (rnd_alloc); the one not used last is replaced. Without fast RAM, without
+ * list); the one not used last is replaced. They share the room of EV_BIG moves: the first list's from its start, the
+ * second's from its half on (EV_HALF). A list with more moves than that is always the first: read as the second one it is
+ * read again as the first (copper_run), and the second is dropped (cl_kept) and not used while such a list is the
+ * last one read (cl_pick). Without fast RAM, without
  * the collector, without M bits (chip.c mbit_self) or with bit 2 of the diagnostic cell D_RND_BAND set, every
  * frame reads the list as before; so does a list that reads page 0, whose writes go through an alias while it is
  * write-protected (chip.c low_open, vbr.c vbr_guard_low), which leaves its own M bit clear. */
 #define CL_K 7                                  /* words of the key */
 #define CL_RN 8                                 /* runs of the list kept (more: the list is not kept) */
+#define EV_HALF (EV_BIG / 2u)
 struct cslot {
 	struct cev *ev;                             /* the moves (ev_buf while this list is the one used) */
 	struct cim *ci;                             /* the ci moves (ci) */
@@ -2980,8 +3007,8 @@ struct cslot {
 	u32 sig, esig, ssg;                         /* vecs_render's signatures of the moves (sok bit 0), scr_sig's part (bit 1) */
 	u8 ok, sok, pad[2];                         /* ok: the moves are those of the list in memory */
 };
-static struct cslot *cl_s;                      /* exec memory (rnd_alloc); none: no reuse */
-static int cl_n, cl_cur;                        /* lists kept (0-2), the one in ev_buf and ci */
+static struct cslot *cl_s;                      /* the two lists kept, in exec memory (rnd_alloc); none: no reuse */
+static int cl_cur;                              /* the one in ev_buf and ci */
 extern u32 rnd_band;
 /* the renderer's line of 24-bit pixels (vecs_render, MAXW + 16 longs) and its line's sprite pixel colours (spc, MAXSP
  * bytes): behind the moves in the fast RAM of rnd_alloc, else at the end of the EV_OWN bytes behind rtab (fewer moves
@@ -3014,7 +3041,7 @@ static COLD void rnd_alloc(void)
 		puts_("[blitcheck] cross-check build: "); dec_(bc_size); puts_(" bytes for the copies at $"); hex(bc_buf, 8); puts_("\n");
 	}
 #endif
-	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP + CI_BIG * sizeof(struct cim) + 2 * sizeof(struct cslot) + SPR_CQ, 0x0005);
+	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP + 2 * CI_BIG * sizeof(struct cim) + 2 * sizeof(struct cslot) + SPR_CQ, 0x0005);
 	if (m) { ci = (struct cim *)(m + EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP); ci_max = CI_BIG; }
 	t = exec_alloc(n + (m ? sizeof(struct xmt) : EV_OWN), 0x10001);
 	if (!t) {
@@ -3028,13 +3055,11 @@ static COLD void rnd_alloc(void)
 	spr_cq = (u8 *)(rtab->ent + SPR_ENT - SPR_CQ0); spr_cqm = SPR_CQ0 * 4;
 	if (m) {
 		ev_buf = (struct cev *)m; ev_max = EV_BIG; m += EV_BIG * sizeof(struct cev); xm = (struct xmt *)(t + n);
-		/* the kept copper lists (Copper list reuse) behind the ci moves; the second one's moves and ci moves apart */
-		cl_s = (struct cslot *)(ci + CI_BIG);
+		/* the kept copper lists (Copper list reuse) behind the ci moves of both */
+		cl_s = (struct cslot *)(ci + 2 * CI_BIG);
 		spr_cq = (u8 *)(cl_s + 2); spr_cqm = SPR_CQ;     /* the lines kept for CLXDAT (sprite.c) */
-		cl_s[0].ev = ev_buf; cl_s[0].ci = ci; cl_s[0].ok = cl_s[1].ok = 0; cl_s[0].nr = cl_s[1].nr = 0; cl_n = 1;
-		t = exec_alloc(EV_BIG * sizeof(struct cev) + CI_BIG * sizeof(struct cim), 0x0005);
-		if (t) { cl_s[1].ev = (struct cev *)t; cl_s[1].ci = (struct cim *)(t + EV_BIG * sizeof(struct cev)); cl_n = 2; }
-		puts_("[vecs] copper lists kept: "); dec_((u32)cl_n); puts_("\n");
+		cl_s[0].ev = ev_buf; cl_s[0].ci = ci; cl_s[0].ok = cl_s[1].ok = 0; cl_s[0].nr = cl_s[1].nr = 0; cl_s[0].n = 0;
+		cl_s[1].ev = ev_buf + EV_HALF; cl_s[1].ci = ci + CI_BIG;
 	}
 	else {
 		u32 e = EV_OWN - RGBL_N * 4 - MAXSP - CI_OWN * sizeof(struct cim);
@@ -3079,12 +3104,14 @@ static __attribute__((noinline, optimize("Os"))) u16 ddf_start(u16 ds, u16 de, u
  * at colour clock c shows from lores pixel 2 c of Denise's counter, the one that DIWSTRT and SPRxPOS count in; a WAIT for HP h
  * takes two free cycles before the next instruction is read, the second from h - 2 on. */
 static __attribute__((noinline, optimize("Os"))) u32 dma_set(u32 d, u32 v) { return (v & 0x8000 ? d | v : d & ~v) & 0x7FFF; }
-/* DMACON as the frame begins: as the list's own moves left it in the frame before */
+/* DMACON as the frame begins: as the list's own moves left it in the frame before; with the copper's DMA off now or when the
+ * list was read (ci_off) it made none. Shadow of the Beast III loads over its list so: a word there read as a move to DMACON
+ * had the copper's DMA on, and the registers that garbage set were kept (BPLCON4: wrong sprite colours from then on). */
 static __attribute__((noinline, optimize("Os"))) u32 dma_start(void)
 {
 	u32 d = dmacon;
 	int i;
-	for (i = 0; i < ci_n; i++) if (ci[i].reg == 0x096) d = dma_set(d, *(volatile u16 *)ci[i].at);
+	if (!ci_off && (d & 0x0280) == 0x0280) for (i = 0; i < ci_n; i++) if (ci[i].reg == 0x096) d = dma_set(d, *(volatile u16 *)ci[i].at);
 	return d;
 }
 struct cop_ln { u32 ns, lim, plm; int a, ds, nb, blk, f; };
@@ -3148,7 +3175,7 @@ static __attribute__((noinline, optimize("Os"))) int cl_look(u32 lo, u32 hi)
 	for (a = lo, b = hi; a < top; a += cs, b += cs) n += mb_take(MBU_COP, a, b, 0);
 	if (!n) return 0;
 	lo &= ~0xFFFu; hi = (hi + 0xFFFu) & ~0xFFFu;
-	for (i = 0; i < cl_n; i++)
+	for (i = 0; i < 2; i++)
 		for (j = 0; j < cl_s[i].nr && j < CL_RN; j++) if (cl_s[i].lo[j] < hi && cl_s[i].hi[j] > lo) cl_s[i].ok = 0;
 	return 1;
 }
@@ -3164,20 +3191,26 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 	int i, j;
 	u16 sr;
 	cl_hit = 0;
-	if (!cl_n) return 0;
-	if (!mb_set || mbit_self != 1 || (rnd_band & 4)) { cl_s[cl_cur].ok = cl_s[cl_cur].sok = 0; return 0; }
+	if (!cl_s) return 0;
+	if (!mb_set || mbit_self != 1 || (rnd_band & 4)) {           /* the whole room for this list */
+		cl_s[0].ok = cl_s[1].ok = cl_s[0].sok = 0; ev_buf = cl_s[0].ev; cl_cur = 0; ev_max = EV_BIG;
+		return 0;
+	}
 	k[0] = lc; k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
 	k[5] = (u32)(dm & 0x0300) | (CR(0x02E) & 2) | (u32)chip_set << 16; k[6] = (u32)frame_lines << 16 | beam_hcc;
-	for (i = 0; i < cl_n; i++)
+	for (i = 0; i < 2; i++)
 		for (j = 0; cl_s[i].ok && j < (int)cl_s[i].nr; j++) cl_look(cl_s[i].lo[j], cl_s[i].hi[j]);
-	for (i = 0; i < cl_n && !s; i++) {
+	for (i = 0; i < 2 && !s; i++) {
 		for (j = 0; j < CL_K && cl_s[i].key[j] == k[j]; j++) ;
 		if (j == CL_K) s = &cl_s[i];
 	}
-	if (!s) { s = &cl_s[cl_n - 1 - cl_cur]; s->ok = 0; }
-	if (!s->ok) { s->nr = 0; s->sok = 0; }
+	if (!s) { s = &cl_s[1 - cl_cur]; s->ok = 0; }
+	if (!s->ok) {
+		if (cl_s[0].n >= EV_HALF) { s = cl_s; s->ok = 0; }     /* the last one read took the second's room */
+		s->nr = 0; s->sok = 0;
+	}
 	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");   /* the tick's ci_apply */
-	ev_buf = s->ev; ci = s->ci; cl_cur = (int)(s - cl_s);
+	ev_buf = s->ev; ci = s->ci; cl_cur = s != cl_s; ev_max = cl_cur ? EV_HALF : EV_BIG;
 	if ((cl_hit = s->ok)) {
 		if (ci_lc != k[0]) ci_done = 0;
 		ci_lc = k[0]; ci_n = (int)s->cin; cop_c2 = s->c2;
@@ -3199,6 +3232,7 @@ static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u
 	s->n = n; s->cin = (u32)ci_n; s->c2 = cop_c2;
 	for (j = 0; ok && j < s->nr; j++) if (cl_look(s->lo[j], s->hi[j])) ok = 0;
 	s->ok = (u8)(ok ? 1 + cop_halt : 0);
+	if (s == cl_s && n >= EV_HALF) cl_s[1].ok = 0;                /* its moves lie over the second list's */
 }
 
 /* The first place of the beam from line, colour clock h on (line << 16 | h; line fl: none) that meets the comparison of a
@@ -3311,6 +3345,7 @@ static u32 copper_run(void)
 		}
 	}
 #undef COP_L
+	if (n >= ev_max && cl_cur) { cl_s[0].n = n; return copper_run(); }     /* too long for the second: read as the first (cl_pick) */
 	for (n1 = 0; n1 < 2; n1++) if (c1m[n1].at && ci_max) {
 		if (ci_n == ci_max) ci_n = ci_max - 2 + n1;
 		ci[ci_n] = c1m[n1]; ci_n++;
@@ -3696,8 +3731,8 @@ static const u8 *dpf_map(u16 c2, u16 c3)
  * holds 102 lines, one CPU-drawn byte redraws one. A line drawn for another reason, or in a full
  * frame, takes no signature: its signatures are marked unknown (rsig ok) when its page was
  * written, and the next write into it draws the line once. A new line layout (sig, the field:
- * map_key) makes every signature unknown. Without M bits (the start's self-check failed: chip.c
- * mbit_self not 1), without exec memory for struct rsig, or with the diagnostic cell D_RND_BAND
+ * map_key) makes every signature unknown. Without room for the frame's lines in struct rsig every line is drawn
+ * each frame. Without M bits (the start's self-check failed: chip.c mbit_self not 1), or with the diagnostic cell D_RND_BAND
  * set (A/B on the Quadra): the lines in the ranges the blits wrote (dr_lo/dr_hi from chip.c: 32, further ones
  * joined into the last, which then spans much that no blit wrote) and a rolling band of every 64th line instead (CPU writes to bitplanes
  * show within 64 frames), not a whole-screen redraw once a second, which stalled everything for
@@ -3728,34 +3763,76 @@ struct lrec {
 #define SA_DRAW  2                              /* drawn, */
 #define SA_STRIP 3                              /* moved sideways by sh shown pixels, the exposed strip drawn; */
 #define SA_WR    0x10                           /* rows written in the first round */
-/* in exec memory (sig_alloc; the cartridge has no room for it): none, the rolling band and no reuse */
+/* in exec memory (ln_set; the cartridge has no room for it): none, every line drawn each frame. Behind it the tables
+ * with an entry a line, for ln_n lines: LN_PAL from the start (sig_alloc), more from the first beam that has more
+ * (ln_fit) to the next start */
 struct rsig {
-	u32 sig[MAXLN][8];                          /* row signature per line and plane (32 KB) */
+	/* the pointers to them, in the order of ln_set's sizes */
+	u32 (*sig)[8];                              /* row signature per line and plane */
+	u32 (*tsig)[8];                             /* the signatures before the moves */
+	struct lrec *lr[2];                         /* lr[lr_cur]: this frame's lines (recorded when its display changed), the other the last recorded */
+	u32 *ls, *osp;                              /* what the sprites show on it (spr_sig); the same before the moves */
+	s16 *usrc, *ush;                            /* per field row (scr_move): the field row it takes its rows from, their shift */
+	s16 *sh;                                    /* a line moved sideways: its shift in shown pixels */
+	u8 *uact;                                   /* per field row: SA_* | SA_WR */
+	u8 *ok;                                     /* the line's signatures are those of its bytes */
+	u8 *act;                                    /* per line: SA_* (0: nothing to do) */
+	u8 *tok;
 	u32 chk[PG_BITS / 32], mod[PG_BITS / 32];   /* this frame: pages looked at, found written */
 	u16 pl[PL_MAX];                             /* the pages the line layout map_key shows (chip RAM page numbers) */
 	u32 pl_n, pl_ok, rec;                       /* listed; the list is whole for map_key; listing this frame */
-	u8 ok[MAXLN];                               /* the line's signatures are those of its bytes */
-	struct lrec lr[2][MAXLN];                   /* lr[lr_cur]: this frame's lines (recorded when its display changed), the other the last recorded */
-	u32 osp[MAXLN];                             /* the sprite signatures before the moves (rtab lsig) */
-	s16 sh[MAXLN];                              /* a line moved sideways: its shift in shown pixels */
-	u8 act[MAXLN];                              /* per line: SA_* (0: nothing to do) */
-	s16 usrc[2 * MAXLN], ush[2 * MAXLN];        /* per field row (scr_move): the field row it takes its rows from, their shift */
-	u8 uact[2 * MAXLN];                         /* per field row: SA_* | SA_WR */
-	u32 tsig[MAXLN][8];                         /* the signatures before the moves */
-	u8 tok[MAXLN];
 };
-static struct rsig *rsg;
+#define LN_T 13
+static const u8 ln_k[LN_T] = { 32, 32, sizeof(struct lrec), sizeof(struct lrec), 4, 4, 4, 4, 2, 2, 1, 1, 1 };   /* bytes a line */
+#define LN_SZ (32u + 32 + 2 * sizeof(struct lrec) + 4 + 4 + 4 + 4 + 2 + 2 + 1 + 1 + 1)     /* their sum */
+#define LN_MEM(n) ((sizeof(struct rsig) + (n) * LN_SZ + 3) & ~3u)
+static struct rsig *rsm, *rsg;                  /* the memory; rsm while it has room for the frame's lines, else 0 */
 static u32 rnd_bk;                              /* the beam for the display setup's signature: the row and pixel mapping go by it */
-static u32 rnd_nl = 312;                        /* the lines vecs_render goes through this frame (MAXLN; its per-line tables) */
+static u32 rnd_nl = LN_PAL;                     /* the lines vecs_render goes through this frame (beam_nl) */
 static u32 map_key;
 static u32 exec_alloc(u32 size, u32 req);
+static u32 ln_x;                                /* ExecBase at the start */
+/* the memory m for n lines (0: none) made the renderer's per-line tables, all unknown */
+static __attribute__((noinline, optimize("Os"))) void ln_set(u32 m, u32 n)
+{
+	u32 i;
+	rsm = (struct rsig *)m; ln_n = 0; ln_due = 0;
+	if (!m) return;
+	for (i = 0; i < LN_MEM(n); i += 4) *(u32 *)(m + i) = 0;
+	ln_n = n; m += sizeof(struct rsig);
+	for (i = 0; i < LN_T; i++) { ((u32 *)rsm)[i] = m; m += n * ln_k[i]; }
+	last_sig = map_key = 0;                       /* the next frame is drawn whole */
+}
+/* A beam with more lines than the tables have room for (ln_due, beam_set): larger ones from exec's fast RAM, the ones
+ * before given back. Nothing may be at work on exec's memory lists: it is called with pc 0 from the write trap of a
+ * program in user mode (chip.c loop_probe, trace_c: the program that sets the beam is at that write, whatever it has forbidden),
+ * and from a tick (pc: where it interrupted, sr: the SR there) that interrupted a task or exec's idle loop with neither
+ * Forbid nor Disable in effect (graphics' vertical blank server sets the beam of some monitors, in supervisor mode). Allocate and
+ * Deallocate (LVO -186, -192: a0 the MemHeader, a1 the block, d0 its size), not AllocMem, whose Permit could switch tasks
+ * here. Not while a program has the machine (on0, another ExecBase), and none without memory: the frame's lines are then
+ * drawn each time (vecs_render: rsg 0). */
+__attribute__((noinline, optimize("Os"))) void ln_fit(u32 sr, u32 pc)
+{
+	u32 x = *(volatile u32 *)4, n = beam_nl(), sz = LN_MEM(n), old = (u32)rsm, t = 0, h, r[6];
+	if (on0 || x != ln_x || (sr & 0x700) || ((sr & 0x2000) && (!pc || !in_stop(pc)))
+	    || (pc && *(volatile u16 *)(x + 0x126) != 0xFFFF)) return;              /* IDNestCnt, TDNestCnt */
+	for (h = *(u32 *)(x + 322); *(u32 *)h && !t; h = *(u32 *)h)                   /* MemList: mh_Attributes +14 */
+		if (*(u16 *)(h + 14) & 4) { r[0] = sz; r[2] = h; t = lvo_call(x, -186, r); }
+	if (!t) return;
+	for (h = *(u32 *)(x + 322); *(u32 *)h; h = *(u32 *)h)                         /* mh_Lower +20, mh_Upper +24 */
+		if (old >= *(u32 *)(h + 20) && old < *(u32 *)(h + 24)) { r[0] = LN_MEM(ln_n); r[2] = h; r[3] = old; lvo_call(x, -192, r); }
+	own_del(old); own_add(t, sz);
+	ln_set(t, n);
+	puts_("[vecs] per-line tables: "); dec_(n); puts_(" lines\n");
+}
 static COLD void sig_alloc(void)
 {
 #ifdef RNDCHECK
 	rnd_copy = (u8 *)exec_alloc(fbw * fbdepth / 8 * fbh + 1024, 0x0001);
 #endif
-	rsg = (struct rsig *)exec_alloc(sizeof(struct rsig), 0x0001);      /* MEMF_PUBLIC: fast RAM first */
-	if (!rsg) puts_("[vecs] no memory for the row signatures: rolling band\n");
+	ln_x = *(volatile u32 *)4;
+	ln_set(exec_alloc(LN_MEM(LN_PAL), 0x0001), LN_PAL);      /* MEMF_PUBLIC: fast RAM first */
+	if (!rsm) puts_("[vecs] no memory for the row signatures: every line drawn\n");
 }
 /* The M-bit collector's regions (chip.c mb_take): a byte per page, a bit per user, in
  * exec memory (MEMF_PUBLIC | MEMF_CLEAR; the cartridge has no room for it): chip RAM with its mirrors below 2 MB (512
@@ -4189,7 +4266,7 @@ static __attribute__((noinline, optimize("Os"))) u32 scr_move(struct rsig *g, in
 {
 	const struct lrec *ln = g->lr[nw], *lo = g->lr[nw ^ 1], *n;
 	int nh = m[4], nu = (int)rnd_nl * nh, u, uu, y, yy, k, h, a, b, c, rr, q0, q1, sx, kept = 0, bpp = fbdepth == 8 ? 1 : fbdepth == 16 ? 2 : (fbdepth == 32 || fbdepth == 24) ? 4 : 0;
-	u32 rows = 0, da, sa, *const ls = rtab->lsig;
+	u32 rows = 0, da, sa, *const ls = g->ls;
 	s32 q, t, an, au;
 	for (u = 0; u < nu; u++) {
 		u8 act = 0;
@@ -4301,13 +4378,26 @@ static __attribute__((noinline, optimize("Os"))) void xm_used(u16 c0, u16 c2, u1
  * indexes, then the colours the moves from xm_k0 up to the last shown line (BPLCON2 and BPLCON3 there: xm_c2, xm_c3;
  * replayed in f, fpal) give a shown index, each in a free entry: an index no line shows, then one whose colour an
  * index before it has (that index then shows through the other: m0). EHB frames (xm_ehb): index n + 32 shows half of
- * n's colour, so a move to 32-63 shows nowhere. 0 when the colours do not fit. */
-static __attribute__((noinline, optimize("Os"))) int xm_build(u32 nev)
+ * n's colour, so a move to 32-63 shows nowhere. 0 when the colours do not fit. Last the border's colour bg, when an entry
+ * is left for it (bord_px). */
+static __attribute__((noinline, optimize("Os"))) int xm_new(u32 *nf, u32 v)     /* an entry for v; nf[0], nf[1]: the free ones */
+{
+	struct xmt *x = xm;
+	u16 *h = xm_at(v);
+	u32 s;
+	if (*h) return 1;
+	if (nf[0]) s = x->fl[--nf[0]];
+	else if (nf[1]) { s = x->fl[256 - nf[1]--]; x->m0[s] = (u8)(*xm_at(rtab->refpal[s]) - 1); }
+	else return 0;
+	x->clut[s] = v; *h = (u16)(s + 1);
+	return 1;
+}
+static __attribute__((noinline, optimize("Os"))) int xm_build(u32 nev, u32 bg)
 {
 	struct xmt *x = xm;
 	const struct cev *ev = ev_buf;
 	const u32 *p = rtab->refpal;
-	u32 *f = rtab->fpal, n, nf = 0, nd = 0, k = xm_k0;
+	u32 *f = rtab->fpal, n, nf[2] = { 0, 0 }, k = xm_k0;
 	u16 c2 = xm_c2, c3 = xm_c3;
 	int last = s_lastp, ehb = xm_ehb;
 	u16 *h;
@@ -4315,8 +4405,8 @@ static __attribute__((noinline, optimize("Os"))) int xm_build(u32 nev)
 	/* free entries: from the front of fl the indexes not shown, from its back those of a colour shown before */
 	for (n = 0; n < 256; n++) {
 		x->clut[n] = f[n] = p[n]; x->m0[n] = (u8)n;
-		if (!(xum[n >> 3] >> (n & 7) & 1)) x->fl[nf++] = (u8)n;
-		else if (*(h = xm_at(p[n]))) x->fl[255 - nd++] = (u8)n;
+		if (!(xum[n >> 3] >> (n & 7) & 1)) x->fl[nf[0]++] = (u8)n;
+		else if (*(h = xm_at(p[n]))) x->fl[255 - nf[1]++] = (u8)n;
 		else *h = (u16)(n + 1);
 	}
 	for (; k < nev && (int)ev[k].line <= last; k++) {
@@ -4327,17 +4417,12 @@ static __attribute__((noinline, optimize("Os"))) int xm_build(u32 nev)
 			n = ((r - 0x180) >> 1) + ((u32)(c3 >> 13) & 7) * 32;
 			if (ehb && n - 32 < 32) continue;
 			for (v = f[n];; n += 32, v = half24(v)) {
-				if (xum[n >> 3] >> (n & 7) & 1 && !*(h = xm_at(v))) {
-					u32 s;
-					if (nf) s = x->fl[--nf];
-					else if (nd) { s = x->fl[256 - nd--]; x->m0[s] = (u8)(*xm_at(p[s]) - 1); }
-					else return 0;
-					x->clut[s] = v; *h = (u16)(s + 1);
-				}
+				if (xum[n >> 3] >> (n & 7) & 1 && !xm_new(nf, v)) return 0;
 				if (!ehb || n >= 32) break;
 			}
 		}
 	}
+	xm_new(nf, bg);
 	for (n = 0, xm_nd0 = 0; n < 256; n++) xm_nd0 += x->m0[n] != n;
 	return 1;
 }
@@ -4661,9 +4746,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 #endif
 	if (!rtab) { rec_ok = 0; return; }                /* no tables: nothing drawn (rnd_alloc) */
 	struct rtab *const T = rtab;
-	/* the lines gone through: a variable beam's long field (VARBEAMEN), MAXLN at most; else 312 (PAL and NTSC frames as
-	 * before) */
-	y = beam_var ? (u32)beam_lines + 1u : 312u; rnd_nl = y <= 312 ? 312 : y < MAXLN ? y : MAXLN;
+	rnd_nl = beam_nl(); rsg = ln_n >= rnd_nl ? rsm : 0;
 	rnd_bk = beam_var ? (u32)beam_hcc << 16 | beam_lines : 312;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 	nev = copper_run();
@@ -4681,7 +4764,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
 	/* signatures: sig = the display setup, esig = the colour moves (with pal_gen: the palette), ssig = sig without the
 	 * values of the plane pointers and BPLCON1 (Scrolling) */
-	struct cslot *const cc = cl_n ? &cl_s[cl_cur] : 0;            /* the kept list's signatures (Copper list reuse) */
+	struct cslot *const cc = cl_s ? &cl_s[cl_cur] : 0;            /* the kept list's signatures (Copper list reuse) */
 	if (cc && (cc->sok & 1)) { sig = cc->sig; esig = cc->esig; }
 	else {
 		sig = sig_add(sig, nev);
@@ -4786,7 +4869,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (colev) for (i = 0; i < 256; i++) if (aga_pal[i] != T->fpal[i]) { aga_pal[i] = T->fpal[i]; pal_gen++; }
 		/* a palette that changes down the frame: the frame CLUT when its colours fit (fpal free from here) */
 		xm_ehb = ehb0;
-		s_xm = clut_own && xm && s_multi && !s_ham && !ehbm && xm_build(nev);
+		s_xm = clut_own && xm && s_multi && !s_ham && !ehbm && xm_build(nev, s_bg24);
 		clut_chk = 1;
 	}
 	firstp = s_firstp; lastp = s_lastp;
@@ -4802,7 +4885,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		clut_chk = 0;
 	}
 	clut_direct = direct;
-	bgpx = direct ? s_bb ? black_px(direct == 2 ? xm->clut : T->refpal, lastbg) : 0 : pix24(s_bg24);
+	bgpx = direct == 1 && !s_bb ? 0 : direct ? bord_px(direct == 2 ? xm->clut : T->refpal, lastbg, s_bg24) : pix24(s_bg24);
 	full = sig != last_sig || direct != last_direct || (direct != 1 && dsig != last_dsig);
 	/* only the plane pointers or BPLCON1 changed: the rows are reused (Scrolling, scr_move) */
 	sc = full && last_sig && ssig == last_ssig && direct == last_direct && (direct || dsig == last_dsig) && !s_multi && rec_ok;
@@ -5142,8 +5225,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		LLAP(RP_LDIRTY);
 		if (cl && (c2p_fresh || flip)) draw = 1;                   /* a newer copy than the one drawn */
 		lsig = sm ? spr_sig(sm) : 0;                     /* what the sprites show on this line */
-		sp = lsig != T->lsig[y];
-		if (sp) T->lsig[y] = lsig;
+		sp = !rsg || lsig != rsg->ls[y];                 /* no tables for the beam's lines: each one drawn */
+		if (sp && rsg) rsg->ls[y] = lsig;
 		LLAP(RP_LSSIG);
 		band = !mb && !draw && !sp && (y & 63) == roll;  /* the rolling band alone */
 		sp = sp && !draw;                                /* the sprites alone */
