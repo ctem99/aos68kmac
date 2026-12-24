@@ -65,9 +65,6 @@ ARCHIVES = (('AMITCP_LHA', 'AmiTCP-bin-30b2.lha'), ('CAMD_LHA', 'camd40.lha'), (
 ARCHIVES_AT = os.path.dirname(hostpaths.AMINET)
 SCAN = os.path.join(HERE, 'scan.py')               # the trace scan; the packed tool is without it
 KS = os.path.join(HERE, 'cart', 'ks.rom')
-# the compiled parts every CD has (Makefile cdparts); what an extra misses of the build, install_extras says
-PART_FILES = ('macdrv.bin', 'stage1.bin', 'stage2.bin', 'cart.bin', 'alloc.txt', 'bootmenu.mod', 'p96/Mac.card', 'ShutDown', 'Floppy', 'LoadRecords',
-              'Install', 'InstallExtras')
 MB = ALIGN * B
 BOOT_MB, INSTALL_MB = 6, 10    # docs/install.md "Size": the boot part, the Install partition beyond its system
 TITLE_MAX = 47                 # of the installer's names (amiga/installer.c struct sys)
@@ -294,32 +291,8 @@ def scan_own(out, layout, work):
     return r.returncode
 
 
-def boot_parts(build, ks):
-    """the boot pieces of the release build directory build and the Kickstart ks (its data, or a ROM file: kickstarts.base), as mkimage.build_image takes
-    them: (stage 1, stage 2, cartridge, ROM, stage 1's allocation, menu module, hardware test, other modules), the
-    fonts of stage 2 and the hardware test filled from the ROM"""
-    rd = MK.rd
-    s1, s2, cart = (rd(os.path.join(build, n)) for n in ('stage1.bin', 'stage2.bin', 'cart.bin'))
-    menu = rd(os.path.join(build, 'bootmenu.mod'))
-    mods = [rd(p) if os.path.exists(p) else None for p in (os.path.join(build, 'drives.mod'), os.path.join(build, 'folderfs', 'FolderFileSystem'),
-                                                           os.path.join(build, 'macfs', 'MacFileSystem'), os.path.join(build, 'kickfile.mod'),
-                                                           os.path.join(build, 'akiko.mod'), os.path.join(build, 'saga.mod'))]
-    hwp = os.path.join(build, 'hwtest', 'hwtest.img')
-    hw = rd(hwp) if os.path.exists(hwp) else b''
-    alloc = int(open(os.path.join(build, 'alloc.txt')).read().strip(), 0)
-    ksd = ks if isinstance(ks, bytes) else kickstarts.base(ks)[0]
-    s2, hw = MK.rom_parts(s2, hw, ksd)
-    return s1, s2, cart, ksd, alloc, menu, hw, mods
-
-
-def mac_part(build, parts):
-    """(image, layout) of the Mac part of an installed disk: the boot disk of mkimage.py without an Amiga partition"""
-    s1, s2, cart, ksd, alloc, menu, hw, mods = parts
-    return MK.build_image(os.path.join(build, 'macdrv.bin'), s1, s2, cart, ksd, alloc, menu=menu, hw=hw, mods=mods)
-
-
 def leave_out(img, lay):
-    """the file "Mac Boot" from mac_part's image: without the blocks of zeros of the save states' slot files (all but
+    """the file "Mac Boot" from the image and layout of the Mac part of an installed disk (mkimage.build_disk without an Amiga partition): without the blocks of zeros of the save states' slot files (all but
     the first block of each, its head: mkimage.state_file). The map's last block, which the installer clears before it
     writes the map, holds what is left out (amiga/installer.c read_runs): 'MBRL', version 1, the image's blocks, the
     number of runs, per run its first block and its blocks; last the complement of the sum of the longs before it"""
@@ -346,17 +319,16 @@ def leave_out(img, lay):
 
 
 def build_cd(out, build, ks, systems, work, installer=None, autorun=None, kicks=()):
-    """the CD image at out. build: a release build directory (macdrv.bin, stage1.bin, stage2.bin, cart.bin,
-    bootmenu.mod, drives.mod, folderfs/FolderFileSystem, macfs/MacFileSystem, kickfile.mod, akiko.mod and saga.mod when built, alloc.txt, p96/Mac.card, hwtest/hwtest.img when built,
+    """the CD image at out. build: a release build directory (hosttool.py PARTS, CD_PARTS,
     and what the extras are made from: extras.py table); ks: the Kickstart ROM file; systems: [System] in partition
     order; installer: the installer program or None; kicks: kickstarts.collect's items, an extra. Returns the layout."""
     os.makedirs(work, exist_ok=True)
     drv = MK.rd(os.path.join(build, 'macdrv.bin'))
-    boot = boot_parts(build, ks)
+    boot = MK.boot_parts(build, kickstarts.base(ks)[0])
     s1, s2, cart, ksd, alloc, menu, hw, mods = boot
     assert len(drv) <= CDB, 'driver larger than one 2048-byte block'
 
-    macboot = leave_out(*mac_part(build, boot))
+    macboot = leave_out(*MK.build_disk(build, ksd))
 
     # systems, full size first, then repacked
     own = installer_base(systems, kickstarts.version(boot[3]))[0]
@@ -531,8 +503,7 @@ def command(argv, prog):
     kickstarts.report(kicks)
     hosttool.room(out, size(on, kicks, version) * MB)
     if a.make_parts: hosttool.make_parts('cdparts', a.build)
-    for n in PART_FILES:
-        if not os.path.isfile(os.path.join(a.build, n)): raise Refused('Not found: %s (the compiled parts: make RELEASE=1 cdparts)' % os.path.join(a.build, n))
+    hosttool.need_parts(a.build, hosttool.PARTS + hosttool.CD_PARTS, 'cdparts')
     print('Starts from: %s' % ks, flush=True)
     work = a.work or tempfile.mkdtemp(prefix='mkcd')
     rc, part = 0, tempfile.mkdtemp(prefix='.mkcd-', dir=os.path.dirname(out))      # the image takes its name when it is whole
