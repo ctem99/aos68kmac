@@ -697,6 +697,7 @@ void custom_write(u32 off, u16 v)
 	switch (off) {
 	case 0x096:
 		s = sr_raise();
+		if (!(v & 0x8000) && (v & 0x0280) && (dmacon & 0x0280) == 0x0280) cop_stop();
 		{ u16 old = dmacon; dmacon = (u16)((setclr(dmacon, v) & 0x07ff) | (dmacon & 0x2000)); paula_dmacon(old, dmacon); }
 		CW(0x002) = dmacon; CW(0x096) = v; sr_restore(s);
 		break;
@@ -1498,6 +1499,15 @@ int trace_c(u32 frame)
 		void_tr = 0;
 		__asm__ volatile("nop\n\tpflusha" ::: "memory");                /* the shared page table: as above */
 	}
+	/* the write before the read's end: cia_wrote takes the byte the program wrote out of the cell, and cia_write puts ICR's flags
+	 * back there, which the read of a BCLR or TAS on ICR then clears. The other way round the read took the written byte
+	 * for the flags: Chuck Rock II acknowledges its keys by bclr #3,$BFED01, SP stayed pending and level 2 never ended */
+	if (cia_tr) {
+		int b = cia_tr - 1;
+		cia_tr = 0;
+		cia_restore(b);
+		if (!tr_drop) cia_wrote(b, cia_tr_a, cia_tr_n);
+	}
 	if (cia_rd) {
 		int b;
 		for (b = 0; b < 2; b++) {
@@ -1506,12 +1516,6 @@ int trace_c(u32 frame)
 			if ((cia_rd >> b) & 1) cia_restore(b);
 		}
 		cia_rd = cia_icr = cia_lo = 0;
-	}
-	if (cia_tr) {
-		int b = cia_tr - 1;
-		cia_tr = 0;
-		cia_restore(b);
-		if (!tr_drop) cia_wrote(b, cia_tr_a, cia_tr_n);
 	}
 	/* the custom page invalid again; the CIA pages as rmode has them too after an rmode change during the instruction
 	 * (else they are: cia_rd and cia_tr above) */
@@ -1987,7 +1991,7 @@ static VS_COLD void vs_update(void)
 
 /* returns the end of the bitmap bytes it wrote into the video RAM (pages and the pointer's rows), 0: none (the status
  * overlay, vecs.c ovl_rtg, draws itself again when they reach its rows) */
-u32 rtg_shadow(int full)
+SMALL u32 rtg_shadow(int full)
 {
 	static u32 shown, cur, all;                            /* all: pages still to copy, written or not */
 	u32 src = RTGINFO[13], n = RTGINFO[14], fbp = RTGINFO[1], lo = src & ~0xFFFu, hi = src + n, pg[RS_MAX], k = 0, i;

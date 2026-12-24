@@ -1039,7 +1039,7 @@ static int read_volkey(int id, u32 start, u32 count, u8 *key)
 
 static int mount_part1(int id, u32 start, u32 count, u32 dostype, int n);
 /* returns 1 when a DHn: was added */
-static int mount_part(int id, u32 start, u32 count, u32 dostype, int n)
+static SMALL int mount_part(int id, u32 start, u32 count, u32 dostype, int n)
 {
 	u8 key[44];
 	int k, i;
