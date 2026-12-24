@@ -22,7 +22,10 @@
  * timer A stopped with its latch set); after the button the second one, every part of it other than in the first
  * (the bitplane, the list and its place, the display window, the sprite, the colours, the wave's period and length,
  * the latch, the fast RAM and the page of chip RAM), until the button is pressed again: a state of the first wait
- * loaded there shows the first picture and waits in the first loop. Result on the debug console (RTGINFO[8]). Built by
+ * loaded there shows the first picture and waits in the first loop.
+ * The beam (cart/vecs.c beam_n; tests/run.py vbr0): with BEAM on the command line, during VBR 0 it shows the first
+ * picture and does nothing but read the beam for BM_FRAMES frames, then once more while four channels play: which lines
+ * it never read, and for how many frames at most it did not read one off the picture. Result on the debug console (RTGINFO[8]). Built by
  * "make vbrtest", position independent, one hunk. */
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -94,8 +97,8 @@ void rec_read(u32 k)
 	for (i = 0; i < 4; i++) rec_cells[k][i] = value(rec_ids[i]);
 }
 
-/* the save test (SAVE): [0] 1 to run it, [1] the fast RAM buffer, [2] the chip RAM page, [3] the pictures' chip RAM,
- * [4] graphics' start-up copper list (.data: in the hunk) */
+/* the save test (SAVE): [0] 1 to run it (2: the beam test, BEAM), [1] the fast RAM buffer, [2] the chip RAM page,
+ * [3] the pictures' chip RAM, [4] graphics' start-up copper list (.data: in the hunk) */
 #define SV_FAST 12288
 #define SV_CHIP 4096
 #define SV_PIC  20480
@@ -118,7 +121,7 @@ static void pic(u32 k)
 	*(u32 *)(m + 10496) = 0;
 	{
 		u16 *b = c;
-		c = mv(c, 0x08E, 0x2C81); c = mv(c, 0x090, k ? 0xD4A1 : 0xF4C1);            /* DIWSTRT, DIWSTOP */
+		c = mv(c, 0x08E, 0x2C81); c = mv(c, 0x090, k ? 0xD4A1 : sv_v[0] == 2 ? 0xC0C1 : 0xF4C1);   /* DIWSTRT, DIWSTOP */
 		c = mv(c, 0x092, 0x0038); c = mv(c, 0x094, 0x00D0);                         /* DDFSTRT, DDFSTOP */
 		c = mv(c, 0x100, 0x1200); c = mv(c, 0x102, 0); c = mv(c, 0x104, 0x0024); c = mv(c, 0x108, 0);
 		c = mvl(c, 0x0E0, m);
@@ -153,11 +156,63 @@ static void bwait(void)
 	if (ie & 0x4000) CUST(0x09A) = 0xC000;
 }
 static void hexs(char *p, u32 v) { u32 n; for (n = 0; n < 8; n++) p[n] = "0123456789ABCDEF"[(v >> (28 - 4 * n)) & 15]; }
+/* the beam test (BEAM), supervisor mode during VBR 0 with picture 0 shown: BM_FRAMES frames of nothing but VPOSR and
+ * VHPOSR read as one long word, INTENA's master bit clear, IPL 0: each line of the frame has to be read in one of them,
+ * those off the picture (BM_OFF) again within a few frames. What hides lines comes at the same ones in each frame: the
+ * picture's drawing, and (sound: four channels play) the filling of the sound chip, which qemu's audio timer of 10 ms asks
+ * for twice a frame. A program that waits for one of those lines would wait for ever, as Lemmings' loader does, or give up,
+ * as Worms does after 30,000 reads (cart/vecs.c beam_n, cart/devices/audio.c macaudio_tick) */
+#define BM_OFF(l) ((l) < 40 || (l) >= 220)   /* the beam test's picture ends at line 192, as Worms' does: its drawing is over by then */
+#define BM_FRAMES (sound ? 480 : 80)   /* with sound: the filling, 0.3 lines later in each frame, comes over all of them */
+#define BM_FIRST  10      /* frames before those: the picture new, its first redraws of other lengths */
+static u16 bm_last[512], bm_gap[512];     /* the frame a line was last read in; the most frames from one read to the next */
+static void btest(int sound)
+{
+	static char m[] = "[vbrtest] beam test, sound $........: $........ lines, $........ never read, the first $........, in $........ frames; off the picture at most $........ frames between two reads, line $........\n";
+	u16 ie = CUST(0x01C);
+	u32 i, l, last = 0, n = 0, top = 0, miss = 0, first = 0, k = 0, gap = 0, at = 0;
+	volatile u32 *pl = (volatile u32 *)sv_v[3];
+	CUST(0x09A) = 0x4000;
+	if (sound) {
+		for (i = 0x0A0; i < 0x0E0; i += 0x10) { CUSTL(i) = sv_v[3]; CUST(i + 4) = 1; CUST(i + 6) = 124; CUST(i + 8) = 1; }
+		CUST(0x096) = 0x820F;
+	}
+	__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");
+	while (n < BM_FIRST + BM_FRAMES) {
+		l = (CUSTL(0x004) >> 8) & 0x1FF;
+		if (l < last && ++n == BM_FIRST) for (i = 0; i < 512; i++) bm_last[i] = BM_FIRST - 1, bm_gap[i] = 0;
+		if ((u16)(n - bm_last[l]) > bm_gap[l]) bm_gap[l] = (u16)(n - bm_last[l]);
+		bm_last[l] = (u16)n;
+		pl[k] = n; if ((k += 10) == 200) k = 0;                  /* 20 rows with another long word in each frame: drawn again */
+		last = l;
+	}
+	__asm__ volatile("ori.w #0x0700, %%sr" ::: "memory");
+	if (sound) CUST(0x096) = 0x000F;
+	if (ie & 0x4000) CUST(0x09A) = 0xC000;
+	for (i = 0; i < 512; i++) if (bm_gap[i]) top = i;
+	for (i = top + 1; i-- > 0;) {
+		if (!bm_gap[i]) { miss++; first = i; }
+		if ((u16)(n - bm_last[i]) > bm_gap[i]) bm_gap[i] = (u16)(n - bm_last[i]);
+		if (BM_OFF(i) && bm_gap[i] > gap) { gap = bm_gap[i]; at = i; }
+	}
+	hexs(m + 28, (u32)sound); hexs(m + 39, top + 1); hexs(m + 56, miss); hexs(m + 88, first); hexs(m + 102, BM_FRAMES);
+	hexs(m + 144, gap); hexs(m + 185, at);
+	say(m);
+}
 /* supervisor mode, from vtest during VBR 0: the buffers written, then swait */
 void stest(void)
 {
 	static char m[] = "[vbrtest] save test: fast $........-$........, chip $........-$........, loop $........-$........, waiting for the left mouse button\n";
 	u32 i, *f = (u32 *)sv_v[1], *c = (u32 *)sv_v[2];
+	if (sv_v[0] == 2 && sv_v[3]) {
+		u16 dm = CUST(0x002) & 0x03A1;
+		pic(0);
+		btest(0); btest(1);
+		CUST(0x096) = 0x03A1; CUST(0x09C) = 0x0080; CUST(0x0A8) = 0;
+		CUSTL(0x080) = sv_v[4]; CUST(0x088) = 0;
+		CUST(0x096) = (u16)(0x8000 | dm);
+		return;
+	}
 	if (sv_v[0] != 1 || !f || !c || !sv_v[3]) return;
 	{	/* the baseline is copied at the first tick in here (cart/sav.c sv_first): a frame at IPL 0 before the writes */
 		u16 ie = CUST(0x01C);
@@ -347,6 +402,7 @@ int vmain(const char *args, u32 len)
 	u32 i, k, n;
 	say("[vbrtest] start\n");
 	sv_v[0] = len >= 4 && (args[0] | 0x20) == 's' && (args[1] | 0x20) == 'a' && (args[2] | 0x20) == 'v' && (args[3] | 0x20) == 'e';
+	if (len >= 4 && (args[0] | 0x20) == 'b' && (args[1] | 0x20) == 'e' && (args[2] | 0x20) == 'a' && (args[3] | 0x20) == 'm') sv_v[0] = 2;
 	if (sv_v[0]) { sv_v[1] = alloc_mem(SV_FAST, 0x10004); sv_v[2] = alloc_mem(SV_CHIP, 0x10002);   /* MEMF_CLEAR, FAST / CHIP */
 	                sv_v[3] = alloc_mem(SV_PIC, 0x10002); sv_v[4] = copinit(); }
 	for (i = 0; i < 4; i++) rec_cells[0][i] = value(rec_ids[i]);

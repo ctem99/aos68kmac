@@ -159,6 +159,11 @@ table", at address 0 as on a 68000.
   20.1's takeover waits for V8 set, then clear: it saw lines 29-40 only and waited for ever, test whdload_wbs).
   A render that ends within its frame hides the same lines each time too. So a program below level 3 that only polls the beam
   gets every 17th frame undrawn (cart/vecs.c beam_n): Lemmings waits for one line so.
+  The filling of the Mac's sound chip hides lines as well, 20 and more in a row (some 5 ticks of mixing). qemu's audio timer asks
+  for it every 10 ms, half a PAL frame, so it lay on the same lines for 40 frames and more, drawn or not: Worms waits for
+  line 240, gives up after 30,000 reads of the beam and stopped with its own error. While the beam is polled, two fillings
+  start at once and the next two 8 ticks later (cart/devices/audio.c macaudio_tick). The sound chip has 23 ms left when it asks.
+  Test vbr0 checks both: with a word-long loop on four channels a line off the picture went unread for 73 frames, now for 5.
 - The beam (cart/vecs.c beam_set; HRM Appendix C "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"): PAL,
   313 lines of 227 colour clocks (a long field: VPOSR LOF set, below), 50 VIA clocks a line (50.05 Hz), unless an ECS
   or AGA Agnus is presented and BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL

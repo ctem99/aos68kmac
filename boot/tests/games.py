@@ -65,6 +65,7 @@ After it, the steps, in order; S: seconds of the guest, MS: its milliseconds:
                                colours N       more than N colours on the screen
                                area RRGGBB P   more than P % of the screen in that colour
                              the last four with "in X Y W H" behind them: that part of the screen only, in the Mac's pixels
+                               mem, change, area and colours joined with "and": all of them, on one picture
   mark NAME [N] [: COND]     the screen, with more than N colours (default 4) and other than the last mark's; with
                              COND (mem, change, colours, area) that met as well instead of "other than the last"
   moved NAME [P [in X Y W H]] [: COND]
@@ -273,6 +274,10 @@ class Run:
     def met(self, cond, at, old, img=None):
         """is the condition met? at: the log's length at the step's start; old: [screen of the test before, its time];
         img: the picture to look at, else the screen now"""
+        both = re.split(r' and (?=(?:mem|change|area|colours) )', cond)
+        if len(both) > 1:
+            img = img or self.screen()
+            return all(self.met(c, at, old, img) for c in both)
         w, _, arg = cond.partition(' ')
         if w == 'diw': return bool(re.search(r'\[vecs\] frame [^\n]* diw %s/' % re.escape(arg.lower()), self.q.log()[at:]))
         if w == 'log': return bool(re.search(arg, self.q.log()[at:]))

@@ -2896,9 +2896,12 @@ def t_vbr0(args, d):
     """bench/vbrtest as C:WHDLoad: the virtual VBR 0 (cart/vbr.c vbr_movec): after a write into page 0 above the
     vectors, MOVEC D0,VBR with 0 is rerouted, MOVEC VBR,D1 reads 0, a TRAP #0 is taken with its handler at
     $80 and the supervisor stack at $600 in page 0, an A-line word reaches the handler written at $28 (cart/cart.S
-    aline_hook passes it on), and the old VBR goes back"""
-    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'vbrtest'), 'c/WHDLoad')], ['WHDLoad'])
-    with Q.Qemu('vbr0', d, bench_args(hdf), bios=False, console='A') as q:
+    aline_hook passes it on), and the old VBR goes back. Then vbrtest BEAM: a picture of the chip set shown, 80 frames
+    of beam reads only without sound and 480 while four channels play: every line of the frame read in one of them, those
+    off the picture again within 12 (cart/vecs.c beam_n, cart/devices/audio.c macaudio_tick)"""
+    hdf = prep_hdf(args, d, [(os.path.join(OUT, 'vbrtest'), 'c/WHDLoad')], ['WHDLoad', 'WHDLoad BEAM'])
+    # qemu -icount as test beam: on the host's clock the traps of a busy host take lines, and no line stays hidden from vbrtest BEAM
+    with Q.Qemu('vbr0', d, bench_args(hdf) + (['-icount', SPEED_ICOUNT] if SPEED_ICOUNT else []), bios=False, console='A') as q:
         m = q.wait_log(r'\[vbrtest\] VBR read 0: (\w), trap on a page-0 stack: (\w), MOVEC rerouted: (\w), A-line word to the handler at \$28: (\w)', 150)
         check(m, 'Not run: vbrtest')
         check(m.group(3) == 'y', 'Not rerouted: the MOVEC to VBR of the program named WHDLoad')
@@ -2909,11 +2912,23 @@ def t_vbr0(args, d):
         check(c, 'Not shown: the cells vbrtest reads')
         before, during, after = vbrtest_cells(c)
         check(before == during == after, 'Changed with no program records: the cells during VBR 0 (%s, %s, %s)' % (before, during, after))
+        gaps, wide = [], []
+        for snd in (0, 1):
+            b = q.wait_log(r'\[vbrtest\] beam test, sound \$0*%d: \$(\w+) lines, \$(\w+) never read, the first \$(\w+), in \$(\w+) frames; off the picture at most \$(\w+) frames between two reads, line \$(\w+)' % snd, 60)
+            how = 'with sound' if snd else 'without sound'
+            check(b, 'Not run: vbrtest BEAM ' + how)
+            lines, miss, first, frames, gap, at = (int(x, 16) for x in b.groups())
+            gaps.append('%d %s' % (gap, how))
+            check(lines in (312, 313), 'Not a PAL frame: %d lines read by vbrtest BEAM' % lines)
+            check(not miss, 'Never read %s: %d of %d lines in %d frames of beam reads only, the first %d (cart/vecs.c beam_n)' % (how, miss, lines, frames, first))
+            wide.append((gap, how, at))
+        for gap, how, at in wide:
+            check(gap <= 12, 'Not read for %d frames of beam reads only, %s: line %d (cart/vecs.c beam_n, cart/devices/audio.c macaudio_tick)' % (gap, how, at))
         check(q.wait_log(r'SetSwitch on', 60), 'Not reached: Workbench after vbrtest')
         time.sleep(3)
         no_bad(q)
         use = istack_use(q)
-    return 'MOVEC rerouted, VBR read 0, trap on a page-0 stack taken, A-line word passed on' + (', interrupt stack deepest %d bytes' % use if use is not None else '')
+    return 'MOVEC rerouted, VBR read 0, trap on a page-0 stack taken, A-line word passed on, all %d lines read in %d frames, those off the picture at most %s frames apart' % (lines, frames, ' and '.join(gaps)) + (', interrupt stack deepest %d bytes' % use if use is not None else '')
 
 
 WHDLOAD_LHA = os.environ.get('WHDLOAD_LHA', '/Volumes/osport/resources/soft/amigaos/m68k/WHDLoad/WHDLoad_20.1_usr.lha')

@@ -1248,8 +1248,11 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			/* a read of the custom page: the beam position as it is now, the page readable for the
 			 * restarted instruction (traced; trace_c makes it invalid again) */
 			rdfaults_c++;
-			if (((fa - 4) & 0xFFF) < 4) beam_rd = 1;       /* VPOSR, VHPOSR: a beam poll (vecs.c beam_rd) */
-			else if ((F16(0) & 0x0700) < 0x0300) beam_n = 0;
+			/* VPOSR, VHPOSR: a beam poll (vecs.c beam_rd); another read: the program does more (beam_n). The level is
+			 * asked first: the other order costs every trap 16 instructions, the compiler short of registers */
+			if ((F16(0) & 0x0700) < 0x0300) {
+				if (((fa - 4) & 0xFFF) < 4) beam_rd = 1; else beam_n = 0;
+			} else if (((fa - 4) & 0xFFF) < 4) beam_rd = 1;
 			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) vb_poll(frame);   /* INTREQR (vecs.c) */
 			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines kept for it (sprite.c) */
 				clx_rd = 1;

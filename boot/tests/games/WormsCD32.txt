@@ -30,12 +30,12 @@ wait 4
 mouse 0 43 2                                           # OK
 wait 2
 button left 300
-wait 43
-key spc 200                                            # ends "GET 'EM"
-wait 10
-mark play 16
-key right 1500                                         # the worm walks
-wait 2
-moved walked 0.2
-repeat 2 key spc 1200                                  # the bazooka, a second time in case the first came too early: the level has no sound but its effects
-measure play 20
+wait 20
+# "GET 'EM" ends with a key; the landscape is another in each run and takes 20 to 45 s to build. The keys until the turn begins
+# only raise the aim (Return jumps, and a shot half charged as the turn begins hits the worm itself). The turn is known by the
+# name of its weapon below the landscape: strokes of the B, the second O and the K of BAZOOKA
+until 90 area FFFFFF 95 in 266 382 4 12 and area FFFFFF 95 in 338 382 2 12 and area FFFFFF 95 in 346 382 4 12 : key up 200 / 3
+# the bazooka: the bar of the shot's strength shows in the panel. The level has no sound but its effects
+until 20 area 880044 15 in 330 438 126 18 : key spc 1200 / 3
+mark play 16 : area 880044 15 in 330 438 126 18
+measure play 20                                        # the shell, its explosion, the next turn
