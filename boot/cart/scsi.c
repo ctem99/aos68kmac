@@ -1370,7 +1370,7 @@ static COLD int dayna_mac(u8 *mac)
 /* ---------------- network console (development builds; docs/diagnostics.md "Network console") ----------------
  * The RAM log (vecs.c blog_put) goes out as UDP broadcasts through the DaynaPORT (is_dayna), in its WRITE(6) $0A:
  * cdb[3..4] the frame's length, cdb[5] 0, the data out phase one raw Ethernet frame (net/dayna.c after BlueSCSI-v2
- * lib/SCSI2SD/src/firmware/network.c; tests/qemu-scsi-daynaport.patch dp_write_data). The VIA1 tick (vecs.c
+ * lib/SCSI2SD/src/firmware/network.c; qemupatches/qemu-scsi-daynaport.patch dp_write_data). The VIA1 tick (vecs.c
  * vecs_service1) calls netlog_tick while the switch netlog[0] is set; the frame goes straight to the 53C96 as scsi_raw's
  * commands do, only while no request holds macscsi.device's semaphore (ss_QueueCount at +44 is -1): every task's command
  * runs under it (scsi_once), and the tick runs between a task's commands, never inside one. While it is held the text

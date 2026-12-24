@@ -31,7 +31,7 @@
  *     clock (cart/paula.c audio_tick), so no two buffer ends share one interrupt.
  * "paulatest dev" runs only the audio.device write of D, 1800 cycles (6.5 s), without Paula and with
  * allocation precedence 127: for running beside a player that has allocated the channels.
- * "paulatest attach" runs E1 and E2 alone (bench/winref.py: in WinUAE, whose audio.device waits for ever
+ * "paulatest attach" runs E1 and E2 alone (for WinUAE, whose audio.device waits for ever
  * in D, its channel's interrupt taken over).
  * Built by "make paulatest" (bench/), position independent, one hunk, no relocations. */
 typedef unsigned char u8;

@@ -213,7 +213,7 @@ void set_bootlog(void)
 
 /* trapped custom-register writes by register and site (diag.h struct dx_traps, D_TRAPS; development builds of
  * the extension): the registers written, then the sites, most writes first, with the words at the PC as they are
- * now (safe_rd: 0 where nothing answers); tests/sites.py turns the site lines into a site list */
+ * now (safe_rd: 0 where nothing answers) */
 static const char *cr_name(u32 off) { const char *s = T(cust_name[(off >> 1) & 255]); return *s ? s : T(S_TS_NONAME); }
 void trap_sites(void)
 {

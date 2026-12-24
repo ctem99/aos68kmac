@@ -21,9 +21,9 @@ The sources are only read."""
 import argparse, os, socket, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(HERE, 'tests')]
+sys.path[:0] = [HERE]
 import amivol, mkcd, stock39, stockwb31
-import qemu as Q, run as R
+import qemu as Q
 
 DISKS = ('Workbench', 'Extras', 'Fonts', 'Install', 'Locale', 'Storage')      # in the order the installer asks for them
 # its questions in their order: a text of the page before the requester, the gadget chosen
@@ -58,7 +58,7 @@ class Run(stock39.Run):
     """stock39's, with the modem port as a socket and the screen's text read (Kickstart's topaz 8, each line of the chip
     set's screen two rows of the Mac's)"""
     def __init__(self, a, name, *vols):
-        port = R.free_port()
+        port = Q.free_port()
         keep = Q.Qemu
         Q.Qemu = lambda *p: keep(*p, extra_serial=['-chardev', 'socket,id=sa,host=127.0.0.1,port=%d,server=on,wait=off' % port, '-serial', 'chardev:sa'])
         try: super().__init__(a, name, *vols)
@@ -80,7 +80,7 @@ class Run(stock39.Run):
         """(x, y) of text on the Mac screen or None"""
         w, h, px = self.shot()
         for first in (0, 1):
-            p = R.text_at((w, (h - first) // 2, b''.join(px[y * w * 3:(y + 1) * w * 3] for y in range(first, h - 1, 2))), text)
+            p = Q.text_at((w, (h - first) // 2, b''.join(px[y * w * 3:(y + 1) * w * 3] for y in range(first, h - 1, 2))), text)
             if p: return p[0], 2 * p[1] + first
         return None
 

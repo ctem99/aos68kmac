@@ -1,8 +1,0 @@
-# bench/paulatest in WinUAE 6.1.0 by bench/winref.py: chipset=aga, PAL, 68020, 4 MB chip RAM, collision_level=full
-[pt] paulatest start
-[pt] E1 ch0 modulates ch1 volume
-[pt] E1 done
-[pt] E2 ch2 modulates ch3 period
-[pt] E2 done
-[pt] paulatest end
-[attach] 128.023 0.132 0.386 0.638 0.894 2.290 4.580 37.695 36.388

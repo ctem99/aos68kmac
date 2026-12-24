@@ -28,7 +28,7 @@ tdltag:
 tdltag_end:
 /* then the drives module's stub (bm_stub.c dv_stub_init: disk image units, the system folder), before the
  * strap; from this RomTag, not one of its own: one RomTag more made exec take 16 bytes more of fast RAM
- * in the release build (tests/run.py ramfree) */
+ * in the release build */
 tdltag_init:
 	movem.l	%d2-%d7/%a2-%a6, -(%sp)
 	jsr	tdl_init

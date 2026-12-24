@@ -78,7 +78,7 @@ The volume copy gets the port's Amiga parts, as the install scripts put them on 
 C:ShutDown, C:Floppy, C:LoadRecords and their Workbench tools; boot/cdfs/install.py: L:MacFileSystem with L:MacFileSystem.hfsplus and .iso, and the
 DEVS:DOSDrivers entries CD0 and MAC0-MAC3; boot/p96/install.py with --p96: Picasso96 2.0 and Mac.card); every date
 written on it is the volume's own last-change date (amivol.py fixed_dates), so the same inputs give the same bytes
-apart from the dates of the HFS boot volume (tests/imgcmp.py). Then one image as "make single" makes it
+apart from the dates of the HFS boot volume. Then one image as "make single" makes it
 (mkimage.build_image): the Apple partition map, the driver, the HFS boot volume, the payload (stage 2, the
 cartridge, the ROM with what the cartridge takes from it, the Early Startup Control module, the hardware test)
 and the volume as the AOS31_FFS partition; with a size given the partitions of layout.write_drive.
@@ -110,7 +110,7 @@ PARTS = os.path.join(BOOT, 'out', 'release')
 AROS_DIR = os.path.join(BOOT, 'rom', 'aros')
 KS_SIZE = 0x80000
 # Mac models: qemu machine, the ROM's stored checksum (its first long: the sum of its words from offset 4;
-# boot/tests/pins.py MAC_ROM_CHECKSUM), the RAM of the qemu command in MB (the test suite's, boot/tests/qemu.py MEM)
+# the checksum of the Mac ROM), the RAM of the qemu command in MB (boot/qemu.py MEM)
 MODELS = {'q800': dict(name='Quadra 800', machine='q800', rom_checksum=0xF1ACAD13, ram=64)}
 # the compiled parts (Makefile PARTS, "make RELEASE=1 parts")
 PART_FILES = ['macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'hwtest/hwtest.img',
@@ -188,10 +188,10 @@ def mac_rom(path, model='q800'):
 
 # ---- qemu
 def find_qemu():
-    """the qemu program: $QEMU, the project's build (boot/tests/build_qemu.sh, its default prefix and README.md's), the one on PATH; None"""
-    sys.path.insert(1, os.path.join(BOOT, 'tests'))
+    """the qemu program: $QEMU, the project's build (boot/qemupatches/build_qemu.sh, its default prefix and README.md's), the one on PATH; None"""
+    sys.path.insert(1, BOOT)
     try: import qemu
-    except ImportError: qemu = None                # an executable without the tests
+    except ImportError: qemu = None                # an executable without it
     finally: del sys.path[1]
     for p in (os.environ.get('QEMU'), qemu and qemu.AOS_QEMU, os.path.expanduser('~/qemu-aosmac/bin/' + QEMU), shutil.which(QEMU)):
         if p and shutil.which(p): return shutil.which(p)
@@ -508,7 +508,7 @@ def build(a):
 
 def show_qemu(args, script, notes):
     for n in notes: print(n)
-    print('qemu 11.1.2 with boot/tests/%s (aosmac/README.md "qemu"):' % QEMU_PATCH)
+    print('qemu 11.1.2 with boot/qemupatches/%s (aosmac/README.md "qemu"):' % QEMU_PATCH)
     print('  ' + qemu_command(args))
     if script: print('The command as a script: %s' % script)
 

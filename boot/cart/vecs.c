@@ -1475,7 +1475,7 @@ static COLD int patch_intena(u32 lo, u32 hi)
  * (mkimage.py rom_data), so that the cartridge itself holds nothing of a ROM; stage 2 copies them with the cartridge.
  * tf, data, mod: topaz 8's TextFont, tf_CharData and tf_Modulo (fontgen.py location; ovl_draw). site_sum, site_n: the
  * image's checksum longword and the sites of patch_plain, in tab from 0. al_sum, al_n: the hash of the Line-A sites'
- * original words and their count for ks_aline, in tab from al_off. The encodings: tests/kssites.py (tables, and the
+ * original words and their count for ks_aline, in tab from al_off. The encodings: kssites.py (tables, and the
  * header text it prints). A ROM without tables there has no sites (n 0, sums 0); all zeros, an image without
  * the data, change nothing either. */
 struct ks_data { u32 tf, data, mod, site_sum, al_sum; u16 site_n, al_n, al_off, pad; u8 tab[]; };
@@ -1484,7 +1484,7 @@ extern const struct ks_data ks_data;
 /* Kickstart's writes to plain custom registers (vecs.h CUS_PLAIN: custom_write only stores the cell) -> the same
  * write through the cells' writable alias $DFE000: the cell is the whole write, so the
  * access fault and, on qemu, the trace exception of the trapped write go (on qemu 15.7-18.6 us a write). The sites
- * (ks_data ks_site, from tests/kssites.py at image time): "move/clr ...,$00DFFxxx", whose address word $Fxxx
+ * (ks_data ks_site, from kssites.py at image time): "move/clr ...,$00DFFxxx", whose address word $Fxxx
  * becomes $Exxx, and "move/clr ...,d16(An)" with An the custom base on every path to it (graphics.library's blitter,
  * line and vertical blank code), whose displacement becomes d16 - $1000: one word each, the instruction's length and
  * flags kept, no stub. Only at the first start of a Mac boot (restart: a ColdReboot finds them rewritten) and only for
@@ -1523,7 +1523,7 @@ static void ks_sum_fix(u32 o, u32 v)
 }
 
 /* Kickstart's writes to the custom page that the alias rewrite leaves on the trap, as Line-A sites
- * (ks_data ks_al, from tests/kssites.py at image time; vbr.c al_word, cart.S aline_hook): "move.w/move.l
+ * (ks_data ks_al, from kssites.py at image time; vbr.c al_word, cart.S aline_hook): "move.w/move.l
  * Dn/An/#imm/d16(As),$00DFFxxx" to a register with side effects (INTREQ, INTENA but DISABLE and ENABLE, DMACON, BLTSIZE,
  * BLTSIZH, ADKCON, SERDAT, SERPER, DSKLEN, COLOR00), and "...,d16(An)" with An the custom base (graphics.library's
  * blitter code) or loaded from a structure (graphics.library's display and sprite setup,
@@ -1787,10 +1787,10 @@ static void cart_state(void)
  * bootinfo goes into the handoff page (its RAM at $1000000 becomes fast RAM), the layout keeps the
  * block where it is (memmap.h MMP_FIXED), and the boot tables at $F53000 map it at its own address.
  * Chip RAM: 2 MB, or the size of "chipram=<MB>" in the command line (bi_arg; 1, 2, 4 or 8, memmap.h
- * mm_chip_bytes), the bench's counterpart of the boot settings' chip RAM size (tests/run.py --chip). Picasso96 Memory:
+ * mm_chip_bytes), the bench's counterpart of the boot settings' chip RAM size. Picasso96 Memory:
  * "p96mem=<MB>" (1, 2, 4 or 8: the board memory in system RAM, that size and the video RAM's share, as the Memory
  * Options setting "+ n MB" on a Mac; the share as Mac.card's board memory without it, p96/card.c find_card: the frame
- * buffer up to the next 512 KB; tests/run.py p96sprite). */
+ * buffer up to the next 512 KB). */
 static COLD void kernel_layout(void)
 {
 	struct mm_par par;

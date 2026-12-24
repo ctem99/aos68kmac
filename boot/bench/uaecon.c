@@ -1,4 +1,4 @@
-/* uaecon: the cartridge's console for the test programs of bench/ in WinUAE (bench/winref.py). They print through the two
+/* uaecon: the cartridge's console for the test programs of bench/ in WinUAE. They print through the two
  * functions in RTGINFO[8] (a string) and [9] (a hex number, digits) at $F7F100; this puts both, on Paula's serial port at 9600
  * baud, into 64 KB of memory at $F70000 (WinUAE's addmem1), so the programs run there as they are. Position independent, one
  * hunk; "make uaecon". */

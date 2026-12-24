@@ -78,7 +78,7 @@ Each entry states what holds now and why. How it works in detail: the code named
   - MOVE to a register with side effects becomes a Line-A site: one word, and the A-line exception carries the write
     out (vecs.c ks_aline, cart.S aline_hook).
   A CLR to a register with side effects and a "(An)" source stay on the trap. The sites are found per ROM image
-  (boot/tests/kssites.py for the built-in Kickstart, boot/kickfile/kssites.h for a file); an image without a table
+  (boot/kssites.py for the built-in Kickstart, boot/kickfile/kssites.h for a file); an image without a table
   takes the trap at every write and is slower. Counts and details: boot/docs/cartridge.md.
 - Open as speed measures: lazy masking (the cell's page write protected only while a Mac interrupt is pending),
   and the same rewrites for loaded programs through a LoadSeg hook (per-game Line-A lists).
@@ -100,5 +100,5 @@ Each entry states what holds now and why. How it works in detail: the code named
 
 ## D6. The test volume from the original disks
 
-- The volume of the test suite is installed from the six original Workbench disk images by scripts, not by hand, so
-  that it can be made again byte for byte. Steps, deviations and check values: boot/docs/tests.md "Test volume".
+- The test volume is installed from the six original Workbench disk images by scripts, not by hand, so
+  that it can be made again byte for byte. Steps, deviations and check values: boot/docs/bench.md "Test volume".

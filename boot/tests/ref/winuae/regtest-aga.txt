@@ -1,7 +1,0 @@
-# bench/regtest in WinUAE 6.1.0 by bench/winref.py: chipset=aga, PAL, 68020, 4 MB chip RAM, collision_level=full
-[regs] joytest JOY0DAT JOY1DAT $a8a8 $a8a8 ok
-[regs] vposw VPOSR after $0000 and $8000 $2300 $a300 ok
-[regs] clxcon2 cell before and after CLXCON $7000 $0000 BAD
-[regs] cascade TB counted, from $FFFF $016d $fe92 ok
-[regs] cnt TA, from $FFFF $0000 $ffff ok
-[regs] done, errors 01

@@ -30,7 +30,7 @@ Index of the source. Details: the topic files in docs/.
 | toolboxfs/ | ToolboxFileSystem: the shared folder of a BlueSCSI's SD card as a volume, with its install |
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
-| tests/ | test suite, qemu helpers and patches, trace scan, model test bed, Python write check (pyio.py) |
+| qemupatches/ | the qemu patches and build_qemu.sh; beside the folders: qemu.py (starts qemu), scan.py (trace scan), kssites.py, m68kdis.py |
 | mkimage.py, fontgen.py, hfswrite.py, mkcd.py, extras.py, kickstarts.py, layout.py, hosttool.py, volumes.py, stockwb31.py, stock39.py, stockadvsp.py, reports.py, serialcap.py, amivol.py | boot disk image (with the data made from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, the extras on it, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (the install scripts) |
 
 ## Build
@@ -44,7 +44,7 @@ Index of the source. Details: the topic files in docs/.
     make parts      # the compiled parts alone, with no ROM file needed (RELEASE=1: the shipped ones)
 
 The ROM (cart/ks.rom, else the AROS ROM of rom/aros/) is read by mkimage.py alone, which makes the image from the
-compiled parts and the ROM. No compiled part is made from a ROM (tests/romfree.py; docs/tests.md "ROM-free check").
+compiled parts and the ROM. No compiled part is made from a ROM.
 A file of Devs/Kickstarts, chosen in the Early Startup Control, is started in place of the image's Kickstart
 (docs/bootmenu.md "Kickstart files").
 
@@ -58,8 +58,6 @@ rule).
 
 ## Test
 
-    make test TEST_HDF=<hdf>        # the whole suite in qemu: docs/tests.md "Test suite"
-    make layouttest TEST_HDF=<hdf>  # the suite on perturbed memory layouts
 
 ## Release
 
@@ -81,7 +79,7 @@ The output of a release build is scanned for the words of the trace scan; a hit 
   binaries fails the build.
 - The rules of one area are in its topic file: the menu's call table (docs/bootmenu.md), the report files
   (docs/diagnostics.md "Machine reports"), release builds and the scan lists (docs/release.md), the test
-  volume image (docs/tests.md).
+  volume image (docs/bench.md).
 - A fact is stated in one topic file. Other files cite it as `<file>.md "Section"`. A section name cited in a
   code comment is not changed.
 
@@ -102,6 +100,6 @@ The output of a release build is scanned for the words of the trace scan; a hit 
 | docs/network.md | the Ethernet port's and the BlueSCSI Wi-Fi's SANA-II drivers, the choice between them, DP83932 facts, DMA and the data cache | net/, network drivers, AmiTCP |
 | docs/install.md | install CD layout (mkcd.py), the port's additions as extras, installer, installation on the host | mkcd.py, extras.py, amiga/extras.c, amiga/installer.c, any install script |
 | docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log, network console | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py, netlog.py |
-| docs/tests.md | the test suite, qemu build and patches, layout test, model test bed, build checks, bench command | tests/ |
-| docs/test-results.md | test machine, totals of the suite, earlier speed and memory figures | tests/history/, tests/ref/ |
-| docs/release.md | -DRELEASE, trace scan, releases | release builds, tests/scan.py and its lists |
+| docs/bench.md | the qemu build, the test volume, the bench command | qemupatches/, qemu.py |
+| docs/test-results.md | test machine, totals of the suite, earlier speed and memory figures | |
+| docs/release.md | -DRELEASE, trace scan, releases | release builds, scan.py and its lists |

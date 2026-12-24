@@ -1,5 +1,5 @@
 /* dispauto: Display Updates Automatic (cart/vecs.c render_cur, "Display Updates Automatic"),
- * run by tests/run.py dispauto. A hires HAM8 screen (display ID $8800, 8 planes; HWProbe SPEED's mode, whose
+ * A hires HAM8 screen (display ID $8800, 8 planes; HWProbe SPEED's mode, whose
  * full frame is the costliest of its modes) in front, and per phase the extension's render divisor cell (diag.h
  * D_RENDER_DIV: 1 Every Frame, 2 Every Second Frame, 3 Automatic) set, then frames heavy (the screen moved a line
  * down or up each frame by MoveScreen: each frame a full redraw), rows (19 rows, 8-26, filled with one of 3 colours in turn each

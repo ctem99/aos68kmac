@@ -46,7 +46,7 @@ bench):
   $FC5000-$FC5FFF in trackdisk.device); 40.063: 3 pages, 12288 bytes ($FB6000-$FB7FFF in scsi.device,
   $FC5000-$FC5FFF in trackdisk.device); the other modules hold no whole page. 40.068 A4000: 3 pages
   (12288 bytes; $F88000-$F89FFF in scsi.device, $FCC000-$FCCFFF in trackdisk.device). Kickstart's write sites
-  inside these modules are not rewritten (tests/kssites.py leaves them out).
+  inside these modules are not rewritten (kssites.py leaves them out).
 - The cartridge's idle pages given to fast RAM: the whole pages from the end of vbr_tab's page up to .hibss at
   $F4D000 hold nothing ("The 1 MB block" below), so vecs.c idle_pages sets them in give[] beside the Kickstart
   pages at the first start of a Mac boot and of the -kernel bench, under the AROS ROM too; they come first after
@@ -138,7 +138,7 @@ the cartridge. Two hooks keep them:
 ## RAM use
 
 What takes the Mac's RAM, part by part, at 64 MB in qemu with Kickstart 40.063 and the test volume
-(tests.md "Test volume"), measured 2026-12-11 (tests/ref/40.063/ram.txt names the commit). Sources: "ramfree" =
+(bench.md "Test volume"), measured 2026-12-11 (tests/ref/40.063/ram.txt names the commit). Sources: "ramfree" =
 S:Probe/System.txt of test ramfree (tests.md "ramfree": the Memory, Tasks and Libraries sections of HWProbe SYSTEM at the
 desktop; out/tests/ramfree/<image><run>/); "nm" = m68k-elf-nm on out/cart.elf (development build) and
 out/release/cart.elf (RELEASE=1), the cart/link.ld symbols; "hunks" = the hunk header of the file on the
@@ -340,8 +340,7 @@ a saved size places the block above it at the next Mac startup. Below 2 MB chip 
 raises exec's sizing bound (coldstart.asm LOC_MEM_UPPER) and the custom chips' DMA pointers address
 the whole chip RAM (vecs.h chip_mask). The AROS ROM tests chip RAM up to 2 MB as well (arch/m68k-amiga/boot/
 rom_init.S, after its call of the cartridge at $F00000); the cartridge raises that bound too (cart/vecs.c
-patch_locmem). Test build: `make S2FLAGS=-DMMCHIP=<bytes>`; the suite with every boot at one size:
-`tests/run.py --chip <MB>` (tests.md "Test suite"; on the -kernel bench `-append chipram=<MB>`).
+patch_locmem). Test build: `make S2FLAGS=-DMMCHIP=<bytes>`; on the -kernel bench `-append chipram=<MB>`.
 
 With 4 MB of chip RAM (tests/run.py --chip 4, 64 MB of RAM, qemu, 2026-12-17) the suite passes 52 of 52: 50 in the
 whole run, auto and ramfree after the two test fixes below (at the default size the same suite passes 52 of 52).
@@ -366,7 +365,7 @@ M-bit collector: 2,208 bytes against 576). The largest fast block shrinks: the f
 $800000-$8FFFFF beside the block's view at $900000 (memmap.h, low placement; 7 MB with 2 MB of chip RAM), and the
 desktop's fast allocations that no longer fit there come out of the largest block: rom and release 1,295,696 bytes
 less, macfs 1,592,008, bench 312,648, aros 32,840 (ramfree compares it with its reference less at most the chip RAM
-added, tests.md "Test suite").
+added).
 The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take 94,520 bytes of fast RAM more
 (ramfree, rom image, 64 MB, 2026-12-19: 194,544 bytes below tests/ref/40.063/ram.txt against 100,024 before): struct rsig
 131,084 bytes against 40,660, and 4,096 for the lines' sprite signatures in struct rtab (cart/vecs.c MAXLN, 1024 lines,

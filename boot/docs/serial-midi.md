@@ -105,7 +105,7 @@ Bit rates 110-57600; 7-wire handshake: HSKo (DTR) out, HSKi (CTS) in, GPi (DCD) 
 ### Serial link over Wi-Fi
 
 The modem port can be a UDP link through the DaynaPORT of a BlueSCSI (its Wi-Fi bridge; net/bluescsi.ini.example;
-qemu: tests/qemu-scsi-daynaport.patch) instead of the SCC: serial.device unit 0, and Paula's serial registers when
+qemu: qemupatches/qemu-scsi-daynaport.patch) instead of the SCC: serial.device unit 0, and Paula's serial registers when
 Paula Serial is on the modem port, then send their bytes to a peer on the network and take the bytes it sends, so two
 machines (or a machine and a program on a computer) talk as over a null-modem cable without one (cart/scsi.c
 serlink_tick, cart/devices/serial.c "Wi-Fi link").
@@ -135,7 +135,7 @@ serlink_tick, cart/devices/serial.c "Wi-Fi link").
   bytes through the link.
 - Counters: the cell D_SERLINK (cart/diag.h; HWProbe CART) and, when unit 0 closes, the console line `[serlink] frames
   sent <n>, taken <n>, lost <n>, dropped <n>, not taken <n>; bytes sent <n>, taken <n>; ARP answers <n>, READ(6) <n>,
-  bus held <n>, failed <n>`. Test seriallink (tests.md): bench/serlink against bench/serlink_peer.py, a host peer that
+  bus held <n>, failed <n>`. Measured with bench/serlink against bench/serlink_peer.py, a host peer that
   takes and sends the raw frames of qemu's -netdev dgram; the echo of 8 bytes took a median of 2.2-6.4 ms there in five
   runs (least 1.7 ms, most 125 ms; qemu on a host with a load average of 15-60).
 

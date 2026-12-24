@@ -13,7 +13,7 @@
  * are let in (IPL 0) until the VIA1 tick has come 8 times, so that the cartridge's tick also sees a VBR 0 it did not
  * reroute (run under another name than WHDLoad: the MOVEC is not rerouted, VBR is 0 for the CPU, and the trap and the
  * A-line word on page 0 are left out).
- * Save states (cart/sav.c; docs/cartridge.md "Save states"; tests/run.py savestate): with SAVE on the command line,
+ * Save states (cart/sav.c; docs/cartridge.md "Save states"): with SAVE on the command line,
  * during VBR 0 it writes 12 KB of fast RAM and a page of chip RAM it allocated before the takeover, then waits with
  * INTENA's master bit clear at IPL 0 for the left mouse button (CIA-A PRA bit 6), with D0-D7 $5A5A0000-$5A5A0007,
  * A0-A6 $A5A50000-$A5A50006 and FP0-FP7 257-264, so that a save state taken meanwhile holds those registers and a
@@ -23,7 +23,7 @@
  * (the bitplane, the list and its place, the display window, the sprite, the colours, the wave's period and length,
  * the latch, the fast RAM and the page of chip RAM), until the button is pressed again: a state of the first wait
  * loaded there shows the first picture and waits in the first loop.
- * The beam (cart/vecs.c beam_n; tests/run.py vbr0): with BEAM on the command line, during VBR 0 it shows the first
+ * The beam (cart/vecs.c beam_n): with BEAM on the command line, during VBR 0 it shows the first
  * picture and does nothing but read the beam for BM_FRAMES frames, then once more while four channels play: which lines
  * it never read, and for how many frames at most it did not read one off the picture. Result on the debug console (RTGINFO[8]). Built by
  * "make vbrtest", position independent, one hunk. */
@@ -34,7 +34,7 @@ typedef unsigned char u8;
 #define RTGINFO ((volatile u32 *)0x00F7F100)
 void say(const char *s) { if (RTGINFO[8]) ((void (*)(const char *))RTGINFO[8])(s); }
 /* supervisor mode: a whole line at IPL 7: the cartridge's tick writes lines of its own (the heartbeat) into one that it
- * interrupts, and tests/run.py would not find it */
+ * interrupts, and would not be found */
 static void say7(const char *s)
 {
 	u16 sr;

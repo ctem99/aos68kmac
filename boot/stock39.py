@@ -29,7 +29,7 @@ Usage (amitools: the venv python; first make all macfs; host tools: unar):
 import argparse, hashlib, os, shutil, struct, subprocess, sys, time, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(HERE, 'tests')]
+sys.path[:0] = [HERE]
 import amivol, mkcd, stockwb31
 import qemu as Q
 

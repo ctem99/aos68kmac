@@ -1,5 +1,5 @@
 /* shrgfx: a super-hires screen opened through intuition.library and coloured through graphics.library, for the ECS
- * chip set (tests/run.py shrgfx; qemu -append chipset=ecs, cart/vecs.c bootinfo). Where bench/shrtest writes its own
+ * chip set (qemu -append chipset=ecs, cart/vecs.c bootinfo). Where bench/shrtest writes its own
  * copper lists, here graphics.library builds them and loads the colour registers: on ECS Denise in its super-hires
  * encoding (one register for two pixels, the upper and lower two bits of each gun: HRM Appendix C "SuperHires Mode and
  * Denise Color Registers"; the 3.1 source, graphics/a/newcolorstuff.asm DefaultPokeColors and _scramble_colors), by the

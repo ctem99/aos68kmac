@@ -68,7 +68,7 @@ FAST = 'the cartridge has no write tables for it: slower, as all writes to the c
 def base(path, aros=False):
     """(data, name) of the Kickstart at path as the image takes it: 512 KB, plain. Decided by what is in the file, by the rules
     of the Kickstart file module (kickfile/kickfile.c Shape, Needs), never by its release: an image of 512 KB, or of 256 KB, then twice, alone or in a
-    larger file; with its bytes swapped; encrypted with a rom.key in its drawer. One the cartridge has write tables for (tests/kssites.py
+    larger file; with its bytes swapped; encrypted with a rom.key in its drawer. One the cartridge has write tables for (kssites.py
     TABLES, by sha256) stays as it is, any other is adapted (adapted), with a note in the name. aros: the AROS ROM is what the image has without a --kickstart"""
     st = os.stat(path) if os.path.isfile(path) else None
     return _base(path, aros, st and (st.st_size, st.st_mtime_ns))
@@ -76,7 +76,6 @@ def base(path, aros=False):
 
 @functools.lru_cache(4)
 def _base(path, aros, _):
-    if os.path.join(HERE, 'tests') not in sys.path: sys.path.insert(1, os.path.join(HERE, 'tests'))
     import fontgen, kssites
     d = read(path, 'Kickstart')
     no = lambda why: Refused('Not accepted: %s (%s)' % (path, why))

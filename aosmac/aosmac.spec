@@ -6,7 +6,7 @@
 # An executable unpacks the files of the tree it needs under the folder it runs from (sys._MEIPASS) at their
 # paths in the source (aosmac/..., boot/...), so every path a module takes from its own __file__ holds there as
 # in the source. The project's modules go in as source files (datas) and are imported from those paths (the program
-# puts aosmac/ and boot/ on sys.path, mkimage.py boot/tests/), not from the PYZ archive (excludes); they are found from the import statements,
+# puts aosmac/ and boot/ on sys.path, not an archive), not from the PYZ archive (excludes); they are found from the import statements,
 # and what they import (amitools, tkinter with Tcl/Tk, the standard library) is collected by PyInstaller from hiddenimports.
 import argparse, ast, importlib.util, os, sys
 
@@ -55,7 +55,7 @@ def imports(path):
 
 def own(name):
     """the project's module of that name, by the order of sys.path in the programs; None: it is none"""
-    return next((p for p in ('%s/%s.py' % (d, name) for d in ('aosmac', 'boot', 'boot/tests')) if os.path.isfile(os.path.join(ROOT, p))), None)
+    return next((p for p in ('%s/%s.py' % (d, name) for d in ('aosmac', 'boot')) if os.path.isfile(os.path.join(ROOT, p))), None)
 
 
 hidden, MODULES, todo = set(), set(), [SCRIPT] + BY_PATH

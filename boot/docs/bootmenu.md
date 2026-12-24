@@ -280,10 +280,10 @@ read; the Mac adapts what it loaded, at every Mac startup.
 
 - The adaptation. Most of it the cartridge does at every start by what it finds in the Kickstart (cart/vecs.c vecs_early,
   cart/devices/romdev.c). The rest is the ROM data area (cart/vecs.c struct ks_data: topaz 8's place, the write sites that become
-  Line-A traps, the direct writes that go to the alias), which mkimage.py writes for the built-in Kickstart from tests/kssites.py's
+  Line-A traps, the direct writes that go to the alias), which mkimage.py writes for the built-in Kickstart from kssites.py's
   tables and the module makes for a file by the same rules in C (kickfile/kssites.h, on the 68000 decoder kickfile/ksdis.h): it
   follows the code from the vectors and RomTags, keeps the registers known to hold $DFF000 and takes the writes to registers
-  that need no trap. `make kickfile-test` compares its result with the hand-read tables (tests/kickfile_test.py). What a
+  that need no trap. What a
   rule does not find is not rewritten and goes through the MMU trap, slower and with the same effect.
 - Before that the module changes in the loaded image, by the instructions themselves and in any version, what an Amiga board or
   a CPU's own MMU setup asks for and the Mac cannot give (kickfile.c Adapt): MOVEC writes to the MMU's registers, the
@@ -302,7 +302,6 @@ read; the Mac adapts what it loaded, at every Mac startup.
 - Console: `[kick] ROM data: 211 and 114 of 211 and 114 write sites, ...`, `[kick] Kickstart <version> (<file>): in place, restart`,
   `[kick] Not started: <file> (<reason>)`, `[kick] Not usable: <file> (<reason>)`.
 - State: handoff page $F7F788 (kickfile.h struct kf_state): the file that runs, the one refused and why.
-- Test "kickfile" (tests.md).
 
 ### Program records
 
@@ -370,7 +369,7 @@ machine over (below).
   rec_tab), cleared at every start, ColdReboot included. LoadRecords run again (after ENV:Records changed) puts its
   table in place under Forbid and frees the one before; without ENV:Records it sets the cell to 0.
 - `HWProbe RECORDS` shows the table the extension holds, each record as a line of ENV:Records reads
-  (S:Probe/Records.txt; docs/diagnostics.md). Test "records" (tests.md).
+  (S:Probe/Records.txt; docs/diagnostics.md).
 - Applied at a program's start under the OS (cart/vbr.c rec_hook): the extension patches three functions every
   program start and end passes, so no caller is changed (the 3.1 source, v40_src/kickstart): dos RunCommand, through
   which the Shell runs each command (shell/shell.c 1339; Execute, System and Run go through a Shell); exec AddTask,

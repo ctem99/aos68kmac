@@ -69,9 +69,9 @@ Python callers: `mkcd.build_cd(out, build, ks, systems, work, installer=..., kic
   multiplies the cylinder count with MULU.W: a 640 MB partition with 16-block cylinders has 78096 of them
   and reads as "Not a DOS disk").
 - `--autorun <args>` makes the install system run `Install <args>` from S:User-Startup with its output on SER: (tests).
-- `--scan` runs the trace scan (tests/scan.py) on the CD up to its first system: the boot pieces and the install system. The systems after it are the user's.
+- `--scan` runs the trace scan (scan.py) on the CD up to its first system: the boot pieces and the install system. The systems after it are the user's.
   The extras lie in the install system and are scanned with it; what the word list matches in them
-  without cause is in tests/scan_allow.txt (the register name JOYTEST in HWProbe, a path in AmiTCP's help).
+  without cause is in scan_allow.txt (the register name JOYTEST in HWProbe, a path in AmiTCP's help).
 
 Size (release build of 2026-12-19 with the systems of the reference CD: Workbench 3.1 from its six disks, the others from boot/release/stock-os39,
 stock-cwb-advsp and stock-cwb-os39, System.hdf each), in MB of 1,048,576 bytes:
@@ -194,9 +194,6 @@ renamed Extras.new and every file changes places by Rename, the old one into the
 end it is renamed Extras.old and deleted. A run that a switched-off Mac ended in the middle leaves Extras.new: the next
 call for that system undoes it first; one that ended while the drawer was deleted leaves nothing to undo. Control-C ends the extra at hand as a failure (return code 10). One second run
 after another changes nothing.
-
-Test: tests/run.py extras (tests.md): each extra and all of them against the host scripts, file by file, and the
-systems with all of them booted.
 
 ## Installer
 

@@ -1,4 +1,4 @@
-/* p96ptr: the pointer on an RTG Workbench for tests/run.py p96sprite (Mac.card's virtual hardware sprite, docs/p96.md
+/* p96ptr: the pointer on an RTG Workbench (Mac.card's virtual hardware sprite, docs/p96.md
  * "Pointer"). Moves the pointer by input events (input.device IND_WRITEEVENT 11, as bench/hwprobe/speed.c: devices/
  * inputevent.h ie_Class +4, ie_SubClass +5, ie_Code +6, ie_Qualifier +8, ie_X/ie_Y or ie_EventAddress +10;
  * IECLASS_NEWPOINTERPOS $13 with IESUBCLASS_PIXEL 1 and struct IEPointerPixel: screen, x, y; IECLASS_RAWMOUSE 2) and

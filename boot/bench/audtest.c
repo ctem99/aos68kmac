@@ -1,7 +1,7 @@
 /* audtest: audio.device test tone (cart/devices/audio.c). Allocates channels 0 and 1 (left and right),
  * plays a 32-sample sine at period 111 (3546895 / (32 * 111) = 998.6 Hz, PAL clock as audio.c) for
  * 999 cycles (1.00 s) on both, then reports to the cartridge's serial console (RTGINFO[8] puts_,
- * RTGINFO[9] hex, cart/vecs.c). The host side (tests/run.py) records qemu's sound output with
+ * RTGINFO[9] hex, cart/vecs.c). A host side records qemu's sound output with
  * -audiodev wav and checks pitch and duration. Run it from S:User-Startup ("audtest").
  * IOAudio layout (devices/audio.h): io_Device 20, io_Unit 24, io_Command 28, io_Flags 30, io_Error 31,
  * ioa_AllocKey 32, ioa_Data 34, ioa_Length 38, ioa_Period 42, ioa_Volume 44, ioa_Cycles 46; 68 bytes.

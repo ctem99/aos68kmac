@@ -16,7 +16,7 @@
  * ways, one and two shifts, A or B held, a shift in place and with D a word behind or ahead of A, the three fills, no
  * D (BZERO alone), a big blit, a column. Odd modulos (cases 58 on). The same cases agree with Minimig-AGA_MiSTer's blitter in simulation. Prints
  * "[blitpat] case N differs: ..." per case that differs and "[blitpat] done: N cases, M differ" on the cartridge's
- * serial console (RTGINFO[8] puts_, RTGINFO[9] hex). Run from S:User-Startup (test blitcheck, tests/run.py). Built
+ * serial console (RTGINFO[8] puts_, RTGINFO[9] hex). Run from S:User-Startup. Built
  * by "make blitpat" (bench/), position independent, one hunk, no relocations. */
 typedef unsigned char u8;
 typedef unsigned short u16;

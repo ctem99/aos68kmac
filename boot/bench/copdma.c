@@ -26,7 +26,7 @@
  *           "[copdma] changed: AUD0LEN n, AUD0PER n of 100", the frames after whose line 210 the cell held the
  *           list's value, both cells set to others before by the CPU (cart/vecs.c ci_go).
  * Then the copper list, COPCON, DMACON, INTENA as found, Permit, the old View, DisownBlitter, "[copdma] done".
- * tests/run.py test copdma runs it on OCS, ECS and AGA (qemu -append chipset=...) and checks the figures. Built by
+ * Built by
  * "make copdma", one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;

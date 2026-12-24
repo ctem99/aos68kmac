@@ -198,30 +198,21 @@ aosmac-linux-x86_64 or aosmac-windows-x86_64.exe. An x86_64 Mac executable is fr
 arm64 Mac one run under Rosetta). From boot/out/release freeze.py also packs the parts as aosmac/dist/aosmac-parts.zip;
 on a host without the m68k compiler they are read from it with `--parts aosmac-parts.zip`.
 
-The test aosmac on an executable in place of the source, with a comparison of the two images:
-
-    cd boot && AOSMAC=../aosmac/dist/aosmac-macos-arm64 python3 -I tests/run.py --hdf <test volume> --only aosmac
-
 The Linux and Windows executables (x86_64) are made by GitHub Actions: .github/workflows/aosmac.yml, started
 manually (Actions ▸ Run workflow) with the tag of a pre-release whose assets hold aosmac-parts.zip, frozen on a Mac with
 the m68k compiler. Each job checks out the tag, installs Python 3.14, downloads the zip and runs aosmac/ci.sh, which
 installs PyInstaller and amitools, runs freeze.py on the zip and tests the executable with its help and with
 generated inputs, refused ones and ones accepted with a note. The job uploads the executable to the same release. The Linux job's steps
 run on a Mac in a linux/amd64 container of ubuntu:24.04 (the runner's system) with the runner's Python (the
-actions/python-versions tarball, installed by its setup.sh) and binutils (boot/tests/linux_qemu.sh does so):
+actions/python-versions tarball, installed by its setup.sh) and binutils:
 
     bash aosmac/ci.sh <aosmac-parts.zip> aosmac-linux-x86_64
-
-The test aosmac on an image made by another build from the same files (the reference Kickstart, the wb31.hdf beside
-the test volume, the Picasso96 drawer), compared with the test's own image and then started:
-
-    cd boot && AOSMAC_IMAGE=<image> python3 -I tests/run.py --hdf <test volume> --only aosmac
 
 ## Inputs
 
 - `--kickstart`: a Kickstart image, accepted or refused by the contents of the file, by the rules for a file of Devs/Kickstarts (boot/docs/bootmenu.md "Kickstart
   files": sizes, swapped bytes, encrypted with the rom.key in the same drawer, what is refused and why), not by its release. One that the
-  cartridge has no write tables for (boot/tests/kssites.py) is adapted in the same way (boot/kickstarts.py adapted) and noted: it is slower, since all its
+  cartridge has no write tables for (boot/kssites.py) is adapted in the same way (boot/kickstarts.py adapted) and noted: it is slower, since all its
   writes to the chips go through the MMU. Without `--kickstart` the image starts the AROS ROM of boot/rom/aros (its licence in LICENSE and NOTICE.md there).
 - `--hdf`: an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block) with any contents ("What is read from a volume" below). It is read, not written; the image holds a copy. Without it the hard drive has no Workbench partition: with
   `--size` or `--work` the empty partition Work, else none; the Kickstart boots from a floppy disk (boot/docs/floppy.md "Disks at startup").
@@ -281,21 +272,20 @@ written; 1: a file missing or not accepted, named in one line; 2: a usage error.
 ## qemu
 
 The image runs in qemu 11.1.2 (https://download.qemu.org/qemu-11.1.2.tar.xz, sha256
-731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016) built with one patch from boot/tests/:
+731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016) built with one patch from boot/qemupatches/:
 
 - qemu-m68k-movec-68040.patch: MOVEC with a control register the 68040 lacks raises an illegal instruction
   exception, as on the CPU. Needed by the AROS ROM image: the AROS ROM reads PCR ($808) at its start, and stock
   qemu 11.1.2 stops there ("qemu: fatal: Unimplemented control register read 0x808"). The Kickstart image boots
   to Workbench in stock qemu 11.1.2 as well (measured 2026-12-17 on a macOS arm64 host: 15 of 15 boots; in 12 of
-  them Workbench drawers opened, the screens then equal to the project's patched build's; boot/tests/run.py test
-  aosmac passes with stock qemu and with this one patch). WHDLoad needs the patch too (its CPU probe).
+  them Workbench drawers opened, the screens then equal to the project's patched build's). WHDLoad needs the patch too (its CPU probe).
 
-The other patches in boot/tests/ (list: boot/tests/build_qemu.sh) are not needed for the start. The change is
+The other patches in boot/qemupatches/ (list: boot/qemupatches/build_qemu.sh) are not needed for the start. The change is
 described in the header of each patch. Behaviour without them:
 
 - qemu-m68k-fsave.patch: FSAVE writes an idle frame in the FPU reset state, so exec saves the FPU registers at
   every task switch and the ROM FastFileSystem's 512-byte stacks can overflow under file activity (seen in 8 of
-  18 test boots with file activity before the patch: boot/docs/tests.md "qemu"; none in the 15 boots above).
+  18 test boots with file activity before the patch; none in the 15 boots above).
 - qemu-m68k-tlb-modified.patch: the 68040's modified (M) bit is missed after a read (qemu issue 3486); the port
   then draws chip set screens by a rolling band of lines, and a CPU write into a bitplane shows within 64 frames
   instead of at the next one (boot/docs/cartridge.md).
@@ -306,13 +296,13 @@ described in the header of each patch. Behaviour without them:
   double-buffered Picasso96 screens).
 - qemu-scsi-daynaport.patch, qemu-bluescsi-toolbox.patch: the BlueSCSI's DaynaPORT network device and its
   Toolbox commands.
-- qemu-coreaudio-volume.patch, qemu-esp-pdma-stall.patch: for the test suite (sound output silent unless
+- qemu-coreaudio-volume.patch, qemu-esp-pdma-stall.patch: for tests (sound output silent unless
   QEMU_AUDIO_VOLUME is set; SCSI pseudo-DMA stalls with bus errors for its fault tests).
 
 On macOS (Xcode command line tools, glib, pixman, pkg-config and ninja from Homebrew, Python 3.11 or later),
-boot/tests/build_qemu.sh fetches, checks, patches and builds it into a separate prefix:
+boot/qemupatches/build_qemu.sh fetches, checks, patches and builds it into a separate prefix:
 
-    QEMU_PATCHES=qemu-m68k-movec-68040.patch sh boot/tests/build_qemu.sh $HOME/qemu-aosmac
+    QEMU_PATCHES=qemu-m68k-movec-68040.patch sh boot/qemupatches/build_qemu.sh $HOME/qemu-aosmac
 
 On Linux, the steps of build_qemu.sh without the Cocoa display, in a separate drawer, after the packages
 (Ubuntu 24.04 names: the minimal set of qemu's docs/devel/build-environment.rst with libslirp-dev for --enable-slirp;
@@ -324,13 +314,13 @@ without libfdt-dev configure stops at "Subproject dtc is buildable: NO"):
     curl -LO https://download.qemu.org/qemu-11.1.2.tar.xz
     echo "731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016  qemu-11.1.2.tar.xz" | sha256sum -c
     tar -xJf qemu-11.1.2.tar.xz
-    patch -d qemu-11.1.2 -p1 < <source>/boot/tests/qemu-m68k-movec-68040.patch
+    patch -d qemu-11.1.2 -p1 < <source>/boot/qemupatches/qemu-m68k-movec-68040.patch
     mkdir build && cd build
     ../qemu-11.1.2/configure --prefix=$HOME/qemu-aosmac --target-list=m68k-softmmu --enable-slirp \
         --disable-docs --disable-tools --disable-guest-agent --disable-werror
     make -j4 && make install
 
-boot/tests/linux_qemu.sh runs these lines as written in a linux/amd64 container of Ubuntu 24.04, with the Linux
+These lines were run as written in a linux/amd64 container of Ubuntu 24.04, with the Linux
 executable's image booted there headless to Workbench (2026-12-17: the build 555-601 s on an arm64 Mac under
 Rosetta, the screen equal to the test aosmac's 16 s after the start). Built from these packages qemu has no window; the Mac's screen is shown over VNC
 ("VNC server running on ::1:5900", a VNC viewer on localhost:5900). With libgtk-3-dev among the packages it opens a
@@ -341,5 +331,5 @@ The command line (`--mac-rom <rom>` prints it for the image written):
     qemu-system-m68k -M q800 -m 64 -bios <mac rom> -device scsi-hd,scsi-id=0,drive=hd0 \
         -drive if=none,id=hd0,file=<image>,format=raw
 
-`-m 64` is the RAM the test suite runs with. The guest writes to the image as to a disk; with
+`-m 64` is the RAM the measurements were made with. The guest writes to the image as to a disk; with
 `,snapshot=on` in the `-drive` option the image is not changed.

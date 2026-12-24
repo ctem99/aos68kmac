@@ -1,6 +1,6 @@
 /* sagatest: SAGA's chunky plane (chip set SAGA, saga/saga.c) as a program uses it, from a CLI. Each phase of ph[] draws
  * a picture into fast RAM, sets BPLHPT, BPLHMOD and GFXMODE, reads them back at $DFE1xx, says so on the debug console
- * (RTGINFO[8]) and waits for the left mouse button; tests/run.py saga compares the screen with the same picture.
+ * (RTGINFO[8]) and waits for the left mouse button.
  * The picture: at x, y red x ^ y, green x + 2y, blue 3x + y; in the 8-bit format colour 3x + 5y, colour i being red i,
  * green 255 - i, blue i with its nibbles swapped (written through $DFF388).
  * With ID on the command line the board number, and a chunky plane for half a second. With SAVE, with AmigaOS off (IPL 0,

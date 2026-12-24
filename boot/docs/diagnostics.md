@@ -25,7 +25,7 @@ Monitor:
 | `REGS VIA1|VIA2|SCC|ASC|SWIM|SCSI|DAFB|ALL` | Shows named registers |
 | `CPU` | Shows CACR, TC, ITT0/1, DTT0/1, URP/SRP, VBR, MMUSR, the stack pointers and SR, decoded |
 | `SCRIPT <file>` | Runs the commands of a file, one per line (`;` starts a comment line) |
-| `WAITTASK <name> [SECS=n]` | Waits until a task of that name exists (FindTask, once a second; at most n seconds, 300): return code 0, or 5 and "Not found" (tests/run.py ramfree waits for "Workbench") |
+| `WAITTASK <name> [SECS=n]` | Waits until a task of that name exists (FindTask, once a second; at most n seconds, 300): return code 0, or 5 and "Not found" |
 | `ECHO <text>` | Shows the text, and on the extension's console in development builds (RTGINFO[8]) |
 | `RECORDS` | Shows the program records the extension holds (diag.h D_RECORDS: the table C:LoadRecords built from ENV:Records), each as a line of ENV:Records reads, with the lines read and not taken (S:Probe/Records.txt; bootmenu.md "Program records") |
 
@@ -94,8 +94,7 @@ VIA ticks nested in the renders, with a line "parts: <sum> of <render> us per re
 cartridge.md "Idle frames", has no frame setup or line loop of its own: its time after the signatures is in "after the lines"); a build of
 `make RNDLAPS=1` (diag.h D_RND_LPARTS) adds the line loop's parts, each with its laps per render and the laps' own cost
 in it, about 1.8 us a lap in qemu, to show where the line loop's time goes (its unchanged frames go through their lines: the
-extension's idle frames off for them, bit 3 of D_RND_BAND): `make RNDLAPS=1`, `tests/run.py --only speed
---no-build` (out/tests/speed/Speed.txt; the comparison fails on the laps' cost), `make` again; a redrawn row, a full frame; on the lores screen an unchanged and a full
+extension's idle frames off for them, bit 3 of D_RND_BAND): `make RNDLAPS=1`, HWProbe SPEED, `make` again; a redrawn row, a full frame; on the lores screen an unchanged and a full
 frame with both caches off, an unchanged frame with the extension's rolling band cell set, diag.h D_RND_BAND, and the
 M-bit scan of its five planes through the extension's collector, with no page written since the last scan and with
 every page written before it; per mode a scrolling frame (a bitmap 64 pixels wider and
@@ -141,12 +140,9 @@ from one write in 7 (PC, samples, form, register, the five words at the PC when 
 cart/chip.c trap_note). In qemu the PC is the
 writing instruction's (its 68040 restarts the instruction); a write completed from the frame's write-backs (a
 real 68040) carries "+write-back" and the PC of the instruction executing when the fault was detected, a later
-one (M68040 UM 8.2.1, 8.4.6). `python3 -I tests/sites.py <report>... [--rom cart/ks.rom]` turns the section of
-Speed.txt or Extension.txt (CART) into a site list (Kickstart offset or program address); the speed test writes
-out/tests/speed/sites.txt. Each value is the median of
+one (M68040 UM 8.2.1, 8.4.6). Each value is the median of
 repeated measurements started at a vertical blank (five for most; speed.c header); the Workbench values are busy time, without the time the system waits.
-The report text stays in memory until the last measurement, so no file write falls between them. The test speed (docs/tests.md "Test suite") compares them with
-tests/ref/<ROM>/speed.txt, the host-dependent ones with tests/ref/<ROM>/speed-<arch>.txt (<ROM>: cart/ks.rom's folder; docs/tests.md "Pinned versions").
+The report text stays in memory until the last measurement, so no file write falls between them.
 
 The extension state comes from its diagnostic table (cart/diag.h; address in RTGINFO[15]): numbered
 cells only, the labels are in the probe's string table. ADB requests go through the extension's
@@ -164,10 +160,7 @@ restart the same command goes on behind the one that hung. Reports are written i
 hang with a file open on the volume can leave it with a bad block that stops the validator, and with it every later write.
 `Execute S:Q <name> <command>` does the same for one command typed by hand, the interrupt button's `HWProbe NMI` included. `Execute
 S:CD32`, after a start with Chip Set CD32, runs C:akitest (bench/akitest.c) on the data CD; its lines go to the debug console only,
-so the script takes them from the RAM log (`HWProbe RAMLOG`) into S:Probe/Akiko.txt. Test: `python3 -I tests/quadra1.py --card <folder>
---work <folder>`: the whole script in one start; then with two hangs, a crash and a failed command put into it, over four
-starts; then the sheet's parts for a person, typed and clicked, with the monitor command `nmi` for the interrupt button and a
-comparison of the parameter RAM and of a second disk before and after.
+so the script takes them from the RAM log (`HWProbe RAMLOG`) into S:Probe/Akiko.txt.
 
 ### DAFB set
 
@@ -238,7 +231,7 @@ on an SD card read failure, at a multiple of 32 KB (start_dataInTransfer, half o
 every phase change (lib/BlueSCSI_platform_RP2MCU/scsiPhy.cpp): a slow target at block boundaries, which the
 per-command times show. qemu: blind 5.2-6.1 MB/s with long moves, 3.3-3.6 MB/s with word moves, polled 0.31 MB/s,
 no byte different; READ(10) past the end: status 2, sense key 5, ASC `$21`; no bus error, except with the stalls of
-tests/qemu-esp-pdma-stall.patch (test pdmafault).
+qemupatches/qemu-esp-pdma-stall.patch (test pdmafault).
 
 EASC: registers from the [EASC] memory map (bitsavers mess/Enhanced_Apple_Sound_Chip_EASC.html) and NetBSD
 ascreg.h; the order of writes and the values as found from Apple's FinishBatmanInit (System 7.1 SndPrimitives.a
@@ -574,7 +567,7 @@ the 32 KB are fast RAM (memory.md "Memory layout").
 ## Network console (development builds)
 
 A development build sends the RAM log as UDP broadcasts through a DaynaPORT (a BlueSCSI's Wi-Fi bridge:
-net/bluescsi.ini.example; qemu: tests/qemu-scsi-daynaport.patch), so the console text reaches another machine on
+net/bluescsi.ini.example; qemu: qemupatches/qemu-scsi-daynaport.patch), so the console text reaches another machine on
 the network without a serial cable. cart/scsi.c netlog_tick, from the VIA1 tick:
 
 - On when macscsi.device finds a DaynaPORT at the start (INQUIRY type 3, vendor "Dayna"; the first ID); the console
@@ -607,7 +600,7 @@ Receiving: `python3 boot/netlog.py` on a computer on the same network (UDP port 
 <file>` stores it, and gaps are named on stderr: frame numbers missing (lost on the network) and bytes lost in
 the ring; a frame number 0 or another boot count starts a new boot (a line `==== netlog: boot <n> ====` in the
 file). `--report <file>` writes a JSON summary at the end (Ctrl-C). `--frames <host>:<port>` takes raw Ethernet
-frames as qemu's `-netdev dgram` sends them and checks their headers and checksums (test netlog, tests.md). A
+frames as qemu's `-netdev dgram` sends them and checks their headers and checksums. A
 crash record received whole is printed as `reports.py --crash` prints its entry (the text, then the dump records
 decoded); `--crash-dir <folder>` stores each as `crash-<n>-<number>.txt` (n: the n-th boot received) and its dump
 as `.bin`; a record not received whole is named on stderr and in the report. `--counters` prints the counters on

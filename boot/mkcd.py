@@ -282,7 +282,7 @@ class Layout(dict):
 
 
 def scan_own(out, layout, work):
-    """trace scan (tests/scan.py) of the CD's own parts: the maps, the driver, the HFS boot volume, the payload,
+    """trace scan (scan.py) of the CD's own parts: the maps, the driver, the HFS boot volume, the payload,
     and the install system; what the word list matches in the files that this one has from the user's volume is theirs. Returns scan.py's exit status."""
     own_end = sum(layout['parts'][0][1:])
     part = os.path.join(work, 'own.img')
@@ -292,7 +292,7 @@ def scan_own(out, layout, work):
             b = s.read(min(left, 1 << 22))
             if not b: break
             d.write(b); left -= len(b)
-    r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'tests', 'scan.py'), part])
+    r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'scan.py'), part])
     os.remove(part)
     return r.returncode
 

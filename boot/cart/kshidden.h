@@ -2,7 +2,7 @@
  * replaces, whose replacement lives in cart/devices/ (or the directory named) with its own RomTag (romtags.S) under the
  * SAME name; and a module for hardware a Mac does not have, which nothing replaces (opening it fails as on an Amiga
  * without that hardware). To switch off another module: add its name here; to replace one, also a RomTag + code.
- * tests/kssites.py and kickfile/kssites.h read the names here and leave out the write sites inside these modules. */
+ * kssites.py and kickfile/kssites.h read the names here and leave out the write sites inside these modules. */
 #ifndef KSHIDDEN_H
 #define KSHIDDEN_H
 static const char *const ks_hidden[] = {

@@ -1,4 +1,4 @@
-/* fault: takes the place of a measurement in the test of the card's script (tests/quadra1.py; never on the card).
+/* fault: takes the place of a measurement in a trial of the card's script (never on the card).
  *   fault fail    return code 20
  *   fault hang    writes T:Fault.txt and leaves it open, as a measurement its report, then stops the CPU's work at IPL 7
  *                 for good

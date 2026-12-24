@@ -50,7 +50,7 @@ missing or not accepted, named in one line; 2: a usage error.
 One image file, by default HD00_512.hda: BlueSCSI's name for SCSI ID 0, LUN 0, 512-byte sectors.
 
 - Quadra 800: the image on the BlueSCSI's SD card as HD00_512.hda, with no other image at SCSI ID 0.
-- qemu: version 11.1.2 with the patch boot/tests/qemu-m68k-movec-68040.patch, which the AROS ROM and WHDLoad need. An
+- qemu: version 11.1.2 with the patch boot/qemupatches/qemu-m68k-movec-68040.patch, which the AROS ROM and WHDLoad need. An
   image with a Kickstart also starts in unpatched qemu 11.1.2 (tested with Kickstart 40.063). The command, as printed
   with `--mac-rom`:
 
@@ -64,8 +64,8 @@ One image file, by default HD00_512.hda: BlueSCSI's name for SCSI ID 0, LUN 0, 5
 
 - **Machines.** Target: the Quadra 800. The Quadra and Centris 610 and 650 have the same ROM and are accepted by the
   loader, not tested. Every other Mac is returned to its ROM (README.md "Machines").
-- **qemu.** Test suite (`make test`; boot/docs/tests.md): 52 of 52 tests passed on 2026-12-17, on the source of that
-  day. Test material: qemu 11.1.2 with the project's 9 patches (boot/tests/build_qemu.sh), Kickstart 40.063, a
+- **qemu.** The test suite of that time: 52 of 52 tests passed on 2026-12-17, on the source of that
+  day. Test material: qemu 11.1.2 with the project's 9 patches (boot/qemupatches/build_qemu.sh), Kickstart 40.063, a
   Workbench 3.1 volume with Picasso96 2.0, 64 MB of RAM, a macOS arm64 host. Subjects: the start to Workbench on the
   Kickstart and on the AROS ROM; chip set display and Picasso96 screens; the Early Startup Control and its settings;
   sound, serial, MIDI and printer ports; SLIP; floppy images; CD-ROM and HFS volumes; folder disks and system

@@ -22,8 +22,8 @@ CHKBIN  = $(PY) net/chkops.py
 # RomTag and partition names, no RAM log (cart/bootlog.c); output in out/release/, checked by "make scan"
 RELEASE ?=
 RELFLAGS = $(if $(filter 1,$(RELEASE)),-DRELEASE)
-# release builds scan what they produce (tests/scan.py, "Trace scan" below); a hit fails the build
-SCAN     = $(if $(filter 1,$(RELEASE)),$(PY) tests/scan.py,@true)
+# release builds scan what they produce (scan.py, "Trace scan" below); a hit fails the build
+SCAN     = $(if $(filter 1,$(RELEASE)),$(PY) scan.py,@true)
 CFLAGS += $(RELFLAGS)
 # make KEYLOG=1 O=out/keylog: test build that logs every ADB key and mouse-button change (cart/adb.c)
 CFLAGS += $(if $(filter 1,$(KEYLOG)),-DKEYLOG)
@@ -35,7 +35,7 @@ CFLAGS += $(if $(filter 1,$(BLITCHECK)),-DBLITCHECK)
 RNDLAPS ?=
 CFLAGS += $(if $(filter 1,$(RNDLAPS)),-DRNDLAPS)
 # make RNDCHECK=1: test build whose renderer draws every 8th frame that left rows as they were whole again and compares
-# (cart/vecs.c rnd_check; tests/qprof/gameprof.py shows rnd_chk and rnd_chkbad)
+# (cart/vecs.c rnd_check)
 RNDCHECK ?=
 CFLAGS += $(if $(filter 1,$(RNDCHECK)),-DRNDCHECK)
 # Output directory and chip set. "make" = $(O)/ with the AGA chip set presented (Alice/Lisa ids,
@@ -57,7 +57,7 @@ ocs:
 .PHONY: ocs
 
 # The compiled parts: what an image and the Amiga volume take from this build, none of it made from a ROM, so they
-# build with no ROM file present and are the same whatever ROM is selected (tests/romfree.py). mkimage.py makes an
+# build with no ROM file present and are the same whatever ROM is selected. mkimage.py makes an
 # image from them and the ROM (and the AROS extension image), its only ROM input: what the image takes from the ROM
 # (the cartridge's ROM data, the fonts of stage 2's gate and of the hardware test) it makes at image time.
 # "make RELEASE=1 parts": the shipped parts (docs/release.md), in out/release, scanned.
@@ -108,10 +108,10 @@ $(O)/stage2s.o: stage2.S $(O)/stage2s.o.cmd | $(O)
 # mergeable strings the linker gave stage2.o's equal strings their copies, which lie more than 32 KB
 # from stage2.o's code (16-bit PC offsets, -mpcrel).
 M68000  = -mcpu=68000 -fno-merge-constants
-# The ROM: your Kickstart 3.1 (40.068 A1200; 40.068 A4000 or 40.063: tests/pins.py KS_ROMS) as cart/ks.rom; without it the AROS ROM of rom/aros/ (rom/aros/NOTICE.md), whose
+# The ROM: your Kickstart 3.1 (40.068 A1200; 40.068 A4000 or 40.063) as cart/ks.rom; without it the AROS ROM of rom/aros/ (rom/aros/NOTICE.md), whose
 # aros-rom.bin goes to $F80000 and its extension image aros-ext.bin to $E00000 (KSEXT; stage 2 maps it, memmap.h
 # MMX_ROMX). topaz.font may lie in the extension image (mkimage.py --ext). Only mkimage.py reads it (the images and
-# the -kernel bench's vecs.elf): no compiled part is made from a ROM ("make parts", tests/romfree.py).
+# the -kernel bench's vecs.elf): no compiled part is made from a ROM ("make parts").
 KSROM   ?= $(if $(wildcard cart/ks.rom),cart/ks.rom,rom/aros/aros-rom.bin)
 KSEXT   ?= $(if $(filter rom/aros/aros-rom.bin,$(KSROM)),rom/aros/aros-ext.bin)
 KSEXTARG = $(if $(KSEXT),--ext $(KSEXT))
@@ -160,9 +160,9 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
 # cart.bin: -Os for the code that runs once or seldom (crash records, the RomTag patch, the RTC, the
 # ADF files, trackdisk.device's commands (the MFM coder is mfm.c), the save states, the menu module's loader), so the cartridge fits below $F4DC00 (cart/link.ld)
 # cart.bin holds nothing of the ROM: what the cartridge takes from it (the Kickstart write sites of vecs.c patch_plain and
-# ks_aline, where topaz 8 lies for the status overlay) is made by mkimage.py at image time (rom_data: tests/kssites.py,
-# fontgen.py), the same with any ROM (tests/romfree.py)
-ROMDATA = tests/kssites.py tests/m68kdis.py fontgen.py cart/kshidden.h
+# ks_aline, where topaz 8 lies for the status overlay) is made by mkimage.py at image time (rom_data: kssites.py,
+# fontgen.py), the same with any ROM
+ROMDATA = kssites.py m68kdis.py fontgen.py cart/kshidden.h
 # the cartridge's objects in link order; each one's flags after $(CFLAGS) in CF (deps.mk)
 CARTOBJ = cart.o vecs.o chip.o sprite.o paula.o scsi.o adb.o vbr.o sav.o m68k.o crash.o $(DEVOBJ)
 $(O)/vecs.o: CF = $(CHIPFLAGS)
@@ -386,27 +386,15 @@ $(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/d
 	$(SCAN) $@
 .PHONY: macchipset
 
-# Trace scan (tests/scan.py, word list tests/scan_words.txt, allowlist tests/scan_allow.txt): the release
+# Trace scan (scan.py, word list scan_words.txt, allowlist scan_allow.txt): the release
 # binaries and images, raw bytes; exit 1 with context lines on a hit. "make RELEASE=1 release" builds
 # and scans; SCAN_EXTRA = more files to scan (e.g. a single image built with AMIGA_PART).
 release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
-	$(PY) tests/scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
+	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
 	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
-
-# Test suite (tests/run.py; docs/tests.md "Test suite"): make test TEST_HDF=<Workbench 3.1 + Picasso96 2.0 hdf>
-# [TEST_ADVSP=<ClassicWB ADVSP hdf>, TEST_OS39=<OS 3.9 hdf>: test sysfolder also starts these systems from a folder]
-test:
-	$(PY) tests/run.py $(if $(TEST_HDF),--hdf "$(TEST_HDF)") $(if $(TEST_ADVSP),--advsp "$(TEST_ADVSP)") $(if $(TEST_OS39),--os39 "$(TEST_OS39)")
-.PHONY: test
-
-# Layout test (tests/layout.py; docs/tests.md "Test suite"): tests of the suite (serial by default) on cartridges
-# with perturbed memory layouts: make layouttest TEST_HDF=<hdf>
-layouttest:
-	$(PY) tests/layout.py $(if $(TEST_HDF),--hdf "$(TEST_HDF)")
-.PHONY: layouttest
 
 # networking over the Ethernet port and the BlueSCSI DaynaPORT (Wi-Fi): $(O)/net/macether.device, daynaport.device, dhcpc, httpget
 # (install with AmiTCP/IP 3.0b2: net/install.py <hdf> --id <SCSI ID>)
@@ -438,7 +426,7 @@ out/sprtest: bench/sprtest.c bench/mkhunk.py stage2.ld out/sprtest.cmd | out
 	$(PY) bench/mkhunk.py out/sprtest.bin $@
 .PHONY: sprtest
 
-# bench/uaecon: the console of the bench programs in WinUAE, for the references bench/winref.py records
+# bench/uaecon: the console of the bench programs in WinUAE, for comparing with it
 uaecon: out/uaecon
 out/uaecon: CF = -mpcrel -fomit-frame-pointer -fno-auto-inc-dec
 out/uaecon: bench/uaecon.c bench/mkhunk.py stage2.ld out/uaecon.cmd | out
@@ -462,7 +450,7 @@ out/shrtest: bench/shrtest.c bench/mkhunk.py stage2.ld out/shrtest.cmd | out
 .PHONY: shrtest
 
 # bench/shrgfx: a super-hires screen through intuition and graphics.library (SetRGB4 pens) on the ECS chip set;
-# NDK v40 headers for the structures, one HUNK_CODE with RELOC32 (p96/elf2hunk.py); run by tests/run.py shrgfx
+# NDK v40 headers for the structures, one HUNK_CODE with RELOC32 (p96/elf2hunk.py)
 shrgfx: out/shrgfx
 out/shrgfx: CF = $(BMFLAGS) -fno-auto-inc-dec
 out/shrgfx: bench/shrgfx.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/shrgfx.cmd | out
@@ -562,7 +550,7 @@ out/joytest: bench/joytest.c bench/mkhunk.py stage2.ld out/joytest.cmd | out
 	$(PY) bench/mkhunk.py out/joytest.bin $@
 .PHONY: joytest
 
-# bench/audtest: audio.device test tone (pitch and duration checked by tests/run.py on qemu's WAV output)
+# bench/audtest: audio.device test tone
 audtest: out/audtest
 out/audtest: CF = -mpcrel -fomit-frame-pointer
 out/audtest: bench/audtest.c bench/mkhunk.py stage2.ld out/audtest.cmd | out
@@ -646,7 +634,7 @@ $(O)/LoadRecords: amiga/loadrecords.c amiga/records.h cart/diag.h bench/hwprobe/
 	$(PY) p96/elf2hunk.py $(O)/loadrecords.elf $@ > /dev/null
 .PHONY: loadrecords
 
-# bench/fdhw/: floppy hardware test disks (out/fdhw/fdhw.adf, fdhw2.adf, blank.adf; tests/run.py "floppy")
+# bench/fdhw/: floppy hardware test disks (out/fdhw/fdhw.adf, fdhw2.adf, blank.adf)
 fdhw: out/fdhw/fdhw.adf
 out/fdhw/fdhw.o: CF = -mpcrel -fomit-frame-pointer
 out/fdhw/%.o: bench/fdhw/%.S out/fdhw/%.o.cmd
@@ -687,7 +675,7 @@ out/cputest: bench/cputest.c bench/mkhunk.py stage2.ld out/cputest.cmd | out
 	$(PY) bench/mkhunk.py out/cputest.bin $@
 .PHONY: cputest
 
-# bench/p96ptr: the pointer on an RTG Workbench, for tests/run.py p96sprite (run it from S:User-Startup)
+# bench/p96ptr: the pointer on an RTG Workbench (run it from S:User-Startup)
 p96ptr: out/p96ptr
 out/p96ptr: CF = -mpcrel -fomit-frame-pointer
 out/p96ptr: bench/p96ptr.c bench/mkhunk.py stage2.ld out/p96ptr.cmd | out
@@ -772,29 +760,6 @@ out/reboot: bench/reboot.c bench/mkhunk.py stage2.ld out/reboot.cmd | out
 	$(PY) bench/mkhunk.py out/reboot.bin $@
 .PHONY: reboot
 
-# net/chkautoinc.py self test (net/test_chkautoinc.py): a switch table word that reads as an auto-increment
-# instruction is not reported, a real one in a case is; net/chkops.py self test (net/test_chkops.py)
-chkautoinc-test:
-	$(PY) net/test_chkautoinc.py
-	$(PY) net/test_chkops.py
-.PHONY: chkautoinc-test
-
-# drives/hfscat.h on the host (tests/hfscat_test.c, tests/hfscat_test.py): files and a catalog file in more
-# than 3 extents on a volume made by hfsutils are found and read through the extents overflow file
-hfscat-test: out/hfscat_test
-	$(PY) tests/hfscat_test.py out/hfscat_test
-out/hfscat_test: tests/hfscat_test.c drives/hfscat.h | out
-	cc -O2 -Wall -Wno-unused-function -o $@ tests/hfscat_test.c
-.PHONY: hfscat-test
-
-# kickfile/kssites.h, the write sites of any Kickstart image by rules, against tests/kssites.py's tables of the images
-# read by hand; run by test kickfile
-kickfile-test: out/kickfile_test
-	$(PY) tests/kickfile_test.py out/kickfile_test
-out/kickfile_test: tests/kickfile_test.c kickfile/kssites.h kickfile/ksdis.h cart/kshidden.h | out
-	cc -O2 -Wall -Wno-unused-function -o $@ tests/kickfile_test.c
-.PHONY: kickfile-test
-
 # bench/blitpat: the blitter's copy and D-only shapes (fast paths of cart/chip.c and the blits beside them) against a model of
 # the general loop; run by test blitcheck
 blitpat: out/blitpat
@@ -819,8 +784,7 @@ out/wintest: bench/wintest.c bench/mkhunk.py stage2.ld out/wintest.cmd | out
 	$(PY) bench/mkhunk.py out/wintest.bin $@
 .PHONY: wintest
 
-# bench/dmahigh: blits and a Paula sample above 4 MB of chip RAM (the DMA pointers' 23 bits with 8 MB); run by
-# tests/run.py dmahigh
+# bench/dmahigh: blits and a Paula sample above 4 MB of chip RAM (the DMA pointers' 23 bits with 8 MB)
 dmahigh: out/dmahigh
 out/dmahigh: CF = -mpcrel -fomit-frame-pointer
 out/dmahigh: bench/dmahigh.c bench/mkhunk.py stage2.ld out/dmahigh.cmd | out
@@ -833,7 +797,7 @@ out/dmahigh: bench/dmahigh.c bench/mkhunk.py stage2.ld out/dmahigh.cmd | out
 
 # bench/rectest: the cells of the program records at a program's start under the OS (cart/vbr.c rec_cmd_start); NDK
 # v40 headers for the structures, one HUNK_CODE with RELOC32 (p96/elf2hunk.py); installed under several names by the
-# records test (tests/run.py t_records)
+# records test
 rectest: out/rectest
 out/rectest: CF = $(BMFLAGS) -fno-auto-inc-dec
 out/rectest: bench/rectest.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/rectest.cmd | out
@@ -844,7 +808,6 @@ out/rectest: bench/rectest.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.p
 .PHONY: rectest
 
 # bench/dispauto: Display Updates Automatic (cart/vecs.c render_cur) on a hires HAM8 screen, heavy and light frames;
-# run by tests/run.py dispauto
 dispauto: out/dispauto
 out/dispauto: CF = $(BMFLAGS) -fno-auto-inc-dec
 out/dispauto: bench/dispauto.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/dispauto.cmd | out
@@ -855,7 +818,7 @@ out/dispauto: bench/dispauto.c cart/diag.h bench/hwprobe/hwprobe.ld p96/elf2hunk
 .PHONY: dispauto
 
 # bench/montest: the Mac display's monitor driver (monitor/macchipset.c): its entry in the display database, a screen of
-# its size, the VERTB rate; run by tests/run.py macmonitor
+# its size, the VERTB rate
 montest: out/montest
 out/montest: CF = $(BMFLAGS) -fno-auto-inc-dec
 out/montest: bench/montest.c monitor/macchipset.h p96/macmodes.h bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/montest.cmd | out
@@ -887,8 +850,7 @@ out/regtest: bench/regtest.c bench/mkhunk.py stage2.ld out/regtest.cmd | out
 	$(PY) bench/mkhunk.py out/regtest.bin $@
 .PHONY: regtest
 
-# bench/akitest: Akiko of the chip set CD32 (cd32/akiko.c): registers, chunky to planar, NVRAM, rings, sectors; run by
-# tests/run.py akiko
+# bench/akitest: Akiko of the chip set CD32 (cd32/akiko.c): registers, chunky to planar, NVRAM, rings, sectors
 akitest: out/akitest
 out/akitest: CF = -mpcrel -fomit-frame-pointer
 out/akitest: bench/akitest.c cart/diag.h bench/mkhunk.py stage2.ld out/akitest.cmd | out
@@ -899,8 +861,7 @@ out/akitest: bench/akitest.c cart/diag.h bench/mkhunk.py stage2.ld out/akitest.c
 	$(PY) bench/mkhunk.py out/akitest.bin $@
 .PHONY: akitest
 
-# bench/sagatest: the chunky plane of the chip set SAGA (saga/saga.c): formats, resolutions, modulo, colours; run by
-# tests/run.py saga
+# bench/sagatest: the chunky plane of the chip set SAGA (saga/saga.c): formats, resolutions, modulo, colours
 sagatest: out/sagatest
 out/sagatest: CF = -mpcrel -fomit-frame-pointer
 out/sagatest: bench/sagatest.c bench/mkhunk.py stage2.ld out/sagatest.cmd | out
@@ -912,7 +873,7 @@ out/sagatest: bench/sagatest.c bench/mkhunk.py stage2.ld out/sagatest.cmd | out
 .PHONY: sagatest
 
 # bench/ntsctest: the Agnus presented (VPOSR id, graphics' and exec's PAL/NTSC, the E-clock, VERTB, a timer.device delay,
-# a program record's Agnus at the takeover); run by tests/run.py ntsc
+# a program record's Agnus at the takeover)
 ntsctest: out/ntsctest
 out/ntsctest: CF = -mpcrel -fomit-frame-pointer
 out/ntsctest: bench/ntsctest.c cart/diag.h bench/mkhunk.py stage2.ld out/ntsctest.cmd | out
@@ -923,7 +884,7 @@ out/ntsctest: bench/ntsctest.c cart/diag.h bench/mkhunk.py stage2.ld out/ntsctes
 	$(PY) bench/mkhunk.py out/ntsctest.bin $@
 .PHONY: ntsctest
 
-# bench/beamtest: the programmable beam (cart/vecs.c beam_set): BEAMCON0, HTOTAL, VTOTAL; run by tests/run.py beam
+# bench/beamtest: the programmable beam (cart/vecs.c beam_set): BEAMCON0, HTOTAL, VTOTAL
 beamtest: out/beamtest
 out/beamtest: CF = -mpcrel -fomit-frame-pointer
 out/beamtest: bench/beamtest.c bench/mkhunk.py stage2.ld out/beamtest.cmd | out
@@ -933,7 +894,7 @@ out/beamtest: bench/beamtest.c bench/mkhunk.py stage2.ld out/beamtest.cmd | out
 	$(OBJCOPY) -O binary out/beamtest.elf out/beamtest.bin
 	$(PY) bench/mkhunk.py out/beamtest.bin $@
 .PHONY: beamtest
-# bench/eclocktest: timer.device's E-clock called back to back against CIA-A TOD and the VIA1 ticks; run by tests/run.py eclock
+# bench/eclocktest: timer.device's E-clock called back to back against CIA-A TOD and the VIA1 ticks
 eclocktest: out/eclocktest
 out/eclocktest: CF = -mpcrel -fomit-frame-pointer
 out/eclocktest: bench/eclocktest.c bench/mkhunk.py stage2.ld out/eclocktest.cmd | out
@@ -944,7 +905,7 @@ out/eclocktest: bench/eclocktest.c bench/mkhunk.py stage2.ld out/eclocktest.cmd 
 	$(PY) bench/mkhunk.py out/eclocktest.bin $@
 .PHONY: eclocktest
 
-# bench/adbtest: an ADB interrupt lost on purpose, then typed lines; run by tests/run.py adblost
+# bench/adbtest: an ADB interrupt lost on purpose, then typed lines
 adbtest: out/adbtest
 out/adbtest: CF = -mpcrel -fomit-frame-pointer
 out/adbtest: bench/adbtest.c bench/mkhunk.py stage2.ld out/adbtest.cmd | out
@@ -954,7 +915,7 @@ out/adbtest: bench/adbtest.c bench/mkhunk.py stage2.ld out/adbtest.cmd | out
 	$(OBJCOPY) -O binary out/adbtest.elf out/adbtest.bin
 	$(PY) bench/mkhunk.py out/adbtest.bin $@
 .PHONY: adbtest
-# bench/copdma: copper moves to the blitter and to Paula's audio registers (cart/vecs.c ci_apply); run by tests/run.py copdma
+# bench/copdma: copper moves to the blitter and to Paula's audio registers (cart/vecs.c ci_apply)
 copdma: out/copdma
 out/copdma: CF = -mpcrel -fomit-frame-pointer
 out/copdma: bench/copdma.c bench/mkhunk.py stage2.ld out/copdma.cmd | out

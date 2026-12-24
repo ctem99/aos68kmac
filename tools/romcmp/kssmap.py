@@ -1,4 +1,4 @@
-"""kssmap.py: boot/tests/kssites.py's 40.063 addresses (REGIONS, CALLS, AL_ROOTS, AL_FRAME and its roots) carried to
+"""kssmap.py: boot/kssites.py's 40.063 addresses (REGIONS, CALLS, AL_ROOTS, AL_FRAME and its roots) carried to
 another image through the alignment (align.py), and kssites.py run on that image with them.
 kssites.py itself is not changed: a copy with the mapped constants and without the 40.063
 check is written to the output directory and run there with --list; the sites are counted per module.
@@ -10,7 +10,7 @@ from roms import *
 from align import runs, clean, Map
 from dis import module_ranges
 
-KSS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'boot', 'tests', 'kssites.py')
+KSS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'boot', 'kssites.py')
 key, out = sys.argv[1], sys.argv[2]
 os.makedirs(out, exist_ok=True)
 src = open(KSS).read()

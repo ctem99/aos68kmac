@@ -19,9 +19,9 @@ Commands: ../README.md "Release".
   network block of S:User-Startup between ";BEGIN network" and ";END network" (net/install.py; the
   markers of earlier versions, ";BEGIN aosmac68k-net", are still replaced). The wb_rom test finds no
   "aos68kmac" or "aosmac" in its image after the boot but in the Mac boot blocks' development names (stage1.S).
-- Trace scan: tests/scan.py searches raw bytes (all partitions, free blocks included) for the words of
-  tests/scan_words.txt (case-insensitive) and allows a hit only inside an entry of
-  tests/scan_allow.txt (required names, third-party text). Each hit is printed with offset, block and
+- Trace scan: scan.py searches raw bytes (all partitions, free blocks included) for the words of
+  scan_words.txt (case-insensitive) and allows a hit only inside an entry of
+  scan_allow.txt (required names, third-party text). Each hit is printed with offset, block and
   context; a hit fails the build. Release builds scan what they produce (all, p96, single);
   `make RELEASE=1 scan` scans out/release again (SCAN_EXTRA = more files). Both lists are plain
   lines without comments.
@@ -45,7 +45,7 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
 - The copy gets amiga/install.py's ShutDown, Floppy and LoadRecords, cdfs/install.py's MacFileSystem with its back ends MacFileSystem.hfsplus and .iso (CD0, MAC0-MAC3)
   and with --p96 p96/install.py's Picasso96 2.0 and Mac.card, without
   diskimage/install.py. Every date written on it is the volume's last-change date (amivol.py fixed_dates), so the
-  same inputs give the same image apart from the HFS boot volume's dates (tests/imgcmp.py).
+  same inputs give the same image apart from the HFS boot volume's dates.
 - --kickstarts: files for Devs/Kickstarts (kickstarts.py), on the CD an extra (install.md "Extras").
 - --size, --workbench, --work: the partitions as the installer sizes them (layout.py, after amiga/installer.c smallest_mb, default_mb, auto_sizes, fit_sizes,
   wrong): amivol.repack copies the volume file by file into one of the size, amivol.empty formats Work, layout.write_drive puts them behind the Mac part of
@@ -61,7 +61,7 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
   workbench, kickstart, picasso96, mac_rom, qemu_version; mkcd.py installer_base, system, kickstart, archives; kickstarts.collect), which raises
   hosttool.Refused with the line that the command line prints; the build is the tool's command in a process group of its own. Test gui.
 - A failure is one line naming the file missing or wrong; exit 1 (usage errors 2).
-- No host program: amitools for the volume, hfswrite.py for HFS, tests/m68kdis.py for the Kickstart sites, lzh.py
+- No host program: amitools for the volume, hfswrite.py for HFS, m68kdis.py for the Kickstart sites, lzh.py
   for LhA (test aosmac runs it with PATH=/usr/bin:/bin).
 - Executables (../aosmac/README.md "Executables"): ../aosmac/freeze.py freezes the tool, its modules, the parts and
   the AROS ROM into one file per system and architecture (PyInstaller 6.22.3, ../aosmac/aosmac.spec) in

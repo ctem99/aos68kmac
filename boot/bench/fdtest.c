@@ -1,6 +1,6 @@
 /* fdtest: trackdisk.device on disk images (cart/floppy/trackdisk.c) from an AmigaDOS program; run
  * from S:User-Startup after "Floppy DF0: <unformatted image>" and "Floppy DF1: <FFS image with
- * hello.txt>" (tests/run.py "floppy"). Reports on the cartridge's console (RTGINFO[8]):
+ * hello.txt>". Reports on the cartridge's console (RTGINFO[8]):
  *  unit 0: TD_CHANGESTATE, TD_PROTSTATUS, TD_GETDRIVETYPE, TD_GETNUMTRACKS, TD_GETGEOMETRY,
  *    NSCMD_DEVICEQUERY; CMD_WRITE/CMD_READ of a track; TD_RAWREAD with IOTDF_WORDSYNC decoded here;
  *    TD_RAWWRITE of an MFM track made here, read back with CMD_READ; IOERR_BADLENGTH for a bad

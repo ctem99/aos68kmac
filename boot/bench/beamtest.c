@@ -19,7 +19,7 @@
  *           a copper list that shows 2 hires planes of 640 x 480 from line 20 (DIWHIGH $2100: the stop at line 500)
  *           with a test pattern (pattern, below); sprites off. After 10 new frames "[beamtest] hires480: shown, highest
  *           line M", then the left mouse button (CIA-A PRA bit 6) pressed and let go, or 60 s of E-clock:
- *           "[beamtest] hires480: button" or "...: no button" (tests/run.py takes the Mac screen in between)
+ *           "[beamtest] hires480: button" or "...: no button"
  *   hires400  the same with the stop at line 420 (DIWSTOP $A4C1): 400 lines, shown 1:1 in the middle of 480 rows
  *   ntsc    BEAMCON0 $0000 (PAL bit clear): 263 lines (a long field; hard_2 "Vertical Beam Position": 262, 263)
  *   lace    the same with BPLCON0 LACE: 263 (a long field; the port's VPOSR LOF stays set off VBR 0)
@@ -31,7 +31,7 @@
  *   wb      the Workbench as it comes up (the test volume: on the Mac.card, so the View's monitor is the one
  *           rtg.library made for the card's mode)
  *   chip    a screen of the default monitor in front (OpenScreenTagList, SA_DisplayID HIRES_KEY), closed after
- * tests/run.py test beam checks the figures. Built by "make beamtest", one hunk. */
+ * Built by "make beamtest", one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -108,7 +108,7 @@ static u32 found;                                        /* measuring the beam a
 static u32 cop_in, cop_out, cop_x;                        /* COPER: raised between lines below and from 320 of one frame;
                                                            * elsewhere in one frame; across frames (not placed) */
 /* secs seconds of E-clock from the second new frame on; L: the lines a frame should have. Run under qemu -icount
- * (tests/run.py test beam), so no host load holds a tick back. The E-clock is read in the middle of a frame (the first
+ * so no host load holds a tick back. The E-clock is read in the middle of a frame (the first
  * sample at line L / 2 or later), each time with the sample just taken: the virtual CIAs count nothing while the
  * cartridge draws, which it does at the start of a frame here (no bitplanes: the render waits for no display line),
  * and catch up in the ticks after (vecs.c cia_count). */

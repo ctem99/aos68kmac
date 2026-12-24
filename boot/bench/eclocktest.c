@@ -16,7 +16,7 @@
  * one before it, as where timer B stands at 0 with its underflow already told). An 8520's
  * timer goes on between two calls; the virtual CIAs count at the VIA1 ticks, 181 counts apart, and in these two functions
  * (cart/vecs.c cia_now).
- * tests/run.py test eclock checks the figures. Built by "make eclocktest", one hunk. */
+ * Built by "make eclocktest", one hunk. */
 typedef unsigned char u8;
 typedef unsigned int u32;
 typedef int s32;

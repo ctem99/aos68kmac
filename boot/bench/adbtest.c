@@ -1,4 +1,4 @@
-/* adbtest: a lost ADB interrupt on purpose (cart/adb.c adb_tick, ADB_WAIT; tests/run.py test adblost). Run from
+/* adbtest: a lost ADB interrupt on purpose (cart/adb.c adb_tick, ADB_WAIT). Run from
  * S:User-Startup, its Input() the Shell window. Every line read there goes to the extension's console as
  * "[adbtest] line <text>". A line "1" or "2" then, 1 s later (the Return key let go), sets the extension's test cell
  * (cart/diag.h D_ADB_DROP, development builds) to that number: the next interrupt in A_SENDING or A_READING is taken as

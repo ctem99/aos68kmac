@@ -1,4 +1,4 @@
-"""stockwb31.py: a volume made from the six disks of Workbench 3.1, test material for the suite (tests/run.py) and the ground on which stock39.py and
+"""stockwb31.py: a volume made from the six disks of Workbench 3.1, the ground on which stock39.py and
 stockadvsp.py install the systems of the user's reference CD. No tool that builds a hard drive or a CD uses it.
 Usage: <venv>/bin/python -I stockwb31.py --adfs <the six disks as ADF files> --out <volume image> --wb31-pre <image.gz, or WB31_PRE> [--size 64Mi]"""
 import argparse, gzip, hashlib, os, shutil, struct, sys, tempfile

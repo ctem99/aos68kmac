@@ -1,6 +1,6 @@
 /* regtest: register semantics the chip register audit fixed, each as a program sees it. Prints
  * "[regs] <name> ... ok" or "... BAD" per check, then "[regs] done, errors <n>" (hex) on the console. Built by
- * "make regtest" (bench/), position independent, one hunk; tests/run.py "regs" runs it from S:User-Startup.
+ * "make regtest" (bench/), position independent, one hunk; run from S:User-Startup.
  *  - joytest: JOYTEST $A8A8 gives JOY0DAT and JOY1DAT bits 15-10 and 7-2 of $A8A8 (AA p. 26); the old mouse counters
  *    are written back after.
  *  - vposw: VPOSW $0000 clears VPOSR's LOF, $8000 sets it (AA p. 29); read at once, three tries for a frame's end.

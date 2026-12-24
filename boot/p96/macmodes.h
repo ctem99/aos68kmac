@@ -1,6 +1,6 @@
 /* the Mac displays' sizes and video timings: Mac.card's mode (card.c mac_timing), the chip set's monitor driver
  * (../monitor/macchipset.c: its sizes and frame rates) and what opens its modes (../bench/montest.c,
- * ../bench/hwprobe/speed.c, ../monitor/install.py and ../tests/run.py read the table).
+ * ../bench/hwprobe/speed.c, and ../monitor/install.py read the table).
  * Apple's video timings (Apple Display Video Timing; Linux drivers/video/fbdev/macmodes.c):
  * pixel clock, horizontal active/front porch/sync/back porch, vertical the same. 640x480 is the
  * 13" RGB / 12" mode the Quadra 800's DAFB runs: 30.24 MHz, 864 x 525, 35.0 kHz, 66.67 Hz.

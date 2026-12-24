@@ -8,7 +8,7 @@
  * disc's; then n times (one digit) CD_EJECT with the door open, a wait of up to 10 s for the interrupt of
  * CD_ADDCHANGEINT with a disc in the drive, and the same of the new disc; CD_REMCHANGEINT with the request that was
  * added, as cd.doc has it. cdtest PLAY: tracks 2 and 3 beside a tone of Paula's, for the test cdda of
- * tests/run.py; cdtest END: track 2 to its end. cdtest DRIVE: the drive's own eject and load (macscsi.device TD_EJECT), without cd.device. */
+ * the host; cdtest END: track 2 to its end. cdtest DRIVE: the drive's own eject and load (macscsi.device TD_EJECT), without cd.device. */
 __asm__("\t.section .text.entry,\"ax\"\n"
 	"\t.globl\t_start\n"
 	"_start:\tmove.l\t%a0, -(%sp)\n"

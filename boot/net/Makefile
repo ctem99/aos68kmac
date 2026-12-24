@@ -2,7 +2,7 @@
 #   ../out/net/macether.device, daynaport.device   SANA-II drivers (DEVS:Networks; sana2.c, device.S), linked like
 #                                 p96/Mac.card (one hunk + RELOC32)
 #   ../out/net/dhcpc, httpget     AmiTCP tools (position independent, one code hunk each, as bench/)
-#   ../out/net/ethtest, netecho   test programs (tests/run.py macether, daynaport)
+#   ../out/net/ethtest, netecho   test programs
 # Installed with install.py (AmiTCP/IP 3.0b2 comes from its Aminet archive).
 CC      = m68k-elf-gcc
 LD      = m68k-elf-ld

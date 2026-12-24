@@ -1715,7 +1715,7 @@ enum {
 	S_SPI_V_LINE, S_SPI_T_LINE, S_SPK_LSKIP, S_SPU_RPL, S_SPU_LPF, S_SPI_T_CUS,
 	/* G11: the c2p shortcut (diag.h D_FN_C2P; SPEED's c2p frames on the lores 256-colour screen) */
 	S_DX_FN_C2P, S_SPK_C2P, S_SPK_C2P_SC, S_SPI_C2P, S_SPK_C2P_PROG, S_SPK_C2P_SHORT, S_SP_C2PCHK, S_SP_R_NOC2P,
-	/* RAM 1: WAITTASK and ECHO (tests/run.py ramfree: waits for the desktop's process, says it is done) */
+	/* RAM 1: WAITTASK and ECHO (waits for the desktop's process, says it is done) */
 	K_WAITTASK, S_WT_TASK, S_WT_LATE, S_WT_FOUND, K_ECHO,
 	/* CN9: program records (diag.h D_RECORDS, struct rc_tab; records.c) */
 	K_RECORDS, S_SET_RECORDS, S_H_REC, S_RC_O, S_RC_NONE, S_RC_TAB, S_RC_R_MAGIC, S_RC_SUM, S_RC_ENT, S_RC_SET, S_RC_CELL,

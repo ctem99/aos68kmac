@@ -1,4 +1,4 @@
-/* ethtest - test of a SANA-II driver against tests/ethpeer.py on the same network (tests/run.py tests macether, daynaport).
+/* ethtest - test of a SANA-II driver against a peer on the same network.
  * ethtest DEVICE/A,UNIT/N,SPARE/S
  * The unit is opened, queried and configured; then frames of type $88B5 are read with 64 requests and done as their first
  * data byte says: E send the data back to the sender; B count; S answer with the counts (below); O offline, a write that is

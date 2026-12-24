@@ -25,8 +25,8 @@ partition starts at block 64 (a donor disk, e.g. the A/UX 3.1 disk), copied with
 Python: build_image() and the helpers below take the same inputs (mkcd.py uses them).
 
 ROM data (rom_data): what the cartridge takes from the ROM is made here, at image time, from the ROM given, so
-that cart.bin is the same whatever ROM it is built with (tests/romfree.py): the Kickstart write sites of vecs.c
-patch_plain and ks_aline (tests/kssites.py tables, chosen by the ROM's sha256: Kickstart 40.063, 40.068 A1200 and A4000;
+that cart.bin is the same whatever ROM it is built with: the Kickstart write sites of vecs.c
+patch_plain and ks_aline (kssites.py tables, chosen by the ROM's sha256: Kickstart 40.063, 40.068 A1200 and A4000;
 none for another ROM, the AROS ROM) and where topaz 8 lies for the status overlay (fontgen.py location). They go
 into the cartridge's ROM data area (cart/link.ld ks_data, named by the cartridge's header at +$12: its start and
 end, cart.S ks_data_slot; zeros in cart.bin) in the payload; stage 2 copies them with the cartridge into the block. --romdata writes the same bytes
@@ -36,7 +36,7 @@ the table stage 2's gate draws its message with (gate.c gate_font, named by stag
 copies of stage 2: the payload's and the file "Loader", which stage 1's fallback reads alone; and into the
 hardware test's table (hwtest/out.c ht_font, named by the image header's word 6, hwtest/mkimg.py). Both are
 zeros in the compiled parts. So no compiled part is made from a ROM: the ROM (with the AROS ROM's extension
-image, --ext) is this script's only ROM input ("make parts", tests/romfree.py).
+image, --ext) is this script's only ROM input ("make parts").
 
 --hwtest: the hardware test program (hwtest/, image made by hwtest/mkimg.py) after the menu module in
 the AOS31_Payload partition; stage 2 reads it from there when D or F is held at the Mac startup or the
@@ -297,9 +297,8 @@ def hw_room(hw):
 def rom_data(ks):
     """the cartridge's ROM data from the ROM image ks (512K; 1M: with the extension image after it), as cart/vecs.c
     struct ks_data: topaz 8's TextFont, tf_CharData and tf_Modulo (fontgen.py location); the sites' count and the
-    image's checksum longword, the Line-A sites' count and KS_AL_SUM, the offset of ks_al in tab (tests/kssites.py
+    image's checksum longword, the Line-A sites' count and KS_AL_SUM, the offset of ks_al in tab (kssites.py
     tables); then tab: ks_site, ks_al"""
-    if os.path.join(HERE, 'tests') not in sys.path: sys.path.insert(1, os.path.join(HERE, 'tests'))
     import fontgen, kssites
     rom, ext = bytes(ks[:0x80000]), bytes(ks[0x80000:]) or None
     tf, data, mod = fontgen.location(rom, ext)

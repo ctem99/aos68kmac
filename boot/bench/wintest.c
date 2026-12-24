@@ -3,7 +3,7 @@
  * view with DIWSTRT $2A81 / DIWSTOP $22C1 (lines $2A-$121; writing DIWSTRT/DIWSTOP drops DIWHIGH's
  * high bits, AGA "DIWHIGH"). The bar is colour 1 = red ($F00), the view colour 1 = green ($0F0), one
  * plane of ones each. The renderer (vecs.c vecs_render) scales the frame by the span of its lines with
- * bitplanes, so the view fills the middle of the Mac screen (tests/run.py test windows). Past line 255
+ * bitplanes, so the view fills the middle of the Mac screen. Past line 255
  * the copper's WAIT rule (vecs.c copper_run): WAIT $FF07, then WAIT $FE,$DF, which the copper passes
  * at once (V7-V0 $FF is past $FE), and colour 1 blue ($00F) from line $FF; then WAIT $FF,$DF and WAIT
  * $10,$07, which waits for line $110, and colour 1 magenta ($F0F) from there. On each of the lines $60-$67 colour 1 is
@@ -136,7 +136,7 @@ static void dos_delay(void *dos, u32 ticks)
 #define BAR 400                                   /* 80 bytes x 5 lines, hires */
 #define VIEW (40 * 256)                           /* lores 320 x 256 (248 lines in the first frame) */
 #define COPG (2 * 256 * 16 + 256)                 /* a gradient list: per line a WAIT and two MOVEs, the setup */
-/* the gradients' colours (tests/run.py test windows has the same) */
+/* the gradients' colours */
 static u16 grad0(u32 j) { return (u16)((j >> 3) << 8 | (15 - (j >> 3)) << 4 | ((j & 7) + 4)); }
 static u16 grad1(u32 j) { return (u16)((15 - (j >> 2)) << 8 | ((j & 3) * 4 + 1) << 4 | 9); }
 static u16 over0(u32 j) { return (u16)((j >> 4) << 8 | (j & 15) << 4 | 3); }

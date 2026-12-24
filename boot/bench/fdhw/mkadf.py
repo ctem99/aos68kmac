@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mkadf.py bb.bin fdhw.bin out-dir: the disk images of the floppy test (tests/run.py "floppy"):
+"""mkadf.py bb.bin fdhw.bin out-dir: the disk images of the floppy test:
   fdhw.adf   boot block bb.bin (mode 1) + the program fdhw.bin from block 2 (at most 40 blocks), the
              blocks from 44 on the pattern byte i of block b = (b * 7 + i) & 255 (bench/fdhw/fdhw.c)
   fdhw2.adf  the same with mode 2 (the program reports a kept image and restarts)

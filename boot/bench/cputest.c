@@ -20,7 +20,7 @@
  * also ColdReboot on the cartridge's second boot of the session (HWINFO[13] = 2), once the mouse button
  * is held (CIA-A PRA bit 6 low; at most 500 frames, about 10 s): the CPU Options test presses it when
  * the INFO line appears, and a press that came after the reboot had begun was seen by neither boot,
- * so the menu did not open (tests/run.py t_cpumenu; the faster the reboot, the more often).
+ * so the menu did not open (the faster the reboot, the more often).
  * Built by "make cputest" (bench/), position independent, one hunk, no relocations. */
 typedef unsigned short u16;
 typedef unsigned int u32;

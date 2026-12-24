@@ -31,7 +31,7 @@ usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
 
 Python: read_image and additions say what is there; Plan holds the choice and its rules (the window ../aosmac/aos68kmac.py shows one); build makes the drive.
 Differences from a drive that the installer made: the dates of volumes and of files that are made here (amivol.py fixed_dates: the image's own
-last-change date, or that of the floppy and CD images' files), and the free blocks and the places of files, which the filesystem of the Mac chose there. Test: tests/run.py gui."""
+last-change date, or that of the floppy and CD images' files), and the free blocks and the places of files, which the filesystem of the Mac chose there."""
 import argparse, contextlib, io, os, shutil, struct, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))

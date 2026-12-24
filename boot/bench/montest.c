@@ -1,4 +1,4 @@
-/* montest: the modes of the Mac displays' monitor driver (monitor/macchipset.c), run by tests/run.py macmonitor from
+/* montest: the modes of the Mac displays' monitor driver (monitor/macchipset.c), run from
  * S:User-Startup, before the Workbench opens. The mode of the Mac screen's size, then that size's HAM mode; with the
  * argument OTHERS instead the modes of the smaller Mac sizes (p96/macmodes.h, those that fit, in its order). Lines on the
  * extension's console (RTGINFO[8]), each with the mode's display ID:

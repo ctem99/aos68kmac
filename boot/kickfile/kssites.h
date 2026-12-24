@@ -1,7 +1,7 @@
 /* The write sites of a Kickstart image that cart/vecs.c patch_plain and ks_aline rewrite,
- * found by rules in the image itself: what tests/kssites.py takes from its tables of three images, which were
+ * found by rules in the image itself: what kssites.py takes from its tables of three images, which were
  * read by hand, comes from the code here, for any image. Plain C, static functions only: the Kickstart file module
- * (kickfile.c) and the host test (tests/kickfile_test.c, tests/kickfile_test.py) include it.
+ * (kickfile.c) includes it.
  *
  * Plain sites (one word becomes the address of the cells' alias): MOVE and CLR to $00DFFxxx, decoded at each occurrence
  * of the address; and MOVE and CLR to d16(An), An the custom base on every path to it. The roots, from which An is
@@ -10,7 +10,7 @@
  *  - the return of a call to a subroutine that sets An so on every path (its LEA within its first KS_NEAR bytes).
  * A region is taken when no word anywhere in the image that reads as a branch, call or address, and no instruction in
  * front that runs on, leads into it before a site from outside (the regions of the same An count as inside), and it
- * holds no computed jump. tests/kssites.py stops there; here the region's sites become Line-A sites.
+ * holds no computed jump. kssites.py stops there; here the region's sites become Line-A sites.
  * Line-A sites (the handler takes the address at each write and completes one elsewhere too, so they need no proof):
  * al_word's forms to $00DFFxxx with a side effect, and to d16(An) from the roots above (registers with side effects, in
  * the regions that hold a plain site: kssites.py's), and from these every register: a region not taken; the return of a call that sets An on some path only (unless
@@ -101,7 +101,7 @@ static void kss_unsee(unsigned int *m, unsigned int lo, unsigned int hi)
 }
 
 /* the subroutine at t returns with An unchanged: it never writes An, or it saves An with its first MOVEM and every RTS
- * follows a MOVEM that restores it (tests/kssites.py keeps) */
+ * follows a MOVEM that restores it (kssites.py keeps) */
 static int kss_keeps(struct kss *s, unsigned int t, int an, int deep)
 {
 	struct ksins q, f, p;
@@ -142,7 +142,7 @@ static int kss_keeps(struct kss *s, unsigned int t, int an, int deep)
 	return s->memo[i].val = (unsigned char)(ok && rets > 0);
 }
 
-/* what the subroutine at t leaves in An: 2 the custom base on every path (tests/kssites.py sets), 1 on some, 0 on none */
+/* what the subroutine at t leaves in An: 2 the custom base on every path (kssites.py sets), 1 on some, 0 on none */
 static int kss_sets(struct kss *s, unsigned int t, int an, int deep)
 {
 	struct ksins q;
@@ -300,7 +300,7 @@ static void kss_roots(struct kss *s)
 }
 
 /* target -> the words that, read as a branch, a DBcc, a JSR/JMP abs.l or a PC-relative JSR/JMP/LEA/PEA, lead there
- * (tests/kssites.py branch_words), for the targets marked in s->any. A word that is the low half of the address of a
+ * (kssites.py branch_words), for the targets marked in s->any. A word that is the low half of the address of a
  * JSR or JMP abs.l into the image is that address and no branch (kssites.py OPERANDS) */
 static void kss_branches(struct kss *s)
 {
@@ -426,7 +426,7 @@ static void kss_find(struct kss *s, const unsigned char *rom)
 	}
 }
 
-/* the sites in the encoding of cart/vecs.c struct ks_data's tab (tests/kssites.py generate): the plain ones, the offset
+/* the sites in the encoding of cart/vecs.c struct ks_data's tab (kssites.py generate): the plain ones, the offset
  * of the Line-A ones at an even place, those; as many as fit in room bytes, *ns and *na of them, *h the hash of the
  * Line-A sites' words. Returns the bytes */
 static int kss_encode(const struct kss *s, unsigned char *o, int room, int *ns, int *na, int *aoff, unsigned int *h)

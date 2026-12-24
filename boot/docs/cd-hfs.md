@@ -76,7 +76,7 @@ power-on, the CD32 boot animation) is not covered.
 - bench/cdtest: CD_INFO, the TOC, CD_READ of the primary volume descriptor and of 100 bytes at an odd
   offset, CD_READXL over three nodes, CD_PLAYTRACK with CD_QCODELSN, CD_PAUSE and AbortIO, on the console; PLAY and END: test cdda.
 - Audio tracks: a real disc, a BlueSCSI "CD3 <name>.cue" image, or qemu's scsi-cd with `audio-tracks=<list>`
-  (tests/qemu-scsi-cd-audio.patch; tests/cue.py makes the list from a cue sheet).
+  (qemupatches/qemu-scsi-cd-audio.patch; tests/cue.py makes the list from a cue sheet).
 - Discs that take over the machine: a program that reads the disc through Akiko's CD controller itself needs the chip
   set CD32 (Hardware Options; cartridge.md "Chip set CD32"). Last Ninja 3 (System 3, 1994) is one: its NINJA3, started by the
   disc's S:Startup-Sequence, writes $0 to address 4, sets SR to $2700 and loads NINJA.A with its own CD driver. The disc's
@@ -104,7 +104,7 @@ The folder that a BlueSCSI v2 shares from its SD card (`/shared`, or `ToolBoxSha
 `shared:` on the Workbench, device SD0:. L:ToolboxFileSystem (toolboxfs/, `make toolboxfs`; install:
 `python3 -I toolboxfs/install.py <hdf>`, which writes the mount entry DEVS:DOSDrivers/SD0 with it; nothing of it is in the
 cartridge) sends the Toolbox commands of the card's firmware through macscsi.device (HD_SCSICMD). The firmware facts below
-are those of BlueSCSI-v2 v2026.08.17, src/BlueSCSI_Toolbox.cpp; checked in qemu with tests/qemu-bluescsi-toolbox.patch,
+are those of BlueSCSI-v2 v2026.08.17, src/BlueSCSI_Toolbox.cpp; checked in qemu with qemupatches/qemu-bluescsi-toolbox.patch,
 not yet on a real card.
 
 - The Toolbox has to be on (`EnableToolbox` in bluescsi.ini). The handler looks for it at every start of the computer on SCSI
@@ -270,8 +270,8 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   does the same through dos.library on the Amiga side: STRESS (random create, write, append, SetFileSize,
   rename, delete, CreateDir, SetProtection, SetComment, SetFileDate against a model in memory, every object
   verified at the end, a manifest written), TREE (every object with CRC-32, size, protection bits, date and
-  comment), READ (timing), WAIT, NOTIFY, DIE (ACTION_DIE to a device's handler). Suite tests cdfs and macvol ("Test suite"). fstool is a test tool
-  only: tests/run.py macvol runs it; no image build (mkimage.py, mkcd.py, the install scripts, the Makefile's
+  comment), READ (timing), WAIT, NOTIFY, DIE (ACTION_DIE to a device's handler). fstool is a test tool
+  only: no image build (mkimage.py, mkcd.py, the install scripts, the Makefile's
   image targets) does.
 - Write test: a round is a new HFS volume (hformat), some thousand random operations on it, then on the
   host fsck_hfs (the volume attached with hdiutil, not mounted), a listing by hfsutils, the manifest
@@ -281,7 +281,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   hundred times a round), every one clean. Rounds run in qemu with bench/fstest: 4 of 3000 operations on
   10 MB, 2 more of 3000 after the last change, and 5 of 4000 operations on 4 MB (500 to 660 writes into a
   full volume each), every one clean and with the same file and byte counts as the host's round of the
-  same seed; the suite's macvol adds 600.
+  same seed.
 - Read test: images made by hdiutil (ISO 9660 with Joliet; HFS+ with a partition map, bare and journaled,
   HFSX; an HFS+ and ISO 9660 hybrid) and by xorriso (ISO 9660 level 1, Rock Ridge, Rock Ridge with
   Joliet, Joliet, a symbolic link) from one tree, every name, size and CRC-32 equal to the tree's, the

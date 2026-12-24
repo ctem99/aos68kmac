@@ -1,5 +1,5 @@
 /* dmahigh: the custom chips' DMA pointers above 4 MB of chip RAM (23 bits with 8 MB: cart/vecs.c chip_mask $7FFFFE;
- * test dmahigh, tests/run.py; docs/memory.md "Memory Options"). Takes 64 KB blocks of chip RAM (AllocMem MEMF_CHIP)
+ * docs/memory.md "Memory Options"). Takes 64 KB blocks of chip RAM (AllocMem MEMF_CHIP)
  * until one starts at $400000 or above, then in that block:
  *  1 a plain copy A -> D (BLTCON0 $09F0; cart/chip.c fast_plan), 20 words x 50 rows;
  *  2 a D-only fill (BLTCON0 $01FF; fill_plan), 20 words x 50 rows, modulo 8;
@@ -9,7 +9,7 @@
  * memory reads in this emulation) at their end addresses with every bit above bit 21; then
  *  4 Paula channel 0 (left) plays a 32-sample sine from the block by DMA at period 111 (3546895 / (32 * 111) =
  *    998.6 Hz): a buffer of 111 cycles (3552 bytes, 111 ms), 9 times (the start interrupt, then 9 buffer ends polled
- *    in INTREQR, as bench/paulatest.c segment A): 999 cycles, 1.00 s, checked in qemu's WAV by the host (tests/run.py
+ *    in INTREQR, as bench/paulatest.c segment A): 999 cycles, 1.00 s, checked in qemu's WAV by the host (the capture
  *    tone). The buffers are longer than the 30 ms the channel renders at once when it catches up with the wall clock
  *    (cart/paula.c audio_tick): shorter ones would share interrupts (32 samples: 1001 interrupts took 2.5 s). Pointers cut to 22 bits would play and blit at the address 4 MB lower.
  *  5 a level-4 handler in the block, written at $70(VBR), that builds a 68000 interrupt frame by hand (pea d16(pc) /

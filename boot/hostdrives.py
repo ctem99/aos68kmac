@@ -1,7 +1,7 @@
 """hostdrives.py: the disks attached to the computer the tools run on, and the images it has mounted: what they are, which of them may be
 written to, the identifier that the user types before one is. blockcopy.py copies to and
 from them, mkdisk.py installs on them, the window ../aosmac/aos68kmac.py lists them. macOS only: read_machine asks diskutil(8), ioreg(8)
-and hdiutil(1), none of which changes anything; every rule is a function of the Machine it returns (tests/drivetest.py: recorded forms).
+and hdiutil(1), none of which changes anything; every rule is a function of the Machine it returns.
 
 Never offered to be written to (why_not): a disk inside the computer without removable media; the disks under the running system, the
 user's home folder, this program, the folder for temporary files, the image or disk that is read and any other file the operation needs; a disk that macOS makes of others

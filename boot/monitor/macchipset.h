@@ -1,5 +1,5 @@
 /* the Mac displays' monitor driver (macchipset.c) and what opens its modes (bench/montest.c, bench/hwprobe/speed.c;
- * install.py and tests/run.py read the numbers) */
+ * install.py reads the numbers) */
 #ifndef MACCHIPSET_H
 #define MACCHIPSET_H
 #include "../p96/macmodes.h"

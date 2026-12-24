@@ -2,8 +2,8 @@
 """Kickstart's ROM font topaz 8 (8 x 8 pixels), read from the ROM image.
 
 As a module: glyphs(rom, ext), characters $20-$7E as lists of 8 row bytes, MSB = leftmost pixel (mkimage.py
-font_bytes: the message font of stage 2's gate and the hardware test's font, filled in at image time; tests/run.py
-reads the status overlay with them; tests/models.py labels its sheet); location(rom, ext), where the glyphs lie in the
+font_bytes: the message font of stage 2's gate and the hardware test's font, filled in at image time; qemu.py text_at
+finds text on a picture of the screen with them); location(rom, ext), where the glyphs lie in the
 image at run time: the TextFont's address, tf_CharData and tf_Modulo, checked that characters $20-$7E are 8 bits wide
 at bit offset (c - $20) * 8, so that row r of c is the byte tf_CharData + r * tf_Modulo + c - $20 (mkimage.py
 rom_data: the status overlay's font, cart/vecs.c ovl_draw).

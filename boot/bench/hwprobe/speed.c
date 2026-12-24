@@ -1,7 +1,7 @@
 /* Hardware probe: SPEED set. Costs of the Kickstart extension's chip set emulation and of the Mac
  * drivers, timed on VIA1 timer 2 (783360 Hz) and, for spans past its 83 ms wrap, the extension's
  * tick count (diag.h D_TICKS, 783360 / 200 = 3916.8 Hz). Each value is one line
- * "<item>: <value> <unit>" (tests/run.py test speed compares them with tests/ref/<ROM>/speed.txt;
+ * "<item>: <value> <unit>" (
  * docs/diagnostics.md "Speed set").
  * - Tick: passes of a counting loop at IPL 7 (no interrupt), under Disable() (the VIA1 tick only)
  *   and under Forbid() (every interrupt); the share lost, and per tick.
@@ -82,7 +82,7 @@
  *   the five words at the PC (the table before the part against the one after it), each Kickstart site with a tenth of the samples or more also as a value: its writes
  *   per second over the part (its samples times DX_SITE_SMP).
  * Last, the sites of the writes the extension trapped since its start (cart.c trap_sites; development builds),
- * which tests/sites.py turns into a site list.
+ * as a site list.
  * Repetition: a value is the median of REPS measurements (the renderer: of three groups of frames; SCSI: of
  * 32 commands or 8 groups of commands), and a measurement starts at a vertical blank (tof). The report text
  * stays in memory until the last measurement is taken (rt.c rep_hold): a write to the report file would have
@@ -615,7 +615,7 @@ static void rnd_nocache(u32 scr, int nm)
  * frames down a line each and back up, then 24 sideways a pixel each and back, then the first again with bit 1 of
  * the rolling band cell set (diag.h D_RND_BAND: no reuse, each frame a full redraw on the M bits; the A/B); the
  * renderer's time per frame (not per render: a costly frame takes fewer renders), the median of three groups of
- * eight (the three also on a line of their own, which tests/run.py does not take as a value), and of the first two the renders the extension reused (diag.h D_RND_SCROLL), the rows it moved
+ * eight (the three also on a line of their own), and of the first two the renders the extension reused (diag.h D_RND_SCROLL), the rows it moved
  * (D_RND_SCRROWS) and the rows drawn. Then the offset (4, 2), then (5, 2) and (5, 3) a frame each (reused: sideways,
  * then down) against a full redraw of (5, 3) (bit 0 of the cell set, the rolling band, which turns the reuse off; the
  * offset moved to (5, 4) and back): the Mac screen's rows whose sums differ, 0 when the reused rows are right. */

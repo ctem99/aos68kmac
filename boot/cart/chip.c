@@ -1144,7 +1144,7 @@ static inline void cia_note(u32 frame, int cia, u32 fa, u16 ssw, int wb)
  * same instruction (a custom-page read, then its write into page 0, a CIA page or the
  * vector table) finds the frame at IPL 7 already. The IPL trace_c restores is the one of the first
  * trap; taken from the second frame it is 7, and the program runs on with no interrupt and no VIA1
- * tick (Zool 2 waits for a vertical blank in its main loop). tests/run.py test traps. */
+ * tick (Zool 2 waits for a vertical blank in its main loop). */
 static void trace_one(u32 frame)
 {
 	if (tracing) return;
@@ -1614,7 +1614,7 @@ static volatile u32 *mmu_pte(u32 a) { return mm_slot(&mt, a, 1); }
 /* M bit self-check: the 68040 sets M (bit 4) in a page descriptor at the first
  * write through the page (M68040 UM 3.2.2.3), also when the page's ATC entry was made by a read before it (UM 3.3). qemu 11.1.2
  * did not: a read entered a clean writable page into its TLB with write permission, so the write after it found the
- * entry and set no M (target/m68k/helper.c get_physical_address; qemu issue 3486; tests/qemu-m68k-tlb-modified.patch).
+ * entry and set no M (target/m68k/helper.c get_physical_address; qemu issue 3486; qemupatches/qemu-m68k-tlb-modified.patch).
  * Every start checks it on the page at $BFF000 (cia_none_page, plain RAM nothing has used yet), at IPL 7: U and M
  * cleared, the page flushed, a read, the descriptor, a write of the value read, the descriptor (the tables are
  * noncachable, memmap.h MM_NCS: the descriptor read is the table walk's write). Logged; mbit_self (diag.h

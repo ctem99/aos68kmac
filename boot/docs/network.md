@@ -16,7 +16,7 @@ AmiTCP (install.md "Extras").
 | net/macether.c, macether.S | the DP83932 |
 | net/dayna.c, dayna.S | the DaynaPORT over macscsi.device |
 | net/dhcpc.c | the DHCP client |
-| net/ethtest.c, netecho.c, tests/ethpeer.py | the tests' two ends (tests.md macether, daynaport) |
+| net/ethtest.c, netecho.c | the Amiga end of a network test |
 
 ## Which connection is used
 

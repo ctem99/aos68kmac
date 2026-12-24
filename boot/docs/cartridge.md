@@ -25,7 +25,7 @@ intena_off and intena_on (cart.S), and its writes to plain custom registers, the
 (cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 211 sites, all of graphics.library (blitter,
 line drawing, display setup, the vertical blank server; POTGO, BEAMCON0 and VPOSW have side effects, their sites in
 potgo.resource, syscheck and graphics are Line-A sites), none in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
-becomes the displacement - $1000). The sites are made by tests/kssites.py at image time from the ROM the image is made
+becomes the displacement - $1000). The sites are made by kssites.py at image time from the ROM the image is made
 with ("ROM data" below); the hook
 rewrites them at the first start of a Mac boot, only in the image whose checksum longword ($FFFFE8) they were found
 with, and keeps a site whose register is not plain. The serial line "plain-register writes to the alias" gives the
@@ -50,7 +50,7 @@ INTENA other than DISABLE and ENABLE, DMACON, BLTSIZE, BLTSIZH, ADKCON, SERDAT, 
 interrupt server dispatch "move.w $E(a1),$DFF09C" among them) and 45 through an address register: the registers with
 side effects in the regions above, and every custom register where the address register is loaded from a structure
 or kept from a call that can leave it unset (graphics.library's display and sprite setup, a blitter loop), as the trap's
-site log (cart/chip.c trap_note) found them writing the custom page. Made by tests/kssites.py with the alias sites (ROM data ks_al). They
+site log (cart/chip.c trap_note) found them writing the custom page. Made by kssites.py with the alias sites (ROM data ks_al). They
 are made at every start in vecs_init, once the handler, its slot $28 on VBR 0 and the trap are in place (until then
 exec runs on its own Line-A handler), and the A-line words a start before left are put back in the early hook first;
 both only in the image whose original words hash to the table's value, the checksum longword following each change.
@@ -59,10 +59,10 @@ The serial lines "Line-A words put back" (the early hook: 00 at the first start,
 Kickstart image is taken as one of them (Kickstart holds no A-line instruction of its own), so the set stays for
 programs. Not taken: CLR to a register with side effects, a source "(An)" (graphics.library's "move.l (a5),$40(a4)").
 
-ROM data: cart.bin holds nothing of a ROM, so it is the same whatever ROM it is built with (tests/romfree.py). What
+ROM data: cart.bin holds nothing of a ROM, so it is the same whatever ROM it is built with. What
 the cartridge takes from the ROM, the two site tables above and where topaz 8 lies for the status overlay
 (diagnostics.md "Status overlay"), is made by mkimage.py at image time from the ROM the image is made with
-(rom_data: tests/kssites.py tables, fontgen.py location; with the AROS ROM no sites) and written into the payload's
+(rom_data: kssites.py tables, fontgen.py location; with the AROS ROM no sites) and written into the payload's
 copy of the cartridge, in its ROM data area (cart/link.ld ks_data, 480 bytes, zeros in cart.bin; the cartridge's
 header names its start and end at $F00012, cart.S ks_data_slot). Stage 2 copies it into the block with the cartridge;
 cart/vecs.c reads it as struct ks_data. The -kernel bench (out/vecs.elf), which has no payload, links in the same
@@ -96,7 +96,7 @@ blitpat starts). The cross-check build (make BLITCHECK=1
 O=out/blitcheck) runs every blit a fast path takes through the general loop as well, on a copy of D, and logs a
 difference ("[blitcheck] mismatch"); test blitcheck boots it through bench/blitpat (26 copy shapes, 13 D-only ones,
 18 for the longs and 3 with odd modulos against a model of the general loop) and the native-screen benches. tests/blitref compares the compiled
-blitter with Minimig's in simulation on random blits and lines (docs/tests.md "Blitter reference").
+blitter with Minimig's in simulation on random blits and lines.
 
 ## Vector table and interrupts of programs
 
@@ -191,7 +191,7 @@ table", at address 0 as on a 68000.
   a uaegfx screen in front, "P96-0:UAE: 640x 400" with BeamCon0 $0000, highest line 262 of 263; a default-monitor
   Workbench with Devs/Monitors/NTSC, pal.monitor, highest line 312 of 313. Devs/Monitors/NTSC plays no part in
   either. LoadView(NULL) sets PAL again (graphics defras: beamconpal()). The Early Startup Control's NTSC/PAL key
-  (bootmenu.c) now changes the beam as well. bench/beamtest and the suite's test beam measure it (tests.md).
+  (bootmenu.c) now changes the beam as well. bench/beamtest measures it.
   Lines a field without LACE: 313 (PAL) and 263 (NTSC), a long field, since 2026-12-17 (312 and 262 before). The
   field's length follows the frame flop, VPOSR LOF, laced or not; LACE only toggles it at each field's end.
   Commodore's Agnus specification 390544 ("IC, LSI, DMA CONTROLLER HIRES, FAT AGNUS, 8375", the ECS Agnus whose
@@ -287,7 +287,7 @@ table", at address 0 as on a 68000.
   and AUDxLC/LEN/PER/VOL with a DMACON move start a channel. The blitter's range goes by COPCON CDANG: OCS only with
   it set ([HRM] hard_2 "Control Register"), ECS and AGA also with it clear ([HRM] hard_c 663-668); WinUAE and MAME
   stop the copper below $080 without CDANG on ECS too (vecs.c says where), the manual is followed here. A frame
-  that starts with another COP1LC reads the new list in the tick. bench/copdma and the suite's test copdma check it.
+  that starts with another COP1LC reads the new list in the tick. bench/copdma checks it.
   A MOVE to COP1LC in the list is kept with them too: carried out at its line, it sets the register, and the frame
   goes on with the list it began with while the next frame starts at the new one (vecs.c ci_cw, cop_lc; [HRM] hard_2
   "About Copper restart": "At the start of each vertical blanking interval, COP1LC is automatically used to start the
@@ -341,7 +341,7 @@ table", at address 0 as on a 68000.
   points SPRxPT at the data and turns SPREN on below line 25 shows its sprite so (Worms' pointer).
 - A sprite used again in a line ends where the new one starts, on the 35 ns unit; VSTART and VSTOP are compared all through the
   line, so a control word that names the line it comes in starts or ends the data's DMA with it; with SSCAN2 a move within the
-  line works on the doubled sprite where it is shown (cart/sprite.c; tests.md "Chip reference").
+  line works on the doubled sprite where it is shown (cart/sprite.c).
 - Collisions on demand (cart/sprite.c "Collisions on demand"): no pixel is gone through for CLXDAT while a frame is
   rendered. Each shown line that can add to it, drawn or not, is kept: per sprite that takes part in CLXDAT (the even
   ones, the odd ones CLXCON's ENSPx enables) with a pixel set, its position, control word and data, and with planes
@@ -381,7 +381,7 @@ table", at address 0 as on a 68000.
   descriptor after each: "[mmu] M bit after a read: clear, after a write: set (right)" on the console and in the
   RAM log, the result in the diagnostic cell D_MBIT_SELF (1 right, 2 no M after a read then a write, 3 M set by
   the read). Stock qemu 11.1.2 gives 2 (qemu issue 3486); the project's qemu build, with
-  tests/qemu-m68k-tlb-modified.patch, gives 1.
+  qemupatches/qemu-m68k-tlb-modified.patch, gives 1.
 - Frame reuse for scrolling (cart/vecs.c "Scrolling", scr_move): a frame whose display differs from the last drawn
   one only in the plane pointers and BPLCON1 (ScrollVPort, a game's scroll) keeps its drawn rows. The frame's lines
   are worked out twice: the first pass records each shown line (plane 0's bit address, a key of its mapping, its
@@ -559,7 +559,7 @@ table", at address 0 as on a 68000.
 ### 3.1 monitor drivers
 
 The monitor drivers of the Workbench 3.1 Storage disk (Storage/Monitors), copied to Devs/Monitors, work on the chip set
-display; the suite's test monitors boots each (tests.md). [V40] is the 3.1 source (v40_src); a driver's values are
+display. [V40] is the 3.1 source (v40_src); a driver's values are
 those of [V40] workbench/monitors/<driver>.h, put into a MonitorSpec by addmonitor.c InitMonitor. The beam is the one
 the console names ("[vecs] beam: ..."): TOTROWS + 1 lines of TOTCLKS + 1 colour clocks, BEAMCON0 $1B88 (Euro36 $1B80); the
 rate is computed from them with the port's colour clock (cart/vecs.c beam_set), a field's for Super72.
@@ -611,8 +611,7 @@ rate is computed from them with the port's colour clock (cart/vecs.c beam_set), 
 DEVS:Monitors/MacChipset (monitor/macchipset.c, `make macchipset`; `python3 -I monitor/install.py <hdf>` puts it on a volume,
 with `--workbench WxH` the Workbench on its mode of that size; no image gets it by itself) adds modes of the Mac displays'
 sizes to the display database, drawn by the chip set. It is built from the 3.1 sources' way ([V40] workbench/monitors
-addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIGN.md D3). The suite's test macmonitor runs it
-(tests.md).
+addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIGN.md D3).
 
 - The sizes: the running Mac mode's (RTGINFO[3] and [4], cart/vecs.c, when the driver runs in S:Startup-Sequence) and every
   size of p96/macmodes.h, Mac.card's table, that fits in it: 512 x 384, 640 x 480, 640 x 870, 800 x 600, 832 x 624,
@@ -851,15 +850,14 @@ The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACK and ISTACKM) is chec
 - Deepest use (D_ISTACK_DEEP, bytes; the heartbeat's " is"): from the top down to the lowest long that no longer
   holds the pattern, found from the last mark down, 1 KB at a time, at the 1 s check (a scan of all 16 KB every
   second moved the speed set's Paula mixer value by 9 %). In qemu: 1628 bytes after traps and wb_bench, 1688 after
-  serial (tests/run.py shows it), a tenth of the stack.
+  serial, a tenth of the stack.
 - ISTACKM slots (development builds): each handler that keeps the interrupted sp in a long of its own (l6_sp,
   acc_sp, trace_sp, scc_sp, al_sp) sets a bit from before it saves sp there to after it pushed it onto istack; an entry
   that finds the bit set counts in cart.S ist_reent (D_ISTACKM_REENT), and the 1 s check logs "[istack] ISTACKM
   slot entered while in use" when a count changes. That entry has overwritten the slot before the outer one
   pushed it, which then returns to the wrong stack. The handlers below cannot do it (none lowers the IPL, no
   instruction of the window faults); the count is there for a new handler on the shared stack. Cost: 3 instructions per entry; in the speed set the trapped writes 1-4 %, the tick 0.6 %.
-- tests/run.py counts an "[istack]" line as a failure in every test that looks for alerts and exceptions; the
-  crash test writes over the canary (bench/crashtest step 1c, through D_ISTACK) and reads the entry back.
+- An "[istack]" line on the console is a fault. The crash test writes over the canary (bench/crashtest step 1c, through D_ISTACK) and reads the entry back.
 
 The handlers on istack (cart/vecs.c install_diag and vecs_init, cart/chip.c; vectors as the CPU numbers them):
 

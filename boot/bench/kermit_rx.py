@@ -2,7 +2,7 @@
 """kermit_rx.py tcp:HOST:PORT OUT [--wait S]: receives one file with the Kermit protocol (Frank da Cruz,
 "Kermit Protocol Manual", 6th edition: packet layout, Send-Init parameters, block check type 1,
 control prefixing) on a TCP connection, e.g. qemu's modem port, and writes it to OUT. Used by the test
-xfer (tests/run.py) for the Amiga-to-host direction. Accepts S, F, A, D, Z, B packets; answers the
+a transfer for the Amiga-to-host direction. Accepts S, F, A, D, Z, B packets; answers the
 Send-Init with: packet length 94, timeout 10 s, no padding, CR, control prefix '#', no 8th-bit
 prefixing (the line is 8 bits wide), block check type 1, no repeat counts."""
 import argparse, select, socket, sys, time

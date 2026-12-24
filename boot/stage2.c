@@ -793,7 +793,7 @@ void stage2_main(u32 base, u32 scsi_id)
 		/* FSAVE in the FPU reset state (Gestalt 'fpu ': 0 = no FPU, LC040): a null frame on a 68040.
 		 * qemu 11.1 writes an idle frame always (target/m68k/translate.c fsave): exec then stores the
 		 * FPU registers at every task switch, and the 512-byte coroutine stacks of the ROM
-		 * FastFileSystem overflow (tests/qemu-m68k-fsave.patch). */
+		 * FastFileSystem overflow (qemupatches/qemu-m68k-fsave.patch). */
 		u32 fpu = 0, f;
 		if (mac_gestalt(0x66707520, &fpu) == 0 && fpu) {
 			f = fsave_reset();

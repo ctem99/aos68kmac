@@ -1,5 +1,5 @@
 /* rectest: program records applied at a program's start under the OS (cart/vbr.c rec_cmd_start, rec_task_start;
- * docs/bootmenu.md "Program records"), installed under several names on a test volume (tests/run.py t_records), each
+ * docs/bootmenu.md "Program records"), installed under several names on a test volume, each
  * name a record's key or none. It reads the cells a record can set through the extension's diagnostic table
  * (RTGINFO[15], cart/diag.h: D_RENDER_DIV, D_PAULA_LEVEL, D_CHIPSET, D_MOVE16, D_JOY_ON, D_JOY_LAYOUT, in this order)
  * and writes them to the extension's console (RTGINFO[8]) as "[rectest] <name> start 1 1 2 0 0 2", <name> its command

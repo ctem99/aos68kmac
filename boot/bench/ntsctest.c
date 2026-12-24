@@ -14,7 +14,7 @@
  *      (the cartridge's tick finds VBR 0 and applies the program record of this command, cart/vbr.c rec_take), then
  *      VPOSR's id, the Agnus cell (diag.h D_NTSC) and the highest line meanwhile; the same after VBR is back (as bench/vbrtest)
  *   "[ntsctest] done"
- * tests/run.py test ntsc checks the figures. Built by "make ntsctest", position independent, one hunk. */
+ * Built by "make ntsctest", position independent, one hunk. */
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;

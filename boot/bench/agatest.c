@@ -16,7 +16,7 @@
  *   8. phase 5 with DDFSTRT $30 and a DDFSTOP past the line's end, $F0: never met, so each line's fetch starts at $18 and ends at the
  *      hard stop $D8 (7 units, modulo -16), as in Super Street Fighter II.
  * The palette is colour i = R i, G 255-i, B i with its nibbles swapped (every byte needs both
- * nibbles). Each phase is reported on the cartridge's console ("[agatest] phase N ready"); run by tests/run.py ham.
+ * nibbles). Each phase is reported on the cartridge's console ("[agatest] phase N ready").
  * Display coordinates: DIW $2C81-$2CC1 (320 x 256). Built by "make agatest" (bench/). */
 typedef unsigned char u8;
 typedef unsigned short u16;

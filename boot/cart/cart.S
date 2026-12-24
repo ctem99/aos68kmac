@@ -1,5 +1,5 @@
 /* aos68kmac Mac cartridge: "virtual ECS v0" (DESIGN.md D2/D3/D5).
- * In RAM at $F00000 = CART_LOWER; stock Kickstart 3.1 (40.068 A1200; 40.068 A4000 or 40.063: tests/pins.py KS_ROMS) at $F80000.
+ * In RAM at $F00000 = CART_LOWER; stock Kickstart 3.1 (40.068 A1200; 40.068 A4000 or 40.063) at $F80000.
  * File-grounded constants:
  *  - DIAG_CART $1111, INITOFFSET 2, CART bounds: exec/romconstants.i, constants.i
  *  - struct Resident layout, RTC_MATCHWORD $4AFC, RTF_COLDSTART 1: exec/resident.h
@@ -323,8 +323,7 @@ icr_rd_\cia\()_d\n:
  * (vecs.c vecs_enable). Left to the next VIA1 tick, a caller that sat in Disable() most of the time was
  * found disabled by nearly every tick: ReadEClock called back to back (its own DISABLE and ENABLE,
  * [V40] kickstart/timer/micro.asm ReadEClockTime) left CIA-A timer B's interrupt pending past the next
- * underflow, timer.device's E-clock count (EClock_Int) missed the period, and the E-clock went back
- * (tests/run.py test eclock). */
+ * underflow, timer.device's E-clock count (EClock_Int) missed the period, and the E-clock went back. */
 	.globl	intena_off, intena_on
 intena_off:
 	andi.w	#0xBFFF, intena

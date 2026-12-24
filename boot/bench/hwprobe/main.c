@@ -134,7 +134,7 @@ static int run_line(char *line, int depth)
 		mon_cmd(cmd, pos, np);
 		if (!depth) rep_close();
 		break;
-	case K_WAITTASK: {    /* until FindTask(name) finds it, polled every second (tests/run.py ramfree: "Workbench") */
+	case K_WAITTASK: {    /* until FindTask(name) finds it, polled every second ("Workbench") */
 		u32 n, lim = O.secs ? O.secs : 300;
 		if (!np) { P(S_BADARG, tok[0], T(S_EMPTY)); return 5; }
 		for (n = 0; !FindTask((u32)pos[0]); n++) {

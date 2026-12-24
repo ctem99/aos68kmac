@@ -179,7 +179,7 @@ Workbench shows it as the disk, with the partition as a second disk.
   folder).
 - Console lines: `[bootmenu] system folders in <folder>: <n>`, `[bootmenu] system folder: <path>` (or
   None), the folder disk's lines ("Folder disks"), `Not found: system folder <path>` in the Shell.
-- Tested (tests.md "Test suite"): Workbench 3.1, ClassicWB ADVSP and ClassicWB OS 3.9, each started from
+- Tested: Workbench 3.1, ClassicWB ADVSP and ClassicWB OS 3.9, each started from
   its folder on the AmigaDOS partition (sysfolder); Workbench 3.1 from a folder on the Mac's HFS partition
   (macfolder).
 

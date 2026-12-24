@@ -4,7 +4,7 @@
  * module does not carry out itself (an index register, ADD) against a conversion bit by bit, 16 bytes of the NVRAM
  * written and read back over the I2C lines; from the CD, over the command and reply rings and the sector transfer: the
  * drive's name, the table of contents, 40 sectors from 16 on (counter, header, checksum of the data printed for
- * tests/run.py to compare with the image), and with AmigaOS off and IPL 0 the interrupt (INT2) of the next sectors.
+ * the host to compare with the image), and with AmigaOS off and IPL 0 the interrupt (INT2) of the next sectors.
  * With NV on the command line it only prints the NVRAM's 16 + 16 bytes; with ID only the identification.
  * With SAVE, with AmigaOS off and a vector of its own in page 0 (cart/vbr.c vbr_virtual): a conversion written and not read, INTENA, the rings' bases, then it waits at IPL 0 for the
  * left mouse button and reads them back (a save state is taken and loaded meanwhile).

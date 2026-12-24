@@ -1,5 +1,5 @@
-/* netecho - test of a TCP connection in both directions at once (tests/run.py test macether): HOST/A,PORT/A/N,KB/A/N
- * KB kilobytes of a byte pattern are sent to a host that sends back what it receives (tests/ethpeer.py echo_server), while
+/* netecho - test of a TCP connection in both directions at once: HOST/A,PORT/A/N,KB/A/N
+ * KB kilobytes of a byte pattern are sent to a host that sends back what it receives, while
  * the answer is read and compared. Return code 0: all of it came back as it was sent. */
 #include "rt.h"
 

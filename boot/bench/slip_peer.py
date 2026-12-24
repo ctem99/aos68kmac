@@ -3,7 +3,7 @@
 END $C0, ESC $DB, ESC_END $DC, ESC_ESC $DD) on a TCP connection, e.g. qemu's modem port: answers ICMP echo
 requests addressed to IP (RFC 792) and prints one line per packet; ends after N echo replies (default 3)
 plus 2 s, or after --wait seconds. Bytes outside frames (the loader's console text) are dropped. Used by the
-test slip (tests/run.py) with net/slip_install.py --test."""
+a serial IP run with net/slip_install.py --test."""
 import argparse, select, socket, struct, sys, time
 
 def csum(b):

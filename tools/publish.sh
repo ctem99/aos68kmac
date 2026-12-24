@@ -4,8 +4,8 @@
 # The public history is bugs's history filtered by git filter-repo: without the working files
 # (PLAN.md, NEXT.md, LATER.md, LANGUAGE.md, CLAUDE.md, FURTHER.md, .claude/, analysis/, logs/) and without bench/q800-*,
 # whose first commit held a Kickstart image; the Makefile's old AMIGA_PART default under /Users/<name>/
-# becomes $(HOME)/ as it is now. boot/tests/ref/whdload_* (pictures of commercial games) stay out too;
-# the test whdload needs them made anew. filter-repo gives the same commits for the same input,
+# becomes $(HOME)/ as it is now. boot/tests/ref/whdload_* (pictures of commercial games, in commits before
+# 2026-12-24) stay out too. filter-repo gives the same commits for the same input,
 # so each run extends the previous one and the push is a fast-forward.
 #
 #   tools/publish.sh          filter and check only; prints what a push would send
@@ -43,7 +43,7 @@ docs=$(git -C "$root" ls-tree -r --name-only bugs -- analysis | sed -n 's|.*/\([
     grep -vxF -f <(git ls-tree -r --name-only bugs | sed 's|.*/||') | sed 's/\./\\./g' | paste -sd '|' - || true)
 rc=0
 refs=$(git grep -nE "(^|[^A-Za-z0-9_-])($kept${docs:+|$docs})|['\"](analysis|logs)['\"]|\[(PIT|GAP|NMIKEY)\]|(^|[^A-Za-z0-9_-])(LR-[0-9]|PLAN (step )?P?[0-9])" bugs -- . \
-    ':!.gitignore' ':!tools/publish.sh' ':!boot/tests/qemu-esp-pdma-stall.patch' ':!boot/tests/qemu-m68k-tlb-modified.patch') || rc=$?
+    ':!.gitignore' ':!tools/publish.sh' ':!boot/qemupatches/qemu-esp-pdma-stall.patch' ':!boot/qemupatches/qemu-m68k-tlb-modified.patch') || rc=$?
 if [ $rc -gt 1 ]; then echo "references to files that stay out: not checked (git grep: exit $rc)"; exit 1; fi
 if [ -n "$refs" ]; then echo "Refers to a file that stays out, not published:"; echo "$refs" | sed 's/^bugs://' | cut -c1-220; exit 1; fi
 
