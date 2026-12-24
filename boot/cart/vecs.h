@@ -219,6 +219,7 @@ extern u16 irq_soft;
 extern signed char irq_new;                              /* chip.c custom_write: INTENA or INTREQ written with SET */
 int  vecs_disp(int ipl, int bit);                /* vecs.c: INTREQ bit set up for cart.S l6_disp from another interrupt, or -1 */
 void beam_live(void);                            /* vecs.c: VPOSR/VHPOSR cells from the VIA clock now */
+void cop_stop(void);                             /* vecs.c: DMACON written, the copper's DMA goes off */
 void cop_jump(void);                             /* vecs.c: COPJMP1 written by the CPU */
 void beam_set(void);                             /* vecs.c: the beam's lines and line time from BEAMCON0, HTOTAL, VTOTAL */
 void beam_vposw(u16 v);                          /* vecs.c: VPOSW written by the CPU (LOF) */

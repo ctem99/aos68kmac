@@ -516,6 +516,7 @@ static u8 pend_a, pend_b;
 /* the tick's and cia_live's counts: CIA-B nb lines, CIA-A na 50 Hz counts; one call (HWProbe SPEED "Tick cost") */
 static __attribute__((noinline)) void tod_ticks(u32 nb, u32 na) { tod_count(1, nb, &pend_b); tod_count(0, na, &pend_a); }
 
+static u8 lastw_a, lastw_b;                       /* what the ICR cells hold by us (below) */
 /* a read of ICR by a program on VBR 0 (chip.c, traced): the flags it read are cleared, as the
  * read-clear stubs (cart.S) do for the Kickstart's reads */
 void cia_icr_read(int b)
@@ -523,14 +524,14 @@ void cia_icr_read(int b)
 	volatile u8 *c = b ? ciab_p : ciaa_p;
 	u8 v = c[0xD00];
 	c[0xD00] = 0;
-	if (b) icr_taken_b |= v; else icr_taken_a |= v;
+	if (b) { icr_taken_b |= v; lastw_b = 0; } else { icr_taken_a |= v; lastw_a = 0; }    /* a mask write next shows none of them again */
 }
 
 /* ICR heuristic (v0, until the D2 MMU trap): the ICR cell holds what we last wrote (flags, plus
  * bit 7 when an enabled flag is pending). A different value means software wrote a mask command
  * (bit 7 = set, else clear). After a delivery the pending flags are dropped on the next tick:
  * the server (cia.resource) has read them inside that interrupt. */
-static u8 mask_a, mask_b, lastw_a, lastw_b, deliv_a, deliv_b;
+static u8 mask_a, mask_b, deliv_a, deliv_b;
 static u32 keys_delivered;
 
 static void icr_track(volatile u8 *cell, u8 *mask, u8 lastw)
@@ -548,7 +549,7 @@ extern void fd_reserve(int (*mapped)(u32 lo, u32 hi), void (*res)(u32 lo, u32 hi
 
 /* chip.c, after a write by Amiga code to CIA b (0 = A, 1 = B) register reg; v = the byte written
  * (in the cell now). Runs at IPL 7 (access-fault/trace handlers): no tick in between. */
-void cia_write(int b, u32 reg, u8 v)
+__attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 {
 	volatile u8 *c = b ? ciab_p : ciaa_p;
 	struct ciat *ta = b ? &ta_b : &ta_a, *tb = b ? &tb_b : &tb_a;
@@ -868,6 +869,10 @@ static volatile u8 in_render;
  * before a move is carried out. Brian the Lion turns the DMA off and unpacks its next part over the list COP1LC still
  * names; the code read as a list held BLTSIZE moves, and their blits cleared pieces of that part. */
 static u8 ci_off;
+/* the list's display registers are not in the cells yet: no render has kept them since the list was new (vecs_render, at
+ * its end; cop_keep); ci_in: a move to DMACON is carried out */
+static u8 cop_new, ci_in;
+static void cop_keep(u32 v);
 static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 {
 	int any = 0;
@@ -881,7 +886,7 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 		w = *(volatile u16 *)m->at;
 		if (r < cop_low()) { ci_next = ci_n; break; }          /* CDANG cleared since the list was read: the copper halts */
 		if (r != 0x09C) {                                      /* as a CPU write */
-			custom_write(r, w);
+			ci_in = 1; custom_write(r, w); ci_in = 0;
 			if (r == 0x080 || r == 0x082) ci_cw = CRL(0x080);   /* the next frame's list */
 			continue;
 		}
@@ -893,6 +898,23 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 /* COPJMP1 by the CPU after a new COP1LC: the copper leaves the old list at once, its moves to come are not made (Worms' list
  * ends with the bitplane DMA off; a program that starts another list and writes DMACON behind it lost its DMA). */
 __attribute__((optimize("Os"))) void cop_jump(void) { if (ci_lc != COP_LC()) ci_next = ci_n; }
+/* the frame's end: the rest of its moves, unless done; in frame f the list runs again */
+static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
+{
+	ci_apply(frame_lines - 1u);
+	cop_keep(~1u);
+	ci_next = ci_done = 0; ci_frame = f; ci_cw = 0;
+}
+/* the copper's DMA goes off (custom_write, before dmacon changes): the moves the beam has passed are made and what they
+ * wrote to the display registers stays, as on the chips */
+__attribute__((noinline, optimize("Os"))) void cop_stop(void)
+{
+	if (ci_in) { cop_keep((u32)ci_done - 1); return; }       /* by the list itself */
+	if (in_render || ci_lc != COP_LC()) return;
+	beam_live();
+	cop_keep(CRL(0x004) >> 8 & 0x7FF);
+	ci_off = 1;                                 /* its memory need not hold a list from now on */
+}
 /* BPLCON0 ERSY (bit 1) set: the chips take their sync from outside (HRM hard_a BPLCON0 ERSY "External
  * resync"). No genlock is fitted, so none comes and the beam counters stand (3.1 source graphics/c/cpwrup.c
  * get_genloc: "without a genlock connected, there will not be any clocking and the beam will seem to stop";
@@ -913,7 +935,7 @@ void beam_live(void)
 	while (v >= frame_lines) { v -= frame_lines; f++; }
 	CW(0x004) = (u16)((CR(0x004) & 0xFFF8) | ((v >> 8) & 7));
 	CW(0x006) = (u16)((v << 8) | ((acc - n * beam_lq) * beam_hcc / beam_lq));
-	if (f != ci_frame) { ci_apply(frame_lines - 1u); ci_next = ci_done = 0; ci_frame = f; ci_cw = 0; }   /* a new frame: the list runs again */
+	if (f != ci_frame) ci_end(f);                /* a new frame: the list runs again */
 	if (!in_render && ci_lc != COP_LC()) copper_run();
 	ci_apply(v);
 }
@@ -1290,7 +1312,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * the frames of the fixed PAL beam, else VIA time (313 x 50 = 15650 VIA clocks) */
 		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15650) { rt_acc -= 15650; frames_c++; } }
 		while (vpos_c >= frame_lines) {
-			if (ci_frame == vbl_n) { ci_apply(frame_lines - 1u); ci_next = ci_done = 0; ci_frame = vbl_n + 1; ci_cw = 0; }   /* the rest of the frame's moves, unless a read did it */
+			if (ci_frame == vbl_n) ci_end(vbl_n + 1);  /* the rest of the frame's moves, unless a read did it */
 			vpos_c -= frame_lines;
 			if (beam_pal) frames_c++;
 			lof = (on0 && (CR(0x100) & 4)) ? (u16)(lof ^ 0x8000) : 0x8000;
@@ -3270,6 +3292,26 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_low(void)
 	if (CR(0x02E) & 2) return chip_ecs ? 0 : 0x040;
 	return chip_ecs ? 0x03E : 0x080;
 }
+static u32 cop_n;                        /* the moves of the list read last (ev_buf) */
+/* What the list in ev_buf wrote to the display registers and the colours up to line v, into the cells: for a list that no
+ * render has kept (vecs_render's end), at its frame's end or when the copper stops. Else a list that ran between two renders
+ * was lost: WHDLoad puts all registers back at a game's start and end by a list that runs once, the copper's DMA on for
+ * a few lines (Ghouls 'n Ghosts, which leaves DDFSTRT, DDFSTOP and the modulos to it, had its planes slanted) */
+static __attribute__((noinline, optimize("Os"))) void cop_keep(u32 v)
+{
+	const struct cev *e = ev_buf, *const end = e + cop_n;
+	u16 c3 = CR(0x106);
+	if (!cop_new || ci_off || in_render) return;
+	cop_new = 0;
+	/* a move the beam's line put on to the next (copper_run: no place on it) was made */
+	for (; e < end && (e->line <= v || (e->line == v + 1 && e->reg < 0x200)); e++) {
+		u32 k = e->reg & 0x1FE;
+		u16 w = e->val;
+		if (k == 0x100) w = (u16)((w & ~6) | (CR(0x100) & 6));
+		if (k - 0x08E < 8 || k - 0x100 < 0x0E || k - 0x180 < 0x40 || k == 0x1FC) custom_write(k, w);
+	}
+	CW(0x106) = c3;                             /* the colours' bank of the moves only: vecs_render's end */
+}
 static u32 copper_run(void)
 {
 	u32 lc = COP_LC(), pc = lc & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines, x, k;
@@ -3282,8 +3324,9 @@ static u32 copper_run(void)
 	const u32 low = cop_low();
 	c1m[0].at = c1m[1].at = 0;
 	if (!ev_buf) return 0;                      /* before rnd_alloc */
+	if (ci_off || ci_lc != lc) cop_new = 1;
 	ci_off = (dm & 0x0280) != 0x0280;
-	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm)) && s->ok) { cop_halt = (u8)(s->ok - 1); return s->n; }     /* the list kept (Copper list reuse) */
+	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm)) && s->ok) { cop_halt = (u8)(s->ok - 1); return cop_n = s->n; }     /* the list kept (Copper list reuse) */
 	cop_halt = 0;
 	cl_rs = pc;
 	ev = ev_buf;
@@ -3364,7 +3407,7 @@ static u32 copper_run(void)
 	cop_c2 = c2;
 	if (!ci_off) ci_go();
 	if (s) cl_kept(s, pc, n);
-	return n;
+	return cop_n = n;
 }
 
 /* Fast line writer for the common framebuffer depths: idx[] holds Amiga colour indexes for w
@@ -5512,6 +5555,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * by it, at their own time) and BPLCON0's ERSY and LACE (beam_live, the tick). Not from a list read with the copper's
 	 * DMA off, which need not be one (Agony, Zool 2) */
 	if (!ci_off) {
+		cop_new = 0;
 		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xFC, 0x00 };
 		for (i = 0; i < sizeof kept; i++) {
 			u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];

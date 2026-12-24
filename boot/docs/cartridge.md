@@ -264,7 +264,11 @@ table", at address 0 as on a 68000.
     pixels from DDFSTRT $48). Test ham phase 6.
   - The display registers keep what the list wrote last until the CPU writes them, so a list that sets its display up
     below the picture has it at the top of the next frame (Slam Tilt's intro); not BPLCON3 nor BPLCON0's ERSY and LACE,
-    and nothing from a list read with the copper's DMA off, which need not be one (Agony, Zool 2). Tests ham phase 7, whdload.
+    and nothing from a list read with the copper's DMA off, which need not be one (Agony, Zool 2).
+    The renderer keeps them at its end. For a list that no render has kept, vecs.c cop_keep does it from the moves read, the
+    colours with them: at the end of the list's frame (ci_end), and when the copper's DMA goes off (cop_stop), up to
+    the beam's line. WHDLoad puts the registers back by a list that runs once, the DMA on for a few lines, and
+    Ghouls 'n Ghosts leaves BPL2MOD to it: lost between two renders, the system's $FFFE stayed and planes 2 and 4 were slanted.
     A DMACON move found in such a list counts as little (cart/vecs.c dma_start): Shadow of the Beast III loads over its list
     with the DMA off, a word there switched it on, and BPLCON4 kept a value that no list had set.
     The values at the top of a register that the list moves before the first line with bitplanes are left out of the redraw
@@ -952,7 +956,9 @@ install CD (install.md "Extras"), also after new programs have been added.
 The custom page is invalid instead of write protected, so reads trap as well; while VBR is 0 the two
 CIA pages are too (and while the TOD read latch holds one, below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
 8520 does (WHDLoad's Kickstart emulation runs cia.resource from RAM, whose level 2 server reads ICR
-until no enabled flag is left; the Kickstart's own reads go through the read-clear stubs). A read of
+until no enabled flag is left; the Kickstart's own reads go through the read-clear stubs). An instruction that reads and
+writes ICR (Chuck Rock II acknowledges its keys by bclr #3,$BFED01) has its write to the mask made first and its read cleared
+after it (chip.c trace_c): the flags are back in the cell by then, where the byte written lay. A read of
 the custom page gives VPOSR/VHPOSR as the beam stands at that moment (WHDLoad's kernel waits for display
 lines with interrupts masked, when no VIA1 tick moves the counter), and the copper's writes to INTREQ up
 to that line take effect (WHDLoad restores the display through a copper list ending in MOVE $8004,INTREQ
