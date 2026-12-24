@@ -4732,7 +4732,7 @@ with amivol.Volume(sys.argv[3]) as v:
 def aosmac_any(d, ks, wb31, base):
     """the tool on volumes that it knows nothing of: an empty one, one of the size of a floppy disk, one with a version.library of a later system and own_volume, each built, with a
     line for what keeps it from working; the last one boots to its Workbench on the Mac display"""
-    notes = {'empty': 'Note: no S/Startup-Sequence on ', 'small': 'Note: the partition gets ', 'later': 'is version 47.2, the Kickstart is ', 'own': 'Note: no file in S on '}
+    notes = {'empty': 'Note: no S/Startup-Sequence on ', 'small': 'Note: the partition gets ', 'later': 'is version 47.2 and the Kickstart ', 'own': 'Note: no file in S on '}
     empty, small, later, own = (os.path.join(d, n + '.hdf') for n in notes)
     sh([XDF, empty, 'create', 'size=4Mi', '+', 'format', 'Empty', 'ffs'])
     sh([XDF, small, 'create', 'size=880Ki', '+', 'format', 'Small', 'ofs'])
