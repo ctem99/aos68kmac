@@ -326,9 +326,9 @@ def target(to, scsi_id=BOOT_ID, ending='.hda'):
 
 
 def first_mb(parts=PARTS):
-    """the MB at which the first partition starts; 27 without the compiled parts (measured, with either ROM)"""
+    """the MB at which the first partition starts, with the AROS ROM; 28 without the compiled parts (measured)"""
     try: return -(-mac_part(parts, kickstart(None)[0])[1]['total'] // layout.MB)
-    except (Refused, OSError, ValueError): return 27
+    except (Refused, OSError, ValueError): return 28
 
 
 def mac_part(pd, ks):
