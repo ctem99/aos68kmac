@@ -1,8 +1,9 @@
 @echo off
 rem Opens the window of aosmac.py with the first Python 3.7 or later that has tkinter with Tk 8.6 or later (Windows).
+rem Such a Python answers the first line with 7; a name that is not found gives another number.
 for %%P in ("py -3" python python3) do (
-    %%~P -I -B -c "import sys, tkinter; sys.exit(sys.version_info < (3, 7) or tkinter.TkVersion < 8.6)" >nul 2>nul
-    if not errorlevel 1 (
+    %%~P -I -B -c "import sys, tkinter; sys.exit(7 if sys.version_info >= (3, 7) and tkinter.TkVersion >= 8.6 else 1)" >nul 2>nul
+    if errorlevel 7 if not errorlevel 8 (
         %%~P -I -B "%~dp0aosmac.py" window || pause
         exit /b
     )
