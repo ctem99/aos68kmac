@@ -26,7 +26,7 @@ if WINDOW:
     BY_PATH += ['boot/mkcd.py', 'boot/mkdisk.py', 'boot/blockcopy.py', 'boot/monitor/install.py', 'boot/bench/hwprobe/install.py', 'boot/diskimage/install.py',
                 'boot/cd32/install.py', 'boot/net/install.py', 'boot/toolboxfs/install.py', 'boot/amiga/midi_install.py', 'boot/amiga/printer_prefs.py',
                 'boot/amiga/whdload.py']
-WITHOUT = {'qemu'}            # the test suite's module, which aosmac.py find_qemu does without
+WITHOUT = {'qemu'}            # boot/qemu.py, for runs of the source tree: aosmac.py find_qemu does without it
 # the files they read: mkimage.py the report codes (report.h), kssites.py the names of the modules switched off (kshidden.h), aosmac.py the
 # AROS ROM without --kickstart (with its licence, LICENSE and NOTICE.md, and the acknowledgements NOTICE.md names)
 FILES = ['boot/report.h', 'boot/cart/kshidden.h'] + ['boot/rom/aros/' + n for n in
