@@ -302,12 +302,21 @@ table", at address 0 as on a 68000.
   register it may not write (cop_low) the copper halts until the next frame, as in WinUAE, MAME and Minimig: the moves
   behind it are not made. A graphics.library can rely on it: one's vertical blank server sets COP2LC behind the first
   list's end marker, at zeros (MOVE to $000); until 2026-12-24 the reading went on through what lies behind, a DMACON move
-  found there cleared DMAEN, and the chip set display stayed grey. A frame whose list halted and whose VERTB was taken
-  later than line 21 (a long render held it back) is left undrawn, never two in a row: graphics' server leaves COP2LC as
-  it was then, and it can name an interlaced view's list that the program has freed since, whose first words are a free
-  chunk's header (vecs_render behind copper_run; HWProbe SPEED, hires interlace "moved": without this 21,650 rows in 70
-  renders for 24 moves, the picture blank in between; with it 11,090 in 25). A frame that starts with another COP1LC reads the new
-  list in the tick. bench/copdma checks it.
+  found there cleared DMAEN, and the chip set display stayed grey.
+  A list that is not the view's (cart/vecs.c cop_again): a long render holds VERTB back, graphics' server then leaves COP2LC
+  as it was, and it can name an interlaced view's list that the program has freed since. Its first words are a free chunk's
+  header, at which the copper halts, or the memory is in use again and gives another number of moves. After an interlaced
+  frame under the OS such a COP2LC is known by GfxBase: it is neither LOFlist (offset 50) nor SHFlist (54); without that a
+  halted list counts as such when VERTB was taken later than line 21. The frame is drawn from the last drawn frame's moves when the
+  freed list gave none and one of the view's two lists loads the same plane pointers; else the picture stays for this frame,
+  never two in a row. HWProbe SPEED, hires interlace "full frame" (qemu -icount, 40.068 A1200, 2026-12-24) is the mean of
+  the renders counted, and a move of the screen gives two: the full redraw, about 93 ms, and one behind it that draws a few
+  rows. With the freed list followed it was 51.2 ms (12,104 rows in 48 renders for 24 moves, some frames blank), with every such frame
+  left undrawn, and so not counted, 92.8 (11,090 in 25), and it is 50.1 now (11,920 in 48): 102, 97 and 100 ms of drawing a move.
+  The field of an interlaced frame (short_field) is told by COP1LC or COP2LC as the frame began: graphics' LOF list ends
+  with a MOVE of the SHF list to COP2LC, and compared with that value a still picture stood a line too low with a
+  foreign line on top (until 2026-12-24).
+  A frame that starts with another COP1LC reads the new list in the tick. bench/copdma checks it.
   A MOVE to COP1LC in the list is kept with them too: carried out at its line, it sets the register, and the frame
   goes on with the list it began with while the next frame starts at the new one (vecs.c ci_cw, cop_lc; [HRM] hard_2
   "About Copper restart": "At the start of each vertical blanking interval, COP1LC is automatically used to start the
