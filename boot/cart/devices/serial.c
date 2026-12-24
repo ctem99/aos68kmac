@@ -635,7 +635,7 @@ static COLD s8 setparams(struct unit *u, struct ioser *io)
 	return e;
 }
 
-static COLD s8 reset(struct unit *u, struct ioser *io)
+static SMALL s8 reset(struct unit *u, struct ioser *io)
 {
 	struct ioser p;
 	s8 e;

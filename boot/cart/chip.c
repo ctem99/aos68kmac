@@ -1649,7 +1649,7 @@ static COLD void mbit_check(void)
  * (writable alias $DFE000), the CIA pages, page 0 and the cartridge's vector table likewise, and
  * switch to them. Returns 0, or 1 when the table room ran out (RAM above 16 MB cut short:
  * mmu_mapped). */
-COLD int mmu_enable(void)
+SMALL int mmu_enable(void)
 {
 	const struct mm_rec *r = MREC;
 	u32 i;
