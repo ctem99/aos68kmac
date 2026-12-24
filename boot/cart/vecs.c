@@ -1124,16 +1124,17 @@ COLD void clk_hook(void)
 	puts_("[vecs] timer.device clock led\n");
 }
 
-/* INTREQR read (chip.c acc_take; frame: the access fault's) by code that VERTB's interrupt can interrupt, IPL 0-3. A program that polls it for VERTB while the
+/* INTREQR read (chip.c acc_take; frame: the access fault's) by code that VERTB's interrupt can interrupt, IPL 0-2. A program that polls it for VERTB while the
  * interrupt is enabled (Alien Breed 3D under AmigaOS) finds the bit on an Amiga when a read falls between the vertical
  * blank and the interrupt's start; here the interrupt starts in the tick that sets the bit, so the bit was never seen.
  * One that also read it in the frame before gets it once in the new frame. The same with COPER enabled alone: a list that
- * raises it at the frame's top has its handler start in that tick too, and Foundation's Waste's clears both bits. */
+ * raises it at the frame's top has its handler start in that tick too, and Foundation's Waste's clears both bits. That
+ * handler reads INTREQR itself, at IPL 3: no poll, it would take the bit from the loop it interrupted. */
 __attribute__((optimize("Os"))) void vb_poll(u32 frame)
 {
 	static u32 last;
 	u32 n = vbl_n;
-	if (*(volatile u16 *)frame & 0x0400) return;
+	if ((*(volatile u16 *)frame & 0x0700) >= 0x0300) return;
 	beam_live();                                     /* first: a copper move to INTREQ up to now writes the cell */
 	ir_show();
 	if (n == last + 1 && (intena & 0x4000) && (intena & 0x0030)) CW(0x01E) |= 0x0020;
@@ -2849,8 +2850,9 @@ static __attribute__((noinline, optimize("Os"))) u16 *xm_at(u32 v)
 }
 
 /* an entry of the CLUT c with the border's colour v (black for a blanked one): the one shown last while it has it, 0 when there
- * is none. COLOR00 of the first display line (entry 0) need not be the border's: Shadow of the Beast III sets it to a sky
- * colour inside each line and to black behind the window. */
+ * is none. In the frame CLUT entry 0, COLOR00 of the first display line with the moves in it, need not be the border's:
+ * Shadow of the Beast III sets a sky colour inside each line and black behind the window. With one palette for all lines entry 0
+ * is it: Dungeons of Avalon II's COLOR00 is black at line $20 and brown from the window's top to its end. */
 static __attribute__((noinline, optimize("Os"))) u32 bord_px(const u32 *c, u32 k, u32 v)
 {
 	u32 n = 1u << fbdepth;
@@ -4820,7 +4822,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		clut_chk = 0;
 	}
 	clut_direct = direct;
-	bgpx = direct ? bord_px(direct == 2 ? xm->clut : T->refpal, lastbg, s_bg24) : pix24(s_bg24);
+	bgpx = direct == 1 && !s_bb ? 0 : direct ? bord_px(direct == 2 ? xm->clut : T->refpal, lastbg, s_bg24) : pix24(s_bg24);
 	full = sig != last_sig || direct != last_direct || (direct != 1 && dsig != last_dsig);
 	/* only the plane pointers or BPLCON1 changed: the rows are reused (Scrolling, scr_move) */
 	sc = full && last_sig && ssig == last_ssig && direct == last_direct && (direct || dsig == last_dsig) && !s_multi && rec_ok;
