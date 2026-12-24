@@ -424,7 +424,7 @@ def refusals():
         s = R.Kickstart(data_of(KSROM))
         assert s.warnings() == [], s.warnings()
         s.change(R.EXEC, 'version', 33)
-        assert s.warnings() == ['The port does not start from this image: its exec.library is version 33, the cartridge calls functions of version 36'], s.warnings()
+        assert s.warnings() == ['The port does not start from this image: its exec.library is version 33, and the cartridge calls functions of version 36'], s.warnings()
     return '%d texts, the image unchanged after each' % len(cases)
 
 
@@ -558,7 +558,7 @@ def files():
             disk = bytearray(8 * b) + bytes(head).ljust(0x1000, b'\0') + LARGE + SECOND
             disk[b:2 * b] = entry
             s, = R.sources(put('disk%d.img' % b, disk))
-            assert s.started and R.export(s) == [('', LARGE + SECOND)] and R.export(s, adapted=True) == [('', LARGE)], b
+            assert s.started and R.export(s) == [('', LARGE + SECOND)] and R.export(s, adapted=True) == R.export(s), b
             for cut in (0, 3, b + 40, 2 * b, 8 * b + 10, 0x2000 + 8 * b, 0x80000):
                 got = refused(R.sources, put('cut.img', disk[:cut]))
                 assert got.startswith('Not '), (cut, got)
@@ -617,6 +617,13 @@ def in_disks(p):
     assert [R.export(s) for s in got] == [[('', LARGE)]] + [[('', SMALL)], [('', LARGE)]] * 2
     assert [s.name for s in R.sources(put('map.img', disk(False)))] == ['one', 'two'] * 2
     assert [s.name for s in R.sources(put('map.img', disk(False, b'DOS\1' + b'\xff' * (len(vol) - 4))))] == ['one', 'two']
+    aros = b''.join(data_of(os.path.join(BOOT, 'rom', 'aros', n)) for n in ('aros-rom.bin', 'aros-ext.bin'))          # what an image made without a Kickstart starts from
+    d = bytearray(at[2])
+    struct.pack_into('>II', head, 20, 0x1000, len(aros))
+    d[b:2 * b], d[at[0]:at[0] + 0x1000], d[at[0] + 0x1000:at[0] + 0x1000 + len(aros)] = entry(b'AOS31_Payload', at[0], 0x1000 + len(aros)), bytes(head).ljust(0x1000, b'\0'), aros
+    s, = R.sources(put('aros.img', bytes(d)))
+    assert s.what.endswith('512 KB, and 512 KB for $E00000') and R.export(s) == R.export(s, adapted=True) == [('', aros)], s.what
+    assert 'AROS ROM' in R.opened_source(s).warnings()[0]
     bare = bytes(b)
     got = refused(R.sources, put('map.img', bare + entry(b'Apple_Free', at[0], 1 << 20) + bytes(3 << 20)))
     assert got == 'Not found: a Kickstart in %s (a disk image with no Kickstart to start from, and none in %s)' % (p('map.img'), K.DRAWER), got

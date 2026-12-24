@@ -20,7 +20,7 @@ SCRIPT = 'aosmac/aosmac.py'
 # the project's modules the tool imports, directly or through the install scripts aosmac.py loads by path
 MODULES = ['aosmac/lzh.py', 'aosmac/formats.py', 'boot/amivol.py', 'boot/hosttool.py', 'boot/kickstarts.py', 'boot/layout.py', 'boot/volumes.py', 'boot/mkimage.py',
            'boot/hfswrite.py', 'boot/fontgen.py', 'boot/tests/kssites.py', 'boot/tests/m68kdis.py', 'boot/amiga/install.py', 'boot/cdfs/install.py',
-           'boot/p96/install.py', 'boot/media.py']
+           'boot/p96/install.py', 'boot/media.py', 'boot/romedit.py']
 # the files they read: mkimage.py the report codes (report.h), kssites.py the names of the modules switched off (kshidden.h), aosmac.py the
 # AROS ROM without --kickstart (with its licence, LICENSE and NOTICE.md, and the acknowledgements NOTICE.md names)
 FILES = ['boot/report.h', 'boot/cart/kshidden.h'] + ['boot/rom/aros/' + n for n in
@@ -53,6 +53,7 @@ hidden = sorted(h for h in hidden if h.split('.')[0] not in LOCAL)
 datas = [(os.path.join(ROOT, f), os.path.dirname(f)) for f in MODULES + FILES]
 from PyInstaller.utils.hooks import collect_data_files
 datas += collect_data_files('amitools.fs.block', includes=['bootcode/*'])     # the boot block of a floppy disk that media.py makes (amivol.floppy)
+datas += collect_data_files('amitools', includes=['data/splitdata/*'])        # the limits and relocations of the modules of known Kickstarts (romedit.py)
 for top, dirs, files in os.walk(opt.parts):
     dirs.sort()
     for f in sorted(files):

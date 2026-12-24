@@ -18,8 +18,16 @@ for the tool Python 3.11 or later with amitools 0.10 (boot/amivol.py).
                                    [--mac q800] [--parts <drawer>] [--make-parts]
     python3 aosmac/aosmac.py qemu --mac-rom <rom> (<image> | --cd <install CD> [--disk <image>] [--disk-mb <MB>])
                                   [--qemu <program>] [--script [--replace]] [--start]
+    python3 aosmac/aosmac.py list <file> [--name <name>] [--free] [--dump <address> [<bytes>]] [--search <text>]
+                                  [--search-bytes <hex>] [--compare <file> [--compare-name <name>]]
+    python3 aosmac/aosmac.py export <file> --to <file> [--name <name>] [--adapted] [--size 256|512|1024]
+                                  [--swap] [--pair] [--replace]
+    python3 aosmac/aosmac.py edit <file> [--name <name>] <change>... [--whole] [--raw] [--extract <module> <file>]
+                                  [--save-changes <file>] [--to <file>] [--replace]
 
 `--make-parts` makes the compiled parts before the image; the compiler is needed.
+
+`list`, `export` and `edit` work on a Kickstart alone and need no compiled parts: "Kickstart export" and "Kickstart editor" below.
 
 ## aos68kmac, the window
 
@@ -33,7 +41,8 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
 - Preinstalled Hard Drive: made on this computer from any volume images, with the choices of the installer (boot/docs/install.md "Installation on the host").
   Installer CD: the ISO image that installs on hard drives.
   Either file is used on a BlueSCSI and in qemu with the same bytes; the SCSI ID in the name is read by a BlueSCSI only.
-- Above the tabs: the kind of image and the Macintosh model. Below them: what is missing or not accepted, the progress, and Build. The tabs, in the order of the work:
+- Above the tabs: the kind of image, the Macintosh model, and Kickstart Export... and Kickstart Editor..., which open a window each and belong to no
+  build. Below them: what is missing or not accepted, the progress, and Build. The tabs, in the order of the work:
 
   | Tab | Contents |
   |---|---|
@@ -113,6 +122,65 @@ compressed or not by its ending. The blocks written are read back and compared.
 Builds and copies are commands of the tools (boot/mkdisk.py, boot/mkcd.py, boot/blockcopy.py). The paths and partitions are kept in
 aos68kmac-settings/window.json beside aos68kmac.py (AOSMAC_SETTINGS names another file), so the program's directory is to be writable;
 an identifier is not kept.
+
+## Kickstart export
+
+A Kickstart is written straight to a file of this computer, without a disk image. In the window: Kickstart Export..., above the tabs. On the command line:
+
+    python3 aosmac/aosmac.py export <file> --to <file>
+
+Source: a ROM file, encrypted (rom.key in its drawer), with its bytes swapped or in a larger file too; a disk image or an installer CD made by these tools (the
+Kickstart it starts from); a volume image, or a disk image with volumes, that has Kickstarts in Devs/Kickstarts. `--name` says which one when there are several;
+`list <file>` names them. Compressed images are not read.
+
+| Window | Option | Result |
+|---|---|---|
+| As in the file | none | the Kickstart of the file, decrypted and with its bytes in order |
+| As a disk image starts from it | `--adapted` | with the changes that this port makes to it |
+| Size | `--size` | 256, 512 or 1024 KB; default: as it is |
+| Bytes of each word swapped | `--swap` | for an EPROM programmer that swaps them |
+| Two files for two chips | `--pair` | _hi with the first word of each long, _lo with the second |
+
+The source is not written to. A file that exists is replaced after a requester, on the command line with `--replace`.
+
+## Kickstart editor
+
+Changes a Kickstart of 256 KB, 512 KB or 1 MB, module by module and byte by byte. In the window: Kickstart Editor..., above the tabs; Open Selected Kickstart opens
+the one of the tab Volumes. The sources are those of the export. The file opened is not written to; the changes are in memory until Save As....
+
+| Tab | Contents |
+|---|---|
+| Modules | each module with address, size, version, type, priority, flags and state, and the free room; Switch Off and Switch On, the fields of its RomTag, Extract..., Replace..., Move, Remove, Add..., the version of the image |
+| Bytes | the image in hexadecimal and text, bytes changed in either form, search for a text or for bytes |
+| Comparison | the modules and the runs of bytes that differ from another file |
+| Changes | the changes made, saved as a list and applied to another Kickstart |
+
+- Undo and Redo take back and repeat each change. Keys: Command-Z, Command-Shift-Z, Command-S (Save As...), Command-O (Open...); on Linux and Windows Control.
+- Checksum and footer are fitted at each save. What keeps this port from starting with the Kickstart is shown and does not hold the save back.
+- Use for Image makes the saved Kickstart the one that an image starts from; Add to DEVS:Kickstarts puts it into the list of the tab Kickstarts.
+- A requester comes before changes that are not saved are lost: at another file, at the closing of the editor and of the main window.
+- Room is free where it is filled with $FF or $00, or where a module was removed. A module or a load file finds its place there when no address is given.
+- Moved and extracted as load files are the modules of a Kickstart whose checksum amitools knows (its split data): only there are the places of their addresses known.
+  Any other is extracted as raw bytes. A saved edited image has another checksum, so after it is opened again its original modules can no longer
+  be moved or extracted as load files: the original and the list of changes are kept for further work.
+- An edited Kickstart has no write tables in the cartridge: it is slower, as all writes to the chips go through the MMU (boot/kickstarts.py).
+
+On the command line the changes are made in the order given, all of them or none. A module is a name or the address of its RomTag:
+
+    python3 aosmac/aosmac.py edit <file> --off <module> --exchange <module> <load file> --add <load file> --to <new file>
+
+| Change | Effect |
+|---|---|
+| `--off <module>`, `--on <module>` | switched off, switched on |
+| `--set <module> <field> <value>` | version, type, priority, flags, name or id |
+| `--header <version.revision> [<address>]` | the version in the ROM header |
+| `--put <address> <hex>` | bytes |
+| `--remove <module>`, `--move <module> [<address>]` | removed, moved |
+| `--add <file> [<address>]`, `--exchange <module> <file> [<address>]` | added, replaced by a file |
+| `--changes <list>` | the changes of a list |
+
+`--whole` takes the modules that lie in the same room with the one named, `--raw` takes and extracts files as raw bytes, `--extract <module> <file>` writes a module as it
+is after the changes, `--save-changes <file>` writes the list.
 
 ## Executables
 

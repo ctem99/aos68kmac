@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """aos68kmac: the window of the image tools: a preinstalled hard drive (../boot/mkdisk.py), as an image file or on a hard drive attached to this
 computer, an installer CD (../boot/mkcd.py), both made from the user's own files, and the copy of a disk block by block (../boot/blockcopy.py).
-aosmac/README.md "aos68kmac, the window".
+A Kickstart alone
+is exported and edited in two windows of their own (kickwin.py). aosmac/README.md "aos68kmac, the window".
 
 usage: python3 aosmac/aos68kmac.py
 
@@ -97,7 +98,7 @@ TEXT = {
     'ask.file': '%s\n\nThe file exists. It is to be replaced.',
     'export.form': 'Contents', 'export.asis': 'As in the file', 'export.adapted': 'As a disk image starts from it (decrypted, in byte order, with the changes of this port)', 'export.size': 'Size:',
     'export.size.None': 'As it is', 'export.size.256': '256 KB', 'export.size.512': '512 KB', 'export.size.1024': '1024 KB', 'export.swap': 'Bytes of each word swapped, for an EPROM programmer',
-    'export.pair': 'Two files, the high and the low byte of each word (_hi, _lo)', 'export.name': 'Kickstart-%d.%d.rom', 'export.plan': 'To: %s, %s bytes.', 'export.do': 'Export', 'export.writing': 'Being written',
+    'export.pair': 'Two files for two chips: the first word of each long (_hi) and the second (_lo)', 'export.name': 'Kickstart-%d.%d.rom', 'export.plan': 'To: %s, %s bytes.', 'export.do': 'Export', 'export.writing': 'Being written',
     'edit.open': 'Open...', 'edit.used': 'Open Selected Kickstart', 'edit.undo': 'Undo', 'edit.redo': 'Redo', 'edit.undo.done': 'Undone: %s', 'edit.redo.done': 'Made again: %s', 'edit.close': 'Close',
     'edit.discard': 'Discard Changes', 'ask.unsaved': 'The image has %s. What is not saved is lost.',
     'edit.header': '$%06X: version %d.%d, start address $%06X', 'edit.right': 'checksum right', 'edit.wrong': 'checksum wrong', 'edit.nosum': 'no checksum', 'edit.unsaved': ', not saved',

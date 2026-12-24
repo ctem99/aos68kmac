@@ -877,6 +877,7 @@ class Kickstart:
         if p.base != 0x1000000 - len(d): why = 'it is linked for $%06X' % p.base
         elif not K.is_head(d): why = 'it begins with no ROM header'
         elif not K.checksum(d): why = 'its checksum is wrong'
+        elif d[0x18:0x20] == b'AROS ROM': why = 'it is the AROS ROM, which the tools take from their own files only'
         else: why = K.lacks(d * (KB512 // len(d)))
         return ['The port does not start from this image: %s' % why] if why else []
 
@@ -999,9 +1000,9 @@ def _started(f, path, parts):
         if n not in K.SIZES or off + n > room: continue
         f.seek(at + off)
         d = f.read(n)
-        got = K.found(d) if len(d) == n else None
+        got = _parts(d) if len(d) == n else None
         if not got: raise Refused('Not accepted: %s (the Kickstart it starts from is damaged)' % path)
-        return [Source(path, os.path.basename(path), 'the Kickstart it starts from, ' + got[1], d, None, True)]
+        return [Source(path, os.path.basename(path), 'the Kickstart it starts from, ' + got[2], d, None, True)]
     return []
 
 
@@ -1050,8 +1051,8 @@ def sources(path):
 
 
 def started(source):
-    """the 512 KB an image starts from with this Kickstart: kickstarts.base's, which refuses one the port cannot start from"""
-    if source.started: return source.data[:KB512]
+    """what an image starts from with this Kickstart: the one in an image as it is there, else the 512 KB of kickstarts.base, which refuses one the port cannot start from"""
+    if source.started: return source.data
     with tempfile.TemporaryDirectory(prefix='romedit') as t:                    # base reads a file, with the rom.key beside it
         p = os.path.join(t, 'rom')
         with open(p, 'wb') as f: f.write(source.data)

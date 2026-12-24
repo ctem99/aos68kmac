@@ -594,12 +594,21 @@ CHANGES = (('off', ('MODULE',), 1, 'switches a module off'), ('on', ('MODULE',),
            ('changes', ('LIST',), 1, 'makes the changes of a list'), ('extract', ('MODULE', 'FILE'), 2, 'writes a module to a file'))
 
 
+def shown(names, least): return ' '.join(n if i < least else '[%s]' % n for i, n in enumerate(names))
+
+
+class Help(argparse.HelpFormatter):
+    """the help with the values of an option as the tool takes them: argparse has no form for a number of values between two limits"""
+
+    def _format_args(self, a, default): return a.metavar if a.nargs == '+' and a.option_strings and a.metavar else super()._format_args(a, default)
+
+
 class Change(argparse.Action):
     """an option of CHANGES, kept with the others in their order"""
 
     def __call__(self, ap, a, values, option=None):
         names, least = next((n, k) for o, n, k, _ in CHANGES if '--' + o == self.option_strings[0])
-        if not least <= len(values) <= len(names): ap.error('%s: %s' % (self.option_strings[0], ' '.join(n if i < least else '[%s]' % n for i, n in enumerate(names))))
+        if not least <= len(values) <= len(names): ap.error('%s: %s' % (self.option_strings[0], shown(names, least)))
         a.ops = (a.ops or []) + [(self.option_strings[0][2:], values)]
 
 
@@ -677,14 +686,14 @@ def main(argv=None):
     q.add_argument('--replace', action='store_true', help='with --script: replaces a script with another content')
     q.add_argument('--start', action='store_true', help='starts it')
     q.add_argument('--mac', default='q800', help='the Mac model: %s' % ', '.join(MODELS))
-    l = sub.add_parser('list', help='lists the Kickstarts in a file, and the modules of one')
+    l = sub.add_parser('list', formatter_class=Help, help='lists the Kickstarts in a file, and the modules of one')
     e = sub.add_parser('export', help='writes a Kickstart to a file, without building an image')
-    c = sub.add_parser('edit', help='changes a Kickstart, without building an image')
+    c = sub.add_parser('edit', formatter_class=Help, help='changes a Kickstart, without building an image')
     for x in (l, e, c):
         x.add_argument('file', help='a ROM file, a disk image, an install CD or a volume image with Kickstarts')
         x.add_argument('--name', help='which Kickstart, when the file has several')
     l.add_argument('--free', action='store_true', help='lists the free room too')
-    l.add_argument('--dump', nargs='+', metavar=('ADDRESS', 'BYTES'), help='shows bytes in hexadecimal and text (default 256)')
+    l.add_argument('--dump', nargs='+', metavar='ADDRESS [BYTES]', help='shows bytes in hexadecimal and text (default 256)')
     l.add_argument('--search', metavar='TEXT', help='shows where a text is, in either case')
     l.add_argument('--search-bytes', metavar='HEX', help='shows where bytes are')
     l.add_argument('--compare', metavar='FILE', help='shows what differs in another Kickstart')
@@ -696,7 +705,7 @@ def main(argv=None):
     e.add_argument('--pair', action='store_true', help='writes two files for two chips: _hi with the first word of each long, _lo with the second')
     e.add_argument('--replace', action='store_true', help='replaces a file that exists')
     c.set_defaults(ops=None)
-    for o, names, _, text in CHANGES: c.add_argument('--' + o, nargs='+', action=Change, dest='ops', metavar=names[0] if len(names) == 1 else (names[0], ' '.join(names[1:])), help=text)
+    for o, names, least, text in CHANGES: c.add_argument('--' + o, nargs='+', action=Change, dest='ops', metavar=shown(names, least), help=text)
     c.add_argument('--whole', action='store_true', help='takes the modules that lie in the same room with the one named')
     c.add_argument('--raw', action='store_true', help='takes and extracts files as raw bytes, not as load files')
     c.add_argument('--save-changes', metavar='FILE', help='writes the changes as a list, for --changes')
