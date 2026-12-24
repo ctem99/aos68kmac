@@ -23,11 +23,11 @@ cartridge) and a copy of the volume supplied, with the port's additions.
 | aosmac-macos-x86_64, aos68kmac-macos-x86_64 | macOS on Intel |
 | aosmac-linux-x86_64, aos68kmac-linux-x86_64 | Linux x86_64 (made by the GitHub Actions workflow aosmac.yml) |
 | aosmac-windows-x86_64.exe, aos68kmac-windows-x86_64.exe | Windows x86_64 (made by the same workflow) |
-| aosmac-parts.zip | the port's compiled parts, as in the executables; input of `aosmac/freeze.py --parts` on a host without the m68k compiler |
+| aosmac-parts.zip | the port's compiled parts, as in the executables; input of `aos68kmac/freeze.py --parts` on a host without the m68k compiler |
 
 Each executable is one file with Python, amitools 0.10, the tool and the compiled parts; the window's also has tkinter with
-Tcl/Tk. Sources: aosmac/aosmac.py, aosmac/aos68kmac.py. The window keeps its settings in the drawer aos68kmac-settings
-beside its executable; its use: aosmac/README.md "aos68kmac, the window". Making of the executables: aosmac/README.md "Executables".
+Tcl/Tk. Sources: aos68kmac/aosmac.py, aos68kmac/aos68kmac.py. The window keeps its settings in the drawer aos68kmac-settings
+beside its executable; its use: aos68kmac/README.md "aos68kmac, the window". Making of the executables: aos68kmac/README.md "Executables".
 
 ## Inputs
 
@@ -44,7 +44,7 @@ beside its executable; its use: aosmac/README.md "aos68kmac, the window". Making
   and the qemu command for the image is printed.
 - `--to`: the image file, or a drawer for HD00_512.hda; default HD00_512.hda in the current drawer.
 
-All options, partition sizes and further Kickstart files included: aosmac/README.md "Inputs". Exit status 1: a file
+All options, partition sizes and further Kickstart files included: aos68kmac/README.md "Inputs". Exit status 1: a file
 missing or not accepted, named in one line; 2: a usage error.
 
 ## Outputs
@@ -60,7 +60,7 @@ One image file, by default HD00_512.hda: BlueSCSI's name for SCSI ID 0, LUN 0, 5
           -drive if=none,id=hd0,file=<image>,format=raw
 
   The guest writes to the image as to a disk; with `,snapshot=on` in the `-drive` option the image is not changed.
-  Build of qemu on macOS and Linux: aosmac/README.md "qemu".
+  Build of qemu on macOS and Linux: aos68kmac/README.md "qemu".
 
 ## State
 

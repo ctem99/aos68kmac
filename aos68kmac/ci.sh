@@ -1,15 +1,15 @@
 #!/bin/bash
 # ci.sh: one job of .github/workflows/aosmac.yml after the checkout and the parts' download: PyInstaller 6.22.3 and
-# amitools 0.10.0 installed into the Python on PATH (PYTHON overrides it; it has tkinter), aosmac/freeze.py on aosmac-parts.zip, which starts
+# amitools 0.10.0 installed into the Python on PATH (PYTHON overrides it; it has tkinter), aos68kmac/freeze.py on aosmac-parts.zip, which starts
 # both executables once, then a smoke run of the command line tool: its help, the messages of inputs it refuses and an image of an empty volume,
-# made here, so no Amiga or Mac file is needed (aosmac/README.md "Executables"). The executables stay in aosmac/dist.
+# made here, so no Amiga or Mac file is needed (aos68kmac/README.md "Executables"). The executables stay in aos68kmac/dist.
 #
-#   bash aosmac/ci.sh <aosmac-parts.zip> <system>-<architecture>[.exe]
+#   bash aos68kmac/ci.sh <aosmac-parts.zip> <system>-<architecture>[.exe]
 #
 # Exit status 0: frozen and every check as expected; 1: a step failed (its output, or "Not as expected:" lines);
 # 2: a usage error.
 set -euo pipefail
-if [ $# -ne 2 ]; then echo "usage: aosmac/ci.sh <aosmac-parts.zip> <system>-<architecture>[.exe]" >&2; exit 2; fi
+if [ $# -ne 2 ]; then echo "usage: aos68kmac/ci.sh <aosmac-parts.zip> <system>-<architecture>[.exe]" >&2; exit 2; fi
 parts=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 here=$(cd "$(dirname "$0")" && pwd)
 py=${PYTHON:-python}

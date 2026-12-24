@@ -82,7 +82,7 @@ The repository holds no Kickstart, Workbench or Mac ROM. An image is built from 
 | Quadra 800 ROM image | needed for qemu only |
 
 - **Volumes.** No volume is refused for its release. Name, size and version numbers are shown as read. A condition that keeps
-  a volume from starting is reported, and the image is built (aosmac/README.md "What is read from a volume").
+  a volume from starting is reported, and the image is built (aos68kmac/README.md "What is read from a volume").
 - **Kickstarts.** A Kickstart file is accepted or refused by its contents, a refusal with its reason
   (boot/docs/bootmenu.md "Kickstart files").
 - **AROS ROM.** `boot/rom/aros/` holds the Kickstart replacement ROM of the AROS Development Team
@@ -93,15 +93,15 @@ The repository holds no Kickstart, Workbench or Mac ROM. An image is built from 
 
 With a window:
 
-    python3 aosmac/aos68kmac.py
+    python3 aos68kmac/aos68kmac.py
 
 The window builds a preinstalled hard drive (an image for a BlueSCSI or qemu, or an attached drive) or an installer
-CD (ISO), and copies images to and from attached drives (aosmac/README.md "aos68kmac, the window").
+CD (ISO), and copies images to and from attached drives (aos68kmac/README.md "aos68kmac, the window").
 
 On the command line:
 
     make -C boot RELEASE=1 parts
-    python3 aosmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
+    python3 aos68kmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
                                    [--kickstarts <file>...] [--mac-rom <rom>] [--to <image>] [--replace]
 
 `aosmac build` writes a startup image with one volume: the Mac part (partition map, disk driver, HFS volume with the
@@ -111,14 +111,14 @@ loader and the cartridge) and a copy of the volume with the port's additions.
 |---|---|---|
 | `boot/mkdisk.py` | hard drive with several partitions | boot/docs/install.md "Installation on the host" |
 | `boot/mkcd.py` | installer CD | boot/docs/install.md "Install CD" |
-| `boot/blockcopy.py` | block copy of a disk or an image | aosmac/README.md "Copy" |
+| `boot/blockcopy.py` | block copy of a disk or an image | aos68kmac/README.md "Copy" |
 
 Use of the image:
 
 - Quadra 800 with a BlueSCSI: the image on the SD card as `HD00_512.hda`.
 - qemu: the build made by `boot/qemupatches/build_qemu.sh`; the command line for the image is printed with `--mac-rom`.
 
-Stand-alone executables for macOS, Linux and Windows: aosmac/README.md "Executables".
+Stand-alone executables for macOS, Linux and Windows: aos68kmac/README.md "Executables".
 
 ## Build
 
@@ -132,6 +132,6 @@ Requirements: m68k-elf-gcc and binutils; Python with amitools 0.10 (boot/README.
 | Path | Contents |
 |---|---|
 | boot/ | the port: loader, cartridge, drivers, Mac.card, Amiga programs, tests; index in boot/README.md, topics in boot/docs/ |
-| aosmac/ | the image tools and their build (aosmac/README.md) |
+| aos68kmac/ | the image tools and their build (aos68kmac/README.md) |
 | tools/ | host tools: ROM comparison, preparation of the test volume, publishing |
 | DESIGN.md | design decisions D1 to D6 with their reasons |

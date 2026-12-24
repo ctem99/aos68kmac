@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""freeze.py: the two executables, one file each, frozen by PyInstaller 6.22.3 from aosmac/aosmac.spec: the command line tool aosmac
+"""freeze.py: the two executables, one file each, frozen by PyInstaller 6.22.3 from aos68kmac/aosmac.spec: the command line tool aosmac
 and the window aos68kmac. Each has its Python modules (amitools 0.10, the HFS writer, the LhA reader), the compiled parts and the AROS ROM with
-its LICENSE and NOTICE.md inside, the window also tkinter with Tcl/Tk (aosmac/README.md "Executables").
+its LICENSE and NOTICE.md inside, the window also tkinter with Tcl/Tk (aos68kmac/README.md "Executables").
 
 usage: freeze.py [--python PY] [--parts DRAWER_OR_ZIP] [--dist DRAWER]
 
@@ -11,7 +11,7 @@ usage: freeze.py [--python PY] [--parts DRAWER_OR_ZIP] [--dist DRAWER]
   --parts   the compiled parts (aosmac.py PART_FILES, WINDOW_FILES and AMIGA_FILES here): a drawer ("make -C boot RELEASE=1 cdparts" leaves
             them in boot/out/release, the default, and in the drawer above it) or an aosmac-parts.zip. From a drawer they are also packed as
             <dist>/aosmac-parts.zip, for a host without the m68k compiler.
-  --dist    the drawer for the executables and aosmac-parts.zip; default aosmac/dist.
+  --dist    the drawer for the executables and aosmac-parts.zip; default aos68kmac/dist.
 
 Exit status 0: executables written; 1: a part, the Python or its PyInstaller missing or not accepted (one line)."""
 import argparse, ast, hashlib, os, shutil, subprocess, sys, tempfile, zipfile

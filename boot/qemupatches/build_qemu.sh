@@ -30,7 +30,7 @@ PATCHES="qemu-m68k-movec-68040.patch qemu-m68k-fsave.patch qemu-darwin-poll.patc
 case $(uname -m) in arm64) DEFPREFIX=/Volumes/osport/common/qemu-aos-arm64 ;; *) DEFPREFIX=/Volumes/osport/common/qemu-aos ;; esac
 PREFIX=${1:-$DEFPREFIX}
 # QEMU_PATCHES set (empty: stock qemu): only those patches, in that order, and only into a PREFIX of its own, never
-# the default one qemu.py runs (../aosmac/README.md "qemu": the patches the tool's image needs)
+# the default one qemu.py runs (../aos68kmac/README.md "qemu": the patches the tool's image needs)
 if [ -n "${QEMU_PATCHES+set}" ]; then
 	if [ $# -lt 1 ] || [ "$(cd "$PREFIX" 2>/dev/null && pwd -P)" = "$(cd "$DEFPREFIX" 2>/dev/null && pwd -P)" ]; then
 		echo "Not built: QEMU_PATCHES needs a PREFIX of its own ($DEFPREFIX is the project's build)" >&2

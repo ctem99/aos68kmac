@@ -1,7 +1,7 @@
-# the executables aosmac and aos68kmac (the window) for Linux and Windows (aosmac/README.md "Executables"), run by hand (Actions, "Run workflow")
-# on a pre-release whose assets hold aosmac-parts.zip, the compiled parts aosmac/freeze.py packs on a Mac with the
+# the executables aosmac and aos68kmac (the window) for Linux and Windows (aos68kmac/README.md "Executables"), run by hand (Actions, "Run workflow")
+# on a pre-release whose assets hold aosmac-parts.zip, the compiled parts aos68kmac/freeze.py packs on a Mac with the
 # m68k compiler: the runners have none, and the parts must be the ones in that release's macOS executables. Each
-# job freezes both at the tag's source with those parts (aosmac/ci.sh: PyInstaller, freeze.py, a smoke run) and
+# job freezes both at the tag's source with those parts (aos68kmac/ci.sh: PyInstaller, freeze.py, a smoke run) and
 # uploads its two executables to the same release.
 #
 # workflow_dispatch runs a workflow only when its file is on the default branch (docs.github.com, "Manually running
@@ -54,6 +54,6 @@ jobs:
       - name: The parts from the pre-release
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern aosmac-parts.zip --dir "$RUNNER_TEMP"
       - name: Freeze and smoke run
-        run: bash aosmac/ci.sh "$RUNNER_TEMP/aosmac-parts.zip" "$TARGET"
+        run: bash aos68kmac/ci.sh "$RUNNER_TEMP/aosmac-parts.zip" "$TARGET"
       - name: Upload to the pre-release
-        run: gh release upload "$TAG" "aosmac/dist/aosmac-$TARGET" "aosmac/dist/aos68kmac-$TARGET" --repo "$GITHUB_REPOSITORY" --clobber
+        run: gh release upload "$TAG" "aos68kmac/dist/aosmac-$TARGET" "aos68kmac/dist/aos68kmac-$TARGET" --repo "$GITHUB_REPOSITORY" --clobber

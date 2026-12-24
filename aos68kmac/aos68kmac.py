@@ -2,9 +2,9 @@
 """aos68kmac: the window of the image tools: a preinstalled hard drive (../boot/mkdisk.py), as an image file or on a hard drive attached to this
 computer, an installer CD (../boot/mkcd.py), both made from the user's own files, and the copy of a disk block by block (../boot/blockcopy.py).
 A Kickstart alone
-is exported and edited in two windows of their own (kickwin.py). aosmac/README.md "aos68kmac, the window".
+is exported and edited in two windows of their own (kickwin.py). aos68kmac/README.md "aos68kmac, the window".
 
-usage: python3 aosmac/aos68kmac.py, or the executable of aosmac/freeze.py
+usage: python3 aos68kmac/aos68kmac.py, or the executable of aos68kmac/freeze.py
 
 The executable has all it needs inside, and runs the tools as itself with --tool <file> and the tool's arguments. From the source it needs a Python with tkinter and amitools 0.10; started with another one it starts itself again under one that has both, or says in one
 line what is missing. What a file is, what is on a volume image, the Macintosh models, the partitions with their sizes and additions, the names, the
@@ -15,8 +15,8 @@ the window starts when the user has typed the drive's identifier into an empty f
 The paths and the partitions are kept in settings_file(), in a directory beside this file or the executable, an identifier or a hard drive never."""
 import importlib.util, json, os, queue, re, shutil, signal, struct, subprocess, sys, tempfile, threading
 
-FROZEN = getattr(sys, 'frozen', False)             # the executable of aosmac/freeze.py: the tree's files that it needs are under sys._MEIPASS
-HERE = os.path.join(sys._MEIPASS, 'aosmac') if FROZEN else os.path.dirname(os.path.abspath(__file__))
+FROZEN = getattr(sys, 'frozen', False)             # the executable of aos68kmac/freeze.py: the tree's files that it needs are under sys._MEIPASS
+HERE = os.path.join(sys._MEIPASS, 'aos68kmac') if FROZEN else os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.join(os.path.dirname(HERE), 'boot')
 sys.path.insert(0, HERE)
 sys.path.insert(1, BOOT)

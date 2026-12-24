@@ -1,4 +1,4 @@
-"""volumes.py: what a volume image holds, read from the volume itself (look), for the tools that put one on a hard drive or a CD (../aosmac/aosmac.py, mkcd.py,
+"""volumes.py: what a volume image holds, read from the volume itself (look), for the tools that put one on a hard drive or a CD (../aos68kmac/aosmac.py, mkcd.py,
 mkdisk.py). A volume is not judged by the release of AmigaOS on it: each is taken, what the port adds is fitted to what is
 found, and what keeps it from working is said in a line (notes). Refused is a file that cannot be read or is no AmigaDOS volume."""
 import os, re, struct

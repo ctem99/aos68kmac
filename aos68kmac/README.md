@@ -10,19 +10,19 @@ Requirements: for the compiled parts m68k-elf-gcc and binutils (boot/README.md; 
 for the tool Python 3.11 or later with amitools 0.10 (boot/amivol.py).
 
     make -C boot RELEASE=1 parts
-    python3 aosmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
+    python3 aos68kmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
                                    [--size <MB>] [--workbench <MB>] [--work <MB>]
                                    [--kickstarts <file>...] [--media <floppy or CD image>... [--replace-media]]
                                    [--mac-rom <rom> [--qemu <program>] [--script]]
                                    [--to <image or drawer>] [--replace] [--scsi-id 0-6] [--format .hda|.img|.img.gz|.img.zip|.img.xz]
                                    [--mac q800] [--parts <drawer>] [--make-parts]
-    python3 aosmac/aosmac.py qemu --mac-rom <rom> (<image> | --cd <install CD> [--disk <image>] [--disk-mb <MB>])
+    python3 aos68kmac/aosmac.py qemu --mac-rom <rom> (<image> | --cd <install CD> [--disk <image>] [--disk-mb <MB>])
                                   [--qemu <program>] [--script [--replace]] [--start]
-    python3 aosmac/aosmac.py list <file> [--name <name>] [--free] [--dump <address> [<bytes>]] [--search <text>]
+    python3 aos68kmac/aosmac.py list <file> [--name <name>] [--free] [--dump <address> [<bytes>]] [--search <text>]
                                   [--search-bytes <hex>] [--compare <file> [--compare-name <name>]]
-    python3 aosmac/aosmac.py export <file> --to <file> [--name <name>] [--adapted] [--size 256|512|1024]
+    python3 aos68kmac/aosmac.py export <file> --to <file> [--name <name>] [--adapted] [--size 256|512|1024]
                                   [--swap] [--pair] [--replace]
-    python3 aosmac/aosmac.py edit <file> [--name <name>] <change>... [--whole] [--raw] [--extract <module> <file>]
+    python3 aos68kmac/aosmac.py edit <file> [--name <name>] <change>... [--whole] [--raw] [--extract <module> <file>]
                                   [--save-changes <file>] [--to <file>] [--replace]
 
 `--make-parts` makes the compiled parts before the image; the compiler is needed.
@@ -31,7 +31,7 @@ for the tool Python 3.11 or later with amitools 0.10 (boot/amivol.py).
 
 ## aos68kmac, the window
 
-    python3 aosmac/aos68kmac.py
+    python3 aos68kmac/aos68kmac.py
 
 or the executable aos68kmac ("Executables" below), which needs no Python.
 
@@ -129,7 +129,7 @@ an identifier is not kept.
 
 A Kickstart is written straight to a file of this computer, without a disk image. In the window: Kickstart Export..., above the tabs. On the command line:
 
-    python3 aosmac/aosmac.py export <file> --to <file>
+    python3 aos68kmac/aosmac.py export <file> --to <file>
 
 Source: a ROM file, encrypted (rom.key in its drawer), with its bytes swapped or in a larger file too; a disk image or an installer CD made by these tools (the
 Kickstart it starts from); a volume image, or a disk image with volumes, that has Kickstarts in Devs/Kickstarts. `--name` says which one when there are several;
@@ -169,7 +169,7 @@ the one of the tab Volumes. The sources are those of the export. The file opened
 
 On the command line the changes are made in the order given, all of them or none. A module is a name or the address of its RomTag:
 
-    python3 aosmac/aosmac.py edit <file> --off <module> --exchange <module> <load file> --add <load file> --to <new file>
+    python3 aos68kmac/aosmac.py edit <file> --off <module> --exchange <module> <load file> --add <load file> --to <new file>
 
 | Change | Effect |
 |---|---|
@@ -186,7 +186,7 @@ is after the changes, `--save-changes <file>` writes the list.
 
 ## Executables
 
-`aosmac/freeze.py` freezes two executables with PyInstaller 6.22.3 (aosmac/aosmac.spec), one file each: `aosmac`, the command line tool, and
+`aos68kmac/freeze.py` freezes two executables with PyInstaller 6.22.3 (aos68kmac/aosmac.spec), one file each: `aosmac`, the command line tool, and
 `aos68kmac`, the window. Each holds the Python it runs on, amitools 0.10, its modules (aosmac.spec finds them by the import
 statements), the compiled parts and the AROS ROM with its LICENSE, NOTICE.md and ACKNOWLEDGEMENTS; the window also tkinter with
 Tcl/Tk and the tools that it runs (boot/mkdisk.py, boot/mkcd.py, boot/blockcopy.py). At each start those files are unpacked into a temporary drawer.
@@ -198,23 +198,23 @@ Tcl/Tk and the tools that it runs (boot/mkdisk.py, boot/mkcd.py, boot/blockcopy.
 To make them:
 
     make -C boot RELEASE=1 cdparts
-    python3 -I aosmac/freeze.py --python <python>
+    python3 -I aos68kmac/freeze.py --python <python>
 
 `<python>` has tkinter, and pyinstaller==6.22.3 and amitools==0.10.0 installed (a venv). PyInstaller does not cross-compile. The
-executables are for the system and architecture of that Python: in aosmac/dist, aosmac-<target> and aos68kmac-<target> with the target
+executables are for the system and architecture of that Python: in aos68kmac/dist, aosmac-<target> and aos68kmac-<target> with the target
 macos-arm64, macos-x86_64, linux-x86_64 or windows-x86_64.exe. x86_64 Mac executables are frozen with an x86_64 Python (on an
-arm64 Mac one run under Rosetta). From boot/out/release freeze.py also packs the parts as aosmac/dist/aosmac-parts.zip;
+arm64 Mac one run under Rosetta). From boot/out/release freeze.py also packs the parts as aos68kmac/dist/aosmac-parts.zip;
 on a host without the m68k compiler they are read from it with `--parts aosmac-parts.zip`.
 
 The Linux and Windows executables (x86_64) are made by GitHub Actions: .github/workflows/aosmac.yml, started
 manually (Actions ▸ Run workflow) with the tag of a pre-release whose assets hold aosmac-parts.zip, frozen on a Mac with
-the m68k compiler. Each job checks out the tag, installs Python 3.14, downloads the zip and runs aosmac/ci.sh, which
+the m68k compiler. Each job checks out the tag, installs Python 3.14, downloads the zip and runs aos68kmac/ci.sh, which
 installs PyInstaller and amitools, runs freeze.py on the zip, which starts each executable once (the window as one of its tools, without opening it),
 and tests aosmac with its help and with generated inputs, refused ones and ones accepted with a note. The job uploads both executables to the same release. The Linux job's steps
 run on a Mac in a linux/amd64 container of ubuntu:24.04 (the runner's system) with the runner's Python (the
 actions/python-versions tarball, installed by its setup.sh), binutils and tk:
 
-    bash aosmac/ci.sh <aosmac-parts.zip> linux-x86_64
+    bash aos68kmac/ci.sh <aosmac-parts.zip> linux-x86_64
 
 ## Inputs
 

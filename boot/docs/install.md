@@ -12,14 +12,14 @@ pieces:
     # = <venv>/python -I mkcd.py --build out/release --out out/release/Install.iso --replace --hdf ... --scan
 
 `make RELEASE=1 cdparts` makes the compiled parts alone; `mkcd.py --make-parts` runs it first. The window
-../aosmac/aos68kmac.py builds the CD without a command line (../aosmac/README.md "aos68kmac, the window").
+../aos68kmac/aos68kmac.py builds the CD without a command line (../aos68kmac/README.md "aos68kmac, the window").
 
 - `--out`: the image, or a drawer for "CD3 AmigaOS Install.iso" (on a BlueSCSI card CD and the SCSI ID begin the name of a CD image, 64 characters at
   most: bluescsi.com/docs/Usage, 2026-12-21).
 - `--replace`: an image that exists is replaced; without it the build is refused.
-- `--ks`: the Kickstart the CD boots (../aosmac/README.md "Inputs", `--kickstart`); default cart/ks.rom.
+- `--ks`: the Kickstart the CD boots (../aos68kmac/README.md "Inputs", `--kickstart`); default cart/ks.rom.
 - `--hdf <volume image> [<name>]`: a system of the CD, any number of times, in this order; the name is what the installer calls it, by default the
-  volume's own. What is on it is read from the volume, and none is refused for its release (volumes.py; ../aosmac/README.md "What is read from a volume").
+  volume's own. What is on it is read from the volume, and none is refused for its release (volumes.py; ../aos68kmac/README.md "What is read from a volume").
 - `--p96`, `--archives`: Picasso96 2.0, and the drawer of the archives that extras are made from, where they are not at their usual places.
 - `--kickstarts <file>...`: Kickstart files, which make the extra Kickstart Files ("Extras" below).
 - The image gets its name when it is whole; what is there under that name is replaced then.
@@ -307,7 +307,7 @@ Block transfers of macscsi.device and their rates: devices.md "SCSI block transf
 ### Installation on the host
 
 mkdisk.py makes the hard drive that the installer makes, without its run on the Mac: as an image file, or on a hard drive attached to this computer
-(../aosmac/README.md "Hard drives").
+(../aos68kmac/README.md "Hard drives").
 
     <venv>/python -I mkdisk.py --to <image or drawer> --size 2048 --ks <rom> --p96 <drawer> \
         --volume <volume image> --volume <volume image> --work --mac \
@@ -316,7 +316,7 @@ mkdisk.py makes the hard drive that the installer makes, without its run on the 
 - The partitions stand in the order of their numbers, any number: `--volume` a volume image (FFS or OFS), copied file by file, `--work` an empty AmigaDOS
   volume, `--mac` an empty HFS volume, `--unformatted` a partition without a volume. `--none`: no partition. None of these: Work alone.
 - What a volume image holds is read from it: name, blocks in use, version.library, whether it has a startup (S/Startup-Sequence). None is refused
-  for its release; what keeps one from starting with the Kickstart given is said in a line (../aosmac/README.md "What is read from a volume").
+  for its release; what keeps one from starting with the Kickstart given is said in a line (../aos68kmac/README.md "What is read from a volume").
 - `--sizes`, `--names`: an empty place has the installer's proposal ("Sizes" above; layout.py has the rules once for both tools of the host).
 - `--extras`: names of extras.py, ALL, RECOMMENDED or NONE; one list for all volumes that have a startup or one for each, divided by "/". The
   essential ones are always installed, and one that needs another brings it. What is on a volume already (the extra's Mark), what its S:User-Startup starts

@@ -1,12 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
-# aosmac.spec: the PyInstaller 6.22.3 spec of the two executables, one file each (aosmac/README.md "Executables"): the
-# command line tool aosmac and the window aos68kmac. aosmac/freeze.py runs it:
-#   python -I -m PyInstaller aosmac/aosmac.spec -- --tool aosmac|aos68kmac --parts <drawer> --name <name>
+# aosmac.spec: the PyInstaller 6.22.3 spec of the two executables, one file each (aos68kmac/README.md "Executables"): the
+# command line tool aosmac and the window aos68kmac. aos68kmac/freeze.py runs it:
+#   python -I -m PyInstaller aos68kmac/aosmac.spec -- --tool aosmac|aos68kmac --parts <drawer> --name <name>
 #
 # An executable unpacks the files of the tree it needs under the folder it runs from (sys._MEIPASS) at their
-# paths in the source (aosmac/..., boot/...), so every path a module takes from its own __file__ holds there as
+# paths in the source (aos68kmac/..., boot/...), so every path a module takes from its own __file__ holds there as
 # in the source. The project's modules go in as source files (datas) and are imported from those paths (the program
-# puts aosmac/ and boot/ on sys.path, not an archive), not from the PYZ archive (excludes); they are found from the import statements,
+# puts aos68kmac/ and boot/ on sys.path, not an archive), not from the PYZ archive (excludes); they are found from the import statements,
 # and what they import (amitools, tkinter with Tcl/Tk, the standard library) is collected by PyInstaller from hiddenimports.
 import argparse, ast, importlib.util, os, sys
 
@@ -18,7 +18,7 @@ opt = ap.parse_args()
 
 ROOT = os.path.dirname(os.path.abspath(SPECPATH))
 WINDOW = opt.tool == 'aos68kmac'
-SCRIPT = 'aosmac/%s.py' % opt.tool
+SCRIPT = 'aos68kmac/%s.py' % opt.tool
 # what no import statement names: the install scripts, loaded by path (aosmac.py module, media.py, extras.py script), and the tools that the window
 # runs in a process of their own
 BY_PATH = ['boot/amiga/install.py', 'boot/cdfs/install.py', 'boot/p96/install.py']
@@ -55,7 +55,7 @@ def imports(path):
 
 def own(name):
     """the project's module of that name, by the order of sys.path in the programs; None: it is none"""
-    return next((p for p in ('%s/%s.py' % (d, name) for d in ('aosmac', 'boot')) if os.path.isfile(os.path.join(ROOT, p))), None)
+    return next((p for p in ('%s/%s.py' % (d, name) for d in ('aos68kmac', 'boot')) if os.path.isfile(os.path.join(ROOT, p))), None)
 
 
 hidden, MODULES, todo = set(), set(), [SCRIPT] + BY_PATH

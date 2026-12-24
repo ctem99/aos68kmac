@@ -29,7 +29,7 @@ usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
   --ks          the Kickstart ROM image that the drive starts from (kickstarts.py base); without it the AROS ROM
   --p96, --archives, --kickstarts   what additions are made from; those whose files are missing are not among the ones that can be chosen
 
-Python: read_image and additions say what is there; Plan holds the choice and its rules (the window ../aosmac/aos68kmac.py shows one); build makes the drive.
+Python: read_image and additions say what is there; Plan holds the choice and its rules (the window ../aos68kmac/aos68kmac.py shows one); build makes the drive.
 Differences from a drive that the installer made: the dates of volumes and of files that are made here (amivol.py fixed_dates: the image's own
 last-change date, or that of the floppy and CD images' files), and the free blocks and the places of files, which the filesystem of the Mac chose there."""
 import argparse, contextlib, io, os, shutil, struct, sys, tempfile

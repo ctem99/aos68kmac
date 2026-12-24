@@ -1,10 +1,10 @@
-"""hosttool.py: what the host's two image tools share: mkcd.py (the install CD) and ../aosmac/aosmac.py (the disk image). Their
-window, ../aosmac/aos68kmac.py, calls the same functions, so a file is taken, refused and named by one piece of code.
+"""hosttool.py: what the host's two image tools share: mkcd.py (the install CD) and ../aos68kmac/aosmac.py (the disk image). Their
+window, ../aos68kmac/aos68kmac.py, calls the same functions, so a file is taken, refused and named by one piece of code.
 Standard library only; a volume image is opened through amivol.py (amitools) where a function needs one."""
 import argparse, errno, os, re, shutil, signal, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.append(os.path.join(os.path.dirname(HERE), 'aosmac'))          # lzh.py, the LhA reader
+sys.path.append(os.path.join(os.path.dirname(HERE), 'aos68kmac'))          # lzh.py, the LhA reader
 B = 512
 HUNK_HEADER = b'\x00\x00\x03\xf3'
 ICON_MAGIC = b'\xe3\x10'
@@ -61,7 +61,7 @@ P96_RTG_MAJOR = 40          # rtg.library 40.3945 of Picasso96 2.0 (resources' P
 
 
 def lha_files(path):
-    """{path: data} of an LhA archive's files (../aosmac/lzh.py)"""
+    """{path: data} of an LhA archive's files (../aos68kmac/lzh.py)"""
     import lzh
     try: return lzh.files(read(path, 'LhA archive'), os.path.basename(path))
     except lzh.LzhError as e: raise Refused(str(e))
