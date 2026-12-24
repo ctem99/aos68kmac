@@ -4666,7 +4666,7 @@ def aosmac(d, args, env=None, source=False):
 def aosmac_image(d, sub, args, env=None, source=False):
     out = os.path.join(d, sub)
     os.makedirs(out, exist_ok=True)
-    rc, text = aosmac(d, args + ['--to', out], env, source)
+    rc, text = aosmac(d, args + ['--to', out, '--replace'], env, source)
     with open(os.path.join(d, sub + '.txt'), 'w') as f: f.write(text)
     check(rc == 0, 'Not built: image %s (aosmac exit %d: %s)' % (sub, rc, text.strip()[-300:]))
     return os.path.join(out, 'HD00_512.hda'), text
@@ -7368,7 +7368,7 @@ def make_cd(args, d, autorun=None, system=None, second=None, more=()):
     if system: hdf = os.path.join(d, 'wb.hdf'); clone(system, hdf)
     else: hdf = prep_hdf(args, d)
     cd = os.path.join(d, 'install.hda')
-    cmd = [VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd, '--hdf', hdf, 'Workbench 3.1',
+    cmd = [VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd, '--replace', '--hdf', hdf, 'Workbench 3.1',
            '--work', os.path.join(d, 'work')]
     if second: cmd += ['--hdf', second, 'OS 3.9']
     if autorun: cmd += ['--autorun', autorun]
@@ -7805,7 +7805,7 @@ def cd_refused(d, clean):
     hdf, cd = os.path.join(d, 'lacking.hdf'), os.path.join(d, 'refused.iso')
     clone(clean, hdf)
     sh([XDF, hdf, 'delete', 'C/IPrefs'])
-    for given, want in (([], 'Not given: a volume image for the CD (--hdf)'), (['--hdf', hdf], 'Not found: a system for the installer itself. Missing on each volume image given: %s: C/IPrefs' % hdf)):
+    for given, want in (([], 'Not given: a volume image for the CD (--hdf)'), (['--hdf', hdf], 'Not found: a Workbench for the installer (missing on each volume image given: %s: C/IPrefs)' % hdf)):
         r = subprocess.run([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd] + given, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         check(r.returncode == 1 and r.stdout.strip().split('\n')[-1] == want and not os.path.exists(cd), 'Not refused as "%s" (exit %d, %s)' % (want, r.returncode, r.stdout.strip()[-300:]))
     os.remove(hdf)
@@ -8081,7 +8081,7 @@ def gui_host(args, d):
         names.append(sh([XDF, first_volume(tgt, os.path.join(d, 'v.hdf'), nth=n), 'list']).split()[0])
         os.remove(os.path.join(d, 'v.hdf'))
     img = os.path.join(d, 'host.hda')
-    said = sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--build', OUT, '--to', img, '--size', '512', '--volume', clean, '--volume', second, '--work', '--mac', '--names', '/'.join(names[::-1]) + '//',
+    said = sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--build', OUT, '--to', img, '--replace', '--size', '512', '--volume', clean, '--volume', second, '--work', '--mac', '--names', '/'.join(names[::-1]) + '//',
                '--sizes', ','.join(map(str, sizes)), '--extras', '%s/RECOMMENDED' % ','.join(few), '--start', '2', '--ks', os.path.join(BOOT, 'cart', 'ks.rom'), '--p96', P96_DRAWER])
     with open(os.path.join(d, 'mkdisk.txt'), 'w') as f: f.write(said)
     (a, ma), (b, mb) = gui_map(tgt), gui_map(img)
@@ -8169,6 +8169,7 @@ def gui_media(d):
 
 
 def gui_all(args, d, drives):
+    media_files = gui_media(d)
     wb31, k = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf'), {n: os.path.join(KICK_DUMPS, p) for n, p in KICK_FILES.items()}
     check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
     rtb = os.path.join(SKICK, 'Kickstarts')
@@ -8180,10 +8181,14 @@ def gui_all(args, d, drives):
     with open(crypted, 'wb') as f: f.write(b'AMIROMTYPE1' + bytes(c ^ key[i % len(key)] for i, c in enumerate(rom)))
     with open(keyfile, 'wb') as f: f.write(key)
     kicks = [k['cd'], k['a500'], rtb]
+    cut = os.path.join(d, 'cut.lha')               # an archive that ends inside a header
+    if os.path.exists(cut): os.remove(cut)
+    sh([LHA, '-a1q', cut, 'ReadMe'], cwd=os.path.join(d, 'mediatree'))
+    os.truncate(cut, 24)
     empty = os.path.join(d, 'empty.hdf')
     sh([XDF, empty, 'create', 'size=4Mi', '+', 'format', 'Empty', 'ffs'])
     job = dict(kickstart=k['cd'], images=[[wb31, 'First of two'], [args.hdf, '']], empty=empty, p96=P96_DRAWER, mac_rom=Q.MAC_ROM, qemu=Q.QEMU, kicks=kicks, unknown=k['unknown'],
-               crypted=crypted, key=keyfile, drive=GUI_DRIVE, sizes=GUI_SIZES, drives=drives, media=gui_media(d))
+               crypted=crypted, key=keyfile, drive=GUI_DRIVE, sizes=GUI_SIZES, drives=drives, media=media_files, cut=cut)
     with open(os.path.join(d, 'job.json'), 'w') as f: json.dump(job, f)
     with BUILD_LOCK: sh(['make', '-s', '-C', BOOT, '-j8', 'RELEASE=1', 'cdparts'])
     r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'guitest.py'), d, os.path.join(d, 'job.json')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -8195,7 +8200,7 @@ def gui_all(args, d, drives):
     os.makedirs(ref)
     tail = ['--ks', k['cd'], '--p96', P96_DRAWER, '--kickstarts'] + kicks
     sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--to', ref, '--size', str(GUI_DRIVE)] + res['args'] + tail)
-    sh([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--out', cd] + res['images'] + tail)
+    sh([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--out', cd, '--replace'] + res['images'] + tail)
     hda = os.path.join(ref, 'HD00_512.hda')
 
     def same(x, what):
@@ -8560,7 +8565,7 @@ def media_build(out, paths):
     """the hard drive and the files beside it, by aosmac.py build on make's parts (their console on the serial port; mkdisk.py --media's drive equals the
     window's in test gui); {'drive', 'floppy', 'cd'}"""
     said = sh([VENV_PY, '-I', os.path.join(os.path.dirname(BOOT), 'aosmac', 'aosmac.py'), 'build', '--kickstart', os.path.join(BOOT, 'cart', 'ks.rom'),
-               '--parts', OUT, '--to', out, '--size', '600', '--media'] + paths)
+               '--parts', OUT, '--to', out, '--replace', '--replace-media', '--size', '600', '--media'] + paths)
     got = {'drive': os.path.join(out, 'HD00_512.hda')}
     for k, line in (('floppy', 'Floppy disk: '), ('cd', 'CD: ')):
         got[k] = next((l[len(line):].split(' (')[0].split('. On a')[0] for l in said.splitlines() if l.startswith(line)), None)

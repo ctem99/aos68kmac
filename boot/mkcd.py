@@ -211,7 +211,7 @@ def installer_base(systems, kickstart=None):
         except amivol.VolError as e: raise Refused(str(e))
         lacks.append('%s: %s' % (s.path, ', '.join(missing)))
     if not systems: raise Refused('Not given: a volume image for the CD (--hdf)')
-    raise Refused("Not found: a system for the installer itself. Missing on each volume image given: %s" % '; '.join(lacks))
+    raise Refused("Not found: a Workbench for the installer (missing on each volume image given: %s)" % '; '.join(lacks))
 
 
 def installer_system(img):
@@ -246,7 +246,8 @@ def install_extras(images, build, kicks=()):
     import amivol
     import extras, volumes
     try: return extras.drawers(build, os.path.join(HERE, 'out'), volumes.spares(images), kicks)
-    except (amivol.VolError, OSError) as e: raise Refused('Not made: the extras of the install system (%s)' % e)
+    except amivol.VolError as e: raise Refused('Not made: the extras of the installer (%s)' % e)
+    except OSError as e: raise Refused('Not made: the extras of the installer (%s: %s)' % (e.filename, e.strerror or e))
 
 
 def make_install(base, work, installer, macboot, systems_txt, autorun=None, port=None):
@@ -399,7 +400,7 @@ def build_cd(out, build, ks, systems, work, installer=None, autorun=None, kicks=
         return ''.join(lines)
     # two passes: the install system's size depends on its files, the Systems file on its size (fixed width
     # numbers would also do; the second pass only changes digits inside the drawer)
-    print('Install: the install system from %s, with the extras' % own.title, flush=True)
+    print('Install: its Workbench from %s, with the extras' % own.title, flush=True)
     inst_blocks, port = 0, install_extras([s.path for s in systems], build, kicks)
     base = os.path.join(work, 'install_base.hdf')
     clone(os.path.join(work, 'system%d.hdf' % (systems.index(own) + 1)), base)
@@ -412,7 +413,7 @@ def build_cd(out, build, ks, systems, work, installer=None, autorun=None, kicks=
         if nb == inst_blocks: break
         inst_blocks = nb
     else:
-        raise Refused('Not completed: install system size (no fixed point)')
+        raise Refused('Not completed: the size of the partition Install (no fixed point)')
     allparts = [('install', INSTALL[0], os.path.join(work, 'install.min.hdf'), inst_blocks)] + parts
     starts, at = [], inst_start
     for k, pname, path, blocks in allparts:
@@ -509,6 +510,7 @@ def main():
 def command():
     ap = argparse.ArgumentParser(description='Builds the install CD image.')
     ap.add_argument('--out', required=True, help='the image file, or a drawer for "%s"' % ISO_NAME)
+    ap.add_argument('--replace', action='store_true', help='replaces the image file when it exists')
     ap.add_argument('--build', default=os.path.join(HERE, 'out', 'release'))
     ap.add_argument('--ks', default=os.path.join(HERE, 'cart', 'ks.rom'))
     ap.add_argument('--make-parts', action='store_true', help='make RELEASE=1 cdparts first, where the compiler is')
@@ -520,11 +522,12 @@ def command():
     ap.add_argument('--autorun', default=None, help='test images: arguments of Install, run from S:User-Startup')
     ap.add_argument('--work', default=None)
     ap.add_argument('--keep', action='store_true', help='keep the work drawer')
-    ap.add_argument('--scan', action='store_true', help='trace scan of the CD up to its first system')
+    ap.add_argument('--scan', action='store_true', help='trace scan of the CD up to its first Workbench partition')
     a = ap.parse_args()
     given = hosttool.images_given(ap, a)
     out = target(a.out)
     hosttool.not_an_input(out, [a.ks, a.p96] + [p for p, _ in given] + a.kickstarts)
+    hosttool.free(out, a.replace)
     ks = kickstart(a.ks)
     version = kickstarts.version(kickstarts.base(a.ks)[0])
     on = systems(given)
@@ -551,6 +554,7 @@ def command():
         L = build_cd(os.path.join(part, 'cd.iso'), a.build, a.ks, on, work, installer=a.installer or os.path.join(a.build, 'Install'), autorun=a.autorun, kicks=kicks)
         os.replace(os.path.join(part, 'cd.iso'), out)
         if a.scan: rc = scan_own(out, L, work)
+    except OSError as e: raise Refused('Not written: %s (%s)' % (e.filename or out, e.strerror or e))
     finally:
         shutil.rmtree(part, ignore_errors=True)
         if not a.keep and not a.work: shutil.rmtree(work, ignore_errors=True)

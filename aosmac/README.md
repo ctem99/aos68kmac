@@ -12,12 +12,12 @@ for the tool Python 3.11 or later with amitools 0.10 (boot/amivol.py).
     make -C boot RELEASE=1 parts
     python3 aosmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
                                    [--size <MB>] [--workbench <MB>] [--work <MB>]
-                                   [--kickstarts <file>...]
+                                   [--kickstarts <file>...] [--media <floppy or CD image>... [--replace-media]]
                                    [--mac-rom <rom> [--qemu <program>] [--script]]
-                                   [--to <image or drawer>] [--scsi-id 0-6] [--format .hda|.img|.img.gz|.img.zip|.img.xz]
-                                   [--mac q800] [--make-parts]
+                                   [--to <image or drawer>] [--replace] [--scsi-id 0-6] [--format .hda|.img|.img.gz|.img.zip|.img.xz]
+                                   [--mac q800] [--parts <drawer>] [--make-parts]
     python3 aosmac/aosmac.py qemu --mac-rom <rom> (<image> | --cd <install CD> [--disk <image>] [--disk-mb <MB>])
-                                  [--qemu <program>] [--script] [--start]
+                                  [--qemu <program>] [--script [--replace]] [--start]
 
 `--make-parts` makes the compiled parts before the image; the compiler is needed.
 
@@ -59,7 +59,7 @@ boot/amivol.py, that has both; without one it ends with a line that names what i
 
 - Volume images: Files... adds images to the list, Up and Down set their order. The list shows what is read from each ("What is read from a volume" below);
   below it, a condition that keeps one from starting with the Kickstart chosen is named. An installer CD has all of them, in their order, each called by the field Name, by
-  default as its volume; its installer runs on a system made from the first one that has the files it needs, which the line beside Build names. On a hard drive
+  default as its volume; its installer runs on a Workbench made from the first one that has the files it needs, which the line beside Build names. On a hard drive
   an image gets a partition when it is added to the list; the partition is removed with it.
 - Partitions: any number, each with its contents, name and size in MB of 1,048,576 bytes. Contents: a volume image of the list, another one (Volume Image..., or
   Add Image... for one or more further partitions; they are added to the list), Work or Mac, both empty for data, or nothing (not formatted). What is read from the volume image is shown for
@@ -93,7 +93,8 @@ compressed or not by its ending. The blocks written are read back and compared.
 
 - A destination smaller than the source is refused before the first block. On a larger one the rest is not written; an image of this
   project has its driver descriptor map and its last partition fitted to the hard drive, as far as 4 GB.
-- The same on the command line: `python3 boot/blockcopy.py --list`, then `--from <file or disk> --to <disk or file> --identifier <identifier>`.
+- The same on the command line: `python3 boot/blockcopy.py --list`, then `--from <file or disk> --to <disk or file> --identifier <identifier>`;
+  an image file that exists is replaced only with `--replace`.
 
 ### Hard drives
 
@@ -110,14 +111,13 @@ compressed or not by its ending. The blocks written are read back and compared.
 - Hard drives are read and written on macOS only.
 
 Builds and copies are commands of the tools (boot/mkdisk.py, boot/mkcd.py, boot/blockcopy.py). The paths and partitions are kept in
-aos68kmac-settings/window.json beside aos68kmac.py (AOSMAC_SETTINGS names another file), so the program's directory must be writable;
+aos68kmac-settings/window.json beside aos68kmac.py (AOSMAC_SETTINGS names another file), so the program's directory is to be writable;
 an identifier is not kept.
 
 ## Executables
 
 `aosmac/freeze.py` freezes the tool with PyInstaller 6.22.3 (aosmac/aosmac.spec) into one executable file that holds
-the Python it runs on, amitools 0.10, the tool's modules (aosmac.py and lzh.py, the LhA reader; from boot/ amivol.py,
-mkimage.py, hfswrite.py, the HFS writer, fontgen.py, the install scripts, tests/kssites.py and tests/m68kdis.py), the
+the Python it runs on, amitools 0.10, the tool's modules (aosmac.py and those that aosmac.spec lists in MODULES), the
 compiled parts and the AROS ROM with its LICENSE, NOTICE.md and ACKNOWLEDGEMENTS. Its options are those
 of "Inputs"; the default of `--parts` is the parts inside it. At each start those files are unpacked into a temporary drawer.
 
@@ -173,20 +173,21 @@ the test volume, the Picasso96 drawer), compared with the test's own image and t
 - `--to`: the image file, or a drawer for HD00_512.hda; default HD00_512.hda in the current drawer. In a drawer `--scsi-id` gives the
   name's first digit and `--format` its ending. .hda and .img are the same bytes; .gz, .zip and .xz hold them compressed: such a file is
   unpacked before a BlueSCSI or qemu uses it.
+- `--replace`: a file that exists under the name of the image, or of the script of `--script`, is replaced; without it the build is refused.
 - `--mac`: the Mac model; q800 (the Quadra 800) is the only one.
 - `--parts`: the compiled parts; default boot/out/release.
 - `--media`: floppy images (ADF, 901,120 bytes) and one CD image (sectors of 2048 bytes, or raw ones of 2352 alone or by their .cue or .ccd), taken for
-  what is in them, of any system: its own installer installs it on the empty partitions Workbench and Work. Beside the image file go the first floppy
+  what is in them, of any release of AmigaOS: its own installer installs it on the empty partitions Workbench and Work. Beside the image file go the first floppy
   disk as SCSI ID 1 (`HD10_512.hda`, in DF0: when the Mac starts) and the CD as SCSI ID 3 (`CD3 <volume>.iso`); all floppy disks lie on the
   partition Floppies with an icon each that puts it into DF0:, and Eject. A CD with the files of a boot floppy disk gets one made from them
-  (boot/docs/floppy.md "A system's installer from its floppy or CD images"). With `--hdf` they start beside its system; without it the partitions are
+  (boot/docs/floppy.md "A system's installer from its floppy or CD images"). With `--hdf` they start beside its Workbench; without it the partitions are
   empty for an installer. A file that exists beside the image under one of these names is not replaced, and the build is refused; with
   `--replace-media` it is. The SCSI ID of the hard drive's own name is another one than theirs.
 
 ## What is read from a volume
 
 boot/volumes.py looks at each volume image. A file that cannot be read, or that is no OFS or FFS volume, is refused; no other is. Shown are the filesystem,
-the volume's name, its size, the MB in use and the version number of its Libs/version.library. No rule depends on the name of a system:
+the volume's name, its size, the MB in use and the version number of its Libs/version.library. No rule depends on the name of a release:
 
 | Found | Result |
 |---|---|

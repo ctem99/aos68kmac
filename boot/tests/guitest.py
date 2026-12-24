@@ -245,7 +245,7 @@ def refusals(h):
         h.page('cd')
         h.remove(bad)
         n += 1
-    for key, bad, cmd in (('kickstart', j['unknown'], disk + ['--ks']), ('p96', empty, disk + ['--p96']), ('archives', empty, disk + ['--archives']), ('kickstart', j['unknown'], cd + ['--ks'])):
+    for key, bad, cmd in (('kickstart', j['unknown'], disk + ['--ks']), ('p96', empty, disk + ['--p96']), ('p96', j['cut'], disk + ['--p96']), ('archives', empty, disk + ['--archives']), ('kickstart', j['unknown'], cd + ['--ks'])):
         was = w.slots[key].value()
         h.put(key, bad)
         rc, said = tool(*cmd, bad)
@@ -279,8 +279,8 @@ def image_list(h):
     # the one without a system alone, then before the other
     h.remove(one); h.add(j['empty'])
     rc, said = tool(MKCD, '--out', D, '--hdf', j['empty'])
-    check(v.state == 'ok' and 'S/Startup-Sequence' in h.notes() and not h.can_build() and w.summary.cget('text') == said and said.startswith('Not found: a system for the installer itself') and rc == 1,
-          'Not said: that no volume image has a system for the installer (%s, %s)' % (w.summary.cget('text'), h.notes()))
+    check(v.state == 'ok' and 'S/Startup-Sequence' in h.notes() and not h.can_build() and w.summary.cget('text') == said and said.startswith('Not found: a Workbench for the installer') and rc == 1,
+          'Not said: that no volume image has a Workbench for the installer (%s, %s)' % (w.summary.cget('text'), h.notes()))
     h.add(one)
     check(h.can_build() and X['plan.own'].strip() % G.volumes.look(one).name in w.summary.cget('text'), 'Not from the first that has what it needs: the installer (%s)' % w.summary.cget('text'))
     h.remove(j['empty']); h.add(two)
@@ -365,9 +365,21 @@ def floppies_and_cd(h, res):
     before = PIN.sha256(there.floppy)
     with open(there.floppy, 'r+b') as f: f.write(b'KEPT')
     kept = PIN.sha256(there.floppy)
+    mine, was = os.path.join(out, os.path.basename(image)), PIN.sha256(os.path.join(out, os.path.basename(image)))
     rc, said = tool(*cmd)
+    check(rc == 1 and said.endswith('--replace replaces it)') and mine in said and PIN.sha256(mine) == was, 'Not refused: an image that exists (%s)' % said)
+    rc, said = tool(*cmd, '--replace')
     check(rc == 1 and '--replace-media' in said and there.floppy in said and PIN.sha256(there.floppy) == kept, 'Not refused: a floppy disk beside the image that exists (%s)' % said)
-    rc, said = tool(*cmd, '--replace-media')
+    raw = os.path.splitext(cue)[0] + '.bin'        # the file that the .cue names is an input too
+    has = PIN.sha256(raw)
+    rc, said = tool(MKDISK, '--to', raw, '--media', cue, '--replace')
+    check(rc == 1 and said.startswith('Not ') and PIN.sha256(raw) == has, 'Not refused: an image in the place of the CD image it is made from (%s)' % said)
+    os.rename(there.cd, there.cd + '.aside'); os.mkdir(there.cd)          # one of the three cannot get its name: the other two stay
+    rc, said = tool(*cmd, '--replace', '--replace-media')
+    check(rc != 0 and (PIN.sha256(there.floppy), PIN.sha256(mine)) == (kept, was) and os.path.isdir(there.cd), 'Not as before a build that failed: the drawer (%s)' % said)
+    os.rmdir(there.cd); os.rename(there.cd + '.aside', there.cd)
+    check(sorted(os.listdir(out)) == sorted(os.path.basename(x) for x in (mine, there.floppy, there.cd)), 'Not as before a build that failed: %s' % os.listdir(out))
+    rc, said = tool(*cmd, '--replace', '--replace-media')
     check(rc == 0 and PIN.sha256(there.floppy) == before, 'Not replaced with --replace-media: the floppy disk beside the image (%s)' % said)
     aside, h.ask.next, n = image + '.aside', None, len(h.ask.asked)
     os.replace(image, aside)

@@ -187,6 +187,11 @@ def _path(parts):
 
 def entries(data, name='archive'):
     """[(path, method, packed bytes, original size, CRC-16)] of the archive's data; name for the messages"""
+    try: return _entries(data, name)
+    except (IndexError, struct.error): raise LzhError('Not read: %s (a header cut off or damaged)' % name)
+
+
+def _entries(data, name):
     out = []
     p = 0
     while p < len(data) and data[p] != 0:
@@ -233,6 +238,7 @@ def entries(data, name='archive'):
             start = p + total
         else:
             raise LzhError('Not read: %s (header level %d at byte %d; levels 0, 1 and 2 are read)' % (name, level, p))
+        if packed < 0 or start <= p: raise LzhError('Not read: %s (header damaged at byte %d)' % (name, p))
         if start + packed > len(data): raise LzhError('Not read: %s (an entry cut off at byte %d)' % (name, p))
         out.append((_path([dirname, fname]), method, bytes(data[start:start + packed]), size, crc))
         p = start + packed
