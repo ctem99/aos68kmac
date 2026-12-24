@@ -2234,7 +2234,7 @@ u8 exc_old;                             /* cart.S: entered at exc_hook, not at e
  * or redraw is never finished, and a program's handler knows nothing of it: it is reported and recorded as one that comes to
  * exec's, and the reset follows with exec's alert (cart.S goaway). One that comes on the way there goes to the reset at once */
 u32 own_alert[2];                       /* the alert's number (0 none), the frame */
-u32 exc_report(u32 frame)
+__attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
 	u16 sr = *(volatile u16 *)frame, fv = *(volatile u16 *)(frame + 6);
 	u32 pc = *(volatile u32 *)(frame + 2), v = (fv & 0xfff) >> 2, h;	/* the level 7 autovector (the interrupt button, or a source without a documented level): counted, passed on */
