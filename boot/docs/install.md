@@ -4,15 +4,15 @@ mkcd.py, the CD layout, the extras and InstallExtras, the installer Install, the
 
 ## Install CD
 
-mkcd.py builds the install CD: an image with an Apple partition map that a 68040 Mac boots like a Mac OS CD, and one
+The install CD (`aosmac.py cd`, ../aos68kmac; mkcd.py) is an image with an Apple partition map that a 68040 Mac boots like a Mac OS CD, and one
 read-only AmigaOS partition per system, each sized to its files. It needs amitools (the venv python) and a build of the boot
 pieces:
 
     make RELEASE=1 cd CD_ARGS='--hdf <volume image> ["<name>"] [--hdf <volume image> ["<name>"] ...]'
-    # = <venv>/python -I mkcd.py --build out/release --out out/release/Install.iso --replace --hdf ... --scan
+    # = python3 -I ../aos68kmac/aosmac.py cd --build out/release --out out/release/Install.iso --replace --hdf ... --scan
 
-`make RELEASE=1 cdparts` makes the compiled parts alone; `mkcd.py --make-parts` runs it first. The window
-../aos68kmac/aos68kmac.py builds the CD without a command line (../aos68kmac/README.md "aos68kmac, the window").
+`make RELEASE=1 cdparts` makes the compiled parts alone; `aosmac.py cd --make-parts` runs it first. The window
+of aosmac.py builds the CD without a command line (../aos68kmac/README.md "aos68kmac, the window").
 
 - `--out`: the image, or a drawer for "CD3 AmigaOS Install.iso" (on a BlueSCSI card CD and the SCSI ID begin the name of a CD image, 64 characters at
   most: bluescsi.com/docs/Usage, 2026-12-21).
@@ -306,10 +306,10 @@ Block transfers of macscsi.device and their rates: devices.md "SCSI block transf
 
 ### Installation on the host
 
-mkdisk.py makes the hard drive that the installer makes, without its run on the Mac: as an image file, or on a hard drive attached to this computer
+`aosmac.py drive` (mkdisk.py) makes the hard drive that the installer makes, without its run on the Mac: as an image file, or on a hard drive attached to this computer
 (../aos68kmac/README.md "Hard drives").
 
-    <venv>/python -I mkdisk.py --to <image or drawer> --size 2048 --ks <rom> --p96 <drawer> \
+    python3 -I ../aos68kmac/aosmac.py drive --to <image or drawer> --size 2048 --ks <rom> --p96 <drawer> \
         --volume <volume image> --volume <volume image> --work --mac \
         --sizes 300,400,,100 --names=Workbench/Second --extras RECOMMENDED/ALL --start 2
 
@@ -324,12 +324,12 @@ mkdisk.py makes the hard drive that the installer makes, without its run on the 
   of the volumes given, else it is an icon of the port's own.
 - `--start`: the boot partition, a volume image, which lies first on the drive; default: the first volume with a startup.
 - `--replace`: an image file that exists is replaced; without it the build is refused.
-- `--disk <disk> --identifier <identifier>` in place of `--to` and `--size`: the attached hard drive; blockcopy.py `--list` shows both.
+- `--disk <disk> --identifier <identifier>` in place of `--to` and `--size`: the attached hard drive; `aosmac.py copy --list` shows both.
 - The extras are put on by their host scripts (extras.py rows), the volumes copied file by file into partitions of their size (amivol.py repack), Work and Mac
   volumes made empty (amivol.py empty, hfswrite.py), and the mount entries of the Mac volumes take writes where the drive has a Mac partition.
 
 The result equals the installer's in its first block, its partition map (a volume's title there is its name, the installer's that of the CD), its Mac part, and in each partition's files, contents, protection bits, drawers and
-name (test gui). It differs in the dates that the Mac's clock gives and in the places of the files. On a drive with Mac volumes only there is no boot part, as with the installer.
+name. It differs in the dates that the Mac's clock gives and in the places of the files. On a drive with Mac volumes only there is no boot part, as with the installer.
 
 ### A system's own installer
 

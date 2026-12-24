@@ -133,7 +133,7 @@ Everything runs in this process (Python and amitools 0.10): no cross compiler, h
 other host program. Exit status 0: image written; 1: a file missing or not accepted (one line);
 2: a usage error."""
 import sys
-if sys.version_info < (3, 9): sys.exit('Not started: Python 3.9 or later is needed (%s is %d.%d)' % ((sys.executable,) + sys.version_info[:2]))
+if sys.version_info < (3, 7): sys.exit('Not started: Python 3.7 or later is needed (%s is %d.%d)' % ((sys.executable,) + sys.version_info[:2]))
 sys.dont_write_bytecode = True                     # no __pycache__ in the tool's folder
 import argparse, importlib, importlib.util, os, re, shlex, shutil, struct, subprocess, tempfile
 

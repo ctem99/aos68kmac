@@ -91,9 +91,10 @@ The repository holds no Kickstart, Workbench or Mac ROM. An image is built from 
 
 ## Disk images and installer CDs
 
-With a window:
+One tool, `aos68kmac/aosmac.py`. With its window: double-click `aos68kmac/aos68kmac.command` (macOS; Linux: `sh aos68kmac/aos68kmac.command`)
+or `aos68kmac/aos68kmac.bat` (Windows), or
 
-    python3 aos68kmac/aos68kmac.py
+    python3 aos68kmac/aosmac.py window
 
 The window builds a preinstalled hard drive (an image for a BlueSCSI or qemu, or an attached drive) or an installer
 CD (ISO), and copies images to and from attached drives (aos68kmac/README.md "aos68kmac, the window").
@@ -104,21 +105,21 @@ On the command line:
     python3 aos68kmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
                                    [--kickstarts <file>...] [--mac-rom <rom>] [--to <image>] [--replace]
 
-`aosmac build` writes a startup image with one volume: the Mac part (partition map, disk driver, HFS volume with the
+`aosmac.py build` writes a startup image with one volume: the Mac part (partition map, disk driver, HFS volume with the
 loader and the cartridge) and a copy of the volume with the port's additions.
 
-| Tool | Output | Document |
+| Command | Output | Document |
 |---|---|---|
-| `boot/mkdisk.py` | hard drive with several partitions | boot/docs/install.md "Installation on the host" |
-| `boot/mkcd.py` | installer CD | boot/docs/install.md "Install CD" |
-| `boot/blockcopy.py` | block copy of a disk or an image | aos68kmac/README.md "Copy" |
+| `aosmac.py drive` | hard drive with several partitions | boot/docs/install.md "Installation on the host" |
+| `aosmac.py cd` | installer CD | boot/docs/install.md "Install CD" |
+| `aosmac.py copy` | block copy of a disk or an image | aos68kmac/README.md "Copy" |
 
 Use of the image:
 
 - Quadra 800 with a BlueSCSI: the image on the SD card as `HD00_512.hda`.
 - qemu: the build made by `boot/qemupatches/build_qemu.sh`; the command line for the image is printed with `--mac-rom`.
 
-Stand-alone executables for macOS, Linux and Windows: aos68kmac/README.md "Executables".
+The tool packed with all that it needs, for every system in one archive: aos68kmac/README.md "The packed tool".
 
 ## Build
 

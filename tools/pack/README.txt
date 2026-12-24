@@ -13,7 +13,7 @@ macOS     double-click aos68kmac.command
 Windows   double-click aos68kmac.bat
 Linux     sh aos68kmac.command
 
-Needed: Python 3.9 or later with tkinter and Tk 8.6 or later (python.org; on Linux the package python3-tk). The python3 that
+Needed: Python 3.7 or later with tkinter and Tk 8.6 or later (python.org; on Linux the package python3-tk). The python3 that
 comes with Apple's command line tools has Tk 8.5: it runs the command line below, not the window. A compiler, other Python
 packages and a network are not needed.
 

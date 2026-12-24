@@ -161,7 +161,7 @@ def grouped(n): return '{:,}'.format(n)
 
 
 class Dialogs:
-    """what the window asks: files and folders in the system's own dialogs; test gui puts answers in their place"""
+    """what the window asks: files and folders in the system's own dialogs"""
 
     def file(self, title, folder): return filedialog.askopenfilename(title=title, initialdir=folder)
     def files(self, title, folder): return filedialog.askopenfilenames(title=title, initialdir=folder)
@@ -1536,7 +1536,7 @@ class Window:
         v.shown.append(show)
         self.slots['kickstart'].shown.append(show)
         show()
-        f.table, f.name, f.gadget = t, name, gadget       # for test gui
+        f.table, f.name, f.gadget = t, name, gadget
         self.volume_list, self.volume_name = f, n
 
     def draw_media(self, f):
@@ -1575,7 +1575,7 @@ class Window:
             picked()
         t.bind('<<TreeviewSelect>>', picked)
         d.shown.append(show)
-        f.table, f.gadget = t, gadget              # for test gui
+        f.table, f.gadget = t, gadget
         self.media_list = f
 
     def draw_kicks(self, f):
@@ -1980,10 +1980,13 @@ def name_process():
 
 def main():
     name_process()
+    names = os.path.expanduser('~/Library/Caches/com.tcltk.appnames')      # Tk 9 on macOS lists its programs there and leaves the empty file
+    others = sys.platform != 'darwin' or os.path.exists(names)
     try: root = tk.Tk(className=NAME)
     except tk.TclError as e: sys.exit(TEXT['notopened'] % e)
     w = Window(root)
     signal.signal(signal.SIGTERM, lambda *_: root.after(0, w.close))
     root.maxsize(root.winfo_screenwidth(), root.winfo_screenheight() - 100)     # the menu bar and the title
     root.mainloop()
+    if not others and os.path.exists(names) and not os.path.getsize(names): os.remove(names)
     return 0
