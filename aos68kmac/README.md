@@ -220,7 +220,7 @@ Python versions run with the packed tool on 2026-12-24, each with one hard drive
 |---|---|
 | macOS 27.2.1, arm64 | 3.13.18 with Tk 9.1, 3.9.25 with Tk 8.6.14; Apple's 3.9.6 with Tk 8.5.9 on the command line only |
 | Linux (Debian, containers) | 3.14.11, 3.11.2, 3.9.25, 3.8.20 and 3.7.17, with Tk 8.6 |
-| Windows | @@WIN@@ |
+| Windows programs under Wine 8.0 (linux/amd64 container) | 3.13.18 with Tk 8.6.15, the window opened by aos68kmac.bat; no run on Windows itself |
 
 3.7 is the oldest that works: under 3.6 amitools does not load. Copies of disks run on macOS only.
 

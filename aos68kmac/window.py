@@ -1841,7 +1841,7 @@ class Window:
         owner.out.begin()
         flags = {'start_new_session': True} if os.name == 'posix' else {}
         try:
-            self.child = subprocess.Popen([sys.executable, '-I', '-u', '-X', 'utf8', A.PROGRAM] + command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            self.child = subprocess.Popen([sys.executable, '-I', '-B', '-u', '-X', 'utf8', A.PROGRAM] + command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                           text=True, encoding='utf-8', errors='replace', **flags)
         except OSError as e:
             owner.out.end()

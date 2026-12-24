@@ -49,7 +49,7 @@ from hosttool import Refused
 B = 512
 CDB = 2048
 XDF = os.environ.get('XDFTOOL', os.path.join(os.path.dirname(sys.executable), 'xdftool'))
-PY = [sys.executable, '-I']
+PY = [sys.executable, '-I', '-B']
 DRV_BLOCK = 64                 # ddBlock: 512-byte block 64 and 2048-byte block 64 hold the driver
 HFS_AT = 80                    # 2048-byte block of the HFS boot volume
 MAP_MAX = 15                   # entries of the 2048-byte map (blocks 1-15, below the driver at byte 32768)
@@ -289,7 +289,7 @@ def scan_own(out, layout, work):
             b = s.read(min(left, 1 << 22))
             if not b: break
             d.write(b); left -= len(b)
-    r = subprocess.run([sys.executable, '-I', SCAN, part])
+    r = subprocess.run([sys.executable, '-I', '-B', SCAN, part])
     os.remove(part)
     return r.returncode
 
