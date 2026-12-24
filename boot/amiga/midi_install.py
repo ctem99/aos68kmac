@@ -8,15 +8,15 @@ clusters macmidi.out.<n> and macmidi.in.<n> (ports: amiga/macmidi.c). The interf
 for its serial port (Early Startup Control ▸ Serial Options).
 Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I amiga/midi_install.py work/test.hdf   (CAMD_LHA = the Aminet archive)"""
-import argparse, os, shutil, subprocess, sys, tempfile
+import argparse, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(HERE))
 import amivol
+from hosttool import Refused, lha_files
 
 AMINET = '/Volumes/osport/resources/soft/amigaos/m68k/aminet/'
 CAMD = os.environ.get('CAMD_LHA', AMINET + 'camd40.lha')
-LHA = os.environ.get('LHA', 'lha')
 DRIVER = os.path.join(HERE, '..', 'out', 'macmidi')
 
 
@@ -24,19 +24,14 @@ def install(vol, camd=CAMD, driver=DRIVER):
     """vol: an open amivol.Volume (or an object with its methods); raises amivol.VolError"""
     if not os.path.exists(driver): raise amivol.VolError('Not found: %s (make macmidi)' % driver)
     if not os.path.exists(camd): raise amivol.VolError('Not found: %s (Aminet mus/midi/camd40.lha)' % camd)
-    t = tempfile.mkdtemp(prefix='camd')
-    try:
-        r = subprocess.run([LHA, 'xqw=' + t, os.path.abspath(camd)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        lib = os.path.join(t, 'camd40', 'camd.library')
-        if r.returncode or not os.path.exists(lib):
-            raise amivol.VolError('Not extracted: camd40/camd.library from %s (%s)' % (camd, r.stdout.strip()))
-        vol.makedir('Devs/Midi')
-        for src, dst in ((lib, 'Libs/camd.library'), (driver, 'Devs/Midi/macmidi')):
-            with open(src, 'rb') as f: data = f.read()
-            vol.delete(dst)
-            vol.write(dst, data)
-    finally:
-        shutil.rmtree(t, ignore_errors=True)
+    try: lib = lha_files(camd).get('camd40/camd.library')
+    except Refused as e: raise amivol.VolError(str(e))
+    if lib is None: raise amivol.VolError('Not found: camd40/camd.library in %s' % camd)
+    with open(driver, 'rb') as f: program = f.read()
+    vol.makedir('Devs/Midi')
+    for data, dst in ((lib, 'Libs/camd.library'), (program, 'Devs/Midi/macmidi')):
+        vol.delete(dst)
+        vol.write(dst, data)
 
 
 def main():

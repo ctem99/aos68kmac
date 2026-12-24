@@ -92,6 +92,10 @@ if getattr(sys, 'frozen', False):
     # the executable of aosmac/freeze.py: the tree's files it needs, the parts in boot/out/release among them, unpacked
     # at their source paths under sys._MEIPASS (aosmac/aosmac.spec)
     HERE = os.path.join(sys._MEIPASS, 'aosmac')
+    if sys.platform.startswith('linux'):
+        # the libraries inside are this program's; qemu and xdg-open take the system's (PyInstaller "LD_LIBRARY_PATH / LIBPATH considerations")
+        if 'LD_LIBRARY_PATH_ORIG' in os.environ: os.environ['LD_LIBRARY_PATH'] = os.environ.pop('LD_LIBRARY_PATH_ORIG')
+        else: os.environ.pop('LD_LIBRARY_PATH', None)
 else:
     HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)

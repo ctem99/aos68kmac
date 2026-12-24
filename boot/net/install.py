@@ -33,11 +33,12 @@ Options:
                  --test http://10.0.2.2:8000/aos-net-test.txt
 Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I net/install.py work/test.hdf --id 4   (needs ../out/net/*: make net)"""
-import os, re, shutil, subprocess, sys, tempfile
+import os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(HERE))
 import amivol
+from hosttool import Refused, lha_files
 
 BUILD = os.path.join(HERE, '..', 'out', 'net')
 AMITCP = os.environ.get('AMITCP_LHA', '/Volumes/osport/resources/soft/amigaos/m68k/aminet/AmiTCP-bin-30b2.lha')
@@ -45,7 +46,6 @@ STARTUP = 'S/User-Startup'
 FIBF_SCRIPT = 64                        # dos/dos.h; stopnet, netstat and ch_nfsctl of the archive are scripts too
 SCRIPTS = ('AmiTCP/bin/startnet', 'AmiTCP/bin/stopnet', 'AmiTCP/bin/netstat', 'AmiTCP/bin/ch_nfsctl', 'AmiTCP/db/static-net',
            'AmiTCP/bin/nettest')
-LHA = os.environ.get('LHA', 'lha')
 MARK_B, MARK_E = ';BEGIN network', ';END network'
 OLD_MARKS = ((';BEGIN aosmac68k-net', ';END aosmac68k-net'),)   # written by earlier versions, still replaced
 
@@ -150,22 +150,13 @@ def static_net(spec):
 
 def unpack(lha):
     """{path: data} of the archive's drawer AmiTCP-3.0b2 without export/"""
-    t = tempfile.mkdtemp(prefix='netinst')
-    try:
-        r = subprocess.run([LHA, 'xqw=' + t, os.path.abspath(lha)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        src = os.path.join(t, 'AmiTCP-3.0b2')
-        if r.returncode or not os.path.isfile(os.path.join(src, 'AmiTCP')):
-            raise amivol.VolError('Not extracted: AmiTCP-3.0b2 from %s (%s)' % (lha, r.stdout.strip()))
-        out = {}
-        for root, ds, fs in os.walk(src):
-            ds.sort()
-            if root == src and 'export' in ds: ds.remove('export')
-            rel = os.path.relpath(root, src).replace(os.sep, '/')
-            for f in sorted(fs):
-                with open(os.path.join(root, f), 'rb') as h: out[f if rel == '.' else rel + '/' + f] = h.read()
-        return out
-    finally:
-        shutil.rmtree(t, ignore_errors=True)
+    top = 'AmiTCP-3.0b2/'
+    try: got = lha_files(lha)
+    except Refused as e: raise amivol.VolError(str(e))
+    if top + 'AmiTCP' not in got: raise amivol.VolError('Not found: %sAmiTCP in %s' % (top, lha))
+    out = {k[len(top):]: d for k, d in got.items() if k.startswith(top) and not k.startswith(top + 'export/')}
+    walk = lambda k: [(1, x) for x in k.split('/')[:-1]] + [(0, k.split('/')[-1])]       # the files of a drawer, then its drawers
+    return {k: out[k] for k in sorted(out, key=walk)}
 
 
 def with_block(text, block):

@@ -4,21 +4,29 @@ computer, an installer CD (../boot/mkcd.py), both made from the user's own files
 A Kickstart alone
 is exported and edited in two windows of their own (kickwin.py). aosmac/README.md "aos68kmac, the window".
 
-usage: python3 aosmac/aos68kmac.py
+usage: python3 aosmac/aos68kmac.py, or the executable of aosmac/freeze.py
 
-It needs a Python with tkinter and amitools 0.10; started with another one it starts itself again under one that has both, or says in one
+The executable has all it needs inside, and runs the tools as itself with --tool <file> and the tool's arguments. From the source it needs a Python with tkinter and amitools 0.10; started with another one it starts itself again under one that has both, or says in one
 line what is missing. What a file is, what is on a volume image, the Macintosh models, the partitions with their sizes and additions, the names, the
 hard drives that may be written to and what is done with an image come from the tools' functions (fields below names them per field), so what the
 tools take later appears here by itself; every other text is in TEXT. A build or a copy is the tool's own command in a process
 beside the window, ended by SIGTERM, which the tool answers by removing what it began (hosttool.py run). A hard drive is written to only by such a command, which
 the window starts when the user has typed the drive's identifier into an empty field; the tool checks it again (hostdrives.py).
-The paths and the partitions are kept in settings_file(), in a directory beside this file, an identifier or a hard drive never."""
+The paths and the partitions are kept in settings_file(), in a directory beside this file or the executable, an identifier or a hard drive never."""
 import importlib.util, json, os, queue, re, shutil, signal, struct, subprocess, sys, tempfile, threading
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+FROZEN = getattr(sys, 'frozen', False)             # the executable of aosmac/freeze.py: the tree's files that it needs are under sys._MEIPASS
+HERE = os.path.join(sys._MEIPASS, 'aosmac') if FROZEN else os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.join(os.path.dirname(HERE), 'boot')
 sys.path.insert(0, HERE)
 sys.path.insert(1, BOOT)
+if __name__ == '__main__' and FROZEN and sys.argv[1:2] == ['--tool'] and len(sys.argv) > 2:
+    # a tool in the process beside the window (launch), as python -u runs it
+    import runpy
+    for stream in filter(None, (sys.stdout, sys.stderr)): stream.reconfigure(encoding='utf-8', write_through=True)
+    sys.argv = [os.path.join(BOOT, sys.argv[2])] + sys.argv[3:]
+    runpy.run_path(sys.argv[0], run_name='__main__')
+    sys.exit(0)
 
 PROBE = 'import tkinter, amitools.fs.blkdev.BlkDevFactory'
 
@@ -32,9 +40,9 @@ def again(names):
 
 
 tkinter_here = importlib.util.find_spec('_tkinter')
-if __name__ == '__main__' and not (tkinter_here and importlib.util.find_spec('amitools')): again('python3.%d' % n for n in range(16, 10, -1))
+if __name__ == '__main__' and not FROZEN and not (tkinter_here and importlib.util.find_spec('amitools')): again('python3.%d' % n for n in range(16, 10, -1))
 import amivol               # without amitools it starts the program again under the amitools venv, or ends it with a line
-if __name__ == '__main__' and not tkinter_here:
+if __name__ == '__main__' and not FROZEN and not tkinter_here:
     again([os.path.join(amivol.VENV, 'bin', 'python')])
     sys.exit('Not found: tkinter for %s (Python %d.%d), nor another Python 3.11 or later with tkinter and amitools 0.10' % ((sys.executable,) + sys.version_info[:2]))
 import tkinter as tk
@@ -145,7 +153,8 @@ STOP_S = 20                                        # a tool that has not ended s
 
 def settings_file():
     if os.environ.get('AOSMAC_SETTINGS'): return os.environ['AOSMAC_SETTINGS']
-    return os.path.join(HERE, NAME + '-settings', 'window.json')          # beside this file, nowhere else
+    beside = os.path.dirname(os.path.realpath(sys.executable)) if FROZEN else HERE
+    return os.path.join(beside, NAME + '-settings', 'window.json')        # beside this file or the executable, nowhere else
 
 
 # ---- the fields
@@ -1868,7 +1877,7 @@ class Window:
         owner.out.begin()
         flags = {'start_new_session': True} if os.name == 'posix' else {}
         try:
-            self.child = subprocess.Popen([sys.executable, '-I', '-u'] + command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            self.child = subprocess.Popen([sys.executable] + (['--tool'] if FROZEN else ['-I', '-u']) + command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                           text=True, encoding='utf-8', errors='replace', env=dict(os.environ, PYTHONIOENCODING='utf-8'), **flags)
         except OSError as e:
             owner.out.end()
