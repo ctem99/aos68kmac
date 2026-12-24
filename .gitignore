@@ -17,6 +17,6 @@ __pycache__/
 # the window's settings, beside aosmac.py (aos68kmac/README.md)
 aos68kmac/*-settings/
 .DS_Store
-# agent worktrees and local Claude files; the adapted design rules and the project hook are tracked
+# agent worktrees and local Claude files; the adapted design rules are tracked
 .claude/*
 !.claude/DESIGN.md
