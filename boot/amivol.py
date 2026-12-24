@@ -5,7 +5,7 @@ command of the same name does (amitools/tools/xdftool.py OpenCmd, ReadCmd, Write
 MakeDirCmd, ListCmd; amitools/tools/icontool.py --delete), without a program of its own.
 
 amitools needs Python 3.11 or later (its Requires-Python); macOS's /usr/bin/python3 is 3.9 and has none.
-A script started by an interpreter without amitools (never an executable of aosmac/freeze.py) starts itself again, with the same arguments, under the
+A script started by an interpreter without amitools (never an executable of aos68kmac/freeze.py) starts itself again, with the same arguments, under the
 python of this host's amitools venv (/Volumes/osport/common/docs/Notes.md "Host": venv/ on x86_64,
 venv-arm64/ on arm64); without that venv it stops and says what is missing."""
 import os, platform, struct, sys

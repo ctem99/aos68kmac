@@ -1,4 +1,4 @@
-"""media.py: floppy and CD images that the user attaches as they are, for ../aosmac/aosmac.py and mkdisk.py: what an image is and how it starts is read
+"""media.py: floppy and CD images that the user attaches as they are, for ../aos68kmac/aosmac.py and mkdisk.py: what an image is and how it starts is read
 from what is in it (look), never from a release or a file's name, and the files that a BlueSCSI or qemu takes are made beside the hard drive
 image (place); no file given is written.
 

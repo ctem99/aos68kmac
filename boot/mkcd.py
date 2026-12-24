@@ -42,7 +42,7 @@ Usage (amitools: the venv python; a release build first: make RELEASE=1 cdparts,
   --hdf: a volume image, a system of the CD; NAME: what the installer calls it, by default the volume's own name.
 Exit status 0: image written; 1: a file missing or not accepted (one line); 2: a usage error.
 Python: build_cd(out, build, ks, systems, work) returns the layout (mkcd.Layout). What the window
-(../aosmac/aos68kmac.py) asks before a build: kickstart, systems, installer_base, picasso96, archives, size, target; after it: use."""
+(../aos68kmac/aos68kmac.py) asks before a build: kickstart, systems, installer_base, picasso96, archives, size, target; after it: use."""
 import argparse, os, re, shutil, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))

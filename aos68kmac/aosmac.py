@@ -11,7 +11,7 @@ usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--s
        aosmac export FILE --to FILE [--name NAME] [--adapted] [--size 256|512|1024] [--swap] [--pair] [--replace]
        aosmac edit FILE [--name NAME] CHANGE... [--extract MODULE FILE] [--save-changes FILE] [--to FILE] [--replace]
 
-  --kickstart  a Kickstart image (../aosmac/README.md "Inputs"; kickstarts.py base): taken or refused by what is in it. Without
+  --kickstart  a Kickstart image (../aos68kmac/README.md "Inputs"; kickstarts.py base): taken or refused by what is in it. Without
                it the image boots the AROS ROM (AROS_DIR: aros-rom.bin at $F80000, aros-ext.bin at $E00000; its
                LICENSE and NOTICE.md in the same drawer).
   --hdf        an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block). Read, never written: the image gets a copy. Any
@@ -34,7 +34,7 @@ usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--s
                The files are made beside the image; the command and the script of --mac-rom start them with it. One that exists is replaced
                with --replace-media only.
   --mac-rom    the Mac ROM of the model (its stored checksum, MODELS); with it the qemu command that runs the image is
-               printed (aosmac/README.md "qemu": qemu 11.1.2 and the patch it needs). The image is built without it.
+               printed (aos68kmac/README.md "qemu": qemu 11.1.2 and the patch it needs). The image is built without it.
                --qemu: the qemu program in that command; --script: the command as a script beside the image (script_name).
   --to         the image file, or a drawer for HD00_512.hda (the default name: BlueSCSI's HDxy_512.hda, SCSI ID x,
                LUN y, 512-byte sectors; bluescsi.com/docs/Usage); default HD00_512.hda in the current drawer. A name that ends
@@ -45,7 +45,7 @@ usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--s
   --mac        the Mac model (MODELS): q800, the Quadra 800 (also the Centris 650 and Quadra 650 ROM family; the port
                is tested on the Quadra 800 only).
   --parts      the compiled parts (PARTS): "make RELEASE=1 parts" puts them in boot/out/release, the default when
-               the tool runs from the source; the executable (aosmac/freeze.py) holds its own, its default. --make-parts:
+               the tool runs from the source; the executable (aos68kmac/freeze.py) holds its own, its default. --make-parts:
                that make first, where the compiler is.
 
 aosmac qemu prints the command for an image, or for an install CD (../boot/mkcd.py) with a hard disk image to install on: --disk,
@@ -89,9 +89,9 @@ other host program. Exit status 0: image written; 1: a file missing or not accep
 import argparse, importlib.util, os, re, shlex, shutil, struct, subprocess, sys, tempfile
 
 if getattr(sys, 'frozen', False):
-    # the executable of aosmac/freeze.py: the tree's files it needs, the parts in boot/out/release among them, unpacked
-    # at their source paths under sys._MEIPASS (aosmac/aosmac.spec)
-    HERE = os.path.join(sys._MEIPASS, 'aosmac')
+    # the executable of aos68kmac/freeze.py: the tree's files it needs, the parts in boot/out/release among them, unpacked
+    # at their source paths under sys._MEIPASS (aos68kmac/aosmac.spec)
+    HERE = os.path.join(sys._MEIPASS, 'aos68kmac')
     if sys.platform.startswith('linux'):
         # the libraries inside are this program's; qemu and xdg-open take the system's (PyInstaller "LD_LIBRARY_PATH / LIBPATH considerations")
         if 'LD_LIBRARY_PATH_ORIG' in os.environ: os.environ['LD_LIBRARY_PATH'] = os.environ.pop('LD_LIBRARY_PATH_ORIG')
@@ -125,7 +125,7 @@ CD_ID = media.CD_ID           # of a CD in qemu, as in test cdinstall
 WORKBENCH = 'Workbench'       # the empty partition that an installer is to fill
 DRIVE_MB = 512                # the size of the hard drive when --size does not say it
 DISK_MB = 512                 # an empty hard disk for the installation in qemu: the systems of a CD and room for more
-# the qemu patch the images need (aosmac/README.md "qemu"): the AROS ROM reads PCR with MOVEC at its start, which
+# the qemu patch the images need (aos68kmac/README.md "qemu"): the AROS ROM reads PCR with MOVEC at its start, which
 # stock qemu 11.1.2 ends with "Unimplemented control register read 0x808"; the Kickstart image needs none
 QEMU_PATCH = 'qemu-m68k-movec-68040.patch'
 BLUESCSI_NAME_MAX = 64       # bluescsi.com/docs/Usage (2026-12-11): longer file names are refused
@@ -508,7 +508,7 @@ def build(a):
 
 def show_qemu(args, script, notes):
     for n in notes: print(n)
-    print('qemu 11.1.2 with boot/qemupatches/%s (aosmac/README.md "qemu"):' % QEMU_PATCH)
+    print('qemu 11.1.2 with boot/qemupatches/%s (aos68kmac/README.md "qemu"):' % QEMU_PATCH)
     print('  ' + qemu_command(args))
     if script: print('The command as a script: %s' % script)
 

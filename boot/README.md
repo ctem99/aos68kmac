@@ -65,11 +65,11 @@ rule).
     make RELEASE=1 single AMIGA_PART=<hdf>        # out/release/HD0_512-single.hda
     make RELEASE=1 scan                           # trace scan of out/release again
     make RELEASE=1 cd CD_ARGS='--hdf <hdf> ...'   # install CD: docs/install.md "Install CD"
-    make RELEASE=1 parts && python3 -I ../aosmac/aosmac.py build --kickstart <rom> --hdf <hdf> [--p96 <archive>]
+    make RELEASE=1 parts && python3 -I ../aos68kmac/aosmac.py build --kickstart <rom> --hdf <hdf> [--p96 <archive>]
                                                   # one image from the user's files: docs/release.md "Image tool"
     python3 -I mkdisk.py --to <image> ...         # installed on the host, with the installer's choices: docs/install.md "Installation on the host"
-    python3 -I blockcopy.py --list                # attached disks copied block by block: ../aosmac/README.md "Copy"
-    python3 ../aosmac/aos68kmac.py               # the window for these tools: ../aosmac/README.md "aos68kmac, the window"
+    python3 -I blockcopy.py --list                # attached disks copied block by block: ../aos68kmac/README.md "Copy"
+    python3 ../aos68kmac/aos68kmac.py               # the window for these tools: ../aos68kmac/README.md "aos68kmac, the window"
 
 The output of a release build is scanned for the words of the trace scan; a hit fails the build (docs/release.md).
 

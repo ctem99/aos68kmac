@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""freeze.py: the two executables, one file each, frozen by PyInstaller 6.22.3 from aosmac/aosmac.spec: the command line tool aosmac
+"""freeze.py: the two executables, one file each, frozen by PyInstaller 6.22.3 from aos68kmac/aosmac.spec: the command line tool aosmac
 and the window aos68kmac. Each has its Python modules (amitools 0.10, the HFS writer, the LhA reader), the compiled parts and the AROS ROM with
-its LICENSE and NOTICE.md inside, the window also tkinter with Tcl/Tk (aosmac/README.md "Executables").
+its LICENSE and NOTICE.md inside, the window also tkinter with Tcl/Tk (aos68kmac/README.md "Executables").
 
 usage: freeze.py [--python PY] [--parts DRAWER_OR_ZIP] [--dist DRAWER]
 
@@ -11,7 +11,7 @@ usage: freeze.py [--python PY] [--parts DRAWER_OR_ZIP] [--dist DRAWER]
   --parts   the compiled parts (aosmac.py PART_FILES, WINDOW_FILES and AMIGA_FILES here): a drawer ("make -C boot RELEASE=1 cdparts" leaves
             them in boot/out/release, the default, and in the drawer above it) or an aosmac-parts.zip. From a drawer they are also packed as
             <dist>/aosmac-parts.zip, for a host without the m68k compiler.
-  --dist    the drawer for the executables and aosmac-parts.zip; default aosmac/dist.
+  --dist    the drawer for the executables and aosmac-parts.zip; default aos68kmac/dist.
 
 Exit status 0: executables written; 1: a part, the Python or its PyInstaller missing or not accepted (one line)."""
 import argparse, ast, hashlib, os, shutil, subprocess, sys, tempfile, zipfile
@@ -93,20 +93,20 @@ def frozen(python, tool, name, parts, dist, work, env):
     return 'Executable: %s, %d bytes, sha256 %s' % (exe, len(data), hashlib.sha256(data).hexdigest())
 
 
-def rosetta_tools(plat, mach, work):
-    """the environment for an x86_64 Python on an arm64 Mac (under Rosetta), else None. PyInstaller thins its universal2
+def rosetta_tools(plat, mach, work, env):
+    """env, changed for an x86_64 Python on an arm64 Mac (under Rosetta). PyInstaller thins its universal2
     bootloader with lipo (PyInstaller/utils/osx.py convert_binary_to_thin_arch); /usr/bin/lipo started from the x86_64
     process runs as x86_64 and stops at xcrun, whose libxcrun.dylib of an arm64 host's Command Line Tools has no x86_64
     code ("missing compatible architecture (have 'arm64,arm64e', need 'x86_64')", 2026-12-17). So lipo runs as arm64,
     by a lipo of its own first on PATH."""
-    if plat != 'darwin' or mach != 'x86_64': return None
+    if plat != 'darwin' or mach != 'x86_64': return env
     r = subprocess.run(['/usr/sbin/sysctl', '-n', 'hw.optional.arm64'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    if r.stdout.strip() != '1': return None
+    if r.stdout.strip() != '1': return env
     tools = os.path.join(work, 'bin')
     os.makedirs(tools)
     with open(os.path.join(tools, 'lipo'), 'w') as f: f.write('#!/bin/sh\nexec /usr/bin/arch -arm64 /usr/bin/lipo "$@"\n')
     os.chmod(os.path.join(tools, 'lipo'), 0o755)
-    return dict(os.environ, PATH=tools + os.pathsep + os.environ.get('PATH', '/usr/bin:/bin'))
+    return dict(env, PATH=tools + os.pathsep + env.get('PATH', '/usr/bin:/bin'))
 
 
 def main(argv=None):
@@ -144,7 +144,8 @@ def main(argv=None):
                 os.makedirs(os.path.dirname(os.path.join(stage['aosmac'], n)), exist_ok=True)
                 shutil.copyfile(os.path.join(stage['aos68kmac'], n), os.path.join(stage['aosmac'], n))
             print('Freezing for %s: Python %s (%s), Tcl/Tk %s, PyInstaller %s, parts from %s' % (target, pyver, a.python, tcl, pyi, a.parts), flush=True)
-            env = rosetta_tools(plat, mach, work)
+            # a cache of its own: --clean empties PyInstaller's cache, which a second freeze.py running beside this one would be reading
+            env = rosetta_tools(plat, mach, work, dict(os.environ, PYINSTALLER_CONFIG_DIR=os.path.join(work, 'cache')))
             for tool in ('aosmac', 'aos68kmac'): print(frozen(a.python, tool, '%s-%s' % (tool, target), stage[tool], dist, work, env), flush=True)
         finally:
             shutil.rmtree(work, ignore_errors=True)

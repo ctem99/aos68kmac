@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""blockcopy.py: a disk copied block by block, read back and compared: from an image file (compressed ones too: ../aosmac/formats.py), a disk attached
+"""blockcopy.py: a disk copied block by block, read back and compared: from an image file (compressed ones too: ../aos68kmac/formats.py), a disk attached
 to this computer or an image that is mounted, to an attached disk, a mounted image or, from a disk, a new image file. The window
-../aosmac/aos68kmac.py runs it (../aosmac/README.md "Copy"); mkdisk.py calls copy() for an installation on a disk.
+../aos68kmac/aos68kmac.py runs it (../aos68kmac/README.md "Copy"); mkdisk.py calls copy() for an installation on a disk.
 
 usage: python3 -I blockcopy.py --list
        python3 -I blockcopy.py --from FILE --to DISK --identifier TEXT

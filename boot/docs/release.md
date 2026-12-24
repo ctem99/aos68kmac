@@ -28,18 +28,18 @@ Commands: ../README.md "Release".
 
 ## Image tool
 
-`aosmac build` (../aosmac/aosmac.py) makes one bootable image from the
+`aosmac build` (../aos68kmac/aosmac.py) makes one bootable image from the
 user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; --parts another drawer):
 
-    python3 -I aosmac/aosmac.py build --kickstart <rom> --hdf <volume.hdf> [--p96 <archive or drawer>]
+    python3 -I aos68kmac/aosmac.py build --kickstart <rom> --hdf <volume.hdf> [--p96 <archive or drawer>]
                                       [--size <MB>] [--workbench <MB>] [--work <MB>] [--kickstarts <file>...]
                                       [--mac-rom <rom>] [--to <image or drawer>] [--replace] [--mac q800]
 
-- --kickstart: a Kickstart image, taken or refused by what is in it (kickstarts.py base; ../aosmac/README.md "Inputs"); without it the
+- --kickstart: a Kickstart image, taken or refused by what is in it (kickstarts.py base; ../aos68kmac/README.md "Inputs"); without it the
   AROS ROM of rom/aros (aros-rom.bin and aros-ext.bin, their LICENSE and NOTICE.md beside them).
 - --hdf: an FFS or OFS volume image (DOS\0 to DOS\7; a Rigid Disk Block image is refused) with any system: volumes.py looks at it,
-  and what the port adds is fitted to what is there (../aosmac/README.md "What is read from a volume"). It is copied, never written.
-- --p96: Picasso96 2.0 as its LhA archive (aosmac/lzh.py: header levels 0-2, -lh0-, -lh4- to -lh7-, CRC-16 checked)
+  and what the port adds is fitted to what is there (../aos68kmac/README.md "What is read from a volume"). It is copied, never written.
+- --p96: Picasso96 2.0 as its LhA archive (aos68kmac/lzh.py: header levels 0-2, -lh0-, -lh4- to -lh7-, CRC-16 checked)
   or a drawer (its Picasso96Install drawer or one above it); the files of p96/install.py P96_FILES, rtg.library 40.
   Without it the image has the chip set display only.
 - The copy gets amiga/install.py's ShutDown, Floppy and LoadRecords, cdfs/install.py's MacFileSystem with its back ends MacFileSystem.hfsplus and .iso (CD0, MAC0-MAC3)
@@ -53,19 +53,19 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
 - The image: mkimage.build_image, as `make single` makes it; default HD00_512.hda (BlueSCSI: HDxy_512.hda is SCSI ID
   x, LUN y, 512-byte sectors; file names over 64 characters are refused there: bluescsi.com/docs/Usage, 2026-12-11).
   --mac-rom: the ROM checked (stored checksum, the model's $F1ACAD13) and the qemu command printed, with the qemu
-  version and the one patch the images need (../aosmac/README.md "qemu": qemu-m68k-movec-68040.patch, for the AROS ROM).
+  version and the one patch the images need (../aos68kmac/README.md "qemu": qemu-m68k-movec-68040.patch, for the AROS ROM).
 - The image is written in a temporary drawer beside its place and renamed when whole; SIGTERM ends the tool with that drawer removed
-  (hosttool.py run). ../aosmac/formats.py: the endings .hda, .img, .img.gz, .img.zip, .img.xz.
+  (hosttool.py run). ../aos68kmac/formats.py: the endings .hda, .img, .img.gz, .img.zip, .img.xz.
 - `aosmac qemu`: the command for an image that is there, or for an install CD with an empty disk (CD at SCSI ID 3, disk at 0).
-- The window ../aosmac/aos68kmac.py holds no check of its own: each field calls the tool's function for that file (aosmac.py
+- The window ../aos68kmac/aos68kmac.py holds no check of its own: each field calls the tool's function for that file (aosmac.py
   workbench, kickstart, picasso96, mac_rom, qemu_version; mkcd.py installer_base, system, kickstart, archives; kickstarts.collect), which raises
   hosttool.Refused with the line that the command line prints; the build is the tool's command in a process group of its own. Test gui.
 - A failure is one line naming the file missing or wrong; exit 1 (usage errors 2).
 - No host program: amitools for the volume, hfswrite.py for HFS, m68kdis.py for the Kickstart sites, lzh.py
   for LhA (test aosmac runs it with PATH=/usr/bin:/bin).
-- Executables (../aosmac/README.md "Executables"): ../aosmac/freeze.py freezes the tool, its modules, the parts and
-  the AROS ROM into one file per system and architecture (PyInstaller 6.22.3, ../aosmac/aosmac.spec) in
-  ../aosmac/dist, with the parts as aosmac-parts.zip; test aosmac runs one with AOSMAC=<executable>.
+- Executables (../aos68kmac/README.md "Executables"): ../aos68kmac/freeze.py freezes the command line tool aosmac and the window
+  aos68kmac, each with its modules, the parts and the AROS ROM, into one file per system and architecture (PyInstaller 6.22.3,
+  ../aos68kmac/aosmac.spec) in ../aos68kmac/dist, with the parts as aosmac-parts.zip.
 
 ## Releases
 
