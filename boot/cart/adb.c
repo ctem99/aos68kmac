@@ -427,7 +427,7 @@ void adb_tick(void)
 	adb_start((u8)((addr << 4) | 0x0c));
 }
 
-void adb_sr_int(void)
+SMALL void adb_sr_int(void)
 {
 	u8 status = VIA1[vBufB] & (ST_MASK | CTLR_IRQ), x;
 #ifndef RELEASE

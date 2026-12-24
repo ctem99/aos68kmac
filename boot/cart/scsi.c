@@ -720,7 +720,7 @@ static COLD void make_pm(u8 *p, u32 start, u32 count)
 	p[91] = 0x37;
 }
 
-static void patch_map(struct unit *u, u32 off, u32 len, u8 *buf)
+static SMALL void patch_map(struct unit *u, u32 off, u32 len, u8 *buf)
 {
 	u8 *p, *q;
 	if (off > 512 || off + len < 1024) return;                /* block 1 is not in the read */
@@ -1105,7 +1105,7 @@ static int mount_part1(int id, u32 start, u32 count, u32 dostype, int n)
 /* Mac partition unit 8 + k for the k-th Mac volume found at boot: an Apple_HFS or Apple_HFSX partition of
  * a disk's partition map, or a disk that is one bare volume. Block 2 of the volume holds the HFS master
  * directory block ('BD') or the HFS+ volume header ('H+', 'HX': Apple TN1150). */
-static void add_macpart(int id, u32 start, u32 count)
+static SMALL void add_macpart(int id, u32 start, u32 count)
 {
 	struct unit *p, *d = &devb->u[id];
 	u32 i;
