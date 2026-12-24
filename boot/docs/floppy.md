@@ -50,7 +50,7 @@ An empty file as the project of an icon empties the drive: the Eject icon of the
 
 ### A system's installer from its floppy or CD images
 
-The image tools take floppy and CD images as they are (`aosmac.py build --media`, `mkdisk.py --media`, the window's
+The image tools take floppy and CD images as they are (`aosmac.py build --media`, `aosmac.py drive --media`, the window's
 tab Floppies and CD; boot/media.py). What each image is comes from what is in it: no release is known
 by name. The drive gets the empty partitions Workbench and Work for the installer, and at its end the small
 partition Floppies; beside the drive's image file:

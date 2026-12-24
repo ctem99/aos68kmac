@@ -1,50 +1,15 @@
-#!/usr/bin/env python3
-"""aos68kmac: the window of the image tools: a preinstalled hard drive (../boot/mkdisk.py), as an image file or on a hard drive attached to this
-computer, an installer CD (../boot/mkcd.py), both made from the user's own files, and the copy of a disk block by block (../boot/blockcopy.py).
-A Kickstart alone
-is exported and edited in two windows of their own (kickwin.py). aos68kmac/README.md "aos68kmac, the window".
+"""window.py: the window of aosmac.py ("aosmac.py window"), called aos68kmac: a preinstalled hard drive (../boot/mkdisk.py), as an image file or on a hard
+drive attached to this computer, an installer CD (../boot/mkcd.py), both made from the user's own files, and the copy of a disk block by block
+(../boot/blockcopy.py). A Kickstart alone
+is exported and edited in two windows of their own (kickwin.py). README.md "aos68kmac, the window".
 
-usage: python3 aos68kmac/aos68kmac.py, or the executable of aos68kmac/freeze.py
-
-The executable has all it needs inside, and runs the tools as itself with --tool <file> and the tool's arguments. From the source it needs a Python with tkinter and amitools 0.10; started with another one it starts itself again under one that has both, or says in one
-line what is missing. What a file is, what is on a volume image, the Macintosh models, the partitions with their sizes and additions, the names, the
-hard drives that may be written to and what is done with an image come from the tools' functions (fields below names them per field), so what the
-tools take later appears here by itself; every other text is in TEXT. A build or a copy is the tool's own command in a process
-beside the window, ended by SIGTERM, which the tool answers by removing what it began (hosttool.py run). A hard drive is written to only by such a command, which
+What a file is, what is on a volume image, the Macintosh models, the partitions with their sizes and additions, the names, the
+hard drives that may be written to and what is done with an image come from the tool's functions (fields below names them per field), so what the
+tool takes later appears here by itself; every other text is in TEXT. A build or a copy is the command drive, cd or copy of aosmac.py in a process
+beside the window, ended by SIGTERM, which it answers by removing what it began (hosttool.py run). A hard drive is written to only by such a command, which
 the window starts when the user has typed the drive's identifier into an empty field; the tool checks it again (hostdrives.py).
-The paths and the partitions are kept in settings_file(), in a directory beside this file or the executable, an identifier or a hard drive never."""
-import importlib.util, json, os, queue, re, shutil, signal, struct, subprocess, sys, tempfile, threading
-
-FROZEN = getattr(sys, 'frozen', False)             # the executable of aos68kmac/freeze.py: the tree's files that it needs are under sys._MEIPASS
-HERE = os.path.join(sys._MEIPASS, 'aos68kmac') if FROZEN else os.path.dirname(os.path.abspath(__file__))
-BOOT = os.path.join(os.path.dirname(HERE), 'boot')
-sys.path.insert(0, HERE)
-sys.path.insert(1, BOOT)
-if __name__ == '__main__' and FROZEN and sys.argv[1:2] == ['--tool'] and len(sys.argv) > 2:
-    # a tool in the process beside the window (launch), as python -u runs it
-    import runpy
-    for stream in filter(None, (sys.stdout, sys.stderr)): stream.reconfigure(encoding='utf-8', write_through=True)
-    sys.argv = [os.path.join(BOOT, sys.argv[2])] + sys.argv[3:]
-    runpy.run_path(sys.argv[0], run_name='__main__')
-    sys.exit(0)
-
-PROBE = 'import tkinter, amitools.fs.blkdev.BlkDevFactory'
-
-
-def again(names):
-    """this program started again under the first of these Pythons that has tkinter and amitools"""
-    for name in names:
-        py = shutil.which(name)
-        if py and subprocess.run([py, '-I', '-c', PROBE], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-            os.execv(py, [py, '-I', os.path.abspath(__file__)] + sys.argv[1:])
-
-
-tkinter_here = importlib.util.find_spec('_tkinter')
-if __name__ == '__main__' and not FROZEN and not (tkinter_here and importlib.util.find_spec('amitools')): again('python3.%d' % n for n in range(16, 10, -1))
-import amivol               # without amitools it starts the program again under the amitools venv, or ends it with a line
-if __name__ == '__main__' and not FROZEN and not tkinter_here:
-    again([os.path.join(amivol.VENV, 'bin', 'python')])
-    sys.exit('Not found: tkinter for %s (Python %d.%d), nor another Python 3.11 or later with tkinter and amitools 0.10' % ((sys.executable,) + sys.version_info[:2]))
+The paths and the partitions are kept in settings_file(), in a directory beside aosmac.py, an identifier or a hard drive never."""
+import json, os, queue, re, shutil, signal, struct, subprocess, sys, tempfile, threading
 import tkinter as tk
 import tkinter.font
 from tkinter import filedialog, messagebox, ttk
@@ -153,8 +118,7 @@ STOP_S = 20                                        # a tool that has not ended s
 
 def settings_file():
     if os.environ.get('AOSMAC_SETTINGS'): return os.environ['AOSMAC_SETTINGS']
-    beside = os.path.dirname(os.path.realpath(sys.executable)) if FROZEN else HERE
-    return os.path.join(beside, NAME + '-settings', 'window.json')        # beside this file or the executable, nowhere else
+    return os.path.join(A.HERE, NAME + '-settings', 'window.json')        # beside aosmac.py, nowhere else
 
 
 # ---- the fields
@@ -169,8 +133,8 @@ def fields(model):
     same = lambda text: lambda kind: text
     names = ', '.join(n for _, n in CD.ARCHIVES)
     f = {
-        'kickstart': (same(x['kickstart']), 'file', CD.kickstart, either(x['takes.kickstart'], x['aros']), os.path.join(BOOT, 'cart', 'ks.rom')),
-        'p96': (same(x['p96']), 'both', lambda p: x['p96.is'] % len(CD.picasso96(p)), either(x['takes.p96'], x['noadditions'] % x['graphics']), A.module('p96_install', os.path.join(BOOT, 'p96', 'install.py')).P96),
+        'kickstart': (same(x['kickstart']), 'file', CD.kickstart, either(x['takes.kickstart'], x['aros']), CD.KS),
+        'p96': (same(x['p96']), 'both', lambda p: x['p96.is'] % len(CD.picasso96(p)), either(x['takes.p96'], x['noadditions'] % x['graphics']), A.module('p96_install', os.path.join(A.BOOT, 'p96', 'install.py')).P96),
         'archives': (same(x['archives']), 'folder', CD.archives, either(names, x['noadditions'] % x['archived']), CD.ARCHIVES_AT),
         'macrom': (same(x['macrom']), 'file', lambda p: A.mac_rom(p, model()), takes(lambda: x['takes.macrom'] % A.MODELS[model()]['name']), None),
         'qemu': (same(x['program']), 'file', lambda p: A.qemu_version(p, model()), takes(lambda: x['takes.qemu'] % (A.QEMU, A.MODELS[model()]['machine'])), A.find_qemu() or ''),
@@ -197,7 +161,7 @@ def grouped(n): return '{:,}'.format(n)
 
 
 class Dialogs:
-    """what the window asks: files and folders in the system's own dialogs; test gui puts answers in their place"""
+    """what the window asks: files and folders in the system's own dialogs"""
 
     def file(self, title, folder): return filedialog.askopenfilename(title=title, initialdir=folder)
     def files(self, title, folder): return filedialog.askopenfilenames(title=title, initialdir=folder)
@@ -1161,7 +1125,7 @@ class BlockCopy:
         there = not d and os.path.lexists(to)
         if there and not self.win.ask.confirm(self.win.root, TEXT['copy'], TEXT['ask.replace'] % to, TEXT['replace']): return
         self.built = self.go
-        self.win.launch([os.path.join(BOOT, 'blockcopy.py')] + args + ['--replace'] * there, self)
+        self.win.launch(['copy'] + args + ['--replace'] * there, self)
         self.to_drives.forget()
         if self.win.child: self.summary.configure(text=TEXT['copying'] % name, foreground='')
 
@@ -1572,7 +1536,7 @@ class Window:
         v.shown.append(show)
         self.slots['kickstart'].shown.append(show)
         show()
-        f.table, f.name, f.gadget = t, name, gadget       # for test gui
+        f.table, f.name, f.gadget = t, name, gadget
         self.volume_list, self.volume_name = f, n
 
     def draw_media(self, f):
@@ -1611,7 +1575,7 @@ class Window:
             picked()
         t.bind('<<TreeviewSelect>>', picked)
         d.shown.append(show)
-        f.table, f.gadget = t, gadget              # for test gui
+        f.table, f.gadget = t, gadget
         self.media_list = f
 
     def draw_kicks(self, f):
@@ -1843,13 +1807,13 @@ class Window:
         kicks = ['--kickstarts'] + self.kicks.value() if self.kicks.value() else []
         opt = lambda o, k: [o, v[k]] if v[k] else []
         more = opt('--ks', 'kickstart') + opt('--p96', 'p96') + opt('--archives', 'archives')
-        if kind == 'cd': return [os.path.join(BOOT, 'mkcd.py'), '--make-parts', '--out', out] + more + self.volumes.arguments() + kicks
+        if kind == 'cd': return ['cd', '--make-parts', '--out', out] + more + self.volumes.arguments() + kicks
         plan = self.sizes.plan
         if out: to = ['--to', out, '--size', str(plan.drive)]
         else:
             d = self.plan[3]
             to = ['--disk', d.name, '--identifier', self.drives.typed.get(), '--entry', str(d.entry)]
-        return [os.path.join(BOOT, 'mkdisk.py'), '--make-parts'] + to + plan.arguments() + more + kicks
+        return ['drive', '--make-parts'] + to + plan.arguments() + more + kicks
 
     def build_or_stop(self):
         self.stop() if self.building() else self.build()
@@ -1872,13 +1836,13 @@ class Window:
         if self.building(): self.summary.configure(text=TEXT['building'] % what, foreground='')
 
     def launch(self, command, owner):
-        """a tool in a process beside the window; owner: the window whose output, stopping and ended it uses"""
+        """a command of aosmac.py in a process beside the window; owner: the window whose output, stopping and ended it uses"""
         self.owner, self.stopping = owner, False
         owner.out.begin()
         flags = {'start_new_session': True} if os.name == 'posix' else {}
         try:
-            self.child = subprocess.Popen([sys.executable] + (['--tool'] if FROZEN else ['-I', '-u']) + command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                          text=True, encoding='utf-8', errors='replace', env=dict(os.environ, PYTHONIOENCODING='utf-8'), **flags)
+            self.child = subprocess.Popen([sys.executable, '-I', '-B', '-u', '-X', 'utf8', A.PROGRAM] + command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          text=True, encoding='utf-8', errors='replace', **flags)
         except OSError as e:
             owner.out.end()
             return owner.outcome(TEXT['nostart'] % (sys.executable, e.strerror), BAD)
@@ -2015,18 +1979,14 @@ def name_process():
 
 
 def main():
-    if len(sys.argv) > 1:
-        print(__doc__)
-        return 0 if sys.argv[1] in ('-h', '--help') else 2
     name_process()
+    names = os.path.expanduser('~/Library/Caches/com.tcltk.appnames')      # Tk 9 on macOS lists its programs there and leaves the empty file
+    others = sys.platform != 'darwin' or os.path.exists(names)
     try: root = tk.Tk(className=NAME)
     except tk.TclError as e: sys.exit(TEXT['notopened'] % e)
     w = Window(root)
     signal.signal(signal.SIGTERM, lambda *_: root.after(0, w.close))
     root.maxsize(root.winfo_screenwidth(), root.winfo_screenheight() - 100)     # the menu bar and the title
     root.mainloop()
+    if not others and os.path.exists(names) and not os.path.getsize(names): os.remove(names)
     return 0
-
-
-if __name__ == '__main__':
-    sys.exit(main())

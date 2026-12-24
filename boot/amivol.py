@@ -4,13 +4,12 @@ amitools' Python modules (amitools 0.10: amitools.fs, amitools.icon), for the in
 command of the same name does (amitools/tools/xdftool.py OpenCmd, ReadCmd, WriteCmd, DeleteCmd,
 MakeDirCmd, ListCmd; amitools/tools/icontool.py --delete), without a program of its own.
 
-amitools needs Python 3.11 or later (its Requires-Python); macOS's /usr/bin/python3 is 3.9 and has none.
-A script started by an interpreter without amitools (never an executable of aos68kmac/freeze.py) starts itself again, with the same arguments, under the
-python of this host's amitools venv (/Volumes/osport/common/docs/Notes.md "Host": venv/ on x86_64,
-venv-arm64/ on arm64); without that venv it stops and says what is missing."""
-import os, platform, struct, sys
+The packed image tool (../tools/pack.py) has amitools in its own folder. In the source tree a script started by an interpreter without
+amitools starts itself again, with the same arguments, under the python of this host's amitools venv (hostpaths.py VENV); without that
+venv it stops and says what is missing."""
+import os, struct, sys
 
-VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
+from hostpaths import VENV
 try:
     from amitools.fs.blkdev.BlkDevFactory import BlkDevFactory
     from amitools.fs.VolumeFactory import open_volume
@@ -22,10 +21,9 @@ try:
     from amitools.fs.TimeStamp import TimeStamp
 except ImportError:
     py = os.path.join(VENV, 'bin', 'python')
-    if not getattr(sys, 'frozen', False) and os.path.abspath(sys.prefix) != VENV and os.path.exists(py):
+    if VENV and os.path.abspath(sys.prefix) != VENV and os.path.exists(py):
         os.execv(py, [py, '-I', os.path.abspath(sys.argv[0])] + sys.argv[1:])
-    sys.exit('Not found: amitools 0.10 for %s (Python %d.%d; amitools needs 3.11 or later), nor the venv %s'
-             % (sys.executable, sys.version_info[0], sys.version_info[1], VENV))
+    sys.exit('Not found: amitools 0.10 for %s (Python %d.%d)' % ((sys.executable,) + sys.version_info[:2]))
 
 
 class VolError(Exception):

@@ -31,7 +31,7 @@ Index of the source. Details: the topic files in docs/.
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
 | qemupatches/ | the qemu patches and build_qemu.sh; beside the folders: qemu.py (starts qemu), scan.py (trace scan), kssites.py, m68kdis.py |
-| mkimage.py, fontgen.py, hfswrite.py, mkcd.py, extras.py, kickstarts.py, layout.py, hosttool.py, volumes.py, stockwb31.py, stock39.py, stockadvsp.py, reports.py, serialcap.py, amivol.py | boot disk image (with the data made from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, the extras on it, report reader, capture of USB serial adapters, AmigaOS volume writes in Python (the install scripts) |
+| mkimage.py, fontgen.py, hfswrite.py, mkcd.py, extras.py, kickstarts.py, layout.py, hosttool.py, volumes.py, hostpaths.py, stockwb31.py, stock39.py, stockadvsp.py, reports.py, serialcap.py, amivol.py | boot disk image (with the data made from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, the extras on it, report reader, capture of USB serial adapters, this host's places of the build inputs (hostpaths.py), AmigaOS volume writes in Python (the install scripts) |
 
 ## Build
 
@@ -67,9 +67,10 @@ rule).
     make RELEASE=1 cd CD_ARGS='--hdf <hdf> ...'   # install CD: docs/install.md "Install CD"
     make RELEASE=1 parts && python3 -I ../aos68kmac/aosmac.py build --kickstart <rom> --hdf <hdf> [--p96 <archive>]
                                                   # one image from the user's files: docs/release.md "Image tool"
-    python3 -I mkdisk.py --to <image> ...         # installed on the host, with the installer's choices: docs/install.md "Installation on the host"
-    python3 -I blockcopy.py --list                # attached disks copied block by block: ../aos68kmac/README.md "Copy"
-    python3 ../aos68kmac/aos68kmac.py               # the window for these tools: ../aos68kmac/README.md "aos68kmac, the window"
+    python3 -I ../aos68kmac/aosmac.py drive --to <image> ...
+                                                  # installed on the host, with the installer's choices: docs/install.md "Installation on the host"
+    python3 -I ../aos68kmac/aosmac.py copy --list # attached disks copied block by block: ../aos68kmac/README.md "Copy"
+    python3 ../aos68kmac/aosmac.py window         # the window for these tools: ../aos68kmac/README.md "aos68kmac, the window"
 
 The output of a release build is scanned for the words of the trace scan; a hit fails the build (docs/release.md).
 

@@ -26,9 +26,9 @@ Usage: python3 -I install.py work/test.hdf   (DISKIMAGE_TBZ = the Aminet archive
 import os, sys, tarfile
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import amivol
+import amivol, hostpaths
 
-TBZ = os.environ.get('DISKIMAGE_TBZ', '/Volumes/osport/resources/soft/amigaos/m68k/aminet/diskimage.m68k-aos.tar.bz2')
+TBZ = os.environ.get('DISKIMAGE_TBZ', hostpaths.AMINET + 'diskimage.m68k-aos.tar.bz2')
 
 IDF0 = [('Device', 'diskimage.device'), ('Unit', '0'), ('Flags', '0'), ('Surfaces', '2'), ('BlocksPerTrack', '11'),
         ('Reserved', '2'), ('Mask', '0x7ffffffc'), ('MaxTransfer', '0x00200000'), ('Interleave', '0'),

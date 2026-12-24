@@ -1,13 +1,18 @@
-# aosmac: the image tool
+# aosmac.py: the image tool
 
-`aosmac build` makes one startup disk image of AmigaOS for a 68040 Macintosh (the Quadra 800) from files supplied
+One Python program, the command line `aosmac.py`: hard drives, installer CDs, copies of disks, Kickstart export and editor. Its window, called
+aos68kmac, is opened by the start files beside it: a double click on `aos68kmac.command` (macOS) or `aos68kmac.bat` (Windows), `sh aos68kmac.command`
+on Linux. No other file is started on its own.
+
+`aosmac.py build` makes one startup disk image of AmigaOS for a 68040 Macintosh (the Quadra 800) from files supplied
 by the user: a Kickstart ROM image, a volume image and Picasso96 2.0, each of them optional. The image is used on a
 BlueSCSI card in the Mac, or in qemu's q800 machine with the Mac's ROM. No Amiga or Apple file is part of the tool.
 
 ## Use
 
 Requirements: for the compiled parts m68k-elf-gcc and binutils (boot/README.md; boot/docs/release.md "Image tool"),
-for the tool Python 3.11 or later with amitools 0.10 (boot/amivol.py).
+for the tool Python 3.7 or later with amitools 0.10 (boot/amivol.py), for its window also tkinter with Tk 8.6 or later. The packed tool
+("The packed tool" below) holds the compiled parts and amitools and needs Python alone.
 
     make -C boot RELEASE=1 parts
     python3 aos68kmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
@@ -16,6 +21,10 @@ for the tool Python 3.11 or later with amitools 0.10 (boot/amivol.py).
                                    [--mac-rom <rom> [--qemu <program>] [--script]]
                                    [--to <image or drawer>] [--replace] [--scsi-id 0-6] [--format .hda|.img|.img.gz|.img.zip|.img.xz]
                                    [--mac q800] [--parts <drawer>] [--make-parts]
+    python3 aos68kmac/aosmac.py window
+    python3 aos68kmac/aosmac.py drive ...            # hard drive with any partitions: boot/docs/install.md "Installation on the host"
+    python3 aos68kmac/aosmac.py cd ...               # installer CD: boot/docs/install.md "Install CD"
+    python3 aos68kmac/aosmac.py copy ...             # copy of a disk: "Copy" below
     python3 aos68kmac/aosmac.py qemu --mac-rom <rom> (<image> | --cd <install CD> [--disk <image>] [--disk-mb <MB>])
                                   [--qemu <program>] [--script [--replace]] [--start]
     python3 aos68kmac/aosmac.py list <file> [--name <name>] [--free] [--dump <address> [<bytes>]] [--search <text>]
@@ -31,14 +40,13 @@ for the tool Python 3.11 or later with amitools 0.10 (boot/amivol.py).
 
 ## aos68kmac, the window
 
-    python3 aos68kmac/aos68kmac.py
+    aos68kmac.command, aos68kmac.bat                # a double click
+    python3 aos68kmac/aosmac.py window
 
-or the executable aos68kmac ("Executables" below), which needs no Python.
-
-aos68kmac builds a preinstalled hard drive (boot/mkdisk.py), as an image file or on a hard drive attached to this computer, and an installer CD
-(boot/mkcd.py), and copies disks block by block (boot/blockcopy.py). Requirements: Python 3.11 or later with tkinter
-and amitools 0.10. Under a Python without them the program is started again under a python3.11 to python3.16 on PATH, or the amitools venv of
-boot/amivol.py, that has both; without one it ends with a line that names what is not found.
+The window builds a preinstalled hard drive, as an image file or on a hard drive attached to this computer, and an installer CD, and copies disks
+block by block: the commands drive, cd and copy of aosmac.py, which it runs. The start files take the newest Python 3.7 or later that has
+tkinter with Tk 8.6 or later; without one they end with a line that says so. The python3 of Apple's command line tools has Tk 8.5, whose windows stay
+empty on a current macOS (27.2.1, 2026-12-24): it runs the command line, not the window.
 
 - Preinstalled Hard Drive: made on this computer from any volume images, with the choices of the installer (boot/docs/install.md "Installation on the host").
   Installer CD: the ISO image that installs on hard drives.
@@ -104,7 +112,7 @@ compressed or not by its ending. The blocks written are read back and compared.
 
 - A destination smaller than the source is refused before the first block. On a larger one the rest is not written; an image of this
   project has its driver descriptor map and its last partition fitted to the hard drive, as far as 4 GB.
-- The same on the command line: `python3 boot/blockcopy.py --list`, then `--from <file or disk> --to <disk or file> --identifier <identifier>`;
+- The same on the command line: `python3 aos68kmac/aosmac.py copy --list`, then `copy --from <file or disk> --to <disk or file> --identifier <identifier>`;
   an image file that exists is replaced only with `--replace`.
 
 ### Hard drives
@@ -121,8 +129,8 @@ compressed or not by its ending. The blocks written are read back and compared.
 - An operation that was ended or failed after the first block leaves the hard drive incomplete: the list and the message state it, with the number of the block.
 - Hard drives are read and written on macOS only.
 
-Builds and copies are commands of the tools (boot/mkdisk.py, boot/mkcd.py, boot/blockcopy.py). The paths and partitions are kept in
-aos68kmac-settings/window.json beside aos68kmac.py or the executable (AOSMAC_SETTINGS names another file), so the program's directory is to be writable;
+Builds and copies are commands of aosmac.py. The paths and partitions are kept in
+aos68kmac-settings/window.json beside aosmac.py (AOSMAC_SETTINGS names another file), so the tool's directory is to be writable;
 an identifier is not kept.
 
 ## Kickstart export
@@ -184,37 +192,37 @@ On the command line the changes are made in the order given, all of them or none
 `--whole` takes the modules that lie in the same room with the one named, `--raw` takes and extracts files as raw bytes, `--extract <module> <file>` writes a module as it
 is after the changes, `--save-changes <file>` writes the list.
 
-## Executables
-
-`aos68kmac/freeze.py` freezes two executables with PyInstaller 6.22.3 (aos68kmac/aosmac.spec), one file each: `aosmac`, the command line tool, and
-`aos68kmac`, the window. Each holds the Python it runs on, amitools 0.10, its modules (aosmac.spec finds them by the import
-statements), the compiled parts and the AROS ROM with its LICENSE, NOTICE.md and ACKNOWLEDGEMENTS; the window also tkinter with
-Tcl/Tk and the tools that it runs (boot/mkdisk.py, boot/mkcd.py, boot/blockcopy.py). At each start those files are unpacked into a temporary drawer.
-
-- `aosmac`: its options are those of "Inputs"; the default of `--parts` is the parts inside it.
-- `aos68kmac`: started without arguments. It keeps its settings in aos68kmac-settings/window.json beside itself, so its
-  drawer is to be writable. `aos68kmac --tool <mkdisk.py|mkcd.py|blockcopy.py> <options>` runs one of the tools without the window.
-
-To make them:
+## The packed tool
 
     make -C boot RELEASE=1 cdparts
-    python3 -I aos68kmac/freeze.py --python <python>
+    python3 tools/pack/pack.py --amitools <amitools-0.10.0.tar.gz> [--to <archive>]
 
-`<python>` has tkinter, and pyinstaller==6.22.3 and amitools==0.10.0 installed (a venv). PyInstaller does not cross-compile. The
-executables are for the system and architecture of that Python: in aos68kmac/dist, aosmac-<target> and aos68kmac-<target> with the target
-macos-arm64, macos-x86_64, linux-x86_64 or windows-x86_64.exe. x86_64 Mac executables are frozen with an x86_64 Python (on an
-arm64 Mac one run under Rosetta). From boot/out/release freeze.py also packs the parts as aos68kmac/dist/aosmac-parts.zip;
-on a host without the m68k compiler they are read from it with `--parts aosmac-parts.zip`.
+pack.py writes one archive for every system, default boot/out/aos68kmac.zip. It needs the compiled parts and the source archive of amitools 0.10.0 from
+pypi.org. The archive holds one folder, aos68kmac:
 
-The Linux and Windows executables (x86_64) are made by GitHub Actions: .github/workflows/aosmac.yml, started
-manually (Actions ▸ Run workflow) with the tag of a pre-release whose assets hold aosmac-parts.zip, frozen on a Mac with
-the m68k compiler. Each job checks out the tag, installs Python 3.14, downloads the zip and runs aos68kmac/ci.sh, which
-installs PyInstaller and amitools, runs freeze.py on the zip, which starts each executable once (the window as one of its tools, without opening it),
-and tests aosmac with its help and with generated inputs, refused ones and ones accepted with a note. The job uploads both executables to the same release. The Linux job's steps
-run on a Mac in a linux/amd64 container of ubuntu:24.04 (the runner's system) with the runner's Python (the
-actions/python-versions tarball, installed by its setup.sh), binutils and tk:
+| Name | Contents |
+|---|---|
+| aosmac.py | the tool |
+| aos68kmac.command, aos68kmac.bat | the start files of its window |
+| README.txt | start, commands, what is written (tools/pack/README.txt) |
+| lib | the modules, the compiled parts, the AROS ROM with its licence files, the part of amitools that is used with its licence (COPYING) and origin (ORIGIN.txt) |
 
-    bash aos68kmac/ci.sh <aosmac-parts.zip> linux-x86_64
+After unpacking it needs neither a compiler nor other Python packages nor a network. aosmac.py finds amitools in lib before any other.
+
+What it writes: the destination named, and beside aosmac.py the window's settings (aos68kmac-settings). Temporary files are removed at the end, and Python
+is kept from writing `__pycache__`. The folder deleted, nothing of the tool is left. macOS itself keeps the size and the last directory of its file dialogs under the name of the Python
+that runs the tool (~/Library/Preferences/org.python.python.plist), as for every Python program.
+
+Python versions run with the packed tool on 2026-12-24, each with one hard drive image of 128 MB by `drive` and an equal one by the window's Build
+(equal but for the HFS volume's dates):
+
+| System | Python and Tk |
+|---|---|
+| macOS 27.2.1, arm64 | 3.13.18 with Tk 9.1, 3.9.25 with Tk 8.6.14; Apple's 3.9.6 with Tk 8.5.9 on the command line only |
+| Linux (Debian, containers) | 3.14.11, 3.11.2, 3.9.25, 3.8.20 and 3.7.17, with Tk 8.6 |
+| Windows programs under Wine 8.0 (linux/amd64 container) | 3.13.18 with Tk 8.6.15, the window opened by aos68kmac.bat; no run on Windows itself |
+
+3.7 is the oldest that works: under 3.6 amitools does not load. Copies of disks run on macOS only.
 
 ## Inputs
 
@@ -328,9 +336,9 @@ without libfdt-dev configure stops at "Subproject dtc is buildable: NO"):
         --disable-docs --disable-tools --disable-guest-agent --disable-werror
     make -j4 && make install
 
-These lines were run as written in a linux/amd64 container of Ubuntu 24.04, with the Linux
-executable's image booted there headless to Workbench (2026-12-17: the build 555-601 s on an arm64 Mac under
-Rosetta, the screen equal to the test aosmac's 16 s after the start). Built from these packages qemu has no window; the Mac's screen is shown over VNC
+These lines were run as written in a linux/amd64 container of Ubuntu 24.04, with an image of this
+tool booted there headless to Workbench (2026-12-17: the build 555-601 s on an arm64 Mac under
+Rosetta, Workbench on the screen 16 s after the start). Built from these packages qemu has no window; the Mac's screen is shown over VNC
 ("VNC server running on ::1:5900", a VNC viewer on localhost:5900). With libgtk-3-dev among the packages it opens a
 window (-display gtk; its build lists gtk in `-display help` and starts under Xvfb, 2026-12-17).
 

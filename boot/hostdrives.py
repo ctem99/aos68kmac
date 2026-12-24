@@ -1,6 +1,6 @@
 """hostdrives.py: the disks attached to the computer the tools run on, and the images it has mounted: what they are, which of them may be
 written to, the identifier that the user types before one is. blockcopy.py copies to and
-from them, mkdisk.py installs on them, the window ../aos68kmac/aos68kmac.py lists them. macOS only: read_machine asks diskutil(8), ioreg(8)
+from them, mkdisk.py installs on them, the window ../aos68kmac/window.py lists them. macOS only: read_machine asks diskutil(8), ioreg(8)
 and hdiutil(1), none of which changes anything; every rule is a function of the Machine it returns.
 
 Never offered to be written to (why_not): a disk inside the computer without removable media; the disks under the running system, the
@@ -121,8 +121,7 @@ def kept(m, files=()):
     folder for temporary files and the files; and what is mounted
     as a part of the system"""
     out = set()
-    program = [HERE] + [sys.executable] * getattr(sys, 'frozen', False)            # an executable runs from its folder for temporary files
-    for p in ['/', os.path.expanduser('~'), *program, tempfile.gettempdir(), *[f for f in files if f]]:
+    for p in ['/', os.path.expanduser('~'), HERE, tempfile.gettempdir(), *[f for f in files if f]]:
         out |= under_path(m, p)
     for d in m.drives.values():
         if any(at == '/' or at.startswith(('/System/', '/private/var/')) for _, at in d.volumes):
@@ -331,9 +330,3 @@ def settle(fd):
     import fcntl
     try: fcntl.ioctl(fd, 0x20006416)
     except OSError: pass
-
-
-if __name__ == '__main__':
-    try: m = read_machine()
-    except Refused as e: sys.exit(str(e))
-    for d in destinations(m): print('\n  '.join(described(d)))

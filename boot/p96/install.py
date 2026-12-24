@@ -19,10 +19,10 @@ import os, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(HERE))
-import amivol
+import amivol, hostpaths
 from hosttool import rom_tag_version as lib_version
 
-P96 = os.environ.get('P96_INSTALL', '/Volumes/osport/resources/soft/amigaos/m68k/Picasso96-2.0/Picasso96Install')
+P96 = os.environ.get('P96_INSTALL', hostpaths.P96)
 
 # InstallPicasso96 P_InstallCard (new install): the shipped icon plus these tooltypes; SettingsFile is left
 # out since no settings file is used
