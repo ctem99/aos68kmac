@@ -960,8 +960,16 @@ static volatile u8 in_render, render_due, render_late;
  * A render within its frame hides lines too, the same ones each time: Lemmings' loader waits until VHPOSR's line byte equals
  * the one at its start and two more ($79218-$79236), and when that was line 57, behind the display's first (44), it waited
  * for ever. So of the frames in which a program below level 3 does nothing to the chips but read the beam, every 17th is left undrawn
- * (beam_n: the renders since it did more; 16 at most). */
+ * (beam_n: the renders since it did more; 16 at most).
+ * One frame in 17 is too few where the program's interrupt handlers blit: the CPU does a blit here, inside the handler, while an
+ * Amiga's blitter leaves the CPU to the program's loop. Alien Breed 3D II's fades wait for lines 128-144 once a step; renders of
+ * 2.8 frames and three blits of 100 lines from every second vertical blank fell into a pattern that kept the loop off those lines for
+ * 50 frames and more a step. So after a render that ran into the next frame, a program still at its beam poll gets up to 3 frames more undrawn
+ * (beam_hold), until a tick finds it elsewhere or the ticks have found it at the poll in each sixteenth of the frame (beam_at). */
 u8 beam_rd, beam_n;
+u32 beam_pc;
+static u8 beam_hold;
+static u16 beam_see;                 /* the sixteenths of the frame, a bit each */
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
 /* pc: where a tick interrupted the Amiga's code. That code waits in STOP ($4E72 #imm, 4 bytes: exec's
@@ -1219,11 +1227,19 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 	if (nest) rnd_nest(t0, k0);                      /* a tick nested in a render (diag.h RP_NEST) */
 	return r;
 }
+/* A tick in the Amiga's code at pc, below level 3, while frames are held for its beam poll (beam_hold): gone on when it did more to the
+ * chips (beam_n) or is neither within 64 bytes of the poll nor in the ROM or the cartridge */
+static __attribute__((noinline, optimize("Os"))) void beam_at(u32 pc)
+{
+	beam_see |= (u16)(1u << (vpos_c * 16 / frame_lines & 15));
+	if (!beam_n || beam_see == 0xFFFF || ((pc >> 20) != 0xF && pc - beam_pc + 64 >= 128)) beam_hold = 0;
+}
 static int vecs_service1(int ipl, u32 pc, u32 fv)
 {
 	const u16 ir_in = intreq;            /* INTREQ as this tick found it (for the never-cleared check) */
 	ticks_c++;
 	if (blit_new && !in_render) blit_ran(ipl, pc);
+	if (beam_hold && ipl < 3 && !in_render) beam_at(pc);
 	{
 		u32 vbr;                         /* a program moved VBR: its table becomes the Amiga table (vbr.c) */
 		__asm__ volatile("movec %%vbr, %0" : "=d"(vbr));
@@ -1329,6 +1345,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
 			render_due = beam_n < 16; render_wait = 0; render_gap = 0;
 			if (!render_due) beam_n = 0;                   /* a frame whose every line a beam poll sees */
+			if (beam_hold) { beam_hold--; render_due = 0; }
 		}
 		/* Draw after graphics' VBlank server has run, not in the frame's first tick: for an
 		 * interlaced view it loads COP2LC (LOF/SHF list) only while the beam is still above the
@@ -1364,7 +1381,10 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
 			in_render = 0;
 			beam_n = (u8)(beam_n + polled);
-			if (polled && vbl_n != v0) render_due = 0;     /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
+			if (polled && vbl_n != v0) {                   /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
+				render_due = 0;
+				if (beam_pc) { beam_hold = 3; beam_see = 0; }
+			}
 			{
 				/* T2 wraps after 65536 clocks (84 ms; a full redraw can take longer): the
 				 * wraps from the ticks of 200 clocks that went by */
