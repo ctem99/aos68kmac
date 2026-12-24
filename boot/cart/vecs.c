@@ -2231,15 +2231,24 @@ static void put_name(u32 task)
 }
 
 u8 exc_old;                             /* cart.S: entered at exc_hook, not at exc_hook2 */
+/* An exception of the cartridge's own code in a handler: its frame lies on the handlers' stack (vbr.c istack). The tick, trap
+ * or redraw is never finished, and a program's handler knows nothing of it: it is reported and recorded as one that comes to
+ * exec's, and the reset follows with exec's alert (cart.S goaway). One that comes on the way there goes to the reset at once */
+u32 own_alert[2];                       /* the alert's number (0 none), the frame */
 u32 exc_report(u32 frame)
 {
 	u16 sr = *(volatile u16 *)frame, fv = *(volatile u16 *)(frame + 6);
 	u32 pc = *(volatile u32 *)(frame + 2), v = (fv & 0xfff) >> 2, h;	/* the level 7 autovector (the interrupt button, or a source without a documented level): counted, passed on */
 	if (v == 31) { irq_unexp[7]++; return m68k_handler(31); }
 	if (v == 24) irq_unexp[0]++;
-	h = v < 32 && exc_old && vbr_tab[v] == (u32)exc_hook2 ? vbr_chain[v] : m68k_handler((int)(v & 255));   /* called by a program's handler: the one before it */
-	{
-		int c = m68k_compat(frame, v);                 /* 68000 compatibility (m68k.c) */
+	if (v < 16 && frame - (u32)istack < IST_SIZE) {
+		if (own_alert[0]) goaway();
+		own_alert[0] = 0x80000000u | v; own_alert[1] = frame;
+		h = vbr_exec_tab[v];
+	} else {
+		int c;
+		h = v < 32 && exc_old && vbr_tab[v] == (u32)exc_hook2 ? vbr_chain[v] : m68k_handler((int)(v & 255));   /* called by a program's handler: the one before it */
+		c = m68k_compat(frame, v);                     /* 68000 compatibility (m68k.c) */
 		if (c >= 0) return (u32)c;
 	}
 	/* exec Supervisor() raises a privilege violation on purpose at "ori.w #$2000,sr" (007C 2000) */
@@ -2254,6 +2263,7 @@ u32 exc_report(u32 frame)
 		puts_("\n");
 	}
 	if (h == vbr_exec_tab[v & 255] || crash_loop_n) crash_exc(frame, v);   /* crash.c: the crash report */
+	if (own_alert[0]) goaway();                        /* does not return */
 	return h;                                          /* the Amiga table's, or a 68000 program's at 0 (m68k.c) */
 }
 

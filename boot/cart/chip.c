@@ -1263,8 +1263,12 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			/* DMACONR while a blit's interrupt waits (vecs.c irq_due): BBUSY once more, and the blit ends with this
 			 * read: on an Amiga BBUSY falls as BLIT comes, so a program that waits for the one has the other behind
 			 * it. SuperStardust's intro sets up its next blit after such a wait; BLIT came amid it, its handler
-			 * started a blit too, and the program's BLTSIZH then filled over the copper list and the vectors */
-			if (blit_new && (fa & 0xFFC) == 0) { CW(0x002) |= 0x4000; bz_tr = 1; }
+			 * started a blit too, and the program's BLTSIZH then filled over the copper list and the vectors.
+			 * The same for a BLIT that waits for the next tick, enabled and above the reader's level (left behind VERTB, whose
+			 * handler, a program's own, ends in an RTE that is not seen here): a 68000 takes it before it comes to the read */
+			if ((fa & 0xFFC) == 0 && (blit_new || ((intreq & intena & 0x0040) && (intena & 0x4000) && (F16(0) & 0x0700) < 0x0300))) {
+				CW(0x002) |= 0x4000; bz_tr = 1;
+			}
 			beam_live();
 			pte_put(pte_custom, PTE_CUS_WP, 0x00DFF000);
 			rd_tr = 1;
