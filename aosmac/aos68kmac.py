@@ -40,7 +40,7 @@ import tkinter as tk
 import tkinter.font
 from tkinter import filedialog, messagebox, ttk
 import aosmac as A
-import blockcopy, formats, hostdrives, hosttool, kickstarts, layout, media, mkcd as CD, mkdisk as D, volumes
+import blockcopy, formats, hostdrives, hosttool, kickstarts, kickwin, layout, media, mkcd as CD, mkdisk as D, volumes
 from hosttool import Refused
 
 NAME = 'aos68kmac'
@@ -91,6 +91,40 @@ TEXT = {
     # Copy
     'copy.isfile': 'Image of %s bytes%s', 'copy.ours': ', partitions fitted to a larger hard drive', 'copy.small': 'Not accepted: %s (%s bytes; the source has %s)', 'copy.blocks': 'Not accepted: %s (blocks of %d bytes, not 512)', 'copy.ready': 'From: %s\nTo: %s',
     'copying': 'Being copied: %s', 'copy.ended': 'Not written: %s (copy ended)',
+    # Kickstart Export and Kickstart Editor (kickwin.py)
+    'export': 'Kickstart Export', 'editor': 'Kickstart Editor', 'export.open': 'Kickstart Export...', 'editor.open': 'Kickstart Editor...', 'kick.file': 'File:',
+    'takes.sources': 'Kickstart file, volume image (DEVS:Kickstarts) or disk image, not compressed', 'nodrawer.file': 'Not found: %s (drawer of the file)', 'file.written': 'Written: %s',
+    'ask.file': '%s\n\nThe file exists. It is to be replaced.',
+    'export.form': 'Contents', 'export.asis': 'As in the file', 'export.adapted': 'As a disk image starts from it (decrypted, in byte order, with the changes of this port)', 'export.size': 'Size:',
+    'export.size.None': 'As it is', 'export.size.256': '256 KB', 'export.size.512': '512 KB', 'export.size.1024': '1024 KB', 'export.swap': 'Bytes of each word swapped, for an EPROM programmer',
+    'export.pair': 'Two files, the high and the low byte of each word (_hi, _lo)', 'export.name': 'Kickstart-%d.%d.rom', 'export.plan': 'To: %s, %s bytes.', 'export.do': 'Export', 'export.writing': 'Being written',
+    'edit.open': 'Open...', 'edit.used': 'Open Selected Kickstart', 'edit.undo': 'Undo', 'edit.redo': 'Redo', 'edit.undo.done': 'Undone: %s', 'edit.redo.done': 'Made again: %s', 'edit.close': 'Close',
+    'edit.discard': 'Discard Changes', 'ask.unsaved': 'The image has %s. What is not saved is lost.',
+    'edit.header': '$%06X: version %d.%d, start address $%06X', 'edit.right': 'checksum right', 'edit.wrong': 'checksum wrong', 'edit.nosum': 'no checksum', 'edit.unsaved': ', not saved',
+    'edit.tab.modules': 'Modules', 'edit.tab.bytes': 'Bytes', 'edit.tab.compare': 'Comparison', 'edit.tab.changes': 'Changes',
+    'edit.column.module': 'Module', 'edit.column.address': 'Address', 'edit.column.bytes': 'Bytes', 'edit.column.version': 'Version', 'edit.column.type': 'Type', 'edit.column.priority': 'Priority',
+    'edit.column.flags': 'Flags', 'edit.column.state': 'State', 'edit.column.id': 'ID string', 'edit.piece': '(no RomTag)', 'edit.free': '(free)', 'edit.state.on': 'On', 'edit.state.off': 'Off',
+    'edit.off': 'Switch Off', 'edit.on': 'Switch On', 'edit.extract': 'Extract...', 'edit.replace': 'Replace...', 'edit.move': 'Move', 'edit.remove': 'Remove', 'edit.add': 'Add...', 'edit.tobytes': 'Show Bytes',
+    'edit.target': 'Address for Move, Replace and Add:', 'edit.whole': 'Whole piece, with all modules in it', 'edit.raw': 'Raw bytes, no load file', 'edit.fields': 'RomTag',
+    'edit.name.field': 'Name:', 'edit.id.field': 'ID string:', 'edit.version.field': 'Version:', 'edit.type.field': 'Type:', 'edit.priority.field': 'Priority:', 'edit.change': 'Change',
+    'edit.version.header': 'Version of the image:', 'edit.sethead': 'Set Version', 'edit.shares': 'In one piece with: %s', 'edit.fixed': 'Not movable (the places of its addresses are not known)',
+    'edit.same': 'Not changed: the fields hold what the image has',
+    'edit.extracted': 'Written: %s (load file)', 'edit.extracted.raw': 'Written: %s (raw bytes, linked for $%06X)',
+    'edit.address': 'Address:', 'edit.show': 'Show', 'edit.previous': 'Previous', 'edit.next': 'Next', 'edit.search.for': 'Search for:', 'edit.astext': 'Text', 'edit.ashex': 'Hexadecimal', 'edit.search': 'Search',
+    'edit.found': 'Next Match', 'edit.hits': 'Found: %s (%s)', 'edit.nohit': 'Not found: %s', 'edit.outside': 'Not shown: $%06X (outside the image)', 'edit.spot': '$%06X: %s (from $%06X, %s)',
+    'edit.spot.module': 'module', 'edit.spot.piece': 'piece without a RomTag', 'edit.spot.free': 'free', 'edit.spot.footer': 'footer with size and checksum', 'edit.spot.unknown': 'of no module known',
+    'edit.bytes': 'Bytes from the address', 'edit.hex': 'Hexadecimal:', 'edit.text': 'Text:', 'edit.length': 'Not changed: the bytes (%s of text for %s)',
+    'edit.with': 'Compared with:', 'edit.compare': 'Compare With...', 'edit.column.what': 'Difference', 'edit.column.here': 'Image', 'edit.column.there': 'Compared file', 'edit.absent': 'none',
+    'edit.modules.differ': '%s different', 'edit.runs.differ': '%s of different bytes', 'edit.first': 'Listed: the first %d runs', 'edit.equal': 'No difference', 'edit.only.here': 'only in the image', 'edit.only.there': 'only in the compared file',
+    'edit.differs.id': 'ID string', 'edit.differs.version': 'version', 'edit.differs.type': 'type', 'edit.differs.priority': 'priority', 'edit.differs.flags': 'flags', 'edit.differs.on': 'state', 'edit.differs.address': 'address',
+    'edit.differs.size': 'size', 'edit.differs.contents': 'contents',
+    'edit.savelist': 'Save List...', 'edit.apply': 'Apply List...', 'edit.undone': '%s (undone)',
+    'edit.limit': 'A saved image has a checksum of its own. When it is opened again, its modules can no longer be moved or extracted as load files, as the places of their addresses are found by the checksum of the original. '
+                  'The original file and the list of changes keep both.',
+    'edit.save': 'Save As...', 'edit.name': '%s-edited.rom', 'edit.use': 'Use for Image', 'edit.list': 'Add to DEVS:Kickstarts', 'edit.first.saved': '%s...',
+    'edit.in.use': 'Kickstart of the image to be built: %s', 'edit.in.list': 'In the list of DEVS:Kickstarts: %s',
+    'count.byte.one': '%s byte', 'count.byte.many': '%s bytes', 'count.change.one': '%s change', 'count.change.many': '%s changes', 'count.place.one': '%s place', 'count.place.many': '%s places',
+    'count.module.one': '%s module', 'count.module.many': '%s modules', 'count.run.one': '%s run', 'count.run.many': '%s runs', 'count.character.one': '%s character', 'count.character.many': '%s characters',
     # states and messages
     'reading': 'Being read', 'measuring': 'Size: being calculated', 'plan': '%s\nSize: %d MB%s. Free: %d MB.%s', 'before': ' before compression', 'exists': ' The file exists.',
     'missing': 'Not given: %s', 'bad': 'Not accepted: %s', 'nodrawer': 'Not found: %s (drawer of the image)', 'notaname': 'Not accepted: %s (a file name without a drawer is taken)',
@@ -158,6 +192,10 @@ class Dialogs:
     def file(self, title, folder): return filedialog.askopenfilename(title=title, initialdir=folder)
     def files(self, title, folder): return filedialog.askopenfilenames(title=title, initialdir=folder)
     def folder(self, title, folder): return filedialog.askdirectory(title=title, initialdir=folder, mustexist=True)
+
+    def save(self, title, folder, name):
+        """a file to be written; the system's dialog asks before one that exists is replaced"""
+        return filedialog.asksaveasfilename(title=title, initialdir=folder, initialfile=name)
 
     def confirm(self, root, title, text, gadget):
         """a requester with two gadgets, the operation by its name and Cancel, which tk_messageBox does not have on the Mac"""
@@ -1139,6 +1177,8 @@ class Window:
         self.root, self.ask = root, dialogs or Dialogs()
         self.jobs, self.answers = queue.Queue(), queue.Queue()
         self.child = self.owner = self.emulator = self.plan = self.copy = None      # child: the tool that runs; owner: the window whose it is
+        self.words, self.colours, self.grouped = TEXT, dict(ok=GOOD, bad=BAD, note=NOTE, hint=HINT), grouped      # for kickwin.py
+        self.export = self.editor = None           # its windows, None while they are not open
         self.ready = False                         # the gadgets are there
         self.made, self.at, self.fault = Made(), {}, None      # at: {what the message can name: (its tab, its field)}; fault: the one that the message shown names
         self.stopping, self.planned = False, 0
@@ -1192,7 +1232,7 @@ class Window:
         try: mb = int(self.disk_mb.get())
         except ValueError: mb = A.DISK_MB
         d = dict(page=self.page.get(), tab=self.tab.get(), paths={k: s.value() for k, s in self.slots.items()}, kicks=self.kicks.paths, media=self.disks.paths, volumes=self.volumes.images, model=self.model,
-                 ids={k: v.get() for k, v in self.scsi_id.items()}, disk_mb=mb, partitions=self.sizes.saved(), copy=self.copy.saved(), to={k: v.get() for k, v in self.to.items()}, name={k: v.get() for k, v in self.name.items()})
+                 ids={k: v.get() for k, v in self.scsi_id.items()}, disk_mb=mb, partitions=self.sizes.saved(), copy=self.copy.saved(), export=self.export.saved() if self.export else self.saved.get('export') or {}, to={k: v.get() for k, v in self.to.items()}, name={k: v.get() for k, v in self.name.items()})
         p = settings_file()
         try:
             os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -1259,6 +1299,10 @@ class Window:
         self.models.current(list(A.MODELS).index(self.model))
         self.models.bind('<<ComboboxSelected>>', lambda _: self.choose_model(list(A.MODELS)[self.models.current()]))
         self.models.pack(side='left', padx=(6, 0))
+        f = ttk.Frame(top, padding=4)
+        f.grid(row=1, column=1, sticky='e', padx=4, pady=(6, 0))
+        for k, call in (('editor.open', self.open_editor), ('export.open', self.open_export)): ttk.Button(f, text=TEXT[k], command=call).pack(side='right', padx=(6, 0))
+        self.slots['kickstart'].shown.append(lambda: self.editor and self.editor.gadgets())
         self.wraps = []                            # (label, the width of what stands beside it)
         low = ttk.Frame(root, padding=(16, 8, 16, 12))
         low.grid(row=2, column=0, sticky='ew')
@@ -1286,6 +1330,15 @@ class Window:
         n.bind('<Configure>', lambda e: self.wrap(e.width))
         low.bind('<Configure>', lambda _: root.after_idle(self.least))
         self.ready = True
+
+    # ---- a Kickstart alone
+    def open_export(self):
+        if not self.export: self.export = kickwin.Export(self, self.saved['export'] if isinstance(self.saved.get('export'), dict) else {})
+        self.export.show()
+
+    def open_editor(self):
+        if not self.editor: self.editor = kickwin.Editor(self)
+        self.editor.show()
 
     # ---- the tabs
     def shown(self): return [k for k, (kinds, _) in TABS.items() if self.page.get() in kinds]
@@ -1918,6 +1971,8 @@ class Window:
         self.gadgets()
 
     def close(self):
+        if self.editor and self.editor.at_work(): return self.root.after(60, self.close)
+        if self.editor and not self.editor.let_go(TEXT['quit']): return
         if self.child:
             if self.owner is self: disk, what, gadget = self.built[3], self.built[4], TEXT['end']
             else: disk, what, gadget = self.owner.built[3], self.owner.built[1], TEXT['endcopy']

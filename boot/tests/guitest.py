@@ -20,6 +20,8 @@ sys.path[:0] = [os.path.join(os.path.dirname(BOOT), 'aosmac'), HERE]
 import aos68kmac as G
 import drivetest as DT                             # sets AOSMAC_DRIVES_ONLY to its folder
 import pins as PIN
+import romedit as R
+import romedittest as RT
 import tkinter as tk
 
 X = G.TEXT
@@ -39,6 +41,7 @@ class Answers:
     def file(self, title, folder): return self.take(title)
     def files(self, title, folder): return self.take(title)
     def folder(self, title, folder): return self.take(title)
+    def save(self, title, folder, name): return self.take(title, name)
     def confirm(self, root, title, text, gadget): return self.take(title, text, gadget)
 
 
@@ -61,7 +64,8 @@ class Hand:
         w = self.w
         self.root.update()
         self.until(lambda: all(s.state != 'reading' for s in [*w.slots.values(), w.volumes, w.kicks, w.disks]) and not w.sizes.busy and not w.drives.busy
-                   and not (w.copy.slot.state == 'reading' or w.copy.to_drives.busy or w.copy.from_drives.busy) and w.summary.cget('text') not in (X['measuring'], X['reading']), 600, 'the files read')
+                   and not (w.copy.slot.state == 'reading' or w.copy.to_drives.busy or w.copy.from_drives.busy)
+                   and not any(k and (k.busy or getattr(k, 'timer', None)) for k in (w.export, w.editor)) and w.summary.cget('text') not in (X['measuring'], X['reading']), 600, 'the files read')
 
     def tab(self, k):
         self.w.select(k)
@@ -545,6 +549,193 @@ def kick_list(h):
     return {i.name: PIN.sha256(i.path) for i in w.kicks.items if i.name}
 
 
+def whole(h, top, what):
+    """every element of a window that is seen has the room it asks for and lies in its parent, as the window comes and at its smallest"""
+    r = h.root
+    for size in ('', '%dx%d' % (top.winfo_reqwidth(), top.winfo_reqheight())):
+        top.geometry(size)
+        for _ in range(3): r.update()
+        todo = [top]
+        while todo:
+            x = todo.pop()
+            todo += x.winfo_children()
+            if x is top or not x.winfo_ismapped(): continue
+            p = x.master
+            over = max(x.winfo_rootx() + x.winfo_width() - p.winfo_rootx() - p.winfo_width(), x.winfo_rooty() + x.winfo_height() - p.winfo_rooty() - p.winfo_height())
+            short = x.winfo_class() in ('TLabel', 'TButton', 'TCheckbutton', 'TRadiobutton') and (x.winfo_reqwidth() > x.winfo_width() or x.winfo_reqheight() > x.winfo_height())
+            check(over <= 0 and not short, 'Not whole in the window: %s (%s, %d x %d, asked %d x %d) of %s' % (x, x.cget('text') if short else '', x.winfo_width(), x.winfo_height(), x.winfo_reqwidth(), x.winfo_reqheight(), what))
+
+
+def kick_export(h, folder):
+    """the window Kickstart Export: what it writes is what romedit.py gives; nothing is written over a file without the answer"""
+    w, src = h.w, JOB['kickstart']
+    h.gadget(w.root, X['export.open']).invoke()
+    h.settle()
+    e = w.export
+    check(e.top.title() + '...' == X['export.open'] and e.path.get() == w.slots['kickstart'].value(), 'Not shown: the selected Kickstart in the export (%s)' % e.path.get())
+    e.path.set(src)
+    e.drawer.set('')
+    h.settle()
+    check(str(e.gadget.cget('state')) == 'disabled' and e.summary.cget('text') == X['missing'] % X['drawer'].rstrip(':'), 'Not said: that the drawer is missing (%s)' % e.summary.cget('text'))
+    h.ask.next = folder
+    e.choose_drawer()
+    h.settle()
+    source = R.sources(src)[0]
+    for swap, pair, size, adapted in ((False, False, None, False), (True, True, 1024, False), (False, False, None, True)):
+        e.swap.set(swap); e.pair.set(pair); e.size.set(X['export.size.%s' % size]); e.adapted.set(adapted)
+        e.changed()
+        h.settle()
+        want = R.export(source, adapted=adapted, size=size, swap=swap, pair=pair)
+        e.name.set('export%d.rom' % swap)
+        h.settle()
+        there, n, h.ask.next = any(os.path.exists(q) for q in e.paths), len(h.ask.asked), True
+        check(len(e.paths) == len(want), 'Not shown: the files of the export (%s)' % e.summary.cget('text'))
+        paths = list(e.paths)
+        e.gadget.invoke()
+        h.settle()
+        check([open(q, 'rb').read() for q in paths] == [d for _, d in want], 'Not exported: %s (%s)' % (paths, e.result.cget('text')))
+        check((len(h.ask.asked) > n) == there, 'Not asked, or asked without need: before a file is replaced')
+    h.ask.next, was = False, open(paths[0], 'rb').read()
+    e.adapted.set(False); e.changed()
+    h.settle()
+    e.gadget.invoke()
+    h.settle()
+    check(open(paths[0], 'rb').read() == was, 'Not kept: the file, with Cancel')
+    e.path.set(__file__)
+    h.settle()
+    check(str(e.gadget.cget('state')) == 'disabled' and e.source_text.cget('text').startswith('Not '), 'Not refused: a file with no Kickstart (%s)' % e.source_text.cget('text'))
+    e.path.set(src)
+    h.settle()
+    whole(h, e.top, 'the export')
+    e.close()
+    check(w.export is None, 'Not closed: the export')
+
+
+def kick_editor(h, folder):
+    """the window Kickstart Editor: every change by its gadget, against the same made with romedit.py; undo, redo, the list of changes, the comparison, the bytes, the question before changes are lost"""
+    w, src, at = h.w, JOB['kickstart'], lambda n: os.path.join(folder, n)
+    h.gadget(w.root, X['editor.open']).invoke()
+    h.settle()
+    e, k = w.editor, R.opened(src)
+    said = lambda: e.result.cget('text')
+
+    def use(name, answer=None, refused=False):
+        """a gadget of the editor with the answer of its dialog"""
+        h.ask.next = answer
+        check(str(e.g[name].cget('state')) == 'normal', 'Not offered: %s' % X.get(name, name))
+        e.g[name].invoke()
+        h.settle()
+        check(said().startswith('Not ') == refused, 'Refused, or not refused: %s (%s)' % (name, said()))
+
+    def pick(ref):
+        e.tree.selection_set('m%X' % k.module(ref).address)
+        h.root.update()
+
+    def same(what):
+        check(e.k.image() == k.image() and e.v.modules == k.modules and len(e.v.changes) == len(k.changes), 'Not the same as by romedit.py: %s (%s)' % (what, said()))
+    use('edit.open', src)
+    same('opened')
+    check(len(e.tree.get_children()) == len(k.modules) + len(k.loose) + len(k.free) and str(e.g['edit.undo'].cget('state')) == 'disabled', 'Not shown: the modules')
+    # a module that is alone in its piece and can be moved, and another one
+    alone = sorted((m for m in k.modules if m.movable and not m.header and m.names == [m.name] and m.on), key=lambda m: m.size)
+    one, two, three, four = (m.name for m in [*alone[:3], alone[-1]])
+    pick(one)
+    use('edit.off'); k.switch(one, False); same('switched off')
+    check(e.g['edit.off'].cget('text') == X['edit.on'] and e.tree.set('m%X' % k.module(one).address, 'state') == X['edit.state.off'], 'Not shown: that the module is off')
+    use('edit.off'); k.switch(one, True); same('switched on')
+    e.field['priority'].set('-9'); e.bits['AFTERDOS'].set(True)
+    use('edit.change')
+    k.change(one, 'priority', -9); k.change(one, 'flags', k.module(one).flags | 4); same('changed')
+    e.field['priority'].set('700'); e.field['type'].set('library')
+    use('edit.change', refused=True); same('a change refused')
+    pick(two)
+    use('edit.extract', at('two.module'))
+    x = k.extract(two)
+    check(open(at('two.module'), 'rb').read() == x.data and h.ask.asked[-1][1] == x.file_name, 'Not extracted: %s (%s)' % (two, said()))
+    use('edit.remove'); k.remove(two); same('removed')
+    use('edit.add', at('two.module')); k.add(x.data, 'two.module'); same('added')
+    check(e.chosen() == k.module(two), 'Not selected: the module added')
+    pick(four)
+    use('edit.remove'); k.remove(four); same('another removed')
+    room = max(k.free, key=lambda r: r[1])
+    to = (room[0] + room[1] - k.module(two).size) & ~15
+    pick(two)
+    e.address.set('$%X' % to)
+    use('edit.move'); k.move(two, to); same('moved')
+    e.address.set('')
+    with open(at('new.module'), 'wb') as f: f.write(RT.tiny('pasture.library'))
+    pick(three)
+    use('edit.replace', at('new.module')); k.replace(three, open(at('new.module'), 'rb').read(), 'new.module'); same('replaced')
+    e.header.set('47.11')
+    use('edit.sethead'); k.set_header(47, 11, int(e.head.get()[1:], 16)); same('the version of the image')
+    # the bytes: by the address, by the text, by a click; the search
+    spot = k.module(one).address
+    line = spot & ~15
+    pick(one)
+    e.to_bytes()
+    h.settle()
+    check(e.tabs.select() == str(e.pages['bytes']) and e.go.get() == '%06X' % spot and e.dump.get('1.0', '1.end') == '%06X  %s  %s' % (line, G.kickwin.hexed(k.bytes(line, 16)), G.kickwin.text_of(k.bytes(line, 16)))
+          and e.hex.get() == G.kickwin.hexed(k.bytes(spot, line + 16 - spot)), 'Not shown: the bytes')
+    free = max(k.free, key=lambda r: r[1])[0] + 15 & ~15
+    e.go.set('%X' % free); use('edit.show')
+    e.chars.set('Meadow' + e.chars.get()[6:])
+    check(e.hex.get().startswith('4D 65 61 64 6F 77'), 'Not followed: the bytes by the text (%s)' % e.hex.get())
+    use('edit.put'); k.edit(free, b'Meadow'); same('the bytes changed')
+    e.hex.set('00 01'); e.chars.set('abc')
+    use('edit.put', refused=True); same('a change of bytes refused')
+    e.what.set('MEADOW'); use('edit.search')
+    check(e.hits == k.search('MEADOW') and free in e.hits and e.at == e.hits[0], 'Not found: the text')
+    e.kind.set(X['edit.ashex']); e.what.set('4A FC'); use('edit.search')
+    check(e.hits == k.search(b'\x4a\xfc'), 'Not found: the bytes')
+    first = e.at
+    use('edit.found')
+    check(e.at == e.hits[1] > first, 'Not shown: the next match')
+    e.roll('moveto', '1.0'); h.settle()
+    check(e.start + 320 == sum(e.v.parts[-1]) and e.at == e.hits[1], 'Not at the end: the bar')
+    # undo and redo
+    use('edit.undo'); k.undo(); same('undone')
+    check(len(e.log.get_children()) == len(e.v.changes) + 1, 'Not shown: the change undone')
+    use('edit.redo'); k.redo(); same('redone')
+    # the comparison with the original
+    use('edit.compare', src)
+    o = R.opened(src)
+    check(len(e.rows.get_children('mods')) == len(k.compare(o)) and len(e.rows.get_children('runs')) == min(len(k.difference(o)), G.kickwin.RUNS), 'Not compared')
+    for t, page in e.pages.items():
+        e.tabs.select(page)
+        whole(h, e.top, 'the editor, ' + t)
+    # the list of changes; the question before they are lost; the list applied
+    use('edit.savelist', at('edited.changes'))
+    check(open(at('edited.changes'), 'rb').read() == k.change_list(), 'Not saved: the list of changes')
+    n = len(h.ask.asked)
+    h.ask.next = False
+    e.close(); h.settle()
+    w.close()
+    check(w.editor is e and len(h.ask.asked) == n + 2 and all(a[2] == X['edit.discard'] for a in h.ask.asked[-2:]), 'Not asked: before changes are lost')
+    e.open(); h.settle()
+    check(len(h.ask.asked) == n + 3, 'Not asked: before another file is opened')
+    while e.v.changes: use('edit.undo')
+    use('edit.apply', at('edited.changes')); same('the list applied')
+    # saved, for the image and for DEVS:Kickstarts
+    was, kicks = w.slots['kickstart'].value(), list(w.kicks.paths)
+    use('edit.use', src, refused=True)
+    use('edit.use', at('edited.rom'))
+    check(open(at('edited.rom'), 'rb').read() == k.file() and w.slots['kickstart'].value() == at('edited.rom') and not e.v.unsaved, 'Not saved, or not taken for the image (%s)' % said())
+    check(all(t in said() for t in k.warnings()) and w.slots['kickstart'].state in ('ok', 'bad'), 'Not said: what the image lacks')
+    use('edit.list')
+    check(w.kicks.paths == kicks + [at('edited.rom')], 'Not in the list: the edited image')
+    w.kick_remove([at('edited.rom')])
+    h.settle()
+    use('edit.used')
+    check(e.source.path == at('edited.rom') and e.v.modules == [m._replace(movable=False) for m in e.v.modules], 'Not opened: the image saved')
+    w.slots['kickstart'].var.set(was)
+    h.settle()
+    r = e.top
+    r.update()
+    check(r.winfo_reqheight() <= r.winfo_screenheight() - 100 and r.winfo_reqwidth() <= r.winfo_screenwidth(), 'Not on the screen: the editor, %d x %d' % (r.winfo_reqwidth(), r.winfo_reqheight()))
+    e.close()
+    check(w.editor is None, 'Not closed: the editor')
+
+
 def ended(h, kind, folder, line):
     """a build ended by Stop after the output line that begins with line: the folder is as it was, no process and no file of it left"""
     w = h.w
@@ -752,6 +943,11 @@ def main():
     ended(h, 'drive', folder['drive'], 'Installed: ')
     h.page('cd')
     ended(h, 'cd', folder['cd'], JOB['images'][0][1] + ': copied')
+    # a Kickstart alone: the export and the editor
+    own = os.path.join(D, 'kickstart')
+    os.mkdir(own)
+    kick_export(h, own)
+    kick_editor(h, own)
     # the formats
     h.page('drive')
     res['formats'] = {}
