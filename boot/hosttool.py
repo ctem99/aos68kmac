@@ -1,7 +1,7 @@
 """hosttool.py: what the host's two image tools share: mkcd.py (the install CD) and ../aosmac/aosmac.py (the disk image). Their
 window, ../aosmac/aos68kmac.py, calls the same functions, so a file is taken, refused and named by one piece of code.
 Standard library only; a volume image is opened through amivol.py (amitools) where a function needs one."""
-import os, re, shutil, signal, struct, subprocess, sys
+import argparse, errno, os, re, shutil, signal, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.join(os.path.dirname(HERE), 'aosmac'))          # lzh.py, the LhA reader
@@ -124,6 +124,31 @@ def not_an_input(path, inputs):
             raise Refused('Not written: %s (it is one of the files the image is made from)' % path)
 
 
+def free(path, replace=False):
+    """refuses a file to be written that exists, unless it is to be replaced"""
+    if not replace and os.path.lexists(path): raise Refused('Not written: %s (the file exists; --replace replaces it)' % path)
+
+
+def give_names(files):
+    """[(finished file, the name it gets)], on one volume: all get their names, or after an OSError none, and what had the names is there again. SIGTERM
+    does not come between them. What is replaced goes with the drawer of the finished files"""
+    was, undo = signal.signal(signal.SIGTERM, signal.SIG_IGN), []
+    try:
+        for i, (new, path) in enumerate(files):
+            if os.path.isdir(path): raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), path)
+            if i + 1 < len(files) and os.path.lexists(path):         # the last one is replaced in one step
+                os.replace(path, new + '.replaced')
+                undo.append((new + '.replaced', path))
+                os.replace(new, path)
+            else:
+                os.replace(new, path)
+                undo.append((None, path))
+    except OSError:
+        for old, path in reversed(undo): os.replace(old, path) if old else os.remove(path)
+        raise
+    finally: signal.signal(signal.SIGTERM, was)
+
+
 def in_drawer(to, name):
     """the file that --to names: a drawer gets name"""
     if os.path.isdir(to): return os.path.abspath(os.path.join(to, name))
@@ -148,8 +173,13 @@ def make_parts(target, build):
 
 # ---- the volume images of a command line
 def images_option(ap):
-    """--hdf HDF [NAME], any number of times"""
-    ap.add_argument('--hdf', nargs='+', action='append', default=[], metavar=('HDF', 'NAME'), help="a volume image (FFS or OFS) with a system, and what it is called (default: the volume's own name); any number of times")
+    """--hdf HDF [NAME], any number of times; --name=NAME: the name of the one before it, for a name that begins with "-" """
+    class Name(argparse.Action):
+        def __call__(self, parser, space, value, option=None):
+            if not space.hdf or len(space.hdf[-1]) > 1: parser.error('--name %s: no --hdf without a name before it' % value)
+            space.hdf[-1].append(value)
+    ap.add_argument('--hdf', nargs='+', action='append', default=[], metavar=('HDF', 'NAME'), help="a volume image (FFS or OFS), and what it is called (default: the volume's own name); any number of times")
+    ap.add_argument('--name', action=Name, help='the name of the --hdf before it, as --name=NAME when it begins with "-"')
 
 
 def images_given(ap, a):

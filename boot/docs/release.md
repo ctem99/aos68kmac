@@ -33,7 +33,7 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
 
     python3 -I aosmac/aosmac.py build --kickstart <rom> --hdf <volume.hdf> [--p96 <archive or drawer>]
                                       [--size <MB>] [--workbench <MB>] [--work <MB>] [--kickstarts <file>...]
-                                      [--mac-rom <rom>] [--to <image or drawer>] [--mac q800]
+                                      [--mac-rom <rom>] [--to <image or drawer>] [--replace] [--mac q800]
 
 - --kickstart: a Kickstart image, taken or refused by what is in it (kickstarts.py base; ../aosmac/README.md "Inputs"); without it the
   AROS ROM of rom/aros (aros-rom.bin and aros-ext.bin, their LICENSE and NOTICE.md beside them).

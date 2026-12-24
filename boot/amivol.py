@@ -8,7 +8,7 @@ amitools needs Python 3.11 or later (its Requires-Python); macOS's /usr/bin/pyth
 A script started by an interpreter without amitools starts itself again, with the same arguments, under the
 python of this host's amitools venv (/Volumes/osport/common/docs/Notes.md "Host": venv/ on x86_64,
 venv-arm64/ on arm64); without that venv it stops and says what is missing."""
-import os, platform, sys
+import os, platform, struct, sys
 
 VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
 try:
@@ -32,6 +32,9 @@ class VolError(Exception):
     pass
 
 
+DAMAGED = (IndexError, ValueError, struct.error)          # what amitools raises besides FSError where a block's fields hold no valid values
+
+
 # Dates: amitools gives each file, drawer and the root block it writes the time of the run (MetaInfo and RootMetaInfo
 # set_current_as_*_time: time.localtime). A Volume opened with fixed_dates gives them its own last-change date instead
 # (the root block's disk-altered date as opened, AmigaDOS days, minutes and ticks as stored), so the same volume and
@@ -53,24 +56,41 @@ RootMetaInfo.set_current_as_mod_time = _fixed(RootMetaInfo.set_current_as_mod_ti
 
 
 def _err(e):
-    return '%s' % e if isinstance(e, FSError) else '%s: %s' % (type(e).__name__, e)
+    """the reason in words: amitools' own, the system's, or that the blocks are damaged"""
+    return 'damaged' if isinstance(e, DAMAGED) else getattr(e, 'strerror', None) or str(e)
+
+
+class Slice:
+    """a run of bytes of a file, read as a file of its own"""
+
+    def __init__(self, path, start, size): self.f, self.start, self.size, self.at = open(path, 'rb'), start, size, 0
+    def seek(self, to, whence=0): self.at = to + (0, self.at, self.size)[whence]; return self.at
+    def tell(self): return self.at
+    def close(self): self.f.close()
+
+    def read(self, n=-1):
+        self.f.seek(self.start + self.at)
+        d = self.f.read(max(0, self.size - self.at if n < 0 else min(n, self.size - self.at)))
+        self.at += len(d)
+        return d
 
 
 class Volume:
     """the volume of an image file, open for writing (read_only: for reading) until close(); every write goes to the file at once
     (ADFSNode.flush), the bitmap at close(). fixed_dates: every date written is the volume's last-change date
-    (see _stamp above), until close(); one such volume open at a time."""
+    (see _stamp above), until close(); one such volume open at a time. at: (start, size) in bytes of the
+    partition it lies in, in the image of a disk; such a volume is read only."""
 
-    def __init__(self, image, fixed_dates=False, read_only=False):
+    def __init__(self, image, fixed_dates=False, read_only=False, at=None):
         global _stamp
         self.vol = self.blkdev = None
         if not os.path.isfile(image): raise VolError('Not found: %s' % image)
         try:
-            self.blkdev = BlkDevFactory().open(image, read_only=read_only)
+            self.blkdev = BlkDevFactory().open(image, read_only=True, options={'type': 'hdf'}, fobj=Slice(image, *at)) if at else BlkDevFactory().open(image, read_only=read_only)
             self.vol = open_volume(self.blkdev)
-        except (FSError, IOError) as e:
+        except (FSError, IOError) + DAMAGED as e:
             if self.blkdev: self.blkdev.close()
-            raise VolError('Not an AmigaOS volume image: %s (%s)' % (image, _err(e)))
+            raise VolError('Not accepted: %s (no AmigaOS volume: %s)' % (image, _err(e)))
         self.image = image
         self.fixed = fixed_dates
         if fixed_dates:
@@ -240,7 +260,7 @@ def repack(src, dst, name=None, mb=None, fixed_dates=False, ffs=False):
         if name is not None: r.out_volume.relabel(FSString(name))
         r.out_volume.close(); r.out_blkdev.close()
         r.in_volume.close(); r.in_blkdev.close()
-    except (FSError, IOError) as e:
+    except (FSError, IOError) + DAMAGED as e:
         raise VolError('Not copied: %s (%s)' % (src, _err(e)))
     finally:
         if hold: hold.close()

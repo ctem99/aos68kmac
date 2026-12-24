@@ -3,9 +3,13 @@ r"""aosmac: a bootable disk image of AmigaOS for a 68040 Macintosh, built from t
 
 usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
                     [--kickstarts FILE...] [--media IMAGE... [--replace-media]]
-                    [--mac-rom ROM [--qemu PROGRAM] [--script]] [--to IMAGE] [--format ENDING] [--scsi-id ID] [--mac q800]
-                    [--parts DIR] [--make-parts]
-       aosmac qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--floppy ADF] [--qemu PROGRAM] [--script] [--start]
+                    [--mac-rom ROM [--qemu PROGRAM] [--script]] [--to IMAGE] [--replace] [--format ENDING] [--scsi-id ID]
+                    [--mac q800] [--parts DIR] [--make-parts]
+       aosmac qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--floppy ADF] [--qemu PROGRAM]
+                   [--script [--replace]] [--start]
+       aosmac list FILE [--name NAME] [--free] [--dump ADDRESS [BYTES]] [--search TEXT] [--search-bytes HEX] [--compare FILE]
+       aosmac export FILE --to FILE [--name NAME] [--adapted] [--size 256|512|1024] [--swap] [--pair] [--replace]
+       aosmac edit FILE [--name NAME] CHANGE... [--extract MODULE FILE] [--save-changes FILE] [--to FILE] [--replace]
 
   --kickstart  a Kickstart image (../aosmac/README.md "Inputs"; kickstarts.py base): taken or refused by what is in it. Without
                it the image boots the AROS ROM (AROS_DIR: aros-rom.bin at $F80000, aros-ext.bin at $E00000; its
@@ -35,6 +39,7 @@ usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--s
   --to         the image file, or a drawer for HD00_512.hda (the default name: BlueSCSI's HDxy_512.hda, SCSI ID x,
                LUN y, 512-byte sectors; bluescsi.com/docs/Usage); default HD00_512.hda in the current drawer. A name that ends
                in .gz, .zip or .xz gives a compressed image (formats.py).
+  --replace    replaces the image file, and the script of --script, when it exists; without it neither is changed.
   --format     the ending of the name in a drawer: .hda, .img (the same bytes), .img.gz, .img.zip, .img.xz.
   --scsi-id    the SCSI ID in the name in a drawer, 0 to 6; the port starts from ID 0.
   --mac        the Mac model (MODELS): q800, the Quadra 800 (also the Centris 650 and Quadra 650 ROM family; the port
@@ -45,6 +50,27 @@ usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--s
 
 aosmac qemu prints the command for an image, or for an install CD (../boot/mkcd.py) with a hard disk image to install on: --disk,
 made empty with --disk-mb when it is not there (default: the CD's name with "-disk.hda"); --floppy: a floppy image for DF0:. --start runs it.
+
+aosmac list, export and edit work on a Kickstart alone, without building an image (../boot/romedit.py). FILE: a ROM file (its rom.key beside it), a
+disk image or install CD that these tools made, a volume image, or a disk image with volumes that have Kickstarts in Devs/Kickstarts; --name says which one
+when there are several. A file that is read is never written, one that exists is replaced with --replace only.
+  list         the Kickstarts in FILE; for one alone, or with --name, its header, checksum and modules. --free: the free room too; --dump: bytes in
+               hexadecimal and text (default 256); --search, --search-bytes: the addresses of a text or of bytes; --compare: what differs in another file.
+  export       the Kickstart as a file: as it is in FILE, decrypted, or with --adapted as an image starts from it. --size: in KB; --swap: the bytes of
+               each word swapped; --pair: two files for two chips, NAME_hi with the first word of each long and NAME_lo with the second.
+  edit         the changes in the order given, all of them or none, and the image in the form FILE has it written to --to. MODULE is a name or the address
+               of a RomTag (0xF80000). A change:
+                 --off MODULE, --on MODULE             switches a module off or on
+                 --set MODULE FIELD VALUE              its version, type, priority, flags (numbers or names, COLDSTART+AUTOINIT), name or id
+                 --header VERSION.REVISION [ADDRESS]   the version in the ROM header
+                 --put ADDRESS HEX                     bytes
+                 --remove MODULE; --move MODULE [ADDRESS]; --add FILE [ADDRESS]; --exchange MODULE FILE [ADDRESS]
+                 --changes LIST                        the changes of a file from --save-changes
+               --whole: modules that lie in the same room go with the one named; --raw: files are taken and extracted as raw bytes, not as load files.
+               --extract: a module as a file, as it is after the changes; --save-changes: the changes as a file, for --changes.
+               An edited image has another checksum. The limits of its own modules are known by the checksum of the original only, so from the written file
+               they are no longer moved or extracted as load files: the original and the list of changes are what further work starts from.
+
 The window aos68kmac.py calls the functions of this file; what it asks before a build: kickstart, workbench, picasso96,
 mac_rom, qemu_version, partitions, first_mb, needs, target; after it: use, qemu_files.
 
@@ -60,7 +86,7 @@ and the volume as the AOS31_FFS partition; with a size given the partitions of l
 Everything runs in this process (Python and amitools 0.10): no cross compiler, hfsutils, xdftool, icontool, lha or
 other host program. Exit status 0: image written; 1: a file missing or not accepted (one line);
 2: a usage error."""
-import argparse, importlib.util, os, shlex, shutil, struct, subprocess, sys, tempfile
+import argparse, importlib.util, os, re, shlex, shutil, struct, subprocess, sys, tempfile
 
 if getattr(sys, 'frozen', False):
     # the executable of aosmac/freeze.py: the tree's files it needs, the parts in boot/out/release among them, unpacked
@@ -73,7 +99,7 @@ BOOT = os.path.join(ROOT, 'boot')
 sys.path.insert(0, HERE)
 sys.path.insert(1, BOOT)
 import amivol               # amitools: started again under the amitools venv when this Python has none (amivol.py)
-import formats, hosttool, kickstarts, layout, media, volumes
+import formats, hosttool, kickstarts, layout, media, romedit, volumes
 from hosttool import Refused, read
 
 PARTS = os.path.join(BOOT, 'out', 'release')
@@ -206,7 +232,7 @@ def disk_name(cd):
 
 def write_script(path, args):
     """the command of qemu_args as a script"""
-    with open(path, 'w', encoding='utf-8') as f: f.write(script_text(args))
+    with open(path, 'w', encoding='utf-8', newline='') as f: f.write(script_text(args))      # script_text has the line ends
     os.chmod(path, 0o755)
 
 
@@ -214,10 +240,17 @@ def script_text(args):
     return ('rem aos68kmac in qemu\r\n%s\r\n' if os.name == 'nt' else '#!/bin/sh\n# aos68kmac in qemu\nexec %s\n') % qemu_command(args)
 
 
-def qemu_files(rom, image=None, cd=None, disk_mb=DISK_MB, qemu=None, script=True, model='q800', floppy=None):
+def same_script(path, args):
+    """whether the file at path is the script of args"""
+    try:
+        with open(path, encoding='utf-8', errors='replace', newline='') as f: return f.read() == script_text(args)
+    except OSError: return False
+
+
+def qemu_files(rom, image=None, cd=None, disk_mb=DISK_MB, qemu=None, script=True, model='q800', floppy=None, replace=True):
     """what a start in qemu needs, beside the image: (command as a list, script or None, notes). With cd, image is the disk to install on, by
     default disk_name's: one that is there stays as it is, else it is made empty with disk_mb MB. floppy: a floppy image for DF0:. The script lies
-    beside the image given, else beside the CD"""
+    beside the image given, else beside the CD; replace: one that is there with another content is replaced"""
     mac_rom(rom, model)
     notes, given = [], image
     for p in (cd, floppy, None if cd else image):
@@ -229,16 +262,15 @@ def qemu_files(rom, image=None, cd=None, disk_mb=DISK_MB, qemu=None, script=True
         s.f.close()
         if s.size != media.SECTOR: raise Refused('Not started: %s (raw sectors of %d bytes; build --media writes it out in sectors of %d)' % (cd, s.size, media.SECTOR))
         image = image or disk_name(cd)
+    args, s = qemu_args(model, rom, image, cd, qemu or find_qemu() or QEMU, floppy), script_name(given or cd) if script else None
+    if s and not same_script(s, args): hosttool.free(s, replace)
+    if cd:
         if os.path.exists(image): notes.append('Hard drive: %s, unchanged' % image)
         else:
             if not 64 <= disk_mb <= 65536: raise Refused('Not made: %s (%d MB; 64 to 65536 are taken)' % (image, disk_mb))
             with open(image, 'wb') as f: f.truncate(disk_mb << 20)
             notes.append('Hard drive: %s, empty, %d MB' % (image, disk_mb))
-    args = qemu_args(model, rom, image, cd, qemu or find_qemu() or QEMU, floppy)
-    s = None
-    if script:
-        s = script_name(given or cd)
-        write_script(s, args)
+    if s: write_script(s, args)
     return args, s, notes
 
 
@@ -354,10 +386,13 @@ def use(out):
 
 def build(a):
     out = target(a.to, a.scsi_id, a.format)
-    hosttool.not_an_input(out, [a.kickstart, a.hdf, a.p96, a.mac_rom] + a.kickstarts + a.media)
     given = media.Media(a.media)
+    inputs = [a.kickstart, a.hdf, a.p96, a.mac_rom, *a.kickstarts, *given.files]
+    hosttool.not_an_input(out, inputs)
+    hosttool.free(out, a.replace)
+    if a.mac_rom and a.script and not formats.packed(out): hosttool.free(script_name(out), a.replace)
     if given and formats.packed(out): raise Refused('Not accepted: --media with %s (the hard drive that images start with is not compressed)' % out)
-    media.free(given, out, a.replace_media)
+    media.free(given, out, a.replace_media, inputs)
     for o, v in (('--p96', a.p96), ('--kickstarts', a.kickstarts), ('--workbench', a.workbench and not given)):
         if v and not a.hdf: raise Refused('Not accepted: %s (without --hdf the hard drive has no Workbench partition)' % o)
     ks, ks_what = kickstart(a.kickstart)
@@ -380,7 +415,7 @@ def build(a):
         if a.hdf: pt, drive = sizes(partitions(a.hdf, kicks, p96, pd), first, a.size, a.workbench, a.work)
         else: pt, drive = empty_drive(first, a.size, a.work, a.workbench, given)
         pt, drive = with_floppies(pt, drive, first, given)
-        hosttool.room(out, needs(pt, first))
+        hosttool.room(out, needs(pt, first) + given.beside)
     if found:
         print('Volume: %s: %s' % (a.hdf, found), flush=True)
         for l in found.notes(kickstarts.version(ks)): print(l, flush=True)
@@ -448,8 +483,7 @@ def build(a):
             print('Image: compressed (%s)' % formats.packed(out), flush=True)
             formats.pack(tmp, os.path.join(beside, 'packed'), out)
             tmp = os.path.join(beside, 'packed')
-        placed = media.place(given, out, os.path.join(pd, 'macfs'), a.replace_media)
-        os.replace(tmp, out)
+        placed = media.place(given, tmp, out, os.path.join(pd, 'macfs'), a.replace_media, inputs)
     except amivol.VolError as e:
         raise Refused(str(e))
     except OSError as e:
@@ -476,7 +510,7 @@ def show_qemu(args, script, notes):
 
 
 def start(a):
-    args, script, notes = qemu_files(a.mac_rom, a.disk if a.cd else a.image, a.cd, a.disk_mb, a.qemu, a.script, a.mac, a.floppy)
+    args, script, notes = qemu_files(a.mac_rom, a.disk if a.cd else a.image, a.cd, a.disk_mb, a.qemu, a.script, a.mac, a.floppy, a.replace)
     show_qemu(args, script, notes)
     if not a.start: return 0
     sys.stdout.flush()
@@ -484,12 +518,144 @@ def start(a):
     except OSError as e: raise Refused('Not started: %s (%s)' % (args[0], e.strerror))
 
 
+# ---- a Kickstart alone
+def source_of(path, name=None):
+    """the Kickstart in the file, by its name when there are several"""
+    all_ = romedit.sources(path)
+    l = [s for s in all_ if name is None or s.name.lower() == name.lower()]
+    if not l: raise Refused('Not found: %s in %s (it has %s)' % (name, path, ', '.join(dict.fromkeys(s.name for s in all_))))
+    if len(l) > 1: raise Refused('Not chosen: a Kickstart in %s (it has %d%s; --name says which one)' % (path, len(l), ' of this name' if name else ''))
+    return l[0]
+
+
+def module_line(m):
+    """a module as a line of the list"""
+    if m.name is None: return '$%06X %7d  %-7s %-9s %4s  %-6s %-5s %s' % (m.address, m.size, '', '', '', '', '', m.note)
+    return '$%06X %7d  %-7d %-9s %4d  %-6s %-5s %s' % (m.address, m.size, m.version, m.type_name, m.priority, '$%02X' % m.flags, 'on' if m.on else 'off', romedit._shown(m.name)) + (' (%s)' % m.note if m.note else '')
+
+
+def list_kickstart(a):
+    found = romedit.sources(a.file)
+    asked = a.free or a.dump or a.search is not None or a.search_bytes or a.compare
+    if len(found) > 1 and not a.name and not asked:
+        for s in found: print('%-32s %s' % (s.name, s.what))
+        return 0
+    s = source_of(a.file, a.name)
+    k = romedit.opened_source(s)
+    print('Kickstart: %s (%s)' % (s.name, s.what))
+    for at, version, revision, start in k.headers: print('Header:    $%06X, version %d.%d, start address $%06X' % (at, version, revision, start))
+    for at, sum_, right in k.checksums: print('Checksum:  %s' % ('$%06X, %s%s' % (at, '$%08X' % sum_, '' if right else ', wrong') if sum_ is not None else '$%06X, none' % at))
+    for w in k.warnings(): print('Note: ' + w)
+    if not asked or a.free:
+        print('%-7s %7s  %-7s %-9s %4s  %-6s %-5s %s' % ('Address', 'Bytes', 'Version', 'Type', 'Pri', 'Flags', 'State', 'Module'))
+        for m in sorted(k.modules + k.loose, key=lambda m: m.address): print(module_line(m))
+    if a.free:
+        for at, n in k.free: print('Free: $%06X %7d' % (at, n))
+    if a.dump:
+        if len(a.dump) > 2: raise Refused('Not accepted: --dump %s (an address and a number of bytes are taken)' % ' '.join(a.dump))
+        try: n = int(a.dump[1], 0) if len(a.dump) > 1 else 256
+        except ValueError: n = 0
+        if n < 1: raise Refused('Not accepted: %s (a number of bytes is taken)' % a.dump[1])
+        print('\n'.join(k.dump(romedit.address_of(a.dump[0]), n)))
+    for what in [a.search] * (a.search is not None) + [romedit.hexbytes(x) for x in (a.search_bytes,) if x]:
+        at = k.search(what)
+        print('Found: %d%s' % (len(at), ''.join(' $%06X' % x for x in at)))
+    if a.compare:
+        o = romedit.opened_source(source_of(a.compare, a.compare_name))
+        rows, runs = k.compare(o), k.difference(o)
+        print('Compared: %s (%d modules differ, %d runs of bytes)' % (a.compare, len(rows), len(runs)))
+        for name, x, y, what in rows: print('  %s: %s' % (romedit._shown(name), ', '.join(what) if x and y else 'only in %s' % (a.file if x else a.compare)))
+    return 0
+
+
+def written(files, sources, replace):
+    """[(path, bytes)] written, none of them when one is refused"""
+    for i, (p, _) in enumerate(files):
+        hosttool.not_an_input(p, sources)
+        if os.path.isdir(p): raise Refused('Not written: %s (a drawer has this name)' % p)
+        hosttool.free(p, replace)
+        if os.path.realpath(p) in [os.path.realpath(q) for q, _ in files[:i]]: raise Refused('Not written: %s (two files are given this name)' % p)
+    for p, d in files:
+        romedit.write(p, d, sources, replace)
+        print('Written: %s (%d bytes)' % (p, len(d)))
+
+
+def export_kickstart(a):
+    s = source_of(a.file, a.name)
+    stem, dot = os.path.splitext(a.to)
+    written([(stem + e + dot, d) for e, d in romedit.export(s, a.adapted, a.size, a.swap, a.pair)], [s.path], a.replace)
+    return 0
+
+
+# the changes of "aosmac edit" in the order given: option, the names of its values (those from the second number on may be left out), the command line's help
+CHANGES = (('off', ('MODULE',), 1, 'switches a module off'), ('on', ('MODULE',), 1, 'switches a module on'), ('set', ('MODULE', 'FIELD', 'VALUE'), 3, 'changes the version, type, priority, flags, name or id of a module'),
+           ('header', ('VERSION.REVISION', 'ADDRESS'), 1, 'changes the version in the ROM header'), ('put', ('ADDRESS', 'HEX'), 2, 'changes bytes'), ('remove', ('MODULE',), 1, 'removes a module'),
+           ('move', ('MODULE', 'ADDRESS'), 1, 'moves a module'), ('add', ('FILE', 'ADDRESS'), 1, 'adds a module from a file'), ('exchange', ('MODULE', 'FILE', 'ADDRESS'), 2, 'replaces a module by a file'),
+           ('changes', ('LIST',), 1, 'makes the changes of a list'), ('extract', ('MODULE', 'FILE'), 2, 'writes a module to a file'))
+
+
+def shown(names, least): return ' '.join(n if i < least else '[%s]' % n for i, n in enumerate(names))
+
+
+class Help(argparse.HelpFormatter):
+    """the help with the values of an option as the tool takes them: argparse has no form for a number of values between two limits"""
+
+    def _format_args(self, a, default): return a.metavar if a.nargs == '+' and a.option_strings and a.metavar else super()._format_args(a, default)
+
+
+class Change(argparse.Action):
+    """an option of CHANGES, kept with the others in their order"""
+
+    def __call__(self, ap, a, values, option=None):
+        names, least = next((n, k) for o, n, k, _ in CHANGES if '--' + o == self.option_strings[0])
+        if not least <= len(values) <= len(names): ap.error('%s: %s' % (self.option_strings[0], shown(names, least)))
+        a.ops = (a.ops or []) + [(self.option_strings[0][2:], values)]
+
+
+def edit_kickstart(a):
+    s = source_of(a.file, a.name)
+    k, read_, files, raw = romedit.opened_source(s), [s.path], [], True if a.raw else None
+
+    def module(text): return romedit.address_of(text) if re.fullmatch(r'(\$|0[xX])[0-9a-fA-F]+', text) else text
+
+    def given(path, what):
+        read_.append(path)
+        return read(path, what)
+    extracts = []
+    for op, v in a.ops or []:
+        at = lambda n: romedit.address_of(v[n]) if len(v) > n else None
+        before = len(k.changes)
+        if op in ('on', 'off'): notes = k.switch(module(v[0]), op == 'on')
+        elif op == 'set': notes = k.change(module(v[0]), v[1], romedit.value_of(v[1], v[2]))
+        elif op == 'header': notes = k.set_header(*romedit.version_of(v[0]), at(1))
+        elif op == 'put': notes = k.edit(at(0), romedit.hexbytes(v[1]))
+        elif op == 'remove': notes = k.remove(module(v[0]), a.whole)
+        elif op == 'move': notes = k.move(module(v[0]), at(1), a.whole)
+        elif op == 'add': notes = k.add(given(v[0], 'module'), os.path.basename(v[0]), at(1), raw)
+        elif op == 'exchange': notes = k.replace(module(v[0]), given(v[1], 'module'), os.path.basename(v[1]), at(2), raw, a.whole)
+        elif op == 'changes': notes = k.apply(given(v[0], 'list of changes'), v[0])
+        else: extracts.append(v); continue
+        for l in k.changes[before:]: print(l)
+        for n in notes: print('Note: ' + n)
+    for ref, path in extracts:
+        x = k.extract(module(ref), raw)
+        files.append((path, x.data))
+        print('Extracted: %s (%s)' % (', '.join(x.names) or ref, 'load file' if x.load else 'raw bytes for $%06X' % x.address))
+    if a.save_changes: files.append((a.save_changes, k.change_list()))
+    if a.to: files.append((a.to, k.file()))
+    if not files: print('Note: no file is written (--to, --save-changes and --extract name one)')
+    written(files, read_, a.replace)
+    if a.to:
+        for w in k.notes_of(a.to): print('Note: ' + w)
+    return 0
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog='aosmac', description='Builds a bootable AmigaOS disk image for a 68040 Macintosh.')
+    ap = argparse.ArgumentParser(prog='aosmac', description='Builds a bootable AmigaOS disk image for a 68040 Macintosh; lists, exports and changes the Kickstart in a file.')
     sub = ap.add_subparsers(dest='cmd', required=True)
     b = sub.add_parser('build', help='build the image')
     b.add_argument('--kickstart', help='the Kickstart it starts from (512 KB); without it the AROS ROM')
-    b.add_argument('--hdf', help='a volume image (FFS or OFS) with a system; without it the hard drive has no Workbench partition')
+    b.add_argument('--hdf', help='a volume image (FFS or OFS) for the Workbench partition; without it the hard drive has no Workbench partition')
     b.add_argument('--size', type=int, metavar='MB', help='the size of the hard drive in MB of 1,048,576 bytes (default with --workbench or --work: %d). '
                    'With one of the three the volume is copied file by file into a partition of its own size; without them it keeps its size and is the only partition' % DRIVE_MB)
     b.add_argument('--workbench', type=int, metavar='MB', help='the size of the Workbench partition (default: twice its files plus 100 MB)')
@@ -502,6 +668,7 @@ def main(argv=None):
     b.add_argument('--replace-media', action='store_true', help='with --media: replaces the floppy disk and the CD that exist beside the image')
     b.add_argument('--script', action='store_true', help='with --mac-rom: writes the command as a script beside the image')
     b.add_argument('--to', help='the image file, or a drawer for %s (default: %s here); .gz, .zip, .xz: compressed' % (DEFAULT_NAME, DEFAULT_NAME))
+    b.add_argument('--replace', action='store_true', help='replaces the image file, and the script of --script, when it exists')
     b.add_argument('--format', choices=formats.ENDINGS, default='.hda', help="the ending of the image's name in a drawer (default %(default)s)")
     b.add_argument('--scsi-id', type=int, choices=SCSI_IDS, default=BOOT_ID, help="the SCSI ID in the image's name in a drawer (default %(default)s)")
     b.add_argument('--mac', default='q800', help='the Mac model: %s' % ', '.join(MODELS))
@@ -516,9 +683,37 @@ def main(argv=None):
     q.add_argument('--mac-rom', required=True, help='the Mac ROM')
     q.add_argument('--qemu', help='the qemu program (default: the one found)')
     q.add_argument('--script', action='store_true', help='writes the command as a script beside the image')
+    q.add_argument('--replace', action='store_true', help='with --script: replaces a script with another content')
     q.add_argument('--start', action='store_true', help='starts it')
     q.add_argument('--mac', default='q800', help='the Mac model: %s' % ', '.join(MODELS))
+    l = sub.add_parser('list', formatter_class=Help, help='lists the Kickstarts in a file, and the modules of one')
+    e = sub.add_parser('export', help='writes a Kickstart to a file, without building an image')
+    c = sub.add_parser('edit', formatter_class=Help, help='changes a Kickstart, without building an image')
+    for x in (l, e, c):
+        x.add_argument('file', help='a ROM file, a disk image, an install CD or a volume image with Kickstarts')
+        x.add_argument('--name', help='which Kickstart, when the file has several')
+    l.add_argument('--free', action='store_true', help='lists the free room too')
+    l.add_argument('--dump', nargs='+', metavar='ADDRESS [BYTES]', help='shows bytes in hexadecimal and text (default 256)')
+    l.add_argument('--search', metavar='TEXT', help='shows where a text is, in either case')
+    l.add_argument('--search-bytes', metavar='HEX', help='shows where bytes are')
+    l.add_argument('--compare', metavar='FILE', help='shows what differs in another Kickstart')
+    l.add_argument('--compare-name', metavar='NAME', help='with --compare: which Kickstart of that file')
+    e.add_argument('--to', required=True, help='the file to write')
+    e.add_argument('--adapted', action='store_true', help='exports the Kickstart as an image starts from it')
+    e.add_argument('--size', type=int, choices=(256, 512, 1024), help='the size in KB (default: as it is)')
+    e.add_argument('--swap', action='store_true', help='swaps the bytes of each word')
+    e.add_argument('--pair', action='store_true', help='writes two files for two chips: _hi with the first word of each long, _lo with the second')
+    e.add_argument('--replace', action='store_true', help='replaces a file that exists')
+    c.set_defaults(ops=None)
+    for o, names, least, text in CHANGES: c.add_argument('--' + o, nargs='+', action=Change, dest='ops', metavar=shown(names, least), help=text)
+    c.add_argument('--whole', action='store_true', help='takes the modules that lie in the same room with the one named')
+    c.add_argument('--raw', action='store_true', help='takes and extracts files as raw bytes, not as load files')
+    c.add_argument('--save-changes', metavar='FILE', help='writes the changes as a list, for --changes')
+    c.add_argument('--to', help='the file to write the changed Kickstart to')
+    c.add_argument('--replace', action='store_true', help='replaces files that exist')
     a = ap.parse_args(argv)
+    alone = {'list': list_kickstart, 'export': export_kickstart, 'edit': edit_kickstart}
+    if a.cmd in alone: return hosttool.run(lambda: alone[a.cmd](a))
     if a.cmd == 'qemu' and bool(a.image) == bool(a.cd): ap.error('qemu: an image or --cd ISO')
     if a.mac not in MODELS:
         ap.error('--mac %s: not a known model (%s)' % (a.mac, ', '.join('%s, the %s' % (k, v['name']) for k, v in MODELS.items())))

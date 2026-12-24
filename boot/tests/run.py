@@ -92,6 +92,9 @@ Tests (rom = real Quadra 800 ROM with the boot image; bench = -kernel out/vecs.e
              instead of the source, its image equal to the source's; AOSMAC_IMAGE=<image>: an image another
              build of the tool made from the same files (the Linux executable's in a container), equal to the
              drawer image and booted instead of it
+  romedit    rom: a Kickstart exported and edited (romedit.py): tests/romedittest.py, on images made there and on the
+             dumps of ROMs that are there; an image of the tool whose Kickstart has one module switched off, one
+             replaced and one added (aosmac.py edit) starts to the Workbench, exec's ResModules has them so
   hwprobe    rom: bench/hwprobe SYSTEM, CART, TEST, SCSI, DAFB and DISPLAY50 reports in S:Probe
   profile    rom: P held during the stage 2 countdown: Mac profile.txt/.bin on the HFS partition
   crash      rom: bench/crashtest: six crash report entries (four at once, one an access fault loop given
@@ -4684,7 +4687,7 @@ def aosmac(d, args, env=None, source=False):
 def aosmac_image(d, sub, args, env=None, source=False):
     out = os.path.join(d, sub)
     os.makedirs(out, exist_ok=True)
-    rc, text = aosmac(d, args + ['--to', out], env, source)
+    rc, text = aosmac(d, args + ['--to', out, '--replace'], env, source)
     with open(os.path.join(d, sub + '.txt'), 'w') as f: f.write(text)
     check(rc == 0, 'Not built: image %s (aosmac exit %d: %s)' % (sub, rc, text.strip()[-300:]))
     return os.path.join(out, 'HD00_512.hda'), text
@@ -4750,7 +4753,7 @@ with amivol.Volume(sys.argv[3]) as v:
 def aosmac_any(d, ks, wb31, base):
     """the tool on volumes that it knows nothing of: an empty one, one of the size of a floppy disk, one with a version.library of a later system and own_volume, each built, with a
     line for what keeps it from working; the last one boots to its Workbench on the Mac display"""
-    notes = {'empty': 'Note: no S/Startup-Sequence on ', 'small': 'Note: the partition gets ', 'later': 'is version 47.2, the Kickstart is ', 'own': 'Note: no file in S on '}
+    notes = {'empty': 'Note: no S/Startup-Sequence on ', 'small': 'Note: the partition gets ', 'later': 'is version 47.2 and the Kickstart ', 'own': 'Note: no file in S on '}
     empty, small, later, own = (os.path.join(d, n + '.hdf') for n in notes)
     sh([XDF, empty, 'create', 'size=4Mi', '+', 'format', 'Empty', 'ffs'])
     sh([XDF, small, 'create', 'size=880Ki', '+', 'format', 'Small', 'ofs'])
@@ -4806,6 +4809,68 @@ def aosmac_kick(d, ks, wb31):
     sd = os.path.join(d, 'kick-other')
     with Q.Qemu('aosmac-kick', sd, scsi(0, img)) as q: wait_text(q, sd, sh([XDF, wb31, 'list']).split()[0], 240, text_on)
     os.remove(img); shutil.rmtree(at)
+
+
+def res_modules(q, d):
+    """{name: (version, address)} of exec's ResModules in the running machine: a table of the RomTags' addresses, an entry with bit 31 the address of the next
+    table, 0 its end (exec/execbase.i, ResModules $12C; exec/resident.h, RT_VERSION 11, RT_NAME 14)"""
+    count = [0]
+
+    def read(a, size):
+        count[0] += 1
+        p = os.path.join(d, 'mem%d.bin' % count[0])
+        said = q.mon.cmd('memsave 0x%x %d "%s"' % (a, size, p))
+        check(os.path.exists(p) and os.path.getsize(p) == size, 'Not read: %d bytes at $%08X (%s)' % (size, a, said.strip()))
+        with open(p, 'rb') as f: return f.read()
+    long = lambda a: struct.unpack('>I', read(a, 4))[0]
+    q.mon.cmd('stop')
+    ex = long(4)
+    check(long(ex + 0x26) == ex ^ 0xFFFFFFFF, 'Not read: ExecBase $%08x (ChkBase)' % ex)
+    out, at, n = {}, long(ex + 0x12C), 0
+    while (tag := long(at)) and n < 500:
+        n += 1
+        if tag >> 31: at = tag & 0x7FFFFFFF; continue
+        t = read(tag, 26)
+        check(t[:2] == b'\x4a\xfc' and struct.unpack('>I', t[2:6])[0] == tag, 'Not a RomTag: $%08X in ResModules' % tag)
+        name = read(struct.unpack('>I', t[14:18])[0], 40).split(b'\0')[0].decode('latin-1')
+        out[name], at = (t[11], tag), at + 4
+    return out
+
+
+def t_romedit(args, d):
+    """romedit.py: tests/romedittest.py; and a Kickstart edited by aosmac.py edit (ramdrive.device off, a library replaced by itself with another version, a
+    module added), in an image of the tool, to the Workbench: ResModules in memory without the first, with the second's version, with the third"""
+    r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'romedittest.py')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    with open(os.path.join(d, 'romedittest.txt'), 'w') as f: f.write(r.stdout)
+    check(r.returncode == 0, 'Not passed: romedittest.py (%s)' % '; '.join(l for l in r.stdout.splitlines() if l.startswith(('FAIL', 'failed'))))
+    import romedit, romedittest
+    wb31, ks = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf'), os.path.join(BOOT, 'cart', 'ks.rom')
+    off, other, new, at = 'ramdrive.device', 'mathieeesingbas.library', 'reed', lambda n: os.path.join(d, n)
+    k = romedit.opened(ks)
+    was = k.module(other).version
+    k.change(other, 'version', was + 7)
+    for n, data in (('other.module', k.extract(other).data), ('new.module', romedittest.tiny(new))):
+        with open(at(n), 'wb') as f: f.write(data)
+    r = subprocess.run([VENV_PY, '-I', AOSMAC, 'edit', ks, '--off', off, '--exchange', other, at('other.module'), '--add', at('new.module'), '--to', at('edited.rom'), '--replace'],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    check(r.returncode == 0, 'Not edited: the Kickstart (exit %d: %s)' % (r.returncode, r.stdout.strip()[-300:]))
+    with BUILD_LOCK:
+        sh(['make', '-s', '-C', BOOT, '-j8', 'RELEASE=1', 'parts'])
+    seen = {}
+    for name, rom in (('plain', ks), ('edited', at('edited.rom'))):
+        img, _ = aosmac_image(d, name, ['--kickstart', rom, '--hdf', wb31, '--p96', P96_DRAWER])
+        sd = os.path.join(d, name)
+        with Q.Qemu('romedit-' + name, sd, scsi(0, img)) as q:
+            wait_text(q, sd, sh([XDF, wb31, 'list']).split()[0], 240, text_on)
+            seen[name] = res_modules(q, sd)
+        os.remove(img)
+    a, b = seen['plain'], seen['edited']
+    check(off in a and new not in a and a[other][0] == was, 'Not as in the ROM: ResModules with the Kickstart as it is (%s)' % sorted(a))
+    check(off not in b, 'Not off: %s, in ResModules' % off)
+    check(b.get(other, (0,))[0] == was + 7, 'Not replaced: %s in ResModules (%s, not version %d)' % (other, b.get(other), was + 7))
+    check(new in b and 0xF80000 <= b[new][1] < 0x1000000, 'Not added: %s in ResModules' % new)
+    check(set(a) - {off} == set(b) - {new}, 'Not the same otherwise: ResModules (%s)' % sorted(set(a) ^ set(b)))
+    return 'romedittest.py passed; the edited Kickstart starts to the Workbench, ResModules in memory: %d modules, %s off, %s version %d (was %d), %s at $%06X' % (len(b), off, other, was + 7, was, new, b[new][1])
 
 
 def t_aosmac(args, d):
@@ -7386,7 +7451,7 @@ def make_cd(args, d, autorun=None, system=None, second=None, more=()):
     if system: hdf = os.path.join(d, 'wb.hdf'); clone(system, hdf)
     else: hdf = prep_hdf(args, d)
     cd = os.path.join(d, 'install.hda')
-    cmd = [VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd, '--hdf', hdf, 'Workbench 3.1',
+    cmd = [VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd, '--replace', '--hdf', hdf, 'Workbench 3.1',
            '--work', os.path.join(d, 'work')]
     if second: cmd += ['--hdf', second, 'OS 3.9']
     if autorun: cmd += ['--autorun', autorun]
@@ -7823,7 +7888,7 @@ def cd_refused(d, clean):
     hdf, cd = os.path.join(d, 'lacking.hdf'), os.path.join(d, 'refused.iso')
     clone(clean, hdf)
     sh([XDF, hdf, 'delete', 'C/IPrefs'])
-    for given, want in (([], 'Not given: a volume image for the CD (--hdf)'), (['--hdf', hdf], 'Not found: a system for the installer itself. Missing on each volume image given: %s: C/IPrefs' % hdf)):
+    for given, want in (([], 'Not given: a volume image for the CD (--hdf)'), (['--hdf', hdf], 'Not found: a Workbench for the installer (missing on each volume image given: %s: C/IPrefs)' % hdf)):
         r = subprocess.run([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--build', OUT, '--out', cd] + given, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         check(r.returncode == 1 and r.stdout.strip().split('\n')[-1] == want and not os.path.exists(cd), 'Not refused as "%s" (exit %d, %s)' % (want, r.returncode, r.stdout.strip()[-300:]))
     os.remove(hdf)
@@ -8099,7 +8164,7 @@ def gui_host(args, d):
         names.append(sh([XDF, first_volume(tgt, os.path.join(d, 'v.hdf'), nth=n), 'list']).split()[0])
         os.remove(os.path.join(d, 'v.hdf'))
     img = os.path.join(d, 'host.hda')
-    said = sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--build', OUT, '--to', img, '--size', '512', '--volume', clean, '--volume', second, '--work', '--mac', '--names', '/'.join(names[::-1]) + '//',
+    said = sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--build', OUT, '--to', img, '--replace', '--size', '512', '--volume', clean, '--volume', second, '--work', '--mac', '--names', '/'.join(names[::-1]) + '//',
                '--sizes', ','.join(map(str, sizes)), '--extras', '%s/RECOMMENDED' % ','.join(few), '--start', '2', '--ks', os.path.join(BOOT, 'cart', 'ks.rom'), '--p96', P96_DRAWER])
     with open(os.path.join(d, 'mkdisk.txt'), 'w') as f: f.write(said)
     (a, ma), (b, mb) = gui_map(tgt), gui_map(img)
@@ -8153,7 +8218,7 @@ def t_gui(args, d):
     files by version and machine, one that WHDLoad has no name for, one with its bytes swapped, a damaged one, an encrypted one without its rom.key not copied; the Preinstalled Hard Drive with four partitions and the
     Installer CD built, each equal to that of the command line (imgcmp.py; gui_same_cd), of the size shown (the CD within 3 MB); the hard drive's partitions of those
     sizes, Work and Mac empty; an existing file replaced only after the question; a build ended
-    leaves the folder as it was; .img, .gz, .zip and .xz of the disk image unpacked by gunzip, unzip and xz to the same bytes. On a Mac, with images attached: the same
+    leaves the folder as it was; the windows Kickstart Export and Kickstart Editor, each gadget against the same change by romedit.py; .img, .gz, .zip and .xz of the disk image unpacked by gunzip, unzip and xz to the same bytes. On a Mac, with images attached: the same
     hard drive built on one of two alike, and Copy, each held back until its identifier is typed letter for letter, not written to when another one took its place;
     the filter of the drives offered, the copies between all kinds of source and destination and their failures: tests/drivetest.py. qemu started by the
     gadget; the paths and partitions there again in a second window. The Kickstart files with their .RTB files are in Devs/Kickstarts of the disk image byte for byte,
@@ -8187,6 +8252,7 @@ def gui_media(d):
 
 
 def gui_all(args, d, drives):
+    media_files = gui_media(d)
     wb31, k = os.path.join(os.path.dirname(os.path.abspath(args.hdf)), 'wb31.hdf'), {n: os.path.join(KICK_DUMPS, p) for n, p in KICK_FILES.items()}
     check(os.path.exists(wb31), 'Not found: %s (the test volume without Picasso96, docs/tests.md "Test volume")' % wb31)
     rtb = os.path.join(SKICK, 'Kickstarts')
@@ -8198,10 +8264,14 @@ def gui_all(args, d, drives):
     with open(crypted, 'wb') as f: f.write(b'AMIROMTYPE1' + bytes(c ^ key[i % len(key)] for i, c in enumerate(rom)))
     with open(keyfile, 'wb') as f: f.write(key)
     kicks = [k['cd'], k['a500'], rtb]
+    cut = os.path.join(d, 'cut.lha')               # an archive that ends inside a header
+    if os.path.exists(cut): os.remove(cut)
+    sh([LHA, '-a1q', cut, 'ReadMe'], cwd=os.path.join(d, 'mediatree'))
+    os.truncate(cut, 24)
     empty = os.path.join(d, 'empty.hdf')
     sh([XDF, empty, 'create', 'size=4Mi', '+', 'format', 'Empty', 'ffs'])
     job = dict(kickstart=k['cd'], images=[[wb31, 'First of two'], [args.hdf, '']], empty=empty, p96=P96_DRAWER, mac_rom=Q.MAC_ROM, qemu=Q.QEMU, kicks=kicks, unknown=k['unknown'],
-               crypted=crypted, key=keyfile, drive=GUI_DRIVE, sizes=GUI_SIZES, drives=drives, media=gui_media(d))
+               crypted=crypted, key=keyfile, drive=GUI_DRIVE, sizes=GUI_SIZES, drives=drives, media=media_files, cut=cut)
     with open(os.path.join(d, 'job.json'), 'w') as f: json.dump(job, f)
     with BUILD_LOCK: sh(['make', '-s', '-C', BOOT, '-j8', 'RELEASE=1', 'cdparts'])
     r = subprocess.run([VENV_PY, '-I', os.path.join(HERE, 'guitest.py'), d, os.path.join(d, 'job.json')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -8213,7 +8283,7 @@ def gui_all(args, d, drives):
     os.makedirs(ref)
     tail = ['--ks', k['cd'], '--p96', P96_DRAWER, '--kickstarts'] + kicks
     sh([VENV_PY, '-I', os.path.join(BOOT, 'mkdisk.py'), '--to', ref, '--size', str(GUI_DRIVE)] + res['args'] + tail)
-    sh([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--out', cd] + res['images'] + tail)
+    sh([VENV_PY, '-I', os.path.join(BOOT, 'mkcd.py'), '--out', cd, '--replace'] + res['images'] + tail)
     hda = os.path.join(ref, 'HD00_512.hda')
 
     def same(x, what):
@@ -8578,7 +8648,7 @@ def media_build(out, paths):
     """the hard drive and the files beside it, by aosmac.py build on make's parts (their console on the serial port; mkdisk.py --media's drive equals the
     window's in test gui); {'drive', 'floppy', 'cd'}"""
     said = sh([VENV_PY, '-I', os.path.join(os.path.dirname(BOOT), 'aosmac', 'aosmac.py'), 'build', '--kickstart', os.path.join(BOOT, 'cart', 'ks.rom'),
-               '--parts', OUT, '--to', out, '--size', '600', '--media'] + paths)
+               '--parts', OUT, '--to', out, '--replace', '--replace-media', '--size', '600', '--media'] + paths)
     got = {'drive': os.path.join(out, 'HD00_512.hda')}
     for k, line in (('floppy', 'Floppy disk: '), ('cd', 'CD: ')):
         got[k] = next((l[len(line):].split(' (')[0].split('. On a')[0] for l in said.splitlines() if l.startswith(line)), None)
@@ -9941,7 +10011,7 @@ def t_ramfree(args, d):
 TESTS = [('wb_rom', 'rom', t_wb_rom), ('wb_bench', 'bench', t_wb_bench), ('menu', 'rom', t_menu), ('kickfile', 'rom', t_kickfile),
          ('sound', 'bench', t_sound), ('serial', 'rom', t_serial), ('joystick', 'bench', t_joystick),
          ('multiview', 'rom', t_multiview), ('chiponly', 'rom', t_chiponly), ('blitcheck', 'rom', t_blitcheck), ('vram512', 'rom', t_vram512), ('p96sprite', 'bench', t_p96sprite), ('reboot', 'rom', t_reboot), ('keptexec', 'rom', t_keptexec), ('sprites', 'bench', t_sprites), ('shres', 'bench', t_shres), ('ham', 'bench', t_ham), ('shrgfx', 'bench', t_shrgfx),
-         ('release', 'rom', t_release), ('aosmac', 'rom', t_aosmac), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
+         ('release', 'rom', t_release), ('aosmac', 'rom', t_aosmac), ('romedit', 'rom', t_romedit), ('hwprobe', 'rom', t_hwprobe), ('pdmafault', 'rom', t_pdmafault), ('profile', 'rom', t_profile),
          ('crash', 'rom', t_crash), ('diag', 'rom', t_diag), ('snapshot', 'rom', t_snapshot),
          ('floppy', 'rom', t_floppy), ('fdmenu', 'rom', t_fdmenu), ('hdf', 'rom', t_hdf), ('folder', 'rom', t_folder), ('sysfolder', 'rom', t_sysfolder), ('macfolder', 'rom', t_macfolder), ('ghost', 'rom', t_ghost), ('auto', 'rom', t_auto),
          ('profiles', 'rom', t_profiles), ('paula', 'rom', t_paula),

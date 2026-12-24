@@ -12,7 +12,12 @@ PACKED = ('.gz', '.zip', '.xz')
 ENDINGS = RAW + tuple('.img' + p for p in PACKED)        # of the names the tool gives
 CHUNK = 1 << 22
 UNREADABLE = (EOFError, OSError, lzma.LZMAError, zipfile.BadZipFile, zlib.error)     # what a damaged compressed file raises when it is read
-XZ_PRESET = 1                                             # an image is mostly the volume's free blocks: a higher one takes several times as long
+XZ_PRESET = 1                                             # an image is mostly free blocks: preset 6 made a volume of 350 MB 9 % smaller in 1.9 times the CPU time (one run, 2026-12-24)
+
+
+def reason(e):
+    """why a file cannot be read, in words: the system's, zipfile's for an encrypted file or a method that it does not know, else damaged"""
+    return getattr(e, 'strerror', None) or (str(e) if isinstance(e, RuntimeError) else 'damaged')
 
 
 def packed(path):
@@ -60,7 +65,7 @@ def raw_size(path):
                 d = f.read(CHUNK)
                 if not d: return n
                 n += len(d)
-        except UNREADABLE as x: raise Refused('Not read: %s (%s)' % (path, x))
+        except UNREADABLE as x: raise Refused('Not read: %s (%s)' % (path, reason(x)))
 
 
 def unpacked(path):
@@ -75,5 +80,6 @@ def unpacked(path):
             if len(names) != 1: raise Refused('Not accepted: %s (%d files in it; a disk image is one)' % (path, len(names)))
             return z.open(names[0])
         return open(path, 'rb')
-    except OSError as x: raise Refused('Not read: %s (%s)' % (path, x.strerror or x))
+    except OSError as x: raise Refused('Not read: %s (%s)' % (path, reason(x)))
     except zipfile.BadZipFile: raise Refused('Not read: %s (no zip file)' % path)
+    except RuntimeError as x: raise Refused('Not read: %s (%s)' % (path, x))      # encrypted, or a method that zipfile does not know
