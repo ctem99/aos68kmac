@@ -286,8 +286,16 @@ table", at address 0 as on a 68000.
   whose instruction word changed meanwhile is left out); so a BLTSIZE or BLTSIZH there starts the blit at that line
   and AUDxLC/LEN/PER/VOL with a DMACON move start a channel. The blitter's range goes by COPCON CDANG: OCS only with
   it set ([HRM] hard_2 "Control Register"), ECS and AGA also with it clear ([HRM] hard_c 663-668); WinUAE and MAME
-  stop the copper below $080 without CDANG on ECS too (vecs.c says where), the manual is followed here. A frame
-  that starts with another COP1LC reads the new list in the tick. bench/copdma checks it.
+  let the copper below $080 only with CDANG on ECS too (vecs.c says where), the manual is followed here. At a MOVE to a
+  register it may not write (cop_low) the copper halts until the next frame, as in WinUAE, MAME and Minimig: the moves
+  behind it are not made. A graphics.library can rely on it: one's vertical blank server sets COP2LC behind the first
+  list's end marker, at zeros (MOVE to $000); until 2026-12-24 the reading went on through what lies behind, a DMACON move
+  found there cleared DMAEN, and the chip set display stayed grey. A frame whose list halted and whose VERTB was taken
+  later than line 21 (a long render held it back) is left undrawn, never two in a row: graphics' server leaves COP2LC as
+  it was then, and it can name an interlaced view's list that the program has freed since, whose first words are a free
+  chunk's header (vecs_render behind copper_run; HWProbe SPEED, hires interlace "moved": without this 21,650 rows in 70
+  renders for 24 moves, the picture blank in between; with it 11,090 in 25). A frame that starts with another COP1LC reads the new
+  list in the tick. bench/copdma checks it.
   A MOVE to COP1LC in the list is kept with them too: carried out at its line, it sets the register, and the frame
   goes on with the list it began with while the next frame starts at the new one (vecs.c ci_cw, cop_lc; [HRM] hard_2
   "About Copper restart": "At the start of each vertical blanking interval, COP1LC is automatically used to start the
@@ -302,7 +310,7 @@ table", at address 0 as on a 68000.
   garbage there switched VERTB off, and about one start in four hung (test copdma, phase changed).
 - Copper list reuse (cart/vecs.c "Copper list reuse"): copper_run keeps the moves and ci moves of the last two lists it
   read, each with its key (COP1LC, COP2LC, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
-  chip set, the frame's lines and colour clocks) and the runs of bytes the copper read (up to 8: its start and each
+  chip set, COPCON's CDANG, the frame's lines and colour clocks) and the runs of bytes the copper read (up to 8: its start and each
   jump), and the renderer keeps its signatures of those moves with them. At every read the M-bit collector's user
   MBU_COP looks at the pages of those runs (below 2 MB of chip RAM also their mirrors): a page written since drops
   every kept list that reads it; a list with the same key and no page written gives its moves and signatures again,

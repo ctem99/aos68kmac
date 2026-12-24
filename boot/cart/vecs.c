@@ -804,9 +804,12 @@ static u32 via_elapsed(void)
  * registers cannot be written by the Copper"); on ECS and AGA it reaches $03E-$07E with CDANG clear and every
  * register with it set ([HRM] hard_c 663-668, COPCON). Two emulators differ from hard_c for ECS: WinUAE custom.cpp
  * test_copper_dangerous (b6d970ca) and MAME 0.289 agnus_copper.cpp (f34f0250) let the copper below $080 only with
- * CDANG set, on ECS as on OCS, and stop the copper for the frame at a move it may not make; the manual is followed
- * here, and a move it does not allow is left out, the rest of the list carried on (the manual says nothing of a
- * stop). Each entry keeps the address of its move in the list, whose words are read when it is carried out: a
+ * CDANG set, on ECS as on OCS; the manual is followed here for the range. At a move it may not make the copper halts
+ * until the next frame (cop_low, copper_run). The manual says nothing of that; both emulators do it, and Minimig's
+ * agnus_copper.v ("the copper must halt until the next strobe or vertical blank"), and a graphics.library can
+ * rely on it: one's vertical blank server sets COP2LC to the place behind the first list's end marker, where zeros stand
+ * (MOVE to $000); read on from there, the structures behind gave a DMACON move that cleared DMAEN.
+ * Each entry keeps the address of its move in the list, whose words are read when it is carried out: a
  * list that a program rewrites in place gives the values of the moment the beam reaches the line, and a move
  * whose instruction word changed meanwhile is left out (the list is read again when COP1LC changes, at the
  * frame's start or a read of the custom page).
@@ -847,13 +850,13 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_lc(void)       /* the l
  * starts the next frame's, once. Before, both did: the read set ci_next to 0 and the tick's end of the frame then
  * carried out every move of the list again at line 0 (bench/beamtest: COPER raised twice a frame). */
 static u32 ci_frame;
-static u32 copper_run(void);
+static u32 copper_run(void), cop_low(void);
 static volatile u8 in_render;
 /* the list was read with the copper's DMA off, when its memory need not hold a list: read again once the DMA is on,
  * before a move is carried out. Brian the Lion turns the DMA off and unpacks its next part over the list COP1LC still
  * names; the code read as a list held BLTSIZE moves, and their blits cleared pieces of that part. */
 static u8 ci_off;
-static void ci_apply(u32 v)
+static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 {
 	int any = 0;
 	if (!((dmacon & 0x0280) == 0x0280)) return;  /* DMAEN + COPEN */
@@ -864,7 +867,7 @@ static void ci_apply(u32 v)
 		ci_done = m->line + 1;
 		if ((*(volatile u16 *)(m->at - 2) & 0x1FF) != r) continue;   /* no longer this move */
 		w = *(volatile u16 *)m->at;
-		if (r < 0x080 && !chip_ecs && !(CR(0x02E) & 2)) continue;   /* the blitter on OCS: CDANG */
+		if (r < cop_low()) { ci_next = ci_n; break; }          /* CDANG cleared since the list was read: the copper halts */
 		if (r != 0x09C) {                                      /* as a CPU write */
 			custom_write(r, w);
 			if (r == 0x080 || r == 0x082) ci_cw = CRL(0x080);   /* the next frame's list */
@@ -2954,7 +2957,7 @@ static u32 ev_max, cop_c2;            /* none (0) before rnd_alloc */
 /* Copper list reuse: copper_run reads a list again only when it may give other moves.
  * A list's moves and ci moves are kept (struct cslot) with the key they were read under: COP1LC, COP2LC and the cells
  * copper_run starts from (BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the chip set: the
- * copper's beam time, cop_lines), and the frame's lines and colour clocks (frame_lines, beam_hcc: BEAMCON0 and the
+ * copper's beam time, cop_lines; COPCON's CDANG: where it halts, cop_low), and the frame's lines and colour clocks (frame_lines, beam_hcc: BEAMCON0 and the
  * totals, beam_set). The bytes the copper read (cl_range: up to CL_RN runs, from each start and jump) are watched by
  * the M-bit collector (chip.c mb_take, user MBU_COP; below 2 MB of chip RAM also the mirrors, which have descriptors
  * of their own): a page written since the last look drops every kept list that reads it (cl_look: the look takes the
@@ -3165,7 +3168,7 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 	if (!cl_n) return 0;
 	if (!mb_set || mbit_self != 1 || (rnd_band & 4)) { cl_s[cl_cur].ok = cl_s[cl_cur].sok = 0; return 0; }
 	k[0] = lc; k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
-	k[5] = (u32)(dm & 0x0300) | (u32)chip_set << 16; k[6] = (u32)frame_lines << 16 | beam_hcc;
+	k[5] = (u32)(dm & 0x0300) | (CR(0x02E) & 2) | (u32)chip_set << 16; k[6] = (u32)frame_lines << 16 | beam_hcc;
 	for (i = 0; i < cl_n; i++)
 		for (j = 0; cl_s[i].ok && j < (int)cl_s[i].nr; j++) cl_look(cl_s[i].lo[j], cl_s[i].hi[j]);
 	for (i = 0; i < cl_n && !s; i++) {
@@ -3184,6 +3187,7 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 	__asm__ volatile("move.w %0,%%sr" :: "d"(sr) : "memory");
 	return s;
 }
+static u8 cop_halt;                      /* the last list read ended at a move the copper may not make (cslot ok 2) */
 /* a list read into s (n moves, its last run ending at pc): kept with its key when its runs were few enough and no page
  * of them was written meanwhile */
 static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u32 pc, u32 n)
@@ -3195,7 +3199,7 @@ static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u
 	for (j = 0; j < CL_K; j++) s->key[j] = cl_k[j];
 	s->n = n; s->cin = (u32)ci_n; s->c2 = cop_c2;
 	for (j = 0; ok && j < s->nr; j++) if (cl_look(s->lo[j], s->hi[j])) ok = 0;
-	s->ok = (u8)ok;
+	s->ok = (u8)(ok ? 1 + cop_halt : 0);
 }
 
 /* The first place of the beam from line, colour clock h on (line << 16 | h; line fl: none) that meets the comparison of a
@@ -3215,6 +3219,13 @@ met:
 	return line << 16 | h;
 }
 
+/* the lowest register the copper may write, by the chip set and COPCON's CDANG (the comment above struct cim); a MOVE
+ * below it halts the copper until the next frame */
+static __attribute__((noinline, optimize("Os"))) u32 cop_low(void)
+{
+	if (CR(0x02E) & 2) return chip_ecs ? 0 : 0x040;
+	return chip_ecs ? 0x03E : 0x080;
+}
 static u32 copper_run(void)
 {
 	u32 lc = COP_LC(), pc = lc & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines, x, k;
@@ -3224,10 +3235,12 @@ static u32 copper_run(void)
 	struct cslot *s = 0;
 	struct cim c1m[2];
 	int n1;
+	const u32 low = cop_low();
 	c1m[0].at = c1m[1].at = 0;
 	if (!ev_buf) return 0;                      /* before rnd_alloc */
 	ci_off = (dm & 0x0280) != 0x0280;
-	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm)) && s->ok) return s->n;     /* the list kept (Copper list reuse) */
+	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm)) && s->ok) { cop_halt = (u8)(s->ok - 1); return s->n; }     /* the list kept (Copper list reuse) */
+	cop_halt = 0;
 	cl_rs = pc;
 	ev = ev_buf;
 	/* sl: copper cycles of the line gone; L: the line's figures (cop_lines) */
@@ -3244,6 +3257,7 @@ static u32 copper_run(void)
 		if (sl >= L->ns) { sl -= L->ns; if (++line >= fl) break; COP_L(); }
 		if (!(a & 1)) {
 			u16 reg = (u16)(a & 0x1FE);
+			if (reg < low) { cop_halt = 1; break; }     /* the copper halts (cop_low) */
 			/* a plane register or DMACON behind the line's last fetch, any other but a sprite's from lim on: the next line's */
 			x = (u32)(reg - 0x140) < 0x40 ? 0 : sl >= L->lim || (sl >= L->plm && (((u32)(reg - 0x0E0) < 0x2C && reg != 0x106) || reg == 0x096));
 			for (k = n; k && ev[k - 1].line > line + x; k--) ev[k] = ev[k - 1];      /* in the order of the lines */
@@ -4654,6 +4668,15 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rnd_bk = beam_var ? (u32)beam_hcc << 16 | beam_lines : 312;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 	nev = copper_run();
+	/* The copper halted in a frame whose VERTB was taken late (a long render held it back): graphics' server leaves COP2LC
+	 * as it was then ("too far?", vecs_service1), and it can name an interlaced view's list that the program has freed
+	 * since; its first words are a free chunk's header, a MOVE to $000 or so. An Amiga's copper is through them by
+	 * then. The picture stays for this frame, not twice in a row. */
+	{
+		static u8 kept;
+		if (cop_halt && !kept && (s32)(vpos_c - render_gap) > 21) { kept = 1; return; }
+		kept = 0;
+	}
 	rnd_lap(RP_COPPER);
 	const struct cev *const ev = ev_buf;
 	for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
