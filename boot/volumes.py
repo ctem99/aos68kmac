@@ -57,9 +57,9 @@ class Found:
         out, of = [], ' on %s' % self.path
         if not self.starts: out.append('no %s%s: no Workbench is started from it' % (STARTUP, of))
         if kickstart and not self.runs(kickstart):
-            out.append('%s%s is version %d.%d, the Kickstart is %d.%d: a system of version %d or later is made for a Kickstart of its own version' % ((VERSION, of) + self.version + kickstart + (OWN_ROM,)))
+            out.append('%s%s is version %d.%d and the Kickstart %d.%d: AmigaOS from version %d on is made for a Kickstart of its own version' % ((VERSION, of) + self.version + kickstart + (OWN_ROM,)))
         if self.starts: out += ['no file in S%s names %s: %s' % (of, d, why) for d, why in self.unstarted]
-        if self.links: out.append('%d links%s: copied file by file, the volume has none of them (%s)' % (len(self.links), of, ', '.join(self.links[:3])))
+        if self.links: out.append('%d link%s%s: not copied (%s)' % (len(self.links), 's' if self.links[1:] else '', of, ', '.join(self.links[:3])))
         return ['Note: ' + l for l in out]
 
 
@@ -69,6 +69,7 @@ def look(path):
     try:
         with amivol.Volume(path, read_only=True) as vol: return Found(path, kind, vol)
     except amivol.VolError as e: raise Refused(str(e))
+    except amivol.DAMAGED: raise Refused('Not read: %s (damaged)' % path)
 
 
 def names(founds, taken=()):

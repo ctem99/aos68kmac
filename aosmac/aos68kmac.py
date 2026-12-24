@@ -71,7 +71,7 @@ TEXT = {
     'takes.media': 'Accepted: floppy images of 880 KB, raw or compressed, and one CD image (2048-byte or raw sectors, alone or by its .cue or .ccd). '
                    'The first floppy image is in DF0: when the Mac starts; all lie on the partition Floppies, from which they are changed. A CD gets a boot floppy disk where its files have one',
     'media.drive': 'Not accepted: Floppy and CD images on a hard drive (the files that start them are made beside an image file)',
-    'media.packed': 'Not accepted: Floppy and CD images with a compressed image file (the hard drive that they start with is not compressed)', 'plan.own': "\nInstaller's own system: from %s",
+    'media.packed': 'Not accepted: Floppy and CD images with a compressed image file (the hard drive that they start with is not compressed)', 'plan.own': "\nInstaller's own Workbench: from %s",
     'takes.kickstarts': 'Accepted: Kickstart images, .RTB files, rom.key, drawers and LhA archives of them', 'takes.image': 'disk image, raw or compressed (.gz, .zip, .xz)',
     'p96.is': 'Picasso96 2.0, %d files',
     # the partitions, in the installer's words (boot/amiga/installer.c)
@@ -94,7 +94,7 @@ TEXT = {
     # states and messages
     'reading': 'Being read', 'measuring': 'Size: being calculated', 'plan': '%s\nSize: %d MB%s. Free: %d MB.%s', 'before': ' before compression', 'exists': ' The file exists.',
     'missing': 'Not given: %s', 'bad': 'Not accepted: %s', 'nodrawer': 'Not found: %s (drawer of the image)', 'notaname': 'Not accepted: %s (a file name without a drawer is taken)',
-    'notcopied': 'Not copied: %s', 'notread': 'Not read: %s',
+    'notcopied': 'Not copied: %s', 'notopened': 'Not opened: the window (%s)', 'notread': 'Not read: %s',
     'building': 'Being built: %s', 'ending': 'Being ended: %s', 'written': 'Written: %s (%d MB)', 'ended': 'Not written: %s (build ended)', 'failed': 'Not written: %s (exit %d)',
     'nostart': 'Not started: %s (%s)', 'started': 'Started: QEMU, by the command above. The command is in the script %s.', 'notrunning': 'Not running: QEMU (exit %d: %s)',
     'nomessage': 'no message', 'notbuilt': 'not made yet: Build', 'notmb': 'Not accepted: "%s" (hard drive size, a whole number of MB)', 'notkept': 'Not saved: %s (%s)', 'notshown': 'Not opened: %s (%s)',
@@ -317,7 +317,7 @@ class Volumes(Slot):
         """what keeps a system from starting with the Kickstart chosen, or a part of the port from working on it"""
         return [l for s in self.systems for l in s.found.notes(self.win.kickstart_version())] if self.state == 'ok' else []
 
-    def arguments(self): return [a for p, n in self.images for a in ['--hdf', p] + [n] * bool(n)]
+    def arguments(self): return [a for p, n in self.images for a in ['--hdf', p] + ['--name=' + n] * bool(n)]
 
     # ---- changed by the user
     def add(self, paths):
@@ -1110,9 +1110,10 @@ class BlockCopy:
     def copy_or_stop(self):
         if self.win.child: return self.win.stop()
         name, to, args, d = self.go
-        if not d and os.path.exists(to) and not self.win.ask.confirm(self.win.root, TEXT['copy'], TEXT['ask.replace'] % to, TEXT['replace']): return
+        there = not d and os.path.lexists(to)
+        if there and not self.win.ask.confirm(self.win.root, TEXT['copy'], TEXT['ask.replace'] % to, TEXT['replace']): return
         self.built = self.go
-        self.win.launch([os.path.join(BOOT, 'blockcopy.py')] + args, self)
+        self.win.launch([os.path.join(BOOT, 'blockcopy.py')] + args + ['--replace'] * there, self)
         self.to_drives.forget()
         if self.win.child: self.summary.configure(text=TEXT['copying'] % name, foreground='')
 
@@ -1208,7 +1209,7 @@ class Window:
             turn, slot, call = self.jobs.get()
             try: self.answers.put((turn, slot, True, call()))
             except Refused as e: self.answers.put((turn, slot, False, str(e)))
-            except Exception as e: self.answers.put((turn, slot, False, TEXT['notread'] % (getattr(e, 'strerror', None) or e)))
+            except Exception as e: self.answers.put((turn, slot, False, TEXT['notread'] % ('%s (%s)' % (e.filename, e.strerror) if getattr(e, 'filename', None) else e)))
 
     def poll(self):
         try:
@@ -1423,7 +1424,7 @@ class Window:
         return outer, f, see
 
     def wheels(self, wheel=None, pad=None):
-        """the wheel for the rows below the pointer, without them for the lists as ever"""
+        """the wheel for the rows below the pointer, without them for the lists"""
         for ev, call in [(e, wheel) for e in ('<MouseWheel>', '<Button-4>', '<Button-5>')] + [('<TouchpadScroll>', pad)] * (tk.TkVersion >= 9):
             if call: self.root.bind_all(ev, call)
             else: self.root.unbind_all(ev)
@@ -1678,7 +1679,7 @@ class Window:
 
     def reads(self):
         """the files that a build of the page reads"""
-        return [self.slots[k].value() for k in READ if self.slots[k].value()] + self.volumes.paths() + self.kicks.value() + (self.disks.value() if self.page.get() == 'drive' else [])
+        return [self.slots[k].value() for k in READ if self.slots[k].value()] + self.volumes.paths() + self.kicks.value() + (list(dict.fromkeys(self.disks.value() + self.disks.taken.files)) if self.page.get() == 'drive' else [])
 
     def dest_set(self):
         """Image File or Hard Drive: the partitions follow the size of the one chosen"""
@@ -1794,12 +1795,13 @@ class Window:
         out, mb, _, disk = self.plan
         if self.on_drive(): what = disk.identifier
         else: what, disk = out, None
-        if out and os.path.exists(out) and not self.ask.confirm(self.root, TEXT['build'], TEXT['ask.replace'] % out, TEXT['replace']): return
+        there = bool(out) and os.path.lexists(out)
+        if there and not self.ask.confirm(self.root, TEXT['build'], TEXT['ask.replace'] % out, TEXT['replace']): return
         beside = media.existing(self.sizes.plan.media, out) if out and self.page.get() != 'cd' and self.sizes.plan.media else []       # the floppy disk and the CD
         for x in beside:
             if not self.ask.confirm(self.root, TEXT['build'], TEXT['ask.replace'] % x, TEXT['replace']): return
         self.save()
-        command = self.command(out) + (['--replace-media'] if beside else [])
+        command = self.command(out) + ['--replace'] * there + ['--replace-media'] * bool(beside)
         self.built = self.page.get(), out, mb, disk, what
         self.built_media = self.sizes.plan.media
         self.launch(command, self)
@@ -1953,7 +1955,7 @@ def main():
         return 0 if sys.argv[1] in ('-h', '--help') else 2
     name_process()
     try: root = tk.Tk(className=NAME)
-    except tk.TclError as e: sys.exit('Not opened: the window (%s)' % e)
+    except tk.TclError as e: sys.exit(TEXT['notopened'] % e)
     w = Window(root)
     signal.signal(signal.SIGTERM, lambda *_: root.after(0, w.close))
     root.maxsize(root.winfo_screenwidth(), root.winfo_screenheight() - 100)     # the menu bar and the title

@@ -6,12 +6,13 @@ to this computer or an image that is mounted, to an attached disk, a mounted ima
 usage: python3 -I blockcopy.py --list
        python3 -I blockcopy.py --from FILE --to DISK --identifier TEXT
        python3 -I blockcopy.py --from DISK --to DISK --identifier TEXT
-       python3 -I blockcopy.py --from DISK --to FILE
+       python3 -I blockcopy.py --from DISK --to FILE [--replace]
 
   DISK          disk5 or /dev/disk5, a whole one; a file of such a name is given as ./disk5
   --identifier  the identifier of the disk that is written to (--list shows it): its brand and size, HITACHI_10GB. Nothing is written
                 without it, letter for letter
   --entry, --from-entry  the numbers of the two disks in the I/O registry when they were chosen: a disk attached since is refused
+  --replace     replaces FILE when it exists; without it that one is not changed
   --list        the disks that may be written to (hostdrives.py: never the system's, this program's, the source's), with their identifiers
 
 A disk smaller than the source is refused before anything is written; on a larger one the rest stays as it is. An image of this project (a partition map
@@ -101,7 +102,7 @@ class Stream:
         if self.f.tell() != at: self.f.seek(at)
     def read(self, n):
         try: return self.f.read(n)
-        except formats.UNREADABLE as e: raise OSError(5, getattr(e, 'strerror', None) or str(e))
+        except formats.UNREADABLE as e: raise OSError(5, formats.reason(e))
     def close(self): self.f.close()
 
 
@@ -184,7 +185,7 @@ def grow(kind, old, new, mb):
         amivol.repack(old, new, mb=mb, fixed_dates=True)
         with amivol.Volume(old, read_only=True) as a: was = [(p, a.protection(p)) for p in a.files()]
         with amivol.Volume(new, read_only=True) as b: now = [(p, b.protection(p)) for p in b.files()]
-    except Exception as e: return str(e) or 'not an AmigaDOS volume that can be copied'
+    except Exception as e: return str(e) if isinstance(e, amivol.VolError) else getattr(e, 'strerror', None) or 'not an AmigaDOS volume that can be copied'
     return None if sorted(was) == sorted(now) else 'its files not all copied'
 
 
@@ -331,7 +332,7 @@ def to_file(out, src, size, block, label):
         with formats.unpacked(part) as f:
             for want in s.sums:
                 try: d = f.read(min(CHUNK, size - at))
-                except formats.UNREADABLE as e: raise Refused('Not written: %s (%s)' % (out, TEXT['notback'] % (at // block, e)))
+                except formats.UNREADABLE as e: raise Refused('Not written: %s (%s)' % (out, TEXT['notback'] % (at // block, formats.reason(e))))
                 if hashlib.blake2b(d, digest_size=16).digest() != want: raise Refused('Not written: %s (read back with other contents from block %d on)' % (out, at // block))
                 at += len(d)
                 meter.at(size + at)
@@ -349,16 +350,17 @@ def in_words(call):
         return INCOMPLETE
 
 
-def target(out, src, m):
+def target(out, src, m, replace=False):
     """the path of the new image file, refused where it cannot be: on the disk that is read, or a file that is mounted"""
     out = hosttool.in_drawer(out, src.identifier + ('.img' if src.block == B else '.iso'))
     for d in m.drives.values():
         if d.image and hostdrives.same_file(d.image, out): raise Refused('Not written: %s (it is mounted as %s)' % (out, d.name))
     if src.name in hostdrives.under_path(m, os.path.dirname(out)): raise Refused('Not written: %s (it would lie on the disk that is read)' % out)
+    hosttool.free(out, replace)
     return out
 
 
-def copy(source, to, identifier='', entry=None, from_entry=None):
+def copy(source, to, identifier='', entry=None, from_entry=None, replace=False):
     m = hostdrives.read_machine()
     from_disk, to_disk = is_disk(source), is_disk(to)
     s = hostdrives.find(m, source, entry=from_entry, write=False) if from_disk else None
@@ -367,7 +369,7 @@ def copy(source, to, identifier='', entry=None, from_entry=None):
     if to_disk:
         d = hostdrives.find(m, to, [source], entry)
         hostdrives.confirmed(d, identifier)
-    else: out = target(to, s, m)
+    else: out = target(to, s, m, replace)
     mounted = []
     try:
         if s:
@@ -406,6 +408,7 @@ def main():
     ap.add_argument('--identifier', default='', help='the identifier of the disk that is written to, letter for letter')
     ap.add_argument('--entry', type=int, help='its number in the I/O registry when it was chosen')
     ap.add_argument('--from-entry', type=int, help='the same of the disk that is read')
+    ap.add_argument('--replace', action='store_true', help='replaces the image file that is written when it exists')
     a = ap.parse_args()
     if a.list:
         def show():
@@ -413,7 +416,7 @@ def main():
             return 0
         return hosttool.run(show)
     if not a.source or not a.to: ap.error('--list, or --from and --to')
-    return hosttool.run(lambda: in_words(lambda: copy(a.source, a.to, a.identifier, a.entry, a.from_entry)))
+    return hosttool.run(lambda: in_words(lambda: copy(a.source, a.to, a.identifier, a.entry, a.from_entry, a.replace)))
 
 
 if __name__ == '__main__':

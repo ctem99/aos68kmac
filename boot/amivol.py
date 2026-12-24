@@ -8,7 +8,7 @@ amitools needs Python 3.11 or later (its Requires-Python); macOS's /usr/bin/pyth
 A script started by an interpreter without amitools starts itself again, with the same arguments, under the
 python of this host's amitools venv (/Volumes/osport/common/docs/Notes.md "Host": venv/ on x86_64,
 venv-arm64/ on arm64); without that venv it stops and says what is missing."""
-import os, platform, sys
+import os, platform, struct, sys
 
 VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
 try:
@@ -32,6 +32,9 @@ class VolError(Exception):
     pass
 
 
+DAMAGED = (IndexError, ValueError, struct.error)          # what amitools raises besides FSError where a block's fields hold no valid values
+
+
 # Dates: amitools gives each file, drawer and the root block it writes the time of the run (MetaInfo and RootMetaInfo
 # set_current_as_*_time: time.localtime). A Volume opened with fixed_dates gives them its own last-change date instead
 # (the root block's disk-altered date as opened, AmigaDOS days, minutes and ticks as stored), so the same volume and
@@ -53,7 +56,8 @@ RootMetaInfo.set_current_as_mod_time = _fixed(RootMetaInfo.set_current_as_mod_ti
 
 
 def _err(e):
-    return '%s' % e if isinstance(e, FSError) else '%s: %s' % (type(e).__name__, e)
+    """the reason in words: amitools' own, the system's, or that the blocks are damaged"""
+    return 'damaged' if isinstance(e, DAMAGED) else getattr(e, 'strerror', None) or str(e)
 
 
 class Volume:
@@ -68,9 +72,9 @@ class Volume:
         try:
             self.blkdev = BlkDevFactory().open(image, read_only=read_only)
             self.vol = open_volume(self.blkdev)
-        except (FSError, IOError) as e:
+        except (FSError, IOError) + DAMAGED as e:
             if self.blkdev: self.blkdev.close()
-            raise VolError('Not an AmigaOS volume image: %s (%s)' % (image, _err(e)))
+            raise VolError('Not accepted: %s (no AmigaOS volume: %s)' % (image, _err(e)))
         self.image = image
         self.fixed = fixed_dates
         if fixed_dates:
@@ -240,7 +244,7 @@ def repack(src, dst, name=None, mb=None, fixed_dates=False, ffs=False):
         if name is not None: r.out_volume.relabel(FSString(name))
         r.out_volume.close(); r.out_blkdev.close()
         r.in_volume.close(); r.in_blkdev.close()
-    except (FSError, IOError) as e:
+    except (FSError, IOError) + DAMAGED as e:
         raise VolError('Not copied: %s (%s)' % (src, _err(e)))
     finally:
         if hold: hold.close()

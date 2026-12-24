@@ -102,7 +102,7 @@ On the command line:
 
     make -C boot RELEASE=1 parts
     python3 aosmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
-                                   [--kickstarts <file>...] [--mac-rom <rom>] [--to <image>]
+                                   [--kickstarts <file>...] [--mac-rom <rom>] [--to <image>] [--replace]
 
 `aosmac build` writes a startup image with one volume: the Mac part (partition map, disk driver, HFS volume with the
 loader and the cartridge) and a copy of the volume with the port's additions.

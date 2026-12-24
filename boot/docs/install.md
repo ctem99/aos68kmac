@@ -9,13 +9,14 @@ read-only AmigaOS partition per system, each sized to its files. It needs amitoo
 pieces:
 
     make RELEASE=1 cd CD_ARGS='--hdf <volume image> ["<name>"] [--hdf <volume image> ["<name>"] ...]'
-    # = <venv>/python -I mkcd.py --build out/release --out out/release/Install.iso --hdf ... --scan
+    # = <venv>/python -I mkcd.py --build out/release --out out/release/Install.iso --replace --hdf ... --scan
 
 `make RELEASE=1 cdparts` makes the compiled parts alone; `mkcd.py --make-parts` runs it first. The window
 ../aosmac/aos68kmac.py builds the CD without a command line (../aosmac/README.md "aos68kmac, the window").
 
 - `--out`: the image, or a drawer for "CD3 AmigaOS Install.iso" (on a BlueSCSI card CD and the SCSI ID begin the name of a CD image, 64 characters at
   most: bluescsi.com/docs/Usage, 2026-12-21).
+- `--replace`: an image that exists is replaced; without it the build is refused.
 - `--ks`: the Kickstart the CD boots (../aosmac/README.md "Inputs", `--kickstart`); default cart/ks.rom.
 - `--hdf <volume image> [<name>]`: a system of the CD, any number of times, in this order; the name is what the installer calls it, by default the
   volume's own. What is on it is read from the volume, and none is refused for its release (volumes.py; ../aosmac/README.md "What is read from a volume").
@@ -325,6 +326,7 @@ mkdisk.py makes the hard drive that the installer makes, without its run on the 
   (Unless) and what an extra needs of it is looked up in its files; a file that an extra makes another from (Take) and that the volume lacks is taken from another
   of the volumes given, else it is an icon of the port's own.
 - `--start`: the boot partition, a volume image, which lies first on the drive; default: the first volume with a startup.
+- `--replace`: an image file that exists is replaced; without it the build is refused.
 - `--disk <disk> --identifier <identifier>` in place of `--to` and `--size`: the attached hard drive; blockcopy.py `--list` shows both.
 - The extras are put on by their host scripts (extras.py rows), the volumes copied file by file into partitions of their size (amivol.py repack), Work and Mac
   volumes made empty (amivol.py empty, hfswrite.py), and the mount entries of the Mac volumes take writes where the drive has a Mac partition.
