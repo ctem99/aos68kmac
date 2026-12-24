@@ -106,11 +106,14 @@ class Guest(Q.Qemu):
         s, to, before = self.sym, self.now + max(1, n), []
         while self.now < to:
             at = min(to, self.now + BEAT)
-            try: r = self.g.pipe(before + ['M%x,4:%08x' % (s['hb_frame'], (at - BEAT) & 0xffffffff), 'c'], timeout)[-1]
-            except (socket.timeout, TimeoutError):
-                self.g.s.sendall(b'\x03')
-                self.g._read_packet(60)
-                raise R.Fail('No tick of the cartridge in %d s of the host: the machine stands' % timeout)
+            go, ticks = before + ['M%x,4:%08x' % (s['hb_frame'], (at - BEAT) & 0xffffffff), 'c'], None
+            while go:
+                try: r, go = self.g.pipe(go, timeout)[-1], None
+                except (socket.timeout, TimeoutError):          # a busy host is slow: the machine stands when its ticks do
+                    self.g.s.sendall(b'\x03')
+                    self.g._read_packet(60)
+                    was, ticks, go = ticks, self.cell('ticks_c'), ['c']
+                    R.check(ticks != was, 'No tick of the cartridge in %d s of the host: the machine stands' % timeout)
             R.check(r[:3] == 'T05', 'Not at the alarm: %s' % r)
             regs, fr = self.g.pipe(['g', 'm%x,4' % s['frames_c']])
             self.now = int(fr, 16)

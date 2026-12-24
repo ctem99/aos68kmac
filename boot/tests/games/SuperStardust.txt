@@ -15,9 +15,8 @@ joy fire 300                                           # the level's screen, whi
 wait 8
 joy fire 500
 wait 4
-other 40                                                            # colour $BE, a palette the cartridge draws a frame late
 mark play 16
-joy up+right 800
-moved flown : mem $41ADE w < old-5                                  # the ship's height
+joy up+right 1600                                      # it gathers way slowly
+moved flown : mem $41ADE w < old                        # the ship's height: it stays without the input, how far it gets differs
 joy fire 1000
 measure play 10

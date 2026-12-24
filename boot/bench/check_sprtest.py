@@ -83,7 +83,7 @@ def copper5():
 
     def off(y): w(y, 6); m(0x142, 0); m(0x14A, 0)
     p12 = (0x50, 0x58, 0x60, 0x68, 0x80, 0x88, 0x90, 0x98, 0xAE, 0xB6, 0xBE, 0xC6)
-    w(4, 6); m(0x100, 0x5200)
+    w(4, 6); m(0x18A, col12(5)); m(0x100, 0x5200)
     for y in range(8, 16): line(y, (0x54, 0x5D, 0x65, 0x88, 0x90, 0xB2, 0xBB, 0xC3), True)
     off(16)
     for y in range(20, 28): line(y, p12, False)
@@ -123,6 +123,10 @@ def copper5():
         w(y, 0x38)
         for i in range(24): m(0x140, 0x3C + 4 * i)
     w(176, 6); m(0x142, 0)
+    for y in range(180, 188): w(y, 0xD8); m(0x0E4, 0); m(0x0E6, y & 1)              # plane 2: 0 plane 1's data, 1 its own zeros
+    w(192, 6); m(0x092, 0x28); m(0x108, -4); m(0x10A, -4)
+    w(200, 6); m(0x092, 0x38); m(0x108, 0); m(0x10A, 0)
+    w(256, 6); m(0x18A, 0xF80)
     return c
 
 
@@ -155,10 +159,14 @@ def beam5():
 def frame5():
     """the 12-bit colour of every display pixel. Denise's counter h is twice the colour clock of a register write; a colour
     shows from the pixel h; a sprite is compared at every h with the data written before h and the position, control and
-    arming written before h - 1, and its first pixel is h + 1; the display window starts at h $81"""
+    arming written before h - 1, and its first pixel is h + 1; the display window starts at h $81. A plane pointer written
+    behind the line's last fetch is the next line's. A fetch from DDFSTRT $28 takes the slots of sprites 5 to 7 (HRM, DMA time
+    slots): sprite 6, from line 194 on, shows from line 200 on. Colour 5 set below the window holds at the next frame's top"""
     ev = {}
     for l, at, r, v in beam5(): ev.setdefault(l, []).append((2 * at, r, v))
     pal, img = [col12(n) for n in range(32)], []
+    pal[5] = 0xF80                         # the last move of the frame before
+    two = 0                                # plane 2 has plane 1's data
     pos, ctl, arm, dat = [0] * 8, [0] * 8, [False] * 8, [[0, 0] for _ in range(8)]
     for y in range(256):
         q = [(h, 0, r, v) for h, r, v in ev.get(0x2C + y, []) if r >= 0x180]
@@ -167,8 +175,8 @@ def frame5():
                 if r & 4: q.append((h + 1, 1, r, v))
                 if r & 6 != 6: q.append((h + 2, 2, r, v))
         q.sort(key=lambda e: e[0])
-        if y == 148: pos[6], ctl[6], arm[6], dat[6] = 0x54, 0, True, [S16[0][0], S16[1][0]]    # DMA
-        if y == 164: arm[6] = False
+        if y in (148, 200): pos[6], ctl[6], arm[6], dat[6] = 0x54, 0, True, [S16[0][0], S16[1][0]]    # DMA
+        if y in (164, 210): arm[6] = False
         sh, row = [[0, 0] for _ in range(8)], []
         for h in range(2, 0x81 + 320):
             while q and q[0][0] <= h:
@@ -180,6 +188,7 @@ def frame5():
                 elif r & 2: ctl[n] = v; arm[n] = False
                 else: pos[n] = v & 0xFF
             c = pf(1, h - 0x81, y) if h >= 0x81 else 0
+            if c: c |= two
             for n in range(7, -1, -1):
                 v = sh[n][0] >> 15 | (sh[n][1] >> 15) << 1
                 if v: c = 16 + 4 * (n >> 1) + v
@@ -187,6 +196,8 @@ def frame5():
                 if arm[n] and h == pos[n] << 1 | ctl[n] & 1: sh[n] = list(dat[n])
             if h >= 0x81: row.append(pal[c])
         for _, w, r, v in q: assert False, 'a move behind the window: line %d' % y
+        for h, r, v in ev.get(0x2C + y, []):
+            if r == 0x0E6: assert h > 2 * 0xD8; two = 0 if v else 2
         img.append(row)
     return img
 

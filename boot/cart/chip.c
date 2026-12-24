@@ -838,6 +838,7 @@ u32 voidfaults_c;
 #define PTE_CUS_INV MM_NEVER                      /* PDT 00, a page nothing maps (memmap.h MM_NEVER: erratum 12) */
 int rmode;                          /* a program runs on VBR 0 (custom_rmode); vecs.c tod_count */
 static int rd_tr, cus_tr;
+static u8 bz_tr;                    /* tracing a read of DMACONR that ends a blit's time (acc_fault_c) */
 static int low_tr;                  /* tracing a write to page 0 */
 u16 trace_ipl;
 int tracing;
@@ -1247,13 +1248,22 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			/* a read of the custom page: the beam position as it is now, the page readable for the
 			 * restarted instruction (traced; trace_c makes it invalid again) */
 			rdfaults_c++;
-			if (((fa - 4) & 0xFFF) < 4) beam_rd = 1;       /* VPOSR, VHPOSR: a beam poll (vecs.c beam_rd) */
+			/* VPOSR, VHPOSR: a beam poll (vecs.c beam_rd); another read: the program does more (beam_n). The level is
+			 * asked first: the other order costs every trap 16 instructions, the compiler short of registers */
+			if ((F16(0) & 0x0700) < 0x0300) {
+				if (((fa - 4) & 0xFFF) < 4) beam_rd = 1; else beam_n = 0;
+			} else if (((fa - 4) & 0xFFF) < 4) beam_rd = 1;
 			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) vb_poll(frame);   /* INTREQR (vecs.c) */
 			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines kept for it (sprite.c) */
 				clx_rd = 1;
 				if (spr_cqn) spr_late();
 			}
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
+			/* DMACONR while a blit's interrupt waits (vecs.c irq_due): BBUSY once more, and the blit ends with this
+			 * read: on an Amiga BBUSY falls as BLIT comes, so a program that waits for the one has the other behind
+			 * it. SuperStardust's intro sets up its next blit after such a wait; BLIT came amid it, its handler
+			 * started a blit too, and the program's BLTSIZH then filled over the copper list and the vectors */
+			if (blit_new && (fa & 0xFFC) == 0) { CW(0x002) |= 0x4000; bz_tr = 1; }
 			beam_live();
 			pte_put(pte_custom, PTE_CUS_WP, 0x00DFF000);
 			rd_tr = 1;
@@ -1351,6 +1361,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	}
 	if (pg != 0x00DFF000) return 0;
 	wfaults_c++;
+	if ((F16(0) & 0x0700) < 0x0300) beam_n = 0;        /* the program goes on (vecs.c beam_n) */
 	acc_range(fa, ssw, pg, &lo, &hi, &ehi);
 	if (wbs_done(frame, ssw)) { TRAP_NOTE(1); return 1; }
 	/* No write-back completed the write: RTE restarts the instruction (qemu's 68040 restarts it instead of
@@ -1505,6 +1516,7 @@ int trace_c(u32 frame)
 	if (rm_pend) { rm_pend = 0; cus_restore(); }
 	else if (cus_tr || rd_tr) pte_put(pte_custom, PTE_CUS_INV, 0x00DFF000);
 	rd_tr = 0;
+	if (bz_tr) { bz_tr = blit_new = 0; CW(0x002) &= (u16)~0x4000; ir_show(); irq_soft |= intreq & 0x0040; irq_new = -1; }
 	if (!cus_tr) return 1;                       /* a read, or none */
 	cus_tr = 0;
 	/* two passes: every strobe cell gets its value back before any replay, since a replayed

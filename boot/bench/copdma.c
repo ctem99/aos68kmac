@@ -291,7 +291,7 @@ static void lag_phase(void *exec, u16 *big)
 {
 	static struct { void *s, *p; u8 type; signed char pri; char *name; void *data; void (*code)(void); } is;
 	void *old;
-	u32 i, k, lost = 0;
+	u32 i, k, lost = 0, taken = 0, before, behind;
 	char b[160], *p;
 	is.type = 2; is.name = 0; is.data = (void *)bl; is.code = bl_int;    /* NT_INTERRUPT */
 	old = (void *)lib(exec, -162, 6, 0, 0, &is);                        /* SetIntVector(INTB_BLIT) */
@@ -305,11 +305,23 @@ static void lag_phase(void *exec, u16 *big)
 		for (k = 0; k < 2000000 && bl[1] + bl[2] == n; k++) ;
 		if (bl[1] + bl[2] == n) lost++;
 	}
+	before = bl[1]; behind = bl[2];
+	/* a wait until BBUSY is clear: on an Amiga BLIT comes as it falls, so its handler has run by the loop's end */
+	for (i = 0; i < 200; i++) {
+		u32 n = bl[1] + bl[2];
+		CUSTL(0x040) = 0x01000000; CUSTL(0x054) = (u32)big; CUST(0x066) = 0;
+		CUST(0x058) = (u16)(256 << 6);
+		while (CUST(0x002) & 0x4000) ;
+		if (bl[1] + bl[2] != n) taken++;
+		for (k = 0; k < 2000000 && bl[1] + bl[2] == n; k++) ;
+	}
 	CUST(0x09A) = 0x0040;
 	lib(exec, -162, 6, 0, 0, old);
 	CUST(0x09C) = 0x0040;
-	p = str(b, "[copdma] BLIT interrupts: before the next instruction "); p = dec(p, bl[1]); p = str(p, ", behind it ");
-	p = dec(p, bl[2]); p = str(p, ", none "); p = dec(p, lost); p = str(p, " of 200\n"); *p = 0;
+	p = str(b, "[copdma] BLIT interrupts: before the next instruction "); p = dec(p, before); p = str(p, ", behind it ");
+	p = dec(p, behind); p = str(p, ", none "); p = dec(p, lost); p = str(p, " of 200\n"); *p = 0;
+	say(b);
+	p = str(b, "[copdma] BBUSY waited for: BLIT taken by then "); p = dec(p, taken); p = str(p, " of 200\n"); *p = 0;
 	say(b);
 }
 

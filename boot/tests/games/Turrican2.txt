@@ -12,6 +12,6 @@ joy right 1000
 moved run : mem $CC w > old+8                           # the figure's place on the map
 joy up+right 600
 moved jump : mem $CC w > old
-joy fire 1000
-moved fired : mem $9B90 w != old                       # a shot under way: 0 without one
+until 10 mem $9B90 w != old : joy fire 200              # a shot under way: 0 without one, and 0 again when it has left the screen
+moved fired : mem $9B90 w != old                        # (46 frames after the press at the latest: hence the short one)
 measure play 10

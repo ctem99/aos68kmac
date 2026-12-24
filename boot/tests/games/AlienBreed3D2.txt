@@ -14,8 +14,11 @@ wait 4
 until 30 colours 30
 mark menu 20                                           # the fire has 26 to 31 colours
 joy fire 300                                           # Play Game
-wait 8
-mark story 1
+until 20 area 000000 99                                # the menu gone: the loading
+wait 4                                                 # one flash of the picture in it, then black for 3 s
+until 40 colours 20                                    # the text
+wait 2
+mark story 16
 joy fire 300
 wait 6
 joy fire 300                                           # the level's own text
@@ -23,9 +26,9 @@ wait 8
 key k 300                                              # the keyboard: on the port the game takes the joystick for a CD32 pad
 wait 3
 mark play 24
-key up 1200
-moved walk 5
+key up 1500
+moved walk : mem $75B918 w > old                       # the place in the level
 key left 1000
-moved turn 1
+moved turn : mem $777A16 w < old                       # the direction
 key alt_r 600                                          # the gun: AMMO goes down
 measure play 10

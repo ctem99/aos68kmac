@@ -157,6 +157,13 @@ table", at address 0 as on a 68000.
   before, leaves that frame undrawn (cart/vecs.c beam_rd): the renders start at the same line each frame, so one of
   nearly a frame left a program that polls the beam with its interrupts off the same few lines every frame (WHDLoad
   20.1's takeover waits for V8 set, then clear: it saw lines 29-40 only and waited for ever, test whdload_wbs).
+  A render that ends within its frame hides the same lines each time too. So a program below level 3 that only polls the beam
+  gets every 17th frame undrawn (cart/vecs.c beam_n): Lemmings waits for one line so.
+  The filling of the Mac's sound chip hides lines as well, 20 and more in a row (some 5 ticks of mixing). qemu's audio timer asks
+  for it every 10 ms, half a PAL frame, so it lay on the same lines for 40 frames and more, drawn or not: Worms waits for
+  line 240, gives up after 30,000 reads of the beam and stopped with its own error. While the beam is polled, two fillings
+  start at once and the next two 8 ticks later (cart/devices/audio.c macaudio_tick). The sound chip has 23 ms left when it asks.
+  Test vbr0 checks both: with a word-long loop on four channels a line off the picture went unread for 73 frames, now for 5.
 - The beam (cart/vecs.c beam_set; HRM Appendix C "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"): PAL,
   313 lines of 227 colour clocks (a long field: VPOSR LOF set, below), 50 VIA clocks a line (50.05 Hz), unless an ECS
   or AGA Agnus is presented and BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL
@@ -231,6 +238,15 @@ table", at address 0 as on a 68000.
     2, Lemmings, Xenon 2; 2026-12-21) only Battle Squadron changes a colour inside the window in a way that shows.
   The beam's place comes from the copper's cycles beside the bitplane fetches (cop_at, cop_ix), measured in WinUAE 6.1.0;
   bench/sprtest phase 5 checks it. All other registers have one value a line.
+- Plane registers and DMACON written behind a line's last bitplane fetch count for the next line (cart/vecs.c plm); a sprite's
+  move is never put off. Phase 5 has a plane pointer moved at HP $D8.
+- Colours set at the end of a frame, behind its last drawn line, are the next frame's at its top (cart/vecs.c last_gen).
+  SuperStardust's play and GloomCD32 had the former ones there. Phase 5 sets colour 5 so.
+- A line's bitplane fetch takes the DMA slots of the sprites it reaches: sprite n's are at colour clocks $15 + 4n and two behind
+  (WinUAE custom.cpp bprun). With DDFSTRT $28 sprites 5 to 7 have no DMA on the lines of the window (Worms' landscape
+  showed freed memory as sprite 5); phase 5, lines 192 to 199.
+- Limit: the border above and below the window has one colour a frame, COLOR00 at line $20 (cart/vecs.c s_bg24). Lemmings' list sets
+  COLOR00 to $003 there and to 0 further down: the 19 rows below its window show $003 where the chips give black.
 - What eight AGA games needed (2026-12-21; each in cart/vecs.c or cart/sprite.c
   at the comment that names the game):
   - A line's bitplane fetch loads the shifters on the grid of its fetch width (64 pixels with FMODE 3, from colour clock
@@ -519,7 +535,11 @@ table", at address 0 as on a 68000.
 - The BLIT interrupt (cart/vecs.c irq_due, BLIT_LAG): a blit is done inside the write of BLTSIZE, its interrupt comes a
   display line of the program's own running time later, as on an Amiga the instructions after BLTSIZE run before the blit
   ends. Banshee sets the count its level 3 handler goes by in the instruction after BLTSIZE and waited for ever. Until
-  then INTREQR shows no BLIT (chip.c ir_show). Tests traps, copdma.
+  then INTREQR shows no BLIT (chip.c ir_show). A read of DMACONR in that time ends it: the read shows BBUSY, BLIT is
+  shown and its interrupt taken right after the instruction (chip.c acc_fault_c, trace_c), as on an Amiga BBUSY falls and
+  BLIT comes together. SuperStardust's intro waits for BBUSY and sets up its next blit; BLIT came amid that, its handler's
+  own blit left its control words behind, and the program's BLTSIZH filled downwards over the copper list and the
+  vectors. Tests traps, copdma.
 - The CIAs' ICR shows every flag, bit 7 and the interrupt line only one the mask enables (vecs.c icr_out): XTreme Racing
   ends its music by taking timer A out of CIA-B's mask while the timer runs on. Test traps.
 - Vectors no 68040 takes on a Mac (16-23, 64-255) and the FPU's (48-63) are zero in a program's page 0 once WHDLoad has

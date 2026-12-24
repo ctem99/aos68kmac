@@ -12,6 +12,7 @@ mouse 40 160                                           # on "1 PLAYER"
 button left 300
 until 30 change 60
 wait 3
+other 19                                               # the border below the window: one colour a frame (docs/cartridge.md), here COLOR00 of line $20
 mark level
 button left 300
 until 30 change 60

@@ -33,6 +33,8 @@
  *      start. y 108-131: colours 5, 0 and 5 changed on the line. y 136-143: WAITs already passed between two colours. y
  *      148-163: sprite 6 by DMA, moved behind its place and back on every line. y 168-175: sprite 0 moved 24 times
  *      without a pause, started again every 8 pixels (the cartridge's 23 pieces a line and the sprite).
+ *      y 180-187: plane 2's pointer moved behind the line's last fetch, by turns to plane 1's data and back to zeros, which
+ *      the next line shows. y 194-209: sprite 6 by DMA again, whose slots the planes' fetch takes up to y 199 (DDFSTRT $28).
  * With the argument SER the output goes to Paula's serial port at 9600 baud (as bench/shrtest), for a run in WinUAE:
  * bench/sprtest_winuae.py.
  * Built by "make sprtest" (bench/), position independent, one hunk, no relocations. */
@@ -188,10 +190,12 @@ static u16 *cop_col12(u16 *c)
 static u16 *cop_wait(u16 *c, int line) { *c++ = (u16)((line & 0xFF) << 8 | 0x07); *c++ = 0xFFFE; return c; }
 static u16 *cop_end(u16 *c) { *c++ = 0xFFFF; *c++ = 0xFFFE; return c; }
 
-static void show(void *gfx, void *dos, u16 *cop, int ph)
+/* last: the list's last colour, set anew with the picture at rest: the top of the frame after it follows */
+static void show(void *gfx, void *dos, u16 *cop, int ph, u16 *last)
 {
 	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
 	dos_delay(dos, 20);
+	if (last) *last = 0xF80;
 	(void)CUST(0x00E);                                                      /* cleared on an Amiga: the last phase's collisions */
 	dos_delay(dos, 20);
 	say("[sprtest] phase "); hx((u32)ph, 1); say(" ready clxdat "); hx(CUST(0x00E), 4); say("\n");
@@ -217,12 +221,12 @@ static u16 *l5_line(u16 *c, int y, const u8 *pos, int n, int datb)
 	}
 	return c;
 }
-static u16 *l5_list(u16 *c)
+static u16 *l5_list(u16 *c, u32 pl)
 {
 	static const u8 p8[8] = { 0x54, 0x5D, 0x65, 0x88, 0x90, 0xB2, 0xBB, 0xC3 };
 	static const u8 p12[12] = { 0x50, 0x58, 0x60, 0x68, 0x80, 0x88, 0x90, 0x98, 0xAE, 0xB6, 0xBE, 0xC6 };
 	int y, k, odd, i;
-	WT(4, 6); M(0x100, 0x5200);
+	WT(4, 6); M(0x18A, col12(5)); M(0x100, 0x5200);
 	for (y = 8; y < 16; y++) c = l5_line(c, y, p8, 8, 1);
 	WT(16, 6); M(0x142, 0); M(0x14A, 0);
 	for (y = 20; y < 28; y++) c = l5_line(c, y, p12, 12, 0);
@@ -266,6 +270,13 @@ static u16 *l5_list(u16 *c)
 		for (i = 0; i < 24; i++) M(0x140, 0x3C + 4 * i);
 	}
 	WT(176, 6); M(0x142, 0);
+	for (y = 180; y < 188; y++) {
+		u32 p = pl + (y & 1 ? PLSZ : 0);                                    /* plane 2: zeros, or plane 1's */
+		WT(y, 0xD8); M(0x0E4, p >> 16); M(0x0E6, p);
+	}
+	WT(192, 6); M(0x092, 0x28); M(0x108, -4); M(0x10A, -4);
+	WT(200, 6); M(0x092, 0x38); M(0x108, 0); M(0x10A, 0);
+	WT(211, 0xDE); WT(256, 6); M(0x18A, 0x08F);                                /* below the window: the next frame's first lines */
 	return c;
 }
 
@@ -277,7 +288,7 @@ int run(const char *args)
 	static const u16 a6[1] = { 0x5555 }, b6[1] = { 0x3333 }, a7[1] = { 0x0F0F }, b7[1] = { 0x00FF };
 	static const u16 a2w[2] = { 0x5555, 0x5555 }, b2w[2] = { 0x3333, 0x3333 }, a3w[2] = { 0x0F0F, 0x0F0F }, b3w[2] = { 0x00FF, 0x00FF };
 	static const int x1[6] = { 16, 24, 56, 96, 60, 136 }, y1[3] = { 20, 100, 180 }, y3[2] = { 40, 170 }, y4[3] = { 30, 150, 200 };
-	static const int y5[1] = { 148 };
+	static const int y5[2] = { 148, 194 };
 	static const int x4[8] = { 16, 24, 80, 80, 140, 190, 230, 270 };
 	u8 *mem, *pl;
 	u16 *cop, *c, *sp[8], *q, *s4 = 0;
@@ -309,7 +320,7 @@ int run(const char *args)
 	cop_end(c);
 	CUST(0x098) = 0;
 	CUST(0x096) = 0x83A0;                                                   /* DMAEN, BPLEN, COPEN, SPREN */
-	show(gfx, dos, cop, 1);
+	show(gfx, dos, cop, 1, 0);
 	CUST(0x098) = 0x1082;
 	dos_delay(dos, 5);
 	(void)CUST(0x00E);
@@ -336,7 +347,7 @@ int run(const char *args)
 	CUST(0x16A) = (u16)((0x80 + 200) & 1);
 	CUST(0x16E) = 0x0FF0;
 	CUST(0x16C) = 0xF0F0;
-	show(gfx, dos, cop, 2);
+	show(gfx, dos, cop, 2, 0);
 	dos_delay(dos, 150);
 	CUST(0x16A) = 0;                                                        /* sprite 5 disarmed */
 	CUST(0x096) = 0x8020;
@@ -349,7 +360,7 @@ int run(const char *args)
 	c = cop_col12(c);
 	c = cop_wait(c, 0x2C + 128); *c++ = 0x104; *c++ = 0x004B;
 	cop_end(c);
-	show(gfx, dos, cop, 3);
+	show(gfx, dos, cop, 3, 0);
 	dos_delay(dos, 150);
 
 	/* phase 4: AGA sprite colour banks, 32-pixel sprites */
@@ -393,22 +404,23 @@ int run(const char *args)
 		*c++ = 0x100; *c++ = 0x4201; *c++ = 0x106; *c++ = 0x0C02;
 		c = cop_wait(c, 0x2C + y4[2] + 10); *c++ = 0x10C; *c++ = 0x108C; *c++ = 0x104; *c++ = 0;
 		cop_end(c);
-		show(gfx, dos, cop, 4);
+		show(gfx, dos, cop, 4, 0);
 		dos_delay(dos, 150);
 	} else say("[sprtest] phase 4 skipped (no AGA)\n");
 
 	/* phase 5: moves within a line */
 	draw(pl, 1);
 	c = q;
-	sp[6] = c; c = spr_list(c, 1, 40, y5, 1, 16, sa, sb, 0);
+	sp[6] = c; c = spr_list(c, 1, 40, y5, 2, 16, sa, sb, 0);
 	*c = c[1] = 0;
 	for (i = 0; i < 8; i++) if (i != 6) sp[i] = c;
 	c = cop_head(cop, pl, 0x4200, 0, 0x0024, 0, 0x0011, sp);
 	*c++ = 0x0F0; *c++ = (u16)((u32)(pl + PLSZ) >> 16); *c++ = 0x0F2; *c++ = (u16)(u32)(pl + PLSZ);   /* plane 5: plane 2's zeros */
 	c = cop_col12(c);
-	c = l5_list(c);
+	c[-54] = 0x188; c[-53] = col12(4);                                      /* colour 5 at the top: the former frame's last */
+	c = l5_list(c, (u32)pl);
 	cop_end(c);
-	show(gfx, dos, cop, 5);
+	show(gfx, dos, cop, 5, c - 1);
 	dos_delay(dos, 150);
 
 	/* give the display back */

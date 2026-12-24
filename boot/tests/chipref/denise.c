@@ -93,7 +93,7 @@ int field(const u16 *c, u16 *o, int n)
 				else if (e[3] == 1) spr_move(e[0] | 1, e[1]);
 				else cut = 1;
 			}
-			m = spr_dmaq(y, l[0]);
+			m = spr_dmaq(y, l[0] ? 8 : 0);
 			if (cut) {
 				for (i = 0; i < l[1]; i++) if (l[2 + 4 * i + 3] == 2) spr_cut(l[2 + 4 * i], l[2 + 4 * i + 1], l[2 + 4 * i + 2] - 11);
 				m = spr_cut_end();

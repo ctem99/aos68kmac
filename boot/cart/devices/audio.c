@@ -67,6 +67,7 @@ static struct chan ch[4];
 static struct ioa *allocq;               /* ADCMD_ALLOCATEs waiting for channels */
 static s16 nextkey;
 static u8 asc_up, asc_on, asc_bm;          /* asc_bm: Batman/EASC (version $Bx) */
+static u8 fills, held;                     /* macaudio_tick: fillings * 2, bit 0: the last one is over; ticks this one still waits */
 static u32 since, silent_acc, pace_acc;
 static s32 level_est;
 static u8 rom_vol, rom_fifo, asc_vol;      /* $806, $803 as the Mac left them; $806 in use */
@@ -74,6 +75,7 @@ u8 maud_time_pace;                         /* sound test variant 4: feed by elap
 #define B_HALF 0x04                        /* $804 bit 2: FIFO B less than half full */
 static u16 tail;
 extern volatile u8 asc_irq_st, asc_dead;      /* vecs.c: level-5 acknowledged status bits; chip given up */
+extern u8 beam_n;                          /* vecs.c: renders since the program did more than read the beam (beam_rd: vecs.h) */
 
 static u8 asc_status(void)               /* FIFO interrupt status (reading acknowledges) + what the level-5 handler saw */
 {
@@ -244,7 +246,18 @@ void macaudio_tick(u32 d)
 		return;
 	}
 	since += d;
-	if (!(asc_status() & B_HALF)) {          /* not "below half": full enough, or no news since the last read */
+	/* The filling takes some 5 ticks whole, 20 lines and more in which a program does not run. qemu's audio timer asks for
+	 * it every 10 ms, half a PAL frame: at the same lines for 40 frames and more, and Worms, which waits for line 240 and
+	 * gives up after 30,000 reads, stopped with its error. So while the beam is polled two fillings start at once and the
+	 * next two 8 ticks later (the FIFO's other half lasts 23 ms): the lines they hide are free in every second frame,
+	 * and in every second one of those left undrawn, 17 apart (vecs.c beam_n). By the request, not by the frame: one held
+	 * over the frame's end would start where the last one of the frame before runs on. */
+	if (asc_irq_st && (beam_rd | beam_n)) {
+		if (fills & 1) { fills++; held = (u8)((fills & 4) << 1); }
+		if (held) { held--; return; }
+	}
+	if (!(asc_status() & B_HALF)) {
+		fills |= 1;       /* not "below half": full enough, or no news since the last read */
 		if (since < 15000) return;       /* 19 ms without news (qemu): one sample refreshes the status */
 		since = 0;
 		mix(1);

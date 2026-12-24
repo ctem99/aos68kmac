@@ -10,7 +10,7 @@ mark title 16                                          # letters, the player and
 joy fire 300
 wait 7
 mark play 16
-joy right 1000
+until 15 change 5 : joy right 1000                     # the level starts at different times
 moved run 5
 joy down 800
 joy right+fire 800
