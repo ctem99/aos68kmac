@@ -81,7 +81,8 @@ Each entry states what holds now and why. How it works in detail: the code named
   the same rules (boot/kssites.py for the built-in Kickstart, boot/kickfile/kssites.h for a file); a write that they do not find
   takes the trap. Counts and details: boot/docs/cartridge.md.
 - Open as speed measures: lazy masking (the cell's page write protected only while a Mac interrupt is pending),
-  and the same rewrites for loaded programs through a LoadSeg hook (per-game Line-A lists).
+  and the same rewrites for loaded programs through a LoadSeg hook, the places found while the
+  program runs, with no list per game.
 
 ## D5. The chipset in software, Picasso96 for speed, no chipset hardware
 
