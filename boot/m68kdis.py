@@ -11,7 +11,7 @@ DEFAULT_SKIP_ZEROES_AT_END 3), addresses printed "0x" + hex (objdump_print_addr 
 
 The table below leaves out the entries m68k_scan_mask never prints with (a 'D' or 't' place: the divul/divsl and
 FPU variants with one register in two places); the others are in m68k-opc.c's order, which decides between entries
-that match the same words. Proved against m68k-elf-objdump 2.47 by kssites.py --check.
+that match the same words. Proved against m68k-elf-objdump 2.47 by ../tools/romcmp/ksread.py --objdump.
 
 decode(image, base, addr): (length, text) of the instruction at addr (image[0] at base), or (-1, text) on a memory
 error (objdump stops there); text as objdump prints it after the raw words.

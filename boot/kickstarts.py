@@ -7,7 +7,7 @@ kick40063.A600, kick40068.A1200 and kick40068.A4000 (3.1), each with the relocat
 util/boot/skick346.lha); an encrypted image of the Amiga Forever CDs with their rom.key beside it. kick37175.A500 and
 kick39106.A1200 are the names that archive's .RTB files have.
 - An .RTB file begins with the checksum of its Kickstart, the long 24 bytes before the ROM's end (all seven of them measured
-  against the ROMs of KNOWN).
+  against the ROMs of WHDLOAD).
 - An encrypted image is "AMIROMTYPE1", then the ROM with rom.key repeated over it by exclusive or (measured: the encrypted
   dumps of 1.2, 1.3, 2.04, 3.0 and 3.1 against the plain ones, a key of 2069 bytes)."""
 import functools, hashlib, os, re, struct, sys
@@ -22,20 +22,20 @@ CRYPTED = b'AMIROMTYPE1'
 SIZES = (0x40000, 0x80000, 0x100000)
 FILE_MAX = 0x100000 + 8192                         # the largest file that kickfile/kickfile.c reads
 NAME_MAX = 30                                      # a file name on an OFS or FFS volume
-# sha256: (version, machines, the name in DEVS:Kickstarts). The dumps marked as verified in the ROM collection
+# sha256: the name that WHDLoad looks for in DEVS:Kickstarts. The dumps marked as verified in the ROM collection
 # (TOSEC's [!]); the ones without the mark are the contents of the encrypted Amiga Forever files, which the guide gives the same names
-KNOWN = {
-    '87cddb1f499e32758de20145e73031a84bab299e3f6e5c8487e76d02b2ee9d16': ('33.180', 'A500/A1000/A2000', 'kick33180.A500'),
-    'ee05862d8102a08436ac4056da7d549db31625c7d47b24dfb7b3c9a5c113ca53': ('34.005', 'A500/A1000/A2000/CDTV', 'kick34005.A500'),
-    '77e887932c8dc94782bbaebe3bc4e7e9f4dac318195db9709a695723a894072d': ('33.180', 'Amiga Forever, 512 KB', 'kick33180.A500'),
-    'fafb349f6137eaac97aa54cef2251247d1770b8da90b41266682cf6a82fbe3ec': ('34.005', 'Amiga Forever', 'kick34005.A500'),
-    '36fd3939d9703670f5ddf122cc64a55f65ec530fbc874192ca241ed3ad9d0ded': ('34.005', 'Amiga Forever, 512 KB', 'kick34005.A500'),
-    'd0b70e8a1772614b897f92c33cb299bed3fc8e3de488fc12f67f97fc2486eb79': ('37.175', 'A500+', 'kick37175.A500'),
-    '293beea59d7de4caab3e07223d66e844ad5268eb06a04f405b523a0a1543d64c': ('39.106', 'A1200', 'kick39106.A1200'),
-    '8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee': ('40.063', 'A500/A600/A2000', 'kick40063.A600'),
-    '6d43840d4099a74170ea0f0425b6257c3891ebcaa39c4d1840075a9ab22b5707': ('40.068', 'A1200', 'kick40068.A1200'),
-    '71236ed62c85394a3ad7d0d8d65405bac7a10083e06ba6b82120dacc7a00fe9a': ('40.068', 'A4000', 'kick40068.A4000'),
-    'a591a46f69d02875e4ff6e8efe8c7e90b63e3ca41ca7cf5715bf7b3b9a25e241': ('40.068', 'A4000, Amiga Forever', 'kick40068.A4000'),
+WHDLOAD = {
+    '87cddb1f499e32758de20145e73031a84bab299e3f6e5c8487e76d02b2ee9d16': 'kick33180.A500',
+    'ee05862d8102a08436ac4056da7d549db31625c7d47b24dfb7b3c9a5c113ca53': 'kick34005.A500',
+    '77e887932c8dc94782bbaebe3bc4e7e9f4dac318195db9709a695723a894072d': 'kick33180.A500',
+    'fafb349f6137eaac97aa54cef2251247d1770b8da90b41266682cf6a82fbe3ec': 'kick34005.A500',
+    '36fd3939d9703670f5ddf122cc64a55f65ec530fbc874192ca241ed3ad9d0ded': 'kick34005.A500',
+    'd0b70e8a1772614b897f92c33cb299bed3fc8e3de488fc12f67f97fc2486eb79': 'kick37175.A500',
+    '293beea59d7de4caab3e07223d66e844ad5268eb06a04f405b523a0a1543d64c': 'kick39106.A1200',
+    '8c8a0cf04f91b88eaf0c4f1126041987067e2286a8ee590bdbae447a8000c5ee': 'kick40063.A600',
+    '6d43840d4099a74170ea0f0425b6257c3891ebcaa39c4d1840075a9ab22b5707': 'kick40068.A1200',
+    '71236ed62c85394a3ad7d0d8d65405bac7a10083e06ba6b82120dacc7a00fe9a': 'kick40068.A4000',
+    'a591a46f69d02875e4ff6e8efe8c7e90b63e3ca41ca7cf5715bf7b3b9a25e241': 'kick40068.A4000',
 }
 # the first long of the .RTB file for each name
 RTB_SUM = {'kick33180.A500': 0x56F2E2A6, 'kick34005.A500': 0x15267DB3, 'kick37175.A500': 0x000B927C, 'kick39106.A1200': 0x8B56E930,
@@ -46,37 +46,32 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def named(entry):
-    return 'Kickstart %s (%s)' % entry[:2]
-
-
 def is_rom(d):
     """a Kickstart image: 256 KB, 512 KB or 1 MB that begin with $1111, $1114 or $1116 and a JMP (exec's start)"""
     return len(d) in SIZES and d[:2] in (b'\x11\x11', b'\x11\x14', b'\x11\x16') and d[2:4] == b'\x4e\xf9'
 
 
 def rom_text(d):
-    """a ROM image that is not in KNOWN, by its header (version and revision at byte 12)"""
-    return 'a ROM image of version %d.%d, %d KB' % (version(d) + (len(d) >> 10,))
+    """what a Kickstart image is, by what is in it: its header's version and revision, its size (256 KB taken twice are 256 KB)"""
+    if d[:len(d) // 2] == d[len(d) // 2:]: d = d[:len(d) // 2]
+    return ('Kickstart without a version number' if version(d) == (0xFFFF, 0xFFFF) else 'Kickstart version %d.%d' % version(d)) + ', %d KB' % (len(d) >> 10)
 
 
 # ---- the Kickstart an image starts from
 EXEC_MIN = 36                                      # kickfile/kickfile.c
-FAST = 'the cartridge has no write tables for it: slower, as all writes to the chips go through the MMU'
 
 
 def base(path, aros=False):
     """(data, name) of the Kickstart at path as the image takes it: 512 KB, plain. Decided by what is in the file, by the rules
     of the Kickstart file module (kickfile/kickfile.c Shape, Needs), never by its release: an image of 512 KB, or of 256 KB, then twice, alone or in a
-    larger file; with its bytes swapped; encrypted with a rom.key in its drawer. One the cartridge has write tables for (kssites.py
-    TABLES, by sha256) stays as it is, any other is adapted (adapted), with a note in the name. aros: the AROS ROM is what the image has without a --kickstart"""
+    larger file; with its bytes swapped; encrypted with a rom.key in its drawer. Each is adapted (adapted). aros: the AROS ROM is what the image has without a --kickstart"""
     st = os.stat(path) if os.path.isfile(path) else None
     return _base(path, aros, st and (st.st_size, st.st_mtime_ns))
 
 
 @functools.lru_cache(4)
 def _base(path, aros, _):
-    import fontgen, kssites
+    import fontgen
     d = read(path, 'Kickstart')
     no = lambda why: Refused('Not accepted: %s (%s)' % (path, why))
     if d.startswith(CRYPTED):
@@ -88,17 +83,11 @@ def _base(path, aros, _):
         raise no('the AROS ROM %d.%d%s' % (version(d) + (': it is taken when --kickstart is left out' if aros else '',)))
     d = shape(d, no)
     why = lacks(d)
-    if why: raise no('%s: %s' % (known(d), why))
-    name = known(d)
-    if sha(d) not in kssites.TABLES: d, name = adapted(d), '%s; %s' % (name, FAST)
+    if why: raise no('%s: %s' % (rom_text(d), why))
+    d, name = adapted(d), rom_text(d)
     try: fontgen.glyphs(d)
-    except (AssertionError, ValueError, IndexError, struct.error, SystemExit): raise no('%s: no font topaz 8 in it' % known(d))
+    except (AssertionError, ValueError, IndexError, struct.error, SystemExit): raise no('%s: no font topaz 8 in it' % name)
     return d, name
-
-
-def known(d):
-    if d[:len(d) // 2] == d[len(d) // 2:] and sha(d) not in KNOWN: d = d[:len(d) // 2]             # 256 KB, taken twice
-    return named(KNOWN[sha(d)]) if sha(d) in KNOWN else rom_text(d)
 
 
 def is_head(d):
@@ -149,7 +138,8 @@ def lacks(d):
 
 def adapted(d):
     """the image d without what an Amiga board or a CPU's own MMU setup asks for and the Mac cannot give, by the instructions (kickfile.c Adapt,
-    which does the same to a file of Devs/Kickstarts); the checksum refitted"""
+    which does the same to a file of Devs/Kickstarts); the checksum refitted. Of these the cartridge changes the ones it knows by their exact words itself
+    (cart/vecs.c patch_ttregs, patch_a4000), to the same words, and finds them done here"""
     w = list(struct.unpack('>262144H', d))
     i = 0
     while i < 0x40000 - 0x100:
@@ -189,14 +179,14 @@ def swapped(d):
 
 
 def found(d):
-    """(image, what) of the first Kickstart in a file as kickfile/kickfile.c Shape looks for one, whole at a multiple of 256 KB, in either byte order; None without one"""
+    """(image, what: rom_text) of the first Kickstart in a file as kickfile/kickfile.c Shape looks for one, whole at a multiple of 256 KB, in either byte order; None without one"""
     if not SIZES[0] <= len(d) <= FILE_MAX: return None
     head, first = lambda b: b[:2] in (b'\x11\x11', b'\x11\x14', b'\x11\x16') and b[2:4] == b'\x4e\xf9', None
     for at in range(0, len(d) - SIZES[0] + 1, SIZES[0]):
         for b, order in ((d[at:at + SIZES[1]], ''), (swapped(d[at:at + SIZES[1]]), ', the bytes of each word swapped')):
             for n in (SIZES[1], SIZES[0]):
                 if len(b) < n or not head(b): continue
-                got = b[:n], ('without a version number' if version(b) == (0xFFFF, 0xFFFF) else 'version %d.%d' % version(b)) + ', %d KB' % (n >> 10) + order
+                got = b[:n], rom_text(b[:n]) + order
                 if checksum(got[0]): return got
                 first = first or (got[0], got[1] + ', its checksum wrong')
     return first
@@ -242,7 +232,7 @@ def sources(path):
 
 def collect(paths):
     """[Item] of the files at paths: Kickstart images, .RTB files, rom.key; of a drawer or an LhA archive what it holds of them, its other
-    files passed over. A Kickstart that is not in KNOWN is copied under its .RTB file's name or its own, with a number when two would
+    files passed over. A Kickstart that is not in WHDLOAD is copied under its .RTB file's name or its own, with a number when two would
     have the same one"""
     roms, rtbs, key, crypted, items = [], [], None, [], []
     for path in paths:
@@ -253,8 +243,8 @@ def collect(paths):
             if re.split(r'[/\\ ]', low)[-1] == 'rom.key': key = key or (p, d)
             elif low.endswith('.rtb') and len(d) > 8: rtbs.append((p, d, path if many else None))
             elif d.startswith(CRYPTED): crypted.append((p, d))
-            elif sha(d) in KNOWN: roms.append((p, d, d, ''))
-            elif found(d): roms.append((p, d) + found(d))
+            elif sha(d) in WHDLOAD: roms.append((p, d, d, rom_text(d), WHDLOAD[sha(d)]))
+            elif found(d): roms.append((p, d) + found(d) + (None,))
             elif many: continue
             else: raise Refused('Not accepted: %s (no Kickstart image, .RTB file, rom.key, drawer or LhA archive of them; %d bytes)' % (p, len(d)))
             n += 1
@@ -263,23 +253,21 @@ def collect(paths):
         if not key: items.append(Item(p, 'an encrypted ROM file, AMIROMTYPE1, without its rom.key among the files given; not copied')); continue
         plain = decrypted(d, key[1])
         if not is_rom(plain): raise Refused('Not accepted: %s (no Kickstart with this rom.key: %s)' % (p, key[0]))
-        roms.append((p, d, plain, '' if sha(plain) in KNOWN else found(plain)[1]))
+        roms.append((p, d, plain, rom_text(plain), WHDLOAD.get(sha(plain))))
     if key: items.append(Item(key[0], 'the key of the encrypted Kickstarts', 'rom.key', key[1]))
     names, plains, used, taken = {}, {}, set(), []
-    for p, d, plain, what in roms:
-        entry = KNOWN.get(sha(plain)) if not what else None
-        total = RTB_SUM[entry[2]] if entry else struct.unpack_from('>I', plain, len(plain) - 24)[0]
+    for p, d, plain, text, known in roms:
+        total = RTB_SUM[known] if known else struct.unpack_from('>I', plain, len(plain) - 24)[0]
         rtb = next((i for i, r in enumerate(rtbs) if struct.unpack_from('>I', r[1])[0] == total), None)
-        name = entry[2] if entry else amiga_name(rtbs[rtb][0][:-4] if rtb is not None else p)
-        text = named(entry) if entry else 'Kickstart ' + what
+        name = known or amiga_name(rtbs[rtb][0][:-4] if rtb is not None else p)
         if sha(d) in names.values(): continue
         k, own = 1, name
-        while not entry and name.lower() in names: k += 1; name = '%s_%d' % (own[:NAME_MAX - 3], k)
+        while not known and name.lower() in names: k += 1; name = '%s_%d' % (own[:NAME_MAX - 3], k)
         if name.lower() in names:
             if plains[name.lower()] != sha(plain): items.append(Item(p, '%s; another file given has its name %s; not copied' % (text, name)))
             continue
         names[name.lower()], plains[name.lower()] = sha(d), sha(plain)
-        if entry and rtb is None: text += '; for WHDLoad without its file %s.RTB (%s)' % (name, RTB_FROM)
+        if known and rtb is None: text += '; for WHDLoad without its file %s.RTB (%s)' % (name, RTB_FROM)
         items.append(Item(p, text, name, d))
         if rtb is not None:
             used.add(total)

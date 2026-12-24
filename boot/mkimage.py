@@ -26,8 +26,7 @@ Python: build_image() and the helpers below take the same inputs (mkcd.py uses t
 
 ROM data (rom_data): what the cartridge takes from the ROM is made here, at image time, from the ROM given, so
 that cart.bin is the same whatever ROM it is built with: the Kickstart write sites of vecs.c
-patch_plain and ks_aline (kssites.py tables, chosen by the ROM's sha256: Kickstart 40.063, 40.068 A1200 and A4000;
-none for another ROM, the AROS ROM) and where topaz 8 lies for the status overlay (fontgen.py location). They go
+patch_plain and ks_aline (kssites.py, found by rule in the ROM given) and where topaz 8 lies for the status overlay (fontgen.py location). They go
 into the cartridge's ROM data area (cart/link.ld ks_data, named by the cartridge's header at +$12: its start and
 end, cart.S ks_data_slot; zeros in cart.bin) in the payload; stage 2 copies them with the cartridge into the block. --romdata writes the same bytes
 to a file: the -kernel bench (out/vecs.elf, cart/link_kernel.ld), which has no payload, links them in.
@@ -294,16 +293,16 @@ def hw_room(hw):
     return (32 + code + max(4 * nrel, bss) + 4095) & ~4095
 
 
-def rom_data(ks):
+def rom_data(ks, room=None):
     """the cartridge's ROM data from the ROM image ks (512K; 1M: with the extension image after it), as cart/vecs.c
     struct ks_data: topaz 8's TextFont, tf_CharData and tf_Modulo (fontgen.py location); the sites' count and the
     image's checksum longword, the Line-A sites' count and KS_AL_SUM, the offset of ks_al in tab (kssites.py
-    tables); then tab: ks_site, ks_al"""
+    tables); then tab: ks_site, ks_al. room: the bytes there are for it (None: no limit); sites that do not fit are left out"""
     import fontgen, kssites
     rom, ext = bytes(ks[:0x80000]), bytes(ks[0x80000:]) or None
     tf, data, mod = fontgen.location(rom, ext)
-    sn, ssum, site, an, asum, al = kssites.tables(rom)
-    return struct.pack('>IIIIIHHHH', tf, data, mod, ssum, asum, sn, an, len(site), 0) + site + al
+    sn, ssum, site, an, asum, al = kssites.tables(rom, None if room is None else room - KSD_HEAD.size)
+    return KSD_HEAD.pack(tf, data, mod, ssum, asum, sn, an, len(site), 0) + site + al
 
 
 def cart_rom_data(cart, ks):
@@ -312,13 +311,15 @@ def cart_rom_data(cart, ks):
     o, n = a - CART, e - a
     assert KSD_SLOT + 8 <= o and 0 < n and o + n <= len(cart) and not any(cart[o:o + n]), \
         'cartridge: no empty ROM data area at the start and end its header names at +$12 (cart.S ks_data_slot)'
-    d = rom_data(ks)
+    d = rom_data(ks, n)
     assert len(d) <= n, 'ROM data %d bytes, the cartridge has room for %d (cart/link.ld ks_data)' % (len(d), n)
     c = bytearray(cart)
     c[o:o + len(d)] = d
     return c
 
 
+KSD_HEAD = struct.Struct('>5I4H')                  # cart/vecs.c struct ks_data in front of its tab
+KSD_ROOM = 480                                     # cart/link.ld, link_kernel.ld ks_data
 FONT_BYTES = 95 * 8        # topaz 8: characters $20-$7E, 8 row bytes each (fontgen.py glyphs)
 S2_FONT = 60               # stage2.S hdr_font: the offset of the message font (gate.c gate_font) in stage 2
 HW_FONT = 24               # hwtest/mkimg.py header word 6: the offset of the font (hwtest/out.c ht_font) in the code
@@ -490,6 +491,21 @@ def stage1_alloc(file_len, alloc=0):
     return (max(file_len, alloc) + 4095) // 4096 * 4096 + 16
 
 
+def boot_parts(build, ks):
+    """the boot pieces in the release build directory build (hosttool.py PARTS) and the Kickstart image ks as build_image and payload_part take them: (stage 1, stage 2,
+    cartridge, ks, stage 1's allocation, menu module, hardware test, other modules), the fonts of stage 2 and the hardware test filled from the ROM"""
+    import hosttool
+    s1, s2, cart, alloc, menu, hw = (rd(os.path.join(build, n)) for n in ('stage1.bin', 'stage2.bin', 'cart.bin', 'alloc.txt', 'bootmenu.mod', 'hwtest/hwtest.img'))
+    s2, hw = rom_parts(s2, hw, ks)
+    return s1, s2, cart, ks, int(alloc.decode().strip(), 0), menu, hw, [rd(os.path.join(build, n)) for n in hosttool.MODULES]
+
+
+def build_disk(build, ks, **options):
+    """build_image from the release build directory build and the Kickstart image ks, with every module; options: build_image's"""
+    s1, s2, cart, ks, alloc, menu, hw, mods = boot_parts(build, ks)
+    return build_image(os.path.join(build, 'macdrv.bin'), s1, s2, cart, ks, alloc, menu=menu, hw=hw, mods=mods, **options)
+
+
 def build_image(driver, s1, s2, cart, ks, alloc, out=None, amiga=None, menu=None,
                 profile_always=False, amiga_name=b'Workbench', hw=b'', mods=(), hfs_blocks=HFS_BLOCKS):
     """the boot disk (README.md): returns (image bytes without the Amiga partition, layout dict); written to
@@ -547,7 +563,7 @@ def main(argv):
     argv = list(argv)
     if argv[1:2] == ['--romdata']:
         ext = rd(argv[argv.index('--ext') + 1]) if '--ext' in argv else b''
-        d = rom_data(rd(argv[2]) + ext)
+        d = rom_data(rd(argv[2]) + ext, KSD_ROOM)
         with open(argv[3], 'wb') as f: f.write(d)
         print('ROM data %s: %d bytes, %d sites, %d Line-A sites' % (argv[3], len(d), struct.unpack_from('>H', d, 20)[0],
                                                                      struct.unpack_from('>H', d, 22)[0]))

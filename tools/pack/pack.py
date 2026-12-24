@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(ROOT, 'boot')]
-import hostpaths
+import hostpaths, hosttool
 
 NAME = 'aos68kmac'
 AMITOOLS = ('https://files.pythonhosted.org/packages/98/13/77cca7a74f8c1f503bcab2f20e1b0cbdbcc5aae013869934a7abda219d0e/amitools-0.10.0.tar.gz',
@@ -28,10 +28,6 @@ WITHOUT = {'qemu'}            # boot/qemu.py, for runs of the source tree: aosma
 # the files that the modules read: mkimage.py report.h, kssites.py kshidden.h, monitor/install.py the two others; the AROS ROM
 FILES = ['boot/report.h', 'boot/cart/kshidden.h', 'boot/p96/macmodes.h', 'boot/monitor/macchipset.h'] + [
     'boot/rom/aros/' + n for n in ('aros-rom.bin', 'aros-ext.bin', 'LICENSE', 'NOTICE.md', 'ACKNOWLEDGEMENTS')]
-# the compiled parts: of the release build beside aosmac.py's PART_FILES, and of boot/out
-RELEASE = ['drives.mod', 'kickfile.mod', 'akiko.mod', 'saga.mod', 'folderfs/FolderFileSystem', 'toolboxfs/ToolboxFileSystem', 'Install', 'InstallExtras', 'MacChipset',
-           'cd32/cd.device', 'cd32/freeanim.library', 'net/macether.device', 'net/daynaport.device', 'net/dhcpc', 'net/httpget']
-BENCH = ['hwp/HWProbe', 'cdtest', 'macmidi']
 # the files that amitools reads: the boot block of a floppy disk (amivol.floppy), the limits and relocations of known Kickstart modules (romedit.py)
 DATA = ('amitools/fs/block/bootcode/', 'amitools/data/splitdata/')
 ORIGIN = """amitools 0.10.0 by Christian Vogelgsang, https://github.com/cnvogelg/amitools
@@ -98,12 +94,11 @@ def main():
     a = ap.parse_args()
     build = os.path.abspath(a.build)
     modules, names = own_modules()
-    parts = next(n.value for n in ast.parse(read('aos68kmac/aosmac.py')).body if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'PART_FILES')
     out = {name: read(path) for name, path in TOP.items()}
     out.update({'lib/' + p: read(p) for p in sorted(modules) + FILES})
     out['lib/boot/hostpaths.py'] = b'"""hostpaths.py: empty in the packed tool: every file is the user\'s to name."""\nVENV = AMINET = P96 = \'\'\n'
-    out.update({'lib/boot/out/release/' + p: read(os.path.join(build, p)) for p in ast.literal_eval(parts) + RELEASE})
-    out.update({'lib/boot/out/' + p: read(os.path.join(os.path.dirname(build), p)) for p in BENCH})
+    out.update({'lib/boot/out/release/' + p: read(os.path.join(build, p)) for p in hosttool.PARTS + hosttool.CD_PARTS + hosttool.EXTRAS})
+    out.update({'lib/boot/out/' + p: read(os.path.join(os.path.dirname(build), p)) for p in hosttool.BENCH})
     out.update({'lib/' + p: d for p, d in amitools_files(os.path.abspath(a.amitools), names).items()})
     out['lib/amitools/COPYING'] = read('tools/pack/amitools-COPYING')
     out['lib/amitools/ORIGIN.txt'] = (ORIGIN % AMITOOLS).encode()

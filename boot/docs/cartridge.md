@@ -25,8 +25,8 @@ intena_off and intena_on (cart.S), and its writes to plain custom registers, the
 (cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 211 sites, all of graphics.library (blitter,
 line drawing, display setup, the vertical blank server; POTGO, BEAMCON0 and VPOSW have side effects, their sites in
 potgo.resource, syscheck and graphics are Line-A sites), none in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
-becomes the displacement - $1000). The sites are made by kssites.py at image time from the ROM the image is made
-with ("ROM data" below); the hook
+becomes the displacement - $1000). The sites are found by kssites.py at image time, by rules, in the ROM the image is made
+with ("ROM data" below; the counts here are those of three ROMs of version 40, another has its own); the hook
 rewrites them at the first start of a Mac boot, only in the image whose checksum longword ($FFFFE8) they were found
 with, and keeps a site whose register is not plain. The serial line "plain-register writes to the alias" gives the
 sites rewritten (00 at a ColdReboot, -- for another image).
@@ -44,13 +44,13 @@ instructions on; with the tick alone the handler, which copies the drawn map int
 mostly never ran, and a level began with garbage in half the map (test traps, soft_ints).
 
 Kickstart's writes to the custom page that this leaves on the trap become Line-A sites (below;
-cart/vecs.c ks_aline): 106 MOVE.W/MOVE.L of the forms the handler takes (a source register, an immediate or
-d16(As); the destination $00DFFxxx or d16(An)), 61 with an absolute address to a register with side effects (INTREQ,
+cart/vecs.c ks_aline): 114 MOVE.W/MOVE.L of the forms the handler takes (a source register, an immediate or
+d16(As); the destination $00DFFxxx or d16(An)), 66 with an absolute address to a register with side effects (INTREQ,
 INTENA other than DISABLE and ENABLE, DMACON, BLTSIZE, BLTSIZH, ADKCON, SERDAT, SERPER, DSKLEN, COLOR00; exec's
-interrupt server dispatch "move.w $E(a1),$DFF09C" among them) and 45 through an address register: the registers with
+interrupt server dispatch "move.w $E(a1),$DFF09C" among them) and 48 through an address register: the registers with
 side effects in the regions above, and every custom register where the address register is loaded from a structure
 or kept from a call that can leave it unset (graphics.library's display and sprite setup, a blitter loop), as the trap's
-site log (cart/chip.c trap_note) found them writing the custom page. Made by kssites.py with the alias sites (ROM data ks_al). They
+site log (cart/chip.c trap_note) found them writing the custom page. Found by kssites.py with the alias sites (ROM data ks_al). They
 are made at every start in vecs_init, once the handler, its slot $28 on VBR 0 and the trap are in place (until then
 exec runs on its own Line-A handler), and the A-line words a start before left are put back in the early hook first;
 both only in the image whose original words hash to the table's value, the checksum longword following each change.
@@ -62,12 +62,14 @@ programs. Not taken: CLR to a register with side effects, a source "(An)" (graph
 ROM data: cart.bin holds nothing of a ROM, so it is the same whatever ROM it is built with. What
 the cartridge takes from the ROM, the two site tables above and where topaz 8 lies for the status overlay
 (diagnostics.md "Status overlay"), is made by mkimage.py at image time from the ROM the image is made with
-(rom_data: kssites.py tables, fontgen.py location; with the AROS ROM no sites) and written into the payload's
+(rom_data: kssites.py tables, fontgen.py location) and written into the payload's
 copy of the cartridge, in its ROM data area (cart/link.ld ks_data, 480 bytes, zeros in cart.bin; the cartridge's
 header names its start and end at $F00012, cart.S ks_data_slot). Stage 2 copies it into the block with the cartridge;
 cart/vecs.c reads it as struct ks_data. The -kernel bench (out/vecs.elf), which has no payload, links in the same
-bytes (mkimage.py --romdata, cart/link_kernel.ld). 40.063 and 40.068 A1200 take 472 of the 480 bytes each, 40.068 A4000 473; a ROM whose tables do not fit
-stops mkimage.py.
+bytes (mkimage.py --romdata, cart/link_kernel.ld). The 53 Kickstarts measured take 473 of the
+480 bytes at most; sites that do not fit stay on the trap. The AROS ROM has 118 alias sites and 52 Line-A sites.
+HWProbe SPEED on a Kickstart 39.106 (211 and 111 sites), without and with them, two runs each in qemu 11.1.2 (-icount), 2026-12-24: trapped
+writes per second with the Workbench idle 262 and 0, during a window drag about 7,100 and 36; a drag step 13.0-17.8 and 8.7-12.4 ms; the AROS ROM, idle: 125 and 0.
 
 Blitter: a blit runs inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU time.
 The general loop (blit_gen) works a blit word by word, the minterm worked out per word. fast_plan takes a blit off it
