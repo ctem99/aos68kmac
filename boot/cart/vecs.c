@@ -1075,10 +1075,14 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
  * shows in ICR, bit 7 and the line (PORTS, EXTER) only with a flag that the mask enables. The masks are exact: every
  * write to a CIA page traps (cia_write). An interrupt for a masked flag is not harmless: XTreme Racing ends its music by
  * taking timer A out of CIA-B's mask, the timer runs on, and its level 6 handler, entered for TA, played the module
- * whose memory had gone to the race. */
-static inline __attribute__((always_inline)) void icr_out(void)
+ * whose memory had gone to the race.
+ * ipl: the level of the code interrupted. A flag whose interrupt was taken (deliv_a, deliv_b) raises INTREQ again only for
+ * code that the interrupt can stop: inside a handler that clears INTREQ first and reads ICR after, a tick between the
+ * two left PORTS set with no flag behind it, and the interrupt came once more some lines after the handler's end
+ * (Foundation's Waste had put another handler into the vector by then). On an Amiga it comes at the RTE if at all. */
+static inline __attribute__((always_inline)) void icr_out(int ipl)
 {
-	u16 q = (u16)((pend_a & mask_a ? 0x0008 : 0) | (pend_b & mask_b ? 0x2000 : 0));
+	u16 q = (u16)((pend_a & mask_a && !(deliv_a && ipl >= 2) ? 0x0008 : 0) | (pend_b & mask_b && !(deliv_b && ipl >= 5) ? 0x2000 : 0));
 	CIAA(0xD) = lastw_a = (u8)(pend_a | (pend_a & mask_a ? 0x80 : 0));
 	CIAB(0xD) = lastw_b = (u8)(pend_b | (pend_b & mask_b ? 0x80 : 0));
 	if (q) intreq |= q;
@@ -1093,7 +1097,7 @@ static inline __attribute__((always_inline)) void icr_out(void)
  * tick drops them, so a second read does not find them again (8520: ICR is cleared on a read). */
 static u16 live_t2;
 static u32 live_d, live_l, live_frac;
-void cia_live(void)
+__attribute__((optimize("Os"))) void cia_live(void)
 {
 	u16 now = t2_now();
 	u32 d = (u16)((live_d ? live_t2 : t2_last) - now), l;
@@ -1104,7 +1108,7 @@ void cia_live(void)
 	if (icr_taken_a) { pend_a &= (u8)~icr_taken_a; icr_taken_a = 0; deliv_a = 0; }
 	if (icr_taken_b) { pend_b &= (u8)~icr_taken_b; icr_taken_b = 0; deliv_b = 0; }
 	cia_count(d, l);
-	icr_out();
+	icr_out(6);
 }
 /* timer.device's ReadEClock and GetSysTime (cart.S clk_al), at any IPL: at least one count past the last. Each reads CIA-A's timer B
  * three times ([V40] kickstart/timer/micro.asm ReadEClockTime), so on an Amiga no two calls find the same count; a program divides
@@ -1134,18 +1138,20 @@ COLD void clk_hook(void)
 	puts_("[vecs] timer.device clock led\n");
 }
 
-/* INTREQR read (chip.c acc_take; frame: the access fault's) by code that VERTB's interrupt can interrupt, IPL 0-3. A program that polls it for VERTB while the
+/* INTREQR read (chip.c acc_take; frame: the access fault's) by code that VERTB's interrupt can interrupt, IPL 0-2. A program that polls it for VERTB while the
  * interrupt is enabled (Alien Breed 3D under AmigaOS) finds the bit on an Amiga when a read falls between the vertical
  * blank and the interrupt's start; here the interrupt starts in the tick that sets the bit, so the bit was never seen.
- * One that also read it in the frame before gets it once in the new frame. */
+ * One that also read it in the frame before gets it once in the new frame. The same with COPER enabled alone: a list that
+ * raises it at the frame's top has its handler start in that tick too, and Foundation's Waste's clears both bits. That
+ * handler reads INTREQR itself, at IPL 3: no poll, it would take the bit from the loop it interrupted. */
 __attribute__((optimize("Os"))) void vb_poll(u32 frame)
 {
 	static u32 last;
 	u32 n = vbl_n;
-	if (*(volatile u16 *)frame & 0x0400) return;
+	if ((*(volatile u16 *)frame & 0x0700) >= 0x0300) return;
 	beam_live();                                     /* first: a copper move to INTREQ up to now writes the cell */
 	ir_show();
-	if (n == last + 1 && (intena & 0x4020) == 0x4020) CW(0x01E) |= 0x0020;
+	if (n == last + 1 && (intena & 0x4000) && (intena & 0x0030)) CW(0x01E) |= 0x0020;
 	last = n;
 }
 
@@ -1399,7 +1405,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	 * cell lacked the SP flag the same tick raised the interrupt for, so cia.resource's read in
 	 * that interrupt found no SP and the delivery timeout below could drop the key. */
 	if (ak_acc && ak->tick()) intreq |= 0x0008;      /* chip set CD32: Akiko on INT2 (cd32/akiko.c) */
-	icr_out();
+	icr_out(ipl);
 	if (!(intena & 0x4000) || in_render) return -1;     /* nested in a redraw (IPL 3): after it */
 	{
 		static int last_bit = -1;
@@ -2860,12 +2866,15 @@ static __attribute__((noinline, optimize("Os"))) u16 *xm_at(u32 v)
 	return &x->ht[h];
 }
 
-/* a black entry of the CLUT for a blanked border: the one shown last while it is black, 0 when there is none */
-static __attribute__((noinline, optimize("Os"))) u32 black_px(const u32 *c, u32 k)
+/* an entry of the CLUT c with the border's colour v (black for a blanked one): the one shown last while it has it, 0 when there
+ * is none. In the frame CLUT entry 0, COLOR00 of the first display line with the moves in it, need not be the border's:
+ * Shadow of the Beast III sets a sky colour inside each line and black behind the window. With one palette for all lines entry 0
+ * is it: Dungeons of Avalon II's COLOR00 is black at line $20 and brown from the window's top to its end. */
+static __attribute__((noinline, optimize("Os"))) u32 bord_px(const u32 *c, u32 k, u32 v)
 {
 	u32 n = 1u << fbdepth;
-	if (k < n && !c[k]) return k;
-	for (k = n; k--; ) if (!c[k]) return k;
+	if (k < n && c[k] == v) return k;
+	for (k = 0; k < n; k++) if (c[k] == v) return k;
 	return 0;
 }
 static void put_px(u32 row, u32 x, u32 v)
@@ -3096,12 +3105,14 @@ static __attribute__((noinline, optimize("Os"))) u16 ddf_start(u16 ds, u16 de, u
  * at colour clock c shows from lores pixel 2 c of Denise's counter, the one that DIWSTRT and SPRxPOS count in; a WAIT for HP h
  * takes two free cycles before the next instruction is read, the second from h - 2 on. */
 static __attribute__((noinline, optimize("Os"))) u32 dma_set(u32 d, u32 v) { return (v & 0x8000 ? d | v : d & ~v) & 0x7FFF; }
-/* DMACON as the frame begins: as the list's own moves left it in the frame before */
+/* DMACON as the frame begins: as the list's own moves left it in the frame before; with the copper's DMA off now or when the
+ * list was read (ci_off) it made none. Shadow of the Beast III loads over its list so: a word there read as a move to DMACON
+ * had the copper's DMA on, and the registers that garbage set were kept (BPLCON4: wrong sprite colours from then on). */
 static __attribute__((noinline, optimize("Os"))) u32 dma_start(void)
 {
 	u32 d = dmacon;
 	int i;
-	for (i = 0; i < ci_n; i++) if (ci[i].reg == 0x096) d = dma_set(d, *(volatile u16 *)ci[i].at);
+	if (!ci_off && (d & 0x0280) == 0x0280) for (i = 0; i < ci_n; i++) if (ci[i].reg == 0x096) d = dma_set(d, *(volatile u16 *)ci[i].at);
 	return d;
 }
 struct cop_ln { u32 ns, lim, plm; int a, ds, nb, blk, f; };
@@ -4368,13 +4379,26 @@ static __attribute__((noinline, optimize("Os"))) void xm_used(u16 c0, u16 c2, u1
  * indexes, then the colours the moves from xm_k0 up to the last shown line (BPLCON2 and BPLCON3 there: xm_c2, xm_c3;
  * replayed in f, fpal) give a shown index, each in a free entry: an index no line shows, then one whose colour an
  * index before it has (that index then shows through the other: m0). EHB frames (xm_ehb): index n + 32 shows half of
- * n's colour, so a move to 32-63 shows nowhere. 0 when the colours do not fit. */
-static __attribute__((noinline, optimize("Os"))) int xm_build(u32 nev)
+ * n's colour, so a move to 32-63 shows nowhere. 0 when the colours do not fit. Last the border's colour bg, when an entry
+ * is left for it (bord_px). */
+static __attribute__((noinline, optimize("Os"))) int xm_new(u32 *nf, u32 v)     /* an entry for v; nf[0], nf[1]: the free ones */
+{
+	struct xmt *x = xm;
+	u16 *h = xm_at(v);
+	u32 s;
+	if (*h) return 1;
+	if (nf[0]) s = x->fl[--nf[0]];
+	else if (nf[1]) { s = x->fl[256 - nf[1]--]; x->m0[s] = (u8)(*xm_at(rtab->refpal[s]) - 1); }
+	else return 0;
+	x->clut[s] = v; *h = (u16)(s + 1);
+	return 1;
+}
+static __attribute__((noinline, optimize("Os"))) int xm_build(u32 nev, u32 bg)
 {
 	struct xmt *x = xm;
 	const struct cev *ev = ev_buf;
 	const u32 *p = rtab->refpal;
-	u32 *f = rtab->fpal, n, nf = 0, nd = 0, k = xm_k0;
+	u32 *f = rtab->fpal, n, nf[2] = { 0, 0 }, k = xm_k0;
 	u16 c2 = xm_c2, c3 = xm_c3;
 	int last = s_lastp, ehb = xm_ehb;
 	u16 *h;
@@ -4382,8 +4406,8 @@ static __attribute__((noinline, optimize("Os"))) int xm_build(u32 nev)
 	/* free entries: from the front of fl the indexes not shown, from its back those of a colour shown before */
 	for (n = 0; n < 256; n++) {
 		x->clut[n] = f[n] = p[n]; x->m0[n] = (u8)n;
-		if (!(xum[n >> 3] >> (n & 7) & 1)) x->fl[nf++] = (u8)n;
-		else if (*(h = xm_at(p[n]))) x->fl[255 - nd++] = (u8)n;
+		if (!(xum[n >> 3] >> (n & 7) & 1)) x->fl[nf[0]++] = (u8)n;
+		else if (*(h = xm_at(p[n]))) x->fl[255 - nf[1]++] = (u8)n;
 		else *h = (u16)(n + 1);
 	}
 	for (; k < nev && (int)ev[k].line <= last; k++) {
@@ -4394,17 +4418,12 @@ static __attribute__((noinline, optimize("Os"))) int xm_build(u32 nev)
 			n = ((r - 0x180) >> 1) + ((u32)(c3 >> 13) & 7) * 32;
 			if (ehb && n - 32 < 32) continue;
 			for (v = f[n];; n += 32, v = half24(v)) {
-				if (xum[n >> 3] >> (n & 7) & 1 && !*(h = xm_at(v))) {
-					u32 s;
-					if (nf) s = x->fl[--nf];
-					else if (nd) { s = x->fl[256 - nd--]; x->m0[s] = (u8)(*xm_at(p[s]) - 1); }
-					else return 0;
-					x->clut[s] = v; *h = (u16)(s + 1);
-				}
+				if (xum[n >> 3] >> (n & 7) & 1 && !xm_new(nf, v)) return 0;
 				if (!ehb || n >= 32) break;
 			}
 		}
 	}
+	xm_new(nf, bg);
 	for (n = 0, xm_nd0 = 0; n < 256; n++) xm_nd0 += x->m0[n] != n;
 	return 1;
 }
@@ -4851,7 +4870,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (colev) for (i = 0; i < 256; i++) if (aga_pal[i] != T->fpal[i]) { aga_pal[i] = T->fpal[i]; pal_gen++; }
 		/* a palette that changes down the frame: the frame CLUT when its colours fit (fpal free from here) */
 		xm_ehb = ehb0;
-		s_xm = clut_own && xm && s_multi && !s_ham && !ehbm && xm_build(nev);
+		s_xm = clut_own && xm && s_multi && !s_ham && !ehbm && xm_build(nev, s_bg24);
 		clut_chk = 1;
 	}
 	firstp = s_firstp; lastp = s_lastp;
@@ -4867,7 +4886,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		clut_chk = 0;
 	}
 	clut_direct = direct;
-	bgpx = direct ? s_bb ? black_px(direct == 2 ? xm->clut : T->refpal, lastbg) : 0 : pix24(s_bg24);
+	bgpx = direct == 1 && !s_bb ? 0 : direct ? bord_px(direct == 2 ? xm->clut : T->refpal, lastbg, s_bg24) : pix24(s_bg24);
 	full = sig != last_sig || direct != last_direct || (direct != 1 && dsig != last_dsig);
 	/* only the plane pointers or BPLCON1 changed: the rows are reused (Scrolling, scr_move) */
 	sc = full && last_sig && ssig == last_ssig && direct == last_direct && (direct || dsig == last_dsig) && !s_multi && rec_ok;

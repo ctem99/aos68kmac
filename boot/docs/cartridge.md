@@ -252,6 +252,9 @@ table", at address 0 as on a 68000.
   showed freed memory as sprite 5); phase 5, lines 192 to 199.
 - Limit: the border above and below the window has one colour a frame, COLOR00 at line $20 (cart/vecs.c s_bg24). Lemmings' list sets
   COLOR00 to $003 there and to 0 further down: the 19 rows below its window show $003 where the chips give black.
+  With the frame CLUT it is an entry with that colour, kept for it when any is free (cart/vecs.c bord_px): Shadow of the Beast
+  III changes COLOR00 within its lines, and entry 0, COLOR00 of the first display line, gave the border its sky's colour where
+  the chips give black. With one palette for all lines on a CLUT screen it is entry 0.
 - What eight AGA games needed (2026-12-21; each in cart/vecs.c or cart/sprite.c
   at the comment that names the game):
   - A line's bitplane fetch loads the shifters on the grid of its fetch width (64 pixels with FMODE 3, from colour clock
@@ -260,6 +263,8 @@ table", at address 0 as on a 68000.
   - The display registers keep what the list wrote last until the CPU writes them, so a list that sets its display up
     below the picture has it at the top of the next frame (Slam Tilt's intro); not BPLCON3 nor BPLCON0's ERSY and LACE,
     and nothing from a list read with the copper's DMA off, which need not be one (Agony, Zool 2). Tests ham phase 7, whdload.
+    A DMACON move found in such a list counts as little (cart/vecs.c dma_start): Shadow of the Beast III loads over its list
+    with the DMA off, a word there switched it on, and BPLCON4 kept a value that no list had set.
     The values at the top of a register that the list moves before the first line with bitplanes are left out of the redraw
     signatures (vecs.c EARLY_BIT, TOPREG): counted, each new list was two full redraws (test speed, the full frame values). The
     registers themselves are kept all the same: not kept, Banshee's score panel had wrong colours.
@@ -556,6 +561,11 @@ table", at address 0 as on a 68000.
   vectors. Tests traps, copdma.
 - The CIAs' ICR shows every flag, bit 7 and the interrupt line only one the mask enables (vecs.c icr_out): XTreme Racing
   ends its music by taking timer A out of CIA-B's mask while the timer runs on. Test traps.
+  A flag whose interrupt was taken raises PORTS or EXTER again only for code below that interrupt's level: Foundation's
+  Waste's level 2 handler clears PORTS first and reads the ICR after; a tick between the two left PORTS set, and the
+  interrupt came again when the program had put WHDLoad's own handler back.
+- A program that polls INTREQR for VERTB sees it once a frame although the tick takes the interrupt first (vecs.c vb_poll):
+  with VERTB enabled, or COPER alone, whose handler can start in the same tick and clear both (Foundation's Waste).
 - Vectors no 68040 takes on a Mac (16-23, 64-255) and the FPU's (48-63) are zero in a program's page 0 once WHDLoad has
   put its own handler into all of them (vbr.c vbr_res_clear), as they are when WHDLoad moves the VBR: Brian the Lion's
   loader keeps its table there.
