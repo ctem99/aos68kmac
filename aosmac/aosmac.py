@@ -3,9 +3,10 @@ r"""aosmac: a bootable disk image of AmigaOS for a 68040 Macintosh, built from t
 
 usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
                     [--kickstarts FILE...] [--media IMAGE... [--replace-media]]
-                    [--mac-rom ROM [--qemu PROGRAM] [--script]] [--to IMAGE] [--format ENDING] [--scsi-id ID] [--mac q800]
-                    [--parts DIR] [--make-parts]
-       aosmac qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--floppy ADF] [--qemu PROGRAM] [--script] [--start]
+                    [--mac-rom ROM [--qemu PROGRAM] [--script]] [--to IMAGE] [--replace] [--format ENDING] [--scsi-id ID]
+                    [--mac q800] [--parts DIR] [--make-parts]
+       aosmac qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--floppy ADF] [--qemu PROGRAM]
+                   [--script [--replace]] [--start]
 
   --kickstart  a Kickstart image (../aosmac/README.md "Inputs"; kickstarts.py base): taken or refused by what is in it. Without
                it the image boots the AROS ROM (AROS_DIR: aros-rom.bin at $F80000, aros-ext.bin at $E00000; its
@@ -35,6 +36,7 @@ usage: aosmac build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--s
   --to         the image file, or a drawer for HD00_512.hda (the default name: BlueSCSI's HDxy_512.hda, SCSI ID x,
                LUN y, 512-byte sectors; bluescsi.com/docs/Usage); default HD00_512.hda in the current drawer. A name that ends
                in .gz, .zip or .xz gives a compressed image (formats.py).
+  --replace    replaces the image file, and the script of --script, when it exists; without it neither is changed.
   --format     the ending of the name in a drawer: .hda, .img (the same bytes), .img.gz, .img.zip, .img.xz.
   --scsi-id    the SCSI ID in the name in a drawer, 0 to 6; the port starts from ID 0.
   --mac        the Mac model (MODELS): q800, the Quadra 800 (also the Centris 650 and Quadra 650 ROM family; the port
@@ -206,7 +208,7 @@ def disk_name(cd):
 
 def write_script(path, args):
     """the command of qemu_args as a script"""
-    with open(path, 'w', encoding='utf-8') as f: f.write(script_text(args))
+    with open(path, 'w', encoding='utf-8', newline='') as f: f.write(script_text(args))      # script_text has the line ends
     os.chmod(path, 0o755)
 
 
@@ -214,10 +216,17 @@ def script_text(args):
     return ('rem aos68kmac in qemu\r\n%s\r\n' if os.name == 'nt' else '#!/bin/sh\n# aos68kmac in qemu\nexec %s\n') % qemu_command(args)
 
 
-def qemu_files(rom, image=None, cd=None, disk_mb=DISK_MB, qemu=None, script=True, model='q800', floppy=None):
+def same_script(path, args):
+    """whether the file at path is the script of args"""
+    try:
+        with open(path, encoding='utf-8', errors='replace', newline='') as f: return f.read() == script_text(args)
+    except OSError: return False
+
+
+def qemu_files(rom, image=None, cd=None, disk_mb=DISK_MB, qemu=None, script=True, model='q800', floppy=None, replace=True):
     """what a start in qemu needs, beside the image: (command as a list, script or None, notes). With cd, image is the disk to install on, by
     default disk_name's: one that is there stays as it is, else it is made empty with disk_mb MB. floppy: a floppy image for DF0:. The script lies
-    beside the image given, else beside the CD"""
+    beside the image given, else beside the CD; replace: one that is there with another content is replaced"""
     mac_rom(rom, model)
     notes, given = [], image
     for p in (cd, floppy, None if cd else image):
@@ -229,16 +238,15 @@ def qemu_files(rom, image=None, cd=None, disk_mb=DISK_MB, qemu=None, script=True
         s.f.close()
         if s.size != media.SECTOR: raise Refused('Not started: %s (raw sectors of %d bytes; build --media writes it out in sectors of %d)' % (cd, s.size, media.SECTOR))
         image = image or disk_name(cd)
+    args, s = qemu_args(model, rom, image, cd, qemu or find_qemu() or QEMU, floppy), script_name(given or cd) if script else None
+    if s and not same_script(s, args): hosttool.free(s, replace)
+    if cd:
         if os.path.exists(image): notes.append('Hard drive: %s, unchanged' % image)
         else:
             if not 64 <= disk_mb <= 65536: raise Refused('Not made: %s (%d MB; 64 to 65536 are taken)' % (image, disk_mb))
             with open(image, 'wb') as f: f.truncate(disk_mb << 20)
             notes.append('Hard drive: %s, empty, %d MB' % (image, disk_mb))
-    args = qemu_args(model, rom, image, cd, qemu or find_qemu() or QEMU, floppy)
-    s = None
-    if script:
-        s = script_name(given or cd)
-        write_script(s, args)
+    if s: write_script(s, args)
     return args, s, notes
 
 
@@ -354,10 +362,13 @@ def use(out):
 
 def build(a):
     out = target(a.to, a.scsi_id, a.format)
-    hosttool.not_an_input(out, [a.kickstart, a.hdf, a.p96, a.mac_rom] + a.kickstarts + a.media)
     given = media.Media(a.media)
+    inputs = [a.kickstart, a.hdf, a.p96, a.mac_rom, *a.kickstarts, *given.files]
+    hosttool.not_an_input(out, inputs)
+    hosttool.free(out, a.replace)
+    if a.mac_rom and a.script and not formats.packed(out): hosttool.free(script_name(out), a.replace)
     if given and formats.packed(out): raise Refused('Not accepted: --media with %s (the hard drive that images start with is not compressed)' % out)
-    media.free(given, out, a.replace_media)
+    media.free(given, out, a.replace_media, inputs)
     for o, v in (('--p96', a.p96), ('--kickstarts', a.kickstarts), ('--workbench', a.workbench and not given)):
         if v and not a.hdf: raise Refused('Not accepted: %s (without --hdf the hard drive has no Workbench partition)' % o)
     ks, ks_what = kickstart(a.kickstart)
@@ -380,7 +391,7 @@ def build(a):
         if a.hdf: pt, drive = sizes(partitions(a.hdf, kicks, p96, pd), first, a.size, a.workbench, a.work)
         else: pt, drive = empty_drive(first, a.size, a.work, a.workbench, given)
         pt, drive = with_floppies(pt, drive, first, given)
-        hosttool.room(out, needs(pt, first))
+        hosttool.room(out, needs(pt, first) + given.beside)
     if found:
         print('Volume: %s: %s' % (a.hdf, found), flush=True)
         for l in found.notes(kickstarts.version(ks)): print(l, flush=True)
@@ -448,8 +459,7 @@ def build(a):
             print('Image: compressed (%s)' % formats.packed(out), flush=True)
             formats.pack(tmp, os.path.join(beside, 'packed'), out)
             tmp = os.path.join(beside, 'packed')
-        placed = media.place(given, out, os.path.join(pd, 'macfs'), a.replace_media)
-        os.replace(tmp, out)
+        placed = media.place(given, tmp, out, os.path.join(pd, 'macfs'), a.replace_media, inputs)
     except amivol.VolError as e:
         raise Refused(str(e))
     except OSError as e:
@@ -476,7 +486,7 @@ def show_qemu(args, script, notes):
 
 
 def start(a):
-    args, script, notes = qemu_files(a.mac_rom, a.disk if a.cd else a.image, a.cd, a.disk_mb, a.qemu, a.script, a.mac, a.floppy)
+    args, script, notes = qemu_files(a.mac_rom, a.disk if a.cd else a.image, a.cd, a.disk_mb, a.qemu, a.script, a.mac, a.floppy, a.replace)
     show_qemu(args, script, notes)
     if not a.start: return 0
     sys.stdout.flush()
@@ -489,7 +499,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
     b = sub.add_parser('build', help='build the image')
     b.add_argument('--kickstart', help='the Kickstart it starts from (512 KB); without it the AROS ROM')
-    b.add_argument('--hdf', help='a volume image (FFS or OFS) with a system; without it the hard drive has no Workbench partition')
+    b.add_argument('--hdf', help='a volume image (FFS or OFS) for the Workbench partition; without it the hard drive has no Workbench partition')
     b.add_argument('--size', type=int, metavar='MB', help='the size of the hard drive in MB of 1,048,576 bytes (default with --workbench or --work: %d). '
                    'With one of the three the volume is copied file by file into a partition of its own size; without them it keeps its size and is the only partition' % DRIVE_MB)
     b.add_argument('--workbench', type=int, metavar='MB', help='the size of the Workbench partition (default: twice its files plus 100 MB)')
@@ -502,6 +512,7 @@ def main(argv=None):
     b.add_argument('--replace-media', action='store_true', help='with --media: replaces the floppy disk and the CD that exist beside the image')
     b.add_argument('--script', action='store_true', help='with --mac-rom: writes the command as a script beside the image')
     b.add_argument('--to', help='the image file, or a drawer for %s (default: %s here); .gz, .zip, .xz: compressed' % (DEFAULT_NAME, DEFAULT_NAME))
+    b.add_argument('--replace', action='store_true', help='replaces the image file, and the script of --script, when it exists')
     b.add_argument('--format', choices=formats.ENDINGS, default='.hda', help="the ending of the image's name in a drawer (default %(default)s)")
     b.add_argument('--scsi-id', type=int, choices=SCSI_IDS, default=BOOT_ID, help="the SCSI ID in the image's name in a drawer (default %(default)s)")
     b.add_argument('--mac', default='q800', help='the Mac model: %s' % ', '.join(MODELS))
@@ -516,6 +527,7 @@ def main(argv=None):
     q.add_argument('--mac-rom', required=True, help='the Mac ROM')
     q.add_argument('--qemu', help='the qemu program (default: the one found)')
     q.add_argument('--script', action='store_true', help='writes the command as a script beside the image')
+    q.add_argument('--replace', action='store_true', help='with --script: replaces a script with another content')
     q.add_argument('--start', action='store_true', help='starts it')
     q.add_argument('--mac', default='q800', help='the Mac model: %s' % ', '.join(MODELS))
     a = ap.parse_args(argv)

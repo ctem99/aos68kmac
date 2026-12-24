@@ -9,7 +9,7 @@ usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
                  [--volume IMAGE | --work | --mac | --unformatted]... [--none] [--media IMAGE...]
                  [--size MB] [--sizes LIST] [--names NAME/NAME...] [--extras LIST[/LIST...]] [--start N]
                  [--ks ROM] [--p96 ARCHIVE_OR_DRAWER] [--archives DRAWER] [--kickstarts FILE...]
-                 [--format ENDING] [--scsi-id ID] [--build out/release] [--make-parts]
+                 [--replace] [--format ENDING] [--scsi-id ID] [--build out/release] [--make-parts]
 
   --volume, --work, --mac, --unformatted   the partitions in the order of their numbers, each as often as wanted: a volume image, copied file by file; an empty
                 AmigaDOS volume; an empty HFS volume; a partition that AmigaOS asks to be formatted. Without one: a Work partition. --none: no partition
@@ -20,6 +20,7 @@ usage: python3 -I mkdisk.py (--to IMAGE | --disk DISK --identifier TEXT)
                 for each of these volumes; several, divided by "/", are for one each
   --start       the number of the boot partition; it becomes the first one of the drive. Default: the first volume with a startup
   --size        the MB of the hard drive in the image file (32 to 65536)
+  --replace     replaces the image file when it exists; without it that one is not changed
   --media       floppy images and one CD image, of a system's own installer or any other (media.py): the drive gets the partition Floppies at its end, and
                 the files that start them are made beside the image file. Without partitions given: the empty partitions Workbench and Work for the installer.
                 One of these files that exists is replaced with --replace-media only
@@ -378,8 +379,8 @@ def kickstart(path):
 
 
 def needs(plan):
-    """the bytes that the image takes on the host's volume, to within a few MB: what is unused are holes"""
-    return sum(l.files + 2 for l in plan.lay()) + plan.first << 20
+    """the bytes that the image and the files beside it take on the host's volume, to within a few MB: what is unused are holes"""
+    return (sum(l.files + 2 for l in plan.lay()) + plan.first << 20) + plan.media.beside
 
 
 def put_additions(vol, plan, p, spare):
@@ -451,9 +452,7 @@ def build(plan, spare, out, ks=None, parts=BUILD, disk=None, files=(), replace=F
             print('Image: compressed (%s)' % formats.packed(out), flush=True)
             formats.pack(tmp, os.path.join(beside, 'packed'), out)
             tmp = os.path.join(beside, 'packed')
-        placed = media.place(plan.media, out, os.path.join(parts, 'macfs'), replace)
-        os.replace(tmp, out)
-        return placed
+        return media.place(plan.media, tmp, out, os.path.join(parts, 'macfs'), replace, files)
     except amivol.VolError as e: raise Refused(str(e))
     except OSError as e: raise Refused('Not written: %s (%s)' % (e.filename or out or disk.identifier, e.strerror or e))
     finally:
@@ -479,12 +478,12 @@ def choice(a, plan):
     names = a.names.split('/') if a.names else []
     sizes = a.sizes.split(',') if a.sizes else []
     for what, l in (('--names', names), ('--sizes', sizes)):
-        if len(l) > len(plan.parts): raise Refused('Not accepted: %s (%d, and %d partitions)' % (what, len(l), len(plan.parts)))
+        if len(l) > len(plan.parts): raise Refused('Not accepted: %s (%d given; partitions: %d)' % (what, len(l), len(plan.parts)))
     for p, n in zip(plan.parts, names):
         if n: p.name, p.named = n, True
     wb = [p for p in plan.parts if p.workbench]
     lists = (a.extras or 'NONE').split('/')
-    if len(lists) not in (1, len(wb)) or a.extras and not wb: raise Refused('Not accepted: --extras (%d lists, and %d volumes with a startup)' % (len(lists), len(wb)))
+    if len(lists) not in (1, len(wb)) or a.extras and not wb: raise Refused('Not accepted: --extras (lists: %d; volumes with a startup: %d)' % (len(lists), len(wb)))
     keys = {x.key.lower(): x.key for x in plan.adds}
     for p, l in zip(wb, lists * len(wb) if len(lists) == 1 else lists):
         plan.level([p], l.upper() if l.upper() in LEVELS else 'NONE')
@@ -530,7 +529,7 @@ def command():
     ap.add_argument('--mac', dest='partitions', action=Contents, nargs=0, help='an empty Mac partition (HFS)')
     ap.add_argument('--unformatted', dest='partitions', action=Contents, nargs=0, help='a partition without a volume, to be formatted on the Mac')
     ap.add_argument('--none', action='store_true', help='no partition (without this and the four above: a Work partition)')
-    ap.add_argument('--media', nargs='+', default=[], metavar='IMAGE', help="floppy images and one CD image (media.py), of a system's own installer or any other")
+    ap.add_argument('--media', nargs='+', default=[], metavar='IMAGE', help="floppy images and one CD image (media.py), of an AmigaOS installer or any other")
     ap.add_argument('--size', type=int, metavar='MB', help='the size of the hard drive in the image file (default %d)' % A.DRIVE_MB)
     ap.add_argument('--sizes', help='their MB, divided by commas')
     ap.add_argument('--names', help='their names, divided by "/"')
@@ -540,6 +539,7 @@ def command():
     ap.add_argument('--p96', help='Picasso96 2.0: its LhA archive or a drawer of its files')
     ap.add_argument('--archives', help='drawer of the archives: %s' % ', '.join(n for _, n in CD.ARCHIVES))
     ap.add_argument('--kickstarts', nargs='+', default=[], metavar='FILE', help='Kickstart files for DEVS:Kickstarts, an addition: ROM images, .RTB files, rom.key, drawers or LhA archives of them')
+    ap.add_argument('--replace', action='store_true', help='replaces the image file when it exists')
     ap.add_argument('--format', choices=formats.ENDINGS, default='.hda', help="the ending of the image's name in a drawer (default %(default)s)")
     ap.add_argument('--replace-media', action='store_true', help='with --media: replaces the floppy disk and the CD that exist beside the image')
     ap.add_argument('--scsi-id', type=int, choices=A.SCSI_IDS, default=A.BOOT_ID, help="the SCSI ID in the image's name in a drawer (default %(default)s)")
@@ -550,20 +550,21 @@ def command():
     if a.disk and a.size: ap.error('--size: the hard drive has its own')
     if a.none and a.partitions: ap.error('--none or partitions')
     given = list(dict.fromkeys(p for k, p in a.partitions or () if k == VOLUME))
-    files = [p for p in [a.ks, a.p96, a.archives, *given, *a.kickstarts, *a.media] if p]
     taken = media.Media(a.media)
+    files = [p for p in [a.ks, a.p96, a.archives, *given, *a.kickstarts, *taken.files] if p]
     if taken and a.disk: raise Refused('Not accepted: --media with --disk (the files that start the images are made beside an image file)')
-    if taken and formats.packed(a.to): raise Refused('Not accepted: --media with %s (the hard drive that images start with is not compressed)' % a.to)
+    out = A.target(a.to, a.scsi_id, a.format) if a.to else None
+    if taken and formats.packed(out): raise Refused('Not accepted: --media with %s (the hard drive that images start with is not compressed)' % out)
     for l in taken.lines(): print(l, flush=True)
-    disk = out = None
+    disk = None
     if a.disk:
         disk = hostdrives.find(hostdrives.read_machine(), a.disk, files, a.entry)
         hostdrives.confirmed(disk, a.identifier)
         if disk.block != layout.B: raise Refused('Not written: %s (blocks of %d bytes, not %d)' % (disk.identifier, disk.block, layout.B))
     else:
-        out = A.target(a.to, a.scsi_id, a.format)
         hosttool.not_an_input(out, files)
-        media.free(taken, out, a.replace_media)
+        hosttool.free(out, a.replace)
+        media.free(taken, out, a.replace_media, files)
     rom, ks = kickstart(a.ks)
     p96 = CD.picasso96(a.p96) if a.p96 else None
     kicks = kickstarts.collect(a.kickstarts)

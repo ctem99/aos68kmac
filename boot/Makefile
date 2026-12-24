@@ -360,7 +360,7 @@ $(SINGLE): $(IMGDEPS)
 VENVPY   ?= /Volumes/osport/common/venv$(if $(filter arm64,$(shell uname -m)),-arm64)/bin/python
 CD_ARGS  ?=
 cd: all cdparts
-	$(VENVPY) -I mkcd.py --build $(O) --out $(O)/Install.iso $(CD_ARGS) $(if $(filter 1,$(RELEASE)),--scan)
+	$(VENVPY) -I mkcd.py --build $(O) --out $(O)/Install.iso --replace $(CD_ARGS) $(if $(filter 1,$(RELEASE)),--scan)
 .PHONY: cd
 
 # the compiled parts of the install CD, made from no ROM: "make RELEASE=1 cdparts", which mkcd.py --make-parts runs

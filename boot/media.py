@@ -235,7 +235,7 @@ class CD:
         if self.sectors.audio: out.append('%d sectors of audio tracks on %s are left out: the image written has its data track alone' % (self.sectors.audio, self.given))
         if not self.starts and not self.mac: out.append('nothing on %s starts from a boot floppy disk: no drawer with the tree of one, and no S/Startup-Sequence with C/Mount and C/Assign' % self.given)
         start = [e.path for e in self.floppies if boots(self.sectors.read(e.at, 1024))]
-        if start: out.append('%d floppy images on %s, these boot: %s%s' % (len(self.floppies), self.given, ', '.join(start[:4]), ' and %d more' % (len(start) - 4) if start[4:] else ''))
+        if start: out.append('%d floppy image%s on %s, bootable: %s%s' % (len(self.floppies), 's' if self.floppies[1:] else '', self.given, ', '.join(start[:4]), ' and %d more' % (len(start) - 4) if start[4:] else ''))
         return ['Note: ' + l for l in out]
 
 
@@ -266,7 +266,7 @@ def look(path):
         if not iso and not head.startswith(SYNC) and (head[:8] in (b'UAE--ADF', b'UAE-1ADF') or size < FLOPPY + 2 * SECTOR * 22):
             raise Refused('Not accepted: %s (%d bytes; a floppy image has %d, the sectors of a disk with 880 KB)' % (path, size, FLOPPY))
         return CD(path)
-    except formats.UNREADABLE as e: raise Refused('Not read: %s (%s)' % (path, getattr(e, 'strerror', None) or e))
+    except formats.UNREADABLE as e: raise Refused('Not read: %s (%s)' % (path, formats.reason(e)))
 
 
 class Media:
@@ -299,6 +299,11 @@ class Media:
             out.append('Note: %s does not boot, and the first floppy image goes into DF0:%s' % (self.floppies[0].path, '; %s boots' % other.path if other else ''))
         return out
 
+    @property
+    def beside(self):
+        """the bytes of the files that place writes beside the image"""
+        return (FLOPPY if self.mb else 0) + (self.cd.sectors.count * SECTOR if self.cd and not self.cd.plain else 0)
+
     def lines(self): return ['%s: %s' % (getattr(m, 'given', m.path), m) for m in self.all] + self.notes()
 
     @property
@@ -323,7 +328,7 @@ def cdfs():
     return m
 
 
-OWN_STARTUP = """; Starts the system on the CD: made by aos68kmac from the CD's own files
+OWN_STARTUP = """; Starts AmigaOS from the CD: made by aos68kmac from the CD's own files
 C:Mount >NIL: DEVS:DOSDrivers/%(entry)s
 C:Assign >NIL: SYS: "%(cd)s:"
 C:Assign >NIL: C: SYS:C
@@ -388,8 +393,8 @@ def partition(disks, floppy, out, name, mb, dates_of=None):
 
 
 class Placed:
-    """the files beside a hard drive image: floppy, cd (None: none), made: those written now"""
-    def __init__(self): self.floppy = self.cd = None; self.made = []
+    """the files beside a hard drive image: floppy, cd (None: none)"""
+    def __init__(self): self.floppy = self.cd = None
 
 
 def names(image, cd=''):
@@ -409,14 +414,21 @@ def placed(media, image):
     return out
 
 
+def written(media, image):
+    """the files that place writes: a CD image with sectors of 2048 bytes is used where it is"""
+    p = placed(media, image)
+    return [x for x in (p.floppy, None if media.cd and media.cd.plain else p.cd) if x]
+
+
 def existing(media, image):
     """the files that place would replace"""
-    p = placed(media, image)
-    return [x for x in (p.floppy, None if media.cd and media.cd.plain else p.cd) if x and os.path.lexists(x)]
+    return [x for x in written(media, image) if os.path.lexists(x)]
 
 
-def free(media, image, replace=False):
-    """refuses an image whose files beside it exist, unless they are to be replaced, or whose name has the SCSI ID of one of them"""
+def free(media, image, replace=False, files=()):
+    """refuses an image whose files beside it exist, unless they are to be replaced, or are among files, those that are read, or whose name has the SCSI ID
+    of one of them"""
+    for x in written(media, image): hosttool.not_an_input(x, [*media.files, *files])
     p, own = placed(media, image), re.match(r'HD(\d)', os.path.basename(image), re.I)
     for x, i, what in ((p.floppy, FLOPPY_ID, 'floppy disk'), (p.cd, CD_ID, 'CD')):
         if x and own and int(own.group(1)) == i: raise Refused('Not accepted: --media with %s (SCSI ID %d is that of the %s)' % (image, i, what))
@@ -424,27 +436,20 @@ def free(media, image, replace=False):
     if there: raise Refused('Not written: %s (the file exists; --replace-media replaces it)' % ', '.join(there))
 
 
-def place(media, image, handler, replace=False):
-    """writes what the images given need beside the hard drive image: the disk for DF0:, the CD's data track when its sectors are raw. Returns the Placed"""
-    free(media, image, replace)
-    out = Placed()
-    floppy, cd = names(image, media.cd.name if media.cd else '')
+def place(media, whole, image, handler, replace=False, files=()):
+    """gives the finished hard drive image whole its name image, and with it what the images given need beside it: the disk for DF0:, the CD's data track when
+    its sectors are raw. All are written in the drawer of whole first and get their names together (hosttool.give_names). files: free's. Returns the Placed"""
+    free(media, image, replace, files)
+    out, work, made = placed(media, image), os.path.dirname(whole), []
     def make(path, write):
-        hosttool.not_an_input(path, media.files)
-        tmp = path + '.part'
-        try:
-            write(tmp)
-            os.replace(tmp, path)
+        made.append((os.path.join(work, 'beside%d' % len(made)), path))
+        try: write(made[-1][0])
         except OSError as e: raise Refused('Not written: %s (%s)' % (path, e.strerror))
-        finally:
-            if os.path.exists(tmp): os.remove(tmp)
-        out.made.append(path)
-        return path
-    disks = media.disks(handler)
     def put(tmp):
-        with open(tmp, 'wb') as f: f.write(disks[0].data)
-    if disks: out.floppy = make(floppy, put)
-    if media.cd: out.cd = media.cd.path if media.cd.plain else make(cd, media.cd.sectors.write)
+        with open(tmp, 'wb') as f: f.write(media.disks(handler)[0].data)
+    if out.floppy: make(out.floppy, put)
+    if media.cd and not media.cd.plain: make(out.cd, media.cd.sectors.write)
+    hosttool.give_names(made + [(whole, image)])
     return out
 
 

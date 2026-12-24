@@ -62,7 +62,7 @@ def rom_text(d):
 
 # ---- the Kickstart an image starts from
 EXEC_MIN = 36                                      # kickfile/kickfile.c
-FAST = 'the cartridge has no write tables for it: slower, all writes to the chips go through the MMU'
+FAST = 'the cartridge has no write tables for it: slower, as all writes to the chips go through the MMU'
 
 
 def base(path, aros=False):
@@ -145,7 +145,7 @@ def lacks(d):
     hook = re.search(rb'\x43\xf9\x00\xf0\x00\x00(?:..){0,8}?\x0c\x51\x11\x11(?:..){0,2}?\x4e\xe9\x00\x02', d[:0x440], re.S)
     if not hook or hook.start() & 1: return 'its cold start starts no extension at $F00000, where the cartridge is'
     ver = next((d[a + 11] for a, n in tags(d) if n == b'exec.library'), 0)
-    return 'its exec.library is version %d, the cartridge calls functions of version %d' % (ver, EXEC_MIN) if ver < EXEC_MIN else None
+    return 'its exec.library is version %d, and the cartridge calls functions of version %d' % (ver, EXEC_MIN) if ver < EXEC_MIN else None
 
 
 def adapted(d):
