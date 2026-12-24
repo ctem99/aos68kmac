@@ -560,7 +560,10 @@ table", at address 0 as on a 68000.
   shown and its interrupt taken right after the instruction (chip.c acc_fault_c, trace_c), as on an Amiga BBUSY falls and
   BLIT comes together. SuperStardust's intro waits for BBUSY and sets up its next blit; BLIT came amid that, its handler's
   own blit left its control words behind, and the program's BLTSIZH filled downwards over the copper list and the
-  vectors. Tests traps, copdma.
+  vectors.
+  The same read shows BBUSY once while an enabled BLIT waits for the next tick and the reader runs below level 3: a
+  program's level 3 handler that serves VERTB and leaves BLIT pending ends in an RTE that the cartridge does not see,
+  where an Amiga takes BLIT at once. The intro's wait came between that RTE and the tick.
 - The CIAs' ICR shows every flag, bit 7 and the interrupt line only one the mask enables (vecs.c icr_out): XTreme Racing
   ends its music by taking timer A out of CIA-B's mask while the timer runs on. Test traps.
   A flag whose interrupt was taken raises PORTS or EXTER again only for code below that interrupt's level: Foundation's
@@ -901,6 +904,12 @@ The handlers on istack (cart/vecs.c install_diag and vecs_init, cart/chip.c; vec
 | Illegal instruction, 4 | movec_hook | unchanged | none (ISTACK) | yes |
 
 The other slots of vbr_tab lead to the Amiga table (cart.S vbr_stubs) without touching istack.
+
+An exception of the handlers' own code (its frame lies on istack; cart/vecs.c exc_report) ends the system, whoever's
+handler the slot holds: the tick or trap it stopped cannot be finished, and a program's handler, entered on istack, would run into
+the cartridge's data below it. It is written to the console and into the crash report as one that comes to exec's handler,
+then the reset follows with exec's alert, number $8000 0000 + vector, and the frame's address in the place of the task
+(cart.S goaway writes what exec's Alert leaves for ColdStart). A second one on the way there resets at once.
 
 ## WHDLoad
 
