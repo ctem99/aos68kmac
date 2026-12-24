@@ -1,0 +1,75 @@
+qemu 11.1.2 (util/qemu-thread-posix.c): a thread that finds a mutex taken tries again for up to 50 us
+(pthread_mutex_trylock, the processor's pause instruction between two tries) before it sleeps on it. qemu's big
+lock is held for a few microseconds as a rule (a device register, a timer), but the processor thread and the
+main loop meet on it all the time, and a thread that sleeps on it is woken by the kernel much later than the
+lock is free, on a busy host above all: in a profile of the processor thread the wait for it took 33 % (Ghouls
+'n Ghosts, WHDLoad). A free mutex is taken at once, by one trylock in place of the lock. After 50 us the thread
+sleeps in pthread_mutex_lock as before, so a mutex held for long costs 50 us of one host processor per wait.
+Trace points and the exit on an error are as they were; a recursive mutex, which goes the same way, is taken
+again by its owner at the first try. pthread_cond_wait takes its mutex back inside the C library: not changed.
+Measured with a trial form of this patch (the same 50 us) and with qemu-tcg-code-map.patch in both, on an arm64
+Mac busy with other work, runs started together: Ghouls 'n Ghosts 32 s of the guest in 57 s without, 43 s of the
+guest in 46 s with it (runs bits3, spin). Both patches against neither, four qemu at once: Ghouls 'n Ghosts 69
+and 25 s, Turrican 2 27 and 22 s (now4, spin4), its time in the kernel 3.9 and 2.8 s. Apply with patch -p1.
+
+--- a/util/qemu-thread-posix.c	2026-09-29 16:33:21
++++ b/util/qemu-thread-posix.c	2026-12-25 00:08:17
+@@ -14,6 +14,7 @@
+ #include "qemu/thread.h"
+ #include "qemu/atomic.h"
+ #include "qemu/notify.h"
++#include "qemu/processor.h"
+ #include "qemu-thread-common.h"
+ #include "qemu/tsan.h"
+ #include "qemu/bitmap.h"
+@@ -100,13 +101,49 @@
+         error_exit(err, __func__);
+ }
+ 
++/* How long a thread tries for a taken mutex before it sleeps on it */
++#define MUTEX_SPIN_NS 50000
++
++static int64_t mutex_spin_clock(void)
++{
++    struct timespec ts;
++
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return ts.tv_sec * 1000000000LL + ts.tv_nsec;
++}
++
++/*
++ * pthread_mutex_lock() for a mutex that is as a rule released within a few
++ * microseconds, less than putting a thread to sleep and waking it takes.
++ * A free mutex is taken at once and costs no look at the clock.
++ */
++static int mutex_lock_spin(pthread_mutex_t *lock)
++{
++    int err = pthread_mutex_trylock(lock);
++
++    if (err == EBUSY) {
++        int64_t end = mutex_spin_clock() + MUTEX_SPIN_NS;
++
++        do {
++            for (int i = 0; i < 32; i++) {
++                cpu_relax();
++            }
++            err = pthread_mutex_trylock(lock);
++        } while (err == EBUSY && mutex_spin_clock() < end);
++        if (err == EBUSY) {
++            err = pthread_mutex_lock(lock);
++        }
++    }
++    return err;
++}
++
+ void qemu_mutex_lock_impl(QemuMutex *mutex, const char *file, const int line)
+ {
+     int err;
+ 
+     assert(mutex->initialized);
+     qemu_mutex_pre_lock(mutex, file, line);
+-    err = pthread_mutex_lock(&mutex->lock);
++    err = mutex_lock_spin(&mutex->lock);
+     if (err)
+         error_exit(err, __func__);
+     qemu_mutex_post_lock(mutex, file, line);
