@@ -87,7 +87,7 @@ static u32 sv_e;                        /* the kept memory's end while the basel
 static u32 own[2 * OWN_N];              /* exec memory of the cartridge's own: start, end */
 static u8 own_n;
 COLD void own_add(u32 lo, u32 size) { if (lo && own_n < OWN_N) { own[2 * own_n] = lo; own[2 * own_n++ + 1] = lo + size; } }
-static COLD void own_del(u32 lo)
+COLD void own_del(u32 lo)
 {
 	u32 i;
 	for (i = 0; i < own_n; i++) if (own[2 * i] == lo) { own_n--; own[2 * i] = own[2 * own_n]; own[2 * i + 1] = own[2 * own_n + 1]; }

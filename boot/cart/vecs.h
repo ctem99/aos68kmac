@@ -205,6 +205,9 @@ extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the
 void sav_c2p(void), sav_follow(void);            /* vecs.c: before a save or load; after a load's cells */
 void sav_base(void), sav_end(void);              /* vbr.c: the takeover, the return */
 void sav_hold(u32 task), sav_drop(u32 task);    /* vbr.c: WHDLoad's start and end (its task) */
+void own_del(u32 lo);
+extern u8 ln_due;                               /* vecs.c: the beam has more lines than the renderer's per-line tables */
+void ln_fit(u32 sr, u32 pc);
 void own_add(u32 lo, u32 size);                  /* vecs.c exec_alloc: exec memory the cartridge keeps, in no state */
 void rec_hook(void);                             /* vbr.c: program records at a program's start under the OS */
 void joy_set(int on);                            /* adb.c: the joystick layer on or off */
