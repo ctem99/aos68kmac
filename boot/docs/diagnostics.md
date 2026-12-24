@@ -141,7 +141,10 @@ cart/chip.c trap_note). In qemu the PC is the
 writing instruction's (its 68040 restarts the instruction); a write completed from the frame's write-backs (a
 real 68040) carries "+write-back" and the PC of the instruction executing when the fault was detected, a later
 one (M68040 UM 8.2.1, 8.4.6). Each value is the median of
-repeated measurements started at a vertical blank (five for most; speed.c header); the Workbench values are busy time, without the time the system waits.
+repeated measurements started at a vertical blank (five for most; speed.c header); the Workbench values are busy time, without the time the system
+waits for the vertical blank. The waits for the drive are in them: macscsi.device polls the chip until the drive answers (cart/scsi.c
+esp_wait). In qemu they follow the host's load, and as they only add, the smallest of several runs is the one to compare: a drawer's
+first opening, 44 requests, took 62.7 ms with a disk that answers at once and 107 ms with 1 ms an answer.
 The report text stays in memory until the last measurement, so no file write falls between them.
 
 The extension state comes from its diagnostic table (cart/diag.h; address in RTGINFO[15]): numbered

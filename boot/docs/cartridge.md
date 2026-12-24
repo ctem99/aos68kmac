@@ -161,6 +161,11 @@ table", at address 0 as on a 68000.
   20.1's takeover waits for V8 set, then clear: it saw lines 29-40 only and waited for ever, test whdload_wbs).
   A render that ends within its frame hides the same lines each time too. So a program below level 3 that only polls the beam
   gets every 17th frame undrawn (cart/vecs.c beam_n): Lemmings waits for one line so.
+  One frame in 17 is too few for a program whose interrupt handlers blit, for the CPU does the blits here, inside the handler: Alien
+  Breed 3D II's fades wait for lines 128-144 once a step, and renders of 2.8 frames with a chain of three blits of some 100 lines
+  each kept them off those lines for up to 34 s. After a render that ran into the next frame, a program below level 3 that still
+  stands at its beam poll gets up to three frames more undrawn, until a tick finds it elsewhere or it was found at the poll in
+  each sixteenth of the frame (cart/vecs.c beam_hold).
   The filling of the Mac's sound chip hides lines as well, 20 and more in a row (some 5 ticks of mixing). qemu's audio timer asks
   for it every 10 ms, half a PAL frame, so it lay on the same lines for 40 frames and more, drawn or not: Worms waits for
   line 240, gives up after 30,000 reads of the beam and stopped with its own error. While the beam is polled, two fillings
