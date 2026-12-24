@@ -35,7 +35,7 @@ Index of the source. Details: the topic files in docs/.
 
 ## Build
 
-    make            # needs m68k-elf-gcc/binutils (hfsutils only for tests); AGA chip set (Alice/Lisa)
+    make            # needs m68k-elf-gcc/binutils; AGA chip set (Alice/Lisa)
     make ocs        # the same with the OCS chip set: out/ocs/HD00_512.hda, out/ocs/vecs.elf
     make p96        # out/p96/Mac.card (install: p96/install.py <hdf>)
     make macchipset # out/MacChipset (install: monitor/install.py <hdf>)
@@ -55,9 +55,6 @@ area and in the Makefile.
 A changed header, compile flag, build variable or compiler rebuilds the outputs that use it, and no others. Each
 compile records its flags and the headers read; "make clean" is not needed (deps.mk, with the form of a compile
 rule).
-
-## Test
-
 
 ## Release
 
