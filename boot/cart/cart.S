@@ -171,7 +171,8 @@ l6_handler:
 	move.b	vT1CL(%a0), %d1		/* reading T1C-L clears the T1 flag */
 	move.l	16(%sp), %a1
 	movem.l	%d2-%d7/%a2-%a6, -(%sp)
-	moveq	#0, %d2
+	move.w	(%a1), %d2			/* fv: the interrupted SR, the format and vector offset */
+	swap	%d2
 	move.w	6(%a1), %d2
 	move.l	2(%a1), %d3
 	moveq	#0, %d4
