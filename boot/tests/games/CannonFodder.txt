@@ -25,6 +25,6 @@ button left                                            # the squad walks there
 wait 4
 moved walked : mem $FDB2C w > old+20                    # the first man's place
 mouse 20 -20 4
-button right 1500                                      # and fires, the pointer a cross-hair
-moved fired : mem $FE900 w != old                       # a shot's place, $8000 while there is none
+until 20 mem $FE900 w != old : button right 1500        # and fires, the pointer a cross-hair: a shot's place, $8000 while there is none
+moved fired 0.1
 measure play 10

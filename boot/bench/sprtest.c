@@ -190,10 +190,12 @@ static u16 *cop_col12(u16 *c)
 static u16 *cop_wait(u16 *c, int line) { *c++ = (u16)((line & 0xFF) << 8 | 0x07); *c++ = 0xFFFE; return c; }
 static u16 *cop_end(u16 *c) { *c++ = 0xFFFF; *c++ = 0xFFFE; return c; }
 
-static void show(void *gfx, void *dos, u16 *cop, int ph)
+/* last: the list's last colour, set anew with the picture at rest: the top of the frame after it follows */
+static void show(void *gfx, void *dos, u16 *cop, int ph, u16 *last)
 {
 	CUSTL(0x080) = (u32)cop; CUST(0x088) = 0;
 	dos_delay(dos, 20);
+	if (last) *last = 0xF80;
 	(void)CUST(0x00E);                                                      /* cleared on an Amiga: the last phase's collisions */
 	dos_delay(dos, 20);
 	say("[sprtest] phase "); hx((u32)ph, 1); say(" ready clxdat "); hx(CUST(0x00E), 4); say("\n");
@@ -274,7 +276,7 @@ static u16 *l5_list(u16 *c, u32 pl)
 	}
 	WT(192, 6); M(0x092, 0x28); M(0x108, -4); M(0x10A, -4);
 	WT(200, 6); M(0x092, 0x38); M(0x108, 0); M(0x10A, 0);
-	WT(211, 0xDE); WT(256, 6); M(0x18A, 0xF80);                                /* below the window: the next frame's first lines */
+	WT(211, 0xDE); WT(256, 6); M(0x18A, 0x08F);                                /* below the window: the next frame's first lines */
 	return c;
 }
 
@@ -318,7 +320,7 @@ int run(const char *args)
 	cop_end(c);
 	CUST(0x098) = 0;
 	CUST(0x096) = 0x83A0;                                                   /* DMAEN, BPLEN, COPEN, SPREN */
-	show(gfx, dos, cop, 1);
+	show(gfx, dos, cop, 1, 0);
 	CUST(0x098) = 0x1082;
 	dos_delay(dos, 5);
 	(void)CUST(0x00E);
@@ -345,7 +347,7 @@ int run(const char *args)
 	CUST(0x16A) = (u16)((0x80 + 200) & 1);
 	CUST(0x16E) = 0x0FF0;
 	CUST(0x16C) = 0xF0F0;
-	show(gfx, dos, cop, 2);
+	show(gfx, dos, cop, 2, 0);
 	dos_delay(dos, 150);
 	CUST(0x16A) = 0;                                                        /* sprite 5 disarmed */
 	CUST(0x096) = 0x8020;
@@ -358,7 +360,7 @@ int run(const char *args)
 	c = cop_col12(c);
 	c = cop_wait(c, 0x2C + 128); *c++ = 0x104; *c++ = 0x004B;
 	cop_end(c);
-	show(gfx, dos, cop, 3);
+	show(gfx, dos, cop, 3, 0);
 	dos_delay(dos, 150);
 
 	/* phase 4: AGA sprite colour banks, 32-pixel sprites */
@@ -402,7 +404,7 @@ int run(const char *args)
 		*c++ = 0x100; *c++ = 0x4201; *c++ = 0x106; *c++ = 0x0C02;
 		c = cop_wait(c, 0x2C + y4[2] + 10); *c++ = 0x10C; *c++ = 0x108C; *c++ = 0x104; *c++ = 0;
 		cop_end(c);
-		show(gfx, dos, cop, 4);
+		show(gfx, dos, cop, 4, 0);
 		dos_delay(dos, 150);
 	} else say("[sprtest] phase 4 skipped (no AGA)\n");
 
@@ -418,7 +420,7 @@ int run(const char *args)
 	c[-54] = 0x188; c[-53] = col12(4);                                      /* colour 5 at the top: the former frame's last */
 	c = l5_list(c, (u32)pl);
 	cop_end(c);
-	show(gfx, dos, cop, 5);
+	show(gfx, dos, cop, 5, c - 1);
 	dos_delay(dos, 150);
 
 	/* give the display back */

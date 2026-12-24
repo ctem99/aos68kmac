@@ -26,9 +26,9 @@ wait 8
 key k 300                                              # the keyboard: on the port the game takes the joystick for a CD32 pad
 wait 3
 mark play 24
-key up 1200
-moved walk 5
+key up 1500
+moved walk : mem $75B918 w > old                       # the place in the level
 key left 1000
-moved turn 1
+moved turn : mem $777A16 w < old                       # the direction
 key alt_r 600                                          # the gun: AMMO goes down
 measure play 10

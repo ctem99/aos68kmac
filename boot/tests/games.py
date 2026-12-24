@@ -577,7 +577,8 @@ class Run:
                 v = rest.split()
                 if way == 'back' and w == 'joy': v[0] = '+'.join(back.get(x, x) for x in v[0].split('+'))
                 if way == 'back' and w == 'mouse': v[0], v[1] = str(-int(v[0])), str(-int(v[1]))
-                if way == 'half' and w == 'joy': v = [v[0], str(int(v[1] if len(v) > 1 else 200) // 2)]
+                if way == 'back' and w == 'key': v[0] = back.get(v[0], v[0])
+                if way == 'half' and w in ('joy', 'key'): v = [v[0], str(int(v[1] if len(v) > 1 else 200) // 2)]
                 if way == 'half' and w == 'mouse' and len(v) > 2: v[2] = str(max(1, int(v[2]) // 2))
                 self.step(' '.join([w] + v))
                 self.rest(float(after or 0))

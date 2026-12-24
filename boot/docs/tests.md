@@ -380,7 +380,7 @@ step that waits for a screen takes the program's own copper list line of the log
 one, not a time; else the colour of a part of the screen (`area RRGGBB P in X Y W H`: a button, a frame round it, a figure's
 shirt), which `mark` and `moved` take behind a colon too. A share of the whole screen says only that something moved: a
 pointer, a line of text or clouds are enough for it. That the program followed an input is read from its memory: `moved run : mem
-$CC w > old+8` is the place of Turrican2's figure, `old` the cell at the last mark. `--find <mark>` finds such cells: it plays the
+$CC w > old+8` is the place of Turrican2's figure, `old` the cell at the last mark. `--find <mark>` finds such cells (joystick, mouse, keys): it plays the
 steps before that mark four times from one saved machine (without input, whole, half as long, the other way round) and lists in
 find.txt the words that stay at rest without the input and after it, and follow it otherwise. Only addresses in the program's own
 memory at a fixed place are taken, not the cartridge's copies in fast memory or what the program allocated.
@@ -389,7 +389,8 @@ An input is proved by leaving it out. `--proof` saves the machine before each ma
 fail, goes back and plays them with it; `--mute` leaves out every input of a script. This showed that three marks of Turrican2 had
 passed on the curtain of blocks before the level and on the scenes of its title, CannonFodder's `briefing` and `fired` and
 SuperStardust's `flown` on what the program does by itself. The five scripts named below are proved so; the others still
-have shares of the screen.
+have shares of the screen. Programs that go on without input (AlienBreed3D2, BansheeCD32, SlamTilt, Virocop: titles and menus)
+reach those marks without it too; there the proof stands on a later mark (AlienBreed3D2 `walk`, SlamTilt `play`).
 
 A run has the guest's own time (tests/guest.py). qemu counts 32 ns an instruction (`-icount shift=5,sleep=off`, as in the speed
 test), and the machine stands between the steps: the driver writes the cartridge's cell hb_frame so that heartbeat() is called in
@@ -411,11 +412,16 @@ ten at once, 15 runs fifteen at once 65 s. With `sleep` left on, five at once to
 40 to 52 s each instead of 20 to 28 s in one pass and 27 to 37 s instead of 25 to 35 s in another: never faster.
 The mark `quit` is left out of the comparison: after the program the system writes to its disk, whose answers follow the host.
 
-The whole set of 45 scripts, eight at once, took 12 minutes at a load of 26 to 43; 30 passed. Of the 15 others 11 differ from the drawn
-picture only, in 1 to 104 rows of 480 (PinballIllusions 418: it changes its copper list while it is shown), and four stop at
-a step: AlienBreed3D2, ChaosEngine, SlamTilt and WormsCD32; the last two passed in other runs.
-SuperStardust's intro crashes from some starts (the program at $2000, the copper pointer $C0FFCFE0): the machine stands in exceptions
-without a tick, once before any input. A saved start that has it has it each time; one newly made may not.
+The whole set of 45 scripts, eight at once, took 12 minutes at a load of 26 to 43. Of the first pass (2026-12-23) 30 passed; the 15 others
+were faults of the cartridge (the BLIT interrupt inside a wait for BBUSY, SuperStardust's crash; sprites whose DMA slots the planes' fetch
+takes; plane registers written behind a line's last fetch; a frame's last colours), of chipdraw.py (BPLCON3 of a later move taken
+for the colours before it, a stolen sprite's position, and others) and of scripts whose steps came by the clock. Of the last pass
+(2026-12-24, load to 200) 43 passed; the two others, AlienBreed3D2 (its step by a share of the screen, now by the player's place) and
+Banshee (300 s of the host without a tick, which was the host's load: the driver now asks whether the ticks go on), passed alone after
+the repair. No picture differs from the drawn one. `other` stands in one script: Lemmings, 19
+rows, the one border colour a frame (docs/cartridge.md).
+A script's step that waits by the clock may pass with one build and fail with the next, since a build shifts the times: a wait for a condition,
+or an input given again until the condition is met, does not.
 
 Results, the same for every program, in out/tests/games/<name>/: result.txt with a line for each mark (start, the script's
 marks, the figures, sound, quit; "ok" or "BAD", the guest's seconds since the takeover, the machine's digits) and "PASS" or "FAIL" with the reason last; a PNG
