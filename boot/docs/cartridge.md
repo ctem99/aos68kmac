@@ -68,6 +68,8 @@ header names its start and end at $F00012, cart.S ks_data_slot). Stage 2 copies 
 cart/vecs.c reads it as struct ks_data. The -kernel bench (out/vecs.elf), which has no payload, links in the same
 bytes (mkimage.py --romdata, cart/link_kernel.ld). The 53 Kickstarts measured take 473 of the
 480 bytes at most; sites that do not fit stay on the trap. The AROS ROM has 118 alias sites and 52 Line-A sites.
+HWProbe SPEED on a Kickstart 39.106 (211 and 111 sites), without and with them, two runs each in qemu 11.1.2 (-icount), 2026-12-24: trapped
+writes per second with the Workbench idle 262 and 0, during a window drag about 7,100 and 36; a drag step 13.0-17.8 and 8.7-12.4 ms.
 
 Blitter: a blit runs inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU time.
 The general loop (blit_gen) works a blit word by word, the minterm worked out per word. fast_plan takes a blit off it
