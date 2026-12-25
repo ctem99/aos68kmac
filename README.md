@@ -15,7 +15,7 @@ source does not hold yet.
 
 | Machine | Processor | Display | State |
 |---|---|---|---|
-| Quadra 800 | 68040, 33 MHz | color; the built-in video and further display cards | target of the present build; run in qemu |
+| Quadra 800 | 68040, 33 MHz | colour; the built-in video and further display cards | target of the present build; run in qemu |
 | Quadra 610, 650; Centris 610, 650 | 68040 or 68LC040 | as the Quadra 800 | same ROM as the Quadra 800; accepted by the loader, not tested |
 | SE/30 (compact Macintosh) | 68030, 16 MHz | built-in black-and-white display, 512 x 342, 1 bit a pixel | pending |
 | other Macs | | | not supported; returned to the Mac's ROM with a message (boot/docs/loader.md "Other Macs") |
@@ -61,7 +61,7 @@ Document: boot/docs/cartridge.md.
 | Beam | display window and data fetch by their registers; programmed beams (VARBEAMEN); beam position, line and vertical blank interrupts |
 | Sprites | eight channels, attached pairs, DMA and manual mode, AGA widths and resolutions, sprites on lines without bitplanes, priorities |
 | Collisions | CLXCON, CLXCON2 and CLXDAT between sprites and playfields |
-| Processor writes | writes to display, color and sprite registers take effect at the line of the write |
+| Processor writes | writes to display, colour and sprite registers take effect at the line of the write |
 | Paula, audio | four channels by DMA and by hand, volume and period modulation, LED filter, interrupts at the end of a sample |
 | Paula, disk | MFM read and write by DMA, DSKSYNC, WORDSYNC, DSKBYTR, index pulse |
 | Paula, serial | SERDAT, SERDATR and SERPER on one of the Mac's serial ports |
@@ -96,7 +96,7 @@ Documents: boot/docs/cartridge.md, boot/docs/p96.md.
 | Several displays | up to four further displays, each a Picasso96 board of its own; the chip set's picture on the main or on the first further display |
 | MacChipset | monitor driver: chip set modes of 512 x 384, 640 x 480, 640 x 870, 800 x 600, 832 x 624, 1024 x 768 and 1152 x 870, also with HAM8 |
 | Display Mode | the resolution and depth of the Mac's built-in video, set at startup |
-| Built-in black-and-white display (SE/30) | 1 bit a pixel; the most frequent color and those far from it in brightness as solid black and white, the others by ordered dither; a chip set mode of 512 x 342 |
+| Built-in black-and-white display (SE/30) | 1 bit a pixel; the most frequent colour and those far from it in brightness as solid black and white, the others by ordered dither; a chip set mode of 512 x 342 |
 
 ### Sound
 
