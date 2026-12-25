@@ -1489,6 +1489,7 @@ acc_sp:		.long	0
 trace_sp:	.long	0
 scc_sp:		.long	0
 al_sp:		.long	0
+co_sp:		.long	0			/* co_sw: the sp of the side that waits */
 #ifndef RELEASE
 	.globl	ist_reent
 ist_reent:	.long	0, 0, 0, 0, 0		/* ISTACKM: entries that found their slot in use, per slot */
@@ -1500,7 +1501,6 @@ disp_vec:	.word	0
 disp_prog:	.long	0
 	.globl	disp_whd
 disp_whd:	.long	0			/* 0, or WHDLoad's key handler (vecs.c disp_set) */
-co_sp:		.long	0			/* co_sw: the sp of the side that waits */
 al_bit:		.long	0			/* aline_hook: the bit for l6_disp while the registers go back (IPL 7) */
 	.even
 

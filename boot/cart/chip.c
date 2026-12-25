@@ -242,7 +242,7 @@ static __attribute__((noinline)) void blit_gen(u16 con0, u16 con1, int h, int w,
  * moves its pointer (its reads change nothing). The rows in order, each by MOVE16 lines (boot/move16.h m16_copy: rows of
  * 48 bytes or more, source and D the same distance from a 16-byte line) or longs, upward, or downward when D's row
  * begins inside the source's. BZERO: the source rows are looked at until the first word that is not 0. The pointer
- * cells, BZERO, the dirty range and macser_rx every 32 rows as the general loop (blit_gen).
+ * cells, BZERO, the dirty range and the gaps (GAP) as the general loop (blit_gen).
  * D-only blits (A, B and C off, D on: clears and fills; no line mode, no fill mode) take fill_plan and fill_run. */
 struct fplan { u32 s, d, n, dl, dh; s32 sts, std; int h, down, fill, xl, xr; s32 x1, xw; u16 e[5], con0, con1; int w; };
 
@@ -260,8 +260,8 @@ static void ch_ext(s32 st, int h, int w, int desc, s32 *lo, s32 *hi)
  * the first word's and last word's masks, shifted with the word before it (the last word of the row before for a
  * row's first word, 0 for the blit's first), B and C are held. So a row is: word 0 (row 0: e0, the others: er), word 1
  * (e1, three words or more), words 2 to w-2 (em), word w-1 (el, two words or more); the run of words equal to em
- * (xl words before it, xr after) goes by boot/move16.h m16_fill (rows of 48 bytes or more) or longs, 32 rows a call,
- * the others as words. BZERO from the values; the pointer cells, the dirty range and macser_rx every 32 rows as the
+ * (xl words before it, xr after) goes by boot/move16.h m16_fill (rows of 48 bytes or more) or longs, blt.mk + 1 rows a call,
+ * the others as words. BZERO from the values; the pointer cells, the dirty range and the gaps as the
  * general loop (A, B and C do not move). */
 static __attribute__((noinline, optimize("Os"))) int fill_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct bres *o)
 {
