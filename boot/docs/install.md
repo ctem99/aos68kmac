@@ -118,8 +118,9 @@ both on any volume image.
 | Serial | Serial Ports: C:MacSerial, serial.device follows the Serial preferences; SER1:, the printer port (serial-midi.md) | Connections, optional | 9 | C:, DEVS:DOSDrivers/SER1; a line in S:User-Startup | amiga/serial_install.py |
 | Kermit | Kermit File Transfer: C-Kermit 5A(188) (serial-midi.md "Kermit") | Connections, optional | 278 | C:kermit | amiga/kermit_install.py |
 | WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
+| AHI | AHI Sound: AHI 4.18 with the driver of the Mac's sound chip (ahi.md); an ahi.device, a preferences program and settings that the system has stay as they are | Software, recommended | 209 | DEVS:AHI/macsound.audio, DEVS:AudioModes/MACSOUND; DEVS:ahi.device, SYS:Prefs/AHI, LIBS:bgui.library and ENVARC:Sys/ahi.prefs where the system has none | ahi/install.py |
 
-All nineteen go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a twentieth, Kickstart Files
+All twenty go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a twenty-first, Kickstart Files
 (Software, recommended): the user's Kickstart and .RTB files in DEVS:Kickstarts, under the names WHDLoad looks for (kickstarts.py).
 
 ### The drawers
