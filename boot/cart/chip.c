@@ -598,9 +598,9 @@ static void blit_line(u16 con0, u16 con1, int len)
 	s32 apt = (s32)CRL(0x050);
 	s16 amod = (s16)CR(0x064), bmod = (s16)CR(0x062), cmod = (s16)CR(0x060);
 	u16 adat = CR(0x074), bdat = CR(0x072), afwm = CR(0x044), cdat = CR(0x070);
-	int ash = con0 >> 12, bsh = con1 >> 12, sign = (con1 & 0x40) != 0, sing = con1 & 2, onedot = 0, i;
+	int ash = con0 >> 12, bsh = con1 >> 12, sign = con1 & 0x40 ? -1 : 0, sing = con1 & 2, onedot = 0, i;
 	int usec = con0 & 0x200;
-	u32 lo = cpt, hi = cpt, dpt = CRL(0x054);
+	u32 lo = cpt, hi = cpt, dpt = CRL(0x054), to = dpt;     /* the first dot goes to BLTDPT, the others where C is */
 	u16 any = 0;
 	u16 lq[2][4];                 /* the minterm for a B bit of 0 and of 1: D = A ? q[2] ^ (C & q[3]) : q[0] ^ (C & q[1]) */
 	for (i = 0; i < 8; i++) {
@@ -615,10 +615,8 @@ static void blit_line(u16 con0, u16 con1, int len)
 		d ^= a & (d ^ q[2] ^ (cdat & q[3]));
 		/* D goes where C was read ("C must be enabled or nothing is drawn"); one dot a line: nothing is written for the
 		 * others of the line (WinUAE blitter.cpp 1232 "bus write access is skipped"; Minimig agnus_blitter.v BLT_L4) */
-		/* the first dot goes to BLTDPT, the others where C is ([HRM] hard_6 "Registers Used for Line Mode": both are to
-		 * hold the word of the first pixel) */
 		any |= d;
-		if (usec && !(sing && onedot)) WR16(i ? cpt : dpt, d);
+		if (usec && !(sing && onedot)) WR16(to, d);
 		onedot = 1;
 		if (cpt < lo) lo = cpt;
 		if (cpt > hi) hi = cpt;
@@ -627,7 +625,7 @@ static void blit_line(u16 con0, u16 con1, int len)
 #define DECX() do { if (ash-- == 0) { ash = 15; cpt -= 2; } } while (0)
 #define INCY() do { cpt += cmod; onedot = 0; } while (0)
 #define DECY() do { cpt -= cmod; onedot = 0; } while (0)
-		if (!sign) {
+		if (sign >= 0) {
 			apt += amod;
 			if (con1 & 0x10) { if (con1 & 0x08) DECY(); else INCY(); }
 			else { if (con1 & 0x08) DECX(); else INCX(); }
@@ -636,14 +634,15 @@ static void blit_line(u16 con0, u16 con1, int len)
 		}
 		if (con1 & 0x10) { if (con1 & 0x04) DECX(); else INCX(); }
 		else { if (con1 & 0x04) DECY(); else INCY(); }
-		sign = (s16)apt < 0;
+		sign = (s16)apt;
 		bsh = (bsh - 1) & 15;
+		to = cpt;
 	}
 	if (usec) { dirty_add(CHIP(lo), CHIP(hi) + 2); if (dpt != lo) dirty_add(CHIP(dpt), CHIP(dpt) + 2); }
 	dmacon = any ? (u16)(dmacon & ~0x2000) : (u16)(dmacon | 0x2000);
 	CWL(0x048, cpt); CWL(0x054, cpt); CWL(0x050, (u32)apt);
 	CW(0x040) = (u16)((con0 & 0x0fff) | (ash << 12));
-	CW(0x042) = (u16)((con1 & 0x0fbf) | (sign ? 0x40 : 0) | ((u32)bsh << 12));
+	CW(0x042) = (u16)((con1 & 0x0fbf) | (sign < 0 ? 0x40 : 0) | ((u32)bsh << 12));
 }
 
 /* The finish of a blit. The data are moved at once, in the write of BLTSIZE; BBUSY falls and BLIT comes when the chip would

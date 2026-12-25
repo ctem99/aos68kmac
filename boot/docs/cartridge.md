@@ -661,9 +661,12 @@ table", at address 0 as on a 68000.
   the data where that takes more. The interrupt has an event of its own (above). The end is a state apart from the request:
   INTREQ $0040 written while a blit runs clears an older request, not the blit's own. A blit written with BLTEN or DMAEN off shows BBUSY
   and starts, with the registers of that moment, when DMACON has both on. Measured (qemu -icount, a throwaway program): BBUSY of
-  1024 x 64 words from D alone 131,325 colour clocks (chip 131,072; before: never seen); the interrupt after A to D of 20 x 64 words
-  2,776 on average (chip 2,560), after 20 x 1 words 367 (chip 40): the trap and the tick; a queue of 300 blits of 4 x 4 by interrupts
+  1024 x 64 words from D alone 131,324 colour clocks (chip 131,072; before: never seen); the interrupt after A to D of 20 x 64 words
+  2,778 on average (chip 2,560), after 20 x 1 words 363 (chip 40): the trap and the tick; a queue of 300 blits of 4 x 4 by interrupts
   1.6 to 2.1 frames (before 4.0).
+  graphics.library waits for the blitter between two planes and before the next call, so its drawing on a native screen keeps the chip's pace
+  now (four planes, before and now): SetRast of 640 x 256 3.2 and 23.3 ms (chip 23.1), Text of 64 characters 6.7 and 7.1, of one 0.96 and 1.03, BltBitMap of
+  32 x 32 1.99 and 2.09, RectFill of 64 x 64 2.24 and 2.28, a line of 300 pixels 2.97 and 3.02, ScrollRaster of 640 x 200 38.9 and 39.0.
   Where the write itself took longer than the chip, the interrupt comes when the program has run on for the blit's time, at most 50 us. A
   tick that finds the program at the instruction after the write still puts it off (blt.hold, 4 times at most): Banshee sets the count
   its level 3 handler goes by in that instruction and waited for ever.
