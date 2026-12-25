@@ -2238,13 +2238,16 @@ void kept_fit(u32 s) { if (kept_x.fit) *(volatile u32 *)kept_x.fit += s - kept_s
 static COLD int early_ram(u32 a)            /* a longword at a in the layout's RAM; the boot tables map it */
 {
 	u32 i;
-	for (i = 0; i < MREC->n; i++) if (!(a & 1) && a - MREC->x[i].log < MREC->x[i].len - 3) return 1;
+	for (i = 0; i < MREC->n; i++) if (!(a & 1) && a < MM_LOW16 && a - MREC->x[i].log < MREC->x[i].len - 3) return 1;
 	return 0;
 }
 static COLD void kept_exec(u32 lim)
 {
 	u32 eb = *(volatile u32 *)4, m, k, i = 0, s;
-	if (!early_ram(eb) || *(volatile u32 *)(eb + 38) != ~eb) return;
+	/* a program wrote over it: exec looks at (4)+38, and the boot tables have no memory from 16 MB on, where an Amiga reads
+	 * anything: the access fault starts exec anew, without end */
+	if (!early_ram(eb)) { *(volatile u32 *)4 = 0; return; }
+	if (*(volatile u32 *)(eb + 38) != ~eb) return;
 	for (m = *(volatile u32 *)(eb + 546); m && early_ram(m) && ++i < 256; m = *(volatile u32 *)m)      /* struct MemList */
 		for (k = 0; k < *(volatile u16 *)(m + 14) && early_ram(m + 20 + 8 * k); k++) {
 			kept_x.lo = *(volatile u32 *)(m + 16 + 8 * k);
