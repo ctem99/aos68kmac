@@ -36,14 +36,7 @@
 
 /* total bytes used by records (NOT including record offsets) */
 
-# define NODEUSED(n)	\
-  ((size_t) ((n).roff[(n).nd.ndNRecs] - (n).roff[0]))
-
 /* total bytes available for new records (INCLUDING record offsets) */
-
-# define NODEFREE(n)	\
-  ((size_t) (HFS_BLOCKSZ - (n).roff[(n).nd.ndNRecs] -  \
-	     2 * ((n).nd.ndNRecs + 1)))
 
 /*
  * NAME:	node->init()
@@ -269,7 +262,7 @@ int apart(const node *np)
   hfsvol *vol = np->bt->f.vol;
 
   return np->nd.ndNHeight == 1 &&
-    (vol->cycle & (HFS_CYCLE_MADE | HFS_CYCLE_GONE)) ? v_cycle(vol, 0) : 0;
+    (vol->cycle & (HFS_CYCLE_MADE | HFS_CYCLE_GONE | HFS_CYCLE_MOVE)) ? v_cycle(vol, 0) : 0;
 }
 
 /*

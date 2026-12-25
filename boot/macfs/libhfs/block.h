@@ -33,6 +33,7 @@ int b_writelb(hfsvol *, unsigned long, const block *);
 int b_readab(hfsvol *, unsigned int, unsigned int, block *);
 int b_writeab(hfsvol *, unsigned int, unsigned int, const block *);
 int b_writenode(hfsvol *, unsigned int, unsigned int, const block *);
+int b_marknode(hfsvol *, unsigned int, unsigned int, block *);
 
 unsigned long b_size(hfsvol *);
 

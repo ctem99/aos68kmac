@@ -332,18 +332,12 @@ static int h_remove(struct vol *v, struct node *dir, const struct ent *e)
 	return 0;
 }
 
-/* hfs_rename() of libhfs/hfs.c with directory IDs in place of paths. Differences: catalog nodes for the
- * new record are reserved before the old record goes (bt_space), and the old record is put back when the
- * new one is not inserted, so a full catalog loses no object. */
+/* hfs_rename() of libhfs/hfs.c with directory IDs in place of paths. v_move() writes the new record before the old one goes. */
 static int rename_id(hfsvol *vol, unsigned long srcid, const char *srcname, unsigned long dstid, const char *dstname)
 {
 	CatDataRec src, dst;
-	CatKeyRec key;
 	char sname[HFS_MAX_FLEN + 1];
-	byte record[HFS_MAX_CATRECLEN], old[HFS_MAX_CATRECLEN];
-	unsigned int reclen, oldlen;
 	int found, isdir, moving = srcid != dstid;
-	node n;
 
 	if (v_catsearch(vol, srcid, srcname, &src, sname, 0) <= 0) ERROR(ENOENT, 0);
 	isdir = (src.cdrType == cdrDirRec);
@@ -362,38 +356,7 @@ static int rename_id(hfsvol *vol, unsigned long srcid, const char *srcname, unsi
 		}
 	}
 	if (vol->flags & HFS_VOL_READONLY) ERROR(EROFS, 0);
-	if (bt_space(&vol->cat, 1) == -1) goto fail;
-
-	r_makecatkey(&key, srcid, sname);
-	r_packcatrec(&key, &src, old, &oldlen);
-	r_packcatkey(&key, record, 0);
-	if (bt_delete(&vol->cat, record) == -1) goto fail;
-
-	r_makecatkey(&key, dstid, dstname);
-	r_packcatrec(&key, &src, record, &reclen);
-	if (bt_insert(&vol->cat, record, reclen) == -1) {
-		int e = errno;
-		if (bt_insert(&vol->cat, old, oldlen) == -1) sys_log("hfs: catalog record not put back");
-		errno = e;
-		goto fail;
-	}
-
-	if (isdir) {
-		if (v_getdthread(vol, src.u.dir.dirDirID, &dst, &n) <= 0) goto fail;
-		dst.u.dthd.thdParID = dstid;
-		strcpy(dst.u.dthd.thdCName, dstname);
-		if (v_putcatrec(&dst, &n) == -1) goto fail;
-	} else {
-		found = v_getfthread(vol, src.u.fil.filFlNum, &dst, &n);
-		if (found == -1) goto fail;
-		if (found) {
-			dst.u.fthd.fthdParID = dstid;
-			strcpy(dst.u.fthd.fthdCName, dstname);
-			if (v_putcatrec(&dst, &n) == -1) goto fail;
-		}
-	}
-	if (moving && (v_adjvalence(vol, srcid, isdir, -1) == -1 || v_adjvalence(vol, dstid, isdir, 1) == -1)) goto fail;
-	return 0;
+	return v_move(vol, srcid, sname, &src, dstid, dstname);
 
 fail:
 	return -1;
@@ -432,13 +395,13 @@ static int h_setdate(struct vol *v, struct node *dir, const struct ent *e, u32 m
 static int h_settype(struct vol *v, struct node *dir, const struct ent *e, u32 t, u32 c) { return set_attr(v, dir, e, 1, t, c); }
 
 /* Everything held back goes to the medium: catalog records of the open files, B*-tree headers, volume bitmap
- * and master directory block, then the block cache, in block order (libhfs/block.c b_flush: the master directory
- * block, block 2, first). Only after that the volume is marked unmounted (drAtrb bit 8), with a write of the
- * master directory block alone, so a medium taken away between two flushes is a clean volume and one taken
- * away within a flush is not marked clean; libhfs clears the mark on the medium before the next change
- * (v_dirty). A write cache in the drive is written out before the mark and after it (bdev.sync), so
- * the drive cannot put the mark on the medium first. A volume that was not clean when it was mounted, or on which a write failed, is not marked: the
- * Mac's check has to see it first. */
+ * and master directory block, in the order that a power cut may break off anywhere (libhfs/volume.c v_cycle; the
+ * tree nodes in the order of block.c rank). Only after that the volume is marked unmounted (drAtrb bit 8), with a
+ * write of the master directory block alone, so a medium taken away between two flushes is a clean volume and one
+ * taken away within a flush is not marked clean; libhfs clears the mark on the medium before the next change
+ * (v_dirty). A write cache in the drive is written out before the mark and after it (bdev.sync), so the drive
+ * cannot put the mark on the medium first. A volume that was not clean when it was mounted, or on which a write
+ * failed, is not marked: the Mac's check has to see it first. */
 static int all_out(struct hdata *h)
 {
 	hfsfile *f;
@@ -471,11 +434,15 @@ static int h_flush(struct vol *v)
 	return e;
 }
 
+/* Records and data are on the medium after this, in their order; counts, headers and the master directory block wait for the flush:
+ * libhfs/mend.c makes them from the records when power goes before it. */
 static int h_order(struct vol *v)
 {
 	struct hdata *h = v->fsdata;
+	hfsfile *f;
 	int e;
-	if (all_out(h) != -1) return 0;
+	for (f = h->vol->files; f && f_flush(f) != -1; f = f->next) ;
+	if (!f && v_cycle(h->vol, 0) != -1) return 0;
 	e = err_map();
 	write_fault(h);
 	return e;
@@ -519,7 +486,11 @@ static int h_mount(struct vol *v, struct ent *root)
 	if (!h->vol) { free(h); return E_NOTDOS; }
 	v->fsdata = h;
 	v->rw = rw && !(h->vol->flags & HFS_VOL_READONLY);
-	if (v->rw && h->unclean) sys_log("hfs: volume was not unmounted, it stays marked in use");
+	if (h->unclean && v->rw) sys_log("hfs: volume was not unmounted, it was made whole and stays marked in use");
+	else if (h->unclean && rw) {
+		sys_log("hfs: volume was not unmounted and has faults that are not mended here, it is read only");
+		if (hfs_error) sys_log(hfs_error);
+	}
 	mac_name_to_latin((const u8 *)h->vol->mdb.drVN, (int)strlen(h->vol->mdb.drVN), v->name, sizeof v->name);
 	v->cdate = amiga_time(d_ltime(h->vol->mdb.drCrDate));
 	root->id = HFS_CNID_ROOTDIR;

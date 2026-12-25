@@ -364,12 +364,12 @@ fail:
  * NAME:	rank()
  * DESCRIPTION:	return the place of a changed B*-tree node in the order of writing
  *
- * A power cut may come between any two of these writes. fsck_hfs then builds the
- * catalog anew from every leaf node in the file, linked or not, and gives up if
- * a key stands in two of them. So a leaf that takes over records is written
- * while the tree on the medium is still whole, and the leaf that hands them over
- * after it: up to there the new leaf is not part of the tree, and from there on
- * each record stands in one leaf. Index nodes and header can be wrong meanwhile.
+ * A power cut may come between any two of these writes. What holds at each of them
+ * is the chain of the leaves by their forward links: every record stands in it
+ * once, and in the order of the keys. So a leaf that takes over records is written
+ * while no other names it, and the leaf that hands them over after it, with the
+ * link to it. The links back, the index nodes and the header can be wrong
+ * meanwhile: v_mend() makes them anew from the chain.
  */
 static
 int rank(const bucket *b)
@@ -378,7 +378,7 @@ int rank(const bucket *b)
     return 101;
 
   if (b->note & HFS_NODE_MAP)
-    return 100;
+    return b->note & HFS_NODE_FRESH ? 99 : 100;
 
   /* a node that left the index is erased last, a leaf before the index */
 
@@ -396,6 +396,18 @@ int rank(const bucket *b)
 
   if (b->note & HFS_NODE_MOVED)
     return 39;
+
+  /* a record that moves is in both places for a moment, and never in none; its
+     thread turns to the new place between: it names a record that is there */
+
+  if (b->note & HFS_NODE_NEW)
+    return 0;
+
+  if (b->note & HFS_NODE_OLD)
+    return 37;
+
+  if (b->note & HFS_NODE_LINK)
+    return 36;
 
   /* as late as can be, while no order of keys is asked for */
 
@@ -934,6 +946,32 @@ int b_writenode(hfsvol *vol,
 
 fail:
   return -1;
+}
+
+/*
+ * NAME:	block->marknode()
+ * DESCRIPTION:	add to what is noted of a changed node; *bp is an int: the bits to add,
+ *		and then all that were noted before
+ */
+int b_marknode(hfsvol *vol, unsigned int anum, unsigned int index, block *bp)
+{
+  int *note = (int *) bp, was = 0;
+  bucket *b, **hslot;
+
+  if (vol->cache)
+    {
+      b = findbucket(vol->cache, vol->mdb.drAlBlSt + anum * vol->lpa + index, &hslot);
+
+      if (b && HELD(b))
+	{
+	  was      = b->note;
+	  b->note |= *note;
+	}
+    }
+
+  *note = was;
+
+  return 0;
 }
 
 /*

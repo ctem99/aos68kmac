@@ -548,9 +548,9 @@ int v_mount(hfsvol *vol)
       bt_readhdr(&vol->cat) == -1)
     goto fail;
 
-  if (! (vol->mdb.drAtrb & HFS_ATRB_UMOUNTED) &&
-      v_scavenge(vol) == -1)
-    goto fail;
+  if (! (vol->mdb.drAtrb & (HFS_ATRB_UMOUNTED | HFS_ATRB_SLOCKED)) &&
+      ! (vol->flags & HFS_VOL_READONLY))
+    v_mend(vol);
 
   if (vol->mdb.drAtrb & HFS_ATRB_SLOCKED)
     vol->flags |= HFS_VOL_READONLY;
@@ -1161,179 +1161,124 @@ fail:
 }
 
 /*
- * NAME:	markexts()
- * DESCRIPTION:	set bits from an extent record in the volume bitmap
+ * NAME:	vol->move()
+ * DESCRIPTION:	give an object another name or folder; the caller has seen that it may
  */
-static
-void markexts(block *vbm, const ExtDataRec *exts)
+int v_move(hfsvol *vol, unsigned long srcid, const char *srcname,
+	   const CatDataRec *src, unsigned long dstid, const char *dstname)
 {
-  int i;
-  unsigned int pt, len;
-
-  for (i = 0; i < 3; ++i)
-    {
-      for ( pt = (*exts)[i].xdrStABN,
-	   len = (*exts)[i].xdrNumABlks; len--; ++pt)
-	BMSET(vbm, pt);
-    }
-}
-
-/*
- * NAME:	vol->scavenge()
- * DESCRIPTION:	safeguard blocks in the volume bitmap
- */
-int v_scavenge(hfsvol *vol)
-{
-  block *vbm = vol->vbm;
+  CatKeyRec key;
+  CatDataRec thread;
+  byte record[HFS_MAX_CATRECLEN];
+  unsigned int reclen;
+  int isdir = (src->cdrType == cdrDirRec), found, note;
+  unsigned long there = 0, link = 0;
   node n;
-  unsigned int pt, blks;
-  unsigned long lastcnid = 15;
 
-# ifdef DEBUG
-  fprintf(stderr, "VOL: \"%s\" not cleanly unmounted\n",
-	  vol->mdb.drVN);
-# endif
+  if (srcid == dstid && d_relstring(srcname, dstname) == 0)
+    {
+      /* the same key in other letters is written over */
 
-  if (vol->flags & HFS_VOL_READONLY)
-    goto done;
+      if (v_catsearch(vol, srcid, srcname, 0, 0, &n) <= 0)
+	goto fail;
 
-# ifdef DEBUG
-  fprintf(stderr, "VOL: scavenging...\n");
-# endif
+      memcpy(HFS_NODEREC(n, n.rnum) + 7, dstname, strlen(dstname));
 
-  /* reset MDB by marking it dirty again */
+      if (bt_putnode(&n) == -1)
+	goto fail;
+    }
+  else
+    {
+      if (bt_space(&vol->cat, 1) == -1)
+	goto fail;
 
-  vol->mdb.drAtrb |= HFS_ATRB_UMOUNTED;
-  if (v_dirty(vol) == -1)
+      /* a node takes new records in one cycle, or loses old ones */
+
+      if (v_catsearch(vol, dstid, dstname, 0, 0, &n) == -1 ||
+	  ((bt_mark(&n, 0) & (HFS_NODE_OLD | HFS_NODE_LINK)) && v_cycle(vol, 0) == -1))
+	goto fail;
+
+      r_makecatkey(&key, dstid, dstname);
+      r_packcatrec(&key, src, record, &reclen);
+
+      if (bt_insert(&vol->cat, record, reclen) == -1 ||
+	  v_catsearch(vol, dstid, dstname, 0, 0, &n) <= 0)
+	goto fail;
+
+      there = n.nnum;
+      bt_mark(&n, HFS_NODE_NEW);
+      vol->cycle |= HFS_CYCLE_MOVE;
+    }
+
+  /* the thread record */
+
+  found = isdir ? v_getdthread(vol, src->u.dir.dirDirID, &thread, &n) :
+    v_getfthread(vol, src->u.fil.filFlNum, &thread, &n);
+
+  if (found == -1 || (isdir && ! found))
     goto fail;
 
-  /* begin by marking extents in MDB */
-
-  markexts(vbm, &vol->mdb.drXTExtRec);
-  markexts(vbm, &vol->mdb.drCTExtRec);
-
-  vol->vbmchg = ~0u;
-  vol->flags |= HFS_VOL_UPDATE_VBM;
-
-  /* scavenge the extents overflow file */
-
-  if (vol->ext.hdr.bthFNode > 0)
+  if (found)
     {
-      if (bt_getnode(&n, &vol->ext, vol->ext.hdr.bthFNode) == -1)
+      /* written after the new record, and before an old one goes */
+
+      note = bt_mark(&n, 0);
+
+      if (((note & HFS_NODE_OLD) || (vol->cycle & HFS_CYCLE_SPLIT) ||
+	   (n.nnum != there && (note & HFS_NODE_NEW))) &&
+	  v_cycle(vol, 0) == -1)
 	goto fail;
 
-      n.rnum = 0;
+      if (! (bt_mark(&n, 0) & HFS_NODE_LINK))
+	link = n.nnum;
 
-      while (1)
+      if (isdir)
 	{
-	  ExtDataRec data;
-	  const byte *ptr;
-
-	  if (n.rnum >= n.nd.ndNRecs)
-	    {
-	      int next = bt_nextleaf(&n);
-
-	      if (next == -1)
-		goto fail;
-
-	      if (next == 0)
-		break;
-	    }
-
-	  ptr = HFS_NODEREC(n, n.rnum);
-	  r_unpackextdata(HFS_RECDATA(ptr), &data);
-
-	  markexts(vbm, &data);
-
-	  ++n.rnum;
+	  thread.u.dthd.thdParID = dstid;
+	  strcpy(thread.u.dthd.thdCName, dstname);
 	}
-    }
+      else
+	{
+	  thread.u.fthd.fthdParID = dstid;
+	  strcpy(thread.u.fthd.fthdCName, dstname);
+	}
 
-  /* scavenge the catalog file */
-
-  if (vol->cat.hdr.bthFNode > 0)
-    {
-      if (bt_getnode(&n, &vol->cat, vol->cat.hdr.bthFNode) == -1)
+      if (v_putcatrec(&thread, &n) == -1)
 	goto fail;
 
-      n.rnum = 0;
-
-      while (1)
-	{
-	  CatDataRec data;
-	  const byte *ptr;
-
-	  if (n.rnum >= n.nd.ndNRecs)
-	    {
-	      int next = bt_nextleaf(&n);
-
-	      if (next == -1)
-		goto fail;
-
-	      if (next == 0)
-		break;
-	    }
-
-	  ptr = HFS_NODEREC(n, n.rnum);
-	  r_unpackcatdata(HFS_RECDATA(ptr), &data);
-
-	  switch (data.cdrType)
-	    {
-	    case cdrFilRec:
-	      markexts(vbm, &data.u.fil.filExtRec);
-	      markexts(vbm, &data.u.fil.filRExtRec);
-
-	      if (data.u.fil.filFlNum > lastcnid)
-		lastcnid = data.u.fil.filFlNum;
-	      break;
-
-	    case cdrDirRec:
-	      if (data.u.dir.dirDirID > lastcnid)
-		lastcnid = data.u.dir.dirDirID;
-	      break;
-	    }
-
-	  ++n.rnum;
-	}
+      bt_mark(&n, HFS_NODE_LINK);
+      vol->cycle |= HFS_CYCLE_MOVE;
     }
 
-  /* count free blocks */
-
-  for (blks = 0, pt = vol->mdb.drNmAlBlks; pt--; )
+  if (srcid != dstid || d_relstring(srcname, dstname))
     {
-      if (! BMTST(vbm, pt))
-	++blks;
+      /* the old record goes, in the same write only if the new one is beside it */
+
+      if (v_catsearch(vol, srcid, srcname, 0, 0, &n) <= 0)
+	goto fail;
+
+      note = bt_mark(&n, 0);
+
+      if (((n.nnum != there && (note & HFS_NODE_NEW)) ||
+	   (n.nnum != link && (note & HFS_NODE_LINK))) &&
+	  v_cycle(vol, 0) == -1)
+	goto fail;
+
+      r_makecatkey(&key, srcid, srcname);
+      r_packcatkey(&key, record, 0);
+
+      if (bt_delete(&vol->cat, record) == -1)
+	goto fail;
+
+      if (n.nnum != there)
+	bt_mark(&n, HFS_NODE_OLD);
     }
 
-  if (vol->mdb.drFreeBks != blks)
-    {
-# ifdef DEBUG
-      fprintf(stderr, "VOL: updating free blocks from %u to %u\n",
-	      vol->mdb.drFreeBks, blks);
-# endif
+  if (srcid != dstid &&
+      (v_adjvalence(vol, srcid, isdir, -1) == -1 ||
+       v_adjvalence(vol, dstid, isdir,  1) == -1))
+    goto fail;
 
-      vol->mdb.drFreeBks = blks;
-      vol->flags |= HFS_VOL_UPDATE_MDB;
-    }
-
-  /* ensure next CNID is sane */
-
-  if ((unsigned long) vol->mdb.drNxtCNID <= lastcnid)
-    {
-# ifdef DEBUG
-      fprintf(stderr, "VOL: updating next CNID from %lu to %lu\n",
-	      vol->mdb.drNxtCNID, lastcnid + 1);
-# endif
-
-      vol->mdb.drNxtCNID = lastcnid + 1;
-      vol->flags |= HFS_VOL_UPDATE_MDB;
-    }
-
-# ifdef DEBUG
-  fprintf(stderr, "VOL: scavenging complete\n");
-# endif
-
-done:
   return 0;
 
 fail:

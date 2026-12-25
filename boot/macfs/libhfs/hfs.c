@@ -1277,12 +1277,8 @@ int hfs_rename(hfsvol *vol, const char *srcpath, const char *dstpath)
   hfsvol *srcvol;
   CatDataRec src, dst;
   unsigned long srcid, dstid;
-  CatKeyRec key;
   char srcname[HFS_MAX_FLEN + 1], dstname[HFS_MAX_FLEN + 1];
-  byte record[HFS_MAX_CATRECLEN];
-  unsigned int reclen;
   int found, isdir, moving;
-  node n;
 
   if (getvol(&vol) == -1 ||
       v_resolve(&vol, srcpath, &src, &srcid, srcname, 0) <= 0)
@@ -1375,59 +1371,8 @@ int hfs_rename(hfsvol *vol, const char *srcpath, const char *dstpath)
       vol->flags |= HFS_VOL_UPDATE_MDB;
     }
 
-  /* remove source record */
-
-  r_makecatkey(&key, srcid, srcname);
-  r_packcatkey(&key, record, 0);
-
-  if (bt_delete(&vol->cat, record) == -1)
+  if (v_move(vol, srcid, srcname, &src, dstid, dstname) == -1)
     goto fail;
-
-  /* insert destination record */
-
-  r_makecatkey(&key, dstid, dstname);
-  r_packcatrec(&key, &src, record, &reclen);
-
-  if (bt_insert(&vol->cat, record, reclen) == -1)
-    goto fail;
-
-  /* update thread record */
-
-  if (isdir)
-    {
-      if (v_getdthread(vol, src.u.dir.dirDirID, &dst, &n) <= 0)
-	goto fail;
-
-      dst.u.dthd.thdParID = dstid;
-      strcpy(dst.u.dthd.thdCName, dstname);
-
-      if (v_putcatrec(&dst, &n) == -1)
-	goto fail;
-    }
-  else
-    {
-      found = v_getfthread(vol, src.u.fil.filFlNum, &dst, &n);
-      if (found == -1)
-	goto fail;
-
-      if (found)
-	{
-	  dst.u.fthd.fthdParID = dstid;
-	  strcpy(dst.u.fthd.fthdCName, dstname);
-
-	  if (v_putcatrec(&dst, &n) == -1)
-	    goto fail;
-	}
-    }
-
-  /* update directory valences */
-
-  if (moving)
-    {
-      if (v_adjvalence(vol, srcid, isdir, -1) == -1 ||
-	  v_adjvalence(vol, dstid, isdir,  1) == -1)
-	goto fail;
-    }
 
 done:
   return 0;

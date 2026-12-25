@@ -387,6 +387,72 @@ fail:
 /* High-Level B*-Tree Routines ============================================= */
 
 /*
+ * NAME:	btree->mark()
+ * DESCRIPTION:	add to what is noted of a changed node; return what was noted before
+ */
+int bt_mark(node *np, int note)
+{
+  f_doblock(&np->bt->f, np->nnum, (block *) &note, b_marknode);
+
+  return note;
+}
+
+/*
+ * NAME:	btree->mapnode()
+ * DESCRIPTION:	give the tree map, already larger in memory, one more node
+ */
+int bt_mapnode(btree *bt)
+{
+  node mapnd, n;
+  unsigned long nnum;
+
+  n_init(&mapnd, bt, ndMapNode, 0);
+  if (n_new(&mapnd) == -1)
+    goto fail;
+
+  mapnd.nd.ndNRecs = 1;
+  mapnd.roff[1]    = 0x1fa;
+
+  /* link the new map node */
+
+  if (bt->hdrnd.nd.ndFLink == 0)
+    {
+      bt->hdrnd.nd.ndFLink = mapnd.nnum;
+      mapnd.nd.ndBLink     = 0;
+    }
+  else
+    {
+      nnum = bt->hdrnd.nd.ndFLink;
+
+      while (1)
+	{
+	  if (bt_getnode(&n, bt, nnum) == -1)
+	    goto fail;
+
+	  if (n.nd.ndFLink == 0)
+	    break;
+
+	  nnum = n.nd.ndFLink;
+	}
+
+      n.nd.ndFLink     = mapnd.nnum;
+      mapnd.nd.ndBLink = n.nnum;
+
+      n.note = HFS_NODE_MAP;
+
+      if (bt_putnode(&n) == -1)
+	goto fail;
+    }
+
+  mapnd.note = HFS_NODE_MAP | HFS_NODE_FRESH;
+
+  return bt_putnode(&mapnd);
+
+fail:
+  return -1;
+}
+
+/*
  * NAME:	btree->space()
  * DESCRIPTION:	assert space for new records, or extend the file
  *
@@ -453,7 +519,6 @@ int bt_space(btree *bt, unsigned int nrecs)
   while (bt->hdr.bthNNodes > bt->mapsz * 8)
     {
       byte *newmap;
-      node mapnd;
 
       /* extend tree map */
 
@@ -466,50 +531,7 @@ int bt_space(btree *bt, unsigned int nrecs)
       bt->map    = newmap;
       bt->mapsz += HFS_MAPXSZ;
 
-      n_init(&mapnd, bt, ndMapNode, 0);
-      if (n_new(&mapnd) == -1)
-	goto fail;
-
-      mapnd.nd.ndNRecs = 1;
-      mapnd.roff[1]    = 0x1fa;
-
-      /* link the new map node */
-
-      if (bt->hdrnd.nd.ndFLink == 0)
-	{
-	  bt->hdrnd.nd.ndFLink = mapnd.nnum;
-	  mapnd.nd.ndBLink     = 0;
-	}
-      else
-	{
-	  node n;
-	  unsigned long nnum;
-
-	  nnum = bt->hdrnd.nd.ndFLink;
-
-	  while (1)
-	    {
-	      if (bt_getnode(&n, bt, nnum) == -1)
-		goto fail;
-
-	      if (n.nd.ndFLink == 0)
-		break;
-
-	      nnum = n.nd.ndFLink;
-	    }
-
-	  n.nd.ndFLink     = mapnd.nnum;
-	  mapnd.nd.ndBLink = n.nnum;
-
-	  n.note = HFS_NODE_MAP;
-
-	  if (bt_putnode(&n) == -1)
-	    goto fail;
-	}
-
-      mapnd.note = HFS_NODE_MAP;
-
-      if (bt_putnode(&mapnd) == -1)
+      if (bt_mapnode(bt) == -1)
 	goto fail;
     }
 

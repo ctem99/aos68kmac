@@ -85,6 +85,9 @@ typedef struct _bucket_ {
 # define HFS_NODE_FIRST		0x10	/* has another first key */
 # define HFS_NODE_MAP		0x20
 # define HFS_NODE_HDR		0x40
+# define HFS_NODE_NEW		0x80	/* took a record that was moved, */
+# define HFS_NODE_OLD		0x100	/* or lost it, */
+# define HFS_NODE_LINK		0x200	/* or has the thread that names it */
 
 # define HFS_CACHESZ		128
 # define HFS_HELDMAX		48	/* changed nodes at which a cycle ends */
@@ -252,6 +255,7 @@ struct _hfsvol_ {
 # define HFS_CYCLE_MADE		0x04	/* records that belong together were added: written by falling key */
 # define HFS_CYCLE_GONE		0x08	/* such records were taken away: written by rising key */
 # define HFS_CYCLE_NOW		0x10	/* v_cycle() is at work */
+# define HFS_CYCLE_MOVE		0x20	/* records were moved: written in the new place first */
 
 # define HFS_VOL_OPT_MASK	0xff00
 
