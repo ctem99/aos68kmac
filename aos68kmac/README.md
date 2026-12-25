@@ -322,6 +322,9 @@ described in the header of each patch. Behaviour without them:
   UNPK ends with an access fault). For such programs the image needs this patch too.
 - qemu-adb-end-of-read.patch: a key pressed while the processor is held up at the end of an ADB read can be lost.
   The image does not need it.
+- qemu-m68k-illegal-00c0.patch: qemu ends itself ("insn_opsize: code should not be reached") when it meets one of the words
+  $00C0-$00CF, $00D8-$00E7 and $00FC-$00FF, even as data behind a program's code; on the CPU they are illegal
+  instructions. The start meets none; some games started from their disk do.
 - qemu-coreaudio-volume.patch, qemu-esp-pdma-stall.patch: for tests (sound output silent unless
   QEMU_AUDIO_VOLUME is set; SCSI pseudo-DMA stalls with bus errors for its fault tests).
 - qemu-scsi-disk-guest-time.patch: for measurements (AOS_DISK_NS: a disk answers after a set time of the guest's clock;
