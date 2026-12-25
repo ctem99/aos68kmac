@@ -2353,7 +2353,7 @@ COLD void vecs_early(void)
 }
 
 /* ---- diagnostics: exceptions, Alert(), Mac interrupts, heartbeat ---- */
-extern void exc_hook(void), exc_hook2(void), movec_hook(void), alert_hook(void), macirq_hook(void), scc_irq(void), l5_handler(void), super_flush(void), super_vbr(u32 v);
+extern void exc_hook(void), exc_hook2(void), alert_hook(void), macirq_hook(void), scc_irq(void), l5_handler(void), super_flush(void), super_vbr(u32 v);
 extern void aline_hook(void);
 u32 super_fn(u32 (*fn)(u32), u32 arg);   /* cart.S: fn(arg) in supervisor mode */
 extern u32 alert_orig, super_orig, sstate_orig, super_probe_c, ires_orig;
@@ -2432,6 +2432,8 @@ u8 exc_old;                             /* cart.S: entered at exc_hook, not at e
  * or redraw is never finished, and a program's handler knows nothing of it: it is reported and recorded as one that comes to
  * exec's, and the reset follows with exec's alert (cart.S goaway). One that comes on the way there goes to the reset at once */
 u32 own_alert[2];                       /* the alert's number (0 none), the frame */
+extern u32 m68k_regs[];                 /* m68k.c: d0-d7, a0-a6 of the program */
+#define EXC_ROOM 60                     /* cart.S */
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
 	u16 sr = *(volatile u16 *)frame, fv = *(volatile u16 *)(frame + 6);
@@ -2444,14 +2446,24 @@ __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 		h = vbr_exec_tab[v];
 	} else {
 		int c;
+		/* a MOVEC whose control register vbr.c vbr_search set to $FF0-$FFF (VBR, the MMU's registers; the ROM's reset code) */
+		if (v == 4 && (*(volatile u16 *)pc & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(pc + 2) & 0x0FF0) == 0x0FF0) { vbr_movec(m68k_regs, frame); return 0; }
 		h = v < 32 && exc_old && vbr_tab[v] == (u32)exc_hook2 ? vbr_chain[v] : m68k_handler((int)(v & 255));   /* called by a program's handler: the one before it */
 		c = m68k_compat(frame, v);                     /* 68000 compatibility (m68k.c) */
 		if (c >= 0) return (u32)c;
 	}
 	/* exec Supervisor() raises a privilege violation on purpose at "ori.w #$2000,sr" (007C 2000) */
 	if (v == 8 && ram_addr(pc) && *(volatile u32 *)pc == 0x007C2000) return h;
+	/* A handler that cannot run: its first instruction cannot be fetched (the access fault's own handler at an address with no
+	 * memory: SSW TM 2 or 6, UM 8.4.6; the address error's at an odd one), so that its exception comes again and again and each
+	 * frame goes below the one before, through all the program's memory; or no RAM is left below the frame for the largest one
+	 * the CPU stacks, where the handler's first chip write would halt the CPU (cart.S EXC_ROOM). As an exception of the cartridge's own */
+	if ((v == 2 && pc == h && (*(volatile u16 *)(frame + 12) & 3) == 2) || (v == 3 && (h & 1)) || !ram_addr(frame - EXC_ROOM)) {
+		own_alert[0] = 0x80000000u | v; own_alert[1] = frame;
+		h = vbr_exec_tab[v & 255];
+	}
 	/* reported while the Amiga table holds exec's handler: a program's own handler expects it */
-	if (h == vbr_exec_tab[v & 255] && exc_count++ < 32) {
+	if (h == vbr_exec_tab[v & 255] && (exc_count++ < 32 || own_alert[0])) {
 		u32 eb = *(volatile u32 *)4;
 		puts_("[exc] vector "); hex(v, 2); puts_(" sr "); hex(sr, 4); puts_(" pc "); hex(pc, 8);
 		puts_(" fmt "); hex(fv >> 12, 1);
@@ -2555,7 +2567,6 @@ static COLD void install_diag(void)
 	vbr_init();
 	ivec_ks = *(volatile u32 *)(MM_KS + 0x18) != 0x41524F53u;   /* not "AROS" (disp_set) */
 	for (i = 0; i < sizeof vecs; i++) vbr_set(vecs[i], (u32)exc_hook);
-	vbr_set(4, (u32)movec_hook);     /* illegal instruction: the rerouted MOVEC first (vbr.c vbr_movec) */
 	vbr_set(10, (u32)aline_hook);    /* Line-A: the sites of vbr.c aline_site first, any other A-line word to exc_hook */
 	if (have_hw)                     /* levels 2-4 are Mac devices here; Amiga levels come from l6_handler */
 		for (i = 26; i <= 27; i++) vbr_set((int)i, (u32)macirq_hook);
