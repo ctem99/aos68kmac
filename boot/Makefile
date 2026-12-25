@@ -248,7 +248,7 @@ $(O)/kickfile.mod: $(O)/kickfile.o $(O)/bm_mod.o cart/bootmenu/bm_mod.ld p96/elf
 	$(CHKBIN) $(O)/kickfile.elf
 	$(PY) p96/elf2hunk.py $(O)/kickfile.elf $@ > /dev/null
 
-# Akiko module (cd32/akiko.c, docs/cartridge.md "Chip set CD32"): the CD32's Akiko, loaded only for that chip set; a load
+# Akiko module (cd32/akiko.c, docs/cartridge.md "Chip set CD32"): the CD32's Akiko, loaded where the Mac has a CD-ROM drive; a load
 # file of one hunk on the payload partition (mkimage.py --akiko). ak_mod.o: out/akiko.o is an older build's object
 # make AKLOG=<n> O=out/aklog: the first n accesses to its CD registers on the console
 AKLOG ?=
@@ -385,9 +385,9 @@ macfloppy:
 .PHONY: macfloppy
 
 # Filesystem handler for Mac volumes as module 3 of the boot disk (mkimage.py --macfs; drives/drives.c MacNode:
-# a system folder on the Mac's HFS partition, docs/drives.md "System folders")
-MACFS = $(O)/macfs/MacFileSystem
-$(MACFS): $(shell find macfs -type f -not -path 'macfs/host/*') p96/elf2hunk.py net/chkops.py deps.mk | $(O)
+# a system folder on the Mac's HFS partition, docs/drives.md "System folders"; CdDisc: a CD32 disc that starts, docs/cd-hfs.md)
+MACFS = $(O)/macfs/MacFileSystem.boot
+$(MACFS): $(shell find macfs -type f -not -path 'macfs/host/*') cd32/cdd.S cd32/cdd.c cd32/cdda.h cd32/freeanim.S p96/elf2hunk.py net/chkops.py deps.mk | $(O)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
 
 MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod --saga $(O)/saga.mod --save $(O)/savestate.mod --chips $(O)/chips.mod --pad $(O)/pad.mod
@@ -443,7 +443,7 @@ release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
 	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
-	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.hfspluswrite $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem $(O)/macfloppy/macfloppy.device $(O)/macfloppy/EjectFloppy) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
+	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.boot $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.hfspluswrite $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem $(O)/macfloppy/macfloppy.device $(O)/macfloppy/EjectFloppy) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 
 # networking over the Ethernet port and the BlueSCSI DaynaPORT (Wi-Fi): $(O)/net/macether.device, daynaport.device, dhcpc, httpget
@@ -766,7 +766,7 @@ out/p96swap: bench/p96swap.c bench/mkhunk.py stage2.ld out/p96swap.cmd | out
 installer: $(O)/Install
 # with machfs.c for its Mac volumes: the port's libhfs and what that needs of the filesystem handler (macfs/), compiled here
 # for the installer (out/inst_*.o)
-INSTHFS = $(patsubst %,$(O)/inst_lh_%.o,block btree data file hfs low medium node record volume version)
+INSTHFS = $(patsubst %,$(O)/inst_lh_%.o,block btree data file hfs low medium mend node record volume version)
 INSTOBJ = $(O)/inst_machfs.o $(O)/inst_libc.o $(O)/inst_charset.o $(INSTHFS)
 INSTFL  = -Imacfs/libc -Imacfs -Imacfs/libhfs -fdata-sections -ffunction-sections -fno-auto-inc-dec -Os
 $(O)/inst_machfs.o $(O)/inst_libc.o $(O)/inst_charset.o: CF = $(INSTFL)
@@ -908,7 +908,7 @@ out/montest: bench/montest.c monitor/macchipset.h p96/macmodes.h bench/hwprobe/h
 	$(PY) p96/elf2hunk.py out/montest.elf $@ > /dev/null
 .PHONY: montest
 
-# bench/vbrtest: the virtual VBR 0 of WHDLoad (cart/vbr.c); installed as C:WHDLoad on a test volume
+# bench/vbrtest: the rerouted MOVEC to VBR (cart/vbr.c); installed as C:WHDLoad on a test volume
 vbrtest: out/vbrtest
 out/vbrtest: CF = -mpcrel -fomit-frame-pointer
 out/vbrtest: bench/vbrtest.c bench/mkhunk.py stage2.ld out/vbrtest.cmd | out

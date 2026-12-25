@@ -33,6 +33,10 @@ struct rtab {
 	u16 mq[2 * 512];                        /* paula.c: the output ring, 512 stereo samples (paula_mem) */
 };
 
+struct cop_ln;                                  /* cart/vecs.c line_cop */
+/* the lines without bitplanes that are drawn for their sprites: from line y on n of them; on: 0, the scanned frame has none, whatever
+ * its sprites do; dat: 9 when its moves write BPL1DAT, which makes BPLxDAT part of the frame's signature, else 0 */
+struct sp_lines { int y, n; unsigned char on, dat; };
 /* a shown line kept for CLXDAT (cart/sprite.c Collisions on demand) */
 struct cx {
 	u16 len;                      /* the record's bytes: this, a long per plane looked at, the sprites (sprite.c struct cxs) */
@@ -74,6 +78,10 @@ struct ch_cart {
 	/* CPU writes at their line */
 
 	/* sprites */
+	struct sp_lines *sp_r;
+	struct cev **ev;                                /* the frame's moves */
+	const struct cop_ln *(*line_cop)(const unsigned short *r, unsigned short dm, unsigned int y);    /* the copper's cycles of line y */
+	int (*cop_at)(const struct cop_ln *l, int s);   /* the colour clock of the copper's cycle s (EV_AT less 1) on a line like l */
 
 	/* collisions (cart/sprite.c) */
 	unsigned short *spr_clx, **spr_clxp;            /* what is found without its line; where cx_work puts what it finds */
@@ -98,7 +106,10 @@ struct ch_ops {
 
 	/* CPU writes at their line */
 
-	/* sprites */
+	/* sprites: the lines without bitplanes that are drawn all the same (sp_r) */
+	int (*sp_line)(int y, int sm, unsigned int e, const unsigned short *r, unsigned short dm, int vw);
+	                                                /* 0: line y is none; 1: its sprites show all along, 2: it has a playfield, 4: the sprites are new */
+	int (*sp_fill)(unsigned char *L, int a, int b, int w, int x0, int res, unsigned int am, int out);        /* then: its pixels */
 
 	/* collisions: those of each line, given out as the beam passes it */
 	unsigned short *(*cx_new)(void);                /* a frame is about to be drawn: a word for each of its lines, or 0 */

@@ -192,7 +192,11 @@ static void to_stamp(u32 secs, struct DateStamp *d)
 static const struct be_calls be_calls = { BEC_MAGIC, BEC_VERSION, sizeof(struct be_calls), BEC_CALLS(BEC_INIT) };
 static const char *const be_file[3] = { 0, "L:MacFileSystem.hfsplus", "L:MacFileSystem.iso" };
 static const char be_writer[] = "L:MacFileSystem.hfspluswrite";
-static struct { BPTR seg; const struct fsops *ops; s32 users; const char *file; } be[3];     /* file: the name loaded */
+static struct { BPTR seg; const struct fsops *ops; s32 users; const char *file; } be[3]      /* file: the name loaded */
+#ifdef BOOT_ISO
+	= { [BE_ISO] = { 0, &iso_ops, 0, 0 } }     /* the handler on the boot disk: a disc that starts has no L: of ours */
+#endif
+	;
 
 static void be_log(const char *file, const char *what, const char *more)
 {
@@ -232,7 +236,7 @@ static int be_load(int k, const char *file, int last)
 
 const struct fsops *be_get(int k)
 {
-	if (!be[k].seg && !(k == BE_HFSP && be_load(k, be_writer, 0)) && !be_load(k, be_file[k], 1)) return 0;
+	if (!be[k].ops && !(k == BE_HFSP && be_load(k, be_writer, 0)) && !be_load(k, be_file[k], 1)) return 0;
 	be[k].users++;
 	return be[k].ops;
 }

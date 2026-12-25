@@ -29,7 +29,7 @@ Target of the present build: the Quadra 800.
 | Function | Extent | Document |
 |---|---|---|
 | Hard drives | SCSI drives and BlueSCSI images, through macscsi.device | boot/docs/devices.md |
-| CD-ROM | data discs; CD32 programs through cd.device and freeanim.library, or through Akiko's CD controller with the chip set CD32; change of the disc image on a BlueSCSI (qemu only) | boot/docs/cd-hfs.md |
+| CD-ROM | data discs; CD32 programs through cd.device and freeanim.library, or through Akiko's CD controller; a CD32 disc in the drive starts by itself; change of the disc image on a BlueSCSI (qemu only) | boot/docs/cd-hfs.md |
 | Mac volumes | HFS read and written; HFS+ read, and written with an extra that is not chosen at the start; ISO 9660 read | boot/docs/cd-hfs.md |
 | BlueSCSI shared folder | files read and written, not deleted or renamed (qemu only) | boot/docs/cd-hfs.md |
 | Floppy drives | DF0: to DF3: on ADF images in RAM | boot/docs/floppy.md |

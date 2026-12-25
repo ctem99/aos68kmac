@@ -118,10 +118,9 @@ both on any volume image.
 | Modem | Internet by Modem: MacPPP, PPP or SLIP over a serial port with dialling (serial-midi.md "Internet by Modem"); without a TCP/IP stack it makes no connection; the password stands in SYS:Modem/Settings as plain text; Settings that are there stay | Connections, optional | 55 | SYS:Modem, DEVS:Networks/macppp.device | net/install.py install_modem |
 | Serial | Serial Ports: C:MacSerial, serial.device follows the Serial preferences; SER1:, the printer port (serial-midi.md) | Connections, optional | 9 | C:, DEVS:DOSDrivers/SER1; a line in S:User-Startup | amiga/serial_install.py |
 | Kermit | Kermit File Transfer: C-Kermit 5A(188) (serial-midi.md "Kermit") | Connections, optional | 278 | C:kermit | amiga/kermit_install.py |
-| WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
 | AHI | AHI Sound: AHI 4.18 with the driver of the Mac's sound chip (ahi.md); an ahi.device, a preferences program and settings that the system has stay as they are | Software, recommended | 209 | DEVS:AHI/macsound.audio, DEVS:AudioModes/MACSOUND; DEVS:ahi.device, SYS:Prefs/AHI, LIBS:bgui.library and ENVARC:Sys/ahi.prefs where the system has none | ahi/install.py |
 
-All twenty-one go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a twenty-second, Kickstart Files
+All twenty go on each system of the reference CD. WHDLoad itself is not among them, and it needs no option here (cartridge.md "WHDLoad"). A CD built with `--kickstarts` has a twenty-first, Kickstart Files
 (Software, recommended): the user's Kickstart and .RTB files in DEVS:Kickstarts, under the names WHDLoad looks for (kickstarts.py).
 
 ### The drawers
@@ -160,7 +159,6 @@ Then its actions, carried out after the copy of Files, in their order. Paths are
 | `Line` *text* | the last line of S:User-Startup, when it is not in it yet |
 | `Block` *begin* *end* [*command*] | the file Block in S:User-Startup: in the place of the block between these two marks, or of one between another `;BEGIN ` and `;END ` that has *command* in it, else at the end |
 | `EnvLine` *text* | a command's line in S:Startup-Sequence after the copy of ENVARC: and the Assign of ENV:, and after the EndIF of the IFs these stand in (ClassicWB); when the command is there already, nothing. Without those two lines: nothing, and the note `Not added: the line ...` |
-| `WHDLoad` *option* *option*... | on a system with C:WHDLoad: the first option on in S:WHDLoad.prefs, all of them tool types of every icon whose default tool is WHDLoad |
 | `Drawer` *path* *file* | makes the drawer *path*, with those it lies in, only when the system does not have *file*. CD32's place for saved games: a system whose own nv_location names another drawer gets none |
 
 S:User-Startup and S:Startup-Sequence keep their protection bits. A new extra is an entry in extras.py's table; a new kind of
@@ -213,8 +211,7 @@ and nothing is written before Proceed With Install on the last one.
 
 - Install: "Install Workbench on one or more hard drives", or "Add Compatibility to a Workbench partition", one of the AmigaDOS volumes
   with S/Startup-Sequence on the hard drives (not those of the CD). The second way partitions and formats nothing and goes to
-  Compatibility with that partition alone; extras that are there already are put on again, which brings WHDLoad's settings to
-  programs installed since.
+  Compatibility with that partition alone; extras that are there already are put on again.
 - Hard Drives: the disks of macscsi.device units 0-6: SCSI ID, what is on it (its mounted AmigaDOS
   volumes, its Mac volumes, "Unused", or what its first blocks show; nothing is written to find out), INQUIRY name, size. Those
   marked are partitioned anew, all others are kept: never written to. At the start the first unused one is marked, else the first one.
