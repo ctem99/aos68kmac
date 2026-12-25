@@ -142,6 +142,19 @@ First recorded and present reference values, a selection. Lower is faster, but f
 
 Some values are higher than the first ones; the table states no cause.
 
+The scrolling frames are measured anew since 2026-12-25: us per drawn frame. Before, a group's time was divided by its eight steps,
+however many frames had been drawn in them, so the "scrolling frame" values above and older ones are not comparable with these
+(bugs at c17ae1d2, Kickstart 40.068, qemu 11.1.2 with -icount shift=5,sleep=off, 640 x 480 in 256 colours):
+
+| Quantity | A line a step | A pixel sideways | Drawn whole ("no reuse") |
+|---|---|---|---|
+| Renderer, lores 32 colours, scrolling frame | 16989 | 29595 | 55658 |
+| Renderer, lores 256 colours, scrolling frame | 20940 | 34459 | 58769 |
+| Renderer, hires HAM8, scrolling frame | 23474 | 114359 | 110484 |
+
+Five runs of one build lay within 0.5 % in each of the 24 scrolling lines, and so did a build with 16 KB more in the renderer's
+tables; every group drew 8 frames in 8 steps. Taken anew by `HWProbe SPEED RENDER`, on both builds of a comparison with the same qemu.
+
 All values: [../tests/history/speed.csv](../tests/history/speed.csv), 46 reference sets from 2026-12-05 to
 2026-12-21. A column is one set, named by its date and its number on that day. A set may hold values
 carried over from the set before. An empty field: not measured in that set, or no qemu build recorded.

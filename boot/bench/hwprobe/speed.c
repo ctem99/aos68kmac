@@ -31,7 +31,7 @@
  *   the scan the renderer makes each frame: with no page written since the last scan, and with one long
  *   written into each page before it (every page found, its M cleared, the pages flushed).
  *   Per mode also the scrolling frames (rnd_scroll): a taller bitmap moved by ScrollVPort a line, then a pixel, each
- *   frame (the extension reuses the drawn rows: cart/vecs.c "Scrolling"), the first also without the reuse (the A/B),
+ *   step, a step until its own frame is drawn (the extension reuses the drawn rows: cart/vecs.c "Scrolling"), the first also without the reuse (the A/B),
  *   and the rows of a reused frame unlike a full redraw of it. Last a lores screen with a copper gradient (rnd_grad: 192
  *   colours down the frame, which the extension's 8-bit mode shows through its frame CLUT):
  *   the unchanged and the moved frames.
@@ -84,7 +84,7 @@
  * Last, the sites of the writes the extension trapped since its start (cart.c trap_sites; development builds),
  * as a site list.
  * Repetition: a value is the median of REPS measurements (the renderer: of three groups of frames; SCSI: of
- * 32 commands or 8 groups of commands), and a measurement starts at a vertical blank (tof). The report text
+ * 32 commands or 40 rounds of 32 commands), and a measurement starts at a vertical blank (tof). The report text
  * stays in memory until the last measurement is taken (rt.c rep_hold): a write to the report file would have
  * the file system and macscsi.device at work during the measurements after it.
  * - VBR 0: CIA-A PRA and VHPOSR reads with the CPU on the vector table at 0, where the extension
@@ -612,21 +612,36 @@ static void rnd_nocache(u32 scr, int nm)
  * gets a display window whose right edge lies past $1FF, open to the line's end: cart/vecs.c vecs_render), filled
  * with blocks whose colour changes from block to block in both directions; its ViewPort's RasInfo (Screen +44,
  * ViewPort +36; RasInfo RxOffset +8, RyOffset +10, graphics/view.h) set and ScrollVPort (-588) called each frame: 24
- * frames down a line each and back up, then 24 sideways a pixel each and back, then the first again with bit 1 of
- * the rolling band cell set (diag.h D_RND_BAND: no reuse, each frame a full redraw on the M bits; the A/B); the
- * renderer's time per frame (not per render: a costly frame takes fewer renders), the median of three groups of
- * eight (the three also on a line of their own), and of the first two the renders the extension reused (diag.h D_RND_SCROLL), the rows it moved
- * (D_RND_SCRROWS) and the rows drawn. Then the offset (4, 2), then (5, 2) and (5, 3) a frame each (reused: sideways,
+ * frames down a line each and back up, then 24 sideways a pixel each and back, then the first again with bits 1 and 4 of
+ * the rolling band cell set (diag.h D_RND_BAND: no reuse and a new buffer drawn whole, so each frame a full redraw on the M bits; the
+ * A/B. With bit 1 alone the renderer looks for lines that stay, or leaves that out for 60 frames by what the frames before
+ * gave it: two values, a factor of 3 apart in 256 colours); the
+ * renderer's time per drawn frame, the median of three groups of eight steps, with the frames drawn in that group (the three also on a
+ * line of their own), and of the first two the drawn frames the extension reused (diag.h D_RND_SCROLL), the rows it moved
+ * (D_RND_SCRROWS) and the rows drawn. A step ends when its own frame is drawn (sc_look: a render has drawn or reused rows since
+ * ScrollVPort came back), at the latest after SC_WAIT vertical blanks: how many renders fall into eight vertical blanks depends on where
+ * a long one ends. Eight frames drawn for eight steps is what the display asks for; more are frames drawn once too often
+ * (one drawn while ScrollVPort still wrote the pointers counts too), fewer are steps whose frame did not come. Then the offset (4, 2), then (5, 2) and (5, 3) a frame each (reused: sideways,
  * then down) against a full redraw of (5, 3) (bit 0 of the cell set, the rolling band, which turns the reuse off; the
  * offset moved to (5, 4) and back): the Mac screen's rows whose sums differ, 0 when the reused rows are right. */
 #define SC_ROWS 1024
+#define SC_WAIT 12                                   /* a render of six frames of the beam, with every second frame drawn */
 static u32 sc_sum[SC_ROWS];
+static struct { u32 a_sc, clk, rows, sc, dclk, dn; } sf;
+/* the renders since the last look: 1 and their time and number (dclk, dn) kept when one drew or reused rows. A render drawing
+ * nothing (diag.h D_RND_IDLE) is left out. At most one render lies between two looks, one for each vertical blank */
+static u32 sc_look(void)
+{
+	u32 c = R32(a_clk), r = R32(a_rows), s = sf.a_sc ? R32(sf.a_sc) : 0, d = r != sf.rows || s != sf.sc;
+	if (d) { sf.dclk += c - sf.clk; sf.dn++; }
+	sf.clk = c; sf.rows = r; sf.sc = s;
+	return d;
+}
 static void rnd_scroll(u32 id, u32 depth, u32 w, u32 h, int nm)
 {
 	u32 tags[17] = { SA_DISPLAYID, id, SA_DEPTH, depth, SA_WIDTH, w + 64, SA_HEIGHT, h + 32, SA_QUIET, 1, SA_SHOWTITLE, 0, SA_TYPE, CUSTOMSCREEN, 0, 0, 0 };
 	u32 scr, rp, vp, ri, np = 1u << depth, bx, by, i, j, k, g, n, sw, sh, a_sc = dx_addr(D_RND_SCROLL), s0;
-	u32 fb = RTGINFO[1], fbrow = RTGINFO[2], fbh = RTGINFO[4], gv[3], ng, reused = 0, rend = 0, moved = 0, drawn = 0, a_mv = dx_addr(D_RND_SCRROWS), m0 = 0;
-	struct rc a, b;
+	u32 fb = RTGINFO[1], fbrow = RTGINFO[2], fbh = RTGINFO[4], gv[3], gn[3], ng, reused = 0, rend = 0, moved = 0, drawn = 0, a_mv = dx_addr(D_RND_SCRROWS), m0 = 0, r0;
 	scr = INTU(-612, [XA0] = 0, [XA1] = (u32)tags);
 	if (!scr) { notdone(S_NOT_OPENED, S_FMT_S, T(S_SP_R_NOSCREEN), T(S_SPK_SCROLL)); return; }
 	rp = scr + 84; vp = scr + 44; ri = R32(vp + 36);
@@ -639,25 +654,27 @@ static void rnd_scroll(u32 id, u32 depth, u32 w, u32 h, int nm)
 	for (i = 0; i < 4; i++) GFX(-270);
 	for (k = 0; k < 3; k++) {
 		ng = 0;
-		if (k == 2 && !band_on(2)) break;                          /* A/B: the same frames without the reuse */
-		s0 = a_sc ? R32(a_sc) : 0; m0 = a_mv ? R32(a_mv) : 0;
+		if (k == 2 && !band_on(0x12)) break;                       /* A/B: the same frames, each drawn whole */
+		for (i = 0; i < 2; i++) GFX(-270);
+		s0 = a_sc ? R32(a_sc) : 0; m0 = a_mv ? R32(a_mv) : 0; r0 = R32(a_rows);
+		sf.a_sc = a_sc; sc_look();
 		for (g = 0; g < 3; g++) {
-			rc_get(&a);
+			sf.dclk = sf.dn = 0;
 			for (i = g * 8; i < g * 8 + 8; i++) {
 				R16(ri + (k == 1 ? 8 : 10)) = (u16)(i < 12 ? i + 1 : 23 - i);
 				GFX(-588, [XA0] = vp);                                                  /* ScrollVPort */
-				GFX(-270);
+				sc_look();                                      /* drawn before it came back: not yet this step's frame */
+				for (j = 0; j < SC_WAIT; j++) { GFX(-270); if (sc_look()) break; }
 			}
-			rc_get(&b);
-			n = b.n - a.n;
-			if (n) gv[ng++] = (b.clk - a.clk) / 8;          /* per frame: a frame takes one render or more */
-			if (k < 2) { rend += n; drawn += b.rows - a.rows; }
+			if (sf.dn) { gn[ng] = sf.dn; gv[ng++] = sf.dclk / sf.dn; }
+			if (k < 2) rend += sf.dn;
 		}
+		if (k < 2) drawn += R32(a_rows) - r0;
 		if (k == 2) band_on(0);
 		else { if (a_sc) reused += R32(a_sc) - s0; if (a_mv) moved += R32(a_mv) - m0; }
 		if (ng == 3)                                                    /* the groups in their order (not a value) */
-			P(S_SP_RNDGRP, T(nm), T(k == 2 ? S_SPK_SCROLLNO : k ? S_SPK_SCROLLX : S_SPK_SCROLL), c2us(gv[0]), c2us(gv[1]), c2us(gv[2]), T(S_SPU_US_F));
-		if (ng) P(S_SP_RND, T(nm), T(k == 2 ? S_SPK_SCROLLNO : k ? S_SPK_SCROLLX : S_SPK_SCROLL), c2us(median(gv, ng)), T(S_SPU_US_F));
+			P(S_SP_RNDGRP, T(nm), T(k == 2 ? S_SPK_SCROLLNO : k ? S_SPK_SCROLLX : S_SPK_SCROLL), c2us(gv[0]), c2us(gv[1]), c2us(gv[2]), T(S_SPU_US_F), gn[0], gn[1], gn[2]);
+		if (ng) { g = mid_idx(gv, ng); P(S_SP_RNDSTEP, T(nm), T(k == 2 ? S_SPK_SCROLLNO : k ? S_SPK_SCROLLX : S_SPK_SCROLL), c2us(gv[g]), T(S_SPU_US_F), gn[g]); }
 	}
 	P(S_SP_RNDREUSE, T(nm), T(S_SPK_SCROLL), reused, rend, moved, drawn);
 	if (fb && fbrow && fbh && fbh <= SC_ROWS && band_on(0)) {
@@ -1139,9 +1156,11 @@ static void sp_rtg(void)
 }
 
 /* ---- SCSI ---- */
+#define SMALL_N 40
+static u32 per_s(u32 n, u32 clk) { return clk ? (u32)(((u64)n * VIA_HZ + clk / 2) / clk) : 0; }
 static void sp_scsi(void)
 {
-	u32 io[12], buf, i, n, v[32];
+	u32 io[12], buf, i, n, v[SMALL_N];
 	s32 e;
 	struct tw t;
 	head(S_SP_H_SCSI);
@@ -1164,12 +1183,13 @@ static void sp_scsi(void)
 		if (e) notdone(n ? S_NOT_WRITTEN : S_NOT_READ, n ? S_SPI_S_WR : S_SPI_S_RD, ioerr_text(e));
 		else val(n ? S_SPI_S_WR : S_SPI_S_RD, (u32)(((u64)64 * VIA_HZ) / (median(v, 32) | 1)), S_SPU_KBS);
 	}
-	/* 512-byte reads in 8 groups of 32 commands (a command takes about 56 VIA clocks, too few to time alone),
-	 * the median group as the value */
+	/* 512-byte reads in SMALL_N rounds of 32 commands (a command takes about 56 VIA clocks, too few to time alone), the
+	 * median round as the value, the slowest and the fastest beside it: the driver polls while the drive serves the
+	 * read, and in qemu that is the host, whose load moves a single round by a factor of 5 */
 	e = 0; tof();
-	for (n = 0; n < 8 && !e; n++) {
+	for (n = 0; n < SMALL_N && !e; n++) {
 		tw_start(&t);
-		for (i = n * 32; i < (n + 1) * 32 && !e; i++) {
+		for (i = n % 8 * 32; i < (n % 8 + 1) * 32 && !e; i++) {
 			*(u16 *)((u8 *)io + 28) = 2; *(u32 *)((u8 *)io + 36) = 512;
 			*(u32 *)((u8 *)io + 40) = buf; *(u32 *)((u8 *)io + 44) = i * 512;
 			e = DoIO((u32)io);
@@ -1177,7 +1197,10 @@ static void sp_scsi(void)
 		v[n] = tw_clk(&t);
 	}
 	if (e) notdone(S_NOT_READ, S_SPI_S_SMALL, ioerr_text(e));
-	else val(S_SPI_S_SMALL, (u32)(((u64)32 * VIA_HZ) / (median(v, 8) | 1)), S_SPU_CPS);
+	else {
+		u32 m = median(v, SMALL_N);                                  /* v sorted: the fastest round first */
+		P(S_SP_SPREAD, T(S_SPI_S_SMALL), per_s(32, m), T(S_SPU_CPS), per_s(32, v[SMALL_N - 1]), per_s(32, v[0]), SMALL_N);
+	}
 	CloseDevice((u32)io);
 	FreeMem(buf, 65536);
 }
@@ -1237,7 +1260,11 @@ static u32 wb_task;
  * Idle time is left out because Intuition waits for the vertical blank inside the operations: SetWindowPointerA
  * (intuition.library LVO -816, ROM $FCF90E in Kickstart 40.063, $FCFCBE in 40.068 A1200, $FCE9AA in A4000) calls graphics.library
  * WaitTOF at $FE120A ($FE15BA, $FE02A6) before it frees the previous pointer, which Workbench reaches once per drawer opening.
- * The wait lasts up to one frame (312 lines, 20 ms) by where in the frame the operation started. */
+ * The wait lasts up to one frame (312 lines, 20 ms) by where in the frame the operation started.
+ * The waits for the disk are not left out: macscsi.device's task polls the 53C96 until the drive answers (cart/scsi.c
+ * esp_wait, esp_wait_fifo), above this task's priority, so such a wait is a step without a poll here and counts as busy.
+ * A drawer's first opening makes 44 requests, a later one 20 on the volume measured. In qemu the answer comes when the
+ * host gives it, and the drawer lines follow the host's load; the waits only add, so the smallest of several runs counts. */
 #define GAP 60u
 #define WORK 783u
 struct bz { struct tw w; u32 last, idle, end, busy; };
@@ -1252,7 +1279,6 @@ static u32 bz_poll(struct bz *b)                     /* VIA clocks since bz_star
 }
 /* the extension's count of trapped custom-register writes (diag.h D_WFAULTS), and n of them per second */
 static volatile u32 *wf_p;
-static u32 per_s(u32 n, u32 clk) { return clk ? (u32)(((u64)n * VIA_HZ + clk / 2) / clk) : 0; }
 /* polls until span clocks have passed without a step of WORK clocks; the busy time up to the last one (1 when
  * there was none); 0 after max clocks */
 static u32 bz_quiet(struct bz *b, u32 span, u32 max)
