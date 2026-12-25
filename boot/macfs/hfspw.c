@@ -159,7 +159,8 @@ struct hw {
 	u32 bs, bshift, total;
 	u8 vh[512];
 	int clean, mounted, dead, dropped, mut, structural, lostfirst, err, hfsx, reclaim;
-	int move;                       /* a record goes to another place: 1 a file's, 2 a folder's */
+	int move;                       /* a record goes to another place in this cycle: 1 a file's, 2 a folder's */
+	int moving;                     /* it is on its way: no flush before its old record is out */
 	struct tree tr[3];              /* in the order they are written: extents, attributes, catalog */
 	struct xl ax;                   /* the allocation file */
 	struct cnode *nodes;
@@ -1255,12 +1256,12 @@ static int bt_remove(struct tree *t, const u8 *key)
 	struct cnode *c;
 	u32 need;
 	int e, ex;
-	if ((!w->move && (e = begin(w))) || (e = bt_find(t, key, &p, &ex))) return e;
+	if ((!w->moving && (e = begin(w))) || (e = bt_find(t, key, &p, &ex))) return e;
 	if (!ex) return E_NOTFOUND;
 	if ((e = del_need(t, &p, &need))) return e;
 	if (need && ((e = bt_reserve(t, need)) || (e = bt_find(t, key, &p, &ex)))) return e;
 	if (!(c = bt_node(t, p.node[0]))) return w->err;
-	if (nrec(c->buf) == 1 && !w->move && (e = cycle(w))) return e;
+	if (nrec(c->buf) == 1 && !w->moving && (e = cycle(w))) return e;
 	if (!p.idx[0]) w->lostfirst = 1;
 	if (remove_at(t, &p, 0, (u32)p.idx[0])) return die(w);
 	while (t->depth > 1) {
@@ -1667,7 +1668,11 @@ static int rename_obj(struct hw *w, const u8 *k1, const u8 *k2)
 	if (same) e = bt_replace(t, k2, d, len);
 	else if (!(e = bt_room(t, k2, 2 + g16(k2) + len))) {
 		w->move = isdir ? 2 : 1;
-		if (!(e = bt_insert(t, k2, d, len))) e = bt_remove(t, k1);
+		if (!(e = bt_insert(t, k2, d, len))) {
+			w->moving = 1;
+			e = bt_remove(t, k1);
+			w->moving = 0;
+		}
 	}
 	if (e) return e;
 	if (p1 >= 2) {
