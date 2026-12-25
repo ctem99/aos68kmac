@@ -146,7 +146,7 @@ static SMALL void pot_out(void)
 }
 static u8 pot_y, pot_x;             /* the paddles: the mouse's place, 0 to 255 */
 static u16 pot_to;                  /* POT0DAT counted up to */
-static u32 pot_t0;                  /* the clock at START, 0 while the counters stand */
+u32 pot_t0;                         /* the clock at START, 0 while the counters stand */
 
 /* POTGO written (chip.c custom_write, at IPL 7; in its cell already) */
 SMALL void pad_potgo(u16 v)
@@ -193,17 +193,14 @@ void par_write(int b, u32 reg, u8 v)
 	if (!(reg & 2)) par_l[b] = v;
 	par_out();
 }
-/* a stick's directions in JOYxDAT (HRM "Reading joysticks") */
-static SMALL u32 joy_dirs(u32 b)
-{
-	u32 x = b >> JOY_RIGHT & 1, y = b >> JOY_LEFT & 1;
-	return x << 1 | y << 9 | ((b >> JOY_DOWN & 1) ^ x) | ((b & 1) ^ y) << 8;
-}
+/* a stick's directions (up 1, down 2, left 4, right 8) in JOYxDAT (HRM "Reading joysticks"): bit 9 left, bit 8 left ^ up,
+ * bit 1 right, bit 0 right ^ down */
+static const u16 joy_dirs[16] = { 0, 0x100, 1, 0x101, 0x300, 0x200, 0x301, 0x201, 3, 0x103, 2, 0x102, 0x303, 0x203, 0x302, 0x202 };
 SMALL void joy_dat(void)
 {
 	u32 m = (u32)mouse_y << 8 | mouse_x;
-	CW(0x00A) = (u16)(stick1 ? (m & 0xFCFC) | joy_dirs(joy_bits[1]) : m);
-	CW(0x00C) = (u16)(joy1_hi | joy_dirs(joy_bits[0]));
+	CW(0x00A) = (u16)(stick1 ? (m & 0xFCFC) | joy_dirs[joy_bits[1] & 15] : m);
+	CW(0x00C) = (u16)(joy1_hi | joy_dirs[joy_bits[0] & 15]);
 }
 /* the VIA1 tick's inputs (vecs.c vecs_service1). While the CD32 pad is clocked pin 6 of port 2 is its clock input, so
  * red is not on it */
@@ -225,7 +222,6 @@ SMALL void ports_tick(void)
 SMALL void pot_tick(u32 now)
 {
 	u32 n, x = pot_to & 255, y = pot_to >> 8;
-	if (!pot_t0) return;
 	n = ((now - pot_t0) << 8) / (beam_lq >> 8);          /* lines since START */
 	n = n > 8 ? n - 8 : 0;
 	if (n > 254) pot_t0 = 0;

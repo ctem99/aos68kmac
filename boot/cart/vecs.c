@@ -1430,7 +1430,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			}
 			cia_count(dc, lc);                               /* CIA timers and TODs */
 		}
-		pot_tick(now);
+		if (pot_t0) pot_tick(now);
 		if (hk) {
 		audio_tick(hk);                                      /* Paula (paula.c): manual-mode words on the wall clock */
 		if (dev_tick) dev_tick(hk);                          /* Mac-native devices (cart/devices/): periodic work, IPL 6 */

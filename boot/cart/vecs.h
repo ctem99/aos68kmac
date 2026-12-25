@@ -78,6 +78,7 @@ extern volatile u8 pad_mode;
 void pad_potgo(u16 v);
 void pad_clock(void);
 void ports_tick(void);              /* the VIA1 tick: both ports' lines and the parallel port's */
+extern u32 pot_t0;                  /* the clock at START, 0 while the counters stand */
 void pot_tick(u32 now);             /* the paddles' counters, counted up to the VIA clock now */
 extern u32 beam_lq;                 /* vecs.c: VIA clocks a line, 16.16 */
 u32 clk_now(void);                  /* vecs.c: the VIA clock, at any IPL */
