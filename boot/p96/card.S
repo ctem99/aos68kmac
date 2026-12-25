@@ -112,12 +112,15 @@ cb_SetPanning:				/* a0 bi, a1 memory, d0 width, d1 xoff, d2 yoff, d7 format */
 	movem.l	%d0-%d2/%a0-%a1, -(%sp)
 	and.l	#0xffff, %d2
 	and.l	#0xffff, %d1
+	and.l	#0xffff, %d0
+	move.l	%d7, -(%sp)
 	move.l	%d2, -(%sp)
 	move.l	%d1, -(%sp)
+	move.l	%d0, -(%sp)
 	move.l	%a1, -(%sp)
 	move.l	%a0, -(%sp)
 	jbsr	set_panning
-	lea	16(%sp), %sp
+	lea	24(%sp), %sp
 	movem.l	(%sp)+, %d0-%d2/%a0-%a1
 	rts
 cb_CalcBPR:				/* a0 bi, d0.w width, d7 format -> d0.w bytes per row */
@@ -280,20 +283,23 @@ call_regs:				/* u32 call_regs(void *fn, struct regs *r): fn with the registers 
 1:	movem.l	(%sp)+, %d2-%d7/%a2-%a6
 	rts
 
-/* AllocCardMem (a0 bi, d0 size, d1 force, d2 system, d3 bytes per row, a1 ModeInfo, d7 format -> d0
- * memory): rtg.library's allocator with the size rounded up to 32 bytes, so every chunk of the board
+/* AllocCardMem (a0 bi, d0 size, d1 force, d2 system -> d0 memory): rtg.library's allocator with the size rounded up to 32 bytes, so every chunk of the board
  * memory starts on a 32-byte step from the frame buffer base, the unit of the DAFB video base
  * (card.c dafb_base). rtg.library asks for BytesPerRow * Height + 1 bytes for a screen and places chunks
  * in 16-byte steps; boardinfo.h BIB_NEEDSALIGNMENT names the overloaded allocator as the way for
  * alignment. Installed by init_card with the video RAM alone. A board that can show its first byte only
  * (card.c find_card) holds one screen and refuses anything smaller: d0 0, and the bitmap stays in
- * system RAM. */
+ * system RAM. A bitmap with longer rows than the display's (BD_wide) is refused as well: it could not be shown from there.
+ * The size does not tell, and d3 is not set by rtg.library 40.3945 (hunk 4 + $10A42), but each of its calls comes right
+ * after one of CalculateBytesPerRow for the same bitmap (+ $B780, $10A42, $116E2, $11932, $12B36). */
 	.globl	cb_AllocCardMem
 cb_AllocCardMem:
 	move.l	%a2, -(%sp)
 	move.l	BI_Board(%a0), %a2
 	cmp.l	BD_screen(%a2), %d0
 	bcs.s	1f
+	tst.l	BD_wide(%a2)
+	bne.s	1f
 	add.l	#31, %d0
 	and.l	#-32, %d0
 	move.l	BD_acm(%a2), -(%sp)	/* its address under the caller's a2, for the rts */
