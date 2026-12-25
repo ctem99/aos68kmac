@@ -60,6 +60,8 @@ void v_init(hfsvol *vol, int flags)
 
   vol->vbm        = 0;
   vol->vbmsz      = 0;
+  vol->vbmchg     = 0;
+  vol->cycle      = 0;
 
   f_init(&ext->f, vol, HFS_CNID_EXT, "extents overflow");
 
@@ -103,13 +105,125 @@ int v_open(hfsvol *vol, const char *path, int mode)
 
   vol->flags |= HFS_VOL_OPEN;
 
-  /* initialize volume block cache (OK to fail) */
+  /* initialize volume block cache; without it nothing keeps the order of writing */
 
-  if (! (vol->flags & HFS_OPT_NOCACHE) &&
-      b_init(vol) != -1)
-    vol->flags |= HFS_VOL_USINGCACHE;
+  if (! (vol->flags & HFS_OPT_NOCACHE))
+    vol->flags |= b_init(vol) != -1 ? HFS_VOL_USINGCACHE : HFS_VOL_READONLY;
 
   return 0;
+
+fail:
+  return -1;
+}
+
+/*
+ * NAME:	vol->cycle()
+ * DESCRIPTION:	write all changes held back but those of the MDB, in a safe order
+ *
+ * The changes of a B*-tree and of the bitmap stay in memory until here. They reach
+ * the medium after what they rest on: file data, the bitmap with the blocks newly
+ * used, the extents tree, the catalog (order of the nodes: block.c rank()), then the
+ * bitmap with the blocks freed: from here on they are given out again. Counts alone
+ * do not bring out a header before `all' is asked for: fsck_hfs mends them.
+ */
+int v_cycle(hfsvol *vol, int all)
+{
+  btree *trees[2];
+  int i, how = vol->cycle;
+
+  if ((vol->flags & HFS_VOL_READONLY) || (how & HFS_CYCLE_NOW))
+    goto done;
+
+  vol->cycle |= HFS_CYCLE_NOW;
+
+  if (b_flush(vol) == -1)
+    goto fail;
+
+  if ((vol->flags & HFS_VOL_UPDATE_VBM) &&
+      (v_writevbm(vol) == -1 || b_flush(vol) == -1))
+    goto fail;
+
+  trees[0] = &vol->ext;
+  trees[1] = &vol->cat;
+
+  for (i = 0; i < 2; ++i)
+    {
+      if ((trees[i]->flags & HFS_BT_UPDATE_HDR) &&
+	  (all || (how & (HFS_CYCLE_SPLIT | HFS_CYCLE_FIRST))) &&
+	  bt_writehdr(trees[i]) == -1)
+	goto fail;
+
+      if (b_nodes(vol, trees[i]) == -1)
+	goto fail;
+    }
+
+  if (vol->ngone)
+    {
+      const byte *gone = (const byte *) vol->gone;
+      byte *vbm = (byte *) vol->vbm;
+      unsigned int j, size = vol->vbmsz << HFS_BLOCKSZ_BITS;
+
+      for (j = 0; j < size; ++j)
+	{
+	  if (gone[j])
+	    {
+	      vbm[j] &= ~gone[j];
+	      vol->vbmchg |= 1u << (j >> HFS_BLOCKSZ_BITS);
+	    }
+	}
+
+      memset(vol->gone, 0, size);
+
+      vol->ngone  = 0;
+      vol->flags |= HFS_VOL_UPDATE_VBM;
+
+      if (v_writevbm(vol) == -1 || b_flush(vol) == -1)
+	goto fail;
+    }
+
+  vol->cycle = 0;
+
+done:
+  return 0;
+
+fail:
+  vol->cycle = how;
+
+  return -1;
+}
+
+/*
+ * NAME:	vol->order()
+ * DESCRIPTION:	announce changes of records that belong together (a directory and
+ *		its thread): HFS_CYCLE_MADE, by falling key, a thread before what it
+ *		names, or HFS_CYCLE_GONE, by rising key
+ */
+int v_order(hfsvol *vol, int how)
+{
+  if ((vol->cycle & (HFS_CYCLE_MADE | HFS_CYCLE_GONE) & ~how) &&
+      v_cycle(vol, 0) == -1)
+    goto fail;
+
+  vol->cycle |= how;
+
+  return 0;
+
+fail:
+  return -1;
+}
+
+/*
+ * NAME:	vol->pair()
+ * DESCRIPTION:	begin a change of two records that must not stand alone for long (a
+ *		directory and its thread): a cycle before, the caller's cycle after it,
+ *		so that only the few nodes of this change lie between the two
+ */
+int v_pair(hfsvol *vol, int how)
+{
+  if (vol->cache && vol->cache->held && v_cycle(vol, 0) == -1)
+    goto fail;
+
+  return v_order(vol, how);
 
 fail:
   return -1;
@@ -125,16 +239,7 @@ int flushvol(hfsvol *vol, int umount)
   if (vol->flags & HFS_VOL_READONLY)
     goto done;
 
-  if ((vol->ext.flags & HFS_BT_UPDATE_HDR) &&
-      bt_writehdr(&vol->ext) == -1)
-    goto fail;
-
-  if ((vol->cat.flags & HFS_BT_UPDATE_HDR) &&
-      bt_writehdr(&vol->cat) == -1)
-    goto fail;
-
-  if ((vol->flags & HFS_VOL_UPDATE_VBM) &&
-      v_writevbm(vol) == -1)
+  if (v_cycle(vol, 1) == -1)
     goto fail;
 
   if (umount && ! (vol->mdb.drAtrb & HFS_ATRB_UMOUNTED))
@@ -376,11 +481,17 @@ int v_readvbm(hfsvol *vol)
   if (vol->mdb.drAlBlSt - vbmst < vbmsz)
     ERROR(EIO, "volume bitmap collides with volume data");
 
-  vol->vbm = ALLOC(block, vbmsz);
+  /* the bitmap, and behind it the one of the blocks just freed */
+
+  vol->vbm = ALLOC(block, 2 * vbmsz);
   if (vol->vbm == 0)
     ERROR(ENOMEM, 0);
 
   vol->vbmsz = vbmsz;
+  vol->gone  = vol->vbm + vbmsz;
+  vol->ngone = 0;
+
+  memset(vol->gone, 0, vbmsz << HFS_BLOCKSZ_BITS);
 
   for (bp = vol->vbm; vbmsz--; ++bp)
     {
@@ -401,20 +512,20 @@ fail:
 
 /*
  * NAME:	vol->writevbm()
- * DESCRIPTION:	flush volume bitmap to medium
+ * DESCRIPTION:	flush the changed blocks of the volume bitmap to medium
  */
 int v_writevbm(hfsvol *vol)
 {
-  unsigned int vbmst = vol->mdb.drVBMSt;
-  unsigned int vbmsz = vol->vbmsz;
-  const block *bp;
+  unsigned int i;
 
-  for (bp = vol->vbm; vbmsz--; ++bp)
+  for (i = 0; i < vol->vbmsz; ++i)
     {
-      if (b_writelb(vol, vbmst++, bp) == -1)
+      if ((vol->vbmchg & (1u << i)) &&
+	  b_writelb(vol, vol->mdb.drVBMSt + i, vol->vbm + i) == -1)
 	goto fail;
     }
 
+  vol->vbmchg = 0;
   vol->flags &= ~HFS_VOL_UPDATE_VBM;
 
   return 0;
@@ -437,9 +548,9 @@ int v_mount(hfsvol *vol)
       bt_readhdr(&vol->cat) == -1)
     goto fail;
 
-  if (! (vol->mdb.drAtrb & HFS_ATRB_UMOUNTED) &&
-      v_scavenge(vol) == -1)
-    goto fail;
+  if (! (vol->mdb.drAtrb & (HFS_ATRB_UMOUNTED | HFS_ATRB_SLOCKED)) &&
+      ! (vol->flags & HFS_VOL_READONLY))
+    v_mend(vol);
 
   if (vol->mdb.drAtrb & HFS_ATRB_SLOCKED)
     vol->flags |= HFS_VOL_READONLY;
@@ -585,6 +696,18 @@ fail:
 }
 
 /*
+ * NAME:	v_room()
+ * DESCRIPTION:	end a cycle when changed nodes fill the cache, unless records that
+ *		belong together are being changed
+ */
+static
+int v_room(hfsvol *vol)
+{
+  return vol->cache && vol->cache->held >= HFS_HELDMAX &&
+    ! (vol->cycle & (HFS_CYCLE_MADE | HFS_CYCLE_GONE)) ? v_cycle(vol, 0) : 0;
+}
+
+/*
  * NAME:	vol->putcatrec()
  * DESCRIPTION:	store catalog information
  */
@@ -598,7 +721,7 @@ int v_putcatrec(const CatDataRec *data, node *np)
   ptr = HFS_NODEREC(*np, np->rnum);
   memcpy(HFS_RECDATA(ptr), pdata, len);
 
-  return bt_putnode(np);
+  return bt_putnode(np) == -1 ? -1 : v_room(np->bt->f.vol);
 }
 
 /*
@@ -615,7 +738,7 @@ int v_putextrec(const ExtDataRec *data, node *np)
   ptr = HFS_NODEREC(*np, np->rnum);
   memcpy(HFS_RECDATA(ptr), pdata, len);
 
-  return bt_putnode(np);
+  return bt_putnode(np) == -1 ? -1 : v_room(np->bt->f.vol);
 }
 
 /*
@@ -632,6 +755,7 @@ int v_allocblocks(hfsvol *vol, ExtDescriptor *blocks)
   if (vol->mdb.drFreeBks == 0)
     ERROR(ENOSPC, "volume full");
 
+again:
   request = blocks->xdrNumABlks;
   found   = 0;
   foundat = 0;
@@ -692,6 +816,17 @@ int v_allocblocks(hfsvol *vol, ExtDescriptor *blocks)
 	break;
     }
 
+  /* blocks just freed can be used once the medium no longer names them */
+
+  if (found < request && vol->ngone && ! (vol->cycle & HFS_CYCLE_NOW))
+    {
+      if (v_cycle(vol, 0) == -1)
+	goto fail;
+
+      wrap = 0;
+      goto again;
+    }
+
   if (found == 0 && vol->mdb.drFreeBks <= 1)
     ERROR(ENOSPC, "volume full");
 
@@ -708,7 +843,10 @@ int v_allocblocks(hfsvol *vol, ExtDescriptor *blocks)
   vol->mdb.drFreeBks -= found;
 
   for (pt = foundat; pt < foundat + found; ++pt)
-    BMSET(vbm, pt);
+    {
+      BMSET(vbm, pt);
+      vol->vbmchg |= 1u << (pt >> 12);
+    }
 
   vol->flags |= HFS_VOL_UPDATE_MDB | HFS_VOL_UPDATE_VBM;
 
@@ -734,16 +872,15 @@ fail:
 
 /*
  * NAME:	vol->freeblocks()
- * DESCRIPTION:	deallocate a contiguous range of blocks
+ * DESCRIPTION:	deallocate a contiguous range of blocks; the record that named them
+ *		has been changed before. They stay set in the bitmap until v_cycle()
  */
 int v_freeblocks(hfsvol *vol, const ExtDescriptor *blocks)
 {
   unsigned int start, len, pt;
-  block *vbm;
 
   start = blocks->xdrStABN;
   len   = blocks->xdrNumABlks;
-  vbm   = vol->vbm;
 
   if (v_dirty(vol) == -1)
     goto fail;
@@ -751,9 +888,10 @@ int v_freeblocks(hfsvol *vol, const ExtDescriptor *blocks)
   vol->mdb.drFreeBks += len;
 
   for (pt = start; pt < start + len; ++pt)
-    BMCLR(vbm, pt);
+    BMSET(vol->gone, pt);
 
-  vol->flags |= HFS_VOL_UPDATE_MDB | HFS_VOL_UPDATE_VBM;
+  vol->ngone += len;
+  vol->flags |= HFS_VOL_UPDATE_MDB;
 
   return 0;
 
@@ -968,11 +1106,28 @@ int v_mkdir(hfsvol *vol, unsigned long parid, const char *name)
   unsigned int reclen;
   int i;
 
-  if (bt_space(&vol->cat, 2) == -1)
+  if (bt_space(&vol->cat, 2) == -1 ||
+      v_pair(vol, HFS_CYCLE_MADE) == -1)
     goto fail;
 
   id = vol->mdb.drNxtCNID++;
   vol->flags |= HFS_VOL_UPDATE_MDB;
+
+  /* create thread record */
+
+  data.cdrType   = cdrThdRec;
+  data.cdrResrv2 = 0;
+
+  data.u.dthd.thdResrv[0] = 0;
+  data.u.dthd.thdResrv[1] = 0;
+  data.u.dthd.thdParID    = parid;
+  strcpy(data.u.dthd.thdCName, name);
+
+  r_makecatkey(&key, id, "");
+  r_packcatrec(&key, &data, record, &reclen);
+
+  if (bt_insert(&vol->cat, record, reclen) == -1)
+    goto fail;
 
   /* create directory record */
 
@@ -994,24 +1149,9 @@ int v_mkdir(hfsvol *vol, unsigned long parid, const char *name)
   r_makecatkey(&key, parid, name);
   r_packcatrec(&key, &data, record, &reclen);
 
-  if (bt_insert(&vol->cat, record, reclen) == -1)
-    goto fail;
-
-  /* create thread record */
-
-  data.cdrType   = cdrThdRec;
-  data.cdrResrv2 = 0;
-
-  data.u.dthd.thdResrv[0] = 0;
-  data.u.dthd.thdResrv[1] = 0;
-  data.u.dthd.thdParID    = parid;
-  strcpy(data.u.dthd.thdCName, name);
-
-  r_makecatkey(&key, id, "");
-  r_packcatrec(&key, &data, record, &reclen);
-
   if (bt_insert(&vol->cat, record, reclen) == -1 ||
-      v_adjvalence(vol, parid, 1, 1) == -1)
+      v_adjvalence(vol, parid, 1, 1) == -1 ||
+      v_cycle(vol, 0) == -1)
     goto fail;
 
   return 0;
@@ -1021,178 +1161,124 @@ fail:
 }
 
 /*
- * NAME:	markexts()
- * DESCRIPTION:	set bits from an extent record in the volume bitmap
+ * NAME:	vol->move()
+ * DESCRIPTION:	give an object another name or folder; the caller has seen that it may
  */
-static
-void markexts(block *vbm, const ExtDataRec *exts)
+int v_move(hfsvol *vol, unsigned long srcid, const char *srcname,
+	   const CatDataRec *src, unsigned long dstid, const char *dstname)
 {
-  int i;
-  unsigned int pt, len;
-
-  for (i = 0; i < 3; ++i)
-    {
-      for ( pt = (*exts)[i].xdrStABN,
-	   len = (*exts)[i].xdrNumABlks; len--; ++pt)
-	BMSET(vbm, pt);
-    }
-}
-
-/*
- * NAME:	vol->scavenge()
- * DESCRIPTION:	safeguard blocks in the volume bitmap
- */
-int v_scavenge(hfsvol *vol)
-{
-  block *vbm = vol->vbm;
+  CatKeyRec key;
+  CatDataRec thread;
+  byte record[HFS_MAX_CATRECLEN];
+  unsigned int reclen;
+  int isdir = (src->cdrType == cdrDirRec), found, note;
+  unsigned long there = 0, link = 0;
   node n;
-  unsigned int pt, blks;
-  unsigned long lastcnid = 15;
 
-# ifdef DEBUG
-  fprintf(stderr, "VOL: \"%s\" not cleanly unmounted\n",
-	  vol->mdb.drVN);
-# endif
+  if (srcid == dstid && d_relstring(srcname, dstname) == 0)
+    {
+      /* the same key in other letters is written over */
 
-  if (vol->flags & HFS_VOL_READONLY)
-    goto done;
+      if (v_catsearch(vol, srcid, srcname, 0, 0, &n) <= 0)
+	goto fail;
 
-# ifdef DEBUG
-  fprintf(stderr, "VOL: scavenging...\n");
-# endif
+      memcpy(HFS_NODEREC(n, n.rnum) + 7, dstname, strlen(dstname));
 
-  /* reset MDB by marking it dirty again */
+      if (bt_putnode(&n) == -1)
+	goto fail;
+    }
+  else
+    {
+      if (bt_space(&vol->cat, 1) == -1)
+	goto fail;
 
-  vol->mdb.drAtrb |= HFS_ATRB_UMOUNTED;
-  if (v_dirty(vol) == -1)
+      /* a node takes new records in one cycle, or loses old ones */
+
+      if (v_catsearch(vol, dstid, dstname, 0, 0, &n) == -1 ||
+	  ((bt_mark(&n, 0) & (HFS_NODE_OLD | HFS_NODE_LINK)) && v_cycle(vol, 0) == -1))
+	goto fail;
+
+      r_makecatkey(&key, dstid, dstname);
+      r_packcatrec(&key, src, record, &reclen);
+
+      if (bt_insert(&vol->cat, record, reclen) == -1 ||
+	  v_catsearch(vol, dstid, dstname, 0, 0, &n) <= 0)
+	goto fail;
+
+      there = n.nnum;
+      bt_mark(&n, HFS_NODE_NEW);
+      vol->cycle |= HFS_CYCLE_MOVE;
+    }
+
+  /* the thread record */
+
+  found = isdir ? v_getdthread(vol, src->u.dir.dirDirID, &thread, &n) :
+    v_getfthread(vol, src->u.fil.filFlNum, &thread, &n);
+
+  if (found == -1 || (isdir && ! found))
     goto fail;
 
-  /* begin by marking extents in MDB */
-
-  markexts(vbm, &vol->mdb.drXTExtRec);
-  markexts(vbm, &vol->mdb.drCTExtRec);
-
-  vol->flags |= HFS_VOL_UPDATE_VBM;
-
-  /* scavenge the extents overflow file */
-
-  if (vol->ext.hdr.bthFNode > 0)
+  if (found)
     {
-      if (bt_getnode(&n, &vol->ext, vol->ext.hdr.bthFNode) == -1)
+      /* written after the new record, and before an old one goes */
+
+      note = bt_mark(&n, 0);
+
+      if (((note & HFS_NODE_OLD) || (vol->cycle & HFS_CYCLE_SPLIT) ||
+	   (n.nnum != there && (note & HFS_NODE_NEW))) &&
+	  v_cycle(vol, 0) == -1)
 	goto fail;
 
-      n.rnum = 0;
+      if (! (bt_mark(&n, 0) & HFS_NODE_LINK))
+	link = n.nnum;
 
-      while (1)
+      if (isdir)
 	{
-	  ExtDataRec data;
-	  const byte *ptr;
-
-	  while (n.rnum >= n.nd.ndNRecs && n.nd.ndFLink > 0)
-	    {
-	      if (bt_getnode(&n, &vol->ext, n.nd.ndFLink) == -1)
-		goto fail;
-
-	      n.rnum = 0;
-	    }
-
-	  if (n.rnum >= n.nd.ndNRecs && n.nd.ndFLink == 0)
-	    break;
-
-	  ptr = HFS_NODEREC(n, n.rnum);
-	  r_unpackextdata(HFS_RECDATA(ptr), &data);
-
-	  markexts(vbm, &data);
-
-	  ++n.rnum;
+	  thread.u.dthd.thdParID = dstid;
+	  strcpy(thread.u.dthd.thdCName, dstname);
 	}
-    }
+      else
+	{
+	  thread.u.fthd.fthdParID = dstid;
+	  strcpy(thread.u.fthd.fthdCName, dstname);
+	}
 
-  /* scavenge the catalog file */
-
-  if (vol->cat.hdr.bthFNode > 0)
-    {
-      if (bt_getnode(&n, &vol->cat, vol->cat.hdr.bthFNode) == -1)
+      if (v_putcatrec(&thread, &n) == -1)
 	goto fail;
 
-      n.rnum = 0;
-
-      while (1)
-	{
-	  CatDataRec data;
-	  const byte *ptr;
-
-	  while (n.rnum >= n.nd.ndNRecs && n.nd.ndFLink > 0)
-	    {
-	      if (bt_getnode(&n, &vol->cat, n.nd.ndFLink) == -1)
-		goto fail;
-
-	      n.rnum = 0;
-	    }
-
-	  if (n.rnum >= n.nd.ndNRecs && n.nd.ndFLink == 0)
-	    break;
-
-	  ptr = HFS_NODEREC(n, n.rnum);
-	  r_unpackcatdata(HFS_RECDATA(ptr), &data);
-
-	  switch (data.cdrType)
-	    {
-	    case cdrFilRec:
-	      markexts(vbm, &data.u.fil.filExtRec);
-	      markexts(vbm, &data.u.fil.filRExtRec);
-
-	      if (data.u.fil.filFlNum > lastcnid)
-		lastcnid = data.u.fil.filFlNum;
-	      break;
-
-	    case cdrDirRec:
-	      if (data.u.dir.dirDirID > lastcnid)
-		lastcnid = data.u.dir.dirDirID;
-	      break;
-	    }
-
-	  ++n.rnum;
-	}
+      bt_mark(&n, HFS_NODE_LINK);
+      vol->cycle |= HFS_CYCLE_MOVE;
     }
 
-  /* count free blocks */
-
-  for (blks = 0, pt = vol->mdb.drNmAlBlks; pt--; )
+  if (srcid != dstid || d_relstring(srcname, dstname))
     {
-      if (! BMTST(vbm, pt))
-	++blks;
+      /* the old record goes, in the same write only if the new one is beside it */
+
+      if (v_catsearch(vol, srcid, srcname, 0, 0, &n) <= 0)
+	goto fail;
+
+      note = bt_mark(&n, 0);
+
+      if (((n.nnum != there && (note & HFS_NODE_NEW)) ||
+	   (n.nnum != link && (note & HFS_NODE_LINK))) &&
+	  v_cycle(vol, 0) == -1)
+	goto fail;
+
+      r_makecatkey(&key, srcid, srcname);
+      r_packcatkey(&key, record, 0);
+
+      if (bt_delete(&vol->cat, record) == -1)
+	goto fail;
+
+      if (n.nnum != there)
+	bt_mark(&n, HFS_NODE_OLD);
     }
 
-  if (vol->mdb.drFreeBks != blks)
-    {
-# ifdef DEBUG
-      fprintf(stderr, "VOL: updating free blocks from %u to %u\n",
-	      vol->mdb.drFreeBks, blks);
-# endif
+  if (srcid != dstid &&
+      (v_adjvalence(vol, srcid, isdir, -1) == -1 ||
+       v_adjvalence(vol, dstid, isdir,  1) == -1))
+    goto fail;
 
-      vol->mdb.drFreeBks = blks;
-      vol->flags |= HFS_VOL_UPDATE_MDB;
-    }
-
-  /* ensure next CNID is sane */
-
-  if ((unsigned long) vol->mdb.drNxtCNID <= lastcnid)
-    {
-# ifdef DEBUG
-      fprintf(stderr, "VOL: updating next CNID from %lu to %lu\n",
-	      vol->mdb.drNxtCNID, lastcnid + 1);
-# endif
-
-      vol->mdb.drNxtCNID = lastcnid + 1;
-      vol->flags |= HFS_VOL_UPDATE_MDB;
-    }
-
-# ifdef DEBUG
-  fprintf(stderr, "VOL: scavenging complete\n");
-# endif
-
-done:
   return 0;
 
 fail:

@@ -12,7 +12,7 @@ CFLAGS  = -mcpu=68040 -O2 -ffunction-sections -fdata-sections -ffreestanding -fn
           -fno-delete-null-pointer-checks -fomit-frame-pointer -nostdlib -Wall -Wno-array-bounds -Ilibc -I. $(if $(filter 1,$(RELEASE)),-DRELEASE)
 NDK     = -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign -Wno-incompatible-pointer-types
 # the ported libraries are built as they come: their warnings are not this project's
-LHFS    = block btree data file hfs low medium node record volume version
+LHFS    = block btree data file hfs low medium mend node record volume version
 LHFSFL  = -Ilibhfs -w
 HFSPFL  = -Ihfsplus -w '-D__KERNEL_RCSID(a,b)='
 OBJ     = $(O)/start.o $(O)/handler.o $(O)/vfs.o $(O)/charset.o $(O)/be_hfs.o $(O)/libc.o $(patsubst %,$(O)/lh_%.o,$(LHFS))
