@@ -1,52 +1,22 @@
 /* The SWIM2 floppy controller and the SuperDrive behind it, MFM side: the chip has no DMA and its FIFO holds two bytes of
- * 16 us each, so a field is moved by polling at interrupt level 7, one sector a call (device.S super_call).
+ * 16 us each, so a field is moved by polling at interrupt level 7, one sector a call (device.S super_call). GCR sectors: gcr.c.
  * Sequences: Apple's .Sony driver, SonyMFM.a (named by routine below) and Sony.a, checked against MAME swim2.cpp and mfloppy.cpp.
  * Every wait has a limit, by VIA1 timer 2 or by count. */
+#define SWIM2_CHIP
 #include "swim2.h"
 
 extern u32 super_call(u32 (*fn)(u32), u32 arg);
 
-#define SWIM   0x50F1E000u              /* registers $200 apart, the read side at +$1000 */
-#define VIA1   0x50F00000u
-enum { DATA, MARK, CRC, PARAM, PHASE, SETUP, MODE0, MODE1 };            /* written; MODE0 clears mode bits, MODE1 sets them */
-enum { R_DATA, R_MARK, R_ERROR, R_PARAM, R_PHASE, R_SETUP, R_MODE, R_HAND };
-#define ORA    (*(volatile u8 *)(VIA1 + 0x1E00))                        /* port A without handshake */
-#define ORA_HEADSEL 0x20
-
-/* mode bits */
-#define M_CLFIFO 0x01                   /* empties the FIFO while set */
-#define M_ACTION 0x08
-#define M_WRITE  0x10
-#define M_HDSEL  0x20
-/* handshake bits */
-#define H_MARK   0x01
-#define H_CRCNZ  0x02
-#define H_SENSE  0x08                   /* the drive's line, 0 = asserted */
-#define H_ERROR  0x20
-#define H_READY  0x80                   /* reading: a byte is there; writing: there is room for one */
-
 #define SETUP_MFM  0x20
+#define SETUP_GCR  0x44
 #define SETUP_FAST 0x08                 /* the chip's clock is 32 MHz, not 16 */
 
-#define US(us) ((us) * (VIA_HZ / 1000) / 1000 + 1)                      /* in timer 2 ticks, rounded up */
+static u8 fast, gcr;                    /* SETUP_FAST or 0; the chip is set up for GCR */
 
-/* the nop makes a write reach the chip before the next access (NonSerializedIO in SonyMFM.a) */
-static inline void wr(u32 reg, u8 v) { *(volatile u8 *)(SWIM + reg * 0x200) = v; __asm__ volatile ("nop"); }
-static inline u8 rd(u32 reg) { return *(volatile u8 *)(SWIM + 0x1000 + reg * 0x200); }
-
-/* timer 2 counts down and is read only, the system's clock uses it too; the high byte is read again as the low one wraps */
-static u16 t2(void)
-{
-	volatile u8 *lo = (volatile u8 *)(VIA1 + 0x1000), *hi = (volatile u8 *)(VIA1 + 0x1200);
-	u8 h = *hi, l = *lo, h2 = *hi;
-	if (h != h2) l = *lo;
-	return (u16)(h2 << 8 | l);
-}
-static inline u16 since(u16 start) { return (u16)(start - t2()); }
 static void delay(u16 ticks) { u16 t = t2(); while (since(t) < ticks) ; }
 
 /* ------------------------------------------------------------ the drive's actions and lines (mAdrDisk, mPulse, mSense) */
-static void address(u32 code)
+void address(u32 code)
 {
 	wr(PHASE, 0xF3);                                                    /* phases 0 and 1 are high while head select changes */
 	if (code & 0x100) { wr(MODE1, M_HDSEL); ORA |= ORA_HEADSEL; }
@@ -79,10 +49,8 @@ static u32 do_select(u32 on)
 }
 
 /* ------------------------------------------------------------ bytes */
-static inline void stop(void) { wr(MODE0, M_ACTION | M_WRITE); }
-
 /* the handshake once the FIFO is ready for the next byte, 0 when it did not come: some byte times, by count */
-static inline u32 ready(void)
+u32 ready(void)
 {
 	u32 n, h;
 	for (n = 4000; n; n--)
@@ -90,7 +58,7 @@ static inline u32 ready(void)
 	return 0;
 }
 /* the same until a time, for the gaps between fields */
-static u32 ready_by(u16 start, u16 limit)
+u32 ready_by(u16 start, u16 limit)
 {
 	u32 n, h;
 	do
@@ -100,7 +68,7 @@ static u32 ready_by(u16 start, u16 limit)
 	return 0;
 }
 
-static void read_start(void)
+void read_start(void)
 {
 	(void)rd(R_ERROR);
 	stop();
@@ -108,7 +76,7 @@ static void read_start(void)
 	(void)rd(R_ERROR);
 	wr(MODE1, M_ACTION);
 }
-static void write_start(void)
+void write_start(void)
 {
 	(void)rd(R_ERROR);
 	stop();
@@ -182,7 +150,7 @@ static int read_data(u8 *p)
 }
 
 /* put bytes: 0 when the chip stopped taking them */
-static inline int put(u32 reg, u8 v)
+int put(u32 reg, u8 v)
 {
 	if (!ready()) return 0;
 	wr(reg, v);
@@ -254,51 +222,139 @@ static u32 do_sector(u32 arg)
 	return r;
 }
 
-/* ------------------------------------------------------------ a whole track side (mDoFormat): one stream that begins behind the
- * index pulse, each byte of it on time, so nothing is computed between two bytes */
-static int index_is(int high)
+/* ------------------------------------------------------------ a whole track side (mDoFormat's bytes) */
+/* Written in six parts of three sectors and not in one stream of 205 ms, as interrupts are let in between them: the system's clock counts
+ * timer 2, which wraps after 84 ms (cart/vecs.c takes 77 ms at a time). In bytes of 16 us, 12,500 in a revolution: 146 before sector 1, 675 a
+ * sector.
+ *   first revolution   part 0 from the index pulse, parts 2 and 4 by the time since then
+ *   second one         parts 1, 3 and 5, each behind the last address field of the part before it, the last one with gap up to the next index pulse
+ * A part begins 60 bytes before its first sector and ends 70 bytes behind its last one, inside the gap of 101 bytes, so two parts overlap by 29
+ * bytes and nothing of an earlier format stays between them: that could be an address field with a sector of its own behind it. An address
+ * field counts only at its own distance from the index pulse, where the part before has written; one of an earlier format stands elsewhere.
+ * A redraw of the screen between two calls can last some 10 ms and comes at the same place of each revolution (50 frames a second, 5
+ * revolutions), so a call begins 18 ms before its moment. */
+#define LEAD   146
+#define SECTOR 675
+#define SEAM   60                       /* gap bytes before a part's first sector */
+#define RUN    3                        /* sectors of a part */
+#define TAIL   70                       /* and behind its last one */
+#define PARTS  (18 / RUN)
+#define BYTES(n) ((n) * 12534u / 1000)                                  /* in timer 2 ticks: 16 us each */
+#define HEADER_END(s) BYTES(LEAD + ((s) - 1) * SECTOR + 22)             /* since the index pulse */
+#define BEGIN(s) BYTES(LEAD + ((s) - 1) * SECTOR - SEAM)
+#define TURN   (VIA_HZ / 5)
+#define EARLY  US(18000)                /* so long before its moment a call begins */
+#define LATE   US(8000)                 /* so long after the time of an index pulse it gives up */
+#define HUNT   US(36000)                /* and so long it looks for the first one; part 0 follows at once, 34 ms */
+
+/* the time since the index pulse, kept over calls less than a wrap of timer 2 apart */
+static void keep_time(struct format_op *op)
 {
-	u32 h, n;
-	for (n = 2 * 6750; n; n--) {                                        /* two revolutions at 300 rpm */
-		if (!(h = ready())) return 0;
-		wr(DATA, GAP);
-		if (!(h & H_SENSE) == !high) return 1;
-	}
+	u16 now = t2(), d = (u16)(op->last - now);
+	op->pos += d; op->spent += d; op->last = now;
+}
+/* the index line goes up within that time; one that is up already has gone up unseen */
+static int index_pulse(u16 limit)
+{
+	u16 start;
+	int low = 0;
+	delay(US(10));                                                      /* the line follows its address */
+	start = t2();
+	do {
+		if (!(rd(R_HAND) & H_SENSE)) low = 1;
+		else if (low) return 1;
+	} while (since(start) < limit);
 	return 0;
 }
-static int format_stream(const struct format_op *op)
+static int write_part(struct format_op *op, u32 k)
 {
-	const u8 *p = op->buf;
-	u32 h, n, s;
+	u32 first = k * RUN + 1, end = first + RUN - 1, h, n, s;
+	const u8 *p = op->buf + (first - 1) * SECSIZE;
+	wr(PHASE, 0xF5);
 	write_start();
 	wr(DATA, GAP); wr(DATA, GAP);
 	wr(MODE1, M_ACTION);
-	if (!index_is(0) || !index_is(1)) return SW_NOINDEX;
-	wr(PHASE, 0xF5);
-	if (!fill(GAP, 79) || !fill(0, SYNC) || !put_mark(0xC2, 0xFC) || !fill(GAP, 50)) return SW_UNDERRUN;
-	for (s = 1; s <= op->secs; s++, p += SECSIZE) {
-		if (s > 1 && !fill(GAP, op->gap3)) return SW_UNDERRUN;
+	if (!k) {
+		op->last = t2(); op->pos = 0;
+		if (!fill(GAP, 78) || !fill(0, SYNC) || !put_mark(0xC2, 0xFC) || !fill(GAP, 50)) return SW_UNDERRUN;
+	} else if (!fill(GAP, SEAM - 2)) return SW_UNDERRUN;
+	for (s = first; s <= end; s++, p += SECSIZE) {
+		if (s > first && !fill(GAP, 101)) return SW_UNDERRUN;           /* gap3Sz1440K */
 		if (!fill(0, SYNC) || !put_mark(0xA1, 0xFE)) return SW_UNDERRUN;
 		if (!put(DATA, op->cyl) || !put(DATA, op->side) || !put(DATA, s) || !put(DATA, 2) || !put(CRC, 0)) return SW_UNDERRUN;
 		if (!fill(GAP, GAP2) || !fill(0, SYNC) || !put_mark(0xA1, 0xFB) || !put_data(p)) return SW_UNDERRUN;
 	}
-	if (!fill(GAP, 5)) return SW_UNDERRUN;                              /* the CRC is on the disk before the line changes */
-	wr(PHASE, 0xF4);
-	for (n = 1000; n; n--) {
-		if (!(h = ready())) return SW_UNDERRUN;
-		wr(DATA, GAP);
-		if (h & H_SENSE) return h & H_ERROR ? SW_UNDERRUN : SW_OK;
-	}
-	return SW_NOINDEX;
+	if (k == PARTS - 1) {
+		if (!fill(GAP, 5)) return SW_UNDERRUN;                          /* the CRC is on the disk before the line changes */
+		wr(PHASE, 0xF4);
+		if (!fill(GAP, 2)) return SW_UNDERRUN;
+		for (n = 1000; ; n--) {
+			if (!n) return SW_NOINDEX;
+			if (!(h = ready())) return SW_UNDERRUN;
+			wr(DATA, GAP);
+			if (h & H_SENSE) break;
+		}
+		if (!fill(GAP, 23)) return SW_UNDERRUN;                         /* over the beginning of the first part */
+	} else if (!fill(GAP, TAIL - 1)) return SW_UNDERRUN;
+	if (!(h = ready())) return SW_UNDERRUN;
+	wr(DATA, GAP);
+	return h & H_ERROR ? SW_UNDERRUN : SW_OK;
 }
+
+/* the rest of a wait of `ticks`: 60 ms at most, as longer ones could not be told by timer 2 */
+static u32 rest(struct format_op *op, u32 ticks)
+{
+	if (ticks > US(60000)) ticks = US(60000);
+	op->rest = ticks * 1000 / (VIA_HZ / 1000);
+	return SW_SKIP;
+}
+/* the next step of it; SW_SKIP: call again, after op->rest us */
 static u32 do_format(u32 arg)
 {
 	struct format_op *op = (struct format_op *)arg;
+	u32 k, w = op->written, at;
+	u16 start;
+	u8 f[4];
 	int r;
 	address(op->side ? L_INDEX | 0x100 : L_INDEX);
-	r = format_stream(op);
+	keep_time(op);
+	op->rest = 0;
+	if (op->spent > 10 * TURN) return SW_NOINDEX;
+	for (k = 2; op->turn == 1 && k < PARTS; k += 2)
+		if (!(w & 1 << k) && op->pos < BEGIN(k * RUN + 1)) break;
+	if (op->turn == 1 && k < PARTS) {                                   /* by the time */
+		at = BEGIN(k * RUN + 1) - op->pos;
+		if (at > EARLY) return rest(op, at - EARLY);
+	} else {
+		for (k = 1; k < PARTS; k++)
+			if (!(w & 1 << k) && w & 1 << (k - 1) && op->pos < HEADER_END(k * RUN)) break;
+		if (!op->turn || k == PARTS) {                                  /* the index pulse is next */
+			at = TURN - op->pos % TURN;
+			if (op->turn && at > EARLY) return rest(op, at - EARLY);
+			if (!index_pulse(op->turn ? EARLY + LATE : HUNT)) return SW_SKIP;
+			op->turn++;
+			op->pos = 0; op->last = t2();
+			if (w) return SW_SKIP;
+			k = at = 0;
+		} else {                                                        /* the address field before the part */
+			at = HEADER_END(k * RUN) - op->pos;
+			if (at > EARLY) return rest(op, at - EARLY);
+			start = op->last;
+			do {
+				r = read_header(f, start, at + BYTES(300));
+				keep_time(op);
+				if (r == SW_NOHDR) { stop(); return SW_SKIP; }
+			} while (r != SW_OK || f[0] != op->cyl || f[1] != op->side || f[2] != k * RUN || op->pos + BYTES(300) < HEADER_END(k * RUN));
+			at = BEGIN(k * RUN + 1) - HEADER_END(k * RUN);
+		}
+	}
+	start = op->last;
+	while (since(start) < at) ;
+	r = write_part(op, k);
 	stop();
-	return r;
+	keep_time(op);
+	op->written = w |= 1 << k;
+	return r ? r : w == (1 << PARTS) - 1 ? SW_OK : SW_SKIP;
 }
 
 /* ------------------------------------------------------------ is there a SWIM2? */
@@ -316,18 +372,21 @@ static int clock_fast(void)
 	stop();
 	return ok ? since(t) < US(240) : -1;
 }
-/* the read parameters for MFM, 4th to 1st, two VIA accesses before each (SetParams) */
-static void parameters(void)
+/* MFM or GCR: the setup register, then the read parameters, 4th to 1st, two VIA accesses before each (SetChipMode, SetParams) */
+static u32 do_mode(u32 on)
 {
-	static const u8 mfm[4] = { 0x97, 0x1B, 0x57, 0x3B };
+	static const u8 parameter[2][4] = { { 0x97, 0x1B, 0x57, 0x3B }, { 0x88, 0x3C, 0x88, 0x3C } };
 	u32 i;
 	wr(MODE0, 0x38);
-	for (i = 0; i < 4; i++) { (void)ORA; (void)ORA; wr(PARAM, mfm[i]); }
+	wr(SETUP, (on ? SETUP_GCR : SETUP_MFM) | fast);
+	for (i = 0; i < 4; i++) { (void)ORA; (void)ORA; wr(PARAM, parameter[on][i]); }
+	gcr = on;
+	return 0;
 }
 static u32 do_probe(u32 arg)
 {
 	u8 phase = rd(R_PHASE), setup, mode, v;
-	int fast, present;
+	int clock32, present;
 	(void)arg;
 	for (v = 0xF5; v <= 0xF7; v++) {
 		wr(PHASE, v);
@@ -336,9 +395,9 @@ static u32 do_probe(u32 arg)
 	setup = rd(R_SETUP); mode = rd(R_MODE);
 	wr(MODE0, 0x38);
 	wr(SETUP, SETUP_MFM);
-	if (rd(R_SETUP) == SETUP_MFM && (fast = clock_fast()) >= 0) {
-		if (fast) wr(SETUP, SETUP_MFM | SETUP_FAST);
-		parameters();
+	if (rd(R_SETUP) == SETUP_MFM && (clock32 = clock_fast()) >= 0) {
+		fast = clock32 ? SETUP_FAST : 0;
+		do_mode(0);
 		drive_select();
 		present = do_line(L_DRIVE);
 		do_select(0);
@@ -354,5 +413,6 @@ int  swim_probe(void) { return super_call(do_probe, 0); }
 void swim_select(int on) { super_call(do_select, on); }
 int  swim_line(u32 code) { return super_call(do_line, code); }
 void swim_action(u32 code) { super_call(do_action, code); }
-int  swim_sector(struct sector_op *op) { return super_call(do_sector, (u32)op); }
+void swim_mode(int on) { super_call(do_mode, on); }
+int  swim_sector(struct sector_op *op) { return super_call(gcr ? gcr_sector : do_sector, (u32)op); }
 int  swim_format(struct format_op *op) { return super_call(do_format, (u32)op); }
