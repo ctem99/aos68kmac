@@ -644,7 +644,10 @@ table", at address 0 as on a 68000.
   cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
   (beam_live), so a raster wait in such a handler ends, and at IPL 6 or 7 it also counts the CIA timers and TODs up to
   now and sets ICR and INTREQ as the tick would (vecs.c cia_live, on a T2 time base of their own), so a handler, or
-  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below).
+  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below). The floppy
+  drives move in cia_live too, a tick's time at once (cart/floppy/drive.c fd_tick), so a loader with every level masked
+  that polls INTREQR for DSKBLK or DSKSYN sees them. A regular tick with no drive in use spends 49 of its some 945 instructions
+  there, with the call 6 more than when the disk stood still but for its DMA and index (0.19 us of 258; counted in a qemu trace).
 - The tick comes when an interrupt is due (cart/vecs.c ev_next, ev_set, ev_due). VIA1 timer 1 runs at a period of 202 clocks
   (258 us, 3,878 ticks a second); where a CIA timer's underflow, a TOD alarm, a copper move that sets an INTREQ bit or the
   vertical blank comes before the next one and INTENA (for a CIA its mask too) lets it through, the timer is set to that

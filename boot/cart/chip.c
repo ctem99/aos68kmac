@@ -1363,10 +1363,11 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			if ((F16(0) & 0x0700) < 0x0300) {
 				if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = F32(2); } else beam_n = 0;
 			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
-			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) vb_poll(frame);   /* INTREQR (vecs.c) */
+			if (__builtin_expect(((fa - 0x018) & 0xFFF) < 8, 0)) vb_poll(frame);   /* INTREQR, DSKBYTR (vecs.c) */
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
 			beam_live();
-			if (!(fa & 0xFFC) || ((fa - 0x01C) & 0xFFF) < 4) blit_rd(F16(0) >> 8 & 7);      /* DMACONR, INTREQR */
+			/* DMACONR, INTREQR; the range asked as for vb_poll, so once: otherwise every read costs 4 to 8 instructions more */
+			if (!(fa & 0xFFC) || (((fa - 0x018) & 0xFFF) < 8 && (fa & 4))) blit_rd(F16(0) >> 8 & 7);
 			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines the beam has passed (chips/chips.c), */
 				if (co) co->cx_read();
 				else {                                     /* or all kept for it (sprite.c) */

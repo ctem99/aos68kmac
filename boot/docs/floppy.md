@@ -19,8 +19,10 @@ them: "The Mac's floppy drive" below.
   AROS ROM, whose own trackdisk.device mounts them (no strap does), stage 2 turns that device's RomTag
   into "dfmount", which mounts DFn: for each drive its disk.resource finds, with AROS's values
   (stage2.c aros_patch, stage2.S dfm_init).
-- Drives: DF0: and DF1: unless Floppy Options says otherwise (HWINFO[17] bits 20-22: 1-4 drives;
-  0 = 2; settings block version 3 [14] bits 4-6).
+- Drives: as many as disks are given at the start, at least DF0: and DF1:, unless Floppy Options says
+  otherwise (HWINFO[17] bits 20-22: 1-4 drives; 0 = by the disks; settings block version 3 [14] bits
+  4-6). A third or fourth image adds DF2: and DF3: (trackdisk.c tdl_init); they stay across a
+  ColdReboot while they hold a disk.
 - Programs that drive the hardware themselves (trackloaders) find the lines and Paula's disk DMA
   (cart/floppy/drive.c). CIA-B PRB /MTR, /SELn, /SIDE, DIR and /STEP move the heads; CIA-A PRA /RDY
   (with the drive ID), /TK0, /WPRO and /CHNG answer, also at the PRA address mirrors. CIA-B FLG is the
@@ -28,8 +30,24 @@ them: "The Mac's floppy drive" below.
   DSKBLK and DSKSYN work on AmigaDOS MFM tracks generated from the image: sync $4489, headers and
   sums as trackdisk writes them, 6250 words a track. A DMA write is decoded back into the image
   (every sector with correct sums). DMA runs at about 60 times a real drive's speed (2048 words per
-  VIA tick), because loaders time out on CPU loops tuned for a 7 MHz 68000. The rotation position
-  moves on in real time between transfers, so a read without WORDSYNC starts wherever the disk is.
+  VIA tick), because loaders time out on CPU loops tuned for a 7 MHz 68000. Its first word comes no
+  earlier than a tick after the start, so a loader that clears INTREQ behind DSKLEN does not lose the
+  DSKBLK, and the index pulse comes when the track wraps in a transfer. Its last words and the DSKBLK
+  wait for a tick that interrupts the program itself: not amid a render, nor, for 32 ticks (8 ms) at
+  most, in a handler of level 3 to 5 or with a VERTB, COPER or BLIT about to be taken. A handler that
+  ends with a move of INTREQR to INTREQ clears a DSKBLK that came in it, and a loader that polls for
+  the bit would wait in vain. The rotation position moves on
+  in real time between transfers, so a read without WORDSYNC starts wherever the disk is; behind a
+  transfer, which is ahead of a drive's time, it stands for four ticks, so a loader that takes a track
+  sector by sector finds the next one each time and not every second one.
+- DSKSYN comes for every DSKSYNC word that passes while the motor runs, with or without DMA (not in a
+  write). The disk stops behind that word for a tick of the program's own, so that a DMA started on DSKSYN
+  gets the words behind the sync, and makes up for the time after it. On a track without the sync a
+  WORDSYNC read never ends, as on a drive, and the disk turns on in real time.
+- DSKBYTR gives the next byte at each read that finds the last one taken: DSKBYT is set in it and clear
+  in the read after, WORDEQUAL is set with the second byte of the sync word. The disk moves on with
+  these reads and in real time again four ticks after the last. No bytes come in write mode; without a
+  disk they are 0.
 
 ### Disks at run time
 
@@ -79,9 +97,10 @@ Before DOS runs there is no filesystem, so an image reaches the drives in one of
   under an image name of the SCSI ID (a fixed drive HDn or a removable drive REn; the BlueSCSI Toolbox
   can switch the images of removable drives between starts). macscsi.device does not mount such
   disks. At a Mac startup the RomTag "trackdisk images" (priority 5, after macscsi.device and before
-  strap mounts DFn:) reads them into the drives from DF0: on, in SCSI ID order.
-- Early Startup Control ▸ Hardware Options ▸ Floppy Options...: Drives (1-4, used at the next start;
-  saved with Save) and per drive DF0:-DF3: the disk in it, No Disk, the image of a SCSI disk of 1760
+  strap mounts DFn:) reads them into the drives from DF0: on, in SCSI ID order, and adds a drive for
+  a third and a fourth unless the number of drives is set.
+- Early Startup Control ▸ Hardware Options ▸ Floppy Options...: Drives (Automatic or 1-4, used at
+  the next start; saved with Save) and per drive DF0:-DF3: the disk in it, No Disk, the image of a SCSI disk of 1760
   blocks, or Image File..., which opens the file picker "Floppy Disk Images". The picker lists files
   named .adf or of 901120 bytes (name, size, the volume and drawer) on the boot partition (the first
   macscsi.device partition, DH0:, OFS or FFS) and on the Mac's HFS boot partition (the first Apple_HFS
@@ -115,8 +134,9 @@ reserved area on the boot disk (each disk change would write the boot disk).
 - Only what an ADF holds: tracks a program writes in another format (copy protection, custom save
   disks) keep only their valid AmigaDOS sectors; long tracks, weak bits and exact timing of the index
   against the data are not there. 3.5" DD only (no HD images, no 5.25" drives).
-- DSKBYTR is set once a VIA tick (255 us): loaders that read the disk byte by byte through DSKBYTR
-  instead of DMA do not work.
+- The bytes of DSKBYTR come as fast as a program reads them, not every 16 us: a loader that reads
+  something else between two bytes loses none, one that measures the time between them finds it too
+  short.
 - The Mac's own floppy drive takes no Amiga disks. Whether its SWIM can read them is open: the ISM
   reads IBM MFM sectors (PC disks), and it flags the $A1 mark an Amiga sync carries, but an Amiga
   sector has a shorter preamble than the ISM's start condition (diagnostics.md "Machine reports", floppy research,

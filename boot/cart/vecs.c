@@ -520,7 +520,8 @@ __attribute__((optimize("Os"))) void cia_icr_read(int b, int ipl)
 
 /* floppy drive lines (cart/floppy/drive.c): CIA-B PRB outputs, the index pulse; weak: optional */
 extern void fd_prb(u8 out) __attribute__((weak));
-extern u8 fd_tick(u32 via_clocks) __attribute__((weak));
+extern u8 fd_tick(u32 via_clocks, int nest) __attribute__((weak));
+extern void fd_bytr(u32 fa) __attribute__((weak));
 extern void fd_reserve(int (*mapped)(u32 lo, u32 hi), void (*res)(u32 lo, u32 hi)) __attribute__((weak));
 
 /* chip.c, after a write by Amiga code to CIA b (0 = A, 1 = B) register reg; v = the byte written
@@ -1145,7 +1146,8 @@ static inline __attribute__((always_inline)) void icr_gone(void)
 /* The CIAs' timers and TODs counted up to now, the ICR cells and INTREQ (PORTS, EXTER) as the tick would leave them: before
  * an access to a CIA register from TALO on, at any IPL, and a custom-page read by code at IPL 6 or 7, where no tick
  * comes (chip.c). What it counts (live_d clocks, live_l lines since the last tick) the next tick leaves out. The lines are the beam's
- * own (live_frac goes on from the tick's t2_acc). */
+ * own (live_frac goes on from the tick's t2_acc). The floppy drives move here too, a tick's time at once: a loader with every
+ * level masked that polls INTREQR for DSKBLK or DSKSYN gets them. */
 static u16 live_t2;
 static u32 live_d, live_l, live_frac;
 __attribute__((optimize("Os"))) void cia_live(void)
@@ -1159,6 +1161,7 @@ __attribute__((optimize("Os"))) void cia_live(void)
 	live_d += d; live_l += l;
 	icr_gone();
 	cia_count(d, l);
+	if (fd_tick) pend_b |= fd_tick(d, -1);
 	icr_out(6);
 }
 /* timer.device's ReadEClock and GetSysTime (cart.S clk_al), at any IPL: at least one count past the last. Each reads CIA-A's timer B
@@ -1315,7 +1318,8 @@ COLD void clk_hook(void)
 	puts_("[vecs] timer.device clock led\n");
 }
 
-/* INTREQR read (chip.c acc_take; frame: the access fault's) by code that VERTB's interrupt can interrupt, IPL 0-2. A program that polls it for VERTB while the
+/* A read of $DFF018-$DFF01F (chip.c acc_take; frame: the access fault's): DSKBYTR (floppy/drive.c), and INTREQR by code that
+ * VERTB's interrupt can interrupt, IPL 0-2. A program that polls it for VERTB while the
  * interrupt is enabled (Alien Breed 3D under AmigaOS) finds the bit on an Amiga when a read falls between the vertical
  * blank and the interrupt's start; here the interrupt starts in the tick that sets the bit, so the bit was never seen.
  * One that also read it in the frame before gets it once in the new frame. The same with COPER enabled alone: a list that
@@ -1324,7 +1328,8 @@ COLD void clk_hook(void)
 __attribute__((optimize("Os"))) void vb_poll(u32 frame)
 {
 	static u32 last;
-	u32 n = vbl_n;
+	u32 n = vbl_n, fa = *(volatile u32 *)(frame + 0x14);
+	if (!(fa & 4)) { if (fd_bytr) fd_bytr(fa); return; }   /* DSKBYTR */
 	if ((*(volatile u16 *)frame & 0x0700) >= 0x0300) return;
 	beam_live();                                     /* first: a copper move to INTREQ up to now writes the cell */
 	ir_show();
@@ -1465,7 +1470,6 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (hk) {
 		audio_tick(hk);                                      /* Paula (paula.c): manual-mode words on the wall clock */
 		if (dev_tick) dev_tick(hk);                          /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
-		if (fd_tick) pend_b |= fd_tick(hk);                  /* floppy drives (cart/floppy/): disk DMA, index (ICR FLG) */
 		}
 		if (key_wait) {                                      /* the keyboard (below) */
 			if (pend_a & 0x08 && !key_ack) key_wait = KEY_SYNC;
@@ -1557,7 +1561,10 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	CW(0x006) = (u16)((vpos_c << 8) | (u16)(t2_acc * beam_hcc / beam_lq));
 	}
 
-	if (hk) {                                /* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
+	if (hk) {
+		/* floppy drives (cart/floppy/): disk DMA, index (ICR FLG). Behind the render: a VERTB that came in it is known */
+		if (fd_tick) pend_b |= fd_tick(hk, in_render << 3 | ipl);
+		/* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
 		adb_tick();
 		ports_tick();
 		/* the next code (key_wait), whatever ICR's mask and INTENA say and whoever runs */

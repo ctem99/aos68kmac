@@ -35,7 +35,7 @@ void icr_out(int ipl);                         /* vecs.c: the ICR cells and INTR
 extern u8 beam_n;                              /* vecs.c: renders since the program did more to the chips than read the beam */
 extern u8 beam_rd;                             /* vecs.c: the beam position read on VBR 0 since the last render (chip.c) */
 extern u32 beam_pc;                            /* vecs.c: the last such read's instruction, 0: at level 3 or above */
-void vb_poll(u32 frame);                       /* vecs.c: INTREQR read */
+void vb_poll(u32 frame);                       /* vecs.c: INTREQR, DSKBYTR read */
 void tod_hi(int b), tod_free(int b);           /* vecs.c: a read of TODHI (before it) or of TODLO (after it) */
 
 extern u16 intena, intreq, dmacon;

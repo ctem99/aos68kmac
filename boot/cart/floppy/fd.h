@@ -57,7 +57,7 @@ extern u8 *fd_spare;              /* a kept buffer no drive uses */
 void mfm_encode_track(u16 *out, const u8 *data, int track);     /* FD_TRACK_WORDS words, index at word 0 */
 void mfm_unformatted(u16 *out, int track);                       /* track beyond the image */
 int  mfm_decode_track(const u16 *mfm, u8 *data, int track, u16 *found);   /* sectors decoded */
-int  mfm_find_sync(const u16 *mfm, u32 pos, u16 sync);           /* word index after the next sync, -1 */
+u32  mfm_find_sync(const u16 *mfm, u32 pos, u32 n, u16 sync);    /* of the n words from pos: words up to and with the first sync, 0 none */
 
 /* drive.c */
 void fd_model_init(int drives);                 /* resident init (trackdisk.c): drive table, MFM buffers */
@@ -76,9 +76,10 @@ u8  *fd_handoff_buf(int u);
 const char *fd_handoff_name(int u);
 const u32 *fd_handoff_place(int u);
 void fd_set_place(int u, const u32 *place);     /* where the disk's file lies (write-back) */
-int  fd_drives_setting(void);                    /* HWINFO[17] bits 20-22: drives 1-4 (0 = 2) */
+int  fd_drives_setting(void);                    /* HWINFO[17] bits 20-22: drives 1-4, 0 no setting */
 /* hooks from vecs.c / chip.c (weak there) */
-u8   fd_tick(u32 via_clocks);                    /* VIA tick, IPL 6: CIA-B ICR flags to raise (FLG) */
+u8   fd_tick(u32 via_clocks, int nest);          /* VIA tick, IPL 6 (nest: the level it interrupted, 8 more in a render; -1: vecs.c cia_live): CIA-B ICR flags to raise (FLG) */
+void fd_bytr(u32 fa);                           /* DSKBYTR read at fa: its value now (vecs.c vb_poll) */
 void fd_dsklen(u16 v);                           /* DSKLEN write (custom_write, IPL 7) */
 void fd_prb(u8 out);                             /* CIA-B PRB output lines after a PRB/DDRB write */
 u8   fd_pra(void);                               /* CIA-A PRA bits 2-5 of the selected drives */

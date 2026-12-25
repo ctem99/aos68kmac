@@ -114,7 +114,7 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
 | Memory | Maximum |
 | Picasso96 | Enabled with a video chip and more than 512 KB of video RAM (the video sResource's MinorLength: 960 KB at 640x480 with 1 MB), else Disabled |
 | Display Mode | Mac Default: the mode the ROM chose from the monitor sense lines |
-| Floppy drives | 2 Drives |
+| Floppy drives | as many as disks are given, at least 2 |
 | Joystick Layer, Layout | Disabled, CD32 |
 | Ports: Game Pad, Second Keys | Port 2, None |
 | Debug Console, Baud Rate | Enabled (Disabled with a MIDI interface on the printer port), 9600 |
