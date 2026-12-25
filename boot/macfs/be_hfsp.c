@@ -1,20 +1,30 @@
-/* HFS+ back end of the filesystem handler, read only, on the NetBSD HFS+ library (sys/fs/hfs/libhfs.c by
- * Yevgeny Binder and Dieter Baron, in the form hfsfuse carries it; hfsplus/). The library reads through
- * the callbacks below; objects are addressed by catalog node ID. Names are stored as decomposed UTF-16
- * (Apple TN1150, "HFS Plus Names") and shown in ISO Latin-1. Dates are GMT on the volume (TN1150, "HFS Plus
- * Dates"; the creation date of the volume is local time) and shown with the system's offset from GMT.
- * A hard link shows the file it leads to (TN1150, "Hard Links"). Files compressed by the Mac file system
- * (decmpfs) show an empty data fork. */
+/* HFS+ back end of the filesystem handler, on the NetBSD HFS+ library (sys/fs/hfs/libhfs.c by Yevgeny Binder and
+ * Dieter Baron, in the form hfsfuse carries it; hfsplus/), which reads. Built with HFSP_WRITE it also writes,
+ * through hfspw.c: where the volume was mounted with the option WRITE, with HFSP_WRITE_ALWAYS wherever the
+ * medium takes writes. The library reads through the callbacks below; objects are addressed by catalog node ID.
+ * Names are stored as decomposed UTF-16 (Apple TN1150, "HFS Plus Names") and shown in ISO Latin-1. Dates are GMT
+ * on the volume (TN1150, "HFS Plus Dates"; the creation date of the volume is local time) and shown with the
+ * system's offset from GMT. A hard link shows the file it leads to (TN1150, "Hard Links"). Files compressed by
+ * the Mac file system (decmpfs) show an empty data fork. */
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "hfsplus/libhfs.h"
 #include "macfs.h"
+#ifdef HFSP_WRITE
+#include "hfspw.h"
+#define WR(f) f
+#else
+#define WR(f) 0
+#endif
 
 #define MAC_TO_AMIGA 2335305600u     /* seconds from 1904-01-01 to 1978-01-01 */
 
-struct pfile { struct pfile *next; hfs_extent_descriptor_t *ext; uint16_t n; u32 size; };
-struct pdata { hfs_volume vol; hfs_callback_args cb; struct pfile *files; };
+/* w: the fork as hfspw.c has it open, 0 = read by the library; wrote: changed through this handle */
+struct pfile { struct pfile *next; hfs_extent_descriptor_t *ext; uint16_t n; u32 size; struct hwfork *w; int wrote; };
+/* w: 0 = the volume was mounted read only */
+struct pdata { hfs_volume vol; hfs_callback_args cb; struct pfile *files; struct hw *w; };
 
 static void cb_error(const char *fmt, const char *file, int line, va_list ap) { (void)file; (void)line; (void)ap; sys_log(fmt); }
 static void *cb_alloc(size_t n, hfs_callback_args *a) { (void)a; return malloc(n); }
@@ -30,7 +40,14 @@ static int cb_read(hfs_volume *vol, void *buf, uint64_t length, uint64_t offset,
 	struct vol *v = vol->cbdata;
 	(void)a;
 	if (length > 0x7FFFFFFF) return -1;
-	return vol_read(v, ((u64)v->pstart << 9) + vol->offset + offset, (u32)length, buf) ? -1 : 0;
+	if (vol_read(v, ((u64)v->pstart << 9) + vol->offset + offset, (u32)length, buf)) return -1;
+#ifdef HFSP_WRITE
+	{
+		struct pdata *p = v->fsdata;
+		if (p->w && hw_overlay(p->w, offset, (u32)length, buf)) return -1;      /* changes not yet on the medium */
+	}
+#endif
+	return 0;
 }
 
 static u32 amiga_time(struct vol *v, u32 mac, int gmt)
@@ -41,6 +58,15 @@ static u32 amiga_time(struct vol *v, u32 mac, int gmt)
 }
 
 static u32 clamp(uint64_t n) { return n > 0x7FFFFFFF ? 0x7FFFFFFF : (u32)n; }
+
+#ifdef HFSP_WRITE
+/* The Mac's lock as protection bits: the lock flag of a file, and the flags UF_IMMUTABLE and SF_IMMUTABLE of
+ * files and folders (TN1150, "HFS Plus Permissions"). A file compressed by the Mac (UF_COMPRESSED) is not written. */
+static u32 lock_bits(const hfs_bsd_data_t *b, int locked)
+{
+	return (locked || ((b->owner_flags | b->admin_flags) & 0x02) ? P_WRITE | P_DELETE : 0) | (b->owner_flags & 0x20 ? P_WRITE : 0);
+}
+#endif
 
 static void to_ent(struct vol *v, hfs_catalog_keyed_record_t *r, const hfs_unistr255_t *name, struct ent *e)
 {
@@ -55,8 +81,15 @@ static void to_ent(struct vol *v, hfs_catalog_keyed_record_t *r, const hfs_unist
 		e->isdir = 1;
 		e->id = r->folder.cnid;
 		e->mtime = amiga_time(v, r->folder.date_content_mod, 1);
+#ifdef HFSP_WRITE
+		e->p1 = e->id;
+		e->prot = lock_bits(&r->folder.bsd, 0);
+#endif
 		return;
 	}
+#ifdef HFSP_WRITE
+	e->p1 = r->file.cnid;                   /* of a hard link the link's own: what is removed or renamed is the link */
+#endif
 	if (r->file.user_info.file_creator == HFS_HFSPLUS_CREATOR && r->file.user_info.file_type == HFS_HARD_LINK_FILE_TYPE) {
 		hfs_catalog_keyed_record_t inode;
 		if (!hfslib_get_hardlink(&p->vol, r->file.bsd.special.inode_num, &inode, &p->cb) && inode.type == HFS_REC_FILE) *r = inode;
@@ -67,6 +100,40 @@ static void to_ent(struct vol *v, hfs_catalog_keyed_record_t *r, const hfs_unist
 	e->mtime = amiga_time(v, r->file.date_content_mod, 1);
 	e->ftype = r->file.user_info.file_type;
 	e->fcreator = r->file.user_info.file_creator;
+#ifdef HFSP_WRITE
+	e->prot = lock_bits(&r->file.bsd, r->file.flags & CRF_LOCKED);
+	if (p->w) { hw_size(p->w, e->id, 0, &e->size); hw_size(p->w, e->id, 1, &e->rsize); }
+#endif
+}
+
+#ifdef HFSP_WRITE
+static int p_list(struct vol *v, struct node *dir, int (*add)(void *ctx, const struct ent *e), void *ctx);
+
+struct cfind { const char *name; struct ent *e; int err; };
+
+static int cfind_add(void *ctx, const struct ent *e)
+{
+	struct cfind *c = ctx;
+	if (!ci_eq(e->name, c->name)) return 0;
+	*c->e = *e;
+	c->err = 0;
+	return 1;
+}
+#endif
+
+/* A name that is not in the catalog as it is written. On a volume that tells upper and lower case apart (HFSX) the
+ * object can be there in another case; to AmigaDOS the two names are one, and a second object must not get it. */
+static int other_case(struct vol *v, struct node *dir, const char *name, struct ent *e)
+{
+#ifdef HFSP_WRITE
+	struct pdata *p = v->fsdata;
+	struct cfind c = { name, e, E_NOTFOUND };
+	if (p->vol.keycmp == hfslib_compare_catalog_keys_bc) p_list(v, dir, cfind_add, &c);
+	return c.err;
+#else
+	(void)v; (void)dir; (void)name; (void)e;
+	return E_NOTFOUND;
+#endif
 }
 
 static int p_lookup(struct vol *v, struct node *dir, const char *name, struct ent *e)
@@ -78,7 +145,7 @@ static int p_lookup(struct vol *v, struct node *dir, const char *name, struct en
 	int n = latin_to_uni_decomposed(name, uname, 255);
 	hfs_cnid_t cnid;
 	if (n <= 0 || !hfslib_make_catalog_key(dir->id, (uint16_t)n, uname, &key)) return E_NOTFOUND;
-	if (hfslib_find_catalog_record_with_key(&p->vol, &key, &rec, &p->cb)) return E_NOTFOUND;
+	if (hfslib_find_catalog_record_with_key(&p->vol, &key, &rec, &p->cb)) return other_case(v, dir, name, e);
 	if (rec.type != HFS_REC_FLDR && rec.type != HFS_REC_FILE) return E_NOTFOUND;
 	if (hfslib_is_private_file(&key)) return E_NOTFOUND;
 	/* the name as the catalog spells it, through the object's thread record */
@@ -127,6 +194,11 @@ static int p_open(struct vol *v, struct node *n, void **fh)
 	int err;
 	if ((err = p_stat(v, n, &e))) return err;
 	if (!(f = calloc(1, sizeof *f))) return E_NOMEM;
+#ifdef HFSP_WRITE
+	/* a volume that a failed write made read only opens no more forks for writing (E_WRPROT): the library reads them */
+	if (p->w && (err = hw_fork_open(p->w, n->id, n->fork, &f->w)) && err != E_WRPROT) { free(f); return err; }
+	if (f->w) e.size = e.rsize = 0;         /* nothing of it for the library */
+#endif
 	f->size = n->fork ? e.rsize : e.size;
 	if (f->size) f->n = hfslib_get_file_extents(&p->vol, n->id, n->fork ? HFS_RSRCFORK : HFS_DATAFORK, &f->ext, &p->cb);
 	f->next = p->files; p->files = f;
@@ -140,6 +212,18 @@ static void p_close(struct vol *v, struct node *n, void *fh)
 	struct pfile *f = fh, **pp;
 	(void)n;
 	for (pp = &p->files; *pp; pp = &(*pp)->next) if (*pp == f) { *pp = f->next; break; }
+#ifdef HFSP_WRITE
+	if (f->w) {
+		/* The last close gives back the blocks the fork holds beyond its size: a change, which can come after the
+		 * flush that put the content on the medium. */
+		struct pfile *g;
+		if (f->wrote) {
+			v->dirty = 1;
+			for (g = p->files; g; g = g->next) if (g->w == f->w) g->wrote = 1;
+		}
+		hw_fork_close(f->w);
+	}
+#endif
 	if (f->ext) hfslib_free(f->ext, &p->cb);
 	free(f);
 }
@@ -150,12 +234,174 @@ static s32 p_read(struct vol *v, struct node *n, void *fh, u32 pos, void *buf, u
 	struct pfile *f = fh;
 	uint64_t got = 0;
 	(void)n;
+#ifdef HFSP_WRITE
+	if (f->w) return hw_fork_read(f->w, pos, buf, len, err);
+#endif
 	if (pos >= f->size) return 0;
 	if (len > f->size - pos) len = f->size - pos;
 	if (!len) return 0;
 	if (hfslib_readd_with_extents(&p->vol, buf, &got, len, pos, f->ext, f->n, &p->cb)) { *err = E_IO; return -1; }
 	return (s32)got;
 }
+
+#ifdef HFSP_WRITE
+#define NAMEMAX 107                     /* struct ent, name */
+#define LABELMAX 30                     /* struct vol, name */
+
+static s32 p_write(struct vol *v, struct node *n, void *fh, u32 pos, const void *buf, u32 len, int *err)
+{
+	struct pfile *f = fh;
+	(void)v; (void)n;
+	if (!f->w) { *err = E_WRPROT; return -1; }
+	f->wrote = 1;
+	return hw_fork_write(f->w, pos, buf, len, err);
+}
+
+static int p_setsize(struct vol *v, struct node *n, void *fh, u32 size)
+{
+	struct pfile *f = fh;
+	(void)v; (void)n;
+	if (!f->w) return E_WRPROT;
+	f->wrote = 1;
+	return hw_fork_setsize(f->w, size);
+}
+
+/* An AmigaDOS name of at most max characters as a catalog name of the folder dir; the length, -1 = not one: too long,
+ * characters that would be shown as others (charset.c uni_name_to_latin), the names of the files that the library hides */
+static int new_name(u32 dir, const char *name, int max, hfs_catalog_key_t *key)
+{
+	const u8 *s = (const u8 *)name;
+	int n;
+	for (; *s; s++) if (--max < 0 || *s < 32 || *s == '/' || *s == ':' || (*s >= 0x7F && *s < 0xA0)) return -1;
+	n = latin_to_uni_decomposed(name, key->name.unicode, 255);
+	if (n <= 0) return -1;
+	key->parent_cnid = dir;
+	key->name.length = (uint16_t)n;
+	return hfslib_is_private_file(key) ? -1 : n;
+}
+
+/* The key an object has in the catalog, through its thread record: a name shown in ISO Latin-1 can have lost characters */
+static int own_key(struct vol *v, const struct ent *e, hfs_catalog_key_t *key)
+{
+	struct pdata *p = v->fsdata;
+	hfs_catalog_keyed_record_t rec;
+	return hfslib_find_catalog_record_with_cnid(&p->vol, e->p1, &rec, key, &p->cb) ? E_NOTFOUND : 0;
+}
+
+static int p_create(struct vol *v, struct node *dir, const char *name, int isdir, struct ent *e)
+{
+	struct pdata *p = v->fsdata;
+	hfs_catalog_key_t key;
+	u32 id;
+	int n = new_name(dir->id, name, NAMEMAX, &key), err;
+	if (n < 0) return E_BADNAME;
+	if ((err = hw_create(p->w, dir->id, key.name.unicode, n, isdir, &id))) return err;
+	return p_lookup(v, dir, name, e) ? E_IO : 0;
+}
+
+/* Whether an object may be deleted (its lock, a protection set with it) the volume layer has looked at, as for HFS */
+static int p_remove(struct vol *v, struct node *dir, const struct ent *e)
+{
+	struct pdata *p = v->fsdata;
+	hfs_catalog_key_t key;
+	int err = own_key(v, e, &key);
+	(void)dir;
+	return err ? err : hw_remove(p->w, key.parent_cnid, key.name.unicode, key.name.length);
+}
+
+static int p_rename(struct vol *v, struct node *dir, const struct ent *e, struct node *ndir, const char *nname, struct ent *ne)
+{
+	struct pdata *p = v->fsdata;
+	hfs_catalog_key_t key, to;
+	int n = new_name(ndir->id, nname, NAMEMAX, &to), err;
+	(void)dir;
+	if (n < 0) return E_BADNAME;
+	if ((err = own_key(v, e, &key))) return err;
+	if ((err = hw_rename(p->w, key.parent_cnid, key.name.unicode, key.name.length, ndir->id, to.name.unicode, n))) return err;
+	return p_lookup(v, ndir, nname, ne) ? E_IO : 0;
+}
+
+#define SYMLINK_TYPE 0x736C6E6Bu     /* 'slnk' (TN1150, "Symbolic Links") */
+
+/* what set_attr puts into a catalog record: the date of the content, or type and creator */
+struct attr { int typed; u32 date, type, creator, now; int refused; };
+
+static void edit_attr(void *rec, void *ctx)
+{
+	struct attr *a = ctx;
+	u8 *r = rec;
+	if (!a->typed) hw_p32(r + CR_MODIFIED, a->date);
+	else {
+		/* links are told by their type */
+		u32 t = hw_g32(r + CR_FTYPE);
+		if (hw_g16(r) != 2 || t == HFS_HARD_LINK_FILE_TYPE || t == HFS_DIR_HARD_LINK_FILE_TYPE || t == SYMLINK_TYPE) { a->refused = 1; return; }
+		hw_p32(r + CR_FTYPE, a->type);
+		hw_p32(r + CR_FCREATOR, a->creator);
+	}
+	hw_p32(r + CR_CHANGED, a->now);
+}
+
+/* a time of the system as a date of the volume: GMT, from 1904 to 2040 */
+static u32 mac_time(struct vol *v, u32 t)
+{
+	u64 m = (u64)t + MAC_TO_AMIGA - (u64)(long long)v->gmtoff;
+	return m > 0xFFFFFFFFu ? 0xFFFFFFFFu : (u32)m;
+}
+
+static int set_attr(struct vol *v, const struct ent *e, struct attr *a)
+{
+	struct pdata *p = v->fsdata;
+	int err;
+	a->now = mac_time(v, sys_time());
+	err = hw_update_id(p->w, e->id, edit_attr, a);
+	return err ? err : a->refused ? E_WRITEPROT : 0;
+}
+
+static int p_setdate(struct vol *v, struct node *dir, const struct ent *e, u32 mtime)
+{
+	struct attr a = { 0 };
+	(void)dir;
+	a.date = mac_time(v, mtime);
+	return set_attr(v, e, &a);
+}
+
+static int p_settype(struct vol *v, struct node *dir, const struct ent *e, u32 type, u32 creator)
+{
+	struct attr a = { 1 };
+	(void)dir;
+	a.type = type; a.creator = creator;
+	return set_attr(v, e, &a);
+}
+
+static int p_flush(struct vol *v)
+{
+	struct pdata *p = v->fsdata;
+	return hw_flush(p->w);
+}
+
+static int p_relabel(struct vol *v, const char *name)
+{
+	struct pdata *p = v->fsdata;
+	hfs_catalog_key_t key;
+	int n = new_name(HFS_CNID_ROOT_PARENT, name, LABELMAX, &key);
+	return n < 0 ? E_BADNAME : hw_label(p->w, key.name.unicode, n);
+}
+
+static void open_for_writing(struct vol *v)
+{
+	struct pdata *p = v->fsdata;
+	const char *why;
+	char t[96];
+	int err;
+#ifndef HFSP_WRITE_ALWAYS
+	if (!(v->opts & O_WRITE)) return;
+#endif
+	if (!v->dev->writable) return;
+	if (!(err = hw_open(v, &p->vol, &p->w, &why))) { v->rw = 1; return; }
+	snprintf(t, sizeof t, "Not writable: %s (%s)", v->name, why ? why : err == E_NOMEM ? "no memory" : "read error");
+	sys_log(t);
+}
+#endif
 
 static int p_info(struct vol *v, u32 *total, u32 *used, u32 *bsize)
 {
@@ -188,6 +434,9 @@ static int p_mount(struct vol *v, struct ent *root)
 	v->cdate = amiga_time(v, p->vol.vh.date_created, 0);
 	v->rw = 0;
 	root->id = HFS_CNID_ROOT_FOLDER;
+#ifdef HFSP_WRITE
+	open_for_writing(v);
+#endif
 	return 0;
 }
 
@@ -195,6 +444,11 @@ static void p_unmount(struct vol *v)
 {
 	struct pdata *p = v->fsdata;
 	struct pfile *f, *nx;
+#ifdef HFSP_WRITE
+	/* it closes the forks still open */
+	if (p->w && hw_close(p->w)) sys_log("hfs+: volume not closed");
+	p->w = 0;
+#endif
 	for (f = p->files; f; f = nx) { nx = f->next; if (f->ext) hfslib_free(f->ext, &p->cb); free(f); }
 	hfslib_close_volume(&p->vol, &p->cb);
 	free(p);
@@ -202,5 +456,6 @@ static void p_unmount(struct vol *v)
 }
 
 const struct fsops hfsp_ops = {
-	"HFS+", p_mount, p_unmount, p_lookup, p_list, p_stat, p_open, p_close, p_read, 0, 0, 0, 0, 0, 0, 0, 0, p_info, 0, 1
+	"HFS+", p_mount, p_unmount, p_lookup, p_list, p_stat, p_open, p_close, p_read, WR(p_write), WR(p_setsize), WR(p_create),
+	WR(p_remove), WR(p_rename), WR(p_setdate), WR(p_settype), WR(p_flush), p_info, WR(p_relabel), 1
 };

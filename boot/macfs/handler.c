@@ -601,7 +601,8 @@ static s32 exall(struct mlock *l, u8 *buf, u32 size, s32 type, struct ExAllContr
 		if (type >= ED_DATE) { struct DateStamp d; to_stamp(e->mtime, &d); ed->ed_Days = (ULONG)d.ds_Days; ed->ed_Mins = (ULONG)d.ds_Minute; ed->ed_Ticks = (ULONG)d.ds_Tick; }
 		if (type >= ED_COMMENT) { ed->ed_Comment = s; memcpy(s, e->comment, cl); }
 		if (type >= ED_OWNER_) { ed->ed_OwnerUID = 0; ed->ed_OwnerGID = 0; }
-		if (eac->eac_MatchFunc && !hook_call(eac->eac_MatchFunc, ed, &type)) continue;
+		/* the entry in a1, the type's address in a2 (dos.library ExAll autodoc) */
+		if (eac->eac_MatchFunc && !hook_call(eac->eac_MatchFunc, &type, ed)) continue;
 		if (last) last->ed_Next = ed;
 		last = ed;
 		eac->eac_Entries++;

@@ -295,24 +295,41 @@ l6_disp:
  * The early hook rewrites every "move.b $BFED01.l,Dn" / "move.b $BFDD00.l,Dn" (6 bytes) in the
  * Kickstart image in RAM into "jsr icr_rd_{a,b}_dn.l" (6 bytes). Each stub: read, clear, set CCR
  * like the original MOVE (tst.b), return. */
-	.macro	ICRSTUB cia, addr, n
+	.macro	ICRSTUB cia, n
 	.globl	icr_rd_\cia\()_d\n
 icr_rd_\cia\()_d\n:
-	move.b	\addr, %d\n
 	move.l	%a0, -(%sp)
 	move.l	cia\cia\()_p, %a0	/* the cell through the cartridge's window (chip.c): with the MMU on */
-	clr.b	0xD00(%a0)		/* the CIA pages are write-protected, a clr.b there would trap */
+	move.b	0xD00(%a0), %d\n		/* an access to the CIA pages traps */
+	or.b	%d\n, icr_taken_\cia	/* tell vecs.c icr_gone() which flags were consumed */
+	clr.b	0xD00(%a0)
 	move.l	(%sp)+, %a0
-	or.b	%d\n, icr_taken_\cia	/* tell vecs_service() which flags were consumed */
 	tst.b	%d\n
 	rts
 	.endm
 	.irp	n, 0,1,2,3,4,5,6,7
-	ICRSTUB	a, 0x00BFED01, \n
+	ICRSTUB	a, \n
 	.endr
 	.irp	n, 0,1,2,3,4,5,6,7
-	ICRSTUB	b, 0x00BFDD00, \n
+	ICRSTUB	b, \n
 	.endr
+/* cia.resource's SetICR (vecs.c patch_cia_reads): "move.b $D00(a0),d1; bclr #7,d1", a0 the base of the CIA it asks */
+	.globl	icr_rd_x_d1
+icr_rd_x_d1:
+	cmpa.l	#0x00BFE001, %a0
+	beq.s	1f
+	jsr	icr_rd_b_d1
+	bra.s	2f
+1:	jsr	icr_rd_a_d1
+2:	bclr	#7, %d1
+	rts
+/* timer.device's three reads of CIA-A's timer B in d3, d4, d2 (vecs.c patch_cia_reads), the cells' alias page */
+	.globl	eclk_rd
+eclk_rd:
+	move.b	0x00DFD701, %d3
+	move.b	0x00DFD601, %d4
+	move.b	0x00DFD701, %d2
+	rts
 /* DISABLE and ENABLE without the write trap (vecs.c patch_intena): Kickstart's "move.w #$4000,$DFF09A"
  * and "move.w #$C000,$DFF09A" (exec/ables.i DISABLE and ENABLE, 8 bytes) become "jsr intena_off.l" or
  * "jsr intena_on.l" and a NOP. The stub clears or sets INTEN in chip.c's intena with one
