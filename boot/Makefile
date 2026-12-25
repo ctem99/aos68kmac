@@ -50,7 +50,7 @@ AMIGA_PART ?= $(HOME)/Documents/WinUAE/HDF/WB31-CLEAN.hdf
 SINGLE  = $(O)/HD0_512-single.hda
 
 all: $(OUT) $(O)/vecs.elf
-	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
+	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
 
 ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
@@ -63,7 +63,7 @@ ocs:
 # "make RELEASE=1 parts": the shipped parts (docs/release.md), in out/release, scanned. What the image tool takes of them stands in hosttool.py PARTS:
 # a part made here and missing there reaches no image.
 PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img \
-        $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
+        $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
@@ -159,7 +159,7 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
           -Wno-return-type -Wno-implicit-function-declaration -Wno-missing-braces
 
 # cart.bin: -Os for the code that runs once or seldom (crash records, the RomTag patch, the RTC, the
-# ADF files, trackdisk.device's commands (the MFM coder is mfm.c), the save states, the menu module's loader), so the cartridge fits below $F4DC00 (cart/link.ld)
+# ADF files, trackdisk.device's commands (the MFM coder is mfm.c), the menu module's loader), so the cartridge fits below $F4DC00 (cart/link.ld)
 # cart.bin holds nothing of the ROM: what the cartridge takes from it (the Kickstart write sites of vecs.c patch_plain and
 # ks_aline, where topaz 8 lies for the status overlay) is made by mkimage.py at image time (rom_data: kssites.py,
 # fontgen.py), the same with any ROM
@@ -195,7 +195,7 @@ $(O)/fd_tag.o: cart/floppy/fd_tag.S $(O)/fd_tag.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
 $(O)/cart.bin: $(addprefix $(O)/,$(CARTOBJ)) cart/link.ld
 	cd $(O) && $(LD) $(if $(filter 1,$(RELEASE)),--defsym BLOG_RING=0) -T $(CURDIR)/cart/link.ld -o cart.elf $(CARTOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
-	$(CHKBIN) --fpu --allow m16_lines:MOVE16,m16_fill:MOVE16,sav_fpu:FPU,sav_fpl:FPU $(O)/cart.elf
+	$(CHKBIN) --fpu --allow m16_lines:MOVE16,m16_fill:MOVE16 $(O)/cart.elf
 	$(OBJCOPY) -O binary -j .cart $(O)/cart.elf $@
 	@echo "cartridge: $$(( 0x$$(m68k-elf-nm $(O)/cart.elf | awk '/ cart_room$$/ {print $$1}') )) bytes free before the pages at \$$BFF000 and vbr_tab reach \$$F4DC00 (cart/link.ld cart_room)"
 
@@ -259,6 +259,16 @@ $(O)/saga.mod: $(O)/sg_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
 	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/saga.elf $(O)/sg_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) $(O)/saga.elf
 	$(PY) p96/elf2hunk.py $(O)/saga.elf $@ > /dev/null
+
+# Save states' module (savestate/savestate.c, docs/cartridge.md "Save states"): loaded at the first start of WHDLoad; a load
+# file like Akiko's (mkimage.py --save). FPU instructions only in the two functions that save and load the FPU
+$(O)/sv_mod.o: CF = -Os -fno-auto-inc-dec -fomit-frame-pointer
+$(O)/sv_mod.o: savestate/savestate.c $(O)/sv_mod.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/savestate.mod: $(O)/sv_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/savestate.elf $(O)/sv_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) --fpu --allow m16_lines:MOVE16,sav_fpu:FPU,sav_fpl:FPU $(O)/savestate.elf
+	$(PY) p96/elf2hunk.py --bss $(O)/savestate.elf $@ > /dev/null
 
 # qemu -kernel bench ELF of the same cartridge (no Mac ROM boot; bootinfo path); no payload, so the ROM data that
 # mkimage.py puts in the payload's cartridge are linked in (mkimage.py --romdata, cart/link_kernel.ld ks_data)
@@ -341,8 +351,8 @@ MACFS = $(O)/macfs/MacFileSystem
 $(MACFS): $(shell find macfs -type f -not -path 'macfs/host/*') p96/elf2hunk.py net/chkops.py deps.mk | $(O)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
 
-MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod --saga $(O)/saga.mod
-IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
+MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod --saga $(O)/saga.mod --save $(O)/savestate.mod
+IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
           $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 $(OUT): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG)
@@ -393,7 +403,7 @@ $(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/d
 release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
-	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
+	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
 	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 

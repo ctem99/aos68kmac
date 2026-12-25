@@ -5704,7 +5704,7 @@ const struct sv_ent sv_vecs[] = {
 /* before a save or a load: the site of a record's c2p routine taken out of the program's code and looked for again from
  * the next tick on, so that a state holds the program's own code and a load leaves no site without its word */
 COLD void sav_c2p(void) { if (c2p_rc) c2p_rec(c2p_rc); }
-/* after a load (sav.c sv_load, at the tick, IPL 6): what is worked out from the cells and the memory put back. The
+/* after a load (savestate.c sv_load, at the tick, IPL 6): what is worked out from the cells and the memory put back. The
  * time of the load counts for nothing (t2_last); the port pins and PRA's aliases, the drive lines; a program's interrupt
  * handlers looked at again (m68k.c: their code may be from before the rewrite); the copper's moves of the list the frame
  * runs, with the line reached in it (ci_done); the picture drawn whole, the palette with it */

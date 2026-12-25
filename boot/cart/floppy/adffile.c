@@ -154,7 +154,7 @@ u32 fdf_hfs_sector(const u32 *ext, u32 off, u32 *left)
 	return 0;
 }
 
-/* sav.c, at a VIA1 tick (IPL 6, no DoIO): the file name (its length, then its characters) in the root folder of the HFS partition, looked up in
+/* savestate.c, at a VIA1 tick (IPL 6, no DoIO): the file name (its length, then its characters) in the root folder of the HFS partition, looked up in
  * the catalog (its leaf nodes, as adfsearch.c hfs_leaves) at every use, since Mac OS or C:MacFileSystem may have moved
  * it: loc[0] its first block on the disk, loc[1] its length in blocks, its first block's contents returned. 0: no such
  * file, a data fork of more than one extent, the bus in use, or a task between two calls of this file (sr_id), whose
