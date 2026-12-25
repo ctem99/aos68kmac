@@ -67,6 +67,7 @@ struct ch_cart {
 	/* the border */
 
 	/* the display window */
+	int *idl_left;                                  /* so many idle frames from now one goes through its lines all the same; 0: none */
 
 	/* colours within a line */
 
@@ -88,9 +89,10 @@ struct ch_ops {
 	unsigned int (*row)[2];                         /* each Mac row's border: the pixel left and right of the picture, BD_NONE: not known */
 	int (*bd_runs)(const struct cev *ev, unsigned int nev, const unsigned short *r, int direct);   /* the scanned frame's colours; 1: rows to fill */
 	void (*bd_rows)(unsigned int y0, unsigned int y1, unsigned int v);      /* rows [y0, y1) were filled with v whole (BD_NONE: with anything) */
-	void (*bd_fill)(const int *map, int full);      /* the frame is drawn: its border, where it differs */
+	void (*bd_fill)(const int *map, int full);      /* the frame is drawn: its border, where it differs; its place (dw_line) */
 
 	/* the display window */
+	const int *(*dw_line)(int at, int wd, int xs, int s);   /* a line's place on the Mac screen: {ox, cx, wd} (chips.c) */
 
 	/* colours within a line */
 
