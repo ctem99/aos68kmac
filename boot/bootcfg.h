@@ -11,6 +11,8 @@
  *        or 2 by the measured render time; the program's frames, interrupts and beam position stay at 50 Hz);
  *   [17] bits 0-1 chip set (0 = the cartridge build's default, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32, with bit 4 SAGA), bit 2 Agnus NTSC (0 PAL;
  *        cart/vecs.c agnus_live), bit 5 CD Audio by the CD-ROM drive (0 through the Mac's sound chip; cd32/cdda.h),
+ *        bit 6 Chip Set Display: the chip set's picture on the Mac's second display, the main one for Picasso96 (0 the
+ *        other way round; s2video.c, at the Mac's startup),
  *        bit 8 P96 Mac.card off, bit 9 joystick layer on at startup,
  *        bits 12-13 joystick layout (0 1 Button, 1 2 Buttons, 2 CD32),
  *        bits 16-17 source (0 built-in defaults, 1 saved on the boot disk, 2 Early Startup Control),
@@ -55,7 +57,8 @@
  * bits 20-22; bits 0-3 CPU Options as HWINFO[17] bits 24-27, bits 8-10 CPU Caches as HWX[6]; bits 13-15
  * chip RAM size, as HWINFO[17] bits 29-31; bit 16 Display Updates, 1 every second frame, from version 6;
  * bit 17 Agnus, 1 NTSC, from version 9; bit 18 with [2] 3 the chip set CD32, from version 10; bit 19 with [2] 3 the chip set SAGA, from version 11;
- * bit 20 CD Audio, 1 the CD-ROM drive, 0 in every block written before the setting; other bits 0) and [15] ~(sum of [0..14]); version 4 adds [48]
+ * bit 20 CD Audio, 1 the CD-ROM drive, and bit 21 Chip Set Display, 1 the second display, both 0 in every block written before
+ * the setting; other bits 0) and [15] ~(sum of [0..14]); version 4 adds [48]
  * the automatic mask and [49] the Paula level (autocfg.h) with [50] ~([48] + [49]); version 5 has the
  * layout of version 4 and [9] bits 16-20 (MIDI Clock, Paula's serial port; in versions 1-4 they are 0
  * and the two settings are Automatic); version 6 has the layout of version 5 and [14] bit 16 (Display
@@ -99,6 +102,7 @@ enum { MEM_MAX, MEM_8MB, MEM_CHIP };
 #define CFG_CD32   0x40000             /* block [14], with [2] 3 (AGA): the chip set CD32 (HWINFO[17] bit 3; version 10) */
 #define CFG_SAGA   0x80000             /* the same: the chip set SAGA (HWINFO[17] bit 4; version 11) */
 #define CFG_CDDRV  0x100000            /* block [14]: CD Audio played by the CD-ROM drive (HWINFO[17] bit 5) */
+#define CFG_CHIP2  0x200000            /* block [14]: the chip set's picture on the second display (HWINFO[17] bit 6) */
 #define CFG_SER    0x3FFF03            /* the serial bits kept (HWINFO[48], block [9]) */
 #define CFG_SER_V5 0x1FFF03            /* versions 5-7: without the Wi-Fi link (bit 21) */
 #define CFG_LINK   0x200000            /* HWINFO[48] bit 21: the modem port on the Wi-Fi link */

@@ -112,7 +112,7 @@ static const char *const str[] = {
 static struct geo { u16 w, h, totclks, totrows, fetch1, maxw, lq; u32 id; char name[28]; } g;   /* name: the monitor's */
 
 /* The line's time for the extension's beam (cart/vecs.c beam_set), in VIA clocks x 256, or 0: the colour clock as it is.
- * With the Amiga's colour clock (50 / 227 VIA clocks of 1 / 783360 s) VERTB follows the totals: 57.6 Hz at 640 x 480,
+ * With the Amiga's colour clock (1 / 3546895 s) VERTB follows the totals: 57.5 Hz at 640 x 480,
  * 21.3 Hz at 1152 x 870. Where the Mac display of that size has a higher frame rate (macmodes.h; 66.67 Hz for another
  * size, as card.c mac_timing) its frame, divided by the lines, is the line's time. */
 static u32 line_time(int i)
@@ -120,7 +120,7 @@ static u32 line_time(int i)
 	u32 tot = i < 0 ? 3 : (u32)(mac_modes[i].w + mac_modes[i].hfp + mac_modes[i].hs + mac_modes[i].hbp) *
 	                      (u32)(mac_modes[i].h + mac_modes[i].vfp + mac_modes[i].vs + mac_modes[i].vbp);
 	u32 lq = (u32)(783360ull * 256 * tot / ((unsigned long long)(i < 0 ? 200 : mac_modes[i].pclk) * (g.totrows + 1u)));
-	return lq < (g.totclks + 1u) * 12800 / 227 ? lq : 0;
+	return lq < (g.totclks + 1u) * 12835 / 227 ? lq : 0;
 }
 static char *put_str(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
 static char *put_dec(char *p, u32 v)
