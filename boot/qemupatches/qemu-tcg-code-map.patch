@@ -18,11 +18,7 @@ write clears, even for a moment, the bit of a block that stays. With a thread pe
 processor may be translating the very bytes that are written: it holds the page's lock from before it reads
 them until its block is on the list, so while the lock is taken the write goes the old way, which waits for it.
 Run with one processor thread only so far.
-Measured with a trial form of this patch (a bit per 8 bytes, a fixed map size), on an arm64 Mac busy with
-other work, runs started together: the same 32 s of Ghouls 'n Ghosts (WHDLoad) took 82 s without and 48 s with it
-(runs now, bits; processor time 45 and 18 s), and 118 and 55 s with four qemu at once (now2, bits2); Turrican 2,
-68 s of the guest, 45 and 42 s. With qemu-mutex-spin.patch as well: 69 and 25 s, Turrican 2 27 and 22 s (now4,
-spin4). Apply with patch -p1.
+Measured: boot/docs/bench.md, "The qemu build". Apply with patch -p1.
 
 --- a/accel/tcg/tb-maint.c	2026-09-29 16:33:20
 +++ b/accel/tcg/tb-maint.c	2026-12-25 00:08:17
