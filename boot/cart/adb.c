@@ -41,7 +41,11 @@
  * Space red, keypad 0 blue, keypad Enter green, keypad . yellow, P play, keypad + forward,
  * keypad - reverse.
  * An ADB game pad (pad/pad.c, called through pad_fn) sets joy_bits too: the port answers with the layer off as well, and
- * the keys stay keyboard keys then. */
+ * the keys stay keyboard keys then.
+ *
+ * A stick has one of four places (joy_bits[]): port 2, port 1, where the mouse is otherwise, and sticks 3 and 4 of the
+ * four-player adapter on the parallel port. The layer's keys are port 2's. The pad's place and that of a second set of
+ * keys (joy2_keys, while the layer is on) are the user's choice: HWINFO[17] bits 10-11 and 14-15, port 2 and none by default. */
 #include "vecs.h"
 
 #define VIA1 ((volatile u8 *)0x50F00000)
@@ -103,7 +107,9 @@ volatile u8 mouse_x, mouse_y, mouse_left, mouse_right;
 /* ---- joystick layer ---- */
 u8 joy_keys[JOY_N] = { 0x5B, 0x57, 0x56, 0x58, 0x31, 0x52, 0x4C, 0x41, 0x23, 0x45, 0x4E };
 volatile u8 joy_on, joy_layout = 2;  /* joy_on: bit 0 the keyboard's layer, bit 1 a game pad (pad/pad.c) */
-volatile u32 joy_bits;              /* 1 << JOY_x while held */
+volatile u32 joy_bits[4];           /* 1 << JOY_x while held, by the stick's place: port 2, port 1, sticks 3 and 4 */
+u8 joy2_port;                       /* the place of the second set of keys, 0 none (HWINFO[17] bits 14-15) */
+static const u8 joy2_keys[6] = { 0x0D, 0x01, 0x00, 0x02, 0x3A, 0x38 };   /* W S A D, left Option red, left Shift blue */
 
 /* ---- CD32 pad serial protocol (layout CD32, layer on) ----
  * As lowlevel.library ReadJoyPort reads the pad on port 2 (3.1 source v40_src/kickstart/lowlevel/a/readjoyport.asm
@@ -121,7 +127,6 @@ volatile u32 joy_bits;              /* 1 << JOY_x while held */
  * edge gives it the same bits. The VIA1 tick (vecs.c) leaves DATRY to the shift register and PRA bit 7 released
  * while the mode lasts (the clock pin is the pad's input then); DATRX reads low (pin 5 driven low). */
 volatile u8 pad_mode;               /* pin 5 driven low, layer on, layout CD32 */
-static u16 pad_pot;                 /* POTINP bits 14 (DATRY: the shift register's output) and 12 (DATRX) in the mode */
 static u16 pad_sr;                  /* line levels of the nine bits, the first read in bit 0 (1 = high) */
 static u8 pad_n, pad_clk;           /* bits shifted out; clock level last seen (0x80 high) */
 
@@ -129,58 +134,114 @@ static u8 pad_clkline(void)         /* CIA-A PRA bit 7's level (0x80 high): an o
 {
 	return (u8)(ciaa_p[0x200] & 0x80 ? ciaa_p[0] & 0x80 : 0x80);
 }
-static void pad_out(void)
+/* POTINP: each line's level at its data bit. An output (OUTxx in POTGO) has what its data bit says, an input is pulled
+ * up (HRM "Reading and writing the POTGO register"); a button held pulls its line to ground: DATLY the mouse's right one and
+ * blue in port 1, DATRY blue in port 2 or, in pad_mode, the shift register's output */
+static SMALL void pot_out(void)
 {
-	pad_pot = (u16)(pad_n < 9 && (pad_sr >> pad_n & 1) ? 0x4000 : 0);
-	CW(0x016) = (u16)((CR(0x016) & ~0x5000) | pad_pot);
+	u16 g = CR(0x034), v = (u16)((~g >> 1 | g) & 0x5500);
+	if (mouse_right | (joy_bits[1] >> JOY_BLUE & 1)) v &= (u16)~0x0400;
+	if (pad_mode ? pad_n > 8 || !(pad_sr >> pad_n & 1) : *joy_bits >> JOY_BLUE & 1) v &= (u16)~0x4000;
+	CW(0x016) = v;
 }
+static u8 pot_y, pot_x;             /* the paddles: the mouse's place, 0 to 255 */
+static u16 pot_to;                  /* POT0DAT counted up to */
+u32 pot_t0;                         /* the clock at START, 0 while the counters stand */
 
-/* POTGO written (chip.c custom_write, at IPL 7) */
+/* POTGO written (chip.c custom_write, at IPL 7; in its cell already) */
 SMALL void pad_potgo(u16 v)
 {
 	static const u8 order[7] = { JOY_BLUE, JOY_RED, JOY_YELLOW, JOY_GREEN, JOY_FWD, JOY_RWD, JOY_PLAY };
 	int m = joy_on && joy_layout == 2 && (v & 0x3000) == 0x2000, i;
 	if (m && !pad_mode) {                                   /* pin 5 low: the shift register loads */
-		u32 b = joy_bits;
+		u32 b = *joy_bits;
 		u16 s = 1u << 7;                                    /* eighth bit high, ninth low */
 		for (i = 0; i < 7; i++) if (!(b >> order[i] & 1)) s |= (u16)(1u << i);
-		pad_sr = s; pad_n = 0; pad_clk = pad_clkline(); pad_mode = 1;
-		pad_out();
-	} else if (!m && pad_mode) {                            /* pin 5 released: joystick lines again */
-		pad_mode = 0;
-		CW(0x016) = (u16)((CR(0x016) & ~0x5000) | 0x1000 | ((joy_bits >> JOY_BLUE) & 1 ? 0 : 0x4000));
+		pad_sr = s; pad_n = 0; pad_clk = pad_clkline();
 	}
+	pad_mode = (u8)m;                                       /* pin 5 released: joystick lines again */
+	pot_out();
+	if (v & 1) { pot_to = (u16)(pot_y << 8 | pot_x); pot_t0 = clk_now() | 1; CW(0x012) = 0; CW(0x014) = 0; }
 }
 
 /* CIA-A PRA or DDRA written while pad_mode (vecs.c cia_write, at IPL 7) */
 void pad_clock(void)
 {
 	u8 clk = pad_clkline();
-	if (pad_clk && !clk && pad_n < 9) { pad_n++; pad_out(); }
+	if (pad_clk && !clk && pad_n < 9) { pad_n++; pot_out(); }
 	pad_clk = clk;
 }
 
-/* the VIA1 tick's inputs while pad_mode (vecs.c vecs_service1): pin 6 is the pad's clock input, so red is not on it;
- * DATLY the mouse's right button, DATLX high, DATRY and DATRX from the shift register */
-void pad_tick(int mr)
-{
-	pra_pins |= 0x80;
-	pra_apply();
-	CW(0x016) = (u16)((mr ? 0x0100 : 0x0500) | pad_pot);
-}
-static u8 owner[128];               /* key press went to: 0 nobody seen, 1 keyboard, 2 joystick, 3 eaten */
+/* ---- the ports' lines ----
+ * Two sticks of the four-player adapter hang on the parallel port (its data lines and two of its control lines): stick 3's
+ * directions on D0-D3 and its button on SEL, stick 4's on D4-D7 and its button on BUSY, low while held. */
+static u8 par_l[2];                 /* the output registers of the parallel port as written: CIA-A PRB, CIA-B PRA */
+static u8 stick1;                   /* port 1 has a stick: from its first press until a button of the mouse */
 
-static int joy_fn(u8 k)             /* the pad function of key k for the current layout, or -1 */
+/* CIA-A PRB and CIA-B PRA: an output shows its register, an input its pin, pulled up (HRM appendix F). The serial
+ * port's three inputs (CIA-B PRA bits 5-3) keep what the cell has: devices/serial.c */
+static SMALL void par_out(void)
+{
+	u8 da = ciaa_p[0x300], db = (u8)(ciab_p[0x200] | 0x38);
+	u32 s = joy_bits[2], t = joy_bits[3];
+	ciaa_p[0x100] = (u8)((par_l[0] & da) | (~((s & 15) | (t & 15) << 4) & ~da));
+	ciab_p[0] = (u8)((par_l[1] & db) | (~((s >> JOY_RED & 1) << 2 | (t >> JOY_RED & 1)) & ~db));
+}
+/* PRB or DDRB of CIA-A, PRA or DDRA of CIA-B written (vecs.c cia_write) */
+void par_write(int b, u32 reg, u8 v)
+{
+	if (!(reg & 2)) par_l[b] = v;
+	par_out();
+}
+/* a stick's directions (up 1, down 2, left 4, right 8) in JOYxDAT (HRM "Reading joysticks"): bit 9 left, bit 8 left ^ up,
+ * bit 1 right, bit 0 right ^ down */
+static const u16 joy_dirs[16] = { 0, 0x100, 1, 0x101, 0x300, 0x200, 0x301, 0x201, 3, 0x103, 2, 0x102, 0x303, 0x203, 0x302, 0x202 };
+SMALL void joy_dat(void)
+{
+	u32 m = (u32)mouse_y << 8 | mouse_x;
+	CW(0x00A) = (u16)(stick1 ? (m & 0xFCFC) | joy_dirs[joy_bits[1] & 15] : m);
+	CW(0x00C) = (u16)(joy1_hi | joy_dirs[joy_bits[0] & 15]);
+}
+/* the VIA1 tick's inputs (vecs.c vecs_service1). While the CD32 pad is clocked pin 6 of port 2 is its clock input, so
+ * red is not on it */
+SMALL void ports_tick(void)
+{
+	static u32 par_seen;
+	u32 b = joy_bits[1], p = joy_bits[2] | joy_bits[3] << 16;
+	if (b) stick1 = 1;
+	else if (mouse_left | mouse_right) stick1 = 0;
+	pra_pins = (u8)((!pad_mode && *joy_bits >> JOY_RED & 1 ? 0 : 0x80) | (mouse_left | (b >> JOY_RED & 1) ? 0 : 0x40));
+	pra_apply();
+	pot_out();
+	joy_dat();
+	if (p != par_seen) { par_seen = p; par_out(); }
+}
+/* POTGO bit 0 (START, pad_potgo): the four counters are 0, held there for eight lines, then count one a line until the
+ * paddle's capacitor is charged, and stay (HRM "Reading proportional controllers"). Port 1's paddles are the mouse's
+ * place; port 2 has none: POT1DAT stays 0. */
+SMALL void pot_tick(u32 now)
+{
+	u32 n, x = pot_to & 255, y = pot_to >> 8;
+	n = ((now - pot_t0) << 8) / (beam_lq >> 8);          /* lines since START */
+	n = n > 8 ? n - 8 : 0;
+	if (n > 254) pot_t0 = 0;
+	CW(0x012) = (u16)((n < y ? n : y) << 8 | (n < x ? n : x));
+}
+static u8 owner[128];               /* key press went to: 0 nobody seen, 1 keyboard, 3 eaten, $80 a stick (joy_fn) */
+
+/* the stick's place (bits 4-5) and function of key k for the current layout, or -1; the second set after the first */
+static SMALL int joy_fn(u8 k)
 {
 	int f, n = joy_layout == 0 ? JOY_BLUE : joy_layout == 1 ? JOY_GREEN : JOY_N;
 	for (f = 0; f < n; f++) if (joy_keys[f] == k) return f;
+	if (joy2_port) for (f = 0; f < 6; f++) if (joy2_keys[f] == k) return joy2_port << 4 | f;
 	return -1;
 }
 
 COLD void joy_set(int on)
 {
-	joy_on = (u8)on;
-	if (!on) joy_bits = 0, pad_mode = 0;   /* every direction and button released; no pad on the port */
+	joy_on = on &= 1;                      /* a pad's bit: pad/pad.c sets it again, and what the pad holds */
+	if (!on) *joy_bits = joy_bits[joy2_port] = 0, pad_mode = 0;   /* every direction and button released; no pad on the port */
 	puts_(on ? "[vecs] joystick layer on (port 2)\n" : "[vecs] joystick layer off\n");
 }
 volatile u32 adb_keys_c, adb_mouse_c, adb_sr_c, adb_replies_c, adb_btn_c;
@@ -197,7 +258,7 @@ static SMALL void key_event(u8 code)
 		u8 o = owner[k];
 		owner[k] = 0;
 		if (o == 3) return;                                     /* the toggle's J or O */
-		if (o == 2) { int f = joy_fn(k); if (f >= 0) joy_bits &= ~(1u << f); return; }
+		if (o & 0x80) { joy_bits[o >> 4 & 3] &= ~(1u << (o & 15)); return; }
 	} else if ((k == 0x26 || k == 0x1F || k == 0x01 || k == 0x25 || (u8)(k - 0x12) < 4) && cmd_down && ctrl_down) {   /* Command + Control + J, O, S, L, 1-4 */
 		owner[k] = 3;
 		if (k == 0x01) sav_req = 1;                             /* a state saved or loaded at the next tick (sav.c) */
@@ -208,7 +269,7 @@ static SMALL void key_event(u8 code)
 		return;
 	} else {
 		int f = joy_on & 1 ? joy_fn(k) : -1;
-		if (f >= 0) { owner[k] = 2; joy_bits |= 1u << f; return; }
+		if (f >= 0) { owner[k] = (u8)(0x80 | f); joy_bits[f >> 4] |= 1u << (f & 15); return; }
 		owner[k] = 1;
 	}
 	a = adb2ami[k];
@@ -237,7 +298,7 @@ volatile u32 ll_calls_c;
 u32 joy_readport(void)
 {
 	static const u8 jbit[JOY_N] = { 3, 2, 1, 0, 22, 23, 20, 21, 17, 19, 18 };
-	u32 b = joy_bits, r = joy_layout == 2 ? 1u << 28 : 3u << 28;
+	u32 b = *joy_bits, r = joy_layout == 2 ? 1u << 28 : 3u << 28;
 	int f;
 	for (f = 0; f < JOY_N; f++) if (b & (1u << f)) r |= 1u << jbit[f];
 	ll_calls_c++;
@@ -298,6 +359,7 @@ int key_pop(void)
 }
 
 static int s7(u8 v) { v &= 0x7f; return (v & 0x40) ? (int)v - 0x80 : (int)v; }
+static SMALL void pot_add(u8 *p, int d) { d += *p; *p = (u8)(d < 0 ? 0 : d > 255 ? 255 : d); }
 
 static void adb_input(const u8 *b, int len)
 {
@@ -315,6 +377,7 @@ static void adb_input(const u8 *b, int len)
 		if (down != (b1 != 0)) adb_btn_c++;
 		mouse_y = (u8)(mouse_y + s7(b[1]));
 		mouse_x = (u8)(mouse_x + s7(b[2]));
+		pot_add(&pot_y, s7(b[1])); pot_add(&pot_x, s7(b[2]));
 		if (!down) b1 = 0;
 		else if (!b1) b1 = ctrl_down ? 2 : 1;
 		mouse_left = b1 == 1;
@@ -513,7 +576,7 @@ static const struct dx_ent dx_adb[] = {
 #ifndef RELEASE
 	DX_V(D_ADB_DROP, adb_drop, DG_ADB),
 #endif
-	DX_V(D_JOY_ON, joy_on, DG_JOY), DX_V(D_JOY_LAYOUT, joy_layout, DG_JOY), DX_V(D_JOY_BITS, joy_bits, DG_JOY),
+	DX_V(D_JOY_ON, joy_on, DG_JOY), DX_V(D_JOY_LAYOUT, joy_layout, DG_JOY), DX_V(D_JOY_BITS, joy_bits[0], DG_JOY),
 	DX_A(D_JOY_KEYS, joy_keys, DG_JOY), DX_V(D_LL_CALLS, ll_calls_c, DG_JOY), DX_V(D_LL_BASE, ll_base, DG_JOY),
 };
 const struct dx_part dx_part_adb = { dx_adb, DX_N(dx_adb) };

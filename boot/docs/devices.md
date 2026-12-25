@@ -41,6 +41,25 @@ https://github.com/lampmerchant/tashnotes, macintosh/adb/protocols, measured on 
 
 A stick gives a direction from half of the way on. The Pippin's trackball is not a mouse here.
 
+## A second stick, and sticks 3 and 4
+
+The Ports box of the Joystick Options (bootmenu.md) gives the game pad another place than port 2, and a place to a second set of
+keys. Both are a preference; nothing is set at first: the pad is port 2's and there are no second keys.
+
+| Place | Where a program reads it |
+|---|---|
+| Port 2 | JOY1DAT, CIA-A PRA bit 7, POTINP bit 14; the pad's serial protocol and ReadJoyPort(1) |
+| Port 1 | JOY0DAT, CIA-A PRA bit 6, POTINP bit 10, instead of the mouse: from the stick's first press until a mouse button is pressed |
+| Stick 3 | the four-player adapter on the parallel port: CIA-A PRB bits 0-3 (up, down, left, right), fire on SEL (CIA-B PRA bit 2) |
+| Stick 4 | the same adapter: CIA-A PRB bits 4-7, fire on BUSY (CIA-B PRA bit 0) |
+
+The second keys: W up, S down, A left, D right, left Option red, left Shift blue. They are joystick keys while the joystick layer
+is on (Command-Control-J), and keyboard keys otherwise. The adapter has one button a stick; its lines are low while held (adapter:
+FourPlayerGames_EN.pdf on Aminet). With nothing held its lines read 1, as those of a port with nothing on it.
+
+Paddles: POTGO's START bit counts POT0DAT up, a line a count, to the place of the mouse (0 to 255 each way, kept at the ends);
+port 2 has no paddles, POT1DAT stays 0.
+
 - Found by stage 2 (s2pad.c) while the Mac's ADB Manager runs, and switched to its pad mode there. A pad that imitates a mouse or a
   keyboard (all but the MacAlly and the SideWinder) counts only when a second device of that kind is connected: a pad that is the Mac's only
   pointing device stays its mouse. The first pad found is taken; a further one is not looked for.

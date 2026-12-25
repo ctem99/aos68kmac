@@ -1,4 +1,4 @@
-/* ADB game pads on the Amiga's joystick port 2 (docs/devices.md "Game pads (ADB)"). A module of the boot disk
+/* ADB game pads on the Amiga's joystick port 2, or where the user has put the pad (HWINFO[17] bits 10-11; docs/devices.md "Game pads (ADB)"). A module of the boot disk
  * (cart/bootmenu/bm_calls.h BMOD_PAD), loaded only when stage 2 found a pad (s2pad.c, pad.h) and kept.
  *
  * The cartridge's ADB driver asks the keyboard at address 2 and the mouse at 3; it calls pad_event at the end of every
@@ -40,7 +40,7 @@ static const struct { u8 len, bit[JOY_N]; } fmt[] = {
 static volatile u8 *adb_req, *joy_on, *joy_layout;
 static volatile u32 *joy_bits;
 static u32 last;                           /* the bits of joy_bits the pad holds */
-static u8 type, talk;
+static u8 type, talk, port;                /* port: the pad's place (cart/adb.c joy_bits) */
 
 /* a stick's position: a direction from half of the way on */
 static u32 axes(int x, int y, int lo, int hi)
@@ -85,7 +85,8 @@ static u32 decode(const u8 *b, u32 len)
 static void pad_event(struct dx_adb *e)
 {
 	/* the layer was set anew, by its key or a program's record (adb.c joy_set): what the pad holds is down still */
-	if (!(*joy_on & JOY_ON_PAD)) { *joy_on |= JOY_ON_PAD; *joy_bits |= last; }
+	if (!port) *joy_on |= JOY_ON_PAD;
+	*joy_bits |= last;
 	/* no data: nothing has changed since the reply before */
 	if (e->cmd == talk && e->len != 0xFF && e->len >= (type == PAD_MOUSESTICK ? 3 : fmt[type].len)) {
 		u32 now = decode(e->b, e->len);
@@ -116,9 +117,11 @@ __attribute__((section(".text.entry"))) void *pad_init(const struct bm_calls *c)
 	joy_on = cell(c->dx_tab, D_JOY_ON, 1);
 	joy_layout = cell(c->dx_tab, D_JOY_LAYOUT, 1);
 	joy_bits = cell(c->dx_tab, D_JOY_BITS, 4);
+	port = (u8)(c->hwinfo[17] >> 10 & 3);
 	if (!type || type >= TYPES || !PAD_HW_ADDR(w) || !adb_req || !joy_on || !joy_layout || !joy_bits) return 0;
 #ifndef RELEASE
-	c->puts("[pad] type "); c->dec(type); c->puts(", address "); c->dec(PAD_HW_ADDR(w)); c->puts(": on port 2\n");
+	c->puts("[pad] type "); c->dec(type); c->puts(", address "); c->dec(PAD_HW_ADDR(w)); c->puts(!port ? ": on port 2\n" : port == 1 ? ": on port 1\n" : port == 2 ? ": stick 3\n" : ": stick 4\n");
 #endif
+	joy_bits += port;
 	return pad_event;
 }
