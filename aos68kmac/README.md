@@ -314,6 +314,8 @@ described in the header of each patch. Behaviour without them:
   double-buffered Picasso96 screens).
 - qemu-scsi-daynaport.patch, qemu-bluescsi-toolbox.patch: the BlueSCSI's DaynaPORT network device and its
   Toolbox commands.
+- qemu-via-timek-hold.patch: on a loaded host a start of the Mac ROM ends in a system error now and then (seen once
+  in 35 starts).
 - qemu-m68k-pack-unpk.patch: PACK and UNPK, which a 68040 has, run as OR, and the word after them as an
   instruction. The start does not use them; a program that does goes wrong (a game that unpacks its score with
   UNPK ends with an access fault). For such programs the image needs this patch too.

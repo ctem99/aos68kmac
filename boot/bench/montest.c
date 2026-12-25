@@ -122,7 +122,7 @@ static u32 settle(void)
 	for (i = 0; i < 400; i++) {
 		e = eclock(&hz); t = cell(D_TICKS);
 		for (n = 0; n < 8; n++) GF(-270, 0, 0, 0, 0, 0, 0);                  /* WaitTOF */
-		e = eclock(0) - e; t = (cell(D_TICKS) - t) * 181;
+		e = eclock(0) - e; t = (cell(D_TICKS) - t) * 183;
 		if (e < t + t / 50 && e + t / 50 > t) return 1;
 	}
 	return 0;
