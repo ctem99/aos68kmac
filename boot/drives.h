@@ -20,6 +20,7 @@
 #define DRVF_KICK   1                       /* record flags: a Kickstart file is chosen */
 #define DRVF_TRY    2                       /* the saved record alone: its Kickstart file was started and has not come as far as the
                                              * drives module yet (kickfile/kickfile.h kf_mark) */
+#define DRVF_HARD   4                       /* record flags: the hard disk is the boot disk, also with a CD32 disc in the drive */
 #define DRV_KICK    32                      /* its name, at most 30 characters */
 struct drv_hdf {
 	unsigned char  kind, flags;             /* kind: 0 none, 3 on the AmigaDOS boot partition, 4 on the Mac's HFS boot partition (fdf.h) */
@@ -29,7 +30,7 @@ struct drv_hdf {
 };
 struct drv_rec {
 	unsigned int   magic, version, sum;     /* sum: ~(sum of the 125 longs after it) */
-	unsigned char  sys_kind, flags;         /* system folder: kind as above, 0 = the partition's own system; DRVF_KICK */
+	unsigned char  sys_kind, flags;         /* system folder: kind as above, 0 = the partition's own system; DRVF_KICK, DRVF_HARD */
 	char           sys_path[94];            /* its path from the root of the partition, "/" between drawers */
 	struct drv_hdf hdf[DRV_HDF];
 	char           kick[DRV_KICK];          /* DRVF_KICK: the Kickstart file (kickfile/kickfile.h), its name in Devs/Kickstarts of
@@ -47,7 +48,7 @@ static inline int drv_valid(const struct drv_rec *r) { return r->magic == DRV_MA
 static inline int drv_used(const struct drv_rec *r)    /* anything for the drives module to do */
 {
 	int i;
-	if (r->sys_kind | r->flags) return 1;
+	if (r->sys_kind | (r->flags & ~DRVF_HARD)) return 1;
 	for (i = 0; i < DRV_HDF; i++) if (r->hdf[i].kind) return 1;
 	return 0;
 }

@@ -35,9 +35,24 @@ discs.
 (after cdfs/install.py) puts them on a Workbench volume image as DEVS:cd.device, LIBS:freeanim.library and
 C:cdtest and reports LIBS:lowlevel.library and LIBS:nonvolatile.library (both on the Workbench 3.1 disks). It also makes
 the place for saved games, below.
-A CD32 disc in the first CD-ROM drive then runs from CD0:: its S:Startup-Sequence executed from a Shell, or
-its program started directly with the assigns that script makes. The CD32 boot itself (the disc started at
-power-on, the CD32 boot animation) is not covered.
+
+A CD32 disc in the first CD-ROM drive at the start is the boot disk, as on the CD32: its own S:Startup-Sequence runs, with SYS:
+on the disc, and nothing needs to be installed or chosen for it. To start from the hard disk with the disc in the drive: Early
+Startup Control, Hard Disk Options, Boot Device "Hard Disk" (Save keeps it), or Boot Options for one start; an image
+file or a system folder chosen there starts before the disc, too. Boot Device "Automatic" is the disc, when there is one, else the hard disk.
+
+- The disc is known by what the CD32's own filesystem looks for (the trademark option 'TM' in the application use of the
+  primary volume descriptor), never by its name. A CD without it, an audio disc or a data disc, starts nothing.
+- drives/drives.c CdDisc makes the boot node CD0 on macscsi.device unit 7, boot priority 2 (a floppy disk in DF0: has 5, the hard disk 0).
+  The handler is the boot disk's module of the filesystem handler (macfs/MacFileSystem.boot: with ISO 9660 in it, options LOWER).
+- What the CD32 has in its ROM beside that comes from the same module when DOS is up (macfs/cdboot.c): cd.device and
+  freeanim.library are made in memory, and LIBS: gets, behind the disc's own drawer, the Libs drawer of the volume that would
+  have started without the disc, for lowlevel.library, nonvolatile.library and the processor's library. The disc's
+  own drawers stay first. Not there: the CD32's boot animation.
+- The hard disk's volumes are mounted beside the disc; its Startup-Sequence does not run.
+
+From a running system the disc's S:Startup-Sequence can be executed from a Shell on CD0:, or its program started directly with
+the assigns that script makes.
 
 - cd.device: the commands of devices/cd.h (CD32 cd.device V40) on macscsi.device unit 7, carried out by a
   device task. CD_READ at any byte offset (whole sectors straight into the buffer, the rest through a
@@ -78,17 +93,17 @@ power-on, the CD32 boot animation) is not covered.
   SYS:Prefs/Env-Archive/Sys/nv_location: one line, the path of a drawer that exists. install.py writes `SYS:Nonvolatile` into it and
   makes that drawer, only where the volume has no such file (InstallExtras leaves such a file too, but makes the drawer
   all the same); the library then keeps each item as the file Nonvolatile/<program>/<item>. To choose another place,
-  change the line; to have none, delete the file. With the chip set CD32 an item that is in its NVRAM already
+  change the line; to have none, delete the file. Where Akiko answers, an item that is in its NVRAM already
   (cartridge.md "Chip set CD32", NVRAM) goes on being saved there, and a new one goes to the disk. The Mac's own
   parameter RAM is not used: the Mac's system software has all of it.
 - bench/cdtest: CD_INFO, the TOC, CD_READ of the primary volume descriptor and of 100 bytes at an odd
   offset, CD_READXL over three nodes, CD_PLAYTRACK with CD_QCODELSN, CD_PAUSE and AbortIO, on the console; PLAY and END: test cdda.
 - Audio tracks: a real disc, a BlueSCSI "CD3 <name>.cue" image, or qemu's scsi-cd with `audio-tracks=<list>`
   (qemupatches/qemu-scsi-cd-audio.patch; tests/cue.py makes the list from a cue sheet).
-- Discs that take over the machine: a program that reads the disc through Akiko's CD controller itself needs the chip
-  set CD32 (Hardware Options; cartridge.md "Chip set CD32"). Last Ninja 3 (System 3, 1994) is one: its NINJA3, started by the
+- Discs that take over the machine: a program that reads the disc through Akiko's CD controller itself finds it with the
+  chip sets AGA, the default, and CD32 (cartridge.md "Chip set CD32"). Last Ninja 3 (System 3, 1994) is one: its NINJA3, started by the
   disc's S:Startup-Sequence, writes $0 to address 4, sets SR to $2700 and loads NINJA.A with its own CD driver. The disc's
-  data come from the first CD-ROM drive, as for CD0:. With OCS, ECS or AGA its screen stays black. The WHDLoad install LastNinja3CD32 runs
+  data come from the first CD-ROM drive, as for CD0:. With OCS or ECS its screen stays black. The WHDLoad install LastNinja3CD32 runs
   the same game files (its Disk.1 and Disk.2 are the disc's NINJA.A and NINJA.B, byte for byte).
 - The CD32 controller's serial protocol
   (programs that clock the pad through CIA-A PRA bit 7 and POTGO, WHDLoad CD32 installs among them) is on

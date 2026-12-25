@@ -163,7 +163,7 @@ def in_drawer(to, name):
 # ---- the compiled parts
 # The one list of them: aosmac.py, mkcd.py, mkdisk.py and mkimage.py take, ask for and tools/pack/pack.py packs what stands here.
 # The modules that the cartridge loads from the disk beside the Early Startup Control, in the order of the module table (mkimage.py payload_part)
-MODULES = ('drives.mod', 'folderfs/FolderFileSystem', 'macfs/MacFileSystem', 'kickfile.mod', 'akiko.mod', 'saga.mod', 'savestate.mod')
+MODULES = ('drives.mod', 'folderfs/FolderFileSystem', 'macfs/MacFileSystem.boot', 'kickfile.mod', 'akiko.mod', 'saga.mod', 'savestate.mod')
 # what every image is made from ("make RELEASE=1 parts"): the boot disk's pieces and the port's files for the Amiga
 PARTS = ('macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'hwtest/hwtest.img') + MODULES + (
     'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem.hfsplus', 'macfs/MacFileSystem.iso')

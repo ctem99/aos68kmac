@@ -49,16 +49,16 @@ volatile u8 *ciaa_p = (volatile u8 *)0x00BFE001, *ciab_p = (volatile u8 *)0x00BF
 static volatile u32 *pte_ciaa, *pte_ciab, *pte_vbr;
 static u32 cia_pte_v[2];                          /* the CIA pages' descriptors for a traced read: resident, write protected */
 extern u8 cia_none_page[];                        /* link.ld: RAM behind $BFF000 (mmu_enable) */
-/* The CD32's Akiko (chip set CD32; cd32/akiko.c, docs/cartridge.md "Chip set CD32"): the module's operations, 0 while it
- * is not loaded; ak_acc, its access fault entry (cart.S acc_fault), only while the chip set is presented, when its page
- * is invalid; otherwise the page is one with nothing behind it like its neighbours */
+/* The CD32's Akiko (cd32/akiko.c, docs/cartridge.md "Chip set CD32"): the module's operations, 0 while it is not loaded; ak_acc,
+ * its access fault entry (cart.S acc_fault), only while the chip set is AGA or CD32, when its page is invalid; otherwise
+ * the page is one with nothing behind it like its neighbours */
 struct ak_ops *ak;
 /* the SAGA module (saga/saga.c, docs/cartridge.md "Chip set SAGA"): sg its operations, 0 while it is not loaded, sg_p
  * the same only while the chip set is presented */
 struct sg_ops *sg, *sg_p;
 int (*ak_acc)(u32 *, u32);
 volatile u32 *pte_ak;
-extern u32 *const ak_hook[3];                     /* cart.S acc_fault */
+extern u32 *const ak_hook[5];                     /* cart.S acc_fault */
 u32 ciafaults_c;
 u16 intena = 0x4004, intreq, adkcon;              /* INTEN + SOFTINT: what exec enabled before us */
 u16 dmacon = 0x0200;                              /* DMAEN: exec sets it before us (KS 40.063 and 40.068 A1200 $F80722, A4000 $F80702 move.w #$8200,$96(a0)) */
@@ -1230,7 +1230,8 @@ static __attribute__((noinline, optimize("Os"))) void vbr_range(u32 frame)
  *   (trace_c): MOVEM (CM), MOVE16 (a line in WB2, TT 01), TAS/CAS (LK), qemu's restarted writes (wbs_done).
  * - An ATC fault on a read of the custom page or of a CIA page: the page readable for the restarted instruction, traced.
  * - A bus error (ATC 0) inside a range of cart.S fix_tab: resumed there (fix_fault).
- * - Akiko's page under the chip set CD32 does not come here (cart.S acc_fault, ak_acc).
+ * - Akiko's page: not claimed here; the first access to it goes on to acc_orig, where its module stands (cd32/akiko.c
+ *   ak_first), and the later ones do not come here (cart.S acc_fault, ak_acc).
  * The page that faulted is FA's, or with MA the next one. */
 static inline __attribute__((always_inline)) int acc_take(u32 frame)
 {
@@ -1708,7 +1709,7 @@ SMALL int mmu_enable(void)
 	*mmu_pte(0x00BFF000) = mm_phys(r, (u32)cia_none_page) | pg_ram;
 	pte_low = mmu_pte(0); *pte_low |= MM_WP;          /* page 0: write protected (vbr.c vbr_guard_low; low_free) */
 	pte_ak = mmu_pte(AK_PAGE);                       /* its own page table: cd32/akiko.c ak_on changes it alone */
-	*ak_hook[0] = (u32)ak_hook[2];                   /* the start before may have had the chip set CD32 (mmu_on pushes the caches) */
+	*ak_hook[0] = (u32)ak_hook[2];                   /* a program of the start before may have used Akiko (mmu_on pushes the caches) */
 	puts_("[mmu] full tables: "); dec_(mt.next); puts_(" of "); dec_(mt.size); puts_(" bytes at $");
 	hex(MM_FULL_TAB, 8); puts_(" (physical $"); hex(mt.p, 8); puts_(")\n");
 	for (i = 0; i < r->n; i++)

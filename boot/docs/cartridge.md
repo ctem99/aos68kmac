@@ -828,16 +828,20 @@ Line-A forms above), so a call of the routine lands in the extension instead of 
 
 ### Chip set CD32
 
-The fourth choice beside OCS, ECS and AGA (Hardware Options, a program record's Chip Set): AGA's chips and Akiko at
-$B80000-$B8003F, for every program, under AmigaOS and after a takeover. With another chip set the page reads as one
-with nothing behind it, at no cost: the module is not loaded, and acc_fault has no instruction for it (while the chip set is
-presented, one of its instructions is a branch to Akiko's test: cart.S ak_hook, cd32/akiko.c ak_on). Speed set of 2026-12-22, the
-branch against the state before Akiko, chip set AGA: trapped writes and reads and the tick between 0.8 % faster and 0.1 % slower.
+Akiko at $B80000-$B8003F, for every program, under AmigaOS and after a takeover: with the chip set AGA on a Mac that has a
+CD-ROM drive, so that a CD32 program finds it on the default settings, and with the chip set CD32 (the choice beside OCS, ECS and
+AGA in the Hardware Options and in a program record's Chip Set), which is AGA with Akiko whether there is a drive or not. Else, and
+with OCS, ECS and SAGA, the module is not loaded and the page reads as one with nothing behind it.
+
+A program that does not touch the page pays nothing for it: acc_fault has no instruction for Akiko. The module stands behind the
+handler, at the vector its unclaimed faults go to (cart.S acc_orig, cd32/akiko.c ak_first); the first fault on the page puts a branch to
+Akiko's test into acc_fault (cart.S ak_hook) and is taken again, and the branch stays until the next start or until the chip set
+goes. The VIA1 tick asks the module once.
 
 - Module cd32/akiko.c (out/akiko.mod, index BMOD_AKIKO of the boot disk's module table; cart/bootmenu/bm_stub.c
-  cs_load), loaded by the drives module's start when the chip set of the boot is CD32, or at the start of a program whose
-  record names it (cart/vbr.c rs_ak), and kept from then on. Not loaded (an older boot disk): the console says so and
-  the chip set is AGA. The cartridge calls it through struct ak_ops (cd32/akiko.h): an access, the end of a traced
+  cs_load), loaded in front of the drives module at a start with AGA and a CD-ROM drive (cart/scsi.c scsi_cd) or with the chip set
+  CD32, or at the start of a program whose record names CD32 (cart/vbr.c rs_ak), and kept from then on: 21,888 bytes of fast RAM. Not loaded (an older boot disk): the console says so and
+  the chip set is AGA without Akiko. The cartridge calls it through struct ak_ops (cd32/akiko.h): an access, the end of a traced
   instruction, the chip set coming or going (chip_live), the VIA1 tick, its state for the save states (sav.c, entry $40).
 - An access. The page is invalid while the chip set is presented (chip.c pte_ak). MOVE.B/W/L between an Akiko register
   and a register, an immediate or RAM is carried out in the fault handler, with up to 32 MOVEs behind it that touch Akiko too:

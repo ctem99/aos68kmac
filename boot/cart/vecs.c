@@ -1421,7 +1421,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	/* ICR read value: IR bit + flags. Written after the key delivery above: written before it, the
 	 * cell lacked the SP flag the same tick raised the interrupt for, and cia.resource's read in
 	 * that interrupt found no SP. */
-	if (ak_acc && ak->tick()) intreq |= 0x0008;      /* chip set CD32: Akiko on INT2 (cd32/akiko.c) */
+	if (ak_acc && ak->tick()) intreq |= 0x0008;      /* Akiko on INT2 (cd32/akiko.c) */
 	icr_out(ipl);
 	if (!(intena & 0x4000) || in_render) return -1;     /* nested in a redraw (IPL 3): after it */
 	{
@@ -2659,9 +2659,10 @@ COLD void chip_live(int set)
 {
 	int was = chip_aga;
 	u16 sr;
-	/* CD32 and SAGA: their module is loaded at the program's start (rec_cmd_start) */
+	/* CD32 and SAGA named by a record: their module is loaded at the program's start (rec_cmd_start). Akiko, where it is
+	 * loaded, answers under AGA too */
 	chip_select((set == 3 && !ak) || (set == 4 && !sg) ? 2 : set);
-	if (ak) ak->on(chip_set == 3);
+	if (ak) ak->on((chip_set & ~1) == 2);
 	if (sg) { sg->on(chip_set == 4); sg_p = chip_set == 4 ? sg : 0; }
 	/* the beam: OCS has no BEAMCON0 (PAL), ECS and AGA take the BEAMCON0 written last (the Workbench's may be NTSC) */
 	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");

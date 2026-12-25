@@ -1,0 +1,76 @@
+/* What the CD32 has in its ROM beside the filesystem, for a disc that starts from the CD-ROM drive: part of the handler on the boot
+ * disk alone (Makefile MacFileSystem.boot; drives/drives.c CdDisc). A resident of the class RTF_AFTERDOS, which dos.library
+ * starts in the first process once SYS: and its assigns stand and before S:Startup-Sequence (3.1 source cli_init.c 278). Where SYS:
+ * is the disc this handler was loaded for:
+ *  - LIBS: gets, behind the disc's own, the Libs drawer of the volume that would have started without the disc: lowlevel.library
+ *    and nonvolatile.library, which the disc expects in the ROM, and the processor's library are the installed system's;
+ *  - cd.device and freeanim.library (cd32/) are made here and depend on no installation.
+ * DEVS: stays the disc's: dos.library reads DEVS:system-configuration next, and the hard disk's is not the disc's. */
+#include <exec/types.h>
+#include <exec/execbase.h>
+#include <exec/resident.h>
+#include <dos/dosextens.h>
+#include <dos/filehandler.h>
+#include "macfs.h"
+#include "amiga.h"
+#define BADDR_(x) ((void *)((u32)(x) << 2))
+
+extern const struct Resident cdd_romtag, fa_romtag;        /* cd32/cdd.S, cd32/freeanim.S */
+extern u32 _start[];
+
+#define LDF_LIST (LDF_DEVICES | LDF_READ)
+#define NCAND 8
+static u32 cdboot_init(void)
+{
+	void *sys = *(void **)4, *dos = (void *)X(sys, -552, 37, 0, 0, 0, (u32)"dos.library");      /* OpenLibrary */
+	struct Process *me = (struct Process *)X(sys, -294, 0, 0, 0, 0, 0);                         /* FindTask */
+	APTR win = me->pr_WindowPtr;
+	struct { s32 pri; char name[40]; } c[NCAND], t;
+	struct DeviceNode *dn, *own = 0;
+	const struct FileSysStartupMsg *fs;
+	const u32 *env;
+	const u8 *b;
+	u32 lock = 0, i, k, n = 0;
+	if (!dos) return 0;
+	me->pr_WindowPtr = (APTR)-1;                                   /* no requester for a volume that does not answer */
+	/* the devices of the start: expansion's MountList is empty by now, the DOS list has them */
+	dn = (struct DeviceNode *)X(dos, -654, 0, LDF_LIST, 0, 0, 0);                               /* LockDosList */
+	while ((dn = (struct DeviceNode *)X(dos, -690, 0, (u32)dn, LDF_LIST, 0, 0))) {              /* NextDosEntry */
+		if (dn->dn_SegList == (BPTR)((u32)_start >> 2)) { own = dn; continue; }
+		if (dn->dn_Startup <= 64 || !(fs = BADDR_(dn->dn_Startup))->fssm_Environ || !(env = BADDR_(fs->fssm_Environ)) ||
+		    env[DE_TABLESIZE] < DE_BOOTPRI || env[DE_TABLESIZE] > 64 || n == NCAND || !(b = BADDR_(dn->dn_Name))) continue;
+		for (i = 0; i < b[0] && i < 30 && b[1 + i]; i++) c[n].name[i] = (char)b[1 + i];
+		for (k = 0; k < 6; k++) c[n].name[i++] = ":Libs"[k];
+		c[n].pri = (s32)env[DE_BOOTPRI];
+		for (k = n++; k && c[k].pri > c[k - 1].pri; k--) { t = c[k]; c[k] = c[k - 1]; c[k - 1] = t; }
+	}
+	X(dos, -660, 0, LDF_LIST, 0, 0, 0);                            /* UnLockDosList */
+	lock = X(dos, -84, 0, (u32)"SYS:", ACCESS_READ, 0, 0);         /* Lock */
+	if (!own || !lock || ((struct FileLock *)BADDR_(lock))->fl_Task != own->dn_Task) goto out;
+	/* what would have started without the disc: the highest boot priority below its own (the floppy drives stand above it) */
+	env = BADDR_(((struct FileSysStartupMsg *)BADDR_(own->dn_Startup))->fssm_Environ);
+	for (i = 0; i < n; i++) {
+		if (c[i].pri >= (s32)env[DE_BOOTPRI] || !(k = X(dos, -84, 0, (u32)c[i].name, ACCESS_READ, 0, 0))) continue;
+		if (X(dos, -630, 0, (u32)"LIBS", k, 0, 0)) {               /* AssignAdd: the lock is the assign's */
+			sys_log("CD32 disc: behind its own libraries:");
+			sys_log(c[i].name);
+			break;
+		}
+		X(dos, -90, 0, k, 0, 0, 0);                                /* UnLock */
+	}
+	X(sys, -102, 0, 0, 0, 0, (u32)&cdd_romtag);                    /* InitResident */
+	X(sys, -102, 0, 0, 0, 0, (u32)&fa_romtag);
+	sys_log("CD32 disc: cd.device and freeanim.library made");
+out:
+	if (lock) X(dos, -90, 0, lock, 0, 0, 0);
+	me->pr_WindowPtr = win;
+	X(sys, -414, 0, 0, 0, 0, (u32)dos);                            /* CloseLibrary */
+	return 0;
+}
+
+/* behind the handler's entry (start.S), where the drives module looks for it */
+static const char name[] = "CD32 disc", id[] = "CD32 disc 1.0 (25.12.2026)\r\n";
+const char endcode[2] __attribute__((aligned(2))) = { 0 };        /* RT_ENDSKIP of the three */
+__attribute__((section(".text.entry"), used)) const struct Resident cdboot_tag = {
+	RTC_MATCHWORD, (struct Resident *)&cdboot_tag, (APTR)endcode, RTF_AFTERDOS, 1, NT_UNKNOWN, 0, (char *)name, (char *)id, (APTR)cdboot_init
+};

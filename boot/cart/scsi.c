@@ -1309,6 +1309,9 @@ COLD int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force)
 	return -2;
 }
 
+/* the first CD-ROM drive: 0 there is none, 1 empty, 2 with a disc, as last looked at */
+int scsi_cd(void) { return !devb || devb->cdunit == 7 ? 0 : 1 + !!devb->u[(int)devb->cdunit].media; }
+
 /* One command to the first CD-ROM drive (unit 7) at a tick, for the Akiko module (cd32/akiko.c), under scsi_raw's
  * conditions: -1 the bus is in use, -2 no such drive, else esp_cmd_dir's result */
 int scsi_tick(const u8 *cdb, int clen, u8 *buf, u32 len, u32 *act, u8 *st, int force)

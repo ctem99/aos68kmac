@@ -16,7 +16,7 @@ Layout (absolute blocks):
            nothing saved), written only by "Save" in the Early Startup Control (cart/bootmenu/)
 
 usage: mkimage.py driver stage1.bin stage2.bin cart.bin ks.rom alloc_bytes out.hda [amiga_partition.hdf]
-                  [--menu bootmenu.mod] [--drives drives.mod] [--folder FolderFileSystem] [--macfs MacFileSystem] [--kick kickfile.mod] [--akiko akiko.mod] [--saga saga.mod] [--save savestate.mod]
+                  [--menu bootmenu.mod] [--drives drives.mod] [--folder FolderFileSystem] [--macfs MacFileSystem.boot] [--kick kickfile.mod] [--akiko akiko.mod] [--saga saga.mod] [--save savestate.mod]
                   [--hfs-mb N] [--hwtest hwtest.img] [--ext ext.rom]
        mkimage.py --romdata ks.rom out.bin [--ext ext.rom]
 

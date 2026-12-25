@@ -609,7 +609,7 @@ acc_fault:
 	ISTACKM	acc_sp, 1
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
 .Lacc_frame:
-	move.l	16(%sp), -(%sp)			/* the frame; under the chip set CD32 "bra.w .Lacc_ak" (ak_hook) */
+	move.l	16(%sp), -(%sp)			/* the frame; once a program has touched Akiko's page "bra.w .Lacc_ak" (ak_hook) */
 .Lacc_c:
 	jsr	acc_fault_c
 	addq.l	#4, %sp
@@ -625,7 +625,7 @@ acc_fault:
 	rte
 1:	move.l	acc_orig, -(%sp)
 	rts
-	/* chip set CD32 */
+	/* a program uses Akiko */
 .Lacc_ak:
 	move.l	16(%sp), %a0			/* Akiko's page (cd32/akiko.c)? */
 	move.l	0x14(%a0), %d0			/* the fault address */
@@ -650,8 +650,9 @@ acc_fault:
 5:	move.l	16(%sp), -(%sp)
 	bra.s	.Lacc_c
 
-/* the instruction in acc_fault that sends the faults past Akiko: its address, its long under the chip set CD32 (cd32/akiko.c
- * ak_on writes it), its long else (chip.c mmu_enable, at every start). The other chip sets run no instruction for Akiko */
+/* the instruction in acc_fault that sends the faults past Akiko: its address, its long from the first access to Akiko's page
+ * on (cd32/akiko.c ak_seen writes it), its long else (chip.c mmu_enable, at every start); then what the module needs to see
+ * that first access: acc_orig's address and acc_fault. Where no program touches Akiko, no instruction runs for it */
 	.pushsection .data
 	.balign	4
 	.globl	ak_hook
@@ -659,6 +660,7 @@ ak_hook:
 	.long	.Lacc_frame
 	.word	0x6000, .Lacc_ak - .Lacc_frame - 2
 	.long	0x2F2F0010
+	.long	acc_orig, acc_fault
 	.popsection
 
 /* Bus errors that code expects (Linux __ex_table): fix_tab lists {first, end, resume}:
