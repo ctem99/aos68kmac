@@ -106,7 +106,6 @@ static void to_ent(struct vol *v, hfs_catalog_keyed_record_t *r, const hfs_unist
 #endif
 }
 
-#ifdef HFSP_WRITE
 static int p_list(struct vol *v, struct node *dir, int (*add)(void *ctx, const struct ent *e), void *ctx);
 
 struct cfind { const char *name; struct ent *e; int err; };
@@ -119,21 +118,15 @@ static int cfind_add(void *ctx, const struct ent *e)
 	c->err = 0;
 	return 1;
 }
-#endif
 
 /* A name that is not in the catalog as it is written. On a volume that tells upper and lower case apart (HFSX) the
  * object can be there in another case; to AmigaDOS the two names are one, and a second object must not get it. */
 static int other_case(struct vol *v, struct node *dir, const char *name, struct ent *e)
 {
-#ifdef HFSP_WRITE
 	struct pdata *p = v->fsdata;
 	struct cfind c = { name, e, E_NOTFOUND };
 	if (p->vol.keycmp == hfslib_compare_catalog_keys_bc) p_list(v, dir, cfind_add, &c);
 	return c.err;
-#else
-	(void)v; (void)dir; (void)name; (void)e;
-	return E_NOTFOUND;
-#endif
 }
 
 static int p_lookup(struct vol *v, struct node *dir, const char *name, struct ent *e)
@@ -379,6 +372,12 @@ static int p_flush(struct vol *v)
 	return hw_flush(p->w);
 }
 
+static int p_order(struct vol *v)
+{
+	struct pdata *p = v->fsdata;
+	return hw_order(p->w);
+}
+
 static int p_relabel(struct vol *v, const char *name)
 {
 	struct pdata *p = v->fsdata;
@@ -428,7 +427,8 @@ static int p_mount(struct vol *v, struct ent *root)
 	hfslib_init_cbargs(&p->cb);
 	v->fsdata = p;
 	if (hfslib_open_volume((const char *)v, 1, &p->vol, &p->cb)) { free(p); v->fsdata = 0; return E_NOTDOS; }
-	if (p->vol.journaled && !hfslib_is_journal_clean(&p->vol)) sys_log("hfs+: journal with pending changes, not replayed");
+	if (p->vol.journaled && !hfslib_is_journal_clean(&p->vol))
+		sys_log(p->vol.jib.flags & HFS_JOURNAL_NEEDS_INIT_MASK ? "hfs+: journal not set up yet" : "hfs+: journal with pending changes, not replayed");
 	uni_name_to_latin(p->vol.name.unicode, p->vol.name.length, v->name, 31);
 	if (!v->name[0]) strcpy(v->name, "Untitled");
 	v->cdate = amiga_time(v, p->vol.vh.date_created, 0);
@@ -457,5 +457,5 @@ static void p_unmount(struct vol *v)
 
 const struct fsops hfsp_ops = {
 	"HFS+", p_mount, p_unmount, p_lookup, p_list, p_stat, p_open, p_close, p_read, WR(p_write), WR(p_setsize), WR(p_create),
-	WR(p_remove), WR(p_rename), WR(p_setdate), WR(p_settype), WR(p_flush), p_info, WR(p_relabel), 1
+	WR(p_remove), WR(p_rename), WR(p_setdate), WR(p_settype), WR(p_flush), p_info, WR(p_relabel), 1, WR(p_order)
 };

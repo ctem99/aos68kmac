@@ -384,5 +384,5 @@ static void i_unmount(struct vol *v)
 }
 
 const struct fsops iso_ops = {
-	"ISO 9660", i_mount, i_unmount, i_lookup, i_list, i_stat, i_open, i_close, i_read, 0, 0, 0, 0, 0, 0, 0, 0, i_info, 0, 0
+	"ISO 9660", i_mount, i_unmount, i_lookup, i_list, i_stat, i_open, i_close, i_read, 0, 0, 0, 0, 0, 0, 0, 0, i_info, 0, 0, 0
 };
