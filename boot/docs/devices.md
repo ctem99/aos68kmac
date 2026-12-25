@@ -65,3 +65,19 @@ inserted: IDF0: (unit 0, floppy-sized FFS images) and ICD0: (unit 4, CD images w
     MountDiskImage DRIVE IDF0: Work:disk.adf
     MountHDF UNIT 8 HDF Work:partition.hdf      (mounts IHD8:, geometry from the file size)
     MountDiskImage UNIT 4 Work:disc.iso
+
+DiskImageGUI, the window for these units, is an extra of its own (install.md "Extras", DiskImageGui; diskimage/install.py
+install_gui): SYS:System/DiskImageGUI of the same archive, with its catalogs, ENVARC:DiskImage/unit_4.xml and unit_5.xml,
+and, where the system has none, SYS:Classes/Images/png.image, titlebar.image (Aminet dev/gui/titlebar_ic) and
+LIBS:screennotify.library (Aminet util/libs/ScreenNotify10). It lists the units of the mounted entries; a line is selected,
+and the first two buttons insert an image (through a file requester) and eject it.
+
+- It opens with the system's ReAction or ClassAct classes alone (diskimage/install.py CLASSES). Without requester.class it
+  ends with "Failed to open class 'requester.class'" (qemu, 2026-12-25). InstallExtras gives the extra as `open` there.
+- The tool type CX_POPUP=yes of its icon opens the window; started without the icon beside it the program stays hidden
+  until its hot key, ctrl alt d. DONOTWAIT is taken out of the icon: nothing starts it at boot.
+- expat.library, which its guide asks for, is not installed: the window, inserting and ejecting work without it; its settings
+  for a unit and the plugin for DMG images need it.
+- With FBlit 3.79 running the program ends in an access fault just after its window opens (qemu, three runs of three; without
+  FBlit none): fblit.library 1.0 reads the BitMap of every ClipRect of the layer, also of those without one, and takes
+  what the memory held before. That is the Mac ROM's pattern here ($6DB6DB6D..., cartridge.md).
