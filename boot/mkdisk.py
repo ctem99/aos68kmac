@@ -343,8 +343,8 @@ OPTIONS = {WORK: '--work', MAC: '--mac', NONE: '--unformatted'}      # the conte
 
 # ---- the drive
 def mac_part(build, ks):
-    """(bytes of the Mac part, MB before the first partition) from the Kickstart file ks, None: the AROS ROM"""
-    try: img, lay = MK.build_disk(build, A.kickstart(ks)[0])
+    """(the Mac part, hfswrite.Volume, MB before the first partition) from the Kickstart file ks, None: the AROS ROM"""
+    try: img, lay = MK.disk_parts(build, A.kickstart(ks)[0])
     except OSError as e: raise Refused('Not read: %s (compiled part: %s)' % (e.filename, e.strerror))
     return img, -(-len(img) // (MB * layout.B))
 

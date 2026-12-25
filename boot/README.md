@@ -54,7 +54,10 @@ Index of the source. Details: the topic files in docs/.
     make parts      # the compiled parts alone, with no ROM file needed (RELEASE=1: the shipped ones)
 
 The ROM (cart/ks.rom, else the AROS ROM of rom/aros/) is read by mkimage.py alone, which makes the image from the
-compiled parts and the ROM. No compiled part is made from a ROM.
+compiled parts and the ROM. No compiled part is made from a ROM. It makes the image file at its full size and writes the
+maps, the driver, the pieces of the HFS volume (hfswrite.py), the payload and the Amiga partition at their places: the
+memory it takes does not grow with the volume (--hfs-mb), and what stays empty are holes where the host's file system
+has them, else zeros.
 A file of Devs/Kickstarts, chosen in the Early Startup Control, is started in place of the image's Kickstart
 (docs/bootmenu.md "Kickstart files").
 
@@ -101,7 +104,7 @@ The output of a release build is scanned for the words of the trace scan; a hit 
 | docs/bootmenu.md | Early Startup Control, menu module and call table, capability table, ghosting, Automatic, settings block, Paula levels, profiles, program records (ENVARC:Records, LoadRecords) | cart/bootmenu/, autocfg.h, bootcfg.h, caps.h, a new setting or page, sound output |
 | docs/p96.md | Picasso96 Memory, board memory, DAFB video base, further displays | p96/, RTG display |
 | docs/devices.md | ADB keyboard and mouse, ADB game pads, SCSI block transfers of macscsi.device, diskimage.device | cart/adb.c, cart/scsi.c transfers, disk image files |
-| docs/cd-hfs.md | CD-ROM units, CD32 programs (cd.device, disc changer, discs that take over), Mac volumes, the filesystem handler (HFS read/write, HFS+, ISO 9660), the BlueSCSI's shared folder as a volume | cart/scsi.c units, macfs/, cdfs/, cd32/, toolboxfs/ |
+| docs/cd-hfs.md | CD-ROM units, CD32 programs (cd.device, disc changer, discs that take over), Mac volumes, the filesystem handler (HFS read/write, HFS+ read, with an extra also written, ISO 9660), the BlueSCSI's shared folder as a volume | cart/scsi.c units, macfs/, cdfs/, cd32/, toolboxfs/ |
 | docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits; the Mac's own floppy drive, EjectFloppy | cart/floppy/, macfloppy/, amiga/floppy.c, Floppy Options, trackloaders |
 | docs/drives.md | disk image files as hard disks, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
 | docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, MacPPP, SLIP, MacSerial, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |

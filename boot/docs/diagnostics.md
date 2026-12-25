@@ -39,7 +39,7 @@ Probe sets:
 
 | Set | Contents | Changes |
 |---|---|---|
-| `FLOPPY` | SWIM mode at entry, IWM-to-ISM switch, SWIM or SWIM2, ISM registers, the clock of a SWIM2 (16 or 32 MHz, from the time of 21 bytes written with no drive enabled), the 16 status lines of both drives | controller mode, restored |
+| `FLOPPY` | SWIM mode at entry, IWM-to-ISM switch, SWIM or SWIM2, ISM registers, the parameters (of the four of a SWIM2 the chip keeps the high digits of late and early only; time 0 and time 1 are shown and marked), the clock of a SWIM2 (16 or 32 MHz, from the time of 21 bytes written with no drive enabled), the 16 status lines of both drives | controller mode, restored |
 | `FLOPPY MOTOR [CYL=n] [HEAD=n] [MODE=n]` | also: motor on, tacho rate, SETMFM, recalibration, seek; 450 ms captures (two revolutions) of the track in ten read modes: ISM MFM at setup `$28`, `$38`, `$20` with DD parameters, at `$28` with the HD parameters and with the parameters at entry, at `$28` restarted after each sector; IWM read at mode `$1F`, `$17`, `$0F`, `$07` (on a SWIM2 captures 1, 2 and 6 only, with its own four parameters and setup bit 3 by its clock: `$28` with 32 MHz, `$20` with 16 MHz); per capture bytes, mark bytes, `$A1` mark bytes, error register, first Amiga sector header with its header checksum or IBM ID; files S:Probe/Track_<cyl>_<head>_<capture>.bin (`MODE=n`: capture n only) | moves the drive; setup, parameter RAM and controller mode, restored; never writes, never ejects |
 | `FLOPPY MOTOR TRACKS [MODE=n]` | the capture of `MODE=n` (1 by default) on cylinders 0-79, heads 0 and 1 | as above; Ctrl-C ends it |
 | `SOUND` | sound chip registers, extension mixer state, `$804` bits per 1 ms while the FIFOs are fed with silence (all at once, 22254, 11127, 44509 bytes/s; extension mixer held), the four set-ups of the extension (tones of 440, 554, 659, 880 Hz) | tones; set-up 1 restored |
@@ -114,8 +114,10 @@ frame with both caches off, an unchanged frame with the extension's rolling band
 M-bit scan of its five planes through the extension's collector, with no page written since the last scan and with
 every page written before it; per mode a scrolling frame (a bitmap 64 pixels wider and
 32 lines taller than the display: its display window's stop lies past $1FF), ScrollVPort a line and
-a pixel each frame, and the first without the frame reuse, bit 1 of D_RND_BAND, each also with its three groups of
-eight frames (the value is their median), with the renders reused, the rows
+a pixel each step, and the first with every frame drawn whole, bits 1 and 4 of D_RND_BAND. Each step waits, frame by frame and
+12 at most, until its own frame is drawn (the rows drawn or the reused renders have risen); the value is the renderer's clock for
+each drawn frame, the median of three groups of eight steps, with the frames drawn in its eight steps beside it: 8 is right, more is
+a frame drawn once too often, fewer a step whose frame did not come. Also the three groups with their counts, the drawn frames reused, the rows
 moved and the rows of a reused frame unlike a full redraw), on the
 lores screen the frames until a change the CPU draws into a bitplane shows on the Mac screen (again with the rolling
 band cell set) and the CPU share lost while 32 of its lines change each frame (the tick part's counting loop under
@@ -133,7 +135,8 @@ renderer's lines past 311); the part MACMODE: the modes of the Mac screen's size
 redrawn row and a full frame (by the renders, as one can take several frames of the beam); on the lores screen
 also a full frame with the extension's MOVE16 cell set (diag.h D_MOVE16: rows copied and filled by longs instead of
 MOVE16 lines, for the comparison of both), Mac.card
-fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB and 512 bytes, the
+fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB, CMD_READ of 512 bytes (40 rounds of
+32 commands; the value is their median, the slowest and the fastest round beside it: in qemu it follows the host's load), the
 Paula mixer per level, a Workbench window drag, 64 pointer moves and a drawer opening (`ICON=x,y`: the volume icon;
 the first opening, then the later ones), the trapped custom-register writes per second on the idle Workbench and in
 a window drag, likewise the trapped CIA writes per second (diag.h D_CIAFAULTS), also over the whole Workbench part, with
@@ -158,8 +161,11 @@ real 68040) carries "+write-back" and the PC of the instruction executing when t
 one (M68040 UM 8.2.1, 8.4.6). Each value is the median of
 repeated measurements started at a vertical blank (five for most; speed.c header); the Workbench values are busy time, without the time the system
 waits for the vertical blank. The waits for the drive are in them: macscsi.device polls the chip until the drive answers (cart/scsi.c
-esp_wait). In qemu they follow the host's load, and as they only add, the smallest of several runs is the one to compare: a drawer's
-first opening, 44 requests, took 62.7 ms with a disk that answers at once and 107 ms with 1 ms an answer.
+esp_wait). In qemu a disk answers in the host's time, so these waits follow the host's load: a drawer's first opening, 44 requests, took
+62.7 ms with a disk that answers at once and 107 ms with 1 ms an answer. A SPEED run in qemu therefore gives class Qemu of ../qemu.py
+`disk_ns=SPEED_DISK_NS` (the environment variable AOS_DISK_NS=30000): each read and write is answered 30 us of the guest's clock after the
+request, whatever the host does (../qemupatches/qemu-scsi-disk-guest-time.patch). Only runs with the same setting are compared; of runs without it, as the
+waits only add, the smallest of several.
 The report text stays in memory until the last measurement, so no file write falls between them.
 
 The extension state comes from its diagnostic table (cart/diag.h; address in RTGINFO[15]): numbered
@@ -515,7 +521,8 @@ FIFO rate, 440 Hz on the left only, 880 Hz on the right only, sound input (Gesta
 level is not measured: no record interface of the sound chip is known); the clock chip and parameter RAM
 read directly (VIA1 serial lines) against the ROM's view; ADB Talk R3 of addresses 1-15 (polled VIA1
 shift register); 53C96 registers, bus scan, selection timeout of a free ID, INQUIRY with parity
-checking, read rate, the scratch area write test; floppy controller parameter RAM and the clock of a SWIM2, drive, disk, motor
+checking, read rate, the scratch area write test; floppy controller parameter RAM (on a SWIM2 its
+late and early times, by the high digits, the bits the chip keeps), the clock of a SWIM2, drive, disk, motor
 speed, recalibration, seek, track 0 capture, the write test on cylinder 79 (only with W and S); SONIC
 PROM and MAC loopback; slot ROMs read again; per RAM bank (stage 2's chunks, the payload buffer left
 out) data lines, address lines and March C- with two backgrounds, the RAM left zero. Results on the

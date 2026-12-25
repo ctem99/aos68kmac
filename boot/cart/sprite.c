@@ -34,9 +34,10 @@
  * (CLXCON bits 15-12) is set; a playfield matches when every plane enabled in ENBPx has the MVBPx
  * value (no plane enabled: always). CLXDAT bits 9-14 sprite groups with each other, bits 1-4 odd
  * planes and bits 5-8 even planes with groups 0-3 (single playfield: the odd planes count only where
- * the even planes match as well), bit 0 even with odd planes. CLXDAT reads clear it on an Amiga; the
- * cell is plain memory here: it holds the last rendered frame's (bit 15 reads 1), worked out when the program reads
- * them (Collisions on demand, below).
+ * the even planes match as well), bit 0 even with odd planes. They are worked out when the program reads the register
+ * (Collisions on demand, below): a read gives those of the lines the beam has passed since the read before, and clears
+ * them (chips/chips.c "collisions"). Without the chips' module the cell holds the last rendered frame's and no read
+ * clears it. Bit 15 reads 1.
  * Scan doubling (AGA FMODE SSCAN2; graphics sets it for the programmed monitors, MSF_DOUBLE_SPRITES): SPRxPOS bit 7
  * is then the sprite's doubling bit, not H8: a sprite with it set fetches data on the lines of VSTART's V0 only and
  * shows it on the next line too, and Lisa leaves H8 (their SH10) out of the comparison for every sprite (Commodore's
@@ -53,13 +54,13 @@
  * Sprites in the border (BPLCON3 BRDSPRT): left and right of the window, on its lines that fetch (vecs.c vecs_render).
  * Not modelled: BRDSPRT above and below the window and on lines without bitplanes, a move of SPRxPT or of the attach bit (SPRxCTL bit 7) within the line. */
 #include "vecs.h"
+#include "../chips/chips.h"
 
 /* last line of the vertical blank: sprite POS/CTL fetch, this frame's: VBSTOP with BEAMCON0 VARVBEN, else line 25 of a PAL
  * beam and 20 of an NTSC one (Minimig agnus_beamcounter.v VBSTOP_PAL_VAL, VBSTOP_NTSC_VAL, WinUAE custom.h VBLANK_ENDLINE_*
  * less 1). With 25 for both an NTSC program's sprite that starts on lines 21-25 was not shown */
 static int vbe = 25;
 static int sdb;                       /* FMODE SSCAN2 */
-#define MAXW 2048
 #define CX_N 82                       /* rows of cxw: 8 of 32 cells left of the line, MAXW / 32, 10 right of it */
 
 struct spr {
@@ -82,6 +83,7 @@ u8 *spr_cq;                           /* the lines kept (Collisions on demand), 
 int spr_cqm;
 static int spr_np = 8;                /* entries in use while a line's moves are gone through */
 u16 spr_clx;                          /* collisions found in the frame being rendered */
+u16 *spr_clxp = &spr_clx;
 u16 *spr_sv;                          /* MAXW + 64 per playfield pixel: the sprite in front (spr_pixels, spr_ecs_shres), 0 between
                                        * calls; in exec memory (vecs.c rnd_alloc: struct rtab sv), set before the first */
 /* the chip RAM pages the DMA read in the frame (vecs.c "Idle frames": a frame whose pages nobody wrote since shows the
@@ -434,7 +436,7 @@ __attribute__((optimize("Os"))) void spr_bplcol(const u8 *L, int w, u16 clx)
 {
 	u8 en = (u8)((clx >> 6) & 63), mv = (u8)(clx & 63 & en);
 	int k;
-	for (k = 0; k < w; k += 4) if ((L[k] & en) == mv) { spr_clx |= 1; return; }
+	for (k = 0; k < w; k += 4) if ((L[k] & en) == mv) { *spr_clxp |= 1; return; }
 }
 
 /* The sprites of one line of an ECS Denise super-hires display (WinUAE drawing.cpp, mainline of
@@ -517,23 +519,16 @@ int spr_ecs_shres(int m, u8 *L, int w, int g0, int g1, int x0, u16 con2, u16 *px
  * savestate.c before it saves the cells) and adds them to the cell; what nobody reads before the next render costs no
  * more (spr_frame drops it). The planes are read then, as they stand. A program that has read CLXDAT once since
  * the takeover (clx_rd) may read it again after it has drawn over them: from then on lines with planes enabled are worked
- * out at the end of each render (vecs_render); lines without need no plane and go on waiting.
+ * out at the end of each render (vecs_render); lines without need no plane and go on waiting. From then on, too, each kept line
+ * has its place (y, and n lines alike without sprites) and the chips' module, if it is there, takes over for spr_late:
+ * cx_work puts what it finds where spr_clxp points, the word of the line.
  * Worked out (cx_work) by words of 32 cells (a cell: a playfield pixel, in ECS super-hires with sprites a lores pixel by its
  * first half): a word of each sprite group's pixels, one of where the even planes match and one of where the odd planes
  * do; two that meet are an AND. A line whose sprites can add nothing to what is found is left out.
  * From the line's pixels at once (px) instead of its planes: ECS super-hires with sprites and planes enabled, and with
  * clx_rd a line whose planes a c2p copy stands for (vecs.c c2p_at): before the first read such planes count as they are.
  * A line that finds no room left in spr_cq has the kept ones worked out first. */
-struct cx {
-	u16 len;                      /* the record's bytes: this, a long per plane looked at, the sprites (struct cxs) */
-	u8 ns, np;                    /* sprites, planes */
-	u8 fl, en, mv, am;            /* CX_*; planes looked at and their values (CLXCON); px: XORed with this */
-	s16 x0, w, g0, g1;            /* as spr_pixels */
-	s16 a, b;                     /* the pixels [a, b) that show planes; bits 0 outside */
-	s16 o1, o2, lim;              /* the bit of the odd, even planes' fetch at pixel 0; bits fetched, 0 outside */
-	u8 res, pw;
-	const u8 *px;
-};
+/* a kept line is a struct cx (chips/chips.h) */
 struct cxs { u16 pos, ctl, n, wb; };      /* n: with struct spr t << 3; then wb bytes of SPRxDATA | SPRxDATB, to whole longs */
 #define CX_SDB 0x10                       /* FMODE SSCAN2 */
 #define CX_EV0 0x20                       /* an even, odd plane that is not shown is to be 1: no match */
@@ -610,9 +605,10 @@ static __attribute__((noinline, optimize("Os"))) void cx_spr(const struct cx *q,
 	}
 	sdb = sd;
 }
-/* a record's collisions added to spr_clx */
-static __attribute__((noinline, optimize("Os"))) void cx_work(const struct cx *q)
+/* a record's collisions added to *spr_clxp */
+__attribute__((noinline, optimize("Os"))) void cx_work(const struct cx *q)
 {
+	u16 *const clx = spr_clxp;
 	const u32 *const pp = (const u32 *)(const void *)(q + 1);
 	const struct cxs *const e = (const struct cxs *)(const void *)(pp + q->np), *t = e;
 	int i, k, s, lo = 9999, hi = -9999, es = q->ns ? q->fl & CX_ES : 0, sh = es ? 2 : 0, W = q->w >> sh, r = es ? 3 : 0;
@@ -620,10 +616,10 @@ static __attribute__((noinline, optimize("Os"))) void cx_work(const struct cx *q
 	u32 g[4], any;
 	g[0] = g[1] = g[2] = g[3] = 0;
 	for (i = q->ns; i; i--) { g[(t->n & 7) >> 1] = 1; t = (const struct cxs *)(const void *)((const u8 *)(t + 1) + ((t->wb + 3) & ~3)); }
-	if (cx_bits(g, 1, 1) & ~spr_clx) cx_spr(q, e, W, &lo, &hi);
+	if (cx_bits(g, 1, 1) & ~*clx) cx_spr(q, e, W, &lo, &hi);
 	for (i = 0, s = 0; s < W; i++, s += 32) {
 		u32 *c = cxw + 32 + 4 * i, m, cm, ev, od;
-		if (spr_clx & 1) b0 = 0;
+		if (*clx & 1) b0 = 0;
 		any = i >= lo && i <= hi ? c[0] | c[1] | c[2] | c[3] : 0;
 		if (!any && !b0) { if (i > hi) break; continue; }
 		m = cx_rng(s, 0, W);
@@ -659,27 +655,27 @@ static __attribute__((noinline, optimize("Os"))) void cx_work(const struct cx *q
 				if (k & 1) ev &= v; else od &= v;
 			}
 		}
-		if (b0 && (ev & od & m & (q->fl & CX_ES ? 0x88888888u : ~0u))) spr_clx |= 1;
+		if (b0 && (ev & od & m & (q->fl & CX_ES ? 0x88888888u : ~0u))) *clx |= 1;
 		if (any) {
 			m &= ~cm;
 			for (k = 0; k < 4; k++) g[k] = c[k] & m;
-			spr_clx |= cx_bits(g, ev, q->fl & CX_DPF ? od : ev & od);
+			*clx |= cx_bits(g, ev, q->fl & CX_DPF ? od : ev & od);
 		}
 	}
 	for (i = lo; i <= hi; i++) for (k = 0; k < 4; k++) cxw[32 + 4 * i + k] = 0;
 }
 /* a line kept for CLXDAT: the sprites m, w to pw as spr_pixels; clx: CLXCON, CLXCON2; fl: CX_ES ECS super-hires, CX_DPF dual
  * playfield, CX_B0 bit 0 looked for; px, am: the line's pixels, XORed with am: worked out now; else 0 and the planes: their
- * pointers + d[plane & 1], how many, and a to lim as struct cx */
-__attribute__((optimize("Os"))) void spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u32 clx, int fl, const u8 *px, u8 am,
-                                               const u32 *pt, const s32 *d, int planes, int a, int b, int o1, int o2, int lim)
+ * pointers + d[plane & 1], how many, and a to lim as struct cx. The record, if it is of planes alone, else 0 */
+__attribute__((optimize("Os"))) struct cx *spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u32 clx, int fl, const u8 *px, u8 am,
+                                               const u32 *pt, const s32 *d, int planes, int a, int b, int o1, int o2, int lim, int y)
 {
 	struct cx *q;
 	u32 *z;
 	const struct spr *s;
 	int k, x;
 	u8 en = (u8)((clx >> 22) & 63), mv = (u8)((clx >> 16) & 63);
-	if (spr_cqn > spr_cqm - 40 - 4 * 8 - SPR_NP * 16) spr_late();
+	if (spr_cqn > spr_cqm - CX_MAX) spr_late();
 	q = (struct cx *)(void *)(spr_cq + spr_cqn);
 	z = (u32 *)(void *)(q + 1);
 	if (chip_aga) { en |= (u8)(clx & 0xC0); mv |= (u8)((clx & 3) << 6); }
@@ -707,20 +703,22 @@ __attribute__((optimize("Os"))) void spr_later(int m, int w, int g0, int g1, int
 		z += s->wb == 8 ? 4 : 3;
 		q->ns++;
 	}
-	if (!q->ns && !(fl & CX_B0)) return;
+	if (!q->ns && !(fl & CX_B0)) return 0;
 	q->fl = (u8)fl; q->en = en; q->mv = mv; q->am = am; q->px = px;
 	q->x0 = (s16)x0; q->w = (s16)w; q->g0 = (s16)g0; q->g1 = (s16)g1; q->res = (u8)res; q->pw = (u8)pw;
-	q->a = (s16)a; q->b = (s16)b; q->o1 = (s16)o1; q->o2 = (s16)o2; q->lim = (s16)lim;
+	q->a = (s16)a; q->b = (s16)b; q->o1 = (s16)o1; q->o2 = (s16)o2; q->lim = (s16)lim; q->y = (s16)y; q->n = 1;
 	q->len = (u16)((u8 *)z - (u8 *)q);
-	if (px) { cx_work(q); return; }
+	if (px) { cx_work(q); return 0; }
 	spr_cqn += q->len;
 	if (q->np) spr_cqp = 1;
+	return q->ns ? 0 : q;
 }
 
 /* the kept lines' collisions added to spr_clx and the CLXDAT cell (spr_cqn 0 after) */
 __attribute__((optimize("Os"))) void spr_late(void)
 {
 	const u8 *q = spr_cq, *e = q + spr_cqn;
+	if (clx_rd && co) { co->cx_pin(); return; }
 	spr_cqn = spr_cqp = 0;
 	for (; q < e; q += ((const struct cx *)(const void *)q)->len) cx_work((const struct cx *)(const void *)q);
 	CW(0x00E) = (u16)(spr_clx | 0x8000);

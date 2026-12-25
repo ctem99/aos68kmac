@@ -156,13 +156,14 @@ static u32 to_iwm_sv(u32 unused)
 	return 0;
 }
 
-/* the parameters at the chip: 16 on a SWIM; four on a SWIM2, after MODE0 $38 and each behind two VIA1 accesses (SetParams).
- * A SWIM2 is read eight times: SetParams takes every other reading for a value, MAME's chip gives one with each. */
+/* the parameters at the chip: 16 on a SWIM; four on a SWIM2, after MODE0 $38 and each behind two VIA1 accesses (SetParams), one
+ * a reading. A SWIM2 keeps the high nibbles of late and early only: their low nibbles are ignored, time 0 is hardwired by the
+ * mode, time 1 is not used (SWIM2 ERS, Apple, 7/31/96, register $3). */
 static void prm_wait(void) { if (fl_swim2) { (void)r8(VIA1_ORA); (void)r8(VIA1_ORA); } }
 static void prm_first(void) { w8(SW(W_MODE0), fl_swim2 ? 0x38 : 0x00); }    /* parameter index 0 (swim_set_parameters) */
 static void prm_get(u8 *p)
 {
-	u32 i, n = fl_swim2 ? 8 : 16;
+	u32 i, n = fl_swim2 ? 4 : 16;
 	prm_first();
 	for (i = 0; i < n; i++) { prm_wait(); p[i] = r8(SR_(R_PARAM)); }
 }
@@ -172,18 +173,17 @@ static void prm_set(const u8 *p)
 	prm_first();
 	for (i = 0; i < n; i++) { prm_wait(); w8(SW(W_PARAM), p[i]); }
 }
-/* puts the parameters found at entry back. On a SWIM2 a set that is known shows which readings are the values; where neither one
- * nor two readings a value give it back, the driver's set for the mode found at entry (setup $44: GCR) goes in. */
+/* puts the parameters found at entry back. On a SWIM2 that is the driver's set for the mode found at entry (setup $44: GCR), late
+ * and early as found when their high nibbles are those of one of its two sets. */
 static void prm_back(u8 setup0)
 {
-	u8 r[16], p[4];
-	u32 i, step;
-	int same = 0;
+	u8 p[4];
+	u32 i, k;
 	if (!fl_swim2) { prm_set(prm0); return; }
-	prm_set(pt_swim2[0]); prm_get(r);
-	for (step = 1; step <= 2 && !same; step++)
-		for (same = 1, i = 0; i < 4; i++) { if (r[i * step] != pt_swim2[0][i]) same = 0; p[i] = prm0[i * step]; }
-	prm_set(same ? p : pt_swim2[(setup0 & 0x44) == 0x44]);
+	for (i = 0; i < 4; i++) p[i] = pt_swim2[(setup0 & 0x44) == 0x44][i];
+	for (k = 0; k < 2; k++)
+		if (!((prm0[0] ^ pt_swim2[k][0]) & 0xF0) && !((prm0[2] ^ pt_swim2[k][2]) & 0xF0)) { p[0] = pt_swim2[k][0]; p[2] = pt_swim2[k][2]; }
+	prm_set(p);
 	w8(SW(W_MODE1), sw2_head);
 }
 /* SWIM2: 21 bytes written with no drive enabled take 336 us with a 16 MHz clock and 168 us with 32 MHz (CheckFor32Mhz, as
@@ -677,9 +677,12 @@ void set_floppy(void)
 		P(S_FL_ISMREGS, setup0, r8(SR_(R_MODE)), r8(SR_(R_HAND)));
 		chip_kind();
 		swim2 = fl_swim2;
-		P(swim2 ? S_FL_PRAM2 : S_FL_PRAM);
-		for (i = 0; i < (swim2 ? 8 : 16); i++) P(S_F_HEXB, prm0[i]);
-		P(S_NL);
+		if (swim2) P(S_FL_PRAM2, prm0[0], prm0[2], prm0[1], prm0[3]);
+		else {
+			P(S_FL_PRAM);
+			for (i = 0; i < 16; i++) P(S_F_HEXB, prm0[i]);
+			P(S_NL);
+		}
 		P(S_FL_BACK, T(swim2 ? S_FL_NOTTAKEN : S_FL_TAKEN));
 		P(S_FL_KIND, T(swim2 ? S_FL_K_SWIM2 : S_FL_K_SWIM));
 		if (swim2 && sw2_ticks) P(S_FL_CLOCK, sw2_setup & 0x08 ? 32 : 16, sw2_ticks * 1000 / (VIA_HZ / 1000), sw2_setup);

@@ -2,13 +2,19 @@
  *   fstool <image> [-o <options>] tree [<path>]          every object below <path>: type, CRC-32, size,
  *                                                         protection bits, date, path, comment
  *   fstool <image> [-o <options>] cat <path>             a file's content on stdout
- *   fstool <image> -o WRITE stress <dir> <seed> <ops> [<bytes>]   random operations in the new directory
- *                                                         <dir> (stress.h); exit 1 on a mismatch
+ *   fstool <image> -o WRITE stress <dir> <seed> <ops> [<bytes> [<every>]]   random operations in the new
+ *                                                         directory <dir> (stress.h); exit 1 on a mismatch. With
+ *                                                         <every> the manifest is written and the volume flushed
+ *                                                         after each <every> operations, and the sectors written
+ *                                                         to the image up to then are printed
  *   fstool <image> [-o <options>] check <dir>            the objects of <dir> against its file "manifest"
  *   fstool <image> -o WRITE script                       operations from stdin, one per line: mkdir, put
  *                                                         <path> <host file>, rename, delete, protect <path>
  *                                                         <hex>, comment <path> <text>, date <path> <secs>
- * <options>: the handler's mount options (macfs.h O_). Results are AmigaDOS error codes. */
+ * <options>: the handler's mount options (macfs.h O_). Results are AmigaDOS error codes.
+ * -c <n> beside -o: the power goes. The first <n> sectors (512 bytes) written reach the image, in the order of the
+ * writes, the last write perhaps in part; the next sector ends the tool at once, without an unmount, exit 3.
+ * The variable FSTRACE prints every operation and every write (sector, count, sectors written before it). */
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,16 +25,31 @@
 #include "macfs.h"
 
 static int fd, trace;
+static u32 cut = 0xFFFFFFFF, written;    /* sectors: that still reach the image, that have */
 #define TR(...) do { if (trace) fprintf(stderr, __VA_ARGS__); } while (0)
 
 static int host_rw(struct bdev *d, int write, u32 blk, u32 n, void *buf)
 {
-	ssize_t r = write ? pwrite(fd, buf, (size_t)n << 9, (off_t)blk << 9) : pread(fd, buf, (size_t)n << 9, (off_t)blk << 9);
+	ssize_t r;
+	if (write) {
+		TR("  sector %u count %u after %u\n", blk, n, written);
+		if (n > cut - written) {
+			u32 k = cut - written;
+			if (pwrite(fd, buf, (size_t)k << 9, (off_t)blk << 9) != (ssize_t)((size_t)k << 9)) exit(2);
+			printf("cut after %u sectors: %u of the %u at sector %u\n", cut, k, n, blk);
+			exit(3);
+		}
+		written += n;
+	}
+	r = write ? pwrite(fd, buf, (size_t)n << 9, (off_t)blk << 9) : pread(fd, buf, (size_t)n << 9, (off_t)blk << 9);
 	(void)d;
 	return r != (ssize_t)((size_t)n << 9);
 }
 
-u32 sys_time(void) { return (u32)(time(0) - 252460800); }
+/* stress: a clock of its own, from 1 Jan 2026 a second for each 64 sectors written, so that the same run writes the same
+ * sectors every time, and one with -c the first of them */
+static int ownclock;
+u32 sys_time(void) { return ownclock ? 1514764800 + written / 64 : (u32)(time(0) - 252460800); }
 void sys_log(const char *s) { fprintf(stderr, "[fs] %s\n", s); }
 void sys_lognum(const char *s, u32 v) { fprintf(stderr, "[fs] %s %u\n", s, v); }
 /* the back ends that the handler loads from L: are linked in here */
@@ -326,19 +347,23 @@ static int script(void)
 	return bad;
 }
 
+/* No drive here whose cache is to be written; the trace shows where the handler asks for it */
+static void host_sync(struct bdev *d) { (void)d; TR("S\n"); }
+
 int main(int argc, char **argv)
 {
 	const char *opts = "";
 	struct stat sb;
 	int i = 2, err, rc = 0;
-	if (argc < 3) { fprintf(stderr, "usage: fstool <image> [-o <options>] tree|cat|stress|check|script ...\n"); return 2; }
-	if (!strcmp(argv[i], "-o") && i + 1 < argc) { opts = argv[i + 1]; i += 2; }
+	if (argc < 3) { fprintf(stderr, "usage: fstool <image> [-o <options>] [-c <sectors>] tree|cat|stress|check|script ...\n"); return 2; }
+	for (; i + 1 < argc && (!strcmp(argv[i], "-o") || !strcmp(argv[i], "-c")); i += 2)
+		if (argv[i][1] == 'o') opts = argv[i + 1]; else cut = (u32)strtoul(argv[i + 1], 0, 10);
 	V.opts = parse_opts(opts, &V.part);
 	trace = getenv("FSTRACE") != 0;
 	if (trace) setvbuf(stdout, 0, _IONBF, 0);
 	fd = open(argv[1], (V.opts & O_WRITE) ? O_RDWR : O_RDONLY);
 	if (fd < 0 || fstat(fd, &sb)) { fprintf(stderr, "Not opened: %s\n", argv[1]); return 2; }
-	B.nblk = (u32)(sb.st_size >> 9); B.writable = (V.opts & O_WRITE) != 0; B.rw = host_rw;
+	B.nblk = (u32)(sb.st_size >> 9); B.writable = (V.opts & O_WRITE) != 0; B.rw = host_rw; B.sync = host_sync;
 	V.dev = &B;
 	if ((err = vol_mount(&V))) { fprintf(stderr, "Not mounted: %s (error %d)\n", argv[1], err); return 2; }
 	fprintf(stderr, "volume \"%s\" (%s%s)\n", V.name, V.ops->name, V.rw ? ", writable" : "");
@@ -354,14 +379,25 @@ int main(int argc, char **argv)
 		if ((err = vfs_lookup(&V, 0, argv[i + 1], &n))) { fprintf(stderr, "Not found: %s (error %d)\n", argv[i + 1], err); rc = 1; }
 		else { file_crc(n, &len, stdout); node_put(n); }
 	} else if (!strcmp(argv[i], "stress") && i + 3 < argc) {
-		u32 errs;
+		u32 errs, seed, ops, every, k;
 		strcpy(base, "");
+		ownclock = 1;
 		if ((err = x_mkdir(argv[i + 1]))) { printf("Not made: %s (error %d)\n", argv[i + 1], err); rc = 1; }
 		else {
 			strcpy(base, argv[i + 1]);
 			if (i + 4 < argc) st_budget = (u32)strtoul(argv[i + 4], 0, 10);
-			errs = st_run((u32)strtoul(argv[i + 2], 0, 10), (u32)strtoul(argv[i + 3], 0, 10));
-			printf("stress: %u operations, %u mismatches, %u files, %u directories, %u bytes, %u full\n", st_ops + 1, errs, st_count(0), st_count(1), st_bytes, st_full);
+			seed = (u32)strtoul(argv[i + 2], 0, 10); ops = (u32)strtoul(argv[i + 3], 0, 10);
+			every = i + 5 < argc ? (u32)strtoul(argv[i + 5], 0, 10) : 0;
+			if (!every || every > ops) every = ops;
+			for (errs = k = 0; k < ops && !errs; k += every, seed = st_rng) {
+				if (every > ops - k) every = ops - k;
+				errs = st_run(seed, every);
+				if (every == ops) break;
+				if ((err = vol_flush(&V))) { printf("Not flushed (error %d)\n", err); errs++; }
+				printf("flushed: %u operations, %u sectors\n", k + every, written);
+				TR("flushed %u\n", written);
+			}
+			printf("stress: %u operations, %u mismatches, %u files, %u directories, %u bytes, %u full\n", every == ops ? st_ops + 1 : k, errs, st_count(0), st_count(1), st_bytes, st_full);
 			rc = errs != 0;
 		}
 	} else if (!strcmp(argv[i], "check") && i + 1 < argc) rc = check(argv[i + 1]);
@@ -369,6 +405,7 @@ int main(int argc, char **argv)
 	else rc = 2;
 	vol_unmount(&V);
 	if (V.nodes) { fprintf(stderr, "nodes left after the unmount\n"); rc = 1; }
+	if (written) fprintf(stderr, "%u sectors written\n", written);
 	close(fd);
 	return rc;
 }

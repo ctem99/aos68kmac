@@ -237,7 +237,8 @@ Python versions run with the packed tool on 2026-12-24, each with one hard drive
   MB, Work on the rest (`--work 0`: none). Limits: boot/docs/install.md "Installer", Sizes. Without them the volume keeps its size and is the only
   partition; one that is no whole number of MB, or has no room for the port's files, gets a larger partition, with a note. The image's unused blocks are holes where the host's volume has them.
 - `--hfs-mb`: MB of the Mac volume on the hard drive (HFS, read and written by Mac OS and by the Amiga): 24 to 1000, default 24. A larger one has room for
-  whole systems in drawers that the Mac starts from (boot/docs/drives.md) and for disk images and files. The build holds the volume in memory.
+  whole systems in drawers that the Mac starts from (boot/docs/drives.md) and for disk images and files. It is written into the
+  image piece by piece: the build needs no more memory for a larger one, and what is empty are holes where the host's volume has them, else zeros.
 - `--p96`: Picasso96 2.0, its Aminet LhA archive or a drawer of its files. Without it the image has the chip set
   display only.
 - `--kickstarts`: further Kickstart files for Devs/Kickstarts, where WHDLoad looks for them and the Mac can start from them (boot/docs/bootmenu.md "Kickstart files"): ROM images, their .RTB files (Aminet
@@ -314,13 +315,26 @@ described in the header of each patch. Behaviour without them:
   double-buffered Picasso96 screens).
 - qemu-scsi-daynaport.patch, qemu-bluescsi-toolbox.patch: the BlueSCSI's DaynaPORT network device and its
   Toolbox commands.
+- qemu-via-timek-hold.patch: on a loaded host a start of the Mac ROM ends in a system error now and then (seen once
+  in 35 starts).
+- qemu-m68k-pack-unpk.patch: PACK and UNPK, which a 68040 has, run as OR, and the word after them as an
+  instruction. The start does not use them; a program that does goes wrong (a game that unpacks its score with
+  UNPK ends with an access fault). For such programs the image needs this patch too.
+- qemu-adb-end-of-read.patch: a key pressed while the processor is held up at the end of an ADB read can be lost.
+  The image does not need it.
 - qemu-coreaudio-volume.patch, qemu-esp-pdma-stall.patch: for tests (sound output silent unless
   QEMU_AUDIO_VOLUME is set; SCSI pseudo-DMA stalls with bus errors for its fault tests).
+- qemu-scsi-disk-guest-time.patch: for measurements (AOS_DISK_NS: a disk answers after a set time of the guest's clock;
+  without the variable nothing changes).
 
 On macOS (Xcode command line tools, glib, pixman, pkg-config and ninja from Homebrew, Python 3.11 or later),
 boot/qemupatches/build_qemu.sh fetches, checks, patches and builds it into a separate prefix:
 
     QEMU_PATCHES=qemu-m68k-movec-68040.patch sh boot/qemupatches/build_qemu.sh $HOME/qemu-aosmac
+
+or, with PACK and UNPK as well:
+
+    QEMU_PATCHES="qemu-m68k-movec-68040.patch qemu-m68k-pack-unpk.patch" sh boot/qemupatches/build_qemu.sh $HOME/qemu-aosmac
 
 On Linux, the steps of build_qemu.sh without the Cocoa display, in a separate drawer, after the packages
 (Ubuntu 24.04 names: the minimal set of qemu's docs/devel/build-environment.rst with libslirp-dev for --enable-slirp;

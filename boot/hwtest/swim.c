@@ -26,9 +26,9 @@ enum { A_SEEKPOS = 0x000, A_STEP = 0x001, A_MOTORON = 0x002, A_SEEKNEG = 0x004, 
 enum { L_STEPPING = 0x001, L_MOTORON = 0x002, L_TACHO = 0x103, L_DRIVE = 0x007, L_DISKIN = 0x100, L_TRACK0 = 0x102,
        L_WPROT = 0x101, L_HD = 0x107, L_RD0 = 0x004 };
 static const u8 pt_dd16[16] = { 0x36, 0x20, 0x60, 0x60, 0x34, 0x34, 0x3A, 0x3A, 0x62, 0x62, 0x36, 0x36, 0x97, 0x3A, 0x57, 0x7A };
-/* SWIM2: late/normal, time 0, early/normal, time 1, the last four of the SWIM's table for MFM at 15.6672 MHz, in the
- * order the Mac's own driver writes them (Sony driver, SonyMFM.a SetParams, mParams [C] to [F]) */
-static const u8 pt_swim2[4] = { 0x97, 0x1B, 0x57, 0x3B };
+/* SWIM2, MFM and GCR: late/normal, time 0, early/normal, time 1, the last four of the SWIM's table for MFM at 15.6672 MHz, in
+ * the order the Mac's own driver writes them (Sony driver, SonyMFM.a SetParams, mParams and gParams [C] to [F]) */
+static const u8 pt_swim2[2][4] = { { 0x97, 0x1B, 0x57, 0x3B }, { 0x88, 0x3C, 0x88, 0x3C } };
 
 static int ism_test(void)
 {
@@ -91,6 +91,54 @@ static u32 swim2_clock(void)
 
 static int swim2, ism0;
 static u8 via_a, setup0;
+
+/* the parameters: 16 on a SWIM; four on a SWIM2, after MODE0 $38 (which clears action too) and each behind two VIA1 accesses
+ * (SetParams), one a reading. A SWIM2 keeps the high nibbles of late and early only: their low nibbles are ignored, time 0 is
+ * hardwired by the mode, time 1 is not used (SWIM2 ERS, Apple, 7/31/96, register $3). */
+static void prm_wait(void) { if (swim2) { (void)R8(VIA1_ORA); (void)R8(VIA1_ORA); } }
+static void prm_get(u8 *p)
+{
+	u32 i, n = swim2 ? 4 : 16;
+	R8(SW(W_MODE0)) = swim2 ? 0x38 : 0x00;
+	for (i = 0; i < n; i++) { prm_wait(); p[i] = R8(SRD(R_PARAM)); }
+}
+static void prm_set(const u8 *p)
+{
+	u32 i, n = swim2 ? 4 : 16;
+	R8(SW(W_MODE0)) = swim2 ? 0x38 : 0x00;
+	for (i = 0; i < n; i++) { prm_wait(); R8(SW(W_PARAM)) = p[i]; }
+}
+/* a SWIM2's late and early are those of a driver's set, by the bits the chip keeps */
+static int prm_is(const u8 *p, const u8 *set) { return !((p[0] ^ set[0]) & 0xF0) && !((p[2] ^ set[2]) & 0xF0); }
+/* Writes and reads the parameters and puts back those found: the number that did not come back. On a SWIM2 the driver's two sets
+ * are written one after the other and the high nibbles of late and early judged, as SetParams does, so the number is of 2; the
+ * driver's set for the mode at entry (setup $44: GCR) goes back, late and early as found when they are those of one of the sets. */
+static u32 prm_test(void)
+{
+	u8 p0[16], w[16], r[16], head, d[4] = { 0, 0, 0, 0 };
+	u32 i, k, bad = 0;
+	if (!swim2) {
+		prm_get(p0);
+		for (i = 0; i < 16; i++) w[i] = (u8)(i * 17 + 3);
+		prm_set(w);
+		prm_get(r);
+		for (i = 0; i < 16; i++) if (r[i] != w[i]) bad++;
+		prm_set(p0);
+		return bad;
+	}
+	head = R8(SRD(R_MODE)) & 0x20;                  /* the head select bit, which $38 clears */
+	prm_get(p0);
+	for (k = 0; k < 2; k++) {
+		prm_set(pt_swim2[k]);
+		prm_get(r);
+		for (i = 0; i < 4; i += 2) d[i] |= (r[i] ^ pt_swim2[k][i]) & 0xF0;
+	}
+	for (i = 0; i < 4; i++) w[i] = pt_swim2[(setup0 & 0x44) == 0x44][i];
+	for (k = 0; k < 2; k++) if (prm_is(p0, pt_swim2[k])) { w[0] = pt_swim2[k][0]; w[2] = pt_swim2[k][2]; }
+	prm_set(w);
+	R8(SW(W_MODE1)) = head;
+	return (d[0] != 0) + (d[2] != 0);
+}
 static int enter(void)
 {
 	via_a = R8(VIA1_ORA);
@@ -199,16 +247,9 @@ void t_swim(int write)
 		sfmt(m, sizeof m, mhz ? T_V_SWIM2CLK : T_V_SWIM2NOCLK, mhz);
 		o_item(mhz ? ST_PASS : ST_FAIL, T_I_SWIM, m, T_E_SWIM);
 	} else o_item(ST_PASS, T_I_SWIM, T_V_SWIM1, T_E_SWIM);
-	{       /* parameter RAM: 4 values on a SWIM2, 16 on a SWIM, written and read back once, then restored */
-		u8 p0[16];
-		u32 bad = 0, np = swim2 ? 4 : 16;
-		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < np; i++) p0[i] = R8(SRD(R_PARAM));
-		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < np; i++) R8(SW(W_PARAM)) = (u8)(i * 17 + 3);
-		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < np; i++) if (R8(SRD(R_PARAM)) != (u8)(i * 17 + 3)) bad++;
-		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < np; i++) R8(SW(W_PARAM)) = p0[i];
-		sfmt(m, sizeof m, T_V_BADOF, bad, np);
-		o_item(bad ? ST_FAIL : ST_PASS, T_I_SWIMPRAM, bad ? m : T_V_ASWRITTEN, T_E_ASWRITTEN);
-	}
+	c = prm_test();
+	sfmt(m, sizeof m, T_V_BADOF, c, swim2 ? 2 : 16);
+	o_item(c ? ST_FAIL : ST_PASS, T_I_SWIMPRAM, c ? m : T_V_ASWRITTEN, T_E_ASWRITTEN);
 	drive(1);
 	if (!line(L_DRIVE)) { o_item(ST_FAIL, T_I_FDDRIVE, T_V_ABSENT, T_E_PRESENT); leave(); return; }
 	o_item(ST_PASS, T_I_FDDRIVE, T_V_PRESENT, T_E_PRESENT);
@@ -244,10 +285,7 @@ void t_swim(int write)
 	step_to(&cur, 0);
 	o_item(line(L_TRACK0) ? ST_PASS : ST_FAIL, T_I_FDSEEK, line(L_TRACK0) ? T_V_TRACK0 : T_V_NOTRACK0, T_E_FDSEEK);
 	R8(SW(W_SETUP)) = mhz == 16 ? 0x20 : 0x28;      /* bit 3 halves the clock: the SWIM's always, a SWIM2's of 32 MHz */
-	if (swim2) {    /* MODE0 $38 clears action and starts at the first value; two VIA1 accesses before each (SetParams) */
-		R8(SW(W_MODE0)) = 0x38;
-		for (i = 0; i < 4; i++) { (void)R8(VIA1_ORA); (void)R8(VIA1_ORA); R8(SW(W_PARAM)) = pt_swim2[i]; }
-	} else { R8(SW(W_MODE0)) = 0x00; for (i = 0; i < 16; i++) R8(SW(W_PARAM)) = pt_dd16[i]; }
+	prm_set(swim2 ? pt_swim2[0] : pt_dd16);
 	{
 		u32 n = ism_read(sizeof trk, 450), marks = 0, a1 = 0;
 		for (i = 0; i < n; i++) if (mk[i] & 1) { marks++; if (trk[i] == 0xA1) a1++; }

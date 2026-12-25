@@ -612,7 +612,7 @@ hfslib_find_catalog_record_with_key(
 #endif
 
 		if (hfslib_readd_with_extents(in_vol, buffer, 
-			&bytesread,in_vol->chr.node_size, curnode * in_vol->chr.node_size, 
+			&bytesread,in_vol->chr.node_size, (uint64_t)curnode * in_vol->chr.node_size, 
 			extents, numextents, cbargs) != 0)
 			HFS_LIBERR("could not read catalog node #%i", curnode);
 
@@ -641,7 +641,13 @@ hfslib_find_catalog_record_with_key(
 
 			if (keycompare < 0) {
 				/* Check if key is less than *every* record, which should never
-				 * happen if the volume is consistent and the key legit. */
+				 * happen if the volume is consistent and the key legit. In a
+				 * leaf it does while the index still has the key of a removed
+				 * first record (hfspw.c, cnode.lost): there is no such key. */
+				if (recnum == 0 && nd.kind == HFS_LEAFNODE) {
+					result = -1;
+					break;
+				}
 				if (recnum == 0)
 					HFS_LIBERR("all records greater than key");
 
@@ -739,7 +745,7 @@ hfslib_find_extent_record_with_key(hfs_volume* in_vol,
 		recnum = 0;
 
 		if (hfslib_readd_with_extents(in_vol, buffer, &bytesread, 
-			in_vol->ehr.node_size, curnode * in_vol->ehr.node_size, extents, 
+			in_vol->ehr.node_size, (uint64_t)curnode * in_vol->ehr.node_size, extents, 
 			numextents, cbargs) != 0)
 			HFS_LIBERR("could not read extents overflow node #%i", curnode);
 
@@ -1063,7 +1069,7 @@ hfslib_find_attribute_record_with_key(hfs_volume* in_vol,
 
 	for (level = 0; level < in_vol->ahr.tree_depth && curnode != 0; level++) {
 		if (hfslib_readd_with_extents(in_vol, node,
-			&bytesread,in_vol->ahr.node_size, curnode * in_vol->ahr.node_size,
+			&bytesread,in_vol->ahr.node_size, (uint64_t)curnode * in_vol->ahr.node_size,
 			extents, numextents, cbargs) != 0)
 			HFS_LIBERR("could not read attribute node #%" PRIu32, curnode);
 
@@ -1230,7 +1236,7 @@ hfslib_find_attribute_records_for_cnid(hfs_volume* in_vol, hfs_cnid_t cnid,
 		nodes_visited++) {
 
 		if (hfslib_readd_with_extents(in_vol, node, &bytesread,
-			in_vol->ahr.node_size, curnode * in_vol->ahr.node_size, extents,
+			in_vol->ahr.node_size, (uint64_t)curnode * in_vol->ahr.node_size, extents,
 			numextents, cbargs) != 0)
 			HFS_LIBERR("could not read attribute node #%" PRIu32, curnode);
 
@@ -1425,7 +1431,7 @@ hfslib_get_directory_contents(
 		recnum = 0;
 
 		if (hfslib_readd_with_extents(in_vol, buffer, &bytesread, 
-			in_vol->chr.node_size, curnode * in_vol->chr.node_size, extents, 
+			in_vol->chr.node_size, (uint64_t)curnode * in_vol->chr.node_size, extents, 
 			numextents, cbargs) != 0)
 			HFS_LIBERR("could not read catalog node #%i", curnode);
 

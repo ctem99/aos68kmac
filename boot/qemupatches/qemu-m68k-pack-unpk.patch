@@ -3,7 +3,7 @@ opcodes ($8140-$818F with the register bits) went to OR Dn,<ea>, so "UNPK -(A0),
 adjustment word ran as an instruction. Slam Tilt's score (the table's code at $93A378) unpacks its BCD digits with it: its level
 3 handler went on in the middle of an instruction, and WHDLoad ended the game with an access fault (PC $93A398). A 68040
 has both. Meaning: BasiliskII uae_cpu/gencpu.c i_PACK, i_UNPK. Apply in the qemu source tree with patch -p1 (alone or after the
-others of tests/build_qemu.sh).
+others of build_qemu.sh).
 
 --- a/target/m68k/translate.c
 +++ b/target/m68k/translate.c

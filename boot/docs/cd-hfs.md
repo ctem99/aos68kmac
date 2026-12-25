@@ -22,6 +22,8 @@ discs.
   L:MacFileSystem.iso, and DEVS:DOSDrivers/CD0 (macscsi.device unit 7,
   Control = "LOWER", Activate = 1), mounted at every boot by the stock Startup-Sequence: ISO 9660 discs
   with Rock Ridge or Joliet names, HFS and HFS+ discs.
+- `--write-hfsplus`: also L:MacFileSystem.hfspluswrite, the back end that writes on HFS+ volumes ("Writing HFS+" below);
+  the extra HFSPlusWrite of install.md is the same file.
 - `--amicdrom`: CD0 and MAC0-MAC3 with AmiCDROM 1.15 (Aminet disk/cdrom; ISO 9660, Rock Ridge, HFS) as
   L:cdrom-handler instead, for comparison.
 - BlueSCSI v2: an image named "CD3 <name>.iso" (or .bin/.cue) on the SD card is a CD-ROM drive at ID 3;
@@ -103,7 +105,7 @@ the first Apple_HFS entry finds each volume; it takes writes inside that volume 
 mounts units 8..11 as MAC0:..MAC3: with the filesystem handler (Control = "HFSFIRST"); units without a
 volume stay empty. HFS volumes are read, and written when the mount entry has the WRITE option
 (`cdfs/install.py <hdf> --write`; the installer of the install CD sets it on the Workbench partitions that it installs together with
-a Mac volume, install.md "Installer"); HFS+ volumes are read. A drive with blocks larger than 512 bytes gets no Mac partition unit. HFS and HFS+ CD-ROMs mount on CD0:.
+a Mac volume, install.md "Installer"); HFS+ volumes are read, and written with the extra HFSPlusWrite ("Writing HFS+" below). A drive with blocks larger than 512 bytes gets no Mac partition unit. HFS and HFS+ CD-ROMs mount on CD0:.
 
 ## BlueSCSI shared folder
 
@@ -164,7 +166,7 @@ device with CMD_READ and TD_GETGEOMETRY: diskimage.device's ICD0:). It is built 
 | Volume | Code | Access |
 |---|---|---|
 | HFS | libhfs of hfsutils 3.2.6 (Robert Leslie), macfs/libhfs/, with the fixes below | read, write (option) |
-| HFS+, HFSX, HFS wrapper | the NetBSD HFS+ library (sys/fs/hfs/libhfs.c, Yevgeny Binder, Dieter Baron) as hfsfuse carries it, macfs/hfsplus/ | read |
+| HFS+, HFSX, HFS wrapper | the NetBSD HFS+ library (sys/fs/hfs/libhfs.c, Yevgeny Binder, Dieter Baron) as hfsfuse carries it, macfs/hfsplus/; writing: macfs/hfspw.c | read, write (extra) |
 | ISO 9660 | macfs/be_iso.c after FreeBSD stand/libsa/cd9660.c: Rock Ridge (NM with continuation areas, PX, TF, CL, RE, SL), the Amiga entry AS, Joliet | read |
 
 macfs/vfs.c is the volume layer over the three (volume search, AmigaDOS paths, known objects, metadata
@@ -196,7 +198,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 
   | Option | Effect |
   |---|---|
-  | WRITE | HFS volumes take writes (a write-protected medium stays read only) |
+  | WRITE | HFS volumes take writes (a write-protected medium stays read only); HFS+ volumes take them by the back end that is installed, with or without this option |
   | HFSFIRST | HFS and HFS+ are looked for before ISO 9660 (the Mac side of a hybrid disc) |
   | LOWER | plain ISO 9660 names without a lower-case letter are shown in lower case |
   | QUIET | a disk without a volume for the handler, or one that cannot be read, counts as no disk and gets no icon: for a drive that another filesystem has too (floppy.md "The Mac's floppy drive") |
@@ -213,7 +215,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   name become "_"; such an object is found by its shown name. Names on an HFS volume: up to 31 characters,
   every one with a Mac Roman code (else "invalid component name").
 - Mac attributes: the resource fork of a file "name" is the file "name.rsrc", not listed, found when no
-  object of that name exists; on a writable HFS volume it is written the same way, and deleting it empties
+  object of that name exists; on a writable HFS or HFS+ volume it is written the same way, and deleting it empties
   it. Type and creator are the comment "TTTT/CCCC" of a file without a comment of its own (none for
   "????/????"); a comment of that form set on a file (Filenote) sets type and creator, so Copy ... CLONE
   carries them between two such volumes. A resource fork is copied by its own name.
@@ -224,7 +226,17 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   whose two names differ; the file is not listed and goes with the last record. Dates are the volume's own
   modification dates (1 s), as WinUAE takes them from the host. A written file loses its archive bit. A
   metadata file on a read-only volume (a WinUAE directory on a CD or an HFS+ volume) is read as well;
-  an Amiga CD's Rock Ridge AS entries give protection bits and comments.
+  an Amiga CD's Rock Ridge AS entries give protection bits and comments. A new record starts with the bits the
+  object shows, so a comment on a file locked on the Mac leaves it locked.
+- Renaming an object that has such a record: a second record, under the new name, is written first, then the
+  object is renamed, then the old record is cleared, each step on the medium before the next. Power that goes in
+  between leaves the object with its bits and comment under either name; the record left over names nothing. On a full volume
+  without room for the second record, and in a change of case alone, the one record is changed instead.
+- Dates: HFS keeps local time, HFS+ keeps GMT except in the volume's creation date. For HFS+ the time zone of the Locale
+  preferences is added when a date is read and subtracted when one is written. No preferences, and the preferences of the USA
+  with 300 minutes to the east (locale.library's own default, with which it answers when there are none), count as "no
+  zone set": GMT is shown as it is, and the zone is asked for again at the next mount and a second after the last
+  access to a volume, and then holds for the mounted volumes too.
 - Packets: locks, Examine, ExNext and ExAll (from a snapshot of the directory, so deleting while listing
   loses no entry), files (read, write, seek, SetFileSize, the lock and handle conversions, ChangeMode),
   delete, rename (across directories, case changes), CreateDir, SetProtect, SetComment, SetDate, Info,
@@ -267,14 +279,53 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 - The clean mark (macfs/be_hfs.c commit): before the first change after a flush the mark is taken off the
   medium; a flush writes the files, the B*-trees, the bitmap and the volume information without it, and then
   the volume information block alone with it. So the mark is the last write of a flush, and a volume whose
-  power goes in between is left marked in use. The order is that of the writes sent to the drive: a write cache in
-  the drive itself is not flushed by the handler.
+  power goes in between is left marked in use. A write cache in
+  the drive is emptied before the mark is written and after it, on HFS and HFS+, by the SCSI command SYNCHRONIZE CACHE (10)
+  through HD_SCSICMD. macscsi.device takes no raw command on a unit that shows one volume (from 8), so the
+  handler sends it to the unit of the disk itself (0 to 6), found by the same block 2 of the volume. A
+  device or a drive that does not know the command is left at that.
 - A volume found marked in use (console line "hfs: volume was not unmounted, it stays marked in use") stays
   writable with the WRITE option and keeps that mark through every flush and unmount: nothing here has checked
   it, so a Mac still sees that it needs a check. A volume a Mac or a check program has marked clean again is
   treated as clean at its next mount.
 - After a failed write (console line "hfs: write error, volume read only and left marked in use") the volume
-  takes no more changes until it is mounted again, and is not marked clean.
+  takes no more changes until it is mounted again, and is not marked clean. While changes are lost in this way every Flush
+  answers with the write error, on HFS and HFS+.
+- Power that goes while an HFS volume is written: libhfs writes the nodes of a B*-tree in the order of their
+  blocks, so a cut between the nodes of one change can leave a tree that fsck_hfs does not mend (figures at "Cut
+  test"). A volume that matters is flushed before the power goes off; WRITE stays an option.
+- Power that goes while an HFS+ volume is written (macfs/hfspw.c, comments at its head and at order, cat_move and
+  node_out): a changed node of the catalog goes to the medium in more than one sector, and with only some of them there
+  fsck_hfs gives up. So a leaf is copied into a free node first, its first sector is cleared, the others follow, and
+  the first one comes last; in between the check builds the tree anew from its leaves and the copy. That needs as many
+  free blocks as the catalog file has; on a fuller volume, and in the trees of extents and attributes, a node is written at once.
+  After a cut `fsck_hfs -fy` can be needed twice: a folder on its way to another folder can end in lost+found, under
+  its number, with all it holds. Two records of one file, which the check does not mend, can only come from a cut in the
+  rename of a hard link, or of a file with extended attributes or more than eight extents in a fork; nothing is lost then either.
+- Writing HFS+: the back end L:MacFileSystem.hfspluswrite (80,844 bytes, 76,708 in memory) reads and writes; it comes with the
+  extra HFSPlusWrite (install.md "Extras") or `cdfs/install.py <hdf> --write-hfsplus`, and is used for every HFS+ and HFSX volume, in an
+  HFS wrapper too, from the next start on. For the user:
+
+  > Writing on HFS+ volumes is an extra, not chosen at the start. A volume with changes from AmigaOS is one that an older
+  > system has written: the Mac starts its journal anew. A backup of the volume belongs before the first use. A volume that
+  > was not unmounted cleanly, or whose journal still holds changes, is read only until Disk First Aid or Disk Utility has
+  > checked it. Without L:MacFileSystem.hfspluswrite HFS+ volumes are read only: deleting that file, and a restart, takes writing back.
+
+  - The file and L:MacFileSystem belong to one build. One of another build is not used (console line), and the volumes are
+    read only with L:MacFileSystem.hfsplus; installing MacDisks anew does not renew it, HFSPlusWrite is then chosen again.
+  - Written are files with their resource forks, type and creator, folders, names, dates, and the metadata files with
+    protection bits and comments, as on HFS. File data goes to the medium at once, the catalog and the counts within a second of a
+    write and at Flush, Inhibit and ShutDown, the header with the mark "cleanly unmounted" last (hfspw.c, comment at its head).
+  - A volume stays read only, with the console line "[fs] Not writable: <volume> (<reason>)", when it is locked, was not unmounted
+    cleanly, has an unknown version, has used up its file numbers, has a journal with pending changes or one not set up yet, has a damaged header or
+    a second header that differs from the first, or has a catalog of an unknown format. Release builds have no console lines.
+  - A volume with an empty journal is written without the journal.
+  - Refused: deleting a hard link (delete protected), writing to a file compressed by the Mac file system (write
+    protected), files over 2 GB.
+  - Run in qemu (2026-12-25): the extra put on a system by InstallExtras, then `fstest STRESS MAC1:T 7 3000` on a bare HFS+ disk of 40 MB: 194
+    files, 30 folders and 6,023,521 bytes, as in fstool's round of the same seed on the host, with the same manifest; fsck_hfs -fn returns 0; after a
+    restart, and after another with the file deleted, TREE lists the same, the volume then read only. A disk not unmounted cleanly and one
+    with a journal that is not empty were read, refused CreateDir and were not changed by a byte.
 - libhfs fixes (found by the random operation test and macOS fsck_hfs): a record that became the first of
   a B*-tree while splitting the first node got its new node's index record in front of record 0 (keys out
   of order, the new node's records unreachable: btree.c insertx); freed nodes and the nodes of a grown tree
@@ -283,8 +334,9 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   rejects an extent that ends at the volume's last block (dfalib/SVerify2.c ChkExtRec, "Invalid extent
   entry"); a rename reserves its catalog node first and puts the old record back when the new one is not
   inserted.
-- Not covered: writing HFS+; files compressed by the Mac file system (decmpfs: an empty data fork); a
-  journal with pending changes is not replayed (console line); ISO 9660 files of several extents (the
+- Not covered: files compressed by the Mac file system (decmpfs: an empty data fork); a
+  journal with pending changes is not replayed, and one the Mac has not set up yet is left alone (a console line for each; the
+  volume is read only); ISO 9660 files of several extents (the
   first extent), High Sierra, UDF, sessions after the first; raw 2352-byte CD images.
 - Tests: macfs/host/fstool (`make macfs-host`: out/macfs/host-<arch>/fstool, one per host architecture) runs the volume layer and the back ends
   on a disk image of the host: `fstool <image> [-o <options>] tree|cat|check|script|stress`. bench/fstest
@@ -303,6 +355,33 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   10 MB, 2 more of 3000 after the last change, and 5 of 4000 operations on 4 MB (500 to 660 writes into a
   full volume each), every one clean and with the same file and byte counts as the host's round of the
   same seed.
+- Cut test: `fstool <image> -o WRITE -c <n> stress <dir> <seed> <operations> <bytes> <every>` lets the first n sectors
+  reach the image, drops every later write and ends with 3; a flush and a manifest follow each <every> operations.
+  FSTRACE=1 in the environment lists every write with the number of sectors before it, for the choice of n. Then
+  fsck_hfs -fy, fsck_hfs -fn, and every file of the last flush that no later operation touched is compared. Rounds of
+  600 operations, a flush after each 30:
+
+  | Volume | Cuts | -fn returns 0 | Files of the last flush whole |
+  |---|---|---|---|
+  | HFS+, 40 MB, 2 rounds | 1400 | 1400 | 1400 |
+  | HFS+ with a journal, 40 MB, 2 rounds | 400 | 400 | 400 |
+  | HFS+, 4 MB, run full | 600 | 600 | 600 |
+  | HFSX, 40 MB | 400 | 400 | 400 |
+  | HFS, 40 MB, 3 rounds | 600 | 345 (57 %) | 378 |
+  | HFS, 40 MB, a flush after each 5 operations | 200 | 150 (75 %) | 160 |
+
+  The cuts on HFS+ lie spread over all sectors, inside catalog nodes, and between two writes. 500
+  of them were checked by fsck_hfs 753.41.1, the others by the Linux build of 540.1, which aborts on one of them ("malloc():
+  unaligned tcache chunk detected"); 753.41.1 mends that one. 12 of the 2800 needed `-fy` twice, and in 12 a file renamed
+  within its directory had lost its protection bits and comment, because the metadata record was written after the rename.
+  With the record for the new name written first, those 12 cuts and 200 more of one round (all mended by `-fy`) lose nothing.
+  Every cut in 30 renames of objects with bits and comments, a flush after each, on 4 MB: on HFS+ 379 of 3403 cuts lost bits or
+  a comment before and 0 of 2308 now; on HFS 217 of the 395 that the check mended and 0 of 265 now. On HFS the object
+  being renamed is still missing in 6 of those 265 (75 of 395 before), and 94 of all 359 are not mended (102 of 497). 600 more cuts, in the deletion of 600 files and in writing 200 files anew, were all mended.
+  The order costs writes (40 MB, commands / sectors, before and after): copying 600 files 2263 / 10619 and 3192 / 10798,
+  writing 200 files anew (write, delete, rename) 3088 / 17490 and 7962 / 30047, 200 renames 1131 / 9034 and
+  4478 / 16396, deleting all 151 / 1129 and 707 / 2576. The time this takes on a disk is not measured.
+  Before the order of the writes was changed 34 of 100 cuts inside a node could not be mended.
 - Read test: images made by hdiutil (ISO 9660 with Joliet; HFS+ with a partition map, bare and journaled,
   HFSX; an HFS+ and ISO 9660 hybrid) and by xorriso (ISO 9660 level 1, Rock Ridge, Rock Ridge with
   Joliet, Joliet, a symbolic link) from one tree, every name, size and CRC-32 equal to the tree's, the

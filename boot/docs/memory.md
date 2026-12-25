@@ -254,9 +254,13 @@ ADF file went into the menu module; 4,560 and 66,448 with the save states' load,
 manual-mode queues, 2,048 bytes, went to the renderer's tables in exec memory: 2,048 bytes less free fast RAM in every
 image; 4,256 and 64,576 on 2026-12-24, after memmap.h's mm_build, which vecs.c and chip.c each held, was made one: mm_full;
 12,016 and 70,928 from 5,344 and 65,616 on 2026-12-25, after the save states became a module of the boot disk, which takes
-7,884 bytes of fast RAM, RELEASE=1 6,004, from WHDLoad's first start on: cartridge.md "Save states";
+7,884 bytes of fast RAM, RELEASE=1 6,004, from WHDLoad's first start on (8,428 and 6,404 since WHDLoad's place is in their key):
+cartridge.md "Save states";
 11,696 and 70,624 with the calls of the chips' module, which takes 20,432 bytes of fast RAM, RELEASE=1 20,380, 15,944 of them
-tables, from every cold start on: cartridge.md "The chips' module"; 12,480 and 71,296 with what was merged that day).
+tables, from every cold start on: cartridge.md "The chips' module"; 12,480 and 71,296 with what was merged that day;
+10,048 and 68,928 with the display window at its place and what was merged before it; the window took 352 bytes, RELEASE=1 256, and
+832 of the chips' module; a CLXDAT that is read by the line took 224 bytes more, RELEASE=1 288, and 3,636 of the module: cartridge.md
+"The chips' module", the collisions).
 The per-line tables of a program that has the machine (cartridge.md "The beam") took 480 bytes of it, RELEASE=1 480, and no idle page.
 The room is the idle pages' at run time: they are fast RAM until code takes them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.
@@ -327,6 +331,7 @@ the server and ends, its 8,192-byte stack with it.
 |---|---|---|
 | code, data and bss, one hunk (macfs.ld), once | 61,268 | hunks (out/macfs/macfs.elf .text 61,260; cd-hfs.md "Code size") |
 | the HFS+ back end, L:MacFileSystem.hfsplus, once while an HFS+ volume is mounted | 29,760 | hunks (out/macfs/hfsplus.elf .text 29,752; cd-hfs.md "Back ends loaded when used") |
+| in its place with the extra HFSPlusWrite: the back end that also writes, L:MacFileSystem.hfspluswrite | 76,436, and the nodes of the volume's trees that it holds: those changed, and up to 64 others (16 where they come to more than 256 KB) | hunks (out/macfs/hfspluswrite.elf .text 76,428; macfs/hfspw.c cache_trim) |
 | the ISO 9660 back end, L:MacFileSystem.iso, once while an ISO 9660 volume is mounted | 7,456 | hunks (out/macfs/iso.elf .text 7,448) |
 | the server's own stack, once | 65,536 (AllocVec) | macfs/handler.c handler_entry |
 | the server process's stack from its mount entry, once | 8,192 | cdfs/install.py macfs() StackSize |
@@ -404,7 +409,8 @@ The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take 
 bytes and 135 a line, 43,208 for the 312 lines of the start, 72,100 for 526 lines, 139,328 for 1,024 (cart/vecs.c ln_set, ln_fit).
 Nothing is set aside for a program that has the machine for itself: its larger tables come from exec's lists when its beam
 has the lines, beside the start's 43,208 bytes, and go back when it ends. Set aside at every start they would be 28,892 bytes for 526 lines, 96,120 for 1,024.
-The lines kept for CLXDAT (cartridge.md "Collisions on demand") take 24,576 bytes behind the copper's moves and 1,312 in struct rtab.
+The lines kept for CLXDAT (cartridge.md "Collisions on demand") take 24,576 bytes behind the copper's moves and 1,312 in struct rtab. The
+chips' module has 2,048 bytes for the collisions of each line (chips/chips.c cx_hit).
 DMA above 4 MB (test dmahigh, every run of the suite: -append chipram=8 on the -kernel bench): bench/dmahigh takes 64
 KB chip blocks until one starts at $400000 or above ($402608, after 64 blocks), blits there (a plain copy, a D-only
 fill, an A-shifted A-B-C blit) and reads every D word back as its model, the pointer cells at their end addresses
