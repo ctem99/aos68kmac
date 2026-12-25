@@ -516,7 +516,7 @@ void paula_render(s16 *l, s16 *r, int n)
 	PA;
 	int k = (int)(a->now - a->rd), x = a->top - k, m = n, on;
 	s16 *sd[2] = { l, r };
-	u32 rd = a->rd;
+	u32 rd = a->rd, *g = (u32 *)ring;
 	if (!a->roll) {                                          /* begins where it was filled as far as it is while it runs: */
 		if (x > n || !ring) x = n;                       /* the servo has nothing to make up, the pitch is right at once */
 		a->roll = x < n;
@@ -525,9 +525,8 @@ void paula_render(s16 *l, s16 *r, int n)
 	on = a->roll;
 	if (k < n) { a->roll = 0; paula_under_c++; } else k = n;
 	for (n -= k; k > 0; k--) {
-		s16 *o = ring[rd++ & (RN - 1)];
-		*l++ = o[0]; *r++ = o[1];
-		*(u32 *)o = 0;
+		u32 *o = &g[rd++ & (RN - 1)], w = *o;
+		*o = 0; *l++ = (s16)(w >> 16); *r++ = (s16)w;
 	}
 	for (; n > 0; n--) *l++ = *r++ = 0;
 	a->rd = rd;

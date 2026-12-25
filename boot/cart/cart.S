@@ -146,7 +146,9 @@ rt_init:
 	cmp.l	#acc_fault, \pc
 	beq.s	7f
 	cmp.l	#trace_hook, \pc
-	bne.s	8f
+	beq.s	7f
+	tst.b	blt + 29			/* a long blit's gap (vecs.c blit_gaps): the program is in its write still */
+	bpl.s	8f
 7:	moveq	#7, \ipl
 8:
 .endm
@@ -669,6 +671,7 @@ acc_fault:
 	/* a program uses Akiko */
 .Lacc_ak:
 	move.l	16(%sp), %a0			/* Akiko's page (cd32/akiko.c)? */
+	move.l	%a0, trap_fr
 	move.l	0x14(%a0), %d0			/* the fault address */
 	sub.l	#0x00B80000, %d0
 	cmp.l	#0x1000, %d0
@@ -866,7 +869,7 @@ aline_hook:
 	cmp.l	(%a1, %d1.l*8), %d0
 	beq.s	.Lal_hit
 	tst.l	(%a1, %d1.l*8)
-	beq.w	.Lal_pass
+	beq.w	.Lal_blt
 	addq.l	#1, %d1
 	bra.s	.Lal_find
 .Lal_hi:
@@ -1011,9 +1014,23 @@ aline_hook:
 1:	move.l	%d3, -(%sp)
 	move.l	%d2, -(%sp)
 	move.l	%a1, -(%sp)
+	move.l	%a0, trap_fr
 	jsr	aline_wb			/* (address, value, size, sr) */
 	lea	16(%sp), %sp
-	bra.s	.Lal_done
+	tst.b	irq_new
+	bpl.s	.Lal_done
+	addq.l	#1, aline_n
+	bra.s	.Lal_disp
+.Lal_blt:					/* a program back at the rows of its blit (chip.c blit_park)? */
+	sub.l	#blt_al, %d0
+	lsr.l	#1, %d0
+	cmp.l	#8, %d0				/* chip.c PARK_N */
+	bhs.w	.Lal_pass
+	move.l	%d0, -(%sp)
+	move.l	%a0, -(%sp)
+	jsr	blit_back			/* (frame, slot) */
+	addq.l	#8, %sp
+	bra.s	.Lal_disp
 .Lal_clk:					/* clk_eclock's and clk_systime's A-line word: the CIAs up to now */
 	jsr	cia_now
 	move.l	64(%sp), %a0
@@ -1027,7 +1044,7 @@ aline_hook:
 	jsr	vecs_enable
 	addq.l	#4, %sp
 	tst.l	%d0
-	bmi.s	.Lal_ret
+	bmi.w	.Lal_ret
 	move.l	%d0, al_bit
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	addq.l	#4, %sp
@@ -1445,6 +1462,27 @@ clk_systime:
 	move.l	clk_orig + 4, -(%sp)
 clk_al:	.word	0xA000
 	rts
+	.globl	blt_al
+blt_al:	.fill	8, 2, 0xA000			/* chip.c PARK_N: where programs wait for the rows of their blits */
+/* The rows of a long blit (chip.c blit_gap) on a stack of their own, CO_STACK bytes above istack's canary: a fault or a trace in there
+ * stays on it (ISTACKM). co_new begins with chip.c blit_co; co_sw goes from the one side to the other; the
+ * end of blit_co returns to the side that asked last. IPL 6 or 7. */
+	.equ	CO_STACK, 2048
+	.globl	co_new, co_sw
+co_new:
+	movem.l	%d2-%d7/%a2-%a6, -(%sp)
+	move.l	%sp, co_sp
+	lea	istack + 64 + CO_STACK, %sp
+	jsr	blit_co
+	move.l	co_sp, %sp
+	bra.s	1f
+co_sw:
+	movem.l	%d2-%d7/%a2-%a6, -(%sp)
+	move.l	co_sp, %d0
+	move.l	%sp, co_sp
+	move.l	%d0, %sp
+1:	movem.l	(%sp)+, %d2-%d7/%a2-%a6
+	rts
 clk_orig:		.long	0, 0
 	.even
 addlib_orig:		.long	0
@@ -1523,6 +1561,7 @@ acc_sp:		.long	0
 trace_sp:	.long	0
 scc_sp:		.long	0
 al_sp:		.long	0
+co_sp:		.long	0			/* co_sw: the sp of the side that waits */
 #ifndef RELEASE
 	.globl	ist_reent
 ist_reent:	.long	0, 0, 0, 0, 0		/* ISTACKM: entries that found their slot in use, per slot */

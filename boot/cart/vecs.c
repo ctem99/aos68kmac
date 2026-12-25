@@ -1013,6 +1013,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_tick(int ipl, u32 pc)
 {
 	struct blt *b = BLT;
 	u32 n = EV_MIN;
+	if (b->on == 3) { if (ipl < 7 && (s32)(clk_c - b->end) >= 0) blit_step(); return; }    /* its program has not come back to its rows */
 	if (ipl > b->ipl) { if (b->hold) b->hold++; n = T1_PER; }
 	else b->hold = pc == b->pc ? (u8)(b->hold + 16) : 0;
 	if (b->hold > 64) b->hold = b->pc = 0;
@@ -1421,7 +1422,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		hk_t += T1_PER; ticks_c++;
 		if (x >= (s32)T1_PER) { x /= (s32)T1_PER; ticks_lost_c += (u32)x; hk_t += (u32)x * T1_PER; }
 	}
-	if (blt.on == 1 && !in_render) blit_tick(ipl, pc);
+	if (blt.on & 1 && !in_render) blit_tick(ipl, pc);
 	if (beam_hold && ipl < 3 && !in_render) beam_at(pc);
 	{
 		u32 vbr;                         /* a MOVEC to VBR that was not rerouted, a level handler in an adopted table (vbr.c) */
@@ -1635,9 +1636,30 @@ static __attribute__((noinline, optimize("Os"))) int due_at(int ipl, u16 p)
 	}
 	return -1;
 }
+/* The end of a trap whose write started a long blit (go 1, chip.c blit_start), or the Line-A word of a program that waits for its rows (go 2,
+ * blit_back), code at ipl: the bit of a handler to enter between two rows, or -1 when all are moved. Rows are moved between
+ * any two handlers, so the blit gets on. BLIT stays for the tick: it is a blit's before this one, and its handler would find
+ * the program at a write whose next instruction may tell it more (chip.c blt.hold). */
+static __attribute__((noinline, optimize("Os"))) int blit_gaps(int ipl)
+{
+	struct blt *b = BLT;
+	int r, g = b->go;
+	b->go = 0;
+	for (;; g = 2) {
+		if (b->on == 3 && g > 1) blit_step();
+		if (b->on != 3) return -1;
+		b->go = -1;                         /* the Mac's interrupts above ipl; a tick here dispatches nothing (cart.S FIRSTINSN) */
+		__asm__ volatile("move.w %0, %%sr\n\tnop\n\tmove.w #0x2700, %%sr" :: "d"((u16)(ipl << 8 | 0x2000)) : "memory");
+		b->go = 0;
+		if ((r = due_at(ipl, irq_due() & 0x3FBF)) < 0) continue;
+		if (b->on == 3) blit_park();
+		return r;
+	}
+}
 int vecs_enable(int ipl)
 {
 	irq_new = 0;
+	if (blt.go > 0) return blit_gaps(ipl);
 	if (intena & 0x3FFF & ~ev_ie && !in_tick && !in_render) {       /* a source enabled now: when it interrupts */
 		u16 s;
 		__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(s) :: "memory");
