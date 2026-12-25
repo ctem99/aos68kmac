@@ -766,7 +766,7 @@ out/p96swap: bench/p96swap.c bench/mkhunk.py stage2.ld out/p96swap.cmd | out
 installer: $(O)/Install
 # with machfs.c for its Mac volumes: the port's libhfs and what that needs of the filesystem handler (macfs/), compiled here
 # for the installer (out/inst_*.o)
-INSTHFS = $(patsubst %,$(O)/inst_lh_%.o,block btree data file hfs low medium node record volume version)
+INSTHFS = $(patsubst %,$(O)/inst_lh_%.o,block btree data file hfs low medium mend node record volume version)
 INSTOBJ = $(O)/inst_machfs.o $(O)/inst_libc.o $(O)/inst_charset.o $(INSTHFS)
 INSTFL  = -Imacfs/libc -Imacfs -Imacfs/libhfs -fdata-sections -ffunction-sections -fno-auto-inc-dec -Os
 $(O)/inst_machfs.o $(O)/inst_libc.o $(O)/inst_charset.o: CF = $(INSTFL)

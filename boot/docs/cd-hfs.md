@@ -175,7 +175,7 @@ not yet on a real card.
 
 ## Filesystem handler
 
-L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 67,312 bytes, 61,268 in memory, one copy for
+L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 80,216 bytes, 73,092 in memory, one copy for
 every mount; the HFS+ and ISO 9660 back ends in load files of their own, below; "Code size" below;
 docs/memory.md "MacFileSystem per mount"; loaded from the disk: nothing of it is in the cartridge; the same file is module 3 of the boot disk,
 loaded before DOS for a system folder on the Mac's HFS partition (HFS is in this file, below), drives.md "System
@@ -303,16 +303,29 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   through HD_SCSICMD. macscsi.device takes no raw command on a unit that shows one volume (from 8), so the
   handler sends it to the unit of the disk itself (0 to 6), found by the same block 2 of the volume. A
   device or a drive that does not know the command is left at that.
-- A volume found marked in use (console line "hfs: volume was not unmounted, it stays marked in use") stays
-  writable with the WRITE option and keeps that mark through every flush and unmount: nothing here has checked
-  it, so a Mac still sees that it needs a check. A volume a Mac or a check program has marked clean again is
-  treated as clean at its next mount.
+- A volume found marked in use is made whole when it is mounted with the WRITE option (macfs/libhfs/mend.c: what a power cut
+  explains is mended from the leaves of the two trees; console line "hfs: volume was not unmounted, it was made whole and stays
+  marked in use"), and is then writable. It keeps that mark through every flush and unmount, so a Mac still sees that it needs a check. A
+  volume with a fault that no cut explains is left as it is and is read only until something else has repaired it (console line "hfs: volume
+  was not unmounted and has faults that are not mended here, it is read only", and the fault). A volume a Mac or a check
+  program has marked clean again is treated as clean at its next mount. Mounted without WRITE, nothing on it is changed.
 - After a failed write (console line "hfs: write error, volume read only and left marked in use") the volume
   takes no more changes until it is mounted again, and is not marked clean. While changes are lost in this way every Flush
   answers with the write error, on HFS and HFS+.
-- Power that goes while an HFS volume is written: libhfs writes the nodes of a B*-tree in the order of their
-  blocks, so a cut between the nodes of one change can leave a tree that fsck_hfs does not mend (figures at "Cut
-  test"). A volume that matters is flushed before the power goes off; WRITE stays an option.
+- Power that goes while an HFS volume is written (macfs/libhfs: volume.c v_cycle, block.c rank, mend.c): changed tree nodes, bitmap and volume
+  information stay in the cache and go out in cycles, each in this order: file data, into blocks that nothing on the medium names; the bitmap
+  with the blocks newly used; the tree nodes, a new leaf before the one that hands records to it, a thread before its folder when it is
+  made and after it when it goes, a renamed object under its new name before the old one goes, then the index from below and the header; last
+  the bitmap with the blocks freed, which are given out again only from there on. A cycle ends early when a second node would split, when changes of
+  opposite order meet, or when they fill the cache. So the leaves, read by their links forward, are whole at every cut, and the next
+  mount with WRITE makes the rest from them. A power cut during that mending is mended by the mount after it.
+  A check program sees less: fsck_hfs 540.1 makes no catalog of a plain HFS volume anew (SRebuildBTree.c), so it gives up on a cut between the
+  nodes of a split, and it does not separate the two records of a rename (figures at "Cut test"). After a power cut the volume is
+  mounted here with WRITE first, then checked. Run in qemu (2026-12-25): `fstest STRESS MAC1:T 7 3000` on a bare HFS disk of 40 MB leaves
+  the 194 files, 30 folders and 6,023,521 bytes of fstool's round on the host, with the same manifest, and fsck_hfs -fn returns 0; two cut volumes
+  (40 MB and 4 MB) were made whole at the mount, listed as on the host and written on, and -fn returns 0; one with a chain of leaves that
+  runs in a circle was mounted read only, its listing ended with an error, and it was not changed by a byte. In memory the order takes up to 8 KB for each volume (the freed blocks) and 1.5 KB of the
+  cache, which has 128 blocks as before; the mending takes tables for the time of the mount.
 - Power that goes while an HFS+ volume is written (macfs/hfspw.c, comments at its head and at order, cat_move and
   node_out): a changed node of the catalog goes to the medium in more than one sector, and with only some of them there
   fsck_hfs gives up. So a leaf is copied into a free node first, its first sector is cleared, the others follow, and
@@ -386,8 +399,22 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   | HFS+ with a journal, 40 MB, 2 rounds | 400 | 400 | 400 |
   | HFS+, 4 MB, run full | 600 | 600 | 600 |
   | HFSX, 40 MB | 400 | 400 | 400 |
-  | HFS, 40 MB, 3 rounds | 600 | 345 (57 %) | 378 |
-  | HFS, 40 MB, a flush after each 5 operations | 200 | 150 (75 %) | 160 |
+  | HFS, 40 MB, 3 rounds, after a mount with WRITE | 600 | 600 | 600 |
+  | HFS, 40 MB, a flush after each 5 operations, the same | 200 | 200 | 200 |
+  | HFS, 4 MB, run full, the same | 200 | 200 | 200 |
+  | HFS, 40 MB, cuts at renames, the same | 100 | 100 | 100 |
+  | HFS, the same 1100 cuts, fsck_hfs -fy in place of the mount | 1100 | 998 (91 %) | 997 |
+
+  On HFS the cut volume is mounted by fstool with WRITE, which mends it (above, "Power that goes while an HFS volume is written"), and
+  then only checked, with -fn. Before the order of the writes and the mending 345 of 600 (57 %) were mended by fsck_hfs -fy, and 150 of 200 (75 %)
+  with a flush after each 5 operations. The checks on HFS are those of the Linux build of 540.1: 753.41.1 ends with a trap on
+  the whole volumes that six rounds without a cut leave, with the writing of before the change too, and on 198 of 200 cut ones (it mended
+  the other 2); the Debian build of 332.25 ends with a memory fault.
+  100 more cut volumes (40 MB and 4 MB) were written again with 600 other operations before any check: -fn returned 0 on all 100, and the files
+  of the first round were unchanged. 130 mendings were themselves cut, at every sector or at 12 places, and made again: -fn 0 and the
+  same files in all. Every sector of the 30 renames below, 395 cuts: all whole after the mount; fsck_hfs -fy mends 288 of them, none with a
+  renamed object missing. The one volume of the 1100 that the check called whole and that was not: fsck_hfs erased a new leaf that
+  its neighbour named but no index node yet.
 
   The cuts on HFS+ lie spread over all sectors, inside catalog nodes, and between two writes. 500
   of them were checked by fsck_hfs 753.41.1, the others by the Linux build of 540.1, which aborts on one of them ("malloc():
@@ -395,11 +422,14 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   within its directory had lost its protection bits and comment, because the metadata record was written after the rename.
   With the record for the new name written first, those 12 cuts and 200 more of one round (all mended by `-fy`) lose nothing.
   Every cut in 30 renames of objects with bits and comments, a flush after each, on 4 MB: on HFS+ 379 of 3403 cuts lost bits or
-  a comment before and 0 of 2308 now; on HFS 217 of the 395 that the check mended and 0 of 265 now. On HFS the object
-  being renamed is still missing in 6 of those 265 (75 of 395 before), and 94 of all 359 are not mended (102 of 497). 600 more cuts, in the deletion of 600 files and in writing 200 files anew, were all mended.
+  a comment before and 0 of 2308 now; on HFS 217 of the 395 that the check mended and 0 of 265 now. (HFS now: below.) 600 more cuts, in the deletion of 600 files
+  and in writing 200 files anew, were all mended.
   The order costs writes (40 MB, commands / sectors, before and after): copying 600 files 2263 / 10619 and 3192 / 10798,
   writing 200 files anew (write, delete, rename) 3088 / 17490 and 7962 / 30047, 200 renames 1131 / 9034 and
-  4478 / 16396, deleting all 151 / 1129 and 707 / 2576. The time this takes on a disk is not measured.
+  4478 / 16396, deleting all 151 / 1129 and 707 / 2576. On HFS the same four: 1944 / 10268 and 3192 / 11977,
+  1916 / 4816 and 1945 / 4957, 809 / 1032 and 946 / 948, 268 / 323 and 742 / 905. Copying costs HFS more than HFS+ in proportion (1.6 and
+  1.4 times the commands) because each of the 300 leaves that split ends a cycle, with a write of the bitmap (581 in all) and of the header (307): in
+  number it is what HFS+ takes. The time this takes on a disk is not measured.
   Before the order of the writes was changed 34 of 100 cuts inside a node could not be mended.
 - Read test: images made by hdiutil (ISO 9660 with Joliet; HFS+ with a partition map, bare and journaled,
   HFSX; an HFS+ and ISO 9660 hybrid) and by xorriso (ISO 9660 level 1, Rock Ridge, Rock Ridge with
@@ -416,6 +446,8 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   | HFS, 323 files of 31.6 MB (TREE) | 48.1 s, 44.3 s | 16.5 s, 15.7 s |
 
   Writing HFS in qemu: 3000 random operations (5.6 MB of files left, about 30 MB written) in 220 to 290 s.
+  Under -icount shift=5,sleep=off (2026-12-25; STRESS on the bare HFS disk of 40 MB): 600 operations take 25 s of guest time with the
+  handler before the order of the writes and with the one that has it, 3000 operations 114 s with the latter.
 - Code size (macfs/Makefile, 2026-12-11): out/macfs/macfs.elf .text 95,688 bytes; 93,848 before the server
   (one process for all mounts, handler.c handler_entry to handler_main: 1,840 bytes) (128,308 at -O2 with
   every function; measured below on the tree before the per-unit state, 127,244 -> 93,816). Functions
