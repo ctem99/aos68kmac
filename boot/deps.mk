@@ -20,7 +20,7 @@ CMDREC = $(CCVER) $(CCMD)
 # times in whole seconds, so a record of the target's second would not count as newer.
 %.cmd: FORCE
 	@mkdir -p $(@D); c='$(subst ','\'',$(CMDREC))'; [ "$$(cat $@ 2>/dev/null)" = "$$c" ] || { \
-	  t=$$(stat -f %m $(@:.cmd=) 2>/dev/null || echo 0); while [ $$(date +%s) -le $$t ]; do sleep 0.1; done; \
+	  t=$$(stat -c %Y $(@:.cmd=) 2>/dev/null || stat -f %m $(@:.cmd=) 2>/dev/null || echo 0); while [ $$(date +%s) -le $$t ]; do sleep 0.1; done; \
 	  printf '%s\n' "$$c" > $@; }
 FORCE:
 # kept: make deletes files that only a pattern rule names once the build is done

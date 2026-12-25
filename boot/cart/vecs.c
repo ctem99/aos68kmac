@@ -494,6 +494,14 @@ static __attribute__((noinline)) void tod_ticks(u32 nb, u32 na) { tod_count(1, n
 static u8 mask_a, mask_b;                         /* ICR's mask, exact: every write to a CIA page traps (cia_write) */
 static u8 deliv_a, deliv_b;                       /* the interrupt was taken for the flags pending, ICR not read since */
 static u32 keys_delivered;
+/* The keyboard's side of its line, in VIA clocks (783360 a second). It sends a code and holds the next one until the
+ * computer shakes hands, SPMODE of CIA-A's CRA set and cleared again (HRM 8, "Keyboard Communication"); a code takes it 480 us (HRM G: 60 us a
+ * bit). Without a handshake it is out of sync after 143 ms (KEY_SYNC) and later sends the code again that nobody acknowledged (HRM G): here a
+ * code whose SP flag nobody has read stays, and the 143 ms to the next one begin with the read */
+#define KEY_CODE 576                              /* 480 us and the tick begun */
+#define KEY_SYNC 112020
+static u32 key_wait;                              /* clocks to the next code; they stand while SPMODE is set */
+static u8 key_ack;                                /* a handshake since the last code */
 void icr_out(int ipl);
 
 /* a read of ICR by code at ipl, at its trap, counted up to now (chip.c cia_rd_regs): the flags it reads are cleared, as the
@@ -543,6 +551,7 @@ __attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 			c[reg * 0x100] = (u8)(v & ~0x10);
 		}
 		if (!(v & 0x01)) (reg == 14 ? ta : tb)->run = 0;
+		if (reg == 14 && !b && (v & 0x40) && !key_ack) { key_ack = 1; key_wait = KEY_CODE; }   /* the keyboard's handshake begun */
 		break;
 	}
 }
@@ -1018,7 +1027,9 @@ static int disp_set(int b)
 	disp_prog = h == vbr_exec_tab[slot] && ivec_ks ? 0 : h;
 	disp_sr = (u16)(0x2000 | alev[b] << 8);
 	if (h & 1) return -1;                      /* no handler a CPU could enter */
-	disp_whd = vbr_virt0 && (intreq & 8) ? whd_keys : 0;       /* a key: WHDLoad's QuitKey first (vbr.c; cart.S .Lprog) */
+	/* a key, in the mask or not: WHDLoad's QuitKey first (vbr.c; cart.S .Lprog). Its handler sets SP in the mask itself, then
+	 * looks at INTREQR and SDR; on an Amiga it comes before every interrupt of the program */
+	disp_whd = vbr_virt0 && ((intreq | pend_a) & 8) ? whd_keys : 0;
 	if (disp_prog && disp_said[alev[b]] != h) {
 		disp_said[alev[b]] = h;
 		m68k_patch_handler(h);
@@ -1299,6 +1310,10 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		audio_tick(d);                                       /* Paula (paula.c): manual-mode words on the wall clock */
 		if (dev_tick) dev_tick(d);                           /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
 		if (fd_tick) pend_b |= fd_tick(d);                   /* floppy drives (cart/floppy/): disk DMA, index (ICR FLG) */
+		if (key_wait) {                                      /* the keyboard (below) */
+			if (pend_a & 0x08 && !key_ack) key_wait = KEY_SYNC;
+			else if (!(CIAA(0xE) & 0x40)) key_wait = key_wait > d ? key_wait - d : 0;
+		}
 
 		const u32 vb0 = vbl_n;
 		vpos_c += lines;
@@ -1389,7 +1404,6 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	adb_tick();
 	/* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
 	{
-		static u32 key_ticks;
 		u32 pb = joy_bits, pr = (pb >> JOY_RIGHT) & 1, pl = (pb >> JOY_LEFT) & 1;   /* joystick layer: port 2 */
 		int ml = mouse_left, mr = mouse_right;
 		pra_pins = (u8)(((pb >> JOY_RED) & 1 ? 0 : 0x80) | (ml ? 0 : 0x40));   /* /FIR1 = red, /FIR0 = left */
@@ -1400,23 +1414,14 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		}
 		CW(0x00A) = (u16)((mouse_y << 8) | mouse_x);                          /* JOY0DAT */
 		CW(0x00C) = (u16)(joy1_hi | (pr << 1) | (pl << 9) | (((pb >> JOY_DOWN) & 1) ^ pr) | ((((pb >> JOY_UP) & 1) ^ pl) << 8));   /* JOY1DAT (HRM) */
-		/* under WHDLoad with the tick that dispatches an interrupt of the program, or after 25 ms: its handler (disp_set)
-		 * is entered with the key waiting. One that came while the program's own handler ran was read by that one, and with
-		 * a slow program (Alien Breed II, at IPL 3 nearly all the time) the QuitKey never reached WHDLoad */
-		/* A program under WHDLoad that takes SP out of CIA-A's mask (Super Stardust) gets the key all the same: WHDLoad's handler
-		 * sets it again at every interrupt ("move.b #$88,$BFED01"), here with the key it is entered for */
-		int whd;
-		if (++key_ticks >= 8 && kq_head != kq_tail && ((whd = vbr_virt0 && whd_keys) || (mask_a & 0x08)) && !(pend_a & 0x08) && (!whd || !(key_ticks & 127) ||
-		    (ipl < 3 && (intena & 0x4000) && ((intreq | 8) & intena & 0x3fff) >> (ipl < 2 ? 3 : 4)))) {
-			int k = key_pop();
-			if (k >= 0) {
-				u8 raw = (u8)k;
-				CIAA(0xC) = (u8)~(u8)((raw << 1) | (raw >> 7));               /* SDR, active low, rotated */
-				pend_a |= 0x08;                                                /* ICR SP */
-				if (whd) mask_a |= 0x08;
-				key_ticks = 0;
-				keys_delivered++;
-			}
+		/* the next code (key_wait), whatever ICR's mask and INTENA say and whoever runs */
+		if (kq_head != kq_tail && !key_wait && !(CIAA(0xE) & 0x40)) {
+			u8 raw = (u8)key_pop();
+			CIAA(0xC) = (u8)~(u8)((raw << 1) | (raw >> 7));               /* SDR, active low, rotated */
+			pend_a |= 0x08;                                                /* ICR SP */
+			key_ack = 0;
+			key_wait = KEY_SYNC;
+			keys_delivered++;
 		}
 	}
 	/* ICR read value: IR bit + flags. Written after the key delivery above: written before it, the

@@ -1030,11 +1030,11 @@ install CD (install.md "Extras"), also after new programs have been added.
   display line that never comes. With NoVBRMove WHDLoad leaves the quit key to the Slave (20.1 Docs/en/opt.html,
   QuitKey), and a Slave without key code (Sensible World of Soccer 1.7) could not be quit. WHDLoad's own handler, which
   compares a key with QuitKey, DebugKey and RestartKey and then enters the program's handler of the level, is in memory all
-  the same: cart/vbr.c vbr_whd_patch finds it (whd_keys), and an interrupt dispatched while CIA-A's is pending
-  enters it first (cart/vecs.c disp_set; test whdload). A key is put into CIA-A's SDR with a tick that dispatches an
-  interrupt of the program, at the latest 25 ms on: read by the program's own handler, it never reached WHDLoad's (Alien
-  Breed II under qemu's -icount: none of three presses quit); it is given with SP out of CIA-A's mask too, and sets it, as WHDLoad's handler does
-  at every interrupt (Super Stardust clears the mask in play). WHDLoad's handler takes the program's stack only: cart.S
+  the same: cart/vbr.c vbr_whd_patch finds it (whd_keys), and an interrupt of the program dispatched while a key waits in
+  CIA-A (ICR's SP flag, in the mask or not) or the level 2 interrupt is requested enters it first (cart/vecs.c disp_set). It
+  writes "move.b #$88,$BFED01" itself, SP into CIA-A's mask, before it looks at INTREQR and SDR, so the quit key reaches it with
+  a program that took SP out of the mask (Super Stardust in play). When the key comes is the keyboard's matter ("The CIAs'
+  registers" below), not this handler's. WHDLoad's handler takes the program's stack only: cart.S
   .Lprog enters it with sp there, else the program's own (disp_whd). exc_hook, movec_hook and macirq_hook run at IPL 7 like
   the other handlers on the interrupt stack: at the program's IPL a tick dispatched the program's interrupts there ("Bad stack pointer on entering
   WHDLoad", Rise of the Robots), and an exception inside one wrote over the registers exc_hook keeps (test traps).
@@ -1074,6 +1074,15 @@ CIA pages traps, whatever its vector table and level:
   level 2 or 6), stays out of that read: on an Amiga the CPU has taken the interrupt before the read. A flag that no
   read clears stays, however often its interrupt is taken: the 8520 holds its interrupt line until ICR is read, so the interrupt comes again
   after the handler's end.
+- The keyboard (vecs.c key_wait) puts a code into CIA-A's SDR and sets ICR's SP flag whatever ICR's mask, INTENA and the
+  program are ("Any interrupt will set the corresponding bit in the DATA register", HRM appendix F). The next code comes
+  after the handshake, SPMODE of CRA set and cleared again (HRM 8, "Keyboard Communication"): 480 us, the time of its 8 bits (HRM
+  appendix G: 60 us each), and up to a tick from its end; none while SPMODE is set. A program that shakes no hands gets it 143 ms after
+  its read of ICR, the time after which the keyboard takes itself for out of sync (HRM appendix G); a code nobody has read
+  stays, for the keyboard sends the code again that was not acknowledged, and what is typed meanwhile waits in the
+  cartridge's queue. The codes $F9 (lost sync), $FA, $FD and $FE are not sent. 8 codes typed ahead with SP out of the mask, and 8 under Disable()
+  with ICR polled, arrive as 8 (before 1 and 0). A Shell line of 200 characters at a key event every 20 ms
+  arrives whole; before, a code overwritten between the program's reads of ICR and SDR lost some of them.
 - TODHI read latches the three TOD registers until TODLO is read (HRM appendix F, "Time of Day Clock"); the count goes on.
 - The address lines A11 to A8 and the odd or even byte choose the register, so an access at $BFE1FF is one to PRB.
 - Kickstart's own readers go another way, without a trap (vecs.c patch_cia_reads, found by their words): ICR reads by the
