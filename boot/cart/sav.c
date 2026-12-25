@@ -38,6 +38,8 @@ COLD void sav_end(void) { if (so) so->end(); }
 /* cart.S l6_handler, after the tick's work when sav_req is set */
 COLD void sav_take(u32 *r)
 {
+	if (blt.on == 1) blit_done();                   /* no state holds a blit under way (chip.c): it is finished, one held off lost */
+	blt.on = 0;
 	if (so) { so->take(r); return; }
 	sav_req = 0;
 	puts_("[sav] nothing saved: the save module is not loaded (WHDLoad's start loads it from the boot disk)\n");
