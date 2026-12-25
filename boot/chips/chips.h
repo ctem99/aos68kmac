@@ -33,6 +33,10 @@ struct rtab {
 	u16 mq[4 * 256];                        /* paula.c: the manual-mode word queues (paula_mem) */
 };
 
+struct cop_ln;                                  /* cart/vecs.c line_cop */
+/* the lines without bitplanes that are drawn for their sprites: from line y on n of them; on: 0, the scanned frame has none, whatever
+ * its sprites do; dat: 9 when its moves write BPL1DAT, which makes BPLxDAT part of the frame's signature, else 0 */
+struct sp_lines { int y, n; unsigned char on, dat; };
 struct ch_cart {
 	unsigned short size, ops;                       /* of this structure and of struct ch_ops */
 	/* the frame and its tables */
@@ -58,6 +62,10 @@ struct ch_cart {
 	/* CPU writes at their line */
 
 	/* sprites */
+	struct sp_lines *sp_r;
+	struct cev **ev;                                /* the frame's moves */
+	const struct cop_ln *(*line_cop)(const unsigned short *r, unsigned short dm, unsigned int y);    /* the copper's cycles of line y */
+	int (*cop_at)(const struct cop_ln *l, int s);   /* the colour clock of the copper's cycle s (EV_AT less 1) on a line like l */
 
 	/* collisions */
 
@@ -76,7 +84,10 @@ struct ch_ops {
 
 	/* CPU writes at their line */
 
-	/* sprites */
+	/* sprites: the lines without bitplanes that are drawn all the same (sp_r) */
+	int (*sp_line)(int y, int sm, unsigned int e, const unsigned short *r, unsigned short dm, int vw);
+	                                                /* 0: line y is none; 1: its sprites show all along, 2: it has a playfield, 4: the sprites are new */
+	int (*sp_fill)(unsigned char *L, int a, int b, int w, int x0, int res, unsigned int am, int out);        /* then: its pixels */
 
 	/* collisions */
 

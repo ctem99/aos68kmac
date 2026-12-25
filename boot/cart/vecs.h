@@ -109,6 +109,7 @@ void spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u32 clx, i
                const u32 *pt, const s32 *d, int planes, int a, int b, int o1, int o2, int lim);
 void spr_late(void);
 u32 spr_sig(int m);
+extern u8 spr_fr;                     /* the SPRxCTL of the sprites that it was called with, ORed */
 #define SPR_PGN 16                       /* sprite.c spr_pg: pages the sprite DMA read in a frame, at most */
 extern u16 spr_pg[SPR_PGN];          /* their page numbers (address >> 12, within the chip RAM size), for idle frames (vecs.c) */
 extern int spr_pgn;                  /* their number; SPR_PGN + 1: more */

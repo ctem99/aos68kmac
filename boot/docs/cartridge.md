@@ -307,9 +307,16 @@ table", at address 0 as on a 68000.
     Lion: 64 pixel sprites over a panel with 16). A sprite pointer moved behind its sprite's slots of the line (SPR_LATE)
     counts for the next line (Brian the Lion). Test sprites phase 4.
   - Sprites in the border: BPLCON3 BRDSPRT with BPLCON0 ECSENA and without BRDRBLNK shows them left and right of the window
-    on lines that fetch (vecs_render, bs_edge; the rule: WinUAE drawing.cpp bordersprite). Banshee's score panel. Not
-    modelled: above and below the window and on lines without bitplanes. Such a line is not reused by scrolling. Test
-    sprites phase 4.
+    on lines that fetch (vecs_render, bs_edge; the rule: WinUAE drawing.cpp bordersprite), Banshee's score panel, and on
+    every line without bitplanes, above, below and within the window ("The chips' module", the sprites). Such a line is not
+    reused by scrolling. Not modelled: on a programmed beam the lines without bitplanes.
+  - The place of a sprite does not depend on the playfield's resolution (AA specification p. 17, BPLCON3 SPRES): where a lores
+    pixel is two of the Mac's, a line whose sprites are hires or super-hires, or start between two lores pixels (AGA, SPRxCTL
+    bits 4 and 3), is drawn at twice the playfield's pixels (vecs_render, fs). Sprites finer than a Mac pixel show every other
+    one of theirs. On an ECS Denise SPRxCTL bit 4 counts in super-hires alone ([HRM] C, "only available in SuperHires mode").
+  - SPRxDATA and SPRxDATB written by the CPU or the copper with a wide FMODE (AGA) fill the sprite's 32 or 64 pixels with the
+    word (sprite.c spr_put; WinUAE custom.cpp, the Commodore papers say nothing). What bit 3 of FMODE adds there is not
+    modelled.
   - A copper list is read again when the copper's DMA comes on, before a move of it is carried out: while the DMA is off
     its memory need not hold one (Brian the Lion unpacks its next part over it; ci_off). Only the list's last MOVE to
     COP1LC and to COP2LC is kept (it moves COP1LC on every line). Test copdma.
@@ -949,6 +956,13 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
+- The sprites (cart/vecs.c vecs_render calls it): a line without bitplanes is drawn as the others are, from pixels that the module
+  makes, when BRDSPRT shows its sprites or the copper writes BPL1DAT on it (sp_line says so, sp_fill makes the pixels). bd_runs
+  finds out whether the frame has either; else no line is asked for. A line is drawn again when its sprites change, one with a
+  playfield also when the frame's list does. The words of BPLxDAT appear at the place that BPLCON1 gives after the write of
+  BPL1DAT and open the line for the sprites. The colours of these lines count for the frame's palette (sp_r, s_c0, s_c1): the range
+  of lines grows by 32 at a time, each time with one frame drawn whole. Not modelled: the playfield by hand in ECS super-hires,
+  with HAM or half-brite, on a programmed beam and beside a fetch. Cost: @COST@
 
 ### Interrupt stack
 
