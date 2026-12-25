@@ -93,9 +93,8 @@ rt_init:
  * floppy DMA, diagnostics) needs hundreds of bytes and wrote over that program. ISTACKM tmp: sp moves to
  * istack unless it is there already (nested), the old sp is pushed there; "move.l (%sp), %sp" goes back. The old sp
  * goes through the long tmp, one per handler or for several that enter at IPL 7 alike (a handler of another level may
- * take over only before the handler's first instruction). The
- * handlers keep their saved registers on istack, so that only the exception frame
- * goes on the interrupted stack: a program that points sp at its data (Turrican 3's sound mixer
+ * take over only before the handler's first instruction). The handlers keep their saved registers on istack, so that only
+ * the exception frame goes on the interrupted stack: a program that points sp at its data (Turrican 3's sound mixer
  * at IPL 4: sp on a volume table, its saved sp 148 bytes below the table, its level 6 handler
  * using 80 of them) has room for no more than the hardware would put there. The access fault
  * frame (format 7, 60 bytes; M68040 User's Manual 8.4.6) is already more than a 68000 stacks. */

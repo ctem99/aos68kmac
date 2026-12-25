@@ -122,7 +122,7 @@ enum dx_id {
 	D_RND_SCROLL, D_RND_SCRROWS,
 	/* vbr.c: the interrupt stack: its address (IST_SIZE bytes, the lowest 64 the canary),
 	 * its deepest use in bytes (from its fill pattern), the overflows found (canary overwritten); development builds:
-	 * the entries of each ISTACKM slot (cart.S: l6_sp, acc_sp, trace_sp, scc_sp) that found it in use */
+	 * the entries of each ISTACKM slot (cart.S: l6_sp, acc_sp, trace_sp, scc_sp, al_sp, exc_sp) that found it in use */
 	D_ISTACK, D_ISTACK_DEEP, D_ISTACK_OVER, D_ISTACKM_REENT,
 	/* vbr.c: Line-A sites (cart.S aline_hook): the writes carried out (Kickstart's sites', G5b,
 	 * among them), the sites in the set (programs' only), and
