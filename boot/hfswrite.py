@@ -42,6 +42,39 @@ INVISIBLE = 0x4000          # Finder flag fdFlags kIsInvisible (hattrib +i)
 ROOT_PARENT, ROOT = 1, 2    # kHFSRootParentID, kHFSRootFolderID
 FIRST_CNID = 16             # kHFSFirstUserCatalogNodeID
 CAT_KEYLEN, EXT_KEYLEN = 0x25, 0x07     # bthKeyLen of the catalog and extents trees (hfs_format)
+RUN = 0x10000               # Volume.write: the bytes looked at for zeros at a time
+
+
+class Volume:
+    """the bytes of a volume, or of an image that holds one, as what is in it besides zeros: size bytes, parts [(byte, data)], none over
+    another. A slice is read as from bytes, the zeros included"""
+    def __init__(self, size, parts=()):
+        self.size, self.parts = size, list(parts)
+
+    def __len__(self): return self.size
+
+    def __getitem__(self, k):
+        first, end, step = k.indices(self.size)
+        assert step == 1, 'whole slices only'
+        out = bytearray(max(0, end - first))
+        for at, d in self.parts:
+            a, b = max(at, first), min(at + len(d), end)
+            if a < b: out[a - first:b - first] = memoryview(d)[a - at:b - at]
+        return out
+
+    def put(self, at, data):
+        """data at byte at, in place of the part that is there"""
+        self.parts = [p for p in self.parts if p[0] != at] + [(at, data)]
+
+    def write(self, f, at=0, first=0):
+        """the volume from byte first on into the open file f, its start at byte at; f has its size already and reads as zeros there: zeros are not
+        written, which leaves holes where the host's file system has them"""
+        for p, d in sorted(self.parts, key=lambda p: p[0]):
+            assert p >= first or p + len(d) <= first, 'a part begins before the first byte'
+            if p < first: continue
+            for i in range(0, len(d), RUN):
+                n = min(RUN, len(d) - i)
+                if d.count(0, i, i + n) < n: f.seek(at + p + i); f.write(memoryview(d)[i:i + n])
 
 
 class File:
@@ -150,11 +183,9 @@ def btree(records, clump, keylen, ab=1):
 
 def volume(blocks, name, files, date=None):
     """an HFS volume of blocks 512-byte sectors named name (Mac Roman, 1-27 characters) with files (File)
-    in its root folder, each in one extent; boot blocks (sectors 0-1) zero. date: creation and
+    in its root folder, each in one extent; boot blocks (sectors 0-1) zero: a Volume. date: creation and
     modification date of the volume and every file (Mac OS seconds; default the current local time)"""
-    v = bytearray(blocks * B)
-    for at, data in pieces(blocks, name, files, date): v[at * B:at * B + len(data)] = data
-    return v
+    return Volume(blocks * B, [(at * B, data) for at, data in pieces(blocks, name, files, date)])
 
 
 def pieces(blocks, name, files=(), date=None):

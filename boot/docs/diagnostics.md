@@ -114,8 +114,10 @@ frame with both caches off, an unchanged frame with the extension's rolling band
 M-bit scan of its five planes through the extension's collector, with no page written since the last scan and with
 every page written before it; per mode a scrolling frame (a bitmap 64 pixels wider and
 32 lines taller than the display: its display window's stop lies past $1FF), ScrollVPort a line and
-a pixel each frame, and the first without the frame reuse, bit 1 of D_RND_BAND, each also with its three groups of
-eight frames (the value is their median), with the renders reused, the rows
+a pixel each step, and the first with every frame drawn whole, bits 1 and 4 of D_RND_BAND. Each step waits, frame by frame and
+12 at most, until its own frame is drawn (the rows drawn or the reused renders have risen); the value is the renderer's clock for
+each drawn frame, the median of three groups of eight steps, with the frames drawn in its eight steps beside it: 8 is right, more is
+a frame drawn once too often, fewer a step whose frame did not come. Also the three groups with their counts, the drawn frames reused, the rows
 moved and the rows of a reused frame unlike a full redraw), on the
 lores screen the frames until a change the CPU draws into a bitplane shows on the Mac screen (again with the rolling
 band cell set) and the CPU share lost while 32 of its lines change each frame (the tick part's counting loop under
@@ -133,7 +135,8 @@ renderer's lines past 311); the part MACMODE: the modes of the Mac screen's size
 redrawn row and a full frame (by the renders, as one can take several frames of the beam); on the lores screen
 also a full frame with the extension's MOVE16 cell set (diag.h D_MOVE16: rows copied and filled by longs instead of
 MOVE16 lines, for the comparison of both), Mac.card
-fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB and 512 bytes, the
+fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB, CMD_READ of 512 bytes (40 rounds of
+32 commands; the value is their median, the slowest and the fastest round beside it: in qemu it follows the host's load), the
 Paula mixer per level, a Workbench window drag, 64 pointer moves and a drawer opening (`ICON=x,y`: the volume icon;
 the first opening, then the later ones), the trapped custom-register writes per second on the idle Workbench and in
 a window drag, likewise the trapped CIA writes per second (diag.h D_CIAFAULTS), also over the whole Workbench part, with
@@ -515,7 +518,8 @@ FIFO rate, 440 Hz on the left only, 880 Hz on the right only, sound input (Gesta
 level is not measured: no record interface of the sound chip is known); the clock chip and parameter RAM
 read directly (VIA1 serial lines) against the ROM's view; ADB Talk R3 of addresses 1-15 (polled VIA1
 shift register); 53C96 registers, bus scan, selection timeout of a free ID, INQUIRY with parity
-checking, read rate, the scratch area write test; floppy controller parameter RAM and the clock of a SWIM2, drive, disk, motor
+checking, read rate, the scratch area write test; floppy controller parameter RAM (on a SWIM2 its
+four values, right when one or two readings a value give them back), the clock of a SWIM2, drive, disk, motor
 speed, recalibration, seek, track 0 capture, the write test on cylinder 79 (only with W and S); SONIC
 PROM and MAC loopback; slot ROMs read again; per RAM bank (stage 2's chunks, the payload buffer left
 out) data lines, address lines and March C- with two backgrounds, the RAM left zero. Results on the

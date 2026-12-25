@@ -335,9 +335,9 @@ def first_mb(parts=PARTS):
 
 
 def mac_part(pd, ks, hfs_mb=HFS_MB):
-    """(bytes, layout) of the drive's blocks before its partitions (mkimage.build_image): maps, driver, HFS boot volume of hfs_mb MB, payload"""
+    """(hfswrite.Volume, layout) of the drive's blocks before its partitions (mkimage.disk_parts): maps, driver, HFS boot volume of hfs_mb MB, payload"""
     import mkimage as MK
-    return MK.build_disk(pd, ks, hfs_blocks=hfs_mb * layout.MB)
+    return MK.disk_parts(pd, ks, hfs_blocks=hfs_mb * layout.MB)
 
 
 def added_blocks(kicks, p96, pd=PARTS):
@@ -517,8 +517,8 @@ def build(a):
             for p in images: os.remove(p)
             lay = dict(total=drive * layout.MB)
         else:
-            img, lay = MK.build_disk(pd, ks, out=tmp, amiga=vol_copy if a.hdf else None, amiga_name=volumes.map_name(found.name) if found else b'',
-                                     hfs_blocks=a.hfs_mb * layout.MB)
+            lay = MK.build_disk(pd, ks, out=tmp, amiga=vol_copy if a.hdf else None, amiga_name=volumes.map_name(found.name) if found else b'',
+                                hfs_blocks=a.hfs_mb * layout.MB)
             if a.hdf: os.remove(vol_copy)
         if formats.packed(out):
             print('Image: compressed (%s)' % formats.packed(out), flush=True)
