@@ -53,7 +53,7 @@ typedef signed char s8;
 #define SPC   2306867u          /* VIA clocks x 65536 per output sample: 783360 / 22254.5 = 35.2 */
 #define FADE  2048              /* samples an idle channel's last value takes to fade */
 #define SMAX  (4u << 24)        /* no channel takes more samples per output sample (run: 60 x 4 < 256) */
-#define PAT   4                 /* after so many words in time a late one is waited for (word) ... */
+#define PAT   16                /* after more than so many words in time a late one is waited for (word) ... */
 #define LATE  100               /* ... for so many samples, 4.5 ms: the ring has them */
 enum { P_IDLE, P_DMA, P_MAN };
 
@@ -67,8 +67,9 @@ struct pch {
 	u32 dl;                     /* by hand: the CPU's time (cpu_now) for the word is over */
 	u16 vol, w, fade;           /* 0-64; the word in hand; idle: output samples of the held value left */
 	u8 mode, alt;               /* alt: attach both, the next word is a period */
-	u8 last, dw;                /* DMA: the last word is out, npos holds what follows (2: a start, its interrupt due); AUDxDAT written */
-	u8 good, pad;               /* by hand: words in a row that were there in time, up to PAT */
+	u8 last, dw;                /* DMA: the last word is out, npos holds what follows (2: a start, its interrupt due); by hand: the word
+	                             * is out, the next one waited for; AUDxDAT written */
+	u8 good, late;              /* by hand: words that were there in time, up to 120; by how many samples the last one was not */
 };
 static struct pch pc[4] = { { .per = 124 }, { .per = 124 }, { .per = 124 }, { .per = 124 } };
 /* the ring lies in exec memory with the renderer's tables (vecs.c rnd_alloc): the cartridge has no room for it. None
@@ -144,16 +145,26 @@ static u32 cpu(void) { return (paula_t0 ? paula_t0 : rclk) - paula_held; }
 static int waits(u32 x) { return x - cpu() - 1 < 60000; }
 /* By hand, the word is out: the next one, the same again, or idle; 0: the CPU's answer is waited for. It has the word's time by its own
  * clock, as on the chip. A program that was in time with the words before gets LATE samples more, for an interrupt's handler
- * between its polls takes longer here than on an Amiga: what it writes then goes on behind the last word, not played yet */
+ * between its polls takes longer here than on an Amiga: what it writes then goes on behind the last word, not played yet, and it
+ * catches up. One that does not, later with every word, writes by a clock of its own (a timer): each word starts as it comes */
 static int word(struct pch *p, int c, u32 lag)
 {
 	u32 wt = p->per * 28948u >> 16;                          /* two periods in VIA clocks: 2 x 783360 / 3546895 */
 	int set = intreq & (0x80 << c);
+	u32 m = 50;                                              /* played from where the last word ended, if no further back */
 	if (set || !p->dw) {
-		if (waits(p->dl) || (p->good == PAT && lag < LATE)) return 0;
+		if (waits(p->dl) || (p->good > PAT && lag < LATE)) { p->last = 1; return 0; }
 		p->good = 0; if (!set) p->dw = 1;
-	} else if (p->good < PAT) p->good++;
-	if (set || lag > (p->good ? 200 : 50)) {                 /* idle, up to now at least (run) */
+	} else {
+		if (!p->last) lag = 0;                             /* it was there when the last word ended */
+		if (!lag || (p->good > PAT && lag < p->late)) { if (p->good < 120) p->good++; }
+		else if (p->good <= PAT) p->good = 0;
+		else if (lag > p->late) p->good--;
+		p->late = (u8)lag;
+		m = p->good ? 200 : 0;
+	}
+	p->last = 0;
+	if (set || lag > m) {                                    /* idle, up to now at least (run) */
 		p->mode = P_IDLE; p->fade = FADE;
 		return 1;
 	}
@@ -207,7 +218,8 @@ static void run(int c, u32 s)
 			if (!p->fade || !m) {
 				p->t = s;
 				if (!p->dw || intreq & (0x80 << c)) return;
-				p->mode = P_MAN; p->pos = p->end; p->frac = 0; paula_man = 1; rate(p);       /* by hand: it starts */
+				if (!p->fade) p->good = 2 * PAT;
+				p->mode = P_MAN; p->last = 0; p->pos = p->end; p->frac = 0; paula_man = 1; rate(p);       /* by hand: it starts */
 				continue;
 			}
 			if (n > p->fade) n = p->fade;
@@ -289,12 +301,12 @@ u32 paula_next(u32 clk)
 		int set = intreq >> (7 + c) & 1, on = intena >> (7 + c) & 1;
 		s32 rem = p->end - p->pos, n = (s32)(p->t - pa.now);
 		u32 x;
-		if (p->mode == P_IDLE || (set && (!on || p->mode == P_MAN))) continue;
+		if (p->mode == P_IDLE || (set && (p->mode == P_MAN ? p->last : !on))) continue;
 		if (p->mode == P_DMA) rem = p->last == 2 ? 0 : p->last ? rem + (p->nend - p->npos) - 2 : rem - 2;
 		if (rem > 7000) continue;
 		if (rem > 0) { u32 st = p->step >> 8; n += (s32)((((u32)rem << 16) - (p->frac >> 8) + st - 1) / st); }
 		if (n > 1600) continue;
-		if (p->mode == P_MAN && rem <= 0 && p->good == PAT) n += LATE;
+		if (p->mode == P_MAN && rem <= 0 && p->good > PAT) n += LATE;
 		x = n > 0 ? pclk + (((u32)n * pa.spc - pa.acc + 0xFFFF) >> 16) : pclk;
 		if (p->mode == P_MAN && rem <= 0) {                    /* when word waits no more (30: the tick's rest) */
 			u32 y = p->dl + paula_held + (paula_t0 ? clk - paula_t0 + 30 : 1);
@@ -355,15 +367,20 @@ void paula_poll(int held)               /* INTREQR is read (held: at IPL 6-7): a
 	u32 n = aud_irqs_c;
 	if (!held && (s32)(due - pclk) > 0x4000) return;    /* a tick has been within 21 ms: no look at the clock */
 	rclk = aud_clk();
-	if ((s32)(rclk - due) >= 0) { sync(); ev_aud(n != aud_irqs_c); }
+	if ((s32)(rclk - due) >= 0) { sync(); if (intena & 0x0780) ev_aud(n != aud_irqs_c); }
 }
 
 /* ---- custom_write (IPL 7) ---- */
-void paula_sync(u32 m)                  /* before ADKCON changes or AUDx requests are cleared: the channels of mask m up to now */
+/* nothing ends before rclk, and p's word is still out: the request's clear changes nothing now, nor does the next word (with the
+ * request set it waits for the clear) */
+static int early(void) { return planned && (s32)(rclk - due) < 0; }
+static int plays(const struct pch *p) { return p->mode == P_MAN && !p->last && early(); }
+void paula_sync(u32 m)                  /* before AUDx requests are cleared, or ADKCON changes (31): the channels of mask m up to now */
 {
 	int c;
 	if (!runs()) return;
 	rclk = aud_clk();
+	if (m < 16 && early()) return;
 	for (c = 0; c < 4; c++) if (m >> c & 1) bring(c, smp());
 }
 void paula_adk(void) { int c; for (c = 0; c < 4; c++) rate(&pc[c]); due = rclk; planned = 0; ev_aud(0); }
@@ -372,7 +389,11 @@ static void kick(int c, int ack)
 {
 	struct pch *p = &pc[c];
 	u32 s;
-	if (p->mode == P_DMA) return;
+	if (plays(p)) return;
+	if (p->mode == P_DMA) {                                 /* the next end counts for a program that polls */
+		if (!(intena & (0x80 << c))) { planned = 0; (void)paula_next(rclk); }
+		return;
+	}
 	if (!runs()) rclk = aud_clk();
 	s = smp();
 	if (p->mode == P_IDLE && (!p->dw || intreq & (0x80 << c))) return;
@@ -415,6 +436,7 @@ void paula_reg(u32 off, u16 v)          /* AUDxLC, AUDxLEN, AUDxPER, AUDxVOL, AU
 	struct pch *p = &pc[c];
 	u32 s;
 	rclk = runs() ? aud_clk() : pclk;
+	if ((off & 15) == 10 && p->mode == P_MAN && (intreq & (0x80 << c) || plays(p))) { CW(off) = v; p->dw = 1; return; }
 	s = smp();
 	bring(c, s);
 	CW(off) = v;

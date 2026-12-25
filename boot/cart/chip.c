@@ -786,7 +786,7 @@ void custom_write(u32 off, u16 v)
 		goto irq_set;
 	case 0x09E:
 		s = sr_raise();
-		if (v & 0x00FF) paula_sync(15);
+		if (v & 0x00FF) paula_sync(31);
 		{ u16 old = adkcon; adkcon = (u16)(setclr(adkcon, v) & 0x7fff);
 		  if ((old ^ adkcon) & 0x00FF) paula_adk();
 		  if (((old ^ adkcon) & 0x0800) && paula_ser_brk) paula_ser_brk(adkcon & 0x0800); }   /* UARTBRK */
