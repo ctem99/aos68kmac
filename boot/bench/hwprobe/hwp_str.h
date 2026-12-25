@@ -373,6 +373,15 @@ enum {
 	S_SE_CNT,
 	S_SE_AVAIL,
 	S_SE_CONS,
+	S_H_SERCLK,
+	S_SE_MODEM, S_SE_PRINTER,             /* in this order: port 0, 1 */
+	S_SE_R_OPEN1,
+	S_SE_R_CONS,
+	S_SE_CLK,
+	S_SE_NOCLK,
+	S_SE_CLKRATE,
+	S_SE_CLKSET,
+	S_SE_CLK0, S_SE_CLK1, S_SE_CLK2, S_SE_CLK3,   /* in this order: MIDI Clock 0-3 (autocfg.h midi_clk_class) */
 	S_H_TIMERS,
 	S_TM_T1,
 	S_TM_ACR,
