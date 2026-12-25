@@ -429,18 +429,29 @@ static int h_settype(struct vol *v, struct node *dir, const struct ent *e, u32 t
  * block, block 2, first). Only after that the volume is marked unmounted (drAtrb bit 8), with a write of the
  * master directory block alone, so a medium taken away between two flushes is a clean volume and one taken
  * away within a flush is not marked clean; libhfs clears the mark on the medium before the next change
- * (v_dirty). A volume that was not clean when it was mounted, or on which a write failed, is not marked: the
+ * (v_dirty). A write cache in the drive is written out before the mark and after it (bdev.sync), so
+ * the drive cannot put the mark on the medium first. A volume that was not clean when it was mounted, or on which a write failed, is not marked: the
  * Mac's check has to see it first. */
+static int all_out(struct hdata *h)
+{
+	hfsfile *f;
+	for (f = h->vol->files; f; f = f->next) if (f_flush(f) == -1) return -1;
+	return v_flush(h->vol);
+}
+
 static int commit(struct hdata *h)
 {
 	hfsvol *vol = h->vol;
-	hfsfile *f;
-	for (f = vol->files; f; f = f->next) if (f_flush(f) == -1) return -1;
-	if (v_flush(vol) == -1) return -1;
-	if (h->unclean || h->fault || (vol->flags & HFS_VOL_READONLY) || (vol->mdb.drAtrb & HFS_ATRB_UMOUNTED)) return 0;
+	struct bdev *d = h->v->dev;
+	if (all_out(h) == -1) return -1;
+	if ((vol->flags & HFS_VOL_READONLY) || (vol->mdb.drAtrb & HFS_ATRB_UMOUNTED)) return 0;
+	d->sync(d);
+	if (h->unclean || h->fault) return 0;
 	vol->mdb.drAtrb |= HFS_ATRB_UMOUNTED;
 	vol->flags |= HFS_VOL_UPDATE_MDB;
-	return v_flush(vol);
+	if (v_flush(vol) == -1) return -1;
+	d->sync(d);
+	return 0;
 }
 
 static int h_flush(struct vol *v)
@@ -448,6 +459,16 @@ static int h_flush(struct vol *v)
 	struct hdata *h = v->fsdata;
 	int e;
 	if (commit(h) != -1) return 0;
+	e = err_map();
+	write_fault(h);
+	return e;
+}
+
+static int h_order(struct vol *v)
+{
+	struct hdata *h = v->fsdata;
+	int e;
+	if (all_out(h) != -1) return 0;
 	e = err_map();
 	write_fault(h);
 	return e;
@@ -518,5 +539,5 @@ static void h_unmount(struct vol *v)
 
 const struct fsops hfs_ops = {
 	"HFS", h_mount, h_unmount, h_lookup, h_list, h_stat, h_open, h_close, h_read, h_write, h_setsize, h_create,
-	h_remove, h_rename, h_setdate, h_settype, h_flush, h_info, h_relabel, 1
+	h_remove, h_rename, h_setdate, h_settype, h_flush, h_info, h_relabel, 1, h_order
 };
