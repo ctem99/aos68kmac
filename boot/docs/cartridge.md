@@ -596,10 +596,12 @@ table", at address 0 as on a 68000.
   is the ROM's, another slot's handler leads to that slot (its stub); once it is the program's, the value is a
   difference, since the cartridge's handlers lie tens of bytes apart as a program's own do.
 - A handler that goes on to the vector it read: a program that saves a level's vector from page 0, puts its own handler there
-  and jumps to the saved one from it (Legends' keyboard handler at level 2) has saved the cartridge's handler. An entry there
-  while an enabled Amiga interrupt of that level is pending and the slot is the program's leads to the handler the ROM had in
-  the slot, at the level's IPL (vecs.c irq_chain, cart.S .Lold; levels 1 to 6). Without it the entry counted as an interrupt
-  of the Mac's, the request stayed pending and the level came back at every tick.
+  and jumps to the saved one from it (Legends' keyboard handler at level 2) has saved an entry of the cartridge's for the
+  Mac's interrupts. Its frame tells it there from an interrupt of the Mac's: the vector offset in a frame made for a program's
+  handler is odd (vecs.c disp_set), one the CPU writes never is, and RTE does not look at it (M68040 User's Manual 8.4.1). A
+  marked frame goes to the handler the ROM had in the slot (cart.S .Lchain; levels 1 to 6). Without it the entry counted as an
+  interrupt of the Mac's, the request stayed pending and the level came back at every tick. Under WHDLoad no frame is marked:
+  its handler finds the program's by the offset, and page 0 holds nothing of the cartridge's.
 - Page 0 is a program's memory: its first write there, a vector or not, makes the page writable (chip.c low_open), so its
   supervisor stack can lie in it (a boot block's at $400; on a write protected page the exception frame is a second fault
   while the first is taken, and the 68040 halts: UM 7.6.3). The guarded cells hold the cartridge's handlers until the

@@ -153,6 +153,8 @@ rt_init:
 
 	.globl	l6_handler
 l6_handler:
+	btst	#0, 7(%sp)			/* a frame of .Lprog */
+	bne.w	.Lchain
 	ISTACKM	l6_sp, 0			/* interrupted stack: the frame alone (SR 0, PC 2, format/vector 6) */
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)		/* istack: 16 | the interrupted sp */
 	lea	VIA1, %a0
@@ -269,6 +271,19 @@ l6_disp:
 2:	move.l	disp_whd, (%sp)
 1:	move.w	disp_sr, %sr
 	rts
+/* A program's handler that goes on to the vector it read in its level's slot of page 0 before it put itself there: what it
+ * read is one of the four entries of the Mac's interrupts (l6_handler, l5_handler, scc_irq, macirq_hook), so it comes there,
+ * and means the handler the ROM had in the slot. Its frame tells: .Lprog makes the vector offset odd (vecs.c disp_set), an
+ * interrupt of the Mac's writes its own, and RTE does not look at it (M68040 UM 8.4.1) */
+.Lchain:
+	bclr	#0, 7(%sp)
+	subq.l	#4, %sp
+	movem.l	%d0/%a0, -(%sp)
+	move.w	18(%sp), %d0
+	lea	vbr_tab + 4 * 768, %a0		/* vbr_exec_tab (vecs.h) */
+	move.l	(%a0, %d0.w), 8(%sp)
+	movem.l	(%sp)+, %d0/%a0
+	rts
 /* sav.c sav_take(r): r = d0-d7/a0-a6 here, d2-d7/a2-a6 the interrupted program's again (vecs_service keeps them),
  * then its d0, d1, a0, a1 and the interrupted sp from above */
 .Lsav:
@@ -279,24 +294,12 @@ l6_disp:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	bra.w	.Lsav_back
 .Lother:
-	move.l	16(%sp), %a1
-	moveq	#0x1c, %d1
-	and.w	6(%a1), %d1			/* vector offset $64 or $78: 4 x level */
-	move.l	%d0, -(%sp)
 	and.b	#0x7f, %d0
 	move.b	%d0, vIFR(%a0)		/* clear any other VIA1 flag (1 bits clear) */
-	move.l	(%sp)+, %d0
-	tst.b	%d0				/* bit 7: a flag that VIA1 interrupts for (IFR and IER) */
-	bmi.s	1f
-	move.l	%d1, -(%sp)			/* none: a program's handler going on to the old vector (vecs.c) */
-	jsr	irq_chain
-	move.l	(%sp)+, %d1
-	tst.l	%d0
-	beq.s	1f
-	movem.l	(%sp)+, %d0-%d1/%a0-%a1
-	move.l	(%sp), %sp
-	bra.w	.Lold
-1:	lea	irq_unexp, %a1		/* counted as unexpected at its level, 1 or 6 (vecs.c irq_unexp) */
+	move.l	16(%sp), %a1		/* counted as unexpected at its level, 1 or 6 (vecs.c irq_unexp) */
+	move.w	6(%a1), %d1
+	and.w	#0x1c, %d1			/* vector offset $64 or $78: 4 x level */
+	lea	irq_unexp, %a1
 	addq.l	#1, (%a1, %d1.w)
 .Ldone:
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
@@ -1298,6 +1301,8 @@ ires_hook:
 /* Mac level 5 (GLUE A/UX mapping: the sound chip): acknowledge it at IPL 7 (vecs.c l5_service) */
 	.globl	l5_handler
 l5_handler:
+	btst	#0, 7(%sp)			/* a frame of .Lprog */
+	bne.w	.Lchain
 	move.w	#0x2700, %sr
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
 	move.l	%sp, %a1
@@ -1305,13 +1310,15 @@ l5_handler:
 	jsr	l5_service
 	move.l	(%sp), %sp
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
-	bra.w	.Lold
+	rte
 
 /* Mac level 4 (GLUE A/UX mapping: the SCC): vecs.c scc_service (serial.device's receive interrupt) at
  * IPL 7. Its result is an INTREQ bit to dispatch into the Amiga level, as l6_handler does (l6_disp,
  * still at IPL 7, so no tick changes disp_* before the handler is entered), or -1. */
 	.globl	scc_irq
 scc_irq:
+	btst	#0, 7(%sp)			/* a frame of .Lprog */
+	bne.w	.Lchain
 	move.w	#0x2700, %sr
 	ISTACKM	scc_sp, 3
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
@@ -1329,11 +1336,13 @@ scc_irq:
 	bpl.w	l6_disp
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	move.l	(%sp), %sp
-	bra.w	.Lold
+	rte
 
 /* Mac device interrupts at levels 2-4 (GLUE A/UX mapping): count, try to silence, return */
 	.globl	macirq_hook
 macirq_hook:
+	btst	#0, 7(%sp)			/* a frame of .Lprog */
+	bne.w	.Lchain
 	move.w	#0x2700, %sr
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
 	move.l	%sp, %a1
@@ -1345,14 +1354,7 @@ macirq_hook:
 	addq.l	#4, %sp
 	move.l	(%sp), %sp
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
-.Lold:						/* a program's handler going on to the old vector: vecs.c irq_chain */
-	move.l	irq_old, -(%sp)
-	bne.s	1f
-	addq.l	#4, %sp
 	rte
-1:	clr.l	irq_old
-	move.w	irq_old_sr, %sr
-	rts
 
 /* Joystick layer (adb.c joy_hook): exec AddLibrary wrapper and lowlevel.library ReadJoyPort.
  * addlib_hook: AddLibrary(a1 = library), a6 = SysBase; runs exec's original, then joy_newlib(lib),
