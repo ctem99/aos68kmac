@@ -22,7 +22,8 @@
  * 'mach', [12] Gestalt 'ram ', [13] boot count (cartridge), [14] render divisor (Display Updates, bootcfg.h), [15] CLUT mode,
  * [16] SCSI ID; [17..21] boot settings (format 3, bootcfg.h: chip set, P96, joystick, fast RAM limit,
  * joystick keys); [22] bit 1 Mac mouse button down at takeover, bit 2 Full Check Mac part written (its
- * AmigaOS part pending); [23] settings block LBA; [24] number of physical RAM chunks n (1..8), [25 + 2k] chunk k start,
+ * AmigaOS part pending), bits 8-15 an ADB game pad (pad/pad.h);
+ * [23] settings block LBA; [24] number of physical RAM chunks n (1..8), [25 + 2k] chunk k start,
  * [26 + 2k] chunk k size in bytes (page aligned, ascending, merged); [41..47] video (format 4,
  * bootcfg.h: Display Mode setting, mode set, video RAM end, mode list); [48..55] serial
  * (bootcfg.h; [48] only so far); [56..62] mode list continued; [63] cartridge.
@@ -65,6 +66,8 @@ extern void takeover(void *h) __attribute__((noreturn));
 /* gate.c: the message on the screen, then back to the ROM (the Mac starts from its next disk) */
 extern void gate_stop(const char *l1) __attribute__((noreturn));
 extern void s2_exit(void) __attribute__((noreturn));   /* stage2.S: back to the ROM without a message */
+
+extern u32 pad_search(void);     /* s2pad.c: an ADB game pad, its bits of HWINFO[22] (pad/pad.h) */
 
 /* screen strings */
 #define S_PAYLOAD "Not started: Kickstart (startup partition damaged)."
@@ -1018,6 +1021,7 @@ void stage2_main(u32 base, u32 scsi_id)
 		if (na) { kv("[s2] AROS ROM patched: ", na); puts_("\n"); }
 	}
 
+	hwinfo[22] |= pad_search();
 	puts_("[s2] takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches+MMU off,\n");
 	if (handoff[8]) { kv("[s2]   payload buffer moved to $", base + handoff[8]); puts_(" (it overlaps the block),\n"); }
 	puts_("[s2]   cartridge, tables, handoff page and ");
