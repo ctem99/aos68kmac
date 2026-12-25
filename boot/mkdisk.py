@@ -519,7 +519,7 @@ def command(argv, prog):
     ap.add_argument('--replace', action='store_true', help='replaces the image file when it exists')
     ap.add_argument('--format', choices=formats.ENDINGS, default='.hda', help="the ending of the image's name in a drawer (default %(default)s)")
     ap.add_argument('--replace-media', action='store_true', help='with --media: replaces the floppy disk and the CD that exist beside the image')
-    ap.add_argument('--scsi-id', type=int, choices=A.SCSI_IDS, default=A.BOOT_ID, help="the SCSI ID in the image's name in a drawer (default %(default)s)")
+    ap.add_argument('--scsi-id', type=int, choices=A.SCSI_IDS, help="the SCSI ID of the hard drive, in the image's name in a drawer (default: the one in the name, else 0)")
     ap.add_argument('--build', default=BUILD, help='the compiled parts (default %(default)s)')
     ap.add_argument('--make-parts', action='store_true', help='make RELEASE=1 cdparts first, where the compiler is')
     a = ap.parse_args(argv)
@@ -531,6 +531,7 @@ def command(argv, prog):
     files = [p for p in [a.ks, a.p96, a.archives, *given, *a.kickstarts, *taken.files] if p]
     if taken and a.disk: raise Refused('Not accepted: --media with --disk (the files that start the images are made beside an image file)')
     out = A.target(a.to, a.scsi_id, a.format) if a.to else None
+    drive = A.drive_id(a.scsi_id, out) if out else None
     if taken and formats.packed(out): raise Refused('Not accepted: --media with %s (the hard drive that images start with is not compressed)' % out)
     for l in taken.lines(): print(l, flush=True)
     disk = None
@@ -562,7 +563,7 @@ def command(argv, prog):
     if out:
         print('Image: %s, %d blocks (%d MB)' % (out, plan.drive * MB, plan.drive))
         if not plan.bare:
-            for l in A.use(out) + media.use(taken, placed, out): print(l)
+            for l in A.use(out, drive) + media.use(taken, placed, out, drive): print(l)
     return 0
 
 

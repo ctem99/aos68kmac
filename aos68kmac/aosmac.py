@@ -18,8 +18,8 @@ usage: aosmac.py window
        aosmac.py copy --from FILE --to DISK --identifier TEXT
        aosmac.py copy --from DISK --to DISK --identifier TEXT
        aosmac.py copy --from DISK --to FILE [--replace]
-       aosmac.py qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--floppy ADF] [--qemu PROGRAM]
-                   [--script [--replace]] [--start]
+       aosmac.py qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--floppy ADF] [--scsi-id ID]
+                   [--qemu PROGRAM] [--script [--replace]] [--start]
        aosmac.py list FILE [--name NAME] [--free] [--dump ADDRESS [BYTES]] [--search TEXT] [--search-bytes HEX] [--compare FILE]
        aosmac.py export FILE --to FILE [--name NAME] [--adapted] [--size 256|512|1024] [--swap] [--pair] [--replace]
        aosmac.py edit FILE [--name NAME] CHANGE... [--extract MODULE FILE] [--save-changes FILE] [--to FILE] [--replace]
@@ -59,7 +59,8 @@ aosmac.py build makes an image with one volume:
                in .gz, .zip or .xz gives a compressed image (formats.py).
   --replace    replaces the image file, and the script of --script, when it exists; without it neither is changed.
   --format     the ending of the name in a drawer: .hda, .img (the same bytes), .img.gz, .img.zip, .img.xz.
-  --scsi-id    the SCSI ID in the name in a drawer, 0 to 6; the port starts from ID 0.
+  --scsi-id    the SCSI ID of the hard drive, 0 to 6: in the name in a drawer and in the qemu command; the port starts from each of them
+               (boot/docs/loader.md "SCSI ID of the startup disk"). Without it the ID in the image's name (HDx), else 0.
   --mac        the Mac model (MODELS): q800, the Quadra 800 (also the Centris 650 and Quadra 650 ROM family; the port
                is tested on the Quadra 800 only).
   --parts      the compiled parts (PARTS): "make RELEASE=1 parts" puts them in boot/out/release, the default; the
@@ -160,9 +161,8 @@ MODELS = {'q800': dict(name='Quadra 800', machine='q800', rom_checksum=0xF1ACAD1
 NAME = 'HD%d0_512'            # BlueSCSI's name: SCSI ID, LUN 0, 512-byte sectors
 DEFAULT_NAME = NAME % 0 + '.hda'
 SCSI_IDS = tuple(range(7))    # 7 is the Mac's own
-BOOT_ID = 0                   # the port starts from this one (boot/docs/loader.md "Use")
+DRIVE_ID = 0                  # of a hard drive without --scsi-id and without one in its name
 QEMU = 'qemu-system-m68k'
-CD_ID = media.CD_ID           # of a CD in qemu, as in test cdinstall
 WORKBENCH = 'Workbench'       # the empty partition that an installer is to fill
 DRIVE_MB = 512                # the size of the hard drive when --size does not say it
 HFS_MB, HFS_MOST = 24, 1000   # the Mac volume of the image: the size without --hfs-mb (with the save states' files), and the largest (../boot/mkimage.py HFS_MB)
@@ -249,14 +249,33 @@ def qemu_version(path, model='q800'):
     return v or 'a qemu without a version line'
 
 
-def qemu_args(model, rom, image, cd=None, qemu=QEMU, floppy=None):
-    """the command as a list: the disk image at SCSI ID 0, the CD image at CD_ID, a floppy image as the disk with media.FLOPPY_ID. A comma in a file name is doubled (qemu's option syntax)"""
-    m = MODELS[model]
+def scsi_ids(image, cd=None, drive=None):
+    """the SCSI IDs of the hard drive, the CD and the floppy image in qemu: the hard drive has drive, else the one in its name, else DRIVE_ID; the CD the
+    one in its name, else media.beside's; one that is taken is passed over"""
+    disc = media.name_id(cd, 'CD') if cd else None
+    d = drive if drive is not None else media.name_id(image)
+    if d is None: d = DRIVE_ID if disc != DRIVE_ID else DRIVE_ID + 1
+    floppy, usual = media.beside(d)
+    if disc is None or disc == d: disc = usual
+    if floppy == disc: floppy = next(i for i in SCSI_IDS if i not in (d, disc))
+    return d, disc, floppy
+
+
+def drive_id(given, image):
+    """the SCSI ID of a hard drive image: given (--scsi-id), else the one in its name, else DRIVE_ID; two that differ are refused"""
+    named = media.name_id(image)
+    if None not in (given, named) and given != named: raise Refused('Not accepted: --scsi-id %d with %s (SCSI ID %d in the name)' % (given, image, named))
+    return next(i for i in (given, named, DRIVE_ID) if i is not None)
+
+
+def qemu_args(model, rom, image, cd=None, qemu=QEMU, floppy=None, drive=None):
+    """the command as a list: the disk image, the CD image and a floppy image as a disk, at scsi_ids. A comma in a file name is doubled (qemu's option syntax)"""
+    m, (hd, disc, fd) = MODELS[model], scsi_ids(image, cd, drive)
     name = lambda p: os.path.abspath(p).replace(',', ',,')
     args = [qemu, '-M', m['machine'], '-m', str(m['ram']), '-bios', os.path.abspath(rom),
-            '-device', 'scsi-hd,scsi-id=0,drive=hd0', '-drive', 'if=none,id=hd0,file=%s,format=raw' % name(image)]
-    if floppy: args += ['-device', 'scsi-hd,scsi-id=%d,drive=fd0' % media.FLOPPY_ID, '-drive', 'if=none,id=fd0,file=%s,format=raw' % name(floppy)]
-    if cd: args += ['-device', 'scsi-cd,scsi-id=%d,drive=cd0' % CD_ID, '-drive', 'if=none,id=cd0,file=%s,format=raw,media=cdrom,readonly=on' % name(cd)]
+            '-device', 'scsi-hd,scsi-id=%d,drive=hd0' % hd, '-drive', 'if=none,id=hd0,file=%s,format=raw' % name(image)]
+    if floppy: args += ['-device', 'scsi-hd,scsi-id=%d,drive=fd0' % fd, '-drive', 'if=none,id=fd0,file=%s,format=raw' % name(floppy)]
+    if cd: args += ['-device', 'scsi-cd,scsi-id=%d,drive=cd0' % disc, '-drive', 'if=none,id=cd0,file=%s,format=raw,media=cdrom,readonly=on' % name(cd)]
     return args
 
 
@@ -291,9 +310,9 @@ def same_script(path, args):
     except OSError: return False
 
 
-def qemu_files(rom, image=None, cd=None, disk_mb=DISK_MB, qemu=None, script=True, model='q800', floppy=None, replace=True):
+def qemu_files(rom, image=None, cd=None, disk_mb=DISK_MB, qemu=None, script=True, model='q800', floppy=None, replace=True, drive=None):
     """what a start in qemu needs, beside the image: (command as a list, script or None, notes). With cd, image is the disk to install on, by
-    default disk_name's: one that is there stays as it is, else it is made empty with disk_mb MB. floppy: a floppy image for DF0:. The script lies
+    default disk_name's: one that is there stays as it is, else it is made empty with disk_mb MB. floppy: a floppy image for DF0:. drive: scsi_ids'. The script lies
     beside the image given, else beside the CD; replace: one that is there with another content is replaced"""
     mac_rom(rom, model)
     notes, given = [], image
@@ -306,7 +325,7 @@ def qemu_files(rom, image=None, cd=None, disk_mb=DISK_MB, qemu=None, script=True
         s.f.close()
         if s.size != media.SECTOR: raise Refused('Not started: %s (raw sectors of %d bytes; build --media writes it out in sectors of %d)' % (cd, s.size, media.SECTOR))
         image = image or disk_name(cd)
-    args, s = qemu_args(model, rom, image, cd, qemu or find_qemu() or QEMU, floppy), script_name(given or cd) if script else None
+    args, s = qemu_args(model, rom, image, cd, qemu or find_qemu() or QEMU, floppy, drive), script_name(given or cd) if script else None
     if s and not same_script(s, args): hosttool.free(s, replace)
     if cd:
         if os.path.exists(image): notes.append('Hard drive: %s, unchanged' % image)
@@ -319,13 +338,13 @@ def qemu_files(rom, image=None, cd=None, disk_mb=DISK_MB, qemu=None, script=True
 
 
 # ---- the image file
-def image_name(scsi_id=BOOT_ID, ending='.hda'):
+def image_name(scsi_id=DRIVE_ID, ending='.hda'):
     return NAME % scsi_id + ending
 
 
-def target(to, scsi_id=BOOT_ID, ending='.hda'):
+def target(to, scsi_id=None, ending='.hda'):
     """the image path of --to: a drawer gets image_name"""
-    return hosttool.in_drawer(to or os.curdir, image_name(scsi_id, ending))
+    return hosttool.in_drawer(to or os.curdir, image_name(DRIVE_ID if scsi_id is None else scsi_id, ending))
 
 
 def first_mb(parts=PARTS):
@@ -412,22 +431,22 @@ def size(hdf, kicks=(), hfs_mb=HFS_MB):
     return -(-(MK.HFS_START + hfs_mb * layout.MB) * B >> 20) + 2 + -(-os.path.getsize(hdf) >> 20)
 
 
-def use(out):
-    """what is done with the image, as lines"""
+def use(out, drive=DRIVE_ID):
+    """what is done with the image, as lines; drive: its SCSI ID (drive_id)"""
     name = os.path.basename(out)
     lines = []
     if formats.packed(out):
         lines.append('Compressed: %s is to be unpacked from it before a BlueSCSI or qemu uses it.' % formats.raw_name(out))
         name = formats.raw_name(out)
-    ok = len(name) <= BLUESCSI_NAME_MAX and name[:2].upper() == 'HD' and name[2:3] in tuple('%d' % i for i in SCSI_IDS)
-    lines.append('BlueSCSI: %s in the root directory of the SD card. The hard drive has SCSI ID %s.' % (
-        name + ' belongs' if ok else 'the file is to be named %s and belongs' % DEFAULT_NAME, name[2] if ok else BOOT_ID))
-    if ok and int(name[2]) != BOOT_ID: lines.append('Not bootable: SCSI ID %s (AmigaOS starts from SCSI ID %d).' % (name[2], BOOT_ID))
+    ok = len(name) <= BLUESCSI_NAME_MAX and media.name_id(name) is not None
+    lines.append('BlueSCSI: %s in the root directory of the SD card. The hard drive has SCSI ID %d.' % (
+        name + ' belongs' if ok else 'the file is to be named %s and belongs' % image_name(drive), drive))
     return lines
 
 
 def build(a):
     out = target(a.to, a.scsi_id, a.format)
+    drive = drive_id(a.scsi_id, out)
     given = media.Media(a.media)
     inputs = [a.kickstart, a.hdf, a.p96, a.mac_rom, *a.kickstarts, *given.files]
     hosttool.not_an_input(out, inputs)
@@ -538,8 +557,8 @@ def build(a):
     name = os.path.basename(out)
     if len(name) > BLUESCSI_NAME_MAX:
         print('Note: %s has %d characters; BlueSCSI takes file names of at most %d' % (name, len(name), BLUESCSI_NAME_MAX))
-    for l in use(out) + media.use(given, placed, out): print(l)
-    if a.mac_rom and not formats.packed(out): show_qemu(*qemu_files(a.mac_rom, out, placed.cd, qemu=a.qemu or QEMU, script=a.script, model=a.mac, floppy=placed.floppy))
+    for l in use(out, drive) + media.use(given, placed, out, drive): print(l)
+    if a.mac_rom and not formats.packed(out): show_qemu(*qemu_files(a.mac_rom, out, placed.cd, qemu=a.qemu or QEMU, script=a.script, model=a.mac, floppy=placed.floppy, drive=drive))
     return 0
 
 
@@ -551,7 +570,7 @@ def show_qemu(args, script, notes):
 
 
 def start(a):
-    args, script, notes = qemu_files(a.mac_rom, a.disk if a.cd else a.image, a.cd, a.disk_mb, a.qemu, a.script, a.mac, a.floppy, a.replace)
+    args, script, notes = qemu_files(a.mac_rom, a.disk if a.cd else a.image, a.cd, a.disk_mb, a.qemu, a.script, a.mac, a.floppy, a.replace, a.scsi_id)
     show_qemu(args, script, notes)
     if not a.start: return 0
     sys.stdout.flush()
@@ -731,7 +750,7 @@ def main(argv=None):
     b.add_argument('--to', help='the image file, or a drawer for %s (default: %s here); .gz, .zip, .xz: compressed' % (DEFAULT_NAME, DEFAULT_NAME))
     b.add_argument('--replace', action='store_true', help='replaces the image file, and the script of --script, when it exists')
     b.add_argument('--format', choices=formats.ENDINGS, default='.hda', help="the ending of the image's name in a drawer (default %(default)s)")
-    b.add_argument('--scsi-id', type=int, choices=SCSI_IDS, default=BOOT_ID, help="the SCSI ID in the image's name in a drawer (default %(default)s)")
+    b.add_argument('--scsi-id', type=int, choices=SCSI_IDS, help="the SCSI ID of the hard drive, in the image's name in a drawer and in the qemu command (default: the one in the name, else 0)")
     b.add_argument('--mac', default='q800', help='the Mac model: %s' % ', '.join(MODELS))
     b.add_argument('--parts', default=PARTS, help='the compiled parts (default %(default)s)')
     b.add_argument('--make-parts', action='store_true', help='make RELEASE=1 parts first, where the compiler is')
@@ -741,6 +760,7 @@ def main(argv=None):
     q.add_argument('--disk', help='with --cd: the hard disk image to install on (default: the name of the CD image with -disk.hda)')
     q.add_argument('--disk-mb', type=int, default=DISK_MB, help='with --cd: its size in MB when it is made (default %(default)s)')
     q.add_argument('--floppy', help='a floppy image for DF0:')
+    q.add_argument('--scsi-id', type=int, choices=SCSI_IDS, help='the SCSI ID of the hard drive (default: the one in its name, else 0)')
     q.add_argument('--mac-rom', required=True, help='the Mac ROM')
     q.add_argument('--qemu', help='the qemu program (default: the one found)')
     q.add_argument('--script', action='store_true', help='writes the command as a script beside the image')

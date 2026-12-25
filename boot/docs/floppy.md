@@ -73,9 +73,9 @@ tab Floppies and CD; boot/media.py). What each image is comes from what is in it
 by name. The drive gets the empty partitions Workbench and Work for the installer, and at its end the small
 partition Floppies; beside the drive's image file:
 
-- the first floppy image as the SCSI disk with ID 1 (on a BlueSCSI `HD10_512.hda`): in DF0: when the Mac starts
+- the first floppy image as the SCSI disk with ID 1, or 2 beside a hard drive with ID 1 (on a BlueSCSI `HD10_512.hda`): in DF0: when the Mac starts
   (Disks at startup);
-- a CD image as the SCSI CD-ROM with ID 3 (`CD3 <volume>.iso`): one of raw sectors (alone, by its .cue or .ccd)
+- a CD image as the SCSI CD-ROM with ID 3, or 4 beside a hard drive with ID 3 (`CD3 <volume>.iso`): one of raw sectors (alone, by its .cue or .ccd)
   written out in sectors of 2048 bytes, its data track alone; one of 2048-byte sectors is used where it is.
 
 Kickstart has no CD filesystem, so a CD starts from a floppy disk. It is made from the CD's own files when they have
@@ -87,7 +87,7 @@ C/Assign in its root), which a small disk mounts and hands over to. A CD with ne
 The volume Floppies holds every floppy image (or the boot disk made from the CD), each with an icon whose double
 click puts it into DF0: (the tool Floppy beside them), and the icon Eject, which empties DF0:. When an installer
 asks for the next disk, its icon is double-clicked; before the restart at the end, Eject lets the Mac start from
-the hard drive. Without the SCSI disk with ID 1 the Mac starts from it anyway. Test media.
+the hard drive. Without the SCSI disk of the floppy image the Mac starts from it anyway. Test media.
 
 ### Disks at startup
 
