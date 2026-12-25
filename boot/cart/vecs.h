@@ -35,7 +35,7 @@ void icr_out(int ipl);                         /* vecs.c: the ICR cells and INTR
 extern u8 beam_n;                              /* vecs.c: renders since the program did more to the chips than read the beam */
 extern u8 beam_rd;                             /* vecs.c: the beam position read on VBR 0 since the last render (chip.c) */
 extern u32 beam_pc;                            /* vecs.c: the last such read's instruction, 0: at level 3 or above */
-void vb_poll(u32 frame);                       /* vecs.c: INTREQR read */
+void vb_poll(u32 frame);                       /* vecs.c: INTREQR, DSKBYTR read */
 void tod_hi(int b), tod_free(int b);           /* vecs.c: a read of TODHI (before it) or of TODLO (after it) */
 
 extern u16 intena, intreq, dmacon;
@@ -130,6 +130,7 @@ extern const struct ch_ops *co;          /* vecs.c: the chips' module, or 0 */
 void cx_work(const struct cx *q);
 extern u16 *spr_clxp;                    /* where cx_work and spr_bplcol put what they find: spr_clx, or the line's word (chips/chips.c) */
 u32 spr_sig(int m);
+extern u8 spr_fr;                     /* the SPRxCTL of the sprites that it was called with, ORed */
 #define SPR_PGN 16                       /* sprite.c spr_pg: pages the sprite DMA read in a frame, at most */
 extern u16 spr_pg[SPR_PGN];          /* their page numbers (address >> 12, within the chip RAM size), for idle frames (vecs.c) */
 extern int spr_pgn;                  /* their number; SPR_PGN + 1: more */
@@ -198,12 +199,15 @@ int  vbr_ours(int n, u32 v);
 u32  vbr_get(int n);                             /* slot n of the Amiga table (guarded slots of page 0 included) */
 void vbr_put(int n, u32 v);
 void vbr_guard_low(volatile u32 *alias);
-int  vbr_low_fix(int after);                    /* around a write into page 0 */
-void vbr_low_enter(int s);
+void vbr_low_fix(int after);                    /* around a write into page 0 */
+void vbr_low_enter(void);
 extern volatile u32 *vbr_low_w;
 int  vecs_prog_ram(u32 a);                       /* vecs.c: a lies in RAM a program can own */
-void low_shut(void);                             /* chip.c: a program starts: page 0 write protected again */
-void custom_rmode(int on);                       /* chip.c: a program runs on VBR 0: page 0 protected */
+extern u8 low_back;                              /* chip.c: page 0 write protected again at the next tick: */
+void low_close(void);                            /* by this */
+extern volatile u32 *cm_d; extern u32 cm_v;      /* chip.c: a program's own MMU tables are on: its descriptor of page $1000, as last seen */
+void mmu_modes(void);                            /* chip.c: chip RAM takes the cache modes of a program's MMU tables, in a takeover */
+extern u32 mmu_v[16];                            /* vbr.c: what programs wrote to the MMU's registers */
 void low_open(void);                             /* chip.c: page 0 writable (the program's own memory) */
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
 /* chip.c: the M-bit collector: users (bits of a byte per page) over regions, in exec
@@ -225,11 +229,12 @@ u32 mb_take(u32 id, u32 lo, u32 hi, u32 *bm);
 extern u32 mbit_self;                            /* chip.c: M bit self-check at the start, 1 right */
 void crash_super(void (*fn)(void));              /* crash.c: fn in supervisor mode at IPL 7 (exec Supervisor) */
 struct rpt_ent;
-extern u8 vbr_virt0; extern u32 whd_keys;         /* vbr.c: a program runs on the virtual VBR 0 (WHDLoad); its key handler */
+extern u8 vbr_virt0; extern u32 whd_keys;         /* vbr.c: a takeover, a program's own vectors in use; WHDLoad's key handler */
+extern u8 vbr_lost;                              /* cart.S acc_low: the CPU was on VBR 0 */
+void vbr_tick(u32 v, u32 pc);                    /* vbr.c: the tick found VBR at v, or a level handler in an adopted table */
 extern u32 vbr_res_a;                            /* vbr.c: the program's unused vectors still to clear (vbr_res_clear) */
 void vbr_res_clear(void);
 extern volatile u32 *vbr_os;
-int vbr_whd_enter(u32 anchor);                   /* vbr.c: WHDLoad's MOVEC VBR rerouted, VBR 0 virtual */
 void rec_take(int on, u32 anchor);               /* vbr.c: program records at the takeover (1) and the return (0) */
 struct rc_c2p;
 void c2p_rec(struct rc_c2p *c);                  /* vecs.c: a record's c2p routine looked for from the takeover on (0: none) */
@@ -242,7 +247,7 @@ extern const struct sv_ent sv_vecs[], sv_paula[];
 void paula_mem(u16 *q);                          /* paula.c: the manual-mode word queues' memory (vecs.c rnd_alloc) */
 extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the load key, + 16 * file slot */
 void sav_c2p(void), sav_follow(void);            /* vecs.c: before a save or load; after a load's cells */
-void sav_base(u32 anchor), sav_end(void);        /* vbr.c: the takeover, an address in the code that set VBR 0; the return */
+void sav_base(u32 anchor), sav_end(void);        /* vbr.c: the takeover, an address in the code that set VBR; the return */
 void sav_hold(u32 task), sav_drop(u32 task);    /* vbr.c: WHDLoad's start and end (its task) */
 void own_del(u32 lo);
 extern u8 ln_due;                               /* vecs.c: the beam has more lines than the renderer's per-line tables */
@@ -253,7 +258,7 @@ void joy_set(int on);                            /* adb.c: the joystick layer on
 extern u8 rec_on;                                /* vbr.c: a takeover is going on */
 void chip_live(int set);                         /* vecs.c: chip set changed while programs run (program records) */
 void agnus_live(int ntsc);                       /* vecs.c: Agnus PAL or NTSC, its clocks (boot settings, program records) */
-int vbr_whd_patch(u32 anchor);
+int vbr_search(u32 at);                          /* vbr.c: a program's MOVEC VBR and MMU instructions near at rerouted */
 extern u16 irq_soft;
 extern signed char irq_new;                              /* chip.c custom_write: INTENA or INTREQ written with SET */
 int  vecs_disp(int ipl, int bit);                /* vecs.c: INTREQ bit set up for cart.S l6_disp from another interrupt, or -1 */

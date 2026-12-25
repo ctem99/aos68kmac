@@ -26,12 +26,12 @@
  *    vbr_tab keeps its value. A value written back that is the cartridge's own for that slot (a
  *    program restoring what it read) puts back the handler the Amiga table had at start; one that is
  *    the cartridge's and a difference is the program's own handler and that difference (vbr_own).
- *  - A program that moves VBR to a table of its own (MOVEC to VBR; 68040.library does it with a
- *    copy of the table it found): the next VIA1 tick (vecs_service1) adopts that table as the Amiga
- *    table and sets VBR back to vbr_tab; slots of the new table that hold the cartridge's values
- *    get the previous Amiga table's handlers. The tick needs the program's table to send level 6
- *    to the cartridge (a copy does); a new table with a handler of its own at $78 is not caught
- *    (MOVEC cannot be trapped).
+ *  - A program that moves VBR (M68040 UM 8.1: the vector table lies where VBR says) does it with MOVEC, which no 68040
+ *    traps. So the MOVECs in a program's code are found before they run and rerouted ("Rerouted instructions" below): the
+ *    CPU stays on vbr_tab whatever the program's own table holds, and that table is adopted as the Amiga table
+ *    (vbr_adopt); slots of it that hold the cartridge's values get the previous Amiga table's handlers. A MOVEC that was
+ *    not found is seen by the next VIA1 tick (vecs_service1, vbr_tick) when the table at the new VBR sends level 6 or an
+ *    access fault to the cartridge: a copy of the table does, and page 0 does as far as the program left those slots.
  *  - The slot holds the cartridge's value while a program's handler is in the Amiga table, so putting back what was
  *    read there changes no cell. chip.c vbr_took knows it by the words that the access wrote, and takes it for a
  *    handler put back only in a slot that got a program's value through vbr_tab before: a program that saves the
@@ -39,18 +39,12 @@
  * Hooks for programs that manage vectors themselves (vecs.h): vbr_amiga (the Amiga table),
  * vbr_adopt(table), vbr_ours(slot, value), vbr_get/vbr_put (slot n of the Amiga table).
  *
- * VBR 0 (a program running on the table at address 0 itself: WHDLoad with NoVBRMove sets VBR to 0
- * for the installed program, and checks at every resload call that it stays 0, so it cannot be moved
- * back): the CPU then takes every exception through page 0. The slots the cartridge needs there
- * (access fault 2, trace 9, Line-A 10, the Mac interrupt levels) are guarded (vbr_guard_low): page 0 is write
- * protected while VBR is 0 (chip.c custom_rmode), those cells keep the cartridge's handlers, and a long a program writes into one
- * of them goes into vbr_low, the Amiga view of the slot, for the state it was written in ([0] VBR on
- * vbr_tab, [1] VBR at 0). A write of the cartridge's own value changes nothing: WHDLoad swaps the low
- * chip memory between the operating system and the installed program (both directions, after
- * loading VBR), and writes back what it read, which in guarded cells is the cartridge's handler;
- * each state keeps its own handlers that way. A value that is the cartridge's handler and a difference is the program's
- * own handler and that difference (vbr_own). Other cells of page 0 take writes as they come. A tick
- * that finds VBR at 0 leaves it there (vecs_service1).
+ * Page 0 (the table of a program whose VBR is 0): the slots that the cartridge has in vbr_tab hold its handlers in page 0
+ * too (vbr_guard_low), for a VBR 0 that a MOVEC not found sets; what the program or exec had there is vbr_low, the Amiga
+ * view of the slot, until a program writes a handler of its own into the cell, which is then the slot's. A program that
+ * swaps the low chip memory between the operating system and itself (WHDLoad, both directions, after loading VBR) writes
+ * back what it read, the cartridge's handler, and changes nothing by it. A value that is the cartridge's handler and a
+ * difference is the program's own handler and that difference (vbr_own). Other cells of page 0 take writes as they come.
  * Cost in normal use: none. Kickstart 40.063 puts the chip RAM MemHeader at $1000 and ExecBase into
  * the $C00000 memory, so page 0 holds the vectors only; the test suite's runs (Workbench, MultiView,
  * serial transfer, HWProbe) take one fault there, exec's clear of $0 at boot. */
@@ -72,7 +66,8 @@ extern u8 vbr_stubs[];                  /* cart.S: 10 bytes per slot */
 static u32 stub(int n) { return (u32)vbr_stubs + 10 * (u32)n; }
 extern void exc_hook(void), exc_hook2(void);
 u32 vbr_chain[32];                      /* the handler that a program which saved exc_hook from slot n means by it */
-int vbr_ours(int n, u32 v) { return v == stub(n) || v == vbr_w[n] || (v == (u32)exc_hook && n < 32 && vbr_chain[n]); }
+extern void acc_low(void);              /* cart.S: page 0's slot 2, an access fault on a VBR 0 that nothing has seen */
+int vbr_ours(int n, u32 v) { return v == stub(n) || v == vbr_w[n] || (v == (u32)exc_hook && n < 32 && vbr_chain[n]) || (n == 2 && v == (u32)acc_low); }
 /* A program has read slot n of vbr_tab and put a handler of its own before what it found (68040.library: a Line-F word that it does
  * not emulate goes to the handler it saved). The CPU enters exc_hook2 from now on, so that an entry at exc_hook is that
  * program's call, and goes to the handler the Amiga table had then; the program's own again would be a loop without end. One such
@@ -83,17 +78,17 @@ static void chained(int n)
 }
 
 u8 vbr_guard[256];                      /* guarded slot of page 0: its index in vbr_low + 1 (cart.S vbr_common) */
-u32 vbr_low[2][16];                     /* Amiga view of the guarded slots: [0] VBR on vbr_tab, [1] VBR 0 */
+u32 vbr_low[16];                        /* Amiga view of the guarded slots */
 volatile u32 *vbr_low_w;                /* writable alias of page 0 once it is guarded (chip.c) */
 static u8 low_slot[16], low_n;
-static int vbr_at0(void) { u32 v; __asm__ volatile("movec %%vbr, %0" : "=d"(v)); return v == 0; }
+static u32 low_cell(int n) { return n == 2 ? (u32)acc_low : vbr_w[n]; }
 
 /* The handler a program means by the value v it left in slot n, where its own is h. A vector is plain memory (UM 8.1)
  * that a program may also change in place (a replayer adds 48 to its level 6 vector: Naughty Ones), and what it read
  * there may have been the cartridge's handler. So a value in the cartridge's range is that handler and a difference,
- * and the program's own is h and the same difference; the handler itself is h. A stub is a vector copied from its
- * slot, and so is another slot's handler while h is still the ROM's: the handlers lie as close to each other as a
- * program's own, so where h is the program's the value is a difference. */
+ * and the program's own is h and the same difference; the handler itself is h. Another slot's stub or handler is a vector
+ * copied from there while h is still the ROM's: stubs and handlers lie as close to each other as a program's own, so
+ * where h is the program's the value is a difference. */
 extern u8 cart_end[];                   /* cart/link.ld */
 __attribute__((noinline)) static u32 vbr_own(int n, u32 v, u32 h)
 {
@@ -101,40 +96,38 @@ __attribute__((noinline)) static u32 vbr_own(int n, u32 v, u32 h)
 	int m;
 	if (v < 0x00F00000 || v >= (u32)cart_end) return v;
 	if (vbr_ours(n, v)) return h;
-	if (s < 2560 && !(s % 10)) return v;
-	if (h >= 0x00F00000) for (m = 0; m < 32; m++) if (v == vbr_w[m]) return stub(m);
+	if (h >= 0x00F00000) {
+		if (s < 2560 && !(s % 10)) return v;
+		for (m = 0; m < 32; m++) if (v == vbr_w[m]) return stub(m);
+	}
 	return h + v - vbr_w[n];
 }
-/* slot n of the Amiga table */
-/* page 0 is write protected only on VBR 0 (chip.c custom_rmode) and before a program writes there; else a guarded cell
- * takes a program's write itself, and reads as vbr_low[0] while it holds the cartridge's handler; with a difference
+/* slot n of the Amiga table. Page 0 is write protected until a program writes there (chip.c low_free); then a guarded cell
+ * takes a program's write itself, and reads as vbr_low while it holds the cartridge's handler; with a difference
  * added to that it gets the program's value */
 u32 vbr_get(int n)
 {
-	int i = vbr_guard[n] - 1, s;
+	int i = vbr_guard[n] - 1;
 	u32 c, v, h;
 	if (vbr_amiga || i < 0) return vbr_amiga[n];
-	s = vbr_at0();
-	h = vbr_low[s][i];
-	if (s || !vbr_low_w) return h;
+	h = vbr_low[i];
+	if (!vbr_low_w) return h;
 	c = vbr_low_w[n];
 	v = vbr_own(n, c, h);
 	if (v != c && v != h) vbr_low_w[n] = v;
 	return v;
 }
-/* a guarded cell that holds the cartridge's handler keeps it: page 0 may be the CPU's table again without a tick */
+/* a guarded cell that holds the cartridge's handler keeps it */
 void vbr_put(int n, u32 v)
 {
-	int i = vbr_guard[n] - 1, s = vbr_at0();
-	if (!vbr_amiga && i >= 0 && (s || !vbr_low_w || vbr_ours(n, vbr_low_w[n]))) {
-		if (!s) vbr_low[0][i] = v;
-		vbr_low[1][i] = v;
-	} else (vbr_amiga || !vbr_low_w ? vbr_amiga : vbr_low_w)[n] = v;
+	int i = vbr_guard[n] - 1;
+	if (!vbr_amiga && i >= 0 && (!vbr_low_w || vbr_ours(n, vbr_low_w[n]))) vbr_low[i] = v;
+	else (vbr_amiga || !vbr_low_w ? vbr_amiga : vbr_low_w)[n] = v;
 }
 
 /* Guard the cartridge's slots of page 0 (after they are set in vbr_tab and the MMU is on): their
- * cells get the cartridge's handlers, the values they held (exec's) become the Amiga view of both
- * states. alias = writable view of page 0. */
+ * cells get the cartridge's handlers, the values they held (exec's) become the Amiga view.
+ * alias = writable view of page 0. */
 void vbr_guard_low(volatile u32 *alias)
 {
 	static const u8 own[] = { 2, 9, 10, 25, 26, 27, 28, 29, 30 };
@@ -142,75 +135,86 @@ void vbr_guard_low(volatile u32 *alias)
 	for (i = 0; i < sizeof own; i++) {
 		int n = own[i];
 		if (vbr_w[n] == stub(n)) continue;
-		vbr_low[0][low_n] = vbr_low[1][low_n] = alias[n];
+		vbr_low[low_n] = alias[n];
 		low_slot[low_n++] = (u8)n;
 		vbr_guard[n] = (u8)low_n;
-		alias[n] = vbr_w[n];
+		alias[n] = low_cell(n);
 	}
 	vbr_low_w = alias;
 }
 
-/* The guarded cells of page 0 get the cartridge's handlers, what programs left in them becomes the Amiga view: of both
- * states for a write with VBR on vbr_tab (s 0: page 0 holds it when the program loads VBR with 0), else of VBR 0 alone.
- * s 0: also when page 0 is write protected again (chip.c custom_rmode) */
-void vbr_low_enter(int s)
+/* The guarded cells of page 0 get the cartridge's handlers, what programs left in them becomes the Amiga view: page 0 is
+ * write protected again (chip.c low_close), or the ROM wrote there while it was (vbr_low_fix) */
+void vbr_low_enter(void)
 {
 	int i;
 	for (i = 0; i < low_n; i++) {
 		int n = low_slot[i];
 		u32 v = vbr_low_w[n];
-		if (vbr_ours(n, v)) continue;            /* WHDLoad's swap writes back what it read */
-		v = vbr_own(n, v, vbr_low[s][i]);
-		if (!s) vbr_low[0][i] = v;
-		vbr_low[1][i] = v;
-		vbr_low_w[n] = vbr_w[n];
+		if (vbr_ours(n, v)) continue;            /* a program that swaps page 0 writes back what it read */
+		vbr_low[i] = vbr_own(n, v, vbr_low[i]);
+		vbr_low_w[n] = low_cell(n);
 	}
 }
-/* A program starts (rec_cmd_start, rec_task_start): page 0 that the one before had written is write protected again, so
- * that its first write there is seen; what that one left for VBR 0 is no handler of this one */
-extern int rmode;                                /* chip.c: a program runs on VBR 0 */
-COLD static void low_start(void)
-{
-	int i;
-	if (rmode) return;
-	low_shut();
-	for (i = 0; i < low_n; i++) vbr_low[1][i] = vbr_low[0][i];
-}
-/* The program's values of the guarded cells of page 0, from state s of vbr_low, where they hold the cartridge's */
-static void low_own(int s)
+/* The program's values of the guarded cells of page 0 where they hold the cartridge's */
+static void low_own(void)
 {
 	int i;
 	for (i = 0; i < low_n; i++)
-		if (vbr_ours(low_slot[i], vbr_low_w[low_slot[i]])) vbr_low_w[low_slot[i]] = vbr_low[s][i];
+		if (vbr_ours(low_slot[i], vbr_low_w[low_slot[i]])) vbr_low_w[low_slot[i]] = vbr_low[i];
 }
 /* Around a write into the protected page 0 (chip.c): before it the guarded cells get the program's values, so that a
- * word or a sum written there meets them; after it (1) vbr_low_enter. Returns 1 when VBR is 0. */
-int vbr_low_fix(int after)
-{
-	int s = vbr_at0();
-	if (after) vbr_low_enter(s);
-	else low_own(s);
-	return s;
-}
+ * word or a sum written there meets them; after it (1) vbr_low_enter */
+void vbr_low_fix(int after) { if (after) vbr_low_enter(); else low_own(); }
 
-/* A program that takes the machine over may set VBR 0 (WHDLoad with NoVBRMove does for the installed program, and reads
- * it back at every resload call). On VBR 0 the CPU takes every exception through page 0, so the cartridge's slots there
- * must be guarded by write protection, and an exception frame stacked into page 0 (a supervisor stack at $400: boot
- * blocks, WHDLoad's Kickstart emulation) then faults while it is stacked and halts the CPU. So VBR 0 is virtual, whoever
- * sets it: at a program's first write into page 0, or when the cartridge finds VBR 0 (the tick, or a write there on
- * VBR 0), the MOVEC to and from VBR around that code (+-96 KB: $4E7A/$4E7B with control register $801)
- * become MOVEC with control register $FFF, which a 68040 rejects as an illegal instruction (M68040 UM
- * MOVEC: unimplemented control registers); cart.S movec_hook carries them out on vbr_virt (vbr_movec).
- * The CPU stays on vbr_tab, the program sees VBR 0 and page 0 as its vector table (vbr_amiga 0, the
- * cells writable, chip.c low_open), the custom page traps reads as for VBR 0 (chip.c custom_rmode). A
- * MOVEC of another value to VBR ends it: the Amiga table the system had (vbr_os) again. */
-u8 vbr_virt0;                           /* a program runs on the virtual VBR 0 */
+/* Rerouted instructions. The CPU's vector table and its translation are the cartridge's: with a table of the program's own
+ * in VBR the VIA1 tick goes to that program's handler at $78 and ends for good, a VBR 0 with the supervisor stack in a
+ * page 0 still write protected halts the CPU (UM 7.6.3), and with TC 0 or a program's own page tables the block, the Mac's
+ * chips and the traps are gone. On an Amiga a program may set them all (UM 3 and 8.1), and a 68040 traps no MOVEC of
+ * the supervisor. So they are found in the program's code (vbr_search) and get a control register that
+ * a 68040 does not have, which it takes as an illegal instruction (UM 8.2.4: "a MOVEC instruction with an undefined register
+ * specification field in the first extension word"); cart.S movec_hook has vbr_movec carry them out:
+ *   $801 VBR -> $FFF; $003-$007 TC, ITT0, ITT1, DTT0, DTT1 -> $FF3-$FF7; $806 URP, $807 SRP -> $FFC, $FFD;
+ *   RESET with JMP (A0) behind it in one long, the ROM's restart code (HRM, "MagicResetCode") -> MOVEC A0,$FFA.
+ * VBR: the program's table becomes the Amiga table, page 0 or its own (vbr_moved). The MMU's: the value is kept
+ * and read back, the cartridge's tables stay; in a takeover chip RAM has the cache modes of the program's tables (chip.c
+ * mmu_modes). Before the first write the CPU's own are read, as a program that looks whether translation is on finds it.
+ * Searched is +-96 KB around an address of the program's code, once for each address and program start:
+ *  - where a program goes on in supervisor mode (vbr_look: cart.S super_hook, sstate_hook, exec's Supervisor and
+ *    SuperState), as MOVEC is privileged: its code is unpacked and in place by then;
+ *  - at a program's first write into page 0 (chip.c low_fault): boot blocks that enter supervisor mode by a vector;
+ *  - at a VBR that the tick finds moved (vbr_tick).
+ * A MOVEC word pair in data must not change: one counts with a privileged instruction or an RTS near it (NEAR_VBR,
+ * NEAR_MMU, bytes: every MOVEC of those registers in the programs measured but packed ones has one there; by chance
+ * one search in 10,000 hits, computed), the MMU's only with a write to one of them in the range.
+ *
+ * A takeover (vbr_virt0): the program's own handlers take the Amiga's interrupts from page 0 or from its table. It begins with
+ * VBR 0 (WHDLoad with NoVBRMove) or with a table of its own that holds another handler than the system's for a
+ * level (WHDLoad's default), at the MOVEC or when the handler gets there; page 0 is its memory (chip.c low_open), the
+ * records and the save states' baseline follow. It ends when the program puts back what it read from VBR, and at the
+ * next command's start. vbr_os is the table the system has: what a program leaves in VBR becomes it there. */
+#define NEAR_VBR 128
+#define NEAR_MMU 32
+#define LOOK_N   8
+#define W16(a) (*(volatile u16 *)(a))
+#define W32(a) (*(volatile u32 *)(a))
+u8 vbr_virt0;                           /* a takeover */
+u8 vbr_lost;                            /* cart.S acc_low: the CPU was on VBR 0 */
+u32 vbr_sa;                             /* cart.S look: the address looked at last */
+static u32 look_a[LOOK_N];              /* searched around */
+u32 mmu_v[16];                          /* the MMU registers' values, by the rerouted number's last digit: 3 TC, 12 URP; 1: the CPU's own URP */
+COLD static void mmu_first(void)
+{
+#define MV(r, i) __asm__ volatile("movec %%" r ", %0" : "=r"(mmu_v[i]))
+	MV("urp", 1); MV("urp", 12); MV("srp", 13); MV("tc", 3); MV("itt0", 4); MV("itt1", 5); MV("dtt0", 6); MV("dtt1", 7);
+}
+static u8 look_n;
 static char kept_k[RC_KEY];             /* WHDLoad's Slave as whd_kept found it, for kept_a's run */
 static u32 kept_a;
-volatile u32 *vbr_os;                   /* the Amiga table before VBR 0 */
+volatile u32 *vbr_os;                   /* the system's table */
 u32 vbr_movec_c, vbr_patched_c;
-#define MOVEC_VIRT 0x0FFF
 int vecs_ram_addr(u32 a);
+extern void goaway(void);
 /* the running task is WHDLoad: its name or, for a CLI process, its command name ends in "WHDLoad"
  * (exec/tasks.i ln_Name 10, dos/dosextens.h pr_CLI 172, cli_CommandName 16) */
 static int ends_whd(const volatile u8 *s, u32 n)
@@ -241,40 +245,86 @@ static int task_whd(u32 t)
 	s = *(volatile u32 *)(cli + 16) << 2;
 	return s && vecs_ram_addr(s) && ends_whd((volatile u8 *)(s + 1), *(volatile u8 *)s);
 }
-static int is_whdload(void) { return task_whd(this_task()); }
 /* WHDLoad's own handler of the Amiga interrupt levels, 0: not found. With its vector table moved WHDLoad enters every
  * level there: a key waiting in CIA-A is compared with its QuitKey, DebugKey and RestartKey, then the program's handler is
  * entered from the vector at the frame's vector offset. With NoVBRMove it is in memory unused, and a Slave without key
  * code of its own (Sensible World of Soccer 1.7) could not be quit; disp_set (vecs.c) enters it while a key waits. Found
  * by its start (WHDLoad 20.1, $9F1210 under that game): subq.l #8,sp; move sr,(sp); ori #$700,sr; movem.l d0/a0-a1,-(sp);
  * movea.l d16(pc),a0 (the entries of single levels test their INTREQ bit there). */
-u32 whd_keys;
-int vbr_whd_patch(u32 anchor)
+u32 whd_keys, vbr_res_a;
+/* a word within d bytes of the MOVEC at a that supervisor code has: MOVE USP, RESET to MOVEC, MOVE #,SR */
+static COLD int priv_near(u32 a, u32 d)
 {
-	u32 a, lo, hi, ok = 0;
-	int n = 0, whd;
-	if (anchor < 0x1000 || anchor >= 0x00F00000 || !vecs_prog_ram(anchor)) return 0;
-	lo = (anchor > 0x19000 ? anchor - 0x18000 : 0x1000) & ~1u;
-	hi = anchor + 0x18000 < 0x00F00000 ? anchor + 0x18000 : 0x00F00000;
-	whd_keys = 0;
-	whd = is_whdload();                              /* its quit key alone */
-	for (a = lo; a + 4 <= hi; a += 2) {
+	u32 b;
+	for (b = a - d; b <= a + d; b += 2) {
 		u16 w;
+		if (b == a || b == a + 2 || !vecs_prog_ram(b)) continue;
+		w = W16(b);
+		if ((u16)(w - 0x4E60) < 0x1C || w == 0x46FC) return 1;
+	}
+	return 0;
+}
+/* the search around an address of a program's code; the number of MOVEC VBR and RESET rerouted */
+COLD int vbr_search(u32 at)
+{
+	u32 a, lo, hi, mmu = 0, m = 0;
+	int n = 0;
+	if (at < 0x1000 || !vecs_prog_ram(at)) return 0;
+	for (a = 0; a < look_n; a++) if (look_a[a] == at) return 0;
+	if (look_n == LOOK_N) return 0;
+	look_a[look_n++] = at;
+	lo = (at > 0x19000 ? at - 0x18000 : 0x1000) & ~1u;
+	hi = at + 0x18000;
+	for (a = lo; a < hi; a += 2) {
+		u16 w, x, r;
 		/* a page of a program's RAM: the block's read-only view (memmap.h MMX_VIEW, 1 MB above the
 		 * start of fast RAM) holds the cartridge's own MOVEC to VBR, and a write there faults
 		 * (WHDLoad loaded at the top of the fast RAM below it, Alien Breed 3D) */
-		if (a == lo || !(a & 0xFFF)) ok = vecs_prog_ram(a) && vecs_prog_ram(a | 0xFFF);
-		if (!ok) continue;
-		w = *(volatile u16 *)a;
-		if (whd && *(volatile u32 *)a == 0x007C0700 && *(volatile u32 *)(a + 6) == 0x80C0207A) whd_keys = a - 4;
-		if ((w & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(a + 2) & 0x0FFF) == 0x0801) {
-			*(volatile u16 *)(a + 2) |= MOVEC_VIRT;
-			n++;
-		}
+		if ((a == lo || !(a & 0xFFF)) && (!vecs_prog_ram(a) || !vecs_prog_ram(a | 0xFFF))) { a = (a | 0xFFF) - 1; continue; }
+		w = W16(a);
+		if ((u16)(w - 0x4E70) > 0x4FF9 - 0x4E70 && w != 0x2E7C && w != 0x007C) continue;
+		if (!vecs_prog_ram(a + 9)) continue;
+		x = W16(a + 2);
+		r = x & 0x0FFF;
+		if ((w & 0xFFFE) == 0x4E7A) {
+			if (r == 0x801) {
+				if (!priv_near(a, NEAR_VBR)) continue;
+				r = 0xFFF; n++;
+			} else if ((u16)(r - 3) < 5 || (r & 0xFFE) == 0x806) {
+				if (!(mmu | (w & 1)) || !priv_near(a, NEAR_MMU)) continue;
+				if (!mmu) { mmu = 1; a = lo - 2; continue; }     /* reads in front of the write too */
+				r = r & 0x800 ? r + 0x7F6 : r | 0xFF0; m++;
+			} else continue;
+			W16(a + 2) = (x & 0xF000) | r;
+		} else if (w == 0x4E70 && x == 0x4ED0) { W32(a) = 0x4E7B8FFA; n++; }
+		else if (w == 0x007C && x == 0x0700 && W32(a + 6) == 0x80C0207A) {
+			if (whd_keys != a - 4) vbr_res_a = whd_keys = a - 4;
+		} else if ((w == 0x4FF8 && (u16)(x - 1) < 0x1000) || ((w == 0x4FF9 || w == 0x2E7C) && !x && (u16)(W16(a + 4) - 1) < 0x1000))
+			low_open();                      /* SP loaded with an address in page 0: the first exception stacks its frame there */
 	}
-	if (n) __asm__ volatile("nop\n\tcpusha %%bc\n\tnop" ::: "memory");
-	vbr_patched_c += (u32)n;
+	if (n | m) {
+		__asm__ volatile("nop\n\tcpusha %%bc\n\tnop" ::: "memory");
+		vbr_patched_c += (u32)n + m;
+		puts_("[vecs] "); dec_((u32)n); puts_(" VBR, "); dec_(m); puts_(" MMU instructions rerouted near $"); hex(at, 8); puts_("\n");
+	}
 	return n;
+}
+/* A program goes on at a in supervisor mode (cart.S look; + 1: in line, exec SuperState). exec's Supervisor runs a routine
+ * that ends with RTE: most are a few instructions, whose MOVEC would be among them. The rest, one that writes a register
+ * that is rerouted, goes on elsewhere or has no RTE near, is a program that may take the machine: searched. */
+COLD u32 vbr_look(u32 a)
+{
+	u32 b;
+	if (!(a & 1))
+		for (b = a; b < a + 128; b += 2) {
+			u16 w, r;
+			if (!vecs_prog_ram(b + 3)) return 0;
+			w = W16(b); r = W16(b + 2) & 0x0FFF;
+			if (w == 0x4E73) return 0;
+			if ((w & 0xFF80) == 0x4E80 || w >> 8 == 0x61 || (w == 0x4E7B && ((u16)(r - 3) < 5 || (u16)(r - 0x806) < 2 || r == 0x801))) break;
+		}
+	(void)vbr_search(a & ~1u);
+	return 0;
 }
 /* The vectors no 68040 takes on a Mac or an Amiga (16-23 reserved, 64-255 for devices that give their own number) and
  * those of exceptions a program has to enable first (48-63: FPU) are zero in a program's page 0, as when WHDLoad moves
@@ -282,8 +332,7 @@ int vbr_whd_patch(u32 anchor)
  * address into all of them, and a program that keeps its variables there finds them set. Brian the Lion's loader takes
  * $40-$4C for the addresses of disks held in memory; its boot block clears them, its Slave does not. WHDLoad copies
  * the program's low memory into place after the MOVEC, so the tick looks (vecs_service1) until that handler (res_a: near
- * WHDLoad's MOVEC) stands in the first and last of them; once for each WHDLoad run. */
-u32 vbr_res_a;
+ * its key handler, whd_keys) stands in the first and last of them; once for each time that is found. */
 void vbr_res_clear(void)
 {
 	u32 h = vbr_low_w[16], i;
@@ -291,75 +340,120 @@ void vbr_res_clear(void)
 	vbr_res_a = 0;
 	for (i = 16; i < 256; i++) if (i < 24 || i >= 48) vbr_low_w[i] = 0;
 }
-COLD static void virt_on(u32 anchor)
+static u32 virt_said;                    /* the takeover written on the console, once a command */
+COLD static void virt_on(u32 at)
 {
-	if (vbr_amiga) vbr_os = vbr_amiga;
-	vbr_amiga = 0;
 	vbr_virt0 = 1;
 	low_open();
-	custom_rmode(1);
-	rec_take(1, anchor);
-	sav_base(anchor);                                /* the save states' baseline (sav.c) */
+	mmu_modes();
+	rec_take(1, at);
+	sav_base(at);                                    /* the save states' baseline (sav.c) */
+	if (virt_said == at) return;                     /* a program that goes to the system and back all the time */
+	virt_said = at;
+	puts_("[vecs] taken over near $"); hex(at, 8); puts_(", vectors at $"); hex((u32)vbr_amiga, 8); puts_("\n");
 }
-COLD static void virt_off(u32 pc) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); sav_end(); }
+COLD static void virt_off(u32 pc) { vbr_virt0 = 0; vbr_amiga = vbr_os; low_back = 1; mmu_modes(); rec_take(0, pc); sav_end(); }
+/* the Amiga table has a level handler that the system's has not */
+COLD static int vbr_taken(void)
+{
+	volatile u32 *t = vbr_amiga;
+	int n;
+	for (n = 25; n < 31; n++) {
+		u32 h = vbr_get(n), o;
+		vbr_amiga = vbr_os; o = vbr_get(n); vbr_amiga = t;
+		if (h != o) return 1;
+	}
+	return 0;
+}
+/* the program at pc has set VBR to v */
+COLD static void vbr_moved(u32 v, u32 pc)
+{
+	if (v == (u32)vbr_tab || (v && v == (u32)vbr_os)) {  /* what it had read: the system's again */
+		if (vbr_virt0) virt_off(pc); else vbr_amiga = vbr_os;
+		return;
+	}
+	if (v && !vecs_prog_ram(v)) return;
+	if (v) vbr_adopt(v); else vbr_amiga = 0;
+	if (!vbr_virt0 && (!v || vbr_taken())) virt_on(pc);
+}
+/* the VIA1 tick (vecs_service1) over code at pc: VBR (v) is not vbr_tab, or was not (vbr_lost), or the Amiga table is not the
+ * system's and no takeover is on */
+COLD void vbr_tick(u32 v, u32 pc)
+{
+	if (v == (u32)vbr_tab && !vbr_lost) { if (vbr_taken()) virt_on(pc); return; }
+	if (vbr_lost) v = 0;
+	vbr_lost = 0;
+	__asm__ volatile("movec %0, %%vbr" :: "d"((u32)vbr_tab));
+	if (!vbr_search(pc) && (!v || vecs_prog_ram(v))) (void)vbr_search(W32(v + 16));   /* its illegal-instruction handler */
+	vbr_moved(v, pc);
+}
+/* A program starts (rec_cmd_start; rec_task_start, cmd 0: a task of the program that runs, it may be): the searches begin
+ * anew, and page 0 that the one before had written is write protected again, so that its first write there is seen. A command's
+ * start: exec runs, so a takeover is over, and the table that VBR was left with is the system's. In
+ * supervisor mode, whose stack may lie in page 0 */
+static COLD u32 low_start_(u32 cmd)
+{
+	int n;
+	__asm__ volatile("ori.w #0x0700,%%sr" ::: "cc");    /* super_fn's RTE puts the SR back */
+	vbr_sa = 0;
+	look_n = 0;
+	if (vbr_virt0) {
+		volatile u32 *t = vbr_amiga;
+		if (!cmd) return 0;
+		virt_off(0);
+		if (t) vbr_amiga = t;
+	}
+	whd_keys = vbr_res_a = kept_a = virt_said = 0;
+	if (cmd && vbr_os != vbr_amiga) {
+		vbr_os = vbr_amiga;
+		for (n = 0; n < 256; n++) vbr_init_tab[n] = vbr_get(n);
+	}
+	if ((u32)&cmd >= 0x1000) low_close();
+	return 0;
+}
+u32 super_fn(u32 (*fn)(u32), u32 arg);           /* cart.S: fn(arg) in supervisor mode */
+#define low_start(cmd) ((void)super_fn(low_start_, cmd))
 /* on: a program at pc that took the machine over with its vectors in page 0 while the Amiga table is elsewhere (68040.library's),
- * seen by cd32/akiko.c: the virtual VBR 0 as under WHDLoad (the CD32's own VBR is 0), when its $6C is no longer in the
+ * seen by cd32/akiko.c: a takeover on VBR 0 (the CD32's own VBR is 0), when its $6C is no longer in the
  * ROM; else the end, the system's handlers in the guarded cells' views again. 1: done */
 COLD int vbr_virtual(int on, u32 pc)
 {
 	int i;
 	if (on) {
-		if (!vbr_low_w || vbr_own(27, vbr_low_w[27], vbr_low[0][vbr_guard[27] - 1]) >= 0x00E00000) return 0;
-		low_own(0);
+		if (!vbr_low_w || vbr_own(27, vbr_low_w[27], vbr_low[vbr_guard[27] - 1]) >= 0x00E00000) return 0;
+		low_own();
+		vbr_amiga = 0;
 		virt_on(pc);
 	} else {
 		virt_off(pc);
-		for (i = 0; i < low_n; i++) vbr_low[0][i] = vbr_init_tab[low_slot[i]];
+		for (i = 0; i < low_n; i++) vbr_low[i] = vbr_init_tab[low_slot[i]];
 	}
-	return 1;
-}
-/* VBR is 0 (a MOVEC not patched yet); anchor: an address in the code that set it. 1 when the
- * program now runs on the virtual VBR 0, with VBR on vbr_tab; 0, no MOVEC found near it (code that is unpacked later):
- * the real VBR 0 until the program ends it. */
-int vbr_whd_enter(u32 anchor)
-{
-	int n;
-	if (!vbr_low_w || (rec_on && !vbr_virt0)) return 0;  /* looked for once in a takeover: two times 192 KB */
-	n = vbr_whd_patch(anchor);
-	if (!n) n = vbr_whd_patch(*(volatile u32 *)0x10);   /* its illegal-instruction handler (vector 4) */
-	if (!n && !vbr_virt0) { rec_take(1, anchor); return 0; }   /* the real VBR 0 */
-	vbr_res_a = is_whdload() ? anchor : 0;
-	kept_a = 0;                                      /* a new WHDLoad run: its Slave not known yet (whd_kept) */
-	low_own(1);
-	__asm__ volatile("movec %0, %%vbr" :: "d"((u32)vbr_tab));
-	virt_on(anchor);
-	puts_("[vecs] VBR 0 virtual: "); dec_((u32)n); puts_(" MOVEC to/from VBR rerouted near $"); hex(anchor, 8); puts_("\n");
 	return 1;
 }
 /* cart.S movec_hook: regs = d0-d7/a0-a6 of the program, the exception frame (format 0) behind them */
 void vbr_movec(u32 *regs)
 {
-	u32 frame = (u32)regs + 60, pc = *(volatile u32 *)(frame + 2), v;
-	u16 op = *(volatile u16 *)pc;
-	int rn = *(volatile u16 *)(pc + 2) >> 12;
+	u32 frame = (u32)regs + 60, pc = W32(frame + 2), v, x = W16(pc + 2), r = x & 15;
+	x >>= 12;
 	vbr_movec_c++;
-	if (op == 0x4E7A) {                              /* MOVEC VBR,Rn */
-		__asm__ volatile("movec %%vbr, %0" : "=d"(v));
-		if (rn < 15) regs[rn] = vbr_virt0 ? 0 : v;
-	} else {                                         /* MOVEC Rn,VBR */
-		v = rn < 15 ? regs[rn] : frame + 8;
-		if (!v) { if (!vbr_virt0) virt_on(pc); }
-		else {
-			if (vbr_virt0) virt_off(pc);
-			if (v != (u32)vbr_tab) __asm__ volatile("movec %0, %%vbr" :: "d"(v));   /* adopted by the next tick */
-		}
+	if (!mmu_v[1]) mmu_first();
+	W32(frame + 2) = pc + 4;
+	if (W16(pc) == 0x4E7A) {                         /* MOVEC Rc,Rn */
+		v = r != 15 ? mmu_v[r] : (u32)(vbr_virt0 || vbr_amiga ? vbr_amiga : vbr_tab);
+		if (x < 15) regs[x] = v;
+		return;
 	}
-	*(volatile u32 *)(frame + 2) = pc + 4;
+	v = x < 15 ? regs[x] : frame + 8;                /* MOVEC Rn,Rc */
+	if (r == 15) vbr_moved(v, pc);
+	else if (r != 10) { mmu_v[r] = v; if (r == 3 && vbr_virt0) mmu_modes(); }
+	/* RESET, JMP (A0): the ROM lies at 0 too after a RESET (HRM: OVL), or a0 is in the ROM: the restart */
+	else if (v < 0x00080000 || v >= 0x00F00000) goaway();
+	else W32(frame + 2) = v;
 }
 
 /* Program records at the takeover (docs/bootmenu.md "Program records"; diag.h struct rc_tab). The takeover: a program
- * starts running on VBR 0, the virtual one (virt_on: WHDLoad) or the real one (the tick finds VBR 0: vecs.c on0); its
- * return: VBR set back from 0 (vbr_movec; the tick). At the takeover the running task's key is found (rec_key) and
+ * takes the Amiga's interrupts with vectors of its own ("Rerouted instructions" above: virt_on); its
+ * return: VBR set back, or the next command's start (virt_off). At the takeover the running task's key is found (rec_key) and
  * the record with that key in the table at rec_tab (C:LoadRecords) is applied: each setting's cell (its entry of the
  * diagnostic table, diag.h) written with the size of the entry, the value it had kept in rec_old; at the return the
  * kept values go back, the last set first. A ColdReboot builds every cell again from the first start's .data and the
@@ -419,7 +513,7 @@ static COLD u32 whd_slave(char *k, u32 args)
  * Turrican 2 install of the WHDownload archive started from WBStartup: the MOVEC at $9EF7BA, "Turrican2.slave" with a
  * 0 byte on each side at $9F75B0, the long at $9F745C pointing to it as the first of WHDLoad's option values: the
  * QuitKey default $59 at $9F74E4, the SplashDelay default 200 at $9F7584; started from a Shell the same place holds the
- * name as typed). Found by that form: in the window vbr_whd_patch searches around the anchor, a name ending in
+ * name as typed). Found by that form: in the window vbr_search has around the anchor, a name ending in
  * ".slave" (any case) between 0 bytes, with a long pointing to it in the 4 KB below it. */
 static COLD u32 kept_in(char *k, u32 lo, u32 from, u32 to)
 {
@@ -436,17 +530,17 @@ static COLD u32 kept_in(char *k, u32 lo, u32 from, u32 to)
 	return 0;
 }
 /* the name found, kept for the program's later takeovers in the same WHDLoad run (WHDLoad switching to the system and
- * back: vbr_movec), since the search reads up to 192 KB at IPL 7; vbr_whd_enter, a new run, clears it */
+ * back: vbr_movec), since the search reads up to 192 KB at IPL 7; the next program's start (low_start) clears it */
 static COLD u32 whd_kept(char *k, u32 anchor)
 {
 	u32 lo, hi, n, i;
-	if (anchor < 0x1000 || anchor >= 0x00F00000) return 0;
+	if (anchor < 0x1000) return 0;
 	if (kept_a && anchor - kept_a + 0x18000 < 0x30000) {
 		for (i = 0; i < RC_KEY; i++) k[i] = kept_k[i];
 		return 1;
 	}
 	lo = (anchor > 0x19000 ? anchor - 0x18000 : 0x1000) & ~1u;
-	hi = anchor + 0x18000 < 0x00F00000 ? anchor + 0x18000 : 0x00F00000;
+	hi = anchor + 0x18000;
 	n = kept_in(k, lo, anchor & ~1u, hi);                    /* above the code first: where WHDLoad 20.1 keeps it */
 	if (!n) n = kept_in(k, lo, lo, (anchor & ~1u) + 6);
 	if (n) { for (i = 0; i < RC_KEY; i++) kept_k[i] = k[i]; kept_a = anchor; }
@@ -521,7 +615,7 @@ static COLD const struct dx_ent *dx_cell(u32 id)
 		}
 	return 0;
 }
-/* on = 1: the takeover, 0: the return (vbr.c virt_on and vbr_movec, vecs.c vecs_service1 with on0); anchor: an address
+/* on = 1: the takeover, 0: the return (virt_on, virt_off); anchor: an address
  * in the code that set VBR (the MOVEC, or the interrupted PC). The values kept at the takeover are the ones the
  * programs under the OS left (rec_os below): they come back at the return. */
 COLD void rec_take(int on, u32 anchor)
@@ -655,7 +749,7 @@ COLD u32 rec_cmd_start(u32 args)
 {
 	char k[RC_KEY];
 	u32 t = this_task(), tok = 0, w = task_whd(t), m;
-	low_start();
+	low_start(1);
 	if (w) sav_hold(t);                              /* WHDLoad: memory for the save states (sav.c) */
 	if (rec_tab) {
 		rs_forbid(1);
@@ -677,7 +771,7 @@ COLD u32 rec_task_start(u32 t)
 	char k[RC_KEY];
 	u32 s, n = 0, tok = 0, m;
 	if (!vecs_ram_addr(t)) return 0;
-	low_start();
+	low_start(0);
 	if (task_whd(t)) sav_hold(t);                    /* WHDLoad from Workbench: its process (sav.c) */
 	if (!rec_tab) return 0;
 	rs_forbid(1);
@@ -873,16 +967,22 @@ void vbr_wrote(int n, u32 v)
 	vbr_put(n, v);
 }
 
-/* the table t becomes the Amiga table */
+/* the table t becomes the Amiga table. Its slots from 64 on are written only where a copy of the whole table left the
+ * cartridge's: a program may keep other things there (WHDLoad's start has a table of 64 longs on its stack) */
 void vbr_adopt(u32 t)
 {
+	static u32 said;
 	volatile u32 *nt = (volatile u32 *)t;
 	int n;
 	for (n = 0; n < 256; n++) {
-		u32 v = vbr_own(n, nt[n], vbr_get(n));
+		u32 o = nt[n], v;
+		if (n >= 64 && (o != stub(n) || !vecs_prog_ram(t + 1023))) continue;
+		v = vbr_own(n, o, vbr_get(n));
 		chained(n);
-		vbr_init_tab[n] = nt[n] = v;
+		if (v != o) nt[n] = v;
 	}
 	vbr_amiga = nt;
+	if (said == t) return;
+	said = t;
 	puts_("[vecs] VBR moved by a program to $"); hex(t, 8); puts_(": adopted as the Amiga vector table\n");
 }

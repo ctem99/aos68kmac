@@ -253,12 +253,14 @@ def install_driver(vol, build=BUILD, driver='daynaport.device'):
 def install_modem(vol, build=BUILD):
     """MacPPP with its drawer, icons included, and macppp.device; Settings that are there already stay as they are; vol, build and what is raised: install"""
     import extras
-    tools, texts = extras.script('amiga', 'install.py'), extras.script('amiga', 'whdload.py')
+    tools = extras.script('amiga', 'install.py')
     picture = vol.read(tools.TEMPLATE)
-    drawer, text = texts.drawer_icon(vol.read('Storage/Printers.info')), texts.text_icon(picture)
+    drawer = bytearray(vol.read('Storage/Printers.info'))
+    drawer[58:66] = b'\x80\0\0\0' * 2                 # do_CurrentX/Y: NO_ICON_POSITION
+    text = tools.tool_icon(picture, project=b'SYS:Utilities/MultiView')
     install_driver(vol, build, 'macppp.device')
     if not vol.exists(MODEM[:-1]) and not vol.makedir(MODEM[:-1]): raise amivol.VolError('Not made: the drawer %s' % MODEM[:-1])
-    files = [(MODEM[:-1] + '.info', drawer), (MODEM + 'MacPPP.info', tools.tool_icon(picture)), (MODEM + 'Settings.info', text),
+    files = [(MODEM[:-1] + '.info', bytes(drawer)), (MODEM + 'MacPPP.info', tools.tool_icon(picture)), (MODEM + 'Settings.info', text),
              (MODEM + 'ReadMe', MODEM_README.encode('latin-1')), (MODEM + 'ReadMe.info', text)]
     if not vol.exists(MODEM + 'Settings'): files.append((MODEM + 'Settings', MODEM_SETTINGS.encode('latin-1')))
     for p, path in ((MODEM + 'MacPPP', os.path.join(build, 'MacPPP')), (MODEM + 'ppp-up', os.path.join(HERE, 'ppp-up')), (MODEM + 'ppp-down', os.path.join(HERE, 'ppp-down'))):

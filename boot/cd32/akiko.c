@@ -1,10 +1,11 @@
-/* The CD32's Akiko at $B80000-$B8003F (chip set CD32; docs/cartridge.md "Chip set CD32"): identification, interrupts,
+/* The CD32's Akiko at $B80000-$B8003F (docs/cartridge.md "Chip set CD32"): identification, interrupts,
  * chunky to planar, the CD controller with its command, reply and subcode rings and its sector transfer, and the
- * NVRAM's I2C lines. A module of the boot disk (cart/bootmenu/bm_calls.h BMOD_AKIKO), loaded only for the chip set
- * CD32; the cartridge calls it through struct ak_ops (akiko.h).
+ * NVRAM's I2C lines. A module of the boot disk (cart/bootmenu/bm_calls.h BMOD_AKIKO), loaded at a start with the chip set
+ * AGA on a Mac with a CD-ROM drive, or with the chip set CD32; the cartridge calls it through struct ak_ops (akiko.h).
  *
  * The register model is WinUAE's (akiko.cpp, flashrom.cpp: I2C EEPROM 24C08), checked against Minimig's
- * (rtl/akiko.v, akiko_nvram.v). Its page is invalid while the chip set is presented; every access faults:
+ * (rtl/akiko.v, akiko_nvram.v). Its page is invalid while AGA or CD32 is presented; every access faults, and the
+ * cartridge sends the faults here from the first one on (ak_first):
  *  - MOVE.B/W/L between a register and a data or address register, an immediate or RAM is carried out here, and the
  *    MOVEs after it that touch Akiko as well (ak_batch): a chunky to planar conversion of sixteen moves is one or two
  *    faults;
@@ -893,7 +894,7 @@ static int backs(u32 frame, u32 ssw)
 	return done && !(ssw & 0x1200);
 }
 /* a program at IPL 6-7, where no VIA1 tick comes: Akiko's interrupt in INTREQ and the CIAs' timers as they stand */
-static u8 virt;                         /* the virtual VBR 0 begun here */
+static u8 virt;                         /* the takeover begun here */
 #define V_LEVEL3 (*(volatile u32 *)0x6C)
 static void masked(u32 frame)
 {
@@ -958,23 +959,70 @@ static void ak_traced(int drop)
 		a += k; n -= k;
 	}
 }
+/* The first access to the page. Until then the cartridge's access fault entry has no instruction for Akiko, so a program that
+ * uses none pays nothing: the fault goes on to the old vector (cart.S acc_orig), where ak_first stands. On Akiko's page
+ * it writes the entry's branch to ak_acc (cart.S ak_hook) and hands the same frame to the entry again; every other fault goes on to
+ * the vector it found. IPL 7 (acc_fault), the frame on top of the stack, the registers the program's.
+ * Until then the cartridge's ak_acc is 0 too, once the NVRAM's file is read (ak_tick), so that neither a tick nor a traced write calls
+ * the module; ak_on sets it again, as before a save state is loaded (cart/sav.c sav_take) */
+void ak_first(void);
+u32 ak_next __attribute__((used)), ak_entry __attribute__((used));
+static u8 seen;                         /* 1: the branch written, 2: and said */
+static u8 shown;                        /* the page is Akiko's (ak_on) */
+__attribute__((used)) int ak_seen(void)
+{
+	if (!shown || *c->ak_hook[0] == (u32)c->ak_hook[1]) return 0;     /* the branch stands: ak_acc did not take this one */
+	if (!*c->ak_acc) { t2_last = c->t2(); *c->ak_acc = ak_acc; }        /* before acc_fault can call it */
+	*c->ak_hook[0] = (u32)c->ak_hook[1];
+	__asm__ volatile("nop\n\tcpusha %%bc" ::: "memory");
+	if (!seen) seen = 1;
+	return 1;
+}
+__asm__(
+"	.text\n	.balign 2\nak_first:\n"
+"	movem.l	%d0-%d1/%a0-%a1, -(%sp)\n"
+"	move.l	16+0x14(%sp), %d0\n"			/* the fault address (M68040 UM 8.4.6) */
+"	sub.l	#0x00B80000, %d0\n"
+"	cmp.l	#0x1000, %d0\n"
+"	bcc.s	1f\n"
+"	jsr	ak_seen\n"
+"	tst.l	%d0\n"
+"	beq.s	1f\n"
+"	movem.l	(%sp)+, %d0-%d1/%a0-%a1\n"
+"	move.l	ak_entry, -(%sp)\n"
+"	rts\n"
+"1:	movem.l	(%sp)+, %d0-%d1/%a0-%a1\n"
+"	move.l	ak_next, -(%sp)\n"
+"	rts\n"
+);
 /* the page invalid while the chip set is presented, else one with nothing behind it, as it was */
 static void ak_on(int on)
 {
 	static u32 zero;
 	if (!*c->ak_pte) return;
 	if (!zero) zero = **c->ak_pte;
-	if (on) *c->ak_acc = ak_acc;                                /* before acc_fault can call it */
-	*c->ak_hook[0] = (u32)c->ak_hook[on ? 1 : 2];
-	__asm__ volatile("nop\n\tcpusha %%bc" ::: "memory");
-	if (!on) { *c->ak_acc = 0; cdda_stop(&cd); ringp = 0; }
+	if (on) {
+		if (*c->ak_hook[3] != (u32)ak_first) {
+			ak_next = *c->ak_hook[3]; ak_entry = (u32)c->ak_hook[4];
+			*c->ak_hook[3] = (u32)ak_first;
+		}
+		*c->ak_acc = ak_acc;
+	} else {
+		*c->ak_hook[0] = (u32)c->ak_hook[2];
+		__asm__ volatile("nop\n\tcpusha %%bc" ::: "memory");
+		*c->ak_acc = 0; cdda_stop(&cd); ringp = 0;
+	}
+	shown = (u8)on;
 	**c->ak_pte = on ? MM_NEVER : zero;
 	__asm__ volatile("nop\n\tpflusha" ::: "memory");
 }
 static int ak_tick(void)
 {
 	if (virt && (!*c->vbr_virt0 || V_LEVEL3 >= 0x00E00000)) { virt = 0; if (*c->vbr_virt0) c->vbr_virtual(0, 0); }   /* the system's again */
-	if (s.used || nv_dirty || !nv_state) ak_run(); else t2_last = c->t2();
+	if (seen == 1) { seen = 2; SAY("[akiko] in use\n"); }
+	if (s.used || nv_dirty || !nv_state) ak_run();
+	else if (!virt && *c->ak_hook[0] != (u32)c->ak_hook[1]) *c->ak_acc = 0;      /* no program uses it: ak_seen sets it */
+	else t2_last = c->t2();
 	return (s.intreq & s.intena) != 0;
 }
 

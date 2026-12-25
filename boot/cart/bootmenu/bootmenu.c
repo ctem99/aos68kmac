@@ -416,6 +416,7 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_HD_DISK3           "Disk 3"
 #define MSG_HD_DISK4           "Disk 4"
 #define MSG_HD_BOOTDEV         "Boot Device"
+#define MSG_HD_AUTO            "Automatic"
 #define MSG_HD_HARDDISK        "Hard Disk"
 #define MSG_HD_SYSTEM          "System Folder"
 #define MSG_HD_FOLDER          "Folder..."
@@ -2659,7 +2660,10 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
     }
 
     Box(gd,BODY_X,y,BODY_W,h1,MSG_FD_DRIVES);
-    AutoLabels(drivesAuto,fdDriveLabels,fdDriveLabels[1],autoText[4]);     /* autocfg.h: 2 drives */
+    for (n = 1, u = 2; u < 4; u++)          /* Automatic: 2, or up to the last with a disk (floppy/drive.c fd_reserve) */
+        if (fd_menu_info(u,fdText[u][0],sizeof(fdText[u][0])) & 2)
+            n = u;
+    AutoLabels(drivesAuto,fdDriveLabels,fdDriveLabels[n],autoText[4]);
     curX = WIDE_X;
     MxAt(gd,drivesAuto,NULL);
     ng.ng_GadgetText = MSG_FD_DRIVES;
@@ -3028,8 +3032,8 @@ static const struct PickSpec sysPick = { 2, MSG_PK_SYS, "Storage", NULL, SysSear
 /* Hard Disk Options (docs/drives.md): disk image files as hard disks. Up to DRV_HDF files, each an image
  * of one AmigaDOS partition or of a disk with a Rigid Disk Block, chosen with the file picker ("Hard Disk
  * Images": files named .hdf, default folder HDF) on the boot partition or on the Mac's HFS boot
- * partition; Write Protected per image; Boot Device: the hard disk, or the image whose bootable
- * partition boots before it. System Folder: None (the system of the boot partition's root), or a drawer
+ * partition; Write Protected per image; Boot Device: Automatic (a CD32 disc in the drive at the start, else the
+ * hard disk), the hard disk (DRVF_HARD), or the image whose bootable partition boots before it. System Folder: None (the system of the boot partition's root), or a drawer
  * that holds a system, chosen with the picker "System Folders"; it is then the boot volume, above every
  * disk. The choices go into the drives record (drives.h) in the handoff page; the drives module (drives/
  * drives.c) attaches the images and the folder at the next start. Save also writes the record to its block
@@ -3039,7 +3043,7 @@ static const struct PickSpec sysPick = { 2, MSG_PK_SYS, "Storage", NULL, SysSear
 static STRPTR         hdLabels[DRV_HDF][HD_ENTRIES];
 static WORD           hdChoice[DRV_HDF][HD_ENTRIES];   /* per entry: -2 the image in it, -1 No Disk, FD_PICKED, FD_PICKER */
 static STRPTR         hdDiskLabels[DRV_HDF] = { MSG_HD_DISK1, MSG_HD_DISK2, MSG_HD_DISK3, MSG_HD_DISK4 };
-static STRPTR         hdBootLabels[] = { MSG_HD_HARDDISK, MSG_HD_DISK1, MSG_HD_DISK2, MSG_HD_DISK3, MSG_HD_DISK4, NULL };
+static STRPTR         hdBootLabels[] = { MSG_HD_AUTO, MSG_HD_HARDDISK, MSG_HD_DISK1, MSG_HD_DISK2, MSG_HD_DISK3, MSG_HD_DISK4, NULL };
 #define HD_SYS (2 * DRV_HDF + 1)
 static struct Gadget *hdGad[2 * DRV_HDF + 2];           /* the images, their Write Protected, Boot Device, System Folder */
 static struct fdfile  hdPicked[DRV_HDF];                /* the file chosen with Image File... (not yet in the record) */
@@ -3141,7 +3145,7 @@ static VOID HdPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
 struct drv_rec  *r = DrvRecord();
-ULONG            u, n, boot = 0, act = 0;
+ULONG            u, n, act = 0, boot = r->flags & DRVF_HARD ? 1 : 0;
 UWORD            h1 = BoxH(DRV_HDF,0,0,0), h2 = BoxH(2,0,0,0), y = PageTop(h1 + GAP + h2);
 
     PreparePage(gd,&ng,MSG_HD_TITLE);
@@ -3155,7 +3159,7 @@ UWORD            h1 = BoxH(DRV_HDF,0,0,0), h2 = BoxH(2,0,0,0), y = PageTop(h1 + 
         {
             hdLabels[u][n] = r->hdf[u].name; hdChoice[u][n++] = -2;
             if (r->hdf[u].flags & DRVF_BOOT)
-                boot = u + 1;
+                boot = u + 2;
         }
         hdLabels[u][n] = MSG_FD_NODISK; hdChoice[u][n++] = -1;
         if (hdHasPick[u])
@@ -3251,10 +3255,12 @@ ULONG           u, c, w, boot = 0;
         }
         if (h->kind)
         {
-            h->flags = (w ? DRVF_WPROT : 0) | (boot == u + 1 ? DRVF_BOOT : 0);
+            h->flags = (w ? DRVF_WPROT : 0) | (boot == u + 2 ? DRVF_BOOT : 0);
             LOGF("[bootmenu] disk %ld: %s%s/%s, flags %ld\n",u + 1,(ULONG)(h->kind == DRV_HFS ? "Mac:" : ""),(ULONG)h->dir,(ULONG)h->name,(ULONG)h->flags);
         }
     }
+    r->flags = (r->flags & ~DRVF_HARD) | (boot == 1 ? DRVF_HARD : 0);
+    LOGF("[bootmenu] boot device: %s\n",(ULONG)hdBootLabels[boot]);
     c = 0;
     GT_GetGadgetAttrs(hdGad[HD_SYS],window,NULL,GTCY_Active,&c,TAG_DONE);
     if (c < 4 && hdSysChoice[c] != -2)

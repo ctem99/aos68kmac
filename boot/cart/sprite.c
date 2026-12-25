@@ -15,7 +15,8 @@
  * line at its horizontal position. The DMA writes the same registers, so DMA and manual mode are one
  * model: manual mode is the CPU or the copper writing them (CPU writes: spr_arm, chip.c).
  * Horizontal position: SPRxPOS bits 7-0 and SPRxCTL bit 0 in lores pixels; AGA adds SPRxCTL bit 4
- * (70 ns) and bit 3 (35 ns), ECS Denise bit 4 for sprites 0-3 (WinUAE drawing.cpp sprwrite). The
+ * (70 ns) and bit 3 (35 ns), whatever the playfield's resolution (vecs.c vecs_render, fs). ECS Denise has bit 4 in super-hires
+ * alone (HRM C, SuperHires 70ns Sprite Positioning: "only available in SuperHires mode"; spr_ecs_shres). The
  * sprite is shown one lores pixel right of the display window position of that value (HRM
  * "Horizontal Position"; the renderer's x0).
  * ECS Denise super-hires: spr_ecs_shres.
@@ -51,8 +52,12 @@
  * VBLANK_BUG: min_row - 1; Euro36 15, Multiscan 24), so a sprite can start on that one.
  * Changes within a line (the copper's moves of SPRxPOS, SPRxCTL, SPRxDATA and SPRxDATB after the channel's DMA slots, vecs.c
  * line_spr): spr_cut, spr_cut_end; up to 23 pieces a line.
- * Sprites in the border (BPLCON3 BRDSPRT): left and right of the window, on its lines that fetch (vecs.c vecs_render).
- * Not modelled: BRDSPRT above and below the window and on lines without bitplanes, a move of SPRxPT or of the attach bit (SPRxCTL bit 7) within the line. */
+ * Sprites in the border (BPLCON3 BRDSPRT): beside the window on its lines that fetch, and on every line without bitplanes; on
+ * those the playfield can be made by the copper's moves of BPL1DAT, which show the sprites behind them, too (vecs.c vecs_render
+ * npl, chips/chips.c sp_line).
+ * SPRxDATA and SPRxDATB written with a wide FMODE (AGA): the word stands in each 16 bits of the width (WinUAE custom.cpp
+ * wordto64convert, which with FMODE bit 3 has the bus's last word in the first 16 bits: not modelled).
+ * Not modelled: a move of SPRxPT or of the attach bit (SPRxCTL bit 7) within the line. */
 #include "vecs.h"
 #include "../chips/chips.h"
 
@@ -138,6 +143,12 @@ void spr_fmode(u16 f)
 	sdb = chip_aga && (f & 0x8000);
 	spr_dnx = 0;
 }
+/* a word written to SPRxDATA or SPRxDATB (d) */
+static __attribute__((noinline, optimize("Os"))) void spr_put(struct spr *s, u8 *d, u32 v)
+{
+	((u32 *)(void *)d)[0] = ((u32 *)(void *)d)[1] = v << 16 | v;
+	s->wb = (u8)fwb;
+}
 /* frame start: the registers as the CPU left them (r = the custom cells) */
 void spr_frame(const u16 *r)
 {
@@ -155,9 +166,8 @@ void spr_frame(const u16 *r)
 		s->pt = (((u32)r[(0x120 >> 1) + 2 * n] << 16) | r[(0x122 >> 1) + 2 * n]) & chip_mask;
 		s->pos = r[(0x140 >> 1) + 4 * n]; s->ctl = r[(0x142 >> 1) + 4 * n];
 		ctlpos(s);
-		s->dma = 0; s->fetch = 0; s->armed = (u8)((spr_arm >> n) & 1); s->wb = 2; s->n = (u16)n; lpg[n] = ~0u;
-		for (i = 0; i < 8; i++) s->a[i] = s->b[i] = 0;
-		s->a[0] = (u8)(da >> 8); s->a[1] = (u8)da; s->b[0] = (u8)(db >> 8); s->b[1] = (u8)db;
+		s->dma = 0; s->fetch = 0; s->armed = (u8)((spr_arm >> n) & 1); s->n = (u16)n; lpg[n] = ~0u;
+		spr_put(s, s->a, da); spr_put(s, s->b, db);
 	}
 }
 
@@ -195,10 +205,8 @@ void spr_move(u16 reg, u16 v)
 		ctlpos(s); spr_now(s, spr_ln);
 		return;
 	}
-	switch (reg & 6) {
-	case 4: s->a[0] = (u8)(v >> 8); s->a[1] = (u8)v; s->wb = 2; s->armed = 1; break;
-	default: s->b[0] = (u8)(v >> 8); s->b[1] = (u8)v; s->wb = 2; break;
-	}
+	spr_put(s, reg & 2 ? s->b : s->a, v);
+	if (!(reg & 2)) s->armed = 1;
 }
 
 /* A move within the line, the beam at the lores pixel p of Denise's horizontal counter (the pixel at which a colour
@@ -296,7 +304,10 @@ int spr_dma(int y, int on)
 			}
 			s->fetch = 0;
 		}
-		if (s->armed && (s->wb != 2 || *(const u16 *)(const void *)s->a | *(const u16 *)(const void *)s->b)) m |= 1 << n;
+		if (s->armed) {
+			const u32 *q = (const u32 *)(const void *)s->a;
+			if (s->wb == 2 ? (q[0] | q[2]) >> 16 : q[0] | q[1] | q[2] | q[3]) m |= 1 << n;
+		}
 		/* the next line where this sprite's state can change */
 		if (y < vbe) nx = vbe;
 		else if (o && s->dma) nx = y + 1;
@@ -318,21 +329,23 @@ static __attribute__((noinline, optimize("Os"))) int spr_x(const struct spr *s, 
 {
 	int a = (((s->pos & 0xFF) << 1) | (s->ctl & 1)) << 2;
 	if (chip_aga) a |= (s->ctl >> 3) & 3;
-	else if (chip_ecs && n <= 3 && (s->ctl & 0x10)) a |= 2;
 	if (sdb) a &= 0x3FF;
 	a -= x0;
 	if (sdb && a + s->wb * 8 * pw <= 0) a += 0x400;
 	return a;
 }
 
-/* signature of what the armed sprites (mask m) show on this line, for the renderer's redraw choice */
+/* signature of what the armed sprites (mask m) show on this line, for the renderer's redraw choice; spr_fr: their SPRxCTL ORed */
+u8 spr_fr;
 u32 spr_sig(int m)
 {
 	u32 h = 2166136261u;
 	int i;
 	const struct spr *s;
+	spr_fr = 0;
 	for (s = S; m; s++, m >>= 1) {
 		if (!(m & 1)) continue;
+		spr_fr |= (u8)s->ctl;
 		h = sig_add(h, ((u32)s->n << 28) ^ ((u32)s->pos << 8) ^ (s->ctl & 0xFF) ^ ((u32)s->wb << 24) ^ ((u32)s->t << 12));
 		if (s->wb == 2) h = sig_add(h, ((u32)*(const u16 *)(const void *)s->a << 16) | *(const u16 *)(const void *)s->b);
 		else for (i = 0; i < s->wb; i += 4) h = sig_add(sig_add(h, *(const u32 *)(const void *)(s->a + i)), *(const u32 *)(const void *)(s->b + i));

@@ -71,12 +71,14 @@ lib_close:
 	bne.s	lib_expunge
 1:	rts
 
-lib_expunge:				/* a6 = base: removed when nobody has it open */
+lib_expunge:				/* a6 = base: removed when nobody has it open; the boot disk's (macfs/cdboot.c) stays */
+	move.l	fa_SegList(%a6), %d0
+	beq.s	2f
 	tst.w	LIB_OPENCNT(%a6)
 	beq.s	1f
 	bset	#3, LIB_FLAGS(%a6)	/* LIBF_DELEXP: expunge at the last close */
 	moveq	#0, %d0
-	rts
+2:	rts
 1:	movem.l	%d2/%a5-%a6, -(%sp)
 	move.l	%a6, %a5
 	move.l	fa_SegList(%a5), %d2

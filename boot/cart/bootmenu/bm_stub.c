@@ -60,6 +60,7 @@ extern int  scsi_file_unit(int id, const unsigned int *runs, unsigned int nruns,
 extern UBYTE diag_area[];                    /* cart.S */
 extern void goaway(void);                    /* cart.S */
 extern UWORD vecs_t2(void);
+extern int scsi_cd(void);                               /* scsi.c: 0 no CD-ROM drive, 1 empty, 2 with a disc */
 extern int scsi_tick(const UBYTE *cdb, int clen, UBYTE *buf, ULONG len, ULONG *act, UBYTE *st, int force);   /* scsi.c */
 extern int scsi_raw(int id, int write, ULONG lba, ULONG n, UBYTE *buf, int force);
 extern void aline_wb(ULONG a, ULONG d, ULONG size, ULONG sr);   /* chip.c */
@@ -71,8 +72,9 @@ extern void cia_live(void);                              /* vecs.c */
 extern UWORD intreq;
 extern int vbr_virtual(int on, ULONG pc);                /* vbr.c */
 extern UBYTE vbr_virt0;
+extern volatile unsigned int *vbr_amiga;
 extern int (*ak_acc)(ULONG *r, ULONG frame);
-extern unsigned int *ak_hook[3];                         /* cart.S */
+extern unsigned int *ak_hook[5];                         /* cart.S */
 extern void chip_live(int set);                           /* vecs.c */
 extern struct ak_ops *ak;
 extern struct sg_ops *sg;
@@ -177,7 +179,7 @@ static const struct bm_calls calls = {
 	goaway,
 	vecs_t2, scsi_tick, scsi_raw, fdf_state, aline_wb,
 	&ak_acc, ak_hook, &pte_ak, &void_tr, &void_old, &scratch_phys, &tracing, &trace_ipl,
-	cia_live, (void (*)(int))none, &intreq, vbr_virtual, &vbr_virt0,
+	cia_live, &vbr_amiga, &intreq, vbr_virtual, &vbr_virt0,
 	mb_take, pix24, row_move, clut_set, &clut_own,
 	cart_data, own, &own_n, (void (*)(unsigned int, unsigned int))own_add, (void (*)(unsigned int))own_del, sv_tabs, &sav_req,
 	sav_c2p, sav_follow, &chip_mask, &chip_ntsc, custom_write, &spr_cqn, spr_late, istack, &mb_set, &mb_xr,
@@ -288,9 +290,9 @@ const char  *why;
 const struct sav_ops *sav_load(void) { return keep(BMOD_SAVE); }
 
 /* the chip sets CD32 (3) and SAGA (4): the module, Akiko (cd32/akiko.c) or the chunky plane (saga/saga.c), loaded and
- * kept, at the first cold start with it chosen (dv_stub_init) or at the start of a program whose record names it (vbr.c
- * rec_cmd_start). Without it the chip set is AGA */
-static void cs_boot(void) { if (chip_set >= 3) chip_live(chip_set); }      /* AGA without the module */
+ * kept, at a cold start (dv_stub_init) or at the start of a program whose record names it (vbr.c rec_cmd_start).
+ * Without it the chip set is AGA. Akiko answers under AGA as well (vecs.c chip_live) */
+static void cs_boot(void) { if (chip_set >= 2) chip_live(chip_set); }      /* AGA without the module */
 void cs_load(int set)
 {
 void *ops;
@@ -340,17 +342,20 @@ int          held = !(*(volatile UBYTE *)0xBFE001 & (1 << 6)), key = 0;
  * (drives/drives.c) attaches the disk image files and the system folder of the drives record (drives.h) and has its
  * Kickstart file started (kickfile/). First the modules that are kept: the chip set's, a game pad's (pad/pad.c).
  * It is loaded at the first cold start after a Mac startup, when the record is still to be read from
- * the boot disk, and afterwards only while the record names something.
+ * the boot disk, and afterwards only while the record names something or a disc is in the CD-ROM drive.
+ * Before it the chip set's module: Akiko's at an AGA start with a CD-ROM drive, too.
  * The chips' module (chips/chips.c) is loaded here at every cold start and kept. */
 ULONG dv_stub_init(void)
 {
+int cd = scsi_cd();
+
 	if (!co)
 		co = keep(BMOD_CHIPS);
-	if (chip_set >= 3)
-		cs_load(chip_set);
+	if (chip_set >= 3 || (cd && chip_set == 2))
+		cs_load(chip_set == 2 ? 3 : chip_set);
 	if (HWINFO[22] & 0xF00)                 /* stage 2 found a game pad (pad/pad.h) */
 		pad_fn = keep(BMOD_PAD);
-	if (HWINFO[0] != HW_MAGIC || !HWINFO[23] || (drv_valid((const struct drv_rec *)DRV_ADDR) && !drv_used((const struct drv_rec *)DRV_ADDR)))
+	if (HWINFO[0] != HW_MAGIC || !HWINFO[23] || (cd < 2 && drv_valid((const struct drv_rec *)DRV_ADDR) && !drv_used((const struct drv_rec *)DRV_ADDR)))
 		return 0;
 	return run(BMOD_DRIVES);
 }

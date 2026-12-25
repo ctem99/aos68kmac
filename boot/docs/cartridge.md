@@ -1,6 +1,6 @@
 # Cartridge: parts, vector table, WHDLoad, 68000 compatibility
 
-The parts of the cartridge at $F00000, the vector table and interrupts of programs, the WHDLoad options,
+The parts of the cartridge at $F00000, the vector table and interrupts of programs, WHDLoad,
 the 68000 rules and CPU Options. Index: ../README.md.
 
 ## Cartridge
@@ -311,9 +311,16 @@ table", at address 0 as on a 68000.
     Lion: 64 pixel sprites over a panel with 16). A sprite pointer moved behind its sprite's slots of the line (SPR_LATE)
     counts for the next line (Brian the Lion). Test sprites phase 4.
   - Sprites in the border: BPLCON3 BRDSPRT with BPLCON0 ECSENA and without BRDRBLNK shows them left and right of the window
-    on lines that fetch (vecs_render, bs_edge; the rule: WinUAE drawing.cpp bordersprite). Banshee's score panel. Not
-    modelled: above and below the window and on lines without bitplanes. Such a line is not reused by scrolling. Test
-    sprites phase 4.
+    on lines that fetch (vecs_render, bs_edge; the rule: WinUAE drawing.cpp bordersprite), Banshee's score panel, and on
+    every line without bitplanes, above, below and within the window ("The chips' module", the sprites). Such a line is not
+    reused by scrolling. Not modelled: on a programmed beam the lines without bitplanes.
+  - The place of a sprite does not depend on the playfield's resolution (AA specification p. 17, BPLCON3 SPRES): where a lores
+    pixel is two of the Mac's, a line whose sprites are hires or super-hires, or start between two lores pixels (AGA, SPRxCTL
+    bits 4 and 3), is drawn at twice the playfield's pixels (vecs_render, fs). Sprites finer than a Mac pixel show every other
+    one of theirs. On an ECS Denise SPRxCTL bit 4 counts in super-hires alone ([HRM] C, "only available in SuperHires mode").
+  - SPRxDATA and SPRxDATB written by the CPU or the copper with a wide FMODE (AGA) fill the sprite's 32 or 64 pixels with the
+    word (sprite.c spr_put; WinUAE custom.cpp, the Commodore papers say nothing). What bit 3 of FMODE adds there is not
+    modelled.
   - A copper list is read again when the copper's DMA comes on, before a move of it is carried out: while the DMA is off
     its memory need not hold one (Brian the Lion unpacks its next part over it; ci_off). Only the list's last MOVE to
     COP1LC and to COP2LC is kept (it moves COP1LC on every line). Test copdma.
@@ -571,7 +578,7 @@ table", at address 0 as on a 68000.
   program put its own handler there, that handler is entered as the
   CPU enters an autovector (format 0 frame, vector offset $60 + 4n, the SR of the interrupted code
   stacked, the level's IPL; EXTER at IPL 5 so the VIA1 tick can nest, except a program's own level 6
-  handler on VBR 0, entered at IPL 6 as on an Amiga: the stack note below). A handler entered through IntVects
+  handler that has the machine, entered at IPL 6 as on an Amiga: the stack note below). A handler entered through IntVects
   returns to cart.S .Lexit: an interrupt it raised itself by writing INTREQ (chip.c irq_soft: a bit INTREQR showed
   clear), enabled and above the interrupted code's IPL, is dispatched then, as the CPU takes it at the RTE, and only
   then follows exec's ExitIntr. graphics' blitter interrupt raises the end of a blit queue's node so; dispatched at the
@@ -585,46 +592,73 @@ table", at address 0 as on a 68000.
   the handler in a slot that got a value of a program's own this way before (vbr_prog). A slot that a program only
   saved and wrote back, with the whole table for instance, keeps the handler that the Amiga table holds now, which
   another program may have written there itself.
-- A program that moves VBR to a table of its own (MOVEC to VBR, for example 68040.library): the next VIA1
-  tick adopts that table as the Amiga table and sets VBR back to vbr_tab; slots of the new table that
-  hold the cartridge's values get the previous Amiga table's handlers. This needs the new table to send
-  level 6 to the cartridge (a copy of the table found does); a new table with its own handler at $78
-  cannot be caught (MOVEC is not trapped).
+- A program that moves VBR (MOVEC to VBR, M68040 UM 8.1) to page 0 or to a table of its own: its MOVEC is rerouted ("Rerouted
+  instructions" below), the CPU stays on vbr_tab, and the program's table is the Amiga table from then on, whatever it holds at $78 or
+  any other slot; slots of it that hold the cartridge's values get the previous Amiga table's handlers.
 - A handler that calls the one before it: a program that read an error vector from vbr_tab holds the address of exc_hook.
   68040.library passes a Line-F word that it does not emulate on to it (a program that looks for a 68080 runs one behind a
   tc_TrapCode of its own); taken for a new exception, it went back to 68040.library, without end (Kobo Deluxe). So from the
   adoption, or the program's write into the slot, on the CPU enters exc_hook2, and an entry at exc_hook goes to the handler
   that the Amiga table had until then (vbr.c chained, vbr_chain; one such program a slot). Check: test cpu.
-- VBR 0 (a program running on the table at address 0 itself, as WHDLoad's installed program does with
-  NoVBRMove): page 0 is write protected and the cartridge's slots there (access fault, trace, the Mac
-  interrupt levels) keep its handlers, so the CPU reaches the cartridge on that table too. A long a
-  program writes into such a slot becomes the Amiga table's value of the slot for the state it was
-  written in (VBR on vbr_tab, or VBR 0); writing the cartridge's own value back changes nothing (WHDLoad
-  swaps low chip memory between the operating system and the installed program and writes back what
-  it read). Other cells of page 0 take writes as they come. A tick that finds VBR 0 leaves it there.
+- The cartridge's slots in page 0 (access fault, trace, the Mac interrupt levels) hold its handlers too, so that the Mac's interrupts
+  reach it on a VBR 0 set by a MOVEC that was not found. A long a program writes into such a slot becomes the Amiga table's value of
+  the slot; writing the cartridge's own value back changes nothing (WHDLoad swaps low chip memory between the operating system and
+  the installed program and writes back what it read). Other cells of page 0 take writes as they come.
 - A vector changed in place: a program may add to a vector instead of writing it (Naughty Ones' replayer adds 48 to its
   level 6 vector and takes them off again), and what it reads there, in page 0 or in vbr_tab, can be the cartridge's
   handler. A value in the cartridge's range is therefore the handler the program had in the slot and the same
   difference (vbr.c vbr_own). A vector copied from another slot is told from it by the handler the slot had: while that
   is the ROM's, another slot's handler leads to that slot (its stub); once it is the program's, the value is a
   difference, since the cartridge's handlers lie tens of bytes apart as a program's own do.
-- Page 0 is a program's memory: its first write there, a vector or not, makes the page writable (chip.c low_open), so its
-  supervisor stack can lie in it (a boot block's at $400; on a write protected page the exception frame is a second fault
-  while the first is taken, and the 68040 halts: UM 7.6.3). The guarded cells hold the cartridge's handlers until the
-  program writes them. The start of the next program (dos RunCommand, exec AddTask) protects the page again (chip.c
-  low_shut), so that its first write is seen too. The ROM's writes below $400 leave the page as it is.
-- VBR 0 is virtual (vbr.c vbr_movec), whoever sets it: at that first write, or when the cartridge finds VBR 0 (a write
-  into page 0 on VBR 0, or the tick), the MOVEC to and from VBR in the program's code within 96 KB of that point get
-  control register $FFF, which the 68040 rejects as an illegal instruction; cart.S movec_hook carries them out.
-  The CPU stays on vbr_tab, MOVEC VBR,Rn gives 0, and page 0 is the program's own vector table and
-  memory, writable (exception frames on a supervisor stack in page 0 and code at $18-$80 work). A MOVEC
-  of another value to VBR returns to the Amiga table the system had. No file is changed. Where no such MOVEC is found
-  (code unpacked later), the program runs on the real VBR 0, as above; it is looked for once in a takeover.
-  The scan patches pages of a program's RAM only (chip, fast and extension RAM, vecs.c vecs_prog_ram):
-  the block's read-only view (memmap.h MMX_VIEW) holds the cartridge's own MOVEC to VBR, and WHDLoad
-  loaded at the top of the fast RAM lies within 96 KB of it (Alien Breed 3D: a write fault there).
-- Program records (bootmenu.md "Program records"): the start of VBR 0, virtual or real, is a program's takeover; the
-  record of its key goes into the cells then, and the values before it come back when VBR goes back from 0. Under
+- A handler that goes on to the vector it read: a program that saves a level's vector from page 0, puts its own handler there
+  and jumps to the saved one from it (Legends' keyboard handler at level 2) has saved an entry of the cartridge's for the
+  Mac's interrupts. Its frame tells it there from an interrupt of the Mac's: the vector offset in a frame made for a program's
+  handler is odd (vecs.c disp_set), one the CPU writes never is, and RTE does not look at it (M68040 User's Manual 8.4.1). A
+  marked frame goes to the handler the ROM had in the slot (cart.S .Lchain; levels 1 to 6). Without it the entry counted as an
+  interrupt of the Mac's, the request stayed pending and the level came back at every tick. Under WHDLoad no frame is marked:
+  its handler finds the program's by the offset, and it writes all the vectors of page 0 itself.
+- Rerouted instructions (vbr.c vbr_search, cart.S movec_hook). No 68040 traps a MOVEC in supervisor mode, so a program's are changed
+  before they run: the control register's number becomes one the 68040 does not have, and the instruction is an illegal one (UM 8.2.4:
+  "a MOVEC instruction with an undefined register specification field in the first extension word"), which movec_hook carries out.
+  No file is changed.
+
+  | Instruction | Rerouted number | What it does |
+  |---|---|---|
+  | MOVEC VBR | $FFF | the program's table becomes the Amiga table; read back as set |
+  | MOVEC TC, ITT0, ITT1, DTT0, DTT1 | $FF3-$FF7 | the value is kept and read back; the cartridge's tables stay |
+  | MOVEC URP, SRP | $FFC, $FFD | the same |
+  | RESET with JMP (A0) behind it in one long | $FFA (MOVEC A0) | the restart code of the Hardware Reference Manual: goaway, as a jump to the ROM's start |
+
+  Before a program's first write the MMU registers read as the CPU's own. MMUSR, CACR and the stack pointers are not touched.
+- Where they are looked for: 96 KB on each side of an address of the program's code, once for each address and program start, at
+  most 8 addresses. The addresses: where a program goes on in supervisor mode through exec's Supervisor or SuperState (its code is
+  unpacked and in place by then; a short routine that ends with RTE and writes none of these registers is not searched around); its first
+  write into page 0 (boot blocks that enter supervisor mode by a vector); the code that a tick interrupts when it finds VBR moved.
+  Searched are pages of a program's RAM only (chip, fast and extension RAM, vecs.c vecs_prog_ram): the block's read-only view
+  (memmap.h MMX_VIEW) holds the cartridge's own MOVEC to VBR, and WHDLoad loaded at the top of the fast RAM lies within 96 KB of it
+  (Alien Breed 3D: a write fault there).
+- Data must not change: a pair of words that looks like such a MOVEC counts only with a privileged instruction or an RTS or RTE near it
+  (128 bytes for VBR, 32 for the MMU's), and the MMU's only when a write to one of them is in the range. Random data gives a hit in
+  about one search of 10,000 (computed; 7 in 10,000 for the word pair alone).
+- Page 0 is a program's memory: its first write there, a vector or not, makes the page writable (chip.c low_open), and so does an
+  instruction in the searched range that loads SP with an address in it; a supervisor stack can then lie in it (a boot block's at $400; on a
+  write protected page the exception frame is a second fault while the first is taken, and the 68040 halts: UM 7.6.3). The guarded cells
+  hold the cartridge's handlers until the program writes them. The start of the next program (dos RunCommand, exec AddTask) protects the page
+  again (vbr.c low_start), so that its first write is seen too. The ROM's writes below $400 leave the page as it is.
+- A takeover (vbr.c virt_on): the program has the machine. It begins with VBR 0, or with a table of the program's own from the moment
+  one of its interrupt levels has another handler than the system's table. It ends when the program puts back the VBR it had read, or
+  when the next command starts. A library that moves VBR to a copy of the table (68040.library) begins none.
+- Cache modes in a takeover (chip.c mmu_modes): a page of chip RAM that the program's own tables (URP, TC with E set) make noncachable is so
+  in the cartridge's too, at the write of TC and at the tick that finds the program's descriptor of page $1000 changed; the end brings the mode of
+  the setting back. WHDLoad's tables make the installed program's memory noncachable and leave the caches on, so that code the
+  program writes there runs with no push. qemu has no caches: there only the descriptors were checked (Lemmings, chip RAM's first 256 KB:
+  copyback before, noncachable in the takeover, copyback after the return).
+- Not covered: a MOVEC decrypted or unpacked after the last of these moments, or more than 96 KB from each address: the program runs on
+  its own table until the next tick, and stands if that table sends the Mac's level 6 elsewhere; supervisor mode entered by a TRAP or
+  tc_TrapCode without a write into page 0 before; RESET alone, or with another jump behind it, resets the Mac's chips.
+- Program records (bootmenu.md "Program records"): the
+  takeover's start applies them; the
+  record of its key goes into the cells then, and the values before it come back at its end. Under
   the OS a program's start and end are seen at exec AddTask and RemTask and dos RunCommand, patched with SetFunction
   (cart.S addtask_hook, remtask_hook, runcmd_hook; vbr.c rec_hook): the record without the Chip Set holds while
   the program runs.
@@ -645,7 +679,10 @@ table", at address 0 as on a 68000.
   cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
   (beam_live), so a raster wait in such a handler ends, and at IPL 6 or 7 it also counts the CIA timers and TODs up to
   now and sets ICR and INTREQ as the tick would (vecs.c cia_live, on a T2 time base of their own), so a handler, or
-  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below).
+  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below). The floppy
+  drives move in cia_live too, a tick's time at once (cart/floppy/drive.c fd_tick), so a loader with every level masked
+  that polls INTREQR for DSKBLK or DSKSYN sees them. A regular tick with no drive in use spends 49 of its some 945 instructions
+  there, with the call 6 more than when the disk stood still but for its DMA and index (0.19 us of 258; counted in a qemu trace).
 - The tick comes when an interrupt is due (cart/vecs.c ev_next, ev_set, ev_due). VIA1 timer 1 runs at a period of 202 clocks
   (258 us, 3,878 ticks a second); where a CIA timer's underflow, a TOD alarm, a copper move that sets an INTREQ bit or the
   vertical blank comes before the next one and INTENA (for a CIA its mask too) lets it through, the timer is set to that
@@ -863,12 +900,13 @@ the program's stack) instead of the write trap's access fault (format 7, 60 byte
   taken at once when the next page is not resident: M68040 UM 3.5) and with the
   set full. Both caches are pushed after a change. D_ALINE_N counts the writes carried out (Kickstart's too),
   D_ALINE_SITES the sites in the set.
-- On a real VBR 0 the CPU takes the A-line exception through page 0: its slot $28 is guarded like the trap's slots
+- On a VBR 0 that no search has found ("Rerouted instructions"), until the next tick, the CPU takes the A-line exception through page 0: its slot $28 is guarded like the trap's slots
   (cart/vbr.c vbr_guard_low), and a program's handler written there is the one an A-line word that is no site goes
   to.
 - Cost in qemu (-icount, HWProbe SPEED, 2026-12-08): a BLTAFWM word write as a site 2.68 us against 16.6 us
   trapped, an INTREQ write (custom_write) 4.72 us against 17.2 us for a trapped INTENA write; the bare A-line
-  exception with RTE 95 ns. With the Kickstart range check and the d16(As) form, a program's site costs
+  exception with RTE 95 ns (since the MOVEC to VBR is rerouted the item measures the way to a handler in the program's own table, 8.4 us).
+  With the Kickstart range check and the d16(As) form, a program's site costs
   four instructions more (2.82 and 4.85 us); a Kickstart site skips the set. The figures of a real 68040
   are to be measured.
 
@@ -912,7 +950,7 @@ Line-A forms above), so a call of the routine lands in the extension instead of 
   jump to the rest; it counts in skipped.
 - A program record (docs/bootmenu.md "Program records", C2P=) gives the routine by its first bytes. From the
   takeover the tick looks for them around the interrupted PC (vecs.c c2p_seek: 32 KB a tick, the PC's block and two
-  on each side, each again after 2 s) and places the site at the first match while VBR 0 is virtual; the return
+  on each side, each again after 2 s) and places the site at the first match while the program has the machine; the return
   takes it back. Breathless AGA (2026-12-17, qemu, arm64 host, 60 s of play with -icount shift=5, guest time by
   frames_c): 4.9 game frames/s through its c2p and 10 blits, 10.1 with the shortcut (every call taken); renderer
   60.9 ms per render (2037 renders, 960 game frames) against 83.5 ms (1579 renders, one per game frame), 129 against
@@ -923,16 +961,22 @@ Line-A forms above), so a call of the routine lands in the extension instead of 
 
 ### Chip set CD32
 
-The fourth choice beside OCS, ECS and AGA (Hardware Options, a program record's Chip Set): AGA's chips and Akiko at
-$B80000-$B8003F, for every program, under AmigaOS and after a takeover. With another chip set the page reads as one
-with nothing behind it, at no cost: the module is not loaded, and acc_fault has no instruction for it (while the chip set is
-presented, one of its instructions is a branch to Akiko's test: cart.S ak_hook, cd32/akiko.c ak_on). Speed set of 2026-12-22, the
-branch against the state before Akiko, chip set AGA: trapped writes and reads and the tick between 0.8 % faster and 0.1 % slower.
+Akiko at $B80000-$B8003F, for every program, under AmigaOS and after a takeover: with the chip set AGA on a Mac that has a
+CD-ROM drive, so that a CD32 program finds it on the default settings, and with the chip set CD32 (the choice beside OCS, ECS and
+AGA in the Hardware Options and in a program record's Chip Set), which is AGA with Akiko whether there is a drive or not. Else, and
+with OCS, ECS and SAGA, the module is not loaded and the page reads as one with nothing behind it.
+
+A program that does not touch the page pays nothing for it: acc_fault has no instruction for Akiko. The module stands behind the
+handler, at the vector its unclaimed faults go to (cart.S acc_orig, cd32/akiko.c ak_first); the first fault on the page puts a branch to
+Akiko's test into acc_fault (cart.S ak_hook) and is taken again, and the branch stays until the next start or until the chip set
+goes. Until then the cartridge calls the module neither from the VIA1 tick nor at a traced write: once the NVRAM's file is read it takes
+its entry ak_acc back (cd32/akiko.c ak_tick), and the first access or the save key (cart/sav.c sav_take) sets it again. (Asked at
+every tick it cost a program without Akiko 1,050 ns of a tick's 24,000 and 500 ns of a CIA write's 12,000, qemu.)
 
 - Module cd32/akiko.c (out/akiko.mod, index BMOD_AKIKO of the boot disk's module table; cart/bootmenu/bm_stub.c
-  cs_load), loaded by the drives module's start when the chip set of the boot is CD32, or at the start of a program whose
-  record names it (cart/vbr.c rs_ak), and kept from then on. Not loaded (an older boot disk): the console says so and
-  the chip set is AGA. The cartridge calls it through struct ak_ops (cd32/akiko.h): an access, the end of a traced
+  cs_load), loaded in front of the drives module at a start with AGA and a CD-ROM drive (cart/scsi.c scsi_cd) or with the chip set
+  CD32, or at the start of a program whose record names CD32 (cart/vbr.c rs_ak), and kept from then on: 22,080 bytes of fast RAM. Not loaded (an older boot disk): the console says so and
+  the chip set is AGA without Akiko. The cartridge calls it through struct ak_ops (cd32/akiko.h): an access, the end of a traced
   instruction, the chip set coming or going (chip_live), the VIA1 tick, its state for the save states (sav.c, entry $40).
 - An access. The page is invalid while the chip set is presented (chip.c pte_ak). MOVE.B/W/L between an Akiko register
   and a register, an immediate or RAM is carried out in the fault handler, with up to 32 MOVEs behind it that touch Akiko too:
@@ -974,7 +1018,7 @@ branch against the state before Akiko, chip set AGA: trapped writes and reads an
 - A program with interrupts masked (IPL 6-7) gets no tick, which counts the CIAs; its reads of the CIA pages do (Last Ninja 3
   waits on CIA-B timer A between its polls of Akiko).
 - Vectors: the CD32's VBR is 0. When a program at IPL 6-7 uses Akiko and has written $6C in page 0 while the system's table is
-  elsewhere (68040.library's), page 0 becomes its table as under WHDLoad (vbr.c vbr_virtual), until $6C holds the ROM's again.
+  elsewhere (68040.library's), page 0 becomes its table (vbr.c vbr_virtual), until $6C holds the ROM's again.
 - `make AKLOG=<n> O=out/aklog`: the first n accesses to the CD registers on the console (PC, R or W with the
   size, offset, value). Every build but the release one logs the controller's commands ("[akiko] command", each byte as two
   nibbles).
@@ -1080,6 +1124,19 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
+- The sprites (cart/vecs.c vecs_render calls it): a line without bitplanes is drawn as the others are, from pixels that the module
+  makes, when BRDSPRT shows its sprites or the copper writes BPL1DAT on it (sp_line says so, sp_fill makes the pixels). bd_runs
+  finds out whether the frame has either; else no line is asked for. A line is drawn again when its sprites change, one with a
+  playfield also when the frame's list does. The words of BPLxDAT appear at the place that BPLCON1 gives after the write of
+  BPL1DAT and open the line for the sprites. The colours of these lines count for the frame's palette (sp_r, s_c0, s_c1): the range
+  of lines grows by 32 at a time, each time with one frame drawn whole. Not modelled: the playfield by hand in ECS super-hires,
+  with HAM or half-brite, on a programmed beam and beside a fetch.
+  Cost (a test program from the boot disk in qemu, 32 ns an instruction, 640x480 at 8 bits; before -> after): an unchanged frame one
+  step of the timer (157.7 -> 159.1 us a render), also with such sprites standing; a frame that is drawn and has them about
+  1.4 us for each line without bitplanes; a line without bitplanes whose sprite changes 110 us a Mac row, less than a row of the playfield (138);
+  a line with a sprite finer than the playfield's pixels 28 us (250 at 32 bits, where 640 pixels go through the palette, not 320).
+  Every program pays the questions a drawn line asks (HWProbe SPEED, two runs before, two after): a full redraw 0.3 ms more (hires 16
+  colours 33.85 -> 34.13 ms, interlaced 64.96 -> 65.25), a scrolled frame 0.05 ms of 17, one scrolled sideways 0.2 ms of 29.6.
 - The collisions (chips.c "collisions"; HRM A, CLXDAT: "This address reads (and clears) the collision detection register"): from a
   program's first read of CLXDAT on each line of a drawn frame has a word for what is found on it. cx_read, called by the trap of
   the read (cart/chip.c acc_take), gives the lines between the read before and the beam, and forgets them; a line counts when the
@@ -1146,30 +1203,25 @@ then the reset follows with exec's alert, number $8000 0000 + vector, and the fr
 
 ## WHDLoad
 
-`python3 -I amiga/whdload.py <hdf>` sets two WHDLoad options on a volume image with C:WHDLoad: NoMMU in
-S:WHDLoad.prefs (read at every WHDLoad start), and NoMMU and NoVBRMove as tool types of every project
-icon whose default tool is WHDLoad. WHDLoad 18.2 and 20.1 refuse NoVBRMove in S:WHDLoad.prefs ("error parsing
-global configuration file line 2 'NoVBRMove'", tried with 20.1 in qemu; its Docs/en/opt.html has the option as Local
-only). A game started from a Shell needs NoVBRMove on the command line. On every volume, with WHDLoad or without, it
-makes the drawer SYS:Storage/WHDLoad with a WHDLoad.prefs to copy and a ReadMe. On the Amiga: the extra WHDLoad of the
-install CD (install.md "Extras"), also after new programs have been added.
+WHDLoad needs no option here: neither in S:WHDLoad.prefs nor as a tool type nor on the command line, and the project installs none.
+Its defaults on a 68040 are translation tables of its own ("use MMU") and a vector table of its own; its writes to VBR and to the MMU's
+registers are rerouted ("Rerouted instructions" in "Vector table and interrupts of programs"), so its table is the Amiga table, its
+interrupts reach its handlers, and the custom-chip and CIA pages keep their traps. The options that say otherwise go on
+working:
 
-- NoMMU: WHDLoad leaves the MMU as it finds it ("ignore MMU"). With its own translation tables
-  ("use MMU", the 68040 default) the custom-chip and CIA pages are plain memory and the write trap,
-  the blitter and every register with a meaning stop working.
-- NoVBRMove: the installed program runs with VBR 0 ("Vector table and interrupts of programs").
-  With a vector table of WHDLoad's own, its level 5 and 6 entries pass the interrupt on to the vector
-  at $74 / $78 of the program's memory, which WHDLoad fills with $CCCCCCCC: the first Mac interrupt
-  jumps there, WHDLoad ends with an access fault (its exit code 24) and then waits at IPL 7 for a
-  display line that never comes. With NoVBRMove WHDLoad leaves the quit key to the Slave (20.1 Docs/en/opt.html,
+- NoMMU: WHDLoad leaves the MMU as it finds it ("ignore MMU") and turns the CPU's caches off.
+- NoVBRMove: the installed program runs with VBR 0. WHDLoad 18.2 and 20.1 take it as a tool type or on the command line only, not in
+  S:WHDLoad.prefs (20.1 Docs/en/opt.html: Local).
+  With it WHDLoad leaves the quit key to the Slave (20.1 Docs/en/opt.html,
   QuitKey), and a Slave without key code (Sensible World of Soccer 1.7) could not be quit. WHDLoad's own handler, which
   compares a key with QuitKey, DebugKey and RestartKey and then enters the program's handler of the level, is in memory all
-  the same: cart/vbr.c vbr_whd_patch finds it (whd_keys), and an interrupt of the program dispatched while a key waits in
+  the same: cart/vbr.c vbr_search finds it (whd_keys), and an interrupt of the program dispatched while a key waits in
   CIA-A (ICR's SP flag, in the mask or not) or the level 2 interrupt is requested enters it first (cart/vecs.c disp_set). It
   writes "move.b #$88,$BFED01" itself, SP into CIA-A's mask, before it looks at INTREQR and SDR, so the quit key reaches it with
   a program that took SP out of the mask (Super Stardust in play). When the key comes is the keyboard's matter ("The CIAs'
   registers" below), not this handler's. WHDLoad's handler takes the program's stack only: cart.S
-  .Lprog enters it with sp there, else the program's own (disp_whd). exc_hook, movec_hook and macirq_hook run at IPL 7 like
+  .Lprog enters it with sp there, else the program's own (disp_whd).
+- exc_hook, movec_hook and macirq_hook run at IPL 7 like
   the other handlers on the interrupt stack: at the program's IPL a tick dispatched the program's interrupts there ("Bad stack pointer on entering
   WHDLoad", Rise of the Robots), and an exception inside one wrote over the registers exc_hook keeps (test traps).
 
@@ -1233,9 +1285,8 @@ started when 32,768 counts or more were owed (a redraw or a stall of about 60 ms
 through them in about a millisecond while the TOD, already up to date, stood. Kickstart 1.3's timer.device takes that for a missing power-line tick: alert $15000002, a game's start under WHDLoad
 that stopped now and then. Check: test traps, "CIA-A TOD stood while timer B took what a stall of 71 ms left owed".
 
-Not covered: WHDLoad without these options; WHDLoad's MMU features (Snoop, memory protection,
-ChipNoCache); programs that poll the beam with interrupts masked without setting VBR 0; a supervisor stack in
-page 0 before the program's first write there, or on a VBR 0 set by a MOVEC that the search does not find.
+Not covered: what WHDLoad's own MMU tables do beyond the cache modes (Snoop, memory protection); programs that poll the beam with
+interrupts masked and keep the system's table.
 
 ### Save states
 
@@ -1271,7 +1322,7 @@ the Mac's boot disk, from which it loads after a reboot too.
   baseline would have to copy the write cache whole (Turrican 2 with the Mac ROM's pattern still there: "no room for
   save states: 7808 pages"). Less than 1 MB free at WHDLoad's start: no save states
   for that run.
-- The takeover (cart/vbr.c virt_on: WHDLoad's MOVEC to VBR with 0, rerouted, or the tick that finds VBR 0) takes the
+- The takeover (cart/vbr.c virt_on: WHDLoad's MOVEC to VBR, rerouted, or the tick that finds its handlers) takes the
   baseline into the kept memory: every page of exec's memory regions (ExecBase MemList) that no free chunk covers
   whole, chip RAM from address 0 (the vectors and the system's area below the chip region), less the pages that the
   cartridge took from exec for itself (vecs.c exec_alloc: the renderer's tables, the M-bit collector; own_add) and
@@ -1352,18 +1403,18 @@ the Mac's boot disk, from which it loads after a reboot too.
     WHDLoad starts move both inside the same pages, and the saved registers, vectors and pages then lead into other
     code. In qemu, Turrican 2, 1,064 bytes taken from the top of the memory first: WHDLoad's MOVEC to VBR $2EF6C8 and
     $2EF2A0, the Slave $2FEDC8 and $2FE9A0, the same 16 runs of 7,935 pages; without the places in the key the state was
-    loaded and the program ended. The places: the nearest rerouted MOVEC to VBR at or below the code that set VBR 0 (the
+    loaded and the program ended. The places: the nearest rerouted MOVEC to VBR at or below the code that set VBR (the
     address that virt_on gives sav_base; else WHDLoad's handler of vector 4), and the header of the Slave that WHDLoad's data
     behind it points to, with the expansion memory given to it (ws_ExpMem). Console, after the baseline's line: "[sav] its
     key: WHDLoad at $<a>, the Slave at $<a>", 0 for one not found.
   - The limit: other memory that WHDLoad allocates (its stack, its file cache) is in the key by its pages alone, not by
     its place in them.
 - WHDLoad's return leaves page 0 as the system's again, write protected from the next tick on (cart/chip.c
-  custom_rmode, low_back), as every program's start does (low_shut): the next one is seen by its first write into page 0. While the page stayed open
+  low_close, low_back), as every program's start does (vbr.c low_start): the next one is seen by its first write into page 0. While the page stayed open
   after a run, the second start of WHDLoad in a session was not seen, the Mac's tick went to WHDLoad's vector $78 and
   WHDLoad ended in a wait for a display line that never came.
-- Not covered: an OS swap of WHDLoad (its MOVEC back to the system's table and then 0 again: file loads without
-  Preload) ends the takeover for the cartridge, so the slot goes and the next MOVEC with 0 takes a new baseline; a
+- Not covered: an OS swap of WHDLoad (its MOVEC back to the system's table and then to its own again: file loads without
+  Preload) ends the takeover for the cartridge, so the slot goes and the next takeover takes a new baseline; a
   program that is not WHDLoad's (no memory is held for its states: sav.c sav_hold); the Picasso96 board memory.
 
 The format (all values big-endian; offsets from the block's start, which is page aligned):
@@ -1386,7 +1437,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 
 | Id | Part | Bytes |
 |---|---|---|
-| $01 | CPU: D0-D7, A0-A6, A7 (the stack the program was on: the supervisor stack above the tick's frame, or USP), SR in the high word and the frame's format/vector word, PC, USP, ISP (the supervisor stack above the tick's frame), MSP, VBR as the program sees it (0), CACR, SFC, DFC | 100 |
+| $01 | CPU: D0-D7, A0-A6, A7 (the stack the program was on: the supervisor stack above the tick's frame, or USP), SR in the high word and the frame's format/vector word, PC, USP, ISP (the supervisor stack above the tick's frame), MSP, VBR as the program sees it (its table), CACR, SFC, DFC | 100 |
 | $02 | FPU: FPCR, FPSR, FPIAR, FP0-FP7 (96-bit extended, 12 bytes each), from byte 108 the FSAVE frame (up to 100 bytes, the 68040's busy frame; a first byte 0 is the null frame, the registers then 0) | 212 |
 | $10 | the custom chip cells $DFF000-$DFF1FF: every register as last written (write-only ones included) or set by the port | 512 |
 | $11, $12 | CIA-A and CIA-B registers 0-15, as their cells hold them | 16 each |
@@ -1419,6 +1470,8 @@ its exceptions as on any 68040 (cart/m68k.c).
   (SetPatch or 68040.library on Workbench 3.1: the cartridge then uses that table as the Amiga
   table), an exception whose slot at address 0 a program wrote since goes to that handler. Last
   Ninja 3 (CD32) sets $20 and enters supervisor mode with MOVE #$2700,SR in user mode ("Chip set CD32").
+  Not when the program set VBR itself, to a table of its own: its handlers are there (UM 8.1) and address 0 is
+  its memory (WHDLoad fills it with $CCCCCCCC, which would be taken for a handler).
 
 ### CPU Options
 
