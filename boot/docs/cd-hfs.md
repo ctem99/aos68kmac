@@ -76,9 +76,8 @@ power-on, the CD32 boot animation) is not covered.
   functions.
 - Saved games: a program that saves through nonvolatile.library has its data on the disk where a file names the place,
   SYS:Prefs/Env-Archive/Sys/nv_location: one line, the path of a drawer that exists. install.py writes `SYS:Nonvolatile` into it and
-  makes that drawer, only where the volume has no such file (InstallExtras leaves such a file too, but makes the drawer
-  all the same); the library then keeps each item as the file Nonvolatile/<program>/<item>. To choose another place,
-  change the line; to have none, delete the file. With the chip set CD32 an item that is in its NVRAM already
+  makes that drawer, only where the volume has no such file, and so does InstallExtras; the library then keeps each item
+  as the file Nonvolatile/<program>/<item>. To choose another place, change the line; to have none, delete the file. With the chip set CD32 an item that is in its NVRAM already
   (cartridge.md "Chip set CD32", NVRAM) goes on being saved there, and a new one goes to the disk. The Mac's own
   parameter RAM is not used: the Mac's system software has all of it.
 - bench/cdtest: CD_INFO, the TOC, CD_READ of the primary volume descriptor and of 100 bytes at an odd
@@ -200,6 +199,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   | WRITE | HFS volumes take writes (a write-protected medium stays read only) |
   | HFSFIRST | HFS and HFS+ are looked for before ISO 9660 (the Mac side of a hybrid disc) |
   | LOWER | plain ISO 9660 names without a lower-case letter are shown in lower case |
+  | QUIET | a disk without a volume for the handler, or one that cannot be read, counts as no disk and gets no icon: for a drive that another filesystem has too (floppy.md "The Mac's floppy drive") |
   | NORR, NOJOLIET | Rock Ridge names, Joliet names not used |
   | PART=n | the n-th Apple_HFS partition of a disk opened by SCSI ID (units 0-6); 1 = the first |
 

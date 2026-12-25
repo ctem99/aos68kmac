@@ -1,0 +1,34 @@
+qemu 11.1.2 (target/m68k/translate.c): CPUSH and CINV end the translated block. Stock qemu does nothing for them and
+goes on with the block, so code that writes an instruction further on in its own block, executes CPUSHA and runs
+into that instruction without a branch gets the old one the first time. The M68040 User's Manual: "The CPUSHA
+instruction has the effect of ensuring that there is no stale data in memory, the pipeline is flushed, and
+instruction prefetches are repeated and taken from external memory" (p. 4-10); CINV and CPUSH are both listed among
+the instructions after which "a change of instruction flow is pending" (section 5, "branch taken/end current
+instruction"). The next instruction is now looked up anew (gen_exit_tb, as after MOVEC), which finds the blocks that
+the writes have made invalid gone. Apply with patch -p1.
+
+--- a/target/m68k/translate.c	2026-12-25 00:42:42
++++ b/target/m68k/translate.c	2026-12-25 02:22:12
+@@ -4625,7 +4625,11 @@
+         gen_exception(s, s->base.pc_next, EXCP_PRIVILEGE);
+         return;
+     }
+-    /* Cache push/invalidate.  Implement as no-op.  */
++    /*
++     * Cache push/invalidate.  No cache to push, but the instructions behind
++     * it are fetched again: they may have been written by this very TB.
++     */
++    gen_exit_tb(s);
+ }
+ 
+ DISAS_INSN(cinv)
+@@ -4634,7 +4638,8 @@
+         gen_exception(s, s->base.pc_next, EXCP_PRIVILEGE);
+         return;
+     }
+-    /* Invalidate cache line.  Implement as no-op.  */
++    /* Invalidate cache line.  No cache, but see cpush.  */
++    gen_exit_tb(s);
+ }
+ 
+ #if !defined(CONFIG_USER_ONLY)

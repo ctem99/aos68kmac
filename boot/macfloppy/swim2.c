@@ -199,6 +199,33 @@ static int write_data(const u8 *p, u16 end)
  * their work covers its address field in every revolution. */
 #define HDRTIME 22000                   /* us */
 
+/* Whether a call goes on behind the address field of sector s (0 for the first) that is not wanted: when a wanted one is the next or the
+ * one after it. Interrupts let in there have work that lasts 20 ms (a redraw of the screen on a slow machine), almost two sectors, and it comes
+ * at the same place of each revolution: 50 frames a second, 5 revolutions. The wanted sector would go by unseen in every one of them.
+ * No new search begins 36 ms after the call did: with 22 ms for it and 18 for a data field at 300 rpm (GCR 24 and 12) that ends below 77 ms,
+ * the longest stretch that the system's clock takes at a time. */
+#define AHEAD 2
+#define HOLD  US(36000)
+int wanted_near(const struct sector_op *op, u32 s, u32 interleave, u16 start)
+{
+	u8 order[MAXSECS];                                                  /* the sectors as they come by */
+	u32 i, k, n = op->n;
+	if (!op->want || since(start) >= HOLD) return 0;
+	for (i = 0; i < n; i++) order[i] = 0xFF;
+	for (i = k = 0; i < n; i++) {
+		while (order[k] != 0xFF) if (++k == n) k = 0;
+		order[k] = i;
+		for (k += interleave; k >= n; ) k -= n;
+	}
+	for (k = 0; k < n && order[k] != s; k++) ;
+	if (k == n) return 0;
+	for (i = 0; i < AHEAD; i++) {
+		if (++k == n) k = 0;
+		if (op->want >> order[k] & 1) return 1;
+	}
+	return 0;
+}
+
 static u32 do_sector(u32 arg)
 {
 	struct sector_op *op = (struct sector_op *)arg;
@@ -206,7 +233,9 @@ static u32 do_sector(u32 arg)
 	u8 f[4];
 	int r;
 	address(op->side ? L_INDEX | 0x100 : L_INDEX);                      /* the line of this head's read data */
-	r = read_header(f, start, US(HDRTIME));
+	do r = read_header(f, t2(), US(HDRTIME));
+	while (r == SW_OK && f[0] == op->cyl && f[1] == op->side && !(f[2] - 1u < MAXSECS && op->want & 1u << (f[2] - 1)) &&
+	       wanted_near(op, f[2] - 1u, 1, start));
 	if (r == SW_OK) {
 		u16 end = t2();
 		op->sec = f[2];
@@ -231,8 +260,8 @@ static u32 do_sector(u32 arg)
  * A part begins 60 bytes before its first sector and ends 70 bytes behind its last one, inside the gap of 101 bytes, so two parts overlap by 29
  * bytes and nothing of an earlier format stays between them: that could be an address field with a sector of its own behind it. An address
  * field counts only at its own distance from the index pulse, where the part before has written; one of an earlier format stands elsewhere.
- * A redraw of the screen between two calls can last some 10 ms and comes at the same place of each revolution (50 frames a second, 5
- * revolutions), so a call begins 18 ms before its moment. */
+ * A redraw of the screen between two calls can last some 20 ms and comes at the same place of each revolution (50 frames a second, 5
+ * revolutions), so a call begins 26 ms before its moment. */
 #define LEAD   146
 #define SECTOR 675
 #define SEAM   60                       /* gap bytes before a part's first sector */
@@ -243,16 +272,24 @@ static u32 do_sector(u32 arg)
 #define HEADER_END(s) BYTES(LEAD + ((s) - 1) * SECTOR + 22)             /* since the index pulse */
 #define BEGIN(s) BYTES(LEAD + ((s) - 1) * SECTOR - SEAM)
 #define TURN   (VIA_HZ / 5)
-#define EARLY  US(18000)                /* so long before its moment a call begins */
+#define EARLY  US(26000)                /* so long before its moment a call begins */
 #define LATE   US(8000)                 /* so long after the time of an index pulse it gives up */
 #define HUNT   US(36000)                /* and so long it looks for the first one; part 0 follows at once, 34 ms */
 
-/* the time since the index pulse, kept over calls less than a wrap of timer 2 apart */
+/* the time since the index pulse, within one step */
 static void keep_time(struct format_op *op)
 {
 	u16 now = t2(), d = (u16)(op->last - now);
 	op->pos += d; op->spent += d; op->last = now;
 }
+/* From one step to the next timer 2 may have wrapped: another clock, read together with it, tells how often. */
+void swim_passed(struct format_op *op, u32 ticks, u16 now)
+{
+	u32 d = (u16)(op->last - now);
+	while ((s32)(ticks - (op->spent + d - op->begun)) > 0x8000) d += 0x10000;
+	op->pos += d; op->begun = op->spent += d; op->last = now;
+}
+u16 swim_time(void) { return t2(); }
 /* the index line goes up within that time; one that is up already has gone up unseen */
 static int index_pulse(u16 limit)
 {
@@ -275,7 +312,7 @@ static int write_part(struct format_op *op, u32 k)
 	wr(DATA, GAP); wr(DATA, GAP);
 	wr(MODE1, M_ACTION);
 	if (!k) {
-		op->last = t2(); op->pos = 0;
+		keep_time(op); op->pos = 0;
 		if (!fill(GAP, 78) || !fill(0, SYNC) || !put_mark(0xC2, 0xFC) || !fill(GAP, 50)) return SW_UNDERRUN;
 	} else if (!fill(GAP, SEAM - 2)) return SW_UNDERRUN;
 	for (s = first; s <= end; s++, p += SECSIZE) {
@@ -301,7 +338,7 @@ static int write_part(struct format_op *op, u32 k)
 	return h & H_ERROR ? SW_UNDERRUN : SW_OK;
 }
 
-/* the rest of a wait of `ticks`: 60 ms at most, as longer ones could not be told by timer 2 */
+/* the rest of a wait of `ticks`, 60 ms at most */
 static u32 rest(struct format_op *op, u32 ticks)
 {
 	if (ticks > US(60000)) ticks = US(60000);
@@ -320,20 +357,21 @@ static u32 do_format(u32 arg)
 	keep_time(op);
 	op->rest = 0;
 	if (op->spent > 10 * TURN) return SW_NOINDEX;
-	for (k = 2; op->turn == 1 && k < PARTS; k += 2)
+	for (k = 2; op->turn == 1 && !op->lost && k < PARTS; k += 2)
 		if (!(w & 1 << k) && op->pos < BEGIN(k * RUN + 1)) break;
-	if (op->turn == 1 && k < PARTS) {                                   /* by the time */
+	if (op->turn == 1 && !op->lost && k < PARTS) {                    /* by the time */
 		at = BEGIN(k * RUN + 1) - op->pos;
 		if (at > EARLY) return rest(op, at - EARLY);
 	} else {
 		for (k = 1; k < PARTS; k++)
 			if (!(w & 1 << k) && w & 1 << (k - 1) && op->pos < HEADER_END(k * RUN)) break;
-		if (!op->turn || k == PARTS) {                                  /* the index pulse is next */
+		if (!op->turn || op->lost || k == PARTS) {                      /* the index pulse is next */
+			int hunt = !op->turn || op->lost;
 			at = TURN - op->pos % TURN;
-			if (op->turn && at > EARLY) return rest(op, at - EARLY);
-			if (!index_pulse(op->turn ? EARLY + LATE : HUNT)) return SW_SKIP;
-			op->turn++;
-			op->pos = 0; op->last = t2();
+			if (!hunt && at > EARLY) return rest(op, at - EARLY);
+			if (!index_pulse(hunt ? HUNT : EARLY + LATE)) { op->lost = op->turn != 0; return SW_SKIP; }
+			op->turn++; op->lost = 0;
+			keep_time(op); op->pos = 0;
 			if (w) return SW_SKIP;
 			k = at = 0;
 		} else {                                                        /* the address field before the part */

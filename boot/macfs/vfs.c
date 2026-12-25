@@ -114,7 +114,8 @@ int vol_write(struct vol *v, u64 off, u32 len, const void *buf)
 u32 parse_opts(const char *s, int *part)
 {
 	static const struct { const char *w; u32 f; } words[] = {
-		{ "WRITE", O_WRITE }, { "HFSFIRST", O_HFSFIRST }, { "LOWER", O_LOWER }, { "NORR", O_NORR }, { "NOJOLIET", O_NOJOLIET } };
+		{ "WRITE", O_WRITE }, { "HFSFIRST", O_HFSFIRST }, { "LOWER", O_LOWER }, { "NORR", O_NORR }, { "NOJOLIET", O_NOJOLIET },
+		{ "QUIET", O_QUIET } };
 	u32 o = 0, i;
 	*part = 1;
 	while (s && *s) {
