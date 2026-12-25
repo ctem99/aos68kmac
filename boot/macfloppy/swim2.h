@@ -1,5 +1,5 @@
 /* SWIM2 floppy controller and its drive (swim2.c) as macfloppy.c uses them: each call is one stretch in supervisor
- * mode at interrupt level 7 (device.S super_call), 36 ms at most, a step of a format 70 ms. */
+ * mode at interrupt level 7 (device.S super_call), 20 ms as a rule, 76 at the very most, a step of a format 70 ms. */
 #ifndef SWIM2_H
 #define SWIM2_H
 typedef unsigned char u8;
@@ -20,7 +20,7 @@ enum { L_STEPPING = 0x001, L_MOTORON = 0x002, L_INDEX = 0x004, L_DRIVE = 0x007, 
        L_TRACK0 = 0x102, L_READY = 0x106, L_HD = 0x107 };
 
 /* what a call came to */
-enum { SW_OK, SW_SKIP,                  /* a sector moved; the address field of a sector that is not wanted */
+enum { SW_OK, SW_SKIP,                  /* a sector moved; the address field of a sector that is not wanted, and no wanted one is near */
        SW_NOHDR, SW_HDRCRC, SW_CYL,     /* no address field in 22 ms (GCR: 24); its CRC wrong; one of another cylinder or side */
        SW_NODATA, SW_DATCRC,            /* no data field after the address field, or it broke off; its CRC wrong */
        SW_UNDERRUN, SW_NOINDEX };       /* a byte came too late for the chip; no index pulse */
@@ -28,6 +28,7 @@ enum { SW_OK, SW_SKIP,                  /* a sector moved; the address field of 
 struct sector_op {
 	u8  cyl, side;
 	u8  write;
+	u8  n;                              /* sectors of the track side, where any is wanted */
 	u8  sec;                            /* result: the sector's number, 1 for the first (GCR: one more than on the disk) */
 	u8  format;                         /* result, GCR: the format byte of its address field */
 	u32 want;                           /* bit n: sector n + 1 */
@@ -38,7 +39,9 @@ struct format_op {                      /* 18 sectors; all but the first three i
 	u8  cyl, side;
 	const u8 *buf;                      /* the data of its sectors */
 	u8  written, turn;                  /* the parts on the disk; index pulses seen */
+	u8  lost;                           /* no index pulse came at its time: pos does not count until one is found */
 	u16 last;                           /* timer 2 at pos */
+	u32 begun;                          /* spent at the last swim_passed */
 	u32 pos, spent;                     /* since the index pulse, since the first step, in VIA_HZ */
 	u32 rest;                           /* result: us until the next step has something to do */
 };
@@ -50,6 +53,8 @@ void swim_action(u32 code);
 int  swim_sector(struct sector_op *op); /* the next sector that comes by, read or written if it is wanted */
 void swim_mode(int gcr);                /* sets the chip up for GCR or MFM; the drive has actions of its own for it */
 int  swim_format(struct format_op *op); /* a step of writing one track side; SW_SKIP: wait rest us, then the next one */
+u16  swim_time(void);                   /* timer 2: VIA_HZ, counts down, wraps after 84 ms */
+void swim_passed(struct format_op *op, u32 ticks, u16 now); /* before each step: the time since the last call by another clock, and timer 2 then */
 
 #ifdef SWIM2_CHIP                       /* the chip itself, for swim2.c and gcr.c: in supervisor mode at interrupt level 7 only */
 #define SWIM   0x50F1E000u              /* registers $200 apart, the read side at +$1000 */
@@ -94,6 +99,7 @@ u32  ready(void);                       /* the handshake once the FIFO is ready 
 u32  ready_by(u16 start, u16 limit);
 void read_start(void);
 void write_start(void);                 /* then two bytes at most and M_ACTION */
+int  wanted_near(const struct sector_op *op, u32 s, u32 interleave, u16 start);
 int  put(u32 reg, u8 v);                /* 0 when the chip stopped taking bytes */
 u32  gcr_sector(u32 op);                /* struct sector_op */
 #endif

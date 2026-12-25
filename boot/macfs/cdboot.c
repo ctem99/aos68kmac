@@ -4,7 +4,10 @@
  * is the disc this handler was loaded for:
  *  - LIBS: gets, behind the disc's own, the Libs drawer of the volume that would have started without the disc: lowlevel.library
  *    and nonvolatile.library, which the disc expects in the ROM, and the processor's library are the installed system's;
- *  - cd.device and freeanim.library (cd32/) are made here and depend on no installation.
+ *  - cd.device and freeanim.library (cd32/) are made here and depend on no installation;
+ *  - the display's DMA is on. The first open of intuition.library turns bitplanes and sprites off, its first screen turns them on
+ *    (3.1 source intuition/isupport.c 637, view.c 867), and on the CD32 the boot animation is that screen (cdui/cdui.c 142). A disc
+ *    that shows a View of its own and opens no screen relies on it (cdgsxl, which plays the introduction of many).
  * DEVS: stays the disc's: dos.library reads DEVS:system-configuration next, and the hard disk's is not the disc's. */
 #include <exec/types.h>
 #include <exec/execbase.h>
@@ -61,6 +64,8 @@ static u32 cdboot_init(void)
 	X(sys, -102, 0, 0, 0, 0, (u32)&cdd_romtag);                    /* InitResident */
 	X(sys, -102, 0, 0, 0, 0, (u32)&fa_romtag);
 	sys_log("CD32 disc: cd.device and freeanim.library made");
+	/* left open: intuition does it again at the next open when nobody has it */
+	if (X(sys, -552, 37, 0, 0, 0, (u32)"intuition.library")) *(volatile u16 *)0xDFF096 = 0x8120;      /* DMACON: SETCLR, BPLEN, SPREN */
 out:
 	if (lock) X(dos, -90, 0, lock, 0, 0, 0);
 	me->pr_WindowPtr = win;

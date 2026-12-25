@@ -172,7 +172,8 @@ Workbench shows it as the disk, with the partition as a second disk.
 - Without the folder filesystem (a boot disk without module 2, or the handler not started): C:SystemFolder
   (amiga/sysfolder.c, `make sysfolder`; amiga/sysfolder_install.py `<hdf>` puts it on a volume image as the
   first line of S/Startup-Sequence). When the partition's root is the boot volume and the record names a
-  folder on it, the command assigns SYS:, C:, S:, L:, LIBS:, DEVS:, FONTS:, LOCALE:, HELP: and ENVARC: to
+  folder on it or on the Mac's HFS partition (MAC<n>:<path>: the device is there without the folder
+  filesystem), the command assigns SYS:, C:, S:, L:, LIBS:, DEVS:, FONTS:, LOCALE:, HELP: and ENVARC: to
   the folder's drawers that exist and makes the folder's S:Startup-Sequence the Shell's command file
   (return code 0). Without a folder to start it returns 5 and the Startup-Sequence that called it goes
   on; the same, without a message, when a folder's own Startup-Sequence calls it with the folder disk as
@@ -183,10 +184,11 @@ Workbench shows it as the disk, with the partition as a second disk.
 - Tested: Workbench 3.1, ClassicWB ADVSP and ClassicWB OS 3.9, each started from
   its folder on the AmigaDOS partition (sysfolder); Workbench 3.1 from a folder on the Mac's HFS partition
   (macfolder); two systems of some 90 MB each from two folders of one HFS
-  partition of 700 MB (2026-12-25, qemu).
+  partition of 700 MB (2026-12-25, qemu); through C:SystemFolder, on a boot disk without the folder filesystem, a small
+  system from a folder of either partition (2026-12-25, qemu).
 
 Limits:
 
 - Through C:SystemFolder the partition is the disk on Workbench and SYS: an assign; programs that ask for
-  the boot volume's name get the partition's. The command serves folders of the AmigaDOS partition only.
+  the boot volume's name get the partition's.
 - A system that names its own volume in its scripts (not SYS:) needs the drawer named like that volume.

@@ -9,14 +9,14 @@ Layout (absolute blocks):
            copy of stage 2 alone, read by stage 1 through the boot drive's driver when the SCSI Manager
            read of the payload fails; the save states' slot files "State 1" to "State 4", 5 MB each)
   ...      "AmigaOS Boot" (stage2 + cartridge + Kickstart), read by stage 1 with SCSI READ(10);
-           then the Early Startup Control module (--menu) and the other modules (--drives, --folder, --macfs, --kick, --akiko, --saga, --save);
+           then the Early Startup Control module (--menu) and the other modules (--drives, --folder, --macfs, --kick, --akiko, --saga, --save, --chips);
            its last twenty blocks are 9 drives record blocks (drives.h: profiles 8-1, then the saved
            settings'), 8 profile blocks (zero = empty; written by the Early Startup Control's Profiles
            page), the module table, the report table and the boot settings block (bootcfg.h; zero =
            nothing saved), written only by "Save" in the Early Startup Control (cart/bootmenu/)
 
 usage: mkimage.py driver stage1.bin stage2.bin cart.bin ks.rom alloc_bytes out.hda [amiga_partition.hdf]
-                  [--menu bootmenu.mod] [--drives drives.mod] [--folder FolderFileSystem] [--macfs MacFileSystem.boot] [--kick kickfile.mod] [--akiko akiko.mod] [--saga saga.mod] [--save savestate.mod]
+                  [--menu bootmenu.mod] [--drives drives.mod] [--folder FolderFileSystem] [--macfs MacFileSystem.boot] [--kick kickfile.mod] [--akiko akiko.mod] [--saga saga.mod] [--save savestate.mod] [--chips chips.mod]
                   [--hfs-mb N] [--hwtest hwtest.img] [--ext ext.rom]
        mkimage.py --romdata ks.rom out.bin [--ext ext.rom]
 
@@ -47,10 +47,12 @@ into the payload partition after the part stage 1 loads; the module table block 
 before the settings block) records its blocks for the cartridge's stub. Without it the table block is
 zero and the menu does not open.
 
---drives, --folder, --macfs, --kick, --akiko, --saga, --save: the drives module (drives/drives.c), the folder filesystem (folderfs/), the
+--drives, --folder, --macfs, --kick, --akiko, --saga, --save, --chips: the drives module (drives/drives.c), the folder filesystem (folderfs/), the
 filesystem handler for Mac volumes (macfs/), the Kickstart file module (kickfile/), the CD32's Akiko (cd32/akiko.c),
-SAGA's chunky plane (saga/saga.c) and the save states (savestate/savestate.c), load files of the same form,
-after the menu module; the module table records each (bm_calls.h BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_SAGA, BMOD_SAVE), the
+SAGA's chunky plane (saga/saga.c), the save states (savestate/savestate.c) and the custom chips' parts outside the
+cartridge (chips/chips.c), load files of the same form,
+after the menu module; the module table records each (bm_calls.h BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_SAGA, BMOD_SAVE,
+BMOD_CHIPS), the
 blocks of the payload in front of them and the number of drives record blocks.
 --hfs-mb N: the Apple_HFS partition with N MB instead of 24 (4 to 1000, the largest size tried; room for folders on the Mac's partition). Below
 24 MB the volume has no slot files for save states, which take 20 MB.
@@ -575,7 +577,7 @@ def main(argv):
         menu = rd(argv[i + 1])
         del argv[i:i + 2]
     mods = []
-    for opt in ('--drives', '--folder', '--macfs', '--kick', '--akiko', '--saga', '--save'):
+    for opt in ('--drives', '--folder', '--macfs', '--kick', '--akiko', '--saga', '--save', '--chips'):
         mods.append(None)
         if opt in argv:
             i = argv.index(opt)

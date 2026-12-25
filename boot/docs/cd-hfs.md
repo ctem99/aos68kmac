@@ -67,6 +67,8 @@ the assigns that script makes.
   request of macscsi.device's, kept from the first OpenDevice on). CD_ATTENUATE sets the level of
   a track mixed here, at once or over the sectors given; CD_SEARCH, CD_MOTOR and CD_SEEK are accepted without effect; CD_ADDFRAMEINT is held until removed and never called.
   `make -C cd32 CDDEBUG=1 O=../out/cd32dbg`: every command (CD_READ: the first 16) on the serial console.
+  Its version is 40.23: SetPatch from 40.12 on, which many discs carry, opens cd.device and gives versions 40.0 to 40.22 an interrupt server
+  that reads private fields of the CD32's own device; with 40.3 that server read a wild pointer on the first drive interrupt.
 - Disc changer: CD_EJECT with io_Length 1 (door open) puts the next image of a BlueSCSI's folder CD<id> into the drive, by the
   Toolbox command SET_NEXT_CD ($D8); io_Length 0 does nothing, io_Actual is 0 (the door was closed). The facts below are
   those of BlueSCSI-v2 v2026.08.17 (src/BlueSCSI_Toolbox.cpp, src/BlueSCSI_disk.cpp); checked in qemu, not yet on a real card.
@@ -91,9 +93,8 @@ the assigns that script makes.
   functions.
 - Saved games: a program that saves through nonvolatile.library has its data on the disk where a file names the place,
   SYS:Prefs/Env-Archive/Sys/nv_location: one line, the path of a drawer that exists. install.py writes `SYS:Nonvolatile` into it and
-  makes that drawer, only where the volume has no such file (InstallExtras leaves such a file too, but makes the drawer
-  all the same); the library then keeps each item as the file Nonvolatile/<program>/<item>. To choose another place,
-  change the line; to have none, delete the file. Where Akiko answers, an item that is in its NVRAM already
+  makes that drawer, only where the volume has no such file, and so does InstallExtras; the library then keeps each item
+  as the file Nonvolatile/<program>/<item>. To choose another place, change the line; to have none, delete the file. Where Akiko answers, an item that is in its NVRAM already
   (cartridge.md "Chip set CD32", NVRAM) goes on being saved there, and a new one goes to the disk. The Mac's own
   parameter RAM is not used: the Mac's system software has all of it.
 - bench/cdtest: CD_INFO, the TOC, CD_READ of the primary volume descriptor and of 100 bytes at an odd
@@ -215,6 +216,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   | WRITE | HFS volumes take writes (a write-protected medium stays read only) |
   | HFSFIRST | HFS and HFS+ are looked for before ISO 9660 (the Mac side of a hybrid disc) |
   | LOWER | plain ISO 9660 names without a lower-case letter are shown in lower case |
+  | QUIET | a disk without a volume for the handler, or one that cannot be read, counts as no disk and gets no icon: for a drive that another filesystem has too (floppy.md "The Mac's floppy drive") |
   | NORR, NOJOLIET | Rock Ridge names, Joliet names not used |
   | PART=n | the n-th Apple_HFS partition of a disk opened by SCSI ID (units 0-6); 1 = the first |
 
