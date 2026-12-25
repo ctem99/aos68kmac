@@ -40,6 +40,33 @@ the drives module puts it in its place before DOS and exec restarts with it: boo
   the startup disk chosen in PRAM is written, and the next startup without the key is AmigaOS again. It is read once,
   at the start of stage 2, not in the countdown, and goes before P, D and F.
 
+### The restart
+
+mac_restart (mactrap.inc) raises the interrupt level to 7 and jumps to ROMBase+$0A, as the ROM's own restart does (ShutDownMgr.a
+ShutRestart). Used by the gate (32-bit addressing) and by Display Mode. It quiets no device, because the ROM (checksum $F1ACAD13; addresses
+at $40800000) does so at level 7, before it lowers the level for the first time at $40800848:
+
+| Order | What the ROM does | Where |
+|---|---|---|
+| 1 | caches invalidated and off, MMU off, RESET (the reset line of the devices and NuBus cards) | $40804052, $4080009C |
+| 2 | VIA1 and VIA2: ports, control registers, interrupts off (IER $7F); an ADB reset is preset in VIA1's shift register | Universal.a InitVIAs |
+| 3 | SCC, which interrupts the processor without a VIA: hardware reset of both channels, its interrupts off (WR9 $C0, WR1 and WR15 0); then floppy, SCSI and sound chip | $40800A30, called with the others from $40804230 |
+| 4 | VIA1 and VIA2 interrupts off once more; slots, SONIC, SCSI and sound reach the processor through VIA2 only | InterruptHandlers.a DisableIntSources, $40809F4C |
+| 5 | timing calibration: the first code with interrupts open; it needs VIA1 timer 2 alone | StartInit.a SetUpTimeK, $40800800 |
+
+Read in qemu at the gate's jump: VIA1 IER $27, VIA2 IER $02 with IFR $79 (interrupts allowed), SONIC in its software reset
+(CR $94, IMR 0); at the calibration that follows both IER are 0. The SCC's interrupt line is down. With interrupts of the VIAs or of
+SONIC left on and pending there by the debugger, the start goes on all the same. With an SCC interrupt left on it stops with error 13
+(uninstalled interrupt). That is qemu's doing: its RESET resets no device, and its SCC keeps the interrupt line up after WR9 $C0, which on
+a Mac is expected to drop it (not tried there).
+
+A start that stands before "stage 2 loader" with the ROM's error 1 (word at $AF0; the processor at $4080280E-$40802812) is a fault of
+qemu alone. The calibration's first loop, 65536 empty DBRA, lasts 6 ms on the Mac (derived from its TimeDBRA, $2A00 turns in 1 ms), and
+timer 2 ends it after 1 ms. In qemu the loop is over sooner; if timer 2's interrupt then comes before the next loop is set up, the ROM takes
+the wrong entry of its table and jumps to $40801576. It is rare, comes on a loaded host, and can happen at every start of the ROM, the one
+at power on included.
+qemupatches/qemu-via-timek-hold.patch holds timer 2 during that loop.
+
 ## Other Macs
 
 The disk is safe on every 68k Mac and emulator that starts from it. The gate (gate.c) runs before any
