@@ -242,7 +242,127 @@ static void bd_fill(const int *m, int full) { if (full || bd_lo < bd_hi) bd_draw
 
 /* ---- sprites ---- */
 
-/* ---- collisions ---- */
+/* ---- collisions ----
+ * CLXDAT: "This address reads (and clears) the collision detection register" (HRM A; hard_7: its "contents are automatically
+ * cleared to 0 after it is read"), and the chip sets its bits as it shows the pixels. So a read gives what the lines between
+ * the read before and the beam have: a line counts once the beam has left it. cx_hit holds the drawn frame's lines, beside
+ * the ones that cart/sprite.c keeps (struct cx) to work them out when they are asked for: a sprite with a sprite is found
+ * from the record alone, at the read. Planes may be drawn over before that: the lines of sprites that look at planes are
+ * worked out behind the render (cx_pin), and for bit 0 those down to the first that has it. The lines below that one are
+ * looked at by the read that needs them, with the planes as they stand then: a read with that line behind it needs none.
+ * A frame that is not drawn has the hits of the last drawn one. What a frame has behind its last read is taken over
+ * when the next one is drawn (cx_new): of CX_KEEP frames after a read, so that a program which read CLXDAT once, at its start,
+ * does not pay for it ever after; a later read has the hits of those and of the last drawn frame.
+ * A program's first read has no read before it: it gives the whole frame as it was drawn, and the next frame goes through
+ * the renderer even if nothing changed, for its lines' words. */
+#define CX_KEEP 50
+#define cw ((volatile u16 *)0x00DFE000)                    /* the custom page's writable alias (cart/chip.c) */
+static u16 cx_hit[MAXROWS];                                /* per line: the bits found */
+static u16 cx_acc;                                         /* those the next read gives already, */
+static u32 cx_f, cx_n;                                     /* of the lines before line cx_n of frame cx_f */
+static u32 cx_rd;                                          /* the last read's frame */
+static const u8 *cx_at;                                    /* the first kept line that ends behind line cx_al, or 0: they lie in */
+static int cx_al;                                          /* the order of their lines, and a read goes on from there */
+static u16 *cx_clear(void)
+{
+	typedef u32 __attribute__((may_alias)) u32a;
+	u32 i;
+	for (i = 0; i < MAXROWS / 2; i++) ((u32a *)(void *)cx_hit)[i] = 0;
+	return cx_hit;
+}
+/* the record of same lines k lines on */
+static void cx_down(struct cx *c, int k)
+{
+	u32 *p = (u32 *)(void *)(c + 1);
+	int i;
+	c->y = (s16)(c->y + k); c->n = (s16)(c->n - k);
+	for (i = 0; i < 8; i++) if ((c->en >> i) & 1) { *p = (*p + (u32)(k * c->v[i & 1])) & *bmc->chip_mask; p++; }
+}
+/* the lines [a, b) of the drawn frame added to cx_acc */
+static __attribute__((noinline)) void cx_add(int a, int b)
+{
+	const u8 *q = *cc->spr_cq, *const e = q + *bmc->spr_cqn;
+	int y;
+	if (b > MAXROWS) b = MAXROWS;
+	if (cx_at && a >= cx_al) q = cx_at;
+	for (; q < e; q += ((const struct cx *)(const void *)q)->len)
+		if (((const struct cx *)(const void *)q)->y + ((const struct cx *)(const void *)q)->n > a) break;
+	cx_at = q; cx_al = a;
+	for (y = a; y < b; y++) cx_acc |= cx_hit[y];
+	*cc->spr_clxp = &cx_acc;
+	for (; q < e; q += ((const struct cx *)(const void *)q)->len) {
+		const struct cx *const c = (const struct cx *)(const void *)q;
+		if (c->y >= b) break;
+		if (c->ns) cc->cx_work(c);
+		else if ((c->fl & CX_B0) && !(cx_acc & 1)) {
+			u32 t[CX_MAX / 4 + 1];
+			struct cx *const l = (struct cx *)(void *)t;
+			for (y = 0; y < c->len; y += 4) t[y >> 2] = *(const u32 *)(const void *)(q + y);
+			if (a > c->y) cx_down(l, a - c->y);
+			for (; l->n && l->y < b && !(cx_acc & 1); cx_down(l, 1)) cc->cx_work(l);
+		}
+	}
+}
+/* the lines from the place reached to line n of frame f */
+static void cx_to(u32 f, int n)
+{
+	const int at = (int)cx_n;
+	if (f == cx_f) { if (n <= at) return; cx_add(at, n); }
+	else if (f - cx_f > 1 || n >= at) cx_add(0, MAXROWS);
+	else { cx_add(at, MAXROWS); cx_add(0, n); }
+	cx_f = f; cx_n = (u32)n;
+}
+static u16 *cx_new(void)
+{
+	const u32 f = *cc->ci_frame;
+	u16 *h = 0;
+	if (*cc->clx_rd) {
+		if (f != cx_f && f - cx_rd < CX_KEEP) cx_to(f, 0);
+		h = cx_clear();
+	}
+	cx_at = 0;
+	*cc->spr_clxp = cc->spr_clx;
+	return h;
+}
+static void cx_pin(void)
+{
+	u8 *q = *cc->spr_cq, *const e = q + *bmc->spr_cqn;
+	const int all = e - q > *cc->spr_cqm - CX_MAX;     /* no room for the next line: none stays */
+	u16 *const at = *cc->spr_clxp;
+	int b0 = 0;
+	cx_at = 0;
+	if (q == e) { cx_clear(); cx_acc = 0; return; }
+	for (; q < e; q += ((struct cx *)(void *)q)->len) {
+		struct cx *const c = (struct cx *)(void *)q;
+		if (!all && !c->np) continue;
+		if (c->ns) {
+			const u8 fl = c->fl;
+			if (b0 && !all) c->fl = fl & (u8)~CX_B0;       /* looked for when it is asked for */
+			*cc->spr_clxp = &cx_hit[c->y]; cc->cx_work(c);
+			c->ns = 0;
+			if (b0) c->fl = fl;
+			else { c->fl = fl & (u8)~CX_B0; if (fl & CX_B0) b0 = cx_hit[c->y] & 1; }
+		} else if (c->fl & CX_B0)
+			while (c->n && (!b0 || all)) { *cc->spr_clxp = &cx_hit[c->y]; cc->cx_work(c); b0 = cx_hit[c->y] & 1; cx_down(c, 1); }
+	}
+	*cc->spr_clxp = at;
+	*cc->spr_cqp = 0;
+	if (all) *bmc->spr_cqn = 0;
+}
+static void cx_read(void)
+{
+	const u32 f = *cc->ci_frame;
+	if (!*cc->clx_rd) {
+		*cc->clx_rd = 1; *cc->last_sig = 0;
+		cx_clear(); cx_acc = *cc->spr_clx; cx_f = f - 2;
+	}
+	if (*cc->spr_cqp) cx_pin();
+	cx_to(f, (int)(*(volatile u32 *)&CW(0x004) >> 8 & 0x7FF));
+	cx_rd = f;
+	CW(0x00E) = cx_acc | 0x8000;                       /* bit 15: "not used" */
+	cx_acc = 0;
+}
+#undef cw
 
 static const struct ch_ops ops = {
 	/* the border */
@@ -257,7 +377,7 @@ static const struct ch_ops ops = {
 	/* sprites */
 
 	/* collisions */
-
+	.cx_new = cx_new, .cx_pin = cx_pin, .cx_read = cx_read,
 };
 /* the module's entry (cart/bootmenu/bm_stub.c dv_stub_init) */
 __attribute__((section(".text.entry"))) const struct ch_ops *ch_main(const struct bm_calls *calls)

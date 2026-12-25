@@ -404,7 +404,8 @@ The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take 
 bytes and 135 a line, 43,208 for the 312 lines of the start, 72,100 for 526 lines, 139,328 for 1,024 (cart/vecs.c ln_set, ln_fit).
 Nothing is set aside for a program that has the machine for itself: its larger tables come from exec's lists when its beam
 has the lines, beside the start's 43,208 bytes, and go back when it ends. Set aside at every start they would be 28,892 bytes for 526 lines, 96,120 for 1,024.
-The lines kept for CLXDAT (cartridge.md "Collisions on demand") take 24,576 bytes behind the copper's moves and 1,312 in struct rtab.
+The lines kept for CLXDAT (cartridge.md "Collisions on demand") take 24,576 bytes behind the copper's moves and 1,312 in struct rtab. The
+chips' module has 2,048 bytes for the collisions of each line (chips/chips.c cx_hit).
 DMA above 4 MB (test dmahigh, every run of the suite: -append chipram=8 on the -kernel bench): bench/dmahigh takes 64
 KB chip blocks until one starts at $400000 or above ($402608, after 64 blocks), blits there (a plain copy, a D-only
 fill, an A-shifted A-B-C blit) and reads every D word back as its model, the pointer cells at their end addresses

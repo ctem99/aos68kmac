@@ -522,7 +522,7 @@ static void sv_load(u32 *r)
 	if (!ss->size) { puts_("[sav] nothing loaded: no state saved\n"); return; }
 	t = sv_each(0);
 	__asm__ volatile("nop\n\tcpusha %%bc\n\tnop" ::: "memory");   /* the program's code among them */
-	spr_cqn = 0;                                     /* lines kept for a CLXDAT that is not read any more */
+	spr_cqn = 0; spr_late();                         /* lines kept for a CLXDAT that is not read any more, and what they had */
 	for (w = (const u16 *)(p + PT_CUS), i = 0; i < 512; i += 2, w++)
 		if ((i == 0x032 || i == 0x034) && *w != CR(i)) custom_write(i, *w);      /* SERPER, POTGO: the SCC's rate, the pad */
 		else CW(i) = *w;
