@@ -2691,6 +2691,10 @@ static COLD void add_fast_ram(void)
 			lo = (a + 15) & ~15u; hi = end & ~15u;
 			if (hi > lo && hi - lo >= 0x1000) {
 				take = hi - lo;
+				/* The first start: the Mac ROM's pattern goes out of the whole range, with what the limit below leaves out (a
+				 * later start may give it); chip RAM and $C00000: stage2.S mmu_switch. Later starts leave the memory alone:
+				 * modules exec keeps lie in it, also at the start of a Kickstart file (boot 2). */
+				if (have_hw && HWINFO[13] == 1 && !(mmu_a24 && lo >= MM_LOW16)) m16_fill(lo, 0, hi - lo, 1, 0);
 				if (total >= fast_limit || (mmu_a24 && lo >= MM_LOW16)) take = 0;   /* 24-bit: user mode cannot reach it */
 				else if (take > fast_limit - total) take = (fast_limit - total) & ~0xFFFu;   /* boot settings cap */
 				if (take < 0x1000) take = 0;

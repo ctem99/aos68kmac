@@ -275,6 +275,17 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   treated as clean at its next mount.
 - After a failed write (console line "hfs: write error, volume read only and left marked in use") the volume
   takes no more changes until it is mounted again, and is not marked clean.
+- Power that goes while an HFS volume is written: libhfs writes the nodes of a B*-tree in the order of their
+  blocks, so a cut between the nodes of one change can leave a tree that fsck_hfs does not mend (figures at "Cut
+  test"). A volume that matters is flushed before the power goes off; WRITE stays an option.
+- Power that goes while an HFS+ volume is written (macfs/hfspw.c, comments at its head and at order, cat_move and
+  node_out): a changed node of the catalog goes to the medium in more than one sector, and with only some of them there
+  fsck_hfs gives up. So a leaf is copied into a free node first, its first sector is cleared, the others follow, and
+  the first one comes last; in between the check builds the tree anew from its leaves and the copy. That needs as many
+  free blocks as the catalog file has; on a fuller volume, and in the trees of extents and attributes, a node is written at once.
+  After a cut `fsck_hfs -fy` can be needed twice: a folder on its way to another folder can end in lost+found, under
+  its number, with all it holds. Two records of one file, which the check does not mend, can only come from a cut in the
+  rename of a hard link, or of a file with extended attributes or more than eight extents in a fork; nothing is lost then either.
 - libhfs fixes (found by the random operation test and macOS fsck_hfs): a record that became the first of
   a B*-tree while splitting the first node got its new node's index record in front of record 0 (keys out
   of order, the new node's records unreachable: btree.c insertx); freed nodes and the nodes of a grown tree
@@ -303,6 +314,30 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   10 MB, 2 more of 3000 after the last change, and 5 of 4000 operations on 4 MB (500 to 660 writes into a
   full volume each), every one clean and with the same file and byte counts as the host's round of the
   same seed.
+- Cut test: `fstool <image> -o WRITE -c <n> stress <dir> <seed> <operations> <bytes> <every>` lets the first n sectors
+  reach the image, drops every later write and ends with 3; a flush and a manifest follow each <every> operations.
+  FSTRACE=1 in the environment lists every write with the number of sectors before it, for the choice of n. Then
+  fsck_hfs -fy, fsck_hfs -fn, and every file of the last flush that no later operation touched is compared. Rounds of
+  600 operations, a flush after each 30:
+
+  | Volume | Cuts | -fn returns 0 | Files of the last flush whole |
+  |---|---|---|---|
+  | HFS+, 40 MB, 2 rounds | 1400 | 1400 | 1400 |
+  | HFS+ with a journal, 40 MB, 2 rounds | 400 | 400 | 400 |
+  | HFS+, 4 MB, run full | 600 | 600 | 600 |
+  | HFSX, 40 MB | 400 | 400 | 400 |
+  | HFS, 40 MB, 3 rounds | 600 | 345 (57 %) | 378 |
+  | HFS, 40 MB, a flush after each 5 operations | 200 | 150 (75 %) | 160 |
+
+  The cuts on HFS+ lie spread over all sectors, inside catalog nodes, and between two writes. 500
+  of them were checked by fsck_hfs 753.41.1, the others by the Linux build of 540.1, which aborts on one of them ("malloc():
+  unaligned tcache chunk detected"); 753.41.1 mends that one. 12 of the 2800 needed `-fy` twice, and in 12 a file renamed
+  within its directory had lost its protection bits and comment (they are in the directory's metadata file, which is
+  written after the rename). 600 more cuts, in the deletion of 600 files and in writing 200 files anew, were all mended.
+  The order costs writes (40 MB, commands / sectors, before and after): copying 600 files 2263 / 10619 and 3192 / 10798,
+  writing 200 files anew (write, delete, rename) 3088 / 17490 and 7962 / 30047, 200 renames 1131 / 9034 and
+  4478 / 16396, deleting all 151 / 1129 and 707 / 2576. The time this takes on a disk is not measured.
+  Before the order of the writes was changed 34 of 100 cuts inside a node could not be mended.
 - Read test: images made by hdiutil (ISO 9660 with Joliet; HFS+ with a partition map, bare and journaled,
   HFSX; an HFS+ and ISO 9660 hybrid) and by xorriso (ISO 9660 level 1, Rock Ridge, Rock Ridge with
   Joliet, Joliet, a symbolic link) from one tree, every name, size and CRC-32 equal to the tree's, the
