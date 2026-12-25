@@ -540,7 +540,7 @@ static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *
 		r = do_scsi_ud(u, cdb, 10, buf + done * bs, n * bs, &a, &st, u->polled ? DIR_ANY : DIR_ANY | DIR_BLIND);
 		if (!u->polled && (r == E_TIMEOUT || r == E_PHASE || (r == 0 && st == 0 && a != n * bs))) {
 			u->polled = 1;
-			puts_("[scsi] id "); hex((u32)u->id & 7, 1); puts_(": blind transfer failed, polled from now on\n");
+			logf_("[scsi] id \001: blind transfer failed, polled from now on\n", u->id);
 			a = 0;
 			r = do_scsi_u(u, cdb, 10, buf + done * bs, n * bs, &a, &st);
 		}
@@ -741,7 +741,7 @@ COLD void dev_open_c(u32 base, u32 io, u32 unit, u32 flags)
 	struct unit *u = unit_for(unit);
 	(void)flags;
 #ifdef SCSI_TRACE
-	puts_("[scsi] open unit "); hex(unit, 2); puts_("\n");
+	logf_("[scsi] open unit \002\n", unit);
 #endif
 	if (!u) { IO_ERROR(io) = (u8)-1; L32(io + 20) = 0; return; }
 	IO_UNIT(io) = (u32)u;
@@ -946,10 +946,9 @@ static void perform(u32 io)
 		{
 			const u8 *c = (const u8 *)L32(sc + 12);
 			u32 k;
-			puts_("[scsi] HD_SCSICMD id "); hex((u32)u->id & 0xff, 2); puts_(" cdb");
-			for (k = 0; k < clen; k++) { puts_(" "); hex(c[k], 2); }
-			puts_(" fl "); hex(fl, 2); puts_(" len "); hex(L32(sc + 4), 4); puts_(" act "); hex(a, 4);
-			puts_(" st "); hex(st, 2); puts_(" r "); hex((u32)r & 0xff, 2); puts_(" sense "); hex(sa, 2); puts_("\n");
+			logf_("[scsi] HD_SCSICMD id \002 cdb", u->id);
+			for (k = 0; k < clen; k++) logf_(" \002", c[k]);
+			logf_(" fl \002 len \004 act \004 st \002 r \002 sense \002\n", fl, L32(sc + 4), a, st, r, sa);
 		}
 #endif
 		L32(sc + 8) = a; W16(sc + 18) = clen; B8(sc + 21) = st;
@@ -1004,7 +1003,7 @@ static void perform(u32 io)
 extern u32 dev_vectors[];
 extern u8 diag_area[];
 
-static u8 blk[512];
+u8 blk[512];                          /* scsi_init's alone; after it floppy/adffile.c's (cartridge room) */
 
 /* Mount blocks [start, start+count) of unit id as DHn. Geometry: cylinders of a power of two blocks that
  * divides both start and count (tracks of up to 32 blocks), so LowCyl/HighCyl land exactly on the
@@ -1054,8 +1053,7 @@ static SMALL int mount_part(int id, u32 start, u32 count, u32 dostype, int n)
 			for (k = 0; k < nbootvol; k++) {
 				for (i = 0; i < 44 && bootvol[k][i] == key[i]; i++) ;
 				if (i == 44) {
-					puts_("[scsi] id "); hex((u32)id, 1); puts_(" start "); hex(start, 8);
-					puts_(": same volume (name and date) as one on the boot disk, not mounted\n");
+					logf_("[scsi] id \001 start \010: same volume (name and date) as one on the boot disk, not mounted\n", id, start);
 					return 0;
 				}
 			}
@@ -1099,8 +1097,7 @@ static int mount_part1(int id, u32 start, u32 count, u32 dostype, int n)
 		B8(cd + 16) = 0x10;                                   /* cd_Rom.er_Type = ERTF_DIAGVALID */
 		L32(cd + 28) = (u32)diag_area;                        /* cd_Rom.er_Reserved0c: DiagArea */
 		call(exp, -36, (u32)boot_pri_for(id), 1, dn, cd, 0);  /* AddBootNode(pri, ADNF_STARTPROC, dn, cd) */
-		puts_("[scsi] "); puts_(dosname); puts_(": unit "); hex((u32)id, 1); puts_(" start "); hex(start, 8); puts_(" ");
-		hex(blocks, 8); puts_(" blocks, dostype "); hex(dostype, 8); puts_(", boot pri "); hex((u32)boot_pri_for(id) & 0xff, 2); puts_("\n");
+		logf_("[scsi] \016: unit \001 start \010 \010 blocks, dostype \010, boot pri \002\n", dosname, id, start, blocks, dostype, boot_pri_for(id));
 	}
 	call(SYSBASE, -414, 0, 0, 0, exp, 0);                         /* CloseLibrary */
 	return dn && cd;
@@ -1124,8 +1121,7 @@ static SMALL void add_macpart(int id, u32 start, u32 count)
 	for (i = 0; mdb[0] == 'B' && i < 27 && mdb[36 + 1 + i] && i < mdb[36]; i++)   /* drVN: Pascal string at +36 */
 		p->vendor[i] = (char)((mdb[37 + i] >= 32 && mdb[37 + i] < 127) ? mdb[37 + i] : '?');
 	p->vendor[i] = 0;
-	puts_("[scsi] unit "); hex(8 + devb->nmac, 2); puts_(mdb[0] == 'B' ? " = HFS volume '" : " = HFS+ volume '"); puts_(p->vendor); puts_("' on id ");
-	hex((u32)id, 1); puts_(" start "); hex(start, 8); puts_(" "); hex(count, 8); puts_(" blocks\n");
+	logf_("[scsi] unit \002 = HFS\016 volume '\016' on id \001 start \010 \010 blocks\n", 8 + devb->nmac, mdb[0] == 'B' ? "" : "+", p->vendor, id, start, count);
 	devb->nmac++;
 }
 
@@ -1180,13 +1176,11 @@ COLD void scsi_init(void)
 	for (i = 0; i < 7; i++) {
 		probe((int)i);
 		if (devb->u[i].present) {
-			puts_("[scsi] id "); hex(i, 1); puts_(" type "); hex(devb->u[i].type, 2); puts_(" '"); puts_(devb->u[i].vendor);
-			puts_("' "); hex(devb->u[i].blocks, 8); puts_(" x "); hex(devb->u[i].bsize, 4);
-			if (devb->u[i].removable) puts_(devb->u[i].media ? " removable, medium present" : " removable, no medium");
-			puts_("\n");
+			logf_("[scsi] id \001 type \002 '\016' \010 x \004\016\n", i, devb->u[i].type, devb->u[i].vendor, devb->u[i].blocks, devb->u[i].bsize,
+			      !devb->u[i].removable ? "" : devb->u[i].media ? " removable, medium present" : " removable, no medium");
 			if (devb->u[i].type == 5 && devb->cdunit == 7) {
 				devb->cdunit = (s8)i;
-				puts_("[scsi] unit 7 = CD-ROM drive at id "); hex(i, 1); puts_("\n");
+				logf_("[scsi] unit 7 = CD-ROM drive at id \001\n", i);
 			}
 		}
 	}
@@ -1261,7 +1255,7 @@ COLD void scsi_init(void)
 				if (rw512(u, 0, st, 1, blk, &a2)) continue;
 				if (blk[0] == 'D' && blk[1] == 'O' && blk[2] == 'S')
 					ndh += mount_part((int)i, st, cnt, ((u32)blk[0] << 24) | ((u32)blk[1] << 16) | ((u32)blk[2] << 8) | blk[3], ndh);
-				else { puts_("[scsi] id "); hex(i, 1); puts_(": AOS31_FFS partition without a DOS boot block\n"); }
+				else logf_("[scsi] id \001: AOS31_FFS partition without a DOS boot block\n", i);
 			}
 		} else if (u->type == 5 || u->bsize != 512) {
 			continue;                                     /* a CD for a CD filesystem (unit 7); a drive with larger blocks: rw_blocks reads more than blk holds */
@@ -1269,9 +1263,8 @@ COLD void scsi_init(void)
 			add_macpart((int)i, 0, u->blocks);
 		} else {
 			rw_blocks((int)i, 0, 0, 1, blk, &act);
-			puts_("[scsi] id "); hex(i, 1); puts_(": block 0 '"); 
-			{ char t[5]; u32 k; for (k = 0; k < 4; k++) t[k] = (char)((blk[k] >= 32 && blk[k] < 127) ? blk[k] : '.'); t[4] = 0; puts_(t); }
-			puts_("' not an AmigaDOS volume (RDB/APM not handled yet)\n");
+			{ char t[5]; u32 k; for (k = 0; k < 4; k++) t[k] = (char)((blk[k] >= 32 && blk[k] < 127) ? blk[k] : '.'); t[4] = 0;
+			logf_("[scsi] id \001: block 0 '\016' not an AmigaDOS volume (RDB/APM not handled yet)\n", i, t); }
 		}
 	}
 }
@@ -1437,9 +1430,8 @@ static COLD void netlog_find(void)
 	u32 i;
 	int id = dayna_mac(b);
 	if (id < 0 || !(f = (struct nl_frame *)AllocMem(sizeof *f, MEMF_PUBLIC | MEMF_CLEAR))) return;
-	puts_("[netlog] DaynaPORT at id "); hex((u32)id, 1); puts_(", MAC ");
-	for (i = 0; i < 6; i++) { f->dst[i] = 0xFF; f->src[i] = b[i]; hex(b[i], 2); if (i < 5) puts_(":"); }
-	puts_(": the RAM log as UDP broadcasts to port 6810\n");
+	for (i = 0; i < 6; i++) { f->dst[i] = 0xFF; f->src[i] = b[i]; }
+	logf_("[netlog] DaynaPORT at id \001, MAC \002:\002:\002:\002:\002:\002: the RAM log as UDP broadcasts to port 6810\n", id, b[0], b[1], b[2], b[3], b[4], b[5]);
 	f->type = 0x0800; f->vihl = 0x45; f->ttl = 64; f->proto = 17;
 	f->sip[0] = 169; f->sip[1] = 254; f->sip[2] = (u8)(1 + b[4] % 254); f->sip[3] = b[5];
 	for (i = 0; i < 4; i++) f->dip[i] = 0xFF;
@@ -1702,9 +1694,7 @@ static COLD void serlink_find(void)
 	f->sip[0] = 169; f->sip[1] = 254; f->sip[2] = (u8)(1 + m[4] % 254); f->sip[3] = m[5];
 	f->sport = f->dport = SL_PORT; f->magic = SL_MAGIC;
 	sl_peer = hw[49];
-	puts_("[serlink] DaynaPORT at id "); hex((u32)id, 1); puts_(", MAC ");
-	for (i = 0; i < 6; i++) { hex(m[i], 2); if (i < 5) puts_(":"); }
-	puts_(", address ");
+	logf_("[serlink] DaynaPORT at id \001, MAC \002:\002:\002:\002:\002:\002, address ", id, m[0], m[1], m[2], m[3], m[4], m[5]);
 	for (i = 0; i < 4; i++) { dec_(f->sip[i]); if (i < 3) puts_("."); }
 	puts_(", peer ");
 	if (!sl_peer) puts_("any");

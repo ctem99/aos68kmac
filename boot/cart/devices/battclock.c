@@ -120,14 +120,14 @@ u32 battclock_read(void)
 {
 	u32 m = rtc_super(rtc_read_sv, 0);
 	u32 t = m > MAC_TO_AMIGA ? m - MAC_TO_AMIGA : 0;
-	if (read_calls < 2) { read_calls++; puts_("[dev] ReadBattClock -> "); hex(t, 8); puts_("\n"); }
+	if (read_calls < 2) { read_calls++; logf_("[dev] ReadBattClock -> \010\n", t); }
 	return t;
 }
 
 void battclock_write(u32 t)
 {
 	rtc_super(rtc_write_sv, t + MAC_TO_AMIGA);
-	puts_("[dev] WriteBattClock "); hex(t, 8); puts_("\n");
+	logf_("[dev] WriteBattClock \010\n", t);
 }
 
 /* The autodoc resets the clock to 1 Jan 1978; here the RTC is the Mac's own clock (shared with Mac OS),
@@ -161,7 +161,7 @@ u32 battclock_init(void)
 	lvo_call(SYSBASE, -486, r);                         /* AddResource(a1) */
 	m = rtc_super(rtc_read_sv, 0);
 	t = m > MAC_TO_AMIGA ? m - MAC_TO_AMIGA : 0;
-	puts_("[dev] battclock.resource 40.1 on the Mac RTC: mac "); hex(m, 8); puts_(" amiga "); hex(t, 8);
+	logf_("[dev] battclock.resource 40.1 on the Mac RTC: mac \010 amiga \010", m, t);
 	puts_(" = "); log_date(t); puts_("\n");
 	return base;
 }

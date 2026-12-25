@@ -26,7 +26,7 @@
 
 struct fdf_parts fdf_parts;
 static struct fdf_parts *const fp = &fdf_parts;
-static u8 blkbuf[512];
+static u8 blkbuf[512] HIBSS;
 
 static int ieq(const char *a, const u8 *b, int n)             /* a (C string) = b (n bytes), ASCII case-insensitive */
 {
@@ -101,7 +101,8 @@ int fdf_ffs_part(void)
 /* the data blocks of file header key in order, to f(i, partition block) */
 static int ffs_blocks(u32 key, int (*f)(u32 i, u32 blk, void *arg), void *arg)
 {
-	static u8 hb[512];
+	extern u8 blk[];                  /* scsi.c: a sector buffer, free after scsi_init */
+	u8 *const hb = blk;
 	u32 b = key, i = 0;
 	while (b) {
 		u32 n, k;
@@ -223,6 +224,6 @@ int fdf_writeback(int u)
 	}
 	fdf_done();
 	if (!e) { f->modified = 0; fd_handoff_write(u); }
-	puts_("[fd] DF"); dec_((u32)u); puts_(e ? ": not written back to " : ": written back to "); puts_(f->name); puts_("\n");
+	logf_("[fd] DF\001:\016 written back to \016\n", u, e ? " not" : "", f->name);
 	return e;
 }
