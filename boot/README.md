@@ -54,7 +54,10 @@ Index of the source. Details: the topic files in docs/.
     make parts      # the compiled parts alone, with no ROM file needed (RELEASE=1: the shipped ones)
 
 The ROM (cart/ks.rom, else the AROS ROM of rom/aros/) is read by mkimage.py alone, which makes the image from the
-compiled parts and the ROM. No compiled part is made from a ROM.
+compiled parts and the ROM. No compiled part is made from a ROM. It makes the image file at its full size and writes the
+maps, the driver, the pieces of the HFS volume (hfswrite.py), the payload and the Amiga partition at their places: the
+memory it takes does not grow with the volume (--hfs-mb), and what stays empty are holes where the host's file system
+has them, else zeros.
 A file of Devs/Kickstarts, chosen in the Early Startup Control, is started in place of the image's Kickstart
 (docs/bootmenu.md "Kickstart files").
 

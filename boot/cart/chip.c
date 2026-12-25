@@ -38,6 +38,7 @@
 #include "diag.h"
 #include "../cd32/akiko.h"
 #include "../saga/saga.h"
+#include "../chips/chips.h"
 #define MREC ((const struct mm_rec *)MM_REC_ADDR)
 
 volatile u16 *cw = (volatile u16 *)0x00DFF000;
@@ -675,12 +676,12 @@ extern void paula_ser_brk(int on) __attribute__((weak));
 /* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, which custom_write
  * only stores (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
  * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxPER/VOL/DAT,
- * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098) and of
+ * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098, DIWSTRT $08E, DIWSTOP $090, DIWHIGH $1E4) and of
  * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette). The write sites vecs.c
  * patch_plain rewrites to the alias are checked against it, so a register that gets a meaning here, taken out of the
  * table, leaves them too. */
-const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC7C707EFu, 0xFFFFC7C7u,
-                           0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFFBFFFu };
+const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC7C7066Fu, 0xFFFFC7C7u,
+                           0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFBBFFFu };
 /* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
  * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
  * copy what the CPU has drawn, and turns COPER off in INTENA two instructions later: left to the next tick, the
@@ -693,7 +694,9 @@ signed char irq_new;                                 /* negative: such a write c
 void custom_write(u32 off, u16 v)
 {
 	u16 s;
-	if (CUS_PLAIN(off)) { CW(off) = v; return; }
+	if (CUS_PLAIN(off)) { store: CW(off) = v; return; }
+	if (off == 0x1E4) { v = DIWH(v); goto store; }
+	if (off == 0x08E || off == 0x090) { CW(0x1E4) = CR(0x1E4) & ~DIWH_ON; goto store; }     /* DIWHIGH counts no more (vecs.h) */
 	switch (off) {
 	case 0x096:
 		s = sr_raise();
@@ -1064,7 +1067,8 @@ static int strobe(u32 off, u16 *sent)
 	case 0x096: case 0x09A: case 0x09C: case 0x09E: *sent = 0; return 1;
 	case 0x0AA: case 0x0BA: case 0x0CA: case 0x0DA: *sent = 0xF5A5; return 1;     /* AUDxDAT: every write plays */
 	case 0x030: *sent = 0xF5A5; return 1;   /* SERDAT: every write sends a character (two equal ones in a row) */
-	case 0x02A: case 0x036: case 0x098: *sent = 0xF5A5; return 1;     /* VPOSW, JOYTEST, CLXCON: the same value again sets LOF, the counters, CLXCON2 again */
+	case 0x02A: case 0x036: case 0x098: case 0x08E: case 0x090: case 0x1E4:
+		*sent = 0xF5A5; return 1;     /* VPOSW, JOYTEST, CLXCON, DIWSTRT, DIWSTOP, DIWHIGH: the same value again sets LOF, the counters, CLXCON2, DIWH_ON again */
 	}
 	if (off >= 0x140 && off < 0x180 && ((off & 6) == 2 || (off & 6) == 4)) { *sent = 0xF5A5; return 1; }   /* SPRxCTL/SPRxDATA: (dis)arm */
 	if (off >= 0x180 && off < 0x1C0) { *sent = 0xF5A5; return 1; }
@@ -1290,10 +1294,6 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 				if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = F32(2); } else beam_n = 0;
 			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
 			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) vb_poll(frame);   /* INTREQR (vecs.c) */
-			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines kept for it (sprite.c) */
-				clx_rd = 1;
-				if (spr_cqn) spr_late();
-			}
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
 			/* DMACONR while a blit's interrupt waits (vecs.c irq_due): BBUSY once more, and the blit ends with this
 			 * read: on an Amiga BBUSY falls as BLIT comes, so a program that waits for the one has the other behind
@@ -1305,6 +1305,13 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 				CW(0x002) |= 0x4000; bz_tr = 1;
 			}
 			beam_live();
+			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines the beam has passed (chips/chips.c), */
+				if (co) co->cx_read();
+				else {                                     /* or all kept for it (sprite.c) */
+					clx_rd = 1;
+					if (spr_cqn) spr_late();
+				}
+			}
 			pte_put(pte_custom, PTE_CUS_WP, 0x00DFF000);
 			rd_tr = 1;
 			trace_one(frame);

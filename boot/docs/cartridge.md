@@ -281,7 +281,8 @@ table", at address 0 as on a 68000.
     $18), not at DDFSTRT: a start off the grid shows the pixels at the next place of the scroll value (Banshee's 256
     pixels from DDFSTRT $48). Test ham phase 6.
   - The display registers keep what the list wrote last until the CPU writes them, so a list that sets its display up
-    below the picture has it at the top of the next frame (Slam Tilt's intro); not BPLCON3 nor BPLCON0's ERSY and LACE,
+    below the picture has it at the top of the next frame (Slam Tilt's intro); of BPLCON3 the bits of the display, not
+    BANK and LOCT, which go with the CPU's next colour (cart/vecs.c CON3_KEPT); not BPLCON0's ERSY and LACE,
     and nothing from a list read with the copper's DMA off, which need not be one (Agony, Zool 2).
     The renderer keeps them at its end. For a list that no render has kept, vecs.c cop_keep does it from the moves read, the
     colours with them: at the end of the list's frame (ci_end), and when the copper's DMA goes off (cop_stop), up to
@@ -383,14 +384,15 @@ table", at address 0 as on a 68000.
   before. The suite's test windows rewrites a list in place with COP1LC kept, and two lists in one page switched
   every frame (bench/wintest).
 - Idle frames (cart/vecs.c "Idle frames"): a render that finds the last drawn frame again draws nothing and goes
-  through no line; it writes that frame's collisions to CLXDAT again and draws the status overlay. The frame is the
+  through no line; that frame's collisions count again for CLXDAT, and it draws the status overlay. The frame is the
   same when the renderer is on the M bits, the copper list was reused (the same kept list as the last drawn frame's),
   no full redraw is due (display setup, CLUT, the colours shown, the background), the sprite registers (pointers,
   POS, CTL, DATA, DATB and the CPU's arming), CLXCON, CLXCON2 and DMACON are as then, no c2p copy is newer than the one drawn, an interlaced frame shows the same field, and no chip RAM page the
   frame reads was written since: the pages of its plane rows (the renderer's page list of the line layout, taken as
   a frame that is not redrawn takes them) and the pages the sprite DMA read in the last drawn frame (up to 16; the
   M-bit collector's user MBU_SPR, below 2 MB of chip RAM also the mirrors). A page found written that the frame does
-  not show costs one render. Such a render still counts (renders per second, the overlay); the diagnostic cell
+  not show costs one render. While older frames' places still move the picture ("Place of a line"), the 16th idle frame goes through its
+  lines (idl_left). Such a render still counts (renders per second, the overlay); the diagnostic cell
   D_RND_IDLE counts them, and bit 3 of D_RND_BAND switches them off (A/B). The suite's test windows changes a frame after unchanged ones by CPU writes alone: COLOR01,
   SPR2POS of an armed sprite, a DMA sprite's POS word in chip RAM, DIWSTRT with DDFSTRT (bench/wintest); test sprites
   reads CLXDAT after a CLXCON write and the status overlay's rates over unchanged frames (bench/sprtest).
@@ -418,10 +420,10 @@ table", at address 0 as on a 68000.
   enabled in CLXCON where those planes' bits lie. They are kept in 24 KB behind the copper's moves in their fast RAM block, in 1 KB
   of the renderer's tables without fast RAM; a line that finds no room has the kept ones worked out first. The program's
   first read of CLXDAT after the render (the custom page traps every read; an access that covers $DFF00E or $DFF00F)
-  works them out, the planes read as they stand then, and adds them to the cell, as does a save state before it saves
-  the cells; a frame whose CLXDAT nobody reads before the next render does not pay for them. A program that has read
-  CLXDAT once since the takeover may read it again after it has drawn over the planes: from then on lines with planes enabled are
-  worked out at the end of each render. It goes by words of 32 pixels: a word of each sprite group's pixels, one of
+  works them out, the planes read as they stand then; a frame whose CLXDAT nobody reads before the next render does not pay
+  for them. A program that has read CLXDAT once since the takeover may read it again after it has drawn over the planes: from then
+  on lines with planes enabled are worked out at the end of each render, and every line's collisions are kept by themselves ("The
+  chips' module", collisions). It goes by words of 32 pixels: a word of each sprite group's pixels, one of
   where the even planes match and one of where the odd planes do, and an AND for each pair. The line's converted pixels take
   the place of its planes in ECS super-hires, and after a first read where a c2p copy stands for them; before it such planes count
   as they are in chip RAM. The suite's tests sprites and shres read CLXDAT with CLXCON 0 and with planes enabled.
@@ -477,18 +479,29 @@ table", at address 0 as on a 68000.
 - Rows of a line (cart/vecs.c vecs_render, the row mapping): a non-interlaced frame's lines are as high as the
   normal display's lines, which fill the Mac screen's height (PAL lines $2C-$12B, 256 on 480 rows; NTSC $2C-$F3, 200;
   HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); lines with bitplanes outside that
-  range widen it (Monkey Island's window is open on lines $05-$13F, its planes on lines $2C-$F3 alone: the normal height). A shorter window is a band at its own lines, the rest of the screen the border's
+  range widen it (Monkey Island's window is open on lines $05-$13F, its planes on lines $2C-$F3 alone: the normal height),
+  except in the vertical blank: planes show from line $1D on (PAL; NTSC $15), whatever DIWSTRT says (HRM 3, Table 3-13:
+  "No data can be displayed in the vertical blanking area"; their rows are fetched, so the pointers move on; a programmed beam
+  has its own blank). A shorter window is a band at its own lines, the rest of the screen the border's
   colours, line by line, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
   lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN: a programmed frame) the window is
   drawn 1:1 and centred when its lines fit the Mac screen's rows (Multiscan's 480 lines on 480 rows; 400 lines on 480:
   40 rows of border above and below; test beam, tests/ref/beam480 and beam400), else it fills the height; each line is shown on two rows where
   its pixels are that shape ("3.1 monitor drivers"); an interlaced frame is drawn 1:1 and centred when its field lines fit
   twice (NTSC 400 in 480), else scaled.
+- Place of a line (chips/chips.c dw_line, dw_end): the Mac screen's middle column is colour clock position $81 + 160 lores
+  pixels, the middle of the normal display ("A starting position of ($81,$2C) centers a normal size display", HRM 3), and each
+  line starts as far from it as its window does, so that windows of one frame stand to each other as on the Amiga's monitor:
+  $81-$1C1 above, $91-$1C1 below is an edge 32 Mac pixels further right. What reaches past the Mac screen's side moves the
+  whole picture as far as it needs, a picture wider than the screen is cropped evenly (368 lores pixels at most are looked
+  at, HRM 3, Table 3-14). The move is one for all lines, worked out from the last 8 to 16 frames drawn, so that lists shown
+  in turn do not shake; 16 idle frames in a row end the older ones, too. A change of it draws the frame again whole. Under a variable beam, and without the module, each line stands in
+  the middle by its own width, as all did before.
 - Pixels of a line: lores is doubled on a screen of 640 pixels or more, also when the window is wider than the normal 320
-  (overscan: Sensible World of Soccer 336, Alien Breed II 330): the screen shows its middle, both sides cropped evenly. At
-  one Mac pixel a lores pixel, as before, such a game was half as wide as it should be (test windows, "overscan window").
+  (overscan: Sensible World of Soccer 336, Alien Breed II 330): the sides are cropped ("Place of a line"). At
+  one Mac pixel a lores pixel, as before, such a game was half as wide as it should be.
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
-  enabled in CLXCON the first shown line sets it; else each line is kept for it (Collisions on demand) and looked at
+  enabled in CLXCON every shown line sets it; else each line is kept for it (Collisions on demand) and looked at
   when CLXDAT is read, until one matches. A frame that draws no line (M bits) thus still sets it.
 - Two playfields with a scroll of their own (BPLCON1 PF1H and PF2H differ): the rows of the even planes are shifted by longs
   into line with the odd ones (cart/vecs.c pl_shift), and one conversion makes the line; no second conversion and no merge of
@@ -513,8 +526,12 @@ table", at address 0 as on a 68000.
   to the line's end, and on the lines after its first also from 2 up to the stop (past 455: the whole line), shown
   where that part lies in fetched pixels (the closed part between as colour 0). A screen wider than its display
   gets such a stop: Intuition's DIWSTOP past $1FF, its H8 cleared by DIWHIGH (HWProbe SPEED's scrolling screens:
-  DIWSTRT $2C81, DIWSTOP $390A, DIWHIGH $0100). The " diw " of the "[vecs] frame" line also shows DIWHIGH, the
+  DIWSTRT $2C81, DIWSTOP $390A, DIWHIGH $0100). The " diw " of the "[vecs] frame" line also shows DIWHIGH's cell, the
   "[vecs] aga line" DIWSTRT/DIWSTOP of the first shown line.
+- DIWHIGH counts from its write until the next write of DIWSTRT or DIWSTOP, either of them, the CPU's as the list's and over
+  the end of the frame: "If this register is written last in a sequence of setting the display window, it sets direct start &
+  stop positions" (AA p. 22). Bit 15 of its cell, which the register has no use for, says that it counts (cart/vecs.h
+  DIWH_ON; cart/chip.c custom_write; without ECS the cell stays 0). A write to either of the two by the CPU therefore traps.
 - MOVE16 lines (boot/move16.h m16_copy, m16_lines, m16_fill): the renderer's rows of a line shown on
   more than one row (row_put: the line's pixels are made at the offset in their buffer that the first row's
   destination has in its 16-byte line), its row moves for scrolling, its row fills (fill_rows) and rtg_shadow's
@@ -966,14 +983,15 @@ driver polls as without the module.
 
 ### The chips' module
 
-Parts of the custom chips' emulation that no trap and no tick needs stand outside the cartridge, whose 1 MB block has no room for
+Parts of the custom chips' emulation that the traps and ticks can do without stand outside the cartridge, whose 1 MB block has no room for
 them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module table), with chips/chips.h between the two.
 
 - Loaded at every cold start (cart/bootmenu/bm_stub.c dv_stub_init, after the SCSI disks are there) into fast RAM and kept
   until the next one, in no save state (own_add). Console: "[bootmenu] chips module: <n> bytes from block <b>".
 - Without it (a boot disk that has none, a start of the cartridge without its disk, no fast RAM: "[bootmenu] Not loaded: chips module
   (<why>)"; one of another build: "[chips] of another build: not used") the cartridge's pointer co is 0, and each part is as the
-  comment at its call says: the border has one colour a frame.
+  comment at its call says: the border has one colour a frame, a line stands in the middle by its own width, and CLXDAT holds the
+  whole frame's collisions at any line, which no read clears.
 - The cartridge calls it through struct ch_ops, which its entry ch_main returns; it reaches the cartridge's functions and
   variables through struct ch_cart (its values in cart/vecs.c), the one entry of the call table that is its own (bm_calls.h,
   version 12), and through that table's other entries. Both structures have a heading for each subject, and so have their values
@@ -985,12 +1003,28 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   screen yet (bd_row), rows alike in one block (move16.h m16_fill): all rows when a run changed or, with more than one run, the
   picture lies elsewhere; else those that the picture left. An interlaced frame writes both fields' rows, as the picture's lines
   do.
-- Its cost (HWProbe SPEED in qemu, 32 ns an instruction, 640x480 at 8 bits; three runs before, two after): an unchanged frame
+- The display window's place ("Place of a line" above): dw_line, once for each different line setup of a frame, gives the first
+  Mac column, the pixels cropped at the left and those shown; dw_end, when the frame is drawn, works out the picture's move for the next one.
+  Cost (HWProbe SPEED as below, two runs before, two after): a frame that goes through its lines about 0.1 ms more, some nine instructions
+  a line (lores 32 colours unchanged with the rolling band 3.07 -> 3.16 ms, a scrolled frame 8.50 -> 8.61); an idle frame the same (220 us a render).
+- The border's cost (HWProbe SPEED in qemu, 32 ns an instruction, 640x480 at 8 bits; three runs before, two after): an unchanged frame
   0-2 us, one step of the timer (219 us a render before and after on lores 32 colours, 280 on hires 16); a scrolled frame, whose
   copper list is new, 0.05 ms of 8.5; a full redraw 0.1-0.2 ms (lores 32 colours 34.09 -> 34.21 ms, HAM8 74.96 -> 75.12); with
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
+- The collisions (chips.c "collisions"; HRM A, CLXDAT: "This address reads (and clears) the collision detection register"): from a
+  program's first read of CLXDAT on each line of a drawn frame has a word for what is found on it. cx_read, called by the trap of
+  the read (cart/chip.c acc_take), gives the lines between the read before and the beam, and forgets them; a line counts when the
+  beam has left it. cx_new, at the start of a frame that is drawn, takes over what the frame before it has behind its last read
+  (for 50 frames after a read). cx_pin, at its end, works out the kept lines whose planes the program may draw over. For bit 0
+  a run of lines with the same registers and no sprites is one kept line, looked at line by line until one matches; the lines below the
+  first match only by the read that needs them, with the planes as they are then. The first read of all gives the last drawn
+  frame's whole, and has the next frame drawn once from end to end. A frame that is not drawn has the last drawn one's collisions.
+  What nobody has read yet is in no save state.
+- Its cost: nothing for a program that does not read CLXDAT. For one that does (qemu, 32 ns an instruction, sprites on eleven lines
+  of a window of 256) a frame's first read takes 3 lines of the beam (0.2 ms), each further one less than one, and a frame drawn whole
+  ends where it did before.
 
 ### Interrupt stack
 
@@ -1142,8 +1176,8 @@ the Mac's boot disk, from which it loads after a reboot too.
 
 - The module: savestate/savestate.c (out/savestate.mod, index BMOD_SAVE of the boot disk's module table; cart/bootmenu/bm_stub.c
   sav_load), read from the boot disk at the first start of WHDLoad since the Mac's start, in the task that starts it, before the
-  memory below is taken, and kept until the next one: 7,884 bytes of fast RAM (never chip RAM, which is the program's own while
-  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 6,004, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
+  memory below is taken, and kept until the next one: 8,428 bytes of fast RAM (never chip RAM, which is the program's own while
+  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 6,404, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
   from block <b>". What it calls and reads in the cartridge is in bm_calls.h, version 11; the cartridge calls it through the
   struct sav_ops that its entry returns (savestate/savestate.h).
 - In the cartridge (cart/sav.c): the calls under the names their callers use (sav_hold, sav_drop, sav_base, sav_end, sav_take),
@@ -1163,9 +1197,10 @@ the Mac's boot disk, from which it loads after a reboot too.
   20.1 Docs/History.txt 273-279: "WHDLoad will then allocate the largest free memory block remaining"), so at the
   takeover nothing is free to take: Turrican 2 with PRELOAD in qemu with 64 MB left 49,152 bytes free in the region
   above 16 MB. With 64 MB in qemu 26,877,952 bytes are kept. The
-  largest block left is then cleared (AllocMem with MEMF_CLEAR, FreeMem): after the Mac ROM free memory holds a
-  pattern ($6DB6DB6D...), after another program its data, and the baseline would have to copy the write cache whole
-  (Turrican 2 from the Mac ROM: "no room for save states: 7808 pages"). Less than 1 MB free at WHDLoad's start: no save states
+  largest block left is then cleared (AllocMem with MEMF_CLEAR, FreeMem): a program that ran before leaves its data
+  in free memory (the Mac ROM's pattern goes at the first start: loader.md "Memory at the first start"), and the
+  baseline would have to copy the write cache whole (Turrican 2 with the Mac ROM's pattern still there: "no room for
+  save states: 7808 pages"). Less than 1 MB free at WHDLoad's start: no save states
   for that run.
 - The takeover (cart/vbr.c virt_on: WHDLoad's MOVEC to VBR with 0, rerouted, or the tick that finds VBR 0) takes the
   baseline into the kept memory: every page of exec's memory regions (ExecBase MemList) that no free chunk covers
@@ -1214,8 +1249,8 @@ the Mac's boot disk, from which it loads after a reboot too.
 - The next run: a state saved in the first takeover of a WHDLoad run stays when that run ends ("[sav] the state stays
   for the next start: <bytes> bytes at $<slot>"): the slot alone stays allocated, the kept memory around it is freed. At
   the next start of WHDLoad the memory around it is taken again at the same addresses (exec AllocAbs), so WHDLoad's and
-  the program's memory come to lie where they did; the state can be loaded in that run's first takeover when exec's
-  allocated pages are the same runs and the chip set is the same (the key, below) and the new baseline ends below the
+  the program's memory come to lie where they did; the state can be loaded in that run's first takeover when WHDLoad and
+  the Slave lie where they did, exec's allocated pages are the same runs and the chip set is the same (the key, below) and the new baseline ends below the
   slot ("[sav] baseline: ..., with the last run's state"). Otherwise it is gone, as it is after a second takeover or a
   reboot; a save of the new run replaces it. A page the program writes can hold values of the run too (WHDLoad's data:
   pointers to the system's structures, which lie elsewhere in the next run): when the run ends, each slot page gets 128
@@ -1244,6 +1279,16 @@ the Mac's boot disk, from which it loads after a reboot too.
   - A state belongs to one build of the cartridge (patched programs hold addresses of its stubs) and one layout of
     exec's memory: after a change of the cartridge, the RAM, the Startup-Sequence or the program's options the key differs
     and the load is refused.
+  - WHDLoad's and the Slave's places are in the key by themselves (savestate.c sv_place): a few bytes more allocated before
+    WHDLoad starts move both inside the same pages, and the saved registers, vectors and pages then lead into other
+    code. In qemu, Turrican 2, 1,064 bytes taken from the top of the memory first: WHDLoad's MOVEC to VBR $2EF6C8 and
+    $2EF2A0, the Slave $2FEDC8 and $2FE9A0, the same 16 runs of 7,935 pages; without the places in the key the state was
+    loaded and the program ended. The places: the nearest rerouted MOVEC to VBR at or below the code that set VBR 0 (the
+    address that virt_on gives sav_base; else WHDLoad's handler of vector 4), and the header of the Slave that WHDLoad's data
+    behind it points to, with the expansion memory given to it (ws_ExpMem). Console, after the baseline's line: "[sav] its
+    key: WHDLoad at $<a>, the Slave at $<a>", 0 for one not found.
+  - The limit: other memory that WHDLoad allocates (its stack, its file cache) is in the key by its pages alone, not by
+    its place in them.
 - WHDLoad's return leaves page 0 as the system's again, write protected from the next tick on (cart/chip.c
   custom_rmode, low_back), as every program's start does (low_shut): the next one is seen by its first write into page 0. While the page stayed open
   after a run, the second start of WHDLoad in a session was not seen, the Mac's tick went to WHDLoad's vector $78 and
@@ -1256,7 +1301,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 
 - The baseline block: 'AOSB', version 1, size (bytes to the end of its last page), runs, pages, the bitmap's offset,
   the pages' offset, the collector's fast RAM region (first page, pages, its bytes' offset), the zero bitmap's
-  offset, the pages copied, the key (a hash of the runs, the chip set and PAL or NTSC, the sum of the cartridge's code
+  offset, the pages copied, the key (a hash of WHDLoad's and the Slave's places, the runs, the chip set and PAL or NTSC, the sum of the cartridge's code
   and constants and of the module's, and the addresses of the cartridge's exec memory), 3 longs reserved (64 bytes);
   then the runs, a long pair each (first page's address, pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
   in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the

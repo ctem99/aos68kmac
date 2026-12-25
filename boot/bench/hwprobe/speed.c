@@ -1237,7 +1237,11 @@ static u32 wb_task;
  * Idle time is left out because Intuition waits for the vertical blank inside the operations: SetWindowPointerA
  * (intuition.library LVO -816, ROM $FCF90E in Kickstart 40.063, $FCFCBE in 40.068 A1200, $FCE9AA in A4000) calls graphics.library
  * WaitTOF at $FE120A ($FE15BA, $FE02A6) before it frees the previous pointer, which Workbench reaches once per drawer opening.
- * The wait lasts up to one frame (312 lines, 20 ms) by where in the frame the operation started. */
+ * The wait lasts up to one frame (312 lines, 20 ms) by where in the frame the operation started.
+ * The waits for the disk are not left out: macscsi.device's task polls the 53C96 until the drive answers (cart/scsi.c
+ * esp_wait, esp_wait_fifo), above this task's priority, so such a wait is a step without a poll here and counts as busy.
+ * A drawer's first opening makes 44 requests, a later one 20 on the volume measured. In qemu the answer comes when the
+ * host gives it, and the drawer lines follow the host's load; the waits only add, so the smallest of several runs counts. */
 #define GAP 60u
 #define WORK 783u
 struct bz { struct tw w; u32 last, idle, end, busy; };
