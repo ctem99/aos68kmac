@@ -120,8 +120,8 @@ rt_init:
 /* Nesting counter per ISTACKM slot (development builds): ist_busy[slot] is set from
  * before the save into the slot to after the push of its value, ist_reent[slot] counts the entries that found it
  * set, that is a nested entry of the same handler that overwrote the slot before the outer one pushed it (slots:
- * 0 l6_sp, 1 acc_sp, 2 trace_sp, 3 scc_sp, 4 al_sp, 5 exc_sp of exc_hook, l5_handler and macirq_hook). The handlers below cannot do that: each raises the IPL to 7
- * at its first instruction or is entered at its level, and no instruction of the window faults; the counter is
+ * 0 l6_sp, 1 acc_sp, 2 trace_sp, 3 scc_sp, 4 al_sp, 5 exc_sp of exc_hook and macirq_hook). The handlers below
+ * cannot do that: each raises the IPL to 7 at its first instruction or is entered at its level, and no instruction of the window faults; the counter is
  * for new handlers on the shared stack (vbr.c istack_check reports a change, docs/cartridge.md "Interrupt
  * stack"). Below the frame the stack is filled with a pattern and its lowest 64 bytes are a canary (vbr.c). */
 	.equ	ISTACK_SIZE, 16384
@@ -270,7 +270,7 @@ l6_disp:
 1:	move.w	disp_sr, %sr
 	rts
 /* A program's handler that goes on to the vector it read in its level's slot of page 0 before it put itself there: what it
- * read is one of the four entries of the Mac's interrupts (l6_handler, l5_handler, scc_irq, macirq_hook), so it comes there,
+ * read is one of the three entries of the Mac's interrupts (l6_handler, scc_irq, macirq_hook), so it comes there,
  * and means the handler the ROM had in the slot. Its frame tells: .Lprog makes the vector offset odd (vecs.c disp_set), an
  * interrupt of the Mac's writes its own, and RTE does not look at it (M68040 UM 8.4.1) */
 .Lchain:
@@ -1198,10 +1198,10 @@ exc_hook2:
 	jsr	exc_report
 	addq.l	#4, %sp
 	move.l	(%sp), %sp
-	tst.l	%d0
-	beq.s	2f
-	cmp.l	#1, %d0
+	subq.l	#1, %d0
+	bcs.s	2f
 	beq.s	3f
+	addq.l	#1, %d0
 	move.l	%d0, -(%sp)			/* the handler, for the RTS: a tick between the MOVE to SR and the RTS may */
 	move.w	#0x0700, %d0			/* bring another exception here, so no cell can hold it */
 	cmp.w	#0x007C, 10(%sp)
@@ -1321,17 +1321,6 @@ ires_hook:
 1:	move.l	ires_orig, -(%sp)
 	rts
 
-/* Mac level 5 (GLUE A/UX mapping: the sound chip): acknowledge it at IPL 7 (vecs.c l5_service) */
-	.globl	l5_handler
-l5_handler:
-	btst	#0, 7(%sp)			/* a frame of .Lprog */
-	bne.w	.Lchain
-	move.w	#0x2700, %sr
-	ISTACKM	exc_sp, 5
-	movem.l	%d0-%d1/%a0-%a1, -(%sp)
-	jsr	l5_service
-	bra.w	.Ldone
-
 /* Mac level 4 (GLUE A/UX mapping: the SCC): vecs.c scc_service (serial.device's receive interrupt) at
  * IPL 7. Its result is an INTREQ bit to dispatch into the Amiga level, as l6_handler does (l6_disp,
  * still at IPL 7, so no tick changes disp_* before the handler is entered), or -1. */
@@ -1358,7 +1347,8 @@ scc_irq:
 	move.l	(%sp), %sp
 	rte
 
-/* Mac device interrupts at levels 2-4 (GLUE A/UX mapping): count, try to silence, return */
+/* Mac device interrupts at levels 2-5 (GLUE A/UX mapping; vecs.c macirq_report): the sound chip's (5) acknowledged, the
+ * others counted, silenced */
 	.globl	macirq_hook
 macirq_hook:
 	btst	#0, 7(%sp)			/* a frame of .Lprog */

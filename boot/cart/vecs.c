@@ -143,7 +143,7 @@ static int rtg_off;                  /* boot settings: P96 Mac.card off (RTGINFO
  * In the GLUE A/UX interrupt mapping this cartridge selects (VIA1 PB6 low), the sound chip has a CPU
  * level of its own, 5 (qemu hw/m68k/q800-glue.c, NetBSD: 2 VIA2 except ethernet and sound, 3 ethernet,
  * 4 SCC, 5 sound, 6 VIA1); it does not go through VIA2, so VIA2's IER does not hold it off. Reading
- * the FIFO interrupt status (+$804) acknowledges it. l5_handler (cart.S, IPL 7) calls l5_service,
+ * the FIFO interrupt status (+$804) acknowledges it. macirq_report (from cart.S macirq_hook, IPL 7) calls l5_service,
  * which acknowledges and keeps the status bits for the audio.device mixer (asc_irq_st). More than
  * L5_STORM interrupts between two VIA ticks (258 us at most) means the chip does not let go: FIFO mode off
  * for good (asc_dead), audio.device keeps its timing without sound. */
@@ -157,7 +157,7 @@ static u8 l5_said;
  * VIA1 without its shift register or timer 1 flag (cart.S l6_handler), 2 and 3 every one (macirq_report), 4 the SCC
  * without serial.device, 5 the sound chip with no status bit, 7 the level 7 autovector (passed on) */
 u32 irq_unexp[8];
-void l5_service(void)
+static void l5_service(void)
 {
 	u8 st = ASC[0x804];
 	asc_irq_st |= st;
@@ -2333,7 +2333,7 @@ COLD void vecs_early(void)
 		if (n == 0) {
 			/* Kickstart already patched: a warm reboot after audio.device ran. FIFO mode off, as
 			 * the Mac ROM leaves it at a cold boot (mode 00); else the FIFO interrupt (level 5)
-			 * keeps hitting exec's handler before vecs_init installs l5_handler */
+			 * keeps hitting exec's handler before vecs_init installs macirq_hook */
 			ASC[0x801] = 0;
 			(void)ASC[0x804];
 		}
@@ -2383,7 +2383,7 @@ COLD void vecs_early(void)
 }
 
 /* ---- diagnostics: exceptions, Alert(), Mac interrupts, heartbeat ---- */
-extern void exc_hook(void), exc_hook2(void), alert_hook(void), macirq_hook(void), scc_irq(void), l5_handler(void), super_flush(void), super_vbr(u32 v);
+extern void exc_hook(void), exc_hook2(void), alert_hook(void), macirq_hook(void), scc_irq(void), super_flush(void), super_vbr(u32 v);
 extern void aline_hook(void);
 u32 super_fn(u32 (*fn)(u32), u32 arg);   /* cart.S: fn(arg) in supervisor mode */
 extern u32 alert_orig, super_orig, sstate_orig, super_probe_c, ires_orig;
@@ -2472,9 +2472,9 @@ __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 	if (v == 24) irq_unexp[0]++;
 	if (v < 16 && frame - (u32)istack < IST_SIZE) {
 		if (own_alert[0]) goaway();
-		own_alert[0] = 0x80000000u | v; own_alert[1] = frame;
-		h = vbr_exec_tab[v];
-	} else {
+		goto own;
+	}
+	{
 		int c;
 		/* a MOVEC whose control register vbr.c vbr_search set to $FF0-$FFF (VBR, the MMU's registers; the ROM's reset code) */
 		if (v == 4 && (*(volatile u16 *)pc & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(pc + 2) & 0x0FF0) == 0x0FF0) { vbr_movec(m68k_regs, frame); return 0; }
@@ -2484,11 +2484,13 @@ __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 	}
 	/* exec Supervisor() raises a privilege violation on purpose at "ori.w #$2000,sr" (007C 2000) */
 	if (v == 8 && ram_addr(pc) && *(volatile u32 *)pc == 0x007C2000) return h;
-	/* A handler that cannot run: its first instruction cannot be fetched (the access fault's own handler at an address with no
-	 * memory: SSW TM 2 or 6, UM 8.4.6; the address error's at an odd one), so that its exception comes again and again and each
-	 * frame goes below the one before, through all the program's memory; or no RAM is left below the frame for the largest one
-	 * the CPU stacks, where the handler's first chip write would halt the CPU (cart.S EXC_ROOM). As an exception of the cartridge's own */
-	if ((v == 2 && pc == h && (*(volatile u16 *)(frame + 12) & 3) == 2) || (v == 3 && (h & 1)) || !ram_addr(frame - EXC_ROOM)) {
+	/* A handler that cannot run: its first instruction raises the handler's own exception (the access fault's at an address with
+	 * no memory: SSW TM 2 or 6, UM 8.4.6; an illegal, line A or line F word there; the address error's at an odd address), again
+	 * and again, each frame below the one before, through all the program's memory; or no RAM is left below the frame for the
+	 * largest one the CPU stacks, where the handler's first chip write would halt the CPU (cart.S EXC_ROOM). Taken as an
+	 * exception of the cartridge's own */
+	if ((pc == h && v < 12 && (0xC14 >> v & 1) && (v != 2 || (*(volatile u16 *)(frame + 12) & 3) == 2)) || (v == 3 && (h & 1)) || !ram_addr(frame - EXC_ROOM)) {
+own:
 		own_alert[0] = 0x80000000u | v; own_alert[1] = frame;
 		h = vbr_exec_tab[v & 255];
 	}
@@ -2531,8 +2533,9 @@ void macirq_report(u32 fv)
 {
 	u32 lvl = ((fv & 0xfff) - 0x60) >> 2;
 	lvl &= 7;
+	if (lvl == 5) { l5_service(); return; }
 	irq_unexp[lvl]++;
-	if (macirq_count[lvl]++ == 0) { puts_("[vecs] Mac interrupt at level "); hex(lvl, 1); puts_(lvl == 3 ? " (first; Ethernet: masked, acknowledged and reset at the SONIC)\n" : " (first)\n"); }
+	if (macirq_count[lvl]++ == 0) { puts_("[vecs] Mac interrupt at level "); hex(lvl, 1); puts_(lvl == 3 ? " (first; Ethernet: quieted)\n" : " (first)\n"); }
 	if (lvl == 2) { volatile u8 *v2 = (volatile u8 *)HWINFO[10]; v2[0x1C00] = 0x7f; v2[0x1A00] = 0x7f; }
 	if (lvl == 3) sonic_quiet();
 	if (lvl == 4) { volatile u8 *c = (volatile u8 *)(scc + 2); *c = 9; *c = 0; *c = 0; *c = 0x38; }  /* MIE off, reset IUS */
@@ -2601,7 +2604,7 @@ static COLD void install_diag(void)
 	if (have_hw)                     /* levels 2-4 are Mac devices here; Amiga levels come from l6_handler */
 		for (i = 26; i <= 27; i++) vbr_set((int)i, (u32)macirq_hook);
 	vbr_set(28, (u32)scc_irq);       /* level 4: the SCC (both boot paths; serial.device) */
-	vbr_set(29, (u32)l5_handler);    /* level 5: the sound chip (both boot paths) */
+	vbr_set(29, (u32)macirq_hook);    /* level 5: the sound chip (both boot paths) */
 	if (eb && ram_addr(eb) && *(volatile u16 *)(eb - 108) == 0x4EF9) {   /* Alert LVO -108: JMP abs.l */
 		alert_orig = *(volatile u32 *)(eb - 106);
 		*(volatile u32 *)(eb - 106) = (u32)alert_hook;

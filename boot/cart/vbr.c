@@ -60,7 +60,7 @@ volatile u32 *vbr_amiga = 0;            /* the Amiga table */
 volatile u32 rec_tab;                   /* program records (diag.h D_RECORDS, struct rc_tab): C:LoadRecords sets it */
 u32 vbr_init_tab[256];                  /* the Amiga table's handlers at start, then at adoption */
 u32 vbr_fault_c;
-u32 istack[IST_SIZE / 4] __attribute__((aligned(16)));   /* the handlers' own stack (cart.S ISTACK) */
+u32 istack[IST_SIZE / 4] __attribute__((aligned(16)));   /* the handlers' own stack (cart.S ISTACKM) */
 extern u8 vbr_stubs[];                  /* cart.S: 10 bytes per slot */
 
 static u32 stub(int n) { return (u32)vbr_stubs + 10 * (u32)n; }
@@ -948,12 +948,13 @@ void istack_check(u32 pc)
 #ifndef RELEASE
 	{
 		static u32 said;
-		u32 n = ist_reent[0] + ist_reent[1] + ist_reent[2] + ist_reent[3] + ist_reent[4] + ist_reent[5];
+		u32 n = 0;
+		for (i = 0; i < 6; i++) n += ist_reent[i];
 		if (n != said) {
 			said = n;
-			puts_("[istack] ISTACKM slot entered while in use: l6 "); hex(ist_reent[0], 4); puts_(" acc "); hex(ist_reent[1], 4);
-			puts_(" trace "); hex(ist_reent[2], 4); puts_(" scc "); hex(ist_reent[3], 4); puts_(" aline "); hex(ist_reent[4], 4);
-			puts_(" exc "); hex(ist_reent[5], 4); puts_("\n");
+			puts_("[istack] slots l6 acc trace scc aline exc entered in use:");
+			for (i = 0; i < 6; i++) { puts_(" "); hex(ist_reent[i], 4); }
+			puts_("\n");
 		}
 	}
 #endif
