@@ -13,8 +13,9 @@
 #define VH 200
 enum { C_WALL, C_LINE, C_SHADOW, C_LSHADOW, C_WHITE, C_EDGE, C_RED, C_N };
 static const u16 rgb[C_N] = { 0xAAA, 0xA0A, 0x666, 0x606, 0xFFF, 0xFDD, 0xF00 };
-/* places in the grey ramps of 4 and 2 bits (set_clut), by brightness */
-static const u8 idx4[C_N] = { 10, 5, 6, 2, 15, 13, 4 }, idx2[C_N] = { 2, 1, 1, 0, 3, 3, 0 };
+/* places in the grey ramps of 4 and 2 bits (set_clut), by brightness; the first and the last place stay the Mac's white and black, in
+ * which a message is drawn (gate.c) */
+static const u8 idx4[C_N] = { 10, 5, 6, 2, 14, 13, 4 }, idx2[C_N] = { 2, 1, 1, 0, 3, 3, 0 };
 
 static u8 cls[VW];
 /* A row of the screen and behind it the ball, a byte a pixel: at the image's end (stage2.ld .far), more than 32 KB from here, so
@@ -61,7 +62,7 @@ const u8 *boing_entry(int k, int depth, u32 *at)
 	u32 c;
 	if (k >= C_N || depth < 4) return 0;
 	c = rgb[k];
-	*at = depth == 8 ? ((c >> 8) * 7 + 7) / 15 << 5 | ((c >> 4 & 15) * 7 + 7) / 15 << 2 | ((c & 15) * 3 + 7) / 15 : idx4[k];
+	*at = depth == 8 ? k == C_WHITE ? 0xFE : ((c >> 8) * 7 + 7) / 15 << 5 | ((c >> 4 & 15) * 7 + 7) / 15 << 2 | ((c & 15) * 3 + 7) / 15 : idx4[k];
 	return val[k];
 }
 
@@ -118,9 +119,9 @@ static void draw(int x0, int x1, int y0, int y1)
 	}
 }
 
-/* The room and the ball at its start, after boing_colours and stage2.c set_clut. Returns 0 where the
+/* The room and the ball, at its start or (first 0: the screen has changed) where it is, after boing_colours and stage2.c set_clut. Returns 0 where the
  * screen is none it draws on. */
-int boing_start(u32 at, u32 row, u32 w, u32 h, u32 d)
+int boing_start(int first, u32 at, u32 row, u32 w, u32 h, u32 d)
 {
 	const u8 *s = boing_rle;
 	u32 i, x, y;
@@ -147,8 +148,7 @@ int boing_start(u32 at, u32 row, u32 w, u32 h, u32 d)
 		for (i = d; i < 32; i <<= 1) w |= w << i;
 		for (y = 0; y < sh; y++) for (x = 0; x < sw * d / 32; x++) ((volatile u32 *)(sfb + y * srow))[x] = w;
 	}
-	bx = 0; by = 1; vx = 1; vy = 0; ph = 3;
-	step();
+	if (first) { bx = 0; by = 1; vx = 1; vy = 0; ph = 3; step(); }
 	draw(0, VW - 1, 0, VH - 1);
 	ox0 = BO_X - bx; ox1 = ox0 + BO_W - 1; oy0 = BO_Y + by; oy1 = oy0 + BO_H - 1;
 	return 1;

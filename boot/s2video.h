@@ -47,8 +47,9 @@ void vrec_clear(void);
 long vid_call(s16 refnum, int ctl, s16 code);
 u32 vid_dce(s16 refnum);                   /* the open driver's device control entry, 0: none */
 long set_clut(s16 refnum, int depth, u32 *mode);
-int boing_start(u32 at, u32 row, u32 w, u32 h, u32 d);   /* s2boing.c: the countdown's picture */
+int boing_start(int first, u32 at, u32 row, u32 w, u32 h, u32 d);   /* s2boing.c: the countdown's picture */
 void boing_move(u32 n);
+void splash_poll(void);                   /* stage2.c: the picture goes on */
 void boing_colours(const u8 *g);
 const u8 *boing_entry(int k, int depth, u32 *at);
 

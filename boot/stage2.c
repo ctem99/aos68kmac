@@ -122,7 +122,7 @@ static __attribute__((unused)) void putc1(u32 ctl, u32 dat, char c)
 	LM8(dat) = (u8)c;
 }
 #ifndef RELEASE            /* s2video.h: macros then */
-void putc_(char c) { putc1(scc + 2, scc + 6, c); putc1(scc + 0, scc + 4, c); }
+void putc_(char c) { putc1(scc + 2, scc + 6, c); putc1(scc + 0, scc + 4, c); splash_poll(); }
 void puts_(const char *s) { while (*s) { if (*s == '\n') putc_('\r'); putc_(*s++); } }
 void hex(u32 v, int n) { const char *h = "0123456789abcdef"; while (n--) putc_(h[(v >> (4 * n)) & 15]); }
 void dec(u32 v) { char b[12]; int i = 0; do { b[i++] = (char)('0' + v % 10); v /= 10; } while (v); while (i--) putc_(b[i]); }
@@ -261,7 +261,8 @@ static u32 aros_patch(u8 *rom)
  *      section 10, integer instruction timings), scaled to 100 for a 25 MHz 68040 (8333 per ms);
  *  [1] RAM read in KB/s: longs summed over 64 KB of the payload buffer (larger than the data cache);
  *  [2] video RAM in KB/s: each long of the frame buffer's first 64 KB read and written back unchanged. */
-static u32 ticks6(void) { u32 t = LM32(0x16A); while (LM32(0x16A) == t) ; return LM32(0x16A); }
+static u32 ticks6(void) { u32 t; splash_poll(); t = LM32(0x16A); while (LM32(0x16A) == t) ; return LM32(0x16A); }
+__attribute__((optimize("O2")))           /* the loops timed stay those the figures are known for */
 static void measure(u32 buf, u32 vram, u32 vlen)
 {
 	u32 t, n, i, s = 0;
@@ -541,12 +542,9 @@ static void gestalt_kv(const char *k, u32 sel, u32 *out)
 	if (out) *out = e ? 0 : r;
 }
 
-static int boing_on;                       /* set_clut: the countdown's colours at their places in the table */
 long set_clut(s16 refnum, int depth, u32 *mode)
 {
-	u32 n = 1u << depth, i, at;
-	const u8 *c;
-	int k;
+	u32 n = 1u << depth, i;
 	for (i = 0; i < 64; i++) cpb[i] = 0;
 	for (i = 0; i < n; i++) {
 		u16 r, g, b;
@@ -557,10 +555,6 @@ long set_clut(s16 refnum, int depth, u32 *mode)
 		}
 		*(u16 *)(cspec + i * 8) = (u16)i;
 		*(u16 *)(cspec + i * 8 + 2) = r; *(u16 *)(cspec + i * 8 + 4) = g; *(u16 *)(cspec + i * 8 + 6) = b;
-	}
-	for (k = 0; boing_on && (c = boing_entry(k, depth, &at)) != 0; k++) {
-		*(u16 *)(cspec + at * 8 + 2) = (u16)(c[0] * 0x101); *(u16 *)(cspec + at * 8 + 4) = (u16)(c[1] * 0x101);
-		*(u16 *)(cspec + at * 8 + 6) = (u16)(c[2] * 0x101);
 	}
 	/* SetEntries = csCode 3, csParam -> VDSetEntryRecord: csTable (Ptr), csStart (0 = sequential),
 	 * csCount (n - 1) */
@@ -573,6 +567,72 @@ long set_clut(s16 refnum, int depth, u32 *mode)
 		if (!e) *mode = depth == 8 ? 1 : 2;
 		return e;
 	}
+}
+
+/* ---- the picture of the start (s2boing.c) ----
+ * It begins as soon as stage 2 is read (stage 1 calls splash_early after each further block) and goes on beside everything the loader does: a
+ * step for each tick of the Mac's, those passed meanwhile made up for. Only the places of its seven colours are changed in the colour
+ * table, so a message or the next system finds its white and black. */
+static u32 spl_t0, spl_n, spl_frames, spl_scr[5];
+static int spl_on;                         /* 0 not begun, 1 on the screen, 2 there and at its end, -1 none on this screen or not wanted */
+static s16 spl_ref;
+static void scr_find(s16 *refnum)
+{
+	/* main screen: MainDevice ($8A4) -> GDevice (gdRefNum 0, gdPMap $16) -> PixMap (Quickdraw.a) */
+	u32 gdh = LM32(0x8A4);
+	if (gdh && LM32(gdh)) {
+		u32 gd = LM32(gdh), pmh = LM32(gd + 0x16), pm = pmh ? LM32(pmh) : 0;
+		*refnum = (s16)LM16(gd);
+		if (pm) {
+			fb = LM32(pm); fbrow = LM16(pm + 4) & 0x3FFF;
+			fbh = (u32)((s16)LM16(pm + 10) - (s16)LM16(pm + 6));
+			fbw = (u32)((s16)LM16(pm + 12) - (s16)LM16(pm + 8));
+			fbdepth = LM16(pm + 32);
+		}
+	}
+	if (!fb) { fb = LM32(0x824); fbrow = LM16(0x106); fbw = 640; fbh = 480; fbdepth = 1; }
+}
+void splash_poll(void)
+{
+	u32 n;
+	if (spl_on != 1 || (n = LM32(0x16A) - spl_t0) == spl_n) return;
+	boing_move(n - spl_n);
+	spl_n = n; spl_frames++;
+}
+/* on the screen fb ..., from the beginning or, where that has changed, from where it is */
+static void splash_begin(s16 refnum)
+{
+	const u8 *c;
+	u32 at;
+	int k, first = !spl_on;
+	if (spl_on < 0 || (spl_on && spl_ref == refnum && spl_scr[0] == fb && spl_scr[1] == fbrow && spl_scr[2] == fbw && spl_scr[3] == fbh && spl_scr[4] == fbdepth)) return;
+	spl_ref = refnum; spl_scr[0] = fb; spl_scr[1] = fbrow; spl_scr[2] = fbw; spl_scr[3] = fbh; spl_scr[4] = fbdepth;
+	vrec_clear();
+	boing_colours(refnum && !vid_call(refnum, 0, 8) ? *(const u8 **)vrec : 0);   /* cscGetGamma (Video.a) */
+	if (fbdepth <= 8 && refnum) {
+		/* SetEntries with csStart -1: each entry of the table names its place (Video.a) */
+		for (k = 0; (c = boing_entry(k, (int)fbdepth, &at)) != 0; k++) {
+			u16 *e = (u16 *)(cspec + k * 8);
+			e[0] = (u16)at; e[1] = (u16)(c[0] * 0x101); e[2] = (u16)(c[1] * 0x101); e[3] = (u16)(c[2] * 0x101);
+		}
+		if (k) {
+			vrec_clear();
+			*(u32 *)vrec = (u32)cspec; *(s16 *)(vrec + 4) = -1; *(s16 *)(vrec + 6) = (s16)(k - 1);
+			vid_call(refnum, 1, 3);
+		}
+	}
+	if (first) mac_hidecursor();
+	spl_on = boing_start(first, fb, fbrow, fbw, fbh, fbdepth) ? 1 : -1;
+	if (first) spl_t0 = LM32(0x16A);
+}
+/* stage 1 still reads (stage2.S early); not in 24-bit addressing (MMU32Bit $CB2, SysEqu.a: the gate restarts the Mac then), nor with M held */
+void splash_early(void)
+{
+	s16 ref = 0;
+	if (spl_on) { splash_poll(); return; }
+	if (!LM8(0xCB2) || key_down(0x2E)) { spl_on = -1; return; }
+	scr_find(&ref);
+	splash_begin(ref);
 }
 
 /* ---- hardware test (hwtest/, hwctx.h) ----
@@ -745,8 +805,7 @@ void stage2_main(u32 base, u32 scsi_id)
 	static u32 dm_list[DM_MAX];
 	s16 refnum = 0;
 	int src, cfg_r, prof_key, prof_done = 0;
-	u32 auto_disp = 0, frames = 0;
-	int splash = 0;                        /* the countdown's picture is on the screen */
+	u32 auto_disp = 0;
 	u32 keys = 0, rflags, fb_log = 0;
 	long chk = -1;
 	struct cfg cfg;
@@ -823,24 +882,14 @@ void stage2_main(u32 base, u32 scsi_id)
 		}
 	}
 
-	/* main screen: MainDevice ($8A4) -> GDevice (gdRefNum 0, gdPMap $16) -> PixMap (Quickdraw.a) */
+	scr_find(&refnum);
+	if (spl_on < 0 && LM8(0xCB2)) spl_on = 0;   /* M was held while stage 1 read, and is not now */
+	splash_begin(refnum);
 	{
-		u32 gdh = LM32(0x8A4);
-		if (gdh && LM32(gdh)) {
-			u32 gd = LM32(gdh), pmh = LM32(gd + 0x16), pm = pmh ? LM32(pmh) : 0;
-			refnum = (s16)LM16(gd);
-			if (pm) {
-				fb = LM32(pm); fbrow = LM16(pm + 4) & 0x3FFF;
-				fbh = (u32)((s16)LM16(pm + 10) - (s16)LM16(pm + 6));
-				fbw = (u32)((s16)LM16(pm + 12) - (s16)LM16(pm + 8));
-				fbdepth = LM16(pm + 32);
-			}
-		}
-		if (!fb) { fb = LM32(0x824); fbrow = LM16(0x106); fbw = 640; fbh = 480; fbdepth = 1; }
 		kv("[s2] screen ", fb); puts_(" "); dec(fbw); puts_("x"); dec(fbh); puts_("x"); dec(fbdepth);
 		puts_(" row "); dec(fbrow); puts_(" driver "); dec((u32)(-refnum)); puts_("\n");
 	}
-	band(0);
+	if (spl_on <= 0) band(0);
 
 	/* translation checks */
 	kv("[s2] phys: base ", phys(base)); kv(" stack ", phys((u32)stack_area)); kv(" screen ", phys(fb));
@@ -892,13 +941,15 @@ void stage2_main(u32 base, u32 scsi_id)
 		kv("[s2] screen ", fb); puts_(" "); dec(fbw); puts_("x"); dec(fbh); puts_("x"); dec(fbdepth);
 		puts_(" row "); dec(fbrow); puts_("\n");
 	}
+	splash_begin(refnum);                 /* a mode just set has another screen */
+	splash_poll();
 	vid_boards(&refnum, &cfg, &vram_rel);
+	splash_begin(refnum);
 	fb_log = fb;
-	measure(base, fb, fbrow * fbh);
 	fb = phys(fb);
 	p96_vram = vram_rel;
 	if (mem_layout(&cfg, 1)) halt("RAM too small for chip RAM and the 1 MB block (memmap.h)", S_RAM);
-	band(1);
+	if (spl_on <= 0) band(1);
 
 	{
 		int r = cfg_r;
@@ -907,35 +958,29 @@ void stage2_main(u32 base, u32 scsi_id)
 		puts_("\n");
 	}
 
-	/* CLUT for the cartridge renderer */
-	if (fbdepth == 8 || fbdepth == 4 || fbdepth == 2) {
-		long e = set_clut(refnum, (int)fbdepth, &clut_mode);
-		puts_("[s2] SetEntries "); puts_(e ? "failed, err -" : "ok, mode "); dec(e ? (u32)-e : clut_mode); puts_("\n");
-	}
-
-	/* countdown (Ticks $16A at 60 Hz); P pressed during it also asks for the Mac profile */
+	/* The picture's 3 seconds, from its first frame on (Ticks $16A at 60 Hz); P pressed meanwhile also asks for the Mac
+	 * profile. Without a picture 3 seconds from here. */
 	puts_("[s2] taking over in 3 s ");
 	{
-		u32 t0, n = 0, last, shown = 0, m;
-		/* the ball of s2boing.c meanwhile: a step for each tick, those a slow screen missed made up for */
-		boing_on = 1;
-		vrec_clear();
-		boing_colours(refnum && !vid_call(refnum, 0, 8) ? *(const u8 **)vrec : 0);   /* cscGetGamma (Video.a) */
-		if (fbdepth == 8 || fbdepth == 4) set_clut(refnum, (int)fbdepth, &m);
-		mac_hidecursor();
-		boing_on = boing_start(fb, fbrow, fbw, fbh, fbdepth);
-		t0 = last = LM32(0x16A);
+		u32 t0 = spl_on > 0 ? spl_t0 : LM32(0x16A), n = 0, last = LM32(0x16A);
 		while (LM32(0x16A) - t0 < 180 && ++n < 400000000) {
 			if (LM32(0x16A) - last >= 30) { last = LM32(0x16A); putc_('.'); }
-			if (boing_on && (m = LM32(0x16A) - t0) != shown) { boing_move(m - shown); shown = m; frames++; }
+			splash_poll();
 			if (!prof_key) prof_key = key_p();
 			if (key_down(0x02)) keys |= HWC_KEY_D;
 			if (key_down(0x03)) keys |= HWC_KEY_F;
 		}
-		splash = boing_on; boing_on = 0;
-		if (fbdepth == 8 || fbdepth == 4) set_clut(refnum, (int)fbdepth, &m);   /* the places' own colours, near the picture's */
 	}
-	puts_(" frames drawn "); dec(frames); puts_("\n");
+	spl_n = LM32(0x16A) - spl_t0;             /* the picture stands from here on */
+	if (spl_on > 0) spl_on = 2;
+	measure(base, fb_log, fbrow * fbh);       /* a third of a second, in which nothing else can run */
+	puts_("\n[s2] picture: "); dec(spl_frames); puts_(" frames in "); dec(spl_n); puts_(" ticks, first at tick "); dec(spl_t0); puts_("\n");
+
+	/* CLUT for the cartridge renderer; the picture's colours are near those of their places in it */
+	if (fbdepth == 8 || fbdepth == 4 || fbdepth == 2) {
+		long e = set_clut(refnum, (int)fbdepth, &clut_mode);
+		puts_("[s2] SetEntries "); puts_(e ? "failed, err -" : "ok, mode "); dec(e ? (u32)-e : clut_mode); puts_("\n");
+	}
 
 	/* Mac profile: P held, or the report table's "every startup" flag (report.h). Before the
 	 * takeover, while the Mac ROM's File Manager, Slot Manager, ADB and SCSI Managers run. */
@@ -1057,7 +1102,7 @@ void stage2_main(u32 base, u32 scsi_id)
 	else { const u16 *kh = (const u16 *)(base + h->ks_off); puts_("Kickstart "); dec(kh[6]); putc_('.'); dec(kh[7]); }   /* the ROM header's version.revision ($F8000C) */
 	kv(" -> block at $", mrec->block);
 	puts_(", MMU on, jump $F800D2. Next lines come from the cartridge.\n");
-	if (!splash) band(2);
+	if (spl_on <= 0) band(2);
 	LM32(0xA78) = 0x53320009;                /* ApplScratch status (gate.c): takeover */
 	if (cfg_button()) hwinfo[22] |= 2;       /* Mac mouse button down at takeover: the cartridge starts with it down */
 	caps[CAPS_LONGS + 5] = (u32)cfg_numkey(); /* HWX[5]: a number key held at takeover chooses that profile (the cartridge's stub) */

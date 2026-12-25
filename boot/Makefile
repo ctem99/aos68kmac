@@ -93,7 +93,8 @@ $(O)/stage1.bin: stage1.S $(O)/stage1.bin.cmd | $(O)
 # make S2FLAGS=-DVRAMCAP=0x7F000 O=out/vram512: the video RAM cut to that many bytes from the video
 # sResource's minor base, a 512 KB DAFB (stage2.c vm_scan; test vram512)
 S2FLAGS ?=
-$(O)/stage2.o: CF = $(CHIPFLAGS) $(S2FLAGS) -mpcrel
+# -Os: its code reaches its data with 16-bit PC offsets (stage2.ld)
+$(O)/stage2.o: CF = -Os $(CHIPFLAGS) $(S2FLAGS) -mpcrel
 $(O)/stage2.o: stage2.c $(O)/stage2.o.cmd | $(O)
 	$(CCMD) $(DEP) -c stage2.c -o $@
 # further displays (s2video.c, boards.h); -Os because its code lies between stage2.o's code and data (stage2.ld)
