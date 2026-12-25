@@ -50,11 +50,12 @@ def startup_with_records(text):
     return '\n'.join(lines[:at] + [RECORDS_LINE] + lines[at:])
 
 
-def tool_icon(d, more=(), stack=8192):
+def tool_icon(d, more=(), stack=8192, project=b''):
     """workbench/workbench.h DiskObject (78 bytes, no DrawerData for a tool), then the gadget images, default tool,
     tool types and tool window, which are dropped, but for the picture that newer icons keep there: the tool types of
     NewIcons from their first line on, and the "FORM" of OS 3.5 after everything else (the gadget images of such an
-    icon may be 4 x 4 pixels). more: tool types of its own; stack: do_StackSize."""
+    icon may be 4 x 4 pixels). more: tool types of its own; stack: do_StackSize; project: a
+    project's icon instead, with this default tool."""
     assert d[:2] == b'\xe3\x10' and struct.unpack_from('>I', d, 66)[0] == 0
     def image_end(p):
         w, h, depth = struct.unpack_from('>hhh', d, p + 4)
@@ -76,8 +77,9 @@ def tool_icon(d, more=(), stack=8192):
     types = types[max(0, names.index(NEWICON) - (names[names.index(NEWICON) - 1:names.index(NEWICON)] == [b' '])):] if NEWICON in names else []
     own = [t.encode('latin-1') + b'\0' for t in more]
     types = [struct.pack('>I', len(t)) + t for t in own] + types
-    out[48] = 3                                          # do_Type WBTOOL
-    struct.pack_into('>II', out, 50, 0, 1 if types else 0)       # do_DefaultTool, do_ToolTypes
+    out[48] = 4 if project else 3                        # do_Type WBPROJECT, WBTOOL
+    struct.pack_into('>II', out, 50, 1 if project else 0, 1 if types else 0)     # do_DefaultTool, do_ToolTypes
+    if project: out += struct.pack('>I', len(project) + 1) + project + b'\0'
     struct.pack_into('>I', out, 70, 0)                   # do_ToolWindow
     struct.pack_into('>ii', out, 58, -0x80000000, -0x80000000)   # do_CurrentX/Y: NO_ICON_POSITION
     struct.pack_into('>I', out, 74, stack)               # do_StackSize

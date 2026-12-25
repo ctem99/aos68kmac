@@ -27,7 +27,7 @@ Index of the source. Details: the topic files in docs/.
 | p96/ | Mac.card, the Picasso96 board driver |
 | monitor/ | MacChipset, the chip set's monitor driver with modes of the Mac displays' sizes |
 | net/ | macether.device and daynaport.device, dhcpc, httpget, the network tests' programs, the AmiTCP/IP installs, the build checks chkautoinc.py and chkops.py |
-| amiga/ | AmigaOS programs and installs: Floppy, ShutDown, LoadRecords, Install, InstallExtras, SystemFolder, macmidi, printer and WHDLoad settings |
+| amiga/ | AmigaOS programs and installs: Floppy, ShutDown, LoadRecords, Install, InstallExtras, SystemFolder, macmidi, printer settings |
 | saga/ | the chip set SAGA's chunky plane, a module of the boot disk (docs/cartridge.md "Chip set SAGA") |
 | chips/ | parts of the custom chips' emulation outside the cartridge, a module of the boot disk (docs/cartridge.md "The chips' module") |
 | cd32/, cdfs/, diskimage/ | cd.device and freeanim.library, CD filesystem install, diskimage.device install |

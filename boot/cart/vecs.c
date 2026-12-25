@@ -941,7 +941,6 @@ void beam_live(void)
 /* Amiga interrupt levels for the dispatched INTREQ bits (Amiga HRM: PORTS 2, VERTB 3, EXTER 6).
  * No tick comes while an EXTER handler runs: its reads of the chips count up to now (chip.c). */
 volatile u16 disp_sr;
-static int on0;                     /* the tick found VBR 0 (vecs_service1): custom-page reads trap */
 
 static void heartbeat(u32 pc, u32 ipl);
 static int fv_seen;
@@ -1029,7 +1028,7 @@ static int disp_set(int b)
 	if (h & 1) return -1;                      /* no handler a CPU could enter */
 	/* a key, in the mask or not: WHDLoad's QuitKey first (vbr.c; cart.S .Lprog). Its handler sets SP in the mask itself, then
 	 * looks at INTREQR and SDR; on an Amiga it comes before every interrupt of the program */
-	disp_whd = vbr_virt0 && ((intreq | pend_a) & 8) ? whd_keys : 0;
+	disp_whd = vbr_virt0 && !vbr_amiga && ((intreq | pend_a) & 8) ? whd_keys : 0;
 	if (disp_prog && disp_said[alev[b]] != h) {
 		disp_said[alev[b]] = h;
 		m68k_patch_handler(h);
@@ -1368,21 +1367,13 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	if (blit_new && !in_render) blit_ran(ipl, pc);
 	if (beam_hold && ipl < 3 && !in_render) beam_at(pc);
 	{
-		u32 vbr;                         /* a program moved VBR: its table becomes the Amiga table (vbr.c) */
+		u32 vbr;                         /* a MOVEC to VBR that was not rerouted, a level handler in an adopted table (vbr.c) */
 		__asm__ volatile("movec %%vbr, %0" : "=d"(vbr));
-		/* VBR 0: the program runs on the table at 0 (WHDLoad NoVBRMove), whose guarded slots
-		 * still lead here (vbr.c); it stays, and the custom page traps reads (chip.c) */
-		if (vbr == 0 && vbr_whd_enter(pc)) vbr = (u32)vbr_tab;   /* WHDLoad: VBR 0 virtual (vbr.c) */
-		custom_rmode(vbr == 0 || vbr_virt0);
-		on0 = vbr == 0 || vbr_virt0;
-		if (vbr_res_a && vbr_virt0) vbr_res_clear();
-		if (on0 != rec_on) rec_take(on0, pc);   /* program records: a takeover on the real VBR 0 begins or ends (vbr.c) */
+		if (vbr != (u32)vbr_tab || vbr_lost || (vbr_amiga != vbr_os && !vbr_virt0)) vbr_tick(vbr, pc);
+		if (low_back) low_close();
+		if (cm_d && *cm_d != cm_v) mmu_modes(mmu_v[12], mmu_v[3]);
+		if (vbr_res_a && vbr_virt0 && !vbr_amiga) vbr_res_clear();
 		if (rec_on && c2p_rc) c2p_seek(pc);     /* a record's c2p routine not yet found (c2p_rec) */
-		if (vbr == 0) { if (vbr_amiga) vbr_os = vbr_amiga; vbr_amiga = 0; }
-		else if (vbr != (u32)vbr_tab) {
-			vbr_adopt(vbr);
-			__asm__ volatile("movec %0, %%vbr" :: "d"((u32)vbr_tab));
-		}
 	}
 	if (ln_due) ln_fit(fv >> 16, pc);
 	l5_tick = 0;
@@ -1447,7 +1438,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			if (ci_frame == vbl_n) ci_end(vbl_n + 1);  /* the rest of the frame's moves, unless a read did it */
 			vpos_c -= frame_lines;
 			if (beam_pal) frames_c++;
-			lof = (on0 && (CR(0x100) & 4)) ? (u16)(lof ^ 0x8000) : 0x8000;
+			lof = (vbr_virt0 && (CR(0x100) & 4)) ? (u16)(lof ^ 0x8000) : 0x8000;
 			frame_lines = frame_len(lof);
 			vbl_pend = 1;
 			intreq |= 0x0020;                          /* VERTB */
@@ -1485,7 +1476,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			 * going; in_render stops a nested tick from rendering. No Amiga interrupt is dispatched
 			 * meanwhile (vecs_service1 and serial.device's interrupt check in_render). */
 			u32 t0 = clk_now(), v0 = vbl_n;
-			u8 polled = (u8)(on0 && beam_rd);
+			u8 polled = (u8)(vbr_virt0 && beam_rd);
 			render_due = 0; render_late = 0; beam_rd = 0;
 			in_render = 1;
 			__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
@@ -1804,6 +1795,7 @@ static COLD u32 ks_find(u32 lo, u32 hi, const u16 *pat, u32 len, const u16 *rep,
  * the longword at +8 (the end of the SUBA, the start of the MOVEA) is run no more: KEPT_FIT.
  * Its address (CNOP 0,4), + 1 when it was unpatched; 0 = none. */
 #define KEPT_FIT 8
+u32 cold_pc;                            /* the ROM's ColdStart (cart.S goaway): its header names goaway (vecs_early) */
 extern void goaway(void);
 static COLD u32 patch_goaway(u32 lo, u32 hi)
 {
@@ -2294,7 +2286,13 @@ COLD void vecs_early(void)
 		if (lim > MREC->ext) lim = MREC->ext;
 		kept_exec(lim);
 		cpu_rom_restore();       /* CPU Options: exec's AttnFlags reads as Kickstart has them (m68k.c) */
-		if (patch_goaway(MM_KS, KS_END) & 1) {    /* found unpatched: the first start (give_pages) */
+		pr = patch_goaway(MM_KS, KS_END);
+		if (pr) {    /* a program's own RESET code jumps by the header, with the traps and the MMU on */
+			u32 *h = (u32 *)(MM_KS + 4), *k = (u32 *)((pr & ~1u) + KEPT_FIT);
+			if (*h != (u32)goaway) { *k = *h; *h = (u32)goaway; }
+			cold_pc = *k;
+		}
+		if (pr & 1) {    /* found unpatched: the first start (give_pages) */
 			puts_("[vecs] ColdReboot/CrashReset: IPL 7, data cache pushed and off before RESET\n");
 			pg[MM_LENT_PG / 32] |= MM_LENT_BITS;
 		}
@@ -2333,8 +2331,8 @@ COLD void vecs_early(void)
 extern void exc_hook(void), exc_hook2(void), movec_hook(void), alert_hook(void), macirq_hook(void), scc_irq(void), l5_handler(void), super_flush(void), super_vbr(u32 v);
 extern void aline_hook(void);
 u32 super_fn(u32 (*fn)(u32), u32 arg);   /* cart.S: fn(arg) in supervisor mode */
-extern u32 alert_orig, super_orig, super_probe_c, ires_orig;
-extern void super_hook(void), ires_hook(void);
+extern u32 alert_orig, super_orig, sstate_orig, super_probe_c, ires_orig;
+extern void super_hook(void), sstate_hook(void), ires_hook(void);
 static u32 exc_count, macirq_count[8], ires_refused_c;
 
 /* exec InitResident() hook (cart.S ires_hook), for a module loaded from disk (res its Resident, seg its
@@ -2532,7 +2530,7 @@ static COLD void install_diag(void)
 	vbr_init();
 	ivec_ks = *(volatile u32 *)(MM_KS + 0x18) != 0x41524F53u;   /* not "AROS" (disp_set) */
 	for (i = 0; i < sizeof vecs; i++) vbr_set(vecs[i], (u32)exc_hook);
-	vbr_set(4, (u32)movec_hook);     /* illegal instruction: the rerouted MOVEC VBR first (vbr.c vbr_movec) */
+	vbr_set(4, (u32)movec_hook);     /* illegal instruction: the rerouted MOVEC first (vbr.c vbr_movec) */
 	vbr_set(10, (u32)aline_hook);    /* Line-A: the sites of vbr.c aline_site first, any other A-line word to exc_hook */
 	if (have_hw)                     /* levels 2-4 are Mac devices here; Amiga levels come from l6_handler */
 		for (i = 26; i <= 27; i++) vbr_set((int)i, (u32)macirq_hook);
@@ -2545,6 +2543,10 @@ static COLD void install_diag(void)
 	if (eb && ram_addr(eb) && *(volatile u16 *)(eb - 30) == 0x4EF9) {    /* Supervisor LVO -30 */
 		super_orig = *(volatile u32 *)(eb - 28);
 		*(volatile u32 *)(eb - 28) = (u32)super_hook;
+	}
+	if (eb && ram_addr(eb) && *(volatile u16 *)(eb - 150) == 0x4EF9) {   /* SuperState LVO -150 */
+		sstate_orig = *(volatile u32 *)(eb - 148);
+		*(volatile u32 *)(eb - 148) = (u32)sstate_hook;
 	}
 	if (eb && ram_addr(eb) && *(volatile u16 *)(eb - 102) == 0x4EF9) {   /* InitResident LVO -102 */
 		ires_orig = *(volatile u32 *)(eb - 100);
@@ -4281,7 +4283,7 @@ static u32 gfx_base;
  * fault went to the program's vector at VBR 0, WHDLoad quit on it and the tick was never finished (in_tick and
  * in_render left set: no Amiga interrupt dispatched again). So ExecBase counts only in RAM with its complement
  * (exec/execbase.h ChkBase, offset 38; exec's Alert checks it so, v40_src/kickstart/exec/alert.asm 279-285), and each
- * node and name only in RAM, the walk at most 256 nodes; and there is no search during a takeover (on0, vbr_virt0),
+ * node and name only in RAM, the walk at most 256 nodes; and there is no search during a takeover (vbr_virt0),
  * where location 4 and the lists are the program's memory. Turrican 2 after a fast boot met it: the Workbench on the
  * Mac.card had left no render to find GfxBase before its takeover, the first search ran in it, WHDLoad quit at once
  * and the system hung in WaitTOF. */
@@ -4289,7 +4291,7 @@ static __attribute__((noinline, optimize("Os"))) u32 find_gfx(void)
 {
 	u32 sys = *(volatile u32 *)4, n, k;
 	static const char nm[] = "graphics.library";
-	if (on0 || vbr_virt0 || !sys || (sys & 1) || !vecs_ram_addr(sys) || *(volatile u32 *)(sys + 38) != ~sys) return 0;
+	if (vbr_virt0 || !sys || (sys & 1) || !vecs_ram_addr(sys) || *(volatile u32 *)(sys + 38) != ~sys) return 0;
 	for (n = *(volatile u32 *)(sys + 378), k = 0; k < 256 && !(n & 1) && vecs_ram_addr(n) && *(volatile u32 *)n; n = *(volatile u32 *)n, k++) {
 		const char *s = *(const char *volatile *)(n + 10);
 		int i;
@@ -4954,7 +4956,7 @@ static __attribute__((noinline, optimize("Os"))) int cop_again(u32 nev)
 	u32 k, p, x = CRL(0x084);
 	u16 n;
 	cop_old = 0;
-	if (lv && !on0 && x != l[0] && x != l[1]) { if (nev != lastn) bad = 1; }
+	if (lv && !vbr_virt0 && x != l[0] && x != l[1]) { if (nev != lastn) bad = 1; }
 	else if ((s32)(vpos_c - render_gap) <= 21) bad = 0;
 	if (!bad || kept) { kept = 0; wev = cop_halt ? 0 : q; return (int)nev; }
 	kept = 1;

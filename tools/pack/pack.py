@@ -22,7 +22,7 @@ TOP = {'aosmac.py': 'aos68kmac/aosmac.py', 'aos68kmac.command': 'aos68kmac/aos68
        'README.txt': 'tools/pack/README.txt'}
 # what no import statement names: the commands of aosmac.py (OTHERS) and the install scripts, loaded by path (aosmac.py module, media.py, extras.py script)
 BY_PATH = ['aos68kmac/window.py'] + ['boot/%s.py' % n for n in (
-    'mkdisk', 'mkcd', 'blockcopy', 'amiga/install', 'amiga/midi_install', 'amiga/serial_install', 'amiga/kermit_install', 'amiga/printer_prefs', 'amiga/whdload', 'bench/hwprobe/install', 'cd32/install',
+    'mkdisk', 'mkcd', 'blockcopy', 'amiga/install', 'amiga/midi_install', 'amiga/serial_install', 'amiga/kermit_install', 'amiga/printer_prefs', 'bench/hwprobe/install', 'cd32/install',
     'cdfs/install', 'diskimage/install', 'monitor/install', 'net/install', 'p96/install', 'toolboxfs/install',
     'macfloppy/install', 'ahi/install')]
 WITHOUT = {'qemu'}            # boot/qemu.py, for runs of the source tree: aosmac.py find_qemu does without it
