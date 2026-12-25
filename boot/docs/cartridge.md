@@ -391,7 +391,8 @@ table", at address 0 as on a 68000.
   frame reads was written since: the pages of its plane rows (the renderer's page list of the line layout, taken as
   a frame that is not redrawn takes them) and the pages the sprite DMA read in the last drawn frame (up to 16; the
   M-bit collector's user MBU_SPR, below 2 MB of chip RAM also the mirrors). A page found written that the frame does
-  not show costs one render. Such a render still counts (renders per second, the overlay); the diagnostic cell
+  not show costs one render. While older frames' places still move the picture ("Place of a line"), the 16th idle frame goes through its
+  lines (idl_left). Such a render still counts (renders per second, the overlay); the diagnostic cell
   D_RND_IDLE counts them, and bit 3 of D_RND_BAND switches them off (A/B). The suite's test windows changes a frame after unchanged ones by CPU writes alone: COLOR01,
   SPR2POS of an armed sprite, a DMA sprite's POS word in chip RAM, DIWSTRT with DDFSTRT (bench/wintest); test sprites
   reads CLXDAT after a CLXCON write and the status overlay's rates over unchanged frames (bench/sprtest).
@@ -494,7 +495,7 @@ table", at address 0 as on a 68000.
   $81-$1C1 above, $91-$1C1 below is an edge 32 Mac pixels further right. What reaches past the Mac screen's side moves the
   whole picture as far as it needs, a picture wider than the screen is cropped evenly (368 lores pixels at most are looked
   at, HRM 3, Table 3-14). The move is one for all lines, worked out from the last 8 to 16 frames drawn, so that lists shown
-  in turn do not shake; a change of it draws the frame again whole. Under a variable beam, and without the module, each line stands in
+  in turn do not shake; 16 idle frames in a row end the older ones, too. A change of it draws the frame again whole. Under a variable beam, and without the module, each line stands in
   the middle by its own width, as all did before.
 - Pixels of a line: lores is doubled on a screen of 640 pixels or more, also when the window is wider than the normal 320
   (overscan: Sensible World of Soccer 336, Alien Breed II 330): the sides are cropped ("Place of a line"). At
@@ -1003,6 +1004,8 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   do.
 - The display window's place ("Place of a line" above): dw_line, once for each different line setup of a frame, gives the first
   Mac column, the pixels cropped at the left and those shown; dw_end, when the frame is drawn, works out the picture's move for the next one.
+  Cost (HWProbe SPEED as below, two runs before, two after): a frame that goes through its lines about 0.1 ms more, some nine instructions
+  a line (lores 32 colours unchanged with the rolling band 3.07 -> 3.16 ms, a scrolled frame 8.50 -> 8.61); an idle frame the same (220 us a render).
 - The border's cost (HWProbe SPEED in qemu, 32 ns an instruction, 640x480 at 8 bits; three runs before, two after): an unchanged frame
   0-2 us, one step of the timer (219 us a render before and after on lores 32 colours, 280 on hires 16); a scrolled frame, whose
   copper list is new, 0.05 ms of 8.5; a full redraw 0.1-0.2 ms (lores 32 colours 34.09 -> 34.21 ms, HAM8 74.96 -> 75.12); with

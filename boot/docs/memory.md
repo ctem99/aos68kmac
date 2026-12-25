@@ -257,7 +257,8 @@ image; 4,256 and 64,576 on 2026-12-24, after memmap.h's mm_build, which vecs.c a
 7,884 bytes of fast RAM, RELEASE=1 6,004, from WHDLoad's first start on: cartridge.md "Save states";
 11,696 and 70,624 with the calls of the chips' module, which takes 20,432 bytes of fast RAM, RELEASE=1 20,380, 15,944 of them
 tables, from every cold start on: cartridge.md "The chips' module"; 12,480 and 71,296 with what was merged that day;
-12,208 and 71,104 with the display window at its place, which took 304 bytes, RELEASE=1 224, and 836 of the chips' module).
+10,048 and 68,928 with the display window at its place and what was merged before it; the window took 352 bytes, RELEASE=1 256, and
+832 of the chips' module).
 The per-line tables of a program that has the machine (cartridge.md "The beam") took 480 bytes of it, RELEASE=1 480, and no idle page.
 The room is the idle pages' at run time: they are fast RAM until code takes them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.
