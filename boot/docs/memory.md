@@ -133,7 +133,8 @@ the cartridge. Two hooks keep them:
   low 12 bits name one of those registers counts wherever it lies. Of the test volume's load files only 68040.library 37.30 (with the probe) has such words;
   of the project's own, the menu module (loaded by the stub, not by InitResident) and HWProbe (a
   program; two data words of a table at $3AA42 and $3AAE6 of the file, no such instruction). Programs that
-  are not resident modules (Enforcer, MuForce, WHDLoad without NoMMU) are not checked.
+  are not resident modules (Enforcer, MuForce, WHDLoad) are not checked: their MOVECs are rerouted where they are found (cartridge.md
+  "Rerouted instructions"), so the values they write are kept for them and the cartridge's tables stay.
 
 ## RAM use
 

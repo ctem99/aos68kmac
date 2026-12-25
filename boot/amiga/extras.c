@@ -38,8 +38,7 @@ typedef int s32;
 enum {
 	S_DOS, S_TEMPLATE, S_FROM, S_LIST, S_EXTRA, S_FILES, S_SPARE, S_BLOCKFILE, S_TMP, S_NEW, S_OLD, S_JOURNAL, S_NEWN, S_OLDN,
 	S_USER, S_STARTUP, S_DID, S_SAME, S_NOT, S_UNDONE, S_NOTBACK, S_NOTE, S_R_ARGS, S_R_TARGET, S_R_LIST, S_R_UNKNOWN, S_R_EXTRA,
-	S_R_NEEDS, S_R_WORD, S_R_MEM, S_R_FAULT, S_R_ICON, S_LINE, S_INSTALLED, S_ABSENT, S_OPEN, S_PREFS, S_WHDLOAD,
-	S_WHDPREFS, S_VIEWER, S_NEWICON, S_NOENV, S_COUNT
+	S_R_NEEDS, S_R_WORD, S_R_MEM, S_R_FAULT, S_R_ICON, S_LINE, S_INSTALLED, S_ABSENT, S_OPEN, S_VIEWER, S_NEWICON, S_NOENV, S_COUNT
 };
 static const char *const str[S_COUNT] = {
 	[S_DOS] = "dos.library",
@@ -78,9 +77,6 @@ static const char *const str[S_COUNT] = {
 	[S_INSTALLED] = "installed",
 	[S_ABSENT] = "absent",
 	[S_OPEN] = "open",
-	[S_PREFS] = "S/WHDLoad.prefs",
-	[S_WHDLOAD] = "C/WHDLoad",
-	[S_WHDPREFS] = "Storage/WHDLoad/WHDLoad.prefs",
 	[S_VIEWER] = "SYS:Utilities/MultiView",
 	[S_NEWICON] = "*** DON'T EDIT THE FOLLOWING LINES!! ***",
 	[S_NOENV] = "no copy of ENVARC: or Assign of ENV: in S:Startup-Sequence",
@@ -763,82 +759,6 @@ static int env_line(void)
 	return r;
 }
 
-/* WHDLoad <option> ...: on a system with C:WHDLoad the first option switched on in S:WHDLoad.prefs (its line with ";"
- * before it, else a new last line; the other options, which WHDLoad refuses there, taken out), and all of them
- * tool types of every icon whose default tool is WHDLoad */
-static int whd_icon(struct FileInfoBlock *f)
-{
-	u32 l = slen(tree), n, k, t, add = 0;
-	struct icon i;
-	u8 *b, *o, *q;
-	int r = 0;
-	(void)f;
-	if (l < 6 || !same(tree + l - 5, ".info")) return 0;
-	if (!(b = load(tree, &n))) return -1;
-	if (parse(&i, b, n) || !RDL(b + 50) || !same(name_of((char *)b + i.tool + 4), "WHDLoad")) { FreeVec(b); return 0; }
-	if (!(o = AllocVec(n + 256, MEMF_PUBLIC))) { FreeVec(b); return bad(S_R_MEM, 0, 0); }
-	q = add_bytes(o, &i, 0, i.types);
-	if (!RDL(o + 54)) RDL(o + 54) = 1;
-	q += 4;
-	for (k = 1; k < (u32)nfield; k++) {
-		for (t = 0; t < i.ntypes && !option(type_of(&i, t), field[k]); t++) ;
-		if (t == i.ntypes) { q = add_text(q, field[k]); add++; }
-	}
-	if (add) {
-		RDL(o + i.types) = 4 * (i.ntypes + add + 1);
-		if (i.ntypes) q = add_bytes(q, &i, i.types + 4, i.window);
-		q = add_bytes(q, &i, i.window, n);
-		r = put(tree + skip, o, (u32)(q - o), -1, 0);
-	}
-	FreeVec(o); FreeVec(b);
-	return r;
-}
-static int whdload(void)
-{
-	u32 n, s, e, l = slen(field[1]);
-	char *t, *hit = 0;
-	int k, r = 0, set = 0;
-	if (info(join(src, root, str[S_WHDLOAD])) != 1) return 0;
-	if (info(join(src, root, str[S_PREFS])) != 1) {
-		u8 *b = load(join(src, join(p2, xdir, str[S_FILES]), str[S_WHDPREFS]), &n);
-		if (!b) return -1;
-		r = put(str[S_PREFS], b, n, 0, 0);
-		FreeVec(b);
-	} else {
-		if (!(t = text(str[S_PREFS], &n, l + 2))) return -1;
-		for (s = 0; s < n; s = e) {
-			u32 a, w;
-			for (e = s; e < n && t[e] != '\n'; e++) ;
-			if (e < n) e++;
-			for (a = s; a < e && (t[a] == ' ' || t[a] == '\t'); a++) ;
-			for (w = a; w < e && t[w] != ' ' && t[w] != '\t' && t[w] != ';' && t[w] != '\n'; w++) ;
-			for (k = 2; k < nfield; k++) if (w - a == slen(field[k]) && find(t + a, w - a, field[k], 1)) {
-				copy(t + s, t + e, n - e); n -= e - s; e = s;
-				break;
-			}
-			if (e == s) continue;
-			if (w - a == l && find(t + a, l, field[1], 1)) set = 1;
-			if (t[a] == ';' && !hit) {
-				for (w = a + 1; w < e && (t[w] == ' ' || t[w] == '\t'); w++) ;
-				if (e - w >= l && find(t + w, l, field[1], 1) && (!t[w + l] || t[w + l] == ' ' || t[w + l] == '\t' || t[w + l] == ';' || t[w + l] == '\n')) hit = t + a;
-			}
-		}
-		if (!set && hit) { copy(hit, hit + 1, (u32)(t + n - hit - 1)); n--; }
-		else if (!set) {
-			if (n && t[n - 1] != '\n') t[n++] = '\n';
-			copy(t + n, field[1], l); n += l;
-			t[n++] = '\n';
-		}
-		r = put(str[S_PREFS], t, n, -1, 0);
-		FreeVec(t);
-	}
-	if (r) return r;
-	copy(tree, root, slen(root) + 1);
-	skip = slen(root);
-	if (tree[skip - 1] != ':' && tree[skip - 1] != '/') skip++;
-	return walk(whd_icon, 0);
-}
-
 /* ---- the extras ---- */
 struct extra { char *key, *title, *text, *mark, *needs, *open, *group, *level, *lack, *beside[MAXFIELD + 1]; u8 *file; u32 len, kb, place; int on; };
 static struct extra ex[MAXEXTRA];
@@ -911,7 +831,7 @@ static u32 keys_of(char *to, char **l)
 
 static const struct { const char *word; int fields; int (*fn)(void); } action[] = {
 	{ "Take", 4, take }, { "Version", 4, version }, { "Line", 2, user_line }, { "Block", 3, user_block },
-	{ "EnvLine", 2, env_line }, { "WHDLoad", 2, whdload }, { "Drawer", 3, drawer },
+	{ "EnvLine", 2, env_line }, { "Drawer", 3, drawer },
 };
 static const char *const says[] = { "Title", "Text", "Mark", "Needs", "Size", "Unless", "Group", "Level", "Beside", "Files" };
 

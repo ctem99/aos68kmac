@@ -4,7 +4,7 @@
  * The picture: at x, y red x ^ y, green x + 2y, blue 3x + y; in the 8-bit format colour 3x + 5y, colour i being red i,
  * green 255 - i, blue i with its nibbles swapped (written through $DFF388).
  * With ID on the command line the board number, and a chunky plane for half a second. With SAVE, with AmigaOS off (IPL 0,
- * INTENA clear, VBR 0 as under WHDLoad: run as C:WHDLoad, cart/vbr.c vbr_whd_enter) phase 1, and after the button another picture, palette and mode
+ * INTENA clear, VBR 0 as under WHDLoad: run as C:WHDLoad) phase 1, and after the button another picture, palette and mode
  * (a save state is taken before and loaded after). With RENDER the time of the cartridge's render for phase 1's picture: VIA clocks
  * a render over 50 frames, unchanged and with all its pages written each frame (cart/diag.h D_RND_CLK, D_RENDERS). Built by "make sagatest", position independent, one hunk. */
 #include "../cart/diag.h"

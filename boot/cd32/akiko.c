@@ -893,7 +893,7 @@ static int backs(u32 frame, u32 ssw)
 	return done && !(ssw & 0x1200);
 }
 /* a program at IPL 6-7, where no VIA1 tick comes: Akiko's interrupt in INTREQ and the CIAs' timers as they stand */
-static u8 virt;                         /* the virtual VBR 0 begun here */
+static u8 virt;                         /* the takeover begun here */
 #define V_LEVEL3 (*(volatile u32 *)0x6C)
 static void masked(u32 frame)
 {

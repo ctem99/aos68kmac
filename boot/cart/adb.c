@@ -100,8 +100,13 @@ static void kq_push(u8 c)
 	kq[kq_head] = c;
 	kq_head = n;
 }
-static int ctrl_down, cmd_down;
-static u8 shift_down;
+static u8 ctrl_down, cmd_down, shift_down, f11_down;
+/* Control, Command (right Amiga) and F11 (left Amiga) held: the machine restarts (adb_tick), whatever program has it, as an Amiga's
+ * keyboard pulls the reset line; the warning codes ($78) some keyboards send before it are not given. Not 0: the regular ticks left
+ * (2 s) in which a SCSI command under way or a device's change to its state may end first; a program that has stopped their task ends neither */
+static u16 rst_in;
+extern volatile u8 esp_on, dev_lock;    /* scsi.c; devices/romdev.c */
+extern void goaway(void);               /* cart.S: as a ColdReboot, does not return; the next start clears what is held here (vecs.c cart_state) */
 volatile u8 mouse_x, mouse_y, mouse_left, mouse_right;
 
 /* ---- joystick layer ---- */
@@ -249,11 +254,13 @@ volatile u8 adb_last_status, adb_last_state;
 
 static SMALL void key_event(u8 code)
 {
-	u8 k = code & 0x7f, up = code & 0x80, a;
+	u8 k = code & 0x7f, up = code & 0x80, down = !up, a;
 	if (code == 0xff) return;
-	if (k == 0x36 || k == 0x7d) ctrl_down = !up;
-	if (k == 0x37) cmd_down = !up;
-	if (k == 0x38 || k == 0x7b) shift_down = !up;
+	if (k == 0x36 || k == 0x7d) ctrl_down = down;
+	if (k == 0x37) cmd_down = down;
+	if (k == 0x38 || k == 0x7b) shift_down = down;
+	if (k == 0x67) f11_down = down;
+	if (ctrl_down && cmd_down && f11_down) rst_in = 7834;
 	if (up) {
 		u8 o = owner[k];
 		owner[k] = 0;
@@ -477,6 +484,7 @@ static volatile u8 adb_drop;        /* development builds: 1 or 2, the next inte
 void adb_tick(void)
 {
 	u8 addr;
+	if (rst_in && (!--rst_in || !(esp_on | dev_lock))) goaway();   /* behind fd_tick (vecs.c): a floppy track written is in its image */
 	adb_idle_ticks++;
 	if (astate != A_IDLE) {
 		if (++adb_wait <= ADB_WAIT) return;

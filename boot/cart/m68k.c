@@ -181,11 +181,12 @@ static int rte_68000(u32 frame)
 /* The handler of exception vector n as a program sees it: the Amiga table's (vbr_get), or, with
  * the Amiga table moved (adopted, vbr.c: SetPatch or 68040.library put VBR on a copy) and 68000
  * Compatibility on, a handler a program wrote into address 0 since: a 68000 program sets its
- * vectors there (Last Ninja 3: its handler at $20, then MOVE #$2700,SR in user mode). */
+ * vectors there (Last Ninja 3: its handler at $20, then MOVE #$2700,SR in user mode). Not with a table that the program
+ * set itself: page 0 is its plain memory then. */
 u32 m68k_handler(int n)
 {
 	u32 h = vbr_get(n), z;
-	if (!m68k_on || !vbr_amiga) return h;
+	if (!m68k_on || !vbr_amiga || vbr_amiga != vbr_os) return h;
 	z = *(volatile u32 *)(4 * n);
 	return z != vbr_exec_tab[n] && z != h && !vbr_ours(n, z) ? z : h;
 }
