@@ -327,6 +327,7 @@ the server and ends, its 8,192-byte stack with it.
 |---|---|---|
 | code, data and bss, one hunk (macfs.ld), once | 61,268 | hunks (out/macfs/macfs.elf .text 61,260; cd-hfs.md "Code size") |
 | the HFS+ back end, L:MacFileSystem.hfsplus, once while an HFS+ volume is mounted | 29,760 | hunks (out/macfs/hfsplus.elf .text 29,752; cd-hfs.md "Back ends loaded when used") |
+| in its place with the extra HFSPlusWrite: the back end that also writes, L:MacFileSystem.hfspluswrite | 76,436, and the nodes of the volume's trees that it holds: those changed, and up to 64 others (16 where they come to more than 256 KB) | hunks (out/macfs/hfspluswrite.elf .text 76,428; macfs/hfspw.c cache_trim) |
 | the ISO 9660 back end, L:MacFileSystem.iso, once while an ISO 9660 volume is mounted | 7,456 | hunks (out/macfs/iso.elf .text 7,448) |
 | the server's own stack, once | 65,536 (AllocVec) | macfs/handler.c handler_entry |
 | the server process's stack from its mount entry, once | 8,192 | cdfs/install.py macfs() StackSize |
