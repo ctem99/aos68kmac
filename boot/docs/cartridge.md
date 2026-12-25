@@ -1142,8 +1142,8 @@ the Mac's boot disk, from which it loads after a reboot too.
 
 - The module: savestate/savestate.c (out/savestate.mod, index BMOD_SAVE of the boot disk's module table; cart/bootmenu/bm_stub.c
   sav_load), read from the boot disk at the first start of WHDLoad since the Mac's start, in the task that starts it, before the
-  memory below is taken, and kept until the next one: 7,884 bytes of fast RAM (never chip RAM, which is the program's own while
-  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 6,004, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
+  memory below is taken, and kept until the next one: 8,428 bytes of fast RAM (never chip RAM, which is the program's own while
+  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 6,404, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
   from block <b>". What it calls and reads in the cartridge is in bm_calls.h, version 11; the cartridge calls it through the
   struct sav_ops that its entry returns (savestate/savestate.h).
 - In the cartridge (cart/sav.c): the calls under the names their callers use (sav_hold, sav_drop, sav_base, sav_end, sav_take),
@@ -1215,8 +1215,8 @@ the Mac's boot disk, from which it loads after a reboot too.
 - The next run: a state saved in the first takeover of a WHDLoad run stays when that run ends ("[sav] the state stays
   for the next start: <bytes> bytes at $<slot>"): the slot alone stays allocated, the kept memory around it is freed. At
   the next start of WHDLoad the memory around it is taken again at the same addresses (exec AllocAbs), so WHDLoad's and
-  the program's memory come to lie where they did; the state can be loaded in that run's first takeover when exec's
-  allocated pages are the same runs and the chip set is the same (the key, below) and the new baseline ends below the
+  the program's memory come to lie where they did; the state can be loaded in that run's first takeover when WHDLoad and
+  the Slave lie where they did, exec's allocated pages are the same runs and the chip set is the same (the key, below) and the new baseline ends below the
   slot ("[sav] baseline: ..., with the last run's state"). Otherwise it is gone, as it is after a second takeover or a
   reboot; a save of the new run replaces it. A page the program writes can hold values of the run too (WHDLoad's data:
   pointers to the system's structures, which lie elsewhere in the next run): when the run ends, each slot page gets 128
@@ -1245,6 +1245,16 @@ the Mac's boot disk, from which it loads after a reboot too.
   - A state belongs to one build of the cartridge (patched programs hold addresses of its stubs) and one layout of
     exec's memory: after a change of the cartridge, the RAM, the Startup-Sequence or the program's options the key differs
     and the load is refused.
+  - WHDLoad's and the Slave's places are in the key by themselves (savestate.c sv_place): a few bytes more allocated before
+    WHDLoad starts move both inside the same pages, and the saved registers, vectors and pages then lead into other
+    code. In qemu, Turrican 2, 1,064 bytes taken from the top of the memory first: WHDLoad's MOVEC to VBR $2EF6C8 and
+    $2EF2A0, the Slave $2FEDC8 and $2FE9A0, the same 16 runs of 7,935 pages; without the places in the key the state was
+    loaded and the program ended. The places: the nearest rerouted MOVEC to VBR at or below the code that set VBR 0 (the
+    address that virt_on gives sav_base; else WHDLoad's handler of vector 4), and the header of the Slave that WHDLoad's data
+    behind it points to, with the expansion memory given to it (ws_ExpMem). Console, after the baseline's line: "[sav] its
+    key: WHDLoad at $<a>, the Slave at $<a>", 0 for one not found.
+  - The limit: other memory that WHDLoad allocates (its stack, its file cache) is in the key by its pages alone, not by
+    its place in them.
 - WHDLoad's return leaves page 0 as the system's again, write protected from the next tick on (cart/chip.c
   custom_rmode, low_back), as every program's start does (low_shut): the next one is seen by its first write into page 0. While the page stayed open
   after a run, the second start of WHDLoad in a session was not seen, the Mac's tick went to WHDLoad's vector $78 and
@@ -1257,7 +1267,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 
 - The baseline block: 'AOSB', version 1, size (bytes to the end of its last page), runs, pages, the bitmap's offset,
   the pages' offset, the collector's fast RAM region (first page, pages, its bytes' offset), the zero bitmap's
-  offset, the pages copied, the key (a hash of the runs, the chip set and PAL or NTSC, the sum of the cartridge's code
+  offset, the pages copied, the key (a hash of WHDLoad's and the Slave's places, the runs, the chip set and PAL or NTSC, the sum of the cartridge's code
   and constants and of the module's, and the addresses of the cartridge's exec memory), 3 longs reserved (64 bytes);
   then the runs, a long pair each (first page's address, pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
   in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the
