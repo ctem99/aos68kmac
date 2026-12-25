@@ -860,6 +860,7 @@ static u8 ci_off;
  * carried out */
 static u8 cop_new, ci_in;
 static void cop_keep(u32 v);
+static u16 cop_ln = CW_NOLN;                 /* the line of the move that set COPER last (chips/chips.c cw_irq) */
 static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 {
 	int any = 0;
@@ -878,6 +879,7 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 			continue;
 		}
 		intreq = (w & 0x8000) ? (u16)(intreq | (w & 0x7FFF)) : (u16)(intreq & ~w);
+		if ((w & 0x8010) == 0x8010) cop_ln = m->line;
 		any = 1;
 	}
 	if (any) ir_show();
@@ -1040,6 +1042,7 @@ static inline __attribute__((always_inline)) int disp_take(int b)
 	if (b == 13 && pend_b) deliv_b = 1;
 	if (b == 5) vbl_pend = 0;
 	irq_soft &= (u16)~(1u << b);
+	if (co) co->cw_irq(b);
 	return disp_set(b);
 }
 int vecs_disp(int ipl, int b)
@@ -1541,8 +1544,8 @@ static COLD int patch_intena(u32 lo, u32 hi)
 struct ks_data { u32 tf, data, mod, site_sum, al_sum; u16 site_n, al_n, al_off, pad; u8 tab[]; };
 extern const struct ks_data ks_data;
 
-/* Kickstart's writes to plain custom registers (vecs.h CUS_PLAIN: custom_write only stores the cell) -> the same
- * write through the cells' writable alias $DFE000: the cell is the whole write, so the
+/* Kickstart's writes to plain custom registers (vecs.h CUS_PLAIN: only their cell counts; those of the display stay on the
+ * trap, chip.c cpu_write) -> the same write through the cells' writable alias $DFE000: the cell is the whole write, so the
  * access fault and, on qemu, the trace exception of the trapped write go (on qemu 15.7-18.6 us a write). The sites
  * (ks_data ks_site, from kssites.py at image time): "move/clr ...,$00DFFxxx", whose address word $Fxxx
  * becomes $Exxx, and "move/clr ...,d16(An)" with An the custom base on every path to it (graphics.library's blitter,
@@ -3027,18 +3030,7 @@ static u32 ev_max, cop_c2;            /* none (0) before rnd_alloc */
  * the collector, without M bits (chip.c mbit_self) or with bit 2 of the diagnostic cell D_RND_BAND set, every
  * frame reads the list as before; so does a list that reads page 0, whose writes go through an alias while it is
  * write-protected (chip.c low_open, vbr.c vbr_guard_low), which leaves its own M bit clear. */
-#define CL_K 7                                  /* words of the key */
-#define CL_RN 8                                 /* runs of the list kept (more: the list is not kept) */
 #define EV_HALF (EV_BIG / 2u)
-struct cslot {
-	struct cev *ev;                             /* the moves (ev_buf while this list is the one used) */
-	struct cim *ci;                             /* the ci moves (ci) */
-	u32 key[CL_K];
-	u32 n, cin, c2;                             /* moves, ci moves, cop_c2 */
-	u32 nr, lo[CL_RN], hi[CL_RN];               /* the bytes read: nr runs [lo, hi); CL_RN + 1: too many */
-	u32 sig, esig, ssg;                         /* vecs_render's signatures of the moves (sok bit 0), scr_sig's part (bit 1) */
-	u8 ok, sok, pad[2];                         /* ok: the moves are those of the list in memory */
-};
 static struct cslot *cl_s;                      /* the two lists kept, in exec memory (rnd_alloc); none: no reuse */
 static int cl_cur;                              /* the one in ev_buf and ci */
 extern u32 rnd_band;
@@ -4501,10 +4493,9 @@ static __attribute__((noinline, optimize("Os"))) int xm_new(u32 *nf, u32 v)     
 	x->clut[s] = v; *h = (u16)(s + 1);
 	return 1;
 }
-static __attribute__((noinline, optimize("Os"))) int xm_build(u32 nev, u32 bg)
+static __attribute__((noinline, optimize("Os"))) int xm_build(const struct cev *ev, u32 nev, u32 bg)
 {
 	struct xmt *x = xm;
-	const struct cev *ev = ev_buf;
 	const u32 *p = rtab->refpal;
 	u32 *f = rtab->fpal, n, nf[2] = { 0, 0 }, k = xm_k0;
 	u16 c2 = xm_c2, c3 = xm_c3;
@@ -4904,8 +4895,13 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rnd_bk = beam_var ? (u32)beam_hcc << 16 | beam_lines : 312;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 	if ((int)(nev = (u32)cop_again(copper_run())) < 0) return;
+	/* the CPU's writes at their line among the copper's moves (chips/chips.c "CPU writes at their line"): such a frame has
+	 * no rows moved and is no idle one, and cw_back writes the cells */
+	const u32 ncop = nev;
+	const struct cev *ev = ev_buf;
+	const struct evl *const cpw = co ? co->cw_merge(ev, nev, r) : 0;
+	if (cpw) { ev = cpw->e; nev = cpw->n; }
 	rnd_lap(RP_COPPER);
-	const struct cev *const ev = ev_buf;
 	for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
 	/* signatures: sig = the display setup, esig = the colour moves (with pal_gen: the palette), ssig = sig without the
 	 * values of the plane pointers and BPLCON1 (Scrolling) */
@@ -4937,12 +4933,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			u16 bplcon0 = t[0x100 >> 1], bg = t[0x180 >> 1];
 			/* two or three lists in turn (each a frame, a list's MOVE COP1LC to the other: Turrican 2 in play; Virocop's
 			 * three) said once each */
-			if ((cop != lastcop && cop != lastcop_b && cop != lastcop_c) || (cop == lastcop && cop_c2 != lastc2) || bplcon0 != lastcon || (nev != lastn && (renders & 63) == 0)) {
+			if ((cop != lastcop && cop != lastcop_b && cop != lastcop_c) || (cop == lastcop && cop_c2 != lastc2) || bplcon0 != lastcon || (ncop != lastn && (renders & 63) == 0)) {
 				logf_("[vecs] frame \006 cop \010 cop2 \010 moves \003 bplcon0 \004 diw \004/\004/\004 col0 \004 blits \005\n",
-				      frames_c, cop, cop_c2, nev, bplcon0, t[0x8E >> 1], t[0x90 >> 1], t[0x1E4 >> 1], bg, blits_c);
+				      frames_c, cop, cop_c2, ncop, bplcon0, t[0x8E >> 1], t[0x90 >> 1], t[0x1E4 >> 1], bg, blits_c);
 			}
 			if (cop != lastcop) { if (cop != lastcop_b) lastcop_c = lastcop_b; lastcop_b = lastcop; }
-			lastcop = cop; lastc2 = cop_c2; lastcon = bplcon0; lastn = nev;
+			lastcop = cop; lastc2 = cop_c2; lastcon = bplcon0; lastn = ncop;
 		}
 	}
 	/* Frame scan, only when the copper moves, the registers or the palette changed: the lines that
@@ -5014,7 +5010,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (colev) for (i = 0; i < 256; i++) if (aga_pal[i] != T->fpal[i]) { aga_pal[i] = T->fpal[i]; pal_gen++; }
 		/* a palette that changes down the frame: the frame CLUT when its colours fit (fpal free from here) */
 		xm_ehb = ehb0;
-		s_xm = clut_own && xm && s_multi && !s_ham && !ehbm && xm_build(nev, s_bg24);
+		s_xm = clut_own && xm && s_multi && !s_ham && !ehbm && xm_build(ev, nev, s_bg24);
 		clut_chk = 1;
 	}
 	firstp = s_firstp; lastp = s_lastp;
@@ -5052,7 +5048,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		static int last_mb = -1;
 		if (mb != last_mb) { last_mb = mb; map_key = 0; puts_(mb ? "[vecs] renderer: modified pages (M bits)\n" : "[vecs] renderer: rolling band\n"); }
 	}
-	if (!mb || (rnd_band & 2)) sc = 0;
+	if (!mb || cpw || (rnd_band & 2)) sc = 0;
 	if (!mb || (rnd_band & 0x10)) flip = 0;
 	if (sc) full = 0; else if (full) rnd_full++;
 	if (mb) for (i = 0; i < PG_BITS / 32; i++) { rsg->chk[i] = 0; rsg->mod[i] = 0; }
@@ -5081,6 +5077,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* sprites (sprite.c): the registers as the CPU left them; the DMA and the copper's moves follow
 	 * line by line */
 	spr_frame(r);
+	if (cpw) co->cw_back(ci_off);
 	/* line palette: one for the frame (refpal), or replayed from the frame's start when it changes */
 	lp = T->refpal;
 	if (s_multi) { for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i]; lp = T->fpal; pal_valid = 0; }
@@ -5614,7 +5611,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (!ci_off) {
 		cop_new &= 2;
 		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xFC, 0x00 };
-		for (i = 0; i < sizeof kept; i++) {
+		for (i = cpw ? sizeof kept : 0; i < sizeof kept; i++) {
 			u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
 			CW(k) = k == 0x100 ? (u16)((r[0x100 >> 1] & ~6) | (CR(0x100) & 6)) : r[k >> 1];
 		}
@@ -5666,6 +5663,8 @@ const struct ch_cart ch_cart = {
 	/* colours within a line */
 
 	/* CPU writes at their line */
+	.beam_live = beam_live, .trap_fr = &trap_fr, .ci_frame = &ci_frame, .s_firstp = &s_firstp, .s_lastp = &s_lastp, .on0 = &on0, .cop_ln = &cop_ln,
+	.aga_pal = aga_pal, .pal_gen = &pal_gen, .spr_arm = &spr_arm, .cl_s = &cl_s,
 
 	/* sprites */
 

@@ -72,8 +72,9 @@ Each entry states what holds now and why. How it works in detail: the code named
 - The Kickstart's register write sites are rewritten at load time by the early hook (boot/cart/vecs.c vecs_early), so
   that they take no trap (D2), in three ways:
   - DISABLE and ENABLE (`move.w #imm,$DFF09A`) become a JSR to intena_off or intena_on and a NOP (boot/cart/cart.S).
-  - MOVE and CLR to a plain register, one that custom_write only stores (boot/cart/chip.c cus_plain), write through the
-    register cells' alias $DFE000. One word changes for each site.
+  - MOVE and CLR to a plain register, one whose cell is the whole write (boot/cart/chip.c cus_plain; the display's
+    registers are not among them, for the line a write falls on counts), write through the register cells' alias $DFE000.
+    One word changes for each site.
   - MOVE to a register with side effects becomes a Line-A site: one word, and the A-line exception carries the write
     out (vecs.c ks_aline, cart.S aline_hook).
   A CLR to a register with side effects and a "(An)" source stay on the trap. The sites are found in each ROM image by
