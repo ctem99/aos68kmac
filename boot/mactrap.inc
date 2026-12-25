@@ -109,6 +109,24 @@ mac_getindadb:		/* long mac_getindadb(u32 index, void *ADBDataBlock): _GetIndADB
 	ext.l	%d0
 	movem.l	(%sp)+, %d2/%a2
 	rts
+	.globl	mac_adbop
+mac_adbop:		/* long mac_adbop(u32 cmd, u8 *buf, volatile u8 *done): _ADBOp A07C, 0 or -1 (queue full). The
+			 * transaction runs after the return: buf (length byte, data) gets the reply, then *done is set.
+			 * ADBOpBlock (ApplDeskBus.a): dataBuffPtr, opServiceRtPtr, opDataAreaPtr; the trap copies it
+			 * (ADBMgr.a ADBOpTrap), so it may lie on the stack */
+	movem.l	%d2/%a2, -(%sp)
+	movem.l	12(%sp), %d0/%a0-%a1
+	move.l	%a1, -(%sp)
+	pea	1f(%pc)
+	move.l	%a0, -(%sp)
+	move.l	%sp, %a0
+	.short	0xA07C
+	lea	12(%sp), %sp
+	ext.l	%d0
+	movem.l	(%sp)+, %d2/%a2
+	rts
+1:	st	(%a2)			/* the completion routine: a2 = opDataAreaPtr */
+	rts
 /* long trap_impl(u32 trap): 1 when the trap's address differs from _Unimplemented's ($A89F).
  * _GetOSTrapAddress A346 / _GetToolTrapAddress A746 (Traps.a; bit 11 of the trap word: Toolbox trap) */
 	.globl	trap_impl
