@@ -157,11 +157,12 @@ static u8 l5_said;
  * VIA1 without its shift register or timer 1 flag (cart.S l6_handler), 2 and 3 every one (macirq_report), 4 the SCC
  * without serial.device, 5 the sound chip with no status bit, 7 the level 7 autovector (passed on) */
 u32 irq_unexp[8];
+u32 irq_chain(u32 off);
 void l5_service(void)
 {
 	u8 st = ASC[0x804];
 	asc_irq_st |= st;
-	if (!st) irq_unexp[5]++;
+	if (!st) { if (irq_chain(0x74)) return; irq_unexp[5]++; }
 	l5_c++;
 	if (++l5_tick > L5_STORM && !asc_dead) {
 		asc_dead = 1;
@@ -2462,10 +2463,26 @@ static void sonic_quiet(void)
 	SONIC_REG(0) = 0x0080;               /* CR: RST, the chip halts */
 }
 
+/* A handler of a program's that goes on to the vector it read in its level's slot before it put itself there. What it read is the
+ * cartridge's own handler (page 0's guarded cells: vbr.c), so it comes to the entry of a Mac interrupt. Its Amiga interrupt is still
+ * pending then, and the handler it means is the one the slot had, exec's: cart.S .Lold enters it at the level's IPL. off = the frame's
+ * vector offset; 0: not so. An interrupt of the Mac's that meets this state comes again when exec's handler is done */
+u32 irq_old;
+u16 irq_old_sr;
+__attribute__((noinline, optimize("Os"))) u32 irq_chain(u32 off)
+{
+	u32 lvl = off >> 2 & 7, n = 24 + lvl, m = intena & 0x4000 ? irq_due() : 0, b;
+	irq_old = 0;
+	if (m && vbr_get((int)n) != vbr_exec_tab[n])
+		for (b = 0; b < 14; b++) if (m >> b & 1 && alev[b] == lvl) { irq_old = vbr_exec_tab[n]; irq_old_sr = (u16)(0x2000 | lvl << 8); }
+	return irq_old;
+}
+
 void macirq_report(u32 fv)
 {
 	u32 lvl = ((fv & 0xfff) - 0x60) >> 2;
 	lvl &= 7;
+	if (irq_chain(fv)) return;
 	irq_unexp[lvl]++;
 	if (macirq_count[lvl]++ == 0) { puts_("[vecs] Mac interrupt at level "); hex(lvl, 1); puts_(lvl == 3 ? " (first; Ethernet: masked, acknowledged and reset at the SONIC)\n" : " (first)\n"); }
 	if (lvl == 2) { volatile u8 *v2 = (volatile u8 *)HWINFO[10]; v2[0x1C00] = 0x7f; v2[0x1A00] = 0x7f; }
@@ -2479,7 +2496,7 @@ extern int macser_irq(int ipl) __attribute__((weak));
 int scc_service(int ipl)
 {
 	if (macirq_count[4]++ == 0) puts_("[vecs] Mac interrupt at level 4 (first; SCC)\n");
-	if (macser_irq) return macser_irq(ipl);
+	if (macser_irq) { ipl = macser_irq(ipl); if (ipl < 0) irq_chain(0x70); return ipl; }
 	irq_unexp[4]++;
 	{ volatile u8 *c = (volatile u8 *)(scc + 2); *c = 9; *c = 0; *c = 0; *c = 0x38; }  /* MIE off, reset IUS */
 	return -1;

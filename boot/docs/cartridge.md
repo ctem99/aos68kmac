@@ -590,6 +590,11 @@ table", at address 0 as on a 68000.
   difference (vbr.c vbr_own). A vector copied from another slot is told from it by the handler the slot had: while that
   is the ROM's, another slot's handler leads to that slot (its stub); once it is the program's, the value is a
   difference, since the cartridge's handlers lie tens of bytes apart as a program's own do.
+- A handler that goes on to the vector it read: a program that saves a level's vector from page 0, puts its own handler there
+  and jumps to the saved one from it (Legends' keyboard handler at level 2) has saved the cartridge's handler. An entry there
+  while an enabled Amiga interrupt of that level is pending and the slot is the program's leads to the handler the ROM had in
+  the slot, at the level's IPL (vecs.c irq_chain, cart.S .Lold; levels 1 to 6). Without it the entry counted as an interrupt
+  of the Mac's, the request stayed pending and the level came back at every tick.
 - Page 0 is a program's memory: its first write there, a vector or not, makes the page writable (chip.c low_open), so its
   supervisor stack can lie in it (a boot block's at $400; on a write protected page the exception frame is a second fault
   while the first is taken, and the 68040 halts: UM 7.6.3). The guarded cells hold the cartridge's handlers until the

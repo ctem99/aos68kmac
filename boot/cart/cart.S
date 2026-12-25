@@ -279,12 +279,24 @@ l6_disp:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	bra.w	.Lsav_back
 .Lother:
+	move.l	16(%sp), %a1
+	moveq	#0x1c, %d1
+	and.w	6(%a1), %d1			/* vector offset $64 or $78: 4 x level */
+	move.l	%d0, -(%sp)
 	and.b	#0x7f, %d0
 	move.b	%d0, vIFR(%a0)		/* clear any other VIA1 flag (1 bits clear) */
-	move.l	16(%sp), %a1		/* counted as unexpected at its level, 1 or 6 (vecs.c irq_unexp) */
-	move.w	6(%a1), %d1
-	and.w	#0x1c, %d1			/* vector offset $64 or $78: 4 x level */
-	lea	irq_unexp, %a1
+	move.l	(%sp)+, %d0
+	tst.b	%d0				/* bit 7: a flag that VIA1 interrupts for (IFR and IER) */
+	bmi.s	1f
+	move.l	%d1, -(%sp)			/* none: a program's handler going on to the old vector (vecs.c) */
+	jsr	irq_chain
+	move.l	(%sp)+, %d1
+	tst.l	%d0
+	beq.s	1f
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	move.l	(%sp), %sp
+	bra.w	.Lold
+1:	lea	irq_unexp, %a1		/* counted as unexpected at its level, 1 or 6 (vecs.c irq_unexp) */
 	addq.l	#1, (%a1, %d1.w)
 .Ldone:
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
@@ -1292,7 +1304,7 @@ l5_handler:
 	jsr	l5_service
 	move.l	(%sp), %sp
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
-	rte
+	bra.w	.Lold
 
 /* Mac level 4 (GLUE A/UX mapping: the SCC): vecs.c scc_service (serial.device's receive interrupt) at
  * IPL 7. Its result is an INTREQ bit to dispatch into the Amiga level, as l6_handler does (l6_disp,
@@ -1316,7 +1328,7 @@ scc_irq:
 	bpl.w	l6_disp
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	move.l	(%sp), %sp
-	rte
+	bra.w	.Lold
 
 /* Mac device interrupts at levels 2-4 (GLUE A/UX mapping): count, try to silence, return */
 	.globl	macirq_hook
@@ -1332,7 +1344,14 @@ macirq_hook:
 	addq.l	#4, %sp
 	move.l	(%sp), %sp
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+.Lold:						/* a program's handler going on to the old vector: vecs.c irq_chain */
+	move.l	irq_old, -(%sp)
+	bne.s	1f
+	addq.l	#4, %sp
 	rte
+1:	clr.l	irq_old
+	move.w	irq_old_sr, %sr
+	rts
 
 /* Joystick layer (adb.c joy_hook): exec AddLibrary wrapper and lowlevel.library ReadJoyPort.
  * addlib_hook: AddLibrary(a1 = library), a6 = SysBase; runs exec's original, then joy_newlib(lib),
