@@ -326,9 +326,20 @@ table", at address 0 as on a 68000.
   the end of the list's own last blit (cop_be, by the cycles below, as the list is read), and the moves that act wait for
   whatever blit is under way (ci_apply). A colour behind the WAIT does not wait for a blit of the CPU's. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
   line bits only, and a SKIP over its COPJMP2 that ends it. Test windows, "copper loop".
-- DDFSTOP (cart/vecs.c ddf_stop): bits 7-1 count; one below DDFSTRT or past $D8 is not met, and the fetch ends at the hard stop
-  $D8, unless VARBEAMEN or HARDDIS (BEAMCON0) or super-hires switches it off. Aladdin writes $0100.
-- DDFSTRT (ddf_start) on ECS and AGA sets a flag that a DDFSTOP met on the line clears. One past the line's end ($E4 on) is never met:
+- The words fetched a line (cart/vecs.c ddf_n, for the renderer and for the copper's free cycles alike): one unit more than those begun from
+  DDFSTRT to DDFSTOP, so a stop off the grid counts as the next place on it (hires $3C to $D6: 42 words a plane). Bits 7-1 of the registers
+  count, on OCS bits 7-2.
+- DDFSTOP: one below DDFSTRT or past $D8 is not met, and the fetch ends at the hard stop
+  $D8, unless VARBEAMEN or HARDDIS (BEAMCON0) or super-hires switches it off (ECS and AGA). Aladdin writes $0100.
+- DDFSTRT below $18: ECS and AGA fetch from the hard start $18. OCS fetches from the value written, on every second line only: the end of a
+  line's fetch leaves it shut until the beam is at $18 again (vecs_render, bsc). DDFSTRT = DDFSTOP: from there to the hard stop on OCS, from $18
+  to the stop on ECS and AGA. The photographs of vAmigaTS Agnus/DDF/DDF hwstop1 to hwstop5 show each of these. They also show two
+  fetches a line for a DDFSTRT past DDFSTOP on ECS and AGA ($B0 to $80: $18 to $80 and $B0 to $D8); the port draws one, DDFSTRT to $D8.
+- Seven planes in lores on OCS and ECS (nplanes, PL_DMA): Agnus fetches four, Denise shows six, planes 5 and 6 being the word in BPL5DAT and
+  BPL6DAT over and over (vecs_render, pl_dat; the photograph of vAmigaTS Denise/Registers/BPLCON0 invplanes1 on an A500 with ECS).
+- The cost of these (HWProbe SPEED in qemu, 32 ns an instruction, two runs before, two after): an unchanged frame with the rolling band
+  3.13 -> 3.17 ms, a scrolled hires frame 17.03 -> 17.11; the frames drawn whole within 0.2 %.
+- DDFSTRT on ECS and AGA sets a flag that a DDFSTOP met on the line clears. One past the line's end ($E4 on) is never met:
   the flag stands, and each line's fetch starts at the hard start $18. Super Street Fighter II (DDFSTRT $30, DDFSTOP $F0) scrolls
   0-63 pixels on it; its chip RAM and list shown by WinUAE 6.1.0 at scrolls 1, 23 and 49 have the picture in place. Test ham phase 8.
 - Shadow of the Beast's energy display is not cut by the port: its sprites start in line $2C (the heart) and $2D (the 12 and
@@ -515,9 +526,10 @@ table", at address 0 as on a 68000.
   (xm_dpf), except on a line whose colours change within it. Conversion and the renderer's own part
   in instructions a line: Agony 16,200 before, 8,700 now; Brian the Lion 18,600 and 10,400.
 - Display window under a scroll delay (cart/vecs.c vecs_render, the line's layout; games batch 2, 2026-12-21): a window that
-  fits the Mac screen (lores: doubled) is shown whole. The pixels before the first fetched one, those of BPLCON1's delay
-  among them, and those after the last are colour 0 (cart/vecs.c pf_blank). Sprites show from the place of the first pixel
-  without a delay on, as Denise opens them with the line's first write of BPL1DAT (Minimig rtl/denise.v 117-123 display_ena; WinUAE
+  fits the Mac screen (lores: doubled) is shown whole. The pixels before the place of the first fetched one without a delay are the border:
+  COLOR00, black with BRDRBLNK (the photographs of vAmigaTS Agnus/DDF/AGADDF agaddf1, 5, 7 and 12). Those of BPLCON1's delay
+  and those after the last are colour 0 of the playfield, BPLAM applied (cart/vecs.c pf_blank). Sprites show from the same place
+  on, as Denise opens them with the line's first write of BPL1DAT (Minimig rtl/denise.v 117-123 display_ena; WinUAE
   drawing.cpp sprites_hidden). Before, the window was narrowed by the delay: with DDFSTRT $38 and scroll 15 (Cannon
   Fodder in play, DIW $3081/$10C1, BPLCON1 $00FF) 15 pixels were cut off at the left, and a third of the 48-pixel side panel of
   sprites 2-7 at H $80, $90 and $A0 with them, and a scroll moved the window instead of the pixels. A window wider than the
@@ -997,6 +1009,24 @@ the module is not loaded.
 - Test saga (bench/sagatest). qemu's Quadra 800 has no 16-bit screen, and the settings choose none below 8 bits: the rows for 16, 4
   and 1 bits were compared once, with a module that wrote them into the 8-bit video RAM (2026-12-23), and are in no
   test. Not yet run on a real Mac.
+
+### Game ports
+
+cart/adb.c ports_tick, at the regular tick (vecs.c), gives the lines of the sticks, the mouse and the parallel port; a write by the
+Amiga acts on them at once (chip.c custom_write POTGO, vecs.c cia_write). HRM chapter 8 and appendix F.
+
+- joy_bits[4]: what is held, by the stick's place: port 2, port 1, sticks 3 and 4 of the four-player adapter (devices.md). The game pad's
+  place is HWINFO[17] bits 10-11, the second keys' joy2_port, bits 14-15.
+- Parallel port: CIA-A PRB and CIA-B PRA bits 0-2 show the output register where the data direction is out, the pin where it is in: high, but
+  for a line of the adapter that is held. A value written while the port is input is kept and appears when it is made output. CIA-B PRA bits
+  3-5 are the serial port's (devices/serial.c).
+- POTGO: a pin driven as output reads back in POTINP the level written, an input 1; a button or the pad's shift register pulls it low.
+- Paddles: START sets POT0DAT and POT1DAT to 0; after eight lines POT0DAT counts one a line (by the VIA clock, at every tick), Y and X each
+  up to the mouse's place, 0 to 255, and stays there until the next START.
+- Port 1 has a stick from its first press until a mouse button is pressed: JOY0DAT then has the stick's directions in its bits 9, 8, 1 and 0
+  and the mouse's counters in the others.
+- Cost, HWProbe SPEED in qemu at 32 ns an instruction, two runs each: a tick 24.4 to 24.7 us, 0.5 to 0.8 us (2 to 3 %) of it for
+  the port and paddle lines; a write to the parallel port's PRB or DDRB of CIA-A 14.3 us, 2.3 us of it for the pins.
 
 ### Game pad module
 
