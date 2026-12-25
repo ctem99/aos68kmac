@@ -1030,7 +1030,7 @@ Line-A forms above), so a call of the routine lands in the extension instead of 
 Akiko at $B80000-$B8003F, for every program, under AmigaOS and after a takeover: with the chip set AGA on a Mac that has a
 CD-ROM drive, so that a CD32 program finds it on the default settings, and with the chip set CD32 (the choice beside OCS, ECS and
 AGA in the Hardware Options and in a program record's Chip Set), which is AGA with Akiko whether there is a drive or not. Else, and
-with OCS, ECS and SAGA, the module is not loaded and the page reads as one with nothing behind it.
+with OCS, ECS and Chunky, the module is not loaded and the page reads as one with nothing behind it.
 
 A program that does not touch the page pays nothing for it: acc_fault has no instruction for Akiko. The module stands behind the
 handler, at the vector its unclaimed faults go to (cart.S acc_orig, cd32/akiko.c ak_first); the first fault on the page puts a branch to
@@ -1090,36 +1090,36 @@ every tick it cost a program without Akiko 1,050 ns of a tick's 24,000 and 500 n
   nibbles).
 - Tests akiko and cdda (bench/akitest, bench/cdtest).
 
-### Chip set SAGA
+### Chip set Chunky
 
-The fifth choice (Hardware Options, a program record's Chip Set): AGA's chips and the chunky plane of Apollo's SAGA, a
+The fifth choice (Hardware Options, a program record's Chip Set): AGA's chips and a chunky plane, a
 picture of a byte or more a pixel from any RAM, fast RAM too, in front of the Amiga's. Only what a 68040 can serve: a program that
 uses the 68080's own instructions does not run. With another chip set its registers read and write as on AGA, and
 the module is not loaded.
 
-- Module saga/saga.c (out/saga.mod, index BMOD_SAGA), loaded and kept as Akiko's is (cart/bootmenu/bm_stub.c cs_load);
-  without it the chip set is AGA. The cartridge calls it through struct sg_ops (saga/saga.h): a write from $DFF200 on (chip.c
+- Module chunky/chunky.c (out/chunky.mod, index BMOD_CHUNKY), loaded and kept as Akiko's is (cart/bootmenu/bm_stub.c cs_load);
+  without it the chip set is AGA. The cartridge calls it through struct sg_ops (chunky/chunky.h): a write from $DFF200 on (chip.c
   custom_write, and at the end of a traced instruction), a frame (vecs.c vecs_render), the chip set coming or going
   (chip_live), its state for the save states (sav.c, entry $48).
-- Registers (Apollo's sagadoc and knowledge base, named in saga.c): BPLHMOD $DFF1E6, BPLHPT $DFF1EC and GFXMODE $DFF1F4, plain
+- Registers, compatible with those of Apollo's published documentation (named in chunky.c): BPLHMOD $DFF1E6, BPLHPT $DFF1EC and GFXMODE $DFF1F4, plain
   cells read once a frame and read back at $DFE1xx, the page's alias; the colours through $DFF388; the board number at
-  $DFF3FC, $05 (V4 Standalone): programs take 1, 2 and 6 for a V2, whose GFXMODE has no resolution.
+  $DFF3FC, $05, a compatibility value: programs take 1, 2 and 6 for a V2, whose GFXMODE has no resolution.
 - GFXMODE: the 21 resolutions of its table and the formats 1 to 5 (8 bits with a palette, R5G6B5, 1R5G5B5, R8G8B8,
   A8R8G8B8). Another value shows no chunky plane. Not there: the YUV formats, GFXMODE's planar ones, picture in picture, the 16
   audio channels. A program that finds the board number and plays through those channels is silent.
-- On the screen: in the middle, black around it. The resolutions SAGA doubles are doubled where they fit; a larger one
+- On the screen: in the middle, black around it. The resolutions listed as doubled are doubled where they fit; a larger one
   shows every second (third, ...) pixel and row. Up to an eighth of the rows is left out before that: 256 lines twice on 480.
 - A row goes into the video RAM as it is where the formats agree: 8 bits on an 8-bit screen whose CLUT the cartridge
   loads (it then holds the program's palette), 1R5G5B5 on 16 bits, A8R8G8B8 on 24 and 32. Any other is converted, on 8 bits to
   RGB332, below that to greys.
-- Drawn are the rows in pages written since the last frame, found by the M bits (chip.c mb_take, user MBU_SAGA), all
+- Drawn are the rows in pages written since the last frame, found by the M bits (chip.c mb_take, user MBU_CHUNKY), all
   of them after a change of address, modulo or mode.
-- Cost (test saga, qemu -icount, 8 bits): a 320x256 picture shown twice as large takes 6.9 ms a render when all of it was written,
+- Cost (test chunky, qemu -icount, 8 bits): a 320x256 picture shown twice as large takes 6.9 ms a render when all of it was written,
   0.09 ms unchanged; the Amiga's own 32-colour lores picture takes 28.5 and 0.21 ms (tests/ref/40.068-A1200/speed.txt), after
   the program's conversion to planes.
 - It covers an RTG screen that Picasso96 keeps in system RAM. An RTG screen in the video RAM itself stays in front, since the
   picture would destroy it.
-- Test saga (bench/sagatest). qemu's Quadra 800 has no 16-bit screen, and the settings choose none below 8 bits: the rows for 16, 4
+- Test chunky (bench/chunkytest). qemu's Quadra 800 has no 16-bit screen, and the settings choose none below 8 bits: the rows for 16, 4
   and 1 bits were compared once, with a module that wrote them into the 8-bit video RAM (2026-12-23), and are in no
   test. Not yet run on a real Mac.
 
