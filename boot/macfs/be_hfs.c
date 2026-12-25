@@ -20,7 +20,9 @@
 #define EPOCH_1978 252460800L        /* seconds from 1970-01-01 to 1978-01-01 */
 
 struct hfile { struct hfile *next; u32 id; int refs; hfsfile *f; };
-struct hdata { struct vol *v; u32 pos; hfsvol *vol; struct hfile *files; };
+/* unclean: the volume was not marked unmounted when it was mounted; fault: a write failed since. Either way
+ * the port never sets the mark (commit) */
+struct hdata { struct vol *v; u32 pos; hfsvol *vol; struct hfile *files; u8 unclean, fault; };
 
 /* ---- libhfs medium functions (libhfs/os.h): offsets and lengths in 512-byte blocks ---- */
 
@@ -42,10 +44,21 @@ unsigned long os_seek(void **priv, unsigned long offset)
 	return offset;
 }
 
+/* After a failed write: nothing more is written for the caller until the volume is mounted again, and it stays
+ * marked in use on the medium, so that the Mac checks it. */
+static void write_fault(struct hdata *h)
+{
+	if (!h->fault) sys_log("hfs: write error, volume read only and left marked in use");
+	h->fault = 1;
+	h->v->rw = 0;
+	if (h->vol) { h->vol->mdb.drAtrb &= ~HFS_ATRB_UMOUNTED; h->vol->flags |= HFS_VOL_UPDATE_MDB; }
+}
+
 static unsigned long os_rw(struct hdata *h, int write, void *buf, unsigned long len)
 {
 	struct bdev *d = h->v->dev;
 	if (h->pos > h->v->pcount || len > h->v->pcount - h->pos || d->rw(d, write, h->v->pstart + h->pos, (u32)len, buf)) {
+		if (write) write_fault(h);
 		hfs_error = write ? "error writing to medium" : "error reading from medium";
 		errno = EIO;
 		return (unsigned long)-1;
@@ -214,7 +227,8 @@ static int fork_run(hfsfile *file, unsigned long num, unsigned long *lblock, uns
 
 /* Whole blocks of a long read go from the medium straight into the caller's buffer, an extent at a time
  * (libhfs reads through its cache in runs of 16 blocks and copies each block twice); what the cache holds
- * unwritten is written first. The rest goes through hfs_read(). */
+ * unwritten is written first. The rest goes through hfs_read(), and after a failed write everything, as the
+ * cache may hold blocks the medium has not. */
 #define DIRECT_MIN 16                /* blocks */
 #define DIRECT_MAX 256
 static s32 h_read(struct vol *v, struct node *n, void *fh, u32 pos, void *buf, u32 len, int *err)
@@ -229,7 +243,7 @@ static s32 h_read(struct vol *v, struct node *n, void *fh, u32 pos, void *buf, u
 	if (len > size - pos) len = size - pos;
 	while (done < len) {
 		u32 p = pos + done, left = len - done;
-		if (!(p & 511) && left >= DIRECT_MIN * 512) {
+		if (!(p & 511) && left >= DIRECT_MIN * 512 && !h->fault) {
 			unsigned long lb, cnt;
 			if (fork_run(hf->f, p >> 9, &lb, &cnt) == -1) { *err = err_map(); return done ? (s32)done : -1; }
 			if (cnt > left >> 9) cnt = left >> 9;
@@ -410,20 +424,33 @@ static int set_attr(struct vol *v, struct node *dir, const struct ent *e, int wh
 static int h_setdate(struct vol *v, struct node *dir, const struct ent *e, u32 mtime) { return set_attr(v, dir, e, 0, mtime, 0); }
 static int h_settype(struct vol *v, struct node *dir, const struct ent *e, u32 t, u32 c) { return set_attr(v, dir, e, 1, t, c); }
 
-/* Flush: catalog records of the open files, B*-tree headers, volume bitmap and master directory block,
- * then the block cache. The volume is marked unmounted (drAtrb bit 8), so a medium taken away between two
- * writes is a clean volume; libhfs clears the mark at the next change (v_dirty). */
+/* Everything held back goes to the medium: catalog records of the open files, B*-tree headers, volume bitmap
+ * and master directory block, then the block cache, in block order (libhfs/block.c b_flush: the master directory
+ * block, block 2, first). Only after that the volume is marked unmounted (drAtrb bit 8), with a write of the
+ * master directory block alone, so a medium taken away between two flushes is a clean volume and one taken
+ * away within a flush is not marked clean; libhfs clears the mark on the medium before the next change
+ * (v_dirty). A volume that was not clean when it was mounted, or on which a write failed, is not marked: the
+ * Mac's check has to see it first. */
+static int commit(struct hdata *h)
+{
+	hfsvol *vol = h->vol;
+	hfsfile *f;
+	for (f = vol->files; f; f = f->next) if (f_flush(f) == -1) return -1;
+	if (v_flush(vol) == -1) return -1;
+	if (h->unclean || h->fault || (vol->flags & HFS_VOL_READONLY) || (vol->mdb.drAtrb & HFS_ATRB_UMOUNTED)) return 0;
+	vol->mdb.drAtrb |= HFS_ATRB_UMOUNTED;
+	vol->flags |= HFS_VOL_UPDATE_MDB;
+	return v_flush(vol);
+}
+
 static int h_flush(struct vol *v)
 {
 	struct hdata *h = v->fsdata;
-	hfsfile *f;
-	for (f = h->vol->files; f; f = f->next) if (f_flush(f) == -1) return err_map();
-	if (!(h->vol->flags & HFS_VOL_READONLY) && !(h->vol->mdb.drAtrb & HFS_ATRB_UMOUNTED)) {
-		h->vol->mdb.drAtrb |= HFS_ATRB_UMOUNTED;
-		h->vol->flags |= HFS_VOL_UPDATE_MDB;
-	}
-	if (v_flush(h->vol) == -1) return err_map();
-	return 0;
+	int e;
+	if (commit(h) != -1) return 0;
+	e = err_map();
+	write_fault(h);
+	return e;
 }
 
 static int h_info(struct vol *v, u32 *total, u32 *used, u32 *bsize)
@@ -458,11 +485,13 @@ static int h_mount(struct vol *v, struct ent *root)
 	if (b[0] != 'B' || b[1] != 'D' || (b[0x7C] == 'H' && b[0x7D] == '+')) return E_NOTDOS;
 	if (!(h = calloc(1, sizeof *h))) return E_NOMEM;
 	h->v = v;
+	h->unclean = !(b[10] & 1);           /* drAtrb at offset $0A, bit 8: unmounted */
 	h->vol = hfs_mount((const char *)h, 0, rw ? HFS_MODE_RDWR : HFS_MODE_RDONLY);
 	if (!h->vol && rw) { rw = 0; h->vol = hfs_mount((const char *)h, 0, HFS_MODE_RDONLY); }
 	if (!h->vol) { free(h); return E_NOTDOS; }
 	v->fsdata = h;
 	v->rw = rw && !(h->vol->flags & HFS_VOL_READONLY);
+	if (v->rw && h->unclean) sys_log("hfs: volume was not unmounted, it stays marked in use");
 	mac_name_to_latin((const u8 *)h->vol->mdb.drVN, (int)strlen(h->vol->mdb.drVN), v->name, sizeof v->name);
 	v->cdate = amiga_time(d_ltime(h->vol->mdb.drCrDate));
 	root->id = HFS_CNID_ROOTDIR;
@@ -473,7 +502,15 @@ static void h_unmount(struct vol *v)
 {
 	struct hdata *h = v->fsdata;
 	struct hfile *hf, *nx;
-	if (hfs_umount(h->vol) == -1) sys_log("hfs: volume not closed");
+	int bad = 0;
+	while (h->vol->files) if (hfs_close(h->vol->files) == -1) bad = 1;
+	if (commit(h) == -1) {
+		write_fault(h);
+		v_writemdb(h->vol);          /* a clean mark still in the cache is not written below */
+		bad = 1;
+	}
+	h->vol->flags &= ~HFS_VOL_MOUNTED;   /* libhfs's v_close would set the mark, and write it first */
+	if (hfs_umount(h->vol) == -1 || bad) sys_log("hfs: volume not closed");
 	for (hf = h->files; hf; hf = nx) { nx = hf->next; free(hf); }
 	free(h);
 	v->fsdata = 0;

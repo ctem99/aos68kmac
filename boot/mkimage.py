@@ -9,14 +9,14 @@ Layout (absolute blocks):
            copy of stage 2 alone, read by stage 1 through the boot drive's driver when the SCSI Manager
            read of the payload fails; the save states' slot files "State 1" to "State 4", 5 MB each)
   ...      "AmigaOS Boot" (stage2 + cartridge + Kickstart), read by stage 1 with SCSI READ(10);
-           then the Early Startup Control module (--menu) and the other modules (--drives, --folder, --macfs, --kick, --akiko, --saga);
+           then the Early Startup Control module (--menu) and the other modules (--drives, --folder, --macfs, --kick, --akiko, --saga, --save);
            its last twenty blocks are 9 drives record blocks (drives.h: profiles 8-1, then the saved
            settings'), 8 profile blocks (zero = empty; written by the Early Startup Control's Profiles
            page), the module table, the report table and the boot settings block (bootcfg.h; zero =
            nothing saved), written only by "Save" in the Early Startup Control (cart/bootmenu/)
 
 usage: mkimage.py driver stage1.bin stage2.bin cart.bin ks.rom alloc_bytes out.hda [amiga_partition.hdf]
-                  [--menu bootmenu.mod] [--drives drives.mod] [--folder FolderFileSystem] [--macfs MacFileSystem] [--kick kickfile.mod] [--akiko akiko.mod] [--saga saga.mod]
+                  [--menu bootmenu.mod] [--drives drives.mod] [--folder FolderFileSystem] [--macfs MacFileSystem] [--kick kickfile.mod] [--akiko akiko.mod] [--saga saga.mod] [--save savestate.mod]
                   [--hfs-mb N] [--hwtest hwtest.img] [--ext ext.rom]
        mkimage.py --romdata ks.rom out.bin [--ext ext.rom]
 
@@ -47,10 +47,10 @@ into the payload partition after the part stage 1 loads; the module table block 
 before the settings block) records its blocks for the cartridge's stub. Without it the table block is
 zero and the menu does not open.
 
---drives, --folder, --macfs, --kick, --akiko, --saga: the drives module (drives/drives.c), the folder filesystem (folderfs/), the
-filesystem handler for Mac volumes (macfs/), the Kickstart file module (kickfile/), the CD32's Akiko (cd32/akiko.c) and
-SAGA's chunky plane (saga/saga.c), load files of the same form,
-after the menu module; the module table records each (bm_calls.h BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_SAGA), the
+--drives, --folder, --macfs, --kick, --akiko, --saga, --save: the drives module (drives/drives.c), the folder filesystem (folderfs/), the
+filesystem handler for Mac volumes (macfs/), the Kickstart file module (kickfile/), the CD32's Akiko (cd32/akiko.c),
+SAGA's chunky plane (saga/saga.c) and the save states (savestate/savestate.c), load files of the same form,
+after the menu module; the module table records each (bm_calls.h BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_SAGA, BMOD_SAVE), the
 blocks of the payload in front of them and the number of drives record blocks.
 --hfs-mb N: the Apple_HFS partition with N MB instead of 24 (4 to 1000, the largest size tried; room for folders on the Mac's partition). Below
 24 MB the volume has no slot files for save states, which take 20 MB.
@@ -72,7 +72,7 @@ sys.path.insert(0, HERE)
 import hfswrite as HW
 
 B = 512
-STATES, STATE_BLOCKS = 4, 10240           # save states' slot files "State 1" to "State 4" (cart/sav.c sv_file), 5 MB each
+STATES, STATE_BLOCKS = 4, 10240           # save states' slot files "State 1" to "State 4" (savestate/savestate.c sv_file), 5 MB each
 HFS_BASE = 8192                           # 4 MB: the HFS volume without them (the install CD's own, mkcd.py)
 HFS_START, HFS_BLOCKS = 96, HFS_BASE + STATES * STATE_BLOCKS      # 24 MB HFS partition
 HFS_MB = 4, 1000                          # --hfs-mb: the smallest and the largest size in MB (the largest one tried, not a limit of HFS)
@@ -226,7 +226,7 @@ def hfs_extent(vol, name):
 
 
 def state_file():
-    """an empty slot file of the save states (cart/sav.c struct sv_slot: 'AOSS', version 1, size 0): sav.c writes only
+    """an empty slot file of the save states (savestate/savestate.c struct sv_slot: 'AOSS', version 1, size 0): savestate.c writes only
     into a file that starts so"""
     return struct.pack('>4sII', b'AOSS', 1, 0) + bytes(STATE_BLOCKS * B - 12)
 
@@ -418,7 +418,7 @@ def payload_part(pay, menu, pay_start, align=2048, end_align=None, hw=b'', mods=
     file_len = len(pay)
     pay_blocks = (file_len + B - 1) // B
     files = [menu or b''] + [m or b'' for m in mods]
-    assert len(files) <= 7, 'module table: at most 7 modules'
+    assert len(files) <= 29, 'module table: at most 29 modules'      # four longs each, from long 2 to bm_calls.h BMOD_PAY (119)
     padded = [m + b'\0' * (-len(m) % B) for m in files]
     menu_len = len(files[0])
     menu = b''.join(padded)
@@ -575,7 +575,7 @@ def main(argv):
         menu = rd(argv[i + 1])
         del argv[i:i + 2]
     mods = []
-    for opt in ('--drives', '--folder', '--macfs', '--kick', '--akiko', '--saga'):
+    for opt in ('--drives', '--folder', '--macfs', '--kick', '--akiko', '--saga', '--save'):
         mods.append(None)
         if opt in argv:
             i = argv.index(opt)

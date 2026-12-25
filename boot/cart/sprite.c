@@ -514,7 +514,7 @@ int spr_ecs_shres(int m, u8 *L, int w, int g0, int g1, int x0, u16 con2, u16 *px
  * that can add to it here (spr_later), drawn or not: the sprites that take part (the even ones, the odd ones that CLXCON
  * ENSPx enables) with a pixel set, and with planes enabled in CLXCON where those planes' bits lie. The program's
  * first read of CLXDAT after the render works them out (spr_late, from chip.c's trap of a read of the custom page, and
- * sav.c before it saves the cells) and adds them to the cell; what nobody reads before the next render costs no
+ * savestate.c before it saves the cells) and adds them to the cell; what nobody reads before the next render costs no
  * more (spr_frame drops it). The planes are read then, as they stand. A program that has read CLXDAT once since
  * the takeover (clx_rd) may read it again after it has drawn over them: from then on lines with planes enabled are worked
  * out at the end of each render (vecs_render); lines without need no plane and go on waiting.
