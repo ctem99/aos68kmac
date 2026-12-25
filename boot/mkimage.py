@@ -52,7 +52,7 @@ filesystem handler for Mac volumes (macfs/), the Kickstart file module (kickfile
 SAGA's chunky plane (saga/saga.c) and the save states (savestate/savestate.c), load files of the same form,
 after the menu module; the module table records each (bm_calls.h BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_SAGA, BMOD_SAVE), the
 blocks of the payload in front of them and the number of drives record blocks.
---hfs-mb N: the Apple_HFS partition with N MB instead of 24 (4 to 31; room for folders on the Mac's partition). Below
+--hfs-mb N: the Apple_HFS partition with N MB instead of 24 (4 to 1000, the largest size tried; room for folders on the Mac's partition). Below
 24 MB the volume has no slot files for save states, which take 20 MB.
 
 Partition and HFS volume names: "AmigaOS" (the Apple_HFS partition and its volume) and "AmigaOS Boot" (the
@@ -75,6 +75,7 @@ B = 512
 STATES, STATE_BLOCKS = 4, 10240           # save states' slot files "State 1" to "State 4" (savestate/savestate.c sv_file), 5 MB each
 HFS_BASE = 8192                           # 4 MB: the HFS volume without them (the install CD's own, mkcd.py)
 HFS_START, HFS_BLOCKS = 96, HFS_BASE + STATES * STATE_BLOCKS      # 24 MB HFS partition
+HFS_MB = 4, 1000                          # --hfs-mb: the smallest and the largest size in MB (the largest one tried, not a limit of HFS)
 DRV_START, DRV_BLOCKS = 64, 32            # driver partition
 PROFILE_ROOM = 0x18000      # after the payload: buffers of the Mac profile (s2prof.c), part of stage 1's allocation
 RESERVED = 20               # 9 drives records, 8 profiles, module table, report table, boot settings
@@ -583,8 +584,9 @@ def main(argv):
     hfs_blocks = HFS_BLOCKS
     if '--hfs-mb' in argv:
         i = argv.index('--hfs-mb')
-        hfs_blocks = int(argv[i + 1]) * 2048
-        assert 4 * 2048 <= hfs_blocks <= 65535, '--hfs-mb: 4 to 31 MB (allocation blocks of 512 bytes)'
+        mb = ''.join(argv[i + 1:i + 2])
+        if not (mb.isascii() and mb.isdigit() and HFS_MB[0] <= int(mb) <= HFS_MB[1]): sys.exit('Not accepted: --hfs-mb %s (%d to %d)' % ((mb,) + HFS_MB))
+        hfs_blocks = int(mb) * 2048
         del argv[i:i + 2]
     hw = b''
     ext = b''

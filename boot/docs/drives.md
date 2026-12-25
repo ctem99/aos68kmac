@@ -166,8 +166,9 @@ Workbench shows it as the disk, with the partition as a second disk.
   handler (Copy ... ALL CLONE), which writes them. A mount entry MAC<n> of the started system finds the
   device mounted. The handler is loaded only for such a folder (a segment of 127 KB).
 - Room: the boot disk's HFS partition has 24 MB, 20 of them the save states' slot files (cartridge.md "Save
-  states"); `make out/HD00_512-hfs<N>.hda` (mkimage.py --hfs-mb N, 4 to 31) builds the boot disk with N MB,
-  below 24 MB without the slot files.
+  states"); `make out/HD00_512-hfs<N>.hda` (mkimage.py --hfs-mb N, 4 to 1000) builds the boot disk with N MB,
+  below 24 MB without the slot files, and `aosmac.py build --hfs-mb N` (24 to 1000) an image from the user's files. 1000 MB is the largest size tried,
+  not a limit of HFS.
 - Without the folder filesystem (a boot disk without module 2, or the handler not started): C:SystemFolder
   (amiga/sysfolder.c, `make sysfolder`; amiga/sysfolder_install.py `<hdf>` puts it on a volume image as the
   first line of S/Startup-Sequence). When the partition's root is the boot volume and the record names a
@@ -181,7 +182,8 @@ Workbench shows it as the disk, with the partition as a second disk.
   None), the folder disk's lines ("Folder disks"), `Not found: system folder <path>` in the Shell.
 - Tested: Workbench 3.1, ClassicWB ADVSP and ClassicWB OS 3.9, each started from
   its folder on the AmigaDOS partition (sysfolder); Workbench 3.1 from a folder on the Mac's HFS partition
-  (macfolder).
+  (macfolder); two systems of some 90 MB each from two folders of one HFS
+  partition of 700 MB (2026-12-25, qemu).
 
 Limits:
 
