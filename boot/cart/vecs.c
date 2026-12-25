@@ -626,7 +626,7 @@ static u8 clut_dafb;                /* 8-bit DAFB video: clut_own follows the ch
 #define T1_LATCH 200u                   /* VIA1 timer 1 with no event set: a tick every T1_PER clocks (258 us, 3878 a second) */
 #define T1_PER   (T1_LATCH + 2)         /* the counter goes from the latch to -1 */
 #define EV_MIN   39u                    /* 50 us: no event's tick comes nearer to the clock's present (ev_set) */
-enum { EV_CIA, EV_BEAM, EV_N };         /* the events' sources (ev_next) */
+enum { EV_CIA, EV_BEAM, EV_AUD, EV_N };         /* the events' sources (ev_next) */
 static u8 ev_new = (1 << EV_N) - 1;     /* bit n: source n's next event is to be worked out again */
 static u16 vpos_c;
 static u8 vbl_pend;
@@ -663,7 +663,7 @@ static volatile u32 clk_c;          /* VIA clocks up to t2_last: the ticks' sum 
  * (V8-V10, H), VERTB, the copper's lines (copper_run, cop_lines), CIA-B TOD (HSYNC: the lines). */
 #define CC_PAL(n) ((n) * 115793u >> 3)   /* n PAL colour clocks in VIA clocks x 65536 */
 static u32 beam_lq = CC_PAL(227);   /* VIA clocks x 65536 a line */
-static u32 beam_own = CC_PAL(227);  /* the same with the Amiga's colour clock: beam_lq unless scaled (render_line) */
+u32 beam_own = CC_PAL(227);         /* the same with the Amiga's colour clock: beam_lq unless scaled (render_line, paula.c rates) */
 static u16 beam_hcc = 227;          /* colour clocks a line */
 static u16 beam_lines = 312;        /* lines of a short field */
 static u16 frame_lines = 313;       /* lines of the frame the beam is in (LOF is set from the start: a long one) */
@@ -866,6 +866,7 @@ static u8 ci_off;
  * new (vecs_render, at its end; cop_keep), bit 1: the first frame since the copper's DMA came on; ci_in: a move to DMACON is
  * carried out */
 static u8 cop_new, ci_in;
+static u32 ci_at;                   /* the VIA clock of the move at work (ci_in) */
 static void cop_keep(u32 v);
 static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 {
@@ -880,6 +881,8 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 		w = *(volatile u16 *)m->at;
 		if (r < cop_low()) { ci_next = ci_n; break; }          /* CDANG cleared since the list was read: the copper halts */
 		if (r != 0x09C) {                                      /* as a CPU write */
+			if (r >= 0x096 && r < 0x0E0)                    /* the time of its line, for Paula (aud_clk) */
+				ci_at = clk_c + (u32)(((s32)((m->line + (ci_frame != vbl_n ? frame_lines : 0u) - vpos_c) * (beam_lq >> 8)) - (s32)(t2_acc >> 8)) >> 8);
 			ci_in = 1; custom_write(r, w); ci_in = 0;
 			if (r == 0x080 || r == 0x082) ci_cw = CRL(0x080);   /* the next frame's list */
 			continue;
@@ -1235,6 +1238,7 @@ static __attribute__((noinline, optimize("Os"))) void ev_next(void)
 		}
 		ev_at[EV_BEAM] = ev_line(ln > vpos_c ? ln - vpos_c : 1);
 	}
+	if (ev_new & 1 << EV_AUD) ev_at[EV_AUD] = paula_next(clk_c);     /* a sound channel's */
 	ev_new = 0;
 	for (ev_first = ev_at[0], i = 1; i < EV_N; i++) if ((s32)(ev_at[i] - ev_first) < 0) ev_first = ev_at[i];
 	ev_set(ev_first);
@@ -1261,6 +1265,21 @@ static __attribute__((noinline, optimize("Os"))) void ev_cia(int now)
 	if (in_render || in_tick) return;
 	ev_next();
 	if (now && intreq & intena & 0x2008) ev_set(clk_c);
+}
+/* Paula (paula.c): a channel's next interrupt has another time (now: one was raised, out of a tick); the VIA clock of the write
+ * at work, the CPU's or the copper's; a channel's INTREQ bit set, dispatched at the end of the write that did it */
+__attribute__((optimize("Os"))) void ev_aud(int now)
+{
+	ev_new |= 1 << EV_AUD;
+	if (in_render || in_tick) return;
+	ev_next();
+	if (now && intreq & intena & 0x0780) ev_set(clk_c);
+}
+u32 aud_clk(void) { return ci_in ? ci_at : clk_now(); }
+__attribute__((optimize("Os"))) void aud_irq(u16 bit)
+{
+	intreq |= bit; ir_show();
+	if (!in_tick && !in_render) { irq_soft |= bit; irq_new = -1; }
 }
 extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);
 extern void clk_eclock(void), clk_systime(void);
@@ -1332,11 +1351,12 @@ COLD void joy_test(u16 v)
 int vecs_service(int ipl, u32 pc, u32 fv)
 {
 	int r, nest = in_render;
-	u32 t0 = nest ? clk_now() : 0;
+	u32 t0 = nest | paula_man ? clk_now() : 0;
 	in_tick++;
 	r = vecs_service1(ipl, pc, fv);
 	in_tick--;
 	if (nest) rnd_part[RP_NEST] += clk_since(t0);    /* a tick nested in a render (diag.h RP_NEST) */
+	else if (t0) paula_held += clk_since(t0);        /* time the program that feeds Paula by hand did not have */
 	return r;
 }
 /* A tick in the Amiga's code at pc, below level 3, while frames are held for its beam poll (beam_hold): gone on when it did more to the
@@ -1429,7 +1449,6 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			cia_count(dc, lc);                               /* CIA timers and TODs */
 		}
 		if (hk) {
-		audio_tick(hk);                                      /* Paula (paula.c): manual-mode words on the wall clock */
 		if (dev_tick) dev_tick(hk);                          /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
 		if (fd_tick) pend_b |= fd_tick(hk);                  /* floppy drives (cart/floppy/): disk DMA, index (ICR FLG) */
 		}
@@ -1457,6 +1476,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		/* a frame begun with another list (COP1LC): its moves from the frame's start, not the last list's */
 		if (vbl_n != vb0 && ci_lc != COP_LC() && !in_render) copper_run();
 		ci_apply(vpos_c);
+		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
 		if (render) {
 			if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
 			render_due = beam_n < 16; render_wait = 0; render_gap = 0;

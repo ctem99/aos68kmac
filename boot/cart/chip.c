@@ -662,7 +662,7 @@ static void blit_start(int h, int w)
 }
 
 
-/* Paula's audio channels: paula.c (custom_write hands over DMACON, AUDxPER/VOL/DAT, INTREQ acks).
+/* Paula's audio channels: paula.c (custom_write hands over DMACON, ADKCON, AUDxLC/LEN/PER/VOL/DAT, INTREQ acks).
  * Paula's disk DMA: cart/floppy/drive.c (DSKLEN; weak: optional). */
 extern void fd_dsklen(u16 v) __attribute__((weak));
 /* Paula's serial port: cart/devices/serial.c (SERPER, SERDAT, INTREQ RBF acks, ADKCON UARTBRK; weak) */
@@ -674,12 +674,12 @@ extern void paula_ser_brk(int on) __attribute__((weak));
 /* ---------------- register semantics ---------------- */
 /* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, which custom_write
  * only stores (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
- * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxPER/VOL/DAT,
+ * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxLC/LEN/PER/VOL/DAT,
  * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098) and of
  * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette). The write sites vecs.c
  * patch_plain rewrites to the alias are checked against it, so a register that gets a meaning here, taken out of the
  * table, leaves them too. */
-const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC7C707EFu, 0xFFFFC7C7u,
+const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC0C007EFu, 0xFFFFC0C0u,
                            0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFFBFFFu };
 /* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
  * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
@@ -701,10 +701,12 @@ void custom_write(u32 off, u16 v)
 		{ u16 old = dmacon; dmacon = (u16)((setclr(dmacon, v) & 0x07ff) | (dmacon & 0x2000)); paula_dmacon(old, dmacon); }
 		CW(0x002) = dmacon; CW(0x096) = v; sr_restore(s);
 		break;
+	case 0x0A0: case 0x0B0: case 0x0C0: case 0x0D0:            /* AUDxLCH, AUDxLCL, AUDxLEN: a buffer that began before keeps its own */
+	case 0x0A2: case 0x0B2: case 0x0C2: case 0x0D2:
+	case 0x0A4: case 0x0B4: case 0x0C4: case 0x0D4:
 	case 0x0A6: case 0x0B6: case 0x0C6: case 0x0D6:            /* AUDxPER */
 	case 0x0A8: case 0x0B8: case 0x0C8: case 0x0D8:            /* AUDxVOL */
 	case 0x0AA: case 0x0BA: case 0x0CA: case 0x0DA:            /* AUDxDAT (manual mode with the DMA off) */
-		CW(off) = v;
 		s = sr_raise(); paula_reg(off, v); sr_restore(s);
 		break;
 	case 0x09A:
@@ -715,13 +717,16 @@ void custom_write(u32 off, u16 v)
 		break;
 	case 0x09C:
 		s = sr_raise(); if (v & 0x8000) irq_soft |= (u16)(v & ~CR(0x01E));
+		else if (v & 0x0780) paula_sync(v >> 7);             /* an interrupt due before it is cleared too */
 		intreq = (u16)(setclr(intreq, v) & 0x7fff); irq_soft &= intreq; if (v & 0x0040) blit_new = 0; ir_show(); CW(0x09C) = v;
 		if (!(v & 0x8000) && (v & 0x0780)) paula_ack(v);
 		if (!(v & 0x8000) && (v & 0x0800) && paula_ser_ack) paula_ser_ack();
 		goto irq_set;
 	case 0x09E:
 		s = sr_raise();
+		if (v & 0x00FF) paula_sync(15);
 		{ u16 old = adkcon; adkcon = (u16)(setclr(adkcon, v) & 0x7fff);
+		  if ((old ^ adkcon) & 0x00FF) paula_adk();
 		  if (((old ^ adkcon) & 0x0800) && paula_ser_brk) paula_ser_brk(adkcon & 0x0800); }   /* UARTBRK */
 		CW(0x010) = adkcon; CW(0x09E) = v; sr_restore(s);
 		break;
@@ -1289,7 +1294,10 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			if ((F16(0) & 0x0700) < 0x0300) {
 				if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = F32(2); } else beam_n = 0;
 			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
-			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) vb_poll(frame);   /* INTREQR (vecs.c) */
+			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) {     /* INTREQR (vecs.c, paula.c) */
+				u16 s = sr_raise(); paula_poll(); sr_restore(s);
+				vb_poll(frame);
+			}
 			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines kept for it (sprite.c) */
 				clx_rd = 1;
 				if (spr_cqn) spr_late();

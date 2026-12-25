@@ -120,7 +120,7 @@ static void cycle_end(struct chan *p)
 	}
 }
 
-/* CPU cost of Paula's level: the VIA clocks spent rendering (and filtering) while a channel plays,
+/* CPU cost of Paula's level: the VIA clocks its channels, the mix and the filters take while one plays,
  * against the time those samples last (35.2 VIA clocks per sample: 783360 / 22254.5), logged in per
  * mille of the CPU after each stretch of at least 2 s of playing (docs/bootmenu.md "Paula levels").
  * busy, not clk, marks the stretch: a chunk rendered within one VIA tick (1.277 us) measures 0 clocks
@@ -166,9 +166,7 @@ static void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
 	{
 		/* Paula at its level (paula.c), with the VIA clocks it takes while a channel plays */
 		u16 t0 = vecs_t2(), t1;
-		if (!paula_level)
-			paula_render(0, 0, n);
-		else if (paula_level < 3)
+		if (!paula_filters())
 			paula_render(acc[0], acc[1], n);
 		else {
 			static s16 pacc[2][CHUNK];
@@ -178,7 +176,8 @@ static void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
 			for (i = 0; i < n; i++) { acc[0][i] += pacc[0][i]; acc[1][i] += pacc[1][i]; }
 		}
 		t1 = vecs_t2();
-		paula_cost(paula_busy(), (u16)(t0 - t1), n);
+		paula_cost(paula_busy(), (u16)(t0 - t1) + paula_spent, n);
+		paula_spent = 0;
 	}
 	{
 		struct cdda_hook *h = cdda();
@@ -213,7 +212,7 @@ void macaudio_tick(u32 d)
 {
 	int act;
 	if (!asc_up) return;
-	act = paula_busy_tick || cdda() ||                 /* paula.c audio_tick, earlier in the same tick */
+	act = paula_busy_tick || cdda() ||                 /* paula.c paula_tick */
 	      (ch[0].cur && !ch[0].stopped) || (ch[1].cur && !ch[1].stopped) ||
 	      (ch[2].cur && !ch[2].stopped) || (ch[3].cur && !ch[3].stopped);
 	if (act) tail = 800;                     /* then ~0.2 s of silence, and the chip is switched off again */
