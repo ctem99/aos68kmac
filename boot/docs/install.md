@@ -107,6 +107,7 @@ both on any volume image.
 | DiskImages | Disk Image Files: diskimage.device 52.35; needs MacDisks | Workbench, recommended | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
 | DiskImageGui | Disk Image Window: DiskImageGUI, the window for the drives of DiskImages (devices.md "Disk image files"); needs DiskImages and the system's ReAction or ClassAct classes (its lines Files) | Workbench, optional | 85 | SYS:System/DiskImageGUI, LOCALE:Catalogs, ENVARC:DiskImage; LIBS:screennotify.library, SYS:Classes/Images/titlebar.image and png.image where the system has none | diskimage/install.py install_gui |
 | MacFloppy | Mac Floppy Drive: PC and Mac disks in the Mac's own floppy drive (floppy.md "The Mac's floppy drive"); needs MacDisks | Workbench, recommended | 34 | DEVS:macfloppy.device, C:EjectFloppy, SYS:Tools/EjectFloppy, DEVS:DOSDrivers/PCFD, MACFD | macfloppy/install.py |
+| HFSPlusWrite | Writing on HFS+ Volumes: the Mac's HFS+ volumes take writes; a backup of them comes first (cd-hfs.md "Writing HFS+"); needs MacDisks | Workbench, optional | 80 | L:MacFileSystem.hfspluswrite | cdfs/install.py install_hfsplus_write |
 | CD32 | CD32 Disc Support: cd.device, freeanim.library, cdtest, the place for saved games (cd-hfs.md "CD32 programs") | Software, optional | 35 | DEVS:, LIBS:, C:, SYS:Nonvolatile; ENVARC:Sys/nv_location where the system has none | cd32/install.py |
 | Ethernet | Ethernet: the SANA-II driver of the Mac's own port (network.md) | Connections, recommended | 17 | DEVS:Networks/macether.device | net/install.py install_driver |
 | WiFi | BlueSCSI Wi-Fi: its SANA-II driver | Connections, network | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
@@ -117,10 +118,9 @@ both on any volume image.
 | Modem | Internet by Modem: MacPPP, PPP or SLIP over a serial port with dialling (serial-midi.md "Internet by Modem"); without a TCP/IP stack it makes no connection; the password stands in SYS:Modem/Settings as plain text; Settings that are there stay | Connections, optional | 55 | SYS:Modem, DEVS:Networks/macppp.device | net/install.py install_modem |
 | Serial | Serial Ports: C:MacSerial, serial.device follows the Serial preferences; SER1:, the printer port (serial-midi.md) | Connections, optional | 9 | C:, DEVS:DOSDrivers/SER1; a line in S:User-Startup | amiga/serial_install.py |
 | Kermit | Kermit File Transfer: C-Kermit 5A(188) (serial-midi.md "Kermit") | Connections, optional | 278 | C:kermit | amiga/kermit_install.py |
-| WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
 | AHI | AHI Sound: AHI 4.18 with the driver of the Mac's sound chip (ahi.md); an ahi.device, a preferences program and settings that the system has stay as they are | Software, recommended | 209 | DEVS:AHI/macsound.audio, DEVS:AudioModes/MACSOUND; DEVS:ahi.device, SYS:Prefs/AHI, LIBS:bgui.library and ENVARC:Sys/ahi.prefs where the system has none | ahi/install.py |
 
-All twenty go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a twenty-first, Kickstart Files
+All twenty go on each system of the reference CD. WHDLoad itself is not among them, and it needs no option here (cartridge.md "WHDLoad"). A CD built with `--kickstarts` has a twenty-first, Kickstart Files
 (Software, recommended): the user's Kickstart and .RTB files in DEVS:Kickstarts, under the names WHDLoad looks for (kickstarts.py).
 
 ### The drawers
@@ -159,7 +159,6 @@ Then its actions, carried out after the copy of Files, in their order. Paths are
 | `Line` *text* | the last line of S:User-Startup, when it is not in it yet |
 | `Block` *begin* *end* [*command*] | the file Block in S:User-Startup: in the place of the block between these two marks, or of one between another `;BEGIN ` and `;END ` that has *command* in it, else at the end |
 | `EnvLine` *text* | a command's line in S:Startup-Sequence after the copy of ENVARC: and the Assign of ENV:, and after the EndIF of the IFs these stand in (ClassicWB); when the command is there already, nothing. Without those two lines: nothing, and the note `Not added: the line ...` |
-| `WHDLoad` *option* *option*... | on a system with C:WHDLoad: the first option on in S:WHDLoad.prefs, all of them tool types of every icon whose default tool is WHDLoad |
 | `Drawer` *path* *file* | makes the drawer *path*, with those it lies in, only when the system does not have *file*. CD32's place for saved games: a system whose own nv_location names another drawer gets none |
 
 S:User-Startup and S:Startup-Sequence keep their protection bits. A new extra is an entry in extras.py's table; a new kind of
