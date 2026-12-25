@@ -63,7 +63,7 @@ struct sockaddr_in { u8 len, family; u16 port; u32 addr; u8 zero[8]; };
 
 __attribute__((unused)) static u32 slen(const char *s) { u32 n = 0; while (s[n]) n++; return n; }
 __attribute__((unused)) static void mcpy(void *d, const void *s, u32 n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; }
-static void mset(void *d, int v, u32 n) { u8 *a = d; while (n--) *a++ = (u8)v; }
+__attribute__((unused)) static void mset(void *d, int v, u32 n) { u8 *a = d; while (n--) *a++ = (u8)v; }
 /* printf through VPrintf: up to 6 arguments, %s %ld %lu %lx (RawDoFmt) */
 __attribute__((unused)) static void pf(const char *f, u32 a, u32 b, u32 c, u32 d, u32 e, u32 g)
 {

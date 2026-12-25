@@ -38,6 +38,7 @@
  * [0] 'AOSX', [1] version 1, [2] automatic mask, [3] Paula level (PAULA_*), [4] profile in use
  * (0 none, 1-8), [5] number key 1-8 held at the takeover (0 none), [6] CPU Caches (CPU Options), [7]
  * the RAM layout (memmap.h: bits 0-2 Picasso96 memory, bit 8 24-bit addressing; settings block [53]);
+ * [20], [21], [24..63] the Mac's displays (boards.h);
  * others 0. Automatic bits 0x0400 (chip RAM) and 0x0800 (Picasso96 memory) belong to the RAM layout. */
 #define HWX_OFF      0x900           /* from HWINFO ($F7F000) */
 #define HWX_MAGIC    0x414F5358      /* 'AOSX' */

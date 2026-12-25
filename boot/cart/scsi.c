@@ -1279,7 +1279,7 @@ COLD void scsi_init(void)
  * (net_busy).
  * Callers run at IPL 7 or in the VIA1 tick, so no task starts a command in between. A CHECK CONDITION (unit
  * attention) is cleared with REQUEST SENSE and the command sent again. write bit 1: by blind transfer, polled when that
- * fails (sav.c: megabytes). Returns 0, -1 bus in use, -2 SCSI error. */
+ * fails (savestate.c: megabytes). Returns 0, -1 bus in use, -2 SCSI error. */
 static volatile u8 net_busy;          /* netlog_tick or serlink_tick has a command on the bus */
 #define NET_BUSY net_busy
 static __attribute__((noinline)) int scsi_bus(int force)

@@ -12,6 +12,7 @@ Index of the source. Details: the topic files in docs/.
 | stage1.S | boot blocks: reads the payload, calls stage 2 |
 | gate.c, divmul.c | 68000 code first in stage 2: model check, message on other Macs |
 | stage2.c, stage2.S, stage2.ld, bootcfg.c, s2prof.c, mactrap.inc | stage 2: machine facts, boot settings, Mac profile, memory layout, takeover |
+| s2video.c, s2video.h, boards.h | stage 2: the Mac's further displays opened and set; their records for Picasso96 and Hardware Options |
 | memmap.h, autocfg.h, bootcfg.h, caps.h, report.h, hwctx.h, sccclk.h | shared formats: memory layout, Automatic settings, settings block, capability table, report table, hardware test hand-over, TRxC clock measurement |
 | macdrv/ | Mac disk driver of the driver partition |
 | cart/ | the cartridge at $F00000: virtual chips, MMU tables, devices, diagnostics |

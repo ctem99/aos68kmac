@@ -9,7 +9,8 @@ carries out on the Amiga; the Recorder checks that each such file is named by an
 Python: rows(build, amiga, kicks) are the extras, which mkdisk.py installs on a volume by their install functions;
 drawers(build, amiga, spare, kicks) returns {path below Install: (data, protection bits)}, the command included; put(vol, ...)
 writes them on an open amivol.Volume. spare: volumes.spares, the icons and the printer driver that an extra carries copies of for a system without them;
-an extra whose file is not among them is left out.
+an extra whose file is not among them is left out. A Take whose first source is the path it makes needs none: its spare is the file that the
+install function writes.
 Usage: python3 -I extras.py work/wb.hdf [--build out/release] [--amiga DIR] [--template system.hdf]
 puts SYS:Install with InstallExtras and Extras on a volume image (tests). --amiga: the directory of the programs that
 have no release build (hwp/HWProbe, macmidi, cdtest; default out)"""
@@ -130,9 +131,9 @@ def table(build, amiga, p96_files=None):
         ('DiskImages', 'Disk Image Files', 'ADF, HDF and ISO files as drives',
          lambda v: di.install(v),
          [('Mark', 'Devs/diskimage.device'), ('Needs', 'MacDisks')] + mount('IDF0', 'ICD0')),
-        ('CD32', 'CD32 Disc Support', 'cd.device, for CD32 programs started from their disc',
+        ('CD32', 'CD32 Disc Support', 'cd.device and a place for saved games, for CD32 programs',
          lambda v: cd32.install(v, lambda f: a(f) if f == 'cdtest' else b(f)),
-         [('Mark', 'Devs/cd.device')]),
+         [('Mark', 'Devs/cd.device'), ('Take', cd32.NV_LOCATION, 'Copy', cd32.NV_LOCATION)]),
         ('Ethernet', 'Ethernet', 'Network driver for the Mac\'s own Ethernet port',
          lambda v: net.install_driver(v, b('net'), 'macether.device'),
          [('Mark', 'Devs/Networks/macether.device'), no_stack]),
@@ -200,7 +201,7 @@ class Row:
     def lacks(self, spare):
         """the file that the extra is made from and that is not among the spares, None when it can be made"""
         have = {p.lower() for group, _ in spare for p in group}
-        return next((l[3] for l in self.lines if l[0] == 'Take' and l[3].lower() not in have), None)
+        return next((l[3] for l in self.lines if l[0] == 'Take' and l[3].lower() not in have and l[3] != l[1]), None)
 
     def drawer(self, spare):
         """({path below Extras/<key>: (data, protection bits)} without the file Extra, the empty drawers, KB on an FFS volume)"""
@@ -209,7 +210,7 @@ class Row:
         with contextlib.redirect_stdout(io.StringIO()): self.install(v)
         made, spare = set(), {}
         for l in self.lines:
-            if l[0] == 'Take': made.add(l[1]); spare[l[3].rsplit('/', 1)[-1]] = template.read(l[3])
+            if l[0] == 'Take': made.add(l[1]); spare[l[3].rsplit('/', 1)[-1]] = v.files[l[1]] if l[3] == l[1] else template.read(l[3])
             elif l[0] == 'Version':
                 made |= {l[1], l[1] + '.old'}
                 spare[l[1].rsplit('/', 1)[-1]] = v.files[l[1]]
