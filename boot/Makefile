@@ -365,7 +365,7 @@ cd: all cdparts
 .PHONY: cd
 
 # the compiled parts of the install CD, made from no ROM: "make RELEASE=1 cdparts", which mkcd.py --make-parts runs
-cdparts: parts toolboxfs installer extras macchipset net cd32 hwprobe macmidi
+cdparts: parts toolboxfs installer extras macchipset net cd32 hwprobe macmidi ahi
 .PHONY: cdparts
 
 # Picasso96 board driver for the Mac framebuffer: $(O)/p96/Mac.card (install: p96/install.py <hdf>)
@@ -574,6 +574,22 @@ out/cdtest: bench/cdtest.c bench/mkhunk.py stage2.ld out/cdtest.cmd | out
 	$(OBJCOPY) -O binary out/cdtest.elf out/cdtest.bin
 	$(PY) bench/mkhunk.py out/cdtest.bin $@
 .PHONY: cd32
+
+# AHI driver for the Mac's sound chip (ahi/, docs/ahi.md): macsound.audio and its mode file MACSOUND, out/ahi/;
+# bench/ahitest: a tone through it
+ahi:
+	$(MAKE) -C ahi O=$(abspath $(O))/ahi
+	$(SCAN) $(O)/ahi/macsound.audio
+.PHONY: ahi
+ahitest: out/ahitest
+out/ahitest: CF = -mpcrel -fomit-frame-pointer -fno-auto-inc-dec
+out/ahitest: bench/ahitest.c bench/mkhunk.py stage2.ld out/ahitest.cmd | out
+	$(CCMD) $(DEP) -c bench/ahitest.c -o out/ahitest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/ahitest.elf out/ahitest.o
+	$(CHKBIN) out/ahitest.elf
+	$(OBJCOPY) -O binary out/ahitest.elf out/ahitest.bin
+	$(PY) bench/mkhunk.py out/ahitest.bin $@
+.PHONY: ahitest
 
 # amiga/shutdown.c: the ShutDown command (flush and inhibit every disk filesystem, switch the Mac off
 # through VIA2; same one-hunk build as agatest), in $(O) as the other parts. amiga/install.py <hdf> puts it on a
