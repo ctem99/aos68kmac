@@ -310,7 +310,7 @@ static void dw_end(void)
  * first line comes, before the frame's own writes. So cw_write notes each write with its line (cw_r), and cw_judge keeps for
  * each register the last frame's writes (cw_s) and how often they came at about the same lines (cw_sure). cw_merge puts those of
  * the registers that came so twice or more among the copper's moves, with the frame's own values as far as they are made,
- * where that makes a difference: a value other than the one at the frame's top, or a register that the copper writes too.
+ * where that makes a difference: a value other than the one the register has there already.
  * All others (a fade, a new bitplane once a frame, a program that does not follow the beam) hold for the whole frame, as
  * every write in the blank does.
  * The line of a write is the beam's (beam_live), with these corrections: a handler that is entered late, after a tick or a drawn
@@ -463,8 +463,8 @@ static void cw_judge(const struct cwr *r, u32 f, u32 w)
 	struct cwl *l = &cw_u[cw_s == cw_u];
 	const struct cwe *a, *b;
 	u32 i, j, k, n = r ? r->l.n : 0;
-	for (k = 0; k < 512; k++) cw_st[k] = 0, cw_top[k] = 0;
-	for (i = 0; i < cw_s->n; i++) cw_top[cw_s->e[i].key] = cw_s->e[i].k + 1u;      /* their number (cw_top is free here) */
+	for (i = 0; i < n; i++) { k = r->l.e[i].key; cw_st[k] = 0; cw_top[k] = 0; }
+	for (i = 0; i < cw_s->n; i++) { k = cw_s->e[i].key; cw_st[k] = 0; cw_top[k] = cw_s->e[i].k + 1u; }     /* their number (cw_top is free here) */
 	for (i = 0, j = ~0u; i < n; i++) {
 		a = &r->l.e[i]; k = a->key;
 		if (!a->k) cw_st[k] = cw_bad[k] && CW_AGE(r->fr, cw_bad[k]) < 2048 ? CW_SKIP :
@@ -497,36 +497,16 @@ static void cw_put(u32 *n, u32 ln, u32 reg, u32 v)
 	struct cev *e = &cw_l.e[(*n)++];
 	e->line = (u16)ln; e->reg = (u16)reg; e->val = (u16)v;
 }
-static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
+/* what the copper leaves in the registers, and the line of its last move to each */
+static __attribute__((noinline)) void cw_copper(const struct cev *ev, u32 nev, const u16 *r)
 {
-	struct cwr *c = cw_f, *p = &cw_r[c == cw_r];
-	const struct cwe *a, *b;
-	const u32 f = *cc->ci_frame, w = cw_b1 - cw_b0 > CW_LONG ? 1 : 4;
-	u32 i, j, k, m, n, t, v, arm, c2, c3, w3, lo, any = 0;
-	cw_b0 = cw_b1 = CW_LINES;
-	cw_go = cw_bl && (u16)(cw_t2 - bmc->t2()) < CW_GAP;
-	if (c->fr != f) { p = c; c = 0; }               /* no write in the picture yet */
-	if (p->fr == cw_jf) p = 0;
-	if (f != cw_lf && (p || cw_s->n)) { cw_judge(p, f, w); if (p) cw_jf = p->fr; }
-	cw_lf = f;
-	if (!cw_s->n || nev > CW_EV || *cc->beam_var) return 0;
-	for (k = 0; k < 512; k++) cw_st[k] = 0;
-	for (i = 0; i < cw_s->n; i++) { k = cw_s->e[i].key; if (cw_sure[k] > 1) { cw_st[k] = CW_LIKE; any = 1; } }
-	if (!any) return 0;
-	/* the top: before the frame's own writes, */
-	arm = *cc->spr_arm;
-	for (k = 0; k < 512; k++) if (cw_st[k]) cw_top[k] = cw_now(k);
-	if (c) for (i = c->l.n; i--; ) {
-		a = &c->l.e[i]; k = a->key;
-		cw_top[k] = a->old;
-		if (k - CW_SPR < 32) { j = (k - CW_SPR) >> 2; arm = (arm & ~(1u << j)) | (a->old >> 16 & 1) << j; }
-	}
-	/* or what the copper left, */
-	for (k = 0; k < 512; k++) cw_cl[k] = CW_NONE;
-	for (k = 0; k < 256; k++) { cw_ps[k] = cc->aga_pal[k]; cw_pe[k] = cw_st[CW_C + k] ? cw_top[CW_C + k] : cw_ps[k]; }
-	c2 = r[0x104 >> 1]; c3 = r[0x106 >> 1];
-	for (i = 0; i < nev; i++) {
-		k = EV_REG(ev[i]); j = ev[i].val;
+	const struct cwe *a;
+	u32 i, j, k, c2 = r[0x104 >> 1], c3 = r[0x106 >> 1];
+	for (i = 0; i < 512; i++) cw_cl[i] = CW_NONE;
+	for (k = 0; k < 256; k++) cw_pe[k] = cw_ps[k] = cc->aga_pal[k];
+	for (a = cw_s->e, i = cw_s->n; i--; a++) if (!a->k && a->key >= CW_C && cw_st[a->key]) cw_pe[a->key - CW_C] = cw_top[a->key];
+	for (; nev--; ev++) {
+		k = EV_REG(*ev); j = ev->val;
 		if (k - 0x180 < 0x40) {
 			k = (k - 0x180) >> 1;
 			cc->aga_setcol(cw_pe, k, (u16)j, (u16)c3, (u16)c2);
@@ -537,39 +517,83 @@ static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
 			k >>= 1;
 			cw_cv[k] = (u16)j;
 		}
-		cw_cl[k] = ev[i].line;
+		cw_cl[k] = ev->line;
 	}
+}
+/* most frames of most programs have nothing to put among the copper's moves: that is found by the writes kept alone, and
+ * cw_copper called only when the copper moves one of their registers (cw_ht) or a list is made */
+static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
+{
+	static u32 cw_ht[64];                           /* a byte for each cell: a register kept, a colour of any bank */
+	u8 *const ht = (u8 *)cw_ht;
+	struct cwr *c = cw_f, *p = &cw_r[c == cw_r];
+	const struct cwe *a, *b;
+	const u32 f = *cc->ci_frame, w = cw_b1 - cw_b0 > CW_LONG ? 1 : 4;
+	u32 i, j, k, m, n, t, v, arm, c2, c3, w3, lo, any = 0, cop;
+	cw_b0 = cw_b1 = CW_LINES;
+	cw_go = cw_bl && (u16)(cw_t2 - bmc->t2()) < CW_GAP;
+	if (c->fr != f) { p = c; c = 0; }               /* no write in the picture yet */
+	if (p->fr == cw_jf) p = 0;
+	if (f != cw_lf && (p || cw_s->n)) { cw_judge(p, f, w); if (p) cw_jf = p->fr; }
+	cw_lf = f;
+	if (!cw_s->n || nev > CW_EV || *cc->beam_var) return 0;
+	for (i = 0; i < 64; i++) cw_ht[i] = 0;
+	for (i = 0; i < 32; i++) cw_st[CW_SPR + i] = 0;                 /* the others are asked by the keys kept */
+	for (a = cw_s->e, i = cw_s->n; i--; a++) {
+		k = a->key;
+		if (!(cw_st[k] = cw_sure[k] > 1 ? CW_LIKE : 0)) continue;
+		any = 1; cw_top[k] = cw_now(k);
+		ht[k < CW_C ? k : 0xC0 + (k & 31)] = 1;
+	}
+	if (!any) return 0;
+	/* the top: before the frame's own writes, */
+	arm = *cc->spr_arm;
+	if (c) for (i = c->l.n, a = c->l.e + i; i--; ) {
+		k = (--a)->key;
+		cw_top[k] = a->old;
+		if (k - CW_SPR < 32) { j = (k - CW_SPR) >> 2; arm = (arm & ~(1u << j)) | (a->old >> 16 & 1) << j; }
+	}
+	/* or what the copper left, */
+	for (i = 0; i < nev && !ht[EV_REG(ev[i]) >> 1]; i++) ;
+	cop = i < nev;
+	if (cop) cw_copper(ev, nev, r);
 	/* or the last one known, when the last write before the frame has no line */
-	for (k = 0; k < 512; k++) {
-		if (!cw_st[k]) continue;
+	for (a = cw_s->e, i = cw_s->n; i--; a++) {
+		k = a->key;
+		if (a->k || !cw_st[k]) continue;
 		t = c && c->cnt[k] ? cw_tb[k] : cw_t[k];
-		if (cw_cl[k] != CW_NONE) {
-			cw_st[k] = CW_TAKE;
-			if (CW_AGE(f, t) > 2048u + 2047 - cw_cl[k]) { cw_top[k] = k < CW_C ? cw_cv[k] : cw_pe[k - CW_C]; t = 0; }
-		}
+		if (cop && cw_cl[k] != CW_NONE && CW_AGE(f, t) > 2048u + 2047 - cw_cl[k]) { cw_top[k] = k < CW_C ? cw_cv[k] : cw_pe[k - CW_C]; t = 0; }
 		j = k - CW_SPR < 32 ? 1u << ((k - CW_SPR) >> 2) : 0;
 		if (t && t == cw_bad[k]) { cw_top[k] = cw_rt[k]; arm = (arm & ~j) | (cw_rarm & j); }
 		else { cw_rt[k] = cw_top[k]; cw_rarm = (u8)((cw_rarm & ~j) | (arm & j)); }
 	}
-	/* the registers where it makes a difference; a sprite's four go together */
-	for (i = 0; i < cw_s->n; i++) {
-		a = &cw_s->e[i]; k = a->key;
-		if (!cw_st[k]) continue;
-		if (k - CW_SPR < 32 ? (u16)(a->nw ^ cw_top[k]) || (a->nw >> 16 ^ arm >> ((k - CW_SPR) >> 2)) & 1 : a->nw != cw_top[k]) cw_st[k] = CW_TAKE;
+	/* the registers where it makes a difference: another value than the top's or, behind the copper's last move to it, than
+	 * that one's; a sprite's four go together */
+	any = 0;
+	for (a = cw_s->e, i = cw_s->n; i--; a++) {
+		k = a->key;
+		if (cw_st[k] == CW_LIKE) {
+			t = cop && cw_cl[k] != CW_NONE;
+			if (k - CW_SPR < 32) t |= (u16)(a->nw ^ cw_top[k]) || (a->nw >> 16 ^ arm >> ((k - CW_SPR) >> 2)) & 1;
+			else t = (t && a->line < cw_cl[k]) || a->nw != (!t ? cw_top[k] : k < CW_C ? cw_cv[k] : cw_pe[k - CW_C]);
+			if (t) cw_st[k] = CW_TAKE;
+		}
+		any |= cw_st[k] == CW_TAKE;
 	}
+	if (!any) return 0;
+	if (!cop) cw_copper(ev, nev, r);                /* for cw_back */
 	for (k = CW_SPR; k < CW_SPR + 32; k += 4) {
 		for (i = j = 0; i < 4; i++) j |= cw_st[k + i] == CW_TAKE;
 		if (j) for (i = 0; i < 4; i++) if (cw_st[k + i]) cw_st[k + i] = CW_TAKE;
 	}
 	cw_arm = *cc->spr_arm;
-	for (any = k = 0; k < 512; k++) {
+	for (a = cw_s->e, i = cw_s->n; i--; a++) {
+		k = a->key;
 		if (cw_st[k] != CW_TAKE) continue;
-		any = 1;
 		if (k >= CW_C) { cc->aga_pal[k - CW_C] = cw_top[k]; continue; }
 		r[k] = (u16)cw_top[k];
 		if (k - CW_SPR < 32) { j = 1u << ((k - CW_SPR) >> 2); *cc->spr_arm = (u8)((*cc->spr_arm & ~j) | (arm & j)); }
 	}
-	if (!any) return 0;
 	++*cc->pal_gen;
 	if ((cw_slot = *cc->cl_s) != 0) { if (cw_slot->ev != ev) cw_slot++; cw_slot->sok = 0; }
 	/* among the copper's moves, behind those that count for the whole of the same line; the values this frame's, if made */
