@@ -1248,7 +1248,7 @@ static u32 cia_tr_a, cia_tr_n;
  * write in qemu's speed set when done for every write). The stacked PC is the writing instruction's when qemu
  * restarts it; after completed write-backs (real 68040) it is the PC of the instruction executing when the
  * fault was detected, a later one (M68040 UM 8.2.1, 8.4.6). */
-struct dx_traps trap_tab;
+struct dx_traps trap_tab HIBSS;
 static u32 trap_smp;
 /* the site at pc in the table st of mask + 1 slots (lost: its count of samples no site holds); reg: the site's first
  * register (custom: its offset; CIA: diag.h struct dx_ciatraps' index) */
@@ -1279,7 +1279,7 @@ static inline void trap_note(u32 frame, u32 fa, u16 ssw, int wb)
  * HWProbe SPEED's Workbench part), while the table's cell "on" is set: per register (cia 1 CIA-A, 2 CIA-B; the faulted
  * address's register), one write in DX_SITE_SMP looked up as a site. Recorded on every write it cost the speed set's
  * "CIA-A DDRB write" 8 % (12955 to 14006 ns in qemu), so the cell keeps it to the measurement */
-struct dx_ciatraps cia_tab;
+struct dx_ciatraps cia_tab HIBSS;
 static u32 cia_smp;
 static inline void cia_note(u32 frame, int cia, u32 fa, u16 ssw, int wb)
 {

@@ -249,17 +249,16 @@ static __attribute__((noinline, optimize("Os"))) void putc_(char c)
 }
 __attribute__((noinline)) void puts_(const char *s) { while (*s) { if (*s == '\n') putc_('\r'); putc_(*s++); } }
 __attribute__((noinline)) void hex(u32 v, int n) { static const char h[] = "0123456789abcdef"; while (n--) putc_(h[(v >> (4 * n)) & 15]); }
-/* f, its characters 1-8 each replaced by the next argument in that many hexadecimal digits */
-static __attribute__((noinline, optimize("Os"))) void logf_(const char *f, ...)
+/* f, its characters 1-8 each replaced by the next argument in that many hexadecimal digits, 14 by one that is a text */
+__attribute__((noinline, optimize("Os"))) void logf_(const char *f, ...)
 {
 	__builtin_va_list a;
 	char b[2] = { 0, 0 };
 	__builtin_va_start(a, f);
-	while ((b[0] = *f++)) if (b[0] <= 8) hex(__builtin_va_arg(a, u32), b[0]); else puts_(b);
+	while ((b[0] = *f++)) if (b[0] <= 8) hex(__builtin_va_arg(a, u32), b[0]); else puts_(b[0] == 14 ? __builtin_va_arg(a, const char *) : b);
 	__builtin_va_end(a);
 }
 #else
-static inline void logf_(const char *f, ...) { (void)f; }
 #endif
 static u32 be32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
 
@@ -576,7 +575,7 @@ static int clut_direct;
 static u8 rnd_force, *rnd_copy;                  /* exec memory (sig_alloc): the frame buffer's rows */
 u32 rnd_chk, rnd_chkbad, rnd_chkrow, rnd_chkoff;
 static u32 rnd_chkw[4];                          /* the checks by the render's way */
-static u32 clut_cur[256];
+static u32 *clut_cur;
 /* the four pixels of 8 bits show other colours (the copy's CLUT behind its rows) */
 static RC_COLD int rnd_colcmp(u32 c, u32 q)
 {
@@ -2160,7 +2159,8 @@ COLD void boot_rebuild(void)
  * so floppy images kept across the ColdReboot are not kept (they come back from their SCSI disks). */
 /* the RAM layout's word of HWX (memmap.h MM_HWX7; 0 without HWX: the -kernel bench) */
 static u32 hwx7(void) { return *MM_HWX_MAGIC == 0x414F5358 ? *MM_HWX7 : 0; }
-static struct mm_rec relaid HIBSS;
+#define relaid (*(struct mm_rec *)crash_sec)       /* crash.c's sector buffers: a crash here is one before exec runs */
+_Static_assert(sizeof(struct mm_rec) <= 1024, "crash_sec");
 static COLD void relayout(u32 chip, u32 p96)
 {
 	struct mm_rec *r = MREC;
@@ -2538,6 +2538,17 @@ int scc_service(int ipl)
 	return -1;
 }
 
+/* the heartbeat's counters that are shown when they are not 0: those from i up to e */
+static COLD __attribute__((noinline)) void hb_some(int i, int e)
+{
+	static const struct { const char *f; const volatile u32 *v; } c[11] = {
+		{ " snd \006", &l5_c }, { " exc \004", &exc_count },
+		{ " aund \004", &paula_under_c }, { " movem \004", &cmfaults_c }, { " traced \006", &trfaults_c }, { " low \006", &lowfaults_c },
+		{ " rd \006", &rdfaults_c }, { " ciard \006", &ciardfaults_c }, { " mmuprobe \002", &super_probe_c }, { " mmuref \002", &ires_refused_c },
+		{ " isover \002", &ist_over_c },
+	};
+	for (; i < e; i++) if (*c[i].v) logf_(c[i].f, *c[i].v);
+}
 static COLD __attribute__((noinline)) void heartbeat(u32 pc, u32 ipl)
 {
 	volatile u8 *v = (volatile u8 *)0x50F00000;
@@ -2551,21 +2562,13 @@ static COLD __attribute__((noinline)) void heartbeat(u32 pc, u32 ipl)
 	if (eb && ram_addr(eb)) {
 		puts_(" idn "); hex(*(volatile u8 *)(eb + 0x126), 2); puts_(" task "); put_name(*(volatile u32 *)(eb + 0x114));
 	}
-	for (i = 2; i < 6; i++) if (macirq_count[i]) { puts_(" irq"); hex(i, 1); puts_("="); hex(macirq_count[i], 6); }
-	if (l5_c) { puts_(" snd "); hex(l5_c, 6); }
-	if (exc_count) { puts_(" exc "); hex(exc_count, 4); }
+	for (i = 2; i < 6; i++) if (macirq_count[i]) logf_(" irq\001=\006", i, macirq_count[i]);
+	hb_some(0, 2);
 	logf_(" wr \006 ciaw \006 blit \005 big \005 aud \005 dma \004",
 	      wfaults_c, ciafaults_c, blits_c, bigblits_c, aud_irqs_c, dmacon);
-	if (paula_under_c) { puts_(" aund "); hex(paula_under_c, 4); }
-	if (cmfaults_c) { puts_(" movem "); hex(cmfaults_c, 4); }
-	if (trfaults_c) { puts_(" traced "); hex(trfaults_c, 6); }
-	if (lowfaults_c) { puts_(" low "); hex(lowfaults_c, 6); }
-	if (rdfaults_c) { puts_(" rd "); hex(rdfaults_c, 6); }
-	if (ciardfaults_c) { puts_(" ciard "); hex(ciardfaults_c, 6); }
-	if (super_probe_c) { puts_(" mmuprobe "); hex(super_probe_c, 2); }
-	if (ires_refused_c) { puts_(" mmuref "); hex(ires_refused_c, 2); }
-	puts_(" is "); hex(ist_deep, 4);     /* vbr.c: the interrupt stack's deepest use, bytes */
-	if (ist_over_c) { puts_(" isover "); hex(ist_over_c, 2); }
+	hb_some(2, 10);
+	logf_(" is \004", ist_deep);         /* vbr.c: the interrupt stack's deepest use, bytes */
+	hb_some(10, 11);
 	{ u32 cacr; __asm__ volatile("movec %%cacr, %0" : "=d"(cacr)); puts_(" cacr "); hex(cacr, 8); }   /* tick: supervisor */
 	logf_(" adb \006/\004 st \002\001 keys \004 mouse \004 btn \003 kd \003 ma \002 mb \002 pra \002 ddra \002 pot \004 via ier \002 ifr \002 acr \002 b \002 ie \004 ir \004 rnd \010/\006/\004/\004",
 	      adb_sr_c, adb_replies_c, adb_last_status, adb_last_state, adb_keys_c, adb_mouse_c, adb_btn_c, keys_delivered, mask_a, mask_b, CIAA(0), CIAA(2), CR(0x016), v[0x1C00], v[0x1A00], v[0x1600], v[0], intena, intreq, rnd_clk, rnd_rows, rnd_full, rnd_max);
@@ -3073,7 +3076,7 @@ static u32 pix(u16 c)                                      /* 12-bit Amiga colou
  *     red/green, 4 blue), like the OCS build. */
 #define DAFB_RESET (*(volatile u32 *)0xF9800200)
 #define DAFB_LUT   (*(volatile u8 *)0xF9800213)
-static u32 clut_cur[256];
+static u32 *clut_cur;                   /* the CLUT's colours, in rtab; none (0) before rnd_alloc: each load is then a whole one */
 static int clut_valid, clut_direct;
 static u8 clut_332;                     /* clut_cur holds RGB332 (clut_load(0)) */
 static __attribute__((noinline)) u32 rgb332(u32 i) { return ((i >> 5) * 255 / 7) << 16 | (((i >> 2) & 7) * 255 / 7) << 8 | ((i & 3) * 85); }
@@ -3088,9 +3091,9 @@ static void clut_load(const u32 *rgb)
 	for (i = 0; i < n; i++) {
 		u32 c = rgb ? rgb[i] : rgb332(i);
 		DAFB_LUT = (u8)(c >> 16); DAFB_LUT = (u8)(c >> 8); DAFB_LUT = (u8)c;
-		clut_cur[i] = c;
+		if (clut_cur) clut_cur[i] = c;
 	}
-	clut_valid = 1;
+	clut_valid = clut_cur != 0;
 }
 /* the SAGA module's colours (saga/saga.c), whatever the CLUT holds: rgb the pixels' own, 0 RGB332 */
 COLD void clut_set(const u32 *rgb) { clut_valid = 0; clut_direct = rgb != 0; clut_load(rgb); }
@@ -3288,7 +3291,7 @@ static COLD void rnd_alloc(void)
 	}
 	puts_("[vecs] renderer's tables: "); dec_(n + (m ? sizeof(struct xmt) : EV_OWN)); puts_(" bytes at $"); hex(t, 8);
 	puts_(m ? ", moves in fast RAM\n" : ", the moves with them\n");
-	rtab = (struct rtab *)t; spr_sv = rtab->sv; spr_ent = rtab->ent; paula_mem(rtab->mq);
+	rtab = (struct rtab *)t; clut_cur = rtab->clut; spr_sv = rtab->sv; spr_ent = rtab->ent; paula_mem(rtab->mq);
 	spr_cq = (u8 *)(rtab->ent + SPR_ENT - SPR_CQ0); spr_cqm = SPR_CQ0 * 4;
 	if (m) {
 		ev_buf = (struct cev *)m; ev_max = EV_BIG; m += EV_BIG * sizeof(struct cev); xm = (struct xmt *)(t + n);
@@ -3787,7 +3790,7 @@ _Static_assert(RGBL_N == MAXW + 16 && (EV_BIG * 6) % 4 == 0 && EV_OWN % 4 == 0 &
  * have room for it). */
 #define C2P_MRG(a, b, s, m) do { u32 t_ = (((a) >> (s)) ^ (b)) & (m); (b) ^= t_; (a) ^= t_ << (s); } while (0)
 #define C2P_SPL(a, b, s, m) do { (b) = ((a) >> (s)) & (m); (a) &= ~((m) << (s)); } while (0)
-static u32 c2p_zero[64] HIBSS;                   /* the planes not taken: never written */
+#define c2p_zero ((const volatile u32 *)MM_ZERO_PAGE)     /* the planes not taken: 64 longs of 0 */
 static __attribute__((noinline)) void c2p_line(u32 *out, const u32 *base, int planes, int n8, u32 x32)
 {
 	const volatile u32 *q[8];
@@ -4002,7 +4005,7 @@ COLD void c2p_seek(u32 pc)
  * colour register, for the line's BPLCON2 to BPLCON4. */
 static const u8 *dpf_map(u16 c2, u16 c3, u16 c4)
 {
-	static u8 t[256];
+	u8 *const t = rtab->dpf;
 	static u32 key = 0xFFFFFFFF;
 	static const u8 ofs[8] = { 0, 2, 4, 8, 16, 32, 64, 128 };
 	u32 k = (u32)(c2 & 0x7F) | (c4 & 0xFF00u) | ((u32)(c3 & 0x1C00) << 8) | ((u32)chip_set << 24), i;
@@ -4900,7 +4903,7 @@ static __attribute__((noinline, optimize("Os"))) void ovl_put(u32 ra, u32 bg, u3
 static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 {
 	u32 i, x, fg;
-	if (clut_direct) {                                   /* pixels are CLUT indexes: the entry farthest from entry 0 */
+	if (clut_direct && clut_cur) {                       /* pixels are CLUT indexes: the entry farthest from entry 0 */
 		u32 b = lum(clut_cur[0]), best = 0;
 		for (i = fg = 0; i < 256; i++) { x = lum(clut_cur[i]); x = x > b ? x - b : b - x; if (x > best) { best = x; fg = i; } }
 	} else fg = pix24(lum(bg24) > 383 ? 0 : 0xFFFFFF);
@@ -5084,11 +5087,11 @@ next:			;
  * calls, built for speed */
 __attribute__((optimize("Os"))) void vecs_render(void)
 {
-	static u16 r[256];
+	u16 *const r = rtab->r;
 	static u32 lastbg = 0xffffffff;
 	static u32 last_esig, last_gen, last_dsig, dsig, s_bg24, s_bb, pal_key;
 	static int pal_valid, clut_chk;
-	static u32 raw32[MAXW / 4 + 8] HIBSS;   /* one line of chunky pixels (colour indexes), 32-bit aligned */
+	u32 *const raw32 = rtab->raw32;         /* one line of chunky pixels */
 	u8 *raw = (u8 *)raw32;
 	static u32 last_ssig, scan_ssig;
 	static int rec_ok, lr_cur, lmap[6], fl_last;        /* Scrolling (scr_move): records of the last recorded frame, which; its row mapping */
@@ -5841,7 +5844,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (r1 - r0 >= 2) {
 						u32 o = M16_AT(raw);
 						src = raw + o;
-						nb = line_px(raw + o, (int)sizeof raw32 - 16, wd, xs, 0, Lh, 0);
+						nb = line_px(raw + o, RAW_N * 4 - 16, wd, xs, 0, Lh, 0);
 					}
 				} else {
 					u8 *L = raw + skip;

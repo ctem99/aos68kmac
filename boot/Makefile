@@ -188,6 +188,9 @@ $(O)/romtags.o $(O)/selftest.o $(O)/fd_drive.o: CF = $(DEVFLAGS)
 $(O)/fd_td.o: CF = $(DEVFLAGS) -Os
 $(O)/bm_stub.o: CF = $(CHIPFLAGS) $(BMFLAGS) -Os
 $(O)/bootlog.o: CF = -fomit-frame-pointer
+# "simple" lays the blocks out without copies of their shared ends, which -O2 makes to save a jump: 1.8 KB less of scsi.c, whose
+# time is the drive's (for the code of the traps, the ticks and the renderer it would cost 1 to 3 %)
+$(O)/scsi.o: CF = -freorder-blocks-algorithm=simple
 $(O)/%.o: cart/%.c $(O)/%.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
 $(O)/%.o: cart/%.S $(O)/%.o.cmd | $(O)

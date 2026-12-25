@@ -206,7 +206,7 @@ int m68k_compat(u32 frame, u32 vec)
 static u16 stubs[MAXPATCH][9];
 static int npatch;
 
-void m68k_patch_handler(u32 h)
+SMALL void m68k_patch_handler(u32 h)
 {
 	u32 p;
 	if (!m68k_on || h < 0x400 || h >= chip_mask + 2) return;   /* chip RAM programs only (2 MB, or the chip RAM above it) */
