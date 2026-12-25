@@ -13,7 +13,7 @@
  *    (User's Reference p. 32, swim_asm.S); a byte is in the FIFO when handshake bit 7 is set; handshake
  *    bit 0 = "the next byte to be read is a mark byte" (User's Reference p. 25); the mark register reads
  *    marks and data bytes without the "mark byte read from data register" error (p. 20). Mode bit 4
- *    (write) is never set.
+ *    (write) is set for the clock of a SWIM2 only (clock_sv), with no drive enabled.
  *
  * Amiga disks on this drive. AmigaDOS writes a DD track at 250 kbit/s (2 us MFM cells) on a drive
  * turning at 300 rpm (Amiga Hardware Reference Manual, "Disk Subsystem"): 200 ms and 6250 MFM words
@@ -44,9 +44,12 @@
  * p. 16), and sets setup $28 (IBM drive, FCLK/2) on the Quadra 800, whose FCLK is 31.3344 MHz
  * (Linux config.c fast_fclk list). DD has 4/6/8 us pulse spacing: each timing value is doubled for
  * FCLK/2 and quadrupled for FCLK, with the internal delays of 3 clocks (MIN) and 2 clocks (the others)
- * kept (User's Reference p. 15), and the correction multiplier is 65536 / (32 * t2). The SWIM2 has no
- * such table: MAME src/devices/machine/swim2.cpp takes the cell from setup bits 2-3 (16, 31, 31, 63
- * clocks), so setup $28 is the 2 us cell there and IWM captures do not apply (no IWM register set).
+ * kept (User's Reference p. 15), and the correction multiplier is 65536 / (32 * t2).
+ * The SWIM2 has no such table but four parameters (late/normal, time 0, early/normal, time 1), and its
+ * cell comes from setup bits 2-3 (MAME src/devices/machine/swim2.cpp: 16, 31, 31, 63 clocks): the 2 us
+ * cell is setup $28 with a clock of 32 MHz and setup $20 with one of 16 MHz. Which of the two a SWIM2 has
+ * is measured (Apple's .Sony driver, SonyMFM.a CheckFor32Mhz), and its captures take their setup from it.
+ * Those that differ from capture 1 in the SWIM's tables only (3-5) and the IWM captures do not apply.
  *
  * qemu (hw/block/swim.c, version 11.1.2): register sets only. The IWM-to-ISM switch, the phase
  * register, the mode bits and the parameter RAM work; the data, mark, error and setup registers read
@@ -58,10 +61,11 @@
  * Capture file S:Probe/Track_<cyl>_<head>_<capture>.bin, big-endian (mfmscan.py reads it):
  *   0 "SWCP", 4 version 1 (u16), 6 header size 64 (u16), 8 cylinder, 9 head, 10 capture 1-10,
  *   11 kind (1 ISM, 2 IWM), 12 setup register (ISM) or IWM mode register, 13 ISM mode register during
- *   the read, 14 parameter table (0 at entry, 1 DD at FCLK/2, 2 DD at FCLK, 3 HD at FCLK/2, 255 none),
+ *   the read, 14 parameter table (0 at entry, 1 DD at FCLK/2, 2 DD at FCLK, 3 HD at FCLK/2, 4 the four
+ *   of a SWIM2, 255 none),
  *   15 per-byte array kind (1 ISM handshake register before the byte, 2 VIA1 T2 low byte at the byte),
  *   16 byte count n (u32), 20 data offset (u32), 24 per-byte array offset (u32), 28 read time in VIA1
- *   T2 clocks of 783360 Hz (u32), 32 parameter RAM (16 bytes), 48 error register at the end, 49
+ *   T2 clocks of 783360 Hz (u32), 32 parameter RAM (16 bytes; SWIM2: 4, then 0), 48 error register at the end, 49
  *   handshake register at the end, 50 controller (1 SWIM, 2 SWIM2), 51 read restarts (u8), 52-63 0;
  *   then n data bytes and n per-byte values. */
 #include "hwp.h"
@@ -96,14 +100,20 @@ enum { L_STEPPING = 0x001, L_MOTORON = 0x002, L_TACHO = 0x103, L_DRIVE = 0x007, 
 static const u8 pt_hd16[16] = { 0x18, 0x41, 0x2E, 0x2E, 0x18, 0x18, 0x1B, 0x1B, 0x2F, 0x2F, 0x19, 0x19, 0x97, 0x1B, 0x57, 0x3B };
 static const u8 pt_dd16[16] = { 0x36, 0x20, 0x60, 0x60, 0x34, 0x34, 0x3A, 0x3A, 0x62, 0x62, 0x36, 0x36, 0x97, 0x3A, 0x57, 0x7A };
 static const u8 pt_dd32[16] = { 0x72, 0x10, 0xC4, 0xC4, 0x6C, 0x6C, 0x78, 0x78, 0xC8, 0xC8, 0x70, 0x70, 0x97, 0x78, 0x57, 0xF8 };
+/* SWIM2, MFM and GCR: late/normal, time 0, early/normal, time 1, in the order in which Apple's driver writes them (SonyMFM.a
+ * SetParams, mParams and gParams [C] to [F]) */
+static const u8 pt_swim2[2][4] = { { 0x97, 0x1B, 0x57, 0x3B }, { 0x88, 0x3C, 0x88, 0x3C } };
 static u8 prm0[16];                            /* parameter RAM at entry, restored at the end */
 static int fl_swim2, fl_break;
+static u32 sw2_ticks;                          /* SWIM2: VIA1 T2 clocks of the measurement in clock_sv, 0 = no byte taken */
+static u8 sw2_setup;                           /* and its setup for MFM: $28 or $20 */
+static u8 sw2_head;                            /* its mode bit 5 at entry, head select: MODE0 $38 clears it */
 /* fl_break: 1 = Ctrl-C seen (brk() clears the signal, so it is kept here), 2 = ISM set not taken
  * back after the IWM captures (no ISM register access after that) */
 static int stop(void) { if (!fl_break && brk()) fl_break = 1; return fl_break; }
 
 enum { FK_ISM = 1, FK_IWM = 2 };
-enum { PT_FOUND, PT_DD16, PT_DD32, PT_HD16, PT_NONE = 255 };
+enum { PT_FOUND, PT_DD16, PT_DD32, PT_HD16, PT_SWIM2, PT_NONE = 255 };
 /* captures: ISM setup bit 5 = IBM drive (pulses), bit 4 = error correction machine, bit 3 = FCLK/2,
  * bit 2 clear = MFM (User's Reference p. 22); IWM mode bit 0 latch, 1 asynchronous, 2 timer off,
  * 3 fast (2 us cells at FCLK/7 or FCLK/8 = 1 MHz), 4 = FCLK/8 (p. 12) */
@@ -144,6 +154,77 @@ static u32 to_iwm_sv(u32 unused)
 	w8(SW(W_MODE0), 0x08); w8(SW(W_MODE0), 0x86); w8(SW(W_MODE0), 0x40);
 	(void)r8(IW(I_Q7L));
 	return 0;
+}
+
+/* the parameters at the chip: 16 on a SWIM; four on a SWIM2, after MODE0 $38 and each behind two VIA1 accesses (SetParams).
+ * A SWIM2 is read eight times: SetParams takes every other reading for a value, MAME's chip gives one with each. */
+static void prm_wait(void) { if (fl_swim2) { (void)r8(VIA1_ORA); (void)r8(VIA1_ORA); } }
+static void prm_first(void) { w8(SW(W_MODE0), fl_swim2 ? 0x38 : 0x00); }    /* parameter index 0 (swim_set_parameters) */
+static void prm_get(u8 *p)
+{
+	u32 i, n = fl_swim2 ? 8 : 16;
+	prm_first();
+	for (i = 0; i < n; i++) { prm_wait(); p[i] = r8(SR_(R_PARAM)); }
+}
+static void prm_set(const u8 *p)
+{
+	u32 i, n = fl_swim2 ? 4 : 16;
+	prm_first();
+	for (i = 0; i < n; i++) { prm_wait(); w8(SW(W_PARAM), p[i]); }
+}
+/* puts the parameters found at entry back. On a SWIM2 a set that is known shows which readings are the values; where neither one
+ * nor two readings a value give it back, the driver's set for the mode found at entry (setup $44: GCR) goes in. */
+static void prm_back(u8 setup0)
+{
+	u8 r[16], p[4];
+	u32 i, step;
+	int same = 0;
+	if (!fl_swim2) { prm_set(prm0); return; }
+	prm_set(pt_swim2[0]); prm_get(r);
+	for (step = 1; step <= 2 && !same; step++)
+		for (same = 1, i = 0; i < 4; i++) { if (r[i * step] != pt_swim2[0][i]) same = 0; p[i] = prm0[i * step]; }
+	prm_set(same ? p : pt_swim2[(setup0 & 0x44) == 0x44]);
+	w8(SW(W_MODE1), sw2_head);
+}
+/* SWIM2: 21 bytes written with no drive enabled take 336 us with a 16 MHz clock and 168 us with 32 MHz (CheckFor32Mhz, as
+ * macfloppy/swim2.c clock_fast); the result is that time, 0 when the chip takes no byte. Changes the setup register. */
+static u32 clock_sv(u32 unused)
+{
+	struct clk k;
+	u32 i, n = 1, t;
+	(void)unused;
+	w8(SW(W_MODE0), 0x86);
+	w8(SW(W_SETUP), 0x20);
+	(void)r8(SR_(R_ERR));
+	w8(SW(W_MODE0), 0x18); w8(SW(W_MODE1), 0x10); w8(SW(W_MODE1), 0x01); w8(SW(W_MODE0), 0x01);
+	(void)r8(SR_(R_ERR));
+	w8(SW(W_DATA), 0); w8(SW(W_DATA), 0);
+	clk_start(&k);
+	w8(SW(W_MODE1), 0x08);
+	for (i = 0; i < 21 && n; i++) {
+		for (n = 4000; n && !(r8(SR_(R_HAND)) & 0x80); n--) ;
+		if (n) w8(SW(W_DATA), 0);
+	}
+	w8(SW(W_MODE0), 0x18);
+	t = clk_poll(&k);
+	w8(SW(W_MODE1), 0x01); w8(SW(W_MODE0), 0x01);          /* the FIFO empty again, no error kept */
+	(void)r8(SR_(R_ERR));
+	return n ? t : 0;
+}
+/* the parameters at entry, and which chip it is: only a SWIM goes back to the IWM set */
+static void chip_kind(void)
+{
+	u8 g[3];
+	fl_swim2 = 0;
+	prm_get(prm0);
+	sv(to_iwm_sv, 0);
+	fl_swim2 = ism_test(g);
+	if (!fl_swim2) { sv(to_ism_sv, 0); return; }
+	sw2_head = r8(SR_(R_MODE)) & 0x20;
+	prm_get(prm0);
+	sw2_ticks = sv(clock_sv, 0);
+	w8(SW(W_MODE1), sw2_head);
+	sw2_setup = sw2_ticks < 240 * (VIA_HZ / 1000) / 1000 + 1 ? 0x28 : 0x20;     /* not measured: the Quadra 800's 32 MHz */
 }
 
 /* line sense (swim_select + swim_readbit) at IPL 7; VIA1 PA5 is restored by the caller */
@@ -212,7 +293,7 @@ static u8 iwm_mode(u8 m)
 }
 
 /* one capture at IPL 7: data bytes and one per-byte value each, at most max bytes or ms milliseconds */
-struct cap { u8 *b, *ax; u32 n, max, ms, ticks, restart, restarts; u8 head, err, hand, mode; };
+struct cap { u8 *b, *ax; u32 n, max, ms, ticks, restart, restarts; u8 head, err, hand, mode, setup, ptab; };
 static void ism_start(void)
 {
 	w8(SW(W_MODE0), 0x18); w8(SW(W_MODE1), 0x01); w8(SW(W_MODE0), 0x01);
@@ -289,10 +370,10 @@ static void save_cap(u32 m, u32 cyl, u32 hd, const struct cap *c, const u8 *pt)
 	mset(h, 0, sizeof h);
 	h[0] = 0x53; h[1] = 0x57; h[2] = 0x43; h[3] = 0x50;     /* file magic, ASCII "SWCP" */
 	put16(h + 4, 1); put16(h + 6, HDR_SIZE);
-	h[8] = (u8)cyl; h[9] = (u8)hd; h[10] = (u8)(m + 1); h[11] = fm[m].kind; h[12] = fm[m].setup;
-	h[13] = c->mode; h[14] = fm[m].ptab; h[15] = fm[m].kind == FK_ISM ? 1 : 2;
+	h[8] = (u8)cyl; h[9] = (u8)hd; h[10] = (u8)(m + 1); h[11] = fm[m].kind; h[12] = c->setup;
+	h[13] = c->mode; h[14] = c->ptab; h[15] = fm[m].kind == FK_ISM ? 1 : 2;
 	put32(h + 16, c->n); put32(h + 20, HDR_SIZE); put32(h + 24, HDR_SIZE + c->n); put32(h + 28, c->ticks);
-	if (pt) for (i = 0; i < 16; i++) h[32 + i] = pt[i];
+	if (pt) for (i = 0; i < (fl_swim2 ? 4u : 16u); i++) h[32 + i] = pt[i];
 	h[48] = c->err; h[49] = c->hand; h[50] = (u8)(fl_swim2 ? 2 : 1); h[51] = (u8)(c->restarts > 255 ? 255 : c->restarts);
 	ensure_dir();
 	fh = dos_open(path, MODE_NEWFILE);
@@ -327,20 +408,29 @@ static void first_header(const struct cap *c)
 	} else if (b[j] == 0xFE && j + 5 <= c->n) P(S_FL_IBMID, b[j + 1], b[j + 2], b[j + 3], b[j + 4]);
 }
 
+/* on a SWIM2 the same as capture 1 */
+static int table_only(u32 m) { return fl_swim2 && fm[m].kind == FK_ISM && fm[m].ptab != PT_DD16; }
+
 static void cap_ism(u32 m, u32 cyl, u32 hd, u8 *b, u8 *ax)
 {
 	const struct fmode *f = &fm[m];
 	const u8 *pt = f->ptab == PT_DD16 ? pt_dd16 : f->ptab == PT_DD32 ? pt_dd32 : f->ptab == PT_HD16 ? pt_hd16 : prm0;
 	struct cap c;
 	u32 i, marks = 0, a1 = 0;
-	w8(SW(W_SETUP), f->setup);
-	w8(SW(W_MODE0), 0x00);                             /* parameter index 0 (swim_set_parameters) */
-	for (i = 0; i < 16; i++) w8(SW(W_PARAM), pt[i]);
+	int name = f->name;
 	mset(&c, 0, sizeof c);
+	c.setup = f->setup; c.ptab = f->ptab;
+	if (fl_swim2) {
+		pt = pt_swim2[0]; c.ptab = PT_SWIM2;
+		c.setup = (u8)(sw2_setup | (f->setup & 0x10));
+		name = f->restart ? S_FL_MN_SW2R : f->setup & 0x10 ? S_FL_MN_SW2E : S_FL_MN_SW2;
+	}
+	w8(SW(W_SETUP), c.setup);
+	prm_set(pt);
 	c.b = b; c.ax = ax; c.max = CAP_MAX; c.ms = CAP_MS; c.head = (u8)hd; c.restart = f->restart ? SEC_BYTES : 0;
 	sv(ism_cap_sv, (u32)&c);
 	for (i = 0; i < c.n; i++) if (ax[i] & 1) { marks++; if (b[i] == 0xA1) a1++; }
-	P(S_FL_CAPI, m + 1, T(f->name), f->setup, c.n, marks, a1, c.err);
+	P(S_FL_CAPI, m + 1, T(name), c.setup, c.n, marks, a1, c.err);
 	if (c.restart) P(S_FL_RESTARTS, c.restarts);
 	first_header(&c);
 	save_cap(m, cyl, hd, &c, pt);
@@ -361,6 +451,7 @@ static void cap_iwm(u32 m, u32 cyl, u32 hd, u8 *b, u8 *ax)
 	sv(iwm_sense_sv, hd ? L_RD1 : L_RD0);              /* head select through the lines, as in the ISM set */
 	spin_us(100);
 	mset(&c, 0, sizeof c);
+	c.setup = f->setup; c.ptab = f->ptab;
 	c.b = b; c.ax = ax; c.max = CAP_MAX; c.ms = CAP_MS;
 	sv(iwm_cap_sv, (u32)&c);
 	P(S_FL_CAPW, m + 1, T(f->name), f->setup, c.n, c.ticks ? (u32)(((u64)c.n * VIA_HZ) / c.ticks) : 0);
@@ -407,6 +498,7 @@ static void captures(u32 m0, u32 m1, u32 cyl, u32 hd, u8 *b, u8 *ax)
 	P(S_FL_TRACK, cyl, hd);
 	for (m = m0; m < m1; m++) {
 		if (fm[m].kind == FK_IWM) { iwm = 1; continue; }
+		if (table_only(m)) { notdone(S_NOT_RUN, S_FL_O_CAP, T(S_FL_R_ASCAP1), m + 1); continue; }
 		cap_ism(m, cyl, hd, b, ax);
 		if (stop()) return;
 	}
@@ -452,6 +544,7 @@ static void track_reads(u32 d)
 	u32 fq;
 	fl_break = 0;
 	if (O.fmode > NMODES) { notdone(S_NOT_RUN, S_FL_O_DISK, T(S_FL_R_BADMODE)); return; }
+	if (O.fmode && table_only(O.fmode - 1)) { notdone(S_NOT_RUN, S_FL_O_CAP, T(S_FL_R_ASCAP1), O.fmode); return; }
 	if (O.fmode) { m0 = O.fmode - 1; m1 = O.fmode; }
 	else if (O.tracks) m1 = 1;
 	drive(d);
@@ -508,7 +601,7 @@ off:
 /* VALIDATE (validate.c): controller, drive 1 lines, and with a disk the motor speed from the TACH line
  * after SETMFM (300 rpm: the line is the index then, once a revolution; 60 pulses a revolution in GCR
  * mode), recalibration, a seek to cylinder 79 and back, one ISM MFM capture of cylinder 0 (DD
- * parameters); everything restored as by set_floppy. Never writes, never ejects. */
+ * parameters; a SWIM2's own four); everything restored as by set_floppy. Never writes, never ejects. */
 int floppy_check(struct flck *r)
 {
 	u8 g[3], g2[3], via_a, setup0 = 0;
@@ -519,12 +612,8 @@ int floppy_check(struct flck *r)
 	ism0 = ism_test(g);
 	if (!ism0) { sv(to_ism_sv, 0); if (!ism_test(g2)) return -1; }
 	setup0 = r8(SR_(R_SETUP));
-	w8(SW(W_MODE0), 0x00);
-	for (i = 0; i < 16; i++) prm0[i] = r8(SR_(R_PARAM));
-	sv(to_iwm_sv, 0);
-	r->swim2 = ism_test(g2);
-	if (!r->swim2) sv(to_ism_sv, 0);
-	fl_swim2 = r->swim2;
+	chip_kind();
+	r->swim2 = fl_swim2;
 	drive(1);
 	r->drive = rline(L_DRIVE); r->disk = r->drive && rline(L_DISKIN); r->hd = r->disk && rline(L_HD);
 	if (r->disk) {
@@ -550,9 +639,8 @@ int floppy_check(struct flck *r)
 			if (r->recal) { step_to(&cur, CYLS - 1); step_to(&cur, 0); r->seek = rline(L_TRACK0); }
 			if (r->seek && b && ax) {
 				struct cap cp;
-				w8(SW(W_SETUP), 0x28);
-				w8(SW(W_MODE0), 0x00);
-				for (i = 0; i < 16; i++) w8(SW(W_PARAM), pt_dd16[i]);
+				w8(SW(W_SETUP), fl_swim2 ? sw2_setup : 0x28);
+				prm_set(fl_swim2 ? pt_swim2[0] : pt_dd16);
 				mset(&cp, 0, sizeof cp);
 				cp.b = b; cp.ax = ax; cp.max = CAP_MAX; cp.ms = CAP_MS;
 				sv(ism_cap_sv, (u32)&cp);
@@ -565,8 +653,7 @@ int floppy_check(struct flck *r)
 		if (ax) FreeMem((u32)ax, CAP_MAX);
 	}
 	drive(0);
-	w8(SW(W_MODE0), 0x00);
-	for (i = 0; i < 16; i++) w8(SW(W_PARAM), prm0[i]);
+	prm_back(setup0);
 	w8(SW(W_SETUP), setup0);
 	if (!ism0 && !r->swim2) sv(to_iwm_sv, 0);
 	w8(SW(W_PHASE), RELAX | PDIR);
@@ -587,19 +674,16 @@ void set_floppy(void)
 	if (!ism) { sv(to_ism_sv, 0); ism = ism_test(g2); P(S_FL_SWITCH, T(ism ? S_FL_TAKEN : S_FL_NOTTAKEN)); }
 	if (ism) {
 		setup0 = r8(SR_(R_SETUP));
-		w8(SW(W_MODE0), 0x00);                             /* parameter index 0 (swim_set_parameters) */
-		for (i = 0; i < 16; i++) prm0[i] = r8(SR_(R_PARAM));
-		w8(SW(W_MODE0), 0x00);
 		P(S_FL_ISMREGS, setup0, r8(SR_(R_MODE)), r8(SR_(R_HAND)));
-		P(S_FL_PRAM);
-		for (i = 0; i < 16; i++) P(S_F_HEXB, prm0[i]);
+		chip_kind();
+		swim2 = fl_swim2;
+		P(swim2 ? S_FL_PRAM2 : S_FL_PRAM);
+		for (i = 0; i < (swim2 ? 8 : 16); i++) P(S_F_HEXB, prm0[i]);
 		P(S_NL);
-		sv(to_iwm_sv, 0);
-		swim2 = ism_test(g2);
 		P(S_FL_BACK, T(swim2 ? S_FL_NOTTAKEN : S_FL_TAKEN));
-		if (!swim2) sv(to_ism_sv, 0);
-		fl_swim2 = swim2;
 		P(S_FL_KIND, T(swim2 ? S_FL_K_SWIM2 : S_FL_K_SWIM));
+		if (swim2 && sw2_ticks) P(S_FL_CLOCK, sw2_setup & 0x08 ? 32 : 16, sw2_ticks * 1000 / (VIA_HZ / 1000), sw2_setup);
+		else if (swim2) P(S_FL_NOCLOCK, sw2_setup);
 		lines_report(1);
 		lines_report(2);
 		drive(0);
@@ -611,8 +695,7 @@ void set_floppy(void)
 				return;
 			}
 			drive(0);
-			w8(SW(W_MODE0), 0x00);
-			for (i = 0; i < 16; i++) w8(SW(W_PARAM), prm0[i]);
+			prm_back(setup0);
 		}
 		else P(S_FL_NOMOVE);
 		w8(SW(W_SETUP), setup0);
