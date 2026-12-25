@@ -24,7 +24,8 @@
  *  - Writes into vbr_tab (a program that reads VBR with MOVEC and writes $6C(VBR)): the page is
  *    write protected (chip.c), and every long written goes into the same slot of the Amiga table;
  *    vbr_tab keeps its value. A value written back that is the cartridge's own for that slot (a
- *    program restoring what it read) puts back the handler the Amiga table had at start.
+ *    program restoring what it read) puts back the handler the Amiga table had at start; one that is
+ *    the cartridge's and a difference is the program's own handler and that difference (vbr_own).
  *  - A program that moves VBR to a table of its own (MOVEC to VBR; 68040.library does it with a
  *    copy of the table it found): the next VIA1 tick (vecs_service1) adopts that table as the Amiga
  *    table and sets VBR back to vbr_tab; slots of the new table that hold the cartridge's values
@@ -47,7 +48,8 @@
  * vbr_tab, [1] VBR at 0). A write of the cartridge's own value changes nothing: WHDLoad swaps the low
  * chip memory between the operating system and the installed program (both directions, after
  * loading VBR), and writes back what it read, which in guarded cells is the cartridge's handler;
- * each state keeps its own handlers that way. Other cells of page 0 take writes as they come. A tick
+ * each state keeps its own handlers that way. A value that is the cartridge's handler and a difference is the program's
+ * own handler and that difference (vbr_own). Other cells of page 0 take writes as they come. A tick
  * that finds VBR at 0 leaves it there (vecs_service1).
  * Cost in normal use: none. Kickstart 40.063 puts the chip RAM MemHeader at $1000 and ExecBase into
  * the $C00000 memory, so page 0 holds the vectors only; the test suite's runs (Workbench, MultiView,
@@ -86,24 +88,48 @@ volatile u32 *vbr_low_w;                /* writable alias of page 0 once it is g
 static u8 low_slot[16], low_n;
 static int vbr_at0(void) { u32 v; __asm__ volatile("movec %%vbr, %0" : "=d"(v)); return v == 0; }
 
+/* The handler a program means by the value v it left in slot n, where its own is h. A vector is plain memory (UM 8.1)
+ * that a program may also change in place (a replayer adds 48 to its level 6 vector: Naughty Ones), and what it read
+ * there may have been the cartridge's handler. So a value in the cartridge's range is that handler and a difference,
+ * and the program's own is h and the same difference; the handler itself is h. A stub is a vector copied from its
+ * slot, and so is another slot's handler while h is still the ROM's: the handlers lie as close to each other as a
+ * program's own, so where h is the program's the value is a difference. */
+extern u8 cart_end[];                   /* cart/link.ld */
+__attribute__((noinline)) static u32 vbr_own(int n, u32 v, u32 h)
+{
+	u32 s = v - (u32)vbr_stubs;
+	int m;
+	if (v < 0x00F00000 || v >= (u32)cart_end) return v;
+	if (vbr_ours(n, v)) return h;
+	if (s < 2560 && !(s % 10)) return v;
+	if (h >= 0x00F00000) for (m = 0; m < 32; m++) if (v == vbr_w[m]) return stub(m);
+	return h + v - vbr_w[n];
+}
 /* slot n of the Amiga table */
-/* page 0 is write protected only on VBR 0 (chip.c custom_rmode); on vbr_tab a guarded cell takes
- * a program's write itself, and reads as vbr_low[0] while it holds the cartridge's handler */
+/* page 0 is write protected only on VBR 0 (chip.c custom_rmode) and before a program writes there; else a guarded cell
+ * takes a program's write itself, and reads as vbr_low[0] while it holds the cartridge's handler; with a difference
+ * added to that it gets the program's value */
 u32 vbr_get(int n)
 {
-	if (!vbr_amiga && vbr_guard[n]) {
-		u32 v;
-		if (vbr_at0() || !vbr_low_w) return vbr_low[vbr_at0()][vbr_guard[n] - 1];
-		v = vbr_low_w[n];
-		return vbr_ours(n, v) ? vbr_low[0][vbr_guard[n] - 1] : v;
-	}
-	return vbr_amiga[n];
+	int i = vbr_guard[n] - 1, s;
+	u32 c, v, h;
+	if (vbr_amiga || i < 0) return vbr_amiga[n];
+	s = vbr_at0();
+	h = vbr_low[s][i];
+	if (s || !vbr_low_w) return h;
+	c = vbr_low_w[n];
+	v = vbr_own(n, c, h);
+	if (v != c && v != h) vbr_low_w[n] = v;
+	return v;
 }
+/* a guarded cell that holds the cartridge's handler keeps it: page 0 may be the CPU's table again without a tick */
 void vbr_put(int n, u32 v)
 {
-	if (!vbr_amiga && vbr_guard[n] && (vbr_at0() || !vbr_low_w)) vbr_low[vbr_at0()][vbr_guard[n] - 1] = v;
-	else if (!vbr_amiga && vbr_low_w) vbr_low_w[n] = v;
-	else vbr_amiga[n] = v;
+	int i = vbr_guard[n] - 1, s = vbr_at0();
+	if (!vbr_amiga && i >= 0 && (s || !vbr_low_w || vbr_ours(n, vbr_low_w[n]))) {
+		if (!s) vbr_low[0][i] = v;
+		vbr_low[1][i] = v;
+	} else (vbr_amiga || !vbr_low_w ? vbr_amiga : vbr_low_w)[n] = v;
 }
 
 /* Guard the cartridge's slots of page 0 (after they are set in vbr_tab and the MMU is on): their
@@ -124,43 +150,55 @@ void vbr_guard_low(volatile u32 *alias)
 	vbr_low_w = alias;
 }
 
-/* VBR 0 begins (chip.c custom_rmode, before page 0 is write protected): values programs wrote into
- * the guarded cells meanwhile become the Amiga view of VBR on vbr_tab, the cells get the
- * cartridge's handlers */
-void vbr_low_enter(void)
+/* The guarded cells of page 0 get the cartridge's handlers, what programs left in them becomes the Amiga view: of both
+ * states for a write with VBR on vbr_tab (s 0: page 0 holds it when the program loads VBR with 0), else of VBR 0 alone.
+ * s 0: also when page 0 is write protected again (chip.c custom_rmode) */
+void vbr_low_enter(int s)
 {
 	int i;
-	if (!vbr_low_w) return;
 	for (i = 0; i < low_n; i++) {
 		int n = low_slot[i];
 		u32 v = vbr_low_w[n];
-		if (v == vbr_w[n]) continue;
-		if (!vbr_ours(n, v)) vbr_low[0][i] = v;
+		if (vbr_ours(n, v)) continue;            /* WHDLoad's swap writes back what it read */
+		v = vbr_own(n, v, vbr_low[s][i]);
+		if (!s) vbr_low[0][i] = v;
+		vbr_low[1][i] = v;
 		vbr_low_w[n] = vbr_w[n];
 	}
 }
-
-/* after a write into page 0 (in the cells now): guarded cells get the cartridge's handlers back, the
- * value written goes into the Amiga view of the current state. Returns 1 when VBR is 0. */
-int vbr_low_fix(void)
+/* A program starts (rec_cmd_start, rec_task_start): page 0 that the one before had written is write protected again, so
+ * that its first write there is seen; what that one left for VBR 0 is no handler of this one */
+extern int rmode;                                /* chip.c: a program runs on VBR 0 */
+COLD static void low_start(void)
 {
-	int s = vbr_at0(), i;
-	for (i = 0; i < low_n; i++) {
-		int n = low_slot[i];
-		u32 v = vbr_low_w[n];
-		if (v == vbr_w[n]) continue;
-		vbr_low_w[n] = vbr_w[n];
-		if (!vbr_ours(n, v)) vbr_low[s][i] = v;
-	}
+	int i;
+	if (rmode) return;
+	low_shut();
+	for (i = 0; i < low_n; i++) vbr_low[1][i] = vbr_low[0][i];
+}
+/* The program's values of the guarded cells of page 0, from state s of vbr_low, where they hold the cartridge's */
+static void low_own(int s)
+{
+	int i;
+	for (i = 0; i < low_n; i++)
+		if (vbr_ours(low_slot[i], vbr_low_w[low_slot[i]])) vbr_low_w[low_slot[i]] = vbr_low[s][i];
+}
+/* Around a write into the protected page 0 (chip.c): before it the guarded cells get the program's values, so that a
+ * word or a sum written there meets them; after it (1) vbr_low_enter. Returns 1 when VBR is 0. */
+int vbr_low_fix(int after)
+{
+	int s = vbr_at0();
+	if (after) vbr_low_enter(s);
+	else low_own(s);
 	return s;
 }
 
-/* WHDLoad with NoVBRMove sets VBR 0 for the installed program and reads it back at every resload call.
- * On VBR 0 the CPU takes every exception through page 0, so the cartridge's slots there must be guarded
- * by write protection, and an exception frame stacked into page 0 (WHDLoad's Kickstart emulation: its
- * supervisor stack at $400) then faults while it is stacked and halts the CPU. So VBR 0 is virtual
- * under WHDLoad: the first time the cartridge finds VBR 0 (the tick, or a write into page 0 on VBR 0),
- * WHDLoad's MOVEC to and from VBR around that code (+-96 KB: $4E7A/$4E7B with control register $801)
+/* A program that takes the machine over may set VBR 0 (WHDLoad with NoVBRMove does for the installed program, and reads
+ * it back at every resload call). On VBR 0 the CPU takes every exception through page 0, so the cartridge's slots there
+ * must be guarded by write protection, and an exception frame stacked into page 0 (a supervisor stack at $400: boot
+ * blocks, WHDLoad's Kickstart emulation) then faults while it is stacked and halts the CPU. So VBR 0 is virtual, whoever
+ * sets it: at a program's first write into page 0, or when the cartridge finds VBR 0 (the tick, or a write there on
+ * VBR 0), the MOVEC to and from VBR around that code (+-96 KB: $4E7A/$4E7B with control register $801)
  * become MOVEC with control register $FFF, which a 68040 rejects as an illegal instruction (M68040 UM
  * MOVEC: unimplemented control registers); cart.S movec_hook carries them out on vbr_virt (vbr_movec).
  * The CPU stays on vbr_tab, the program sees VBR 0 and page 0 as its vector table (vbr_amiga 0, the
@@ -172,7 +210,7 @@ static u32 kept_a;
 volatile u32 *vbr_os;                   /* the Amiga table before VBR 0 */
 u32 vbr_movec_c, vbr_patched_c;
 #define MOVEC_VIRT 0x0FFF
-int vecs_ram_addr(u32 a), vecs_prog_ram(u32 a);
+int vecs_ram_addr(u32 a);
 /* the running task is WHDLoad: its name or, for a CLI process, its command name ends in "WHDLoad"
  * (exec/tasks.i ln_Name 10, dos/dosextens.h pr_CLI 172, cli_CommandName 16) */
 static int ends_whd(const volatile u8 *s, u32 n)
@@ -214,11 +252,12 @@ u32 whd_keys;
 int vbr_whd_patch(u32 anchor)
 {
 	u32 a, lo, hi, ok = 0;
-	int n = 0;
-	if (anchor < 0x1000 || anchor >= 0x00F00000 || !vecs_prog_ram(anchor) || !is_whdload()) return 0;
+	int n = 0, whd;
+	if (anchor < 0x1000 || anchor >= 0x00F00000 || !vecs_prog_ram(anchor)) return 0;
 	lo = (anchor > 0x19000 ? anchor - 0x18000 : 0x1000) & ~1u;
 	hi = anchor + 0x18000 < 0x00F00000 ? anchor + 0x18000 : 0x00F00000;
 	whd_keys = 0;
+	whd = is_whdload();                              /* its quit key alone */
 	for (a = lo; a + 4 <= hi; a += 2) {
 		u16 w;
 		/* a page of a program's RAM: the block's read-only view (memmap.h MMX_VIEW, 1 MB above the
@@ -227,7 +266,7 @@ int vbr_whd_patch(u32 anchor)
 		if (a == lo || !(a & 0xFFF)) ok = vecs_prog_ram(a) && vecs_prog_ram(a | 0xFFF);
 		if (!ok) continue;
 		w = *(volatile u16 *)a;
-		if (*(volatile u32 *)a == 0x007C0700 && *(volatile u32 *)(a + 6) == 0x80C0207A) whd_keys = a - 4;
+		if (whd && *(volatile u32 *)a == 0x007C0700 && *(volatile u32 *)(a + 6) == 0x80C0207A) whd_keys = a - 4;
 		if ((w & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(a + 2) & 0x0FFF) == 0x0801) {
 			*(volatile u16 *)(a + 2) |= MOVEC_VIRT;
 			n++;
@@ -263,13 +302,6 @@ COLD static void virt_on(u32 anchor)
 	sav_base(anchor);                                /* the save states' baseline (sav.c) */
 }
 COLD static void virt_off(u32 pc) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); sav_end(); }
-/* the program's values of the guarded cells of page 0, from state s of vbr_low */
-COLD static void low_own(const u32 *s)
-{
-	int i;
-	for (i = 0; i < low_n; i++)
-		if (vbr_ours(low_slot[i], vbr_low_w[low_slot[i]])) vbr_low_w[low_slot[i]] = s[i];
-}
 /* on: a program at pc that took the machine over with its vectors in page 0 while the Amiga table is elsewhere (68040.library's),
  * seen by cd32/akiko.c: the virtual VBR 0 as under WHDLoad (the CD32's own VBR is 0), when its $6C is no longer in the
  * ROM; else the end, the system's handlers in the guarded cells' views again. 1: done */
@@ -277,8 +309,8 @@ COLD int vbr_virtual(int on, u32 pc)
 {
 	int i;
 	if (on) {
-		if (!vbr_low_w || vbr_low[0][vbr_guard[27] - 1] >= 0x00E00000) return 0;
-		low_own(vbr_low[0]);
+		if (!vbr_low_w || vbr_own(27, vbr_low_w[27], vbr_low[0][vbr_guard[27] - 1]) >= 0x00E00000) return 0;
+		low_own(0);
 		virt_on(pc);
 	} else {
 		virt_off(pc);
@@ -287,15 +319,18 @@ COLD int vbr_virtual(int on, u32 pc)
 	return 1;
 }
 /* VBR is 0 (a MOVEC not patched yet); anchor: an address in the code that set it. 1 when the
- * program now runs on the virtual VBR 0, with VBR on vbr_tab. */
+ * program now runs on the virtual VBR 0, with VBR on vbr_tab; 0, no MOVEC found near it (code that is unpacked later):
+ * the real VBR 0 until the program ends it. */
 int vbr_whd_enter(u32 anchor)
 {
-	int n = vbr_whd_patch(anchor);
+	int n;
+	if (!vbr_low_w || (rec_on && !vbr_virt0)) return 0;  /* looked for once in a takeover: two times 192 KB */
+	n = vbr_whd_patch(anchor);
 	if (!n) n = vbr_whd_patch(*(volatile u32 *)0x10);   /* its illegal-instruction handler (vector 4) */
-	if (!n || !vbr_low_w) return 0;
-	vbr_res_a = anchor;
+	if (!n && !vbr_virt0) { rec_take(1, anchor); return 0; }   /* the real VBR 0 */
+	vbr_res_a = is_whdload() ? anchor : 0;
 	kept_a = 0;                                      /* a new WHDLoad run: its Slave not known yet (whd_kept) */
-	low_own(vbr_low[1]);
+	low_own(1);
 	__asm__ volatile("movec %0, %%vbr" :: "d"((u32)vbr_tab));
 	virt_on(anchor);
 	puts_("[vecs] VBR 0 virtual: "); dec_((u32)n); puts_(" MOVEC to/from VBR rerouted near $"); hex(anchor, 8); puts_("\n");
@@ -620,6 +655,7 @@ COLD u32 rec_cmd_start(u32 args)
 {
 	char k[RC_KEY];
 	u32 t = this_task(), tok = 0, w = task_whd(t), m;
+	low_start();
 	if (w) sav_hold(t);                              /* WHDLoad: memory for the save states (sav.c) */
 	if (rec_tab) {
 		rs_forbid(1);
@@ -641,6 +677,7 @@ COLD u32 rec_task_start(u32 t)
 	char k[RC_KEY];
 	u32 s, n = 0, tok = 0, m;
 	if (!vecs_ram_addr(t)) return 0;
+	low_start();
 	if (task_whd(t)) sav_hold(t);                    /* WHDLoad from Workbench: its process (sav.c) */
 	if (!rec_tab) return 0;
 	rs_forbid(1);
@@ -831,8 +868,9 @@ void istack_check(u32 pc)
 void vbr_wrote(int n, u32 v)
 {
 	int o = vbr_ours(n, v);
+	v = o ? vbr_init_tab[n] : vbr_own(n, v, vbr_get(n));
 	if (!o) chained(n);
-	vbr_put(n, o ? vbr_init_tab[n] : v);
+	vbr_put(n, v);
 }
 
 /* the table t becomes the Amiga table */
@@ -841,10 +879,9 @@ void vbr_adopt(u32 t)
 	volatile u32 *nt = (volatile u32 *)t;
 	int n;
 	for (n = 0; n < 256; n++) {
-		int o = vbr_ours(n, nt[n]);
+		u32 v = vbr_own(n, nt[n], vbr_get(n));
 		chained(n);
-		if (o) nt[n] = vbr_get(n);
-		vbr_init_tab[n] = nt[n];
+		vbr_init_tab[n] = nt[n] = v;
 	}
 	vbr_amiga = nt;
 	puts_("[vecs] VBR moved by a program to $"); hex(t, 8); puts_(": adopted as the Amiga vector table\n");
