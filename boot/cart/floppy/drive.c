@@ -233,6 +233,7 @@ static void dma_run(struct fdrive *f)
 	u32 p = fd_rot_pos(), ptr = dma.ptr, left = dma.left, n;
 	if (dma.waitsync) {
 		if (!t) return;                          /* no disk: never ends */
+		if (p && t[p] == sync && t[p - 1] == sync) p--;   /* stands between two of them (spin): the first starts the read, for the next comes a sector later */
 		n = mfm_find_sync(t, p, FD_TRACK_WORDS, sync);
 		if (!n) { dma.lost = 1; return; }
 		if ((p += n) >= FD_TRACK_WORDS) { p -= FD_TRACK_WORDS; idx = 0x10; }
