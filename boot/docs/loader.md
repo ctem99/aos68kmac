@@ -10,7 +10,7 @@ output and Shut Down. Index: ../README.md.
 | ROM | Loads the driver partition (the disk driver, macdrv/macdrv.S) and runs the boot blocks of the Apple_HFS partition through it; when they return, goes on to the next startup device | Mac ROM (SuperMario StartBoot.a, SCSIBoot.a) |
 | stage 1 | Boot blocks: NewPtr, READ CAPACITY(10) of the boot drive (2048-byte CD blocks served as 512), SCSI READ(10) of the payload (SCSI Manager, EMILE method); when that fails, stage 2 alone from the invisible file "Loader" of the HFS volume through the boot drive's driver; JSR to stage 2, return to the ROM when it returns | stage1.S |
 | gate | 68000 code, first in stage 2: the model (Gestalt or the ROM checksum), CPU, MMU and ROM checksum from low memory, the ROM header and Gestalt. Supported family: 32-bit addressing set (PRAM, restart) when needed, then stage 2 goes on. Any other Mac or emulator: message on the screen, Mac profile when asked, return to the ROM ("Other Macs") | gate.c, stage2.S |
-| stage 2 | Serial banner and machine facts, PTEST identity checks, physical RAM chunks (PTESTR per page, HWINFO[24..40]), memory layout and boot tables (memmap.h), CLUT, then takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches and MMU off, copy into the block, MMU on, jump $F800D2 | stage2.c, stage2.S, memmap.h |
+| stage 2 | Serial banner and machine facts, PTEST identity checks, physical RAM chunks (PTESTR per page, HWINFO[24..40]), memory layout and boot tables (memmap.h), CLUT, then takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches and MMU off, copy into the block, chip RAM, $C00000 memory and Picasso96 board memory cleared ("Memory at the first start"), MMU on, jump $F800D2 | stage2.c, stage2.S, memmap.h |
 | stage 2, further displays | After the main screen's mode is set: each other slot (0, 9-$E) with an enabled video sResource, at most four. The card's own driver is opened (_Open with an SEBlock, as the Mac ROM does for its startup screen) and set to the monitor's resolution at the deepest of 32 and 16 bits, or 8 bits where the colour chip is known; its interrupt is turned off, the picture cleared to black, and the record put into HWX[20], [21], [24..63]. A display that fails is left out with a log line; with 24-bit addressing none is opened. Nothing is written to PRAM or to a card | s2video.c, boards.h |
 | stage 2, game pads | Last before the takeover, through the Mac's ADB Manager: the pads known by their handler ID and original address are looked for, switched to their pad mode and, where one holds the keyboard's address 2 or the mouse's 3 beside a second device of that kind, moved to a free address (8 to 14), the keyboard or mouse to its own. The first one found goes to the cartridge in HWINFO[22] bits 8-15 (address, type). The only keyboard and the only mouse are left as they are. Test build with a pad made of qemu's second mouse (`-device adb-mouse`): `make S2FLAGS=-DPADSIM=<type> O=out/s2pad` | s2pad.c, pad/pad.h |
 
@@ -73,8 +73,23 @@ HFS volume) and starts from the next startup device, as with a disk that does no
 - Status for test beds: ApplScratch $A78 holds 'S1' and stage 1's error, then 'S2' and the gate's
   status (1 identified, 2 supported, 3 restart for 32-bit addressing, 4 message, 5 Kickstart not read,
   6 returned, 7 returned with the Mac profile, 8 precondition failed, 9 takeover, 10 M held); $A7C the Gestalt
-  machine type ($FFFFFFFF without Gestalt), $A80 CPUFlag and the ROM version word.
+  machine type ($FFFFFFFF without Gestalt), $A80 CPUFlag and the ROM version word. The takeover clears them with chip RAM.
 - Results per model: tests/models.py.
+
+## Memory at the first start
+
+The Mac ROM leaves its RAM test's pattern ($6DB6DB6D, $B6DB6DB6, $DB6DB6DB) in all RAM it did not use. A program that
+reads memory it never wrote then follows addresses that lead nowhere, so the first start after the Mac's clears it:
+
+- Chip RAM, exec's $C00000 memory and the Picasso96 board memory: stage2.S mmu_switch, the last step of the takeover. It runs
+  in the block, after the last copy out of the payload buffer and without a stack, because the payload buffer lies in chip RAM
+  (qemu, 8 MB: $00022150-$00198CF0).
+- Fast RAM: cart/vecs.c add_fast_ram, each range before exec gets it, also the part the fast RAM limit leaves out. With 24-bit
+  addressing the memory above 16 MB, which that mode does not reach, stays as it is.
+- Not at a ColdReboot, nor at the restart for a Kickstart file (boot count HWINFO[13] above 1): what exec finds again there
+  (KickMemPtr, KickTagPtr, RAD:, floppy images) lies in this memory.
+- Time: MOVE16, 8 clocks a line of 16 bytes (M68040 UM 10.5 note d), without wait states: calculated at 40 MHz 0.1 s for
+  8 MB, 0.5 s for 36 MB, 1.8 s for 136 MB.
 
 ## Disk driver
 

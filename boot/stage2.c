@@ -662,6 +662,12 @@ static void handoff_build(u32 room, u32 *page, u32 *tab)
 	*page = (u32)p; *tab = (u32)(p + 1024);
 }
 
+/* the offsets and kinds stage2.S mmu_switch reads the layout record by */
+_Static_assert(__builtin_offsetof(struct mm_rec, n) == 48 && __builtin_offsetof(struct mm_rec, x) == 156 && sizeof(struct mm_ext) == 16 &&
+               __builtin_offsetof(struct mm_ext, phys) == 4 && __builtin_offsetof(struct mm_ext, len) == 8 && __builtin_offsetof(struct mm_ext, kind) == 12 &&
+               (1 << MMX_CHIP | 1 << MMX_EXT | 1 << MMX_P96) == 0xA2 && MM_REC_ADDR - MM_BLOCK == 0x7FC00 && MM_ZERO_PAGE - MM_BLOCK == 0x51000,
+               "stage2.S: REC_N, REC_X, the extent, CLR_KINDS, BLK_REC, BLK_ZERO");
+
 /* The payload buffer (stage 2, cartridge and Kickstart images, the boot tables) must not lie in the
  * block that takeover fills: then takeover first moves it to a range clear of both and goes on
  * there. Returns that move's distance (0: no overlap). */

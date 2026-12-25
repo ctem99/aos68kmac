@@ -78,6 +78,6 @@ and the first two buttons insert an image (through a file requester) and eject i
   until its hot key, ctrl alt d. DONOTWAIT is taken out of the icon: nothing starts it at boot.
 - expat.library, which its guide asks for, is not installed: the window, inserting and ejecting work without it; its settings
   for a unit and the plugin for DMG images need it.
-- With FBlit 3.79 running the program ends in an access fault just after its window opens (qemu, three runs of three; without
-  FBlit none): fblit.library 1.0 reads the BitMap of every ClipRect of the layer, also of those without one, and takes
-  what the memory held before. That is the Mac ROM's pattern here ($6DB6DB6D..., cartridge.md).
+- With FBlit 3.79 running its window opens and stays (qemu, 2026-12-25). fblit.library 1.0 reads the BitMap of every ClipRect
+  of the layer, also of those without one, and takes what the memory held before: with the Mac ROM's pattern there the
+  program ended in an access fault, so memory is cleared at the first start (loader.md "Memory at the first start").
