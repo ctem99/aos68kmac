@@ -34,7 +34,7 @@ the drives module puts it in its place before DOS and exec restarts with it: boo
   disk alone, while the Mac ROM still runs. Stage 1 reads stage 2 first (76 KB) and then calls it after each further 32 KB
   (stage2.S, early), so the picture is there while the rest is read, and goes on beside the checks and the settings until 3 seconds after its first
   frame. Each tick of the Mac's is one frame of the demo's (60.15 a second for 60); a tick in which the ROM is busy is made up for at the
-  next. The picture is 512 x 384 on every screen, in its middle, one of its pixels one of the screen's, with the wall going on round it: the demo's
+  next. The picture is 512 x 384 on every screen, its room in the middle, one of its pixels one of the screen's, with the wall going on round it: the demo's
   sphere, shadow and room are worked out for that size at the start, not enlarged from its 320 x 200. Its work memory lies behind the payload.
   Only seven places of the colour table are changed, chosen through the driver's gamma table (cscGetGamma); a message box keeps its black and
   white. In 24-bit addressing it is drawn too, until the gate restarts the Mac in 32-bit addressing, where it begins anew. Not begun with M held or

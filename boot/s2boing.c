@@ -5,7 +5,7 @@
  * Mac's, 60.15 a second): the speed down grows by 1, the ball goes down by a tenth of it in whole lines, and at line 96 it
  * goes up again with the same speed; sideways one pixel, turned round at -80 and 104; the fourteen colours turn one
  * place a frame, the other way round when the ball goes the other way.
- * The picture is 512 x 384 pixels on every screen, in its middle, a pixel of it one of the screen's; the wall goes on round it. It is no enlarged
+ * The picture is 512 x 384 pixels on every screen, its room in the middle, a pixel of it one of the screen's; the wall goes on round it. It is no enlarged
  * bitmap: the demo's figures (its sphere of 9 x 56 points, its shadow, its room) are worked out for this size, where the demo's
  * 320 x 200 become 512 x 384, both 4:3: across times 8/5, down times 48/25. Lines are one pixel wide. */
 #include "s2video.h"
@@ -247,8 +247,11 @@ int boing_start(int first, u8 *ram, u32 at, u32 row, u32 w, u32 h, u32 d)
 		cv[i] = d == 8 ? (u8)c : (u8)i;
 	}
 	if (d < 4) for (i = C_SHADOW; i <= C_LSHADOW; i++) { px[0][i] = px[0][C_WALL]; px[1][i] = px[0][C_LINE]; }
+	/* The room in the middle of the screen: in the picture its walls stand at 77 and 461, 13 right of the middle. A screen too narrow for that
+	 * has the picture in the middle, so that the ball is never cut off. To the nearest whole long. */
 	x = (w - VW) / 2; y = (h - VH) / 2;
-	x = d < 32 ? x & ~(32 / d - 1) : x;               /* whole longs */
+	if (x >= 13) x -= 13;
+	if (d < 32) x = (x + 16 / d) & ~(32 / d - 1);
 	{
 		u32 c = px[0][C_WALL], *p;
 		for (i = d; i < 32; i <<= 1) c |= c << i;
