@@ -585,11 +585,6 @@ table", at address 0 as on a 68000.
   difference (vbr.c vbr_own). A vector copied from another slot is told from it by the handler the slot had: while that
   is the ROM's, another slot's handler leads to that slot (its stub); once it is the program's, the value is a
   difference, since the cartridge's handlers lie tens of bytes apart as a program's own do.
-- Page 0 is a program's memory: its first write there, a vector or not, makes the page writable (chip.c low_open), so its
-  supervisor stack can lie in it (a boot block's at $400; on a write protected page the exception frame is a second fault
-  while the first is taken, and the 68040 halts: UM 7.6.3). The guarded cells hold the cartridge's handlers until the
-  program writes them. The start of the next program (dos RunCommand, exec AddTask) protects the page again (chip.c
-  low_shut), so that its first write is seen too. The ROM's writes below $400 leave the page as it is.
 - Rerouted instructions (vbr.c vbr_search, cart.S movec_hook). No 68040 traps a MOVEC in supervisor mode, so a program's are changed
   before they run: the control register's number becomes one the 68040 does not have, and the instruction is an illegal one (UM 8.2.4:
   "a MOVEC instruction with an undefined register specification field in the first extension word"), which movec_hook carries out.
@@ -844,7 +839,8 @@ the program's stack) instead of the write trap's access fault (format 7, 60 byte
   to.
 - Cost in qemu (-icount, HWProbe SPEED, 2026-12-08): a BLTAFWM word write as a site 2.68 us against 16.6 us
   trapped, an INTREQ write (custom_write) 4.72 us against 17.2 us for a trapped INTENA write; the bare A-line
-  exception with RTE 95 ns. With the Kickstart range check and the d16(As) form, a program's site costs
+  exception with RTE 95 ns (since the MOVEC to VBR is rerouted the item measures the way to a handler in the program's own table, 8.4 us).
+  With the Kickstart range check and the d16(As) form, a program's site costs
   four instructions more (2.82 and 4.85 us); a Kickstart site skips the set. The figures of a real 68040
   are to be measured.
 
@@ -1368,6 +1364,8 @@ its exceptions as on any 68040 (cart/m68k.c).
   (SetPatch or 68040.library on Workbench 3.1: the cartridge then uses that table as the Amiga
   table), an exception whose slot at address 0 a program wrote since goes to that handler. Last
   Ninja 3 (CD32) sets $20 and enters supervisor mode with MOVE #$2700,SR in user mode ("Chip set CD32").
+  Not when the program set VBR itself, to a table of its own: its handlers are there (UM 8.1) and address 0 is
+  its memory (WHDLoad fills it with $CCCCCCCC, which would be taken for a handler).
 
 ### CPU Options
 

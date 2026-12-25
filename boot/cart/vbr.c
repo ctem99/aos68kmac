@@ -340,16 +340,16 @@ void vbr_res_clear(void)
 	vbr_res_a = 0;
 	for (i = 16; i < 256; i++) if (i < 24 || i >= 48) vbr_low_w[i] = 0;
 }
+static u32 virt_said;                    /* the takeover written on the console, once a command */
 COLD static void virt_on(u32 at)
 {
-	static u32 said;
 	vbr_virt0 = 1;
 	low_open();
 	mmu_modes();
 	rec_take(1, at);
 	sav_base(at);                                    /* the save states' baseline (sav.c) */
-	if (said == at) return;                          /* a program that goes to the system and back all the time */
-	said = at;
+	if (virt_said == at) return;                     /* a program that goes to the system and back all the time */
+	virt_said = at;
 	puts_("[vecs] taken over near $"); hex(at, 8); puts_(", vectors at $"); hex((u32)vbr_amiga, 8); puts_("\n");
 }
 COLD static void virt_off(u32 pc) { vbr_virt0 = 0; vbr_amiga = vbr_os; low_back = 1; mmu_modes(); rec_take(0, pc); sav_end(); }
@@ -403,7 +403,7 @@ static COLD u32 low_start_(u32 cmd)
 		virt_off(0);
 		if (t) vbr_amiga = t;
 	}
-	whd_keys = vbr_res_a = kept_a = 0;
+	whd_keys = vbr_res_a = kept_a = virt_said = 0;
 	if (cmd && vbr_os != vbr_amiga) {
 		vbr_os = vbr_amiga;
 		for (n = 0; n < 256; n++) vbr_init_tab[n] = vbr_get(n);
