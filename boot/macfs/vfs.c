@@ -72,6 +72,43 @@ int vol_read(struct vol *v, u64 off, u32 len, void *buf)
 	return 0;
 }
 
+/* len bytes to byte offset off of the medium, at once: whole 512-byte sectors in requests of at most 128 KB, a
+ * part of a sector read, changed and written, so the order of the calls is the order on the medium. The read
+ * cache's chunks follow each request: patched with what was written, or dropped when it failed (the medium may
+ * hold the old bytes, the new ones or some of both). A range that does not lie on the medium: nothing is written. */
+int vol_write(struct vol *v, u64 off, u32 len, const void *buf)
+{
+	const u8 *in = buf, *from;
+	u64 end = (u64)v->dev->nblk << 9;
+	u8 sec[512];
+	if (off > end || len > end - off) return E_IO;
+	while (len) {
+		u32 blk = (u32)(off >> 9), o = (u32)off & 511, n = len, k = 1;
+		int i, err;
+		if (o || len < 512) {
+			if (n > 512 - o) n = 512 - o;
+			if (vol_read(v, off - o, 512, sec)) return E_IO;
+			memcpy(sec + o, in, n);
+			from = sec;
+		} else {
+			k = len >> 9;
+			if (k > 4u << (CH_SHIFT - 9)) k = 4u << (CH_SHIFT - 9);
+			n = k << 9;
+			from = in;
+		}
+		err = dev_rw(v, 1, blk, k, (void *)from);
+		for (i = 0; i < NCHUNK; i++) {
+			u32 a = v->ch[i].chunk << (CH_SHIFT - 9), z = a + (CH_SIZE >> 9), lo = a > blk ? a : blk, hi = z < blk + k ? z : blk + k;
+			if (!v->ch[i].buf || v->ch[i].chunk == 0xFFFFFFFF || lo >= hi) continue;
+			if (err) { v->ch[i].chunk = 0xFFFFFFFF; v->ch[i].age = 0; }
+			else memcpy(v->ch[i].buf + ((lo - a) << 9), from + ((lo - blk) << 9), (hi - lo) << 9);
+		}
+		if (err) return E_IO;
+		in += n; off += n; len -= n;
+	}
+	return 0;
+}
+
 /* ---- options ---- */
 
 u32 parse_opts(const char *s, int *part)
