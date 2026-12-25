@@ -491,6 +491,13 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_JOY_2BUTTONS       "2 Buttons"
 #define MSG_JOY_CD32           "CD32"
 #define MSG_JOY_KEYS           "Keys"
+#define MSG_JOY_PLACES         "Ports"
+#define MSG_JOY_PAD            "Game Pad"
+#define MSG_JOY_SECOND         "Second Keys (W S A D)"
+#define MSG_JOY_PORT1          "Port 1"
+#define MSG_JOY_PORT2          "Port 2"
+#define MSG_JOY_STICK3         "Stick 3"
+#define MSG_JOY_STICK4         "Stick 4"
 #define MSG_JOY_PRESSKEY       "Press Key"
 #define MSG_JOY_KEYPAD         "Keypad Keys"
 #define MSG_JOY_CURSOR         "Cursor Keys"
@@ -627,6 +634,8 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define HW_AGNUS_ID           112     /* Hardware Options: Agnus */
 #define HW_CDAUDIO_ID         113     /* Hardware Options: CD Audio */
 #define HW_CHIPDISP_ID        114     /* Hardware Options: Chip Set Display */
+#define JOY_PAD_ID            115     /* Joystick Options: Game Pad, Second Keys */
+#define JOY_SECOND_ID         116
 #define KF_USE_ID             190     /* Kickstart Options; Use, Save, Cancel: consecutive (OurButtons) */
 #define KF_SAVE_ID            191
 #define KF_CANCEL_ID          192
@@ -1726,6 +1735,8 @@ static STRPTR portLabels[]    = { MSG_SER_MODEM, MSG_SER_PRINTER, NULL };       
 static STRPTR enableLabels[]  = { MSG_ENABLED, MSG_DISABLED, NULL };
 static STRPTR layerLabels[]   = { MSG_DISABLED, MSG_ENABLED, NULL };
 static STRPTR layoutLabels[]  = { MSG_JOY_1BUTTON, MSG_JOY_2BUTTONS, MSG_JOY_CD32, NULL };
+static STRPTR padLabels[]     = { MSG_JOY_PORT2, MSG_JOY_PORT1, MSG_JOY_STICK3, MSG_JOY_STICK4, NULL };   /* HWINFO[17] bits 10-11 */
+static STRPTR secondLabels[]  = { MSG_SER_NONE, MSG_JOY_PORT1, MSG_JOY_STICK3, MSG_JOY_STICK4, NULL };    /* HWINFO[17] bits 14-15 */
 static STRPTR baudLabels[]    = { "110", "300", "600", "1200", "2400", "4800", "9600", "14400", "19200", "28800", "38400", "57600", NULL };
 static const UBYTE baudIndex[12] = { 1, 2, 3, 4, 5, 6, 0, 7, 8, 9, 10, 11 };   /* HWINFO[48] bits 8-15 per label (devices/serial.c) */
 static STRPTR joyFunctions[11] = { "Up", "Down", "Left", "Right", "Red", "Blue", "Green", "Yellow", "Play", "Forward", "Reverse" };
@@ -3502,9 +3513,9 @@ static VOID JoyPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
 ULONG i, k;
-UWORD h1 = BoxH(0,0,3,0), h2 = BoxH(0,0,4,0);           /* Layer, Layout */
+UWORD h1 = BoxH(0,0,3,0), h2 = BoxH(0,0,4,0), h3 = BoxH(0,2,0,0);   /* Layer, Layout, Ports */
 UWORD hk = BoxH(3,0,0,0) + 11 * 8 + 4 + 4;               /* Keys: the list (11 lines, its border), 3 buttons */
-UWORD h = Max(h1 + GAP + h2,hk), y = PageTop(h);
+UWORD h = Max(h1 + GAP + h2 + GAP + h3,hk), y = PageTop(h);
 
     PreparePage(gd,&ng,MSG_JOY_TITLE);
     joy_on = 0;                            /* every key reaches this menu while it is open */
@@ -3530,7 +3541,7 @@ UWORD h = Max(h1 + GAP + h2,hk), y = PageTop(h);
                                       GTMX_Active,     AutoActive(AUTO_JOYLAYER,(HWINFO[17] >> 9) & 1),
                                       TAG_DONE);
 
-    Box(gd,BODY_X,y + h1 + GAP,COL_W,h - h1 - GAP,MSG_JOY_LAYOUT);
+    Box(gd,BODY_X,y + h1 + GAP,COL_W,h2,MSG_JOY_LAYOUT);
     MxAt(gd,AutoLabels(layoutAuto,layoutLabels,layoutLabels[2],autoText[6]),NULL);
     ng.ng_GadgetText = MSG_JOY_LAYOUT;
     ng.ng_GadgetID   = JOY_LAYOUT_ID;
@@ -3538,6 +3549,23 @@ UWORD h = Max(h1 + GAP + h2,hk), y = PageTop(h);
                                       GTMX_Labels,     layoutAuto,
                                       GTMX_Spacing,    MXSP,
                                       GTMX_Active,     AutoActive(AUTO_JOYLAYOUT,hwValid() ? (HWINFO[17] >> 12) & 3 : 2),
+                                      TAG_DONE);
+
+    /* Ports: where the game pad and a second set of keys are (cart/adb.c joy_bits) */
+    Box(gd,BODY_X,y + h1 + GAP + h2 + GAP,COL_W,h - h1 - h2 - 2 * GAP,MSG_JOY_PLACES);
+    LRow(gd);
+    ng.ng_GadgetText = MSG_JOY_PAD;
+    ng.ng_GadgetID   = JOY_PAD_ID;
+    ourGad[2] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
+                                      GTCY_Labels,     padLabels,
+                                      GTCY_Active,     hwValid() ? (HWINFO[17] >> 10) & 3 : 0,
+                                      TAG_DONE);
+    LRow(gd);
+    ng.ng_GadgetText = MSG_JOY_SECOND;
+    ng.ng_GadgetID   = JOY_SECOND_ID;
+    ourGad[3] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
+                                      GTCY_Labels,     secondLabels,
+                                      GTCY_Active,     hwValid() ? (HWINFO[17] >> 14) & 3 : 0,
                                       TAG_DONE);
 
     Box(gd,COL2_X,y,COL_W,h,MSG_JOY_KEYS);
@@ -3583,11 +3611,14 @@ ULONG i;
 
 static VOID JoyUse(struct GlobalData *gd)
 {
-ULONG l = 0, t = 0, i;
+ULONG l = 0, t = 0, p = 0, s = 0, i;
 LONG  v;
 
     GT_GetGadgetAttrs(ourGad[0],window,NULL,GTMX_Active,&l,TAG_DONE);
     GT_GetGadgetAttrs(ourGad[1],window,NULL,GTMX_Active,&t,TAG_DONE);
+    GT_GetGadgetAttrs(ourGad[2],window,NULL,GTCY_Active,&p,TAG_DONE);
+    GT_GetGadgetAttrs(ourGad[3],window,NULL,GTCY_Active,&s,TAG_DONE);
+    HWINFO[17] = (HWINFO[17] & ~0xCC00) | (p & 3) << 10 | (s & 3) << 14;
     if ((v = AutoTake(AUTO_JOYLAYER,l)) >= 0)
         HWINFO[17] = (HWINFO[17] & ~0x200) | (v ? 0x200 : 0);
     if ((v = AutoTake(AUTO_JOYLAYOUT,t)) >= 0)
@@ -3892,6 +3923,7 @@ struct PickRec   *pr;
           | (HWINFO[17] & 4 ? 0x20000 : 0)     /* Agnus NTSC (version 9), */
           | (HWINFO[17] & 0x20 ? 0x100000 : 0) /* CD Audio by the drive, */
           | (HWINFO[17] & 0x40 ? 0x200000 : 0) /* Chip Set Display: Second, */
+          | ((HWINFO[17] >> 10) & 3) << 22 | ((HWINFO[17] >> 14) & 3) << 24   /* the game pad's and the second keys' places, */
           | (hwChip() == 3 ? 0x40000 : 0)      /* the chip set CD32 (version 10), */
           | (hwChip() == 4 ? 0x80000 : 0);     /* SAGA (version 11) */
     for (s2 = 0, i = 0; i < 15; i++)
@@ -3966,6 +3998,7 @@ static VOID ProfileApply(const ULONG *b, ULONG n)
                    | (b[1] >= 9 && (b[14] & 0x20000) ? 4 : 0) | ((b[4] & 1) ? 0x100 : 0) | ((b[4] & 2) ? 0x200 : 0)
                    | ((b[5] & 3) << 12) | (((b[14] >> 4) & 7) << 20) | ((b[14] & 7) <= 6 ? (b[14] & 0xF) << 24 : 0);
         HWINFO[17] = (HWINFO[17] & ~0x60) | (b[14] & 0x100000 ? 0x20 : 0) | (b[14] & 0x200000 ? 0x40 : 0);   /* CD Audio, Chip Set Display */
+        HWINFO[17] = (HWINFO[17] & ~0xCC00) | ((b[14] >> 22) & 3) << 10 | ((b[14] >> 24) & 3) << 14;   /* the game pad's and the second keys' places */
         HWINFO[18] = b[3] == 0 ? 0xFFFFFFFF : b[3] == 1 ? 0x00800000 : b[3] == 2 ? 0 : b[3];
         HWINFO[19] = b[6]; HWINFO[20] = b[7]; HWINFO[21] = b[8] | 0xFF;
         HWINFO[48] = b[9] & (b[1] >= 8 ? 0x3FFF03 : b[1] >= 5 ? 0x1FFF03 : 0xFF03);   /* bootcfg.h CFG_SER; MIDI bits from version 5, the Wi-Fi link from 8 */

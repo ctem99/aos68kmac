@@ -19,7 +19,8 @@ Chip Set CD32 is chosen and the boot disk has no file for its saved games: cartr
 layer, Layout 1 Button/2 Buttons/CD32, keys, presets; Command-Control-J toggles it in AmigaOS;
 lowlevel.library ReadJoyPort is redirected for port 1; in layout CD32 the pad's serial protocol answers
 programs that clock the pad themselves, cart/adb.c; an ADB game pad needs no layer and uses the Layout, Command-Control-J
-toggles the keys alone: devices.md "Game pads (ADB)") and Serial Options (debug console, default
+toggles the keys alone: devices.md "Game pads (ADB)"; the box Ports gives the pad and a second set of keys their places, "A
+second stick, and sticks 3 and 4" there) and Serial Options (debug console, default
 baud, Wi-Fi Link Peer, MIDI Clock, Paula Serial: serial-midi.md "MIDI and the serial ports", "Serial link over
 Wi-Fi"). Use keeps them in the handoff page HWINFO; Boot ends with ColdReboot, which applies
 them. Full Check... opens the Full Check page, whose Restart restarts the Mac into the
@@ -115,6 +116,7 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
 | Display Mode | Mac Default: the mode the ROM chose from the monitor sense lines |
 | Floppy drives | as many as disks are given, at least 2 |
 | Joystick Layer, Layout | Disabled, CD32 |
+| Ports: Game Pad, Second Keys | Port 2, None |
 | Debug Console, Baud Rate | Enabled (Disabled with a MIDI interface on the printer port), 9600 |
 | MIDI Clock | per port the clock stage 2 measured on the TRxC pin (0.5, 1 or 2 MHz), else None |
 | Paula Serial | the printer port when only it has a MIDI interface, else the modem port |
@@ -139,7 +141,8 @@ Use). The resolution is one header for stage 2 and the menu (autocfg.h):
   (version 7), [14] bit 17, Agnus NTSC (version 9). Versions 1-8 stay valid; their settings are manual choices, and the settings added since
   are Automatic. A later version keeps every field and adds only where the earlier ones hold 0: stage 2
   and the Early Startup Control read it (version 7 or later with a valid length) as the version they
-  know, and leave what they do not know.
+  know, and leave what they do not know. The game pad's place, [14] bits 22-23 (HWINFO[17] bits 10-11), and the second keys', bits 24-25
+  (HWINFO[17] bits 14-15; CFG_STICKS), have no version of their own: 0, port 2 and none, in blocks written before.
 
 NTSC chip set: Hardware Options ▸ Agnus NTSC (HWINFO[17] bit 2; the -kernel bench's `qemu -append agnus=ntsc`) presents
 an NTSC Agnus with the NTSC crystal (cart/vecs.c agnus_live): VPOSR's Agnus id $10 more ($10 OCS, $30 ECS, $33 AGA;
