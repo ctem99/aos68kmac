@@ -106,9 +106,12 @@ static void raise_irq(int c) { if (!(intreq & (0x80 << c))) { aud_irqs_c++; aud_
 void paula_dev_irq(int c) { if (intena & (0x80 << c)) raise_irq(c); }
 
 /* ---- rates ---- */
+static void rates(void);
 static void rate(struct pch *p)
 {
-	u32 s = pa.k / p->per, m = p->mode == P_DMA ? pa.smax : SMAX;
+	u32 s, m = p->mode == P_DMA ? pa.smax : SMAX;
+	if (!pa.k) { rates(); return; }                          /* the first sound: all four */
+	s = pa.k / p->per;
 	if (s > SMAX) s = SMAX;
 	if ((adkcon >> (p - pc) & 0x11) == 0x11) s += s;       /* attach both: a word per period */
 	p->step = s > m ? m : s;
@@ -119,7 +122,7 @@ static void rates(void)
 	static u32 k0, b0;
 	u32 s = pa.roll ? SPC + (u32)((((pa.favg >> 8) - FILL) * 231) & ~1023) : pa.spc;
 	int c;
-	if (s == pa.spc && k0 == paula_k && b0 == beam_own) return;
+	if (pa.k && s == pa.spc && k0 == paula_k && b0 == beam_own) return;
 	pa.spc = s; k0 = paula_k; b0 = beam_own;
 	pa.k = mul_div(k0 << 8, s, SPC);
 	pa.smax = mul_div(2u << 24, s, b0);                      /* two samples a line */
