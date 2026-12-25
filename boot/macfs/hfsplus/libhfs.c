@@ -612,7 +612,7 @@ hfslib_find_catalog_record_with_key(
 #endif
 
 		if (hfslib_readd_with_extents(in_vol, buffer, 
-			&bytesread,in_vol->chr.node_size, curnode * in_vol->chr.node_size, 
+			&bytesread,in_vol->chr.node_size, (uint64_t)curnode * in_vol->chr.node_size, 
 			extents, numextents, cbargs) != 0)
 			HFS_LIBERR("could not read catalog node #%i", curnode);
 
@@ -745,7 +745,7 @@ hfslib_find_extent_record_with_key(hfs_volume* in_vol,
 		recnum = 0;
 
 		if (hfslib_readd_with_extents(in_vol, buffer, &bytesread, 
-			in_vol->ehr.node_size, curnode * in_vol->ehr.node_size, extents, 
+			in_vol->ehr.node_size, (uint64_t)curnode * in_vol->ehr.node_size, extents, 
 			numextents, cbargs) != 0)
 			HFS_LIBERR("could not read extents overflow node #%i", curnode);
 
@@ -1069,7 +1069,7 @@ hfslib_find_attribute_record_with_key(hfs_volume* in_vol,
 
 	for (level = 0; level < in_vol->ahr.tree_depth && curnode != 0; level++) {
 		if (hfslib_readd_with_extents(in_vol, node,
-			&bytesread,in_vol->ahr.node_size, curnode * in_vol->ahr.node_size,
+			&bytesread,in_vol->ahr.node_size, (uint64_t)curnode * in_vol->ahr.node_size,
 			extents, numextents, cbargs) != 0)
 			HFS_LIBERR("could not read attribute node #%" PRIu32, curnode);
 
@@ -1236,7 +1236,7 @@ hfslib_find_attribute_records_for_cnid(hfs_volume* in_vol, hfs_cnid_t cnid,
 		nodes_visited++) {
 
 		if (hfslib_readd_with_extents(in_vol, node, &bytesread,
-			in_vol->ahr.node_size, curnode * in_vol->ahr.node_size, extents,
+			in_vol->ahr.node_size, (uint64_t)curnode * in_vol->ahr.node_size, extents,
 			numextents, cbargs) != 0)
 			HFS_LIBERR("could not read attribute node #%" PRIu32, curnode);
 
@@ -1431,7 +1431,7 @@ hfslib_get_directory_contents(
 		recnum = 0;
 
 		if (hfslib_readd_with_extents(in_vol, buffer, &bytesread, 
-			in_vol->chr.node_size, curnode * in_vol->chr.node_size, extents, 
+			in_vol->chr.node_size, (uint64_t)curnode * in_vol->chr.node_size, extents, 
 			numextents, cbargs) != 0)
 			HFS_LIBERR("could not read catalog node #%i", curnode);
 
