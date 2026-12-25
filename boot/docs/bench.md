@@ -12,7 +12,11 @@ once; a prefix as argument builds elsewhere, and `QEMU=<prefix>/bin/qemu-system-
 A disk answers in the host's time, unless AOS_DISK_NS=<ns> is in qemu's environment: then each read and write is answered that many ns of the
 guest's clock after the request (qemu-scsi-disk-guest-time.patch, which also lists AOS_DISK_VAR, AOS_DISK_SEED and AOS_DISK_LOG). For a
 measurement whose figures hold waits for the disk, under `-icount`; class Qemu sets it for one run with `disk_ns=` (diagnostics.md "Speed set").
-Not together with savevm.
+Not together with savevm; with `-icount rr=record` or `rr=replay` qemu says why and ends with 1.
+
+What a program sees: PACK and UNPK run as on a 68040 (qemu-m68k-pack-unpk.patch; stock qemu takes them for OR), and the ADB transceiver polls
+for the next key or mouse reply only once the guest has ended the last read (qemu-adb-end-of-read.patch): a key pressed while the processor is held
+up in a read is not lost.
 
 Speed: qemu-tcg-code-map.patch and qemu-mutex-spin.patch. Measured on 2026-12-25 (arm64 host, -icount shift=5,sleep=off): four games side by side,
 each from its saved start, the build without and the one with the five patches from qemu-tcg-code-map.patch on in turn, three times each. The host was

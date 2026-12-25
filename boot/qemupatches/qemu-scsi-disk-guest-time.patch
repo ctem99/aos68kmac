@@ -13,12 +13,17 @@ machine runs, and the answer comes no earlier than after that time.
 A request cancelled while its answer is due (reset of the bus, the device or the machine) is answered at once with
 ECANCELED, as the callers require: blk_aio_cancel would wait for a timer of a clock that stands. What a write
 cancelled so has written stays written. Commands that only flush (SYNCHRONIZE CACHE, VERIFY) take the host's time.
-Not for savevm while a request waits: the timer is not saved. Apply with patch -p1.
+Not for savevm while a request waits: the timer is not saved. Not with -icount rr=record or rr=replay: a recorded
+request ends at a checkpoint of the main loop, for which the read done at once would wait without end, so qemu names
+the reason at the first request and exits with 1. Apply with patch -p1.
 
 --- a/hw/scsi/scsi-disk.c
 +++ b/hw/scsi/scsi-disk.c
-@@ -43,6 +43,8 @@
+@@ -41,8 +41,11 @@
+ #include "hw/core/qdev-properties.h"
+ #include "hw/core/qdev-properties-system.h"
  #include "system/dma.h"
++#include "system/replay.h"
  #include "system/system.h"
  #include "qemu/cutils.h"
 +#include "qemu/timer.h"
@@ -26,7 +31,7 @@ Not for savevm while a request waits: the timer is not saved. Apply with patch -
  #include "trace.h"
  #include "qom/object.h"
  
-@@ -4084,7 +4086,142 @@
+@@ -4084,7 +4087,147 @@
      r->req.sense_len = MIN(br->io_header.sb_len_wr, sizeof(r->req.sense));
  }
  #endif
@@ -50,7 +55,7 @@ Not for savevm while a request waits: the timer is not saved. Apply with patch -
 +    int unit;
 +    bool write;
 +} GuestTimeLog;
-+
+ 
 +static struct {
 +    bool ready;
 +    int64_t ns, var;            /* ns -1: the host's own time, as without the patch */
@@ -72,13 +77,18 @@ Not for savevm while a request waits: the timer is not saved. Apply with patch -
 +    }
 +    return v;
 +}
- 
++
 +static void guest_time_init(void)
 +{
 +    const char *e = getenv("AOS_DISK_LOG");
 +
 +    guest_time.ready = true;
 +    guest_time.ns = guest_time_env("AOS_DISK_NS", -1);
++    if (guest_time.ns >= 0 && replay_mode != REPLAY_MODE_NONE) {
++        /* a recorded request ends at a checkpoint of the main loop, which the wait in guest_time_io would hold up */
++        error_report("AOS_DISK_NS does not work with -icount rr=record or rr=replay: start without the one or the other");
++        exit(1);
++    }
 +    guest_time.var = guest_time_env("AOS_DISK_VAR", 0);
 +    guest_time.rng = (guest_time_env("AOS_DISK_SEED", 1) * 0x9E3779B97F4A7C15ull) | 1;
 +    if (e && *e) {
@@ -169,7 +179,7 @@ Not for savevm while a request waits: the timer is not saved. Apply with patch -
  static
  BlockAIOCB *scsi_dma_readv(int64_t offset, QEMUIOVector *iov,
                             BlockCompletionFunc *cb, void *cb_opaque,
-@@ -4092,7 +4229,7 @@
+@@ -4092,7 +4235,7 @@
  {
      SCSIDiskReq *r = opaque;
      SCSIDiskState *s = DO_UPCAST(SCSIDiskState, qdev, r->req.dev);
@@ -178,7 +188,7 @@ Not for savevm while a request waits: the timer is not saved. Apply with patch -
  }
  
  static
-@@ -4103,7 +4240,7 @@
+@@ -4103,7 +4246,7 @@
      SCSIDiskReq *r = opaque;
      SCSIDiskState *s = DO_UPCAST(SCSIDiskState, qdev, r->req.dev);
      int flags = r->need_fua ? BDRV_REQ_FUA : 0;

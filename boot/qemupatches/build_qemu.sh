@@ -20,6 +20,8 @@
 #   qemu-m68k-cpush.patch         CPUSH and CINV end the translated block: instructions written ahead of them are seen
 #   qemu-icount-warp.patch        -icount sleep=off: the clock no longer depends on when the host runs the main loop
 #   qemu-scsi-disk-guest-time.patch  AOS_DISK_NS=<ns>: a disk answers after that time of the guest's clock (off without it)
+#   qemu-m68k-pack-unpk.patch     PACK and UNPK, which a 68040 has: stock qemu runs their opcodes as OR
+#   qemu-adb-end-of-read.patch    ADB: no autopoll before a read has ended, so a key pressed then is not lost
 # QEMU_PATCHES="<patch> ..." (empty: none) builds with only those, into the PREFIX given (not the default).
 # JOBS=<n>: compilers at once (default: the processors).
 # The install at the end waits until no process runs PREFIX's old binary.
@@ -33,7 +35,7 @@ set -eu
 VER=11.1.2
 SHA=731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016
 URL=https://download.qemu.org/qemu-$VER.tar.xz
-PATCHES="qemu-m68k-movec-68040.patch qemu-m68k-fsave.patch qemu-darwin-poll.patch qemu-scsi-daynaport.patch qemu-bluescsi-toolbox.patch qemu-scsi-cd-audio.patch qemu-macfb-dafb-base.patch qemu-coreaudio-volume.patch qemu-esp-pdma-stall.patch qemu-m68k-tlb-modified.patch qemu-tcg-code-map.patch qemu-mutex-spin.patch qemu-tcg-full-buffer.patch qemu-m68k-cpush.patch qemu-icount-warp.patch qemu-scsi-disk-guest-time.patch"
+PATCHES="qemu-m68k-movec-68040.patch qemu-m68k-fsave.patch qemu-darwin-poll.patch qemu-scsi-daynaport.patch qemu-bluescsi-toolbox.patch qemu-scsi-cd-audio.patch qemu-macfb-dafb-base.patch qemu-coreaudio-volume.patch qemu-esp-pdma-stall.patch qemu-m68k-tlb-modified.patch qemu-tcg-code-map.patch qemu-mutex-spin.patch qemu-tcg-full-buffer.patch qemu-m68k-cpush.patch qemu-icount-warp.patch qemu-scsi-disk-guest-time.patch qemu-m68k-pack-unpk.patch qemu-adb-end-of-read.patch"
 case $(uname -m) in arm64) DEFPREFIX=/Volumes/osport/common/qemu-aos-arm64 ;; *) DEFPREFIX=/Volumes/osport/common/qemu-aos ;; esac
 PREFIX=${1:-$DEFPREFIX}
 # QEMU_PATCHES set (empty: stock qemu): only those patches, in that order, and only into a PREFIX of its own, never
