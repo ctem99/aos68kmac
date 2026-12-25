@@ -1050,7 +1050,8 @@ static int complete_wbs(u32 frame, int skip_custom)
  * address; the slots into trapped pages skipped, the restarted MOVEM writes them), a MOVE16 line (wb_line), a locked
  * read-modify-write (LK: TAS, CAS, CAS2; its read cycle faulted, so its write is in no slot and the slots written
  * were earlier writes), or no slot at all (qemu's 68040 restarts every faulted write). */
-static int wbs_done(u32 frame, u16 ssw)
+/* always inline: split by the compiler it costs every trapped access 5 to 7 instructions (registers of acc_fault_c) */
+static inline __attribute__((always_inline)) int wbs_done(u32 frame, u16 ssw)
 {
 	if (ssw & 0x1000) { complete_wbs(frame, 1); return 0; }
 	return complete_wbs(frame, 0) && !wb_line && !(ssw & 0x0200);
@@ -1223,6 +1224,34 @@ static __attribute__((noinline)) void movem_range(const u16 *pc)
 	if ((op & 0x38) != 0x20) tr_hi = ex_lo + n;
 	else tr_lo = ex_hi > n ? ex_hi - n : 0;
 }
+/* a write fault in page 0; apart from acc_take, whose registers every trapped read and write shares */
+static __attribute__((noinline)) int low_fault(u32 frame)
+{
+	u32 fa = F32(0x14), i;
+	u16 ssw = F16(0x0C);
+	/* a write into page 0: completed write-backs (real 68040, do_wb), or the instruction let
+	 * through once, traced (qemu, MOVEM); vbr_low_fix keeps the guarded slots */
+	lowfaults_c++;
+	__asm__ volatile("movec %%vbr, %0" : "=d"(i));
+	if (i && !rmode && !(ssw & 0x0800) && ((fa & 0xFFF) >= 0x400 || vecs_prog_ram(F32(2)))) {
+		/* a program's first write: the page is its memory from here on (low_free), the write done */
+		low_open();
+		puts_("[vecs] page 0 written by a program: writable until VBR 0\n");
+		/* its MOVEC to VBR near this code are rerouted now (vbr.c), so a VBR 0 is virtual from the start */
+		if (vbr_whd_patch(F32(2))) puts_("[vecs] MOVEC to/from VBR rerouted near the page-0 writer\n");
+		if (!(ssw & 0x1000)) complete_wbs(frame, 0);
+		return 1;
+	}
+	if (wbs_done(frame, ssw)) return 1;
+	/* the instruction writes page 0 itself: on VBR 0 a guarded cell (the trace vector among
+	 * them) may hold the program's value until trace_c, so the one instruction runs on vbr_tab */
+	(void)vbr_low_fix(0);
+	low_tr = i == 0 ? 2 : 1;
+	if (i == 0) __asm__ volatile("movec %0, %%vbr" :: "d"((u32)vbr_tab));
+	pte_put(pte_low, *pte_low & ~4u, 0);
+	trace_one(frame);
+	return 1;
+}
 /* The access fault contract (M68040 UM 8.4.6, Table 8-6): what acc_fault_c takes. Everything else goes to
  * the old vector (cart.S acc_orig: the program's or Kickstart's handler, else the crash record), and so does a fault
  * that the fault-loop guard (acc_fault_c, below) finds coming back without its instruction completing.
@@ -1297,30 +1326,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	}
 	if (!(ssw & 0x0400)) return fix_fault(frame);      /* a bus error: fix_tab */
 	cia = cia_page(pg);
-	if (low_page(pg)) {
-		/* a write into page 0: completed write-backs (real 68040, do_wb), or the instruction let
-		 * through once, traced (qemu, MOVEM); vbr_low_fix keeps the guarded slots */
-		lowfaults_c++;
-		__asm__ volatile("movec %%vbr, %0" : "=d"(i));
-		if (i && !rmode && !(ssw & 0x0800) && ((fa & 0xFFF) >= 0x400 || vecs_prog_ram(F32(2)))) {
-			/* a program's first write: the page is its memory from here on (low_free), the write done */
-			low_open();
-			puts_("[vecs] page 0 written by a program: writable until VBR 0\n");
-			/* its MOVEC to VBR near this code are rerouted now (vbr.c), so a VBR 0 is virtual from the start */
-			if (vbr_whd_patch(F32(2))) puts_("[vecs] MOVEC to/from VBR rerouted near the page-0 writer\n");
-			if (!(ssw & 0x1000)) complete_wbs(frame, 0);
-			return 1;
-		}
-		if (wbs_done(frame, ssw)) return 1;
-		/* the instruction writes page 0 itself: on VBR 0 a guarded cell (the trace vector among
-		 * them) may hold the program's value until trace_c, so the one instruction runs on vbr_tab */
-		(void)vbr_low_fix(0);
-		low_tr = i == 0 ? 2 : 1;
-		if (i == 0) __asm__ volatile("movec %0, %%vbr" :: "d"((u32)vbr_tab));
-		pte_put(pte_low, *pte_low & ~4u, 0);
-		trace_one(frame);
-		return 1;
-	}
+	if (low_page(pg)) return low_fault(frame);
 	if (vbr_page(pg)) {
 		/* a write into the private vector table: as for a CIA page, completed write-backs (real
 		 * 68040) or the instruction let through once, traced (qemu, MOVEM); trace_c compares the
