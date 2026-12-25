@@ -979,6 +979,8 @@ Amiga acts on them at once (chip.c custom_write POTGO, vecs.c cia_write). HRM ch
   up to the mouse's place, 0 to 255, and stays there until the next START.
 - Port 1 has a stick from its first press until a mouse button is pressed: JOY0DAT then has the stick's directions in its bits 9, 8, 1 and 0
   and the mouse's counters in the others.
+- Cost, HWProbe SPEED in qemu at 32 ns an instruction, two runs each: a tick 24.4 to 24.7 us, 0.5 to 0.8 us (2 to 3 %) of it for
+  the port and paddle lines; a write to the parallel port's PRB or DDRB of CIA-A 14.3 us, 2.3 us of it for the pins.
 
 ### Game pad module
 
