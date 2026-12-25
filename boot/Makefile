@@ -102,7 +102,7 @@ $(O)/s2video.o: CF = -Os $(S2FLAGS) -mpcrel
 $(O)/s2video.o: s2video.c $(O)/s2video.o.cmd | $(O)
 	$(CCMD) $(DEP) -c s2video.c -o $@
 # the countdown's picture (s2boing.c, boing.h)
-$(O)/s2boing.o: CF = -O2 -fno-merge-constants $(S2FLAGS) -mpcrel
+$(O)/s2boing.o: CF = -Os -fno-merge-constants $(S2FLAGS) -mpcrel
 $(O)/s2boing.o: s2boing.c $(O)/s2boing.o.cmd | $(O)
 	$(CCMD) $(DEP) -c s2boing.c -o $@
 # ADB game pads (s2pad.c, pad/pad.h)
