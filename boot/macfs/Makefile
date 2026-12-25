@@ -1,7 +1,7 @@
 # Filesystem handler for Mac and CD volumes (README.md "Filesystem handler"): ../out/macfs/MacFileSystem and its
-# back ends in load files of their own, MacFileSystem.hfsplus and MacFileSystem.iso (becalls.h), each one hunk
-# with RELOC32 (macfs.ld, p96/elf2hunk.py). "make host": ../out/macfs/host-<arch>/fstool, the same volume layer
-# and back ends on disk images of the host (tests).
+# back ends in load files of their own, MacFileSystem.hfsplus, MacFileSystem.hfspluswrite (the same with writing)
+# and MacFileSystem.iso (becalls.h), each one hunk with RELOC32 (macfs.ld, p96/elf2hunk.py). "make host":
+# ../out/macfs/host-<arch>/fstool, the same volume layer and back ends on disk images of the host (tests).
 CC      = m68k-elf-gcc
 LD      = m68k-elf-ld
 O      ?= ../out/macfs
@@ -17,8 +17,10 @@ LHFSFL  = -Ilibhfs -w
 HFSPFL  = -Ihfsplus -w '-D__KERNEL_RCSID(a,b)='
 OBJ     = $(O)/start.o $(O)/handler.o $(O)/vfs.o $(O)/charset.o $(O)/be_hfs.o $(O)/libc.o $(patsubst %,$(O)/lh_%.o,$(LHFS))
 HFSPOBJ = $(O)/bemod_hfsp.o $(O)/be_hfsp.o $(O)/hp_libhfs.o $(O)/hp_unicode.o
+# with writing: be_hfsp.c in its other form and the engine
+HFSPWOBJ = $(O)/bemod_hfsp.o $(O)/be_hfsp_w.o $(O)/hfspw.o $(O)/hp_libhfs.o $(O)/hp_unicode.o
 ISOOBJ  = $(O)/bemod_iso.o $(O)/be_iso.o
-all: $(O)/MacFileSystem $(O)/MacFileSystem.hfsplus $(O)/MacFileSystem.iso
+all: $(O)/MacFileSystem $(O)/MacFileSystem.hfsplus $(O)/MacFileSystem.hfspluswrite $(O)/MacFileSystem.iso
 
 $(O):
 	mkdir -p $(O)
@@ -37,12 +39,16 @@ $(O)/vfs.o $(O)/charset.o: CF = $(OPT_CORE)
 $(O)/libc.o: CF =
 $(O)/be_hfs.o: CF = -Ilibhfs -Wno-unused-label $(OPT_HFS)
 $(O)/be_hfsp.o: CF = '-D__KERNEL_RCSID(a,b)=' $(OPT_HFSP)
+$(O)/be_hfsp_w.o: CF = '-D__KERNEL_RCSID(a,b)=' -DHFSP_WRITE -DHFSP_WRITE_ALWAYS $(OPT_HFSP)
+$(O)/hfspw.o: CF = '-D__KERNEL_RCSID(a,b)=' $(OPT_HFSP)
 $(O)/be_iso.o: CF = $(OPT_ISO)
 $(O)/lh_%.o: CF = $(LHFSFL) $(OPT_HFS)
 $(O)/hp_%.o: CF = $(HFSPFL) $(OPT_HFSP)
 $(O)/bemod_hfsp.o: CF = -DBE_KIND=BE_HFSP -DBE_OPS=hfsp_ops
 $(O)/bemod_iso.o: CF = -DBE_KIND=BE_ISO -DBE_OPS=iso_ops
 $(O)/bemod_%.o: bemod.c $(O)/bemod_%.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/be_hfsp_w.o: be_hfsp.c $(O)/be_hfsp_w.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
 $(O)/%.o: %.S $(O)/%.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
@@ -64,6 +70,10 @@ $(O)/MacFileSystem.hfsplus: $(HFSPOBJ) macfs.ld ../p96/elf2hunk.py
 	$(LD) -q --gc-sections -e _start -T macfs.ld -o $(O)/hfsplus.elf $(HFSPOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	python3 -I ../net/chkops.py $(O)/hfsplus.elf
 	python3 -I ../p96/elf2hunk.py $(O)/hfsplus.elf $@ > /dev/null
+$(O)/MacFileSystem.hfspluswrite: $(HFSPWOBJ) macfs.ld ../p96/elf2hunk.py
+	$(LD) -q --gc-sections -e _start -T macfs.ld -o $(O)/hfspluswrite.elf $(HFSPWOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	python3 -I ../net/chkops.py $(O)/hfspluswrite.elf
+	python3 -I ../p96/elf2hunk.py $(O)/hfspluswrite.elf $@ > /dev/null
 $(O)/MacFileSystem.iso: $(ISOOBJ) macfs.ld ../p96/elf2hunk.py
 	$(LD) -q --gc-sections -e _start -T macfs.ld -o $(O)/iso.elf $(ISOOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	python3 -I ../net/chkops.py $(O)/iso.elf
@@ -73,7 +83,7 @@ $(O)/MacFileSystem.iso: $(ISOOBJ) macfs.ld ../p96/elf2hunk.py
 # (records: the host cc's version, HOSTCF and the object's CF)
 HOSTCF = -O2 -Wall -Wno-pointer-sign -I. -Ilibhfs
 H = $(O)/host-$(shell uname -m)
-HOSTOBJ = $(patsubst %,$(H)/lh_%.o,$(LHFS)) $(H)/hp_libhfs.o $(H)/hp_unicode.o $(patsubst %,$(H)/%.o,vfs charset be_hfs be_iso be_hfsp) \
+HOSTOBJ = $(patsubst %,$(H)/lh_%.o,$(LHFS)) $(H)/hp_libhfs.o $(H)/hp_unicode.o $(patsubst %,$(H)/%.o,vfs charset be_hfs be_iso be_hfsp hfspw) \
           $(H)/fstool.o
 HOSTVER := $(shell cc --version 2>/dev/null | head -1)
 $(HOSTOBJ): CC = cc
@@ -81,7 +91,8 @@ $(HOSTOBJ): CFLAGS = $(HOSTCF)
 $(HOSTOBJ): CCVER = $(HOSTVER)
 $(H)/lh_%.o: CF = -w
 $(H)/hp_%.o: CF = -w -Ihfsplus -DHAVE_OSBYTEORDER_H=1 '-D__KERNEL_RCSID(a,b)='
-$(H)/be_hfsp.o: CF = -DHAVE_OSBYTEORDER_H=1 '-D__KERNEL_RCSID(a,b)='
+$(H)/be_hfsp.o: CF = -DHAVE_OSBYTEORDER_H=1 '-D__KERNEL_RCSID(a,b)=' -DHFSP_WRITE
+$(H)/hfspw.o: CF = -DHAVE_OSBYTEORDER_H=1 '-D__KERNEL_RCSID(a,b)='
 $(H)/lh_%.o: libhfs/%.c $(H)/lh_%.o.cmd
 	$(CCMD) $(DEP) -c $< -o $@
 $(H)/hp_%.o: hfsplus/%.c $(H)/hp_%.o.cmd
