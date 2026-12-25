@@ -15,6 +15,8 @@ onto an AmigaOS system volume image (an HDF / partition image):
   SYS:AmiTCP/db/passwd, group         from the archive's -example files (usergroup.library)
   SYS:Libs/usergroup.library, SYS:Devs/netinfo.device
   SYS:Devs/Networks/macether.device   ours (make -C net): SANA-II driver for the Mac's Ethernet port, unit 0
+  SYS:Modem, SYS:Devs/Networks/macppp.device   the extra Modem (install_modem; extras.py), not made by this command: MacPPP
+                                      with ppp-up, ppp-down, Settings and ReadMe (pppcmd.c, macppp.c)
   SYS:Devs/Networks/daynaport.device  ours (make -C net): SANA-II driver for the DaynaPORT on macscsi.device,
                                       unit = SCSI ID
   S:User-Startup                      block between ;BEGIN/;END network: assign, path, run startnet (a block
@@ -128,6 +130,65 @@ EndIF
 '''
 
 
+# the drawer of MacPPP (pppcmd.c): its settings as they come, and what the user reads first
+MODEM = 'Modem/'
+MODEM_SETTINGS = '''; SYS:Modem/Settings: the internet connection that MacPPP makes.
+; One NAME=value a line; a line that starts with ";" is not read.
+; The password stands here as plain text: whoever uses this system can
+; read it.
+
+; The Mac's serial port: modem or printer
+PORT=modem
+; Bits per second between the Mac and the modem, 110 to 57600
+RATE=57600
+; hardware, xonxoff or none
+HANDSHAKE=hardware
+; ppp or slip
+LINK=ppp
+; The largest packet, 68 to 1500 bytes
+MTU=576
+
+; The modem: take the ";" away and set your provider's number. Without DIAL
+; there is no modem but a cable to another computer.
+;INIT=ATZ
+;DIAL=ATDT5550100
+
+; The login your provider gave you
+;USER=name
+;PASSWORD=word
+
+; Needed for LINK=slip only: this end's address and the far end's
+;LOCAL=192.0.2.10
+;PEER=192.0.2.1
+; A name server, when the far end gives none
+;DNS=192.0.2.53
+; A login as text before the link: text awaited and text sent, in turn
+;SCRIPT=ogin: name word: "my word"
+'''
+MODEM_README = '''Internet by Modem
+
+MacPPP connects this system to the internet over a serial port of the Mac:
+PPP or SLIP, by a modem that it dials, or over a null-modem cable to another
+computer. It needs a TCP/IP stack: Internet (AmiTCP) among the extras.
+
+1. Open a Shell and enter: Ed SYS:Modem/Settings
+   Take the ";" away before INIT, DIAL, USER and PASSWORD and set your
+   provider's number and your login. Menu Project: Save, then Quit.
+2. Double-click MacPPP. Its window says "Connected" with the two addresses.
+3. The window's close gadget ends the connection and hangs up. From a Shell:
+   SYS:Modem/MacPPP, and SYS:Modem/MacPPP STOP to end it.
+
+The password stands in the file Settings as plain text. Whoever can start
+this system, or read its disk, can read it.
+
+The name servers of a connection stay entered in AmiTCP after it has ended,
+until the next restart.
+
+ppp-up and ppp-down are run by MacPPP when the link is up and when it has
+ended: they set AmiTCP's interface and route.
+'''
+
+
 def startnet(devid=4, test=False):
     blocks = ''.join(CONNECTION.replace('@IF@', i).replace('@DRIVER@', d).replace('@UNIT@', u).replace('@WHAT@', w) for i, d, u, w in CONNECTIONS)
     return (STARTNET.replace('@CONNECTIONS@', blocks).replace('@ID@', str(devid)).replace('@OUT@', '>SER:' if test else '>>T:startnet.log')
@@ -187,6 +248,25 @@ def install_driver(vol, build=BUILD, driver='daynaport.device'):
     with open(os.path.join(build, driver), 'rb') as f: data = f.read()
     vol.delete('Devs/Networks/' + driver)
     vol.write('Devs/Networks/' + driver, data)
+
+
+def install_modem(vol, build=BUILD):
+    """MacPPP with its drawer, icons included, and macppp.device; Settings that are there already stay as they are; vol, build and what is raised: install"""
+    import extras
+    tools, texts = extras.script('amiga', 'install.py'), extras.script('amiga', 'whdload.py')
+    picture = vol.read(tools.TEMPLATE)
+    drawer, text = texts.drawer_icon(vol.read('Storage/Printers.info')), texts.text_icon(picture)
+    install_driver(vol, build, 'macppp.device')
+    if not vol.exists(MODEM[:-1]) and not vol.makedir(MODEM[:-1]): raise amivol.VolError('Not made: the drawer %s' % MODEM[:-1])
+    files = [(MODEM[:-1] + '.info', drawer), (MODEM + 'MacPPP.info', tools.tool_icon(picture)), (MODEM + 'Settings.info', text),
+             (MODEM + 'ReadMe', MODEM_README.encode('latin-1')), (MODEM + 'ReadMe.info', text)]
+    if not vol.exists(MODEM + 'Settings'): files.append((MODEM + 'Settings', MODEM_SETTINGS.encode('latin-1')))
+    for p, path in ((MODEM + 'MacPPP', os.path.join(build, 'MacPPP')), (MODEM + 'ppp-up', os.path.join(HERE, 'ppp-up')), (MODEM + 'ppp-down', os.path.join(HERE, 'ppp-down'))):
+        with open(path, 'rb') as f: files.append((p, f.read()))
+    for p, data in files:
+        vol.delete(p)
+        vol.write(p, data)
+        if p in (MODEM + 'ppp-up', MODEM + 'ppp-down'): vol.protect(p, FIBF_SCRIPT)
 
 
 def install_amitcp(vol, build=BUILD, amitcp=AMITCP, devid=4, static=None, start=True, test=None):

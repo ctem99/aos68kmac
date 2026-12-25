@@ -40,6 +40,11 @@ Messages: T:startnet.log.
 A partition whose AmiTCP was put there by an earlier version of the port has a startnet for the DaynaPORT alone: Internet
 (AmiTCP) is to be installed again with Ethernet (net/install.py, or Add Compatibility).
 
+### Modem
+
+The extra Modem has a third driver, macppp.device: PPP or SLIP over a serial port, dialled and ended by the user with MacPPP and
+not by startnet. serial-midi.md "Internet by Modem".
+
 ## macether.device
 
 Sources, by the marks used here: [DS] the DP83932B data sheet in National's Local Area Network Databook of 1992

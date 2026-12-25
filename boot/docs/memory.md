@@ -254,7 +254,9 @@ ADF file went into the menu module; 4,560 and 66,448 with the save states' load,
 manual-mode queues, 2,048 bytes, went to the renderer's tables in exec memory: 2,048 bytes less free fast RAM in every
 image; 4,256 and 64,576 on 2026-12-24, after memmap.h's mm_build, which vecs.c and chip.c each held, was made one: mm_full;
 12,016 and 70,928 from 5,344 and 65,616 on 2026-12-25, after the save states became a module of the boot disk, which takes
-7,884 bytes of fast RAM, RELEASE=1 6,004, from WHDLoad's first start on: cartridge.md "Save states").
+7,884 bytes of fast RAM, RELEASE=1 6,004, from WHDLoad's first start on: cartridge.md "Save states";
+11,696 and 70,624 with the calls of the chips' module, which takes 20,432 bytes of fast RAM, RELEASE=1 20,380, 15,944 of them
+tables, from every cold start on: cartridge.md "The chips' module"; 12,480 and 71,296 with what was merged that day).
 The per-line tables of a program that has the machine (cartridge.md "The beam") took 480 bytes of it, RELEASE=1 480, and no idle page.
 The room is the idle pages' at run time: they are fast RAM until code takes them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.

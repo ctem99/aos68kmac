@@ -4,7 +4,8 @@
  * Every filesystem that stands on macfloppy.device first writes what it holds (ACTION_FLUSH) and leaves the drive
  * alone while the disk goes out (ACTION_INHIBIT). CrossDOS refuses the second with ERROR_OBJECT_IN_USE while a file
  * that was made or written to is open on a disk that is not write protected; a file open for reading only does not
- * hold the disk. Such a file has 5 s to be closed, then the disk stays in. A filesystem that has not been started
+ * hold the disk. Such a file has 5 s to be closed, then the disk stays in; a filesystem that refuses for another
+ * reason keeps it at once, and the text says so. A filesystem that has not been started
  * (dn_Task 0) holds nothing and is not started for this.
  * Position independent, one hunk, no relocations (bench/mkhunk.py): the strings are arrays in one structure. */
 typedef unsigned char u8;
@@ -14,6 +15,8 @@ typedef int s32;
 
 #define TD_EJECT 23
 #define TDERR_DiskChanged 29            /* no disk in the drive */
+#define TDERR_BadUnitNum 32             /* the device has found no floppy controller or no drive */
+#define DEVICELIST 350                  /* exec/execbase.h DeviceList */
 #define ACTION_FLUSH 27
 #define ACTION_INHIBIT 31
 #define ERROR_OBJECT_IN_USE 202
@@ -25,15 +28,18 @@ typedef int s32;
 
 static const struct {
 	char dos[12], intuition[18], dev[17];
-	char ejected[21], nodisk[52], inuse[60], drive[43], nodrive[56];
+	char ejected[21], nodisk[52], inuse[60], refused[56], drive[43], nodrive[56], nodev[56], nomem[56];
 	char title[12], gadget[9], fmt[3];
 } S = {
 	"dos.library", "intuition.library", "macfloppy.device",
 	"Floppy disk ejected\n",
 	"Not ejected: floppy disk (no disk in the drive)\n",
 	"Not ejected: floppy disk (a file is open for writing)\n",
+	"Not ejected: floppy disk (refused by its filesystem)\n",
 	"Not ejected: floppy disk (drive error)\n",
 	"Not opened: macfloppy.device (no floppy drive found)\n",
+	"Not opened: macfloppy.device (not found in DEVS:)\n",
+	"Not opened: macfloppy.device (not enough memory)\n",
 	"EjectFloppy", "Continue", "%s",
 };
 
@@ -110,7 +116,7 @@ static u32 filesystems(u32 *port)
 
 static u32 packet(u32 port, u32 type, u32 arg) { return dc(-240, port, type, arg); }   /* DoPkt */
 
-/* 1 = the filesystem is off the drive, 0 = it knows no ACTION_INHIBIT, -1 = refused */
+/* 1 = the filesystem is off the drive, 0 = it knows no ACTION_INHIBIT, -1 = a file is open, -2 = refused otherwise */
 static int inhibit(u32 port)
 {
 	u32 i, e;
@@ -118,15 +124,27 @@ static int inhibit(u32 port)
 		if (packet(port, ACTION_INHIBIT, DOSTRUE)) return 1;
 		e = dc(-132, 0, 0, 0);                                     /* IoErr */
 		if (e == ERROR_ACTION_NOT_KNOWN) return 0;
-		if (e != ERROR_OBJECT_IN_USE) break;
+		if (e != ERROR_OBJECT_IN_USE) return -2;
 		dc(-198, 5, 0, 0);                                         /* Delay(0.1 s) */
 	}
 	return -1;
 }
 
+/* why the device did not open. Its own "nothing there" is TDERR_BadUnitNum; every other failure is IOERR_OPENFAIL, from exec
+ * for a device that is not there, or from the device, which then stands in the list, for want of memory */
+static const char *unopened(u8 err)
+{
+	u32 there;
+	if (err == TDERR_BadUnitNum) return S.nodrive;
+	ca(exec, -132, 0, 0, 0, 0);                                        /* Forbid */
+	there = ca(exec, -276, 0, 0, (u32)exec + DEVICELIST, (u32)S.dev);  /* FindName */
+	ca(exec, -138, 0, 0, 0, 0);                                        /* Permit */
+	return there ? S.nomem : S.nodev;
+}
+
 static const char *eject(void)
 {
-	const char *m = S.nodrive;
+	const char *m = S.nomem;
 	u32 mp = ca(exec, -666, 0, 0, 0, 0), port[MAXFS], n, i;            /* CreateMsgPort */
 	u8 *io = mp ? (u8 *)ca(exec, -654, 48, 0, mp, 0) : 0, held[MAXFS]; /* CreateIORequest(port, sizeof IOStdReq) */
 	int e;
@@ -137,7 +155,7 @@ static const char *eject(void)
 			packet(port[i], ACTION_FLUSH, 0);
 			e = inhibit(port[i]);
 			held[i] = e > 0;
-			if (e < 0) { m = S.inuse; n = i; }
+			if (e < 0) { m = e == -1 ? S.inuse : S.refused; n = i; }
 		}
 		if (!m) {
 			*(u16 *)(io + 28) = TD_EJECT; io[30] = 0;
@@ -147,7 +165,7 @@ static const char *eject(void)
 		}
 		while (n--) if (held[n]) packet(port[n], ACTION_INHIBIT, 0);
 		ca(exec, -450, 0, 0, 0, (u32)io);                          /* CloseDevice */
-	}
+	} else if (io) m = unopened(io[31]);
 	if (io) ca(exec, -660, 0, 0, (u32)io, 0);                          /* DeleteIORequest */
 	if (mp) ca(exec, -672, 0, 0, mp, 0);                               /* DeleteMsgPort */
 	return m;
