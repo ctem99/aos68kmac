@@ -171,7 +171,7 @@ PARTS = ('macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'boo
 CD_PARTS = ('Install', 'InstallExtras')
 EXTRAS = ('toolboxfs/ToolboxFileSystem', 'MacChipset', 'cd32/cd.device', 'cd32/freeanim.library', 'net/macether.device', 'net/daynaport.device', 'net/dhcpc', 'net/httpget',
           'macfloppy/macfloppy.device', 'macfloppy/EjectFloppy', 'net/macppp.device', 'net/MacPPP', 'MacSerial',
-          'ahi/macsound.audio', 'ahi/MACSOUND')
+          'ahi/macsound.audio', 'ahi/MACSOUND', 'macfs/MacFileSystem.hfspluswrite')
 BENCH = ('hwp/HWProbe', 'cdtest', 'macmidi')       # these beside the release build's drawer: one build for both
 
 
