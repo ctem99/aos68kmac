@@ -271,11 +271,11 @@ $(O)/akiko.mod: $(O)/ak_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
 
 # Chunky module (chunky/chunky.c, docs/cartridge.md "Chip set Chunky"): the chunky plane, loaded only for that chip set; a load
 # file like Akiko's (mkimage.py --chunky)
-$(O)/sg_mod.o: CF = -fno-auto-inc-dec -fomit-frame-pointer
-$(O)/sg_mod.o: chunky/chunky.c $(O)/sg_mod.o.cmd | $(O)
+$(O)/chunky_mod.o: CF = -fno-auto-inc-dec -fomit-frame-pointer
+$(O)/chunky_mod.o: chunky/chunky.c $(O)/chunky_mod.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
-$(O)/chunky.mod: $(O)/sg_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
-	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/chunky.elf $(O)/sg_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+$(O)/chunky.mod: $(O)/chunky_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/chunky.elf $(O)/chunky_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) $(O)/chunky.elf
 	$(PY) p96/elf2hunk.py $(O)/chunky.elf $@ > /dev/null
 
