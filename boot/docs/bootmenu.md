@@ -231,6 +231,8 @@ block v4 [49]): Disabled, Minimum, Standard, Maximum, with Automatic first.
 - 16-bit output: every sound chip audio.c drives (ASC, EASC; the capability table's sound output
   bits are 8 on all of them) has 8-bit FIFOs, so Standard and Maximum always dither to 8 bits. A
   16-bit path needs a driver for a 16-bit sound chip (AV Macs, AHI).
+- AHI's sound (ahi.md) goes through the same mixer and the same 8 bits: dithered at Standard and Maximum, cut at Minimum, heard alone at
+  Disabled. Maximum's filters leave it as it is, and the cost measured below is Paula's alone.
 - Ghosting (autocfg.h paula_ghost): without a sound chip every level but Disabled; otherwise a level
   whose cost exceeds half the CPU (CPU index from stage 2). Automatic takes the highest level that
   costs at most 20 % (auto_paula).
