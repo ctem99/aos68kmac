@@ -130,6 +130,7 @@ struct cnode {
 	u8 fresh;                       /* free on the medium */
 	u8 freed;                       /* freed in this cycle: 1 a leaf, 2 an index node */
 	u8 split;                       /* a leaf whose upper records are in a fresh one too: written next after that */
+	u8 lost;                        /* a leaf without its first record; the index gets the new first key when the leaf is written */
 	u8 moved;                       /* a leaf with another first key or neighbour: the index or the links on the medium do not fit it */
 	u8 *buf;
 };
@@ -165,8 +166,9 @@ struct hw {
 	u64 base, alt;                  /* byte of the medium at which the volume begins; its second header, from there */
 	u32 bs, bshift, total;
 	u8 vh[512];
-	int clean, mounted, dead, dropped, mut, structural, err, hfsx, reclaim;
-	u32 lostfirst;                  /* the leaf that lost its first record in this cycle */
+	int clean, mounted, dead, dropped, mut, structural, lostfirst, err, hfsx, reclaim;
+	u32 longer;                     /* bytes index nodes can still need for the first keys of those leaves (cnode.lost) */
+	int late;                       /* a leaf that loses its first record is only marked so */
 	int moving;                     /* a record changes its place within a leaf: no flush before the old one is out */
 	int dir;                        /* the order of the changed leaves: 1 from the last key to the first, -1 the other way */
 	struct tree tr[3];              /* in the order they are written: extents, attributes, catalog */
@@ -748,7 +750,10 @@ static int remove_at(struct tree *t, struct path *p, int l, u32 i)
 	if (!c) return t->w->err;
 	rec_out(t, c->buf, i);
 	mark(c);
-	if (nrec(c->buf)) return i ? 0 : key_up(t, p, l, c);
+	if (nrec(c->buf)) {
+		if (!i && !l && t->w->late) { c->lost = 1; return 0; }
+		return i ? 0 : key_up(t, p, l, c);
+	}
 	f = g32(c->buf + ND_FLINK); b = g32(c->buf + ND_BLINK); num = c->num;
 	if (b) { if (!(s = bt_node(t, b))) return t->w->err; p32(s->buf + ND_FLINK, f); s->moved = !l; mark(s); }
 	if (f) { if (!(s = bt_node(t, f))) return t->w->err; p32(s->buf + ND_BLINK, b); s->moved = !l; mark(s); }
@@ -1018,7 +1023,7 @@ static int node_out(struct tree *t, struct cnode *c, int safe, int index)
 		if ((e = node_part(t, c->num, c->buf, 0, 512, 1))) return e;
 		if (first && (e = head_out(t, c->num, 0))) return e;
 		t->held = copy != 0;
-		return index ? spare_drop(t) : 0;
+		return index > 1 ? spare_drop(t) : 0;
 	}
 	if (leaf && (!safe || index) && (e = spare_drop(t))) return e;
 	if (z > a && (e = node_part(t, c->num, c->buf, a, z, 1))) return e;
@@ -1043,6 +1048,17 @@ static int index_out(struct tree *t, int leaves)
 	}
 }
 
+/* The index gets the first key of leaf c, which is about to be written (cnode.lost). So each such leaf of a cycle
+ * leaves a whole tree on the medium before the next one is touched. No index node is split for it: bt_remove(). */
+static int key_late(struct tree *t, struct cnode *c)
+{
+	struct path p;
+	int e, ex;
+	c->lost = 0;
+	if ((e = bt_find(t, rec(t, c->buf, 0), &p, &ex))) return e;
+	return ex && p.node[0] == c->num ? key_up(t, &p, 0, c) : (t->w->err = E_IO);
+}
+
 /* the changed nodes but the header node */
 static int nodes_out(struct tree *t)
 {
@@ -1062,6 +1078,10 @@ static int nodes_out(struct tree *t)
 		off = b->split || b->moved || b->freed == 1;
 		if (off) left--;
 		if (b->split) left = 0;
+		if (b->lost) {
+			if ((e = key_late(t, b)) || (e = node_out(t, b, whole && rebuildable(t), 1))) return e;
+			continue;
+		}
 		if ((b->fresh || b->freed || b->buf[ND_KIND] != K_LEAF) && (e = spare_drop(t))) return e;
 		if (b->fresh || b->freed || b->buf[ND_KIND] == K_MAP) {
 			if ((e = node_io(t, b->num, b->buf, 1))) return e;
@@ -1104,6 +1124,7 @@ static int flush(struct hw *w, int clean)
 		if (bits_out(w)) return die(w);
 	}
 	w->structural = w->lostfirst = 0;
+	w->longer = 0;
 	if (clean && !w->clean) {
 		if (spare_clear(T_CAT(w))) return die(w);
 		p32(w->vh + VH_MODIFIED, now(w));
@@ -1387,20 +1408,22 @@ static int bt_room(struct tree *t, const u8 *key, u32 len)
 }
 
 /* Free nodes a removal can need: the first key of a leaf that goes makes the next one the key in the index, and
- * a longer key can split an index node */
-static int del_need(struct tree *t, const struct path *p, u32 *need)
+ * a longer key can split an index node. *more: bytes the index gets longer by; what it is still to get (hw.longer)
+ * counts as taken */
+static int del_need(struct tree *t, const struct path *p, u32 *need, u32 *more)
 {
 	const u8 *k = 0;
 	struct cnode *c;
 	u32 l, i;
-	*need = 0;
+	*need = *more = 0;
 	for (l = 0; l < t->depth; l++) {
 		if (!(c = bt_node(t, p->node[l]))) return t->w->err;
 		i = (u32)p->idx[l];
 		if (k) {
 			u32 a = g16(rec(t, c->buf, i)), b = g16(k);
 			if (!t->var) return 0;
-			if (b > a && room(t, c->buf) < b - a) { *need = t->depth + 2; return 0; }
+			if (b > a) *more += b - a;
+			if (b > a && room(t, c->buf) < b - a + t->w->longer) { *need = t->depth + 2; return 0; }
 		} else if (nrec(c->buf) > 1) { if (!i) k = rec(t, c->buf, 1); }
 		else continue;
 		if (i) return 0;
@@ -1408,23 +1431,36 @@ static int del_need(struct tree *t, const struct path *p, u32 *need)
 	return 0;
 }
 
+/* The place of key and what its removal needs. Where that is a split in the index, what waits for the index
+ * (cnode.lost) goes out first: it may leave room enough, and the split is in a cycle of its own */
+static int del_find(struct tree *t, const u8 *key, struct path *p, int *ex, u32 *need, u32 *more)
+{
+	int e;
+	*need = *more = 0;
+	if ((e = bt_find(t, key, p, ex)) || !*ex || (e = del_need(t, p, need, more)) || !*need || !t->w->lostfirst || t->w->moving) return e;
+	if ((e = cycle(t->w)) || (e = bt_find(t, key, p, ex))) return e;
+	return del_need(t, p, need, more);
+}
+
 static int bt_remove(struct tree *t, const u8 *key)
 {
 	struct hw *w = t->w;
 	struct path p;
 	struct cnode *c;
-	u32 need;
+	u32 need, more;
 	int e, ex;
-	if ((!w->moving && (e = begin(w))) || (e = bt_find(t, key, &p, &ex))) return e;
+	if ((!w->moving && (e = begin(w))) || (e = del_find(t, key, &p, &ex, &need, &more))) return e;
 	if (!ex) return E_NOTFOUND;
-	if ((e = del_need(t, &p, &need))) return e;
 	if (need && ((e = bt_reserve(t, need)) || (e = bt_find(t, key, &p, &ex)))) return e;
 	if (!(c = bt_node(t, p.node[0]))) return w->err;
-	/* a leaf that goes, and a second one that loses its first record: a cycle of its own, or the first could not be
-	 * written by way of a copy (node_out()) */
-	if (!w->moving && (nrec(c->buf) == 1 || (!p.idx[0] && w->lostfirst && w->lostfirst != c->num)) && (e = cycle(w))) return e;
-	if (!p.idx[0]) w->lostfirst = c->num;
-	if (remove_at(t, &p, 0, (u32)p.idx[0])) return die(w);
+	if (nrec(c->buf) == 1 && !w->moving && (e = cycle(w))) return e;
+	if (!p.idx[0]) w->lostfirst = 1;
+	if (need) w->structural = 1;
+	else w->longer += more;
+	w->late = !need;
+	e = remove_at(t, &p, 0, (u32)p.idx[0]);
+	w->late = 0;
+	if (e) return die(w);
 	while (t->depth > 1) {
 		if (!(c = bt_node(t, t->root))) return die(w);
 		if (nrec(c->buf) > 1) break;
@@ -1446,7 +1482,7 @@ static int bt_replace(struct tree *t, const u8 *key, const u8 *dat, u32 dlen)
 	u8 r[RECMAX];
 	u32 kl = 2 + g16(key), len = kl + dlen;
 	int e, ex;
-	if ((e = begin(w)) || (e = bt_find(t, key, &p, &ex))) return e;
+	if ((e = begin(w)) || (w->lostfirst && (e = flush(w, 0))) || (e = bt_find(t, key, &p, &ex))) return e;
 	if (!ex) return w->err = E_IO;
 	if (!(c = bt_node(t, p.node[0]))) return w->err;
 	if (room(t, c->buf) + reclen(t, c->buf, (u32)p.idx[0]) < len && (e = cycle(w))) return e;
@@ -1737,7 +1773,7 @@ static int remove_obj(struct hw *w, u32 parent, const u16 *name, int n)
 	struct xl x[2];
 	struct path p;
 	struct cnode *c;
-	u32 len, id, i, j, need, more = 0;
+	u32 len, id, i, j, need, more, n1;
 	int e, ex, isdir;
 	if (n < 1 || n > 255) return E_NOTFOUND;
 	key_cat(key, parent, name, (u32)n);
@@ -1746,10 +1782,8 @@ static int remove_obj(struct hw *w, u32 parent, const u16 *name, int n)
 	isdir = g16(d) == 1;
 	id = g32(d + CR_ID);
 	key_cat(tk, id, 0, 0);
-	if ((e = bt_find(t, tk, &p, &ex))) return e;
+	if ((e = del_find(t, tk, &p, &ex, &n1, &more))) return e;
 	if (!ex) return w->err = E_IO;
-	if ((e = del_need(t, &p, &need))) return e;
-	more = need;
 	if (isdir) {
 		/* what follows the folder's thread is its first object */
 		if (!(c = bt_node(t, p.node[0]))) return w->err;
@@ -1762,8 +1796,8 @@ static int remove_obj(struct hw *w, u32 parent, const u16 *name, int n)
 		if (g32(d + CR_VALENCE) || (c && g32(rec(t, c->buf, i) + 2) == id)) return E_NOTEMPTY;
 	}
 	if (fork_of(w, id, 0) || fork_of(w, id, 1)) return E_INUSE;
-	if ((e = bt_find(t, key, &p, &ex)) || (e = del_need(t, &p, &need))) return e;
-	if ((more || need) && (e = bt_reserve(t, 2 * (t->depth + 2)))) return e;
+	if ((e = del_find(t, key, &p, &ex, &need, &more))) return e;
+	if ((n1 || need) && (e = bt_reserve(t, 2 * (t->depth + 2)))) return e;
 	memset(x, 0, sizeof x);
 	if (!isdir) {
 		if (!(e = xl_load(w, &x[0], d + CR_DATA, 0, id))) e = xl_load(w, &x[1], d + CR_RSRC, 1, id);
@@ -1812,6 +1846,7 @@ static int step(struct hw *w)
 	if (w->structural) return flush(w, 0);
 	if (nodes_out(T_CAT(w))) return die(w);
 	w->lostfirst = 0;
+	w->longer = 0;
 	return 0;
 }
 
