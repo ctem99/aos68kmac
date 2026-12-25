@@ -101,7 +101,7 @@ static u32 meas[3];                /* CAPS_M0..: CPU index, RAM read KB/s, video
 /* the big buffers last in the image (stage2.ld .bss.big): code reaches the rest with 16-bit PC offsets */
 static u8 stack_area[8192] __attribute__((section(".bss.big")));
 static u8 cspec[256 * 8] __attribute__((section(".bss.big")));
-static u32 boing_ram[BO_RAM / 4] __attribute__((section(".bss.big")));
+
 static u8 cpb[64];
 #define MAXCK 8
 u32 ck[2 * MAXCK];         /* physical RAM chunks: start, size (sorted, merged) */
@@ -545,7 +545,8 @@ static int boing_on;                       /* set_clut: the countdown's colours 
 long set_clut(s16 refnum, int depth, u32 *mode)
 {
 	u32 n = 1u << depth, i, at;
-	int k, c;
+	const u8 *c;
+	int k;
 	for (i = 0; i < 64; i++) cpb[i] = 0;
 	for (i = 0; i < n; i++) {
 		u16 r, g, b;
@@ -557,9 +558,9 @@ long set_clut(s16 refnum, int depth, u32 *mode)
 		*(u16 *)(cspec + i * 8) = (u16)i;
 		*(u16 *)(cspec + i * 8 + 2) = r; *(u16 *)(cspec + i * 8 + 4) = g; *(u16 *)(cspec + i * 8 + 6) = b;
 	}
-	for (k = 0; boing_on && (c = boing_entry(k, depth, &at)) >= 0; k++) {
-		*(u16 *)(cspec + at * 8 + 2) = (u16)((c >> 8) * 0x1111); *(u16 *)(cspec + at * 8 + 4) = (u16)((c >> 4 & 15) * 0x1111);
-		*(u16 *)(cspec + at * 8 + 6) = (u16)((c & 15) * 0x1111);
+	for (k = 0; boing_on && (c = boing_entry(k, depth, &at)) != 0; k++) {
+		*(u16 *)(cspec + at * 8 + 2) = (u16)(c[0] * 0x101); *(u16 *)(cspec + at * 8 + 4) = (u16)(c[1] * 0x101);
+		*(u16 *)(cspec + at * 8 + 6) = (u16)(c[2] * 0x101);
 	}
 	/* SetEntries = csCode 3, csParam -> VDSetEntryRecord: csTable (Ptr), csStart (0 = sequential),
 	 * csCount (n - 1) */
@@ -918,9 +919,11 @@ void stage2_main(u32 base, u32 scsi_id)
 		u32 t0, n = 0, last, shown = 0, m;
 		/* the ball of s2boing.c meanwhile: a step for each tick, those a slow screen missed made up for */
 		boing_on = 1;
+		vrec_clear();
+		boing_colours(refnum && !vid_call(refnum, 0, 8) ? *(const u8 **)vrec : 0);   /* cscGetGamma (Video.a) */
 		if (fbdepth == 8 || fbdepth == 4) set_clut(refnum, (int)fbdepth, &m);
 		mac_hidecursor();
-		boing_on = boing_start(boing_ram);
+		boing_on = boing_start(fb, fbrow, fbw, fbh, fbdepth);
 		t0 = last = LM32(0x16A);
 		while (LM32(0x16A) - t0 < 180 && ++n < 400000000) {
 			if (LM32(0x16A) - last >= 30) { last = LM32(0x16A); putc_('.'); }

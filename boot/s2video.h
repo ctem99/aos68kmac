@@ -47,11 +47,10 @@ void vrec_clear(void);
 long vid_call(s16 refnum, int ctl, s16 code);
 u32 vid_dce(s16 refnum);                   /* the open driver's device control entry, 0: none */
 long set_clut(s16 refnum, int depth, u32 *mode);
-#define BO_LINE 1200                      /* longs of a row of the widest screen drawn on */
-#define BO_RAM  (BO_LINE * 4 + 136 * 100)
-int boing_start(u32 *ram);                /* s2boing.c: the countdown's picture */
+int boing_start(u32 at, u32 row, u32 w, u32 h, u32 d);   /* s2boing.c: the countdown's picture */
 void boing_move(u32 n);
-int boing_entry(int k, int depth, u32 *at);
+void boing_colours(const u8 *g);
+const u8 *boing_entry(int k, int depth, u32 *at);
 
 /* s2video.c */
 void vid_boards(s16 *refnum, const struct cfg *c, u32 *vram_rel);
