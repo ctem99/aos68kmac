@@ -565,13 +565,24 @@ table", at address 0 as on a 68000.
   written in (VBR on vbr_tab, or VBR 0); writing the cartridge's own value back changes nothing (WHDLoad
   swaps low chip memory between the operating system and the installed program and writes back what
   it read). Other cells of page 0 take writes as they come. A tick that finds VBR 0 leaves it there.
-- VBR 0 under WHDLoad is virtual (vbr.c vbr_movec): the first time the cartridge finds VBR 0 set by
-  WHDLoad (its process clearing the program's memory above the vectors, a write into page 0 on VBR 0,
-  or the tick), the MOVEC to and from VBR of WHDLoad's code within 96 KB of that point get control
-  register $FFF, which the 68040 rejects as an illegal instruction; cart.S movec_hook carries them out.
+- A vector changed in place: a program may add to a vector instead of writing it (Naughty Ones' replayer adds 48 to its
+  level 6 vector and takes them off again), and what it reads there, in page 0 or in vbr_tab, can be the cartridge's
+  handler. A value in the cartridge's range is therefore the handler the program had in the slot and the same
+  difference (vbr.c vbr_own). A vector copied from another slot is told from it by the handler the slot had: while that
+  is the ROM's, another slot's handler leads to that slot (its stub); once it is the program's, the value is a
+  difference, since the cartridge's handlers lie tens of bytes apart as a program's own do.
+- Page 0 is a program's memory: its first write there, a vector or not, makes the page writable (chip.c low_open), so its
+  supervisor stack can lie in it (a boot block's at $400; on a write protected page the exception frame is a second fault
+  while the first is taken, and the 68040 halts: UM 7.6.3). The guarded cells hold the cartridge's handlers until the
+  program writes them. The start of the next program (dos RunCommand, exec AddTask) protects the page again (chip.c
+  low_shut), so that its first write is seen too. The ROM's writes below $400 leave the page as it is.
+- VBR 0 is virtual (vbr.c vbr_movec), whoever sets it: at that first write, or when the cartridge finds VBR 0 (a write
+  into page 0 on VBR 0, or the tick), the MOVEC to and from VBR in the program's code within 96 KB of that point get
+  control register $FFF, which the 68040 rejects as an illegal instruction; cart.S movec_hook carries them out.
   The CPU stays on vbr_tab, MOVEC VBR,Rn gives 0, and page 0 is the program's own vector table and
   memory, writable (exception frames on a supervisor stack in page 0 and code at $18-$80 work). A MOVEC
-  of another value to VBR returns to the Amiga table the system had. WHDLoad's files are not changed.
+  of another value to VBR returns to the Amiga table the system had. No file is changed. Where no such MOVEC is found
+  (code unpacked later), the program runs on the real VBR 0, as above; it is looked for once in a takeover.
   The scan patches pages of a program's RAM only (chip, fast and extension RAM, vecs.c vecs_prog_ram):
   the block's read-only view (memmap.h MMX_VIEW) holds the cartridge's own MOVEC to VBR, and WHDLoad
   loaded at the top of the fast RAM lies within 96 KB of it (Alien Breed 3D: a write fault there).
@@ -989,7 +1000,9 @@ The handlers on istack (cart/vecs.c install_diag and vecs_init, cart/chip.c; vec
 | Exceptions 3, 5-8, 10 (from aline_hook), 11, 14, 24 (spurious), 31 (level 7) | exc_hook, exc_hook2 | unchanged | none (ISTACK) | yes |
 | Illegal instruction, 4 | movec_hook | unchanged | none (ISTACK) | yes |
 
-The other slots of vbr_tab lead to the Amiga table (cart.S vbr_stubs) without touching istack.
+The other slots of vbr_tab lead to the Amiga table (cart.S vbr_stubs) without touching istack. The stub of a guarded
+slot, which the bus error and trace hooks pass on to, takes the program's handler from the slot's cell in page 0 once the
+program has written one there, else the kept value (vbr_low).
 
 An exception of the handlers' own code (its frame lies on istack; cart/vecs.c exc_report) ends the system, whoever's
 handler the slot holds: the tick or trap it stopped cannot be finished, and a program's handler, entered on istack, would run into
@@ -1088,8 +1101,8 @@ through them in about a millisecond while the TOD, already up to date, stood. Ki
 that stopped now and then. Check: test traps, "CIA-A TOD stood while timer B took what a stall of 71 ms left owed".
 
 Not covered: WHDLoad without these options; WHDLoad's MMU features (Snoop, memory protection,
-ChipNoCache); programs that poll the beam with interrupts masked without setting VBR 0; programs
-other than WHDLoad that set VBR 0 themselves and keep code or their supervisor stack in page 0.
+ChipNoCache); programs that poll the beam with interrupts masked without setting VBR 0; a supervisor stack in
+page 0 before the program's first write there, or on a VBR 0 set by a MOVEC that the search does not find.
 
 ### Save states
 
@@ -1202,12 +1215,12 @@ the Mac's boot disk, from which it loads after a reboot too.
     exec's memory: after a change of the cartridge, the RAM, the Startup-Sequence or the program's options the key differs
     and the load is refused.
 - WHDLoad's return leaves page 0 as the system's again, write protected from the next tick on (cart/chip.c
-  custom_rmode, low_back): WHDLoad's next start is seen by its writes into page 0 on VBR 0. While the page stayed open
+  custom_rmode, low_back), as every program's start does (low_shut): the next one is seen by its first write into page 0. While the page stayed open
   after a run, the second start of WHDLoad in a session was not seen, the Mac's tick went to WHDLoad's vector $78 and
   WHDLoad ended in a wait for a display line that never came.
 - Not covered: an OS swap of WHDLoad (its MOVEC back to the system's table and then 0 again: file loads without
   Preload) ends the takeover for the cartridge, so the slot goes and the next MOVEC with 0 takes a new baseline; a
-  program on the real VBR 0 (not WHDLoad); the Picasso96 board memory.
+  program that is not WHDLoad's (no memory is held for its states: sav.c sav_hold); the Picasso96 board memory.
 
 The format (all values big-endian; offsets from the block's start, which is page aligned):
 
