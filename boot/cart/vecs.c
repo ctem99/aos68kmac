@@ -1173,7 +1173,8 @@ COLD void clk_hook(void)
 	puts_("[vecs] timer.device clock led\n");
 }
 
-/* A read of $DFF018-$DFF01F (chip.c acc_take; frame: the access fault's): DSKBYTR (floppy/drive.c), and INTREQR by code that VERTB's interrupt can interrupt, IPL 0-2. A program that polls it for VERTB while the
+/* A read of $DFF018-$DFF01F (chip.c acc_take; frame: the access fault's): DSKBYTR (floppy/drive.c), and INTREQR by code that
+ * VERTB's interrupt can interrupt, IPL 0-2. A program that polls it for VERTB while the
  * interrupt is enabled (Alien Breed 3D under AmigaOS) finds the bit on an Amiga when a read falls between the vertical
  * blank and the interrupt's start; here the interrupt starts in the tick that sets the bit, so the bit was never seen.
  * One that also read it in the frame before gets it once in the new frame. The same with COPER enabled alone: a list that

@@ -292,29 +292,31 @@ __attribute__((optimize("Os"))) static void spin(struct fdrive *f, u32 d, int ne
 	if (rot_fx >= ROT_END) { rot_fx %= ROT_END; idx = 0x10; }
 }
 
-/* nest: the tick came amid a render; -1: no tick, a register read at IPL 6 or 7 (vecs.c cia_live). The reads move the
- * disk a tick's time at once, and the next tick, whose clocks count from the tick before, leaves out what they had. */
+/* nest: the tick came amid a render; -1: no tick, an access to a CIA register or, at IPL 6 or 7, a custom-page read (vecs.c
+ * cia_live). These move the disk a tick's time at once, so only where no tick came for as long, and the next tick, whose
+ * clocks count from the tick before, leaves out what they had. */
 __attribute__((optimize("Os"))) u8 fd_tick(u32 via_clocks, int nest)
 {
-	static u32 due, had;
+	static u32 due, had;                            /* clocks of the reads the disk has not moved by; all since the last tick */
 	struct fdrive *f;
+	u32 d = due + via_clocks;
 	u8 r;
 	int u;
 	if (nest < 0) {
 		had += via_clocks;
-		if ((due += via_clocks) < 200) return 0;
+		if (d < 200) { due = d; return 0; }
 	} else {
-		if (via_clocks > had) due += via_clocks - had;
+		d = d > had ? d - had : 0;
 		had = 0;
 	}
-	f = head();
+	due = 0;
+	f = sel_mask ? head() : 0;
 	if (dirty_m && !dev_lock && !(dma.on && dma.write)) for (u = 0; u < FD_UNITS; u++) if (fd[u].mfm_dirty) commit(&fd[u]);
 	if (dma.on && !dma.lost && (dmacon & 0x0210) == 0x0210) {
 		if (dma.on > 1) dma.on = nest > 0 ? 3 : dma.on - 1;
 		if (dma.on == 1 && !dev_lock) { rest = 0; dma_run(f); }
 	} else if (polled) { if (nest <= 0) polled--; }
-	else spin(f, due * ROT_PER_CLOCK, nest > 0);
-	due = 0;
+	else spin(f, d * ROT_PER_CLOCK, nest > 0);
 	r = f ? idx : 0;
 	idx = 0;
 	return r;
