@@ -23,7 +23,7 @@ TOP = {'aosmac.py': 'aos68kmac/aosmac.py', 'aos68kmac.command': 'aos68kmac/aos68
 # what no import statement names: the commands of aosmac.py (OTHERS) and the install scripts, loaded by path (aosmac.py module, media.py, extras.py script)
 BY_PATH = ['aos68kmac/window.py'] + ['boot/%s.py' % n for n in (
     'mkdisk', 'mkcd', 'blockcopy', 'amiga/install', 'amiga/midi_install', 'amiga/printer_prefs', 'amiga/whdload', 'bench/hwprobe/install', 'cd32/install',
-    'cdfs/install', 'diskimage/install', 'monitor/install', 'net/install', 'p96/install', 'toolboxfs/install')]
+    'cdfs/install', 'diskimage/install', 'monitor/install', 'net/install', 'p96/install', 'toolboxfs/install', 'ahi/install')]
 WITHOUT = {'qemu'}            # boot/qemu.py, for runs of the source tree: aosmac.py find_qemu does without it
 # the files that the modules read: mkimage.py report.h, kssites.py kshidden.h, monitor/install.py the two others; the AROS ROM
 FILES = ['boot/report.h', 'boot/cart/kshidden.h', 'boot/p96/macmodes.h', 'boot/monitor/macchipset.h'] + [

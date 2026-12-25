@@ -30,7 +30,7 @@ STARTUP = b'C:Copy ENVARC: RAM:ENV ALL\nC:Assign ENV: RAM:ENV\n'
 # on, else optional
 GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('Monitor', 'essential'))),
           ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('DiskImageGui', 'optional'), ('HWProbe', 'recommended'))),
-          ('Software', (('WHDLoad', 'recommended'), ('CD32', 'optional'))),
+          ('Software', (('WHDLoad', 'recommended'), ('AHI', 'recommended'), ('CD32', 'optional'))),
           ('Connections', (('AmiTCP', 'recommended'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('SharedFolder', 'toolbox'), ('MIDI', 'optional'), ('Printer', 'optional'))))
 
 
@@ -103,10 +103,11 @@ def table(build, amiga, p96_files=None):
     the host script makes from the system's own. p96_files: Picasso96 2.0's files {name: data}, else those of $P96_INSTALL"""
     b = lambda *p: os.path.join(build, *p)
     a = lambda *p: os.path.join(amiga, *p)
-    p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, whd, tbfs = (
+    p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, whd, tbfs, ahi = (
         script(*p) for p in (('p96', 'install.py'), ('monitor', 'install.py'), ('amiga', 'install.py'), ('bench', 'hwprobe', 'install.py'),
                              ('cdfs', 'install.py'), ('diskimage', 'install.py'), ('cd32', 'install.py'), ('net', 'install.py'),
-                             ('amiga', 'midi_install.py'), ('amiga', 'printer_prefs.py'), ('amiga', 'whdload.py'), ('toolboxfs', 'install.py')))
+                             ('amiga', 'midi_install.py'), ('amiga', 'printer_prefs.py'), ('amiga', 'whdload.py'), ('toolboxfs', 'install.py'),
+                             ('ahi', 'install.py')))
     fast, pipe = tools.TEMPLATE, 'Devs/DOSDrivers/PIPE.info'
     mount = lambda *names: [('Take', 'Devs/DOSDrivers/%s.info' % n, 'Mount', pipe) for n in names]
     driver = 'Devs/Printers/ImagewriterII'
@@ -166,6 +167,9 @@ def table(build, amiga, p96_files=None):
         ('SharedFolder', 'BlueSCSI Shared Folder', 'The shared folder on the SD card of a BlueSCSI as a disk',
          lambda v: tbfs.install(v, b('toolboxfs', 'ToolboxFileSystem')),
          [('Mark', 'L/ToolboxFileSystem')] + mount('SD0')),
+        ('AHI', 'AHI Sound', 'Sound of AHI programs through the Mac\'s sound output, beside Paula\'s',
+         lambda v: ahi.install(v, b('ahi')),
+         [('Mark', 'Devs/AHI/macsound.audio')] + [('Take', p, 'Copy', p) for p in ahi.OWN]),
     ], net
 
 
