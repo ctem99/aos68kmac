@@ -5384,7 +5384,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				 * planes (playfield 1), PF2H the even planes (playfield 2); HRM "Playfield Horizontal Scrolling".
 				 * The first write to BPL1DAT opens the display, planes and sprites (Minimig denise.v display_ena): the window's cut pixels
 				 * left of the unscrolled fetch are the border, black with BRDRBLNK (the photographs of vAmigaTS Agnus/DDF/AGADDF
-				 * agaddf1-12). A window that fits the screen (lores doubled) is shown whole from there on: the scroll delay's pixels
+				 * agaddf1, 5, 7, 12). A window that fits the screen (lores doubled) is shown whole from there on: the scroll delay's pixels
 				 * and those after the last fetched one are colour 0 of the playfield. A wider one, or one open to the line's end,
 				 * loses those right of the fetch too (a delay of whole words kept), so that a scroll moves the pixels and not the
 				 * window. The sprites show over the delay's pixels: Cannon Fodder's side panel is sprites at H $80 in a

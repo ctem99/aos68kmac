@@ -527,7 +527,7 @@ table", at address 0 as on a 68000.
   in instructions a line: Agony 16,200 before, 8,700 now; Brian the Lion 18,600 and 10,400.
 - Display window under a scroll delay (cart/vecs.c vecs_render, the line's layout; games batch 2, 2026-12-21): a window that
   fits the Mac screen (lores: doubled) is shown whole. The pixels before the place of the first fetched one without a delay are the border:
-  COLOR00, black with BRDRBLNK (the photographs of vAmigaTS Agnus/DDF/AGADDF agaddf1 to agaddf12). Those of BPLCON1's delay
+  COLOR00, black with BRDRBLNK (the photographs of vAmigaTS Agnus/DDF/AGADDF agaddf1, 5, 7 and 12). Those of BPLCON1's delay
   and those after the last are colour 0 of the playfield, BPLAM applied (cart/vecs.c pf_blank). Sprites show from the same place
   on, as Denise opens them with the line's first write of BPL1DAT (Minimig rtl/denise.v 117-123 display_ena; WinUAE
   drawing.cpp sprites_hidden). Before, the window was narrowed by the delay: with DDFSTRT $38 and scroll 15 (Cannon
