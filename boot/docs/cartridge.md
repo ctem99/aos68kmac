@@ -475,7 +475,7 @@ table", at address 0 as on a 68000.
   signatures and sprite signatures). A new row mapping, a line layout change or the rolling band make it a full
   redraw; the Mac.card display base (SetPanning) is not used, since a line spans no whole number of rows (256
   lines on 480). D_RND_SCROLL and D_RND_SCRROWS count the reused renders and the moved rows; bit 1 of D_RND_BAND
-  turns the reuse off (HWProbe SPEED measures both).
+  turns the reuse off (HWProbe SPEED measures both, there with bit 4 set too: every frame drawn whole).
 - A new buffer (cart/vecs.c line_f): a frame that differs from the last drawn one only in the plane pointers and BPLCON1,
   and of which no row can be moved, comes from a program that draws one bitmap while it shows another. Each line's row
   signatures are taken from the new bitmap, and a line with the signatures, the key and the place in the fetch of the line

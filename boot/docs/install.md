@@ -107,6 +107,7 @@ both on any volume image.
 | DiskImages | Disk Image Files: diskimage.device 52.35; needs MacDisks | Workbench, recommended | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
 | DiskImageGui | Disk Image Window: DiskImageGUI, the window for the drives of DiskImages (devices.md "Disk image files"); needs DiskImages and the system's ReAction or ClassAct classes (its lines Files) | Workbench, optional | 85 | SYS:System/DiskImageGUI, LOCALE:Catalogs, ENVARC:DiskImage; LIBS:screennotify.library, SYS:Classes/Images/titlebar.image and png.image where the system has none | diskimage/install.py install_gui |
 | MacFloppy | Mac Floppy Drive: PC and Mac disks in the Mac's own floppy drive (floppy.md "The Mac's floppy drive"); needs MacDisks | Workbench, recommended | 34 | DEVS:macfloppy.device, C:EjectFloppy, SYS:Tools/EjectFloppy, DEVS:DOSDrivers/PCFD, MACFD | macfloppy/install.py |
+| HFSPlusWrite | Writing on HFS+ Volumes: the Mac's HFS+ volumes take writes; a backup of them comes first (cd-hfs.md "Writing HFS+"); needs MacDisks | Workbench, optional | 80 | L:MacFileSystem.hfspluswrite | cdfs/install.py install_hfsplus_write |
 | CD32 | CD32 Disc Support: cd.device, freeanim.library, cdtest, the place for saved games (cd-hfs.md "CD32 programs") | Software, optional | 35 | DEVS:, LIBS:, C:, SYS:Nonvolatile; ENVARC:Sys/nv_location where the system has none | cd32/install.py |
 | Ethernet | Ethernet: the SANA-II driver of the Mac's own port (network.md) | Connections, recommended | 17 | DEVS:Networks/macether.device | net/install.py install_driver |
 | WiFi | BlueSCSI Wi-Fi: its SANA-II driver | Connections, network | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
@@ -120,7 +121,7 @@ both on any volume image.
 | WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
 | AHI | AHI Sound: AHI 4.18 with the driver of the Mac's sound chip (ahi.md); an ahi.device, a preferences program and settings that the system has stay as they are | Software, recommended | 209 | DEVS:AHI/macsound.audio, DEVS:AudioModes/MACSOUND; DEVS:ahi.device, SYS:Prefs/AHI, LIBS:bgui.library and ENVARC:Sys/ahi.prefs where the system has none | ahi/install.py |
 
-All twenty go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a twenty-first, Kickstart Files
+All twenty-one go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a twenty-second, Kickstart Files
 (Software, recommended): the user's Kickstart and .RTB files in DEVS:Kickstarts, under the names WHDLoad looks for (kickstarts.py).
 
 ### The drawers
