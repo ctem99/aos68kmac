@@ -55,7 +55,10 @@ at $40800000) does so at level 7, before it lowers the level for the first time 
 | 5 | timing calibration: the first code with interrupts open; it needs VIA1 timer 2 alone | StartInit.a SetUpTimeK, $40800800 |
 
 Read in qemu at the gate's jump: VIA1 IER $27, VIA2 IER $02 with IFR $79 (interrupts allowed), SONIC in its software reset
-(CR $94, IMR 0); at the calibration that follows both IER are 0.
+(CR $94, IMR 0); at the calibration that follows both IER are 0. The SCC's interrupt line is down. With interrupts of the VIAs or of
+SONIC left on and pending there by the debugger, the start goes on all the same. With an SCC interrupt left on it stops with error 13
+(uninstalled interrupt). That is qemu's doing: its RESET resets no device, and its SCC keeps the interrupt line up after WR9 $C0, which on
+a Mac is expected to drop it (not tried there).
 
 A start that stands before "stage 2 loader" with the ROM's error 1 (word at $AF0; the processor at $4080280E-$40802812) is a fault of
 qemu alone. The calibration's first loop, 65536 empty DBRA, lasts 6 ms on the Mac (derived from its TimeDBRA, $2A00 turns in 1 ms), and
