@@ -100,8 +100,8 @@ aosmac.py qemu prints the command for an image, or for an install CD with a hard
 made empty with --disk-mb when it is not there (default: the CD's name with "-disk.hda"); --floppy: a floppy image for DF0:. --start runs it.
 
 aosmac.py list, export and edit work on a Kickstart alone, without building an image (../boot/romedit.py). FILE: a ROM file (its rom.key beside it), a
-disk image or install CD that these tools made, a volume image, or a disk image with volumes that have Kickstarts in Devs/Kickstarts; --name says which one
-when there are several. A file that is read is never written, one that exists is replaced with --replace only.
+disk image or install CD that these tools made, a volume image, or a disk image with volumes that have Kickstarts in Devs/Kickstarts, each also
+compressed as .gz, .zip or .xz; --name says which one when there are several. A file that is read is never written, one that exists is replaced with --replace only.
   list         the Kickstarts in FILE; for one alone, or with --name, its header, checksum and modules. --free: the free room too; --dump: bytes in
                hexadecimal and text (default 256); --search, --search-bytes: the addresses of a text or of bytes; --compare: what differs in another file.
   export       the Kickstart as a file: as it is in FILE, decrypted, or with --adapted as an image starts from it. --size: in KB; --swap: the bytes of

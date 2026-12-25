@@ -67,7 +67,7 @@ TEXT = {
     'copying': 'Being copied: %s', 'copy.ended': 'Not written: %s (copy ended)',
     # Kickstart Export and Kickstart Editor (kickwin.py)
     'export': 'Kickstart Export', 'editor': 'Kickstart Editor', 'export.open': 'Kickstart Export...', 'editor.open': 'Kickstart Editor...', 'kick.file': 'File:',
-    'takes.sources': 'Kickstart file, volume image (DEVS:Kickstarts) or disk image, not compressed', 'nodrawer.file': 'Not found: %s (drawer of the file)', 'file.written': 'Written: %s',
+    'takes.sources': 'Kickstart file, volume image (DEVS:Kickstarts) or disk image, raw or compressed (.gz, .zip, .xz)', 'nodrawer.file': 'Not found: %s (drawer of the file)', 'file.written': 'Written: %s',
     'ask.file': '%s\n\nThe file exists. It is to be replaced.',
     'export.form': 'Contents', 'export.asis': 'As in the file', 'export.adapted': 'As a disk image starts from it (decrypted, in byte order, with the changes of this port)', 'export.size': 'Size:',
     'export.size.None': 'As it is', 'export.size.256': '256 KB', 'export.size.512': '512 KB', 'export.size.1024': '1024 KB', 'export.swap': 'Bytes of each word swapped, for an EPROM programmer',
