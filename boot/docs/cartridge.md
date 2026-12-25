@@ -460,9 +460,9 @@ table", at address 0 as on a 68000.
   line when none was written. The signatures (312 lines x 8 planes, more for a programmed beam: "The beam"), the page bitmaps and the line records of the frame reuse
   for scrolling (below) are in exec memory (MEMF_PUBLIC, 43,208 bytes for 312 lines; taken at the start with the copper's buffer; the cartridge has no room for them),
   and so are the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, rnd_alloc)
-  and its tables (struct rtab, 20,988 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
-  holds, the line's sprite pixels, the ECS super-hires table; MEMF_PUBLIC and cleared,
-  fast RAM first) with the frame CLUT behind them (3,104 bytes; 24,092 in all). Without fast RAM (Memory Options Chip
+  and its tables (struct rtab, 27,132 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
+  holds, the line's sprite pixels, the ECS super-hires table, Paula's ring; MEMF_PUBLIC and cleared,
+  fast RAM first) with the frame CLUT behind them (3,104 bytes; 30,236 in all). Without fast RAM (Memory Options Chip
   Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 33,276 bytes of chip
   RAM, and no frame CLUT. The
   cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
@@ -699,19 +699,31 @@ table", at address 0 as on a 68000.
 - Paula's channels run on the machine's clock, not at the sound chip's pace (cart/paula.c). Each has the output sample it has come to
   (22254.5 Hz). A write to $0A0-$0DA, DMACON, ADKCON or a clear in INTREQ first brings the channel, and those that modulate it, to the
   sample at which it comes, then takes effect; a copper's move has the time of its line. A channel's interrupt is raised when its own
-  clock says so, by the tick set to that moment; a read of INTREQR brings the channels up to it too. The samples go into a ring of 2048
-  stereo samples, held at 256 (11.5 ms) by the length of an output sample, which moves by 0.16 % at most, and the mixer takes from it what the sound
-  chip asks for, so that chip's pace no longer moves the interrupts. A chip that asks for more than has been made (qemu's does for
-  seconds after the first sound, when its sound output is behind) waits on its FIFO for up to 8 ms (paula_short), and what a tick held off for up to 76 ms has to
-  make up for, behind a long blit for one, has room in the ring: at 512 samples a blit of 12 ms cut the sound off for tenths of a second. By DMA a channel takes two samples a line at most, so a period below 113.5 plays as
-  113.5 ([HRM] hard_5 "Limitations on Selection of Sampling Period"); a channel fed by the CPU modulates the next one as one by DMA does. The LED's
-  low-pass filter works at every level that is heard, not at Maximum alone.
-  Measured in qemu with -icount (before: writes and interrupts at the edges of blocks of 2.2 ms): the volume written by the copper
-  on every second line, 15,600 writes in 100 frames, gives its tone of 501 Hz with 99 % of the power (none before); 200 frames of buffers of
-  1.0026 ms 3,995 interrupts of 3,996 (1,793), of buffers of 0.5013 ms 7,798 of 7,992 (1,810); a loop at period 60 122 interrupts, as
-  at 113.5 (231); a buffer of two frames 2,000 in 4,000 frames (2,010 beside the CIA test, at the sound chip's pace); words of 1 ms in AUD0DAT on channel 1's volume
-  its tone of 500 Hz (silence before); a tone of 8 kHz with the LED on falls to 21 % of its height at Minimum, 17 % at Standard, 23 % at
-  Maximum (before 100 %, 100 % and nothing left).
+  clock says so, by the tick set to that moment; a read of INTREQR brings the channels up to it too. By DMA a channel takes two samples
+  a line at most, so a period below 113.5 plays as 113.5 ([HRM] hard_5 "Limitations on Selection of Sampling Period"); a channel fed
+  by the CPU modulates the next one as one by DMA does. The LED's low-pass filter works at every level that is heard, not at Maximum alone.
+  A channel that ends holds its last sample, as the chip does, and fades in 92 ms.
+- The way to the sound chip: a ring of 2048 stereo samples in exec memory, held at 256 (11.5 ms) by the length of an output sample,
+  which moves by 0.16 % at most (3 cents). The mixer takes from it what the chip asks for. A chip that asks for more than has been
+  made (qemu's does for seconds after the first sound, when its sound output is behind) waits on its FIFO for up to 8 ms
+  (paula_short). What a tick held off for up to 76 ms has to make up for finds room in the ring; at 512 samples a blit of 12 ms cut the
+  sound off for tenths of a second.
+  Measured in qemu with -icount (before: writes and interrupts at the edges of blocks of 2.2 ms):
+
+  | Case | Now | Before |
+  |---|---|---|
+  | volume written by the copper on every second line, 15,600 writes in 100 frames | its tone of 500 Hz with 99 % of the power | no tone |
+  | 200 frames of buffers of 1.0026 ms (3,996) and of 0.5013 ms (7,992) | 3,996 and 7,755 interrupts | 1,793 and 1,810 |
+  | loop of 1,024 words at period 60 for 400 frames (122 at 113.5) | 122 interrupts | 231 |
+  | words of 1 ms in AUD0DAT on channel 1's volume | tone of 500 Hz | silence |
+  | tone of 8 kHz, the LED on against off | 21 % at Minimum, 17 % at Standard, 23 % at Maximum | 100 %, 100 %, nothing left |
+  | a sine by DMA in 345 pieces of 8 to 100 words from the interrupt | no step above 0.004 cycles (a word is 0.031), 0.17 % off the pitch | steps of up to 0.96 cycles |
+  | sounds of 64 to 1,000 words, periods 124 to 428, volumes 64, 32, 7 | as long as demanded within 3 samples of 22254.5 Hz, silence between; a volume written before the DMA lets the held sample be heard until it starts | within 1 |
+  | the same sounds beside a redraw a frame and blits of 12 ms | within 4 samples or 0.17 %; one of 4.5 ms plays twice where the program is held up for longer than that | the same |
+
+  Words by hand for each of which an interrupt is taken come late below about 250 us a word in qemu (period 300: 7,900 of 11,842 in 100
+  frames); each then plays once and the tone is lower. Time in qemu's instructions: four samples at once take 10.6 % of the processor at Minimum
+  (8.6 before), 14.8 at Standard (14.5) and 16.4 at Maximum (17.8), the LED's filter 3.4 more; a tick without sound 25.0 us (24.2).
 - timer.device's ReadEClock and GetSysTime (LVO -60 and -66) are led by SetFunction through cart.S clk_eclock and
   clk_systime (vecs.c clk_hook, as dos.library comes): the CIAs are counted up to now first (cia_now, by a Line-A word at
   any IPL; the tick leaves out what was counted), an interrupt due by that is taken, then the original reads its timer. The
