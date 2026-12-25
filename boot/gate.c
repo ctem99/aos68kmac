@@ -52,6 +52,8 @@ extern u32 rpt_flags(u32 scsi_id, u32 cfg_lba);
 /* screen strings: the gate's string table */
 #define G_NOTSUP   " is not supported yet."
 #define G_NEXT     "Startup continues with the next disk."
+/* stage2.c splash_poll, more than 32 KB away: BSR.L, which only a 68020 or later has */
+#define SPLASH_POLL() __asm__ volatile(".short 0x61FF\n\t.long splash_poll-." ::: "d0", "d1", "a0", "a1", "cc", "memory")
 #define G_ROMDIFF  "The ROM differs from its checksum."
 #define G_NOTREAD  "Not read: Kickstart (SCSI Manager error "
 #define G_CLOSE    ")."
@@ -319,7 +321,10 @@ int gate(u32 base, u32 scsi_id, u32 partial, u32 s1err)
 	/* the ROM checksum: the sum of the 16-bit words after the first long */
 	if (gi.romsize) {
 		u32 s = 0, a, e = gi.rombase + gi.romsize;
-		for (a = gi.rombase + 4; a < e; a += 2) s += LM16(a);
+		for (a = gi.rombase + 4; a < e; a += 2) {
+			s += LM16(a);
+			if (!(a & 0x7FFE) && LM8(0x12F) == 4) SPLASH_POLL();   /* the picture of the start goes on; 68040 code (CPUFlag) */
+		}
 		gi.sumok = s == gi.romsum;
 	}
 	for (i = 0; i < sizeof family; i++)
