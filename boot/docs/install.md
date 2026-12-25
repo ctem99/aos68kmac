@@ -105,7 +105,7 @@ both on any volume image.
 | HWProbe | Hardware Check | Workbench, recommended | 340 | C:HWProbe; a line in S:User-Startup | bench/hwprobe/install.py |
 | MacDisks | CD-ROM and Mac Volumes | Essentials, essential | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
 | DiskImages | Disk Image Files: diskimage.device 52.35; needs MacDisks | Workbench, recommended | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
-| CD32 | CD32 Disc Support: cd.device, freeanim.library, cdtest | Software, optional | 23 | DEVS:, LIBS:, C: | cd32/install.py |
+| CD32 | CD32 Disc Support: cd.device, freeanim.library, cdtest, the place for saved games (cd-hfs.md "CD32 programs") | Software, optional | 35 | DEVS:, LIBS:, C:, SYS:Nonvolatile; ENVARC:Sys/nv_location where the system has none | cd32/install.py |
 | Ethernet | Ethernet: the SANA-II driver of the Mac's own port (network.md) | Connections, recommended | 17 | DEVS:Networks/macether.device | net/install.py install_driver |
 | WiFi | BlueSCSI Wi-Fi: its SANA-II driver | Connections, network | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
 | SharedFolder | BlueSCSI Shared Folder: the card's shared folder as the volume shared: (cd-hfs.md) | Connections, toolbox | 21 | L:ToolboxFileSystem, DEVS:DOSDrivers/SD0 | toolboxfs/install.py |
@@ -147,7 +147,7 @@ Then its actions, carried out after the copy of Files, in their order. Paths are
 
 | Line | Does |
 |---|---|
-| `Take` *path* *kind* *source*... | *path* is made from the first *source* that the system has, else from Spare/*file name of the first source*. Kinds: `Copy` as it is; `Tool` an icon as a tool without default tool and tool types, unplaced; `Text` the same as a project for SYS:Utilities/MultiView; `Drawer` an icon unplaced; `Mount` an icon without the tool type ACTIVATE. The picture of NewIcons and OS 3.5 icons stays |
+| `Take` *path* *kind* *source*... | *path* is made from the first *source* that the system has, else from Spare/*file name of the first source*. With *path* itself as the first source a file that the system has stays as it is, and Spare has the one that the host script writes. Kinds: `Copy` as it is; `Tool` an icon as a tool without default tool and tool types, unplaced; `Text` the same as a project for SYS:Utilities/MultiView; `Drawer` an icon unplaced; `Mount` an icon without the tool type ACTIVATE. The picture of NewIcons and OS 3.5 icons stays |
 | `Version` *path* *old* *new* | Spare/*file name* takes the place of the library or class *path*; one of version *new* or above stays, one below *old* is kept as *path*.old. OS 3.9's picture.datatype (45) stays, Workbench 3.1's (40) becomes .old, as Picasso96's installer does |
 | `Line` *text* | the last line of S:User-Startup, when it is not in it yet |
 | `Block` *begin* *end* [*command*] | the file Block in S:User-Startup: in the place of the block between these two marks, or of one between another `;BEGIN ` and `;END ` that has *command* in it, else at the end |

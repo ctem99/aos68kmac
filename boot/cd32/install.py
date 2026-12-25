@@ -4,6 +4,8 @@ the first CD-ROM drive (macscsi.device unit 7, mounted as CD0: by cdfs/install.p
   DEVS:cd.device             out/cd32/cd.device (CD32 cd.device commands on macscsi.device)
   LIBS:freeanim.library      out/cd32/freeanim.library (the CD32 library with no functions)
   C:cdtest                   out/cdtest (cd.device check on the serial console)
+  ENVARC:Sys/nv_location     the place where nonvolatile.library keeps programs' saved data: the drawer SYS:Nonvolatile,
+                             made with it. A volume that has the file keeps it, and gets no drawer
 LIBS:lowlevel.library and LIBS:nonvolatile.library come with the system; their presence is reported.
 Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I cd32/install.py work/wb.hdf"""
@@ -15,6 +17,8 @@ import amivol
 
 OUT = os.path.join(HERE, '..', 'out')
 FILES = (('cd32/cd.device', 'DEVS/cd.device'), ('cd32/freeanim.library', 'LIBS/freeanim.library'), ('cdtest', 'C/cdtest'))
+# nonvolatile.library reads it as SYS:prefs/env-archive/sys/nv_location: a path that it can lock, up to the first control character
+NV_LOCATION, NV_DRAWER = 'Prefs/Env-Archive/Sys/nv_location', 'Nonvolatile'
 
 
 def install(vol, find=lambda f: os.path.join(OUT, f)):
@@ -27,6 +31,14 @@ def install(vol, find=lambda f: os.path.join(OUT, f)):
         vol.delete(dst)
         vol.write(dst, data)
         print('%s: %d bytes' % (dst, len(data)))
+    if vol.exists(NV_LOCATION):
+        print('%s: kept' % NV_LOCATION)
+        return
+    parts = NV_LOCATION.split('/')[:-1]
+    for d in ['/'.join(parts[:i + 1]) for i in range(len(parts))] + [NV_DRAWER]:
+        if not vol.exists(d) and not vol.makedir(d): raise amivol.VolError('Not made: the drawer %s' % d)
+    vol.write(NV_LOCATION, b'SYS:%s\n' % NV_DRAWER.encode('latin-1'))
+    print('%s: SYS:%s' % (NV_LOCATION, NV_DRAWER))
 
 
 def main():
