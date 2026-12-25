@@ -19,6 +19,13 @@
  * $Id: node.h,v 1.7 1998/11/02 22:09:06 rob Exp $
  */
 
+# define NODEUSED(n)	\
+  ((size_t) ((n).roff[(n).nd.ndNRecs] - (n).roff[0]))
+
+# define NODEFREE(n)	\
+  ((size_t) (HFS_BLOCKSZ - (n).roff[(n).nd.ndNRecs] -  \
+	     2 * ((n).nd.ndNRecs + 1)))
+
 void n_init(node *, btree *, int, int);
 
 int n_new(node *);
