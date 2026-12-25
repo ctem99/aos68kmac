@@ -60,6 +60,20 @@ hook_call:
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
 
+| u32 easy_request(void *intuition, struct EasyStruct *es, const void *args): EasyRequestArgs (LVO -588, a0 = no window,
+| a1 = es, a2 = no IDCMP flags, a3 = args)
+	.globl	easy_request
+easy_request:
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	move.l	48(%sp),%a6
+	suba.l	%a0,%a0
+	move.l	52(%sp),%a1
+	suba.l	%a2,%a2
+	move.l	56(%sp),%a3
+	jsr	-588(%a6)
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+
 | Disk change interrupt (TD_ADDCHANGEINT, a software interrupt: a1 = is_Data): is_Data points at
 | { signal mask, task, changed }; changed is set (its first byte) and the handler task gets the signal
 	.globl	chg_stub

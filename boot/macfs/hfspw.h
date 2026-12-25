@@ -13,9 +13,9 @@
 struct hw;                              /* a volume open for writing */
 struct hwfork;                          /* a fork open for writing, one for all users of it */
 
-/* hv: the volume as the reader opened it. A volume that cannot be written gives E_WRPROT and *why, the
+/* hv: the volume as the reader opened it. A volume that cannot be written gives an error and v->why, the
  * reason. Nothing is written before the first change. */
-int  hw_open(struct vol *v, hfs_volume *hv, struct hw **w, const char **why);
+int  hw_open(struct vol *v, hfs_volume *hv, struct hw **w);
 /* Called after len bytes at voloff (from the start of the HFS+ volume) were read into buf */
 int  hw_overlay(struct hw *w, u64 voloff, u32 len, u8 *buf);
 

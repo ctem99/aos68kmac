@@ -831,7 +831,7 @@ trap_irq:
  * stacked SR are set as the MOVE sets them, V and C cleared, X kept. A PC in the Kickstart image ($F80000-$FFFFFF) needs
  * no entry: an A-line word $A000-$A7FF there is one of vecs.c ks_aline's sites. A plain register (chip.c cus_plain) at an even
  * address of the custom page is written through the cells' alias $DFE000, the whole write; one with side effects
- * goes to custom_write (a long as two words); any other write to chip.c aline_wb, which completes it as the trap
+ * or of the display goes to cpu_write (a long as two words); any other write to chip.c aline_wb, which completes it as the trap
  * completes a write-back. A site whose word is $A800 (bit 11) is the entry of a program's chunky-to-planar routine
  * (vecs.c c2p_site): vecs.c c2p_call takes the call, then the routine's RTS is carried out
  * here (the return address popped from the program's stack; from supervisor mode the frame moves up by its 4 bytes),
@@ -973,8 +973,8 @@ aline_hook:
 	beq.s	.Lal_slow
 	move.l	%d2, -0x1000(%a1)
 	bra.s	.Lal_done
-.Lal_cw:					/* a register with side effects: custom_write(offset, word), a long as two */
-	move.l	%a0, trap_fr			/* chip.c blit_start */
+.Lal_cw:					/* a register with side effects: cpu_write(offset, word), a long as two */
+	move.l	%a0, trap_fr		/* the frame, for the writer's SR and PC (chips.c cw_write, chip.c blit_start) */
 	btst	#8, %d1
 	beq.s	1f
 	cmp.w	#0x1FC, %d6
@@ -982,13 +982,13 @@ aline_hook:
 	swap	%d2
 	move.l	%d2, -(%sp)
 	move.l	%d6, -(%sp)
-	jsr	custom_write
+	bsr.w	cpu_write
 	addq.l	#8, %sp
 	swap	%d2
 	addq.l	#2, %d6
 1:	move.l	%d2, -(%sp)
 	move.l	%d6, -(%sp)
-	jsr	custom_write
+	bsr.w	cpu_write
 	addq.l	#8, %sp
 	tst.b	irq_new				/* INTENA or INTREQ with SET: an interrupt due is taken now */
 	bpl.s	.Lal_done
@@ -1035,7 +1035,7 @@ aline_hook:
 .Lal_en:					/* intena_on's A-line word: on after it */
 	addq.l	#2, 2(%a0)
 .Lal_disp:					/* vecs.c vecs_enable(IPL of the stacked SR): l6_disp's bit, or -1 */
-	move.l	64(%sp), %a0			/* the frame (custom_write took a0) */
+	move.l	64(%sp), %a0			/* the frame (cpu_write took a0) */
 	moveq	#7, %d0
 	and.b	(%a0), %d0
 	move.l	%d0, -(%sp)
@@ -1049,6 +1049,25 @@ aline_hook:
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)		/* as l6_handler leaves them: on istack above the interrupted sp */
 	move.l	al_bit, %d0
 	bra.w	l6_disp
+/* void cpu_write(u32 off, u16 v): custom_write for a write of the CPU, trapped or at a Line-A site. With the chips' module a
+ * write to a display register while the beam is in the picture shows from its line on (chips/chips.c "CPU writes at their
+ * line"); the blitter's, the interrupts' and the sound's registers, below $08E and $096-$0DF, are told apart here. The
+ * copper's own moves and a loaded state go to custom_write: they have their line, or none. */
+	.globl	cpu_write
+cpu_write:
+	move.w	6(%sp), %d0
+	sub.w	#0x08E, %d0
+	bcs.s	1f
+	subq.w	#8, %d0
+	bcs.s	2f
+	sub.w	#0x04A, %d0
+	bcs.s	1f
+2:	move.l	co, %d0
+	beq.s	1f
+	move.l	%d0, %a0
+	move.l	(%a0), %a0			/* struct ch_ops, the first entry: cw_write */
+	jmp	(%a0)
+1:	jra	custom_write
 .Lal_c2p:					/* vecs.c c2p_call(stacked SR, r[0-15], PC), then the routine's RTS */
 	btst	#5, (%a0)			/* r[15], the program's a7, as .Lal_take sets it */
 	bne.s	1f

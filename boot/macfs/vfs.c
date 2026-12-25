@@ -12,6 +12,7 @@
  * Mac attributes: the resource fork of a file "name" is the file "name.rsrc" (not listed; found when no
  * object of that name exists). Type and creator are the comment "TTTT/CCCC" of a file without a comment of
  * its own, and a comment of that form set on a file sets them. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "macfs.h"
@@ -933,6 +934,31 @@ int vol_flush(struct vol *v)
 
 /* ---- mount ---- */
 
+/* The words of the RO_ reasons, for the console and the packet side's requester: lines of at most 52 characters, which fit a
+ * screen of 512 dots in the system's font */
+#define RO_CHECK "Disk First Aid or Disk Utility on the Mac checks and\nrepairs it. After that it can be changed."
+#define RO_BACKUP "The disk may be faulty or write protected. Make a\nbackup of the volume, then check it with Disk First\nAid or Disk Utility."
+const struct rotext ro_text[RO_COUNT] = {
+	[RO_NONE]       = { "", "" },
+	[RO_OPTION]     = { "its mount entry has no WRITE option", "With the word WRITE in the Control line of the entry\nin DEVS:DOSDrivers it can, from the next start on." },
+	[RO_DEVICE]     = { "its disk is write protected", "Without that protection it can be changed." },
+	[RO_NOWRITER]   = { "writing on HFS+ volumes is not installed", "The extra \"Writing on HFS+ Volumes\" of the install CD\nadds it, from the next start on." },
+	[RO_OTHERBUILD] = { "the extra that writes HFS+ is of another version", "Install the extras \"CD-ROM and Mac Volumes\" and\n\"Writing on HFS+ Volumes\" again from one CD." },
+	[RO_LOCKED]     = { "it is locked", "Once it is unlocked on the Mac it can be changed." },
+	[RO_UNCLEAN]    = { "it was not unmounted cleanly", RO_CHECK },
+	[RO_FAULTS]     = { "it has faults, and it was not unmounted", RO_CHECK },
+	[RO_JOURNAL]    = { "its journal holds unfinished changes", RO_CHECK },
+	[RO_NOJOURNAL]  = { "its journal is not set up yet", "The Mac does that when it mounts the volume." },
+	[RO_VERSION]    = { "its format is of an unknown version", "Its files can be read and copied." },
+	[RO_NUMBERS]    = { "its file numbers are used up", "Its files can be copied to a newly made volume." },
+	[RO_HEADER]     = { "its volume header is damaged", RO_CHECK },
+	[RO_SECOND]     = { "its two volume headers differ", RO_CHECK },
+	[RO_CATALOG]    = { "its catalog is not as expected", RO_CHECK },
+	[RO_WRITE]      = { "a change could not be written", RO_BACKUP },
+	[RO_MEMORY]     = { "there was too little free memory", "With more free memory it can be changed after the\nnext start." },
+	[RO_READ]       = { "a part of it could not be read", RO_BACKUP },
+};
+
 static u32 be32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
 
 /* The HFS or HFS+ volume of the medium (Inside Macintosh: Devices, "Partition Map Entry"): the part-th
@@ -981,17 +1007,18 @@ int vol_mount(struct vol *v)
 	struct ent root;
 	struct node *n;
 	int i, k = BE_HFS, err;
-	v->ops = 0; v->root = 0; v->rw = 0; v->dirty = 0; v->be = BE_HFS;
+	v->ops = 0; v->root = 0; v->rw = 0; v->why = RO_NONE; v->dirty = 0; v->be = BE_HFS;
 	find_part(v);
 	for (i = 0; i < 3; i++) {
 		k = order[i];
 		if (k != BE_ISO && !v->pcount) continue;
 		if (k == BE_HFS) ops = &hfs_ops;
-		else if (!be_seen(v, k) || !(ops = be_get(k))) continue;   /* a load file not there: the next back end */
+		else if (!be_seen(v, k) || !(ops = be_get(v, k))) continue;   /* a load file not there: the next back end */
 		memset(&root, 0, sizeof root);
 		if (!(err = ops->mount(v, &root))) break;
 		if (k != BE_HFS) be_put(k);
 		if (err != E_NOTDOS) return err;
+		v->why = RO_NONE;
 	}
 	if (i == 3) return E_NOTDOS;
 	v->ops = ops;
@@ -1001,6 +1028,11 @@ int vol_mount(struct vol *v)
 	for (n = v->nodes; n; n = n->next) n->gone = 0;
 	root.isdir = 1;
 	if (!(v->root = node_get(v, 0, &root))) { vol_unmount(v); return E_NOMEM; }
+	if (v->why >= RO_OTHERBUILD) {
+		char t[160];
+		snprintf(t, sizeof t, "Not writable: %s (%s)", v->name, ro_text[v->why].why);
+		sys_log(t);
+	}
 	return 0;
 }
 
