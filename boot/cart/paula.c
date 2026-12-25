@@ -445,6 +445,7 @@ void paula_dmacon(u16 old, u16 now)
 		bring(c, s);
 		p->dw = p->good = 0;                    /* a word from before DMA starts nothing (run) */
 		if (now >> c & 1) {
+			if (p->mode == P_IDLE) run(c, s + 2);       /* the held sample stays until the first word is there */
 			latch(p, c);
 			p->mode = P_DMA; p->pos = p->end = p->npos; p->last = 2;
 			p->frac = 0; p->alt = 0; p->fade = 0; p->t = s + 2;
