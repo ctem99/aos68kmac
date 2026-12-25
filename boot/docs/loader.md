@@ -12,6 +12,7 @@ output and Shut Down. Index: ../README.md.
 | gate | 68000 code, first in stage 2: the model (Gestalt or the ROM checksum), CPU, MMU and ROM checksum from low memory, the ROM header and Gestalt. Supported family: 32-bit addressing set (PRAM, restart) when needed, then stage 2 goes on. Any other Mac or emulator: message on the screen, Mac profile when asked, return to the ROM ("Other Macs") | gate.c, stage2.S |
 | stage 2 | Serial banner and machine facts, PTEST identity checks, physical RAM chunks (PTESTR per page, HWINFO[24..40]), memory layout and boot tables (memmap.h), CLUT, then takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches and MMU off, copy into the block, MMU on, jump $F800D2 | stage2.c, stage2.S, memmap.h |
 | stage 2, further displays | After the main screen's mode is set: each other slot (0, 9-$E) with an enabled video sResource, at most four. The card's own driver is opened (_Open with an SEBlock, as the Mac ROM does for its startup screen) and set to the monitor's resolution at the deepest of 32 and 16 bits, or 8 bits where the colour chip is known; its interrupt is turned off, the picture cleared to black, and the record put into HWX[20], [21], [24..63]. A display that fails is left out with a log line; with 24-bit addressing none is opened. Nothing is written to PRAM or to a card | s2video.c, boards.h |
+| stage 2, chip set display | With Chip Set Display: Second (bootmenu.md "Chip Set Display") and V (ADB $09) not held: the first further display becomes the screen the cartridge draws on (HWINFO[3..7], [43]; HWX[21]), and the main one, cleared to black, takes its record at HWX[24] with BRF_SWAPPED, in the mode it is in. Parameter RAM is not written | s2video.c, boards.h |
 | stage 2, game pads | Last before the takeover, through the Mac's ADB Manager: the pads known by their handler ID and original address are looked for, switched to their pad mode and, where one holds the keyboard's address 2 or the mouse's 3 beside a second device of that kind, moved to a free address (8 to 14), the keyboard or mouse to its own. The first one found goes to the cartridge in HWINFO[22] bits 8-15 (address, type). The only keyboard and the only mouse are left as they are. Test build with a pad made of qemu's second mouse (`-device adb-mouse`): `make S2FLAGS=-DPADSIM=<type> O=out/s2pad` | s2pad.c, pad/pad.h |
 
 The parts that run after the takeover: cartridge.md "Cartridge".
@@ -163,6 +164,8 @@ requests: the A/UX driver's figures match polled transfers. Not measured on a Qu
     [s2] ... machine facts ...
     [s2] display: slot C sRsrc 80 mode 81 640x480x32 row 4096 at $FC001000 colours 0     (a line per further display; colours: boards.h BRK_*)
     [s2] Not used: display in slot C (no mode)      (one left out: no mode, no driver, open or mode with the error, address)
+    [s2] Chip Set Display: Second, 640x480x32 at $FC001000; Main for Picasso96, at $F9001000      (with Second saved)
+    [s2] Chip Set Display: Main (V held)            (Second saved, V held)
     [s2] ADB pad: none                              (or its name and address: Gravis Blackhawk, address 8)
     [s2] taking over in 3 s ......
     [vecs] cartridge early hook (exec coldstart), boot #01
