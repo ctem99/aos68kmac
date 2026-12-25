@@ -140,13 +140,17 @@ rt_init:
 	cmp.l	#acc_fault, \pc
 	beq.s	7f
 	cmp.l	#trace_hook, \pc
-	bne.s	8f
+	beq.s	7f
+	tst.b	blt + 29			/* a long blit's gap (vecs.c blit_gaps): the program is in its write still */
+	bpl.s	8f
 7:	moveq	#7, \ipl
 8:
 .endm
 
 	.globl	l6_handler
 l6_handler:
+	btst	#0, 7(%sp)			/* a frame of .Lprog */
+	bne.w	.Lchain
 	ISTACKM	l6_sp, 0			/* interrupted stack: the frame alone (SR 0, PC 2, format/vector 6) */
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)		/* istack: 16 | the interrupted sp */
 	lea	VIA1, %a0
@@ -264,6 +268,19 @@ l6_disp:
 	bls.s	1f
 2:	move.l	disp_whd, (%sp)
 1:	move.w	disp_sr, %sr
+	rts
+/* A program's handler that goes on to the vector it read in its level's slot of page 0 before it put itself there: what it
+ * read is one of the four entries of the Mac's interrupts (l6_handler, l5_handler, scc_irq, macirq_hook), so it comes there,
+ * and means the handler the ROM had in the slot. Its frame tells: .Lprog makes the vector offset odd (vecs.c disp_set), an
+ * interrupt of the Mac's writes its own, and RTE does not look at it (M68040 UM 8.4.1) */
+.Lchain:
+	bclr	#0, 7(%sp)
+	subq.l	#4, %sp
+	movem.l	%d0/%a0, -(%sp)
+	move.w	18(%sp), %d0
+	lea	vbr_tab + 4 * 768, %a0		/* vbr_exec_tab (vecs.h) */
+	move.l	(%a0, %d0.w), 8(%sp)
+	movem.l	(%sp)+, %d0/%a0
 	rts
 /* sav.c sav_take(r): r = d0-d7/a0-a6 here, d2-d7/a2-a6 the interrupted program's again (vecs_service keeps them),
  * then its d0, d1, a0, a1 and the interrupted sp from above */
@@ -574,7 +591,7 @@ mmu_boot:
  * boot tables lent to fast RAM are built again first (vecs.c boot_rebuild), on istack: the stack of
  * the caller may lie in the lent pages, and nothing returns here. The Ethernet chip is put into software reset
  * before; whether the RESET instruction resets it on the Quadra is unverified, and qemu's resets nothing
- * (target/m68k/helper.c). */
+ * (target/m68k/helper.c). The VIA1 tick comes here too, for Ctrl-Amiga-Amiga (adb.c adb_tick). */
 	.globl	goaway
 	.balignw 4, 0x4E71
 	nop				/* the ROM header's start address is goaway (vecs.c vecs_early): RESET code that a program */
@@ -592,6 +609,15 @@ goaway_eth:
 	move.w	#0x0080, 0x50F0A002	/* SONIC CR = RST: macether.device's receiver writes no more to the RAM */
 	nop
 goaway_eth_end:
+	tst.b	esp_on			/* a SCSI command cut off (scsi.c) left its target on the bus: "Reset SCSI Bus" ($03, NCR */
+	beq.s	3f			/* 53C96 data sheet), then 500 ms for the drives as the Mac ROM waits (SCSIMgrNew.a ResetBus): */
+	move.b	#3, 0x50F10030		/* 1536 steps of VIA1's T2C-H, each 256 of its clocks (783360 a second) */
+	move.w	#1535, %d1
+1:	move.b	0x50F01200, %d0
+2:	cmp.b	0x50F01200, %d0
+	beq.s	2b
+	dbf	%d1, 1b
+3:
 	jsr	boot_rebuild
 	move.l	0x00F7FC18, %d0		/* struct mm_rec boot_root */
 	movec	%d0, %urp
@@ -627,7 +653,7 @@ acc_fault:
 	ISTACKM	acc_sp, 1
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
 .Lacc_frame:
-	move.l	16(%sp), -(%sp)			/* the frame; under the chip set CD32 "bra.w .Lacc_ak" (ak_hook) */
+	move.l	16(%sp), -(%sp)			/* the frame; once a program has touched Akiko's page "bra.w .Lacc_ak" (ak_hook) */
 .Lacc_c:
 	jsr	acc_fault_c
 	addq.l	#4, %sp
@@ -642,9 +668,10 @@ acc_fault:
 	beq.s	1f
 	rte
 1:	jmp	([acc_orig])			/* no push: the frame may end at the last RAM */
-	/* chip set CD32 */
+	/* a program uses Akiko */
 .Lacc_ak:
 	move.l	16(%sp), %a0			/* Akiko's page (cd32/akiko.c)? */
+	move.l	%a0, trap_fr
 	move.l	0x14(%a0), %d0			/* the fault address */
 	sub.l	#0x00B80000, %d0
 	cmp.l	#0x1000, %d0
@@ -667,8 +694,9 @@ acc_fault:
 5:	move.l	16(%sp), -(%sp)
 	bra.s	.Lacc_c
 
-/* the instruction in acc_fault that sends the faults past Akiko: its address, its long under the chip set CD32 (cd32/akiko.c
- * ak_on writes it), its long else (chip.c mmu_enable, at every start). The other chip sets run no instruction for Akiko */
+/* the instruction in acc_fault that sends the faults past Akiko: its address, its long from the first access to Akiko's page
+ * on (cd32/akiko.c ak_seen writes it), its long else (chip.c mmu_enable, at every start); then what the module needs to see
+ * that first access: acc_orig's address and acc_fault. Where no program touches Akiko, no instruction runs for it */
 	.pushsection .data
 	.balign	4
 	.globl	ak_hook
@@ -676,6 +704,7 @@ ak_hook:
 	.long	.Lacc_frame
 	.word	0x6000, .Lacc_ak - .Lacc_frame - 2
 	.long	0x2F2F0010
+	.long	acc_orig, acc_fault
 	.popsection
 
 /* Bus errors that code expects (Linux __ex_table): fix_tab lists {first, end, resume}:
@@ -839,7 +868,7 @@ aline_hook:
 	cmp.l	(%a1, %d1.l*8), %d0
 	beq.s	.Lal_hit
 	tst.l	(%a1, %d1.l*8)
-	beq.w	.Lal_pass
+	beq.w	.Lal_blt
 	addq.l	#1, %d1
 	bra.s	.Lal_find
 .Lal_hi:
@@ -984,9 +1013,23 @@ aline_hook:
 1:	move.l	%d3, -(%sp)
 	move.l	%d2, -(%sp)
 	move.l	%a1, -(%sp)
+	move.l	%a0, trap_fr
 	jsr	aline_wb			/* (address, value, size, sr) */
 	lea	16(%sp), %sp
-	bra.s	.Lal_done
+	tst.b	irq_new
+	bpl.s	.Lal_done
+	addq.l	#1, aline_n
+	bra.s	.Lal_disp
+.Lal_blt:					/* a program back at the rows of its blit (chip.c blit_park)? */
+	sub.l	#blt_al, %d0
+	lsr.l	#1, %d0
+	cmp.l	#8, %d0				/* chip.c PARK_N */
+	bhs.w	.Lal_pass
+	move.l	%d0, -(%sp)
+	move.l	%a0, -(%sp)
+	jsr	blit_back			/* (frame, slot) */
+	addq.l	#8, %sp
+	bra.s	.Lal_disp
 .Lal_clk:					/* clk_eclock's and clk_systime's A-line word: the CIAs up to now */
 	jsr	cia_now
 	move.l	64(%sp), %a0
@@ -1000,7 +1043,7 @@ aline_hook:
 	jsr	vecs_enable
 	addq.l	#4, %sp
 	tst.l	%d0
-	bmi.s	.Lal_ret
+	bmi.w	.Lal_ret
 	move.l	%d0, al_bit
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	addq.l	#4, %sp
@@ -1281,6 +1324,8 @@ ires_hook:
 /* Mac level 5 (GLUE A/UX mapping: the sound chip): acknowledge it at IPL 7 (vecs.c l5_service) */
 	.globl	l5_handler
 l5_handler:
+	btst	#0, 7(%sp)			/* a frame of .Lprog */
+	bne.w	.Lchain
 	move.w	#0x2700, %sr
 	ISTACKM	exc_sp, 5
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
@@ -1292,6 +1337,8 @@ l5_handler:
  * still at IPL 7, so no tick changes disp_* before the handler is entered), or -1. */
 	.globl	scc_irq
 scc_irq:
+	btst	#0, 7(%sp)			/* a frame of .Lprog */
+	bne.w	.Lchain
 	move.w	#0x2700, %sr
 	ISTACKM	scc_sp, 3
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
@@ -1314,6 +1361,8 @@ scc_irq:
 /* Mac device interrupts at levels 2-4 (GLUE A/UX mapping): count, try to silence, return */
 	.globl	macirq_hook
 macirq_hook:
+	btst	#0, 7(%sp)			/* a frame of .Lprog */
+	bne.w	.Lchain
 	move.w	#0x2700, %sr
 	ISTACKM	exc_sp, 5
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
@@ -1365,6 +1414,27 @@ clk_eclock:
 clk_systime:
 	move.l	clk_orig + 4, -(%sp)
 clk_al:	.word	0xA000
+	rts
+	.globl	blt_al
+blt_al:	.fill	8, 2, 0xA000			/* chip.c PARK_N: where programs wait for the rows of their blits */
+/* The rows of a long blit (chip.c blit_gap) on a stack of their own, CO_STACK bytes above istack's canary: a fault or a trace in there
+ * stays on it (ISTACKM). co_new begins with chip.c blit_co; co_sw goes from the one side to the other; the
+ * end of blit_co returns to the side that asked last. IPL 6 or 7. */
+	.equ	CO_STACK, 2048
+	.globl	co_new, co_sw
+co_new:
+	movem.l	%d2-%d7/%a2-%a6, -(%sp)
+	move.l	%sp, co_sp
+	lea	istack + 64 + CO_STACK, %sp
+	jsr	blit_co
+	move.l	co_sp, %sp
+	bra.s	1f
+co_sw:
+	movem.l	%d2-%d7/%a2-%a6, -(%sp)
+	move.l	co_sp, %d0
+	move.l	%sp, co_sp
+	move.l	%d0, %sp
+1:	movem.l	(%sp)+, %d2-%d7/%a2-%a6
 	rts
 clk_orig:		.long	0, 0
 	.even
@@ -1447,6 +1517,7 @@ al_sp:		.long	0
 exc_sp:		.long	0
 exc_sr:		.word	0			/* exc_hook: the SR its handler is entered with (IPL 7) */
 	.even
+co_sp:		.long	0			/* co_sw: the sp of the side that waits */
 #ifndef RELEASE
 	.globl	ist_reent
 ist_reent:	.long	0, 0, 0, 0, 0, 0	/* ISTACKM: entries that found their slot in use, per slot */

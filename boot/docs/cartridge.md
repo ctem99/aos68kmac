@@ -73,10 +73,11 @@ HWProbe SPEED on a Kickstart 39.106 (211 and 111 sites), without and with them, 
 writes per second with the Workbench idle 262 and 0, during a window drag about 7,100 and 36; a drag step 13.0-17.8 and 8.7-12.4 ms; the AROS ROM, idle: 125 and 0.
 
 Blitter: a blit's data are moved inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU
-time; that it is over is told when the chip would be through ("The end of a blit" below).
+time; that it is over is told when the chip would be through ("The end of a blit" below). A long one lets
+interrupts in between its rows ("The rows of a long blit" below).
 The general loop (blit_gen) works a blit word by word, the minterm worked out per word. fast_plan takes a blit off it
 when the result stays the general loop's, which writes D one word late: memory, the pointer cells, BZERO, the dirty
-range and the serial drain every 32 rows. Its conditions: even pointers (bit 0 of the modulos is dropped at the blit's
+range and the gaps between rows (blit_gap: every 32 rows at least, where the serial FIFOs are drained). Its conditions: even pointers (bit 0 of the modulos is dropped at the blit's
 start, as the registers have none: Minimig agnus_blitter_adrgen.v bltmod [15:1], WinUAE custom.cpp 3860-3891; Turrican II
 blits with BLTDMOD $0021), every range in chip RAM with a
 word to spare, and each channel read apart from D, or with D's modulo (not below 0) and D behind it or the same in the
@@ -95,7 +96,7 @@ D-only blits (A, B and C off: clears and fills) take a
 second fast path (fill_plan, fill_run): no line or fill mode, a D modulo not below 0, D in chip RAM as above; every D
 word is then one of five values worked out once (BLTADAT with the first and last word's masks and the A shift, B and
 C held): a row's first word (another in the blit's first row), its second, its last, and the run between, which goes
-by MOVE16 lines (move16.h m16_fill) or longs, 32 rows a call. HWProbe SPEED "Blitter fill, D only": 3110 -> 58 ns
+by MOVE16 lines (move16.h m16_fill) or longs, 32 rows a call at most. HWProbe SPEED "Blitter fill, D only": 3110 -> 58 ns
 per word (qemu -icount). The Workbench's start already takes it (test blitcheck: 32 or more such blits before
 blitpat starts). The cross-check build (make BLITCHECK=1
 O=out/blitcheck) runs every blit a fast path takes through the general loop as well, on a copy of D, and logs a
@@ -310,9 +311,16 @@ table", at address 0 as on a 68000.
     Lion: 64 pixel sprites over a panel with 16). A sprite pointer moved behind its sprite's slots of the line (SPR_LATE)
     counts for the next line (Brian the Lion). Test sprites phase 4.
   - Sprites in the border: BPLCON3 BRDSPRT with BPLCON0 ECSENA and without BRDRBLNK shows them left and right of the window
-    on lines that fetch (vecs_render, bs_edge; the rule: WinUAE drawing.cpp bordersprite). Banshee's score panel. Not
-    modelled: above and below the window and on lines without bitplanes. Such a line is not reused by scrolling. Test
-    sprites phase 4.
+    on lines that fetch (vecs_render, bs_edge; the rule: WinUAE drawing.cpp bordersprite), Banshee's score panel, and on
+    every line without bitplanes, above, below and within the window ("The chips' module", the sprites). Such a line is not
+    reused by scrolling. Not modelled: on a programmed beam the lines without bitplanes.
+  - The place of a sprite does not depend on the playfield's resolution (AA specification p. 17, BPLCON3 SPRES): where a lores
+    pixel is two of the Mac's, a line whose sprites are hires or super-hires, or start between two lores pixels (AGA, SPRxCTL
+    bits 4 and 3), is drawn at twice the playfield's pixels (vecs_render, fs). Sprites finer than a Mac pixel show every other
+    one of theirs. On an ECS Denise SPRxCTL bit 4 counts in super-hires alone ([HRM] C, "only available in SuperHires mode").
+  - SPRxDATA and SPRxDATB written by the CPU or the copper with a wide FMODE (AGA) fill the sprite's 32 or 64 pixels with the
+    word (sprite.c spr_put; WinUAE custom.cpp, the Commodore papers say nothing). What bit 3 of FMODE adds there is not
+    modelled.
   - A copper list is read again when the copper's DMA comes on, before a move of it is carried out: while the DMA is off
     its memory need not hold one (Brian the Lion unpacks its next part over it; ci_off). Only the list's last MOVE to
     COP1LC and to COP2LC is kept (it moves COP1LC on every line). Test copdma.
@@ -602,6 +610,13 @@ table", at address 0 as on a 68000.
   difference (vbr.c vbr_own). A vector copied from another slot is told from it by the handler the slot had: while that
   is the ROM's, another slot's handler leads to that slot (its stub); once it is the program's, the value is a
   difference, since the cartridge's handlers lie tens of bytes apart as a program's own do.
+- A handler that goes on to the vector it read: a program that saves a level's vector from page 0, puts its own handler there
+  and jumps to the saved one from it (Legends' keyboard handler at level 2) has saved an entry of the cartridge's for the
+  Mac's interrupts. Its frame tells it there from an interrupt of the Mac's: the vector offset in a frame made for a program's
+  handler is odd (vecs.c disp_set), one the CPU writes never is, and RTE does not look at it (M68040 User's Manual 8.4.1). A
+  marked frame goes to the handler the ROM had in the slot (cart.S .Lchain; levels 1 to 6). Without it the entry counted as an
+  interrupt of the Mac's, the request stayed pending and the level came back at every tick. Under WHDLoad no frame is marked:
+  its handler finds the program's by the offset, and it writes all the vectors of page 0 itself.
 - Rerouted instructions (vbr.c vbr_search, cart.S movec_hook). No 68040 traps a MOVEC in supervisor mode, so a program's are changed
   before they run: the control register's number becomes one the 68040 does not have, and the instruction is an illegal one (UM 8.2.4:
   "a MOVEC instruction with an undefined register specification field in the first extension word"), which movec_hook carries out.
@@ -664,7 +679,10 @@ table", at address 0 as on a 68000.
   cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
   (beam_live), so a raster wait in such a handler ends, and at IPL 6 or 7 it also counts the CIA timers and TODs up to
   now and sets ICR and INTREQ as the tick would (vecs.c cia_live, on a T2 time base of their own), so a handler, or
-  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below).
+  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below). The floppy
+  drives move in cia_live too, a tick's time at once (cart/floppy/drive.c fd_tick), so a loader with every level masked
+  that polls INTREQR for DSKBLK or DSKSYN sees them. A regular tick with no drive in use spends 49 of its some 945 instructions
+  there, with the call 6 more than when the disk stood still but for its DMA and index (0.19 us of 258; counted in a qemu trace).
 - The tick comes when an interrupt is due (cart/vecs.c ev_next, ev_set, ev_due). VIA1 timer 1 runs at a period of 202 clocks
   (258 us, 3,878 ticks a second); where a CIA timer's underflow, a TOD alarm, a copper move that sets an INTREQ bit or the
   vertical blank comes before the next one and INTENA (for a CIA its mask too) lets it through, the timer is set to that
@@ -709,7 +727,37 @@ table", at address 0 as on a 68000.
   intro waits for BBUSY and sets up its next blit; BLIT came amid that, its handler's own blit left its control words
   behind, and the program's BLTSIZH filled downwards over the copper list and the vectors. So too for a BLIT left pending by a
   program's level 3 handler that serves VERTB, whose RTE the cartridge does not see.
-  Not as on the chip: BLTEN cleared amid a blit does not stop it, its data are there already.
+  Not as on the chip: BLTEN cleared amid a blit does not stop it, its data are there already or its rows go on.
+- The rows of a long blit (cart/chip.c blit_long, blit_step, blit_park; cart/vecs.c blit_gaps; cart/cart.S co_new, co_sw, blt_al). On the
+  chip the processor goes on beside the blitter; here the rows are the CPU's work, and a blit of more than 32 rows and 512 words, or
+  of more than 2,048 words, lets interrupts in between them. The loop that moves them runs as a coroutine on a stack of its own and gives
+  way after 1,024 words of a copy or a fill, 128 of another blit in longs, 32 of the general loop, one row at least: some 60 to 200 us.
+  The write's trap has ended by then. blit_gaps, called where a trap's end asks for the interrupts that wait, opens the program's level
+  for an instruction, so that the tick comes in; an Amiga interrupt due above that level goes to its handler as after any
+  trapped write, on the program's stack, with the PC of a Line-A word in the cartridge in its frame (blt_al: eight, for the blits
+  of several tasks): the handler's RTE leads to the next rows. The registers the blit started with are the loop's own; BLTxPT show
+  their last values from the start.
+  A handler, or another task, that writes BLTSIZE or reads DMACONR has the rows left moved first (blit_rest), and BBUSY falls at the
+  blit's end, as on the chip; reads of INTREQR past that end move some at a time. A handler that never comes back (it leaves
+  by another stack) leaves the rows to the ticks from the blit's end on (blit_tick), or to the next one who comes to the blitter.
+  Measured (qemu -icount, a throwaway program), blits of 1,024 x 64 words before and now: a program's interrupts from a CIA-B timer of 1 ms that came
+  in the write, the regular ticks lost in it, and the write's time without that timer:
+
+  | Blit | Handlers | Ticks lost | Write, ms |
+  |---|---|---|---|
+  | D | 1, 4 | 11, 0 | 3.3, 3.7 |
+  | A to D | 1, 5 | 15, 1 | 4.2, 4.6 |
+  | A, B and C to D, in longs | 2, 49 | 126, 1 | 33.5, 37.2 |
+  | A and B to D, general loop | 2, 111 | 282, 31 | 74.1, 83.0 |
+
+  The longest time from one of these handlers to the next was 1.0 to 1.6 ms, 1.8 to 2.3 in an area fill. The write takes 11 to 14 % longer because the
+  ticks that were lost are served in it (24 us each), and longer by the handlers' own time: with them the third blit takes 49 ms, on the chip
+  74 (4 colour clocks a word), the fourth 113 for 55. HWProbe SPEED "Blitter cookie-cut, A, B and C to D" 501 -> 570 ns per word, "Blitter copy, A to D"
+  80 -> 87, D only 60 -> 61; a blit that is not long costs 0.6 to 2.5 us more.
+  Not as on the chip: no gap in a line (2.4 ms at most), in a blit the copper starts, in one written at IPL 6 or 7 or by an instruction
+  whose access fault has more to complete than the write, nor within a row (64 words of the general loop take 283 us);
+  the program's instructions behind the write have not run when these handlers come;
+  a handler that reads the PC in its frame finds the cartridge's there.
 - The CIAs' ICR shows every flag, bit 7 and the interrupt line only one the mask enables (vecs.c icr_out): XTreme Racing
   ends its music by taking timer A out of CIA-B's mask while the timer runs on. Test traps.
   A flag whose interrupt was taken raises PORTS or EXTER again only for code below that interrupt's level: Foundation's
@@ -926,16 +974,22 @@ Line-A forms above), so a call of the routine lands in the extension instead of 
 
 ### Chip set CD32
 
-The fourth choice beside OCS, ECS and AGA (Hardware Options, a program record's Chip Set): AGA's chips and Akiko at
-$B80000-$B8003F, for every program, under AmigaOS and after a takeover. With another chip set the page reads as one
-with nothing behind it, at no cost: the module is not loaded, and acc_fault has no instruction for it (while the chip set is
-presented, one of its instructions is a branch to Akiko's test: cart.S ak_hook, cd32/akiko.c ak_on). Speed set of 2026-12-22, the
-branch against the state before Akiko, chip set AGA: trapped writes and reads and the tick between 0.8 % faster and 0.1 % slower.
+Akiko at $B80000-$B8003F, for every program, under AmigaOS and after a takeover: with the chip set AGA on a Mac that has a
+CD-ROM drive, so that a CD32 program finds it on the default settings, and with the chip set CD32 (the choice beside OCS, ECS and
+AGA in the Hardware Options and in a program record's Chip Set), which is AGA with Akiko whether there is a drive or not. Else, and
+with OCS, ECS and SAGA, the module is not loaded and the page reads as one with nothing behind it.
+
+A program that does not touch the page pays nothing for it: acc_fault has no instruction for Akiko. The module stands behind the
+handler, at the vector its unclaimed faults go to (cart.S acc_orig, cd32/akiko.c ak_first); the first fault on the page puts a branch to
+Akiko's test into acc_fault (cart.S ak_hook) and is taken again, and the branch stays until the next start or until the chip set
+goes. Until then the cartridge calls the module neither from the VIA1 tick nor at a traced write: once the NVRAM's file is read it takes
+its entry ak_acc back (cd32/akiko.c ak_tick), and the first access or the save key (cart/sav.c sav_take) sets it again. (Asked at
+every tick it cost a program without Akiko 1,050 ns of a tick's 24,000 and 500 ns of a CIA write's 12,000, qemu.)
 
 - Module cd32/akiko.c (out/akiko.mod, index BMOD_AKIKO of the boot disk's module table; cart/bootmenu/bm_stub.c
-  cs_load), loaded by the drives module's start when the chip set of the boot is CD32, or at the start of a program whose
-  record names it (cart/vbr.c rs_ak), and kept from then on. Not loaded (an older boot disk): the console says so and
-  the chip set is AGA. The cartridge calls it through struct ak_ops (cd32/akiko.h): an access, the end of a traced
+  cs_load), loaded in front of the drives module at a start with AGA and a CD-ROM drive (cart/scsi.c scsi_cd) or with the chip set
+  CD32, or at the start of a program whose record names CD32 (cart/vbr.c rs_ak), and kept from then on: 22,080 bytes of fast RAM. Not loaded (an older boot disk): the console says so and
+  the chip set is AGA without Akiko. The cartridge calls it through struct ak_ops (cd32/akiko.h): an access, the end of a traced
   instruction, the chip set coming or going (chip_live), the VIA1 tick, its state for the save states (sav.c, entry $40).
 - An access. The page is invalid while the chip set is presented (chip.c pte_ak). MOVE.B/W/L between an Akiko register
   and a register, an immediate or RAM is carried out in the fault handler, with up to 32 MOVEs behind it that touch Akiko too:
@@ -1083,6 +1137,19 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
+- The sprites (cart/vecs.c vecs_render calls it): a line without bitplanes is drawn as the others are, from pixels that the module
+  makes, when BRDSPRT shows its sprites or the copper writes BPL1DAT on it (sp_line says so, sp_fill makes the pixels). bd_runs
+  finds out whether the frame has either; else no line is asked for. A line is drawn again when its sprites change, one with a
+  playfield also when the frame's list does. The words of BPLxDAT appear at the place that BPLCON1 gives after the write of
+  BPL1DAT and open the line for the sprites. The colours of these lines count for the frame's palette (sp_r, s_c0, s_c1): the range
+  of lines grows by 32 at a time, each time with one frame drawn whole. Not modelled: the playfield by hand in ECS super-hires,
+  with HAM or half-brite, on a programmed beam and beside a fetch.
+  Cost (a test program from the boot disk in qemu, 32 ns an instruction, 640x480 at 8 bits; before -> after): an unchanged frame one
+  step of the timer (157.7 -> 159.1 us a render), also with such sprites standing; a frame that is drawn and has them about
+  1.4 us for each line without bitplanes; a line without bitplanes whose sprite changes 110 us a Mac row, less than a row of the playfield (138);
+  a line with a sprite finer than the playfield's pixels 28 us (250 at 32 bits, where 640 pixels go through the palette, not 320).
+  Every program pays the questions a drawn line asks (HWProbe SPEED, two runs before, two after): a full redraw 0.3 ms more (hires 16
+  colours 33.85 -> 34.13 ms, interlaced 64.96 -> 65.25), a scrolled frame 0.05 ms of 17, one scrolled sideways 0.2 ms of 29.6.
 - The collisions (chips.c "collisions"; HRM A, CLXDAT: "This address reads (and clears) the collision detection register"): from a
   program's first read of CLXDAT on each line of a drawn frame has a word for what is found on it. cx_read, called by the trap of
   the read (cart/chip.c acc_take), gives the lines between the read before and the beam, and forgets them; a line counts when the
@@ -1112,6 +1179,8 @@ The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACK and ISTACKM) is chec
   holds the pattern, found from the last mark down, 1 KB at a time, at the 1 s check (a scan of all 16 KB every
   second moved the speed set's Paula mixer value by 9 %). In qemu: 1628 bytes after traps and wb_bench, 1688 after
   serial, a tenth of the stack.
+- The 2,048 bytes above the canary are the stack of a long blit's rows (cart.S CO_STACK; "The rows of a long blit" above), 516 of them
+  in the blits measured. The handlers have the rest: 2,076 bytes at the deepest with blits, ticks and a program's handlers together.
 - ISTACKM slots (development builds): each handler that keeps the interrupted sp in a long of its own (l6_sp,
   acc_sp, trace_sp, scc_sp, al_sp) sets a bit from before it saves sp there to after it pushed it onto istack; an entry
   that finds the bit set counts in cart.S ist_reent (D_ISTACKM_REENT), and the 1 s check logs "[istack] ISTACKM
@@ -1390,8 +1459,8 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
 | $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
 
-The blitter has no part: a blit's data are moved whole at its BLTSIZE or BLTSIZH write (cart/chip.c), one whose time is not
-over is ended before a state is saved or loaded (cart/sav.c sav_take), and its registers are cells. A blit that waits for its
+The blitter has no part: one whose rows are not all moved or whose time is not over
+is finished before a state is saved or loaded (cart/sav.c sav_take, chip.c blit_all), and its registers are cells. A blit that waits for its
 DMA is not in the state.
 
 ## 68000 compatibility

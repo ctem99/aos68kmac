@@ -1,7 +1,9 @@
 /* cd.device for CD32 programs on a SCSI CD-ROM drive: device skeleton (RomTag, RTF_AUTOINIT,
  * the six device vectors) around cdd.c. The commands are those of devices/cd.h (CD32 cd.device V40);
  * cdd.c carries them out in a device task through macscsi.device.
- * Layout: exec/libraries.i (struct Library), exec/resident.i (struct Resident), exec/io.i. */
+ * Layout: exec/libraries.i (struct Library), exec/resident.i (struct Resident), exec/io.i.
+ * Version: SetPatch (40.12 on, on many discs) opens cd.device and gives one of 40.0 to 40.22 an interrupt server that reads the ROM
+ * device's private fields (bytes 40 to 302 of the base; there it frees a drive command that hangs). This one has neither: 40.23. */
 	.equ	LN_TYPE, 8
 	.equ	LN_NAME, 10
 	.equ	LIB_FLAGS, 14
@@ -11,7 +13,7 @@
 	.equ	cd_SegList, 34
 	.equ	cd_SIZEOF, 38
 	.equ	VERSION, 40
-	.equ	REVISION, 3
+	.equ	REVISION, 23		/* above 22: see Version */
 
 	.section .head, "ax"
 	moveq	#-1, %d0		/* not an executable */
@@ -30,7 +32,7 @@ romtag:
 	.globl	devname
 devname:  .asciz "cd.device"
 	.ascii	"$VER: "
-idstring: .asciz "cd.device 40.3 (23.12.2026)\r\n"
+idstring: .asciz "cd.device 40.23 (25.12.2026)\r\n"
 	.even
 inittable:
 	.long	cd_SIZEOF

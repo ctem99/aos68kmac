@@ -50,16 +50,16 @@ volatile u8 *ciaa_p = (volatile u8 *)0x00BFE001, *ciab_p = (volatile u8 *)0x00BF
 static volatile u32 *pte_ciaa, *pte_ciab, *pte_vbr;
 static u32 cia_pte_v[2];                          /* the CIA pages' descriptors for a traced read: resident, write protected */
 extern u8 cia_none_page[];                        /* link.ld: RAM behind $BFF000 (mmu_enable) */
-/* The CD32's Akiko (chip set CD32; cd32/akiko.c, docs/cartridge.md "Chip set CD32"): the module's operations, 0 while it
- * is not loaded; ak_acc, its access fault entry (cart.S acc_fault), only while the chip set is presented, when its page
- * is invalid; otherwise the page is one with nothing behind it like its neighbours */
+/* The CD32's Akiko (cd32/akiko.c, docs/cartridge.md "Chip set CD32"): the module's operations, 0 while it is not loaded; ak_acc,
+ * its access fault entry (cart.S acc_fault), only while the chip set is AGA or CD32, when its page is invalid, and a program
+ * uses it; with another chip set the page is one with nothing behind it like its neighbours */
 struct ak_ops *ak;
 /* the SAGA module (saga/saga.c, docs/cartridge.md "Chip set SAGA"): sg its operations, 0 while it is not loaded, sg_p
  * the same only while the chip set is presented */
 struct sg_ops *sg, *sg_p;
 int (*ak_acc)(u32 *, u32);
 volatile u32 *pte_ak;
-extern u32 *const ak_hook[3];                     /* cart.S acc_fault */
+extern u32 *const ak_hook[5];                     /* cart.S acc_fault */
 u32 ciafaults_c;
 u16 intena = 0x4004, intreq, adkcon;              /* INTEN + SOFTINT: what exec enabled before us */
 u16 dmacon = 0x0200;                              /* DMAEN: exec sets it before us (KS 40.063 and 40.068 A1200 $F80722, A4000 $F80702 move.w #$8200,$96(a0)) */
@@ -177,9 +177,11 @@ static void build_filltab(void)
 		}
 }
 
-/* serial.device (cart/devices/serial.c): the SCC receive FIFOs into the ring buffers; a blit runs at
- * IPL 7 here, and a long one drains them every 32 lines (3 characters last 0.5 ms at 57600 baud) */
+/* serial.device (cart/devices/serial.c): the SCC receive FIFOs into the ring buffers; a blit's rows are moved at
+ * IPL 7 here, and they are drained in its gaps, every 32 lines at least (3 characters last 0.5 ms at 57600 baud) */
 extern void macser_rx(void) __attribute__((weak));
+static void blit_gap(void);                            /* between two rows, each blt.mk + 1 (blit_start) */
+#define GAP(rows) do { if (!((rows) & blt.mk)) blit_gap(); } while (0)
 
 /* What a blit leaves besides D's memory: the pointer cells, BZERO and the dirty range (blit_copy sets them). */
 struct bres { u32 apt, bpt, cpt, dpt, dlo, dhi; int zero, dirty; };
@@ -195,6 +197,7 @@ static __attribute__((noinline)) void blit_gen(u16 con0, u16 con1, int h, int w,
 	u8 mt = (u8)con0;
 	u16 aold = 0, bold = 0, ddat = 0;
 	u16 bhold = desc ? (u16)(bdat << bsh) : (u16)(bdat >> bsh);
+	o->dlo = CHIP(dpt);
 	for (y = 0; y < h; y++) {
 		int fc = (con1 >> 2) & 1;
 		for (x = 0; x < w; x++) {
@@ -226,10 +229,10 @@ static __attribute__((noinline)) void blit_gen(u16 con0, u16 con1, int h, int w,
 		if (useb) bpt += desc ? -bmod : bmod;
 		if (usec) cpt += desc ? -cmod : cmod;
 		if (used) dpt += desc ? -dmod : dmod;
-		if ((y & 31) == 31 && macser_rx) macser_rx();
+		GAP(y + 1);
 	}
 	if (dodst) WR16(dstp, ddat);
-	o->dirty = used != 0; o->dlo = CHIP(CRL(0x054)); o->dhi = CHIP(dstp) + 2;
+	o->dirty = used != 0; o->dhi = CHIP(dstp) + 2;
 	o->apt = apt; o->bpt = bpt; o->cpt = cpt; o->dpt = dpt; o->zero = zero;
 }
 
@@ -239,7 +242,7 @@ static __attribute__((noinline)) void blit_gen(u16 con0, u16 con1, int h, int w,
  * moves its pointer (its reads change nothing). The rows in order, each by MOVE16 lines (boot/move16.h m16_copy: rows of
  * 48 bytes or more, source and D the same distance from a 16-byte line) or longs, upward, or downward when D's row
  * begins inside the source's. BZERO: the source rows are looked at until the first word that is not 0. The pointer
- * cells, BZERO, the dirty range and macser_rx every 32 rows as the general loop (blit_gen).
+ * cells, BZERO, the dirty range and the gaps (GAP) as the general loop (blit_gen).
  * D-only blits (A, B and C off, D on: clears and fills; no line mode, no fill mode) take fill_plan and fill_run. */
 struct fplan { u32 s, d, n, dl, dh; s32 sts, std; int h, down, fill, xl, xr; s32 x1, xw; u16 e[5], con0, con1; int w; };
 
@@ -257,8 +260,8 @@ static void ch_ext(s32 st, int h, int w, int desc, s32 *lo, s32 *hi)
  * the first word's and last word's masks, shifted with the word before it (the last word of the row before for a
  * row's first word, 0 for the blit's first), B and C are held. So a row is: word 0 (row 0: e0, the others: er), word 1
  * (e1, three words or more), words 2 to w-2 (em), word w-1 (el, two words or more); the run of words equal to em
- * (xl words before it, xr after) goes by boot/move16.h m16_fill (rows of 48 bytes or more) or longs, 32 rows a call,
- * the others as words. BZERO from the values; the pointer cells, the dirty range and macser_rx every 32 rows as the
+ * (xl words before it, xr after) goes by boot/move16.h m16_fill (rows of 48 bytes or more) or longs, blt.mk + 1 rows a call,
+ * the others as words. BZERO from the values; the pointer cells, the dirty range and the gaps as the
  * general loop (A, B and C do not move). */
 static __attribute__((noinline, optimize("Os"))) int fill_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct bres *o)
 {
@@ -324,9 +327,10 @@ static __attribute__((noinline, optimize("Os"))) int long_chan(u32 ptr, s32 mod,
 	return mod == p->xw && mod >= 0 && (desc ? (u32)s <= p->d : (u32)s >= p->d);
 }
 
+static const u8 bl_ptr[4] = { 0x50, 0x4C, 0x48, 0x54 }, bl_mod[4] = { 0x64, 0x62, 0x60, 0x66 };   /* A, B, C, D */
 static __attribute__((noinline, optimize("Os"))) int fast_plan(u16 con0, u16 con1, int h, int w, struct fplan *p, struct bres *o)
 {
-	static const u8 ptr[4] = { 0x50, 0x4C, 0x48, 0x54 }, mod[4] = { 0x64, 0x62, 0x60, 0x66 };   /* A, B, C, D */
+	const u8 *ptr = bl_ptr, *mod = bl_mod;
 	int desc = con1 & 2, i;
 	u32 dp = CRL(0x054);
 	if (!(con0 & 0xE00) && fill_plan(con0, con1, h, w, p, o)) return 1;             /* D only */
@@ -405,7 +409,7 @@ static __attribute__((noinline, optimize("Os", "no-auto-inc-dec"))) void long_ru
 			z |= r & vm;
 			if (od) { *(volatile u16 *)e = (u16)g; pra = pra << 16 | pra >> 16; prb = prb << 16 | prb >> 16; }
 			as += (u32)sa; bs += (u32)sb; cs += (u32)sc; ds += (u32)sd;
-			if (!(--y & 31) && macser_rx) macser_rx();
+			--y; GAP(y);
 		} while (y);
 	else {
 		u32 k[8], m = con0 & 0xFF, a = CR(0x074) * 0x10001u, b, c = CR(0x070) * 0x10001u, bc;
@@ -442,7 +446,7 @@ static __attribute__((noinline, optimize("Os", "no-auto-inc-dec"))) void long_ru
 			if (con0 & 0x400) bs += (u32)sb;
 			if (con0 & 0x200) cs += (u32)sc;
 			if (con0 & 0x100) ds += (u32)sd;
-			if (!(--y & 31) && macser_rx) macser_rx();
+			--y; GAP(y);
 		} while (y);
 	}
 	o->zero = !z;
@@ -494,7 +498,7 @@ static void fill_run(const struct fplan *p)
 	u32 r = p->s, d = p->d, v = p->e[4] * 0x10001u;
 	int y, j, k;
 	for (y = 0; y < p->h; y += k) {
-		k = p->h - y < 32 ? p->h - y : 32;
+		k = p->h - y <= blt.mk ? p->h - y : blt.mk + 1;
 		fill_rows(r, v, p->n, k, p->std);
 		r += (u32)(k * p->std);
 		if (p->xl | p->xr)
@@ -504,7 +508,7 @@ static void fill_run(const struct fplan *p)
 				if (p->xr) *(volatile u16 *)(d + (u32)p->xw) = p->e[3];
 			}
 		else d += (u32)(k * p->std);
-		if (k == 32 && macser_rx) macser_rx();
+		if (k > blt.mk) blit_gap();
 	}
 }
 
@@ -517,7 +521,7 @@ static void fast_run(const struct fplan *p, struct bres *o)
 	for (y = 0; y < p->h; y++, s += (u32)p->sts, d += (u32)p->std) {
 		if (zero && row_nz(s, n)) zero = 0;
 		if (d != s) { if (p->down) row_down(d, s, n); else row_up(d, s, n); }
-		if ((y & 31) == 31 && macser_rx) macser_rx();
+		GAP(y + 1);
 	}
 	o->zero = zero;
 }
@@ -577,18 +581,28 @@ static BC_FN void blit_check(u16 con0, u16 con1, int h, int w, const struct fpla
 }
 #endif
 
+/* The rows between two gaps of a long blit (blit_start), a power of 2 up to 32: words by its loop, about 60 to 200 us (qemu -icount) */
+static __attribute__((noinline, optimize("Os"))) void blit_rows(int fill, int w)
+{
+	static const u16 most[4] = { 1024, 1024, 128, 32 };    /* copy, D only, long_run, blit_gen */
+	int n = 32;
+	while (n > 1 && n * w > most[fill]) n >>= 1;
+	blt.mk = (u8)(n - 1);
+}
 static void blit_copy(u16 con0, u16 con1, int h, int w)
 {
 	struct bres o;
 	struct fplan p;
-	if (!fast_plan(con0, con1, h, w, &p, &o)) blit_gen(con0, con1, h, w, &o);
+	int f = fast_plan(con0, con1, h, w, &p, &o);
+	if (blt.on == 3) blit_rows(f ? p.fill : 3, w);
+	if (!f) blit_gen(con0, con1, h, w, &o);
 #ifdef BLITCHECK
 	else blit_check(con0, con1, h, w, &p, &o);
 #else
 	else fast_run(&p, &o);
 #endif
 	if (o.dirty) dirty_add(o.dlo, o.dhi);
-	CWL(0x050, o.apt); CWL(0x04C, o.bpt); CWL(0x048, o.cpt); CWL(0x054, o.dpt);
+	if (blt.on != 3) { CWL(0x050, o.apt); CWL(0x04C, o.bpt); CWL(0x048, o.cpt); CWL(0x054, o.dpt); }
 	dmacon = o.zero ? (u16)(dmacon | 0x2000) : (u16)(dmacon & ~0x2000);
 }
 
@@ -645,6 +659,9 @@ static void blit_line(u16 con0, u16 con1, int len)
 	CW(0x042) = (u16)((con1 & 0x0fbf) | (sign < 0 ? 0x40 : 0) | ((u32)bsh << 12));
 }
 
+/* a field of the stack frame at the address frame */
+#define F16(o) (*(volatile u16 *)(frame + (o)))
+#define F32(o) (*(volatile u32 *)(frame + (o)))
 /* The finish of a blit. The data are moved at once, in the write of BLTSIZE; BBUSY falls and BLIT comes when the chip would
  * be through: an event of its own (vecs.c EV_BLIT), apart from the request in INTREQ, which a program can clear while the blit
  * runs. blt (vecs.h) .end: that time on the VIA clock, for who asks (DMACONR, INTREQR, the copper's wait); .irq: the same for
@@ -656,6 +673,25 @@ static void blit_line(u16 con0, u16 con1, int len)
  * for ever. No BLIT then until the program is seen elsewhere (vecs.c blit_tick). */
 struct blt blt;
 u32 trap_fr;                                           /* the frame of the write trap at work (cart.S: a Line-A site's) */
+/* A long blit lets the tick and the program's interrupts in between two rows. Its loop runs as a coroutine on a stack of its own, the
+ * lowest part of istack (cart.S co_new, co_sw), with all it needs in registers and there, so that whoever comes in may
+ * use the trap's cells, istack and the blitter's registers, whose pointers show the end already. At each gap (blit_gap) it gives way to the
+ * one who asked for the rows: the write's trap at its end (vecs.c blit_gaps). There the tick is let in, at IPL 7 as for
+ * its own work, and a handler that is due and above the program's IPL is entered as at any trap's end, on the program's stack, nothing of
+ * the trap left on istack: it may switch tasks or never return. The program's PC in its frame is that of a Line-A word in the
+ * cartridge then (blt_al, a slot of park for each program that waits so), which goes on with the rows when the handler returns.
+ * Whoever comes to the blitter meanwhile (BLTSIZE, DMACONR: blit_rest) has the rows left moved first, as BBUSY would have it wait; for a
+ * handler that never does, nor returns, the ticks move them from the blit's end on (vecs.c blit_tick).
+ * blt.on 3: rows are left; 4: none, the finish is to be noted. */
+extern void co_new(void), co_sw(void);                 /* cart.S */
+extern u16 blt_al[];
+#define PARK_N 8
+static struct park { u32 pc, fr; } park[PARK_N];
+static __attribute__((noinline, optimize("Os"))) void blit_gap(void)
+{
+	if (blt.on == 3) co_sw();
+	else if (macser_rx) macser_rx();
+}
 void ir_show(void) { CW(0x01E) = intreq; }
 /* BLTSIZE or BLTSIZH (reg) written with v, BLTSIZV sv: lines << 16 | words, 0 for another register */
 __attribute__((noinline, optimize("Os"))) u32 blit_size(u32 reg, u32 v, u32 sv)
@@ -696,25 +732,96 @@ static __attribute__((noinline)) void blit_go(u16 con0, u16 con1, u32 hw)
 	if (con1 & 1) blit_line(con0, con1, (int)(hw >> 16));
 	else blit_copy(con0, con1, (int)(hw >> 16), (int)(hw & 0xFFFF));
 }
+void blit_co(void) { blit_go(CR(0x040), CR(0x042), blt.hw); blt.on = 4; }      /* cart.S co_new, on the rows' own stack */
+/* the data are moved */
+static __attribute__((noinline, optimize("Os"))) void blit_fin(void)
+{
+	struct blt *b = BLT;
+	blits_c++;
+	b->irq = clk_now() + (b->n < 39 ? b->n : 39);
+	if ((s32)(b->irq - b->end) < 0) b->irq = b->end;
+	b->on = 1;
+	if (intena & 0x0040) ev_blit();
+}
+/* the rows to the next gap; IPL 6 or 7 */
+__attribute__((noinline, optimize("Os"))) void blit_step(void)
+{
+	co_sw();
+	if (macser_rx) macser_rx();
+	if (blt.on == 4) blit_fin();
+}
+void blit_rest(void) { while (blt.on == 3) blit_step(); }
+/* The program that waits for its rows gives way to a handler: its PC, in the frame that cart.S trap_irq makes of the trap's, into a slot (a
+ * free one, else the oldest: its program has left it), that slot's Line-A word in its place */
+__attribute__((noinline, optimize("Os"))) void blit_park(void)
+{
+	static u8 next;
+	struct park *p;
+	u32 frame = blt.fr, i, k = PARK_N;
+	do { i = next; next = (i + 1) % PARK_N; p = park + i; } while (p->pc && --k);
+	p->pc = F32(2); F32(2) = (u32)(blt_al + i);
+	k = *(volatile u8 *)(frame + 6) >> 4;          /* format 0 (Line-A), 2 (trace) or 7 (access fault) */
+	p->fr = frame + (k == 7 ? 52 : 2 * k);
+}
+/* cart.S aline_hook: slot n's Line-A word */
+__attribute__((optimize("Os"))) void blit_back(u32 frame, u32 n)
+{
+	F32(2) = park[n].pc; park[n].pc = 0;
+	blt.fr = frame; blt.go = 2;
+}
+/* A save state holds no blit under way, and no PC of a slot (sav.c): the rows moved, the programs' own PCs back in their frames */
+COLD void blit_all(void)
+{
+	u32 i;
+	blit_rest();
+	if (blt.on == 1) blit_done();
+	for (i = 0; i < PARK_N; i++) {
+		volatile u32 *q = (volatile u32 *)(park[i].fr + 2);
+		if (park[i].pc && *q == (u32)(blt_al + i)) { *q = park[i].pc; park[i].pc = 0; }
+	}
+}
+#ifndef BLITCHECK
+/* More than 32 rows and 512 words, or 2048 words: long, and started here. Not from IPL 6 on, where nothing could come in; nor a line, 2 ms at
+ * most; nor behind a frame whose RTE has more to do (cart.S trap_irq). */
+static __attribute__((noinline, optimize("Os"))) int blit_long(u32 con0, u32 con1, u32 hw)
+{
+	struct blt *b = BLT;
+	u32 frame = b->fr, w = 2 * (u16)hw;
+	int i, h = (int)(hw >> 16);
+	if ((h <= 32 && h * (int)w <= 4096) || con1 & 1 || b->ipl > 5) return 0;
+	if (*(volatile u8 *)(frame + 6) >> 4 == 7 && *(volatile u8 *)(frame + 0x0C) & 0xF0) return 0;
+	b->on = 3;
+	co_new();                                      /* to the first gap: the registers' values are taken, the pointers go to the end */
+	if (con1 & 2) h = -h;
+	for (i = 0, con0 <<= 20; i < 4; i++, con0 <<= 1) if ((s32)con0 < 0) CRL(bl_ptr[i]) += (u32)(h * ((int)w + (s16)CR(bl_mod[i])));
+	b->go = 1; irq_new = -1;                       /* to blit_gaps at the trap's end */
+	return 1;
+}
+#endif
 static __attribute__((noinline, optimize("Os"))) void blit_start(u32 hw)
 {
 	struct blt *b = BLT;
-	u32 con0 = CR(0x040), con1 = CR(0x042), n;
-	if (b->on == 1) blit_done();                   /* the program did not wait: the one before is over */
-	b->hold = 0; b->hw = hw; b->on = 2;
+	u32 con0 = CR(0x040), con1 = CR(0x042), frame = trap_fr;
+	if (b->on & 1) {                               /* the program did not wait: the one before is over */
+		blit_rest();
+		if (b->on == 1) blit_done();
+	}
+	b->hold = 0; b->hw = hw; b->on = 2; b->mk = 31;
 	if ((dmacon & 0x0240) != 0x0240) return;       /* no DMA, no blit yet: it waits for BLTEN and DMAEN, BBUSY set (custom_write, DMACON) */
 	b->end = ci_clk();
 	/* the modulos have no bit 0 (Minimig rtl/agnus_blitter_adrgen.v bltmod [15:1]; WinUAE custom.cpp 3860-3891: & 0xFFFE) */
 	__asm__("andl %2,%0\n\tandl %2,%1" : "+m"(CRL(0x060)), "+m"(CRL(0x064)) : "d"(0xFFFEFFFEu) : "cc");
+	b->n = (u32)((unsigned long long)blit_cc(con0, con1, hw) * (chip_ntsc ? 14342u : 14474u) >> 16);
+	b->end += b->n;
+	b->pc = 0;
+	if (!ci_in) {                                                          /* the CPU's */
+		b->pc = F32(2); b->ipl = F16(0) >> 8 & 7; b->fr = frame;
+#ifndef BLITCHECK
+		if ((u32)(u16)(hw >> 16) * (u16)hw > 512 && blit_long(con0, con1, hw)) return;
+#endif
+	}
 	blit_go((u16)con0, (u16)con1, hw);
-	blits_c++;
-	n = (u32)((unsigned long long)blit_cc(con0, con1, hw) * (chip_ntsc ? 14342u : 14474u) >> 16);
-	b->end += n;
-	b->irq = clk_now() + (n < 39 ? n : 39);
-	if ((s32)(b->irq - b->end) < 0) b->irq = b->end;
-	b->on = 1; b->pc = 0;
-	if (!ci_in) { b->pc = *(u32 *)(trap_fr + 2); b->ipl = *(u8 *)trap_fr & 7; }     /* the CPU's */
-	if (intena & 0x0040) ev_blit();
+	blit_fin();
 }
 
 
@@ -842,8 +949,6 @@ void custom_write(u32 off, u16 v)
 }
 
 /* ---------------- access fault (vector 2) ---------------- */
-#define F16(o) (*(volatile u16 *)(frame + (o)))
-#define F32(o) (*(volatile u32 *)(frame + (o)))
 
 static u32 wb1_align(u32 a, u32 d, u32 size)     /* M68040 UM Table 8-5: WB1D is memory aligned */
 {
@@ -1308,9 +1413,13 @@ static __attribute__((noinline, optimize("Os"))) void vbr_range(u32 frame)
  * 68000 takes the interrupt before it comes to the read, so BBUSY is shown once more, BLIT not, and it is taken after this
  * read. SuperStardust's intro sets up its next blit after a wait for BBUSY; BLIT came amid it, its handler started a blit too, and the
  * program's BLTSIZH then filled over the copper list and the vectors. */
-static __attribute__((noinline, optimize("Os"))) void blit_rd(int l)
+static __attribute__((noinline, optimize("Os"))) void blit_rd(int l, int ir)
 {
 	u16 b;
+	/* rows left (vecs.c blit_gaps): BBUSY waits for them; BLIT is not there before: some are moved at each look past the
+	 * blit's time, or where no tick comes to */
+	if (!ir) blit_rest();
+	else if (blt.on == 3 && (l > 5 || (s32)(clk_now() - blt.end) >= 0)) blit_step();
 	if (l < 3) blt.hold = 0;                   /* the program itself: it has run on */
 	b = blit_look() ? 0x4000 : 0;
 	if (l < 3 && intena & 0x4000 && intreq & intena & 0x0040) { b = 0x4000; CW(0x01E) &= (u16)~0x0040; bz_tr = 1; }
@@ -1325,7 +1434,8 @@ static __attribute__((noinline, optimize("Os"))) void blit_rd(int l)
  *   (trace_c): MOVEM (CM), MOVE16 (a line in WB2, TT 01), TAS/CAS (LK), qemu's restarted writes (wbs_done).
  * - An ATC fault on a read of the custom page or of a CIA page: the page readable for the restarted instruction, traced.
  * - A bus error (ATC 0) inside a range of cart.S fix_tab: resumed there (fix_fault).
- * - Akiko's page under the chip set CD32 does not come here (cart.S acc_fault, ak_acc).
+ * - Akiko's page: not claimed here; the first access to it goes on to acc_orig, where its module stands (cd32/akiko.c
+ *   ak_first), and the later ones do not come here (cart.S acc_fault, ak_acc).
  * The page that faulted is FA's, or with MA the next one. */
 static inline __attribute__((always_inline)) int acc_take(u32 frame)
 {
@@ -1350,10 +1460,11 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			if ((F16(0) & 0x0700) < 0x0300) {
 				if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = F32(2); } else beam_n = 0;
 			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
-			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) vb_poll(frame);   /* INTREQR (vecs.c) */
+			if (__builtin_expect(((fa - 0x018) & 0xFFF) < 8, 0)) vb_poll(frame);   /* INTREQR, DSKBYTR (vecs.c) */
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
 			beam_live();
-			if (!(fa & 0xFFC) || ((fa - 0x01C) & 0xFFF) < 4) blit_rd(F16(0) >> 8 & 7);      /* DMACONR, INTREQR */
+			/* DMACONR, INTREQR; the range asked as for vb_poll, so once: otherwise every read costs 4 to 8 instructions more */
+			if (!(fa & 0xFFC) || (((fa - 0x018) & 0xFFF) < 8 && (fa & 4))) blit_rd(F16(0) >> 8 & 7, fa & 0xFFC);
 			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines the beam has passed (chips/chips.c), */
 				if (co) co->cx_read();
 				else {                                     /* or all kept for it (sprite.c) */
@@ -1797,7 +1908,7 @@ SMALL int mmu_enable(void)
 	*mmu_pte(0x00BFF000) = mm_phys(r, (u32)cia_none_page) | pg_ram;
 	pte_low = mmu_pte(0); *pte_low |= MM_WP;          /* page 0: write protected (vbr.c vbr_guard_low; low_free) */
 	pte_ak = mmu_pte(AK_PAGE);                       /* its own page table: cd32/akiko.c ak_on changes it alone */
-	*ak_hook[0] = (u32)ak_hook[2];                   /* the start before may have had the chip set CD32 (mmu_on pushes the caches) */
+	*ak_hook[0] = (u32)ak_hook[2];                   /* a program of the start before may have used Akiko (mmu_on pushes the caches) */
 	puts_("[mmu] full tables: "); dec_(mt.next); puts_(" of "); dec_(mt.size); puts_(" bytes at $");
 	hex(MM_FULL_TAB, 8); puts_(" (physical $"); hex(mt.p, 8); puts_(")\n");
 	for (i = 0; i < r->n; i++)

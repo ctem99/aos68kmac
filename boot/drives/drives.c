@@ -20,7 +20,8 @@
  *    the image and added to the resource, as scsi.device does (scsidisk/mountstuff.asm);
  *  - boot priority: with the record's Boot flag the image's first bootable partition gets
  *    DRV_BOOTPRI (above the hard disk's 0, below the floppy drive's 5); every other partition
- *    stays below the hard disks of the bus (-11 and down), still listed in Boot Options. */
+ *    stays below the hard disks of the bus (-11 and down), still listed in Boot Options.
+ * A CD32 disc in the CD-ROM drive becomes the boot node CD0 (CdDisc) while the record names no boot disk. */
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <exec/io.h>
@@ -47,6 +48,7 @@
 #define DRVREC      ((struct drv_rec *)DRV_ADDR)
 #define DRV_BOOTPRI 2
 #define DRV_SYSPRI  3                       /* the system folder's boot priority */
+#define DRV_CDPRI   2                       /* a CD32 disc's, as cdfs gives it on the CD32 */
 #define RUNS_FIRST  4096                    /* runs of the first allocation; doubled when full */
 
 static const struct bm_calls *bmc;
@@ -795,6 +797,77 @@ unsigned int         start;
         LOGF("[hdf] %s: system folder %s, boot priority %ld\n",(ULONG)name,(ULONG)(ctl + 1),(LONG)DRV_SYSPRI);
 }
 
+/* A CD32 disc in the first CD-ROM drive (macscsi.device unit 7): the boot node CD0, the name the CD32 gives it, so that dos.library
+ * runs the disc's own S:Startup-Sequence. Its handler is the filesystem handler of the boot disk, which holds ISO 9660 and
+ * a resident that puts what the CD32 has in its ROM beside the disc once DOS is up (macfs/cdboot.c). The disc is known as the CD32's cdfs
+ * knows it (3.1 source, cdgs/src/cdfs/iso.c 225-275): the primary volume descriptor in sector 16 has the option 'TM' in
+ * its application use (words: code, size, then the data), with the sector of the trademark file. Its name plays no part. */
+static VOID CdDisc(VOID)
+{
+static const char    control[] = "\005LOWER";
+struct FileSysEntry  fse;
+const char          *why = "no memory";
+UWORD               *b, *op, *tag = NULL;
+ULONG               *seg, *res, size = 0, env[21], i, tm = 0;
+UBYTE               *ctl;
+
+    if (!(b = AllocMem(2048,MEMF_PUBLIC)))
+        return;
+    if (!BlkRead(7,64,4,b) && b[0] == 0x0143 && b[1] == 0x4430 && b[2] == 0x3031)               /* type 1, "CD001" */
+        for (op = b + 442; op < b + 697 && op[0] && !(op[1] & 1) && !tm; op += 2 + op[1] / 2)   /* from byte 884 */
+            if (op[0] == 0x544D && op[1] >= 8)
+                tm = *(ULONG *)(op + 4);
+    FreeMem(b,2048);
+    if (!tm)
+        return;
+    if (!(ctl = AllocMem(sizeof(control),MEMF_PUBLIC)) || !(res = AllocMem(8,MEMF_PUBLIC)))      /* both stay with the node */
+        goto no;
+    CopyMem((APTR)control,ctl,sizeof(control));
+    if (!(seg = bmc->mod_load(BMOD_MACFS,&size,&why)))
+        goto no;
+    for (i = 0; i < 21; i++)
+        env[i] = 0;
+    env[DE_TABLESIZE]    = DE_CONTROL;
+    env[DE_SIZEBLOCK]    = 128;
+    env[DE_NUMHEADS]     = 1;
+    env[DE_SECSPERBLK]   = 1;
+    env[DE_BLKSPERTRACK] = 1;
+    env[DE_NUMBUFFERS]   = 5;
+    env[DE_MAXTRANSFER]  = 0x00FE00;
+    env[DE_MASK]         = 0x7FFFFFFE;
+    env[DE_BOOTPRI]      = DRV_CDPRI;
+    env[DE_DOSTYPE]      = 0x4D414300;      /* 'MAC\0' */
+    env[DE_CONTROL]      = MKBADDR(ctl);
+    memset(&fse,0,sizeof(fse));
+    fse.fse_PatchFlags = 0x1B0;             /* stack size, priority, segment list, global vector */
+    fse.fse_StackSize  = 8192;
+    fse.fse_Priority   = 5;
+    fse.fse_SegList    = MKBADDR(seg);
+    fse.fse_GlobalVec  = -1;
+    why = "no device node";
+    if (!AddNode("CD0",7,0,env,DRV_CDPRI,&fse))
+        goto no;
+    /* the handler's resident, behind its entry (macfs/cdboot.c), linked to the end of exec's list, so that it comes after ramlib
+     * (priority -100, the last after DOS), which loads libraries from a disk (bit 31: exec InitCode, 3.1 source initializers.asm 661-699) */
+    for (i = 0; i < 64 && !tag; i++)
+        if (((UWORD *)seg)[i] == RTC_MATCHWORD && *(ULONG *)((UWORD *)seg + i + 1) == (ULONG)((UWORD *)seg + i))
+            tag = (UWORD *)seg + i;
+    if (tag)
+    {
+        ULONG *r = SysBase->ResModules;
+
+        res[0] = (ULONG)tag;
+        res[1] = 0;
+        while (*r)
+            r = (*r & 0x80000000) ? (ULONG *)(*r & 0x7FFFFFFF) : r + 1;
+        *r = (ULONG)res | 0x80000000;
+    }
+    LOGF("[hdf] CD0: CD32 disc, boot priority %ld, filesystem handler of %ld bytes from the boot disk\n",(LONG)DRV_CDPRI,size);
+    return;
+no:
+    LOGF("[hdf] Not started: CD32 disc (%s)\n",(ULONG)why);
+}
+
 /* the drives record: the handoff page's when valid, else the boot disk's (first cold start after a Mac
  * startup), else an empty one */
 static VOID Record(VOID)
@@ -892,6 +965,7 @@ ULONG           *b;
 __attribute__((section(".text.entry"))) ULONG dv_main(const struct bm_calls *t)
 {
 ULONG i;
+BOOL  cd;
 
     if (t->magic != BMC_MAGIC || t->version < BMC_VERSION)
         return 0;
@@ -901,8 +975,15 @@ ULONG i;
         return 0;
     Record();
     Kickstart();
-    if (!drv_used(DRVREC) || !(ExpansionBase = (struct ExpansionBase *)OpenLibrary("expansion.library",0)))
+    /* a CD32 disc in the drive starts unless the record names the disk to start from; the handler needs exec's memory pools */
+    cd = !(DRVREC->flags & DRVF_HARD) && !DRVREC->sys_kind && SysBase->LibNode.lib_Version >= 39;
+    for (i = 0; i < DRV_HDF; i++)
+        if (DRVREC->hdf[i].kind && (DRVREC->hdf[i].flags & DRVF_BOOT))
+            cd = FALSE;
+    if ((!cd && !drv_used(DRVREC)) || !(ExpansionBase = (struct ExpansionBase *)OpenLibrary("expansion.library",0)))
         return 0;
+    if (cd)
+        CdDisc();
     for (i = 0; i < DRV_HDF; i++)
         if (DRVREC->hdf[i].kind)
             Image(&DRVREC->hdf[i],i);
