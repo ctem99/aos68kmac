@@ -14,6 +14,8 @@
  *        bit 6 Chip Set Display: the chip set's picture on the Mac's second display, the main one for Picasso96 (0 the
  *        other way round; s2video.c, at the Mac's startup),
  *        bit 8 P96 Mac.card off, bit 9 joystick layer on at startup,
+ *        bits 10-11 the game pad's place (0 joystick port 2, 1 port 1, 2 and 3 sticks 3 and 4 of a four-player adapter on
+ *        the parallel port) and bits 14-15 that of the second keys (0 none, else the same; cart/adb.c joy_bits),
  *        bits 12-13 joystick layout (0 1 Button, 1 2 Buttons, 2 CD32),
  *        bits 16-17 source (0 built-in defaults, 1 saved on the boot disk, 2 Early Startup Control),
  *        bits 20-22 floppy drives DF0:-DF3: (0 = 2 drives, else 1-4; cart/floppy/drive.c),
@@ -57,8 +59,8 @@
  * bits 20-22; bits 0-3 CPU Options as HWINFO[17] bits 24-27, bits 8-10 CPU Caches as HWX[6]; bits 13-15
  * chip RAM size, as HWINFO[17] bits 29-31; bit 16 Display Updates, 1 every second frame, from version 6;
  * bit 17 Agnus, 1 NTSC, from version 9; bit 18 with [2] 3 the chip set CD32, from version 10; bit 19 with [2] 3 the chip set SAGA, from version 11;
- * bit 20 CD Audio, 1 the CD-ROM drive, and bit 21 Chip Set Display, 1 the second display, both 0 in every block written before
- * the setting; other bits 0) and [15] ~(sum of [0..14]); version 4 adds [48]
+ * bit 20 CD Audio, 1 the CD-ROM drive, and bit 21 Chip Set Display, 1 the second display, bits 22-23 the game pad's place (0 port 2, 1 port 1, 2 stick 3,
+ * 3 stick 4) and bits 24-25 the second keys' (0 none, else the same), all 0 in every block written before the setting; other bits 0) and [15] ~(sum of [0..14]); version 4 adds [48]
  * the automatic mask and [49] the Paula level (autocfg.h) with [50] ~([48] + [49]); version 5 has the
  * layout of version 4 and [9] bits 16-20 (MIDI Clock, Paula's serial port; in versions 1-4 they are 0
  * and the two settings are Automatic); version 6 has the layout of version 5 and [14] bit 16 (Display
@@ -103,6 +105,7 @@ enum { MEM_MAX, MEM_8MB, MEM_CHIP };
 #define CFG_SAGA   0x80000             /* the same: the chip set SAGA (HWINFO[17] bit 4; version 11) */
 #define CFG_CDDRV  0x100000            /* block [14]: CD Audio played by the CD-ROM drive (HWINFO[17] bit 5) */
 #define CFG_CHIP2  0x200000            /* block [14]: the chip set's picture on the second display (HWINFO[17] bit 6) */
+#define CFG_STICKS 0x3C00000           /* block [14]: bits 22-23 the game pad's place, 24-25 the second keys' (HWINFO[17] bits 10-11, 14-15) */
 #define CFG_SER    0x3FFF03            /* the serial bits kept (HWINFO[48], block [9]) */
 #define CFG_SER_V5 0x1FFF03            /* versions 5-7: without the Wi-Fi link (bit 21) */
 #define CFG_LINK   0x200000            /* HWINFO[48] bit 21: the modem port on the Wi-Fi link */
