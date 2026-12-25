@@ -613,7 +613,7 @@ table", at address 0 as on a 68000.
   handler is odd (vecs.c disp_set), one the CPU writes never is, and RTE does not look at it (M68040 User's Manual 8.4.1). A
   marked frame goes to the handler the ROM had in the slot (cart.S .Lchain; levels 1 to 6). Without it the entry counted as an
   interrupt of the Mac's, the request stayed pending and the level came back at every tick. Under WHDLoad no frame is marked:
-  its handler finds the program's by the offset, and page 0 holds nothing of the cartridge's.
+  its handler finds the program's by the offset, and it writes all the vectors of page 0 itself.
 - Page 0 is a program's memory: its first write there, a vector or not, makes the page writable (chip.c low_open), so its
   supervisor stack can lie in it (a boot block's at $400; on a write protected page the exception frame is a second fault
   while the first is taken, and the 68040 halts: UM 7.6.3). The guarded cells hold the cartridge's handlers until the
