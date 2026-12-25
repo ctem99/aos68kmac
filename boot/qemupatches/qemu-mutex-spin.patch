@@ -7,10 +7,7 @@ lock is free, on a busy host above all: in a profile of the processor thread the
 sleeps in pthread_mutex_lock as before, so a mutex held for long costs 50 us of one host processor per wait.
 Trace points and the exit on an error are as they were; a recursive mutex, which goes the same way, is taken
 again by its owner at the first try. pthread_cond_wait takes its mutex back inside the C library: not changed.
-Measured with a trial form of this patch (the same 50 us) and with qemu-tcg-code-map.patch in both, on an arm64
-Mac busy with other work, runs started together: Ghouls 'n Ghosts 32 s of the guest in 57 s without, 43 s of the
-guest in 46 s with it (runs bits3, spin). Both patches against neither, four qemu at once: Ghouls 'n Ghosts 69
-and 25 s, Turrican 2 27 and 22 s (now4, spin4), its time in the kernel 3.9 and 2.8 s. Apply with patch -p1.
+Measured: boot/docs/bench.md, "The qemu build". Apply with patch -p1.
 
 --- a/util/qemu-thread-posix.c	2026-09-29 16:33:21
 +++ b/util/qemu-thread-posix.c	2026-12-25 00:08:17
