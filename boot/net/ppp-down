@@ -1,0 +1,12 @@
+.KEY if/A
+.BRA {
+.KET }
+; SYS:Modem/ppp-down <interface>: run by MacPPP when the link has ended. T:dhcp-net is the network that startnet found
+; at the start; its route comes back.
+FailAt 21
+Delete >NIL: T:ppp-ready QUIET
+AmiTCP:bin/ifconfig {if} down
+AmiTCP:bin/route >NIL: delete default
+IF EXISTS T:dhcp-net
+  C:Execute T:dhcp-net
+EndIF
