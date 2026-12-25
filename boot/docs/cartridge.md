@@ -274,6 +274,17 @@ table", at address 0 as on a 68000.
     colours with them: at the end of the list's frame (ci_end), and when the copper's DMA goes off (cop_stop), up to
     the beam's line. WHDLoad puts the registers back by a list that runs once, the DMA on for a few lines, and
     Ghouls 'n Ghosts leaves BPL2MOD to it: lost between two renders, the system's $FFFE stayed and planes 2 and 4 were slanted.
+    The bitplane pointers ($0E0-$0FE) and the sprites' registers ($120-$17E) that such a list writes are kept with them only
+    while BPLEN, for the sprites SPREN, is off as the list ends or the copper stops: the chips hold what was written last then
+    (HRM hard_4 "Manual Mode": a sprite armed by SPRxDATA shows on every line, "even when the sprite DMA is turned off"). With
+    the DMA on they do not: it moves the pointers on (hard_3: "once the data fetch begins, the pointers are continuously
+    incremented"; hard_4 "Resetting the Address Pointers") and loads SPRxPOS to SPRxDATB itself, and the list's values in the
+    cells, where the renderer begins each frame, would show the picture from its top again, which no Amiga does. They are kept
+    from a list that no render has kept, and in the first frame after the copper's DMA came on also when a render fell into
+    it; not from one that runs on for longer: it writes them itself in every frame, and to keep them at each switch of two lists
+    would cost every double-buffered program time. A sprite armed so whose two data words are 0 shows nothing and meets nothing:
+    it counts for no line (cart/sprite.c spr_dma). Ghouls 'n Ghosts' list arms all eight that way; taken for sprites with
+    pixels they kept the renderer at every line, and the game ran at about a third of its speed.
     A DMACON move found in such a list counts as little (cart/vecs.c dma_start): Shadow of the Beast III loads over its list
     with the DMA off, a word there switched it on, and BPLCON4 kept a value that no list had set.
     The values at the top of a register that the list moves before the first line with bitplanes are left out of the redraw
@@ -342,8 +353,9 @@ table", at address 0 as on a 68000.
   read, each with its key (COP1LC, COP2LC, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
   chip set, COPCON's CDANG, the frame's lines and colour clocks) and the runs of bytes the copper read (up to 8: its start and each
   jump), and the renderer keeps its signatures of those moves with them. At every read the M-bit collector's user
-  MBU_COP looks at the pages of those runs (below 2 MB of chip RAM also their mirrors): a page written since drops
-  every kept list that reads it; a list with the same key and no page written gives its moves and signatures again,
+  MBU_COP looks at the pages of the runs of the list with that key (below 2 MB of chip RAM also their mirrors), of both
+  lists when none has it: a page written since drops every kept list that reads it, and one that is not looked at stays
+  marked until the key of its list comes; a list with the same key and no page written gives its moves and signatures again,
   and its ci moves are carried out each frame as before. The two share the buffer of 10,880 moves in fast RAM: the first
   list's from its start, the second's from its half on; the ci moves of both and their records, 2 x 132 bytes, lie behind it. The
   one not used last is replaced. A list with more than 5,440 moves is always the first and leaves no room for a second: of two
