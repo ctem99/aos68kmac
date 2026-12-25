@@ -86,6 +86,7 @@ _Static_assert(sizeof(struct port) == 34 && sizeof(struct intr) == 22 && sizeof(
 #define PA_SOFTINT      1
 #define NT_INTERRUPT    2
 #define NT_MSGPORT      4
+#define INTB_VERTB      5
 #define UNIT_MICROHZ    0
 #define TR_ADDREQUEST   9
 #define MEMF_PUBLIC     1
@@ -94,7 +95,7 @@ _Static_assert(sizeof(struct port) == 34 && sizeof(struct intr) == 22 && sizeof(
 u32 lvo_call(u32 base, s32 lvo, u32 *regs);             /* regs: d0, d1, a0, a1 */
 void hook_call(u32 hook, struct ctrl *c, void *msg);    /* a0, a2, a1 */
 u32 ctrl_call(u32 func, struct ctrl *c);                /* a2 */
-extern u8 softint_entry[];
+extern u8 softint_entry[], vblank_entry[];
 extern const char idstring[];
 #endif
 #endif

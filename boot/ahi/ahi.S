@@ -103,7 +103,14 @@ AudioEnable:
 1:	movem.l	(%sp)+, %d0-%d1/%a0-%a1/%a6
 	rts
 
-/* the timer's reply as a software interrupt (exec.doc Cause: a6 is preserved) */
+/* a server of the vertical blank: d2-d7/a2-a4 preserved, Z set (exec.doc AddIntServer) */
+	.globl	vblank_entry
+vblank_entry:
+	jsr	drv_vblank
+	moveq	#0, %d0
+	rts
+
+/* the timer's reply, or drv_vblank, as a software interrupt (exec.doc Cause: a6 is preserved) */
 	.globl	softint_entry
 softint_entry:
 	movem.l	%d2-%d7/%a2-%a6, -(%sp)

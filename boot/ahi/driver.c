@@ -10,8 +10,9 @@
 #define HANDOFF ((volatile u32 *)0x00F7F000)
 #define AOSH    0x414F5348u     /* the handoff page is the cartridge's (cdda.h CDDA_BY_DRIVE) */
 
-#define LEVEL   320             /* samples kept in the ring, 14.4 ms: the 10 ms piece qemu's sound chip takes at once, 3 ms
-				 * of the timer and 1.3 ms */
+#define LEVEL   720             /* samples kept in the ring, 32.4 ms. The mixer fills the chip's empty FIFO in one go, up to
+				 * 512 + 47 samples (audio.c FIFO, CHUNK), while no software interrupt comes; from one
+				 * vertical blank to the next (20 ms) qemu's sound chip takes three pieces of 10 ms, 667 */
 #define PASS_US 3000            /* from the end of one pass to the next */
 #define LEAD_US 5000            /* from Start to the first pass: the mixer has by then filled the chip's empty FIFO with
 				 * silence, and does not take 512 samples at once from the first tone */
@@ -28,7 +29,7 @@ static s16 *buf;                        /* AHI's mixing routine writes here */
 static s32 volume = 0x10000;
 static volatile u8 playing, pending, fed;       /* pending: the timer has the request; fed: the first pass is over */
 static struct port tport;
-static struct intr tint;
+static struct intr tint, vint;          /* the software interrupt; the vertical blank's server */
 static struct treq treq;
 
 static u32 ex(s32 lvo, u32 d0, u32 d1, u32 a0, u32 a1)
@@ -40,6 +41,9 @@ static u32 ex(s32 lvo, u32 d0, u32 d1, u32 a0, u32 a1)
 #define Enable()                ex(-126, 0, 0, 0, 0)
 #define Forbid()                ex(-132, 0, 0, 0, 0)
 #define Permit()                ex(-138, 0, 0, 0, 0)
+#define AddIntServer(n, i)      ex(-168, (n), 0, 0, (u32)(i))
+#define RemIntServer(n, i)      ex(-174, (n), 0, 0, (u32)(i))
+#define Cause(i)                ex(-180, 0, 0, 0, (u32)(i))
 #define FindName(l, n)          ex(-276, 0, 0, (l), (u32)(n))
 #define GetMsg(p)               ex(-372, 0, 0, (u32)(p), 0)
 #define OpenDevice(n, u, r)     ex(-444, (u), 0, (u32)(n), (u32)(r))
@@ -99,11 +103,20 @@ static void send(u32 us)
 	treq.secs = 0; treq.micros = us;
 	lvo_call(treq.device, -30, r);  /* BeginIO: allowed in an interrupt (timer.doc TR_ADDREQUEST) */
 }
+/* The timer's reply can come up to 92 ms late, when CIA-A's timer B wraps: with fewer than 20 counts left to a request's
+ * end timer.device starts no timer but sets TimerINT and INTREQ's PORTS ([V40] kickstart/timer/micro.asm
+ * RethinkMicroTimer), and set from within the PORTS chain both wait for the next interrupt of that level, because
+ * cia.resource looks at TimerINT once and exec clears PORTS after the chain ([V40] kickstart/cia/resource.asm
+ * Dispatcher, kickstart/exec/interrupts.asm IntServer, "This is really a bug"). So the vertical blank causes the
+ * software interrupt as well, and a pass fills the ring whichever of the two it comes from. */
+void drv_vblank(void)
+{
+	if (playing) Cause(&tint);
+}
 void drv_pass(void)
 {
 	struct ctrl *c = owner;
-	if (!GetMsg(&tport)) return;
-	pending = 0;
+	if (GetMsg(&tport)) pending = 0;
 	if (!playing) return;
 	enter();                        /* a CD's player that stored late has taken the slot */
 	while (playing && in - out < LEVEL) {
@@ -124,7 +137,7 @@ void drv_pass(void)
 		if (!n) break;
 	}
 	fed = 1;
-	if (playing) send(PASS_US);
+	if (playing && !pending) send(PASS_US);
 }
 
 /* ---- the driver's functions ---- */
@@ -149,6 +162,7 @@ void drv_free(struct ctrl *c)
 		if (pending) AbortIO(&treq);
 		while (pending) ;       /* the reply comes through the software interrupt */
 		CloseDevice(&treq);
+		RemIntServer(INTB_VERTB, &vint);
 		treq.device = 0;
 	}
 	free_buffers();
@@ -184,6 +198,8 @@ u32 drv_alloc(struct ctrl *c)
 	tport.head = (u32)&tport.tail; tport.tail = 0; tport.tailpred = (u32)&tport.head;
 	treq.port = (u32)&tport; treq.length = sizeof treq;
 	if (OpenDevice("timer.device", UNIT_MICROHZ, &treq)) { treq.device = 0; owner = 0; return AHISF_ERROR; }
+	vint.type = NT_INTERRUPT; vint.name = (u32)idstring; vint.code = (u32)vblank_entry;
+	AddIntServer(INTB_VERTB, &vint);
 	if (!mixer_runs()) { drv_free(c); return AHISF_ERROR; }
 	snd.heard = snd.missed = 0;
 	volume = 0x10000;               /* the last program's volume is not the next one's */
