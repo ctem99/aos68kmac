@@ -1026,7 +1026,11 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   playfield also when the frame's list does. The words of BPLxDAT appear at the place that BPLCON1 gives after the write of
   BPL1DAT and open the line for the sprites. The colours of these lines count for the frame's palette (sp_r, s_c0, s_c1): the range
   of lines grows by 32 at a time, each time with one frame drawn whole. Not modelled: the playfield by hand in ECS super-hires,
-  with HAM or half-brite, on a programmed beam and beside a fetch. Cost: @COST@
+  with HAM or half-brite, on a programmed beam and beside a fetch.
+  Cost (a test program from the boot disk in qemu, 32 ns an instruction, 640x480 at 8 bits; before -> after): an unchanged frame one
+  step of the timer (157.7 -> 159.1 us a render), also with such sprites standing; a frame that is drawn and has them about
+  1.4 us for each line without bitplanes; a line without bitplanes whose sprite changes 110 us a Mac row, less than a row of the playfield (138);
+  a line with a sprite finer than the playfield's pixels 28 us (250 at 32 bits, where 640 pixels go through the palette, not 320).
 - The collisions (chips.c "collisions"; HRM A, CLXDAT: "This address reads (and clears) the collision detection register"): from a
   program's first read of CLXDAT on each line of a drawn frame has a word for what is found on it. cx_read, called by the trap of
   the read (cart/chip.c acc_take), gives the lines between the read before and the beam, and forgets them; a line counts when the

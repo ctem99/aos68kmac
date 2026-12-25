@@ -260,7 +260,8 @@ cartridge.md "Save states";
 tables, from every cold start on: cartridge.md "The chips' module"; 12,480 and 71,296 with what was merged that day;
 10,048 and 68,928 with the display window at its place and what was merged before it; the window took 352 bytes, RELEASE=1 256, and
 832 of the chips' module; a CLXDAT that is read by the line took 224 bytes more, RELEASE=1 288, and 3,636 of the module: cartridge.md
-"The chips' module", the collisions).
+"The chips' module", the collisions; the sprites on lines without bitplanes, the playfield written there and the sprites finer than
+the playfield took 720 bytes, RELEASE=1 768, and 3,008 of the module: 9,152 and 67,904).
 The per-line tables of a program that has the machine (cartridge.md "The beam") took 480 bytes of it, RELEASE=1 480, and no idle page.
 The room is the idle pages' at run time: they are fast RAM until code takes them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.
