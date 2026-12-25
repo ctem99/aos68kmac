@@ -151,6 +151,8 @@
 #define T_V_NOISM    "no ISM register set"
 #define T_V_SWIM1    "SWIM"
 #define T_V_SWIM2    "SWIM2"
+#define T_V_SWIM2CLK "SWIM2, clock %u MHz"
+#define T_V_SWIM2NOCLK "SWIM2, takes no bytes"
 #define T_V_DISK     "%s%s"
 #define T_HD         "HD"
 #define T_DD         "DD"

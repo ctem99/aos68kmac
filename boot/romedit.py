@@ -13,13 +13,14 @@ What is known of a Kickstart image, and where from:
 - The split data of amitools (amitools/data/splitdata), chosen by the checksum, gives the exact limits of the modules of some images and the places
   in them that hold addresses. Only there, and for a load file added here, a module can be moved or extracted as a load file. In
   every other image a module's limits are its RomTag and its rt_EndSkip: code and data of it may lie outside them."""
-import base64, collections, functools, io, json, os, re, struct, sys, tempfile
+import base64, collections, functools, io, json, os, re, shutil, struct, sys, tempfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import amivol                                      # finds amitools, or starts the script again with it
 import kickstarts as K
 from hosttool import HUNK_HEADER, Refused, not_an_input, read
+import formats, hosttool                                   # in ../aos68kmac, a folder that hosttool.py adds
 
 FOOTER = 24
 TAG = 26                                           # sizeof(struct Resident)
@@ -279,9 +280,14 @@ def _file(path, key=None):
     if size > OPEN_MAX: raise Refused('Not accepted: %s (%d bytes; a Kickstart file of at most %d is read)' % (path, size, OPEN_MAX))
     d = read(path, 'Kickstart')
     if not d.startswith(K.CRYPTED): return d, None
-    folder = os.path.dirname(path) or '.'
-    key = key or next((os.path.join(folder, n) for n in sorted(os.listdir(folder)) if n.lower() == 'rom.key'), None)
+    key = key or _key_beside(path)
     return d, read(key, 'rom.key') if key else None
+
+
+def _key_beside(path):
+    """the path of the rom.key in the drawer of a file, or None"""
+    folder = os.path.dirname(path) or '.'
+    return next((os.path.join(folder, n) for n in sorted(os.listdir(folder)) if n.lower() == 'rom.key'), None)
 
 
 def _plain(d, name, key):
@@ -1023,7 +1029,34 @@ def _on_volume(path, at=None):
 
 def sources(path):
     """[Source] of what can be exported from path: a ROM file; the Kickstart a disk image or install CD made by the tools starts from; the files of Devs/Kickstarts on a volume image
-    and on the volumes (OFS or FFS) in a disk image"""
+    and on the volumes (OFS or FFS) in a disk image. A compressed file (.gz, .zip, .xz) is unpacked into a temporary folder for the call: a Source holds the bytes"""
+    if not formats.packed(path): return _sources(path)
+    try:
+        key = _key_beside(path)
+        with tempfile.TemporaryDirectory(prefix='romedit') as t:
+            p = _unpacked(path, t)
+            try: return [s._replace(path=path) for s in _sources(p, key)]
+            except Refused as e: raise Refused(str(e).replace(p, path))
+    except OSError as e: raise Refused('Not read: %s (%s)' % (path, formats.reason(e)))
+
+
+def _unpacked(path, folder):
+    """the path of the file in the compressed file at path, unpacked into folder under its own name: in a .zip the one it has there, else the compressed file's without the ending"""
+    with formats.unpacked(path) as f:
+        inner, need = os.path.splitext(path)[0], 0
+        if formats.packed(path) == '.zip':         # the only one of the three that states the size of a file of any length
+            inner = f.name
+            with zipfile.ZipFile(path) as z: need = z.getinfo(inner).file_size
+        p = os.path.join(folder, re.sub(r'[\x00-\x1f\\:*?"<>|]', '_', os.path.basename(inner)))         # what a file name on Windows cannot hold
+        hosttool.room(p, need)
+        try:
+            with open(p, 'wb') as to: shutil.copyfileobj(f, to, formats.CHUNK)
+        except formats.UNREADABLE as e: raise Refused('Not read: %s (%s)' % (path, formats.reason(e)))
+    return p
+
+
+def _sources(path, key=None):
+    """sources() of a file that is not compressed; key: the path of the rom.key of an encrypted one, by default the one in its drawer"""
     try:
         size = os.path.getsize(path)
         with open(path, 'rb') as f:
@@ -1044,7 +1077,7 @@ def sources(path):
         if not out: raise Refused('Not found: a Kickstart in %s on %s' % (K.DRAWER, path))
         return out
     if size > OPEN_MAX: raise Refused('Not found: a Kickstart in %s (%d bytes, without a payload partition of the tools)' % (path, size))
-    d, key = _file(path)
+    d, key = _file(path, key)
     got = _image(_plain(d, path, key))
     if not got: raise Refused('Not accepted: %s (no Kickstart image in it, %d bytes)' % (path, size))
     return [Source(path, os.path.basename(path), 'a ROM file, ' + got[1], d, key, False)]
