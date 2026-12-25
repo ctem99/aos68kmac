@@ -460,10 +460,10 @@ table", at address 0 as on a 68000.
   line when none was written. The signatures (312 lines x 8 planes, more for a programmed beam: "The beam"), the page bitmaps and the line records of the frame reuse
   for scrolling (below) are in exec memory (MEMF_PUBLIC, 43,208 bytes for 312 lines; taken at the start with the copper's buffer; the cartridge has no room for them),
   and so are the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, rnd_alloc)
-  and its tables (struct rtab, 20,988 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
-  holds, the line's sprite pixels, the ECS super-hires table; MEMF_PUBLIC and cleared,
-  fast RAM first) with the frame CLUT behind them (3,104 bytes; 24,092 in all). Without fast RAM (Memory Options Chip
-  Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 33,276 bytes of chip
+  and its tables (struct rtab, 24,860 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
+  holds, the line's sprite pixels, its line of chunky pixels and registers, the CLUT's colours, the ECS super-hires table; MEMF_PUBLIC and cleared,
+  fast RAM first) with the frame CLUT behind them (3,104 bytes; 27,964 in all). Without fast RAM (Memory Options Chip
+  Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 37,148 bytes of chip
   RAM, and no frame CLUT. The
   cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
   "no memory for the renderer's tables") the renderer draws nothing. A new

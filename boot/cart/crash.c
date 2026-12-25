@@ -364,7 +364,9 @@ static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
 }
 
 /* ---- writing (scsi.c scsi_raw: 0 done, -1 bus in use, other: error) ---- */
-static u32 tab[128], blkbuf[128];
+u32 crash_sec[256];                    /* two sectors; vecs.c relayout has them at a start (relaid) */
+#define tab crash_sec
+#define blkbuf (crash_sec + 128)
 static int tab_ok;
 static int load_table(int force)
 {

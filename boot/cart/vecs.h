@@ -10,6 +10,7 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 /* zeroed state behind vbr_tab's page, outside the image (cart/link.ld .hibss, $F4D000-$F4DBFF; vecs.c cart_state
  * clears it at every start): for buffers that need not lie in the image, so that they take none of its room */
 #define HIBSS __attribute__((section(".hibss")))
+extern u32 crash_sec[];                  /* crash.c */
 
 /* read a custom-chip cell: through the write window too, since the custom page itself traps reads (chip.c) */
 #define CR(off)  (*(volatile u16 *)((u32)cw + (off)))
@@ -296,8 +297,10 @@ void cc_hook(void);
 #define puts_(s) ((void)(s))
 #define hex(v, n) ((void)(v), (void)(n))
 #define dec_(v) ((void)(v))
+static inline __attribute__((unused)) void logf_(const char *f, ...) { (void)f; }
 #else
 void puts_(const char *s);
 void hex(u32 v, int n);
 void dec_(u32 v);
+void logf_(const char *f, ...);                  /* vecs.c: several of them in one call, which takes less room */
 #endif

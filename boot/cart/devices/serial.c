@@ -463,11 +463,11 @@ static COLD void ps_setup(struct unit *u)         /* IPL 7: the channel for Paul
 	u->wr11 = mclk ? 0x28 : 0x50; u->wr14 = mclk ? 0x00 : 0x01;
 	u->serflags = SERF_XDISABLED; u->rmask = u->tmask = 0xFF; u->rpar = u->tpar = 0;
 	u->midi = mclk; u->baud = baud; u->rxoff = u->txoff = u->stopped = u->xchar = 0;
-	if (!u->paula) { puts_("[dev] Paula serial port on "); puts_(u->link ? "the Wi-Fi link" : ps_ch ? "SCC B" : "SCC A"); puts_("\n"); }
+	if (!u->paula) { logf_("[dev] Paula serial port on \016\n", u->link ? "the Wi-Fi link" : ps_ch ? "SCC B" : "SCC A"); }
 	u->paula = 1;
 	chan_sv((u32)u);
 	u->on = 1;
-	if (mclk) { puts_("[dev] Paula serial port: MIDI mode, TRxC x"); dec_(8u << mclk); puts_("\n"); }
+	if (mclk) { logf_("[dev] Paula serial port: MIDI mode, TRxC x\017\n", 8u << mclk); }
 	ps_dr |= 0x3000;
 	ps_cell();
 }
@@ -583,7 +583,7 @@ static SMALL s8 apply(struct unit *u, const struct ioser *p, u8 f)
 	u->wr14 = mclk ? 0x00 : 0x01;
 	u->wr1 = 0x10;
 	u->midi = mclk;
-	if (mclk) { puts_("[dev] serial.device: MIDI mode, TRxC x"); dec_(8u << mclk); puts_("\n"); }
+	if (mclk) { logf_("[dev] serial.device: MIDI mode, TRxC x\017\n", 8u << mclk); }
 	u->wr3 = (u8)(rxb[p->readlen + ms - 5] | 0x01);          /* Rx enable */
 	u->wr5base = (u8)(txb[p->writelen + ms - 5] | 0x0A);     /* Tx enable, RTS */
 	u->rmask = (u8)((1 << p->readlen) - 1); u->tmask = (u8)((1 << p->writelen) - 1);
@@ -715,8 +715,7 @@ COLD u32 macser_close(u32 base, struct ioser *io)
 	io->s.r.device = 0xFFFFFFFF;
 	dev_leave();
 	if (ob) ex(-210, osz, 0, 0, (u32)ob);
-	if (ob) { puts_("[dev] serial.device unit closed: "); dec_(mser_rx_c); puts_(" characters received, "); dec_(mser_rxi_c);
-	          puts_(" by the receive interrupt, "); dec_(mser_irq_c); puts_(" interrupts\n"); }
+	if (ob) { logf_("[dev] serial.device unit closed: \017 characters received, \017 by the receive interrupt, \017 interrupts\n", mser_rx_c, mser_rxi_c, mser_irq_c); }
 	if (ob && u->link) serlink_log();
 	return 0;
 }
@@ -804,12 +803,7 @@ COLD u32 macser_init(void)
 	ps_ch = (u8)((cfg >> 20) & 1);
 	ps_dr = 0x3800; ps_h = ps_t = 0; ps_cell();         /* SERDATR at rest: TBE, TSRE, RXD high */
 	def_baud = bi < sizeof baudtab / sizeof baudtab[0] ? baudtab[bi] : 9600;
-	puts_("[dev] serial.device 40.1: unit 0 modem port (SCC A), unit 1 printer port (SCC B) ");
-	puts_(unit1_ok ? "available" : "off (debug console on)");
-	puts_(", receive interrupt; default baud "); dec_(def_baud);
-	puts_(", MIDI Clock "); dec_(un[0].midiclk); puts_("/"); dec_(un[1].midiclk);
-	puts_(", Paula serial port on SCC "); puts_(ps_ch ? "B" : "A");
-	puts_(un[0].link ? "; modem port on the Wi-Fi link\n" : "\n");
+	logf_("[dev] serial.device 40.1: unit 0 modem port (SCC A), unit 1 printer port (SCC B) \016, receive interrupt; default baud \017, MIDI Clock \017/\017, Paula serial port on SCC \016\016", unit1_ok ? "available" : "off (debug console on)", def_baud, un[0].midiclk, un[1].midiclk, ps_ch ? "B" : "A", un[0].link ? "; modem port on the Wi-Fi link\n" : "\n");
 	return dev_add(macser_vectors, ser_name, ser_id, 36);
 }
 
