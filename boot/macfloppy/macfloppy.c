@@ -45,6 +45,7 @@ extern const char devname[];
 #define LVO_DoIO         (-456)
 #define LVO_SendIO       (-462)
 #define LVO_CopyMem      (-624)
+#define LVO_ReadEClock   (-60)          /* of timer.device */
 
 /* IOStdReq, IOExtTD */
 #define IO_DEVICE   20
@@ -155,6 +156,21 @@ static void timer(void *io, u32 us)
 	W(io, IO_COMMAND) = 9;                                              /* TR_ADDREQUEST: tv_secs, tv_micro */
 	B(io, IO_FLAGS) = 0;
 	L(io, 32) = us / 1000000; L(io, 36) = us % 1000000;
+}
+/* tells op the time since *last, by timer.device's E clock, 6 s at most, together with timer 2; *last = now. An interrupt between the two
+ * readings has them made again. */
+static NOINLINE void lap(struct format_op *op, u32 *last)
+{
+	u32 now[2], r[6], freq, d;
+	u16 t;
+	do {
+		r[2] = (u32)now;                                                /* a0 */
+		t = swim_time();
+		freq = lvo_call(L(waitio, IO_DEVICE), LVO_ReadEClock, r);
+	} while ((u16)(t - swim_time()) > VIA_HZ / 1000 * 2);
+	d = now[1] - *last;
+	*last = now[1];
+	swim_passed(op, (d < 5000000 ? d : 5000000) * (VIA_HZ / 1000) / (freq / 1000), t);
 }
 static NOINLINE void wait_us(u32 us) { timer(waitio, us); ex(LVO_DoIO, 0, 0, 0, (u32)waitio); }
 static void tick(void)
@@ -278,6 +294,9 @@ static int td_error(int r)
 	return TDERR_NoSecHdr;
 }
 
+/* the sectors of a track side; GCR: 12 in the first 16 cylinders, one less in each 16 that follow */
+static u32 side_secs(u32 trk) { return gcr ? 12 - (trk >> 5) : secs; }
+
 /* read into, or write from, `p` until the sectors `need` of a track side are done; reading takes every sector of `take` on the way.
  * *done gets a bit for each one moved */
 static int transfer(u32 trk, u32 need, u32 take, u32 p, int write, u32 *done)
@@ -285,7 +304,7 @@ static int transfer(u32 trk, u32 need, u32 take, u32 p, int write, u32 *done)
 	struct sector_op op;
 	u32 pass, ticks;
 	int err = 0, r, worst;
-	op.cyl = trk >> 1; op.side = trk & 1; op.write = write; op.buf = (u8 *)p;
+	op.cyl = trk >> 1; op.side = trk & 1; op.n = side_secs(trk); op.write = write; op.buf = (u8 *)p;
 	for (pass = 0; pass < 2; pass++) {
 		if (pass) cyl = -1;
 		if ((err = seek(trk >> 1))) return err;
@@ -329,8 +348,6 @@ static int identify(void)
 }
 
 static u32 total(void) { return gcr ? GCRSECS : CYLS * SIDES * secs; }
-/* the sectors of a track side; GCR: 12 in the first 16 cylinders, one less in each 16 that follow */
-static u32 side_secs(u32 trk) { return gcr ? 12 - (trk >> 5) : secs; }
 /* the track side of a sector of the disk, and the sector's place there */
 static u32 locate(u32 sec, u32 *first)
 {
@@ -371,7 +388,7 @@ static int write_side(u32 trk, u32 first, u32 n, u32 p)
 static int format_side(u32 trk, u32 p)
 {
 	struct format_op op;
-	u32 check, done, i, try;
+	u32 check, done, i, try, time;
 	int err = 0;
 	if (!(check = ex(LVO_AllocMem, SIDEBYTES, 1, 0, 0))) return TDERR_NoMem;    /* MEMF_PUBLIC */
 	kept = trk; valid = 0;
@@ -382,8 +399,10 @@ static int format_side(u32 trk, u32 p)
 		if (try) cyl = -1;
 		if ((err = seek(trk >> 1))) break;
 		after_write();
-		op.written = 0; op.turn = 0; op.last = 0; op.pos = 0; op.spent = 0;
-		while ((err = swim_format(&op)) == SW_SKIP) if (op.rest) wait_us(op.rest);
+		op.written = 0; op.turn = 0; op.lost = 0; op.last = 0;
+		lap(&op, &time);
+		op.pos = 0; op.spent = 0; op.begun = 0;
+		for (; (err = swim_format(&op)) == SW_SKIP; lap(&op, &time)) if (op.rest) wait_us(op.rest);
 		wrote = 1;
 		if (err) { err = td_error(err); continue; }
 		done = 0;
@@ -426,7 +445,7 @@ static int transfer_io(u32 io, u32 cmd)
 static int eject(void)
 {
 	int out;
-	if (!check_disk()) return 0;
+	if (!check_disk()) return TDERR_DiskChanged;
 	motor_on();
 	seek(40);
 	action(A_MOTOROFF);

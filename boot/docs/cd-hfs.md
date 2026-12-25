@@ -200,6 +200,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   | WRITE | HFS volumes take writes (a write-protected medium stays read only) |
   | HFSFIRST | HFS and HFS+ are looked for before ISO 9660 (the Mac side of a hybrid disc) |
   | LOWER | plain ISO 9660 names without a lower-case letter are shown in lower case |
+  | QUIET | a disk without a volume for the handler, or one that cannot be read, counts as no disk and gets no icon: for a drive that another filesystem has too (floppy.md "The Mac's floppy drive") |
   | NORR, NOJOLIET | Rock Ridge names, Joliet names not used |
   | PART=n | the n-th Apple_HFS partition of a disk opened by SCSI ID (units 0-6); 1 = the first |
 
