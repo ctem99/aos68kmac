@@ -51,7 +51,8 @@ struct kss {
 #define KS_SET(m, a)  ((m)[((a) - KS_BASE) >> 6] |= 1u << (((a) - KS_BASE) >> 1 & 31))
 #define KS_CLR(m, a)  ((m)[((a) - KS_BASE) >> 6] &= ~(1u << (((a) - KS_BASE) >> 1 & 31)))
 
-/* a register that custom_write (cart/chip.c) only stores: cart/vecs.h CUS_PLAIN, the complement of its cases */
+/* a register that custom_write (cart/chip.c) only stores, the complement of its cases; of these cart/vecs.c patch_plain
+ * leaves the display's on the trap (cart/vecs.h CUS_PLAIN) */
 static int kss_plain1(unsigned int o)
 {
 	static const unsigned short side[] = { 0x08E, 0x090, 0x1E4, 0x024, 0x02A, 0x030, 0x032, 0x034, 0x036, 0x058, 0x05A, 0x05E, 0x096, 0x098, 0x09A, 0x09C, 0x09E, 0x0A6, 0x0B6,

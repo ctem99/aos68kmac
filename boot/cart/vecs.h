@@ -45,7 +45,9 @@ extern u16 intena, intreq, dmacon;
 extern u32 chip_mask;
 extern u32 blits_c, wfaults_c, cmfaults_c, trfaults_c, bigblits_c, ciafaults_c, rdfaults_c, lowfaults_c, ciardfaults_c;
 void custom_write(u32 off, u16 v);
-/* the plain custom registers: custom_write only stores their cell, so a write through the alias $DFE000 is the whole
+void cpu_write(u32 off, u16 v);            /* cart.S: a trapped write of the CPU */
+extern u32 trap_fr;                 /* the exception frame of such a write (chip.c) */
+/* the plain custom registers: nothing but their cell is written and no line on the screen counts, so a write through the alias $DFE000 is the whole
  * write (chip.c cus_plain; vecs.c patch_plain rewrites Kickstart's write sites to them). off even. */
 extern const u32 cus_plain[8];
 #define CUS_PLAIN(off) ((off) < 0x200 && (cus_plain[(off) >> 6] >> (((off) >> 1) & 31) & 1))
@@ -56,6 +58,9 @@ extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 
  * (chip.c custom_write) and by the copper (vecs.c vecs_render) alike. OCS has no such register: its cell stays 0 */
 #define DIWH_ON 0x8000u
 #define DIWH(v) ((u16)(chip_ecs ? (v) | DIWH_ON : 0))
+/* BPLCON3 after a frame whose list left v in it, c the CPU's: the bits of the display are the list's; the colours' bank (bits 15-13)
+ * and LOCT (bit 9) stay the CPU's, whose colour writes go by them at their own time */
+#define CON3_KEPT(c, v) ((u16)(((c) & 0xE200u) | ((v) & 0x1DFFu)))
 extern struct sg_ops *sg, *sg_p;           /* chip.c: the SAGA module, and only while its chip set is presented */
 u32 pix24(u32 c);                          /* vecs.c: the Mac screen's pixel for a 24-bit colour */
 void row_move(u32 d, u32 s, u32 n);        /* vecs.c: n bytes into the frame buffer */

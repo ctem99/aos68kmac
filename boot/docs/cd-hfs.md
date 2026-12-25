@@ -175,7 +175,7 @@ not yet on a real card.
 
 ## Filesystem handler
 
-L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 80,216 bytes, 73,092 in memory, one copy for
+L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 82,836 bytes, 75,440 in memory (release build), one copy for
 every mount; the HFS+ and ISO 9660 back ends in load files of their own, below; "Code size" below;
 docs/memory.md "MacFileSystem per mount"; loaded from the disk: nothing of it is in the cartridge; the same file is module 3 of the boot disk,
 loaded before DOS for a system folder on the Mac's HFS partition (HFS is in this file, below), drives.md "System
@@ -193,7 +193,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 
 - Back ends loaded when used: HFS (libhfs) is in L:MacFileSystem, as MAC0 mounts the boot disk's own HFS
   partition at every start. HFS+ and ISO 9660 are load files of their own, L:MacFileSystem.hfsplus (out/macfs/
-  MacFileSystem.hfsplus: be_hfsp.c and hfsplus/, 31,668 bytes, 29,760 in memory) and L:MacFileSystem.iso
+  MacFileSystem.hfsplus: be_hfsp.c and hfsplus/, 32,188 bytes, 30,228 in memory) and L:MacFileSystem.iso
   (be_iso.c, 7,792 bytes, 7,456 in memory), one hunk with RELOC32 each (macfs.ld, p96/elf2hunk.py), which
   cdfs/install.py takes from beside the handler's file (mkcd.py and aosmac.py with it). The volume search
   (vfs.c vol_mount) looks at the medium first (HFS+: the volume header's signature; ISO 9660: "CD001" at
@@ -255,7 +255,36 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   preferences is added when a date is read and subtracted when one is written. No preferences, and the preferences of the USA
   with 300 minutes to the east (locale.library's own default, with which it answers when there are none), count as "no
   zone set": GMT is shown as it is, and the zone is asked for again at the next mount and a second after the last
-  access to a volume, and then holds for the mounted volumes too.
+  access to a volume, and then holds for the mounted volumes too. Between these, a packet for an HFS+ volume asks for it as soon as
+  locale.library has been given the preferences (its lb_SysPatches is then set), so the first listing after IPrefs has the right hours.
+  Before that the handler does not call the library for a packet: OpenLocale waits for the lock that OpenCatalog holds while it reads
+  a catalog, and the catalog can lie on a volume of this handler.
+- The Mac's lock: a file or folder that is locked on an HFS+ volume (the Finder's Locked, chflags uchg or schg) shows the protection "not
+  writable, not deletable", with writing installed or not; a file compressed by the Mac file system shows "not writable".
+- A volume that takes no changes says why: at the first change that is refused since the mount a requester "Mac Volume" names the volume,
+  the reason and what helps. The reasons (macfs/macfs.h RO_, texts in macfs/vfs.c ro_text):
+
+  | Reason | What helps |
+  |---|---|
+  | its mount entry has no WRITE option (HFS) | WRITE in the Control line of the entry |
+  | its disk is write protected (the device says so: TD_PROTSTATUS) | taking the protection off |
+  | writing on HFS+ volumes is not installed | the extra HFSPlusWrite |
+  | the extra that writes HFS+ is of another version | MacDisks and HFSPlusWrite from one CD |
+  | it is locked | unlocking it on the Mac |
+  | it was not unmounted cleanly (HFS+); it has faults, and it was not unmounted (HFS) | Disk First Aid or Disk Utility |
+  | its journal holds unfinished changes, or is not set up yet (HFS+) | Disk First Aid or Disk Utility; a mount on the Mac |
+  | its format is of an unknown version, its file numbers are used up, its volume header is damaged, its two volume headers differ, its catalog is not as expected (HFS+) | copying the files, or the check on the Mac |
+  | a change could not be written | a backup and the check: the disk may be faulty or write protected |
+  | there was too little free memory, a part of it could not be read | more free memory; a backup and the check |
+
+  The requester is a process of its own (macfs/handler.c explain, ask_main), and the handler goes on serving every volume while it stands. One stands at
+  a time, and none is shown for a CD, for a volume that is only read from, before Workbench's screen is there, or for a program that wants no
+  requesters (pr_WindowPtr -1: Copy NOREQ, scripts of the startup; Workbench, which sets the protection of a file ".backdrop" on every volume it shows).
+  Such a refusal does not count as the first. DOS shows its own requester "Volume ... is write protected" for the same change, with Retry and
+  Cancel; ours opens a second later in the same corner and lies over it. A disk mounted in that second makes DOS open its own anew, which then lies on top.
+  Run in qemu (2026-12-26, release build): eight of the reasons (no WRITE, not installed, another version, locked, not unmounted
+  cleanly, faults, journal, a failed write), each shown once with its text read from the screen, none at a second change; another volume
+  was read while each stood, and the disks not written on were unchanged to the byte.
 - Packets: locks, Examine, ExNext and ExAll (from a snapshot of the directory, so deleting while listing
   loses no entry), files (read, write, seek, SetFileSize, the lock and handle conversions, ChangeMode),
   delete, rename (across directories, case changes), CreateDir, SetProtect, SetComment, SetDate, Info,
@@ -334,7 +363,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   After a cut `fsck_hfs -fy` can be needed twice: a folder on its way to another folder can end in lost+found, under
   its number, with all it holds. Two records of one file, which the check does not mend, can only come from a cut in the
   rename of a hard link, or of a file with extended attributes or more than eight extents in a fork; nothing is lost then either.
-- Writing HFS+: the back end L:MacFileSystem.hfspluswrite (80,844 bytes, 76,708 in memory) reads and writes; it comes with the
+- Writing HFS+: the back end L:MacFileSystem.hfspluswrite (80,564 bytes, 76,496 in memory) reads and writes; it comes with the
   extra HFSPlusWrite (install.md "Extras") or `cdfs/install.py <hdf> --write-hfsplus`, and is used for every HFS+ and HFSX volume, in an
   HFS wrapper too, from the next start on. For the user:
 
@@ -344,13 +373,14 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   > checked it. Without L:MacFileSystem.hfspluswrite HFS+ volumes are read only: deleting that file, and a restart, takes writing back.
 
   - The file and L:MacFileSystem belong to one build. One of another build is not used (console line), and the volumes are
-    read only with L:MacFileSystem.hfsplus; installing MacDisks anew does not renew it, HFSPlusWrite is then chosen again.
+    read only with L:MacFileSystem.hfsplus. Installing MacDisks anew, by InstallExtras or `cdfs/install.py`, puts the writer of the same build
+    on again where the system has one, and adds none where it has not.
   - Written are files with their resource forks, type and creator, folders, names, dates, and the metadata files with
     protection bits and comments, as on HFS. File data goes to the medium at once, the catalog and the counts within a second of a
     write and at Flush, Inhibit and ShutDown, the header with the mark "cleanly unmounted" last (hfspw.c, comment at its head).
-  - A volume stays read only, with the console line "[fs] Not writable: <volume> (<reason>)", when it is locked, was not unmounted
+  - A volume stays read only, with the console line "[fs] Not writable: <volume> (<reason>)" and the requester above, when it is locked, was not unmounted
     cleanly, has an unknown version, has used up its file numbers, has a journal with pending changes or one not set up yet, has a damaged header or
-    a second header that differs from the first, or has a catalog of an unknown format. Release builds have no console lines.
+    a second header that differs from the first, or has a catalog of an unknown format. Release builds have no console lines, but the requester.
   - A volume with an empty journal is written without the journal.
   - Refused: deleting a hard link (delete protected), writing to a file compressed by the Mac file system (write
     protected), files over 2 GB.

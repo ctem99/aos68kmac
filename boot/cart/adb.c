@@ -344,7 +344,7 @@ void joy_hook(void)
 	l = lvo_call(eb, -276, r);
 	if (l) joy_newlib(l);
 	lvo_call(eb, -138, r);                                                          /* Permit */
-	puts_("[vecs] joystick layer: Cmd-Ctrl-J toggles, port 2; exec AddLibrary patched for lowlevel.library");
+	puts_("[vecs] joystick layer: Cmd-Ctrl-J toggles, port 2; AddLibrary patched");
 	puts_(l ? " (already loaded: patched)\n" : "\n");
 	if (joy_on) puts_("[vecs] joystick layer on at startup\n");
 }

@@ -12,6 +12,7 @@
 
 const struct bm_calls *bmc;
 static const struct ch_cart *cc;
+#define cw            ((volatile u16 *)0x00DFE000)        /* the registers' writable alias (vecs.h CR, CW) */
 #define RTGINFO       ((volatile u32 *)0x00F7F100)         /* the frame buffer (cart/vecs.c vecs_init) */
 #define fb            (RTGINFO[1])
 #define fbrow         (RTGINFO[2])
@@ -122,6 +123,11 @@ static void bd_line(u32 y, u32 l, u32 r)        /* from line y on the colours l 
 	bw.side |= pl != pr;
 	if (++bw.n > bd_n || q->line != y || q->px[0] != pl || q->px[1] != pr) { q->line = y; q->px[0] = pl; q->px[1] = pr; bw.chg = 1; }
 }
+static int cw_on;                               /* the list has writes of the CPU in it (cw_merge) */
+static u32 cw_b0, cw_b1;                        /* the last redraw's first and last line, counted through the frames */
+static u16 cw_t2; static u8 cw_go;              /* VIA timer 2 at the last write of a burst; it went on as the redraw began */
+#define CW_BEAM (CRL(0x004) >> 8 & 0x7FF)       /* a tick old at most */
+#define CW_LINES (*cc->ci_frame * *cc->rnd_nl + CW_BEAM)
 #define SP_BORD(c0, c3) (((c3) & 0x22) == 2 && ((c0) & 1) && *cc->chip_aga)
 static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct)
 {
@@ -154,7 +160,7 @@ static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct)
 	if (bw.n != bd_n) { bd_n = bw.n; bw.chg = 1; }
 	bd_side = bw.side;
 	if (bw.chg) bd_look(0, MAXROWS);
-	return bd_lo < bd_hi;
+	return bd_lo < bd_hi || cw_on;                  /* a frame with writes of the CPU is no idle one */
 }
 
 static void bd_rows(u32 y0, u32 y1, u32 v)
@@ -240,7 +246,7 @@ static __attribute__((noinline)) void bd_draw(const int *m, int full)
 static void dw_end(void);                       /* the display window */
 /* the frame drawn: nothing to look at when neither the display's setup nor a run changed */
 static void sp_end(void);
-static void bd_fill(const int *m, int full) { sp_end(); if (full || bd_lo < bd_hi) bd_draw(m, full); dw_end(); }
+static void bd_fill(const int *m, int full) { sp_end(); if (full || bd_lo < bd_hi) bd_draw(m, full); cw_b1 = CW_LINES; if (cw_go) cw_t2 = bmc->t2(); dw_end(); }
 
 /* ---- the display window ----
  * DIWSTRT's horizontal start is a place on the screen: "A starting position of ($81,$2C) centers a normal size display"
@@ -303,7 +309,353 @@ static void dw_end(void)
 
 /* ---- colours within a line ---- */
 
-/* ---- CPU writes at their line ---- */
+/* ---- CPU writes at their line ----
+ * "On those occasions when the Copper's instructions do not suffice, you can interrupt the 680x0 and use its instruction
+ * set instead" (HRM 2, The Copper and the 680x0), and a sprite can be moved by SPRxPOS "at any time" (HRM 4, Manual Mode): what
+ * the CPU writes while the beam is in the picture shows from that line on. The picture is drawn in one go, mostly when its
+ * first line comes, before the frame's own writes. So cw_write notes each write with its line (cw_r), and cw_judge keeps for
+ * each register the last frame's writes (cw_s) and how often they came at about the same lines (cw_sure). cw_merge puts those of
+ * the registers that came so twice or more among the copper's moves, with the frame's own values as far as they are made,
+ * where that makes a difference: a value other than the one the register has there already.
+ * All others (a fade, a new bitplane once a frame, a program that does not follow the beam) hold for the whole frame, as
+ * every write in the blank does.
+ * The line of a write is the beam's (beam_live), with these corrections: a handler that is entered late, after a tick or a
+ * drawn frame, writes by the time since then, for COPER from the line of the copper's move on, for VERTB from line 0 (cw_irq);
+ * writes that follow at once, a tick or a drawn frame between them or not, are a burst and on the line of its first (cw_start),
+ * for a trapped one takes many times an Amiga's: 256 colours would come over 200 lines. A register's second write in a burst
+ * begins another, but for BPLCON3 and a colour's low bits: these make one with the first. A colour is noted with all its bits,
+ * by its number in the palette, and cw_merge sets bank and LOCT for it, so that no register needs another one's writes beside
+ * its own. A write off by a line or so from frame to frame (CW_FAR for a program that sees the beam move only with the ticks)
+ * stays where it was. A write whose line a long redraw hides is no evidence (cw_bad): a handler that finds VERTB and COPER both,
+ * and a program that goes on just after the redraw. A register without its writes is forgotten after CW_MISS / 4 frames,
+ * CW_MISS when they were redrawn at length.
+ * cw_merge sets the frame's top: what the registers held before the frame's own writes, or what the copper left in them when
+ * its last move came after the last frame's writes. cw_back puts the cells and the palette back as they are now. */
+#define CW_N 640                                /* writes in the picture noted in a frame, 256 colours twice and more; the rest hold as in the blank */
+#define CW_GAP 70                               /* VIA clocks from one write of a burst to the next at most: 89 us, a write and a tick */
+#define CW_LCK 50                               /* VIA clocks a line: 783360 / 15625 and 15734 */
+#define CW_EV 3072                              /* the copper's moves; with more the CPU's writes hold for the whole frame */
+#define CW_NEAR 8
+#define CW_FAR 3
+#define CW_MISS 16
+#define CW_LONG 100                             /* lines: a redraw that hides the program's own time */
+#define CW_NONE 0xFFFF
+#define CW_C 256                                /* keys: the cell's number, for a colour 256 + its number in the palette */
+#define CW_SPR 0xA0                             /* SPR0POS' key */
+struct cwe { u16 line, val, key, k; u8 tol, w; u32 old, nw; };  /* k: the frame's writes to the key before; w: how many make this one; old, nw: cw_now before, after */
+struct cwl { u32 n; struct cwe e[CW_N]; };
+static struct cwr { u32 fr; struct cwl l; u16 cnt[512]; } cw_r[2], *cw_f = &cw_r[0];      /* the writes of the last two frames with any */
+static struct cwl cw_u[2], *cw_s = &cw_u[0];    /* the writes kept, by their lines */
+static u8 cw_sure[512], cw_miss[512], cw_st[512];
+static u32 cw_t[512], cw_tb[512], cw_bad[512];  /* the last write + 1: frame << 11 | line; the one before the frame's first in the picture; the last without a line */
+static u32 cw_l0;                               /* the line a level 3 handler belongs to, CW_NOLN: not known; */
+static u16 cw_t0;                               /* VIA T2 as it was entered */
+static u8 cw_own;                               /* cw_l0 holds: a COPER or VERTB handler */
+static u32 cw_tt;                               /* the burst: its place in cw_t's form, */
+static u8 cw_bl, cw_bc, cw_bb, cw_tol;          /* its level (1; 2: level 3; 0: none), in the picture, without a line, e.tol, */
+static u32 cw_bi;                               /* its first place in cw_f's list */
+static u16 cw_ix[512];                          /* a key's last place there */
+#define CW_AGE(f, t) (((f) << 11) + 2048 - (t))  /* of a cw_t, cw_tb or cw_bad, at the end of frame f (the count goes round) */
+static u32 cw_lf, cw_jf;                        /* the last frame merged, the last judged */
+static u32 cw_top[512], cw_rt[512];             /* the frame's top; the last one known */
+static u32 cw_ps[256], cw_pe[256];              /* the palette as it came; as the copper leaves it */
+static u16 cw_cl[512], cw_cv[256];              /* the copper's last move: line (CW_NONE: none), value */
+static u8 cw_arm, cw_rarm;
+static struct { u32 n; struct cev e[CW_EV + 5 * CW_N]; } cw_l;     /* a colour: twice with BPLCON3, and that back at its line's end */
+static const struct cev *cw_ev;                 /* the frame's moves as they are drawn: the copper's, or cw_l */
+static struct cslot *cw_slot;                   /* the copper's list: its signatures are not the merged one's */
+static u32 cw_now(u32 k)                        /* key k's value: a colour, or a cell, with a sprite's arming in bit 16 */
+{
+	if (k >= CW_C) return cc->aga_pal[k - CW_C];
+	return CR(k * 2) | (k - CW_SPR < 32 ? (u32)(*cc->spr_arm >> ((k - CW_SPR) >> 2) & 1) << 16 : 0);
+}
+static u32 cw_dist(u32 a, u32 b) { return a > b ? a - b : b - a; }
+static void cw_irq(int b)
+{
+	if (b < 4 || b > 6) return;
+	cw_bl = 0; cw_own = b != 6; cw_t0 = bmc->t2();
+	if (b == 6) return;
+	cw_l0 = b == 4 ? *cc->cop_ln : CR(0x01E) & CR(0x01C) & 0x0010 ? CW_NOLN : 0;
+	if (cw_l0 == CW_NOLN && b == 4) cw_own = 0;
+	*cc->cop_ln = CW_NOLN;
+}
+/* the first write of a burst: its line, by the beam in the picture's lines or a few before them */
+static __attribute__((noinline)) void cw_start(int l3)
+{
+	struct cwr *c = cw_f;
+	u32 f = *cc->ci_frame, ln = CW_BEAM, t;
+	int lo = *cc->s_firstp, hi = *cc->s_lastp, bad = (l3 &= cw_own) && cw_l0 == CW_NOLN;
+	if (lo < 0 || lo > 0x2C) lo = 0x2C;
+	if (hi < 0x2C + 256) hi = 0x2C + 256;
+	cw_bc = 0;
+	if (!bad && (int)ln + 5 >= lo && (int)ln <= hi) {
+		cc->beam_live();
+		f = *cc->ci_frame; ln = CW_BEAM;
+		if (l3) {
+			t = cw_l0 + (u16)(cw_t0 - bmc->t2()) / CW_LCK;
+			ln = t <= ln + CW_NEAR ? t : 0;         /* the frame before's */
+		}
+		if ((int)ln >= lo && (int)ln <= hi) {
+			if (c->fr != f) {
+				cw_f = c = &cw_r[c == cw_r];
+				while (c->l.n) c->cnt[c->l.e[--c->l.n].key] = 0;
+				c->fr = f;
+			}
+			bad = !l3 && cw_b1 - cw_b0 > CW_NEAR && CW_LINES - cw_b1 < CW_NEAR + 4;
+			cw_bc = !bad; cw_bi = c->l.n;
+			cw_tol = cw_bl == 2 || (*cc->vbr_virt0 && !(*(const u16 *)*cc->trap_fr & 0x0700)) ? 1 : CW_FAR;
+		}
+	}
+	cw_tt = (f << 11 | ln) + 1; cw_bb = (u8)bad;
+}
+static void cw_write(u32 off, u16 v)
+{
+	u32 k = off >> 1;
+	u16 t;
+	int l3;
+	struct cwr *c;
+	struct cwe *e;
+	if (off - 0x180 < 0x40) k = CW_C - 0xC0 + k + (*cc->chip_aga ? (u32)(CR(0x106) >> 13) << 5 : 0);
+	else if (off - 0x120 >= 0x60 && off - 0x0E0 >= 0x2E && off >= 0x096 && off != 0x1E4 && off != 0x1FC) goto put;     /* cart.S leaves out all below $08E */
+	if (*cc->beam_var) goto put;
+	l3 = (*(const u16 *)*cc->trap_fr & 0x0700) == 0x0300;
+	t = bmc->t2();
+	if (cw_bl != l3 + 1 || (u16)(cw_t2 - t) >= CW_GAP || (cw_t[k] == cw_tt && k != 0x106 >> 1 && (k < CW_C || !(CR(0x106) & 0x0200)))) { cw_bl = (u8)(l3 + 1); cw_start(l3); }
+	cw_t2 = t;
+	c = cw_f;
+	if (cw_bc) {
+		e = &c->l.e[cw_ix[k]];
+		if (cw_ix[k] < cw_bi || cw_ix[k] >= c->l.n || e->key != k) {
+			if (c->l.n >= CW_N) goto hold;
+			e = &c->l.e[cw_ix[k] = (u16)c->l.n++];
+			e->line = (u16)((cw_tt - 1) & 2047); e->key = (u16)k; e->tol = cw_tol; e->w = 0;
+			if (!(e->k = c->cnt[k]++)) cw_tb[k] = cw_t[k];
+			cw_t[k] = cw_tt;
+			e->old = cw_now(k);
+		}
+		if (e->w < 255) e->w++;
+		e->val = v; bmc->custom_write(off, v); e->nw = cw_now(k);
+		return;
+	}
+hold:
+	cw_t[k] = cw_tt;
+	if (cw_bb) cw_bad[k] = cw_tt;
+put:
+	bmc->custom_write(off, v);
+}
+/* the same write of a list, a key's k-th; *j: the place of the last one found */
+static const struct cwe *cw_find(const struct cwl *l, const struct cwe *a, u32 *j)
+{
+	u32 m;
+	for (m = l->n; m; m--) {
+		if (++*j >= l->n) *j = 0;
+		if (l->e[*j].key == a->key && l->e[*j].k == a->k) return &l->e[*j];
+	}
+	return 0;
+}
+static void cw_add(struct cwl *l, const struct cwe *a, u32 ln)
+{
+	u32 n = l->n;
+	if (n >= CW_N) return;
+	for (; n && l->e[n - 1].line > ln; n--) l->e[n] = l->e[n - 1];
+	l->e[n] = *a; l->e[n].line = (u16)ln;
+	l->n++;
+}
+/* The writes kept, by those of the last frame (r; 0: it had none) */
+#define CW_LIKE 1                               /* cw_st: written as before; */
+#define CW_DIFF 2                               /* otherwise; */
+#define CW_SKIP 3                               /* not known, or forgotten */
+#define CW_TAKE 4                               /* the frame's writes are the ones kept from now on */
+static void cw_judge(const struct cwr *r, u32 f, u32 w)
+{
+	struct cwl *l = &cw_u[cw_s == cw_u];
+	const struct cwe *a, *b;
+	u32 i, j, k, n = r ? r->l.n : 0;
+	for (i = 0; i < n; i++) { k = r->l.e[i].key; cw_st[k] = 0; cw_top[k] = 0; }
+	for (i = 0; i < cw_s->n; i++) { k = cw_s->e[i].key; cw_st[k] = 0; cw_top[k] = cw_s->e[i].k + 1u; }     /* their number (cw_top is free here) */
+	for (i = 0, j = ~0u; i < n; i++) {
+		a = &r->l.e[i]; k = a->key;
+		if (!a->k) cw_st[k] = cw_bad[k] && CW_AGE(r->fr, cw_bad[k]) < 2048 ? CW_SKIP :
+			cw_sure[k] && r->cnt[k] <= 2 * cw_top[k] && cw_top[k] <= 2u * r->cnt[k] ? CW_LIKE : CW_DIFF;
+		if (cw_st[k] == CW_LIKE && a->k < cw_top[k] && (b = cw_find(cw_s, a, &j)) && cw_dist(a->line, b->line) > CW_NEAR) cw_st[k] = CW_DIFF;
+	}
+	for (i = 0; i < n; i++) {
+		a = &r->l.e[i]; k = a->key;
+		if (a->k) continue;
+		if (cw_st[k] == CW_LIKE) { if (cw_sure[k] < 4) cw_sure[k]++; cw_st[k] = CW_TAKE; cw_miss[k] = 0; }
+		else if (cw_st[k] == CW_DIFF && (!cw_sure[k] || !--cw_sure[k])) { cw_sure[k] = 1; cw_st[k] = CW_TAKE; cw_miss[k] = 0; }
+	}
+	for (i = 0; i < cw_s->n; i++) {
+		a = &cw_s->e[i]; k = a->key;
+		if (a->k || cw_st[k] || (cw_bad[k] && CW_AGE(f, cw_bad[k]) < (f - cw_lf + 1) << 11)) continue;
+		if ((cw_miss[k] += (u8)w) >= CW_MISS) { cw_sure[k] = 0; cw_st[k] = CW_SKIP; }
+	}
+	l->n = 0;
+	for (i = 0, j = ~0u; i < n; i++) {
+		a = &r->l.e[i];
+		if (cw_st[a->key] != CW_TAKE) continue;
+		b = a->k < cw_top[a->key] ? cw_find(cw_s, a, &j) : 0;
+		cw_add(l, a, b && b->line < a->line && a->line - b->line <= a->tol ? b->line : a->line);
+	}
+	for (i = 0; i < cw_s->n; i++) if (cw_st[cw_s->e[i].key] != CW_TAKE && cw_sure[cw_s->e[i].key]) cw_add(l, &cw_s->e[i], cw_s->e[i].line);
+	cw_s = l;
+}
+static void cw_put(u32 *n, u32 ln, u32 reg, u32 v)
+{
+	struct cev *e = &cw_l.e[(*n)++];
+	e->line = (u16)ln; e->reg = (u16)reg; e->val = (u16)v;
+}
+/* what the copper leaves in the registers, and the line of its last move to each */
+static __attribute__((noinline)) void cw_copper(const struct cev *ev, u32 nev, const u16 *r)
+{
+	const struct cwe *a;
+	u32 i, j, k, c2 = r[0x104 >> 1], c3 = r[0x106 >> 1];
+	for (i = 0; i < 512; i++) cw_cl[i] = CW_NONE;
+	for (k = 0; k < 256; k++) cw_pe[k] = cw_ps[k] = cc->aga_pal[k];
+	for (a = cw_s->e, i = cw_s->n; i--; a++) if (!a->k && a->key >= CW_C && cw_st[a->key]) cw_pe[a->key - CW_C] = cw_top[a->key];
+	for (; nev--; ev++) {
+		k = EV_REG(*ev); j = ev->val;
+		if (k - 0x180 < 0x40) {
+			k = (k - 0x180) >> 1;
+			cc->aga_setcol(cw_pe, k, (u16)j, (u16)c3, (u16)c2);
+			k += CW_C + (*cc->chip_aga ? c3 >> 13 << 5 : 0);
+		} else {
+			if (k == 0x104) c2 = j; else if (k == 0x106) c3 = j; else if (k == 0x1E4) j = *cc->chip_ecs ? j | DIWH_ON : 0;      /* DIWH (vecs.h) */
+			else if (k == 0x08E || k == 0x090) cw_cv[0xF2] &= (u16)~DIWH_ON;
+			k >>= 1;
+			cw_cv[k] = (u16)j;
+		}
+		cw_cl[k] = ev->line;
+	}
+}
+/* most frames of most programs have nothing to put among the copper's moves: that is found by the writes kept alone, and
+ * cw_copper called only when the copper moves one of their registers (cw_ht) or a list is made */
+static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
+{
+	static u32 cw_ht[64];                           /* a byte for each cell: a register kept, a colour of any bank */
+	u8 *const ht = (u8 *)cw_ht;
+	struct cwr *c = cw_f, *p = &cw_r[c == cw_r];
+	const struct cwe *a, *b;
+	const u32 f = *cc->ci_frame, w = cw_b1 - cw_b0 > CW_LONG ? 1 : 4;
+	u32 i, j, k, m, n, t, v, arm, c2, c3, w3, lo, any = 0, cop;
+	cw_ev = ev;
+	cw_b0 = cw_b1 = CW_LINES;
+	cw_go = cw_bl && (u16)(cw_t2 - bmc->t2()) < CW_GAP;
+	if (c->fr != f) { p = c; c = 0; }               /* no write in the picture yet */
+	if (p->fr == cw_jf) p = 0;
+	if (f != cw_lf && (p || cw_s->n)) { cw_judge(p, f, w); if (p) cw_jf = p->fr; }
+	cw_lf = f;
+	if (!cw_s->n || nev > CW_EV || *cc->beam_var) return 0;
+	for (i = 0; i < 64; i++) cw_ht[i] = 0;
+	for (i = 0; i < 32; i++) cw_st[CW_SPR + i] = 0;                 /* the others are asked by the keys kept */
+	for (a = cw_s->e, i = cw_s->n; i--; a++) {
+		k = a->key;
+		if (!(cw_st[k] = cw_sure[k] > 1 ? CW_LIKE : 0)) continue;
+		any = 1; cw_top[k] = cw_now(k);
+		ht[k < CW_C ? k : 0xC0 + (k & 31)] = 1;
+	}
+	if (!any) return 0;
+	/* the top: before the frame's own writes, */
+	arm = *cc->spr_arm;
+	if (c) for (i = c->l.n, a = c->l.e + i; i--; ) {
+		k = (--a)->key;
+		cw_top[k] = a->old;
+		if (k - CW_SPR < 32) { j = (k - CW_SPR) >> 2; arm = (arm & ~(1u << j)) | (a->old >> 16 & 1) << j; }
+	}
+	/* or what the copper left, */
+	for (i = 0; i < nev && !ht[EV_REG(ev[i]) >> 1]; i++) ;
+	cop = i < nev;
+	if (cop) cw_copper(ev, nev, r);
+	/* or the last one known, when the last write before the frame has no line */
+	for (a = cw_s->e, i = cw_s->n; i--; a++) {
+		k = a->key;
+		if (a->k || !cw_st[k]) continue;
+		t = c && c->cnt[k] ? cw_tb[k] : cw_t[k];
+		if (cop && cw_cl[k] != CW_NONE && CW_AGE(f, t) > 2048u + 2047 - cw_cl[k]) { cw_top[k] = k < CW_C ? cw_cv[k] : cw_pe[k - CW_C]; t = 0; }
+		j = k - CW_SPR < 32 ? 1u << ((k - CW_SPR) >> 2) : 0;
+		if (t && t == cw_bad[k]) { cw_top[k] = cw_rt[k]; arm = (arm & ~j) | (cw_rarm & j); }
+		else { cw_rt[k] = cw_top[k]; cw_rarm = (u8)((cw_rarm & ~j) | (arm & j)); }
+	}
+	/* the registers where it makes a difference: another value than the top's or, behind the copper's last move to it, than
+	 * that one's; a sprite's four go together */
+	any = 0;
+	for (a = cw_s->e, i = cw_s->n; i--; a++) {
+		k = a->key;
+		if (cw_st[k] == CW_LIKE) {
+			t = cop && cw_cl[k] != CW_NONE;
+			if (k - CW_SPR < 32) t |= (u16)(a->nw ^ cw_top[k]) || (a->nw >> 16 ^ arm >> ((k - CW_SPR) >> 2)) & 1;
+			else t = (t && a->line < cw_cl[k]) || a->nw != (!t ? cw_top[k] : k < CW_C ? cw_cv[k] : cw_pe[k - CW_C]);
+			if (t) cw_st[k] = CW_TAKE;
+		}
+		any |= cw_st[k] == CW_TAKE;
+	}
+	if (!any) return 0;
+	if (!cop) cw_copper(ev, nev, r);                /* for cw_back */
+	for (k = CW_SPR; k < CW_SPR + 32; k += 4) {
+		for (i = j = 0; i < 4; i++) j |= cw_st[k + i] == CW_TAKE;
+		if (j) for (i = 0; i < 4; i++) if (cw_st[k + i]) cw_st[k + i] = CW_TAKE;
+	}
+	cw_arm = *cc->spr_arm;
+	for (a = cw_s->e, i = cw_s->n; i--; a++) {
+		k = a->key;
+		if (cw_st[k] != CW_TAKE) continue;
+		if (k >= CW_C) { cc->aga_pal[k - CW_C] = cw_top[k]; continue; }
+		r[k] = (u16)cw_top[k];
+		if (k - CW_SPR < 32) { j = 1u << ((k - CW_SPR) >> 2); *cc->spr_arm = (u8)((*cc->spr_arm & ~j) | (arm & j)); }
+	}
+	++*cc->pal_gen;
+	if ((cw_slot = *cc->cl_s) != 0) { if (cw_slot->ev != ev) cw_slot++; cw_slot->sok = 0; }
+	/* among the copper's moves, behind those that count for the whole of the same line; the values this frame's, if made */
+	c3 = c2 = r[0x106 >> 1];                        /* BPLCON3 as it is there; as the list has it */
+	for (i = j = n = 0, t = ~0u; i < cw_s->n; i = m) {
+		const u16 ln = cw_s->e[i].line;
+		for (; j < nev && (ev[j].line < ln || (ev[j].line == ln && EV_AT(ev[j]) <= 28)); j++) {
+			if (EV_REG(ev[j]) == 0x106) c2 = c3 = ev[j].val;
+			cw_l.e[n++] = ev[j];
+		}
+		for (lo = 0; lo < 3; lo++) for (m = i; m < cw_s->n && cw_s->e[m].line == ln; m++) {     /* registers, colours, their low bits */
+			a = &cw_s->e[m]; k = a->key;
+			if (cw_st[k] != CW_TAKE || (k < CW_C) != !lo) continue;
+			if (c && c->cnt[k] > a->k && (b = cw_find(&c->l, a, &t)) && b->w >= a->w) a = b;
+			if (!lo) {
+				if (k == 0x106 >> 1) c2 = c3 = a->val;
+				cw_put(&n, ln, k * 2, a->val);
+				continue;
+			}
+			v = lo == 1 ? a->nw >> 4 : a->nw;
+			if (lo == 2 && !((a->nw >> 4 ^ a->nw) & 0x0F0F0F)) continue;
+			if (*cc->chip_aga) {
+				w3 = (c3 & 0x1DFF) | (k - CW_C) >> 5 << 13 | (lo - 1) << 9;
+				if (w3 != c2) cw_put(&n, ln, 0x106, c2 = w3);
+			}
+			cw_put(&n, ln, 0x180 + (k & 31) * 2, (v >> 8 & 0xF00) | (v >> 4 & 0xF0) | (v & 15));
+		}
+		if (c2 != c3) cw_put(&n, ln, 0x106, c2 = c3);
+	}
+	while (j < nev) cw_l.e[n++] = ev[j++];
+	cw_l.n = n; cw_on = 1; cw_ev = cw_l.e;
+	return (const struct evl *)(const void *)&cw_l;
+}
+/* the copper's last move to key k stands: no write of the CPU came after it in this frame */
+static int cw_cop(u32 k) { return cw_cl[k] != CW_NONE && CW_AGE(*cc->ci_frame, cw_t[k]) > 2047u - cw_cl[k]; }
+static void cw_back(void)
+{
+	const int ci_off = *cc->ci_off;
+	static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x00 };    /* as at vecs_render's end */
+	u32 i, k;
+	for (k = 0; k < 256; k++) cc->aga_pal[k] = cw_cop(CW_C + k) ? cw_pe[k] : cw_ps[k];
+	*cc->spr_arm = cw_arm;
+	++*cc->pal_gen;
+	if (cw_slot) cw_slot->sok = 0;
+	cw_on = 0;
+	if (!ci_off) for (i = 0; i < sizeof kept; i++) {
+		k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
+		if (!cw_cop(k >> 1)) continue;
+		CW(k) = k == 0x100 ? (u16)((cw_cv[k >> 1] & ~6) | (CR(0x100) & 6)) : cw_cv[k >> 1];
+		if (k < 0x92) CW(0x1E4) &= (u16)~DIWH_ON;
+	}
+	if (!ci_off && cw_cop(0x106 >> 1)) CW(0x106) = CON3_KEPT(CR(0x106), cw_cv[0x106 >> 1]);
+}
 
 /* ---- sprites ----
  * Lines without bitplanes that show more than the border, for cart/vecs.c vecs_render, which draws them as its others.
@@ -330,14 +682,14 @@ static struct { const struct cev *e; const u16 *r; int y; u16 dm; } sp_l;       
 static int sp_line(int y, int sm, u32 en, const u16 *r, u16 dm, int vw)
 {
 	u16 c0 = r[0x100 >> 1];
-	const struct cev *e = *cc->ev + en;
+	const struct cev *e = cw_ev + en;
 	struct sp_lines *g = cc->sp_r;
 	int n = 0, a = y < 32 ? 0x15 : y & ~31, b = (y | 31) + 1;     /* $15: behind the vertical blank */
 	if (!(sm | sp_had[y & 511] | g->dat) || *cc->beam_var) return 0;
 	sp_l.e = 0; sp_l.r = r; sp_l.y = y; sp_l.dm = dm;
 	if ((sm || sp_had[y & 511]) && SP_BORD(c0, r[0x106 >> 1])) n = 1;
 	if (vw && g->dat && !((c0 & 0x40) && *cc->chip_ecs && !*cc->chip_aga))
-		for (; e > *cc->ev && e[-1].line == (u16)y; e--) {
+		for (; e > cw_ev && e[-1].line == (u16)y; e--) {
 			if (!sp_l.e) sp_l.e = e;
 			if (EV_REG(e[-1]) == 0x110 && EV_AT(e[-1])) { n |= 2; break; }
 		}
@@ -360,7 +712,7 @@ static void sp_end(void) { if (cc->sp_r->n && ++sp_n > SP_IDLE) { cc->sp_r->n = 
 static int sp_fill(u8 *L, int a, int b, int w, int x0, int res, u32 am, int out)
 {
 	static const u8 bws[4] = { 0, 1, 1, 2 };
-	const struct cev *const ev = *cc->ev, *const e = sp_l.e, *f, *q;
+	const struct cev *const ev = cw_ev, *const e = sp_l.e, *f, *q;
 	const u16 *const r = sp_l.r;
 	const struct cop_ln *l;
 	const int aga = *cc->chip_aga, bw = aga ? bws[r[0x1FC >> 1] & 3] : 0, per = (64 << bw) >> res;
@@ -548,6 +900,7 @@ static const struct ch_ops ops = {
 	/* colours within a line */
 
 	/* CPU writes at their line */
+	.cw_write = cw_write, .cw_irq = cw_irq, .cw_merge = cw_merge, .cw_back = cw_back,
 
 	/* sprites */
 	.sp_line = sp_line, .sp_fill = sp_fill,
