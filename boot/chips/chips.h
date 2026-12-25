@@ -97,7 +97,7 @@ struct ch_cart {
 	unsigned char *vbr_virt0;                       /* a takeover: a read of the beam traps and is exact */
 	unsigned short *cop_ln;                         /* the line of the copper's move that set COPER in INTREQ, CW_NOLN: none since */
 	unsigned int *aga_pal, *pal_gen;
-	unsigned char *spr_arm;
+	unsigned char *spr_arm, *ci_off;                /* ci_off: the copper's DMA was off as the list was read */
 	struct cslot **cl_s;                            /* the two lists kept, 0: none */
 
 	/* sprites */
@@ -132,7 +132,7 @@ struct ch_ops {
 	void (*cw_irq)(int b);                          /* the handler of INTREQ bit b is entered now */
 	const struct evl *(*cw_merge)(const struct cev *ev, unsigned int nev, unsigned short *r);      /* the copper's moves with the CPU's among them, r and
 	                                                 * the palette as at the frame's top; 0: the copper's alone, nothing changed */
-	void (*cw_back)(int ci_off);                    /* after it, before the lines are drawn: the cells and the palette as they are now */
+	void (*cw_back)(void);                          /* after it, before the lines are drawn: the cells and the palette as they are now */
 
 	/* sprites: the lines without bitplanes that are drawn all the same (sp_r) */
 	int (*sp_line)(int y, int sm, unsigned int e, const unsigned short *r, unsigned short dm, int vw);

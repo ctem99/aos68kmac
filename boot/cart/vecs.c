@@ -1044,6 +1044,7 @@ static u32 disp_said[8];             /* the program's handler of each level look
 static int disp_set(int b)
 {
 	u32 slot = 24u + alev[b], h = vbr_get((int)slot);
+	if (co) co->cw_irq(b);
 	static u8 said_n;                          /* a program that switches handlers all the time: 16 lines */
 	/* odd: the mark of a frame made here (cart.S .Lchain). WHDLoad's own handler goes by the offset (vbr.c whd_keys): not there */
 	disp_vec = (u16)(slot * 4 | !(vbr_virt0 && whd_keys));
@@ -1074,7 +1075,6 @@ static inline __attribute__((always_inline)) int disp_take(int b)
 	if (b == 13 && pend_b) deliv_b = 1;
 	if (b == 5) vbl_pend = 0;
 	irq_soft &= (u16)~(1u << b);
-	if (co) co->cw_irq(b);
 	return disp_set(b);
 }
 int vecs_disp(int ipl, int b)
@@ -2372,7 +2372,7 @@ COLD void vecs_early(void)
 			for (i4 = 0; i4 < 3; i4++)
 				if (a4[i4]) { puts_("[vecs] A4000 "); puts_(what[i4]); puts_(" ($"); hex(a4[i4], 8); puts_(")\n"); }
 		}
-		if (patch_shrpoke()) puts_("[vecs] graphics.library's ECS super-hires colours: encoded by the cartridge (no _scramble_colors in this build)\n");
+		if (patch_shrpoke()) puts_("[vecs] super-hires colours encoded by the cartridge\n");
 		ks_checksum();
 		__asm__ volatile("cpusha %%bc" ::: "memory");
 		puts_("[vecs] ICR reads rewritten to read-clear stubs: "); hex((u32)n, 2);
@@ -5341,7 +5341,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * line by line */
 	cxr = co ? co->cx_new() : 0;               /* a program that reads CLXDAT: a word for each line's collisions (chips/chips.c) */
 	spr_frame(r);
-	if (cpw) co->cw_back(ci_off);
+	if (cpw) co->cw_back();
 	/* line palette: one for the frame (refpal), or replayed from the frame's start when it changes */
 	lp = T->refpal;
 	if (s_multi) { for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i]; lp = T->fpal; pal_valid = 0; }
@@ -5605,8 +5605,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				u32 lay = sig_add(sig_add(sig_add(sig_add(bplcon0, r[0x1FC >> 1]), ((u32)ddfstrt << 16) | r[0x94 >> 1]), ((u32)words << 16) | (u16)mod1), ((u32)skip << 16) | (u32)w);
 				if (lay != lastlay) {
 					lastlay = lay;
-					logf_("[vecs] aga line \003 bplcon0 \004 fmode \004 ddf \004/\004 words \002 mod \004 skip \003 w \003 pt \006 \006 diw \004/\004 diwh \004 con1 \004 con3 \004 con4 \004",
-					      y, bplcon0, r[0x1FC >> 1], ddfstrt, r[0x94 >> 1], words, (u16)mod1, skip, w, pt[0], pt[1], diwstrt, diwstop, dhv ? dh : 0xffff, c1, r[0x106 >> 1], r[0x10C >> 1]);
+					logf_("[vecs] aga line \003 bplcon0 \004 fmode \004 ddf \004/\004 words \002 mod \004 skip \003 w \003 diw \004/\004 diwh \004 con1 \004 con3 \004 con4 \004",
+					      y, bplcon0, r[0x1FC >> 1], ddfstrt, r[0x94 >> 1], words, (u16)mod1, skip, w, diwstrt, diwstop, dhv ? dh : 0xffff, c1, r[0x106 >> 1], r[0x10C >> 1]);
 					puts_(direct ? " clut direct\n" : clut_own ? " clut rgb332\n" : "\n");
 				}
 			}
@@ -5929,11 +5929,13 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (!ci_off) {
 		cop_new &= 2;
 		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x00 };
-		for (i = cpw ? sizeof kept : 0; i < sizeof kept; i++) {
-			u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
-			CW(k) = k == 0x100 ? (u16)((r[0x100 >> 1] & ~6) | (CR(0x100) & 6)) : r[k >> 1];
+		if (!cpw) {
+			for (i = 0; i < sizeof kept; i++) {
+				u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
+				CW(k) = k == 0x100 ? (u16)((r[0x100 >> 1] & ~6) | (CR(0x100) & 6)) : r[k >> 1];
+			}
+			CW(0x106) = CON3_KEPT(CR(0x106), r[0x106 >> 1]);
 		}
-		if (!cpw) CW(0x106) = CON3_KEPT(CR(0x106), r[0x106 >> 1]);
 	}
 	rnd_lineclk += clk_since(tc);
 	rnd_lap(RP_LOOP);
@@ -5983,7 +5985,7 @@ const struct ch_cart ch_cart = {
 	/* colours within a line */
 
 	/* CPU writes at their line */
-	.beam_live = beam_live, .trap_fr = &trap_fr, .s_firstp = &s_firstp, .s_lastp = &s_lastp, .vbr_virt0 = &vbr_virt0, .cop_ln = &cop_ln,
+	.beam_live = beam_live, .trap_fr = &trap_fr, .s_firstp = &s_firstp, .s_lastp = &s_lastp, .vbr_virt0 = &vbr_virt0, .cop_ln = &cop_ln, .ci_off = &ci_off,
 	.aga_pal = aga_pal, .pal_gen = &pal_gen, .spr_arm = &spr_arm, .cl_s = &cl_s,
 
 	/* sprites */
