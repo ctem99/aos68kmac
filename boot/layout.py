@@ -137,16 +137,16 @@ def copy_sparse(src, f):
 
 
 def write_drive(out, mac, first, parts, volumes, drive, blocks=None):
-    """the drive of so many MB at out: mac, the Mac part (mkimage.build_image without a partition), its map grown by an entry for each of parts, AOS31_FFS or
+    """the drive of so many MB at out: mac, the Mac part (mkimage.disk_parts), its map grown by an entry for each of parts, AOS31_FFS or
     Apple_HFS (installer.c partition), then the volume images. A size may be more than the partitions take; the rest of the drive is unused. blocks: those
     of the hard drive that the image is to be written to, whose map gets them; the image then ends with the last partition. A drive with Mac volumes
     only has the maps and the Mac disk driver of the Mac part, without the entries of its boot volume and payload"""
-    img = bytearray(mac)
+    img, size = mac[:mkimage.HFS_START * B], len(mac)       # the maps and the driver; the Mac part's bytes
     n = struct.unpack_from('>I', img, B + 4)[0]
     entries = [bytes(img[(1 + i) * B:(2 + i) * B]) for i in range(n)]
     if parts and all(p.mac for p in parts):
         entries = [e for e in entries if e[48:80].split(b'\0')[0] not in (b'Apple_HFS', b'AOS31_Payload')]
-        img = img[:mkimage.HFS_START * B]
+        size = len(img)
     if len(entries) + len(parts) > MAPPED: raise Refused('Not written: %s (%d partitions)' % (out, len(parts)))
     struct.pack_into('>I', img, 4, blocks or drive * MB)     # sbBlkCount
     at = first
@@ -159,7 +159,9 @@ def write_drive(out, mac, first, parts, volumes, drive, blocks=None):
         img[(1 + i) * B:(2 + i) * B] = e
         struct.pack_into('>I', img, (1 + i) * B + 4, len(entries))
     with open(out, 'wb') as f:
+        f.truncate(size)
         f.write(img)
+        if size > len(img): mac.write(f, first=len(img))
         at = first
         for p, v in zip(parts, volumes):               # None: a partition without a volume, its blocks zero
             f.seek(at * MB * B)

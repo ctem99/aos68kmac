@@ -299,7 +299,7 @@ COLD static void virt_on(u32 anchor)
 	low_open();
 	custom_rmode(1);
 	rec_take(1, anchor);
-	sav_base();                                      /* the save states' baseline (sav.c) */
+	sav_base(anchor);                                /* the save states' baseline (sav.c) */
 }
 COLD static void virt_off(u32 pc) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); sav_end(); }
 /* on: a program at pc that took the machine over with its vectors in page 0 while the Amiga table is elsewhere (68040.library's),
