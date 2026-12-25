@@ -114,7 +114,7 @@ table", at address 0 as on a 68000.
   Mac, 1-3. Every other slot jumps to the same
   slot of the Amiga table, with the exception frame unchanged.
 - An instruction that the CPU restarts after a fault on the custom page writes the cells itself, traced, and its writes are
-  then replayed through chip.c cpu_write: for a MOVEM the whole page where the SSW has CM (a 68040), the cells
+  then replayed through cart.S cpu_write: for a MOVEM the whole page where the SSW has CM (a 68040), the cells
   of its registers on qemu, which sets no CM (cart/chip.c movem_range; Xenon 2 loads COLOR00-15 with one MOVEM.L: test traps).
 - The access fault slot's contract (cart/chip.c acc_fault_c): what it does not take
   goes on to the Amiga table's handler, and so does a fault that comes back 16 times in a row with the same PC,
@@ -792,7 +792,7 @@ the program's stack) instead of the write trap's access fault (format 7, 60 byte
   from user mode with 24-bit addressing at the low 24 bits), the immediate and the address from the extension
   words, steps the PC past them and sets N and Z of the stacked SR as the MOVE does (V and C clear, X kept). A
   plain register (chip.c cus_plain) is written through the cells' alias $DFE000, a register with side effects
-  or of the display through chip.c cpu_write (a long as two words), any other address (an address register that does not hold $DFF000)
+  or of the display through cart.S cpu_write (a long as two words), any other address (an address register that does not hold $DFF000)
   as the trap completes a write-back (chip.c aline_wb: CIA pages, page 0, the vector table, empty pages by their
   rules, RAM plainly; from user mode with 24-bit addressing the low 24 bits). An A-line word that is no site goes on
   to exc_hook as it came, at its IPL: reported while exec's handler is in the Amiga table, then that table's
@@ -1001,7 +1001,7 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
-- CPU writes at their line (chip.c cpu_write and vecs_render call it): cw_write notes a write in the picture with its line, the
+- CPU writes at their line (cart.S cpu_write and vecs_render call it): cw_write notes a write in the picture with its line, the
   register's value before and after (cw_r, 320 of the last two frames that had any); cw_irq keeps how late a level 3 handler
   is entered; cw_judge, once a frame, compares the last frame's writes with those kept (cw_s); cw_merge puts the kept ones among
   the copper's moves in a list of its own and sets the registers and the palette of the frame's top; cw_back, once the frame's

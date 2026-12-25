@@ -306,19 +306,13 @@ static void cw_irq(int b)
 	if (b != 6) *cc->cop_ln = CW_NOLN;
 	cw_lag = d;
 }
-static void cw_write(u32 off, u16 v)
+/* a write to key k while the beam is in lines lo-hi, or a few before them, or the handler's lag is not known */
+static __attribute__((noinline)) void cw_note(u32 off, u16 v, u32 k, int lo, int hi)
 {
 	struct cwr *c = cw_f;
 	struct cwe *e;
-	u32 k = off >> 1, f = *cc->ci_frame, ln = CW_BEAM, now, gap;
-	int lo = *cc->s_firstp, hi = *cc->s_lastp, l3 = (*(const u16 *)*cc->trap_fr & 0x0700) == 0x0300, bad = l3 && cw_lag == CW_NOLN;
-	if (!(off - 0x08E < 8 || off - 0x0E0 < 0x2E || off - 0x120 < 0x60 || off - 0x180 < 0x40 || off == 0x1E4 || off == 0x1FC) || *cc->beam_var) {
-		bmc->custom_write(off, v);
-		return;
-	}
-	if (off - 0x180 < 0x40) k = CW_C + ((off - 0x180) >> 1) + (*cc->chip_aga ? (u32)(CR(0x106) >> 13) << 5 : 0);
-	if (lo < 0 || lo > 0x2C) lo = 0x2C;
-	if (hi < 0x2C + 256) hi = 0x2C + 256;
+	u32 f = *cc->ci_frame, ln = CW_BEAM, now, gap;
+	int l3 = (*(const u16 *)*cc->trap_fr & 0x0700) == 0x0300, bad = l3 && cw_lag == CW_NOLN;
 	if (!bad && (int)ln + 5 >= lo && (int)ln <= hi) {
 		cc->beam_live();
 		f = *cc->ci_frame;
@@ -346,6 +340,21 @@ static void cw_write(u32 off, u16 v)
 	}
 	cw_t[k] = (f << 11 | ln) + 1;
 	if (bad) cw_bad[k] = cw_t[k];
+	bmc->custom_write(off, v);
+}
+static void cw_write(u32 off, u16 v)
+{
+	u32 k = off >> 1, ln;
+	int lo, hi;
+	if (off - 0x180 < 0x40) k = CW_C - 0xC0 + k + (*cc->chip_aga ? (u32)(CR(0x106) >> 13) << 5 : 0);
+	else if (off - 0x120 >= 0x60 && off - 0x0E0 >= 0x2E && off >= 0x096 && off != 0x1E4 && off != 0x1FC) goto put;     /* cart.S leaves out all below $08E */
+	if (*cc->beam_var) goto put;
+	ln = CW_BEAM; lo = *cc->s_firstp; hi = *cc->s_lastp;
+	if (lo < 0 || lo > 0x2C) lo = 0x2C;
+	if (hi < 0x2C + 256) hi = 0x2C + 256;
+	if (((int)ln + 5 >= lo && (int)ln <= hi) || cw_lag == CW_NOLN) { cw_note(off, v, k, lo, hi); return; }
+	cw_t[k] = (*cc->ci_frame << 11 | ln) + 1;
+put:
 	bmc->custom_write(off, v);
 }
 /* the same write of a list, a key's k-th; *j: the place of the last one found */

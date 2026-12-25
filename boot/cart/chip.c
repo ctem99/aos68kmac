@@ -782,13 +782,7 @@ void custom_write(u32 off, u16 v)
 		else if (sg_p) sg_p->wr(off, v);
 	}
 }
-/* The same for a write of the CPU, trapped or at a Line-A site: with the chips' module a write to a display register while
- * the beam is in the picture shows from its line on (chips/chips.c "CPU writes at their line"). The copper's own moves
- * and a loaded state go to custom_write: they have their line, or none. */
-__attribute__((optimize("Os"))) void cpu_write(u32 off, u16 v)
-{
-	(co && off >= 0x08E ? co->cw_write : custom_write)(off, v);
-}
+_Static_assert(__builtin_offsetof(struct ch_ops, cw_write) == 0, "cart.S cpu_write calls the first entry");
 
 /* ---------------- access fault (vector 2) ---------------- */
 #define F16(o) (*(volatile u16 *)(frame + (o)))

@@ -1683,7 +1683,7 @@ struct ks_data { u32 tf, data, mod, site_sum, al_sum; u16 site_n, al_n, al_off, 
 extern const struct ks_data ks_data;
 
 /* Kickstart's writes to plain custom registers (vecs.h CUS_PLAIN: only their cell counts; those of the display stay on the
- * trap, chip.c cpu_write) -> the same write through the cells' writable alias $DFE000: the cell is the whole write, so the
+ * trap, cart.S cpu_write) -> the same write through the cells' writable alias $DFE000: the cell is the whole write, so the
  * access fault and, on qemu, the trace exception of the trapped write go (on qemu 15.7-18.6 us a write). The sites
  * (ks_data ks_site, from kssites.py at image time): "move/clr ...,$00DFFxxx", whose address word $Fxxx
  * becomes $Exxx, and "move/clr ...,d16(An)" with An the custom base on every path to it (graphics.library's blitter,

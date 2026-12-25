@@ -88,6 +88,8 @@ struct ch_cart {
 };
 
 struct ch_ops {
+	void (*cw_write)(unsigned int off, unsigned short v);           /* the first entry (cart/cart.S cpu_write): custom_write for a write of the CPU, $08E-$095 or from $0E0 on */
+
 	/* the border: COLOR00 and BRDRBLNK line by line */
 	unsigned int (*row)[2];                         /* each Mac row's border: the pixel left and right of the picture, BD_NONE: not known */
 	int (*bd_runs)(const struct cev *ev, unsigned int nev, const unsigned short *r, int direct);   /* the scanned frame's colours; 1: rows to fill */
@@ -99,7 +101,6 @@ struct ch_ops {
 	/* colours within a line */
 
 	/* CPU writes at their line */
-	void (*cw_write)(unsigned int off, unsigned short v);           /* custom_write for a write of the CPU, from $08E on */
 	void (*cw_irq)(int b);                          /* the handler of INTREQ bit b is entered now */
 	const struct evl *(*cw_merge)(const struct cev *ev, unsigned int nev, unsigned short *r);      /* the copper's moves with the CPU's among them, r and
 	                                                 * the palette as at the frame's top; 0: the copper's alone, nothing changed */
