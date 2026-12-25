@@ -46,7 +46,10 @@ static int host_rw(struct bdev *d, int write, u32 blk, u32 n, void *buf)
 	return r != (ssize_t)((size_t)n << 9);
 }
 
-u32 sys_time(void) { return (u32)(time(0) - 252460800); }
+/* stress: a clock of its own, from 1 Jan 2026 a second for each 64 sectors written, so that the same run writes the same
+ * sectors every time, and one with -c the first of them */
+static int ownclock;
+u32 sys_time(void) { return ownclock ? 1514764800 + written / 64 : (u32)(time(0) - 252460800); }
 void sys_log(const char *s) { fprintf(stderr, "[fs] %s\n", s); }
 void sys_lognum(const char *s, u32 v) { fprintf(stderr, "[fs] %s %u\n", s, v); }
 /* the back ends that the handler loads from L: are linked in here */
@@ -375,6 +378,7 @@ int main(int argc, char **argv)
 	} else if (!strcmp(argv[i], "stress") && i + 3 < argc) {
 		u32 errs, seed, ops, every, k;
 		strcpy(base, "");
+		ownclock = 1;
 		if ((err = x_mkdir(argv[i + 1]))) { printf("Not made: %s (error %d)\n", argv[i + 1], err); rc = 1; }
 		else {
 			strcpy(base, argv[i + 1]);
