@@ -241,7 +241,7 @@ u32 drv_getattr(u32 attr, u32 arg, u32 def, struct ctrl *c)
 	case AHIDB_FREQUENCIES:         return 1;
 	case AHIDB_FREQUENCY:           return RATE;
 	case AHIDB_INDEX:               return 0;
-	case AHIDB_AUTHOR:              return (u32)"aos68kmac";
+	case AHIDB_AUTHOR:              return (u32)"";     /* no project name on the Amiga side (docs/release.md) */
 	case AHIDB_COPYRIGHT:           return (u32)"";
 	case AHIDB_VERSION:             return (u32)idstring;
 	case AHIDB_ANNOTATION:          return (u32)"Mixed with the sound of Paula and of audio CDs";
