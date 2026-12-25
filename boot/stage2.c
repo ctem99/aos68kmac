@@ -178,7 +178,7 @@ static u32 aros_code(u8 *rom)
 	return 0x00F80000u + at;
 }
 /* AROS's trackdisk.device RomTag t (the cartridge's trackdisk.device replaces the device, romdev.c) becomes "dfmount", a
- * plain RTF_COLDSTART RomTag at its priority whose rt_Init adds DF0:-DF3: as AROS's trackdisk does */
+ * plain RTF_COLDSTART RomTag whose rt_Init adds DF0:-DF3: as AROS's trackdisk does */
 static void aros_dfmount(u16 *t, u32 blob)
 {
 	u32 v[4];
@@ -186,7 +186,7 @@ static void aros_dfmount(u16 *t, u32 blob)
 	v[1] = BLOB(dfm_name); v[2] = BLOB(dfm_id); v[3] = BLOB(dfm_init);   /* rt_Name, rt_IdString, rt_Init */
 	t[3] = (u16)(v[0] >> 16); t[4] = (u16)v[0];
 	t[5] = (u16)(0x0100 | (t[5] & 0xFF));                        /* rt_Flags RTF_COLDSTART, rt_Version kept */
-	t[6] = (u16)(t[6] & 0x00FF);                                 /* rt_Type NT_UNKNOWN, rt_Pri kept */
+	t[6] = 4;                                                    /* rt_Type NT_UNKNOWN, rt_Pri behind "trackdisk images" (cart/floppy/fd_tag.S): further drives */
 	t[7] = (u16)(v[1] >> 16); t[8] = (u16)v[1];
 	t[9] = (u16)(v[2] >> 16); t[10] = (u16)v[2];
 	t[11] = (u16)(v[3] >> 16); t[12] = (u16)v[3];

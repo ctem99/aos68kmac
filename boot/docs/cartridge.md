@@ -579,7 +579,9 @@ table", at address 0 as on a 68000.
   (beam_live), so a raster wait in such a handler ends; on VBR 0 a CIA-page or custom-page read at
   IPL 6 or 7 also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would
   (vecs.c cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that
-  polls a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5.
+  polls a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5. The floppy
+  drives move in cia_live too, a tick's time at once (cart/floppy/drive.c fd_tick), so a loader with every
+  level masked that polls INTREQR for DSKBLK or DSKSYN sees them; a custom-page read does it on any VBR.
 - timer.device's ReadEClock and GetSysTime (LVO -60 and -66) are led by SetFunction through cart.S clk_eclock and
   clk_systime (vecs.c clk_hook, as dos.library comes): the CIAs are counted up to now first (cia_now, by a Line-A word at
   any IPL; the tick leaves out what was counted), an interrupt due by that is taken, then the original reads its timer. The

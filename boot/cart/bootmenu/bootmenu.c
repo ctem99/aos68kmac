@@ -2612,7 +2612,10 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
     }
 
     Box(gd,BODY_X,y,BODY_W,h1,MSG_FD_DRIVES);
-    AutoLabels(drivesAuto,fdDriveLabels,fdDriveLabels[1],autoText[4]);     /* autocfg.h: 2 drives */
+    for (n = 1, u = 2; u < 4; u++)          /* Automatic: 2, or up to the last with a disk (floppy/drive.c fd_reserve) */
+        if (fd_menu_info(u,fdText[u][0],sizeof(fdText[u][0])) & 2)
+            n = u;
+    AutoLabels(drivesAuto,fdDriveLabels,fdDriveLabels[n],autoText[4]);
     curX = WIDE_X;
     MxAt(gd,drivesAuto,NULL);
     ng.ng_GadgetText = MSG_FD_DRIVES;

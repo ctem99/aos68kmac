@@ -16,18 +16,22 @@
  * Paula disk DMA (HRM "Disk Subsystem": DSKLEN, DSKSYNC, ADKCON, DSKBYTR):
  *  DSKLEN: bit 15 DMAEN, 14 WRITE, 13-0 length in words. DMA starts on the second consecutive write
  *    with DMAEN set; a write with DMAEN clear stops it. It runs while DMACON DMAEN and DSKEN are set.
+ *    The first word comes no earlier than a whole tick after the start: a program that clears INTREQ
+ *    behind its DSKLEN keeps the DSKBLK.
  *  ADKCON WORDSYNC (bit 10): a read starts after the next DSKSYNC word; the sync word itself is not
- *    stored. Every DSKSYNC word that passes raises INTREQ DSKSYN (bit 12); the end of the block
- *    raises DSKBLK (bit 1). DSKPT advances with the transfer. FAST, MSBSYNC and the precompensation
+ *    stored. Every DSKSYNC word that passes while the motor runs raises INTREQ DSKSYN (bit 12), with
+ *    or without DMA; the end of the block raises DSKBLK (bit 1). DSKPT advances with the transfer. FAST, MSBSYNC and the precompensation
  *    bits have no effect on these tracks (always 2 us MFM cells).
- *  DSKBYTR: BYTEREADY, DMAON, DISKWRITE, WORDEQUAL and the byte under the head, set every tick.
+ *  DSKBYTR: DSKBYT, DMAON, DISKWRITE, WORDEQUAL and the byte under the head, made at the read (fd_bytr).
  * Rotation: one position for all drives, advancing in real time (FD_TRACK_WORDS words per 200 ms).
  * A DMA transfer runs FD_BURST words per VIA tick (255 us), about 60 times the speed of a real
- * drive: a full track (7680 words) takes 4 ticks. Trackloaders time out on CPU-speed loops tuned for
+ * drive: a full track (7680 words) takes 4 ticks and the start. Trackloaders time out on CPU-speed loops tuned for
  * a 7 MHz 68000 (Laser Squad's boot block: 393216 polls of INTREQR, about 45 ms on a 68040, where a
  * real drive needs about 450 ms for the sync and the track), so real-time DMA would never finish
- * in time on this CPU. A sync search ends within the tick. The disk under the head moves on with the
- * transfer. Writes land in the track's MFM buffer; at the end of the block the track is decoded
+ * in time on this CPU. A sync search ends within the tick; on a track without the sync the disk turns
+ * on in real time. The disk under the head moves on with the transfer, and the index comes when the
+ * track wraps, in a transfer as in real time. The transfer is ahead of a drive's time, so the disk stands
+ * for 4 ticks behind it: a loader that takes sector by sector finds the next one's sync, not the one after. Writes land in the track's MFM buffer; at the end of the block the track is decoded
  * (mfm.c), and every sector with a correct header and sum goes into the image. */
 #include "fd.h"
 
@@ -45,10 +49,16 @@ static u8 sel_mask;                     /* drives selected now (bit n = DFn) */
 static u8 prb_last = 0xFF;
 static u8 side_line;                    /* 1 = upper head */
 static u32 rot_fx;
+static u32 rest;                        /* the way the disk has to make up for after a stop at a sync (spin) */
+static u8 hold;                         /* it stands there for one more tick */
+static u8 idx;                          /* 0x10: the index passed since the last tick */
+static u8 polled;                       /* ticks the disk still waits for the program after a transfer or a read of DSKBYTR */
+static u8 settle;                       /* ticks since a step in which no sync is looked for: no track encoded that a seek only passes */
 static u16 dsklen_prev;
 static struct {
-	u8 on, write, waitsync, unit;
-	u32 ptr, left, pos;
+	u8 on, write, waitsync;             /* on: 1 running, 3 and 2 the ticks before its first word */
+	u8 lost;                            /* no sync on this track: the disk turns on in real time (spin) */
+	u32 ptr, left;
 } dma;
 
 extern void pra_apply(void);            /* vecs.c: CIA-A PRA input bits from the pins */
@@ -100,8 +110,7 @@ u32 fd_rot_pos(void) { return rot_fx >> 16; }
  * disk is. */
 static u32 raw_start(const u16 *t, int flags)
 {
-	int p;
-	if (flags & 0x20) { p = mfm_find_sync(t, fd_rot_pos(), 0x4489); return p < 0 ? fd_rot_pos() : (u32)p; }
+	if (flags & 0x20) return (fd_rot_pos() + mfm_find_sync(t, fd_rot_pos(), FD_TRACK_WORDS, 0x4489)) % FD_TRACK_WORDS;
 	if (flags & 0x10) return 0;
 	return fd_rot_pos();
 }
@@ -179,109 +188,169 @@ void fd_prb(u8 out)
 			else if (f->cyl < FD_MAXCYL) f->cyl++;
 			if (f->inserted) f->chng = 0;
 			fd_steps_c++;
+			settle = 8;
 		}
 	}
 	sel_mask = sel;
+	dma.lost = 0;                                          /* perhaps another track now */
 	pra_apply();
 }
 
-/* ---------------- Paula disk DMA ---------------- */
+/* ---------------- Paula: disk DMA, sync, DSKBYTR ---------------- */
 #define DSKSYNC CR(0x07E)
+
+/* the drive whose bits reach Paula: the first selected one with its motor on and a disk, 0 for none */
+static struct fdrive *head(void)
+{
+	struct fdrive *f = fd;
+	u32 m = sel_mask;
+	for (; m; m >>= 1, f++) if ((m & 1) && f->present && f->motor && f->inserted) return f;
+	return 0;
+}
 
 void fd_dsklen(u16 v)
 {
 	u16 prev = dsklen_prev;
-	int u;
 	dsklen_prev = v;
 	if (!(v & 0x8000)) { dma.on = 0; return; }
 	if (!(prev & 0x8000)) return;
 	dma.write = (v >> 14) & 1;
 	dma.left = v & 0x3FFF;
 	dma.ptr = CRL(0x020) & chip_mask;
-	dma.unit = 0xFF;
-	for (u = 0; u < FD_UNITS; u++)
-		if (fd[u].present && ((sel_mask >> u) & 1)) { dma.unit = (u8)u; break; }
 	dma.waitsync = !dma.write && (adkcon & 0x0400);
-	dma.pos = fd_rot_pos();
-	dma.on = 1;
+	dma.lost = 0;
+	dma.on = 3;
 	if (dma.write) fd_wdma_c++; else fd_dma_c++;
 #ifdef FD_TRACE
-	puts_("[fd] dma "); hex(v, 4); puts_(" ptr "); hex(dma.ptr, 6); puts_(" unit "); hex(dma.unit, 2); puts_(" pos "); hex(dma.pos, 8);
-	puts_(" adk "); hex(adkcon, 4); puts_(" cyl "); dec_(dma.unit < 4 ? fd[dma.unit].cyl : 0); puts_(" side "); dec_(dma.unit < 4 ? fd[dma.unit].side : 0);
-	puts_(" mfm "); hex(dma.unit < 4 ? (u32)fd[dma.unit].mfm : 0, 8); puts_("\n");
+	puts_("[fd] dma "); hex(v, 4); puts_(" ptr "); hex(dma.ptr, 6); puts_(" sel "); hex(sel_mask, 2); puts_(" pos "); hex(fd_rot_pos(), 8);
+	puts_(" adk "); hex(adkcon, 4); puts_("\n");
 #endif
 }
 
-static void dma_done(void)
+static void dma_run(struct fdrive *f)
 {
+	u16 *t = f ? track_of(f) : 0, sync = DSKSYNC, w;
+	u32 p = fd_rot_pos(), ptr = dma.ptr, left = dma.left, n;
+	if (dma.waitsync) {
+		if (!t) return;                          /* no disk: never ends */
+		n = mfm_find_sync(t, p, FD_TRACK_WORDS, sync);
+		if (!n) { dma.lost = 1; return; }
+		if ((p += n) >= FD_TRACK_WORDS) { p -= FD_TRACK_WORDS; idx = 0x10; }
+		dma.waitsync = 0;
+		intreq |= 0x1000;                        /* DSKSYN */
+	}
+	if (dma.write && f && f->wprot) t = 0;
+	for (n = FD_BURST; n && left; n--, left--) {
+		volatile u16 *m = (volatile u16 *)ptr;
+		if (dma.write) { w = *m; if (t) t[p] = w; }
+		else {
+			*m = w = t ? t[p] : 0;
+			if (w == sync) intreq |= 0x1000;
+		}
+		ptr = (ptr + 2) & chip_mask;
+		if (++p == FD_TRACK_WORDS) { p = 0; idx = 0x10; }
+	}
+	rot_fx = p << 16;
+	polled = 4;
+	dma.left = left;
+	CWL(0x020, dma.ptr = ptr);
+	if (dma.write && t) { f->mfm_dirty = 1; dirty_m |= (u8)(1u << (f - fd)); }
+	if (left) return;
+	if (dma.write && t) commit(f);
 	dma.on = 0;
 	intreq |= 0x0002;                       /* DSKBLK */
-	CW(0x01E) = intreq;
 	/* a loader runs the code it read: push the data cache, invalidate the instruction cache, as
 	 * a real DMA write into memory leaves no stale cache line (tick context: supervisor) */
 	__asm__ volatile("cpusha %%bc" ::: "memory");
 }
 
-static void dma_run(u32 budget)
+/* The disk turns on by d, in real time. The words that pass are compared with DSKSYNC, DMA or not (HRM: DSKSYN "is
+ * independent of the WORDSYNC enable"), except in a write. At a sync the disk stops behind it until the program had a tick
+ * of its own (none in a nested tick, perhaps none before the next one) and makes up for it then: a program that starts its
+ * DMA on DSKSYN gets the words behind the sync. */
+__attribute__((optimize("Os"))) static void spin(struct fdrive *f, u32 d, int nest)
 {
-	struct fdrive *f = dma.unit < FD_UNITS ? &fd[dma.unit] : 0;
-	u16 *t = (f && f->motor && f->inserted) ? track_of(f) : 0;
-	u16 sync = DSKSYNC;
-	u32 n;
-	if (dma.write) {
-		int wr = t && !f->wprot;
-		for (n = 0; n < budget && dma.left; n++, dma.left--) {
-			u16 w = *(volatile u16 *)dma.ptr;
-			dma.ptr = (dma.ptr + 2) & chip_mask;
-			if (wr) t[dma.pos] = w;
-			if (++dma.pos == FD_TRACK_WORDS) dma.pos = 0;
-		}
-		if (wr) { f->mfm_dirty = 1; dirty_m |= (u8)(1u << dma.unit); }
-		if (!dma.left) { if (wr) commit(f); dma_done(); }
-	} else {
-		if (dma.waitsync) {
-			int p = t ? mfm_find_sync(t, dma.pos, sync) : -1;
-			if (p < 0) return;                       /* no sync on this track: never ends (as with no disk) */
-			dma.pos = (u32)p;
-			dma.waitsync = 0;
-			intreq |= 0x1000;                        /* DSKSYN */
-		}
-		for (n = 0; n < budget && dma.left; n++, dma.left--) {
-			u16 w = t ? t[dma.pos] : 0;
-			*(volatile u16 *)dma.ptr = w;
-			dma.ptr = (dma.ptr + 2) & chip_mask;
-			if (w == sync) intreq |= 0x1000;
-			if (++dma.pos == FD_TRACK_WORDS) dma.pos = 0;
-		}
-		if (!dma.left) dma_done();
+	u32 p = fd_rot_pos(), n;
+	if (nest || hold) {
+		rest += d;
+		if (!nest) hold = 0;
+		return;
 	}
-	CWL(0x020, dma.ptr);
-	rot_fx = dma.pos << 16;
+	rot_fx += d + rest;
+	rest = 0;
+	if (settle) settle--;
+	else if (f && !dev_lock && (dma.lost || !(intreq & 0x1000)) && !(dma.on && dma.write) &&
+	         (n = mfm_find_sync(track_of(f), p, (rot_fx >> 16) - p, DSKSYNC))) {
+		n = (p + n) << 16;
+		rest = rot_fx - n;
+		rot_fx = n;
+		hold = 1;
+		intreq |= 0x1000;
+		if (dma.lost) dma.lost = dma.waitsync = 0;
+	}
+	if (rot_fx >= ROT_END) { rot_fx %= ROT_END; idx = 0x10; }
 }
 
-u8 fd_tick(u32 via_clocks)
+/* nest: the tick came amid a render; -1: no tick, a register read at IPL 6 or 7 (vecs.c cia_live). The reads move the
+ * disk a tick's time at once, and the next tick, whose clocks count from the tick before, leaves out what they had. */
+__attribute__((optimize("Os"))) u8 fd_tick(u32 via_clocks, int nest)
 {
-	u8 flg = 0;
+	static u32 due, had;
+	struct fdrive *f;
+	u8 r;
 	int u;
-	u32 pos;
-	rot_fx += via_clocks * ROT_PER_CLOCK;
-	if (rot_fx >= ROT_END) {                     /* index */
-		rot_fx %= ROT_END;
-		for (u = 0; u < FD_UNITS; u++)
-			if (fd[u].present && ((sel_mask >> u) & 1) && fd[u].motor && fd[u].inserted) flg = 0x10;   /* ICR FLG */
+	if (nest < 0) {
+		had += via_clocks;
+		if ((due += via_clocks) < 200) return 0;
+	} else {
+		if (via_clocks > had) due += via_clocks - had;
+		had = 0;
 	}
-	if (!dev_lock) {
-		if (dirty_m) for (u = 0; u < FD_UNITS; u++) if (fd[u].mfm_dirty && !(dma.on && dma.unit == u)) commit(&fd[u]);
-		if (dma.on && (dmacon & 0x0210) == 0x0210) dma_run(FD_BURST);
+	f = head();
+	if (dirty_m && !dev_lock && !(dma.on && dma.write)) for (u = 0; u < FD_UNITS; u++) if (fd[u].mfm_dirty) commit(&fd[u]);
+	if (dma.on && !dma.lost && (dmacon & 0x0210) == 0x0210) {
+		if (dma.on > 1) dma.on = nest > 0 ? 3 : dma.on - 1;
+		if (dma.on == 1 && !dev_lock) { rest = 0; dma_run(f); }
+	} else if (polled) { if (nest <= 0) polled--; }
+	else spin(f, due * ROT_PER_CLOCK, nest > 0);
+	due = 0;
+	r = f ? idx : 0;
+	idx = 0;
+	return r;
+}
+
+/* DSKBYTR read at fa (vecs.c vb_poll). A drive's next byte comes after 16 us, the time of one such read here: each read
+ * that finds the last byte taken gets the next one, with DSKBYT, and the read after it the same without ("DSKBYT is cleared
+ * when the DSKBYTR register is read"); a read of the low byte alone takes the byte announced. The disk turns with these
+ * reads, not in real time. No bytes in write mode ("In read mode, data from the disk is placed into this register"); with
+ * no disk they are 0. */
+void fd_bytr(u32 fa)
+{
+	static u16 byt;
+	static u8 st;
+	struct fdrive *f;
+	u16 v = 0;
+	if (!(fa & 2)) return;                          /* SERDATR */
+	if (st) st = 0;
+	else if (!(dsklen_prev & 0x4000)) {
+		st = !(fa & 1);
+		v = 0x8000;
+		byt = 0;
+		if (!dev_lock && (f = head())) {
+			u32 b = rot_fx >> 15;
+			u16 w = track_of(f)[b >> 1];
+			byt = (b & 1) ? (u8)w : w >> 8;
+			if (!dma.on) {
+				if ((b & 1) && w == DSKSYNC) { byt |= 0x1000; intreq |= 0x1000; ir_show(); }
+				if (++b == 2 * FD_TRACK_WORDS) { b = 0; idx = 0x10; }
+				rot_fx = b << 15;
+				rest = 0;
+				polled = 4;
+			}
+		}
 	}
-	pos = fd_rot_pos();
-	{
-		struct fdrive *f = dma.unit < FD_UNITS ? &fd[dma.unit] : 0;
-		u16 w = (f && f->mfm && f->mfm_track >= 0) ? f->mfm[pos % FD_TRACK_WORDS] : 0;
-		CW(0x01A) = (u16)(0x8000 | (dma.on ? 0x4000 : 0) | (dma.on && dma.write ? 0x2000 : 0) |
-		                  (w == CR(0x07E) ? 0x1000 : 0) | (w >> 8));          /* DSKBYTR */
-	}
-	return flg;
+	if (dma.on && (dmacon & 0x0210) == 0x0210) v |= 0x4000;
+	CW(0x01A) = v | (dsklen_prev & 0x4000) >> 1 | byt;
 }
 
 /* ---------------- disks ---------------- */
@@ -376,20 +445,22 @@ void fd_set_place(int u, const u32 *place)
 	fd_handoff_write(u);
 }
 
-/* HWINFO[17] bits 20-22: number of drives, 1-4; 0 (no setting) = 2 (bootcfg.h) */
+/* HWINFO[17] bits 20-22: number of drives, 1-4; 0 (no setting): as many as disks are given, at least 2 (bootcfg.h) */
 #define HWINFO ((volatile u32 *)0x00F7F000)
 int fd_drives_setting(void)
 {
 	u32 n = HWINFO[0] == 0x414F5348 && HWINFO[1] >= 3 ? (HWINFO[17] >> 20) & 7 : 0;
-	return n >= 1 && n <= FD_UNITS ? (int)n : 2;
+	return n <= FD_UNITS ? (int)n : 0;
 }
 
 /* vecs.c add_fast_ram, resident init at priority 90 (before disk.resource, 70): the drives present
- * (disk.resource reads their IDs at its init) and the kept image buffers left out of exec's
+ * (disk.resource reads their IDs at its init; without a setting 2, more where a ColdReboot kept a disk in
+ * DF2: or DF3:, and at a cold start tdl_init adds them) and the kept image buffers left out of exec's
  * memory. A record whose buffer is not mapped RAM loses its buffer. */
 COLD void fd_reserve(int (*mapped)(u32 lo, u32 hi), void (*res)(u32 lo, u32 hi))
 {
 	int u, n = fd_drives_setting();
+	if (!n) for (n = u = 2; u < FD_UNITS; u++) if (fd_handoff_flags(u) & 1) n = u + 1;
 	for (u = 0; u < FD_UNITS; u++) { fd[u].present = u < n; fd[u].chng = 1; fd[u].mfm_track = -1; }
 	if (!fd_handoff_valid()) return;
 	for (u = 0; u < FD_UNITS; u++) {

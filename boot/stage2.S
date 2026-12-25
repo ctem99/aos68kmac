@@ -239,7 +239,7 @@ mmu_switch_end:
 
 /* Code for the AROS ROM (stage2.c aros_patch), copied into the free space at the end of its first 512 KB.
  * The DFn: mount (dfm_init), entered by AROS's trackdisk.device RomTag, which aros_patch makes a plain RTF_COLDSTART
- * RomTag "dfmount" (priority 35 kept) with its rt_Init here. AROS's trackdisk.device adds DF0:-DF3: itself
+ * RomTag "dfmount" (priority 4) with its rt_Init here. AROS's trackdisk.device adds DF0:-DF3: itself
  * (arch/m68k-amiga/devs/trackdisk/trackdisk_device.c TD_BootNode, rev 79f9976d5b1a), Kickstart's strap does it for its
  * trackdisk; the cartridge's trackdisk.device (cart/floppy/) replaces AROS's and relies on strap, so under the AROS
  * ROM there was no DF0: and the Startup-Sequence's "AddBuffers DF0: 15" asked for a volume DF0. This adds one for each unit disk.resource
