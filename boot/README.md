@@ -28,6 +28,7 @@ Index of the source. Details: the topic files in docs/.
 | net/ | macether.device and daynaport.device, dhcpc, httpget, the network tests' programs, the AmiTCP/IP installs, the build checks chkautoinc.py and chkops.py |
 | amiga/ | AmigaOS programs and installs: Floppy, ShutDown, LoadRecords, Install, InstallExtras, SystemFolder, macmidi, printer and WHDLoad settings |
 | saga/ | the chip set SAGA's chunky plane, a module of the boot disk (docs/cartridge.md "Chip set SAGA") |
+| chips/ | parts of the custom chips' emulation outside the cartridge, a module of the boot disk (docs/cartridge.md "The chips' module") |
 | cd32/, cdfs/, diskimage/ | cd.device and freeanim.library, CD filesystem install, diskimage.device install |
 | macfloppy/ | macfloppy.device, the Mac's own floppy drive (SWIM2; MFM and GCR disks), EjectFloppy, their install |
 | ahi/ | macsound.audio, the driver of the audio system AHI for the Mac's sound chip, with its mode file (docs/ahi.md) |

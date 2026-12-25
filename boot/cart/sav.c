@@ -7,7 +7,7 @@
 #include "../savestate/savestate.h"
 
 volatile u8 sav_req;                    /* adb.c: 1 the save key, 2 the load key, + 16 * n with file slot n; 3 the baseline's copy (savestate.c sv_first); cart.S l6_handler: at this tick */
-#define OWN_N 11
+#define OWN_N 12
 u32 own[2 * OWN_N];                     /* exec memory of the cartridge's own: start, end */
 u8 own_n;
 COLD void own_add(u32 lo, u32 size) { if (lo && own_n < OWN_N) { own[2 * own_n] = lo; own[2 * own_n++ + 1] = lo + size; } }
