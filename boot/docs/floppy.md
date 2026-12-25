@@ -32,7 +32,11 @@ them: "The Mac's floppy drive" below.
   (every sector with correct sums). DMA runs at about 60 times a real drive's speed (2048 words per
   VIA tick), because loaders time out on CPU loops tuned for a 7 MHz 68000. Its first word comes no
   earlier than a tick after the start, so a loader that clears INTREQ behind DSKLEN does not lose the
-  DSKBLK, and the index pulse comes when the track wraps in a transfer. The rotation position moves on
+  DSKBLK, and the index pulse comes when the track wraps in a transfer. Its last words and the DSKBLK
+  wait for a tick that interrupts the program itself: not amid a render, nor, for 32 ticks (8 ms) at
+  most, in a handler of level 3 to 5 or with a VERTB, COPER or BLIT about to be taken. A handler that
+  ends with a move of INTREQR to INTREQ clears a DSKBLK that came in it, and a loader that polls for
+  the bit would wait in vain. The rotation position moves on
   in real time between transfers, so a read without WORDSYNC starts wherever the disk is; behind a
   transfer, which is ahead of a drive's time, it stands for four ticks, so a loader that takes a track
   sector by sector finds the next one each time and not every second one.

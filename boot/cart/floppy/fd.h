@@ -78,7 +78,7 @@ const u32 *fd_handoff_place(int u);
 void fd_set_place(int u, const u32 *place);     /* where the disk's file lies (write-back) */
 int  fd_drives_setting(void);                    /* HWINFO[17] bits 20-22: drives 1-4, 0 no setting */
 /* hooks from vecs.c / chip.c (weak there) */
-u8   fd_tick(u32 via_clocks, int nest);          /* VIA tick, IPL 6 (nest: in a render; -1: vecs.c cia_live): CIA-B ICR flags to raise (FLG) */
+u8   fd_tick(u32 via_clocks, int nest);          /* VIA tick, IPL 6 (nest: the level it interrupted, 8 more in a render; -1: vecs.c cia_live): CIA-B ICR flags to raise (FLG) */
 void fd_bytr(u32 fa);                           /* DSKBYTR read at fa: its value now (vecs.c vb_poll) */
 void fd_dsklen(u16 v);                           /* DSKLEN write (custom_write, IPL 7) */
 void fd_prb(u8 out);                             /* CIA-B PRB output lines after a PRB/DDRB write */

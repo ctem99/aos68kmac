@@ -58,6 +58,7 @@ static u16 dsklen_prev;
 static struct {
 	u8 on, write, waitsync;             /* on: 1 running, 3 and 2 the ticks before its first word */
 	u8 lost;                            /* no sync on this track: the disk turns on in real time (spin) */
+	u8 late;                            /* ticks its end waited for the program (fd_tick) */
 	u32 ptr, left;
 } dma;
 
@@ -218,7 +219,7 @@ void fd_dsklen(u16 v)
 	dma.left = v & 0x3FFF;
 	dma.ptr = CRL(0x020) & chip_mask;
 	dma.waitsync = !dma.write && (adkcon & 0x0400);
-	dma.lost = 0;
+	dma.lost = dma.late = 0;
 	dma.on = 3;
 	if (dma.write) fd_wdma_c++; else fd_dma_c++;
 #ifdef FD_TRACE
@@ -292,8 +293,21 @@ __attribute__((optimize("Os"))) static void spin(struct fdrive *f, u32 d, int ne
 	if (rot_fx >= ROT_END) { rot_fx %= ROT_END; idx = 0x10; }
 }
 
-/* nest: the tick came amid a render; -1: no tick, an access to a CIA register or, at IPL 6 or 7, a custom-page read (vecs.c
- * cia_live). These move the disk a tick's time at once, so only where no tick came for as long, and the next tick, whose
+/* The end of a transfer, 60 times as fast as a drive's, waits for a tick that interrupts the program itself: not amid a
+ * render, nor (for 32 ticks, 8 ms, at most) in a handler of level 3 to 5 or when one of level 3 is about to start. Many a
+ * VERTB handler ends with a move of INTREQR to INTREQ, which clears DSKBLK too: a loader that polls for it and starts
+ * its next try at the same line of the frame lost it time after time (Aliex, with music in the handler). */
+#define END_WAIT 32
+static __attribute__((noinline, optimize("Os"))) int end_waits(int nest)
+{
+	if (nest < 0 || dma.left > FD_BURST) return 0;
+	if (nest > 7) return 1;
+	if (nest < 3 && !((intena & 0x4000) && (intreq & intena & 0x0070))) return 0;
+	return dma.late < END_WAIT && ++dma.late;
+}
+
+/* nest: the level that the tick interrupted, 8 or more amid a render; -1: no tick, an access to a CIA register or,
+ * at IPL 6 or 7, a custom-page read (vecs.c cia_live). These move the disk a tick's time at once, so only where no tick came for as long, and the next tick, whose
  * clocks count from the tick before, leaves out what they had. */
 __attribute__((optimize("Os"))) u8 fd_tick(u32 via_clocks, int nest)
 {
@@ -313,10 +327,10 @@ __attribute__((optimize("Os"))) u8 fd_tick(u32 via_clocks, int nest)
 	f = sel_mask ? head() : 0;
 	if (dirty_m && !dev_lock && !(dma.on && dma.write)) for (u = 0; u < FD_UNITS; u++) if (fd[u].mfm_dirty) commit(&fd[u]);
 	if (dma.on && !dma.lost && (dmacon & 0x0210) == 0x0210) {
-		if (dma.on > 1) dma.on = nest > 0 ? 3 : dma.on - 1;
-		if (dma.on == 1 && !dev_lock) { rest = 0; dma_run(f); }
-	} else if (polled) { if (nest <= 0) polled--; }
-	else spin(f, d * ROT_PER_CLOCK, nest > 0);
+		if (dma.on > 1) dma.on = nest > 7 ? 3 : dma.on - 1;
+		if (dma.on == 1 && !dev_lock && !end_waits(nest)) { rest = 0; dma_run(f); }
+	} else if (polled) { if (nest <= 7) polled--; }
+	else spin(f, d * ROT_PER_CLOCK, nest > 7);
 	r = f ? idx : 0;
 	idx = 0;
 	return r;

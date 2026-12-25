@@ -1436,7 +1436,6 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (hk) {
 		audio_tick(hk);                                      /* Paula (paula.c): manual-mode words on the wall clock */
 		if (dev_tick) dev_tick(hk);                          /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
-		if (fd_tick) pend_b |= fd_tick(hk, in_render);       /* floppy drives (cart/floppy/): disk DMA, index (ICR FLG) */
 		}
 		if (key_wait) {                                      /* the keyboard (below) */
 			if (pend_a & 0x08 && !key_ack) key_wait = KEY_SYNC;
@@ -1528,7 +1527,10 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	CW(0x006) = (u16)((vpos_c << 8) | (u16)(t2_acc * beam_hcc / beam_lq));
 	}
 
-	if (hk) {                                /* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
+	if (hk) {
+		/* floppy drives (cart/floppy/): disk DMA, index (ICR FLG). Behind the render: a VERTB that came in it is known */
+		if (fd_tick) pend_b |= fd_tick(hk, in_render << 3 | ipl);
+		/* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
 		adb_tick();
 		u32 pb = joy_bits, pr = (pb >> JOY_RIGHT) & 1, pl = (pb >> JOY_LEFT) & 1;   /* joystick layer: port 2 */
 		int ml = mouse_left, mr = mouse_right;
