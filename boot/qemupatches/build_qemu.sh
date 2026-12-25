@@ -23,7 +23,6 @@
 #   qemu-scsi-disk-guest-time.patch  AOS_DISK_NS=<ns>: a disk answers after that time of the guest's clock (off without it)
 #   qemu-m68k-pack-unpk.patch     PACK and UNPK, which a 68040 has: stock qemu runs their opcodes as OR
 #   qemu-adb-end-of-read.patch    ADB: no autopoll before a read has ended, so a key pressed then is not lost
-||||||| cbb57442
 # QEMU_PATCHES="<patch> ..." (empty: none) builds with only those, into the PREFIX given (not the default).
 # JOBS=<n>: compilers at once (default: the processors).
 # The install at the end waits until no process runs PREFIX's old binary.
