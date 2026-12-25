@@ -96,7 +96,7 @@ COLD void cpu_rom_restore(void)
 {
 	u32 n = exec_reads(0), eb = *(volatile u32 *)4;
 	if (!n) return;
-	puts_("[vecs] exec's AttnFlags reads restored at "); dec_(n); puts_(" places\n");
+	logf_("[vecs] exec's AttnFlags reads restored at \017 places\n", n);
 	/* exec takes AttnFlags over from the ExecBase it finds (startexec.asm 232): the real ones back */
 	if (!(eb & 1) && eb >= 0x400 && (*(volatile u16 *)(eb + EB_REAL) & 0x000F))
 		*(volatile u16 *)(eb + 296) = *(volatile u16 *)(eb + EB_REAL);
@@ -119,7 +119,7 @@ COLD void cpu_apply(u32 eb)
 		cc_orig = *(volatile u32 *)(eb - 646);
 		*(volatile u32 *)(eb - 646) = (u32)cc_hook;
 	}
-	if (cpu_sel) { puts_("[vecs] AttnFlags $"); hex(*af, 4); puts_(" (the CPU equipped: $"); hex(cpu_attn_real, 4); puts_(")\n"); }
+	if (cpu_sel) { logf_("[vecs] AttnFlags $\004 (the CPU equipped: $\004)\n", *af, cpu_attn_real); }
 }
 
 u32 m68k_regs[15];                      /* d0-d7, a0-a6 of the program at the exception (cart.S exc_hook) */
@@ -228,7 +228,7 @@ SMALL void m68k_patch_handler(u32 h)
 		W16(s + 12) = 0x4EF9; L32(s + 14) = c;
 		W16(p) = 0x4EB9; L32(p + 2) = s;                  /* jsr stub.l over the pea and the move */
 		m68k_patch_c++;
-		puts_("[vecs] 68000 interrupt frame built by hand at $"); hex(p, 8); puts_(": made a 68040 frame\n");
+		logf_("[vecs] 68000 interrupt frame built by hand at $\010: made a 68040 frame\n", p);
 	}
 	__asm__ volatile("cpusha %%bc" ::: "memory");
 }

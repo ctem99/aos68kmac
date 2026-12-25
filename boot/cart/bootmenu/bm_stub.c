@@ -29,9 +29,11 @@
 #ifdef RELEASE
 #define puts_(s) ((void)(s))
 #define dec_(v) ((void)(v))
+static inline void logf_(const char *f, ...) { (void)f; }
 #else
 extern void puts_(const char *s);
 extern void dec_(ULONG v);
+extern void logf_(const char *f, ...);        /* vecs.c */
 #endif
 extern int chip_set;
 extern unsigned int cpu_attn_real;           /* m68k.c */
@@ -240,8 +242,7 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 								FreeMem(m, *size);
 								m = 0;
 							} else {
-								puts_("[bootmenu] "); puts_(modname[index]); puts_(" module: "); dec_(bytes); puts_(" bytes from block ");
-								dec_(lba); puts_("\n");
+								logf_("[bootmenu] \016 module: \017 bytes from block \017\n", modname[index], bytes, lba);
 								CacheClearU();
 							}
 						}
@@ -257,7 +258,7 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 
 static void __attribute__((noinline)) unloaded(int index, const char *why)
 {
-	puts_("[bootmenu] Not loaded: "); puts_(modname[index]); puts_(" module ("); puts_(why); puts_(")\n");
+	logf_("[bootmenu] Not loaded: \016 module (\016)\n", modname[index], why);
 }
 /* module index loaded, called with the call table and freed; 0: the stub's RomTag goes on */
 static ULONG run(int index)

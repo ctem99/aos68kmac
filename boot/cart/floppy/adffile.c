@@ -224,6 +224,6 @@ int fdf_writeback(int u)
 	}
 	fdf_done();
 	if (!e) { f->modified = 0; fd_handoff_write(u); }
-	puts_("[fd] DF"); dec_((u32)u); puts_(e ? ": not written back to " : ": written back to "); puts_(f->name); puts_("\n");
+	logf_("[fd] DF\001:\016 written back to \016\n", u, e ? " not" : "", f->name);
 	return e;
 }

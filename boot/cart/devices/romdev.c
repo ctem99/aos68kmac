@@ -38,7 +38,7 @@ COLD void romdev_patch(u32 *pages)    /* the caller (vecs_early) flushes the cac
 			for (k = 0; ks_hidden[k] && !streq(ks_hidden[k], (const char *)L(14)); k++) ;
 			if (!ks_hidden[k]) continue;
 			*(volatile u16 *)a = 0;      /* no RT_MATCHWORD: exec does not see this module */
-			puts_("[dev] ROM "); puts_(ks_hidden[k]); puts_(" at "); hex(a, 6); puts_(" switched off\n");
+			logf_("[dev] ROM \016 at \006 switched off\n", ks_hidden[k], a);
 			if (pages && init >= a && init < end && end - KS_BASE <= KS_SIZE)
 				for (p = (a + 0xFFF) & ~0xFFFu; p + 0x1000 <= end; p += 0x1000) PG(p) |= BIT(p);
 		}

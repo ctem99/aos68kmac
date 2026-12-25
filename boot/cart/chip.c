@@ -1627,8 +1627,7 @@ static int __attribute__((noinline)) fault_loop(u32 frame)
 	tr_drop = 1; (void)trace_c(frame); tr_drop = 0;
 	lp_pc = lq_pc = 0; lq_n = 0;
 	crash_loop_pc = F32(2); crash_loop_n = LOOP_N;
-	puts_("[mmu] fault loop given up: pc $"); hex(F32(2), 8); puts_(" addr $"); hex(F32(0x14), 8);
-	puts_(" ssw $"); hex(F16(0x0C), 4); puts_("\n");
+	logf_("[mmu] fault loop given up: pc $\010 addr $\010 ssw $\004\n", F32(2), F32(0x14), F16(0x0C));
 	return 0;
 }
 int acc_fault_c(u32 frame)
@@ -1909,8 +1908,7 @@ SMALL int mmu_enable(void)
 	pte_low = mmu_pte(0); *pte_low |= MM_WP;          /* page 0: write protected (vbr.c vbr_guard_low; low_free) */
 	pte_ak = mmu_pte(AK_PAGE);                       /* its own page table: cd32/akiko.c ak_on changes it alone */
 	*ak_hook[0] = (u32)ak_hook[2];                   /* a program of the start before may have used Akiko (mmu_on pushes the caches) */
-	puts_("[mmu] full tables: "); dec_(mt.next); puts_(" of "); dec_(mt.size); puts_(" bytes at $");
-	hex(MM_FULL_TAB, 8); puts_(" (physical $"); hex(mt.p, 8); puts_(")\n");
+	logf_("[mmu] full tables: \017 of \017 bytes at $\010 (physical $\010)\n", mt.next, mt.size, MM_FULL_TAB, mt.p);
 	for (i = 0; i < r->n; i++)
 		if (mmu_mapped[i] < r->x[i].len) {
 			puts_("[mmu] table room used up: RAM from $"); hex(r->x[i].log + mmu_mapped[i], 8); puts_(" on stays unmapped and unused\n");

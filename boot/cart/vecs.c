@@ -249,13 +249,13 @@ static __attribute__((noinline, optimize("Os"))) void putc_(char c)
 }
 __attribute__((noinline)) void puts_(const char *s) { while (*s) { if (*s == '\n') putc_('\r'); putc_(*s++); } }
 __attribute__((noinline)) void hex(u32 v, int n) { static const char h[] = "0123456789abcdef"; while (n--) putc_(h[(v >> (4 * n)) & 15]); }
-/* f, its characters 1-8 each replaced by the next argument in that many hexadecimal digits, 14 by one that is a text */
+/* f, its characters 1-8 each replaced by the next argument in that many hexadecimal digits, 14 by one that is a text, 15 by one in decimal */
 __attribute__((noinline, optimize("Os"))) void logf_(const char *f, ...)
 {
 	__builtin_va_list a;
 	char b[2] = { 0, 0 };
 	__builtin_va_start(a, f);
-	while ((b[0] = *f++)) if (b[0] <= 8) hex(__builtin_va_arg(a, u32), b[0]); else puts_(b[0] == 14 ? __builtin_va_arg(a, const char *) : b);
+	while ((b[0] = *f++)) if (b[0] <= 8) hex(__builtin_va_arg(a, u32), b[0]); else if (b[0] == 15) dec_(__builtin_va_arg(a, u32)); else puts_(b[0] == 14 ? __builtin_va_arg(a, const char *) : b);
 	__builtin_va_end(a);
 }
 #else
