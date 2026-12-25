@@ -22,6 +22,8 @@ discs.
   L:MacFileSystem.iso, and DEVS:DOSDrivers/CD0 (macscsi.device unit 7,
   Control = "LOWER", Activate = 1), mounted at every boot by the stock Startup-Sequence: ISO 9660 discs
   with Rock Ridge or Joliet names, HFS and HFS+ discs.
+- `--write-hfsplus`: also L:MacFileSystem.hfspluswrite, the back end that writes on HFS+ volumes ("Writing HFS+" below);
+  the extra HFSPlusWrite of install.md is the same file.
 - `--amicdrom`: CD0 and MAC0-MAC3 with AmiCDROM 1.15 (Aminet disk/cdrom; ISO 9660, Rock Ridge, HFS) as
   L:cdrom-handler instead, for comparison.
 - BlueSCSI v2: an image named "CD3 <name>.iso" (or .bin/.cue) on the SD card is a CD-ROM drive at ID 3;
@@ -122,7 +124,7 @@ the first Apple_HFS entry finds each volume; it takes writes inside that volume 
 mounts units 8..11 as MAC0:..MAC3: with the filesystem handler (Control = "HFSFIRST"); units without a
 volume stay empty. HFS volumes are read, and written when the mount entry has the WRITE option
 (`cdfs/install.py <hdf> --write`; the installer of the install CD sets it on the Workbench partitions that it installs together with
-a Mac volume, install.md "Installer"); HFS+ volumes are read. A drive with blocks larger than 512 bytes gets no Mac partition unit. HFS and HFS+ CD-ROMs mount on CD0:.
+a Mac volume, install.md "Installer"); HFS+ volumes are read, and written with the extra HFSPlusWrite ("Writing HFS+" below). A drive with blocks larger than 512 bytes gets no Mac partition unit. HFS and HFS+ CD-ROMs mount on CD0:.
 
 ## BlueSCSI shared folder
 
@@ -183,7 +185,7 @@ device with CMD_READ and TD_GETGEOMETRY: diskimage.device's ICD0:). It is built 
 | Volume | Code | Access |
 |---|---|---|
 | HFS | libhfs of hfsutils 3.2.6 (Robert Leslie), macfs/libhfs/, with the fixes below | read, write (option) |
-| HFS+, HFSX, HFS wrapper | the NetBSD HFS+ library (sys/fs/hfs/libhfs.c, Yevgeny Binder, Dieter Baron) as hfsfuse carries it, macfs/hfsplus/ | read |
+| HFS+, HFSX, HFS wrapper | the NetBSD HFS+ library (sys/fs/hfs/libhfs.c, Yevgeny Binder, Dieter Baron) as hfsfuse carries it, macfs/hfsplus/; writing: macfs/hfspw.c | read, write (extra) |
 | ISO 9660 | macfs/be_iso.c after FreeBSD stand/libsa/cd9660.c: Rock Ridge (NM with continuation areas, PX, TF, CL, RE, SL), the Amiga entry AS, Joliet | read |
 
 macfs/vfs.c is the volume layer over the three (volume search, AmigaDOS paths, known objects, metadata
@@ -215,7 +217,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 
   | Option | Effect |
   |---|---|
-  | WRITE | HFS volumes take writes (a write-protected medium stays read only) |
+  | WRITE | HFS volumes take writes (a write-protected medium stays read only); HFS+ volumes take them by the back end that is installed, with or without this option |
   | HFSFIRST | HFS and HFS+ are looked for before ISO 9660 (the Mac side of a hybrid disc) |
   | LOWER | plain ISO 9660 names without a lower-case letter are shown in lower case |
   | QUIET | a disk without a volume for the handler, or one that cannot be read, counts as no disk and gets no icon: for a drive that another filesystem has too (floppy.md "The Mac's floppy drive") |
@@ -232,7 +234,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   name become "_"; such an object is found by its shown name. Names on an HFS volume: up to 31 characters,
   every one with a Mac Roman code (else "invalid component name").
 - Mac attributes: the resource fork of a file "name" is the file "name.rsrc", not listed, found when no
-  object of that name exists; on a writable HFS volume it is written the same way, and deleting it empties
+  object of that name exists; on a writable HFS or HFS+ volume it is written the same way, and deleting it empties
   it. Type and creator are the comment "TTTT/CCCC" of a file without a comment of its own (none for
   "????/????"); a comment of that form set on a file (Filenote) sets type and creator, so Copy ... CLONE
   carries them between two such volumes. A resource fork is copied by its own name.
@@ -305,6 +307,30 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   After a cut `fsck_hfs -fy` can be needed twice: a folder on its way to another folder can end in lost+found, under
   its number, with all it holds. Two records of one file, which the check does not mend, can only come from a cut in the
   rename of a hard link, or of a file with extended attributes or more than eight extents in a fork; nothing is lost then either.
+- Writing HFS+: the back end L:MacFileSystem.hfspluswrite (80,532 bytes, 76,436 in memory) reads and writes; it comes with the
+  extra HFSPlusWrite (install.md "Extras") or `cdfs/install.py <hdf> --write-hfsplus`, and is used for every HFS+ and HFSX volume, in an
+  HFS wrapper too, from the next start on. For the user:
+
+  > Writing on HFS+ volumes is an extra, not chosen at the start. A volume with changes from AmigaOS is one that an older
+  > system has written: the Mac starts its journal anew. A backup of the volume belongs before the first use. A volume that
+  > was not unmounted cleanly, or whose journal still holds changes, is read only until Disk First Aid or Disk Utility has
+  > checked it. Without L:MacFileSystem.hfspluswrite HFS+ volumes are read only: deleting that file, and a restart, takes writing back.
+
+  - The file and L:MacFileSystem belong to one build. One of another build is not used (console line), and the volumes are
+    read only with L:MacFileSystem.hfsplus; installing MacDisks anew does not renew it, HFSPlusWrite is then chosen again.
+  - Written are files with their resource forks, type and creator, folders, names, dates, and the metadata files with
+    protection bits and comments, as on HFS. File data goes to the medium at once, the catalog and the counts within a second of a
+    write and at Flush, Inhibit and ShutDown, the header with the mark "cleanly unmounted" last (hfspw.c, comment at its head).
+  - A volume stays read only, with the console line "[fs] Not writable: <volume> (<reason>)", when it is locked, was not unmounted
+    cleanly, has an unknown version, has used up its file numbers, has a journal with pending changes, has a damaged header or
+    a second header that differs from the first, or has a catalog of an unknown format. Release builds have no console lines.
+  - A volume with an empty journal is written without the journal.
+  - Refused: deleting a hard link (delete protected), writing to a file compressed by the Mac file system (write
+    protected), files over 2 GB.
+  - Run in qemu (2026-12-25): the extra put on a system by InstallExtras, then `fstest STRESS MAC1:T 7 3000` on a bare HFS+ disk of 40 MB: 194
+    files, 30 folders and 6,023,521 bytes, as in fstool's round of the same seed on the host, with the same manifest; fsck_hfs -fn returns 0; after a
+    restart, and after another with the file deleted, TREE lists the same, the volume then read only. A disk not unmounted cleanly and one
+    with a journal that is not empty were read, refused CreateDir and were not changed by a byte.
 - libhfs fixes (found by the random operation test and macOS fsck_hfs): a record that became the first of
   a B*-tree while splitting the first node got its new node's index record in front of record 0 (keys out
   of order, the new node's records unreachable: btree.c insertx); freed nodes and the nodes of a grown tree
@@ -313,7 +339,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   rejects an extent that ends at the volume's last block (dfalib/SVerify2.c ChkExtRec, "Invalid extent
   entry"); a rename reserves its catalog node first and puts the old record back when the new one is not
   inserted.
-- Not covered: writing HFS+; files compressed by the Mac file system (decmpfs: an empty data fork); a
+- Not covered: files compressed by the Mac file system (decmpfs: an empty data fork); a
   journal with pending changes is not replayed (console line); ISO 9660 files of several extents (the
   first extent), High Sierra, UDF, sessions after the first; raw 2352-byte CD images.
 - Tests: macfs/host/fstool (`make macfs-host`: out/macfs/host-<arch>/fstool, one per host architecture) runs the volume layer and the back ends

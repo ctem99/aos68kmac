@@ -67,7 +67,7 @@ PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootm
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
-	$(SCAN) $(PARTS) $(O)/p96/Mac.card $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso
+	$(SCAN) $(PARTS) $(O)/p96/Mac.card $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.hfspluswrite $(O)/macfs/MacFileSystem.iso
 .PHONY: parts
 
 $(O):
@@ -443,7 +443,7 @@ release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
 	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
-	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.boot $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem $(O)/macfloppy/macfloppy.device $(O)/macfloppy/EjectFloppy) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
+	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.boot $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.hfspluswrite $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem $(O)/macfloppy/macfloppy.device $(O)/macfloppy/EjectFloppy) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 
 # networking over the Ethernet port and the BlueSCSI DaynaPORT (Wi-Fi): $(O)/net/macether.device, daynaport.device, dhcpc, httpget
@@ -813,12 +813,12 @@ $(O)/MacSerial: amiga/macserial.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/
 .PHONY: macserial
 
 # Filesystem handler for Mac and CD volumes (macfs/, README.md "Filesystem handler"): out/macfs/MacFileSystem with
-# its back ends MacFileSystem.hfsplus and MacFileSystem.iso;
+# its back ends MacFileSystem.hfsplus, MacFileSystem.hfspluswrite (an extra) and MacFileSystem.iso;
 # install: python3 -I cdfs/install.py <hdf>. bench/fstest: its test program (random operations, tree
 # checksums, read timing through dos.library); "make -C macfs host": the host test tool out/macfs/host-<arch>/fstool
 macfs: out/fstest
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
-	$(SCAN) $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso
+	$(SCAN) $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.hfspluswrite $(O)/macfs/MacFileSystem.iso
 out/fstest: CF = -fno-auto-inc-dec -fomit-frame-pointer
 out/fstest: bench/fstest.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/fstest.cmd | out
 	$(CCMD) $(DEP) -c bench/fstest.c -o out/fstest.o
