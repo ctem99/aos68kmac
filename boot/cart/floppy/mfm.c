@@ -60,14 +60,15 @@ void mfm_unformatted(u16 *out, int track)
 	for (i = 0; i < FD_TRACK_WORDS; i++) out[i] = 0xAAAA;
 }
 
-int mfm_find_sync(const u16 *mfm, u32 pos, u16 sync)
+u32 mfm_find_sync(const u16 *mfm, u32 pos, u32 n, u16 sync)
 {
-	u32 n;
-	for (n = 0; n < FD_TRACK_WORDS; n++) {
-		u32 i = (pos + n) % FD_TRACK_WORDS;
-		if (mfm[i] == sync) return (int)((i + 1) % FD_TRACK_WORDS);
+	const u16 *p = mfm + pos;
+	u32 k;
+	for (k = 1; k <= n; k++) {
+		if (*p++ == sync) return k;
+		if (p == mfm + FD_TRACK_WORDS) p = mfm;
 	}
-	return -1;
+	return 0;
 }
 
 static const u16 *dm;
