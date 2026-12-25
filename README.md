@@ -130,13 +130,13 @@ Documents: boot/docs/devices.md, boot/docs/drives.md, boot/docs/cd-hfs.md, boot/
 | BlueSCSI shared folder | volume `shared:`; files read and written, not deleted or renamed |
 | Disk images under AmigaOS | diskimage.device: ADF, HDF and ISO files |
 
-DF0: to DF3: are disk images of 880 KB in RAM, served by trackdisk.device and by the emulated floppy controller. A changed image is
+DF0: to DF3: are disk images in RAM, served by trackdisk.device and by the emulated floppy controller. A changed image is
 written back to its file.
 
 | Image | Extent |
 |---|---|
 | ADF, 901,120 bytes | read and written |
-| extended ADF (`UAE-1ADF`), tracks of any format and length | pending |
+| extended ADF (`UAE-1ADF`), tracks of any format and length | read and written |
 
 The Mac's built-in floppy drive, with the extra Mac Floppy Drive (SWIM2 controller):
 

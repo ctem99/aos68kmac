@@ -1,5 +1,5 @@
 /* The chips' module (docs/cartridge.md "The chips' module"): parts of the emulation of the custom chips for which the
- * cartridge has no room and which no trap or tick needs. A module of the boot disk (cart/bootmenu/bm_calls.h BMOD_CHIPS),
+ * cartridge has no room and which no trap or tick needs but for what only the module can do. A module of the boot disk (cart/bootmenu/bm_calls.h BMOD_CHIPS),
  * loaded into fast RAM at every cold start and kept (bm_stub.c dv_stub_init). The cartridge calls it through struct
  * ch_ops; what it takes from the cartridge comes through struct ch_cart (chips.h) and the call table, under the
  * cartridge's names (the defines below). Without it, a boot disk that has none or a machine without fast RAM, the
