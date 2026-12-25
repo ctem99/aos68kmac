@@ -613,6 +613,9 @@ static int take(void)
 	return k;
 }
 
+/* Drawer <path> <file>: the drawer, made only when <file> is not on the system */
+static int drawer(void) { return info(join(p1, root, field[2])) ? 0 : drawers(field[1], 1); }
+
 /* the version of a library's or class's file: its RomTag (exec/resident.h: RTC_MATCHWORD, rt_Version +11, rt_Type +12,
  * NT_LIBRARY); 0: none */
 static u32 version_of(const u8 *b, u32 n)
@@ -908,7 +911,7 @@ static u32 keys_of(char *to, char **l)
 
 static const struct { const char *word; int fields; int (*fn)(void); } action[] = {
 	{ "Take", 4, take }, { "Version", 4, version }, { "Line", 2, user_line }, { "Block", 3, user_block },
-	{ "EnvLine", 2, env_line }, { "WHDLoad", 2, whdload },
+	{ "EnvLine", 2, env_line }, { "WHDLoad", 2, whdload }, { "Drawer", 3, drawer },
 };
 static const char *const says[] = { "Title", "Text", "Mark", "Needs", "Size", "Unless", "Group", "Level", "Beside", "Files" };
 

@@ -80,7 +80,7 @@ def additions(images, p96=None, archives=None, kicks=(), build=BUILD, amiga=AMIG
         for r in rows:
             why, kbs, lacking = None, [], {}
             if r.key == 'Graphics' and not p96: why = 'Not given: Picasso96 2.0'
-            elif hidden and r.key in ('AmiTCP', 'MIDI', 'DiskImages', 'DiskImageGui'): why = hidden[0]
+            elif hidden and r.key in ('AmiTCP', 'MIDI', 'DiskImages', 'DiskImageGui', 'Kermit', 'AHI'): why = hidden[0]
             for i, v in zip(images, vols) if not why else ():
                 try: kbs.append(r.kb(volumes.Backed(v, spare)))
                 except amivol.VolError as e: lacking[i.path] = str(e)

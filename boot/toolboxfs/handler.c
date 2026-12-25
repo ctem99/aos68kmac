@@ -385,7 +385,8 @@ static s32 exall(struct tlock *l, u8 *buf, u32 size, s32 type, struct ExAllContr
 		if (type >= ED_TYPE) ed->ed_Type = e->isdir ? ST_USERDIR : ST_FILE;
 		if (type >= ED_SIZE) ed->ed_Size = e->size;
 		if (type >= ED_COMMENT) ed->ed_Comment = s + nl;
-		if (eac->eac_MatchFunc && !hook_call(eac->eac_MatchFunc, ed, &type)) continue;
+		/* the entry in a1, the type's address in a2 (dos.library ExAll autodoc) */
+		if (eac->eac_MatchFunc && !hook_call(eac->eac_MatchFunc, &type, ed)) continue;
 		if (last) last->ed_Next = ed;
 		last = ed;
 		eac->eac_Entries++;
