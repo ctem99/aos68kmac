@@ -295,7 +295,7 @@ datagram without `ASLK` not taken.
 
 cart/devices/serial.c is serial.device. It receives through the SCC interrupt (Mac level 4): the FIFOs
 are drained at once, and by every VIA tick as a fallback. The renderer draws at IPL 3, so that the
-interrupt gets through, and a long blit drains the FIFOs every 32 lines. Units: "Other serial uses". The
+interrupt gets through, and a long blit drains the FIFOs every 32 lines at least. Units: "Other serial uses". The
 serial configuration word HWINFO[48] (bootcfg.h; the settings block's [9]): "MIDI and the serial ports".
 Test: `make sertest`
 builds out/sertest, which is to be copied to the Workbench disk and started; the host then runs

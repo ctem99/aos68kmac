@@ -737,9 +737,8 @@ void blit_co(void) { blit_go(CR(0x040), CR(0x042), blt.hw); blt.on = 4; }      /
 static __attribute__((noinline, optimize("Os"))) void blit_fin(void)
 {
 	struct blt *b = BLT;
-	u32 n = b->n;
 	blits_c++;
-	b->irq = clk_now() + (n < 39 ? n : 39);
+	b->irq = clk_now() + (b->n < 39 ? b->n : 39);
 	if ((s32)(b->irq - b->end) < 0) b->irq = b->end;
 	b->on = 1;
 	if (intena & 0x0040) ev_blit();
@@ -758,11 +757,10 @@ __attribute__((noinline, optimize("Os"))) void blit_park(void)
 {
 	static u8 next;
 	struct park *p;
-	u32 frame = blt.fr, i = next, k;
-	for (k = PARK_N; k && park[i].pc; k--) i = (i + 1) % PARK_N;
-	next = (u8)((i + 1) % PARK_N); p = park + i;
+	u32 frame = blt.fr, i, k = PARK_N;
+	do { i = next; next = (i + 1) % PARK_N; p = park + i; } while (p->pc && --k);
 	p->pc = F32(2); F32(2) = (u32)(blt_al + i);
-	k = F16(6) >> 12;                              /* format 0 (Line-A), 2 (trace) or 7 (access fault) */
+	k = *(volatile u8 *)(frame + 6) >> 4;          /* format 0 (Line-A), 2 (trace) or 7 (access fault) */
 	p->fr = frame + (k == 7 ? 52 : 2 * k);
 }
 /* cart.S aline_hook: slot n's Line-A word */
@@ -788,13 +786,14 @@ COLD void blit_all(void)
 static __attribute__((noinline, optimize("Os"))) int blit_long(u32 con0, u32 con1, u32 hw)
 {
 	struct blt *b = BLT;
-	u32 frame = b->fr;
+	u32 frame = b->fr, w = 2 * (u16)hw;
 	int i, h = (int)(hw >> 16);
-	if ((h <= 32 && h * (int)(u16)hw <= 2048) || con1 & 1 || b->ipl > 5 || (F16(6) >> 12 == 7 && F16(0x0C) & 0xF000)) return 0;
+	if ((h <= 32 && h * (int)w <= 4096) || con1 & 1 || b->ipl > 5) return 0;
+	if (*(volatile u8 *)(frame + 6) >> 4 == 7 && *(volatile u8 *)(frame + 0x0C) & 0xF0) return 0;
 	b->on = 3;
 	co_new();                                      /* to the first gap: the registers' values are taken, the pointers go to the end */
 	if (con1 & 2) h = -h;
-	for (i = 0; i < 4; i++) if (con0 & (0x800 >> i)) CRL(bl_ptr[i]) += (u32)(h * (2 * (int)(u16)hw + (s16)CR(bl_mod[i])));
+	for (i = 0, con0 <<= 20; i < 4; i++, con0 <<= 1) if ((s32)con0 < 0) CRL(bl_ptr[i]) += (u32)(h * ((int)w + (s16)CR(bl_mod[i])));
 	b->go = 1; irq_new = -1;                       /* to blit_gaps at the trap's end */
 	return 1;
 }

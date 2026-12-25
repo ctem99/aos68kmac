@@ -740,10 +740,23 @@ table", at address 0 as on a 68000.
   A handler, or another task, that writes BLTSIZE or reads DMACONR has the rows left moved first (blit_rest), and BBUSY falls at the
   blit's end, as on the chip; reads of INTREQR past that end move some at a time. A handler that never comes back (it leaves
   by another stack) leaves the rows to the ticks from the blit's end on (blit_tick), or to the next one who comes to the blitter.
-  Measured (qemu -icount, a throwaway program), a blit of 1,024 x 64 words from A, B, C to D, with a program's timer interrupt of 1 ms:
-  @@FIG@@
+  Measured (qemu -icount, a throwaway program), blits of 1,024 x 64 words before and now: a program's interrupts from a CIA-B timer of 1 ms that came
+  in the write, the regular ticks lost in it, and the write's time without that timer:
+
+  | Blit | Handlers | Ticks lost | Write, ms |
+  |---|---|---|---|
+  | D | 1, 4 | 11, 0 | 3.3, 3.7 |
+  | A to D | 1, 5 | 15, 1 | 4.2, 4.6 |
+  | A, B and C to D, in longs | 2, 49 | 126, 1 | 33.5, 37.2 |
+  | A and B to D, general loop | 2, 111 | 282, 31 | 74.1, 83.0 |
+
+  The longest time from one of these handlers to the next was 1.0 to 1.6 ms, 1.8 to 2.3 in an area fill. The write takes 11 to 14 % longer because the
+  ticks that were lost are served in it (24 us each), and longer by the handlers' own time: with them the third blit takes 49 ms, on the chip
+  74 (4 colour clocks a word), the fourth 113 for 55. HWProbe SPEED "Blitter cookie-cut, A, B and C to D" 501 -> 570 ns per word, "Blitter copy, A to D"
+  80 -> 87, D only 60 -> 61; a blit that is not long costs 0.6 to 2.5 us more.
   Not as on the chip: no gap in a line (2.4 ms at most), in a blit the copper starts, in one written at IPL 6 or 7 or by an instruction
   whose access fault has more to complete than the write, nor within a row (64 words of the general loop take 283 us);
+  the program's instructions behind the write have not run when these handlers come;
   a handler that reads the PC in its frame finds the cartridge's there.
 - The CIAs' ICR shows every flag, bit 7 and the interrupt line only one the mask enables (vecs.c icr_out): XTreme Racing
   ends its music by taking timer A out of CIA-B's mask while the timer runs on. Test traps.
@@ -1167,7 +1180,7 @@ The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACK and ISTACKM) is chec
   second moved the speed set's Paula mixer value by 9 %). In qemu: 1628 bytes after traps and wb_bench, 1688 after
   serial, a tenth of the stack.
 - The 2,048 bytes above the canary are the stack of a long blit's rows (cart.S CO_STACK; "The rows of a long blit" above), 516 of them
-  in the blits measured. The handlers have the rest: 2,056 bytes at the deepest with blits, ticks and a program's handlers together.
+  in the blits measured. The handlers have the rest: 2,076 bytes at the deepest with blits, ticks and a program's handlers together.
 - ISTACKM slots (development builds): each handler that keeps the interrupted sp in a long of its own (l6_sp,
   acc_sp, trace_sp, scc_sp, al_sp) sets a bit from before it saves sp there to after it pushed it onto istack; an entry
   that finds the bit set counts in cart.S ist_reent (D_ISTACKM_REENT), and the 1 s check logs "[istack] ISTACKM
