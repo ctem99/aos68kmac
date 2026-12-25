@@ -26,7 +26,7 @@
  *   Then the CPU share the renderer takes with the screen changed each frame, with Display Updates every frame and
  *   every second frame (rnd_share).
  *   Also on the lores screen: an unchanged and a full frame with both caches off (exec CacheControl), the cost a
- *   program that turns them off has (WHDLoad with NoMMU and a noncachable region); and the M-bit scan of
+ *   program that turns them off has (WHDLoad told to leave the MMU alone); and the M-bit scan of
  *   its five planes (the extension's collector, diag.h D_FN_MOD_PAGES, cart/chip.c chip_mod_pages),
  *   the scan the renderer makes each frame: with no page written since the last scan, and with one long
  *   written into each page before it (every page found, its M cleared, the pages flushed).
@@ -54,8 +54,9 @@
  *   blit_copy): a 32 x 256 word blit against a 32 x 1 one, A to D copy, A, B, C to D cookie-cut and a D-only fill
  *   (D = BLTADAT, A, B and C off: cart/chip.c fill_plan).
  * - CPU: at IPL 7 in supervisor mode, loops of 1000 (CPUSHA: 200, the 4 KB write: 32) against the same loop without
- *   the operation: an A-line exception with RTE through a private vector table (the handler steps the PC; the
- *   bare cost of a dispatcher as the Line-A sites have), PFLUSHA and PFLUSH (An) (DFC 5) each followed by a read of
+ *   the operation: an A-line exception with RTE through a vector table of the program's own (the handler steps the
+ *   PC; the extension takes the MOVEC to VBR over, so this is the way through its dispatcher, cart/cart.S .Lal_pass,
+ *   to a program's handler; without the extension the bare exception), PFLUSHA and PFLUSH (An) (DFC 5) each followed by a read of
  *   the flushed page (its table walk), CPUSHA BC with clean caches and after 4 KB written (copyback lines pushed),
  *   a VIA1 register read (IER) and write (DDRA, its own value). M68040 UM: PFLUSH, CPUSH in section 9 and 7.
  * Parts by name (TICK WRITES RENDER MACCARD SCSI PAULA WORKBENCH VBR0 FORMS BLITTER CPU MACMODE); none named: all, in the order

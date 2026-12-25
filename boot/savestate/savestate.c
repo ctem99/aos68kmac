@@ -7,13 +7,13 @@
  * rec_end, rec_task_end), before WHDLoad's Preload takes the largest free block left as its write cache (WHDLoad 20.1
  * Docs/History.txt 273-279: "WHDLoad will then allocate the largest free memory block remaining"; in qemu with 64 MB,
  * Turrican 2 with PRELOAD: 49,152 bytes free of 51 MB in the region above 16 MB at the takeover).
- * At the takeover (vbr.c virt_on: WHDLoad's MOVEC to VBR with 0, or the tick that finds it) the memory exec had
+ * At the takeover (vbr.c virt_on: WHDLoad's MOVEC to VBR, or the tick that finds its vectors) the memory exec had
  * allocated goes into a baseline (its list then, its copy at the first tick in the program: sv_first): every page of exec's memory regions (ExecBase MemList) that no free chunk covers
  * whole, chip RAM from address 0 (the vectors and the system's area below the chip region's mh_Lower), less the pages
  * of the cartridge's own exec memory (own_add: the renderer's tables, the M-bit collector, the kept memory). A page
  * of zeros is a bit (WHDLoad's write cache is such pages until it caches a file), any other is copied. Free memory
  * is not kept: under WHDLoad the installed program runs in the memory WHDLoad allocated for it, and DOS and SCSI are
- * idle while it runs. The rest of the kept memory is the RAM slot. The return (VBR set back from 0: vbr.c vbr_movec)
+ * idle while it runs. The rest of the kept memory is the RAM slot. The return (VBR set back: vbr.c vbr_movec)
  * ends both, but a state saved in the first takeover of a WHDLoad run outlives that run (sv_kept): WHDLoad's end frees
  * the kept memory around the slot only, the next start of WHDLoad takes the same addresses again (AllocAbs), so that the
  * program's memory lies where it did, and at that run's first takeover the slot is there to load when WHDLoad and the
@@ -304,7 +304,7 @@ static void sv_end_(void)
 	sb = 0; ss = 0;
 	sav_req = 0; sv_e = 0;
 }
-/* vbr.c vbr_movec: the return (VBR set back from 0) */
+/* vbr.c vbr_movec: the return (VBR set back) */
 static void sv_end(void) { if (sb) sv_end_(); }
 /* a page into d, 1 when it is not all zero (d then holds it) */
 static int sv_page(u32 d, u32 s)
@@ -316,12 +316,12 @@ static int sv_page(u32 d, u32 s)
 /* Where WHDLoad and the Slave lie: the pages the program writes and its registers hold addresses in them, and both move
  * within the same pages when a few bytes more or less are allocated before WHDLoad starts. The first part of the key,
  * looked for in the memory exec had allocated (r[nr]).
- * WHDLoad: its MOVEC to VBR as vbr.c vbr_whd_patch left it (control register $FFF), the nearest one at or below a, an
- * address in the code that set VBR 0; when there is none (a tick found VBR 0 in other code), below WHDLoad's handler of
- * vector 4, as vbr_whd_enter does. The nearest: free memory around it can hold the patched code of runs before.
+ * WHDLoad: its MOVEC to VBR as vbr.c vbr_search left it (control register $FFF), the nearest one at or below a, an
+ * address in the code that set VBR; when there is none (a tick found the takeover in other code), below WHDLoad's handler of
+ * vector 4 in its table. The nearest: free memory around it can hold the patched code of runs before.
  * The Slave: the first pointer behind that MOVEC to a header, in WHDLoad's data ("WHDLOADS" at 4, ws_ExpMem, the memory
  * WHDLoad allocated for it, at $20: WHDLoad 20.1 Docs/autodoc.txt "Slave structure"). */
-#define SV_NEAR 0x18000u                /* bytes, as far as vbr_whd_patch looks */
+#define SV_NEAR 0x18000u                /* bytes, as far as vbr_search looks */
 static u32 sv_whd[2];                   /* the MOVEC, the header; 0: not found */
 static const struct sv_run *sv_in(const struct sv_run *r, u32 nr, u32 a, u32 n)   /* the run that holds [a, a + n) */
 {
@@ -332,7 +332,7 @@ static u32 sv_place(const struct sv_run *r, u32 nr, u32 a)
 {
 	const struct sv_run *q = 0;
 	u32 top = 0, p = 0, e, v, i;
-	for (i = 0; i < 2 && !p; i++, a = L32(0x10))
+	for (i = 0; i < 2 && !p; i++, a = L32((u32)*bmc->vbr_amiga + 0x10))
 		if ((q = sv_in(r, nr, a &= ~1u, 4)))
 			for (e = a - q->lo < SV_NEAR ? q->lo : a - SV_NEAR; a >= e && a; a -= 2)
 				if (L16(a) == 0x4E7B && (L16(a + 2) & 0xFFF) == 0xFFF) { p = a; break; }
@@ -349,7 +349,7 @@ static u32 sv_place(const struct sv_run *r, u32 nr, u32 a)
 	}
 	return p * 16777619u;
 }
-/* vbr.c virt_on: the takeover; anchor: an address in the code that set VBR 0 */
+/* vbr.c virt_on: the takeover; anchor: an address in the code that set VBR */
 static void sv_start(u32 anchor)
 {
 	u32 cs = chip_mask + 2, xl, xh, nr, np, mb, b, e, ms, i, key;
@@ -523,7 +523,7 @@ static void sv_save(u32 *r)
 	__asm__ volatile("movec %%msp, %0" : "=d"(c[20]));
 	c[15] = sr & 0x2000 ? c[19] : c[18];
 	c[16] = sr << 16 | *(volatile u16 *)(sp + 6); c[17] = L32(sp + 2);
-	c[21] = 0;                                       /* VBR as the program sees it (vbr.c: virtual 0) */
+	c[21] = (u32)*bmc->vbr_amiga;                    /* VBR as the program sees it (vbr.c) */
 	__asm__ volatile("movec %%cacr, %0" : "=d"(c[22]));
 	__asm__ volatile("movec %%sfc, %0" : "=d"(c[23]));
 	__asm__ volatile("movec %%dfc, %0" : "=d"(c[24]));

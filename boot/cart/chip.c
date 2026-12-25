@@ -869,16 +869,15 @@ static void cia_wrote(int b, u32 a, u32 n)
 }
 static int cia_page(u32 a) { a &= 0xFFFFF000; return a == 0x00BFE000 ? 1 : a == 0x00BFD000 ? 2 : 0; }
 static int vbr_page(u32 a) { return pte_vbr && (a & 0xFFFFF000) == (u32)vbr_tab; }
-/* page 0 (vector table at address 0): write protected, guarded slots kept (vbr.c vbr_guard_low).
- * With VBR not 0 page 0 is a program's own memory, as on an Amiga: its vectors, often its supervisor stack (Laser Squad:
- * SP $690; boot blocks: $400), where an exception frame that faults while it is stacked halts the CPU (UM 7.6.3). So its
- * first write there, a vector's too, leaves the page writable (low_free) until a program runs on the real VBR 0
- * (custom_rmode) or the next program starts (low_shut); the ROM's own writes below $400 (exec clears $0 at boot) do not.
- * WHDLoad swaps the vectors after it has set VBR 0. The return from the virtual VBR 0 (low_open) protects the page again
- * at the next tick, when the system's page 0 is back (low_back): the next takeover is seen by its writes there, and a
- * tick on an open page 0 went to that program's handler at $78. */
-static int low_free;
-static u8 low_back;
+/* page 0 (vector table at address 0): write protected, guarded slots kept (vbr.c vbr_guard_low), until a program's first
+ * write there, a vector's too, which has the program's code searched (vbr.c vbr_search). From then on page 0 is the program's
+ * own memory, as on an Amiga (low_free): its vectors, often its supervisor stack (Laser Squad: SP $690; boot blocks: $400),
+ * where an exception frame that faults while it is stacked halts the CPU (UM 7.6.3). Code that loads SP with an address in
+ * page 0 has it open before that (vbr_search), and so has a takeover (vbr.c virt_on). It is protected again when the next
+ * program starts (vbr.c low_start), and at the first tick after a takeover, when the system's page 0 is back (low_back).
+ * The ROM's own writes below $400 (exec clears $0 at boot) leave it protected. */
+static u8 low_free;
+u8 low_back;                         /* write protected again at the next tick (vbr.c virt_off) */
 static volatile u32 *pte_low;
 static int low_page(u32 a) { return pte_low && a < 0x1000; }
 /* a page below 16 MB with nothing behind it (on the zero page) */
@@ -904,10 +903,9 @@ u32 voidfaults_c;
 #define PTE_CUS_WP  (cells_phys | MM_WP | MM_WT)  /* resident (PDT 01), write protected, write-through */
 #define PTE_CUS_RW  (cells_phys | MM_WT)
 #define PTE_CUS_INV MM_NEVER                      /* PDT 00, a page nothing maps (memmap.h MM_NEVER: erratum 12) */
-int rmode;                          /* a program runs on VBR 0 (custom_rmode); vbr.c low_start */
 static int rd_tr, cus_tr;
 static u8 bz_tr;                    /* tracing a read before which BLIT's interrupt was due (blit_rd) */
-static int low_tr;                  /* tracing a write to page 0 */
+static u8 low_tr;                   /* tracing a write to page 0 */
 u16 trace_ipl;
 int tracing;
 /* The CIA pages are invalid too, for every program: a read counts the timers and TODs up to now (HRM appendix F: a read of a
@@ -959,30 +957,23 @@ static inline __attribute__((always_inline)) void pte_put(volatile u32 *d, u32 v
 }
 /* CIA page b (0 CIA-A) invalid again, after the one instruction it was let through for */
 static void cia_restore(int b) { pte_put(b ? pte_ciab : pte_ciaa, MM_NEVER, b ? 0x00BFD000 : 0x00BFE000); }
-/* on = 1: a program runs on VBR 0; called by the tick and after writes into page 0 (supervisor): page 0 protected then */
-__attribute__((noinline, optimize("Os"))) void custom_rmode(int on)
+/* page 0 write protected again, the cartridge's handlers in the guarded cells (supervisor) */
+COLD void low_close(void)
 {
-	if ((on == rmode && !low_back) || !pte_custom) return;
-	if ((on ? !vbr_virt0 : low_back) && low_free && pte_low && !low_tr) {
-		vbr_low_enter(0);                             /* the cartridge's handlers into the guarded cells */
-		low_free = 0;
-		pte_put(pte_low, *pte_low | 4u, 0);
-	}
-	low_back = (u8)(!on && rmode && low_free);
-	rmode = on;
+	if (low_tr) return;
+	low_back = 0;
+	if (!low_free) return;
+	low_free = 0;
+	vbr_low_enter();
+	pte_put(pte_low, *pte_low | 4u, 0);
 }
-/* page 0 writable: the vector table of a program on the virtual VBR 0 (vbr.c vbr_movec), which the
- * CPU does not use */
+/* page 0 writable: the program's memory */
 void low_open(void)
 {
 	if (!pte_low) return;
 	low_free = 1;
 	pte_put(pte_low, *pte_low & ~4u, 0);
 }
-/* page 0 write protected again at a program's start (vbr.c low_start; user mode), unless the supervisor stack is in it */
-static u32 low_shut_(u32 x) { if ((u32)&x >= 0x1000) { low_back = 1; custom_rmode(0); } return x; }
-u32 super_fn(u32 (*fn)(u32), u32 arg);           /* cart.S: fn(arg) in supervisor mode */
-COLD void low_shut(void) { if (low_free) (void)super_fn(low_shut_, 0); }
 /* bytes [a, a + n) of vbr_tab written (in the cells now, through the alias): each long touched goes
  * to the Amiga table (vbr.c vbr_wrote), here slot s, which held o and gets it back. [lo, hi): the words of the table that
  * the access wrote for certain. A slot among them that still holds o had its own value written: a program puts back what
@@ -1013,11 +1004,11 @@ static void do_wb1(u32 a, u32 d, u32 size, int slot1, int custom_only, int skip_
 	if (low_page(a) && !low_free) {
 		u32 al = 0x00DFA000 + a;
 		if (skip_custom) return;
-		(void)vbr_low_fix(0);
+		vbr_low_fix(0);
 		if (size == 0) *(volatile u32 *)al = d;
 		else if (size == 2) *(volatile u16 *)al = (u16)d;
 		else *(volatile u8 *)al = (u8)d;
-		custom_rmode(vbr_low_fix(1));
+		vbr_low_fix(1);
 		return;
 	}
 	if (vbr_page(a)) {
@@ -1282,27 +1273,23 @@ static __attribute__((noinline)) void movem_range(const u16 *pc)
 /* a write fault in page 0; apart from acc_take, whose registers every trapped read and write shares */
 static __attribute__((noinline)) int low_fault(u32 frame)
 {
-	u32 fa = F32(0x14), i;
 	u16 ssw = F16(0x0C);
 	/* a write into page 0: completed write-backs (real 68040, do_wb), or the instruction let
 	 * through once, traced (qemu, MOVEM); vbr_low_fix keeps the guarded slots */
 	lowfaults_c++;
-	__asm__ volatile("movec %%vbr, %0" : "=d"(i));
-	if (i && !rmode && !(ssw & 0x0800) && ((fa & 0xFFF) >= 0x400 || vecs_prog_ram(F32(2)))) {
+	if (!(ssw & 0x0800) && ((F32(0x14) & 0xFFF) >= 0x400 || vecs_prog_ram(F32(2)))) {
 		/* a program's first write: the page is its memory from here on (low_free), the write done */
 		low_open();
-		puts_("[vecs] page 0 written by a program: writable until VBR 0\n");
-		/* its MOVEC to VBR near this code are rerouted now (vbr.c), so a VBR 0 is virtual from the start */
-		if (vbr_whd_patch(F32(2))) puts_("[vecs] MOVEC to/from VBR rerouted near the page-0 writer\n");
+		puts_("[vecs] page 0 written by a program: its own memory now\n");
+		(void)vbr_search(F32(2));                     /* its MOVEC near this code rerouted (vbr.c) */
 		if (!(ssw & 0x1000)) complete_wbs(frame, 0);
 		return 1;
 	}
 	if (wbs_done(frame, ssw)) return 1;
-	/* the instruction writes page 0 itself: on VBR 0 a guarded cell (the trace vector among
-	 * them) may hold the program's value until trace_c, so the one instruction runs on vbr_tab */
-	(void)vbr_low_fix(0);
-	low_tr = i == 0 ? 2 : 1;
-	if (i == 0) __asm__ volatile("movec %0, %%vbr" :: "d"((u32)vbr_tab));
+	/* the instruction writes page 0 itself: a guarded cell (the trace vector among them) may hold the program's value
+	 * until trace_c */
+	vbr_low_fix(0);
+	low_tr = 1;
 	pte_put(pte_low, *pte_low & ~4u, 0);
 	trace_one(frame);
 	return 1;
@@ -1568,11 +1555,8 @@ int trace_c(u32 frame)
 	 * on VBR 0 and a write into page 0 or a CIA page) */
 	if (low_tr) {
 		pte_put(pte_low, *pte_low | 4u, 0);
-		if (low_tr == 2) __asm__ volatile("movec %0, %%vbr" :: "d"(0));
-		i = low_tr;
 		low_tr = 0;
-		custom_rmode(vbr_low_fix(1));
-		if (i == 2) (void)vbr_whd_enter(F32(2));    /* VBR 0 set by the code here: virtual from now on (vbr.c) */
+		vbr_low_fix(1);
 	}
 	if (vbr_tr) {
 		vbr_tr = 0;
@@ -1698,6 +1682,35 @@ static u32 mmu_user_tables(void)
 
 /* page descriptor slot of logical a in the full tables (tables taken as needed); 0: no room */
 static volatile u32 *mmu_pte(u32 a) { return mm_slot(&mt, a, 1); }
+
+/* A program that has the machine and translates with tables of its own (mmu_v: TC with E set, the root in URP) runs on the
+ * cartridge's, but a page of chip RAM that its tables make noncachable is so here too: it may write code there and run it with
+ * the caches on and push nothing, as WHDLoad's programs do in their BaseMem (its docs, cache.html: "marked as NonCachable and
+ * the Data and Instruction Cache are enabled in the CACR"). At its end the setting's mode comes back. A change of the program's
+ * tables while it runs is seen by the tick in its descriptor of page $1000 (cm_d, cm_v). The caches are pushed behind the change:
+ * until then an access to such a page pushes the line it hits (UM 4.3.2). Tables: UM 3.2.2, 3.2.3; P (4 or 8 KB) 3.1.3 */
+volatile u32 *cm_d;
+u32 cm_v;
+static COLD u32 prog_l(u32 a) { return vecs_prog_ram(a) ? *(volatile u32 *)a : 0; }
+COLD void mmu_modes(void)
+{
+	u32 a, d, q, on = vbr_virt0 && mmu_v[3] & 0x8000 && mmu_v[12] != mmu_v[1], p = mmu_v[3] >> 14 & 1, ram = cache_mode == 0 || cache_mode == 3 ? MM_CB : MM_WT;
+	if (!cm_d && !on) return;
+	cm_d = 0;
+	for (a = 0; a < MREC->chip; a += 0x1000) {
+		volatile u32 *s = mmu_pte(a);
+		d = on ? prog_l(mmu_v[12] & ~0x1FFu) : 0;
+		if (d & 2) d = prog_l((d & ~0x1FFu) + (a >> 18) * 4);
+		if (d & 2) {
+			q = (d & ~(0xFFu >> p)) + (a >> (12 + p) & (63 >> p)) * 4;
+			d = prog_l(q);
+			if (a == 0x1000) { cm_d = (volatile u32 *)q; cm_v = d; }
+		} else d = 0;
+		d = (*s ^ ((d & 0x41) == 0x41 ? 0x60 : ram)) & 0x60;
+		__asm__ volatile("eor.l %1, %0" : "+m"(*s) : "d"(d));       /* one instruction: the tick clears M bits */
+	}
+	__asm__ volatile("nop\n\tpflusha\n\tcpusha %%bc\n\tnop" ::: "memory");
+}
 
 /* M bit self-check: the 68040 sets M (bit 4) in a page descriptor at the first
  * write through the page (M68040 UM 3.2.2.3), also when the page's ATC entry was made by a read before it (UM 3.3). qemu 11.1.2

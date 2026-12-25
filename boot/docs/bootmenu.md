@@ -438,9 +438,8 @@ machine over (below).
   task is removed (RemTask). The console names each (`[vecs] program record Zool2 (ENV:Records line 3): 2 settings at
   the command's start`, `... at the task's start`, `[vecs] program record: a program ended, 0 with records
   running`). Cost without ENV:Records: one test of the D_RECORDS cell per AddTask and RunCommand.
-- Applied at the takeover (cart/vbr.c rec_take): when a program starts running on VBR 0, the virtual VBR 0 of WHDLoad
-  (its MOVEC to VBR rerouted, cartridge.md "VBR 0 under WHDLoad") or the real one (a program's own MOVEC of 0 to VBR,
-  found by the next VIA1 tick), the extension finds the program's key and looks it up in the table, without regard to
+- Applied at the takeover (cart/vbr.c rec_take): when a program takes the Amiga's interrupts with vectors of its own, in page 0 or in a table it
+  moved VBR to (cartridge.md "Vector table and interrupts of programs"), the extension finds the program's key and looks it up in the table, without regard to
   case: for WHDLoad the Slave's file name, from its command line when started from a Shell (dos pr_Arguments: the
   value of SLAVE=, else the first argument ending in ".slave", else the first argument) and from the copy WHDLoad
   keeps of it in its resident part when started from Workbench (the icon's Slave tooltype; vbr.c whd_kept names the
@@ -448,14 +447,12 @@ machine over (below).
   task name. A path before the name (`Games/Zool2.Slave`, `Work:C/Game`) is not part of the key. Each setting of the
   record, the Chip Set and Agnus included, is written into its cell (Chip Set through chip.c chip_select, with DENISEID,
   Lisa's BPLCON3/BPLCON4 and the 8-bit CLUT following: vecs.c chip_live; Agnus through vecs.c agnus_live, with the
-  clocks, VPOSR's id and on ECS and AGA BEAMCON0's PAL bit following, BEAMCON0 back at the return), the cell's value kept; when VBR goes back from 0
-  (WHDLoad's MOVEC of the system's table, the tick finding VBR moved) the kept values come back, the last first: for a
+  clocks, VPOSR's id and on ECS and AGA BEAMCON0's PAL bit following, BEAMCON0 back at the return), the cell's value kept; when VBR goes back
+  (WHDLoad's MOVEC of the system's table) or the next command starts, the kept values come back, the last first: for a
   program started under the OS with a record, its start's values, which go when it ends. A ColdReboot during the
   takeover starts with the boot's values, as every start builds the cells anew (vecs.c cart_state, boot settings).
   The extension's console names both (`[vecs] program record Zool2.Slave (ENV:Records line 3): 2 settings at the
   takeover`, `[vecs] program record: the values before the takeover back at the return`).
-- A program that never sets VBR 0 has no takeover and gets its record at its start only, without the Chip Set and Agnus (a game
-  that keeps the system's vector table, a program under the OS, WHDLoad without NoVBRMove). WHDLoad given `*` as its
+- A program with no vectors of its own has no takeover and gets its record at its start only, without the Chip Set and Agnus (a game
+  that keeps the system's vector table, a program under the OS). WHDLoad given `*` as its
   Slave, or started from Workbench with a Slave whose name does not end in ".slave", gives no key at the takeover.
-  WHDLoad loaded at or above $F00000 (fast RAM beyond the
-  first 15 MB) is not rerouted at all (cartridge.md).
