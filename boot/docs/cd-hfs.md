@@ -46,9 +46,11 @@ file or a system folder chosen there starts before the disc, too. Boot Device "A
 - drives/drives.c CdDisc makes the boot node CD0 on macscsi.device unit 7, boot priority 2 (a floppy disk in DF0: has 5, the hard disk 0).
   The handler is the boot disk's module of the filesystem handler (macfs/MacFileSystem.boot: with ISO 9660 in it, options LOWER).
 - What the CD32 has in its ROM beside that comes from the same module when DOS is up (macfs/cdboot.c): cd.device and
-  freeanim.library are made in memory, and LIBS: gets, behind the disc's own drawer, the Libs drawer of the volume that would
-  have started without the disc, for lowlevel.library, nonvolatile.library and the processor's library. The disc's
-  own drawers stay first. Not there: the CD32's boot animation.
+  freeanim.library are made in memory; lowlevel.library and nonvolatile.library are opened from the Libs drawer of the volume that
+  would have started without the disc, and stay, so that they come before any on the disc, as the ROM's do. Nothing else of the hard
+  disk is in the disc's LIBS:, and VBR is 0 as on the CD32: a 68040.library that the disc's SetPatch found there would move it, and
+  vectors a program puts into page 0 would do nothing. The display's DMA is on, as the CD32's boot animation leaves it: an
+  introduction that shows its own View (cdgsxl) relies on it. Not there: the boot animation itself.
 - The hard disk's volumes are mounted beside the disc; its Startup-Sequence does not run.
 
 From a running system the disc's S:Startup-Sequence can be executed from a Shell on CD0:, or its program started directly with

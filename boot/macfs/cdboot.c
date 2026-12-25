@@ -2,8 +2,11 @@
  * disk alone (Makefile MacFileSystem.boot; drives/drives.c CdDisc). A resident of the class RTF_AFTERDOS, which dos.library
  * starts in the first process once SYS: and its assigns stand and before S:Startup-Sequence (3.1 source cli_init.c 278). Where SYS:
  * is the disc this handler was loaded for:
- *  - LIBS: gets, behind the disc's own, the Libs drawer of the volume that would have started without the disc: lowlevel.library
- *    and nonvolatile.library, which the disc expects in the ROM, and the processor's library are the installed system's;
+ *  - lowlevel.library and nonvolatile.library, which the disc expects in the ROM, are opened from the Libs drawer of the volume that
+ *    would have started without the disc, and stay: OpenLibrary finds them before any of the disc's own (ramlib.asm RLOpenLibrary),
+ *    as it finds the ROM's. Nothing else of that drawer is offered: SetPatch on the disc would load the 68040.library from it, which
+ *    moves VBR to a table of its own, and a program written for the CD32's 68EC020 with VBR 0 puts its vectors into page 0 (the
+ *    music of Zool 2: its level 6 handler was never entered, CIA-B's timer was never stopped and asked at every tick);
  *  - cd.device and freeanim.library (cd32/) are made here and depend on no installation;
  *  - the display's DMA is on. The first open of intuition.library turns bitplanes and sprites off, its first screen turns them on
  *    (3.1 source intuition/isupport.c 637, view.c 867), and on the CD32 the boot animation is that screen (cdui/cdui.c 142). A disc
@@ -28,7 +31,9 @@ static u32 cdboot_init(void)
 	void *sys = *(void **)4, *dos = (void *)X(sys, -552, 37, 0, 0, 0, (u32)"dos.library");      /* OpenLibrary */
 	struct Process *me = (struct Process *)X(sys, -294, 0, 0, 0, 0, 0);                         /* FindTask */
 	APTR win = me->pr_WindowPtr;
-	struct { s32 pri; char name[40]; } c[NCAND], t;
+	struct { s32 pri; char name[32]; } c[NCAND], t;
+	static const char lib[2][20] = { "lowlevel.library", "nonvolatile.library" }, libs[] = ":Libs/";
+	char path[60];
 	struct DeviceNode *dn, *own = 0;
 	const struct FileSysStartupMsg *fs;
 	const u32 *env;
@@ -43,7 +48,7 @@ static u32 cdboot_init(void)
 		if (dn->dn_Startup <= 64 || !(fs = BADDR_(dn->dn_Startup))->fssm_Environ || !(env = BADDR_(fs->fssm_Environ)) ||
 		    env[DE_TABLESIZE] < DE_BOOTPRI || env[DE_TABLESIZE] > 64 || n == NCAND || !(b = BADDR_(dn->dn_Name))) continue;
 		for (i = 0; i < b[0] && i < 30 && b[1 + i]; i++) c[n].name[i] = (char)b[1 + i];
-		for (k = 0; k < 6; k++) c[n].name[i++] = ":Libs"[k];
+		c[n].name[i] = 0;
 		c[n].pri = (s32)env[DE_BOOTPRI];
 		for (k = n++; k && c[k].pri > c[k - 1].pri; k--) { t = c[k]; c[k] = c[k - 1]; c[k - 1] = t; }
 	}
@@ -52,14 +57,18 @@ static u32 cdboot_init(void)
 	if (!own || !lock || ((struct FileLock *)BADDR_(lock))->fl_Task != own->dn_Task) goto out;
 	/* what would have started without the disc: the highest boot priority below its own (the floppy drives stand above it) */
 	env = BADDR_(((struct FileSysStartupMsg *)BADDR_(own->dn_Startup))->fssm_Environ);
-	for (i = 0; i < n; i++) {
-		if (c[i].pri >= (s32)env[DE_BOOTPRI] || !(k = X(dos, -84, 0, (u32)c[i].name, ACCESS_READ, 0, 0))) continue;
-		if (X(dos, -630, 0, (u32)"LIBS", k, 0, 0)) {               /* AssignAdd: the lock is the assign's */
-			sys_log("CD32 disc: behind its own libraries:");
-			sys_log(c[i].name);
+	for (k = 0; k < 2; k++) for (i = 0; i < n; i++) {
+		char *q = path;
+		const char *f;
+		if (c[i].pri >= (s32)env[DE_BOOTPRI]) continue;
+		for (f = c[i].name; *f; ) *q++ = *f++;
+		for (f = libs; *f; ) *q++ = *f++;
+		for (f = lib[k]; (*q++ = *f++); ) ;
+		if (X(sys, -552, 40, 0, 0, 0, (u32)path)) {            /* OpenLibrary, left open */
+			sys_log("CD32 disc: in place of the ROM's:");
+			sys_log(path);
 			break;
 		}
-		X(dos, -90, 0, k, 0, 0, 0);                                /* UnLock */
 	}
 	X(sys, -102, 0, 0, 0, 0, (u32)&cdd_romtag);                    /* InitResident */
 	X(sys, -102, 0, 0, 0, 0, (u32)&fa_romtag);
