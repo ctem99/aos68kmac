@@ -15,6 +15,10 @@
 #define FD_SECS       11
 #define FD_ADF_SIZE   (FD_TRACKS * FD_SECS * 512)    /* 901120 */
 #define FD_TRACK_SIZE (FD_SECS * 512)
+/* a drive's buffer: the image, and behind it where its file lies on the Mac's HFS partition (FD_SRC_HFS): a long for
+ * each extent in the file's order, its first allocation block << 16 | its number of blocks, and a long of 0. At most
+ * FD_ADF_SIZE / 512 extents, of one 512-byte block each, and the end: 7044 bytes */
+#define FD_BUF_SIZE   (FD_ADF_SIZE + 7168)
 /* one revolution: 200 ms (300 rpm) at 2 us per MFM cell = 100000 cells = 6250 words
  * (trackdisk internal.i TD_NOMTRACK); one MFM sector is 544 words (1088 bytes) */
 #define FD_TRACK_WORDS 6250
@@ -39,10 +43,10 @@ struct fdrive {
 	u8  mfm_dirty;               /* mfm[] written by DMA and not yet decoded (dev_lock was held) */
 	s16 mfm_track;               /* track held in mfm[], -1 = none */
 	u16 pad;
-	u8  *adf;                    /* FD_ADF_SIZE bytes, 0 = no buffer */
+	u8  *adf;                    /* FD_BUF_SIZE bytes, 0 = no buffer */
 	u16 *mfm;                    /* FD_TRACK_WORDS words: the track under the head */
 	u32 counter;                 /* change counter (TD_CHANGENUM) */
-	u32 place[3];                /* FD_SRC_FFS: file header block; FD_SRC_HFS: the 3 extents (adffile.c) */
+	u32 place[3];                /* [0] FD_SRC_FFS: file header block; FD_SRC_HFS: the sum of the list behind the image */
 	char name[FD_NAME_LEN];
 };
 extern struct fdrive fd[FD_UNITS];
