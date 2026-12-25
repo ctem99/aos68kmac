@@ -598,9 +598,10 @@ static void blit_line(u16 con0, u16 con1, int len)
 	s32 apt = (s32)CRL(0x050);
 	s16 amod = (s16)CR(0x064), bmod = (s16)CR(0x062), cmod = (s16)CR(0x060);
 	u16 adat = CR(0x074), bdat = CR(0x072), afwm = CR(0x044), cdat = CR(0x070);
-	int ash = con0 >> 12, bsh = con1 >> 12, sign = (con1 & 0x40) != 0, sing = con1 & 2, onedot = 0, i;
+	int ash = con0 >> 12, bsh = con1 >> 12, sign = con1 & 0x40 ? -1 : 0, sing = con1 & 2, onedot = 0, i;
 	int usec = con0 & 0x200;
-	u32 lo = cpt, hi = cpt;
+	u32 lo = cpt, hi = cpt, dpt = CRL(0x054), to = dpt;     /* the first dot goes to BLTDPT, the others where C is */
+	u16 any = 0;
 	u16 lq[2][4];                 /* the minterm for a B bit of 0 and of 1: D = A ? q[2] ^ (C & q[3]) : q[0] ^ (C & q[1]) */
 	for (i = 0; i < 8; i++) {
 		u16 *q = &lq[i >> 1 & 1][(i >> 2) * 2], v = (con0 >> i & 1) ? 0xffff : 0;
@@ -614,7 +615,8 @@ static void blit_line(u16 con0, u16 con1, int len)
 		d ^= a & (d ^ q[2] ^ (cdat & q[3]));
 		/* D goes where C was read ("C must be enabled or nothing is drawn"); one dot a line: nothing is written for the
 		 * others of the line (WinUAE blitter.cpp 1232 "bus write access is skipped"; Minimig agnus_blitter.v BLT_L4) */
-		if (usec && !(sing && onedot)) WR16(cpt, d);
+		any |= d;
+		if (usec && !(sing && onedot)) WR16(to, d);
 		onedot = 1;
 		if (cpt < lo) lo = cpt;
 		if (cpt > hi) hi = cpt;
@@ -623,7 +625,7 @@ static void blit_line(u16 con0, u16 con1, int len)
 #define DECX() do { if (ash-- == 0) { ash = 15; cpt -= 2; } } while (0)
 #define INCY() do { cpt += cmod; onedot = 0; } while (0)
 #define DECY() do { cpt -= cmod; onedot = 0; } while (0)
-		if (!sign) {
+		if (sign >= 0) {
 			apt += amod;
 			if (con1 & 0x10) { if (con1 & 0x08) DECY(); else INCY(); }
 			else { if (con1 & 0x08) DECX(); else INCX(); }
@@ -632,34 +634,87 @@ static void blit_line(u16 con0, u16 con1, int len)
 		}
 		if (con1 & 0x10) { if (con1 & 0x04) DECX(); else INCX(); }
 		else { if (con1 & 0x04) DECY(); else INCY(); }
-		sign = (s16)apt < 0;
+		sign = (s16)apt;
 		bsh = (bsh - 1) & 15;
+		to = cpt;
 	}
-	if (usec) dirty_add(CHIP(lo), CHIP(hi) + 2);
+	if (usec) { dirty_add(CHIP(lo), CHIP(hi) + 2); if (dpt != lo) dirty_add(CHIP(dpt), CHIP(dpt) + 2); }
+	dmacon = any ? (u16)(dmacon & ~0x2000) : (u16)(dmacon | 0x2000);
 	CWL(0x048, cpt); CWL(0x054, cpt); CWL(0x050, (u32)apt);
 	CW(0x040) = (u16)((con0 & 0x0fff) | (ash << 12));
-	CW(0x042) = (u16)((con1 & 0x0fbf) | (sign ? 0x40 : 0) | ((u32)bsh << 12));
+	CW(0x042) = (u16)((con1 & 0x0fbf) | (sign < 0 ? 0x40 : 0) | ((u32)bsh << 12));
 }
 
-u16 blit_t2;                                           /* VIA1 T2 at the last blit's end (vecs.c irq_due) */
-u32 blit_pc;                                           /* the instruction after its write, the level it runs at */
-u8 blit_new, blit_ipl;
-static u32 trap_fr;                                    /* the frame of the write trap at work */
-/* INTREQR: BLIT not shown while its interrupt waits: exec's level 3 code asks for BLIT first, so a VERTB in that time
- * went to the blit's handler */
-void ir_show(void) { CW(0x01E) = blit_new ? (u16)(intreq & ~0x0040) : intreq; }
-static void blit_start(int h, int w)
+/* The finish of a blit. The data are moved at once, in the write of BLTSIZE; BBUSY falls and BLIT comes when the chip would
+ * be through: an event of its own (vecs.c EV_BLIT), apart from the request in INTREQ, which a program can clear while the blit
+ * runs. blt (vecs.h) .end: that time on the VIA clock, for who asks (DMACONR, INTREQR, the copper's wait); .irq: the same for
+ * the tick, later where the write itself took longer than the chip, so that the program has run on a little (at most 50 us, or
+ * the blit's time) when the interrupt comes.
+ * .hold: a tick found the program at .pc, the instruction after its write, still (the write held the tick off): what the
+ * tick starts, a redraw or a handler, would run before it, which on the chips is as rare as one instruction is short.
+ * Banshee sets the count its level 3 handler goes by in that instruction: the handler found 0, ended the queue, and the game waited
+ * for ever. No BLIT then until the program is seen elsewhere (vecs.c blit_tick). */
+struct blt blt;
+u32 trap_fr;                                           /* the frame of the write trap at work (cart.S: a Line-A site's) */
+void ir_show(void) { CW(0x01E) = intreq; }
+/* BLTSIZE or BLTSIZH (reg) written with v, BLTSIZV sv: lines << 16 | words, 0 for another register */
+__attribute__((noinline, optimize("Os"))) u32 blit_size(u32 reg, u32 v, u32 sv)
 {
-	u16 con0 = CR(0x040), con1 = CR(0x042);
+	u32 m = 63, h = v >> 6;
+	if (reg == 0x05E && chip_ecs) { m = 0x7FF; h = sv & 0x7FFF; if (!h) h = 0x8000; }
+	else if (reg != 0x058) return 0;
+	else if (!h) h = 1024;
+	v &= m;
+	return h << 16 | (v ? v : m + 1);
+}
+/* Colour clocks of a blit on a free bus ([HRM] hard_6 "Blitter Speed", table 6-2): A free, B one more, C with D one more, on 2 a
+ * word; a line 4 a pixel */
+__attribute__((noinline, optimize("Os"))) u32 blit_cc(u32 con0, u32 con1, u32 hw)
+{
+	u32 h = hw >> 16, n = 2;
+	if (con1 & 1) return h * 4;
+	if (con0 & 0x0400) n++;
+	if (!(~con0 & 0x0300)) n++;
+	return h * (u16)hw * n;
+}
+__attribute__((noinline, optimize("Os"))) void blit_done(void)
+{
+	struct blt *b = BLT;
+	b->on = b->hold = 0; b->try = 8;
+	intreq |= 0x0040; irq_soft |= 0x0040; CW(0x01E) |= 0x0040;
+}
+/* 0 when the blitter is through, whose finish is noted then */
+__attribute__((noinline, optimize("Os"))) int blit_look(void)
+{
+	struct blt *b = BLT;
+	if (b->on != 1 || (s32)(clk_now() - b->end) < 0) return b->on;
+	if (!b->hold) blit_done();
+	return 0;
+}
+static __attribute__((noinline)) void blit_go(u16 con0, u16 con1, u32 hw)
+{
+	if (con1 & 1) blit_line(con0, con1, (int)(hw >> 16));
+	else blit_copy(con0, con1, (int)(hw >> 16), (int)(hw & 0xFFFF));
+}
+static __attribute__((noinline, optimize("Os"))) void blit_start(u32 hw)
+{
+	struct blt *b = BLT;
+	u32 con0 = CR(0x040), con1 = CR(0x042), n;
+	if (b->on == 1) blit_done();                   /* the program did not wait: the one before is over */
+	b->hold = 0; b->hw = hw; b->on = 2;
+	if ((dmacon & 0x0240) != 0x0240) return;       /* no DMA, no blit yet: it waits for BLTEN and DMAEN, BBUSY set (custom_write, DMACON) */
+	b->end = ci_clk();
 	/* the modulos have no bit 0 (Minimig rtl/agnus_blitter_adrgen.v bltmod [15:1]; WinUAE custom.cpp 3860-3891: & 0xFFFE) */
 	__asm__("andl %2,%0\n\tandl %2,%1" : "+m"(CRL(0x060)), "+m"(CRL(0x064)) : "d"(0xFFFEFFFEu) : "cc");
-	if (con1 & 1) blit_line(con0, con1, h);
-	else blit_copy(con0, con1, h, w);
+	blit_go((u16)con0, (u16)con1, hw);
 	blits_c++;
-	CW(0x002) = (u16)(dmacon & ~0x4000);          /* DMACONR: BBUSY clear, BZERO as computed */
-	intreq |= 0x0040;                              /* BLIT done: the interrupt a little later (vecs.c irq_due) */
-	if (intena & 0x0040) { blit_t2 = vecs_t2(); blit_new = 1; blit_pc = *(u32 *)(trap_fr + 2); blit_ipl = *(u8 *)trap_fr & 7; }
-	ir_show();
+	n = (u32)((unsigned long long)blit_cc(con0, con1, hw) * (chip_ntsc ? 14342u : 14474u) >> 16);
+	b->end += n;
+	b->irq = clk_now() + (n < 39 ? n : 39);
+	if ((s32)(b->irq - b->end) < 0) b->irq = b->end;
+	b->on = 1; b->pc = 0;
+	if (!ci_in) { b->pc = *(u32 *)(trap_fr + 2); b->ipl = *(u8 *)trap_fr & 7; }     /* the CPU's */
+	if (intena & 0x0040) ev_blit();
 }
 
 
@@ -686,8 +741,8 @@ const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC7C7066Fu, 0xFFFFC7C7u,
  * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
  * copy what the CPU has drawn, and turns COPER off in INTENA two instructions later: left to the next tick, the
  * interrupt never came and most of the level's first screen was missing. */
-u16 irq_soft;                                        /* INTREQ bits that a write set and INTREQR showed clear before (the end of a
-                                                      * blit just started too: ir_show), until they are dispatched or cleared: taken at a
+u16 irq_soft;                                        /* INTREQ bits that a write set and INTREQR showed clear before (a
+                                                      * blit's end too: blit_done), until they are dispatched or cleared: taken at a
                                                       * handler's end (cart.S .Lexit). Not a bit set again while it shows: a handler that
                                                       * never clears its own is not entered again at its end, or nothing else would run */
 signed char irq_new;                                 /* negative: such a write came */
@@ -702,7 +757,8 @@ void custom_write(u32 off, u16 v)
 		s = sr_raise();
 		if (!(v & 0x8000) && (v & 0x0280) && (dmacon & 0x0280) == 0x0280) cop_stop();
 		{ u16 old = dmacon; dmacon = (u16)((setclr(dmacon, v) & 0x07ff) | (dmacon & 0x2000)); paula_dmacon(old, dmacon); }
-		CW(0x002) = dmacon; CW(0x096) = v; sr_restore(s);
+		CW(0x096) = v; sr_restore(s);
+		if (blt.on == 2) blit_start(blt.hw);
 		break;
 	case 0x0A6: case 0x0B6: case 0x0C6: case 0x0D6:            /* AUDxPER */
 	case 0x0A8: case 0x0B8: case 0x0C8: case 0x0D8:            /* AUDxVOL */
@@ -717,8 +773,11 @@ void custom_write(u32 off, u16 v)
 		sr_restore(s);
 		break;
 	case 0x09C:
-		s = sr_raise(); if (v & 0x8000) irq_soft |= (u16)(v & ~CR(0x01E));
-		intreq = (u16)(setclr(intreq, v) & 0x7fff); irq_soft &= intreq; if (v & 0x0040) blit_new = 0; ir_show(); CW(0x09C) = v;
+		s = sr_raise();
+		/* a finish some time ago that nobody asked for is cleared too; one just before may be that of a blit too short to be seen */
+		if (blt.on == 1 && (s32)(clk_now() - blt.irq) > 64) blit_done();
+		if (v & 0x8000) irq_soft |= (u16)(v & ~CR(0x01E));
+		intreq = (u16)(setclr(intreq, v) & 0x7fff); irq_soft &= intreq; ir_show(); CW(0x09C) = v;
 		if (!(v & 0x8000) && (v & 0x0780)) paula_ack(v);
 		if (!(v & 0x8000) && (v & 0x0800) && paula_ser_ack) paula_ser_ack();
 		goto irq_set;
@@ -746,7 +805,7 @@ void custom_write(u32 off, u16 v)
 		break;
 	case 0x058:
 		CW(0x058) = v;
-		blit_start((v >> 6) ? v >> 6 : 1024, (v & 63) ? v & 63 : 64);
+		blit_start(blit_size(off, v, 0));
 		break;
 	case 0x05A:                                              /* BLTCON0L (ECS; byte at $05B): BLTCON0's minterm byte */
 		CW(0x05A) = v;
@@ -770,8 +829,7 @@ void custom_write(u32 off, u16 v)
 		break;
 	case 0x05E:                                              /* BLTSIZH: start with BLTSIZV's height (ECS Agnus) */
 		CW(0x05E) = v;
-		if (chip_ecs) bigblits_c++;
-		if (chip_ecs) blit_start((CR(0x05C) & 0x7FFF) ? CR(0x05C) & 0x7FFF : 32768, (v & 0x7FF) ? v & 0x7FF : 2048);
+		if (chip_ecs) { bigblits_c++; blit_start(blit_size(off, v, CR(0x05C))); }
 		break;
 	default:
 		if (off >= 0x180 && off < 0x1C0 && aga_setcol(aga_pal, (off - 0x180) >> 1, v, CR(0x106), CR(0x104))) pal_gen++;
@@ -846,7 +904,7 @@ u32 voidfaults_c;
 #define PTE_CUS_RW  (cells_phys | MM_WT)
 #define PTE_CUS_INV MM_NEVER                      /* PDT 00, a page nothing maps (memmap.h MM_NEVER: erratum 12) */
 static int rd_tr, cus_tr;
-static u8 bz_tr;                    /* tracing a read of DMACONR that ends a blit's time (acc_fault_c) */
+static u8 bz_tr;                    /* tracing a read before which BLIT's interrupt was due (blit_rd) */
 static u8 low_tr;                   /* tracing a write to page 0 */
 u16 trace_ipl;
 int tracing;
@@ -1246,6 +1304,18 @@ static __attribute__((noinline, optimize("Os"))) void vbr_range(u32 frame)
 	if (*pc >> 7 == 0x4880 >> 7) movem_range(pc);
 	else if (*pc >> 6 == 0xF600 >> 6) tr_hi = (tr_lo &= ~7u) + 8;   /* MOVE16 */
 }
+/* A read of DMACONR or INTREQR by code at level l: BBUSY and BLIT as they are now. BLIT enabled and above the reader's level: a
+ * 68000 takes the interrupt before it comes to the read, so BBUSY is shown once more, BLIT not, and it is taken after this
+ * read. SuperStardust's intro sets up its next blit after a wait for BBUSY; BLIT came amid it, its handler started a blit too, and the
+ * program's BLTSIZH then filled over the copper list and the vectors. */
+static __attribute__((noinline, optimize("Os"))) void blit_rd(int l)
+{
+	u16 b;
+	if (l < 3) blt.hold = 0;                   /* the program itself: it has run on */
+	b = blit_look() ? 0x4000 : 0;
+	if (l < 3 && intena & 0x4000 && intreq & intena & 0x0040) { b = 0x4000; CW(0x01E) &= (u16)~0x0040; bz_tr = 1; }
+	CW(0x002) = (u16)(dmacon | b);
+}
 /* The access fault contract (M68040 UM 8.4.6, Table 8-6): what acc_fault_c takes. Everything else goes to
  * the old vector (cart.S acc_orig: the program's or Kickstart's handler, else the crash record), and so does a fault
  * that the fault-loop guard (acc_fault_c, below) finds coming back without its instruction completing.
@@ -1282,16 +1352,8 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
 			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) vb_poll(frame);   /* INTREQR (vecs.c) */
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
-			/* DMACONR while a blit's interrupt waits (vecs.c irq_due): BBUSY once more, and the blit ends with this
-			 * read: on an Amiga BBUSY falls as BLIT comes, so a program that waits for the one has the other behind
-			 * it. SuperStardust's intro sets up its next blit after such a wait; BLIT came amid it, its handler
-			 * started a blit too, and the program's BLTSIZH then filled over the copper list and the vectors.
-			 * The same for a BLIT that waits for the next tick, enabled and above the reader's level (left behind VERTB, whose
-			 * handler, a program's own, ends in an RTE that is not seen here): a 68000 takes it before it comes to the read */
-			if ((fa & 0xFFC) == 0 && (blit_new || ((intreq & intena & 0x0040) && (intena & 0x4000) && (F16(0) & 0x0700) < 0x0300))) {
-				CW(0x002) |= 0x4000; bz_tr = 1;
-			}
 			beam_live();
+			if (!(fa & 0xFFC) || ((fa - 0x01C) & 0xFFF) < 4) blit_rd(F16(0) >> 8 & 7);      /* DMACONR, INTREQR */
 			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines the beam has passed (chips/chips.c), */
 				if (co) co->cx_read();
 				else {                                     /* or all kept for it (sprite.c) */
@@ -1524,7 +1586,7 @@ int trace_c(u32 frame)
 	}
 	if (cus_tr || rd_tr) pte_put(pte_custom, PTE_CUS_INV, 0x00DFF000);
 	rd_tr = 0;
-	if (bz_tr) { bz_tr = blit_new = 0; CW(0x002) &= (u16)~0x4000; ir_show(); irq_soft |= intreq & 0x0040; irq_new = -1; }
+	if (bz_tr) { bz_tr = 0; ir_show(); irq_new = -1; }
 	if (!cus_tr) return 1;                       /* a read, or none */
 	cus_tr = 0;
 	/* two passes: every strobe cell gets its value back before any replay, since a replayed
