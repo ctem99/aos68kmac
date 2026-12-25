@@ -152,7 +152,12 @@ extern u8 paula_busy_tick, paula_man;
 extern u32 paula_held, paula_t0, paula_spent;   /* VIA clocks: in ticks while paula_man, the tick at work; in paula_tick (audio.c) */
 void paula_render(s16 *l, s16 *r, int n);        /* the next n samples at 22254.5 Hz, filtered as on the Amiga */
 extern u8 paula_mixer, paula_level;          /* paula_level: autocfg.h PAULA_* */
-void ir_show(void); extern u16 blit_t2; extern u8 blit_new, blit_ipl; extern u32 blit_pc;         /* chip.c blit_start: the last blit's end, for its interrupt (vecs.c irq_due) */
+/* the last blit's finish (chip.c blit_start); on: 1 under way, 2 waits for its DMA; hw: lines << 16 | words; try: vecs.c ev_next */
+extern struct blt { u32 end, irq, pc, hw; u8 on, hold, try, ipl; } blt;
+#define BLT ({ struct blt *b_; __asm__("lea blt,%0" : "=a"(b_)); b_; })          /* its address in a register: short code */
+void ir_show(void), blit_done(void); int blit_look(void);
+u32 blit_size(u32 reg, u32 v, u32 sv), blit_cc(u32 con0, u32 con1, u32 hw);
+u32 clk_now(void), ci_clk(void); void ev_blit(void); extern u8 ci_in;           /* vecs.c */
 u16  vecs_t2(void);                              /* vecs.c: VIA1 T2 now (783360 Hz down-counter) */
 extern u32 aud_irqs_c, paula_under_c;
 
