@@ -13,7 +13,8 @@
  * are let in (IPL 0) until the VIA1 tick has come 8 times, so that the cartridge's tick also sees a VBR 0 it did not
  * reroute (run under another name than WHDLoad: the MOVEC is not rerouted, VBR is 0 for the CPU, and the trap and the
  * A-line word on page 0 are left out).
- * Save states (savestate/savestate.c; docs/cartridge.md "Save states"): with SAVE on the command line,
+ * Save states (savestate/savestate.c, a module of the boot disk: from the image, not with -kernel;
+ * docs/cartridge.md "Save states"): with SAVE on the command line,
  * during VBR 0 it writes 12 KB of fast RAM and a page of chip RAM it allocated before the takeover, then waits with
  * INTENA's master bit clear at IPL 0 for the left mouse button (CIA-A PRA bit 6), with D0-D7 $5A5A0000-$5A5A0007,
  * A0-A6 $A5A50000-$A5A50006 and FP0-FP7 257-264, so that a save state taken meanwhile holds those registers and a

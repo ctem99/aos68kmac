@@ -1029,13 +1029,16 @@ the Mac's boot disk, from which it loads after a reboot too.
 
 - The module: savestate/savestate.c (out/savestate.mod, index BMOD_SAVE of the boot disk's module table; cart/bootmenu/bm_stub.c
   sav_load), read from the boot disk at the first start of WHDLoad since the Mac's start, in the task that starts it, before the
-  memory below is taken, and kept until the next one: 7,868 bytes of fast RAM (never chip RAM, which is the program's own while
-  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 5,988, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
+  memory below is taken, and kept until the next one: 7,884 bytes of fast RAM (never chip RAM, which is the program's own while
+  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 6,004, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
   from block <b>". What it calls and reads in the cartridge is in bm_calls.h, version 11; the cartridge calls it through the
   struct sav_ops that its entry returns (savestate/savestate.h).
 - In the cartridge (cart/sav.c): the calls under the names their callers use (sav_hold, sav_drop, sav_base, sav_end, sav_take),
   the keys' request (sav_req), the list of the cartridge's own exec memory (own_add, own_del) and the tables of the chips'
   state (sv_tabs). The cartridge has 6,672 bytes more room without the rest, RELEASE=1 5,312 (memory.md "The 1 MB block").
+  Every other object of the cartridge holds the same instructions as before. HWProbe SPEED, two runs each in qemu with
+  -icount: of 295 lines 14 values lie outside both earlier runs, the largest where a group of 8 frames counts one more drawn
+  frame (hires HAM8, the first of three groups 99.2 to 113.4 ms; the middle one 113.9 and 113.8).
 - Without the module (none on the boot disk, or no fast RAM for it: "[bootmenu] Not loaded: save module (<why>)") programs run as
   ever; a save or load key then gives "[sav] nothing saved: the save module is not loaded (WHDLoad's start loads it from the
   boot disk)", and the next start of WHDLoad looks for it again. The same line comes before WHDLoad's first start.
@@ -1056,10 +1059,11 @@ the Mac's boot disk, from which it loads after a reboot too.
   whole, chip RAM from address 0 (the vectors and the system's area below the chip region), less the pages that the
   cartridge took from exec for itself (vecs.c exec_alloc: the renderer's tables, the M-bit collector; own_add) and
   the kept memory. A page of zeros is a bit in the baseline, any other page is copied: WHDLoad's write cache is pages
-  of zeros until it caches a file (Turrican 2: 7,795 baseline pages, 469 copied, from the Mac ROM 7,808 and 998; bench/vbrtest: 284 pages, 149
-  copied). Free memory is not kept: WHDLoad allocates the installed program's memory before it takes over, and DOS
-  and SCSI are idle while the program runs. The rest of the kept memory is the RAM slot (a page and a table long per
-  page it can hold), 256 KB behind the baseline (SV_SLACK). The return (MOVEC of another value to VBR) ends both, but
+  of zeros until it caches a file (Turrican 2: 7,795 baseline pages, 469 copied, from the Mac ROM 7,808 and 998;
+  bench/vbrtest: 284 pages, 149 copied). Free memory is not kept: WHDLoad allocates the installed program's memory
+  before it takes over, and DOS and SCSI are idle while the program runs. The rest of the kept memory is the RAM slot
+  (a page and a table long per page it can hold), 256 KB behind the baseline (SV_SLACK).
+  The return (MOVEC of another value to VBR) ends both, but
   for a state kept for the next run (below); the next takeover of the same WHDLoad run takes a new baseline. A run list
   longer than 1024 runs or a baseline larger than the kept memory: "[sav] no room for save states: ..." and no save
   states for that takeover.
@@ -1138,8 +1142,8 @@ The format (all values big-endian; offsets from the block's start, which is page
 
 - The baseline block: 'AOSB', version 1, size (bytes to the end of its last page), runs, pages, the bitmap's offset,
   the pages' offset, the collector's fast RAM region (first page, pages, its bytes' offset), the zero bitmap's
-  offset, the pages copied, the key (a hash of the runs, the chip set and PAL or NTSC, the sum of the cartridge's code and
-  constants and the addresses of its exec memory), 3 longs reserved (64 bytes);
+  offset, the pages copied, the key (a hash of the runs, the chip set and PAL or NTSC, the sum of the cartridge's code
+  and constants and of the module's, and the addresses of the cartridge's exec memory), 3 longs reserved (64 bytes);
   then the runs, a long pair each (first page's address, pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
   in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the
   pages' offset the pages not zero, in run order.
