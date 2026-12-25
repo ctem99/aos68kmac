@@ -156,6 +156,7 @@ Then its actions, carried out after the copy of Files, in their order. Paths are
 | `Block` *begin* *end* [*command*] | the file Block in S:User-Startup: in the place of the block between these two marks, or of one between another `;BEGIN ` and `;END ` that has *command* in it, else at the end |
 | `EnvLine` *text* | a command's line in S:Startup-Sequence after the copy of ENVARC: and the Assign of ENV:, and after the EndIF of the IFs these stand in (ClassicWB); when the command is there already, nothing. Without those two lines: nothing, and the note `Not added: the line ...` |
 | `WHDLoad` *option* *option*... | on a system with C:WHDLoad: the first option on in S:WHDLoad.prefs, all of them tool types of every icon whose default tool is WHDLoad |
+| `Drawer` *path* *file* | makes the drawer *path*, with those it lies in, only when the system does not have *file*. CD32's place for saved games: a system whose own nv_location names another drawer gets none |
 
 S:User-Startup and S:Startup-Sequence keep their protection bits. A new extra is an entry in extras.py's table; a new kind of
 change is an action in extras.c and here.
