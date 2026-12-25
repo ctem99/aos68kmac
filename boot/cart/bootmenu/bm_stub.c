@@ -71,6 +71,7 @@ extern void cia_live(void);                              /* vecs.c */
 extern UWORD intreq;
 extern int vbr_virtual(int on, ULONG pc);                /* vbr.c */
 extern UBYTE vbr_virt0;
+extern volatile unsigned int *vbr_amiga;
 extern int (*ak_acc)(ULONG *r, ULONG frame);
 extern unsigned int *ak_hook[3];                         /* cart.S */
 extern void chip_live(int set);                           /* vecs.c */
@@ -177,7 +178,7 @@ static const struct bm_calls calls = {
 	goaway,
 	vecs_t2, scsi_tick, scsi_raw, fdf_state, aline_wb,
 	&ak_acc, ak_hook, &pte_ak, &void_tr, &void_old, &scratch_phys, &tracing, &trace_ipl,
-	cia_live, (void (*)(int))none, &intreq, vbr_virtual, &vbr_virt0,
+	cia_live, &vbr_amiga, &intreq, vbr_virtual, &vbr_virt0,
 	mb_take, pix24, row_move, clut_set, &clut_own,
 	cart_data, own, &own_n, (void (*)(unsigned int, unsigned int))own_add, (void (*)(unsigned int))own_del, sv_tabs, &sav_req,
 	sav_c2p, sav_follow, &chip_mask, &chip_ntsc, custom_write, &spr_cqn, spr_late, istack, &mb_set, &mb_xr,

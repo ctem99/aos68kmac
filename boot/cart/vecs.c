@@ -100,7 +100,7 @@ static int ram_addr(u32 a)
 __attribute__((noinline)) int vecs_ram_addr(u32 a) { return ram_addr(a); }   /* crash.c, diagrun.c, find_gfx */
 /* a lies in RAM a program can own (memmap.h extents MMX_CHIP, MMX_FAST, MMX_EXT, MMX_LENT, as far as the full
  * tables map them): not the block, its read-only view at its own physical address (MMX_VIEW), the
- * chip RAM mirror or the zero page behind unused addresses (vbr.c vbr_whd_patch) */
+ * chip RAM mirror or the zero page behind unused addresses (vbr.c vbr_search) */
 int vecs_prog_ram(u32 a)
 {
 	u32 i, k;
@@ -945,13 +945,13 @@ volatile u16 disp_sr;
 static void heartbeat(u32 pc, u32 ipl);
 static int fv_seen;
 static volatile u8 in_render, render_due, render_late;
-/* A program on VBR 0 that polls the beam with its interrupts off sees the beam only between renders, which start each
+/* A program that has the machine and polls the beam with its interrupts off sees the beam only between renders, which start each
  * frame at the same line (render_ok); a render that runs into the next frame hides from it every line but those from its
  * end to the next render's start, at the same place in every frame. WHDLoad 20.1's takeover waits for V8 to be set
  * (btst #0,$DFF005 until line 256), then clear, then a line byte not 0 ($9EF264-$9EF278 under Zool 2, INTENA 0): with
  * a render of 96 % of each frame (no row drawn: the armed sprites' collisions on every line, sprite.c spr_pixels)
  * from line 41 to line 29 of the next, it saw lines 29-40 only and waited for ever. So a render that ran past the start
- * of the next frame, with the beam read since the render before (beam_rd: a VPOSR/VHPOSR read on VBR 0, chip.c), leaves
+ * of the next frame, with the beam read since the render before (beam_rd: a VPOSR/VHPOSR read, chip.c), leaves
  * that frame undrawn: the program sees a whole frame of the beam before the next render.
  * A render within its frame hides lines too, the same ones each time: Lemmings' loader waits until VHPOSR's line byte equals
  * the one at its start and two more ($79218-$79236), and when that was line 57, behind the display's first (44), it waited
@@ -1301,14 +1301,14 @@ static int vecs_service1(int ipl, u32 pc, u32 fv);
 static struct rc_c2p *c2p_rc;                    /* c2p_rec below */
 COLD void c2p_seek(u32 pc);
 /* VPOSR LOF (bit 15): Agnus toggles it at each frame while BPLCON0 LACE (bit 2) is set (HRM
- * "Interlaced mode"). A program on VBR 0 with an interlaced display gets the alternating fields; one
+ * "Interlaced mode"). A program that has the machine gets, with an interlaced display, the alternating fields; one
  * that waits for the short field hangs on a constant 1 (Alien Breed Tower Assault waits for line $A0
  * of a short frame). The system's views keep LOF 1: graphics then loads the long-field copper list at
  * every frame, and the renderer draws both fields from it (vecs_render, "Interlace"). Set, a field is a long
  * one (frame_len: 313 lines PAL, 263 NTSC), as graphics keeps it without LACE (beam_set's notes). */
 static u16 lof = 0x8000;
 /* VPOSW by the CPU (AA p. 29: "LOF=Long frame"; [HRM] hard_c VPOSW): LOF as written, in VPOSR at once; a laced program on
- * VBR 0 sets this way whether the field it is in is a long one, the frame's end toggles from it (above) or, without LACE,
+ * vectors of its own sets this way whether the field it is in is a long one, the frame's end toggles from it (above) or, without LACE,
  * makes it long again; the other bits (V10-V8, the beam's line) are not taken: the beam follows the VIA clock */
 COLD void beam_vposw(u16 v)
 {
@@ -1371,7 +1371,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		__asm__ volatile("movec %%vbr, %0" : "=d"(vbr));
 		if (vbr != (u32)vbr_tab || vbr_lost || (vbr_amiga != vbr_os && !vbr_virt0)) vbr_tick(vbr, pc);
 		if (low_back) low_close();
-		if (cm_d && *cm_d != cm_v) mmu_modes(mmu_v[12], mmu_v[3]);
+		if (cm_d && *cm_d != cm_v) mmu_modes();
 		if (vbr_res_a && vbr_virt0 && !vbr_amiga) vbr_res_clear();
 		if (rec_on && c2p_rc) c2p_seek(pc);     /* a record's c2p routine not yet found (c2p_rec) */
 	}

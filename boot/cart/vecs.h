@@ -189,7 +189,7 @@ int  vecs_prog_ram(u32 a);                       /* vecs.c: a lies in RAM a prog
 extern u8 low_back;                              /* chip.c: page 0 write protected again at the next tick: */
 void low_close(void);                            /* by this */
 extern volatile u32 *cm_d; extern u32 cm_v;      /* chip.c: a program's own MMU tables are on: its descriptor of page $1000, as last seen */
-void mmu_modes(u32 root, u32 tc);                /* chip.c: chip RAM takes the cache modes of a program's MMU tables */
+void mmu_modes(void);                            /* chip.c: chip RAM takes the cache modes of a program's MMU tables, in a takeover */
 extern u32 mmu_v[16];                            /* vbr.c: what programs wrote to the MMU's registers */
 void low_open(void);                             /* chip.c: page 0 writable (the program's own memory) */
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */

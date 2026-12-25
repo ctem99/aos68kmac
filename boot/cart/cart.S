@@ -1251,24 +1251,26 @@ cc_hook:
  * 322E 0264 (m68k.c exec_reads): only its first word is compared. */
 	.globl	super_hook, super_orig
 super_hook:
-	cmp.l	#0x00F00000, %a5	/* a program's code: its MOVEC to VBR and the MMU rerouted before it runs */
-	bcc.s	3f
-	cmp.w	#0x4EF9, (%a5)		/* but a library's vector (exec's Switch at each Wait()) */
-	beq.s	3f
-	bsr.s	look
-3:	cmp.w	#0x322E, (%a5)
+	cmp.w	#0x322E, (%a5)
 	bne.s	2f
 	cmp.l	#0x4E7B1006, 28(%a5)
+	beq.s	3f
+	cmp.l	#0x4E7B1FF6, 28(%a5)	/* rerouted by a search near it (vbr.c vbr_search) */
 	bne.s	1f
-	rts
-2:	cmp.l	#0x4E7A1007, (%a5)
+3:	rts
+2:	cmp.l	#0xC23C009F, 4(%a5)
 	bne.s	1f
-	cmp.l	#0xC23C009F, 4(%a5)
+	cmp.l	#0x4E7A1007, (%a5)
+	beq.s	4f
+	cmp.l	#0x4E7A1FF7, (%a5)	/* rerouted: the library's own MOVEC to VBR is near */
 	bne.s	1f
-	addq.l	#1, super_probe_c
+4:	addq.l	#1, super_probe_c
 	moveq	#0, %d0
 	rts
-1:	move.l	super_orig, -(%sp)
+1:	cmp.w	#0x4EF9, (%a5)		/* a program's code is looked at, a library's vector not (exec's Switch at each Wait()) */
+	beq.s	5f
+	bsr.s	look
+5:	move.l	super_orig, -(%sp)
 	rts
 /* exec SuperState() (LVO -150) hook: the caller goes on in supervisor mode behind its call */
 	.globl	sstate_hook, sstate_orig
@@ -1276,13 +1278,16 @@ sstate_hook:
 	move.l	%a5, -(%sp)
 	move.l	4(%sp), %a5
 	addq.l	#1, %a5			/* in line: no RTE will end it (vbr.c vbr_look) */
-	cmp.l	#0x00F00000, %a5
-	bcc.s	1f
 	bsr.s	look
-1:	move.l	(%sp)+, %a5
+	move.l	(%sp)+, %a5
 	move.l	sstate_orig, -(%sp)
 	rts
-look:	cmp.l	vbr_sa, %a5
+/* a program goes on at a5: its MOVEC to VBR and the MMU rerouted before it runs (vbr.c); not the ROM and the cartridge */
+look:	cmp.l	#0x00F00000, %a5
+	bcs.s	2f
+	cmp.l	#0x01000000, %a5
+	bcs.s	1f
+2:	cmp.l	vbr_sa, %a5
 	beq.s	1f
 	move.l	%a5, vbr_sa
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)

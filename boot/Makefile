@@ -908,7 +908,7 @@ out/montest: bench/montest.c monitor/macchipset.h p96/macmodes.h bench/hwprobe/h
 	$(PY) p96/elf2hunk.py out/montest.elf $@ > /dev/null
 .PHONY: montest
 
-# bench/vbrtest: the virtual VBR 0 of WHDLoad (cart/vbr.c); installed as C:WHDLoad on a test volume
+# bench/vbrtest: the rerouted MOVEC to VBR (cart/vbr.c); installed as C:WHDLoad on a test volume
 vbrtest: out/vbrtest
 out/vbrtest: CF = -mpcrel -fomit-frame-pointer
 out/vbrtest: bench/vbrtest.c bench/mkhunk.py stage2.ld out/vbrtest.cmd | out

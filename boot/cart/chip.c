@@ -1620,23 +1620,23 @@ static u32 mmu_user_tables(void)
 /* page descriptor slot of logical a in the full tables (tables taken as needed); 0: no room */
 static volatile u32 *mmu_pte(u32 a) { return mm_slot(&mt, a, 1); }
 
-/* A program that translates with tables of its own (TC written with E set, the root in URP: vbr.c vbr_movec) runs on the
+/* A program that has the machine and translates with tables of its own (mmu_v: TC with E set, the root in URP) runs on the
  * cartridge's, but a page of chip RAM that its tables make noncachable is so here too: it may write code there and run it with
  * the caches on and push nothing, as WHDLoad's programs do in their BaseMem (its docs, cache.html: "marked as NonCachable and
- * the Data and Instruction Cache are enabled in the CACR"). tc 0: the end, the setting's mode again. A change of the program's
+ * the Data and Instruction Cache are enabled in the CACR"). At its end the setting's mode comes back. A change of the program's
  * tables while it runs is seen by the tick in its descriptor of page $1000 (cm_d, cm_v). The caches are pushed behind the change:
  * until then an access to such a page pushes the line it hits (UM 4.3.2). Tables: UM 3.2.2, 3.2.3; P (4 or 8 KB) 3.1.3 */
 volatile u32 *cm_d;
 u32 cm_v;
 static COLD u32 prog_l(u32 a) { return vecs_prog_ram(a) ? *(volatile u32 *)a : 0; }
-COLD void mmu_modes(u32 root, u32 tc)
+COLD void mmu_modes(void)
 {
-	u32 a, d, q, p = tc >> 14 & 1, ram = cache_mode == 0 || cache_mode == 3 ? MM_CB : MM_WT;
-	if (!cm_d && !(tc & 0x8000)) return;
+	u32 a, d, q, on = vbr_virt0 && mmu_v[3] & 0x8000 && mmu_v[12] != mmu_v[1], p = mmu_v[3] >> 14 & 1, ram = cache_mode == 0 || cache_mode == 3 ? MM_CB : MM_WT;
+	if (!cm_d && !on) return;
 	cm_d = 0;
 	for (a = 0; a < MREC->chip; a += 0x1000) {
 		volatile u32 *s = mmu_pte(a);
-		d = tc & 0x8000 ? prog_l(root & ~0x1FFu) : 0;
+		d = on ? prog_l(mmu_v[12] & ~0x1FFu) : 0;
 		if (d & 2) d = prog_l((d & ~0x1FFu) + (a >> 18) * 4);
 		if (d & 2) {
 			q = (d & ~(0xFFu >> p)) + (a >> (12 + p) & (63 >> p)) * 4;

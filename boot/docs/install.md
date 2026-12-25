@@ -211,8 +211,7 @@ and nothing is written before Proceed With Install on the last one.
 
 - Install: "Install Workbench on one or more hard drives", or "Add Compatibility to a Workbench partition", one of the AmigaDOS volumes
   with S/Startup-Sequence on the hard drives (not those of the CD). The second way partitions and formats nothing and goes to
-  Compatibility with that partition alone; extras that are there already are put on again, which brings WHDLoad's settings to
-  programs installed since.
+  Compatibility with that partition alone; extras that are there already are put on again.
 - Hard Drives: the disks of macscsi.device units 0-6: SCSI ID, what is on it (its mounted AmigaDOS
   volumes, its Mac volumes, "Unused", or what its first blocks show; nothing is written to find out), INQUIRY name, size. Those
   marked are partitioned anew, all others are kept: never written to. At the start the first unused one is marked, else the first one.

@@ -177,8 +177,8 @@ void vbr_low_fix(int after) { if (after) vbr_low_enter(); else low_own(); }
  *   $801 VBR -> $FFF; $003-$007 TC, ITT0, ITT1, DTT0, DTT1 -> $FF3-$FF7; $806 URP, $807 SRP -> $FFC, $FFD;
  *   RESET with JMP (A0) behind it in one long, the ROM's restart code (HRM, "MagicResetCode") -> MOVEC A0,$FFA.
  * VBR: the program's table becomes the Amiga table, page 0 or its own (vbr_moved). The MMU's: the value is kept
- * and read back (0 before the first), the cartridge's tables stay, with the program's cache modes for chip RAM
- * (chip.c mmu_modes); code that only reads them reads the CPU's own.
+ * and read back, the cartridge's tables stay; in a takeover chip RAM has the cache modes of the program's tables (chip.c
+ * mmu_modes). Before the first write the CPU's own are read, as a program that looks whether translation is on finds it.
  * Searched is +-96 KB around an address of the program's code, once for each address and program start:
  *  - where a program goes on in supervisor mode (vbr_look: cart.S super_hook, sstate_hook, exec's Supervisor and
  *    SuperState), as MOVEC is privileged: its code is unpacked and in place by then;
@@ -202,7 +202,12 @@ u8 vbr_virt0;                           /* a takeover */
 u8 vbr_lost;                            /* cart.S acc_low: the CPU was on VBR 0 */
 u32 vbr_sa;                             /* cart.S look: the address looked at last */
 static u32 look_a[LOOK_N];              /* searched around */
-u32 mmu_v[16];                          /* the MMU registers' values, by the rerouted number's last digit: 3 TC, 12 URP */
+u32 mmu_v[16];                          /* the MMU registers' values, by the rerouted number's last digit: 3 TC, 12 URP; 1: the CPU's own URP */
+COLD static void mmu_first(void)
+{
+#define MV(r, i) __asm__ volatile("movec %%" r ", %0" : "=r"(mmu_v[i]))
+	MV("urp", 1); MV("urp", 12); MV("srp", 13); MV("tc", 3); MV("itt0", 4); MV("itt1", 5); MV("dtt0", 6); MV("dtt1", 7);
+}
 static u8 look_n;
 static char kept_k[RC_KEY];             /* WHDLoad's Slave as whd_kept found it, for kept_a's run */
 static u32 kept_a;
@@ -264,12 +269,12 @@ COLD int vbr_search(u32 at)
 {
 	u32 a, lo, hi, mmu = 0, m = 0;
 	int n = 0;
-	if (at < 0x1000 || at >= 0x00F00000 || !vecs_prog_ram(at)) return 0;
+	if (at < 0x1000 || !vecs_prog_ram(at)) return 0;
 	for (a = 0; a < look_n; a++) if (look_a[a] == at) return 0;
 	if (look_n == LOOK_N) return 0;
 	look_a[look_n++] = at;
 	lo = (at > 0x19000 ? at - 0x18000 : 0x1000) & ~1u;
-	hi = at + 0x18000 < 0x00F00000 ? at + 0x18000 : 0x00F00000;
+	hi = at + 0x18000;
 	for (a = lo; a < hi; a += 2) {
 		u16 w, x, r;
 		/* a page of a program's RAM: the block's read-only view (memmap.h MMX_VIEW, 1 MB above the
@@ -340,13 +345,14 @@ COLD static void virt_on(u32 at)
 	static u32 said;
 	vbr_virt0 = 1;
 	low_open();
+	mmu_modes();
 	rec_take(1, at);
 	sav_base(at);                                    /* the save states' baseline (sav.c) */
 	if (said == at) return;                          /* a program that goes to the system and back all the time */
 	said = at;
 	puts_("[vecs] taken over near $"); hex(at, 8); puts_(", vectors at $"); hex((u32)vbr_amiga, 8); puts_("\n");
 }
-COLD static void virt_off(u32 pc) { vbr_virt0 = 0; vbr_amiga = vbr_os; low_back = 1; mmu_modes(0, 0); rec_take(0, pc); sav_end(); }
+COLD static void virt_off(u32 pc) { vbr_virt0 = 0; vbr_amiga = vbr_os; low_back = 1; mmu_modes(); rec_take(0, pc); sav_end(); }
 /* the Amiga table has a level handler that the system's has not */
 COLD static int vbr_taken(void)
 {
@@ -430,6 +436,7 @@ void vbr_movec(u32 *regs)
 	u32 frame = (u32)regs + 60, pc = W32(frame + 2), v, x = W16(pc + 2), r = x & 15;
 	x >>= 12;
 	vbr_movec_c++;
+	if (!mmu_v[1]) mmu_first();
 	W32(frame + 2) = pc + 4;
 	if (W16(pc) == 0x4E7A) {                         /* MOVEC Rc,Rn */
 		v = r != 15 ? mmu_v[r] : (u32)(vbr_virt0 || vbr_amiga ? vbr_amiga : vbr_tab);
@@ -438,7 +445,7 @@ void vbr_movec(u32 *regs)
 	}
 	v = x < 15 ? regs[x] : frame + 8;                /* MOVEC Rn,Rc */
 	if (r == 15) vbr_moved(v, pc);
-	else if (r != 10) { mmu_v[r] = v; if (r == 3) mmu_modes(mmu_v[12], v); }
+	else if (r != 10) { mmu_v[r] = v; if (r == 3 && vbr_virt0) mmu_modes(); }
 	/* RESET, JMP (A0): the ROM lies at 0 too after a RESET (HRM: OVL), or a0 is in the ROM: the restart */
 	else if (v < 0x00080000 || v >= 0x00F00000) goaway();
 	else W32(frame + 2) = v;
@@ -527,13 +534,13 @@ static COLD u32 kept_in(char *k, u32 lo, u32 from, u32 to)
 static COLD u32 whd_kept(char *k, u32 anchor)
 {
 	u32 lo, hi, n, i;
-	if (anchor < 0x1000 || anchor >= 0x00F00000) return 0;
+	if (anchor < 0x1000) return 0;
 	if (kept_a && anchor - kept_a + 0x18000 < 0x30000) {
 		for (i = 0; i < RC_KEY; i++) k[i] = kept_k[i];
 		return 1;
 	}
 	lo = (anchor > 0x19000 ? anchor - 0x18000 : 0x1000) & ~1u;
-	hi = anchor + 0x18000 < 0x00F00000 ? anchor + 0x18000 : 0x00F00000;
+	hi = anchor + 0x18000;
 	n = kept_in(k, lo, anchor & ~1u, hi);                    /* above the code first: where WHDLoad 20.1 keeps it */
 	if (!n) n = kept_in(k, lo, lo, (anchor & ~1u) + 6);
 	if (n) { for (i = 0; i < RC_KEY; i++) kept_k[i] = k[i]; kept_a = anchor; }

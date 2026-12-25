@@ -26,7 +26,7 @@
  *   Then the CPU share the renderer takes with the screen changed each frame, with Display Updates every frame and
  *   every second frame (rnd_share).
  *   Also on the lores screen: an unchanged and a full frame with both caches off (exec CacheControl), the cost a
- *   program that turns them off has (WHDLoad with NoMMU and a noncachable region); and the M-bit scan of
+ *   program that turns them off has (WHDLoad told to leave the MMU alone); and the M-bit scan of
  *   its five planes (the extension's collector, diag.h D_FN_MOD_PAGES, cart/chip.c chip_mod_pages),
  *   the scan the renderer makes each frame: with no page written since the last scan, and with one long
  *   written into each page before it (every page found, its M cleared, the pages flushed).
