@@ -143,8 +143,11 @@ real 68040) carries "+write-back" and the PC of the instruction executing when t
 one (M68040 UM 8.2.1, 8.4.6). Each value is the median of
 repeated measurements started at a vertical blank (five for most; speed.c header); the Workbench values are busy time, without the time the system
 waits for the vertical blank. The waits for the drive are in them: macscsi.device polls the chip until the drive answers (cart/scsi.c
-esp_wait). In qemu they follow the host's load, and as they only add, the smallest of several runs is the one to compare: a drawer's
-first opening, 44 requests, took 62.7 ms with a disk that answers at once and 107 ms with 1 ms an answer.
+esp_wait). In qemu a disk answers in the host's time, so these waits follow the host's load: a drawer's first opening, 44 requests, took
+62.7 ms with a disk that answers at once and 107 ms with 1 ms an answer. A SPEED run in qemu therefore gives class Qemu of ../qemu.py
+`disk_ns=SPEED_DISK_NS` (the environment variable AOS_DISK_NS=30000): each read and write is answered 30 us of the guest's clock after the
+request, whatever the host does (../qemupatches/qemu-scsi-disk-guest-time.patch). Only runs with the same setting are compared; of runs without it, as the
+waits only add, the smallest of several.
 The report text stays in memory until the last measurement, so no file write falls between them.
 
 The extension state comes from its diagnostic table (cart/diag.h; address in RTGINFO[15]): numbered

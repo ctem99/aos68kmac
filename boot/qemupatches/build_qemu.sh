@@ -16,7 +16,9 @@
 #   qemu-m68k-tlb-modified.patch  68040: a write after a read sets the page descriptor's M bit (issue 3486; test traps)
 #   qemu-tcg-code-map.patch       a map of the bytes of a page that hold translated code: a write beside them needs no search (speed)
 #   qemu-mutex-spin.patch         a taken mutex is tried for up to 50 us before the thread sleeps on it (speed)
+#   qemu-scsi-disk-guest-time.patch  AOS_DISK_NS=<ns>: a disk answers after that time of the guest's clock (off without it)
 # QEMU_PATCHES="<patch> ..." (empty: none) builds with only those, into the PREFIX given (not the default).
+# JOBS=<n>: compilers at once (default: the processors).
 # The install at the end waits until no process runs PREFIX's old binary.
 # The source tarball is fetched once into PREFIX/src and checked against SHA below. Build tree:
 # PREFIX/build; the record of the build (version, tarball, patches with their sha256, the binary's sha256):
@@ -28,7 +30,7 @@ set -eu
 VER=11.1.2
 SHA=731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016
 URL=https://download.qemu.org/qemu-$VER.tar.xz
-PATCHES="qemu-m68k-movec-68040.patch qemu-m68k-fsave.patch qemu-darwin-poll.patch qemu-scsi-daynaport.patch qemu-bluescsi-toolbox.patch qemu-scsi-cd-audio.patch qemu-macfb-dafb-base.patch qemu-coreaudio-volume.patch qemu-esp-pdma-stall.patch qemu-m68k-tlb-modified.patch qemu-tcg-code-map.patch qemu-mutex-spin.patch"
+PATCHES="qemu-m68k-movec-68040.patch qemu-m68k-fsave.patch qemu-darwin-poll.patch qemu-scsi-daynaport.patch qemu-bluescsi-toolbox.patch qemu-scsi-cd-audio.patch qemu-macfb-dafb-base.patch qemu-coreaudio-volume.patch qemu-esp-pdma-stall.patch qemu-m68k-tlb-modified.patch qemu-tcg-code-map.patch qemu-mutex-spin.patch qemu-scsi-disk-guest-time.patch"
 case $(uname -m) in arm64) DEFPREFIX=/Volumes/osport/common/qemu-aos-arm64 ;; *) DEFPREFIX=/Volumes/osport/common/qemu-aos ;; esac
 PREFIX=${1:-$DEFPREFIX}
 # QEMU_PATCHES set (empty: stock qemu): only those patches, in that order, and only into a PREFIX of its own, never
@@ -41,7 +43,7 @@ if [ -n "${QEMU_PATCHES+set}" ]; then
 	PATCHES=$QEMU_PATCHES
 fi
 HERE=$(cd "$(dirname "$0")" && pwd)
-JOBS=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
+JOBS=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}
 if [ -z "${PYTHON:-}" ]; then
 	for p in python3.15 python3.14 python3.13 python3.12 python3.11 python3; do
 		if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import tomllib' 2>/dev/null; then PYTHON=$(command -v "$p"); break; fi

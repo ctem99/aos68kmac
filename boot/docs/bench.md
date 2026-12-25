@@ -6,7 +6,13 @@ under tests/ or out/tests/, that is the suite the figure was measured with; its 
 ## The qemu build
 
 qemu 11.1.2 with the patches of boot/qemupatches/. `sh boot/qemupatches/build_qemu.sh` fetches, checks, patches and builds it; each patch's header
-says what it changes. boot/qemu.py holds the paths (AOS_QEMU, MAC_ROM) and starts it.
+says what it changes. boot/qemu.py holds the paths (AOS_QEMU, MAC_ROM) and starts it. `JOBS=<n>` before the command limits the compilers at
+once; a prefix as argument builds elsewhere, and `QEMU=<prefix>/bin/qemu-system-m68k` runs that one.
+
+A disk answers in the host's time, unless AOS_DISK_NS=<ns> is in qemu's environment: then each read and write is answered that many ns of the
+guest's clock after the request (qemu-scsi-disk-guest-time.patch, which also lists AOS_DISK_VAR, AOS_DISK_SEED and AOS_DISK_LOG). For a
+measurement whose figures hold waits for the disk, under `-icount`; class Qemu sets it for one run with `disk_ns=` (diagnostics.md "Speed set").
+Not together with savevm.
 
 ## Test volume
 
