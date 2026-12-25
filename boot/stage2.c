@@ -101,6 +101,7 @@ static u32 meas[3];                /* CAPS_M0..: CPU index, RAM read KB/s, video
 /* the big buffers last in the image (stage2.ld .bss.big): code reaches the rest with 16-bit PC offsets */
 static u8 stack_area[8192] __attribute__((section(".bss.big")));
 static u8 cspec[256 * 8] __attribute__((section(".bss.big")));
+static u32 boing_ram[BO_RAM / 4] __attribute__((section(".bss.big")));
 static u8 cpb[64];
 #define MAXCK 8
 u32 ck[2 * MAXCK];         /* physical RAM chunks: start, size (sorted, merged) */
@@ -540,9 +541,11 @@ static void gestalt_kv(const char *k, u32 sel, u32 *out)
 	if (out) *out = e ? 0 : r;
 }
 
+static int boing_on;                       /* set_clut: the countdown's colours at their places in the table */
 long set_clut(s16 refnum, int depth, u32 *mode)
 {
-	u32 n = 1u << depth, i;
+	u32 n = 1u << depth, i, at;
+	int k, c;
 	for (i = 0; i < 64; i++) cpb[i] = 0;
 	for (i = 0; i < n; i++) {
 		u16 r, g, b;
@@ -553,6 +556,10 @@ long set_clut(s16 refnum, int depth, u32 *mode)
 		}
 		*(u16 *)(cspec + i * 8) = (u16)i;
 		*(u16 *)(cspec + i * 8 + 2) = r; *(u16 *)(cspec + i * 8 + 4) = g; *(u16 *)(cspec + i * 8 + 6) = b;
+	}
+	for (k = 0; boing_on && (c = boing_entry(k, depth, &at)) >= 0; k++) {
+		*(u16 *)(cspec + at * 8 + 2) = (u16)((c >> 8) * 0x1111); *(u16 *)(cspec + at * 8 + 4) = (u16)((c >> 4 & 15) * 0x1111);
+		*(u16 *)(cspec + at * 8 + 6) = (u16)((c & 15) * 0x1111);
 	}
 	/* SetEntries = csCode 3, csParam -> VDSetEntryRecord: csTable (Ptr), csStart (0 = sequential),
 	 * csCount (n - 1) */
@@ -737,7 +744,8 @@ void stage2_main(u32 base, u32 scsi_id)
 	static u32 dm_list[DM_MAX];
 	s16 refnum = 0;
 	int src, cfg_r, prof_key, prof_done = 0;
-	u32 auto_disp = 0;
+	u32 auto_disp = 0, frames = 0;
+	int splash = 0;                        /* the countdown's picture is on the screen */
 	u32 keys = 0, rflags, fb_log = 0;
 	long chk = -1;
 	struct cfg cfg;
@@ -907,15 +915,24 @@ void stage2_main(u32 base, u32 scsi_id)
 	/* countdown (Ticks $16A at 60 Hz); P pressed during it also asks for the Mac profile */
 	puts_("[s2] taking over in 3 s ");
 	{
-		u32 t0 = LM32(0x16A), n = 0, last = t0;
+		u32 t0, n = 0, last, shown = 0, m;
+		/* the ball of s2boing.c meanwhile: a step for each tick, those a slow screen missed made up for */
+		boing_on = 1;
+		if (fbdepth == 8 || fbdepth == 4) set_clut(refnum, (int)fbdepth, &m);
+		mac_hidecursor();
+		boing_on = boing_start(boing_ram);
+		t0 = last = LM32(0x16A);
 		while (LM32(0x16A) - t0 < 180 && ++n < 400000000) {
 			if (LM32(0x16A) - last >= 30) { last = LM32(0x16A); putc_('.'); }
+			if (boing_on && (m = LM32(0x16A) - t0) != shown) { boing_move(m - shown); shown = m; frames++; }
 			if (!prof_key) prof_key = key_p();
 			if (key_down(0x02)) keys |= HWC_KEY_D;
 			if (key_down(0x03)) keys |= HWC_KEY_F;
 		}
+		splash = boing_on; boing_on = 0;
+		if (fbdepth == 8 || fbdepth == 4) set_clut(refnum, (int)fbdepth, &m);   /* the places' own colours, near the picture's */
 	}
-	puts_("\n");
+	puts_(" frames drawn "); dec(frames); puts_("\n");
 
 	/* Mac profile: P held, or the report table's "every startup" flag (report.h). Before the
 	 * takeover, while the Mac ROM's File Manager, Slot Manager, ADB and SCSI Managers run. */
@@ -1037,7 +1054,7 @@ void stage2_main(u32 base, u32 scsi_id)
 	else { const u16 *kh = (const u16 *)(base + h->ks_off); puts_("Kickstart "); dec(kh[6]); putc_('.'); dec(kh[7]); }   /* the ROM header's version.revision ($F8000C) */
 	kv(" -> block at $", mrec->block);
 	puts_(", MMU on, jump $F800D2. Next lines come from the cartridge.\n");
-	band(2);
+	if (!splash) band(2);
 	LM32(0xA78) = 0x53320009;                /* ApplScratch status (gate.c): takeover */
 	if (cfg_button()) hwinfo[22] |= 2;       /* Mac mouse button down at takeover: the cartridge starts with it down */
 	caps[CAPS_LONGS + 5] = (u32)cfg_numkey(); /* HWX[5]: a number key held at takeover chooses that profile (the cartridge's stub) */

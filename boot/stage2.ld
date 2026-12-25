@@ -1,8 +1,8 @@
 ENTRY(_start)
 /* stage 2 is built position independent with 16-bit PC offsets (-mpcrel): code reaches its data and
  * the 68000 code (gate.o, s2prof.o, divmul.o) reaches the functions it calls only within 32 KB. The 68000
- * objects go first, each with its own data, right after the entry (stage2.S bsr.w gate), s2pad.o the same way behind
- * them (it would push stage2.o's data out of its code's reach); stage2.o and
+ * objects go first, each with its own data, right after the entry (stage2.S bsr.w gate), s2pad.o and s2boing.o the same way behind
+ * them (they would push stage2.o's data out of its code's reach); stage2.o and
  * bootcfg.o follow with their data near their code, then s2video.o in one piece, and the big buffers last
  * (.bss.big). Also used for one-object programs (bench/, amiga/). */
 SECTIONS {
@@ -12,6 +12,7 @@ SECTIONS {
            *s2prof.o(.text* .rodata* .data* .bss .bss.* COMMON) . = ALIGN(4);
            *divmul.o(.text* .rodata* .data* .bss .bss.* COMMON) . = ALIGN(4);
            *s2pad.o(.text* .rodata* .data* .bss .bss.* COMMON) . = ALIGN(4);
+           *s2boing.o(.text* .rodata* .data* .bss .bss.* COMMON) . = ALIGN(4);
            *(EXCLUDE_FILE(*s2video.o) .text*) *(EXCLUDE_FILE(*s2video.o) .rodata*) *(EXCLUDE_FILE(*s2video.o) .data*)
            *s2video.o(.text* .rodata* .data*) . = ALIGN(4); _file_end = .;
            *(.bss) *(COMMON) *(.bss.*)
