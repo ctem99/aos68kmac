@@ -760,7 +760,7 @@ static int env_line(void)
 }
 
 /* ---- the extras ---- */
-struct extra { char *key, *title, *text, *mark, *needs, *open, *group, *level, *lack, *beside[MAXFIELD + 1]; u8 *file; u32 len, kb, place; int on; };
+struct extra { char *key, *title, *text, *mark, *needs, *with, *open, *group, *level, *lack, *beside[MAXFIELD + 1]; u8 *file; u32 len, kb, place; int on; };
 static struct extra ex[MAXEXTRA];
 static int nex;
 
@@ -801,6 +801,7 @@ static int describe(struct extra *x, int system)
 		else if (same(f[0], "Text")) x->text = f[1];
 		else if (same(f[0], "Mark")) x->mark = f[1];
 		else if (same(f[0], "Needs")) x->needs = f[1];
+		else if (same(f[0], "With")) x->with = f[1];
 		else if (same(f[0], "Size")) { const char *q; for (q = f[1]; *q; q++) x->kb = x->kb * 10 + (u32)(*q - '0'); }
 		else if (same(f[0], "Group") && nfield > 2) { const char *q; x->group = f[1]; for (q = f[2]; *q; q++) x->place = x->place * 10 + (u32)(*q - '0'); }
 		else if (same(f[0], "Level")) x->level = f[1];
@@ -833,7 +834,7 @@ static const struct { const char *word; int fields; int (*fn)(void); } action[] 
 	{ "Take", 4, take }, { "Version", 4, version }, { "Line", 2, user_line }, { "Block", 3, user_block },
 	{ "EnvLine", 2, env_line }, { "Drawer", 3, drawer },
 };
-static const char *const says[] = { "Title", "Text", "Mark", "Needs", "Size", "Unless", "Group", "Level", "Beside", "Files" };
+static const char *const says[] = { "Title", "Text", "Mark", "Needs", "Size", "Unless", "Group", "Level", "Beside", "Files", "With" };
 
 /* the changes of an extra noted and its new files written: its tree, then its actions */
 static int prepare(struct extra *x)
@@ -910,9 +911,12 @@ static s32 run(void)
 	}
 	if (recover()) { say(S_NOTBACK, (u32)why, 0); return 20; }
 	for (k = 0; k < nex; k++) if (ex[k].on) {
+		int j;
 		r = install(&ex[k]);
 		if (r < 0) return 20;
-		if (r) rc = 10;
+		if (r) { rc = 10; continue; }
+		/* the one that must be of the same build (With; it stands later in the list) is put on again where the system has it */
+		if (ex[k].with) for (j = k + 1; j < nex; j++) if (same(ex[j].key, ex[k].with) && there(&ex[j])) ex[j].on = 1;
 	}
 	return rc;
 }

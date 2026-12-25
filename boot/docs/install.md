@@ -146,6 +146,7 @@ Extra describes the extra first:
 | `Size` *n* | KB it takes on an FFS volume of 512-byte blocks (data and file headers) |
 | `Mark` *path* | the extra counts as installed on a system that has this file |
 | `Needs` *name* | this extra has to be on the system (its Mark), or be installed in the same call |
+| `With` *name* | when this one is installed, the extra *name*, which stands later in List, is put on again if the system has it (its Mark): files of both that must be of one build. MacDisks has it for HFSPlusWrite |
 | `Unless` *text* *reason* | not chosen at the start on a system with this text (any case) in S:User-Startup; *reason* says why. Several lines: any of them |
 | `Files` *reason* *path*... | not chosen at the start on a system that lacks one of these files (at most 6 a line); *reason* says why. Several lines: any of them |
 
@@ -173,7 +174,8 @@ Template `TO/A/K,EXTRAS/M,FROM/K,LIST/S`; FROM is PROGDIR:Extras when left out. 
 installer does), needs
 dos.library 37 and takes a stack of its own. No requester opens: a full or missing volume is an error in the output. The
 target need not be the running system. Extras are named as in List, in any case; they are installed in List's order,
-whatever the order of the arguments, so one that another needs comes first.
+whatever the order of the arguments, so one that another needs comes first. One that a With line puts on again has its line in the
+output like the others.
 
 LIST changes nothing and writes one line per extra, twelve fields separated by TABs: name, state, KB, title, text, the name
 of the one it needs, place, group, level, the names of Beside (divided by commas), the text of Beside, the reason of
