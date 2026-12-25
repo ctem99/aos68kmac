@@ -315,13 +315,26 @@ described in the header of each patch. Behaviour without them:
   double-buffered Picasso96 screens).
 - qemu-scsi-daynaport.patch, qemu-bluescsi-toolbox.patch: the BlueSCSI's DaynaPORT network device and its
   Toolbox commands.
+- qemu-via-timek-hold.patch: on a loaded host a start of the Mac ROM ends in a system error now and then (seen once
+  in 35 starts).
+- qemu-m68k-pack-unpk.patch: PACK and UNPK, which a 68040 has, run as OR, and the word after them as an
+  instruction. The start does not use them; a program that does goes wrong (a game that unpacks its score with
+  UNPK ends with an access fault). For such programs the image needs this patch too.
+- qemu-adb-end-of-read.patch: a key pressed while the processor is held up at the end of an ADB read can be lost.
+  The image does not need it.
 - qemu-coreaudio-volume.patch, qemu-esp-pdma-stall.patch: for tests (sound output silent unless
   QEMU_AUDIO_VOLUME is set; SCSI pseudo-DMA stalls with bus errors for its fault tests).
+- qemu-scsi-disk-guest-time.patch: for measurements (AOS_DISK_NS: a disk answers after a set time of the guest's clock;
+  without the variable nothing changes).
 
 On macOS (Xcode command line tools, glib, pixman, pkg-config and ninja from Homebrew, Python 3.11 or later),
 boot/qemupatches/build_qemu.sh fetches, checks, patches and builds it into a separate prefix:
 
     QEMU_PATCHES=qemu-m68k-movec-68040.patch sh boot/qemupatches/build_qemu.sh $HOME/qemu-aosmac
+
+or, with PACK and UNPK as well:
+
+    QEMU_PATCHES="qemu-m68k-movec-68040.patch qemu-m68k-pack-unpk.patch" sh boot/qemupatches/build_qemu.sh $HOME/qemu-aosmac
 
 On Linux, the steps of build_qemu.sh without the Cocoa display, in a separate drawer, after the packages
 (Ubuntu 24.04 names: the minimal set of qemu's docs/devel/build-environment.rst with libslirp-dev for --enable-slirp;
