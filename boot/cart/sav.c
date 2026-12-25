@@ -40,6 +40,8 @@ COLD void sav_end(void) { if (so) so->end(); }
 COLD void sav_take(u32 *r)
 {
 	if (ak) ak->on((chip_set & ~1) == 2);           /* a state loaded may hold Akiko at work (cd32/akiko.c ak_tick) */
+	if (blt.on == 1) blit_done();                   /* no state holds a blit under way (chip.c): it is finished */
+	if (!(sav_req & 1)) blt.on = 0;                 /* a load: nor one that waits for its DMA */
 	if (so) { so->take(r); return; }
 	sav_req = 0;
 	puts_("[sav] nothing saved: the save module is not loaded (WHDLoad's start loads it from the boot disk)\n");

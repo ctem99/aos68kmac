@@ -954,6 +954,7 @@ aline_hook:
 	move.l	%d2, -0x1000(%a1)
 	bra.s	.Lal_done
 .Lal_cw:					/* a register with side effects: custom_write(offset, word), a long as two */
+	move.l	%a0, trap_fr			/* chip.c blit_start */
 	btst	#8, %d1
 	beq.s	1f
 	cmp.w	#0x1FC, %d6
