@@ -1,7 +1,7 @@
 /* SystemFolder: the system folder without the folder filesystem (C:SystemFolder, first line of the
  * boot partition's S:Startup-Sequence; amiga/sysfolder_install.py). When the partition's root is the
- * boot volume although the drives record (../drives.h, handoff page $F7F200) names a system folder on
- * it (the folder filesystem is not on the boot disk, or was not started), the command
+ * boot volume although the drives record (../drives.h, handoff page $F7F200) names a system folder on it or
+ * on the Mac's HFS partition (the folder filesystem is not on the boot disk, or was not started), the command
  *  1. assigns C:, S:, L:, LIBS:, DEVS:, FONTS:, LOCALE:, HELP: and ENVARC: to the folder's drawers that
  *     exist (ENVARC: to Prefs/Env-Archive), and SYS: to the folder (dos.library AssignLock);
  *  2. makes the folder's S:Startup-Sequence the shell's command file (dos/dosextens.h struct
@@ -14,8 +14,11 @@
  * runs it again: as the boot volume of the folder filesystem (SYS: is then served by the handler of a
  * device node with the DosType 'FOLD', drives/drives.c Folder), or after the assigns (SYS: is then the
  * folder: SameLock). Both times the command returns 5 without a message.
- * The folder is named from the root of the current directory's volume (":" and the record's path): the
- * boot Shell's current directory stays on the partition when SYS: is assigned.
+ * A folder of the AmigaDOS partition is named from the root of the current directory's volume (":" and the
+ * record's path): the boot Shell's current directory stays on the partition when SYS: is assigned. One on
+ * the Mac's HFS partition is named from the device of the DosType 'MAC\0' ("MAC0:" and the path), which the
+ * drives module makes before it looks for the folder filesystem (drives/drives.c MacNode); as the first line
+ * of the Startup-Sequence the command runs before any mount entry makes another.
  * Position independent, one hunk, no relocations (bench/mkhunk.py), so no pointer tables: the
  * strings are arrays in one structure. */
 typedef unsigned char u8;
@@ -68,43 +71,61 @@ static void out(void *dos, const char *s)
 #define UnLock_(l)        call(dos, -90, 0, (l), 0, 0, 0, 0)
 #define AssignLock_(n, l) call(dos, -612, 0, (u32)(n), (l), 0, 0, 0)
 
-/* SYS: on a folder disk of the drives module: the device node whose handler port is the port of a lock
- * on SYS: (dos/dosextens.h struct FileLock fl_Task +12; struct DosList dol_Task +8, dol_Startup +28;
- * dos/filehandler.h struct FileSysStartupMsg fssm_Environ +8, DosEnvec de_TableSize +0, de_DosType +64)
- * has the DosType 'FOLD' */
+/* A device node of the DosType type (dos/dosextens.h struct DosList dol_Task +8, dol_Startup +28, dol_Name +40;
+ * dos/filehandler.h struct FileSysStartupMsg fssm_Environ +8, DosEnvec de_TableSize +0, de_DosType +64), with
+ * port only the one of that handler port; name (32 bytes, or 0): its name with ":". The startup of a handler
+ * that is no filesystem may be a number or a string: an environment is read only in RAM (exec TypeOfMem) */
+static int find_dev(void *dos, u32 type, u32 port, char *name)
+{
+	u32 dl, st, env, i;
+	const u8 *b;
+	int r = 0;
+
+	dl = call(dos, -654, 0, 5, 0, 0, 0, 0);                          /* LockDosList(LDF_DEVICES | LDF_READ) */
+	while (!r && (dl = call(dos, -690, 0, dl, 4, 0, 0, 0)))          /* NextDosEntry(, LDF_DEVICES) */
+		if ((!port || *(u32 *)(dl + 8) == port) && (st = *(u32 *)(dl + 28)) > 64 && (env = *(u32 *)((st << 2) + 8)) &&
+		    call(*(void **)4, -534, 0, 0, 0, 0, 0, env << 2) && *(u32 *)(env << 2) >= 16 && *(u32 *)((env << 2) + 64) == type) {
+			r = 1;
+			if (name) {
+				b = (const u8 *)(*(u32 *)(dl + 40) << 2);
+				for (i = 0; i < b[0] && i < 30; i++) name[i] = b[i + 1];
+				name[i] = ':'; name[i + 1] = 0;
+			}
+		}
+	call(dos, -660, 0, 5, 0, 0, 0, 0);                               /* UnLockDosList */
+	return r;
+}
+
+/* SYS: on a folder disk of the drives module: the node whose handler port is the port of a lock on SYS:
+ * (struct FileLock fl_Task +12) has the DosType 'FOLD' */
 static int on_folder(void *dos)
 {
-	u32 l, port, dl, st, env;
-	int r = 0;
+	u32 l, port;
 
 	if (!(l = Lock_(S.sys))) return 0;
 	port = *(u32 *)((l << 2) + 12);
 	UnLock_(l);
-	dl = call(dos, -654, 0, 5, 0, 0, 0, 0);                          /* LockDosList(LDF_DEVICES | LDF_READ) */
-	while ((dl = call(dos, -690, 0, dl, 4, 0, 0, 0)))                /* NextDosEntry(, LDF_DEVICES) */
-		if (*(u32 *)(dl + 8) == port && (st = *(u32 *)(dl + 28)) > 64 && (env = *(u32 *)((st << 2) + 8)) &&
-		    *(u32 *)(env << 2) >= 16 && *(u32 *)((env << 2) + 64) == 0x464F4C44)
-			r = 1;
-	call(dos, -660, 0, 5, 0, 0, 0, 0);                               /* UnLockDosList */
-	return r;
+	return find_dev(dos, 0x464F4C44, port, 0);
 }
 
 __attribute__((section(".text.entry"))) int _start(void)
 {
 	const struct drv_rec *r = (const struct drv_rec *)DRV_ADDR;
 	void *sys = *(void **)4, *dos;
-	char path[160], *end;
+	char path[160], dev[32], *end;             /* 31 + 93 + 1 + 17 characters at most */
 	u32 root, l, i, cli, fh, old;
 
-	if (!drv_valid(r) || r->sys_kind != DRV_FFS || !r->sys_path[0]) return 5;
+	if (!drv_valid(r) || (r->sys_kind != DRV_FFS && r->sys_kind != DRV_HFS) || !r->sys_path[0]) return 5;
 	if (!(dos = (void *)call(sys, -552, 37, 0, 0, 0, 0, (u32)S.dos))) return 5;   /* OpenLibrary */
 	if (on_folder(dos)) {
 		call(sys, -414, 0, 0, 0, 0, 0, (u32)dos);
 		return 5;
 	}
-	end = sput(sput(path, S.root), r->sys_path);
-	if (!(root = Lock_(path))) {
-		out(dos, S.nofolder); out(dos, path + 1); out(dos, S.nl);
+	sput(dev, S.root);
+	i = r->sys_kind == DRV_FFS || find_dev(dos, 0x4D414300, 0, dev);
+	end = sput(sput(path, dev), r->sys_path);
+	if (!i || !(root = Lock_(path))) {
+		out(dos, S.nofolder); out(dos, path[0] == ':' ? path + 1 : path); out(dos, S.nl);
 		call(sys, -414, 0, 0, 0, 0, 0, (u32)dos);                    /* CloseLibrary */
 		return 5;
 	}

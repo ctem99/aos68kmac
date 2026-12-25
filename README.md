@@ -33,9 +33,10 @@ Target of the present build: the Quadra 800.
 | Mac volumes | HFS read and written; HFS+ and ISO 9660 read | boot/docs/cd-hfs.md |
 | BlueSCSI shared folder | files read and written, not deleted or renamed (qemu only) | boot/docs/cd-hfs.md |
 | Floppy drives | DF0: to DF3: on ADF images in RAM | boot/docs/floppy.md |
+| The Mac's floppy drive | PC and Mac disks of 1.44 MB, 720 KB and 800 KB in the built-in drive with a SWIM2 controller (tested in an emulator only) | boot/docs/floppy.md |
 | Floppy and CD images | attached to the hard drive's image as they are, for a system's own installer on empty partitions or beside an installed system | boot/docs/floppy.md |
 | Drives and folders | disk image files and Mac folders as Amiga volumes | boot/docs/drives.md |
-| Input | ADB keyboard and mouse; a joystick layer for games | boot/docs/devices.md |
+| Input | ADB keyboard and mouse; ADB game pads (not yet tried on a real one); a joystick layer for games | boot/docs/devices.md |
 | Sound, serial, MIDI | the Mac's sound chip; both serial ports; printing | boot/docs/serial-midi.md |
 | Network | the Mac's Ethernet port; the Wi-Fi of a BlueSCSI | boot/docs/network.md |
 | Early Startup Control | display, CPU, memory, floppy and sound settings; profiles; settings for single programs; the Kickstart started from | boot/docs/bootmenu.md |

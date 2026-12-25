@@ -68,6 +68,8 @@ void chip_select(int set);
 enum { JOY_UP, JOY_DOWN, JOY_LEFT, JOY_RIGHT, JOY_RED, JOY_BLUE, JOY_GREEN, JOY_YELLOW, JOY_PLAY, JOY_FWD, JOY_RWD, JOY_N };
 extern u8 joy_keys[JOY_N];
 extern volatile u8 joy_on, joy_layout;
+struct dx_adb;
+extern void (*pad_fn)(struct dx_adb *);         /* adb.c: a game pad's module (pad/pad.c), or 0 */
 extern volatile u8 ovl_on;          /* status overlay shown (vecs.c ovl_draw; adb.c: Command + Control + O) */
 extern volatile u32 joy_bits;
 void joy_hook(void);
@@ -171,9 +173,11 @@ int  vbr_ours(int n, u32 v);
 u32  vbr_get(int n);                             /* slot n of the Amiga table (guarded slots of page 0 included) */
 void vbr_put(int n, u32 v);
 void vbr_guard_low(volatile u32 *alias);
-int  vbr_low_fix(void);
-void vbr_low_enter(void);
+int  vbr_low_fix(int after);                    /* around a write into page 0 */
+void vbr_low_enter(int s);
 extern volatile u32 *vbr_low_w;
+int  vecs_prog_ram(u32 a);                       /* vecs.c: a lies in RAM a program can own */
+void low_shut(void);                             /* chip.c: a program starts: page 0 write protected again */
 void custom_rmode(int on);                       /* chip.c: a program runs on VBR 0: page 0 protected */
 void low_open(void);                             /* chip.c: page 0 writable (the program's own memory) */
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */

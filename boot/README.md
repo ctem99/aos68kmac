@@ -14,6 +14,7 @@ Index of the source. Details: the topic files in docs/.
 | stage2.c, stage2.S, stage2.ld, bootcfg.c, s2prof.c, mactrap.inc | stage 2: machine facts, boot settings, Mac profile, memory layout, takeover |
 | s2video.c, s2video.h, boards.h | stage 2: the Mac's further displays opened and set; their records for Picasso96 and Hardware Options |
 | s2pad.c, pad/pad.h | stage 2: ADB game pads looked for and switched to their pad mode; the pad types and the hand-over to the cartridge |
+| pad/pad.c | the pad's replies turned into the joystick on port 2, a module of the boot disk (docs/devices.md "Game pads (ADB)") |
 | memmap.h, autocfg.h, bootcfg.h, caps.h, report.h, hwctx.h, sccclk.h | shared formats: memory layout, Automatic settings, settings block, capability table, report table, hardware test hand-over, TRxC clock measurement |
 | macdrv/ | Mac disk driver of the driver partition |
 | cart/ | the cartridge at $F00000: virtual chips, MMU tables, devices, diagnostics |
@@ -30,6 +31,7 @@ Index of the source. Details: the topic files in docs/.
 | saga/ | the chip set SAGA's chunky plane, a module of the boot disk (docs/cartridge.md "Chip set SAGA") |
 | chips/ | parts of the custom chips' emulation outside the cartridge, a module of the boot disk (docs/cartridge.md "The chips' module") |
 | cd32/, cdfs/, diskimage/ | cd.device and freeanim.library, CD filesystem install, diskimage.device install |
+| macfloppy/ | macfloppy.device, the Mac's own floppy drive (SWIM2; MFM and GCR disks), EjectFloppy, their install |
 | ahi/ | macsound.audio, the driver of the audio system AHI for the Mac's sound chip, with its mode file (docs/ahi.md) |
 | toolboxfs/ | ToolboxFileSystem: the shared folder of a BlueSCSI's SD card as a volume, with its install |
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
@@ -45,6 +47,7 @@ Index of the source. Details: the topic files in docs/.
     make p96        # out/p96/Mac.card (install: p96/install.py <hdf>)
     make macchipset # out/MacChipset (install: monitor/install.py <hdf>)
     make net        # out/net/macether.device, daynaport.device, dhcpc, httpget (install: net/install.py <hdf> --id <SCSI ID>)
+    make macfloppy  # out/macfloppy/macfloppy.device, EjectFloppy (install: macfloppy/install.py <hdf>)
     make ahi        # out/ahi/macsound.audio, MACSOUND (places on the volume: docs/ahi.md)
     make folderfs   # out/folderfs/FolderFileSystem (install: folderfs/install.py <hdf> NAME=PATH)
     make macserial  # out/MacSerial (install: amiga/serial_install.py <hdf>)
@@ -97,11 +100,11 @@ The output of a release build is scanned for the words of the trace scan; a hit 
 | docs/memory.md | memory layout, MMU tables, ColdReboot, RAM use by part, Memory Options, chip RAM size, 24-bit addressing | memmap.h, the MMU, the handoff page, RAM sizes, cutting RAM use |
 | docs/bootmenu.md | Early Startup Control, menu module and call table, capability table, ghosting, Automatic, settings block, Paula levels, profiles, program records (ENVARC:Records, LoadRecords) | cart/bootmenu/, autocfg.h, bootcfg.h, caps.h, a new setting or page, sound output |
 | docs/p96.md | Picasso96 Memory, board memory, DAFB video base, further displays | p96/, RTG display |
-| docs/devices.md | ADB keyboard and mouse, SCSI block transfers of macscsi.device, diskimage.device | cart/adb.c, cart/scsi.c transfers, disk image files |
+| docs/devices.md | ADB keyboard and mouse, ADB game pads, SCSI block transfers of macscsi.device, diskimage.device | cart/adb.c, cart/scsi.c transfers, disk image files |
 | docs/cd-hfs.md | CD-ROM units, CD32 programs (cd.device, disc changer, discs that take over), Mac volumes, the filesystem handler (HFS read/write, HFS+, ISO 9660), the BlueSCSI's shared folder as a volume | cart/scsi.c units, macfs/, cdfs/, cd32/, toolboxfs/ |
-| docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits | cart/floppy/, amiga/floppy.c, Floppy Options, trackloaders |
+| docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits; the Mac's own floppy drive, EjectFloppy | cart/floppy/, macfloppy/, amiga/floppy.c, Floppy Options, trackloaders |
 | docs/drives.md | disk image files as hard disks, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
-| docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, SLIP, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
+| docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, MacPPP, SLIP, MacSerial, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
 | docs/ahi.md | AHI programs through the Mac's sound chip: the driver, its way to the mixer, buffer and rate, the check | ahi/, the hook in cd32/cdda.h |
 | docs/network.md | the Ethernet port's and the BlueSCSI Wi-Fi's SANA-II drivers, the choice between them, DP83932 facts, DMA and the data cache | net/, network drivers, AmiTCP |
 | docs/install.md | install CD layout (mkcd.py), the port's additions as extras, installer, installation on the host | mkcd.py, extras.py, amiga/extras.c, amiga/installer.c, any install script |

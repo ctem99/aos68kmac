@@ -1,0 +1,57 @@
+qemu 11.1.2 (hw/misc/mac_via.c): a start of the Quadra 800 ROM no longer ends in a system error in its timing
+calibration (rare, on a loaded host: seen once in 35 starts, not in 100 others). The ROM's SETUPTIMEK ($40800800 in ROM
+$F1ACAD13, StartInit.a) counts how often four loops turn in 1 ms of VIA1 timer 2: it opens the interrupts, runs the loop, and timer 2's interrupt handler
+leaves it by a jump to "timed out" ($4080084E), which stores the count and takes the next entry of a table. The first
+loop, 65536 turns of an empty DBRA, lasts 6 ms on the machine (TimeDBRA is $2A00 there) and well below 1 ms in qemu: it
+then goes to "timed out" by itself, interrupts open and timer 2 still running. When the host does not run the processor's
+thread until timer 2 has fired, the interrupt comes between $4080084E and the set-up of the next loop ($40800838), "timed
+out" runs twice for one loop, the table pointer is off by one entry, and the ROM jumps to $40801576: bus error, system
+error 1, the start stands at $4080280E. It is a matter of qemu alone, at any start of the ROM, the first one included.
+Timer 2 is now held during the first loop, told by the writes to the VIA that the existing calibration code follows; its
+result was replaced at the end of the calibration already. The other three loops read a device in each turn and are
+measured as before. Apply with patch -p1.
+
+--- a/hw/misc/mac_via.c	2026-12-25 07:45:57
++++ b/hw/misc/mac_via.c	2026-12-25 07:45:58
+@@ -952,6 +952,16 @@
+         }
+         break;
+     case 3:
++    case 8:
++    case 9:
++        if (addr == VIA_REG_T2CH && val == 0x3 && v1s->timer_hack_state != 9) {
++            /*
++             * SETUPTIMEK loads the counter twice for each of its loops: 3 is
++             * the first load of the first loop (empty DBRA), 8 its second
++             * load, 9 all the loops after it
++             */
++            v1s->timer_hack_state = v1s->timer_hack_state == 3 ? 8 : 9;
++        }
+         if (addr == VIA_REG_IER && val == 0x20) {
+             /*
+              * VIA_REG_IER: update at end of SETUPTIMEK
+@@ -1080,6 +1090,24 @@
+     mos6522_write(ms, addr, val, size);
+ 
+     switch (addr) {
++    case VIA_REG_T2CH:
++        /*
++         * SETUPTIMEK's first loop (65536 empty DBRA) takes 6 ms on a real
++         * Q800, so that timer 2 always ends it after 1 ms. Here it is over
++         * before that: the loop has then ended by itself with interrupts open,
++         * and a timer 2 interrupt that comes before the next loop is set up
++         * runs the end of the first loop again, which takes the next entry of
++         * the table for an address and jumps into nowhere. The timer is held
++         * for this loop: it always ends by itself, and its result (TIMEDBRA)
++         * is replaced at the end of the calibration in any case.
++         */
++        if (val == 0x3 && (v1s->timer_hack_state == 3 ||
++                           v1s->timer_hack_state == 8)) {
++            timer_del(ms->timers[1].timer);
++            ms->timers[1].next_irq_time = INT64_MAX;
++        }
++        break;
++
+     case VIA_REG_B:
+         via1_rtc_update(v1s);
+         via1_adb_update(v1s);
