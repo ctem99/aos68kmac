@@ -433,20 +433,19 @@ void nubus_scan(int items)
 	char m[64], nm[40];
 	nsl = 0;
 	for (i = 0; i < 7; i++) {
-		u8 info[32], fh[20];
-		long e;
-		u32 k;
+		u8 fh[20];
+		u32 info;
 		if (rom_gone) break;
-		mset(info, 0, sizeof info); mset(spb, 0, sizeof spb);
-		spb[0x31] = slots[i]; SPL(0) = (u32)info;
-		e = (s16)mac_slot(0x10, spb);
-		if (e || *(s16 *)(info + 4)) continue;
+		/* sFindSInfoRecPtr: the record itself, as sReadInfo copies only its first 16 bytes (Slots.a sInfoRecSize),
+		 * without siROMAddr, the top of the declaration ROM */
+		mset(spb, 0, sizeof spb);
+		spb[0x31] = slots[i];
+		if ((s16)mac_slot(0x2F, spb) || !(info = SPL(0)) || (s16)R16(info + 4)) continue;
 		mset(fh, 0, sizeof fh); mset(spb, 0, sizeof spb);
 		spb[0x31] = slots[i]; SPL(0) = (u32)fh;
 		if ((s16)mac_slot(0x13, spb)) continue;
-		sl[nsl].slot = slots[i]; sl[nsl].lanes = (u8)(fh[19] & 0x0F); sl[nsl].top = *(u32 *)(info + 16);
+		sl[nsl].slot = slots[i]; sl[nsl].lanes = (u8)(fh[19] & 0x0F); sl[nsl].top = R32(info + 16);
 		sl[nsl].len = *(u32 *)(fh + 4); sl[nsl].crc = *(u32 *)(fh + 8);
-		(void)k;
 		nsl++;
 	}
 	for (i = 0; i < (u32)nsl; i++) {
