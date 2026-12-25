@@ -89,7 +89,7 @@ tests/blitref): a 3 x 16 word bob with a shift 144 -> 43, 5 x 32 133 -> 28, 32 x
 32, an area fill 127 -> 43. Lines (blit_line): 101 -> 67 a pixel; with one dot a line (BLTCON1 bit 1) nothing is
 written for the line's other pixels, and both fill bits at once fill exclusively, as Minimig and WinUAE have it
 (blitter.cpp 1144-1146, 1232). A line's first pixel goes to BLTDPT, the others where BLTCPT is ([HRM] hard_6 has both hold the
-word of the first pixel), and BZERO tells whether a line wrote any bit, as for an area. HWProbe SPEED "Blitter cookie-cut, A, B and C to D": 3830 -> 506 ns
+word of the first pixel), and BZERO tells whether a line wrote any bit, as for an area: some 1.4 instructions a pixel more. HWProbe SPEED "Blitter cookie-cut, A, B and C to D": 3830 -> 506 ns
 per word (qemu -icount).
 D-only blits (A, B and C off: clears and fills) take a
 second fast path (fill_plan, fill_run): no line or fill mode, a D modulo not below 0, D in chip RAM as above; every D
@@ -664,9 +664,11 @@ table", at address 0 as on a 68000.
   1024 x 64 words from D alone 131,324 colour clocks (chip 131,072; before: never seen); the interrupt after A to D of 20 x 64 words
   2,778 on average (chip 2,560), after 20 x 1 words 363 (chip 40): the trap and the tick; a queue of 300 blits of 4 x 4 by interrupts
   1.6 to 2.1 frames (before 4.0).
-  graphics.library waits for the blitter between two planes and before the next call, so its drawing on a native screen keeps the chip's pace
-  now (four planes, before and now): SetRast of 640 x 256 3.2 and 23.3 ms (chip 23.1), Text of 64 characters 6.7 and 7.1, of one 0.96 and 1.03, BltBitMap of
-  32 x 32 1.99 and 2.09, RectFill of 64 x 64 2.24 and 2.28, a line of 300 pixels 2.97 and 3.02, ScrollRaster of 640 x 200 38.9 and 39.0.
+  graphics.library waits for the blitter between two planes and before the next call, so its drawing on a native screen keeps the chip's
+  pace now. Four planes, before and now, ms a call: SetRast of 640 x 256 3.2 and 23.3 (chip 23.1), Text of 64 characters 6.7 and 7.1, of
+  one 0.96 and 1.03, BltBitMap of 32 x 32 1.99 and 2.09, RectFill of 64 x 64 2.24 and 2.28, a line of 300 pixels 2.97 and 3.02,
+  ScrollRaster of 640 x 200 38.9 and 39.0. A wait is longer than the chip's where the move is, as before: 2,000 words of D alone with a
+  modulo below 0 (blit_gen) 7,204 colour clocks for 4,000, a line of 500 pixels 4,088 for 2,000.
   Where the write itself took longer than the chip, the interrupt comes when the program has run on for the blit's time, at most 50 us. A
   tick that finds the program at the instruction after the write still puts it off (blt.hold, 4 times at most): Banshee sets the count
   its level 3 handler goes by in that instruction and waited for ever.
