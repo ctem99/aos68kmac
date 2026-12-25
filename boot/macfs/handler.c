@@ -179,45 +179,55 @@ static void to_stamp(u32 secs, struct DateStamp *d)
  * changed for one of the same type keeps it. A load file starts with a JMP to its entry and 'MFBE' at
  * offset 8 (bemod.c); the entry takes the call table and the kind, writes the table's addresses into its
  * JMPs to the server's functions and returns the back end's operations.
+ * For HFS+ L:MacFileSystem.hfspluswrite is tried first, the back end that also writes: without a line when it is
+ * not there, with one when it is not of this handler or does not load; then L:MacFileSystem.hfsplus.
  * LoadSeg sends its packets from the server's process port, which no unit's packets use (each unit has a
  * port of its own); the process's requesters are off meanwhile (pr_WindowPtr -1: L: not there fails). */
 #define BEC_INIT(r, name, core, params) core,
 static const struct be_calls be_calls = { BEC_MAGIC, BEC_VERSION, sizeof(struct be_calls), BEC_CALLS(BEC_INIT) };
 static const char *const be_file[3] = { 0, "L:MacFileSystem.hfsplus", "L:MacFileSystem.iso" };
-static struct { BPTR seg; const struct fsops *ops; s32 users; } be[3];
+static const char be_writer[] = "L:MacFileSystem.hfspluswrite";
+static struct { BPTR seg; const struct fsops *ops; s32 users; const char *file; } be[3];     /* file: the name loaded */
 
-static void be_log(int k, const char *what)
+static void be_log(const char *file, const char *what, const char *more)
 {
-	char t[64];
-	strcpy(t, be_file[k]);
+	char t[96];
+	strcpy(t, file);
 	strcat(t, what);
+	strcat(t, more);
 	sys_log(t);
+}
+
+/* The load file as the back end of kind k; 0 = not loaded. last: no other file is tried after it */
+static int be_load(int k, const char *file, int last)
+{
+	struct Process *me = FindTask(0);
+	APTR win = me->pr_WindowPtr;
+	const struct fsops *ops = 0;
+	BPTR seg;
+	u8 *code;
+	me->pr_WindowPtr = (APTR)-1;
+	seg = LoadSeg(file);
+	me->pr_WindowPtr = win;
+	code = (u8 *)BADDR_(seg) + 4;
+	if (seg && *(u32 *)(code + 8) == BEMOD_MAGIC) {
+		ops = ((const struct fsops *(*)(const struct be_calls *, int))code)(&be_calls, k);
+		CacheClearU();                         /* the entry wrote the addresses of its calls into its code */
+	}
+	if (!ops) {
+		if (last || seg || me->pr_Result2 != E_NOTFOUND)
+			be_log(file, seg ? " is not of this handler" : " not loaded", last ? ": volume not mounted" : "");
+		if (seg) UnLoadSeg(seg);
+		return 0;
+	}
+	be[k].seg = seg; be[k].ops = ops; be[k].file = file;
+	be_log(file, " loaded", "");
+	return 1;
 }
 
 const struct fsops *be_get(int k)
 {
-	if (!be[k].seg) {
-		struct Process *me = FindTask(0);
-		APTR win = me->pr_WindowPtr;
-		const struct fsops *ops = 0;
-		BPTR seg;
-		u8 *code;
-		me->pr_WindowPtr = (APTR)-1;
-		seg = LoadSeg(be_file[k]);
-		me->pr_WindowPtr = win;
-		code = (u8 *)BADDR_(seg) + 4;
-		if (seg && *(u32 *)(code + 8) == BEMOD_MAGIC) {
-			ops = ((const struct fsops *(*)(const struct be_calls *, int))code)(&be_calls, k);
-			CacheClearU();                 /* the entry wrote the addresses of its calls into its code */
-		}
-		if (!ops) {
-			be_log(k, seg ? " is not of this handler: volume not mounted" : " not loaded: volume not mounted");
-			if (seg) UnLoadSeg(seg);
-			return 0;
-		}
-		be[k].seg = seg; be[k].ops = ops;
-		be_log(k, " loaded");
-	}
+	if (!be[k].seg && !(k == BE_HFSP && be_load(k, be_writer, 0)) && !be_load(k, be_file[k], 1)) return 0;
 	be[k].users++;
 	return be[k].ops;
 }
@@ -230,7 +240,7 @@ static void be_trim(void)
 	for (k = BE_HFSP; k <= BE_ISO; k++) if (be[k].seg && !be[k].users) {
 		UnLoadSeg(be[k].seg);
 		be[k].seg = 0; be[k].ops = 0;
-		be_log(k, " unloaded");
+		be_log(be[k].file, " unloaded", "");
 	}
 }
 

@@ -34,6 +34,9 @@ the drives module puts it in its place before DOS and exec restarts with it: boo
   serial says why.
 - Keys held at the Mac startup or during stage 2's 3 s countdown: P the Mac profile ("Machine
   reports"), F the Full Check's Mac part (diagnostics.md "Full check"), D the hardware test (diagnostics.md "Hardware test").
+- Key held at the Mac startup only: M, the Mac's next startup disk (Mac OS), with nothing changed: neither the disk nor
+  the startup disk chosen in PRAM is written, and the next startup without the key is AmigaOS again. It is read once,
+  at the start of stage 2, not in the countdown, and goes before P, D and F.
 
 ## Other Macs
 
@@ -67,7 +70,7 @@ HFS volume) and starts from the next startup device, as with a disk that does no
   (rom_parts, fontgen.py glyphs), in the payload's stage 2 and in "Loader", so the fallback has it as well.
 - Status for test beds: ApplScratch $A78 holds 'S1' and stage 1's error, then 'S2' and the gate's
   status (1 identified, 2 supported, 3 restart for 32-bit addressing, 4 message, 5 Kickstart not read,
-  6 returned, 7 returned with the Mac profile, 8 precondition failed, 9 takeover); $A7C the Gestalt
+  6 returned, 7 returned with the Mac profile, 8 precondition failed, 9 takeover, 10 M held); $A7C the Gestalt
   machine type ($FFFFFFFF without Gestalt), $A80 CPUFlag and the ROM version word.
 - Results per model: tests/models.py.
 

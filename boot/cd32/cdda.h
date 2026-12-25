@@ -3,6 +3,11 @@
  * mix) takes its samples beside Paula's. The players are cd.device (cdd.c) and the Akiko module (akiko.c); each lies
  * in memory of its own and is found through the handoff page's CDDA_SLOT.
  *
+ * Another program that adds sound to the mixer takes the slot with a hook of its own, whose under names a cell; a CD's
+ * player that finds such a hook registers in that cell, and the hook in the slot calls it before it adds its own sound.
+ * It puts itself in and out under Disable(); the VIA1 tick (IPL 6) can still come between its two stores and leave it a
+ * CD's hook that has just ended or been paused, which takes itself out at its next call (cdda_mix).
+ *
  * Level: a track at full scale is as loud as Paula's two channels of a side at full volume, the CD32's own mixture
  * (MAME amiga.cpp: each channel of Paula 0.50, two on a side, the CD 1.00).
  *
@@ -11,18 +16,25 @@
 #ifndef CDDA_H
 #define CDDA_H
 
-#define CDDA_SLOT  19                   /* RTGINFO index ($00F7F14C): struct cdda_hook of the track now played; 0: none.
+#define CDDA_SLOT  19                   /* RTGINFO index ($00F7F14C): struct cdda_hook of the sound now added; 0: none.
                                          * Cleared at every start (cart/vecs.c) */
 #define CDDA_MAGIC 0x43444441u          /* 'CDDA': the slot's memory is still a player's */
 struct cdda_hook {
 	unsigned int magic;
 	/* adds n samples to the left and the right sums, 128 to a step of the sound chip (at the VIA1 tick, IPL 6) */
 	void (*mix)(struct cdda_hook *h, short *l, short *r, int n);
+	volatile unsigned int *under;   /* the cell in which a CD's player registers while this hook has the slot; 0: a CD's player */
 };
 
 #ifdef CDDA_PLAYER
 #define CDDA_BY_DRIVE() (((volatile unsigned int *)0x00F7F000)[0] == 0x414F5348 && (((volatile unsigned int *)0x00F7F000)[17] & 0x20))
-#define CDDA_NOW   (((volatile unsigned int *)0x00F7F100)[CDDA_SLOT])
+static volatile unsigned int *cdda_cell(void)
+{
+	volatile unsigned int *s = (volatile unsigned int *)0x00F7F100 + CDDA_SLOT;
+	struct cdda_hook *h = (struct cdda_hook *)*s;
+	return h && h->magic == CDDA_MAGIC && h->under ? h->under : s;
+}
+#define CDDA_NOW   (*cdda_cell())       /* the hook of the CD's player: in the slot, or below the one that has it */
 #define CDDA_RAW   2352                 /* bytes of a sector, 588 stereo samples of 4 */
 #define CDDA_STEP  129867u              /* 44100 / 22254.545 samples a sample of the sound chip, 16.16 */
 #define CDDA_FULL  0x7FFF               /* gain: the track as it is */
@@ -56,6 +68,7 @@ static short cdda_add(int sum, int x, int gain)
 static void cdda_mix(struct cdda_hook *h, short *l, short *r, int n)
 {
 	struct cdda *d = (struct cdda *)h;
+	if (d->hold) { CDDA_NOW = 0; return; }
 	d->heard += (unsigned int)n;
 	while (n) {
 		const unsigned int *s = d->ring + (d->out & d->mask) * (CDDA_RAW / 4);
@@ -86,7 +99,7 @@ static void cdda_mix(struct cdda_hook *h, short *l, short *r, int n)
 static void cdda_start(struct cdda *d, unsigned int lsn, unsigned int n)
 {
 	CDDA_NOW = 0;
-	d->h.magic = CDDA_MAGIC; d->h.mix = cdda_mix;
+	d->h.magic = CDDA_MAGIC; d->h.mix = cdda_mix; d->h.under = 0;
 	d->in = d->out = 0; d->total = n; d->start = lsn;
 	d->pos = d->prev = d->starved = d->heard = 0;
 }

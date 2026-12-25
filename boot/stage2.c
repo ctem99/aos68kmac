@@ -68,6 +68,7 @@ extern void mac_restart(void) __attribute__((noreturn));
 extern void takeover(void *h) __attribute__((noreturn));
 /* gate.c: the message on the screen, then back to the ROM (the Mac starts from its next disk) */
 extern void gate_stop(const char *l1) __attribute__((noreturn));
+extern void s2_exit(void) __attribute__((noreturn));   /* stage2.S: back to the ROM without a message */
 
 /* screen strings */
 #define S_PAYLOAD "Not started: Kickstart (startup partition damaged)."
@@ -764,6 +765,13 @@ void stage2_main(u32 base, u32 scsi_id)
 	prof_key = key_p();          /* P held at the Mac startup: the Mac profile (s2prof.c) */
 	if (key_down(0x02)) keys |= HWC_KEY_D;   /* D: hardware test (hwtest/); F: Full Check, Mac part (ADB key codes) */
 	if (key_down(0x03)) keys |= HWC_KEY_F;
+	/* M: the Mac starts from its next startup disk (ApplScratch status 10), with nothing written. Only here: up to
+	 * this line stage 2 has set up the SCC and VIA1 PA3 alone, PA3 as the ROM does (UniversalTables.a VIA1InitWombat) */
+	if (key_down(0x2E)) {
+		puts_("\n[s2] M held: the Mac starts from its next disk\n");
+		LM32(0xA78) = 0x5332000A;
+		s2_exit();
+	}
 
 	puts_("\n\n==== stage 2 loader v0 (30.11.2026) ====\n");
 	puts_("[s2] serial: 9600 8N1 on both ports (modem = SCC A, printer = SCC B)\n");
