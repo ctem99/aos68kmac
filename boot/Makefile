@@ -96,6 +96,10 @@ S2FLAGS ?=
 $(O)/stage2.o: CF = $(CHIPFLAGS) $(S2FLAGS) -mpcrel
 $(O)/stage2.o: stage2.c $(O)/stage2.o.cmd | $(O)
 	$(CCMD) $(DEP) -c stage2.c -o $@
+# further displays (s2video.c, boards.h)
+$(O)/s2video.o: CF = $(S2FLAGS) -mpcrel
+$(O)/s2video.o: s2video.c $(O)/s2video.o.cmd | $(O)
+	$(CCMD) $(DEP) -c s2video.c -o $@
 # boot settings (bootcfg.c, bootcfg.h): the settings block of the boot disk -> HWINFO
 $(O)/bootcfg.o: CF = -mpcrel
 $(O)/bootcfg.o: bootcfg.c $(O)/bootcfg.o.cmd | $(O)
@@ -133,8 +137,8 @@ $(O)/s2prof.o: s2prof.c $(O)/s2prof.o.cmd | $(O)
 	$(CCMD) $(DEP) -c s2prof.c -o $@
 
 # PIC check: link at 0 and at 0x10000; the binaries must be identical
-S2OBJ = stage2s.o gate.o s2prof.o divmul.o stage2.o bootcfg.o
-$(O)/stage2.bin: $(O)/stage2.o $(O)/bootcfg.o $(O)/s2prof.o $(O)/stage2s.o $(O)/gate.o $(O)/divmul.o stage2.ld
+S2OBJ = stage2s.o gate.o s2prof.o divmul.o stage2.o bootcfg.o s2video.o
+$(O)/stage2.bin: $(O)/stage2.o $(O)/bootcfg.o $(O)/s2video.o $(O)/s2prof.o $(O)/stage2s.o $(O)/gate.o $(O)/divmul.o stage2.ld
 	cd $(O) && $(LD) --defsym BASE=0 -T $(CURDIR)/stage2.ld -o stage2.elf $(S2OBJ) && \
 	  $(LD) --defsym BASE=0x10000 -T $(CURDIR)/stage2.ld -o stage2b.elf $(S2OBJ)
 	$(CHKBIN) $(O)/stage2.elf

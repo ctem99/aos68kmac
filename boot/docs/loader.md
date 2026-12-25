@@ -11,6 +11,7 @@ output and Shut Down. Index: ../README.md.
 | stage 1 | Boot blocks: NewPtr, READ CAPACITY(10) of the boot drive (2048-byte CD blocks served as 512), SCSI READ(10) of the payload (SCSI Manager, EMILE method); when that fails, stage 2 alone from the invisible file "Loader" of the HFS volume through the boot drive's driver; JSR to stage 2, return to the ROM when it returns | stage1.S |
 | gate | 68000 code, first in stage 2: the model (Gestalt or the ROM checksum), CPU, MMU and ROM checksum from low memory, the ROM header and Gestalt. Supported family: 32-bit addressing set (PRAM, restart) when needed, then stage 2 goes on. Any other Mac or emulator: message on the screen, Mac profile when asked, return to the ROM ("Other Macs") | gate.c, stage2.S |
 | stage 2 | Serial banner and machine facts, PTEST identity checks, physical RAM chunks (PTESTR per page, HWINFO[24..40]), memory layout and boot tables (memmap.h), CLUT, then takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches and MMU off, copy into the block, MMU on, jump $F800D2 | stage2.c, stage2.S, memmap.h |
+| stage 2, further displays | After the main screen's mode is set: each other slot (0, 9-$E) with an enabled video sResource, at most four. The card's own driver is opened (_Open with an SEBlock, as the Mac ROM does for its startup screen) and set to the monitor's resolution at the deepest of 32 and 16 bits, or 8 bits where the colour chip is known; its interrupt is turned off, the picture cleared to black, and the record put into HWX[20], [21], [24..63]. A display that fails is left out with a log line; with 24-bit addressing none is opened. Nothing is written to PRAM or to a card | s2video.c, boards.h |
 
 The parts that run after the takeover: cartridge.md "Cartridge".
 
@@ -132,6 +133,8 @@ requests: the A/UX driver's figures match polled transfers. Not measured on a Qu
 
     ==== stage 2 loader v0 ...
     [s2] ... machine facts ...
+    [s2] display: slot C sRsrc 80 mode 81 640x480x32 row 4096 at $FC001000 colours 0     (a line per further display; colours: boards.h BRK_*)
+    [s2] Not used: display in slot C (no mode)      (one left out: no mode, no driver, open or mode with the error, address)
     [s2] taking over in 3 s ......
     [vecs] cartridge early hook (exec coldstart), boot #01
     [vecs] ICR reads rewritten to read-clear stubs: 02, DISABLE/ENABLE to stubs: a1, plain-register writes to the alias: dd

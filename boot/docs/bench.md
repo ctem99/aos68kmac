@@ -62,3 +62,5 @@ the hardware id 25, for a program that chooses its way by the id: the registers 
 parameter RAM the Mac ROM keeps the built-in display as the main one (console line `[s2] screen f9001000`) and leaves the
 card's driver unopened. The monitor command `screendump <file> fb2` takes the card's picture. The hardware test (D held at the Mac
 startup) lists the ROM as `Slot 12 declaration ROM CRC`. Not there: a vertical blanking interrupt, gamma correction, a second page.
+Stage 2 then opens it and sets the deepest mode, 32 bits with nubusrom.rom and 8 bits with nubusrom-mdc8.rom (console line
+`[s2] display: slot C`), and the card's picture is black.
