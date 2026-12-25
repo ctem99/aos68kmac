@@ -63,6 +63,10 @@ typedef struct _bucket_ {
   unsigned long bnum;		/* logical block number */
   block *data;			/* pointer to block contents */
 
+  const struct _btree_ *bt;	/* a changed B*-tree node: its tree, */
+  int height;			/* its height (1: leaf) */
+  int note;			/* and what the change was (HFS_NODE_*) */
+
   struct _bucket_ *cnext;	/* next bucket in cache chain */
   struct _bucket_ *cprev;	/* previous bucket in cache chain */
 
@@ -72,8 +76,18 @@ typedef struct _bucket_ {
 
 # define HFS_BUCKET_INUSE	0x01
 # define HFS_BUCKET_DIRTY	0x02
+# define HFS_BUCKET_NODE	0x04	/* with DIRTY: leaves the cache in v_cycle() only */
+
+# define HFS_NODE_FRESH		0x01	/* free before this change */
+# define HFS_NODE_SPLIT		0x02	/* its upper records went to a fresh node */
+# define HFS_NODE_MOVED		0x04	/* links to a neighbour that is new or gone */
+# define HFS_NODE_FREED		0x08	/* free now, erased */
+# define HFS_NODE_FIRST		0x10	/* has another first key */
+# define HFS_NODE_MAP		0x20
+# define HFS_NODE_HDR		0x40
 
 # define HFS_CACHESZ		128
+# define HFS_HELDMAX		48	/* changed nodes at which a cycle ends */
 # define HFS_HASHSZ		32
 # define HFS_BLOCKBUFSZ		16
 
@@ -83,6 +97,7 @@ typedef struct {
 
   unsigned int hits;		/* number of cache hits */
   unsigned int misses;		/* number of cache misses */
+  unsigned int held;		/* number of changed B*-tree nodes */
 
   bucket chain[HFS_CACHESZ];	/* cache bucket chain */
   bucket *hash[HFS_HASHSZ];	/* hash table for bucket chain */
@@ -154,6 +169,7 @@ typedef struct _node_ {
   UInteger roff[HFS_MAX_NRECS + 1];
 				/* record offsets */
   block data;			/* raw contents of node */
+  int note;			/* what is being changed (HFS_NODE_*) */
 } node;
 
 struct _hfsdir_ {
@@ -198,6 +214,14 @@ struct _hfsvol_ {
   MDB mdb;		/* master directory block */
   block *vbm;		/* volume bitmap */
   unsigned short vbmsz;	/* number of blocks in bitmap */
+  unsigned int vbmchg;	/* changed blocks of the bitmap, a bit each (it has 16 at most) */
+
+  struct {
+    const btree *bt;
+    int note, height;
+  } put;		/* what bt_putnote() tells b_writenode() */
+
+  int cycle;		/* HFS_CYCLE_*: what the changes since the last v_cycle() ask for */
 
   btree ext;		/* B*-tree control block for extents overflow file */
   btree cat;		/* B*-tree control block for catalog file */
@@ -220,6 +244,12 @@ struct _hfsvol_ {
 # define HFS_VOL_UPDATE_MDB	0x0010
 # define HFS_VOL_UPDATE_ALTMDB	0x0020
 # define HFS_VOL_UPDATE_VBM	0x0040
+
+# define HFS_CYCLE_SPLIT	0x01	/* a node was split or freed: written before the next change */
+# define HFS_CYCLE_FIRST	0x02	/* a node has another first key: written before a record is added */
+# define HFS_CYCLE_MADE		0x04	/* records that belong together were added: written by falling key */
+# define HFS_CYCLE_GONE		0x08	/* such records were taken away: written by rising key */
+# define HFS_CYCLE_NOW		0x10	/* v_cycle() is at work */
 
 # define HFS_VOL_OPT_MASK	0xff00
 

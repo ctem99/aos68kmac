@@ -149,7 +149,7 @@ int f_doblock(hfsfile *file, unsigned long num, block *bp,
   unsigned int abnum;
   unsigned int blnum;
   unsigned int fabn;
-  int i;
+  int i, more = 0;
 
   abnum = num / file->vol->lpa;
   blnum = num % file->vol->lpa;
@@ -185,10 +185,16 @@ int f_doblock(hfsfile *file, unsigned long num, block *bp,
 	  abnum -= n;
 	}
 
+      /* a record without blocks would be found again and again */
+
+      if (more && fabn == file->fabn)
+	ERROR(EIO, "empty file extent");
+
       if (v_extsearch(file, fabn, &file->ext, 0) <= 0)
 	goto fail;
 
       file->fabn = fabn;
+      more = 1;
     }
 
 fail:

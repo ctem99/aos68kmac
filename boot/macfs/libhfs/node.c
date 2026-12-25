@@ -32,7 +32,7 @@
 # include "data.h"
 # include "btree.h"
 # include "block.h"
-# include "file.h"
+# include "volume.h"
 
 /* total bytes used by records (NOT including record offsets) */
 
@@ -61,6 +61,7 @@ void n_init(node *np, btree *bt, int type, int height)
   np->nd.ndNRecs   = 0;
   np->nd.ndResv2   = 0;
 
+  np->note    = 0;
   np->rnum    = -1;
   np->roff[0] = 0x00e;
 
@@ -93,6 +94,10 @@ int n_new(node *np)
 
   bt->flags |= HFS_BT_UPDATE_HDR;
 
+  /* one split is written at a time (block.c rank()) */
+
+  bt->f.vol->cycle |= HFS_CYCLE_SPLIT;
+
   return 0;
 
 fail:
@@ -108,6 +113,8 @@ int n_free(node *np)
   btree *bt = np->bt;
   node sib;
 
+  bt->f.vol->cycle |= HFS_CYCLE_FIRST;
+
   if (bt->hdr.bthFNode == np->nnum)
     bt->hdr.bthFNode = np->nd.ndFLink;
 
@@ -120,6 +127,7 @@ int n_free(node *np)
 	goto fail;
 
       sib.nd.ndBLink = np->nd.ndBLink;
+      sib.note       = HFS_NODE_MOVED;
 
       if (bt_putnode(&sib) == -1)
 	goto fail;
@@ -131,20 +139,14 @@ int n_free(node *np)
 	goto fail;
 
       sib.nd.ndFLink = np->nd.ndFLink;
+      sib.note       = HFS_NODE_MOVED;
 
       if (bt_putnode(&sib) == -1)
 	goto fail;
     }
 
-  /* A freed node is erased on the medium, as Mac OS leaves it: macOS fsck_hfs reports a free node with
-   * content ("Unused node is not erased"); hfsutils 3.2.6 left the old records in it */
-  {
-    block zero;
-
-    memset(&zero, 0, sizeof(zero));
-    if (f_putblock(&bt->f, np->nnum, &zero) == -1)
-      goto fail;
-  }
+  if (bt_erase(np) == -1)
+    goto fail;
 
   BMCLR(bt->map, np->nnum);
   ++bt->hdr.bthFree;
@@ -257,6 +259,20 @@ void n_index(const node *np, byte *record, unsigned int *reclen)
 }
 
 /*
+ * NAME:	apart()
+ * DESCRIPTION:	write out the changes that must not wait for those of a split or
+ *		of a leaf that is freed; nothing of the new change is in the cache
+ */
+static
+int apart(const node *np)
+{
+  hfsvol *vol = np->bt->f.vol;
+
+  return np->nd.ndNHeight == 1 &&
+    (vol->cycle & (HFS_CYCLE_MADE | HFS_CYCLE_GONE)) ? v_cycle(vol, 0) : 0;
+}
+
+/*
  * NAME:	split()
  * DESCRIPTION:	divide a node into two and insert a record
  */
@@ -266,6 +282,9 @@ int split(node *left, byte *record, unsigned int *reclen)
   btree *bt = left->bt;
   node n, *right = &n, *side = 0;
   int mark, i;
+
+  if (apart(left) == -1)
+    goto fail;
 
   /* create a second node by cloning the first */
 
@@ -316,6 +335,9 @@ int split(node *left, byte *record, unsigned int *reclen)
   n_search(side, record);
   n_insertx(side, record, *reclen);
 
+  left->note  = HFS_NODE_SPLIT;
+  right->note = HFS_NODE_FRESH;
+
   if (bt_putnode(left) == -1 ||
       bt_putnode(right) == -1)
     goto fail;
@@ -340,6 +362,7 @@ int split(node *left, byte *record, unsigned int *reclen)
 	goto fail;
 
       sib.nd.ndBLink = right->nnum;
+      sib.note       = HFS_NODE_MOVED;
 
       if (bt_putnode(&sib) == -1)
 	goto fail;
@@ -384,6 +407,12 @@ void n_insertx(node *np, const byte *record, unsigned int reclen)
  */
 int n_insert(node *np, byte *record, unsigned int *reclen)
 {
+  if (np->rnum == -1 && np->nd.ndNRecs > 0)
+    {
+      np->note = HFS_NODE_FIRST;
+      np->bt->f.vol->cycle |= HFS_CYCLE_FIRST;
+    }
+
   /* check for free space */
 
   if (np->nd.ndNRecs >= HFS_MAX_NRECS ||
@@ -397,47 +426,17 @@ int n_insert(node *np, byte *record, unsigned int *reclen)
 }
 
 /*
- * NAME:	join()
- * DESCRIPTION:	combine two nodes into a single node
- */
-static
-int join(node *left, node *right, byte *record, int *flag)
-{
-  int i, offset;
-
-  /* copy records and offsets */
-
-  memcpy(HFS_NODEREC(*left, left->nd.ndNRecs),
-	 HFS_NODEREC(*right, 0), NODEUSED(*right));
-
-  offset = left->roff[left->nd.ndNRecs] - right->roff[0];
-
-  for (i = 1; i <= right->nd.ndNRecs; ++i)
-    left->roff[++left->nd.ndNRecs] = offset + right->roff[i];
-
-  if (bt_putnode(left) == -1)
-    goto fail;
-
-  /* eliminate node and update link pointers */
-
-  if (n_free(right) == -1)
-    goto fail;
-
-  HFS_SETKEYLEN(record, 0);
-  *flag = 1;
-
-  return 0;
-
-fail:
-  return -1;
-}
-
-/*
  * NAME:	node->delete()
  * DESCRIPTION:	remove a record from a node
+ *
+ * A node is freed when it is empty, not joined with its neighbour as hfsutils
+ * 3.2.6 did: the records of a join stand in two leaves, or in none, between the
+ * two writes, and fsck_hfs mends neither.
  */
 int n_delete(node *np, byte *record, int *flag)
 {
+  hfsvol *vol = np->bt->f.vol;
+  int how = vol->cycle & (HFS_CYCLE_MADE | HFS_CYCLE_GONE);
   byte *rec;
 
   rec = HFS_NODEREC(*np, np->rnum);
@@ -447,27 +446,16 @@ int n_delete(node *np, byte *record, int *flag)
 
   if (np->nd.ndNRecs == 0)
     {
-      if (n_free(np) == -1)
+      if (apart(np) == -1 || n_free(np) == -1)
 	goto fail;
+
+      if (how)
+	vol->cycle |= HFS_CYCLE_SPLIT;  /* the record that belongs to this one waits */
 
       HFS_SETKEYLEN(record, 0);
       *flag = 1;
 
       return 0;
-    }
-
-  /* see if we can join with our left sibling */
-
-  if (np->nd.ndBLink > 0)
-    {
-      node left;
-
-      if (bt_getnode(&left, np->bt, np->nd.ndBLink) == -1)
-	goto fail;
-
-      if (np->nd.ndNRecs + left.nd.ndNRecs <= HFS_MAX_NRECS &&
-	  NODEUSED(*np) + 2 * np->nd.ndNRecs <= NODEFREE(left))
-	return join(&left, np, record, flag);
     }
 
   if (np->rnum == 0)
@@ -476,6 +464,9 @@ int n_delete(node *np, byte *record, int *flag)
 
       n_index(np, record, 0);
       *flag = 1;
+
+      np->note    = HFS_NODE_FIRST;
+      vol->cycle |= HFS_CYCLE_FIRST;
     }
 
   return bt_putnode(np);

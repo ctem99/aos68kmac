@@ -33,6 +33,7 @@
 # include "file.h"
 # include "block.h"
 # include "node.h"
+# include "volume.h"
 
 /*
  * NAME:	btree->getnode()
@@ -46,6 +47,7 @@ int bt_getnode(node *np, btree *bt, unsigned long nnum)
 
   np->bt   = bt;
   np->nnum = nnum;
+  np->note = 0;
 
 # if 0
   fprintf(stderr, "BTREE: GET vol \"%s\" btree \"%s\" node %lu\n",
@@ -88,6 +90,77 @@ fail:
 }
 
 /*
+ * NAME:	btree->nextleaf()
+ * DESCRIPTION:	replace a leaf node by the next one; return 0 after the last
+ *
+ * The keys must rise from leaf to leaf, so a walk through a damaged tree ends.
+ */
+int bt_nextleaf(node *np)
+{
+  const btree *bt = np->bt;
+  byte key1[HFS_MAX_KEYLEN], key2[HFS_MAX_KEYLEN];
+  int first = (np->nd.ndNRecs == 0);
+
+  if (np->nd.ndFLink == 0)
+    return 0;
+
+  if (! first)
+    bt->keyunpack(HFS_NODEREC(*np, np->nd.ndNRecs - 1), key1);
+
+  if (bt_getnode(np, np->bt, np->nd.ndFLink) == -1)
+    goto fail;
+
+  if (np->nd.ndType != ndLeafNode || np->nd.ndNRecs == 0)
+    ERROR(EIO, "malformed b*-tree leaf node");
+
+  bt->keyunpack(HFS_NODEREC(*np, 0), key2);
+
+  if (! first && bt->keycompare(key1, key2) >= 0)
+    ERROR(EIO, "b*-tree leaf nodes out of order");
+
+  np->rnum = 0;
+
+  return 1;
+
+fail:
+  return -1;
+}
+
+/*
+ * NAME:	putblock()
+ * DESCRIPTION:	hand the contents of a node to the cache, with what was changed
+ */
+static
+int putblock(btree *bt, unsigned long nnum, block *bp, int note, int height)
+{
+  hfsvol *vol = bt->f.vol;
+
+  vol->put.bt     = bt;
+  vol->put.note   = note;
+  vol->put.height = height;
+
+  return f_doblock(&bt->f, nnum, bp,
+		   (int (*)(hfsvol *, unsigned int, unsigned int, block *))
+		   b_writenode);
+}
+
+/*
+ * NAME:	btree->erase()
+ * DESCRIPTION:	clear a node that is free now, as Mac OS leaves it
+ *
+ * macOS fsck_hfs reports a free node with content ("Unused node is not erased");
+ * hfsutils 3.2.6 left the old records in it.
+ */
+int bt_erase(node *np)
+{
+  block zero;
+
+  memset(&zero, 0, sizeof(zero));
+
+  return putblock(np->bt, np->nnum, &zero, HFS_NODE_FREED, np->nd.ndNHeight);
+}
+
+/*
  * NAME:	btree->putnode()
  * DESCRIPTION:	store a numbered node into a B*-tree file
  */
@@ -96,7 +169,7 @@ int bt_putnode(node *np)
   btree *bt = np->bt;
   block *bp = &np->data;
   byte *ptr;
-  int i;
+  int i, note;
 
 # if 0
   fprintf(stderr, "BTREE: PUT vol \"%s\" btree \"%s\" node %lu\n",
@@ -129,7 +202,10 @@ int bt_putnode(node *np)
   while (i--)
     d_storeuw(&ptr, np->roff[i]);
 
-  return f_putblock(&bt->f, np->nnum, bp);
+  note     = np->note;
+  np->note = 0;
+
+  return putblock(bt, np->nnum, bp, note, np->nd.ndNHeight);
 
 fail:
   return -1;
@@ -196,6 +272,9 @@ int bt_readhdr(btree *bt)
       node n;
       byte *newmap;
 
+      if (bt->mapsz > bt->hdr.bthNNodes + HFS_MAP1SZ)
+	ERROR(EIO, "endless b*-tree map");
+
       if (bt_getnode(&n, bt, nnum) == -1)
 	goto fail;
 
@@ -258,6 +337,8 @@ int bt_writehdr(btree *bt)
 
   memcpy(HFS_NODEREC(bt->hdrnd, 2), bt->map, HFS_MAP1SZ);
 
+  bt->hdrnd.note = HFS_NODE_HDR;
+
   if (bt_putnode(&bt->hdrnd) == -1)
     goto fail;
 
@@ -284,6 +365,8 @@ int bt_writehdr(btree *bt)
 
       memcpy(HFS_NODEREC(n, 0), map, HFS_MAPXSZ);
 
+      n.note = HFS_NODE_MAP;
+
       if (bt_putnode(&n) == -1)
 	goto fail;
 
@@ -306,9 +389,13 @@ fail:
 /*
  * NAME:	btree->space()
  * DESCRIPTION:	assert space for new records, or extend the file
+ *
+ * An extension is written in steps of its own: the erased nodes and the extent,
+ * the size of the file in the MDB, the header, and only then nodes in the new space.
  */
 int bt_space(btree *bt, unsigned int nrecs)
 {
+  hfsvol *vol = bt->f.vol;
   unsigned int nnodes;
   long space;
 
@@ -324,6 +411,9 @@ int bt_space(btree *bt, unsigned int nrecs)
       if (bt_space(&bt->f.vol->ext, 1) == -1)
 	goto fail;
     }
+
+  if (v_cycle(vol, 0) == -1)
+    goto fail;
 
   space = f_alloc(&bt->f);
   if (space == -1)
@@ -345,12 +435,20 @@ int bt_space(btree *bt, unsigned int nrecs)
       }
   }
 
+  vol->flags |= HFS_VOL_UPDATE_ALTMDB;
+
+  if (v_cycle(vol, 0) == -1)
+    goto fail;
+
+  if (! (vol->cycle & HFS_CYCLE_NOW) &&
+      (v_writemdb(vol) == -1 || b_flush(vol) == -1))
+    goto fail;
+
   bt->hdr.bthNNodes += nnodes;
   bt->hdr.bthFree   += nnodes;
 
-  bt->flags |= HFS_BT_UPDATE_HDR;
-
-  bt->f.vol->flags |= HFS_VOL_UPDATE_ALTMDB;
+  bt->flags  |= HFS_BT_UPDATE_HDR;
+  vol->cycle |= HFS_CYCLE_SPLIT;
 
   while (bt->hdr.bthNNodes > bt->mapsz * 8)
     {
@@ -403,9 +501,13 @@ int bt_space(btree *bt, unsigned int nrecs)
 	  n.nd.ndFLink     = mapnd.nnum;
 	  mapnd.nd.ndBLink = n.nnum;
 
+	  n.note = HFS_NODE_MAP;
+
 	  if (bt_putnode(&n) == -1)
 	    goto fail;
 	}
+
+      mapnd.note = HFS_NODE_MAP;
 
       if (bt_putnode(&mapnd) == -1)
 	goto fail;
@@ -416,6 +518,40 @@ done:
 
 fail:
   return -1;
+}
+
+/*
+ * NAME:	getchild()
+ * DESCRIPTION:	retrieve the node an index record names, one level further down
+ */
+static
+int getchild(node *child, const node *np, const byte *rec)
+{
+  int height = np->nd.ndNHeight;
+
+  /* child may be np */
+
+  if (bt_getnode(child, np->bt, d_getul(HFS_RECDATA(rec))) == -1)
+    goto fail;
+
+  if (child->nd.ndNHeight >= height)
+    ERROR(EIO, "b*-tree index node names no lower node");
+
+  return 0;
+
+fail:
+  return -1;
+}
+
+/*
+ * NAME:	begin()
+ * DESCRIPTION:	write out what must be on the medium before the next change
+ */
+static
+int begin(hfsvol *vol, int what)
+{
+  return (vol->cycle & (HFS_CYCLE_SPLIT | what)) ||
+    (vol->cache && vol->cache->held >= HFS_HELDMAX) ? v_cycle(vol, 0) : 0;
 }
 
 /*
@@ -440,7 +576,7 @@ int insertx(node *np, byte *record, int *reclen)
       else
 	rec = HFS_NODEREC(*np, np->rnum);
 
-      if (bt_getnode(&child, np->bt, d_getul(HFS_RECDATA(rec))) == -1 ||
+      if (getchild(&child, np, rec) == -1 ||
 	  insertx(&child, record, reclen) == -1)
 	goto fail;
 
@@ -488,11 +624,18 @@ int bt_insert(btree *bt, const byte *record, unsigned int reclen)
   node root;
   byte newrec[HFS_MAX_RECLEN];
 
+  /* while the index asks for a repair no leaf may exist twice, as in a split */
+
+  if (begin(bt->f.vol, HFS_CYCLE_FIRST) == -1)
+    goto fail;
+
   if (bt->hdr.bthRoot == 0)
     {
       /* create root node */
 
       n_init(&root, bt, ndLeafNode, 1);
+      root.note = HFS_NODE_FRESH;
+
       if (n_new(&root) == -1 ||
 	  bt_putnode(&root) == -1)
 	goto fail;
@@ -522,6 +665,8 @@ int bt_insert(btree *bt, const byte *record, unsigned int reclen)
       n_index(&root, oroot, &orootlen);
 
       n_init(&root, bt, ndIndxNode, root.nd.ndNHeight + 1);
+      root.note = HFS_NODE_FRESH;
+
       if (n_new(&root) == -1)
 	goto fail;
 
@@ -572,7 +717,7 @@ int deletex(node *np, const byte *key, byte *record, int *flag)
 
       rec = HFS_NODEREC(*np, np->rnum);
 
-      if (bt_getnode(&child, np->bt, d_getul(HFS_RECDATA(rec))) == -1 ||
+      if (getchild(&child, np, rec) == -1 ||
 	  deletex(&child, key, rec, flag) == -1)
 	goto fail;
 
@@ -629,25 +774,32 @@ int bt_delete(btree *bt, const byte *key)
   if (bt->hdr.bthRoot == 0)
     ERROR(EIO, "empty b*-tree");
 
+  if (begin(bt->f.vol, 0) == -1)
+    goto fail;
+
   if (bt_getnode(&root, bt, bt->hdr.bthRoot) == -1 ||
       deletex(&root, key, record, &flag) == -1)
     goto fail;
 
-  if (bt->hdr.bthDepth > 1 && root.nd.ndNRecs == 1)
+  while (bt->hdr.bthDepth > 1 && root.nd.ndNRecs == 1)
     {
-      const byte *rec;
+      node child;
 
       /* root only has one record; eliminate it and decrease the tree depth */
 
-      rec = HFS_NODEREC(root, 0);
+      if (getchild(&child, &root, HFS_NODEREC(root, 0)) == -1)
+	goto fail;
 
       --bt->hdr.bthDepth;
-      bt->hdr.bthRoot = d_getul(HFS_RECDATA(rec));
+      bt->hdr.bthRoot = child.nnum;
 
       if (n_free(&root) == -1)
 	goto fail;
+
+      root = child;
     }
-  else if (bt->hdr.bthDepth == 1 && root.nd.ndNRecs == 0)
+
+  if (root.nd.ndNRecs == 0)
     {
       /* root node was deleted */
 
@@ -670,7 +822,7 @@ fail:
  */
 int bt_search(btree *bt, const byte *key, node *np)
 {
-  int found = 0;
+  int found = 0, height = 0;
   unsigned long nnum;
 
   nnum = bt->hdr.bthRoot;
@@ -687,6 +839,14 @@ int bt_search(btree *bt, const byte *key, node *np)
 	  found = -1;
 	  goto fail;
 	}
+
+      if (height && np->nd.ndNHeight >= height)
+	{
+	  found = -1;
+	  ERROR(EIO, "b*-tree index node names no lower node");
+	}
+
+      height = np->nd.ndNHeight;
 
       found = n_search(np, key);
 

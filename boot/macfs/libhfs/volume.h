@@ -22,6 +22,9 @@
 void v_init(hfsvol *, int);
 
 int v_open(hfsvol *, const char *, int);
+int v_cycle(hfsvol *, int);
+int v_order(hfsvol *, int);
+int v_pair(hfsvol *, int);
 int v_flush(hfsvol *);
 int v_close(hfsvol *);
 

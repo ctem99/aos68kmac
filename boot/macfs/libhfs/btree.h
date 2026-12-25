@@ -21,9 +21,12 @@
 
 int bt_getnode(node *, btree *, unsigned long);
 int bt_putnode(node *);
+int bt_nextleaf(node *);
 
 int bt_readhdr(btree *);
 int bt_writehdr(btree *);
+
+int bt_erase(node *);
 
 int bt_space(btree *, unsigned int);
 

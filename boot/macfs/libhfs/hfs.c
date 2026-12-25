@@ -572,21 +572,19 @@ int hfs_readdir(hfsdir *dir, hfsdirent *ent)
     {
       ++dir->n.rnum;
 
-      while (dir->n.rnum >= dir->n.nd.ndNRecs)
+      if (dir->n.rnum >= dir->n.nd.ndNRecs)
 	{
-	  if (dir->n.nd.ndFLink == 0)
-	    {
-	      dir->n.rnum = -1;
-	      ERROR(ENOENT, "no more entries");
-	    }
+	  int next = bt_nextleaf(&dir->n);
 
-	  if (bt_getnode(&dir->n, dir->n.bt, dir->n.nd.ndFLink) == -1)
+	  if (next <= 0)
 	    {
 	      dir->n.rnum = -1;
+
+	      if (next == 0)
+		ERROR(ENOENT, "no more entries");
+
 	      goto fail;
 	    }
-
-	  dir->n.rnum = 0;
 	}
 
       ptr = HFS_NODEREC(dir->n, dir->n.rnum);
@@ -1160,6 +1158,9 @@ int hfs_rmdir(hfsvol *vol, const char *path)
   if (vol->flags & HFS_VOL_READONLY)
     ERROR(EROFS, 0);
 
+  if (v_pair(vol, HFS_CYCLE_GONE) == -1)
+    goto fail;
+
   /* delete directory record */
 
   r_makecatkey(&key, parid, name);
@@ -1174,7 +1175,8 @@ int hfs_rmdir(hfsvol *vol, const char *path)
   r_packcatkey(&key, pkey, 0);
 
   if (bt_delete(&vol->cat, pkey) == -1 ||
-      v_adjvalence(vol, parid, 1, -1) == -1)
+      v_adjvalence(vol, parid, 1, -1) == -1 ||
+      v_cycle(vol, 0) == -1)
     goto fail;
 
   return 0;
@@ -1561,6 +1563,8 @@ int hfs_format(const char *path, int pnum, int mode, const char *vname,
   if (! validvname(vname))
     goto fail;
 
+  vol.cycle = HFS_CYCLE_NOW;  /* no order of writing before the volume stands */
+
   if (v_open(&vol, path, HFS_MODE_RDWR) == -1 ||
       v_geometry(&vol, pnum) == -1)
     goto fail;
@@ -1630,6 +1634,7 @@ int hfs_format(const char *path, int pnum, int mode, const char *vname,
 
   memset(vol.vbm, 0, vol.vbmsz << HFS_BLOCKSZ_BITS);
 
+  vol.vbmchg = ~0u;
   vol.flags |= HFS_VOL_UPDATE_VBM;
 
   /* perform initial bad block sparing */
@@ -1831,6 +1836,8 @@ int hfs_format(const char *path, int pnum, int mode, const char *vname,
     }
 
   /* flush remaining state and close volume */
+
+  vol.cycle = 0;
 
   if (v_close(&vol) == -1)
     goto fail;

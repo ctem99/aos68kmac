@@ -137,13 +137,15 @@ static int h_list(struct vol *v, struct node *dir, int (*add)(void *ctx, const s
 	hfsdir *hd;
 	hfsdirent d;
 	struct ent e;
+	int r;
 	if (hfs_setcwd(h->vol, dir->id) == -1 || !(hd = hfs_opendir(h->vol, ":"))) return err_map();
-	while (hfs_readdir(hd, &d) == 0) {
+	while ((r = hfs_readdir(hd, &d)) == 0) {
 		to_ent(&d, &e);
 		if (add(ctx, &e)) break;
 	}
+	r = r == -1 && errno != ENOENT ? err_map() : 0;      /* ENOENT: the end of the directory */
 	hfs_closedir(hd);
-	return 0;
+	return r;
 }
 
 static int h_stat(struct vol *v, struct node *n, struct ent *e)
@@ -203,7 +205,7 @@ static int fork_run(hfsfile *file, unsigned long num, unsigned long *lblock, uns
 {
 	hfsvol *vol = file->vol;
 	unsigned int abnum = num / vol->lpa, blnum = num % vol->lpa, fabn = file->fabn;
-	int i;
+	int i, more = 0;
 	if (abnum < fabn) {
 		ExtDataRec *extrec;
 		f_getptrs(file, &extrec, 0, 0);
@@ -220,8 +222,10 @@ static int fork_run(hfsfile *file, unsigned long num, unsigned long *lblock, uns
 			}
 			fabn += k; abnum -= k;
 		}
+		if (more && fabn == file->fabn) { errno = EIO; return -1; }
 		if (v_extsearch(file, fabn, &file->ext, 0) <= 0) return -1;
 		file->fabn = fabn;
+		more = 1;
 	}
 }
 
@@ -348,9 +352,12 @@ static int rename_id(hfsvol *vol, unsigned long srcid, const char *srcname, unsi
 	if (found && (moving || d_relstring(sname, dstname))) ERROR(EEXIST, "can't use destination name");
 	if (!moving && strcmp(sname, dstname) == 0) return 0;
 	if (moving && isdir) {
-		unsigned long id;
+		unsigned long id, mark = 0, n = 0;
 		for (id = dstid; id != HFS_CNID_ROOTDIR; id = dst.u.dthd.thdParID) {
 			if (id == src.u.dir.dirDirID) ERROR(EINVAL, "can't move directory inside itself");
+			if (id == mark) ERROR(EIO, "directory threads in a ring");
+			if ((n & (n + 1)) == 0) mark = id;	/* after 0, 1, 3, 7 ... steps: any ring is met */
+			n++;
 			if (v_getdthread(vol, id, &dst, 0) <= 0) goto fail;
 		}
 	}

@@ -35,6 +35,11 @@
 # define INUSE(b)	((b)->flags & HFS_BUCKET_INUSE)
 # define DIRTY(b)	((b)->flags & HFS_BUCKET_DIRTY)
 
+/* a changed B*-tree node, which only b_nodes() writes */
+
+# define HELD(b)	(((b)->flags & (HFS_BUCKET_DIRTY | HFS_BUCKET_NODE)) ==  \
+			 (HFS_BUCKET_DIRTY | HFS_BUCKET_NODE))
+
 /*
  * NAME:	block->init()
  * DESCRIPTION:	initialize a volume's block cache
@@ -57,6 +62,7 @@ int b_init(hfsvol *vol)
 
   cache->hits   = 0;
   cache->misses = 0;
+  cache->held   = 0;
 
   for (i = 0; i < HFS_CACHESZ; ++i)
     {
@@ -67,6 +73,7 @@ int b_init(hfsvol *vol)
 
       b->bnum  = 0;
       b->data  = &cache->pool[i];
+      b->bt    = 0;
 
       b->cnext = b + 1;
       b->cprev = b - 1;
@@ -257,7 +264,12 @@ int flushchain(hfsvol *vol, bucket **bptr, unsigned int *count)
     }
 
   for (i = 0; i < len; ++i)
-    blist[i]->flags &= ~HFS_BUCKET_DIRTY;
+    {
+      if (HELD(blist[i]))
+	--vol->cache->held;
+
+      blist[i]->flags &= ~(HFS_BUCKET_DIRTY | HFS_BUCKET_NODE);
+    }
 
 done:
   return 0;
@@ -314,21 +326,26 @@ int dobuckets(hfsvol *vol, bucket **chain, unsigned int len,
 
 /*
  * NAME:	block->flush()
- * DESCRIPTION:	commit dirty cache blocks to a volume
+ * DESCRIPTION:	commit dirty cache blocks to a volume, all but B*-tree nodes
  */
 int b_flush(hfsvol *vol)
 {
   bcache *cache = vol->cache;
   bucket *chain[HFS_CACHESZ];
-  int i;
+  unsigned int len, i;
 
   if (cache == 0 || (vol->flags & HFS_VOL_READONLY))
     goto done;
 
-  for (i = 0; i < HFS_CACHESZ; ++i)
-    chain[i] = &cache->chain[i];
+  for (len = i = 0; i < HFS_CACHESZ; ++i)
+    {
+      bucket *b = &cache->chain[i];
 
-  if (flushbuckets(vol, chain, HFS_CACHESZ) == -1)
+      if (INUSE(b) && DIRTY(b) && ! HELD(b))
+	chain[len++] = b;
+    }
+
+  if (flushbuckets(vol, chain, len) == -1)
     goto fail;
 
 done:
@@ -337,6 +354,118 @@ done:
     b_showstats(cache);
 # endif
 
+  return 0;
+
+fail:
+  return -1;
+}
+
+/*
+ * NAME:	rank()
+ * DESCRIPTION:	return the place of a changed B*-tree node in the order of writing
+ *
+ * A power cut may come between any two of these writes. fsck_hfs then builds the
+ * catalog anew from every leaf node in the file, linked or not, and gives up if
+ * a key stands in two of them. So a leaf that takes over records is written
+ * while the tree on the medium is still whole, and the leaf that hands them over
+ * after it: up to there the new leaf is not part of the tree, and from there on
+ * each record stands in one leaf. Index nodes and header can be wrong meanwhile.
+ */
+static
+int rank(const bucket *b)
+{
+  if (b->note & HFS_NODE_HDR)
+    return 101;
+
+  if (b->note & HFS_NODE_MAP)
+    return 100;
+
+  /* a node that left the index is erased last, a leaf before the index */
+
+  if (b->note & HFS_NODE_FREED)
+    return b->height > 1 || b->bt->hdr.bthRoot == 0 ? 102 : 41;
+
+  if (b->note & HFS_NODE_FRESH)
+    return b->height;
+
+  if (b->height > 1)
+    return 42 + b->height;
+
+  if (b->note & HFS_NODE_SPLIT)
+    return 38;
+
+  if (b->note & HFS_NODE_MOVED)
+    return 39;
+
+  /* as late as can be, while no order of keys is asked for */
+
+  return (b->note & HFS_NODE_FIRST) &&
+    ! (b->bt->f.vol->cycle & (HFS_CYCLE_MADE | HFS_CYCLE_GONE)) ? 37 : 0;
+}
+
+/*
+ * NAME:	order()
+ * DESCRIPTION:	comparison function for qsort of changed B*-tree nodes
+ */
+static
+int order(const bucket **b1, const bucket **b2)
+{
+  const btree *bt = (*b1)->bt;
+  int how  = bt->f.vol->cycle & (HFS_CYCLE_MADE | HFS_CYCLE_GONE);
+  int diff = rank(*b1) - rank(*b2);
+
+  if (diff == 0 && how && rank(*b1) == 0)
+    {
+      byte key1[HFS_MAX_KEYLEN], key2[HFS_MAX_KEYLEN];
+
+      bt->keyunpack(*(*b1)->data + 0x00e, key1);
+      bt->keyunpack(*(*b2)->data + 0x00e, key2);
+
+      diff = bt->keycompare(key1, key2);
+      if (how & HFS_CYCLE_MADE)
+	diff = -diff;
+    }
+
+  return diff ? diff : compare(b1, b2);
+}
+
+/*
+ * NAME:	block->nodes()
+ * DESCRIPTION:	commit the changed nodes of a B*-tree to a volume, in their order
+ */
+int b_nodes(hfsvol *vol, const btree *bt)
+{
+  bcache *cache = vol->cache;
+  bucket *chain[HFS_CACHESZ];
+  unsigned int len, count, i, j;
+
+  if (cache == 0 || (vol->flags & HFS_VOL_READONLY))
+    goto done;
+
+  for (len = i = 0; i < HFS_CACHESZ; ++i)
+    {
+      bucket *b = &cache->chain[i];
+
+      if (HELD(b) && b->bt == bt)
+	chain[len++] = b;
+    }
+
+  qsort(chain, len, sizeof(*chain),
+	(int (*)(const void *, const void *)) order);
+
+  /* one write for neighbouring blocks, but not across a step of the order */
+
+  for (i = 0; i < len; i += count)
+    {
+      for (j = i + 1; j < len && rank(chain[j]) == rank(chain[i]); ++j)
+	;
+
+      count = j - i;
+      if (flushchain(vol, chain + i, &count) == -1)
+	goto fail;
+    }
+
+done:
   return 0;
 
 fail:
@@ -395,7 +524,7 @@ static
 int reuse(bcache *cache, bucket *b, unsigned long bnum)
 {
   bucket *chain[HFS_BLOCKBUFSZ], *bptr;
-  int i;
+  int i, len;
 
 # ifdef DEBUG
   if (INUSE(b))
@@ -408,13 +537,15 @@ int reuse(bcache *cache, bucket *b, unsigned long bnum)
     {
       /* flush most recently unused buckets */
 
-      for (bptr = b, i = 0; i < HFS_BLOCKBUFSZ; ++i)
+      for (bptr = b, i = len = 0; i < HFS_BLOCKBUFSZ; ++i)
 	{
-	  chain[i] = bptr;
+	  if (! HELD(bptr))
+	    chain[len++] = bptr;
+
 	  bptr = bptr->cprev;
 	}
 
-      if (flushbuckets(cache->vol, chain, HFS_BLOCKBUFSZ) == -1)
+      if (flushbuckets(cache->vol, chain, len) == -1)
 	goto fail;
     }
 
@@ -439,6 +570,9 @@ void cplace(bcache *cache, bucket *b)
 
   for (p = cache->tail->cnext; p->count > 1; p = p->cnext)
     --p->count;
+
+  if (p == b)
+    return;
 
   b->cnext->cprev = b->cprev;
   b->cprev->cnext = b->cnext;
@@ -515,11 +649,13 @@ bucket *getbucket(bcache *cache, unsigned long bnum, int fill)
     }
   else
     {
-      /* cache miss; reuse least-used cache bucket */
+      /* cache miss; reuse least-used cache bucket that holds no changed node;
+	 b_writenode() leaves enough of them */
 
       ++cache->misses;
 
-      b = cache->tail;
+      for (b = cache->tail; HELD(b); b = b->cprev)
+	;
 
       if (reuse(cache, b, bnum) == -1)
 	goto fail;
@@ -537,6 +673,9 @@ bucket *getbucket(bcache *cache, unsigned long bnum, int fill)
 	    {
 	      if (findbucket(cache, bnum, &hslot))
 		break;
+
+	      while (HELD(bptr))
+		bptr = bptr->cprev;
 
 	      if (reuse(cache, bptr, bnum) == -1)
 		goto fail;
@@ -751,6 +890,47 @@ int b_writeab(hfsvol *vol,
     goto fail;
 
   return b_writelb(vol, vol->mdb.drAlBlSt + anum * vol->lpa + index, bp);
+
+fail:
+  return -1;
+}
+
+/*
+ * NAME:	block->writenode()
+ * DESCRIPTION:	write a B*-tree node to the cache, where it stays until b_nodes()
+ */
+int b_writenode(hfsvol *vol,
+		unsigned int anum, unsigned int index, const block *bp)
+{
+  bcache *cache = vol->cache;
+  bucket *b, **hslot;
+
+  if (cache && cache->held >= HFS_CACHESZ - HFS_BLOCKBUFSZ)
+    ERROR(EIO, "too many changed b*-tree nodes");
+
+  if (b_writeab(vol, anum, index, bp) == -1)
+    goto fail;
+
+  if (cache)
+    {
+      b = findbucket(cache, vol->mdb.drAlBlSt + anum * vol->lpa + index, &hslot);
+
+      if (b && DIRTY(b))
+	{
+	  if (! HELD(b))
+	    {
+	      b->flags |= HFS_BUCKET_NODE;
+	      b->note   = 0;
+	      b->bt     = vol->put.bt;
+	      ++cache->held;
+	    }
+
+	  b->note  |= vol->put.note;
+	  b->height = vol->put.height;
+	}
+    }
+
+  return 0;
 
 fail:
   return -1;

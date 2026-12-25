@@ -21,6 +21,7 @@
 
 int b_init(hfsvol *);
 int b_flush(hfsvol *);
+int b_nodes(hfsvol *, const btree *);
 int b_finish(hfsvol *);
 
 int b_readpb(hfsvol *, unsigned long, block *, unsigned int);
@@ -31,6 +32,7 @@ int b_writelb(hfsvol *, unsigned long, const block *);
 
 int b_readab(hfsvol *, unsigned int, unsigned int, block *);
 int b_writeab(hfsvol *, unsigned int, unsigned int, const block *);
+int b_writenode(hfsvol *, unsigned int, unsigned int, const block *);
 
 unsigned long b_size(hfsvol *);
 
