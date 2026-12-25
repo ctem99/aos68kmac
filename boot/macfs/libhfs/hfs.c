@@ -572,21 +572,19 @@ int hfs_readdir(hfsdir *dir, hfsdirent *ent)
     {
       ++dir->n.rnum;
 
-      while (dir->n.rnum >= dir->n.nd.ndNRecs)
+      if (dir->n.rnum >= dir->n.nd.ndNRecs)
 	{
-	  if (dir->n.nd.ndFLink == 0)
-	    {
-	      dir->n.rnum = -1;
-	      ERROR(ENOENT, "no more entries");
-	    }
+	  int next = bt_nextleaf(&dir->n);
 
-	  if (bt_getnode(&dir->n, dir->n.bt, dir->n.nd.ndFLink) == -1)
+	  if (next <= 0)
 	    {
 	      dir->n.rnum = -1;
+
+	      if (next == 0)
+		ERROR(ENOENT, "no more entries");
+
 	      goto fail;
 	    }
-
-	  dir->n.rnum = 0;
 	}
 
       ptr = HFS_NODEREC(dir->n, dir->n.rnum);
@@ -1160,6 +1158,9 @@ int hfs_rmdir(hfsvol *vol, const char *path)
   if (vol->flags & HFS_VOL_READONLY)
     ERROR(EROFS, 0);
 
+  if (v_pair(vol, HFS_CYCLE_GONE) == -1)
+    goto fail;
+
   /* delete directory record */
 
   r_makecatkey(&key, parid, name);
@@ -1174,7 +1175,8 @@ int hfs_rmdir(hfsvol *vol, const char *path)
   r_packcatkey(&key, pkey, 0);
 
   if (bt_delete(&vol->cat, pkey) == -1 ||
-      v_adjvalence(vol, parid, 1, -1) == -1)
+      v_adjvalence(vol, parid, 1, -1) == -1 ||
+      v_cycle(vol, 0) == -1)
     goto fail;
 
   return 0;
@@ -1192,7 +1194,8 @@ int hfs_delete(hfsvol *vol, const char *path)
   hfsfile file;
   CatKeyRec key;
   byte pkey[HFS_CATKEYLEN];
-  int found;
+  unsigned long len;
+  int found, i;
 
   if (getvol(&vol) == -1 ||
       v_resolve(&vol, path, &file.cat, &file.parid, file.name, 0) <= 0)
@@ -1207,10 +1210,46 @@ int hfs_delete(hfsvol *vol, const char *path)
   if (vol->flags & HFS_VOL_READONLY)
     ERROR(EROFS, 0);
 
+  /* delete file record and file thread, if any: records first, blocks after */
+
+  found = v_getfthread(vol, file.cat.u.fil.filFlNum, 0, 0);
+  if (found == -1 ||
+      (found && v_pair(vol, HFS_CYCLE_GONE) == -1))
+    goto fail;
+
+  r_makecatkey(&key, file.parid, file.name);
+  r_packcatkey(&key, pkey, 0);
+
+  if (bt_delete(&vol->cat, pkey) == -1)
+    goto fail;
+
+  if (found)
+    {
+      r_makecatkey(&key, file.cat.u.fil.filFlNum, "");
+      r_packcatkey(&key, pkey, 0);
+
+      if (bt_delete(&vol->cat, pkey) == -1)
+	goto fail;
+    }
+
+  if (v_adjvalence(vol, file.parid, 0, -1) == -1)
+    goto fail;
+
+  /* records in the extents tree go when the medium has the file no more */
+
+  len = file.cat.u.fil.filPyLen + file.cat.u.fil.filRPyLen;
+  for (i = 0; i < 3; ++i)
+    len -= (file.cat.u.fil.filExtRec[i].xdrNumABlks +
+	    file.cat.u.fil.filRExtRec[i].xdrNumABlks) * vol->mdb.drAlBlkSiz;
+
+  if ((found || len) && v_cycle(vol, 0) == -1)
+    goto fail;
+
   /* free allocation blocks */
 
   file.vol   = vol;
   file.flags = 0;
+  file.parid = 0;
 
   file.cat.u.fil.filLgLen  = 0;
   file.cat.u.fil.filRLgLen = 0;
@@ -1222,30 +1261,6 @@ int hfs_delete(hfsvol *vol, const char *path)
   f_selectfork(&file, fkRsrc);
   if (f_trunc(&file) == -1)
     goto fail;
-
-  /* delete file record */
-
-  r_makecatkey(&key, file.parid, file.name);
-  r_packcatkey(&key, pkey, 0);
-
-  if (bt_delete(&vol->cat, pkey) == -1 ||
-      v_adjvalence(vol, file.parid, 0, -1) == -1)
-    goto fail;
-
-  /* delete file thread, if any */
-
-  found = v_getfthread(vol, file.cat.u.fil.filFlNum, 0, 0);
-  if (found == -1)
-    goto fail;
-
-  if (found)
-    {
-      r_makecatkey(&key, file.cat.u.fil.filFlNum, "");
-      r_packcatkey(&key, pkey, 0);
-
-      if (bt_delete(&vol->cat, pkey) == -1)
-	goto fail;
-    }
 
   return 0;
 
@@ -1262,12 +1277,8 @@ int hfs_rename(hfsvol *vol, const char *srcpath, const char *dstpath)
   hfsvol *srcvol;
   CatDataRec src, dst;
   unsigned long srcid, dstid;
-  CatKeyRec key;
   char srcname[HFS_MAX_FLEN + 1], dstname[HFS_MAX_FLEN + 1];
-  byte record[HFS_MAX_CATRECLEN];
-  unsigned int reclen;
   int found, isdir, moving;
-  node n;
 
   if (getvol(&vol) == -1 ||
       v_resolve(&vol, srcpath, &src, &srcid, srcname, 0) <= 0)
@@ -1360,59 +1371,8 @@ int hfs_rename(hfsvol *vol, const char *srcpath, const char *dstpath)
       vol->flags |= HFS_VOL_UPDATE_MDB;
     }
 
-  /* remove source record */
-
-  r_makecatkey(&key, srcid, srcname);
-  r_packcatkey(&key, record, 0);
-
-  if (bt_delete(&vol->cat, record) == -1)
+  if (v_move(vol, srcid, srcname, &src, dstid, dstname) == -1)
     goto fail;
-
-  /* insert destination record */
-
-  r_makecatkey(&key, dstid, dstname);
-  r_packcatrec(&key, &src, record, &reclen);
-
-  if (bt_insert(&vol->cat, record, reclen) == -1)
-    goto fail;
-
-  /* update thread record */
-
-  if (isdir)
-    {
-      if (v_getdthread(vol, src.u.dir.dirDirID, &dst, &n) <= 0)
-	goto fail;
-
-      dst.u.dthd.thdParID = dstid;
-      strcpy(dst.u.dthd.thdCName, dstname);
-
-      if (v_putcatrec(&dst, &n) == -1)
-	goto fail;
-    }
-  else
-    {
-      found = v_getfthread(vol, src.u.fil.filFlNum, &dst, &n);
-      if (found == -1)
-	goto fail;
-
-      if (found)
-	{
-	  dst.u.fthd.fthdParID = dstid;
-	  strcpy(dst.u.fthd.fthdCName, dstname);
-
-	  if (v_putcatrec(&dst, &n) == -1)
-	    goto fail;
-	}
-    }
-
-  /* update directory valences */
-
-  if (moving)
-    {
-      if (v_adjvalence(vol, srcid, isdir, -1) == -1 ||
-	  v_adjvalence(vol, dstid, isdir,  1) == -1)
-	goto fail;
-    }
 
 done:
   return 0;
@@ -1561,6 +1521,8 @@ int hfs_format(const char *path, int pnum, int mode, const char *vname,
   if (! validvname(vname))
     goto fail;
 
+  vol.cycle = HFS_CYCLE_NOW;  /* no order of writing before the volume stands */
+
   if (v_open(&vol, path, HFS_MODE_RDWR) == -1 ||
       v_geometry(&vol, pnum) == -1)
     goto fail;
@@ -1630,6 +1592,7 @@ int hfs_format(const char *path, int pnum, int mode, const char *vname,
 
   memset(vol.vbm, 0, vol.vbmsz << HFS_BLOCKSZ_BITS);
 
+  vol.vbmchg = ~0u;
   vol.flags |= HFS_VOL_UPDATE_VBM;
 
   /* perform initial bad block sparing */
@@ -1831,6 +1794,8 @@ int hfs_format(const char *path, int pnum, int mode, const char *vname,
     }
 
   /* flush remaining state and close volume */
+
+  vol.cycle = 0;
 
   if (v_close(&vol) == -1)
     goto fail;
