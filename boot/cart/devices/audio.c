@@ -146,7 +146,7 @@ static struct cdda_hook *cdda(void)
 	return h && h->magic == CDDA_MAGIC ? h : 0;
 }
 
-static void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
+static __attribute__((noinline, optimize("O2"))) void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
 {
 	static s16 acc[2][CHUNK];
 	int c, i;
@@ -232,7 +232,11 @@ void macaudio_tick(u32 d)
 		n = level_est < 768 ? (u32)(768 - level_est) : 0;
 		if (n > 128) n = 128;
 		level_est += (s32)n;
-		while (n) { u32 k = n > CHUNK ? CHUNK : n; mix((int)k); n -= k; }
+		while (n) {
+			u32 k = n > CHUNK ? CHUNK : n;
+			if (paula_short((int)k)) { level_est -= (s32)n; break; }
+			mix((int)k); n -= k;
+		}
 		return;
 	}
 	since += d;
@@ -255,6 +259,7 @@ void macaudio_tick(u32 d)
 		mix(CHUNK - 1);
 		return;
 	}
+	if (paula_short(CHUNK)) return;
 	since = 0;
 	mix(CHUNK);
 }

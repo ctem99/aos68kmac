@@ -871,7 +871,6 @@ static u8 ci_off;
  * carried out */
 static u8 cop_new;
 u8 ci_in;
-static u32 ci_at;                   /* the VIA clock of the move at work (ci_in) */
 static void cop_keep(u32 v);
 static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 {
@@ -889,8 +888,6 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 		w = *(volatile u16 *)m->at;
 		if (r < cop_low()) { ci_next = ci_n; break; }          /* CDANG cleared since the list was read: the copper halts */
 		if (r != 0x09C) {                                      /* as a CPU write */
-			if (r >= 0x096 && r < 0x0E0)                    /* the time of its line, for Paula (aud_clk) */
-				ci_at = clk_c + (u32)(((s32)((m->line + (ci_frame != vbl_n ? frame_lines : 0u) - vpos_c) * (beam_lq >> 8)) - (s32)(t2_acc >> 8)) >> 8);
 			ci_in = 1; custom_write(r, w); ci_in = 0;
 			if (r == 0x080 || r == 0x082) ci_cw = CRL(0x080);   /* the next frame's list */
 			continue;
@@ -911,15 +908,15 @@ static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
 	if (cop_idle < 2 && (dmacon & 0x0280) != 0x0280) cop_idle++;
 	ci_next = ci_done = 0; ci_frame = f; ci_cw = 0;
 }
-/* When a blit starts that is written now: the clock; for one of the copper's the start of its move's line (vpos_c's is
- * t2_acc before clk_c), or the end of the blit before, which it may have waited for */
-__attribute__((noinline, optimize("Os"))) u32 ci_clk(void)
+/* The time of a write to a sound register, or of a blit's start (b): the clock; for the copper's the start of its move's line
+ * (vpos_c's is t2_acc before clk_c), or the end of the blit before a blit, which it may have waited for */
+__attribute__((noinline, optimize("Os"))) u32 ci_clk(int b)
 {
 	u32 now = clk_now(), t = ci_done - 1u - vpos_c;
 	if (!ci_in) return now;
 	if (ci_frame != vbl_n) t -= frame_lines;
 	t = clk_c + (u32)((s32)(t * beam_lq - t2_acc) >> 16);
-	if ((s32)(blt.end - t) > 0) t = blt.end;
+	if (b && (s32)(blt.end - t) > 0) t = blt.end;
 	return (s32)(now - t) < 0 ? now : t;
 }
 /* the copper's DMA goes off (custom_write, before dmacon changes): the moves the beam has passed are made and what they
@@ -1296,8 +1293,7 @@ static __attribute__((noinline, optimize("Os"))) void ev_cia(int now)
 	ev_next();
 	if (now && intreq & intena & 0x2008) ev_set(clk_c);
 }
-/* Paula (paula.c): a channel's next interrupt has another time (now: one was raised, out of a tick); the VIA clock of the write
- * at work, the CPU's or the copper's; a channel's INTREQ bit set, dispatched at the end of the write that did it */
+/* Paula (paula.c): a channel's next interrupt has another time (now: one was raised, out of a tick); a channel's INTREQ bit set, dispatched at the end of the write that did it */
 __attribute__((optimize("Os"))) void ev_aud(int now)
 {
 	ev_new |= 1 << EV_AUD;
@@ -1305,7 +1301,6 @@ __attribute__((optimize("Os"))) void ev_aud(int now)
 	ev_next();
 	if (now && intreq & intena & 0x0780) ev_set(clk_c);
 }
-u32 aud_clk(void) { return ci_in ? ci_at : clk_now(); }
 __attribute__((optimize("Os"))) void aud_irq(u16 bit)
 {
 	intreq |= bit; ir_show();
@@ -1348,8 +1343,10 @@ __attribute__((optimize("Os"))) void vb_poll(u32 frame)
 {
 	static u32 last;
 	u32 n = vbl_n, fa = *(volatile u32 *)(frame + 0x14);
+	u16 ipl = *(volatile u16 *)frame & 0x0700, s;
 	if (!(fa & 4)) { if (fd_bytr) fd_bytr(fa); return; }   /* DSKBYTR */
-	if ((*(volatile u16 *)frame & 0x0700) >= 0x0300) return;
+	if (paula_busy_tick) { s = sr_raise(); paula_poll(ipl >= 0x0600); sr_restore(s); }
+	if (ipl >= 0x0300) return;
 	beam_live();                                     /* first: a copper move to INTREQ up to now writes the cell */
 	ir_show();
 	if (n == last + 1 && (intena & 0x4000) && (intena & 0x0030)) CW(0x01E) |= 0x0020;
@@ -6082,6 +6079,7 @@ COLD void sav_follow(void)
 {
 	int i;
 	clk_c += via_elapsed();
+	paula_follow();
 	ev_new = (1 << EV_N) - 1;
 	pra_apply();
 	cia_write(1, 1, CIAB(1));

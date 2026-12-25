@@ -699,9 +699,11 @@ table", at address 0 as on a 68000.
 - Paula's channels run on the machine's clock, not at the sound chip's pace (cart/paula.c). Each has the output sample it has come to
   (22254.5 Hz). A write to $0A0-$0DA, DMACON, ADKCON or a clear in INTREQ first brings the channel, and those that modulate it, to the
   sample at which it comes, then takes effect; a copper's move has the time of its line. A channel's interrupt is raised when its own
-  clock says so, by the tick set to that moment; a read of INTREQR brings the channels up to it too. The samples go into a ring of 512
-  stereo samples, held half full (11.5 ms) by the length of an output sample, and the mixer takes from it what the sound chip asks for: its clock, 0.6 %
-  fast in qemu, no longer moves the interrupts. By DMA a channel takes two samples a line at most, so a period below 113.5 plays as
+  clock says so, by the tick set to that moment; a read of INTREQR brings the channels up to it too. The samples go into a ring of 2048
+  stereo samples, held at 256 (11.5 ms) by the length of an output sample, which moves by 0.16 % at most, and the mixer takes from it what the sound
+  chip asks for, so that chip's pace no longer moves the interrupts. A chip that asks for more than has been made (qemu's does for
+  seconds after the first sound, when its sound output is behind) waits on its FIFO for up to 8 ms (paula_short), and what a tick held off for up to 76 ms has to
+  make up for, behind a long blit for one, has room in the ring: at 512 samples a blit of 12 ms cut the sound off for tenths of a second. By DMA a channel takes two samples a line at most, so a period below 113.5 plays as
   113.5 ([HRM] hard_5 "Limitations on Selection of Sampling Period"); a channel fed by the CPU modulates the next one as one by DMA does. The LED's
   low-pass filter works at every level that is heard, not at Maximum alone.
   Measured in qemu with -icount (before: writes and interrupts at the edges of blocks of 2.2 ms): the volume written by the copper

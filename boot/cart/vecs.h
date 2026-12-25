@@ -88,6 +88,8 @@ void ports_tick(void);              /* the VIA1 tick: both ports' lines and the 
 extern u32 pot_t0;                  /* the clock at START, 0 while the counters stand */
 void pot_tick(u32 now);             /* the paddles' counters, counted up to the VIA clock now */
 extern u32 beam_lq;                 /* vecs.c: VIA clocks a line, 16.16 */
+static inline __attribute__((unused)) u16 sr_raise(void) { u16 s; __asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(s) :: "memory"); return s; }
+static inline __attribute__((unused)) void sr_restore(u16 s) { __asm__ volatile("move.w %0,%%sr" :: "d"(s) : "memory"); }
 u32 clk_now(void);                  /* vecs.c: the VIA clock, at any IPL */
 void par_write(int b, u32 reg, u8 v);   /* a parallel port register of CIA b written */
 void joy_dat(void);                 /* JOY0DAT and JOY1DAT */
@@ -149,8 +151,8 @@ int  paula_tick(u32 clk);                        /* tick: the channels up to clk
 u32  paula_next(u32 clk);                        /* its VIA clock (vecs.c ev_next) */
 void paula_poll(int held);                       /* INTREQR is read (IPL 7), held: by a program at IPL 6 or 7 */
 void paula_sync(u32 mask);                       /* channels up to now, before a write changes what they run by */
-void paula_adk(void);                            /* ADKCON has changed */
-u32  aud_clk(void);                              /* vecs.c: the VIA clock of the write at work */
+void paula_adk(u16 v);                           /* ADKCON becomes v */
+int  paula_short(int n);                         /* 1: the mixer is to wait with its next n samples */
 void aud_irq(u16 bit), ev_aud(int now);          /* vecs.c: INTREQ bit set; the next interrupt has a new time (now: one was raised) */
 void paula_dmacon(u16 old, u16 now);
 void paula_reg(u32 off, u16 v);                  /* AUDxLC, AUDxLEN, AUDxPER, AUDxVOL, AUDxDAT: the cell too */
@@ -166,7 +168,7 @@ extern struct blt { u32 end, irq, pc, hw; u8 on, hold, try, ipl; } blt;
 #define BLT ({ struct blt *b_; __asm__("lea blt,%0" : "=a"(b_)); b_; })          /* its address in a register: short code */
 void ir_show(void), blit_done(void); int blit_look(void);
 u32 blit_size(u32 reg, u32 v, u32 sv), blit_cc(u32 con0, u32 con1, u32 hw);
-u32 clk_now(void), ci_clk(void); void ev_blit(void); extern u8 ci_in;           /* vecs.c */
+u32 clk_now(void), ci_clk(int b); void ev_blit(void); extern u8 ci_in;           /* vecs.c */
 u16  vecs_t2(void);                              /* vecs.c: VIA1 T2 now (783360 Hz down-counter) */
 extern u32 aud_irqs_c, paula_under_c;
 
@@ -248,6 +250,7 @@ struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
 #define SVF_LIVE 1
 #define SVF_PTR  2                               /* at: the address of a pointer to it */
 extern const struct sv_ent sv_vecs[], sv_paula[];
+void paula_follow(void);                         /* a state was loaded: Paula's time goes on from now */
 void paula_mem(u16 *q);                          /* paula.c: the output ring's memory (vecs.c rnd_alloc) */
 extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the load key, + 16 * file slot */
 void sav_c2p(void), sav_follow(void);            /* vecs.c: before a save or load; after a load's cells */

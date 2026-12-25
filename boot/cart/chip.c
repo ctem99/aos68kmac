@@ -120,8 +120,6 @@ extern void acc_fault(void), trace_hook(void);
 extern u32 acc_orig, trace_orig;
 
 static u16 setclr(u16 old, u16 v) { return (v & 0x8000) ? (u16)(old | (v & 0x7fff)) : (u16)(old & ~v); }
-static u16 sr_raise(void) { u16 s; __asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(s) :: "memory"); return s; }
-static void sr_restore(u16 s) { __asm__ volatile("move.w %0,%%sr" :: "d"(s) : "memory"); }
 
 /* ---------------- dirty ranges for the renderer (chip addresses written by the blitter) ---- */
 #define MAXDR 32
@@ -703,7 +701,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_start(u32 hw)
 	if (b->on == 1) blit_done();                   /* the program did not wait: the one before is over */
 	b->hold = 0; b->hw = hw; b->on = 2;
 	if ((dmacon & 0x0240) != 0x0240) return;       /* no DMA, no blit yet: it waits for BLTEN and DMAEN, BBUSY set (custom_write, DMACON) */
-	b->end = ci_clk();
+	b->end = ci_clk(1);
 	/* the modulos have no bit 0 (Minimig rtl/agnus_blitter_adrgen.v bltmod [15:1]; WinUAE custom.cpp 3860-3891: & 0xFFFE) */
 	__asm__("andl %2,%0\n\tandl %2,%1" : "+m"(CRL(0x060)), "+m"(CRL(0x064)) : "d"(0xFFFEFFFEu) : "cc");
 	blit_go((u16)con0, (u16)con1, hw);
@@ -752,6 +750,7 @@ void custom_write(u32 off, u16 v)
 	if (CUS_PLAIN(off)) { store: CW(off) = v; return; }
 	if (off == 0x1E4) { v = DIWH(v); goto store; }
 	if (off == 0x08E || off == 0x090) { CW(0x1E4) = CR(0x1E4) & ~DIWH_ON; goto store; }     /* DIWHIGH counts no more (vecs.h) */
+	if (off - 0x0A0 < 0x40) { s = sr_raise(); paula_reg(off, v); sr_restore(s); return; }   /* AUDxLC, LEN, PER, VOL, DAT */
 	switch (off) {
 	case 0x096:
 		s = sr_raise();
@@ -759,14 +758,6 @@ void custom_write(u32 off, u16 v)
 		{ u16 old = dmacon; dmacon = (u16)((setclr(dmacon, v) & 0x07ff) | (dmacon & 0x2000)); paula_dmacon(old, dmacon); }
 		CW(0x096) = v; sr_restore(s);
 		if (blt.on == 2) blit_start(blt.hw);
-		break;
-	case 0x0A0: case 0x0B0: case 0x0C0: case 0x0D0:            /* AUDxLCH, AUDxLCL, AUDxLEN: a buffer that began before keeps its own */
-	case 0x0A2: case 0x0B2: case 0x0C2: case 0x0D2:
-	case 0x0A4: case 0x0B4: case 0x0C4: case 0x0D4:
-	case 0x0A6: case 0x0B6: case 0x0C6: case 0x0D6:            /* AUDxPER */
-	case 0x0A8: case 0x0B8: case 0x0C8: case 0x0D8:            /* AUDxVOL */
-	case 0x0AA: case 0x0BA: case 0x0CA: case 0x0DA:            /* AUDxDAT (manual mode with the DMA off) */
-		s = sr_raise(); paula_reg(off, v); sr_restore(s);
 		break;
 	case 0x09A:
 		s = sr_raise(); intena = (u16)(setclr(intena, v) & 0x7fff); CW(0x01C) = intena; CW(0x09A) = v;
@@ -786,9 +777,7 @@ void custom_write(u32 off, u16 v)
 		goto irq_set;
 	case 0x09E:
 		s = sr_raise();
-		if (v & 0x00FF) paula_sync(31);
-		{ u16 old = adkcon; adkcon = (u16)(setclr(adkcon, v) & 0x7fff);
-		  if ((old ^ adkcon) & 0x00FF) paula_adk();
+		{ u16 old = adkcon; paula_adk((u16)(setclr(old, v) & 0x7fff));
 		  if (((old ^ adkcon) & 0x0800) && paula_ser_brk) paula_ser_brk(adkcon & 0x0800); }   /* UARTBRK */
 		CW(0x010) = adkcon; CW(0x09E) = v; sr_restore(s);
 		break;
@@ -1356,10 +1345,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			if ((F16(0) & 0x0700) < 0x0300) {
 				if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = F32(2); } else beam_n = 0;
 			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
-			if (__builtin_expect(((fa - 0x018) & 0xFFF) < 8, 0)) {     /* INTREQR, DSKBYTR (vecs.c); INTREQR alone (paula.c) */
-				if (paula_busy_tick && fa & 4) { u16 s = sr_raise(); paula_poll((F16(0) & 0x0700) >= 0x0600); sr_restore(s); }
-				vb_poll(frame);
-			}
+			if (__builtin_expect(((fa - 0x018) & 0xFFF) < 8, 0)) vb_poll(frame);   /* INTREQR, DSKBYTR (vecs.c) */
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
 			beam_live();
 			/* DMACONR, INTREQR; the range asked as for vb_poll, so once: otherwise every read costs 4 to 8 instructions more */

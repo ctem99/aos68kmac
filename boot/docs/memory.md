@@ -210,10 +210,10 @@ idle page is a whole 4 KB page of the cartridge's room given to fast RAM):
 | per-line tables, 312 lines (43,208 against 40,664) | 2,544 | 2,544 | the line records' second key and the sprite signatures of the lines |
 | the second kept copper list: its ci moves, two records | 2,312 | 2,312 | programs that switch between two lists (interlace, double buffering) have neither read again |
 | the copper interrupt moves (ci, 256 of 8 bytes) | 2,048 | 2,048 | moved out of the cartridge, which has no room for them |
-| Paula's output ring, 512 stereo samples | 2,048 | 2,048 | the same |
+| Paula's output ring, 2048 stereo samples | 8,192 | 8,192 | the same |
 | the sprite entries of a line | 2,144 | 2,144 | the same |
 | Mac.card's code | 2,152 | 1,448 | WHDLoad without NoReq, the virtual sprite, the overlay, later repairs |
-| sum | 63,712 | 54,816 | |
+| sum | 69,856 | 60,960 | |
 
 Taken back on 2026-12-24, 161,352 bytes in every image:
 - 96,072: the per-line tables (cart/vecs.c struct rsig) had 1,024 lines from the start, for a programmed beam; the desktop
