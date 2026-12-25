@@ -33,7 +33,8 @@ discs.
 
 `make cd32` builds out/cd32/cd.device, out/cd32/freeanim.library and out/cdtest; `python3 -I cd32/install.py <hdf>`
 (after cdfs/install.py) puts them on a Workbench volume image as DEVS:cd.device, LIBS:freeanim.library and
-C:cdtest and reports LIBS:lowlevel.library and LIBS:nonvolatile.library (both on the Workbench 3.1 disks).
+C:cdtest and reports LIBS:lowlevel.library and LIBS:nonvolatile.library (both on the Workbench 3.1 disks). It also makes
+the place for saved games, below.
 A CD32 disc in the first CD-ROM drive then runs from CD0:: its S:Startup-Sequence executed from a Shell, or
 its program started directly with the assigns that script makes. The CD32 boot itself (the disc started at
 power-on, the CD32 boot animation) is not covered.
@@ -73,6 +74,13 @@ power-on, the CD32 boot animation) is not covered.
     CD_REMCHANGEINT), `cdtest DRIVE` (TD_EJECT and load, without cd.device). Test cdchange.
 - freeanim.library 40.1: the CD32 library a program opens to release the boot animation's memory; no
   functions.
+- Saved games: a program that saves through nonvolatile.library has its data on the disk where a file names the place,
+  SYS:Prefs/Env-Archive/Sys/nv_location: one line, the path of a drawer that exists. install.py writes `SYS:Nonvolatile` into it and
+  makes that drawer, only where the volume has no such file (InstallExtras leaves such a file too, but makes the drawer
+  all the same); the library then keeps each item as the file Nonvolatile/<program>/<item>. To choose another place,
+  change the line; to have none, delete the file. With the chip set CD32 an item that is in its NVRAM already
+  (cartridge.md "Chip set CD32", NVRAM) goes on being saved there, and a new one goes to the disk. The Mac's own
+  parameter RAM is not used: the Mac's system software has all of it.
 - bench/cdtest: CD_INFO, the TOC, CD_READ of the primary volume descriptor and of 100 bytes at an odd
   offset, CD_READXL over three nodes, CD_PLAYTRACK with CD_QCODELSN, CD_PAUSE and AbortIO, on the console; PLAY and END: test cdda.
 - Audio tracks: a real disc, a BlueSCSI "CD3 <name>.cue" image, or qemu's scsi-cd with `audio-tracks=<list>`
