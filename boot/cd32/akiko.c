@@ -962,13 +962,17 @@ static void ak_traced(int drop)
 /* The first access to the page. Until then the cartridge's access fault entry has no instruction for Akiko, so a program that
  * uses none pays nothing: the fault goes on to the old vector (cart.S acc_orig), where ak_first stands. On Akiko's page
  * it writes the entry's branch to ak_acc (cart.S ak_hook) and hands the same frame to the entry again; every other fault goes on to
- * the vector it found. IPL 7 (acc_fault), the frame on top of the stack, the registers the program's. */
+ * the vector it found. IPL 7 (acc_fault), the frame on top of the stack, the registers the program's.
+ * Until then the cartridge's ak_acc is 0 too, once the NVRAM's file is read (ak_tick), so that neither a tick nor a traced write calls
+ * the module; ak_on sets it again, as before a save state is loaded (cart/sav.c sav_take) */
 void ak_first(void);
 u32 ak_next __attribute__((used)), ak_entry __attribute__((used));
 static u8 seen;                         /* 1: the branch written, 2: and said */
+static u8 shown;                        /* the page is Akiko's (ak_on) */
 __attribute__((used)) int ak_seen(void)
 {
-	if (!*c->ak_acc || *c->ak_hook[0] == (u32)c->ak_hook[1]) return 0;     /* the branch stands: ak_acc did not take this one */
+	if (!shown || *c->ak_hook[0] == (u32)c->ak_hook[1]) return 0;     /* the branch stands: ak_acc did not take this one */
+	if (!*c->ak_acc) { t2_last = c->t2(); *c->ak_acc = ak_acc; }        /* before acc_fault can call it */
 	*c->ak_hook[0] = (u32)c->ak_hook[1];
 	__asm__ volatile("nop\n\tcpusha %%bc" ::: "memory");
 	if (!seen) seen = 1;
@@ -1002,12 +1006,13 @@ static void ak_on(int on)
 			ak_next = *c->ak_hook[3]; ak_entry = (u32)c->ak_hook[4];
 			*c->ak_hook[3] = (u32)ak_first;
 		}
-		*c->ak_acc = ak_acc;                                /* before acc_fault can call it */
+		*c->ak_acc = ak_acc;
 	} else {
 		*c->ak_hook[0] = (u32)c->ak_hook[2];
 		__asm__ volatile("nop\n\tcpusha %%bc" ::: "memory");
 		*c->ak_acc = 0; cdda_stop(&cd); ringp = 0;
 	}
+	shown = (u8)on;
 	**c->ak_pte = on ? MM_NEVER : zero;
 	__asm__ volatile("nop\n\tpflusha" ::: "memory");
 }
@@ -1015,7 +1020,9 @@ static int ak_tick(void)
 {
 	if (virt && (!*c->vbr_virt0 || V_LEVEL3 >= 0x00E00000)) { virt = 0; if (*c->vbr_virt0) c->vbr_virtual(0, 0); }   /* the system's again */
 	if (seen == 1) { seen = 2; SAY("[akiko] in use\n"); }
-	if (s.used || nv_dirty || !nv_state) ak_run(); else t2_last = c->t2();
+	if (s.used || nv_dirty || !nv_state) ak_run();
+	else if (!virt && *c->ak_hook[0] != (u32)c->ak_hook[1]) *c->ak_acc = 0;      /* no program uses it: ak_seen sets it */
+	else t2_last = c->t2();
 	return (s.intreq & s.intena) != 0;
 }
 

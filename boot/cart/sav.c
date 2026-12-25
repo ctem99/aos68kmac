@@ -5,6 +5,7 @@
  * module (none on the boot disk, no room in fast RAM) programs run as ever and a save says so. */
 #include "vecs.h"
 #include "../savestate/savestate.h"
+#include "../cd32/akiko.h"
 
 volatile u8 sav_req;                    /* adb.c: 1 the save key, 2 the load key, + 16 * n with file slot n; 3 the baseline's copy (savestate.c sv_first); cart.S l6_handler: at this tick */
 #define OWN_N 12
@@ -38,6 +39,7 @@ COLD void sav_end(void) { if (so) so->end(); }
 /* cart.S l6_handler, after the tick's work when sav_req is set */
 COLD void sav_take(u32 *r)
 {
+	if (ak) ak->on((chip_set & ~1) == 2);           /* a state loaded may hold Akiko at work (cd32/akiko.c ak_tick) */
 	if (so) { so->take(r); return; }
 	sav_req = 0;
 	puts_("[sav] nothing saved: the save module is not loaded (WHDLoad's start loads it from the boot disk)\n");

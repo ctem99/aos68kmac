@@ -51,8 +51,8 @@ static volatile u32 *pte_ciaa, *pte_ciab, *pte_vbr;
 static u32 cia_pte_v[2];                          /* the CIA pages' descriptors for a traced read: resident, write protected */
 extern u8 cia_none_page[];                        /* link.ld: RAM behind $BFF000 (mmu_enable) */
 /* The CD32's Akiko (cd32/akiko.c, docs/cartridge.md "Chip set CD32"): the module's operations, 0 while it is not loaded; ak_acc,
- * its access fault entry (cart.S acc_fault), only while the chip set is AGA or CD32, when its page is invalid; otherwise
- * the page is one with nothing behind it like its neighbours */
+ * its access fault entry (cart.S acc_fault), only while the chip set is AGA or CD32, when its page is invalid, and a program
+ * uses it; with another chip set the page is one with nothing behind it like its neighbours */
 struct ak_ops *ak;
 /* the SAGA module (saga/saga.c, docs/cartridge.md "Chip set SAGA"): sg its operations, 0 while it is not loaded, sg_p
  * the same only while the chip set is presented */

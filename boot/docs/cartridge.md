@@ -887,11 +887,13 @@ with OCS, ECS and SAGA, the module is not loaded and the page reads as one with 
 A program that does not touch the page pays nothing for it: acc_fault has no instruction for Akiko. The module stands behind the
 handler, at the vector its unclaimed faults go to (cart.S acc_orig, cd32/akiko.c ak_first); the first fault on the page puts a branch to
 Akiko's test into acc_fault (cart.S ak_hook) and is taken again, and the branch stays until the next start or until the chip set
-goes. The VIA1 tick asks the module once.
+goes. Until then the cartridge calls the module neither from the VIA1 tick nor at a traced write: once the NVRAM's file is read it takes
+its entry ak_acc back (cd32/akiko.c ak_tick), and the first access or the save key (cart/sav.c sav_take) sets it again. (Asked at
+every tick it cost a program without Akiko 1,050 ns of a tick's 24,000 and 500 ns of a CIA write's 12,000, qemu.)
 
 - Module cd32/akiko.c (out/akiko.mod, index BMOD_AKIKO of the boot disk's module table; cart/bootmenu/bm_stub.c
   cs_load), loaded in front of the drives module at a start with AGA and a CD-ROM drive (cart/scsi.c scsi_cd) or with the chip set
-  CD32, or at the start of a program whose record names CD32 (cart/vbr.c rs_ak), and kept from then on: 21,888 bytes of fast RAM. Not loaded (an older boot disk): the console says so and
+  CD32, or at the start of a program whose record names CD32 (cart/vbr.c rs_ak), and kept from then on: 22,080 bytes of fast RAM. Not loaded (an older boot disk): the console says so and
   the chip set is AGA without Akiko. The cartridge calls it through struct ak_ops (cd32/akiko.h): an access, the end of a traced
   instruction, the chip set coming or going (chip_live), the VIA1 tick, its state for the save states (sav.c, entry $40).
 - An access. The page is invalid while the chip set is presented (chip.c pte_ak). MOVE.B/W/L between an Akiko register

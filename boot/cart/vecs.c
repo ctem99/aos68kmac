@@ -2471,10 +2471,10 @@ u32 irq_old;
 u16 irq_old_sr;
 __attribute__((noinline, optimize("Os"))) u32 irq_chain(u32 off)
 {
-	u32 lvl = off >> 2 & 7, n = 24 + lvl, m = intena & 0x4000 ? irq_due() : 0, b;
-	irq_old = 0;
-	if (m && vbr_get((int)n) != vbr_exec_tab[n])
-		for (b = 0; b < 14; b++) if (m >> b & 1 && alev[b] == lvl) { irq_old = vbr_exec_tab[n]; irq_old_sr = (u16)(0x2000 | lvl << 8); }
+	static const u16 bits[8] = { 0, 0x0007, 0x0008, 0x0070, 0x0780, 0x1800, 0x2000, 0 };     /* INTREQ's of each level */
+	u32 lvl = off >> 2 & 7, n = 24 + lvl, h = vbr_exec_tab[n];
+	irq_old_sr = (u16)(0x2000 | lvl << 8);
+	irq_old = intena & 0x4000 && intreq & intena & bits[lvl] && vbr_get((int)n) != h ? h : 0;
 	return irq_old;
 }
 
