@@ -173,13 +173,13 @@ table", at address 0 as on a 68000.
   start at once and the next two 8 ticks later (cart/devices/audio.c macaudio_tick). The sound chip has 23 ms left when it asks.
   Test vbr0 checks both: with a word-long loop on four channels a line off the picture went unread for 73 frames, now for 5.
 - The beam (cart/vecs.c beam_set; HRM Appendix C "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"): PAL,
-  313 lines of 227 colour clocks (a long field: VPOSR LOF set, below), 50 VIA clocks a line (50.05 Hz), unless an ECS
+  313 lines of 227 colour clocks (a long field: VPOSR LOF set, below), 50.135 VIA clocks a line (49.92 Hz), unless an ECS
   or AGA Agnus is presented and BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL
   bit clear gives NTSC's 263 lines (262 in a short field of an interlaced frame); VARBEAMEN gives HTOTAL + 1 colour
   clocks a line and VTOTAL + 1 lines a field (up to 2048), one more in a long interlaced field, re-read at each frame's start (graphics' vertical
-  blank server writes VTOTAL every frame); a colour clock is 50/227 VIA clocks, a frame at least 1/300 s. The modes of the
+  blank server writes VTOTAL every frame); a colour clock is 1/3,546,895 s, a line kept in VIA clocks x 65536, a frame at least 1/300 s. The modes of the
   Mac display's own monitor driver scale that unit (below). An NTSC Agnus
-  (bootmenu.md "NTSC chip set") has the NTSC colour clock (14342/256 VIA clocks), BEAMCON0 $0000 at reset and, on OCS,
+  (bootmenu.md "NTSC chip set") has the NTSC colour clock (14342/65536 VIA clocks), BEAMCON0 $0000 at reset and, on OCS,
   the fixed NTSC beam: 263 lines of 227.5 colour clocks on average (59.83 Hz). The beam
   sets VPOSR (V8-V10) and VHPOSR, the VERTB rate, the copper's lines (it runs over the whole frame, WAITs past lines
   255 and 511 keep the high bits) and CIA-B TOD (one count a line). A custom-page read that finds the beam in the next
@@ -523,6 +523,8 @@ table", at address 0 as on a 68000.
   MOVE16 (as Apple's BlockMove68040). MOVE16 allocates no cache line and invalidates a hit on write (M68040 UM
   4.3.3), so no push goes with it; its limits (NXP MC68040DE_D items 4, 5, 12; UM 3.2.1) are in move16.h. On the
   DAFB II a line write is a burst (11 clocks for 16 bytes against 20); the gain is to be measured on the Quadra. The
+  frame buffer of a card (a slot space, $90000000 up but for the built-in video's $F9) gets none: how a card answers a line
+  transfer is not known (move16.h m16_fb, as Mac.card's line_ok). The
   diagnostic cell D_MOVE16 (RTGINFO[16], $00F7F140, set to 0 at each start) not 0 turns it off for the renderer,
   rtg_shadow and Mac.card at their next call (HWProbe SPEED measures both).
 - At every exec cold start after a reset the extension quiets the VIAs and turns the SCC's interrupts off (WR9
@@ -565,13 +567,24 @@ table", at address 0 as on a 68000.
   written in (VBR on vbr_tab, or VBR 0); writing the cartridge's own value back changes nothing (WHDLoad
   swaps low chip memory between the operating system and the installed program and writes back what
   it read). Other cells of page 0 take writes as they come. A tick that finds VBR 0 leaves it there.
-- VBR 0 under WHDLoad is virtual (vbr.c vbr_movec): the first time the cartridge finds VBR 0 set by
-  WHDLoad (its process clearing the program's memory above the vectors, a write into page 0 on VBR 0,
-  or the tick), the MOVEC to and from VBR of WHDLoad's code within 96 KB of that point get control
-  register $FFF, which the 68040 rejects as an illegal instruction; cart.S movec_hook carries them out.
+- A vector changed in place: a program may add to a vector instead of writing it (Naughty Ones' replayer adds 48 to its
+  level 6 vector and takes them off again), and what it reads there, in page 0 or in vbr_tab, can be the cartridge's
+  handler. A value in the cartridge's range is therefore the handler the program had in the slot and the same
+  difference (vbr.c vbr_own). A vector copied from another slot is told from it by the handler the slot had: while that
+  is the ROM's, another slot's handler leads to that slot (its stub); once it is the program's, the value is a
+  difference, since the cartridge's handlers lie tens of bytes apart as a program's own do.
+- Page 0 is a program's memory: its first write there, a vector or not, makes the page writable (chip.c low_open), so its
+  supervisor stack can lie in it (a boot block's at $400; on a write protected page the exception frame is a second fault
+  while the first is taken, and the 68040 halts: UM 7.6.3). The guarded cells hold the cartridge's handlers until the
+  program writes them. The start of the next program (dos RunCommand, exec AddTask) protects the page again (chip.c
+  low_shut), so that its first write is seen too. The ROM's writes below $400 leave the page as it is.
+- VBR 0 is virtual (vbr.c vbr_movec), whoever sets it: at that first write, or when the cartridge finds VBR 0 (a write
+  into page 0 on VBR 0, or the tick), the MOVEC to and from VBR in the program's code within 96 KB of that point get
+  control register $FFF, which the 68040 rejects as an illegal instruction; cart.S movec_hook carries them out.
   The CPU stays on vbr_tab, MOVEC VBR,Rn gives 0, and page 0 is the program's own vector table and
   memory, writable (exception frames on a supervisor stack in page 0 and code at $18-$80 work). A MOVEC
-  of another value to VBR returns to the Amiga table the system had. WHDLoad's files are not changed.
+  of another value to VBR returns to the Amiga table the system had. No file is changed. Where no such MOVEC is found
+  (code unpacked later), the program runs on the real VBR 0, as above; it is looked for once in a takeover.
   The scan patches pages of a program's RAM only (chip, fast and extension RAM, vecs.c vecs_prog_ram):
   the block's read-only view (memmap.h MMX_VIEW) holds the cartridge's own MOVEC to VBR, and WHDLoad
   loaded at the top of the fast RAM lies within 96 KB of it (Alien Breed 3D: a write fault there).
@@ -598,10 +611,22 @@ table", at address 0 as on a 68000.
   (beam_live), so a raster wait in such a handler ends, and at IPL 6 or 7 it also counts the CIA timers and TODs up to
   now and sets ICR and INTREQ as the tick would (vecs.c cia_live, on a T2 time base of their own), so a handler, or
   WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below).
+- The tick comes when an interrupt is due (cart/vecs.c ev_next, ev_set, ev_due). VIA1 timer 1 runs at a period of 202 clocks
+  (258 us, 3,878 ticks a second); where a CIA timer's underflow, a TOD alarm, a copper move that sets an INTREQ bit or the
+  vertical blank comes before the next one and INTENA (for a CIA its mask too) lets it through, the timer is set to that
+  moment, no nearer than 50 us. The time is worked out at a tick's end, when INTENA enables a source and after a write to a CIA.
+  Such a tick counts the chips up to itself and dispatches; the sound, the disk, the keyboard and the counts of ticks keep to
+  the regular ones. With the regular tick alone an interrupt came up to 4 lines late and a timer shorter than it gave one
+  interrupt a tick: a CIA timer of 100 E-clocks 3,722 entries of its handler in 50 frames, now 6,726 (7,094 on an Amiga); a
+  COPER handler ran 549 colour clocks after its line's start on average, now 138 (qemu, -icount). A regular tick costs
+  23.7-24.5 us (HWProbe SPEED "Tick cost"; 21.8-21.9 before): the clock's sum and the two tests, for a regular tick and for
+  an event near, are some 55 instructions more. An interrupt whose handler lasts longer than the time to the next one leaves
+  the interrupted program some instructions: every third tick in a row that finds it at one place gives it 80 us, or the
+  regular period (ev_due). Paula's interrupts come with the mixer, at a regular tick; nothing is dispatched inside a redraw.
 - timer.device's ReadEClock and GetSysTime (LVO -60 and -66) are led by SetFunction through cart.S clk_eclock and
   clk_systime (vecs.c clk_hook, as dos.library comes): the CIAs are counted up to now first (cia_now, by a Line-A word at
   any IPL; the tick leaves out what was counted), an interrupt due by that is taken, then the original reads its timer. The
-  tick alone moves the count every 181 E-clocks (3916.8 Hz), so two calls one after the other mostly gave the same
+  tick alone moves the count every 183 E-clocks (3,878 Hz), so two calls one after the other mostly gave the same
   time; WolfPac's frame limiter divides by the difference and ended at a divide by zero. No two calls give the same
   time now, as each reads the timer three times on an Amiga. The underflow is told with the count after 0, not at 0
   (tick_timer; so in Minimig's cia_timera.v): ReadEClock adds a period for a pending one, so told at 0 the time was 92 ms ahead
@@ -648,15 +673,15 @@ rate is computed from them with the port's colour clock (cart/vecs.c beam_set), 
 
 | Driver | Mode | Display ID | Screen | Beam (lines x colour clocks) | Hz | On the Mac screen |
 |---|---|---|---|---|---|---|
-| Multiscan | Productivity | $39024 | 640 x 480 | 506 x 122 | 57.6 | 640 x 480, 1:1 |
-| VGAOnly + Multiscan | Productivity | $39024 | 640 x 480 | 525 x 114 | 59.4 | 640 x 480, 1:1 |
-| DblNTSC | High Res No Flicker | $99004 | 640 x 400 | 478 x 130 | 57.2 | 1:1, 40 rows of border above and below |
-| DblNTSC | High Res (scan-doubled) | $99000 | 640 x 200 | 478 x 130 | 57.2 | each row twice: 400 rows, as above |
-| DblNTSC | Low Res (scan-doubled) | $91000 | 320 x 200 | 478 x 130 | 57.2 | each pixel on 2 x 2: 640 x 400, as above |
-| DblPAL | High Res No Flicker | $A9004 | 640 x 512 | 574 x 130 | 47.7 | 800 x 600: 1:1, centred; 640 x 480: scaled to 480 rows |
-| Euro36 | 36Hz High Res | $79000 | 640 x 200 | 217 x 227 | 72.2 | each line on two rows: 400 rows, as DblNTSC |
-| Euro72 | 72Hz Productivity | $69024 | 640 x 400 | 426 x 122 | 68.4 | 1:1, 40 rows of border above and below |
-| Super72 | Super-High Res Laced | $89024 | 800 x 600 | 328 x 154 | 70.4 | 800 x 600: 1:1; 640 x 480: every second pixel, 400 wide, scaled to 480 rows |
+| Multiscan | Productivity | $39024 | 640 x 480 | 506 x 122 | 57.5 | 640 x 480, 1:1 |
+| VGAOnly + Multiscan | Productivity | $39024 | 640 x 480 | 525 x 114 | 59.3 | 640 x 480, 1:1 |
+| DblNTSC | High Res No Flicker | $99004 | 640 x 400 | 478 x 130 | 57.1 | 1:1, 40 rows of border above and below |
+| DblNTSC | High Res (scan-doubled) | $99000 | 640 x 200 | 478 x 130 | 57.1 | each row twice: 400 rows, as above |
+| DblNTSC | Low Res (scan-doubled) | $91000 | 320 x 200 | 478 x 130 | 57.1 | each pixel on 2 x 2: 640 x 400, as above |
+| DblPAL | High Res No Flicker | $A9004 | 640 x 512 | 574 x 130 | 47.5 | 800 x 600: 1:1, centred; 640 x 480: scaled to 480 rows |
+| Euro36 | 36Hz High Res | $79000 | 640 x 200 | 217 x 227 | 72.0 | each line on two rows: 400 rows, as DblNTSC |
+| Euro72 | 72Hz Productivity | $69024 | 640 x 400 | 426 x 122 | 68.2 | 1:1, 40 rows of border above and below |
+| Super72 | Super-High Res Laced | $89024 | 800 x 600 | 328 x 154 | 70.2 | 800 x 600: 1:1; 640 x 480: every second pixel, 400 wide, scaled to 480 rows |
 
 - The AA totals: graphics sets GfxBase->Bugs BUG_ALICE_LHS_PROG when it finds a Lisa ([V40] kickstart/graphics/c/cpwrup.c
   618), and Multiscan, DblNTSC, DblPAL, Euro72 and Super72 then take 8 colour clocks a line more and fewer lines (AATOTCLKS,
@@ -723,13 +748,13 @@ addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIG
 
 | Size | Chip set | Beam (lines x colour clocks) | Own rate Hz | Mac display Hz | VERTB Hz |
 |---|---|---|---|---|---|
-| 512 x 384 | AGA | 410 x 122 | 71.1 | 60.15 | 71.10 |
-| 640 x 480 | AGA | 506 x 122 | 57.6 | 66.67 | 66.67 |
-| 640 x 480 | ECS | 506 x 111 | 63.3 | 66.67 | 66.68 |
-| 640 x 870 | AGA | 896 x 122 | 32.5 | 75.00 | 75.00 |
-| 800 x 600 | AGA | 626 x 146 | 38.9 | 60.32 | 60.32 |
-| 832 x 624 | AGA | 650 x 146 | 37.5 | 74.55 | 74.56 |
-| 1024 x 768 | AGA | 794 x 170 | 26.4 | 74.93 | 74.95 |
+| 512 x 384 | AGA | 410 x 122 | 70.9 | 60.15 | 70.91 (computed) |
+| 640 x 480 | AGA | 506 x 122 | 57.5 | 66.67 | 66.67 |
+| 640 x 480 | ECS | 506 x 111 | 63.2 | 66.67 | 66.68 |
+| 640 x 870 | AGA | 896 x 122 | 32.4 | 75.00 | 75.00 |
+| 800 x 600 | AGA | 626 x 146 | 38.8 | 60.32 | 60.32 |
+| 832 x 624 | AGA | 650 x 146 | 37.4 | 74.55 | 74.56 |
+| 1024 x 768 | AGA | 794 x 170 | 26.3 | 74.93 | 74.95 |
 | 1152 x 870 | AGA | 896 x 186 | 21.3 | 75.06 | 75.08 |
 
 - Graphics takes such totals as they are: MakeVPort's result is 0 at every size, DDFSTRT/DDFSTOP $20/$70 at 640, $20/$88 at 800 and
@@ -922,6 +947,23 @@ the module is not loaded.
   and 1 bits were compared once, with a module that wrote them into the 8-bit video RAM (2026-12-23), and are in no
   test. Not yet run on a real Mac.
 
+### Game pad module
+
+pad/pad.c (out/pad.mod, index BMOD_PAD of the boot disk's module table), loaded by cart/bootmenu/bm_stub.c dv_stub_init at each cold
+start when HWINFO[22] names a pad (devices.md "Game pads (ADB)"), and kept in fast RAM, in no save state (own_add).
+Not on the boot disk (an older one): the console says so and the pad does nothing. With no pad nothing is loaded, and the
+driver polls as without the module.
+
+- The hook: cart/adb.c pad_fn, called at the end of every ADB transaction with its log entry (adb_logit, IPL 6); the module's entry returns
+  the function. It finds the cells it reads and writes in the diagnostic table (cart/diag.h D_ADB_REQ, D_JOY_ON, D_JOY_LAYOUT,
+  D_JOY_BITS).
+- The round: after the mouse's Talk R0 the module asks for the pad's through the one-shot request adb_req; a request that is already there
+  (HWProbe ADB) goes first. The driver goes on with the keyboard (adb_idle_next) and leaves the bus idle until adb_tick asks the
+  mouse again, PAD_WAIT ticks after the keyboard's Talk began, not the 100 without a pad. Without the pause the interrupts of the
+  shift register would follow each other without end where a reply takes no time (qemu).
+- joy_on: bit 0 the keyboard's layer, bit 1 a pad. The port answers with either; only bit 0 makes keys joystick keys and is toggled by
+  Command-Control-J.
+
 ### The chips' module
 
 Parts of the custom chips' emulation that no trap and no tick needs stand outside the cartridge, whose 1 MB block has no room for
@@ -989,7 +1031,9 @@ The handlers on istack (cart/vecs.c install_diag and vecs_init, cart/chip.c; vec
 | Exceptions 3, 5-8, 10 (from aline_hook), 11, 14, 24 (spurious), 31 (level 7) | exc_hook, exc_hook2 | unchanged | none (ISTACK) | yes |
 | Illegal instruction, 4 | movec_hook | unchanged | none (ISTACK) | yes |
 
-The other slots of vbr_tab lead to the Amiga table (cart.S vbr_stubs) without touching istack.
+The other slots of vbr_tab lead to the Amiga table (cart.S vbr_stubs) without touching istack. The stub of a guarded
+slot, which the bus error and trace hooks pass on to, takes the program's handler from the slot's cell in page 0 once the
+program has written one there, else the kept value (vbr_low).
 
 An exception of the handlers' own code (its frame lies on istack; cart/vecs.c exc_report) ends the system, whoever's
 handler the slot holds: the tick or trap it stopped cannot be finished, and a program's handler, entered on istack, would run into
@@ -1040,9 +1084,8 @@ moved only in the VIA1 tick, 4 lines at a time, so a program that waits for one 
 from a floppy image, which leaves VBR alone) saw a quarter of the lines, the same quarter in every frame:
 HWProbe SPEED's "Line wait on the extension's table, lines skipped" went from 234 to 1 line per frame
 (qemu). The reads trapped there cost 8.4 us each in qemu ("VHPOSR read on the extension's table"),
-200 a second on the idle Workbench and up to about 1500 while screens open and close. In the tick,
-copper writes to INTREQ take effect when the beam passes their line
-(COPER interrupts). The renderer reads the copper list again every frame and moves the beam on by each
+200 a second on the idle Workbench and up to about 1500 while screens open and close. A copper write to INTREQ
+takes effect at its line, by a tick set for it when INTENA has the bit (COPER interrupts), else in the first tick after it. The renderer reads the copper list again every frame and moves the beam on by each
 instruction's time (vecs.c cop_lines, after WinUAE custom.cpp: 113 copper cycles a line, less the
 bitplane fetches that take copper cycles), so a list without WAITs, such as Alien Breed 3D's copper
 chunky display (about 14,000 colour moves a frame), puts each move on the line it is made on; up to
@@ -1088,8 +1131,8 @@ through them in about a millisecond while the TOD, already up to date, stood. Ki
 that stopped now and then. Check: test traps, "CIA-A TOD stood while timer B took what a stall of 71 ms left owed".
 
 Not covered: WHDLoad without these options; WHDLoad's MMU features (Snoop, memory protection,
-ChipNoCache); programs that poll the beam with interrupts masked without setting VBR 0; programs
-other than WHDLoad that set VBR 0 themselves and keep code or their supervisor stack in page 0.
+ChipNoCache); programs that poll the beam with interrupts masked without setting VBR 0; a supervisor stack in
+page 0 before the program's first write there, or on a VBR 0 set by a MOVEC that the search does not find.
 
 ### Save states
 
@@ -1203,12 +1246,12 @@ the Mac's boot disk, from which it loads after a reboot too.
     exec's memory: after a change of the cartridge, the RAM, the Startup-Sequence or the program's options the key differs
     and the load is refused.
 - WHDLoad's return leaves page 0 as the system's again, write protected from the next tick on (cart/chip.c
-  custom_rmode, low_back): WHDLoad's next start is seen by its writes into page 0 on VBR 0. While the page stayed open
+  custom_rmode, low_back), as every program's start does (low_shut): the next one is seen by its first write into page 0. While the page stayed open
   after a run, the second start of WHDLoad in a session was not seen, the Mac's tick went to WHDLoad's vector $78 and
   WHDLoad ended in a wait for a display line that never came.
 - Not covered: an OS swap of WHDLoad (its MOVEC back to the system's table and then 0 again: file loads without
   Preload) ends the takeover for the cartridge, so the slot goes and the next MOVEC with 0 takes a new baseline; a
-  program on the real VBR 0 (not WHDLoad); the Picasso96 board memory.
+  program that is not WHDLoad's (no memory is held for its states: sav.c sav_hold); the Picasso96 board memory.
 
 The format (all values big-endian; offsets from the block's start, which is page aligned):
 

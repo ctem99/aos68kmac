@@ -5,7 +5,8 @@
  *  2. reads machine facts: low memory (SysEqu.a), Gestalt, the main screen's GDevice/PixMap;
  *  3. checks the takeover preconditions with PTESTR (identity-mapped code, payload and stack);
  *  4. sets a CLUT the cartridge renderer knows (8 bpp RGB332, 2/4 bpp gray) via the video driver, and
- *     opens and sets the Mac's further displays (s2video.c, boards.h);
+ *     opens and sets the Mac's further displays, one of them for the chip set's picture with Chip Set
+ *     Display: Second (s2video.c, boards.h);
  *  5. lays out AmigaOS's memory in the physical RAM (memmap.h: chip RAM at 0, the 1 MB block of
  *     cartridge, MMU tables, handoff page and Kickstart directly above it, fast RAM in the rest) and
  *     builds the boot tables that map the block to $F00000-$FFFFFF;

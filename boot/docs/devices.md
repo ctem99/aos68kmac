@@ -1,4 +1,4 @@
-# Devices: keyboard and mouse, SCSI transfers, disk image files
+# Devices: keyboard and mouse, game pads, SCSI transfers, disk image files
 
 ADB keyboard and mouse mapping, block transfers of macscsi.device, diskimage.device. CD-ROM and Mac HFS
 units of macscsi.device: cd-hfs.md. Index: ../README.md.
@@ -19,6 +19,36 @@ An ADB transaction goes on only with VIA1's shift register interrupt. One that g
 given up and the polling starts again (cart/adb.c ADB_WAIT; the longest real Talk takes 11.2 ms); keys and buttons held
 stay as they are, what the transaction carried is lost. `HWProbe CART` shows the count, "Transactions given up (no
 interrupt)"; in qemu it stays 0 (test adblost makes one on purpose).
+
+## Game pads (ADB)
+
+An ADB game pad or joystick connected at the Mac startup is the joystick on the Amiga's port 2, for programs under AmigaOS and
+for those that take over the machine: JOY1DAT, CIA-A PRA bit 7, POTINP, the CD32 pad's serial protocol and lowlevel.library's
+ReadJoyPort(1). Nothing is to be set. The Joystick Layout (bootmenu.md, Joystick Options) says which buttons there are: 1 Button
+red, 2 Buttons red and blue, CD32 all. The keys stay keyboard keys; the joystick layer's keys work beside the pad when that is
+on (Command-Control-J). None of the pads has been tried on a real Mac here: what they answer is from
+https://github.com/lampmerchant/tashnotes, macintosh/adb/protocols, measured on the devices by its authors.
+
+| Pad | Directions | Red | Blue | Green | Yellow | Play | Forward | Reverse |
+|---|---|---|---|---|---|---|---|---|
+| Gravis GamePad | pad | red | blue | green | yellow | | | |
+| Gravis MouseStick II | stick | trigger | top circular button | bottom circular button | left button atop | right button atop | | |
+| Gravis Blackhawk | stick | trigger | thumb button | lower button | base button | | | |
+| Gravis Firebird | stick or hat | trigger | middle button | upper button | lower button | | | |
+| MacAlly JoyStick | stick | front trigger | top trigger | | | | | |
+| Microsoft SideWinder 3D Pro | stick or hat | trigger | top button | top side button | bottom side button | top left base button | top right base button | bottom right base button |
+| Pippin controller | pad | red | blue | green | yellow | circle | right shoulder button | left shoulder button |
+
+A stick gives a direction from half of the way on. The Pippin's trackball is not a mouse here.
+
+- Found by stage 2 (s2pad.c) while the Mac's ADB Manager runs, and switched to its pad mode there. A pad that imitates a mouse or a
+  keyboard (all but the MacAlly and the SideWinder) counts only when a second device of that kind is connected: a pad that is the Mac's only
+  pointing device stays its mouse. The first pad found is taken; a further one is not looked for.
+- Addresses: the cartridge's driver asks the keyboard at address 2 and the mouse at 3. A pad there goes to a free address of 8 to
+  14, and the keyboard or mouse that the Mac ROM had moved away for it goes back to 2 or 3. Console: "[s2] ADB pad: <name>,
+  address <n>", or "none". HWINFO[22] bits 8-11 hold the address, bits 12-15 the type (pad/pad.h).
+- Read by a module of the boot disk, pad/pad.c, loaded only when a pad was found (cartridge.md "Game pad module"): mouse, pad and
+  keyboard are asked in turn, then there is a pause of 24 ticks from the keyboard's Talk on (6.1 ms; cart/adb.c PAD_WAIT). A reply without data leaves everything as it is.
 
 ## SCSI block transfers (macscsi.device)
 
