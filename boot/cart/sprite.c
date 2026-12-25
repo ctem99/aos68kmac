@@ -15,7 +15,7 @@
  * line at its horizontal position. The DMA writes the same registers, so DMA and manual mode are one
  * model: manual mode is the CPU or the copper writing them (CPU writes: spr_arm, chip.c).
  * Horizontal position: SPRxPOS bits 7-0 and SPRxCTL bit 0 in lores pixels; AGA adds SPRxCTL bit 4
- * (70 ns) and bit 3 (35 ns), whatever the playfield's resolution (vecs.c vecs_render, fine). ECS Denise has bit 4 in super-hires
+ * (70 ns) and bit 3 (35 ns), whatever the playfield's resolution (vecs.c vecs_render, fs). ECS Denise has bit 4 in super-hires
  * alone (HRM C, SuperHires 70ns Sprite Positioning: "only available in SuperHires mode"; spr_ecs_shres). The
  * sprite is shown one lores pixel right of the display window position of that value (HRM
  * "Horizontal Position"; the renderer's x0).
