@@ -17,7 +17,6 @@ SECTIONS {
            *(EXCLUDE_FILE(*s2video.o) .text*) *(EXCLUDE_FILE(*s2video.o) .rodata*) *(EXCLUDE_FILE(*s2video.o) .data*)
            *s2video.o(.text* .rodata* .data*) . = ALIGN(4); _file_end = .;
            *(.bss) *(COMMON) *(.bss.*)
-           . = ALIGN(16); *(.far)
            . = ALIGN(16); _alloc_end = .; }
   /* the entry first: stage 1 calls stage 2 at its first byte (stage1.S "jsr (%a4)"), mkimage.py fills the
    * header after it (stage2.S, +4 to +59; +60, the message font's offset, the linker makes); a one-object program's

@@ -27,7 +27,9 @@ hdr_font:	.long	gate_font - _start	/* +60 offset of the message font in stage 2 
 early:	cmp.l	#0x414F5342, _start+4(%pc)
 	bne.s	2f
 	movem.l	%d0-%d7/%a0-%a6, -(%sp)
-	bsr.l	splash_early
+	pea	_start(%pc)
+	bsr.l	splash_early		/* (base) */
+	addq.l	#4, %sp
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 2:	rts
 1:	lea	s2_sp(%pc), %a1

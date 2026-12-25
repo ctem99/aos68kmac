@@ -598,12 +598,21 @@ static void scr_find(s16 *refnum)
 extern u32 mac_spl7(void), mac_swapmmu(u32 mode);
 extern void mac_setsr(u32 sr);
 static int spl_24;
+/* The picture's work memory: behind the payload, in the room that the Mac profile and the hardware test use after the picture's end
+ * (mkimage.py PROFILE_ROOM) */
+static u8 *spl_ram;
+static u8 *splash_ram(u32 base)
+{
+	struct hdr *h = (struct hdr *)base;
+	u32 at = (h->file_len + 15) & ~15u;
+	return h->alloc >= at + BO_RAM ? (u8 *)(base + at) : 0;
+}
 static int spl_draw(int first, u32 n)      /* n frames on; 0: the whole picture */
 {
 	u32 sr = 0, mode = 0;
 	int r = 1;
 	if (spl_24) { sr = mac_spl7(); mode = mac_swapmmu(1); }
-	if (n) boing_move(n); else r = boing_start(first, fb, fbrow, fbw, fbh, fbdepth);
+	if (n) boing_move(n); else r = boing_start(first, spl_ram, fb, fbrow, fbw, fbh, fbdepth);
 	if (spl_24) { mac_swapmmu(mode); mac_setsr(sr); }
 	return r;
 }
@@ -641,9 +650,10 @@ static void splash_begin(s16 refnum)
 	if (first) spl_t0 = LM32(0x16A);
 }
 /* stage 1 still reads (stage2.S early); not with M held. MMU32Bit $CB2 (SysEqu.a): 0 in 24-bit addressing */
-void splash_early(void)
+void splash_early(u32 base)
 {
 	s16 ref = 0;
+	spl_ram = splash_ram(base);
 	if (spl_on) { splash_poll(); return; }
 	if (key_down(0x2E)) { spl_on = -1; return; }
 	scr_find(&ref);
@@ -899,6 +909,7 @@ void stage2_main(u32 base, u32 scsi_id)
 	}
 
 	scr_find(&refnum);
+	spl_ram = splash_ram(base);
 	if (spl_on < 0) spl_on = 0;   /* M was held while stage 1 read, and is not now */
 	splash_begin(refnum);
 	{

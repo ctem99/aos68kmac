@@ -5,39 +5,35 @@
  * Mac's, 60.15 a second): the speed down grows by 1, the ball goes down by a tenth of it in whole lines, and at line 96 it
  * goes up again with the same speed; sideways one pixel, turned round at -80 and 104; the fourteen colours turn one
  * place a frame, the other way round when the ball goes the other way.
- * The demo's 320 x 200 pixels fill a picture of 4:3, as on its monitor: the whole of 640 x 480 and 512 x 384. */
+ * The picture is 512 x 384 pixels on every screen, in its middle, a pixel of it one of the screen's; the wall goes on round it. It is no enlarged
+ * bitmap: the demo's figures (its sphere of 9 x 56 points, its shadow, its room) are worked out for this size, where the demo's
+ * 320 x 200 become 512 x 384, both 4:3: across times 8/5, down times 48/25. Lines are one pixel wide. */
 #include "s2video.h"
-#include "boing.h"
 
-#define VW 320
-#define VH 200
+#define VW 512
+#define VH 384
+#define BW 224                            /* the ball's and the shadow's box, at BX, BY for the demo's position 0, 0 */
+#define BH 192
+#define BX 164
+#define BY 9
 enum { C_WALL, C_LINE, C_SHADOW, C_LSHADOW, C_WHITE, C_EDGE, C_RED, C_N };
 static const u16 rgb[C_N] = { 0xAAA, 0xA0A, 0x666, 0x606, 0xFFF, 0xFDD, 0xF00 };
 /* places in the grey ramps of 4 and 2 bits (set_clut), by brightness; the first and the last place stay the Mac's white and black, in
  * which a message is drawn (gate.c) */
 static const u8 idx4[C_N] = { 10, 5, 6, 2, 14, 13, 4 }, idx2[C_N] = { 2, 1, 1, 0, 3, 3, 0 };
 
-static u8 cls[VW];
-/* At the image's end (stage2.ld .far), more than 32 KB from here, so the address is taken with a long offset: a row of the screen
- * being made, four whole rows of the room (without and with a line across, each in light and in shadow), and the ball, a byte a pixel. */
-#define BO_LINE 1200                      /* longs of a row of the widest screen drawn on */
-__asm__(".section .far,\"aw\",@nobits\n\t.balign 16\nboing_ram:\t.space 5*4800+13600\n\t.text");
-_Static_assert(BO_LINE * 4 == 4800 && BO_W * BO_H == 13600, "boing_ram");
-static u8 *ball, in0[BO_H], in1[BO_H];    /* the ball's own pixels in each row: from in0 on, before in1 (none: both 0) */
-static u8 *line, *room[2][2];             /* room[shadow][line across] */
-static u8 *far_ram(void)
-{
-	u8 *p;
-	__asm__("lea .Lfar(%%pc),%0\n.Lfar:\tadd.l #boing_ram-.Lfar,%0" : "=a"(p));
-	return p;
-}
-static const u8 *run[BO_H];               /* the ball's rows in boing_rle */
-static u16 col[VW + 1];                   /* the first screen pixel of each of the picture's columns, in the picture */
-static u32 sfb, srow, sw, sh, sd;          /* the screen: address, bytes a row, size, depth */
-static u32 px[C_N];                       /* a pixel of each colour in the screen's depth */
-static u32 xo, yo, vw, vh;                /* the picture on the screen */
+/* The work memory (ram, BO_RAM bytes of it, stage2.c splash_begin): a row being made, a byte a pixel, and the same in the screen's
+ * depth; the kinds of the room's rows, each in light and in shadow; the ball, a byte a pixel. */
+#define KINDS 17                          /* 0 the wall between the lines, 1 a line across, then the floor's 15 rows */
+#define FLOOR (VH - KINDS + 2)            /* the first of them */
+_Static_assert(BO_RAM == 5 * VW + 2 * KINDS * VW + BW * BH, "BO_RAM");
+static u8 *line, *room, *ball;
+static u8 span[4][BH];                    /* each row of the ball: from span[0] on, before span[1]; of its shadow [2], [3] */
+static u32 sfb, srow, sd, made;           /* the picture on the screen: address, the screen's bytes a row, its depth */
+static u32 px[2][C_N];                    /* a pixel of each colour in the screen's depth; at odd places (1 and 2 bits mix the shadow) */
+static u8 cv[C_N];                        /* a colour's byte in a row being made: 8 bits its pixel, else its number */
 static int bx, by, vx, vy, ph, dir;       /* the demo's variables */
-static int ox0, ox1, oy0, oy1;            /* what the last frame covered */
+static int ox, oy;                        /* where the last frame has the box; its rim may lie outside the picture, the figures in it do not */
 
 /* What the driver is given for each colour. It corrects every value for the monitor through its gamma table (g, from
  * cscGetGamma; 0: none known), the chip set's picture after the takeover is not corrected: so the value is the one the table turns into the
@@ -68,6 +64,7 @@ const u8 *boing_entry(int k, int depth, u32 *at)
 	return val[k];
 }
 
+
 static void step(void)
 {
 	dir = vx;
@@ -81,161 +78,198 @@ static void step(void)
 	vy++;
 }
 
-/* n pixels of one colour from pixel x of a row on, 8, 16 or 32 bits deep */
-static void fill(u8 *p, u32 x, u32 n, u32 c)
+/* 32767 sin(pi i / 56) */
+static const u16 sn[29] = { 0, 1837, 3669, 5489, 7291, 9071, 10822, 12539, 14217, 15850, 17433, 18961, 20430, 21834, 23170, 24432, 25618, 26723, 27745, 28678, 29522, 30273, 30928, 31486, 31945, 32304, 32561, 32715, 32767 };
+/* the shadow's sixteen corners */
+static const u16 shade[16][2] = { { 382, 126 }, { 369, 160 }, { 344, 186 }, { 312, 200 }, { 278, 200 }, { 246, 185 }, { 222, 158 }, { 209, 123 }, { 210, 86 }, { 223, 51 }, { 248, 25 }, { 280, 11 }, { 314, 12 }, { 346, 26 }, { 370, 53 }, { 383, 88 } };
+static int sine(int i) { return i <= 28 ? sn[i] : sn[56 - i]; }
+static int cosine(int i) { return i <= 28 ? sn[28 - i] : -(int)sn[i - 28]; }
+
+/* a figure of n corners (x, y) without hollows, its edges with it: into the ball in colour c, or (0) as the shadow's rows */
+static void poly(const int *v, int n, int c)
 {
-	u32 *l;
-	if (sd == 32) { for (l = (u32 *)p + x; n; n--) *l++ = c; return; }
-	if (sd == 16) {
-		u16 *h = (u16 *)p + x;
-		if (((u32)h & 2) && n) { *h++ = (u16)c; n--; }
-		c |= c << 16;
-		for (l = (u32 *)h; n >= 2; n -= 2) *l++ = c;
-		if (n) *(u16 *)l = (u16)c;
-		return;
+	int i, y, y0 = BH, y1 = -1;
+	static short lo[BH], hi[BH];
+	for (i = 0; i < n; i++) {
+		y = v[2 * i + 1];
+		if (y < y0) y0 = y;
+		if (y > y1) y1 = y;
 	}
-	p += x;
-	while (((u32)p & 3) && n) { *p++ = (u8)c; n--; }
-	c |= c << 8; c |= c << 16;
-	for (l = (u32 *)p; n >= 4; n -= 4) *l++ = c;
-	for (p = (u8 *)l; n; n--) *p++ = (u8)c;
+	for (y = y0; y <= y1; y++) { lo[y] = BW; hi[y] = -1; }
+	for (i = 0; i < n; i++) {
+		const int *a = v + 2 * i, *b = v + 2 * (i + 1 < n ? i + 1 : 0), *t;
+		int x, d;                              /* in 65536ths; 200: a half goes up although d is cut off */
+		if (a[1] > b[1]) { t = a; a = b; b = t; }
+		d = b[1] > a[1] ? (b[0] - a[0]) * 65536 / (b[1] - a[1]) : 0;
+		for (x = a[0] * 65536 + 32768 + 200, y = a[1]; y <= b[1]; y++, x += d) {
+			int q = x >> 16;
+			if (q < lo[y]) lo[y] = (short)q;
+			if (q > hi[y]) hi[y] = (short)q;
+		}
+		if (a[1] == b[1]) { if (b[0] < lo[a[1]]) lo[a[1]] = (short)b[0]; if (b[0] > hi[a[1]]) hi[a[1]] = (short)b[0]; }
+	}
+	for (y = y0; y <= y1; y++) {
+		u8 *s = span[c ? 0 : 2] + y, *e = span[c ? 1 : 3] + y;
+		if (c) for (i = lo[y]; i <= hi[y]; i++) ball[y * BW + i] = (u8)c;
+		if (!*e || lo[y] < *s) *s = (u8)lo[y];
+		if (hi[y] >= *e) *e = (u8)(hi[y] + 1);
+	}
 }
+/* the demo's point: latitude la of 8 from pole to pole, longitude lo of 56 round the half that is seen; the axis leans */
+static void point(int *v, int la, int lo)
+{
+	int x = (sine(7 * la) * cosine(lo)) >> 16, z = cosine(7 * la) >> 1;
+	int fx = (z >> 1) + 2 * x - (x >> 2) - (x >> 4), fy = (z >> 1) + z - (z >> 4) - (x >> 1);
+	v[0] = (fx + 320 * 256 + 160) / 320 - BX;          /* (160 + fx / 512) * 8 / 5 */
+	v[1] = (84480 - 3 * fy + 400) / 800 - BY;          /* (55 - fy / 512) * 48 / 25 */
+}
+static void make(u8 *ram)
+{
+	int v[32], i, la, lo;
+	line = ram; room = line + 5 * VW; ball = room + 2 * KINDS * VW;
+	for (i = 0; i < BH; i++) span[0][i] = span[1][i] = span[2][i] = span[3][i] = 0;
+	for (i = 0; i < 16; i++) { v[2 * i] = shade[i][0] - BX; v[2 * i + 1] = shade[i][1] - BY; }
+	poly(v, 16, 0);
+	for (la = 0; la < 8; la++) {
+		point(v + 6, la, 0); point(v + 4, la + 1, 0);
+		for (lo = 0; lo < 55; lo++) {
+			v[0] = v[6]; v[1] = v[7]; v[2] = v[4]; v[3] = v[5];
+			point(v + 4, la + 1, lo + 1); point(v + 6, la, lo + 1);
+			poly(v, 4, ((la & 1) * 7 + lo) % 14 + 2);
+		}
+	}
+	made = 1;
+}
+
+/* the kinds of the room's rows: lines down every 16 of the demo's pixels from 48 to 288 and across every 16 to 192; the floor's
+ * run from row 192 on to 5/4 of their distance from the middle at row 215, those across at 192, 194 and 197 (201, 207 and 215 lie below the picture) */
+static void rooms(void)
+{
+	int k, x, i;
+	for (k = 0; k < 2 * KINDS; k++) {
+		u8 *r = room + k * VW, w = cv[k & 1 ? C_SHADOW : C_WALL], l = cv[k & 1 ? C_LSHADOW : C_LINE];
+		int f = (k >> 1) - 2, y = FLOOR + f;              /* y / 1.92 - 192 is the way down the floor, of 23 */
+		int num = f < 0 ? 0 : 25 * y - 48 * 192, den = 48 * 23;
+		int a = 77, b = 461;
+		for (x = 0; x < VW; x++) r[x] = w;
+		for (i = 0; i <= 15; i++) {
+			int o = (i * 16 - 112) * 8;                   /* from the middle, in fifths of a pixel */
+			x = (256 * 5 * 4 * den + o * (4 * den + num) + 10 * den) / (20 * den);
+			if (!i) a = x;
+			if (i == 15) b = x;
+			r[x] = l;
+		}
+		if (k >> 1 == 1 || y == FLOOR || y == 372 || y == 378) for (x = a; x <= b; x++) r[x] = l;
+	}
+}
+
+/* n longs */
 static void copy(u32 *t, const u32 *f, u32 n)
 {
-	__asm__ volatile("lsr.l #2,%2\n\tbra.s 2f\n1:\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n2:\tdbra %2,1b"
-		: "+a"(f), "+a"(t), "+d"(n) :: "memory");
+	u32 m = n & 3;
+	__asm__ volatile("lsr.l #2,%2\n\tbra.s 2f\n1:\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n2:\tdbra %2,1b\n"
+		"\tbra.s 4f\n3:\tmove.l (%0)+,(%1)+\n4:\tdbra %3,3b" : "+a"(f), "+a"(t), "+d"(n), "+d"(m) :: "cc", "memory");
 }
-static u32 lined(int x, int y)            /* is the room's pixel a line? */
+/* a row's pixels m0 to m1 (whole longs) from their bytes into the screen's depth, behind the bytes */
+static u32 *turn(int y, u32 m0, u32 m1)
 {
-	if (y > 192) return boing_floor[(y - 193) * 40 + (x >> 3)] >> (7 - (x & 7)) & 1;
-	return (u32)(x - 48) <= 240 && (!(y & 15) || !(x & 15));
-}
-
-/* 1 to 4 bits a pixel: each pixel by itself, a row of colours in cls first */
-static void thin(int y, u32 m0, u32 m1)
-{
-	u32 *l = (u32 *)line, w = 0, k = 0, mx, x = m0 * VW / vw;
-	for (mx = m0; mx < m1; mx++) {
-		u32 c;
-		while (mx >= col[x + 1]) x++;
-		c = cls[x];
-		if (sd < 4 && (c == C_SHADOW || c == C_LSHADOW)) c = (mx + (u32)y) & 1 ? C_WALL : C_LINE;
-		w = w << sd | px[c];
-		if ((k += sd) == 32) { *l++ = w; w = 0; k = 0; }
+	const u8 *f = line + m0;
+	u32 *o = (u32 *)(line + VW), *t = o, n = m1 - m0, v = 0;
+	const u32 *p0 = px[y & 1], *p1 = px[~y & 1];
+	if (sd >= 16) {
+		n--;
+		if (sd == 32) __asm__ volatile("1:\tmove.b (%0)+,%3\n\tmove.l (%4,%3.l*4),(%1)+\n\tdbra %2,1b" : "+a"(f), "+a"(t), "+d"(n), "+d"(v) : "a"(p0) : "cc", "memory");
+		else __asm__ volatile("1:\tmove.b (%0)+,%3\n\tmove.w (2,%4,%3.l*4),(%1)+\n\tdbra %2,1b" : "+a"(f), "+a"(t), "+d"(n), "+d"(v) : "a"(p0) : "cc", "memory");
+		return o;
 	}
+	for (n = n * sd / 32; n; n--) {                   /* a long at a time, two pixels a round */
+		u32 w = 0, k = 16 / sd;
+		__asm__ volatile("1:\tlsl.l %5,%1\n\tmove.b (%0)+,%3\n\tor.l (%4,%3.l*4),%1\n\tlsl.l %5,%1\n\tmove.b (%0)+,%3\n\tor.l (%6,%3.l*4),%1\n\tsubq.l #1,%2\n\tbne.s 1b"
+			: "+a"(f), "+d"(w), "+d"(k), "+d"(v) : "a"(p0), "d"(sd), "a"(p1) : "cc", "memory");
+		*t++ = w;
+	}
+	return o;
 }
 
-/* n pixels of the ball, each two wide on the screen (640 pixels a row, the usual screen): its colour out of c, 2, 4 or 8 bytes at a time */
-static void twice(u8 *t, const u8 *f, u32 n, const u32 *c)
-{
-	u32 k = 0;
-	if (sd == 8) __asm__ volatile("bra.s 2f\n1:\tmove.b (%0)+,%3\n\tmove.w (2,%4,%3.l*4),(%1)+\n2:\tdbra %2,1b" : "+a"(f), "+a"(t), "+d"(n), "+d"(k) : "a"(c) : "cc", "memory");
-	else if (sd == 16) __asm__ volatile("bra.s 2f\n1:\tmove.b (%0)+,%3\n\tmove.l (%4,%3.l*4),(%1)+\n2:\tdbra %2,1b" : "+a"(f), "+a"(t), "+d"(n), "+d"(k) : "a"(c) : "cc", "memory");
-	else __asm__ volatile("bra.s 2f\n1:\tmove.b (%0)+,%3\n\tmove.l (%4,%3.l*4),(%1)+\n\tmove.l (%4,%3.l*4),(%1)+\n2:\tdbra %2,1b" : "+a"(f), "+a"(t), "+d"(n), "+d"(k) : "a"(c) : "cc", "memory");
-}
-
-/* the picture's rows y0 to y1 between the columns x0 and x1 (all inside): the room's row, over it the runs of the ball's, and that as
- * many times onto the screen as the row is high there */
+/* the picture's rows y0 to y1 between the columns x0 and x1 (all inside): the room's row, over it the shadow's part of the same row in
+ * shadow, over that the ball's */
 static void draw(int x0, int x1, int y0, int y1)
 {
 	u8 pal[16];
-	u32 m0, m1, r, n, b0, two[16];
-	int quick = sd >= 8 && vw == 2 * VW;
-	int y, x, i;
-	for (i = 0; i < 14; i++) pal[(i + ph) % 14 + 2] = i < 7 ? C_WHITE : C_RED;
-	pal[(dir >= 0 ? ph : (ph + 6) % 14) + 2] = C_EDGE;
-	for (i = 2; i < 16; i++) { u32 c = px[pal[i]]; two[i] = sd == 8 ? c | c << 8 : sd == 16 ? c | c << 16 : c; }
-	m0 = col[x0] & ~31u;
-	m1 = (col[x1 + 1] + 31u) & ~31u;
-	if (m1 > vw) m1 = vw;
-	b0 = m0 * sd / 8; n = (m1 - m0) * sd / 32;
-	for (y = y0, r = ((u32)y0 * vh + VH - 1) / VH; y <= y1; y++) {
-		u32 e = ((u32)(y + 1) * vh + VH - 1) / VH, by0 = (u32)(y - by - BO_Y);
-		int across = y <= 192 && !(y & 15);
-		if (sd < 8) for (x = 0; x < VW; x++) cls[x] = lined(x, y) ? C_LINE : C_WALL;
-		else if (y <= 192) copy((u32 *)(line + b0), (u32 *)(room[0][across] + b0), n);
-		else for (x = 0; x < VW; x++) fill(line, col[x], (u32)(col[x + 1] - col[x]), px[lined(x, y) ? C_LINE : C_WALL]);
-		if (by0 < BO_H) {
-			const u8 *s = run[by0];
-			for (x = BO_X - bx, i = x + BO_W; x < i; s++) {
-				int a = x, z = x += (*s & 15) + 1, v = *s >> 4;
-				if (!v || (quick && v > 1)) continue;
-				if (a < 0) a = 0;
-				if (z > VW) z = VW;
-				if (a >= z) continue;
-				if (sd < 8) for (; a < z; a++) cls[a] = v > 1 ? pal[v] : cls[a] == C_LINE ? C_LSHADOW : C_SHADOW;
-				else if (v > 1) fill(line, col[a], (u32)(col[z] - col[a]), px[pal[v]]);
-				else if (y > 192) for (; a < z; a++) fill(line, col[a], (u32)(col[a + 1] - col[a]), px[lined(a, y) ? C_LSHADOW : C_SHADOW]);
-				else {
-					const u8 *f = room[1][across]; u32 q = col[a] * (sd / 8), o = col[z] * (sd / 8);
-					for (; q < o; q++) line[q] = f[q];
-				}
+	u32 m0 = (u32)x0 & ~31u, m1 = ((u32)x1 + 32) & ~31u, n = (m1 - m0) * sd / 32;
+	int y, i;
+	for (i = 0; i < 14; i++) pal[(i + ph) % 14 + 2] = cv[i < 7 ? C_WHITE : C_RED];
+	pal[(dir >= 0 ? ph : (ph + 6) % 14) + 2] = cv[C_EDGE];
+	for (y = y0; y <= y1; y++) {
+		int j = y - oy, k = y >= FLOOR ? y - FLOOR + 2 : 0;
+		u8 *r;
+		if (!k) {                                 /* a line across at 16 i * 1.92, to the nearest */
+			int q = (y * 25 + 384) / 768;
+			k = (q * 768 + 12) / 25 == y;
+		}
+		r = room + 2 * k * VW;
+		copy((u32 *)(line + m0), (u32 *)(r + m0), (m1 - m0) / 4);
+		if ((u32)j < BH) {
+			int a = ox + span[2][j], e = ox + span[3][j];
+			for (r += VW; a < e && (a & 3); a++) line[a] = r[a];
+			if (e > a) copy((u32 *)(line + a), (u32 *)(r + a), (u32)(e - a) / 4);
+			for (a = a < e ? e & ~3 : e; a < e; a++) line[a] = r[a];
+			if (span[1][j]) {
+				const u8 *f = ball + j * BW + span[0][j]; u8 *t = line + ox + span[0][j]; u32 c = span[1][j] - span[0][j] - 1u, v = 0;
+				__asm__ volatile("1:\tmove.b (%0)+,%3\n\tmove.b (%4,%3.l),(%1)+\n\tdbra %2,1b" : "+a"(f), "+a"(t), "+d"(c), "+d"(v) : "a"(pal) : "cc", "memory");
 			}
 		}
-		if (quick && by0 < BO_H && in1[by0]) {
-			int a = BO_X - bx + in0[by0], z = BO_X - bx + in1[by0], o = in0[by0];
-			if (a < 0) { o -= a; a = 0; }
-			if (z > VW) z = VW;
-			if (a < z) twice(line + (u32)a * 2 * (sd / 8), ball + by0 * BO_W + (u32)o, (u32)(z - a), two);
-		}
-		if (sd < 8) thin(y, m0, m1);
-		for (; r < e; r++) copy((u32 *)(sfb + (yo + r) * srow + (xo + m0) * sd / 8), (u32 *)(line + (sd < 8 ? 0 : b0)), n);
+		copy((u32 *)(sfb + (u32)y * srow + m0 * sd / 8), sd == 8 ? (u32 *)(line + m0) : turn(y, m0, m1), n);
 	}
 }
-
-/* The room and the ball, at its start or (first 0: the screen has changed) where it is, after boing_colours and stage2.c set_clut. Returns 0 where the
- * screen is none it draws on. */
-int boing_start(int first, u32 at, u32 row, u32 w, u32 h, u32 d)
+static void place(void)                   /* the box for the demo's position, to the nearest pixel */
 {
-	const u8 *s = boing_rle;
+	ox = BX + (8000 - 16 * bx + 5) / 10 - 800;
+	oy = BY + (96 * by + 25) / 50;
+}
+
+/* The room and the ball, at its start or (first 0: the screen has changed) where it is, after boing_colours and stage2.c set_clut. Returns 0
+ * where the screen is none it draws on. */
+int boing_start(int first, u8 *ram, u32 at, u32 row, u32 w, u32 h, u32 d)
+{
 	u32 i, x, y;
-	sfb = at; srow = row; sw = w; sh = h; sd = d;
-	if (!sfb || !(d == 1 || d == 2 || d == 4 || d == 8 || d == 16 || d == 32) || sw < VW || sh < VH || sw * d / 32 > BO_LINE) return 0;
-	line = far_ram();
-	for (i = 0; i < 4; i++) room[i >> 1][i & 1] = line + (i + 1) * BO_LINE * 4;
-	ball = line + 5 * BO_LINE * 4;
-	for (y = 0; y < BO_H; y++)
-		for (run[y] = s, in0[y] = in1[y] = 0, x = 0; x < BO_W; s++) for (i = 0; i <= (*s & 15u); i++, x++) {
-			ball[y * BO_W + x] = *s >> 4;
-			if (*s >= 0x20) { if (!in1[y]) in0[y] = (u8)x; in1[y] = (u8)(x + 1); }
-		}
+	if (!ram || !at || !(d == 1 || d == 2 || d == 4 || d == 8 || d == 16 || d == 32) || w < VW || h < VH) return 0;
+	if (!made) make(ram);
+	sd = d; srow = row;
 	for (i = 0; i < C_N; i++) {
-		u32 r = val[i][0], g = val[i][1], b = val[i][2];
-		at = 0;
-		if (d == 32) at = r << 16 | g << 8 | b;
-		else if (d == 16) at = r >> 3 << 10 | g >> 3 << 5 | b >> 3;
-		else if (d == 2) at = idx2[i];
-		else if (d == 1) at = i == C_LINE || i == C_RED;
-		else boing_entry((int)i, (int)d, &at);
-		px[i] = at;
+		u32 r = val[i][0], g = val[i][1], b = val[i][2], c;
+		if (d == 32) c = r << 16 | g << 8 | b;
+		else if (d == 16) c = r >> 3 << 10 | g >> 3 << 5 | b >> 3;
+		else if (d == 2) c = idx2[i];
+		else if (d == 1) c = i == C_LINE || i == C_RED;
+		else boing_entry((int)i, (int)d, &c);
+		px[0][i] = px[1][i] = c;
+		cv[i] = d == 8 ? (u8)c : (u8)i;
 	}
-	vw = sw & ~31u; vh = vw * 3 / 4;
-	if (vh > sh) { vh = sh; vw = vh * 4 / 3 & ~31u; }
-	xo = (sw - vw) / 2 & ~31u; yo = (sh - vh) / 2;
-	for (x = 0; x <= VW; x++) col[x] = (u16)((x * vw + VW - 1) / VW);
-	if (d >= 8) for (i = 0; i < 4; i++) for (x = 0; x < VW; x++) {
-		u32 l = lined((int)x, i & 1 ? 16 : 1);
-		fill(room[i >> 1][i & 1], col[x], (u32)(col[x + 1] - col[x]), px[i & 2 ? (l ? C_LSHADOW : C_SHADOW) : (l ? C_LINE : C_WALL)]);
-	}
+	if (d < 4) for (i = C_SHADOW; i <= C_LSHADOW; i++) { px[0][i] = px[0][C_WALL]; px[1][i] = px[0][C_LINE]; }
+	x = (w - VW) / 2; y = (h - VH) / 2;
+	x = d < 32 ? x & ~(32 / d - 1) : x;               /* whole longs */
 	{
-		u32 w = px[C_WALL];
-		for (i = d; i < 32; i <<= 1) w |= w << i;
-		for (y = 0; y < sh; y++) for (x = 0; x < sw * d / 32; x++) ((volatile u32 *)(sfb + y * srow))[x] = w;
+		u32 c = px[0][C_WALL], *p;
+		for (i = d; i < 32; i <<= 1) c |= c << i;
+		for (i = 0; i < h; i++) for (p = (u32 *)(at + i * row); p < (u32 *)(at + i * row + w * d / 8); ) *p++ = c;
 	}
+	sfb = at + y * row + x * d / 8;
+	rooms();
 	if (first) { bx = 0; by = 1; vx = 1; vy = 0; ph = 3; step(); }
+	place();
 	draw(0, VW - 1, 0, VH - 1);
-	ox0 = BO_X - bx; ox1 = ox0 + BO_W - 1; oy0 = BO_Y + by; oy1 = oy0 + BO_H - 1;
 	return 1;
 }
 
 /* n frames on */
 void boing_move(u32 n)
 {
-	int x0, x1, y0, y1, a, b, c, e;
+	int x = ox, y = oy, a, b, e;
 	if (!n) return;
 	while (n--) step();
-	x0 = BO_X - bx; x1 = x0 + BO_W - 1; y0 = BO_Y + by; y1 = y0 + BO_H - 1;
-	a = x0 < ox0 ? x0 : ox0; b = x1 > ox1 ? x1 : ox1; c = y0 < oy0 ? y0 : oy0; e = y1 > oy1 ? y1 : oy1;
-	ox0 = x0; ox1 = x1; oy0 = y0; oy1 = y1;
-	draw(a < 0 ? 0 : a, b > VW - 1 ? VW - 1 : b, c < 0 ? 0 : c, e > VH - 1 ? VH - 1 : e);
+	place();
+	e = (oy > y ? oy : y) + BH - 1;
+	a = ox < x ? ox : x; b = (ox > x ? ox : x) + BW - 1;
+	draw(a < 0 ? 0 : a, b < VW ? b : VW - 1, oy < y ? oy : y, e < VH ? e : VH - 1);
 }
