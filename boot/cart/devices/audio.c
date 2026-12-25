@@ -150,7 +150,14 @@ static void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
 {
 	static s16 acc[2][CHUNK];
 	int c, i;
-	for (i = 0; i < n; i++) acc[0][i] = acc[1][i] = 0;
+	{
+		/* Paula at its level (paula.c), with the VIA clocks it takes while a channel plays */
+		u16 t0 = vecs_t2(), t1;
+		paula_render(acc[0], acc[1], n);
+		t1 = vecs_t2();
+		paula_cost(paula_busy(), (u16)(t0 - t1) + paula_spent, n);
+		paula_spent = 0;
+	}
 	for (c = 0; c < 4; c++) {
 		struct chan *p = &ch[c];
 		s16 *a = acc[c == 1 || c == 2];
@@ -162,22 +169,6 @@ static void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
 			p->frac = f & 0xffff;
 			if (p->idx >= p->len) cycle_end(p);
 		}
-	}
-	{
-		/* Paula at its level (paula.c), with the VIA clocks it takes while a channel plays */
-		u16 t0 = vecs_t2(), t1;
-		if (!paula_filters())
-			paula_render(acc[0], acc[1], n);
-		else {
-			static s16 pacc[2][CHUNK];
-			for (i = 0; i < n; i++) pacc[0][i] = pacc[1][i] = 0;
-			paula_render(pacc[0], pacc[1], n);
-			paula_filter(pacc[0], pacc[1], n);
-			for (i = 0; i < n; i++) { acc[0][i] += pacc[0][i]; acc[1][i] += pacc[1][i]; }
-		}
-		t1 = vecs_t2();
-		paula_cost(paula_busy(), (u16)(t0 - t1) + paula_spent, n);
-		paula_spent = 0;
 	}
 	{
 		struct cdda_hook *h = cdda();

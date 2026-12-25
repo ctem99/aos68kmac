@@ -209,7 +209,7 @@ idle page is a whole 4 KB page of the cartridge's room given to fast RAM):
 | per-line tables, 312 lines (43,208 against 40,664) | 2,544 | 2,544 | the line records' second key and the sprite signatures of the lines |
 | the second kept copper list: its ci moves, two records | 2,312 | 2,312 | programs that switch between two lists (interlace, double buffering) have neither read again |
 | the copper interrupt moves (ci, 256 of 8 bytes) | 2,048 | 2,048 | moved out of the cartridge, which has no room for them |
-| Paula's manual-mode queues | 2,048 | 2,048 | the same |
+| Paula's output ring, 512 stereo samples | 2,048 | 2,048 | the same |
 | the sprite entries of a line | 2,144 | 2,144 | the same |
 | Mac.card's code | 2,152 | 1,448 | WHDLoad without NoReq, the virtual sprite, the overlay, later repairs |
 | sum | 63,712 | 54,816 | |
@@ -422,7 +422,7 @@ $40C608 rewritten; with the 2 MB bound its RTE ended in an access fault); ramfre
 fast block (above); log waits whose pattern ended open ("[^\n]*") matched a line half written (blitcheck read "[vecs]
 boot settings (saved on" at a load of 55): they wait for the line's end now. A Paula buffer shorter than the 30 ms the
 channel renders at once shares its end interrupt with the next (cart/paula.c wrap): 1001 interrupts of 32-sample
-buffers took 2.5 s, so dmahigh plays 111 ms buffers. Three tests failed at both sizes and were mended (2026-12-19):
+buffers took 2.5 s, so dmahigh plays 111 ms buffers (since 2026-12-25 each buffer has its own interrupt: cartridge.md). Three tests failed at both sizes and were mended (2026-12-19):
 vram512 (its automatic masks without Agnus, which a block before version 9 gets), pdmafault (the Mac ROM ran into a
 pseudo-DMA stall in its own reads of the CD-ROM: the disc goes in once stage 2 runs), seriallink started from a
 shell's background job (SIGINT is ignored there: serlink_bridge.py is ended with SIGTERM). Failures under host load

@@ -639,7 +639,22 @@ table", at address 0 as on a 68000.
   23.7-24.5 us (HWProbe SPEED "Tick cost"; 21.8-21.9 before): the clock's sum and the two tests, for a regular tick and for
   an event near, are some 55 instructions more. An interrupt whose handler lasts longer than the time to the next one leaves
   the interrupted program some instructions: every third tick in a row that finds it at one place gives it 80 us, or the
-  regular period (ev_due). Paula's interrupts come with the mixer, at a regular tick; nothing is dispatched inside a redraw.
+  regular period (ev_due). Paula's channel interrupts are events of the same
+  kind (cart/paula.c paula_next; next entry); nothing is dispatched inside a redraw.
+- Paula's channels run on the machine's clock, not at the sound chip's pace (cart/paula.c). Each has the output sample it has come to
+  (22254.5 Hz). A write to $0A0-$0DA, DMACON, ADKCON or a clear in INTREQ first brings the channel, and those that modulate it, to the
+  sample at which it comes, then takes effect; a copper's move has the time of its line. A channel's interrupt is raised when its own
+  clock says so, by the tick set to that moment; a read of INTREQR brings the channels up to it too. The samples go into a ring of 512
+  stereo samples, held half full (11.5 ms) by the length of an output sample, and the mixer takes from it what the sound chip asks for: its clock, 0.6 %
+  fast in qemu, no longer moves the interrupts. By DMA a channel takes two samples a line at most, so a period below 113.5 plays as
+  113.5 ([HRM] hard_5 "Limitations on Selection of Sampling Period"); a channel fed by the CPU modulates the next one as one by DMA does. The LED's
+  low-pass filter works at every level that is heard, not at Maximum alone.
+  Measured in qemu with -icount (before: writes and interrupts at the edges of blocks of 2.2 ms): the volume written by the copper
+  on every second line, 15,600 writes in 100 frames, gives its tone of 501 Hz with 99 % of the power (none before); 200 frames of buffers of
+  1.0026 ms 3,995 interrupts of 3,996 (1,793), of buffers of 0.5013 ms 7,798 of 7,992 (1,810); a loop at period 60 122 interrupts, as
+  at 113.5 (231); a buffer of two frames 2,000 in 4,000 frames (2,010 beside the CIA test, at the sound chip's pace); words of 1 ms in AUD0DAT on channel 1's volume
+  its tone of 500 Hz (silence before); a tone of 8 kHz with the LED on falls to 21 % of its height at Minimum, 17 % at Standard, 23 % at
+  Maximum (before 100 %, 100 % and nothing left).
 - timer.device's ReadEClock and GetSysTime (LVO -60 and -66) are led by SetFunction through cart.S clk_eclock and
   clk_systime (vecs.c clk_hook, as dos.library comes): the CIAs are counted up to now first (cia_now, by a Line-A word at
   any IPL; the tick leaves out what was counted), an interrupt due by that is taken, then the original reads its timer. The
@@ -1324,7 +1339,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
-| $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
+| $60-$62 | cart/paula.c sv_paula: the four channels (DMA place and fraction, the buffer latched for after it, period, volume, the word in hand, the output sample each has come to), the ring of output samples, the output clock with its servo and the filters | |
 
 The blitter has no part: a blit runs whole at its BLTSIZE or BLTSIZH write (cart/chip.c), so none is in flight at
 a tick, and its registers are cells.

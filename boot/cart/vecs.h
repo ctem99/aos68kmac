@@ -138,7 +138,7 @@ int mmu_enable(void);
 extern u16 adkcon;
 int  paula_tick(u32 clk);                        /* tick: the channels up to clk; 1: the next interrupt has a new time */
 u32  paula_next(u32 clk);                        /* its VIA clock (vecs.c ev_next) */
-void paula_poll(void);                           /* INTREQR is read (IPL 7) */
+void paula_poll(int held);                       /* INTREQR is read (IPL 7), held: by a program at IPL 6 or 7 */
 void paula_sync(u32 mask);                       /* channels up to now, before a write changes what they run by */
 void paula_adk(void);                            /* ADKCON has changed */
 u32  aud_clk(void);                              /* vecs.c: the VIA clock of the write at work */
@@ -150,10 +150,8 @@ int  paula_busy(void);
 void paula_dev_irq(int c);                       /* audio.device's channel c at a buffer's end */
 extern u8 paula_busy_tick, paula_man;
 extern u32 paula_held, paula_spent;             /* VIA clocks: in ticks while paula_man; in paula_tick (audio.c) */
-void paula_render(s16 *l, s16 *r, int n);        /* add the next n samples at 22254.5 Hz */
+void paula_render(s16 *l, s16 *r, int n);        /* the next n samples at 22254.5 Hz, filtered as on the Amiga */
 extern u8 paula_mixer, paula_level;          /* paula_level: autocfg.h PAULA_* */
-int  paula_filters(void);                        /* one is on: paula_filter to be called */
-void paula_filter(s16 *l, s16 *r, int n);        /* the Amiga's output filters */
 void ir_show(void); extern u16 blit_t2; extern u8 blit_new, blit_ipl; extern u32 blit_pc;         /* chip.c blit_start: the last blit's end, for its interrupt (vecs.c irq_due) */
 u16  vecs_t2(void);                              /* vecs.c: VIA1 T2 now (783360 Hz down-counter) */
 extern u32 aud_irqs_c, paula_under_c;

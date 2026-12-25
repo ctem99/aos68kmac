@@ -1299,7 +1299,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 				if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = F32(2); } else beam_n = 0;
 			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
 			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) {     /* INTREQR (vecs.c, paula.c) */
-				u16 s = sr_raise(); paula_poll(); sr_restore(s);
+				u16 s = sr_raise(); paula_poll((F16(0) & 0x0700) >= 0x0600); sr_restore(s);
 				vb_poll(frame);
 			}
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
@@ -1552,7 +1552,7 @@ int trace_c(u32 frame)
 	if (!cus_tr) return 1;                       /* a read, or none */
 	cus_tr = 0;
 	/* two passes: every strobe cell gets its value back before any replay, since a replayed
-	 * write may read other cells (an INTREQ ack reads AUDxDAT, paula.c man_take) */
+	 * write may read other cells (an INTREQ ack reads AUDxDAT, paula.c kick) */
 	for (i = tr_lo; i < tr_hi; i++) {
 		u16 v = CR(i * 2), off = (u16)(i * 2), sent;
 		if (i >= ex_lo && i < ex_hi) { CW(off) = snap[i]; replay[i] = !tr_drop || v != snap[i]; }   /* as complete_wbs: the old value until custom_write */

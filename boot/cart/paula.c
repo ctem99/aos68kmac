@@ -30,7 +30,7 @@
  *    volume, period, one per period. Channel 3 attached is only silent (no channel 4).
  *
  * Output: a ring of 512 stereo samples at 22254.5 Hz, left = channels 0 and 3, right = 1 and 2 as on the Amiga, from which
- * audio.c's mixer takes what the sound chip asks for (paula_render), added to the audio.device channels. A Paula channel
+ * audio.c's mixer takes what the sound chip asks for (paula_render); it adds the audio.device channels. A Paula channel
  * at volume 64 has the level of an audio.device channel at 64; the sum is clipped to 8 bits. The sound chip's clock is
  * not the machine's (qemu's runs 0.6 % fast): the length of an output sample in VIA clocks follows the ring's filling,
  * held at 256 samples, 11.5 ms, so the interrupts keep the machine's time and the sound chip only plays what was
@@ -42,8 +42,8 @@
  *    6-bit volume kept at 8 more bits, so the mix keeps Paula's precision), and audio.c dithers the
  *    sum to the chip's 8 bits (triangular dither of one LSB); words by hand stay unchanged; the LED filter as above;
  *  - Maximum: Standard, with the fixed low-pass of the A500 (one pole, 4.9 kHz) in front of the LED filter.
- * LED filter: two-pole Butterworth, 3.3 kHz, on while CIA-A PRA bit 1, /LED, is 0 (HRM, "Audio filter").
- * Cost: audio.c measures the VIA clocks spent in the tick's sync, paula_render and paula_filter while a channel plays
+ * LED filter: two poles, 3.3 kHz, on while CIA-A PRA bit 1, /LED, is 0 (HRM, "Low-Pass Filter"; lowpass below).
+ * Cost: audio.c measures the VIA clocks spent in the tick's sync and in paula_render while a channel plays
  * and logs it per level (docs/bootmenu.md "Paula levels"); a channel at volume 0 only advances its pointer. */
 #include "vecs.h"
 
@@ -77,7 +77,7 @@ static struct {
 	u32 live;                   /* time runs up to this output sample: 4096 after the last sound */
 	u32 spc, k, smax;           /* VIA clocks x 65536 per output sample; channel samples x 2^24 x period in one; the DMA's most */
 	s32 fill, favg, top;        /* the ring's filling: at the last sync, averaged x 256, before the mixer takes from it */
-	s32 f[2][5];                /* filters, per side */
+	s32 f[2][3];                /* filters, per side */
 	u8 roll, led;               /* the mixer takes samples; the LED filter was on */
 } pa = { .spc = SPC, .favg = FILL << 8, .top = FILL + 64 };
 static u32 pclk;                /* the VIA clock of now */
@@ -162,23 +162,21 @@ static s16 *slot(int c, u32 t, u32 *n)
 	if (k < *n) *n = k;
 	return &ring[t & (RN - 1)][c == 1 || c == 2];
 }
-/* n samples of p from its place into the ring */
+/* n > 0 samples of p from its place into the ring */
 static __attribute__((noinline, optimize("O2"))) void play(const struct pch *p, s16 *o, u32 n)
 {
-	const u8 *pos = p->pos, *e = p->end;
-	u32 f = p->frac >> 8, st = p->step >> 8;
-	s32 vol = p->vol;
+	const s8 *b = (const s8 *)p->pos;
+	unsigned long long f = p->frac << 8, st = (unsigned long long)p->step << 8;      /* the place from b, x 2^32 */
+	u32 e = (u32)(p->end - p->pos) - 1, i = 0;
+	s16 vol = (s16)p->vol;
 	if (paula_level >= 2 && p->mode == P_DMA)                    /* Standard, Maximum: linear interpolation */
-		for (; n; n--, o += 2) {
-			s32 s0 = (s8)pos[0], s1 = pos + 1 < e ? (s8)pos[1] : s0;
-			*o += (s16)((((s0 << 8) + (s1 - s0) * (s32)(f >> 8)) * vol) >> 8);
-			f += st; pos += f >> 16; f &= 0xffff;
-		}
+		do {
+			s16 s0 = b[i], d = i < e ? b[i + 1] - s0 : 0;
+			*o += (s16)(((s16)((s0 << 8) + d * (s16)((u16)((u32)f >> 16) >> 8)) * vol) >> 8);
+			f += st; i = (u32)(f >> 32); o += 2;
+		} while (--n);
 	else
-		for (; n; n--, o += 2) {
-			*o += (s16)((s8)*pos * (s16)vol);
-			f += st; pos += f >> 16; f &= 0xffff;
-		}
+		do { *o += (s16)(b[i] * vol); f += st; i = (u32)(f >> 32); o += 2; } while (--n);
 }
 /* channel c up to output sample s */
 static void run(int c, u32 s)
@@ -321,17 +319,17 @@ static void sync(void)
 int paula_tick(u32 clk)                 /* 1: the next interrupt was worked out again */
 {
 	if (!(paula_busy_tick = (u8)runs())) {
-		pclk = clk; pa.rd = pa.now; pa.roll = 0;
+		pclk = clk; pa.rd = pa.now; pa.roll = 0; planned = 0;
 		return 0;
 	}
 	if ((s32)(clk - due) < 0 && clk - pclk < 48 * 35) return 0;
 	rclk = clk; sync();
 	return 1;
 }
-void paula_poll(void)                   /* INTREQR is read: an interrupt due since the last tick shows */
+void paula_poll(int held)               /* INTREQR is read (held: at IPL 6-7): an interrupt due since the last tick shows */
 {
 	u32 n = aud_irqs_c;
-	if (!runs()) return;
+	if (!runs() || (!held && (s32)(due - pclk) > 0x4000)) return;    /* a tick has been within 21 ms: no look at the clock */
 	rclk = aud_clk();
 	if ((s32)(rclk - due) >= 0) { sync(); ev_aud(n != aud_irqs_c); }
 }
@@ -412,48 +410,50 @@ void paula_reg(u32 off, u16 v)          /* AUDxLC, AUDxLEN, AUDxPER, AUDxVOL, AU
 
 /* ---- audio.c's mixer (tick) ---- */
 int paula_busy(void) { return pc[0].mode | pc[1].mode | pc[2].mode | pc[3].mode; }
-__attribute__((optimize("O2"))) void paula_render(s16 *l, s16 *r, int n)        /* the ring's next n samples, added */
+/* Filters, by shifts (a 68040's multiplication takes 16 to 20 clocks): the A500's fixed low-pass a += 3/4 (x - a), 1 - exp(-2 pi
+ * 4900 / fs) = 0.749; the LED's a += 5/8 (x - b), b += 5/8 (a - b): within 0.9 dB of a Butterworth low-pass of 3275 Hz up to
+ * 6 kHz, -13.8 dB at 8 kHz (the analogue one: -15.6) */
+static __attribute__((noinline, optimize("O2"))) void lowpass(s16 *o, int n, s32 *f, int led)
 {
-	int k = (int)(pa.now - pa.rd), x = pa.top - k;
+	s32 a = f[0], b = f[1], t;
+	if (!led) for (; n; n--) { t = *o - a; a += t - (t >> 2); *o++ = (s16)a; }
+	else for (; n; n--) {
+		t = *o - b; a += (t >> 1) + (t >> 3);
+		t = a - b; b += (t >> 1) + (t >> 3);
+		*o++ = (s16)(b + 1);                             /* the shifts round down: silence stays at 0 */
+	}
+	f[0] = a; f[1] = b;
+}
+/* the ring's next n samples, silence where it has none, through the filters at work: the LED's at every level that is heard,
+ * the A500's fixed one at Maximum */
+__attribute__((optimize("O2"))) void paula_render(s16 *l, s16 *r, int n)
+{
+	int k = (int)(pa.now - pa.rd), x = pa.top - k, m = n, on;
+	s16 *sd[2] = { l, r };
+	u32 rd = pa.rd;
 	if (!pa.roll) {                                          /* begins where it was filled as far as it is while it runs: */
-		if (x >= n || !ring) return;                     /* the servo has nothing to make up, the pitch is right at once */
-		if (x > 0) { l += x; r += x; n -= x; }
-		pa.roll = 1;
+		if (x > n || !ring) x = n;                       /* the servo has nothing to make up, the pitch is right at once */
+		pa.roll = x < n;
+		for (; x > 0; x--, n--) *l++ = *r++ = 0;
 	} else pa.top = x < 0 ? k : pa.top - (x >> 5);
-	if (k < n) { n = k; pa.roll = 0; paula_under_c++; }
-	for (; n > 0; n--) {
-		s16 *o = ring[pa.rd++ & (RN - 1)];
-		*l++ += o[0]; *r++ += o[1];
+	on = pa.roll;
+	if (k < n) { pa.roll = 0; paula_under_c++; } else k = n;
+	for (n -= k; k > 0; k--) {
+		s16 *o = ring[rd++ & (RN - 1)];
+		*l++ = o[0]; *r++ = o[1];
 		*(u32 *)o = 0;
 	}
-}
-/* the filters at work: the LED's at every level that is heard, the A500's fixed one at Maximum */
-int paula_filters(void) { return paula_level && pa.roll && (paula_level > 2 || !(ciaa_p[0] & 2)); }
-/* Per side, at 22254.5 Hz, by shifts (a 68040's multiplication takes 16 to 20 clocks, five of them a sample and side made
- * this the dearest part): fixed low-pass y += 3/4 (x - y), 1 - exp(-2 pi 4900 / fs) = 0.749; LED filter, Butterworth low-pass
- * 3275 Hz by the bilinear transform (b 0.1271 0.2543 0.1271, a -0.7697 0.2783) as b = 33/256 (1 2 1),
- * a = -49/64, 9/32: 3 dB at 3.3 kHz, -25 dB at 8 kHz, 1 at 0 Hz */
-__attribute__((optimize("O2"))) void paula_filter(s16 *l, s16 *r, int n)
-{
-	u8 led = !(ciaa_p[0] & 2);
-	int sd, i;
-	for (sd = 0; sd < 2; sd++) {
-		s16 *o = sd ? r : l;
-		s32 *f = pa.f[sd], a = f[0], x1 = f[1], x2 = f[2], y1 = f[3], y2 = f[4];
-		if (led && !pa.led) x1 = x2 = y1 = y2 = (s32)o[0] << 4;       /* comes on: from the level it finds */
-		for (i = 0; i < n; i++) {
-			s32 x = (s32)o[i] << 4, y;
-			if (paula_level > 2) { y = x - a; a += y - (y >> 2); x = a; }
-			if (led) {
-				y = x + 2 * x1 + x2;
-				y = ((y + (y >> 5)) >> 3) + y1 - (y1 >> 2) + (y1 >> 6) - (y2 >> 2) - (y2 >> 5);
-				x2 = x1; x1 = x; y2 = y1; x = y1 = y;
-			}
-			o[i] = (s16)((x + 8) >> 4);
+	for (; n > 0; n--) *l++ = *r++ = 0;
+	pa.rd = rd;
+	x = on && paula_level && !(ciaa_p[0] & 2);
+	for (k = 0; on && k < 2; k++) {
+		if (paula_level > 2) lowpass(sd[k], m, pa.f[k], 0);
+		if (x) {
+			if (!pa.led) pa.f[k][1] = pa.f[k][2] = *sd[k];           /* comes on: from the level it finds */
+			lowpass(sd[k], m, &pa.f[k][1], 1);
 		}
-		f[0] = a; f[1] = x1; f[2] = x2; f[3] = y1; f[4] = y2;
 	}
-	pa.led = led;
+	pa.led = (u8)x;
 }
 
 /* diagnostic table part (diag.h) */

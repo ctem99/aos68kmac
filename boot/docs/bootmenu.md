@@ -240,19 +240,19 @@ block v4 [49]): Disabled, Minimum, Standard, Maximum, with Automatic first.
 | Level | Output |
 |---|---|
 | Disabled | the channels run (DMA, interrupts, audio.device) and add nothing to the output |
-| Minimum | 22254.5 Hz, the Paula sample current at each output sample, summed and cut to 8 bits |
-| Standard | DMA channels interpolated linearly between a sample and the next (manual-mode words unchanged), the 8-bit sample times 6-bit volume kept at full precision in the mix, then a triangular dither of one LSB to the sound chip's 8 bits |
-| Maximum | Standard, then the Amiga's output filters on Paula's mix: the A500's fixed low-pass (one pole, 4.9 kHz) and the LED filter (two-pole Butterworth, 3.3 kHz) while CIA-A PRA /LED is 0 |
+| Minimum | 22254.5 Hz, the Paula sample current at each output sample, summed, through the LED filter (two-pole Butterworth, 3.3 kHz) while CIA-A PRA /LED is 0, and cut to 8 bits |
+| Standard | DMA channels interpolated linearly between a sample and the next (manual-mode words unchanged), the 8-bit sample times 6-bit volume kept at full precision in the mix, the LED filter as at Minimum, then a triangular dither of one LSB to the sound chip's 8 bits |
+| Maximum | Standard, with the A500's fixed low-pass (one pole, 4.9 kHz) on Paula's mix in front of the LED filter |
 
 - 16-bit output: every sound chip audio.c drives (ASC, EASC; the capability table's sound output
   bits are 8 on all of them) has 8-bit FIFOs, so Standard and Maximum always dither to 8 bits. A
   16-bit path needs a driver for a 16-bit sound chip (AV Macs, AHI).
 - AHI's sound (ahi.md) goes through the same mixer and the same 8 bits: dithered at Standard and Maximum, cut at Minimum, heard alone at
-  Disabled. Maximum's filters leave it as it is, and the cost measured below is Paula's alone.
+  Disabled. Paula's filters leave it as it is, and the cost measured below is Paula's alone.
 - Ghosting (autocfg.h paula_ghost): without a sound chip every level but Disabled; otherwise a level
   whose cost exceeds half the CPU (CPU index from stage 2). Automatic takes the highest level that
   costs at most 20 % (auto_paula).
-- Cost: audio.c counts the VIA clocks spent in paula_render (and paula_filter) while a channel plays and
+- Cost: audio.c counts the VIA clocks spent in the tick's sync of the channels and in paula_render while a channel plays and
   logs it after each stretch of at least 2 s (`[paula] level <name>: <n> per mille of the CPU over
   <samples> samples`), on qemu and on the Mac; the stretch ends when no channel plays, so a chunk measured
   at 0 clocks (rendered within one VIA tick of 1.277 us) still adds its samples. On qemu (test "paula",
