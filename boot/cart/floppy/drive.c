@@ -20,8 +20,8 @@
  *    behind its DSKLEN keeps the DSKBLK.
  *  ADKCON WORDSYNC (bit 10): a read starts after the next DSKSYNC word; the sync word itself is not
  *    stored. Every DSKSYNC word that passes while the motor runs raises INTREQ DSKSYN (bit 12), with
- *    or without DMA; the end of the block raises DSKBLK (bit 1). DSKPT advances with the transfer. FAST, MSBSYNC and the precompensation
- *    bits have no effect on these tracks (always 2 us MFM cells).
+ *    or without DMA; the end of the block raises DSKBLK (bit 1; end_waits). DSKPT advances with the transfer.
+ *    FAST, MSBSYNC and the precompensation bits have no effect on these tracks (always 2 us MFM cells).
  *  DSKBYTR: DSKBYT, DMAON, DISKWRITE, WORDEQUAL and the byte under the head, made at the read (fd_bytr).
  * Rotation: one position for all drives, advancing in real time (FD_TRACK_WORDS words per 200 ms).
  * A DMA transfer runs FD_BURST words per regular VIA tick (258 us), about 60 times the speed of a real
@@ -307,8 +307,8 @@ static __attribute__((noinline, optimize("Os"))) int end_waits(int nest)
 }
 
 /* nest: the level that the tick interrupted, 8 or more amid a render; -1: no tick, an access to a CIA register or,
- * at IPL 6 or 7, a custom-page read (vecs.c cia_live). These move the disk a tick's time at once, so only where no tick came for as long, and the next tick, whose
- * clocks count from the tick before, leaves out what they had. */
+ * at IPL 6 or 7, a custom-page read (vecs.c cia_live). These move the disk a tick's time at once, so only where no tick
+ * came for as long, and the next tick, whose clocks count from the tick before, leaves out what they had. */
 __attribute__((optimize("Os"))) u8 fd_tick(u32 via_clocks, int nest)
 {
 	static u32 due, had;                            /* clocks of the reads the disk has not moved by; all since the last tick */
