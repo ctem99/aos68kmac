@@ -170,9 +170,11 @@ int  vbr_ours(int n, u32 v);
 u32  vbr_get(int n);                             /* slot n of the Amiga table (guarded slots of page 0 included) */
 void vbr_put(int n, u32 v);
 void vbr_guard_low(volatile u32 *alias);
-int  vbr_low_fix(void);
-void vbr_low_enter(void);
+int  vbr_low_fix(int after);                    /* around a write into page 0 */
+void vbr_low_enter(int s);
 extern volatile u32 *vbr_low_w;
+int  vecs_prog_ram(u32 a);                       /* vecs.c: a lies in RAM a program can own */
+void low_shut(void);                             /* chip.c: a program starts: page 0 write protected again */
 void custom_rmode(int on);                       /* chip.c: custom-page reads trapped too (VBR 0) */
 void low_open(void);                             /* chip.c: page 0 writable (the program's own memory) */
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */

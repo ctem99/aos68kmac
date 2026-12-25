@@ -411,7 +411,8 @@ vbr_common:
 	bne.s	2f
 	move.l	%d0, -(%sp)		/* the Amiga table is page 0: a guarded slot has its value in */
 	move.l	%a0, %d0		/* vbr_low[0] (VBR on vbr_tab) or vbr_low[1] (VBR 0), at the */
-	lsr.l	#2, %d0			/* index vbr_guard[slot] - 1 (vbr.c) */
+	lsr.l	#2, %d0			/* index vbr_guard[slot] - 1 (vbr.c); on vbr_tab a program's */
+					/* own handler stands in the cell itself once page 0 is open */
 	lea	vbr_guard, %a0
 	move.b	(%a0, %d0.l), %d0
 	beq.s	1f
@@ -422,9 +423,18 @@ vbr_common:
 	movec	%vbr, %d0
 	tst.l	%d0
 	bne.s	3f
-	lea	64(%a0), %a0
-3:	move.l	(%a0), 8(%sp)
-	move.l	(%sp)+, %d0
+	move.l	64(%a0), 8(%sp)
+	bra.s	4f
+3:	move.l	(%a0), %d0
+	move.l	8(%sp), %a0
+	move.l	%d0, 8(%sp)
+	move.l	(%a0), %a0		/* the cell: in the cartridge's range its own handler */
+	move.l	%a0, %d0
+	sub.l	#0x00F00000, %d0
+	cmp.l	#cart_end - 0x00F00000, %d0
+	bcs.s	4f
+	move.l	%a0, 8(%sp)
+4:	move.l	(%sp)+, %d0
 	move.l	(%sp)+, %a0
 	rts
 1:	move.l	(%sp)+, %d0
