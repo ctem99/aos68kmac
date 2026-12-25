@@ -5,7 +5,7 @@
 struct sav_ops {
 	void (*hold)(unsigned int task);                /* WHDLoad starts, its task: the memory for the states taken */
 	void (*drop)(unsigned int task);                /* a task ends: given back when it was taken for it */
-	void (*base)(void);                             /* the takeover */
+	void (*base)(unsigned int anchor);              /* the takeover; an address in the code that set VBR 0 */
 	void (*end)(void);                              /* the return */
 	void (*take)(unsigned int *r);                  /* a tick with sav_req set (cart/cart.S .Lsav has r) */
 };
