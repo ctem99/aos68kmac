@@ -82,10 +82,10 @@ macdrv/macdrv.S (out/macdrv.bin, 1456 bytes) is the driver in the driver partiti
 from the boot disk and from every other disk whose map names it, and the ROM, stage 2's Mac profile and
 Mac OS read and write the disk's Apple_HFS partitions through it.
 
-The Apple_HFS partition is made with hfsutils (mkimage.py hfs_volume: hformat, the report files, "Loader").
+The Apple_HFS partition is made by hfswrite.py (mkimage.py hfs_volume: the report files, "Loader", the save states' slot files).
 The libhfs of hfsutils leaves each fork's first allocation block in the catalog records (filStBlk,
-filRStBlk); mkimage.py sets both to zero (hfs_clear_reserved), since fsck_hfs otherwise reports the new
-volume as corrupt ("Reserved fields in the catalog record have incorrect data", 10 records).
+filRStBlk); hfswrite.py leaves both zero, since fsck_hfs otherwise reports the new volume as corrupt
+("Reserved fields in the catalog record have incorrect data").
 
 - Driver partition: blocks 64-95 hold out/macdrv.bin as the "Macintosh" Apple_Driver. `make DRIVER=<disk image>` copies
   the driver partition of a disk image instead (Makefile DONOR: an A/UX 3.1 disk image).

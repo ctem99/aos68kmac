@@ -329,7 +329,7 @@ hfslib_open_volume(
 		buffer = buffer2;
 
 		if (hfslib_readd(out_vol, buffer, sizeof(hfs_journal_info_t),
-		    out_vol->vh.journal_info_block * out_vol->vh.block_size,
+		    (uint64_t)out_vol->vh.journal_info_block * out_vol->vh.block_size,
 		    cbargs) != 0)
 			HFS_LIBERR("could not read journal info block");
 
@@ -1487,8 +1487,6 @@ hfslib_get_directory_contents(
 				 * we hit a record with a different parent CNID. At that point,
 				 * we've retrieved all of our directory's items, if any.
 				 */
-				curnode = nd.flink;
-
 				if (curkey.parent_cnid < in_dir) {
 					continue;
 				} else if (curkey.parent_cnid == in_dir) {
@@ -1533,6 +1531,14 @@ hfslib_get_directory_contents(
 					goto exit;
 				}
 			}
+		}
+
+		if (nd.kind == HFS_LEAFNODE) {
+			/* The last leaf has the link 0, which is the number of the header
+			 * node: the end of the catalog is the end of the folder. */
+			curnode = nd.flink;
+			if (curnode == 0)
+				break;
 		}
 	}
 
@@ -3130,18 +3136,20 @@ int
 hfslib_compare_attribute_keys(const hfs_attribute_key_t* a,
 	const hfs_attribute_key_t* b) {
 
-	int cmp;
+	int cmp, i;
 
 	if (a->cnid < b->cnid)
 		return -1;
 	if (a->cnid > b->cnid)
 		return 1;
 
-	/* unlike catalog keys these are strictly byte ordered */
-	cmp = memcmp(a->name.unicode, b->name.unicode,
-		min(a->name.length, b->name.length) * sizeof(unichar_t));
-	if (cmp != 0)
-		return cmp;
+	/* unlike catalog keys these are strictly ordered by the characters'
+	 * values, which are in the byte order of the host here */
+	for (i = 0; i < min(a->name.length, b->name.length); i++) {
+		cmp = (int)a->name.unicode[i] - (int)b->name.unicode[i];
+		if (cmp != 0)
+			return cmp;
+	}
 
 	cmp = a->name.length - (int)b->name.length;
 	if (cmp != 0)

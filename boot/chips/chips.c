@@ -1,0 +1,269 @@
+/* The chips' module (docs/cartridge.md "The chips' module"): parts of the emulation of the custom chips for which the
+ * cartridge has no room and which no trap or tick needs. A module of the boot disk (cart/bootmenu/bm_calls.h BMOD_CHIPS),
+ * loaded into fast RAM at every cold start and kept (bm_stub.c dv_stub_init). The cartridge calls it through struct
+ * ch_ops; what it takes from the cartridge comes through struct ch_cart (chips.h) and the call table, under the
+ * cartridge's names (the defines below). Without it, a boot disk that has none or a machine without fast RAM, the
+ * cartridge does what stands beside each call.
+ * Its parts stand under the headings that chips.h has. */
+#include "../cart/vecs.h"
+#include "../cart/bootmenu/bm_cart.h"
+#include "chips.h"
+
+const struct bm_calls *bmc;
+static const struct ch_cart *cc;
+#define RTGINFO       ((volatile u32 *)0x00F7F100)         /* the frame buffer (cart/vecs.c vecs_init) */
+#define fb            (RTGINFO[1])
+#define fbrow         (RTGINFO[2])
+#define fbw           (RTGINFO[3])
+#define fbh           (RTGINFO[4])
+#define fbdepth       (RTGINFO[5])
+#define pix24(c)      bmc->pix24(c)
+#define VF_NONE       (-0x8000)                            /* cart/vecs.c: a frame without a display line */
+
+/* ---- the border ----
+ * COLOR00 "shows in any area on the display where there is no other object present and is also displayed outside the
+ * defined display window, in the border area" (HRM 3, Forming a Basic Playfield, The Background Color), and BRDRBLNK
+ * (BPLCON3 bit 5, with BPLCON0's ENBPLCN3) makes that area black (HRM C). Both hold from the place where the copper writes
+ * them, and a line without bitplanes is border from end to end (vAmigaTS Denise/Registers/BPLCON3 brdrblnk1 and 2, with an
+ * A1200's photographs). bd_runs makes the border's colours of a scanned frame a list of runs: a first line, and the pixel
+ * left and right of the picture, which are the colour at EV_AT 28 (what cart/vecs.c takes as a line's start, LCOL_N) and
+ * the one at the line's end. bd_row knows what each row of the Mac screen shows there, and bd_fill writes only the rows
+ * where a run says otherwise: nothing when neither the colours nor the picture's rows changed.
+ * On 8 bits with a palette of our own a colour the picture does not have takes an entry of the CLUT that no line shows,
+ * the last ones first, in the order of the lines: colours that change from frame to frame keep their entries, so that the
+ * CLUT alone is written. Without a free entry the nearest one is shown. */
+#define BD_RUNS 640
+#define BD_NEAR 32                              /* searches for the nearest entry a frame (some 0.2 ms each); then the run before it */
+static struct bd_run { u32 line, px[2]; } bd_run[BD_RUNS];
+static u32 bd_n;                                /* 0: no frame scanned yet */
+static u32 bd_row[MAXROWS][2];
+static u32 bd_lo, bd_hi = MAXROWS;              /* the rows to be looked at: all others have what the runs say */
+static u8 bd_side;                              /* a run with two pixels */
+static int bd_map[5];
+static s32 bd_free;                             /* the next entry to look at for a free one */
+static u32 bd_near;
+
+static u16 *xm_at(struct xmt *x, u32 v)         /* cart/vecs.c xm_at */
+{
+	u32 h = (v * 2654435761u) >> 23;
+	while (x->ht[h] && x->clut[x->ht[h] - 1] != v) h = (h + 1) & 511;
+	return &x->ht[h];
+}
+static u32 bd_dist(u32 a, u32 b)
+{
+	s32 r = (s32)(a >> 16) - (s32)(b >> 16), g = (s32)((a >> 8) & 255) - (s32)((b >> 8) & 255), l = (s32)(a & 255) - (s32)(b & 255);
+	return (u32)((r < 0 ? -r : r) * 3 + (g < 0 ? -g : g) * 6 + (l < 0 ? -l : l));
+}
+/* the pixel of the border colour v; direct: as vecs_render's; last: the pixel of the colour before */
+static u32 bd_px(u32 v, int direct, u32 last)
+{
+	struct xmt *x = *cc->xm;
+	u32 *c = (*cc->rtab)->refpal, n, b, d, m;
+	const u8 *used = cc->xum;
+	u16 *h;
+	if (!direct) return pix24(v);
+	if (direct == 1) {
+		if (c[0] == v) return 0;
+		if (x && bd_free > 255) {                       /* the first one: the colours of the lines shown */
+			typedef u32 __attribute__((may_alias)) u32a;
+			for (n = 0; n < 256; n++) ((u32a *)x->ht)[n] = 0;
+			for (n = 0; n < 256; n++) {
+				if (!used[n >> 3]) { n |= 7; continue; }
+				if (used[n >> 3] >> (n & 7) & 1) { x->clut[n] = c[n]; *xm_at(x, c[n]) = (u16)(n + 1); }
+			}
+		}
+	}
+	if (bd_free > 255) bd_free = 255;
+	if (x) {
+		h = xm_at(x, v);
+		if (*h) return *h - 1u;
+		for (; bd_free > 0; bd_free--) {
+			n = (u32)bd_free;
+			if (used[n >> 3] >> (n & 7) & 1) continue;
+			if (*cc->chip_ecs && !*cc->chip_aga && n >= 64 && n < 128) continue;    /* ECS super-hires' (cart/vecs.c ecs_shres_pal) */
+			if (*xm_at(x, x->clut[n]) == n + 1) continue;           /* the frame CLUT gave it a colour (xm_new) */
+			bd_free--;
+			x->clut[n] = v; *h = (u16)(n + 1);
+			if (direct == 1) c[n] = v;
+			return n;
+		}
+	}
+	if (direct == 2) c = x->clut;
+	if (bd_near >= BD_NEAR) return last;
+	bd_near++;
+	for (n = b = 0, m = ~0u; n < 256 && m; n++) if ((d = bd_dist(c[n], v)) < m) { m = d; b = n; }
+	return b;
+}
+static void bd_look(u32 y0, u32 y1)             /* rows y0 to y1 - 1 are to be looked at as well */
+{
+	if (y0 < bd_lo) bd_lo = y0;
+	if (y1 > bd_hi) bd_hi = y1;
+}
+/* the runs being made: how many, the last one's colours and pixels, whether one differs from the frame's before */
+static struct { u32 n, rgb[2], px[2]; int direct; u8 chg, side; } bw;
+static u32 bd_long(u32 v)                       /* the pixel of colour v as a long of whole pixels, as bd_rows gets it */
+{
+	if (v == bw.rgb[1]) return bw.px[1];
+	if (v == bw.rgb[0]) return bw.px[0];
+	v = bd_px(v, bw.direct, bw.px[1]);
+	return fbdepth == 8 ? (v & 0xFF) * 0x01010101u : fbdepth == 16 ? (v & 0xFFFF) * 0x10001u : v;
+}
+static void bd_line(u32 y, u32 l, u32 r)        /* from line y on the colours l and r */
+{
+	struct bd_run *q = &bd_run[bw.n];
+	u32 pl, pr;
+	if ((l == bw.rgb[0] && r == bw.rgb[1]) || bw.n >= BD_RUNS) return;
+	pl = bd_long(l); pr = r == l ? pl : bd_long(r);
+	bw.rgb[0] = l; bw.rgb[1] = r;
+	if (bw.n && pl == bw.px[0] && pr == bw.px[1]) return;
+	bw.px[0] = pl; bw.px[1] = pr;
+	bw.side |= pl != pr;
+	if (++bw.n > bd_n || q->line != y || q->px[0] != pl || q->px[1] != pr) { q->line = y; q->px[0] = pl; q->px[1] = pr; bw.chg = 1; }
+}
+static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct)
+{
+	const struct cev *e = ev, *const end = ev + nev;
+	u32 c = (*cc->rtab)->pal0[0], y = 0, line, reg = 0, l, q;
+	u16 c0 = r[0x100 >> 1], c2 = r[0x104 >> 1], c3 = r[0x106 >> 1];
+#define BD_NOW (!*cc->chip_ecs ? c : (c0 & 1) && (c3 & 0x20) ? 0 : (c0 & 0x40) && !*cc->chip_aga ? cc->ecs_shres24(c, 1) : c)
+	bd_free = 256; bd_near = 0;
+	bw.n = bw.chg = bw.side = 0; bw.rgb[0] = bw.rgb[1] = ~0u; bw.px[0] = bw.px[1] = 0; bw.direct = direct;
+	l = q = BD_NOW;                                 /* the line's colours */
+	for (;; e++) {
+		for (; e < end; e++) { reg = EV_REG(*e); if (reg == 0x180 || ((reg & 0x1F8) == 0x100 && reg != 0x102)) break; }
+		line = e < end ? e->line : ~0u;
+		if (line > y) {                         /* line y is whole; those up to the next with a move keep its last colour */
+			bd_line(y, l, q);
+			if (line > y + 1) bd_line(y + 1, q, q);
+			if (e >= end) break;
+			y = line; l = q;
+		}
+		if (reg == 0x180) { if (!*cc->chip_aga || !(c3 >> 13)) cc->aga_setcol(&c, 0, e->val, c3, c2); }
+		else if (reg == 0x100) c0 = e->val;
+		else if (reg == 0x104) c2 = e->val;
+		else c3 = e->val;
+		q = BD_NOW;
+		if (EV_AT(*e) <= 28) l = q;
+	}
+	if (bw.n != bd_n) { bd_n = bw.n; bw.chg = 1; }
+	bd_side = bw.side;
+	if (bw.chg) bd_look(0, MAXROWS);
+	return bd_lo < bd_hi;
+}
+
+static void bd_rows(u32 y0, u32 y1, u32 v)
+{
+	if (y1 > MAXROWS) y1 = MAXROWS;
+	if (y0 >= y1) return;
+	bd_look(y0, y1);
+	for (; y0 < y1; y0++) bd_row[y0][0] = bd_row[y0][1] = v;
+}
+
+/* the rows' fill, rows alike joined into one block */
+struct bd_blk { u32 a, b, xa, xb, v; };
+static void bd_out(struct bd_blk *q)
+{
+	u32 n = fbdepth >= 24 ? 4 : fbdepth >> 3, y;
+	if (q->a < q->b && !(n && cc->m16_fill(fb + q->a * fbrow + q->xa * n, q->v, (q->xb - q->xa) * n, q->b - q->a, fbrow)))
+		for (y = q->a; y < q->b; y++) cc->fill_span(fb + y * fbrow, q->xa, q->xb, q->v);
+	q->b = q->a;
+}
+static void bd_add(struct bd_blk *q, u32 y, u32 xa, u32 xb, u32 v)
+{
+	if (q->a >= q->b || q->b != y || q->xa != xa || q->xb != xb || q->v != v) {
+		bd_out(q);
+		q->a = y; q->xa = xa; q->xb = xb; q->v = v;
+	}
+	q->b = y + 1;
+}
+/* m: the frame's lines on the Mac rows (vecs_render's lmap: first line, lines, lines drawn, first row or -1, fields, field) */
+static __attribute__((noinline)) void bd_draw(const int *m, int full)
+{
+	struct rtab *const T = *cc->rtab;
+	int vf = m[0], hf = m[1], lace = m[4] == 2, s, a, b, lim;
+	const u32 h = fbh, w = fbw;
+	const struct bd_run *q = bd_run, *const qe = bd_run + bd_n;
+	struct bd_blk l = { 0, 0, 0, 0, 0 }, t = { 0, 0, 0, 0, 0 };
+	u32 i, k, g, p0, p1;
+	if (!bd_n) { *cc->last_sig = 0; return; }       /* loaded since the last scan */
+	/* the lines lie on other rows: all the same to a border of one run */
+	for (i = 0; i < 5; i++) if (bd_map[i] != m[i]) { bd_map[i] = m[i]; if (bd_n > 1) bd_look(0, MAXROWS); }
+	/* rows that the picture has left: border from end to end (vecs_render finds none left to fill) */
+	if (full) for (i = 0; i < MAXROWS / 32; i++)
+		if ((g = cc->rows_shown[i] & ~cc->rows_now[i])) {
+			cc->rows_shown[i] &= ~g;
+			for (k = i * 32; g; k++, g >>= 1) if (g & 1) { T->row_x0[k] = T->row_x1[k] = 0; bd_rows(k, k + 1, BD_NONE); }
+		}
+	if (bd_lo >= bd_hi && !bd_side) return;
+	if (vf == VF_NONE) {                            /* no picture: the whole of a beam of its own, else the screen's lines */
+		vf = *cc->beam_var ? 0 : 0x2C; hf = *cc->beam_var ? (int)*cc->rnd_nl : *cc->beam_pal ? 256 : 200; lace = 0;
+	}
+	lim = (int)(*cc->rlim < MAXROWS ? *cc->rlim : MAXROWS);
+	/* run by run, its rows: those of its lines (with two fields: of the field rows), the first run's from the top row on;
+	 * cart/vecs.c line_rows */
+#define BD_R(s) (m[0] != VF_NONE && m[3] >= 0 ? m[3] + (s) : lace ? (s) * (int)h / (2 * m[2]) : (s) * (int)h / hf)
+	for (a = 0; q < qe && a < lim; q++, a = b) {
+		b = lim;
+		if (q + 1 < qe) {
+			s = ((int)q[1].line - vf) * (lace ? 2 : 1);
+			s = BD_R(s);
+			if (s < b) b = s < a ? a : s;
+		}
+		p0 = q->px[0]; p1 = q->px[1];
+		i = (u32)a; k = (u32)b;
+		if (p0 == p1) {                         /* else all: a row that has a picture now needs its right side */
+			if (i < bd_lo) i = bd_lo;
+			if (k > bd_hi) k = bd_hi;
+		}
+		for (; i < k; i++) {
+			u32 *c = bd_row[i], x0, x1;
+			if (c[0] == p0 && c[1] == p0 && p0 == p1) continue;
+			x0 = T->row_x0[i]; x1 = T->row_x1[i];
+			if (x0 >= x1) {
+				if (c[0] != p0 || c[1] != p0) bd_add(&l, i, 0, w, p0);
+				c[0] = c[1] = p0;
+				continue;
+			}
+			if (c[0] != p0) { c[0] = p0; if (x0) bd_add(&l, i, 0, x0, p0); }
+			if (c[1] != p1) { c[1] = p1; if (x1 < w) bd_add(&t, i, x1, w, p1); }
+		}
+	}
+	bd_out(&l); bd_out(&t);
+	bd_lo = MAXROWS; bd_hi = 0;
+}
+/* the frame drawn: nothing to look at when neither the display's setup nor a run changed */
+static void bd_fill(const int *m, int full) { if (full || bd_lo < bd_hi) bd_draw(m, full); }
+
+/* ---- the display window ---- */
+
+/* ---- colours within a line ---- */
+
+/* ---- CPU writes at their line ---- */
+
+/* ---- sprites ---- */
+
+/* ---- collisions ---- */
+
+static const struct ch_ops ops = {
+	/* the border */
+	.row = bd_row, .bd_runs = bd_runs, .bd_rows = bd_rows, .bd_fill = bd_fill,
+
+	/* the display window */
+
+	/* colours within a line */
+
+	/* CPU writes at their line */
+
+	/* sprites */
+
+	/* collisions */
+
+};
+/* the module's entry (cart/bootmenu/bm_stub.c dv_stub_init) */
+__attribute__((section(".text.entry"))) const struct ch_ops *ch_main(const struct bm_calls *calls)
+{
+	bmc = calls; cc = calls->ch_cart;
+	if (calls->version < 12 || cc->size != sizeof *cc || cc->ops != sizeof ops) { puts_("[chips] of another build: not used\n"); return 0; }
+	bd_rows(0, MAXROWS, BD_NONE);
+	return &ops;
+}

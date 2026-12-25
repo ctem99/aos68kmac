@@ -17,6 +17,7 @@
 #include "../vsprite.h"
 #include "../cd32/akiko.h"
 #include "../saga/saga.h"
+#include "../chips/chips.h"
 #define MREC ((struct mm_rec *)MM_REC_ADDR)
 extern u32 mmu_mapped[];              /* chip.c */
 extern int mmu_a24;                   /* chip.c: 24-bit addressing in user mode */
@@ -3033,7 +3034,6 @@ static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
  * map was made (db: as bits), made when a line is drawn (xm_line; xm_fresh: map made this frame); with two playfields
  * fl then holds dpf_map's table and map in one for the first xm_two pixel values (xm_dpf; 0: not made); xum the indexes the
  * frame's lines can show (xm_used) */
-struct xmt { u32 clut[256]; u16 ht[512]; u8 m0[256], map[256], fl[256], dl[256], db[32]; };
 static struct xmt *xm;                  /* behind rtab when the moves are in fast RAM (rnd_alloc); else none */
 static u8 xum[32];
 static int xm_nd, xm_nd0, xm_ehb, xm_dn, xm_fresh, xm_two;
@@ -3068,30 +3068,19 @@ static void put_px(u32 row, u32 x, u32 v)
 	default: { volatile u8 *p = (volatile u8 *)row + (x >> 3); u32 s = 7 - (x & 7); *p = (u8)((*p & ~(1 << s)) | (v << s)); break; }
 	}
 }
-#define MAXROWS 1024
-#define MAXW 2048                               /* pixels in one fetched line (super-hires overscan is < 1500) */
-#define MAXSP 1024                              /* visible sprite pixels in one line (8 sprites x 64 x 2 hires pixels) */
 #define EV_OWN 12288                            /* the moves' fallback without fast RAM (rnd_alloc): 458 moves (CI_OWN at the end); one 256-colour
                                                  * AGA viewport alone is ~530 */
-/* The renderer's tables, in exec memory (rnd_alloc at resident init, cleared; the cartridge has no room for them).
+/* The renderer's tables (chips/chips.h struct rtab), in exec memory (rnd_alloc at resident init, cleared; the cartridge has no room for them).
  * None before that, at every start (cart_state clears rtab), and none when there is no memory: the renderer then
  * draws nothing (vecs_render). Behind them, with fast RAM for the moves, the frame CLUT (struct xmt, xm), else the
  * moves themselves (EV_OWN bytes, with rgbl and spc at their end). Users with a per-pixel loop take a table's address
  * into a local first (a global pointer is loaded again after every byte store). */
-struct rtab {
-	u32 fpal[256], refpal[256];             /* vecs_render: the palette along the frame; at its first display line */
-	u32 pal0[256], pal[256];                /* vecs_render: the frame's palette at its top; the line palette's pixels */
-	u32 t4[256];                            /* ecs_shres_line: a lores pixel's 4 playfield pixels to colour indexes */
-	u16 row_x0[MAXROWS], row_x1[MAXROWS];   /* row_span (below) */
-	u16 spx[MAXSP];                         /* vecs_render: the line's sprite pixels' positions (spc: colours) */
-	u16 sv[MAXW + 64];                      /* sprite.c spr_sv */
-	u32 ent[SPR_ENT];                       /* sprite.c spr_ent */
-	u16 mq[4 * 256];                        /* paula.c: the manual-mode word queues (paula_mem) */
-};
 static struct rtab *rtab;
+const struct ch_ops *co;                /* the chips' module (chips/chips.c; bm_stub.c dv_stub_init), or 0 */
 /* row_x0/row_x1: the columns of each row of the Mac screen that hold a display line. A line drawn narrower than
  * the one before in its row (a display window that shrinks, the screen behind a dragged one) gets the background
- * beside it, not what the wider line left there. */
+ * beside it, not what the wider line left there: with the chips' module what the row has there (chips/chips.c The
+ * border), else bg. */
 static void fill_span(u32 row, u32 xa, u32 xb, u32 v)
 {
 	u32 x;
@@ -3104,8 +3093,8 @@ static __attribute__((noinline)) void row_span(u32 rr, u32 row, u32 xa, u32 xb, 
 	struct rtab *const T = rtab;
 	u32 a, b;
 	a = T->row_x0[rr]; b = T->row_x1[rr];
-	if (a < xa) fill_span(row, a, xa < b ? xa : b, bg);
-	if (b > xb) fill_span(row, xb > a ? xb : a, b, bg);
+	if (a < xa) fill_span(row, a, xa < b ? xa : b, co ? co->row[rr][0] : bg);
+	if (b > xb) fill_span(row, xb > a ? xb : a, b, co ? co->row[rr][1] : bg);
 	T->row_x0[rr] = (u16)xa; T->row_x1[rr] = (u16)xb;
 }
 static u8 ovl_dirty;                    /* the status overlay's rows were filled: drawn whole again (ovl_draw) */
@@ -3120,6 +3109,7 @@ static __attribute__((optimize("Os"))) void fill_rows(u32 y0, u32 y1, u32 v)
 	if (b == 1) v = (v & 0xFF) * 0x01010101u;          /* v as a long of whole pixels (fill_span takes its low pixel) */
 	if (b == 2) v = (v & 0xFFFF) * 0x10001u;
 	if (T) for (y = y0; y < y1 && y < MAXROWS; y++) T->row_x0[y] = T->row_x1[y] = 0;
+	if (co) co->bd_rows(y0, y1, v);
 	/* whole rows by MOVE16 lines (move16.h), else pixel by pixel */
 	if (y0 < y1 && b && m16_fill(fb + y0 * fbrow, v, fbw * b, y1 - y0, fbrow)) return;
 	for (y = y0; y < y1; y++) fill_span(fb + y * fbrow, 0, fbw, v);
@@ -3151,10 +3141,6 @@ static int nplanes(u16 c0, u16 fm);
  * chunky) reaches the line each of its moves is made on, and an instruction loop ends at the frame's last line
  * (frame_lines: 313 PAL, up to 2049 with VARBEAMEN; lines past 255 and 511 keep V8-V10 across a WAIT). */
 #define EV_BIG 10880                    /* moves in fast RAM (rnd_alloc): 64 KB */
-struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9 where on its line (EV_AT), 0: at its start */
-#define EV_REG(e) ((e).reg & 0x1FEu)
-#define EV_AT(e) ((e).reg >> 9)
-#define EV_KEY(e) (((u32)(e).line << 20) ^ ((u32)(e).reg << 16))      /* line, place and register, for the signatures */
 static struct cev *ev_buf;            /* read into a local (ev) by its users: a global pointer is loaded again at every use */
 static u32 ev_max, cop_c2;            /* none (0) before rnd_alloc */
 /* Copper list reuse: copper_run reads a list again only when it may give other moves.
@@ -3981,7 +3967,7 @@ struct lrec {
 #define SA_WR    0x10                           /* rows written in the first round */
 /* in exec memory (ln_set; the cartridge has no room for it): none, every line drawn each frame. Behind it the tables
  * with an entry a line, for ln_n lines: LN_PAL from the start (sig_alloc), more from the first beam that has more
- * (ln_fit) to the next start */
+ * (ln_fit) to the next start, a takeover's to its end */
 struct rsig {
 	/* the pointers to them, in the order of ln_set's sizes */
 	u32 (*sig)[8];                              /* row signature per line and plane */
@@ -4019,26 +4005,74 @@ static __attribute__((noinline, optimize("Os"))) void ln_set(u32 m, u32 n)
 	for (i = 0; i < LN_T; i++) { ((u32 *)rsm)[i] = m; m += n * ln_k[i]; }
 	last_sig = map_key = 0;                       /* the next frame is drawn whole */
 }
-/* A beam with more lines than the tables have room for (ln_due, beam_set): larger ones from exec's fast RAM, the ones
- * before given back. Nothing may be at work on exec's memory lists: it is called with pc 0 from the write trap of a
- * program in user mode (chip.c loop_probe, trace_c: the program that sets the beam is at that write, whatever it has forbidden),
- * and from a tick (pc: where it interrupted, sr: the SR there) that interrupted a task or exec's idle loop with neither
- * Forbid nor Disable in effect (graphics' vertical blank server sets the beam of some monitors, in supervisor mode). Allocate and
- * Deallocate (LVO -186, -192: a0 the MemHeader, a1 the block, d0 its size), not AllocMem, whose Permit could switch tasks
- * here. Not while a program has the machine (on0, another ExecBase), and none without memory: the frame's lines are then
- * drawn each time (vecs_render: rsg 0). */
+/* exec's memory lists looked through (nothing may be at work on them), region by region up to the first that does not
+ * stand: a program that has the machine for itself may use chip RAM from address 0 on, where the header of its region
+ * lies. The region of fast RAM with the piece of sz bytes that lies highest, its MemHeader; without one 1 when all of them
+ * stand, else 0. ExecBase +38 ChkBase, +322 MemList; mh_Attributes +14, mh_First +16, mh_Lower +20, mh_Upper +24, mh_Free
+ * +28; mc_Next +0, mc_Bytes +4 */
+static __attribute__((noinline, optimize("Os"))) u32 ln_lists(u32 sz)
+{
+	u32 h = *(u32 *)(ln_x + 322), c, p, e, n, k, b, at = 0, r = 0;
+	if (*(u32 *)(ln_x + 38) != ~ln_x) return 0;
+	for (k = 64; k; k--, h = *(u32 *)h) {
+		if ((h & 1) || !ram_addr(h)) break;
+		if (!*(u32 *)h) return r ? r : 1;            /* the list's end */
+		p = *(u32 *)(h + 20); e = *(u32 *)(h + 24); n = *(u32 *)(h + 28); b = 0;
+		for (c = *(u32 *)(h + 16); c; c = *(u32 *)c) {
+			if ((c & 7) || c < p || c >= e || !ram_addr(c) || *(u32 *)(c + 4) - 1 >= e - c) return r;
+			p = c + *(u32 *)(c + 4); n -= p - c;
+			if (p - c >= sz) b = c;
+		}
+		if (n) break;
+		if (b > at && (*(u16 *)(h + 14) & 4)) { at = b; r = h; }
+	}
+	return r;
+}
+/* the tables in use back to exec, whose lists stand */
+static __attribute__((noinline, optimize("Os"))) void ln_give(void)
+{
+	u32 h, r[6];
+	own_del(r[3] = (u32)rsm);
+	r[0] = LN_MEM(ln_n);
+	for (h = *(u32 *)(ln_x + 322); *(u32 *)h; h = *(u32 *)h)
+		if (r[3] >= *(u32 *)(h + 20) && r[3] < *(u32 *)(h + 24)) { r[2] = h; lvo_call(ln_x, -192, r); return; }
+}
+static u32 ln_s, ln_sn;                         /* a takeover has tables of its own (ln_fit): the ones before, their lines */
+static __attribute__((noinline, optimize("Os"))) void ln_back(void) { ln_give(); ln_set(ln_s, ln_sn); ln_s = 0; }
+/* A beam with more lines than the tables have room for (ln_due, beam_set; asked again at every frame drawn without
+ * them): larger ones from exec's fast RAM, the ones before given back. Nothing may be at work on exec's memory lists: it is
+ * called with pc 0 from the write trap of a program in user mode (chip.c loop_probe, trace_c: the program that sets the beam
+ * is at that write, whatever it has forbidden), and from a tick (pc: where it interrupted, sr: the SR there) that interrupted
+ * a task or exec's idle loop with neither Forbid nor Disable in effect (graphics' vertical blank server sets the beam of some
+ * monitors, in supervisor mode). Allocate and Deallocate (LVO -186, -192: a0 the MemHeader, a1 the block, d0 its size), not
+ * AllocMem, whose Permit could switch tasks here.
+ * While a program has the machine (rec_on; Forbid or Disable stay in effect, address 4 may be its own) a tick that
+ * interrupted a program's code in user mode does as well, or 256 ticks in a row (some three frames) that interrupted a
+ * program's code in supervisor mode or an interrupt's: under a single one of these exec's code could lie interrupted. exec's lists are
+ * taken as they lie behind the start's ExecBase, as far as they stand. These tables are the takeover's: the ones before
+ * stay allocated, and they are in use again when the program gives the machine back (vbr.c rec_take asks), the larger ones with
+ * exec again, and before a save or load (sav_c2p: a state holds exec's lists as they were at the takeover).
+ * None without memory or lists that stand: the frame's lines are then drawn each time (vecs_render: rsg 0). */
 __attribute__((noinline, optimize("Os"))) void ln_fit(u32 sr, u32 pc)
 {
-	u32 x = *(volatile u32 *)4, n = beam_nl(), sz = LN_MEM(n), old = (u32)rsm, t = 0, h, r[6];
-	if (on0 || x != ln_x || (sr & 0x700) || ((sr & 0x2000) && (!pc || !in_stop(pc)))
-	    || (pc && *(volatile u16 *)(x + 0x126) != 0xFFFF)) return;              /* IDNestCnt, TDNestCnt */
-	for (h = *(u32 *)(x + 322); *(u32 *)h && !t; h = *(u32 *)h)                   /* MemList: mh_Attributes +14 */
-		if (*(u16 *)(h + 14) & 4) { r[0] = sz; r[2] = h; t = lvo_call(x, -186, r); }
-	if (!t) return;
-	for (h = *(u32 *)(x + 322); *(u32 *)h; h = *(u32 *)h)                         /* mh_Lower +20, mh_Upper +24 */
-		if (old >= *(u32 *)(h + 20) && old < *(u32 *)(h + 24)) { r[0] = LN_MEM(ln_n); r[2] = h; r[3] = old; lvo_call(x, -192, r); }
-	own_del(old); own_add(t, sz);
-	ln_set(t, n);
+	static u8 tk;
+	u32 x = ln_x, n = beam_nl(), h, r[6];
+	if (in_render) return;
+	if ((sr & 0x700) || ((sr & 0x2000) && (!pc || !in_stop(pc))) || (pc && *(volatile u16 *)(x + 0x126) != 0xFFFF)) {     /* IDNestCnt, TDNestCnt */
+		if (!rec_on || !pc) return;
+		if (!vecs_prog_ram(pc)) { tk = 0; return; }
+		if ((sr & 0x2700) && ++tk) return;
+	}
+	if (!rec_on && *(volatile u32 *)4 != x) return;
+	ln_due = 0;
+	if (!ln_n || (ln_n >= n && (rec_on || !ln_s)) || !(h = ln_lists(LN_MEM(n)))) return;
+	if (ln_s) ln_back();
+	if (ln_n >= n || h == 1) return;
+	r[0] = LN_MEM(n); r[2] = h;
+	if (!(h = lvo_call(x, -186, r))) return;
+	if (rec_on) { ln_s = (u32)rsm; ln_sn = ln_n; } else ln_give();
+	own_add(h, LN_MEM(n));
+	ln_set(h, n);
 	puts_("[vecs] per-line tables: "); dec_(n); puts_(" lines\n");
 }
 static COLD void sig_alloc(void)
@@ -4527,7 +4561,7 @@ static __attribute__((noinline, optimize("Os"))) u32 scr_move(struct rsig *g, in
 				int r = rr < b ? (rr == q0 ? -1 : rr) : (q0 >= a && q0 < b ? q0 : -1);
 				if (r < 0) continue;
 				da = fb + (u32)r * fbrow; sa = fb + (u32)q0 * fbrow;
-				if (!bpp) row_move(da, sa, fbrow);
+				if (!bpp) { row_move(da, sa, fbrow); if (co) co->bd_rows((u32)r, (u32)r + 1, BD_NONE); }     /* its border with it */
 				else if (sx >= 0) row_move(da + n->ox * (u32)bpp, sa + (n->ox + (u32)sx) * (u32)bpp, (n->wm - (u32)sx) * (u32)bpp);
 				else row_move(da + (n->ox - (u32)sx) * (u32)bpp, sa + n->ox * (u32)bpp, (n->wm + (u32)sx) * (u32)bpp);
 				if ((u32)r < MAXROWS) { row_span((u32)r, da, n->ox, (u32)n->ox + n->wm, bg); ROW_MARK(r); }
@@ -4948,7 +4982,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	struct lrec *lw;
 	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, mb, mq = 0, sc, pass, kd, recd = 0, scx, b0, vw;
 	u32 cs = MREC->chip;
-	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1;
+	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1, bd;
 	/* the line layout (worked out again after a copper write; lay 0), kept from line to line: lay 1
 	 * bitplanes, lay 2 none */
 	u16 bplcon0 = 0, diwstrt, diwstop, ddfstrt = 0, ddfstop = 0, c1, dh = 0;
@@ -5001,6 +5035,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (!rtab) { rec_ok = 0; return; }                /* no tables: nothing drawn (rnd_alloc) */
 	struct rtab *const T = rtab;
 	rnd_nl = beam_nl(); rsg = ln_n >= rnd_nl ? rsm : 0;
+	if (!rsg) ln_due = 1;                             /* larger ones asked for again (ln_fit) */
 	rnd_bk = beam_var ? (u32)beam_hcc << 16 | beam_lines : 312;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 	if ((int)(nev = (u32)cop_again(copper_run())) < 0) return;
@@ -5125,10 +5160,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rnd_lap(RP_SIG);
 	if (!fb || !rgbl) { rec_ok = 0; return; }
 	direct = !clut_own || s_ham ? 0 : !s_multi ? 1 : s_xm ? 2 : 0;          /* 2: the frame CLUT */
+	bd = co && clut_chk ? co->bd_runs(ev, nev, r, direct) : 0;      /* the border's colours, their CLUT entries with them */
 	if (clut_own && (clut_chk || direct != last_direct || !clut_valid)) {
 		if (direct == 2) clut_load(xm->clut); else if (direct) clut_load(T->refpal); else clut_rgb332();
-		clut_chk = 0;
 	}
+	clut_chk = 0;
 	clut_direct = direct;
 	bgpx = direct == 1 && !s_bb ? 0 : direct ? bord_px(direct == 2 ? xm->clut : T->refpal, lastbg, s_bg24) : pix24(s_bg24);
 	full = sig != last_sig || direct != last_direct || (direct != 1 && dsig != last_dsig);
@@ -5136,7 +5172,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	sc = full && last_sig && ssig == last_ssig && direct == last_direct && (direct || dsig == last_dsig) && !s_multi && rec_ok;
 	/* the same with a palette that changes down the frame: no rows moved, but lines that stay (line_f) */
 	flip = full && last_sig && ssig == last_ssig && direct == last_direct && (direct == 1 || dsig == last_dsig) && rec_ok;
-	if (bgpx != lastbg || direct != last_direct) { fill_px(bgpx); lastbg = bgpx; full = 1; sc = flip = 0; }
+	/* another border colour: with the chips' module bd_fill's (below), but under the overlay */
+	if (direct != last_direct || lastbg == ~0u || (bgpx != lastbg && (!co || ovl_on))) { fill_px(bgpx); full = 1; sc = flip = 0; }
+	lastbg = bgpx;
 	last_direct = direct; last_dsig = dsig; last_ssig = ssig;
 #ifdef RNDCHECK
 	rnd_dsig = dsig;
@@ -5156,7 +5194,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* the last drawn frame again: nothing drawn (Idle frames, above) */
 	{
 		u32 ik = mb && cc && cc->ok && !(rnd_band & 8) ? idl_sig(r, sig) : 0, c0 = clk_since(tc);
-		if (ik && ik == idl_key && cl_hit && !full && idl_same(cop, cs)) {
+		if (ik && ik == idl_key && cl_hit && !full && !bd && idl_same(cop, cs)) {
 			rnd_idle++;
 			if (fl_last) { fl_gap = 1; fl_last = 0; }
 			rnd_copclk += c0;                                    /* up to the look at the pages, */
@@ -5736,6 +5774,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rec_ok = recd || (!full && rec_ok);
 	lmap[0] = vfirst; lmap[1] = hfirst; lmap[2] = hl; lmap[3] = oy; lmap[4] = ys; lmap[5] = shf;
 	idl_shf = lace_frame ? (u32)shf + 1 : 0;
+	if (co) co->bd_fill(lmap, full);        /* the rows left as well: none is gone below */
 	for (i = 0; i < MAXROWS / 32; i++) {
 		u32 gone = full ? rows_shown[i] & ~rows_now[i] : 0, k;
 		for (k = 0; gone; k++, gone >>= 1) if (gone & 1) fill_rows(i * 32 + k, i * 32 + k + 1, bgpx);
@@ -5748,6 +5787,26 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rnd_lap(RP_END);
 	(void)ys; (void)oy;
 }
+/* what the chips' module takes from here (chips/chips.h: an entry stands under its subject's heading) */
+const struct ch_cart ch_cart = {
+	.size = sizeof(struct ch_cart), .ops = sizeof(struct ch_ops),
+	/* the frame and its tables */
+	.rtab = &rtab, .xm = &xm, .xum = xum, .rows_shown = rows_shown, .rows_now = rows_now, .rlim = &rlim, .rnd_nl = &rnd_nl,
+	.last_sig = &last_sig, .beam_var = &beam_var, .beam_pal = &beam_pal, .chip_ecs = &chip_ecs, .chip_aga = &chip_aga,
+	.fill_span = fill_span, .m16_fill = m16_fill, .aga_setcol = aga_setcol, .ecs_shres24 = ecs_shres24,
+	/* the border */
+
+	/* the display window */
+
+	/* colours within a line */
+
+	/* CPU writes at their line */
+
+	/* sprites */
+
+	/* collisions */
+
+};
 
 /* ---- diagnostic table (diag.h): cells of this file and the parts the other files export ---- */
 _Static_assert(sizeof(struct ciat) == sizeof(struct dx_ciat) && __builtin_offsetof(struct ciat, last) == __builtin_offsetof(struct dx_ciat, last)
@@ -5823,8 +5882,9 @@ const struct sv_ent sv_vecs[] = {
 	{ 0 }
 };
 /* before a save or a load: the site of a record's c2p routine taken out of the program's code and looked for again from
- * the next tick on, so that a state holds the program's own code and a load leaves no site without its word */
-COLD void sav_c2p(void) { if (c2p_rc) c2p_rec(c2p_rc); }
+ * the next tick on, so that a state holds the program's own code and a load leaves no site without its word. A takeover's
+ * per-line tables go back to exec (ln_fit), whose lists the state holds and the load puts back */
+COLD void sav_c2p(void) { if (c2p_rc) c2p_rec(c2p_rc); if (ln_s && ln_lists(0)) { ln_back(); ln_due = 1; } }
 /* after a load (savestate.c sv_load, at the tick, IPL 6): what is worked out from the cells and the memory put back. The
  * time of the load counts for nothing (t2_last); the port pins, the drive lines; a program's interrupt
  * handlers looked at again (m68k.c: their code may be from before the rewrite); the copper's moves of the list the frame

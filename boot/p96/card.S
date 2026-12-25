@@ -125,8 +125,9 @@ cb_CalcBPR:				/* a0 bi, d0.w width, d7 format -> d0.w bytes per row */
 	and.l	#0xffff, %d0
 	move.l	%d7, -(%sp)
 	move.l	%d0, -(%sp)
+	move.l	%a0, -(%sp)
 	jbsr	calc_bpr
-	addq.l	#8, %sp
+	lea	12(%sp), %sp
 	movem.l	(%sp)+, %d1/%a0-%a1
 	rts
 /* The drawing entries: card.c gets the caller's registers d0-d7/a0-a6 as one block and returns -1 for a
@@ -284,29 +285,47 @@ call_regs:				/* u32 call_regs(void *fn, struct regs *r): fn with the registers 
  * memory starts on a 32-byte step from the frame buffer base, the unit of the DAFB video base
  * (card.c dafb_base). rtg.library asks for BytesPerRow * Height + 1 bytes for a screen and places chunks
  * in 16-byte steps; boardinfo.h BIB_NEEDSALIGNMENT names the overloaded allocator as the way for
- * alignment. Installed by init_card with the video RAM alone. */
-	.globl	cb_AllocCardMem, acm_orig
+ * alignment. Installed by init_card with the video RAM alone. A board that can show its first byte only
+ * (card.c find_card) holds one screen and refuses anything smaller: d0 0, and the bitmap stays in
+ * system RAM. */
+	.globl	cb_AllocCardMem
 cb_AllocCardMem:
+	move.l	%a2, -(%sp)
+	move.l	BI_Board(%a0), %a2
+	cmp.l	BD_screen(%a2), %d0
+	bcs.s	1f
 	add.l	#31, %d0
 	and.l	#-32, %d0
-	move.l	acm_orig, -(%sp)
+	move.l	BD_acm(%a2), -(%sp)	/* its address under the caller's a2, for the rts */
+	move.l	4(%sp), %a2
+	move.l	(%sp)+, (%sp)
 	rts
-	.even
-acm_orig:	.long	0
+1:	move.l	(%sp)+, %a2
+	moveq	#0, %d0
+	rts
 cb_CalcMem:				/* a0 bi, a1 memory -> d0 */
 	move.l	%a1, %d0
 	rts
-cb_GetCompat:				/* -> d0 mask: the board's one format (card.c card_formats) */
-	move.l	card_formats, %d0
+cb_GetCompat:				/* a0 bi -> d0 mask: the board's one format */
+	move.l	%a0, -(%sp)
+	move.l	BI_Board(%a0), %a0
+	move.l	BD_formats(%a0), %d0
+	move.l	(%sp)+, %a0
 	rts
 cb_ResolvePC:				/* a0 bi, a1 ModeInfo, d0 clock -> d0 index */
 	move.b	#98, MI_Numerator(%a1)
 	move.b	#14, MI_Denominator(%a1)
-	move.l	card_pclk, MI_PixelClock(%a1)
+	move.l	%a0, -(%sp)
+	move.l	BI_Board(%a0), %a0
+	move.l	BD_pclk(%a0), MI_PixelClock(%a1)
+	move.l	(%sp)+, %a0
 	moveq	#0, %d0
 	rts
-cb_GetPC:				/* -> d0 Hz: the dot clock of the Mac's mode (card.c mac_timing) */
-	move.l	card_pclk, %d0
+cb_GetPC:				/* a0 bi -> d0 Hz: the dot clock of the Mac's mode (card.c mac_timing) */
+	move.l	%a0, -(%sp)
+	move.l	BI_Board(%a0), %a0
+	move.l	BD_pclk(%a0), %d0
+	move.l	(%sp)+, %a0
 	rts
 cb_zero:
 	moveq	#0, %d0

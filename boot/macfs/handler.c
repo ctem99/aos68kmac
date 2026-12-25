@@ -385,6 +385,10 @@ static void read_gmtoff(void)
 	}
 }
 
+/* The type of a drive whose disk has no volume for this handler. With QUIET it is "no disk", which gives the drive no icon: the
+ * disk belongs to the other filesystem on it, or to none */
+static LONG no_volume(struct unit *u, LONG type) { return u->opts & O_QUIET ? ID_NO_DISK_PRESENT : type; }
+
 static void mount(struct unit *u)
 {
 	struct DriveGeometry g;
@@ -394,7 +398,7 @@ static void mount(struct unit *u)
 	if (u->cur || u->inhibited) return;
 	u->disktype = ID_NO_DISK_PRESENT;
 	if (!medium_present(u)) return;
-	u->disktype = ID_UNREADABLE_DISK;
+	u->disktype = no_volume(u, ID_UNREADABLE_DISK);
 	memset(&g, 0, sizeof g);
 	if (dev_cmd(u, TD_GETGEOMETRY, 0, 0, sizeof g, &g) || !g.dg_TotalSectors || g.dg_SectorSize < 512) return;
 	bdev->nblk = g.dg_TotalSectors > 0xFFFFFFFFu / (g.dg_SectorSize >> 9) ? 0xFFFFFFFFu : g.dg_TotalSectors * (g.dg_SectorSize >> 9);
@@ -405,7 +409,7 @@ static void mount(struct unit *u)
 	mv->v.dev = bdev; mv->v.opts = u->opts; mv->v.part = u->part; mv->v.gmtoff = gmtoff;
 	if ((err = vol_mount(&mv->v))) {
 		free(mv);
-		u->disktype = ID_NOT_REALLY_DOS;
+		u->disktype = no_volume(u, ID_NOT_REALLY_DOS);
 		sys_lognum("no volume found, unit", u->unit);
 		return;
 	}
@@ -416,7 +420,7 @@ static void mount(struct unit *u)
 		free(mv);
 		mv = old;
 		mv->v.dev = bdev; mv->v.opts = u->opts; mv->v.part = u->part; mv->v.gmtoff = gmtoff;
-		if (vol_mount(&mv->v)) { u->disktype = ID_NOT_REALLY_DOS; return; }
+		if (vol_mount(&mv->v)) { u->disktype = no_volume(u, ID_NOT_REALLY_DOS); return; }
 	} else {
 		make_entry(u, mv);
 		mv->next = u->vols; u->vols = mv;
@@ -601,7 +605,8 @@ static s32 exall(struct mlock *l, u8 *buf, u32 size, s32 type, struct ExAllContr
 		if (type >= ED_DATE) { struct DateStamp d; to_stamp(e->mtime, &d); ed->ed_Days = (ULONG)d.ds_Days; ed->ed_Mins = (ULONG)d.ds_Minute; ed->ed_Ticks = (ULONG)d.ds_Tick; }
 		if (type >= ED_COMMENT) { ed->ed_Comment = s; memcpy(s, e->comment, cl); }
 		if (type >= ED_OWNER_) { ed->ed_OwnerUID = 0; ed->ed_OwnerGID = 0; }
-		if (eac->eac_MatchFunc && !hook_call(eac->eac_MatchFunc, ed, &type)) continue;
+		/* the entry in a1, the type's address in a2 (dos.library ExAll autodoc) */
+		if (eac->eac_MatchFunc && !hook_call(eac->eac_MatchFunc, &type, ed)) continue;
 		if (last) last->ed_Next = ed;
 		last = ed;
 		eac->eac_Entries++;
