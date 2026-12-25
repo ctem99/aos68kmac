@@ -13,12 +13,13 @@ own entries and words are Commodore's, the screen and the places the port's ("La
 setting in effect and Memory Options..., Floppy Options..., Hard Disk Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Automatic (By Render Time), Every Frame or Every Second Frame: how
 often the Amiga display is drawn onto the Mac screen, HWINFO[14], the cartridge's render divisor ("Display Updates Automatic"); the program's
 frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default or one of the Mac
-video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM; the line above the buttons says when
+video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM, on a Mac with a further display Chip Set Display ("Chip Set Display" below); the line above the buttons says when
 Chip Set CD32 is chosen and the boot disk has no file for its saved games: cartridge.md "Chip set CD32", NVRAM), Memory Options
 (reached from Hardware Options; Use and Save return there), Joystick Options (keyboard joystick on port 2:
 layer, Layout 1 Button/2 Buttons/CD32, keys, presets; Command-Control-J toggles it in AmigaOS;
 lowlevel.library ReadJoyPort is redirected for port 1; in layout CD32 the pad's serial protocol answers
-programs that clock the pad themselves, cart/adb.c) and Serial Options (debug console, default
+programs that clock the pad themselves, cart/adb.c; an ADB game pad needs no layer and uses the Layout, Command-Control-J
+toggles the keys alone: devices.md "Game pads (ADB)") and Serial Options (debug console, default
 baud, Wi-Fi Link Peer, MIDI Clock, Paula Serial: serial-midi.md "MIDI and the serial ports", "Serial link over
 Wi-Fi"). Use keeps them in the handoff page HWINFO; Boot ends with ColdReboot, which applies
 them. Full Check... opens the Full Check page, whose Restart restarts the Mac into the
@@ -165,6 +166,8 @@ E-clock, 715909, in EClockFrequency, as it does unless graphics says REALLY_PAL 
 
 The menu's screen is HIRESLACE, 640 x 400 in 2 bitplanes (64,000 bytes of Chip RAM while the menu is open), for every chip
 set, PAL and NTSC: the cartridge draws an interlaced screen with a Mac pixel for a pixel, centred on the Mac's screen.
+On a Mac screen of 512 x 384 the columns 64 to 575 are shown, the 400 rows on 384: every page can be opened and left (Use, Save and Cancel
+are in sight), but the round buttons at x 30 (Chip Set, Paula, CPU, Memory, Layer, Layout, Debug Console, Display Type, Search) are not.
 
 Every page is made with the same values and helpers (bootmenu.c, "the common layout"): entries of one group stand in a box with its title,
 the boxes in two half columns or over the full width, the body centred between the title and the buttons.
@@ -174,7 +177,7 @@ the boxes in two half columns or over the full width, the body centred between t
 | Title, line below it | baselines 18 and 32 (TITLE_Y, SUB_Y) |
 | Body | x 20, 600 wide, between y 40 and 354 (BODY_X, BODY_W, BODY_T, BODY_B; PageTop centres it) |
 | Half columns | 292 wide at x 20 and 328 (COL_W, COL2_X) |
-| Box | title 12 below its top, first entry 20 below it; 10 to the entries at the sides (PAD), 6 below the last; 8 between two boxes (GAP) |
+| Box | title 12 below its top, first entry 20 below it; 10 to the entries at the sides (PAD), 6 below the last; 8 between two boxes (GAP), 6 on Hardware Options with Chip Set Display |
 | Field, button | 272 x 14 (FIELD_W), a step of 18 (ROW); with its label above it 30 (LROW) |
 | MX entry, line of text | a step of 14 (LINE) |
 | Row over the full width | label left of x 166 (WIDE_X), field, a third entry at x 448 (EXTRA_X) |
@@ -192,6 +195,19 @@ the boxes in two half columns or over the full width, the body centred between t
   `[bootmenu] gadget <id> <x> <y> <width> <height> <label>` ("-" for one without a title or label; an MX gadget is one line, its entries 14 apart), and
   `[bootmenu] page complete` when the page can be used.
 
+### Chip Set Display
+
+Hardware Options ▸ Chip Set Display: Main or Second, shown when stage 2 found a further display (HWX[20], boards.h). Main, the default: the chip
+set's picture is on the Mac's main display and Picasso96's screens are on the further one (p96.md "Several displays"). Second: the other way round.
+
+- HWINFO[17] bit 6, settings block [14] bit 21 (CFG_CHIP2, bootcfg.h; 0 in blocks written before the setting). It has no Automatic: Optimal
+  Settings and the profile Automatic leave it as it is; a saved profile holds it.
+- Like Display Mode it is used at the next Mac startup after Save, because the change is made by stage 2 (loader.md "stage 2, chip set display").
+- V held during the Mac's startup, until the loader's countdown begins, keeps the chip set's picture on the main display for that startup: the way
+  back when the second display is off or disconnected. The saved choice stays.
+- Early Startup Control is part of the chip set's picture and is shown on the same display. Display Mode goes on naming the main display's modes.
+- With 24-bit addressing (memory.md) no further display is opened: the setting is not shown and a saved Second is not used.
+
 ### Display Updates Automatic
 
 Hardware Options ▸ Display Updates: Automatic (By Render Time), Every Frame, Every Second Frame; HWINFO[14] 3
@@ -199,7 +215,7 @@ Hardware Options ▸ Display Updates: Automatic (By Render Time), Every Frame, E
 keeps the choice as before: the Automatic bit $4000 in the mask, [14] bit 16 for Every Second Frame.
 
 - The cartridge (cart/vecs.c render_cur; diag.h D_RENDER_DIV holds 3, D_RENDER_CUR the divisor in effect) takes the
-  mean render time of every 8 renders (rnd_clk, VIA clocks): above 7800 (half a 50 Hz frame of 15600 VIA clocks,
+  mean render time of every 8 renders (rnd_clk, VIA clocks): above 7800 (about half a frame of 15692 VIA clocks,
   9.96 ms) every second frame is drawn, below 3900 (a quarter, 4.98 ms) every frame, between the two it stays. It
   starts at every frame. The program's frames, VERTB and the beam stay at 50 Hz, as with Every Second Frame.
 - The values, measured (qemu -icount; HWProbe SPEED, tests/ref/40.063/speed.txt; test dispauto, 2026-12-17): an unchanged
@@ -358,7 +374,7 @@ machine over (below).
   | Chip Set | OCS, ECS, AGA, CD32, SAGA | D_CHIPSET (chip.c chip_set: 0-4) |
   | Agnus | PAL, NTSC | D_NTSC (chip.c chip_ntsc) |
   | MOVE16 | Enabled, Disabled | D_MOVE16 (not 0: off; no menu entry) |
-  | Joystick Layer | Disabled, Enabled | D_JOY_ON (Joystick Options' Layer; cart/adb.c joy_set) |
+  | Joystick Layer | Disabled, Enabled | D_JOY_ON (Joystick Options' Layer; cart/adb.c joy_set; bit 1 of the cell is a game pad's and no setting) |
   | Joystick Layout | 1 Button, 2 Buttons, CD32 | D_JOY_LAYOUT (Joystick Options' Layout) |
 
   Automatic has no place in a record: a setting the record does not name keeps the boot's value. The per-game write
