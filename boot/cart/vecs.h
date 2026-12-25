@@ -49,6 +49,12 @@ void custom_write(u32 off, u16 v);
 extern const u32 cus_plain[8];
 #define CUS_PLAIN(off) ((off) < 0x200 && (cus_plain[(off) >> 6] >> (((off) >> 1) & 31) & 1))
 extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 2 AGA, 3 CD32, 4 SAGA (chip.c) */
+/* DIWHIGH's cell ($1E4), bit 15, which the register has no use for: "If this register is written last in a sequence of
+ * setting the display window, it sets direct start & stop positions without any implied high order bits as is with DIWSTRT &
+ * DIWSTOP" (Commodore's AA specification p. 22). Its write sets the bit, one of DIWSTRT or DIWSTOP clears it, by the CPU
+ * (chip.c custom_write) and by the copper (vecs.c vecs_render) alike. OCS has no such register: its cell stays 0 */
+#define DIWH_ON 0x8000u
+#define DIWH(v) ((u16)(chip_ecs ? (v) | DIWH_ON : 0))
 extern struct sg_ops *sg, *sg_p;           /* chip.c: the SAGA module, and only while its chip set is presented */
 u32 pix24(u32 c);                          /* vecs.c: the Mac screen's pixel for a 24-bit colour */
 void row_move(u32 d, u32 s, u32 n);        /* vecs.c: n bytes into the frame buffer */
@@ -66,6 +72,8 @@ void chip_select(int set);
 enum { JOY_UP, JOY_DOWN, JOY_LEFT, JOY_RIGHT, JOY_RED, JOY_BLUE, JOY_GREEN, JOY_YELLOW, JOY_PLAY, JOY_FWD, JOY_RWD, JOY_N };
 extern u8 joy_keys[JOY_N];
 extern volatile u8 joy_on, joy_layout;
+struct dx_adb;
+extern void (*pad_fn)(struct dx_adb *);         /* adb.c: a game pad's module (pad/pad.c), or 0 */
 extern volatile u8 ovl_on;          /* status overlay shown (vecs.c ovl_draw; adb.c: Command + Control + O) */
 extern volatile u32 joy_bits;
 void joy_hook(void);
@@ -169,9 +177,11 @@ int  vbr_ours(int n, u32 v);
 u32  vbr_get(int n);                             /* slot n of the Amiga table (guarded slots of page 0 included) */
 void vbr_put(int n, u32 v);
 void vbr_guard_low(volatile u32 *alias);
-int  vbr_low_fix(void);
-void vbr_low_enter(void);
+int  vbr_low_fix(int after);                    /* around a write into page 0 */
+void vbr_low_enter(int s);
 extern volatile u32 *vbr_low_w;
+int  vecs_prog_ram(u32 a);                       /* vecs.c: a lies in RAM a program can own */
+void low_shut(void);                             /* chip.c: a program starts: page 0 write protected again */
 void custom_rmode(int on);                       /* chip.c: a program runs on VBR 0: page 0 protected */
 void low_open(void);                             /* chip.c: page 0 writable (the program's own memory) */
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
@@ -211,7 +221,7 @@ extern const struct sv_ent sv_vecs[], sv_paula[];
 void paula_mem(u16 *q);                          /* paula.c: the manual-mode word queues' memory (vecs.c rnd_alloc) */
 extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the load key, + 16 * file slot */
 void sav_c2p(void), sav_follow(void);            /* vecs.c: before a save or load; after a load's cells */
-void sav_base(void), sav_end(void);              /* vbr.c: the takeover, the return */
+void sav_base(u32 anchor), sav_end(void);        /* vbr.c: the takeover, an address in the code that set VBR 0; the return */
 void sav_hold(u32 task), sav_drop(u32 task);    /* vbr.c: WHDLoad's start and end (its task) */
 void own_del(u32 lo);
 extern u8 ln_due;                               /* vecs.c: the beam has more lines than the renderer's per-line tables */

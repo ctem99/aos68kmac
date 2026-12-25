@@ -50,7 +50,7 @@ AMIGA_PART ?= $(HOME)/Documents/WinUAE/HDF/WB31-CLEAN.hdf
 SINGLE  = $(O)/HD0_512-single.hda
 
 all: $(OUT) $(O)/vecs.elf
-	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
+	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
 
 ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
@@ -63,7 +63,7 @@ ocs:
 # "make RELEASE=1 parts": the shipped parts (docs/release.md), in out/release, scanned. What the image tool takes of them stands in hosttool.py PARTS:
 # a part made here and missing there reaches no image.
 PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img \
-        $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
+        $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
@@ -96,8 +96,8 @@ S2FLAGS ?=
 $(O)/stage2.o: CF = $(CHIPFLAGS) $(S2FLAGS) -mpcrel
 $(O)/stage2.o: stage2.c $(O)/stage2.o.cmd | $(O)
 	$(CCMD) $(DEP) -c stage2.c -o $@
-# further displays (s2video.c, boards.h)
-$(O)/s2video.o: CF = $(S2FLAGS) -mpcrel
+# further displays (s2video.c, boards.h); -Os because its code lies between stage2.o's code and data (stage2.ld)
+$(O)/s2video.o: CF = -Os $(S2FLAGS) -mpcrel
 $(O)/s2video.o: s2video.c $(O)/s2video.o.cmd | $(O)
 	$(CCMD) $(DEP) -c s2video.c -o $@
 # ADB game pads (s2pad.c, pad/pad.h)
@@ -270,6 +270,16 @@ $(O)/saga.mod: $(O)/sg_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
 	$(CHKBIN) $(O)/saga.elf
 	$(PY) p96/elf2hunk.py $(O)/saga.elf $@ > /dev/null
 
+# Game pad's module (pad/pad.c, docs/devices.md "Game pads (ADB)"): loaded only when stage 2 found an ADB game pad; a load
+# file like Akiko's (mkimage.py --pad)
+$(O)/pd_mod.o: CF = -Os -fno-auto-inc-dec -fomit-frame-pointer
+$(O)/pd_mod.o: pad/pad.c $(O)/pd_mod.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/pad.mod: $(O)/pd_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/pad.elf $(O)/pd_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/pad.elf
+	$(PY) p96/elf2hunk.py --bss $(O)/pad.elf $@ > /dev/null
+
 # Save states' module (savestate/savestate.c, docs/cartridge.md "Save states"): loaded at the first start of WHDLoad; a load
 # file like Akiko's (mkimage.py --save). FPU instructions only in the two functions that save and load the FPU
 $(O)/sv_mod.o: CF = -Os -fno-auto-inc-dec -fomit-frame-pointer
@@ -380,8 +390,8 @@ MACFS = $(O)/macfs/MacFileSystem.boot
 $(MACFS): $(shell find macfs -type f -not -path 'macfs/host/*') cd32/cdd.S cd32/cdd.c cd32/cdda.h cd32/freeanim.S p96/elf2hunk.py net/chkops.py deps.mk | $(O)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
 
-MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod --saga $(O)/saga.mod --save $(O)/savestate.mod --chips $(O)/chips.mod
-IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
+MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod --saga $(O)/saga.mod --save $(O)/savestate.mod --chips $(O)/chips.mod --pad $(O)/pad.mod
+IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
           $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 $(OUT): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG)
@@ -432,7 +442,7 @@ $(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/d
 release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
-	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
+	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
 	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.boot $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem $(O)/macfloppy/macfloppy.device $(O)/macfloppy/EjectFloppy) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 

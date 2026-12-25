@@ -515,7 +515,8 @@ FIFO rate, 440 Hz on the left only, 880 Hz on the right only, sound input (Gesta
 level is not measured: no record interface of the sound chip is known); the clock chip and parameter RAM
 read directly (VIA1 serial lines) against the ROM's view; ADB Talk R3 of addresses 1-15 (polled VIA1
 shift register); 53C96 registers, bus scan, selection timeout of a free ID, INQUIRY with parity
-checking, read rate, the scratch area write test; floppy controller parameter RAM and the clock of a SWIM2, drive, disk, motor
+checking, read rate, the scratch area write test; floppy controller parameter RAM (on a SWIM2 its
+four values, right when one or two readings a value give them back), the clock of a SWIM2, drive, disk, motor
 speed, recalibration, seek, track 0 capture, the write test on cylinder 79 (only with W and S); SONIC
 PROM and MAC loopback; slot ROMs read again; per RAM bank (stage 2's chunks, the payload buffer left
 out) data lines, address lines and March C- with two backgrounds, the RAM left zero. Results on the
@@ -558,7 +559,7 @@ the video RAM, and the overlay is not drawn.
 
 | Field | Meaning | Source |
 |---|---|---|
-| Lost ticks | VIA1 timer 1 periods (200 VIA clocks, 255 us) that went by without a tick, per second: a tick that finds 400 clocks or more since the last one counts each whole period past the first | vecs.c vecs_service1, ticks_lost_c |
+| Lost ticks | VIA1 timer 1 periods (202 VIA clocks, 258 us) that went by without a tick, per second: a tick that comes a period or more after the time of the regular one counts each whole period past it; the ticks between them, at the time of an interrupt, do not count | vecs.c vecs_service1, ticks_lost_c |
 | Render n/s, us | renders per second and their mean time (VIA clocks of the renders, at 1307/1024 us a clock) | vecs.c renders, rnd_clk |
 | Traps | trapped custom-chip writes per second (as HWProbe SPEED "Trapped writes per second") | chip.c wfaults_c |
 | DF | the first floppy drive whose motor runs and its cylinder | floppy/drive.c fd_lamp |

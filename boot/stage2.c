@@ -5,7 +5,8 @@
  *  2. reads machine facts: low memory (SysEqu.a), Gestalt, the main screen's GDevice/PixMap;
  *  3. checks the takeover preconditions with PTESTR (identity-mapped code, payload and stack);
  *  4. sets a CLUT the cartridge renderer knows (8 bpp RGB332, 2/4 bpp gray) via the video driver, and
- *     opens and sets the Mac's further displays (s2video.c, boards.h);
+ *     opens and sets the Mac's further displays, one of them for the chip set's picture with Chip Set
+ *     Display: Second (s2video.c, boards.h);
  *  5. lays out AmigaOS's memory in the physical RAM (memmap.h: chip RAM at 0, the 1 MB block of
  *     cartridge, MMU tables, handoff page and Kickstart directly above it, fast RAM in the rest) and
  *     builds the boot tables that map the block to $F00000-$FFFFFF;
@@ -661,6 +662,12 @@ static void handoff_build(u32 room, u32 *page, u32 *tab)
 	for (i = 0; i < sizeof *mrec / 4; i++) p[(MM_REC_ADDR - MM_HANDOFF) / 4 + i] = ((u32 *)mrec)[i];
 	*page = (u32)p; *tab = (u32)(p + 1024);
 }
+
+/* the offsets and kinds stage2.S mmu_switch reads the layout record by */
+_Static_assert(__builtin_offsetof(struct mm_rec, n) == 48 && __builtin_offsetof(struct mm_rec, x) == 156 && sizeof(struct mm_ext) == 16 &&
+               __builtin_offsetof(struct mm_ext, phys) == 4 && __builtin_offsetof(struct mm_ext, len) == 8 && __builtin_offsetof(struct mm_ext, kind) == 12 &&
+               (1 << MMX_CHIP | 1 << MMX_EXT | 1 << MMX_P96) == 0xA2 && MM_REC_ADDR - MM_BLOCK == 0x7FC00 && MM_ZERO_PAGE - MM_BLOCK == 0x51000,
+               "stage2.S: REC_N, REC_X, the extent, CLR_KINDS, BLK_REC, BLK_ZERO");
 
 /* The payload buffer (stage 2, cartridge and Kickstart images, the boot tables) must not lie in the
  * block that takeover fills: then takeover first moves it to a range clear of both and goes on

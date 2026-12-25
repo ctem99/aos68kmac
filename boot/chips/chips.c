@@ -7,6 +7,7 @@
  * Its parts stand under the headings that chips.h has. */
 #include "../cart/vecs.h"
 #include "../cart/bootmenu/bm_cart.h"
+#include "../move16.h"
 #include "chips.h"
 
 const struct bm_calls *bmc;
@@ -164,7 +165,7 @@ struct bd_blk { u32 a, b, xa, xb, v; };
 static void bd_out(struct bd_blk *q)
 {
 	u32 n = fbdepth >= 24 ? 4 : fbdepth >> 3, y;
-	if (q->a < q->b && !(n && cc->m16_fill(fb + q->a * fbrow + q->xa * n, q->v, (q->xb - q->xa) * n, q->b - q->a, fbrow)))
+	if (q->a < q->b && !(n && m16_fb(fb) && cc->m16_fill(fb + q->a * fbrow + q->xa * n, q->v, (q->xb - q->xa) * n, q->b - q->a, fbrow)))
 		for (y = q->a; y < q->b; y++) cc->fill_span(fb + y * fbrow, q->xa, q->xb, q->v);
 	q->b = q->a;
 }
@@ -231,10 +232,68 @@ static __attribute__((noinline)) void bd_draw(const int *m, int full)
 	bd_out(&l); bd_out(&t);
 	bd_lo = MAXROWS; bd_hi = 0;
 }
+static void dw_end(void);                       /* the display window */
 /* the frame drawn: nothing to look at when neither the display's setup nor a run changed */
-static void bd_fill(const int *m, int full) { if (full || bd_lo < bd_hi) bd_draw(m, full); }
+static void bd_fill(const int *m, int full) { if (full || bd_lo < bd_hi) bd_draw(m, full); dw_end(); }
 
-/* ---- the display window ---- */
+/* ---- the display window ----
+ * DIWSTRT's horizontal start is a place on the screen: "A starting position of ($81,$2C) centers a normal size display"
+ * (HRM 3, Bitplanes and Windows of All Sizes), 320 lores pixels from $81 on, so that the Mac screen's middle column is place
+ * $81 + 160 and each line starts as far from it as its window does. A monitor shows more than a Mac screen of 640 pixels,
+ * 368 lores pixels at most (HRM 3, Table 3-14; taken as lying about the same middle): what reaches past the Mac screen's
+ * side moves the whole picture as far as it needs, as the monitor's knob would; a picture wider than the Mac screen is
+ * cropped evenly, to whole lores pixels. That shift is one for all lines, from the outermost places of the last 8 to 16
+ * frames drawn, so that lists shown in turn, or a window that moves, have one; while the older of them move the picture
+ * otherwise than the last alone would, that many frames without a change end them (idl_left: they come not here). A beam of the
+ * program's own (VARBEAMEN) has no such place: each line in the middle. */
+#define DW_MID ((0x81 + 160) * 4)               /* in 35 ns */
+#define DW_HALF (184 * 4)
+#define DW_KEEP 8
+static struct dw_ext { s32 lo, hi; } dw_now = { 9999, -9999 }, dw_new = { 9999, -9999 }, dw_old = { 9999, -9999 };
+static s32 dw_shift, dw_n, dw_wait;         /* dw_wait: idl_left is counting */
+
+/* a line's place: at the window's first shown pixel in 35 ns, wd pixels, each xs Mac pixels and 1 << s 35 ns wide.
+ * {the first Mac column, the pixels cropped at the left, the pixels shown (0 or less: none)} */
+static const int *dw_line(int at, int wd, int xs, int s)
+{
+	static int out[3];
+	int w = (int)fbw, ox, cx = 0, a, b, k;
+	if (*cc->beam_var) ox = (w - wd * xs) / 2;
+	else {
+		a = ((at - DW_MID) >> s) * xs; b = a + wd * xs; k = (DW_HALF >> s) * xs;
+		ox = w / 2 + a + dw_shift;
+		if (a < -k) a = -k;
+		if (b > k) b = k;
+		if (a < b) { if (a < dw_now.lo) dw_now.lo = a; if (b > dw_now.hi) dw_now.hi = b; }
+	}
+	if (ox < 0) { cx = (xs - 1 - ox) / xs; wd -= cx; ox += cx * xs; }
+	if (ox + wd * xs > w) wd = (w - ox) / xs;
+	out[0] = ox; out[1] = cx; out[2] = wd;
+	return out;
+}
+static void dw_join(struct dw_ext *d, const struct dw_ext *s) { if (s->lo < d->lo) d->lo = s->lo; if (s->hi > d->hi) d->hi = s->hi; }
+static s32 dw_move(const struct dw_ext *e)
+{
+	s32 h = (s32)fbw / 2;
+	return e->hi - e->lo > 2 * h ? -(e->lo + e->hi) / 4 * 2 : e->lo < -h ? -h - e->lo : e->hi > h ? h - e->hi : 0;
+}
+/* the frame is drawn: the shift for the next one, which is drawn whole when it changed */
+static void dw_end(void)
+{
+	static const struct dw_ext none = { 9999, -9999 };
+	struct dw_ext e;
+	s32 s;
+	if (dw_now.lo >= dw_now.hi) return;
+	if (dw_wait && !*cc->idl_left) dw_old = dw_new = none;
+	dw_join(&dw_new, &dw_now);
+	e = dw_new; dw_join(&e, &dw_old);
+	s = dw_move(&e);
+	dw_wait = s != dw_move(&dw_now);
+	*cc->idl_left = dw_wait ? 2 * DW_KEEP : 0;
+	dw_now = none;
+	if (s != dw_shift) { dw_shift = s; *cc->last_sig = 0; }
+	if (++dw_n >= DW_KEEP) { dw_n = 0; dw_old = dw_new; dw_new = none; }
+}
 
 /* ---- colours within a line ---- */
 
@@ -249,6 +308,7 @@ static const struct ch_ops ops = {
 	.row = bd_row, .bd_runs = bd_runs, .bd_rows = bd_rows, .bd_fill = bd_fill,
 
 	/* the display window */
+	.dw_line = dw_line,
 
 	/* colours within a line */
 

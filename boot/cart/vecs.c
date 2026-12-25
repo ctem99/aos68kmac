@@ -145,7 +145,7 @@ static int rtg_off;                  /* boot settings: P96 Mac.card off (RTGINFO
  * 4 SCC, 5 sound, 6 VIA1); it does not go through VIA2, so VIA2's IER does not hold it off. Reading
  * the FIFO interrupt status (+$804) acknowledges it. l5_handler (cart.S, IPL 7) calls l5_service,
  * which acknowledges and keeps the status bits for the audio.device mixer (asc_irq_st). More than
- * L5_STORM interrupts between two VIA ticks (255 us) means the chip does not let go: FIFO mode off
+ * L5_STORM interrupts between two VIA ticks (258 us at most) means the chip does not let go: FIFO mode off
  * for good (asc_dead), audio.device keeps its timing without sound. */
 #define ASC ((volatile u8 *)0x50F14000)
 #define L5_STORM 64
@@ -318,7 +318,7 @@ static void scc_init(void)
 }
 
 /* ---- virtual CIA v0 ----
- * The registers are memory cells the tick (VIA1, 3916.8 Hz) keeps up to date. With the MMU on, every access
+ * The registers are memory cells the tick (VIA1 timer 1: T1_PER, ev_set) keeps up to date. With the MMU on, every access
  * of Amiga code to the two CIA pages traps (chip.c): a read of a timer, a TOD, ICR or a control register counts up to now first
  * (cia_live), a write too, before it acts; every write arrives in cia_write(), so the 8520's write semantics hold
  * however often or with whatever value a register is written (8520 data sheet, interval timers;
@@ -503,6 +503,7 @@ static u32 keys_delivered;
 static u32 key_wait;                              /* clocks to the next code; they stand while SPMODE is set */
 static u8 key_ack;                                /* a handshake since the last code */
 void icr_out(int ipl);
+static void ev_cia(int now);
 
 /* a read of ICR by code at ipl, at its trap, counted up to now (chip.c cia_rd_regs): the flags it reads are cleared, as the
  * read-clear stubs (cart.S) do for the Kickstart's reads. A flag whose interrupt that code lets through is not for it: an Amiga takes the
@@ -554,6 +555,8 @@ __attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 		if (reg == 14 && !b && (v & 0x40) && !key_ack) { key_ack = 1; key_wait = KEY_CODE; }   /* the keyboard's handshake begun */
 		break;
 	}
+	/* a timer's latch while it stands still sets no event */
+	if (reg > 3 && reg != 12 && intena & (b ? 0x2000 : 0x0008) && (reg > 7 || c[reg < 6 ? 0xE00 : 0xF00] & 1)) ev_cia(reg == 13);
 }
 
 void vecs_render(void);
@@ -620,16 +623,20 @@ static u8 clut_dafb;                /* 8-bit DAFB video: clut_own follows the ch
 
 /* ---- per-tick service, called from l6_handler at IPL 6 ----
  * Returns the INTREQ bit to dispatch into exec now (5 VERTB, 3 PORTS, 13 EXTER), or -1. */
-#define LINES_PER_TICK 4                /* 783360/200 = 3916.8 Hz ticks x 4 lines = 15667 lines/s (PAL) */
-#define CIA_DEC 181                     /* 709379 Hz E-clock / 3916.8 Hz */
+#define T1_LATCH 200u                   /* VIA1 timer 1 with no event set: a tick every T1_PER clocks (258 us, 3878 a second) */
+#define T1_PER   (T1_LATCH + 2)         /* the counter goes from the latch to -1 */
+#define EV_MIN   39u                    /* 50 us: no event's tick comes nearer to the clock's present (ev_set) */
+enum { EV_CIA, EV_BEAM, EV_N };         /* the events' sources (ev_next) */
+static u8 ev_new = (1 << EV_N) - 1;     /* bit n: source n's next event is to be worked out again */
 static u16 vpos_c;
 static u8 vbl_pend;
 static u16 t2_last = 0xffff;
-static u32 t2_acc, cia_acc;         /* t2_acc: VIA clocks x 256 into the current line (below beam_lq) */
+static u32 t2_acc, cia_acc;         /* t2_acc: VIA clocks x 65536 into the current line (below beam_lq) */
+static volatile u32 clk_c;          /* VIA clocks up to t2_last: the ticks' sum (clk_now) */
 
 /* The beam (HRM hard_c "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"; hard_2 "Vertical Beam
- * Position", "Using the Copper In Interlaced Mode"). Fixed PAL: 227 colour clocks a line, 50 VIA clocks (783360 /
- * 50 = 15667 lines a second), 312 lines a short field and 313 a long one: 50.05 Hz. A field is long while VPOSR LOF
+ * Position", "Using the Copper In Interlaced Mode"). Fixed PAL: 227 colour clocks a line, 50.135 VIA clocks
+ * (227 / 3546895 s: 15625.1 lines a second), 312 lines a short field and 313 a long one: 49.92 Hz. A field is long while VPOSR LOF
  * is set, with LACE or without; LACE only toggles LOF at each field's end (Commodore's Agnus specification 390544,
  * "FAT AGNUS, 8375", sheet 43, figure 17: interlace long field 313 lines, short field 312, NTSC 263 and 262, "In
  * non-interlace mode the system may default at either long or short field"). Graphics keeps it long without LACE
@@ -640,10 +647,10 @@ static u32 t2_acc, cia_acc;         /* t2_acc: VIA clocks x 256 into the current
  * colour clocks a line and VTOTAL + 1 lines a field, one more only in a long interlaced field (hard_c VTOTAL: "the
  * number of lines in a field(+1)", laced "the long field (+2)"; WinUAE custom.cpp init_beamcon0, b6d970ca: maxvpos =
  * vtotal + 1, maxhpos = htotal + 1, and a field of maxvpos + lof_store lines laced or not).
- * A colour clock is 50/227 VIA clocks (3,556,454 Hz: PAL's 3,546,895 + 0.27 %, as the PAL line has been). The
+ * A colour clock is 1/3,546,895 s ([HRM] hard_5 "the clock constant"), 115793/524288 VIA clocks (+2 ppm). The
  * Agnus a PAL Amiga resets to has BEAMCON0 $0020 (WinUAE custom.cpp 6953), so the beam starts PAL; OCS has no
  * BEAMCON0 and stays PAL. An NTSC Agnus (chip_ntsc, agnus_live) has the NTSC crystal: a colour clock of 1/3,579,545 s
- * (HRM hard_2 "One horizontal count takes one cycle of the system clock", 14342/256 VIA clocks), BEAMCON0 $0000 at
+ * (HRM hard_2 "One horizontal count takes one cycle of the system clock", 14342/65536 VIA clocks), BEAMCON0 $0000 at
  * reset (custom.cpp 6953) and OCS's fixed beam NTSC; the fixed NTSC beam's lines alternate long and short (hard_2
  * "There are alternating long and short lines"), 227.5 colour clocks each on average. BEAMCON0 takes effect when written (chip.c custom_write: beam_set); HTOTAL and VTOTAL
  * are plain registers whose cells beam_set reads, and again at each frame's start while VARBEAMEN is set
@@ -654,8 +661,9 @@ static u32 t2_acc, cia_acc;         /* t2_acc: VIA clocks x 256 into the current
  * position: not scaled). Only the Mac display's monitor driver sets it (monitor/macchipset.c line_time: VERTB at the Mac
  * display's frame rate where the totals have a lower one); graphics writes both from its MonitorSpec. Users: VPOSR/VHPOSR
  * (V8-V10, H), VERTB, the copper's lines (copper_run, cop_lines), CIA-B TOD (HSYNC: the lines). */
-static u32 beam_lq = 50 << 8;       /* VIA clocks x 256 a line */
-static u32 beam_own = 50 << 8;      /* the same with the Amiga's colour clock: beam_lq unless scaled (render_line) */
+#define CC_PAL(n) ((n) * 115793u >> 3)   /* n PAL colour clocks in VIA clocks x 65536 */
+static u32 beam_lq = CC_PAL(227);   /* VIA clocks x 65536 a line */
+static u32 beam_own = CC_PAL(227);  /* the same with the Amiga's colour clock: beam_lq unless scaled (render_line) */
 static u16 beam_hcc = 227;          /* colour clocks a line */
 static u16 beam_lines = 312;        /* lines of a short field */
 static u16 frame_lines = 313;       /* lines of the frame the beam is in (LOF is set from the start: a long one) */
@@ -667,7 +675,7 @@ u8 ln_due;                          /* fewer than the beam has: ln_fit takes lar
 static u32 vbl_n;                   /* frames of the beam (VERTB), for render_cur */
 /* Display Updates Automatic (render_div UPD_AUTO, autocfg.h): the mean render time (VIA T2 clocks, as rnd_clk) of
  * each AU_RENDERS renders decides the divisor in effect: above AU_UP every second frame is drawn, below AU_DOWN every
- * frame, between them it stays. A frame of the 50 Hz beam is 15650 VIA clocks; AU_UP is about half of it, AU_DOWN a quarter:
+ * frame, between them it stays. A frame of the 50 Hz beam is 15692 VIA clocks; AU_UP is about half of it, AU_DOWN a quarter:
  * a render at every second frame takes at least as long as one at every frame (changes add up over two frames), so a
  * steady load that went to 2 stays there, and one that came back to 1 stays there (docs/bootmenu.md "Display
  * Updates Automatic": the measured values). */
@@ -693,12 +701,13 @@ __attribute__((noinline, optimize("Os"))) void beam_set(void)
 		lines = (CR(0x1C8) & 0x7FF) + 1u;
 		if (hcc < 16) hcc = 16;                 /* a copper line of 8 cycles at least (cop_lines) */
 	}
-	lq = chip_ntsc ? (hcc * 2u + !(bc & 0xA0)) * 14342u >> 9 : hcc * (50u << 8) / 227u;
+	lq = chip_ntsc ? (hcc * 2u + !(bc & 0xA0)) * 14342u >> 1 : CC_PAL(hcc);
 	beam_own = lq;
-	if ((bc & 0x8080) == 0x8080 && CR(0x1DE) >> 8) lq = CR(0x1DE);
-	lmin = (783360u / 300u << 8) / lq + 1u;
+	if ((bc & 0x8080) == 0x8080 && CR(0x1DE) >> 8) lq = (u32)CR(0x1DE) << 8;
+	lmin = (783360u / 300u << 16) / lq + 1u;
 	if (lines < lmin) lines = lmin;
 	if (lq == beam_lq && lines == beam_lines && hcc == beam_hcc && beam_var == !!(bc & 0x80) && beam_pal == ((bc & 0xA0) == 0x20)) return;
+	ev_new |= 1 << EV_BEAM;
 	beam_lq = lq; beam_hcc = (u16)hcc; beam_lines = (u16)lines;
 	beam_var = !!(bc & 0x80); beam_pal = (bc & 0xA0) == 0x20;
 	if (frame_lines < beam_lines || frame_lines > beam_lines + 1u) frame_lines = beam_lines;
@@ -732,20 +741,15 @@ static u16 t2_now(void)
 	return (u16)((h2 << 8) | l);
 }
 __attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
-/* VIA clocks between two readings of T2 that lie d16 apart, k ticks of 200 clocks between them: T2 wraps after 65536 clocks
- * (84 ms), the wraps from the ticks. Never less than d16: ticks held off (IPL 7) are not made up for, and fewer than
- * d16 - 32768 clocks of them counted a wrap back, about 2^32. Inline: a tick nested in a render runs it, 114 in a full redraw */
-static inline __attribute__((always_inline)) u32 clk_wrap(u32 d16, u32 k)
+/* The VIA clock now, at any IPL: the ticks' sum and what T2 has run since the last one. Right over any time in which a tick comes
+ * at least every 65536 clocks (84 ms, T2's wrap) */
+static __attribute__((noinline, optimize("Os"))) u32 clk_now(void)
 {
-	s32 w = (s32)(k * 200 - d16) + 32768;
-	return w < 0 ? d16 : d16 + ((u32)w & 0xFFFF0000u);
+	u32 c, t;
+	do { c = clk_c; t = (u16)(*(volatile u16 *)&t2_last - t2_now()); } while (c != clk_c);
+	return c + t;
 }
-/* VIA clocks since t0 (T2) at tick count k0 */
-static __attribute__((noinline, optimize("Os"))) u32 clk_since(u16 t0, u32 k0)
-{
-	u32 d16 = (u16)(t0 - t2_now());
-	return clk_wrap(d16, ticks_c - k0);
-}
+static u32 clk_since(u32 t0) { return clk_now() - t0; }
 /* the render's parts without the interrupts nested in it (diag.h D_RND_PART, RP_*): VIA clocks into each and the laps
  * that closed each (D_RND_PARTN); the line loop's parts only in a test build (make RNDLAPS=1: D_RND_LPARTS 1), whose laps
  * cost about 1.8 us each in qemu, three to ten a line */
@@ -757,26 +761,20 @@ static const u32 rnd_lparts = 1;
 u32 rnd_part[RP_LEND], rnd_partn[RP_LEND];         /* the frame's parts only */
 #define LLAP(n) ((void)0)
 #endif
-static u16 lap_t;                                   /* the last lap of vecs_render: VIA T2, */
-static u32 lap_k, lap_nest;                         /* tick count, rnd_part[RP_NEST] */
+static u32 lap_t, lap_nest;                         /* the last lap of vecs_render: clk_now, rnd_part[RP_NEST] */
 /* a lap of vecs_render: the VIA clocks since the last one into part n, less the nested ticks' clocks since (read with
  * the interrupts held, so that a tick falls wholly into one lap) */
 static __attribute__((noinline, optimize("Os"))) void rnd_lap(int n)
 {
-	u16 sr, now;
-	u32 kn, ns, d;
+	u16 sr;
+	u32 now, ns, d;
 	__asm__ volatile ("move.w %%sr,%0; ori.w #0x0700,%%sr" : "=d"(sr) :: "memory", "cc");
-	now = t2_now(); kn = ticks_c; ns = rnd_part[RP_NEST];
+	now = clk_now(); ns = rnd_part[RP_NEST];
 	__asm__ volatile ("move.w %0,%%sr" :: "d"(sr) : "memory", "cc");
-	d = clk_wrap((u16)(lap_t - now), kn - lap_k);
+	d = now - lap_t;
 	ns -= lap_nest; lap_nest += ns;
 	rnd_part[n] += d > ns ? d - ns : 0; rnd_partn[n]++;
-	lap_t = now; lap_k = kn;
-}
-/* a VIA tick nested in a render (vecs_service): its clocks since T2 t0 at tick count k0 */
-static __attribute__((noinline, optimize("Os"))) void rnd_nest(u16 t0, u32 k0)
-{
-	rnd_part[RP_NEST] += clk_wrap((u16)(t0 - t2_now()), ticks_c - k0);
+	lap_t = now;
 }
 static u32 via_elapsed(void)
 {
@@ -928,8 +926,10 @@ __attribute__((noinline, optimize("Os"))) void cop_stop(void)
 #define BEAM_STOPPED() (CR(0x100) & 2)
 void beam_live(void)
 {
-	u32 acc = t2_acc + ((u32)(u16)(t2_last - t2_now()) << 8), n = acc / beam_lq, v = vpos_c + n, f = vbl_n;
+	u32 acc = (u16)(t2_last - t2_now()), n, v, f = vbl_n;
 	if (BEAM_STOPPED()) return;
+	if (acc > 65000) acc = 65000;                /* 16.16 */
+	acc = (acc << 16) + t2_acc; n = acc / beam_lq; v = vpos_c + n;
 	while (v >= frame_lines) { v -= frame_lines; f++; }
 	CW(0x004) = (u16)((CR(0x004) & 0xFFF8) | ((v >> 8) & 7));
 	CW(0x006) = (u16)((v << 8) | ((acc - n * beam_lq) * beam_hcc / beam_lq));
@@ -980,7 +980,7 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
 	if ((intreq & intena & 0x0020) && (intena & 0x4000)) ipl = 3;      /* VERTB not taken yet: not now */
 	else render_gap += lines;
 	return render_due && !in_render && ((ipl < 3 && (render_late || render_gap >= render_line
-	        || in_stop(pc))) || ++render_wait > 80);
+	        || in_stop(pc))) || (render_wait = (u16)(render_wait + lines)) > 320);
 }
 
 /* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6 (alev: the handler's IPL and its slot
@@ -1136,7 +1136,7 @@ __attribute__((optimize("Os"))) void cia_live(void)
 	live_t2 = now;
 	if (d > 60000) d = 60000;
 	if (!live_d) live_frac = t2_acc;
-	live_frac += d << 8; l = live_frac / beam_lq; live_frac -= l * beam_lq;
+	live_frac += d << 16; l = live_frac / beam_lq; live_frac -= l * beam_lq;
 	live_d += d; live_l += l;
 	icr_gone();
 	cia_count(d, l);
@@ -1150,6 +1150,117 @@ void cia_now(void)
 	u16 t = live_d ? live_t2 : t2_last;
 	while ((u16)(t - t2_now()) < 2) ;
 	cia_live();
+}
+/* ---- Events: the tick at the time an interrupt is due ----
+ * On the chips an interrupt comes when its cause does. The regular tick alone (T1_PER, 258 us, 4 lines) brought each up to
+ * that much late, and a timer shorter than it one interrupt a tick. ev_next works out when each source raises its next
+ * interrupt that INTENA lets through, as a time of the VIA clock (clk_now), and timer 1 is set to the nearest (ev_set). It is asked at
+ * the tick's end (ev_due), when INTENA enables a source (vecs_enable) and after a write to a CIA (ev_cia). A source asks for an earlier
+ * time by its bit in ev_new. A time is a promise of a tick and no more: the tick counts the chips up to itself and raises what
+ * came, so one too early or in vain does no harm. Every source gives a time below 2^16 clocks away, the end of what
+ * it looks ahead when nothing comes, so that the comparisons (s32) hold. Not inside a redraw: nothing is dispatched there. */
+#define EV_FAR 0xE000u                  /* E-clocks looked ahead: 81 ms */
+static u32 ev_at[EV_N], ev_first, t1_b; /* the sources' times, the nearest, when timer 1 interrupts next at the latest */
+static u16 ev_ie;                       /* INTENA as ev_next saw it */
+static u8 ev_low = EV_MIN;              /* the least time to an event (ev_due) */
+/* A tick at VIA clock at, unless one comes by then: timer 1 counts from the event's time, the latch holds the regular period
+ * again at once, so the tick after the event's comes T1_PER later by itself. A tick already due sets what comes next at its
+ * own end. Outside a tick the timer is only set nearer: writes in a loop do not hold the ticks off. In a tick a regular one that would come
+ * shortly before the event waits for it. IPL 6 or 7. */
+static __attribute__((noinline, optimize("Os"))) void ev_set(u32 at)
+{
+	u32 now;
+	s32 n, r;
+	if (VIA1[vIFR] & 0x40) return;
+	now = clk_now();
+	n = (s32)(at - now); r = (s32)(t1_b - now);
+	if (n < ev_low) n = ev_low;
+	if (r <= 0) r = T1_PER;                     /* flag not seen yet: it comes about now */
+	if (n >= (in_tick ? r + (s32)EV_MIN : r)) return;
+	VIA1[vT1LL] = (u8)n; VIA1[vT1CH] = 0; VIA1[vT1LL] = T1_LATCH;
+	t1_b = now + (u32)n;
+}
+/* The VIA clock at the beam's n-th line from vpos_c on; from 250 lines on their time (250 * beam_lq < 2^32: beam_set) */
+static __attribute__((noinline, optimize("Os"))) u32 ev_line(u32 n)
+{
+	if (n > 250) n = 250;
+	return clk_c + ((n * beam_lq - t2_acc + 0xFFFF) >> 16);
+}
+/* E-clocks to the next flag of CIA b that its mask lets through: a timer is at its underflow one count after 0, timer B
+ * cascaded on timer A at that one's; the alarm of CIA-A's TOD. CIA-B's counts lines: *ln */
+static __attribute__((noinline, optimize("Os"))) u32 ev_ciat(int b, u32 *ln)
+{
+	volatile u8 *c = b ? ciab_p : ciaa_p;
+	const struct ciatod *t = &tod[b];
+	u32 m = b ? mask_b : mask_a, ca = c[0xE00], cb = c[0xF00], a = EV_FAR, n = EV_FAR, x;
+	if ((ca & 0x21) == 0x01) a = ((u32)c[0x500] << 8 | c[0x400]) + 1;
+	if (m & 1) n = a;
+	if (m & 2 && cb & 1 && (cb & 0x60) != 0x20) {
+		x = (u32)c[0x700] << 8 | c[0x600];
+		if (!(cb & 0x60)) x++;
+		else if (x && ca & 8) x = EV_FAR;       /* a one-shot timer A underflows once */
+		else if ((x *= (u32)(b ? &ta_b : &ta_a)->lat + 1) < EV_FAR) x += a;
+		if (x < n) n = x;
+	}
+	if (m & 4 && !t->halt) {
+		x = ((t->alarm - t->cnt - 1) & 0xFFFFFF) + 1;
+		if (b) *ln = x;
+		else if (x <= 4 && (x = (x * eclk_hz - toda_acc) / tod_k + 1) < n) n = x;
+	}
+	return n;
+}
+static __attribute__((noinline, optimize("Os"))) void ev_next(void)
+{
+	u32 x, n, ln = ~0u;
+	int i;
+	if (intena & 0x3FFF & ~ev_ie) ev_new = (1 << EV_N) - 1;
+	ev_ie = intena;
+	for (i = 0; i < EV_N; i++) if ((s32)(ev_at[i] - clk_c) < 240) ev_new |= (u8)(1 << i);
+	if (ev_new & 1 << EV_CIA) {
+		n = EV_FAR;
+		if (intena & 0x0008) n = ev_ciat(0, &ln);
+		if (intena & 0x2000 && (x = ev_ciat(1, &ln)) < n) n = x;
+		if (n > EV_FAR) n = EV_FAR;
+		n = n > cia_owed ? ((n - cia_owed) << 16) - cia_acc : 0;
+		n = clk_c + live_d + (n + eclk_k - 1) / eclk_k;
+		if (ln < 250 && (s32)((x = ev_line(ln + live_l)) - n) < 0) n = x;
+		ev_at[EV_CIA] = n;
+	}
+	if (ev_new & 1 << EV_BEAM) {                     /* the frame's end (VERTB), a copper move that sets an INTREQ bit */
+		ln = frame_lines;
+		if (!ci_off) for (i = ci_next; i < ci_n && ci[i].line < ln; i++) {
+			if (ci[i].reg != 0x09C || ci[i].line <= vpos_c) continue;
+			x = *(volatile u16 *)ci[i].at;
+			if (x & 0x8000 && x & intena & 0x3FFF) ln = ci[i].line;
+		}
+		ev_at[EV_BEAM] = ev_line(ln > vpos_c ? ln - vpos_c : 1);
+	}
+	ev_new = 0;
+	for (ev_first = ev_at[0], i = 1; i < EV_N; i++) if ((s32)(ev_at[i] - ev_first) < 0) ev_first = ev_at[i];
+	ev_set(ev_first);
+}
+/* The tick at pc, late VIA clocks after timer 1's time, asks for the next event when one is near, has passed or changed.
+ * The program gets on: an interrupt's handler longer than the time to the next event (the traps of its chip accesses count) would be
+ * entered again without an instruction of the interrupted code between, which the regular tick alone never did. Each third such tick
+ * in a row at one place gives the code there more time: 80 us, or T1_PER when a handler held the tick off (qemu's timer comes up to
+ * 13 clocks late by itself, and finds a short loop always at one place). */
+static __attribute__((noinline, optimize("Os"))) void ev_due(u32 pc, s32 late)
+{
+	static u32 at;
+	static u8 same;
+	if (pc != at) { at = pc; same = 0; }
+	else if (++same > 2) { same = 0; ev_low = late > 14 ? T1_PER : 63; }
+	ev_next();
+	ev_low = EV_MIN;
+}
+/* after a write to a CIA's timer, TOD, mask or control register (cia_write); now: a flag that waited behind the mask has raised
+ * its interrupt */
+static __attribute__((noinline, optimize("Os"))) void ev_cia(int now)
+{
+	ev_new |= 1 << EV_CIA;
+	if (in_render || in_tick) return;
+	ev_next();
+	if (now && intreq & intena & 0x2008) ev_set(clk_c);
 }
 extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);
 extern void clk_eclock(void), clk_systime(void);
@@ -1221,12 +1332,11 @@ COLD void joy_test(u16 v)
 int vecs_service(int ipl, u32 pc, u32 fv)
 {
 	int r, nest = in_render;
-	u16 t0 = nest ? vecs_t2() : 0;
-	u32 k0 = ticks_c;
+	u32 t0 = nest ? clk_now() : 0;
 	in_tick++;
 	r = vecs_service1(ipl, pc, fv);
 	in_tick--;
-	if (nest) rnd_nest(t0, k0);                      /* a tick nested in a render (diag.h RP_NEST) */
+	if (nest) rnd_part[RP_NEST] += clk_since(t0);    /* a tick nested in a render (diag.h RP_NEST) */
 	return r;
 }
 /* A tick in the Amiga's code at pc, below level 3, while frames are held for its beam poll (beam_hold): gone on when it did more to the
@@ -1239,7 +1349,22 @@ static __attribute__((noinline, optimize("Os"))) void beam_at(u32 pc)
 static int vecs_service1(int ipl, u32 pc, u32 fv)
 {
 	const u16 ir_in = intreq;            /* INTREQ as this tick found it (for the never-cleared check) */
-	ticks_c++;
+	/* Real elapsed time from VIA1 T2 (free-running down-counter at 783360 Hz), so virtual time keeps
+	 * pace with the wall clock whatever the tick rate: the beam's lines (beam_lq: 50.135 VIA clocks a PAL
+	 * line), CIA E-clock 709379 Hz (= 0.9056 VIA clocks, 59347/65536). A tick comes at timer 1's regular time or at an
+	 * event's (ev_set) and takes a step of any length. hk: the regular tick's work is due, for so many clocks since the last
+	 * (0: an event's tick between two). Regular ticks and the periods that had none (held off) count the time:
+	 * ticks_c + ticks_lost_c, a T1_PER each. */
+	static u32 hk_l, hk_t;               /* the clock at the last regular tick; when the next is due */
+	u32 d = via_elapsed(), hk = 0, now = clk_c + d;
+	s32 late = (s32)(now - t1_b), x = (s32)(now - hk_t);
+	clk_c = now; t1_b = now + T1_PER;
+	if (x > -(s32)EV_MIN) {
+		hk = now - hk_l; hk_l = now;
+		if (hk > 60000) hk = 60000;
+		hk_t += T1_PER; ticks_c++;
+		if (x >= (s32)T1_PER) { x /= (s32)T1_PER; ticks_lost_c += (u32)x; hk_t += (u32)x * T1_PER; }
+	}
 	if (blit_new && !in_render) blit_ran(ipl, pc);
 	if (beam_hold && ipl < 3 && !in_render) beam_at(pc);
 	{
@@ -1267,7 +1392,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		puts_("[vecs] first VIA1 tick via vector offset "); hex(fv & 0xfff, 3);
 		puts_((fv & 0xfff) == 0x78 ? " (level 6: GLUE A/UX mapping)\n" : " (not level 6: GLUE classic mapping?)\n");
 	}
-	{
+	if (hk) {
 		static u32 hb_frame;
 		u32 due = 250;                                       /* every 5 s (50 Hz) */
 #ifndef RELEASE
@@ -1277,28 +1402,24 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 #ifndef RELEASE
 		if (con_pos != con_end && (*(volatile u8 *)(dual_scc ? scc : scc + 2) & 4)) con_send(con_pos + 1);
 #endif
-	}
-	if (!(ticks_c & 255)) {
-		crash_tick();                    /* crash.c: a crash report waiting for the SCSI bus (every 256th tick) */
-		if (istack[IST_CANARY - 1] != IST_FILL || istack[0] != IST_FILL || !(ticks_c & 4095))
-			istack_check(pc);            /* vbr.c: the interrupt stack's canary (65 ms) and deepest use (1 s) */
-	}
+		if (!(ticks_c & 255)) {
+			crash_tick();                /* crash.c: a crash report waiting for the SCSI bus (every 256th tick) */
+			if (istack[IST_CANARY - 1] != IST_FILL || istack[0] != IST_FILL || !(ticks_c & 4095))
+				istack_check(pc);        /* vbr.c: the interrupt stack's canary (65 ms) and deepest use (1 s) */
+		}
 #ifndef RELEASE
-	if (netlog[0]) netlog_tick();        /* scsi.c: the RAM log out through the DaynaPORT, when the SCSI bus is free */
+		if (netlog[0]) netlog_tick();    /* scsi.c: the RAM log out through the DaynaPORT, when the SCSI bus is free */
 #endif
-	if (serlink[0]) serlink_tick();      /* scsi.c: the modem port's Wi-Fi link through the DaynaPORT */
+		if (serlink[0]) serlink_tick();  /* scsi.c: the modem port's Wi-Fi link through the DaynaPORT */
+	}
 	icr_gone();
 
-	/* Real elapsed time from VIA1 T2 (free-running down-counter at 783360 Hz), so virtual time keeps
-	 * pace with the wall clock whatever the tick rate: the beam's lines (beam_lq: 50 VIA clocks a PAL
-	 * line, 15667 lines/s), CIA E-clock 709379 Hz (= 0.9056 VIA clocks, 59347/65536). */
 	{
-		u32 d = via_elapsed(), lines, render = 0;
-		if (d >= 400) ticks_lost_c += d / 200 - 1;      /* held off past the next period: those periods had no tick */
+		u32 lines, render = 0;
 		/* T2 is 16 bits (83.7 ms): deltas up to 60000 (76 ms) are real time. The old 25 ms clamp
 		 * dropped time whenever a tick was held off longer (e.g. a full redraw in the tick). */
 		if (d > 60000) d = 60000;                 /* clamp catch-up after a long stall */
-		t2_acc += d << 8; lines = t2_acc / beam_lq; t2_acc -= lines * beam_lq;
+		t2_acc += d << 16; lines = t2_acc / beam_lq; t2_acc -= lines * beam_lq;
 		{
 			u32 dc = d, lc = lines;
 			if (live_d) {                                    /* cia_live counted part of it already */
@@ -1307,9 +1428,11 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			}
 			cia_count(dc, lc);                               /* CIA timers and TODs */
 		}
-		audio_tick(d);                                       /* Paula (paula.c): manual-mode words on the wall clock */
-		if (dev_tick) dev_tick(d);                           /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
-		if (fd_tick) pend_b |= fd_tick(d);                   /* floppy drives (cart/floppy/): disk DMA, index (ICR FLG) */
+		if (hk) {
+		audio_tick(hk);                                      /* Paula (paula.c): manual-mode words on the wall clock */
+		if (dev_tick) dev_tick(hk);                          /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
+		if (fd_tick) pend_b |= fd_tick(hk);                  /* floppy drives (cart/floppy/): disk DMA, index (ICR FLG) */
+		}
 		if (key_wait) {                                      /* the keyboard (below) */
 			if (pend_a & 0x08 && !key_ack) key_wait = KEY_SYNC;
 			else if (!(CIAA(0xE) & 0x40)) key_wait = key_wait > d ? key_wait - d : 0;
@@ -1318,8 +1441,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		const u32 vb0 = vbl_n;
 		vpos_c += lines;
 		/* frames_c counts 50 Hz of real time (crash records, the heartbeat, the overlay's rates, time-outs):
-		 * the frames of the fixed PAL beam, else VIA time (313 x 50 = 15650 VIA clocks) */
-		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15650) { rt_acc -= 15650; frames_c++; } }
+		 * the frames of the fixed PAL beam, else VIA time (313 x 50.135 = 15692 VIA clocks) */
+		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15692) { rt_acc -= 15692; frames_c++; } }
 		while (vpos_c >= frame_lines) {
 			if (ci_frame == vbl_n) ci_end(vbl_n + 1);  /* the rest of the frame's moves, unless a read did it */
 			vpos_c -= frame_lines;
@@ -1354,15 +1477,14 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * gone by since VERTB was taken as the frame's display starts below the top (render_line:
 		 * on an Amiga the copper reads the plane pointers there; a program that never waits), or
 		 * without either when the frame before passed its wait undrawn (render_late: code at level
-		 * 3 or above from there to its end); or after 80 ticks of waiting (render_wait; it restarts
-		 * at each frame, 78 ticks, so only while every second frame is drawn). */
+		 * 3 or above from there to its end); or after 320 lines of waiting (render_wait; it restarts
+		 * at each frame, so only while every second frame is drawn). */
 		if (render_ok(ipl, lines, pc)) {
 			/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
 			 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
 			 * going; in_render stops a nested tick from rendering. No Amiga interrupt is dispatched
 			 * meanwhile (vecs_service1 and serial.device's interrupt check in_render). */
-			u16 t0 = t2_now();
-			u32 k0 = ticks_c, v0 = vbl_n;
+			u32 t0 = clk_now(), v0 = vbl_n;
 			u8 polled = (u8)(on0 && beam_rd);
 			render_due = 0; render_late = 0; beam_rd = 0;
 			in_render = 1;
@@ -1379,7 +1501,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 				if (beam_pc) { beam_hold = 3; beam_see = 0; }
 			}
 			{
-				u32 dt = clk_since(t0, k0);                  /* a full redraw can take longer than T2 */
+				u32 dt = clk_since(t0);                      /* a full redraw can take longer than T2 */
 				rnd_clk += dt; if (dt > rnd_max) rnd_max = dt;
 				if (render_div == UPD_AUTO) {                /* Display Updates Automatic (render_cur, AU_UP) */
 					au_clk += dt;
@@ -1401,9 +1523,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	CW(0x006) = (u16)((vpos_c << 8) | (u16)(t2_acc * beam_hcc / beam_lq));
 	}
 
-	adb_tick();
-	/* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
-	{
+	if (hk) {                                /* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
+		adb_tick();
 		u32 pb = joy_bits, pr = (pb >> JOY_RIGHT) & 1, pl = (pb >> JOY_LEFT) & 1;   /* joystick layer: port 2 */
 		int ml = mouse_left, mr = mouse_right;
 		pra_pins = (u8)(((pb >> JOY_RED) & 1 ? 0 : 0x80) | (ml ? 0 : 0x40));   /* /FIR1 = red, /FIR0 = left */
@@ -1427,9 +1548,11 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	/* ICR read value: IR bit + flags. Written after the key delivery above: written before it, the
 	 * cell lacked the SP flag the same tick raised the interrupt for, and cia.resource's read in
 	 * that interrupt found no SP. */
-	if (ak_acc && ak->tick()) intreq |= 0x0008;      /* Akiko on INT2 (cd32/akiko.c) */
+	if (hk && ak_acc && ak->tick()) intreq |= 0x0008;      /* Akiko on INT2 (cd32/akiko.c) */
 	icr_out(ipl);
-	if (!(intena & 0x4000) || in_render) return -1;     /* nested in a redraw (IPL 3): after it */
+	if (in_render) return -1;                           /* nested in a redraw (IPL 3): after it */
+	if (ev_new || intena & 0x3FFF & ~ev_ie || (s32)(ev_first - clk_c) < 240) ev_due(pc, late);
+	if (!(intena & 0x4000)) return -1;
 	{
 		static int last_bit = -1;
 		static u32 same_c;
@@ -1442,7 +1565,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 				/* nobody clears it: drop it once and say so. Only a bit still set from the tick before
 				 * counts: one that was clear when this tick began was cleared by its handler and raised
 				 * again, a new event (devices complete requests via PORTS on every tick under load). */
-				if (b == last_bit && ((ir_in >> b) & 1) && ++same_c > 2000) {
+				if (b == last_bit && ((ir_in >> b) & 1) && (same_c += hk != 0) > 2000) {
 					puts_("[vecs] INTREQ bit "); hex((u32)b, 2); puts_(" never cleared; dropped\n");
 					intreq &= (u16)~(1u << b); ir_show(); same_c = 0; return -1;
 				}
@@ -1470,7 +1593,17 @@ static __attribute__((noinline, optimize("Os"))) int due_at(int ipl, u16 p)
 	}
 	return -1;
 }
-int vecs_enable(int ipl) { irq_new = 0; return due_at(ipl, irq_due()); }
+int vecs_enable(int ipl)
+{
+	irq_new = 0;
+	if (intena & 0x3FFF & ~ev_ie && !in_tick && !in_render) {       /* a source enabled now: when it interrupts */
+		u16 s;
+		__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(s) :: "memory");
+		ev_next();
+		__asm__ volatile("move.w %0,%%sr" :: "d"(s) : "memory");
+	}
+	return due_at(ipl, irq_due());
+}
 /* the end of a handler entered as exec enters it (cart.S .Lexit), of code at ipl: the bit to dispatch of those a write set */
 int vecs_exit(int ipl) { return due_at(ipl, (u16)(irq_due() & irq_soft)); }
 
@@ -2564,6 +2697,10 @@ static COLD void add_fast_ram(void)
 			lo = (a + 15) & ~15u; hi = end & ~15u;
 			if (hi > lo && hi - lo >= 0x1000) {
 				take = hi - lo;
+				/* The first start: the Mac ROM's pattern goes out of the whole range, with what the limit below leaves out (a
+				 * later start may give it); chip RAM and $C00000: stage2.S mmu_switch. Later starts leave the memory alone:
+				 * modules exec keeps lie in it, also at the start of a Kickstart file (boot 2). */
+				if (have_hw && HWINFO[13] == 1 && !(mmu_a24 && lo >= MM_LOW16)) m16_fill(lo, 0, hi - lo, 1, 0);
 				if (total >= fast_limit || (mmu_a24 && lo >= MM_LOW16)) take = 0;   /* 24-bit: user mode cannot reach it */
 				else if (take > fast_limit - total) take = (fast_limit - total) & ~0xFFFu;   /* boot settings cap */
 				if (take < 0x1000) take = 0;
@@ -2817,9 +2954,9 @@ COLD void vecs_init(void)
 	VIA1[vACR] = (u8)((VIA1[vACR] & 0x1f) | 0x40);   /* T1 free-running; T2 one-shot (keeps counting) */
 	VIA1[vT2CL] = 0xff;            /* T2: free-running wall clock for via_elapsed() */
 	VIA1[vT2CH] = 0xff;
-	VIA1[vT1LL] = 200;             /* 783360 Hz / 200 = 3916.8 Hz: LINES_PER_TICK lines per tick */
+	VIA1[vT1LL] = T1_LATCH;
 	VIA1[vT1LH] = 0;
-	VIA1[vT1CL] = 200;
+	VIA1[vT1CL] = T1_LATCH;
 	VIA1[vT1CH] = 0;
 	/* Starts the first Talk before any VIA1 interrupt is on (this runs in user mode at IPL 0). With T1 on first, a tick
 	 * came inside adb_start, after astate and before the state lines; l6_handler goes by the shift register's flag,
@@ -2982,7 +3119,7 @@ static __attribute__((optimize("Os"))) void fill_rows(u32 y0, u32 y1, u32 v)
 	if (T) for (y = y0; y < y1 && y < MAXROWS; y++) T->row_x0[y] = T->row_x1[y] = 0;
 	if (co) co->bd_rows(y0, y1, v);
 	/* whole rows by MOVE16 lines (move16.h), else pixel by pixel */
-	if (y0 < y1 && b && m16_fill(fb + y0 * fbrow, v, fbw * b, y1 - y0, fbrow)) return;
+	if (y0 < y1 && b && m16_fb(fb) && m16_fill(fb + y0 * fbrow, v, fbw * b, y1 - y0, fbrow)) return;
 	for (y = y0; y < y1; y++) fill_span(fb + y * fbrow, 0, fbw, v);
 }
 /* rows of the Mac screen a frame of the renderer wrote (vecs_render): a full redraw puts the
@@ -3303,6 +3440,9 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_low(void)
 	return chip_ecs ? 0x03E : 0x080;
 }
 static u32 cop_n;                        /* the moves of the list read last (ev_buf) */
+/* BPLCON3 after a frame whose list left v in it, c the CPU's: the bits of the display are the list's; the colours' bank (bits 15-13)
+ * and LOCT (bit 9) stay the CPU's, whose colour writes go by them at their own time */
+#define CON3_KEPT(c, v) ((u16)(((c) & 0xE200u) | ((v) & 0x1DFFu)))
 /* What the list in ev_buf wrote to the display registers and the colours up to line v, into the cells: for a list that no
  * render has kept (vecs_render's end), at its frame's end or when the copper stops. Else a list that ran between two renders
  * was lost: WHDLoad puts all registers back at a game's start and end by a list that runs once, the copper's DMA on for
@@ -3326,9 +3466,9 @@ static __attribute__((noinline, optimize("Os"))) void cop_keep(u32 v)
 		u16 w = e->val;
 		if (k == 0x100) w = (u16)((w & ~6) | (CR(0x100) & 6));
 		if (k - 0x0E0 < 0x20 ? !(on & 0x0100) : k - 0x120 < 0x60 ? !(on & 0x0020)
-		    : d && (k - 0x08E < 8 || k - 0x100 < 0x0E || k - 0x180 < 0x40 || k == 0x1FC)) custom_write(k, w);
+		    : d && (k - 0x08E < 8 || k - 0x100 < 0x0E || k - 0x180 < 0x40 || k == 0x1E4 || k == 0x1FC)) custom_write(k, w);
 	}
-	CW(0x106) = c3;                             /* the colours' bank of the moves only: vecs_render's end */
+	CW(0x106) = CON3_KEPT(c3, CR(0x106));       /* the colours' bank of the moves only: vecs_render's end */
 }
 static u32 copper_run(void)
 {
@@ -3424,6 +3564,7 @@ static u32 copper_run(void)
 	}
 	cop_c2 = c2;
 	if (!ci_off) ci_go();
+	ev_new |= 1 << EV_BEAM;
 	if (s) cl_kept(s, pc, n);
 	return cop_n = n;
 }
@@ -4277,11 +4418,13 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
 /* renderer decisions of the last frame (file scope for the diagnostic table, diag.h) */
 static u32 lastcop, lastc2, lastcon, lastn, lastcop_b, lastcop_c;   /* the lists before lastcop */
 /* the display registers the list moves before the first line with bitplanes (frame scan), a bit each: DIWSTRT, DIWSTOP, DDFSTRT,
- * DDFSTOP, BPLCON0-2, the modulos, BPLCON4. Their values at the frame's top show nowhere and are left out of sig and ssig:
- * they are what the last frame's list left (vecs_render's end), so each new list was two full redraws. (The sprites' first control words
- * go by them: spr_dma's own; BPLCON3 and BPLCON2's RDRAM act on the colour moves above that line) */
-#define EARLY_BIT(reg) ((reg) >= 0x8E && (reg) <= 0x94 ? 1u << (((reg) - 0x8E) >> 1) : (reg) >= 0x100 && (reg) <= 0x10C && (reg) != 0x106 ? 16u << (((reg) - 0x100) >> 1) : 0u)
-#define TOPREG(i) (s_early & EARLY_BIT((i) * 2) ? r[i] & ((i) == 0x104 >> 1 ? 0x0100 : 0) : r[i])
+ * DDFSTOP, BPLCON0-4, the modulos. Their values at the frame's top show nowhere and are left out of sig and ssig:
+ * they are what the last frame's list left (vecs_render's end), so each new list was two full redraws. DIWHIGH's goes with
+ * DIWSTRT's or DIWSTOP's (DIWH_TOP), which end it. (The sprites' first control words go by them: spr_dma's own; BPLCON2's
+ * RDRAM and BPLCON3's bank and LOCT act on the colour moves above that line, its BRDRBLNK on the border there) */
+#define EARLY_BIT(reg) ((reg) >= 0x8E && (reg) <= 0x94 ? 1u << (((reg) - 0x8E) >> 1) : (reg) >= 0x100 && (reg) <= 0x10C ? 16u << (((reg) - 0x100) >> 1) : 0u)
+#define TOPREG(i) (s_early & EARLY_BIT((i) * 2) ? r[i] & ((i) == 0x104 >> 1 ? 0x0100 : (i) == 0x106 >> 1 ? 0xE220 : 0) : r[i])
+#define DIWH_TOP() (s_early & 3 ? 0 : r[0x1E4 >> 1])
 static u32 s_early;
 static int last_direct = -1, s_firstp, s_lastp, s_ham, s_multi, s_xm, pal_ehb;
 static u32 xm_k0;                           /* the frame scan: the first move after the first display line, */
@@ -4309,14 +4452,14 @@ static u16 s_sfm;
  * band a CPU write into a moved line would not show) and the records of the frame before; a new row mapping
  * (vfirst, hfirst, interlace, centring), no line kept, or bit 1 of D_RND_BAND (the A/B) makes it a full redraw. */
 /* n bytes from s to d in the frame buffer, which may overlap (a row shifted in place): into the frame buffer by MOVE16
- * lines when d and s lie a multiple of 16 bytes apart and the copy may go upward (move16.h m16_copy); else MOVEM.L of
+ * lines (m16_fb) when d and s lie a multiple of 16 bytes apart and the copy may go upward (move16.h m16_copy); else MOVEM.L of
  * 32 bytes at a time (one instruction for eight longs; on the 68040 misaligned operands are allowed), from the start
  * when d lies below s or apart, else from the end */
 __attribute__((noinline)) void row_move(u32 d, u32 s, u32 n)
 {
 	register u32 a0 __asm__("a0"), a1 __asm__("a1"), d0 __asm__("d0");
 	if (d == s || !n) return;
-	if (fb && d >= fb && m16_copy(d, s, n)) return;
+	if (fb && d >= fb && m16_fb(fb) && m16_copy(d, s, n)) return;
 	if (d < s || d >= s + n) {
 		a0 = s; a1 = d; d0 = n >> 5;
 		if (d0) __asm__ volatile("1:\tmovem.l (%%a0)+,%%d1-%%d6/%%a2-%%a3\n\tmovem.l %%d1-%%d6/%%a2-%%a3,(%%a1)\n\tlea 32(%%a1),%%a1\n\tsubq.l #1,%%d0\n\tbne.s 1b"
@@ -4367,7 +4510,7 @@ static __attribute__((noinline, optimize("Os"))) u32 scr_sig(const struct cev *e
 	}
 	for (i = 0x8E >> 1; i <= (0x94 >> 1); i++) h = sig_add(h, TOPREG(i));
 	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) if (i != (0x102 >> 1)) h = sig_add(h, TOPREG(i));
-	return sig_add(sig_add(sig_add(h, r[0x1E4 >> 1]), r[0x1FC >> 1]), rnd_bk);
+	return sig_add(sig_add(sig_add(h, DIWH_TOP()), r[0x1FC >> 1]), rnd_bk);
 }
 /* the plan and the moves of a reused frame (Scrolling, above), per field row: unit u is half u % nh of line u / nh
  * (nh 2 with interlace, whose field rows lie half a line's advance apart and are moved apart: a scroll by one bitmap
@@ -4716,6 +4859,7 @@ void ovl_counts(u32 *v)
  * RAM also the mirrors). A page found written that the frame does not show costs one render. Bit 3 of the diagnostic
  * cell D_RND_BAND (A/B) draws every frame as before. */
 static u32 idl_key, idl_shf;            /* the last drawn frame's idl_sig (0: none may follow it idle); its field + 1 (0: not interlaced) */
+static int idl_left;                    /* so many idle frames from now one goes through its lines all the same (0: none; chips/chips.c dw_end) */
 u32 rnd_idle;                           /* diag.h D_RND_IDLE: renders that drew nothing */
 static __attribute__((noinline, optimize("Os"))) u32 idl_sig(const u16 *r, u32 sig)
 {
@@ -4850,7 +4994,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	u32 dlo[32], dhi[32], bgpx;
 	const u32 *lp;
 	struct lrec *lw;
-	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, mb, mq = 0, sc, pass, kd, recd = 0, scx, b0, vw;
+	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv, vb, mb, mq = 0, sc, pass, kd, recd = 0, scx, b0, vw;
 	u32 cs = MREC->chip;
 	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1, bd;
 	/* the line layout (worked out again after a copper write; lay 0), kept from line to line: lay 1
@@ -4863,11 +5007,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	struct lcol lcol[LCOL_N];
 	s32 adv1 = 0, adv2 = 0;
 	s16 mod1 = 0, mod2 = 0;
-	u16 tc = t2_now(), tb = 0;
+	u32 tc = clk_now(), tb = 0;
 	u32 dmac, dma0;
-	u32 kc = ticks_c, kb = 0;
 
-	lap_t = tc; lap_k = kc; lap_nest = rnd_part[RP_NEST];
+	lap_t = tc; lap_nest = rnd_part[RP_NEST];
 	/* P96 Mac.card: while its RTG screen is switched in, the framebuffer (and the CLUT) is not ours;
 	 * when it is switched back out, force one full redraw (background fill and CLUT included). The chunky plane of the
 	 * chip set SAGA (saga/saga.c; rtg_was 2) lies in front of both. */
@@ -4907,7 +5050,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	struct rtab *const T = rtab;
 	rnd_nl = beam_nl(); rsg = ln_n >= rnd_nl ? rsm : 0;
 	if (!rsg) ln_due = 1;                             /* larger ones asked for again (ln_fit) */
-	rnd_bk = beam_var ? (u32)beam_hcc << 16 | beam_lines : 312;
+	/* the first line that shows a picture: "No data can be displayed in the vertical blanking area", which ends at $1D (PAL)
+	 * or $15 (NTSC) ([HRM] hard_3 "Maximum Display Window Size", Table 3-13). A program's own beam: any line. The planes are fetched
+	 * there as elsewhere, the pointers move on */
+	vb = beam_var ? 0 : beam_pal ? 0x1D : 0x15;
+	rnd_bk = beam_var ? (u32)beam_hcc << 16 | beam_lines : (u32)vb;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 	if ((int)(nev = (u32)cop_again(copper_run())) < 0) return;
 	rnd_lap(RP_COPPER);
@@ -4930,7 +5077,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (i = 0x8E >> 1; i <= (0x94 >> 1); i++) sig = sig_add(sig, TOPREG(i));
 	for (i = 0xE0 >> 1; i < (0x100 >> 1); i++) sig = sig_add(sig, r[i]);
 	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) sig = sig_add(sig, TOPREG(i));
-	sig = sig_add(sig, r[0x1E4 >> 1]); sig = sig_add(sig, r[0x1FC >> 1]); sig = sig_add(sig, rnd_bk);
+	sig = sig_add(sig, DIWH_TOP()); sig = sig_add(sig, r[0x1FC >> 1]); sig = sig_add(sig, rnd_bk);
 	dmac = dma0 = dma_start(); sig = sig_add(sig, dma0 & 0x0300);      /* bitplane DMA switched: drawn anew */
 	ssig = sig == last_sig ? last_ssig : sig_add(scr_sig(ev, nev, r, cc), dma0 & 0x0300);   /* the same display setup: the same ssig */
 	/* top-of-frame state for the log line */
@@ -4960,8 +5107,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * palette keeps what the copper wrote. dsig = signature of the colours the frame shows. Plane pointers and BPLCON1
 	 * take no part in it (ssig). */
 	if (ssig != scan_ssig || !last_sig || esig != last_esig || pal_gen != last_gen) {
-		u16 c0 = r[0x100 >> 1], c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], c4 = r[0x10C >> 1], ds = r[0x8E >> 1], de = r[0x90 >> 1], d2 = 0;
-		int v2 = 0, yy, chg = -1, ehb0 = 0, ehbm = 0, colev = 0, shr0 = 0, vw = 0;
+		u16 c0 = r[0x100 >> 1], c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], c4 = r[0x10C >> 1], ds = r[0x8E >> 1], de = r[0x90 >> 1], d2 = r[0x1E4 >> 1];
+		int yy, chg = -1, ehb0 = 0, ehbm = 0, colev = 0, shr0 = 0, vw = 0;
 		u32 k = 0, bp = dma0;
 		for (i = 0; i < 32; i++) xum[i] = 0;
 		xm_key = ~0u;
@@ -4981,14 +5128,14 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (s_firstp >= 0) { dsig = sig_add(dsig, ((u32)yy << 16) ^ ev[k].reg); dsig = sig_add(dsig, ((u32)c3 << 16) ^ v); }
 				}
 				else if (reg == 0x100) c0 = v; else if (reg == 0x104) c2 = v; else if (reg == 0x106) c3 = v; else if (reg == 0x10C) c4 = v;
-				else if (reg == 0x8E) { ds = v; v2 = 0; } else if (reg == 0x90) { de = v; v2 = 0; }
-				else if (reg == 0x1E4) { d2 = v; v2 = chip_ecs; }
+				else if (reg == 0x8E) { ds = v; d2 &= ~DIWH_ON; } else if (reg == 0x90) { de = v; d2 &= ~DIWH_ON; }
+				else if (reg == 0x1E4) d2 = DIWH(v);
 				else if (reg == 0x1FC) s_sfm = v;
 				else if (reg == 0x096) bp = dma_set(bp, v);
 				k++;
 			}
-			vs = (ds >> 8) | (v2 ? (d2 & 7) << 8 : 0);
-			ve = (de >> 8) | (v2 ? ((d2 >> 8) & 7) << 8 : (de & 0x8000) ? 0 : 0x100);
+			vs = (ds >> 8) | (d2 & DIWH_ON ? (d2 & 7) << 8 : 0);
+			ve = (de >> 8) | (d2 & DIWH_ON ? d2 & 0x700 : (de & 0x8000) ? 0 : 0x100);
 			np = nplanes(c0, s_sfm);
 			/* The vertical window is a flip-flop, not a range: set on the line that equals the start, cleared on the
 			 * one that equals the stop (the stop first when both are equal) and at the frame's start (Minimig 375e344
@@ -4998,7 +5145,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * stop becomes $02C, and its A1200 photograph shows its bands. The draw pass below
 			 * keeps the same flip-flop. */
 			if (yy == ve) vw = 0; else if (yy == vs) vw = 1;
-			if (vw && np && (bp & 0x0300) == 0x0300) {
+			if (vw && np && yy >= vb && (bp & 0x0300) == 0x0300) {
 				int eh = is_ehb(c0, c2, np);
 				if (s_firstp < 0) { s_firstp = yy; ehb0 = eh; shr0 = (c0 & 0x0040) != 0; for (i = 0; i < 256; i++) T->refpal[i] = T->fpal[i]; xm_k0 = k; xm_c2 = c2; xm_c3 = c3; }
 				else if (eh != ehb0) ehbm = 1;
@@ -5064,8 +5211,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (mb) for (i = 0; i < PG_BITS / 32; i++) { rsg->chk[i] = 0; rsg->mod[i] = 0; }
 	/* the last drawn frame again: nothing drawn (Idle frames, above) */
 	{
-		u32 ik = mb && cc && cc->ok && !(rnd_band & 8) ? idl_sig(r, sig) : 0, c0 = clk_since(tc, kc);
-		if (ik && ik == idl_key && cl_hit && !full && !bd && idl_same(cop, cs)) {
+		u32 ik = mb && cc && cc->ok && !(rnd_band & 8) ? idl_sig(r, sig) : 0, c0 = clk_since(tc);
+		if (ik && ik == idl_key && cl_hit && !full && !bd && idl_same(cop, cs) && (!idl_left || --idl_left)) {
 			rnd_idle++;
 			if (fl_last) { fl_gap = 1; fl_last = 0; }
 			rnd_copclk += c0;                                    /* up to the look at the pages, */
@@ -5093,9 +5240,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (direct == 2) xm_line(T->fpal, 1);
 	palok = !s_multi && pal_valid && pal_key == dsig;
 	lay = 0;
-	rnd_copclk += clk_since(tc, kc);
+	rnd_copclk += clk_since(tc);
 	rnd_lap(RP_SETUP);
-	tc = t2_now(); kc = ticks_c;
+	tc = clk_now();
 	/* a reused frame (sc) goes through its lines twice: the first pass records them, scr_move moves their rows, the
 	 * second draws what is left */
 	for (pass = sc ? 0 : 1; pass < 2; pass++) {
@@ -5126,8 +5273,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (direct == 2 && (int)y > firstp) xm_mark(reg, r[0x106 >> 1]);     /* the frame CLUT's map */
 				}
 			}
-			else if (reg == 0x8E || reg == 0x90) dhv = 0;
-			else if (reg == 0x1E4) dhv = chip_ecs;          /* DIWHIGH: ECS Agnus and later */
+			else if (reg == 0x8E || reg == 0x90) r[0x1E4 >> 1] &= ~DIWH_ON;
+			else if (reg == 0x1E4) r[0x1E4 >> 1] = DIWH(ev[e].val);
 			else if (reg == 0x098 && chip_aga) r[0x10E >> 1] = 0;     /* CLXCON resets CLXCON2 (AA p. 18; chip.c custom_write) */
 			else if (reg >= 0x120 && reg < 0x180) {
 				spr_ln = (int)y;
@@ -5145,9 +5292,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		LLAP(RP_LEND);
 		if (!lay) {
 			/* the line's layout from the registers: it holds until the copper's next write */
-			diwstrt = r[0x8E >> 1]; diwstop = r[0x90 >> 1]; dh = r[0x1E4 >> 1];
+			diwstrt = r[0x8E >> 1]; diwstop = r[0x90 >> 1]; dh = r[0x1E4 >> 1]; dhv = dh & DIWH_ON;
 			vstart = (diwstrt >> 8) | (dhv ? (dh & 7) << 8 : 0);
-			vstop = (diwstop >> 8) | (dhv ? ((dh >> 8) & 7) << 8 : (diwstop & 0x8000) ? 0 : 0x100);
+			vstop = (diwstop >> 8) | (dhv ? dh & 0x700 : (diwstop & 0x8000) ? 0 : 0x100);
 			bplcon0 = r[0x100 >> 1];
 			/* DMACON BPLEN off: no fetch, the plane pointers stand (Guardian: its list switches it off for two lines) */
 			planes = (dmac & 0x0300) == 0x0300 ? nplanes(bplcon0, r[0x1FC >> 1]) : 0;
@@ -5249,31 +5396,41 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				}
 				ham = is_ham(bplcon0, planes); ehb = is_ehb(bplcon0, r[0x104 >> 1], planes);
 				/* output: super-hires wider than the screen is shown 2:1; lores is doubled when it fits, or when the
-				 * normal 320 pixels would: an overscan window (Sensible World of Soccer, 336) keeps its pixels' shape;
-				 * anything still wider than the screen is cropped evenly on both sides */
-				dec = (res == 2 && w > (int)fbw);
+				 * normal 320 pixels would: an overscan window (Sensible World of Soccer, 336) keeps its pixels' shape */
+				dec = res == 2 && w > (int)fbw;
 				/* a programmed beam's screens are laid out in super-hires pixels (3.1 workbench/monitors/<driver>.h
 				 * PIX_RES_X at 35 ns): a hires pixel is doubled too when it fits, a lores one shown on four (dbl: the
 				 * line's pixels doubled first; Multiscan's Low Res and Extra-Low Res fill the width) */
 				dbl = beam_var && res == 0 && w * 4 <= (int)fbw;
 				wd = dec ? w >> 1 : w << dbl;
 				xs = ((res == 0 || (beam_var && res == 1)) && (wd * 2 <= (int)fbw || (!beam_var && fbw >= 640))) ? 2 : 1;
-				cx = 0;
-				if (wd * xs > (int)fbw) { cx = (wd - (int)fbw / xs) / 2; wd = (int)fbw / xs; }
-				ox = ((int)fbw - wd * xs) / 2; if (ox < 0) ox = 0;
 				adv1 = words * 2 + mod1; adv2 = words * 2 + mod2;
 				kd = 1;
 			}
 		}
 		/* DMACON DMAEN + SPREN: the sprites with DMA. A line's bitplane fetch takes the cycles of those whose slots it reaches
 		 * (sprite n's at $15 + 4n and two behind; WinUAE custom.cpp bprun). Worms: from DDFSTRT $28 sprites 5-7 have none. */
-		sm = !pass ? 0 : spr_dmaq(y, (dmac & 0x0220) != 0x0220 ? 0 : lay == 1 && ddfstrt < 0x34 && y >= vstart && y < vstop ? (ddfstrt - 0x14) >> 2 : 8);
+		if ((int)y == vstop) vw = 0; else if ((int)y == vstart) vw = 1;
+		sm = !pass ? 0 : spr_dmaq(y, (dmac & 0x0220) != 0x0220 ? 0 : lay != 2 && ddfstrt < 0x34 && vw ? (ddfstrt - 0x14) >> 2 : 8);
 		if (nsl) { sm = line_spr(line_cop(r, dmac, y), &ev[nsl - 1], &ev[e]); nsl = 0; }
 		LLAP(RP_LSPR);
 		LLAP(RP_LLAY);
-		if ((int)y == vstop) vw = 0; else if ((int)y == vstart) vw = 1;
 		if (!vw || lay == 2) continue;
 		if (w <= 0) goto next;
+		if (lay == 1) {
+			if ((int)y < vb) goto next;
+			/* the line's place on the Mac screen, once per layout and only for a line that shows: where its window starts, as on
+			 * the Amiga's monitor (chips/chips.c dw_line). Without the module: centred by its width */
+			lay = 3;
+			if (co) {
+				const int *g = co->dw_line(hstart * 4 + cut * (4 >> res), wd, xs, dec ? 1 : 2 - res);
+				ox = g[0]; cx = g[1]; wd = g[2];
+			} else {
+				cx = 0;
+				if (wd * xs > (int)fbw) { cx = (wd - (int)fbw / xs) / 2; wd = (int)fbw / xs; }
+				ox = ((int)fbw - wd * xs) / 2;
+			}
+		}
 		if (vfirst == VF_NONE) {
 			LLAP(RP_LMAP);
 			/* Non-interlaced: the lines at the height of the normal display's lines, the normal display (PAL lines
@@ -5336,6 +5493,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			}
 			LLAP(RP_LFIRST);
 		}
+		if (wd <= 0) goto next;                          /* beside the screen */
 		row = (((int)y - vfirst) * (int)fbh) / hfirst;
 		rowe = (((int)y - vfirst + 1) * (int)fbh) / hfirst;
 		if (oy >= 0) { row = oy + ys * ((int)y - vfirst); rowe = row + ys; }
@@ -5395,7 +5553,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			if (spr_clx & 1) b0 = 0;                       /* found: no more looking this frame */
 		}
 		if ((out && sp) || (!out && sm)) rnd_sprlines++;
-		if (band && out) { tb = t2_now(); kb = ticks_c; }
+		if (band && out) tb = clk_now();
 		LLAP(RP_LSEL);
 		if (out || sm || b0) {
 			int eshr = res == 2 && chip_ecs && !chip_aga;     /* ECS Denise super-hires (ecs_shres_line) */
@@ -5573,7 +5731,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			}
 			LLAP(RP_LPIX);
 		}
-		if (band && out) { rnd_bandclk += clk_since(tb, kb); rnd_bandrows += (u32)(rowe - row); }
+		if (band && out) { rnd_bandclk += clk_since(tb); rnd_bandrows += (u32)(rowe - row); }
 	next:
 		/* the plane pointers moved on by a line: the odd planes (pt[0], pt[2], ...) by adv1, the even ones by adv2;
 		 * scan-doubled (BSCAN2) all by the one the line's V0 chooses */
@@ -5610,22 +5768,23 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 
 		for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 		for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
-		e = 0; lay = 0; lm_next = 0; dhv = 0; vfirst = VF_NONE; dmac = dma0;
+		e = 0; lay = 0; lm_next = 0; vfirst = VF_NONE; dmac = dma0;
 	}
 	}
 	/* the display registers keep what the list wrote last, for the next frame's top, until the CPU writes them: Slam Tilt's
-	 * intro sets its display up below the picture, at line 300, for the frame after. Not BPLCON3 (the CPU's colour writes go
-	 * by it, at their own time) and BPLCON0's ERSY and LACE (beam_live, the tick). Not from a list read with the copper's
+	 * intro sets its display up below the picture, at line 300, for the frame after. DIWHIGH with its valid bit. Not BPLCON3's bank
+	 * and LOCT (CON3_KEPT) and BPLCON0's ERSY and LACE (beam_live, the tick). Not from a list read with the copper's
 	 * DMA off, which need not be one (Agony, Zool 2) */
 	if (!ci_off) {
 		cop_new &= 2;
-		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xFC, 0x00 };
+		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xE4, 0xFC, 0x00 };
 		for (i = 0; i < sizeof kept; i++) {
 			u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
 			CW(k) = k == 0x100 ? (u16)((r[0x100 >> 1] & ~6) | (CR(0x100) & 6)) : r[k >> 1];
 		}
+		CW(0x106) = CON3_KEPT(CR(0x106), r[0x106 >> 1]);
 	}
-	rnd_lineclk += clk_since(tc, kc);
+	rnd_lineclk += clk_since(tc);
 	rnd_lap(RP_LOOP);
 	if (c2p_t) for (i = 0; i < c2p_t->nrec; i++) c2p_t->rec[i].shown = c2p_t->rec[i].gen;    /* the copies drawn */
 	if (mb && rsg->rec) rsg->pl_ok = rsg->pl_n <= PL_MAX;       /* the layout's pages listed */
@@ -5668,6 +5827,7 @@ const struct ch_cart ch_cart = {
 	/* the border */
 
 	/* the display window */
+	.idl_left = &idl_left,
 
 	/* colours within a line */
 
@@ -5763,7 +5923,8 @@ COLD void sav_c2p(void) { if (c2p_rc) c2p_rec(c2p_rc); if (ln_s && ln_lists(0)) 
 COLD void sav_follow(void)
 {
 	int i;
-	t2_last = t2_now();
+	clk_c += via_elapsed();
+	ev_new = (1 << EV_N) - 1;
 	pra_apply();
 	cia_write(1, 1, CIAB(1));
 	for (i = 0; i < 8; i++) disp_said[i] = 0;

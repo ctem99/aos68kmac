@@ -33,7 +33,7 @@ COLD void sav_hold(u32 task) { if (so || (so = sav_load())) so->hold(task); }
 /* vbr.c, task context: a task ends */
 COLD void sav_drop(u32 task) { if (so) so->drop(task); }
 /* vbr.c virt_on: the takeover; virt_off: the return */
-COLD void sav_base(void) { if (so) so->base(); }
+COLD void sav_base(u32 anchor) { if (so) so->base(anchor); }
 COLD void sav_end(void) { if (so) so->end(); }
 /* cart.S l6_handler, after the tick's work when sav_req is set */
 COLD void sav_take(u32 *r)

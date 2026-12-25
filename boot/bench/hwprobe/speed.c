@@ -1,6 +1,6 @@
 /* Hardware probe: SPEED set. Costs of the Kickstart extension's chip set emulation and of the Mac
  * drivers, timed on VIA1 timer 2 (783360 Hz) and, for spans past its 83 ms wrap, the extension's
- * tick count (diag.h D_TICKS, 783360 / 200 = 3916.8 Hz). Each value is one line
+ * tick count (diag.h D_TICKS, 783360 / 202 = 3878 Hz). Each value is one line
  * "<item>: <value> <unit>" (
  * docs/diagnostics.md "Speed set").
  * - Tick: passes of a counting loop at IPL 7 (no interrupt), under Disable() (the VIA1 tick only)
@@ -123,7 +123,7 @@ struct tw { u32 tk; u16 t2; };
 static void tw_start(struct tw *w) { w->tk = *tick_p; w->t2 = via_t2(); }
 static u32 tw_clk(const struct tw *w)                /* VIA clocks since tw_start: timer 2, its wraps from the ticks */
 {
-	u32 coarse = (*tick_p - w->tk) * 200u, fine = (u16)(w->t2 - via_t2()), k = 0;
+	u32 coarse = (*tick_p - w->tk) * 202u, fine = (u16)(w->t2 - via_t2()), k = 0;
 	if (coarse > fine) k = (coarse - fine + 32768u) >> 16;
 	return (k << 16) + fine;
 }
@@ -160,10 +160,10 @@ static void tof(void) { if (GfxBase) GFX(-270); }
 
 /* ---- tick ---- */
 #define SPAN 39168u                                  /* 50 ms */
-/* a frame: 312 lines of 50 VIA clocks (vecs.c: the fixed PAL beam, beam_lq 50 x 256, frame_lines 312). A window of whole
- * frames holds the same number of vertical blanks wherever it starts. Three frames (59.7 ms) stay below the
+/* a frame: 313 lines of 50.135 VIA clocks (vecs.c: the fixed PAL beam, beam_lq, frame_lines). A window of whole
+ * frames holds the same number of vertical blanks wherever it starts. Three frames (60.1 ms) stay below the
  * tick's catch-up limit of 60000 clocks (vecs.c). */
-#define FRAME 15600u
+#define FRAME 15692u
 /* both caches off (exec CacheControl, CACRF_EnableI 1, CACRF_EnableD $100); the CACR as found, for cache_on.
  * 1 in *on: they stayed on (CPU Options may hold CacheControl), so nothing is measured */
 static u32 cacr_now(void) { u32 r[16]; sv(cpu_regs, (u32)r); return r[0]; }
@@ -1237,7 +1237,11 @@ static u32 wb_task;
  * Idle time is left out because Intuition waits for the vertical blank inside the operations: SetWindowPointerA
  * (intuition.library LVO -816, ROM $FCF90E in Kickstart 40.063, $FCFCBE in 40.068 A1200, $FCE9AA in A4000) calls graphics.library
  * WaitTOF at $FE120A ($FE15BA, $FE02A6) before it frees the previous pointer, which Workbench reaches once per drawer opening.
- * The wait lasts up to one frame (312 lines, 20 ms) by where in the frame the operation started. */
+ * The wait lasts up to one frame (312 lines, 20 ms) by where in the frame the operation started.
+ * The waits for the disk are not left out: macscsi.device's task polls the 53C96 until the drive answers (cart/scsi.c
+ * esp_wait, esp_wait_fifo), above this task's priority, so such a wait is a step without a poll here and counts as busy.
+ * A drawer's first opening makes 44 requests, a later one 20 on the volume measured. In qemu the answer comes when the
+ * host gives it, and the drawer lines follow the host's load; the waits only add, so the smallest of several runs counts. */
 #define GAP 60u
 #define WORK 783u
 struct bz { struct tw w; u32 last, idle, end, busy; };
@@ -1488,8 +1492,8 @@ static u32 lpoll_run(u32 on0)
 	if (on0) __asm__ volatile("movec %0,%%vbr" :: "d"(vbr) : "memory");
 	return 0;
 }
-/* lines the beam passed (50 VIA clocks each, cart/vecs.c) that the wait did not see, per frame of 312 */
-static u32 lskip(void) { u32 l = lres[0] / 50; return l > lres[2] ? (l - lres[2]) * 312 / l : 0; }
+/* lines the beam passed (50.135 VIA clocks each, cart/vecs.c) that the wait did not see, per frame of 313 */
+static u32 lskip(void) { u32 l = lres[0] * 1000u / 50135u; return l > lres[2] ? (l - lres[2]) * 313 / l : 0; }
 static void sp_vbr0(void)
 {
 	u16 keep = sv_set;
