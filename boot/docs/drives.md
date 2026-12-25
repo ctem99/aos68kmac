@@ -182,8 +182,8 @@ Workbench shows it as the disk, with the partition as a second disk.
   None), the folder disk's lines ("Folder disks"), `Not found: system folder <path>` in the Shell.
 - Tested: Workbench 3.1, ClassicWB ADVSP and ClassicWB OS 3.9, each started from
   its folder on the AmigaDOS partition (sysfolder); Workbench 3.1 from a folder on the Mac's HFS partition
-  (macfolder); ClassicWB ADVSP and ClassicWB OS 3.9 from two folders of one HFS partition of 700 MB
-  (2026-12-25, qemu).
+  (macfolder); two systems of some 90 MB each from two folders of one HFS
+  partition of 700 MB (2026-12-25, qemu).
 
 Limits:
 
