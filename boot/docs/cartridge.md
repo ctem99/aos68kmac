@@ -1009,7 +1009,7 @@ CIA pages traps, whatever its vector table and level:
   shows "the present contents of the timer counter" (HRM appendix F): 1000 reads of a running timer give 1000 values; with the cells
   read as memory, 2 (qemu, -icount).
 - A write to one of them counts first as well, so a timer started between two ticks loses nothing of the tick before: 5000
-  clocks take 5271 to 5580, before 2311 to 5679.
+  clocks take 5252 to 5561, before 2311 to 5679.
 - A read of ICR returns the flags and clears them ("When you read the DATA register, its contents are cleared"). A flag that
   has raised no interrupt yet, but is due at once at the reader's level (enabled in ICR's mask and in INTENA, the reader below
   level 2 or 6), stays out of that read: on an Amiga the CPU has taken the interrupt before the read. A flag that no
@@ -1021,8 +1021,10 @@ CIA pages traps, whatever its vector table and level:
   read-clear stubs (cart.S ICRSTUB, icr_rd_x_d1 for cia.resource's SetICR); timer.device's reads of timer B by eclk_rd, behind
   clk_eclock's count; its ReadTOD (which under Disable() got a time 5.12 s short when the tick carried between two of its reads) from
   the count itself; the ports and SDR through the alias pages.
-- A trapped read costs CIAREAD_COST in qemu. The idle Workbench makes 2.4 a frame: graphics' vertical blank server reads CIA-B's CRB twice
-  to set the TOD, in SetPatch's copy of it in RAM.
+- A trapped read of a port costs 8.9 us in qemu (bench/hwprobe SPEED "CIA-A PRA read"), of another register 1.4 us more and what the
+  count up to now takes. The idle Workbench makes 2.4 a frame: graphics' vertical blank server reads CIA-B's CRB twice
+  to set the TOD, in SetPatch's copy of it in RAM. With its two writes, which count up to now first, that interrupt takes 58 us
+  longer, 0.3 % of a frame; the ticks of a frame take 22 to 31 us less.
 
 CIA-A's TOD counts 50 (NTSC 60) for every 709,379 (715,909) counts that the CIA timers take, not the clock (vecs.c cia_count).
 The timers take at most $2000 counts a tick and none in a redraw, the rest is owed to later ticks. With the TOD on the clock, a timer
@@ -1176,7 +1178,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $10 | the custom chip cells $DFF000-$DFF1FF: every register as last written (write-only ones included) or set by the port | 512 |
 | $11, $12 | CIA-A and CIA-B registers 0-15, as their cells hold them | 16 each |
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
-| $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt, age) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, last ICR writes, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
+| $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
 | $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
 
