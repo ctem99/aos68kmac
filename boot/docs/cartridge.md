@@ -190,8 +190,17 @@ table", at address 0 as on a 68000.
   ln_due (beam_set), and ln_fit takes larger tables for exactly its lines from exec's fast RAM and gives the old ones back:
   at the end of the trap of the program's own write in user mode, or, where graphics' vertical blank server wrote BEAMCON0, in the first
   tick that interrupts a task or exec's idle loop with neither Forbid nor Disable in effect ("[vecs] per-line tables: n lines").
-  They stay that large until the next start. Until then, without memory, and in a program that has the machine for itself (VBR 0, its own
-  ExecBase), a frame with more lines than the tables have is drawn whole every time: the same picture, slower. Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
+  They stay that large until the next start. A program that has the machine for itself (VBR 0) gets them too, though Forbid
+  and Disable stay in effect and address 4 may be its own: at the end of the trap of its own write in user mode, else in the first tick that interrupts its
+  code in user mode, or after 256 ticks in a row that interrupt its code in supervisor mode or an interrupt's. exec's memory
+  lists are then taken as they lie behind the start's ExecBase, looked through region by region up to the first that does
+  not stand (ln_lists: every header and free piece, the pieces' sum against mh_Free): chip RAM's region, whose header a program with chip RAM
+  from address 0 writes over, comes last. The start's tables stay allocated meanwhile; they are in use again, and the larger ones back with exec, when
+  the program gives the machine back, and before a state is saved or loaded, which holds exec's lists as they were at the
+  takeover. In qemu a still picture of 480 lines on a beam of 525 or 625 lines takes 0.8 ms a render at most (101.9 ms drawn whole), and
+  the program gets every vertical blank (104 of 199 before).
+  Until it has them, without memory, or where no region of fast RAM stands, a frame with more lines than the tables have is drawn whole
+  every time: the same picture, slower. Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
   vertical blank server, c/misc.asm _vbasm). A screen of the default monitor in front gets pal.monitor ($0020, 313
   lines): the Workbench on the chip set display, with or without Devs/Monitors/NTSC (its modes only become
   available: workbench/monitors/addmonitor.c; the Workbench's default mode is the default monitor's, intuition
@@ -1101,7 +1110,8 @@ the Mac's boot disk, from which it loads after a reboot too.
 - Left as it is at a load, being the Mac's side: the sound chip's FIFO (it plays out up to 25 ms of the sound before
   the load), an ADB transfer under way, the keys, buttons and the mouse as they are held now, the wall clock counts.
 - A record's c2p routine (bootmenu.md "Program records") is taken out of the program's code before a save and a load and
-  found again by the next ticks (cart/vecs.c sav_c2p), so that a state holds the program's own code.
+  found again by the next ticks (cart/vecs.c sav_c2p), so that a state holds the program's own code. Larger per-line tables that the
+  takeover has for a long beam ("The beam") go back to exec there as well and are taken again after it.
 - The next run: a state saved in the first takeover of a WHDLoad run stays when that run ends ("[sav] the state stays
   for the next start: <bytes> bytes at $<slot>"): the slot alone stays allocated, the kept memory around it is freed. At
   the next start of WHDLoad the memory around it is taken again at the same addresses (exec AllocAbs), so WHDLoad's and
