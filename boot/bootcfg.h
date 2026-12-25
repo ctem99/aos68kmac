@@ -9,7 +9,7 @@
  *   [14] Display Updates: the cartridge's render divisor (cart/vecs.c render_div), 1 the Amiga display
  *        drawn onto the Mac screen every frame, 2 every second frame, 3 Automatic (autocfg.h UPD_AUTO: 1
  *        or 2 by the measured render time; the program's frames, interrupts and beam position stay at 50 Hz);
- *   [17] bits 0-1 chip set (0 = the cartridge build's default, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32, with bit 4 SAGA), bit 2 Agnus NTSC (0 PAL;
+ *   [17] bits 0-1 chip set (0 = the cartridge build's default, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32, with bit 4 Chunky), bit 2 Agnus NTSC (0 PAL;
  *        cart/vecs.c agnus_live), bit 5 CD Audio by the CD-ROM drive (0 through the Mac's sound chip; cd32/cdda.h),
  *        bit 6 Chip Set Display: the chip set's picture on the Mac's second display, the main one for Picasso96 (0 the
  *        other way round; s2video.c, at the Mac's startup),
@@ -58,7 +58,7 @@
  * [13] ~(sum of [0..12]); version 3 adds [14] machine settings (bits 4-6 floppy drives, as HWINFO[17]
  * bits 20-22; bits 0-3 CPU Options as HWINFO[17] bits 24-27, bits 8-10 CPU Caches as HWX[6]; bits 13-15
  * chip RAM size, as HWINFO[17] bits 29-31; bit 16 Display Updates, 1 every second frame, from version 6;
- * bit 17 Agnus, 1 NTSC, from version 9; bit 18 with [2] 3 the chip set CD32, from version 10; bit 19 with [2] 3 the chip set SAGA, from version 11;
+ * bit 17 Agnus, 1 NTSC, from version 9; bit 18 with [2] 3 the chip set CD32, from version 10; bit 19 with [2] 3 the chip set Chunky, from version 11;
  * bit 20 CD Audio, 1 the CD-ROM drive, and bit 21 Chip Set Display, 1 the second display, bits 22-23 the game pad's place (0 port 2, 1 port 1, 2 stick 3,
  * 3 stick 4) and bits 24-25 the second keys' (0 none, else the same), all 0 in every block written before the setting; other bits 0) and [15] ~(sum of [0..14]); version 4 adds [48]
  * the automatic mask and [49] the Paula level (autocfg.h) with [50] ~([48] + [49]); version 5 has the
@@ -81,7 +81,7 @@
  * [14]), 4 (automatic mask, Paula level, profile number; the RAM layout's word [53]/[54], valid only
  * when [54] = ~[53]), 5 (MIDI Clock and Paula's serial port in [9]), 6 (Display Updates in [14] bit 16),
  * 7 (the length [55]/[56]), 8 (the Wi-Fi link: [9] bit 21, [40]/[41]), 9 (Agnus in [14] bit 17), 10 (the chip set CD32 in
- * [14] bit 18, AGA to an earlier reader), 11 (the chip set SAGA in [14] bit 19, likewise; written by the Early Startup Control, CFG_VERSION). The automatic mask's bits
+ * [14] bit 18, AGA to an earlier reader), 11 (the chip set Chunky in [14] bit 19, likewise; written by the Early Startup Control, CFG_VERSION). The automatic mask's bits
  * keep their meaning in every version (autocfg.h); settings a version does not hold are Automatic when
  * it is read (cfg_load).
  * Later versions: a version keeps every field of the earlier ones at its place and with its meaning,
@@ -102,7 +102,7 @@ enum { MEM_MAX, MEM_8MB, MEM_CHIP };
 #define CFG_UPD2   0x10000             /* block [14]: Display Updates every second frame (HWINFO[14] = 2) */
 #define CFG_NTSC   0x20000             /* block [14]: Agnus NTSC (HWINFO[17] bit 2; version 9) */
 #define CFG_CD32   0x40000             /* block [14], with [2] 3 (AGA): the chip set CD32 (HWINFO[17] bit 3; version 10) */
-#define CFG_SAGA   0x80000             /* the same: the chip set SAGA (HWINFO[17] bit 4; version 11) */
+#define CFG_CHUNKY 0x80000             /* the same: the chip set Chunky (HWINFO[17] bit 4; version 11) */
 #define CFG_CDDRV  0x100000            /* block [14]: CD Audio played by the CD-ROM drive (HWINFO[17] bit 5) */
 #define CFG_CHIP2  0x200000            /* block [14]: the chip set's picture on the second display (HWINFO[17] bit 6) */
 #define CFG_STICKS 0x3C00000           /* block [14]: bits 22-23 the game pad's place, 24-25 the second keys' (HWINFO[17] bits 10-11, 14-15) */

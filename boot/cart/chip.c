@@ -38,7 +38,7 @@
 #include "../vsprite.h"
 #include "diag.h"
 #include "../cd32/akiko.h"
-#include "../saga/saga.h"
+#include "../chunky/chunky.h"
 #include "../chips/chips.h"
 #define MREC ((const struct mm_rec *)MM_REC_ADDR)
 
@@ -55,7 +55,7 @@ extern u8 cia_none_page[];                        /* link.ld: RAM behind $BFF000
  * its access fault entry (cart.S acc_fault), only while the chip set is AGA or CD32, when its page is invalid, and a program
  * uses it; with another chip set the page is one with nothing behind it like its neighbours */
 struct ak_ops *ak;
-/* the SAGA module (saga/saga.c, docs/cartridge.md "Chip set SAGA"): sg its operations, 0 while it is not loaded, sg_p
+/* the Chunky module (chunky/chunky.c, docs/cartridge.md "Chip set Chunky"): sg its operations, 0 while it is not loaded, sg_p
  * the same only while the chip set is presented */
 struct sg_ops *sg, *sg_p;
 int (*ak_acc)(u32 *, u32);
@@ -66,8 +66,8 @@ u16 intena = 0x4004, intreq, adkcon;              /* INTEN + SOFTINT: what exec 
 u16 dmacon = 0x0200;                              /* DMAEN: exec sets it before us (KS 40.063 and 40.068 A1200 $F80722, A4000 $F80702 move.w #$8200,$96(a0)) */
 u32 blits_c, wfaults_c, cmfaults_c, bigblits_c;    /* bigblits_c: blits started by BLTSIZH (ECS/AGA) */
 
-/* Chip set presented to the OS: chip_set CS_OCS 0, CS_ECS 1, CS_AGA 2, CS_CD32 3 (AGA with Akiko, ak above), CS_SAGA 4 (AGA
- * with SAGA's chunky plane, sg above). The build gives the default
+/* Chip set presented to the OS: chip_set CS_OCS 0, CS_ECS 1, CS_AGA 2, CS_CD32 3 (AGA with Akiko, ak above), CS_CHUNKY 4 (AGA
+ * with the chunky plane, sg above). The build gives the default
  * (make: AGA, -DCHIPSET_AGA; make ocs: OCS); the Early Startup Control's Hardware Options (HWINFO[17], bootcfg.h)
  * replaces it at run time through chip_select() in vecs_init, before graphics.library starts.
  * chip_aga: the AGA register semantics below and in the renderer (Lisa palette banks/LOCT, FMODE,
@@ -1745,7 +1745,7 @@ void trace_c(u32 frame)
 		snap[i] = v;
 	}
 	for (i = tr_lo; i < tr_hi; i++) if (replay[i]) cpu_write(i * 2, snap[i]);
-	/* above the chips' cells only SAGA has registers */
+	/* above the chips' cells only the chip set Chunky has registers */
 	if (sg_p && !tr_drop) for (i = ex_lo < 256 ? 256 : ex_lo; i < ex_hi; i++) sg_p->wr((u32)i * 2, CR(i * 2));
 	if (ln_due) ln_fit(F16(0), 0);              /* as loop_probe */
 }
