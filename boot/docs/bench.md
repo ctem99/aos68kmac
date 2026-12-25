@@ -16,7 +16,8 @@ Not together with savevm; with `-icount rr=record` or `rr=replay` qemu says why 
 
 What a program sees: PACK and UNPK run as on a 68040 (qemu-m68k-pack-unpk.patch; stock qemu takes them for OR), and the ADB transceiver polls
 for the next key or mouse reply only once the guest has ended the last read (qemu-adb-end-of-read.patch): a key pressed while the processor is held
-up in a read is not lost.
+up in a read is not lost. The words $00C0-$00CF, $00D8-$00E7 and $00FC-$00FF raise vector 4 as on a 68040 (qemu-m68k-illegal-00c0.patch; stock
+qemu ends itself when it translates one).
 
 Speed: qemu-tcg-code-map.patch and qemu-mutex-spin.patch. Measured on 2026-12-25 (arm64 host, -icount shift=5,sleep=off): four games side by side,
 each from its saved start, the build without and the one with the five patches from qemu-tcg-code-map.patch on in turn, three times each. The host was
@@ -64,7 +65,9 @@ The same image on qemu with the real ROM:
       -device scsi-hd,scsi-id=0,drive=hd0 -drive if=none,id=hd0,file=out/HD00_512.hda,format=raw,snapshot=on \
       -serial file:A.log -serial file:B.log -display cocoa
 
-On the -kernel bench (`-kernel out/vecs.elf`, no Mac ROM, no boot settings) the chip set presented is the
+The -kernel bench (`-kernel out/vecs.elf`, no Mac ROM, no boot settings) needs a Kickstart in cart/ks.rom when it is built. With the
+replacement ROM such a start stands at $FE5646: that ROM waits there for CIA-A's TOD before the cartridge's tick runs, and only stage 2, which this start does not
+go through, takes the waits out (stage2.c aros_fix). Without a ROM of your own, start an image. The chip set presented is the
 build's; `-append chipset=ocs`, `chipset=ecs` or `chipset=aga` presents that one (cart/vecs.c bootinfo), as
 the Early Startup Control's Chip Set entry does on a Mac. `chipram=1`, `2`, `4` or `8` lays out that many MB of chip
 RAM instead of 2 (cart/vecs.c kernel_layout; 2 MB when it does not fit the RAM, with a console line), as the

@@ -184,6 +184,18 @@ rd_loop:
 	moveq	#9, %d1
 	lsl.l	%d1, %d0
 	add.l	%d0, %a3
+	/* as soon as stage 2 is there, its picture runs beside the rest of the reading (stage2.S early); a 68040 only: what was
+	 * read is pushed out of its data cache first */
+	cmp.b	#4, CPUFlag
+	bne.s	rd_loop
+	move.l	%a3, %d0
+	sub.l	%a4, %d0
+	sub.l	36(%a4), %d0		/* hdr_s2_len */
+	blo.s	rd_loop
+	cmp.l	#CHUNK*512, %d0		/* the first time only */
+	bhs.s	1f
+	.short	0xF4F8			/* CPUSHA BC */
+1:	jsr	64(%a4)
 	bra.s	rd_loop
 
 /* cmd: SCSIGet, SCSISelect(d6), SCSICmd(cdb, 10), SCSIRead(tib), SCSIComplete(300 ticks). Returns d7 = 0
