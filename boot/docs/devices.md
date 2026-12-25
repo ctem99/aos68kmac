@@ -15,6 +15,13 @@ Command-Control-L loads it, Command-Control-Shift-1 to -4 saves it into a file o
 Command-Control-1 to -4 loads it from there (cartridge.md "Save states"); the J, O, S, L or digit press and its release
 do not reach the Amiga.
 
+Control, Command and F11 held together (Ctrl-Amiga-Amiga) restart the machine as a ColdReboot does: the disks in the drives and
+RAD: stay. The cartridge does it in its VIA1 tick (cart/adb.c key_event, adb_tick; cart.S goaway), so it works in every program,
+also one that has taken the machine over; only one that keeps the processor at interrupt level 7 holds it off. A SCSI command under
+way ends first. Where it does not end within 2 seconds, because a program has stopped the task it belongs to, the SCSI bus is reset
+and given 500 ms. A file being written at that moment is cut off, as on an Amiga. A program gets no warning before the reset
+(the keyboard's code $78).
+
 An ADB transaction goes on only with VIA1's shift register interrupt. One that gets none for 64 ticks (16.3 ms) is
 given up and the polling starts again (cart/adb.c ADB_WAIT; the longest real Talk takes 11.2 ms); keys and buttons held
 stay as they are, what the transaction carried is lost. `HWProbe CART` shows the count, "Transactions given up (no

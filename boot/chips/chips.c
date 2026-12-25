@@ -20,6 +20,7 @@ static const struct ch_cart *cc;
 #define fbh           (RTGINFO[4])
 #define fbdepth       (RTGINFO[5])
 #define pix24(c)      bmc->pix24(c)
+#define cw            ((volatile u16 *)0x00DFE000)         /* CR(): the registers as the CPU wrote them (cart/chip.c) */
 #define VF_NONE       (-0x8000)                            /* cart/vecs.c: a frame without a display line */
 
 /* ---- the border ----
@@ -127,6 +128,7 @@ static u32 cw_b0, cw_b1;                        /* the last redraw's first and l
 static u16 cw_t2; static u8 cw_go;              /* VIA timer 2 at the last write of a burst; it went on as the redraw began */
 #define CW_BEAM (CRL(0x004) >> 8 & 0x7FF)       /* a tick old at most */
 #define CW_LINES (*cc->ci_frame * *cc->rnd_nl + CW_BEAM)
+#define SP_BORD(c0, c3) (((c3) & 0x22) == 2 && ((c0) & 1) && *cc->chip_aga)
 static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct)
 {
 	const struct cev *e = ev, *const end = ev + nev;
@@ -136,8 +138,9 @@ static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct)
 	bd_free = 256; bd_near = 0;
 	bw.n = bw.chg = bw.side = 0; bw.rgb[0] = bw.rgb[1] = ~0u; bw.px[0] = bw.px[1] = 0; bw.direct = direct;
 	l = q = BD_NOW;                                 /* the line's colours */
+	cc->sp_r->on = SP_BORD(c0, c3) != 0; cc->sp_r->dat = 0;
 	for (;; e++) {
-		for (; e < end; e++) { reg = EV_REG(*e); if (reg == 0x180 || ((reg & 0x1F8) == 0x100 && reg != 0x102)) break; }
+		for (; e < end; e++) { reg = EV_REG(*e); if (reg == 0x180 || ((reg & 0x1F8) == 0x100 && reg != 0x102) || reg == 0x110) break; }
 		line = e < end ? e->line : ~0u;
 		if (line > y) {                         /* line y is whole; those up to the next with a move keep its last colour */
 			bd_line(y, l, q);
@@ -148,7 +151,9 @@ static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct)
 		if (reg == 0x180) { if (!*cc->chip_aga || !(c3 >> 13)) cc->aga_setcol(&c, 0, e->val, c3, c2); }
 		else if (reg == 0x100) c0 = e->val;
 		else if (reg == 0x104) c2 = e->val;
-		else c3 = e->val;
+		else if (reg == 0x106) c3 = e->val;
+		else if (EV_AT(*e)) cc->sp_r->on = cc->sp_r->dat = 9;
+		if (SP_BORD(c0, c3)) cc->sp_r->on |= 1;
 		q = BD_NOW;
 		if (EV_AT(*e) <= 28) l = q;
 	}
@@ -240,7 +245,8 @@ static __attribute__((noinline)) void bd_draw(const int *m, int full)
 }
 static void dw_end(void);                       /* the display window */
 /* the frame drawn: nothing to look at when neither the display's setup nor a run changed */
-static void bd_fill(const int *m, int full) { if (full || bd_lo < bd_hi) bd_draw(m, full); cw_b1 = CW_LINES; if (cw_go) cw_t2 = bmc->t2(); dw_end(); }
+static void sp_end(void);
+static void bd_fill(const int *m, int full) { sp_end(); if (full || bd_lo < bd_hi) bd_draw(m, full); cw_b1 = CW_LINES; if (cw_go) cw_t2 = bmc->t2(); dw_end(); }
 
 /* ---- the display window ----
  * DIWSTRT's horizontal start is a place on the screen: "A starting position of ($81,$2C) centers a normal size display"
@@ -647,7 +653,116 @@ static void cw_back(int ci_off)
 	if (!ci_off && cw_cop(0x106 >> 1)) CW(0x106) = CON3_KEPT(CR(0x106), cw_cv[0x106 >> 1]);
 }
 
-/* ---- sprites ---- */
+/* ---- sprites ----
+ * Lines without bitplanes that show more than the border, for cart/vecs.c vecs_render, which draws them as its others.
+ * 1: BPLCON3 BRDSPRT "allows sprites to be visible in border areas" (Commodore's AA specification of 06/07/91 p. 4), with
+ * BPLCON0's ECSENA and without BRDRBLNK (WinUAE drawing.cpp bordersprite): above and below the window too, and inside it where no
+ * plane is fetched.
+ * 2: a playfield written by the copper. A write to BPL1DAT loads the shifters, bitplane DMA or not (HRM 3, "the parallel-
+ * to-serial conversion"; Minimig denise_bitplanes.v), and opens the display to the sprites until the line's end. The words of all
+ * BPLxDAT go in at once, at the next place of the line that the scroll value of BPLCON1 names, a fetch width (FMODE)
+ * apart, are shown once, and leave colour 0 behind them. With a wide FMODE the word stands in each 16 bits of the width.
+ * The place was measured on vAmigaTS' Denise/Registers/BPL0DAT bpl0dat2 and its A1200 photograph: a colour moved in the same copper
+ * cycle shows from lores pixel H on; the word's first pixel is the first such place from 2 1/2 lores pixels behind H on. The
+ * sprites are open 1 1/2 pixels before that (WinUAE drawing.cpp; inferred).
+ * Not modelled: the playfield by hand in ECS super-hires, with HAM or half-brite, on a programmed beam, or beside a
+ * fetch; sprites in the border of a programmed beam.
+ * sp_r: a palette that changes down the frame has the colours of these lines too (vecs_render's frame scan, s_c0); it grows
+ * by 32 lines at a time, each time with one frame drawn whole, and is given up when no such line came for SP_IDLE frames. */
+#define SP_IDLE 250
+static u8 sp_had[512];                          /* the line stands on the screen with sprites */
+static u32 sp_n;                                /* frames since the last of these lines */
+static struct { const struct cev *e; const u16 *r; int y; u16 dm; } sp_l;        /* the line for sp_fill; e 0: no playfield */
+/* line y, vw: in the window's lines; sm: its sprites; e: the first move after it, r, dm: the registers
+ * and DMACON then */
+static int sp_line(int y, int sm, u32 en, const u16 *r, u16 dm, int vw)
+{
+	u16 c0 = r[0x100 >> 1];
+	const struct cev *e = *cc->ev + en;
+	struct sp_lines *g = cc->sp_r;
+	int n = 0, a = y < 32 ? 0x15 : y & ~31, b = (y | 31) + 1;     /* $15: behind the vertical blank */
+	if (!(sm | sp_had[y & 511] | g->dat) || *cc->beam_var) return 0;
+	sp_l.e = 0; sp_l.r = r; sp_l.y = y; sp_l.dm = dm;
+	if ((sm || sp_had[y & 511]) && SP_BORD(c0, r[0x106 >> 1])) n = 1;
+	if (vw && g->dat && !((c0 & 0x40) && *cc->chip_ecs && !*cc->chip_aga))
+		for (; e > *cc->ev && e[-1].line == (u16)y; e--) {
+			if (!sp_l.e) sp_l.e = e;
+			if (EV_REG(e[-1]) == 0x110 && EV_AT(e[-1])) { n |= 2; break; }
+		}
+	if (!n) return 0;
+	if (!(n & 2)) sp_l.e = 0;
+	if (sm && !sp_had[y & 511]) n |= 4;
+	sp_had[y & 511] = sm != 0;
+	sp_n = 0;
+	if (g->n) {
+		if (g->y < a) a = g->y;
+		if (g->y + g->n > b) b = g->y + g->n;
+	}
+	if (a != g->y || b - a != g->n) { g->y = a; g->n = b - a; *cc->last_sig = 0; }
+	return n;
+}
+static void sp_end(void) { if (cc->sp_r->n && ++sp_n > SP_IDLE) { cc->sp_r->n = 0; *cc->last_sig = 0; } }
+/* the line's w pixels L, the window's [a, b), without out up to w; x0: L[0]'s place in 35 ns units as the sprites count (one lores pixel less), res: 0 lores to 2
+ * super-hires; am: BPLAM, out: the pixels outside have it too (vecs_render takes it back there). Returns the pixel from which the
+ * sprites are open */
+static int sp_fill(u8 *L, int a, int b, int w, int x0, int res, u32 am, int out)
+{
+	static const u8 bws[4] = { 0, 1, 1, 2 };
+	const struct cev *const ev = *cc->ev, *const e = sp_l.e, *f, *q;
+	const u16 *const r = sp_l.r;
+	const struct cop_ln *l;
+	const int aga = *cc->chip_aga, bw = aga ? bws[r[0x1FC >> 1] & 3] : 0, per = (64 << bw) >> res;
+	u16 d[8], v[8], c0 = r[0x100 >> 1], c1 = r[0x102 >> 1];
+	int i, j, k, n, t, at[2] = { -1, -1 }, dl[2], open;
+	u32 m, reg;
+	if (!out) b = w;
+	open = b;
+	n = out && !e ? (int)am : 0;
+	for (k = 0; k < w && ((u32)(L + k) & 3); k++) L[k] = (u8)n;
+	for (; k + 4 <= w; k += 4) *(u32 *)(void *)(L + k) = (u32)n * 0x01010101u;
+	for (; k < w; k++) L[k] = (u8)n;
+	if (!e) return b;
+	l = cc->line_cop(r, sp_l.dm, (u32)sp_l.y);
+	dl[0] = (c1 & 15) << 2; dl[1] = ((c1 >> 4) & 15) << 2;
+	if (aga) { dl[0] |= ((c1 >> 8) & 3) | ((c1 >> 10) & 3) << 6; dl[1] |= ((c1 >> 12) & 3) | ((c1 >> 14) & 3) << 6; }
+#define SP_BIT(reg) ((reg) == 0x100 ? 0x100u : (reg) >= 0x110 && (reg) < 0x120 ? 1u << (((reg) - 0x110) >> 1) : 0u)
+	/* f: the line's first move; the registers as it found them, from the moves before */
+	for (m = 0, f = e; f > ev && f[-1].line == e[-1].line; ) { f--; m |= SP_BIT(EV_REG(*f)); }
+	for (i = 0; i < 8; i++) d[i] = v[i] = m >> i & 1 ? CR(0x110 + 2 * i) : r[(0x110 >> 1) + i];
+	if (m & 0x100) c0 = CR(0x100);
+	for (q = f; m && q > ev; ) {
+		reg = EV_REG(*--q);
+		if (!(k = (int)(SP_BIT(reg) & m))) continue;
+		m &= ~(u32)k;
+		if (reg == 0x100) c0 = q->val; else d[(reg - 0x110) >> 1] = q->val;
+	}
+	for (q = f;; q++) {
+		reg = q < e ? EV_REG(*q) : 0x110;
+		if (!SP_BIT(reg)) continue;
+		t = q >= e ? 1 << 20 : EV_AT(*q) ? 8 * cc->cop_at(l, (int)EV_AT(*q) - 1) + 10 : 0;
+		/* the words whose place comes before this move's */
+		n = (c0 >> 12) & 7;
+		if (aga && (c0 & 0x10)) n = n ? 0 : 8;
+		for (j = 0; j < 2; j++) {
+			if (at[j] < 0 || at[j] >= t) continue;
+			k = (at[j] - x0 - 4) >> (2 - res);
+			for (i = 16 << bw; i--; k++) {
+				if (k < a || k >= b) continue;
+				for (m = (u32)j; (int)m < n; m += 2) if (v[m] >> (i & 15) & 1) L[k] |= (u8)(1 << m);
+			}
+			at[j] = -1;
+		}
+		if (q >= e) break;
+		if (reg == 0x100) { c0 = q->val; continue; }
+		d[(reg - 0x110) >> 1] = q->val;
+		if (reg != 0x110 || !t) continue;
+		for (i = 0; i < 8; i++) v[i] = d[i];
+		for (j = 0; j < 2; j++) at[j] = t + ((4 + dl[j] - t) & (per - 1));
+		if (open == b) { open = (t - 6 - x0 - 4) >> (2 - res); if (open < a) open = a; if (open > b) open = b; }
+	}
+	if (am) for (k = out ? 0 : open; k < (out ? w : b); k++) L[k] ^= (u8)am;
+	return open;
+}
 
 /* ---- collisions ----
  * CLXDAT: "This address reads (and clears) the collision detection register" (HRM A; hard_7: its "contents are automatically
@@ -784,6 +899,7 @@ static const struct ch_ops ops = {
 	.cw_write = cw_write, .cw_irq = cw_irq, .cw_merge = cw_merge, .cw_back = cw_back,
 
 	/* sprites */
+	.sp_line = sp_line, .sp_fill = sp_fill,
 
 	/* collisions */
 	.cx_new = cx_new, .cx_pin = cx_pin, .cx_read = cx_read,

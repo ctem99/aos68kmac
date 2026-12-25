@@ -564,8 +564,8 @@ COLD void td_init(void)
 
 /* RomTag after macscsi.device (10) and before strap's floppy mounting (romboot, -40): images of
  * SCSI disks go into the drives. At a cold start (no FDINFO) every ADF image disk, in SCSI ID order,
- * into the drives from DF0:; after a ColdReboot the disks the drives held come back from their
- * SCSI source when their buffer was not kept. */
+ * into the drives from DF0:, without a set number of drives into further ones beyond DF1:; after a
+ * ColdReboot the disks the drives held come back from their SCSI source when their buffer was not kept. */
 void tdl_init(void)
 {
 	int u, id;
@@ -576,8 +576,13 @@ void tdl_init(void)
 		m = fd_scsi_images();
 		for (u = 0, id = 0; u < FD_UNITS && id < 7; id++) {
 			if (!((m >> id) & 1)) continue;
-			while (u < FD_UNITS && (!fd[u].present || fd[u].inserted)) u++;
-			if (u < FD_UNITS) fd_load_scsi(u++, id, 0);
+			if (!fd[u].present) {
+				if (fd_drives_setting() || !tdb->diskres) break;
+				if (!(fd[u].mfm = (u16 *)ex(-198, FD_TRACK_WORDS * 2, MEMF_PUBLIC, 0, 0))) break;
+				fd[u].present = 1;
+				L32(tdb->diskres + 48 + 4 * (u32)u) = 0;      /* dr_UnitID[u] (resources/disk.h), read before: DRT_AMIGA */
+			}
+			fd_load_scsi(u++, id, 0);
 		}
 		return;
 	}

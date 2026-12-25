@@ -1,5 +1,5 @@
 /* traptest: one instruction that traps twice in the cartridge's write trap (cart/chip.c trace_one).
- * The custom page is invalid, so a read of it traps; with VBR 0 (as WHDLoad's installed program with NoVBRMove) page 0
+ * The custom page is invalid, so a read of it traps; with VBR 0 page 0
  * is write protected from the next VIA1 tick on, and "move.w $DFF006,$3FC.w" traps a second time for
  * its write into it. The instruction runs traced at IPL 7, and the trace gives the program back
  * the IPL it had before the first trap: 0 here. Taken from the frame of the second trap (IPL 7

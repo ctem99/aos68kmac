@@ -133,7 +133,8 @@ the cartridge. Two hooks keep them:
   low 12 bits name one of those registers counts wherever it lies. Of the test volume's load files only 68040.library 37.30 (with the probe) has such words;
   of the project's own, the menu module (loaded by the stub, not by InitResident) and HWProbe (a
   program; two data words of a table at $3AA42 and $3AAE6 of the file, no such instruction). Programs that
-  are not resident modules (Enforcer, MuForce, WHDLoad without NoMMU) are not checked.
+  are not resident modules (Enforcer, MuForce, WHDLoad) are not checked: their MOVECs are rerouted where they are found (cartridge.md
+  "Rerouted instructions"), so the values they write are kept for them and the cartridge's tables stay.
 
 ## RAM use
 
@@ -260,7 +261,8 @@ cartridge.md "Save states";
 tables, from every cold start on: cartridge.md "The chips' module"; 12,480 and 71,296 with what was merged that day;
 10,048 and 68,928 with the display window at its place and what was merged before it; the window took 352 bytes, RELEASE=1 256, and
 832 of the chips' module; a CLXDAT that is read by the line took 224 bytes more, RELEASE=1 288, and 3,636 of the module: cartridge.md
-"The chips' module", the collisions).
+"The chips' module", the collisions; the sprites on lines without bitplanes, the playfield written there and the sprites finer than
+the playfield took 752 bytes, RELEASE=1 736, and 3,008 of the module: 7,328 and 66,176 with what was merged before them).
 The per-line tables of a program that has the machine (cartridge.md "The beam") took 480 bytes of it, RELEASE=1 480, and no idle page.
 The room is the idle pages' at run time: they are fast RAM until code takes them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.

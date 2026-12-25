@@ -18,7 +18,7 @@ disk of its own: a macscsi.device unit whose blocks are the file's blocks, read 
   partitions.
 - Early Startup Control ▸ Hardware Options ▸ Hard Disk Options...: Disk 1 to Disk 4, each No Disk or
   Image File... (the file picker "Hard Disk Images": files named .hdf), Write Protected, and Boot Device:
-  Hard Disk, or the image whose bootable partition boots before the hard disk. Use keeps the choices for
+  Automatic (a CD32 disc in the CD-ROM drive, cd-hfs.md "CD32 programs", else the hard disk), Hard Disk, or the image whose bootable partition boots before the hard disk. Use keeps the choices for
   the start after Boot, Save also writes them to the boot disk, and a profile holds them with the other
   settings (bootmenu.md "Profiles").
 - Units: Disk 1-4 are macscsi.device units 16-19 (cart/scsi.c scsi_file_unit, rw_file): CMD_READ,
@@ -44,7 +44,7 @@ disk of its own: a macscsi.device unit whose blocks are the file's blocks, read 
 The choices are one 512-byte record (drives.h): per disk the partition kind (AmigaDOS or HFS), the file's
 header block (AmigaDOS) or parent directory ID (HFS), its name and flags; the system folder ("Folder
 disks" below): the partition kind and the folder's path from the partition's root; the Kickstart file's name
-(flag DRVF_KICK and kick; bootmenu.md "Kickstart files").
+(flag DRVF_KICK and kick; bootmenu.md "Kickstart files"); the flag DRVF_HARD when the Boot Device is Hard Disk.
 
 | Place | Use |
 |---|---|

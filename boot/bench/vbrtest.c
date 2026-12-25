@@ -1,5 +1,5 @@
-/* vbrtest: the virtual VBR 0 of WHDLoad (cart/vbr.c vbr_movec), run as C:WHDLoad on a test volume (the
- * cartridge reroutes MOVEC VBR only in a task of that name). In supervisor mode through exec
+/* vbrtest: the rerouted MOVEC to VBR (cart/vbr.c vbr_movec), run as C:WHDLoad on a test volume (the name: the save
+ * states below are kept for WHDLoad's programs only). In supervisor mode through exec
  * Supervisor() (LVO -30): a write into page 0 above the vectors ($800), as WHDLoad clears the program's
  * memory, makes the cartridge reroute this program's MOVEC to and from VBR; MOVEC D0,VBR with 0, then
  * MOVEC VBR,D1 reads 0 while the CPU stays on the cartridge's table; a TRAP #0 with its handler written
@@ -10,9 +10,7 @@
  * Program records at the takeover (cart/vbr.c rec_take; docs/bootmenu.md "Program records"): the cells a record can
  * set (Display Updates, Paula, Chip Set, MOVE16: diag.h D_RENDER_DIV, D_PAULA_LEVEL, D_CHIPSET, D_MOVE16) read through
  * the diagnostic table before, during VBR 0 and after the return; before each read in supervisor mode the interrupts
- * are let in (IPL 0) until the VIA1 tick has come 8 times, so that the cartridge's tick also sees a VBR 0 it did not
- * reroute (run under another name than WHDLoad: the MOVEC is not rerouted, VBR is 0 for the CPU, and the trap and the
- * A-line word on page 0 are left out).
+ * are let in (IPL 0) until the VIA1 tick has come 8 times, so that the cartridge's tick has seen the takeover too.
  * Save states (savestate/savestate.c, a module of the boot disk: from the image, not with -kernel;
  * docs/cartridge.md "Save states"): with SAVE on the command line,
  * during VBR 0 it writes 12 KB of fast RAM and a page of chip RAM it allocated before the takeover, then waits with
