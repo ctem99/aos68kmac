@@ -30,8 +30,9 @@ STARTUP = b'C:Copy ENVARC: RAM:ENV ALL\nC:Assign ENV: RAM:ENV\n'
 # on, else optional
 GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('Monitor', 'essential'))),
           ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('DiskImageGui', 'optional'), ('MacFloppy', 'recommended'), ('HWProbe', 'recommended'))),
-          ('Software', (('WHDLoad', 'recommended'), ('CD32', 'optional'))),
-          ('Connections', (('AmiTCP', 'recommended'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('SharedFolder', 'toolbox'), ('MIDI', 'optional'), ('Printer', 'optional'))))
+          ('Software', (('WHDLoad', 'recommended'), ('AHI', 'recommended'), ('CD32', 'optional'))),
+          ('Connections', (('AmiTCP', 'recommended'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('SharedFolder', 'toolbox'), ('MIDI', 'optional'), ('Printer', 'optional'),
+                           ('Modem', 'optional'), ('Serial', 'optional'), ('Kermit', 'optional'))))
 
 
 KICKS = ('Software', 'Kickstarts', 'recommended')      # the group, name and level of the extra with the user's Kickstart files
@@ -103,11 +104,12 @@ def table(build, amiga, p96_files=None):
     the host script makes from the system's own. p96_files: Picasso96 2.0's files {name: data}, else those of $P96_INSTALL"""
     b = lambda *p: os.path.join(build, *p)
     a = lambda *p: os.path.join(amiga, *p)
-    p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, whd, tbfs, mfd = (
+    serial, kermit = script('amiga', 'serial_install.py'), script('amiga', 'kermit_install.py')
+    p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, whd, tbfs, mfd, ahi = (
         script(*p) for p in (('p96', 'install.py'), ('monitor', 'install.py'), ('amiga', 'install.py'), ('bench', 'hwprobe', 'install.py'),
                              ('cdfs', 'install.py'), ('diskimage', 'install.py'), ('cd32', 'install.py'), ('net', 'install.py'),
                              ('amiga', 'midi_install.py'), ('amiga', 'printer_prefs.py'), ('amiga', 'whdload.py'), ('toolboxfs', 'install.py'),
-                             ('macfloppy', 'install.py')))
+                             ('macfloppy', 'install.py'), ('ahi', 'install.py')))
     fast, pipe = tools.TEMPLATE, 'Devs/DOSDrivers/PIPE.info'
     mount = lambda *names: [('Take', 'Devs/DOSDrivers/%s.info' % n, 'Mount', pipe) for n in names]
     driver = 'Devs/Printers/ImagewriterII'
@@ -162,6 +164,17 @@ def table(build, amiga, p96_files=None):
         ('Printer', 'ImageWriter II', 'Printer driver, set up for the modem port',
          lambda v: prn.install(v),
          [('Mark', driver), ('Take', driver, 'Copy', 'Storage/Printers/ImagewriterII', driver)]),
+        ('Modem', 'Internet by Modem', 'PPP or SLIP over a serial port, with dialling',
+         lambda v: net.install_modem(v, b('net')),
+         [('Mark', net.MODEM + 'MacPPP'), ('Take', net.MODEM[:-1] + '.info', 'Drawer', 'Storage/Printers.info'),
+          ('Take', net.MODEM + 'MacPPP.info', 'Tool', fast), ('Take', net.MODEM + 'Settings.info', 'Text', fast), ('Take', net.MODEM + 'ReadMe.info', 'Text', fast),
+          ('Take', net.MODEM + 'Settings', 'Copy', net.MODEM + 'Settings'), no_stack]),
+        ('Serial', 'Serial Ports', 'Serial preferences in effect, SER1: for the printer port',
+         lambda v: serial.install(v, b('MacSerial')),
+         [('Mark', 'C/MacSerial'), ('Line', serial.LINE)] + mount('SER1')),
+        ('Kermit', 'Kermit File Transfer', 'Files over a null-modem cable to another computer',
+         lambda v: kermit.install(v),
+         [('Mark', 'C/kermit')]),
         ('WHDLoad', 'WHDLoad Settings', 'Options for WHDLoad on this Mac; in effect where WHDLoad is installed',
          whd.install,
          [('Mark', whd.STORE + '/WHDLoad.prefs'), ('Take', whd.STORE + '.info', 'Drawer', 'Storage/Printers.info'),
@@ -170,6 +183,9 @@ def table(build, amiga, p96_files=None):
         ('SharedFolder', 'BlueSCSI Shared Folder', 'The shared folder on the SD card of a BlueSCSI as a disk',
          lambda v: tbfs.install(v, b('toolboxfs', 'ToolboxFileSystem')),
          [('Mark', 'L/ToolboxFileSystem')] + mount('SD0')),
+        ('AHI', 'AHI Sound', 'Sound of AHI programs through the Mac\'s sound output, beside Paula\'s',
+         lambda v: ahi.install(v, b('ahi')),
+         [('Mark', 'Devs/AHI/macsound.audio')] + [('Take', p, 'Copy', p) for p in ahi.OWN]),
     ], net
 
 
