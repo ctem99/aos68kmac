@@ -835,7 +835,7 @@ branch against the state before Akiko, chip set AGA: trapped writes and reads an
   at the first ticks and written a quarter of a second after the last change. Without a file it can use (a boot disk
   made before it, the file deleted, in more than one piece or not one of mkimage.py's; a boot disk that cannot be written, such as
   a CD) a program finds an empty NVRAM, saves into it and reads it back until the restart, and nothing is written to the disk.
-  The user sees it in Hardware Options: with CD32 chosen, the line under Display Mode reads "(CD32 saved games are lost at a
+  The user sees it in Hardware Options: with CD32 chosen, the line above the buttons reads "(CD32 saved games are lost at a
   restart: no file "CD32 NVRAM" on the boot disk)" (bootmenu.c NvramFile, the same conditions; a disk that cannot be
   written is found at the first save only); a development build's console says it too. A new boot disk has the file; the
   old one's saved games are kept by copying its file "CD32 NVRAM" over the new one's in Mac OS.
