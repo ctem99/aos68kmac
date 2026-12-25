@@ -626,7 +626,7 @@ static u8 clut_dafb;                /* 8-bit DAFB video: clut_own follows the ch
 #define T1_LATCH 200u                   /* VIA1 timer 1 with no event set: a tick every T1_PER clocks (258 us, 3878 a second) */
 #define T1_PER   (T1_LATCH + 2)         /* the counter goes from the latch to -1 */
 #define EV_MIN   39u                    /* 50 us: no event's tick comes nearer to the clock's present (ev_set) */
-enum { EV_CIA, EV_BEAM, EV_N };         /* the events' sources (ev_next) */
+enum { EV_CIA, EV_BEAM, EV_BLIT, EV_N };        /* the events' sources (ev_next) */
 static u8 ev_new = (1 << EV_N) - 1;     /* bit n: source n's next event is to be worked out again */
 static u16 vpos_c;
 static u8 vbl_pend;
@@ -743,7 +743,7 @@ static u16 t2_now(void)
 __attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
 /* The VIA clock now, at any IPL: the ticks' sum and what T2 has run since the last one. Right over any time in which a tick comes
  * at least every 65536 clocks (84 ms, T2's wrap) */
-static __attribute__((noinline, optimize("Os"))) u32 clk_now(void)
+__attribute__((noinline, optimize("Os"))) u32 clk_now(void)
 {
 	u32 c, t;
 	do { c = clk_c; t = (u16)(*(volatile u16 *)&t2_last - t2_now()); } while (c != clk_c);
@@ -865,7 +865,8 @@ static u8 ci_off;
 /* what the list wrote is not in the cells yet, bit 0: the display registers, no render has kept them since the list was
  * new (vecs_render, at its end; cop_keep), bit 1: the first frame since the copper's DMA came on; ci_in: a move to DMACON is
  * carried out */
-static u8 cop_new, ci_in;
+static u8 cop_new;
+u8 ci_in;
 static void cop_keep(u32 v);
 static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 {
@@ -873,8 +874,11 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 	if (!((dmacon & 0x0280) == 0x0280)) return;  /* DMAEN + COPEN */
 	if (ci_off) { if (in_render) return; copper_run(); }
 	while (ci_next < ci_n && ci[ci_next].line <= v && (dmacon & 0x0280) == 0x0280) {
-		const struct cim *m = &ci[ci_next++];
+		const struct cim *m = &ci[ci_next];
 		u16 r = m->reg, w;
+		if (r & 1 && blit_look()) break;                       /* behind a WAIT with BFD 0 (ci_put): when the blitter is through */
+		r &= 0x1FE;
+		ci_next++;
 		ci_done = m->line + 1;
 		if ((*(volatile u16 *)(m->at - 2) & 0x1FF) != r) continue;   /* no longer this move */
 		w = *(volatile u16 *)m->at;
@@ -899,6 +903,17 @@ static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
 	cop_keep(~1u);
 	if (cop_idle < 2 && (dmacon & 0x0280) != 0x0280) cop_idle++;
 	ci_next = ci_done = 0; ci_frame = f; ci_cw = 0;
+}
+/* When a blit starts that is written now: the clock; for one of the copper's the start of its move's line (vpos_c's is
+ * t2_acc before clk_c), or the end of the blit before, which it may have waited for */
+__attribute__((noinline, optimize("Os"))) u32 ci_clk(void)
+{
+	u32 now = clk_now(), t = ci_done - 1u - vpos_c;
+	if (!ci_in) return now;
+	if (ci_frame != vbl_n) t -= frame_lines;
+	t = clk_c + (u32)((s32)(t * beam_lq - t2_acc) >> 16);
+	if ((s32)(blt.end - t) > 0) t = blt.end;
+	return (s32)(now - t) < 0 ? now : t;
 }
 /* the copper's DMA goes off (custom_write, before dmacon changes): the moves the beam has passed are made and what they
  * wrote to the display registers stays, as on the chips */
@@ -988,20 +1003,21 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
  * own sound interrupt */
 static const u8 lev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5 };
 static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
-/* INTREQ's bits that can be dispatched. BLIT not before the program has run on for BLIT_LAG VIA clocks (a display line)
- * from its blit's start: here the blit is done inside the write of BLTSIZE, on an Amiga it takes its time first, and an
- * interrupt held off by the blit comes right after the write. Banshee sets the count its level 3 handler goes by in the
- * instruction after BLTSIZE: the handler found 0, ended the queue, and the game waited for ever. blit_ran (at the tick's
- * start, for the code it interrupted) counts no time in which the program stood: in a handler above the blit's level, and up
- * to a tick that finds it at the instruction after the write still (the sound chip's interrupt, a redraw, VERTB's servers
- * came first); that at most 8 times, for a program that waits there in one instruction. */
-#define BLIT_LAG 50
-static __attribute__((noinline, optimize("Os"))) void blit_ran(int ipl, u32 pc)
+static u16 irq_due(void) { return (u16)(intreq & intena & 0x3fff); }     /* INTREQ's bits that can be dispatched */
+/* The tick's start, at pc of code at level ipl: a blit whose time is over is finished, unless the program has not run on since its
+ * write (chip.c blt.hold): then that is asked again soon, after 4 ticks there, or 48 in handlers, no more */
+static __attribute__((noinline, optimize("Os"))) void blit_tick(int ipl, u32 pc)
 {
-	if (ipl > blit_ipl || (pc == blit_pc && ++blit_new < 10)) blit_t2 = t2_now();
-	else if ((u16)(blit_t2 - t2_now()) >= BLIT_LAG) { blit_new = 0; ir_show(); }
+	struct blt *b = BLT;
+	u32 n = EV_MIN;
+	if (ipl > b->ipl) { if (b->hold) b->hold++; n = T1_PER; }
+	else b->hold = pc == b->pc ? (u8)(b->hold + 16) : 0;
+	if (b->hold > 64) b->hold = b->pc = 0;
+	if ((s32)(clk_c - b->irq) < 0) return;
+	if (b->hold) { b->irq = clk_c + n; ev_new |= 1 << EV_BLIT; return; }
+	blit_done();
+	if (ipl < 3) b->try = 0;                    /* taken in this tick */
 }
-static u16 irq_due(void) { return (u16)(intreq & intena & (blit_new ? 0x3fbf : 0x3fff)); }
 /* disp_sr, disp_vec, disp_prog for INTREQ bit b: the handler of its level in the Amiga vector table
  * (vbr.c), exec's (IntVects, cart.S) or a program's own (entered as an autovector); b, or -1.
  * A level 6 handler runs at IPL 6, as on an Amiga: at 5 the VIA1 tick
@@ -1113,7 +1129,7 @@ __attribute__((noinline)) void icr_out(int ipl)
 	CIAA(0xD) = (u8)(pend_a | (pend_a & mask_a ? 0x80 : 0));
 	CIAB(0xD) = (u8)(pend_b | (pend_b & mask_b ? 0x80 : 0));
 	if (q) intreq |= q;
-	if (blit_new) ir_show(); else CW(0x01E) = intreq;
+	CW(0x01E) = intreq;
 }
 /* The flags that the Kickstart's ICR reads took (cart.S's stubs) are no longer pending. A flag nobody reads stays, however
  * often its interrupt is taken (8520: only a read of ICR clears it), so a key or a timer is not lost while the Amiga side
@@ -1229,11 +1245,19 @@ static __attribute__((noinline, optimize("Os"))) void ev_next(void)
 	if (ev_new & 1 << EV_BEAM) {                     /* the frame's end (VERTB), a copper move that sets an INTREQ bit */
 		ln = frame_lines;
 		if (!ci_off) for (i = ci_next; i < ci_n && ci[i].line < ln; i++) {
-			if (ci[i].reg != 0x09C || ci[i].line <= vpos_c) continue;
+			if ((ci[i].reg | 1) != 0x09D || ci[i].line <= vpos_c) continue;
 			x = *(volatile u16 *)ci[i].at;
 			if (x & 0x8000 && x & intena & 0x3FFF) ln = ci[i].line;
 		}
 		ev_at[EV_BEAM] = ev_line(ln > vpos_c ? ln - vpos_c : 1);
+	}
+	if (ev_new & 1 << EV_BLIT) {                     /* a blit's finish, for its interrupt; behind a handler asked for 8 times */
+		x = 60000;
+		if (intena & 0x0040) {
+			if (blt.on == 1) x = blt.irq - clk_c;
+			else if (intreq & 0x0040 && blt.try) { blt.try--; x = 0; }
+		}
+		ev_at[EV_BLIT] = clk_c + x;
 	}
 	ev_new = 0;
 	for (ev_first = ev_at[0], i = 1; i < EV_N; i++) if ((s32)(ev_at[i] - ev_first) < 0) ev_first = ev_at[i];
@@ -1261,6 +1285,13 @@ static __attribute__((noinline, optimize("Os"))) void ev_cia(int now)
 	if (in_render || in_tick) return;
 	ev_next();
 	if (now && intreq & intena & 0x2008) ev_set(clk_c);
+}
+/* a blit started with BLIT enabled (chip.c). Its tick may come nearer than EV_MIN: the next one needs another write of the program's */
+__attribute__((noinline, optimize("Os"))) void ev_blit(void)
+{
+	ev_new |= 1 << EV_BLIT;
+	if (in_render || in_tick) return;
+	ev_low = 5; ev_next(); ev_low = EV_MIN;
 }
 extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);
 extern void clk_eclock(void), clk_systime(void);
@@ -1365,7 +1396,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		hk_t += T1_PER; ticks_c++;
 		if (x >= (s32)T1_PER) { x /= (s32)T1_PER; ticks_lost_c += (u32)x; hk_t += (u32)x * T1_PER; }
 	}
-	if (blit_new && !in_render) blit_ran(ipl, pc);
+	if (blt.on == 1 && !in_render) blit_tick(ipl, pc);
 	if (beam_hold && ipl < 3 && !in_render) beam_at(pc);
 	{
 		u32 vbr;                         /* a program moved VBR: its table becomes the Amiga table (vbr.c) */
@@ -3289,7 +3320,7 @@ static __attribute__((noinline, optimize("Os"))) u32 dma_start(void)
 {
 	u32 d = dmacon;
 	int i;
-	if (!ci_off && (d & 0x0280) == 0x0280) for (i = 0; i < ci_n; i++) if (ci[i].reg == 0x096) d = dma_set(d, *(volatile u16 *)ci[i].at);
+	if (!ci_off && (d & 0x0280) == 0x0280) for (i = 0; i < ci_n; i++) if ((ci[i].reg | 1) == 0x097) d = dma_set(d, *(volatile u16 *)ci[i].at);
 	return d;
 }
 struct cop_ln { u32 ns, lim, plm; int a, ds, nb, blk, f; };
@@ -3401,6 +3432,13 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 }
 static u8 cop_halt;                      /* the last list read ended at a move the copper may not make (cslot ok 2) */
 static u32 cop_jn;                       /* copper_run: the moves read before the last jump */
+/* The copper's waits with BFD 0 ([HRM] hard_2 "The Blitter Finished Disable Bit": it waits "until the beam counter comparison is
+ * true and the blitter has finished"). For a blit of the list's own its end is worked out as the list is read (ci_put; cop_meet):
+ * cop_be: line << 16 | colour clock, cop_b: $040-$05E as the list leaves them. For the CPU's: ci_w, a move behind such a WAIT has
+ * bit 0 set in its reg (ci_apply) */
+static HIBSS u16 cop_b[16];
+static u32 cop_be;
+static u8 ci_w;
 /* a list read into s (n moves, its last run ending at pc): kept with its key when its runs were few enough and no page
  * of them was written meanwhile; the empty one of a copper that stands (pc 0: cop_idle) as well */
 static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u32 pc, u32 n)
@@ -3408,7 +3446,7 @@ static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u
 	int ok;
 	u32 j;
 	cl_range(s, pc, 0);
-	ok = (s->nr || !pc) && s->nr <= CL_RN;
+	ok = (s->nr || !pc) && s->nr <= CL_RN && !cop_be;             /* its blits may go by registers of the program's */
 	for (j = 0; j < CL_K; j++) s->key[j] = cl_k[j];
 	s->n = n; s->cin = (u32)ci_n; s->c2 = cop_c2;
 	for (j = 0; ok && j < s->nr; j++) if (cl_look(s->lo[j], s->hi[j])) ok = 0;
@@ -3417,10 +3455,15 @@ static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u
 }
 
 /* The first place of the beam from line, colour clock h on (line << 16 | h; line fl: none) that meets the comparison of a
- * WAIT or SKIP a, b with its enable bits VE (V7 always compared) and HE (HRM "Copper"). BFD: the blits are done.
+ * WAIT or SKIP a, b with its enable bits VE (V7 always compared) and HE (HRM "Copper"); BFD 0: from
+ * the end of the list's blit on.
  * A position past the line's end (WAIT $FF,$DE on a programmed beam of 114 colour clocks) counts as met there. */
 static __attribute__((noinline, optimize("Os"))) u32 cop_meet(u32 a, u32 b, u32 line, u32 h, u32 fl)
 {
+	if (!(b & 0x8000)) {
+		if (!(b & 1)) ci_w = 1;
+		if (cop_be > (line << 16 | h)) { line = cop_be >> 16; h = (u16)cop_be; }
+	}
 	b |= 0x8000; a &= b;
 	for (; line < fl; line++, h = 0) {
 		u32 v = line << 8 & b & 0xFF00;
@@ -3471,6 +3514,18 @@ static __attribute__((noinline, optimize("Os"))) void cop_keep(u32 v)
 	}
 	CW(0x106) = CON3_KEPT(c3, CR(0x106));       /* the colours' bank of the moves only: vecs_render's end */
 }
+/* A move for ci_apply, at line, s cycles into it; at: its second word's address */
+static __attribute__((noinline, optimize("Os"))) void ci_put(u32 line, u32 reg, u32 at, const struct cop_ln *l, u32 s)
+{
+	struct cim *m = &ci[ci_n];
+	u32 v = *(volatile u16 *)at;
+	if (ci_n < ci_max) { m->line = (u16)line; m->reg = (u16)(reg | ci_w); m->at = at; ci_n++; ci_w = 0; }
+	if (reg < 0x060) cop_b[(reg - 0x040) >> 1] = (u16)v;
+	if ((v = blit_size(reg, v, cop_b[14]))) {
+		v = blit_cc(cop_b[0], cop_b[1], v) + (u32)cop_at(l, (int)s);
+		cop_be = (line + v / beam_hcc) << 16 | ((v % beam_hcc + 1) & ~1u);
+	}
+}
 static u32 copper_run(void)
 {
 	u32 lc = COP_LC(), pc = lc & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines, x, k;
@@ -3496,6 +3551,7 @@ static u32 copper_run(void)
 	/* the same list as before keeps the frame's progress (its earlier moves were applied already) */
 	if (ci_lc != lc) ci_done = 0;
 	ci_next = ci_max; ci_n = 0; ci_lc = lc;     /* a tick meanwhile carries out none */
+	ci_w = 0; cop_be = 0; cop_b[0] = CR(0x040); cop_b[1] = CR(0x042); cop_b[14] = CR(0x05C);
 	while (steps++ < 20000 && n < ev_max && pc && pc <= chip_mask) {
 		u16 a = *(volatile u16 *)pc, b = *(volatile u16 *)(pc + 2);
 		pc += 4;
@@ -3511,7 +3567,7 @@ static u32 copper_run(void)
 			/* colours, pointers and the rest of $0A0 up: recorded only (most of a list) */
 			if (reg >= 0x0DC && reg != 0x100 && reg != 0x1FC) { n++; continue; }
 			if (reg >= 0x0A0 && reg < 0x0DC) {                                  /* audio: kept for ci_apply as well */
-				if (ci_n < ci_max) { ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++; }
+				ci_put(line, reg, pc - 2, L, sl);
 				n++; continue;
 			}
 			/* a jump: the fetch under way is dropped and the pointer loaded, two cycles (WinUAE custom.cpp process_copper,
@@ -3527,9 +3583,7 @@ static u32 copper_run(void)
 			 * counts (its COPJMP1 uses c1 here) and is kept after the other moves: Brian the Lion moves it on every
 			 * line, more than ci holds, and back to the start at the end */
 			if (reg == 0x080 || reg == 0x082) { struct cim *m = &c1m[reg >> 1 & 1]; m->line = line; m->reg = reg; m->at = pc - 2; }
-			else if ((reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x080)) && ci_n < ci_max) {
-				ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++;
-			}
+			else if (reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x080)) ci_put(line, reg, pc - 2, L, sl);
 			if (reg == 0x100) c0 = b;
 			else if (reg == 0x1FC) fm = b;
 			else if (reg == 0x092) ds = b;
