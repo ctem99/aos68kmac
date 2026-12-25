@@ -1,4 +1,6 @@
 /* aos68kmac cartridge: shared declarations */
+#ifndef VECS_H
+#define VECS_H
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef short s16; typedef int s32;
 /* code run once per cold start: gcc optimises a cold function for size (GCC manual, "Common Function
  * Attributes", cold), which keeps the cartridge below $F4DC00 (cart/link.ld) */
@@ -318,4 +320,5 @@ void puts_(const char *s);
 void hex(u32 v, int n);
 void dec_(u32 v);
 void logf_(const char *f, ...);                  /* vecs.c: several of them in one call, which takes less room */
+#endif
 #endif

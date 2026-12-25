@@ -1226,6 +1226,11 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   first match only by the read that needs them, with the planes as they are then. The first read of all gives the last drawn
   frame's whole, and has the next frame drawn once from end to end. A frame that is not drawn has the last drawn one's collisions.
   What nobody has read yet is in no save state.
+- The floppy disk's tracks (chips.c; HRM 8, "Disk Controller"): what cart/floppy/drive.c does by the word for an 880 KB image, by the bit for an
+  extended one (floppy.md "Extended images"). drive.c and trackdisk.c call it where the drive's fdrive.ext is set: rt_check an image is
+  put in, rt_dma and rt_spin at a tick, rt_byte a read of DSKBYTR, rt_commit a track was written, rt_raw TD_RAWREAD and TD_RAWWRITE,
+  rt_rw sectors. rt_rw works on a stack of its own: the ROM's filesystem calls the device from a coroutine with 512 bytes.
+  Without the module Floppy and Floppy Options refuse an extended image.
 - Its cost: nothing for a program that does not read CLXDAT. For one that does (qemu, 32 ns an instruction, sprites on eleven lines
   of a window of 256) a frame's first read takes 3 lines of the beam (0.2 ms), each further one less than one, and a frame drawn whole
   ends where it did before.
@@ -1518,7 +1523,7 @@ The format (all values big-endian; offsets from the block's start, which is page
   then the runs, a long pair each (first page's address, pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
   in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the
   pages' offset the pages not zero, in run order.
-- The RAM slot: 'AOSS', version 1, size (bytes to the end of the last page it holds), saves since the takeover, the
+- The RAM slot: 'AOSS', version 2 (since the floppy drives' parts; a file of version 1 is refused), size (bytes to the end of the last page it holds), saves since the takeover, the
   VIA1 tick count (diag.h D_TICKS) and the 50 Hz count at this save, the first part's offset, the number of parts,
   the page table's offset, pages held, the pages' offset (page aligned), pages it can hold, the baseline's key,
   in a file the long that makes the longs of size bytes add up to 0, 2 longs reserved (64 bytes); size 0: no whole state; then the parts; the page table, a long per page held (its
@@ -1534,6 +1539,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $10 | the custom chip cells $DFF000-$DFF1FF: every register as last written (write-only ones included) or set by the port | 512 |
 | $11, $12 | CIA-A and CIA-B registers 0-15, as their cells hold them | 16 each |
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
+| $27-$2B | cart/sav.c sv_chip: the disk hardware (cart/floppy/fd.h struct fdhw: lines, rotation, disk DMA), 30 bytes; for each drive motor, cylinder, head and /CHNG, 4 bytes. The disks in the drives are in no state | |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
 | $60-$62 | cart/paula.c sv_paula: the four channels (DMA place and fraction, the buffer latched for after it, period, volume, the word in hand, the output sample each has come to), the ring of output samples, the output clock with its servo and the filters | |

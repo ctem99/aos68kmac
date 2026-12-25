@@ -6003,6 +6003,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rnd_lap(RP_END);
 	(void)ys; (void)oy;
 }
+#include "floppy/fd.h"
 /* what the chips' module takes from here (chips/chips.h: an entry stands under its subject's heading) */
 const struct ch_cart ch_cart = {
 	.size = sizeof(struct ch_cart), .ops = sizeof(struct ch_ops),
@@ -6027,6 +6028,10 @@ const struct ch_cart ch_cart = {
 	/* collisions */
 	.spr_clx = &spr_clx, .spr_clxp = &spr_clxp, .spr_cq = &spr_cq, .spr_cqm = &spr_cqm, .spr_cqp = &spr_cqp, .clx_rd = &clx_rd,
 	.cx_work = cx_work, .ci_frame = &ci_frame,
+
+	/* the floppy disk's tracks */
+	.fd_hw = &fd_hw, .fd = fd, .adkcon = &adkcon, .dev_lock = &dev_lock, .dev_enter = dev_enter, .dev_leave = dev_leave,
+	.mfm_encode_track = mfm_encode_track, .fd_handoff_write = fd_handoff_write,
 };
 
 /* ---- diagnostic table (diag.h): cells of this file and the parts the other files export ---- */
