@@ -1,0 +1,199 @@
+qemu 11.1.2 (accel/tcg/tb-maint.c, system emulation only): a map of the bytes of a page that translated code
+was made from, so that a write beside them needs no search. Stock qemu sends every guest write to a page that
+holds translated code through tb_invalidate_phys_range_fast, which locks the page and the pages of all its
+blocks and walks all its blocks, to find as a rule that none covers the bytes written. 68k programs keep
+variables beside their code and write them all the time.
+PageDesc gets code_map, one bit per byte of the page (page size as qemu has it at run time: 512 bytes for the
+m68k's 4 KB page), allocated when the page gets its first block and kept. A set bit may be out of date, a clear
+one never is: tb_page_add, the only place that puts a block on a page's list, sets the bits of the bytes the
+block has in that page, by the same reckoning (tb_page_range) as the search; bits are cleared only for a range
+in which the search has just left no block, and as a whole when a block comes onto an empty list (after its last
+block went or after tb_flush). So a bit out of date costs one search, as before the patch, and is gone then.
+tb_invalidate_phys_range_fast looks at the map first and returns when no bit of the write is set. A page whose
+list is empty still goes the old way, which ends its slow writes. Writes by devices (tb_invalidate_phys_range)
+search as before.
+The look takes no lock. With one processor thread (qemu's default for the m68k, target/m68k/cpu.c,
+mttcg_supported false) only that thread adds blocks, and other threads (devices) only take blocks away; no
+write clears, even for a moment, the bit of a block that stays. With a thread per processor (mttcg) another
+processor may be translating the very bytes that are written: it holds the page's lock from before it reads
+them until its block is on the list, so while the lock is taken the write goes the old way, which waits for it.
+Run with one processor thread only so far.
+Measured: boot/docs/bench.md, "The qemu build". Apply with patch -p1.
+
+--- a/accel/tcg/tb-maint.c	2026-09-29 16:33:20
++++ b/accel/tcg/tb-maint.c	2026-12-25 00:08:17
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "qemu/bitmap.h"
+ #include "qemu/interval-tree.h"
+ #include "qemu/qtree.h"
+ #include "exec/cputlb.h"
+@@ -191,6 +192,13 @@
+     QemuSpin lock;
+     /* list of TBs intersecting this ram page */
+     uintptr_t first_tb;
++    /*
++     * One bit per byte of the page, set for every byte that a TB of the list
++     * covers; a set bit may be out of date, a clear one never is.  Allocated
++     * with the page's first TB and kept.  Written with @lock held, read
++     * without it by page_may_have_code().
++     */
++    unsigned long *code_map;
+ };
+ 
+ void page_table_config_init(void)
+@@ -693,14 +701,109 @@
+ }
+ 
+ /*
++ * The bytes [@start, @last] that @tb covers in its page @n.
++ * NOTE: this is subtle as a TB may span two physical pages.
++ */
++static void tb_page_range(const TranslationBlock *tb, int n,
++                          tb_page_addr_t *start, tb_page_addr_t *last)
++{
++    *start = tb_page_addr0(tb);
++    *last = *start + tb->size - 1;
++    if (n == 0) {
++        *last = MIN(*last, *start | ~TARGET_PAGE_MASK);
++    } else {
++        *start = tb_page_addr1(tb);
++        *last = *start + (*last & ~TARGET_PAGE_MASK);
++    }
++}
++
++/* The bits of [@first, @last] in the word of a code map that holds @first. */
++static inline unsigned long code_map_mask(unsigned first, unsigned last)
++{
++    unsigned long mask = BITMAP_FIRST_WORD_MASK(first);
++
++    if (BIT_WORD(first) == BIT_WORD(last)) {
++        mask &= BITMAP_LAST_WORD_MASK(last + 1);
++    }
++    return mask;
++}
++
++/*
++ * Set or clear the bits of [@start, @last], which lie in the page of @p.
++ * Called with @p->lock held.  Each word goes from its old to its new value in
++ * one store: page_may_have_code() never sees a bit clear that stays set.
++ */
++static void code_map_write(PageDesc *p, tb_page_addr_t start,
++                           tb_page_addr_t last, bool set)
++{
++    unsigned i = start & ~TARGET_PAGE_MASK;
++    unsigned end = last & ~TARGET_PAGE_MASK;
++
++    assert_page_locked(p);
++    for (; i <= end; i = (BIT_WORD(i) + 1) * BITS_PER_LONG) {
++        unsigned long *word = &p->code_map[BIT_WORD(i)];
++        unsigned long mask = code_map_mask(i, end);
++
++        qatomic_set(word, set ? *word | mask : *word & ~mask);
++    }
++}
++
++/*
++ * Whether [@start, @last] needs the walk over the TBs of @p.  Called without
++ * @p->lock.  False says what a walk at the moment the lock was seen free would
++ * have left: no TB there.  While the lock is held the answer is true: a TB may
++ * be in translation from the bytes about to be written, and has no bit before
++ * it is added.  The lock is looked at before the map, so that every TB added
++ * before that moment, unless removed since, is seen in the map.
++ */
++static bool page_may_have_code(PageDesc *p, tb_page_addr_t start,
++                               tb_page_addr_t last)
++{
++    unsigned i = start & ~TARGET_PAGE_MASK;
++    unsigned end = last & ~TARGET_PAGE_MASK;
++    const unsigned long *map;
++
++    if (qemu_spin_locked(&p->lock)) {
++        return true;
++    }
++    smp_rmb();
++
++    /* Without any TB the walk ends the page's slow writes. */
++    map = qatomic_rcu_read(&p->code_map);
++    if (!map || !qatomic_read(&p->first_tb)) {
++        return true;
++    }
++    /* Not expected; the walk treats it as it always did. */
++    if (unlikely((start ^ last) & TARGET_PAGE_MASK)) {
++        return true;
++    }
++    for (; i <= end; i = (BIT_WORD(i) + 1) * BITS_PER_LONG) {
++        if (qatomic_read(&map[BIT_WORD(i)]) & code_map_mask(i, end)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++/*
+  * Add the tb in the target page and protect it if necessary.
+  * Called with @p->lock held.
+  */
+ static void tb_page_add(PageDesc *p, TranslationBlock *tb, unsigned int n)
+ {
+     bool page_already_protected;
++    tb_page_addr_t start, last;
+ 
+     assert_page_locked(p);
++
++    /* The bits left by the TBs of a list that has become empty go here. */
++    if (!p->code_map) {
++        qatomic_rcu_set(&p->code_map, bitmap_new(TARGET_PAGE_SIZE));
++    } else if (!p->first_tb) {
++        code_map_write(p, 0, ~TARGET_PAGE_MASK, false);
++    }
++    tb_page_range(tb, n, &start, &last);
++    code_map_write(p, start, last, true);
+ 
+     tb->page_next[n] = p->first_tb;
+     page_already_protected = p->first_tb != 0;
+@@ -1130,15 +1233,7 @@
+     PAGE_FOR_EACH_TB(start, last, p, tb, n) {
+         tb_page_addr_t tb_start, tb_last;
+ 
+-        /* NOTE: this is subtle as a TB may span two physical pages */
+-        tb_start = tb_page_addr0(tb);
+-        tb_last = tb_start + tb->size - 1;
+-        if (n == 0) {
+-            tb_last = MIN(tb_last, tb_start | ~TARGET_PAGE_MASK);
+-        } else {
+-            tb_start = tb_page_addr1(tb);
+-            tb_last = tb_start + (tb_last & ~TARGET_PAGE_MASK);
+-        }
++        tb_page_range(tb, n, &tb_start, &tb_last);
+         if (!(tb_last < start || tb_start > last)) {
+             if (unlikely(current_tb == tb) &&
+                 (tb_cflags(current_tb) & CF_COUNT_MASK) != 1) {
+@@ -1159,6 +1254,9 @@
+     /* if no code remaining, no need to continue to use slow writes */
+     if (!p->first_tb) {
+         tlb_unprotect_code(start);
++    } else {
++        /* No TB is left in [start, last]: bits out of date there go. */
++        code_map_write(p, start, last, false);
+     }
+ 
+     if (unlikely(current_tb_modified)) {
+@@ -1206,13 +1304,14 @@
+  * len must be <= 8 and start must be a multiple of len.
+  * Called via softmmu_template.h when code areas are written to with
+  * iothread mutex not held.
++ * A write beside the code of its page ends with the look at the code map.
+  */
+ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
+                                    unsigned len, uintptr_t ra)
+ {
+     PageDesc *p = page_find(start >> TARGET_PAGE_BITS);
+ 
+-    if (p) {
++    if (p && page_may_have_code(p, start, start + len - 1)) {
+         ram_addr_t last = start + len - 1;
+         struct page_collection *pages = page_collection_lock(start, last);
+ 

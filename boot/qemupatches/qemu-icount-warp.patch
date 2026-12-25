@@ -1,0 +1,51 @@
+qemu 11.1.2 (accel/tcg/icount-common.c, tcg-accel-ops-icount.c): with -icount sleep=off the guest's clock does not
+depend on when the host runs qemu's main loop. STOP sets "halted" from the processor's thread, without the lock
+(target/m68k/translate.c, DISAS_INSN(stop)); a main loop that comes by before that thread has counted the
+instructions of its slice (icount_process_data) took the processor for idle, moved the clock on to the next timer and
+had those instructions added after it: the clock ran some microseconds past the timer, now and then on a loaded host,
+and the same start gave another run (Gunship, boot/docs/bench.md "The qemu build"). The warp is left out while a
+slice is not counted; the processor's thread wakes the main loop again right after. Apply with patch -p1.
+
+--- a/accel/tcg/icount-common.c	2026-12-25 04:48:35
++++ b/accel/tcg/icount-common.c	2026-12-25 04:48:35
+@@ -291,6 +291,7 @@
+ 
+ void icount_start_warp_timer(void)
+ {
++    CPUState *cpu;
+     int64_t clock;
+     int64_t deadline;
+ 
+@@ -314,6 +315,20 @@
+             return;
+         }
+ 
++        /*
++         * A vCPU that halts itself is seen as idle before the instructions
++         * of its slice are in qemu_icount: the deadline taken now would be
++         * too far, and those instructions would be added on top of it.  The
++         * vCPU thread calls the main loop again once it has counted them
++         * (rr_cpu_thread_fn, qemu_notify_event).
++         */
++        smp_rmb();                  /* halted, then icount_budget */
++        CPU_FOREACH(cpu) {
++            if (qatomic_load_acquire(&cpu->icount_budget)) {
++                return;
++            }
++        }
++
+         replay_checkpoint(CHECKPOINT_CLOCK_WARP_START);
+     } else {
+         /* warp clock deterministically in record/replay mode */
+--- a/accel/tcg/tcg-accel-ops-icount.c	2026-12-25 04:48:35
++++ b/accel/tcg/tcg-accel-ops-icount.c	2026-12-25 04:48:35
+@@ -140,7 +140,8 @@
+     /* Reset the counters */
+     cpu->neg.icount_decr.u16.low = 0;
+     cpu->icount_extra = 0;
+-    cpu->icount_budget = 0;
++    /* After qemu_icount: icount_start_warp_timer */
++    qatomic_store_release(&cpu->icount_budget, 0);
+ 
+     replay_account_executed_instructions();
+ 

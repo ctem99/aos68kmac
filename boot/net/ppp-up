@@ -25,6 +25,8 @@ IF WARN
   EndIF
   AmiTCP:bin/ifconfig lo0 localhost
 EndIF
+; a connection over the other port leaves its route to the same far end behind when it ends
+AmiTCP:bin/route >NIL: delete {peer}
 AmiTCP:bin/ifconfig {if} {local} {peer}
 AmiTCP:bin/route >NIL: delete default
 AmiTCP:bin/route >NIL: add default {peer}

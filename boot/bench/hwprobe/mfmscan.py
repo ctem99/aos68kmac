@@ -40,7 +40,7 @@ TRACKS = 160
 VIA_HZ = 783360
 KINDS = {1: 'ISM', 2: 'IWM'}
 PTABS = {0: 'parameters at entry', 1: 'DD parameters, FCLK/2', 2: 'DD parameters, FCLK',
-         3: 'HD parameters, FCLK/2', 255: 'none'}
+         3: 'HD parameters, FCLK/2', 4: 'SWIM2 parameters', 255: 'none'}
 
 
 class Unreadable(Exception):
