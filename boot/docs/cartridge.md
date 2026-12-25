@@ -282,7 +282,10 @@ table", at address 0 as on a 68000.
   those of the frame before, for each register that was written at the same lines (8 at most between two frames) in two frames or more,
   and where that makes a difference. A write that comes once, or at another line in each frame, holds for the
   whole frame, as one in the vertical blank does. A handler that comes late counts from the line of its COPER, or from line 0 for
-  VERTB. While a full redraw takes longer than a frame the interrupts of that time are lost, and the last known lines stand.
+  VERTB, by the VIA clock since it was entered. Writes that follow one another within 89 us are a burst and count from the line of its
+  first, until a register comes again: a trapped write takes about 20 us, many times an Amiga's, so a palette loaded by a handler
+  would come over a hundred lines. While a full redraw takes longer than a frame the interrupts of that time are lost, and the last
+  known lines stand.
   No rows are moved for such a frame ("Scrolling" below), and it is no idle one. Without the module every write holds for the
   whole frame.
 - What eight AGA games needed (2026-12-21; each in cart/vecs.c or cart/sprite.c
@@ -1024,11 +1027,15 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
 - CPU writes at their line (cart.S cpu_write and vecs_render call it): cw_write notes a write in the picture with its line, the
-  register's value before and after (cw_r, 320 of the last two frames that had any); cw_irq keeps how late a level 3 handler
-  is entered; cw_judge, once a frame, compares the last frame's writes with those kept (cw_s); cw_merge puts the kept ones among
+  register's value before and after (cw_r, 640 of the last two frames that had any); cw_start finds the line for the first of a
+  burst; cw_irq keeps when a level 3 handler is entered and for which line; a colour stands with all its bits under its number in the
+  palette, its high and low write as one, and cw_merge sets BPLCON3's bank and LOCT for it; cw_judge, once a frame, compares the last frame's writes with those kept (cw_s); cw_merge puts the kept ones among
   the copper's moves in a list of its own and sets the registers and the palette of the frame's top; cw_back, once the frame's
-  setup is made, puts them back as the program left them. Its tables take 79 KB of fast RAM. A write in the blank or to another
-  register costs a comparison.
+  setup is made, puts them back as the program left them. Its tables take 91 KB of fast RAM.
+  Cost of a trapped write (a MOVE.W by address register from a program on VBR 0, qemu, 32 ns an instruction, 2026-12-25): a colour in the
+  picture 35.1 us, as one of a burst 27.0, in the blank 26.1 and 24.7, before 21.5; BPLCON1 33.0 in the picture, 24.4 in the blank, before 18.5.
+  INTENA and INTREQ 0.3 us more (12 instructions of cpu_write), the plain registers none. HWProbe SPEED: a drawn frame 3 us more (cw_merge
+  is asked; copper and signatures 141 -> 144 us a render), the rest as before.
 - The collisions (chips.c "collisions"; HRM A, CLXDAT: "This address reads (and clears) the collision detection register"): from a
   program's first read of CLXDAT on each line of a drawn frame has a word for what is found on it. cx_read, called by the trap of
   the read (cart/chip.c acc_take), gives the lines between the read before and the beam, and forgets them; a line counts when the
