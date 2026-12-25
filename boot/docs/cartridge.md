@@ -73,10 +73,11 @@ HWProbe SPEED on a Kickstart 39.106 (211 and 111 sites), without and with them, 
 writes per second with the Workbench idle 262 and 0, during a window drag about 7,100 and 36; a drag step 13.0-17.8 and 8.7-12.4 ms; the AROS ROM, idle: 125 and 0.
 
 Blitter: a blit's data are moved inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU
-time; that it is over is told when the chip would be through ("The end of a blit" below).
+time; that it is over is told when the chip would be through ("The end of a blit" below). A long one lets
+interrupts in between its rows ("The rows of a long blit" below).
 The general loop (blit_gen) works a blit word by word, the minterm worked out per word. fast_plan takes a blit off it
 when the result stays the general loop's, which writes D one word late: memory, the pointer cells, BZERO, the dirty
-range and the serial drain every 32 rows. Its conditions: even pointers (bit 0 of the modulos is dropped at the blit's
+range and the gaps between rows (blit_gap: every 32 rows at least, where the serial FIFOs are drained). Its conditions: even pointers (bit 0 of the modulos is dropped at the blit's
 start, as the registers have none: Minimig agnus_blitter_adrgen.v bltmod [15:1], WinUAE custom.cpp 3860-3891; Turrican II
 blits with BLTDMOD $0021), every range in chip RAM with a
 word to spare, and each channel read apart from D, or with D's modulo (not below 0) and D behind it or the same in the
@@ -95,7 +96,7 @@ D-only blits (A, B and C off: clears and fills) take a
 second fast path (fill_plan, fill_run): no line or fill mode, a D modulo not below 0, D in chip RAM as above; every D
 word is then one of five values worked out once (BLTADAT with the first and last word's masks and the A shift, B and
 C held): a row's first word (another in the blit's first row), its second, its last, and the run between, which goes
-by MOVE16 lines (move16.h m16_fill) or longs, 32 rows a call. HWProbe SPEED "Blitter fill, D only": 3110 -> 58 ns
+by MOVE16 lines (move16.h m16_fill) or longs, 32 rows a call at most. HWProbe SPEED "Blitter fill, D only": 3110 -> 58 ns
 per word (qemu -icount). The Workbench's start already takes it (test blitcheck: 32 or more such blits before
 blitpat starts). The cross-check build (make BLITCHECK=1
 O=out/blitcheck) runs every blit a fast path takes through the general loop as well, on a copy of D, and logs a
@@ -739,7 +740,37 @@ table", at address 0 as on a 68000.
   intro waits for BBUSY and sets up its next blit; BLIT came amid that, its handler's own blit left its control words
   behind, and the program's BLTSIZH filled downwards over the copper list and the vectors. So too for a BLIT left pending by a
   program's level 3 handler that serves VERTB, whose RTE the cartridge does not see.
-  Not as on the chip: BLTEN cleared amid a blit does not stop it, its data are there already.
+  Not as on the chip: BLTEN cleared amid a blit does not stop it, its data are there already or its rows go on.
+- The rows of a long blit (cart/chip.c blit_long, blit_step, blit_park; cart/vecs.c blit_gaps; cart/cart.S co_new, co_sw, blt_al). On the
+  chip the processor goes on beside the blitter; here the rows are the CPU's work, and a blit of more than 32 rows and 512 words, or
+  of more than 2,048 words, lets interrupts in between them. The loop that moves them runs as a coroutine on a stack of its own and gives
+  way after 1,024 words of a copy or a fill, 128 of another blit in longs, 32 of the general loop, one row at least: some 60 to 200 us.
+  The write's trap has ended by then. blit_gaps, called where a trap's end asks for the interrupts that wait, opens the program's level
+  for an instruction, so that the tick comes in; an Amiga interrupt due above that level goes to its handler as after any
+  trapped write, on the program's stack, with the PC of a Line-A word in the cartridge in its frame (blt_al: eight, for the blits
+  of several tasks): the handler's RTE leads to the next rows. The registers the blit started with are the loop's own; BLTxPT show
+  their last values from the start.
+  A handler, or another task, that writes BLTSIZE or reads DMACONR has the rows left moved first (blit_rest), and BBUSY falls at the
+  blit's end, as on the chip; reads of INTREQR past that end move some at a time. A handler that never comes back (it leaves
+  by another stack) leaves the rows to the ticks from the blit's end on (blit_tick), or to the next one who comes to the blitter.
+  Measured (qemu -icount, a throwaway program), blits of 1,024 x 64 words before and now: a program's interrupts from a CIA-B timer of 1 ms that came
+  in the write, the regular ticks lost in it, and the write's time without that timer:
+
+  | Blit | Handlers | Ticks lost | Write, ms |
+  |---|---|---|---|
+  | D | 1, 4 | 11, 0 | 3.3, 3.7 |
+  | A to D | 1, 5 | 15, 1 | 4.2, 4.6 |
+  | A, B and C to D, in longs | 2, 49 | 126, 1 | 33.5, 37.2 |
+  | A and B to D, general loop | 2, 111 | 282, 31 | 74.1, 83.0 |
+
+  The longest time from one of these handlers to the next was 1.0 to 1.6 ms, 1.8 to 2.3 in an area fill. The write takes 11 to 14 % longer because the
+  ticks that were lost are served in it (24 us each), and longer by the handlers' own time: with them the third blit takes 49 ms, on the chip
+  74 (4 colour clocks a word), the fourth 113 for 55. HWProbe SPEED "Blitter cookie-cut, A, B and C to D" 501 -> 570 ns per word, "Blitter copy, A to D"
+  80 -> 87, D only 60 -> 61; a blit that is not long costs 0.6 to 2.5 us more.
+  Not as on the chip: no gap in a line (2.4 ms at most), in a blit the copper starts, in one written at IPL 6 or 7 or by an instruction
+  whose access fault has more to complete than the write, nor within a row (64 words of the general loop take 283 us);
+  the program's instructions behind the write have not run when these handlers come;
+  a handler that reads the PC in its frame finds the cartridge's there.
 - The CIAs' ICR shows every flag, bit 7 and the interrupt line only one the mask enables (vecs.c icr_out): XTreme Racing
   ends its music by taking timer A out of CIA-B's mask while the timer runs on. Test traps.
   A flag whose interrupt was taken raises PORTS or EXTER again only for code below that interrupt's level: Foundation's
@@ -1171,6 +1202,8 @@ The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACK and ISTACKM) is chec
   holds the pattern, found from the last mark down, 1 KB at a time, at the 1 s check (a scan of all 16 KB every
   second moved the speed set's Paula mixer value by 9 %). In qemu: 1628 bytes after traps and wb_bench, 1688 after
   serial, a tenth of the stack.
+- The 2,048 bytes above the canary are the stack of a long blit's rows (cart.S CO_STACK; "The rows of a long blit" above), 516 of them
+  in the blits measured. The handlers have the rest: 2,076 bytes at the deepest with blits, ticks and a program's handlers together.
 - ISTACKM slots (development builds): each handler that keeps the interrupted sp in a long of its own (l6_sp,
   acc_sp, trace_sp, scc_sp, al_sp) sets a bit from before it saves sp there to after it pushed it onto istack; an entry
   that finds the bit set counts in cart.S ist_reent (D_ISTACKM_REENT), and the 1 s check logs "[istack] ISTACKM
@@ -1449,8 +1482,8 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
 | $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
 
-The blitter has no part: a blit's data are moved whole at its BLTSIZE or BLTSIZH write (cart/chip.c), one whose time is not
-over is ended before a state is saved or loaded (cart/sav.c sav_take), and its registers are cells. A blit that waits for its
+The blitter has no part: one whose rows are not all moved or whose time is not over
+is finished before a state is saved or loaded (cart/sav.c sav_take, chip.c blit_all), and its registers are cells. A blit that waits for its
 DMA is not in the state.
 
 ## 68000 compatibility

@@ -159,10 +159,13 @@ extern u8 paula_busy_tick;
 void paula_render(s16 *l, s16 *r, int n);        /* add n samples at 22254.5 Hz (l = 0: advance only) */
 extern u8 paula_mixer, paula_level;          /* paula_level: autocfg.h PAULA_* */
 void paula_filter(s16 *l, s16 *r, int n);        /* Maximum: the Amiga's output filters */
-/* the last blit's finish (chip.c blit_start); on: 1 under way, 2 waits for its DMA; hw: lines << 16 | words; try: vecs.c ev_next */
-extern struct blt { u32 end, irq, pc, hw; u8 on, hold, try, ipl; } blt;
+/* the last blit's finish (chip.c blit_start); on: 1 under way, 2 waits for its DMA, 3 its rows are being moved; hw: lines << 16 | words; try:
+ * vecs.c ev_next; n: its time; fr: the frame of the program that waits for its rows; mk: the rows between two gaps, less 1;
+ * go: vecs.c blit_gaps; -1 while a gap is open */
+extern struct blt { u32 end, irq, pc, hw; u8 on, hold, try, ipl; u32 n, fr; u8 mk; signed char go; } blt;
+_Static_assert(__builtin_offsetof(struct blt, go) == 29, "cart.S FIRSTINSN");
 #define BLT ({ struct blt *b_; __asm__("lea blt,%0" : "=a"(b_)); b_; })          /* its address in a register: short code */
-void ir_show(void), blit_done(void); int blit_look(void);
+void ir_show(void), blit_done(void), blit_step(void), blit_park(void), blit_all(void); int blit_look(void);
 u32 blit_size(u32 reg, u32 v, u32 sv), blit_cc(u32 con0, u32 con1, u32 hw);
 u32 clk_now(void), ci_clk(void); void ev_blit(void); extern u8 ci_in;           /* vecs.c */
 u16  vecs_t2(void);                              /* vecs.c: VIA1 T2 now (783360 Hz down-counter) */
