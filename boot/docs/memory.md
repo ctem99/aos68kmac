@@ -320,14 +320,14 @@ the server and ends, its 8,192-byte stack with it.
 
 | Part | Bytes | Source |
 |---|---|---|
-| code, data and bss, one hunk (macfs.ld), once | 60,216 | hunks (out/macfs/macfs.elf .text 60,208; cd-hfs.md "Code size") |
-| the HFS+ back end, L:MacFileSystem.hfsplus, once while an HFS+ volume is mounted | 29,748 | hunks (out/macfs/hfsplus.elf .text 29,740; cd-hfs.md "Back ends loaded when used") |
-| the ISO 9660 back end, L:MacFileSystem.iso, once while an ISO 9660 volume is mounted | 7,444 | hunks (out/macfs/iso.elf .text 7,436) |
+| code, data and bss, one hunk (macfs.ld), once | 60,856 | hunks (out/macfs/macfs.elf .text 60,848; cd-hfs.md "Code size") |
+| the HFS+ back end, L:MacFileSystem.hfsplus, once while an HFS+ volume is mounted | 29,760 | hunks (out/macfs/hfsplus.elf .text 29,752; cd-hfs.md "Back ends loaded when used") |
+| the ISO 9660 back end, L:MacFileSystem.iso, once while an ISO 9660 volume is mounted | 7,456 | hunks (out/macfs/iso.elf .text 7,448) |
 | the server's own stack, once | 65,536 (AllocVec) | macfs/handler.c handler_entry |
 | the server process's stack from its mount entry, once | 8,192 | cdfs/install.py macfs() StackSize |
 | the memory pool, once | puddles of 65,536 bytes, taken as malloc needs them (none while no volume is mounted); requests above 16,384 bytes on their own | handler.c handler_main CreatePool, libc.c 20 |
 | per mount entry: its struct unit with its message port | 184 (AllocVec of 176 bytes) | macfs/handler.c unit_open |
-| per mounted volume of a read-only back end: the read cache | up to 8 chunks of 32 KB, 262,144 bytes, each taken when first read | macfs.h 137-139 NCHUNK, CH_SIZE; vfs.c 37 |
+| per mounted volume of a back end in a load file of its own: the read cache | up to 8 chunks of 32 KB, 262,144 bytes, each taken when first read | macfs.h 137-139 NCHUNK, CH_SIZE; vfs.c 37 |
 | per mounted HFS volume: libhfs's block cache | 69,776 (one bcache: 128 buckets of 32 bytes, 32 hash slots, 128 blocks of 512 bytes; sizeof with m68k-elf-gcc) | libhfs/libhfs.h 76-90, block.c 49 |
 
 Measured with no medium in any drive (ramfree): the macfs image, six mounts (CD0, MAC0-MAC3, ICD0) with

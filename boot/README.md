@@ -30,6 +30,7 @@ Index of the source. Details: the topic files in docs/.
 | toolboxfs/ | ToolboxFileSystem: the shared folder of a BlueSCSI's SD card as a volume, with its install |
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
+| bench/nubusrom/ | declaration ROM of a second display for qemu (docs/bench.md) |
 | qemupatches/ | the qemu patches and build_qemu.sh; beside the folders: qemu.py (starts qemu), scan.py (trace scan), kssites.py, m68kdis.py |
 | mkimage.py, fontgen.py, hfswrite.py, mkcd.py, extras.py, kickstarts.py, layout.py, hosttool.py, volumes.py, hostpaths.py, stockwb31.py, stock39.py, stockadvsp.py, reports.py, serialcap.py, amivol.py | boot disk image (with the data made from the ROM: the cartridge's ROM data, topaz 8 for stage 2's message and the hardware test), its HFS volume written in Python, install CD, the extras on it, report reader, capture of USB serial adapters, this host's places of the build inputs (hostpaths.py), AmigaOS volume writes in Python (the install scripts) |
 
@@ -98,6 +99,6 @@ The output of a release build is scanned for the words of the trace scan; a hit 
 | docs/network.md | the Ethernet port's and the BlueSCSI Wi-Fi's SANA-II drivers, the choice between them, DP83932 facts, DMA and the data cache | net/, network drivers, AmiTCP |
 | docs/install.md | install CD layout (mkcd.py), the port's additions as extras, installer, installation on the host | mkcd.py, extras.py, amiga/extras.c, amiga/installer.c, any install script |
 | docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log, network console | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py, netlog.py |
-| docs/bench.md | the qemu build, the test volume, the bench command | qemupatches/, qemu.py |
+| docs/bench.md | the qemu build, the test volume, the bench command, a second display | qemupatches/, qemu.py, bench/nubusrom/ |
 | docs/test-results.md | test machine, totals of the suite, earlier speed and memory figures | |
 | docs/release.md | -DRELEASE, trace scan, releases | release builds, scan.py and its lists |
