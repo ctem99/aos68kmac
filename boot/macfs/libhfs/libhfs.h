@@ -215,6 +215,8 @@ struct _hfsvol_ {
   block *vbm;		/* volume bitmap */
   unsigned short vbmsz;	/* number of blocks in bitmap */
   unsigned int vbmchg;	/* changed blocks of the bitmap, a bit each (it has 16 at most) */
+  block *gone;		/* blocks freed since the last v_cycle(): still set in vbm */
+  unsigned int ngone;	/* number of them; drFreeBks counts them already */
 
   struct {
     const btree *bt;

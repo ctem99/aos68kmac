@@ -122,8 +122,9 @@ fail:
  *
  * The changes of a B*-tree and of the bitmap stay in memory until here. They reach
  * the medium after what they rest on: file data, the bitmap with the blocks newly
- * used, the extents tree, the catalog (order of the nodes: block.c rank()). Counts
- * alone do not bring out a header before `all' is asked for: fsck_hfs mends them.
+ * used, the extents tree, the catalog (order of the nodes: block.c rank()), then the
+ * bitmap with the blocks freed: from here on they are given out again. Counts alone
+ * do not bring out a header before `all' is asked for: fsck_hfs mends them.
  */
 int v_cycle(hfsvol *vol, int all)
 {
@@ -153,6 +154,30 @@ int v_cycle(hfsvol *vol, int all)
 	goto fail;
 
       if (b_nodes(vol, trees[i]) == -1)
+	goto fail;
+    }
+
+  if (vol->ngone)
+    {
+      const byte *gone = (const byte *) vol->gone;
+      byte *vbm = (byte *) vol->vbm;
+      unsigned int j, size = vol->vbmsz << HFS_BLOCKSZ_BITS;
+
+      for (j = 0; j < size; ++j)
+	{
+	  if (gone[j])
+	    {
+	      vbm[j] &= ~gone[j];
+	      vol->vbmchg |= 1u << (j >> HFS_BLOCKSZ_BITS);
+	    }
+	}
+
+      memset(vol->gone, 0, size);
+
+      vol->ngone  = 0;
+      vol->flags |= HFS_VOL_UPDATE_VBM;
+
+      if (v_writevbm(vol) == -1 || b_flush(vol) == -1)
 	goto fail;
     }
 
@@ -456,11 +481,17 @@ int v_readvbm(hfsvol *vol)
   if (vol->mdb.drAlBlSt - vbmst < vbmsz)
     ERROR(EIO, "volume bitmap collides with volume data");
 
-  vol->vbm = ALLOC(block, vbmsz);
+  /* the bitmap, and behind it the one of the blocks just freed */
+
+  vol->vbm = ALLOC(block, 2 * vbmsz);
   if (vol->vbm == 0)
     ERROR(ENOMEM, 0);
 
   vol->vbmsz = vbmsz;
+  vol->gone  = vol->vbm + vbmsz;
+  vol->ngone = 0;
+
+  memset(vol->gone, 0, vbmsz << HFS_BLOCKSZ_BITS);
 
   for (bp = vol->vbm; vbmsz--; ++bp)
     {
@@ -665,6 +696,18 @@ fail:
 }
 
 /*
+ * NAME:	v_room()
+ * DESCRIPTION:	end a cycle when changed nodes fill the cache, unless records that
+ *		belong together are being changed
+ */
+static
+int v_room(hfsvol *vol)
+{
+  return vol->cache && vol->cache->held >= HFS_HELDMAX &&
+    ! (vol->cycle & (HFS_CYCLE_MADE | HFS_CYCLE_GONE)) ? v_cycle(vol, 0) : 0;
+}
+
+/*
  * NAME:	vol->putcatrec()
  * DESCRIPTION:	store catalog information
  */
@@ -678,7 +721,7 @@ int v_putcatrec(const CatDataRec *data, node *np)
   ptr = HFS_NODEREC(*np, np->rnum);
   memcpy(HFS_RECDATA(ptr), pdata, len);
 
-  return bt_putnode(np);
+  return bt_putnode(np) == -1 ? -1 : v_room(np->bt->f.vol);
 }
 
 /*
@@ -695,7 +738,7 @@ int v_putextrec(const ExtDataRec *data, node *np)
   ptr = HFS_NODEREC(*np, np->rnum);
   memcpy(HFS_RECDATA(ptr), pdata, len);
 
-  return bt_putnode(np);
+  return bt_putnode(np) == -1 ? -1 : v_room(np->bt->f.vol);
 }
 
 /*
@@ -712,6 +755,7 @@ int v_allocblocks(hfsvol *vol, ExtDescriptor *blocks)
   if (vol->mdb.drFreeBks == 0)
     ERROR(ENOSPC, "volume full");
 
+again:
   request = blocks->xdrNumABlks;
   found   = 0;
   foundat = 0;
@@ -772,6 +816,17 @@ int v_allocblocks(hfsvol *vol, ExtDescriptor *blocks)
 	break;
     }
 
+  /* blocks just freed can be used once the medium no longer names them */
+
+  if (found < request && vol->ngone && ! (vol->cycle & HFS_CYCLE_NOW))
+    {
+      if (v_cycle(vol, 0) == -1)
+	goto fail;
+
+      wrap = 0;
+      goto again;
+    }
+
   if (found == 0 && vol->mdb.drFreeBks <= 1)
     ERROR(ENOSPC, "volume full");
 
@@ -817,16 +872,15 @@ fail:
 
 /*
  * NAME:	vol->freeblocks()
- * DESCRIPTION:	deallocate a contiguous range of blocks
+ * DESCRIPTION:	deallocate a contiguous range of blocks; the record that named them
+ *		has been changed before. They stay set in the bitmap until v_cycle()
  */
 int v_freeblocks(hfsvol *vol, const ExtDescriptor *blocks)
 {
   unsigned int start, len, pt;
-  block *vbm;
 
   start = blocks->xdrStABN;
   len   = blocks->xdrNumABlks;
-  vbm   = vol->vbm;
 
   if (v_dirty(vol) == -1)
     goto fail;
@@ -834,12 +888,10 @@ int v_freeblocks(hfsvol *vol, const ExtDescriptor *blocks)
   vol->mdb.drFreeBks += len;
 
   for (pt = start; pt < start + len; ++pt)
-    {
-      BMCLR(vbm, pt);
-      vol->vbmchg |= 1u << (pt >> 12);
-    }
+    BMSET(vol->gone, pt);
 
-  vol->flags |= HFS_VOL_UPDATE_MDB | HFS_VOL_UPDATE_VBM;
+  vol->ngone += len;
+  vol->flags |= HFS_VOL_UPDATE_MDB;
 
   return 0;
 

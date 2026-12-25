@@ -358,8 +358,9 @@ int f_trunc(hfsfile *file)
   ExtDataRec *extrec;
   unsigned long *lglen, *pylen, alblksz, newpylen;
   unsigned int dlen, start, end;
+  ExtDescriptor gone[4];
   node n;
-  int i;
+  int i, ngone = 0;
 
   if (vol->flags & HFS_VOL_READONLY)
     goto done;
@@ -414,16 +415,12 @@ int f_trunc(hfsfile *file)
 
   if (start > end)
     {
-      ExtDescriptor blocks;
-
       file->ext[i].xdrNumABlks -= start - end;
       dlen -= start - end;
 
-      blocks.xdrStABN    = file->ext[i].xdrStABN + file->ext[i].xdrNumABlks;
-      blocks.xdrNumABlks = start - end;
-
-      if (v_freeblocks(vol, &blocks) == -1)
-	goto fail;
+      gone[0].xdrStABN    = file->ext[i].xdrStABN + file->ext[i].xdrNumABlks;
+      gone[0].xdrNumABlks = start - end;
+      ngone = 1;
     }
 
   *pylen = newpylen;
@@ -446,8 +443,7 @@ int f_trunc(hfsfile *file)
 
 	  dlen -= num;
 
-	  if (v_freeblocks(vol, &file->ext[i]) == -1)
-	    goto fail;
+	  gone[ngone++] = file->ext[i];
 
 	  file->ext[i].xdrStABN    = 0;
 	  file->ext[i].xdrNumABlks = 0;
@@ -474,6 +470,18 @@ int f_trunc(hfsfile *file)
 	}
       else
 	memcpy(extrec, &file->ext, sizeof(ExtDataRec));
+
+      /* the blocks go once no record names them; a file that is deleted has no
+	 catalog record any more, and no parent here */
+
+      if (file->parid && f_flush(file) == -1)
+	goto fail;
+
+      while (ngone)
+	{
+	  if (v_freeblocks(vol, &gone[--ngone]) == -1)
+	    goto fail;
+	}
 
       if (dlen)
 	{
