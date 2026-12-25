@@ -22,9 +22,9 @@ RAM (memory.md "Kickstart pages given to fast RAM").
 Kickstart's register writes rewritten at load time (cart/vecs.c vecs_early, before exec goes on; found again
 rewritten at a ColdReboot, the checksum refitted): its CIA reads to read-clear stubs (ICR) and the cells' alias pages ("The CIAs'
 registers" below), DISABLE and ENABLE to the stubs
-intena_off and intena_on (cart.S), and its writes to plain custom registers, the ones custom_write only stores
-(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 211 sites, all of graphics.library (blitter,
-line drawing, display setup, the vertical blank server; POTGO, BEAMCON0 and VPOSW have side effects, their sites in
+intena_off and intena_on (cart.S), and its writes to plain custom registers, whose cell is the whole write
+(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 191 sites, all of graphics.library (blitter,
+line drawing, the vertical blank server; 20 more, to display registers, stay on the trap: "CPU writes at their line" below; POTGO, BEAMCON0 and VPOSW have side effects, their sites in
 potgo.resource, syscheck and graphics are Line-A sites), none in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
 becomes the displacement - $1000). The sites are found by kssites.py at image time, by rules, in the ROM the image is made
 with ("ROM data" below; the counts here are those of three ROMs of version 40, another has its own); the hook
@@ -114,7 +114,7 @@ table", at address 0 as on a 68000.
   Mac, 1-3. Every other slot jumps to the same
   slot of the Amiga table, with the exception frame unchanged.
 - An instruction that the CPU restarts after a fault on the custom page writes the cells itself, traced, and its writes are
-  then replayed through custom_write: for a MOVEM the whole page where the SSW has CM (a 68040), the cells
+  then replayed through chip.c cpu_write: for a MOVEM the whole page where the SSW has CM (a 68040), the cells
   of its registers on qemu, which sets no CM (cart/chip.c movem_range; Xenon 2 loads COLOR00-15 with one MOVEM.L: test traps).
 - The access fault slot's contract (cart/chip.c acc_fault_c): what it does not take
   goes on to the Amiga table's handler, and so does a fault that comes back 16 times in a row with the same PC,
@@ -275,6 +275,16 @@ table", at address 0 as on a 68000.
   On an 8-bit screen whose CLUT the cartridge loads, a border colour that the picture has not takes an entry no line shows; with
   none free the nearest colour is shown (a picture of 256 colours with bars in the border).
   Without the module the border has one colour a frame, COLOR00 at line $20 (cart/vecs.c s_bg24, bord_px).
+- CPU writes at their line (chips/chips.c, "The chips' module" below; HRM 2, The Copper and the 680x0: "you can interrupt the 680x0
+  and use its instruction set instead"; HRM 4, Manual Mode: a sprite is moved by SPRxPOS "at any time"): a write to DIWSTRT to
+  DDFSTOP, BPLxPT to BPL2MOD, a sprite's registers, a colour, DIWHIGH or FMODE while the beam is in the picture counts from its
+  line on, for the whole of that line. The picture is drawn in one go, mostly before the frame's own writes come: the list drawn has
+  those of the frame before, for each register that was written at the same lines (8 at most between two frames) in two frames or more,
+  and where that makes a difference. A write that comes once, or at another line in each frame, holds for the
+  whole frame, as one in the vertical blank does. A handler that comes late counts from the line of its COPER, or from line 0 for
+  VERTB. While a full redraw takes longer than a frame the interrupts of that time are lost, and the last known lines stand.
+  No rows are moved for such a frame ("Scrolling" below), and it is no idle one. Without the module every write holds for the
+  whole frame.
 - What eight AGA games needed (2026-12-21; each in cart/vecs.c or cart/sprite.c
   at the comment that names the game):
   - A line's bitplane fetch loads the shifters on the grid of its fetch width (64 pixels with FMODE 3, from colour clock
@@ -782,7 +792,7 @@ the program's stack) instead of the write trap's access fault (format 7, 60 byte
   from user mode with 24-bit addressing at the low 24 bits), the immediate and the address from the extension
   words, steps the PC past them and sets N and Z of the stacked SR as the MOVE does (V and C clear, X kept). A
   plain register (chip.c cus_plain) is written through the cells' alias $DFE000, a register with side effects
-  through custom_write (a long as two words), any other address (an address register that does not hold $DFF000)
+  or of the display through chip.c cpu_write (a long as two words), any other address (an address register that does not hold $DFF000)
   as the trap completes a write-back (chip.c aline_wb: CIA pages, page 0, the vector table, empty pages by their
   rules, RAM plainly; from user mode with 24-bit addressing the low 24 bits). An A-line word that is no site goes on
   to exc_hook as it came, at its IPL: reported while exec's handler is in the Amiga table, then that table's
@@ -973,7 +983,7 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   until the next one, in no save state (own_add). Console: "[bootmenu] chips module: <n> bytes from block <b>".
 - Without it (a boot disk that has none, a start of the cartridge without its disk, no fast RAM: "[bootmenu] Not loaded: chips module
   (<why>)"; one of another build: "[chips] of another build: not used") the cartridge's pointer co is 0, and each part is as the
-  comment at its call says: the border has one colour a frame.
+  comment at its call says: the border has one colour a frame, and a CPU write in the picture holds for the whole frame.
 - The cartridge calls it through struct ch_ops, which its entry ch_main returns; it reaches the cartridge's functions and
   variables through struct ch_cart (its values in cart/vecs.c), the one entry of the call table that is its own (bm_calls.h,
   version 12), and through that table's other entries. Both structures have a heading for each subject, and so have their values
@@ -991,6 +1001,12 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
+- CPU writes at their line (chip.c cpu_write and vecs_render call it): cw_write notes a write in the picture with its line, the
+  register's value before and after (cw_r, 320 of the last two frames that had any); cw_irq keeps how late a level 3 handler
+  is entered; cw_judge, once a frame, compares the last frame's writes with those kept (cw_s); cw_merge puts the kept ones among
+  the copper's moves in a list of its own and sets the registers and the palette of the frame's top; cw_back, once the frame's
+  setup is made, puts them back as the program left them. Its tables take 79 KB of fast RAM. A write in the blank or to another
+  register costs a comparison.
 
 ### Interrupt stack
 
