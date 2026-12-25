@@ -947,6 +947,22 @@ the module is not loaded.
   and 1 bits were compared once, with a module that wrote them into the 8-bit video RAM (2026-12-23), and are in no
   test. Not yet run on a real Mac.
 
+### Game ports
+
+cart/adb.c ports_tick, at the regular tick (vecs.c), gives the lines of the sticks, the mouse and the parallel port; a write by the
+Amiga acts on them at once (chip.c custom_write POTGO, vecs.c cia_write). HRM chapter 8 and appendix F.
+
+- joy_bits[4]: what is held, by the stick's place: port 2, port 1, sticks 3 and 4 of the four-player adapter (devices.md). The game pad's
+  place is HWINFO[17] bits 10-11, the second keys' joy2_port, bits 14-15.
+- Parallel port: CIA-A PRB and CIA-B PRA bits 0-2 show the output register where the data direction is out, the pin where it is in: high, but
+  for a line of the adapter that is held. A value written while the port is input is kept and appears when it is made output. CIA-B PRA bits
+  3-5 are the serial port's (devices/serial.c).
+- POTGO: a pin driven as output reads back in POTINP the level written, an input 1; a button or the pad's shift register pulls it low.
+- Paddles: START sets POT0DAT and POT1DAT to 0; after eight lines POT0DAT counts one a line (by the VIA clock, at every tick), Y and X each
+  up to the mouse's place, 0 to 255, and stays there until the next START.
+- Port 1 has a stick from its first press until a mouse button is pressed: JOY0DAT then has the stick's directions in its bits 9, 8, 1 and 0
+  and the mouse's counters in the others.
+
 ### Game pad module
 
 pad/pad.c (out/pad.mod, index BMOD_PAD of the boot disk's module table), loaded by cart/bootmenu/bm_stub.c dv_stub_init at each cold

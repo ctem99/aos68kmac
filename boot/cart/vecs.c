@@ -530,11 +530,14 @@ __attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 	volatile u8 *c = b ? ciab_p : ciaa_p;
 	struct ciat *ta = b ? &ta_b : &ta_a, *tb = b ? &tb_b : &tb_a;
 	u8 *mask = b ? &mask_b : &mask_a;
+	if (reg < 4 && (reg ^ (u32)b) & 1) { par_write(b, reg, v); return; }   /* the parallel port (adb.c) */
 	switch (reg) {
 	case 0: case 2:
-		if (!b) { pra_apply(); if (pad_mode) pad_clock(); }   /* the CD32 pad's clock: PRA bit 7 (adb.c) */
+		pra_apply(); if (pad_mode) pad_clock();   /* the CD32 pad's clock: PRA bit 7 (adb.c) */
 		break;
-	case 1: case 3: if (b && fd_prb) fd_prb((u8)(c[0x100] | (u8)~c[0x300])); break;   /* CIA-B PRB: floppy lines */
+	case 1: case 3:                              /* CIA-B PRB: floppy lines */
+		if (fd_prb) fd_prb((u8)(c[0x100] | (u8)~c[0x300]));
+		break;
 	case 8: case 9: case 10: tod_write(b, reg, v); break;
 	case 4: timer_write(&c[0x400], &c[0x500], &c[0xE00], ta, 0, v); break;
 	case 5: timer_write(&c[0x400], &c[0x500], &c[0xE00], ta, 1, v); break;
@@ -662,7 +665,7 @@ static volatile u32 clk_c;          /* VIA clocks up to t2_last: the ticks' sum 
  * display's frame rate where the totals have a lower one); graphics writes both from its MonitorSpec. Users: VPOSR/VHPOSR
  * (V8-V10, H), VERTB, the copper's lines (copper_run, cop_lines), CIA-B TOD (HSYNC: the lines). */
 #define CC_PAL(n) ((n) * 115793u >> 3)   /* n PAL colour clocks in VIA clocks x 65536 */
-static u32 beam_lq = CC_PAL(227);   /* VIA clocks x 65536 a line */
+u32 beam_lq = CC_PAL(227);   /* VIA clocks x 65536 a line */
 static u32 beam_own = CC_PAL(227);  /* the same with the Amiga's colour clock: beam_lq unless scaled (render_line) */
 static u16 beam_hcc = 227;          /* colour clocks a line */
 static u16 beam_lines = 312;        /* lines of a short field */
@@ -743,7 +746,7 @@ static u16 t2_now(void)
 __attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
 /* The VIA clock now, at any IPL: the ticks' sum and what T2 has run since the last one. Right over any time in which a tick comes
  * at least every 65536 clocks (84 ms, T2's wrap) */
-static __attribute__((noinline, optimize("Os"))) u32 clk_now(void)
+__attribute__((noinline, optimize("Os"))) u32 clk_now(void)
 {
 	u32 c, t;
 	do { c = clk_c; t = (u16)(*(volatile u16 *)&t2_last - t2_now()); } while (c != clk_c);
@@ -1319,15 +1322,14 @@ COLD void beam_vposw(u16 v)
 }
 /* JOYTEST by the CPU (AA p. 26): bits 15-10 and 7-2 of both ports' counters, Y7-Y2 and X7-X2; bits 9, 8, 1 and 0 kept. Port 1's
  * are the mouse's (adb.c mouse_x, mouse_y), port 2's the joystick layer's, whose JOY1DAT has its direction bits alone
- * (the tick below): joy1_hi holds what JOYTEST gave its counters */
-static u16 joy1_hi;
+ * (adb.c joy_dat): joy1_hi holds what JOYTEST gave its counters */
+u16 joy1_hi;
 COLD void joy_test(u16 v)
 {
 	mouse_y = (u8)((mouse_y & 3) | ((v >> 8) & 0xFC));
 	mouse_x = (u8)((mouse_x & 3) | (v & 0xFC));
 	joy1_hi = (u16)(v & 0xFCFC);
-	CW(0x00A) = (u16)((mouse_y << 8) | mouse_x);
-	CW(0x00C) = (u16)((CR(0x00C) & 0x0303) | joy1_hi);
+	joy_dat();
 }
 int vecs_service(int ipl, u32 pc, u32 fv)
 {
@@ -1428,6 +1430,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			}
 			cia_count(dc, lc);                               /* CIA timers and TODs */
 		}
+		pot_tick(now);
 		if (hk) {
 		audio_tick(hk);                                      /* Paula (paula.c): manual-mode words on the wall clock */
 		if (dev_tick) dev_tick(hk);                          /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
@@ -1525,16 +1528,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 
 	if (hk) {                                /* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
 		adb_tick();
-		u32 pb = joy_bits, pr = (pb >> JOY_RIGHT) & 1, pl = (pb >> JOY_LEFT) & 1;   /* joystick layer: port 2 */
-		int ml = mouse_left, mr = mouse_right;
-		pra_pins = (u8)(((pb >> JOY_RED) & 1 ? 0 : 0x80) | (ml ? 0 : 0x40));   /* /FIR1 = red, /FIR0 = left */
-		if (pad_mode) pad_tick(mr);                                          /* CD32 pad clocked (adb.c) */
-		else {
-			pra_apply();
-			CW(0x016) = (u16)(0x5500 & ~(mr ? 0x0400 : 0) & ~((pb >> JOY_BLUE) & 1 ? 0x4000 : 0));   /* POTINP: DATLY = right, DATRY = blue */
-		}
-		CW(0x00A) = (u16)((mouse_y << 8) | mouse_x);                          /* JOY0DAT */
-		CW(0x00C) = (u16)(joy1_hi | (pr << 1) | (pl << 9) | (((pb >> JOY_DOWN) & 1) ^ pr) | ((((pb >> JOY_UP) & 1) ^ pl) << 8));   /* JOY1DAT (HRM) */
+		ports_tick();
 		/* the next code (key_wait), whatever ICR's mask and INTENA say and whoever runs */
 		if (kq_head != kq_tail && !key_wait && !(CIAA(0xE) & 0x40)) {
 			u8 raw = (u8)key_pop();
@@ -2754,6 +2748,7 @@ static COLD void add_fast_ram(void)
  * [17] bits 0-1 chip set (0 = this build's, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32, with bit 4 SAGA), bit 8 P96 Mac.card off, bit 9 game
  * pad layer on at startup, bits 12-13 layout (0 joystick 1 button, 1 joystick 2 buttons, 2 CD32),
  * bits 16-17 source (0 built-in defaults, 1 saved on the boot disk, 2 chosen in the selector);
+ * bits 10-11 the pad's place (0 port 2, 1 port 1, 2 and 3 the sticks 3 and 4), bits 14-15 the second keys' (0 none);
  * [18] fast RAM limit in bytes ($FFFFFFFF = all); [19..21] pad keys (raw ADB codes, MSB first:
  * up down left right / red blue green yellow / play forward reverse -; $FF = none). */
 static const char *const cs_name[5] = { "OCS", "ECS", "AGA", "CD32", "SAGA" };
@@ -2771,6 +2766,7 @@ static COLD void boot_settings(void)
 	joy_layout = (u8)((f >> 12) & 3);
 	if (joy_layout > 2) joy_layout = 2;
 	joy_on = (f >> 9) & 1;
+	joy2_port = (f >> 14) & 3;
 	/* the loader's reading of the Mac mouse button holds for the takeover only; after a ColdReboot the
 	 * live ADB state carried over by cart_state counts */
 	if (!cart_restart && (HWINFO[22] & 2)) { mouse_left = 1; puts_("[vecs] Mac mouse button held at takeover\n"); }   /* its release is an ADB change */
@@ -2912,6 +2908,7 @@ COLD void vecs_init(void)
 	if (rtg_off) puts_("[vecs] P96 Mac.card disabled by the boot settings: Workbench uses the chip set display\n");
 	fill_screen(0x024);
 	for (i = 0; i < 16; i++) { CIAA(i) = 0; CIAB(i) = 0; }
+	par_write(0, 1, 0);                          /* the parallel port's lines, nothing on it: high */
 	install_diag();
 	/* DENISEID ($DFF07C): an OCS Denise has no ID register; the read returns the floating bus,
 	 * which graphics' get_denise_id() (graphics/c/misc.asm) primes with an INTENA write of $0009 and
@@ -5899,6 +5896,7 @@ COLD void sav_follow(void)
 	ev_new = (1 << EV_N) - 1;
 	pra_apply();
 	cia_write(1, 1, CIAB(1));
+	par_write(1, 0, CIAB(0)); par_write(0, 1, CIAA(1));
 	for (i = 0; i < 8; i++) disp_said[i] = 0;
 	copper_run();
 	last_sig = 0; pal_gen++;
