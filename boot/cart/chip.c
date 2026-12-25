@@ -675,12 +675,12 @@ extern void paula_ser_brk(int on) __attribute__((weak));
 /* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, which custom_write
  * only stores (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
  * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxPER/VOL/DAT,
- * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098) and of
+ * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098, DIWSTRT $08E, DIWSTOP $090, DIWHIGH $1E4) and of
  * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette). The write sites vecs.c
  * patch_plain rewrites to the alias are checked against it, so a register that gets a meaning here, taken out of the
  * table, leaves them too. */
-const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC7C707EFu, 0xFFFFC7C7u,
-                           0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFFBFFFu };
+const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC7C7066Fu, 0xFFFFC7C7u,
+                           0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFBBFFFu };
 /* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
  * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
  * copy what the CPU has drawn, and turns COPER off in INTENA two instructions later: left to the next tick, the
@@ -693,7 +693,9 @@ signed char irq_new;                                 /* negative: such a write c
 void custom_write(u32 off, u16 v)
 {
 	u16 s;
-	if (CUS_PLAIN(off)) { CW(off) = v; return; }
+	if (CUS_PLAIN(off)) { store: CW(off) = v; return; }
+	if (off == 0x1E4) { v = DIWH(v); goto store; }
+	if (off == 0x08E || off == 0x090) { CW(0x1E4) = CR(0x1E4) & ~DIWH_ON; goto store; }     /* DIWHIGH counts no more (vecs.h) */
 	switch (off) {
 	case 0x096:
 		s = sr_raise();
@@ -1064,7 +1066,8 @@ static int strobe(u32 off, u16 *sent)
 	case 0x096: case 0x09A: case 0x09C: case 0x09E: *sent = 0; return 1;
 	case 0x0AA: case 0x0BA: case 0x0CA: case 0x0DA: *sent = 0xF5A5; return 1;     /* AUDxDAT: every write plays */
 	case 0x030: *sent = 0xF5A5; return 1;   /* SERDAT: every write sends a character (two equal ones in a row) */
-	case 0x02A: case 0x036: case 0x098: *sent = 0xF5A5; return 1;     /* VPOSW, JOYTEST, CLXCON: the same value again sets LOF, the counters, CLXCON2 again */
+	case 0x02A: case 0x036: case 0x098: case 0x08E: case 0x090: case 0x1E4:
+		*sent = 0xF5A5; return 1;     /* VPOSW, JOYTEST, CLXCON, DIWSTRT, DIWSTOP, DIWHIGH: the same value again sets LOF, the counters, CLXCON2, DIWH_ON again */
 	}
 	if (off >= 0x140 && off < 0x180 && ((off & 6) == 2 || (off & 6) == 4)) { *sent = 0xF5A5; return 1; }   /* SPRxCTL/SPRxDATA: (dis)arm */
 	if (off >= 0x180 && off < 0x1C0) { *sent = 0xF5A5; return 1; }
