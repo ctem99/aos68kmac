@@ -44,6 +44,7 @@ Index of the source. Details: the topic files in docs/.
     make macchipset # out/MacChipset (install: monitor/install.py <hdf>)
     make net        # out/net/macether.device, daynaport.device, dhcpc, httpget (install: net/install.py <hdf> --id <SCSI ID>)
     make folderfs   # out/folderfs/FolderFileSystem (install: folderfs/install.py <hdf> NAME=PATH)
+    make macserial  # out/MacSerial (install: amiga/serial_install.py <hdf>)
     make parts      # the compiled parts alone, with no ROM file needed (RELEASE=1: the shipped ones)
 
 The ROM (cart/ks.rom, else the AROS ROM of rom/aros/) is read by mkimage.py alone, which makes the image from the
