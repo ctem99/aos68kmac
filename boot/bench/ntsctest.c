@@ -7,7 +7,7 @@
  *      PowerSupplyFrequency (+531), which graphics and timer.device set, and ex_EClockFrequency (+568)
  *   "[ntsctest] delay U us: ticks K, E-clock C of F Hz, VERTB N, highest line H"
  *      a timer.device delay of U microseconds (UNIT_MICROHZ, TR_ADDREQUEST through DoIO) and across it the VIA1 ticks
- *      (diag.h D_TICKS, 3916.8 a second), the E-clock (ReadEClock) and the VERTB interrupts (a server on INTB_VERTB);
+ *      (diag.h D_TICKS, 3878 a second), the E-clock (ReadEClock) and the VERTB interrupts (a server on INTB_VERTB);
  *      then the highest line VPOSR/VHPOSR show over 400 ticks
  *   "[ntsctest] takeover: Agnus id $II, cell A, highest line H; after the return: Agnus id $II, cell B, highest line H"
  *      VBR 0 for the CPU from supervisor mode (exec Supervisor), the interrupts let in until 400 VIA1 ticks have come

@@ -87,6 +87,10 @@ void m16_lines(u32 d, u32 s, u32 n);
 int m16_fill(u32 d, u32 v, u32 n, u32 h, u32 bpr);
 #endif
 
+/* a frame buffer the chip set's picture goes to by MOVE16: RAM and the built-in video's space; not a card's ($90000000 up),
+ * whose answer to a line transfer is not known (Mac.card's line_ok has the same limit) */
+static inline __attribute__((always_inline, unused)) int m16_fb(u32 a) { return a < 0x90000000u || a >> 24 == 0xF9; }
+
 /* n bytes from s to d upward by MOVE16 lines when (d - s) is a multiple of 16, d != s and the copy is safe upward (d
  * below s, or the two apart: each line is read whole before it is written); 1 done, 0 not done (the switch off, too
  * short, the lines do not meet, or an overlap that needs a downward copy): the caller copies. */

@@ -39,7 +39,9 @@
  * themselves (WHDLoad CD32 installs): see "CD32 pad serial protocol" below.
  * Default keys (the "Keypad Keys" preset of Joystick Options): keypad 8/5/4/6 up/down/left/right,
  * Space red, keypad 0 blue, keypad Enter green, keypad . yellow, P play, keypad + forward,
- * keypad - reverse. */
+ * keypad - reverse.
+ * An ADB game pad (pad/pad.c, called through pad_fn) sets joy_bits too: the port answers with the layer off as well, and
+ * the keys stay keyboard keys then. */
 #include "vecs.h"
 
 #define VIA1 ((volatile u8 *)0x50F00000)
@@ -100,7 +102,7 @@ volatile u8 mouse_x, mouse_y, mouse_left, mouse_right;
 
 /* ---- joystick layer ---- */
 u8 joy_keys[JOY_N] = { 0x5B, 0x57, 0x56, 0x58, 0x31, 0x52, 0x4C, 0x41, 0x23, 0x45, 0x4E };
-volatile u8 joy_on, joy_layout = 2;
+volatile u8 joy_on, joy_layout = 2;  /* joy_on: bit 0 the keyboard's layer, bit 1 a game pad (pad/pad.c) */
 volatile u32 joy_bits;              /* 1 << JOY_x while held */
 
 /* ---- CD32 pad serial protocol (layout CD32, layer on) ----
@@ -134,7 +136,7 @@ static void pad_out(void)
 }
 
 /* POTGO written (chip.c custom_write, at IPL 7) */
-void pad_potgo(u16 v)
+SMALL void pad_potgo(u16 v)
 {
 	static const u8 order[7] = { JOY_BLUE, JOY_RED, JOY_YELLOW, JOY_GREEN, JOY_FWD, JOY_RWD, JOY_PLAY };
 	int m = joy_on && joy_layout == 2 && (v & 0x3000) == 0x2000, i;
@@ -201,11 +203,11 @@ static SMALL void key_event(u8 code)
 		if (k == 0x01) sav_req = 1;                             /* a state saved or loaded at the next tick (sav.c) */
 		else if (k == 0x25) sav_req = 2;
 		else if ((u8)(k - 0x12) < 4) sav_req = (u8)((k - 0x11) << 4 | (shift_down ? 1 : 2));   /* file slot 1-4 */
-		else if (k == 0x26) joy_set(!joy_on);
+		else if (k == 0x26) joy_set(!(joy_on & 1));
 		else { ovl_on ^= 1; puts_(ovl_on ? "[vecs] status overlay on\n" : "[vecs] status overlay off\n"); }
 		return;
 	} else {
-		int f = joy_on ? joy_fn(k) : -1;
+		int f = joy_on & 1 ? joy_fn(k) : -1;
 		if (f >= 0) { owner[k] = 2; joy_bits |= 1u << f; return; }
 		owner[k] = 1;
 	}
@@ -334,8 +336,9 @@ extern volatile u32 ticks_c;
 struct dx_adb adb_log[DX_ADB_N];
 volatile u32 adb_log_n;
 volatile u8 adb_req;
+void (*pad_fn)(struct dx_adb *);      /* a game pad's module, at the end of each transaction (pad/pad.c pad_event), or 0 */
 
-static void adb_logit(const u8 *b, int rlen)
+static SMALL void adb_logit(const u8 *b, int rlen)
 {
 	struct dx_adb *e = &adb_log[adb_log_n % DX_ADB_N];
 	int i, n = rlen > 1 ? rlen - 1 : 0;
@@ -343,6 +346,7 @@ static void adb_logit(const u8 *b, int rlen)
 	e->tick = ticks_c; e->cmd = b[0]; e->len = rlen ? (u8)n : 0xFF;
 	for (i = 0; i < n; i++) e->b[i] = b[1 + i];
 	adb_log_n++;
+	if (pad_fn) pad_fn(e);
 }
 
 /* ---- via-macii port ---- */
@@ -402,6 +406,10 @@ static volatile u8 adb_drop;        /* development builds: 1 or 2, the next inte
                                      * as not come (bench/adbtest; diag.h D_ADB_DROP); cleared when taken */
 #endif
 
+/* With a game pad (pad/pad.c) the round is mouse, pad, keyboard and then this pause, in ticks from the keyboard's Talk on
+ * (6.1 ms): the pad is asked about once a frame or more, and the processor has the time between where a reply takes none. */
+#define PAD_WAIT 24
+
 /* VIA1 T1 tick (IPL 6, ~3917 Hz) */
 void adb_tick(void)
 {
@@ -421,7 +429,7 @@ void adb_tick(void)
 	if (adb_req) { addr = adb_req; adb_req = 0; adb_start(addr); return; }
 	/* ticks since the polled device last changed (autopoll replies keep the bus busy, so idle
 	 * time alone never runs out under qemu's 50 Hz autopoll) */
-	if (adb_idle_ticks < 100) return;
+	if (adb_idle_ticks < (pad_fn ? PAD_WAIT : 100)) return;
 	addr = (u8)((last_poll_cmd >> 4) & 15);
 	addr = addr == 2 ? 3 : 2;
 	adb_start((u8)((addr << 4) | 0x0c));
