@@ -697,7 +697,7 @@ static int insert_at(struct tree *t, struct path *p, int l, u32 i, const u8 *r, 
 		u32 d;
 		j = m - 1;
 		sum += 2 + (j < i ? reclen(t, t->tmp, j) : j == i ? len : reclen(t, t->tmp, j - 1));
-		if (sum > cap || tot - sum > cap) continue;
+		if (sum > cap || tot - sum > cap || (!r && m == i)) continue;      /* m == i without r: as m == i + 1, less what r needs */
 		d = 2 * sum > tot ? 2 * sum - tot : tot - 2 * sum;
 		if (!best || d < bestd) { best = m; bestd = d; }
 	}
@@ -1461,6 +1461,12 @@ static struct hwfork *fork_of(struct hw *w, u32 cnid, int rsrc)
 	return 0;
 }
 
+/* "." and ".." stand for folders elsewhere: fsck_hfs calls them illegal names (CatalogCheck.c CheckCatalogName) */
+static int name_ok(const u16 *name, int n)
+{
+	return n >= 1 && n <= 255 && !(name[0] == '.' && (n == 1 || (n == 2 && name[1] == '.')));
+}
+
 static int create(struct hw *w, u32 parent, const u16 *name, int n, int isdir, u32 *id)
 {
 	struct tree *t = T_CAT(w);
@@ -1468,7 +1474,7 @@ static int create(struct hw *w, u32 parent, const u16 *name, int n, int isdir, u
 	struct path p;
 	u32 cnid = g32(w->vh + VH_NEXTID), len, tm = now(w);
 	int e, ex;
-	if (n < 1 || n > 255) return E_BADNAME;
+	if (!name_ok(name, n)) return E_BADNAME;
 	if ((e = folder_get(w, parent, d))) return e;
 	if (g32(d + CR_VALENCE) >= MAXVALENCE || cnid > ID_MAX) return E_FULL;
 	key_cat(key, parent, name, (u32)n);
@@ -1677,7 +1683,7 @@ int hw_rename(struct hw *w, u32 p1, const u16 *n1, int l1, u32 p2, const u16 *n2
 	u8 k1[KEYMAX], k2[KEYMAX];
 	int e = op_begin(w);
 	if (!e && (l1 < 1 || l1 > 255 || p1 < 2)) e = E_NOTFOUND;
-	if (!e && (l2 < 1 || l2 > 255)) e = E_BADNAME;
+	if (!e && !name_ok(n2, l2)) e = E_BADNAME;
 	if (!e) {
 		key_cat(k1, p1, n1, (u32)l1);
 		key_cat(k2, p2, n2, (u32)l2);
@@ -1690,7 +1696,7 @@ int hw_label(struct hw *w, const u16 *name, int n)
 {
 	u8 k1[KEYMAX], k2[KEYMAX];
 	int e = op_begin(w);
-	if (!e && (n < 1 || n > 255)) e = E_BADNAME;
+	if (!e && !name_ok(name, n)) e = E_BADNAME;
 	if (!e && !(e = cat_key(w, HFS_CNID_ROOT_FOLDER, k1))) {
 		key_cat(k2, HFS_CNID_ROOT_PARENT, name, (u32)n);
 		if (!(e = rename_obj(w, k1, k2))) {

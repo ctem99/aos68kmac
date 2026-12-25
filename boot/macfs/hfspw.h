@@ -2,8 +2,8 @@
  * reader, asks hw_open whether it can be written, and passes every change through the calls below; its read
  * callback lays hw_overlay over what it read, so that the reader sees changes not yet on the medium.
  *
- * Results are the E_ codes of macfs.h, 0 = done. Names are decomposed UTF-16 in the host's byte order,
- * 1 to 255 characters. After a failure of the medium in the middle of a change the volume is read only
+ * Results are the E_ codes of macfs.h, 0 = done. Names are decomposed UTF-16 in the host's byte order, 1 to 255
+ * characters, not "." or "..". After a failure of the medium in the middle of a change the volume is read only
  * (v->rw = 0) and every later change gives E_WRPROT. */
 #ifndef HFSPW_H
 #define HFSPW_H
@@ -12,10 +12,6 @@
 
 struct hw;                              /* a volume open for writing */
 struct hwfork;                          /* a fork open for writing, one for all users of it */
-
-/* From the volume layer, not in macfs.h: len bytes at the byte offset off of the medium, any alignment;
- * 0 or E_IO. Nothing is held back: the order of the calls is the order on the medium. */
-int  vol_write(struct vol *v, u64 off, u32 len, const void *buf);
 
 /* hv: the volume as the reader opened it. A volume that cannot be written gives E_WRPROT and *why, the
  * reason. Nothing is written before the first change. */
