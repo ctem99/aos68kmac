@@ -2481,6 +2481,7 @@ u8 exc_old;                             /* cart.S: entered at exc_hook, not at e
 u32 own_alert[2];                       /* the alert's number (0 none), the frame */
 extern u32 m68k_regs[];                 /* m68k.c: d0-d7, a0-a6 of the program */
 #define EXC_ROOM 60                     /* cart.S */
+extern u32 m68k_sp, trace_give(u32 frame, u32 at);  /* m68k.c, chip.c */
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
 	u16 sr = *(volatile u16 *)frame, fv = *(volatile u16 *)(frame + 6);
@@ -2494,9 +2495,15 @@ __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 	{
 		int c;
 		/* a MOVEC whose control register vbr.c vbr_search set to $FF0-$FFF (VBR, the MMU's registers; the ROM's reset code) */
-		if (v == 4 && (*(volatile u16 *)pc & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(pc + 2) & 0x0FF0) == 0x0FF0) { vbr_movec(m68k_regs, frame); return 0; }
+		if (v == 4 && (*(volatile u16 *)pc & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(pc + 2) & 0x0FF0) == 0x0FF0) { vbr_movec(m68k_regs, frame); c = 0; goto did; }
 		h = v < 32 && exc_old && vbr_tab[v] == (u32)exc_hook2 ? vbr_chain[v] : m68k_handler((int)(v & 255));   /* called by a program's handler: the one before it */
 		c = m68k_compat(frame, v);                     /* 68000 compatibility (m68k.c) */
+did:
+		if (!c && sr & 0x8000) {                       /* carried out, and the program traces it (T1) */
+			m68k_sp = trace_give(frame, pc);
+			if (m68k_sp == 1) goto own;
+			return 1;
+		}
 		if (c >= 0) return (u32)c;
 	}
 	/* exec Supervisor() raises a privilege violation on purpose at "ori.w #$2000,sr" (007C 2000) */

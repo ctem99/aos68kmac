@@ -770,8 +770,9 @@ fix_tab:
 	.long	goaway_eth, goaway_eth_end, goaway_eth_end	/* a Mac without Ethernet */
 	.long	0
 
-/* trace (vector 9): end of a traced write to the custom page or a CIA page (IPL 7 as above) */
-	.globl	trace_hook, trace_orig
+/* trace (vector 9): end of a traced write to the custom page or a CIA page (IPL 7 as above). An instruction that the program
+ * traces, trapped or not, goes on to its own vector 9 */
+	.globl	trace_hook
 trace_hook:
 	ori.w	#0x0700, %sr
 	ISTACKM	trace_sp, 2
@@ -779,17 +780,30 @@ trace_hook:
 	move.l	16(%sp), -(%sp)			/* the frame */
 	jsr	trace_c
 	addq.l	#4, %sp
-	tst.l	%d0
-	beq.s	2f
-	tst.b	irq_new
+	cmp.w	#0x0800, trace_ipl		/* T1 or T0: the program traces, too, or alone */
+	bhs.s	2f
+1:	tst.b	irq_new
 	bmi.s	trap_irq
-	moveq	#1, %d0
-2:
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	move.l	(%sp), %sp
-	beq.s	1f
 	rte
-1:	jmp	([trace_orig])
+2:	clr.l	-(%sp)
+	move.l	20(%sp), -(%sp)			/* the frame */
+	jsr	trace_give			/* chip.c: the frame that enters the program's vector 9 */
+	addq.l	#8, %sp
+	subq.l	#1, %d0
+	bcs.s	1b
+	beq.s	3f
+	addq.l	#1, %d0
+	move.l	%d0, 16(%sp)
+	tst.b	irq_new
+	bpl.w	.Ldone
+	move.l	%d0, %a0
+	move.l	%d0, %a1			/* a frame of format 0 already */
+	bra.s	.Ltrap_a1
+3:	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	move.l	(%sp), %sp			/* no room for the handler: vecs.c exc_report, the restart */
+	bra.w	exc_hook
 /* the write of a trap just completed set INTENA or INTREQ bits (chip.c irq_new): the interrupt that is due now is
  * dispatched, its level's frame (format 0, which l6_disp's handlers return with) made of the trap's at that one's end:
  * format 2 (the trace, 12 bytes) or 7 (the access fault, 60) */
@@ -802,7 +816,9 @@ trap_irq:
 	move.b	12(%a0), %d0			/* SSW CP, CU, CT, CM: RTE has more to do with it, the next tick dispatches */
 	and.b	#0xF0, %d0
 	bne.w	.Ldone
-1:	move.l	%a1, -(%sp)
+1:
+.Ltrap_a1:
+	move.l	%a1, -(%sp)
 	moveq	#7, %d0				/* 7 too while an instruction is let through and traced (chip.c tracing) */
 	and.b	(%a0), %d0
 	move.l	%d0, -(%sp)
@@ -887,7 +903,9 @@ aline_hook:
 	btst	#11, %d1			/* $A800: a c2p routine's entry (vecs.c c2p_site; a program's site only) */
 	bne.w	.Lal_c2p
 .Lal_take:
-	btst	#5, (%a0)			/* S of the stacked SR */
+	move.l	%d0, %a4			/* for the program's trace (.Lal_tr): the address, T1 */
+	move.b	(%a0), %d7
+	btst	#5, %d7				/* S of the stacked SR */
 	bne.s	1f
 	move.l	%usp, %a3
 	move.l	%a3, 60(%sp)
@@ -991,10 +1009,11 @@ aline_hook:
 	jsr	custom_write
 	addq.l	#8, %sp
 	tst.b	irq_new				/* INTENA or INTREQ with SET: an interrupt due is taken now */
-	bpl.s	.Lal_done
-	addq.l	#1, aline_n
-	bra.w	.Lal_disp
+	bmi.s	.Lal_irq
 .Lal_done:
+	tst.b	%d7
+	bmi.s	.Lal_tr
+.Lal_cnt:
 	addq.l	#1, aline_n
 .Lal_ret:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
@@ -1017,7 +1036,22 @@ aline_hook:
 	lea	16(%sp), %sp
 	tst.b	irq_new
 	bpl.s	.Lal_done
+.Lal_irq:
+	tst.b	%d7
+	bmi.s	.Lal_tr
 	addq.l	#1, aline_n
+	bra.s	.Lal_disp
+.Lal_tr:					/* the program traces it (T1): chip.c trace_give */
+	addq.l	#1, aline_n
+	move.l	%a4, -(%sp)
+	move.l	68(%sp), -(%sp)			/* the frame */
+	jsr	trace_give
+	addq.l	#8, %sp
+	subq.l	#4, 64(%sp)			/* the trace's own frame */
+	subq.l	#1, %d0
+	beq.w	.Lal_pass			/* no room for its handler */
+	addq.l	#1, %d0
+	move.l	%d0, 64(%sp)
 	bra.s	.Lal_disp
 .Lal_blt:					/* a program back at the rows of its blit (chip.c blit_park)? */
 	sub.l	#blt_al, %d0
@@ -1068,19 +1102,19 @@ aline_hook:
 	tst.l	%d0
 	beq.s	3f
 	move.l	%d0, 2(%a0)			/* not taken: the routine goes on there, every register as at its entry */
-	bra.w	.Lal_done
+	bra.w	.Lal_cnt
 3:	move.l	60(%sp), %a1			/* the program's a7: the return address */
 	btst	#5, (%a0)
 	bne.s	1f
 	move.l	(%a1)+, 2(%a0)
 	move.l	%a1, %usp
-	bra.w	.Lal_done
+	bra.w	.Lal_cnt
 1:	move.l	(%a1), %d0			/* from supervisor mode: the frame moves up over the return address */
 	move.w	(%a0), 4(%a0)
 	move.l	%d0, 6(%a0)
 	move.w	#0x0028, 10(%a0)		/* format 0, vector 10 */
 	addq.l	#4, 64(%sp)
-	bra.w	.Lal_done
+	bra.w	.Lal_cnt
 .Lal_pass:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	addq.l	#4, %sp
@@ -1497,7 +1531,6 @@ sstate_orig:	.long	0
 ires_orig:	.long	0
 	.globl	super_probe_c
 super_probe_c:	.long	0
-trace_orig:	.long	0
 l6_sp:		.long	0			/* ISTACKM: the interrupted sp of each handler */
 acc_sp:		.long	0
 trace_sp:	.long	0
