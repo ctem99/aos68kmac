@@ -529,6 +529,11 @@ table", at address 0 as on a 68000.
 - Writes into vbr_tab (a program that reads VBR with MOVEC and writes, for example, $6C(VBR)): the page is
   write protected; each long written goes into the same slot of the Amiga table and vbr_tab keeps its
   value. Writing back a value read from vbr_tab restores the handler the Amiga table had at start.
+  The slot itself holds that value all the time, so writing it back changes no cell: chip.c vbr_took goes by the words
+  that the access wrote for certain (a MOVE, a MOVEM's registers, a MOVE16 line, a pending write-back), and restores
+  the handler in a slot that got a value of a program's own this way before (vbr_prog). A slot that a program only
+  saved and wrote back, with the whole table for instance, keeps the handler that the Amiga table holds now, which
+  another program may have written there itself.
 - A program that moves VBR to a table of its own (MOVEC to VBR, for example 68040.library): the next VIA1
   tick adopts that table as the Amiga table and sets VBR back to vbr_tab; slots of the new table that
   hold the cartridge's values get the previous Amiga table's handlers. This needs the new table to send

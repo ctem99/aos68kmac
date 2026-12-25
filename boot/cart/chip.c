@@ -936,17 +936,21 @@ void low_open(void)
 	pte_put(pte_low, *pte_low & ~4u, 0);
 }
 /* bytes [a, a + n) of vbr_tab written (in the cells now, through the alias): each long touched goes
- * to the Amiga table, the slot gets its value from snap back (vbr.c vbr_wrote) */
-static u32 vbr_snap[256];
-static void vbr_took(u32 a, u32 n)
+ * to the Amiga table (vbr.c vbr_wrote), here slot s, which held o and gets it back. [lo, hi): the words of the table that
+ * the access wrote for certain. A slot among them that still holds o had its own value written: a program puts back what
+ * it read. That counts once a value of a program's own came into the slot this way (vbr_prog); a slot that a program
+ * only saved and wrote back with the whole table keeps the handler that the Amiga table has now. */
+static u32 vbr_prog[8];
+static __attribute__((noinline, optimize("Os"))) void vbr_took(u32 s, u32 o, u32 lo, u32 hi)
 {
-	u32 s = (a - (u32)vbr_tab) >> 2, e = (a + n - 1 - (u32)vbr_tab) >> 2;
-	for (; s <= e && s < 256; s++) {
-		u32 v = vbr_w[s];
-		if (v == vbr_snap[s]) continue;
-		vbr_w[s] = vbr_snap[s];
-		vbr_wrote((int)s, v);
-	}
+	u32 v, b = 1u << (s & 31), *by = &vbr_prog[s >> 5];
+	if (s > 255) return;
+	v = vbr_w[s];
+	if (v != o) *by |= b;
+	else if (2 * s + 1 >= lo && 2 * s < hi && (*by & b)) *by &= ~b;
+	else return;
+	vbr_w[s] = o;
+	vbr_wrote((int)s, v);
 }
 
 /* bytes of an access of SIZE s (SSW, write-back status): 0 long, 1 byte, 2 word, 3 line (MOVE16) */
@@ -968,13 +972,13 @@ static void do_wb1(u32 a, u32 d, u32 size, int slot1, int custom_only, int skip_
 		return;
 	}
 	if (vbr_page(a)) {
-		u32 al = 0x00DFB000 + (a & 0xFFF), n = size == 0 ? 4 : size == 1 ? 1 : 2, i;
+		u32 al = 0x00DFB000 + (a & 0xFFF), w = (a & 0xFFF) >> 1, e = w + (size == 0 ? 2 : 1), s = w >> 1, o = vbr_w[s], o1 = vbr_w[s + 1];
 		if (skip_custom) return;
-		for (i = 0; i < 256; i++) vbr_snap[i] = vbr_w[i];
 		if (size == 0) *(volatile u32 *)al = d;
 		else if (size == 2) *(volatile u16 *)al = (u16)d;
 		else *(volatile u8 *)al = (u8)d;
-		vbr_took(a, n);
+		vbr_took(s, o, w, e);
+		if (e > 2 * s + 2) vbr_took(s + 1, o1, w, e);
 		return;
 	}
 	if (cia) {
@@ -1082,6 +1086,7 @@ static int cia_tr;                  /* tracing a write to a CIA page: 1 CIA-A, 2
 static int cia_rd, cia_icr, cia_lo; /* tracing a read of a CIA page (bit 0 CIA-A, bit 1 CIA-B), of its ICR, of its TODLO */
 u32 ciardfaults_c;
 static int vbr_tr;                  /* tracing a write to the private vector table */
+#define VBR_SNAP ((volatile u32 *)(MM_SCRATCH_PAGE + 0x400))   /* the table before it; below lie the cells of a traced read of Akiko */
 volatile u32 *void_tr;              /* tracing a write to a page with nothing behind it (or Akiko's): its descriptor, */
 u32 void_old;                       /* its value between traces */
 static u32 cia_tr_a, cia_tr_n;
@@ -1217,6 +1222,16 @@ static __attribute__((noinline)) void movem_range(const u16 *pc)
 	if ((op & 0x38) != 0x20) tr_hi = ex_lo + n;
 	else tr_lo = ex_hi > n ? ex_hi - n : 0;
 }
+/* The words of the private vector table that the instruction which faulted on it writes for certain when it is restarted:
+ * tr_lo-tr_hi (vbr_took; no write into the custom page is traced with this one) */
+static __attribute__((noinline, optimize("Os"))) void vbr_range(u32 frame)
+{
+	const u16 *pc = (const u16 *)F32(2);
+	tr_lo = ex_lo = (F32(0x14) & 0xFFF) >> 1;
+	tr_hi = ex_hi = ex_lo + (F16(0x0C) & 0x60 ? 1 : 2);
+	if (*pc >> 7 == 0x4880 >> 7) movem_range(pc);
+	else if (*pc >> 6 == 0xF600 >> 6) tr_hi = (tr_lo &= ~7u) + 8;   /* MOVE16 */
+}
 /* The access fault contract (M68040 UM 8.4.6, Table 8-6): what acc_fault_c takes. Everything else goes to
  * the old vector (cart.S acc_orig: the program's or Kickstart's handler, else the crash record), and so does a fault
  * that the fault-loop guard (acc_fault_c, below) finds coming back without its instruction completing.
@@ -1325,7 +1340,8 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 		 * whole table, so a MOVEM is caught too */
 		vbr_fault_c++;
 		if (wbs_done(frame, ssw)) return 1;
-		for (i = 0; i < 256; i++) vbr_snap[i] = vbr_w[i];
+		for (i = 0; i < 256; i++) VBR_SNAP[i] = vbr_w[i];
+		vbr_range(frame);
 		vbr_tr = 1;
 		pte_put(pte_vbr, *pte_vbr & ~4u, pg);
 		trace_one(frame);
@@ -1474,6 +1490,14 @@ int acc_fault_c(u32 frame)
 	return r;
 }
 
+/* The private vector table write protected again, what the traced instruction wrote taken (nothing for certain when it did not
+ * complete) */
+static __attribute__((noinline, optimize("Os"))) void vbr_shut(void)
+{
+	u32 i;
+	pte_put(pte_vbr, *pte_vbr | 4u, (u32)vbr_tab & ~0xFFFu);
+	for (i = 0; i < 256; i++) vbr_took(i, VBR_SNAP[i], tr_lo, tr_drop ? 0 : tr_hi);
+}
 int trace_c(u32 frame)
 {
 	u32 i;
@@ -1494,8 +1518,7 @@ int trace_c(u32 frame)
 	}
 	if (vbr_tr) {
 		vbr_tr = 0;
-		pte_put(pte_vbr, *pte_vbr | 4u, (u32)vbr_tab & ~0xFFFu);
-		vbr_took((u32)vbr_tab, 1024);
+		vbr_shut();
 	}
 	if (void_tr) {
 		*void_tr = void_old;
