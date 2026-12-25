@@ -1031,6 +1031,8 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   step of the timer (157.7 -> 159.1 us a render), also with such sprites standing; a frame that is drawn and has them about
   1.4 us for each line without bitplanes; a line without bitplanes whose sprite changes 110 us a Mac row, less than a row of the playfield (138);
   a line with a sprite finer than the playfield's pixels 28 us (250 at 32 bits, where 640 pixels go through the palette, not 320).
+  Every program pays the questions a drawn line asks (HWProbe SPEED, two runs before, two after): a full redraw 0.3 ms more (hires 16
+  colours 33.85 -> 34.13 ms, interlaced 64.96 -> 65.25), a scrolled frame 0.05 ms of 17, one scrolled sideways 0.2 ms of 29.6.
 - The collisions (chips.c "collisions"; HRM A, CLXDAT: "This address reads (and clears) the collision detection register"): from a
   program's first read of CLXDAT on each line of a drawn frame has a word for what is found on it. cx_read, called by the trap of
   the read (cart/chip.c acc_take), gives the lines between the read before and the beam, and forgets them; a line counts when the
