@@ -346,7 +346,7 @@ IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/d
           $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 $(OUT): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG)
-# the boot disk with an Apple_HFS partition of N MB (4 to 31) in place of 24 (below 24: no slot files for save
+# the boot disk with an Apple_HFS partition of N MB (4 to 1000) in place of 24 (below 24: no slot files for save
 # states): make out/HD00_512-hfs16.hda
 $(O)/HD00_512-hfs%.hda: $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG) --hfs-mb $*
