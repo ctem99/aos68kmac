@@ -30,7 +30,9 @@ _Static_assert(BO_RAM == 5 * VW + 2 * KINDS * VW + BW * BH, "BO_RAM");
 static u8 *line, *room, *ball;
 static u8 span[4][BH];                    /* each row of the ball: from span[0] on, before span[1]; of its shadow [2], [3] */
 static u32 sfb, srow, sd, made;           /* the picture on the screen: address, the screen's bytes a row, its depth */
-static u32 px[2][C_N];                    /* a pixel of each colour in the screen's depth; at odd places (1 and 2 bits mix the shadow) */
+/* A pixel of each colour in the screen's depth, by the row's and the column's oddness: 2 bits mix the shadow of two greys; 1 bit has the wall one
+ * black in four, the shadow three in four, lines and red black. */
+static u32 px[2][2][C_N];
 static u8 cv[C_N];                        /* a colour's byte in a row being made: 8 bits its pixel, else its number */
 static int bx, by, vx, vy, ph, dir;       /* the demo's variables */
 static int ox, oy;                        /* where the last frame has the box; its rim may lie outside the picture, the figures in it do not */
@@ -175,7 +177,7 @@ static u32 *turn(int y, u32 m0, u32 m1)
 {
 	const u8 *f = line + m0;
 	u32 *o = (u32 *)(line + VW), *t = o, n = m1 - m0, v = 0;
-	const u32 *p0 = px[y & 1], *p1 = px[~y & 1];
+	const u32 *p0 = px[y & 1][0], *p1 = px[y & 1][1];
 	if (sd >= 16) {
 		n--;
 		if (sd == 32) __asm__ volatile("1:\tmove.b (%0)+,%3\n\tmove.l (%4,%3.l*4),(%1)+\n\tdbra %2,1b" : "+a"(f), "+a"(t), "+d"(n), "+d"(v) : "a"(p0) : "cc", "memory");
@@ -241,21 +243,25 @@ int boing_start(int first, u8 *ram, u32 at, u32 row, u32 w, u32 h, u32 d)
 		if (d == 32) c = r << 16 | g << 8 | b;
 		else if (d == 16) c = r >> 3 << 10 | g >> 3 << 5 | b >> 3;
 		else if (d == 2) c = idx2[i];
-		else if (d == 1) c = i == C_LINE || i == C_RED;
+		else if (d == 1) c = i != C_WHITE && i != C_EDGE;
 		else boing_entry((int)i, (int)d, &c);
-		px[0][i] = px[1][i] = c;
+		px[0][0][i] = px[0][1][i] = px[1][0][i] = px[1][1][i] = c;
 		cv[i] = d == 8 ? (u8)c : (u8)i;
 	}
-	if (d < 4) for (i = C_SHADOW; i <= C_LSHADOW; i++) { px[0][i] = px[0][C_WALL]; px[1][i] = px[0][C_LINE]; }
+	if (d == 2) for (i = C_SHADOW; i <= C_LSHADOW; i++) { px[0][0][i] = px[1][1][i] = px[0][0][C_WALL]; px[0][1][i] = px[1][0][i] = px[0][0][C_LINE]; }
+	if (d == 1) px[0][0][C_WALL] = px[0][1][C_WALL] = px[1][1][C_WALL] = px[0][0][C_SHADOW] = 0;
 	/* The room in the middle of the screen: in the picture its walls stand at 72 and 432, 12 right of the middle. A screen too narrow for that
 	 * has the picture in the middle, so that the ball is never cut off. To the nearest whole long. */
 	x = (w - VW) / 2; y = (h - VH) / 2;
 	if (x >= 12) x -= 12;
 	if (d < 32) x = (x + 16 / d) & ~(32 / d - 1);
 	{
-		u32 c = px[0][C_WALL], *p;
-		for (i = d; i < 32; i <<= 1) c |= c << i;
-		for (i = 0; i < h; i++) for (p = (u32 *)(at + i * row); p < (u32 *)(at + i * row + w * d / 8); ) *p++ = c;
+		u32 c[2], *p, k;
+		for (k = 0; k < 2; k++) {
+			c[k] = d == 32 ? px[k][0][C_WALL] : px[k][0][C_WALL] << d | px[k][1][C_WALL];
+			for (i = 2 * d; i < 32; i <<= 1) c[k] |= c[k] << i;
+		}
+		for (i = 0; i < h; i++) for (k = (i ^ y) & 1, p = (u32 *)(at + i * row); p < (u32 *)(at + i * row + w * d / 8); ) *p++ = c[k];
 	}
 	sfb = at + y * row + x * d / 8;
 	rooms();

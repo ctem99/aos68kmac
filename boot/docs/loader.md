@@ -37,8 +37,9 @@ the drives module puts it in its place before DOS and exec restarts with it: boo
   next. The picture is 480 x 360 on every screen, its room in the middle, one of its pixels one of the screen's, with the wall going on round it: the demo's
   sphere, shadow and room are worked out for that size at the start, not enlarged from its 320 x 200. Its work memory lies behind the payload.
   Only seven places of the colour table are changed, chosen through the driver's gamma table (cscGetGamma); a message box keeps its black and
-  white. In 24-bit addressing it is drawn too, until the gate restarts the Mac in 32-bit addressing, where it begins anew. Not begun with M held or
-  on a screen smaller than 480 x 360. No sound.
+  white. In 24-bit addressing it is drawn too, until the gate restarts the Mac in 32-bit addressing, where it begins anew. With 1 bit a pixel
+  the wall is one black in four, the shadow three in four, lines and the ball's red black; that plain look is the one for black and white
+  screens, without finer greys. Not begun with M held or on a screen smaller than 480 x 360. No sound.
   Checked (2026-12-25): position, turn and colours against 240 frames of the running demo; the drawing alone on a 68k core at 1, 2, 4, 8, 16 and
   32 bits (640x480) and at 512x384 to 1152x870, eight pictures each, equal to the pixel to a reference written apart from it; in qemu at 640x480x8,
   under -icount shift=5 (32 ns an instruction), 174 of 179 frames drawn, each equal. Not on a real Mac.
