@@ -309,7 +309,7 @@ COLD int vbr_virtual(int on, u32 pc)
 {
 	int i;
 	if (on) {
-		if (!vbr_low_w || vbr_get(27) >= 0x00E00000) return 0;
+		if (!vbr_low_w || vbr_own(27, vbr_low_w[27], vbr_low[0][vbr_guard[27] - 1]) >= 0x00E00000) return 0;
 		low_own(0);
 		virt_on(pc);
 	} else {
