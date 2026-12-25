@@ -294,14 +294,14 @@ def scan_own(out, layout, work):
 
 
 def leave_out(img, lay):
-    """the file "Mac Boot" from the image and layout of the Mac part of an installed disk (mkimage.build_disk without an Amiga partition): without the blocks of zeros of the save states' slot files (all but
+    """the file "Mac Boot" from the image and layout of the Mac part of an installed disk (mkimage.disk_parts): without the blocks of zeros of the save states' slot files (all but
     the first block of each, its head: mkimage.state_file). The map's last block, which the installer clears before it
     writes the map, holds what is left out (amiga/installer.c read_runs): 'MBRL', version 1, the image's blocks, the
     number of runs, per run its first block and its blocks; last the complement of the sum of the longs before it"""
     at, n = MK.HFS_START, lay['hfs_blocks']
     vol = img[at * B:(at + n) * B]
     runs = []
-    for i in range(MK.STATES if n >= MK.HFS_BLOCKS else 0):        # as mkimage.build_image
+    for i in range(MK.STATES if n >= MK.HFS_BLOCKS else 0):        # as mkimage.image_parts
         st, cnt = MK.hfs_extent(vol, 'State %d' % (i + 1))
         runs.append((at + st + 1, cnt - 1))
     runs.sort()
@@ -330,7 +330,7 @@ def build_cd(out, build, ks, systems, work, installer=None, autorun=None, kicks=
     s1, s2, cart, ksd, alloc, menu, hw, mods = boot
     assert len(drv) <= CDB, 'driver larger than one 2048-byte block'
 
-    macboot = leave_out(*MK.build_disk(build, ksd))
+    macboot = leave_out(*MK.disk_parts(build, ksd))
 
     # systems, full size first, then repacked
     own = installer_base(systems, kickstarts.version(boot[3]))[0]
@@ -411,7 +411,7 @@ def build_cd(out, build, ks, systems, work, installer=None, autorun=None, kicks=
         for i, e in enumerate(m2048): put((i + 1) * CDB, e)
         put(DRV_BLOCK * B, drv)
         put(DRV_BLOCK * CDB, drv)
-        put(hfs_start * B, hfs)
+        hfs.write(f, hfs_start * B)
         put(pay_start * B, part)
         put(lay['rpt'] * B, rpt)
         for (k, pname, path, blocks), st in zip(allparts, starts):

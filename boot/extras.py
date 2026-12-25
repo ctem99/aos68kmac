@@ -29,7 +29,8 @@ STARTUP = b'C:Copy ENVARC: RAM:ENV ALL\nC:Assign ENV: RAM:ENV\n'
 # Level); network and toolbox: recommended where the SCSI bus has the BlueSCSI's network device, a BlueSCSI with its Toolbox
 # on, else optional
 GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('Monitor', 'essential'))),
-          ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('DiskImageGui', 'optional'), ('MacFloppy', 'recommended'), ('HWProbe', 'recommended'))),
+          ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('DiskImageGui', 'optional'), ('MacFloppy', 'recommended'), ('HFSPlusWrite', 'optional'),
+                         ('HWProbe', 'recommended'))),
           ('Software', (('WHDLoad', 'recommended'), ('AHI', 'recommended'), ('CD32', 'optional'))),
           ('Connections', (('AmiTCP', 'recommended'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('SharedFolder', 'toolbox'), ('MIDI', 'optional'), ('Printer', 'optional'),
                            ('Modem', 'optional'), ('Serial', 'optional'), ('Kermit', 'optional'))))
@@ -143,6 +144,9 @@ def table(build, amiga, p96_files=None):
         ('MacFloppy', 'Mac Floppy Drive', 'PC and Mac disks in the Mac\'s own floppy drive',
          lambda v: mfd.install(v, build),
          [('Mark', 'Devs/macfloppy.device'), ('Needs', 'MacDisks'), ('Take', 'Tools/EjectFloppy.info', 'Tool', fast)] + mount('PCFD', 'MACFD')),
+        ('HFSPlusWrite', 'Writing on HFS+ Volumes', 'Makes the Mac\'s HFS+ volumes writable; back them up first',
+         lambda v: cdfs.install_hfsplus_write(v, b('macfs', 'MacFileSystem' + cdfs.WRITER)),
+         [('Mark', 'L/MacFileSystem' + cdfs.WRITER), ('Needs', 'MacDisks')]),
         ('CD32', 'CD32 Disc Support', 'cd.device and a place for saved games, for CD32 programs',
          lambda v: cd32.install(v, lambda f: a(f) if f == 'cdtest' else b(f)),
          [('Mark', 'Devs/cd.device'), ('Drawer', cd32.NV_DRAWER, cd32.NV_LOCATION), ('Take', cd32.NV_LOCATION, 'Copy', cd32.NV_LOCATION)]),

@@ -237,7 +237,8 @@ Python versions run with the packed tool on 2026-12-24, each with one hard drive
   MB, Work on the rest (`--work 0`: none). Limits: boot/docs/install.md "Installer", Sizes. Without them the volume keeps its size and is the only
   partition; one that is no whole number of MB, or has no room for the port's files, gets a larger partition, with a note. The image's unused blocks are holes where the host's volume has them.
 - `--hfs-mb`: MB of the Mac volume on the hard drive (HFS, read and written by Mac OS and by the Amiga): 24 to 1000, default 24. A larger one has room for
-  whole systems in drawers that the Mac starts from (boot/docs/drives.md) and for disk images and files. The build holds the volume in memory.
+  whole systems in drawers that the Mac starts from (boot/docs/drives.md) and for disk images and files. It is written into the
+  image piece by piece: the build needs no more memory for a larger one, and what is empty are holes where the host's volume has them, else zeros.
 - `--p96`: Picasso96 2.0, its Aminet LhA archive or a drawer of its files. Without it the image has the chip set
   display only.
 - `--kickstarts`: further Kickstart files for Devs/Kickstarts, where WHDLoad looks for them and the Mac can start from them (boot/docs/bootmenu.md "Kickstart files"): ROM images, their .RTB files (Aminet
