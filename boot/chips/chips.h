@@ -48,6 +48,21 @@ struct rtab {
 	u16 mq[4 * 256];                        /* paula.c: the manual-mode word queues (paula_mem) */
 };
 
+/* a shown line kept for CLXDAT (cart/sprite.c Collisions on demand) */
+struct cx {
+	u16 len;                      /* the record's bytes: this, a long per plane looked at, the sprites (sprite.c struct cxs) */
+	u8 ns, np;                    /* sprites, planes */
+	u8 fl, en, mv, am;            /* CX_*; planes looked at and their values (CLXCON); px: XORed with this */
+	s16 x0, w, g0, g1;            /* as spr_pixels */
+	s16 a, b;                     /* the pixels [a, b) that show planes; bits 0 outside */
+	s16 o1, o2, lim;              /* the bit of the odd, even planes' fetch at pixel 0; bits fetched, 0 outside */
+	u8 res, pw;
+	s16 y, n;                     /* its line; the lines from it on that are the same: no sprites, bit 0 looked for (vecs_render) */
+	s32 v[2];                     /* n > 1: the odd, even planes' way from line to line */
+	const u8 *px;
+};
+#define CX_MAX (int)(sizeof(struct cx) + 8 * 4 + SPR_NP * 16)     /* the longest record */
+
 struct ch_cart {
 	unsigned short size, ops;                       /* of this structure and of struct ch_ops */
 	/* the frame and its tables */
@@ -67,13 +82,13 @@ struct ch_cart {
 	/* the border */
 
 	/* the display window */
+	int *idl_left;                                  /* so many idle frames from now one goes through its lines all the same; 0: none */
 
 	/* colours within a line */
 
 	/* CPU writes at their line */
 	void (*beam_live)(void);
 	unsigned int *trap_fr;                          /* the frame of the write trap at work: the writer's SR first */
-	unsigned int *ci_frame;                         /* the beam's frame, after beam_live */
 	int *s_firstp, *s_lastp;                        /* the picture's first and last line in the frame scanned last, -1: none */
 	int *on0;                                       /* VBR 0: a read of the beam traps and is exact */
 	unsigned short *cop_ln;                         /* the line of the copper's move that set COPER in INTREQ, CW_NOLN: none since */
@@ -83,8 +98,13 @@ struct ch_cart {
 
 	/* sprites */
 
-	/* collisions */
-
+	/* collisions (cart/sprite.c) */
+	unsigned short *spr_clx, **spr_clxp;            /* what is found without its line; where cx_work puts what it finds */
+	unsigned char **spr_cq;                         /* the lines kept: struct cx (their bytes: bm_calls.h spr_cqn), */
+	int *spr_cqm;                                   /* the room for them, */
+	unsigned char *spr_cqp, *clx_rd;                /* planes among them; the program has read CLXDAT */
+	void (*cx_work)(const struct cx *q);
+	unsigned int *ci_frame;                         /* the beam's frame, as beam_live leaves it */
 };
 
 struct ch_ops {
@@ -94,9 +114,10 @@ struct ch_ops {
 	unsigned int (*row)[2];                         /* each Mac row's border: the pixel left and right of the picture, BD_NONE: not known */
 	int (*bd_runs)(const struct cev *ev, unsigned int nev, const unsigned short *r, int direct);   /* the scanned frame's colours; 1: rows to fill */
 	void (*bd_rows)(unsigned int y0, unsigned int y1, unsigned int v);      /* rows [y0, y1) were filled with v whole (BD_NONE: with anything) */
-	void (*bd_fill)(const int *map, int full);      /* the frame is drawn: its border, where it differs */
+	void (*bd_fill)(const int *map, int full);      /* the frame is drawn: its border, where it differs; its place (dw_line) */
 
 	/* the display window */
+	const int *(*dw_line)(int at, int wd, int xs, int s);   /* a line's place on the Mac screen: {ox, cx, wd} (chips.c) */
 
 	/* colours within a line */
 
@@ -108,8 +129,10 @@ struct ch_ops {
 
 	/* sprites */
 
-	/* collisions */
-
+	/* collisions: those of each line, given out as the beam passes it */
+	unsigned short *(*cx_new)(void);                /* a frame is about to be drawn: a word for each of its lines, or 0 */
+	void (*cx_pin)(void);                           /* the kept lines with planes worked out; none kept: all is forgotten */
+	void (*cx_read)(void);                          /* CLXDAT is read: its cell, with the beam's cells up to now */
 };
 extern const struct ch_ops *co;          /* cart/vecs.c */
 #endif

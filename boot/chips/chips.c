@@ -237,10 +237,68 @@ static __attribute__((noinline)) void bd_draw(const int *m, int full)
 	bd_out(&l); bd_out(&t);
 	bd_lo = MAXROWS; bd_hi = 0;
 }
+static void dw_end(void);                       /* the display window */
 /* the frame drawn: nothing to look at when neither the display's setup nor a run changed */
-static void bd_fill(const int *m, int full) { if (full || bd_lo < bd_hi) bd_draw(m, full); cw_b1 = CW_LINES; }
+static void bd_fill(const int *m, int full) { if (full || bd_lo < bd_hi) bd_draw(m, full); cw_b1 = CW_LINES; dw_end(); }
 
-/* ---- the display window ---- */
+/* ---- the display window ----
+ * DIWSTRT's horizontal start is a place on the screen: "A starting position of ($81,$2C) centers a normal size display"
+ * (HRM 3, Bitplanes and Windows of All Sizes), 320 lores pixels from $81 on, so that the Mac screen's middle column is place
+ * $81 + 160 and each line starts as far from it as its window does. A monitor shows more than a Mac screen of 640 pixels,
+ * 368 lores pixels at most (HRM 3, Table 3-14; taken as lying about the same middle): what reaches past the Mac screen's
+ * side moves the whole picture as far as it needs, as the monitor's knob would; a picture wider than the Mac screen is
+ * cropped evenly, to whole lores pixels. That shift is one for all lines, from the outermost places of the last 8 to 16
+ * frames drawn, so that lists shown in turn, or a window that moves, have one; while the older of them move the picture
+ * otherwise than the last alone would, that many frames without a change end them (idl_left: they come not here). A beam of the
+ * program's own (VARBEAMEN) has no such place: each line in the middle. */
+#define DW_MID ((0x81 + 160) * 4)               /* in 35 ns */
+#define DW_HALF (184 * 4)
+#define DW_KEEP 8
+static struct dw_ext { s32 lo, hi; } dw_now = { 9999, -9999 }, dw_new = { 9999, -9999 }, dw_old = { 9999, -9999 };
+static s32 dw_shift, dw_n, dw_wait;         /* dw_wait: idl_left is counting */
+
+/* a line's place: at the window's first shown pixel in 35 ns, wd pixels, each xs Mac pixels and 1 << s 35 ns wide.
+ * {the first Mac column, the pixels cropped at the left, the pixels shown (0 or less: none)} */
+static const int *dw_line(int at, int wd, int xs, int s)
+{
+	static int out[3];
+	int w = (int)fbw, ox, cx = 0, a, b, k;
+	if (*cc->beam_var) ox = (w - wd * xs) / 2;
+	else {
+		a = ((at - DW_MID) >> s) * xs; b = a + wd * xs; k = (DW_HALF >> s) * xs;
+		ox = w / 2 + a + dw_shift;
+		if (a < -k) a = -k;
+		if (b > k) b = k;
+		if (a < b) { if (a < dw_now.lo) dw_now.lo = a; if (b > dw_now.hi) dw_now.hi = b; }
+	}
+	if (ox < 0) { cx = (xs - 1 - ox) / xs; wd -= cx; ox += cx * xs; }
+	if (ox + wd * xs > w) wd = (w - ox) / xs;
+	out[0] = ox; out[1] = cx; out[2] = wd;
+	return out;
+}
+static void dw_join(struct dw_ext *d, const struct dw_ext *s) { if (s->lo < d->lo) d->lo = s->lo; if (s->hi > d->hi) d->hi = s->hi; }
+static s32 dw_move(const struct dw_ext *e)
+{
+	s32 h = (s32)fbw / 2;
+	return e->hi - e->lo > 2 * h ? -(e->lo + e->hi) / 4 * 2 : e->lo < -h ? -h - e->lo : e->hi > h ? h - e->hi : 0;
+}
+/* the frame is drawn: the shift for the next one, which is drawn whole when it changed */
+static void dw_end(void)
+{
+	static const struct dw_ext none = { 9999, -9999 };
+	struct dw_ext e;
+	s32 s;
+	if (dw_now.lo >= dw_now.hi) return;
+	if (dw_wait && !*cc->idl_left) dw_old = dw_new = none;
+	dw_join(&dw_new, &dw_now);
+	e = dw_new; dw_join(&e, &dw_old);
+	s = dw_move(&e);
+	dw_wait = s != dw_move(&dw_now);
+	*cc->idl_left = dw_wait ? 2 * DW_KEEP : 0;
+	dw_now = none;
+	if (s != dw_shift) { dw_shift = s; *cc->last_sig = 0; }
+	if (++dw_n >= DW_KEEP) { dw_n = 0; dw_old = dw_new; dw_new = none; }
+}
 
 /* ---- colours within a line ---- */
 
@@ -448,7 +506,8 @@ static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
 			cc->aga_setcol(cw_pe, k, (u16)j, (u16)c3, (u16)c2);
 			k += CW_C + (*cc->chip_aga ? c3 >> 13 << 5 : 0);
 		} else {
-			if (k == 0x104) c2 = j; else if (k == 0x106) c3 = j;
+			if (k == 0x104) c2 = j; else if (k == 0x106) c3 = j; else if (k == 0x1E4) j = *cc->chip_ecs ? j | DIWH_ON : 0;      /* DIWH (vecs.h) */
+			else if (k == 0x08E || k == 0x090) cw_cv[0xF2] &= (u16)~DIWH_ON;
 			k >>= 1;
 			cw_cv[k] = (u16)j;
 		}
@@ -503,7 +562,7 @@ static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
 static int cw_cop(u32 k) { return cw_cl[k] != CW_NONE && CW_AGE(*cc->ci_frame, cw_t[k]) > 2047u - cw_cl[k]; }
 static void cw_back(int ci_off)
 {
-	static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xFC, 0x00 };          /* as at vecs_render's end */
+	static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xE4, 0xFC, 0x00 };    /* as at vecs_render's end */
 	u32 i, k;
 	for (k = 0; k < 256; k++) cc->aga_pal[k] = cw_cop(CW_C + k) ? cw_pe[k] : cw_ps[k];
 	*cc->spr_arm = cw_arm;
@@ -512,19 +571,143 @@ static void cw_back(int ci_off)
 	cw_on = 0;
 	if (!ci_off) for (i = 0; i < sizeof kept; i++) {
 		k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
-		if (cw_cop(k >> 1)) CW(k) = k == 0x100 ? (u16)((cw_cv[k >> 1] & ~6) | (CR(0x100) & 6)) : cw_cv[k >> 1];
+		if (!cw_cop(k >> 1)) continue;
+		CW(k) = k == 0x100 ? (u16)((cw_cv[k >> 1] & ~6) | (CR(0x100) & 6)) : cw_cv[k >> 1];
+		if (k < 0x92) CW(0x1E4) &= (u16)~DIWH_ON;
 	}
+	if (!ci_off && cw_cop(0x106 >> 1)) CW(0x106) = CON3_KEPT(CR(0x106), cw_cv[0x106 >> 1]);
 }
 
 /* ---- sprites ---- */
 
-/* ---- collisions ---- */
+/* ---- collisions ----
+ * CLXDAT: "This address reads (and clears) the collision detection register" (HRM A; hard_7: its "contents are automatically
+ * cleared to 0 after it is read"), and the chip sets its bits as it shows the pixels. So a read gives what the lines between
+ * the read before and the beam have: a line counts once the beam has left it. cx_hit holds the drawn frame's lines, beside
+ * the ones that cart/sprite.c keeps (struct cx) to work them out when they are asked for: a sprite with a sprite is found
+ * from the record alone, at the read. Planes may be drawn over before that: the lines of sprites that look at planes are
+ * worked out behind the render (cx_pin), and for bit 0 those down to the first that has it. The lines below that one are
+ * looked at by the read that needs them, with the planes as they stand then: a read with that line behind it needs none.
+ * A frame that is not drawn has the hits of the last drawn one. What a frame has behind its last read is taken over
+ * when the next one is drawn (cx_new): of CX_KEEP frames after a read, so that a program which read CLXDAT once, at its start,
+ * does not pay for it ever after; a later read has the hits of those and of the last drawn frame.
+ * A program's first read has no read before it: it gives the whole frame as it was drawn, and the next frame goes through
+ * the renderer even if nothing changed, for its lines' words. */
+#define CX_KEEP 50
+#define cw ((volatile u16 *)0x00DFE000)                    /* the custom page's writable alias (cart/chip.c) */
+static u16 cx_hit[MAXROWS];                                /* per line: the bits found */
+static u16 cx_acc;                                         /* those the next read gives already, */
+static u32 cx_f, cx_n;                                     /* of the lines before line cx_n of frame cx_f */
+static u32 cx_rd;                                          /* the last read's frame */
+static const u8 *cx_at;                                    /* the first kept line that ends behind line cx_al, or 0: they lie in */
+static int cx_al;                                          /* the order of their lines, and a read goes on from there */
+static u16 *cx_clear(void)
+{
+	typedef u32 __attribute__((may_alias)) u32a;
+	u32 i;
+	for (i = 0; i < MAXROWS / 2; i++) ((u32a *)(void *)cx_hit)[i] = 0;
+	return cx_hit;
+}
+/* the record of same lines k lines on */
+static void cx_down(struct cx *c, int k)
+{
+	u32 *p = (u32 *)(void *)(c + 1);
+	int i;
+	c->y = (s16)(c->y + k); c->n = (s16)(c->n - k);
+	for (i = 0; i < 8; i++) if ((c->en >> i) & 1) { *p = (*p + (u32)(k * c->v[i & 1])) & *bmc->chip_mask; p++; }
+}
+/* the lines [a, b) of the drawn frame added to cx_acc */
+static __attribute__((noinline)) void cx_add(int a, int b)
+{
+	const u8 *q = *cc->spr_cq, *const e = q + *bmc->spr_cqn;
+	int y;
+	if (b > MAXROWS) b = MAXROWS;
+	if (cx_at && a >= cx_al) q = cx_at;
+	for (; q < e; q += ((const struct cx *)(const void *)q)->len)
+		if (((const struct cx *)(const void *)q)->y + ((const struct cx *)(const void *)q)->n > a) break;
+	cx_at = q; cx_al = a;
+	for (y = a; y < b; y++) cx_acc |= cx_hit[y];
+	*cc->spr_clxp = &cx_acc;
+	for (; q < e; q += ((const struct cx *)(const void *)q)->len) {
+		const struct cx *const c = (const struct cx *)(const void *)q;
+		if (c->y >= b) break;
+		if (c->ns) cc->cx_work(c);
+		else if ((c->fl & CX_B0) && !(cx_acc & 1)) {
+			u32 t[CX_MAX / 4 + 1];
+			struct cx *const l = (struct cx *)(void *)t;
+			for (y = 0; y < c->len; y += 4) t[y >> 2] = *(const u32 *)(const void *)(q + y);
+			if (a > c->y) cx_down(l, a - c->y);
+			for (; l->n && l->y < b && !(cx_acc & 1); cx_down(l, 1)) cc->cx_work(l);
+		}
+	}
+}
+/* the lines from the place reached to line n of frame f */
+static void cx_to(u32 f, int n)
+{
+	const int at = (int)cx_n;
+	if (f == cx_f) { if (n <= at) return; cx_add(at, n); }
+	else if (f - cx_f > 1 || n >= at) cx_add(0, MAXROWS);
+	else { cx_add(at, MAXROWS); cx_add(0, n); }
+	cx_f = f; cx_n = (u32)n;
+}
+static u16 *cx_new(void)
+{
+	const u32 f = *cc->ci_frame;
+	u16 *h = 0;
+	if (*cc->clx_rd) {
+		if (f != cx_f && f - cx_rd < CX_KEEP) cx_to(f, 0);
+		h = cx_clear();
+	}
+	cx_at = 0;
+	*cc->spr_clxp = cc->spr_clx;
+	return h;
+}
+static void cx_pin(void)
+{
+	u8 *q = *cc->spr_cq, *const e = q + *bmc->spr_cqn;
+	const int all = e - q > *cc->spr_cqm - CX_MAX;     /* no room for the next line: none stays */
+	u16 *const at = *cc->spr_clxp;
+	int b0 = 0;
+	cx_at = 0;
+	if (q == e) { cx_clear(); cx_acc = 0; return; }
+	for (; q < e; q += ((struct cx *)(void *)q)->len) {
+		struct cx *const c = (struct cx *)(void *)q;
+		if (!all && !c->np) continue;
+		if (c->ns) {
+			const u8 fl = c->fl;
+			if (b0 && !all) c->fl = fl & (u8)~CX_B0;       /* looked for when it is asked for */
+			*cc->spr_clxp = &cx_hit[c->y]; cc->cx_work(c);
+			c->ns = 0;
+			if (b0) c->fl = fl;
+			else { c->fl = fl & (u8)~CX_B0; if (fl & CX_B0) b0 = cx_hit[c->y] & 1; }
+		} else if (c->fl & CX_B0)
+			while (c->n && (!b0 || all)) { *cc->spr_clxp = &cx_hit[c->y]; cc->cx_work(c); b0 = cx_hit[c->y] & 1; cx_down(c, 1); }
+	}
+	*cc->spr_clxp = at;
+	*cc->spr_cqp = 0;
+	if (all) *bmc->spr_cqn = 0;
+}
+static void cx_read(void)
+{
+	const u32 f = *cc->ci_frame;
+	if (!*cc->clx_rd) {
+		*cc->clx_rd = 1; *cc->last_sig = 0;
+		cx_clear(); cx_acc = *cc->spr_clx; cx_f = f - 2;
+	}
+	if (*cc->spr_cqp) cx_pin();
+	cx_to(f, (int)(*(volatile u32 *)&CW(0x004) >> 8 & 0x7FF));
+	cx_rd = f;
+	CW(0x00E) = cx_acc | 0x8000;                       /* bit 15: "not used" */
+	cx_acc = 0;
+}
+#undef cw
 
 static const struct ch_ops ops = {
 	/* the border */
 	.row = bd_row, .bd_runs = bd_runs, .bd_rows = bd_rows, .bd_fill = bd_fill,
 
 	/* the display window */
+	.dw_line = dw_line,
 
 	/* colours within a line */
 
@@ -534,7 +717,7 @@ static const struct ch_ops ops = {
 	/* sprites */
 
 	/* collisions */
-
+	.cx_new = cx_new, .cx_pin = cx_pin, .cx_read = cx_read,
 };
 /* the module's entry (cart/bootmenu/bm_stub.c dv_stub_init) */
 __attribute__((section(".text.entry"))) const struct ch_ops *ch_main(const struct bm_calls *calls)
