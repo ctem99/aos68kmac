@@ -103,7 +103,7 @@ The output of a release build is scanned for the words of the trace scan; a hit 
 | docs/cd-hfs.md | CD-ROM units, CD32 programs (cd.device, disc changer, discs that take over), Mac volumes, the filesystem handler (HFS read/write, HFS+, ISO 9660), the BlueSCSI's shared folder as a volume | cart/scsi.c units, macfs/, cdfs/, cd32/, toolboxfs/ |
 | docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits; the Mac's own floppy drive, EjectFloppy | cart/floppy/, macfloppy/, amiga/floppy.c, Floppy Options, trackloaders |
 | docs/drives.md | disk image files as hard disks, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
-| docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, SLIP, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
+| docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, MacPPP, SLIP, MacSerial, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
 | docs/ahi.md | AHI programs through the Mac's sound chip: the driver, its way to the mixer, buffer and rate, the check | ahi/, the hook in cd32/cdda.h |
 | docs/network.md | the Ethernet port's and the BlueSCSI Wi-Fi's SANA-II drivers, the choice between them, DP83932 facts, DMA and the data cache | net/, network drivers, AmiTCP |
 | docs/install.md | install CD layout (mkcd.py), the port's additions as extras, installer, installation on the host | mkcd.py, extras.py, amiga/extras.c, amiga/installer.c, any install script |

@@ -39,7 +39,7 @@ TEXT = {
     'new': 'New Partition', 'delete': 'Delete Partition', 'whole': 'Use Entire Drive', 'fit': 'Fit Sizes', 'all': 'All', 'none': 'None', 'recommended': 'Recommended', 'update': 'Update List',
     'replace': 'Replace', 'end': 'End Build', 'endcopy': 'End Copy', 'cancel': 'Cancel', 'about': 'About %s', 'quit': 'Quit', 'copy': 'Copy',
     # what a field takes, as long as it is empty
-    'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'aros': 'AROS ROM', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports, Disk Image Files, Disk Image Window and AHI Sound',
+    'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'aros': 'AROS ROM', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports, Kermit File Transfer, Disk Image Files, Disk Image Window and AHI Sound',
     'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
     'takes.volumes': 'Accepted: volume images (FFS or OFS)', 'media': 'Floppy and CD images', 'column.media.is': 'Contents',
     'takes.media': 'Accepted: floppy images of 880 KB, raw or compressed, and one CD image (2048-byte or raw sectors, alone or by its .cue or .ccd). '
@@ -67,7 +67,7 @@ TEXT = {
     'copying': 'Being copied: %s', 'copy.ended': 'Not written: %s (copy ended)',
     # Kickstart Export and Kickstart Editor (kickwin.py)
     'export': 'Kickstart Export', 'editor': 'Kickstart Editor', 'export.open': 'Kickstart Export...', 'editor.open': 'Kickstart Editor...', 'kick.file': 'File:',
-    'takes.sources': 'Kickstart file, volume image (DEVS:Kickstarts) or disk image, not compressed', 'nodrawer.file': 'Not found: %s (drawer of the file)', 'file.written': 'Written: %s',
+    'takes.sources': 'Kickstart file, volume image (DEVS:Kickstarts) or disk image, raw or compressed (.gz, .zip, .xz)', 'nodrawer.file': 'Not found: %s (drawer of the file)', 'file.written': 'Written: %s',
     'ask.file': '%s\n\nThe file exists. It is to be replaced.',
     'export.form': 'Contents', 'export.asis': 'As in the file', 'export.adapted': 'As a disk image starts from it (decrypted, in byte order, with the changes of this port)', 'export.size': 'Size:',
     'export.size.None': 'As it is', 'export.size.256': '256 KB', 'export.size.512': '512 KB', 'export.size.1024': '1024 KB', 'export.swap': 'Bytes of each word swapped, for an EPROM programmer',

@@ -141,7 +141,8 @@ A Kickstart is written straight to a file of this computer, without a disk image
 
 Source: a ROM file, encrypted (rom.key in its drawer), with its bytes swapped or in a larger file too; a disk image or an installer CD made by these tools (the
 Kickstart it starts from); a volume image, or a disk image with volumes, that has Kickstarts in Devs/Kickstarts. `--name` says which one when there are several;
-`list <file>` names them. Compressed images are not read.
+`list <file>` names them. A .gz, .zip or .xz file (a .zip with one file in it) is unpacked into a temporary folder first, which needs the room of the
+unpacked file and is gone afterwards; the rom.key of an encrypted ROM file lies beside the compressed one.
 
 | Window | Option | Result |
 |---|---|---|
