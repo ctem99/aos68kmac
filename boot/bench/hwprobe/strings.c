@@ -332,7 +332,7 @@ const char *const str_tab[S__COUNT] = {
 	[S_FL_R_SWIM2] = "SWIM2: no IWM register set",
 	[S_FL_R_BADMODE] = "MODE= outside 1-10",
 	[S_FL_R_NOISM] = "ISM register set not taken back",
-	[S_FL_PRAM2] = "Parameters at entry, register read eight times:",
+	[S_FL_PRAM2] = "Parameters at entry: late $%02X, early $%02X (high digits count); time 0 $%02X, time 1 $%02X (not kept by the chip)\n",
 	[S_FL_CLOCK] = "SWIM2 clock: %u MHz (21 bytes in %u us), MFM setup $%02X\n",
 	[S_FL_NOCLOCK] = "SWIM2 clock: not measured (no byte taken), MFM setup $%02X\n",
 	[S_FL_MN_SW2] = "MFM, SWIM2 parameters",
