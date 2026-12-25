@@ -60,7 +60,7 @@ volatile u32 *vbr_amiga = 0;            /* the Amiga table */
 volatile u32 rec_tab;                   /* program records (diag.h D_RECORDS, struct rc_tab): C:LoadRecords sets it */
 u32 vbr_init_tab[256];                  /* the Amiga table's handlers at start, then at adoption */
 u32 vbr_fault_c;
-u32 istack[IST_SIZE / 4] __attribute__((aligned(16)));   /* the handlers' own stack (cart.S ISTACK) */
+u32 istack[IST_SIZE / 4] __attribute__((aligned(16)));   /* the handlers' own stack (cart.S ISTACKM) */
 extern u8 vbr_stubs[];                  /* cart.S: 10 bytes per slot */
 
 static u32 stub(int n) { return (u32)vbr_stubs + 10 * (u32)n; }
@@ -173,7 +173,7 @@ void vbr_low_fix(int after) { if (after) vbr_low_enter(); else low_own(); }
  * chips and the traps are gone. On an Amiga a program may set them all (UM 3 and 8.1), and a 68040 traps no MOVEC of
  * the supervisor. So they are found in the program's code (vbr_search) and get a control register that
  * a 68040 does not have, which it takes as an illegal instruction (UM 8.2.4: "a MOVEC instruction with an undefined register
- * specification field in the first extension word"); cart.S movec_hook has vbr_movec carry them out:
+ * specification field in the first extension word"); vecs.c exc_report has vbr_movec carry them out:
  *   $801 VBR -> $FFF; $003-$007 TC, ITT0, ITT1, DTT0, DTT1 -> $FF3-$FF7; $806 URP, $807 SRP -> $FFC, $FFD;
  *   RESET with JMP (A0) behind it in one long, the ROM's restart code (HRM, "MagicResetCode") -> MOVEC A0,$FFA.
  * VBR: the program's table becomes the Amiga table, page 0 or its own (vbr_moved). The MMU's: the value is kept
@@ -430,10 +430,10 @@ COLD int vbr_virtual(int on, u32 pc)
 	}
 	return 1;
 }
-/* cart.S movec_hook: regs = d0-d7/a0-a6 of the program, the exception frame (format 0) behind them */
-void vbr_movec(u32 *regs)
+/* vecs.c exc_report: regs = d0-d7/a0-a6 of the program, the exception frame (format 0) at frame */
+void vbr_movec(u32 *regs, u32 frame)
 {
-	u32 frame = (u32)regs + 60, pc = W32(frame + 2), v, x = W16(pc + 2), r = x & 15;
+	u32 pc = W32(frame + 2), v, x = W16(pc + 2), r = x & 15;
 	x >>= 12;
 	vbr_movec_c++;
 	if (!mmu_v[1]) mmu_first();
@@ -948,11 +948,13 @@ void istack_check(u32 pc)
 #ifndef RELEASE
 	{
 		static u32 said;
-		u32 n = ist_reent[0] + ist_reent[1] + ist_reent[2] + ist_reent[3] + ist_reent[4];
+		u32 n = 0;
+		for (i = 0; i < 6; i++) n += ist_reent[i];
 		if (n != said) {
 			said = n;
-			puts_("[istack] ISTACKM slot entered while in use: l6 "); hex(ist_reent[0], 4); puts_(" acc "); hex(ist_reent[1], 4);
-			puts_(" trace "); hex(ist_reent[2], 4); puts_(" scc "); hex(ist_reent[3], 4); puts_(" aline "); hex(ist_reent[4], 4); puts_("\n");
+			puts_("[istack] slots l6 acc trace scc aline exc entered in use:");
+			for (i = 0; i < 6; i++) { puts_(" "); hex(ist_reent[i], 4); }
+			puts_("\n");
 		}
 	}
 #endif

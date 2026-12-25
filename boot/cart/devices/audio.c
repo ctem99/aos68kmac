@@ -25,7 +25,7 @@
  *    FIFO mode is left on and only the FIFO pointers are pulsed ($803 bit 7, other bits kept);
  *    $807 (clock) is not written.
  * Interrupt: in FIFO mode the chip interrupts at Mac level 5 (GLUE A/UX mapping, not through VIA2)
- * on FIFO half-empty/empty events. cart.S l5_handler acknowledges it (vecs.c l5_service) and leaves
+ * on FIFO half-empty/empty events. vecs.c l5_service acknowledges it and leaves
  * the status bits in asc_irq_st; the mixer is still paced from the VIA tick. On a classic ASC, FIFO
  * mode is on only while something plays (plus 0.2 s). If the chip ever storms (asc_dead, vecs.c), the mixer keeps the timing without the chip, so
  * writes still complete.

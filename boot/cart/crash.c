@@ -108,6 +108,7 @@ int vecs_ram_addr(u32 a);
 int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force);
 
 u32 crash_regs[16];                       /* cart.S exc_hook / alert_hook: d0-d7, a0-a6 at entry */
+extern u32 own_alert[];                   /* vecs.c */
 extern u8 crash_buf[];                    /* link.ld: the record, outside the image (kept by a ColdReboot) */
 #define REC_PENDING 0x43525348            /* 'CRSH' */
 #define REC_WRITTEN 0x43525357            /* 'CRSW' */
@@ -486,7 +487,7 @@ void crash_exc(u32 frame, u32 vec)
 	if (loop) {                                                /* a fault loop: recorded whatever handles it */
 		if (L32(frame + 2) == loop_last_pc && frames_c - loop_last_tick < 100) return;
 		loop_last_pc = L32(frame + 2); loop_last_tick = frames_c;
-	} else if (!(sr & 0x2000)) {                               /* user mode: does the task's trap code end it? */
+	} else if (!(sr & 0x2000) && !own_alert[0]) {              /* user mode: does the task's trap code end it? (vecs.c exc_report: the restart does) */
 		u32 eb = L32(4), task = vecs_ram_addr(eb) ? L32(eb + 0x114) : 0, tc;
 		if (task && vecs_ram_addr(task)) {
 			tc = L32(task + 50);

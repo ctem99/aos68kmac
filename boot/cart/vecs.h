@@ -181,7 +181,7 @@ void vbr_init(void);
 #define IST_CANARY 16                            /* longs at its bottom: the canary (64 bytes) */
 extern u32 istack[], ist_deep, ist_over_c;
 #ifndef RELEASE
-extern u32 ist_reent[5];                         /* cart.S: ISTACKM slots entered while in use */
+extern u32 ist_reent[6];                         /* cart.S: ISTACKM slots entered while in use */
 #endif
 void istack_fill(void);                          /* vbr.c: the pattern, at each cold start */
 void istack_check(u32 pc);                       /* vbr.c: from the VIA1 tick */
@@ -232,6 +232,7 @@ void crash_super(void (*fn)(void));              /* crash.c: fn in supervisor mo
 struct rpt_ent;
 extern u8 vbr_virt0; extern u32 whd_keys;         /* vbr.c: a takeover, a program's own vectors in use; WHDLoad's key handler */
 extern u8 vbr_lost;                              /* cart.S acc_low: the CPU was on VBR 0 */
+void vbr_movec(u32 *regs, u32 frame);           /* vbr.c: a rerouted MOVEC (exc_report) */
 void vbr_tick(u32 v, u32 pc);                    /* vbr.c: the tick found VBR at v, or a level handler in an adopted table */
 extern u32 vbr_res_a;                            /* vbr.c: the program's unused vectors still to clear (vbr_res_clear) */
 void vbr_res_clear(void);

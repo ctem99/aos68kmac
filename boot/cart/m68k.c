@@ -98,7 +98,7 @@ COLD void cpu_rom_restore(void)
 	if (!n) return;
 	puts_("[vecs] exec's AttnFlags reads restored at "); dec_(n); puts_(" places\n");
 	/* exec takes AttnFlags over from the ExecBase it finds (startexec.asm 232): the real ones back */
-	if (!(eb & 1) && eb >= 0x400 && eb < 0x0F000000 && (*(volatile u16 *)(eb + EB_REAL) & 0x000F))
+	if (!(eb & 1) && eb >= 0x400 && (*(volatile u16 *)(eb + EB_REAL) & 0x000F))
 		*(volatile u16 *)(eb + 296) = *(volatile u16 *)(eb + EB_REAL);
 }
 
