@@ -199,7 +199,7 @@ Hardware Options ▸ Display Updates: Automatic (By Render Time), Every Frame, E
 keeps the choice as before: the Automatic bit $4000 in the mask, [14] bit 16 for Every Second Frame.
 
 - The cartridge (cart/vecs.c render_cur; diag.h D_RENDER_DIV holds 3, D_RENDER_CUR the divisor in effect) takes the
-  mean render time of every 8 renders (rnd_clk, VIA clocks): above 7800 (half a 50 Hz frame of 15600 VIA clocks,
+  mean render time of every 8 renders (rnd_clk, VIA clocks): above 7800 (about half a frame of 15692 VIA clocks,
   9.96 ms) every second frame is drawn, below 3900 (a quarter, 4.98 ms) every frame, between the two it stays. It
   starts at every frame. The program's frames, VERTB and the beam stay at 50 Hz, as with Every Second Frame.
 - The values, measured (qemu -icount; HWProbe SPEED, tests/ref/40.063/speed.txt; test dispauto, 2026-12-17): an unchanged

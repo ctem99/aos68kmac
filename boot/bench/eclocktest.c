@@ -1,5 +1,5 @@
 /* eclocktest: timer.device's E-clock (ReadEClock, LVO -60) called back to back against CIA-A TOD (50 Hz) and the
- * cartridge's VIA1 tick count (diag.h D_TICKS, 783360 / 200 = 3916.8 Hz). timer.device keeps the E-clock as a count of
+ * cartridge's VIA1 tick count (diag.h D_TICKS, 783360 / 202 = 3878 Hz). timer.device keeps the E-clock as a count of
  * CIA-A timer B underflows (latch $FFFF), added to in its interrupt (EClock_Int), and ReadEClock reads the timer under
  * Disable() and adds one period when the underflow's interrupt is still pending ([V40] kickstart/timer/micro.asm
  * ReadEClockTime 465-563, EClock_Int 748-794); a caller that holds interrupts off for more than one period (92 ms)

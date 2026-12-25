@@ -558,7 +558,7 @@ the video RAM, and the overlay is not drawn.
 
 | Field | Meaning | Source |
 |---|---|---|
-| Lost ticks | VIA1 timer 1 periods (200 VIA clocks, 255 us) that went by without a tick, per second: a tick that finds 400 clocks or more since the last one counts each whole period past the first | vecs.c vecs_service1, ticks_lost_c |
+| Lost ticks | VIA1 timer 1 periods (202 VIA clocks, 258 us) that went by without a tick, per second: a tick that comes a period or more after the time of the regular one counts each whole period past it; the ticks between them, at the time of an interrupt, do not count | vecs.c vecs_service1, ticks_lost_c |
 | Render n/s, us | renders per second and their mean time (VIA clocks of the renders, at 1307/1024 us a clock) | vecs.c renders, rnd_clk |
 | Traps | trapped custom-chip writes per second (as HWProbe SPEED "Trapped writes per second") | chip.c wfaults_c |
 | DF | the first floppy drive whose motor runs and its cylinder | floppy/drive.c fd_lamp |
