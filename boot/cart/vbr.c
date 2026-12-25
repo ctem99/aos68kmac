@@ -305,7 +305,7 @@ COLD int vbr_search(u32 at)
 	if (n | m) {
 		__asm__ volatile("nop\n\tcpusha %%bc\n\tnop" ::: "memory");
 		vbr_patched_c += (u32)n + m;
-		puts_("[vecs] "); dec_((u32)n); puts_(" VBR, "); dec_(m); puts_(" MMU instructions rerouted near $"); hex(at, 8); puts_("\n");
+		logf_("[vecs] \017 VBR, \017 MMU instructions rerouted near $\010\n", (u32)n, m, at);
 	}
 	return n;
 }
@@ -350,7 +350,7 @@ COLD static void virt_on(u32 at)
 	sav_base(at);                                    /* the save states' baseline (sav.c) */
 	if (virt_said == at) return;                     /* a program that goes to the system and back all the time */
 	virt_said = at;
-	puts_("[vecs] taken over near $"); hex(at, 8); puts_(", vectors at $"); hex((u32)vbr_amiga, 8); puts_("\n");
+	logf_("[vecs] taken over near $\010, vectors at $\010\n", at, vbr_amiga);
 }
 COLD static void virt_off(u32 pc) { vbr_virt0 = 0; vbr_amiga = vbr_os; low_back = 1; mmu_modes(); rec_take(0, pc); sav_end(); }
 /* the Amiga table has a level handler that the system's has not */
@@ -582,8 +582,7 @@ static COLD const struct rc_ent *rec_find(const char *k)
 }
 static COLD void rec_said(const char *k, const struct rc_ent *r, u32 n, const char *at)
 {
-	puts_("[vecs] program record "); puts_(k); puts_(" (ENV:Records line "); dec_(r->line); puts_("): ");
-	dec_(n); puts_(at);
+	logf_("[vecs] program record \016 (ENV:Records line \017): \017\016", k, r->line, n, at);
 }
 /* a setting a record may carry: amiga/records.h's cells with their values */
 static COLD int rec_ok(u32 id, u32 v)
@@ -742,7 +741,7 @@ static COLD void rs_end(u32 tok, u32 owner)
 	if (j == n) return;
 	rs_n = (u8)j;
 	rs_apply();
-	puts_("[vecs] program record: a program ended, "); dec_(j); puts_(" with records running\n");
+	logf_("[vecs] program record: a program ended, \017 with records running\n", j);
 }
 /* cart.S runcmd_hook, before RunCommand: args its command line; the token */
 COLD u32 rec_cmd_start(u32 args)
@@ -941,7 +940,7 @@ void istack_check(u32 pc)
 	ist_deep = IST_SIZE - 4 * m;
 	if (over) {
 		ist_over_c++;
-		puts_("[istack] overflow: the canary at $"); hex((u32)istack, 8); puts_(" overwritten, pc $"); hex(pc, 8); puts_("\n");
+		logf_("[istack] overflow: the canary at $\010 overwritten, pc $\010\n", istack, pc);
 		crash_istack(pc, (u32)istack, ist_deep);
 		for (i = 0; i < IST_CANARY; i++) istack[i] = IST_FILL;
 	}
@@ -986,5 +985,5 @@ void vbr_adopt(u32 t)
 	vbr_amiga = nt;
 	if (said == t) return;
 	said = t;
-	puts_("[vecs] VBR moved by a program to $"); hex(t, 8); puts_(": adopted as the Amiga vector table\n");
+	logf_("[vecs] VBR moved by a program to $\010: adopted as the Amiga vector table\n", t);
 }
