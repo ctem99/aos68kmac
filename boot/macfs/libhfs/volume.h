@@ -22,6 +22,9 @@
 void v_init(hfsvol *, int);
 
 int v_open(hfsvol *, const char *, int);
+int v_cycle(hfsvol *, int);
+int v_order(hfsvol *, int);
+int v_pair(hfsvol *, int);
 int v_flush(hfsvol *);
 int v_close(hfsvol *);
 
@@ -59,4 +62,7 @@ int v_resolve(hfsvol **, const char *, CatDataRec *, long *, char *, node *);
 int v_adjvalence(hfsvol *, unsigned long, int, int);
 int v_mkdir(hfsvol *, unsigned long, const char *);
 
-int v_scavenge(hfsvol *);
+int v_move(hfsvol *, unsigned long, const char *, const CatDataRec *,
+	   unsigned long, const char *);
+
+void v_mend(hfsvol *);
