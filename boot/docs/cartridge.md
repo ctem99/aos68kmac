@@ -519,6 +519,8 @@ table", at address 0 as on a 68000.
   MOVE16 (as Apple's BlockMove68040). MOVE16 allocates no cache line and invalidates a hit on write (M68040 UM
   4.3.3), so no push goes with it; its limits (NXP MC68040DE_D items 4, 5, 12; UM 3.2.1) are in move16.h. On the
   DAFB II a line write is a burst (11 clocks for 16 bytes against 20); the gain is to be measured on the Quadra. The
+  frame buffer of a card (a slot space, $90000000 up but for the built-in video's $F9) gets none: how a card answers a line
+  transfer is not known (vecs.c fb_lines, as Mac.card's line_ok). The
   diagnostic cell D_MOVE16 (RTGINFO[16], $00F7F140, set to 0 at each start) not 0 turns it off for the renderer,
   rtg_shadow and Mac.card at their next call (HWProbe SPEED measures both).
 - At every exec cold start after a reset the extension quiets the VIAs and turns the SCC's interrupts off (WR9

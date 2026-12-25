@@ -96,8 +96,8 @@ S2FLAGS ?=
 $(O)/stage2.o: CF = $(CHIPFLAGS) $(S2FLAGS) -mpcrel
 $(O)/stage2.o: stage2.c $(O)/stage2.o.cmd | $(O)
 	$(CCMD) $(DEP) -c stage2.c -o $@
-# further displays (s2video.c, boards.h)
-$(O)/s2video.o: CF = $(S2FLAGS) -mpcrel
+# further displays (s2video.c, boards.h); -Os because its code lies between stage2.o's code and data (stage2.ld)
+$(O)/s2video.o: CF = -Os $(S2FLAGS) -mpcrel
 $(O)/s2video.o: s2video.c $(O)/s2video.o.cmd | $(O)
 	$(CCMD) $(DEP) -c s2video.c -o $@
 # ADB game pads (s2pad.c, pad/pad.h)
