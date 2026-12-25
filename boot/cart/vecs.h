@@ -11,8 +11,7 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
  * clears it at every start): for buffers that need not lie in the image, so that they take none of its room */
 #define HIBSS __attribute__((section(".hibss")))
 
-/* read a custom-chip cell: through the write window too, since the custom page itself traps reads
- * while a program runs on VBR 0 (chip.c custom_rmode) */
+/* read a custom-chip cell: through the write window too, since the custom page itself traps reads (chip.c) */
 #define CR(off)  (*(volatile u16 *)((u32)cw + (off)))
 #define CRL(off) (*(volatile u32 *)((u32)cw + (off)))
 extern volatile u16 *cw;          /* write window: $DFF000, or the writable alias $DFE000 once the MMU is on */
@@ -31,12 +30,12 @@ static inline u32 mul_div(u32 a, u32 b, u32 c)
  * once the MMU is on (the CIA pages are write-protected then: chip.c, cia_write in vecs.c) */
 extern volatile u8 *ciaa_p, *ciab_p;
 void cia_write(int b, u32 reg, u8 v);
-void cia_icr_read(int b);
+void cia_icr_read(int b, int ipl);             /* vecs.c: a read of ICR (before it) */
+void icr_out(int ipl);                         /* vecs.c: the ICR cells and INTREQ from the flags pending */
 extern u8 beam_n;                              /* vecs.c: renders since the program did more to the chips than read the beam */
 extern u8 beam_rd;                             /* vecs.c: the beam position read on VBR 0 since the last render (chip.c) */
 extern u32 beam_pc;                            /* vecs.c: the last such read's instruction, 0: at level 3 or above */
 void vb_poll(u32 frame);                       /* vecs.c: INTREQR, DSKBYTR read */
-extern u8 tod_lat[2];                          /* vecs.c: the TOD read latch of CIA b is set (chip.c traps the page's reads) */
 void tod_hi(int b), tod_free(int b);           /* vecs.c: a read of TODHI (before it) or of TODLO (after it) */
 
 extern u16 intena, intreq, dmacon;
@@ -173,7 +172,7 @@ void vbr_guard_low(volatile u32 *alias);
 int  vbr_low_fix(void);
 void vbr_low_enter(void);
 extern volatile u32 *vbr_low_w;
-void custom_rmode(int on);                       /* chip.c: custom-page reads trapped too (VBR 0) */
+void custom_rmode(int on);                       /* chip.c: a program runs on VBR 0: page 0 protected */
 void low_open(void);                             /* chip.c: page 0 writable (the program's own memory) */
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
 /* chip.c: the M-bit collector: users (bits of a byte per page) over regions, in exec
@@ -233,7 +232,7 @@ void cop_jump(void);                             /* vecs.c: COPJMP1 written by t
 void beam_set(void);                             /* vecs.c: the beam's lines and line time from BEAMCON0, HTOTAL, VTOTAL */
 void beam_vposw(u16 v);                          /* vecs.c: VPOSW written by the CPU (LOF) */
 void joy_test(u16 v);                            /* vecs.c: JOYTEST written by the CPU (the four counters' bits 7-2) */
-void cia_live(void);                             /* vecs.c: CIA timers, ICR cells, INTREQ now (reads at IPL 6-7) */
+void cia_live(void);                             /* vecs.c: CIA timers, TODs, ICR cells, INTREQ now */
 void clk_hook(void);                             /* vecs.c: timer.device's ReadEClock and GetSysTime through cia_now */
 
 /* 68000 compatibility and CPU Options (m68k.c) */

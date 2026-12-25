@@ -26,6 +26,9 @@ enum { A_SEEKPOS = 0x000, A_STEP = 0x001, A_MOTORON = 0x002, A_SEEKNEG = 0x004, 
 enum { L_STEPPING = 0x001, L_MOTORON = 0x002, L_TACHO = 0x103, L_DRIVE = 0x007, L_DISKIN = 0x100, L_TRACK0 = 0x102,
        L_WPROT = 0x101, L_HD = 0x107, L_RD0 = 0x004 };
 static const u8 pt_dd16[16] = { 0x36, 0x20, 0x60, 0x60, 0x34, 0x34, 0x3A, 0x3A, 0x62, 0x62, 0x36, 0x36, 0x97, 0x3A, 0x57, 0x7A };
+/* SWIM2: late/normal, time 0, early/normal, time 1, the last four of the SWIM's table for MFM at 15.6672 MHz, in the
+ * order the Mac's own driver writes them (Sony driver, SonyMFM.a SetParams, mParams [C] to [F]) */
+static const u8 pt_swim2[4] = { 0x97, 0x1B, 0x57, 0x3B };
 
 static int ism_test(void)
 {
@@ -61,6 +64,29 @@ static void drive(u32 d)
 	else if (d == 2) { R8(SW(W_MODE0)) = 0x02; R8(SW(W_MODE1)) = 0x04; R8(SW(W_MODE1)) = 0x80; }
 	else { R8(SW(W_MODE0)) = 0x02; R8(SW(W_MODE0)) = 0x04; R8(SW(W_MODE0)) = 0x80; }
 	spin_us(1);
+}
+
+/* SWIM2: 21 bytes written with no drive enabled take 336 us with a 16 MHz clock and 168 us with 32 MHz (CheckFor32Mhz, as
+ * macfloppy/swim2.c clock_fast): the clock in MHz, 0 when the chip takes no byte. Changes the setup register. */
+static u32 swim2_clock(void)
+{
+	struct clk k;
+	u32 i, n = 1, t;
+	R8(SW(W_MODE0)) = 0x86;
+	R8(SW(W_SETUP)) = 0x20;
+	(void)R8(SRD(R_ERR));
+	R8(SW(W_MODE0)) = 0x18; R8(SW(W_MODE1)) = 0x10; R8(SW(W_MODE1)) = 0x01; R8(SW(W_MODE0)) = 0x01;
+	(void)R8(SRD(R_ERR));
+	R8(SW(W_DATA)) = 0; R8(SW(W_DATA)) = 0;
+	clk_start(&k);
+	R8(SW(W_MODE1)) = 0x08;
+	for (i = 0; i < 21 && n; i++) {
+		for (n = 4000; n && !(R8(SRD(R_HAND)) & 0x80); n--) ;
+		if (n) R8(SW(W_DATA)) = 0;
+	}
+	R8(SW(W_MODE0)) = 0x18;
+	t = clk_poll(&k);
+	return !n ? 0 : t < 240 * (VIA_HZ / 1000) / 1000 + 1 ? 32 : 16;
 }
 
 static int swim2, ism0;
@@ -164,11 +190,15 @@ static int ism_write(void)
 void t_swim(int write)
 {
 	char m[64];
-	u32 i, cur, steps, lt, c, edges;
+	u32 i, cur, steps, lt, c, edges, mhz = 32;
 	struct clk k;
 	o_head(T_H_FLOPPY);
 	if (enter()) { o_item(ST_FAIL, T_I_SWIM, T_V_NOISM, T_E_SWIM); return; }
-	o_item(ST_PASS, T_I_SWIM, swim2 ? T_V_SWIM2 : T_V_SWIM1, T_E_SWIM);
+	if (swim2) {
+		mhz = swim2_clock();
+		sfmt(m, sizeof m, mhz ? T_V_SWIM2CLK : T_V_SWIM2NOCLK, mhz);
+		o_item(mhz ? ST_PASS : ST_FAIL, T_I_SWIM, m, T_E_SWIM);
+	} else o_item(ST_PASS, T_I_SWIM, T_V_SWIM1, T_E_SWIM);
 	{       /* parameter RAM: 4 values on a SWIM2, 16 on a SWIM, written and read back once, then restored */
 		u8 p0[16];
 		u32 bad = 0, np = swim2 ? 4 : 16;
@@ -213,8 +243,11 @@ void t_swim(int write)
 	step_to(&cur, 79);
 	step_to(&cur, 0);
 	o_item(line(L_TRACK0) ? ST_PASS : ST_FAIL, T_I_FDSEEK, line(L_TRACK0) ? T_V_TRACK0 : T_V_NOTRACK0, T_E_FDSEEK);
-	R8(SW(W_SETUP)) = 0x28;
-	R8(SW(W_MODE0)) = 0x00; for (i = 0; i < 16; i++) R8(SW(W_PARAM)) = pt_dd16[i];
+	R8(SW(W_SETUP)) = mhz == 16 ? 0x20 : 0x28;      /* bit 3 halves the clock: the SWIM's always, a SWIM2's of 32 MHz */
+	if (swim2) {    /* MODE0 $38 clears action and starts at the first value; two VIA1 accesses before each (SetParams) */
+		R8(SW(W_MODE0)) = 0x38;
+		for (i = 0; i < 4; i++) { (void)R8(VIA1_ORA); (void)R8(VIA1_ORA); R8(SW(W_PARAM)) = pt_swim2[i]; }
+	} else { R8(SW(W_MODE0)) = 0x00; for (i = 0; i < 16; i++) R8(SW(W_PARAM)) = pt_dd16[i]; }
 	{
 		u32 n = ism_read(sizeof trk, 450), marks = 0, a1 = 0;
 		for (i = 0; i < n; i++) if (mk[i] & 1) { marks++; if (trk[i] == 0xA1) a1++; }

@@ -975,9 +975,6 @@ void stage2_main(u32 base, u32 scsi_id)
 	hwinfo[42] = dm_cur;
 	hwinfo[43] = vram_rel ? fb + vram_rel : 0;
 	for (i = 0; i < DM_MAX; i++) hwinfo[HW_DM_SLOT(i)] = dm_list[i];
-#ifdef HWINFO48
-	hwinfo[48] = HWINFO48;     /* test builds (make S2FLAGS=-DHWINFO48=n): this serial word whatever was saved */
-#endif
 	hwinfo[23] = h->cfg_lba;         /* settings block, for the Early Startup Control's "Save" */
 	/* HWX (autocfg.h) and the Automatic settings: those set so, and those that do not fit this machine */
 	{
@@ -986,6 +983,10 @@ void stage2_main(u32 base, u32 scsi_id)
 		x[6] = ((cfg.mach >> 8) & 7) <= 4 ? (cfg.mach >> 8) & 7 : 0;   /* CPU Caches (CPU Options) */
 		m = auto_fit(caps, cfg.autom | auto_disp, hwinfo, x);
 		auto_apply(caps, m, hwinfo, x);
+#ifdef HWINFO48
+		hwinfo[48] = HWINFO48;             /* test builds (make S2FLAGS=-DHWINFO48=n): this serial word whatever was saved or
+		                                    * automatic; the boot menu's Use resolves the automatic settings again */
+#endif
 		/* the chip RAM size the layout has (memmap.h): a ColdReboot lays out again when it differs */
 		if (mm_chip_bytes((hwinfo[17] >> MM_CHIP_SHIFT) & 15) != mrec->chip)
 			hwinfo[17] = (hwinfo[17] & ~0xE0000000u) | (mm_chip_code(mrec->chip) << MM_CHIP_SHIFT);

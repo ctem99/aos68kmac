@@ -1,0 +1,30 @@
+qemu 11.1.2 (accel/tcg/translate-all.c, tb_gen_code): with one processor thread, qemu's default for the m68k, a
+full translation buffer was emptied inside tb_gen_code, which then went on with the new block. Its caller
+cpu_exec_loop (accel/tcg/cpu-exec.c) still held last_tb, a block of before the flush, and linked it to the new one.
+The memory of that stale block is soon written over, and the next write into the new block's code follows the
+link: qemu crashes (tb_target_set_jmp_target under tb_jmp_unlink), or writes a jump into other code. Seen in both a
+build with and one without the two speed patches with -accel tcg,tb-size=1 and tb-size=2, where the buffer fills up
+all the time; with the default size it is rare. The buffer is now emptied as with a thread per processor: the loop
+is left first (queue_tb_flush, cpu_loop_exit), so last_tb is gone when the block is translated. This is the code of
+qemu's own master branch (tb_gen_code, read 2026-12-25). Apply with patch -p1.
+
+--- a/accel/tcg/translate-all.c	2026-09-29 16:33:20
++++ b/accel/tcg/translate-all.c	2026-12-25 02:22:12
+@@ -288,12 +288,11 @@
+     assert_no_pages_locked();
+     tb = tcg_tb_alloc(tcg_ctx);
+     if (unlikely(!tb)) {
+-        /* flush must be done */
+-        if (cpu_in_serial_context(cpu)) {
+-            trace_tb_gen_code_buffer_overflow("tcg_tb_alloc");
+-            tb_flush__exclusive_or_serial();
+-            goto buffer_overflow;
+-        }
++        /*
++         * Flush must be done.  Always exit the cpu loop so that the
++         * last_tb linkage within the inner cpu loop does not apply.
++         */
++        trace_tb_gen_code_buffer_overflow("tcg_tb_alloc");
+         queue_tb_flush(cpu);
+         mmap_unlock();
+         /* Make the execution loop process the flush as soon as possible.  */

@@ -1,12 +1,12 @@
 # Floppy drives
 
 trackdisk.device on ADF images in RAM, the drive lines and disk DMA for trackloaders, the Floppy command,
-disks at startup, limits. Index: ../README.md.
+disks at startup, limits; the Mac's own floppy drive for PC and Mac disks. Index: ../README.md.
 
 ## Floppy drives
 
-There is no floppy hardware; DF0:-DF3: are disk images of 880 KB (ADF, 901120 bytes) in RAM
-(cart/floppy/).
+DF0:-DF3: are disk images of 880 KB (ADF, 901120 bytes) in RAM (cart/floppy/). The Mac's own drive is not among
+them: "The Mac's floppy drive" below.
 
 - trackdisk.device (cart/floppy/trackdisk.c) replaces Kickstart's: the same commands, errors and public
   unit structure (CMD_READ/WRITE, TD_FORMAT, TD_RAWREAD/TD_RAWWRITE with MFM, TD_MOTOR, TD_SEEK,
@@ -133,7 +133,54 @@ reserved area on the boot disk (each disk change would write the boot disk).
 - The bytes of DSKBYTR come as fast as a program reads them, not every 16 us: a loader that reads
   something else between two bytes loses none, one that measures the time between them finds it too
   short.
-- The Mac's own floppy drive is not used. Whether its SWIM can read Amiga disks is open: the ISM
+- The Mac's own floppy drive takes no Amiga disks. Whether its SWIM can read them is open: the ISM
   reads IBM MFM sectors (PC disks), and it flags the $A1 mark an Amiga sync carries, but an Amiga
   sector has a shorter preamble than the ISM's start condition (diagnostics.md "Machine reports", floppy research,
   and HWProbe FLOPPY captures). If it reads them, a driver could fill the images here from real disks.
+
+## The Mac's floppy drive
+
+The drive built into a Mac with a SWIM2 floppy controller reads and writes PC disks and reads Mac disks. The extra Mac Floppy Drive
+(install.md "Extras"; on a volume image macfloppy/install.py after `make macfloppy`) puts in:
+
+- DEVS:macfloppy.device (macfloppy/macfloppy.c), unit 0, with the commands of trackdisk.device.
+- DEVS:DOSDrivers/PCFD, PC disks as PCFD: by the system's own L:CrossDOSFileSystem.
+- DEVS:DOSDrivers/MACFD, Mac disks as MACFD: by L:MacFileSystem of the extra CD-ROM and Mac Volumes (cd-hfs.md).
+- C:EjectFloppy and SYS:Tools/EjectFloppy, one program: the drive has no eject button.
+
+| Disk | Recording | Read, write | Format |
+|---|---|---|---|
+| 1.44 MB | MFM | yes | yes |
+| 720 KB | MFM | yes | Format's QUICK alone, on a disk that is formatted already |
+| 800 KB (Mac) | GCR | yes | no |
+| 400 KB (Mac), Amiga disks | GCR, MFM of its own | no | no |
+
+Both filesystems start with the system and look at the drive on their own; a disk is noticed within 2 s, and its motor stops 2 s after the
+last access. Each takes what it knows: a PC disk has one icon, as the option QUIET in MACFD's Control line reports a disk without
+a Mac volume as no disk. CrossDOS has no such option: a Mac disk has the icon PCFD:NDOS beside its own.
+
+MACFD: is read only. For writing on HFS disks add WRITE to the Control line of DEVS:DOSDrivers/MACFD, or install with
+`macfloppy/install.py <hdf> --write`.
+
+### EjectFloppy
+
+It has every filesystem on the drive write what it holds and leave the drive alone, then puts the disk out. In the
+Shell the text is printed and the return code is 0 for an ejected disk, else 10; started from Workbench it shows a failure in a requester.
+
+| Text | Meaning |
+|---|---|
+| Floppy disk ejected | |
+| Not ejected: floppy disk (no disk in the drive) | |
+| Not ejected: floppy disk (a file is open for writing) | still so after 5 s: close the file, then again |
+| Not ejected: floppy disk (refused by its filesystem) | the filesystem does not leave the drive alone, for a reason other than an open file |
+| Not ejected: floppy disk (drive error) | |
+| Not opened: macfloppy.device (no floppy drive found) | the Mac has no SWIM2, or no drive on it; so in qemu |
+| Not opened: macfloppy.device (not found in DEVS:) | the extra is not installed |
+| Not opened: macfloppy.device (not enough memory) | |
+
+### Limits of the Mac's drive
+
+- Without a SWIM2 controller or a drive the device does not open: PCFD: and MACFD: then stay without a filesystem, and nothing asks for a disk.
+- The controller has no DMA and little time to spare: while a sector is moved the processor does nothing else. Sound may break and serial and MIDI
+  input may lose bytes while a disk is read, written or formatted. The clock stays right.
+- The disk drive's data path has run in an emulator only (MAME's Quadra 800).

@@ -79,7 +79,7 @@ stock-cwb-advsp and stock-cwb-os39, System.hdf each), in MB of 1,048,576 bytes:
 | Partition | MB |
 |---|---|
 | Boot part: maps, driver, HFS boot volume, payload | 6 |
-| Install, with the fourteen extras | 14 |
+| Install, with the fourteen extras of that day | 14 |
 | Workbench 3.1 | 4 |
 | OS 3.9 | 24 |
 | ClassicWB ADVSP | 96 |
@@ -99,12 +99,14 @@ both on any volume image.
 
 | Drawer | Title in the installer | Group, level | KB | Writes | Host script |
 |---|---|---|---|---|---|
-| Graphics | Mac Graphics (Picasso96): Picasso96 2.0 with Mac.card | Workbench, recommended | 349 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
+| Graphics | Mac Graphics (Picasso96): Picasso96 2.0 with Mac.card | Workbench, recommended | 368 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, Mac2 to Mac5 (further displays: p96.md), SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
 | Monitor | Mac Monitor Sizes: the chip set's monitor driver for the Mac displays | Essentials, essential | 9 | DEVS:Monitors/MacChipset | monitor/install.py |
 | Tools | Mac Tools: ShutDown, Floppy, LoadRecords | Essentials, essential | 65 | C:, SYS:Shut Down, SYS:Tools/Floppy; a line in S:Startup-Sequence | amiga/install.py |
 | HWProbe | Hardware Check | Workbench, recommended | 340 | C:HWProbe; a line in S:User-Startup | bench/hwprobe/install.py |
 | MacDisks | CD-ROM and Mac Volumes | Essentials, essential | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
 | DiskImages | Disk Image Files: diskimage.device 52.35; needs MacDisks | Workbench, recommended | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
+| DiskImageGui | Disk Image Window: DiskImageGUI, the window for the drives of DiskImages (devices.md "Disk image files"); needs DiskImages and the system's ReAction or ClassAct classes (its lines Files) | Workbench, optional | 85 | SYS:System/DiskImageGUI, LOCALE:Catalogs, ENVARC:DiskImage; LIBS:screennotify.library, SYS:Classes/Images/titlebar.image and png.image where the system has none | diskimage/install.py install_gui |
+| MacFloppy | Mac Floppy Drive: PC and Mac disks in the Mac's own floppy drive (floppy.md "The Mac's floppy drive"); needs MacDisks | Workbench, recommended | 34 | DEVS:macfloppy.device, C:EjectFloppy, SYS:Tools/EjectFloppy, DEVS:DOSDrivers/PCFD, MACFD | macfloppy/install.py |
 | CD32 | CD32 Disc Support: cd.device, freeanim.library, cdtest, the place for saved games (cd-hfs.md "CD32 programs") | Software, optional | 35 | DEVS:, LIBS:, C:, SYS:Nonvolatile; ENVARC:Sys/nv_location where the system has none | cd32/install.py |
 | Ethernet | Ethernet: the SANA-II driver of the Mac's own port (network.md) | Connections, recommended | 17 | DEVS:Networks/macether.device | net/install.py install_driver |
 | WiFi | BlueSCSI Wi-Fi: its SANA-II driver | Connections, network | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
@@ -112,9 +114,13 @@ both on any volume image.
 | AmiTCP | Internet (AmiTCP): AmiTCP/IP 3.0b2; its startnet takes the connection with a link, and ends where there is no driver (network.md) | Connections, recommended | 1375 | SYS:AmiTCP, LIBS:usergroup.library, DEVS:netinfo.device; a block in S:User-Startup | net/install.py install_amitcp |
 | MIDI | Mac MIDI Ports: camd.library 40.5, DEVS:Midi/macmidi | Connections, optional | 69 | LIBS:, DEVS:Midi | amiga/midi_install.py |
 | Printer | ImageWriter II on the modem port | Connections, optional | 10 | DEVS:Printers/ImagewriterII, ENVARC:Sys/printer.prefs | amiga/printer_prefs.py |
+| Modem | Internet by Modem: MacPPP, PPP or SLIP over a serial port with dialling (serial-midi.md "Internet by Modem"); without a TCP/IP stack it makes no connection; the password stands in SYS:Modem/Settings as plain text; Settings that are there stay | Connections, optional | 55 | SYS:Modem, DEVS:Networks/macppp.device | net/install.py install_modem |
+| Serial | Serial Ports: C:MacSerial, serial.device follows the Serial preferences; SER1:, the printer port (serial-midi.md) | Connections, optional | 9 | C:, DEVS:DOSDrivers/SER1; a line in S:User-Startup | amiga/serial_install.py |
+| Kermit | Kermit File Transfer: C-Kermit 5A(188) (serial-midi.md "Kermit") | Connections, optional | 278 | C:kermit | amiga/kermit_install.py |
 | WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
+| AHI | AHI Sound: AHI 4.18 with the driver of the Mac's sound chip (ahi.md); an ahi.device, a preferences program and settings that the system has stay as they are | Software, recommended | 209 | DEVS:AHI/macsound.audio, DEVS:AudioModes/MACSOUND; DEVS:ahi.device, SYS:Prefs/AHI, LIBS:bgui.library and ENVARC:Sys/ahi.prefs where the system has none | ahi/install.py |
 
-All fourteen go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a fifteenth, Kickstart Files
+All twenty go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a twenty-first, Kickstart Files
 (Software, recommended): the user's Kickstart and .RTB files in DEVS:Kickstarts, under the names WHDLoad looks for (kickstarts.py).
 
 ### The drawers
@@ -141,6 +147,7 @@ Extra describes the extra first:
 | `Mark` *path* | the extra counts as installed on a system that has this file |
 | `Needs` *name* | this extra has to be on the system (its Mark), or be installed in the same call |
 | `Unless` *text* *reason* | not chosen at the start on a system with this text (any case) in S:User-Startup; *reason* says why. Several lines: any of them |
+| `Files` *reason* *path*... | not chosen at the start on a system that lacks one of these files (at most 6 a line); *reason* says why. Several lines: any of them |
 
 Then its actions, carried out after the copy of Files, in their order. Paths are relative to the system's root
 ("Devs/Monitors/Mac"), never with a device name:
@@ -153,6 +160,7 @@ Then its actions, carried out after the copy of Files, in their order. Paths are
 | `Block` *begin* *end* [*command*] | the file Block in S:User-Startup: in the place of the block between these two marks, or of one between another `;BEGIN ` and `;END ` that has *command* in it, else at the end |
 | `EnvLine` *text* | a command's line in S:Startup-Sequence after the copy of ENVARC: and the Assign of ENV:, and after the EndIF of the IFs these stand in (ClassicWB); when the command is there already, nothing. Without those two lines: nothing, and the note `Not added: the line ...` |
 | `WHDLoad` *option* *option*... | on a system with C:WHDLoad: the first option on in S:WHDLoad.prefs, all of them tool types of every icon whose default tool is WHDLoad |
+| `Drawer` *path* *file* | makes the drawer *path*, with those it lies in, only when the system does not have *file*. CD32's place for saved games: a system whose own nv_location names another drawer gets none |
 
 S:User-Startup and S:Startup-Sequence keep their protection bits. A new extra is an entry in extras.py's table; a new kind of
 change is an action in extras.c and here.
@@ -170,7 +178,7 @@ whatever the order of the arguments, so one that another needs comes first.
 
 LIST changes nothing and writes one line per extra, twelve fields separated by TABs: name, state, KB, title, text, the name
 of the one it needs, place, group, level, the names of Beside (divided by commas), the text of Beside, the reason of
-`open`; what does not apply is empty. State is `installed` (Mark is there), `open` (an Unless applies: not to be chosen at
+`open`; what does not apply is empty. State is `installed` (Mark is there), `open` (an Unless or a Files applies: not to be chosen at
 the start) or `absent`. The installer knows the extras from these lines only.
 
 An install writes one line per extra:

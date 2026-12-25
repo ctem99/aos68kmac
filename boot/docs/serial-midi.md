@@ -80,27 +80,115 @@ link to the clusters macmidi.out.<n> and macmidi.in.<n>:
 ### Other serial uses
 
 Modem port = serial.device unit 0; printer port = unit 1 with Debug Console Disabled (Serial Options).
-Bit rates 110-57600; 7-wire handshake: HSKo (DTR) out, HSKi (CTS) in, GPi (DCD) as carrier detect.
+Bit rates 110-57600. Three extras of the install CD, all optional, under Connections (install.md "Extras"):
 
-- AmiTCP/IP over SLIP (a dialled modem, or a null-modem cable to another computer):
-  `python3 -I net/slip_install.py <hdf> --local <IP> --peer <IP> [--baud N] [--unit N] [--7wire] [--dns IP]`
-  installs AmiTCP/IP 3.0b2 (Aminet comm/net/AmiTCP-bin-30b2.lha) with the archive's rhslip.device
-  (`--cslip`: rhcslip.device, header compression), ENVARC:Sana2/rhslip0.config and AmiTCP:bin/startslip,
-  started from S:User-Startup. rhslip.device does not dial: the modem gets its dial command first
-  (`Echo >SER: "ATDT<number>"` at the line's rate, or a terminal program), then startslip takes the
-  line. 7WIRE for a hardware-handshake modem cable above 9600 baud; CD makes the driver follow the
-  carrier on GPi. PPP: a SANA-II PPP driver (Aminet comm/net/PPP1_45, ppp.device) takes serial.device
-  and the unit the same way and replaces slip0 in startslip; not verified here (the host side of a
-  test would need a PPP peer).
-- Null-modem file transfer: C-Kermit 5A for the Amiga (Aminet comm/misc/C-Kermit-5A,
-  kermit/bin/ckiker.exe as C:kermit; serial.device unit 0, shared): `kermit -i -b 9600 -s <file>` and
-  `kermit -i -b 9600 -r` against Kermit on the other computer (`-i`: binary; without it line ends are
-  converted).
-- Printing: `python3 -I amiga/printer_prefs.py <hdf> --driver ImagewriterII --unit 1` copies Workbench
-  3.1's ImagewriterII driver from Storage/Printers to DEVS:Printers and writes ENVARC:Sys/printer.prefs
-  (serial port, the unit in the PUNT chunk, which the Printer preferences editor of 3.1 does not show);
-  printer.device then prints through serial.device at its default rate (Serial Options ▸ Baud Rate;
-  9600 for an ImageWriter II). An ImageWriter on the printer port needs Debug Console Disabled.
+| Extra | What it puts on the system |
+|---|---|
+| Modem, "Internet by Modem" | the drawer SYS:Modem with MacPPP, its Settings and a ReadMe; DEVS:Networks/macppp.device |
+| Serial, "Serial Ports" | C:MacSerial with its line in S:User-Startup; DEVS:DOSDrivers/SER1 |
+| Kermit, "Kermit File Transfer" | C:kermit |
+
+#### Internet by Modem
+
+The port's own SANA-II driver macppp.device (net/macppp.c) and the program MacPPP (net/pppcmd.c) make a PPP or SLIP
+connection, with a modem that they dial or over a cable. A TCP/IP stack is needed: the extra Internet (AmiTCP).
+
+1. In a Shell `Ed SYS:Modem/Settings`: the provider's number, the user name and the password. A double click on the icon Settings
+   only shows the file. Installing the extra again leaves a Settings file that is there as it is.
+2. A double click on MacPPP connects. Its window says "Connected" with the rate and the two addresses; the window's close gadget ends
+   the connection and hangs up. From a Shell: `SYS:Modem/MacPPP [<settings file>]`, and `SYS:Modem/MacPPP STOP` or Ctrl-C.
+
+**The password stands in the settings file as plain text.** Whoever can start the system or read its disk can read it.
+
+A setting is a line NAME=value; a line that begins with ";" is not read:
+
+| Setting | Value | Without it |
+|---|---|---|
+| PORT | modem, printer | modem |
+| RATE | 110 to 57600, the bits per second between the Mac and the modem | 57600 |
+| HANDSHAKE | hardware, xonxoff (PPP only), none | hardware |
+| LINK | ppp, slip | ppp |
+| MTU | the largest packet, 68 to 1500 bytes | 576 |
+| USER, PASSWORD | the login that the far end asks for by PAP or CHAP; at most 63 characters each | none |
+| LOCAL, PEER | this end's address and the far end's; needed for SLIP | given by the far end |
+| DNS | a name server | given by the far end |
+| INIT | a command for the modem before the call, as `ATZ` | none |
+| DIAL | the command that dials, as `ATDT5550100` | no modem: a cable to another computer |
+| SCRIPT | a login as text before the link: text awaited and text sent, in turn, as `ogin: name word: "my word"`; "" for nothing | none |
+
+When the link is up MacPPP runs `SYS:Modem/ppp-up`: AmiTCP is started if it does not run, and gets the interface macppp0 (macppp1 on
+the printer port), the default route and the name servers. After the end `SYS:Modem/ppp-down` brings back the default route of the
+network that was there before. The name servers of the connection stay entered until AmiTCP is started anew.
+
+Hanging up is done with `+++` and `ATH`: closing serial.device does not drop HSKo, so a modem set to follow DTR (`&D2`)
+notices nothing.
+
+Over a null-modem cable, without DIAL, the far end can be a computer that runs pppd:
+
+    pppd <port> 57600 noauth local crtscts <far>:<near>
+
+`<far>` is that computer's address and `<near>` the Amiga's; noauth needs its administrator's rights. The options are those of
+pppd's manual page; this link was **not run**.
+
+Tried in qemu against bench/ppp_peer.py, which plays the modem and the far end (`--modem`): PPP with PAP on the modem port,
+PPP with CHAP and xonxoff on the printer port, SLIP with a text login, one port after the other in one start, busy, a refused
+login, a call stopped while it is dialled, the start from the icon. Not tried: a real modem or a provider, the loss of the
+carrier during a connection.
+
+SLIP with the archive's own driver, put on a volume image without the installer:
+`python3 -I net/slip_install.py <hdf> --local <IP> --peer <IP> [--baud N] [--unit N] [--7wire] [--dns IP]`
+installs AmiTCP/IP 3.0b2 (Aminet comm/net/AmiTCP-bin-30b2.lha) with the archive's rhslip.device
+(`--cslip`: rhcslip.device, header compression), ENVARC:Sana2/rhslip0.config and AmiTCP:bin/startslip,
+started from S:User-Startup. rhslip.device does not dial: the modem gets its dial command first
+(`Echo >SER: "ATDT<number>"` at the line's rate, or a terminal program), then startslip takes the
+line. 7WIRE for a hardware-handshake modem cable above 9600 baud; CD makes the driver follow the
+carrier on GPi.
+
+#### Cables
+
+| Pin of the Mac's port | Direction | Signal |
+|---|---|---|
+| HSKo | out | DTR |
+| HSKi | in | CTS |
+| GPi | in | CD, the carrier |
+
+HANDSHAKE=hardware (serial.device's 7WIRE) needs a cable that carries both HSKo and HSKi; with another one it is xonxoff or none,
+and a lower rate.
+
+#### Serial preferences and SER1:
+
+serial.device opens a port with the rate of the Early Startup Control, 8 data bits, no parity, 1 stop bit and xON/xOFF.
+`C:MacSerial QUIET` in S:User-Startup makes it follow the system's Serial preferences instead: every first open of a port takes
+the rate, format, handshake and buffer size that are set there at that moment. A program that sets its own values keeps them.
+`MacSerial PRINTER 0` or `1` sets the port of a serial printer, the modem port or the printer port.
+
+SER1: is the printer port as SER: is the modem port, with 9600 baud in its mount entry.
+Without the installer: `python3 -I amiga/serial_install.py <hdf>`.
+
+Not run: a second program that opens a port shared while the first has it, and the MIDI rate from the preferences.
+
+#### Kermit
+
+C-Kermit 5A(188) for the Amiga (Aminet comm/misc/C-Kermit-5A) carries files over a null-modem cable to Kermit on another
+computer:
+
+    Stack 10000
+    kermit -i -b 9600 -s <file>
+    kermit -i -b 9600 -r
+
+`-s` sends, `-r` receives; `-i` is binary, without it line ends are converted. Its document asks for a stack of at least 10000.
+The modem port is taken, shared; the printer port with `-l serial.device/1`. `kermit <* -h` lists the options in the Shell's window; without `<*` Kermit writes them into a
+window of its own, which closes at once.
+Without the installer: `python3 -I amiga/kermit_install.py <hdf>`.
+
+#### ImageWriter
+
+`python3 -I amiga/printer_prefs.py <hdf> --driver ImagewriterII --unit 1` copies the volume's own ImagewriterII driver from
+Storage/Printers to DEVS:Printers and writes ENVARC:Sys/printer.prefs (serial port, the unit in the PUNT chunk, which the
+Printer preferences editor does not show). The extra Printer does the same for the modem port, unit 0; `MacSerial PRINTER 1`
+changes it to the printer port, which needs Debug Console Disabled. An ImageWriter II wants 9600 baud: printer.device prints at
+serial.device's default rate (Serial Options ▸ Baud Rate), or with MacSerial at that of the Serial preferences, where RTS/CTS
+is the handshake for a cable that carries it.
 
 ### Serial link over Wi-Fi
 

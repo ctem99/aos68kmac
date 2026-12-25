@@ -66,7 +66,7 @@ extern volatile ULONG *pte_ak, *void_tr;
 extern ULONG void_old, scratch_phys;
 extern int tracing;
 extern UWORD trace_ipl;
-extern void cia_live(void), custom_rmode(int on);        /* vecs.c, chip.c */
+extern void cia_live(void);                              /* vecs.c */
 extern UWORD intreq;
 extern int vbr_virtual(int on, ULONG pc);                /* vbr.c */
 extern UBYTE vbr_virt0;
@@ -75,6 +75,8 @@ extern unsigned int *ak_hook[3];                         /* cart.S */
 extern void chip_live(int set);                           /* vecs.c */
 extern struct ak_ops *ak;
 extern struct sg_ops *sg;
+extern const struct ch_ops *co;                          /* vecs.c: the chips' module */
+extern const struct ch_cart ch_cart;
 extern unsigned int mb_take(unsigned int id, unsigned int lo, unsigned int hi, unsigned int *bm);   /* chip.c */
 extern unsigned int pix24(unsigned int c);                /* vecs.c */
 extern void row_move(unsigned int d, unsigned int s, unsigned int n), clut_set(const unsigned int *rgb);
@@ -174,10 +176,11 @@ static const struct bm_calls calls = {
 	goaway,
 	vecs_t2, scsi_tick, scsi_raw, fdf_state, aline_wb,
 	&ak_acc, ak_hook, &pte_ak, &void_tr, &void_old, &scratch_phys, &tracing, &trace_ipl,
-	cia_live, custom_rmode, &intreq, vbr_virtual, &vbr_virt0,
+	cia_live, (void (*)(int))none, &intreq, vbr_virtual, &vbr_virt0,
 	mb_take, pix24, row_move, clut_set, &clut_own,
 	cart_data, own, &own_n, (void (*)(unsigned int, unsigned int))own_add, (void (*)(unsigned int))own_del, sv_tabs, &sav_req,
 	sav_c2p, sav_follow, &chip_mask, &chip_ntsc, custom_write, &spr_cqn, spr_late, istack, &mb_set, &mb_xr,
+	&ch_cart,
 };
 
 static ULONG sum(const ULONG *l, ULONG n)
@@ -189,17 +192,20 @@ ULONG s = 0;
 	return s;
 }
 
-static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick", "akiko", "saga", "save" };
-/* module index of the module table (bm_calls.h), relocated into allocated memory, the save states' in fast RAM (chip RAM
- * is the program's own while they run): its entry, or 0 and *why */
+static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick", "akiko", "saga", "save", "chips" };
+/* module index of the module table (bm_calls.h), relocated into allocated memory, the save states' and the chips' in fast RAM
+ * (chip RAM is the program's own while they run): its entry, or 0 and *why */
 static ULONG *load(int index, ULONG *size, const char **why)
 {
 ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 
-	*why = "no memory";
-	if (!HWINFO[23] || !(t = AllocMem(512, MEMF_PUBLIC)))
+	*why = "no module table on the boot disk";      /* nor a boot disk: qemu's -kernel */
+	if (!HWINFO[23])
 		return 0;
-	*why = "no module table on the boot disk";
+	if (!(t = AllocMem(512, MEMF_PUBLIC))) {
+		*why = "no memory";
+		return 0;
+	}
 	lba = HWINFO[23] - BMOD_TABLE;
 	if (!disk_io(0, lba, 1, t) && t[0] == BMOD_MAGIC && t[1] == 1 && t[127] == ~sum(t, 127)) {
 		ULONG *e = t + 4 * index, want = e[5];
@@ -218,7 +224,7 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 					    n <= (f[5] & 0x3FFFFFFF) && f + 8 + n < end) {
 						*size = (f[5] & 0x3FFFFFFF) * 4;
 						*why = "no memory";
-						if ((m = AllocMem(*size, index == BMOD_SAVE ? MEMF_PUBLIC | MEMF_FAST | MEMF_CLEAR : MEMF_PUBLIC | MEMF_CLEAR))) {
+						if ((m = AllocMem(*size, index >= BMOD_SAVE ? MEMF_PUBLIC | MEMF_FAST | MEMF_CLEAR : MEMF_PUBLIC | MEMF_CLEAR))) {
 							CopyMem(f + 8, m, n * 4);
 							p = f + 8 + n;
 							if (*p == 0x3EC)
@@ -333,9 +339,12 @@ int          held = !(*(volatile UBYTE *)0xBFE001 & (1 << 6)), key = 0;
  * (drives/drives.c) attaches the disk image files and the system folder of the drives record (drives.h) and has its
  * Kickstart file started (kickfile/).
  * It is loaded at the first cold start after a Mac startup, when the record is still to be read from
- * the boot disk, and afterwards only while the record names something. */
+ * the boot disk, and afterwards only while the record names something.
+ * The chips' module (chips/chips.c) is loaded here at every cold start and kept. */
 ULONG dv_stub_init(void)
 {
+	if (!co)
+		co = keep(BMOD_CHIPS);
 	if (chip_set >= 3)
 		cs_load(chip_set);
 	if (HWINFO[0] != HW_MAGIC || !HWINFO[23] || (drv_valid((const struct drv_rec *)DRV_ADDR) && !drv_used((const struct drv_rec *)DRV_ADDR)))
