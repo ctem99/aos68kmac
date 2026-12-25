@@ -104,6 +104,15 @@ get_tt:	/* get_tt(u32 *out4): itt0 itt1 dtt0 dtt1 */
 
 #include "mactrap.inc"
 
+	.globl	mac_open_immed
+mac_open_immed:		/* long mac_open_immed(void *pb): _Open ,IMMED, a slot driver by ioSEBlkPtr (s2video.c) */
+	movem.l	%d2/%a2, -(%sp)
+	move.l	12(%sp), %a0
+	.short	0xA200			/* Traps.a _Open $A000, immed $200 */
+	ext.l	%d0
+	movem.l	(%sp)+, %d2/%a2
+	rts
+
 /* void takeover(u32 *handoff) - never returns. All addresses physical (stage2_main checked that the
  * payload buffer is identity mapped). handoff: +0 cartridge image, +4 its length, +8 Kickstart image,
  * +12 its length, +16 handoff page image (4 KB), +20 stack top, +24 block address, +28 boot tables

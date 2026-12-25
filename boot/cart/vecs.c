@@ -756,6 +756,20 @@ static u16 t2_now(void)
 	return (u16)((h2 << 8) | l);
 }
 __attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
+/* VIA clocks between two readings of T2 that lie d16 apart, k ticks of 200 clocks between them: T2 wraps after 65536 clocks
+ * (84 ms), the wraps from the ticks. Never less than d16: ticks held off (IPL 7) are not made up for, and fewer than
+ * d16 - 32768 clocks of them counted a wrap back, about 2^32. Inline: a tick nested in a render runs it, 114 in a full redraw */
+static inline __attribute__((always_inline)) u32 clk_wrap(u32 d16, u32 k)
+{
+	s32 w = (s32)(k * 200 - d16) + 32768;
+	return w < 0 ? d16 : d16 + ((u32)w & 0xFFFF0000u);
+}
+/* VIA clocks since t0 (T2) at tick count k0 */
+static __attribute__((noinline, optimize("Os"))) u32 clk_since(u16 t0, u32 k0)
+{
+	u32 d16 = (u16)(t0 - t2_now());
+	return clk_wrap(d16, ticks_c - k0);
+}
 /* the render's parts without the interrupts nested in it (diag.h D_RND_PART, RP_*): VIA clocks into each and the laps
  * that closed each (D_RND_PARTN); the line loop's parts only in a test build (make RNDLAPS=1: D_RND_LPARTS 1), whose laps
  * cost about 1.8 us each in qemu, three to ten a line */
@@ -774,12 +788,11 @@ static u32 lap_k, lap_nest;                         /* tick count, rnd_part[RP_N
 static __attribute__((noinline, optimize("Os"))) void rnd_lap(int n)
 {
 	u16 sr, now;
-	u32 kn, ns, d16, d;
+	u32 kn, ns, d;
 	__asm__ volatile ("move.w %%sr,%0; ori.w #0x0700,%%sr" : "=d"(sr) :: "memory", "cc");
 	now = t2_now(); kn = ticks_c; ns = rnd_part[RP_NEST];
 	__asm__ volatile ("move.w %0,%%sr" :: "d"(sr) : "memory", "cc");
-	d16 = (u16)(lap_t - now);
-	d = d16 + (((kn - lap_k) * 200 - d16 + 32768) & 0xFFFF0000u);
+	d = clk_wrap((u16)(lap_t - now), kn - lap_k);
 	ns -= lap_nest; lap_nest += ns;
 	rnd_part[n] += d > ns ? d - ns : 0; rnd_partn[n]++;
 	lap_t = now; lap_k = kn;
@@ -787,8 +800,7 @@ static __attribute__((noinline, optimize("Os"))) void rnd_lap(int n)
 /* a VIA tick nested in a render (vecs_service): its clocks since T2 t0 at tick count k0 */
 static __attribute__((noinline, optimize("Os"))) void rnd_nest(u16 t0, u32 k0)
 {
-	u32 d16 = (u16)(t0 - t2_now());
-	rnd_part[RP_NEST] += d16 + (((ticks_c - k0) * 200 - d16 + 32768) & 0xFFFF0000u);
+	rnd_part[RP_NEST] += clk_wrap((u16)(t0 - t2_now()), ticks_c - k0);
 }
 static u32 via_elapsed(void)
 {
@@ -852,9 +864,16 @@ static __attribute__((noinline, optimize("Os"))) void ci_go(void)
  * (COPER, its frame counter) never came and the game waited on a black screen. A write by the CPU is read again at
  * once, as before (ci_cw then differs from the cell). */
 static u32 ci_cw;
+/* the frames that ended since the copper's DMA went off (up to 2). From the second on there is no list (0): the copper stands
+ * ([HRM] hard_2 "Stopping the Copper": "You can also stop the Copper by disabling its ability to use DMA for retrieving
+ * instructions"). What COP1LC names need not be one: WHDLoad has the DMA off and fills the memory with $CC, and each render
+ * that found it written read up to 10880 moves, twice, and drew every line by them, 100 ms. Not in the first frame: a program
+ * that has the DMA off for some lines while it changes its list would lose the picture for a frame. */
+static u8 cop_idle;
 static __attribute__((noinline, optimize("Os"))) u32 cop_lc(void)       /* the list the copper runs this frame */
 {
 	u32 c = CRL(0x080);
+	if (cop_idle > 1 && (dmacon & 0x0280) != 0x0280) return 0;
 	return ci_cw && ci_cw == c ? ci_lc : c;
 }
 #define COP_LC() cop_lc()
@@ -904,12 +923,14 @@ static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
 {
 	ci_apply(frame_lines - 1u);
 	cop_keep(~1u);
+	if (cop_idle < 2 && (dmacon & 0x0280) != 0x0280) cop_idle++;
 	ci_next = ci_done = 0; ci_frame = f; ci_cw = 0;
 }
 /* the copper's DMA goes off (custom_write, before dmacon changes): the moves the beam has passed are made and what they
  * wrote to the display registers stays, as on the chips */
 __attribute__((noinline, optimize("Os"))) void cop_stop(void)
 {
+	cop_idle = 0;
 	if (ci_in) { cop_keep((u32)ci_done - 1); return; }       /* by the list itself */
 	if (in_render || ci_lc != COP_LC()) return;
 	beam_live();
@@ -1387,9 +1408,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 				if (beam_pc) { beam_hold = 3; beam_see = 0; }
 			}
 			{
-				/* T2 wraps after 65536 clocks (84 ms; a full redraw can take longer): the
-				 * wraps from the ticks of 200 clocks that went by */
-				u32 d16 = (u16)(t0 - t2_now()), dt = d16 + (((ticks_c - k0) * 200 - d16 + 32768) & 0xFFFF0000u);
+				u32 dt = clk_since(t0, k0);                  /* a full redraw can take longer than T2 */
 				rnd_clk += dt; if (dt > rnd_max) rnd_max = dt;
 				if (render_div == UPD_AUTO) {                /* Display Updates Automatic (render_cur, AU_UP) */
 					au_clk += dt;
@@ -3279,13 +3298,13 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 static u8 cop_halt;                      /* the last list read ended at a move the copper may not make (cslot ok 2) */
 static u32 cop_jn;                       /* copper_run: the moves read before the last jump */
 /* a list read into s (n moves, its last run ending at pc): kept with its key when its runs were few enough and no page
- * of them was written meanwhile */
+ * of them was written meanwhile; the empty one of a copper that stands (pc 0: cop_idle) as well */
 static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u32 pc, u32 n)
 {
 	int ok;
 	u32 j;
 	cl_range(s, pc, 0);
-	ok = s->nr && s->nr <= CL_RN;
+	ok = (s->nr || !pc) && s->nr <= CL_RN;
 	for (j = 0; j < CL_K; j++) s->key[j] = cl_k[j];
 	s->n = n; s->cin = (u32)ci_n; s->c2 = cop_c2;
 	for (j = 0; ok && j < s->nr; j++) if (cl_look(s->lo[j], s->hi[j])) ok = 0;
@@ -4091,13 +4110,6 @@ static __attribute__((noinline)) u32 row_sig(u32 a, u32 n, u32 h)
 	                        : "+d"(h), "+d"(s), "+a"(q), "=&d"(v), "+d"(k) : : "cc", "memory");
 	if (n & 2) { h = ((h << 5) | (h >> 27)) ^ *(const volatile u16 *)q; s += h; }
 	return h ^ ((s << 13) | (s >> 19));
-}
-/* VIA clocks since t0 (T2) at tick count k0: T2 wraps after 65536 clocks, the wraps from the ticks of 200
- * clocks that went by (as the tick's rnd_clk) */
-static u32 clk_since(u16 t0, u32 k0)
-{
-	u32 d16 = (u16)(t0 - t2_now());
-	return d16 + (((ticks_c - k0) * 200 - d16 + 32768) & 0xFFFF0000u);
 }
 
 static u32 sig_add(u32 h, u32 v) { return (h ^ v) * 16777619u; }
@@ -5704,7 +5716,7 @@ const struct sv_ent sv_vecs[] = {
 /* before a save or a load: the site of a record's c2p routine taken out of the program's code and looked for again from
  * the next tick on, so that a state holds the program's own code and a load leaves no site without its word */
 COLD void sav_c2p(void) { if (c2p_rc) c2p_rec(c2p_rc); }
-/* after a load (sav.c sv_load, at the tick, IPL 6): what is worked out from the cells and the memory put back. The
+/* after a load (savestate.c sv_load, at the tick, IPL 6): what is worked out from the cells and the memory put back. The
  * time of the load counts for nothing (t2_last); the port pins and PRA's aliases, the drive lines; a program's interrupt
  * handlers looked at again (m68k.c: their code may be from before the rewrite); the copper's moves of the list the frame
  * runs, with the line reached in it (ci_done); the picture drawn whole, the palette with it */

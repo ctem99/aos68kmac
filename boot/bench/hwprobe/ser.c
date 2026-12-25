@@ -4,8 +4,12 @@
  * 3.6864 MHz in x16 mode: TC = 115200 / baud - 2. Local loopback = WR14 bit 4. Channel A is used only
  * while serial.device unit 0 is closed; afterwards it gets the loader's set-up (stage2.c scc_chan:
  * WR15 0, WR4 $44, WR11 $50, WR14 0, TC 10, WR14 1, WR10 0, WR3 $C1, WR5 $EA, WR1 0). Channel B
- * carries the debug console and is not used. */
+ * carries the debug console; with the console off its clock input is read, its loopback is not run.
+ * MIDI clock: the clock a MIDI interface drives on the TRxC pin, measured as stage 2 and serial.device
+ * do (sccclk.h), and the MIDI Clock setting in use beside it. */
 #include "hwp.h"
+#include "../../autocfg.h"
+#include "../../sccclk.h"
 
 void scc_regs(void);
 static u32 scc_base(void)
@@ -17,6 +21,14 @@ static u32 scc_base(void)
 
 struct lb { u32 base, tc, n, ext, sent, got, bad, rr1, clocks; };
 static void wr(volatile u8 *c, u8 r, u8 v) { *c = r; *c = v; }
+static void scc_restore(volatile u8 *ctl)             /* the channel as the loader sets it up */
+{
+	wr(ctl, 14, 0x00);
+	wr(ctl, 15, 0x00); wr(ctl, 4, 0x44); wr(ctl, 11, 0x50); wr(ctl, 14, 0x00);
+	wr(ctl, 12, 0x0A); wr(ctl, 13, 0x00); wr(ctl, 14, 0x01); wr(ctl, 10, 0x00);
+	wr(ctl, 3, 0xC1); wr(ctl, 5, 0xEA); wr(ctl, 1, 0x00);
+	*ctl = 0x10; *ctl = 0x10; *ctl = 0x30;
+}
 static u32 loop_sv(u32 a)
 {
 	struct lb *l = (struct lb *)a;
@@ -47,11 +59,7 @@ static u32 loop_sv(u32 a)
 	}
 out:
 	*ctl = 0x30;
-	wr(ctl, 14, 0x00);
-	wr(ctl, 15, 0x00); wr(ctl, 4, 0x44); wr(ctl, 11, 0x50); wr(ctl, 14, 0x00);
-	wr(ctl, 12, 0x0A); wr(ctl, 13, 0x00); wr(ctl, 14, 0x01); wr(ctl, 10, 0x00);
-	wr(ctl, 3, 0xC1); wr(ctl, 5, 0xEA); wr(ctl, 1, 0x00);
-	*ctl = 0x10; *ctl = 0x10; *ctl = 0x30;
+	scc_restore(ctl);
 	return 0;
 }
 
@@ -77,6 +85,36 @@ void serial_loop(int ext)
 	P(S_SE_RESTORE);
 }
 
+struct ck { u32 base, port, khz, toggles; };
+static u32 clock_sv(u32 a)
+{
+	struct ck *k = (struct ck *)a;
+	volatile u8 *ctl = (volatile u8 *)(k->base + (k->port ? 0 : 2));
+	k->khz = sccclk_measure(ctl, ctl + 4, &k->toggles);
+	scc_restore(ctl);
+	return 0;
+}
+static void serial_clock(void)
+{
+	u32 u;
+	head(S_H_SERCLK);
+	for (u = 0; u < 2; u++) {
+		struct ck k;
+		u32 set = dx_ok() ? dx_get(D_S_MIDICLK, (int)u) & 3 : 0, cls;
+		int port = S_SE_MODEM + (int)u;
+		if (u && !dx_ok()) { notdone(S_NOT_RUN, port, T(S_R_NODIAG)); continue; }
+		if (u && !dx_get(D_UNIT1_OK, 0)) { notdone(S_NOT_RUN, port, T(S_SE_R_CONS)); continue; }
+		if (dx_ok() && dx_get(D_S_OPENS, (int)u)) { notdone(S_NOT_RUN, port, T(u ? S_SE_R_OPEN1 : S_SE_R_OPEN)); continue; }
+		mset(&k, 0, sizeof k);
+		k.base = scc_base(); k.port = u;
+		sv(clock_sv, (u32)&k);
+		cls = midi_clk_class(k.khz);
+		if (k.khz) P(S_SE_CLK, T(port), k.khz, k.toggles, SCCCLK_SAMPLES, T(S_SE_CLK0 + (int)cls), T(S_SE_CLK0 + (int)set));
+		else P(k.toggles < SCCCLK_TOGGLES ? S_SE_NOCLK : S_SE_CLKRATE, T(port), k.toggles, SCCCLK_SAMPLES, T(S_SE_CLK0 + (int)set));
+		if (dx_ok() && cls && cls != set) P(S_SE_CLKSET);
+	}
+}
+
 void set_serial(void)
 {
 	u32 u;
@@ -91,6 +129,7 @@ void set_serial(void)
 			  dx_get(D_S_RBSIZE, (int)u), dx_get(D_S_ERR, (int)u));
 		P(S_SE_CNT, dx_get(D_SER_RX, 0), dx_get(D_SER_TX, 0), T(dx_get(D_UNIT1_OK, 0) ? S_SE_AVAIL : S_SE_CONS), dx_get(D_DEF_BAUD, 0));
 	}
+	serial_clock();
 	serial_loop(0);
 	if (O.extloop) serial_loop(1);
 	else notdone(S_NOT_RUN, S_SE_O, T(S_SE_R_NOEXT));

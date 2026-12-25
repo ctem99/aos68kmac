@@ -4,7 +4,8 @@
  *  1. sets up the SCC (both ports, 57600 8N1) and prints what it finds;
  *  2. reads machine facts: low memory (SysEqu.a), Gestalt, the main screen's GDevice/PixMap;
  *  3. checks the takeover preconditions with PTESTR (identity-mapped code, payload and stack);
- *  4. sets a CLUT the cartridge renderer knows (8 bpp RGB332, 2/4 bpp gray) via the video driver;
+ *  4. sets a CLUT the cartridge renderer knows (8 bpp RGB332, 2/4 bpp gray) via the video driver, and
+ *     opens and sets the Mac's further displays (s2video.c, boards.h);
  *  5. lays out AmigaOS's memory in the physical RAM (memmap.h: chip RAM at 0, the 1 MB block of
  *     cartridge, MMU tables, handoff page and Kickstart directly above it, fast RAM in the rest) and
  *     builds the boot tables that map the block to $F00000-$FFFFFF;
@@ -21,7 +22,8 @@
  * 'mach', [12] Gestalt 'ram ', [13] boot count (cartridge), [14] render divisor (Display Updates, bootcfg.h), [15] CLUT mode,
  * [16] SCSI ID; [17..21] boot settings (format 3, bootcfg.h: chip set, P96, joystick, fast RAM limit,
  * joystick keys); [22] bit 1 Mac mouse button down at takeover, bit 2 Full Check Mac part written (its
- * AmigaOS part pending); [23] settings block LBA; [24] number of physical RAM chunks n (1..8), [25 + 2k] chunk k start,
+ * AmigaOS part pending), bits 8-15 an ADB game pad (pad/pad.h);
+ * [23] settings block LBA; [24] number of physical RAM chunks n (1..8), [25 + 2k] chunk k start,
  * [26 + 2k] chunk k size in bytes (page aligned, ascending, merged); [41..47] video (format 4,
  * bootcfg.h: Display Mode setting, mode set, video RAM end, mode list); [48..55] serial
  * (bootcfg.h; [48] only so far); [56..62] mode list continued; [63] cartridge.
@@ -30,8 +32,7 @@
  * Control (the cartridge's fork; hold the mouse button while Kickstart starts), else the built-in
  * defaults.
  * Built position independent (-mpcrel); mkimage.py checks it links identically at two addresses. */
-typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef short s16;
-#include "bootcfg.h"
+#include "s2video.h"
 #include "caps.h"
 #include "autocfg.h"
 #include "memmap.h"
@@ -43,10 +44,6 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 #else
 #define DEF_CHIPSET CS_OCS
 #endif
-
-#define LM8(a)  (*(volatile u8 *)(a))
-#define LM16(a) (*(volatile u16 *)(a))
-#define LM32(a) (*(volatile u32 *)(a))
 
 /* VIA register offsets (HardwareEqu.a): vBufB 0, vDirB $400, vDirA $600, vIFR $1A00, vIER $1C00, vBufA $1E00 */
 #define vBufB 0x0000
@@ -70,6 +67,8 @@ extern void takeover(void *h) __attribute__((noreturn));
 extern void gate_stop(const char *l1) __attribute__((noreturn));
 extern void s2_exit(void) __attribute__((noreturn));   /* stage2.S: back to the ROM without a message */
 
+extern u32 pad_search(void);     /* s2pad.c: an ADB game pad, its bits of HWINFO[22] (pad/pad.h) */
+
 /* screen strings */
 #define S_PAYLOAD "Not started: Kickstart (startup partition damaged)."
 #define S_RAM     "Not started: Kickstart (at least 8 MB of RAM needed)."
@@ -89,22 +88,23 @@ extern void cache_push(void);
 struct hdr { u32 bra, magic, alloc, cart_off, cart_len, ks_off, ks_len, file_len, cfg_lba, s2_len, alloc2, hw_lba, hw_len, hw_off, hw_room, font; };
 
 static u32 scc;            /* SCC base: ch B ctl +0, ch A ctl +2, ch B data +4, ch A data +6 */
-static u32 fb, fbrow, fbw, fbh, fbdepth;
+u32 fb, fbrow, fbw, fbh, fbdepth;
 static u32 tc, pgmask;
 static u32 hwinfo[64];
 static struct mm_rec mrec[1];      /* the memory layout (memmap.h) */
 static u32 p96_vram;               /* video RAM from the frame buffer on (vid_setup) */
 static u32 handoff[14];
 static u32 romx;                   /* the payload holds an extension ROM image after Kickstart (ks_len 1 MB) */
-static u32 caps[2 * CAPS_LONGS];   /* the capability table, then HWX (autocfg.h): $F7F800-$F7F9FF */
+u32 caps[2 * CAPS_LONGS];          /* the capability table, then HWX (autocfg.h): $F7F800-$F7F9FF */
 static u32 meas[3];                /* CAPS_M0..: CPU index, RAM read KB/s, video RAM read and write KB/s */
 /* the big buffers last in the image (stage2.ld .bss.big): code reaches the rest with 16-bit PC offsets */
 static u8 stack_area[8192] __attribute__((section(".bss.big")));
 static u8 cspec[256 * 8] __attribute__((section(".bss.big")));
 static u8 cpb[64];
 #define MAXCK 8
-static u32 ck[2 * MAXCK];  /* physical RAM chunks: start, size (sorted, merged) */
-static int ck_n, ck_over;
+u32 ck[2 * MAXCK];         /* physical RAM chunks: start, size (sorted, merged) */
+int ck_n;
+static int ck_over;
 
 /* ---- serial ---- */
 static u8 scc_dead[2], scc_to[2];
@@ -119,19 +119,12 @@ static __attribute__((unused)) void putc1(u32 ctl, u32 dat, char c)
 	scc_to[ch] = 0;
 	LM8(dat) = (u8)c;
 }
-/* RELEASE: the console calls reduce to the evaluation of their arguments (no log text in the binary) */
-#ifdef RELEASE
-#define putc_(c) ((void)(c))
-#define puts_(s) ((void)(s))
-#define hex(v, n) ((void)(v), (void)(n))
-#define dec(v) ((void)(v))
-#define kv(k, v) ((void)(k), (void)(v))
-#else
-static void putc_(char c) { putc1(scc + 2, scc + 6, c); putc1(scc + 0, scc + 4, c); }
-static void puts_(const char *s) { while (*s) { if (*s == '\n') putc_('\r'); putc_(*s++); } }
-static void hex(u32 v, int n) { const char *h = "0123456789abcdef"; while (n--) putc_(h[(v >> (4 * n)) & 15]); }
-static void dec(u32 v) { char b[12]; int i = 0; do { b[i++] = (char)('0' + v % 10); v /= 10; } while (v); while (i--) putc_(b[i]); }
-static void kv(const char *k, u32 v) { puts_(k); hex(v, 8); }
+#ifndef RELEASE            /* s2video.h: macros then */
+void putc_(char c) { putc1(scc + 2, scc + 6, c); putc1(scc + 0, scc + 4, c); }
+void puts_(const char *s) { while (*s) { if (*s == '\n') putc_('\r'); putc_(*s++); } }
+void hex(u32 v, int n) { const char *h = "0123456789abcdef"; while (n--) putc_(h[(v >> (4 * n)) & 15]); }
+void dec(u32 v) { char b[12]; int i = 0; do { b[i++] = (char)('0' + v % 10); v /= 10; } while (v); while (i--) putc_(b[i]); }
+void kv(const char *k, u32 v) { puts_(k); hex(v, 8); }
 #endif
 
 /* ---- the AROS ROM (boot/rom/aros/NOTICE.md) ----
@@ -308,7 +301,7 @@ static void scc_setup(u32 via1)
 }
 
 /* ---- MMU facts ---- */
-static u32 phys(u32 a)
+u32 phys(u32 a)
 {
 	u32 m;
 	if (!(tc & 0x8000)) return a;               /* translation off */
@@ -379,30 +372,29 @@ static void band(int i)
  * current sResource switches live (Control cscSetMode); another family member is selected with
  * Control cscSetDefaultMode (slot PRAM) and takes effect at the next Mac startup (DAFB drivers of this
  * ROM generation have no cscSwitchMode), so the loader then restarts the Mac (ShutDwnStart). */
-#define MAXVM 32
-struct vmode { u8 sid, mode, fits; u32 w, h, d, row, off, vram; };
-static struct vmode vm[MAXVM];
-static int vm_n;
-static u8 spb[64], vpb[64];
-#define SPL(o) (*(u32 *)(spb + (o)))
-#define SPW(o) (*(u16 *)(spb + (o)))
+struct vmode vm[MAXVM];
+int vm_n;
+u8 spb[64];
+static u8 vpb[64];
 
-static long slot_call(u32 sel) { return (s16)mac_slot(sel, spb); }
+long slot_call(u32 sel) { return (s16)mac_slot(sel, spb); }
 
-static void vm_scan(u8 slot)
+int vm_scan(u8 slot, u32 flags)
 {
 	u8 id = 0;
 	int n, i;
 	vm_n = 0;
 	for (n = 0; n < 64; n++) {
 		u32 rs, minor = 0;
+		u16 sw, hw;
 		int m;
 		for (i = 0; i < 56; i++) spb[i] = 0;
 		spb[0x31] = slot; spb[0x32] = id;
 		SPW(0x28) = 3; SPW(0x2A) = 1; spb[0x30] = 3;      /* catDisplay, typVideo; any drvrSW/drvrHW */
-		SPL(0x18) = 7;                                     /* fall | foneslot | fnext */
+		SPL(0x18) = flags;                                 /* VMS_* */
 		if (slot_call(0x0C) || spb[0x31] != slot) break;   /* sGetTypeSRsrc */
 		id = spb[0x32]; rs = SPL(4);
+		sw = SPW(0x2C); hw = SPW(0x2E);                    /* spDrvrSW, spDrvrHW */
 		spb[0x32] = 11;                                    /* MinorLength: the video RAM */
 		if (!slot_call(0x02)) minor = SPL(0);              /* sReadLong */
 #ifdef VRAMCAP
@@ -421,7 +413,7 @@ static void vm_scan(u8 slot)
 			if (slot_call(0x06)) continue;
 			SPL(0) = (u32)vpb; SPL(8) = 46;            /* sReadStruct */
 			if (slot_call(0x07)) continue;
-			v->sid = id; v->mode = (u8)m; v->vram = minor;
+			v->sid = id; v->mode = (u8)m; v->sw = sw; v->hw = hw; v->vram = minor;
 			v->off = *(const u32 *)p; v->row = *(const u16 *)(p + 4) & 0x3FFF;
 			v->h = (u32)(*(const s16 *)(p + 10) - *(const s16 *)(p + 6));
 			v->w = (u32)(*(const s16 *)(p + 12) - *(const s16 *)(p + 8));
@@ -430,12 +422,13 @@ static void vm_scan(u8 slot)
 			vm_n++;
 		}
 	}
+	return n;
 }
 
 /* CntrlParam (Devices.a): ioCRefNum 24, csCode 26, csParam 28; video drivers take a pointer to
  * their parameter record in csParam (Video.a VDPageInfo, VDDefModeRec, VDSetEntryRecord) */
-static u8 vrec[16];
-static long vid_call(s16 refnum, int ctl, s16 code)
+u8 vrec[16];
+long vid_call(s16 refnum, int ctl, s16 code)
 {
 	u32 i;
 	for (i = 0; i < 64; i++) cpb[i] = 0;
@@ -444,25 +437,29 @@ static long vid_call(s16 refnum, int ctl, s16 code)
 	*(u32 *)(cpb + 28) = (u32)vrec;
 	return ctl ? mac_control(cpb) : mac_status(cpb);
 }
-static void vrec_clear(void) { u32 i; for (i = 0; i < sizeof vrec; i++) vrec[i] = 0; }
+void vrec_clear(void) { u32 i; for (i = 0; i < sizeof vrec; i++) vrec[i] = 0; }
+
+/* the device control entry of the open driver refnum (UTableBase, a handle per unit); 0: none */
+u32 vid_dce(s16 refnum)
+{
+	u32 utab = LM32(0x11C), h = refnum && utab ? LM32(utab + 4 * (u32)(~refnum)) : 0;
+	return h ? LM32(h) : 0;
+}
 
 /* Display Mode setting -> Mac video mode. Returns the mode now set (DM()); fb/fbrow/fbw/fbh/fbdepth
  * follow a depth switch. A family switch restarts the Mac (does not return) unless it fails. */
 static u32 vid_setup(s16 refnum, struct cfg *c, int saved, u32 scsi_id, u32 lba, u32 *list, u32 *vram_rel)
 {
-	u32 utab = LM32(0x11C), dceh, dce, n = 0, cur;
+	u32 dce = vid_dce(refnum), n = 0, cur;
 	u8 slot, curid;
 	int curmode, want = -1, k;
 	cur = DM(fbw, fbh, fbdepth);
 	*vram_rel = 0;
-	if (!refnum || !utab) return cur;
-	dceh = LM32(utab + 4 * (u32)(~refnum));
-	dce = dceh ? LM32(dceh) : 0;
 	if (!dce) return cur;
 	slot = LM8(dce + 40); curid = LM8(dce + 41);          /* AuxDCE dCtlSlot, dCtlSlotId */
 	vrec_clear();
 	curmode = vid_call(refnum, 0, 2) ? -1 : (int)*(u16 *)vrec;          /* cscGetMode: csMode */
-	vm_scan(slot);
+	vm_scan(slot, VMS_ALL);
 	puts_("[s2] video: slot "); dec(slot); puts_(" sRsrc "); hex(curid, 2); puts_(" mode "); hex((u32)curmode, 2);
 	puts_(", the driver's modes:\n");
 	for (k = 0; k < vm_n; k++) {
@@ -542,7 +539,7 @@ static void gestalt_kv(const char *k, u32 sel, u32 *out)
 	if (out) *out = e ? 0 : r;
 }
 
-static long set_clut(s16 refnum, int depth, u32 *mode)
+long set_clut(s16 refnum, int depth, u32 *mode)
 {
 	u32 n = 1u << depth, i;
 	for (i = 0; i < 64; i++) cpb[i] = 0;
@@ -879,6 +876,7 @@ void stage2_main(u32 base, u32 scsi_id)
 		kv("[s2] screen ", fb); puts_(" "); dec(fbw); puts_("x"); dec(fbh); puts_("x"); dec(fbdepth);
 		puts_(" row "); dec(fbrow); puts_("\n");
 	}
+	vid_boards(&refnum, &cfg, &vram_rel);
 	fb_log = fb;
 	measure(base, fb, fbrow * fbh);
 	fb = phys(fb);
@@ -1023,6 +1021,7 @@ void stage2_main(u32 base, u32 scsi_id)
 		if (na) { kv("[s2] AROS ROM patched: ", na); puts_("\n"); }
 	}
 
+	hwinfo[22] |= pad_search();
 	puts_("[s2] takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches+MMU off,\n");
 	if (handoff[8]) { kv("[s2]   payload buffer moved to $", base + handoff[8]); puts_(" (it overlaps the block),\n"); }
 	puts_("[s2]   cartridge, tables, handoff page and ");

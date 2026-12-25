@@ -1,0 +1,42 @@
+.KEY if/A,local/A,peer/A,dns1,dns2
+.BRA {
+.KET }
+.DEF dns1 0.0.0.0
+.DEF dns2 0.0.0.0
+; SYS:Modem/ppp-up <interface> <local> <peer> <dns1> <dns2>: run by MacPPP when the link is up. AmiTCP is started when it
+; does not run yet; the interface, the default route and the name servers (0.0.0.0: none) are set. The last line writes
+; T:ppp-ready, for scripts that wait for the connection.
+FailAt 21
+Stack 20000
+C:Search >NIL: AmiTCP:db/interfaces macppp
+IF WARN
+  Echo >>AmiTCP:db/interfaces "macppp dev=DEVS:Networks/macppp.device IPTYPE=2048 NOARP P2P"
+EndIF
+IF EXISTS SYS:System/RexxMast
+  SYS:System/RexxMast >NIL:
+EndIF
+SYS:Rexxc/RX >NIL: "IF ~SHOW('P','AMITCP') THEN EXIT 5"
+IF WARN
+  Run >NIL: AmiTCP:AmiTCP
+  SYS:Rexxc/WaitForPort AMITCP
+  IF WARN
+    Echo "ppp-up: AmiTCP did not start"
+    Skip done
+  EndIF
+  AmiTCP:bin/ifconfig lo0 localhost
+EndIF
+AmiTCP:bin/ifconfig {if} {local} {peer}
+AmiTCP:bin/route >NIL: delete default
+AmiTCP:bin/route >NIL: add default {peer}
+IF NOT "{dns1}" EQ "0.0.0.0"
+  SYS:Rexxc/RX "ADDRESS AMITCP 'ADD NAMESERVER {dns1}'"
+EndIF
+IF NOT "{dns2}" EQ "0.0.0.0"
+  SYS:Rexxc/RX "ADDRESS AMITCP 'ADD NAMESERVER {dns2}'"
+EndIF
+C:Assign >NIL: TCP: EXISTS
+IF WARN
+  Mount TCP: FROM AmiTCP:devs/inet-mountlist
+EndIF
+Echo >T:ppp-ready "{if}"
+Lab done

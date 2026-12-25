@@ -246,6 +246,10 @@ static void slots(void)
 		e = slot(0x10);                                    /* sReadInfo */
 		ps(T_SLOT); pd(sl[i]);
 		if (e) { ps(": "); ps(T_NOTREAD); ps("sInfo ("); reason_slot((s32)e); ps(")"); nl(); continue; }
+		/* sReadInfo copies the record's first 16 bytes (Slots.a sInfoRecSize); the top of the declaration ROM (siROMAddr,
+		 * +16) and the slot (siSlot, +20) stand behind them, in the record itself: sFindSInfoRecPtr */
+		spb_clear(); spb[0x31] = sl[i];
+		if (!slot(0x2F) && SPL(0)) { *(u32 *)(info + 16) = LM32(SPL(0) + 16); info[20] = LM8(SPL(0) + 20); }
 		ps(T_SINFO); pd(info[8]); ps(T_INITST); psd(*(s16 *)(info + 4)); ps("/"); psd(*(s16 *)(info + 6));
 		ps(T_LANES); ph(info[9], 2); ps(T_ROMADDR); ph(*(u32 *)(info + 16), 8); nl();
 		{ u8 rec[28] AL; rec[0] = sl[i]; rec[1] = rec[2] = rec[3] = 0; for (k = 0; k < 24; k++) rec[4 + k] = info[k]; drec(0x53494E46, rec, 28); }   /* 'SINF' */

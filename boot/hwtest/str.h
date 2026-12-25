@@ -200,7 +200,7 @@
 #define T_V_CSPEED   "CB %u, WT %u, off %u ms"
 #define T_V_MEMOK    "%u KB, no error"
 #define T_V_MEMERR   "%u errors, first $%08X: $%08X read $%08X"
-#define T_V_BADOF16  "%u of 16 differ"
+#define T_V_BADOF    "%u of %u differ"
 #define T_V_BADREG   "%u registers differ"
 #define T_V_NOMOTOR  "motor not on"
 #define T_V_RPM      "%u rpm (%u edges in 1 s)"
