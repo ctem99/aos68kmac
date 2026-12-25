@@ -1619,7 +1619,7 @@ static void __attribute__((noinline)) loop_probe(u32 frame)
 	}
 	lq_pc = pc; lq_fa = fa; lq_ssw = ssw; lq_n = 1;
 }
-static int __attribute__((noinline)) fault_loop(u32 frame)
+static int __attribute__((noinline, optimize("Os"))) fault_loop(u32 frame)
 {
 	faultloops_c++;
 #ifndef RELEASE

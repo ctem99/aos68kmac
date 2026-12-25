@@ -39,7 +39,7 @@ VIA1 tick, a caller that sits in Disable() most of the time (ReadEClock called b
 nearly every tick, and timer.device's E-clock went back (tests.md eclock). A write of INTENA or INTREQ with SET that
 traps or is a Line-A site does the same (cart/chip.c irq_new; cart.S trap_irq, aline_hook): the interrupt comes before the next
 instruction. trap_irq makes the level's format 0 frame of the end of the trap's own (format 7, or format 2 after a
-traced instruction), so a handler finds the stack an Amiga gives it; an access fault frame whose SSW has CP, CU, CT or
+traced instruction, or the one that enters a program's trace handler), so a handler finds the stack an Amiga gives it; an access fault frame whose SSW has CP, CU, CT or
 CM set stays, and the tick dispatches. Alien Breed II asks for its COPER handler by INTREQ and turns COPER off in INTENA two
 instructions on; with the tick alone the handler, which copies the drawn map into both display buffers by blits,
 mostly never ran, and a level began with garbage in half the map (test traps, soft_ints).
@@ -119,6 +119,18 @@ table", at address 0 as on a 68000.
 - An instruction that the CPU restarts after a fault on the custom page writes the cells itself, traced, and its writes are
   then replayed through custom_write: for a MOVEM the whole page where the SSW has CM (a 68040), the cells
   of its registers on qemu, which sets no CM (cart/chip.c movem_range; Xenon 2 loads COLOR00-15 with one MOVEM.L: test traps).
+- A program that traces itself (T1; a loader that decodes itself in its trace handler) gets its own trace of every instruction, trapped or
+  not, in order, as the CPU gives it: "The execution of a traced instruction is not complete until trace exception processing is
+  complete" (M68040 UM 8.2.6). The cartridge's trace keeps the program's T1 and T0 beside its IPL (trace_one: T0 off meanwhile, both set
+  is undefined), and at its end the program's vector 9 is entered with the trace's frame (format 2) at the program's IPL,
+  supervisor, no trace (cart/chip.c trace_give: a second frame on it, left by RTE). The same after a write that a Line-A site
+  carried out, whose frame becomes one of format 2, and after an instruction that exc_report carried out (MOVEC, MOVE from SR).
+  With T0 alone the instructions that change the flow are traced (JSR, BSR, returns, MOVE to SR, CAS, MOVES). An interrupt that the write
+  let through comes behind the trace, before the first instruction of the trace handler. A blit by a traced instruction moves its rows at
+  once. Cost: a trace of a program's own with a handler of 12 instructions 5 us in qemu's speed set-up (2.6 before, entered at IPL 7); a trapped write without T1 is no slower, a
+  Line-A site takes one instruction more (3,096 to 3,130 ns).
+- While a restarted instruction writes the vector table itself, the CPU's VBR points to a copy of it (chip.c vbr_cpu): the
+  instruction may write slot 9, and its trace has to come to the cartridge.
 - The access fault slot's contract (cart/chip.c acc_fault_c): what it does not take
   goes on to the Amiga table's handler, and so does a fault that comes back 16 times in a row with the same PC,
   address and SSW while the instruction it restarted is still traced (the instruction never completes; a fault
@@ -1231,7 +1243,7 @@ The handlers on istack (cart/vecs.c install_diag and vecs_init, cart/chip.c; vec
 | Exceptions 3-8, 10 (from aline_hook), 11, 14, 24 (spurious), 31 (level 7) | exc_hook, exc_hook2 | unchanged; 7 from its first instruction | exc_sp | an interrupt before the first instruction; after the push an exception of exc_report itself |
 
 The other slots of vbr_tab lead to the Amiga table (cart.S vbr_stubs) without touching istack. The stub of a guarded
-slot, which the bus error and trace hooks pass on to, takes the program's handler from the slot's cell in page 0 once the
+slot, which the bus error hook passes on to, takes the program's handler from the slot's cell in page 0 once the
 program has written one there, else the kept value (vbr_low).
 
 An exception of the handlers' own code (its frame lies on istack; cart/vecs.c exc_report) ends the system, whoever's
@@ -1246,7 +1258,7 @@ the cartridge's data below it. So does a program's exception whose handler canno
   .Ldisp). A chip write of the handler is an access fault with a frame of 60 bytes.
 
 What the CPU cannot stack stays a halt, as on an Amiga with a 68040 (UM 7.6.3): the frame itself, a chip write of the program with less
-than 60 bytes left; and an exception that goes through a stub of vbr_tab (TRAP, trace) with less than 12 bytes below its frame.
+than 60 bytes left; and an exception that goes through a stub of vbr_tab (TRAP) with less than 12 bytes below its frame.
 
 It is written to the console and into the crash report as one that comes to exec's handler,
 then the reset follows with exec's alert, number $8000 0000 + vector, and the frame's address in the place of the task
