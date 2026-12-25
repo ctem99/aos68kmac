@@ -513,7 +513,7 @@ the mouse button then restarts the Mac.
 qemu (q800, 11.1): every part runs. Not modelled there, so these items fail or stay unmeasured: cache
 timing (no cache), the SCC baud rates (characters move at once) and RR15, the 53C96 selection timeout,
 the floppy drive (register sets only: no motor, index or data), slot cards (slot 0 only, without a CRC
-in its format block), sound input, MMU used and modified bits, the VIA1 tick rate (about 2700 Hz), the
+in its format block; one more with bench.md "A second display"), sound input, MMU used and modified bits, the VIA1 tick rate (about 2700 Hz), the
 custom-chip write trap's speed, Quadra 800 SCSI rates. The sound chip, the SONIC loopback, ADB, the clock
 chip, parameter RAM, video modes and patterns, CPU, FPU, MMU walk and RAM tests behave as on the Mac.
 

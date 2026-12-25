@@ -17,6 +17,14 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 #define CRL(off) (*(volatile u32 *)((u32)cw + (off)))
 extern volatile u16 *cw;          /* write window: $DFF000, or the writable alias $DFE000 once the MMU is on */
 #define CW(off) (cw[(off) >> 1])
+/* a * b / c with the product in 64 bits; the quotient must fit 32 (a * b / 2^32 < c), c not 0. Written as a 64-bit
+ * division it brings libgcc's __udivdi3 and __clz_tab into the cartridge, 1418 bytes */
+static inline u32 mul_div(u32 a, u32 b, u32 c)
+{
+	u32 h;
+	__asm__("mulu.l %3,%0:%1\n\tdivu.l %4,%0:%1" : "=&d"(h), "=&d"(a) : "1"(a), "dmi"(b), "dmi"(c) : "cc");
+	return a;
+}
 #define CWL(off, v) do { u32 _v = (v); CW(off) = (u16)(_v >> 16); CW((off) + 2) = (u16)_v; } while (0)
 
 /* CIA register windows: CIA-A $BFE001 / CIA-B $BFD000, or their writable aliases $DFD001 / $DFC000
