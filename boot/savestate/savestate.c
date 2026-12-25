@@ -16,8 +16,9 @@
  * idle while it runs. The rest of the kept memory is the RAM slot. The return (VBR set back from 0: vbr.c vbr_movec)
  * ends both, but a state saved in the first takeover of a WHDLoad run outlives that run (sv_kept): WHDLoad's end frees
  * the kept memory around the slot only, the next start of WHDLoad takes the same addresses again (AllocAbs), so that the
- * program's memory lies where it did, and at that run's first takeover the slot is there to load when exec's allocated
- * pages are the same runs (sb->key) and the new baseline fits below it (SV_SLACK).
+ * program's memory lies where it did, and at that run's first takeover the slot is there to load when WHDLoad and the
+ * Slave lie where they did (sv_place), exec's allocated pages are the same runs (sb->key) and the new baseline fits
+ * below it (SV_SLACK).
  * The pages written since the baseline: the 68040's M bits through the M-bit collector (chip.c mb_take, user
  * MBU_SAV), chip RAM in its region and the fast RAM pages in a region of their own (mb_xr, bytes in the baseline,
  * from the takeover to the return: no exec memory at boot); a page once written stays in the baseline's bitmap, so
@@ -93,6 +94,7 @@ static const struct sav_ops ops;        /* after its code: sv_stamp */
 #define SV_WAIT 4000                    /* ticks (about 1 s) */
 #define SV_SLACK 0x40000u               /* bytes from the baseline to the slot: a later run's baseline may be longer */
 #define L32(a) (*(volatile u32 *)(a))
+#define L16(a) (*(volatile u16 *)(a))
 #define PG(a) (((a) + 0xFFFu) & ~0xFFFu)
 
 struct sv_run { u32 lo, n; };           /* pages [lo, lo + n * 4096) */
@@ -103,7 +105,8 @@ struct sv_base {
 	u32 map, data;                      /* the bitmap of the pages written since the takeover; the pages not zero */
 	u32 xlo, xn, xb;                    /* the collector's region for fast RAM: first page, pages, its bytes */
 	u32 zero, copied;                   /* the bitmap of the pages of zeros; the pages copied */
-	u32 key;                            /* a hash of the runs, the chip set presented, the cartridge and its exec memory */
+	u32 key;                            /* a hash of WHDLoad's place (sv_place), the runs, the chip set presented, the cartridge
+	                                     * and its exec memory */
 	u32 rsv[3];
 	struct sv_run run[];
 };
@@ -310,8 +313,44 @@ static int sv_page(u32 d, u32 s)
 	for (i = 0; i < 0x1000; i += 4) { u32 v = L32(s + i); __asm__ volatile("" : "+d"(v)); o |= v; L32(d + i) = v; }
 	return o != 0;
 }
-/* vbr.c virt_on: the takeover */
-static void sv_start(void)
+/* Where WHDLoad and the Slave lie: the pages the program writes and its registers hold addresses in them, and both move
+ * within the same pages when a few bytes more or less are allocated before WHDLoad starts. The first part of the key,
+ * looked for in the memory exec had allocated (r[nr]).
+ * WHDLoad: its MOVEC to VBR as vbr.c vbr_whd_patch left it (control register $FFF), the nearest one at or below a, an
+ * address in the code that set VBR 0; when there is none (a tick found VBR 0 in other code), below WHDLoad's handler of
+ * vector 4, as vbr_whd_enter does. The nearest: free memory around it can hold the patched code of runs before.
+ * The Slave: the first pointer behind that MOVEC to a header, in WHDLoad's data ("WHDLOADS" at 4, ws_ExpMem, the memory
+ * WHDLoad allocated for it, at $20: WHDLoad 20.1 Docs/autodoc.txt "Slave structure"). */
+#define SV_NEAR 0x18000u                /* bytes, as far as vbr_whd_patch looks */
+static u32 sv_whd[2];                   /* the MOVEC, the header; 0: not found */
+static const struct sv_run *sv_in(const struct sv_run *r, u32 nr, u32 a, u32 n)   /* the run that holds [a, a + n) */
+{
+	for (; nr; nr--, r++) if (a - r->lo < r->n << 12) return a - r->lo + n <= r->n << 12 ? r : 0;
+	return 0;
+}
+static u32 sv_place(const struct sv_run *r, u32 nr, u32 a)
+{
+	const struct sv_run *q = 0;
+	u32 top = 0, p = 0, e, v, i;
+	for (i = 0; i < 2 && !p; i++, a = L32(0x10))
+		if ((q = sv_in(r, nr, a &= ~1u, 4)))
+			for (e = a - q->lo < SV_NEAR ? q->lo : a - SV_NEAR; a >= e && a; a -= 2)
+				if (L16(a) == 0x4E7B && (L16(a + 2) & 0xFFF) == 0xFFF) { p = a; break; }
+	sv_whd[0] = p; sv_whd[1] = 0;
+	if (!p) return 0;
+	for (i = 0; i < nr; i++) if (r[i].lo + (r[i].n << 12) > top) top = r[i].lo + (r[i].n << 12);
+	e = q->lo + (q->n << 12) - p < SV_NEAR ? q->lo + (q->n << 12) : p + SV_NEAR;
+	for (a = p + 4; a + 4 <= e; a += 2) {            /* most longs are no address: the first test */
+		v = L32(a);
+		if (v >= top || (v & 1) || !sv_in(r, nr, v, 0x24) || L32(v + 4) != 0x5748444Cu || L32(v + 8) != 0x4F414453u) continue;
+		sv_whd[1] = v;
+		p = (p * 16777619u ^ v) * 16777619u ^ L32(v + 0x20);
+		break;
+	}
+	return p * 16777619u;
+}
+/* vbr.c virt_on: the takeover; anchor: an address in the code that set VBR 0 */
+static void sv_start(u32 anchor)
 {
 	u32 cs = chip_mask + 2, xl, xh, nr, np, mb, b, e, ms, i, key;
 	struct sv_run *r;
@@ -326,9 +365,9 @@ static void sv_start(void)
 	mb = PG(sizeof(struct sv_base) + nr * 8 + ((np + 31) >> 5) * 8 + ((xh - xl) >> 12));
 	ms = sizeof(struct sv_slot) + sv_parts();
 	if (nr > SV_RUNS || b + mb + SV_SLACK + ms + 0x2000 > e) { puts_("[sav] no room for save states: the run list\n"); return; }
-	/* a state of another build (its stubs' addresses are in patched programs) or of other exec memory of the cartridge
-	 * (a pointer in Paula's part) is not this one's */
-	for (key = ((u32)chip_set << 1 | chip_ntsc) + sv_stamp + sv_sum((u32)own, 8 * own_n), i = 0; i < nr; i++) key = ((key ^ r[i].lo) * 16777619u ^ r[i].n) * 16777619u;
+	/* a state of another build (its stubs' addresses are in patched programs), of other exec memory of the cartridge
+	 * (a pointer in Paula's part) or of WHDLoad at another place is not this one's */
+	for (key = sv_place(r, nr, anchor) + ((u32)chip_set << 1 | chip_ntsc) + sv_stamp + sv_sum((u32)own, 8 * own_n), i = 0; i < nr; i++) key = ((key ^ r[i].lo) * 16777619u ^ r[i].n) * 16777619u;
 	if (sv_kept && (sv_kept->key != key || b + mb > (u32)sv_kept)) sv_kept = 0;
 	sb = (struct sv_base *)b;
 	sb->key = key;
@@ -382,6 +421,7 @@ static void sv_first(void)
 	} else { (void)sv_each(2); ss->size -= ss->n * 128; }
 	puts_("[sav] baseline: "); dec_(np); puts_(" pages in "); dec_(nr); puts_(" runs, "); dec_(d); puts_(" copied, at $");
 	hex(b, 8); puts_(", slot $"); hex(s, 8); puts_(" for "); dec_(ss->cap); puts_(sv_kept ? " pages, with the last run's state\n" : " pages\n");
+	puts_("[sav] its key: WHDLoad at $"); hex(sv_whd[0], 8); puts_(", the Slave at $"); hex(sv_whd[1], 8); puts_("\n");
 }
 
 /* FSAVE, the registers when the frame is not null, FRESTORE of the same frame (M68040 UM 9.3: FSAVE then FMOVEM, a
@@ -522,7 +562,7 @@ static void sv_load(u32 *r)
 	if (!ss->size) { puts_("[sav] nothing loaded: no state saved\n"); return; }
 	t = sv_each(0);
 	__asm__ volatile("nop\n\tcpusha %%bc\n\tnop" ::: "memory");   /* the program's code among them */
-	spr_cqn = 0;                                     /* lines kept for a CLXDAT that is not read any more */
+	spr_cqn = 0; spr_late();                         /* lines kept for a CLXDAT that is not read any more, and what they had */
 	for (w = (const u16 *)(p + PT_CUS), i = 0; i < 512; i += 2, w++)
 		if ((i == 0x032 || i == 0x034) && *w != CR(i)) custom_write(i, *w);      /* SERPER, POTGO: the SCC's rate, the pad */
 		else CW(i) = *w;

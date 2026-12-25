@@ -515,7 +515,8 @@ FIFO rate, 440 Hz on the left only, 880 Hz on the right only, sound input (Gesta
 level is not measured: no record interface of the sound chip is known); the clock chip and parameter RAM
 read directly (VIA1 serial lines) against the ROM's view; ADB Talk R3 of addresses 1-15 (polled VIA1
 shift register); 53C96 registers, bus scan, selection timeout of a free ID, INQUIRY with parity
-checking, read rate, the scratch area write test; floppy controller parameter RAM and the clock of a SWIM2, drive, disk, motor
+checking, read rate, the scratch area write test; floppy controller parameter RAM (on a SWIM2 its
+four values, right when one or two readings a value give them back), the clock of a SWIM2, drive, disk, motor
 speed, recalibration, seek, track 0 capture, the write test on cylinder 79 (only with W and S); SONIC
 PROM and MAC loopback; slot ROMs read again; per RAM bank (stage 2's chunks, the payload buffer left
 out) data lines, address lines and March C- with two backgrounds, the RAM left zero. Results on the

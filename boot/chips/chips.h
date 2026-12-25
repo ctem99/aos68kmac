@@ -37,6 +37,21 @@ struct cop_ln;                                  /* cart/vecs.c line_cop */
 /* the lines without bitplanes that are drawn for their sprites: from line y on n of them; on: 0, the scanned frame has none, whatever
  * its sprites do; dat: 9 when its moves write BPL1DAT, which makes BPLxDAT part of the frame's signature, else 0 */
 struct sp_lines { int y, n; unsigned char on, dat; };
+/* a shown line kept for CLXDAT (cart/sprite.c Collisions on demand) */
+struct cx {
+	u16 len;                      /* the record's bytes: this, a long per plane looked at, the sprites (sprite.c struct cxs) */
+	u8 ns, np;                    /* sprites, planes */
+	u8 fl, en, mv, am;            /* CX_*; planes looked at and their values (CLXCON); px: XORed with this */
+	s16 x0, w, g0, g1;            /* as spr_pixels */
+	s16 a, b;                     /* the pixels [a, b) that show planes; bits 0 outside */
+	s16 o1, o2, lim;              /* the bit of the odd, even planes' fetch at pixel 0; bits fetched, 0 outside */
+	u8 res, pw;
+	s16 y, n;                     /* its line; the lines from it on that are the same: no sprites, bit 0 looked for (vecs_render) */
+	s32 v[2];                     /* n > 1: the odd, even planes' way from line to line */
+	const u8 *px;
+};
+#define CX_MAX (int)(sizeof(struct cx) + 8 * 4 + SPR_NP * 16)     /* the longest record */
+
 struct ch_cart {
 	unsigned short size, ops;                       /* of this structure and of struct ch_ops */
 	/* the frame and its tables */
@@ -56,6 +71,7 @@ struct ch_cart {
 	/* the border */
 
 	/* the display window */
+	int *idl_left;                                  /* so many idle frames from now one goes through its lines all the same; 0: none */
 
 	/* colours within a line */
 
@@ -67,8 +83,13 @@ struct ch_cart {
 	const struct cop_ln *(*line_cop)(const unsigned short *r, unsigned short dm, unsigned int y);    /* the copper's cycles of line y */
 	int (*cop_at)(const struct cop_ln *l, int s);   /* the colour clock of the copper's cycle s (EV_AT less 1) on a line like l */
 
-	/* collisions */
-
+	/* collisions (cart/sprite.c) */
+	unsigned short *spr_clx, **spr_clxp;            /* what is found without its line; where cx_work puts what it finds */
+	unsigned char **spr_cq;                         /* the lines kept: struct cx (their bytes: bm_calls.h spr_cqn), */
+	int *spr_cqm;                                   /* the room for them, */
+	unsigned char *spr_cqp, *clx_rd;                /* planes among them; the program has read CLXDAT */
+	void (*cx_work)(const struct cx *q);
+	unsigned int *ci_frame;                         /* the beam's frame, as beam_live leaves it */
 };
 
 struct ch_ops {
@@ -76,9 +97,10 @@ struct ch_ops {
 	unsigned int (*row)[2];                         /* each Mac row's border: the pixel left and right of the picture, BD_NONE: not known */
 	int (*bd_runs)(const struct cev *ev, unsigned int nev, const unsigned short *r, int direct);   /* the scanned frame's colours; 1: rows to fill */
 	void (*bd_rows)(unsigned int y0, unsigned int y1, unsigned int v);      /* rows [y0, y1) were filled with v whole (BD_NONE: with anything) */
-	void (*bd_fill)(const int *map, int full);      /* the frame is drawn: its border, where it differs */
+	void (*bd_fill)(const int *map, int full);      /* the frame is drawn: its border, where it differs; its place (dw_line) */
 
 	/* the display window */
+	const int *(*dw_line)(int at, int wd, int xs, int s);   /* a line's place on the Mac screen: {ox, cx, wd} (chips.c) */
 
 	/* colours within a line */
 
@@ -89,7 +111,9 @@ struct ch_ops {
 	                                                /* 0: line y is none; 1: its sprites show all along, 2: it has a playfield, 4: the sprites are new */
 	int (*sp_fill)(unsigned char *L, int a, int b, int w, int x0, int res, unsigned int am, int out);        /* then: its pixels */
 
-	/* collisions */
-
+	/* collisions: those of each line, given out as the beam passes it */
+	unsigned short *(*cx_new)(void);                /* a frame is about to be drawn: a word for each of its lines, or 0 */
+	void (*cx_pin)(void);                           /* the kept lines with planes worked out; none kept: all is forgotten */
+	void (*cx_read)(void);                          /* CLXDAT is read: its cell, with the beam's cells up to now */
 };
 #endif

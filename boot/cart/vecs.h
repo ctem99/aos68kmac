@@ -49,6 +49,12 @@ void custom_write(u32 off, u16 v);
 extern const u32 cus_plain[8];
 #define CUS_PLAIN(off) ((off) < 0x200 && (cus_plain[(off) >> 6] >> (((off) >> 1) & 31) & 1))
 extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 2 AGA, 3 CD32, 4 SAGA (chip.c) */
+/* DIWHIGH's cell ($1E4), bit 15, which the register has no use for: "If this register is written last in a sequence of
+ * setting the display window, it sets direct start & stop positions without any implied high order bits as is with DIWSTRT &
+ * DIWSTOP" (Commodore's AA specification p. 22). Its write sets the bit, one of DIWSTRT or DIWSTOP clears it, by the CPU
+ * (chip.c custom_write) and by the copper (vecs.c vecs_render) alike. OCS has no such register: its cell stays 0 */
+#define DIWH_ON 0x8000u
+#define DIWH(v) ((u16)(chip_ecs ? (v) | DIWH_ON : 0))
 extern struct sg_ops *sg, *sg_p;           /* chip.c: the SAGA module, and only while its chip set is presented */
 u32 pix24(u32 c);                          /* vecs.c: the Mac screen's pixel for a 24-bit colour */
 void row_move(u32 d, u32 s, u32 n);        /* vecs.c: n bytes into the frame buffer */
@@ -107,9 +113,14 @@ extern u8 clx_rd, spr_cqp;           /* the program has read CLXDAT since the ta
 #define CX_DPF 1                         /* spr_later fl */
 #define CX_B0 2
 #define CX_ES 4
-void spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u32 clx, int fl, const u8 *px, u8 am,
-               const u32 *pt, const s32 *d, int planes, int a, int b, int o1, int o2, int lim);
+struct cx;                               /* chips/chips.h */
+struct cx *spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u32 clx, int fl, const u8 *px, u8 am,
+               const u32 *pt, const s32 *d, int planes, int a, int b, int o1, int o2, int lim, int y);
 void spr_late(void);
+struct ch_ops;                           /* chips/chips.h */
+extern const struct ch_ops *co;          /* vecs.c: the chips' module, or 0 */
+void cx_work(const struct cx *q);
+extern u16 *spr_clxp;                    /* where cx_work and spr_bplcol put what they find: spr_clx, or the line's word (chips/chips.c) */
 u32 spr_sig(int m);
 extern u8 spr_fr;                     /* the SPRxCTL of the sprites that it was called with, ORed */
 #define SPR_PGN 16                       /* sprite.c spr_pg: pages the sprite DMA read in a frame, at most */
@@ -216,7 +227,7 @@ extern const struct sv_ent sv_vecs[], sv_paula[];
 void paula_mem(u16 *q);                          /* paula.c: the manual-mode word queues' memory (vecs.c rnd_alloc) */
 extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the load key, + 16 * file slot */
 void sav_c2p(void), sav_follow(void);            /* vecs.c: before a save or load; after a load's cells */
-void sav_base(void), sav_end(void);              /* vbr.c: the takeover, the return */
+void sav_base(u32 anchor), sav_end(void);        /* vbr.c: the takeover, an address in the code that set VBR 0; the return */
 void sav_hold(u32 task), sav_drop(u32 task);    /* vbr.c: WHDLoad's start and end (its task) */
 void own_del(u32 lo);
 extern u8 ln_due;                               /* vecs.c: the beam has more lines than the renderer's per-line tables */
