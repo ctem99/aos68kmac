@@ -165,6 +165,8 @@ E-clock, 715909, in EClockFrequency, as it does unless graphics says REALLY_PAL 
 
 The menu's screen is HIRESLACE, 640 x 400 in 2 bitplanes (64,000 bytes of Chip RAM while the menu is open), for every chip
 set, PAL and NTSC: the cartridge draws an interlaced screen with a Mac pixel for a pixel, centred on the Mac's screen.
+On a Mac screen of 512 x 384 the columns 64 to 575 are shown, the 400 rows on 384: every page can be opened and left (Use, Save and Cancel
+are in sight), but the round buttons at x 30 (Chip Set, Paula, CPU, Memory, Layer, Layout, Debug Console, Display Type, Search) are not.
 
 Every page is made with the same values and helpers (bootmenu.c, "the common layout"): entries of one group stand in a box with its title,
 the boxes in two half columns or over the full width, the body centred between the title and the buttons.
