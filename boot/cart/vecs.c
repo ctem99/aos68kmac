@@ -758,8 +758,8 @@ static u16 t2_now(void)
 __attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
 /* VIA clocks between two readings of T2 that lie d16 apart, k ticks of 200 clocks between them: T2 wraps after 65536 clocks
  * (84 ms), the wraps from the ticks. Never less than d16: ticks held off (IPL 7) are not made up for, and fewer than
- * d16 - 32768 clocks of them counted a wrap back, about 2^32 */
-static __attribute__((noinline, optimize("Os"))) u32 clk_wrap(u32 d16, u32 k)
+ * d16 - 32768 clocks of them counted a wrap back, about 2^32. Inline: a tick nested in a render runs it, 114 in a full redraw */
+static inline __attribute__((always_inline)) u32 clk_wrap(u32 d16, u32 k)
 {
 	s32 w = (s32)(k * 200 - d16) + 32768;
 	return w < 0 ? d16 : d16 + ((u32)w & 0xFFFF0000u);
@@ -798,7 +798,10 @@ static __attribute__((noinline, optimize("Os"))) void rnd_lap(int n)
 	lap_t = now; lap_k = kn;
 }
 /* a VIA tick nested in a render (vecs_service): its clocks since T2 t0 at tick count k0 */
-static __attribute__((noinline, optimize("Os"))) void rnd_nest(u16 t0, u32 k0) { rnd_part[RP_NEST] += clk_since(t0, k0); }
+static __attribute__((noinline, optimize("Os"))) void rnd_nest(u16 t0, u32 k0)
+{
+	rnd_part[RP_NEST] += clk_wrap((u16)(t0 - t2_now()), ticks_c - k0);
+}
 static u32 via_elapsed(void)
 {
 	u8 h1, l, h2;

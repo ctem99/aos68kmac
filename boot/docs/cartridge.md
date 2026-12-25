@@ -302,9 +302,9 @@ table", at address 0 as on a 68000.
     COP1LC and to COP2LC is kept (it moves COP1LC on every line). Test copdma.
     From the second frame with the DMA off there is no list at all (cop_idle, cop_lc): the copper stands ([HRM] hard_2
     "Stopping the Copper"), and the renderer neither reads what COP1LC names nor draws by it. WHDLoad has the DMA off and
-    fills the memory with $CC as it takes over: read as a list that was 10880 moves, read twice, and one render of 100 ms in
-    each of its programs; it is 1.3 to 2.6 ms now. In the first frame the list is read as before, for a program that has
-    the DMA off for some lines while it changes its list.
+    fills the memory with $CC as it takes over: read as a list that was 10880 moves, read twice, and one render of 100 ms
+    as a program starts; the renders until the program's own list take 1.3 to 2.8 ms now. In the first frame the list is
+    read as before, for a program that has the DMA off for some lines while it changes its list.
 - WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"), the
   "blitter finished" bit counts as met. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
   line bits only, and a SKIP over its COPJMP2 that ends it. Test windows, "copper loop".
