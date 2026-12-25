@@ -10,8 +10,9 @@ output and Shut Down. Index: ../README.md.
 | ROM | Loads the driver partition (the disk driver, macdrv/macdrv.S) and runs the boot blocks of the Apple_HFS partition through it; when they return, goes on to the next startup device | Mac ROM (SuperMario StartBoot.a, SCSIBoot.a) |
 | stage 1 | Boot blocks: NewPtr, READ CAPACITY(10) of the boot drive (2048-byte CD blocks served as 512), SCSI READ(10) of the payload (SCSI Manager, EMILE method); when that fails, stage 2 alone from the invisible file "Loader" of the HFS volume through the boot drive's driver; JSR to stage 2, return to the ROM when it returns | stage1.S |
 | gate | 68000 code, first in stage 2: the model (Gestalt or the ROM checksum), CPU, MMU and ROM checksum from low memory, the ROM header and Gestalt. Supported family: 32-bit addressing set (PRAM, restart) when needed, then stage 2 goes on. Any other Mac or emulator: message on the screen, Mac profile when asked, return to the ROM ("Other Macs") | gate.c, stage2.S |
-| stage 2 | Serial banner and machine facts, PTEST identity checks, physical RAM chunks (PTESTR per page, HWINFO[24..40]), memory layout and boot tables (memmap.h), CLUT, then takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches and MMU off, copy into the block, MMU on, jump $F800D2 | stage2.c, stage2.S, memmap.h |
+| stage 2 | Serial banner and machine facts, PTEST identity checks, physical RAM chunks (PTESTR per page, HWINFO[24..40]), memory layout and boot tables (memmap.h), CLUT, then takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches and MMU off, copy into the block, chip RAM, $C00000 memory and Picasso96 board memory cleared ("Memory at the first start"), MMU on, jump $F800D2 | stage2.c, stage2.S, memmap.h |
 | stage 2, further displays | After the main screen's mode is set: each other slot (0, 9-$E) with an enabled video sResource, at most four. The card's own driver is opened (_Open with an SEBlock, as the Mac ROM does for its startup screen) and set to the monitor's resolution at the deepest of 32 and 16 bits, or 8 bits where the colour chip is known; its interrupt is turned off, the picture cleared to black, and the record put into HWX[20], [21], [24..63]. A display that fails is left out with a log line; with 24-bit addressing none is opened. Nothing is written to PRAM or to a card | s2video.c, boards.h |
+| stage 2, chip set display | With Chip Set Display: Second (bootmenu.md "Chip Set Display") and V (ADB $09) not held: the first further display becomes the screen the cartridge draws on (HWINFO[3..7], [43]; HWX[21]), and the main one, cleared to black, takes its record at HWX[24] with BRF_SWAPPED, in the mode it is in. Parameter RAM is not written | s2video.c, boards.h |
 | stage 2, game pads | Last before the takeover, through the Mac's ADB Manager: the pads known by their handler ID and original address are looked for, switched to their pad mode and, where one holds the keyboard's address 2 or the mouse's 3 beside a second device of that kind, moved to a free address (8 to 14), the keyboard or mouse to its own. The first one found goes to the cartridge in HWINFO[22] bits 8-15 (address, type). The only keyboard and the only mouse are left as they are. Test build with a pad made of qemu's second mouse (`-device adb-mouse`): `make S2FLAGS=-DPADSIM=<type> O=out/s2pad` | s2pad.c, pad/pad.h |
 
 The parts that run after the takeover: cartridge.md "Cartridge".
@@ -39,6 +40,33 @@ the drives module puts it in its place before DOS and exec restarts with it: boo
 - Key held at the Mac startup only: M, the Mac's next startup disk (Mac OS), with nothing changed: neither the disk nor
   the startup disk chosen in PRAM is written, and the next startup without the key is AmigaOS again. It is read once,
   at the start of stage 2, not in the countdown, and goes before P, D and F.
+
+### The restart
+
+mac_restart (mactrap.inc) raises the interrupt level to 7 and jumps to ROMBase+$0A, as the ROM's own restart does (ShutDownMgr.a
+ShutRestart). Used by the gate (32-bit addressing) and by Display Mode. It quiets no device, because the ROM (checksum $F1ACAD13; addresses
+at $40800000) does so at level 7, before it lowers the level for the first time at $40800848:
+
+| Order | What the ROM does | Where |
+|---|---|---|
+| 1 | caches invalidated and off, MMU off, RESET (the reset line of the devices and NuBus cards) | $40804052, $4080009C |
+| 2 | VIA1 and VIA2: ports, control registers, interrupts off (IER $7F); an ADB reset is preset in VIA1's shift register | Universal.a InitVIAs |
+| 3 | SCC, which interrupts the processor without a VIA: hardware reset of both channels, its interrupts off (WR9 $C0, WR1 and WR15 0); then floppy, SCSI and sound chip | $40800A30, called with the others from $40804230 |
+| 4 | VIA1 and VIA2 interrupts off once more; slots, SONIC, SCSI and sound reach the processor through VIA2 only | InterruptHandlers.a DisableIntSources, $40809F4C |
+| 5 | timing calibration: the first code with interrupts open; it needs VIA1 timer 2 alone | StartInit.a SetUpTimeK, $40800800 |
+
+Read in qemu at the gate's jump: VIA1 IER $27, VIA2 IER $02 with IFR $79 (interrupts allowed), SONIC in its software reset
+(CR $94, IMR 0); at the calibration that follows both IER are 0. The SCC's interrupt line is down. With interrupts of the VIAs or of
+SONIC left on and pending there by the debugger, the start goes on all the same. With an SCC interrupt left on it stops with error 13
+(uninstalled interrupt). That is qemu's doing: its RESET resets no device, and its SCC keeps the interrupt line up after WR9 $C0, which on
+a Mac is expected to drop it (not tried there).
+
+A start that stands before "stage 2 loader" with the ROM's error 1 (word at $AF0; the processor at $4080280E-$40802812) is a fault of
+qemu alone. The calibration's first loop, 65536 empty DBRA, lasts 6 ms on the Mac (derived from its TimeDBRA, $2A00 turns in 1 ms), and
+timer 2 ends it after 1 ms. In qemu the loop is over sooner; if timer 2's interrupt then comes before the next loop is set up, the ROM takes
+the wrong entry of its table and jumps to $40801576. It is rare, comes on a loaded host, and can happen at every start of the ROM, the one
+at power on included.
+qemupatches/qemu-via-timek-hold.patch holds timer 2 during that loop.
 
 ## Other Macs
 
@@ -73,8 +101,23 @@ HFS volume) and starts from the next startup device, as with a disk that does no
 - Status for test beds: ApplScratch $A78 holds 'S1' and stage 1's error, then 'S2' and the gate's
   status (1 identified, 2 supported, 3 restart for 32-bit addressing, 4 message, 5 Kickstart not read,
   6 returned, 7 returned with the Mac profile, 8 precondition failed, 9 takeover, 10 M held); $A7C the Gestalt
-  machine type ($FFFFFFFF without Gestalt), $A80 CPUFlag and the ROM version word.
+  machine type ($FFFFFFFF without Gestalt), $A80 CPUFlag and the ROM version word. The takeover clears them with chip RAM.
 - Results per model: tests/models.py.
+
+## Memory at the first start
+
+The Mac ROM leaves its RAM test's pattern ($6DB6DB6D, $B6DB6DB6, $DB6DB6DB) in all RAM it did not use. A program that
+reads memory it never wrote then follows addresses that lead nowhere, so the first start after the Mac's clears it:
+
+- Chip RAM, exec's $C00000 memory and the Picasso96 board memory: stage2.S mmu_switch, the last step of the takeover. It runs
+  in the block, after the last copy out of the payload buffer and without a stack, because the payload buffer lies in chip RAM
+  (qemu, 8 MB: $00022150-$00198CF0).
+- Fast RAM: cart/vecs.c add_fast_ram, each range before exec gets it, also the part the fast RAM limit leaves out. With 24-bit
+  addressing the memory above 16 MB, which that mode does not reach, stays as it is.
+- Not at a ColdReboot, nor at the restart for a Kickstart file (boot count HWINFO[13] above 1): what exec finds again there
+  (KickMemPtr, KickTagPtr, RAD:, floppy images) lies in this memory.
+- Time: MOVE16, 8 clocks a line of 16 bytes (M68040 UM 10.5 note d), without wait states: calculated at 40 MHz 0.1 s for
+  8 MB, 0.5 s for 36 MB, 1.8 s for 136 MB.
 
 ## Disk driver
 
@@ -136,6 +179,8 @@ requests: the A/UX driver's figures match polled transfers. Not measured on a Qu
     [s2] ... machine facts ...
     [s2] display: slot C sRsrc 80 mode 81 640x480x32 row 4096 at $FC001000 colours 0     (a line per further display; colours: boards.h BRK_*)
     [s2] Not used: display in slot C (no mode)      (one left out: no mode, no driver, open or mode with the error, address)
+    [s2] Chip Set Display: Second, 640x480x32 at $FC001000; Main for Picasso96, at $F9001000      (with Second saved)
+    [s2] Chip Set Display: Main (V held)            (Second saved, V held)
     [s2] ADB pad: none                              (or its name and address: Gravis Blackhawk, address 8)
     [s2] taking over in 3 s ......
     [vecs] cartridge early hook (exec coldstart), boot #01

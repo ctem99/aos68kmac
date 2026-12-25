@@ -196,7 +196,8 @@ mac_restart:		/* the end of ShutDownMgr.a ShutRestart: JMP ROMHeader.ReStart ($0
 			 * On the $067C ROMs $0A is JMP $8C: MOVE #$2700,SR, then $90 (caches and MMU
 			 * off, RESET), so the ROM's startup runs at interrupt level 7 as after a reset
 			 * exception. Used by the Display Mode restart (stage2.c) and the gate's switch
-			 * to 32-bit addressing (gate.c). */
+			 * to 32-bit addressing (gate.c). No device is quieted here: the ROM does it
+			 * before it lowers the level (docs/loader.md "The restart"). */
 	ori.w	#0x0700, %sr
 	move.l	0x2AE.w, %a0
 	jmp	0x0A(%a0)

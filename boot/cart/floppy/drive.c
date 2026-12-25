@@ -24,7 +24,7 @@
  *    bits have no effect on these tracks (always 2 us MFM cells).
  *  DSKBYTR: DSKBYT, DMAON, DISKWRITE, WORDEQUAL and the byte under the head, made at the read (fd_bytr).
  * Rotation: one position for all drives, advancing in real time (FD_TRACK_WORDS words per 200 ms).
- * A DMA transfer runs FD_BURST words per VIA tick (255 us), about 60 times the speed of a real
+ * A DMA transfer runs FD_BURST words per regular VIA tick (258 us), about 60 times the speed of a real
  * drive: a full track (7680 words) takes 4 ticks and the start. Trackloaders time out on CPU-speed loops tuned for
  * a 7 MHz 68000 (Laser Squad's boot block: 393216 polls of INTREQR, about 45 ms on a 68040, where a
  * real drive needs about 450 ms for the sync and the track), so real-time DMA would never finish
@@ -304,7 +304,7 @@ __attribute__((optimize("Os"))) u8 fd_tick(u32 via_clocks, int nest)
 	int u;
 	if (nest < 0) {
 		had += via_clocks;
-		if (d < 200) { due = d; return 0; }
+		if (d < 250) { due = d; return 0; }          /* longer than from one regular tick to the next (vecs.c T1_PER) */
 	} else {
 		d = d > had ? d - had : 0;
 		had = 0;

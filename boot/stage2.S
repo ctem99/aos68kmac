@@ -121,6 +121,11 @@ mac_open_immed:		/* long mac_open_immed(void *pb): _Open ,IMMED, a slot driver b
  * ROM image goes (512 KB after Kickstart's in the payload; 0: none). */
 	.equ	BLK_TAB,   0x53000		/* memmap.h MM_BOOT_TAB - MM_BLOCK */
 	.equ	BLK_HAND,  0x7F000		/* MM_HANDOFF - MM_BLOCK */
+	.equ	BLK_ZERO,  0x51000		/* MM_ZERO_PAGE - MM_BLOCK */
+	.equ	BLK_REC,   0x7FC00		/* MM_REC_ADDR - MM_BLOCK; stage2.c checks the offsets in struct mm_rec: */
+	.equ	REC_N,     48			/* n */
+	.equ	REC_X,     156			/* x[]: log, phys, len, kind */
+	.equ	CLR_KINDS, 0xA2			/* 1 << MMX_CHIP | 1 << MMX_EXT | 1 << MMX_P96 */
 	.equ	BLK_STUB,  0x7FF00		/* MM_STUB - MM_BLOCK */
 	.equ	BLK_KS,    0x80000		/* MM_KS - MM_BLOCK */
 	.equ	BLK_ROMVEC, 0x4DC00		/* MM_ROMVEC - MM_BLOCK */
@@ -218,8 +223,45 @@ takeover:
 /* Runs from the handoff page at its physical address; the boot tables map that page at the same
  * logical address too (memmap.h alias), so the instructions after TC go on there (M68040 UM 3.1:
  * enabling translation from code whose logical and physical addresses agree). d2 root table,
- * d3/d4 TT registers, d5 TC. */
+ * d3/d4 TT registers, d5 TC, a3 the block (physical).
+ * First the RAM of chip memory, of $C00000 and of the Picasso96 board memory is cleared: the Mac ROM filled it with a
+ * pattern, which a program that reads memory it did not write takes for addresses. All that takeover copied is in the
+ * block (or in the extension ROM's RAM) by now and nothing below uses a stack, so the payload buffer may lie in this RAM.
+ * Fast RAM: cart/vecs.c add_fast_ram. A ColdReboot does not come through here. The caches are on for the clear only: with
+ * the MMU off the data cache is write-through (M68040 UM 4.3), and MOVE16 reads the four lines of the zero page from it
+ * but allocates none (UM 4.3.3): the reads before it do. */
 mmu_switch:
+	move.l	#0x80008000, %d0	/* DE, IE (UM figure 4-4); takeover invalidated both caches */
+	movec	%d0, %cacr
+	lea	BLK_ZERO(%a3), %a0
+	tst.l	(%a0)
+	tst.l	16(%a0)
+	tst.l	32(%a0)
+	tst.l	48(%a0)
+	lea	BLK_REC(%a3), %a2
+	move.l	REC_N(%a2), %d6
+	lea	REC_X(%a2), %a2
+	move.l	#CLR_KINDS, %d1
+	nop				/* before the first MOVE16 (move16.h) */
+1:	addq.l	#4, %a2			/* an extent: its logical address, */
+	move.l	(%a2)+, %a1		/* physical address, */
+	move.l	(%a2)+, %d7		/* length (whole pages), */
+	move.l	(%a2)+, %d0		/* kind */
+	btst	%d0, %d1
+	beq.s	3f
+	lsr.l	#6, %d7
+2:	move16	(%a0)+, (%a1)+
+	move16	(%a0)+, (%a1)+
+	move16	(%a0)+, (%a1)+
+	move16	(%a0)+, (%a1)+
+	lea	-64(%a0), %a0
+	subq.l	#1, %d7
+	bne.s	2b
+3:	subq.l	#1, %d6
+	bne.s	1b
+	moveq	#0, %d0
+	movec	%d0, %cacr
+	cinva	%bc
 	movec	%d2, %urp
 	movec	%d2, %srp
 	movec	%d3, %itt0
@@ -236,6 +278,9 @@ mmu_switch:
 	bne.s	9b
 	jmp	0x00F800D2		/* exec ColdStart (coldstart.asm: must be $xx00D2) */
 mmu_switch_end:
+	.if	mmu_switch_end - mmu_switch > 0x100
+	.error	"mmu_switch exceeds MM_STUB's 256 bytes"
+	.endif
 
 /* Code for the AROS ROM (stage2.c aros_patch), copied into the free space at the end of its first 512 KB.
  * The DFn: mount (dfm_init), entered by AROS's trackdisk.device RomTag, which aros_patch makes a plain RTF_COLDSTART
