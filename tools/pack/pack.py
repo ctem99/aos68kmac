@@ -22,12 +22,12 @@ TOP = {'aosmac.py': 'aos68kmac/aosmac.py', 'aos68kmac.command': 'aos68kmac/aos68
        'README.txt': 'tools/pack/README.txt'}
 # what no import statement names: the commands of aosmac.py (OTHERS) and the install scripts, loaded by path (aosmac.py module, media.py, extras.py script)
 BY_PATH = ['aos68kmac/window.py'] + ['boot/%s.py' % n for n in (
-    'mkdisk', 'mkcd', 'blockcopy', 'amiga/install', 'amiga/midi_install', 'amiga/printer_prefs', 'amiga/whdload', 'bench/hwprobe/install', 'cd32/install',
+    'mkdisk', 'mkcd', 'blockcopy', 'amiga/install', 'amiga/midi_install', 'amiga/serial_install', 'amiga/kermit_install', 'amiga/printer_prefs', 'amiga/whdload', 'bench/hwprobe/install', 'cd32/install',
     'cdfs/install', 'diskimage/install', 'monitor/install', 'net/install', 'p96/install', 'toolboxfs/install',
     'macfloppy/install')]
 WITHOUT = {'qemu'}            # boot/qemu.py, for runs of the source tree: aosmac.py find_qemu does without it
-# the files that the modules read: mkimage.py report.h, kssites.py kshidden.h, monitor/install.py the two others; the AROS ROM
-FILES = ['boot/report.h', 'boot/cart/kshidden.h', 'boot/p96/macmodes.h', 'boot/monitor/macchipset.h'] + [
+# the files that the modules read: mkimage.py report.h, kssites.py kshidden.h, monitor/install.py macmodes.h and macchipset.h, net/install.py ppp-up and ppp-down; the AROS ROM
+FILES = ['boot/report.h', 'boot/cart/kshidden.h', 'boot/p96/macmodes.h', 'boot/monitor/macchipset.h', 'boot/net/ppp-up', 'boot/net/ppp-down'] + [
     'boot/rom/aros/' + n for n in ('aros-rom.bin', 'aros-ext.bin', 'LICENSE', 'NOTICE.md', 'ACKNOWLEDGEMENTS')]
 # the files that amitools reads: the boot block of a floppy disk (amivol.floppy), the limits and relocations of known Kickstart modules (romedit.py)
 DATA = ('amitools/fs/block/bootcode/', 'amitools/data/splitdata/')

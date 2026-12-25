@@ -62,7 +62,7 @@ ISO_TEXT, CD_ID = 'CD%d AmigaOS Install.iso', 3
 ISO_NAME = ISO_TEXT % CD_ID
 # what the extras are made from besides the build: the variable each install script takes its archive from, the archive
 ARCHIVES = (('AMITCP_LHA', 'AmiTCP-bin-30b2.lha'), ('CAMD_LHA', 'camd40.lha'), ('DISKIMAGE_TBZ', 'diskimage.m68k-aos.tar.bz2'),
-            ('SCREENNOTIFY_LHA', 'ScreenNotify10.lha'), ('TITLEBAR_LHA', 'titlebar_ic.lha'))
+            ('SCREENNOTIFY_LHA', 'ScreenNotify10.lha'), ('TITLEBAR_LHA', 'titlebar_ic.lha'), ('KERMIT_LHA', 'C-Kermit-5A.lha'))
 ARCHIVES_AT = os.path.dirname(hostpaths.AMINET)
 SCAN = os.path.join(HERE, 'scan.py')               # the trace scan; the packed tool is without it
 KS = os.path.join(HERE, 'cart', 'ks.rom')
@@ -439,9 +439,9 @@ def archives(drawer=None):
     there from now on"""
     at = {v: os.path.join(drawer, n) if drawer else os.environ.get(v, os.path.join(ARCHIVES_AT, n)) for v, n in ARCHIVES}
     missing = [p for p in at.values() if not os.path.isfile(p)]
-    if missing: raise Refused('Not found: %s (archives of AmiTCP, camd.library, diskimage.device, screennotify.library and titlebar.image, for the additions on the CD)' % ', '.join(missing))
+    if missing: raise Refused('Not found: %s (archives of AmiTCP, camd.library, diskimage.device, screennotify.library, titlebar.image and C-Kermit, for the additions on the CD)' % ', '.join(missing))
     os.environ.update(at)
-    return 'the archives of AmiTCP, camd.library, diskimage.device, screennotify.library and titlebar.image in %s' % (drawer or os.path.dirname(at['AMITCP_LHA']))
+    return 'the archives of AmiTCP, camd.library, diskimage.device, screennotify.library, titlebar.image and C-Kermit in %s' % (drawer or os.path.dirname(at['AMITCP_LHA']))
 
 
 def size(systems, kicks=(), kickstart=None):

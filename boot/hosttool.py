@@ -170,7 +170,7 @@ PARTS = ('macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'boo
 # further ("make RELEASE=1 cdparts"): the installer's programs, and what the additions are made from: extras.py says which one is not there when a part of it is missing
 CD_PARTS = ('Install', 'InstallExtras')
 EXTRAS = ('toolboxfs/ToolboxFileSystem', 'MacChipset', 'cd32/cd.device', 'cd32/freeanim.library', 'net/macether.device', 'net/daynaport.device', 'net/dhcpc', 'net/httpget',
-          'macfloppy/macfloppy.device', 'macfloppy/EjectFloppy')
+          'macfloppy/macfloppy.device', 'macfloppy/EjectFloppy', 'net/macppp.device', 'net/MacPPP', 'MacSerial')
 BENCH = ('hwp/HWProbe', 'cdtest', 'macmidi')       # these beside the release build's drawer: one build for both
 
 

@@ -39,7 +39,7 @@ TEXT = {
     'new': 'New Partition', 'delete': 'Delete Partition', 'whole': 'Use Entire Drive', 'fit': 'Fit Sizes', 'all': 'All', 'none': 'None', 'recommended': 'Recommended', 'update': 'Update List',
     'replace': 'Replace', 'end': 'End Build', 'endcopy': 'End Copy', 'cancel': 'Cancel', 'about': 'About %s', 'quit': 'Quit', 'copy': 'Copy',
     # what a field takes, as long as it is empty
-    'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'aros': 'AROS ROM', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports, Disk Image Files and Disk Image Window',
+    'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'aros': 'AROS ROM', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports, Kermit File Transfer, Disk Image Files and Disk Image Window',
     'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
     'takes.volumes': 'Accepted: volume images (FFS or OFS)', 'media': 'Floppy and CD images', 'column.media.is': 'Contents',
     'takes.media': 'Accepted: floppy images of 880 KB, raw or compressed, and one CD image (2048-byte or raw sectors, alone or by its .cue or .ccd). '
