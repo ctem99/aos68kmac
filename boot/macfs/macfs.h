@@ -58,6 +58,7 @@ struct bdev {
 	int writable;                   /* the device takes writes */
 	void *priv;
 	int (*rw)(struct bdev *d, int write, u32 blk, u32 n, void *buf);   /* 0 = done */
+	void (*sync)(struct bdev *d);   /* the drive writes its cache to the medium; a drive that cannot is no error */
 };
 
 /* One object of a volume as a back end reports it */
@@ -112,6 +113,7 @@ struct fsops {
 	int  (*relabel)(struct vol *v, const char *name);
 	int lossy;                      /* names can lose characters on their way to ISO Latin-1: a name not found
 	                                 * by lookup is searched for in the directory's list */
+	int  (*order)(struct vol *v);   /* the changes so far go to the medium before any later one; the volume stays marked in use */
 };
 
 /* UAE metadata file of a directory (WinUAE fsdb.cpp): 600-byte records */
@@ -120,6 +122,8 @@ struct fsops {
 struct fsrec {
 	struct fsrec *next;
 	u32 mode;
+	u32 slot;                       /* place in the file, counted in records */
+	u8 fresh, pad[3];               /* not in the file yet */
 	char aname[108];                /* AmigaDOS name */
 	char nname[108];                /* name in the directory */
 	char comment[80];
@@ -127,7 +131,7 @@ struct fsrec {
 struct fsdb {
 	u32 dirid;
 	u8 loaded, pad[3];
-	struct fsrec *recs;
+	struct fsrec *recs;             /* in the order of their places */
 };
 #define NFSDB 4
 

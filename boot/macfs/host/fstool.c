@@ -347,6 +347,9 @@ static int script(void)
 	return bad;
 }
 
+/* No drive here whose cache is to be written; the trace shows where the handler asks for it */
+static void host_sync(struct bdev *d) { (void)d; TR("S\n"); }
+
 int main(int argc, char **argv)
 {
 	const char *opts = "";
@@ -360,7 +363,7 @@ int main(int argc, char **argv)
 	if (trace) setvbuf(stdout, 0, _IONBF, 0);
 	fd = open(argv[1], (V.opts & O_WRITE) ? O_RDWR : O_RDONLY);
 	if (fd < 0 || fstat(fd, &sb)) { fprintf(stderr, "Not opened: %s\n", argv[1]); return 2; }
-	B.nblk = (u32)(sb.st_size >> 9); B.writable = (V.opts & O_WRITE) != 0; B.rw = host_rw;
+	B.nblk = (u32)(sb.st_size >> 9); B.writable = (V.opts & O_WRITE) != 0; B.rw = host_rw; B.sync = host_sync;
 	V.dev = &B;
 	if ((err = vol_mount(&V))) { fprintf(stderr, "Not mounted: %s (error %d)\n", argv[1], err); return 2; }
 	fprintf(stderr, "volume \"%s\" (%s%s)\n", V.name, V.ops->name, V.rw ? ", writable" : "");

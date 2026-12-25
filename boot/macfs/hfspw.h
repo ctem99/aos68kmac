@@ -41,6 +41,7 @@ u32  hw_fork_size(struct hwfork *f);
 int  hw_size(struct hw *w, u32 cnid, int rsrc, u32 *size);
 
 int  hw_flush(struct hw *w);            /* everything on the medium, the volume marked as cleanly unmounted */
+int  hw_order(struct hw *w);            /* the changes so far on the medium before any later one, the volume still marked in use */
 int  hw_close(struct hw *w);            /* hw_flush, and the memory given back */
 
 /* Catalog file and folder records (xnu bsd/hfs/hfs_format.h, HFSPlusCatalogFolder and HFSPlusCatalogFile) */

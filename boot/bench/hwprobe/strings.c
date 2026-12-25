@@ -332,7 +332,7 @@ const char *const str_tab[S__COUNT] = {
 	[S_FL_R_SWIM2] = "SWIM2: no IWM register set",
 	[S_FL_R_BADMODE] = "MODE= outside 1-10",
 	[S_FL_R_NOISM] = "ISM register set not taken back",
-	[S_FL_PRAM2] = "Parameters at entry, register read eight times:",
+	[S_FL_PRAM2] = "Parameters at entry: late $%02X, early $%02X (high digits count); time 0 $%02X, time 1 $%02X (not kept by the chip)\n",
 	[S_FL_CLOCK] = "SWIM2 clock: %u MHz (21 bytes in %u us), MFM setup $%02X\n",
 	[S_FL_NOCLOCK] = "SWIM2 clock: not measured (no byte taken), MFM setup $%02X\n",
 	[S_FL_MN_SW2] = "MFM, SWIM2 parameters",
@@ -2054,9 +2054,11 @@ const char *const str_tab[S__COUNT] = {
 	[S_SP_RNDLAPS] = "Renderer, %s, %s, laps: %u per render\n",
 	[S_SPK_SCROLL] = "scrolling frame", [S_SPK_SCROLLX] = "scrolling frame, sideways",
 	[S_SPK_SCROLLOFF] = "scrolling frame, rows unlike a full redraw", [S_SPU_ROWS] = "rows",
-	[S_SP_RNDREUSE] = "Renderer, %s, %s: %u of %u renders reused, %u rows moved, %u rows drawn\n",
-	[S_SPU_US_F] = "us per frame", [S_SPK_SCROLLNO] = "scrolling frame, no reuse",
-	[S_SP_RNDGRP] = "Renderer, %s, %s, groups: %u, %u, %u %s\n",
+	[S_SP_RNDREUSE] = "Renderer, %s, %s: %u of %u drawn frames reused, %u rows moved, %u rows drawn\n",
+	[S_SPU_US_F] = "us per drawn frame", [S_SPK_SCROLLNO] = "scrolling frame, no reuse",
+	[S_SP_RNDGRP] = "Renderer, %s, %s, groups: %u, %u, %u %s; drawn in 8 steps: %u, %u, %u\n",
+	[S_SP_RNDSTEP] = "Renderer, %s, %s: %u %s, %u drawn in 8 steps\n",
+	[S_SP_SPREAD] = "%s: %u %s, slowest %u, fastest %u of %u rounds\n",
 	[S_D5_NOCON] = "No interactive console to confirm from: shown for %u s, then the previous timing back; frame period %u us (%q Hz)\n",
 };
 
