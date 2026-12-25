@@ -32,6 +32,7 @@
  * algorithm (single dot, octants, SIGN from BLTAPT, texture from BLTBDAT/BSH). Register offsets:
  * hardware/custom.i. */
 #include "vecs.h"
+#include "../chips/chips.h"
 #include "../memmap.h"
 #include "../move16.h"
 #include "../vsprite.h"
@@ -833,15 +834,17 @@ extern void paula_ser_brk(int on) __attribute__((weak));
 
 
 /* ---------------- register semantics ---------------- */
-/* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, which custom_write
- * only stores (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
+/* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, whose cell is the
+ * whole write (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
  * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxLC/LEN/PER/VOL/DAT,
- * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098, DIWSTRT $08E, DIWSTOP $090, DIWHIGH $1E4) and of
- * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette). The write sites vecs.c
+ * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098) and of
+ * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette), and the other registers whose
+ * line on the screen counts (cpu_write): DIWSTRT to DDFSTOP $08E-$094, BPLxPT and BPLCON0 to BPL2MOD $0E0-$10C, SPRxPT to
+ * SPRxDATB $120-$17E, DIWHIGH $1E4, FMODE $1FC (DIWSTRT, DIWSTOP and DIWHIGH have a case too). The write sites vecs.c
  * patch_plain rewrites to the alias are checked against it, so a register that gets a meaning here, taken out of the
  * table, leaves them too. */
-const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC0C0066Fu, 0xFFFFC0C0u,
-                           0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFBBFFFu };
+const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC0C0006Fu, 0x0000C0C0u,
+                           0x0000FF80u, 0x00000000u, 0x00000000u, 0xBFFBBFFFu };
 /* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
  * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
  * copy what the CPU has drawn, and turns COPER off in INTENA two instructions later: left to the next tick, the
@@ -941,6 +944,7 @@ void custom_write(u32 off, u16 v)
 		else if (sg_p) sg_p->wr(off, v);
 	}
 }
+_Static_assert(__builtin_offsetof(struct ch_ops, cw_write) == 0, "cart.S cpu_write calls the first entry");
 
 /* ---------------- access fault (vector 2) ---------------- */
 
@@ -1133,9 +1137,9 @@ static void do_wb1(u32 a, u32 d, u32 size, int slot1, int custom_only, int skip_
 	if (custom) {
 		u32 off = a & 0xfff;
 		if (skip_custom) return;
-		if (size == 0) { custom_write(off & ~1u, (u16)(d >> 16)); custom_write((off & ~1u) + 2, (u16)d); }
-		else if (size == 2) custom_write(off & ~1u, (u16)d);
-		else { u16 w = CR(off & ~1u); w = (off & 1) ? (u16)((w & 0xff00) | (d & 0xff)) : (u16)((w & 0x00ff) | ((d & 0xff) << 8)); custom_write(off & ~1u, w); }
+		if (size == 0) { cpu_write(off & ~1u, (u16)(d >> 16)); cpu_write((off & ~1u) + 2, (u16)d); }
+		else if (size == 2) cpu_write(off & ~1u, (u16)d);
+		else { u16 w = CR(off & ~1u); w = (off & 1) ? (u16)((w & 0xff00) | (d & 0xff)) : (u16)((w & 0x00ff) | ((d & 0xff) << 8)); cpu_write(off & ~1u, w); }
 	} else {
 		if (custom_only) return;
 		if (size == 0) *(volatile u32 *)a = d;
@@ -1704,7 +1708,7 @@ int trace_c(u32 frame)
 		} else replay[i] = v != snap[i];
 		snap[i] = v;
 	}
-	for (i = tr_lo; i < tr_hi; i++) if (replay[i]) custom_write(i * 2, snap[i]);
+	for (i = tr_lo; i < tr_hi; i++) if (replay[i]) cpu_write(i * 2, snap[i]);
 	/* above the chips' cells only SAGA has registers */
 	if (sg_p && !tr_drop) for (i = ex_lo < 256 ? 256 : ex_lo; i < ex_hi; i++) sg_p->wr((u32)i * 2, CR(i * 2));
 	if (ln_due) ln_fit(F16(0), 0);              /* as loop_probe */

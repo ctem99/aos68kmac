@@ -350,7 +350,7 @@ read; the Mac adapts what it loaded, at every Mac startup.
 - A saved or chosen file that cannot be started: the built-in Kickstart starts, and an alert names the file and the reason
   for 10 s (a mouse button ends it): `Not started: Kickstart file <file>`, `(<reason>)`, `The built-in Kickstart is in use.` It is
   shown once per Mac startup.
-- Console: `[kick] ROM data: 211 and 114 of 211 and 114 write sites, ...`, `[kick] Kickstart <version> (<file>): in place, restart`,
+- Console: `[kick] ROM data: 207 and 118 of 207 and 118 write sites, ...`, `[kick] Kickstart <version> (<file>): in place, restart`,
   `[kick] Not started: <file> (<reason>)`, `[kick] Not usable: <file> (<reason>)`.
 - State: handoff page $F7F788 (kickfile.h struct kf_state): the file that runs, the one refused and why.
 
