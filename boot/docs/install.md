@@ -114,9 +114,13 @@ both on any volume image.
 | AmiTCP | Internet (AmiTCP): AmiTCP/IP 3.0b2; its startnet takes the connection with a link, and ends where there is no driver (network.md) | Connections, recommended | 1375 | SYS:AmiTCP, LIBS:usergroup.library, DEVS:netinfo.device; a block in S:User-Startup | net/install.py install_amitcp |
 | MIDI | Mac MIDI Ports: camd.library 40.5, DEVS:Midi/macmidi | Connections, optional | 69 | LIBS:, DEVS:Midi | amiga/midi_install.py |
 | Printer | ImageWriter II on the modem port | Connections, optional | 10 | DEVS:Printers/ImagewriterII, ENVARC:Sys/printer.prefs | amiga/printer_prefs.py |
+| Modem | Internet by Modem: MacPPP, PPP or SLIP over a serial port with dialling (serial-midi.md "Internet by Modem"); without a TCP/IP stack it makes no connection; the password stands in SYS:Modem/Settings as plain text; Settings that are there stay | Connections, optional | 55 | SYS:Modem, DEVS:Networks/macppp.device | net/install.py install_modem |
+| Serial | Serial Ports: C:MacSerial, serial.device follows the Serial preferences; SER1:, the printer port (serial-midi.md) | Connections, optional | 9 | C:, DEVS:DOSDrivers/SER1; a line in S:User-Startup | amiga/serial_install.py |
+| Kermit | Kermit File Transfer: C-Kermit 5A(188) (serial-midi.md "Kermit") | Connections, optional | 278 | C:kermit | amiga/kermit_install.py |
 | WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
+| AHI | AHI Sound: AHI 4.18 with the driver of the Mac's sound chip (ahi.md); an ahi.device, a preferences program and settings that the system has stay as they are | Software, recommended | 209 | DEVS:AHI/macsound.audio, DEVS:AudioModes/MACSOUND; DEVS:ahi.device, SYS:Prefs/AHI, LIBS:bgui.library and ENVARC:Sys/ahi.prefs where the system has none | ahi/install.py |
 
-All sixteen go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a seventeenth, Kickstart Files
+All twenty go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a twenty-first, Kickstart Files
 (Software, recommended): the user's Kickstart and .RTB files in DEVS:Kickstarts, under the names WHDLoad looks for (kickstarts.py).
 
 ### The drawers
@@ -156,6 +160,7 @@ Then its actions, carried out after the copy of Files, in their order. Paths are
 | `Block` *begin* *end* [*command*] | the file Block in S:User-Startup: in the place of the block between these two marks, or of one between another `;BEGIN ` and `;END ` that has *command* in it, else at the end |
 | `EnvLine` *text* | a command's line in S:Startup-Sequence after the copy of ENVARC: and the Assign of ENV:, and after the EndIF of the IFs these stand in (ClassicWB); when the command is there already, nothing. Without those two lines: nothing, and the note `Not added: the line ...` |
 | `WHDLoad` *option* *option*... | on a system with C:WHDLoad: the first option on in S:WHDLoad.prefs, all of them tool types of every icon whose default tool is WHDLoad |
+| `Drawer` *path* *file* | makes the drawer *path*, with those it lies in, only when the system does not have *file*. CD32's place for saved games: a system whose own nv_location names another drawer gets none |
 
 S:User-Startup and S:Startup-Sequence keep their protection bits. A new extra is an entry in extras.py's table; a new kind of
 change is an action in extras.c and here.
