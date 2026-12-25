@@ -173,7 +173,7 @@ computer. It needs a TCP/IP stack: Internet (AmiTCP) among the extras.
 
 1. Open a Shell and enter: Ed SYS:Modem/Settings
    Take the ";" away before INIT, DIAL, USER and PASSWORD and set your
-   provider's number and your login. Save with Esc, x, Return.
+   provider's number and your login. Menu Project: Save, then Quit.
 2. Double-click MacPPP. Its window says "Connected" with the two addresses.
 3. The window's close gadget ends the connection and hangs up. From a Shell:
    SYS:Modem/MacPPP, and SYS:Modem/MacPPP STOP to end it.
