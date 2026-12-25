@@ -325,6 +325,8 @@ described in the header of each patch. Behaviour without them:
 - qemu-m68k-illegal-00c0.patch: qemu ends itself ("insn_opsize: code should not be reached") when it meets one of the words
   $00C0-$00CF, $00D8-$00E7 and $00FC-$00FF, even as data behind a program's code; on the CPU they are illegal
   instructions. The start meets none; some games started from their disk do.
+- qemu-m68k-interrupt-sr.patch: an interrupt that comes in a program with the trace bit set enters its handler traced, so the
+  handler's instructions go to the program's trace vector. Only programs that trace themselves (a loader that decodes itself) need it.
 - qemu-coreaudio-volume.patch, qemu-esp-pdma-stall.patch: for tests (sound output silent unless
   QEMU_AUDIO_VOLUME is set; SCSI pseudo-DMA stalls with bus errors for its fault tests).
 - qemu-scsi-disk-guest-time.patch: for measurements (AOS_DISK_NS: a disk answers after a set time of the guest's clock;
