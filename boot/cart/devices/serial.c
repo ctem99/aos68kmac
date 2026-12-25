@@ -165,7 +165,7 @@ u32 sl_out(u8 *d, u32 max)                   /* VIA1 tick: up to max waiting byt
 void sl_sent(u32 n) { sl_t = (u16)((sl_t + n) & (SL_TX - 1)); }
 
 static u32 fill(struct unit *u) { u32 h = u->rb_h, t = u->rb_t; return h >= t ? h - t : h + u->rbsize - t; }
-static u32 brk_clocks(u32 us) { return (u32)(((unsigned long long)us * 783360u) / 1000000u); }
+static u32 brk_clocks(u32 us) { return mul_div(us, 783360, 1000000); }
 
 /* full channel set-up from the unit's mode registers (Zilog order: WR4 first, BRG off while TC
  * changes); swaps in a new ring buffer. Supervisor, IPL 7. */
