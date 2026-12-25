@@ -281,7 +281,8 @@ table", at address 0 as on a 68000.
     $18), not at DDFSTRT: a start off the grid shows the pixels at the next place of the scroll value (Banshee's 256
     pixels from DDFSTRT $48). Test ham phase 6.
   - The display registers keep what the list wrote last until the CPU writes them, so a list that sets its display up
-    below the picture has it at the top of the next frame (Slam Tilt's intro); not BPLCON3 nor BPLCON0's ERSY and LACE,
+    below the picture has it at the top of the next frame (Slam Tilt's intro); of BPLCON3 the bits of the display, not
+    BANK and LOCT, which go with the CPU's next colour (cart/vecs.c CON3_KEPT); not BPLCON0's ERSY and LACE,
     and nothing from a list read with the copper's DMA off, which need not be one (Agony, Zool 2).
     The renderer keeps them at its end. For a list that no render has kept, vecs.c cop_keep does it from the moves read, the
     colours with them: at the end of the list's frame (ci_end), and when the copper's DMA goes off (cop_stop), up to
@@ -477,16 +478,27 @@ table", at address 0 as on a 68000.
 - Rows of a line (cart/vecs.c vecs_render, the row mapping): a non-interlaced frame's lines are as high as the
   normal display's lines, which fill the Mac screen's height (PAL lines $2C-$12B, 256 on 480 rows; NTSC $2C-$F3, 200;
   HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); lines with bitplanes outside that
-  range widen it (Monkey Island's window is open on lines $05-$13F, its planes on lines $2C-$F3 alone: the normal height). A shorter window is a band at its own lines, the rest of the screen the border's
+  range widen it (Monkey Island's window is open on lines $05-$13F, its planes on lines $2C-$F3 alone: the normal height),
+  except in the vertical blank: planes show from line $1D on (PAL; NTSC $15), whatever DIWSTRT says (HRM 3, Table 3-13:
+  "No data can be displayed in the vertical blanking area"; their rows are fetched, so the pointers move on; a programmed beam
+  has its own blank). A shorter window is a band at its own lines, the rest of the screen the border's
   colours, line by line, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
   lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN: a programmed frame) the window is
   drawn 1:1 and centred when its lines fit the Mac screen's rows (Multiscan's 480 lines on 480 rows; 400 lines on 480:
   40 rows of border above and below; test beam, tests/ref/beam480 and beam400), else it fills the height; each line is shown on two rows where
   its pixels are that shape ("3.1 monitor drivers"); an interlaced frame is drawn 1:1 and centred when its field lines fit
   twice (NTSC 400 in 480), else scaled.
+- Place of a line (chips/chips.c dw_line, dw_end): the Mac screen's middle column is colour clock position $81 + 160 lores
+  pixels, the middle of the normal display ("A starting position of ($81,$2C) centers a normal size display", HRM 3), and each
+  line starts as far from it as its window does, so that windows of one frame stand to each other as on the Amiga's monitor:
+  $81-$1C1 above, $91-$1C1 below is an edge 32 Mac pixels further right. What reaches past the Mac screen's side moves the
+  whole picture as far as it needs, a picture wider than the screen is cropped evenly (368 lores pixels at most are looked
+  at, HRM 3, Table 3-14). The move is one for all lines, worked out from the last 8 to 16 frames drawn, so that lists shown
+  in turn do not shake; a change of it draws the frame again whole. Under a variable beam, and without the module, each line stands in
+  the middle by its own width, as all did before.
 - Pixels of a line: lores is doubled on a screen of 640 pixels or more, also when the window is wider than the normal 320
-  (overscan: Sensible World of Soccer 336, Alien Breed II 330): the screen shows its middle, both sides cropped evenly. At
-  one Mac pixel a lores pixel, as before, such a game was half as wide as it should be (test windows, "overscan window").
+  (overscan: Sensible World of Soccer 336, Alien Breed II 330): the sides are cropped ("Place of a line"). At
+  one Mac pixel a lores pixel, as before, such a game was half as wide as it should be.
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
   enabled in CLXCON the first shown line sets it; else each line is kept for it (Collisions on demand) and looked at
   when CLXDAT is read, until one matches. A frame that draws no line (M bits) thus still sets it.
@@ -513,8 +525,12 @@ table", at address 0 as on a 68000.
   to the line's end, and on the lines after its first also from 2 up to the stop (past 455: the whole line), shown
   where that part lies in fetched pixels (the closed part between as colour 0). A screen wider than its display
   gets such a stop: Intuition's DIWSTOP past $1FF, its H8 cleared by DIWHIGH (HWProbe SPEED's scrolling screens:
-  DIWSTRT $2C81, DIWSTOP $390A, DIWHIGH $0100). The " diw " of the "[vecs] frame" line also shows DIWHIGH, the
+  DIWSTRT $2C81, DIWSTOP $390A, DIWHIGH $0100). The " diw " of the "[vecs] frame" line also shows DIWHIGH's cell, the
   "[vecs] aga line" DIWSTRT/DIWSTOP of the first shown line.
+- DIWHIGH counts from its write until the next write of DIWSTRT or DIWSTOP, either of them, the CPU's as the list's and over
+  the end of the frame: "If this register is written last in a sequence of setting the display window, it sets direct start &
+  stop positions" (AA p. 22). Bit 15 of its cell, which the register has no use for, says that it counts (cart/vecs.h
+  DIWH_ON; cart/chip.c custom_write; without ECS the cell stays 0). A write to either of the two by the CPU therefore traps.
 - MOVE16 lines (boot/move16.h m16_copy, m16_lines, m16_fill): the renderer's rows of a line shown on
   more than one row (row_put: the line's pixels are made at the offset in their buffer that the first row's
   destination has in its 16-byte line), its row moves for scrolling, its row fills (fill_rows) and rtg_shadow's
@@ -931,7 +947,7 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   until the next one, in no save state (own_add). Console: "[bootmenu] chips module: <n> bytes from block <b>".
 - Without it (a boot disk that has none, a start of the cartridge without its disk, no fast RAM: "[bootmenu] Not loaded: chips module
   (<why>)"; one of another build: "[chips] of another build: not used") the cartridge's pointer co is 0, and each part is as the
-  comment at its call says: the border has one colour a frame.
+  comment at its call says: the border has one colour a frame, a line stands in the middle by its own width.
 - The cartridge calls it through struct ch_ops, which its entry ch_main returns; it reaches the cartridge's functions and
   variables through struct ch_cart (its values in cart/vecs.c), the one entry of the call table that is its own (bm_calls.h,
   version 12), and through that table's other entries. Both structures have a heading for each subject, and so have their values
@@ -943,7 +959,9 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   screen yet (bd_row), rows alike in one block (move16.h m16_fill): all rows when a run changed or, with more than one run, the
   picture lies elsewhere; else those that the picture left. An interlaced frame writes both fields' rows, as the picture's lines
   do.
-- Its cost (HWProbe SPEED in qemu, 32 ns an instruction, 640x480 at 8 bits; three runs before, two after): an unchanged frame
+- The display window's place ("Place of a line" above): dw_line, once for each different line setup of a frame, gives the first
+  Mac column, the pixels cropped at the left and those shown; dw_end, when the frame is drawn, works out the picture's move for the next one.
+- The border's cost (HWProbe SPEED in qemu, 32 ns an instruction, 640x480 at 8 bits; three runs before, two after): an unchanged frame
   0-2 us, one step of the timer (219 us a render before and after on lores 32 colours, 280 on hires 16); a scrolled frame, whose
   copper list is new, 0.05 ms of 8.5; a full redraw 0.1-0.2 ms (lores 32 colours 34.09 -> 34.21 ms, HAM8 74.96 -> 75.12); with
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
