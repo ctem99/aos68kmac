@@ -37,8 +37,8 @@ the drives module puts it in its place before DOS and exec restarts with it: boo
   next. The demo's 320 x 200 pixels fill a 4:3 picture, the whole screen at 640x480 and 512x384. Checked (2026-12-25, qemu): 240 frames of the running demo have the
   position, turn and colours computed here; at 640x480x8, under -icount shift=5 (32 ns an instruction), 176 of 179 frames were drawn and each was the
   demo's to the pixel. Wider screens are drawn by a slower way and leave more frames out; 1, 2 and 4 bits show it in fewer colours. Run at 8 bits only (640x480, 800x600, 1152x870); 1, 2, 4, 16 and 32 bits, 512x384 and a real Mac not yet. No sound. Only seven places of the colour table are
-  changed, chosen through the driver's gamma table (cscGetGamma); a message box keeps its black and white. Not begun in 24-bit addressing (the
-  Mac restarts once then), with M held, or on a screen smaller than 320x200.
+  changed, chosen through the driver's gamma table (cscGetGamma); a message box keeps its black and white. In 24-bit addressing it is
+  drawn too, until the gate restarts the Mac in 32-bit addressing, where it begins anew. Not begun with M held or on a screen smaller than 320x200.
 - Where there is no such picture, stage 2 paints black bands near the top as it progresses (1: screen found, 2: checks
   passed, 3: takeover; a fourth band below them: Mac profile written, diagnostics.md "Machine reports"). A failed
   precondition (less than 8 MB of RAM, a memory map without identity-mapped RAM, a damaged payload)

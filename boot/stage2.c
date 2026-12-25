@@ -282,6 +282,7 @@ static void measure(u32 buf, u32 vram, u32 vlen)
 /* the Mac profile's progress (s2prof.c, 68000 code): called only after stage2_main set s2_console, so
  * never on a machine the gate (gate.c) turned away */
 extern int s2_console;    /* s2prof.c */
+__attribute__((section(".text.near")))     /* in front of s2boing.o (stage2.ld): s2prof.o reaches it */
 void s2_log(const char *s) { puts_("[s2] Mac profile: "); puts_(s); puts_("\n"); }
 
 /* Z8530 setup per channel, after Apple's Test Manager table (SuperMario OS/StartMgr/USTTestMgr.a
@@ -592,11 +593,25 @@ static void scr_find(s16 *refnum)
 	}
 	if (!fb) { fb = LM32(0x824); fbrow = LM16(0x106); fbw = 640; fbh = 480; fbdepth = 1; }
 }
+/* 24-bit addressing (a Mac's first start before the gate sets 32-bit addressing and restarts it): the frame buffer lies above it, so each drawing is
+ * done in 32-bit mode, with interrupts off as in gate.c gate_message. The driver is called in the Mac's own mode. */
+extern u32 mac_spl7(void), mac_swapmmu(u32 mode);
+extern void mac_setsr(u32 sr);
+static int spl_24;
+static int spl_draw(int first, u32 n)      /* n frames on; 0: the whole picture */
+{
+	u32 sr = 0, mode = 0;
+	int r = 1;
+	if (spl_24) { sr = mac_spl7(); mode = mac_swapmmu(1); }
+	if (n) boing_move(n); else r = boing_start(first, fb, fbrow, fbw, fbh, fbdepth);
+	if (spl_24) { mac_swapmmu(mode); mac_setsr(sr); }
+	return r;
+}
 void splash_poll(void)
 {
 	u32 n;
 	if (spl_on != 1 || (n = LM32(0x16A) - spl_t0) == spl_n) return;
-	boing_move(n - spl_n);
+	spl_draw(0, n - spl_n);
 	spl_n = n; spl_frames++;
 }
 /* on the screen fb ..., from the beginning or, where that has changed, from where it is */
@@ -622,16 +637,17 @@ static void splash_begin(s16 refnum)
 		}
 	}
 	if (first) mac_hidecursor();
-	spl_on = boing_start(first, fb, fbrow, fbw, fbh, fbdepth) ? 1 : -1;
+	spl_on = spl_draw(first, 0) ? 1 : -1;
 	if (first) spl_t0 = LM32(0x16A);
 }
-/* stage 1 still reads (stage2.S early); not in 24-bit addressing (MMU32Bit $CB2, SysEqu.a: the gate restarts the Mac then), nor with M held */
+/* stage 1 still reads (stage2.S early); not with M held. MMU32Bit $CB2 (SysEqu.a): 0 in 24-bit addressing */
 void splash_early(void)
 {
 	s16 ref = 0;
 	if (spl_on) { splash_poll(); return; }
-	if (!LM8(0xCB2) || key_down(0x2E)) { spl_on = -1; return; }
+	if (key_down(0x2E)) { spl_on = -1; return; }
 	scr_find(&ref);
+	spl_24 = !LM8(0xCB2) && fb >> 24;
 	splash_begin(ref);
 }
 
@@ -883,7 +899,7 @@ void stage2_main(u32 base, u32 scsi_id)
 	}
 
 	scr_find(&refnum);
-	if (spl_on < 0 && LM8(0xCB2)) spl_on = 0;   /* M was held while stage 1 read, and is not now */
+	if (spl_on < 0) spl_on = 0;   /* M was held while stage 1 read, and is not now */
 	splash_begin(refnum);
 	{
 		kv("[s2] screen ", fb); puts_(" "); dec(fbw); puts_("x"); dec(fbh); puts_("x"); dec(fbdepth);

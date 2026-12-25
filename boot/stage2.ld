@@ -12,7 +12,7 @@ SECTIONS {
            *s2prof.o(.text* .rodata* .data* .bss .bss.* COMMON) . = ALIGN(4);
            *divmul.o(.text* .rodata* .data* .bss .bss.* COMMON) . = ALIGN(4);
            *s2pad.o(.text* .rodata* .data* .bss .bss.* COMMON) . = ALIGN(4);
-           *stage2s.o(.text) . = ALIGN(4);
+           *stage2s.o(.text) *(.text.near) . = ALIGN(4);
            *s2boing.o(.text* .rodata* .data* .bss .bss.* COMMON) . = ALIGN(4);
            *(EXCLUDE_FILE(*s2video.o) .text*) *(EXCLUDE_FILE(*s2video.o) .rodata*) *(EXCLUDE_FILE(*s2video.o) .data*)
            *s2video.o(.text* .rodata* .data*) . = ALIGN(4); _file_end = .;
