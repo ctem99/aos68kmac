@@ -3,11 +3,14 @@
 InstallPicasso96 (Picasso96 2.0) does for one board, and make Workbench use the card's mode.
   Libs/Picasso96/rtg.library, emulation.library, fastlayers.library, Mac.card; Libs/Picasso96API.library
   Devs/Monitors/Mac (+ .info: the installer's tooltypes, BOARDTYPE=Mac)   = the Picasso96 monitor driver
+  Devs/Monitors/Mac2 to Mac5 (+ .info)            = the same program for the Mac's further displays: rtg.library sets up one
+      board per monitor file; not in the display chain, and QUIET: a file without a display ends without a message
   Classes/DataTypes/picture.datatype (43.41; a V40 one is kept as picture.datatype.old, one of V44 or above, OS 3.5's
       and later, stays in its place: both as the installer does)
   Prefs/Env-Archive/Picasso96/*: the installer's defaults, but DoNotSetMMU = Yes (the cartridge owns the MMU;
       video is under DTT1)
-  Prefs/Env-Archive/Sys/screenmode.prefs          = the card's 8-bit mode
+  Prefs/Env-Archive/Sys/screenmode.prefs          = the card's 8-bit mode (displayid 50001000; the further displays
+      have 50011000, 50021000, 50031000, 50041000 + the offset of their depth)
 No Devs:Picasso96Settings: Mac.card sets BIF_INTERNALMODESONLY and registers its own mode, so rtg.library
 neither loads a settings file nor adds the Picasso96Mode edit mode for this board (Picasso96Mode is not
 installed for the same reason).
@@ -28,6 +31,9 @@ P96 = os.environ.get('P96_INSTALL', hostpaths.P96)
 # out since no settings file is used
 TOOLTYPES = ['(DisplayChain=Yes)', 'IgnoreMask=Yes', '(SoftSprite=Yes)', '(BigSprite=Yes)', '(BorderBlank=Yes)',
              'BoardType=Mac']
+# the further displays (at most four: ../boards.h BRD_MAX), each on a monitor of its own
+FURTHER = ['Mac%d' % n for n in range(2, 6)]
+FURTHER_TOOLTYPES = ['DisplayChain=No'] + TOOLTYPES[1:] + ['QUIET']
 # InstallPicasso96 P_Environment
 ENV = [('AmigaVideo', '15kHz'), ('BlackSwitching', 'No'), ('DirectColorMask', 'No'), ('DoNotSetMMU', 'Yes'),
        ('ShowModes', 'Essential'), ('PlanarOnlyDIPFDBUF', 'No'), ('PlanesToFast', 'No'), ('EnableBootVGA', 'No'),
@@ -93,6 +99,9 @@ def install(vol, mode_id=0x50001000, depth=8, width=640, height=480, card=None, 
         (host('Devs/Monitors/Picasso96'), 'Devs/Monitors/Mac'),
         (icon_with_tooltypes(host('Devs/Monitors/Picasso96.info'), TOOLTYPES), 'Devs/Monitors/Mac.info'),
         (host('Classes/DataTypes/picture.datatype'), 'Classes/DataTypes/picture.datatype'),
+    ] + [f for n in FURTHER for f in (
+        (host('Devs/Monitors/Picasso96'), 'Devs/Monitors/' + n),
+        (icon_with_tooltypes(host('Devs/Monitors/Picasso96.info'), FURTHER_TOOLTYPES), 'Devs/Monitors/%s.info' % n))
     ] + [(v.encode(), 'Prefs/Env-Archive/Picasso96/' + n) for n, v in ENV] + [
         (screenmode_prefs(mode_id, width, height, depth), 'Prefs/Env-Archive/Sys/screenmode.prefs'),
     ]
