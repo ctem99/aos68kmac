@@ -1,0 +1,84 @@
+/* Between the cartridge and the chips' module (chips/chips.c, docs/cartridge.md "The chips' module"): the tables of the
+ * renderer that both work on, what the module takes from cart/vecs.c (struct ch_cart, one entry of the call table
+ * bm_calls.h) and what its entry returns (struct ch_ops; the cartridge's pointer to it is co, 0 without the module).
+ * Included after cart/vecs.h.
+ * Something added stands under the heading of its subject, here in both structures, in ch_cart's values (cart/vecs.c) and
+ * in the module's ops (chips.c), all of them by name; a subject without a line yet has its heading. Both sizes stand at
+ * the start of ch_cart, and the module's entry compares them: a cartridge and a module of two builds do not meet. */
+#ifndef CHIPS_H
+#define CHIPS_H
+
+/* a move of the copper (cart/vecs.c copper_run), in the order the beam meets them */
+struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9 where on its line (EV_AT), 0: at its start */
+#define EV_REG(e) ((e).reg & 0x1FEu)
+#define EV_AT(e) ((e).reg >> 9)
+#define EV_KEY(e) (((u32)(e).line << 20) ^ ((u32)(e).reg << 16))      /* line, place and register, for the signatures */
+
+/* the frame CLUT (cart/vecs.c, the comment above xm) */
+struct xmt { u32 clut[256]; u16 ht[512]; u8 m0[256], map[256], fl[256], dl[256], db[32]; };
+
+#define MAXROWS 1024
+#define MAXW 2048                               /* pixels in one fetched line (super-hires overscan is < 1500) */
+#define MAXSP 1024                              /* visible sprite pixels in one line (8 sprites x 64 x 2 hires pixels) */
+#define BD_NONE 0xFF00FF01u                     /* ch_ops row, bd_rows: no pixel, at any depth */
+/* The renderer's tables, in exec memory (cart/vecs.c rnd_alloc) */
+struct rtab {
+	u32 fpal[256], refpal[256];             /* vecs_render: the palette along the frame; at its first display line */
+	u32 pal0[256], pal[256];                /* vecs_render: the frame's palette at its top; the line palette's pixels */
+	u32 t4[256];                            /* ecs_shres_line: a lores pixel's 4 playfield pixels to colour indexes */
+	u16 row_x0[MAXROWS], row_x1[MAXROWS];   /* row_span (below) */
+	u16 spx[MAXSP];                         /* vecs_render: the line's sprite pixels' positions (spc: colours) */
+	u16 sv[MAXW + 64];                      /* sprite.c spr_sv */
+	u32 ent[SPR_ENT];                       /* sprite.c spr_ent */
+	u16 mq[4 * 256];                        /* paula.c: the manual-mode word queues (paula_mem) */
+};
+
+struct ch_cart {
+	unsigned short size, ops;                       /* of this structure and of struct ch_ops */
+	/* the frame and its tables */
+	struct rtab **rtab;
+	struct xmt **xm;                                /* 0: no frame CLUT; ht and clut are free while the frame has one palette */
+	unsigned char *xum;                             /* the colour indexes the frame's lines can show, as bits */
+	unsigned int *rows_shown, *rows_now;            /* the Mac rows with a display line, as bits: up to the last frame, in this one */
+	unsigned int *rlim;                             /* the Mac rows the picture may write */
+	unsigned int *rnd_nl;                           /* the frame's lines */
+	unsigned int *last_sig;                         /* 0: the next frame is scanned and drawn whole */
+	unsigned char *beam_var, *beam_pal;             /* a beam of the program's own; the fixed PAL beam */
+	int *chip_ecs, *chip_aga;
+	void (*fill_span)(unsigned int row, unsigned int xa, unsigned int xb, unsigned int v);
+	int (*m16_fill)(unsigned int d, unsigned int v, unsigned int n, unsigned int h, unsigned int bpr);     /* move16.h */
+	int (*aga_setcol)(unsigned int *pal, unsigned int n, unsigned short v, unsigned short bplcon3, unsigned short bplcon2);
+	unsigned int (*ecs_shres24)(unsigned int rgb, int lo);
+	/* the border */
+
+	/* the display window */
+
+	/* colours within a line */
+
+	/* CPU writes at their line */
+
+	/* sprites */
+
+	/* collisions */
+
+};
+
+struct ch_ops {
+	/* the border: COLOR00 and BRDRBLNK line by line */
+	unsigned int (*row)[2];                         /* each Mac row's border: the pixel left and right of the picture, BD_NONE: not known */
+	int (*bd_runs)(const struct cev *ev, unsigned int nev, const unsigned short *r, int direct);   /* the scanned frame's colours; 1: rows to fill */
+	void (*bd_rows)(unsigned int y0, unsigned int y1, unsigned int v);      /* rows [y0, y1) were filled with v whole (BD_NONE: with anything) */
+	void (*bd_fill)(const int *map, int full);      /* the frame is drawn: its border, where it differs */
+
+	/* the display window */
+
+	/* colours within a line */
+
+	/* CPU writes at their line */
+
+	/* sprites */
+
+	/* collisions */
+
+};
+#endif

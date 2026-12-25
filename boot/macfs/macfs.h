@@ -50,6 +50,7 @@ typedef unsigned long long u64;
 #define O_LOWER     0x04   /* LOWER: plain ISO 9660 names in lower case */
 #define O_NORR      0x08   /* NORR: Rock Ridge names not used */
 #define O_NOJOLIET  0x10   /* NOJOLIET: Joliet names not used */
+#define O_QUIET     0x20   /* QUIET: a disk without a volume counts as no disk (another filesystem has the same drive) */
 
 /* Block device: 512-byte blocks whatever the medium's own block size is */
 struct bdev {

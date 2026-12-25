@@ -122,8 +122,11 @@ u32 gcr_sector(u32 arg)
 	}
 	start = t2();
 	address(op->side ? L_INDEX | 0x100 : L_INDEX);
-	r = read_address(f, start, US(HDRTIME));
-	stop();
+	do {
+		r = read_address(f, t2(), US(HDRTIME));
+		stop();
+	} while (r == SW_OK && f[0] == op->cyl && f[2] == op->side && !(f[1] < MAXSECS && op->want & 1u << f[1]) &&
+	         wanted_near(op, f[1], f[3] & 0x1F, start));                 /* the format byte names the interleave, 2 to 1 on a Mac's disk */
 	if (r == SW_OK) {
 		op->sec = f[1] + 1; op->format = f[3];
 		if (f[0] != op->cyl || f[2] != op->side) r = SW_CYL;
