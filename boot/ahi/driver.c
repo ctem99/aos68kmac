@@ -16,6 +16,7 @@
 #define PASS_US 3000            /* from the end of one pass to the next */
 #define LEAD_US 5000            /* from Start to the first pass: the mixer has by then filled the chip's empty FIFO with
 				 * silence, and does not take 512 samples at once from the first tone */
+#define LATE    100             /* the timer's reply is late when the mixer has asked for as many samples, 4.5 ms, since the request */
 #define TEST_US 60000           /* in which the mixer has to ask for a sample */
 #define CLIP    32512           /* the mixer's clip (cdda.h cdda_add) */
 
@@ -28,6 +29,7 @@ static volatile u32 in, out;            /* pairs mixed and played since Start */
 static s16 *buf;                        /* AHI's mixing routine writes here */
 static s32 volume = 0x10000;
 static volatile u8 playing, pending, fed;       /* pending: the timer has the request; fed: the first pass is over */
+static u32 sent;                        /* the samples the mixer had asked for when the request went out */
 static struct port tport;
 static struct intr tint, vint;          /* the software interrupt; the vertical blank's server */
 static struct treq treq;
@@ -98,7 +100,7 @@ static void mix(struct cdda_hook *h, short *l, short *r, int n)
 static void send(u32 us)
 {
 	u32 r[4] = { 0, 0, 0, (u32)&treq };
-	pending = 1;
+	pending = 1; sent = snd.heard;
 	treq.command = TR_ADDREQUEST; treq.flags = 0; treq.error = 0;
 	treq.secs = 0; treq.micros = us;
 	lvo_call(treq.device, -30, r);  /* BeginIO: allowed in an interrupt (timer.doc TR_ADDREQUEST) */
@@ -108,21 +110,21 @@ static void send(u32 us)
  * RethinkMicroTimer), and set from within the PORTS chain both wait for the next interrupt of that level, because
  * cia.resource looks at TimerINT once and exec clears PORTS after the chain ([V40] kickstart/cia/resource.asm
  * Dispatcher, kickstart/exec/interrupts.asm IntServer, "This is really a bug"). So the vertical blank causes the
- * software interrupt as well, and a pass fills the ring whichever of the two it comes from. */
+ * software interrupt when the reply is late, and a pass fills the ring whichever of the two it comes from. */
 void drv_vblank(void)
 {
-	if (playing) Cause(&tint);
+	if (playing && pending && snd.heard - sent > LATE) Cause(&tint);
 }
-void drv_pass(void)
+/* Fills the ring up to LEVEL. AHI's limit for the processor's time is taken for a filling as a whole: PreTimer compares
+ * the time from the last PreTimer to PostTimer with the time since that PreTimer (ahi.device 4.180), and around each piece of
+ * a filling, one straight after the other, that is nearly 1 as soon as the mixer's interrupt falls into a piece. A
+ * mixing routine slower than the sound stops at 2 * LEVEL samples, and the tasks get PASS_US before the next pass. */
+static void fill(struct ctrl *c)
 {
-	struct ctrl *c = owner;
-	if (GetMsg(&tport)) pending = 0;
-	if (!playing) return;
-	enter();                        /* a CD's player that stored late has taken the slot */
-	while (playing && in - out < LEVEL) {
-		u32 n, i, k, o = in;
+	u32 k = !(u16)ctrl_call(c->pre_timer, c), all = 0;      /* 0: too much of the processor is used, silence */
+	while (playing && in - out < LEVEL && all < 2 * LEVEL) {
+		u32 n, i, o = in;
 		hook_call(c->player_func, c, 0);
-		k = !(u16)ctrl_call(c->pre_timer, c);   /* 0: too much of the processor is used, this pass is silence */
 		if (k) hook_call(c->mixer_func, c, buf);
 		n = c->buff_samples;
 		if (n > c->max_buff_samples) n = c->max_buff_samples;
@@ -132,11 +134,18 @@ void drv_pass(void)
 			d[0] = k ? (s16)(s[0] * volume >> 16) : 0;
 			d[1] = k ? (s16)(s[c->buff_type == AHIST_S16S] * volume >> 16) : 0;
 		}
-		in = o + n;
-		ctrl_call(c->post_timer, c);
+		in = o + n; all += n;
 		if (!n) break;
 	}
+	ctrl_call(c->post_timer, c);
 	fed = 1;
+}
+void drv_pass(void)
+{
+	if (GetMsg(&tport)) pending = 0;
+	if (!playing) return;
+	enter();                        /* a CD's player that stored late has taken the slot */
+	if (in - out < LEVEL) fill(owner);
 	if (playing && !pending) send(PASS_US);
 }
 

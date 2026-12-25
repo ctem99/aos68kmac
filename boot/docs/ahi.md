@@ -26,8 +26,11 @@ from the hook in the handoff page's CDDA_SLOT (cd32/cdda.h, cartridge.md "Chip s
    looks whether the mixer asks for samples. It reports an error where the volume was started without the cartridge, without a sound
    chip in use, when a program has the driver already, and with an ahi.device below version 4: AHI's other modes are not concerned.
 2. From Start on, a software interrupt comes every 3 ms (the first after 5 ms) and calls AHI's player function and mixing routine until
-   320 samples, 14.4 ms, lie in a ring. That covers the 10 ms qemu's sound chip takes at once, the timer's 3 ms and 1.3 ms more. When AHI
-   says that too much of the processor is used (its preferences' limit), that pass is silence.
+   720 samples lie in a ring: a sound is heard 32.4 ms after it is mixed, and what the chip's own FIFO holds later. That covers what the
+   mixer takes in one go while no software interrupt comes, up to 559 samples when the chip's FIFO is empty after a silence, and the
+   20 ms of a vertical blank. timer.device's reply can come up to 92 ms late (ahi/driver.c drv_vblank says why); the vertical blank then
+   causes the software interrupt. AHI's limit for the processor's time (its preferences) is taken for one filling of the ring as a whole:
+   the filling after one that took more is silence.
 3. The mixer's call (VIA1 tick, IPL 6) first calls the hook of a CD's player that is registered below the driver's, then adds the ring's
    samples to the sums, full scale being the chip's full scale, and clips.
 4. Stop leaves the slot to the CD's player, or empty. The memory is freed at the next Start or at FreeAudio, never in the interrupt.
@@ -63,4 +66,7 @@ and 1 s at half the volume, and prints the driver's modes in AHI's list and the 
 | samples the mixer asked for and did not get | 0 of about 89,000 for each tone |
 | 8 channels instead of 2 | 1700 Hz at a quarter of the level |
 
-Not shown by qemu: the chip's own noise, the time on a real processor, whether 14.4 ms are enough while a real disk is read.
+No software interrupt comes while the cartridge draws a picture of the chip set again. A redraw longer than the ring leaves a gap, such
+as that of a whole hires interlaced picture (cartridge.md: about 93 ms in qemu).
+
+Not shown by qemu: the chip's own noise, the time on a real processor, whether 32.4 ms are enough while a real disk is read.
