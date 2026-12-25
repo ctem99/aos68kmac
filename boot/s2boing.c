@@ -5,17 +5,17 @@
  * Mac's, 60.15 a second): the speed down grows by 1, the ball goes down by a tenth of it in whole lines, and at line 96 it
  * goes up again with the same speed; sideways one pixel, turned round at -80 and 104; the fourteen colours turn one
  * place a frame, the other way round when the ball goes the other way.
- * The picture is 512 x 384 pixels on every screen, its room in the middle, a pixel of it one of the screen's; the wall goes on round it. It is no enlarged
+ * The picture is 480 x 360 pixels on every screen, its room in the middle, a pixel of it one of the screen's; the wall goes on round it. It is no enlarged
  * bitmap: the demo's figures (its sphere of 9 x 56 points, its shadow, its room) are worked out for this size, where the demo's
- * 320 x 200 become 512 x 384, both 4:3: across times 8/5, down times 48/25. Lines are one pixel wide. */
+ * 320 x 200 become 480 x 360, both 4:3: across times 3/2, down times 9/5. Lines are one pixel wide. */
 #include "s2video.h"
 
-#define VW 512
-#define VH 384
-#define BW 224                            /* the ball's and the shadow's box, at BX, BY for the demo's position 0, 0 */
-#define BH 192
-#define BX 164
-#define BY 9
+#define VW 480
+#define VH 360
+#define BW 204                            /* the ball's and the shadow's box, at BX, BY for the demo's position 0, 0 */
+#define BH 177
+#define BX 156
+#define BY 11
 enum { C_WALL, C_LINE, C_SHADOW, C_LSHADOW, C_WHITE, C_EDGE, C_RED, C_N };
 static const u16 rgb[C_N] = { 0xAAA, 0xA0A, 0x666, 0x606, 0xFFF, 0xFDD, 0xF00 };
 /* places in the grey ramps of 4 and 2 bits (set_clut), by brightness; the first and the last place stay the Mac's white and black, in
@@ -24,7 +24,7 @@ static const u8 idx4[C_N] = { 10, 5, 6, 2, 14, 13, 4 }, idx2[C_N] = { 2, 1, 1, 0
 
 /* The work memory (ram, BO_RAM bytes of it, stage2.c splash_begin): a row being made, a byte a pixel, and the same in the screen's
  * depth; the kinds of the room's rows, each in light and in shadow; the ball, a byte a pixel. */
-#define KINDS 17                          /* 0 the wall between the lines, 1 a line across, then the floor's 15 rows */
+#define KINDS 16                          /* 0 the wall between the lines, 1 a line across, then the floor's 14 rows */
 #define FLOOR (VH - KINDS + 2)            /* the first of them */
 _Static_assert(BO_RAM == 5 * VW + 2 * KINDS * VW + BW * BH, "BO_RAM");
 static u8 *line, *room, *ball;
@@ -81,7 +81,7 @@ static void step(void)
 /* 32767 sin(pi i / 56) */
 static const u16 sn[29] = { 0, 1837, 3669, 5489, 7291, 9071, 10822, 12539, 14217, 15850, 17433, 18961, 20430, 21834, 23170, 24432, 25618, 26723, 27745, 28678, 29522, 30273, 30928, 31486, 31945, 32304, 32561, 32715, 32767 };
 /* the shadow's sixteen corners */
-static const u16 shade[16][2] = { { 382, 126 }, { 369, 160 }, { 344, 186 }, { 312, 200 }, { 278, 200 }, { 246, 185 }, { 222, 158 }, { 209, 123 }, { 210, 86 }, { 223, 51 }, { 248, 25 }, { 280, 11 }, { 314, 12 }, { 346, 26 }, { 370, 53 }, { 383, 88 } };
+static const u16 shade[16][2] = { { 358, 118 }, { 345, 150 }, { 322, 174 }, { 293, 187 }, { 260, 187 }, { 231, 173 }, { 208, 148 }, { 196, 115 }, { 197, 80 }, { 210, 48 }, { 233, 24 }, { 262, 11 }, { 295, 11 }, { 324, 25 }, { 347, 50 }, { 359, 83 } };
 static int sine(int i) { return i <= 28 ? sn[i] : sn[56 - i]; }
 static int cosine(int i) { return i <= 28 ? sn[28 - i] : -(int)sn[i - 28]; }
 
@@ -120,8 +120,8 @@ static void point(int *v, int la, int lo)
 {
 	int x = (sine(7 * la) * cosine(lo)) >> 16, z = cosine(7 * la) >> 1;
 	int fx = (z >> 1) + 2 * x - (x >> 2) - (x >> 4), fy = (z >> 1) + z - (z >> 4) - (x >> 1);
-	v[0] = (fx + 320 * 256 + 160) / 320 - BX;          /* (160 + fx / 512) * 8 / 5 */
-	v[1] = (84480 - 3 * fy + 400) / 800 - BY;          /* (55 - fy / 512) * 48 / 25 */
+	v[0] = (3 * fx + 240 * 1024 + 512) / 1024 - BX;    /* (160 + fx / 512) * 3 / 2 */
+	v[1] = (99 * 2560 - 9 * fy + 1280) / 2560 - BY;    /* (55 - fy / 512) * 9 / 5 */
 }
 static void make(u8 *ram)
 {
@@ -148,18 +148,18 @@ static void rooms(void)
 	int k, x, i;
 	for (k = 0; k < 2 * KINDS; k++) {
 		u8 *r = room + k * VW, w = cv[k & 1 ? C_SHADOW : C_WALL], l = cv[k & 1 ? C_LSHADOW : C_LINE];
-		int f = (k >> 1) - 2, y = FLOOR + f;              /* y / 1.92 - 192 is the way down the floor, of 23 */
-		int num = f < 0 ? 0 : 25 * y - 48 * 192, den = 48 * 23;
-		int a = 77, b = 461;
+		int f = (k >> 1) - 2, y = FLOOR + f;              /* y / 1.8 - 192 is the way down the floor, of 23 */
+		int num = f < 0 ? 0 : 5 * y - 9 * 192, den = 9 * 23;
+		int a = 72, b = 432;
 		for (x = 0; x < VW; x++) r[x] = w;
 		for (i = 0; i <= 15; i++) {
-			int o = (i * 16 - 112) * 8;                   /* from the middle, in fifths of a pixel */
-			x = (256 * 5 * 4 * den + o * (4 * den + num) + 10 * den) / (20 * den);
+			int o = i * 24 - 168;                         /* from the middle */
+			x = (240 * 4 * den + o * (4 * den + num) + 2 * den) / (4 * den);
 			if (!i) a = x;
 			if (i == 15) b = x;
 			r[x] = l;
 		}
-		if (k >> 1 == 1 || y == FLOOR || y == 372 || y == 378) for (x = a; x <= b; x++) r[x] = l;
+		if (k >> 1 == 1 || y == FLOOR || y == 349 || y == 355) for (x = a; x <= b; x++) r[x] = l;
 	}
 }
 
@@ -203,9 +203,9 @@ static void draw(int x0, int x1, int y0, int y1)
 	for (y = y0; y <= y1; y++) {
 		int j = y - oy, k = y >= FLOOR ? y - FLOOR + 2 : 0;
 		u8 *r;
-		if (!k) {                                 /* a line across at 16 i * 1.92, to the nearest */
-			int q = (y * 25 + 384) / 768;
-			k = (q * 768 + 12) / 25 == y;
+		if (!k) {                                 /* a line across at 16 i * 1.8, to the nearest */
+			int q = (y * 5 + 72) / 144;
+			k = (q * 144 + 2) / 5 == y;
 		}
 		r = room + 2 * k * VW;
 		copy((u32 *)(line + m0), (u32 *)(r + m0), (m1 - m0) / 4);
@@ -224,8 +224,8 @@ static void draw(int x0, int x1, int y0, int y1)
 }
 static void place(void)                   /* the box for the demo's position, to the nearest pixel */
 {
-	ox = BX + (8000 - 16 * bx + 5) / 10 - 800;
-	oy = BY + (96 * by + 25) / 50;
+	ox = BX + (800 - 3 * bx + 1) / 2 - 400;
+	oy = BY + (18 * by + 5) / 10;
 }
 
 /* The room and the ball, at its start or (first 0: the screen has changed) where it is, after boing_colours and stage2.c set_clut. Returns 0
@@ -247,10 +247,10 @@ int boing_start(int first, u8 *ram, u32 at, u32 row, u32 w, u32 h, u32 d)
 		cv[i] = d == 8 ? (u8)c : (u8)i;
 	}
 	if (d < 4) for (i = C_SHADOW; i <= C_LSHADOW; i++) { px[0][i] = px[0][C_WALL]; px[1][i] = px[0][C_LINE]; }
-	/* The room in the middle of the screen: in the picture its walls stand at 77 and 461, 13 right of the middle. A screen too narrow for that
+	/* The room in the middle of the screen: in the picture its walls stand at 72 and 432, 12 right of the middle. A screen too narrow for that
 	 * has the picture in the middle, so that the ball is never cut off. To the nearest whole long. */
 	x = (w - VW) / 2; y = (h - VH) / 2;
-	if (x >= 13) x -= 13;
+	if (x >= 12) x -= 12;
 	if (d < 32) x = (x + 16 / d) & ~(32 / d - 1);
 	{
 		u32 c = px[0][C_WALL], *p;

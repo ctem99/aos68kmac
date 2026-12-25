@@ -47,7 +47,7 @@ void vrec_clear(void);
 long vid_call(s16 refnum, int ctl, s16 code);
 u32 vid_dce(s16 refnum);                   /* the open driver's device control entry, 0: none */
 long set_clut(s16 refnum, int depth, u32 *mode);
-#define BO_RAM 62976                      /* its work memory */
+#define BO_RAM 53868                      /* its work memory */
 int boing_start(int first, u8 *ram, u32 at, u32 row, u32 w, u32 h, u32 d);   /* s2boing.c: the countdown's picture */
 void boing_move(u32 n);
 void splash_poll(void);                   /* stage2.c: the picture goes on */
