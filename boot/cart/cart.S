@@ -571,7 +571,7 @@ mmu_boot:
  * boot tables lent to fast RAM are built again first (vecs.c boot_rebuild), on istack: the stack of
  * the caller may lie in the lent pages, and nothing returns here. The Ethernet chip is put into software reset
  * before; whether the RESET instruction resets it on the Quadra is unverified, and qemu's resets nothing
- * (target/m68k/helper.c). */
+ * (target/m68k/helper.c). The VIA1 tick comes here too, for Ctrl-Amiga-Amiga (adb.c adb_tick). */
 	.globl	goaway
 	.balignw 4, 0x4E71
 goaway:
@@ -587,6 +587,15 @@ goaway_eth:
 	move.w	#0x0080, 0x50F0A002	/* SONIC CR = RST: macether.device's receiver writes no more to the RAM */
 	nop
 goaway_eth_end:
+	tst.b	esp_on			/* a SCSI command cut off (scsi.c) left its target on the bus: "Reset SCSI Bus" ($03, NCR */
+	beq.s	3f			/* 53C96 data sheet), then 500 ms for the drives as the Mac ROM waits (SCSIMgrNew.a ResetBus): */
+	move.b	#3, 0x50F10030		/* 1536 steps of VIA1's T2C-H, each 256 of its clocks (783360 a second) */
+	move.w	#1535, %d1
+1:	move.b	0x50F01200, %d0
+2:	cmp.b	0x50F01200, %d0
+	beq.s	2b
+	dbf	%d1, 1b
+3:
 	jsr	boot_rebuild
 	move.l	0x00F7FC18, %d0		/* struct mm_rec boot_root */
 	movec	%d0, %urp
