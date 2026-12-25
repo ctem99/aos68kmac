@@ -5849,7 +5849,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (r1 - r0 >= 2) {
 						u32 o = M16_AT(raw);
 						src = raw + o;
-						nb = line_px(raw + o, RAW_N * 4 - 16, wd, xs, 0, Lh, 0);
+						nb = line_px(raw + o, (int)sizeof T->raw32 - 16, wd, xs, 0, Lh, 0);
 					}
 				} else {
 					u8 *L = raw + skip;
