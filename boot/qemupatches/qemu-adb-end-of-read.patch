@@ -1,0 +1,21 @@
+qemu 11.1.2 (hw/misc/mac_via.c, the q800's ADB transceiver): the autopoll stays blocked until a read has ended. A read of
+an ADB reply ends when the guest puts the state lines to IDLE (or to NEW, with the next command); stock qemu let the
+autopoll go on as soon as the guest took the byte after the end of the data. 20 ms later (adb.c autopoll_rate_ms) a
+poll put a new reply, a key just pressed, into the shift register and the buffer. A guest that had not come to IDLE by
+then (its processor held by the host or by an interrupt of a higher level) took the key's bytes for the rest of the
+old read and dropped them: the key was lost. Now only ADB_STATE_IDLE lets the autopoll go on, as in the same function
+above. The bytes after the end ($00 or $FF, then $FF, with vADBInt low), which Linux looks for, are as before.
+Apply with patch -p1 (alone or after the others of build_qemu.sh).
+
+--- a/hw/misc/mac_via.c
++++ b/hw/misc/mac_via.c
+@@ -822,8 +822,8 @@
+                 /* Bus timeout (no more data) */
+                 *data = 0xff;
+                 ms->b &= ~VIA1B_vADBInt;
++                /* the autopoll stays blocked until ADB_STATE_IDLE: the transfer is not over yet */
+                 adb_bus->status = 0;
+-                adb_autopoll_unblock(adb_bus);
+             }
+ 
+             trace_via1_adb_receive(state == ADB_STATE_EVEN ? "EVEN" : " ODD",

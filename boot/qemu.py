@@ -24,6 +24,9 @@ DISPLAY = os.environ.get('QEMU_DISPLAY', 'none')
 # qemu's default (coreaudio) and an output device that does not play (a sleeping display: "coreaudio:
 # Could not resume playback"), the Mac ROM does not reach stage 2. QEMU_AUDIODEV=coreaudio: audible runs
 AUDIODEV = os.environ.get('QEMU_AUDIODEV', 'none')
+# disk_ns of a HWProbe SPEED run: each read and write of a disk is answered this many ns of the guest's clock after the
+# request, whatever the host's load (qemupatches/qemu-scsi-disk-guest-time.patch; docs/diagnostics.md "Speed set")
+SPEED_DISK_NS = 30000
 
 
 class Monitor:
@@ -73,9 +76,10 @@ class Qemu:
     HOLD = 0.04        # seconds a key is held, and let go before the next, in a typed line
     whole = False      # True: log() puts a program's line together again that lines of the cartridge, written from an interrupt, split
 
-    def __init__(self, name, out, args, mem=None, bios=True, extra_serial=None, audio_wav=None, console='B'):
+    def __init__(self, name, out, args, mem=None, bios=True, extra_serial=None, audio_wav=None, console='B', disk_ns=None):
         """console: the SCC channel of the debug console, B with the Mac ROM (both channels set up by
-        stage 2), A on the -kernel bench (cart/vecs.c putc_)"""
+        stage 2), A on the -kernel bench (cart/vecs.c putc_)
+        disk_ns: AOS_DISK_NS for this qemu alone (SPEED_DISK_NS); None: the environment as it is"""
         self.name, self.out, self.console = name, out, console
         os.makedirs(out, exist_ok=True)
         self.alog, self.blog = os.path.join(out, 'A.log'), os.path.join(out, 'B.log')
@@ -95,7 +99,8 @@ class Qemu:
         self.cmdline = cmd
         with open(os.path.join(out, 'cmdline.txt'), 'w') as f: f.write(' '.join(cmd) + '\n')
         self.stderr = open(os.path.join(out, 'qemu.txt'), 'wb')
-        self.p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=self.stderr, stderr=subprocess.STDOUT)
+        env = None if disk_ns is None else dict(os.environ, AOS_DISK_NS=str(disk_ns))
+        self.p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=self.stderr, stderr=subprocess.STDOUT, env=env)
         self.t0 = time.time()
         try:
             self.mon = Monitor(sock)
