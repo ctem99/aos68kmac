@@ -2968,9 +2968,6 @@ static __attribute__((noinline)) void row_span(u32 rr, u32 row, u32 xa, u32 xb, 
 	T->row_x0[rr] = (u16)xa; T->row_x1[rr] = (u16)xb;
 }
 static u8 ovl_dirty;                    /* the status overlay's rows were filled: drawn whole again (ovl_draw) */
-/* MOVE16 into the frame buffer: RAM and the built-in video's space; not into a card's ($90000000 up), whose answer to a
- * line transfer is not known (Mac.card's line_ok has the same limit) */
-static inline int fb_lines(void) { return fb < 0x90000000u || fb >> 24 == 0xF9; }
 static __attribute__((optimize("Os"))) void fill_rows(u32 y0, u32 y1, u32 v)
 {
 	struct rtab *const T = rtab;                     /* none before rnd_alloc (vecs_init's fill): its rows clear */
@@ -2984,7 +2981,7 @@ static __attribute__((optimize("Os"))) void fill_rows(u32 y0, u32 y1, u32 v)
 	if (T) for (y = y0; y < y1 && y < MAXROWS; y++) T->row_x0[y] = T->row_x1[y] = 0;
 	if (co) co->bd_rows(y0, y1, v);
 	/* whole rows by MOVE16 lines (move16.h), else pixel by pixel */
-	if (y0 < y1 && b && fb_lines() && m16_fill(fb + y0 * fbrow, v, fbw * b, y1 - y0, fbrow)) return;
+	if (y0 < y1 && b && m16_fb(fb) && m16_fill(fb + y0 * fbrow, v, fbw * b, y1 - y0, fbrow)) return;
 	for (y = y0; y < y1; y++) fill_span(fb + y * fbrow, 0, fbw, v);
 }
 /* rows of the Mac screen a frame of the renderer wrote (vecs_render): a full redraw puts the
@@ -4311,14 +4308,14 @@ static u16 s_sfm;
  * band a CPU write into a moved line would not show) and the records of the frame before; a new row mapping
  * (vfirst, hfirst, interlace, centring), no line kept, or bit 1 of D_RND_BAND (the A/B) makes it a full redraw. */
 /* n bytes from s to d in the frame buffer, which may overlap (a row shifted in place): into the frame buffer by MOVE16
- * lines (fb_lines) when d and s lie a multiple of 16 bytes apart and the copy may go upward (move16.h m16_copy); else MOVEM.L of
+ * lines (m16_fb) when d and s lie a multiple of 16 bytes apart and the copy may go upward (move16.h m16_copy); else MOVEM.L of
  * 32 bytes at a time (one instruction for eight longs; on the 68040 misaligned operands are allowed), from the start
  * when d lies below s or apart, else from the end */
 __attribute__((noinline)) void row_move(u32 d, u32 s, u32 n)
 {
 	register u32 a0 __asm__("a0"), a1 __asm__("a1"), d0 __asm__("d0");
 	if (d == s || !n) return;
-	if (fb && d >= fb && fb_lines() && m16_copy(d, s, n)) return;
+	if (fb && d >= fb && m16_fb(fb) && m16_copy(d, s, n)) return;
 	if (d < s || d >= s + n) {
 		a0 = s; a1 = d; d0 = n >> 5;
 		if (d0) __asm__ volatile("1:\tmovem.l (%%a0)+,%%d1-%%d6/%%a2-%%a3\n\tmovem.l %%d1-%%d6/%%a2-%%a3,(%%a1)\n\tlea 32(%%a1),%%a1\n\tsubq.l #1,%%d0\n\tbne.s 1b"
