@@ -24,8 +24,11 @@ enum { I_MTROFF = 0x1000, I_Q6L = 0x1800, I_Q6H = 0x1A00, I_Q7L = 0x1C00, I_Q7H 
 #define PDIR 0xF0
 enum { A_SEEKPOS = 0x000, A_STEP = 0x001, A_MOTORON = 0x002, A_SEEKNEG = 0x004, A_MOTOROFF = 0x006, A_SETMFM = 0x101 };
 enum { L_STEPPING = 0x001, L_MOTORON = 0x002, L_TACHO = 0x103, L_DRIVE = 0x007, L_DISKIN = 0x100, L_TRACK0 = 0x102,
-       L_WPROT = 0x006, L_HD = 0x107, L_RD0 = 0x004 };
+       L_WPROT = 0x101, L_HD = 0x107, L_RD0 = 0x004 };
 static const u8 pt_dd16[16] = { 0x36, 0x20, 0x60, 0x60, 0x34, 0x34, 0x3A, 0x3A, 0x62, 0x62, 0x36, 0x36, 0x97, 0x3A, 0x57, 0x7A };
+/* SWIM2: late/normal, time 0, early/normal, time 1, the last four of the SWIM's table for MFM at 15.6672 MHz, in the
+ * order the Mac's own driver writes them (Sony driver, SonyMFM.a SetParams, mParams [C] to [F]) */
+static const u8 pt_swim2[4] = { 0x97, 0x1B, 0x57, 0x3B };
 
 static int ism_test(void)
 {
@@ -169,14 +172,14 @@ void t_swim(int write)
 	o_head(T_H_FLOPPY);
 	if (enter()) { o_item(ST_FAIL, T_I_SWIM, T_V_NOISM, T_E_SWIM); return; }
 	o_item(ST_PASS, T_I_SWIM, swim2 ? T_V_SWIM2 : T_V_SWIM1, T_E_SWIM);
-	{       /* parameter RAM: 16 values written and read back, then restored */
+	{       /* parameter RAM: 4 values on a SWIM2, 16 on a SWIM, written and read back once, then restored */
 		u8 p0[16];
-		u32 bad = 0;
-		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < 16; i++) p0[i] = R8(SRD(R_PARAM));
-		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < 16; i++) R8(SW(W_PARAM)) = (u8)(i * 17 + 3);
-		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < 16; i++) if (R8(SRD(R_PARAM)) != (u8)(i * 17 + 3)) bad++;
-		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < 16; i++) R8(SW(W_PARAM)) = p0[i];
-		sfmt(m, sizeof m, T_V_BADOF16, bad);
+		u32 bad = 0, np = swim2 ? 4 : 16;
+		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < np; i++) p0[i] = R8(SRD(R_PARAM));
+		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < np; i++) R8(SW(W_PARAM)) = (u8)(i * 17 + 3);
+		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < np; i++) if (R8(SRD(R_PARAM)) != (u8)(i * 17 + 3)) bad++;
+		R8(SW(W_MODE0)) = 0x00; for (i = 0; i < np; i++) R8(SW(W_PARAM)) = p0[i];
+		sfmt(m, sizeof m, T_V_BADOF, bad, np);
 		o_item(bad ? ST_FAIL : ST_PASS, T_I_SWIMPRAM, bad ? m : T_V_ASWRITTEN, T_E_ASWRITTEN);
 	}
 	drive(1);
@@ -214,7 +217,10 @@ void t_swim(int write)
 	step_to(&cur, 0);
 	o_item(line(L_TRACK0) ? ST_PASS : ST_FAIL, T_I_FDSEEK, line(L_TRACK0) ? T_V_TRACK0 : T_V_NOTRACK0, T_E_FDSEEK);
 	R8(SW(W_SETUP)) = 0x28;
-	R8(SW(W_MODE0)) = 0x00; for (i = 0; i < 16; i++) R8(SW(W_PARAM)) = pt_dd16[i];
+	if (swim2) {    /* MODE0 $38 clears action and starts at the first value; two VIA1 accesses before each (SetParams) */
+		R8(SW(W_MODE0)) = 0x38;
+		for (i = 0; i < 4; i++) { (void)R8(VIA1_ORA); (void)R8(VIA1_ORA); R8(SW(W_PARAM)) = pt_swim2[i]; }
+	} else { R8(SW(W_MODE0)) = 0x00; for (i = 0; i < 16; i++) R8(SW(W_PARAM)) = pt_dd16[i]; }
 	{
 		u32 n = ism_read(sizeof trk, 450), marks = 0, a1 = 0;
 		for (i = 0; i < n; i++) if (mk[i] & 1) { marks++; if (trk[i] == 0xA1) a1++; }

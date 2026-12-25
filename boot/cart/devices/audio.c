@@ -132,7 +132,7 @@ static void paula_cost(int busy, u32 clk, int n)
 	static const char *const nm[4] = { "Disabled", "Minimum", "Standard", "Maximum" };
 	if (busy) { pc_clk += clk; pc_smp += (u32)n; return; }
 	if (pc_smp >= 44509) {
-		paula_cost_pm = (u32)(((unsigned long long)pc_clk * 5000) / ((unsigned long long)pc_smp * 176));
+		paula_cost_pm = mul_div(pc_clk, 5000, pc_smp) / 176;
 		puts_("[paula] level "); puts_(nm[paula_level & 3]); puts_(": "); dec_(paula_cost_pm);
 		puts_(" per mille of the CPU over "); dec_(pc_smp); puts_(" samples\n");
 	}

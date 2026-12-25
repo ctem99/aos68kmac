@@ -33,7 +33,8 @@ discs.
 
 `make cd32` builds out/cd32/cd.device, out/cd32/freeanim.library and out/cdtest; `python3 -I cd32/install.py <hdf>`
 (after cdfs/install.py) puts them on a Workbench volume image as DEVS:cd.device, LIBS:freeanim.library and
-C:cdtest and reports LIBS:lowlevel.library and LIBS:nonvolatile.library (both on the Workbench 3.1 disks).
+C:cdtest and reports LIBS:lowlevel.library and LIBS:nonvolatile.library (both on the Workbench 3.1 disks). It also makes
+the place for saved games, below.
 A CD32 disc in the first CD-ROM drive then runs from CD0:: its S:Startup-Sequence executed from a Shell, or
 its program started directly with the assigns that script makes. The CD32 boot itself (the disc started at
 power-on, the CD32 boot animation) is not covered.
@@ -73,6 +74,13 @@ power-on, the CD32 boot animation) is not covered.
     CD_REMCHANGEINT), `cdtest DRIVE` (TD_EJECT and load, without cd.device). Test cdchange.
 - freeanim.library 40.1: the CD32 library a program opens to release the boot animation's memory; no
   functions.
+- Saved games: a program that saves through nonvolatile.library has its data on the disk where a file names the place,
+  SYS:Prefs/Env-Archive/Sys/nv_location: one line, the path of a drawer that exists. install.py writes `SYS:Nonvolatile` into it and
+  makes that drawer, only where the volume has no such file (InstallExtras leaves such a file too, but makes the drawer
+  all the same); the library then keeps each item as the file Nonvolatile/<program>/<item>. To choose another place,
+  change the line; to have none, delete the file. With the chip set CD32 an item that is in its NVRAM already
+  (cartridge.md "Chip set CD32", NVRAM) goes on being saved there, and a new one goes to the disk. The Mac's own
+  parameter RAM is not used: the Mac's system software has all of it.
 - bench/cdtest: CD_INFO, the TOC, CD_READ of the primary volume descriptor and of 100 bytes at an odd
   offset, CD_READXL over three nodes, CD_PLAYTRACK with CD_QCODELSN, CD_PAUSE and AbortIO, on the console; PLAY and END: test cdda.
 - Audio tracks: a real disc, a BlueSCSI "CD3 <name>.cue" image, or qemu's scsi-cd with `audio-tracks=<list>`
@@ -147,7 +155,7 @@ not yet on a real card.
 
 ## Filesystem handler
 
-L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 66,148 bytes, 60,216 in memory, one copy for
+L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 67,312 bytes, 61,268 in memory, one copy for
 every mount; the HFS+ and ISO 9660 back ends in load files of their own, below; "Code size" below;
 docs/memory.md "MacFileSystem per mount"; loaded from the disk: nothing of it is in the cartridge; the same file is module 3 of the boot disk,
 loaded before DOS for a system folder on the Mac's HFS partition (HFS is in this file, below), drives.md "System
@@ -165,8 +173,8 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 
 - Back ends loaded when used: HFS (libhfs) is in L:MacFileSystem, as MAC0 mounts the boot disk's own HFS
   partition at every start. HFS+ and ISO 9660 are load files of their own, L:MacFileSystem.hfsplus (out/macfs/
-  MacFileSystem.hfsplus: be_hfsp.c and hfsplus/, 31,656 bytes, 29,748 in memory) and L:MacFileSystem.iso
-  (be_iso.c, 7,780 bytes, 7,444 in memory), one hunk with RELOC32 each (macfs.ld, p96/elf2hunk.py), which
+  MacFileSystem.hfsplus: be_hfsp.c and hfsplus/, 31,668 bytes, 29,760 in memory) and L:MacFileSystem.iso
+  (be_iso.c, 7,792 bytes, 7,456 in memory), one hunk with RELOC32 each (macfs.ld, p96/elf2hunk.py), which
   cdfs/install.py takes from beside the handler's file (mkcd.py and aosmac.py with it). The volume search
   (vfs.c vol_mount) looks at the medium first (HFS+: the volume header's signature; ISO 9660: "CD001" at
   sector 16) and asks the server for the back end only for a volume of its type; the server LoadSegs the
@@ -174,8 +182,10 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   end of the pass in which the last volume of that type was unmounted (be_trim), so a medium taken out
   unloads it and the next one loads it again. A file not there, or not of this handler: that volume is not
   mounted (another back end is tried, as for a hybrid disc), with a console line ("[fs]
-  L:MacFileSystem.hfsplus not loaded: volume not mounted"). What a back end takes from the core (libc.c's
-  memory and copy functions, charset.c, vfs.c's read cache, the console) goes through a call table with a
+  L:MacFileSystem.hfsplus not loaded: volume not mounted"). For HFS+ the server tries
+  L:MacFileSystem.hfspluswrite first, a back end that also writes, and takes L:MacFileSystem.hfsplus where
+  that file is not there (no console line) or is not of this handler (a line). What a back end takes from the core (libc.c's
+  memory and copy functions, charset.c, vfs.c's reads and writes of the medium, the clock, the console) goes through a call table with a
   version (macfs/becalls.h; bemod.c the back end's side): the file starts with a JMP to its entry and
   'MFBE' at offset 8; the entry takes the table, writes its addresses into the file's own JMPs (one
   instruction per call more than within one file; the server clears the caches after it) and returns the
@@ -190,6 +200,7 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   | WRITE | HFS volumes take writes (a write-protected medium stays read only) |
   | HFSFIRST | HFS and HFS+ are looked for before ISO 9660 (the Mac side of a hybrid disc) |
   | LOWER | plain ISO 9660 names without a lower-case letter are shown in lower case |
+  | QUIET | a disk without a volume for the handler, or one that cannot be read, counts as no disk and gets no icon: for a drive that another filesystem has too (floppy.md "The Mac's floppy drive") |
   | NORR, NOJOLIET | Rock Ridge names, Joliet names not used |
   | PART=n | the n-th Apple_HFS partition of a disk opened by SCSI ID (units 0-6); 1 = the first |
 
@@ -254,6 +265,17 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 - Writing HFS: changes are flushed within a second of a write and by Flush, Inhibit and ShutDown; a
   flushed volume is marked unmounted (drAtrb bit 8), so a medium taken away between two writes is clean.
   The last allocation block of a volume is not used (below).
+- The clean mark (macfs/be_hfs.c commit): before the first change after a flush the mark is taken off the
+  medium; a flush writes the files, the B*-trees, the bitmap and the volume information without it, and then
+  the volume information block alone with it. So the mark is the last write of a flush, and a volume whose
+  power goes in between is left marked in use. The order is that of the writes sent to the drive: a write cache in
+  the drive itself is not flushed by the handler.
+- A volume found marked in use (console line "hfs: volume was not unmounted, it stays marked in use") stays
+  writable with the WRITE option and keeps that mark through every flush and unmount: nothing here has checked
+  it, so a Mac still sees that it needs a check. A volume a Mac or a check program has marked clean again is
+  treated as clean at its next mount.
+- After a failed write (console line "hfs: write error, volume read only and left marked in use") the volume
+  takes no more changes until it is mounted again, and is not marked clean.
 - libhfs fixes (found by the random operation test and macOS fsck_hfs): a record that became the first of
   a B*-tree while splitting the first node got its new node's index record in front of record 0 (keys out
   of order, the new node's records unreachable: btree.c insertx); freed nodes and the nodes of a grown tree

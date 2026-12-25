@@ -1,19 +1,19 @@
 /* Call table between the filesystem handler (handler.c, the server) and its back ends in load files of their
- * own, L:MacFileSystem.hfsplus (be_hfsp.c, hfsplus/) and L:MacFileSystem.iso (be_iso.c): what a back end
- * takes from the core (libc.c, charset.c, vfs.c's read cache, the console) goes through it, so the two are
- * linked separately (bemod.c is the back end's side). The server passes its address to the load file's
+ * own, L:MacFileSystem.hfsplus (be_hfsp.c, hfsplus/) or L:MacFileSystem.hfspluswrite in its place, and
+ * L:MacFileSystem.iso (be_iso.c): what a back end takes from the core (libc.c, charset.c, vfs.c's reads and
+ * writes of the medium, the clock, the console) goes through it, so they are linked separately (bemod.c is the back end's side). The server passes its address to the load file's
  * entry with the back end's kind (BE_HFSP, BE_ISO); the entry returns the back end's struct fsops.
  *
  * version: the layout of this table and of the structures both sides share (macfs.h struct vol, node, ent,
  * fsops, bdev); it counts up with any change of them. A load file takes only the version it was built
- * for (the core and its load files come from one build: cdfs/install.py puts the three in L:) and reads no
+ * for (the core and its load files come from one build: cdfs/install.py puts them in L:) and reads no
  * entry past size. */
 #ifndef BECALLS_H
 #define BECALLS_H
 #include <stdarg.h>
 #include <stddef.h>
 #define BEC_MAGIC   0x4D464354              /* 'MFCT' */
-#define BEC_VERSION 1
+#define BEC_VERSION 2                       /* 2: vol_write, sys_time */
 #define BEMOD_MAGIC 0x4D464245              /* 'MFBE': a back end load file, at offset 8 of its code (bemod.c) */
 
 /* The calls, in table order: F(result, name in the load file, function of the core, parameters). The load file
@@ -31,7 +31,9 @@
 	F(int,    uni_name_to_latin, uni_name_to_latin, (const u16 *s, int n, char *out, int max))   /* charset.c */ \
 	F(int,    latin_to_uni_decomposed, latin_to_uni_decomposed, (const char *s, u16 *out, int max)) \
 	F(int,    ci_eq,    ci_eq,    (const char *a, const char *b)) \
-	F(void,   sys_log,  sys_log,  (const char *s))                   /* handler.c: a console line (none in a release build) */
+	F(void,   sys_log,  sys_log,  (const char *s))                   /* handler.c: a console line (none in a release build) */ \
+	F(int,    vol_write, vol_write, (struct vol *v, u64 off, u32 len, const void *buf))   /* vfs.c: to the medium at once */ \
+	F(u32,    sys_time, sys_time, (void))                            /* handler.c: seconds since 1978-01-01, local time */
 
 struct be_calls {
 	u32 magic;

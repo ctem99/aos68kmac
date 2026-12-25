@@ -11,13 +11,13 @@ struct fdfile {
 	unsigned char  kind, pad;      /* 3 AmigaDOS (FD_SRC_FFS), 4 HFS (FD_SRC_HFS) */
 	unsigned short pad2;
 	unsigned int   key, size;      /* AmigaDOS: file header block; HFS: parent directory ID; size in bytes */
-	unsigned short ext[6];         /* HFS: the data fork's extents (start, count in allocation blocks) */
+	unsigned int   fid;            /* HFS: the file's number, for its extents beyond the first three */
+	unsigned short ext[6];         /* HFS: the data fork's first three extents (start, count in allocation blocks) */
 };
 enum { FDF_DONE, FDF_STOP_TIME, FDF_STOP_READS, FDF_STOP_FULL };
 #define FDF_READS 50000            /* block reads of one search */
 #define FDF_SECS  10               /* seconds of one search */
 #define FDF_SUB    1               /* fdf_search sub: with the drawer's subdrawers */
-#define FDF_ANYEXT 2               /* HFS files in more than 3 extents as well (their ext: the first 3) */
 /* the partitions as adffile.c found them last (fdf_ffs_part, fdf_hfs_part) */
 struct fdf_parts {
 	int          ffs_id, ffs_intl;     /* AmigaDOS: macscsi.device unit, international mode */
@@ -40,13 +40,13 @@ static inline unsigned int fdf_bw(const unsigned char *p) { return ((unsigned in
 static inline unsigned int fdf_bl(const unsigned char *p) { return fdf_be(p, 0); }
 
 /* adfsearch.c (menu module): the files that pass test: on the whole partitions (path 0) or in the
- * drawer path (names with "/" between, from the root; "" = the root; sub: FDF_SUB, FDF_ANYEXT); at
+ * drawer path (names with "/" between, from the root; "" = the root; sub: FDF_SUB); at
  * most max in list, FDF_SECS and FDF_READS; progress(found) every 32 block reads; number found */
 int  fdf_search(const char *path, int sub, int (*test)(const char *name, int n, unsigned int size),
                 struct fdfile *list, int max, void (*progress)(int found));
 int  fdf_stopped(void);                                  /* why the last search ended: FDF_* */
 const char *fdf_volume(const struct fdfile *f);          /* "DH0:" (the boot partition's name) or "Mac:" */
 int  fdf_load(int u, const struct fdfile *f, int wp);   /* adfsearch.c: an ADF file (901120 bytes) into drive u; 0 = done */
-const unsigned char *fdf_state(const unsigned char *name, unsigned int *loc);   /* adffile.c: a file of the HFS root, at a tick (sav.c, cd32/akiko.c) */
+const unsigned char *fdf_state(const unsigned char *name, unsigned int *loc);   /* adffile.c: a file of the HFS root, at a tick (savestate.c, cd32/akiko.c) */
 int  fdf_writeback(int u);                               /* drive u's modified disk back into its file */
 #endif

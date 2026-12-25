@@ -204,7 +204,7 @@ idle page is a whole 4 KB page of the cartridge's room given to fast RAM):
 
 | Held by | bench | release | Why it stays |
 |---|---|---|---|
-| idle cartridge pages that code took: 7, RELEASE=1 6 | 28,672 | 24,576 | the code of the save states, ReadEClock, the serial link, the virtual sprite, the c2p shortcut and others; a page comes back when cart_room reaches the next multiple of 4,096 |
+| idle cartridge pages that code took: 6, RELEASE=1 4 (2 and 17 are left, link map of 2026-12-25) | 24,576 | 16,384 | ReadEClock, the serial link, the virtual sprite, the c2p shortcut and others; a page comes back when cart_room reaches the next multiple of 4,096 |
 | the lines kept for CLXDAT (cart/vecs.h SPR_CQ) and their fields in struct rtab | 25,888 | 25,888 | a program that reads CLXDAT gets its collisions worked out only when it reads it, not at every line of every frame; such programs run where exec cannot be called, so the memory is taken at the start |
 | per-line tables, 312 lines (43,208 against 40,664) | 2,544 | 2,544 | the line records' second key and the sprite signatures of the lines |
 | the second kept copper list: its ci moves, two records | 2,312 | 2,312 | programs that switch between two lists (interlace, double buffering) have neither read again |
@@ -212,7 +212,7 @@ idle page is a whole 4 KB page of the cartridge's room given to fast RAM):
 | Paula's manual-mode queues | 2,048 | 2,048 | the same |
 | the sprite entries of a line | 2,144 | 2,144 | the same |
 | Mac.card's code | 2,152 | 1,448 | WHDLoad without NoReq, the virtual sprite, the overlay, later repairs |
-| sum | 67,808 | 63,008 | |
+| sum | 63,712 | 54,816 | |
 
 Taken back on 2026-12-24, 161,352 bytes in every image:
 - 96,072: the per-line tables (cart/vecs.c struct rsig) had 1,024 lines from the start, for a programmed beam; the desktop
@@ -252,8 +252,13 @@ search are the menu module's, docs/bootmenu.md; the blitter's fast paths, CN1, a
 links without the RAM log ring; 4,352 and 66,560 with the save states' file slots, CN7, after the load of a picked
 ADF file went into the menu module; 4,560 and 66,448 with the save states' load, CN7, which took 224 bytes after Paula's
 manual-mode queues, 2,048 bytes, went to the renderer's tables in exec memory: 2,048 bytes less free fast RAM in every
-image; 4,256 and 64,576 on 2026-12-24, after memmap.h's mm_build, which vecs.c and chip.c each held, was made one: mm_full). The room is the idle pages' at run time: they are fast RAM until code takes
-them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
+image; 4,256 and 64,576 on 2026-12-24, after memmap.h's mm_build, which vecs.c and chip.c each held, was made one: mm_full;
+12,016 and 70,928 from 5,344 and 65,616 on 2026-12-25, after the save states became a module of the boot disk, which takes
+7,884 bytes of fast RAM, RELEASE=1 6,004, from WHDLoad's first start on: cartridge.md "Save states";
+11,696 and 70,624 with the calls of the chips' module, which takes 20,432 bytes of fast RAM, RELEASE=1 20,380, 15,944 of them
+tables, from every cold start on: cartridge.md "The chips' module"; 12,480 and 71,296 with what was merged that day).
+The per-line tables of a program that has the machine (cartridge.md "The beam") took 480 bytes of it, RELEASE=1 480, and no idle page.
+The room is the idle pages' at run time: they are fast RAM until code takes them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.
 
 ### Kickstart, the extension and the boot shell
@@ -320,14 +325,14 @@ the server and ends, its 8,192-byte stack with it.
 
 | Part | Bytes | Source |
 |---|---|---|
-| code, data and bss, one hunk (macfs.ld), once | 60,216 | hunks (out/macfs/macfs.elf .text 60,208; cd-hfs.md "Code size") |
-| the HFS+ back end, L:MacFileSystem.hfsplus, once while an HFS+ volume is mounted | 29,748 | hunks (out/macfs/hfsplus.elf .text 29,740; cd-hfs.md "Back ends loaded when used") |
-| the ISO 9660 back end, L:MacFileSystem.iso, once while an ISO 9660 volume is mounted | 7,444 | hunks (out/macfs/iso.elf .text 7,436) |
+| code, data and bss, one hunk (macfs.ld), once | 61,268 | hunks (out/macfs/macfs.elf .text 61,260; cd-hfs.md "Code size") |
+| the HFS+ back end, L:MacFileSystem.hfsplus, once while an HFS+ volume is mounted | 29,760 | hunks (out/macfs/hfsplus.elf .text 29,752; cd-hfs.md "Back ends loaded when used") |
+| the ISO 9660 back end, L:MacFileSystem.iso, once while an ISO 9660 volume is mounted | 7,456 | hunks (out/macfs/iso.elf .text 7,448) |
 | the server's own stack, once | 65,536 (AllocVec) | macfs/handler.c handler_entry |
 | the server process's stack from its mount entry, once | 8,192 | cdfs/install.py macfs() StackSize |
 | the memory pool, once | puddles of 65,536 bytes, taken as malloc needs them (none while no volume is mounted); requests above 16,384 bytes on their own | handler.c handler_main CreatePool, libc.c 20 |
 | per mount entry: its struct unit with its message port | 184 (AllocVec of 176 bytes) | macfs/handler.c unit_open |
-| per mounted volume of a read-only back end: the read cache | up to 8 chunks of 32 KB, 262,144 bytes, each taken when first read | macfs.h 137-139 NCHUNK, CH_SIZE; vfs.c 37 |
+| per mounted volume of a back end in a load file of its own: the read cache | up to 8 chunks of 32 KB, 262,144 bytes, each taken when first read | macfs.h 137-139 NCHUNK, CH_SIZE; vfs.c 37 |
 | per mounted HFS volume: libhfs's block cache | 69,776 (one bcache: 128 buckets of 32 bytes, 32 hash slots, 128 blocks of 512 bytes; sizeof with m68k-elf-gcc) | libhfs/libhfs.h 76-90, block.c 49 |
 
 Measured with no medium in any drive (ramfree): the macfs image, six mounts (CD0, MAC0-MAC3, ICD0) with
@@ -397,6 +402,8 @@ less, macfs 1,592,008, bench 312,648, aros 32,840 (ramfree compares it with its 
 added).
 The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take fast RAM only once a beam has them: 1,088
 bytes and 135 a line, 43,208 for the 312 lines of the start, 72,100 for 526 lines, 139,328 for 1,024 (cart/vecs.c ln_set, ln_fit).
+Nothing is set aside for a program that has the machine for itself: its larger tables come from exec's lists when its beam
+has the lines, beside the start's 43,208 bytes, and go back when it ends. Set aside at every start they would be 28,892 bytes for 526 lines, 96,120 for 1,024.
 The lines kept for CLXDAT (cartridge.md "Collisions on demand") take 24,576 bytes behind the copper's moves and 1,312 in struct rtab.
 DMA above 4 MB (test dmahigh, every run of the suite: -append chipram=8 on the -kernel bench): bench/dmahigh takes 64
 KB chip blocks until one starts at $400000 or above ($402608, after 64 blocks), blits there (a plain copy, a D-only

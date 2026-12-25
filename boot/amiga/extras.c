@@ -862,7 +862,8 @@ static u32 split(char *b, u32 n, u32 at)
 static char *drawer_of(struct extra *x) { return join(xdir, from, x->key); }
 
 /* what the file Extra says of the extra; the file is read again for its actions. A system's S:User-Startup with the
- * text of an Unless line in it leaves the extra not chosen at the start, for that line's reason */
+ * text of an Unless line in it leaves the extra not chosen at the start, for that line's reason; so does a system
+ * without one of the files of a Files line */
 static int describe(struct extra *x, int system)
 {
 	u32 at = 0, n = 0;
@@ -882,6 +883,7 @@ static int describe(struct extra *x, int system)
 		else if (same(f[0], "Level")) x->level = f[1];
 		else if (same(f[0], "Beside") && nfield > 2) { int i; x->lack = f[1]; for (i = 2; i < nfield; i++) x->beside[i - 2] = f[i]; }
 		else if (same(f[0], "Unless") && us && nfield > 2 && find(us, n, f[1], 1)) x->open = f[2];
+		else if (same(f[0], "Files") && system) { int i; for (i = 2; i < nfield; i++) if (info(join(p1, root, f[i])) != 1) x->open = f[1]; }
 	}
 	if (us) FreeVec(us);
 	return 0;
@@ -908,7 +910,7 @@ static const struct { const char *word; int fields; int (*fn)(void); } action[] 
 	{ "Take", 4, take }, { "Version", 4, version }, { "Line", 2, user_line }, { "Block", 3, user_block },
 	{ "EnvLine", 2, env_line }, { "WHDLoad", 2, whdload },
 };
-static const char *const says[] = { "Title", "Text", "Mark", "Needs", "Size", "Unless", "Group", "Level", "Beside" };
+static const char *const says[] = { "Title", "Text", "Mark", "Needs", "Size", "Unless", "Group", "Level", "Beside", "Files" };
 
 /* the changes of an extra noted and its new files written: its tree, then its actions */
 static int prepare(struct extra *x)

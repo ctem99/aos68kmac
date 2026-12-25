@@ -50,7 +50,7 @@ AMIGA_PART ?= $(HOME)/Documents/WinUAE/HDF/WB31-CLEAN.hdf
 SINGLE  = $(O)/HD0_512-single.hda
 
 all: $(OUT) $(O)/vecs.elf
-	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
+	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
 
 ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
@@ -63,7 +63,7 @@ ocs:
 # "make RELEASE=1 parts": the shipped parts (docs/release.md), in out/release, scanned. What the image tool takes of them stands in hosttool.py PARTS:
 # a part made here and missing there reaches no image.
 PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img \
-        $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
+        $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
@@ -96,6 +96,16 @@ S2FLAGS ?=
 $(O)/stage2.o: CF = $(CHIPFLAGS) $(S2FLAGS) -mpcrel
 $(O)/stage2.o: stage2.c $(O)/stage2.o.cmd | $(O)
 	$(CCMD) $(DEP) -c stage2.c -o $@
+# further displays (s2video.c, boards.h)
+$(O)/s2video.o: CF = $(S2FLAGS) -mpcrel
+$(O)/s2video.o: s2video.c $(O)/s2video.o.cmd | $(O)
+	$(CCMD) $(DEP) -c s2video.c -o $@
+# ADB game pads (s2pad.c, pad/pad.h)
+# make S2FLAGS=-DPADSIM=3 O=out/s2pad: test build, of two ADB devices with original address 3 the one at 3 counts as a
+# pad of that type (pad/pad.h) without being asked (qemu: -device adb-mouse)
+$(O)/s2pad.o: CF = -Os $(S2FLAGS) -mpcrel
+$(O)/s2pad.o: s2pad.c $(O)/s2pad.o.cmd | $(O)
+	$(CCMD) $(DEP) -c s2pad.c -o $@
 # boot settings (bootcfg.c, bootcfg.h): the settings block of the boot disk -> HWINFO
 $(O)/bootcfg.o: CF = -mpcrel
 $(O)/bootcfg.o: bootcfg.c $(O)/bootcfg.o.cmd | $(O)
@@ -133,8 +143,8 @@ $(O)/s2prof.o: s2prof.c $(O)/s2prof.o.cmd | $(O)
 	$(CCMD) $(DEP) -c s2prof.c -o $@
 
 # PIC check: link at 0 and at 0x10000; the binaries must be identical
-S2OBJ = stage2s.o gate.o s2prof.o divmul.o stage2.o bootcfg.o
-$(O)/stage2.bin: $(O)/stage2.o $(O)/bootcfg.o $(O)/s2prof.o $(O)/stage2s.o $(O)/gate.o $(O)/divmul.o stage2.ld
+S2OBJ = stage2s.o gate.o s2prof.o divmul.o stage2.o bootcfg.o s2video.o s2pad.o
+$(O)/stage2.bin: $(O)/stage2.o $(O)/bootcfg.o $(O)/s2video.o $(O)/s2pad.o $(O)/s2prof.o $(O)/stage2s.o $(O)/gate.o $(O)/divmul.o stage2.ld
 	cd $(O) && $(LD) --defsym BASE=0 -T $(CURDIR)/stage2.ld -o stage2.elf $(S2OBJ) && \
 	  $(LD) --defsym BASE=0x10000 -T $(CURDIR)/stage2.ld -o stage2b.elf $(S2OBJ)
 	$(CHKBIN) $(O)/stage2.elf
@@ -159,7 +169,7 @@ BMFLAGS = -I$(OS31SRC)/v40/include -I$(OS31SRC)/v40_src/include -fomit-frame-poi
           -Wno-return-type -Wno-implicit-function-declaration -Wno-missing-braces
 
 # cart.bin: -Os for the code that runs once or seldom (crash records, the RomTag patch, the RTC, the
-# ADF files, trackdisk.device's commands (the MFM coder is mfm.c), the save states, the menu module's loader), so the cartridge fits below $F4DC00 (cart/link.ld)
+# ADF files, trackdisk.device's commands (the MFM coder is mfm.c), the menu module's loader), so the cartridge fits below $F4DC00 (cart/link.ld)
 # cart.bin holds nothing of the ROM: what the cartridge takes from it (the Kickstart write sites of vecs.c patch_plain and
 # ks_aline, where topaz 8 lies for the status overlay) is made by mkimage.py at image time (rom_data: kssites.py,
 # fontgen.py), the same with any ROM
@@ -195,7 +205,7 @@ $(O)/fd_tag.o: cart/floppy/fd_tag.S $(O)/fd_tag.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
 $(O)/cart.bin: $(addprefix $(O)/,$(CARTOBJ)) cart/link.ld
 	cd $(O) && $(LD) $(if $(filter 1,$(RELEASE)),--defsym BLOG_RING=0) -T $(CURDIR)/cart/link.ld -o cart.elf $(CARTOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
-	$(CHKBIN) --fpu --allow m16_lines:MOVE16,m16_fill:MOVE16,sav_fpu:FPU,sav_fpl:FPU $(O)/cart.elf
+	$(CHKBIN) --fpu --allow m16_lines:MOVE16,m16_fill:MOVE16 $(O)/cart.elf
 	$(OBJCOPY) -O binary -j .cart $(O)/cart.elf $@
 	@echo "cartridge: $$(( 0x$$(m68k-elf-nm $(O)/cart.elf | awk '/ cart_room$$/ {print $$1}') )) bytes free before the pages at \$$BFF000 and vbr_tab reach \$$F4DC00 (cart/link.ld cart_room)"
 
@@ -259,6 +269,26 @@ $(O)/saga.mod: $(O)/sg_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
 	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/saga.elf $(O)/sg_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) $(O)/saga.elf
 	$(PY) p96/elf2hunk.py $(O)/saga.elf $@ > /dev/null
+
+# Save states' module (savestate/savestate.c, docs/cartridge.md "Save states"): loaded at the first start of WHDLoad; a load
+# file like Akiko's (mkimage.py --save). FPU instructions only in the two functions that save and load the FPU
+$(O)/sv_mod.o: CF = -Os -fno-auto-inc-dec -fomit-frame-pointer
+$(O)/sv_mod.o: savestate/savestate.c $(O)/sv_mod.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/savestate.mod: $(O)/sv_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/savestate.elf $(O)/sv_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) --fpu --allow m16_lines:MOVE16,sav_fpu:FPU,sav_fpl:FPU $(O)/savestate.elf
+	$(PY) p96/elf2hunk.py --bss $(O)/savestate.elf $@ > /dev/null
+
+# Chips' module (chips/chips.c, docs/cartridge.md "The chips' module"): loaded at every cold start; a load file like Akiko's
+# (mkimage.py --chips)
+$(O)/ch_mod.o: CF = -fno-auto-inc-dec -fomit-frame-pointer
+$(O)/ch_mod.o: chips/chips.c $(O)/ch_mod.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/chips.mod: $(O)/ch_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/chips.elf $(O)/ch_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/chips.elf
+	$(PY) p96/elf2hunk.py --bss $(O)/chips.elf $@ > /dev/null
 
 # qemu -kernel bench ELF of the same cartridge (no Mac ROM boot; bootinfo path); no payload, so the ROM data that
 # mkimage.py puts in the payload's cartridge are linked in (mkimage.py --romdata, cart/link_kernel.ld ks_data)
@@ -335,18 +365,27 @@ $(TOOLBOXFS): $(TBFSOBJ) macfs/macfs.ld p96/elf2hunk.py
 	$(PY) p96/elf2hunk.py $(O)/toolboxfs/toolboxfs.elf $@ > /dev/null
 .PHONY: toolboxfs
 
+# The Mac's own floppy drive (macfloppy/, docs/floppy.md "The Mac's floppy drive"): $(O)/macfloppy/macfloppy.device and EjectFloppy
+# (install: macfloppy/install.py <hdf>)
+all cdparts release: macfloppy
+macfloppy:
+	$(MAKE) -C macfloppy O=$(abspath $(O))/macfloppy
+	$(MAKE) -C macfloppy -f eject.mk O=$(abspath $(O))/macfloppy
+	$(SCAN) $(O)/macfloppy/macfloppy.device $(O)/macfloppy/EjectFloppy
+.PHONY: macfloppy
+
 # Filesystem handler for Mac volumes as module 3 of the boot disk (mkimage.py --macfs; drives/drives.c MacNode:
 # a system folder on the Mac's HFS partition, docs/drives.md "System folders")
 MACFS = $(O)/macfs/MacFileSystem
 $(MACFS): $(shell find macfs -type f -not -path 'macfs/host/*') p96/elf2hunk.py net/chkops.py deps.mk | $(O)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
 
-MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod --saga $(O)/saga.mod
-IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
+MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod --saga $(O)/saga.mod --save $(O)/savestate.mod --chips $(O)/chips.mod
+IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
           $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 $(OUT): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG)
-# the boot disk with an Apple_HFS partition of N MB (4 to 31) in place of 24 (below 24: no slot files for save
+# the boot disk with an Apple_HFS partition of N MB (4 to 1000) in place of 24 (below 24: no slot files for save
 # states): make out/HD00_512-hfs16.hda
 $(O)/HD00_512-hfs%.hda: $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG) --hfs-mb $*
@@ -365,7 +404,7 @@ cd: all cdparts
 .PHONY: cd
 
 # the compiled parts of the install CD, made from no ROM: "make RELEASE=1 cdparts", which mkcd.py --make-parts runs
-cdparts: parts toolboxfs installer extras macchipset net cd32 hwprobe macmidi
+cdparts: parts toolboxfs installer extras macchipset net cd32 hwprobe macmidi macserial ahi
 .PHONY: cdparts
 
 # Picasso96 board driver for the Mac framebuffer: $(O)/p96/Mac.card (install: p96/install.py <hdf>)
@@ -393,8 +432,8 @@ $(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/d
 release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
-	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
-	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
+	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
+	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem $(O)/macfloppy/macfloppy.device $(O)/macfloppy/EjectFloppy) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 
 # networking over the Ethernet port and the BlueSCSI DaynaPORT (Wi-Fi): $(O)/net/macether.device, daynaport.device, dhcpc, httpget
@@ -575,6 +614,22 @@ out/cdtest: bench/cdtest.c bench/mkhunk.py stage2.ld out/cdtest.cmd | out
 	$(PY) bench/mkhunk.py out/cdtest.bin $@
 .PHONY: cd32
 
+# AHI driver for the Mac's sound chip (ahi/, docs/ahi.md): macsound.audio and its mode file MACSOUND, out/ahi/;
+# bench/ahitest: a tone through it
+ahi:
+	$(MAKE) -C ahi O=$(abspath $(O))/ahi
+	$(SCAN) $(O)/ahi/macsound.audio
+.PHONY: ahi
+ahitest: out/ahitest
+out/ahitest: CF = -mpcrel -fomit-frame-pointer -fno-auto-inc-dec
+out/ahitest: bench/ahitest.c bench/mkhunk.py stage2.ld out/ahitest.cmd | out
+	$(CCMD) $(DEP) -c bench/ahitest.c -o out/ahitest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/ahitest.elf out/ahitest.o
+	$(CHKBIN) out/ahitest.elf
+	$(OBJCOPY) -O binary out/ahitest.elf out/ahitest.bin
+	$(PY) bench/mkhunk.py out/ahitest.bin $@
+.PHONY: ahitest
+
 # amiga/shutdown.c: the ShutDown command (flush and inhibit every disk filesystem, switch the Mac off
 # through VIA2; same one-hunk build as agatest), in $(O) as the other parts. amiga/install.py <hdf> puts it on a
 # Workbench volume.
@@ -732,6 +787,20 @@ $(O)/InstallExtras: amiga/extras.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)
 	$(PY) p96/elf2hunk.py $(O)/extras.elf $@ > /dev/null
 	$(SCAN) $@
 .PHONY: extras
+
+# amiga/macserial.c: the MacSerial command (serial.device follows the Serial preferences; the port of a serial
+# printer), built as InstallExtras is. The part it leaves in memory is copied: its section may hold no relocation
+# but PC-relative ones; amiga/serial_install.py <hdf> puts it on a volume with the mount entry SER1:
+macserial: $(O)/MacSerial
+$(O)/MacSerial: CF = $(BMFLAGS) -fno-auto-inc-dec -fno-jump-tables -fno-toplevel-reorder
+$(O)/MacSerial: amiga/macserial.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/MacSerial.cmd | $(O)
+	$(CCMD) $(DEP) -c amiga/macserial.c -o $(O)/macserial.o
+	! m68k-elf-objdump -r -j .text.res $(O)/macserial.o | grep -E 'R_68K_(32|16|8|GOT|PLT)'
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o $(O)/macserial.elf $(O)/macserial.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/macserial.elf
+	$(PY) p96/elf2hunk.py $(O)/macserial.elf $@ > /dev/null
+	$(SCAN) $@
+.PHONY: macserial
 
 # Filesystem handler for Mac and CD volumes (macfs/, README.md "Filesystem handler"): out/macfs/MacFileSystem with
 # its back ends MacFileSystem.hfsplus and MacFileSystem.iso;

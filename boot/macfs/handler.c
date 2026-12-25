@@ -179,45 +179,55 @@ static void to_stamp(u32 secs, struct DateStamp *d)
  * changed for one of the same type keeps it. A load file starts with a JMP to its entry and 'MFBE' at
  * offset 8 (bemod.c); the entry takes the call table and the kind, writes the table's addresses into its
  * JMPs to the server's functions and returns the back end's operations.
+ * For HFS+ L:MacFileSystem.hfspluswrite is tried first, the back end that also writes: without a line when it is
+ * not there, with one when it is not of this handler or does not load; then L:MacFileSystem.hfsplus.
  * LoadSeg sends its packets from the server's process port, which no unit's packets use (each unit has a
  * port of its own); the process's requesters are off meanwhile (pr_WindowPtr -1: L: not there fails). */
 #define BEC_INIT(r, name, core, params) core,
 static const struct be_calls be_calls = { BEC_MAGIC, BEC_VERSION, sizeof(struct be_calls), BEC_CALLS(BEC_INIT) };
 static const char *const be_file[3] = { 0, "L:MacFileSystem.hfsplus", "L:MacFileSystem.iso" };
-static struct { BPTR seg; const struct fsops *ops; s32 users; } be[3];
+static const char be_writer[] = "L:MacFileSystem.hfspluswrite";
+static struct { BPTR seg; const struct fsops *ops; s32 users; const char *file; } be[3];     /* file: the name loaded */
 
-static void be_log(int k, const char *what)
+static void be_log(const char *file, const char *what, const char *more)
 {
-	char t[64];
-	strcpy(t, be_file[k]);
+	char t[96];
+	strcpy(t, file);
 	strcat(t, what);
+	strcat(t, more);
 	sys_log(t);
+}
+
+/* The load file as the back end of kind k; 0 = not loaded. last: no other file is tried after it */
+static int be_load(int k, const char *file, int last)
+{
+	struct Process *me = FindTask(0);
+	APTR win = me->pr_WindowPtr;
+	const struct fsops *ops = 0;
+	BPTR seg;
+	u8 *code;
+	me->pr_WindowPtr = (APTR)-1;
+	seg = LoadSeg(file);
+	me->pr_WindowPtr = win;
+	code = (u8 *)BADDR_(seg) + 4;
+	if (seg && *(u32 *)(code + 8) == BEMOD_MAGIC) {
+		ops = ((const struct fsops *(*)(const struct be_calls *, int))code)(&be_calls, k);
+		CacheClearU();                         /* the entry wrote the addresses of its calls into its code */
+	}
+	if (!ops) {
+		if (last || seg || me->pr_Result2 != E_NOTFOUND)
+			be_log(file, seg ? " is not of this handler" : " not loaded", last ? ": volume not mounted" : "");
+		if (seg) UnLoadSeg(seg);
+		return 0;
+	}
+	be[k].seg = seg; be[k].ops = ops; be[k].file = file;
+	be_log(file, " loaded", "");
+	return 1;
 }
 
 const struct fsops *be_get(int k)
 {
-	if (!be[k].seg) {
-		struct Process *me = FindTask(0);
-		APTR win = me->pr_WindowPtr;
-		const struct fsops *ops = 0;
-		BPTR seg;
-		u8 *code;
-		me->pr_WindowPtr = (APTR)-1;
-		seg = LoadSeg(be_file[k]);
-		me->pr_WindowPtr = win;
-		code = (u8 *)BADDR_(seg) + 4;
-		if (seg && *(u32 *)(code + 8) == BEMOD_MAGIC) {
-			ops = ((const struct fsops *(*)(const struct be_calls *, int))code)(&be_calls, k);
-			CacheClearU();                 /* the entry wrote the addresses of its calls into its code */
-		}
-		if (!ops) {
-			be_log(k, seg ? " is not of this handler: volume not mounted" : " not loaded: volume not mounted");
-			if (seg) UnLoadSeg(seg);
-			return 0;
-		}
-		be[k].seg = seg; be[k].ops = ops;
-		be_log(k, " loaded");
-	}
+	if (!be[k].seg && !(k == BE_HFSP && be_load(k, be_writer, 0)) && !be_load(k, be_file[k], 1)) return 0;
 	be[k].users++;
 	return be[k].ops;
 }
@@ -230,7 +240,7 @@ static void be_trim(void)
 	for (k = BE_HFSP; k <= BE_ISO; k++) if (be[k].seg && !be[k].users) {
 		UnLoadSeg(be[k].seg);
 		be[k].seg = 0; be[k].ops = 0;
-		be_log(k, " unloaded");
+		be_log(be[k].file, " unloaded", "");
 	}
 }
 
@@ -375,6 +385,10 @@ static void read_gmtoff(void)
 	}
 }
 
+/* The type of a drive whose disk has no volume for this handler. With QUIET it is "no disk", which gives the drive no icon: the
+ * disk belongs to the other filesystem on it, or to none */
+static LONG no_volume(struct unit *u, LONG type) { return u->opts & O_QUIET ? ID_NO_DISK_PRESENT : type; }
+
 static void mount(struct unit *u)
 {
 	struct DriveGeometry g;
@@ -384,7 +398,7 @@ static void mount(struct unit *u)
 	if (u->cur || u->inhibited) return;
 	u->disktype = ID_NO_DISK_PRESENT;
 	if (!medium_present(u)) return;
-	u->disktype = ID_UNREADABLE_DISK;
+	u->disktype = no_volume(u, ID_UNREADABLE_DISK);
 	memset(&g, 0, sizeof g);
 	if (dev_cmd(u, TD_GETGEOMETRY, 0, 0, sizeof g, &g) || !g.dg_TotalSectors || g.dg_SectorSize < 512) return;
 	bdev->nblk = g.dg_TotalSectors > 0xFFFFFFFFu / (g.dg_SectorSize >> 9) ? 0xFFFFFFFFu : g.dg_TotalSectors * (g.dg_SectorSize >> 9);
@@ -395,7 +409,7 @@ static void mount(struct unit *u)
 	mv->v.dev = bdev; mv->v.opts = u->opts; mv->v.part = u->part; mv->v.gmtoff = gmtoff;
 	if ((err = vol_mount(&mv->v))) {
 		free(mv);
-		u->disktype = ID_NOT_REALLY_DOS;
+		u->disktype = no_volume(u, ID_NOT_REALLY_DOS);
 		sys_lognum("no volume found, unit", u->unit);
 		return;
 	}
@@ -406,7 +420,7 @@ static void mount(struct unit *u)
 		free(mv);
 		mv = old;
 		mv->v.dev = bdev; mv->v.opts = u->opts; mv->v.part = u->part; mv->v.gmtoff = gmtoff;
-		if (vol_mount(&mv->v)) { u->disktype = ID_NOT_REALLY_DOS; return; }
+		if (vol_mount(&mv->v)) { u->disktype = no_volume(u, ID_NOT_REALLY_DOS); return; }
 	} else {
 		make_entry(u, mv);
 		mv->next = u->vols; u->vols = mv;
@@ -591,7 +605,8 @@ static s32 exall(struct mlock *l, u8 *buf, u32 size, s32 type, struct ExAllContr
 		if (type >= ED_DATE) { struct DateStamp d; to_stamp(e->mtime, &d); ed->ed_Days = (ULONG)d.ds_Days; ed->ed_Mins = (ULONG)d.ds_Minute; ed->ed_Ticks = (ULONG)d.ds_Tick; }
 		if (type >= ED_COMMENT) { ed->ed_Comment = s; memcpy(s, e->comment, cl); }
 		if (type >= ED_OWNER_) { ed->ed_OwnerUID = 0; ed->ed_OwnerGID = 0; }
-		if (eac->eac_MatchFunc && !hook_call(eac->eac_MatchFunc, ed, &type)) continue;
+		/* the entry in a1, the type's address in a2 (dos.library ExAll autodoc) */
+		if (eac->eac_MatchFunc && !hook_call(eac->eac_MatchFunc, &type, ed)) continue;
 		if (last) last->ed_Next = ed;
 		last = ed;
 		eac->eac_Entries++;

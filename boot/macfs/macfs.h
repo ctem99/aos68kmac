@@ -50,6 +50,7 @@ typedef unsigned long long u64;
 #define O_LOWER     0x04   /* LOWER: plain ISO 9660 names in lower case */
 #define O_NORR      0x08   /* NORR: Rock Ridge names not used */
 #define O_NOJOLIET  0x10   /* NOJOLIET: Joliet names not used */
+#define O_QUIET     0x20   /* QUIET: a disk without a volume counts as no disk (another filesystem has the same drive) */
 
 /* Block device: 512-byte blocks whatever the medium's own block size is */
 struct bdev {
@@ -134,7 +135,7 @@ struct fsdb {
  * not found by the back end's own lookup is then not there */
 #define NEXACT 16
 
-#define CH_SHIFT 15                 /* read cache of the read-only back ends: 32 KB chunks */
+#define CH_SHIFT 15                 /* read cache of vol_read, kept true by vol_write: 32 KB chunks */
 #define CH_SIZE  (1u << CH_SHIFT)
 #define NCHUNK   8
 
@@ -171,7 +172,8 @@ extern const struct fsops hfs_ops, hfsp_ops, iso_ops;
 
 /* Back ends by kind: HFS is in the handler's own code; HFS+ and ISO 9660 are load files of their own
  * (L:MacFileSystem.hfsplus, L:MacFileSystem.iso; becalls.h), which the volume search (vfs.c vol_mount) asks
- * for when it meets a volume of their type */
+ * for when it meets a volume of their type. L:MacFileSystem.hfspluswrite, where it is there, is the HFS+ back
+ * end in place of L:MacFileSystem.hfsplus (handler.c be_get) */
 #define BE_HFS  0
 #define BE_HFSP 1
 #define BE_ISO  2
@@ -181,6 +183,7 @@ int  vol_mount(struct vol *v);
 void vol_unmount(struct vol *v);
 int  vol_flush(struct vol *v);
 int  vol_read(struct vol *v, u64 off, u32 len, void *buf);
+int  vol_write(struct vol *v, u64 off, u32 len, const void *buf);      /* off: byte offset on the medium; 0 or E_IO */
 struct node *node_get(struct vol *v, struct node *parent, const struct ent *e);
 struct node *node_ref(struct node *n);
 void node_put(struct node *n);

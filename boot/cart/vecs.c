@@ -17,6 +17,7 @@
 #include "../vsprite.h"
 #include "../cd32/akiko.h"
 #include "../saga/saga.h"
+#include "../chips/chips.h"
 #define MREC ((struct mm_rec *)MM_REC_ADDR)
 extern u32 mmu_mapped[];              /* chip.c */
 extern int mmu_a24;                   /* chip.c: 24-bit addressing in user mode */
@@ -317,9 +318,9 @@ static void scc_init(void)
 }
 
 /* ---- virtual CIA v0 ----
- * The registers are memory cells the tick (VIA1, 3916.8 Hz) keeps up to date; reads by Amiga code
- * are plain reads. With the MMU on, the two CIA pages are write-protected like the custom page
- * (chip.c): every write by Amiga code arrives in cia_write(), so the 8520's write semantics hold
+ * The registers are memory cells the tick (VIA1, 3916.8 Hz) keeps up to date. With the MMU on, every access
+ * of Amiga code to the two CIA pages traps (chip.c): a read of a timer, a TOD, ICR or a control register counts up to now first
+ * (cia_live), a write too, before it acts; every write arrives in cia_write(), so the 8520's write semantics hold
  * however often or with whatever value a register is written (8520 data sheet, interval timers;
  * HRM 8520 timers; WinUAE cia.cpp):
  *  - TxLO/TxHI writes go to the latch (reset value $FFFF); a TxHI write loads the counter from the
@@ -412,26 +413,16 @@ static void timer_write(volatile u8 *lo, volatile u8 *hi, volatile u8 *cr, struc
  * pra, bclr ddra, then it reads the fire button) left its last output level there, where a real
  * 8520 reads the pin again (pull-up: released): with the joystick layer off, port 2's fire bit read
  * "pressed" until the next tick. pra_apply puts the pin levels back: on every tick, and at once
- * after each PRA/DDRA write (cia_write). Output bits (DDRA set) keep what the program wrote. */
+ * after each PRA/DDRA write (cia_write). Output bits (DDRA set) keep what the program wrote. The register's other
+ * addresses ($BFE003 to $BFE0FF) get the value at their read (chip.c cia_rd_regs). */
 u8 pra_pins = 0xC0;                     /* /FIR1, /FIR0 pin levels (1 = released) */
 /* Bits 5-2 (/RDY, /TK0, /WPRO, /CHNG) are the floppy drive lines (cart/floppy/drive.c fd_pra), high
  * without the floppy model. Bits 1-0 (/LED, OVL) are outputs. */
 extern u8 fd_pra(void) __attribute__((weak));
-u8 pra_dirty = 1;                       /* a CIA-A write since the aliases were last set (chip.c cia_wrote) */
 void pra_apply(void)
 {
-	static u8 last;
-	u8 ddr = CIAA(2), pins = (u8)(pra_pins | (fd_pra ? fd_pra() : 0x3C)), v;
-	volatile u8 *pra = &CIAA(0);
-	int i;
-	v = (u8)((*pra & ddr) | (pins & ~ddr & 0xFC) | (*pra & ~ddr & 0x03));
-	/* CIA-A decodes A11-A8 only on odd addresses: $BFE003 ... $BFE0FF read as PRA as well (programs
-	 * poll the fire buttons and the drive lines there); the cells are plain RAM, so every alias gets
-	 * the read value. Only when it changed, or a write may have landed on an alias: the 128 cells on
-	 * every tick are a third of the tick's time (HWProbe SPEED). */
-	if (v == last && !pra_dirty) return;
-	last = v; pra_dirty = 0;
-	for (i = 0; i < 0x100; i += 2) pra[i] = v;
+	u8 ddr = CIAA(2), pins = (u8)(pra_pins | (fd_pra ? fd_pra() : 0x3C)), p = CIAA(0);
+	CIAA(0) = (u8)((p & ddr) | (pins & ~ddr & 0xFC) | (p & ~ddr & 0x03));
 }
 
 /* TOD counters and alarms (8520 data sheet "Time of Day clock"; HRM 8520 "Alarm"): CIA-A counts the
@@ -445,27 +436,14 @@ void pra_apply(void)
  * graphics' QBSBlit and some loaders wait for a CIA-B alarm.
  * Read latch (HRM appendix F "Time of Day Clock": all TOD registers latch on a read of TODHI and stay
  * latched until after a read of TODLO; the clock counts on meanwhile): while lat is set the cells
- * hold what they showed and the count goes on in cnt. timer.device's ReadTOD (vblank.asm) reads HI,
- * MID, LO under Disable(), which holds back Amiga interrupts but not the VIA1 tick that counts here
- * (Mac IPL 6): a carry between its reads gave the system time a value 256 counts (5.12 s) short.
- * A read of the cells traps on VBR 0 (chip.c, rmode): a TODHI read latches (tod_hi), a TODLO read
- * frees the latch after it (tod_free). Elsewhere reads are plain RAM reads: a count that carries into
- * TODMID or TODHI is held back instead (lat 1) and the CIA's page made to trap reads (chip.c
- * cia_restore) until a TODHI read (the count shown, latched), a TODLO read, a write to the TOD, or
- * TOD_AGE + 1 ticks later (ticks inside a redraw not counted); a reader that read TODHI before that
- * tick gets the old count whole. Changes of TODLO alone are shown at once: any mix of the reads is
- * one count then. The hold is short because each one moves the frame's timing a little: the speed
- * set's copper gradient frames (HWProbe SPEED) came in 37-41 renders instead of 46-48 with 8 ticks,
- * 43 with 2 (11520 rows each time, the phase not longer); bugs with a 77 us loop at each carry gave 45. */
-struct ciatod { u32 cnt, alarm, room; u8 halt, age, pad[2]; };
+ * hold what they showed and the count goes on in cnt. A read of TODHI latches (tod_hi), one of TODLO
+ * frees the latch after it (tod_free; both chip.c, at the read's trap), a write to the TOD too. timer.device's
+ * ReadTOD takes cnt itself (patch_cia_reads). */
+struct ciatod { u32 cnt, alarm, room; u8 halt, pad[3]; };
 static struct ciatod tod[2];
-u8 tod_lat[2];                                    /* the read latch: 1 a carry held back, 2 TODHI read (chip.c traps reads) */
+static u8 tod_lat[2];                             /* the read latch: TODHI read, TODLO not yet */
 static u32 toda_acc;
-#define TOD_AGE 2                                 /* freed at the third tick after the carry (0.77 ms) */
 #define TOD_FN __attribute__((noinline, optimize("Os")))
-void cia_tod_page(int b);                         /* chip.c: the CIA page as rmode and the latch have it */
-extern int rmode;                                 /* chip.c: a program runs on VBR 0 */
-static volatile u8 in_render;
 /* the cells show the count; room: the counts tod_count may take with TODLO's cell alone (no carry, not the alarm's,
  * neither latched nor stopped) */
 static TOD_FN void tod_cells(int b)
@@ -481,9 +459,9 @@ static TOD_FN void tod_cells(int b)
 	}
 	t->room = r;
 }
-/* the latch freed, the count shown, the page as rmode has it (also after a TODLO read: chip.c trace_c) */
-TOD_FN void tod_free(int b) { tod_lat[b] = 0; tod_cells(b); cia_tod_page(b); }
-TOD_FN void tod_hi(int b) { if (tod_lat[b] != 2) { tod_lat[b] = 2; tod[b].age = 0; tod_cells(b); } }
+/* the latch freed, the count shown (also after a TODLO read: chip.c trace_c) */
+TOD_FN void tod_free(int b) { tod_lat[b] = 0; tod_cells(b); }
+TOD_FN void tod_hi(int b) { if (!tod_lat[b]) { tod_lat[b] = 1; tod_cells(b); } }
 static TOD_FN void tod_write(int b, u32 reg, u8 v)
 {
 	struct ciatod *t = &tod[b];
@@ -492,18 +470,15 @@ static TOD_FN void tod_write(int b, u32 reg, u8 v)
 	if (!al && !(reg & 1)) t->halt = reg == 10;     /* TODHI stops the count, TODLO starts it */
 	tod_free(b);
 }
-/* n counts that leave no room: the latch's age, the alarm, a carry */
+/* n counts that leave no room: the alarm, a carry, the latch */
 static TOD_FN void tod_slow(int b, u32 n, u8 *pend)
 {
 	struct ciatod *t = &tod[b];
-	u32 was = t->cnt, l = tod_lat[b];
-	if (l && (l == 1 || !rmode) && !in_render && ++t->age > TOD_AGE) tod_free(b);
+	u32 was = t->cnt;
 	if (t->halt || !n) return;
 	if (((t->alarm - was - 1) & 0xFFFFFF) < n) *pend |= 0x04;     /* ICR ALRM: the alarm value among the counts */
 	t->cnt = (was + n) & 0xFFFFFF;
-	if (tod_lat[b]) return;
-	if (!rmode && ((was ^ t->cnt) & 0xFFFF00)) { tod_lat[b] = 1; t->age = 0; t->room = 0; cia_tod_page(b); return; }
-	tod_cells(b);
+	if (!tod_lat[b]) tod_cells(b);
 }
 /* n counts of TOD b (b constant): while there is room TODLO's cell alone */
 static inline __attribute__((always_inline)) void tod_count(int b, u32 n, u8 *pend)
@@ -516,30 +491,30 @@ static u8 pend_a, pend_b;
 /* the tick's and cia_live's counts: CIA-B nb lines, CIA-A na 50 Hz counts; one call (HWProbe SPEED "Tick cost") */
 static __attribute__((noinline)) void tod_ticks(u32 nb, u32 na) { tod_count(1, nb, &pend_b); tod_count(0, na, &pend_a); }
 
-static u8 lastw_a, lastw_b;                       /* what the ICR cells hold by us (below) */
-/* a read of ICR by a program on VBR 0 (chip.c, traced): the flags it read are cleared, as the
- * read-clear stubs (cart.S) do for the Kickstart's reads */
-void cia_icr_read(int b)
-{
-	volatile u8 *c = b ? ciab_p : ciaa_p;
-	u8 v = c[0xD00];
-	c[0xD00] = 0;
-	if (b) { icr_taken_b |= v; lastw_b = 0; } else { icr_taken_a |= v; lastw_a = 0; }    /* a mask write next shows none of them again */
-}
-
-/* ICR heuristic (v0, until the D2 MMU trap): the ICR cell holds what we last wrote (flags, plus
- * bit 7 when an enabled flag is pending). A different value means software wrote a mask command
- * (bit 7 = set, else clear). After a delivery the pending flags are dropped on the next tick:
- * the server (cia.resource) has read them inside that interrupt. */
-static u8 mask_a, mask_b, deliv_a, deliv_b;
+static u8 mask_a, mask_b;                         /* ICR's mask, exact: every write to a CIA page traps (cia_write) */
+static u8 deliv_a, deliv_b;                       /* the interrupt was taken for the flags pending, ICR not read since */
 static u32 keys_delivered;
+/* The keyboard's side of its line, in VIA clocks (783360 a second). It sends a code and holds the next one until the
+ * computer shakes hands, SPMODE of CIA-A's CRA set and cleared again (HRM 8, "Keyboard Communication"); a code takes it 480 us (HRM G: 60 us a
+ * bit). Without a handshake it is out of sync after 143 ms (KEY_SYNC) and later sends the code again that nobody acknowledged (HRM G): here a
+ * code whose SP flag nobody has read stays, and the 143 ms to the next one begin with the read */
+#define KEY_CODE 576                              /* 480 us and the tick begun */
+#define KEY_SYNC 112020
+static u32 key_wait;                              /* clocks to the next code; they stand while SPMODE is set */
+static u8 key_ack;                                /* a handshake since the last code */
+void icr_out(int ipl);
 
-static void icr_track(volatile u8 *cell, u8 *mask, u8 lastw)
+/* a read of ICR by code at ipl, at its trap, counted up to now (chip.c cia_rd_regs): the flags it reads are cleared, as the
+ * read-clear stubs (cart.S) do for the Kickstart's reads. A flag whose interrupt that code lets through is not for it: an Amiga takes the
+ * interrupt at the flag, before the read, and the handler reads the flag; here it comes with the next tick. After the
+ * instruction icr_out shows what is left. */
+__attribute__((optimize("Os"))) void cia_icr_read(int b, int ipl)
 {
-	u8 v = *cell;
-	if (v != lastw) {
-		if (v & 0x80) *mask |= (u8)(v & 0x1f); else *mask &= (u8)~(v & 0x1f);
-	}
+	u8 *pend = b ? &pend_b : &pend_a, *deliv = b ? &deliv_b : &deliv_a, m = b ? mask_b : mask_a, v = *pend;
+	if (!*deliv && ipl < (b ? 5 : 2) && (intena & 0x4000) && (intena & (b ? 0x2000 : 0x0008))) v &= (u8)~m;
+	*deliv = 0;
+	*pend &= (u8)~v;
+	(b ? ciab_p : ciaa_p)[0xD00] = (u8)(v | (v & m ? 0x80 : 0));
 }
 
 /* floppy drive lines (cart/floppy/drive.c): CIA-B PRB outputs, the index pulse; weak: optional */
@@ -548,7 +523,7 @@ extern u8 fd_tick(u32 via_clocks) __attribute__((weak));
 extern void fd_reserve(int (*mapped)(u32 lo, u32 hi), void (*res)(u32 lo, u32 hi)) __attribute__((weak));
 
 /* chip.c, after a write by Amiga code to CIA b (0 = A, 1 = B) register reg; v = the byte written
- * (in the cell now). Runs at IPL 7 (access-fault/trace handlers): no tick in between. */
+ * (in the cell now), the timers and TODs counted up to it. Runs at IPL 7 (access-fault/trace handlers): no tick in between. */
 __attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 {
 	volatile u8 *c = b ? ciab_p : ciaa_p;
@@ -566,7 +541,7 @@ __attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 	case 7: timer_write(&c[0x600], &c[0x700], &c[0xF00], tb, 1, v); break;
 	case 13:
 		if (v & 0x80) *mask |= (u8)(v & 0x1f); else *mask &= (u8)~(v & 0x1f);
-		c[0xD00] = b ? lastw_b : lastw_a;        /* reads give the interrupt flags, not the mask */
+		icr_out(6);                              /* reads give the flags, not the mask; one enabled now raises its interrupt */
 		break;
 	case 14: case 15:
 		if (v & 0x10) {                          /* FORCE LOAD strobe */
@@ -576,6 +551,7 @@ __attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 			c[reg * 0x100] = (u8)(v & ~0x10);
 		}
 		if (!(v & 0x01)) (reg == 14 ? ta : tb)->run = 0;
+		if (reg == 14 && !b && (v & 0x40) && !key_ack) { key_ack = 1; key_wait = KEY_CODE; }   /* the keyboard's handshake begun */
 		break;
 	}
 }
@@ -756,6 +732,20 @@ static u16 t2_now(void)
 	return (u16)((h2 << 8) | l);
 }
 __attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
+/* VIA clocks between two readings of T2 that lie d16 apart, k ticks of 200 clocks between them: T2 wraps after 65536 clocks
+ * (84 ms), the wraps from the ticks. Never less than d16: ticks held off (IPL 7) are not made up for, and fewer than
+ * d16 - 32768 clocks of them counted a wrap back, about 2^32. Inline: a tick nested in a render runs it, 114 in a full redraw */
+static inline __attribute__((always_inline)) u32 clk_wrap(u32 d16, u32 k)
+{
+	s32 w = (s32)(k * 200 - d16) + 32768;
+	return w < 0 ? d16 : d16 + ((u32)w & 0xFFFF0000u);
+}
+/* VIA clocks since t0 (T2) at tick count k0 */
+static __attribute__((noinline, optimize("Os"))) u32 clk_since(u16 t0, u32 k0)
+{
+	u32 d16 = (u16)(t0 - t2_now());
+	return clk_wrap(d16, ticks_c - k0);
+}
 /* the render's parts without the interrupts nested in it (diag.h D_RND_PART, RP_*): VIA clocks into each and the laps
  * that closed each (D_RND_PARTN); the line loop's parts only in a test build (make RNDLAPS=1: D_RND_LPARTS 1), whose laps
  * cost about 1.8 us each in qemu, three to ten a line */
@@ -774,12 +764,11 @@ static u32 lap_k, lap_nest;                         /* tick count, rnd_part[RP_N
 static __attribute__((noinline, optimize("Os"))) void rnd_lap(int n)
 {
 	u16 sr, now;
-	u32 kn, ns, d16, d;
+	u32 kn, ns, d;
 	__asm__ volatile ("move.w %%sr,%0; ori.w #0x0700,%%sr" : "=d"(sr) :: "memory", "cc");
 	now = t2_now(); kn = ticks_c; ns = rnd_part[RP_NEST];
 	__asm__ volatile ("move.w %0,%%sr" :: "d"(sr) : "memory", "cc");
-	d16 = (u16)(lap_t - now);
-	d = d16 + (((kn - lap_k) * 200 - d16 + 32768) & 0xFFFF0000u);
+	d = clk_wrap((u16)(lap_t - now), kn - lap_k);
 	ns -= lap_nest; lap_nest += ns;
 	rnd_part[n] += d > ns ? d - ns : 0; rnd_partn[n]++;
 	lap_t = now; lap_k = kn;
@@ -787,8 +776,7 @@ static __attribute__((noinline, optimize("Os"))) void rnd_lap(int n)
 /* a VIA tick nested in a render (vecs_service): its clocks since T2 t0 at tick count k0 */
 static __attribute__((noinline, optimize("Os"))) void rnd_nest(u16 t0, u32 k0)
 {
-	u32 d16 = (u16)(t0 - t2_now());
-	rnd_part[RP_NEST] += d16 + (((ticks_c - k0) * 200 - d16 + 32768) & 0xFFFF0000u);
+	rnd_part[RP_NEST] += clk_wrap((u16)(t0 - t2_now()), ticks_c - k0);
 }
 static u32 via_elapsed(void)
 {
@@ -852,9 +840,16 @@ static __attribute__((noinline, optimize("Os"))) void ci_go(void)
  * (COPER, its frame counter) never came and the game waited on a black screen. A write by the CPU is read again at
  * once, as before (ci_cw then differs from the cell). */
 static u32 ci_cw;
+/* the frames that ended since the copper's DMA went off (up to 2). From the second on there is no list (0): the copper stands
+ * ([HRM] hard_2 "Stopping the Copper": "You can also stop the Copper by disabling its ability to use DMA for retrieving
+ * instructions"). What COP1LC names need not be one: WHDLoad has the DMA off and fills the memory with $CC, and each render
+ * that found it written read up to 10880 moves, twice, and drew every line by them, 100 ms. Not in the first frame: a program
+ * that has the DMA off for some lines while it changes its list would lose the picture for a frame. */
+static u8 cop_idle;
 static __attribute__((noinline, optimize("Os"))) u32 cop_lc(void)       /* the list the copper runs this frame */
 {
 	u32 c = CRL(0x080);
+	if (cop_idle > 1 && (dmacon & 0x0280) != 0x0280) return 0;
 	return ci_cw && ci_cw == c ? ci_lc : c;
 }
 #define COP_LC() cop_lc()
@@ -869,8 +864,9 @@ static volatile u8 in_render;
  * before a move is carried out. Brian the Lion turns the DMA off and unpacks its next part over the list COP1LC still
  * names; the code read as a list held BLTSIZE moves, and their blits cleared pieces of that part. */
 static u8 ci_off;
-/* the list's display registers are not in the cells yet: no render has kept them since the list was new (vecs_render, at
- * its end; cop_keep); ci_in: a move to DMACON is carried out */
+/* what the list wrote is not in the cells yet, bit 0: the display registers, no render has kept them since the list was
+ * new (vecs_render, at its end; cop_keep), bit 1: the first frame since the copper's DMA came on; ci_in: a move to DMACON is
+ * carried out */
 static u8 cop_new, ci_in;
 static void cop_keep(u32 v);
 static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
@@ -903,12 +899,14 @@ static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
 {
 	ci_apply(frame_lines - 1u);
 	cop_keep(~1u);
+	if (cop_idle < 2 && (dmacon & 0x0280) != 0x0280) cop_idle++;
 	ci_next = ci_done = 0; ci_frame = f; ci_cw = 0;
 }
 /* the copper's DMA goes off (custom_write, before dmacon changes): the moves the beam has passed are made and what they
  * wrote to the display registers stays, as on the chips */
 __attribute__((noinline, optimize("Os"))) void cop_stop(void)
 {
+	cop_idle = 0;
 	if (ci_in) { cop_keep((u32)ci_done - 1); return; }       /* by the list itself */
 	if (in_render || ci_lc != COP_LC()) return;
 	beam_live();
@@ -941,8 +939,7 @@ void beam_live(void)
 }
 
 /* Amiga interrupt levels for the dispatched INTREQ bits (Amiga HRM: PORTS 2, VERTB 3, EXTER 6).
- * EXTER runs at 5 here so the VIA tick (IPL 6) can always nest and keep the virtual CIAs counting;
- * a program's own level 6 handler on VBR 0 runs at 6 (disp_set). */
+ * No tick comes while an EXTER handler runs: its reads of the chips count up to now (chip.c). */
 volatile u16 disp_sr;
 static int on0;                     /* the tick found VBR 0 (vecs_service1): custom-page reads trap */
 
@@ -986,8 +983,9 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
 	        || in_stop(pc))) || ++render_wait > 80);
 }
 
-/* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6, run at 5
- * here so the VIA tick (IPL 6) can always nest; alev: the level of the Amiga vector table's slot */
+/* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6 (alev: the handler's IPL and its slot
+ * in the vector table). lev: the IPL of the interrupted code below which it is taken; EXTER not over 5, the cartridge's
+ * own sound interrupt */
 static const u8 lev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5 };
 static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
 /* INTREQ's bits that can be dispatched. BLIT not before the program has run on for BLIT_LAG VIA clocks (a display line)
@@ -1006,13 +1004,12 @@ static __attribute__((noinline, optimize("Os"))) void blit_ran(int ipl, u32 pc)
 static u16 irq_due(void) { return (u16)(intreq & intena & (blit_new ? 0x3fbf : 0x3fff)); }
 /* disp_sr, disp_vec, disp_prog for INTREQ bit b: the handler of its level in the Amiga vector table
  * (vbr.c), exec's (IntVects, cart.S) or a program's own (entered as an autovector); b, or -1.
- * A program's own level 6 handler on VBR 0 runs at IPL 6, as on an Amiga: at 5 the VIA1 tick
+ * A level 6 handler runs at IPL 6, as on an Amiga: at 5 the VIA1 tick
  * nests, and a tick taken before acc_fault's first instruction stacks its 8-byte frame under the
  * handler's 60-byte access fault frame (M68040 UM 8.3, 8.4.6: no CPU mode keeps it off the active
  * stack). Turrican 3's level 6 handler runs on its sound mixer's stack (cart.S ISTACKM), whose 148
- * bytes then ran out: qemu stopped with "DOUBLE MMU FAULT" (2 of 8 runs). The custom page traps
- * reads, so a raster wait in the handler still sees the beam move (beam_live). On vbr_tab the level
- * stays at 5.
+ * bytes then ran out: qemu stopped with "DOUBLE MMU FAULT" (2 of 8 runs). The custom and CIA pages trap
+ * reads, so a wait for the beam, a timer or a TOD in the handler sees it move (beam_live, cia_live).
  * IntVects directly only under Kickstart (ivec_ks): its level handlers (exec IFINT/DOINT) leave INTREQ to
  * the handler or to exec's server chain, which clears it after the chain. The AROS ROM's level handlers
  * (arch/m68k-amiga/kernel/amiga_irq.c Amiga_Level_n, rev 79f9976d5b1a) clear INTREQ themselves around
@@ -1028,9 +1025,11 @@ static int disp_set(int b)
 	static u8 said_n;                          /* a program that switches handlers all the time: 16 lines */
 	disp_vec = (u16)(slot * 4);
 	disp_prog = h == vbr_exec_tab[slot] && ivec_ks ? 0 : h;
-	disp_sr = (u16)(0x2000 | ((disp_prog && alev[b] == 6 && on0 ? 6 : lev[b]) << 8));
+	disp_sr = (u16)(0x2000 | alev[b] << 8);
 	if (h & 1) return -1;                      /* no handler a CPU could enter */
-	disp_whd = vbr_virt0 && (intreq & 8) ? whd_keys : 0;       /* a key: WHDLoad's QuitKey first (vbr.c; cart.S .Lprog) */
+	/* a key, in the mask or not: WHDLoad's QuitKey first (vbr.c; cart.S .Lprog). Its handler sets SP in the mask itself, then
+	 * looks at INTREQR and SDR; on an Amiga it comes before every interrupt of the program */
+	disp_whd = vbr_virt0 && ((intreq | pend_a) & 8) ? whd_keys : 0;
 	if (disp_prog && disp_said[alev[b]] != h) {
 		disp_said[alev[b]] = h;
 		m68k_patch_handler(h);
@@ -1044,13 +1043,12 @@ static int disp_set(int b)
  * dispatches at its end, and a redraw takes none) */
 /* the order the tick dispatches pending bits in (vecs_service1, vecs_enable) */
 static const u8 disp_order[14] = { 13, 12, 11, 10, 9, 8, 7, 5, 6, 4, 3, 2, 1, 0 };
-/* bit b dispatched (disp_set). A dispatch counts only with CIA flags pending: PORTS is also raised for the
- * Mac-native devices' replies (romdev.c), and counted without a flag those dispatches made the next CIA-A flag
- * look 8 dispatches old at once */
+/* bit b dispatched (disp_set): taken for the CIA flags pending, if any (PORTS is also raised for the Mac-native devices'
+ * replies, romdev.c) */
 static inline __attribute__((always_inline)) int disp_take(int b)
 {
-	if (b == 3 && pend_a && deliv_a < 255) deliv_a++;
-	if (b == 13 && pend_b && deliv_b < 255) deliv_b++;
+	if (b == 3 && pend_a) deliv_a = 1;
+	if (b == 13 && pend_b) deliv_b = 1;
 	if (b == 5) vbl_pend = 0;
 	irq_soft &= (u16)~(1u << b);
 	return disp_set(b);
@@ -1068,8 +1066,8 @@ int vecs_disp(int ipl, int b)
  * system time, ran 316 ppm slow, so the Workbench clock fell behind by about 1.1 s an hour (27 s a
  * day). d <= 60000: d * 59347 + 65535 < 2^32. CIA-B TOD counts HSYNC (the lines), CIA-A TOD 50 Hz.
  * The timers take at most CIA_STEP counts (11.5 ms of the E-clock) at a time, and none while a
- * tick interrupts a redraw. On an Amiga a program that polls a timer sees every count; here it
- * sees the counter only between ticks or reads. graphics.library's TOD test (Kickstart 40.063
+ * tick interrupts a redraw. A program that polls a timer sees it as it stands at each read (cia_live).
+ * graphics.library's TOD test (Kickstart 40.063
  * $F8C4B8-$F8C4FA, 40.068 A1200 $F8BBCC-$F8BC0E, A4000 $FAB124-$FAB166) starts CIA-A timer A one-shot from $FFFF and loops until TAHI reads below $80:
  * the counter stands in that window for 32768 counts (46 ms). A tick or read that counted more
  * than that at once (a long redraw with ticks nested in it, console output from the tick, a
@@ -1102,29 +1100,33 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 	if (!BEAM_STOPPED()) tod_ticks(lines, n);          /* ERSY: no HSYNC, no VSYNC (beam_live) */
 }
 /* The CIAs' ICR read values and interrupt lines, as an 8520 has them (HRM appendix F, "Interrupt Control"): every flag
- * shows in ICR, bit 7 and the line (PORTS, EXTER) only with a flag that the mask enables. The masks are exact: every
- * write to a CIA page traps (cia_write). An interrupt for a masked flag is not harmless: XTreme Racing ends its music by
+ * shows in ICR, bit 7 and the line (PORTS, EXTER) only with a flag that the mask enables. An interrupt for a masked flag is not harmless: XTreme Racing ends its music by
  * taking timer A out of CIA-B's mask, the timer runs on, and its level 6 handler, entered for TA, played the module
  * whose memory had gone to the race.
  * ipl: the level of the code interrupted. A flag whose interrupt was taken (deliv_a, deliv_b) raises INTREQ again only for
  * code that the interrupt can stop: inside a handler that clears INTREQ first and reads ICR after, a tick between the
  * two left PORTS set with no flag behind it, and the interrupt came once more some lines after the handler's end
  * (Foundation's Waste had put another handler into the vector by then). On an Amiga it comes at the RTE if at all. */
-static inline __attribute__((always_inline)) void icr_out(int ipl)
+__attribute__((noinline)) void icr_out(int ipl)
 {
 	u16 q = (u16)((pend_a & mask_a && !(deliv_a && ipl >= 2) ? 0x0008 : 0) | (pend_b & mask_b && !(deliv_b && ipl >= 5) ? 0x2000 : 0));
-	CIAA(0xD) = lastw_a = (u8)(pend_a | (pend_a & mask_a ? 0x80 : 0));
-	CIAB(0xD) = lastw_b = (u8)(pend_b | (pend_b & mask_b ? 0x80 : 0));
+	CIAA(0xD) = (u8)(pend_a | (pend_a & mask_a ? 0x80 : 0));
+	CIAB(0xD) = (u8)(pend_b | (pend_b & mask_b ? 0x80 : 0));
 	if (q) intreq |= q;
 	if (blit_new) ir_show(); else CW(0x01E) = intreq;
 }
-/* A CIA-page or custom-page read on VBR 0 by code at IPL 6 or 7 (chip.c acc_fault_c), where no tick
- * comes: the CIA timers and TODs counted up to now, the ICR cells and INTREQ (PORTS, EXTER) as the
- * tick would leave them. A program's own level 6 handler runs at IPL 6 (disp_set), and WHDLoad's
- * kernel at 7; one that polls a timer, ICR or INTREQR for an underflow waited for ever. What it
- * counts (live_d clocks, live_l lines since the last tick) the next tick leaves out, so the tick's
- * own path is as it was. Flags a program's ICR read took (cia_icr_read) are dropped first, as the
- * tick drops them, so a second read does not find them again (8520: ICR is cleared on a read). */
+/* The flags that the Kickstart's ICR reads took (cart.S's stubs) are no longer pending. A flag nobody reads stays, however
+ * often its interrupt is taken (8520: only a read of ICR clears it), so a key or a timer is not lost while the Amiga side
+ * cannot read it (Disable(), a tick nested before cia.resource's read). */
+static inline __attribute__((always_inline)) void icr_gone(void)
+{
+	if (icr_taken_a) { pend_a &= (u8)~icr_taken_a; icr_taken_a = 0; deliv_a = 0; }
+	if (icr_taken_b) { pend_b &= (u8)~icr_taken_b; icr_taken_b = 0; deliv_b = 0; }
+}
+/* The CIAs' timers and TODs counted up to now, the ICR cells and INTREQ (PORTS, EXTER) as the tick would leave them: before
+ * an access to a CIA register from TALO on, at any IPL, and a custom-page read by code at IPL 6 or 7, where no tick
+ * comes (chip.c). What it counts (live_d clocks, live_l lines since the last tick) the next tick leaves out. The lines are the beam's
+ * own (live_frac goes on from the tick's t2_acc). */
 static u16 live_t2;
 static u32 live_d, live_l, live_frac;
 __attribute__((optimize("Os"))) void cia_live(void)
@@ -1133,10 +1135,10 @@ __attribute__((optimize("Os"))) void cia_live(void)
 	u32 d = (u16)((live_d ? live_t2 : t2_last) - now), l;
 	live_t2 = now;
 	if (d > 60000) d = 60000;
+	if (!live_d) live_frac = t2_acc;
 	live_frac += d << 8; l = live_frac / beam_lq; live_frac -= l * beam_lq;
 	live_d += d; live_l += l;
-	if (icr_taken_a) { pend_a &= (u8)~icr_taken_a; icr_taken_a = 0; deliv_a = 0; }
-	if (icr_taken_b) { pend_b &= (u8)~icr_taken_b; icr_taken_b = 0; deliv_b = 0; }
+	icr_gone();
 	cia_count(d, l);
 	icr_out(6);
 }
@@ -1285,20 +1287,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	if (netlog[0]) netlog_tick();        /* scsi.c: the RAM log out through the DaynaPORT, when the SCSI bus is free */
 #endif
 	if (serlink[0]) serlink_tick();      /* scsi.c: the modem port's Wi-Fi link through the DaynaPORT */
-	icr_track(&CIAA(0xD), &mask_a, lastw_a);
-	icr_track(&CIAB(0xD), &mask_b, lastw_b);
-	/* A delivered flag is dropped once the ICR read stub reports it consumed (icr_taken_*), or after
-	 * 8 dispatches of the interrupt that no stub read answered (readers that do not go through the
-	 * stubs). Counted in dispatches, not ticks: while the Amiga side cannot take the interrupt
-	 * (Disable(), a handler at level 2 or above) a pending flag stays; counted in ticks, a key's
-	 * SP flag was dropped after 2 ms of that and the key event lost, a key-up included (the key
-	 * then stayed down and repeated). Dropping a flag on the very next tick lost CIA interrupts
-	 * whenever that tick (or an ADB shift-register interrupt) nested before cia.resource read
-	 * ICR: timer.device then never completed and trackdisk/strap hung at boot. */
-	if (icr_taken_a) { pend_a &= (u8)~icr_taken_a; icr_taken_a = 0; deliv_a = 0; }
-	else if (deliv_a > 8) { pend_a = 0; deliv_a = 0; }
-	if (icr_taken_b) { pend_b &= (u8)~icr_taken_b; icr_taken_b = 0; deliv_b = 0; }
-	else if (deliv_b > 8) { pend_b = 0; deliv_b = 0; }
+	icr_gone();
 
 	/* Real elapsed time from VIA1 T2 (free-running down-counter at 783360 Hz), so virtual time keeps
 	 * pace with the wall clock whatever the tick rate: the beam's lines (beam_lq: 50 VIA clocks a PAL
@@ -1314,13 +1303,17 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			u32 dc = d, lc = lines;
 			if (live_d) {                                    /* cia_live counted part of it already */
 				dc = d > live_d ? d - live_d : 0; lc = lines > live_l ? lines - live_l : 0;
-				live_d = live_l = live_frac = 0;
+				live_d = live_l = 0;
 			}
 			cia_count(dc, lc);                               /* CIA timers and TODs */
 		}
 		audio_tick(d);                                       /* Paula (paula.c): manual-mode words on the wall clock */
 		if (dev_tick) dev_tick(d);                           /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
 		if (fd_tick) pend_b |= fd_tick(d);                   /* floppy drives (cart/floppy/): disk DMA, index (ICR FLG) */
+		if (key_wait) {                                      /* the keyboard (below) */
+			if (pend_a & 0x08 && !key_ack) key_wait = KEY_SYNC;
+			else if (!(CIAA(0xE) & 0x40)) key_wait = key_wait > d ? key_wait - d : 0;
+		}
 
 		const u32 vb0 = vbl_n;
 		vpos_c += lines;
@@ -1386,9 +1379,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 				if (beam_pc) { beam_hold = 3; beam_see = 0; }
 			}
 			{
-				/* T2 wraps after 65536 clocks (84 ms; a full redraw can take longer): the
-				 * wraps from the ticks of 200 clocks that went by */
-				u32 d16 = (u16)(t0 - t2_now()), dt = d16 + (((ticks_c - k0) * 200 - d16 + 32768) & 0xFFFF0000u);
+				u32 dt = clk_since(t0, k0);                  /* a full redraw can take longer than T2 */
 				rnd_clk += dt; if (dt > rnd_max) rnd_max = dt;
 				if (render_div == UPD_AUTO) {                /* Display Updates Automatic (render_cur, AU_UP) */
 					au_clk += dt;
@@ -1413,7 +1404,6 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	adb_tick();
 	/* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
 	{
-		static u32 key_ticks;
 		u32 pb = joy_bits, pr = (pb >> JOY_RIGHT) & 1, pl = (pb >> JOY_LEFT) & 1;   /* joystick layer: port 2 */
 		int ml = mouse_left, mr = mouse_right;
 		pra_pins = (u8)(((pb >> JOY_RED) & 1 ? 0 : 0x80) | (ml ? 0 : 0x40));   /* /FIR1 = red, /FIR0 = left */
@@ -1424,28 +1414,19 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		}
 		CW(0x00A) = (u16)((mouse_y << 8) | mouse_x);                          /* JOY0DAT */
 		CW(0x00C) = (u16)(joy1_hi | (pr << 1) | (pl << 9) | (((pb >> JOY_DOWN) & 1) ^ pr) | ((((pb >> JOY_UP) & 1) ^ pl) << 8));   /* JOY1DAT (HRM) */
-		/* under WHDLoad with the tick that dispatches an interrupt of the program, or after 25 ms: its handler (disp_set)
-		 * is entered with the key waiting. One that came while the program's own handler ran was read by that one, and with
-		 * a slow program (Alien Breed II, at IPL 3 nearly all the time) the QuitKey never reached WHDLoad */
-		/* A program under WHDLoad that takes SP out of CIA-A's mask (Super Stardust) gets the key all the same: WHDLoad's handler
-		 * sets it again at every interrupt ("move.b #$88,$BFED01"), here with the key it is entered for */
-		int whd;
-		if (++key_ticks >= 8 && kq_head != kq_tail && ((whd = vbr_virt0 && whd_keys) || (mask_a & 0x08)) && !(pend_a & 0x08) && (!whd || !(key_ticks & 127) ||
-		    (ipl < 3 && (intena & 0x4000) && ((intreq | 8) & intena & 0x3fff) >> (ipl < 2 ? 3 : 4)))) {
-			int k = key_pop();
-			if (k >= 0) {
-				u8 raw = (u8)k;
-				CIAA(0xC) = (u8)~(u8)((raw << 1) | (raw >> 7));               /* SDR, active low, rotated */
-				pend_a |= 0x08;                                                /* ICR SP */
-				if (whd) mask_a |= 0x08;
-				key_ticks = 0;
-				keys_delivered++;
-			}
+		/* the next code (key_wait), whatever ICR's mask and INTENA say and whoever runs */
+		if (kq_head != kq_tail && !key_wait && !(CIAA(0xE) & 0x40)) {
+			u8 raw = (u8)key_pop();
+			CIAA(0xC) = (u8)~(u8)((raw << 1) | (raw >> 7));               /* SDR, active low, rotated */
+			pend_a |= 0x08;                                                /* ICR SP */
+			key_ack = 0;
+			key_wait = KEY_SYNC;
+			keys_delivered++;
 		}
 	}
 	/* ICR read value: IR bit + flags. Written after the key delivery above: written before it, the
-	 * cell lacked the SP flag the same tick raised the interrupt for, so cia.resource's read in
-	 * that interrupt found no SP and the delivery timeout below could drop the key. */
+	 * cell lacked the SP flag the same tick raised the interrupt for, and cia.resource's read in
+	 * that interrupt found no SP. */
 	if (ak_acc && ak->tick()) intreq |= 0x0008;      /* chip set CD32: Akiko on INT2 (cd32/akiko.c) */
 	icr_out(ipl);
 	if (!(intena & 0x4000) || in_render) return -1;     /* nested in a redraw (IPL 3): after it */
@@ -1493,23 +1474,42 @@ int vecs_enable(int ipl) { irq_new = 0; return due_at(ipl, irq_due()); }
 /* the end of a handler entered as exec enters it (cart.S .Lexit), of code at ipl: the bit to dispatch of those a write set */
 int vecs_exit(int ipl) { return due_at(ipl, (u16)(irq_due() & irq_soft)); }
 
-/* ---- load-time ROM rewrite (D4 idea): ICR reads -> read-clear stubs ---- */
+/* ---- load-time ROM rewrite (D4 idea): the Kickstart's own CIA reads without a trap ---- */
 extern u32 icr_stubs_a[8], icr_stubs_b[8];
-static int patch_icr_reads(void)
+extern void eclk_rd(void), icr_rd_x_d1(void);
+/* The words w[0...] are the n words of p */
+static COLD int words_are(volatile u16 *w, const u16 *p, int n) { while (n--) if (*w++ != *p++) return 0; return 1; }
+/* ICR reads -> read-clear stubs, their number returned (0: the image is patched already, a warm reboot). "move.b", "tst.b" and "btst" on a
+ * register that no clock changes (PRA to DDRB, SDR) at its absolute address: the same through the cells' alias page (chip.c
+ * mmu_enable; memmap.h). timer.device's reads of CIA-A's timer B and TOD, (a1) = $BFE001 ([V40] kickstart/timer micro.asm
+ * ReadEClockTime, vblank.asm ReadTOD): the three of the timer in a stub (cart.S), the cells as clk_eclock's count
+ * left them or the last tick; the TOD's from its count, which no latch holds. cia.resource's SetICR, (a0) = either CIA,
+ * which timer.device calls at each ReadEClock: a stub too. A reader not found here traps. */
+static COLD int patch_cia_reads(void)
 {
+	static const u16 tb[] = { 0x1629, 0x0700, 0x1829, 0x0600, 0x1429, 0x0700 };                          /* move.b $700(a1),d3; $600(a1),d4; $700(a1),d2 */
+	static const u16 td[] = { 0x1029, 0x0A00, 0xE148, 0x1029, 0x0900, 0xE188, 0x1029, 0x0800 };          /* TODHI, TODMID, TODLO into d0 */
+	static const u16 si[] = { 0x1228, 0x0D00, 0x0881, 0x0007 };                                          /* move.b $D00(a0),d1; bclr #7,d1 */
 	volatile u16 *w = (volatile u16 *)0x00F80000;
 	int n = 0;
-	u32 i;
-	for (i = 0; i + 3 < 0x80000 / 2; i++) {
-		u16 op = w[i];
-		if ((op & 0xF1FF) == 0x1039) {            /* move.b abs.l,Dn */
-			u32 a = ((u32)w[i + 1] << 16) | w[i + 2];
-			u32 *tab = a == 0x00BFED01 ? icr_stubs_a : a == 0x00BFDD00 ? icr_stubs_b : 0;
-			if (tab) {
-				u32 s = tab[(op >> 9) & 7];
-				w[i] = 0x4EB9; w[i + 1] = (u16)(s >> 16); w[i + 2] = (u16)s;   /* jsr stub.l */
+	for (; w < (volatile u16 *)0x00FFFFE0; w++) {
+		u16 op = w[0], o = op & 0xF1FF;
+		volatile u16 *x = w + 1 + (op == 0x0839);                /* btst #n,abs.l: the address after the number */
+		if (o == 0x1039 || o == 0x0139 || op == 0x0839 || op == 0x4A39) {
+			u32 a = (u32)x[0] << 16 | x[1], r = a >> 8 & 15, s = 0;
+			if (o == 0x1039) s = a == 0x00BFED01 ? icr_stubs_a[op >> 9 & 7] : a == 0x00BFDD00 ? icr_stubs_b[op >> 9 & 7] : 0;
+			if (s) {
+				w[0] = 0x4EB9; w[1] = (u16)(s >> 16); w[2] = (u16)s;   /* jsr stub.l */
 				n++;
+			} else if ((a >> 12 == 0xBFE || a >> 12 == 0xBFD) && (r < 4 || r == 12)) {
+				x[0] = 0x00DF; x[1] = (u16)(x[1] - 0x1000);
 			}
+		} else if (op == tb[0] && words_are(w, tb, 6)) {
+			w[0] = 0x4EB9; *(volatile u32 *)&w[1] = (u32)eclk_rd; w[3] = 0x6004;      /* jsr; bra.s past the rest */
+		} else if (op == td[0] && words_are(w, td, 8)) {
+			w[0] = 0x2039; *(volatile u32 *)&w[1] = (u32)&tod[0].cnt; w[3] = 0x6008;  /* move.l cnt,d0; bra.s */
+		} else if (op == si[0] && words_are(w, si, 4)) {
+			w[0] = 0x4EB9; *(volatile u32 *)&w[1] = (u32)icr_rd_x_d1; w[3] = 0x4E71;  /* jsr; nop */
 		}
 	}
 	return n;
@@ -2145,7 +2145,7 @@ COLD void vecs_early(void)
 			*ca = 9; *ca = 0x00;
 			*ca = 1; *ca = 0x00; *cb = 1; *cb = 0x00;
 		}
-		n = patch_icr_reads();
+		n = patch_cia_reads();
 		ni = patch_intena(MM_KS, MM_KS + 0x80000);
 		np = patch_plain(cart_restart);
 		na = ks_aline(0);        /* Line-A words a start before left: exec's own Line-A handler is in place until vecs_init */
@@ -2904,7 +2904,6 @@ static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
  * map was made (db: as bits), made when a line is drawn (xm_line; xm_fresh: map made this frame); with two playfields
  * fl then holds dpf_map's table and map in one for the first xm_two pixel values (xm_dpf; 0: not made); xum the indexes the
  * frame's lines can show (xm_used) */
-struct xmt { u32 clut[256]; u16 ht[512]; u8 m0[256], map[256], fl[256], dl[256], db[32]; };
 static struct xmt *xm;                  /* behind rtab when the moves are in fast RAM (rnd_alloc); else none */
 static u8 xum[32];
 static int xm_nd, xm_nd0, xm_ehb, xm_dn, xm_fresh, xm_two;
@@ -2939,30 +2938,19 @@ static void put_px(u32 row, u32 x, u32 v)
 	default: { volatile u8 *p = (volatile u8 *)row + (x >> 3); u32 s = 7 - (x & 7); *p = (u8)((*p & ~(1 << s)) | (v << s)); break; }
 	}
 }
-#define MAXROWS 1024
-#define MAXW 2048                               /* pixels in one fetched line (super-hires overscan is < 1500) */
-#define MAXSP 1024                              /* visible sprite pixels in one line (8 sprites x 64 x 2 hires pixels) */
 #define EV_OWN 12288                            /* the moves' fallback without fast RAM (rnd_alloc): 458 moves (CI_OWN at the end); one 256-colour
                                                  * AGA viewport alone is ~530 */
-/* The renderer's tables, in exec memory (rnd_alloc at resident init, cleared; the cartridge has no room for them).
+/* The renderer's tables (chips/chips.h struct rtab), in exec memory (rnd_alloc at resident init, cleared; the cartridge has no room for them).
  * None before that, at every start (cart_state clears rtab), and none when there is no memory: the renderer then
  * draws nothing (vecs_render). Behind them, with fast RAM for the moves, the frame CLUT (struct xmt, xm), else the
  * moves themselves (EV_OWN bytes, with rgbl and spc at their end). Users with a per-pixel loop take a table's address
  * into a local first (a global pointer is loaded again after every byte store). */
-struct rtab {
-	u32 fpal[256], refpal[256];             /* vecs_render: the palette along the frame; at its first display line */
-	u32 pal0[256], pal[256];                /* vecs_render: the frame's palette at its top; the line palette's pixels */
-	u32 t4[256];                            /* ecs_shres_line: a lores pixel's 4 playfield pixels to colour indexes */
-	u16 row_x0[MAXROWS], row_x1[MAXROWS];   /* row_span (below) */
-	u16 spx[MAXSP];                         /* vecs_render: the line's sprite pixels' positions (spc: colours) */
-	u16 sv[MAXW + 64];                      /* sprite.c spr_sv */
-	u32 ent[SPR_ENT];                       /* sprite.c spr_ent */
-	u16 mq[4 * 256];                        /* paula.c: the manual-mode word queues (paula_mem) */
-};
 static struct rtab *rtab;
+const struct ch_ops *co;                /* the chips' module (chips/chips.c; bm_stub.c dv_stub_init), or 0 */
 /* row_x0/row_x1: the columns of each row of the Mac screen that hold a display line. A line drawn narrower than
  * the one before in its row (a display window that shrinks, the screen behind a dragged one) gets the background
- * beside it, not what the wider line left there. */
+ * beside it, not what the wider line left there: with the chips' module what the row has there (chips/chips.c The
+ * border), else bg. */
 static void fill_span(u32 row, u32 xa, u32 xb, u32 v)
 {
 	u32 x;
@@ -2975,8 +2963,8 @@ static __attribute__((noinline)) void row_span(u32 rr, u32 row, u32 xa, u32 xb, 
 	struct rtab *const T = rtab;
 	u32 a, b;
 	a = T->row_x0[rr]; b = T->row_x1[rr];
-	if (a < xa) fill_span(row, a, xa < b ? xa : b, bg);
-	if (b > xb) fill_span(row, xb > a ? xb : a, b, bg);
+	if (a < xa) fill_span(row, a, xa < b ? xa : b, co ? co->row[rr][0] : bg);
+	if (b > xb) fill_span(row, xb > a ? xb : a, b, co ? co->row[rr][1] : bg);
 	T->row_x0[rr] = (u16)xa; T->row_x1[rr] = (u16)xb;
 }
 static u8 ovl_dirty;                    /* the status overlay's rows were filled: drawn whole again (ovl_draw) */
@@ -2991,6 +2979,7 @@ static __attribute__((optimize("Os"))) void fill_rows(u32 y0, u32 y1, u32 v)
 	if (b == 1) v = (v & 0xFF) * 0x01010101u;          /* v as a long of whole pixels (fill_span takes its low pixel) */
 	if (b == 2) v = (v & 0xFFFF) * 0x10001u;
 	if (T) for (y = y0; y < y1 && y < MAXROWS; y++) T->row_x0[y] = T->row_x1[y] = 0;
+	if (co) co->bd_rows(y0, y1, v);
 	/* whole rows by MOVE16 lines (move16.h), else pixel by pixel */
 	if (y0 < y1 && b && m16_fill(fb + y0 * fbrow, v, fbw * b, y1 - y0, fbrow)) return;
 	for (y = y0; y < y1; y++) fill_span(fb + y * fbrow, 0, fbw, v);
@@ -3022,10 +3011,6 @@ static int nplanes(u16 c0, u16 fm);
  * chunky) reaches the line each of its moves is made on, and an instruction loop ends at the frame's last line
  * (frame_lines: 313 PAL, up to 2049 with VARBEAMEN; lines past 255 and 511 keep V8-V10 across a WAIT). */
 #define EV_BIG 10880                    /* moves in fast RAM (rnd_alloc): 64 KB */
-struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9 where on its line (EV_AT), 0: at its start */
-#define EV_REG(e) ((e).reg & 0x1FEu)
-#define EV_AT(e) ((e).reg >> 9)
-#define EV_KEY(e) (((u32)(e).line << 20) ^ ((u32)(e).reg << 16))      /* line, place and register, for the signatures */
 static struct cev *ev_buf;            /* read into a local (ev) by its users: a global pointer is loaded again at every use */
 static u32 ev_max, cop_c2;            /* none (0) before rnd_alloc */
 /* Copper list reuse: copper_run reads a list again only when it may give other moves.
@@ -3034,8 +3019,8 @@ static u32 ev_max, cop_c2;            /* none (0) before rnd_alloc */
  * copper's beam time, cop_lines; COPCON's CDANG: where it halts, cop_low), and the frame's lines and colour clocks (frame_lines, beam_hcc: BEAMCON0 and the
  * totals, beam_set). The bytes the copper read (cl_range: up to CL_RN runs, from each start and jump) are watched by
  * the M-bit collector (chip.c mb_take, user MBU_COP; below 2 MB of chip RAM also the mirrors, which have descriptors
- * of their own): a page written since the last look drops every kept list that reads it (cl_look: the look takes the
- * page's bit for all of them at once), and so does a write found by the look right after a list was read (the list
+ * of their own; cl_pick looks at the pages of the list with the key at hand only): a page written since the last look drops
+ * every kept list that reads it (cl_look: the look takes the page's bit for all of them at once), and so does a write found by the look right after a list was read (the list
  * may have been read before it). A list with the same key and no page written gives its moves again, with the
  * renderer's signatures of them (vecs_render: sig and esig, scr_sig's part; sok); the ci moves stay and are carried
  * out each frame as before (ci_apply reads their words when the beam reaches them). Two lists are kept, for programs
@@ -3231,9 +3216,9 @@ static __attribute__((noinline, optimize("Os"))) int cl_look(u32 lo, u32 hi)
 		for (j = 0; j < cl_s[i].nr && j < CL_RN; j++) if (cl_s[i].lo[j] < hi && cl_s[i].hi[j] > lo) cl_s[i].ok = 0;
 	return 1;
 }
-/* the list for the key of these cells (cl_k): the kept lists' pages looked at, the kept list with key k made the one in use (ev_buf, ci, ci_n; with the
- * frame's progress as copper_run keeps it); without one the list not used last is to be read (ok 0, its runs and
- * signatures emptied); 0: no reuse */
+/* the list for the key of these cells (cl_k): its pages looked at (both kept lists' when it is to be read), the kept
+ * list with key k made the one in use (ev_buf, ci, ci_n; with the frame's progress as copper_run keeps it); without one
+ * the list not used last is to be read (ok 0, its runs and signatures emptied); 0: no reuse */
 static u32 cl_k[CL_K];                          /* the key of the list being read (cl_pick, cl_kept) */
 static u8 cl_hit;                               /* cl_pick gave a kept list: copper_run reads none (vecs_render "Idle frames") */
 static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
@@ -3250,11 +3235,15 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 	}
 	k[0] = lc; k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
 	k[5] = (u32)(dm & 0x0300) | (CR(0x02E) & 2) | (u32)chip_set << 16; k[6] = (u32)frame_lines << 16 | beam_hcc;
-	for (i = 0; i < 2; i++)
-		for (j = 0; cl_s[i].ok && j < (int)cl_s[i].nr; j++) cl_look(cl_s[i].lo[j], cl_s[i].hi[j]);
-	for (i = 0; i < 2 && !s; i++) {
-		for (j = 0; j < CL_K && cl_s[i].key[j] == k[j]; j++) ;
-		if (j == CL_K) s = &cl_s[i];
+	for (i = 0; i < 2 && !s; i++) {             /* the one used last first: in a frame that does not change it is that */
+		struct cslot *const c = i ^ cl_cur ? cl_s + 1 : cl_s;
+		const u32 *a = c->key, *b = k;
+		for (j = CL_K; *a++ == *b++; ) if (!--j) { s = c; break; }
+	}
+	/* the other list's pages wait until its key comes: what is written there meanwhile stays marked (chip.c mb_take) */
+	for (i = 0; i < 2; i++) {
+		struct cslot *const c = cl_s + i;
+		if (!s || !s->ok || s == c) for (j = 0; c->ok && j < (int)c->nr; j++) cl_look(c->lo[j], c->hi[j]);
 	}
 	if (!s) { s = &cl_s[1 - cl_cur]; s->ok = 0; }
 	if (!s->ok) {
@@ -3274,13 +3263,13 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 static u8 cop_halt;                      /* the last list read ended at a move the copper may not make (cslot ok 2) */
 static u32 cop_jn;                       /* copper_run: the moves read before the last jump */
 /* a list read into s (n moves, its last run ending at pc): kept with its key when its runs were few enough and no page
- * of them was written meanwhile */
+ * of them was written meanwhile; the empty one of a copper that stands (pc 0: cop_idle) as well */
 static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u32 pc, u32 n)
 {
 	int ok;
 	u32 j;
 	cl_range(s, pc, 0);
-	ok = s->nr && s->nr <= CL_RN;
+	ok = (s->nr || !pc) && s->nr <= CL_RN;
 	for (j = 0; j < CL_K; j++) s->key[j] = cl_k[j];
 	s->n = n; s->cin = (u32)ci_n; s->c2 = cop_c2;
 	for (j = 0; ok && j < s->nr; j++) if (cl_look(s->lo[j], s->hi[j])) ok = 0;
@@ -3316,19 +3305,27 @@ static u32 cop_n;                        /* the moves of the list read last (ev_
 /* What the list in ev_buf wrote to the display registers and the colours up to line v, into the cells: for a list that no
  * render has kept (vecs_render's end), at its frame's end or when the copper stops. Else a list that ran between two renders
  * was lost: WHDLoad puts all registers back at a game's start and end by a list that runs once, the copper's DMA on for
- * a few lines (Ghouls 'n Ghosts, which leaves DDFSTRT, DDFSTOP and the modulos to it, had its planes slanted) */
+ * a few lines (Ghouls 'n Ghosts, which leaves DDFSTRT, DDFSTOP and the modulos to it, had its planes slanted).
+ * With them BPLxPT while BPLEN is off and SPRxPT to SPRxDATB while SPREN is off (when the list ends or stops): they hold what
+ * was written last then, an armed sprite its bar on every line ([HRM] hard_4 "Manual Mode"). With the DMA on they do not: it moves
+ * the pointers on ([HRM] hard_3: "once the data fetch begins, the pointers are continuously incremented") and writes SPRxPOS to
+ * SPRxDATB itself; the list's values in the cells, where every frame begins, would show a picture no Amiga has. Not at the
+ * frame's end either when the same list runs again, it writes them itself: they are left as they are with one a render kept */
 static __attribute__((noinline, optimize("Os"))) void cop_keep(u32 v)
 {
 	const struct cev *e = ev_buf, *const end = e + cop_n;
+	const u32 on = v == ~1u && ci_lc == CRL(0x080) ? ~0u : dmacon, d = cop_new & 1;
 	u16 c3 = CR(0x106);
 	if (!cop_new || ci_off || in_render) return;
 	cop_new = 0;
+	if (!d && (on & 0x0120) == 0x0120) return;
 	/* a move the beam's line put on to the next (copper_run: no place on it) was made */
 	for (; e < end && (e->line <= v || (e->line == v + 1 && e->reg < 0x200)); e++) {
 		u32 k = e->reg & 0x1FE;
 		u16 w = e->val;
 		if (k == 0x100) w = (u16)((w & ~6) | (CR(0x100) & 6));
-		if (k - 0x08E < 8 || k - 0x100 < 0x0E || k - 0x180 < 0x40 || k == 0x1FC) custom_write(k, w);
+		if (k - 0x0E0 < 0x20 ? !(on & 0x0100) : k - 0x120 < 0x60 ? !(on & 0x0020)
+		    : d && (k - 0x08E < 8 || k - 0x100 < 0x0E || k - 0x180 < 0x40 || k == 0x1FC)) custom_write(k, w);
 	}
 	CW(0x106) = c3;                             /* the colours' bank of the moves only: vecs_render's end */
 }
@@ -3344,7 +3341,7 @@ static u32 copper_run(void)
 	const u32 low = cop_low();
 	c1m[0].at = c1m[1].at = 0;
 	if (!ev_buf) return 0;                      /* before rnd_alloc */
-	if (ci_off || ci_lc != lc) cop_new = 1;
+	if (ci_off || ci_lc != lc) cop_new |= ci_off ? 3 : 1;
 	ci_off = (dm & 0x0280) != 0x0280;
 	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm)) && s->ok) { cop_halt = (u8)(s->ok - 1); return cop_n = s->n; }     /* the list kept (Copper list reuse) */
 	cop_halt = 0;
@@ -3839,7 +3836,7 @@ struct lrec {
 #define SA_WR    0x10                           /* rows written in the first round */
 /* in exec memory (ln_set; the cartridge has no room for it): none, every line drawn each frame. Behind it the tables
  * with an entry a line, for ln_n lines: LN_PAL from the start (sig_alloc), more from the first beam that has more
- * (ln_fit) to the next start */
+ * (ln_fit) to the next start, a takeover's to its end */
 struct rsig {
 	/* the pointers to them, in the order of ln_set's sizes */
 	u32 (*sig)[8];                              /* row signature per line and plane */
@@ -3877,26 +3874,74 @@ static __attribute__((noinline, optimize("Os"))) void ln_set(u32 m, u32 n)
 	for (i = 0; i < LN_T; i++) { ((u32 *)rsm)[i] = m; m += n * ln_k[i]; }
 	last_sig = map_key = 0;                       /* the next frame is drawn whole */
 }
-/* A beam with more lines than the tables have room for (ln_due, beam_set): larger ones from exec's fast RAM, the ones
- * before given back. Nothing may be at work on exec's memory lists: it is called with pc 0 from the write trap of a
- * program in user mode (chip.c loop_probe, trace_c: the program that sets the beam is at that write, whatever it has forbidden),
- * and from a tick (pc: where it interrupted, sr: the SR there) that interrupted a task or exec's idle loop with neither
- * Forbid nor Disable in effect (graphics' vertical blank server sets the beam of some monitors, in supervisor mode). Allocate and
- * Deallocate (LVO -186, -192: a0 the MemHeader, a1 the block, d0 its size), not AllocMem, whose Permit could switch tasks
- * here. Not while a program has the machine (on0, another ExecBase), and none without memory: the frame's lines are then
- * drawn each time (vecs_render: rsg 0). */
+/* exec's memory lists looked through (nothing may be at work on them), region by region up to the first that does not
+ * stand: a program that has the machine for itself may use chip RAM from address 0 on, where the header of its region
+ * lies. The region of fast RAM with the piece of sz bytes that lies highest, its MemHeader; without one 1 when all of them
+ * stand, else 0. ExecBase +38 ChkBase, +322 MemList; mh_Attributes +14, mh_First +16, mh_Lower +20, mh_Upper +24, mh_Free
+ * +28; mc_Next +0, mc_Bytes +4 */
+static __attribute__((noinline, optimize("Os"))) u32 ln_lists(u32 sz)
+{
+	u32 h = *(u32 *)(ln_x + 322), c, p, e, n, k, b, at = 0, r = 0;
+	if (*(u32 *)(ln_x + 38) != ~ln_x) return 0;
+	for (k = 64; k; k--, h = *(u32 *)h) {
+		if ((h & 1) || !ram_addr(h)) break;
+		if (!*(u32 *)h) return r ? r : 1;            /* the list's end */
+		p = *(u32 *)(h + 20); e = *(u32 *)(h + 24); n = *(u32 *)(h + 28); b = 0;
+		for (c = *(u32 *)(h + 16); c; c = *(u32 *)c) {
+			if ((c & 7) || c < p || c >= e || !ram_addr(c) || *(u32 *)(c + 4) - 1 >= e - c) return r;
+			p = c + *(u32 *)(c + 4); n -= p - c;
+			if (p - c >= sz) b = c;
+		}
+		if (n) break;
+		if (b > at && (*(u16 *)(h + 14) & 4)) { at = b; r = h; }
+	}
+	return r;
+}
+/* the tables in use back to exec, whose lists stand */
+static __attribute__((noinline, optimize("Os"))) void ln_give(void)
+{
+	u32 h, r[6];
+	own_del(r[3] = (u32)rsm);
+	r[0] = LN_MEM(ln_n);
+	for (h = *(u32 *)(ln_x + 322); *(u32 *)h; h = *(u32 *)h)
+		if (r[3] >= *(u32 *)(h + 20) && r[3] < *(u32 *)(h + 24)) { r[2] = h; lvo_call(ln_x, -192, r); return; }
+}
+static u32 ln_s, ln_sn;                         /* a takeover has tables of its own (ln_fit): the ones before, their lines */
+static __attribute__((noinline, optimize("Os"))) void ln_back(void) { ln_give(); ln_set(ln_s, ln_sn); ln_s = 0; }
+/* A beam with more lines than the tables have room for (ln_due, beam_set; asked again at every frame drawn without
+ * them): larger ones from exec's fast RAM, the ones before given back. Nothing may be at work on exec's memory lists: it is
+ * called with pc 0 from the write trap of a program in user mode (chip.c loop_probe, trace_c: the program that sets the beam
+ * is at that write, whatever it has forbidden), and from a tick (pc: where it interrupted, sr: the SR there) that interrupted
+ * a task or exec's idle loop with neither Forbid nor Disable in effect (graphics' vertical blank server sets the beam of some
+ * monitors, in supervisor mode). Allocate and Deallocate (LVO -186, -192: a0 the MemHeader, a1 the block, d0 its size), not
+ * AllocMem, whose Permit could switch tasks here.
+ * While a program has the machine (rec_on; Forbid or Disable stay in effect, address 4 may be its own) a tick that
+ * interrupted a program's code in user mode does as well, or 256 ticks in a row (some three frames) that interrupted a
+ * program's code in supervisor mode or an interrupt's: under a single one of these exec's code could lie interrupted. exec's lists are
+ * taken as they lie behind the start's ExecBase, as far as they stand. These tables are the takeover's: the ones before
+ * stay allocated, and they are in use again when the program gives the machine back (vbr.c rec_take asks), the larger ones with
+ * exec again, and before a save or load (sav_c2p: a state holds exec's lists as they were at the takeover).
+ * None without memory or lists that stand: the frame's lines are then drawn each time (vecs_render: rsg 0). */
 __attribute__((noinline, optimize("Os"))) void ln_fit(u32 sr, u32 pc)
 {
-	u32 x = *(volatile u32 *)4, n = beam_nl(), sz = LN_MEM(n), old = (u32)rsm, t = 0, h, r[6];
-	if (on0 || x != ln_x || (sr & 0x700) || ((sr & 0x2000) && (!pc || !in_stop(pc)))
-	    || (pc && *(volatile u16 *)(x + 0x126) != 0xFFFF)) return;              /* IDNestCnt, TDNestCnt */
-	for (h = *(u32 *)(x + 322); *(u32 *)h && !t; h = *(u32 *)h)                   /* MemList: mh_Attributes +14 */
-		if (*(u16 *)(h + 14) & 4) { r[0] = sz; r[2] = h; t = lvo_call(x, -186, r); }
-	if (!t) return;
-	for (h = *(u32 *)(x + 322); *(u32 *)h; h = *(u32 *)h)                         /* mh_Lower +20, mh_Upper +24 */
-		if (old >= *(u32 *)(h + 20) && old < *(u32 *)(h + 24)) { r[0] = LN_MEM(ln_n); r[2] = h; r[3] = old; lvo_call(x, -192, r); }
-	own_del(old); own_add(t, sz);
-	ln_set(t, n);
+	static u8 tk;
+	u32 x = ln_x, n = beam_nl(), h, r[6];
+	if (in_render) return;
+	if ((sr & 0x700) || ((sr & 0x2000) && (!pc || !in_stop(pc))) || (pc && *(volatile u16 *)(x + 0x126) != 0xFFFF)) {     /* IDNestCnt, TDNestCnt */
+		if (!rec_on || !pc) return;
+		if (!vecs_prog_ram(pc)) { tk = 0; return; }
+		if ((sr & 0x2700) && ++tk) return;
+	}
+	if (!rec_on && *(volatile u32 *)4 != x) return;
+	ln_due = 0;
+	if (!ln_n || (ln_n >= n && (rec_on || !ln_s)) || !(h = ln_lists(LN_MEM(n)))) return;
+	if (ln_s) ln_back();
+	if (ln_n >= n || h == 1) return;
+	r[0] = LN_MEM(n); r[2] = h;
+	if (!(h = lvo_call(x, -186, r))) return;
+	if (rec_on) { ln_s = (u32)rsm; ln_sn = ln_n; } else ln_give();
+	own_add(h, LN_MEM(n));
+	ln_set(h, n);
 	puts_("[vecs] per-line tables: "); dec_(n); puts_(" lines\n");
 }
 static COLD void sig_alloc(void)
@@ -4078,13 +4123,6 @@ static __attribute__((noinline)) u32 row_sig(u32 a, u32 n, u32 h)
 	                        : "+d"(h), "+d"(s), "+a"(q), "=&d"(v), "+d"(k) : : "cc", "memory");
 	if (n & 2) { h = ((h << 5) | (h >> 27)) ^ *(const volatile u16 *)q; s += h; }
 	return h ^ ((s << 13) | (s >> 19));
-}
-/* VIA clocks since t0 (T2) at tick count k0: T2 wraps after 65536 clocks, the wraps from the ticks of 200
- * clocks that went by (as the tick's rnd_clk) */
-static u32 clk_since(u16 t0, u32 k0)
-{
-	u32 d16 = (u16)(t0 - t2_now());
-	return d16 + (((ticks_c - k0) * 200 - d16 + 32768) & 0xFFFF0000u);
 }
 
 static u32 sig_add(u32 h, u32 v) { return (h ^ v) * 16777619u; }
@@ -4392,7 +4430,7 @@ static __attribute__((noinline, optimize("Os"))) u32 scr_move(struct rsig *g, in
 				int r = rr < b ? (rr == q0 ? -1 : rr) : (q0 >= a && q0 < b ? q0 : -1);
 				if (r < 0) continue;
 				da = fb + (u32)r * fbrow; sa = fb + (u32)q0 * fbrow;
-				if (!bpp) row_move(da, sa, fbrow);
+				if (!bpp) { row_move(da, sa, fbrow); if (co) co->bd_rows((u32)r, (u32)r + 1, BD_NONE); }     /* its border with it */
 				else if (sx >= 0) row_move(da + n->ox * (u32)bpp, sa + (n->ox + (u32)sx) * (u32)bpp, (n->wm - (u32)sx) * (u32)bpp);
 				else row_move(da + (n->ox - (u32)sx) * (u32)bpp, sa + n->ox * (u32)bpp, (n->wm + (u32)sx) * (u32)bpp);
 				if ((u32)r < MAXROWS) { row_span((u32)r, da, n->ox, (u32)n->ox + n->wm, bg); ROW_MARK(r); }
@@ -4813,7 +4851,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	struct lrec *lw;
 	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv = 0, mb, mq = 0, sc, pass, kd, recd = 0, scx, b0, vw;
 	u32 cs = MREC->chip;
-	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1;
+	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1, bd;
 	/* the line layout (worked out again after a copper write; lay 0), kept from line to line: lay 1
 	 * bitplanes, lay 2 none */
 	u16 bplcon0 = 0, diwstrt, diwstop, ddfstrt = 0, ddfstop = 0, c1, dh = 0;
@@ -4867,6 +4905,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (!rtab) { rec_ok = 0; return; }                /* no tables: nothing drawn (rnd_alloc) */
 	struct rtab *const T = rtab;
 	rnd_nl = beam_nl(); rsg = ln_n >= rnd_nl ? rsm : 0;
+	if (!rsg) ln_due = 1;                             /* larger ones asked for again (ln_fit) */
 	rnd_bk = beam_var ? (u32)beam_hcc << 16 | beam_lines : 312;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 	if ((int)(nev = (u32)cop_again(copper_run())) < 0) return;
@@ -4991,10 +5030,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rnd_lap(RP_SIG);
 	if (!fb || !rgbl) { rec_ok = 0; return; }
 	direct = !clut_own || s_ham ? 0 : !s_multi ? 1 : s_xm ? 2 : 0;          /* 2: the frame CLUT */
+	bd = co && clut_chk ? co->bd_runs(ev, nev, r, direct) : 0;      /* the border's colours, their CLUT entries with them */
 	if (clut_own && (clut_chk || direct != last_direct || !clut_valid)) {
 		if (direct == 2) clut_load(xm->clut); else if (direct) clut_load(T->refpal); else clut_rgb332();
-		clut_chk = 0;
 	}
+	clut_chk = 0;
 	clut_direct = direct;
 	bgpx = direct == 1 && !s_bb ? 0 : direct ? bord_px(direct == 2 ? xm->clut : T->refpal, lastbg, s_bg24) : pix24(s_bg24);
 	full = sig != last_sig || direct != last_direct || (direct != 1 && dsig != last_dsig);
@@ -5002,7 +5042,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	sc = full && last_sig && ssig == last_ssig && direct == last_direct && (direct || dsig == last_dsig) && !s_multi && rec_ok;
 	/* the same with a palette that changes down the frame: no rows moved, but lines that stay (line_f) */
 	flip = full && last_sig && ssig == last_ssig && direct == last_direct && (direct == 1 || dsig == last_dsig) && rec_ok;
-	if (bgpx != lastbg || direct != last_direct) { fill_px(bgpx); lastbg = bgpx; full = 1; sc = flip = 0; }
+	/* another border colour: with the chips' module bd_fill's (below), but under the overlay */
+	if (direct != last_direct || lastbg == ~0u || (bgpx != lastbg && (!co || ovl_on))) { fill_px(bgpx); full = 1; sc = flip = 0; }
+	lastbg = bgpx;
 	last_direct = direct; last_dsig = dsig; last_ssig = ssig;
 #ifdef RNDCHECK
 	rnd_dsig = dsig;
@@ -5022,7 +5064,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* the last drawn frame again: nothing drawn (Idle frames, above) */
 	{
 		u32 ik = mb && cc && cc->ok && !(rnd_band & 8) ? idl_sig(r, sig) : 0, c0 = clk_since(tc, kc);
-		if (ik && ik == idl_key && cl_hit && !full && idl_same(cop, cs)) {
+		if (ik && ik == idl_key && cl_hit && !full && !bd && idl_same(cop, cs)) {
 			rnd_idle++;
 			if (fl_last) { fl_gap = 1; fl_last = 0; }
 			rnd_copclk += c0;                                    /* up to the look at the pages, */
@@ -5575,7 +5617,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * by it, at their own time) and BPLCON0's ERSY and LACE (beam_live, the tick). Not from a list read with the copper's
 	 * DMA off, which need not be one (Agony, Zool 2) */
 	if (!ci_off) {
-		cop_new = 0;
+		cop_new &= 2;
 		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xFC, 0x00 };
 		for (i = 0; i < sizeof kept; i++) {
 			u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
@@ -5602,6 +5644,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rec_ok = recd || (!full && rec_ok);
 	lmap[0] = vfirst; lmap[1] = hfirst; lmap[2] = hl; lmap[3] = oy; lmap[4] = ys; lmap[5] = shf;
 	idl_shf = lace_frame ? (u32)shf + 1 : 0;
+	if (co) co->bd_fill(lmap, full);        /* the rows left as well: none is gone below */
 	for (i = 0; i < MAXROWS / 32; i++) {
 		u32 gone = full ? rows_shown[i] & ~rows_now[i] : 0, k;
 		for (k = 0; gone; k++, gone >>= 1) if (gone & 1) fill_rows(i * 32 + k, i * 32 + k + 1, bgpx);
@@ -5614,6 +5657,26 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rnd_lap(RP_END);
 	(void)ys; (void)oy;
 }
+/* what the chips' module takes from here (chips/chips.h: an entry stands under its subject's heading) */
+const struct ch_cart ch_cart = {
+	.size = sizeof(struct ch_cart), .ops = sizeof(struct ch_ops),
+	/* the frame and its tables */
+	.rtab = &rtab, .xm = &xm, .xum = xum, .rows_shown = rows_shown, .rows_now = rows_now, .rlim = &rlim, .rnd_nl = &rnd_nl,
+	.last_sig = &last_sig, .beam_var = &beam_var, .beam_pal = &beam_pal, .chip_ecs = &chip_ecs, .chip_aga = &chip_aga,
+	.fill_span = fill_span, .m16_fill = m16_fill, .aga_setcol = aga_setcol, .ecs_shres24 = ecs_shres24,
+	/* the border */
+
+	/* the display window */
+
+	/* colours within a line */
+
+	/* CPU writes at their line */
+
+	/* sprites */
+
+	/* collisions */
+
+};
 
 /* ---- diagnostic table (diag.h): cells of this file and the parts the other files export ---- */
 _Static_assert(sizeof(struct ciat) == sizeof(struct dx_ciat) && __builtin_offsetof(struct ciat, last) == __builtin_offsetof(struct dx_ciat, last)
@@ -5679,7 +5742,7 @@ static void dx_fill(void)
 const struct sv_ent sv_vecs[] = {
 	SV(0x30, SVF_LIVE, ta_a), SV(0x31, SVF_LIVE, tb_a), SV(0x32, SVF_LIVE, ta_b), SV(0x33, SVF_LIVE, tb_b),
 	SV(0x34, SVF_LIVE, tod), SV(0x35, SVF_LIVE, tod_lat), SV(0x36, SVF_LIVE, toda_acc), SV(0x37, SVF_LIVE, pend_a),
-	SV(0x38, SVF_LIVE, pend_b), SV(0x39, 0, mask_a), SV(0x3A, 0, mask_b), SV(0x3B, 0, lastw_a), SV(0x3C, 0, lastw_b),
+	SV(0x38, SVF_LIVE, pend_b), SV(0x39, 0, mask_a), SV(0x3A, 0, mask_b),
 	SV(0x3D, SVF_LIVE, deliv_a), SV(0x3E, SVF_LIVE, deliv_b), SV(0x3F, SVF_LIVE, icr_taken_a), SV(0x40, SVF_LIVE, icr_taken_b),
 	SV(0x41, SVF_LIVE, cia_acc), SV(0x42, SVF_LIVE, cia_owed),
 	SV(0x48, SVF_LIVE, vpos_c), SV(0x49, SVF_LIVE, t2_acc), SV(0x4A, 0, beam_lq), SV(0x4B, 0, beam_hcc), SV(0x4C, 0, beam_lines),
@@ -5689,17 +5752,18 @@ const struct sv_ent sv_vecs[] = {
 	{ 0 }
 };
 /* before a save or a load: the site of a record's c2p routine taken out of the program's code and looked for again from
- * the next tick on, so that a state holds the program's own code and a load leaves no site without its word */
-COLD void sav_c2p(void) { if (c2p_rc) c2p_rec(c2p_rc); }
-/* after a load (sav.c sv_load, at the tick, IPL 6): what is worked out from the cells and the memory put back. The
- * time of the load counts for nothing (t2_last); the port pins and PRA's aliases, the drive lines; a program's interrupt
+ * the next tick on, so that a state holds the program's own code and a load leaves no site without its word. A takeover's
+ * per-line tables go back to exec (ln_fit), whose lists the state holds and the load puts back */
+COLD void sav_c2p(void) { if (c2p_rc) c2p_rec(c2p_rc); if (ln_s && ln_lists(0)) { ln_back(); ln_due = 1; } }
+/* after a load (savestate.c sv_load, at the tick, IPL 6): what is worked out from the cells and the memory put back. The
+ * time of the load counts for nothing (t2_last); the port pins, the drive lines; a program's interrupt
  * handlers looked at again (m68k.c: their code may be from before the rewrite); the copper's moves of the list the frame
  * runs, with the line reached in it (ci_done); the picture drawn whole, the palette with it */
 COLD void sav_follow(void)
 {
 	int i;
 	t2_last = t2_now();
-	pra_dirty = 1; pra_apply();
+	pra_apply();
 	cia_write(1, 1, CIAB(1));
 	for (i = 0; i < 8; i++) disp_said[i] = 0;
 	copper_run();

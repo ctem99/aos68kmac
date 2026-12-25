@@ -49,4 +49,4 @@ def main():
     print('echo replies %d' % replies)
     return 0 if replies >= a.count else 1
 
-sys.exit(main())
+if __name__ == '__main__': sys.exit(main())

@@ -1,6 +1,6 @@
 # Early Startup Control
 
-The menu module, the capability table, ghosting and Automatic, Paula levels, profiles, program records. Memory Options and
+The menu module, its layout, the capability table, ghosting and Automatic, Paula levels, profiles, program records. Memory Options and
 24-bit addressing: memory.md. Picasso96 Memory: p96.md. CPU Options: cartridge.md. Floppy Options:
 floppy.md. Hard Disk Options: drives.md. Kickstart Options: "Kickstart files" below. Serial Options: serial-midi.md. Index: ../README.md.
 
@@ -8,11 +8,12 @@ floppy.md. Hard Disk Options: drives.md. Kickstart Options: "Kickstart files" be
 
 With the mouse button held while Kickstart starts (from the loader's countdown on; stage 2 hands the
 button state over in HWINFO[22]), the fork of Kickstart 3.1's Early Startup Control (cart/bootmenu/,
-built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its own pages are unchanged; added: Hardware Options (Chip Set OCS/ECS/AGA/CD32/SAGA (cartridge.md "Chip set CD32", "Chip set SAGA"), Agnus PAL/NTSC ("NTSC chip set"), CD Audio: a disc's music by Mac Sound or by the CD-ROM Drive (cartridge.md "Chip set CD32"), Memory: the
+built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its
+own entries and words are Commodore's, the screen and the places the port's ("Layout"); added: Hardware Options (Chip Set OCS/ECS/AGA/CD32/SAGA (cartridge.md "Chip set CD32", "Chip set SAGA"), Agnus PAL/NTSC ("NTSC chip set"), CD Audio: a disc's music by Mac Sound or by the CD-ROM Drive (cartridge.md "Chip set CD32"), Memory: the
 setting in effect and Memory Options..., Floppy Options..., Hard Disk Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Automatic (By Render Time), Every Frame or Every Second Frame: how
 often the Amiga display is drawn onto the Mac screen, HWINFO[14], the cartridge's render divisor ("Display Updates Automatic"); the program's
 frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default or one of the Mac
-video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM; the line below it says when
+video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM; the line above the buttons says when
 Chip Set CD32 is chosen and the boot disk has no file for its saved games: cartridge.md "Chip set CD32", NVRAM), Memory Options
 (reached from Hardware Options; Use and Save return there), Joystick Options (keyboard joystick on port 2:
 layer, Layout 1 Button/2 Buttons/CD32, keys, presets; Command-Control-J toggles it in AmigaOS;
@@ -20,7 +21,7 @@ lowlevel.library ReadJoyPort is redirected for port 1; in layout CD32 the pad's 
 programs that clock the pad themselves, cart/adb.c) and Serial Options (debug console, default
 baud, Wi-Fi Link Peer, MIDI Clock, Paula Serial: serial-midi.md "MIDI and the serial ports", "Serial link over
 Wi-Fi"). Use keeps them in the handoff page HWINFO; Boot ends with ColdReboot, which applies
-them. Full Check... (left column) opens the Full Check page, whose Restart restarts the Mac into the
+them. Full Check... opens the Full Check page, whose Restart restarts the Mac into the
 Full Check (diagnostics.md "Full check"). Save also writes them to the reserved last block of the AOS31_Payload partition (bootcfg.h),
 which stage 2 reads at every Mac startup. Display Mode takes effect there: stage 2 sets the depth
 through the video driver (cscSetMode); another resolution of the display's mode family (for example VGA /
@@ -39,7 +40,7 @@ The menu is a module on the boot disk, not part of the cartridge:
   menu code is loaded.
 - Otherwise it reads the module through macscsi.device (no DOS) and relocates it into allocated memory.
   The module is `$(O)/bootmenu.mod`: bootmenu.c linked at 0 (bm_mod.ld), an AmigaDOS load file of one
-  HUNK_CODE with HUNK_RELOC32 (p96/elf2hunk.py), 72,980 bytes with its zeroed data (RELEASE=1 70,520).
+  HUNK_CODE with HUNK_RELOC32 (p96/elf2hunk.py), 104,056 bytes with its zeroed data (RELEASE=1 100,328).
 - Code that only the menu runs is built into the module, not the cartridge (Makefile BMCOBJ): the
   Hardware Diagnostic (cart/diagrun.c) and the file picker's search and load (cart/floppy/adfsearch.c). They
   reach the extension through the call table (bm_calls.h version 8, bm_cart.h), so a menu that is
@@ -83,7 +84,7 @@ What this machine or configuration cannot do is ghosted (cart/bootmenu/bootmenu.
 | Helper | Use |
 |---|---|
 | `GhostGadget(gd, gadget, ghost, label)` | a whole gadget: GA_Disabled, gadtools' own rendering; after CompletePage, or at creation with GA_Disabled |
-| `GhostEntries(gd, gadget, kind, &ng, labels, spacing, mask, active)` | single entries of an MX_KIND or CYCLE_KIND gadget: bit n of mask = entry n; ng is the NewGadget the gadget was made from, spacing its GTMX_Spacing, active the entry it shows. Called right after the gadget is created, before CompletePage |
+| `GhostEntries(gd, gadget, kind, &ng, labels, mask, active)` | single entries of an MX_KIND or CYCLE_KIND gadget: bit n of mask = entry n; ng is the NewGadget the gadget was made from, active the entry it shows. Called right after the gadget is created, before CompletePage |
 | `GhostEvent(gd, gadget, &code)` | called by EventLoop for every GADGETDOWN/GADGETUP: a ghosted MX entry is refused (the gadget returns to its entry, TRUE), a cycle gadget moves on to the next entry it can take in the direction it was turned (FALSE, code corrected) |
 | `capVideo()`, `capSerial()` | capability checks on the capability table (no table: TRUE) |
 
@@ -160,8 +161,36 @@ E-clock, 715909, in EClockFrequency, as it does unless graphics says REALLY_PAL 
 | `AutoResolve()` | the resolved values of every automatic setting into HWINFO and HWX; at the end of each Use |
 | autocfg.h `auto_apply`, `auto_fit`, `paula_ghost`, `auto_paula` | the resolution itself, shared with stage 2 |
 
-Main page: Kickstart's entries and Hardware Diagnostic... on the left, the port's settings pages and
-Profiles... on the right; below them Optimal Settings (left) and Kickstart Options... (right); row 124 is free in both columns.
+### Layout
+
+The menu's screen is HIRESLACE, 640 x 400 in 2 bitplanes (64,000 bytes of Chip RAM while the menu is open), for every chip
+set, PAL and NTSC: the cartridge draws an interlaced screen with a Mac pixel for a pixel, centred on the Mac's screen.
+
+Every page is made with the same values and helpers (bootmenu.c, "the common layout"): entries of one group stand in a box with its title,
+the boxes in two half columns or over the full width, the body centred between the title and the buttons.
+
+| Value | Pixels |
+|---|---|
+| Title, line below it | baselines 18 and 32 (TITLE_Y, SUB_Y) |
+| Body | x 20, 600 wide, between y 40 and 354 (BODY_X, BODY_W, BODY_T, BODY_B; PageTop centres it) |
+| Half columns | 292 wide at x 20 and 328 (COL_W, COL2_X) |
+| Box | title 12 below its top, first entry 20 below it; 10 to the entries at the sides (PAD), 6 below the last; 8 between two boxes (GAP) |
+| Field, button | 272 x 14 (FIELD_W), a step of 18 (ROW); with its label above it 30 (LROW) |
+| MX entry, line of text | a step of 14 (LINE) |
+| Row over the full width | label left of x 166 (WIDE_X), field, a third entry at x 448 (EXTRA_X) |
+| List as a page of its own | y 52, 600 x 212, its head at baseline 48 (LIST_Y, LIST_H, HEAD_Y) |
+| Lines above the buttons | baselines 344, 356 and 368 (INFO3_Y, INFO2_Y, INFO_Y; InfoLine) |
+| Buttons | 87 x 14 at y 378: x 68, 276 and 485 (USE_X, SAVE_X, CANCEL_X) |
+
+- A box's height comes from the number of its entries (BoxH: 26, 18 a field, 30 a field with its label above, 14 an MX entry or a line of text),
+  so an entry is added with Row, LRow, WideRow or MxAt in its box and by one more in that box's BoxH.
+- Main page: Startup (Boot Options..., Kickstart Options...), Hardware (Display Options..., Hardware Options..., CPU Options...,
+  Joystick Options..., Serial Options...), Diagnostic (Expansion Board Diagnostic..., Hardware Diagnostic..., Full Check...),
+  Settings (Profiles..., Optimal Settings). Hardware Options: Chip Set with Agnus, Display, Sound, Memory and Drives.
+- The console (not with RELEASE=1) says where everything is, in pixels of the menu's screen, so a run finds an entry by its name:
+  `[bootmenu] page <title>`, then `[bootmenu] box <x> <y> <width> <height> <title>` and
+  `[bootmenu] gadget <id> <x> <y> <width> <height> <label>` ("-" for one without a title or label; an MX gadget is one line, its entries 14 apart), and
+  `[bootmenu] page complete` when the page can be used.
 
 ### Display Updates Automatic
 
@@ -201,6 +230,8 @@ block v4 [49]): Disabled, Minimum, Standard, Maximum, with Automatic first.
 - 16-bit output: every sound chip audio.c drives (ASC, EASC; the capability table's sound output
   bits are 8 on all of them) has 8-bit FIFOs, so Standard and Maximum always dither to 8 bits. A
   16-bit path needs a driver for a 16-bit sound chip (AV Macs, AHI).
+- AHI's sound (ahi.md) goes through the same mixer and the same 8 bits: dithered at Standard and Maximum, cut at Minimum, heard alone at
+  Disabled. Maximum's filters leave it as it is, and the cost measured below is Paula's alone.
 - Ghosting (autocfg.h paula_ghost): without a sound chip every level but Disabled; otherwise a level
   whose cost exceeds half the CPU (CPU index from stage 2). Automatic takes the highest level that
   costs at most 20 % (auto_paula).

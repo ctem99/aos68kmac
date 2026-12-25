@@ -20,14 +20,13 @@ Each entry states what holds now and why. How it works in detail: the code named
   INTREQ bit (tasks.asm 822). Interrupt servers expect A0 = $DFF000 (interrupts.asm 1115). The registers
   therefore exist at their Amiga addresses, and no code is patched. tools/hwscan.py and hwscan2.py list
   where the Kickstart 3.1 source touches the custom chips and CIAs, per module.
-- The custom page $DFF000 and the CIA pages $BFE000/$BFD000 are RAM cells. The CIA pages are mapped read
-  only, so a read is a plain memory access; the custom page is mapped invalid, so a read raises an access
-  fault that brings VPOSR/VHPOSR to the beam's position at that moment and lets the instruction read the
-  cells once. A write raises an access fault (format $7 frame); the handler
+- The custom page $DFF000 and the CIA pages $BFE000/$BFD000 are RAM cells, mapped invalid: a read raises an access
+  fault that brings VPOSR/VHPOSR to the beam's position, or the CIAs' timers and TODs to their counts, at that moment
+  and lets the instruction read the cells once. A write raises an access fault (format $7 frame); the handler
   completes the pending write-backs through custom_write() and cia_write(), which give the registers their
   hardware meaning (boot/cart/chip.c, vecs.c). A MOVEM to a page runs once with the page writable under
-  trace, and the changed cells are replayed. On VBR 0, and while the TOD read latch holds them, the CIA pages
-  are invalid too (boot/docs/cartridge.md "WHDLoad", boot/cart/vecs.c tod_lat).
+  trace, and the changed cells are replayed. Kickstart's own CIA reads go through the cells' alias pages
+  (boot/docs/cartridge.md "The CIAs' registers").
 - Interrupts: the Mac sources (VIA1 tick, SCC, sound chip) arrive on the cartridge's own vector
   table (boot/cart/vbr.c) and set bits of a software INTREQ. Enabled bits are delivered through exec's
   IntVects as Amiga interrupt levels. exec is the stock one; there is no Mac variant of exec.
@@ -81,7 +80,8 @@ Each entry states what holds now and why. How it works in detail: the code named
   the same rules (boot/kssites.py for the built-in Kickstart, boot/kickfile/kssites.h for a file); a write that they do not find
   takes the trap. Counts and details: boot/docs/cartridge.md.
 - Open as speed measures: lazy masking (the cell's page write protected only while a Mac interrupt is pending),
-  and the same rewrites for loaded programs through a LoadSeg hook (per-game Line-A lists).
+  and the same rewrites for loaded programs through a LoadSeg hook, the places found while the
+  program runs, with no list per game.
 
 ## D5. The chipset in software, Picasso96 for speed, no chipset hardware
 

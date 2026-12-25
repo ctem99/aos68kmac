@@ -9,7 +9,8 @@ carries out on the Amiga; the Recorder checks that each such file is named by an
 Python: rows(build, amiga, kicks) are the extras, which mkdisk.py installs on a volume by their install functions;
 drawers(build, amiga, spare, kicks) returns {path below Install: (data, protection bits)}, the command included; put(vol, ...)
 writes them on an open amivol.Volume. spare: volumes.spares, the icons and the printer driver that an extra carries copies of for a system without them;
-an extra whose file is not among them is left out.
+an extra whose file is not among them is left out. A Take whose first source is the path it makes needs none: its spare is the file that the
+install function writes.
 Usage: python3 -I extras.py work/wb.hdf [--build out/release] [--amiga DIR] [--template system.hdf]
 puts SYS:Install with InstallExtras and Extras on a volume image (tests). --amiga: the directory of the programs that
 have no release build (hwp/HWProbe, macmidi, cdtest; default out)"""
@@ -21,15 +22,17 @@ import amivol, kickstarts, volumes
 
 TAB = '\t'
 MOST = 32                      # amiga/extras.c MAXEXTRA
+PATHS = 6                      # of a line Files: amiga/extras.c MAXFIELD without the word and the reason
 # the Startup-Sequence that the install scripts find while the drawers are made: what is added to it is the text of an action (EnvLine)
 STARTUP = b'C:Copy ENVARC: RAM:ENV ALL\nC:Assign ENV: RAM:ENV\n'
 # the extras as the installer's page Compatibility shows them: by group, in this order (the file Extra's lines Group and
 # Level); network and toolbox: recommended where the SCSI bus has the BlueSCSI's network device, a BlueSCSI with its Toolbox
 # on, else optional
 GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('Monitor', 'essential'))),
-          ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('HWProbe', 'recommended'))),
-          ('Software', (('WHDLoad', 'recommended'), ('CD32', 'optional'))),
-          ('Connections', (('AmiTCP', 'recommended'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('SharedFolder', 'toolbox'), ('MIDI', 'optional'), ('Printer', 'optional'))))
+          ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('DiskImageGui', 'optional'), ('MacFloppy', 'recommended'), ('HWProbe', 'recommended'))),
+          ('Software', (('WHDLoad', 'recommended'), ('AHI', 'recommended'), ('CD32', 'optional'))),
+          ('Connections', (('AmiTCP', 'recommended'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('SharedFolder', 'toolbox'), ('MIDI', 'optional'), ('Printer', 'optional'),
+                           ('Modem', 'optional'), ('Serial', 'optional'), ('Kermit', 'optional'))))
 
 
 KICKS = ('Software', 'Kickstarts', 'recommended')      # the group, name and level of the extra with the user's Kickstart files
@@ -101,10 +104,12 @@ def table(build, amiga, p96_files=None):
     the host script makes from the system's own. p96_files: Picasso96 2.0's files {name: data}, else those of $P96_INSTALL"""
     b = lambda *p: os.path.join(build, *p)
     a = lambda *p: os.path.join(amiga, *p)
-    p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, whd, tbfs = (
+    serial, kermit = script('amiga', 'serial_install.py'), script('amiga', 'kermit_install.py')
+    p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, whd, tbfs, mfd, ahi = (
         script(*p) for p in (('p96', 'install.py'), ('monitor', 'install.py'), ('amiga', 'install.py'), ('bench', 'hwprobe', 'install.py'),
                              ('cdfs', 'install.py'), ('diskimage', 'install.py'), ('cd32', 'install.py'), ('net', 'install.py'),
-                             ('amiga', 'midi_install.py'), ('amiga', 'printer_prefs.py'), ('amiga', 'whdload.py'), ('toolboxfs', 'install.py')))
+                             ('amiga', 'midi_install.py'), ('amiga', 'printer_prefs.py'), ('amiga', 'whdload.py'), ('toolboxfs', 'install.py'),
+                             ('macfloppy', 'install.py'), ('ahi', 'install.py')))
     fast, pipe = tools.TEMPLATE, 'Devs/DOSDrivers/PIPE.info'
     mount = lambda *names: [('Take', 'Devs/DOSDrivers/%s.info' % n, 'Mount', pipe) for n in names]
     driver = 'Devs/Printers/ImagewriterII'
@@ -130,9 +135,17 @@ def table(build, amiga, p96_files=None):
         ('DiskImages', 'Disk Image Files', 'ADF, HDF and ISO files as drives',
          lambda v: di.install(v),
          [('Mark', 'Devs/diskimage.device'), ('Needs', 'MacDisks')] + mount('IDF0', 'ICD0')),
-        ('CD32', 'CD32 Disc Support', 'cd.device, for CD32 programs started from their disc',
+        ('DiskImageGui', 'Disk Image Window', 'A window for ADF, HDF and ISO files as drives',
+         lambda v: di.install_gui(v),
+         [('Mark', di.GUI), ('Needs', 'DiskImages')] + [('Take', p, 'Copy', p) for p in di.GUI_LIBS]
+         + [('Files', 'The partition lacks the ReAction or ClassAct classes that the window is made of') + di.CLASSES[i:i + PATHS]
+            for i in range(0, len(di.CLASSES), PATHS)]),
+        ('MacFloppy', 'Mac Floppy Drive', 'PC and Mac disks in the Mac\'s own floppy drive',
+         lambda v: mfd.install(v, build),
+         [('Mark', 'Devs/macfloppy.device'), ('Needs', 'MacDisks'), ('Take', 'Tools/EjectFloppy.info', 'Tool', fast)] + mount('PCFD', 'MACFD')),
+        ('CD32', 'CD32 Disc Support', 'cd.device and a place for saved games, for CD32 programs',
          lambda v: cd32.install(v, lambda f: a(f) if f == 'cdtest' else b(f)),
-         [('Mark', 'Devs/cd.device')]),
+         [('Mark', 'Devs/cd.device'), ('Take', cd32.NV_LOCATION, 'Copy', cd32.NV_LOCATION)]),
         ('Ethernet', 'Ethernet', 'Network driver for the Mac\'s own Ethernet port',
          lambda v: net.install_driver(v, b('net'), 'macether.device'),
          [('Mark', 'Devs/Networks/macether.device'), no_stack]),
@@ -151,6 +164,17 @@ def table(build, amiga, p96_files=None):
         ('Printer', 'ImageWriter II', 'Printer driver, set up for the modem port',
          lambda v: prn.install(v),
          [('Mark', driver), ('Take', driver, 'Copy', 'Storage/Printers/ImagewriterII', driver)]),
+        ('Modem', 'Internet by Modem', 'PPP or SLIP over a serial port, with dialling',
+         lambda v: net.install_modem(v, b('net')),
+         [('Mark', net.MODEM + 'MacPPP'), ('Take', net.MODEM[:-1] + '.info', 'Drawer', 'Storage/Printers.info'),
+          ('Take', net.MODEM + 'MacPPP.info', 'Tool', fast), ('Take', net.MODEM + 'Settings.info', 'Text', fast), ('Take', net.MODEM + 'ReadMe.info', 'Text', fast),
+          ('Take', net.MODEM + 'Settings', 'Copy', net.MODEM + 'Settings'), no_stack]),
+        ('Serial', 'Serial Ports', 'Serial preferences in effect, SER1: for the printer port',
+         lambda v: serial.install(v, b('MacSerial')),
+         [('Mark', 'C/MacSerial'), ('Line', serial.LINE)] + mount('SER1')),
+        ('Kermit', 'Kermit File Transfer', 'Files over a null-modem cable to another computer',
+         lambda v: kermit.install(v),
+         [('Mark', 'C/kermit')]),
         ('WHDLoad', 'WHDLoad Settings', 'Options for WHDLoad on this Mac; in effect where WHDLoad is installed',
          whd.install,
          [('Mark', whd.STORE + '/WHDLoad.prefs'), ('Take', whd.STORE + '.info', 'Drawer', 'Storage/Printers.info'),
@@ -159,6 +183,9 @@ def table(build, amiga, p96_files=None):
         ('SharedFolder', 'BlueSCSI Shared Folder', 'The shared folder on the SD card of a BlueSCSI as a disk',
          lambda v: tbfs.install(v, b('toolboxfs', 'ToolboxFileSystem')),
          [('Mark', 'L/ToolboxFileSystem')] + mount('SD0')),
+        ('AHI', 'AHI Sound', 'Sound of AHI programs through the Mac\'s sound output, beside Paula\'s',
+         lambda v: ahi.install(v, b('ahi')),
+         [('Mark', 'Devs/AHI/macsound.audio')] + [('Take', p, 'Copy', p) for p in ahi.OWN]),
     ], net
 
 
@@ -200,7 +227,7 @@ class Row:
     def lacks(self, spare):
         """the file that the extra is made from and that is not among the spares, None when it can be made"""
         have = {p.lower() for group, _ in spare for p in group}
-        return next((l[3] for l in self.lines if l[0] == 'Take' and l[3].lower() not in have), None)
+        return next((l[3] for l in self.lines if l[0] == 'Take' and l[3].lower() not in have and l[3] != l[1]), None)
 
     def drawer(self, spare):
         """({path below Extras/<key>: (data, protection bits)} without the file Extra, the empty drawers, KB on an FFS volume)"""
@@ -209,7 +236,7 @@ class Row:
         with contextlib.redirect_stdout(io.StringIO()): self.install(v)
         made, spare = set(), {}
         for l in self.lines:
-            if l[0] == 'Take': made.add(l[1]); spare[l[3].rsplit('/', 1)[-1]] = template.read(l[3])
+            if l[0] == 'Take': made.add(l[1]); spare[l[3].rsplit('/', 1)[-1]] = v.files[l[1]] if l[3] == l[1] else template.read(l[3])
             elif l[0] == 'Version':
                 made |= {l[1], l[1] + '.old'}
                 spare[l[1].rsplit('/', 1)[-1]] = v.files[l[1]]

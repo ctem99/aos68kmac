@@ -11,6 +11,8 @@ output and Shut Down. Index: ../README.md.
 | stage 1 | Boot blocks: NewPtr, READ CAPACITY(10) of the boot drive (2048-byte CD blocks served as 512), SCSI READ(10) of the payload (SCSI Manager, EMILE method); when that fails, stage 2 alone from the invisible file "Loader" of the HFS volume through the boot drive's driver; JSR to stage 2, return to the ROM when it returns | stage1.S |
 | gate | 68000 code, first in stage 2: the model (Gestalt or the ROM checksum), CPU, MMU and ROM checksum from low memory, the ROM header and Gestalt. Supported family: 32-bit addressing set (PRAM, restart) when needed, then stage 2 goes on. Any other Mac or emulator: message on the screen, Mac profile when asked, return to the ROM ("Other Macs") | gate.c, stage2.S |
 | stage 2 | Serial banner and machine facts, PTEST identity checks, physical RAM chunks (PTESTR per page, HWINFO[24..40]), memory layout and boot tables (memmap.h), CLUT, then takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches and MMU off, copy into the block, MMU on, jump $F800D2 | stage2.c, stage2.S, memmap.h |
+| stage 2, further displays | After the main screen's mode is set: each other slot (0, 9-$E) with an enabled video sResource, at most four. The card's own driver is opened (_Open with an SEBlock, as the Mac ROM does for its startup screen) and set to the monitor's resolution at the deepest of 32 and 16 bits, or 8 bits where the colour chip is known; its interrupt is turned off, the picture cleared to black, and the record put into HWX[20], [21], [24..63]. A display that fails is left out with a log line; with 24-bit addressing none is opened. Nothing is written to PRAM or to a card | s2video.c, boards.h |
+| stage 2, game pads | Last before the takeover, through the Mac's ADB Manager: the pads known by their handler ID and original address are looked for, switched to their pad mode and, where one holds the keyboard's address 2 or the mouse's 3 beside a second device of that kind, moved to a free address (8 to 14), the keyboard or mouse to its own. The first one found goes to the cartridge in HWINFO[22] bits 8-15 (address, type). The only keyboard and the only mouse are left as they are. Test build with a pad made of qemu's second mouse (`-device adb-mouse`): `make S2FLAGS=-DPADSIM=<type> O=out/s2pad` | s2pad.c, pad/pad.h |
 
 The parts that run after the takeover: cartridge.md "Cartridge".
 
@@ -34,6 +36,9 @@ the drives module puts it in its place before DOS and exec restarts with it: boo
   serial says why.
 - Keys held at the Mac startup or during stage 2's 3 s countdown: P the Mac profile ("Machine
   reports"), F the Full Check's Mac part (diagnostics.md "Full check"), D the hardware test (diagnostics.md "Hardware test").
+- Key held at the Mac startup only: M, the Mac's next startup disk (Mac OS), with nothing changed: neither the disk nor
+  the startup disk chosen in PRAM is written, and the next startup without the key is AmigaOS again. It is read once,
+  at the start of stage 2, not in the countdown, and goes before P, D and F.
 
 ## Other Macs
 
@@ -67,7 +72,7 @@ HFS volume) and starts from the next startup device, as with a disk that does no
   (rom_parts, fontgen.py glyphs), in the payload's stage 2 and in "Loader", so the fallback has it as well.
 - Status for test beds: ApplScratch $A78 holds 'S1' and stage 1's error, then 'S2' and the gate's
   status (1 identified, 2 supported, 3 restart for 32-bit addressing, 4 message, 5 Kickstart not read,
-  6 returned, 7 returned with the Mac profile, 8 precondition failed, 9 takeover); $A7C the Gestalt
+  6 returned, 7 returned with the Mac profile, 8 precondition failed, 9 takeover, 10 M held); $A7C the Gestalt
   machine type ($FFFFFFFF without Gestalt), $A80 CPUFlag and the ROM version word.
 - Results per model: tests/models.py.
 
@@ -77,10 +82,10 @@ macdrv/macdrv.S (out/macdrv.bin, 1456 bytes) is the driver in the driver partiti
 from the boot disk and from every other disk whose map names it, and the ROM, stage 2's Mac profile and
 Mac OS read and write the disk's Apple_HFS partitions through it.
 
-The Apple_HFS partition is made with hfsutils (mkimage.py hfs_volume: hformat, the report files, "Loader").
+The Apple_HFS partition is made by hfswrite.py (mkimage.py hfs_volume: the report files, "Loader", the save states' slot files).
 The libhfs of hfsutils leaves each fork's first allocation block in the catalog records (filStBlk,
-filRStBlk); mkimage.py sets both to zero (hfs_clear_reserved), since fsck_hfs otherwise reports the new
-volume as corrupt ("Reserved fields in the catalog record have incorrect data", 10 records).
+filRStBlk); hfswrite.py leaves both zero, since fsck_hfs otherwise reports the new volume as corrupt
+("Reserved fields in the catalog record have incorrect data").
 
 - Driver partition: blocks 64-95 hold out/macdrv.bin as the "Macintosh" Apple_Driver. `make DRIVER=<disk image>` copies
   the driver partition of a disk image instead (Makefile DONOR: an A/UX 3.1 disk image).
@@ -129,6 +134,9 @@ requests: the A/UX driver's figures match polled transfers. Not measured on a Qu
 
     ==== stage 2 loader v0 ...
     [s2] ... machine facts ...
+    [s2] display: slot C sRsrc 80 mode 81 640x480x32 row 4096 at $FC001000 colours 0     (a line per further display; colours: boards.h BRK_*)
+    [s2] Not used: display in slot C (no mode)      (one left out: no mode, no driver, open or mode with the error, address)
+    [s2] ADB pad: none                              (or its name and address: Gravis Blackhawk, address 8)
     [s2] taking over in 3 s ......
     [vecs] cartridge early hook (exec coldstart), boot #01
     [vecs] ICR reads rewritten to read-clear stubs: 02, DISABLE/ENABLE to stubs: a1, plain-register writes to the alias: dd
