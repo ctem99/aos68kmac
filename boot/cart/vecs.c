@@ -5961,11 +5961,11 @@ const struct ch_cart ch_cart = {
 	/* colours within a line */
 
 	/* CPU writes at their line */
-	.beam_live = beam_live, .trap_fr = &trap_fr, .s_firstp = &s_firstp, .s_lastp = &s_lastp, .on0 = &on0, .cop_ln = &cop_ln,
+	.beam_live = beam_live, .trap_fr = &trap_fr, .s_firstp = &s_firstp, .s_lastp = &s_lastp, .vbr_virt0 = &vbr_virt0, .cop_ln = &cop_ln,
 	.aga_pal = aga_pal, .pal_gen = &pal_gen, .spr_arm = &spr_arm, .cl_s = &cl_s,
 
 	/* sprites */
-	.sp_r = &sp_r, .ev = &ev_buf, .line_cop = line_cop, .cop_at = cop_at,
+	.sp_r = &sp_r, .line_cop = line_cop, .cop_at = cop_at,
 
 	/* collisions */
 	.spr_clx = &spr_clx, .spr_clxp = &spr_clxp, .spr_cq = &spr_cq, .spr_cqm = &spr_cqm, .spr_cqp = &spr_cqp, .clx_rd = &clx_rd,

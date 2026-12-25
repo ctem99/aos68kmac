@@ -361,6 +361,7 @@ static u32 cw_ps[256], cw_pe[256];              /* the palette as it came; as th
 static u16 cw_cl[512], cw_cv[256];              /* the copper's last move: line (CW_NONE: none), value */
 static u8 cw_arm, cw_rarm;
 static struct { u32 n; struct cev e[CW_EV + 5 * CW_N]; } cw_l;     /* a colour: twice with BPLCON3, and that back at its line's end */
+static const struct cev *cw_ev;                 /* the frame's moves as they are drawn: the copper's, or cw_l */
 static struct cslot *cw_slot;                   /* the copper's list: its signatures are not the merged one's */
 static u32 cw_now(u32 k)                        /* key k's value: a colour, or a cell, with a sprite's arming in bit 16 */
 {
@@ -401,7 +402,7 @@ static __attribute__((noinline)) void cw_start(int l3)
 			}
 			bad = !l3 && cw_b1 - cw_b0 > CW_NEAR && CW_LINES - cw_b1 < CW_NEAR + 4;
 			cw_bc = !bad; cw_bi = c->l.n;
-			cw_tol = cw_bl == 2 || (*cc->on0 && !(*(const u16 *)*cc->trap_fr & 0x0700)) ? 1 : CW_FAR;
+			cw_tol = cw_bl == 2 || (*cc->vbr_virt0 && !(*(const u16 *)*cc->trap_fr & 0x0700)) ? 1 : CW_FAR;
 		}
 	}
 	cw_tt = (f << 11 | ln) + 1; cw_bb = (u8)bad;
@@ -536,6 +537,7 @@ static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
 	const struct cwe *a, *b;
 	const u32 f = *cc->ci_frame, w = cw_b1 - cw_b0 > CW_LONG ? 1 : 4;
 	u32 i, j, k, m, n, t, v, arm, c2, c3, w3, lo, any = 0, cop;
+	cw_ev = ev;
 	cw_b0 = cw_b1 = CW_LINES;
 	cw_go = cw_bl && (u16)(cw_t2 - bmc->t2()) < CW_GAP;
 	if (c->fr != f) { p = c; c = 0; }               /* no write in the picture yet */
@@ -630,7 +632,7 @@ static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
 		if (c2 != c3) cw_put(&n, ln, 0x106, c2 = c3);
 	}
 	while (j < nev) cw_l.e[n++] = ev[j++];
-	cw_l.n = n; cw_on = 1;
+	cw_l.n = n; cw_on = 1; cw_ev = cw_l.e;
 	return (const struct evl *)(const void *)&cw_l;
 }
 /* the copper's last move to key k stands: no write of the CPU came after it in this frame */
@@ -678,14 +680,14 @@ static struct { const struct cev *e; const u16 *r; int y; u16 dm; } sp_l;       
 static int sp_line(int y, int sm, u32 en, const u16 *r, u16 dm, int vw)
 {
 	u16 c0 = r[0x100 >> 1];
-	const struct cev *e = *cc->ev + en;
+	const struct cev *e = cw_ev + en;
 	struct sp_lines *g = cc->sp_r;
 	int n = 0, a = y < 32 ? 0x15 : y & ~31, b = (y | 31) + 1;     /* $15: behind the vertical blank */
 	if (!(sm | sp_had[y & 511] | g->dat) || *cc->beam_var) return 0;
 	sp_l.e = 0; sp_l.r = r; sp_l.y = y; sp_l.dm = dm;
 	if ((sm || sp_had[y & 511]) && SP_BORD(c0, r[0x106 >> 1])) n = 1;
 	if (vw && g->dat && !((c0 & 0x40) && *cc->chip_ecs && !*cc->chip_aga))
-		for (; e > *cc->ev && e[-1].line == (u16)y; e--) {
+		for (; e > cw_ev && e[-1].line == (u16)y; e--) {
 			if (!sp_l.e) sp_l.e = e;
 			if (EV_REG(e[-1]) == 0x110 && EV_AT(e[-1])) { n |= 2; break; }
 		}
@@ -708,7 +710,7 @@ static void sp_end(void) { if (cc->sp_r->n && ++sp_n > SP_IDLE) { cc->sp_r->n = 
 static int sp_fill(u8 *L, int a, int b, int w, int x0, int res, u32 am, int out)
 {
 	static const u8 bws[4] = { 0, 1, 1, 2 };
-	const struct cev *const ev = *cc->ev, *const e = sp_l.e, *f, *q;
+	const struct cev *const ev = cw_ev, *const e = sp_l.e, *f, *q;
 	const u16 *const r = sp_l.r;
 	const struct cop_ln *l;
 	const int aga = *cc->chip_aga, bw = aga ? bws[r[0x1FC >> 1] & 3] : 0, per = (64 << bw) >> res;

@@ -94,7 +94,7 @@ struct ch_cart {
 	void (*beam_live)(void);
 	unsigned int *trap_fr;                          /* the frame of the write trap at work: the writer's SR first */
 	int *s_firstp, *s_lastp;                        /* the picture's first and last line in the frame scanned last, -1: none */
-	int *on0;                                       /* VBR 0: a read of the beam traps and is exact */
+	unsigned char *vbr_virt0;                       /* a takeover: a read of the beam traps and is exact */
 	unsigned short *cop_ln;                         /* the line of the copper's move that set COPER in INTREQ, CW_NOLN: none since */
 	unsigned int *aga_pal, *pal_gen;
 	unsigned char *spr_arm;
@@ -102,7 +102,6 @@ struct ch_cart {
 
 	/* sprites */
 	struct sp_lines *sp_r;
-	struct cev **ev;                                /* the frame's moves */
 	const struct cop_ln *(*line_cop)(const unsigned short *r, unsigned short dm, unsigned int y);    /* the copper's cycles of line y */
 	int (*cop_at)(const struct cop_ln *l, int s);   /* the colour clock of the copper's cycle s (EV_AT less 1) on a line like l */
 
