@@ -38,6 +38,7 @@
 #include "diag.h"
 #include "../cd32/akiko.h"
 #include "../saga/saga.h"
+#include "../chips/chips.h"
 #define MREC ((const struct mm_rec *)MM_REC_ADDR)
 
 volatile u16 *cw = (volatile u16 *)0x00DFF000;
@@ -1364,13 +1365,16 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 				if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = F32(2); } else beam_n = 0;
 			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
 			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) vb_poll(frame);   /* INTREQR (vecs.c) */
-			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines kept for it (sprite.c) */
-				clx_rd = 1;
-				if (spr_cqn) spr_late();
-			}
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
 			beam_live();
 			if (!(fa & 0xFFC) || ((fa - 0x01C) & 0xFFF) < 4) blit_rd(F16(0) >> 8 & 7);      /* DMACONR, INTREQR */
+			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines the beam has passed (chips/chips.c), */
+				if (co) co->cx_read();
+				else {                                     /* or all kept for it (sprite.c) */
+					clx_rd = 1;
+					if (spr_cqn) spr_late();
+				}
+			}
 			pte_put(pte_custom, PTE_CUS_WP, 0x00DFF000);
 			rd_tr = 1;
 			trace_one(frame);

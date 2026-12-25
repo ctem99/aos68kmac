@@ -389,7 +389,7 @@ table", at address 0 as on a 68000.
   before. The suite's test windows rewrites a list in place with COP1LC kept, and two lists in one page switched
   every frame (bench/wintest).
 - Idle frames (cart/vecs.c "Idle frames"): a render that finds the last drawn frame again draws nothing and goes
-  through no line; it writes that frame's collisions to CLXDAT again and draws the status overlay. The frame is the
+  through no line; that frame's collisions count again for CLXDAT, and it draws the status overlay. The frame is the
   same when the renderer is on the M bits, the copper list was reused (the same kept list as the last drawn frame's),
   no full redraw is due (display setup, CLUT, the colours shown, the background), the sprite registers (pointers,
   POS, CTL, DATA, DATB and the CPU's arming), CLXCON, CLXCON2 and DMACON are as then, no c2p copy is newer than the one drawn, an interlaced frame shows the same field, and no chip RAM page the
@@ -425,10 +425,10 @@ table", at address 0 as on a 68000.
   enabled in CLXCON where those planes' bits lie. They are kept in 24 KB behind the copper's moves in their fast RAM block, in 1 KB
   of the renderer's tables without fast RAM; a line that finds no room has the kept ones worked out first. The program's
   first read of CLXDAT after the render (the custom page traps every read; an access that covers $DFF00E or $DFF00F)
-  works them out, the planes read as they stand then, and adds them to the cell, as does a save state before it saves
-  the cells; a frame whose CLXDAT nobody reads before the next render does not pay for them. A program that has read
-  CLXDAT once since the takeover may read it again after it has drawn over the planes: from then on lines with planes enabled are
-  worked out at the end of each render. It goes by words of 32 pixels: a word of each sprite group's pixels, one of
+  works them out, the planes read as they stand then; a frame whose CLXDAT nobody reads before the next render does not pay
+  for them. A program that has read CLXDAT once since the takeover may read it again after it has drawn over the planes: from then
+  on lines with planes enabled are worked out at the end of each render, and every line's collisions are kept by themselves ("The
+  chips' module", collisions). It goes by words of 32 pixels: a word of each sprite group's pixels, one of
   where the even planes match and one of where the odd planes do, and an AND for each pair. The line's converted pixels take
   the place of its planes in ECS super-hires, and after a first read where a c2p copy stands for them; before it such planes count
   as they are in chip RAM. The suite's tests sprites and shres read CLXDAT with CLXCON 0 and with planes enabled.
@@ -506,7 +506,7 @@ table", at address 0 as on a 68000.
   (overscan: Sensible World of Soccer 336, Alien Breed II 330): the sides are cropped ("Place of a line"). At
   one Mac pixel a lores pixel, as before, such a game was half as wide as it should be.
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
-  enabled in CLXCON the first shown line sets it; else each line is kept for it (Collisions on demand) and looked at
+  enabled in CLXCON every shown line sets it; else each line is kept for it (Collisions on demand) and looked at
   when CLXDAT is read, until one matches. A frame that draws no line (M bits) thus still sets it.
 - Two playfields with a scroll of their own (BPLCON1 PF1H and PF2H differ): the rows of the even planes are shifted by longs
   into line with the odd ones (cart/vecs.c pl_shift), and one conversion makes the line; no second conversion and no merge of
@@ -997,14 +997,15 @@ driver polls as without the module.
 
 ### The chips' module
 
-Parts of the custom chips' emulation that no trap and no tick needs stand outside the cartridge, whose 1 MB block has no room for
+Parts of the custom chips' emulation that the traps and ticks can do without stand outside the cartridge, whose 1 MB block has no room for
 them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module table), with chips/chips.h between the two.
 
 - Loaded at every cold start (cart/bootmenu/bm_stub.c dv_stub_init, after the SCSI disks are there) into fast RAM and kept
   until the next one, in no save state (own_add). Console: "[bootmenu] chips module: <n> bytes from block <b>".
 - Without it (a boot disk that has none, a start of the cartridge without its disk, no fast RAM: "[bootmenu] Not loaded: chips module
   (<why>)"; one of another build: "[chips] of another build: not used") the cartridge's pointer co is 0, and each part is as the
-  comment at its call says: the border has one colour a frame, a line stands in the middle by its own width.
+  comment at its call says: the border has one colour a frame, a line stands in the middle by its own width, and CLXDAT holds the
+  whole frame's collisions at any line, which no read clears.
 - The cartridge calls it through struct ch_ops, which its entry ch_main returns; it reaches the cartridge's functions and
   variables through struct ch_cart (its values in cart/vecs.c), the one entry of the call table that is its own (bm_calls.h,
   version 12), and through that table's other entries. Both structures have a heading for each subject, and so have their values
@@ -1026,6 +1027,18 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
+- The collisions (chips.c "collisions"; HRM A, CLXDAT: "This address reads (and clears) the collision detection register"): from a
+  program's first read of CLXDAT on each line of a drawn frame has a word for what is found on it. cx_read, called by the trap of
+  the read (cart/chip.c acc_take), gives the lines between the read before and the beam, and forgets them; a line counts when the
+  beam has left it. cx_new, at the start of a frame that is drawn, takes over what the frame before it has behind its last read
+  (for 50 frames after a read). cx_pin, at its end, works out the kept lines whose planes the program may draw over. For bit 0
+  a run of lines with the same registers and no sprites is one kept line, looked at line by line until one matches; the lines below the
+  first match only by the read that needs them, with the planes as they are then. The first read of all gives the last drawn
+  frame's whole, and has the next frame drawn once from end to end. A frame that is not drawn has the last drawn one's collisions.
+  What nobody has read yet is in no save state.
+- Its cost: nothing for a program that does not read CLXDAT. For one that does (qemu, 32 ns an instruction, sprites on eleven lines
+  of a window of 256) a frame's first read takes 3 lines of the beam (0.2 ms), each further one less than one, and a frame drawn whole
+  ends where it did before.
 
 ### Interrupt stack
 
