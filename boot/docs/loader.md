@@ -30,7 +30,16 @@ the drives module puts it in its place before DOS and exec restarts with it: boo
 - If the Mac is in 24-bit mode, the gate sets 32-bit addressing in PRAM ($8A |= 5, as EMILE does)
   and restarts once (ROMBase+$0A ReStart at interrupt level 7), only on the supported family.
 - Serial: 9600 8N1, the same text on both mini-DIN-8 ports (modem = SCC A, printer = SCC B).
-- Screen: stage 2 paints black bands near the top as it progresses (1: screen found, 2: checks
+- Screen: the ball of Commodore's demo Boing! (1984) bounces in its room (s2boing.c, boing.h; stage2.c splash_*), out of stage 2 on the boot
+  disk alone, while the Mac ROM still runs. Stage 1 reads stage 2 first (about 100 KB) and then calls it after each further 32 KB
+  (stage2.S, early), so the picture is there while the rest is read, and goes on beside the checks and the settings until 3 seconds after its first
+  frame. Each tick of the Mac's is one frame of the demo's (60.15 a second for 60); a tick in which the ROM is busy is made up for at the
+  next. The demo's 320 x 200 pixels fill a 4:3 picture, the whole screen at 640x480 and 512x384. Checked (2026-12-25, qemu): 240 frames of the running demo have the
+  position, turn and colours computed here; at 640x480x8, under -icount shift=5 (32 ns an instruction), 176 of 179 frames were drawn and each was the
+  demo's to the pixel. Wider screens are drawn by a slower way and leave more frames out; 1, 2 and 4 bits show it in fewer colours. Run at 8 bits only (640x480, 800x600, 1152x870); 1, 2, 4, 16 and 32 bits, 512x384 and a real Mac not yet. No sound. Only seven places of the colour table are
+  changed, chosen through the driver's gamma table (cscGetGamma); a message box keeps its black and white. Not begun in 24-bit addressing (the
+  Mac restarts once then), with M held, or on a screen smaller than 320x200.
+- Where there is no such picture, stage 2 paints black bands near the top as it progresses (1: screen found, 2: checks
   passed, 3: takeover; a fourth band below them: Mac profile written, diagnostics.md "Machine reports"). A failed
   precondition (less than 8 MB of RAM, a memory map without identity-mapped RAM, a damaged payload)
   shows a message box ("Not started: Kickstart (...)"); the Mac then starts from its next disk and
