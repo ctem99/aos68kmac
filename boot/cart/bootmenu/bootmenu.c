@@ -388,7 +388,7 @@ static VOID  Places(VOID);
 #define MSG_HW_ECS             "ECS"
 #define MSG_HW_AGA             "AGA"
 #define MSG_HW_CD32            "CD32"
-#define MSG_HW_SAGA            "SAGA"
+#define MSG_HW_CHUNKY          "Chunky"
 #define MSG_HW_MEMORY          "Memory"
 #define MSG_HW_MAXIMUM         "Maximum"
 #define MSG_HW_CHIPONLY        "Chip Only"
@@ -1763,7 +1763,7 @@ volatile ULONG *rec = (volatile ULONG *)MM_REC_ADDR;
 #define DM_D(m) ((m) & 0xFF)
 #define HW_DM_SLOT(i) ((i) < 4 ? 44 + (i) : 56 + (i) - 4)
 
-static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, MSG_HW_CD32, MSG_HW_SAGA, NULL };
+static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, MSG_HW_CD32, MSG_HW_CHUNKY, NULL };
 static STRPTR chipAuto[7], p96Auto[4], drivesAuto[6], layerAuto[4], layoutAuto[5], consoleAuto[4], baudAuto[14];
 static char   autoText[12][AUTO_TEXT], serAutoText[AUTO_TEXT], midiAutoText[AUTO_TEXT], portAutoText[AUTO_TEXT];
 static STRPTR paulaLabels[]   = { MSG_DISABLED, MSG_HW_MINIMUM, MSG_HW_STANDARD, MSG_HW_MAXIMUM, NULL };
@@ -3517,7 +3517,7 @@ LONG  v;
     if ((v = AutoTake(AUTO_DISPLAY,d)) >= 0 && HWINFO[1] >= 4 && d <= DM_MAX + 1 && dmLabels[d])
         HWINFO[41] = dmModes[d];
     if ((v = AutoTake(AUTO_CHIPSET,c)) >= 0)
-        HWINFO[17] = (HWINFO[17] & ~27) | (v == 4 ? 19 : v == 3 ? 11 : v + 1);      /* CD32, SAGA: AGA and bit 3, 4 (bootcfg.h) */
+        HWINFO[17] = (HWINFO[17] & ~27) | (v == 4 ? 19 : v == 3 ? 11 : v + 1);      /* CD32, Chunky: AGA and bit 3, 4 (bootcfg.h) */
     if ((v = AutoTake(AUTO_P96,p)) >= 0)
         HWINFO[17] = (HWINFO[17] & ~0x100) | (v ? 0x100 : 0);
     GT_GetGadgetAttrs(ourGad[5],window,NULL,GTCY_Active,&u,TAG_DONE);
@@ -3973,7 +3973,7 @@ struct PickRec   *pr;
           | (HWINFO[17] & 0x40 ? 0x200000 : 0) /* Chip Set Display: Second, */
           | ((HWINFO[17] >> 10) & 3) << 22 | ((HWINFO[17] >> 14) & 3) << 24   /* the game pad's and the second keys' places, */
           | (hwChip() == 3 ? 0x40000 : 0)      /* the chip set CD32 (version 10), */
-          | (hwChip() == 4 ? 0x80000 : 0);     /* SAGA (version 11) */
+          | (hwChip() == 4 ? 0x80000 : 0);     /* Chunky (version 11) */
     for (s2 = 0, i = 0; i < 15; i++)
         s2 += b[i];
     b[15] = ~s2;

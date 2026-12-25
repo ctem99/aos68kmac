@@ -51,7 +51,7 @@ extern u32 trap_fr;                 /* the exception frame of such a write (chip
  * write (chip.c cus_plain; vecs.c patch_plain rewrites Kickstart's write sites to them). off even. */
 extern const u32 cus_plain[8];
 #define CUS_PLAIN(off) ((off) < 0x200 && (cus_plain[(off) >> 6] >> (((off) >> 1) & 31) & 1))
-extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 2 AGA, 3 CD32, 4 SAGA (chip.c) */
+extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 2 AGA, 3 CD32, 4 Chunky (chip.c) */
 /* DIWHIGH's cell ($1E4), bit 15, which the register has no use for: "If this register is written last in a sequence of
  * setting the display window, it sets direct start & stop positions without any implied high order bits as is with DIWSTRT &
  * DIWSTOP" (Commodore's AA specification p. 22). Its write sets the bit, one of DIWSTRT or DIWSTOP clears it, by the CPU
@@ -61,7 +61,7 @@ extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 
 /* BPLCON3 after a frame whose list left v in it, c the CPU's: the bits of the display are the list's; the colours' bank (bits 15-13)
  * and LOCT (bit 9) stay the CPU's, whose colour writes go by them at their own time */
 #define CON3_KEPT(c, v) ((u16)(((c) & 0xE200u) | ((v) & 0x1DFFu)))
-extern struct sg_ops *sg, *sg_p;           /* chip.c: the SAGA module, and only while its chip set is presented */
+extern struct sg_ops *sg, *sg_p;           /* chip.c: the Chunky module, and only while its chip set is presented */
 u32 pix24(u32 c);                          /* vecs.c: the Mac screen's pixel for a 24-bit colour */
 void row_move(u32 d, u32 s, u32 n);        /* vecs.c: n bytes into the frame buffer */
 extern struct ak_ops *ak;                        /* chip.c: the Akiko module (cd32/akiko.h) */
@@ -227,7 +227,7 @@ void low_open(void);                             /* chip.c: page 0 writable (the
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
 /* chip.c: the M-bit collector: users (bits of a byte per page) over regions, in exec
  * memory (vecs.c mb_alloc); mb_take: the pages of [lo, hi) written since user id took them last */
-enum { MBU_RND, MBU_DX, MBU_RTG, MBU_COP, MBU_SPR, MBU_SAV, MBU_SAGA };   /* renderer, diagnostic table (chip_mod_pages), rtg_shadow,
+enum { MBU_RND, MBU_DX, MBU_RTG, MBU_COP, MBU_SPR, MBU_SAV, MBU_CHUNKY };   /* renderer, diagnostic table (chip_mod_pages), rtg_shadow,
                                                        * copper list reuse, idle frames (sprite pages), save states
                                                        * (sav.c); 6-7 free */
 #define MB_REGIONS 2                             /* chip RAM with its mirrors below 2 MB; Picasso96 board memory in RAM */
