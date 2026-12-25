@@ -39,7 +39,7 @@ Probe sets:
 
 | Set | Contents | Changes |
 |---|---|---|
-| `FLOPPY` | SWIM mode at entry, IWM-to-ISM switch, SWIM or SWIM2, ISM registers, the clock of a SWIM2 (16 or 32 MHz, from the time of 21 bytes written with no drive enabled), the 16 status lines of both drives | controller mode, restored |
+| `FLOPPY` | SWIM mode at entry, IWM-to-ISM switch, SWIM or SWIM2, ISM registers, the parameters (of the four of a SWIM2 the chip keeps the high digits of late and early only; time 0 and time 1 are shown and marked), the clock of a SWIM2 (16 or 32 MHz, from the time of 21 bytes written with no drive enabled), the 16 status lines of both drives | controller mode, restored |
 | `FLOPPY MOTOR [CYL=n] [HEAD=n] [MODE=n]` | also: motor on, tacho rate, SETMFM, recalibration, seek; 450 ms captures (two revolutions) of the track in ten read modes: ISM MFM at setup `$28`, `$38`, `$20` with DD parameters, at `$28` with the HD parameters and with the parameters at entry, at `$28` restarted after each sector; IWM read at mode `$1F`, `$17`, `$0F`, `$07` (on a SWIM2 captures 1, 2 and 6 only, with its own four parameters and setup bit 3 by its clock: `$28` with 32 MHz, `$20` with 16 MHz); per capture bytes, mark bytes, `$A1` mark bytes, error register, first Amiga sector header with its header checksum or IBM ID; files S:Probe/Track_<cyl>_<head>_<capture>.bin (`MODE=n`: capture n only) | moves the drive; setup, parameter RAM and controller mode, restored; never writes, never ejects |
 | `FLOPPY MOTOR TRACKS [MODE=n]` | the capture of `MODE=n` (1 by default) on cylinders 0-79, heads 0 and 1 | as above; Ctrl-C ends it |
 | `SOUND` | sound chip registers, extension mixer state, `$804` bits per 1 ms while the FIFOs are fed with silence (all at once, 22254, 11127, 44509 bytes/s; extension mixer held), the four set-ups of the extension (tones of 440, 554, 659, 880 Hz) | tones; set-up 1 restored |
@@ -522,7 +522,7 @@ level is not measured: no record interface of the sound chip is known); the cloc
 read directly (VIA1 serial lines) against the ROM's view; ADB Talk R3 of addresses 1-15 (polled VIA1
 shift register); 53C96 registers, bus scan, selection timeout of a free ID, INQUIRY with parity
 checking, read rate, the scratch area write test; floppy controller parameter RAM (on a SWIM2 its
-four values, right when one or two readings a value give them back), the clock of a SWIM2, drive, disk, motor
+late and early times, by the high digits, the bits the chip keeps), the clock of a SWIM2, drive, disk, motor
 speed, recalibration, seek, track 0 capture, the write test on cylinder 79 (only with W and S); SONIC
 PROM and MAC loopback; slot ROMs read again; per RAM bank (stage 2's chunks, the payload buffer left
 out) data lines, address lines and March C- with two backgrounds, the RAM left zero. Results on the
