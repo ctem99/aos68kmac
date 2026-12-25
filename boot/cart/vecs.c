@@ -3845,7 +3845,7 @@ struct lrec {
 #define SA_WR    0x10                           /* rows written in the first round */
 /* in exec memory (ln_set; the cartridge has no room for it): none, every line drawn each frame. Behind it the tables
  * with an entry a line, for ln_n lines: LN_PAL from the start (sig_alloc), more from the first beam that has more
- * (ln_fit) to the next start */
+ * (ln_fit) to the next start, a takeover's to its end */
 struct rsig {
 	/* the pointers to them, in the order of ln_set's sizes */
 	u32 (*sig)[8];                              /* row signature per line and plane */
@@ -3883,26 +3883,74 @@ static __attribute__((noinline, optimize("Os"))) void ln_set(u32 m, u32 n)
 	for (i = 0; i < LN_T; i++) { ((u32 *)rsm)[i] = m; m += n * ln_k[i]; }
 	last_sig = map_key = 0;                       /* the next frame is drawn whole */
 }
-/* A beam with more lines than the tables have room for (ln_due, beam_set): larger ones from exec's fast RAM, the ones
- * before given back. Nothing may be at work on exec's memory lists: it is called with pc 0 from the write trap of a
- * program in user mode (chip.c loop_probe, trace_c: the program that sets the beam is at that write, whatever it has forbidden),
- * and from a tick (pc: where it interrupted, sr: the SR there) that interrupted a task or exec's idle loop with neither
- * Forbid nor Disable in effect (graphics' vertical blank server sets the beam of some monitors, in supervisor mode). Allocate and
- * Deallocate (LVO -186, -192: a0 the MemHeader, a1 the block, d0 its size), not AllocMem, whose Permit could switch tasks
- * here. Not while a program has the machine (on0, another ExecBase), and none without memory: the frame's lines are then
- * drawn each time (vecs_render: rsg 0). */
+/* exec's memory lists looked through (nothing may be at work on them), region by region up to the first that does not
+ * stand: a program that has the machine for itself may use chip RAM from address 0 on, where the header of its region
+ * lies. The region of fast RAM with the piece of sz bytes that lies highest, its MemHeader; without one 1 when all of them
+ * stand, else 0. ExecBase +38 ChkBase, +322 MemList; mh_Attributes +14, mh_First +16, mh_Lower +20, mh_Upper +24, mh_Free
+ * +28; mc_Next +0, mc_Bytes +4 */
+static __attribute__((noinline, optimize("Os"))) u32 ln_lists(u32 sz)
+{
+	u32 h = *(u32 *)(ln_x + 322), c, p, e, n, k, b, at = 0, r = 0;
+	if (*(u32 *)(ln_x + 38) != ~ln_x) return 0;
+	for (k = 64; k; k--, h = *(u32 *)h) {
+		if ((h & 1) || !ram_addr(h)) break;
+		if (!*(u32 *)h) return r ? r : 1;            /* the list's end */
+		p = *(u32 *)(h + 20); e = *(u32 *)(h + 24); n = *(u32 *)(h + 28); b = 0;
+		for (c = *(u32 *)(h + 16); c; c = *(u32 *)c) {
+			if ((c & 7) || c < p || c >= e || !ram_addr(c) || *(u32 *)(c + 4) - 1 >= e - c) return r;
+			p = c + *(u32 *)(c + 4); n -= p - c;
+			if (p - c >= sz) b = c;
+		}
+		if (n) break;
+		if (b > at && (*(u16 *)(h + 14) & 4)) { at = b; r = h; }
+	}
+	return r;
+}
+/* the tables in use back to exec, whose lists stand */
+static __attribute__((noinline, optimize("Os"))) void ln_give(void)
+{
+	u32 h, r[6];
+	own_del(r[3] = (u32)rsm);
+	r[0] = LN_MEM(ln_n);
+	for (h = *(u32 *)(ln_x + 322); *(u32 *)h; h = *(u32 *)h)
+		if (r[3] >= *(u32 *)(h + 20) && r[3] < *(u32 *)(h + 24)) { r[2] = h; lvo_call(ln_x, -192, r); return; }
+}
+static u32 ln_s, ln_sn;                         /* a takeover has tables of its own (ln_fit): the ones before, their lines */
+static __attribute__((noinline, optimize("Os"))) void ln_back(void) { ln_give(); ln_set(ln_s, ln_sn); ln_s = 0; }
+/* A beam with more lines than the tables have room for (ln_due, beam_set; asked again at every frame drawn without
+ * them): larger ones from exec's fast RAM, the ones before given back. Nothing may be at work on exec's memory lists: it is
+ * called with pc 0 from the write trap of a program in user mode (chip.c loop_probe, trace_c: the program that sets the beam
+ * is at that write, whatever it has forbidden), and from a tick (pc: where it interrupted, sr: the SR there) that interrupted
+ * a task or exec's idle loop with neither Forbid nor Disable in effect (graphics' vertical blank server sets the beam of some
+ * monitors, in supervisor mode). Allocate and Deallocate (LVO -186, -192: a0 the MemHeader, a1 the block, d0 its size), not
+ * AllocMem, whose Permit could switch tasks here.
+ * While a program has the machine (rec_on; Forbid or Disable stay in effect, address 4 may be its own) a tick that
+ * interrupted a program's code in user mode does as well, or 256 ticks in a row (some three frames) that interrupted a
+ * program's code in supervisor mode or an interrupt's: under a single one of these exec's code could lie interrupted. exec's lists are
+ * taken as they lie behind the start's ExecBase, as far as they stand. These tables are the takeover's: the ones before
+ * stay allocated, and they are in use again when the program gives the machine back (vbr.c rec_take asks), the larger ones with
+ * exec again, and before a save or load (sav_c2p: a state holds exec's lists as they were at the takeover).
+ * None without memory or lists that stand: the frame's lines are then drawn each time (vecs_render: rsg 0). */
 __attribute__((noinline, optimize("Os"))) void ln_fit(u32 sr, u32 pc)
 {
-	u32 x = *(volatile u32 *)4, n = beam_nl(), sz = LN_MEM(n), old = (u32)rsm, t = 0, h, r[6];
-	if (on0 || x != ln_x || (sr & 0x700) || ((sr & 0x2000) && (!pc || !in_stop(pc)))
-	    || (pc && *(volatile u16 *)(x + 0x126) != 0xFFFF)) return;              /* IDNestCnt, TDNestCnt */
-	for (h = *(u32 *)(x + 322); *(u32 *)h && !t; h = *(u32 *)h)                   /* MemList: mh_Attributes +14 */
-		if (*(u16 *)(h + 14) & 4) { r[0] = sz; r[2] = h; t = lvo_call(x, -186, r); }
-	if (!t) return;
-	for (h = *(u32 *)(x + 322); *(u32 *)h; h = *(u32 *)h)                         /* mh_Lower +20, mh_Upper +24 */
-		if (old >= *(u32 *)(h + 20) && old < *(u32 *)(h + 24)) { r[0] = LN_MEM(ln_n); r[2] = h; r[3] = old; lvo_call(x, -192, r); }
-	own_del(old); own_add(t, sz);
-	ln_set(t, n);
+	static u8 tk;
+	u32 x = ln_x, n = beam_nl(), h, r[6];
+	if (in_render) return;
+	if ((sr & 0x700) || ((sr & 0x2000) && (!pc || !in_stop(pc))) || (pc && *(volatile u16 *)(x + 0x126) != 0xFFFF)) {     /* IDNestCnt, TDNestCnt */
+		if (!rec_on || !pc) return;
+		if (!vecs_prog_ram(pc)) { tk = 0; return; }
+		if ((sr & 0x2700) && ++tk) return;
+	}
+	if (!rec_on && *(volatile u32 *)4 != x) return;
+	ln_due = 0;
+	if (!ln_n || (ln_n >= n && (rec_on || !ln_s)) || !(h = ln_lists(LN_MEM(n)))) return;
+	if (ln_s) ln_back();
+	if (ln_n >= n || h == 1) return;
+	r[0] = LN_MEM(n); r[2] = h;
+	if (!(h = lvo_call(x, -186, r))) return;
+	if (rec_on) { ln_s = (u32)rsm; ln_sn = ln_n; } else ln_give();
+	own_add(h, LN_MEM(n));
+	ln_set(h, n);
 	puts_("[vecs] per-line tables: "); dec_(n); puts_(" lines\n");
 }
 static COLD void sig_alloc(void)
@@ -4866,6 +4914,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (!rtab) { rec_ok = 0; return; }                /* no tables: nothing drawn (rnd_alloc) */
 	struct rtab *const T = rtab;
 	rnd_nl = beam_nl(); rsg = ln_n >= rnd_nl ? rsm : 0;
+	if (!rsg) ln_due = 1;                             /* larger ones asked for again (ln_fit) */
 	rnd_bk = beam_var ? (u32)beam_hcc << 16 | beam_lines : 312;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 	if ((int)(nev = (u32)cop_again(copper_run())) < 0) return;
@@ -5688,8 +5737,9 @@ const struct sv_ent sv_vecs[] = {
 	{ 0 }
 };
 /* before a save or a load: the site of a record's c2p routine taken out of the program's code and looked for again from
- * the next tick on, so that a state holds the program's own code and a load leaves no site without its word */
-COLD void sav_c2p(void) { if (c2p_rc) c2p_rec(c2p_rc); }
+ * the next tick on, so that a state holds the program's own code and a load leaves no site without its word. A takeover's
+ * per-line tables go back to exec (ln_fit), whose lists the state holds and the load puts back */
+COLD void sav_c2p(void) { if (c2p_rc) c2p_rec(c2p_rc); if (ln_s && ln_lists(0)) { ln_back(); ln_due = 1; } }
 /* after a load (savestate.c sv_load, at the tick, IPL 6): what is worked out from the cells and the memory put back. The
  * time of the load counts for nothing (t2_last); the port pins, the drive lines; a program's interrupt
  * handlers looked at again (m68k.c: their code may be from before the rewrite); the copper's moves of the list the frame
