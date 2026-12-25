@@ -6,7 +6,8 @@
  * (WinUAE fsdb.cpp, "The on-disk format"): 600-byte records of valid (1 byte), protection bits (4 bytes,
  * big-endian), AmigaDOS name (257), name in the directory (257) and comment (81). A record exists only for
  * an object whose protection bits are not 0, whose comment is not empty or whose two names differ. The file
- * is not listed. Dates are the volume's own modification dates, as WinUAE takes them from the host.
+ * is not listed. A change writes its own record only; one no longer needed is marked not valid, and its place
+ * is taken by the next new one. Dates are the volume's own modification dates, as WinUAE takes them from the host.
  *
  * Mac attributes: the resource fork of a file "name" is the file "name.rsrc" (not listed; found when no
  * object of that name exists). Type and creator are the comment "TTTT/CCCC" of a file without a comment of
@@ -209,6 +210,7 @@ static struct fsdb *fsdb_get(struct vol *v, struct node *dir)
 			if (!buf[0]) continue;
 			if (!(r = calloc(1, sizeof *r))) { ok = 0; break; }
 			r->mode = ((u32)buf[1] << 24) | ((u32)buf[2] << 16) | ((u32)buf[3] << 8) | buf[4];
+			r->slot = pos / FSDB_REC;
 			strncpy(r->aname, (char *)buf + 5, 107);
 			strncpy(r->nname, (char *)buf + 5 + 257, 107);
 			strncpy(r->comment, (char *)buf + 5 + 2 * 257, 79);
@@ -243,68 +245,94 @@ static int fsrec_needed(const struct fsrec *r)
 	return r->mode || r->comment[0] || strcmp(r->aname, r->nname);
 }
 
-/* Writes a directory's records back: the file is made, rewritten or, without a record left, deleted */
-static int fsdb_put(struct vol *v, struct node *dir, struct fsdb *db)
+static void fsdb_remove(struct fsdb *db, struct fsrec *r)
 {
-	struct fsrec *r, **pp;
+	struct fsrec **pp;
+	for (pp = &db->recs; *pp; pp = &(*pp)->next) if (*pp == r) { *pp = r->next; free(r); return; }
+}
+
+/* Writes one record of a directory: to its place in the file, which is made for the first one, or, when it is not
+ * needed any more, out of the file and the list; the file goes with the last record. The other records are not
+ * touched, so power that goes meanwhile harms none of them. A new record in a place used before is written
+ * whole first and marked valid after that. */
+static int fsdb_put(struct vol *v, struct node *dir, struct fsdb *db, struct fsrec *r)
+{
+	struct fsrec *q;
 	struct ent e;
 	struct node *n;
 	void *fh = 0;
 	u8 *buf;
-	u32 pos = 0;
-	int err, have;
-	for (pp = &db->recs; (r = *pp); ) {
-		if (fsrec_needed(r)) pp = &r->next;
-		else { *pp = r->next; free(r); }
-	}
+	u32 pos = r->slot * FSDB_REC, len = FSDB_REC;
+	int err, have, keep = fsrec_needed(r), again = 0;
 	err = v->ops->lookup(v, dir, FSDB_NAME, &e);
 	if (err && err != E_NOTFOUND) return err;
 	have = !err;
-	if (!db->recs) return have ? v->ops->remove(v, dir, &e) : 0;
+	if (!keep) {
+		int in_file = have && !r->fresh;
+		fsdb_remove(db, r);
+		for (q = db->recs; q && !fsrec_needed(q); q = q->next) ;
+		if (!q) {
+			while (db->recs) fsdb_remove(db, db->recs);
+			return have ? v->ops->remove(v, dir, &e) : 0;
+		}
+		if (!in_file) return 0;
+		len = 1;
+	}
 	if (!have && (err = v->ops->create(v, dir, FSDB_NAME, 0, &e))) return err;
 	if (!(n = node_get(v, dir, &e))) return E_NOMEM;
-	if (!(buf = malloc(FSDB_REC))) { node_put(n); return E_NOMEM; }
+	if (!(buf = calloc(1, FSDB_REC))) { node_put(n); return E_NOMEM; }
 	if ((err = v->ops->open(v, n, &fh))) { node_put(n); free(buf); return err; }
-	for (r = db->recs; !err && r; r = r->next, pos += FSDB_REC) {
-		memset(buf, 0, FSDB_REC);
-		buf[0] = 1;
+	if (keep) {
+		again = r->fresh && pos < e.size;
+		buf[0] = (u8)!again;
 		buf[1] = (u8)(r->mode >> 24); buf[2] = (u8)(r->mode >> 16); buf[3] = (u8)(r->mode >> 8); buf[4] = (u8)r->mode;
 		strcpy((char *)buf + 5, r->aname);
 		strcpy((char *)buf + 5 + 257, r->nname);
 		strcpy((char *)buf + 5 + 2 * 257, r->comment);
-		if (v->ops->write(v, n, fh, pos, buf, FSDB_REC, &err) != FSDB_REC && !err) err = E_FULL;
 	}
-	if (!err && e.size > pos) err = v->ops->setsize(v, n, fh, pos);
+	if (v->ops->write(v, n, fh, pos, buf, len, &err) != (s32)len && !err) err = E_FULL;
+	if (!err && again) {
+		buf[0] = 1;
+		if (v->ops->write(v, n, fh, pos, buf, 1, &err) != 1 && !err) err = E_FULL;
+	}
+	if (err && pos >= e.size) { int e2; if ((e2 = v->ops->setsize(v, n, fh, e.size))) sys_lognum("metadata file not cut back", (u32)e2); }
+	if (!err && keep) r->fresh = 0;
 	v->ops->close(v, n, fh);
 	node_put(n);
 	free(buf);
 	return err;
 }
 
-/* The records as changed in memory go to the file; when that fails the cached records are dropped, so
+/* A record as changed in memory goes to the file; when that fails the cached records are dropped, so
  * the next reader sees what the file holds */
-static int fsdb_write(struct vol *v, struct node *dir, struct fsdb *db)
+static int fsdb_write(struct vol *v, struct node *dir, struct fsdb *db, struct fsrec *r)
 {
-	int err = fsdb_put(v, dir, db);
+	int err = fsdb_put(v, dir, db, r);
 	if (err) { sys_lognum("metadata file not written, directory", dir->id); fsdb_drop(db); }
 	return err;
 }
 
-static struct fsrec *fsdb_add(struct fsdb *db, const char *aname, const char *nname)
+/* A new record, in the first free place: with the protection bits the object has without one (the Mac's lock) */
+static struct fsrec *fsdb_add(struct fsdb *db, const char *aname, const char *nname, u32 mode)
 {
 	struct fsrec *r = calloc(1, sizeof *r), **pp;
 	if (!r) return 0;
 	strcpy(r->aname, aname);
 	strcpy(r->nname, nname);
-	for (pp = &db->recs; *pp; pp = &(*pp)->next) ;
+	r->mode = mode;
+	r->fresh = 1;
+	for (pp = &db->recs; *pp && (*pp)->slot == r->slot; pp = &(*pp)->next) r->slot++;
+	r->next = *pp;
 	*pp = r;
 	return r;
 }
 
-static void fsdb_remove(struct fsdb *db, struct fsrec *r)
+/* The record no longer holds anything, and leaves the file */
+static int fsdb_clear(struct vol *v, struct node *dir, struct fsdb *db, struct fsrec *r)
 {
-	struct fsrec **pp;
-	for (pp = &db->recs; *pp; pp = &(*pp)->next) if (*pp == r) { *pp = r->next; free(r); return; }
+	r->mode = 0; r->comment[0] = 0;
+	strcpy(r->nname, r->aname);
+	return fsdb_write(v, dir, db, r);
 }
 
 /* A record left for a name that no object has (its file was written before a change failed) is removed
@@ -313,7 +341,7 @@ static void fsdb_stale(struct vol *v, struct node *dir, const char *name)
 {
 	struct fsdb *db = fsdb_get(v, dir);
 	struct fsrec *r = fsdb_by_aname(db, name);
-	if (r) { fsdb_remove(db, r); fsdb_write(v, dir, db); }
+	if (r) fsdb_clear(v, dir, db, r);
 }
 
 /* ---- lookup ---- */
@@ -627,7 +655,7 @@ void vfs_close(struct ofile *f)
 			struct fsrec *r;
 			strcpy(base, n->name);
 			if (n->fork) base[strlen(base) - 5] = 0;
-			if ((r = fsdb_by_aname(db, base)) && (r->mode & P_ARCHIVE)) { r->mode &= ~(u32)P_ARCHIVE; fsdb_write(v, n->parent, db); }
+			if ((r = fsdb_by_aname(db, base)) && (r->mode & P_ARCHIVE)) { r->mode &= ~(u32)P_ARCHIVE; fsdb_write(v, n->parent, db, r); }
 		}
 	}
 	node_put(n);
@@ -670,7 +698,7 @@ int vfs_create(struct node *dir, const char *leaf, struct node **out)
 		if (!err && !e.fork && e.hasmeta) {
 			struct fsdb *db = fsdb_get(v, dir);
 			struct fsrec *r = fsdb_by_aname(db, e.name);
-			if (r) { r->mode = 0; r->comment[0] = 0; err = fsdb_write(v, dir, db); }
+			if (r) { r->mode = 0; r->comment[0] = 0; err = fsdb_write(v, dir, db, r); }
 		}
 		if (err) { node_put(n); return err; }
 		*out = n;
@@ -744,7 +772,7 @@ int vfs_delete(struct node *dir, const char *leaf)
 	}
 	if ((err = v->ops->remove(v, dir, &e))) return err;
 	db = fsdb_get(v, dir);
-	if ((r = fsdb_by_aname(db, e.name))) { fsdb_remove(db, r); fsdb_write(v, dir, db); }
+	if ((r = fsdb_by_aname(db, e.name))) fsdb_clear(v, dir, db, r);
 	return 0;
 }
 
@@ -757,10 +785,10 @@ int vfs_rename(struct node *dir, const char *leaf, struct node *ndir, const char
 	struct fsrec *r;
 	u32 mode;
 	char comment[80];
-	int err, fork, cross;
+	int err, fork, two;
 	if ((err = writable_dir(dir)) || (err = writable_dir(ndir))) return err;
 	if (ndir->vol != v) return 215;                    /* ERROR_RENAME_ACROSS_DEVICES */
-	if (!*nleaf || ci_eq(nleaf, FSDB_NAME)) return E_BADNAME;
+	if (!*nleaf || ci_eq(nleaf, FSDB_NAME) || strlen(nleaf) >= sizeof ne.name) return E_BADNAME;
 	if ((err = lookup_ent(v, dir, leaf, &e, LK_META))) return err;
 	if (e.fork) return E_WRONGTYPE;
 	err = lookup_ent(v, ndir, nleaf, &d, 0);
@@ -768,27 +796,30 @@ int vfs_rename(struct node *dir, const char *leaf, struct node *ndir, const char
 	if (!err && (d.id != e.id || d.fork)) return E_EXISTS;
 	if (e.isdir) for (n = ndir; n; n = n->parent) if (n->id == e.id) return E_INUSE;
 	v->dirty = 1;
-	/* The attributes move first: into the new directory's metadata file, which can need room, before the
-	 * object moves; out of the old one, which only shrinks, after it. Within one directory the record is
-	 * rewritten in place. */
+	/* The attributes are there under both names while the object moves, so power that goes at any time leaves it
+	 * with them: a second record is written first, the object moves when that is on the medium, and the old
+	 * record goes when the move is. Names that differ in the case of letters only share one record. Within one
+	 * directory of a volume without room for a second record the one there is rewritten after the move. */
 	db = fsdb_get(v, dir);
 	r = fsdb_by_aname(db, e.name);
 	mode = r ? r->mode : 0;
 	comment[0] = 0;
 	if (r) strcpy(comment, r->comment);
-	cross = ndir->id != dir->id;
+	two = r && (ndir->id != dir->id || !ci_eq(e.name, nleaf));
 	if (err == E_NOTFOUND) fsdb_stale(v, ndir, nleaf);
-	if (r && cross) {
+	if (two) {
 		struct fsdb *nd = fsdb_get(v, ndir);
 		struct fsrec *nr;
 		if (!nd) return E_IO;
-		if (!(nr = fsdb_add(nd, nleaf, nleaf))) return E_NOMEM;
-		nr->mode = mode; strcpy(nr->comment, comment);
-		if ((err = fsdb_write(v, ndir, nd))) return err;
+		if (!(nr = fsdb_add(nd, nleaf, nleaf, mode))) return E_NOMEM;
+		strcpy(nr->comment, comment);
+		if (!(err = fsdb_write(v, ndir, nd, nr))) err = v->ops->order(v);
+		if (err == E_FULL && ndir->id == dir->id) two = err = 0;
+		if (err) return err;
 	}
 	memset(&ne, 0, sizeof ne);
 	if ((err = v->ops->rename(v, dir, &e, ndir, nleaf, &ne))) {
-		if (r && cross) fsdb_stale(v, ndir, nleaf);
+		if (two) fsdb_stale(v, ndir, nleaf);
 		return err;
 	}
 	for (fork = 0; fork < 2; fork++) if ((n = node_find(v, e.id, fork))) {
@@ -799,11 +830,19 @@ int vfs_rename(struct node *dir, const char *leaf, struct node *ndir, const char
 		if (n->parent != ndir) { struct node *old = n->parent; n->parent = node_ref(ndir); node_put(old); }
 	}
 	if (r) {
+		if (two) {
+			struct fsdb *nd = fsdb_get(v, ndir);
+			struct fsrec *nr = fsdb_by_aname(nd, nleaf);
+			if (nr && strcmp(nr->nname, ne.name)) {       /* the volume holds the name otherwise than given */
+				strcpy(nr->aname, ne.name); strcpy(nr->nname, ne.name);
+				fsdb_write(v, ndir, nd, nr);
+			}
+			if ((err = v->ops->order(v))) return err;
+		}
 		db = fsdb_get(v, dir);
 		if ((r = fsdb_by_aname(db, e.name))) {
-			if (cross) fsdb_remove(db, r);
-			else { strcpy(r->aname, ne.name); strcpy(r->nname, ne.name); }
-			fsdb_write(v, dir, db);
+			if (two) fsdb_clear(v, dir, db, r);
+			else { strcpy(r->aname, ne.name); strcpy(r->nname, ne.name); fsdb_write(v, dir, db, r); }
 		}
 	}
 	return 0;
@@ -817,7 +856,7 @@ static int meta_rec(struct node *dir, const char *leaf, struct ent *e, struct fs
 	if ((err = lookup_ent(v, dir, leaf, e, LK_META))) return err;
 	if (e->fork) { *rp = 0; return 0; }
 	if (!(*dbp = fsdb_get(v, dir))) return E_IO;
-	if (!(*rp = fsdb_by_aname(*dbp, e->name)) && !(*rp = fsdb_add(*dbp, e->name, e->name))) return E_NOMEM;
+	if (!(*rp = fsdb_by_aname(*dbp, e->name)) && !(*rp = fsdb_add(*dbp, e->name, e->name, e->prot))) return E_NOMEM;
 	return 0;
 }
 
@@ -830,7 +869,7 @@ int vfs_setprot(struct node *dir, const char *leaf, u32 prot)
 	if ((err = meta_rec(dir, leaf, &e, &db, &r)) || !r) return err;
 	r->mode = prot;
 	dir->vol->dirty = 1;
-	return fsdb_write(dir->vol, dir, db);
+	return fsdb_write(dir->vol, dir, db, r);
 }
 
 int vfs_setcomment(struct node *dir, const char *leaf, const char *comment)
@@ -851,7 +890,8 @@ int vfs_setcomment(struct node *dir, const char *leaf, const char *comment)
 		comment = "";
 	}
 	strcpy(r->comment, comment);
-	return fsdb_write(v, dir, db);
+	if (r->fresh && !*comment) r->mode = 0;            /* nothing the volume does not hold itself */
+	return fsdb_write(v, dir, db, r);
 }
 
 int vfs_setdate(struct node *dir, const char *leaf, u32 mtime)
@@ -882,10 +922,12 @@ int vfs_relabel(struct vol *v, const char *name)
 	return 0;
 }
 
+/* A volume that a failed write has made read only keeps what is not written: every flush says so until it is
+ * mounted again */
 int vol_flush(struct vol *v)
 {
 	int err = 0;
-	if (LIVE(v) && v->rw && v->dirty) { err = v->ops->flush(v); if (!err) v->dirty = 0; }
+	if (LIVE(v) && v->dirty) { err = v->rw ? v->ops->flush(v) : E_IO; if (!err) v->dirty = 0; }
 	return err;
 }
 
