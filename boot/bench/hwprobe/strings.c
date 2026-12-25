@@ -1990,7 +1990,7 @@ const char *const str_tab[S__COUNT] = {
 	[S_SPK_STILL_BAND] = "unchanged, rolling band", [S_SPK_CPU_BAND] = "CPU-drawn change shown after, rolling band",
 	[S_DX_RND_SCROLL] = "Frames reused for scrolling", [S_DX_RND_SCRROWS] = "Rows moved for scrolling",
 	[S_DX_ISTACK] = "Interrupt stack (16 KB)", [S_DX_ISTACK_DEEP] = "Interrupt stack, deepest use (bytes)",
-	[S_DX_ISTACK_OVER] = "Interrupt stack overflows found", [S_DX_ISTACKM_REENT] = "ISTACKM slots entered while in use (l6, acc, trace, scc, aline)",
+	[S_DX_ISTACK_OVER] = "Interrupt stack overflows found", [S_DX_ISTACKM_REENT] = "ISTACKM slots entered while in use (l6, acc, trace, scc, aline, exc)",
 	[S_DX_ALINE_N] = "Line-A site writes carried out", [S_DX_ALINE_SITES] = "Line-A sites", [S_DX_FN_ALINE] = "Line-A site function",
 	[S_SPI_W_ALINE] = "BLTAFWM word write, Line-A", [S_SPI_W_ALINE_IR] = "INTREQ write, Line-A",
 	[S_SP_R_NOSITE] = "the extension took the loop's write as no Line-A site",

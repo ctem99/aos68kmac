@@ -617,9 +617,9 @@ table", at address 0 as on a 68000.
   marked frame goes to the handler the ROM had in the slot (cart.S .Lchain; levels 1 to 6). Without it the entry counted as an
   interrupt of the Mac's, the request stayed pending and the level came back at every tick. Under WHDLoad no frame is marked:
   its handler finds the program's by the offset, and it writes all the vectors of page 0 itself.
-- Rerouted instructions (vbr.c vbr_search, cart.S movec_hook). No 68040 traps a MOVEC in supervisor mode, so a program's are changed
+- Rerouted instructions (vbr.c vbr_search, vbr_movec). No 68040 traps a MOVEC in supervisor mode, so a program's are changed
   before they run: the control register's number becomes one the 68040 does not have, and the instruction is an illegal one (UM 8.2.4:
-  "a MOVEC instruction with an undefined register specification field in the first extension word"), which movec_hook carries out.
+  "a MOVEC instruction with an undefined register specification field in the first extension word"), which vecs.c exc_report has vbr_movec carry out.
   No file is changed.
 
   | Instruction | Rerouted number | What it does |
@@ -664,9 +664,8 @@ table", at address 0 as on a 68000.
   the program runs.
 - Hooks for programs that manage vectors themselves (cart/vecs.h): vbr_amiga (the Amiga table),
   vbr_adopt(table), vbr_ours(slot, value), vbr_get/vbr_put(slot), vbr_tab.
-- The interrupt and exception handlers run their C code on a 16 KB stack of their own (cart.S ISTACK);
-  the access fault, trace, VIA1 and SCC handlers put only the exception frame on the interrupted
-  stack (ISTACKM), the others the frame and 16 bytes of registers. A trapped custom-chip or CIA
+- The interrupt and exception handlers run their C code on a 16 KB stack of their own (cart.S ISTACKM); only the
+  exception frame is on the interrupted one. A trapped custom-chip or CIA
   access puts its format 7 frame (60 bytes) there, where a 68000 stacks nothing: Turrican 3's sound
   mixer points sp at a volume table with its saved sp 148 bytes below, and its level 6 handler uses
   80 of them. A VIA1 tick or SCC interrupt taken before the first instruction of the access fault or
@@ -1182,7 +1181,7 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
 
 ### Interrupt stack
 
-The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACK and ISTACKM) is checked in every build:
+The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACKM) is checked in every build:
 
 - Fill and canary: every exec cold start fills it with $4953544B ("ISTK", vecs_early, before a handler runs on
   it); its lowest 64 bytes are the canary. Every 256th VIA1 tick (65 ms) compares the canary's highest and lowest
@@ -1199,9 +1198,9 @@ The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACK and ISTACKM) is chec
 - The 2,048 bytes above the canary are the stack of a long blit's rows (cart.S CO_STACK; "The rows of a long blit" above), 516 of them
   in the blits measured. The handlers have the rest: 2,076 bytes at the deepest with blits, ticks and a program's handlers together.
 - ISTACKM slots (development builds): each handler that keeps the interrupted sp in a long of its own (l6_sp,
-  acc_sp, trace_sp, scc_sp, al_sp) sets a bit from before it saves sp there to after it pushed it onto istack; an entry
-  that finds the bit set counts in cart.S ist_reent (D_ISTACKM_REENT), and the 1 s check logs "[istack] ISTACKM
-  slot entered while in use" when a count changes. That entry has overwritten the slot before the outer one
+  acc_sp, trace_sp, scc_sp, al_sp, exc_sp) sets a bit from before it saves sp there to after it pushed it onto istack; an entry
+  that finds the bit set counts in cart.S ist_reent (D_ISTACKM_REENT), and the 1 s check logs "[istack] slots
+  ... entered in use" with the count of each when a count changes. That entry has overwritten the slot before the outer one
   pushed it, which then returns to the wrong stack. The handlers below cannot do it (none lowers the IPL, no
   instruction of the window faults); the count is there for a new handler on the shared stack. Cost: 3 instructions per entry; in the speed set the trapped writes 1-4 %, the tick 0.6 %.
 - An "[istack]" line on the console is a fault. The crash test writes over the canary (bench/crashtest step 1c, through D_ISTACK) and reads the entry back.
@@ -1215,11 +1214,9 @@ The handlers on istack (cart/vecs.c install_diag and vecs_init, cart/chip.c; vec
 | Level 6, 30 (GLUE A/UX mapping): VIA1 tick, ADB | l6_handler | 6 (the CPU) | l6_sp | level 7 only, through no slot; the Amiga handler it dispatches runs on the interrupted stack at its own level, after the push, and takes the next tick |
 | Level 1, 25 (Mac boot, GLUE classic mapping): VIA1 | l6_handler | 1 | l6_sp | levels 2-7, through other slots or none |
 | Level 4, 28: SCC (serial.device) | scc_irq | 4; 7 from its first instruction | scc_sp | levels 5-7 before the first instruction |
-| Level 5, 29: sound chip | l5_handler | 5; 7 from its first instruction | none (ISTACK, a register) | levels 6-7 before the first instruction |
-| Levels 2-3, 26-27 (Mac boot): Mac devices | macirq_hook | 2 or 3 | none (ISTACK) | yes |
+| Level 5, 29: sound chip; levels 2-3, 26-27 (Mac boot): Mac devices | macirq_hook | its level; 7 from its first instruction | exc_sp | higher levels before the first instruction |
 | Line-A, 10 | aline_hook (an A-line word that is no site: exc_hook below, at the IPL it came with) | unchanged; 7 from its first instruction | al_sp | an interrupt before the first instruction (whose Amiga handler may run sites itself: their entries end before the outer one starts) |
-| Exceptions 3, 5-8, 10 (from aline_hook), 11, 14, 24 (spurious), 31 (level 7) | exc_hook, exc_hook2 | unchanged | none (ISTACK) | yes |
-| Illegal instruction, 4 | movec_hook | unchanged | none (ISTACK) | yes |
+| Exceptions 3-8, 10 (from aline_hook), 11, 14, 24 (spurious), 31 (level 7) | exc_hook, exc_hook2 | unchanged; 7 from its first instruction | exc_sp | an interrupt before the first instruction; after the push an exception of exc_report itself |
 
 The other slots of vbr_tab lead to the Amiga table (cart.S vbr_stubs) without touching istack. The stub of a guarded
 slot, which the bus error and trace hooks pass on to, takes the program's handler from the slot's cell in page 0 once the
@@ -1227,9 +1224,23 @@ program has written one there, else the kept value (vbr_low).
 
 An exception of the handlers' own code (its frame lies on istack; cart/vecs.c exc_report) ends the system, whoever's
 handler the slot holds: the tick or trap it stopped cannot be finished, and a program's handler, entered on istack, would run into
-the cartridge's data below it. It is written to the console and into the crash report as one that comes to exec's handler,
+the cartridge's data below it. So does a program's exception whose handler cannot run:
+
+- the handler's first instruction raises the handler's own exception: the access fault's lies where there is no memory (the
+  instruction fetch faults: SSW TM 2 or 6, UM 8.4.6), the address error's at an odd address, the illegal, line A or line F
+  handler begins with such a word. It would come again and again, each frame below the one before, through all the program's memory
+  (Sabre Team with NoVBRMove, whose vector 2 holds data of the program);
+- there are less than 60 bytes of RAM below the frame (cart.S EXC_ROOM; also looked at before an Amiga interrupt is dispatched,
+  .Ldisp). A chip write of the handler is an access fault with a frame of 60 bytes.
+
+What the CPU cannot stack stays a halt, as on an Amiga with a 68040 (UM 7.6.3): the frame itself, a chip write of the program with less
+than 60 bytes left; and an exception that goes through a stub of vbr_tab (TRAP, trace) with less than 12 bytes below its frame.
+
+It is written to the console and into the crash report as one that comes to exec's handler,
 then the reset follows with exec's alert, number $8000 0000 + vector, and the frame's address in the place of the task
 (cart.S goaway writes what exec's Alert leaves for ColdStart). A second one on the way there resets at once.
+Every start clears the long at 4 where it is no address in RAM below 16 MB (vecs.c kept_exec): exec's ColdStart reads (4)+38, and the
+boot tables have no memory above, so after a program that had written over it the start began anew without end.
 
 ## WHDLoad
 
@@ -1251,7 +1262,7 @@ working:
   a program that took SP out of the mask (Super Stardust in play). When the key comes is the keyboard's matter ("The CIAs'
   registers" below), not this handler's. WHDLoad's handler takes the program's stack only: cart.S
   .Lprog enters it with sp there, else the program's own (disp_whd).
-- exc_hook, movec_hook and macirq_hook run at IPL 7 like
+- exc_hook and macirq_hook run at IPL 7 like
   the other handlers on the interrupt stack: at the program's IPL a tick dispatched the program's interrupts there ("Bad stack pointer on entering
   WHDLoad", Rise of the Robots), and an exception inside one wrote over the registers exc_hook keeps (test traps).
 

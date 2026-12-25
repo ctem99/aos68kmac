@@ -93,17 +93,22 @@ $(O)/stage1.bin: stage1.S $(O)/stage1.bin.cmd | $(O)
 # make S2FLAGS=-DVRAMCAP=0x7F000 O=out/vram512: the video RAM cut to that many bytes from the video
 # sResource's minor base, a 512 KB DAFB (stage2.c vm_scan; test vram512)
 S2FLAGS ?=
-$(O)/stage2.o: CF = $(CHIPFLAGS) $(S2FLAGS) -mpcrel
+# -Os: its code reaches its data with 16-bit PC offsets (stage2.ld)
+$(O)/stage2.o: CF = -Os $(CHIPFLAGS) $(S2FLAGS) -mpcrel
 $(O)/stage2.o: stage2.c $(O)/stage2.o.cmd | $(O)
 	$(CCMD) $(DEP) -c stage2.c -o $@
 # further displays (s2video.c, boards.h); -Os because its code lies between stage2.o's code and data (stage2.ld)
 $(O)/s2video.o: CF = -Os $(S2FLAGS) -mpcrel
 $(O)/s2video.o: s2video.c $(O)/s2video.o.cmd | $(O)
 	$(CCMD) $(DEP) -c s2video.c -o $@
+# the countdown's picture (s2boing.c, boing.h)
+$(O)/s2boing.o: CF = -Os -fno-merge-constants $(S2FLAGS) -mpcrel
+$(O)/s2boing.o: s2boing.c $(O)/s2boing.o.cmd | $(O)
+	$(CCMD) $(DEP) -c s2boing.c -o $@
 # ADB game pads (s2pad.c, pad/pad.h)
 # make S2FLAGS=-DPADSIM=3 O=out/s2pad: test build, of two ADB devices with original address 3 the one at 3 counts as a
 # pad of that type (pad/pad.h) without being asked (qemu: -device adb-mouse)
-$(O)/s2pad.o: CF = -Os $(S2FLAGS) -mpcrel
+$(O)/s2pad.o: CF = -Os -fno-merge-constants $(S2FLAGS) -mpcrel
 $(O)/s2pad.o: s2pad.c $(O)/s2pad.o.cmd | $(O)
 	$(CCMD) $(DEP) -c s2pad.c -o $@
 # boot settings (bootcfg.c, bootcfg.h): the settings block of the boot disk -> HWINFO
@@ -143,8 +148,8 @@ $(O)/s2prof.o: s2prof.c $(O)/s2prof.o.cmd | $(O)
 	$(CCMD) $(DEP) -c s2prof.c -o $@
 
 # PIC check: link at 0 and at 0x10000; the binaries must be identical
-S2OBJ = stage2s.o gate.o s2prof.o divmul.o stage2.o bootcfg.o s2video.o s2pad.o
-$(O)/stage2.bin: $(O)/stage2.o $(O)/bootcfg.o $(O)/s2video.o $(O)/s2pad.o $(O)/s2prof.o $(O)/stage2s.o $(O)/gate.o $(O)/divmul.o stage2.ld
+S2OBJ = stage2s.o gate.o s2prof.o divmul.o stage2.o bootcfg.o s2video.o s2boing.o s2pad.o
+$(O)/stage2.bin: $(O)/stage2.o $(O)/bootcfg.o $(O)/s2video.o $(O)/s2boing.o $(O)/s2pad.o $(O)/s2prof.o $(O)/stage2s.o $(O)/gate.o $(O)/divmul.o stage2.ld
 	cd $(O) && $(LD) --defsym BASE=0 -T $(CURDIR)/stage2.ld -o stage2.elf $(S2OBJ) && \
 	  $(LD) --defsym BASE=0x10000 -T $(CURDIR)/stage2.ld -o stage2b.elf $(S2OBJ)
 	$(CHKBIN) $(O)/stage2.elf
