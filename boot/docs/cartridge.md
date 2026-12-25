@@ -1181,9 +1181,10 @@ the Mac's boot disk, from which it loads after a reboot too.
   20.1 Docs/History.txt 273-279: "WHDLoad will then allocate the largest free memory block remaining"), so at the
   takeover nothing is free to take: Turrican 2 with PRELOAD in qemu with 64 MB left 49,152 bytes free in the region
   above 16 MB. With 64 MB in qemu 26,877,952 bytes are kept. The
-  largest block left is then cleared (AllocMem with MEMF_CLEAR, FreeMem): after the Mac ROM free memory holds a
-  pattern ($6DB6DB6D...), after another program its data, and the baseline would have to copy the write cache whole
-  (Turrican 2 from the Mac ROM: "no room for save states: 7808 pages"). Less than 1 MB free at WHDLoad's start: no save states
+  largest block left is then cleared (AllocMem with MEMF_CLEAR, FreeMem): a program that ran before leaves its data
+  in free memory (the Mac ROM's pattern goes at the first start: loader.md "Memory at the first start"), and the
+  baseline would have to copy the write cache whole (Turrican 2 with the Mac ROM's pattern still there: "no room for
+  save states: 7808 pages"). Less than 1 MB free at WHDLoad's start: no save states
   for that run.
 - The takeover (cart/vbr.c virt_on: WHDLoad's MOVEC to VBR with 0, rerouted, or the tick that finds VBR 0) takes the
   baseline into the kept memory: every page of exec's memory regions (ExecBase MemList) that no free chunk covers
