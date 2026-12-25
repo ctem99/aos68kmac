@@ -13,7 +13,7 @@
  * are let in (IPL 0) until the VIA1 tick has come 8 times, so that the cartridge's tick also sees a VBR 0 it did not
  * reroute (run under another name than WHDLoad: the MOVEC is not rerouted, VBR is 0 for the CPU, and the trap and the
  * A-line word on page 0 are left out).
- * Save states (cart/sav.c; docs/cartridge.md "Save states"): with SAVE on the command line,
+ * Save states (savestate/savestate.c; docs/cartridge.md "Save states"): with SAVE on the command line,
  * during VBR 0 it writes 12 KB of fast RAM and a page of chip RAM it allocated before the takeover, then waits with
  * INTENA's master bit clear at IPL 0 for the left mouse button (CIA-A PRA bit 6), with D0-D7 $5A5A0000-$5A5A0007,
  * A0-A6 $A5A50000-$A5A50006 and FP0-FP7 257-264, so that a save state taken meanwhile holds those registers and a
@@ -214,7 +214,7 @@ void stest(void)
 		return;
 	}
 	if (sv_v[0] != 1 || !f || !c || !sv_v[3]) return;
-	{	/* the baseline is copied at the first tick in here (cart/sav.c sv_first): a frame at IPL 0 before the writes */
+	{	/* the baseline is copied at the first tick in here (savestate/savestate.c sv_first): a frame at IPL 0 before the writes */
 		u16 ie = CUST(0x01C);
 		CUST(0x09A) = 0x4000;
 		__asm__ volatile("move.w #0x2000, %%sr" ::: "memory");

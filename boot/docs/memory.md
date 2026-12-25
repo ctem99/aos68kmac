@@ -204,7 +204,7 @@ idle page is a whole 4 KB page of the cartridge's room given to fast RAM):
 
 | Held by | bench | release | Why it stays |
 |---|---|---|---|
-| idle cartridge pages that code took: 7, RELEASE=1 6 | 28,672 | 24,576 | the code of the save states, ReadEClock, the serial link, the virtual sprite, the c2p shortcut and others; a page comes back when cart_room reaches the next multiple of 4,096 |
+| idle cartridge pages that code took: 7, RELEASE=1 6 | 28,672 | 24,576 | ReadEClock, the serial link, the virtual sprite, the c2p shortcut and others; a page comes back when cart_room reaches the next multiple of 4,096 |
 | the lines kept for CLXDAT (cart/vecs.h SPR_CQ) and their fields in struct rtab | 25,888 | 25,888 | a program that reads CLXDAT gets its collisions worked out only when it reads it, not at every line of every frame; such programs run where exec cannot be called, so the memory is taken at the start |
 | per-line tables, 312 lines (43,208 against 40,664) | 2,544 | 2,544 | the line records' second key and the sprite signatures of the lines |
 | the second kept copper list: its ci moves, two records | 2,312 | 2,312 | programs that switch between two lists (interlace, double buffering) have neither read again |
@@ -252,7 +252,8 @@ search are the menu module's, docs/bootmenu.md; the blitter's fast paths, CN1, a
 links without the RAM log ring; 4,352 and 66,560 with the save states' file slots, CN7, after the load of a picked
 ADF file went into the menu module; 4,560 and 66,448 with the save states' load, CN7, which took 224 bytes after Paula's
 manual-mode queues, 2,048 bytes, went to the renderer's tables in exec memory: 2,048 bytes less free fast RAM in every
-image; 4,256 and 64,576 on 2026-12-24, after memmap.h's mm_build, which vecs.c and chip.c each held, was made one: mm_full). The room is the idle pages' at run time: they are fast RAM until code takes
+image; 4,256 and 64,576 on 2026-12-24, after memmap.h's mm_build, which vecs.c and chip.c each held, was made one: mm_full; 10,768 and 69,664 from 4,096 and 64,352 on 2026-12-25, after the save states became a module of the boot disk,
+cartridge.md "Save states"). The room is the idle pages' at run time: they are fast RAM until code takes
 them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.
 
