@@ -843,6 +843,12 @@ branch against the state before Akiko, chip set AGA: trapped writes and reads an
   output only (HWINFO[17] bit 5). A way the drive refuses is followed by the other; when it refuses both, the play runs silent: position,
   subcode and end are counted. A pause ends up to 25 ms late, by what the sound chip's FIFO holds. A real drive's seek, and what the
   transfer costs on a real Mac, are not measured. Legends' music, 258 s in qemu, is its disc's track 2 (envelope and samples compared).
+  The slot holds one hook (struct cdda_hook: magic, mix, under). under is 0 in a CD player's. Another program that adds sound to the
+  mixer takes the slot with a hook whose under names a cell of its own: a CD player that finds it there registers in that cell
+  (cdda_cell), and the hook in the slot calls the one in the cell first, then adds its own samples. It enters under Disable(), the
+  slot's content into the cell and itself into the slot, and leaves the same way back; a player's store that was under way can take
+  it out, so it looks at the slot from time to time and enters itself again. A CD player that is paused or at its end takes itself
+  out when it is called (cdda_mix). The cartridge reads the slot, magic and mix only.
 - NVRAM: 1 KB, the file "CD32 NVRAM" on the Mac's boot disk (mkimage.py; a block with 'AKNV', then the bytes), read
   at the first ticks and written a quarter of a second after the last change. Without a file it can use (a boot disk
   made before it, the file deleted, in more than one piece or not one of mkimage.py's; a boot disk that cannot be written, such as
