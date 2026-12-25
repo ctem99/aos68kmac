@@ -147,7 +147,7 @@ not yet on a real card.
 
 ## Filesystem handler
 
-L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 66,148 bytes, 60,216 in memory, one copy for
+L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 66,852 bytes, 60,856 in memory, one copy for
 every mount; the HFS+ and ISO 9660 back ends in load files of their own, below; "Code size" below;
 docs/memory.md "MacFileSystem per mount"; loaded from the disk: nothing of it is in the cartridge; the same file is module 3 of the boot disk,
 loaded before DOS for a system folder on the Mac's HFS partition (HFS is in this file, below), drives.md "System
@@ -165,8 +165,8 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 
 - Back ends loaded when used: HFS (libhfs) is in L:MacFileSystem, as MAC0 mounts the boot disk's own HFS
   partition at every start. HFS+ and ISO 9660 are load files of their own, L:MacFileSystem.hfsplus (out/macfs/
-  MacFileSystem.hfsplus: be_hfsp.c and hfsplus/, 31,656 bytes, 29,748 in memory) and L:MacFileSystem.iso
-  (be_iso.c, 7,780 bytes, 7,444 in memory), one hunk with RELOC32 each (macfs.ld, p96/elf2hunk.py), which
+  MacFileSystem.hfsplus: be_hfsp.c and hfsplus/, 31,668 bytes, 29,760 in memory) and L:MacFileSystem.iso
+  (be_iso.c, 7,792 bytes, 7,456 in memory), one hunk with RELOC32 each (macfs.ld, p96/elf2hunk.py), which
   cdfs/install.py takes from beside the handler's file (mkcd.py and aosmac.py with it). The volume search
   (vfs.c vol_mount) looks at the medium first (HFS+: the volume header's signature; ISO 9660: "CD001" at
   sector 16) and asks the server for the back end only for a volume of its type; the server LoadSegs the
@@ -174,8 +174,10 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
   end of the pass in which the last volume of that type was unmounted (be_trim), so a medium taken out
   unloads it and the next one loads it again. A file not there, or not of this handler: that volume is not
   mounted (another back end is tried, as for a hybrid disc), with a console line ("[fs]
-  L:MacFileSystem.hfsplus not loaded: volume not mounted"). What a back end takes from the core (libc.c's
-  memory and copy functions, charset.c, vfs.c's read cache, the console) goes through a call table with a
+  L:MacFileSystem.hfsplus not loaded: volume not mounted"). For HFS+ the server tries
+  L:MacFileSystem.hfspluswrite first, a back end that also writes, and takes L:MacFileSystem.hfsplus where
+  that file is not there (no console line) or is not of this handler (a line). What a back end takes from the core (libc.c's
+  memory and copy functions, charset.c, vfs.c's reads and writes of the medium, the clock, the console) goes through a call table with a
   version (macfs/becalls.h; bemod.c the back end's side): the file starts with a JMP to its entry and
   'MFBE' at offset 8; the entry takes the table, writes its addresses into the file's own JMPs (one
   instruction per call more than within one file; the server clears the caches after it) and returns the

@@ -869,8 +869,9 @@ static volatile u8 in_render;
  * before a move is carried out. Brian the Lion turns the DMA off and unpacks its next part over the list COP1LC still
  * names; the code read as a list held BLTSIZE moves, and their blits cleared pieces of that part. */
 static u8 ci_off;
-/* the list's display registers are not in the cells yet: no render has kept them since the list was new (vecs_render, at
- * its end; cop_keep); ci_in: a move to DMACON is carried out */
+/* what the list wrote is not in the cells yet, bit 0: the display registers, no render has kept them since the list was
+ * new (vecs_render, at its end; cop_keep), bit 1: the first frame since the copper's DMA came on; ci_in: a move to DMACON is
+ * carried out */
 static u8 cop_new, ci_in;
 static void cop_keep(u32 v);
 static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
@@ -3034,8 +3035,8 @@ static u32 ev_max, cop_c2;            /* none (0) before rnd_alloc */
  * copper's beam time, cop_lines; COPCON's CDANG: where it halts, cop_low), and the frame's lines and colour clocks (frame_lines, beam_hcc: BEAMCON0 and the
  * totals, beam_set). The bytes the copper read (cl_range: up to CL_RN runs, from each start and jump) are watched by
  * the M-bit collector (chip.c mb_take, user MBU_COP; below 2 MB of chip RAM also the mirrors, which have descriptors
- * of their own): a page written since the last look drops every kept list that reads it (cl_look: the look takes the
- * page's bit for all of them at once), and so does a write found by the look right after a list was read (the list
+ * of their own; cl_pick looks at the pages of the list with the key at hand only): a page written since the last look drops
+ * every kept list that reads it (cl_look: the look takes the page's bit for all of them at once), and so does a write found by the look right after a list was read (the list
  * may have been read before it). A list with the same key and no page written gives its moves again, with the
  * renderer's signatures of them (vecs_render: sig and esig, scr_sig's part; sok); the ci moves stay and are carried
  * out each frame as before (ci_apply reads their words when the beam reaches them). Two lists are kept, for programs
@@ -3231,9 +3232,9 @@ static __attribute__((noinline, optimize("Os"))) int cl_look(u32 lo, u32 hi)
 		for (j = 0; j < cl_s[i].nr && j < CL_RN; j++) if (cl_s[i].lo[j] < hi && cl_s[i].hi[j] > lo) cl_s[i].ok = 0;
 	return 1;
 }
-/* the list for the key of these cells (cl_k): the kept lists' pages looked at, the kept list with key k made the one in use (ev_buf, ci, ci_n; with the
- * frame's progress as copper_run keeps it); without one the list not used last is to be read (ok 0, its runs and
- * signatures emptied); 0: no reuse */
+/* the list for the key of these cells (cl_k): its pages looked at (both kept lists' when it is to be read), the kept
+ * list with key k made the one in use (ev_buf, ci, ci_n; with the frame's progress as copper_run keeps it); without one
+ * the list not used last is to be read (ok 0, its runs and signatures emptied); 0: no reuse */
 static u32 cl_k[CL_K];                          /* the key of the list being read (cl_pick, cl_kept) */
 static u8 cl_hit;                               /* cl_pick gave a kept list: copper_run reads none (vecs_render "Idle frames") */
 static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
@@ -3250,11 +3251,15 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 	}
 	k[0] = lc; k[1] = CRL(0x084); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
 	k[5] = (u32)(dm & 0x0300) | (CR(0x02E) & 2) | (u32)chip_set << 16; k[6] = (u32)frame_lines << 16 | beam_hcc;
-	for (i = 0; i < 2; i++)
-		for (j = 0; cl_s[i].ok && j < (int)cl_s[i].nr; j++) cl_look(cl_s[i].lo[j], cl_s[i].hi[j]);
-	for (i = 0; i < 2 && !s; i++) {
-		for (j = 0; j < CL_K && cl_s[i].key[j] == k[j]; j++) ;
-		if (j == CL_K) s = &cl_s[i];
+	for (i = 0; i < 2 && !s; i++) {             /* the one used last first: in a frame that does not change it is that */
+		struct cslot *const c = i ^ cl_cur ? cl_s + 1 : cl_s;
+		const u32 *a = c->key, *b = k;
+		for (j = CL_K; *a++ == *b++; ) if (!--j) { s = c; break; }
+	}
+	/* the other list's pages wait until its key comes: what is written there meanwhile stays marked (chip.c mb_take) */
+	for (i = 0; i < 2; i++) {
+		struct cslot *const c = cl_s + i;
+		if (!s || !s->ok || s == c) for (j = 0; c->ok && j < (int)c->nr; j++) cl_look(c->lo[j], c->hi[j]);
 	}
 	if (!s) { s = &cl_s[1 - cl_cur]; s->ok = 0; }
 	if (!s->ok) {
@@ -3316,19 +3321,27 @@ static u32 cop_n;                        /* the moves of the list read last (ev_
 /* What the list in ev_buf wrote to the display registers and the colours up to line v, into the cells: for a list that no
  * render has kept (vecs_render's end), at its frame's end or when the copper stops. Else a list that ran between two renders
  * was lost: WHDLoad puts all registers back at a game's start and end by a list that runs once, the copper's DMA on for
- * a few lines (Ghouls 'n Ghosts, which leaves DDFSTRT, DDFSTOP and the modulos to it, had its planes slanted) */
+ * a few lines (Ghouls 'n Ghosts, which leaves DDFSTRT, DDFSTOP and the modulos to it, had its planes slanted).
+ * With them BPLxPT while BPLEN is off and SPRxPT to SPRxDATB while SPREN is off (when the list ends or stops): they hold what
+ * was written last then, an armed sprite its bar on every line ([HRM] hard_4 "Manual Mode"). With the DMA on they do not: it moves
+ * the pointers on ([HRM] hard_3: "once the data fetch begins, the pointers are continuously incremented") and writes SPRxPOS to
+ * SPRxDATB itself; the list's values in the cells, where every frame begins, would show a picture no Amiga has. Not at the
+ * frame's end either when the same list runs again, it writes them itself: they are left as they are with one a render kept */
 static __attribute__((noinline, optimize("Os"))) void cop_keep(u32 v)
 {
 	const struct cev *e = ev_buf, *const end = e + cop_n;
+	const u32 on = v == ~1u && ci_lc == CRL(0x080) ? ~0u : dmacon, d = cop_new & 1;
 	u16 c3 = CR(0x106);
 	if (!cop_new || ci_off || in_render) return;
 	cop_new = 0;
+	if (!d && (on & 0x0120) == 0x0120) return;
 	/* a move the beam's line put on to the next (copper_run: no place on it) was made */
 	for (; e < end && (e->line <= v || (e->line == v + 1 && e->reg < 0x200)); e++) {
 		u32 k = e->reg & 0x1FE;
 		u16 w = e->val;
 		if (k == 0x100) w = (u16)((w & ~6) | (CR(0x100) & 6));
-		if (k - 0x08E < 8 || k - 0x100 < 0x0E || k - 0x180 < 0x40 || k == 0x1FC) custom_write(k, w);
+		if (k - 0x0E0 < 0x20 ? !(on & 0x0100) : k - 0x120 < 0x60 ? !(on & 0x0020)
+		    : d && (k - 0x08E < 8 || k - 0x100 < 0x0E || k - 0x180 < 0x40 || k == 0x1FC)) custom_write(k, w);
 	}
 	CW(0x106) = c3;                             /* the colours' bank of the moves only: vecs_render's end */
 }
@@ -3344,7 +3357,7 @@ static u32 copper_run(void)
 	const u32 low = cop_low();
 	c1m[0].at = c1m[1].at = 0;
 	if (!ev_buf) return 0;                      /* before rnd_alloc */
-	if (ci_off || ci_lc != lc) cop_new = 1;
+	if (ci_off || ci_lc != lc) cop_new |= ci_off ? 3 : 1;
 	ci_off = (dm & 0x0280) != 0x0280;
 	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm)) && s->ok) { cop_halt = (u8)(s->ok - 1); return cop_n = s->n; }     /* the list kept (Copper list reuse) */
 	cop_halt = 0;
@@ -5575,7 +5588,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * by it, at their own time) and BPLCON0's ERSY and LACE (beam_live, the tick). Not from a list read with the copper's
 	 * DMA off, which need not be one (Agony, Zool 2) */
 	if (!ci_off) {
-		cop_new = 0;
+		cop_new &= 2;
 		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xFC, 0x00 };
 		for (i = 0; i < sizeof kept; i++) {
 			u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];

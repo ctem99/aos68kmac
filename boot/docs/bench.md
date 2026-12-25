@@ -47,3 +47,20 @@ Memory Options' Chip RAM entry does; `p96mem=1`, `2`, `4` or `8` gives Picasso96
 several keys are separated by a space (`-append "chipset=ecs chipram=4"`). No boot disk is known there
 (handoff page word 23 is 0), so the modules of the boot disk are not loaded: no save states, no Akiko, no SAGA chunky
 plane and no Early Startup Control; what needs them is started from the Mac ROM with the image.
+
+## A second display
+
+qemu's nubus-macfb has no declaration ROM of its own, so the Mac ROM does not see such a card. boot/bench/nubusrom/ builds one:
+
+    make -C boot/bench/nubusrom     # boot/out/nubusrom.rom, boot/out/nubusrom-mdc8.rom
+
+and these arguments, added to the start above, put the card into slot $C:
+
+    -device nubus-macfb,id=fb2,slot=12,width=640,height=480,depth=8,romfile=out/nubusrom.rom
+
+The card is 640x480 with 8 bits (mode $80) and 32 bits (mode $81), hardware id $7777; its driver, .Display_Video_Test, answers
+Reset, SetMode, SetEntries, SetGamma, GrayPage, SetInterrupt, GetMode and GetBaseAddr. nubusrom-mdc8.rom offers 8 bits only and gives
+the hardware id 25, for a program that chooses its way by the id: the registers are nubus-macfb's all the same. With empty
+parameter RAM the Mac ROM keeps the built-in display as the main one (console line `[s2] screen f9001000`) and leaves the
+card's driver unopened. The monitor command `screendump <file> fb2` takes the card's picture. The hardware test (D held at the Mac
+startup) lists the ROM as `Slot 12 declaration ROM CRC`. Not there: a vertical blanking interrupt, gamma correction, a second page.
