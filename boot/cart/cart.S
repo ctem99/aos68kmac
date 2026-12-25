@@ -90,23 +90,11 @@ rt_init:
 /* Own interrupt stack: the handlers below run their C code on istack (vbr.c), not on the stack of
  * the interrupted code. A program that took the machine over keeps its supervisor stack where it
  * wants (Laser Squad: at $690, below its own code at $400); the C code of a VIA1 tick (renderer,
- * floppy DMA, diagnostics) needs hundreds of bytes and wrote over that program. With ISTACK, the
- * exception frame and the 16 bytes of saved registers stay on the interrupted stack; with ISTACKM
- * (below), the frame alone. ISTACK reg: reg = the
- * stack pointer before; sp moves to istack unless it is there already (nested), the old sp is
- * pushed there; "move.l (%sp), %sp" goes back. */
-.macro ISTACK reg
-	cmp.l	#istack, %sp
-	blo.s	8f
-	cmp.l	#istack + ISTACK_SIZE, %sp
-	bls.s	9f
-8:	lea	istack + ISTACK_SIZE, %sp
-9:	move.l	\reg, -(%sp)
-.endm
-/* ISTACKM tmp: the same without a register: the old sp goes through the long tmp, one per handler
- * (a handler of another level may take over only before the handler's first instruction). The
- * handlers that use it keep their saved registers on istack, so that only the exception frame
- * goes on the interrupted stack: a program that points sp at its data (Turrican 3's sound mixer
+ * floppy DMA, diagnostics) needs hundreds of bytes and wrote over that program. ISTACKM tmp: sp moves to
+ * istack unless it is there already (nested), the old sp is pushed there; "move.l (%sp), %sp" goes back. The old sp
+ * goes through the long tmp, one per handler or for several that enter at IPL 7 alike (a handler of another level may
+ * take over only before the handler's first instruction). The handlers keep their saved registers on istack, so that only
+ * the exception frame goes on the interrupted stack: a program that points sp at its data (Turrican 3's sound mixer
  * at IPL 4: sp on a volume table, its saved sp 148 bytes below the table, its level 6 handler
  * using 80 of them) has room for no more than the hardware would put there. The access fault
  * frame (format 7, 60 bytes; M68040 User's Manual 8.4.6) is already more than a 68000 stacks. */
@@ -131,11 +119,16 @@ rt_init:
 /* Nesting counter per ISTACKM slot (development builds): ist_busy[slot] is set from
  * before the save into the slot to after the push of its value, ist_reent[slot] counts the entries that found it
  * set, that is a nested entry of the same handler that overwrote the slot before the outer one pushed it (slots:
- * 0 l6_sp, 1 acc_sp, 2 trace_sp, 3 scc_sp, 4 al_sp). The handlers below cannot do that: each raises the IPL to 7
- * at its first instruction or is entered at its level, and no instruction of the window faults; the counter is
+ * 0 l6_sp, 1 acc_sp, 2 trace_sp, 3 scc_sp, 4 al_sp, 5 exc_sp of exc_hook and macirq_hook). The handlers below
+ * cannot do that: each raises the IPL to 7 at its first instruction or is entered at its level, and no instruction of the window faults; the counter is
  * for new handlers on the shared stack (vbr.c istack_check reports a change, docs/cartridge.md "Interrupt
  * stack"). Below the frame the stack is filled with a pattern and its lowest 64 bytes are a canary (vbr.c). */
 	.equ	ISTACK_SIZE, 16384
+/* The RAM a program's handler needs below its frame: a chip write in it is an access fault, whose frame is the largest
+ * the CPU stacks (format 7, 60 bytes; UM 8.4.6). With less the CPU halts there (UM 7.6.3), so vecs.c exc_report, which
+ * has the same number, ends the program with the crash report and the restart instead of entering its handler. Here
+ * the end at address 0 alone is looked for */
+	.equ	EXC_ROOM, 60
 /* FIRSTINSN pc, ipl: an interrupt taken before the first instruction of acc_fault or trace_hook (an
  * exception leaves the IPL where it was, and the CPU takes a pending interrupt at that instruction
  * boundary) counts as IPL 7, the level that instruction sets. Nothing is dispatched into the Amiga
@@ -204,6 +197,8 @@ l6_disp:
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	move.l	(%sp), %sp
 .Ldisp:
+	cmp.w	#EXC_ROOM, %sp			/* no room for the handler: vecs.c exc_report, the restart */
+	blo.w	exc_hook
 	tst.l	disp_prog
 	bne.w	.Lprog
 	/* enter exec's dispatch for that bit exactly as exec's DOINT/IFINT would */
@@ -274,7 +269,7 @@ l6_disp:
 1:	move.w	disp_sr, %sr
 	rts
 /* A program's handler that goes on to the vector it read in its level's slot of page 0 before it put itself there: what it
- * read is one of the four entries of the Mac's interrupts (l6_handler, l5_handler, scc_irq, macirq_hook), so it comes there,
+ * read is one of the three entries of the Mac's interrupts (l6_handler, scc_irq, macirq_hook), so it comes there,
  * and means the handler the ROM had in the slot. Its frame tells: .Lprog makes the vector offset odd (vecs.c disp_set), an
  * interrupt of the Mac's writes its own, and RTE does not look at it (M68040 UM 8.4.1) */
 .Lchain:
@@ -441,6 +436,8 @@ vbr_common:
 	move.l	%a0, -(%sp)		/* these three first, as they are: bench/hwprobe/snap.c reads the */
 	move.l	4(%sp), %a0		/* Amiga table's address from the add */
 	add.l	vbr_amiga, %a0
+	cmp.w	#EXC_ROOM - 8, %sp	/* no room for the handler (the slot offset and a0 are on the stack): vecs.c */
+	blo.s	5f			/* exc_report, the restart */
 	tst.l	vbr_amiga
 	bne.s	2f
 	move.l	%d0, -(%sp)		/* the Amiga table is page 0: a guarded slot has its value in */
@@ -478,6 +475,9 @@ acc_low:
 2:	move.l	(%a0), 4(%sp)
 	move.l	(%sp)+, %a0
 	rts
+5:	move.l	(%sp)+, %a0
+	addq.l	#4, %sp
+	bra.w	exc_hook
 
 /* Privileged helpers for code exec runs in user mode (resident init runs in the exec task, user mode):
  * exec Supervisor() (LVO -30) runs a5 in supervisor mode, d0-d7/a0-a4 pass through, ends with RTE. */
@@ -666,8 +666,7 @@ acc_fault:
 	move.l	(%sp), %sp
 	beq.s	1f
 	rte
-1:	move.l	acc_orig, -(%sp)
-	rts
+1:	jmp	([acc_orig])			/* no push: the frame may end at the last RAM */
 	/* a program uses Akiko */
 .Lacc_ak:
 	move.l	16(%sp), %a0			/* Akiko's page (cd32/akiko.c)? */
@@ -790,8 +789,7 @@ trace_hook:
 	move.l	(%sp), %sp
 	beq.s	1f
 	rte
-1:	move.l	trace_orig, -(%sp)
-	rts
+1:	jmp	([trace_orig])
 /* the write of a trap just completed set INTENA or INTREQ bits (chip.c irq_new): the interrupt that is due now is
  * dispatched, its level's frame (format 0, which l6_disp's handlers return with) made of the trap's at that one's end:
  * format 2 (the trace, 12 bytes) or 7 (the access fault, 60) */
@@ -1087,13 +1085,7 @@ aline_hook:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	addq.l	#4, %sp
 	move.l	(%sp), %sp			/* the frame as the CPU stacked it */
-	move.l	%d0, -(%sp)
-	move.w	4(%sp), %d0
-	and.w	#0x0700, %d0
-	or.w	#0x2000, %d0
-	move.w	%d0, %sr			/* the IPL it came with */
-	move.l	(%sp)+, %d0
-	jmp	exc_hook
+	bra.w	exc_hook
 
 /* u32 lvo_call(u32 base, s32 lvo, u32 regs[6] = d0, d1, a0, a1, a2, a3) */
 	.globl	lvo_call
@@ -1198,65 +1190,30 @@ exc_hook:
 exc_hook2:
 	ori.w	#0x0700, %sr
 	sf	exc_old
-1:	subq.l	#4, %sp
-	movem.l	%d0-%d1/%a0-%a1, -(%sp)
-	movem.l	%d0-%d7/%a0-%a7, crash_regs	/* registers at the exception (crash.c) */
-	move.l	%sp, %a1
+1:	ISTACKM	exc_sp, 5
+	movem.l	%d0-%d7/%a0-%a6, crash_regs	/* registers at the exception (crash.c) */
 	movem.l	%d0-%d7/%a0-%a6, m68k_regs
-	move.l	12(%a1), m68k_regs + 36		/* a1 of the program, from its slot */
-	ISTACK	%a1
-	pea	20(%a1)
+	move.l	(%sp), -(%sp)			/* the frame */
 	jsr	exc_report
 	addq.l	#4, %sp
 	move.l	(%sp), %sp
-	tst.l	%d0
-	beq.s	2f
-	cmp.l	#1, %d0
+	subq.l	#1, %d0
+	bcs.s	2f
 	beq.s	3f
-	move.l	%d0, 16(%sp)
-	cmp.w	#0x007C, 26(%sp)
+	addq.l	#1, %d0
+	move.l	%d0, -(%sp)			/* the handler, for the RTS: a tick between the MOVE to SR and the RTS may */
+	move.w	#0x0700, %d0			/* bring another exception here, so no cell can hold it */
+	cmp.w	#0x007C, 10(%sp)
 	beq.s	4f
-	move.w	#0x0700, %d0
-	and.w	20(%sp), %d0
-	or.w	#0x2000, %d0
-	move.w	%d0, %sr
-4:	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	and.w	4(%sp), %d0
+4:	or.w	#0x2000, %d0
+	move.w	%d0, exc_sr
+	movem.l	m68k_regs, %d0-%d7/%a0-%a6
+	move.w	exc_sr, %sr
 	rts
-2:	lea	20(%sp), %sp
-	movem.l	m68k_regs, %d0-%d7/%a0-%a6
-	rte
 3:	move.l	m68k_sp, %sp
-	movem.l	m68k_regs, %d0-%d7/%a0-%a6
+2:	movem.l	m68k_regs, %d0-%d7/%a0-%a6
 	rte
-
-/* Illegal instruction (vector 4): a MOVEC whose control register vbr.c vbr_search set to $FF0-$FFF (VBR, the MMU's
- * registers; the ROM's reset code) is carried out by vbr_movec on the program's registers d0-d7/a0-a6;
- * anything else goes on to exc_hook as it came. */
-	.globl	movec_hook
-movec_hook:
-	movem.l	%d0/%a0, -(%sp)
-	move.l	10(%sp), %a0			/* PC of the frame (SR 8, PC 10) */
-	move.w	(%a0), %d0
-	and.w	#0xFFFE, %d0
-	cmp.w	#0x4E7A, %d0
-	bne.s	7f				/* 7: ISTACK below uses the local labels 8 and 9 */
-	move.w	2(%a0), %d0
-	and.w	#0x0FF0, %d0
-	cmp.w	#0x0FF0, %d0
-	bne.s	7f
-	movem.l	(%sp)+, %d0/%a0
-	movem.l	%d0-%d7/%a0-%a6, -(%sp)		/* regs, then the frame at 60 */
-	move.l	%sp, %a1
-	ori.w	#0x0700, %sr
-	ISTACK	%a1
-	move.l	%a1, -(%sp)
-	jsr	vbr_movec
-	addq.l	#4, %sp
-	move.l	(%sp), %sp
-	movem.l	(%sp)+, %d0-%d7/%a0-%a6
-	rte
-7:	movem.l	(%sp)+, %d0/%a0
-	jmp	exc_hook
 
 /* exec Alert() (LVO -108) hook: print the alert number and caller, then the original */
 	.globl	alert_hook
@@ -1363,20 +1320,6 @@ ires_hook:
 1:	move.l	ires_orig, -(%sp)
 	rts
 
-/* Mac level 5 (GLUE A/UX mapping: the sound chip): acknowledge it at IPL 7 (vecs.c l5_service) */
-	.globl	l5_handler
-l5_handler:
-	btst	#0, 7(%sp)			/* a frame of .Lprog */
-	bne.w	.Lchain
-	move.w	#0x2700, %sr
-	movem.l	%d0-%d1/%a0-%a1, -(%sp)
-	move.l	%sp, %a1
-	ISTACK	%a1
-	jsr	l5_service
-	move.l	(%sp), %sp
-	movem.l	(%sp)+, %d0-%d1/%a0-%a1
-	rte
-
 /* Mac level 4 (GLUE A/UX mapping: the SCC): vecs.c scc_service (serial.device's receive interrupt) at
  * IPL 7. Its result is an INTREQ bit to dispatch into the Amiga level, as l6_handler does (l6_disp,
  * still at IPL 7, so no tick changes disp_* before the handler is entered), or -1. */
@@ -1403,23 +1346,22 @@ scc_irq:
 	move.l	(%sp), %sp
 	rte
 
-/* Mac device interrupts at levels 2-4 (GLUE A/UX mapping): count, try to silence, return */
+/* Mac device interrupts at levels 2-5 (GLUE A/UX mapping; vecs.c macirq_report): the sound chip's (5) acknowledged, the
+ * others counted, silenced */
 	.globl	macirq_hook
 macirq_hook:
 	btst	#0, 7(%sp)			/* a frame of .Lprog */
 	bne.w	.Lchain
 	move.w	#0x2700, %sr
+	ISTACKM	exc_sp, 5
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)
-	move.l	%sp, %a1
-	ISTACK	%a1
+	move.l	16(%sp), %a1
 	moveq	#0, %d0
-	move.w	22(%a1), %d0
+	move.w	6(%a1), %d0
 	move.l	%d0, -(%sp)
 	jsr	macirq_report
 	addq.l	#4, %sp
-	move.l	(%sp), %sp
-	movem.l	(%sp)+, %d0-%d1/%a0-%a1
-	rte
+	bra.w	.Ldone
 
 /* Joystick layer (adb.c joy_hook): exec AddLibrary wrapper and lowlevel.library ReadJoyPort.
  * addlib_hook: AddLibrary(a1 = library), a6 = SysBase; runs exec's original, then joy_newlib(lib),
@@ -1561,11 +1503,14 @@ acc_sp:		.long	0
 trace_sp:	.long	0
 scc_sp:		.long	0
 al_sp:		.long	0
+exc_sp:		.long	0
+exc_sr:		.word	0			/* exc_hook: the SR its handler is entered with (IPL 7) */
+	.even
 co_sp:		.long	0			/* co_sw: the sp of the side that waits */
 #ifndef RELEASE
 	.globl	ist_reent
-ist_reent:	.long	0, 0, 0, 0, 0		/* ISTACKM: entries that found their slot in use, per slot */
-ist_busy:	.byte	0, 0, 0, 0, 0		/* ISTACKM: bit 0 set while the slot holds the interrupted sp */
+ist_reent:	.long	0, 0, 0, 0, 0, 0	/* ISTACKM: entries that found their slot in use, per slot */
+ist_busy:	.byte	0, 0, 0, 0, 0, 0	/* ISTACKM: bit 0 set while the slot holds the interrupted sp */
 #endif
 	.globl	disp_bit, disp_vec, disp_prog
 disp_bit:	.word	0
