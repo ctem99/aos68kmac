@@ -24,8 +24,8 @@ rewritten at a ColdReboot, the checksum refitted): its CIA reads to read-clear s
 registers" below), DISABLE and ENABLE to the stubs
 intena_off and intena_on (cart.S), and its writes to plain custom registers, whose cell is the whole write
 (cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 191 sites, all of graphics.library (blitter,
-line drawing, the vertical blank server; 16 more, to display registers, stay on the trap: "CPU writes at their line" below; POTGO, BEAMCON0 and VPOSW have side effects, their sites in
-potgo.resource, syscheck and graphics are Line-A sites), none in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
+line drawing, the vertical blank server; 16 more, to display registers, stay on the trap: "CPU writes at their line" below;
+POTGO, BEAMCON0 and VPOSW have side effects, their sites in potgo.resource, syscheck and graphics are Line-A sites), none in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
 becomes the displacement - $1000). The sites are found by kssites.py at image time, by rules, in the ROM the image is made
 with ("ROM data" below; the counts here are those of three ROMs of version 40, another has its own); the hook
 rewrites them at the first start of a Mac boot, only in the image whose checksum longword ($FFFFE8) they were found
@@ -1150,16 +1150,20 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
-- CPU writes at their line (cart.S cpu_write and vecs_render call it): cw_write notes a write in the picture with its line, the
-  register's value before and after (cw_r, 640 of the last two frames that had any); cw_start finds the line for the first of a
-  burst; cw_irq keeps when a level 3 handler is entered and for which line; a colour stands with all its bits under its number in the
-  palette, its high and low write as one, and cw_merge sets BPLCON3's bank and LOCT for it; cw_judge, once a frame, compares the last frame's writes with those kept (cw_s); cw_merge puts the kept ones among
-  the copper's moves in a list of its own and sets the registers and the palette of the frame's top; cw_back, once the frame's
-  setup is made, puts them back as the program left them. Its tables take 91 KB of fast RAM.
-  Cost of a trapped write (a MOVE.W by address register from a program on VBR 0, qemu, 32 ns an instruction, 2026-12-25): a colour in the
-  picture 35.1 us, as one of a burst 27.0, in the blank 26.1 and 24.7, before 21.5; BPLCON1 33.0 in the picture, 24.4 in the blank, before 18.5.
-  INTENA and INTREQ 0.3 us more (12 instructions of cpu_write), the plain registers none. HWProbe SPEED: a drawn frame 3 us more (cw_merge
-  is asked; copper and signatures 141 -> 144 us a render), the rest as before.
+- CPU writes at their line (cart.S cpu_write and vecs_render call it): cw_write notes a write in the picture with its line and the
+  register's value before and after (cw_r, 640 in each of the last two frames that had any); cw_start finds the line for the first
+  of a burst; cw_irq keeps when a level 3 handler is entered and for which line. A colour stands with all its bits under its
+  number in the palette, its high and low write as one; cw_merge sets BPLCON3's bank and LOCT for it. cw_judge, once a frame,
+  compares the last frame's writes with those kept (cw_s). cw_merge puts the kept ones among the copper's moves in a list of its
+  own (cw_l) and sets the registers and the palette of the frame's top; the copper's moves are gone through for what they leave
+  (cw_copper) only when one of them goes to a register kept, or a list is made. cw_back, once the frame's setup is made, puts
+  the registers and the palette back as the program left them. What reads the frame's moves in the module reads cw_ev, the list
+  that is drawn. The tables take 99 KB of fast RAM.
+  Cost of a trapped write (a MOVE.W by address register from a program that has the machine, qemu, 32 ns an instruction, 2026-12-25): a colour in
+  the picture 34.6 us, as one of a burst 27.5, in the blank 26.5 and 24.8, before 21; BPLCON1 33.8 in the picture, 24.7 in the
+  blank, before 18.4. INTENA and INTREQ 0.3 us more (12 instructions of cpu_write), the blitter's registers 0.2, plain registers through
+  the alias none. HWProbe SPEED: a drawn frame 2-3 us more (cw_merge is asked; copper and signatures 142 -> 144 us a render), the rest as before.
+  A game that writes 87 registers a frame, with nothing of it put in the list: 0.75 ms a render, 55 % of the time in the renderer as before.
 - The sprites (cart/vecs.c vecs_render calls it): a line without bitplanes is drawn as the others are, from pixels that the module
   makes, when BRDSPRT shows its sprites or the copper writes BPL1DAT on it (sp_line says so, sp_fill makes the pixels). bd_runs
   finds out whether the frame has either; else no line is asked for. A line is drawn again when its sprites change, one with a

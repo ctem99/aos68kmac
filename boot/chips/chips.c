@@ -319,15 +319,16 @@ static void dw_end(void)
  * where that makes a difference: a value other than the one the register has there already.
  * All others (a fade, a new bitplane once a frame, a program that does not follow the beam) hold for the whole frame, as
  * every write in the blank does.
- * The line of a write is the beam's (beam_live), with these corrections: a handler that is entered late, after a tick or a drawn
- * frame, writes by the time since then, for COPER from the line of the copper's move on, for VERTB from line 0 (cw_irq); writes that follow at once, a tick or a
- * drawn frame between them or not, are a burst and on the line of its first (cw_start), for a trapped one takes many times an
- * Amiga's: 256 colours would come over 200 lines. A register's second write in a burst begins another, but for BPLCON3 and a
- * colour's low bits: these make one with the first. A colour is noted with all its bits, by its number in the palette, and
- * cw_merge sets bank and LOCT for it, so that no register needs another one's writes beside its own. A write off by a line or so
- * from frame to frame (CW_FAR for a program that sees the beam move only with the ticks) stays where it was. A write whose line a long redraw hides is no
- * evidence (cw_bad): a handler that finds VERTB and COPER both, and a program that goes on just after the redraw. A register
- * without its writes is forgotten after CW_MISS / 4 frames, CW_MISS when they were redrawn at length.
+ * The line of a write is the beam's (beam_live), with these corrections: a handler that is entered late, after a tick or a
+ * drawn frame, writes by the time since then, for COPER from the line of the copper's move on, for VERTB from line 0 (cw_irq);
+ * writes that follow at once, a tick or a drawn frame between them or not, are a burst and on the line of its first (cw_start),
+ * for a trapped one takes many times an Amiga's: 256 colours would come over 200 lines. A register's second write in a burst
+ * begins another, but for BPLCON3 and a colour's low bits: these make one with the first. A colour is noted with all its bits,
+ * by its number in the palette, and cw_merge sets bank and LOCT for it, so that no register needs another one's writes beside
+ * its own. A write off by a line or so from frame to frame (CW_FAR for a program that sees the beam move only with the ticks)
+ * stays where it was. A write whose line a long redraw hides is no evidence (cw_bad): a handler that finds VERTB and COPER both,
+ * and a program that goes on just after the redraw. A register without its writes is forgotten after CW_MISS / 4 frames,
+ * CW_MISS when they were redrawn at length.
  * cw_merge sets the frame's top: what the registers held before the frame's own writes, or what the copper left in them when
  * its last move came after the last frame's writes. cw_back puts the cells and the palette back as they are now. */
 #define CW_N 640                                /* writes in the picture noted in a frame, 256 colours twice and more; the rest hold as in the blank */
