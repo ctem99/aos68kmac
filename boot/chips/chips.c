@@ -244,13 +244,13 @@ static void bd_fill(const int *m, int full) { if (full || bd_lo < bd_hi) bd_draw
  * side moves the whole picture as far as it needs, as the monitor's knob would; a picture wider than the Mac screen is
  * cropped evenly, to whole lores pixels. That shift is one for all lines, from the outermost places of the last 8 to 16
  * frames drawn, so that lists shown in turn, or a window that moves, have one; while the older of them move the picture
- * otherwise than the last alone would, the next frame goes through its lines even when nothing changed. A beam of the
+ * otherwise than the last alone would, that many frames without a change end them (idl_left: they come not here). A beam of the
  * program's own (VARBEAMEN) has no such place: each line in the middle. */
 #define DW_MID ((0x81 + 160) * 4)               /* in 35 ns */
 #define DW_HALF (184 * 4)
 #define DW_KEEP 8
 static struct dw_ext { s32 lo, hi; } dw_now = { 9999, -9999 }, dw_new = { 9999, -9999 }, dw_old = { 9999, -9999 };
-static s32 dw_shift, dw_n;
+static s32 dw_shift, dw_n, dw_wait;         /* dw_wait: idl_left is counting */
 
 /* a line's place: at the window's first shown pixel in 35 ns, wd pixels, each xs Mac pixels and 1 << s 35 ns wide.
  * {the first Mac column, the pixels cropped at the left, the pixels shown (0 or less: none)} */
@@ -284,10 +284,12 @@ static void dw_end(void)
 	struct dw_ext e;
 	s32 s;
 	if (dw_now.lo >= dw_now.hi) return;
+	if (dw_wait && !*cc->idl_left) dw_old = dw_new = none;
 	dw_join(&dw_new, &dw_now);
 	e = dw_new; dw_join(&e, &dw_old);
 	s = dw_move(&e);
-	if (s != dw_move(&dw_now)) *cc->idl_key = 0;
+	dw_wait = s != dw_move(&dw_now);
+	*cc->idl_left = dw_wait ? 2 * DW_KEEP : 0;
 	dw_now = none;
 	if (s != dw_shift) { dw_shift = s; *cc->last_sig = 0; }
 	if (++dw_n >= DW_KEEP) { dw_n = 0; dw_old = dw_new; dw_new = none; }

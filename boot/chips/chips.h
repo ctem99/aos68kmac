@@ -52,7 +52,7 @@ struct ch_cart {
 	/* the border */
 
 	/* the display window */
-	unsigned int *idl_key;                          /* 0: the next frame goes through its lines, even when nothing changed */
+	int *idl_left;                                  /* so many idle frames from now one goes through its lines all the same; 0: none */
 
 	/* colours within a line */
 

@@ -4854,6 +4854,7 @@ void ovl_counts(u32 *v)
  * RAM also the mirrors). A page found written that the frame does not show costs one render. Bit 3 of the diagnostic
  * cell D_RND_BAND (A/B) draws every frame as before. */
 static u32 idl_key, idl_shf;            /* the last drawn frame's idl_sig (0: none may follow it idle); its field + 1 (0: not interlaced) */
+static int idl_left;                    /* so many idle frames from now one goes through its lines all the same (0: none; chips/chips.c dw_end) */
 u32 rnd_idle;                           /* diag.h D_RND_IDLE: renders that drew nothing */
 static __attribute__((noinline, optimize("Os"))) u32 idl_sig(const u16 *r, u32 sig)
 {
@@ -5206,7 +5207,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* the last drawn frame again: nothing drawn (Idle frames, above) */
 	{
 		u32 ik = mb && cc && cc->ok && !(rnd_band & 8) ? idl_sig(r, sig) : 0, c0 = clk_since(tc);
-		if (ik && ik == idl_key && cl_hit && !full && !bd && idl_same(cop, cs)) {
+		if (ik && ik == idl_key && cl_hit && !full && !bd && idl_same(cop, cs) && (!idl_left || --idl_left)) {
 			rnd_idle++;
 			if (fl_last) { fl_gap = 1; fl_last = 0; }
 			rnd_copclk += c0;                                    /* up to the look at the pages, */
@@ -5410,8 +5411,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		LLAP(RP_LSPR);
 		LLAP(RP_LLAY);
 		if (!vw || lay == 2) continue;
-		if (w <= 0 || (int)y < vb) goto next;
+		if (w <= 0) goto next;
 		if (lay == 1) {
+			if ((int)y < vb) goto next;
 			/* the line's place on the Mac screen, once per layout and only for a line that shows: where its window starts, as on
 			 * the Amiga's monitor (chips/chips.c dw_line). Without the module: centred by its width */
 			lay = 3;
@@ -5820,7 +5822,7 @@ const struct ch_cart ch_cart = {
 	/* the border */
 
 	/* the display window */
-	.idl_key = &idl_key,
+	.idl_left = &idl_left,
 
 	/* colours within a line */
 
