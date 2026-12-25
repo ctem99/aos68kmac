@@ -21,7 +21,8 @@
  * the trap: ROM version low byte $78 or higher (split OS/Toolbox trap tables, Inside Macintosh V
  * "Trap Dispatcher") and the trap's address differs from _Unimplemented's.
  * Status for test beds: ApplScratch $A78 (SysEqu.a, 12 bytes of application scratch, unused before
- * the System starts): 'S2' and a status byte, then the Gestalt machine type and the CPU flag. */
+ * the System starts): 'S2' and a status byte, then the Gestalt machine type and the CPU flag. Statuses set
+ * after the gate, by stage2.c: 8 precondition failed, 9 takeover, 10 M held (the Mac's next startup disk). */
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef short s16;
 
 /* the message font: Kickstart's topaz 8, characters $20-$7E, 8 rows each, MSB = leftmost pixel. Zeros in
