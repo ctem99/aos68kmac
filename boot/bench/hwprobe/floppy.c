@@ -107,6 +107,7 @@ static u8 prm0[16];                            /* parameter RAM at entry, restor
 static int fl_swim2, fl_break;
 static u32 sw2_ticks;                          /* SWIM2: VIA1 T2 clocks of the measurement in clock_sv, 0 = no byte taken */
 static u8 sw2_setup;                           /* and its setup for MFM: $28 or $20 */
+static u8 sw2_head;                            /* its mode bit 5 at entry, head select: MODE0 $38 clears it */
 /* fl_break: 1 = Ctrl-C seen (brk() clears the signal, so it is kept here), 2 = ISM set not taken
  * back after the IWM captures (no ISM register access after that) */
 static int stop(void) { if (!fl_break && brk()) fl_break = 1; return fl_break; }
@@ -183,6 +184,7 @@ static void prm_back(u8 setup0)
 	for (step = 1; step <= 2 && !same; step++)
 		for (same = 1, i = 0; i < 4; i++) { if (r[i * step] != pt_swim2[0][i]) same = 0; p[i] = prm0[i * step]; }
 	prm_set(same ? p : pt_swim2[(setup0 & 0x44) == 0x44]);
+	w8(SW(W_MODE1), sw2_head);
 }
 /* SWIM2: 21 bytes written with no drive enabled take 336 us with a 16 MHz clock and 168 us with 32 MHz (CheckFor32Mhz, as
  * macfloppy/swim2.c clock_fast); the result is that time, 0 when the chip takes no byte. Changes the setup register. */
@@ -205,6 +207,8 @@ static u32 clock_sv(u32 unused)
 	}
 	w8(SW(W_MODE0), 0x18);
 	t = clk_poll(&k);
+	w8(SW(W_MODE1), 0x01); w8(SW(W_MODE0), 0x01);          /* the FIFO empty again, no error kept */
+	(void)r8(SR_(R_ERR));
 	return n ? t : 0;
 }
 /* the parameters at entry, and which chip it is: only a SWIM goes back to the IWM set */
@@ -216,8 +220,10 @@ static void chip_kind(void)
 	sv(to_iwm_sv, 0);
 	fl_swim2 = ism_test(g);
 	if (!fl_swim2) { sv(to_ism_sv, 0); return; }
+	sw2_head = r8(SR_(R_MODE)) & 0x20;
 	prm_get(prm0);
 	sw2_ticks = sv(clock_sv, 0);
+	w8(SW(W_MODE1), sw2_head);
 	sw2_setup = sw2_ticks < 240 * (VIA_HZ / 1000) / 1000 + 1 ? 0x28 : 0x20;     /* not measured: the Quadra 800's 32 MHz */
 }
 
