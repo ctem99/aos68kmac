@@ -31,6 +31,10 @@
  *    get the previous Amiga table's handlers. The tick needs the program's table to send level 6
  *    to the cartridge (a copy does); a new table with a handler of its own at $78 is not caught
  *    (MOVEC cannot be trapped).
+ *  - The slot holds the cartridge's value while a program's handler is in the Amiga table, so putting back what was
+ *    read there changes no cell. chip.c vbr_took knows it by the words that the access wrote, and takes it for a
+ *    handler put back only in a slot that got a program's value through vbr_tab before: a program that saves the
+ *    whole table and writes it back leaves a handler that another one wrote into the Amiga table itself.
  * Hooks for programs that manage vectors themselves (vecs.h): vbr_amiga (the Amiga table),
  * vbr_adopt(table), vbr_ours(slot, value), vbr_get/vbr_put (slot n of the Amiga table).
  *
@@ -492,6 +496,7 @@ COLD void rec_take(int on, u32 anchor)
 	char k[RC_KEY];
 	if (on == rec_on) return;
 	rec_on = (u8)on;
+	ln_due = 1;                                      /* a takeover's per-line tables go back (vecs.c ln_fit) */
 	clx_rd = 0;                                      /* sprite.c "Collisions on demand" */
 	if (!on) {
 		c2p_rec(0);

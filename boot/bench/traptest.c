@@ -1,20 +1,20 @@
 /* traptest: one instruction that traps twice in the cartridge's write trap (cart/chip.c trace_one).
- * With VBR 0 (as WHDLoad's installed program with NoVBRMove) the VIA1 tick makes the custom page
- * invalid, so a read of it traps (custom_rmode); "move.w $DFF006,$3FC.w" then traps a second time for
- * its write into page 0. The instruction runs traced at IPL 7, and the trace gives the program back
+ * The custom page is invalid, so a read of it traps; with VBR 0 (as WHDLoad's installed program with NoVBRMove) page 0
+ * is write protected from the next VIA1 tick on, and "move.w $DFF006,$3FC.w" traps a second time for
+ * its write into it. The instruction runs traced at IPL 7, and the trace gives the program back
  * the IPL it had before the first trap: 0 here. Taken from the frame of the second trap (IPL 7
  * already), it is 7, and the program runs on with no interrupt (Zool 2 waits in its main loop).
  * Then, still on VBR 0, BPLCON0 with LACE (bit 2): VPOSR LOF (bit 15) alternates from frame to
  * frame (HRM "Interlaced mode"; vecs.c lof) with VERTB off, whose server in graphics sets it again, so both values are read within 200000 reads (Alien
  * Breed Tower Assault waits for a short frame). BPLCON0's cell gets its value back.
  * Steps, in supervisor mode through exec Supervisor() (LVO -30): VBR 0, IPL 0, wait until the VIA1
- * tick has moved VHPOSR (the tick sets the read trap), the instruction, the IPL read, the LOF reads,
+ * tick has moved VHPOSR (the tick protects page 0), the instruction, the IPL read, the LOF reads,
  * VBR and SR back; vector 255 ($3FC, not used) keeps its value. Before VBR goes back: a trapped
  * custom-register write at IPL 7 with a pattern in the 128 bytes below sp; the bytes it wrote there
  * (the access fault frame, format 7, 60 bytes; cart.S ISTACKM keeps the handler's registers off that
  * stack). Then at IPL 5, CIA-B timer B one-shot with latch $40 (CIA-B's ICR mask has TB off): ICR
- * read until TB shows, then read once more: an 8520 clears ICR when it is read (chip.c, CIA pages on
- * VBR 0), so TB is gone. CRB gets its value back. Then a level 6 handler written at $78 on VBR 0
+ * read until TB shows, then read once more: an 8520 clears ICR when it is read (chip.c
+ * cia_rd_regs), so TB is gone. CRB gets its value back. Then a level 6 handler written at $78 on VBR 0
  * (vbr.c: the Amiga view of the guarded slot), CIA-B timer B one-shot with TB on in the ICR mask and
  * INTENA EXTER on, IPL 0 until the handler ran: it is entered as an autovector (vector offset $78)
  * at IPL 6, as on an Amiga (vecs.c disp_set: at 5 the VIA1 tick nests under it). Its ICR read and
@@ -22,7 +22,7 @@
  * cartridge's value read from the cell changes nothing (vbr.c), and nothing runs on VBR 0 after
  * the test. ICR mask, CRB and INTENA get their values back. Then at IPL 6 (no VIA1 tick), CIA-B
  * timer B one-shot, masked: ICR read until TB shows (bit 7 clear, EXTER not raised), then once more (gone); at IPL 7 with TB on in the
- * ICR mask: INTREQR read until EXTER shows (vecs.c cia_live: the CIA timers count on reads at IPL
+ * ICR mask: INTREQR read until EXTER shows (vecs.c cia_live: the CIA timers count on custom-page reads at IPL
  * 6-7). Then at IPL 7, CIA-B timer B one-shot from $6000, 52 ms without a CIA read (a loop timed
  * against TB first), then TBHI read until it is below $30: the counts of a gap reach the timers in
  * steps of at most CIA_STEP (vecs.c cia_count), so the poll finds the counter in its window, as
@@ -318,8 +318,8 @@ extern volatile unsigned char cl_res[4];
 
 /* TOD read across carries: CIA-B's TOD (lines) read HI, MID, LO in a loop until
  * its count has carried into TODMID 16 times (256 lines, 16.4 ms each), at IPL 5 (the VIA1 tick counts it, no Amiga
- * interrupt, so graphics' vertical blank does not set it), mode 0 on the Amiga table, 1 on VBR 0 (every read trapped),
- * 2 on VBR 0 at IPL 7 (no tick: each read counts, vecs.c cia_live). A BRA after the TODHI read and a DBF loop of 1000
+ * interrupt, so graphics' vertical blank does not set it), mode 0 on the Amiga table, 1 on VBR 0,
+ * 2 on VBR 0 at IPL 7 (no tick); every read traps and counts (vecs.c cia_live). A BRA after the TODHI read and a DBF loop of 1000
  * passes after the TODMID read end qemu's translation blocks there, so the tick can come between the reads, most
  * often before the TODLO read (with 16 passes, 3 of 69 carries on the Amiga table came there in qemu; with 1000, 16
  * of 16). The 8520 latches the three on the TODHI read until TODLO is read
@@ -340,8 +340,8 @@ __asm__(
 "1:	move.w	#0x2500, %sr\n"			/* ticks run; Amiga interrupts wait */
 "	tst.l	%d7\n"
 "	beq.s	3f\n"
-"	move.b	0xBFD800, %d1\n"			/* VBR 0: the tick has set the read trap once CIA-B's TODLO moved: at IPL 5 the */
-"2:	cmp.b	0xBFD800, %d1\n"			/* tick alone counts it (each read of VHPOSR counts the beam, without a tick) */
+"	move.b	0xBFD800, %d1\n"			/* VBR 0: from a change of CIA-B's TODLO on, which at IPL 5 */
+"2:	cmp.b	0xBFD800, %d1\n"			/* the reads count, and the tick */
 "	beq.s	2b\n"
 "	cmp.l	#2, %d7\n"
 "	bne.s	3f\n"

@@ -257,6 +257,7 @@ image; 4,256 and 64,576 on 2026-12-24, after memmap.h's mm_build, which vecs.c a
 7,884 bytes of fast RAM, RELEASE=1 6,004, from WHDLoad's first start on: cartridge.md "Save states";
 11,696 and 70,624 with the calls of the chips' module, which takes 20,432 bytes of fast RAM, RELEASE=1 20,380, 15,944 of them
 tables, from every cold start on: cartridge.md "The chips' module").
+The per-line tables of a program that has the machine (cartridge.md "The beam") took 480 bytes of it, RELEASE=1 480, and no idle page.
 The room is the idle pages' at run time: they are fast RAM until code takes them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.
 
@@ -401,6 +402,8 @@ less, macfs 1,592,008, bench 312,648, aros 32,840 (ramfree compares it with its 
 added).
 The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take fast RAM only once a beam has them: 1,088
 bytes and 135 a line, 43,208 for the 312 lines of the start, 72,100 for 526 lines, 139,328 for 1,024 (cart/vecs.c ln_set, ln_fit).
+Nothing is set aside for a program that has the machine for itself: its larger tables come from exec's lists when its beam
+has the lines, beside the start's 43,208 bytes, and go back when it ends. Set aside at every start they would be 28,892 bytes for 526 lines, 96,120 for 1,024.
 The lines kept for CLXDAT (cartridge.md "Collisions on demand") take 24,576 bytes behind the copper's moves and 1,312 in struct rtab.
 DMA above 4 MB (test dmahigh, every run of the suite: -append chipram=8 on the -kernel bench): bench/dmahigh takes 64
 KB chip blocks until one starts at $400000 or above ($402608, after 64 blocks), blits there (a plain copy, a D-only

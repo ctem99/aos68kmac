@@ -50,14 +50,14 @@ class Image:
 
 # ---- the additions
 class Addition:
-    """one of extras.rows with what the choice needs: KB on the volume; need, beside: keys; unless: [(text, reason)]; missing: why it cannot be had, or None; lacking: {path of
+    """one of extras.rows with what the choice needs: KB on the volume; need, beside: keys; unless: [(text, reason)]; files: [(reason, path...)]; missing: why it cannot be had, or None; lacking: {path of
     a volume image: why it cannot be put on that one}"""
 
     def __init__(self, row, kb, missing=None, lacking=None):
         one = lambda word: [l[1:] for l in row.lines if l[0] == word]
         self.row, self.key, self.title, self.text, self.group, self.place, self.kb, self.missing = row, row.key, row.title, row.text, row.group, row.place, kb, missing
         self.essential, self.recommended = row.level == 'essential', row.level in ('essential', 'recommended')     # network and toolbox: seen on the SCSI bus only
-        self.lacking, self.mark, self.unless = lacking or {}, one('Mark')[0][0], one('Unless')
+        self.lacking, self.mark, self.unless, self.files = lacking or {}, one('Mark')[0][0], one('Unless'), one('Files')
         self.need = [k for l in one('Needs') for k in l]
         self.lack, self.beside = (lambda b: (b[0][0], list(b[0][1:])) if b else ('', []))(one('Beside'))
 
@@ -80,7 +80,7 @@ def additions(images, p96=None, archives=None, kicks=(), build=BUILD, amiga=AMIG
         for r in rows:
             why, kbs, lacking = None, [], {}
             if r.key == 'Graphics' and not p96: why = 'Not given: Picasso96 2.0'
-            elif hidden and r.key in ('AmiTCP', 'MIDI', 'DiskImages'): why = hidden[0]
+            elif hidden and r.key in ('AmiTCP', 'MIDI', 'DiskImages', 'DiskImageGui'): why = hidden[0]
             for i, v in zip(images, vols) if not why else ():
                 try: kbs.append(r.kb(volumes.Backed(v, spare)))
                 except amivol.VolError as e: lacking[i.path] = str(e)
@@ -130,7 +130,7 @@ class Plan:
         if not p.workbench: return
         p.have, p.lost = {a.key for a in self.adds if p.image.has(a.mark)}, {k for k in self.add if self.missing(p, k)}
         for a in self.adds:
-            why = next((r for t, r in a.unless if t.lower() in p.image.startup.lower()), None)
+            why = next((r for t, r in a.unless if t.lower() in p.image.startup.lower()), None) or next((l[0] for l in a.files if not all(p.image.has(f) for f in l[1:])), None)
             if why: p.open[a.key] = why
         self.level([p], 'RECOMMENDED')
 

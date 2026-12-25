@@ -16,7 +16,7 @@ for the tool Python 3.7 or later with amitools 0.10 (boot/amivol.py), for its wi
 
     make -C boot RELEASE=1 parts
     python3 aos68kmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
-                                   [--size <MB>] [--workbench <MB>] [--work <MB>]
+                                   [--size <MB>] [--workbench <MB>] [--work <MB>] [--hfs-mb <MB>]
                                    [--kickstarts <file>...] [--media <floppy or CD image>... [--replace-media]]
                                    [--mac-rom <rom> [--qemu <program>] [--script]]
                                    [--to <image or drawer>] [--replace] [--scsi-id 0-6] [--format .hda|.img|.img.gz|.img.zip|.img.xz]
@@ -235,6 +235,8 @@ Python versions run with the packed tool on 2026-12-24, each with one hard drive
   is copied file by file into a partition of that size, and values not given are proposed: a hard drive of 512 MB, Workbench with twice its files plus 100
   MB, Work on the rest (`--work 0`: none). Limits: boot/docs/install.md "Installer", Sizes. Without them the volume keeps its size and is the only
   partition; one that is no whole number of MB, or has no room for the port's files, gets a larger partition, with a note. The image's unused blocks are holes where the host's volume has them.
+- `--hfs-mb`: MB of the Mac volume on the hard drive (HFS, read and written by Mac OS and by the Amiga): 24 to 1000, default 24. A larger one has room for
+  whole systems in drawers that the Mac starts from (boot/docs/drives.md) and for disk images and files. The build holds the volume in memory.
 - `--p96`: Picasso96 2.0, its Aminet LhA archive or a drawer of its files. Without it the image has the chip set
   display only.
 - `--kickstarts`: further Kickstart files for Devs/Kickstarts, where WHDLoad looks for them and the Mac can start from them (boot/docs/bootmenu.md "Kickstart files"): ROM images, their .RTB files (Aminet

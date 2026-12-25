@@ -1,5 +1,7 @@
 /* macfloppy.device: the floppy drive built into a Mac with a SWIM2 controller, unit 0, with the commands of trackdisk.device.
- * It reads and writes MFM disks of 1.44 MB (18 sectors a track side) and 720 KB (9) and formats the former.
+ * It reads and writes MFM disks of 1.44 MB (18 sectors a track side) and 720 KB (9), formats the former, and reads and writes the GCR disks of
+ * 800 KB of older Macs (12 to 8 sectors a track side, gcr.c). Those have no fixed number of sectors a track, so their geometry is one track
+ * of 1600 sectors; their 12 tag bytes a sector are not handed on and are written as 0.
  * - The first OpenDevice looks for the chip and the drive (swim2.c swim_probe) and fails with TDERR_BadUnitNum where there is none; only then
  *   the unit's task is made. The task does all the work, its waits above 1 ms go through timer.device; it stays until the system ends.
  * - Offset and length are multiples of 512 bytes inside the disk, else IOERR_BADLENGTH; no disk: TDERR_DiskChanged; protected: TDERR_WriteProt.
@@ -99,6 +101,8 @@ static const u16 nsd_cmds[] = { CMD_RESET, CMD_READ, CMD_WRITE, CMD_UPDATE, CMD_
 #define IDLETICKS 4                     /* of 500 ms: the motor stops */
 #define REV4      (VIA_HZ * 4 / 5)      /* 4 revolutions at 300 rpm */
 #define SETTLE    30000                 /* us after the last step (hwprobe/floppy.c step_to) */
+#define STEADY    600000                /* us from ready until the speed is right to 1.5 %, for writing (SonyUtil.a PowerUp) */
+#define GCRSECS   1600                  /* sectors of an 800 KB disk */
 
 /* struct TDU_PublicUnit (devices/trackdisk.h): programs read the change count and the track there */
 struct pubunit {
@@ -122,6 +126,8 @@ static u32 opens;                       /* lib_OpenCnt */
 
 /* the task's own */
 static u8  disk, secs, motor, selected, ticking, wrote;   /* secs: sectors a side, 0 = not known yet */
+static u8  gcr;                         /* the disk is one of 800 KB; changes only while the motor stands, or with set_mode */
+static u8  unsteady;                    /* the motor has started and nothing was written since */
 static u8  idle;
 static s32 cyl;                         /* where the head is, -1 = not known */
 static u32 kept, valid;                 /* the kept track side (2 * cylinder + side) and its good sectors, bit n: sector n + 1 */
@@ -154,7 +160,7 @@ static NOINLINE void wait_us(u32 us) { timer(waitio, us); ex(LVO_DoIO, 0, 0, 0, 
 static void tick(void)
 {
 	if (ticking) return;
-	if (!motor && !opens) { secs = 0; valid = 0; return; }              /* nobody looks: the next opener may find another disk */
+	if (!motor && !opens) { secs = 0; gcr = 0; valid = 0; return; }     /* nobody looks: the next opener may find another disk */
 	timer(tickio, motor ? 500000 : 2000000);
 	ex(LVO_SendIO, 0, 0, 0, (u32)tickio);
 	ticking = 1;
@@ -192,7 +198,8 @@ static void disk_is(int in)
 	if (in == disk) return;
 	disk = in; secs = 0; valid = 0;
 	unit.counter++;
-	if (!in) motor_off();
+	motor_off();                                                        /* it starts again set up for MFM */
+	gcr = 0;
 	notify();
 }
 static NOINLINE int check_disk(void) { disk_is(line(L_DISKIN)); return disk; }
@@ -205,16 +212,27 @@ static int until(u32 code, u32 us, u32 step)
 		wait_us(step); us -= step;
 	}
 }
-/* a drive that never reports ready is used all the same: what is on the disk decides */
+/* chip and drive for the kind of disk, and the motor on; a drive that never reports ready is used all the same: what is on the disk decides */
+static void set_mode(void)
+{
+	swim_mode(gcr);
+	action(gcr ? A_GCR : A_MFM);
+	action(A_MOTORON);
+	motor = 1; unsteady = 1;
+	wait_us(75000);                                                     /* SonyUtil.a PowerUp */
+	until(L_READY, 1500000, 20000);
+}
 static NOINLINE void motor_on(void)
 {
 	idle = 0;
-	if (motor) return;
-	action(A_MFM);
-	action(A_MOTORON);
-	motor = 1;
-	until(L_MOTORON, 100000, 10000);
-	until(L_READY, 1500000, 20000);
+	if (!motor) set_mode();
+}
+/* before writing */
+static void motor_steady(void)
+{
+	motor_on();
+	if (unsteady) wait_us(STEADY);
+	unsteady = 0;
 }
 
 static void step(void)
@@ -224,13 +242,15 @@ static void step(void)
 	wait_us(200);
 	for (n = 0; n < 20 && line(L_STEPPING); n++) wait_us(1000);
 }
+/* a new cylinder: the head comes to rest, and in another zone of a GCR disk the motor to another speed (SonyUtil.a SeekEnd1) */
+static void settle(void) { wait_us(SETTLE); if (gcr) until(L_READY, 1000000, 10000); }
 static int recalibrate(void)
 {
 	u32 n;
 	action(A_DIROUT);
 	for (n = 0; n < 85 && !line(L_TRACK0); n++) step();
 	if (n == 85) { cyl = -1; return TDERR_SeekError; }
-	wait_us(SETTLE);
+	settle();
 	cyl = 0; unit.currtrk = 0;
 	return 0;
 }
@@ -242,7 +262,7 @@ static NOINLINE int seek(s32 to)
 	action(to > cyl ? A_DIRIN : A_DIROUT);
 	while (cyl != to) { step(); cyl += to > cyl ? 1 : -1; }
 	unit.currtrk = to * 2;
-	wait_us(SETTLE);
+	settle();
 	return 0;
 }
 
@@ -284,23 +304,41 @@ static int transfer(u32 trk, u32 need, u32 take, u32 p, int write, u32 *done)
 	return err;
 }
 
-/* 18 sectors on an HD disk, 9 on another one with an MFM address field at cylinder 0 */
+/* 18 sectors on an HD disk, 9 on another one with an MFM address field at cylinder 0, else the GCR disk of 800 KB, whose address fields say
+ * that it has two sides (fmt2Byte $22, a disk of 400 KB $02) */
 static int identify(void)
 {
 	struct sector_op op;
 	u32 ticks;
-	int err, r;
+	int err;
 	if (secs) return 0;
 	if (line(L_HD)) { secs = 18; return 0; }
 	motor_on();
 	if ((err = seek(0))) return err;
 	op.cyl = 0; op.side = 0; op.write = 0; op.want = 0; op.buf = 0;
-	for (ticks = 0; ticks < REV4; ticks += op.ticks)
-		if ((r = swim_sector(&op)) == SW_SKIP) { secs = 9; return 0; }
+	for (;;) {
+		for (ticks = 0; ticks < REV4; ticks += op.ticks)
+			if (swim_sector(&op) == SW_SKIP && (!gcr || op.format & 0x20)) { secs = gcr ? 12 : 9; return 0; }
+		if (gcr) break;
+		gcr = 1;
+		set_mode();
+	}
+	motor_off();
+	gcr = 0;
 	return TDERR_NoSecHdr;
 }
 
-static u32 total(void) { return CYLS * SIDES * secs; }
+static u32 total(void) { return gcr ? GCRSECS : CYLS * SIDES * secs; }
+/* the sectors of a track side; GCR: 12 in the first 16 cylinders, one less in each 16 that follow */
+static u32 side_secs(u32 trk) { return gcr ? 12 - (trk >> 5) : secs; }
+/* the track side of a sector of the disk, and the sector's place there */
+static u32 locate(u32 sec, u32 *first)
+{
+	u32 trk = 0;
+	if (gcr) for (; sec >= 32 * side_secs(trk); trk += 32) sec -= 32 * side_secs(trk);
+	*first = sec % side_secs(trk);
+	return trk + sec / side_secs(trk);
+}
 static u32 mask(u32 first, u32 n) { return ((1u << n) - 1) << first; }
 static void keep(u32 trk) { if (kept != trk) { kept = trk; valid = 0; } }
 
@@ -312,7 +350,7 @@ static int read_side(u32 trk, u32 first, u32 n, u32 p)
 	keep(trk);
 	if (need & ~valid) {
 		motor_on();
-		err = transfer(trk, need, mask(0, secs), buf, 0, &valid);
+		err = transfer(trk, need, mask(0, side_secs(trk)), buf, 0, &valid);
 	}
 	if (!err) copy(buf + first * SECSIZE, p, n * SECSIZE);
 	return err;
@@ -324,7 +362,7 @@ static int write_side(u32 trk, u32 first, u32 n, u32 p)
 	keep(trk);
 	valid &= ~need;
 	copy(p, buf + first * SECSIZE, n * SECSIZE);
-	motor_on();
+	motor_steady();
 	err = transfer(trk, need, 0, buf, 1, &done);
 	valid |= done;
 	return err;
@@ -338,13 +376,14 @@ static int format_side(u32 trk, u32 p)
 	if (!(check = ex(LVO_AllocMem, SIDEBYTES, 1, 0, 0))) return TDERR_NoMem;    /* MEMF_PUBLIC */
 	kept = trk; valid = 0;
 	copy(p, buf, SIDEBYTES);
-	op.cyl = trk >> 1; op.side = trk & 1; op.secs = secs; op.gap3 = 101; op.buf = (u8 *)buf;    /* gap3Sz1440K */
-	motor_on();
+	op.cyl = trk >> 1; op.side = trk & 1; op.buf = (u8 *)buf;
+	motor_steady();
 	for (try = 0; try < 2; try++) {
 		if (try) cyl = -1;
 		if ((err = seek(trk >> 1))) break;
 		after_write();
-		err = swim_format(&op);
+		op.written = 0; op.turn = 0; op.last = 0; op.pos = 0; op.spent = 0;
+		while ((err = swim_format(&op)) == SW_SKIP) if (op.rest) wait_us(op.rest);
 		wrote = 1;
 		if (err) { err = td_error(err); continue; }
 		done = 0;
@@ -359,7 +398,7 @@ static int format_side(u32 trk, u32 p)
 
 static int transfer_io(u32 io, u32 cmd)
 {
-	u32 off = L(io, IO_OFFSET), len = L(io, IO_LENGTH), p = L(io, IO_DATA), at, n, first, size;
+	u32 off = L(io, IO_OFFSET), len = L(io, IO_LENGTH), p = L(io, IO_DATA), at, n, first, size, trk;
 	int err;
 	L(io, IO_ACTUAL) = 0;
 	if ((err = identify())) return err;
@@ -371,12 +410,12 @@ static int transfer_io(u32 io, u32 cmd)
 		if (off % SIDEBYTES || len % SIDEBYTES) return IOERR_BADLENGTH;
 	}
 	for (at = off / SECSIZE, len /= SECSIZE; len; at += n, len -= n, p += n * SECSIZE) {
-		first = at % secs;
-		n = secs - first;
+		trk = locate(at, &first);
+		n = side_secs(trk) - first;
 		if (n > len) n = len;
 		if (!line(L_DISKIN)) { disk_is(0); return TDERR_DiskChanged; }
-		err = cmd == CMD_READ ? read_side(at / secs, first, n, p) :
-			cmd == CMD_WRITE ? write_side(at / secs, first, n, p) : format_side(at / secs, p);
+		err = cmd == CMD_READ ? read_side(trk, first, n, p) :
+			cmd == CMD_WRITE ? write_side(trk, first, n, p) : format_side(trk, p);
 		if (err) return err;
 		L(io, IO_ACTUAL) += n * SECSIZE;
 	}
@@ -411,7 +450,9 @@ static int geometry(u32 io)
 	if (L(io, IO_LENGTH) < 32) return IOERR_BADLENGTH;
 	if (!check_disk()) return TDERR_DiskChanged;
 	if ((err = identify())) return err;
-	L(g, 0) = SECSIZE; L(g, 4) = total(); L(g, 8) = CYLS; L(g, 12) = SIDES * secs; L(g, 16) = SIDES; L(g, 20) = secs;
+	L(g, 0) = SECSIZE; L(g, 4) = total();
+	if (gcr) { L(g, 8) = 1; L(g, 12) = GCRSECS; L(g, 16) = 1; L(g, 20) = GCRSECS; }
+	else { L(g, 8) = CYLS; L(g, 12) = SIDES * secs; L(g, 16) = SIDES; L(g, 20) = secs; }
 	L(g, 24) = 1;                                                       /* dg_BufMemType: MEMF_PUBLIC */
 	B(g, 28) = 0; B(g, 29) = 1; W(g, 30) = 0;                           /* DG_DIRECT_ACCESS, DGF_REMOVABLE */
 	L(io, IO_ACTUAL) = 32;
@@ -439,7 +480,7 @@ static int perform(u32 io)
 		if (!check_disk()) return TDERR_DiskChanged;
 		err = transfer_io(io, cmd);
 		if (!err && ext && cmd == CMD_READ && (q = L(io, IOTD_SECLABEL)))
-			for (i = 0; i < L(io, IO_LENGTH) / SECSIZE * 16; i++) B(q, i) = 0;  /* sector labels: these disks have none */
+			for (i = 0; i < L(io, IO_LENGTH) / SECSIZE * 16; i++) B(q, i) = 0;  /* sector labels: MFM disks have none, tags are none */
 		return err;
 	case CMD_CLEAR: valid = 0; return 0;
 	case CMD_RESET: case CMD_UPDATE: case CMD_STOP: case CMD_START: return 0;
@@ -458,7 +499,7 @@ static int perform(u32 io)
 		if ((err = identify())) return err;
 		if (L(io, IO_OFFSET) >= total() * SECSIZE) return IOERR_BADLENGTH;
 		motor_on();
-		return seek(L(io, IO_OFFSET) / SECSIZE / secs >> 1);
+		return seek(locate(L(io, IO_OFFSET) / SECSIZE, &i) >> 1);
 	case TD_CHANGENUM: check_disk(); L(io, IO_ACTUAL) = unit.counter; return 0;
 	case TD_CHANGESTATE: L(io, IO_ACTUAL) = check_disk() ? 0 : 0xFF; return 0;
 	case TD_PROTSTATUS:

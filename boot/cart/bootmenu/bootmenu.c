@@ -2273,7 +2273,6 @@ struct PickSpec
     int   (*ps_Test)(const char *name, int n, unsigned int size);
     LONG  (*ps_Search)(struct GlobalData *gd, const char *folder, struct fdfile *list, LONG max);
     STRPTR  ps_Head;
-    BOOL    ps_AnyExt;                     /* HFS files in more than 3 extents are listed too (fdf.h FDF_ANYEXT) */
 };
 
 static ULONG PickSum(const struct PickRec *pr)
@@ -2385,7 +2384,7 @@ UWORD  x;
     }
     else
     {
-        n  = fdf_search((sc->ps_Flags & 1) ? path : NULL,((sc->ps_Flags & 2) ? FDF_SUB : 0) | (ps->ps_AnyExt ? FDF_ANYEXT : 0),
+        n  = fdf_search((sc->ps_Flags & 1) ? path : NULL,(sc->ps_Flags & 2) ? FDF_SUB : 0,
                         ps->ps_Test,pickFiles,PICK_MAX,PickProgress);
         st = fdf_stopped();
     }
@@ -3014,7 +3013,7 @@ static int HdfTest(const char *name, int n, unsigned int size)
     return size >= 512 && n > 4 && name[n - 4] == '.' && (name[n - 3] | 0x20) == 'h' &&
            (name[n - 2] | 0x20) == 'd' && (name[n - 1] | 0x20) == 'f';
 }
-static const struct PickSpec hdfPick = { 1, MSG_PK_HDF, "HDF", HdfTest, NULL, NULL, TRUE };
+static const struct PickSpec hdfPick = { 1, MSG_PK_HDF, "HDF", HdfTest, NULL, NULL };
 
 static VOID DrvClear(struct drv_rec *r)
 {

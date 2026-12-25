@@ -95,7 +95,7 @@ struct bm_calls {
 	int  *tracing;                                 /* as chip.c trace_one sets them */
 	unsigned short *trace_ipl;
 	void (*cia_live)(void);                        /* vecs.c: the CIAs counted up to now, where no tick comes */
-	void (*custom_rmode)(int on);                  /* chip.c: 2: reads of the CIA pages trapped until the next tick */
+	void (*custom_rmode)(int on);                  /* called by no module: the CIA pages' reads trap always; does nothing */
 	unsigned short *intreq;                        /* vecs.c: the Amiga's INTREQ */
 	int  (*vbr_virtual)(int on, unsigned int pc);  /* vbr.c: page 0 is the vector table of the program that runs */
 	unsigned char *vbr_virt0;                      /* it is */

@@ -7,6 +7,8 @@ void offs(void)
 	O(BI_XOffset, BoardInfo, XOffset); O(BI_YOffset, BoardInfo, YOffset);
 	O(MI_Numerator, ModeInfo, Numerator); O(MI_Denominator, ModeInfo, Denominator);
 	O(MI_PixelClock, ModeInfo, PixelClock);
+	O(BI_Board, BoardInfo, CardData);
+	O(BD_formats, board, formats); O(BD_pclk, board, pclk); O(BD_screen, board, screen); O(BD_acm, board, acm);
 	O(CHK_Flags, BoardInfo, Flags); O(CHK_SetSwitch, BoardInfo, SetSwitch); O(CHK_CLUT, BoardInfo, CLUT);
 	O(CHK_CardData, BoardInfo, CardData); O(CHK_LibResSize, LibResolution, HashChain);
 	O(BI_FillRectDefault, BoardInfo, blit[BLIT_FillRect + 1]); O(BI_BlitRectDefault, BoardInfo, blit[BLIT_BlitRect + 1]);
