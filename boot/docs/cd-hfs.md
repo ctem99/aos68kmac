@@ -155,7 +155,7 @@ not yet on a real card.
 
 ## Filesystem handler
 
-L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 66,852 bytes, 60,856 in memory, one copy for
+L:MacFileSystem (macfs/, `make macfs`: out/macfs/MacFileSystem, 67,312 bytes, 61,268 in memory, one copy for
 every mount; the HFS+ and ISO 9660 back ends in load files of their own, below; "Code size" below;
 docs/memory.md "MacFileSystem per mount"; loaded from the disk: nothing of it is in the cartridge; the same file is module 3 of the boot disk,
 loaded before DOS for a system folder on the Mac's HFS partition (HFS is in this file, below), drives.md "System
@@ -264,6 +264,17 @@ files), macfs/handler.c the packet side, macfs/libc.c the C library subset the p
 - Writing HFS: changes are flushed within a second of a write and by Flush, Inhibit and ShutDown; a
   flushed volume is marked unmounted (drAtrb bit 8), so a medium taken away between two writes is clean.
   The last allocation block of a volume is not used (below).
+- The clean mark (macfs/be_hfs.c commit): before the first change after a flush the mark is taken off the
+  medium; a flush writes the files, the B*-trees, the bitmap and the volume information without it, and then
+  the volume information block alone with it. So the mark is the last write of a flush, and a volume whose
+  power goes in between is left marked in use. The order is that of the writes sent to the drive: a write cache in
+  the drive itself is not flushed by the handler.
+- A volume found marked in use (console line "hfs: volume was not unmounted, it stays marked in use") stays
+  writable with the WRITE option and keeps that mark through every flush and unmount: nothing here has checked
+  it, so a Mac still sees that it needs a check. A volume a Mac or a check program has marked clean again is
+  treated as clean at its next mount.
+- After a failed write (console line "hfs: write error, volume read only and left marked in use") the volume
+  takes no more changes until it is mounted again, and is not marked clean.
 - libhfs fixes (found by the random operation test and macOS fsck_hfs): a record that became the first of
   a B*-tree while splitting the first node got its new node's index record in front of record 0 (keys out
   of order, the new node's records unreachable: btree.c insertx); freed nodes and the nodes of a grown tree
