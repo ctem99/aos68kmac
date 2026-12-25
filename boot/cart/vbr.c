@@ -260,7 +260,7 @@ COLD static void virt_on(u32 anchor)
 	low_open();
 	custom_rmode(1);
 	rec_take(1, anchor);
-	sav_base();                                      /* the save states' baseline (sav.c) */
+	sav_base(anchor);                                /* the save states' baseline (sav.c) */
 }
 COLD static void virt_off(u32 pc) { vbr_virt0 = 0; vbr_amiga = vbr_os; custom_rmode(0); rec_take(0, pc); sav_end(); }
 /* the program's values of the guarded cells of page 0, from state s of vbr_low */
