@@ -20,7 +20,8 @@ DEVFLAGS=-DDEV_SELFTEST, reports card.resource and carddisk.device as not found)
 RAM (memory.md "Kickstart pages given to fast RAM").
 
 Kickstart's register writes rewritten at load time (cart/vecs.c vecs_early, before exec goes on; found again
-rewritten at a ColdReboot, the checksum refitted): its ICR reads to read-clear stubs, DISABLE and ENABLE to the stubs
+rewritten at a ColdReboot, the checksum refitted): its CIA reads to read-clear stubs (ICR) and the cells' alias pages ("The CIAs'
+registers" below), DISABLE and ENABLE to the stubs
 intena_off and intena_on (cart.S), and its writes to plain custom registers, the ones custom_write only stores
 (cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 211 sites, all of graphics.library (blitter,
 line drawing, display setup, the vertical blank server; POTGO, BEAMCON0 and VPOSW have side effects, their sites in
@@ -120,7 +121,7 @@ table", at address 0 as on a 68000.
   address and SSW while the instruction it restarted is still traced (the instruction never completes; a fault
   repeated 256 times with no trace pending has that instruction traced once to tell a loop from a hang); such a
   fault is in the crash report with a "Fault loop" line (diag.h D_FAULT_LOOPS counts them). Every invalid
-  descriptor of the tables (the custom and CIA pages on VBR 0, empty table entries) carries the physical address
+  descriptor of the tables (the custom and CIA pages, empty table entries) carries the physical address
   $7FFFF000, which nothing maps (memmap.h MM_NEVER: MC68040 erratum 12).
 - A descriptor that the trap paths change (the custom, CIA, page-0 and vector-table pages) is flushed from the ATCs
   by its own page, PFLUSH (An) once with DFC 1 (user entries) and once with DFC 5 (supervisor entries; M68000 PRM
@@ -574,12 +575,11 @@ table", at address 0 as on a 68000.
   frame. Such a tick still stacks its own 8-byte frame under the fault frame (M68040 UM 8.3, 8.4.6:
   no CPU mode keeps it off the active stack). Turrican 3's level 6 handler, entered at IPL 5, took
   that tick over its own fault frame and overran the mixer's 148 bytes (qemu "DOUBLE MMU FAULT" in 2
-  of 8 runs). So a program's own level 6 handler on VBR 0 runs at IPL 6 (vecs.c disp_set), where the
-  tick cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
-  (beam_live), so a raster wait in such a handler ends; on VBR 0 a CIA-page or custom-page read at
-  IPL 6 or 7 also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would
-  (vecs.c cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that
-  polls a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5.
+  of 8 runs). So a level 6 handler runs at IPL 6 (vecs.c disp_set), exec's and a program's, where the tick
+  cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
+  (beam_live), so a raster wait in such a handler ends, and at IPL 6 or 7 it also counts the CIA timers and TODs up to
+  now and sets ICR and INTREQ as the tick would (vecs.c cia_live, on a T2 time base of their own), so a handler, or
+  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below).
 - timer.device's ReadEClock and GetSysTime (LVO -60 and -66) are led by SetFunction through cart.S clk_eclock and
   clk_systime (vecs.c clk_hook, as dos.library comes): the CIAs are counted up to now first (cia_now, by a Line-A word at
   any IPL; the tick leaves out what was counted), an interrupt due by that is taken, then the original reads its timer. The
@@ -862,9 +862,8 @@ branch against the state before Akiko, chip set AGA: trapped writes and reads an
   restart: no file "CD32 NVRAM" on the boot disk)" (bootmenu.c NvramFile, the same conditions; a disk that cannot be
   written is found at the first save only); a development build's console says it too. A new boot disk has the file; the
   old one's saved games are kept by copying its file "CD32 NVRAM" over the new one's in Mac OS.
-- A program with interrupts masked (IPL 6-7) gets no tick, which counts the CIAs. After an access to Akiko at IPL 6-7 the CIA
-  pages' reads trap as on VBR 0 until the next tick (chip.c custom_rmode), so its timers run (Last Ninja 3 waits on CIA-B
-  timer A between its polls).
+- A program with interrupts masked (IPL 6-7) gets no tick, which counts the CIAs; its reads of the CIA pages do (Last Ninja 3
+  waits on CIA-B timer A between its polls of Akiko).
 - Vectors: the CD32's VBR is 0. When a program at IPL 6-7 uses Akiko and has written $6C in page 0 while the system's table is
   elsewhere (68040.library's), page 0 becomes its table as under WHDLoad (vbr.c vbr_virtual), until $6C holds the ROM's again.
 - `make AKLOG=<n> O=out/aklog`: the first n accesses to the CD registers on the console (PC, R or W with the
@@ -981,8 +980,8 @@ install CD (install.md "Extras"), also after new programs have been added.
   the other handlers on the interrupt stack: at the program's IPL a tick dispatched the program's interrupts there ("Bad stack pointer on entering
   WHDLoad", Rise of the Robots), and an exception inside one wrote over the registers exc_hook keeps (test traps).
 
-The custom page is invalid instead of write protected, so reads trap as well; while VBR is 0 the two
-CIA pages are too (and while the TOD read latch holds one, below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
+The custom page is invalid instead of write protected, so reads trap as well, and so are the two
+CIA pages ("The CIAs' registers" below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
 8520 does (WHDLoad's Kickstart emulation runs cia.resource from RAM, whose level 2 server reads ICR
 until no enabled flag is left; the Kickstart's own reads go through the read-clear stubs). An instruction that reads and
 writes ICR (Chuck Rock II acknowledges its keys by bclr #3,$BFED01) has its write to the mask made first and its read cleared
@@ -1004,17 +1003,28 @@ chunky display (about 14,000 colour moves a frame), puts each move on the line i
 10,880 moves a frame (64 KB of fast RAM, else 2048). A trapped read costs an access fault and a trace exception, as does a write into
 page 0 on qemu; on a 68040 the handler completes a write from the write-back buffer.
 
-The TOD counters have the 8520's read latch (HRM appendix F, "Time of Day Clock": a read of TODHI latches
-all three until TODLO is read; the count goes on). timer.device reads TODHI, TODMID, TODLO under
-Disable(), which does not hold the VIA1 tick that counts the TODs, and a carry between two of its reads
-gave the system time a value 256 counts (5.12 s) short. On VBR 0 every read traps, so a TODHI read
-latches the cells and a TODLO read frees them (chip.c cia_rd_regs, vecs.c tod_hi, tod_free). Elsewhere
-the cells are read as memory: a tick whose count carries into TODMID or TODHI leaves the cells as
-they were and makes the CIA's page trap reads until a TODHI read (the new count, latched), a TODLO read,
-a write to the TOD, or the third tick after it (0.77 ms; ticks inside a redraw not counted), so a
-reader that read TODHI before that tick gets the old count whole (timer.device's, under Disable(), goes on
-right after the tick). CIA-B's TOD carries every 256 lines
-(16.4 ms), CIA-A's every 5.12 s; while the page traps, a read of it costs what a trapped read costs.
+The CIAs' registers (chip.c cia_rd_regs, cia_wrote; vecs.c cia_live, cia_icr_read). Every access of a program to the two
+CIA pages traps, whatever its vector table and level:
+- A read of a timer, a TOD, ICR or a control register (TALO on) first counts the timers and TODs up to that moment, as the 8520
+  shows "the present contents of the timer counter" (HRM appendix F): 1000 reads of a running timer give 1000 values; with the cells
+  read as memory, 2 (qemu, -icount).
+- A write to one of them counts first as well, so a timer started between two ticks loses nothing of the tick before: 5000
+  clocks take 5252 to 5561, before 2311 to 5679.
+- A read of ICR returns the flags and clears them ("When you read the DATA register, its contents are cleared"). A flag that
+  has raised no interrupt yet, but is due at once at the reader's level (enabled in ICR's mask and in INTENA, the reader below
+  level 2 or 6), stays out of that read: on an Amiga the CPU has taken the interrupt before the read. A flag that no
+  read clears stays, however often its interrupt is taken: the 8520 holds its interrupt line until ICR is read, so the interrupt comes again
+  after the handler's end.
+- TODHI read latches the three TOD registers until TODLO is read (HRM appendix F, "Time of Day Clock"); the count goes on.
+- The address lines A11 to A8 and the odd or even byte choose the register, so an access at $BFE1FF is one to PRB.
+- Kickstart's own readers go another way, without a trap (vecs.c patch_cia_reads, found by their words): ICR reads by the
+  read-clear stubs (cart.S ICRSTUB, icr_rd_x_d1 for cia.resource's SetICR); timer.device's reads of timer B by eclk_rd, behind
+  clk_eclock's count; its ReadTOD (which under Disable() got a time 5.12 s short when the tick carried between two of its reads) from
+  the count itself; the ports and SDR through the alias pages.
+- A trapped read of a port costs 8.9 us in qemu (bench/hwprobe SPEED "CIA-A PRA read"), of another register 1.4 us more and what the
+  count up to now takes. The idle Workbench makes 2.4 a frame: graphics' vertical blank server reads CIA-B's CRB twice
+  to set the TOD, in SetPatch's copy of it in RAM. With its two writes, which count up to now first, that interrupt takes 58 us
+  longer, 0.3 % of a frame; the ticks of a frame take 22 to 31 us less.
 
 CIA-A's TOD counts 50 (NTSC 60) for every 709,379 (715,909) counts that the CIA timers take, not the clock (vecs.c cia_count).
 The timers take at most $2000 counts a tick and none in a redraw, the rest is owed to later ticks. With the TOD on the clock, a timer
@@ -1168,7 +1178,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $10 | the custom chip cells $DFF000-$DFF1FF: every register as last written (write-only ones included) or set by the port | 512 |
 | $11, $12 | CIA-A and CIA-B registers 0-15, as their cells hold them | 16 each |
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
-| $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt, age) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, last ICR writes, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
+| $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
 | $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
 
