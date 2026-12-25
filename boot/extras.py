@@ -145,7 +145,7 @@ def table(build, amiga, p96_files=None):
          [('Mark', 'Devs/macfloppy.device'), ('Needs', 'MacDisks'), ('Take', 'Tools/EjectFloppy.info', 'Tool', fast)] + mount('PCFD', 'MACFD')),
         ('CD32', 'CD32 Disc Support', 'cd.device and a place for saved games, for CD32 programs',
          lambda v: cd32.install(v, lambda f: a(f) if f == 'cdtest' else b(f)),
-         [('Mark', 'Devs/cd.device'), ('Take', cd32.NV_LOCATION, 'Copy', cd32.NV_LOCATION)]),
+         [('Mark', 'Devs/cd.device'), ('Drawer', cd32.NV_DRAWER, cd32.NV_LOCATION), ('Take', cd32.NV_LOCATION, 'Copy', cd32.NV_LOCATION)]),
         ('Ethernet', 'Ethernet', 'Network driver for the Mac\'s own Ethernet port',
          lambda v: net.install_driver(v, b('net'), 'macether.device'),
          [('Mark', 'Devs/Networks/macether.device'), no_stack]),
@@ -189,7 +189,7 @@ def table(build, amiga, p96_files=None):
     ], net
 
 
-ACTIONS = ('Take', 'Version', 'Line', 'Block', 'EnvLine', 'WHDLoad')
+ACTIONS = ('Take', 'Version', 'Line', 'Block', 'EnvLine', 'WHDLoad', 'Drawer')
 
 
 def kick_extra(kicks):
@@ -247,6 +247,9 @@ class Row:
         # the old class is kept, and a startup line added, only where the template has none yet
         missing = {m for m in low - {p.lower() for p in v.files} if not m.startswith('s/') and not m.endswith('.old')}
         if missing: raise amivol.VolError('Extra %s: an action for files its script does not write: %s' % (key, ', '.join(sorted(missing))))
+        own = {l[1].lower() for l in self.lines if l[0] == 'Drawer'}       # made by the action, not with Files
+        missing = own - {d.lower() for d in v.dirs}
+        if missing: raise amivol.VolError('Extra %s: an action for drawers its script does not make: %s' % (key, ', '.join(sorted(missing))))
         size = 0
         for p, data in v.files.items():
             if p.lower() in low: size += (len(data) + 511) // 512 + 1; continue
@@ -254,7 +257,7 @@ class Row:
             out['Files/%s' % p] = (data, v.bits.get(p, 0))
             size += (len(data) + 511) // 512 + 1                  # its blocks and its header
         for n, data in spare.items(): out['Spare/%s' % n] = (data, 0)
-        return out, ['Files/%s' % d for d in v.dirs], (size + 1) // 2
+        return out, ['Files/%s' % d for d in v.dirs if d.lower() not in own], (size + 1) // 2
 
 
 def drawers(build, amiga, spare, kicks=()):
