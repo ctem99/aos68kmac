@@ -892,8 +892,7 @@ static int backs(u32 frame, u32 ssw)
 	}
 	return done && !(ssw & 0x1200);
 }
-/* a program at IPL 6-7, where no VIA1 tick comes: Akiko's interrupt in INTREQ and the CIAs' timers as they stand. It may
- * wait for a CIA timer without another access here, so reads of the CIA pages trap as on VBR 0 until a tick comes */
+/* a program at IPL 6-7, where no VIA1 tick comes: Akiko's interrupt in INTREQ and the CIAs' timers as they stand */
 static u8 virt;                         /* the virtual VBR 0 begun here */
 #define V_LEVEL3 (*(volatile u32 *)0x6C)
 static void masked(u32 frame)
@@ -903,7 +902,6 @@ static void masked(u32 frame)
 	if (!*c->vbr_virt0 && (F16(0) & 0x2000) && c->vbr_virtual(1, F32(2))) { virt = 1; SAY("[akiko] the program's vectors in page 0 used\n"); }
 	if (s.intreq & s.intena) *c->intreq |= 0x0008;
 	c->cia_live();
-	if (!*c->vbr_virt0) c->custom_rmode(2);
 }
 static int ak_acc(u32 *r, u32 frame)
 {
