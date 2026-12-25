@@ -7,6 +7,7 @@
  * Its parts stand under the headings that chips.h has. */
 #include "../cart/vecs.h"
 #include "../cart/bootmenu/bm_cart.h"
+#include "../move16.h"
 #include "chips.h"
 
 const struct bm_calls *bmc;
@@ -169,7 +170,7 @@ struct bd_blk { u32 a, b, xa, xb, v; };
 static void bd_out(struct bd_blk *q)
 {
 	u32 n = fbdepth >= 24 ? 4 : fbdepth >> 3, y;
-	if (q->a < q->b && !(n && cc->m16_fill(fb + q->a * fbrow + q->xa * n, q->v, (q->xb - q->xa) * n, q->b - q->a, fbrow)))
+	if (q->a < q->b && !(n && m16_fb(fb) && cc->m16_fill(fb + q->a * fbrow + q->xa * n, q->v, (q->xb - q->xa) * n, q->b - q->a, fbrow)))
 		for (y = q->a; y < q->b; y++) cc->fill_span(fb + y * fbrow, q->xa, q->xb, q->v);
 	q->b = q->a;
 }

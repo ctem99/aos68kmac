@@ -1,4 +1,5 @@
-/* Further displays of the Mac (stage 2; boards.h: the records Picasso96's Mac.card and Hardware Options read).
+/* Further displays of the Mac (stage 2; boards.h: the records Picasso96's Mac.card and Hardware Options read), and the
+ * display the chip set's picture goes to (Hardware Options, Chip Set Display).
  * The Mac ROM opens the driver of its startup screen only (System 7.1 StartInit.a FROVideo). Each other slot with a
  * video sResource has its card's own driver opened here, as StartInit.a OpensDrvr does, and set through the calls of
  * Video.a: the monitor's resolution, the deepest of 32 and 16 bits, 8 bits where the colour chip is known. What is
@@ -12,7 +13,10 @@
 #include "memmap.h"
 
 extern long mac_open_immed(void *pb);      /* stage2.S */
+extern void mac_hidecursor(void);
+extern int key_down(u32 k);                /* s2prof.c */
 
+#define cscGetMode      2                  /* Status */
 #define cscSetMode      2                  /* Video.a */
 #define cscSetGamma     4
 #define cscSetInterrupt 7
@@ -72,8 +76,9 @@ static long drvr_open(u8 slot, u8 id, s16 *ref)
 	return e;
 }
 
-/* the display of one slot set and cleared, its record at r: 1, or 0 when there is none or it is left out */
-static int board(u8 slot, volatile u32 *r)
+/* the display of one slot set and cleared, its record at r, its driver and logical address at drv and log: 1, or 0 when
+ * there is none or it is left out */
+static int board(u8 slot, volatile u32 *r, s16 *drv, u32 *log)
 {
 	const struct vmode *v = 0;
 	u32 kind, base, p, len, i, m;
@@ -112,6 +117,7 @@ static int board(u8 slot, volatile u32 *r)
 	if (v->d == 8) set_clut(ref, 8, &m);
 	else { vrec_clear(); vid_call(ref, 1, cscSetGamma); }   /* VDGammaRecord: csGTable 0, a linear table; an error is no fault */
 
+	*drv = ref; *log = base;
 	r[BR_FB] = p; r[BR_ROW] = v->row; r[BR_SIZE] = v->w << 16 | v->h; r[BR_DEPTH] = v->d;
 	r[BR_END] = v->vram > v->off ? p + (v->vram - v->off) : 0;
 	r[BR_KIND] = kind;
@@ -125,25 +131,56 @@ static int board(u8 slot, volatile u32 *r)
 	return 1;
 }
 
+/* Chip Set Display: Second. The first further display (its record r, driver drv, logical address log) becomes the screen of
+ * the chip set, and the Mac's main one takes the record, for Picasso96. slot, id, hw, kind: the main one's sResource. */
+static void swap(s16 *refnum, u32 *vram_rel, volatile u32 *r, s16 drv, u32 log, u32 slot, u32 id, u32 hw, u32 kind)
+{
+	u32 p = phys(fb), len = fbrow * fbh, mode, rel, i;
+	vrec_clear();
+	mode = vid_call(*refnum, 0, cscGetMode) ? 0 : *(u16 *)vrec;
+	mac_hidecursor();
+	for (i = 0; i + 4 <= len; i += 4) LM32(fb + i) = 0;     /* black, as board() leaves a display */
+	if (fbdepth <= 8) set_clut(*refnum, (int)fbdepth, &i);
+
+	rel = r[BR_END] ? r[BR_END] - r[BR_FB] : 0;
+	i = r[BR_SIZE];
+	r[BR_FB] = p; r[BR_SIZE] = fbw << 16 | fbh; r[BR_END] = *vram_rel ? p + *vram_rel : 0;
+	r[BR_SLOTBASE] = slot ? 0xF0000000 | slot << 24 : p & 0xFF000000;
+	fb = log; fbw = i >> 16; fbh = i & 0xFFFF; *vram_rel = rel; *refnum = drv;
+	i = r[BR_ROW]; r[BR_ROW] = fbrow; fbrow = i;
+	i = r[BR_DEPTH]; r[BR_DEPTH] = fbdepth; fbdepth = i;
+	caps[CAPS_LONGS + BRD_MAIN] = r[BR_KIND] | (r[BR_SLOT] & 0xFF) << 8;
+	r[BR_KIND] = kind; r[BR_SLOT] = slot | id << 8 | mode << 16; r[BR_FLAGS] = BRF_SWAPPED; r[BR_HW] = hw;
+	puts_("[s2] Chip Set Display: Second, ");
+	dec(fbw); puts_("x"); dec(fbh); puts_("x"); dec(fbdepth); puts_(" at $"); up(phys(fb), 8);
+	puts_("; Main for Picasso96, at $"); up(p, 8); puts_("\n");
+}
+
 /* Called once vid_setup has set the main screen (vm[] still holds its modes) and before the memory is laid out.
- * refnum, vram_rel: the main screen's driver and its video RAM from the frame buffer on. */
+ * refnum, vram_rel: the main screen's driver and its video RAM from the frame buffer on; with Chip Set Display: Second the
+ * other display's, as fb, fbrow, fbw, fbh and fbdepth. V held: the chip set's picture stays on the main one. */
 void vid_boards(s16 *refnum, const struct cfg *c, u32 *vram_rel)
 {
 	volatile u32 *x = caps + CAPS_LONGS;
-	u32 dce = vid_dce(*refnum), n = 0;
-	u8 slot, main;
+	u32 dce = vid_dce(*refnum), n = 0, log[BRD_MAX], hw, kind;
+	s16 drv[BRD_MAX];
+	u8 slot, main, id;
 	int k;
-	(void)vram_rel;
 	if (!dce) return;
-	main = LM8(dce + 40);                              /* AuxDCE dCtlSlot; +41 dCtlSlotId */
-	for (k = 0; k < vm_n && vm[k].sid != LM8(dce + 41); k++) ;
-	x[BRD_MAIN] = (k < vm_n ? kind_at(kind_of(vm[k].sw, vm[k].hw), phys(fb)) : BRK_NONE) | (u32)main << 8;
+	main = LM8(dce + 40); id = LM8(dce + 41);          /* AuxDCE dCtlSlot, dCtlSlotId */
+	for (k = 0; k < vm_n && vm[k].sid != id; k++) ;
+	hw = k < vm_n ? (u32)vm[k].sw << 16 | vm[k].hw : 0;
+	kind = kind_at(kind_of((u16)(hw >> 16), (u16)hw), phys(fb));
+	x[BRD_MAIN] = kind | (u32)main << 8;
 #ifdef MMA24
 	return;
 #endif
 	/* 24-bit addressing (memmap.h MM_TT1_SUPER): programs do not reach a frame buffer above 16 MB */
 	if ((c->memx & MM_A24) && !(c->autom & AUTO_CPUSEL)) return;
 	for (slot = 0; slot < 15 && n < BRD_MAX; slot = slot ? slot + 1 : 9)
-		if (slot != main && board(slot, x + BRD_FIRST + n * BRD_LONGS)) n++;
+		if (slot != main && board(slot, x + BRD_FIRST + n * BRD_LONGS, &drv[n], &log[n])) n++;
 	x[BRD_COUNT] = n;
+	if (!n || !(c->mach & CFG_CHIP2)) return;
+	if (key_down(0x09)) puts_("[s2] Chip Set Display: Main (V held)\n");
+	else swap(refnum, vram_rel, x + BRD_FIRST, drv[0], log[0], main, id, hw, kind);
 }
