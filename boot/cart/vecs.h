@@ -149,7 +149,7 @@ void paula_ack(u16 intreq_clr);
 int  paula_busy(void);
 void paula_dev_irq(int c);                       /* audio.device's channel c at a buffer's end */
 extern u8 paula_busy_tick, paula_man;
-extern u32 paula_held, paula_spent;             /* VIA clocks: in ticks while paula_man; in paula_tick (audio.c) */
+extern u32 paula_held, paula_t0, paula_spent;   /* VIA clocks: in ticks while paula_man, the tick at work; in paula_tick (audio.c) */
 void paula_render(s16 *l, s16 *r, int n);        /* the next n samples at 22254.5 Hz, filtered as on the Amiga */
 extern u8 paula_mixer, paula_level;          /* paula_level: autocfg.h PAULA_* */
 void ir_show(void); extern u16 blit_t2; extern u8 blit_new, blit_ipl; extern u32 blit_pc;         /* chip.c blit_start: the last blit's end, for its interrupt (vecs.c irq_due) */

@@ -1353,10 +1353,11 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 	int r, nest = in_render;
 	u32 t0 = nest | paula_man ? clk_now() : 0;
 	in_tick++;
+	if (!nest) paula_t0 = t0;
 	r = vecs_service1(ipl, pc, fv);
 	in_tick--;
 	if (nest) rnd_part[RP_NEST] += clk_since(t0);    /* a tick nested in a render (diag.h RP_NEST) */
-	else if (t0) paula_held += clk_since(t0);        /* time the program that feeds Paula by hand did not have */
+	else if (t0) { paula_held += clk_since(t0); paula_t0 = 0; }      /* time the program that feeds Paula by hand did not have */
 	return r;
 }
 /* A tick in the Amiga's code at pc, below level 3, while frames are held for its beam poll (beam_hold): gone on when it did more to the

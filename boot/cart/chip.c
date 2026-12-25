@@ -1299,7 +1299,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 				if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = F32(2); } else beam_n = 0;
 			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
 			if (__builtin_expect(((fa - 0x01C) & 0xFFF) < 4, 0)) {     /* INTREQR (vecs.c, paula.c) */
-				u16 s = sr_raise(); paula_poll((F16(0) & 0x0700) >= 0x0600); sr_restore(s);
+				if (paula_busy_tick) { u16 s = sr_raise(); paula_poll((F16(0) & 0x0700) >= 0x0600); sr_restore(s); }
 				vb_poll(frame);
 			}
 			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
