@@ -933,6 +933,23 @@ the module is not loaded.
   and 1 bits were compared once, with a module that wrote them into the 8-bit video RAM (2026-12-23), and are in no
   test. Not yet run on a real Mac.
 
+### Game pad module
+
+pad/pad.c (out/pad.mod, index BMOD_PAD of the boot disk's module table), loaded by cart/bootmenu/bm_stub.c dv_stub_init at each cold
+start when HWINFO[22] names a pad (devices.md "Game pads (ADB)"), and kept in fast RAM, in no save state (own_add).
+Not on the boot disk (an older one): the console says so and the pad does nothing. With no pad nothing is loaded, and the
+driver polls as without the module.
+
+- The hook: cart/adb.c pad_fn, called at the end of every ADB transaction with its log entry (adb_logit, IPL 6); the module's entry returns
+  the function. It finds the cells it reads and writes in the diagnostic table (cart/diag.h D_ADB_REQ, D_JOY_ON, D_JOY_LAYOUT,
+  D_JOY_BITS).
+- The round: after the mouse's Talk R0 the module asks for the pad's through the one-shot request adb_req; a request that is already there
+  (HWProbe ADB) goes first. The driver goes on with the keyboard (adb_idle_next) and leaves the bus idle until adb_tick asks the
+  mouse again, PAD_WAIT ticks after the keyboard's Talk began, not the 100 without a pad. Without the pause the interrupts of the
+  shift register would follow each other without end where a reply takes no time (qemu).
+- joy_on: bit 0 the keyboard's layer, bit 1 a pad. The port answers with either; only bit 0 makes keys joystick keys and is toggled by
+  Command-Control-J.
+
 ### The chips' module
 
 Parts of the custom chips' emulation that no trap and no tick needs stand outside the cartridge, whose 1 MB block has no room for
