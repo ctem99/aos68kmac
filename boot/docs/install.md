@@ -99,7 +99,7 @@ both on any volume image.
 
 | Drawer | Title in the installer | Group, level | KB | Writes | Host script |
 |---|---|---|---|---|---|
-| Graphics | Mac Graphics (Picasso96): Picasso96 2.0 with Mac.card | Workbench, recommended | 349 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
+| Graphics | Mac Graphics (Picasso96): Picasso96 2.0 with Mac.card | Workbench, recommended | 368 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, Mac2 to Mac5 (further displays: p96.md), SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
 | Monitor | Mac Monitor Sizes: the chip set's monitor driver for the Mac displays | Essentials, essential | 9 | DEVS:Monitors/MacChipset | monitor/install.py |
 | Tools | Mac Tools: ShutDown, Floppy, LoadRecords | Essentials, essential | 65 | C:, SYS:Shut Down, SYS:Tools/Floppy; a line in S:Startup-Sequence | amiga/install.py |
 | HWProbe | Hardware Check | Workbench, recommended | 340 | C:HWProbe; a line in S:User-Startup | bench/hwprobe/install.py |
