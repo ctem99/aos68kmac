@@ -128,11 +128,11 @@ static u8 *alloc_image(int *kept)
 	 * first in the list. Allocate (LVO -186) on that MemHeader; FreeMem returns it as usual. */
 	forbid();
 	for (b = 0, n = L32(SYSBASE + 322); !b && n && L32(n); n = L32(n))   /* MemList */
-		if (fd_keepable(L32(n + 20))) b = (u8 *)ex(-186, FD_ADF_SIZE, 0, n, 0);   /* Allocate(mh, size) */
+		if (fd_keepable(L32(n + 20))) b = (u8 *)ex(-186, FD_BUF_SIZE, 0, n, 0);   /* Allocate(mh, size) */
 	permit();
 	if (b) return b;
-	b = (u8 *)ex(-198, FD_ADF_SIZE, MEMF_PUBLIC | MEMF_FAST, 0, 0);          /* AllocMem */
-	if (!b) b = (u8 *)ex(-198, FD_ADF_SIZE, MEMF_PUBLIC, 0, 0);
+	b = (u8 *)ex(-198, FD_BUF_SIZE, MEMF_PUBLIC | MEMF_FAST, 0, 0);          /* AllocMem */
+	if (!b) b = (u8 *)ex(-198, FD_BUF_SIZE, MEMF_PUBLIC, 0, 0);
 	return b;
 }
 /* a kept buffer is not exec memory: it is never freed, it waits as fd_spare for the next image */
@@ -140,7 +140,7 @@ static void free_image(u8 *b, int kept)
 {
 	if (!b) return;
 	if (kept) { if (!fd_spare) { fd_spare = b; fd_spare_kept = 1; } return; }
-	ex(-210, FD_ADF_SIZE, 0, 0, (u32)b);                                     /* FreeMem */
+	ex(-210, FD_BUF_SIZE, 0, 0, (u32)b);                                     /* FreeMem */
 }
 
 static void eject_locked(int u)

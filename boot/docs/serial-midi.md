@@ -89,9 +89,31 @@ Bit rates 110-57600; 7-wire handshake: HSKo (DTR) out, HSKi (CTS) in, GPi (DCD) 
   started from S:User-Startup. rhslip.device does not dial: the modem gets its dial command first
   (`Echo >SER: "ATDT<number>"` at the line's rate, or a terminal program), then startslip takes the
   line. 7WIRE for a hardware-handshake modem cable above 9600 baud; CD makes the driver follow the
-  carrier on GPi. PPP: a SANA-II PPP driver (Aminet comm/net/PPP1_45, ppp.device) takes serial.device
-  and the unit the same way and replaces slip0 in startslip; not verified here (the host side of a
-  test would need a PPP peer).
+  carrier on GPi.
+- PPP, and SLIP that dials: the port's own SANA-II driver `DEVS:Networks/macppp.device` (net/macppp.c) and the command
+  `MacPPP` (net/pppcmd.c). `MacPPP [<settings file>]` dials, logs in, makes the link and runs `SYS:Modem/ppp-up` (AmiTCP, the
+  interface macppp0 or macppp1, the default route, the name servers); `MacPPP STOP` or Ctrl-C ends the link, tells the modem
+  to hang up and runs `SYS:Modem/ppp-down`, which brings back the default route of the network that was there before; the
+  name servers of the connection stay entered until AmiTCP is started anew. A double click on its icon does the same with
+  `SYS:Modem/Settings` and a window whose close gadget is STOP. The settings, for example (all of them: the head of
+  net/pppcmd.c):
+
+      PORT=modem
+      RATE=57600
+      HANDSHAKE=hardware
+      LINK=ppp
+      USER=name
+      PASSWORD=word
+      INIT=ATZ
+      DIAL=ATDT5550100
+
+  The password stands in the file as plain text. Without DIAL there is no modem but a cable. LINK=slip needs LOCAL= and
+  PEER=, the two addresses, and mostly a login as text, as in `SCRIPT=ogin: name word: "my word"`.
+  SCRIPT is for a far end that asks for the login as text before the link: text awaited and text sent in turn, "" for
+  nothing. Hanging up is done with `+++` and `ATH`: closing serial.device does not drop HSKo, so a modem set to follow DTR
+  (`&D2`) notices nothing. Tried in qemu against bench/ppp_peer.py, which plays the modem and the far end (`--modem`): PPP with
+  PAP and with CHAP, SLIP with a text login, busy, a refused login, a call broken off, the start from the icon. Not tried with
+  a real modem or a provider.
 - Null-modem file transfer: C-Kermit 5A for the Amiga (Aminet comm/misc/C-Kermit-5A,
   kermit/bin/ckiker.exe as C:kermit; serial.device unit 0, shared): `kermit -i -b 9600 -s <file>` and
   `kermit -i -b 9600 -r` against Kermit on the other computer (`-i`: binary; without it line ends are

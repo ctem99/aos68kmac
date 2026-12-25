@@ -18,8 +18,17 @@
  * (allocated in InitCard) and SetSwitch(on) puts it back when the same bitmap returns. What P96 draws
  * into that bitmap while it is hidden is lost (it lands under the chipset picture). rtg.library's
  * soft sprite, drawn into board memory while switched off, is handled in set_switch.
- * Single instance, never expunged: static data is fine here. */
+ *
+ * Several displays: rtg.library calls FindCard and InitCard once per monitor file (Devs/Monitors Mac, Mac2 to Mac5),
+ * each with its own BoardInfo, in the order the drawer lists them. The file without the tooltype DisplayChain=No gets
+ * the chip set's display (board 0), the others the displays stage 2 found besides it (../boards.h), as long as there
+ * are any. Those are on all the time: they are not in the display
+ * chain, SetSwitch does nothing on them, and the chip set's picture goes on beside them. A display without a DAFB can
+ * show its first byte only: its board memory is one screen (docs/p96.md "Several displays").
+ * Never expunged: static data is fine here. */
 #include "card.h"
+#include "../memmap.h"
+#include "../boards.h"
 #define M16_DEFINE
 #include "../move16.h"
 #include "../vsprite.h"
@@ -30,7 +39,6 @@ extern void cb_SetSwitch(void), cb_SetColorArray(void), cb_SetGC(void), cb_SetPa
 	cb_AllocCardMem(void);
 extern void cb_SetSprite(void), cb_SetSpritePos(void), cb_SetSpriteImage(void), cb_SetSpriteColor(void);
 static struct vspr *vs;                  /* the virtual hardware sprite (../vsprite.h), board memory in RAM only */
-extern void *acm_orig;                   /* card.S: rtg.library's AllocCardMem under cb_AllocCardMem */
 extern void cb_FillRect(void), cb_InvertRect(void), cb_BlitRect(void), cb_BlitTemplate(void), cb_BlitPattern(void),
 	cb_BlitPlanar2Chunky(void), cb_BlitPlanar2Direct(void);
 
@@ -39,16 +47,16 @@ extern void cb_FillRect(void), cb_InvertRect(void), cb_BlitRect(void), cb_BlitTe
 #define DAFB_BASEHI (*(volatile u32 *)0xF9800000)
 #define DAFB_BASELO (*(volatile u32 *)0xF9800004)
 #define DAFB_VRAM  0xF9000000u
-#define DISPLAY_ID 0x50001000u
+#define DISPLAY_ID 0x50001000u           /* board n: + n * $10000 */
+#define HWX MM_HWX_MAGIC                 /* ../autocfg.h; the displays: ../boards.h */
+#define HWX_MAGIC 0x414F5358             /* HWX[0] 'AOSX' */
+#define HWINFO ((volatile u32 *)0x00F7F000)
+#define HW_MAGIC 0x414F5348              /* HWINFO[0] 'AOSH' */
 
-static struct ModeInfo mode;
-static struct LibResolution res;
-static int found, saved, clut, shadow;
-static u32 bpp, save_size;
-u32 card_formats;                        /* RGBFF_ mask of the one format: GetCompatibleFormats (card.S) */
-static u32 *save;                        /* copy of board memory while switched off */
-static void *saved_bm;                   /* bi->VisibleBitMap when it was saved */
-static u32 pan;                          /* first displayed byte of the bitmap in front (SetPanning) */
+static struct board boards[1 + BRD_MAX]; /* zero but for what find_card and init_card set */
+static int tried;                        /* find_card has looked at board 0 */
+static u32 next = 1;                     /* the first further board it has not looked at */
+static int dafb;                         /* a board at $F9xxxxxx is a DAFB's (line_ok) */
 
 extern void *exec_alloc(u32 size);      /* card.S: AllocMem(size, MEMF_PUBLIC), Forbid, Permit */
 extern void exec_forbid(void), exec_permit(void);
@@ -59,14 +67,19 @@ extern void cb_MaskCopy8(void), cb_MaskCopyD(void);   /* card.S: mask_copy8, mas
 static void patch_mask_copy(struct BoardInfo *bi);
 static void patch_ps(u8 *h0, u8 *h1);
 static void patch_fit(u8 *h4);
+static void dafb_base(u32 addr);
+static void renderer_clut(const struct board *b);
 extern void cb_WidthFit(void);           /* card.S: rtg.library's width compare before a bitmap is shown */
 extern void abm_wrap(void);              /* card.S: AllocBitMap wrapper for the V40 picture.datatype */
 extern u32 abm_orig;
 static void *gfx;
+/* MOVE16 at a: RAM and built-in video; not in the slot spaces of cards ($90000000 up), whose answer to a line
+ * transfer is not known. $F9000000 is the DAFB's video RAM on a Mac that has one. */
+static inline int line_ok(u32 a) { return a < 0x90000000u || (dafb && a >> 24 == 0xF9); }
 static void copy32(volatile u32 *d, const volatile u32 *s, u32 bytes)
 {
 	u32 n = bytes >> 2;
-	if (m16_copy((u32)d, (u32)s, bytes)) return;           /* by MOVE16 lines when the two meet (../move16.h) */
+	if (line_ok((u32)d) && line_ok((u32)s) && m16_copy((u32)d, (u32)s, bytes)) return;   /* by MOVE16 lines when the two meet (../move16.h) */
 	while (n--) *d++ = *s++;
 }
 
@@ -74,43 +87,116 @@ static void copy32(volatile u32 *d, const volatile u32 *s, u32 bytes)
 /* no log text in the binary */
 #define dbg(s) ((void)(s))
 #define dbgx(v) ((void)(v))
+#define dbgd(v) ((void)(v))
+#define dbgs(v) ((void)(v))
 #define abm_install(from) abm_install_(0)
 #else
 static void dbg(const char *s) { if (RTGINFO[RI_PUTS]) ((void (*)(const char *))RTGINFO[RI_PUTS])(s); }
 static void dbgx(u32 v) { if (RTGINFO[RI_HEX]) ((void (*)(u32, int))RTGINFO[RI_HEX])(v, 8); }
+static void dbgs(u32 slot) { char t[2]; t[0] = "0123456789ABCDEF"[slot & 15]; t[1] = 0; dbg(t); }
+static void put_dec(char **p, u32 v);
+static void dbgd(u32 v) { char t[8], *p = t; put_dec(&p, v); *p = 0; dbg(t); }
 #endif
+
+/* The colour chip of the chip set's display: stage 2's word for it. Without one (another loader, a sResource it does
+ * not know) a frame buffer at $F9xxxxxx on a Mac with a DAFB is the DAFB's: the machines of cart/vecs.c, which sets the
+ * DAFB's video base and colours at each start by the same test (HWINFO[11] the machine, 35 without HWINFO). */
+static u32 main_kind(void)
+{
+	u32 k = HWX[0] == HWX_MAGIC ? HWX[BRD_MAIN] & 0xFF : BRK_NONE, m;
+	if (k != BRK_NONE || RTGINFO[RI_FB] >> 24 != 0xF9) return k;
+	m = HWINFO[0] == HW_MAGIC ? HWINFO[11] : 35;
+	return m == 20 || m == 22 || m == 26 || m == 30 || m == 35 || m == 36 || m == 52 || m == 53 ? BRK_DAFB : BRK_NONE;
+}
+
+/* the further displays stage 2 handed over. It looks for none with 24-bit addressing, but a ColdReboot from the Early
+ * Startup Control can turn that on with the records still there; programs do not reach the cards then. */
+static u32 further(void) { return HWX[0] == HWX_MAGIC && !(HWX[7] & MM_A24) && HWX[BRD_COUNT] <= BRD_MAX ? HWX[BRD_COUNT] : 0; }
+
+/* board b->index from its record: 0 when there is none or it cannot be used; *end the end of its video RAM, 0 not known */
+static int board_read(struct board *b, u32 *end)
+{
+	volatile u32 *ri = RTGINFO, *x = HWX + BRD_FIRST + (b->index - 1) * BRD_LONGS;
+	u32 d;
+	if (!b->index) {
+		b->fb = ri[RI_FB]; b->row = ri[RI_ROW]; b->w = ri[RI_W]; b->h = ri[RI_H]; d = ri[RI_DEPTH];
+		*end = ri[RI_VRAMEND];
+		b->kind = main_kind();
+		b->regs = b->kind != BRK_NONE && HWX[BRD_MAIN] & 0xFF00 ? 0xF0000000u | (HWX[BRD_MAIN] & 0xFF00) << 16 : b->fb & 0xFF000000u;
+	} else {
+		if (b->index > further()) return 0;
+		b->fb = x[BR_FB]; b->row = x[BR_ROW]; b->w = x[BR_SIZE] >> 16; b->h = x[BR_SIZE] & 0xFFFF; d = x[BR_DEPTH];
+		*end = x[BR_END];
+		b->kind = x[BR_KIND];
+		b->regs = x[BR_SLOTBASE];
+	}
+#ifdef FAKE16
+	if (d == 24 || d == 32) d = 16;          /* test build (make FAKE16=1): R5G5B5 on the 32-bit frame buffer (picture garbled) */
+#endif
+	if (!b->fb || (d != 8 && d != 16 && d != 24 && d != 32)) return 0;
+	if (b->kind == BRK_DAFB) { b->regs = 0xF9800000u; dafb = 1; }
+	b->bpp = d == 8 ? 1 : d == 16 ? 2 : 4;
+	b->clut = d == 8;
+	b->formats = 1u << (d == 8 ? RGBFB_CLUT : d == 16 ? RGBFB_R5G5B5 : RGBFB_A8R8G8B8);
+	b->shadow = !b->index && ri[RI_P96MEM] && ri[RI_P96SIZE];
+	if (b->clut && b->kind == BRK_NONE) {    /* no way to set its colours, nor to give the chip set's back */
+		dbg("[Mac.card] Not used: board "); dbgd(b->index); dbg(" (8 bits, colour chip not known)\n"); return 0;
+	}
+	if (b->index && *end && *end < b->fb + b->row * b->h) {
+		dbg("[Mac.card] Not used: board "); dbgd(b->index); dbg(" (video RAM ends at "); dbgx(*end); dbg(")\n"); return 0;
+	}
+	return 1;
+}
 
 int find_card(struct BoardInfo *bi)
 {
 	volatile u32 *ri = RTGINFO;
-	u32 d = ri[RI_DEPTH], end = ri[RI_FB] + ri[RI_ROW] * ri[RI_H];
-#ifdef FAKE16
-	if (d == 24 || d == 32) d = 16;          /* test build (make FAKE16=1): R5G5B5 on the 32-bit frame buffer (picture garbled) */
-#endif
-	if (found || ri[RI_MAGIC] != RTG_MAGIC || !ri[RI_FB] || (d != 8 && d != 16 && d != 24 && d != 32)) return 0;
-	found = 1;
-	bpp = d == 8 ? 1 : d == 16 ? 2 : 4;
-	clut = d == 8;
-	card_formats = 1u << (d == 8 ? RGBFB_CLUT : d == 16 ? RGBFB_R5G5B5 : RGBFB_A8R8G8B8);
-	bi->RegisterBase = (u8 *)0xF9800000;
-	bi->MemoryBase = (u8 *)ri[RI_FB];
+	struct board *b;
+	u32 n, end = 0;
+	if (ri[RI_MAGIC] != RTG_MAGIC || !ri[RI_FB]) return 0;
+	/* rtg.library sets BIF_INDISPLAYCHAIN before FindCard unless the monitor file's icon has DisplayChain=No (hunk 4 +
+	 * $1474E, + $14A0E). Such a file is for a further display whatever its turn: the one without the tooltype, which says so
+	 * when it gets no board, is then never left without the main display. */
+	do {
+		if (bi->Flags & BIF_INDISPLAYCHAIN && !tried) { tried = 1; b = &boards[0]; }
+		else {
+			if (next > BRD_MAX) return 0;
+			b = &boards[next]; b->index = next++;
+		}
+	} while (!board_read(b, &end));
+	bi->CardData[0] = (u32)b;
+	bi->RegisterBase = (u8 *)b->regs;
+	bi->MemoryBase = (u8 *)b->fb;
 	/* board memory = the screen plus the video RAM after it: up to the end the loader read from the
 	 * video sResource (MinorLength), else up to the next 512 KB step (DAFB VRAM is 512 KB, 1 MB or 2 MB
 	 * from $F9000000). rtg.library 2.0 asks AllocCardMem for BytesPerRow * Height + 1 bytes for the
 	 * visible bitmap, so exactly one screen of board memory leaves Workbench black */
-	bi->MemorySize = (ri[RI_VRAMEND] > end ? ri[RI_VRAMEND] : (end + 0x7FFFF) & ~0x7FFFFu) - ri[RI_FB];
+	n = b->row * b->h;
+	if (b->kind == BRK_DAFB) bi->MemorySize = (end > b->fb + n ? end : (b->fb + n + 0x7FFFF) & ~0x7FFFFu) - b->fb;
+	else {
+		/* No video base to set: what is shown always begins at the first byte. One screen as rtg.library asks for it
+		 * (the height is the larger of the mode's and the bitmap's: hunk 4 + $12A42 on) and nothing smaller
+		 * (card.S cb_AllocCardMem). Its allocator gives the first chunk at MemoryBase (hunk 4 + $10EB0), so the
+		 * bitmap in front is the one that lies there; the others wait in system RAM. The last 32 bytes are
+		 * its book-keeping: nothing is written behind the last row. */
+		b->screen = n;
+		bi->MemorySize = (n + 1 + 31) & ~31u;
+	}
 	/* Picasso96 memory chosen on Memory Options: the board memory is in system RAM (the video RAM's
 	 * size plus the RAM chosen; boot/memmap.h MM_P96_WIN), and the video RAM shows the bitmap in
 	 * front by copy (set_panning, the cartridge's rtg_shadow). The chipset renderer does not draw
 	 * into board memory then, so SetSwitch keeps no save buffer. */
-	if (ri[RI_P96MEM] && ri[RI_P96SIZE]) {
-		shadow = 1;
+	if (b->shadow) {
+		b->screen = 0;
 		bi->MemoryBase = (u8 *)ri[RI_P96MEM];
 		bi->MemorySize = ri[RI_P96SIZE];
 	}
 	bi->MemorySpaceBase = bi->MemoryBase;
 	bi->MemorySpaceSize = bi->MemorySize;
-	dbg("[Mac.card] FindCard: fb "); dbgx(ri[RI_FB]); dbg(shadow ? " board memory in RAM " : " size "); dbgx(bi->MemorySize); dbg("\n");
+	dbg("[Mac.card] Board "); dbgd(b->index);
+	dbg(" slot "); dbgs(b->index ? HWX[BRD_FIRST + (b->index - 1) * BRD_LONGS + BR_SLOT] : HWX[0] == HWX_MAGIC ? HWX[BRD_MAIN] >> 8 : 0);
+	dbg(" "); dbgd(b->w); dbg("x"); dbgd(b->h); dbg("x"); dbgd(b->bpp * 8); dbg(" at "); dbgx(b->fb);
+	dbg(b->shadow ? " board memory in RAM " : " size "); dbgx(bi->MemorySize); dbg("\n");
 	return -1;
 }
 
@@ -121,7 +207,6 @@ static void put_dec(char **p, u32 v)
 	while (n) *(*p)++ = t[--n];
 }
 
-u32 card_pclk = 30240000;                /* card.S ResolvePixelClock / GetPixelClock */
 static void mac_timing(struct ModeInfo *m, u32 w, u32 h)
 {
 	u32 i, ht, vt, hfp, hs, vfp, vs, pclk;
@@ -142,8 +227,8 @@ static void mac_timing(struct ModeInfo *m, u32 w, u32 h)
 
 int init_card(struct BoardInfo *bi)
 {
-	volatile u32 *ri = RTGINFO;
-	u32 w = ri[RI_W], h = ri[RI_H];
+	struct board *b = BD(bi);
+	u32 w = b->w, h = b->h;
 	char *p;
 	int i;
 
@@ -152,17 +237,18 @@ int init_card(struct BoardInfo *bi)
 	bi->PaletteChipType = 0;
 	bi->GraphicsControllerType = 0;
 	bi->BitsPerCannon = 8;
-	bi->RGBFormats = (u16)card_formats;
-	bi->SoftSpriteFlags = (u16)card_formats;   /* rtg.library draws the pointer; board memory in RAM: vs below */
+	bi->RGBFormats = (u16)b->formats;
+	bi->SoftSpriteFlags = (u16)b->formats;   /* rtg.library draws the pointer; board memory in RAM: vs below */
 	for (i = 0; i < MAXMODES; i++) {
 		bi->MaxHorValue[i] = 0x4000; bi->MaxVerValue[i] = 0x4000;
 		bi->MaxHorResolution[i] = (u16)w; bi->MaxVerResolution[i] = (u16)h;
 		bi->PixelClockCount[i] = 1;
 	}
 	/* the "switch" is the cartridge renderer: rtg.library calls SetSwitch when an RTG or a chipset
-	 * screen comes to front */
-	bi->Flags = (bi->Flags & ~(BIF_HARDWARESPRITE | BIF_VBLANKINTERRUPT | BIF_BLITTER | BIF_VGASCREENSPLIT | BIF_CACHEMODECHANGE))
-		| BIF_INDISPLAYCHAIN | BIF_GRANTDIRECTACCESS | BIF_NOMEMORYMODEMIX | BIF_INTERNALMODESONLY;
+	 * screen comes to front. A further display has a monitor of its own and stays on: not in the display
+	 * chain (rtg.library then calls SetSwitch(1) and SetColorArray once after InitCard, hunk 4 + $14E1A on) */
+	bi->Flags = (bi->Flags & ~(BIF_HARDWARESPRITE | BIF_VBLANKINTERRUPT | BIF_BLITTER | BIF_VGASCREENSPLIT | BIF_CACHEMODECHANGE | BIF_INDISPLAYCHAIN))
+		| (b->index ? 0 : BIF_INDISPLAYCHAIN) | BIF_GRANTDIRECTACCESS | BIF_NOMEMORYMODEMIX | BIF_INTERNALMODESONLY;
 	/* board memory in system RAM: the virtual hardware sprite (../vsprite.h), which the cartridge draws into the
 	 * video RAM after its copy of the bitmap (cart/chip.c rtg_shadow). rtg.library 40.3945 looks at
 	 * BIF_HARDWARESPRITE after InitCard (hunk 4 + $14DCA: clear, it sets SoftSpriteFlags to $FFFF; set, it calls
@@ -170,17 +256,17 @@ int init_card(struct BoardInfo *bi)
 	 * SetSpritePosition at a move, SetSprite 0, SetSpriteImage and SetSprite 1 at a new image (+ $40A2..+ $4104,
 	 * + $1216E..+ $121CA), SetSprite 0 when the pointer goes (+ $120C6, + $121B6, + $1240E) and SetSpriteColor
 	 * with colours 17 to 19 of the CLUT (+ $3A0C, + $13426, + $139C4). Video RAM alone: the soft sprite. */
-	if (shadow && !vs && (vs = exec_alloc(sizeof *vs)) != 0) {
+	if (b->shadow && (vs = exec_alloc(sizeof *vs)) != 0) {
 		vs->seq = 0; vs->gen = 0; vs->on = 0; vs->buf = 0; vs->w = 0; vs->h = 0; vs->x = 0; vs->y = 0;
 		bi->Flags |= BIF_HARDWARESPRITE;
-		bi->SoftSpriteFlags = (u16)~card_formats;
+		bi->SoftSpriteFlags = (u16)~b->formats;
 		bi->SetSprite = cb_SetSprite;
 		bi->SetSpritePosition = cb_SetSpritePos;
 		bi->SetSpriteImage = cb_SetSpriteImage;
 		bi->SetSpriteColor = cb_SetSpriteColor;
 		RTGINFO[VS_SLOT] = (u32)vs;
 	}
-	if (shadow) RTGINFO[VS_CLUT] = (u32)&bi->CLUT[0][0];   /* the status overlay's colours (cart/vecs.c ovl_rtg) */
+	if (b->shadow) RTGINFO[VS_CLUT] = (u32)&bi->CLUT[0][0];   /* the status overlay's colours (cart/vecs.c ovl_rtg) */
 
 	bi->SetSwitch = cb_SetSwitch;
 	bi->SetColorArray = cb_SetColorArray;
@@ -214,40 +300,47 @@ int init_card(struct BoardInfo *bi)
 	bi->blit[BLIT_BlitPlanar2Direct] = cb_BlitPlanar2Direct;
 	patch_mask_copy(bi);                 /* the soft sprite's masked copy and its move */
 	/* video RAM alone: board memory chunks on 32-byte steps for the DAFB video base (card.S) */
-	if (!shadow && bi->AllocCardMem && !acm_orig) { acm_orig = bi->AllocCardMem; bi->AllocCardMem = cb_AllocCardMem; }
+	if (!b->shadow && bi->AllocCardMem) { b->acm = bi->AllocCardMem; bi->AllocCardMem = cb_AllocCardMem; }
 
 	/* the one mode: the Mac (boot ROM / qemu) programs the timing; the card describes it, since
 	 * rtg.library derives the refresh the display database and ScreenMode show from it
 	 * (PixelClock / (HorTotal x VerTotal)): with total = visible size, 640x480 at 30.24 MHz said
 	 * "99Hz". mac_timing() gives the Apple timing of the resolution the Mac runs. */
-	mode.Active = 1;
-	mode.Width = (u16)w; mode.Height = (u16)h; mode.Depth = (u8)(bpp == 1 ? 8 : bpp == 2 ? 15 : 32);
-	mac_timing(&mode, w, h);
-	mode.Numerator = 98; mode.Denominator = 14;
-	card_pclk = mode.PixelClock;
+	b->mode.Active = 1;
+	b->mode.Width = (u16)w; b->mode.Height = (u16)h; b->mode.Depth = (u8)(b->bpp == 1 ? 8 : b->bpp == 2 ? 15 : 32);
+	mac_timing(&b->mode, w, h);
+	b->mode.Numerator = 98; b->mode.Denominator = 14;
+	b->pclk = b->mode.PixelClock;
 
-	res.P96ID[0] = 'P'; res.P96ID[1] = '9'; res.P96ID[2] = '6'; res.P96ID[3] = '-'; res.P96ID[4] = '0'; res.P96ID[5] = ':';
-	p = res.Name; *p++ = 'M'; *p++ = 'a'; *p++ = 'c'; *p++ = ':';
+	/* the names and ids tell the displays apart in ScreenMode: Mac:640x480, then Mac2:640x480 and so on */
+	p = b->res.P96ID; *p++ = 'P'; *p++ = '9'; *p++ = '6'; *p++ = '-'; *p++ = (char)('0' + b->index); *p = ':';
+	p = b->res.Name; *p++ = 'M'; *p++ = 'a'; *p++ = 'c'; if (b->index) *p++ = (char)('1' + b->index); *p++ = ':';
 	put_dec(&p, w); *p++ = 'x'; put_dec(&p, h); *p = 0;
-	res.Node.name = res.Name;
-	res.DisplayID = DISPLAY_ID;
-	res.Width = (u16)w; res.Height = (u16)h;
-	res.Flags = P96F_PUBLIC;
-	res.Modes[bpp == 1 ? CHUNKY : bpp == 2 ? HICOLOR : TRUEALPHA] = &mode;
-	res.BoardInfo = bi;
-	{       /* AddTail(&bi->ResolutionsList, &res) */
+	b->res.Node.name = b->res.Name;
+	b->res.DisplayID = DISPLAY_ID + (b->index << 16);
+	b->res.Width = (u16)w; b->res.Height = (u16)h;
+	b->res.Flags = P96F_PUBLIC;
+	b->res.Modes[b->bpp == 1 ? CHUNKY : b->bpp == 2 ? HICOLOR : TRUEALPHA] = &b->mode;
+	b->res.BoardInfo = bi;
+	{       /* AddTail(&bi->ResolutionsList, &b->res) */
 		struct MinList *l = &bi->ResolutionsList;
-		struct Node *n = &res.Node, *last = (struct Node *)l->tailpred;
+		struct Node *n = &b->res.Node, *last = (struct Node *)l->tailpred;
 		n->succ = (void *)&l->tail; n->pred = last;
 		last->succ = n; l->tailpred = n;
 	}
 	/* the chipset renderer draws only the visible rows: the save buffer holds those */
-	save_size = ri[RI_ROW] * h;
-	if (save_size > bi->MemorySize) save_size = bi->MemorySize;
-	save = shadow ? 0 : exec_alloc(save_size);
-	gfx = exec_openlib("graphics.library", 39);   /* never closed: the card stays loaded */
-	dbg("[Mac.card] InitCard: "); dbg(res.Name); dbg(" depth "); dbgx(mode.Depth); dbg(" formats "); dbgx(card_formats); dbg(" flags "); dbgx(bi->Flags);
-	dbg(save ? " save buffer " : " no save buffer "); dbgx((u32)save); dbg(vs ? " hardware sprite " : " soft sprite"); if (vs) dbgx((u32)vs); dbg("\n");
+	b->save_size = b->row * h;
+	if (b->save_size > bi->MemorySize) b->save_size = bi->MemorySize;
+	b->save = b->shadow || b->index ? 0 : exec_alloc(b->save_size);
+	/* A ColdReboot leaves the last screen's colours and video base behind. The cartridge sets those of the DAFB
+	 * back for the chip set's display (cart/vecs.c); the rest is done here. */
+	if (b->kind == BRK_DAFB) { if (b->index) dafb_base(b->fb); }
+	else if (b->clut && !b->index) renderer_clut(b);
+	if (!gfx) gfx = exec_openlib("graphics.library", 39);   /* never closed: the card stays loaded */
+	dbg("[Mac.card] InitCard: "); dbg(b->res.Name); dbg(" depth "); dbgx(b->mode.Depth); dbg(" formats "); dbgx(b->formats); dbg(" flags "); dbgx(bi->Flags);
+	dbg(b->save ? " save buffer " : " no save buffer "); dbgx((u32)b->save);
+	if (b->shadow && vs) { dbg(" hardware sprite "); dbgx((u32)vs); } else dbg(" soft sprite");
+	dbg("\n");
 	return -1;
 }
 
@@ -281,8 +374,8 @@ static void vs_render(struct BoardInfo *bi)
 			if (!v) continue;
 			m |= 0x80000000u >> x;
 			v = vs_col[v - 1];
-			if (bpp == 1) p[x] = (u8)v;
-			else if (bpp == 2) ((u16 *)p)[x] = (u16)v;
+			if (boards[0].bpp == 1) p[x] = (u8)v;
+			else if (boards[0].bpp == 2) ((u16 *)p)[x] = (u16)v;
 			else ((u32 *)p)[x] = v;
 		}
 		vs->mask[b][y] = m;
@@ -298,38 +391,67 @@ void spr_op(struct regs *r, u32 op)
 	if (op == 0) { vs_begin(); vs->on = (r->d[0] & 0xFFFF) != 0; vs_end(); }
 	else if (op == 1) { vs_begin(); vs->x = (s16)(bi->MouseX - bi->XOffset); vs->y = (s16)(bi->MouseY - bi->YOffset); vs_end(); }
 	else if (op == 2) vs_render(bi);
-	else if ((i = r->d[0] & 0xFF) < 3 && bpp > 1) {
+	else if ((i = r->d[0] & 0xFF) < 3 && boards[0].bpp > 1) {
 		u32 cr = r->d[1] & 0xFF, cg = r->d[2] & 0xFF, cb = r->d[3] & 0xFF;
-		v = bpp == 2 ? (cr >> 3) << 10 | (cg >> 3) << 5 | cb >> 3 : cr << 16 | cg << 8 | cb;
+		v = boards[0].bpp == 2 ? (cr >> 3) << 10 | (cg >> 3) << 5 | cb >> 3 : cr << 16 | cg << 8 | cb;
 		if (v != vs_col[i]) { vs_col[i] = v; if (vs_img) vs_render(bi); }
 	}
 }
 
-/* entries 0..n-1 from an RGB byte table; the DAFB index only restarts from 0 */
-static void dafb_load(const u8 *rgb, u32 n)
+/* One colour of an 8-bit display, by its colour chip. DAFB: the index only restarts from 0, so entry 0 comes first
+ * and the others in order. The cards' chips take the index before each entry; the registers and the NOPs, which keep
+ * the byte writes apart, are those of Linux drivers/video/fbdev/macfb.c (mdc_cmap_regs, toby_cmap_regs, jet_cmap_regs
+ * and mdc_, toby_, jet_setpalette). Toby takes the values inverted (its index is the entry itself at 8 bits). No
+ * interrupt code writes these registers: Forbid (in the callers) keeps another task out. */
+static void clut_put(const struct board *b, u32 i, u32 red, u32 green, u32 blue)
+{
+	volatile u8 *ix, *da;
+	switch (b->kind) {
+	case BRK_DAFB:
+		if (!i) DAFB_RESET = 0;
+		DAFB_LUT = (u8)red; DAFB_LUT = (u8)green; DAFB_LUT = (u8)blue;
+		return;
+	case BRK_MDC: ix = (volatile u8 *)(b->regs + 0x200200); da = (volatile u8 *)(b->regs + 0x200207); break;
+	case BRK_TOBY: ix = (volatile u8 *)(b->regs + 0x9001C); da = (volatile u8 *)(b->regs + 0x90018); red = ~red; green = ~green; blue = ~blue; break;
+	case BRK_JET: ix = (volatile u8 *)(b->regs + 0xE0E000); da = (volatile u8 *)(b->regs + 0xE0E001); break;
+	default: return;
+	}
+#define NOP __asm__ volatile("nop" ::: "memory")
+	*ix = (u8)i; NOP; *da = (u8)red; NOP; *da = (u8)green; NOP; *da = (u8)blue; NOP;
+}
+
+/* entries start..end-1 from an RGB byte table */
+static void clut_load(const struct board *b, const u8 *rgb, u32 start, u32 end)
 {
 	u32 i;
-	DAFB_RESET = 0;
-	for (i = 0; i < n * 3; i++) DAFB_LUT = rgb[i];
+	if (b->kind == BRK_DAFB) {
+		DAFB_RESET = 0;
+		for (i = 0; i < end * 3; i++) DAFB_LUT = rgb[i];
+		return;
+	}
+	exec_forbid();
+	for (i = start; i < end; i++) clut_put(b, i, rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]);
+	exec_permit();
 }
 
 /* the palette the cartridge's chipset renderer expects (cart/vecs.c pix()): clut_mode 1 = RGB332 set
  * by the boot loader, else the Mac standard 8-bit CLUT (6x6x6 cube from white, ramps, black) */
-static void renderer_clut(void)
+static void renderer_clut(const struct board *b)
 {
 	static const u8 ramp[10] = { 0xEE, 0xDD, 0xBB, 0xAA, 0x88, 0x77, 0x55, 0x44, 0x22, 0x11 };
 	u32 i, m = RTGINFO[RI_CLUTMODE];
-	DAFB_RESET = 0;
+	exec_forbid();
 	for (i = 0; i < 256; i++) {
-		u8 r = 0, g = 0, b = 0;
-		if (m == 1) { r = (u8)((i >> 5) * 255 / 7); g = (u8)(((i >> 2) & 7) * 255 / 7); b = (u8)((i & 3) * 85); }
-		else if (i < 215) { r = (u8)((5 - i / 36) * 51); g = (u8)((5 - (i / 6) % 6) * 51); b = (u8)((5 - i % 6) * 51); }
+		u8 r = 0, g = 0, bl = 0;
+		if (m == 1) { r = (u8)((i >> 5) * 255 / 7); g = (u8)(((i >> 2) & 7) * 255 / 7); bl = (u8)((i & 3) * 85); }
+		else if (i < 215) { r = (u8)((5 - i / 36) * 51); g = (u8)((5 - (i / 6) % 6) * 51); bl = (u8)((5 - i % 6) * 51); }
 		else if (i < 225) r = ramp[i - 215];
 		else if (i < 235) g = ramp[i - 225];
-		else if (i < 245) b = ramp[i - 235];
-		else if (i < 255) r = g = b = ramp[i - 245];
-		DAFB_LUT = r; DAFB_LUT = g; DAFB_LUT = b;
+		else if (i < 245) bl = ramp[i - 235];
+		else if (i < 255) r = g = bl = ramp[i - 245];
+		clut_put(b, i, r, g, bl);
 	}
+	exec_permit();
 }
 
 /* Put card.S abm_wrap on top of rtg.library's AllocBitMap patch, once that patch is in (the LVO no
@@ -372,33 +494,36 @@ static void dafb_base(u32 addr)
 /* the bitmap in front (SetPanning): its first displayed byte. Board memory in system RAM: that byte and
  * the bytes of one screen for the cartridge's copy into the video RAM. Video RAM alone: the DAFB shows
  * the bitmap where it lies while the RTG display is switched in; the chipset renderer draws at the
- * frame buffer base (set_switch). */
+ * frame buffer base (set_switch). A display without a DAFB has the bitmap in front at its first byte. */
 void set_panning(struct BoardInfo *bi, u8 *mem, u32 xoff, u32 yoff)
 {
-	pan = (u32)mem + yoff * RTGINFO[RI_ROW] + xoff * bpp;
-	if (shadow) {
-		RTGINFO[RI_SHOWNSIZE] = RTGINFO[RI_ROW] * RTGINFO[RI_H];
-		RTGINFO[RI_SHOWN] = pan;
+	struct board *b = BD(bi);
+	b->pan = (u32)mem + yoff * b->row + xoff * b->bpp;
+	if (b->shadow) {
+		RTGINFO[RI_SHOWNSIZE] = b->row * b->h;
+		RTGINFO[RI_SHOWN] = b->pan;
 		return;
 	}
-	if (bi->MoniSwitch) dafb_base(pan);
-	dbg("[Mac.card] SetPanning "); dbgx(pan); dbg("\n");
+	if (b->kind == BRK_DAFB && (b->index || bi->MoniSwitch)) dafb_base(b->pan);
+	dbg("[Mac.card] SetPanning "); dbgx(b->pan); dbg("\n");
 }
 
 u32 set_switch(struct BoardInfo *bi, int state)
 {
+	struct board *b = BD(bi);
 	u32 old = bi->MoniSwitch;
 	state = state ? 1 : 0;
 	if ((u32)state == old) return old;
 	bi->MoniSwitch = (u16)state;
+	if (b->index) return old;                  /* a further display has nothing to switch: it shows its board memory all the time */
 	/* task context: the renderer runs in the VIA tick and never interleaves with this */
 	exec_forbid();                             /* no task (rtg.library's pointer) draws during the copy */
 	abm_install("SetSwitch");
 	if (state) {
-		int back = saved && bi->VisibleBitMap == saved_bm;
+		int back = b->saved && bi->VisibleBitMap == b->saved_bm;
 		RTGINFO[RI_ACTIVE] = 1;            /* renderer out first, then our picture and colours */
 		if (back) {
-			copy32((volatile u32 *)bi->MemoryBase, save, save_size);
+			copy32((volatile u32 *)bi->MemoryBase, b->save, b->save_size);
 			/* rtg.library hides its soft sprite before SetSwitch(off), so the saved picture is clean,
 			 * but shows it again afterwards into board memory that is the chipset picture by then:
 			 * the bitmap's BitMapExtra says BMEF_SPRITESAVED with a save buffer full of chipset
@@ -410,16 +535,16 @@ u32 set_switch(struct BoardInfo *bi, int state)
 			 * MemChunk, RenderInfo (12), Width, Height). */
 			if (bi->BitMapExtra) *(volatile u16 *)((u8 *)bi->BitMapExtra + 44) &= (u16)~BMEF_SPRITESAVED;
 		}
-		saved = 0;
-		if (!shadow && pan) dafb_base(pan);
-		if (clut) dafb_load(&bi->CLUT[0][0], 256);
+		b->saved = 0;
+		if (b->kind == BRK_DAFB && !b->shadow && b->pan) dafb_base(b->pan);
+		if (b->clut) clut_load(b, &bi->CLUT[0][0], 0, 256);
 		dbg(back ? "[Mac.card] SetSwitch on, restored bm " : "[Mac.card] SetSwitch on, bm ");
 	} else {
-		if (save) { copy32(save, (volatile u32 *)bi->MemoryBase, save_size); saved = 1; saved_bm = bi->VisibleBitMap; }
-		if (clut) renderer_clut();
-		if (!shadow) dafb_base(RTGINFO[RI_FB]);   /* the chipset picture at the frame buffer base */
+		if (b->save) { copy32(b->save, (volatile u32 *)bi->MemoryBase, b->save_size); b->saved = 1; b->saved_bm = bi->VisibleBitMap; }
+		if (b->clut) renderer_clut(b);
+		if (b->kind == BRK_DAFB && !b->shadow) dafb_base(b->fb);   /* the chipset picture at the frame buffer base */
 		RTGINFO[RI_ACTIVE] = 0;            /* renderer redraws everything on its next frame */
-		dbg(save ? "[Mac.card] SetSwitch off, saved bm " : "[Mac.card] SetSwitch off (no save buffer), bm ");
+		dbg(b->save ? "[Mac.card] SetSwitch off, saved bm " : "[Mac.card] SetSwitch off (no save buffer), bm ");
 	}
 	dbgx((u32)bi->VisibleBitMap); dbg("\n");
 	exec_permit();
@@ -428,20 +553,22 @@ u32 set_switch(struct BoardInfo *bi, int state)
 
 void set_color_array(struct BoardInfo *bi, u32 start, u32 count)
 {
+	struct board *b = BD(bi);
 	u32 end = start + count;
-	if (!clut || !bi->MoniSwitch) return;      /* loaded from bi->CLUT at the next SetSwitch(on) */
+	if (!b->clut || (!b->index && !bi->MoniSwitch)) return;      /* loaded from bi->CLUT at the next SetSwitch(on) */
 	if (end > 256) end = 256;
-	dafb_load(&bi->CLUT[0][0], end);
+	clut_load(b, &bi->CLUT[0][0], start, end);
 }
 
 /* Displayable bitmaps must have the Mac's row pitch; anything in the board's format not wider than
  * the screen gets it. Bytes per pixel per RGBFTYPE (libraries/Picasso96.h): CLUT 1, R8G8B8/B8G8R8 3,
  * the 32-bit formats 6..9 4, the 16-bit formats 4, 5, 10..13 and the YUV formats 2. */
-u32 calc_bpr(u32 width, u32 format)
+u32 calc_bpr(struct BoardInfo *bi, u32 width, u32 format)
 {
+	struct board *bd = BD(bi);
 	u32 b = format == RGBFB_CLUT ? 1 : format == 2 || format == 3 ? 3 : format >= 6 && format <= 9 ? 4 : format ? 2 : 1;
 	abm_install("CalculateBytesPerRow");
-	if (b == bpp && width <= RTGINFO[RI_W]) return RTGINFO[RI_ROW];
+	if (b == bd->bpp && width <= bd->w) return bd->row;
 	return (width * b + 15) & ~15u;
 }
 
@@ -513,7 +640,7 @@ INLINE void rows_op(u8 *row, u32 n, s32 h, s32 bpr, u32 v, const int xor, u32 si
 		}
 		return;
 	}
-	if (!xor && m16_fill((u32)row, v, n, (u32)h, (u32)bpr)) return;   /* by MOVE16 lines (../move16.h) */
+	if (!xor && line_ok((u32)row) && m16_fill((u32)row, v, n, (u32)h, (u32)bpr)) return;   /* by MOVE16 lines (../move16.h) */
 	hb = (0 - (u32)row) & 3;
 	n -= hb; n64 = n >> 6; n16 = (n >> 4) & 3; n4 = (n >> 2) & 3; tb = n & 3;
 	for (; h; h--, row += bpr) {
@@ -628,7 +755,7 @@ int blit_rect(struct regs *r)
 	s = ri->Memory + sy * bpr + sx * (s32)size;
 	d = ri->Memory + dy * bpr + dx * (s32)size;
 	/* the rows upward by MOVE16 lines when the two meet (../move16.h): d - s and n are the same for every row */
-	m16 = m16_can((u32)d, (u32)s, n);
+	m16 = line_ok((u32)d) && m16_can((u32)d, (u32)s, n);   /* one bitmap: s as d */
 	if (dy > sy) {
 		s += (h - 1) * bpr; d += (h - 1) * bpr;
 		for (; h; h--, s -= bpr, d -= bpr) if (m16) m16_lines((u32)d, (u32)s, n); else copy_up(d, s, n);
@@ -1086,6 +1213,7 @@ extern void cb_PsMove(void);
 void *ps_back;                           /* card.S: hunk 4 + $4106, the end of the soft sprite steps */
 static void *ps_hide, *ps_rect, *ps_save, *ps_show;
 static u8 *ps_buf, *ps_sbuf;
+static s32 ps_bpp;                       /* bytes per pixel ps_buf has room for */
 
 /* card.S: h rows of n bytes (n up to 259), the first row's destination brought to a longword boundary
  * by up to 3 bytes, the rest of each row as longwords and up to 3 bytes */
@@ -1111,7 +1239,7 @@ void ps_move(struct regs *r)
 	u8 *save0, *scr, *buf, *vb, *mem;
 	s16 bpr;
 
-	if (!(*fl & BMEF_SPRITESAVED) || !pb || pb > (s32)bpp || !ps_buf || (bi->Flags & BIF_HASSPRITEBUFFER)) {
+	if (!(*fl & BMEF_SPRITESAVED) || !pb || pb > ps_bpp || !ps_buf || (bi->Flags & BIF_HASSPRITEBUFFER)) {
 		/* rtg.library's order, as + $401C..+ $40A0 */
 		if (*fl & BMEF_SPRITESAVED) { ps_call(ps_hide, c, bi, bmx, o, ox, oy); *fl &= 0x9FFF; }
 		if (!(u16)ps_call(ps_rect, c, bmx, fr + 0x6C, bmx, 0, 0)) return;
@@ -1187,10 +1315,11 @@ void ps_move(struct regs *r)
  * rows already hold goes into the BitMapExtra, as rtg.library's new one would have it, and the board memory stays. */
 u32 width_fit(u8 *bme, u32 w)
 {
-	u16 *bw = (u16 *)(bme + 40);           /* BitMapExtra Width; RenderInfo.BytesPerRow at + 32 */
+	u16 *bw = (u16 *)(bme + 40);           /* BitMapExtra Width; BoardInfo at + 20, RenderInfo.BytesPerRow at + 32 */
+	struct board *b = BD(*(struct BoardInfo **)(bme + 20));
 	w &= 0xFFFF;
 	if (*bw == w) return 0;
-	if (w * bpp > *(u16 *)(bme + 32)) return 1;
+	if (b < boards || b > &boards[BRD_MAX] || w * b->bpp > *(u16 *)(bme + 32)) return 1;   /* another driver's board: as rtg.library has it */
 	*bw = (u16)w;
 	return 0;
 }
@@ -1234,7 +1363,13 @@ static void patch_ps(u8 *h0, u8 *h1)
 	}
 	ps_hide = h[4] + 0x3446; ps_rect = h[4] + 0x37E4; ps_save = h[4] + 0x334C; ps_show = h[4] + 0x35EC;
 	ps_back = h[4] + 0x4106;
-	if (!(ps_buf = exec_alloc(PS_W * PS_H * bpp + 4)) || !(ps_sbuf = exec_alloc(PS_SAVE))) {
+	/* room for the deepest of the displays: the patch serves them all and goes in once */
+	ps_bpp = RTGINFO[RI_DEPTH] > 16 ? 4 : (s32)RTGINFO[RI_DEPTH] >> 3;
+	for (k = 0; k < further(); k++) {
+		s32 n = (s32)HWX[BRD_FIRST + k * BRD_LONGS + BR_DEPTH] >> 3;
+		if (n > ps_bpp) ps_bpp = n;
+	}
+	if (!(ps_buf = exec_alloc(PS_W * PS_H * (u32)ps_bpp + 4)) || !(ps_sbuf = exec_alloc(PS_SAVE))) {
 		ps_buf = 0;
 		dbg("[Mac.card] Not patched: rtg.library pointer move (no memory)\n"); return;
 	}

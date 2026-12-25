@@ -11,8 +11,14 @@ volume can be used as drives:
                                                     cdfs/install.py (L:MacFileSystem; if that is
                                                     missing, L:cdrom-handler, L:CacheCDFS or
                                                     L:CDFileSystem)
-Not installed: DiskImageGUI (needs ReAction/ClassAct, screennotify.library, titlebar.image), the
-ENVARC:DiskImage unit prefs and the DMG plugin's expat.library.
+Not installed: the DMG plugin's expat.library. The window for these drives, DiskImageGUI of the same archive, is an
+extra of its own (install_gui, ../extras.py DiskImageGui):
+  SYS:System/DiskImageGUI (+ .info), LOCALE:Catalogs/<language>/diskimagegui.catalog
+  ENVARC:DiskImage/unit_4.xml, unit_5.xml           these units are CD drives
+  SYS:Classes/Images/png.image, titlebar.image, LIBS:screennotify.library    where the system has none: the first from
+                                                    the same archive, the others from Aminet dev/gui/titlebar_ic.lha
+                                                    and util/libs/ScreenNotify10.lha
+It opens with the ReAction or ClassAct classes of CLASSES alone, which are the system's.
 The archive's IDF0/ICD0 entries take Device and Unit from their icons' tooltypes; here they are lines of
 the entries, and the icons are the disk's own DEVS:DOSDrivers/PIPE.info without tooltypes. Both entries
 are mounted at boot (Activate = 1) and stay empty until an image is inserted:
@@ -22,13 +28,22 @@ are mounted at boot (Activate = 1) and stay empty until an image is inserted:
   MountHDF UNIT 8 HDF Work:Images/partition.hdf
   MountDiskImage DRIVE IDF0: EJECT
 Written in this process through amitools' Python modules (../amivol.py).
-Usage: python3 -I install.py work/test.hdf   (DISKIMAGE_TBZ = the Aminet archive)"""
+Usage: python3 -I install.py work/test.hdf   (DISKIMAGE_TBZ, SCREENNOTIFY_LHA, TITLEBAR_LHA = the Aminet archives)"""
 import os, sys, tarfile
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import amivol, hostpaths
+from hosttool import Refused, lha_files
 
 TBZ = os.environ.get('DISKIMAGE_TBZ', hostpaths.AMINET + 'diskimage.m68k-aos.tar.bz2')
+SCREENNOTIFY = os.environ.get('SCREENNOTIFY_LHA', hostpaths.AMINET + 'ScreenNotify10.lha')
+TITLEBAR = os.environ.get('TITLEBAR_LHA', hostpaths.AMINET + 'titlebar_ic.lha')
+GUI = 'System/DiskImageGUI'
+# what the window opens besides: kept where the system has it
+GUI_LIBS = ('Libs/screennotify.library', 'Classes/Images/titlebar.image', 'Classes/Images/png.image')
+# the system's classes that DiskImageGUI ends without ("Failed to open class")
+CLASSES = tuple('Classes/' + c for c in ('window.class', 'requester.class', 'Gadgets/layout.gadget', 'Gadgets/button.gadget', 'Gadgets/speedbar.gadget',
+                                         'Gadgets/chooser.gadget', 'Gadgets/listbrowser.gadget', 'Images/label.image', 'Images/bitmap.image'))
 
 IDF0 = [('Device', 'diskimage.device'), ('Unit', '0'), ('Flags', '0'), ('Surfaces', '2'), ('BlocksPerTrack', '11'),
         ('Reserved', '2'), ('Mask', '0x7ffffffc'), ('MaxTransfer', '0x00200000'), ('Interleave', '0'),
@@ -52,6 +67,11 @@ def entry_text(pairs):
     w = max(len(k) for k, _ in pairs)
     return ''.join('%s = %s\n' % (k.ljust(w), v) for k, v in pairs).encode()
 
+def members(tbz):
+    """{path below the archive's drawer: data}"""
+    with tarfile.open(tbz) as tf:
+        return {m.name.split('/', 1)[1]: tf.extractfile(m).read() for m in tf if m.isfile() and '/' in m.name}
+
 def install(vol, tbz=TBZ):
     """vol: an open amivol.Volume (or an object with its methods); tbz: the Aminet archive; raises amivol.VolError, or
     OSError for an archive that cannot be read"""
@@ -60,8 +80,7 @@ def install(vol, tbz=TBZ):
     if not vol.exists('DEVS/DOSDrivers/PIPE.info'):
         raise amivol.VolError('Not found: DEVS/DOSDrivers/PIPE.info on %s (icon template)' % vol.image)
     icon = vol.delete_tooltype(vol.read('DEVS/DOSDrivers/PIPE.info'), 'ACTIVATE')
-    with tarfile.open(tbz) as tf:
-        files = {m.name.split('/', 1)[1]: tf.extractfile(m).read() for m in tf if m.isfile() and '/' in m.name}
+    files = members(tbz)
     put(files['Devs/diskimage.device'], 'DEVS/diskimage.device')
     vol.makedir('DEVS/DiskImage')
     for f in sorted(files):
@@ -76,6 +95,29 @@ def install(vol, tbz=TBZ):
         put(icon, 'DEVS/DOSDrivers/ICD0.info')
     else:
         print('  no CD filesystem in L: (cdfs/install.py), ICD0 not installed')
+
+def install_gui(vol, tbz=TBZ, screennotify=SCREENNOTIFY, titlebar=TITLEBAR):
+    """DiskImageGUI, as install(); its icon keeps CX_POPUP=yes, without which it starts with no window, and loses DONOTWAIT, a
+    word of WBStartup"""
+    files = members(tbz)
+    def loose(path, member):
+        if not os.path.exists(path): raise amivol.VolError('Not found: %s' % path)
+        try: data = lha_files(path).get(member)
+        except Refused as e: raise amivol.VolError(str(e))
+        if data is None: raise amivol.VolError('Not found: %s in %s' % (member, path))
+        return data
+    out = {GUI: files['DiskImageGUI'], GUI + '.info': vol.delete_tooltype(files['DiskImageGUI.info'], 'DONOTWAIT')}
+    for f in sorted(files):
+        if f.startswith('Catalogs/') and f.lower().endswith('/diskimagegui.catalog'): out['Locale/' + f] = files[f]
+        elif f.startswith('ENVARC/'): out['Prefs/Env-Archive/' + f.split('/', 1)[1]] = files[f]
+    libs = (loose(screennotify, 'ScreenNotify/libs/screennotify.library'), loose(titlebar, 'titlebar_ic/Classes/Images/titlebar.image'),
+            files['Classes/Images/png.image'])
+    out.update((p, data) for p, data in zip(GUI_LIBS, libs) if not vol.exists(p))
+    for p, data in out.items():
+        parts = p.split('/')[:-1]
+        for d in ['/'.join(parts[:i + 1]) for i in range(len(parts))]:
+            if not vol.exists(d) and not vol.makedir(d): raise amivol.VolError('Not made: the drawer %s' % d)
+        vol.delete(p); vol.write(p, data); print('  %s' % p)
 
 
 def main():

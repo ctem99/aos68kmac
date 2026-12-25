@@ -191,8 +191,17 @@ table", at address 0 as on a 68000.
   ln_due (beam_set), and ln_fit takes larger tables for exactly its lines from exec's fast RAM and gives the old ones back:
   at the end of the trap of the program's own write in user mode, or, where graphics' vertical blank server wrote BEAMCON0, in the first
   tick that interrupts a task or exec's idle loop with neither Forbid nor Disable in effect ("[vecs] per-line tables: n lines").
-  They stay that large until the next start. Until then, without memory, and in a program that has the machine for itself (VBR 0, its own
-  ExecBase), a frame with more lines than the tables have is drawn whole every time: the same picture, slower. Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
+  They stay that large until the next start. A program that has the machine for itself (VBR 0) gets them too, though Forbid
+  and Disable stay in effect and address 4 may be its own: at the end of the trap of its own write in user mode, else in the first tick that interrupts its
+  code in user mode, or after 256 ticks in a row that interrupt its code in supervisor mode or an interrupt's. exec's memory
+  lists are then taken as they lie behind the start's ExecBase, looked through region by region up to the first that does
+  not stand (ln_lists: every header and free piece, the pieces' sum against mh_Free): chip RAM's region, whose header a program with chip RAM
+  from address 0 writes over, comes last. The start's tables stay allocated meanwhile; they are in use again, and the larger ones back with exec, when
+  the program gives the machine back, and before a state is saved or loaded, which holds exec's lists as they were at the
+  takeover. In qemu a still picture of 480 lines on a beam of 525 or 625 lines takes 0.8 ms a render at most (101.9 ms drawn whole), and
+  the program gets every vertical blank (104 of 199 before).
+  Until it has them, without memory, or where no region of fast RAM stands, a frame with more lines than the tables have is drawn whole
+  every time: the same picture, slower. Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
   vertical blank server, c/misc.asm _vbasm). A screen of the default monitor in front gets pal.monitor ($0020, 313
   lines): the Workbench on the chip set display, with or without Devs/Monitors/NTSC (its modes only become
   available: workbench/monitors/addmonitor.c; the Workbench's default mode is the default monitor's, intuition
@@ -258,11 +267,14 @@ table", at address 0 as on a 68000.
 - A line's bitplane fetch takes the DMA slots of the sprites it reaches: sprite n's are at colour clocks $15 + 4n and two behind
   (WinUAE custom.cpp bprun). With DDFSTRT $28 sprites 5 to 7 have no DMA on the lines of the window (Worms' landscape
   showed freed memory as sprite 5); phase 5, lines 192 to 199.
-- Limit: the border above and below the window has one colour a frame, COLOR00 at line $20 (cart/vecs.c s_bg24). Lemmings' list sets
-  COLOR00 to $003 there and to 0 further down: the 19 rows below its window show $003 where the chips give black.
-  With the frame CLUT it is an entry with that colour, kept for it when any is free (cart/vecs.c bord_px): Shadow of the Beast
-  III changes COLOR00 within its lines, and entry 0, COLOR00 of the first display line, gave the border its sky's colour where
-  the chips give black. With one palette for all lines on a CLUT screen it is entry 0.
+- The border, above, below and beside the window and on every line without bitplanes, has COLOR00 line by line (chips/chips.c
+  The border, "The chips' module" below; HRM 3, The Background Color: COLOR00 "is also displayed outside the defined display
+  window, in the border area"). Lemmings' list sets COLOR00 to $003 at line $20 and to 0 further down: the rows below its window
+  are black. A colour set within a line (from colour clock 56 on) is the one right of the picture and of the lines below; left of
+  it the line keeps the colour it began with, and a line without bitplanes has that one from end to end.
+  On an 8-bit screen whose CLUT the cartridge loads, a border colour that the picture has not takes an entry no line shows; with
+  none free the nearest colour is shown (a picture of 256 colours with bars in the border).
+  Without the module the border has one colour a frame, COLOR00 at line $20 (cart/vecs.c s_bg24, bord_px).
 - What eight AGA games needed (2026-12-21; each in cart/vecs.c or cart/sprite.c
   at the comment that names the game):
   - A line's bitplane fetch loads the shifters on the grid of its fetch width (64 pixels with FMODE 3, from colour clock
@@ -391,8 +403,9 @@ table", at address 0 as on a 68000.
   $0081, DIWSTOP $70C1) and has the DMA on lines $2C-$12B, in play in bands from line $1E on. Test windows, "copper loop".
 - COPJMP1 written by the CPU after a new COP1LC (cart/vecs.c cop_jump): the old list's moves still to come are not made. Worms' ends
   with the bitplane DMA off, which a DMACON write right after the new list lost. Test windows, "idle" after "copper loop".
-- Border blank (cart/vecs.c s_bb): with BPLCON3 bit 5 and BPLCON0 bit 0 on an ECS or AGA chip set the border is black, not
-  COLOR00 (Rise of the Robots).
+- Border blank: with BPLCON3 bit 5 and BPLCON0 bit 0 on an ECS or AGA chip set the border is black, not
+  COLOR00 (Rise of the Robots), from the line on where the copper sets them (chips/chips.c bd_runs; without the chips' module as
+  they stand at line $20, cart/vecs.c s_bb).
 - A sprite's POS/CTL fetch falls on its own line (the vertical blank's last, or VSTOP): with the DMA off there it is lost,
   not made up for later (cart/sprite.c spr_dma; WinUAE custom.cpp generate_sprites). A list that moves POS and CTL itself,
   points SPRxPT at the data and turns SPREN on below line 25 shows its sprite so (Worms' pointer).
@@ -464,8 +477,8 @@ table", at address 0 as on a 68000.
 - Rows of a line (cart/vecs.c vecs_render, the row mapping): a non-interlaced frame's lines are as high as the
   normal display's lines, which fill the Mac screen's height (PAL lines $2C-$12B, 256 on 480 rows; NTSC $2C-$F3, 200;
   HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); lines with bitplanes outside that
-  range widen it (Monkey Island's window is open on lines $05-$13F, its planes on lines $2C-$F3 alone: the normal height). A shorter window is a band at its own lines, the rest of the screen the border
-  colour, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
+  range widen it (Monkey Island's window is open on lines $05-$13F, its planes on lines $2C-$F3 alone: the normal height). A shorter window is a band at its own lines, the rest of the screen the border's
+  colours, line by line, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
   lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN: a programmed frame) the window is
   drawn 1:1 and centred when its lines fit the Mac screen's rows (Multiscan's 480 lines on 480 rows; 400 lines on 480:
   40 rows of border above and below; test beam, tests/ref/beam480 and beam400), else it fills the height; each line is shown on two rows where
@@ -530,6 +543,11 @@ table", at address 0 as on a 68000.
 - Writes into vbr_tab (a program that reads VBR with MOVEC and writes, for example, $6C(VBR)): the page is
   write protected; each long written goes into the same slot of the Amiga table and vbr_tab keeps its
   value. Writing back a value read from vbr_tab restores the handler the Amiga table had at start.
+  The slot itself holds that value all the time, so writing it back changes no cell: chip.c vbr_took goes by the words
+  that the access wrote for certain (a MOVE, a MOVEM's registers, a MOVE16 line, a pending write-back), and restores
+  the handler in a slot that got a value of a program's own this way before (vbr_prog). A slot that a program only
+  saved and wrote back, with the whole table for instance, keeps the handler that the Amiga table holds now, which
+  another program may have written there itself.
 - A program that moves VBR to a table of its own (MOVEC to VBR, for example 68040.library): the next VIA1
   tick adopts that table as the Amiga table and sets VBR back to vbr_tab; slots of the new table that
   hold the cartridge's values get the previous Amiga table's handlers. This needs the new table to send
@@ -904,6 +922,34 @@ the module is not loaded.
   and 1 bits were compared once, with a module that wrote them into the 8-bit video RAM (2026-12-23), and are in no
   test. Not yet run on a real Mac.
 
+### The chips' module
+
+Parts of the custom chips' emulation that no trap and no tick needs stand outside the cartridge, whose 1 MB block has no room for
+them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module table), with chips/chips.h between the two.
+
+- Loaded at every cold start (cart/bootmenu/bm_stub.c dv_stub_init, after the SCSI disks are there) into fast RAM and kept
+  until the next one, in no save state (own_add). Console: "[bootmenu] chips module: <n> bytes from block <b>".
+- Without it (a boot disk that has none, a start of the cartridge without its disk, no fast RAM: "[bootmenu] Not loaded: chips module
+  (<why>)"; one of another build: "[chips] of another build: not used") the cartridge's pointer co is 0, and each part is as the
+  comment at its call says: the border has one colour a frame.
+- The cartridge calls it through struct ch_ops, which its entry ch_main returns; it reaches the cartridge's functions and
+  variables through struct ch_cart (its values in cart/vecs.c), the one entry of the call table that is its own (bm_calls.h,
+  version 12), and through that table's other entries. Both structures have a heading for each subject, and so have their values
+  and chips.c: a part is added under its own, by name; bm_calls.h, bm_stub.c, the Makefile and mkimage.py stay as they are. The
+  entry compares the sizes of both structures.
+- The border (cart/vecs.c vecs_render calls it): bd_runs, when the frame's moves were scanned (vecs_render's scan_ssig and
+  last_esig: not while the list and its colours stay), makes a list of runs of lines with one colour left and one right of the
+  picture. bd_fill, when the frame is drawn, looks at the rows that may differ and writes those whose border is not on the
+  screen yet (bd_row), rows alike in one block (move16.h m16_fill): all rows when a run changed or, with more than one run, the
+  picture lies elsewhere; else those that the picture left. An interlaced frame writes both fields' rows, as the picture's lines
+  do.
+- Its cost (HWProbe SPEED in qemu, 32 ns an instruction, 640x480 at 8 bits; three runs before, two after): an unchanged frame
+  0-2 us, one step of the timer (219 us a render before and after on lores 32 colours, 280 on hires 16); a scrolled frame, whose
+  copper list is new, 0.05 ms of 8.5; a full redraw 0.1-0.2 ms (lores 32 colours 34.09 -> 34.21 ms, HAM8 74.96 -> 75.12); with
+  COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
+  colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
+  one is searched, at most 32 times a frame.
+
 ### Interrupt stack
 
 The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACK and ISTACKM) is checked in every build:
@@ -1120,7 +1166,8 @@ the Mac's boot disk, from which it loads after a reboot too.
 - Left as it is at a load, being the Mac's side: the sound chip's FIFO (it plays out up to 25 ms of the sound before
   the load), an ADB transfer under way, the keys, buttons and the mouse as they are held now, the wall clock counts.
 - A record's c2p routine (bootmenu.md "Program records") is taken out of the program's code before a save and a load and
-  found again by the next ticks (cart/vecs.c sav_c2p), so that a state holds the program's own code.
+  found again by the next ticks (cart/vecs.c sav_c2p), so that a state holds the program's own code. Larger per-line tables that the
+  takeover has for a long beam ("The beam") go back to exec there as well and are taken again after it.
 - The next run: a state saved in the first takeover of a WHDLoad run stays when that run ends ("[sav] the state stays
   for the next start: <bytes> bytes at $<slot>"): the slot alone stays allocated, the kept memory around it is freed. At
   the next start of WHDLoad the memory around it is taken again at the same addresses (exec AllocAbs), so WHDLoad's and
