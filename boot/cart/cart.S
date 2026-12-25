@@ -903,9 +903,7 @@ aline_hook:
 	btst	#11, %d1			/* $A800: a c2p routine's entry (vecs.c c2p_site; a program's site only) */
 	bne.w	.Lal_c2p
 .Lal_take:
-	move.l	%d0, %a4			/* for the program's trace (.Lal_tr): the address, T1 */
-	move.b	(%a0), %d7
-	btst	#5, %d7				/* S of the stacked SR */
+	btst	#5, (%a0)			/* S of the stacked SR */
 	bne.s	1f
 	move.l	%usp, %a3
 	move.l	%a3, 60(%sp)
@@ -961,7 +959,8 @@ aline_hook:
 1:	tst.l	%d2
 2:	move.w	%ccr, %d3			/* N, Z as the MOVE sets them, V and C clear; X kept */
 	and.b	#0x0F, %d3
-	and.b	#0xF0, 1(%a0)
+	and.w	#0xFFF0, (%a0)
+	bmi.w	.Lal_tr				/* T1: the program traces it */
 	or.b	%d3, 1(%a0)
 	move.l	%a1, %d3
 	sub.l	#0x00DFF000, %d3
@@ -1009,17 +1008,19 @@ aline_hook:
 	jsr	custom_write
 	addq.l	#8, %sp
 	tst.b	irq_new				/* INTENA or INTREQ with SET: an interrupt due is taken now */
-	bmi.s	.Lal_irq
+	bpl.s	.Lal_done
+	addq.l	#1, aline_n
+	bra.w	.Lal_disp
 .Lal_done:
-	tst.b	%d7
-	bmi.s	.Lal_tr
-.Lal_cnt:
 	addq.l	#1, aline_n
 .Lal_ret:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	addq.l	#4, %sp
 	move.l	(%sp), %sp
 	rte
+.Lal_tr:					/* traced: aline_wb takes any address; the instruction's own is kept for the trace */
+	or.b	%d3, 1(%a0)
+	move.l	%d0, %a4
 .Lal_slow:
 	moveq	#0, %d3
 	move.w	(%a0), %d3
@@ -1034,15 +1035,14 @@ aline_hook:
 	move.l	%a0, trap_fr
 	jsr	aline_wb			/* (address, value, size, sr) */
 	lea	16(%sp), %sp
+	move.l	64(%sp), %a0
+	tst.b	(%a0)
+	bmi.s	1f
 	tst.b	irq_new
 	bpl.s	.Lal_done
-.Lal_irq:
-	tst.b	%d7
-	bmi.s	.Lal_tr
 	addq.l	#1, aline_n
 	bra.s	.Lal_disp
-.Lal_tr:					/* the program traces it (T1): chip.c trace_give */
-	addq.l	#1, aline_n
+1:	addq.l	#1, aline_n			/* on to the program's vector 9: chip.c trace_give */
 	move.l	%a4, -(%sp)
 	move.l	68(%sp), -(%sp)			/* the frame */
 	jsr	trace_give
@@ -1102,19 +1102,19 @@ aline_hook:
 	tst.l	%d0
 	beq.s	3f
 	move.l	%d0, 2(%a0)			/* not taken: the routine goes on there, every register as at its entry */
-	bra.w	.Lal_cnt
+	bra.w	.Lal_done
 3:	move.l	60(%sp), %a1			/* the program's a7: the return address */
 	btst	#5, (%a0)
 	bne.s	1f
 	move.l	(%a1)+, 2(%a0)
 	move.l	%a1, %usp
-	bra.w	.Lal_cnt
+	bra.w	.Lal_done
 1:	move.l	(%a1), %d0			/* from supervisor mode: the frame moves up over the return address */
 	move.w	(%a0), 4(%a0)
 	move.l	%d0, 6(%a0)
 	move.w	#0x0028, 10(%a0)		/* format 0, vector 10 */
 	addq.l	#4, 64(%sp)
-	bra.w	.Lal_cnt
+	bra.w	.Lal_done
 .Lal_pass:
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6
 	addq.l	#4, %sp
