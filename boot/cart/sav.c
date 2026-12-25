@@ -38,7 +38,7 @@ COLD void sav_end(void) { if (so) so->end(); }
 /* cart.S l6_handler, after the tick's work when sav_req is set */
 COLD void sav_take(u32 *r)
 {
-	if (blt.on == 1) blit_done();                   /* no state holds a blit under way (chip.c): it is finished */
+	blit_all();                                     /* no state holds a blit under way (chip.c): it is finished */
 	if (!(sav_req & 1)) blt.on = 0;                 /* a load: nor one that waits for its DMA */
 	if (so) { so->take(r); return; }
 	sav_req = 0;
