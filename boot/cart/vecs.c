@@ -2962,7 +2962,7 @@ COLD void vecs_init(void)
 	RTGINFO[10] = have_hw && HWINFO[1] >= 4 ? HWINFO[43] : 0;
 	/* Picasso96 board memory in system RAM (memmap.h MM_P96_WIN; not with 24-bit addressing, whose
 	 * user mode cannot reach it): [11] its address, [12] its size; Mac.card then sets [13] to the
-	 * bitmap in front and [14] to its bytes, which chip.c rtg_shadow copies into the video RAM */
+	 * bitmap in front and [14] to its row pitch times the display's rows; chip.c rtg_shadow copies it into the video RAM */
 	RTGINFO[11] = MREC->p96 && !mmu_a24 ? MM_P96_WIN : 0;
 	RTGINFO[12] = RTGINFO[11] ? MREC->p96 : 0;
 	RTGINFO[13] = 0; RTGINFO[14] = 0;
@@ -4927,7 +4927,7 @@ static __attribute__((noinline, optimize("Os"))) void ovl_rtg(u32 top, int full)
 		u32 l0 = c[0] + c[1] + c[2], best = 0;
 		for (i = bg = fg = 0; i < 256; i++) { x = c[3 * i] + c[3 * i + 1] + c[3 * i + 2]; x = x > l0 ? x - l0 : l0 - x; if (x > best) { best = x; fg = i; } }
 	} else { bg = pix24(b); fg = pix24(lum(b) > 383 ? 0 : 0xFFFFFF); }
-	if (!shown || bg != lbg || top > src + y0 * fbrow) {
+	if (!shown || bg != lbg || top > src + y0 * (RTGINFO[14] / fbh)) {
 		for (i = y0; i < fbh; i++) fill_span(fb + i * fbrow, 0, fbw, bg);
 		ovl_dirty = 1; shown = 1; lbg = bg;
 	}
