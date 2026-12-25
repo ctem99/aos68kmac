@@ -130,6 +130,7 @@ extern const struct ch_ops *co;          /* vecs.c: the chips' module, or 0 */
 void cx_work(const struct cx *q);
 extern u16 *spr_clxp;                    /* where cx_work and spr_bplcol put what they find: spr_clx, or the line's word (chips/chips.c) */
 u32 spr_sig(int m);
+extern u8 spr_fr;                     /* the SPRxCTL of the sprites that it was called with, ORed */
 #define SPR_PGN 16                       /* sprite.c spr_pg: pages the sprite DMA read in a frame, at most */
 extern u16 spr_pg[SPR_PGN];          /* their page numbers (address >> 12, within the chip RAM size), for idle frames (vecs.c) */
 extern int spr_pgn;                  /* their number; SPR_PGN + 1: more */
