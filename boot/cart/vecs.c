@@ -530,11 +530,14 @@ __attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 	volatile u8 *c = b ? ciab_p : ciaa_p;
 	struct ciat *ta = b ? &ta_b : &ta_a, *tb = b ? &tb_b : &tb_a;
 	u8 *mask = b ? &mask_b : &mask_a;
+	if (reg < 4 && (reg ^ (u32)b) & 1) { par_write(b, reg, v); return; }   /* the parallel port (adb.c) */
 	switch (reg) {
 	case 0: case 2:
-		if (!b) { pra_apply(); if (pad_mode) pad_clock(); }   /* the CD32 pad's clock: PRA bit 7 (adb.c) */
+		pra_apply(); if (pad_mode) pad_clock();   /* the CD32 pad's clock: PRA bit 7 (adb.c) */
 		break;
-	case 1: case 3: if (b && fd_prb) fd_prb((u8)(c[0x100] | (u8)~c[0x300])); break;   /* CIA-B PRB: floppy lines */
+	case 1: case 3:                              /* CIA-B PRB: floppy lines */
+		if (fd_prb) fd_prb((u8)(c[0x100] | (u8)~c[0x300]));
+		break;
 	case 8: case 9: case 10: tod_write(b, reg, v); break;
 	case 4: timer_write(&c[0x400], &c[0x500], &c[0xE00], ta, 0, v); break;
 	case 5: timer_write(&c[0x400], &c[0x500], &c[0xE00], ta, 1, v); break;
@@ -626,7 +629,7 @@ static u8 clut_dafb;                /* 8-bit DAFB video: clut_own follows the ch
 #define T1_LATCH 200u                   /* VIA1 timer 1 with no event set: a tick every T1_PER clocks (258 us, 3878 a second) */
 #define T1_PER   (T1_LATCH + 2)         /* the counter goes from the latch to -1 */
 #define EV_MIN   39u                    /* 50 us: no event's tick comes nearer to the clock's present (ev_set) */
-enum { EV_CIA, EV_BEAM, EV_N };         /* the events' sources (ev_next) */
+enum { EV_CIA, EV_BEAM, EV_BLIT, EV_N };        /* the events' sources (ev_next) */
 static u8 ev_new = (1 << EV_N) - 1;     /* bit n: source n's next event is to be worked out again */
 static u16 vpos_c;
 static u8 vbl_pend;
@@ -662,7 +665,7 @@ static volatile u32 clk_c;          /* VIA clocks up to t2_last: the ticks' sum 
  * display's frame rate where the totals have a lower one); graphics writes both from its MonitorSpec. Users: VPOSR/VHPOSR
  * (V8-V10, H), VERTB, the copper's lines (copper_run, cop_lines), CIA-B TOD (HSYNC: the lines). */
 #define CC_PAL(n) ((n) * 115793u >> 3)   /* n PAL colour clocks in VIA clocks x 65536 */
-static u32 beam_lq = CC_PAL(227);   /* VIA clocks x 65536 a line */
+u32 beam_lq = CC_PAL(227);   /* VIA clocks x 65536 a line */
 static u32 beam_own = CC_PAL(227);  /* the same with the Amiga's colour clock: beam_lq unless scaled (render_line) */
 static u16 beam_hcc = 227;          /* colour clocks a line */
 static u16 beam_lines = 312;        /* lines of a short field */
@@ -743,7 +746,7 @@ static u16 t2_now(void)
 __attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
 /* The VIA clock now, at any IPL: the ticks' sum and what T2 has run since the last one. Right over any time in which a tick comes
  * at least every 65536 clocks (84 ms, T2's wrap) */
-static __attribute__((noinline, optimize("Os"))) u32 clk_now(void)
+__attribute__((noinline, optimize("Os"))) u32 clk_now(void)
 {
 	u32 c, t;
 	do { c = clk_c; t = (u16)(*(volatile u16 *)&t2_last - t2_now()); } while (c != clk_c);
@@ -865,7 +868,8 @@ static u8 ci_off;
 /* what the list wrote is not in the cells yet, bit 0: the display registers, no render has kept them since the list was
  * new (vecs_render, at its end; cop_keep), bit 1: the first frame since the copper's DMA came on; ci_in: a move to DMACON is
  * carried out */
-static u8 cop_new, ci_in;
+static u8 cop_new;
+u8 ci_in;
 static void cop_keep(u32 v);
 static u16 cop_ln = CW_NOLN;                 /* the line of the move that set COPER last (chips/chips.c cw_irq) */
 static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
@@ -874,8 +878,11 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 	if (!((dmacon & 0x0280) == 0x0280)) return;  /* DMAEN + COPEN */
 	if (ci_off) { if (in_render) return; copper_run(); }
 	while (ci_next < ci_n && ci[ci_next].line <= v && (dmacon & 0x0280) == 0x0280) {
-		const struct cim *m = &ci[ci_next++];
+		const struct cim *m = &ci[ci_next];
 		u16 r = m->reg, w;
+		if (r & 1 && blit_look()) break;                       /* behind a WAIT with BFD 0 (ci_put): when the blitter is through */
+		r &= 0x1FE;
+		ci_next++;
 		ci_done = m->line + 1;
 		if ((*(volatile u16 *)(m->at - 2) & 0x1FF) != r) continue;   /* no longer this move */
 		w = *(volatile u16 *)m->at;
@@ -901,6 +908,17 @@ static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
 	cop_keep(~1u);
 	if (cop_idle < 2 && (dmacon & 0x0280) != 0x0280) cop_idle++;
 	ci_next = ci_done = 0; ci_frame = f; ci_cw = 0;
+}
+/* When a blit starts that is written now: the clock; for one of the copper's the start of its move's line (vpos_c's is
+ * t2_acc before clk_c), or the end of the blit before, which it may have waited for */
+__attribute__((noinline, optimize("Os"))) u32 ci_clk(void)
+{
+	u32 now = clk_now(), t = ci_done - 1u - vpos_c;
+	if (!ci_in) return now;
+	if (ci_frame != vbl_n) t -= frame_lines;
+	t = clk_c + (u32)((s32)(t * beam_lq - t2_acc) >> 16);
+	if ((s32)(blt.end - t) > 0) t = blt.end;
+	return (s32)(now - t) < 0 ? now : t;
 }
 /* the copper's DMA goes off (custom_write, before dmacon changes): the moves the beam has passed are made and what they
  * wrote to the display registers stays, as on the chips */
@@ -990,20 +1008,21 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
  * own sound interrupt */
 static const u8 lev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5 };
 static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
-/* INTREQ's bits that can be dispatched. BLIT not before the program has run on for BLIT_LAG VIA clocks (a display line)
- * from its blit's start: here the blit is done inside the write of BLTSIZE, on an Amiga it takes its time first, and an
- * interrupt held off by the blit comes right after the write. Banshee sets the count its level 3 handler goes by in the
- * instruction after BLTSIZE: the handler found 0, ended the queue, and the game waited for ever. blit_ran (at the tick's
- * start, for the code it interrupted) counts no time in which the program stood: in a handler above the blit's level, and up
- * to a tick that finds it at the instruction after the write still (the sound chip's interrupt, a redraw, VERTB's servers
- * came first); that at most 8 times, for a program that waits there in one instruction. */
-#define BLIT_LAG 50
-static __attribute__((noinline, optimize("Os"))) void blit_ran(int ipl, u32 pc)
+static u16 irq_due(void) { return (u16)(intreq & intena & 0x3fff); }     /* INTREQ's bits that can be dispatched */
+/* The tick's start, at pc of code at level ipl: a blit whose time is over is finished, unless the program has not run on since its
+ * write (chip.c blt.hold): then that is asked again soon, after 4 ticks there, or 48 in handlers, no more */
+static __attribute__((noinline, optimize("Os"))) void blit_tick(int ipl, u32 pc)
 {
-	if (ipl > blit_ipl || (pc == blit_pc && ++blit_new < 10)) blit_t2 = t2_now();
-	else if ((u16)(blit_t2 - t2_now()) >= BLIT_LAG) { blit_new = 0; ir_show(); }
+	struct blt *b = BLT;
+	u32 n = EV_MIN;
+	if (ipl > b->ipl) { if (b->hold) b->hold++; n = T1_PER; }
+	else b->hold = pc == b->pc ? (u8)(b->hold + 16) : 0;
+	if (b->hold > 64) b->hold = b->pc = 0;
+	if ((s32)(clk_c - b->irq) < 0) return;
+	if (b->hold) { b->irq = clk_c + n; ev_new |= 1 << EV_BLIT; return; }
+	blit_done();
+	if (ipl < 3) b->try = 0;                    /* taken in this tick */
 }
-static u16 irq_due(void) { return (u16)(intreq & intena & (blit_new ? 0x3fbf : 0x3fff)); }
 /* disp_sr, disp_vec, disp_prog for INTREQ bit b: the handler of its level in the Amiga vector table
  * (vbr.c), exec's (IntVects, cart.S) or a program's own (entered as an autovector); b, or -1.
  * A level 6 handler runs at IPL 6, as on an Amiga: at 5 the VIA1 tick
@@ -1116,7 +1135,7 @@ __attribute__((noinline)) void icr_out(int ipl)
 	CIAA(0xD) = (u8)(pend_a | (pend_a & mask_a ? 0x80 : 0));
 	CIAB(0xD) = (u8)(pend_b | (pend_b & mask_b ? 0x80 : 0));
 	if (q) intreq |= q;
-	if (blit_new) ir_show(); else CW(0x01E) = intreq;
+	CW(0x01E) = intreq;
 }
 /* The flags that the Kickstart's ICR reads took (cart.S's stubs) are no longer pending. A flag nobody reads stays, however
  * often its interrupt is taken (8520: only a read of ICR clears it), so a key or a timer is not lost while the Amiga side
@@ -1232,11 +1251,19 @@ static __attribute__((noinline, optimize("Os"))) void ev_next(void)
 	if (ev_new & 1 << EV_BEAM) {                     /* the frame's end (VERTB), a copper move that sets an INTREQ bit */
 		ln = frame_lines;
 		if (!ci_off) for (i = ci_next; i < ci_n && ci[i].line < ln; i++) {
-			if (ci[i].reg != 0x09C || ci[i].line <= vpos_c) continue;
+			if ((ci[i].reg | 1) != 0x09D || ci[i].line <= vpos_c) continue;
 			x = *(volatile u16 *)ci[i].at;
 			if (x & 0x8000 && x & intena & 0x3FFF) ln = ci[i].line;
 		}
 		ev_at[EV_BEAM] = ev_line(ln > vpos_c ? ln - vpos_c : 1);
+	}
+	if (ev_new & 1 << EV_BLIT) {                     /* a blit's finish, for its interrupt; behind a handler asked for 8 times */
+		x = 60000;
+		if (intena & 0x0040) {
+			if (blt.on == 1) x = blt.irq - clk_c;
+			else if (intreq & 0x0040 && blt.try) { blt.try--; x = 0; }
+		}
+		ev_at[EV_BLIT] = clk_c + x;
 	}
 	ev_new = 0;
 	for (ev_first = ev_at[0], i = 1; i < EV_N; i++) if ((s32)(ev_at[i] - ev_first) < 0) ev_first = ev_at[i];
@@ -1264,6 +1291,13 @@ static __attribute__((noinline, optimize("Os"))) void ev_cia(int now)
 	if (in_render || in_tick) return;
 	ev_next();
 	if (now && intreq & intena & 0x2008) ev_set(clk_c);
+}
+/* a blit started with BLIT enabled (chip.c). Its tick may come nearer than EV_MIN: the next one needs another write of the program's */
+__attribute__((noinline, optimize("Os"))) void ev_blit(void)
+{
+	ev_new |= 1 << EV_BLIT;
+	if (in_render || in_tick) return;
+	ev_low = 5; ev_next(); ev_low = EV_MIN;
 }
 extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);
 extern void clk_eclock(void), clk_systime(void);
@@ -1322,15 +1356,14 @@ COLD void beam_vposw(u16 v)
 }
 /* JOYTEST by the CPU (AA p. 26): bits 15-10 and 7-2 of both ports' counters, Y7-Y2 and X7-X2; bits 9, 8, 1 and 0 kept. Port 1's
  * are the mouse's (adb.c mouse_x, mouse_y), port 2's the joystick layer's, whose JOY1DAT has its direction bits alone
- * (the tick below): joy1_hi holds what JOYTEST gave its counters */
-static u16 joy1_hi;
+ * (adb.c joy_dat): joy1_hi holds what JOYTEST gave its counters */
+u16 joy1_hi;
 COLD void joy_test(u16 v)
 {
 	mouse_y = (u8)((mouse_y & 3) | ((v >> 8) & 0xFC));
 	mouse_x = (u8)((mouse_x & 3) | (v & 0xFC));
 	joy1_hi = (u16)(v & 0xFCFC);
-	CW(0x00A) = (u16)((mouse_y << 8) | mouse_x);
-	CW(0x00C) = (u16)((CR(0x00C) & 0x0303) | joy1_hi);
+	joy_dat();
 }
 int vecs_service(int ipl, u32 pc, u32 fv)
 {
@@ -1368,7 +1401,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		hk_t += T1_PER; ticks_c++;
 		if (x >= (s32)T1_PER) { x /= (s32)T1_PER; ticks_lost_c += (u32)x; hk_t += (u32)x * T1_PER; }
 	}
-	if (blit_new && !in_render) blit_ran(ipl, pc);
+	if (blt.on == 1 && !in_render) blit_tick(ipl, pc);
 	if (beam_hold && ipl < 3 && !in_render) beam_at(pc);
 	{
 		u32 vbr;                         /* a program moved VBR: its table becomes the Amiga table (vbr.c) */
@@ -1431,6 +1464,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			}
 			cia_count(dc, lc);                               /* CIA timers and TODs */
 		}
+		if (pot_t0) pot_tick(now);
 		if (hk) {
 		audio_tick(hk);                                      /* Paula (paula.c): manual-mode words on the wall clock */
 		if (dev_tick) dev_tick(hk);                          /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
@@ -1528,16 +1562,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 
 	if (hk) {                                /* inputs (adb.c): mouse counters and buttons, one key per handshake into CIA-A SDR + SP flag */
 		adb_tick();
-		u32 pb = joy_bits, pr = (pb >> JOY_RIGHT) & 1, pl = (pb >> JOY_LEFT) & 1;   /* joystick layer: port 2 */
-		int ml = mouse_left, mr = mouse_right;
-		pra_pins = (u8)(((pb >> JOY_RED) & 1 ? 0 : 0x80) | (ml ? 0 : 0x40));   /* /FIR1 = red, /FIR0 = left */
-		if (pad_mode) pad_tick(mr);                                          /* CD32 pad clocked (adb.c) */
-		else {
-			pra_apply();
-			CW(0x016) = (u16)(0x5500 & ~(mr ? 0x0400 : 0) & ~((pb >> JOY_BLUE) & 1 ? 0x4000 : 0));   /* POTINP: DATLY = right, DATRY = blue */
-		}
-		CW(0x00A) = (u16)((mouse_y << 8) | mouse_x);                          /* JOY0DAT */
-		CW(0x00C) = (u16)(joy1_hi | (pr << 1) | (pl << 9) | (((pb >> JOY_DOWN) & 1) ^ pr) | ((((pb >> JOY_UP) & 1) ^ pl) << 8));   /* JOY1DAT (HRM) */
+		ports_tick();
 		/* the next code (key_wait), whatever ICR's mask and INTENA say and whoever runs */
 		if (kq_head != kq_tail && !key_wait && !(CIAA(0xE) & 0x40)) {
 			u8 raw = (u8)key_pop();
@@ -2761,6 +2786,7 @@ static COLD void add_fast_ram(void)
  * [17] bits 0-1 chip set (0 = this build's, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32, with bit 4 SAGA), bit 8 P96 Mac.card off, bit 9 game
  * pad layer on at startup, bits 12-13 layout (0 joystick 1 button, 1 joystick 2 buttons, 2 CD32),
  * bits 16-17 source (0 built-in defaults, 1 saved on the boot disk, 2 chosen in the selector);
+ * bits 10-11 the pad's place (0 port 2, 1 port 1, 2 and 3 the sticks 3 and 4), bits 14-15 the second keys' (0 none);
  * [18] fast RAM limit in bytes ($FFFFFFFF = all); [19..21] pad keys (raw ADB codes, MSB first:
  * up down left right / red blue green yellow / play forward reverse -; $FF = none). */
 static const char *const cs_name[5] = { "OCS", "ECS", "AGA", "CD32", "SAGA" };
@@ -2778,6 +2804,7 @@ static COLD void boot_settings(void)
 	joy_layout = (u8)((f >> 12) & 3);
 	if (joy_layout > 2) joy_layout = 2;
 	joy_on = (f >> 9) & 1;
+	joy2_port = (f >> 14) & 3;
 	/* the loader's reading of the Mac mouse button holds for the takeover only; after a ColdReboot the
 	 * live ADB state carried over by cart_state counts */
 	if (!cart_restart && (HWINFO[22] & 2)) { mouse_left = 1; puts_("[vecs] Mac mouse button held at takeover\n"); }   /* its release is an ADB change */
@@ -2919,6 +2946,7 @@ COLD void vecs_init(void)
 	if (rtg_off) puts_("[vecs] P96 Mac.card disabled by the boot settings: Workbench uses the chip set display\n");
 	fill_screen(0x024);
 	for (i = 0; i < 16; i++) { CIAA(i) = 0; CIAB(i) = 0; }
+	par_write(0, 1, 0);                          /* the parallel port's lines, nothing on it: high */
 	install_diag();
 	/* DENISEID ($DFF07C): an OCS Denise has no ID register; the read returns the floating bus,
 	 * which graphics' get_denise_id() (graphics/c/misc.asm) primes with an INTENA write of $0009 and
@@ -3137,6 +3165,8 @@ static void fill_px(u32 v)
 static void fill_screen(u16 c12) { fill_px(pix(c12)); }
 
 static int nplanes(u16 c0, u16 fm);
+#define PL_DMA(c0, n) ((n) == 6 && ((c0) & 0x1000) ? 4 : (n))      /* the planes fetched of the n shown (nplanes): six of BPU 7 */
+static const u8 bwsh[4] = { 0, 1, 1, 2 };        /* FMODE bits 1-0: bitplane fetches of 16 << n bits */
 /* Copper interpreter (HRM: MOVE = IR1 bit 0 clear; WAIT = IR1 bit 0 set, IR2 bit 0 clear; SKIP
  * otherwise; COPJMP1 $088 / COPJMP2 $08A restart at COP1LC / COP2LC; the list ends with WAIT
  * $FFFF,$FFFE). The frame is executed once: every MOVE is recorded with the line it takes effect on,
@@ -3235,20 +3265,22 @@ static COLD void rnd_alloc(void)
 	rgbl = (u32 *)m; spc = (u8 *)(m + RGBL_N * 4);
 }
 
-/* DDFSTOP as Agnus has it: bits 7-1; one that the beam does not meet after DDFSTRT, and any past $D8, leaves the fetch to
- * the hard stop at $D8 (WinUAE custom.cpp ddf_mask, harddis_h; Minimig agnus_bitplanedma.v hard_stop), which VARBEAMEN,
- * HARDDIS and super-hires switch off. Aladdin's $0100 is $00: six fetches of 64 pixels, not eight. */
-static __attribute__((noinline, optimize("Os"))) int ddf_stop(int ds, int de, u32 c0)
+/* The words fetched a plane and line: one more than the units begun from DDFSTRT to DDFSTOP, a unit being 8 colour clocks (1 << res words), or one
+ * fetch of 1 << bw words that takes more (HRM "Data Fetch"; WinUAE custom.cpp; Minimig agnus_bitplanedma.v). d: the start and the stop that count.
+ * Bits 7-1 of the registers do, on OCS bits 7-2. A stop that the beam does not meet after the start, or past $D8, leaves the fetch to the hard stop at
+ * $D8. Aladdin's $0100 is $00: six fetches of 64 pixels, not eight. From ECS on the start sets a flag that only a stop met on the line clears,
+ * and the hard start is $18: a start below it, one at the stop, and a stop past the line's end ($E4 on: Super Street Fighter II, $30 to $F0, 7 fetches
+ * of 64 pixels, scroll 0-63) fetch from there. VARBEAMEN, HARDDIS and super-hires switch the limits off. The photographs of
+ * vAmigaTS Agnus/DDF/DDF hwstop1-5 show all of it, and an OCS start below $18: vecs_render, bsc */
+static __attribute__((noinline, optimize("Os"))) int ddf_n(int *d, u16 ds, u16 de, u16 c0, int res, int bw)
 {
-	de &= 0xFE;
-	return (de < ds || de > 0xD8) && !(CR(0x1DC) & 0x4080) && !(c0 & 0x0040) ? 0xD8 : de;
-}
-/* DDFSTRT likewise: from ECS on it sets a flag that only a DDFSTOP met on the line clears. One past the line's end ($E4 on) never is, so the
- * flag stands and each line's fetch starts at the hard start $18 (WinUAE custom.cpp decide_bpl ddf_enable_on, Minimig softena).
- * Super Street Fighter II: DDFSTRT $30, DDFSTOP $F0, 7 fetches of 64 pixels, scroll 0-63. */
-static __attribute__((noinline, optimize("Os"))) u16 ddf_start(u16 ds, u16 de, u32 c0)
-{
-	return chip_ecs && ds > 0x18 && (de & 0xFE) > 0xE2 && ddf_stop(ds, de, c0) == 0xD8 ? 0x18 : ds;
+	int m = chip_ecs ? 0xFE : 0xFC, s = ds & m, e = de & m, k = bw > res ? bw : res;
+	if (!chip_ecs || !((CR(0x1DC) & 0x4080) || (c0 & 0x0040))) {
+		if (chip_ecs && s <= 0xE2 && (s < 0x18 || s == e || e > 0xE2)) s = 0x18;
+		if (e <= s || e > 0xD8) e = 0xD8;
+	}
+	d[0] = s; d[1] = e;
+	return e < s ? 0 : (((e - s - 1) >> (3 + k - res)) + 2) << k;
 }
 /* Beam time of the copper (WinUAE custom.cpp generate_copper): it reads a word in each cycle of one
  * parity whose slot is free, 113 of the 227 colour clocks of a PAL line (half the beam's beam_hcc), so an instruction takes 4
@@ -3277,7 +3309,7 @@ static __attribute__((noinline, optimize("Os"))) u32 dma_start(void)
 {
 	u32 d = dmacon;
 	int i;
-	if (!ci_off && (d & 0x0280) == 0x0280) for (i = 0; i < ci_n; i++) if (ci[i].reg == 0x096) d = dma_set(d, *(volatile u16 *)ci[i].at);
+	if (!ci_off && (d & 0x0280) == 0x0280) for (i = 0; i < ci_n; i++) if ((ci[i].reg | 1) == 0x097) d = dma_set(d, *(volatile u16 *)ci[i].at);
 	return d;
 }
 struct cop_ln { u32 ns, lim, plm; int a, ds, nb, blk, f; };
@@ -3302,20 +3334,18 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_ix(const struct cop_ln 
 }
 static __attribute__((noinline, optimize("Os"))) void cop_lines(u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
 {
-	static const u8 fu[9] = { 8, 8, 8, 16, 8, 8, 32, 16, 8 }, fs[9] = { 8, 4, 2, 16, 8, 4, 32, 16, 8 }, mp[9] = { 8, 4, 2, 8, 8, 4, 8, 8, 8 };
-	int res = (chip_ecs && (c0 & 0x0040)) ? 2 : (c0 & 0x8000) ? 1 : 0, f = chip_aga ? ((fm & 3) == 3 ? 2 : (fm & 3) ? 1 : 0) : 0;
-	int k = f * 3 + res, np = nplanes(c0, fm) - mp[k] / 2, d, i, nc = beam_hcc >> 1;
-	ds = ddf_start(ds, de, c0); d = ddf_stop(ds, de, c0) - (int)ds;
+	int res = (chip_ecs && (c0 & 0x0040)) ? 2 : (c0 & 0x8000) ? 1 : 0, bw = chip_aga ? bwsh[fm & 3] : 0;
+	int fs = (16 << bw) >> (res + 1), np = PL_DMA(c0, nplanes(c0, fm)) - (fs < 8 ? fs : 8) / 2, d[2], i, nc = beam_hcc >> 1, nb = ddf_n(d, ds, de, c0, res, bw) >> bw;
 	cop_key = 0;
 	cop_vs = ws >> 8; cop_ve = (we >> 8) | ((we & 0x8000) ? 0 : 0x100);
 	for (i = 0; i < 2; i++) {
 		struct cop_ln *l = &cop_l[i];
-		l->ds = ds; l->a = (ds + 1) >> 1; l->blk = fs[k]; l->nb = 0; l->f = fs[k] >> 1;
-		if (i && (dm & 0x0300) == 0x0300 && d >= 0 && np > 0) { l->nb = ((d + fu[k] - 1) / fu[k] + 1) * fu[k] / fs[k]; l->f -= np; }
-		l->ns = (u32)(nc - l->nb * ((fs[k] >> 1) - l->f));
+		l->ds = d[0]; l->a = (d[0] + 1) >> 1; l->blk = fs; l->nb = 0; l->f = fs >> 1;
+		if (i && (dm & 0x0300) == 0x0300 && nb && np > 0) { l->nb = nb; l->f -= np; }
+		l->ns = (u32)(nc - l->nb * ((fs >> 1) - l->f));
 		if ((int)l->ns < 4) l->ns = 4;
 		l->lim = l->plm = cop_ix(l, (int)(((we & 0xFFu) | 0x100) >> 1) - 8);
-		if (d > 0) l->plm = cop_ix(l, ds + d);
+		if (d[1] > d[0]) l->plm = cop_ix(l, d[1]);
 	}
 }
 
@@ -3391,6 +3421,13 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 }
 static u8 cop_halt;                      /* the last list read ended at a move the copper may not make (cslot ok 2) */
 static u32 cop_jn;                       /* copper_run: the moves read before the last jump */
+/* The copper's waits with BFD 0 ([HRM] hard_2 "The Blitter Finished Disable Bit": it waits "until the beam counter comparison is
+ * true and the blitter has finished"). For a blit of the list's own its end is worked out as the list is read (ci_put; cop_meet):
+ * cop_be: line << 16 | colour clock, cop_b: $040-$05E as the list leaves them. For the CPU's: ci_w, a move behind such a WAIT has
+ * bit 0 set in its reg (ci_apply) */
+static HIBSS u16 cop_b[16];
+static u32 cop_be;
+static u8 ci_w;
 /* a list read into s (n moves, its last run ending at pc): kept with its key when its runs were few enough and no page
  * of them was written meanwhile; the empty one of a copper that stands (pc 0: cop_idle) as well */
 static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u32 pc, u32 n)
@@ -3398,7 +3435,7 @@ static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u
 	int ok;
 	u32 j;
 	cl_range(s, pc, 0);
-	ok = (s->nr || !pc) && s->nr <= CL_RN;
+	ok = (s->nr || !pc) && s->nr <= CL_RN && !cop_be;             /* its blits may go by registers of the program's */
 	for (j = 0; j < CL_K; j++) s->key[j] = cl_k[j];
 	s->n = n; s->cin = (u32)ci_n; s->c2 = cop_c2;
 	for (j = 0; ok && j < s->nr; j++) if (cl_look(s->lo[j], s->hi[j])) ok = 0;
@@ -3407,10 +3444,15 @@ static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u
 }
 
 /* The first place of the beam from line, colour clock h on (line << 16 | h; line fl: none) that meets the comparison of a
- * WAIT or SKIP a, b with its enable bits VE (V7 always compared) and HE (HRM "Copper"). BFD: the blits are done.
+ * WAIT or SKIP a, b with its enable bits VE (V7 always compared) and HE (HRM "Copper"); BFD 0: from
+ * the end of the list's blit on.
  * A position past the line's end (WAIT $FF,$DE on a programmed beam of 114 colour clocks) counts as met there. */
 static __attribute__((noinline, optimize("Os"))) u32 cop_meet(u32 a, u32 b, u32 line, u32 h, u32 fl)
 {
+	if (!(b & 0x8000)) {
+		if (!(b & 1)) ci_w = 1;
+		if (cop_be > (line << 16 | h)) { line = cop_be >> 16; h = (u16)cop_be; }
+	}
 	b |= 0x8000; a &= b;
 	for (; line < fl; line++, h = 0) {
 		u32 v = line << 8 & b & 0xFF00;
@@ -3458,6 +3500,18 @@ static __attribute__((noinline, optimize("Os"))) void cop_keep(u32 v)
 	}
 	CW(0x106) = CON3_KEPT(c3, CR(0x106));       /* the colours' bank of the moves only: vecs_render's end */
 }
+/* A move for ci_apply, at line, s cycles into it; at: its second word's address */
+static __attribute__((noinline, optimize("Os"))) void ci_put(u32 line, u32 reg, u32 at, const struct cop_ln *l, u32 s)
+{
+	struct cim *m = &ci[ci_n];
+	u32 v = *(volatile u16 *)at;
+	if (ci_n < ci_max) { m->line = (u16)line; m->reg = (u16)(reg | ci_w); m->at = at; ci_n++; ci_w = 0; }
+	if (reg < 0x060) cop_b[(reg - 0x040) >> 1] = (u16)v;
+	if ((v = blit_size(reg, v, cop_b[14]))) {
+		v = blit_cc(cop_b[0], cop_b[1], v) + (u32)cop_at(l, (int)s);
+		cop_be = (line + v / beam_hcc) << 16 | ((v % beam_hcc + 1) & ~1u);
+	}
+}
 static u32 copper_run(void)
 {
 	u32 lc = COP_LC(), pc = lc & chip_mask, c1 = pc, c2 = CRL(0x084) & chip_mask, n = 0, steps = 0, sl = 0, fl = frame_lines, x, k;
@@ -3483,6 +3537,7 @@ static u32 copper_run(void)
 	/* the same list as before keeps the frame's progress (its earlier moves were applied already) */
 	if (ci_lc != lc) ci_done = 0;
 	ci_next = ci_max; ci_n = 0; ci_lc = lc;     /* a tick meanwhile carries out none */
+	ci_w = 0; cop_be = 0; cop_b[0] = CR(0x040); cop_b[1] = CR(0x042); cop_b[14] = CR(0x05C);
 	while (steps++ < 20000 && n < ev_max && pc && pc <= chip_mask) {
 		u16 a = *(volatile u16 *)pc, b = *(volatile u16 *)(pc + 2);
 		pc += 4;
@@ -3498,7 +3553,7 @@ static u32 copper_run(void)
 			/* colours, pointers and the rest of $0A0 up: recorded only (most of a list) */
 			if (reg >= 0x0DC && reg != 0x100 && reg != 0x1FC) { n++; continue; }
 			if (reg >= 0x0A0 && reg < 0x0DC) {                                  /* audio: kept for ci_apply as well */
-				if (ci_n < ci_max) { ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++; }
+				ci_put(line, reg, pc - 2, L, sl);
 				n++; continue;
 			}
 			/* a jump: the fetch under way is dropped and the pointer loaded, two cycles (WinUAE custom.cpp process_copper,
@@ -3514,9 +3569,7 @@ static u32 copper_run(void)
 			 * counts (its COPJMP1 uses c1 here) and is kept after the other moves: Brian the Lion moves it on every
 			 * line, more than ci holds, and back to the start at the end */
 			if (reg == 0x080 || reg == 0x082) { struct cim *m = &c1m[reg >> 1 & 1]; m->line = line; m->reg = reg; m->at = pc - 2; }
-			else if ((reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x080)) && ci_n < ci_max) {
-				ci[ci_n].line = line; ci[ci_n].reg = reg; ci[ci_n].at = pc - 2; ci_n++;
-			}
+			else if (reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x080)) ci_put(line, reg, pc - 2, L, sl);
 			if (reg == 0x100) c0 = b;
 			else if (reg == 0x1FC) fm = b;
 			else if (reg == 0x092) ds = b;
@@ -3900,14 +3953,15 @@ COLD void c2p_seek(u32 pc)
  * decode_denise_specials): playfield 1 = planes 1, 3, 5, 7 (colours 0-7, AGA 0-15), playfield 2 =
  * planes 2, 4, 6, 8 (colours 8-15; AGA: + PF2OF, BPLCON3 bits 12-10: 0, 2, 4, 8, 16, 32, 64, 128),
  * playfield 1 in front unless PF2PRI (BPLCON2 bit 6), a zero pixel transparent. OCS/ECS: where the
- * playfield in front has priority code PFxP 5-7, its non-zero pixels show colour 0. Fetched pixel ->
- * colour register, for the line's BPLCON2 and BPLCON3. */
-static const u8 *dpf_map(u16 c2, u16 c3)
+ * playfield in front has priority code PFxP 5-7, its non-zero pixels show colour 0. AGA: BPLCON4 BPLAM is applied to
+ * both last, the pixels of colour 0 too (WinUAE drawing.cpp decode_pixel_aga; Minimig denise.v clut_data). Fetched pixel ->
+ * colour register, for the line's BPLCON2 to BPLCON4. */
+static const u8 *dpf_map(u16 c2, u16 c3, u16 c4)
 {
 	static u8 t[256];
 	static u32 key = 0xFFFFFFFF;
 	static const u8 ofs[8] = { 0, 2, 4, 8, 16, 32, 64, 128 };
-	u32 k = (u32)(c2 & 0x7F) | ((u32)(c3 & 0x1C00) << 8) | ((u32)chip_set << 24), i;
+	u32 k = (u32)(c2 & 0x7F) | (c4 & 0xFF00u) | ((u32)(c3 & 0x1C00) << 8) | ((u32)chip_set << 24), i;
 	if (k == key) return t;
 	key = k; xm_two = 0;
 	for (i = 0; i < 256; i++) {
@@ -3917,7 +3971,7 @@ static const u8 *dpf_map(u16 c2, u16 c3)
 		if (f2) { v = b + (chip_aga ? ofs[(c3 >> 10) & 7] : 8u); code = (c2 >> 3) & 7; }
 		else { v = a; code = c2 & 7; }
 		if (!chip_aga && (f2 ? b : a) && code >= 5) v = 0;
-		t[i] = (u8)v;
+		t[i] = (u8)(chip_aga ? v ^ (c4 >> 8) : v);
 	}
 	return t;
 }
@@ -4303,16 +4357,17 @@ static __attribute__((noinline, optimize("Os"))) int short_field(u32 cop1)
 	return l && (!((CRL(0x084) ^ l) & chip_mask) || !((cop1 ^ l) & chip_mask));
 }
 
-static const u8 bwsh[4] = { 0, 1, 1, 2 };        /* FMODE bits 1-0: bitplane fetches of 16 << n bits */
 /* Planes shown: BPLCON0 BPU; AGA: BPU3 (bit 4) alone = 8 planes. With more planes than the resolution
  * has bitplane DMA slots Agnus fetches none and Denise shows none: 4 slots in hires and 2 in
  * super-hires with 16-bit fetches (FMODE c1 bits 1-0 = 0), 4 in super-hires with 32-bit fetches (HRM
  * Appendix C "SuperHires Mode": 2 bitplanes at most; WinUAE custom.cpp create_cycle_diagram_table,
- * drawing.cpp update_fmode). */
+ * drawing.cpp update_fmode). Seven in lores on OCS and ECS: Denise shows six, Agnus fetches four (PL_DMA), and planes 5 and 6 are the
+ * words in BPL5DAT and BPL6DAT over and over (WinUAE custom.cpp; the photographs of vAmigaTS Denise/Registers/BPLCON0 invplanes1). */
 static int nplanes(u16 c0, u16 fm)
 {
 	int n = (c0 >> 12) & 7, res = (chip_ecs && (c0 & 0x0040)) ? 2 : (c0 & 0x8000) ? 1 : 0, bw = chip_aga ? bwsh[fm & 3] : 0;
-	if (chip_aga && (c0 & 0x0010)) n = n ? 0 : 8;
+	if (!chip_aga) { if (n == 7) n = 6; }
+	else if (c0 & 0x0010) n = n ? 0 : 8;
 	if (res > bw && n > (8 >> (res - bw))) n = 0;
 	return n;
 }
@@ -4382,11 +4437,11 @@ static __attribute__((noinline)) void ecs_shres_line(u8 *L, int w, int half)
 /* AGA additions (active in the AGA build only; WinUAE custom.cpp/drawing.cpp, AGA guide):
  *   planes     BPLCON0 BPU3; BPL7PT/BPL8PT ($F8-$FE).
  *   palette    256 x 24 bit through BPLCON3 bank/LOCT (aga_setcol), replayed per line like OCS colours.
- *   BPLCON4    BPLAM (bits 15-8) is XORed into the pixel's colour index; ESPRM (bits 7-4) x 16 is the
+ *   BPLCON4    BPLAM (bits 15-8) is XORed into the pixel's colour index, with two playfields too; ESPRM (bits 7-4) x 16 is the
  *              colour base of sprite 0.
  *   FMODE      bits 1-0: 16/32/32/64-bit bitplane fetches. A fetch unit is max(8, (16 << bw) / pixels
  *              per colour clock) colour clocks and holds unit x pixels-per-clock / 16 words per plane;
- *              a line has ceil((DDFSTOP - DDFSTRT) / unit) + 1 units (lores FMODE 3, $38-$D0: 6 x 64
+ *              a line has ceil((DDFSTOP - DDFSTRT) / unit) + 1 units (ddf_n; lores FMODE 3, $38-$D0: 6 x 64
  *              pixels, hence the modulo of -8 such screens use). The first pixel appears
  *              16/8/4 lores pixels (+1) after DDFSTRT for a fetch period of >= 8 / 4 / 2 colour clocks
  *              (graphics CalcScroll's model). Bits 3-2: sprite width 16/32/32/64.
@@ -4605,6 +4660,13 @@ static __attribute__((noinline, optimize("Os"))) void pf_blank(u32 *raw32, int a
 	int k;
 	for (k = 0; k < e; k += 4) if (k < a || k >= b) raw32[k >> 2] = x32;
 }
+/* a plane's row b of nothing but the data register's word v */
+static __attribute__((noinline, optimize("Os"))) u32 pl_dat(u32 *b, u16 v)
+{
+	int k;
+	for (k = 0; k < 64; k++) ((u16 *)b)[k] = v;
+	return (u32)b;
+}
 /* The indexes a line can show into xum (the frame CLUT): its playfield's (after BPLAM, or through dpf_map), the
  * sprites' two colour banks (BPLCON4 ESPRM, OSPRM; sprite.c) and colour 0 (the border, a closed window part) */
 static __attribute__((noinline, optimize("Os"))) void xm_used(u16 c0, u16 c2, u16 c3, u16 c4, int np)
@@ -4613,7 +4675,7 @@ static __attribute__((noinline, optimize("Os"))) void xm_used(u16 c0, u16 c2, u1
 	u32 n = 1u << np, k, v, kx = (u32)c4 << 16 | (c3 & 0x1C00) << 3 | (u32)np << 9 | (c0 & 0x0C00) >> 3 | (c2 & 0x7F);
 	if (kx == xm_key) return;                      /* the line before's setup */
 	xm_key = kx;
-	t = (c0 & 0x0C00) == 0x0400 ? dpf_map(c2, c3) : 0;
+	t = (c0 & 0x0C00) == 0x0400 ? dpf_map(c2, c3, c4) : 0;
 	for (k = 0; k < n + 32; k++) {
 		v = k >= n ? ((k - n < 16 ? (u32)c4 >> 4 : c4) & 15) * 16 + ((k - n) & 15) : t ? t[k] : k ^ ((u32)c4 >> 8);
 		xum[v >> 3] |= (u8)(1 << (v & 7));
@@ -4904,10 +4966,11 @@ static __attribute__((noinline, optimize("Os"))) void line_col(const struct cop_
 		s--;
 	}
 }
-/* the pixels of L[0, w) outside [a, b): the border of a line with BRDSPRT */
+/* the pixels of L[0, w) outside [a, b): the border of a line with BRDSPRT; with a > b [b, a): the closed part of a window */
 static __attribute__((noinline, optimize("Os"))) void bs_edge(u8 *L, int a, int b, int w, u8 v)
 {
 	int k;
+	if (a > b) { L += b; a -= b; w = 0; }
 	for (k = 0; k < a; k++) L[k] = v;
 	for (k = b; k < w; k++) L[k] = v;
 }
@@ -4988,9 +5051,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1, bd;
 	/* the line layout (worked out again after a copper write; lay 0), kept from line to line: lay 1
 	 * bitplanes, lay 2 none */
-	u16 bplcon0 = 0, diwstrt, diwstop, ddfstrt = 0, ddfstop = 0, c1, dh = 0;
+	u16 bplcon0 = 0, diwstrt, diwstop, ddfstrt = 0, c1, dh = 0;
 	int lay, planes = 0, res = 0, mult, bw, words = 0, w = 0, wd = 0, cx = 0, vstart = 0, vstop = 0, hstart = 0, hstop, xs = 1, ox = 0;
-	int skip = 0, skip2 = 0, cut = 0, ham = 0, ehb = 0, dec = 0, hg0 = 0, hg1 = 0, hgf = 0, bsc = 0, dbl = 0, hc = 0, po = 0;
+	int skip = 0, skip2 = 0, cut = 0, ham = 0, ehb = 0, dec = 0, hg0 = 0, hg1 = 0, hgf = 0, bsc = 0, dbl = 0, wo = 0, nf = 0, lf = 0, po = 0;
 	int bs = 0, bs0 = 0, bs1 = 0, pad = 0;             /* sprites in the border (BRDSPRT) */
 	int nlc;                                    /* moves of colours on the line (lcol; LCOL_N + 1: more) */
 	struct lcol lcol[LCOL_N];
@@ -5072,8 +5135,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (i = 0xE0 >> 1; i < (0x100 >> 1); i++) sig = sig_add(sig, r[i]);
 	for (i = 0x100 >> 1; i <= (0x10C >> 1); i++) sig = sig_add(sig, TOPREG(i));
 	sig = sig_add(sig, DIWH_TOP()); sig = sig_add(sig, r[0x1FC >> 1]); sig = sig_add(sig, rnd_bk);
-	dmac = dma0 = dma_start(); sig = sig_add(sig, dma0 & 0x0300);      /* bitplane DMA switched: drawn anew */
-	ssig = sig == last_sig ? last_ssig : sig_add(scr_sig(ev, nev, r, cc), dma0 & 0x0300);   /* the same display setup: the same ssig */
+	dmac = dma0 = dma_start();
+	/* bitplane DMA switched, planes 5 and 6 of an OCS or ECS picture of seven (BPL5DAT, BPL6DAT): drawn anew */
+	const u32 dsg = sig_add(dma0 & 0x0300, (u32)r[0x118 >> 1] << 16 | r[0x11A >> 1]);
+	sig = sig_add(sig, dsg);
+	ssig = sig == last_sig ? last_ssig : sig_add(scr_sig(ev, nev, r, cc), dsg);   /* the same display setup: the same ssig */
 	/* top-of-frame state for the log line */
 	{
 		u32 k = 0;
@@ -5244,7 +5310,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	for (pass = sc ? 0 : 1; pass < 2; pass++) {
 	lw = rsg && (!pass || full) ? rsg->lr[lr_cur] : 0;          /* the lines recorded: a reused frame, a full redraw */
 	if (lw) { recd = 1; for (y = 0; y < rnd_nl; y++) lw[y].f = 0; }
-	kd = 1; scx = lw || sc; b0 = look = pass; bq = 0; nxe = 0; vw = 0;
+	kd = 1; scx = lw || sc; b0 = look = pass; bq = 0; nxe = 0; vw = lf = 0;
 	for (y = 0; y < rnd_nl; y++) {
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
 		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
@@ -5297,27 +5363,24 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			res = (chip_ecs && (bplcon0 & 0x0040)) ? 2 : (bplcon0 & 0x8000) ? 1 : 0;     /* SHRES: ECS Denise and later */
 			mult = 1 << res;
 			bw = chip_aga ? bwsh[r[0x1FC >> 1] & 3] : 0;
-			ddfstrt = ddf_start(r[0x92 >> 1], r[0x94 >> 1], bplcon0); ddfstop = (u16)ddf_stop(ddfstrt, r[0x94 >> 1], bplcon0);
+			{ int d[2]; words = ddf_n(d, r[0x92 >> 1], r[0x94 >> 1], bplcon0, res, bw); ddfstrt = (u16)d[0]; }
+			nf = PL_DMA(bplcon0, planes);                      /* the planes fetched */
 			mod1 = (s16)r[0x108 >> 1]; mod2 = (s16)r[0x10A >> 1];
-			bsc = chip_aga && (r[0x1FC >> 1] & 0x4000);       /* BSCAN2 */
-			if (!chip_aga) words = ((int)(ddfstop - ddfstrt) >> (3 - res)) + (1 << res);   /* 1/2/4 words per 8 colour clocks */
-			else {
-				int unit = (16 << bw) >> (res + 1), d = (int)ddfstop - (int)ddfstrt;
-				if (unit < 8) unit = 8;
-				words = d < 0 ? 0 : ((d + unit - 1) / unit + 1) * ((unit << (res + 1)) >> 4);
-			}
-			lay = planes == 0 || words <= 0 || words > MAXW / 16 - 2 || (!chip_aga && (planes > 6 || words > (res == 2 ? 128 : 64))) ? 2 : 1;
+			/* no even step from line to line: 1 BSCAN2; 2 an OCS start below $18, which the end of a line's fetch leaves shut until the
+			 * beam is at $18 again, so that every second line is fetched */
+			bsc = chip_aga ? r[0x1FC >> 1] >> 14 & 1 : !chip_ecs && ddfstrt < 0x18 ? 2 : 0;
+			lay = planes == 0 || words <= 0 || words > MAXW / 16 - 2 || (!chip_aga && words > (res == 2 ? 128 : 64)) ? 2 : 1;
 			if (lay == 1) {
 				/* all in 35 ns units (1/4 lores pixel), then playfield pixels. BPLCON1: PF1H scrolls the odd
 				 * planes (playfield 1), PF2H the even planes (playfield 2); HRM "Playfield Horizontal Scrolling".
-				 * The window is shown whole when it fits the screen (lores doubled): the pixels before the first
-				 * fetched one, the scroll delay's among them, and after the last are colour 0. A wider one, or one
-				 * open to the line's end, loses its cut pixels left of the unscrolled fetch and those right of it (a
-				 * delay of whole words kept), so that a scroll moves the pixels and not the window. The sprites
-				 * show from the unscrolled fetch on (hc: BPL1DAT's first write opens them, Minimig denise.v
-				 * display_ena), over the delay's pixels too: Cannon Fodder's side panel is sprites at H $80 in a
+				 * The first write to BPL1DAT opens the display, planes and sprites (Minimig denise.v display_ena): the window's cut pixels
+				 * left of the unscrolled fetch are the border, black with BRDRBLNK (the photographs of vAmigaTS Agnus/DDF/AGADDF
+				 * agaddf1, 5, 7, 12). A window that fits the screen (lores doubled) is shown whole from there on: the scroll delay's pixels
+				 * and those after the last fetched one are colour 0 of the playfield. A wider one, or one open to the line's end,
+				 * loses those right of the fetch too (a delay of whole words kept), so that a scroll moves the pixels and not the
+				 * window. The sprites show over the delay's pixels: Cannon Fodder's side panel is sprites at H $80 in a
 				 * window from $81 with DDFSTRT $38 and scroll 15. po: blank pixels put before the fetch in raw, whole longs
-				 * of the planes. */
+				 * of the planes. wo: the width that the scale goes by. */
 				int m = 2 - res + bw, lead = m >= 2 ? 16 : m == 1 ? 8 : 4, dl, dl2, b0;
 				hstart = (diwstrt & 0xFF) | (dhv ? ((dh >> 5) & 1) << 8 : 0);
 				hstop = (diwstop & 0xFF) | (dhv ? ((dh >> 13) & 1) << 8 : 0x100);
@@ -5370,12 +5433,16 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					b0 = (hs - 2 * (int)ddfstrt - lead - 1) * 4;
 					sb = b0 / (4 >> res);
 					w = (he - hs) * mult;
-					cut = hc = po = 0;
-					if (sb < 0 && !bs) hc = -sb;
-					if (!bs && (!fit || w << !res > (int)fbw)) {
-						cut = hc; hc = 0; w -= cut; b0 += cut * (4 >> res); sb += cut;
-						fit = words * 16 + (dl & ~63) / (4 >> res) - sb;
-						if (w > fit) w = fit;
+					cut = po = 0; wo = w;
+					if (bs) { if (bs0 < -sb) bs0 = -sb; if (bs0 > bs1) bs0 = bs1; }
+					else {
+						if (w << !res > (int)fbw) fit = 0;
+						if (sb < 0) { cut = -sb; w -= cut; b0 = sb = 0; }
+						if (!fit) {
+							fit = words * 16 + (dl & ~63) / (4 >> res) - sb;
+							if (w > fit) w = fit;
+							wo = w;
+						}
 					}
 					skip = (b0 - dl) / (4 >> res); skip2 = (b0 - dl2) / (4 >> res);
 					if (bs) {
@@ -5393,13 +5460,13 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				ham = is_ham(bplcon0, planes); ehb = is_ehb(bplcon0, r[0x104 >> 1], planes);
 				/* output: super-hires wider than the screen is shown 2:1; lores is doubled when it fits, or when the
 				 * normal 320 pixels would: an overscan window (Sensible World of Soccer, 336) keeps its pixels' shape */
-				dec = res == 2 && w > (int)fbw;
+				dec = res == 2 && wo > (int)fbw;
 				/* a programmed beam's screens are laid out in super-hires pixels (3.1 workbench/monitors/<driver>.h
 				 * PIX_RES_X at 35 ns): a hires pixel is doubled too when it fits, a lores one shown on four (dbl: the
 				 * line's pixels doubled first; Multiscan's Low Res and Extra-Low Res fill the width) */
-				dbl = beam_var && res == 0 && w * 4 <= (int)fbw;
+				dbl = beam_var && res == 0 && wo * 4 <= (int)fbw;
 				wd = dec ? w >> 1 : w << dbl;
-				xs = ((res == 0 || (beam_var && res == 1)) && (wd * 2 <= (int)fbw || (!beam_var && fbw >= 640))) ? 2 : 1;
+				xs = ((res == 0 || (beam_var && res == 1)) && ((wo << dbl) * 2 <= (int)fbw || (!beam_var && fbw >= 640))) ? 2 : 1;
 				adv1 = words * 2 + mod1; adv2 = words * 2 + mod2;
 				kd = 1; bq = 0;
 			}
@@ -5407,11 +5474,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		/* DMACON DMAEN + SPREN: the sprites with DMA. A line's bitplane fetch takes the cycles of those whose slots it reaches
 		 * (sprite n's at $15 + 4n and two behind; WinUAE custom.cpp bprun). Worms: from DDFSTRT $28 sprites 5-7 have none. */
 		if ((int)y == vstop) vw = 0; else if ((int)y == vstart) vw = 1;
-		sm = !pass ? 0 : spr_dmaq(y, (dmac & 0x0220) != 0x0220 ? 0 : lay != 2 && ddfstrt < 0x34 && vw ? (ddfstrt - 0x14) >> 2 : 8);
+		if (lay == 2 || (bsc == 2 && lf)) lf = 0; else lf = vw;      /* the line is fetched */
+		sm = !pass ? 0 : spr_dmaq(y, (dmac & 0x0220) != 0x0220 ? 0 : lf && ddfstrt < 0x34 ? (ddfstrt - 0x14) >> 2 : 8);
 		if (nsl) { sm = line_spr(line_cop(r, dmac, y), &ev[nsl - 1], &ev[e]); nsl = 0; }
 		LLAP(RP_LSPR);
 		LLAP(RP_LLAY);
-		if (!vw || lay == 2) continue;
+		if (!lf) continue;
 		if (w <= 0) goto next;
 		if (lay == 1) {
 			if ((int)y < vb) goto next;
@@ -5424,7 +5492,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			} else {
 				cx = 0;
 				if (wd * xs > (int)fbw) { cx = (wd - (int)fbw / xs) / 2; wd = (int)fbw / xs; }
-				ox = ((int)fbw - wd * xs) / 2;
+				ox = ((int)fbw + (((wo - w) << dbl) - wd) * xs) / 2;
 			}
 		}
 		if (vfirst == VF_NONE) {
@@ -5478,11 +5546,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			if (mb) mq = pg_frame(rsg, sig_add(sig, (u32)shf + 1), cs, full);    /* the lines look at their pages (mq) */
 			if (chip_aga) {         /* the fetch layout of the first display line, when it changes */
 				static u32 lastlay;
-				u32 lay = sig_add(sig_add(sig_add(sig_add(bplcon0, r[0x1FC >> 1]), ((u32)ddfstrt << 16) | ddfstop), ((u32)words << 16) | (u16)mod1), ((u32)skip << 16) | (u32)w);
+				u32 lay = sig_add(sig_add(sig_add(sig_add(bplcon0, r[0x1FC >> 1]), ((u32)ddfstrt << 16) | r[0x94 >> 1]), ((u32)words << 16) | (u16)mod1), ((u32)skip << 16) | (u32)w);
 				if (lay != lastlay) {
 					lastlay = lay;
 					logf_("[vecs] aga line \003 bplcon0 \004 fmode \004 ddf \004/\004 words \002 mod \004 skip \003 w \003 pt \006 \006 diw \004/\004 diwh \004 con1 \004 con3 \004 con4 \004",
-					      y, bplcon0, r[0x1FC >> 1], ddfstrt, ddfstop, words, (u16)mod1, skip, w, pt[0], pt[1], diwstrt, diwstop, dhv ? dh : 0xffff, c1, r[0x106 >> 1], r[0x10C >> 1]);
+					      y, bplcon0, r[0x1FC >> 1], ddfstrt, r[0x94 >> 1], words, (u16)mod1, skip, w, pt[0], pt[1], diwstrt, diwstop, dhv ? dh : 0xffff, c1, r[0x106 >> 1], r[0x10C >> 1]);
 					puts_(direct ? " clut direct\n" : clut_own ? " clut rgb332\n" : "\n");
 				}
 			}
@@ -5505,7 +5573,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				h = sig_add(sig_add(h, ((u32)cx << 16) | (u16)wd), ((u32)ox << 16) | ((u32)xs << 8) | ((u32)dec << 1) | (u32)ham);
 				if (ham) h = sig_add(h, (u32)skip);
 				kn = bsc || dbl || bs ? 0 : sig_add(h, (u32)skip2 - (u32)skip) | 1;
-				for (p = 1; p < (u32)planes; p++) h = sig_add(h, (((pt[p] & chip_mask) - (pt[0] & chip_mask)) << 3) + (u32)((p & 1) ? skip2 : skip) - (u32)skip);
+				for (p = 1; p < (u32)nf; p++) h = sig_add(h, (((pt[p] & chip_mask) - (pt[0] & chip_mask)) << 3) + (u32)((p & 1) ? skip2 : skip) - (u32)skip);
 				kk = bsc || dbl || bs || (planes > 1 && adv1 != adv2) ? 0 : h | 1;
 				kd = 0;
 			}
@@ -5521,14 +5589,14 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		LLAP(RP_LMAP);
 		if (bsc) lm_next = 0;                            /* no even step from line to line: each line looked at */
-		if (flip) draw = line_f(rsg, (int)y, pt, planes, words, mod1, mod2, adv1, adv2, ys, shf, cs, &lw[y], &rsg->lr[lr_cur ^ 1][y]);
+		if (flip) draw = line_f(rsg, (int)y, pt, nf, words, mod1, mod2, adv1, adv2, ys, shf, cs, &lw[y], &rsg->lr[lr_cur ^ 1][y]);
 		else if (!draw && nd)
-			for (p = 0; p < (u32)planes && !draw; p++) {
+			for (p = 0; p < (u32)nf && !draw; p++) {
 				u32 a = pt[p] & chip_mask, b = a + (u32)words * 2, k;
 				if (ys == 2) { u32 bpr = (u32)(words * 2 + ((p & 1) ? mod2 : mod1)) / 2; if (shf) a -= bpr; else b += bpr; }
 				for (k = 0; k < (u32)nd; k++) if (a < dhi[k] && b > dlo[k]) { draw = 1; break; }
 			}
-		if (mq) draw = line_m(rsg, (int)y, draw, pt, planes, words, mod1, mod2, adv1, adv2, ys, shf, cs);
+		if (mq) draw = line_m(rsg, (int)y, draw, pt, nf, words, mod1, mod2, adv1, adv2, ys, shf, cs);
 		cl = c2p_t ? c2p_at(pt, planes) : 0;
 		LLAP(RP_LDIRTY);
 		if (cl && (c2p_fresh || flip)) draw = 1;                   /* a newer copy than the one drawn */
@@ -5556,14 +5624,20 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			int eshr = res == 2 && chip_ecs && !chip_aga;     /* ECS Denise super-hires (ecs_shres_line) */
 			int rr, half, nh = ys == 2 ? 2 : 1, pw, x0, en, cxp, nb, bpp = fbdepth == 8 ? 1 : fbdepth == 16 ? 2 : 4;
 			/* the window's closed part [g0, g1): playfield colour 0, no sprite pixel (sprite.c spr_pixels) */
-			int g0 = hgf > 0 && (int)y != vstart ? hg0 : 0, g1 = hgf > 0 ? ((int)y == vstart ? hgf : hg1) : hc;
+			int g0 = 0, g1 = 0, e0 = bs0, e1 = bs1, ed = bs;  /* what is closed: outside [e0, e1), or [e1, e0) */
+			if (hgf > 0) {
+				g0 = (int)y == vstart ? 0 : hg0; g1 = (int)y == vstart ? hgf : hg1;
+				if (g0 < 0) g0 = 0;
+				if (g1 > w) g1 = w;
+				if (g0 < g1) { e0 = g1; e1 = g0; ed = 1; }
+			}
 			/* the shown pixels [jx, jx + jn) drawn, from the fetched pixels [pa, pb) after skip: the line, or the
 			 * exposed strip of a line moved sideways (Scrolling) */
 			int jx = 0, jn = wd, pa = 0, pb = w;
 			u16 c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], c4 = r[0x10C >> 1], clx = r[0x098 >> 1], clx2 = r[0x10E >> 1];
 			u8 am;
 			dpf = (bplcon0 & 0x0C00) == 0x0400 && !eshr;  /* BPLCON0 DBLPF; without effect in ECS super-hires (WinUAE drawing.cpp setbplmode) */
-			am = chip_aga && !dpf ? (u8)(c4 >> 8) : 0;       /* BPLAM (not in dual playfield) */
+			am = chip_aga && !dpf ? (u8)(c4 >> 8) : 0;       /* BPLAM (two playfields: dpf_map) */
 			u32 x32 = am * 0x01010101u;
 			/* sprite pixel width (AGA BPLCON3 SPRES: 0 ECS rule, 1 lores, 2 hires, 3 super-hires) */
 			int sres = chip_aga ? (c3 >> 6) & 3 : 0;
@@ -5575,7 +5649,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			x0 = (hstart - 1) * 4 + cut * (4 >> res);
 			en = ((clx >> 6) & 63) | (chip_aga ? (clx2 & 0xC0) : 0);
 			/* its collisions: from its pixels, made below (cxp), or kept for later with its planes */
-			cxp = en && (eshr ? sm != 0 : cl && clx_rd && nh == 1 && !bs && (skip2 == skip || planes < 2));
+			cxp = en && (nf != planes || (eshr ? sm != 0 : cl && clx_rd && nh == 1 && !bs && (skip2 == skip || planes < 2)));
 			if (cxp) st = 0;                                 /* the whole line, not a strip */
 			else {
 				s32 d[2] = { 0, 0 };
@@ -5631,11 +5705,13 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (n8 > words * 2) n8 = words * 2;
 					if (n8 < 0) n8 = 0;
 					if (st) n8 = ((skip + pb + 31) >> 5) * 4 - i0 * 4;
-					for (p = 0; p < (u32)planes; p++) {
+					for (p = 0; p < (u32)nf; p++) {
 						s32 bpr = (s32)(words * 2 + ((p & 1) ? mod2 : mod1)) / 2;
 						s32 off = nh == 1 ? 0 : shf ? (half ? 0 : -bpr) : (half ? bpr : 0);
 						base[p] = (pt[p] + (u32)off + (u32)i0 * 4) & chip_mask;
 					}
+					/* BPL5DAT, BPL6DAT: in the rows of planes 7 and 8 (pl_shift, below) */
+					for (; p < (u32)planes; p++) base[p] = pl_dat(rgbl + 1 + (p + 2) * (MAXW / 32 + 2), r[(0x110 >> 1) + p]);
 					if (bs || (skip2 != skip && planes >= 2)) {
 						/* PF1H != PF2H, the even planes shifted against the odd ones, or a line with the border's
 						 * sprites: the planes' rows laid in line first (pl_shift; rgbl is free until ham_line),
@@ -5645,14 +5721,13 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 							if (((p & 1) && skip2 != skip) || o || skip + w > words * 16)
 								base[p] = pl_shift(rgbl + 1 + p * (MAXW / 32 + 2), (const volatile u32 *)base[p], words, ((p & 1) ? skip2 - skip : 0) - o, m);
 						c2p_line(raw32, base, planes, m * 4, x32);
-						if (bs) bs_edge(raw + skip, bs0, bs1, w, am);
 					} else {
 						/* from a c2p copy: the line pixels it has of the fetch (c2p_cl), else the planes */
 						if (cl && nh == 1) c2p_cl(ro, base, planes, n8, i0, cl, x32);
 						else c2p_line(ro + 8 * i0, base, planes, n8, x32);
 						if (po || skip + w > words * 16) pf_blank(raw32, po, po + words * 16, skip + w, x32);
 					}
-					for (k = g0 < 0 ? 0 : g0; k < g1 && k < w; k++) raw[skip + k] = 0;     /* the window's closed part */
+					if (ed) bs_edge(raw + skip, e0, e1, w, am);
 				}
 				LLAP(RP_LPF);
 				if (cxp && !half) spr_later(sm, w, g0, g1, x0, res, pw, (u32)clx << 16 | clx2, (dpf ? CX_DPF : 0) | (eshr ? CX_ES : b0 ? CX_B0 : 0), raw + skip, am, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -5662,7 +5737,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (cxp && !half) spr_bplcol(raw + skip, w, clx);
 				} else {
 					if (sm) nsp = spr_pixels(sm, raw + skip, w, g0, g1, x0, res, pw, c2, c4, dpf, am, T->spx, spc, MAXSP);
-					if (bs && am) bs_edge(raw + skip, bs0, bs1, w, 0);
+					if (ed && am) bs_edge(raw + skip, e0, e1, w, 0);
 				}
 				LLAP(RP_LSP);
 				if (!out) break;
@@ -5702,9 +5777,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						int lc = nlc && nlc <= LCOL_N && xm && !ham;
 						if (direct == 2) xm_line(T->fpal, 0);
 						if (dpf) {
-							const u8 *t = dpf_map(c2, c3);
-							if (direct == 2 && xm_nd && !lc) { m = xm->map; t = xm_dpf(t, 1 << planes); }
+							const u8 *t = dpf_map(c2, c3, c4);
+							u8 z = 0;                               /* COLOR00, without BPLAM: the closed part, the border */
+							if (direct == 2 && xm_nd && !lc) { m = xm->map; z = m[0]; t = xm_dpf(t, 1 << planes); }
 							map8(L + pa, pb - pa, t);
+							if (ed) bs_edge(L, e0, e1, w, z);
 						}
 						else if (swiv) for (k = pa; k < pb; k++) if (L[k] & 0x10) L[k] = 0x10;
 						if (hb) for (k = 0; k < nsp; k++) L[T->spx[k]] = (u8)ham_px(lp[spc[k]]);
@@ -5739,8 +5816,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		 * scan-doubled (BSCAN2) all by the one the line's V0 chooses */
 		{
 		s32 o = adv1, v = adv2;
-		if (bsc) o = v = ((int)y ^ vstart) & 1 ? adv2 : adv1;
-		switch (planes) {
+		if (bsc == 1) o = v = ((int)y ^ vstart) & 1 ? adv2 : adv1;
+		switch (nf) {
 		case 8: pt[7] += v; /* fall through */
 		case 7: pt[6] += o; /* fall through */
 		case 6: pt[5] += v; /* fall through */
@@ -5779,7 +5856,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * DMA off, which need not be one (Agony, Zool 2) */
 	if (!ci_off) {
 		cop_new &= 2;
-		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xE4, 0xFC, 0x00 };
+		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x00 };
 		for (i = cpw ? sizeof kept : 0; i < sizeof kept; i++) {
 			u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
 			CW(k) = k == 0x100 ? (u16)((r[0x100 >> 1] & ~6) | (CR(0x100) & 6)) : r[k >> 1];
@@ -5932,6 +6009,7 @@ COLD void sav_follow(void)
 	ev_new = (1 << EV_N) - 1;
 	pra_apply();
 	cia_write(1, 1, CIAB(1));
+	par_write(1, 0, CIAB(0)); par_write(0, 1, CIAA(1));
 	for (i = 0; i < 8; i++) disp_said[i] = 0;
 	copper_run();
 	last_sig = 0; pal_gen++;

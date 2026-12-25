@@ -607,7 +607,7 @@ static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
 static int cw_cop(u32 k) { return cw_cl[k] != CW_NONE && CW_AGE(*cc->ci_frame, cw_t[k]) > 2047u - cw_cl[k]; }
 static void cw_back(int ci_off)
 {
-	static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0xE4, 0xFC, 0x00 };    /* as at vecs_render's end */
+	static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x00 };    /* as at vecs_render's end */
 	u32 i, k;
 	for (k = 0; k < 256; k++) cc->aga_pal[k] = cw_cop(CW_C + k) ? cw_pe[k] : cw_ps[k];
 	*cc->spr_arm = cw_arm;

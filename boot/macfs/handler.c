@@ -24,6 +24,7 @@
 #include <exec/interrupts.h>
 #include <exec/execbase.h>
 #include <devices/trackdisk.h>
+#include <devices/scsidisk.h>
 #include <devices/timer.h>
 #include <devices/input.h>
 #include <devices/inputevent.h>
@@ -93,6 +94,7 @@ struct unit {
 	struct DeviceNode *devnode;
 	struct FileSysStartupMsg *startup;
 	struct IOStdReq *io, *chgio, *inio;
+	struct IOStdReq *whole[7];       /* the drive that a partition unit lies on, for its raw commands (whole_drive) */
 	struct timerequest *tio;
 	struct Interrupt chgint;         /* given to the device (TD_ADDCHANGEINT): public memory */
 	u32 chgdata[3];                  /* for chg_stub (start.S): signal mask, task, medium changed (set by it) */
@@ -102,7 +104,7 @@ struct unit {
 	struct mfh *files;
 	struct notify *notifies;
 	u32 opts, unit, disktype;
-	int part, inhibited, timer_on, removable, use32, dying, pending;
+	int part, inhibited, timer_on, removable, use32, dying, pending, sought;
 };
 
 /* Process-wide state, shared by every unit the process serves; the process runs one packet or event at a
@@ -110,7 +112,8 @@ struct unit {
  * no static (handler_entry).
  * - g_sys, g_dos, g_pool (amiga.h): the libraries and the memory pool, one per process.
  * - the server's ports (pub, ioport, tport, nport), its units and the code it runs (below).
- * - gmtoff: the system's offset from GMT, read from the Locale preferences when the process starts.
+ * - gmtoff: the system's offset from GMT, read from the Locale preferences when the process starts and, while they
+ *   are not set, at every mount and idle flush; loc: locale.library, open from the first success on.
  * - errno (libc.c) and libhfs's hfs_error: the last error, set and read within one call of one unit.
  * - libhfs's hfs_mounts and curvol: the HFS volumes of every unit. hfs_mount's same-volume search compares
  *   the medium handle (be_hfs.c os_same: the volume's own struct hdata); curvol is used only for a null
@@ -123,6 +126,8 @@ struct unit {
  *   HFS+ mount (be_hfsp.c p_mount) to the same callbacks and keys.
  * vfs.c keeps no state of its own: its lookup cache is in struct vol. */
 static s32 gmtoff;
+static u8 gmtoff_set, gmtoff_read;
+static void *loc;
 
 /* The server: the first process started on this code. Its public port (the name below) takes the startup
  * packets of later mount entries; each unit gets a port of its own; every port but ioport signals the one
@@ -246,6 +251,27 @@ static void be_trim(void)
 
 /* ---- device ---- */
 
+static void bstr_get(u32 bptr, char *out, int max)
+{
+	u8 *b = BADDR_(bptr);
+	int n = b ? b[0] : 0;
+	if (n > max - 1) n = max - 1;
+	if (b) memcpy(out, b + 1, (u32)n);
+	out[n] = 0;
+}
+
+static void *open_dev(const char *name, u32 un, u32 flags, struct MsgPort *p, u32 size)
+{
+	struct IORequest *r = CreateIORequest(p, size);
+	if (r && OpenDevice(name, un, r, flags)) { DeleteIORequest(r); r = 0; }
+	return r;
+}
+
+static void close_dev(void *r)
+{
+	if (r) { CloseDevice(r); DeleteIORequest(r); }
+}
+
 /* dev_cmd and lock_node are kept out of line: GCC 16.2 -O2 inlines them at every caller once they take the
  * unit (1,916 bytes more code, 2026-12-11) */
 static __attribute__((noinline)) int dev_cmd(struct unit *u, u16 cmd, u32 off, u32 hi, u32 len, void *data)
@@ -269,6 +295,48 @@ static int amiga_rw(struct bdev *d, int write, u32 blk, u32 n, void *buf)
 	}
 	if ((blk + n) >> 23) return -1;
 	return dev_cmd(u, write ? CMD_WRITE : CMD_READ, blk << 9, 0, n << 9, buf);
+}
+
+/* macscsi.device refuses raw commands on a unit that shows one volume of a disk (cart/scsi.c: units from 8), and shows
+ * the disk itself, with the same block numbers, as the unit of its SCSI ID, 0 to 6. The disk is the one whose block 2 of the
+ * volume (HFS master directory block, HFS+ volume header) reads the same; of two copies of a disk each gets the command. */
+static void whole_drive(struct unit *u)
+{
+	struct IOStdReq *own = u->io;
+	char name[32];
+	u32 blk = u->cur->v.pstart + 2, un;
+	u8 *b;
+	u->sought = 1;
+	bstr_get((u32)u->startup->fssm_Device, name, sizeof name);
+	if (strcmp(name, "macscsi.device") || !(b = AllocVec(1024, MEMF_PUBLIC))) return;
+	if (!amiga_rw(&u->bdev, 0, blk, 1, b)) for (un = 0; un < 7; un++) {
+		if (!(u->io = open_dev(name, un, 0, ioport, sizeof *own))) continue;
+		if (!amiga_rw(&u->bdev, 0, blk, 1, b + 512) && !memcmp(b, b + 512, 512)) u->whole[un] = u->io;
+		else close_dev(u->io);
+	}
+	u->io = own;
+	FreeVec(b);
+}
+
+/* The drive writes its cache to the medium: SYNCHRONIZE CACHE (10), all blocks. A device without
+ * HD_SCSICMD and a drive without the command refuse, which is no fault: such a drive has written what it said it wrote. */
+static void amiga_sync(struct bdev *d)
+{
+	struct unit *u = d->priv;
+	struct IOStdReq *own = u->io;
+	struct SCSICmd sc;
+	UBYTE cdb[10], sense[18];
+	int k;
+	memset(&sc, 0, sizeof sc);
+	memset(cdb, 0, sizeof cdb);
+	cdb[0] = 0x35;
+	sc.scsi_Command = cdb; sc.scsi_CmdLength = sizeof cdb;
+	sc.scsi_Flags = SCSIF_WRITE | SCSIF_AUTOSENSE;
+	sc.scsi_SenseData = sense; sc.scsi_SenseLength = sizeof sense;
+	if (dev_cmd(u, HD_SCSICMD, 0, 0, sizeof sc, &sc) != IOERR_NOCMD_) return;
+	if (!u->sought && u->cur) whole_drive(u);
+	for (k = 0; k < 7; k++) if ((u->io = u->whole[k])) dev_cmd(u, HD_SCSICMD, 0, 0, sizeof sc, &sc);
+	u->io = own;
 }
 
 static int medium_present(struct unit *u)
@@ -374,15 +442,31 @@ static void unmount(struct unit *u)
 	doslist_sync(u);
 }
 
-/* Offset of local time from GMT, from the Locale preferences when locale.library is there (HFS+ dates) */
+/* Offset of local time from GMT, from the Locale preferences when locale.library is there (HFS+ dates). Without
+ * preferences the library's locale is the USA with -300 minutes (its localebase.c), 5 hours to the east where no part of the USA
+ * lies, and so that stands for "no time zone set": no offset, and it is read again until there is one, since the preferences come after the
+ * first mounts at every start. After the first time the library is only opened when it is in memory: to load it from a
+ * volume of this process would wait for the process itself. */
 static void read_gmtoff(void)
 {
-	void *loc = OpenLibrary("locale.library", 38);
-	if (loc) {
-		struct Locale *l = OpenLocale(loc, 0);
-		if (l) { gmtoff = -60 * (s32)l->loc_GMTOffset; CloseLocale(loc, l); }       /* minutes, positive to the west */
-		CloseLibrary(loc);
+	struct Locale *l;
+	struct unit *u;
+	struct mvol *mv;
+	if (gmtoff_set) return;
+	if (!loc) {
+		Forbid();
+		if (!gmtoff_read || FindName(&((struct ExecBase *)g_sys)->LibList, "locale.library")) loc = OpenLibrary("locale.library", 38);
+		Permit();
+		gmtoff_read = 1;
+		if (!loc) return;
 	}
+	if (!(l = OpenLocale(loc, 0))) return;
+	if (l->loc_CountryCode != 0x55534100 || l->loc_GMTOffset != -300) {        /* 'USA', 0 */
+		gmtoff = -60 * (s32)l->loc_GMTOffset;             /* minutes, positive to the west */
+		gmtoff_set = 1;
+		for (u = units; u; u = u->next) for (mv = u->vols; mv; mv = mv->next) mv->v.gmtoff = gmtoff;
+	}
+	CloseLocale(loc, l);
 }
 
 /* The type of a drive whose disk has no volume for this handler. With QUIET it is "no disk", which gives the drive no icon: the
@@ -404,7 +488,9 @@ static void mount(struct unit *u)
 	bdev->nblk = g.dg_TotalSectors > 0xFFFFFFFFu / (g.dg_SectorSize >> 9) ? 0xFFFFFFFFu : g.dg_TotalSectors * (g.dg_SectorSize >> 9);
 	bdev->writable = !dev_cmd(u, TD_PROTSTATUS, 0, 0, 0, 0) && u->io->io_Actual == 0;
 	bdev->rw = amiga_rw;
+	bdev->sync = amiga_sync;
 	bdev->priv = u;
+	read_gmtoff();
 	if (!(mv = calloc(1, sizeof *mv))) return;
 	mv->v.dev = bdev; mv->v.opts = u->opts; mv->v.part = u->part; mv->v.gmtoff = gmtoff;
 	if ((err = vol_mount(&mv->v))) {
@@ -486,15 +572,6 @@ static __attribute__((noinline)) struct node *lock_node(struct unit *u, u32 bptr
 	if (l->magic != LOCK_MAGIC) { *err = E_BADLOCK; return 0; }
 	if (l->n->gone || !l->mv->present) { *err = E_NOTMOUNTED; return 0; }
 	return l->n;
-}
-
-static void bstr_get(u32 bptr, char *out, int max)
-{
-	u8 *b = BADDR_(bptr);
-	int n = b ? b[0] : 0;
-	if (n > max - 1) n = max - 1;
-	if (b) memcpy(out, b + 1, (u32)n);
-	out[n] = 0;
 }
 
 /* ---- notification (dos/notify.h) ---- */
@@ -997,7 +1074,7 @@ static void packet(struct unit *u, struct DosPacket *dp)
 	}
 	dp->dp_Res1 = res1;
 	dp->dp_Res2 = err;
-	if (u->cur && u->cur->v.dirty) timer_start(u, 1, 0);
+	if (u->cur && ((u->cur->v.dirty && u->cur->v.rw) || !gmtoff_set)) timer_start(u, 1, 0);      /* without a zone: read_gmtoff again */
 	if (u->vols && !u->pending) doslist_sync(u);
 }
 
@@ -1009,18 +1086,6 @@ static void reply(struct MsgPort *port, struct DosPacket *dp)
 	m->mn_Node.ln_Name = (char *)dp;
 	m->mn_Node.ln_Succ = m->mn_Node.ln_Pred = 0;
 	PutMsg(to, m);
-}
-
-static void *open_dev(const char *name, u32 un, u32 flags, struct MsgPort *p, u32 size)
-{
-	struct IORequest *r = CreateIORequest(p, size);
-	if (r && OpenDevice(name, un, r, flags)) { DeleteIORequest(r); r = 0; }
-	return r;
-}
-
-static void close_dev(void *r)
-{
-	if (r) { CloseDevice(r); DeleteIORequest(r); }
 }
 
 /* A message port on the server's signal (exec/ports.h; not in the public list) */
@@ -1057,6 +1122,7 @@ static void unit_close(struct unit *u)
 	}
 	if (u->timer_on) { AbortIO(u->tio); WaitIO(u->tio); }
 	close_dev(u->tio); close_dev(u->inio); close_dev(u->io);
+	{ int k; for (k = 0; k < 7; k++) close_dev(u->whole[k]); }
 	for (mv = u->vols; mv; mv = nx) {
 		nx = mv->next;
 		if (mv->dl && !mv->listed) FreeDosEntry(mv->dl);
@@ -1271,7 +1337,8 @@ static void handler_main(void)
 			if (u) {
 				u->timer_on = 0;
 				if (u->pending) doslist_sync(u);
-				if (u->cur && u->cur->v.dirty && vol_flush(&u->cur->v)) sys_log("volume not flushed");
+				read_gmtoff();
+				if (u->cur && u->cur->v.dirty && u->cur->v.rw && vol_flush(&u->cur->v)) sys_log("volume not flushed");
 			}
 			work = 1;
 		}
@@ -1294,6 +1361,7 @@ static void handler_main(void)
 	FreeVec(tport);
 	if (ioport) DeleteMsgPort(ioport);
 	if (g_pool) DeletePool(g_pool);
+	if (loc) CloseLibrary(loc);
 	if (g_dos) CloseLibrary(g_dos);
 }
 

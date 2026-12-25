@@ -72,7 +72,8 @@ bytes (mkimage.py --romdata, cart/link_kernel.ld). The 53 Kickstarts measured ta
 HWProbe SPEED on a Kickstart 39.106 (211 and 111 sites), without and with them, two runs each in qemu 11.1.2 (-icount), 2026-12-24: trapped
 writes per second with the Workbench idle 262 and 0, during a window drag about 7,100 and 36; a drag step 13.0-17.8 and 8.7-12.4 ms; the AROS ROM, idle: 125 and 0.
 
-Blitter: a blit runs inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU time.
+Blitter: a blit's data are moved inside the trapped BLTSIZE or BLTSIZH write (cart/chip.c blit_start), every blitted word CPU
+time; that it is over is told when the chip would be through ("The end of a blit" below).
 The general loop (blit_gen) works a blit word by word, the minterm worked out per word. fast_plan takes a blit off it
 when the result stays the general loop's, which writes D one word late: memory, the pointer cells, BZERO, the dirty
 range and the serial drain every 32 rows. Its conditions: even pointers (bit 0 of the modulos is dropped at the blit's
@@ -87,7 +88,8 @@ the cookie cut $CA from A, B and C has its own loop. Instructions a word (bench 
 tests/blitref): a 3 x 16 word bob with a shift 144 -> 43, 5 x 32 133 -> 28, 32 x 16 122 -> 17, a shifted scroll 104 ->
 32, an area fill 127 -> 43. Lines (blit_line): 101 -> 67 a pixel; with one dot a line (BLTCON1 bit 1) nothing is
 written for the line's other pixels, and both fill bits at once fill exclusively, as Minimig and WinUAE have it
-(blitter.cpp 1144-1146, 1232). HWProbe SPEED "Blitter cookie-cut, A, B and C to D": 3830 -> 506 ns
+(blitter.cpp 1144-1146, 1232). A line's first pixel goes to BLTDPT, the others where BLTCPT is ([HRM] hard_6 has both hold the
+word of the first pixel), and BZERO tells whether a line wrote any bit, as for an area: some 1.4 instructions a pixel more. HWProbe SPEED "Blitter cookie-cut, A, B and C to D": 3830 -> 506 ns
 per word (qemu -icount).
 D-only blits (A, B and C off: clears and fills) take a
 second fast path (fill_plan, fill_run): no line or fill mode, a D modulo not below 0, D in chip RAM as above; every D
@@ -332,12 +334,25 @@ table", at address 0 as on a 68000.
     fills the memory with $CC as it takes over: read as a list that was 10880 moves, read twice, and one render of 100 ms
     as a program starts; the renders until the program's own list take 1.3 to 2.8 ms now. In the first frame the list is
     read as before, for a program that has the DMA off for some lines while it changes its list.
-- WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"), the
-  "blitter finished" bit counts as met. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
+- WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"). With the
+  "blitter finished disable" bit clear the copper waits for the blitter as well: what the list shows after such a WAIT comes at
+  the end of the list's own last blit (cop_be, by the cycles below, as the list is read), and the moves that act wait for
+  whatever blit is under way (ci_apply). A colour behind the WAIT does not wait for a blit of the CPU's. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
   line bits only, and a SKIP over its COPJMP2 that ends it. Test windows, "copper loop".
-- DDFSTOP (cart/vecs.c ddf_stop): bits 7-1 count; one below DDFSTRT or past $D8 is not met, and the fetch ends at the hard stop
-  $D8, unless VARBEAMEN or HARDDIS (BEAMCON0) or super-hires switches it off. Aladdin writes $0100.
-- DDFSTRT (ddf_start) on ECS and AGA sets a flag that a DDFSTOP met on the line clears. One past the line's end ($E4 on) is never met:
+- The words fetched a line (cart/vecs.c ddf_n, for the renderer and for the copper's free cycles alike): one unit more than those begun from
+  DDFSTRT to DDFSTOP, so a stop off the grid counts as the next place on it (hires $3C to $D6: 42 words a plane). Bits 7-1 of the registers
+  count, on OCS bits 7-2.
+- DDFSTOP: one below DDFSTRT or past $D8 is not met, and the fetch ends at the hard stop
+  $D8, unless VARBEAMEN or HARDDIS (BEAMCON0) or super-hires switches it off (ECS and AGA). Aladdin writes $0100.
+- DDFSTRT below $18: ECS and AGA fetch from the hard start $18. OCS fetches from the value written, on every second line only: the end of a
+  line's fetch leaves it shut until the beam is at $18 again (vecs_render, bsc). DDFSTRT = DDFSTOP: from there to the hard stop on OCS, from $18
+  to the stop on ECS and AGA. The photographs of vAmigaTS Agnus/DDF/DDF hwstop1 to hwstop5 show each of these. They also show two
+  fetches a line for a DDFSTRT past DDFSTOP on ECS and AGA ($B0 to $80: $18 to $80 and $B0 to $D8); the port draws one, DDFSTRT to $D8.
+- Seven planes in lores on OCS and ECS (nplanes, PL_DMA): Agnus fetches four, Denise shows six, planes 5 and 6 being the word in BPL5DAT and
+  BPL6DAT over and over (vecs_render, pl_dat; the photograph of vAmigaTS Denise/Registers/BPLCON0 invplanes1 on an A500 with ECS).
+- The cost of these (HWProbe SPEED in qemu, 32 ns an instruction, two runs before, two after): an unchanged frame with the rolling band
+  3.13 -> 3.17 ms, a scrolled hires frame 17.03 -> 17.11; the frames drawn whole within 0.2 %.
+- DDFSTRT on ECS and AGA sets a flag that a DDFSTOP met on the line clears. One past the line's end ($E4 on) is never met:
   the flag stands, and each line's fetch starts at the hard start $18. Super Street Fighter II (DDFSTRT $30, DDFSTOP $F0) scrolls
   0-63 pixels on it; its chip RAM and list shown by WinUAE 6.1.0 at scrolls 1, 23 and 49 have the picture in place. Test ham phase 8.
 - Shadow of the Beast's energy display is not cut by the port: its sprites start in line $2C (the heart) and $2D (the 12 and
@@ -347,7 +362,8 @@ table", at address 0 as on a 68000.
   keeps the moves to INTREQ, INTENA, DMACON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 256
   a frame (32 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
   beam reaches their line, in the tick or at a read of the custom page, with the list's words of that moment (a move
-  whose instruction word changed meanwhile is left out); so a BLTSIZE or BLTSIZH there starts the blit at that line
+  whose instruction word changed meanwhile is left out); so a BLTSIZE or BLTSIZH there starts the blit at that line, whose end
+  counts from the line's start (ci_clk),
   and AUDxLC/LEN/PER/VOL with a DMACON move start a channel. The blitter's range goes by COPCON CDANG: OCS only with
   it set ([HRM] hard_2 "Control Register"), ECS and AGA also with it clear ([HRM] hard_c 663-668); WinUAE and MAME
   let the copper below $080 only with CDANG on ECS too (vecs.c says where), the manual is followed here. At a MOVE to a
@@ -523,9 +539,10 @@ table", at address 0 as on a 68000.
   (xm_dpf), except on a line whose colours change within it. Conversion and the renderer's own part
   in instructions a line: Agony 16,200 before, 8,700 now; Brian the Lion 18,600 and 10,400.
 - Display window under a scroll delay (cart/vecs.c vecs_render, the line's layout; games batch 2, 2026-12-21): a window that
-  fits the Mac screen (lores: doubled) is shown whole. The pixels before the first fetched one, those of BPLCON1's delay
-  among them, and those after the last are colour 0 (cart/vecs.c pf_blank). Sprites show from the place of the first pixel
-  without a delay on, as Denise opens them with the line's first write of BPL1DAT (Minimig rtl/denise.v 117-123 display_ena; WinUAE
+  fits the Mac screen (lores: doubled) is shown whole. The pixels before the place of the first fetched one without a delay are the border:
+  COLOR00, black with BRDRBLNK (the photographs of vAmigaTS Agnus/DDF/AGADDF agaddf1, 5, 7 and 12). Those of BPLCON1's delay
+  and those after the last are colour 0 of the playfield, BPLAM applied (cart/vecs.c pf_blank). Sprites show from the same place
+  on, as Denise opens them with the line's first write of BPL1DAT (Minimig rtl/denise.v 117-123 display_ena; WinUAE
   drawing.cpp sprites_hidden). Before, the window was narrowed by the delay: with DDFSTRT $38 and scroll 15 (Cannon
   Fodder in play, DIW $3081/$10C1, BPLCON1 $00FF) 15 pixels were cut off at the left, and a third of the 48-pixel side panel of
   sprites 2-7 at H $80, $90 and $A0 with them, and a scroll moved the window instead of the pixels. A window wider than the
@@ -644,7 +661,8 @@ table", at address 0 as on a 68000.
 - The tick comes when an interrupt is due (cart/vecs.c ev_next, ev_set, ev_due). VIA1 timer 1 runs at a period of 202 clocks
   (258 us, 3,878 ticks a second); where a CIA timer's underflow, a TOD alarm, a copper move that sets an INTREQ bit or the
   vertical blank comes before the next one and INTENA (for a CIA its mask too) lets it through, the timer is set to that
-  moment, no nearer than 50 us. The time is worked out at a tick's end, when INTENA enables a source and after a write to a CIA.
+  moment, no nearer than 50 us. The same for a blit's end, at the start of the blit and as near as 6 us (ev_blit: the next one needs
+  another write). The time is worked out at a tick's end, when INTENA enables a source and after a write to a CIA.
   Such a tick counts the chips up to itself and dispatches; the sound, the disk, the keyboard and the counts of ticks keep to
   the regular ones. With the regular tick alone an interrupt came up to 4 lines late and a timer shorter than it gave one
   interrupt a tick: a CIA timer of 100 E-clocks 3,722 entries of its handler in 50 frames, now 6,726 (7,094 on an Amiga); a
@@ -661,17 +679,30 @@ table", at address 0 as on a 68000.
   time now, as each reads the timer three times on an Amiga. The underflow is told with the count after 0, not at 0
   (tick_timer; so in Minimig's cia_timera.v): ReadEClock adds a period for a pending one, so told at 0 the time was 92 ms ahead
   there and the next one below it, by which WolfPac's divisor became 0 too. Test eclock.
-- The BLIT interrupt (cart/vecs.c irq_due, BLIT_LAG): a blit is done inside the write of BLTSIZE, its interrupt comes a
-  display line of the program's own running time later, as on an Amiga the instructions after BLTSIZE run before the blit
-  ends. Banshee sets the count its level 3 handler goes by in the instruction after BLTSIZE and waited for ever. Until
-  then INTREQR shows no BLIT (chip.c ir_show). A read of DMACONR in that time ends it: the read shows BBUSY, BLIT is
-  shown and its interrupt taken right after the instruction (chip.c acc_fault_c, trace_c), as on an Amiga BBUSY falls and
-  BLIT comes together. SuperStardust's intro waits for BBUSY and sets up its next blit; BLIT came amid that, its handler's
-  own blit left its control words behind, and the program's BLTSIZH filled downwards over the copper list and the
-  vectors.
-  The same read shows BBUSY once while an enabled BLIT waits for the next tick and the reader runs below level 3: a
-  program's level 3 handler that serves VERTB and leaves BLIT pending ends in an RTE that the cartridge does not see,
-  where an Amiga takes BLIT at once. The intro's wait came between that RTE and the tick.
+- The end of a blit (cart/chip.c struct blt, blit_start, blit_look; cart/vecs.c EV_BLIT, blit_tick). The data are moved at once; BBUSY
+  falls, BLIT comes and a copper's wait for the blitter ends when the chip would be through: 2 colour clocks a word with A, D or both, one more
+  with B, one more with C and D both, 4 a pixel of a line ([HRM] hard_6 "Blitter Speed", table 6-2, a free bus; blit_cc). A read of
+  DMACONR or INTREQR, at any level, compares with the clock (blit_rd), so a wait is no longer than the chip's, or than the move of
+  the data where that takes more. The interrupt has an event of its own (above). The end is a state apart from the request:
+  INTREQ $0040 written while a blit runs clears an older request, not the blit's own. A blit written with BLTEN or DMAEN off shows BBUSY
+  and starts, with the registers of that moment, when DMACON has both on. Measured (qemu -icount, a throwaway program): BBUSY of
+  1024 x 64 words from D alone 131,324 colour clocks (chip 131,072; before: never seen); the interrupt after A to D of 20 x 64 words
+  2,778 on average (chip 2,560), after 20 x 1 words 363 (chip 40): the trap and the tick; a queue of 300 blits of 4 x 4 by interrupts
+  1.6 to 2.1 frames (before 4.0).
+  graphics.library waits for the blitter between two planes and before the next call, so its drawing on a native screen keeps the chip's
+  pace now. Four planes, before and now, ms a call: SetRast of 640 x 256 3.2 and 23.3 (chip 23.1), Text of 64 characters 6.7 and 7.1, of
+  one 0.96 and 1.03, BltBitMap of 32 x 32 1.99 and 2.09, RectFill of 64 x 64 2.24 and 2.28, a line of 300 pixels 2.97 and 3.02,
+  ScrollRaster of 640 x 200 38.9 and 39.0. A wait is longer than the chip's where the move is, as before: 2,000 words of D alone with a
+  modulo below 0 (blit_gen) 7,204 colour clocks for 4,000, a line of 500 pixels 4,088 for 2,000.
+  Where the write itself took longer than the chip, the interrupt comes when the program has run on for the blit's time, at most 50 us. A
+  tick that finds the program at the instruction after the write still puts it off (blt.hold, 4 times at most): Banshee sets the count
+  its level 3 handler goes by in that instruction and waited for ever.
+  Code below level 3 that reads DMACONR or INTREQR with an enabled BLIT due sees BBUSY set and BLIT clear once more, and the
+  interrupt is taken right after the instruction (trace_c): a 68000 takes it before it comes to the read. SuperStardust's
+  intro waits for BBUSY and sets up its next blit; BLIT came amid that, its handler's own blit left its control words
+  behind, and the program's BLTSIZH filled downwards over the copper list and the vectors. So too for a BLIT left pending by a
+  program's level 3 handler that serves VERTB, whose RTE the cartridge does not see.
+  Not as on the chip: BLTEN cleared amid a blit does not stop it, its data are there already.
 - The CIAs' ICR shows every flag, bit 7 and the interrupt line only one the mask enables (vecs.c icr_out): XTreme Racing
   ends its music by taking timer A out of CIA-B's mask while the timer runs on. Test traps.
   A flag whose interrupt was taken raises PORTS or EXTER again only for code below that interrupt's level: Foundation's
@@ -976,6 +1007,24 @@ the module is not loaded.
 - Test saga (bench/sagatest). qemu's Quadra 800 has no 16-bit screen, and the settings choose none below 8 bits: the rows for 16, 4
   and 1 bits were compared once, with a module that wrote them into the 8-bit video RAM (2026-12-23), and are in no
   test. Not yet run on a real Mac.
+
+### Game ports
+
+cart/adb.c ports_tick, at the regular tick (vecs.c), gives the lines of the sticks, the mouse and the parallel port; a write by the
+Amiga acts on them at once (chip.c custom_write POTGO, vecs.c cia_write). HRM chapter 8 and appendix F.
+
+- joy_bits[4]: what is held, by the stick's place: port 2, port 1, sticks 3 and 4 of the four-player adapter (devices.md). The game pad's
+  place is HWINFO[17] bits 10-11, the second keys' joy2_port, bits 14-15.
+- Parallel port: CIA-A PRB and CIA-B PRA bits 0-2 show the output register where the data direction is out, the pin where it is in: high, but
+  for a line of the adapter that is held. A value written while the port is input is kept and appears when it is made output. CIA-B PRA bits
+  3-5 are the serial port's (devices/serial.c).
+- POTGO: a pin driven as output reads back in POTINP the level written, an input 1; a button or the pad's shift register pulls it low.
+- Paddles: START sets POT0DAT and POT1DAT to 0; after eight lines POT0DAT counts one a line (by the VIA clock, at every tick), Y and X each
+  up to the mouse's place, 0 to 255, and stays there until the next START.
+- Port 1 has a stick from its first press until a mouse button is pressed: JOY0DAT then has the stick's directions in its bits 9, 8, 1 and 0
+  and the mouse's counters in the others.
+- Cost, HWProbe SPEED in qemu at 32 ns an instruction, two runs each: a tick 24.4 to 24.7 us, 0.5 to 0.8 us (2 to 3 %) of it for
+  the port and paddle lines; a write to the parallel port's PRB or DDRB of CIA-A 14.3 us, 2.3 us of it for the pins.
 
 ### Game pad module
 
@@ -1349,8 +1398,9 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
 | $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
 
-The blitter has no part: a blit runs whole at its BLTSIZE or BLTSIZH write (cart/chip.c), so none is in flight at
-a tick, and its registers are cells.
+The blitter has no part: a blit's data are moved whole at its BLTSIZE or BLTSIZH write (cart/chip.c), one whose time is not
+over is ended before a state is saved or loaded (cart/sav.c sav_take), and its registers are cells. A blit that waits for its
+DMA is not in the state.
 
 ## 68000 compatibility
 

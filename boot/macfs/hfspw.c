@@ -1126,10 +1126,13 @@ static int flush(struct hw *w, int clean)
 	w->structural = w->lostfirst = 0;
 	w->longer = 0;
 	if (clean && !w->clean) {
+		struct bdev *d = w->v->dev;
 		if (spare_clear(T_CAT(w))) return die(w);
 		p32(w->vh + VH_MODIFIED, now(w));
 		p32(w->vh + VH_ATTR, g32(w->vh + VH_ATTR) | VA_UNMOUNTED);
+		d->sync(d);                                    /* the drive's cache too, or the mark can be there first */
 		if (mw(w, 1024, 512, w->vh)) return die(w);
+		d->sync(d);
 		w->clean = 1;
 	}
 	return 0;
@@ -2239,6 +2242,13 @@ int hw_flush(struct hw *w)
 	return op_end(w, e);
 }
 
+int hw_order(struct hw *w)
+{
+	int e = op_begin(w);
+	if (!e) e = cycle(w);
+	return op_end(w, e);
+}
+
 int hw_close(struct hw *w)
 {
 	struct cnode *c;
@@ -2332,14 +2342,15 @@ static int tree_open(struct hw *w, struct tree *t, u32 id, u32 vhoff)
 
 /* 1: the journal holds nothing. Its header lies in the volume, in the byte order of the machine that wrote it
  * (TN1150, "Journal Header"): start and end are only compared. */
-static int journal_empty(struct hw *w)
+static int journal_empty(struct hw *w, const char **why)
 {
 	u8 b[512], h[44];
 	u64 off;
 	u32 fl;
 	if (g32(w->vh + VH_JOURNAL) >= w->total || mr(w, (u64)g32(w->vh + VH_JOURNAL) * w->bs, 512, b)) return 0;
 	fl = g32(b);
-	if (!(fl & HFS_JOURNAL_ON_DISK_MASK) || (fl & (HFS_JOURNAL_ON_OTHER_MASK | HFS_JOURNAL_NEEDS_INIT_MASK))) return 0;
+	if (fl & HFS_JOURNAL_NEEDS_INIT_MASK) { *why = "journal not set up yet"; return 0; }
+	if (!(fl & HFS_JOURNAL_ON_DISK_MASK) || (fl & HFS_JOURNAL_ON_OTHER_MASK)) return 0;
 	off = (u64)g32(b + 36) << 32 | g32(b + 40);
 	if (off >= (u64)w->total * w->bs || mr(w, off, sizeof h, h)) return 0;
 	fl = g32(h);
@@ -2386,7 +2397,7 @@ int hw_open(struct vol *v, hfs_volume *hv, struct hw **out, const char **why)
 	if (g32(h + VH_FREE) >= w->total || g32(h + VH_NEXTID) < ID_USER) goto no;
 	while (w->bs >> w->bshift != 1) w->bshift++;
 	*why = "journal with pending changes";
-	if ((at & VA_JOURNALED) && !journal_empty(w)) goto no;
+	if ((at & VA_JOURNALED) && !journal_empty(w, why)) goto no;
 	*why = "second volume header differs";
 	if ((e = mr(w, w->alt, 512, b))) goto out;
 	if (memcmp(b, h, 4) || g32(b + VH_BSIZE) != w->bs || g32(b + VH_TOTAL) != w->total) goto no;

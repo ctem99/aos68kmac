@@ -80,14 +80,22 @@ extern volatile u8 joy_on, joy_layout;
 struct dx_adb;
 extern void (*pad_fn)(struct dx_adb *);         /* adb.c: a game pad's module (pad/pad.c), or 0 */
 extern volatile u8 ovl_on;          /* status overlay shown (vecs.c ovl_draw; adb.c: Command + Control + O) */
-extern volatile u32 joy_bits;
+extern volatile u32 joy_bits[4];     /* by place: port 2, port 1, sticks 3 and 4 on the parallel port */
+extern u8 joy2_port;
 void joy_hook(void);
-/* the CD32 pad's serial protocol on port 2 (adb.c): pad_mode while pin 5 is driven low; POTGO written, CIA-A PRA/DDRA
- * written while pad_mode, the VIA1 tick's inputs while pad_mode (mr: the mouse's right button) */
+/* the CD32 pad's serial protocol on port 2 (adb.c): pad_mode while pin 5 is driven low; POTGO written (its other
+ * bits too: POTINP, the paddles' START), CIA-A PRA/DDRA written while pad_mode */
 extern volatile u8 pad_mode;
 void pad_potgo(u16 v);
 void pad_clock(void);
-void pad_tick(int mr);
+void ports_tick(void);              /* the VIA1 tick: both ports' lines and the parallel port's */
+extern u32 pot_t0;                  /* the clock at START, 0 while the counters stand */
+void pot_tick(u32 now);             /* the paddles' counters, counted up to the VIA clock now */
+extern u32 beam_lq;                 /* vecs.c: VIA clocks a line, 16.16 */
+u32 clk_now(void);                  /* vecs.c: the VIA clock, at any IPL */
+void par_write(int b, u32 reg, u8 v);   /* a parallel port register of CIA b written */
+void joy_dat(void);                 /* JOY0DAT and JOY1DAT */
+extern u16 joy1_hi;                 /* vecs.c joy_test */
 extern u8 pra_pins;                 /* vecs.c: CIA-A PRA input pin levels, and pra_apply puts them into the cells */
 void pra_apply(void);
 int adb_from_amiga(u8 raw);         /* adb.c: ADB key code of an Amiga raw key code, $FF none */
@@ -150,7 +158,12 @@ extern u8 paula_busy_tick;
 void paula_render(s16 *l, s16 *r, int n);        /* add n samples at 22254.5 Hz (l = 0: advance only) */
 extern u8 paula_mixer, paula_level;          /* paula_level: autocfg.h PAULA_* */
 void paula_filter(s16 *l, s16 *r, int n);        /* Maximum: the Amiga's output filters */
-void ir_show(void); extern u16 blit_t2; extern u8 blit_new, blit_ipl; extern u32 blit_pc;         /* chip.c blit_start: the last blit's end, for its interrupt (vecs.c irq_due) */
+/* the last blit's finish (chip.c blit_start); on: 1 under way, 2 waits for its DMA; hw: lines << 16 | words; try: vecs.c ev_next */
+extern struct blt { u32 end, irq, pc, hw; u8 on, hold, try, ipl; } blt;
+#define BLT ({ struct blt *b_; __asm__("lea blt,%0" : "=a"(b_)); b_; })          /* its address in a register: short code */
+void ir_show(void), blit_done(void); int blit_look(void);
+u32 blit_size(u32 reg, u32 v, u32 sv), blit_cc(u32 con0, u32 con1, u32 hw);
+u32 clk_now(void), ci_clk(void); void ev_blit(void); extern u8 ci_in;           /* vecs.c */
 u16  vecs_t2(void);                              /* vecs.c: VIA1 T2 now (783360 Hz down-counter) */
 extern u32 aud_irqs_c, paula_under_c;
 
