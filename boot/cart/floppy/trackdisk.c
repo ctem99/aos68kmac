@@ -232,7 +232,7 @@ static int rw(struct tdunit *t, u32 io, int cmd, int ext)
 	u32 off = IO_OFFSET(io), len = IO_LENGTH(io), i;
 	int write = cmd != 2;
 	if ((off | len) & 511 || off > FD_ADF_SIZE || len > FD_ADF_SIZE - off) return IOERR_BADLENGTH;
-	if (cmd == 11 && ((off | len) % FD_TRACK_SIZE)) return IOERR_BADLENGTH;
+	if (cmd == 11 && (off % FD_TRACK_SIZE || len % FD_TRACK_SIZE)) return IOERR_BADLENGTH;
 	obtain();
 	if (!f->inserted || !f->adf) { release(); return TDERR_DiskChanged; }
 	if (write && f->wprot) { release(); return TDERR_WriteProt; }

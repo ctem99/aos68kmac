@@ -77,7 +77,7 @@ static SMALL int commit(struct fdrive *f)
 	n = mfm_decode_track(f->mfm, f->adf + t * FD_TRACK_SIZE, t, found);
 	if (n && !f->modified) { f->modified = 1; fd_handoff_write((int)(f - fd)); }   /* kept as modified across a ColdReboot */
 	if (n == FD_SECS) return 0;
-	logf_("[fd] track \001: \001 of 11 sectors written, the rest refused\n", t, n);
+	logf_("[fd] track \017: \017 of 11 sectors written, the rest refused\n", t, n);
 	f->mfm_track = -1;
 	return TDERR_NotSpecified;
 }

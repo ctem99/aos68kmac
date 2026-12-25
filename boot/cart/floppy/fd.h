@@ -52,7 +52,8 @@ struct fdrive {
 	u8  src, srcid;
 	u8  mfm_dirty;               /* mfm[] written by DMA and not yet decoded (dev_lock was held) */
 	s16 mfm_track;               /* track held in mfm[], -1 = none */
-	u8  ext, pad;                /* an extended image, whose tracks are the chips' module's work: FD_BUF_OF; 0: 880 KB */
+	u8  ext;                     /* an extended image, whose tracks are the chips' module's work: FD_BUF_OF; 0: 880 KB */
+	u8  words;                   /* ext: the track held has its syncs at whole words */
 	u32 bits;                    /* ext: the length of the track held (behind the image, not in mfm[]) */
 	u8  *adf;                    /* FD_BUF_SIZE bytes, 0 = no buffer */
 	u16 *mfm;                    /* FD_TRACK_WORDS words: the track under the head */

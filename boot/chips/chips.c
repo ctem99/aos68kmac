@@ -755,12 +755,16 @@ static u16 *rt_load(struct fdrive *f)
 		}
 	}
 	rt_tail(w, f->bits);
+	f->words = r.kind != 1;
 	f->mfm_track = (s16)t;
 	if (was && was != f->bits) DH->rot_fx = (DH->rot_fx >> 14) * (f->bits >> 2) / (was >> 2) << 14;
 	if (DH->rot_fx >= f->bits << 12) DH->rot_fx = 0;
 	return w;
 }
 
+/* the place under the head; in a track made from sectors at a whole word, as in an 880 KB image: a read without WORDSYNC finds the
+ * sync in its words */
+static u32 rt_pos(const struct fdrive *f) { return DH->rot_fx >> 12 & (f->words ? ~15u : ~0u); }
 static u32 rt_adv(struct fdrive *f, u32 p, u32 n) { if ((p += n) >= f->bits) { p -= f->bits; DH->idx = 0x10; } return p; }
 /* a write of n words from bit p on begins: at a word; one of a whole revolution makes the track as long as the drive's clock does */
 static u32 rt_begin(struct fdrive *f, u16 *w, u32 p, u32 n)
@@ -784,7 +788,7 @@ static u32 rt_put(struct fdrive *f, u16 *w, u32 p, u32 v)               /* a wor
 static void rt_dma(struct fdrive *f)
 {
 	u16 *w = rt_load(f), sync = CR(0x07E);
-	u32 p = DH->rot_fx >> 12, ptr = DH->ptr, left = DH->left, mask = *bmc->chip_mask, ws = *cc->adkcon & 0x0400, k, m, v;
+	u32 p = rt_pos(f), ptr = DH->ptr, left = DH->left, mask = *bmc->chip_mask, ws = *cc->adkcon & 0x0400, k, m, v;
 	int n = 2048;
 	if (DH->waitsync) {
 		if (p >= 16 && rt_16(w, p - 16) == sync && rt_16(w, p) == sync) p -= 16;   /* between two of them: dma_run */
@@ -807,10 +811,17 @@ static void rt_dma(struct fdrive *f)
 			m = ws ? k >> 4 : (k + 15) >> 4;
 		}
 		n -= (int)m; left -= m;
-		for (; m; m--, ptr = (ptr + 2) & mask) {
-			v = rt_16(w, p);
-			*(volatile u16 *)ptr = (u16)v;
+		while (m) {
+			v = (f->bits - p) >> 5;                                  /* longs up to the track's end */
+			if (v > m >> 1) v = m >> 1;
+			if (ptr + 4 * v > mask) v = 0;
+			for (m -= 2 * v; v; v--, p += 32, ptr += 4) *(volatile u32 *)ptr = rt_32(w, p);
+			if (p == f->bits) p = rt_adv(f, p, 0);
+			if (!m) break;
+			*(volatile u16 *)ptr = (u16)rt_16(w, p);
+			ptr = (ptr + 2) & mask;
 			p = rt_adv(f, p, 16);
+			m--;
 		}
 		if (ws && (k & 15)) { p = rt_adv(f, p, k & 15); n--; }           /* the words begin anew behind the sync */
 	}
@@ -859,7 +870,7 @@ static void rt_spin(struct fdrive *f, u32 d, int nest)
 static u16 rt_byte(struct fdrive *f)
 {
 	const u16 *w = rt_load(f);
-	u32 p = DH->rot_fx >> 12, k;
+	u32 p = DH->rot_fx >> 12 & (f->words ? ~7u : ~0u), k;
 	u16 v = (u16)(rt_16(w, p) >> 8);
 	if (DH->on) return v;
 	if ((k = rt_sync(w, f->bits, p, 8, CR(0x07E)))) { v |= 0x1000; RT_INTREQ |= 0x1000; }
@@ -873,7 +884,7 @@ static u16 rt_byte(struct fdrive *f)
 static int rt_raw(struct fdrive *f, u16 *b, u32 words, int flags, int write)
 {
 	u16 *w = rt_load(f);
-	u32 p = DH->rot_fx >> 12;
+	u32 p = rt_pos(f);
 	int e = 0;
 	if (flags & 0x10) p = 0;
 	else if ((flags & 0x20) && !write) p = rt_adv(f, p, rt_sync(w, f->bits, p, f->bits, 0x4489));
@@ -887,52 +898,66 @@ static int rt_raw(struct fdrive *f, u16 *b, u32 words, int flags, int write)
 	return e;
 }
 
-/* sectors off to off + len of the disk (cart/floppy/trackdisk.c rw), task context; 0 or an io_Error. A track that is not
- * AmigaDOS in the file is searched for them, and becomes AmigaDOS when all 11 are there or written */
-static int rt_rw(struct fdrive *f, u32 off, u8 *data, u32 len, int write)
+/* The part of a request that lies on one track, with interrupts off and on a stack of its own (rt_rw): n bytes from off on */
+static struct { struct fdrive *f; u8 *data; u32 off, n; int write; } rq;
+static u32 rt_stack[384], rt_sp;
+int rt_part(void)
 {
-	u32 pos[FD_SECS], n, i, at;
-	int t, e = 0;
+	struct fdrive *const f = rq.f;
+	u32 pos[FD_SECS], n = rq.n, i;
+	int t = (int)(rq.off / FD_TRACK_SIZE), have = 0;
+	u8 *data = rq.data, *d, *to;
 	struct rt r;
 	u16 *w = 0;
-	u8 *d;
+	if (f->mfm_dirty) rt_commit(f);
+	rt_find(f->adf, t, &r);
+	d = f->adf + r.off;
+	to = d + rq.off % FD_TRACK_SIZE;
+	if (r.kind) {
+		f->cyl = (u8)(t >> 1); f->side = (u8)(t & 1);
+		w = rt_load(f);
+		have = rt_secs(w, f->bits, t, pos, 0);
+	}
+	if (!rq.write) {
+		if (!r.kind) { rt_copy(data, to, n); return 0; }
+		for (i = rq.off % FD_TRACK_SIZE / 512; n; n -= 512, i++, data += 512) {
+			if (pos[i] == ~0u) return NoSecHdr;
+			rt_sec(w, f->bits, pos[i], data);
+		}
+		return 0;
+	}
+	if (r.kind && n < FD_TRACK_SIZE && have < FD_SECS) return NoSecHdr;
+	if (r.kind < 0 || r.room < FD_TRACK_SIZE) return TDERR_NotSpecified;
+	rt_mark(f);
+	if (r.kind) {
+		if (n < FD_TRACK_SIZE) for (i = 0; i < FD_SECS; i++) rt_sec(w, f->bits, pos[i], d + 512 * i);
+		rt_zero(d + FD_TRACK_SIZE, r.room - FD_TRACK_SIZE);
+		rt_head(&r, 0, RT_DOS);
+	}
+	rt_copy(to, data, n);
+	if (f->mfm_track == t) f->mfm_track = -1;
+	return 0;
+}
+/* sectors off to off + len of the disk (cart/floppy/trackdisk.c rw), task context; 0 or an io_Error. A track that is not
+ * AmigaDOS in the file is searched for them, and becomes AmigaDOS when all 11 are there or written. The ROM's filesystem calls
+ * from a coroutine whose whole stack is 512 bytes: the work has its own */
+static int rt_rw(struct fdrive *f, u32 off, u8 *data, u32 len, int write)
+{
+	register int e __asm__("d0") = 0;
+	u32 n;
+	int err = 0;
 	if (write && rt_old(f->adf)) return RT_WPROT;
-	for (; len && !e; len -= n, data += n, off += n) {
-		t = (int)(off / FD_TRACK_SIZE); at = off % FD_TRACK_SIZE;
-		n = FD_TRACK_SIZE - at < len ? FD_TRACK_SIZE - at : len;
+	for (; len && !err; len -= n, data += n, off += n) {
+		n = FD_TRACK_SIZE - off % FD_TRACK_SIZE;
+		if (n > len) n = len;
 		cc->dev_enter();
-		if (f->mfm_dirty) rt_commit(f);
-		rt_find(f->adf, t, &r);
-		d = f->adf + r.off;
-		if (r.kind == 1 || (r.kind < 0 && !write)) {
-			f->cyl = (u8)(t >> 1); f->side = (u8)(t & 1);
-			w = rt_load(f);
-			i = (u32)rt_secs(w, f->bits, t, pos, 0);
-			if (!write) {
-				for (i = 0; i < n; i += 512) {
-					if (pos[(at + i) / 512] == ~0u) { e = NoSecHdr; break; }
-					rt_sec(w, f->bits, pos[(at + i) / 512], data + i);
-				}
-				cc->dev_leave();
-				continue;
-			}
-			if (n < FD_TRACK_SIZE && i < FD_SECS) e = NoSecHdr;
-		}
-		if (write && (r.kind < 0 || r.room < FD_TRACK_SIZE)) e = TDERR_NotSpecified;
-		if (!e && !write) rt_copy(data, d + at, n);
-		if (!e && write) {
-			rt_mark(f);
-			if (r.kind == 1) {
-				if (n < FD_TRACK_SIZE) for (i = 0; i < FD_SECS; i++) rt_sec(w, f->bits, pos[i], d + 512 * i);
-				rt_zero(d + FD_TRACK_SIZE, r.room - FD_TRACK_SIZE);
-			}
-			if (r.kind) rt_head(&r, 0, RT_DOS);
-			rt_copy(d + at, data, n);
-			if (f->mfm_track == t) f->mfm_track = -1;
-		}
+		rq.f = f; rq.data = data; rq.off = off; rq.n = n; rq.write = write;
+		__asm__ volatile("move.l %%sp, %1\n	lea %2, %%sp\n	jsr rt_part\n	move.l %1, %%sp"
+		                 : "=r"(e), "=m"(rt_sp) : "m"(rt_stack[384]) : "d1", "a0", "a1", "cc", "memory");
+		err = e;
 		cc->dev_leave();
 	}
-	return e;
+	return err;
 }
 #undef RT_L
 #undef cw
