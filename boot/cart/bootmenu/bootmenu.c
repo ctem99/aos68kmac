@@ -3,9 +3,9 @@
  * stub "bootmenu" (bm_stub.c, bm_tag.S: the name, priority -50 and RTF_COLDSTART of the ROM's module,
  * which cart/devices/romdev.c disables) loads it only when the mouse button is held or the menu left
  * its RomTag for this start, and calls bm_main with its call table (bm_calls.h). Unchanged: its
- * pages, functions and the KickTag/ColdReboot mechanism. Changed: the left mouse button alone opens
- * it (the Mac has one button), the main page holds three more buttons, and three pages were added
- * in the same style: Hardware Options (chip set, memory, Picasso96), Memory Options (reached from
+ * pages' entries and words, functions and the KickTag/ColdReboot mechanism. Changed: the left mouse
+ * button alone opens it (the Mac has one button), the screen is 640 x 400, every page has the same
+ * layout (docs/bootmenu.md "Layout"), the main page holds more buttons, and pages were added: Hardware Options (chip set, memory, Picasso96), Memory Options (reached from
  * Hardware Options: installed RAM and the fast RAM limit), Joystick Options (cart/adb.c joystick
  * layer: layer, layout, keys) and Serial Options (HWINFO[48]); see "aos68kmac additions". */
 
@@ -268,8 +268,42 @@ static UWORD ghostN;        /* aos68kmac: entries ghosted on this page (GhostEnt
 static struct Gadget *serGad;  /* aos68kmac: main page, Serial Options... */
 static BOOL capVideo(VOID), capSerial(VOID);
 
-#define WIDTH  640
-#define HEIGHT 200
+#define WIDTH    640        /* HIRESLACE: fits the beam of every chip set, PAL and NTSC */
+#define HEIGHT   400
+
+/* aos68kmac: the places every page is made with (docs/bootmenu.md "Layout") */
+#define TITLE_Y  18                             /* baselines: the page's title, the line below it */
+#define SUB_Y    32
+#define BODY_X   20                             /* the body: boxes, centred between BODY_T and BODY_B */
+#define BODY_W   600
+#define BODY_T   40
+#define BODY_B   354
+#define COL_W    292                            /* two half columns, at BODY_X and COL2_X */
+#define COL2_X   (BODY_X + BODY_W - COL_W)
+#define PAD      10                             /* from a box's edge to its entries */
+#define FIELD_W  (COL_W - 2 * PAD)              /* a field or button */
+#define LABEL_W  136                            /* a row over the full width: label, field, a third entry */
+#define WIDE_X   (BODY_X + PAD + LABEL_W)
+#define EXTRA_X  (WIDE_X + FIELD_W + PAD)
+#define ROW      18                             /* steps: a field, a field with its label above it (LTITLE lower), */
+#define LROW     30                             /* an MX entry or a line of text */
+#define LTITLE   12
+#define LINE     14
+#define MXSP     (LINE - 8)                     /* GTMX_Spacing: LINE less the font's height */
+#define GAP      8                              /* between two boxes, one above the other */
+#define LIST_X   24                             /* the text in a list at BODY_X; its head's baseline, its top and height */
+#define HEAD_Y   48
+#define LIST_Y   52
+#define LIST_H   212
+#define INFO3_Y  344                            /* baselines of the lines above the buttons */
+#define INFO2_Y  356
+#define INFO_Y   368
+#define BTN_Y    378                            /* the page's buttons */
+#define BTN_W    87
+#define BTN_H    14
+#define USE_X    68
+#define SAVE_X   ((WIDTH - BTN_W) / 2)
+#define CANCEL_X (WIDTH - USE_X - BTN_W)
 
 
 /*****************************************************************************/
@@ -310,6 +344,14 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_DOBOOTNOSTARTUP    "Boot With No Startup-Sequence"
 
 /* aos68kmac additions, in the wording of the strings above */
+#define MSG_BOX_STARTUP        "Startup"                     /* boxes */
+#define MSG_BOX_HARDWARE       "Hardware"
+#define MSG_BOX_DIAG           "Diagnostic"
+#define MSG_BOX_SETTINGS       "Settings"
+#define MSG_BOX_DISPLAY        "Display"
+#define MSG_BOX_SOUND          "Sound"
+#define MSG_BOX_MEMORY         "Memory and Drives"
+#define MSG_BOX_SERIAL         "Serial Ports"
 #define MSG_HW                 "Hardware Options..."
 #define MSG_JOY                "Joystick Options..."
 #define MSG_SER                "Serial Options..."
@@ -600,8 +642,35 @@ static BOOL capVideo(VOID), capSerial(VOID);
 /*****************************************************************************/
 
 
+/* aos68kmac: where an entry or a box is, for a run that looks for it (docs/bootmenu.md "Layout") */
+#ifdef RELEASE
+#define LogPlace(what, id, x, y, w, h, text) ((void)0)
+#else
+static VOID LogPlace(STRPTR what, LONG id, LONG x, LONG y, LONG w, LONG h, STRPTR text)
+{
+char b[64];
+
+    puts_("[bootmenu] ");
+    puts_(what);
+    if (id >= 0)
+    {
+        sprintf(b," %ld",id);
+        puts_(b);
+    }
+    sprintf(b," %ld %ld %ld %ld ",x,y,w,h);
+    puts_(b);
+    puts_(text ? text : (STRPTR)"-");
+    puts_("\n");
+}
+#endif
+
 static __attribute__((noipa)) struct Gadget *BMCreateGadget(struct GlobalData *gd, UWORD kind, ULONG tag1, ...)
 {
+#ifndef RELEASE
+struct NewGadget *ng = gd->gd_NewGadget;
+
+    LogPlace("gadget",ng->ng_GadgetID,ng->ng_LeftEdge,ng->ng_TopEdge,ng->ng_Width,ng->ng_Height,ng->ng_GadgetText);
+#endif
     return(CreateGadgetA(kind,gd->gd_LastAdded,gd->gd_NewGadget,(struct TagItem *)&tag1));
 }
 
@@ -707,7 +776,8 @@ struct BMConfig *config;
     screen = OpenScreenTags(NULL,SA_Depth,        2,
                                  SA_Font,         &topazAttr,
                                  SA_Type,         CUSTOMSCREEN,
-                                 SA_DisplayID,    HIRES_KEY,
+                                 SA_DisplayID,    HIRESLACE_KEY,
+                                 SA_Height,       HEIGHT,
                                  SA_Interleaved,  TRUE,
                                  SA_Draggable,    FALSE,
                                  SA_Quiet,        TRUE,
@@ -849,16 +919,16 @@ struct RastPort *rp = &screen->RastPort;
 /* boxes used to create the boxes around the diagnostic area */
 static const struct Rectangle boxes[] =
 {
-    {61, 18,576,176},
+    {61, 28,576,354},
 
-    {63, 19,190,31},
-    {191,19,318,31},
-    {319,19,446,31},
-    {447,19,574,31},
-    {63, 32,190,175},
-    {191,32,318,175},
-    {319,32,446,175},
-    {447,32,574,175}
+    {63, 30,190,42},
+    {191,30,318,42},
+    {319,30,446,42},
+    {447,30,574,42},
+    {63, 43,190,353},
+    {191,43,318,353},
+    {319,43,446,353},
+    {447,43,574,353}
 };
 #endif
 
@@ -877,8 +947,13 @@ static VOID PreparePage(struct GlobalData *gd, struct NewGadget *ng, STRPTR titl
         SetRast(&screen->RastPort,0);
     }
    
-    PutText(gd,title,0,13,WIDTH,2);
-   
+    PutText(gd,title,0,TITLE_Y,WIDTH,2);
+#ifndef RELEASE
+    puts_("[bootmenu] page ");
+    puts_(title);
+    puts_("\n");
+#endif
+
     joyPage = FALSE;
     ghostN  = 0;
 
@@ -888,9 +963,168 @@ static VOID PreparePage(struct GlobalData *gd, struct NewGadget *ng, STRPTR titl
     ng->ng_TextAttr   = NULL;
     ng->ng_Flags      = 0;
     ng->ng_VisualInfo = visualInfo;
-    ng->ng_Width      = 87;
-    ng->ng_Height     = 14;
-    ng->ng_TopEdge    = 183;
+    ng->ng_Width      = BTN_W;
+    ng->ng_Height     = BTN_H;
+    ng->ng_TopEdge    = BTN_Y;
+}
+
+
+/*****************************************************************************/
+
+
+/* aos68kmac: the common layout (docs/bootmenu.md "Layout"). A page's entries stand in boxes. Box draws one and sets
+ * the cursor to its first entry; Row, LRow, WideRow, ListAt and MxAt put the next gadget at the cursor (gd_NewGadget)
+ * and move it on, so a box's height (BoxH) follows from the number of its entries. */
+static UWORD curX, curY;
+
+static UWORD Max(UWORD a, UWORD b) { return a > b ? a : b; }
+
+/* the height of a box with so many fields, fields with their label above, MX entries and lines of text */
+static UWORD BoxH(UWORD rows, UWORD lrows, UWORD mx, UWORD lines)
+{
+    return 26 + rows * ROW + lrows * LROW + (mx + lines) * LINE;
+}
+
+/* the top of a body h high, centred */
+static UWORD PageTop(UWORD h)
+{
+    return BODY_T + (BODY_B - BODY_T - h) / 2;
+}
+
+static VOID At(UWORD x, UWORD y)
+{
+    curX = x;
+    curY = y;
+}
+
+static VOID Box(struct GlobalData *gd, UWORD x, UWORD y, UWORD w, UWORD h, STRPTR title)
+{
+    DrawBevelBox(&screen->RastPort,x,y,w,h,
+                                    GT_VisualInfo,  visualInfo,
+                                    GTBB_Recessed,  TRUE,
+                                    GTBB_FrameType, BBFT_RIDGE,
+                                    TAG_DONE);
+    if (title)
+        PutText(gd,title,x + PAD,y + 12,-1,2);
+    LogPlace("box",-1,x,y,w,h,title);
+    At(x + PAD,y + 20);
+}
+
+/* a field or a button */
+static VOID Row(struct GlobalData *gd)
+{
+struct NewGadget *ng = gd->gd_NewGadget;
+
+    ng->ng_LeftEdge   = curX;
+    ng->ng_TopEdge    = curY;
+    ng->ng_Width      = FIELD_W;
+    ng->ng_Height     = BTN_H;
+    ng->ng_Flags      = 0;
+    curY             += ROW;
+}
+
+/* a field with its label above it */
+static VOID LRow(struct GlobalData *gd)
+{
+struct NewGadget *ng = gd->gd_NewGadget;
+
+    Row(gd);
+    ng->ng_TopEdge   += LTITLE;
+    ng->ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
+    curY             += LROW - ROW;
+}
+
+/* a field in a box over the full width, its label left of it */
+static VOID WideRow(struct GlobalData *gd)
+{
+struct NewGadget *ng = gd->gd_NewGadget;
+
+    Row(gd);
+    ng->ng_LeftEdge   = WIDE_X;
+    ng->ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
+}
+
+/* a checkbox at x in the row of the field before it, its label right of it */
+static VOID CheckAt(struct GlobalData *gd, UWORD x)
+{
+struct NewGadget *ng = gd->gd_NewGadget;
+
+    ng->ng_LeftEdge   = x;
+    ng->ng_TopEdge   += 1;
+    ng->ng_Width      = CHECKBOX_WIDTH;
+    ng->ng_Height     = CHECKBOX_HEIGHT;
+    ng->ng_Flags      = PLACETEXT_RIGHT;
+}
+
+/* a list, named by its box or by the head above it */
+static VOID ListAt(struct GlobalData *gd, UWORD w, UWORD h)
+{
+struct NewGadget *ng = gd->gd_NewGadget;
+
+    Row(gd);
+    ng->ng_Width      = w;
+    ng->ng_Height     = h;
+    ng->ng_GadgetText = NULL;
+    curY             += h + 4 - ROW;
+}
+
+/* an MX gadget with these labels: named by its box, or by a title of its own (LTITLE higher) */
+static VOID MxAt(struct GlobalData *gd, STRPTR *labels, STRPTR title)
+{
+struct NewGadget *ng = gd->gd_NewGadget;
+UWORD             n, w = 0;
+
+    if (title)
+    {
+        PutText(gd,title,curX,curY + 7,-1,2);
+        curY += LTITLE;
+    }
+    for (n = 0; labels[n]; n++)
+        w = Max(w,strlen(labels[n]));
+    Row(gd);
+    ng->ng_Width      = MX_WIDTH + 8 + w * 8;       /* the space it takes: knobs, labels (GTMX_Scaled is not set) */
+    ng->ng_Height     = n * LINE - (LINE - MX_HEIGHT);
+    ng->ng_Flags      = PLACETEXT_RIGHT;
+    curY             += n * LINE - ROW;
+}
+
+static UWORD LabelN(STRPTR *labels)
+{
+UWORD n;
+
+    for (n = 0; labels[n]; n++)
+        ;
+    return n;
+}
+
+static struct Gadget *RowButton(struct GlobalData *gd, UWORD id, STRPTR text)
+{
+struct NewGadget *ng = gd->gd_NewGadget;
+
+    Row(gd);
+    ng->ng_GadgetText = text;
+    ng->ng_GadgetID   = id;
+    return gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+}
+
+/* one of the page's buttons (PreparePage: BTN_Y, BTN_W, BTN_H) */
+static VOID PageButton(struct GlobalData *gd, UWORD x, UWORD id, STRPTR text)
+{
+struct NewGadget *ng = gd->gd_NewGadget;
+
+    ng->ng_LeftEdge   = x;
+    ng->ng_GadgetText = text;
+    ng->ng_GadgetID   = id;
+    gd->gd_LastAdded  = BMCreateGadget2(gd,BUTTON_KIND);
+}
+
+/* a line above the buttons, centred, in place of the one there (NULL: none) */
+static VOID InfoLine(struct GlobalData *gd, STRPTR text, UWORD y, UWORD pen)
+{
+    SetAPen(&screen->RastPort,0);
+    RectFill(&screen->RastPort,0,y - 7,WIDTH - 1,y + 2);
+    if (text)
+        PutText(gd,text,0,y,WIDTH,pen);
 }
 
 
@@ -914,7 +1148,7 @@ struct Ghost
     STRPTR        *gh_Labels;
     ULONG          gh_Mask;             /* bit n: entry n ghosted */
     WORD           gh_Left, gh_Top, gh_Width, gh_Height;
-    UWORD          gh_Kind, gh_Spacing, gh_Active, gh_N;
+    UWORD          gh_Kind, gh_Active, gh_N;
 };
 static struct Ghost ghosts[GHOST_MAX];
 static UWORD        ghostN;
@@ -941,7 +1175,7 @@ static VOID GhostGadget(struct GlobalData *gd, struct Gadget *g, BOOL ghost, STR
 static VOID GhostDraw(struct GlobalData *gd, struct Ghost *gh)
 {
 struct RastPort *rp = &screen->RastPort;
-UWORD            i, step = gh->gh_Spacing + 8;      /* gadtools mx.c: font height + GTMX_Spacing */
+UWORD            i, step = LINE;                    /* gadtools mx.c: font height + GTMX_Spacing */
 
     SetAPen(rp,1);
     SetDrMd(rp,JAM1);
@@ -970,10 +1204,10 @@ UWORD i;
         GhostDraw(gd,&ghosts[i]);
 }
 
-/* entries of the MX or cycle gadget g (made from ng, with these labels, GTMX_Spacing spacing, entry
- * active shown) that cannot be chosen: bit n of mask = entry n */
+/* entries of the MX or cycle gadget g (made from ng, with these labels, entry active shown) that cannot be
+ * chosen: bit n of mask = entry n */
 static VOID GhostEntries(struct GlobalData *gd, struct Gadget *g, UWORD kind, struct NewGadget *ng,
-                         STRPTR *labels, UWORD spacing, ULONG mask, UWORD active)
+                         STRPTR *labels, ULONG mask, UWORD active)
 {
 struct Ghost *gh;
 
@@ -988,7 +1222,6 @@ struct Ghost *gh;
     gh->gh_Top     = ng->ng_TopEdge;
     gh->gh_Width   = ng->ng_Width;
     gh->gh_Height  = ng->ng_Height;
-    gh->gh_Spacing = spacing;
     gh->gh_Active  = active;
     for (gh->gh_N = 0; labels[gh->gh_N]; gh->gh_N++)
         ;
@@ -1052,6 +1285,7 @@ static VOID CompletePage(struct GlobalData *gd)
     RefreshGList(gadgets,window,NULL,-1);
     GT_RefreshWindow(window,NULL);
     GhostRefresh(gd);
+    puts_("[bootmenu] page complete\n");
 }
 
 
@@ -1061,97 +1295,42 @@ static VOID CompletePage(struct GlobalData *gd)
 static VOID MainPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
+UWORD            h1 = BoxH(5,0,0,0), h2 = BoxH(3,0,0,0), y = PageTop(h1 + GAP + h2);
 
     PreparePage(gd,&ng,MSG_MAIN_TITLE);
-    PutText(gd,MSG_MAIN_TOGGLE_INFO,0,33,WIDTH,1);
+    PutText(gd,MSG_MAIN_TOGGLE_INFO,0,SUB_Y,WIDTH,1);
 
-    ng.ng_LeftEdge   = 30;
-    ng.ng_Width      = 270;
-    ng.ng_GadgetText = MSG_DOBOOT;
-    ng.ng_GadgetID   = MAIN_DOBOOT_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+    ng.ng_Width      = COL_W;
+    PageButton(gd,BODY_X,MAIN_DOBOOT_ID,MSG_DOBOOT);
+    PageButton(gd,COL2_X,MAIN_DOBOOTNS_ID,MSG_DOBOOTNOSTARTUP);
 
-    ng.ng_LeftEdge   = 640-300;
-    ng.ng_GadgetText = MSG_DOBOOTNOSTARTUP;
-    ng.ng_GadgetID   = MAIN_DOBOOTNS_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+    Box(gd,BODY_X,y,COL_W,h1,MSG_BOX_STARTUP);
+    RowButton(gd,MAIN_BOOT_ID,MSG_BOOT);
+    RowButton(gd,MAIN_KF_ID,MSG_KF);
 
-    /* two columns (aos68kmac): Kickstart's entries and the diagnostics on the left, the port's
-     * settings pages on the right; Optimal Settings and the Kickstart below. Both columns use the rows 56, 73, 90, 107,
-     * 124 and 146. */
-    ng.ng_LeftEdge   = 40;
-    ng.ng_TopEdge    = 56;
-    ng.ng_Width      = 270;
-    ng.ng_GadgetText = MSG_BOOT;
-    ng.ng_GadgetID   = MAIN_BOOT_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_TopEdge    = 73;
+    Box(gd,COL2_X,y,COL_W,h1,MSG_BOX_HARDWARE);
+    Row(gd);
     ng.ng_GadgetText = MSG_GFX;
     ng.ng_GadgetID   = MAIN_GFX_ID;
     gd->gd_LastAdded = BMCreateGadget(gd,BUTTON_KIND,
                                       GA_Disabled, gd->gd_AvailChips == AC_ORIGINAL,
                                       TAG_DONE);
+    RowButton(gd,MAIN_HW_ID,MSG_HW);
+    RowButton(gd,MAIN_CPU_ID,MSG_CPU);
+    RowButton(gd,MAIN_JOY_ID,MSG_JOY);
+    serGad = RowButton(gd,MAIN_SER_ID,MSG_SER);
 
+    y += h1 + GAP;
+    Box(gd,BODY_X,y,COL_W,h2,MSG_BOX_DIAG);
 #ifndef NO_DIAGNOSTIC
-    ng.ng_TopEdge    = 90;
-    ng.ng_GadgetText = MSG_DIAG;
-    ng.ng_GadgetID   = MAIN_DIAG_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+    RowButton(gd,MAIN_DIAG_ID,MSG_DIAG);
 #endif
+    RowButton(gd,MAIN_HWDIAG_ID,MSG_HWD);
+    RowButton(gd,MAIN_CHECK_ID,MSG_CHK);
 
-    ng.ng_TopEdge    = 107;
-    ng.ng_GadgetText = MSG_HWD;
-    ng.ng_GadgetID   = MAIN_HWDIAG_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_TopEdge    = 124;
-    ng.ng_GadgetText = MSG_CHK;
-    ng.ng_GadgetID   = MAIN_CHECK_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_LeftEdge   = 330;
-    ng.ng_TopEdge    = 56;
-    ng.ng_GadgetText = MSG_HW;
-    ng.ng_GadgetID   = MAIN_HW_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_TopEdge    = 73;
-    ng.ng_GadgetText = MSG_JOY;
-    ng.ng_GadgetID   = MAIN_JOY_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_TopEdge    = 90;
-    ng.ng_GadgetText = MSG_SER;
-    ng.ng_GadgetID   = MAIN_SER_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-    serGad = gd->gd_LastAdded;
-
-    ng.ng_TopEdge    = 107;
-    ng.ng_GadgetText = MSG_PROF;
-    ng.ng_GadgetID   = MAIN_PROF_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_TopEdge    = 124;
-    ng.ng_GadgetText = MSG_CPU;
-    ng.ng_GadgetID   = MAIN_CPU_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_TopEdge    = 146;
-    ng.ng_GadgetText = MSG_KF;
-    ng.ng_GadgetID   = MAIN_KF_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_LeftEdge   = 40;
-    ng.ng_GadgetText = MSG_OPTIMAL;
-    ng.ng_GadgetID   = MAIN_OPTIMAL_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    DrawBevelBox(&screen->RastPort,30,49,580,119,
-                                    GT_VisualInfo,  visualInfo,
-                                    GTBB_Recessed,  TRUE,
-                                    GTBB_FrameType, BBFT_RIDGE,
-                                    TAG_DONE);
+    Box(gd,COL2_X,y,COL_W,h2,MSG_BOX_SETTINGS);
+    RowButton(gd,MAIN_PROF_ID,MSG_PROF);
+    RowButton(gd,MAIN_OPTIMAL_ID,MSG_OPTIMAL);
 
     CompletePage(gd);
     GhostGadget(gd,serGad,!capSerial(),MSG_SER);        /* no serial port */
@@ -1183,20 +1362,14 @@ STRPTR            state;
 
     PreparePage(gd,&ng,MSG_BOOT_TITLE);
 
-    ng.ng_LeftEdge   = 68;
-    ng.ng_GadgetText = MSG_BOOT_USE;
-    ng.ng_GadgetID   = BOOT_USE_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+    PageButton(gd,USE_X,BOOT_USE_ID,MSG_BOOT_USE);
+    PageButton(gd,CANCEL_X,BOOT_CANCEL_ID,MSG_BOOT_CANCEL);
 
-    ng.ng_LeftEdge   = 471;
-    ng.ng_GadgetText = MSG_BOOT_CANCEL;
-    ng.ng_GadgetID   = BOOT_CANCEL_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_LeftEdge   = 10;
-    ng.ng_TopEdge    = 39;
-    ng.ng_Width      = 122;
-    ng.ng_Height     = 108;
+    /* two lists over the full width, their labels above: an active device's line has up to 64 characters. A line is 9
+     * high (LAYOUTA_SPACING), so the lists show 9 and 14 whole ones */
+    At(BODY_X,PageTop(2 * LTITLE + 85 + 130 + 2 * GAP + CHECKBOX_HEIGHT) + LTITLE);
+    ListAt(gd,BODY_W,85);
+    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
     ng.ng_GadgetText = MSG_BOOT_DEVICES;
     ng.ng_GadgetID   = BOOT_DEVICES_ID;
     gd->gd_LastAdded = BMCreateGadget(gd,LISTVIEW_KIND,
@@ -1207,8 +1380,9 @@ STRPTR            state;
                                       GTLV_Selected,     0,
                                       TAG_DONE);
 
-    ng.ng_LeftEdge   = 150;
-    ng.ng_Width      = 480;
+    curY            += GAP - 4 + LTITLE;
+    ListAt(gd,BODY_W,130);
+    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
     ng.ng_GadgetText = MSG_BOOT_ACTIVEDEVICES;
     ng.ng_GadgetID   = BOOT_ACTIVEDEVICES_ID;
     gd->gd_DevicesGad = gd->gd_LastAdded = BMCreateGadget(gd,LISTVIEW_KIND,
@@ -1217,12 +1391,11 @@ STRPTR            state;
                                       GTLV_ScrollWidth,  18,
                                       TAG_DONE);
 
-    ng.ng_LeftEdge   = 232;
-    ng.ng_TopEdge    = 151;
-    ng.ng_Width      = 16;
+    curY            += GAP - 4;
+    Row(gd);
+    CheckAt(gd,WIDE_X);
     ng.ng_GadgetText = MSG_BOOT_DISABLECACHES;
     ng.ng_GadgetID   = BOOT_DISABLECACHES_ID;
-    ng.ng_Flags      = PLACETEXT_RIGHT;
     gd->gd_DisableCaches = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
                                       GTCB_Checked, gd->gd_Config->bc_DisableCaches,
                                       TAG_DONE);
@@ -1237,50 +1410,34 @@ STRPTR            state;
 static VOID GfxPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
+BOOL             chips = gd->gd_AvailChips >= AC_ECS;       /* Chip Type too */
+UWORD            h = BoxH(0,0,Max(LabelN(gd->gd_DisplayTypes),chips ? LabelN(gd->gd_ChipTypes) : 0),0), y = PageTop(h);
 
     PreparePage(gd,&ng,MSG_GFX_TITLE);
+    PageButton(gd,USE_X,GFX_USE_ID,MSG_GFX_USE);
+    PageButton(gd,CANCEL_X,GFX_CANCEL_ID,MSG_GFX_CANCEL);
 
-    ng.ng_LeftEdge   = 68;
-    ng.ng_GadgetText = MSG_GFX_USE;
-    ng.ng_GadgetID   = GFX_USE_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_LeftEdge   = 471;
-    ng.ng_GadgetText = MSG_GFX_CANCEL;
-    ng.ng_GadgetID   = GFX_CANCEL_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_LeftEdge   = 194;
-    if (gd->gd_AvailChips <= AC_HR_AGNUS)
-        ng.ng_LeftEdge = 294;
-    ng.ng_TopEdge    = 75;
+    Box(gd,chips ? BODY_X : (WIDTH - COL_W) / 2,y,COL_W,h,MSG_GFX_DISP_TYPE);
+    MxAt(gd,gd->gd_DisplayTypes,NULL);
     ng.ng_GadgetText = MSG_GFX_DISP_TYPE;
     ng.ng_GadgetID   = GFX_DISPLAYTYPE_ID;
-    ng.ng_Flags      = PLACETEXT_RIGHT | NG_HIGHLABEL;
     gd->gd_DisplayTypeGad = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
                                       GTMX_Labels,     &gd->gd_DisplayTypes,
-                                      GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    5,
+                                      GTMX_Spacing,    MXSP,
                                       GTMX_Active,     gd->gd_Config->bc_Mode,
                                       TAG_DONE);
 
-    if (gd->gd_AvailChips >= AC_ECS)
+    if (chips)
     {
-        ng.ng_LeftEdge   = 354;
+        Box(gd,COL2_X,y,COL_W,h,MSG_GFX_CHIP_TYPE);
+        MxAt(gd,gd->gd_ChipTypes,NULL);
         ng.ng_GadgetText = MSG_GFX_CHIP_TYPE;
         ng.ng_GadgetID   = GFX_CHIPTYPE_ID;
         gd->gd_ChipTypeGad = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
                                           GTMX_Labels,     &gd->gd_ChipTypes,
-                                          GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                          GTMX_Spacing,    5,
+                                          GTMX_Spacing,    MXSP,
                                           GTMX_Active,     gd->gd_Config->bc_Chip,
                                           TAG_DONE);
-
-        DrawBevelBox(&screen->RastPort,125,52,390,75,
-                                        GT_VisualInfo,  visualInfo,
-                                        GTBB_Recessed,  TRUE,
-                                        GTBB_FrameType, BBFT_RIDGE,
-                                        TAG_DONE);
     }
 
     CompletePage(gd);
@@ -1303,13 +1460,13 @@ ULONG             tag;
 
     PreparePage(gd,&ng,MSG_DIAG_TITLE);
 
-    ng.ng_LeftEdge   = 270;
+    ng.ng_LeftEdge   = SAVE_X;
     ng.ng_GadgetText = MSG_CONTINUE;
     ng.ng_GadgetID   = DIAG_CONTINUE_ID;
 
     BMCreateGadget2(gd,BUTTON_KIND);
 
-    PutText(gd,MSG_DIAG_HDR,82,28,-1,2);
+    PutText(gd,MSG_DIAG_HDR,82,39,-1,2);
 
     cd    = NULL;
     cnt   = 0;
@@ -1321,12 +1478,12 @@ ULONG             tag;
                                                  (ULONG)cd->cd_Rom.er_Product,
                                                  (cd->cd_Flags & CDF_BADMEMORY)?MSG_DEFECTIVE:MSG_WORKING);
 
-        PutText(gd,buf,82,cnt*9+41,-1,1);
+        PutText(gd,buf,82,cnt*10+55,-1,1);
 
         if (!(cd->cd_Rom.er_Type & ERTF_CHAINEDCONFIG))
             board++;
 
-        if (cnt > 15)
+        if (cnt > 28)                   /* 30 lines */
             break;
 
         cnt++;
@@ -1363,29 +1520,27 @@ static VOID HwDiagPage(struct GlobalData *gd)
 static STRPTR parts[] = { "Memory", "SCSI Bus", "VIA1", "VIA2", "SCC", "Sound Chip", "ADB", "VIA1 Timer", MSG_HWD_REPORT };
 struct NewGadget ng;
 UBYTE            res[9];
+UWORD            h = BoxH(0,0,0,9), y = PageTop(h);
 ULONG            i;
 
     PreparePage(gd,&ng,MSG_HWD_TITLE);
     diag_run(res);
 
-    ng.ng_LeftEdge   = 270;
+    ng.ng_LeftEdge   = SAVE_X;
     ng.ng_GadgetText = MSG_CONTINUE;
     ng.ng_GadgetID   = DIAG_CONTINUE_ID;
     BMCreateGadget2(gd,BUTTON_KIND);
 
-    PutText(gd,MSG_HWD_HDR,146,28,-1,2);
-    for (i = 0; i < 9; i++)
+    Box(gd,125,y,390,h,NULL);                   /* the columns of the Expansion Board Diagnostic's table */
+    PutText(gd,MSG_HWD_HDR,146,y + 12,-1,2);
+    for (i = 0; i < 9; i++, curY += LINE)
     {
-        STRPTR st = res[i] == 1 ? MSG_WORKING : res[i] == 2 ? MSG_DEFECTIVE : res[i] == 4 ? MSG_HWD_SAVED
+        STRPTR st = res[i] == 1 ? MSG_WORKING + 1 : res[i] == 2 ? MSG_DEFECTIVE : res[i] == 4 ? MSG_HWD_SAVED
                   : res[i] == 5 ? MSG_HWD_NOTSAVED : MSG_HWD_ABSENT;
-        PutText(gd,parts[i],146,i*11+45,-1,1);
-        PutText(gd,st,338,i*11+45,-1,res[i] == 2 || res[i] == 5 ? 2 : 1);
+        PutText(gd,parts[i],146,curY + 7,-1,1);
+        PutText(gd,st,338,curY + 7,-1,res[i] == 2 || res[i] == 5 ? 2 : 1);
     }
 
-    DrawBevelBox(&screen->RastPort,125,18,390,150,
-                                    GT_VisualInfo,  visualInfo,
-                                    GTBB_Recessed,  TRUE,
-                                    TAG_DONE);
     CompletePage(gd);
 }
 
@@ -1482,25 +1637,19 @@ struct mm_tab t;
 
 static __attribute__((noinline)) VOID FullCheckPage(struct GlobalData *gd, STRPTR note)
 {
+static STRPTR    text[] = { MSG_CHK_TEXT1, MSG_CHK_TEXT2, MSG_CHK_TEXT3, NULL, MSG_CHK_TEXT4, NULL };
 struct NewGadget ng;
+UWORD            i, y = PageTop(7 * 12) + 7;        /* these lines and the note, 12 apart */
 
     PreparePage(gd,&ng,MSG_CHK_TITLE);
-    PutText(gd,MSG_CHK_TEXT1,0,50,WIDTH,1);
-    PutText(gd,MSG_CHK_TEXT2,0,61,WIDTH,1);
-    PutText(gd,MSG_CHK_TEXT3,0,72,WIDTH,1);
-    PutText(gd,MSG_CHK_TEXT4,0,94,WIDTH,1);
+    for (i = 0; i < 6; i++, y += 12)
+        if (text[i])
+            PutText(gd,text[i],0,y,WIDTH,1);
     if (note)
-        PutText(gd,note,0,116,WIDTH,2);
+        PutText(gd,note,0,y,WIDTH,2);
 
-    ng.ng_LeftEdge   = 68;
-    ng.ng_GadgetText = MSG_CHK_RESTART;
-    ng.ng_GadgetID   = CHECK_RESTART_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_LeftEdge   = 471;
-    ng.ng_GadgetText = MSG_GFX_CANCEL;
-    ng.ng_GadgetID   = CHECK_CANCEL_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+    PageButton(gd,USE_X,CHECK_RESTART_ID,MSG_CHK_RESTART);
+    PageButton(gd,CANCEL_X,CHECK_CANCEL_ID,MSG_GFX_CANCEL);
 
     CompletePage(gd);
 }
@@ -1898,21 +2047,16 @@ ULONG max = MEMINFO->fast_max, t1, t2, l, i, n = 0, act;
     return (AutoMask() & AUTO_MEMORY) ? 0 : act + 1;
 }
 
+static UWORD memSizeX, memSizeY;            /* its place (MemPage) */
 static VOID MemShowSize(struct GlobalData *gd)
 {
-char s[16], t[24];
-ULONG i, n;
+char s[16], t[16];
 
     s[0] = 0;
     if (memLevels)
         MemSize(s, MemValue(memLevel));
-    n = strlen(s);
-    for (i = 0; i < 20; i++)                 /* centred in 20 columns: the spaces clear the last text */
-        t[i] = ' ';
-    t[20] = 0;
-    for (i = 0; i < n; i++)
-        t[(20 - n) / 2 + i] = s[i];
-    PutText(gd,t,450,157,-1,1);
+    sprintf(t,"%-14s",(ULONG)s);             /* the spaces clear the last text */
+    PutText(gd,t,memSizeX,memSizeY,-1,1);
 }
 static ULONG hwBaud(void)  { ULONG i, b = (HWINFO[48] >> 8) & 0xFF; for (i = 0; i < 12; i++) if (baudIndex[i] == b) return i; return 6; }
 
@@ -1974,22 +2118,11 @@ ULONG i;
         GT_SetGadgetAttrs(joyListGad,window,NULL,GTLV_Labels,&joyList,TAG_DONE);
 }
 
-static VOID OurButtons(struct GlobalData *gd, struct NewGadget *ng, UWORD useID)
+static VOID OurButtons(struct GlobalData *gd, UWORD useID)
 {
-    ng->ng_LeftEdge   = 68;
-    ng->ng_GadgetText = MSG_GFX_USE;
-    ng->ng_GadgetID   = useID;
-    gd->gd_LastAdded  = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng->ng_LeftEdge   = 276;
-    ng->ng_GadgetText = MSG_SAVE;
-    ng->ng_GadgetID   = useID + 1;
-    gd->gd_LastAdded  = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng->ng_LeftEdge   = 471;
-    ng->ng_GadgetText = MSG_GFX_CANCEL;
-    ng->ng_GadgetID   = useID + 2;
-    gd->gd_LastAdded  = BMCreateGadget2(gd,BUTTON_KIND);
+    PageButton(gd,USE_X,useID,MSG_GFX_USE);
+    PageButton(gd,SAVE_X,useID + 1,MSG_SAVE);
+    PageButton(gd,CANCEL_X,useID + 2,MSG_GFX_CANCEL);
 }
 
 static VOID HwInfo(struct GlobalData *gd, ULONG chip);
@@ -1997,114 +2130,29 @@ static VOID HwPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
 ULONG dact, pact, lact, lghost, cact;
+UWORD h1 = Max(BoxH(0,1,6,0),LTITLE + BoxH(0,2,3,0));      /* Chip Set, Display */
+UWORD h2 = Max(LTITLE + BoxH(0,1,5,0),BoxH(3,0,0,1));      /* Sound, Memory and Drives */
+UWORD y = PageTop(h1 + GAP + h2);
 char  sum[AUTO_TEXT];
 
     dact = hwDisplay();
     cact = hwKept ? hwKeep[0] : AutoActive(AUTO_CHIPSET,hwChip());
     PreparePage(gd,&ng,MSG_HW_TITLE);
-    OurButtons(gd,&ng,HW_USE_ID);
+    OurButtons(gd,HW_USE_ID);
 
-    ng.ng_TopEdge    = 44;
-    ng.ng_Flags      = PLACETEXT_RIGHT | NG_HIGHLABEL;
-    ng.ng_LeftEdge   = 30;
+    Box(gd,BODY_X,y,COL_W,h1,MSG_HW_CHIPSET);
+    AutoLabels(chipAuto,chipLabels,chipLabels[BMC_HAS(chip_default) && bmc->chip_default <= 2 ? bmc->chip_default : 2],autoText[0]);
+    MxAt(gd,chipAuto,NULL);
     ng.ng_GadgetText = MSG_HW_CHIPSET;
     ng.ng_GadgetID   = HW_CHIPSET_ID;
-    AutoLabels(chipAuto,chipLabels,chipLabels[BMC_HAS(chip_default) && bmc->chip_default <= 2 ? bmc->chip_default : 2],autoText[0]);
     ourGad[0] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
                                       GTMX_Labels,     chipAuto,
-                                      GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    2,
+                                      GTMX_Spacing,    MXSP,
                                       GTMX_Active,     cact,
                                       TAG_DONE);
 
-    /* Memory: the setting in effect and the button of its page (Memory Options); Floppy Options */
-    PutText(gd,MSG_HW_MEMORY,208,37,-1,2);
-    MemSummary(sum);
-    PutText(gd,sum,208,52,-1,1);
-    ng.ng_Flags      = 0;
-    ng.ng_LeftEdge   = 200;
-    ng.ng_TopEdge    = 61;
-    ng.ng_Width      = 168;
-    ng.ng_GadgetText = MSG_HW_MEMOPT;
-    ng.ng_GadgetID   = HW_MEMOPT_ID;
-    ourGad[1] = NULL;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-    ng.ng_TopEdge    = 76;
-    ng.ng_GadgetText = MSG_HW_FLOPPY;
-    ng.ng_GadgetID   = FD_HW_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-    ng.ng_TopEdge    = 91;
-    ng.ng_GadgetText = MSG_HW_HDISK;
-    ng.ng_GadgetID   = HD_HW_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-    ng.ng_Width      = 87;
-    ng.ng_TopEdge    = 44;
-    ng.ng_Flags      = PLACETEXT_RIGHT | NG_HIGHLABEL;
-
-    ng.ng_LeftEdge   = 380;
-    ng.ng_GadgetText = MSG_HW_P96;
-    ng.ng_GadgetID   = HW_P96_ID;
-    pact = hwKept ? hwKeep[1] : AutoActive(AUTO_P96,(HWINFO[17] >> 8) & 1);
-    if (!capVideo() && pact == 1)
-        pact = 0;                               /* Enabled needs a video chip: Automatic (Disabled) */
-    AutoLabels(p96Auto,enableLabels,enableLabels[auto_p96_off((const volatile unsigned int *)Caps()) ? 1 : 0],autoText[1]);
-    ourGad[2] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
-                                      GTMX_Labels,     p96Auto,
-                                      GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    5,
-                                      GTMX_Active,     pact,
-                                      TAG_DONE);
-    GhostEntries(gd,ourGad[2],MX_KIND,&ng,p96Auto,5,capVideo() ? 0 : 2,pact);
-
-    /* Paula (cart/paula.c levels; autocfg.h): the levels the sound chip or the CPU cannot take ghosted */
-    ng.ng_TopEdge    = 92;
-    ng.ng_GadgetText = MSG_HW_PAULA;
-    ng.ng_GadgetID   = HW_PAULA_ID;
-    lghost = paula_ghost((const volatile unsigned int *)Caps()) << 1;
-    lact   = hwKept ? hwKeep[3] : AutoActive(AUTO_PAULA,hwxValid() && HWX[3] < PAULA_LEVELS ? HWX[3] : PAULA_MINIMUM);
-    if (lghost & (1 << lact))
-        lact = 0;                               /* a level this machine cannot take: Automatic */
-    AutoLabels(paulaAuto,paulaLabels,paulaLabels[auto_paula((const volatile unsigned int *)Caps())],autoText[8]);
-    ourGad[4] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
-                                      GTMX_Labels,     paulaAuto,
-                                      GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    4,
-                                      GTMX_Active,     lact,
-                                      TAG_DONE);
-    GhostEntries(gd,ourGad[4],MX_KIND,&ng,paulaAuto,4,lghost,lact);
-
-    ng.ng_LeftEdge   = 260;
-    ng.ng_TopEdge    = 157;
-    ng.ng_Width      = 240;
-    ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
-    ng.ng_GadgetText = MSG_HW_DISPLAY;
-    ng.ng_GadgetID   = HW_DISPLAY_ID;
-    ourGad[3] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
-                                      GTCY_Labels,     dmLabels,
-                                      GTCY_Active,     hwKept ? hwKeep[2] : dact,
-                                      TAG_DONE);
-    HwInfo(gd,cact);
-
-    /* Display Updates: the Amiga display drawn onto the Mac screen every frame or every second frame
-     * (the cartridge's render divisor, HWINFO[14]), Automatic by the render time
-     * (UPD_AUTO, cart/vecs.c render_cur); the program's frames stay 50 Hz */
-    PutText(gd,MSG_HW_UPDATES,30,112,-1,2);    /* at the left of its row: Agnus is at the right */
-    ng.ng_LeftEdge   = 30;
-    ng.ng_TopEdge    = 124;
-    ng.ng_Width      = 330;
-    ng.ng_Flags      = 0;
-    ng.ng_GadgetText = NULL;
-    ng.ng_GadgetID   = HW_UPDATES_ID;
-    ourGad[5] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
-                                      GTCY_Labels,     AutoLabels(updAuto,updLabels,MSG_HW_BYTIME,autoText[9]),
-                                      GTCY_Active,     hwKept ? hwKeep[4] : AutoActive(AUTO_UPDATES,HWINFO[14] == 2 ? 1 : 0),
-                                      TAG_DONE);
-
     /* Agnus: PAL or NTSC, the Agnus id and the crystal's clocks (HWINFO[17] bit 2; cart/vecs.c agnus_live) */
-    ng.ng_LeftEdge   = 210;
-    ng.ng_TopEdge    = 107;
-    ng.ng_Width      = 150;
-    ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
+    LRow(gd);
     ng.ng_GadgetText = MSG_HW_AGNUS;
     ng.ng_GadgetID   = HW_AGNUS_ID;
     ourGad[6] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -2112,24 +2160,81 @@ char  sum[AUTO_TEXT];
                                       GTCY_Active,     hwKept ? hwKeep[5] : AutoActive(AUTO_NTSC,(HWINFO[17] >> 2) & 1),
                                       TAG_DONE);
 
+    Box(gd,COL2_X,y,COL_W,h1,MSG_BOX_DISPLAY);
+    pact = hwKept ? hwKeep[1] : AutoActive(AUTO_P96,(HWINFO[17] >> 8) & 1);
+    if (!capVideo() && pact == 1)
+        pact = 0;                               /* Enabled needs a video chip: Automatic (Disabled) */
+    AutoLabels(p96Auto,enableLabels,enableLabels[auto_p96_off((const volatile unsigned int *)Caps()) ? 1 : 0],autoText[1]);
+    MxAt(gd,p96Auto,MSG_HW_P96);
+    ng.ng_GadgetText = MSG_HW_P96;
+    ng.ng_GadgetID   = HW_P96_ID;
+    ourGad[2] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
+                                      GTMX_Labels,     p96Auto,
+                                      GTMX_Spacing,    MXSP,
+                                      GTMX_Active,     pact,
+                                      TAG_DONE);
+    GhostEntries(gd,ourGad[2],MX_KIND,&ng,p96Auto,capVideo() ? 0 : 2,pact);
+
+    LRow(gd);
+    ng.ng_GadgetText = MSG_HW_DISPLAY;
+    ng.ng_GadgetID   = HW_DISPLAY_ID;
+    ourGad[3] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
+                                      GTCY_Labels,     dmLabels,
+                                      GTCY_Active,     hwKept ? hwKeep[2] : dact,
+                                      TAG_DONE);
+
+    /* Display Updates: the Amiga display drawn onto the Mac screen every frame or every second frame
+     * (the cartridge's render divisor, HWINFO[14]), Automatic by the render time
+     * (UPD_AUTO, cart/vecs.c render_cur); the program's frames stay 50 Hz */
+    LRow(gd);
+    ng.ng_GadgetText = MSG_HW_UPDATES;
+    ng.ng_GadgetID   = HW_UPDATES_ID;
+    ourGad[5] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
+                                      GTCY_Labels,     AutoLabels(updAuto,updLabels,MSG_HW_BYTIME,autoText[9]),
+                                      GTCY_Active,     hwKept ? hwKeep[4] : AutoActive(AUTO_UPDATES,HWINFO[14] == 2 ? 1 : 0),
+                                      TAG_DONE);
+
+    /* Paula (cart/paula.c levels; autocfg.h): the levels the sound chip or the CPU cannot take ghosted */
+    y += h1 + GAP;
+    Box(gd,BODY_X,y,COL_W,h2,MSG_BOX_SOUND);
+    lghost = paula_ghost((const volatile unsigned int *)Caps()) << 1;
+    lact   = hwKept ? hwKeep[3] : AutoActive(AUTO_PAULA,hwxValid() && HWX[3] < PAULA_LEVELS ? HWX[3] : PAULA_MINIMUM);
+    if (lghost & (1 << lact))
+        lact = 0;                               /* a level this machine cannot take: Automatic */
+    AutoLabels(paulaAuto,paulaLabels,paulaLabels[auto_paula((const volatile unsigned int *)Caps())],autoText[8]);
+    MxAt(gd,paulaAuto,MSG_HW_PAULA);
+    ng.ng_GadgetText = MSG_HW_PAULA;
+    ng.ng_GadgetID   = HW_PAULA_ID;
+    ourGad[4] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
+                                      GTMX_Labels,     paulaAuto,
+                                      GTMX_Spacing,    MXSP,
+                                      GTMX_Active,     lact,
+                                      TAG_DONE);
+    GhostEntries(gd,ourGad[4],MX_KIND,&ng,paulaAuto,lghost,lact);
+
     /* CD Audio: a CD's audio tracks read as data and mixed into the Mac's sound, or played by the drive at its own
      * output (HWINFO[17] bit 5; cd32/cdda.h) */
-    ng.ng_LeftEdge   = 110;
-    ng.ng_TopEdge    = 139;
-    ng.ng_Width      = 250;
+    LRow(gd);
     ng.ng_GadgetText = MSG_HW_CDAUDIO;
     ng.ng_GadgetID   = HW_CDAUDIO_ID;
     ourGad[7] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
                                       GTCY_Labels,     AutoLabels(cdAuto,cdLabels,MSG_HW_CDMAC,autoText[11]),
                                       GTCY_Active,     hwKept ? hwKeep[6] : AutoActive(AUTO_CDAUDIO,(HWINFO[17] >> 5) & 1),
                                       TAG_DONE);
+
+    /* the memory setting in effect and the button of its page; Floppy Options, Hard Disk Options */
+    Box(gd,COL2_X,y,COL_W,h2,MSG_BOX_MEMORY);
+    MemSummary(sum);
+    PutText(gd,sum,curX,curY + 7,-1,1);
+    curY += LINE;
+    ourGad[1] = NULL;
+    RowButton(gd,HW_MEMOPT_ID,MSG_HW_MEMOPT);
+    RowButton(gd,FD_HW_ID,MSG_HW_FLOPPY);
+    RowButton(gd,HD_HW_ID,MSG_HW_HDISK);
+
+    HwInfo(gd,cact);
     hwKept = FALSE;
 
-    DrawBevelBox(&screen->RastPort,20,30,600,125,
-                                    GT_VisualInfo,  visualInfo,
-                                    GTBB_Recessed,  TRUE,
-                                    GTBB_FrameType, BBFT_RIDGE,
-                                    TAG_DONE);
     CompletePage(gd);
     GhostGadget(gd,ourGad[3],!dmLabels[2],MSG_HW_DISPLAY);   /* no video driver mode list: only the Mac's own mode */
 }
@@ -2213,9 +2318,7 @@ static STRPTR            pickLabelsMX[] = { MSG_PK_WHOLE, MSG_PK_FOLDER, NULL };
 
 static VOID PickStatus(struct GlobalData *gd, STRPTR text)
 {
-    SetAPen(&screen->RastPort,0);
-    RectFill(&screen->RastPort,0,166,WIDTH - 1,179);
-    PutText(gd,text,0,175,WIDTH,1);
+    InfoLine(gd,text,INFO_Y,1);
 }
 
 static VOID PickProgress(int found)
@@ -2321,6 +2424,8 @@ static VOID PickGhost(struct GlobalData *gd, const struct PickScope *sc)
     GT_SetGadgetAttrs(pickGad[3],window,NULL,GA_Disabled,!(sc->ps_Flags & 1),TAG_DONE);
 }
 
+#define PICK_X      402                    /* the page's Folder and Subdirectories */
+
 /* the picker page until Use (TRUE, the file in *out) or Cancel; the caller builds its page again */
 static BOOL FilePick(struct GlobalData *gd, const struct PickSpec *ps, struct fdfile *out)
 {
@@ -2333,6 +2438,7 @@ ULONG                class, size;
 UWORD                code;
 LONG                 sel = -1, done = -1;
 UBYTE               *mem;
+UWORD                y;
 
     if (!(sc.ps_Flags & 0x80))                             /* not set: Folder, the list's default */
     {
@@ -2351,45 +2457,33 @@ UBYTE               *mem;
     NewList(&pickLabels);
 
     PreparePage(gd,&ng,ps->ps_Title);
-    ng.ng_LeftEdge   = 68;
-    ng.ng_GadgetText = MSG_GFX_USE;
-    ng.ng_GadgetID   = PICK_USE_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-    ng.ng_LeftEdge   = 471;
-    ng.ng_GadgetText = MSG_GFX_CANCEL;
-    ng.ng_GadgetID   = PICK_CANCEL_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+    PageButton(gd,USE_X,PICK_USE_ID,MSG_GFX_USE);
+    PageButton(gd,CANCEL_X,PICK_CANCEL_ID,MSG_GFX_CANCEL);
 
-    PutText(gd,ps->ps_Head ? ps->ps_Head : MSG_PK_HEAD,24,28,-1,2);
-    ng.ng_LeftEdge   = 20;
-    ng.ng_TopEdge    = 31;
-    ng.ng_Width      = 600;
-    ng.ng_Height     = 92;
-    ng.ng_GadgetText = NULL;
+    PutText(gd,ps->ps_Head ? ps->ps_Head : MSG_PK_HEAD,LIST_X,HEAD_Y,-1,2);
+    At(BODY_X,LIST_Y);
+    ListAt(gd,BODY_W,LIST_H);
     ng.ng_GadgetID   = PICK_LIST_ID;
     pickGad[0] = gd->gd_LastAdded = BMCreateGadget(gd,LISTVIEW_KIND,
                                       GTLV_Labels,       &pickLabels,
                                       GTLV_ShowSelected, NULL,
                                       TAG_DONE);
 
-    ng.ng_LeftEdge   = 90;
-    ng.ng_TopEdge    = 138;
-    ng.ng_Width      = 87;
-    ng.ng_Height     = 14;
-    ng.ng_Flags      = PLACETEXT_RIGHT | NG_HIGHLABEL;
+    y = LIST_Y + LIST_H + GAP;
+    Box(gd,BODY_X,y,BODY_W,BoxH(2,0,0,0),MSG_PK_SEARCH);
+    MxAt(gd,pickLabelsMX,NULL);
     ng.ng_GadgetText = MSG_PK_SEARCH;
     ng.ng_GadgetID   = PICK_SCOPE_ID;
     pickGad[1] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
                                       GTMX_Labels,     pickLabelsMX,
-                                      GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    5,
+                                      GTMX_Spacing,    MXSP,
                                       GTMX_Active,     sc.ps_Flags & 1,
                                       GA_Disabled,     ps->ps_Search != NULL,
                                       TAG_DONE);
 
-    ng.ng_LeftEdge   = 330;
-    ng.ng_TopEdge    = 132;
-    ng.ng_Width      = 240;
+    At(PICK_X,y + 20);
+    Row(gd);
+    ng.ng_Width      = BODY_X + BODY_W - PAD - PICK_X;
     ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
     ng.ng_GadgetText = MSG_PK_FOLDER;
     ng.ng_GadgetID   = PICK_FOLDER_ID;
@@ -2399,18 +2493,14 @@ UBYTE               *mem;
                                       GA_Disabled,     !(sc.ps_Flags & 1),
                                       TAG_DONE);
 
-    ng.ng_TopEdge    = 150;
-    ng.ng_Width      = 26;
-    ng.ng_Height     = 11;
-    ng.ng_Flags      = PLACETEXT_RIGHT;
+    Row(gd);
+    CheckAt(gd,PICK_X);
     ng.ng_GadgetText = MSG_PK_SUBDIRS;
     ng.ng_GadgetID   = PICK_SUBDIRS_ID;
     pickGad[3] = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
                                       GTCB_Checked,    (sc.ps_Flags & 2) != 0,
                                       GA_Disabled,     !(sc.ps_Flags & 1) || ps->ps_Search,
                                       TAG_DONE);
-    ng.ng_Width      = 87;
-    ng.ng_Height     = 14;
     CompletePage(gd);
     PickSearch(gd,ps,&sc);
 
@@ -2505,10 +2595,11 @@ static VOID FdPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
 ULONG u, n, id, d = (HWINFO[17] >> 20) & 7;
+UWORD h1 = BoxH(0,0,5,0), h2 = BoxH(4,0,0,0), y = PageTop(h1 + GAP + h2);
 static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
 
     PreparePage(gd,&ng,MSG_FD_TITLE);
-    OurButtons(gd,&ng,FD_USE_ID);
+    OurButtons(gd,FD_USE_ID);
     if (!fdScanned)
     {
         fdScsi    = fd_scsi_images();             /* opens macscsi.device units 0-6: once per menu */
@@ -2521,19 +2612,19 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
         fdScsiText[id][9] = 0;
     }
 
-    ng.ng_Flags      = PLACETEXT_RIGHT | NG_HIGHLABEL;
-    ng.ng_LeftEdge   = 16;
-    ng.ng_TopEdge    = 72;
+    Box(gd,BODY_X,y,BODY_W,h1,MSG_FD_DRIVES);
+    AutoLabels(drivesAuto,fdDriveLabels,fdDriveLabels[1],autoText[4]);     /* autocfg.h: 2 drives */
+    curX = WIDE_X;
+    MxAt(gd,drivesAuto,NULL);
     ng.ng_GadgetText = MSG_FD_DRIVES;
     ng.ng_GadgetID   = FD_DRIVES_ID;
-    AutoLabels(drivesAuto,fdDriveLabels,fdDriveLabels[1],autoText[4]);     /* autocfg.h: 2 drives */
     fdGad[0] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
                                       GTMX_Labels,     drivesAuto,
-                                      GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    5,
+                                      GTMX_Spacing,    MXSP,
                                       GTMX_Active,     fdKept ? fdKeep[0] : AutoActive(AUTO_FLOPPY,(d >= 1 && d <= 4 ? d : 2) - 1),
                                       TAG_DONE);
 
+    Box(gd,BODY_X,y + h1 + GAP,BODY_W,h2,MSG_PK_ADF);
     for (u = 0; u < 4; u++)
     {
         int fl = fd_menu_info(u,fdText[u][0],sizeof(fdText[u][0]));
@@ -2559,10 +2650,7 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
             act = fdKeep[1 + u];
         fdActive[u] = act;
 
-        ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
-        ng.ng_LeftEdge   = 252;
-        ng.ng_TopEdge    = 62 + u * 18;
-        ng.ng_Width      = 180;
+        WideRow(gd);
         ng.ng_GadgetText = (STRPTR)drv[u];
         ng.ng_GadgetID   = FD_DISK_ID + u;
         fdGad[1 + u] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -2571,9 +2659,7 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
                                       GA_Disabled,     !(fl & 1),
                                       TAG_DONE);
 
-        ng.ng_Flags      = PLACETEXT_RIGHT;
-        ng.ng_LeftEdge   = 442;
-        ng.ng_Width      = 26;
+        CheckAt(gd,EXTRA_X);
         ng.ng_GadgetText = MSG_FD_WPROT;
         ng.ng_GadgetID   = FD_WPROT_ID;
         fdGad[5 + u] = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
@@ -2582,13 +2668,7 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
                                       TAG_DONE);
     }
     fdKept = FALSE;
-    ng.ng_Width = 87;
-    PutText(gd,MSG_FD_INFO,0,156,WIDTH,1);
-    DrawBevelBox(&screen->RastPort,8,52,624,84,
-                                    GT_VisualInfo,  visualInfo,
-                                    GTBB_Recessed,  TRUE,
-                                    GTBB_FrameType, BBFT_RIDGE,
-                                    TAG_DONE);
+    InfoLine(gd,MSG_FD_INFO,INFO_Y,1);
     CompletePage(gd);
 }
 
@@ -2888,15 +2968,13 @@ ULONG          *b;
     return found;
 }
 
-/* the line under Display Mode: with CD32 chosen and no file for its NVRAM, that saved games do not last */
+/* the line above the buttons: with CD32 chosen and no file for its NVRAM, that saved games do not last */
 static VOID HwInfo(struct GlobalData *gd, ULONG chip)
 {
-    SetAPen(&screen->RastPort,0);
-    RectFill(&screen->RastPort,0,172,WIDTH - 1,180);
     if (chip == 4 && !NvramFile(gd))        /* the entry after Automatic, OCS, ECS and AGA */
-        PutText(gd,MSG_HW_NONVRAM,0,179,WIDTH,2);
+        InfoLine(gd,MSG_HW_NONVRAM,INFO_Y,2);
     else
-        PutText(gd,MSG_HW_DISPLAY_INFO,0,179,WIDTH,1);
+        InfoLine(gd,MSG_HW_DISPLAY_INFO,INFO_Y,1);
 }
 
 static const struct PickSpec sysPick = { 2, MSG_PK_SYS, "Storage", NULL, SysSearch, MSG_PK_SYSHEAD };
@@ -3010,7 +3088,7 @@ ULONG         n;
     f.kind = kind;
     sprintf(t,"%s%s",(ULONG)fdf_volume(&f),(ULONG)path);
     n = strlen(t);
-    strcpy(out,n > 33 ? t + n - 33 : t);
+    strcpy(out,n > 30 ? t + n - 30 : t);
 }
 
 static VOID HdPage(struct GlobalData *gd)
@@ -3018,9 +3096,11 @@ static VOID HdPage(struct GlobalData *gd)
 struct NewGadget ng;
 struct drv_rec  *r = DrvRecord();
 ULONG            u, n, boot = 0, act = 0;
+UWORD            h1 = BoxH(DRV_HDF,0,0,0), h2 = BoxH(2,0,0,0), y = PageTop(h1 + GAP + h2);
 
     PreparePage(gd,&ng,MSG_HD_TITLE);
-    OurButtons(gd,&ng,HD_USE_ID);
+    OurButtons(gd,HD_USE_ID);
+    Box(gd,BODY_X,y,BODY_W,h1,MSG_PK_HDF);
     for (u = 0; u < DRV_HDF; u++)
     {
         ULONG act = 0;
@@ -3044,10 +3124,7 @@ ULONG            u, n, boot = 0, act = 0;
             act = hdKeep[u];
         hdActive[u] = act;
 
-        ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
-        ng.ng_LeftEdge   = 136;
-        ng.ng_TopEdge    = 44 + u * 18;
-        ng.ng_Width      = 264;
+        WideRow(gd);
         ng.ng_GadgetText = hdDiskLabels[u];
         ng.ng_GadgetID   = HD_DISK_ID + u;
         hdGad[u] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3055,19 +3132,15 @@ ULONG            u, n, boot = 0, act = 0;
                                       GTCY_Active,     act,
                                       TAG_DONE);
 
-        ng.ng_Flags      = PLACETEXT_RIGHT;
-        ng.ng_LeftEdge   = 412;
-        ng.ng_Width      = 26;
+        CheckAt(gd,EXTRA_X);
         ng.ng_GadgetText = MSG_FD_WPROT;
         ng.ng_GadgetID   = HD_WPROT_ID;
         hdGad[DRV_HDF + u] = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
                                       GTCB_Checked,    hdKept ? hdKeep[DRV_HDF + u] : (r->hdf[u].flags & DRVF_WPROT) != 0,
                                       TAG_DONE);
     }
-    ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
-    ng.ng_LeftEdge   = 136;
-    ng.ng_TopEdge    = 122;
-    ng.ng_Width      = 264;
+    Box(gd,BODY_X,y + h1 + GAP,BODY_W,h2,MSG_BOX_STARTUP);
+    WideRow(gd);
     ng.ng_GadgetText = MSG_HD_BOOTDEV;
     ng.ng_GadgetID   = HD_BOOT_ID;
     hdGad[2 * DRV_HDF] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3093,7 +3166,7 @@ ULONG            u, n, boot = 0, act = 0;
     if (hdKept && hdKeep[HD_SYS] < n && hdSysChoice[hdKeep[HD_SYS]] != FD_PICKER)
         act = hdKeep[HD_SYS];
     hdSysActive      = act;
-    ng.ng_TopEdge    = 140;
+    WideRow(gd);
     ng.ng_GadgetText = MSG_HD_SYSTEM;
     ng.ng_GadgetID   = HD_SYS_ID;
     hdGad[HD_SYS] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3101,12 +3174,7 @@ ULONG            u, n, boot = 0, act = 0;
                                       GTCY_Active,     act,
                                       TAG_DONE);
     hdKept = FALSE;
-    PutText(gd,MSG_CPU_INFO,0,168,WIDTH,1);
-    DrawBevelBox(&screen->RastPort,8,34,624,126,
-                                    GT_VisualInfo,  visualInfo,
-                                    GTBB_Recessed,  TRUE,
-                                    GTBB_FrameType, BBFT_RIDGE,
-                                    TAG_DONE);
+    InfoLine(gd,MSG_CPU_INFO,INFO_Y,1);
     CompletePage(gd);
 }
 
@@ -3258,6 +3326,7 @@ static VOID CpuPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
 ULONG eq = CpuEquipped(gd), f = hwValid() ? HWINFO[17] : 0, c = (f >> 24) & 7, act, i;
+UWORD h = BoxH(0,0,7,0), y = PageTop(h);
 
     if (c > 6)
         c = 0;
@@ -3271,28 +3340,24 @@ ULONG eq = CpuEquipped(gd), f = hwValid() ? HWINFO[17] : 0, c = (f >> 24) & 7, a
     CpuAutoLabels(gd,(AutoMask() & AUTO_CPUSEL) ? 0 : c);
 
     PreparePage(gd,&ng,MSG_CPU_TITLE);
-    OurButtons(gd,&ng,CPU_USE_ID);
+    OurButtons(gd,CPU_USE_ID);
 
     act = AutoActive(AUTO_CPUSEL,(c ? c : eq) - 1);
     if (act > eq)
         act = 0;
-    ng.ng_TopEdge    = 60;
-    ng.ng_LeftEdge   = 110;
-    ng.ng_Flags      = PLACETEXT_RIGHT | NG_HIGHLABEL;
+    Box(gd,BODY_X,y,BODY_W,h,MSG_CPU_CPU);
+    MxAt(gd,cpuAuto,NULL);
     ng.ng_GadgetText = MSG_CPU_CPU;
     ng.ng_GadgetID   = CPU_CPU_ID;
     cpuGad[0] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
                                       GTMX_Labels,     cpuAuto,
-                                      GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    4,
+                                      GTMX_Spacing,    MXSP,
                                       GTMX_Active,     act,
                                       TAG_DONE);
-    GhostEntries(gd,cpuGad[0],MX_KIND,&ng,cpuAuto,4,0x7E & ~((2u << eq) - 1),act);   /* the CPUs above the one equipped */
+    GhostEntries(gd,cpuGad[0],MX_KIND,&ng,cpuAuto,0x7E & ~((2u << eq) - 1),act);   /* the CPUs above the one equipped */
 
-    ng.ng_LeftEdge   = 380;
-    ng.ng_TopEdge    = 80;
-    ng.ng_Width      = 240;
-    ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
+    At(COL2_X + PAD,y + 20);
+    LRow(gd);
     ng.ng_GadgetText = MSG_CPU_CACHES;
     ng.ng_GadgetID   = CPU_CACHES_ID;
     cpuGad[1] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3300,20 +3365,14 @@ ULONG eq = CpuEquipped(gd), f = hwValid() ? HWINFO[17] : 0, c = (f >> 24) & 7, a
                                       GTCY_Active,     AutoActive(AUTO_CACHES,hwxValid() && HWX[6] <= 4 ? HWX[6] : 0),
                                       TAG_DONE);
 
-    ng.ng_TopEdge    = 110;
+    LRow(gd);
     ng.ng_GadgetText = MSG_CPU_COMPAT;
     ng.ng_GadgetID   = CPU_COMPAT_ID;
     cpuGad[2] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
                                       GTCY_Labels,     compatAuto,
                                       GTCY_Active,     AutoActive(AUTO_COMPAT,(f >> 27) & 1 ? 0 : 1),
                                       TAG_DONE);
-    ng.ng_Width      = 87;
-    PutText(gd,MSG_CPU_INFO,0,174,WIDTH,1);
-    DrawBevelBox(&screen->RastPort,10,42,620,120,
-                                    GT_VisualInfo,  visualInfo,
-                                    GTBB_Recessed,  TRUE,
-                                    GTBB_FrameType, BBFT_RIDGE,
-                                    TAG_DONE);
+    InfoLine(gd,MSG_CPU_INFO,INFO_Y,1);
     CompletePage(gd);
 }
 
@@ -3397,6 +3456,9 @@ static VOID JoyPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
 ULONG i, k;
+UWORD h1 = BoxH(0,0,3,0), h2 = BoxH(0,0,4,0);           /* Layer, Layout */
+UWORD hk = BoxH(3,0,0,0) + 11 * 8 + 4 + 4;               /* Keys: the list (11 lines, its border), 3 buttons */
+UWORD h = Max(h1 + GAP + h2,hk), y = PageTop(h);
 
     PreparePage(gd,&ng,MSG_JOY_TITLE);
     joy_on = 0;                            /* every key reaches this menu while it is open */
@@ -3410,60 +3472,39 @@ ULONG i, k;
     joySel     = -1;
     joyListGad = NULL;
     JoyRefreshList(gd);
-    OurButtons(gd,&ng,JOY_USE_ID);
+    OurButtons(gd,JOY_USE_ID);
 
-    ng.ng_Flags      = PLACETEXT_RIGHT | NG_HIGHLABEL;
-    ng.ng_LeftEdge   = 16;
-    ng.ng_TopEdge    = 62;
+    Box(gd,BODY_X,y,COL_W,h1,MSG_JOY_LAYER);
+    MxAt(gd,AutoLabels(layerAuto,layerLabels,layerLabels[0],autoText[5]),NULL);
     ng.ng_GadgetText = MSG_JOY_LAYER;
     ng.ng_GadgetID   = JOY_LAYER_ID;
     ourGad[0] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
-                                      GTMX_Labels,     AutoLabels(layerAuto,layerLabels,layerLabels[0],autoText[5]),
-                                      GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    5,
+                                      GTMX_Labels,     layerAuto,
+                                      GTMX_Spacing,    MXSP,
                                       GTMX_Active,     AutoActive(AUTO_JOYLAYER,(HWINFO[17] >> 9) & 1),
                                       TAG_DONE);
 
-    ng.ng_TopEdge    = 118;
+    Box(gd,BODY_X,y + h1 + GAP,COL_W,h - h1 - GAP,MSG_JOY_LAYOUT);
+    MxAt(gd,AutoLabels(layoutAuto,layoutLabels,layoutLabels[2],autoText[6]),NULL);
     ng.ng_GadgetText = MSG_JOY_LAYOUT;
     ng.ng_GadgetID   = JOY_LAYOUT_ID;
     ourGad[1] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
-                                      GTMX_Labels,     AutoLabels(layoutAuto,layoutLabels,layoutLabels[2],autoText[6]),
-                                      GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    5,
+                                      GTMX_Labels,     layoutAuto,
+                                      GTMX_Spacing,    MXSP,
                                       GTMX_Active,     AutoActive(AUTO_JOYLAYOUT,hwValid() ? (HWINFO[17] >> 12) & 3 : 2),
                                       TAG_DONE);
 
-    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
-    ng.ng_LeftEdge   = 210;
-    ng.ng_TopEdge    = 52;
-    ng.ng_Width      = 280;
-    ng.ng_Height     = 116;
-    ng.ng_GadgetText = MSG_JOY_KEYS;
+    Box(gd,COL2_X,y,COL_W,h,MSG_JOY_KEYS);
+    ListAt(gd,FIELD_W,11 * 8 + 4);
     ng.ng_GadgetID   = JOY_KEYS_ID;
     joyListGad = gd->gd_LastAdded = BMCreateGadget(gd,LISTVIEW_KIND,
                                       GTLV_Labels,       &joyList,
                                       GTLV_ShowSelected, NULL,
                                       TAG_DONE);
 
-    ng.ng_Flags      = 0;
-    ng.ng_LeftEdge   = 500;
-    ng.ng_Width      = 120;
-    ng.ng_Height     = 14;
-    ng.ng_TopEdge    = 62;
-    ng.ng_GadgetText = MSG_JOY_KEYPAD;
-    ng.ng_GadgetID   = JOY_KEYPAD_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_TopEdge    = 82;
-    ng.ng_GadgetText = MSG_JOY_CURSOR;
-    ng.ng_GadgetID   = JOY_CURSOR_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-
-    ng.ng_TopEdge    = 102;
-    ng.ng_GadgetText = MSG_JOY_DEFAULTS;
-    ng.ng_GadgetID   = JOY_DEFAULTS_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+    RowButton(gd,JOY_KEYPAD_ID,MSG_JOY_KEYPAD);
+    RowButton(gd,JOY_CURSOR_ID,MSG_JOY_CURSOR);
+    RowButton(gd,JOY_DEFAULTS_ID,MSG_JOY_DEFAULTS);
 
     CompletePage(gd);
     joyPage = TRUE;
@@ -3562,26 +3603,22 @@ static VOID SerPage(struct GlobalData *gd)
 struct NewGadget ng;
 const volatile unsigned int *c = (const volatile unsigned int *)Caps();
 ULONG ma = auto_midi(c,0), mb = auto_midi(c,1);
+UWORD h = Max(BoxH(0,1,3,0),BoxH(0,3,0,0)), y = PageTop(h);
 
     PreparePage(gd,&ng,MSG_SER_TITLE);
-    OurButtons(gd,&ng,SER_USE_ID);
+    OurButtons(gd,SER_USE_ID);
 
-    ng.ng_TopEdge    = 75;
-    ng.ng_Flags      = PLACETEXT_RIGHT | NG_HIGHLABEL;
-    ng.ng_LeftEdge   = 150;
+    Box(gd,BODY_X,y,COL_W,h,MSG_SER_CONSOLE);
+    MxAt(gd,AutoLabels(consoleAuto,enableLabels,enableLabels[mb ? 1 : 0],autoText[7]),NULL);
     ng.ng_GadgetText = MSG_SER_CONSOLE;
     ng.ng_GadgetID   = SER_CONSOLE_ID;
     ourGad[0] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
-                                      GTMX_Labels,     AutoLabels(consoleAuto,enableLabels,enableLabels[mb ? 1 : 0],autoText[7]),
-                                      GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    5,
+                                      GTMX_Labels,     consoleAuto,
+                                      GTMX_Spacing,    MXSP,
                                       GTMX_Active,     AutoActive(AUTO_CONSOLE,HWINFO[48] & 1),
                                       TAG_DONE);
 
-    ng.ng_LeftEdge   = 354;
-    ng.ng_TopEdge    = 82;
-    ng.ng_Width      = 170;
-    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
+    LRow(gd);
     ng.ng_GadgetText = MSG_SER_BAUD;
     ng.ng_GadgetID   = SER_BAUD_ID;
     ourGad[1] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3589,21 +3626,11 @@ ULONG ma = auto_midi(c,0), mb = auto_midi(c,1);
                                       GTCY_Active,     AutoActive(AUTO_BAUD,hwBaud()),
                                       TAG_DONE);
 
-    /* MIDI Clock: the clock a Mac MIDI interface drives on the TRxC pin (devices/serial.c MIDI mode);
-     * Automatic: per port the clock stage 2 measured (caps.h CAPS_EXTCLK, autocfg.h). Paula Serial: the
-     * port behind SERDAT, SERDATR and SERPER. */
-    ng.ng_LeftEdge   = 140;
-    ng.ng_TopEdge    = 151;
-    ng.ng_Width      = 180;
-    ng.ng_GadgetText = MSG_SER_MIDICLK;
-    ng.ng_GadgetID   = SER_MIDICLK_ID;
-    ourGad[2] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
-                                      GTCY_Labels,     AutoLabels(midiAuto,midiLabels,midiLabels[ma ? ma : mb],midiAutoText),
-                                      GTCY_Active,     AutoActive(AUTO_MIDICLK,(HWINFO[48] >> 16) & 3),
-                                      TAG_DONE);
-
-    ng.ng_LeftEdge   = 332;
-    ng.ng_Width      = 205;
+    /* Paula Serial: the port behind SERDAT, SERDATR and SERPER. MIDI Clock: the clock a Mac MIDI interface drives on
+     * the TRxC pin (devices/serial.c MIDI mode); Automatic: per port the clock stage 2 measured (caps.h CAPS_EXTCLK,
+     * autocfg.h). */
+    Box(gd,COL2_X,y,COL_W,h,MSG_BOX_SERIAL);
+    LRow(gd);
     ng.ng_GadgetText = MSG_SER_PAULA;
     ng.ng_GadgetID   = SER_PAULA_ID;
     ourGad[3] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3611,13 +3638,18 @@ ULONG ma = auto_midi(c,0), mb = auto_midi(c,1);
                                       GTCY_Active,     AutoActive(AUTO_PAULASER,(HWINFO[48] >> 20) & 1),
                                       TAG_DONE);
 
+    LRow(gd);
+    ng.ng_GadgetText = MSG_SER_MIDICLK;
+    ng.ng_GadgetID   = SER_MIDICLK_ID;
+    ourGad[2] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
+                                      GTCY_Labels,     AutoLabels(midiAuto,midiLabels,midiLabels[ma ? ma : mb],midiAutoText),
+                                      GTCY_Active,     AutoActive(AUTO_MIDICLK,(HWINFO[48] >> 16) & 3),
+                                      TAG_DONE);
+
     /* Wi-Fi Link Peer: the modem port as a UDP link through the DaynaPORT (devices/serial.c "Wi-Fi link",
      * scsi.c serlink_tick): empty off, an IPv4 address the peer, "Any" any sender (HWINFO[48] bit 21, [49]) */
     LinkText();
-    ng.ng_LeftEdge   = 354;
-    ng.ng_TopEdge    = 111;
-    ng.ng_Width      = 170;
-    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
+    LRow(gd);
     ng.ng_GadgetText = MSG_SER_LINK;
     ng.ng_GadgetID   = SER_LINK_ID;
     ourGad[4] = gd->gd_LastAdded = BMCreateGadget(gd,STRING_KIND,
@@ -3625,16 +3657,6 @@ ULONG ma = auto_midi(c,0), mb = auto_midi(c,1);
                                       GTST_String,     serLinkText,
                                       TAG_DONE);
 
-    DrawBevelBox(&screen->RastPort,125,52,420,75,
-                                    GT_VisualInfo,  visualInfo,
-                                    GTBB_Recessed,  TRUE,
-                                    GTBB_FrameType, BBFT_RIDGE,
-                                    TAG_DONE);
-    DrawBevelBox(&screen->RastPort,125,133,420,40,
-                                    GT_VisualInfo,  visualInfo,
-                                    GTBB_Recessed,  TRUE,
-                                    GTBB_FrameType, BBFT_RIDGE,
-                                    TAG_DONE);
     CompletePage(gd);
 }
 
@@ -3671,22 +3693,23 @@ LONG  v;
 }
 
 
+#define MEM_LIST_H (14 * 8 + 4)               /* Installed RAM: 14 lines and the border */
+
 static VOID __attribute__((noinline)) MemPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
 ULONG act;
+UWORD h1 = 20 + MEM_LIST_H + 10, h2, y;
 
     MemFill(gd);
     act = MemChoices();
+    h2  = Max(BoxH(0,1,LabelN(memLabels),0),BoxH(0,2,0,0));
+    y   = PageTop(h1 + GAP + h2);
     PreparePage(gd,&ng,MSG_MEM_TITLE);
-    OurButtons(gd,&ng,MEM_USE_ID);
+    OurButtons(gd,MEM_USE_ID);
 
-    ng.ng_LeftEdge   = 10;
-    ng.ng_TopEdge    = 30;
-    ng.ng_Width      = 425;
-    ng.ng_Height     = 116;
-    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
-    ng.ng_GadgetText = MSG_MEM_INSTALLED;
+    Box(gd,BODY_X,y,BODY_W,h1,MSG_MEM_INSTALLED);
+    ListAt(gd,BODY_W - 2 * PAD,MEM_LIST_H);
     ng.ng_GadgetID   = MEM_LIST_ID;
     gd->gd_LastAdded = BMCreateGadget(gd,LISTVIEW_KIND,
                                       GTLV_Labels,     &memList,
@@ -3694,24 +3717,21 @@ ULONG act;
                                       GTLV_ScrollWidth,18,
                                       TAG_DONE);
 
-    ng.ng_LeftEdge   = 450;
-    ng.ng_TopEdge    = 42;
-    ng.ng_Width      = 87;
-    ng.ng_Height     = 14;
-    ng.ng_Flags      = PLACETEXT_RIGHT | NG_HIGHLABEL;
+    y += h1 + GAP;
+    Box(gd,BODY_X,y,BODY_W,h2,MSG_HW_MEMORY);
+    MxAt(gd,memLabels,NULL);
     ng.ng_GadgetText = MSG_HW_MEMORY;
     ng.ng_GadgetID   = MEM_CHOICE_ID;
     ourGad[0] = gd->gd_LastAdded = BMCreateGadget(gd,MX_KIND,
                                       GTMX_Labels,     memLabels,
-                                      GTMX_TitlePlace, PLACETEXT_ABOVE,
-                                      GTMX_Spacing,    5,
+                                      GTMX_Spacing,    MXSP,
                                       GTMX_Active,     act,
                                       TAG_DONE);
 
-    ng.ng_TopEdge    = 136;
-    ng.ng_Width      = 170;
-    ng.ng_Height     = 11;
-    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
+    LRow(gd);
+    ng.ng_Width      = 180;
+    memSizeX         = ng.ng_LeftEdge + ng.ng_Width + 8;    /* the size right of the slider */
+    memSizeY         = ng.ng_TopEdge + 9;
     ng.ng_GadgetText = MSG_MEM_SIZE;
     ng.ng_GadgetID   = MEM_SIZE_ID;
     ourGad[1] = gd->gd_LastAdded = BMCreateGadget(gd,SLIDER_KIND,
@@ -3735,18 +3755,15 @@ ULONG act;
                 ghost |= 1 << (i + 1);
         AutoLabels(chipRamAuto,chipRamLabels,MSG_MEM_CHIP2,chipRamText);
         cact = AutoActive(AUTO_CHIPRAM,code >= 1 && code <= 5 ? code - 1 : 2);
-        ng.ng_LeftEdge   = 90;
-        ng.ng_TopEdge    = 161;
-        ng.ng_Width      = 180;
-        ng.ng_Height     = 14;
-        ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
+        At(COL2_X + PAD,y + 20);
+        LRow(gd);
         ng.ng_GadgetText = MSG_MEM_CHIPRAM;
         ng.ng_GadgetID   = MEM_CHIPRAM_ID;
         ourGad[2] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
                                           GTCY_Labels,     chipRamAuto,
                                           GTCY_Active,     cact,
                                           TAG_DONE);
-        GhostEntries(gd,ourGad[2],CYCLE_KIND,&ng,chipRamAuto,0,ghost,cact);
+        GhostEntries(gd,ourGad[2],CYCLE_KIND,&ng,chipRamAuto,ghost,cact);
 
         /* Picasso96 Memory: without a video chip, with 24-bit addressing (its user mode cannot reach
          * the board memory at $3E000000), or more than leaves 4 MB of the RAM: ghosted */
@@ -3757,15 +3774,14 @@ ULONG act;
                 ghost |= 1 << (i + 1);
         AutoLabels(p96MemAuto,p96MemLabels,MSG_MEM_P96NONE,p96MemText);
         cact = AutoActive(AUTO_P96MEM,code >= 2 && code <= 5 ? code - 1 : 0);
-        ng.ng_LeftEdge   = 420;
-        ng.ng_Width      = 210;
+        LRow(gd);
         ng.ng_GadgetText = MSG_MEM_P96;
         ng.ng_GadgetID   = MEM_P96_ID;
         ourGad[3] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
                                           GTCY_Labels,     p96MemAuto,
                                           GTCY_Active,     cact,
                                           TAG_DONE);
-        GhostEntries(gd,ourGad[3],CYCLE_KIND,&ng,p96MemAuto,0,ghost,cact);
+        GhostEntries(gd,ourGad[3],CYCLE_KIND,&ng,p96MemAuto,ghost,cact);
     }
     CompletePage(gd);
 }
@@ -4000,10 +4016,15 @@ ULONG n;
 static ULONG ProfIndex(ULONG n) { ULONG i, k = 0; for (i = 0; i < n; i++) if (profUsed[i]) k++; return k; }
 static ULONG ProfOfIndex(ULONG k) { ULONG n; for (n = 0; n <= PROF_N; n++) if (profUsed[n] && !k--) return n; return 0; }
 
+#define PROF_LIST_H (10 * 8 + 4)            /* 10 lines and the border */
+#define PROF_LIST_W 392
+#define PROF_BTN_X  430
+
 static VOID ProfPage(struct GlobalData *gd)
 {
 struct NewGadget ng;
 ULONG i;
+UWORD h = 20 + PROF_LIST_H + 4 + ROW + 6, y = PageTop(h);
 
     for (i = 0; i < 6; i++)
         profGad[i] = NULL;
@@ -4012,12 +4033,8 @@ ULONG i;
     ProfRefresh(gd);
     PreparePage(gd,&ng,MSG_PROF_TITLE);
 
-    ng.ng_LeftEdge   = 40;
-    ng.ng_TopEdge    = 44;
-    ng.ng_Width      = 360;
-    ng.ng_Height     = 84;
-    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
-    ng.ng_GadgetText = MSG_PROF_LIST;
+    Box(gd,BODY_X,y,BODY_W,h,MSG_PROF_LIST);
+    ListAt(gd,PROF_LIST_W,PROF_LIST_H);
     ng.ng_GadgetID   = PROF_LIST_ID;
     profGad[0] = gd->gd_LastAdded = BMCreateGadget(gd,LISTVIEW_KIND,
                                       GTLV_Labels,       &profList,
@@ -4025,11 +4042,8 @@ ULONG i;
                                       GTLV_Selected,     ProfIndex(profSel),
                                       TAG_DONE);
 
-    ng.ng_TopEdge    = 140;
-    ng.ng_Height     = 14;
-    ng.ng_Width      = 300;
-    ng.ng_LeftEdge   = 100;
-    ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
+    WideRow(gd);
+    ng.ng_Width      = BODY_X + PAD + PROF_LIST_W - WIDE_X;   /* it ends with the list */
     ng.ng_GadgetText = MSG_PROF_NAME;
     ng.ng_GadgetID   = PROF_NAME_ID;
     profGad[1] = gd->gd_LastAdded = BMCreateGadget(gd,STRING_KIND,
@@ -4037,39 +4051,31 @@ ULONG i;
                                       GTST_String,       profSel ? profName[profSel] : "",
                                       TAG_DONE);
 
-    ng.ng_Flags      = 0;
-    ng.ng_LeftEdge   = 420;
-    ng.ng_Width      = 180;
+    At(PROF_BTN_X,y + 20);
     for (i = 0; i < 4; i++)
     {
         static STRPTR lab[] = { MSG_PROF_SAVEAS, MSG_PROF_RENAME, MSG_PROF_DELETE, MSG_PROF_DEFAULT };
-        ng.ng_TopEdge    = 44 + 21 * i;
+        Row(gd);
+        ng.ng_Width      = BODY_X + BODY_W - PAD - PROF_BTN_X;
         ng.ng_GadgetText = lab[i];
         ng.ng_GadgetID   = PROF_SAVEAS_ID + i;
         profGad[2 + i] = gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
     }
 
-    PutText(gd,MSG_PROF_INFO,0,162,WIDTH,1);
-    ng.ng_TopEdge    = 183;
-    ng.ng_Width      = 87;
-    ng.ng_LeftEdge   = 68;
-    ng.ng_GadgetText = MSG_GFX_USE;
-    ng.ng_GadgetID   = PROF_USE_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
-    ng.ng_LeftEdge   = 640 - 68 - 87;
-    ng.ng_GadgetText = MSG_GFX_CANCEL;
-    ng.ng_GadgetID   = PROF_CANCEL_ID;
-    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+    InfoLine(gd,MSG_PROF_INFO,INFO2_Y,1);
+    ng.ng_TopEdge    = BTN_Y;
+    ng.ng_Width      = BTN_W;
+    PageButton(gd,USE_X,PROF_USE_ID,MSG_GFX_USE);
+    PageButton(gd,CANCEL_X,PROF_CANCEL_ID,MSG_GFX_CANCEL);
     CompletePage(gd);
     ProfRefresh(gd);
 }
 
 static VOID ProfMessage(struct GlobalData *gd, STRPTR msg)
 {
-    PutText(gd,"                                                    ",0,172,WIDTH,1);
+    InfoLine(gd,msg,INFO_Y,1);
     if (msg)
     {
-        PutText(gd,msg,0,172,WIDTH,1);
         puts_("[bootmenu] ");
         puts_(msg);
         puts_("\n");
@@ -4228,20 +4234,19 @@ struct kf_req      rq;
 
 static VOID KfMessage(struct GlobalData *gd, STRPTR fmt, const char *name, const char *why)
 {
-static const char blank[] = "                                                            ";
 char t[80];
 
-    PutText(gd,(STRPTR)blank,0,145,WIDTH,1);
-    PutText(gd,(STRPTR)blank,0,156,WIDTH,1);
+    InfoLine(gd,NULL,INFO3_Y,1);
+    InfoLine(gd,NULL,INFO2_Y,1);
     if (!fmt)
         return;
     sprintf(t,fmt,(ULONG)name);
-    PutText(gd,t,0,145,WIDTH,1);
+    PutText(gd,t,0,INFO3_Y,WIDTH,1);
     LOGF("[bootmenu] %s\n",(ULONG)t);
     if (why)
     {
         sprintf(t,MSG_KF_WHY,(ULONG)why);
-        PutText(gd,t,0,156,WIDTH,1);
+        PutText(gd,t,0,INFO2_Y,WIDTH,1);
         LOGF("[bootmenu] %s\n",(ULONG)t);
     }
 }
@@ -4279,21 +4284,18 @@ LONG              i;
     }
     LOGF("[bootmenu] Kickstart files: %ld\n",kfN);
     PreparePage(gd,&ng,MSG_KF_TITLE);
-    OurButtons(gd,&ng,KF_USE_ID);
+    OurButtons(gd,KF_USE_ID);
 
-    ng.ng_LeftEdge   = 100;
-    ng.ng_TopEdge    = 44;
-    ng.ng_Width      = 440;
-    ng.ng_Height     = 92;
-    ng.ng_Flags      = PLACETEXT_ABOVE | NG_HIGHLABEL;
-    ng.ng_GadgetText = MSG_KF_LIST;
+    PutText(gd,MSG_KF_LIST,LIST_X,HEAD_Y,-1,2);
+    At(BODY_X,LIST_Y);
+    ListAt(gd,BODY_W,LIST_H);
     ng.ng_GadgetID   = KF_LIST_ID;
     gd->gd_LastAdded = BMCreateGadget(gd,LISTVIEW_KIND,
                                       GTLV_Labels,       &kfList,
                                       GTLV_ShowSelected, NULL,
                                       GTLV_Selected,     kfSel < 0 ? ~0 : kfSel,
                                       TAG_DONE);
-    PutText(gd,MSG_KF_INFO,0,168,WIDTH,1);
+    InfoLine(gd,MSG_KF_INFO,INFO_Y,1);
     CompletePage(gd);
     if (kfN < 0)
         KfMessage(gd,MSG_KF_NOLIST,"",rq.why);

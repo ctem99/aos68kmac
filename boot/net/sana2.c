@@ -1,5 +1,5 @@
 /* sana2.c: the SANA-II (rev. 2) part that the port's network drivers share: the device, its openers, the requests and
- * the unit task. Included by a driver's source (dayna.c, macether.c) after sana2.h, struct bus, NUNITS (units 0 to
+ * the unit task. Included by a driver's source (dayna.c, macether.c, macppp.c) after sana2.h, struct bus, NUNITS (units 0 to
  * NUNITS - 1), REVISION (the device's, beside version 1), TIMER_UNIT (the timer.device unit of the polls) and TASK_PRI (the unit task's priority); the driver's own
  * part is the functions bus_* below.
  *
@@ -8,7 +8,21 @@
  * S2_GETSPECIALSTATS, S2_ONEVENT (ONLINE/OFFLINE), S2_READORPHAN, S2_ONLINE, S2_OFFLINE, NSCMD_DEVICEQUERY.
  * Buffer management: S2_CopyToBuff / S2_CopyFromBuff (required); no packet filter hook, no promiscuous mode. The
  * station address is the adapter's; CONFIGINTERFACE does not change it. Requests that touch the hardware run in the
- * unit task; the others complete in BeginIO. */
+ * unit task; the others complete in BeginIO.
+ *
+ * A driver of another line than Ethernet defines BUS_WIRE and the five values of S2_DEVICEQUERY (WIRE_*, u is the
+ * unit), BUS_COMMAND(cmd) for commands of its own, which go to its bus_command() in the unit task, and BUS_ACTIVE(u)
+ * when bus_service is needed before the unit is online. Inside, frames keep the 14-byte Ethernet head. */
+#ifndef BUS_WIRE
+#define WIRE_ADDRBITS(u) 48
+#define WIRE_MTU(u)      1500
+#define WIRE_BPS(u)      10000000
+#define WIRE_TYPE(u)     1                    /* S2WireType_Ethernet */
+#define WIRE_RAWMTU(u)   1514
+#endif
+#ifndef BUS_ACTIVE
+#define BUS_ACTIVE(u) ((u)->online)
+#endif
 struct opener {
 	struct node node;
 	struct list reads, orphans, events;
@@ -39,6 +53,9 @@ static int bus_send(struct unit *u, u32 io);            /* a write request; 1 = 
 static void bus_service(struct unit *u);                /* frames that came and that went out */
 static u32 bus_wait(const struct unit *u);              /* microseconds to the next bus_service */
 static void bus_multicast(struct unit *u, u32 io, int on);
+#ifdef BUS_COMMAND
+static int bus_command(struct unit *u, u32 io);         /* a command of its own; 1 = kept, answered by the driver's part */
+#endif
 static u32 bus_special(const struct unit *u, u32 rec, u32 max);   /* struct Sana2SpecialStatRecord; how many written */
 #define STACKSIZE 6144
 static struct unit *units[NUNITS];
@@ -177,6 +194,10 @@ static void docmd(struct unit *u, u32 io)
 	case S2_ADDMULTICASTADDRESS: case S2_DELMULTICASTADDRESS:
 		bus_multicast(u, io, cmd == S2_ADDMULTICASTADDRESS);
 		break;
+#ifdef BUS_COMMAND
+	default:
+		if (bus_command(u, io)) return;
+#endif
 	}
 	ReplyMsg(io);
 }
@@ -194,7 +215,7 @@ void c_task(struct unit *u)
 		Signal(u->waiter, SIGF_SINGLE);
 		cmdsig = 1u << B8(u->cmdport + 15); timesig = 1u << B8(u->timeport + 15); qsig = 1u << u->quitsig;
 		for (;;) {
-			u32 w = u->online ? bus_wait(u) : 0;
+			u32 w = BUS_ACTIVE(u) ? bus_wait(u) : 0;
 			if (u->timerpending && w && w < u->timerlen) {     /* sooner than the request under way */
 				AbortIO(u->timeio); WaitIO(u->timeio);
 				SetSignal(0, timesig);
@@ -210,10 +231,10 @@ void c_task(struct unit *u)
 			while ((m = GetMsg(u->timeport)) != 0) u->timerpending = 0;
 			do {
 				while (bus_room(u) && (m = GetMsg(u->cmdport)) != 0) docmd(u, m);
-				if (u->online) bus_service(u);
+				if (BUS_ACTIVE(u)) bus_service(u);
 			} while (bus_room(u) && *(u32 *)L32(u->cmdport + 20));     /* mp_MsgList not empty */
 		}
-		if (u->online) bus_enable(u, 0);
+		if (BUS_ACTIVE(u)) bus_enable(u, 0);
 		u->online = 0;
 		while ((m = GetMsg(u->cmdport)) != 0) { B8(m + IO_ERROR) = (u8)IOERR_ABORTED; ReplyMsg(m); }
 		if (u->timerpending) { AbortIO(u->timeio); WaitIO(u->timeio); }
@@ -393,11 +414,11 @@ void c_beginio(u32 base, u32 io)
 		if (n > 34) n = 34;
 		mset(d, 0, sizeof d);
 		L32(d + 4) = n;                               /* SizeSupplied */
-		W16(d + 16) = 48;                             /* AddrFieldSize */
-		L32(d + 18) = 1500;                           /* MTU */
-		L32(d + 22) = 10000000;                       /* BPS */
-		L32(d + 26) = 1;                              /* S2WireType_Ethernet */
-		L32(d + 30) = 1514;                           /* RawMTU */
+		W16(d + 16) = WIRE_ADDRBITS(u);               /* AddrFieldSize */
+		L32(d + 18) = WIRE_MTU(u);                    /* MTU */
+		L32(d + 22) = WIRE_BPS(u);                    /* BPS */
+		L32(d + 26) = WIRE_TYPE(u);                   /* HardwareType */
+		L32(d + 30) = WIRE_RAWMTU(u);                 /* RawMTU */
 		if (n > 4) mcpy((void *)(q + 4), d + 4, n - 4);
 		break;
 	}
@@ -430,6 +451,13 @@ void c_beginio(u32 base, u32 io)
 		break;
 	}
 	default:
+#ifdef BUS_COMMAND
+		if (BUS_COMMAND(cmd)) {
+			B8(io + IO_FLAGS) &= (u8)~IOF_QUICK;
+			PutMsg(u->cmdport, io);
+			return;
+		}
+#endif
 		B8(io + IO_ERROR) = (u8)IOERR_NOCMD;
 	}
 	TRACE("[sana2] done ", ((u32)cmd << 16) | B8(io + IO_ERROR));

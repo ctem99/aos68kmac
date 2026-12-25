@@ -24,6 +24,7 @@
  *        red blue green yellow / play forward reverse $FF ($FF = no key);
  *   [22] bit 1: the Mac mouse button was down at takeover (stage 2 reads MBState last thing; an ADB
  *        mouse reports changes only, so the cartridge would not learn of a button held since then);
+ *        bits 8-11 the ADB address and bits 12-15 the type of a game pad (0: none; s2pad.c, pad/pad.h);
  *   [23] LBA of the settings block (0 = none), for the Early Startup Control's "Save";
  *   [41] Display Mode setting, packed DM(width, height, depth) (0 = the mode the Mac starts in);
  *   [42] the Mac video mode stage 2 hands over, packed the same way;

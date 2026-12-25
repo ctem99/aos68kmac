@@ -44,7 +44,9 @@ the Early Startup Control's Chip Set entry does on a Mac. `chipram=1`, `2`, `4` 
 RAM instead of 2 (cart/vecs.c kernel_layout; 2 MB when it does not fit the RAM, with a console line), as the
 Memory Options' Chip RAM entry does; `p96mem=1`, `2`, `4` or `8` gives Picasso96 that many MB of RAM beside the video RAM
 (the frame buffer's size rounded up to 512 KB added), as the Picasso96 Memory "+ n MB" entry does (docs/p96.md);
-several keys are separated by a space (`-append "chipset=ecs chipram=4"`).
+several keys are separated by a space (`-append "chipset=ecs chipram=4"`). No boot disk is known there
+(handoff page word 23 is 0), so the modules of the boot disk are not loaded: no save states, no Akiko, no SAGA chunky
+plane and no Early Startup Control; what needs them is started from the Mac ROM with the image.
 
 ## A second display
 
@@ -62,3 +64,5 @@ the hardware id 25, for a program that chooses its way by the id: the registers 
 parameter RAM the Mac ROM keeps the built-in display as the main one (console line `[s2] screen f9001000`) and leaves the
 card's driver unopened. The monitor command `screendump <file> fb2` takes the card's picture. The hardware test (D held at the Mac
 startup) lists the ROM as `Slot 12 declaration ROM CRC`. Not there: a vertical blanking interrupt, gamma correction, a second page.
+Stage 2 then opens it and sets the deepest mode, 32 bits with nubusrom.rom and 8 bits with nubusrom-mdc8.rom (console line
+`[s2] display: slot C`), and the card's picture is black.

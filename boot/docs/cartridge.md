@@ -300,6 +300,11 @@ table", at address 0 as on a 68000.
   - A copper list is read again when the copper's DMA comes on, before a move of it is carried out: while the DMA is off
     its memory need not hold one (Brian the Lion unpacks its next part over it; ci_off). Only the list's last MOVE to
     COP1LC and to COP2LC is kept (it moves COP1LC on every line). Test copdma.
+    From the second frame with the DMA off there is no list at all (cop_idle, cop_lc): the copper stands ([HRM] hard_2
+    "Stopping the Copper"), and the renderer neither reads what COP1LC names nor draws by it. WHDLoad has the DMA off and
+    fills the memory with $CC as it takes over: read as a list that was 10880 moves, read twice, and one render of 100 ms
+    as a program starts; the renders until the program's own list take 1.3 to 2.8 ms now. In the first frame the list is
+    read as before, for a program that has the DMA off for some lines while it changes its list.
 - WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"), the
   "blitter finished" bit counts as met. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
   line bits only, and a SKIP over its COPJMP2 that ends it. Test windows, "copper loop".
@@ -864,7 +869,7 @@ branch against the state before Akiko, chip set AGA: trapped writes and reads an
   at the first ticks and written a quarter of a second after the last change. Without a file it can use (a boot disk
   made before it, the file deleted, in more than one piece or not one of mkimage.py's; a boot disk that cannot be written, such as
   a CD) a program finds an empty NVRAM, saves into it and reads it back until the restart, and nothing is written to the disk.
-  The user sees it in Hardware Options: with CD32 chosen, the line under Display Mode reads "(CD32 saved games are lost at a
+  The user sees it in Hardware Options: with CD32 chosen, the line above the buttons reads "(CD32 saved games are lost at a
   restart: no file "CD32 NVRAM" on the boot disk)" (bootmenu.c NvramFile, the same conditions; a disk that cannot be
   written is found at the first save only); a development build's console says it too. A new boot disk has the file; the
   old one's saved games are kept by copying its file "CD32 NVRAM" over the new one's in Mac OS.
@@ -1036,10 +1041,25 @@ page 0 before the program's first write there, or on a VBR 0 set by a MOVEC that
 
 ### Save states
 
-Under WHDLoad (cart/sav.c): a save state of the installed program in a RAM slot, while
+Under WHDLoad (savestate/savestate.c, called from cart/sav.c): a save state of the installed program in a RAM slot, while
 the takeover lasts, and the state loaded back, also into the next run of the same program; and in one of four files on
 the Mac's boot disk, from which it loads after a reboot too.
 
+- The module: savestate/savestate.c (out/savestate.mod, index BMOD_SAVE of the boot disk's module table; cart/bootmenu/bm_stub.c
+  sav_load), read from the boot disk at the first start of WHDLoad since the Mac's start, in the task that starts it, before the
+  memory below is taken, and kept until the next one: 7,884 bytes of fast RAM (never chip RAM, which is the program's own while
+  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 6,004, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
+  from block <b>". What it calls and reads in the cartridge is in bm_calls.h, version 11; the cartridge calls it through the
+  struct sav_ops that its entry returns (savestate/savestate.h).
+- In the cartridge (cart/sav.c): the calls under the names their callers use (sav_hold, sav_drop, sav_base, sav_end, sav_take),
+  the keys' request (sav_req), the list of the cartridge's own exec memory (own_add, own_del) and the tables of the chips'
+  state (sv_tabs). The cartridge has 6,672 bytes more room without the rest, RELEASE=1 5,312 (memory.md "The 1 MB block").
+  Every other object of the cartridge holds the same instructions as before. HWProbe SPEED, two runs each in qemu with
+  -icount: of 295 lines 14 values lie outside both earlier runs, the largest where a group of 8 frames counts one more drawn
+  frame (hires HAM8, the first of three groups 99.2 to 113.4 ms; the middle one 113.9 and 113.8).
+- Without the module (none on the boot disk, or no fast RAM for it: "[bootmenu] Not loaded: save module (<why>)") programs run as
+  ever; a save or load key then gives "[sav] nothing saved: the save module is not loaded (WHDLoad's start loads it from the
+  boot disk)", and the next start of WHDLoad looks for it again. The same line comes before WHDLoad's first start.
 - The memory: when WHDLoad starts (cart/vbr.c rec_cmd_start before dos RunCommand of a command whose name ends in
   "WHDLoad", rec_task_start before exec AddTask of a task so named: its start from Workbench) half of the largest free
   fast RAM chunk, at least 1 MB, is taken with exec AllocMem ("[sav] kept for save states: <n> bytes at $<a>") and
@@ -1057,15 +1077,16 @@ the Mac's boot disk, from which it loads after a reboot too.
   whole, chip RAM from address 0 (the vectors and the system's area below the chip region), less the pages that the
   cartridge took from exec for itself (vecs.c exec_alloc: the renderer's tables, the M-bit collector; own_add) and
   the kept memory. A page of zeros is a bit in the baseline, any other page is copied: WHDLoad's write cache is pages
-  of zeros until it caches a file (Turrican 2: 7,795 baseline pages, 469 copied, from the Mac ROM 7,808 and 998; bench/vbrtest: 284 pages, 149
-  copied). Free memory is not kept: WHDLoad allocates the installed program's memory before it takes over, and DOS
-  and SCSI are idle while the program runs. The rest of the kept memory is the RAM slot (a page and a table long per
-  page it can hold), 256 KB behind the baseline (SV_SLACK). The return (MOVEC of another value to VBR) ends both, but
+  of zeros until it caches a file (Turrican 2: 7,795 baseline pages, 469 copied, from the Mac ROM 7,808 and 998;
+  bench/vbrtest: 284 pages, 149 copied). Free memory is not kept: WHDLoad allocates the installed program's memory
+  before it takes over, and DOS and SCSI are idle while the program runs. The rest of the kept memory is the RAM slot
+  (a page and a table long per page it can hold), 256 KB behind the baseline (SV_SLACK).
+  The return (MOVEC of another value to VBR) ends both, but
   for a state kept for the next run (below); the next takeover of the same WHDLoad run takes a new baseline. A run list
   longer than 1024 runs or a baseline larger than the kept memory: "[sav] no room for save states: ..." and no save
   states for that takeover.
 - The baseline's list of pages is made at the MOVEC, while exec's lists lie where ExecBase says; its pages are copied
-  at the first tick that interrupts the program (sav.c sv_first): WHDLoad loads VBR first and then swaps the system's
+  at the first tick that interrupts the program (savestate.c sv_first): WHDLoad loads VBR first and then swaps the system's
   low chip memory with the program's, so the system's memory in WHDLoad's buffer is the baseline's, not the slot's.
 - Pages written since the takeover: the 68040's M bits through the M-bit collector ("Modified pages" above, user
   MBU_SAV): chip RAM in its region (below 2 MB of chip RAM also the mirrors, each counted for its chip RAM page), the
@@ -1075,12 +1096,12 @@ the Mac's boot disk, from which it loads after a reboot too.
   guarded vectors through its alias $DFA000 (vbr.c vbr_low_w), whose descriptor takes the M bit.
 - The save key: Command-Control-S, the load key Command-Control-L (cart/adb.c; the S or L press and its release do not
   reach the Amiga's keyboard). The next VIA1 tick that interrupted the program saves (cart.S l6_handler after the
-  tick's work, sav.c sav_take): not the cartridge's code ($F00000-$F7FFFF), not a tick nested on the interrupt stack, a
+  tick's work, savestate.c sv_take): not the cartridge's code ($F00000-$F7FFFF) or the module's, not a tick nested on the interrupt stack, a
   format 0 frame; a tick that finds none of that leaves it to the next one, for at most 4000 ticks (about 1 s).
   Console: "[sav] baseline: <n> pages in <r> runs, <c> copied, at $<baseline>, slot $<slot> for <k> pages" after the
   takeover, "[sav] saved <k>: <n> pages, <bytes> bytes, PC $<pc>" at a save, "[sav] nothing saved: no WHDLoad takeover going on" outside one. More pages written than the slot
   holds: "[sav] nothing saved: more pages written than the slot holds", and no state to load.
-- A load (sav.c sv_load, at a tick as a save's) puts back, in this order: the pages written since the takeover (the
+- A load (savestate.c sv_load, at a tick as a save's) puts back, in this order: the pages written since the takeover (the
   slot's, and from the baseline those first written after the save), but not the cartridge's own exec memory, which
   shares its first and last page with exec's other blocks (sv_put_back: the M-bit collector's bytes, the renderer's
   tables), then both CPU caches pushed; the custom and CIA cells through their writable aliases, with SERPER and POTGO
@@ -1103,14 +1124,14 @@ the Mac's boot disk, from which it loads after a reboot too.
   reboot; a save of the new run replaces it. A page the program writes can hold values of the run too (WHDLoad's data:
   pointers to the system's structures, which lie elsewhere in the next run): when the run ends, each slot page gets 128
   bytes behind the slot's pages, a bit per long, set where the page differs from the baseline, and the next run's
-  baseline gives the longs without a bit (sav.c sv_each).
+  baseline gives the longs without a bit (savestate.c sv_each).
 - File slots: Command-Control-Shift-1 to -4 saves into the file "State 1" to "State 4", Command-Control-1 to -4 loads
   from it (cart/adb.c; the digit's press and release do not reach the Amiga's keyboard). A save goes into the RAM slot
   first and from there into the file, a load reads the file into the RAM slot and puts that back, so either replaces
   what the RAM slot held. The file holds the RAM slot's bytes with the 128 bytes a page that a run's end puts behind
   them, so that a load after a reboot gives the longs the program did not write from the new run's baseline.
   - The files: mkimage.py makes them (STATES, STATE_BLOCKS: 4 of 5 MB, one extent each, at the end of the HFS volume;
-    a page takes 4,224 bytes of one, so about 1,235 pages fit). sav.c never makes one, lengthens or moves it. An image
+    a page takes 4,224 bytes of one, so about 1,235 pages fit). savestate.c never makes one, lengthens or moves it. An image
     built before them has none; the install CD's own volume has none either, the disk it installs does.
   - Written without DOS, from the tick, with the 53C96 directly (cart/scsi.c scsi_raw, blind transfer, a failed command
     again polled); the program stands still meanwhile. At each use the file is looked up by name in the HFS catalog
@@ -1139,8 +1160,8 @@ The format (all values big-endian; offsets from the block's start, which is page
 
 - The baseline block: 'AOSB', version 1, size (bytes to the end of its last page), runs, pages, the bitmap's offset,
   the pages' offset, the collector's fast RAM region (first page, pages, its bytes' offset), the zero bitmap's
-  offset, the pages copied, the key (a hash of the runs, the chip set and PAL or NTSC, the sum of the cartridge's code and
-  constants and the addresses of its exec memory), 3 longs reserved (64 bytes);
+  offset, the pages copied, the key (a hash of the runs, the chip set and PAL or NTSC, the sum of the cartridge's code
+  and constants and of the module's, and the addresses of the cartridge's exec memory), 3 longs reserved (64 bytes);
   then the runs, a long pair each (first page's address, pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
   in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the
   pages' offset the pages not zero, in run order.
