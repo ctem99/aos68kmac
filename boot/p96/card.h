@@ -125,3 +125,24 @@ enum { BLIT_ScrollPlanar, BLIT_UpdatePlanar = 2, BLIT_BlitPlanar2Chunky = 4, BLI
 #define RTG_MAGIC 0x52544749
 enum { RI_MAGIC, RI_FB, RI_ROW, RI_W, RI_H, RI_DEPTH, RI_ACTIVE, RI_CLUTMODE, RI_PUTS, RI_HEX, RI_VRAMEND,
        RI_P96MEM, RI_P96SIZE, RI_SHOWN, RI_SHOWNSIZE };   /* [11..14]: board memory in RAM (cart/vecs.c) */
+
+/* One display. Board 0 is the display of the chip set (RTGINFO), boards 1 to 4 are the further displays stage 2
+ * found (../boards.h). BoardInfo.CardData[0], which rtg.library leaves to the driver, holds its address: every
+ * entry of the card comes with the BoardInfo in A0. card.S reads the fields named in offs.c. */
+struct board {
+	u32 formats;                         /* RGBFF_ mask of the one format: GetCompatibleFormats */
+	u32 pclk;                            /* dot clock: ResolvePixelClock, GetPixelClock */
+	u32 screen;                          /* AllocCardMem refuses fewer bytes: one screen when only the first byte can be shown, else 0 */
+	void *acm;                           /* rtg.library's AllocCardMem under cb_AllocCardMem */
+	u32 fb, row, w, h, bpp;
+	u32 kind, regs;                      /* colour chip (BRK_*, ../boards.h), base of its registers */
+	u32 index;
+	int clut, shadow;                    /* 8 bits; board memory in system RAM (board 0 only) */
+	u32 pan;                             /* first displayed byte of the bitmap in front (SetPanning) */
+	int saved;                           /* board 0: the board memory is in save, of bitmap saved_bm */
+	u32 save_size, *save;                /* copy of board memory while switched off */
+	void *saved_bm;                      /* bi->VisibleBitMap when it was saved */
+	struct ModeInfo mode;
+	struct LibResolution res;
+};
+#define BD(bi) ((struct board *)(bi)->CardData[0])

@@ -366,7 +366,7 @@ IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/d
           $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 $(OUT): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG)
-# the boot disk with an Apple_HFS partition of N MB (4 to 31) in place of 24 (below 24: no slot files for save
+# the boot disk with an Apple_HFS partition of N MB (4 to 1000) in place of 24 (below 24: no slot files for save
 # states): make out/HD00_512-hfs16.hda
 $(O)/HD00_512-hfs%.hda: $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG) --hfs-mb $*
@@ -385,7 +385,7 @@ cd: all cdparts
 .PHONY: cd
 
 # the compiled parts of the install CD, made from no ROM: "make RELEASE=1 cdparts", which mkcd.py --make-parts runs
-cdparts: parts toolboxfs installer extras macchipset net cd32 hwprobe macmidi ahi
+cdparts: parts toolboxfs installer extras macchipset net cd32 hwprobe macmidi macserial ahi
 .PHONY: cdparts
 
 # Picasso96 board driver for the Mac framebuffer: $(O)/p96/Mac.card (install: p96/install.py <hdf>)
@@ -768,6 +768,20 @@ $(O)/InstallExtras: amiga/extras.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)
 	$(PY) p96/elf2hunk.py $(O)/extras.elf $@ > /dev/null
 	$(SCAN) $@
 .PHONY: extras
+
+# amiga/macserial.c: the MacSerial command (serial.device follows the Serial preferences; the port of a serial
+# printer), built as InstallExtras is. The part it leaves in memory is copied: its section may hold no relocation
+# but PC-relative ones; amiga/serial_install.py <hdf> puts it on a volume with the mount entry SER1:
+macserial: $(O)/MacSerial
+$(O)/MacSerial: CF = $(BMFLAGS) -fno-auto-inc-dec -fno-jump-tables -fno-toplevel-reorder
+$(O)/MacSerial: amiga/macserial.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/MacSerial.cmd | $(O)
+	$(CCMD) $(DEP) -c amiga/macserial.c -o $(O)/macserial.o
+	! m68k-elf-objdump -r -j .text.res $(O)/macserial.o | grep -E 'R_68K_(32|16|8|GOT|PLT)'
+	$(LD) -q -T bench/hwprobe/hwprobe.ld -o $(O)/macserial.elf $(O)/macserial.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/macserial.elf
+	$(PY) p96/elf2hunk.py $(O)/macserial.elf $@ > /dev/null
+	$(SCAN) $@
+.PHONY: macserial
 
 # Filesystem handler for Mac and CD volumes (macfs/, README.md "Filesystem handler"): out/macfs/MacFileSystem with
 # its back ends MacFileSystem.hfsplus and MacFileSystem.iso;

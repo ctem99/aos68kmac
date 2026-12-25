@@ -2,11 +2,18 @@
 .BRA {
 .KET }
 ; SYS:Modem/ppp-down <interface>: run by MacPPP when the link has ended. T:dhcp-net is the network that startnet found
-; at the start; its route comes back.
+; at the start, AmiTCP:db/static-net the one that is set by hand; its route comes back. The name servers of
+; the connection stay entered: only AmiTCP's RESET would take them out, and the second RESET crashes AmiTCP 3.0b2.
 FailAt 21
 Delete >NIL: T:ppp-ready QUIET
 AmiTCP:bin/ifconfig {if} down
 AmiTCP:bin/route >NIL: delete default
 IF EXISTS T:dhcp-net
   C:Execute T:dhcp-net
+Else
+  IF EXISTS AmiTCP:db/static-net
+    C:Search >T:ppp-static AmiTCP:db/static-net "route add" NONUM
+    C:Execute T:ppp-static
+    Delete >NIL: T:ppp-static QUIET
+  EndIF
 EndIF

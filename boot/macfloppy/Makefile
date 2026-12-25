@@ -5,7 +5,7 @@ LD     = m68k-elf-ld
 CFLAGS = -mcpu=68020 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks -fomit-frame-pointer -nostdlib -Wall -Wno-array-bounds -fno-auto-inc-dec
 O     ?= ../out/macfloppy
 H2E    = python3 -I ../p96/elf2hunk.py
-OBJS   = $(O)/device.o $(O)/macfloppy.o $(O)/swim2.o
+OBJS   = $(O)/device.o $(O)/macfloppy.o $(O)/swim2.o $(O)/gcr.o
 
 all: $(O)/macfloppy.device
 
