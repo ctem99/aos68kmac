@@ -152,7 +152,7 @@ static void eject_locked(int u)
 	b = fd_eject(u, &kept);
 	free_image(b, kept);
 	fd_notify(u);
-	puts_("[fd] DF"); dec_((u32)u); puts_(": ejected\n");
+	logf_("[fd] DF\001: ejected\n", u);
 }
 
 /* insert a copy of img (FD_ADF_SIZE bytes); 0 = done */
@@ -162,11 +162,11 @@ static int insert_locked(int u, const u8 *img, int wp, int src, int srcid, const
 	u8 *b;
 	eject_locked(u);
 	b = alloc_image(&kept);
-	if (!b) { puts_("[fd] DF"); dec_((u32)u); puts_(": no memory for the image\n"); return 31; }   /* TDERR_NoMem */
+	if (!b) { logf_("[fd] DF\001: no memory for the image\n", u); return 31; }   /* TDERR_NoMem */
 	if (img) copy(b, img, FD_ADF_SIZE);
 	fd_insert(u, b, wp, src, srcid, name, kept);
 	fd_notify(u);
-	puts_("[fd] DF"); dec_((u32)u); puts_(": inserted "); puts_(fd[u].name); puts_(" at $"); hex((u32)b, 8); puts_(wp ? " (write protected)\n" : "\n");
+	logf_("[fd] DF\001: inserted \016 at $\010\016\n", u, fd[u].name, b, wp ? " (write protected)" : "");
 	return 0;
 }
 
@@ -373,8 +373,7 @@ void td_begin(u32 base, u32 io)
 	}
 done:
 #ifdef FD_TRACE
-	puts_("[fd] cmd "); hex(IO_COMMAND(io), 4); puts_(" unit "); dec_(t->num); puts_(" off "); hex(IO_OFFSET(io), 8);
-	puts_(" len "); hex(IO_LENGTH(io), 8); puts_(" err "); dec_((u32)err & 0xFF); puts_("\n");
+	logf_("[fd] cmd \004 unit \001 off \010 len \010 err \017\n", IO_COMMAND(io), t->num, IO_OFFSET(io), IO_LENGTH(io), (u32)err & 0xFF);
 #endif
 	t->currtrk = (u16)(f->cyl * 2 + f->side);
 	t->counter = f->counter;
@@ -462,7 +461,7 @@ int fd_insert_from(int u, int (*fill)(u8 *buf, void *arg), void (*name)(const u8
 	fd_insert(u, b, wp, src, srcid, nm, kept);
 	fd_notify(u);
 	release();
-	puts_("[fd] DF"); dec_((u32)u); puts_(": "); puts_(nm); puts_(" at $"); hex((u32)b, 8); puts_("\n");
+	logf_("[fd] DF\001: \016 at $\010\n", u, nm, b);
 	return 0;
 }
 
@@ -484,7 +483,7 @@ int fd_load_scsi(int u, int id, int wp)
 	r.id = id;
 	e = fd_insert_from(u, scsi_fill, scsi_name_id, &r, wp, FD_SRC_SCSI, id);
 	scsi_close(&r);
-	if (e) { puts_("[fd] SCSI ID "); dec_((u32)id); puts_(": image not read\n"); }
+	if (e) { logf_("[fd] SCSI ID \001: image not read\n", id); }
 	return e;
 }
 
@@ -551,15 +550,15 @@ COLD void td_init(void)
 			fd_insert(u, fd_handoff_buf(u), (fl >> 1) & 1, (int)((fl >> 8) & 15), (int)((fl >> 16) & 0xFF), name, 1);
 			fd_set_place(u, pl);
 			if (fl & 8) { fd[u].modified = 1; fd_handoff_write(u); }
-			puts_("[fd] DF"); dec_((u32)u); puts_(": kept image "); puts_(name); puts_("\n");
+			logf_("[fd] DF\001: kept image \016\n", u, name);
 		} else if (((fl >> 8) & 15) == FD_SRC_SCSI) {
 			scsi_pending |= (u8)(1u << u);
 		} else {
 			fd_handoff_write(u);                           /* read from a file into memory that was not kept */
-			puts_("[fd] DF"); dec_((u32)u); puts_(": image "); puts_(name); puts_(" not kept (its memory was not in fast RAM of the Mac)\n");
+			logf_("[fd] DF\001: image \016 not kept (its memory was not in fast RAM of the Mac)\n", u, name);
 		}
 	}
-	puts_("[fd] trackdisk.device: "); dec_((u32)n); puts_(n == 1 ? " drive" : " drives"); puts_(cold ? ", cold start\n" : "\n");
+	logf_("[fd] trackdisk.device: \001 drive\016\016\n", n, n == 1 ? "" : "s", cold ? ", cold start" : "");
 }
 
 /* RomTag after macscsi.device (10) and before strap's floppy mounting (romboot, -40): images of

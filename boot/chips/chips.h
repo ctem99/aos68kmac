@@ -41,11 +41,15 @@ struct rtab {
 	u32 fpal[256], refpal[256];             /* vecs_render: the palette along the frame; at its first display line */
 	u32 pal0[256], pal[256];                /* vecs_render: the frame's palette at its top; the line palette's pixels */
 	u32 t4[256];                            /* ecs_shres_line: a lores pixel's 4 playfield pixels to colour indexes */
+	u32 clut[256];                          /* clut_cur: the colours in the DAFB's CLUT */
+	u32 raw32[MAXW / 4 + 8];                /* vecs_render: one line of chunky pixels (colour indexes), 32-bit aligned */
+	u16 r[256];                             /* vecs_render: the registers at the line */
+	u8 dpf[256];                            /* dpf_map's table */
 	u16 row_x0[MAXROWS], row_x1[MAXROWS];   /* row_span (below) */
 	u16 spx[MAXSP];                         /* vecs_render: the line's sprite pixels' positions (spc: colours) */
 	u16 sv[MAXW + 64];                      /* sprite.c spr_sv */
 	u32 ent[SPR_ENT];                       /* sprite.c spr_ent */
-	u16 mq[4 * 256];                        /* paula.c: the manual-mode word queues (paula_mem) */
+	u16 mq[2 * 2048];                       /* paula.c: the output ring, 2048 stereo samples (paula_mem) */
 };
 
 struct cop_ln;                                  /* cart/vecs.c line_cop */

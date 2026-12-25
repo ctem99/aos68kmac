@@ -121,8 +121,6 @@ extern void acc_fault(void), trace_hook(void);
 extern u32 acc_orig, trace_orig;
 
 static u16 setclr(u16 old, u16 v) { return (v & 0x8000) ? (u16)(old | (v & 0x7fff)) : (u16)(old & ~v); }
-static u16 sr_raise(void) { u16 s; __asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(s) :: "memory"); return s; }
-static void sr_restore(u16 s) { __asm__ volatile("move.w %0,%%sr" :: "d"(s) : "memory"); }
 
 /* ---------------- dirty ranges for the renderer (chip addresses written by the blitter) ---- */
 #define MAXDR 32
@@ -809,7 +807,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_start(u32 hw)
 	}
 	b->hold = 0; b->hw = hw; b->on = 2; b->mk = 31;
 	if ((dmacon & 0x0240) != 0x0240) return;       /* no DMA, no blit yet: it waits for BLTEN and DMAEN, BBUSY set (custom_write, DMACON) */
-	b->end = ci_clk();
+	b->end = ci_clk(1);
 	/* the modulos have no bit 0 (Minimig rtl/agnus_blitter_adrgen.v bltmod [15:1]; WinUAE custom.cpp 3860-3891: & 0xFFFE) */
 	__asm__("andl %2,%0\n\tandl %2,%1" : "+m"(CRL(0x060)), "+m"(CRL(0x064)) : "d"(0xFFFEFFFEu) : "cc");
 	b->n = (u32)((unsigned long long)blit_cc(con0, con1, hw) * (chip_ntsc ? 14342u : 14474u) >> 16);
@@ -826,7 +824,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_start(u32 hw)
 }
 
 
-/* Paula's audio channels: paula.c (custom_write hands over DMACON, AUDxPER/VOL/DAT, INTREQ acks).
+/* Paula's audio channels: paula.c (custom_write hands over DMACON, ADKCON, AUDxLC/LEN/PER/VOL/DAT, INTREQ acks).
  * Paula's disk DMA: cart/floppy/drive.c (DSKLEN; weak: optional). */
 extern void fd_dsklen(u16 v) __attribute__((weak));
 /* Paula's serial port: cart/devices/serial.c (SERPER, SERDAT, INTREQ RBF acks, ADKCON UARTBRK; weak) */
@@ -838,14 +836,14 @@ extern void paula_ser_brk(int on) __attribute__((weak));
 /* ---------------- register semantics ---------------- */
 /* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, whose cell is the
  * whole write (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
- * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxPER/VOL/DAT,
+ * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxLC/LEN/PER/VOL/DAT,
  * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098) and of
  * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette), and the other registers whose
  * line on the screen counts (cpu_write): DIWSTRT to DDFSTOP $08E-$094, BPLxPT and BPLCON0 to BPL2MOD $0E0-$10C, SPRxPT to
  * SPRxDATB $120-$17E, DIWHIGH $1E4, FMODE $1FC (DIWSTRT, DIWSTOP and DIWHIGH have a case too). The write sites vecs.c
  * patch_plain rewrites to the alias are checked against it, so a register that gets a meaning here, taken out of the
  * table, leaves them too. */
-const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC7C7006Fu, 0x0000C7C7u,
+const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC0C0006Fu, 0x0000C0C0u,
                            0x0000FF80u, 0x00000000u, 0x00000000u, 0xBFFBBFFFu };
 /* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
  * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
@@ -862,6 +860,7 @@ void custom_write(u32 off, u16 v)
 	if (CUS_PLAIN(off)) { store: CW(off) = v; return; }
 	if (off == 0x1E4) { v = DIWH(v); goto store; }
 	if (off == 0x08E || off == 0x090) { CW(0x1E4) = CR(0x1E4) & ~DIWH_ON; goto store; }     /* DIWHIGH counts no more (vecs.h) */
+	if (off - 0x0A0 < 0x40) { s = sr_raise(); paula_reg(off, v); sr_restore(s); return; }   /* AUDxLC, LEN, PER, VOL, DAT */
 	switch (off) {
 	case 0x096:
 		s = sr_raise();
@@ -869,12 +868,6 @@ void custom_write(u32 off, u16 v)
 		{ u16 old = dmacon; dmacon = (u16)((setclr(dmacon, v) & 0x07ff) | (dmacon & 0x2000)); paula_dmacon(old, dmacon); }
 		CW(0x096) = v; sr_restore(s);
 		if (blt.on == 2) blit_start(blt.hw);
-		break;
-	case 0x0A6: case 0x0B6: case 0x0C6: case 0x0D6:            /* AUDxPER */
-	case 0x0A8: case 0x0B8: case 0x0C8: case 0x0D8:            /* AUDxVOL */
-	case 0x0AA: case 0x0BA: case 0x0CA: case 0x0DA:            /* AUDxDAT (manual mode with the DMA off) */
-		CW(off) = v;
-		s = sr_raise(); paula_reg(off, v); sr_restore(s);
 		break;
 	case 0x09A:
 		s = sr_raise(); intena = (u16)(setclr(intena, v) & 0x7fff); CW(0x01C) = intena; CW(0x09A) = v;
@@ -887,13 +880,14 @@ void custom_write(u32 off, u16 v)
 		/* a finish some time ago that nobody asked for is cleared too; one just before may be that of a blit too short to be seen */
 		if (blt.on == 1 && (s32)(clk_now() - blt.irq) > 64) blit_done();
 		if (v & 0x8000) irq_soft |= (u16)(v & ~CR(0x01E));
+		else if (v & 0x0780) paula_sync(v >> 7);             /* an interrupt due before it is cleared too */
 		intreq = (u16)(setclr(intreq, v) & 0x7fff); irq_soft &= intreq; ir_show(); CW(0x09C) = v;
 		if (!(v & 0x8000) && (v & 0x0780)) paula_ack(v);
 		if (!(v & 0x8000) && (v & 0x0800) && paula_ser_ack) paula_ser_ack();
 		goto irq_set;
 	case 0x09E:
 		s = sr_raise();
-		{ u16 old = adkcon; adkcon = (u16)(setclr(adkcon, v) & 0x7fff);
+		{ u16 old = adkcon; paula_adk((u16)(setclr(old, v) & 0x7fff));
 		  if (((old ^ adkcon) & 0x0800) && paula_ser_brk) paula_ser_brk(adkcon & 0x0800); }   /* UARTBRK */
 		CW(0x010) = adkcon; CW(0x09E) = v; sr_restore(s);
 		break;
@@ -1252,7 +1246,7 @@ static u32 cia_tr_a, cia_tr_n;
  * write in qemu's speed set when done for every write). The stacked PC is the writing instruction's when qemu
  * restarts it; after completed write-backs (real 68040) it is the PC of the instruction executing when the
  * fault was detected, a later one (M68040 UM 8.2.1, 8.4.6). */
-struct dx_traps trap_tab;
+struct dx_traps trap_tab HIBSS;
 static u32 trap_smp;
 /* the site at pc in the table st of mask + 1 slots (lost: its count of samples no site holds); reg: the site's first
  * register (custom: its offset; CIA: diag.h struct dx_ciatraps' index) */
@@ -1283,7 +1277,7 @@ static inline void trap_note(u32 frame, u32 fa, u16 ssw, int wb)
  * HWProbe SPEED's Workbench part), while the table's cell "on" is set: per register (cia 1 CIA-A, 2 CIA-B; the faulted
  * address's register), one write in DX_SITE_SMP looked up as a site. Recorded on every write it cost the speed set's
  * "CIA-A DDRB write" 8 % (12955 to 14006 ns in qemu), so the cell keeps it to the measurement */
-struct dx_ciatraps cia_tab;
+struct dx_ciatraps cia_tab HIBSS;
 static u32 cia_smp;
 static inline void cia_note(u32 frame, int cia, u32 fa, u16 ssw, int wb)
 {
@@ -1631,8 +1625,7 @@ static int __attribute__((noinline)) fault_loop(u32 frame)
 	tr_drop = 1; (void)trace_c(frame); tr_drop = 0;
 	lp_pc = lq_pc = 0; lq_n = 0;
 	crash_loop_pc = F32(2); crash_loop_n = LOOP_N;
-	puts_("[mmu] fault loop given up: pc $"); hex(F32(2), 8); puts_(" addr $"); hex(F32(0x14), 8);
-	puts_(" ssw $"); hex(F16(0x0C), 4); puts_("\n");
+	logf_("[mmu] fault loop given up: pc $\010 addr $\010 ssw $\004\n", F32(2), F32(0x14), F16(0x0C));
 	return 0;
 }
 int acc_fault_c(u32 frame)
@@ -1705,7 +1698,7 @@ int trace_c(u32 frame)
 	if (!cus_tr) return 1;                       /* a read, or none */
 	cus_tr = 0;
 	/* two passes: every strobe cell gets its value back before any replay, since a replayed
-	 * write may read other cells (an INTREQ ack reads AUDxDAT, paula.c man_take) */
+	 * write may read other cells (an INTREQ ack reads AUDxDAT, paula.c kick) */
 	for (i = tr_lo; i < tr_hi; i++) {
 		u16 v = CR(i * 2), off = (u16)(i * 2), sent;
 		if (i >= ex_lo && i < ex_hi) { CW(off) = snap[i]; replay[i] = !tr_drop || v != snap[i]; }   /* as complete_wbs: the old value until custom_write */
@@ -1913,8 +1906,7 @@ SMALL int mmu_enable(void)
 	pte_low = mmu_pte(0); *pte_low |= MM_WP;          /* page 0: write protected (vbr.c vbr_guard_low; low_free) */
 	pte_ak = mmu_pte(AK_PAGE);                       /* its own page table: cd32/akiko.c ak_on changes it alone */
 	*ak_hook[0] = (u32)ak_hook[2];                   /* a program of the start before may have used Akiko (mmu_on pushes the caches) */
-	puts_("[mmu] full tables: "); dec_(mt.next); puts_(" of "); dec_(mt.size); puts_(" bytes at $");
-	hex(MM_FULL_TAB, 8); puts_(" (physical $"); hex(mt.p, 8); puts_(")\n");
+	logf_("[mmu] full tables: \017 of \017 bytes at $\010 (physical $\010)\n", mt.next, mt.size, MM_FULL_TAB, mt.p);
 	for (i = 0; i < r->n; i++)
 		if (mmu_mapped[i] < r->x[i].len) {
 			puts_("[mmu] table room used up: RAM from $"); hex(r->x[i].log + mmu_mapped[i], 8); puts_(" on stays unmapped and unused\n");

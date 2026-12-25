@@ -281,7 +281,7 @@ static SMALL void key_event(u8 code)
 	}
 	a = adb2ami[k];
 #ifdef KEYLOG                       /* test builds (make KEYLOG=1): every key event on the console */
-	puts_("[key] adb "); hex(code, 2); puts_(" amiga "); hex((u32)(a | up), 2); puts_("\n");
+	logf_("[key] adb \002 amiga \002\n", code, (u32)(a | up));
 #endif
 	if (a == 0xff) return;
 	kq_push((u8)(a | up));
@@ -329,7 +329,7 @@ void joy_newlib(u32 lib)            /* from addlib_hook, after exec's AddLibrary
 	ll_readjoyport_orig = lvo_call(*(volatile u32 *)4, -420, r);                    /* SetFunction */
 	lvo_call(*(volatile u32 *)4, -636, r);                                          /* CacheClearU */
 	ll_base = lib;
-	puts_("[vecs] lowlevel.library $"); hex(lib, 8); puts_(": ReadJoyPort patched\n");
+	logf_("[vecs] lowlevel.library $\010: ReadJoyPort patched\n", lib);
 }
 
 void joy_hook(void)
@@ -391,7 +391,7 @@ static void adb_input(const u8 *b, int len)
 		mouse_right = b1 == 2 || down2;
 #ifdef KEYLOG
 		{ static u8 lb = 0xff; u8 nb = (u8)(mouse_left | mouse_right << 1);
-		  if (nb != lb) { lb = nb; puts_("[btn] left "); hex(mouse_left, 1); puts_(" right "); hex(mouse_right, 1); puts_("\n"); } }
+		  if (nb != lb) { lb = nb; logf_("[btn] left \001 right \001\n", mouse_left, mouse_right); } }
 #endif
 		adb_mouse_c++;
 	}

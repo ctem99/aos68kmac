@@ -473,10 +473,10 @@ table", at address 0 as on a 68000.
   line when none was written. The signatures (312 lines x 8 planes, more for a programmed beam: "The beam"), the page bitmaps and the line records of the frame reuse
   for scrolling (below) are in exec memory (MEMF_PUBLIC, 43,208 bytes for 312 lines; taken at the start with the copper's buffer; the cartridge has no room for them),
   and so are the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, rnd_alloc)
-  and its tables (struct rtab, 20,988 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
-  holds, the line's sprite pixels, the ECS super-hires table; MEMF_PUBLIC and cleared,
-  fast RAM first) with the frame CLUT behind them (3,104 bytes; 24,092 in all). Without fast RAM (Memory Options Chip
-  Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 33,276 bytes of chip
+  and its tables (struct rtab, 31,004 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
+  holds, the line's sprite pixels, its line of chunky pixels and registers, the CLUT's colours, the ECS super-hires table, Paula's ring; MEMF_PUBLIC and cleared,
+  fast RAM first) with the frame CLUT behind them (3,104 bytes; 34,108 in all). Without fast RAM (Memory Options Chip
+  Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 43,292 bytes of chip
   RAM, and no frame CLUT. The
   cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
   "no memory for the renderer's tables") the renderer draws nothing. A new
@@ -707,7 +707,36 @@ table", at address 0 as on a 68000.
   23.7-24.5 us (HWProbe SPEED "Tick cost"; 21.8-21.9 before): the clock's sum and the two tests, for a regular tick and for
   an event near, are some 55 instructions more. An interrupt whose handler lasts longer than the time to the next one leaves
   the interrupted program some instructions: every third tick in a row that finds it at one place gives it 80 us, or the
-  regular period (ev_due). Paula's interrupts come with the mixer, at a regular tick; nothing is dispatched inside a redraw.
+  regular period (ev_due). Paula's channel interrupts are events of the same
+  kind (cart/paula.c paula_next; next entry); nothing is dispatched inside a redraw.
+- Paula's channels run on the machine's clock, not at the sound chip's pace (cart/paula.c). Each has the output sample it has come to
+  (22254.5 Hz). A write to $0A0-$0DA, DMACON, ADKCON or a clear in INTREQ first brings the channel, and those that modulate it, to the
+  sample at which it comes, then takes effect; a copper's move has the time of its line. A channel's interrupt is raised when its own
+  clock says so, by the tick set to that moment; a read of INTREQR brings the channels up to it too. By DMA a channel takes two samples
+  a line at most, so a period below 113.5 plays as 113.5 ([HRM] hard_5 "Limitations on Selection of Sampling Period"); a channel fed
+  by the CPU modulates the next one as one by DMA does. The LED's low-pass filter works at every level that is heard, not at Maximum alone.
+  A channel that ends holds its last sample, as the chip does, and fades in 92 ms.
+- The way to the sound chip: a ring of 2048 stereo samples in exec memory, held at 256 (11.5 ms) by the length of an output sample,
+  which moves by 0.16 % at most (3 cents). The mixer takes from it what the chip asks for. A chip that asks for more than has been
+  made (qemu's does for seconds after the first sound, when its sound output is behind) waits on its FIFO for up to 8 ms
+  (paula_short). What a tick held off for up to 76 ms has to make up for finds room in the ring; at 512 samples a blit of 12 ms cut the
+  sound off for tenths of a second.
+  Measured in qemu with -icount (before: writes and interrupts at the edges of blocks of 2.2 ms):
+
+  | Case | Now | Before |
+  |---|---|---|
+  | volume written by the copper on every second line, 15,600 writes in 100 frames | its tone of 500 Hz with 99 % of the power | no tone |
+  | 200 frames of buffers of 1.0026 ms (3,996) and of 0.5013 ms (7,992) | 3,996 and 7,755 interrupts | 1,793 and 1,810 |
+  | loop of 1,024 words at period 60 for 400 frames (122 at 113.5) | 122 interrupts | 231 |
+  | words of 1 ms in AUD0DAT on channel 1's volume | tone of 500 Hz | silence |
+  | tone of 8 kHz, the LED on against off | 21 % at Minimum, 17 % at Standard, 23 % at Maximum | 100 %, 100 %, nothing left |
+  | a sine by DMA in 345 pieces of 8 to 100 words from the interrupt | no step above 0.004 cycles (a word is 0.031), 0.17 % off the pitch | steps of up to 0.96 cycles |
+  | sounds of 64 to 1,000 words, periods 124 to 428, volumes 64, 32, 7 | as long as demanded within 3 samples of 22254.5 Hz, silence between; a volume written before the DMA lets the held sample be heard until it starts | within 1 |
+  | the same sounds beside a redraw a frame and blits of 12 ms | within 4 samples or 0.17 %; one of 4.5 ms plays twice where the program is held up for longer than that | the same |
+
+  Words by hand for each of which an interrupt is taken come late below about 250 us a word in qemu (period 300: 7,900 of 11,842 in 100
+  frames); each then plays once and the tone is lower. Time in qemu's instructions: four samples at once take 10.6 % of the processor at Minimum
+  (8.6 before), 14.8 at Standard (14.5) and 16.4 at Maximum (17.8), the LED's filter 3.4 more; a tick without sound 25.0 us (24.2).
 - timer.device's ReadEClock and GetSysTime (LVO -60 and -66) are led by SetFunction through cart.S clk_eclock and
   clk_systime (vecs.c clk_hook, as dos.library comes): the CIAs are counted up to now first (cia_now, by a Line-A word at
   any IPL; the tick leaves out what was counted), an interrupt due by that is taken, then the original reads its timer. The
@@ -1495,7 +1524,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
-| $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
+| $60-$62 | cart/paula.c sv_paula: the four channels (DMA place and fraction, the buffer latched for after it, period, volume, the word in hand, the output sample each has come to), the ring of output samples, the output clock with its servo and the filters | |
 
 The blitter has no part: one whose rows are not all moved or whose time is not over
 is finished before a state is saved or loaded (cart/sav.c sav_take, chip.c blit_all), and its registers are cells. A blit that waits for its

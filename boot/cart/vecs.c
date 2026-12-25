@@ -249,17 +249,16 @@ static __attribute__((noinline, optimize("Os"))) void putc_(char c)
 }
 __attribute__((noinline)) void puts_(const char *s) { while (*s) { if (*s == '\n') putc_('\r'); putc_(*s++); } }
 __attribute__((noinline)) void hex(u32 v, int n) { static const char h[] = "0123456789abcdef"; while (n--) putc_(h[(v >> (4 * n)) & 15]); }
-/* f, its characters 1-8 each replaced by the next argument in that many hexadecimal digits */
-static __attribute__((noinline, optimize("Os"))) void logf_(const char *f, ...)
+/* f, its characters 1-8 each replaced by the next argument in that many hexadecimal digits, 14 by one that is a text, 15 by one in decimal */
+__attribute__((noinline, optimize("Os"))) void logf_(const char *f, ...)
 {
 	__builtin_va_list a;
 	char b[2] = { 0, 0 };
 	__builtin_va_start(a, f);
-	while ((b[0] = *f++)) if (b[0] <= 8) hex(__builtin_va_arg(a, u32), b[0]); else puts_(b);
+	while ((b[0] = *f++)) if (b[0] <= 8) hex(__builtin_va_arg(a, u32), b[0]); else if (b[0] == 15) dec_(__builtin_va_arg(a, u32)); else puts_(b[0] == 14 ? __builtin_va_arg(a, const char *) : b);
 	__builtin_va_end(a);
 }
 #else
-static inline void logf_(const char *f, ...) { (void)f; }
 #endif
 static u32 be32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
 
@@ -576,7 +575,7 @@ static int clut_direct;
 static u8 rnd_force, *rnd_copy;                  /* exec memory (sig_alloc): the frame buffer's rows */
 u32 rnd_chk, rnd_chkbad, rnd_chkrow, rnd_chkoff;
 static u32 rnd_chkw[4];                          /* the checks by the render's way */
-static u32 clut_cur[256];
+static u32 *clut_cur;
 /* the four pixels of 8 bits show other colours (the copy's CLUT behind its rows) */
 static RC_COLD int rnd_colcmp(u32 c, u32 q)
 {
@@ -615,8 +614,7 @@ static RC_COLD void rnd_check(void)
 		rnd_chkrow = v[1]; rnd_chkbad++;
 	}
 	rnd_force = 0; was = rnd_full; rnd_chkw[w]++;
-	if (!(++rnd_chk & 15)) { puts_("[rndchecks] "); hex(rnd_chk, 4); puts_(" unlike "); hex(rnd_chkbad, 4); puts_(" other display "); hex(rnd_chkoff, 4);
-		puts_(" ways"); for (i = 0; i < 4; i++) { puts_(" "); hex(rnd_chkw[i], 4); } puts_("\n"); }
+	if (!(++rnd_chk & 15)) { logf_("[rndchecks] \004 unlike \004 other display \004 ways", rnd_chk, rnd_chkbad, rnd_chkoff); for (i = 0; i < 4; i++) { puts_(" "); hex(rnd_chkw[i], 4); } puts_("\n"); }
 }
 #endif
 static void rnd_alloc(void), sig_alloc(void), mb_alloc(void);
@@ -630,7 +628,7 @@ static u8 clut_dafb;                /* 8-bit DAFB video: clut_own follows the ch
 #define T1_LATCH 200u                   /* VIA1 timer 1 with no event set: a tick every T1_PER clocks (258 us, 3878 a second) */
 #define T1_PER   (T1_LATCH + 2)         /* the counter goes from the latch to -1 */
 #define EV_MIN   39u                    /* 50 us: no event's tick comes nearer to the clock's present (ev_set) */
-enum { EV_CIA, EV_BEAM, EV_BLIT, EV_N };        /* the events' sources (ev_next) */
+enum { EV_CIA, EV_BEAM, EV_AUD, EV_BLIT, EV_N };        /* the events' sources (ev_next) */
 static u8 ev_new = (1 << EV_N) - 1;     /* bit n: source n's next event is to be worked out again */
 static u16 vpos_c;
 static u8 vbl_pend;
@@ -666,8 +664,8 @@ static volatile u32 clk_c;          /* VIA clocks up to t2_last: the ticks' sum 
  * display's frame rate where the totals have a lower one); graphics writes both from its MonitorSpec. Users: VPOSR/VHPOSR
  * (V8-V10, H), VERTB, the copper's lines (copper_run, cop_lines), CIA-B TOD (HSYNC: the lines). */
 #define CC_PAL(n) ((n) * 115793u >> 3)   /* n PAL colour clocks in VIA clocks x 65536 */
-u32 beam_lq = CC_PAL(227);   /* VIA clocks x 65536 a line */
-static u32 beam_own = CC_PAL(227);  /* the same with the Amiga's colour clock: beam_lq unless scaled (render_line) */
+u32 beam_lq = CC_PAL(227);          /* VIA clocks x 65536 a line */
+u32 beam_own = CC_PAL(227);         /* the same with the Amiga's colour clock: beam_lq unless scaled (render_line, paula.c rates) */
 static u16 beam_hcc = 227;          /* colour clocks a line */
 static u16 beam_lines = 312;        /* lines of a short field */
 static u16 frame_lines = 313;       /* lines of the frame the beam is in (LOF is set from the start: a long one) */
@@ -718,8 +716,7 @@ __attribute__((noinline, optimize("Os"))) void beam_set(void)
 	ln_due = ln_n && ln_n < beam_nl();
 	if (beam_said < 16) {                       /* a program that switches the beam all the time: 16 lines */
 		beam_said++;
-		puts_("[vecs] beam: BEAMCON0 $"); hex(bc, 4); puts_(", "); dec_(lines); puts_(" lines of ");
-		dec_(hcc); puts_(" colour clocks\n");
+		logf_("[vecs] beam: BEAMCON0 $\004, \017 lines of \017 colour clocks\n", bc, lines, hcc);
 	}
 }
 /* the lines a frame that starts now has (the tick at the frame's start): a line more in a long field (LOF set), with
@@ -910,15 +907,15 @@ static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
 	if (cop_idle < 2 && (dmacon & 0x0280) != 0x0280) cop_idle++;
 	ci_next = ci_done = 0; ci_frame = f; ci_cw = 0;
 }
-/* When a blit starts that is written now: the clock; for one of the copper's the start of its move's line (vpos_c's is
- * t2_acc before clk_c), or the end of the blit before, which it may have waited for */
-__attribute__((noinline, optimize("Os"))) u32 ci_clk(void)
+/* The time of a write to a sound register, or of a blit's start (b): the clock; for the copper's the start of its move's line
+ * (vpos_c's is t2_acc before clk_c), or the end of the blit before a blit, which it may have waited for */
+__attribute__((noinline, optimize("Os"))) u32 ci_clk(int b)
 {
 	u32 now = clk_now(), t = ci_done - 1u - vpos_c;
 	if (!ci_in) return now;
 	if (ci_frame != vbl_n) t -= frame_lines;
 	t = clk_c + (u32)((s32)(t * beam_lq - t2_acc) >> 16);
-	if ((s32)(blt.end - t) > 0) t = blt.end;
+	if (b && (s32)(blt.end - t) > 0) t = blt.end;
 	return (s32)(now - t) < 0 ? now : t;
 }
 /* the copper's DMA goes off (custom_write, before dmacon changes): the moves the beam has passed are made and what they
@@ -1058,7 +1055,7 @@ static int disp_set(int b)
 		disp_said[alev[b]] = h;
 		m68k_patch_handler(h);
 		if (said_n < 16) said_n++; else return b;
-		puts_("[vecs] level "); dec_(alev[b]); puts_(" interrupts to a program's handler at $"); hex(h, 8); puts_("\n");
+		logf_("[vecs] level \017 interrupts to a program's handler at $\010\n", alev[b], h);
 	}
 	return b;
 }
@@ -1261,6 +1258,7 @@ static __attribute__((noinline, optimize("Os"))) void ev_next(void)
 		}
 		ev_at[EV_BEAM] = ev_line(ln > vpos_c ? ln - vpos_c : 1);
 	}
+	if (ev_new & 1 << EV_AUD) ev_at[EV_AUD] = paula_next(clk_c);     /* a sound channel's */
 	if (ev_new & 1 << EV_BLIT) {                     /* a blit's finish, for its interrupt; behind a handler asked for 8 times */
 		x = 60000;
 		if (intena & 0x0040) {
@@ -1295,6 +1293,19 @@ static __attribute__((noinline, optimize("Os"))) void ev_cia(int now)
 	if (in_render || in_tick) return;
 	ev_next();
 	if (now && intreq & intena & 0x2008) ev_set(clk_c);
+}
+/* Paula (paula.c): a channel's next interrupt has another time (now: one was raised, out of a tick); a channel's INTREQ bit set, dispatched at the end of the write that did it */
+__attribute__((optimize("Os"))) void ev_aud(int now)
+{
+	ev_new |= 1 << EV_AUD;
+	if (in_render || in_tick) return;
+	ev_next();
+	if (now && intreq & intena & 0x0780) ev_set(clk_c);
+}
+__attribute__((optimize("Os"))) void aud_irq(u16 bit)
+{
+	intreq |= bit; ir_show();
+	if (!in_tick && !in_render) { irq_soft |= bit; irq_new = -1; }
 }
 /* a blit started with BLIT enabled (chip.c). Its tick may come nearer than EV_MIN: the next one needs another write of the program's */
 __attribute__((noinline, optimize("Os"))) void ev_blit(void)
@@ -1333,8 +1344,10 @@ __attribute__((optimize("Os"))) void vb_poll(u32 frame)
 {
 	static u32 last;
 	u32 n = vbl_n, fa = *(volatile u32 *)(frame + 0x14);
+	u16 ipl = *(volatile u16 *)frame & 0x0700, s;
 	if (!(fa & 4)) { if (fd_bytr) fd_bytr(fa); return; }   /* DSKBYTR */
-	if ((*(volatile u16 *)frame & 0x0700) >= 0x0300) return;
+	if (paula_busy_tick) { s = sr_raise(); paula_poll(ipl >= 0x0600); sr_restore(s); }
+	if (ipl >= 0x0300) return;
 	beam_live();                                     /* first: a copper move to INTREQ up to now writes the cell */
 	ir_show();
 	if (n == last + 1 && (intena & 0x4000) && (intena & 0x0030)) CW(0x01E) |= 0x0020;
@@ -1374,11 +1387,13 @@ COLD void joy_test(u16 v)
 int vecs_service(int ipl, u32 pc, u32 fv)
 {
 	int r, nest = in_render;
-	u32 t0 = nest ? clk_now() : 0;
+	u32 t0 = nest | paula_man ? clk_now() : 0;
 	in_tick++;
+	if (!nest) paula_t0 = t0;
 	r = vecs_service1(ipl, pc, fv);
 	in_tick--;
 	if (nest) rnd_part[RP_NEST] += clk_since(t0);    /* a tick nested in a render (diag.h RP_NEST) */
+	else if (t0) { paula_held += clk_since(t0); paula_t0 = 0; }      /* time the program that feeds Paula by hand did not have */
 	return r;
 }
 /* A tick in the Amiga's code at pc, below level 3, while frames are held for its beam poll (beam_hold): gone on when it did more to the
@@ -1423,8 +1438,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	if (asc_dead && !l5_said) { l5_said = 1; puts_("[vecs] sound chip interrupt storm (level 5): FIFO mode off, audio.device silent\n"); }
 	if (!fv_seen) {
 		fv_seen = 1;
-		puts_("[vecs] first VIA1 tick via vector offset "); hex(fv & 0xfff, 3);
-		puts_((fv & 0xfff) == 0x78 ? " (level 6: GLUE A/UX mapping)\n" : " (not level 6: GLUE classic mapping?)\n");
+		logf_("[vecs] first VIA1 tick via vector offset \003\016", fv & 0xfff, (fv & 0xfff) == 0x78 ? " (level 6: GLUE A/UX mapping)\n" : " (not level 6: GLUE classic mapping?)\n");
 	}
 	if (hk) {
 		static u32 hb_frame;
@@ -1464,7 +1478,6 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		}
 		if (pot_t0) pot_tick(now);
 		if (hk) {
-		audio_tick(hk);                                      /* Paula (paula.c): manual-mode words on the wall clock */
 		if (dev_tick) dev_tick(hk);                          /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
 		}
 		if (key_wait) {                                      /* the keyboard (below) */
@@ -1491,6 +1504,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		/* a frame begun with another list (COP1LC): its moves from the frame's start, not the last list's */
 		if (vbl_n != vb0 && ci_lc != COP_LC() && !in_render) copper_run();
 		ci_apply(vpos_c);
+		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
 		if (render) {
 			if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
 			render_due = beam_n < 16; render_wait = 0; render_gap = 0;
@@ -1594,7 +1608,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 				 * counts: one that was clear when this tick began was cleared by its handler and raised
 				 * again, a new event (devices complete requests via PORTS on every tick under load). */
 				if (b == last_bit && ((ir_in >> b) & 1) && (same_c += hk != 0) > 2000) {
-					puts_("[vecs] INTREQ bit "); hex((u32)b, 2); puts_(" never cleared; dropped\n");
+					logf_("[vecs] INTREQ bit \002 never cleared; dropped\n", b);
 					intreq &= (u16)~(1u << b); ir_show(); same_c = 0; return -1;
 				}
 				if (b != last_bit || !((ir_in >> b) & 1)) same_c = 0;
@@ -2134,7 +2148,7 @@ static COLD void give_pages(const u32 *pages)
 		return;
 	}
 	boot_tables(r);          /* fits: stage 2 built this layout's boot tables but for these pages, in the smaller area */
-	puts_("[vecs] pages given to fast RAM: "); dec_(n); puts_("\n");
+	logf_("[vecs] pages given to fast RAM: \017\n", n);
 }
 
 /* cart.S goaway (ColdReboot, CrashReset): IPL 7, the data cache pushed and off, on istack (the stack of the caller may
@@ -2163,7 +2177,8 @@ COLD void boot_rebuild(void)
  * so floppy images kept across the ColdReboot are not kept (they come back from their SCSI disks). */
 /* the RAM layout's word of HWX (memmap.h MM_HWX7; 0 without HWX: the -kernel bench) */
 static u32 hwx7(void) { return *MM_HWX_MAGIC == 0x414F5358 ? *MM_HWX7 : 0; }
-static struct mm_rec relaid HIBSS;
+#define relaid (*(struct mm_rec *)crash_sec)       /* crash.c's sector buffers: a crash here is one before exec runs */
+_Static_assert(sizeof(struct mm_rec) <= 1024, "crash_sec");
 static COLD void relayout(u32 chip, u32 p96)
 {
 	struct mm_rec *r = MREC;
@@ -2184,7 +2199,7 @@ static COLD void relayout(u32 chip, u32 p96)
 	}
 	*(volatile u32 *)0x00F7F400 = 0;                 /* floppy/drive.c FDINFO: no kept images */
 	if (!r->p96 && *MM_HWX_MAGIC == 0x414F5358) *MM_HWX7 &= ~MM_X7_P96;   /* no Picasso96 memory laid out: the setting with it */
-	puts_("[vecs] chip RAM "); dec_(chip >> 10); puts_(" KB, Picasso96 memory "); dec_(relaid.p96 >> 10); puts_(" KB: memory laid out again\n");
+	logf_("[vecs] chip RAM \017 KB, Picasso96 memory \017 KB: memory laid out again\n", chip >> 10, relaid.p96 >> 10);
 }
 
 /* exec's cold start sizes chip RAM up to LOC_MEM_UPPER, 2 MB (coldstart.asm 862-879: a 16 KB step,
@@ -2260,8 +2275,7 @@ static COLD void kept_exec(u32 lim)
 			if (!patch_ttregs(kept_x.lo, kept_x.hi)) continue;
 			patch_locmem(kept_x.lo, MREC->chip);
 			patch_extmem(kept_x.lo, lim);
-			puts_("[vecs] exec kept in RAM at $"); hex(kept_x.lo, 8);
-			puts_(": patched as Kickstart's, DISABLE/ENABLE to stubs: "); hex((u32)patch_intena(kept_x.lo, kept_x.hi), 2);
+			logf_("[vecs] exec kept in RAM at $\010: patched as Kickstart's, DISABLE/ENABLE to stubs: \002", kept_x.lo, (u32)patch_intena(kept_x.lo, kept_x.hi));
 			if ((kept_x.fit = patch_goaway(kept_x.lo, kept_x.hi) & ~1u) != 0) kept_x.fit += KEPT_FIT;
 			else puts_(", GoAway not found");
 			puts_("\n");
@@ -2287,7 +2301,7 @@ COLD void vecs_early(void)
 		scc = HWINFO[8];
 		dual_scc = (HWINFO[2] & 2) != 0;
 		HWINFO[13]++;
-		puts_("\r\n[vecs] cartridge early hook (exec coldstart), boot #"); hex(HWINFO[13], 2); puts_("\n");
+		logf_("\r\n[vecs] cartridge early hook (exec coldstart), boot #\002\n", HWINFO[13]);
 	} else {
 		scc = 0x5000C020;        /* bootinfo not parsed yet; q800 value (qemu q800.c SCC_BASE) */
 		scc_init();
@@ -2364,9 +2378,9 @@ COLD void vecs_early(void)
 		else if (!patch_ttregs(MM_KS, KS_END)) puts_("[vecs] TypeOfCPU's TT register setup not found\n");
 		if (!patch_extmem(MM_KS, lim)) puts_("[vecs] $C00000 memory sizing not found: the fast RAM limit cannot cover it\n");
 		else if (lim == 0) puts_("[vecs] no $C00000 memory: exec's sizing skipped\n");
-		else if (lim < EXT_HI - EXT_LO) { puts_("[vecs] exec's $C00000 memory sizing up to $"); hex(EXT_LO + lim / EXT_BLOCK * EXT_BLOCK, 8); puts_("\n"); }
+		else if (lim < EXT_HI - EXT_LO) { logf_("[vecs] exec's $C00000 memory sizing up to $\010\n", EXT_LO + lim / EXT_BLOCK * EXT_BLOCK); }
 		ks_find(MM_KS, MM_KS + 0x800, pcm, 4, nops, 4, 1);
-		if ((pr = patch_ramprobe()) != 0) { puts_("[vecs] diag init's RAM probe at $08000000 skipped ($"); hex(pr, 8); puts_(")\n"); }
+		if ((pr = patch_ramprobe()) != 0) { logf_("[vecs] diag init's RAM probe at $08000000 skipped ($\010)\n", pr); }
 		{
 			static const char *const what[3] = { "bus error vector kept", "Zorro III configuration skipped",
 				"RAM sizing at $08000000 skipped" };
@@ -2429,7 +2443,7 @@ COLD int ires_check(u32 res, u32 seg)
 	ires_refused_c++;
 	id = *(const char **)(res + 18);                    /* rt_IdString (exec/resident.h) */
 	if (!id) id = *(const char **)(res + 14);           /* rt_Name */
-	puts_("[mmu] not started, writes the MMU registers: "); puts_(id); puts_("\n");
+	logf_("[mmu] not started, writes the MMU registers: \016\n", id);
 	r[0] = 256; r[1] = 1; r[2] = r[3] = r[4] = r[5] = 0;   /* MEMF_PUBLIC */
 	m = (char *)lvo_call(eb, -198, r);                  /* AllocMem */
 	r[3] = (u32)"intuition.library"; r[0] = 39;         /* a1 name, d0 version */
@@ -2503,9 +2517,8 @@ own:
 	/* reported while the Amiga table holds exec's handler: a program's own handler expects it */
 	if (h == vbr_exec_tab[v & 255] && (exc_count++ < 32 || own_alert[0])) {
 		u32 eb = *(volatile u32 *)4;
-		puts_("[exc] vector "); hex(v, 2); puts_(" sr "); hex(sr, 4); puts_(" pc "); hex(pc, 8);
-		puts_(" fmt "); hex(fv >> 12, 1);
-		if ((fv >> 12) == 7) { puts_(" addr "); hex(*(volatile u32 *)(frame + 0x14), 8); puts_(" ssw "); hex(*(volatile u16 *)(frame + 0x0C), 4); }
+		logf_("[exc] vector \002 sr \004 pc \010 fmt \001", v, sr, pc, fv >> 12);
+		if ((fv >> 12) == 7) { logf_(" addr \010 ssw \004", *(volatile u32 *)(frame + 0x14), *(volatile u16 *)(frame + 0x0C)); }
 		if (eb && ram_addr(eb)) { puts_(" task "); put_name(*(volatile u32 *)(eb + 0x114)); }
 		puts_("\n");
 	}
@@ -2516,7 +2529,7 @@ own:
 
 void alert_report(u32 num, u32 caller)
 {
-	puts_("[alert] Alert("); hex(num, 8); puts_(") from "); hex(caller, 8); puts_("\n");
+	logf_("[alert] Alert(\010) from \010\n", num, caller);
 	crash_alert(num, caller);
 }
 
@@ -2541,7 +2554,7 @@ void macirq_report(u32 fv)
 	lvl &= 7;
 	if (lvl == 5) { l5_service(); return; }
 	irq_unexp[lvl]++;
-	if (macirq_count[lvl]++ == 0) { puts_("[vecs] Mac interrupt at level "); hex(lvl, 1); puts_(lvl == 3 ? " (first; Ethernet: quieted)\n" : " (first)\n"); }
+	if (macirq_count[lvl]++ == 0) { logf_("[vecs] Mac interrupt at level \001\016", lvl, lvl == 3 ? " (first; Ethernet: quieted)\n" : " (first)\n"); }
 	if (lvl == 2) { volatile u8 *v2 = (volatile u8 *)HWINFO[10]; v2[0x1C00] = 0x7f; v2[0x1A00] = 0x7f; }
 	if (lvl == 3) sonic_quiet();
 	if (lvl == 4) { volatile u8 *c = (volatile u8 *)(scc + 2); *c = 9; *c = 0; *c = 0; *c = 0x38; }  /* MIE off, reset IUS */
@@ -2559,6 +2572,17 @@ int scc_service(int ipl)
 	return -1;
 }
 
+/* the heartbeat's counters that are shown when they are not 0: those from i up to e */
+static COLD __attribute__((noinline)) void hb_some(int i, int e)
+{
+	static const struct { const char *f; const volatile u32 *v; } c[11] = {
+		{ " snd \006", &l5_c }, { " exc \004", &exc_count },
+		{ " aund \004", &paula_under_c }, { " movem \004", &cmfaults_c }, { " traced \006", &trfaults_c }, { " low \006", &lowfaults_c },
+		{ " rd \006", &rdfaults_c }, { " ciard \006", &ciardfaults_c }, { " mmuprobe \002", &super_probe_c }, { " mmuref \002", &ires_refused_c },
+		{ " isover \002", &ist_over_c },
+	};
+	for (; i < e; i++) if (*c[i].v) logf_(c[i].f, *c[i].v);
+}
 static COLD __attribute__((noinline)) void heartbeat(u32 pc, u32 ipl)
 {
 	volatile u8 *v = (volatile u8 *)0x50F00000;
@@ -2570,23 +2594,15 @@ static COLD __attribute__((noinline)) void heartbeat(u32 pc, u32 ipl)
 	logf_("[hb] t \010 frame \006 pc \010 ipl \001",
 	      ticks_c, frames_c, pc, ipl);
 	if (eb && ram_addr(eb)) {
-		puts_(" idn "); hex(*(volatile u8 *)(eb + 0x126), 2); puts_(" task "); put_name(*(volatile u32 *)(eb + 0x114));
+		logf_(" idn \002 task ", *(volatile u8 *)(eb + 0x126)); put_name(*(volatile u32 *)(eb + 0x114));
 	}
-	for (i = 2; i < 6; i++) if (macirq_count[i]) { puts_(" irq"); hex(i, 1); puts_("="); hex(macirq_count[i], 6); }
-	if (l5_c) { puts_(" snd "); hex(l5_c, 6); }
-	if (exc_count) { puts_(" exc "); hex(exc_count, 4); }
+	for (i = 2; i < 6; i++) if (macirq_count[i]) logf_(" irq\001=\006", i, macirq_count[i]);
+	hb_some(0, 2);
 	logf_(" wr \006 ciaw \006 blit \005 big \005 aud \005 dma \004",
 	      wfaults_c, ciafaults_c, blits_c, bigblits_c, aud_irqs_c, dmacon);
-	if (paula_under_c) { puts_(" aund "); hex(paula_under_c, 4); }
-	if (cmfaults_c) { puts_(" movem "); hex(cmfaults_c, 4); }
-	if (trfaults_c) { puts_(" traced "); hex(trfaults_c, 6); }
-	if (lowfaults_c) { puts_(" low "); hex(lowfaults_c, 6); }
-	if (rdfaults_c) { puts_(" rd "); hex(rdfaults_c, 6); }
-	if (ciardfaults_c) { puts_(" ciard "); hex(ciardfaults_c, 6); }
-	if (super_probe_c) { puts_(" mmuprobe "); hex(super_probe_c, 2); }
-	if (ires_refused_c) { puts_(" mmuref "); hex(ires_refused_c, 2); }
-	puts_(" is "); hex(ist_deep, 4);     /* vbr.c: the interrupt stack's deepest use, bytes */
-	if (ist_over_c) { puts_(" isover "); hex(ist_over_c, 2); }
+	hb_some(2, 10);
+	logf_(" is \004", ist_deep);         /* vbr.c: the interrupt stack's deepest use, bytes */
+	hb_some(10, 11);
 	{ u32 cacr; __asm__ volatile("movec %%cacr, %0" : "=d"(cacr)); puts_(" cacr "); hex(cacr, 8); }   /* tick: supervisor */
 	logf_(" adb \006/\004 st \002\001 keys \004 mouse \004 btn \003 kd \003 ma \002 mb \002 pra \002 ddra \002 pot \004 via ier \002 ifr \002 acr \002 b \002 ie \004 ir \004 rnd \010/\006/\004/\004",
 	      adb_sr_c, adb_replies_c, adb_last_status, adb_last_state, adb_keys_c, adb_mouse_c, adb_btn_c, keys_delivered, mask_a, mask_b, CIAA(0), CIAA(2), CR(0x016), v[0x1C00], v[0x1A00], v[0x1600], v[0], intena, intreq, rnd_clk, rnd_rows, rnd_full, rnd_max);
@@ -2786,7 +2802,7 @@ static COLD void add_fast_ram(void)
 				mi_phys(lo + take, hi, MI_NOTUSED);
 				if (take) {
 					add_mem(lo, take, lent_w && k == fr_n - 1 ? (u32)-6 : 0);   /* the lent boot tables: the last range */
-					puts_("[vecs] fast RAM $"); hex(lo, 8); puts_("-$"); hex(lo + take - 1, 8); puts_(" ("); dec_(take >> 10); puts_(" KB)\n");
+					logf_("[vecs] fast RAM $\010-$\010 (\017 KB)\n", lo, lo + take - 1, take >> 10);
 					total += take; ranges++;
 				}
 			}
@@ -2823,12 +2839,10 @@ static COLD void add_fast_ram(void)
 		}
 		mem_info.ram_map[i] = m;
 	}
-	puts_("[vecs] RAM summary: "); dec_((u32)ck_n); puts_(" range(s), "); dec_(ram_size >> 20); puts_(" MB; block at $");
-	hex(b, 8); puts_(", chip RAM "); dec_(r->chip >> 10); puts_(" KB (exec: "); dec_(*(volatile u32 *)(eb + 0x3E) >> 10); puts_(" KB); "); dec_((u32)ranges); puts_(" fast range(s) added, fast RAM total ");
-	dec_(total >> 10); puts_(" KB");
-	if (ext) { puts_(" (with exec's $C00000 memory, "); dec_(ext >> 10); puts_(" KB)"); }
-	if (fast_limit != 0xFFFFFFFF) { puts_(" (boot settings: at most "); dec_(fast_limit >> 10); puts_(" KB)"); }
-	puts_("; available "); dec_(mem_info.fast_max >> 10); puts_(" KB\n");
+	logf_("[vecs] RAM summary: \017 range(s), \017 MB; block at $\010, chip RAM \017 KB (exec: \017 KB); \017 fast range(s) added, fast RAM total \017 KB", (u32)ck_n, ram_size >> 20, b, r->chip >> 10, *(volatile u32 *)(eb + 0x3E) >> 10, (u32)ranges, total >> 10);
+	if (ext) { logf_(" (with exec's $C00000 memory, \017 KB)", ext >> 10); }
+	if (fast_limit != 0xFFFFFFFF) { logf_(" (boot settings: at most \017 KB)", fast_limit >> 10); }
+	logf_("; available \017 KB\n", mem_info.fast_max >> 10);
 }
 
 /* Boot settings (HWINFO format 3, written by the boot selector in stage 2; bootsel.h):
@@ -2861,15 +2875,13 @@ static COLD void boot_settings(void)
 	puts_("[vecs] boot settings ("); puts_(src_name[(f >> 16) & 3]); puts_("): chip set "); puts_(cs_name[chip_set]);
 	puts_(chip_ntsc ? ", Agnus NTSC" : ", Agnus PAL");
 	puts_(", fast RAM "); if (fast_limit == 0xFFFFFFFF) puts_("all"); else { dec_(fast_limit >> 10); puts_(" KB max"); }
-	puts_(rtg_off ? ", P96 Mac.card off" : ", P96 Mac.card on"); puts_(", joystick layer ");
-	puts_(joy_on ? "on" : "off"); puts_(", layout "); puts_(joy_layout == 2 ? "CD32" : joy_layout == 1 ? "2 Buttons" : "1 Button");
-	puts_(render_div == UPD_AUTO ? ", display updates automatic" : render_div == 2 ? ", display every second frame" : ", display every frame");
+	logf_("\016, joystick layer \016, layout \016\016", rtg_off ? ", P96 Mac.card off" : ", P96 Mac.card on", joy_on ? "on" : "off", joy_layout == 2 ? "CD32" : joy_layout == 1 ? "2 Buttons" : "1 Button", render_div == UPD_AUTO ? ", display updates automatic" : render_div == 2 ? ", display every second frame" : ", display every frame");
 	/* Paula level (HWX, autocfg.h), handed over by stage 2 and set by the Early Startup Control */
 	{
 		static const char *const pl_name[4] = { "Disabled", "Minimum", "Standard", "Maximum" };
 		volatile u32 *x = (volatile u32 *)(0x00F7F000 + HWX_OFF);
 		if (x[0] == HWX_MAGIC && x[3] < PAULA_LEVELS) paula_level = (u8)x[3];
-		puts_(", Paula "); puts_(pl_name[paula_level & 3]); puts_("\n");
+		logf_(", Paula \016\n", pl_name[paula_level & 3]);
 	}
 	cpu_settings(f);
 }
@@ -2951,10 +2963,9 @@ COLD void vecs_init(void)
 		boot_settings();
 	} else {
 		bootinfo();
-		puts_("[vecs] chip set "); puts_(cs_name[chip_set]); puts_(chip_ntsc ? ", Agnus NTSC\n" : "\n");
+		logf_("[vecs] chip set \016\016", cs_name[chip_set], chip_ntsc ? ", Agnus NTSC\n" : "\n");
 	}
-	puts_("[vecs] resident init: fb "); hex(fb, 8); puts_(" "); hex(fbw, 4); puts_("x"); hex(fbh, 4);
-	puts_(" depth "); hex(fbdepth, 2); puts_(" row "); hex(fbrow, 4); puts_(" scc "); hex(scc, 8); puts_("\n");
+	logf_("[vecs] resident init: fb \010 \004x\004 depth \002 row \004 scc \010\n", fb, fbw, fbh, fbdepth, fbrow, scc);
 	/* 8-bit built-in video (DAFB: qemu q800, Quadra 700/800/900/950, Centris/Quadra 610/650 by Gestalt
 	 * machine type): the CLUT is set to RGB332 here for every chip set, and with AGA the renderer then
 	 * loads it itself (clut_own, clut_load()). Not only the loader's CLUT: after a ColdReboot (Early
@@ -3093,7 +3104,7 @@ static u32 pix(u16 c)                                      /* 12-bit Amiga colou
  *     red/green, 4 blue), like the OCS build. */
 #define DAFB_RESET (*(volatile u32 *)0xF9800200)
 #define DAFB_LUT   (*(volatile u8 *)0xF9800213)
-static u32 clut_cur[256];
+static u32 *clut_cur;                   /* the CLUT's colours, in rtab; none (0) before rnd_alloc: each load is then a whole one */
 static int clut_valid, clut_direct;
 static u8 clut_332;                     /* clut_cur holds RGB332 (clut_load(0)) */
 static __attribute__((noinline)) u32 rgb332(u32 i) { return ((i >> 5) * 255 / 7) << 16 | (((i >> 2) & 7) * 255 / 7) << 8 | ((i & 3) * 85); }
@@ -3108,9 +3119,9 @@ static void clut_load(const u32 *rgb)
 	for (i = 0; i < n; i++) {
 		u32 c = rgb ? rgb[i] : rgb332(i);
 		DAFB_LUT = (u8)(c >> 16); DAFB_LUT = (u8)(c >> 8); DAFB_LUT = (u8)c;
-		clut_cur[i] = c;
+		if (clut_cur) clut_cur[i] = c;
 	}
-	clut_valid = 1;
+	clut_valid = clut_cur != 0;
 }
 /* the SAGA module's colours (saga/saga.c), whatever the CLUT holds: rgb the pixels' own, 0 RGB332 */
 COLD void clut_set(const u32 *rgb) { clut_valid = 0; clut_direct = rgb != 0; clut_load(rgb); }
@@ -3284,7 +3295,7 @@ static COLD void rnd_alloc(void)
 	{
 		extern u32 bc_buf, bc_size;                      /* chip.c blit_check: the cross-check build's copies of D */
 		bc_buf = exec_alloc(0x00100000u, 0x0001); bc_size = bc_buf ? 0x00100000u : 0;
-		puts_("[blitcheck] cross-check build: "); dec_(bc_size); puts_(" bytes for the copies at $"); hex(bc_buf, 8); puts_("\n");
+		logf_("[blitcheck] cross-check build: \017 bytes for the copies at $\010\n", bc_size, bc_buf);
 	}
 #endif
 	m = exec_alloc(EV_BIG * sizeof(struct cev) + RGBL_N * 4 + MAXSP + 2 * CI_BIG * sizeof(struct cim) + 2 * sizeof(struct cslot) + SPR_CQ, 0x0005);
@@ -3295,9 +3306,8 @@ static COLD void rnd_alloc(void)
 		ev_buf = (struct cev *)m; ev_max = m ? EV_BIG : 0;      /* the moves of copper interrupts stay */
 		return;
 	}
-	puts_("[vecs] renderer's tables: "); dec_(n + (m ? sizeof(struct xmt) : EV_OWN)); puts_(" bytes at $"); hex(t, 8);
-	puts_(m ? ", moves in fast RAM\n" : ", the moves with them\n");
-	rtab = (struct rtab *)t; spr_sv = rtab->sv; spr_ent = rtab->ent; paula_mem(rtab->mq);
+	logf_("[vecs] renderer's tables: \017 bytes at $\010\016", n + (m ? sizeof(struct xmt) : EV_OWN), t, m ? ", moves in fast RAM\n" : ", the moves with them\n");
+	rtab = (struct rtab *)t; clut_cur = rtab->clut; spr_sv = rtab->sv; spr_ent = rtab->ent; paula_mem(rtab->mq);
 	spr_cq = (u8 *)(rtab->ent + SPR_ENT - SPR_CQ0); spr_cqm = SPR_CQ0 * 4;
 	if (m) {
 		ev_buf = (struct cev *)m; ev_max = EV_BIG; m += EV_BIG * sizeof(struct cev); xm = (struct xmt *)(t + n);
@@ -3793,7 +3803,7 @@ _Static_assert(RGBL_N == MAXW + 16 && (EV_BIG * 6) % 4 == 0 && EV_OWN % 4 == 0 &
  * have room for it). */
 #define C2P_MRG(a, b, s, m) do { u32 t_ = (((a) >> (s)) ^ (b)) & (m); (b) ^= t_; (a) ^= t_ << (s); } while (0)
 #define C2P_SPL(a, b, s, m) do { (b) = ((a) >> (s)) & (m); (a) &= ~((m) << (s)); } while (0)
-static u32 c2p_zero[64] HIBSS;                   /* the planes not taken: never written */
+#define c2p_zero ((const volatile u32 *)MM_ZERO_PAGE)     /* the planes not taken: 64 longs of 0 */
 static __attribute__((noinline)) void c2p_line(u32 *out, const u32 *base, int planes, int n8, u32 x32)
 {
 	const volatile u32 *q[8];
@@ -3957,8 +3967,7 @@ COLD void c2p_rec(struct rc_c2p *c)
 	u32 i;
 	if (c2p_rc_at) {
 		c2p_site(c2p_rc_at, 0);
-		puts_("[vecs] c2p routine at $"); hex(c2p_rc_at, 8); puts_(": the site taken back, "); dec_(c2p_rc->t.calls);
-		puts_(" calls taken, "); dec_(c2p_rc->t.skipped); puts_(" not\n");
+		logf_("[vecs] c2p routine at $\010: the site taken back, \017 calls taken, \017 not\n", c2p_rc_at, c2p_rc->t.calls, c2p_rc->t.skipped);
 	}
 	c2p_rc = c; c2p_rc_at = 0;
 	for (i = 0; i < CS_N; i++) cs_blk[i] = 0;
@@ -3973,9 +3982,9 @@ static COLD void c2p_place(u32 a)
 		c->tramp[i++] = 0x4EF9; c->tramp[i++] = (u16)(j >> 16); c->tramp[i] = (u16)j;
 		c->t.tramp = (u32)c->tramp;
 	}
-	if (!c2p_site(a, &c->t)) { puts_("[vecs] c2p routine at $"); hex(a, 8); puts_(": no site there\n"); c2p_rc = 0; return; }
+	if (!c2p_site(a, &c->t)) { logf_("[vecs] c2p routine at $\010: no site there\n", a); c2p_rc = 0; return; }
 	c2p_rc_at = a;
-	puts_("[vecs] c2p routine of the program record at $"); hex(a, 8); puts_(": a site\n");
+	logf_("[vecs] c2p routine of the program record at $\010: a site\n", a);
 }
 COLD void c2p_seek(u32 pc)
 {
@@ -4008,7 +4017,7 @@ COLD void c2p_seek(u32 pc)
  * colour register, for the line's BPLCON2 to BPLCON4. */
 static const u8 *dpf_map(u16 c2, u16 c3, u16 c4)
 {
-	static u8 t[256];
+	u8 *const t = rtab->dpf;
 	static u32 key = 0xFFFFFFFF;
 	static const u8 ofs[8] = { 0, 2, 4, 8, 16, 32, 64, 128 };
 	u32 k = (u32)(c2 & 0x7F) | (c4 & 0xFF00u) | ((u32)(c3 & 0x1C00) << 8) | ((u32)chip_set << 24), i;
@@ -4176,7 +4185,7 @@ __attribute__((noinline, optimize("Os"))) void ln_fit(u32 sr, u32 pc)
 	if (rec_on) { ln_s = (u32)rsm; ln_sn = ln_n; } else ln_give();
 	own_add(h, LN_MEM(n));
 	ln_set(h, n);
-	puts_("[vecs] per-line tables: "); dec_(n); puts_(" lines\n");
+	logf_("[vecs] per-line tables: \017 lines\n", n);
 }
 static COLD void sig_alloc(void)
 {
@@ -4206,7 +4215,7 @@ static COLD void mb_alloc(void)
 	s->r[1].lo = RTGINFO[11]; s->r[1].n = nr; s->r[1].b = s->r[0].b + s->r[0].n;
 	mb_tables(s);
 	mb_set = s;
-	puts_("[vecs] M-bit collector: "); dec_(sz); puts_(" bytes at $"); hex(t, 8); puts_("\n");
+	logf_("[vecs] M-bit collector: \017 bytes at $\010\n", sz, t);
 }
 /* chip RAM page k (a page number below the chip RAM size) written since the renderer looked at it last: it and its
  * mirrors (chip RAM below 2 MB, memmap.h: separate descriptors) taken through the M-bit collector (chip.c mb_take,
@@ -4905,7 +4914,7 @@ static __attribute__((noinline, optimize("Os"))) void ovl_put(u32 ra, u32 bg, u3
 static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 {
 	u32 i, x, fg;
-	if (clut_direct) {                                   /* pixels are CLUT indexes: the entry farthest from entry 0 */
+	if (clut_direct && clut_cur) {                       /* pixels are CLUT indexes: the entry farthest from entry 0 */
 		u32 b = lum(clut_cur[0]), best = 0;
 		for (i = fg = 0; i < 256; i++) { x = lum(clut_cur[i]); x = x > b ? x - b : b - x; if (x > best) { best = x; fg = i; } }
 	} else fg = pix24(lum(bg24) > 383 ? 0 : 0xFFFFFF);
@@ -5089,11 +5098,11 @@ next:			;
  * calls, built for speed */
 __attribute__((optimize("Os"))) void vecs_render(void)
 {
-	static u16 r[256];
+	u16 *const r = rtab->r;
 	static u32 lastbg = 0xffffffff;
 	static u32 last_esig, last_gen, last_dsig, dsig, s_bg24, s_bb, pal_key;
 	static int pal_valid, clut_chk;
-	static u32 raw32[MAXW / 4 + 8] HIBSS;   /* one line of chunky pixels (colour indexes), 32-bit aligned */
+	u32 *const raw32 = rtab->raw32;         /* one line of chunky pixels */
 	u8 *raw = (u8 *)raw32;
 	static u32 last_ssig, scan_ssig;
 	static int rec_ok, lr_cur, lmap[6], fl_last;        /* Scrolling (scr_move): records of the last recorded frame, which; its row mapping */
@@ -5149,7 +5158,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		u16 rev = *(volatile u16 *)(gfx_base + 236);        /* gb_ChipRevBits0, gb_MemType (graphics/gfxbase.h) */
 		if (rev != lastrev) {
 			lastrev = rev;
-			puts_("[vecs] graphics ChipRevBits0 "); hex((u32)rev >> 8, 2); puts_(" MemType "); hex(rev & 255u, 2); puts_("\n");
+			logf_("[vecs] graphics ChipRevBits0 \002 MemType \002\n", (u32)rev >> 8, rev & 255u);
 		}
 	}
 
@@ -5852,7 +5861,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (r1 - r0 >= 2) {
 						u32 o = M16_AT(raw);
 						src = raw + o;
-						nb = line_px(raw + o, (int)sizeof raw32 - 16, wd, xs, 0, Lh, 0);
+						nb = line_px(raw + o, (int)sizeof T->raw32 - 16, wd, xs, 0, Lh, 0);
 					}
 				} else {
 					u8 *L = raw + skip;
@@ -6098,6 +6107,7 @@ COLD void sav_follow(void)
 {
 	int i;
 	clk_c += via_elapsed();
+	paula_follow();
 	ev_new = (1 << EV_N) - 1;
 	pra_apply();
 	cia_write(1, 1, CIAB(1));
