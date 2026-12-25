@@ -22,13 +22,14 @@ import amivol, kickstarts, volumes
 
 TAB = '\t'
 MOST = 32                      # amiga/extras.c MAXEXTRA
+PATHS = 6                      # of a line Files: amiga/extras.c MAXFIELD without the word and the reason
 # the Startup-Sequence that the install scripts find while the drawers are made: what is added to it is the text of an action (EnvLine)
 STARTUP = b'C:Copy ENVARC: RAM:ENV ALL\nC:Assign ENV: RAM:ENV\n'
 # the extras as the installer's page Compatibility shows them: by group, in this order (the file Extra's lines Group and
 # Level); network and toolbox: recommended where the SCSI bus has the BlueSCSI's network device, a BlueSCSI with its Toolbox
 # on, else optional
 GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('Monitor', 'essential'))),
-          ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('MacFloppy', 'recommended'), ('HWProbe', 'recommended'))),
+          ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('DiskImageGui', 'optional'), ('MacFloppy', 'recommended'), ('HWProbe', 'recommended'))),
           ('Software', (('WHDLoad', 'recommended'), ('CD32', 'optional'))),
           ('Connections', (('AmiTCP', 'recommended'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('SharedFolder', 'toolbox'), ('MIDI', 'optional'), ('Printer', 'optional'))))
 
@@ -132,6 +133,11 @@ def table(build, amiga, p96_files=None):
         ('DiskImages', 'Disk Image Files', 'ADF, HDF and ISO files as drives',
          lambda v: di.install(v),
          [('Mark', 'Devs/diskimage.device'), ('Needs', 'MacDisks')] + mount('IDF0', 'ICD0')),
+        ('DiskImageGui', 'Disk Image Window', 'A window for ADF, HDF and ISO files as drives',
+         lambda v: di.install_gui(v),
+         [('Mark', di.GUI), ('Needs', 'DiskImages')] + [('Take', p, 'Copy', p) for p in di.GUI_LIBS]
+         + [('Files', 'The partition lacks the ReAction or ClassAct classes that the window is made of') + di.CLASSES[i:i + PATHS]
+            for i in range(0, len(di.CLASSES), PATHS)]),
         ('MacFloppy', 'Mac Floppy Drive', 'PC and Mac disks in the Mac\'s own floppy drive',
          lambda v: mfd.install(v, build),
          [('Mark', 'Devs/macfloppy.device'), ('Needs', 'MacDisks'), ('Take', 'Tools/EjectFloppy.info', 'Tool', fast)] + mount('PCFD', 'MACFD')),

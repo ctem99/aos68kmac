@@ -151,6 +151,7 @@ struct hwfork {
 	u32 cnid, chg, mtime;           /* chg: first extent changed since the record was written */
 	int refs, rsrc, dirty, touch, ro;
 	int busy;                       /* it is getting blocks: what it has beyond its size stays */
+	int grown;                      /* it got blocks: what others gave it beyond its size stays with a fork only read */
 };
 struct hw {
 	struct vol *v;
@@ -1794,7 +1795,7 @@ static int fork_extend(struct hwfork *f, u32 need, u32 ahead)
 			if (f->chg > i) f->chg = i;
 		}
 		f->x.blocks += got.count;
-		f->dirty = 1;
+		f->dirty = f->grown = 1;
 	}
 	f->busy = 0;
 	return e;
@@ -1830,7 +1831,7 @@ void hw_fork_close(struct hwfork *f)
 	if (--f->refs > 0) return;
 	if (!op_begin(w)) {
 		w->mut = 1;
-		if (!f->ro) e = fork_trim(f, blocks_for(w, f->size));
+		if (!f->ro && f->grown) e = fork_trim(f, blocks_for(w, f->size));
 		if (!e || !w->dead) e = fork_sync(f);           /* no memory to trim: the blocks stay with the file */
 		op_end(w, e);
 	}
