@@ -34,6 +34,7 @@
  * for 4 ticks behind it: a loader that takes sector by sector finds the next one's sync, not the one after. Writes land in the track's MFM buffer; at the end of the block the track is decoded
  * (mfm.c), and every sector with a correct header and sum goes into the image. */
 #include "fd.h"
+#include "../../chips/chips.h"
 
 #define FD_BURST 2048                   /* DMA words per VIA tick */
 /* rotation in words, 16.16 fixed point: 6250 words per 156672 VIA clocks (783360 Hz x 0.2 s) */
@@ -42,48 +43,57 @@
 
 struct fdrive fd[FD_UNITS];
 u8 *fd_spare;
-u8 fd_spare_kept;
+u8 fd_spare_kept, fd_spare_ext;
 volatile u32 fd_dma_c, fd_wdma_c, fd_steps_c;
 
-static u8 sel_mask;                     /* drives selected now (bit n = DFn) */
-static u8 prb_last = 0xFF;
-static u8 side_line;                    /* 1 = upper head */
-static u32 rot_fx;
-static u32 rest;                        /* the way the disk has to make up for after a stop at a sync (spin) */
-static u8 hold;                         /* it stands there for one more tick */
-static u8 idx;                          /* 0x10: the index passed since the last tick */
-static u8 polled;                       /* ticks the disk still waits for the program after a transfer or a read of DSKBYTR */
-static u8 settle;                       /* ticks since a step in which no sync is looked for: no track encoded that a seek only passes */
-static u16 dsklen_prev;
-static struct {
-	u8 on, write, waitsync;             /* on: 1 running, 3 and 2 the ticks before its first word */
-	u8 lost;                            /* no sync on this track: the disk turns on in real time (spin) */
-	u8 late;                            /* ticks its end waited for the program (fd_tick) */
-	u32 ptr, left;
-} dma;
+struct fdhw fd_hw;
+#define rot_fx      fd_hw.rot_fx
+#define rest        fd_hw.rest
+#define sel_mask    fd_hw.sel_mask
+#define side_line   fd_hw.side_line
+#define hold        fd_hw.hold
+#define idx         fd_hw.idx
+#define polled      fd_hw.polled
+#define settle      fd_hw.settle
+#define dsklen_prev fd_hw.dsklen_prev
+#define dirty_m     fd_hw.dirty_m
+#define dma         fd_hw
 
 extern void pra_apply(void);            /* vecs.c: CIA-A PRA input bits from the pins */
 
 /* ---------------- tracks ---------------- */
 static int head_track(const struct fdrive *f) { return f->cyl * 2 + f->side; }
 
-static u8 dirty_m;                     /* units with mfm_dirty set: fd_tick looks at none while it is 0 */
-static void commit(struct fdrive *f)    /* decode a written track into the image */
+/* decode a written track into the image; 0 or, when it is not 11 standard sectors, an io_Error: what an 880 KB image cannot
+ * hold is not kept under the head either, so a program that reads its track back sees that it was not written */
+static SMALL int commit(struct fdrive *f)
 {
 	u16 found[FD_SECS];
 	int t = f->mfm_track, n;
+	if (f->ext) return co ? co->rt_commit(f) : TDERR_NotSpecified;
 	f->mfm_dirty = 0;
 	dirty_m &= (u8)~(1u << (f - fd));
-	if (t < 0 || t >= FD_TRACKS || !f->inserted || !f->adf || f->wprot) return;
+	if (t < 0 || t >= FD_TRACKS || !f->inserted || !f->adf || f->wprot) return 0;
 	n = mfm_decode_track(f->mfm, f->adf + t * FD_TRACK_SIZE, t, found);
 	if (n && !f->modified) { f->modified = 1; fd_handoff_write((int)(f - fd)); }   /* kept as modified across a ColdReboot */
-	if (n != FD_SECS) { puts_("[fd] track "); dec_((u32)t); puts_(": "); dec_((u32)n); puts_(" of 11 sectors written to the image\n"); }
+	if (n == FD_SECS) return 0;
+	logf_("[fd] track \001: \001 of 11 sectors written, the rest refused\n", t, n);
+	f->mfm_track = -1;
+	return TDERR_NotSpecified;
+}
+void fd_flush(int u)
+{
+	if (!fd[u].mfm_dirty) return;
+	dev_enter();
+	commit(&fd[u]);
+	dev_leave();
 }
 
-static u16 *track_of(struct fdrive *f)  /* the MFM of the track under the head */
+static SMALL u16 *track_of(struct fdrive *f)  /* the MFM of the track under the head */
 {
 	int t = head_track(f);
 	if (!f->mfm) return 0;
+	if (rot_fx >= ROT_END) rot_fx = 0;      /* from a longer track of another drive */
 	if (f->mfm_track != t) {
 		if (f->mfm_dirty) commit(f);
 		if (t < FD_TRACKS && f->inserted && f->adf) mfm_encode_track(f->mfm, f->adf + t * FD_TRACK_SIZE, t);
@@ -115,36 +125,26 @@ static u32 raw_start(const u16 *t, int flags)
 	if (flags & 0x10) return 0;
 	return fd_rot_pos();
 }
-void fd_raw_read(int u, int track, u16 *dst, u32 words, int flags)
-{
-	struct fdrive *f = &fd[u];
-	const u16 *t;
-	u32 p, i;
-	dev_enter();
-	fd_set_track(u, track);
-	t = track_of(f);
-	if (t) {
-		p = raw_start(t, flags);
-		for (i = 0; i < words; i++) { dst[i] = t[p]; if (++p == FD_TRACK_WORDS) p = 0; }
-		rot_fx = p << 16;
-	}
-	dev_leave();
-}
-void fd_raw_write(int u, int track, const u16 *src, u32 words, int flags)
+SMALL int fd_raw(int u, int track, u16 *b, u32 words, int flags, int write)      /* 0 or an io_Error */
 {
 	struct fdrive *f = &fd[u];
 	u16 *t;
-	u32 p, i;
+	u32 p;
+	int e = 0;
 	dev_enter();
 	fd_set_track(u, track);
-	t = track_of(f);
-	if (t && f->inserted && !f->wprot) {
-		p = raw_start(t, flags & 0x10);
-		for (i = 0; i < words; i++) { t[p] = src[i]; if (++p == FD_TRACK_WORDS) p = 0; }
+	if (f->ext) e = co ? co->rt_raw(f, b, words, flags, write) : TDERR_NotSpecified;
+	else if ((t = track_of(f))) {
+		p = raw_start(t, write ? flags & 0x10 : flags);
+		while (words--) {
+			if (write) t[p] = *b++; else *b++ = t[p];
+			if (++p == FD_TRACK_WORDS) p = 0;
+		}
 		rot_fx = p << 16;
-		commit(f);
+		if (write) e = commit(f);
 	}
 	dev_leave();
+	return e;
 }
 
 /* the status overlay's floppy field (cart/vecs.c ovl_draw): (unit + 1) << 8 | cylinder of the first drive whose motor
@@ -175,9 +175,9 @@ u8 fd_pra(void)
 
 void fd_prb(u8 out)
 {
-	u8 old = prb_last, sel = (u8)((~out >> 3) & 15);
+	u8 old = (u8)~fd_hw.prb_n, sel = (u8)((~out >> 3) & 15);
 	int u;
-	prb_last = out;
+	fd_hw.prb_n = (u8)~out;
 	side_line = !(out & 0x04);
 	for (u = 0; u < FD_UNITS; u++) {
 		struct fdrive *f = &fd[u];
@@ -200,12 +200,13 @@ void fd_prb(u8 out)
 /* ---------------- Paula: disk DMA, sync, DSKBYTR ---------------- */
 #define DSKSYNC CR(0x07E)
 
-/* the drive whose bits reach Paula: the first selected one with its motor on and a disk, 0 for none */
+/* the drive whose bits reach Paula: the first selected one with its motor on and a disk (one that can be read: an extended
+ * image has no tracks without the chips' module), 0 for none */
 static struct fdrive *head(void)
 {
 	struct fdrive *f = fd;
 	u32 m = sel_mask;
-	for (; m; m >>= 1, f++) if ((m & 1) && f->present && f->motor && f->inserted) return f;
+	for (; m; m >>= 1, f++) if ((m & 1) && f->present && f->motor && f->inserted && (!f->ext || co)) return f;
 	return 0;
 }
 
@@ -313,6 +314,7 @@ __attribute__((optimize("Os"))) u8 fd_tick(u32 via_clocks, int nest)
 {
 	static u32 due, had;                            /* clocks of the reads the disk has not moved by; all since the last tick */
 	struct fdrive *f;
+	const struct ch_ops *x;
 	u32 d = due + via_clocks;
 	u8 r;
 	int u;
@@ -325,11 +327,13 @@ __attribute__((optimize("Os"))) u8 fd_tick(u32 via_clocks, int nest)
 	}
 	due = 0;
 	f = sel_mask ? head() : 0;
+	x = f && f->ext ? co : 0;
 	if (dirty_m && !dev_lock && !(dma.on && dma.write)) for (u = 0; u < FD_UNITS; u++) if (fd[u].mfm_dirty) commit(&fd[u]);
 	if (dma.on && !dma.lost && (dmacon & 0x0210) == 0x0210) {
 		if (dma.on > 1) dma.on = nest > 7 ? 3 : dma.on - 1;
-		if (dma.on == 1 && !dev_lock && !end_waits(nest)) { rest = 0; dma_run(f); }
+		if (dma.on == 1 && !dev_lock && !end_waits(nest)) { rest = 0; if (x) x->rt_dma(f); else dma_run(f); }
 	} else if (polled) { if (nest <= 7) polled--; }
+	else if (x) x->rt_spin(f, d, nest > 7);
 	else spin(f, d * ROT_PER_CLOCK, nest > 7);
 	r = f ? idx : 0;
 	idx = 0;
@@ -341,7 +345,7 @@ __attribute__((optimize("Os"))) u8 fd_tick(u32 via_clocks, int nest)
  * when the DSKBYTR register is read"); a read of the low byte alone takes the byte announced. The disk turns with these
  * reads, not in real time. No bytes in write mode ("In read mode, data from the disk is placed into this register"); with
  * no disk they are 0. */
-void fd_bytr(u32 fa)
+SMALL void fd_bytr(u32 fa)
 {
 	static u16 byt;
 	static u8 st;
@@ -353,9 +357,12 @@ void fd_bytr(u32 fa)
 		st = !(fa & 1);
 		v = 0x8000;
 		byt = 0;
-		if (!dev_lock && (f = head())) {
+		if (dev_lock || !(f = head())) ;
+		else if (f->ext) { if ((byt = co->rt_byte(f)) & 0x1000) ir_show(); }
+		else {
+			const u16 *t = track_of(f);
 			u32 b = rot_fx >> 15;
-			u16 w = track_of(f)[b >> 1];
+			u16 w = t[b >> 1];
 			byt = (b & 1) ? (u8)w : w >> 8;
 			if (!dma.on) {
 				if ((b & 1) && w == DSKSYNC) { byt |= 0x1000; intreq |= 0x1000; ir_show(); }
@@ -376,7 +383,7 @@ COLD void fd_insert(int u, u8 *adf, int wprot, int src, int srcid, const char *n
 	struct fdrive *f = &fd[u];
 	int i;
 	dev_enter();
-	f->adf = adf; f->inserted = 1; f->wprot = (u8)(wprot != 0); f->modified = 0;
+	f->adf = adf; f->inserted = 1; f->wprot = (u8)(wprot & 1); f->ext = (u8)(wprot >> 8); f->modified = 0;
 	f->src = (u8)src; f->srcid = (u8)srcid; f->kept = (u8)(kept != 0);
 	f->mfm_track = -1; f->mfm_dirty = 0; dirty_m &= (u8)~(1u << u);
 	f->counter++;
@@ -395,7 +402,7 @@ COLD u8 *fd_eject(int u, int *kept)
 	dev_enter();
 	b = f->adf;
 	*kept = f->kept;
-	f->adf = 0; f->inserted = 0; f->chng = 1; f->modified = 0; f->kept = 0;
+	f->adf = 0; f->inserted = 0; f->chng = 1; f->modified = 0; f->kept = 0; f->ext = 0;
 	f->src = FD_SRC_NONE; f->name[0] = 0;
 	f->mfm_track = -1; f->mfm_dirty = 0; dirty_m &= (u8)~(1u << u);
 	f->counter++;
@@ -409,9 +416,9 @@ COLD u8 *fd_eject(int u, int *kept)
  * In the handoff page ($F7F000-$F7FFFF: zeroed by the loader at every Mac startup, write-through,
  * kept by ColdReboot; chip.c mmu_enable), at $F7F400: [0] 'FDHO', [1] 1, then 32 longs per unit
  * from [4]: [0] flags (bit 0 disk inserted, bit 1 write protected, bit 2 the buffer at [1] is to be
- * kept, bit 3 modified, bits 8-11 source FD_SRC_*, bits 16-23 SCSI ID), [1] image buffer,
+ * kept, bit 3 modified, bits 8-11 source FD_SRC_*, bits 16-23 SCSI ID, bits 24-31 fdrive.ext), [1] image buffer,
  * [2] ~(flags + buffer + unit + 'FD'), [3] change counter, [4..28] name (100 bytes), [29..31] the
- * place of its file (fdrive.place).
+ * place of its file (fdrive.place). C:Floppy takes an extended image from here to save it.
  * A buffer is kept only in Mac RAM that exec gets from add_fast_ram alone (2 MB to $A00000, from
  * 16 MB up): exec rebuilds chip RAM and its $C00000 memory at every cold start, and add_fast_ram
  * (vecs.c) leaves kept buffers out (fd_reserve). A disk whose buffer is not kept comes back from
@@ -438,7 +445,7 @@ COLD void fd_handoff_write(int u)
 		FDINFO[0] = FDI_MAGIC; FDINFO[1] = 1;
 	}
 	if (f->inserted) {
-		fl = 1 | (f->wprot ? 2 : 0) | (f->modified ? 8 : 0) | ((u32)f->src << 8) | ((u32)f->srcid << 16);
+		fl = 1 | (f->wprot ? 2 : 0) | (f->modified ? 8 : 0) | ((u32)f->src << 8) | ((u32)f->srcid << 16) | ((u32)f->ext << 24);
 		if (fd_keepable((u32)f->adf)) fl |= 4;
 	}
 	r[0] = fl; r[1] = (u32)f->adf; r[3] = f->counter;
@@ -481,14 +488,14 @@ COLD void fd_reserve(int (*mapped)(u32 lo, u32 hi), void (*res)(u32 lo, u32 hi))
 	for (u = 0; u < FD_UNITS; u++) { fd[u].present = u < n; fd[u].chng = 1; fd[u].mfm_track = -1; }
 	if (!fd_handoff_valid()) return;
 	for (u = 0; u < FD_UNITS; u++) {
-		u32 fl = fd_handoff_flags(u), b = (u32)fd_handoff_buf(u);
+		u32 fl = fd_handoff_flags(u), b = (u32)fd_handoff_buf(u), e = b + FD_BUF_OF(fl >> 24);
 		if (!(fl & 4)) continue;
-		if (u >= n || (b & 3) || !fd_keepable(b) || !mapped(b, b + FD_BUF_SIZE)) {
+		if (u >= n || (b & 3) || !fd_keepable(b) || !mapped(b, e)) {
 			puts_("[fd] DF"); dec_((u32)u); puts_(": image at $"); hex(b, 8); puts_(" not in mapped fast RAM\n");
 			FDI(u)[0] = fl & ~4u; FDI(u)[2] = fdi_check(u);
 			continue;
 		}
-		res(b, b + FD_BUF_SIZE);
+		res(b, e);
 		puts_("[fd] DF"); dec_((u32)u); puts_(": image kept at $"); hex(b, 8); puts_("\n");
 	}
 }

@@ -6,6 +6,7 @@
  * cartridge does what stands beside each call.
  * Its parts stand under the headings that chips.h has. */
 #include "../cart/vecs.h"
+#include "../cart/floppy/fd.h"
 #include "../cart/bootmenu/bm_cart.h"
 #include "../move16.h"
 #include "chips.h"
@@ -536,6 +537,404 @@ static void cx_read(void)
 	CW(0x00E) = cx_acc | 0x8000;                       /* bit 15: "not used" */
 	cx_acc = 0;
 }
+/* ---- the floppy disk's tracks ----
+ * An extended disk image (docs/floppy.md "Extended images"; the layout as WinUAE's disk.cpp reads and writes it, b6d970ca):
+ *  "UAE-1ADF", word 0, word number of tracks, then for each track word 0, word kind (0 AmigaDOS, 1 raw MFM), long the
+ *    room it has in the file, long its bits; then the tracks one behind the other, each in its room;
+ *  "UAE--ADF" (read only): for each of 160 tracks word sync (0 AmigaDOS), word length; then the tracks, a raw one without
+ *    its first word, which is the sync.
+ * The file lies in the drive's buffer as it is (floppy/fd.h FD_BUF_OF), so it goes back into its blocks like an 880 KB image.
+ * The track under the head stands behind it as MFM, from the index on, with its own length in bits; its first 64 bits
+ * follow its end once more, so that a read at any bit goes straight on. What cart/floppy/drive.c does by the word for
+ * standard tracks is done here by the bit: DSKSYNC is met at any of them, and with WORDSYNC the words begin anew behind it, also
+ * amid a transfer. One revolution takes 200 ms, whatever the track's length.
+ * A track written stays AmigaDOS when it is 11 good sectors with empty labels, else it is kept raw; one that its room does not
+ * hold is refused as in an 880 KB image. */
+#define RT_NOM  (6334 * 16)                     /* bits in a revolution at the clock's 2 us (WinUAE FLOPPY_WRITE_LEN_PAL): a track formatted here */
+#define RT_GAP  (6334 - FD_TRACK_WORDS)         /* words before those of an 880 KB image's track (mfm.c) */
+#define RT_DOS  (FD_TRACK_SIZE * 8)             /* the bits field of an AmigaDOS track */
+#define RT_MAX  20000                           /* bytes; more is a high density disk's */
+#define NoSecHdr 21                             /* devices/trackdisk.h */
+#define RT_WPROT 28                             /* TDERR_WriteProt */
+#define DH      (cc->fd_hw)
+#define RT_INTREQ (*bmc->intreq)
+
+struct rt { int kind; u32 off, room, bits; u16 sync; u8 *hdr; };        /* kind -1: no such track or one of another kind */
+
+static u32 rt_be(const u8 *p) { return *(const u32 *)(const void *)p; }
+static int rt_old(const u8 *b) { return b[4] == '-'; }                  /* UAE--ADF */
+static u16 *rt_work(const struct fdrive *f) { return (u16 *)(void *)(f->adf + FD_BUF_OF(f->ext) - 4 - FD_EXT_WORK); }
+
+/* bits of the MFM w from bit p on */
+static inline u32 rt_32(const u16 *w, u32 p) { u32 v; __asm__("bfextu %1@{%2:#0},%0" : "=d"(v) : "a"(w), "d"(p) : "memory"); return v; }
+static inline u32 rt_16(const u16 *w, u32 p) { u32 v; __asm__("bfextu %1@{%2:#16},%0" : "=d"(v) : "a"(w), "d"(p) : "memory"); return v; }
+static inline void rt_ins(u16 *w, u32 p, u32 n, u32 v) { __asm__ volatile("bfins %3,%0@{%1:%2}" : : "a"(w), "d"(p), "d"(n), "d"(v) : "memory"); }
+static void rt_tail(u16 *w, u32 bits) { rt_ins(w, bits, 32, rt_32(w, 0)); rt_ins(w, bits + 32, 32, rt_32(w, 32)); }
+
+static void rt_find(const u8 *b, int t, struct rt *r)
+{
+	int i, n = rt_old(b) ? 160 : *(const u16 *)(const void *)(b + 10);
+	r->kind = -1;
+	if (t >= n) return;
+	if (rt_old(b)) {
+		const u16 *h = (const u16 *)(const void *)(b + 8);
+		for (r->off = 8 + 160 * 4, i = 0; i < t; i++) r->off += h[2 * i + 1];
+		r->hdr = 0; r->sync = h[2 * t]; r->room = h[2 * t + 1];
+		r->kind = r->sync != 0; r->bits = r->room * 8 + 16;
+	} else {
+		u8 *h = (u8 *)(u32)b + 12;
+		for (r->off = 12 + 12 * (u32)n, i = 0; i < t; i++) r->off += rt_be(h + 12 * i + 4);
+		h += 12 * t;
+		r->hdr = h; r->room = rt_be(h + 4); r->bits = rt_be(h + 8);
+		if (h[3] < 2) r->kind = h[3];
+		if (r->bits > r->room * 8) r->bits = r->room * 8;
+	}
+	if (!r->kind && r->room < FD_TRACK_SIZE) r->kind = -1;
+}
+/* b, len bytes: 0 no extended image, else fdrive.ext << 8, + 1 when it is read only */
+static u32 rt_check(const u8 *b, u32 len)
+{
+	u32 n, i, l, at;
+	if (len < 8 + 160 * 4 || len > FD_EXT_MAX || rt_be(b) != 0x5541452D || rt_be(b + 4) << 8 != 0x41444600) return 0;     /* "UAE-", "?ADF" */
+	if (b[4] != '1' && b[4] != '-') return 0;
+	n = rt_old(b) ? 160 : *(const u16 *)(const void *)(b + 10);
+	at = rt_old(b) ? 8 + 4 * n : 12 + 12 * n;
+	for (i = 0; i < n && at <= len; i++) {
+		l = rt_old(b) ? *(const u16 *)(const void *)(b + 10 + 4 * i) : rt_be(b + 16 + 12 * i);
+		if (l > RT_MAX - 2 || (l & 1)) return 0;
+		at += l;
+	}
+	return at > len ? 0 : FD_EXT_OF(len) << 8 | (u32)rt_old(b);
+}
+
+/* the first DSKSYNC that ends 1 to n bits behind bit p: how far behind it, 0 none. Whatever its place, one whole byte of
+ * the track holds eight of its bits: a table says for each byte's value which eight those can be */
+static u32 rt_sync(const u16 *w, u32 bits, u32 p, u32 n, u16 sync)
+{
+	static u8 tab[256];
+	static u32 of = 0x10000;
+	const u8 *b = (const u8 *)w;
+	u32 s, e, i, k, done = 0;
+	if (of != sync) {
+		for (i = 0; i < 256; i++) tab[i] = 0;
+		for (i = 0; i < 8; i++) tab[(u8)(sync >> i)] |= (u8)(1u << i);
+		of = sync;
+	}
+	s = p >= 15 ? p - 15 : p + bits - 15;           /* where the first one begins */
+	while (done < n) {
+		const u8 *q, *z;
+		e = s + (n - done);
+		if (e > bits) e = bits;                 /* those that begin in [s, e) */
+		for (q = b + (s >> 3) + 1, z = b + ((e + 7) >> 3) + 1; q < z; q++) {
+			u8 m = tab[*q];
+			if (!m) continue;
+			for (i = 0; m; i++, m >>= 1) {
+				if (!(m & 1)) continue;
+				k = (u32)(q - b - 1) * 8 + i;
+				if (k >= s && k < e && rt_16(w, k) == sync) return done + k - s + 1;
+			}
+		}
+		done += e - s;
+		s = 0;
+	}
+	return 0;
+}
+
+/* the sectors of track t: pos[s] the bit behind the sync of sector s, or ~0; their number. strict: 0 unless it is 11
+ * with nothing else between them and empty labels */
+static int rt_secs(const u16 *w, u32 bits, int t, u32 *pos, int strict)
+{
+	u32 p = 0, k, i, x, info, sum, gone = 0;
+	int n = 0;
+#define RT_L(o) ({ u32 _p = p + (o) * 32; if (_p >= bits) _p -= bits; rt_32(w, _p); })
+	for (i = 0; i < FD_SECS; i++) pos[i] = ~0u;
+	while (gone < bits && (k = rt_sync(w, bits, p, bits - gone, 0x4489))) {
+		gone += k;
+		if ((p += k) >= bits) p -= bits;
+		while (rt_16(w, p) == 0x4489 && gone < bits) { gone += 16; if ((p += 16) >= bits) p -= bits; }
+		info = (RT_L(0) & 0x55555555) << 1 | (RT_L(1) & 0x55555555);
+		i = info >> 8 & 0xFF;
+		k = info >> 24 == 0xFF && (info >> 16 & 0xFF) == (u32)t && i < FD_SECS;
+		if (k) {
+			for (sum = 0, x = 0; x < 10; x++) sum ^= RT_L(x);
+			k = (sum & 0x55555555) == ((RT_L(10) & 0x55555555) << 1 | (RT_L(11) & 0x55555555));
+			for (x = 2; strict && x < 10; x++) if (RT_L(x) & 0x55555555) k = 0;
+		}
+		if (k) {
+			for (sum = 0, x = 14; x < 270; x++) sum ^= RT_L(x);
+			k = (sum & 0x55555555) == ((RT_L(12) & 0x55555555) << 1 | (RT_L(13) & 0x55555555));
+		}
+		if (!k) { if (strict) return 0; continue; }
+		if (pos[i] == ~0u) n++;
+		pos[i] = p;
+		if (n == FD_SECS) return n;
+		gone += 270 * 32;
+		if ((p += 270 * 32) >= bits) p -= bits;
+	}
+	return strict ? 0 : n;
+}
+static void rt_sec(const u16 *w, u32 bits, u32 p, u8 *to)        /* the 512 bytes of a sector found by rt_secs */
+{
+	u32 i, v;
+	for (i = 14; i < 142; i++, to += 4) {
+		v = (RT_L(i) & 0x55555555) << 1 | (RT_L(i + 128) & 0x55555555);
+		to[0] = (u8)(v >> 24); to[1] = (u8)(v >> 16); to[2] = (u8)(v >> 8); to[3] = (u8)v;
+	}
+}
+
+static void rt_mark(struct fdrive *f) { if (!f->modified) { f->modified = 1; cc->fd_handoff_write((int)(f - cc->fd)); } }
+static void rt_head(const struct rt *r, int kind, u32 bits)              /* as WinUAE's diskfile_update */
+{
+	*(u32 *)(void *)r->hdr = (u32)kind;
+	*(u32 *)(void *)(r->hdr + 8) = bits;
+}
+static void rt_zero(u8 *p, u32 n) { while (n--) *p++ = 0; }
+static void rt_copy(u8 *d, const u8 *s, u32 n)
+{
+	for (; n >= 4; n -= 4, d += 4, s += 4) *(u32 *)(void *)d = rt_be(s);
+	while (n--) *d++ = *s++;
+}
+/* the track held, written by the program, into the image; 0 or an io_Error */
+static int rt_commit(struct fdrive *f)
+{
+	u16 *w = rt_work(f);
+	u32 pos[FD_SECS], i, n, bits = f->bits;
+	int t = f->mfm_track;
+	struct rt r;
+	u8 *d;
+	f->mfm_dirty = 0;
+	DH->dirty_m &= (u8)~(1u << (f - cc->fd));
+	if (t < 0 || !f->inserted || f->wprot) return 0;
+	rt_find(f->adf, t, &r);
+	d = f->adf + r.off;
+	if (r.kind >= 0 && r.hdr) {
+		if (r.room >= FD_TRACK_SIZE && rt_secs(w, bits, t, pos, 1)) {
+			rt_mark(f);
+			for (i = 0; i < FD_SECS; i++) rt_sec(w, bits, pos[i], d + 512 * i);
+			rt_zero(d + FD_TRACK_SIZE, r.room - FD_TRACK_SIZE);
+			rt_head(&r, 0, RT_DOS);
+			return 0;
+		}
+		if ((n = (bits + 7) / 8) <= r.room) {
+			rt_mark(f);
+			rt_copy(d, (const u8 *)w, n);
+			if (bits & 7) d[n - 1] &= (u8)(0xFF00 >> (bits & 7));
+			rt_zero(d + n, r.room - n);
+			rt_head(&r, 1, bits);
+			return 0;
+		}
+	}
+	puts_("[fd] track "); dec_((u32)t); puts_(" refused: the image has no room for it\n");
+	f->mfm_track = -1;
+	return TDERR_NotSpecified;
+}
+
+/* the MFM of the track under the head; from one length to another the disk keeps its angle */
+static u16 *rt_load(struct fdrive *f)
+{
+	u16 *w = rt_work(f);
+	const u16 *s;
+	u32 i, n, was = f->bits;
+	int t = f->cyl * 2 + f->side;
+	struct rt r;
+	if (f->mfm_track == t) return w;
+	if (f->mfm_dirty) rt_commit(f);
+	rt_find(f->adf, t, &r);
+	s = (const u16 *)(const void *)(f->adf + r.off);
+	if (r.kind == 1 && r.bits >= 64) {
+		f->bits = r.bits;
+		n = (r.bits + 15) >> 4; i = 0;
+		if (!r.hdr) w[i++] = r.sync;
+		for (; i < n; i++) w[i] = *s++;
+	} else {
+		f->bits = RT_NOM;
+		for (i = 0; i < (r.kind ? 6334 : RT_GAP); i++) w[i] = 0xAAAA;
+		if (!r.kind) {
+			cc->mfm_encode_track(w + RT_GAP, (const u8 *)s, t);
+			if (w[6333] & 1) w[0] = 0x2AAA;
+		}
+	}
+	rt_tail(w, f->bits);
+	f->mfm_track = (s16)t;
+	if (was && was != f->bits) DH->rot_fx = (DH->rot_fx >> 14) * (f->bits >> 2) / (was >> 2) << 14;
+	if (DH->rot_fx >= f->bits << 12) DH->rot_fx = 0;
+	return w;
+}
+
+static u32 rt_adv(struct fdrive *f, u32 p, u32 n) { if ((p += n) >= f->bits) { p -= f->bits; DH->idx = 0x10; } return p; }
+/* a write of n words from bit p on begins: at a word; one of a whole revolution makes the track as long as the drive's clock does */
+static u32 rt_begin(struct fdrive *f, u16 *w, u32 p, u32 n)
+{
+	u32 i;
+	if (n * 16 >= RT_NOM && f->bits != RT_NOM) {
+		for (i = f->bits >> 4; i < RT_NOM / 16; i++) w[i] = 0xAAAA;
+		f->bits = RT_NOM;
+		if (p >= RT_NOM) p = 0;
+	}
+	return p & ~15u;
+}
+static u32 rt_put(struct fdrive *f, u16 *w, u32 p, u32 v)               /* a word at bit p; the place behind it */
+{
+	rt_ins(w, p, 16, v);
+	if (p + 16 > f->bits) rt_ins(w, 0, p + 16 - f->bits, v);
+	return rt_adv(f, p, 16);
+}
+
+/* a tick's part of a transfer (cart/floppy/drive.c dma_run) */
+static void rt_dma(struct fdrive *f)
+{
+	u16 *w = rt_load(f), sync = CR(0x07E);
+	u32 p = DH->rot_fx >> 12, ptr = DH->ptr, left = DH->left, mask = *bmc->chip_mask, ws = *cc->adkcon & 0x0400, k, m, v;
+	int n = 2048;
+	if (DH->waitsync) {
+		if (p >= 16 && rt_16(w, p - 16) == sync && rt_16(w, p) == sync) p -= 16;   /* between two of them: dma_run */
+		if (!(k = rt_sync(w, f->bits, p, f->bits, sync))) { DH->lost = 1; return; }
+		p = rt_adv(f, p, k);
+		DH->waitsync = 0;
+		RT_INTREQ |= 0x1000;
+	}
+	if (DH->write) {
+		if (!f->mfm_dirty) p = rt_begin(f, w, p, left);          /* its first words */
+		for (; n && left; n--, left--, ptr = (ptr + 2) & mask) {
+			if (f->wprot) p = rt_adv(f, p, 16);
+			else p = rt_put(f, w, p, *(volatile u16 *)ptr);
+		}
+		if (!f->wprot) { rt_tail(w, f->bits); f->mfm_dirty = 1; DH->dirty_m |= (u8)(1u << (f - cc->fd)); }
+	} else while (n > 0 && left) {
+		m = left < (u32)n ? left : (u32)n;
+		if ((k = rt_sync(w, f->bits, p, m * 16, sync))) {
+			RT_INTREQ |= 0x1000;
+			m = ws ? k >> 4 : (k + 15) >> 4;
+		}
+		n -= (int)m; left -= m;
+		for (; m; m--, ptr = (ptr + 2) & mask) {
+			v = rt_16(w, p);
+			*(volatile u16 *)ptr = (u16)v;
+			p = rt_adv(f, p, 16);
+		}
+		if (ws && (k & 15)) { p = rt_adv(f, p, k & 15); n--; }           /* the words begin anew behind the sync */
+	}
+	DH->rot_fx = p << 12;
+	DH->polled = 4;
+	DH->left = left;
+	*(volatile u32 *)&CW(0x020) = DH->ptr = ptr;
+	if (left) return;
+	if (f->mfm_dirty) rt_commit(f);
+	DH->on = 0;
+	RT_INTREQ |= 0x0002;
+	__asm__ volatile("cpusha %%bc" ::: "memory");
+}
+
+/* the disk turns on by d clocks of the VIA (cart/floppy/drive.c spin) */
+static void rt_spin(struct fdrive *f, u32 d, int nest)
+{
+	u16 *w = 0;
+	u32 p, n, k;
+	if (!DH->settle && !*cc->dev_lock) w = rt_load(f);
+	d *= ((f->bits ? f->bits : RT_NOM) * 6853) >> 18;               /* bits / 16 words, 16.16, in 156672 clocks: 200 ms */
+	if (nest || DH->hold) {
+		DH->rest += d;
+		if (!nest) DH->hold = 0;
+		return;
+	}
+	p = DH->rot_fx >> 12;
+	DH->rot_fx += d + DH->rest;
+	DH->rest = 0;
+	n = (DH->rot_fx >> 12) - p;
+	if (DH->settle) DH->settle--;
+	else if (w && (DH->lost || !(RT_INTREQ & 0x1000)) && !(DH->on && DH->write) &&
+	         (k = rt_sync(w, f->bits, p, n < f->bits ? n : f->bits, CR(0x07E)))) {
+		n = (p + k) << 12;
+		DH->rest = DH->rot_fx - n;
+		DH->rot_fx = n;
+		DH->hold = 1;
+		RT_INTREQ |= 0x1000;
+		if (DH->lost) DH->lost = DH->waitsync = 0;
+	}
+	n = (f->bits ? f->bits : RT_NOM) << 12;
+	if (DH->rot_fx >= n) { DH->rot_fx %= n; DH->idx = 0x10; }
+}
+
+/* the next byte for DSKBYTR, with WORDEQUAL (cart/floppy/drive.c fd_bytr) */
+static u16 rt_byte(struct fdrive *f)
+{
+	const u16 *w = rt_load(f);
+	u32 p = DH->rot_fx >> 12, k;
+	u16 v = (u16)(rt_16(w, p) >> 8);
+	if (DH->on) return v;
+	if ((k = rt_sync(w, f->bits, p, 8, CR(0x07E)))) { v |= 0x1000; RT_INTREQ |= 0x1000; }
+	DH->rot_fx = rt_adv(f, p, k && (*cc->adkcon & 0x0400) ? k : 8) << 12;
+	DH->rest = 0;
+	DH->polled = 4;
+	return v;
+}
+
+/* TD_RAWREAD, TD_RAWWRITE: the head is on the track (cart/floppy/drive.c fd_raw), interrupts off; 0 or an io_Error */
+static int rt_raw(struct fdrive *f, u16 *b, u32 words, int flags, int write)
+{
+	u16 *w = rt_load(f);
+	u32 p = DH->rot_fx >> 12;
+	int e = 0;
+	if (flags & 0x10) p = 0;
+	else if ((flags & 0x20) && !write) p = rt_adv(f, p, rt_sync(w, f->bits, p, f->bits, 0x4489));
+	if (write) {
+		if (f->wprot) return RT_WPROT;
+		for (p = rt_begin(f, w, p, words); words; words--) p = rt_put(f, w, p, *b++);
+		rt_tail(w, f->bits);
+		e = rt_commit(f);
+	} else for (; words; words--) { *b++ = (u16)rt_16(w, p); p = rt_adv(f, p, 16); }
+	DH->rot_fx = p << 12;
+	return e;
+}
+
+/* sectors off to off + len of the disk (cart/floppy/trackdisk.c rw), task context; 0 or an io_Error. A track that is not
+ * AmigaDOS in the file is searched for them, and becomes AmigaDOS when all 11 are there or written */
+static int rt_rw(struct fdrive *f, u32 off, u8 *data, u32 len, int write)
+{
+	u32 pos[FD_SECS], n, i, at;
+	int t, e = 0;
+	struct rt r;
+	u16 *w = 0;
+	u8 *d;
+	if (write && rt_old(f->adf)) return RT_WPROT;
+	for (; len && !e; len -= n, data += n, off += n) {
+		t = (int)(off / FD_TRACK_SIZE); at = off % FD_TRACK_SIZE;
+		n = FD_TRACK_SIZE - at < len ? FD_TRACK_SIZE - at : len;
+		cc->dev_enter();
+		if (f->mfm_dirty) rt_commit(f);
+		rt_find(f->adf, t, &r);
+		d = f->adf + r.off;
+		if (r.kind == 1 || (r.kind < 0 && !write)) {
+			f->cyl = (u8)(t >> 1); f->side = (u8)(t & 1);
+			w = rt_load(f);
+			i = (u32)rt_secs(w, f->bits, t, pos, 0);
+			if (!write) {
+				for (i = 0; i < n; i += 512) {
+					if (pos[(at + i) / 512] == ~0u) { e = NoSecHdr; break; }
+					rt_sec(w, f->bits, pos[(at + i) / 512], data + i);
+				}
+				cc->dev_leave();
+				continue;
+			}
+			if (n < FD_TRACK_SIZE && i < FD_SECS) e = NoSecHdr;
+		}
+		if (write && (r.kind < 0 || r.room < FD_TRACK_SIZE)) e = TDERR_NotSpecified;
+		if (!e && !write) rt_copy(data, d + at, n);
+		if (!e && write) {
+			rt_mark(f);
+			if (r.kind == 1) {
+				if (n < FD_TRACK_SIZE) for (i = 0; i < FD_SECS; i++) rt_sec(w, f->bits, pos[i], d + 512 * i);
+				rt_zero(d + FD_TRACK_SIZE, r.room - FD_TRACK_SIZE);
+			}
+			if (r.kind) rt_head(&r, 0, RT_DOS);
+			rt_copy(d + at, data, n);
+			if (f->mfm_track == t) f->mfm_track = -1;
+		}
+		cc->dev_leave();
+	}
+	return e;
+}
+#undef RT_L
 #undef cw
 
 static const struct ch_ops ops = {
@@ -554,6 +953,9 @@ static const struct ch_ops ops = {
 
 	/* collisions */
 	.cx_new = cx_new, .cx_pin = cx_pin, .cx_read = cx_read,
+
+	/* the floppy disk's tracks */
+	.rt_check = rt_check, .rt_dma = rt_dma, .rt_spin = rt_spin, .rt_byte = rt_byte, .rt_commit = rt_commit, .rt_raw = rt_raw, .rt_rw = rt_rw,
 };
 /* the module's entry (cart/bootmenu/bm_stub.c dv_stub_init) */
 __attribute__((section(".text.entry"))) const struct ch_ops *ch_main(const struct bm_calls *calls)

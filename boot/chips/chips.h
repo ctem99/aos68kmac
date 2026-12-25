@@ -37,6 +37,7 @@ struct rtab {
 	u16 mq[2 * 2048];                       /* paula.c: the output ring, 2048 stereo samples (paula_mem) */
 };
 
+struct fdhw; struct fdrive;                     /* cart/floppy/fd.h */
 struct cop_ln;                                  /* cart/vecs.c line_cop */
 /* the lines without bitplanes that are drawn for their sprites: from line y on n of them; on: 0, the scanned frame has none, whatever
  * its sprites do; dat: 9 when its moves write BPL1DAT, which makes BPLxDAT part of the frame's signature, else 0 */
@@ -94,6 +95,15 @@ struct ch_cart {
 	unsigned char *spr_cqp, *clx_rd;                /* planes among them; the program has read CLXDAT */
 	void (*cx_work)(const struct cx *q);
 	unsigned int *ci_frame;                         /* the beam's frame, as beam_live leaves it */
+
+	/* the floppy disk's tracks (cart/floppy/) */
+	struct fdhw *fd_hw;
+	struct fdrive *fd;
+	unsigned short *adkcon;
+	volatile unsigned char *dev_lock;
+	void (*dev_enter)(void), (*dev_leave)(void);
+	void (*mfm_encode_track)(unsigned short *out, const unsigned char *data, int track);
+	void (*fd_handoff_write)(int u);
 };
 
 struct ch_ops {
@@ -119,5 +129,14 @@ struct ch_ops {
 	unsigned short *(*cx_new)(void);                /* a frame is about to be drawn: a word for each of its lines, or 0 */
 	void (*cx_pin)(void);                           /* the kept lines with planes worked out; none kept: all is forgotten */
 	void (*cx_read)(void);                          /* CLXDAT is read: its cell, with the beam's cells up to now */
+
+	/* the floppy disk's tracks: a drive with an extended image (fdrive.ext) */
+	unsigned int (*rt_check)(const unsigned char *b, unsigned int len);     /* 0: no such image; else for fd_insert's wprot */
+	void (*rt_dma)(struct fdrive *f);
+	void (*rt_spin)(struct fdrive *f, unsigned int via_clocks, int nest);
+	unsigned short (*rt_byte)(struct fdrive *f);
+	int  (*rt_commit)(struct fdrive *f);
+	int  (*rt_raw)(struct fdrive *f, unsigned short *b, unsigned int words, int flags, int write);
+	int  (*rt_rw)(struct fdrive *f, unsigned int off, unsigned char *data, unsigned int len, int write);
 };
 #endif
