@@ -18,7 +18,8 @@ Chip Set CD32 is chosen and the boot disk has no file for its saved games: cartr
 (reached from Hardware Options; Use and Save return there), Joystick Options (keyboard joystick on port 2:
 layer, Layout 1 Button/2 Buttons/CD32, keys, presets; Command-Control-J toggles it in AmigaOS;
 lowlevel.library ReadJoyPort is redirected for port 1; in layout CD32 the pad's serial protocol answers
-programs that clock the pad themselves, cart/adb.c) and Serial Options (debug console, default
+programs that clock the pad themselves, cart/adb.c; an ADB game pad needs no layer and uses the Layout, Command-Control-J
+toggles the keys alone: devices.md "Game pads (ADB)") and Serial Options (debug console, default
 baud, Wi-Fi Link Peer, MIDI Clock, Paula Serial: serial-midi.md "MIDI and the serial ports", "Serial link over
 Wi-Fi"). Use keeps them in the handoff page HWINFO; Boot ends with ColdReboot, which applies
 them. Full Check... opens the Full Check page, whose Restart restarts the Mac into the
@@ -356,7 +357,7 @@ machine over (below).
   | Chip Set | OCS, ECS, AGA, CD32, SAGA | D_CHIPSET (chip.c chip_set: 0-4) |
   | Agnus | PAL, NTSC | D_NTSC (chip.c chip_ntsc) |
   | MOVE16 | Enabled, Disabled | D_MOVE16 (not 0: off; no menu entry) |
-  | Joystick Layer | Disabled, Enabled | D_JOY_ON (Joystick Options' Layer; cart/adb.c joy_set) |
+  | Joystick Layer | Disabled, Enabled | D_JOY_ON (Joystick Options' Layer; cart/adb.c joy_set; bit 1 of the cell is a game pad's and no setting) |
   | Joystick Layout | 1 Button, 2 Buttons, CD32 | D_JOY_LAYOUT (Joystick Options' Layout) |
 
   Automatic has no place in a record: a setting the record does not name keeps the boot's value. The per-game write

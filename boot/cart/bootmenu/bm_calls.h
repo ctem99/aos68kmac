@@ -132,11 +132,12 @@ struct bm_calls {
  * image without them), [BMOD_PAY] the blocks of the payload in front of the menu module, [127] ~(sum of [0..126]). A module that is not on the disk has four zero longs. */
 #define BMOD_MAGIC  0x424D4F44              /* 'BMOD' */
 #define BMOD_TABLE  2                       /* blocks before the settings block */
-enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_SAGA, BMOD_SAVE, BMOD_N };   /* module indices: the Early Startup
+enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_SAGA, BMOD_SAVE, BMOD_PAD, BMOD_N };   /* module indices: the Early Startup
                                              * Control, the drives module (drives/drives.c), the folder
                                              * filesystem (folderfs/), the filesystem handler for Mac volumes (macfs/),
                                              * the Kickstart file module (kickfile/), the CD32's Akiko (cd32/akiko.c),
-                                             * SAGA's chunky plane (saga/saga.c), the save states (savestate/savestate.c) */
+                                             * SAGA's chunky plane (saga/saga.c), the save states (savestate/savestate.c), an ADB
+                                             * game pad (pad/pad.c) */
 #define BMOD_PAY    119                     /* table long: payload blocks before the menu module (the built-in Kickstart) */
 #define BMOD_DRV    120                     /* table long: drives record blocks (9: the settings' and 8 profiles') */
 #endif

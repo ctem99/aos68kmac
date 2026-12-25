@@ -36,6 +36,7 @@ extern void dec_(ULONG v);
 extern int chip_set;
 extern unsigned int cpu_attn_real;           /* m68k.c */
 extern volatile UBYTE joy_on;
+extern void *pad_fn;                       /* adb.c */
 extern int adb_from_amiga(UBYTE raw);
 extern struct mem_info mem_info;
 extern int  fd_menu_info(int u, char *name, int len);
@@ -189,7 +190,7 @@ ULONG s = 0;
 	return s;
 }
 
-static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick", "akiko", "saga", "save" };
+static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick", "akiko", "saga", "save", "pad" };
 /* module index of the module table (bm_calls.h), relocated into allocated memory, the save states' in fast RAM (chip RAM
  * is the program's own while they run): its entry, or 0 and *why */
 static ULONG *load(int index, ULONG *size, const char **why)
@@ -331,13 +332,15 @@ int          held = !(*(volatile UBYTE *)0xBFE001 & (1 << 6)), key = 0;
 
 /* From the RomTag "trackdisk images" (floppy/fd_tag.S; after macscsi.device, before the strap): the drives module
  * (drives/drives.c) attaches the disk image files and the system folder of the drives record (drives.h) and has its
- * Kickstart file started (kickfile/).
+ * Kickstart file started (kickfile/). First the modules that are kept: the chip set's, a game pad's (pad/pad.c).
  * It is loaded at the first cold start after a Mac startup, when the record is still to be read from
  * the boot disk, and afterwards only while the record names something. */
 ULONG dv_stub_init(void)
 {
 	if (chip_set >= 3)
 		cs_load(chip_set);
+	if (HWINFO[22] & 0xF00)                 /* stage 2 found a game pad (pad/pad.h) */
+		pad_fn = keep(BMOD_PAD);
 	if (HWINFO[0] != HW_MAGIC || !HWINFO[23] || (drv_valid((const struct drv_rec *)DRV_ADDR) && !drv_used((const struct drv_rec *)DRV_ADDR)))
 		return 0;
 	return run(BMOD_DRIVES);

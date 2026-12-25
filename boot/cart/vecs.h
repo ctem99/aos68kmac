@@ -66,6 +66,8 @@ void chip_select(int set);
 enum { JOY_UP, JOY_DOWN, JOY_LEFT, JOY_RIGHT, JOY_RED, JOY_BLUE, JOY_GREEN, JOY_YELLOW, JOY_PLAY, JOY_FWD, JOY_RWD, JOY_N };
 extern u8 joy_keys[JOY_N];
 extern volatile u8 joy_on, joy_layout;
+struct dx_adb;
+extern void (*pad_fn)(struct dx_adb *);         /* adb.c: a game pad's module (pad/pad.c), or 0 */
 extern volatile u8 ovl_on;          /* status overlay shown (vecs.c ovl_draw; adb.c: Command + Control + O) */
 extern volatile u32 joy_bits;
 void joy_hook(void);
