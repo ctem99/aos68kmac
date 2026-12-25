@@ -641,7 +641,13 @@ hfslib_find_catalog_record_with_key(
 
 			if (keycompare < 0) {
 				/* Check if key is less than *every* record, which should never
-				 * happen if the volume is consistent and the key legit. */
+				 * happen if the volume is consistent and the key legit. In a
+				 * leaf it does while the index still has the key of a removed
+				 * first record (hfspw.c, cnode.lost): there is no such key. */
+				if (recnum == 0 && nd.kind == HFS_LEAFNODE) {
+					result = -1;
+					break;
+				}
 				if (recnum == 0)
 					HFS_LIBERR("all records greater than key");
 
