@@ -29,6 +29,7 @@ Index of the source. Details: the topic files in docs/.
 | amiga/ | AmigaOS programs and installs: Floppy, ShutDown, LoadRecords, Install, InstallExtras, SystemFolder, macmidi, printer and WHDLoad settings |
 | saga/ | the chip set SAGA's chunky plane, a module of the boot disk (docs/cartridge.md "Chip set SAGA") |
 | cd32/, cdfs/, diskimage/ | cd.device and freeanim.library, CD filesystem install, diskimage.device install |
+| macfloppy/ | macfloppy.device, the Mac's own floppy drive (SWIM2; MFM and GCR disks), EjectFloppy, their install |
 | toolboxfs/ | ToolboxFileSystem: the shared folder of a BlueSCSI's SD card as a volume, with its install |
 | hwtest/ | hardware test and the Full Check's Mac part, without AmigaOS |
 | bench/, bench/hwprobe/ | test programs with their host scripts, HWProbe |
@@ -43,6 +44,7 @@ Index of the source. Details: the topic files in docs/.
     make p96        # out/p96/Mac.card (install: p96/install.py <hdf>)
     make macchipset # out/MacChipset (install: monitor/install.py <hdf>)
     make net        # out/net/macether.device, daynaport.device, dhcpc, httpget (install: net/install.py <hdf> --id <SCSI ID>)
+    make macfloppy  # out/macfloppy/macfloppy.device, EjectFloppy (install: macfloppy/install.py <hdf>)
     make folderfs   # out/folderfs/FolderFileSystem (install: folderfs/install.py <hdf> NAME=PATH)
     make parts      # the compiled parts alone, with no ROM file needed (RELEASE=1: the shipped ones)
 
@@ -95,7 +97,7 @@ The output of a release build is scanned for the words of the trace scan; a hit 
 | docs/p96.md | Picasso96 Memory, board memory, DAFB video base | p96/, RTG display |
 | docs/devices.md | ADB keyboard and mouse, SCSI block transfers of macscsi.device, diskimage.device | cart/adb.c, cart/scsi.c transfers, disk image files |
 | docs/cd-hfs.md | CD-ROM units, CD32 programs (cd.device, disc changer, discs that take over), Mac volumes, the filesystem handler (HFS read/write, HFS+, ISO 9660), the BlueSCSI's shared folder as a volume | cart/scsi.c units, macfs/, cdfs/, cd32/, toolboxfs/ |
-| docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits | cart/floppy/, amiga/floppy.c, Floppy Options, trackloaders |
+| docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits; the Mac's own floppy drive, EjectFloppy | cart/floppy/, macfloppy/, amiga/floppy.c, Floppy Options, trackloaders |
 | docs/drives.md | disk image files as hard disks, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
 | docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, SLIP, Kermit, printing | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
 | docs/network.md | the Ethernet port's and the BlueSCSI Wi-Fi's SANA-II drivers, the choice between them, DP83932 facts, DMA and the data cache | net/, network drivers, AmiTCP |

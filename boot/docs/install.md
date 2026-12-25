@@ -105,6 +105,7 @@ both on any volume image.
 | HWProbe | Hardware Check | Workbench, recommended | 340 | C:HWProbe; a line in S:User-Startup | bench/hwprobe/install.py |
 | MacDisks | CD-ROM and Mac Volumes | Essentials, essential | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
 | DiskImages | Disk Image Files: diskimage.device 52.35; needs MacDisks | Workbench, recommended | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
+| MacFloppy | Mac Floppy Drive: PC and Mac disks in the Mac's own floppy drive (floppy.md "The Mac's floppy drive"); needs MacDisks | Workbench, recommended | 33 | DEVS:macfloppy.device, C:EjectFloppy, SYS:Tools/EjectFloppy, DEVS:DOSDrivers/PCFD, MACFD | macfloppy/install.py |
 | CD32 | CD32 Disc Support: cd.device, freeanim.library, cdtest, the place for saved games (cd-hfs.md "CD32 programs") | Software, optional | 35 | DEVS:, LIBS:, C:, SYS:Nonvolatile; ENVARC:Sys/nv_location where the system has none | cd32/install.py |
 | Ethernet | Ethernet: the SANA-II driver of the Mac's own port (network.md) | Connections, recommended | 17 | DEVS:Networks/macether.device | net/install.py install_driver |
 | WiFi | BlueSCSI Wi-Fi: its SANA-II driver | Connections, network | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
@@ -114,7 +115,7 @@ both on any volume image.
 | Printer | ImageWriter II on the modem port | Connections, optional | 10 | DEVS:Printers/ImagewriterII, ENVARC:Sys/printer.prefs | amiga/printer_prefs.py |
 | WHDLoad | WHDLoad Settings: WHDLoad's options (cartridge.md "WHDLoad") | Software, recommended | 6 | SYS:Storage/WHDLoad; with C:WHDLoad also S:WHDLoad.prefs and the tool types of every icon that starts WHDLoad | amiga/whdload.py |
 
-All fourteen go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a fifteenth, Kickstart Files
+All fifteen go on each system of the reference CD. WHDLoad itself is not among them. A CD built with `--kickstarts` has a sixteenth, Kickstart Files
 (Software, recommended): the user's Kickstart and .RTB files in DEVS:Kickstarts, under the names WHDLoad looks for (kickstarts.py).
 
 ### The drawers

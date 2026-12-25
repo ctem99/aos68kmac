@@ -28,7 +28,7 @@ STARTUP = b'C:Copy ENVARC: RAM:ENV ALL\nC:Assign ENV: RAM:ENV\n'
 # Level); network and toolbox: recommended where the SCSI bus has the BlueSCSI's network device, a BlueSCSI with its Toolbox
 # on, else optional
 GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('Monitor', 'essential'))),
-          ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('HWProbe', 'recommended'))),
+          ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('MacFloppy', 'recommended'), ('HWProbe', 'recommended'))),
           ('Software', (('WHDLoad', 'recommended'), ('CD32', 'optional'))),
           ('Connections', (('AmiTCP', 'recommended'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('SharedFolder', 'toolbox'), ('MIDI', 'optional'), ('Printer', 'optional'))))
 
@@ -102,10 +102,11 @@ def table(build, amiga, p96_files=None):
     the host script makes from the system's own. p96_files: Picasso96 2.0's files {name: data}, else those of $P96_INSTALL"""
     b = lambda *p: os.path.join(build, *p)
     a = lambda *p: os.path.join(amiga, *p)
-    p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, whd, tbfs = (
+    p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, whd, tbfs, mfd = (
         script(*p) for p in (('p96', 'install.py'), ('monitor', 'install.py'), ('amiga', 'install.py'), ('bench', 'hwprobe', 'install.py'),
                              ('cdfs', 'install.py'), ('diskimage', 'install.py'), ('cd32', 'install.py'), ('net', 'install.py'),
-                             ('amiga', 'midi_install.py'), ('amiga', 'printer_prefs.py'), ('amiga', 'whdload.py'), ('toolboxfs', 'install.py')))
+                             ('amiga', 'midi_install.py'), ('amiga', 'printer_prefs.py'), ('amiga', 'whdload.py'), ('toolboxfs', 'install.py'),
+                             ('macfloppy', 'install.py')))
     fast, pipe = tools.TEMPLATE, 'Devs/DOSDrivers/PIPE.info'
     mount = lambda *names: [('Take', 'Devs/DOSDrivers/%s.info' % n, 'Mount', pipe) for n in names]
     driver = 'Devs/Printers/ImagewriterII'
@@ -131,6 +132,9 @@ def table(build, amiga, p96_files=None):
         ('DiskImages', 'Disk Image Files', 'ADF, HDF and ISO files as drives',
          lambda v: di.install(v),
          [('Mark', 'Devs/diskimage.device'), ('Needs', 'MacDisks')] + mount('IDF0', 'ICD0')),
+        ('MacFloppy', 'Mac Floppy Drive', 'PC and Mac disks in the Mac\'s own floppy drive',
+         lambda v: mfd.install(v, build),
+         [('Mark', 'Devs/macfloppy.device'), ('Needs', 'MacDisks'), ('Take', 'Tools/EjectFloppy.info', 'Tool', fast)] + mount('PCFD', 'MACFD')),
         ('CD32', 'CD32 Disc Support', 'cd.device and a place for saved games, for CD32 programs',
          lambda v: cd32.install(v, lambda f: a(f) if f == 'cdtest' else b(f)),
          [('Mark', 'Devs/cd.device'), ('Take', cd32.NV_LOCATION, 'Copy', cd32.NV_LOCATION)]),

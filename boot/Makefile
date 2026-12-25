@@ -355,6 +355,15 @@ $(TOOLBOXFS): $(TBFSOBJ) macfs/macfs.ld p96/elf2hunk.py
 	$(PY) p96/elf2hunk.py $(O)/toolboxfs/toolboxfs.elf $@ > /dev/null
 .PHONY: toolboxfs
 
+# The Mac's own floppy drive (macfloppy/, docs/floppy.md "The Mac's floppy drive"): $(O)/macfloppy/macfloppy.device and EjectFloppy
+# (install: macfloppy/install.py <hdf>)
+all cdparts release: macfloppy
+macfloppy:
+	$(MAKE) -C macfloppy O=$(abspath $(O))/macfloppy
+	$(MAKE) -C macfloppy -f eject.mk O=$(abspath $(O))/macfloppy
+	$(SCAN) $(O)/macfloppy/macfloppy.device $(O)/macfloppy/EjectFloppy
+.PHONY: macfloppy
+
 # Filesystem handler for Mac volumes as module 3 of the boot disk (mkimage.py --macfs; drives/drives.c MacNode:
 # a system folder on the Mac's HFS partition, docs/drives.md "System folders")
 MACFS = $(O)/macfs/MacFileSystem
@@ -414,7 +423,7 @@ release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
 	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
-	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
+	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem $(O)/macfloppy/macfloppy.device $(O)/macfloppy/EjectFloppy) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 
 # networking over the Ethernet port and the BlueSCSI DaynaPORT (Wi-Fi): $(O)/net/macether.device, daynaport.device, dhcpc, httpget
