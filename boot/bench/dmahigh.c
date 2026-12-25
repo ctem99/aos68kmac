@@ -10,8 +10,7 @@
  *  4 Paula channel 0 (left) plays a 32-sample sine from the block by DMA at period 111 (3546895 / (32 * 111) =
  *    998.6 Hz): a buffer of 111 cycles (3552 bytes, 111 ms), 9 times (the start interrupt, then 9 buffer ends polled
  *    in INTREQR, as bench/paulatest.c segment A): 999 cycles, 1.00 s, checked in qemu's WAV by the host (the capture
- *    tone). The buffers are longer than the 30 ms the channel renders at once when it catches up with the wall clock
- *    (cart/paula.c audio_tick): shorter ones would share interrupts (32 samples: 1001 interrupts took 2.5 s). Pointers cut to 22 bits would play and blit at the address 4 MB lower.
+ *    tone). Pointers cut to 22 bits would play and blit at the address 4 MB lower.
  *  5 a level-4 handler in the block, written at $70(VBR), that builds a 68000 interrupt frame by hand (pea d16(pc) /
  *    move.w sr,-(sp) / jmp d16(pc) to a routine that ends in RTE, cart/m68k.c): an AUD3 request (INTREQ set by the
  *    program, INTENA AUD3 on, as bench/cputest.c step 4) enters it; the cartridge rewrites the pea and the move into

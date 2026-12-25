@@ -61,7 +61,7 @@ asked for and of those that were not mixed in time.
 ## What is heard
 
 - All of it goes through the same mixer to the chip's 8 bits. At the Paula levels Standard and Maximum it is dithered, at Minimum
-  cut; at Disabled Paula adds nothing and AHI is heard alone. Maximum's filters act on Paula's part only.
+  cut; at Disabled Paula adds nothing and AHI is heard alone. The LED filter and Maximum's fixed one act on Paula's part only.
 - AHI divides by the number of channels in its preferences and by two for a sound in the middle: with 8 channels one sound at full
   volume reaches a sixteenth of the full scale on each side, eight steps of the 8-bit output, with 2 channels a quarter. Few channels
   are louder and cleaner; more are needed only where more sounds play at once through a unit of ahi.device.

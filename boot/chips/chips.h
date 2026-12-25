@@ -34,7 +34,7 @@ struct rtab {
 	u16 spx[MAXSP];                         /* vecs_render: the line's sprite pixels' positions (spc: colours) */
 	u16 sv[MAXW + 64];                      /* sprite.c spr_sv */
 	u32 ent[SPR_ENT];                       /* sprite.c spr_ent */
-	u16 mq[4 * 256];                        /* paula.c: the manual-mode word queues (paula_mem) */
+	u16 mq[2 * 2048];                       /* paula.c: the output ring, 2048 stereo samples (paula_mem) */
 };
 
 struct cop_ln;                                  /* cart/vecs.c line_cop */
