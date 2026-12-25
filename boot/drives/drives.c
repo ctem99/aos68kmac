@@ -847,16 +847,20 @@ UBYTE               *ctl;
     why = "no device node";
     if (!AddNode("CD0",7,0,env,DRV_CDPRI,&fse))
         goto no;
-    /* the handler's resident, behind its entry (macfs/cdboot.c), in front of exec's list, whose rest is linked to it
-     * (bit 31: exec InitCode, 3.1 source initializers.asm 661-699) */
+    /* the handler's resident, behind its entry (macfs/cdboot.c), linked to the end of exec's list, so that it comes after ramlib
+     * (priority -100, the last after DOS), which loads libraries from a disk (bit 31: exec InitCode, 3.1 source initializers.asm 661-699) */
     for (i = 0; i < 64 && !tag; i++)
         if (((UWORD *)seg)[i] == RTC_MATCHWORD && *(ULONG *)((UWORD *)seg + i + 1) == (ULONG)((UWORD *)seg + i))
             tag = (UWORD *)seg + i;
     if (tag)
     {
+        ULONG *r = SysBase->ResModules;
+
         res[0] = (ULONG)tag;
-        res[1] = (ULONG)SysBase->ResModules | 0x80000000;
-        SysBase->ResModules = (APTR)res;
+        res[1] = 0;
+        while (*r)
+            r = (*r & 0x80000000) ? (ULONG *)(*r & 0x7FFFFFFF) : r + 1;
+        *r = (ULONG)res | 0x80000000;
     }
     LOGF("[hdf] CD0: CD32 disc, boot priority %ld, filesystem handler of %ld bytes from the boot disk\n",(LONG)DRV_CDPRI,size);
     return;

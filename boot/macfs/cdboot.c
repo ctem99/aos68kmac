@@ -1,6 +1,6 @@
 /* What the CD32 has in its ROM beside the filesystem, for a disc that starts from the CD-ROM drive: part of the handler on the boot
  * disk alone (Makefile MacFileSystem.boot; drives/drives.c CdDisc). A resident of the class RTF_AFTERDOS, which dos.library
- * starts in the first process once SYS: and its assigns stand and before S:Startup-Sequence (3.1 source cli_init.c 278). Where SYS:
+ * starts in the first process once SYS: and its assigns stand and before S:Startup-Sequence (3.1 source cli_init.c 278), after ramlib. Where SYS:
  * is the disc this handler was loaded for:
  *  - lowlevel.library and nonvolatile.library, which the disc expects in the ROM, are opened from the Libs drawer of the volume that
  *    would have started without the disc, and stay: OpenLibrary finds them before any of the disc's own (ramlib.asm RLOpenLibrary),
