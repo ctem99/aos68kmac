@@ -7,10 +7,11 @@ puts the tables in the cartridge's ROM data (vecs.c struct ks_data). kickfile/ks
 usage: python3 -I kssites.py [--rom cart/ks.rom]
   prints the sites: offset in the image, kind (abs, d16 or al), instruction
 
-A plain register is one that custom_write (cart/chip.c) only stores: its cell is the whole write, so a write through
-the alias $DFE000 does what the trapped write does, with no trap. The set here is the complement of custom_write's
-cases (SIDE, colours $180-$1BE, sprite CTL/DATA); at boot patch_plain checks each site again against chip.c's
-cus_plain, which custom_write itself uses, so a register that gets a meaning there leaves the rewrite.
+A plain register is one whose cell is the whole write (cart/chip.c cus_plain), so a write through the alias $DFE000 does
+what the trapped write does, with no trap. The set here is the complement of custom_write's cases (SIDE, colours
+$180-$1BE, sprite CTL/DATA); at boot patch_plain checks each site again against cus_plain, so a register that gets a
+meaning there leaves the rewrite, and those of the display (DIWSTRT to DDFSTOP, BPLxPT to BPL2MOD, sprites, DIWHIGH,
+FMODE), whose line on the screen counts, stay on the trap.
 
 Plain sites, each a change of one word, the instruction's last (same length, flags and timing; no stub):
 - abs.l: "move/clr ..., $00DFFxxx": the address's low word $Fxxx becomes $Exxx. Found by decoding every occurrence

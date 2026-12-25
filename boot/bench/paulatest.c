@@ -22,13 +22,11 @@
  *     436 channel-1 interrupts = 999 ms.
  *  E2 attach, period: channel 2 modulates channel 3's period (USE2P3): words 254, 508 at period 65535
  *     (37 ms each) on channel 3's 32-sample sine (left): 436.4 / 218.2 Hz alternating, 1000 ms.
- *  F  a period below the real chip's DMA limit of 124: DMA channel 0 (left), volume 64, period 80
- *     (3546895 / 80 = 44336.2 samples/s), the 1024-word attack buffer (64-sample sine, 692.8 Hz),
- *     150 buffer ends polled after the start interrupt and timed by ReadEClock (timer.device):
- *     6928 ms, 21.65 interrupts/s; logged as "[pt] F done, <ends> buffer ends in E-clock <start> to
- *     <end> at <rate> Hz" (hex). Periods raised to 124 would give 13.97 interrupts/s and 447.0 Hz.
- *     Buffers of 46 ms: the channel renders up to 30 ms at once when it catches up with the wall
- *     clock (cart/paula.c audio_tick), so no two buffer ends share one interrupt.
+ *  F  a period below the chip's DMA limit: DMA channel 0 (left), volume 64, period 80, played as two
+ *     samples a line, 113.5 (3546895 / 113.5 = 31250.2 samples/s), the 1024-word attack buffer (64-sample
+ *     sine, 488.3 Hz), 150 buffer ends polled after the start interrupt and timed by ReadEClock (timer.device):
+ *     9830 ms, 15.26 interrupts/s; logged as "[pt] F done, <ends> buffer ends in E-clock <start> to
+ *     <end> at <rate> Hz" (hex). At period 80 as written it would be 21.65 interrupts/s and 692.8 Hz.
  * "paulatest dev" runs only the audio.device write of D, 1800 cycles (6.5 s), without Paula and with
  * allocation precedence 127: for running beside a player that has allocated the channels.
  * "paulatest attach" runs E1 and E2 alone (for WinUAE, whose audio.device waits for ever

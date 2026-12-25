@@ -13,6 +13,20 @@ struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9
 #define EV_REG(e) ((e).reg & 0x1FEu)
 #define EV_AT(e) ((e).reg >> 9)
 #define EV_KEY(e) (((u32)(e).line << 20) ^ ((u32)(e).reg << 16))      /* line, place and register, for the signatures */
+struct evl { u32 n; struct cev e[1]; };         /* a list of them (ch_ops cw_merge) */
+
+/* a copper list kept (cart/vecs.c "Copper list reuse") */
+#define CL_K 7                                  /* words of the key */
+#define CL_RN 8                                 /* runs of the list kept (more: the list is not kept) */
+struct cslot {
+	struct cev *ev;                             /* the moves (ev_buf while this list is the one used) */
+	struct cim *ci;                             /* the ci moves (ci) */
+	u32 key[CL_K];
+	u32 n, cin, c2;                             /* moves, ci moves, cop_c2 */
+	u32 nr, lo[CL_RN], hi[CL_RN];               /* the bytes read: nr runs [lo, hi); CL_RN + 1: too many */
+	u32 sig, esig, ssg;                         /* vecs_render's signatures of the moves (sok bit 0), scr_sig's part (bit 1) */
+	u8 ok, sok, pad[2];                         /* ok: the moves are those of the list in memory */
+};
 
 /* the frame CLUT (cart/vecs.c, the comment above xm) */
 struct xmt { u32 clut[256]; u16 ht[512]; u8 m0[256], map[256], fl[256], dl[256], db[32]; };
@@ -20,17 +34,22 @@ struct xmt { u32 clut[256]; u16 ht[512]; u8 m0[256], map[256], fl[256], dl[256],
 #define MAXROWS 1024
 #define MAXW 2048                               /* pixels in one fetched line (super-hires overscan is < 1500) */
 #define MAXSP 1024                              /* visible sprite pixels in one line (8 sprites x 64 x 2 hires pixels) */
+#define CW_NOLN 0xFFFFu                         /* ch_cart cop_ln */
 #define BD_NONE 0xFF00FF01u                     /* ch_ops row, bd_rows: no pixel, at any depth */
 /* The renderer's tables, in exec memory (cart/vecs.c rnd_alloc) */
 struct rtab {
 	u32 fpal[256], refpal[256];             /* vecs_render: the palette along the frame; at its first display line */
 	u32 pal0[256], pal[256];                /* vecs_render: the frame's palette at its top; the line palette's pixels */
 	u32 t4[256];                            /* ecs_shres_line: a lores pixel's 4 playfield pixels to colour indexes */
+	u32 clut[256];                          /* clut_cur: the colours in the DAFB's CLUT */
+	u32 raw32[MAXW / 4 + 8];                /* vecs_render: one line of chunky pixels (colour indexes), 32-bit aligned */
+	u16 r[256];                             /* vecs_render: the registers at the line */
+	u8 dpf[256];                            /* dpf_map's table */
 	u16 row_x0[MAXROWS], row_x1[MAXROWS];   /* row_span (below) */
 	u16 spx[MAXSP];                         /* vecs_render: the line's sprite pixels' positions (spc: colours) */
 	u16 sv[MAXW + 64];                      /* sprite.c spr_sv */
 	u32 ent[SPR_ENT];                       /* sprite.c spr_ent */
-	u16 mq[4 * 256];                        /* paula.c: the manual-mode word queues (paula_mem) */
+	u16 mq[2 * 2048];                       /* paula.c: the output ring, 2048 stereo samples (paula_mem) */
 };
 
 struct cop_ln;                                  /* cart/vecs.c line_cop */
@@ -76,10 +95,17 @@ struct ch_cart {
 	/* colours within a line */
 
 	/* CPU writes at their line */
+	void (*beam_live)(void);
+	unsigned int *trap_fr;                          /* the frame of the write trap at work: the writer's SR first */
+	int *s_firstp, *s_lastp;                        /* the picture's first and last line in the frame scanned last, -1: none */
+	unsigned char *vbr_virt0;                       /* a takeover: a read of the beam traps and is exact */
+	unsigned short *cop_ln;                         /* the line of the copper's move that set COPER in INTREQ, CW_NOLN: none since */
+	unsigned int *aga_pal, *pal_gen;
+	unsigned char *spr_arm, *ci_off;                /* ci_off: the copper's DMA was off as the list was read */
+	struct cslot **cl_s;                            /* the two lists kept, 0: none */
 
 	/* sprites */
 	struct sp_lines *sp_r;
-	struct cev **ev;                                /* the frame's moves */
 	const struct cop_ln *(*line_cop)(const unsigned short *r, unsigned short dm, unsigned int y);    /* the copper's cycles of line y */
 	int (*cop_at)(const struct cop_ln *l, int s);   /* the colour clock of the copper's cycle s (EV_AT less 1) on a line like l */
 
@@ -93,6 +119,8 @@ struct ch_cart {
 };
 
 struct ch_ops {
+	void (*cw_write)(unsigned int off, unsigned short v);           /* the first entry (cart/cart.S cpu_write): custom_write for a write of the CPU, $08E-$095 or from $0E0 on */
+
 	/* the border: COLOR00 and BRDRBLNK line by line */
 	unsigned int (*row)[2];                         /* each Mac row's border: the pixel left and right of the picture, BD_NONE: not known */
 	int (*bd_runs)(const struct cev *ev, unsigned int nev, const unsigned short *r, int direct);   /* the scanned frame's colours; 1: rows to fill */
@@ -105,6 +133,10 @@ struct ch_ops {
 	/* colours within a line */
 
 	/* CPU writes at their line */
+	void (*cw_irq)(int b);                          /* the handler of INTREQ bit b is entered now */
+	const struct evl *(*cw_merge)(const struct cev *ev, unsigned int nev, unsigned short *r);      /* the copper's moves with the CPU's among them, r and
+	                                                 * the palette as at the frame's top; 0: the copper's alone, nothing changed */
+	void (*cw_back)(void);                          /* after it, before the lines are drawn: the cells and the palette as they are now */
 
 	/* sprites: the lines without bitplanes that are drawn all the same (sp_r) */
 	int (*sp_line)(int y, int sm, unsigned int e, const unsigned short *r, unsigned short dm, int vw);
@@ -116,4 +148,5 @@ struct ch_ops {
 	void (*cx_pin)(void);                           /* the kept lines with planes worked out; none kept: all is forgotten */
 	void (*cx_read)(void);                          /* CLXDAT is read: its cell, with the beam's cells up to now */
 };
+extern const struct ch_ops *co;          /* cart/vecs.c */
 #endif

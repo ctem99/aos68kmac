@@ -32,6 +32,7 @@
  * algorithm (single dot, octants, SIGN from BLTAPT, texture from BLTBDAT/BSH). Register offsets:
  * hardware/custom.i. */
 #include "vecs.h"
+#include "../chips/chips.h"
 #include "../memmap.h"
 #include "../move16.h"
 #include "../vsprite.h"
@@ -120,8 +121,6 @@ extern void acc_fault(void), trace_hook(void);
 extern u32 acc_orig, trace_orig;
 
 static u16 setclr(u16 old, u16 v) { return (v & 0x8000) ? (u16)(old | (v & 0x7fff)) : (u16)(old & ~v); }
-static u16 sr_raise(void) { u16 s; __asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(s) :: "memory"); return s; }
-static void sr_restore(u16 s) { __asm__ volatile("move.w %0,%%sr" :: "d"(s) : "memory"); }
 
 /* ---------------- dirty ranges for the renderer (chip addresses written by the blitter) ---- */
 #define MAXDR 32
@@ -808,7 +807,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_start(u32 hw)
 	}
 	b->hold = 0; b->hw = hw; b->on = 2; b->mk = 31;
 	if ((dmacon & 0x0240) != 0x0240) return;       /* no DMA, no blit yet: it waits for BLTEN and DMAEN, BBUSY set (custom_write, DMACON) */
-	b->end = ci_clk();
+	b->end = ci_clk(1);
 	/* the modulos have no bit 0 (Minimig rtl/agnus_blitter_adrgen.v bltmod [15:1]; WinUAE custom.cpp 3860-3891: & 0xFFFE) */
 	__asm__("andl %2,%0\n\tandl %2,%1" : "+m"(CRL(0x060)), "+m"(CRL(0x064)) : "d"(0xFFFEFFFEu) : "cc");
 	b->n = (u32)((unsigned long long)blit_cc(con0, con1, hw) * (chip_ntsc ? 14342u : 14474u) >> 16);
@@ -825,7 +824,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_start(u32 hw)
 }
 
 
-/* Paula's audio channels: paula.c (custom_write hands over DMACON, AUDxPER/VOL/DAT, INTREQ acks).
+/* Paula's audio channels: paula.c (custom_write hands over DMACON, ADKCON, AUDxLC/LEN/PER/VOL/DAT, INTREQ acks).
  * Paula's disk DMA: cart/floppy/drive.c (DSKLEN; weak: optional). */
 extern void fd_dsklen(u16 v) __attribute__((weak));
 /* Paula's serial port: cart/devices/serial.c (SERPER, SERDAT, INTREQ RBF acks, ADKCON UARTBRK; weak) */
@@ -835,15 +834,17 @@ extern void paula_ser_brk(int on) __attribute__((weak));
 
 
 /* ---------------- register semantics ---------------- */
-/* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, which custom_write
- * only stores (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
- * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxPER/VOL/DAT,
- * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098, DIWSTRT $08E, DIWSTOP $090, DIWHIGH $1E4) and of
- * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette). The write sites vecs.c
+/* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, whose cell is the
+ * whole write (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
+ * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxLC/LEN/PER/VOL/DAT,
+ * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098) and of
+ * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette), and the other registers whose
+ * line on the screen counts (cpu_write): DIWSTRT to DDFSTOP $08E-$094, BPLxPT and BPLCON0 to BPL2MOD $0E0-$10C, SPRxPT to
+ * SPRxDATB $120-$17E, DIWHIGH $1E4, FMODE $1FC (DIWSTRT, DIWSTOP and DIWHIGH have a case too). The write sites vecs.c
  * patch_plain rewrites to the alias are checked against it, so a register that gets a meaning here, taken out of the
  * table, leaves them too. */
-const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC7C7066Fu, 0xFFFFC7C7u,
-                           0xFFFFFFFFu, 0x99999999u, 0x00000000u, 0xFFFBBFFFu };
+const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC0C0006Fu, 0x0000C0C0u,
+                           0x0000FF80u, 0x00000000u, 0x00000000u, 0xBFFBBFFFu };
 /* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
  * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
  * copy what the CPU has drawn, and turns COPER off in INTENA two instructions later: left to the next tick, the
@@ -859,6 +860,7 @@ void custom_write(u32 off, u16 v)
 	if (CUS_PLAIN(off)) { store: CW(off) = v; return; }
 	if (off == 0x1E4) { v = DIWH(v); goto store; }
 	if (off == 0x08E || off == 0x090) { CW(0x1E4) = CR(0x1E4) & ~DIWH_ON; goto store; }     /* DIWHIGH counts no more (vecs.h) */
+	if (off - 0x0A0 < 0x40) { s = sr_raise(); paula_reg(off, v); sr_restore(s); return; }   /* AUDxLC, LEN, PER, VOL, DAT */
 	switch (off) {
 	case 0x096:
 		s = sr_raise();
@@ -866,12 +868,6 @@ void custom_write(u32 off, u16 v)
 		{ u16 old = dmacon; dmacon = (u16)((setclr(dmacon, v) & 0x07ff) | (dmacon & 0x2000)); paula_dmacon(old, dmacon); }
 		CW(0x096) = v; sr_restore(s);
 		if (blt.on == 2) blit_start(blt.hw);
-		break;
-	case 0x0A6: case 0x0B6: case 0x0C6: case 0x0D6:            /* AUDxPER */
-	case 0x0A8: case 0x0B8: case 0x0C8: case 0x0D8:            /* AUDxVOL */
-	case 0x0AA: case 0x0BA: case 0x0CA: case 0x0DA:            /* AUDxDAT (manual mode with the DMA off) */
-		CW(off) = v;
-		s = sr_raise(); paula_reg(off, v); sr_restore(s);
 		break;
 	case 0x09A:
 		s = sr_raise(); intena = (u16)(setclr(intena, v) & 0x7fff); CW(0x01C) = intena; CW(0x09A) = v;
@@ -884,13 +880,14 @@ void custom_write(u32 off, u16 v)
 		/* a finish some time ago that nobody asked for is cleared too; one just before may be that of a blit too short to be seen */
 		if (blt.on == 1 && (s32)(clk_now() - blt.irq) > 64) blit_done();
 		if (v & 0x8000) irq_soft |= (u16)(v & ~CR(0x01E));
+		else if (v & 0x0780) paula_sync(v >> 7);             /* an interrupt due before it is cleared too */
 		intreq = (u16)(setclr(intreq, v) & 0x7fff); irq_soft &= intreq; ir_show(); CW(0x09C) = v;
 		if (!(v & 0x8000) && (v & 0x0780)) paula_ack(v);
 		if (!(v & 0x8000) && (v & 0x0800) && paula_ser_ack) paula_ser_ack();
 		goto irq_set;
 	case 0x09E:
 		s = sr_raise();
-		{ u16 old = adkcon; adkcon = (u16)(setclr(adkcon, v) & 0x7fff);
+		{ u16 old = adkcon; paula_adk((u16)(setclr(old, v) & 0x7fff));
 		  if (((old ^ adkcon) & 0x0800) && paula_ser_brk) paula_ser_brk(adkcon & 0x0800); }   /* UARTBRK */
 		CW(0x010) = adkcon; CW(0x09E) = v; sr_restore(s);
 		break;
@@ -947,6 +944,7 @@ void custom_write(u32 off, u16 v)
 		else if (sg_p) sg_p->wr(off, v);
 	}
 }
+_Static_assert(__builtin_offsetof(struct ch_ops, cw_write) == 0, "cart.S cpu_write calls the first entry");
 
 /* ---------------- access fault (vector 2) ---------------- */
 
@@ -1139,9 +1137,9 @@ static void do_wb1(u32 a, u32 d, u32 size, int slot1, int custom_only, int skip_
 	if (custom) {
 		u32 off = a & 0xfff;
 		if (skip_custom) return;
-		if (size == 0) { custom_write(off & ~1u, (u16)(d >> 16)); custom_write((off & ~1u) + 2, (u16)d); }
-		else if (size == 2) custom_write(off & ~1u, (u16)d);
-		else { u16 w = CR(off & ~1u); w = (off & 1) ? (u16)((w & 0xff00) | (d & 0xff)) : (u16)((w & 0x00ff) | ((d & 0xff) << 8)); custom_write(off & ~1u, w); }
+		if (size == 0) { cpu_write(off & ~1u, (u16)(d >> 16)); cpu_write((off & ~1u) + 2, (u16)d); }
+		else if (size == 2) cpu_write(off & ~1u, (u16)d);
+		else { u16 w = CR(off & ~1u); w = (off & 1) ? (u16)((w & 0xff00) | (d & 0xff)) : (u16)((w & 0x00ff) | ((d & 0xff) << 8)); cpu_write(off & ~1u, w); }
 	} else {
 		if (custom_only) return;
 		if (size == 0) *(volatile u32 *)a = d;
@@ -1248,7 +1246,7 @@ static u32 cia_tr_a, cia_tr_n;
  * write in qemu's speed set when done for every write). The stacked PC is the writing instruction's when qemu
  * restarts it; after completed write-backs (real 68040) it is the PC of the instruction executing when the
  * fault was detected, a later one (M68040 UM 8.2.1, 8.4.6). */
-struct dx_traps trap_tab;
+struct dx_traps trap_tab HIBSS;
 static u32 trap_smp;
 /* the site at pc in the table st of mask + 1 slots (lost: its count of samples no site holds); reg: the site's first
  * register (custom: its offset; CIA: diag.h struct dx_ciatraps' index) */
@@ -1279,7 +1277,7 @@ static inline void trap_note(u32 frame, u32 fa, u16 ssw, int wb)
  * HWProbe SPEED's Workbench part), while the table's cell "on" is set: per register (cia 1 CIA-A, 2 CIA-B; the faulted
  * address's register), one write in DX_SITE_SMP looked up as a site. Recorded on every write it cost the speed set's
  * "CIA-A DDRB write" 8 % (12955 to 14006 ns in qemu), so the cell keeps it to the measurement */
-struct dx_ciatraps cia_tab;
+struct dx_ciatraps cia_tab HIBSS;
 static u32 cia_smp;
 static inline void cia_note(u32 frame, int cia, u32 fa, u16 ssw, int wb)
 {
@@ -1627,8 +1625,7 @@ static int __attribute__((noinline)) fault_loop(u32 frame)
 	tr_drop = 1; (void)trace_c(frame); tr_drop = 0;
 	lp_pc = lq_pc = 0; lq_n = 0;
 	crash_loop_pc = F32(2); crash_loop_n = LOOP_N;
-	puts_("[mmu] fault loop given up: pc $"); hex(F32(2), 8); puts_(" addr $"); hex(F32(0x14), 8);
-	puts_(" ssw $"); hex(F16(0x0C), 4); puts_("\n");
+	logf_("[mmu] fault loop given up: pc $\010 addr $\010 ssw $\004\n", F32(2), F32(0x14), F16(0x0C));
 	return 0;
 }
 int acc_fault_c(u32 frame)
@@ -1701,7 +1698,7 @@ int trace_c(u32 frame)
 	if (!cus_tr) return 1;                       /* a read, or none */
 	cus_tr = 0;
 	/* two passes: every strobe cell gets its value back before any replay, since a replayed
-	 * write may read other cells (an INTREQ ack reads AUDxDAT, paula.c man_take) */
+	 * write may read other cells (an INTREQ ack reads AUDxDAT, paula.c kick) */
 	for (i = tr_lo; i < tr_hi; i++) {
 		u16 v = CR(i * 2), off = (u16)(i * 2), sent;
 		if (i >= ex_lo && i < ex_hi) { CW(off) = snap[i]; replay[i] = !tr_drop || v != snap[i]; }   /* as complete_wbs: the old value until custom_write */
@@ -1711,7 +1708,7 @@ int trace_c(u32 frame)
 		} else replay[i] = v != snap[i];
 		snap[i] = v;
 	}
-	for (i = tr_lo; i < tr_hi; i++) if (replay[i]) custom_write(i * 2, snap[i]);
+	for (i = tr_lo; i < tr_hi; i++) if (replay[i]) cpu_write(i * 2, snap[i]);
 	/* above the chips' cells only SAGA has registers */
 	if (sg_p && !tr_drop) for (i = ex_lo < 256 ? 256 : ex_lo; i < ex_hi; i++) sg_p->wr((u32)i * 2, CR(i * 2));
 	if (ln_due) ln_fit(F16(0), 0);              /* as loop_probe */
@@ -1909,8 +1906,7 @@ SMALL int mmu_enable(void)
 	pte_low = mmu_pte(0); *pte_low |= MM_WP;          /* page 0: write protected (vbr.c vbr_guard_low; low_free) */
 	pte_ak = mmu_pte(AK_PAGE);                       /* its own page table: cd32/akiko.c ak_on changes it alone */
 	*ak_hook[0] = (u32)ak_hook[2];                   /* a program of the start before may have used Akiko (mmu_on pushes the caches) */
-	puts_("[mmu] full tables: "); dec_(mt.next); puts_(" of "); dec_(mt.size); puts_(" bytes at $");
-	hex(MM_FULL_TAB, 8); puts_(" (physical $"); hex(mt.p, 8); puts_(")\n");
+	logf_("[mmu] full tables: \017 of \017 bytes at $\010 (physical $\010)\n", mt.next, mt.size, MM_FULL_TAB, mt.p);
 	for (i = 0; i < r->n; i++)
 		if (mmu_mapped[i] < r->x[i].len) {
 			puts_("[mmu] table room used up: RAM from $"); hex(r->x[i].log + mmu_mapped[i], 8); puts_(" on stays unmapped and unused\n");
@@ -2077,7 +2073,7 @@ u32 mb_take(u32 id, u32 lo, u32 hi, u32 *bm)
 }
 
 /* Picasso96 board memory in system RAM (memmap.h MM_P96_WIN; RTGINFO[11..14], vecs.c, p96/card.c):
- * the video RAM shows the bitmap in front, RTGINFO[13] for RTGINFO[14] bytes, by copy. Each VIA1
+ * the video RAM shows the bitmap in front, by copy: RTGINFO[13] its first byte shown, RTGINFO[14] its row pitch times the display's rows. Each VIA1
  * tick of an RTG display copies the pages of that bitmap the CPU wrote since the last one: their M
  * bits through the collector (user MBU_RTG, above; cleared and the ATC flushed before the copy, so a
  * write during the copy marks its page again). full: every page (a new bitmap in front, or the RTG
@@ -2086,7 +2082,8 @@ u32 mb_take(u32 id, u32 lo, u32 hi, u32 *bm)
  * (from its start each time, Payback's 640x480 screens kept their lower half for seconds). No more pages are taken
  * than there is room for: the others keep their M bits. A page goes by MOVE16 lines when the bitmap
  * and the frame buffer
- * lie a multiple of 16 bytes apart (../move16.h m16_copy), else long by long. */
+ * lie a multiple of 16 bytes apart (../move16.h m16_copy), else long by long; with another pitch than the display's by the rows it
+ * reaches (rtg_rows), of which one across two pages is copied with each. */
 #define RS_MAX 64
 #define RTGINFO ((volatile u32 *)0x00F7F100)   /* vecs.c */
 u32 rtg_copied_c;
@@ -2099,7 +2096,7 @@ u32 rtg_copied_c;
  * that each byte of the video RAM is written once, with its final value: a frame never shows a pointer half drawn
  * or gone. */
 static struct vs_st { s16 x, y; u16 w, h, on, buf; u32 gen; } vs_now;
-static u32 vs_src, vs_fb, vs_row, vs_bs, vr[4], vd[4], vd_gen;
+static u32 vs_src, vs_d, vs_row, vs_bs, vr[4], vd[4], vd_gen;     /* vs_row: the bitmap's pitch; vs_d: from a byte of it to the video RAM's */
 /* rows y0..y1 and long-aligned bytes b0..b1 of a row of s on the screen (w x h pixels), in r; 0: none */
 #define VS_COLD __attribute__((noinline, optimize("Os")))
 static VS_COLD int vs_rect(const struct vs_st *s, u32 *r, s32 w, s32 h)
@@ -2113,7 +2110,7 @@ static VS_COLD int vs_rect(const struct vs_st *s, u32 *r, s32 w, s32 h)
 /* bitmap bytes [s, e) (longs) into the video RAM */
 static __attribute__((noinline)) void vs_plain(u32 s, u32 e)
 {
-	volatile u32 *f = (volatile u32 *)(vs_fb + (s - vs_src));
+	volatile u32 *f = (volatile u32 *)(s + vs_d);
 	const volatile u32 *q = (const volatile u32 *)s;
 	u32 w = (e - s) >> 2;
 	if (m16_copy((u32)f, s, e - s)) return;
@@ -2141,7 +2138,7 @@ static VS_COLD void vs_comp(u32 a, u32 b, u32 y)
 			d += 1u << vs_bs; p += 1u << vs_bs; m <<= 1;
 		}
 	}
-	{ volatile u32 *f = (volatile u32 *)(vs_fb + (a - vs_src)); const u32 *o = t; for (i = n; i; i--) { u32 w = *o++; __asm__ volatile("" : "+d"(w)); *f++ = w; } }
+	{ volatile u32 *f = (volatile u32 *)(a + vs_d); const u32 *o = t; for (i = n; i; i--) { u32 w = *o++; __asm__ volatile("" : "+d"(w)); *f++ = w; } }
 }
 /* bitmap bytes [s, e) (longs) into the video RAM, R's bytes with the pointer */
 static VS_COLD void vs_range(u32 s, u32 e)
@@ -2162,15 +2159,13 @@ static VS_COLD void vs_range(u32 s, u32 e)
 static VS_COLD void vs_rows(const u32 *r)
 {
 	u32 y, a;
-	for (y = r[0]; y < r[1]; y++) { a = vs_src + y * vs_row; vs_range(a + r[2], a + r[3]); }
+	for (y = r[0]; y < r[1]; y++) { a = vs_src + y * vs_row; vs_d = RTGINFO[1] + y * RTGINFO[2] - a; vs_range(a + r[2], a + r[3]); }
 }
 
 /* at each tick: the fields taken (unless Mac.card is between two writes), R worked out; the bitmap bytes R covers, rlo..rhi
  * (none: 0, 0) */
 static VS_COLD void vs_take(const struct vspr *v, u32 src, u32 *rlo, u32 *rhi)
 {
-	u32 d = RTGINFO[5];
-	vs_src = src; vs_fb = RTGINFO[1]; vs_row = RTGINFO[2]; vs_bs = d == 8 ? 0 : d == 16 ? 1 : 2;
 	if (!(v->seq & 1)) { vs_now.x = v->x; vs_now.y = v->y; vs_now.w = v->w; vs_now.h = v->h; vs_now.on = v->on; vs_now.buf = v->buf; vs_now.gen = v->gen; }
 	if (vs_rect(&vs_now, vr, (s32)RTGINFO[3], (s32)RTGINFO[4])) { *rlo = src + vr[0] * vs_row + vr[2]; *rhi = src + (vr[1] - 1) * vs_row + vr[3]; }
 }
@@ -2192,19 +2187,32 @@ static VS_COLD void vs_update(void)
 	vd_gen = vs_now.gen;
 }
 
+/* rows y0..y1 of the bitmap in front into the video RAM, the pointer in its rectangle (rtg_shadow; after it in the same
+ * tick when the status overlay goes, vecs.c ovl_rtg) */
+SMALL void rtg_rows(u32 y0, u32 y1)
+{
+	u32 r[4];
+	if (!vs_src) return;
+	r[0] = y0; r[1] = y1; r[2] = 0; r[3] = RTGINFO[3] << vs_bs;
+	vs_rows(r);
+}
+
 /* returns the end of the bitmap bytes it wrote into the video RAM (pages and the pointer's rows), 0: none (the status
  * overlay, vecs.c ovl_rtg, draws itself again when they reach its rows) */
 SMALL u32 rtg_shadow(int full)
 {
 	static u32 shown, cur, all;                            /* all: pages still to copy, written or not */
 	u32 src = RTGINFO[13], n = RTGINFO[14], fbp = RTGINFO[1], lo = src & ~0xFFFu, hi = src + n, pg[RS_MAX], k = 0, i;
-	u32 bm[RS_MAX / 32], left, e, j, rlo = 0, rhi = 0, top = 0;
+	u32 bm[RS_MAX / 32], left, e, j, rlo = 0, rhi = 0, top = 0, d = RTGINFO[5], row;
 	const struct vspr *v = (const struct vspr *)RTGINFO[VS_SLOT];
 	if (!RTGINFO[11] || !src || !n || !fbp) return 0;
+	row = n / RTGINFO[4];
+	vs_bs = (u32)(d > 8) + (d > 16);
+	hi -= row - (RTGINFO[3] << vs_bs);                     /* the end of the last row's bytes shown */
 	left = (hi - lo + 0xFFF) >> 12;                        /* the bitmap's pages */
-	if (src != shown || full) { shown = src; cur = lo; all = left; vd[1] = 0; vd_gen = ~0u; }   /* the video RAM holds no pointer then */
+	if (src != shown || row != vs_row || full) { shown = src; cur = lo; all = left; vd[1] = 0; vd_gen = ~0u; }   /* the video RAM holds no pointer then */
 	if (cur >= hi) cur = lo;
-	vs_src = src; vs_fb = fbp; vs_row = RTGINFO[2];
+	vs_src = src; vs_d = fbp - src; vs_row = row;
 	if (v) vs_take(v, src, &rlo, &rhi);
 	while (left && k < RS_MAX) {
 		e = (hi - cur + 0xFFF) >> 12;                      /* pages to the bitmap's end */
@@ -2221,6 +2229,10 @@ SMALL u32 rtg_shadow(int full)
 	for (i = 0; i < k; i++) {
 		u32 s = pg[i] < src ? src : pg[i], e = pg[i] + 0x1000 > hi ? hi : pg[i] + 0x1000;
 		if (e > top) top = e;
+		if (row != RTGINFO[2] || src & 3) {                /* another pitch than the display's, or longs across the pages' ends: the rows the page reaches */
+			rtg_rows((s - src) / row, (e - 1 - src) / row + 1);
+			continue;
+		}
 		if (e > rlo && s < rhi) { vs_range(s, e); continue; }   /* a page under the pointer: with it */
 		vs_plain(s, e);                                    /* by MOVE16 lines when the two meet (../move16.h) */
 	}
@@ -2231,15 +2243,6 @@ SMALL u32 rtg_shadow(int full)
 		if (src + y * vs_row > top) top = src + y * vs_row;
 	}
 	return top;
-}
-/* rows y0..y1 of the video RAM put back from the bitmap in front, the pointer in its rectangle (after rtg_shadow in
- * the same tick: the status overlay going, vecs.c ovl_rtg) */
-void rtg_rows(u32 y0, u32 y1)
-{
-	u32 r[4];
-	if (!vs_src) return;
-	r[0] = y0; r[1] = y1; r[2] = 0; r[3] = vs_row;
-	vs_rows(r);
 }
 
 /* Modified pages for the diagnostic table (D_FN_MOD_PAGES: bench/traptest, HWProbe SPEED):

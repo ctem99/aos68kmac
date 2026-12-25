@@ -120,7 +120,7 @@ static void cycle_end(struct chan *p)
 	}
 }
 
-/* CPU cost of Paula's level: the VIA clocks spent rendering (and filtering) while a channel plays,
+/* CPU cost of Paula's level: the VIA clocks its channels, the mix and the filters take while one plays,
  * against the time those samples last (35.2 VIA clocks per sample: 783360 / 22254.5), logged in per
  * mille of the CPU after each stretch of at least 2 s of playing (docs/bootmenu.md "Paula levels").
  * busy, not clk, marks the stretch: a chunk rendered within one VIA tick (1.277 us) measures 0 clocks
@@ -133,8 +133,7 @@ static void paula_cost(int busy, u32 clk, int n)
 	if (busy) { pc_clk += clk; pc_smp += (u32)n; return; }
 	if (pc_smp >= 44509) {
 		paula_cost_pm = mul_div(pc_clk, 5000, pc_smp) / 176;
-		puts_("[paula] level "); puts_(nm[paula_level & 3]); puts_(": "); dec_(paula_cost_pm);
-		puts_(" per mille of the CPU over "); dec_(pc_smp); puts_(" samples\n");
+		logf_("[paula] level \016: \017 per mille of the CPU over \017 samples\n", nm[paula_level & 3], paula_cost_pm, pc_smp);
 	}
 	pc_clk = pc_smp = 0;
 }
@@ -146,11 +145,18 @@ static struct cdda_hook *cdda(void)
 	return h && h->magic == CDDA_MAGIC ? h : 0;
 }
 
-static void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
+static __attribute__((noinline, optimize("O2"))) void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
 {
 	static s16 acc[2][CHUNK];
 	int c, i;
-	for (i = 0; i < n; i++) acc[0][i] = acc[1][i] = 0;
+	{
+		/* Paula at its level (paula.c), with the VIA clocks it takes while a channel plays */
+		u16 t0 = vecs_t2(), t1;
+		paula_render(acc[0], acc[1], n);
+		t1 = vecs_t2();
+		paula_cost(paula_busy(), (u16)(t0 - t1) + paula_spent, n);
+		paula_spent = 0;
+	}
 	for (c = 0; c < 4; c++) {
 		struct chan *p = &ch[c];
 		s16 *a = acc[c == 1 || c == 2];
@@ -162,23 +168,6 @@ static void mix(int n)           /* n <= CHUNK stereo samples into the FIFOs */
 			p->frac = f & 0xffff;
 			if (p->idx >= p->len) cycle_end(p);
 		}
-	}
-	{
-		/* Paula at its level (paula.c), with the VIA clocks it takes while a channel plays */
-		u16 t0 = vecs_t2(), t1;
-		if (!paula_level)
-			paula_render(0, 0, n);
-		else if (paula_level < 3)
-			paula_render(acc[0], acc[1], n);
-		else {
-			static s16 pacc[2][CHUNK];
-			for (i = 0; i < n; i++) pacc[0][i] = pacc[1][i] = 0;
-			paula_render(pacc[0], pacc[1], n);
-			paula_filter(pacc[0], pacc[1], n);
-			for (i = 0; i < n; i++) { acc[0][i] += pacc[0][i]; acc[1][i] += pacc[1][i]; }
-		}
-		t1 = vecs_t2();
-		paula_cost(paula_busy(), (u16)(t0 - t1), n);
 	}
 	{
 		struct cdda_hook *h = cdda();
@@ -213,7 +202,7 @@ void macaudio_tick(u32 d)
 {
 	int act;
 	if (!asc_up) return;
-	act = paula_busy_tick || cdda() ||                 /* paula.c audio_tick, earlier in the same tick */
+	act = paula_busy_tick || cdda() ||                 /* paula.c paula_tick */
 	      (ch[0].cur && !ch[0].stopped) || (ch[1].cur && !ch[1].stopped) ||
 	      (ch[2].cur && !ch[2].stopped) || (ch[3].cur && !ch[3].stopped);
 	if (act) tail = 800;                     /* then ~0.2 s of silence, and the chip is switched off again */
@@ -242,7 +231,11 @@ void macaudio_tick(u32 d)
 		n = level_est < 768 ? (u32)(768 - level_est) : 0;
 		if (n > 128) n = 128;
 		level_est += (s32)n;
-		while (n) { u32 k = n > CHUNK ? CHUNK : n; mix((int)k); n -= k; }
+		while (n) {
+			u32 k = n > CHUNK ? CHUNK : n;
+			if (paula_short((int)k)) { level_est -= (s32)n; break; }
+			mix((int)k); n -= k;
+		}
 		return;
 	}
 	since += d;
@@ -265,6 +258,7 @@ void macaudio_tick(u32 d)
 		mix(CHUNK - 1);
 		return;
 	}
+	if (paula_short(CHUNK)) return;
 	since = 0;
 	mix(CHUNK);
 }
@@ -460,12 +454,9 @@ COLD u32 macaudio_init(void)
 		u8 ver = ASC[0x800];
 		asc_bm = (ver & 0xF0) == 0xB0;
 		rom_vol = ASC[0x806]; rom_fifo = ASC[0x803];
-		puts_("[dev] sound chip as the Mac left it: version "); hex(ver, 2); puts_(" mode "); hex(ASC[0x801], 2);
-		puts_(" ctl "); hex(ASC[0x802], 2); puts_(" fifo "); hex(rom_fifo, 2); puts_(" vol "); hex(rom_vol, 2);
-		puts_(" clock "); hex(ASC[0x807], 2); puts_(" playrec "); hex(ASC[0x80A], 2);
+		logf_("[dev] sound chip as the Mac left it: version \002 mode \002 ctl \002 fifo \002 vol \002 clock \002 playrec \002", ver, ASC[0x801], ASC[0x802], rom_fifo, rom_vol, ASC[0x807], ASC[0x80A]);
 		if (asc_bm) {
-			puts_(" bm fifoctl "); hex(ASC[0xF08], 2); hex(ASC[0xF28], 2); puts_(" intctl "); hex(ASC[0xF09], 2); hex(ASC[0xF29], 2);
-			puts_(" scale "); hex(ASC[0xF06], 2); hex(ASC[0xF07], 2); hex(ASC[0xF26], 2); hex(ASC[0xF27], 2);
+			logf_(" bm fifoctl \002\002 intctl \002\002 scale \002\002\002\002", ASC[0xF08], ASC[0xF28], ASC[0xF09], ASC[0xF29], ASC[0xF06], ASC[0xF07], ASC[0xF26], ASC[0xF27]);
 		}
 		puts_("\n");
 	}
@@ -488,8 +479,7 @@ COLD u32 macaudio_init(void)
 	asc_up = 1;
 	paula_mixer = 1;                 /* Paula's channels are rendered by mix() from here on */
 	base = dev_add(macaudio_vectors, aud_name, aud_id, 36);
-	puts_("[dev] audio.device 40.1 native on the Mac sound chip, version reg "); hex(ASC[0x800], 2);
-	puts_(", 4 channels mixed to FIFO A/B at 22254 Hz\n");
+	logf_("[dev] audio.device 40.1 native on the Mac sound chip, version reg \002, 4 channels mixed to FIFO A/B at 22254 Hz\n", ASC[0x800]);
 	return base;
 }
 
@@ -505,8 +495,7 @@ COLD void macaudio_variant(int v)
 	ASC[0x803] = v == 3 ? (u8)(rom_fifo | 0x02) : rom_fifo;
 	if (v == 3) { if (asc_bm) bm_housekeeping(); ASC[0x80F] = 0; }
 	dev_leave();
-	puts_("[snd] set-up "); hex((u32)v, 1); puts_(": vol "); hex(ASC[0x806], 2); puts_(" fifo "); hex(ASC[0x803], 2);
-	puts_(maud_time_pace ? " fed by time\n" : " fed by status bit 2\n");
+	logf_("[snd] set-up \001: vol \002 fifo \002\016", v, ASC[0x806], ASC[0x803], maud_time_pace ? " fed by time\n" : " fed by status bit 2\n");
 }
 
 /* diagnostic table part (cart/diag.h) */

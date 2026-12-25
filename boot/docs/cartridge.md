@@ -22,10 +22,10 @@ RAM (memory.md "Kickstart pages given to fast RAM").
 Kickstart's register writes rewritten at load time (cart/vecs.c vecs_early, before exec goes on; found again
 rewritten at a ColdReboot, the checksum refitted): its CIA reads to read-clear stubs (ICR) and the cells' alias pages ("The CIAs'
 registers" below), DISABLE and ENABLE to the stubs
-intena_off and intena_on (cart.S), and its writes to plain custom registers, the ones custom_write only stores
-(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 211 sites, all of graphics.library (blitter,
-line drawing, display setup, the vertical blank server; POTGO, BEAMCON0 and VPOSW have side effects, their sites in
-potgo.resource, syscheck and graphics are Line-A sites), none in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
+intena_off and intena_on (cart.S), and its writes to plain custom registers, whose cell is the whole write
+(cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 191 sites, all of graphics.library (blitter,
+line drawing, the vertical blank server; 16 more, to display registers, stay on the trap: "CPU writes at their line" below;
+POTGO, BEAMCON0 and VPOSW have side effects, their sites in potgo.resource, syscheck and graphics are Line-A sites), none in a module switched off (above), one word each (the address $00DFFxxx becomes $00DFExxx, or the displacement from $DFF000 in an address register
 becomes the displacement - $1000). The sites are found by kssites.py at image time, by rules, in the ROM the image is made
 with ("ROM data" below; the counts here are those of three ROMs of version 40, another has its own); the hook
 rewrites them at the first start of a Mac boot, only in the image whose checksum longword ($FFFFE8) they were found
@@ -45,9 +45,9 @@ instructions on; with the tick alone the handler, which copies the drawn map int
 mostly never ran, and a level began with garbage in half the map (test traps, soft_ints).
 
 Kickstart's writes to the custom page that this leaves on the trap become Line-A sites (below;
-cart/vecs.c ks_aline): 114 MOVE.W/MOVE.L of the forms the handler takes (a source register, an immediate or
-d16(As); the destination $00DFFxxx or d16(An)), 66 with an absolute address to a register with side effects (INTREQ,
-INTENA other than DISABLE and ENABLE, DMACON, BLTSIZE, BLTSIZH, ADKCON, SERDAT, SERPER, DSKLEN, COLOR00; exec's
+cart/vecs.c ks_aline): 118 MOVE.W/MOVE.L of the forms the handler takes (a source register, an immediate or
+d16(As); the destination $00DFFxxx or d16(An)), 70 with an absolute address to a register with side effects (INTREQ,
+INTENA other than DISABLE and ENABLE, DMACON, BLTSIZE, BLTSIZH, ADKCON, SERDAT, SERPER, DSKLEN, DIWSTRT, DIWSTOP, COLOR00; exec's
 interrupt server dispatch "move.w $E(a1),$DFF09C" among them) and 48 through an address register: the registers with
 side effects in the regions above, and every custom register where the address register is loaded from a structure
 or kept from a call that can leave it unset (graphics.library's display and sprite setup, a blitter loop), as the trap's
@@ -117,7 +117,7 @@ table", at address 0 as on a 68000.
   Mac, 1-3. Every other slot jumps to the same
   slot of the Amiga table, with the exception frame unchanged.
 - An instruction that the CPU restarts after a fault on the custom page writes the cells itself, traced, and its writes are
-  then replayed through custom_write: for a MOVEM the whole page where the SSW has CM (a 68040), the cells
+  then replayed through cart.S cpu_write: for a MOVEM the whole page where the SSW has CM (a 68040), the cells
   of its registers on qemu, which sets no CM (cart/chip.c movem_range; Xenon 2 loads COLOR00-15 with one MOVEM.L: test traps).
 - The access fault slot's contract (cart/chip.c acc_fault_c): what it does not take
   goes on to the Amiga table's handler, and so does a fault that comes back 16 times in a row with the same PC,
@@ -278,6 +278,19 @@ table", at address 0 as on a 68000.
   On an 8-bit screen whose CLUT the cartridge loads, a border colour that the picture has not takes an entry no line shows; with
   none free the nearest colour is shown (a picture of 256 colours with bars in the border).
   Without the module the border has one colour a frame, COLOR00 at line $20 (cart/vecs.c s_bg24, bord_px).
+- CPU writes at their line (chips/chips.c, "The chips' module" below; HRM 2, The Copper and the 680x0: "you can interrupt the 680x0
+  and use its instruction set instead"; HRM 4, Manual Mode: a sprite is moved by SPRxPOS "at any time"): a write to DIWSTRT to
+  DDFSTOP, BPLxPT to BPL2MOD, a sprite's registers, a colour, DIWHIGH or FMODE while the beam is in the picture counts from its
+  line on, for the whole of that line. The picture is drawn in one go, mostly before the frame's own writes come: the list drawn has
+  those of the frame before, for each register that was written at the same lines (8 at most between two frames) in two frames or more,
+  and where that makes a difference. A write that comes once, or at another line in each frame, holds for the
+  whole frame, as one in the vertical blank does. A handler that comes late counts from the line of its COPER, or from line 0 for
+  VERTB, by the VIA clock since it was entered. Writes that follow one another within 89 us are a burst and count from the line of its
+  first, until a register comes again: a trapped write takes about 20 us, many times an Amiga's, so a palette loaded by a handler
+  would come over a hundred lines. While a full redraw takes longer than a frame the interrupts of that time are lost, and the last
+  known lines stand.
+  No rows are moved for such a frame ("Scrolling" below), and it is no idle one. Without the module every write holds for the
+  whole frame.
 - What eight AGA games needed (2026-12-21; each in cart/vecs.c or cart/sprite.c
   at the comment that names the game):
   - A line's bitplane fetch loads the shifters on the grid of its fetch width (64 pixels with FMODE 3, from colour clock
@@ -460,10 +473,10 @@ table", at address 0 as on a 68000.
   line when none was written. The signatures (312 lines x 8 planes, more for a programmed beam: "The beam"), the page bitmaps and the line records of the frame reuse
   for scrolling (below) are in exec memory (MEMF_PUBLIC, 43,208 bytes for 312 lines; taken at the start with the copper's buffer; the cartridge has no room for them),
   and so are the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, rnd_alloc)
-  and its tables (struct rtab, 20,988 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
-  holds, the line's sprite pixels, the ECS super-hires table; MEMF_PUBLIC and cleared,
-  fast RAM first) with the frame CLUT behind them (3,104 bytes; 24,092 in all). Without fast RAM (Memory Options Chip
-  Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 33,276 bytes of chip
+  and its tables (struct rtab, 31,004 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
+  holds, the line's sprite pixels, its line of chunky pixels and registers, the CLUT's colours, the ECS super-hires table, Paula's ring; MEMF_PUBLIC and cleared,
+  fast RAM first) with the frame CLUT behind them (3,104 bytes; 34,108 in all). Without fast RAM (Memory Options Chip
+  Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 43,292 bytes of chip
   RAM, and no frame CLUT. The
   cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
   "no memory for the renderer's tables") the renderer draws nothing. A new
@@ -694,7 +707,36 @@ table", at address 0 as on a 68000.
   23.7-24.5 us (HWProbe SPEED "Tick cost"; 21.8-21.9 before): the clock's sum and the two tests, for a regular tick and for
   an event near, are some 55 instructions more. An interrupt whose handler lasts longer than the time to the next one leaves
   the interrupted program some instructions: every third tick in a row that finds it at one place gives it 80 us, or the
-  regular period (ev_due). Paula's interrupts come with the mixer, at a regular tick; nothing is dispatched inside a redraw.
+  regular period (ev_due). Paula's channel interrupts are events of the same
+  kind (cart/paula.c paula_next; next entry); nothing is dispatched inside a redraw.
+- Paula's channels run on the machine's clock, not at the sound chip's pace (cart/paula.c). Each has the output sample it has come to
+  (22254.5 Hz). A write to $0A0-$0DA, DMACON, ADKCON or a clear in INTREQ first brings the channel, and those that modulate it, to the
+  sample at which it comes, then takes effect; a copper's move has the time of its line. A channel's interrupt is raised when its own
+  clock says so, by the tick set to that moment; a read of INTREQR brings the channels up to it too. By DMA a channel takes two samples
+  a line at most, so a period below 113.5 plays as 113.5 ([HRM] hard_5 "Limitations on Selection of Sampling Period"); a channel fed
+  by the CPU modulates the next one as one by DMA does. The LED's low-pass filter works at every level that is heard, not at Maximum alone.
+  A channel that ends holds its last sample, as the chip does, and fades in 92 ms.
+- The way to the sound chip: a ring of 2048 stereo samples in exec memory, held at 256 (11.5 ms) by the length of an output sample,
+  which moves by 0.16 % at most (3 cents). The mixer takes from it what the chip asks for. A chip that asks for more than has been
+  made (qemu's does for seconds after the first sound, when its sound output is behind) waits on its FIFO for up to 8 ms
+  (paula_short). What a tick held off for up to 76 ms has to make up for finds room in the ring; at 512 samples a blit of 12 ms cut the
+  sound off for tenths of a second.
+  Measured in qemu with -icount (before: writes and interrupts at the edges of blocks of 2.2 ms):
+
+  | Case | Now | Before |
+  |---|---|---|
+  | volume written by the copper on every second line, 15,600 writes in 100 frames | its tone of 500 Hz with 99 % of the power | no tone |
+  | 200 frames of buffers of 1.0026 ms (3,996) and of 0.5013 ms (7,992) | 3,996 and 7,755 interrupts | 1,793 and 1,810 |
+  | loop of 1,024 words at period 60 for 400 frames (122 at 113.5) | 122 interrupts | 231 |
+  | words of 1 ms in AUD0DAT on channel 1's volume | tone of 500 Hz | silence |
+  | tone of 8 kHz, the LED on against off | 21 % at Minimum, 17 % at Standard, 23 % at Maximum | 100 %, 100 %, nothing left |
+  | a sine by DMA in 345 pieces of 8 to 100 words from the interrupt | no step above 0.004 cycles (a word is 0.031), 0.17 % off the pitch | steps of up to 0.96 cycles |
+  | sounds of 64 to 1,000 words, periods 124 to 428, volumes 64, 32, 7 | as long as demanded within 3 samples of 22254.5 Hz, silence between; a volume written before the DMA lets the held sample be heard until it starts | within 1 |
+  | the same sounds beside a redraw a frame and blits of 12 ms | within 4 samples or 0.17 %; one of 4.5 ms plays twice where the program is held up for longer than that | the same |
+
+  Words by hand for each of which an interrupt is taken come late below about 250 us a word in qemu (period 300: 7,900 of 11,842 in 100
+  frames); each then plays once and the tone is lower. Time in qemu's instructions: four samples at once take 10.6 % of the processor at Minimum
+  (8.6 before), 14.8 at Standard (14.5) and 16.4 at Maximum (17.8), the LED's filter 3.4 more; a tick without sound 25.0 us (24.2).
 - timer.device's ReadEClock and GetSysTime (LVO -60 and -66) are led by SetFunction through cart.S clk_eclock and
   clk_systime (vecs.c clk_hook, as dos.library comes): the CIAs are counted up to now first (cia_now, by a Line-A word at
   any IPL; the tick leaves out what was counted), an interrupt due by that is taken, then the original reads its timer. The
@@ -897,7 +939,7 @@ the program's stack) instead of the write trap's access fault (format 7, 60 byte
   from user mode with 24-bit addressing at the low 24 bits), the immediate and the address from the extension
   words, steps the PC past them and sets N and Z of the stacked SR as the MOVE does (V and C clear, X kept). A
   plain register (chip.c cus_plain) is written through the cells' alias $DFE000, a register with side effects
-  through custom_write (a long as two words), any other address (an address register that does not hold $DFF000)
+  or of the display through cart.S cpu_write (a long as two words), any other address (an address register that does not hold $DFF000)
   as the trap completes a write-back (chip.c aline_wb: CIA pages, page 0, the vector table, empty pages by their
   rules, RAM plainly; from user mode with 24-bit addressing the low 24 bits). An A-line word that is no site goes on
   to exc_hook as it came, at its IPL: reported while exec's handler is in the Amiga table, then that table's
@@ -1113,8 +1155,8 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   until the next one, in no save state (own_add). Console: "[bootmenu] chips module: <n> bytes from block <b>".
 - Without it (a boot disk that has none, a start of the cartridge without its disk, no fast RAM: "[bootmenu] Not loaded: chips module
   (<why>)"; one of another build: "[chips] of another build: not used") the cartridge's pointer co is 0, and each part is as the
-  comment at its call says: the border has one colour a frame, a line stands in the middle by its own width, and CLXDAT holds the
-  whole frame's collisions at any line, which no read clears.
+  comment at its call says: the border has one colour a frame, a CPU write in the picture holds for the whole frame, a line stands
+  in the middle by its own width, and CLXDAT holds the whole frame's collisions at any line, which no read clears.
 - The cartridge calls it through struct ch_ops, which its entry ch_main returns; it reaches the cartridge's functions and
   variables through struct ch_cart (its values in cart/vecs.c), the one entry of the call table that is its own (bm_calls.h,
   version 12), and through that table's other entries. Both structures have a heading for each subject, and so have their values
@@ -1136,6 +1178,20 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
+- CPU writes at their line (cart.S cpu_write and vecs_render call it): cw_write notes a write in the picture with its line and the
+  register's value before and after (cw_r, 640 in each of the last two frames that had any); cw_start finds the line for the first
+  of a burst; cw_irq keeps when a level 3 handler is entered and for which line. A colour stands with all its bits under its
+  number in the palette, its high and low write as one; cw_merge sets BPLCON3's bank and LOCT for it. cw_judge, once a frame,
+  compares the last frame's writes with those kept (cw_s). cw_merge puts the kept ones among the copper's moves in a list of its
+  own (cw_l) and sets the registers and the palette of the frame's top; the copper's moves are gone through for what they leave
+  (cw_copper) only when one of them goes to a register kept, or a list is made. cw_back, once the frame's setup is made, puts
+  the registers and the palette back as the program left them. What reads the frame's moves in the module reads cw_ev, the list
+  that is drawn. The tables take 99 KB of fast RAM.
+  Cost of a trapped write (a MOVE.W by address register from a program that has the machine, qemu, 32 ns an instruction, 2026-12-25): a colour in
+  the picture 34.6 us, as one of a burst 27.5, in the blank 26.5 and 24.8, before 21; BPLCON1 33.8 in the picture, 24.7 in the
+  blank, before 18.4. INTENA and INTREQ 0.3 us more (12 instructions of cpu_write), the blitter's registers 0.2, plain registers through
+  the alias none. HWProbe SPEED: a drawn frame 2-3 us more (cw_merge is asked; copper and signatures 142 -> 144 us a render), the rest as before.
+  A game that writes 87 registers a frame, with nothing of it put in the list: 0.75 ms a render, 55 % of the time in the renderer as before.
 - The sprites (cart/vecs.c vecs_render calls it): a line without bitplanes is drawn as the others are, from pixels that the module
   makes, when BRDSPRT shows its sprites or the copper writes BPL1DAT on it (sp_line says so, sp_fill makes the pixels). bd_runs
   finds out whether the frame has either; else no line is asked for. A line is drawn again when its sprites change, one with a
@@ -1468,7 +1524,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
-| $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
+| $60-$62 | cart/paula.c sv_paula: the four channels (DMA place and fraction, the buffer latched for after it, period, volume, the word in hand, the output sample each has come to), the ring of output samples, the output clock with its servo and the filters | |
 
 The blitter has no part: one whose rows are not all moved or whose time is not over
 is finished before a state is saved or loaded (cart/sav.c sav_take, chip.c blit_all), and its registers are cells. A blit that waits for its

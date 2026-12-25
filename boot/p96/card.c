@@ -491,16 +491,20 @@ static void dafb_base(u32 addr)
 	DAFB_BASELO = (off >> 5) & 15;
 }
 
+u32 calc_bpr(struct BoardInfo *bi, u32 width, u32 format);
 /* the bitmap in front (SetPanning): its first displayed byte. Board memory in system RAM: that byte and
- * the bytes of one screen for the cartridge's copy into the video RAM. Video RAM alone: the DAFB shows
+ * the bitmap's row pitch times the display's rows, from which the cartridge's copy into the video RAM has the pitch
+ * (0 as the byte while the two change: no copy). Video RAM alone: the DAFB shows
  * the bitmap where it lies while the RTG display is switched in; the chipset renderer draws at the
  * frame buffer base (set_switch). A display without a DAFB has the bitmap in front at its first byte. */
-void set_panning(struct BoardInfo *bi, u8 *mem, u32 xoff, u32 yoff)
+void set_panning(struct BoardInfo *bi, u8 *mem, u32 width, u32 xoff, u32 yoff, u32 format)
 {
 	struct board *b = BD(bi);
-	b->pan = (u32)mem + yoff * b->row + xoff * b->bpp;
+	u32 row = calc_bpr(bi, width, format);
+	b->pan = (u32)mem + yoff * row + xoff * b->bpp;
 	if (b->shadow) {
-		RTGINFO[RI_SHOWNSIZE] = b->row * b->h;
+		RTGINFO[RI_SHOWN] = 0;
+		RTGINFO[RI_SHOWNSIZE] = row * b->h;
 		RTGINFO[RI_SHOWN] = b->pan;
 		return;
 	}
@@ -560,16 +564,20 @@ void set_color_array(struct BoardInfo *bi, u32 start, u32 count)
 	clut_load(b, &bi->CLUT[0][0], start, end);
 }
 
-/* Displayable bitmaps must have the Mac's row pitch; anything in the board's format not wider than
- * the screen gets it. Bytes per pixel per RGBFTYPE (libraries/Picasso96.h): CLUT 1, R8G8B8/B8G8R8 3,
+/* A bitmap in the board's format whose rows fit the display's row pitch gets that pitch; a wider one keeps its own, which
+ * the cartridge's copy goes by (set_panning); in the video RAM alone it gets no board memory (card.S cb_AllocCardMem),
+ * since the display goes by its own pitch. SetPanning's width gives the same pitch as the bitmap's: rtg.library takes it from
+ * BytesPerRow or from the width the bitmap was made with. Bytes per pixel per RGBFTYPE (libraries/Picasso96.h): CLUT 1, R8G8B8/B8G8R8 3,
  * the 32-bit formats 6..9 4, the 16-bit formats 4, 5, 10..13 and the YUV formats 2. */
 u32 calc_bpr(struct BoardInfo *bi, u32 width, u32 format)
 {
 	struct board *bd = BD(bi);
 	u32 b = format == RGBFB_CLUT ? 1 : format == 2 || format == 3 ? 3 : format >= 6 && format <= 9 ? 4 : format ? 2 : 1;
 	abm_install("CalculateBytesPerRow");
-	if (b == bd->bpp && width <= bd->w) return bd->row;
-	return (width * b + 15) & ~15u;
+	width *= b;
+	bd->wide = b == bd->bpp && width > bd->row;
+	if (b == bd->bpp && !bd->wide) return bd->row;
+	return (width + 15) & ~15u;
 }
 
 /* ---- drawing: FillRect, InvertRect, BlitRect, BlitTemplate, BlitPattern, BlitPlanar2Chunky and

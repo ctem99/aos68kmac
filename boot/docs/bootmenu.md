@@ -169,25 +169,28 @@ E-clock, 715909, in EClockFrequency, as it does unless graphics says REALLY_PAL 
 
 The menu's screen is HIRESLACE, 640 x 400 in 2 bitplanes (64,000 bytes of Chip RAM while the menu is open), for every chip
 set, PAL and NTSC: the cartridge draws an interlaced screen with a Mac pixel for a pixel, centred on the Mac's screen.
-On a Mac screen of 512 x 384 the columns 64 to 575 are shown, the 400 rows on 384: every page can be opened and left (Use, Save and Cancel
-are in sight). On a Mac screen narrower than 640 a group of round buttons and the title of a box or a group that would start left of the first
-column shown start two pixels right of it (`InSight`: x 66 on 512); the boxes and the other fields keep their places, their left edge out of sight.
+On a Mac screen of 512 x 384 the columns 64 to 575 are shown, the 400 rows on 384, so that every 25th row of a letter or a frame is missing.
+On a Mac screen narrower than 640 the body is laid out in the columns shown (`Places` in bootmenu.c, called when the menu opens; last column of
+the table below, for 512): every box, field, list, label and line stands in them, the rows and the page's buttons keep their places. At 640 and wider nothing
+depends on it. What has less room at 512: a field in a half column shows 26 characters (the longest entry, "Automatic (By Render Time)", has 26), a line of
+the full-width lists 60 (an active device with a device name longer than 17 characters and a drawer longer than 17 are cut at the right), a
+profile's line in its list 42. The lowest line above the buttons is broken in two when it is wider than the body (InfoLine).
 
 Every page is made with the same values and helpers (bootmenu.c, "the common layout"): entries of one group stand in a box with its title,
 the boxes in two half columns or over the full width, the body centred between the title and the buttons.
 
-| Value | Pixels |
-|---|---|
-| Title, line below it | baselines 18 and 32 (TITLE_Y, SUB_Y) |
-| Body | x 20, 600 wide, between y 40 and 354 (BODY_X, BODY_W, BODY_T, BODY_B; PageTop centres it) |
-| Half columns | 292 wide at x 20 and 328 (COL_W, COL2_X) |
-| Box | title 12 below its top, first entry 20 below it; 10 to the entries at the sides (PAD), 6 below the last; 8 between two boxes (GAP), 6 on Hardware Options with Chip Set Display |
-| Field, button | 272 x 14 (FIELD_W), a step of 18 (ROW); with its label above it 30 (LROW) |
-| MX entry, line of text | a step of 14 (LINE) |
-| Row over the full width | label left of x 166 (WIDE_X), field, a third entry at x 448 (EXTRA_X) |
-| List as a page of its own | y 52, 600 x 212, its head at baseline 48 (LIST_Y, LIST_H, HEAD_Y) |
-| Lines above the buttons | baselines 344, 356 and 368 (INFO3_Y, INFO2_Y, INFO_Y; InfoLine) |
-| Buttons | 87 x 14 at y 378: x 68, 276 and 485 (USE_X, SAVE_X, CANCEL_X) |
+| Value | Pixels | On a Mac screen 512 wide |
+|---|---|---|
+| Title, line below it | baselines 18 and 32 (TITLE_Y, SUB_Y) | the same |
+| Body | x 20, 600 wide, between y 40 and 354 (BODY_X, BODY_W, BODY_T, BODY_B; PageTop centres it) | x 66, 508 wide |
+| Half columns | 292 wide at x 20 and 328 (COL_W, COL2_X) | 251 wide at x 66 and 323 |
+| Box | title 12 below its top, first entry 20 below it; 10 to the entries at the sides (PAD), 6 below the last; 8 between two boxes (GAP), 6 on Hardware Options with Chip Set Display | 4 less at the sides (PAD 6) |
+| Field, button | 272 x 14 (FIELD_W), a step of 18 (ROW); with its label above it 30 (LROW) | 239 wide in a half column |
+| MX entry, line of text | a step of 14 (LINE) | the same |
+| Row over the full width | label left of x 166 (WideX), field (WIDE_W 272), a third entry at x 448 (EXTRA_X) | the field right of the longest label of its box (WideX), 272 wide; the third entry 6 right of it |
+| List as a page of its own | y 52, 600 x 212, its head at baseline 48 (LIST_Y, LIST_H, HEAD_Y) | x 66, 508 wide |
+| Lines above the buttons | baselines 344, 356 and 368 (INFO3_Y, INFO2_Y, INFO_Y; InfoLine) | the lowest: baselines 365 and 374 when broken in two |
+| Buttons | 87 x 14 at y 378: x 68, 276 and 485 (USE_X, SAVE_X, CANCEL_X) | the same |
 
 - A box's height comes from the number of its entries (BoxH: 26, 18 a field, 30 a field with its label above, 14 an MX entry or a line of text),
   so an entry is added with Row, LRow, WideRow or MxAt in its box and by one more in that box's BoxH.
@@ -243,19 +246,19 @@ block v4 [49]): Disabled, Minimum, Standard, Maximum, with Automatic first.
 | Level | Output |
 |---|---|
 | Disabled | the channels run (DMA, interrupts, audio.device) and add nothing to the output |
-| Minimum | 22254.5 Hz, the Paula sample current at each output sample, summed and cut to 8 bits |
-| Standard | DMA channels interpolated linearly between a sample and the next (manual-mode words unchanged), the 8-bit sample times 6-bit volume kept at full precision in the mix, then a triangular dither of one LSB to the sound chip's 8 bits |
-| Maximum | Standard, then the Amiga's output filters on Paula's mix: the A500's fixed low-pass (one pole, 4.9 kHz) and the LED filter (two-pole Butterworth, 3.3 kHz) while CIA-A PRA /LED is 0 |
+| Minimum | 22254.5 Hz, the Paula sample current at each output sample, summed, through the LED filter (two-pole Butterworth, 3.3 kHz) while CIA-A PRA /LED is 0, and cut to 8 bits |
+| Standard | DMA channels interpolated linearly between a sample and the next (manual-mode words unchanged), the 8-bit sample times 6-bit volume kept at full precision in the mix, the LED filter as at Minimum, then a triangular dither of one LSB to the sound chip's 8 bits |
+| Maximum | Standard, with the A500's fixed low-pass (one pole, 4.9 kHz) on Paula's mix in front of the LED filter |
 
 - 16-bit output: every sound chip audio.c drives (ASC, EASC; the capability table's sound output
   bits are 8 on all of them) has 8-bit FIFOs, so Standard and Maximum always dither to 8 bits. A
   16-bit path needs a driver for a 16-bit sound chip (AV Macs, AHI).
 - AHI's sound (ahi.md) goes through the same mixer and the same 8 bits: dithered at Standard and Maximum, cut at Minimum, heard alone at
-  Disabled. Maximum's filters leave it as it is, and the cost measured below is Paula's alone.
+  Disabled. Paula's filters leave it as it is, and the cost measured below is Paula's alone.
 - Ghosting (autocfg.h paula_ghost): without a sound chip every level but Disabled; otherwise a level
   whose cost exceeds half the CPU (CPU index from stage 2). Automatic takes the highest level that
   costs at most 20 % (auto_paula).
-- Cost: audio.c counts the VIA clocks spent in paula_render (and paula_filter) while a channel plays and
+- Cost: audio.c counts the VIA clocks spent in the tick's sync of the channels and in paula_render while a channel plays and
   logs it after each stretch of at least 2 s (`[paula] level <name>: <n> per mille of the CPU over
   <samples> samples`), on qemu and on the Mac; the stretch ends when no channel plays, so a chunk measured
   at 0 clocks (rendered within one VIA tick of 1.277 us) still adds its samples. On qemu (test "paula",
@@ -350,7 +353,7 @@ read; the Mac adapts what it loaded, at every Mac startup.
 - A saved or chosen file that cannot be started: the built-in Kickstart starts, and an alert names the file and the reason
   for 10 s (a mouse button ends it): `Not started: Kickstart file <file>`, `(<reason>)`, `The built-in Kickstart is in use.` It is
   shown once per Mac startup.
-- Console: `[kick] ROM data: 211 and 114 of 211 and 114 write sites, ...`, `[kick] Kickstart <version> (<file>): in place, restart`,
+- Console: `[kick] ROM data: 207 and 118 of 207 and 118 write sites, ...`, `[kick] Kickstart <version> (<file>): in place, restart`,
   `[kick] Not started: <file> (<reason>)`, `[kick] Not usable: <file> (<reason>)`.
 - State: handoff page $F7F788 (kickfile.h struct kf_state): the file that runs, the one refused and why.
 

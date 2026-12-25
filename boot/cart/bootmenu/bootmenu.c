@@ -272,27 +272,31 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define WIDTH    640        /* HIRESLACE: fits the beam of every chip set, PAL and NTSC */
 #define HEIGHT   400
 
-/* aos68kmac: the places every page is made with (docs/bootmenu.md "Layout") */
+/* aos68kmac: the places every page is made with (docs/bootmenu.md "Layout"). Those that depend on the columns in sight
+ * are variables, set by Places when the menu opens; the values here are those of a Mac screen 640 or more pixels wide */
+static UWORD bodyX = 20, bodyW = 600, pad = 10, colGap = 16, labelGap = 10;
+static BOOL  narrow;        /* the Mac's screen is narrower than the menu's: it shows its middle */
+static VOID  Places(VOID);
+
 #define TITLE_Y  18                             /* baselines: the page's title, the line below it */
 #define SUB_Y    32
-#define BODY_X   20                             /* the body: boxes, centred between BODY_T and BODY_B */
-#define BODY_W   600
+#define BODY_X   bodyX                          /* the body: boxes, centred between BODY_T and BODY_B */
+#define BODY_W   bodyW
 #define BODY_T   40
 #define BODY_B   354
-#define COL_W    292                            /* two half columns, at BODY_X and COL2_X */
+#define COL_W    ((BODY_W - colGap) / 2)        /* two half columns, at BODY_X and COL2_X */
 #define COL2_X   (BODY_X + BODY_W - COL_W)
-#define PAD      10                             /* from a box's edge to its entries */
+#define PAD      pad                            /* from a box's edge to its entries */
 #define FIELD_W  (COL_W - 2 * PAD)              /* a field or button */
-#define LABEL_W  136                            /* a row over the full width: label, field, a third entry */
-#define WIDE_X   (BODY_X + PAD + LABEL_W)
-#define EXTRA_X  (WIDE_X + FIELD_W + PAD)
+#define WIDE_W   272                            /* a row over the full width: label (WideX), field, a third entry */
+#define EXTRA_X(chars) (WideX(chars) + WIDE_W + labelGap)
 #define ROW      18                             /* steps: a field, a field with its label above it (LTITLE lower), */
 #define LROW     30                             /* an MX entry or a line of text */
 #define LTITLE   12
 #define LINE     14
 #define MXSP     (LINE - 8)                     /* GTMX_Spacing: LINE less the font's height */
 #define GAP      8                              /* between two boxes, one above the other */
-#define LIST_X   24                             /* the text in a list at BODY_X; its head's baseline, its top and height */
+#define LIST_X   (BODY_X + 4)                   /* the text in a list at BODY_X; its head's baseline, its top and height */
 #define HEAD_Y   48
 #define LIST_Y   52
 #define LIST_H   212
@@ -789,6 +793,7 @@ struct BMConfig *config;
     taglist[0].ti_Data = TRUE;
     taglist[1].ti_Tag  = TAG_DONE;
 
+    Places();
     screen = OpenScreenTags(NULL,SA_Depth,        2,
                                  SA_Font,         &topazAttr,
                                  SA_Type,         CUSTOMSCREEN,
@@ -1015,13 +1020,27 @@ static VOID At(UWORD x, UWORD y)
 
 static BOOL hwValid(void);
 
-/* x, or the first column in sight and two more where x lies left of it: a Mac screen (HWINFO[5] wide) narrower than
- * the menu's shows its middle */
-static UWORD InSight(UWORD x)
+/* the body in the columns in sight: a Mac screen (HWINFO[5] wide) narrower than the menu's shows its middle. The body
+ * then begins and ends two pixels inside it, and what lies between the entries is narrower, so that the fields lose
+ * less: 239 pixels in a half column at 512 */
+static VOID Places(VOID)
 {
 ULONG w = hwValid() ? HWINFO[5] : 0;
 
-    return w && w < WIDTH ? Max(x,(WIDTH - w) / 2 + 2) : x;
+    if (w && w < WIDTH)
+    {
+        narrow = TRUE;
+        bodyX  = Max(bodyX,(WIDTH - w) / 2 + 2);
+        bodyW  = WIDTH - 2 * bodyX;
+        pad    = colGap = labelGap = 6;
+    }
+}
+
+/* the field of a row over the full width: right of labels up to so many characters long. On a wide screen it has one
+ * place on every page */
+static UWORD WideX(UWORD chars)
+{
+    return BODY_X + PAD + (narrow ? chars * 8 + 8 : 136);
 }
 
 static VOID Box(struct GlobalData *gd, UWORD x, UWORD y, UWORD w, UWORD h, STRPTR title)
@@ -1032,7 +1051,7 @@ static VOID Box(struct GlobalData *gd, UWORD x, UWORD y, UWORD w, UWORD h, STRPT
                                     GTBB_FrameType, BBFT_RIDGE,
                                     TAG_DONE);
     if (title)
-        PutText(gd,title,InSight(x + PAD),y + 12,-1,2);
+        PutText(gd,title,x + PAD,y + 12,-1,2);
     LogPlace("box",-1,x,y,w,h,title);
     At(x + PAD,y + 20);
 }
@@ -1061,13 +1080,14 @@ struct NewGadget *ng = gd->gd_NewGadget;
     curY             += LROW - ROW;
 }
 
-/* a field in a box over the full width, its label left of it */
-static VOID WideRow(struct GlobalData *gd)
+/* a field in a box over the full width, its label left of it (the box's longest has so many characters) */
+static VOID WideRow(struct GlobalData *gd, UWORD chars)
 {
 struct NewGadget *ng = gd->gd_NewGadget;
 
     Row(gd);
-    ng->ng_LeftEdge   = WIDE_X;
+    ng->ng_LeftEdge   = WideX(chars);
+    ng->ng_Width      = WIDE_W;
     ng->ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
 }
 
@@ -1095,9 +1115,8 @@ struct NewGadget *ng = gd->gd_NewGadget;
     curY             += h + 4 - ROW;
 }
 
-/* an MX gadget with these labels: named by its box, or by a title of its own (LTITLE higher). It and its title are kept
- * in sight (InSight); the cursor's column stays, for the fields below. In a half column at 512 pixels a label has room
- * for 26 characters; the longest is "Automatic (Disabled)", 20 */
+/* an MX gadget with these labels: named by its box, or by a title of its own (LTITLE higher). In a half column at 512
+ * pixels a label has room for 26 characters; the longest is "Automatic (Disabled)", 20 */
 static VOID MxAt(struct GlobalData *gd, STRPTR *labels, STRPTR title)
 {
 struct NewGadget *ng = gd->gd_NewGadget;
@@ -1105,13 +1124,13 @@ UWORD             n, w = 0;
 
     if (title)
     {
-        PutText(gd,title,InSight(curX),curY + 7,-1,2);
+        PutText(gd,title,curX,curY + 7,-1,2);
         curY += LTITLE;
     }
     for (n = 0; labels[n]; n++)
         w = Max(w,strlen(labels[n]));
     Row(gd);
-    ng->ng_LeftEdge   = InSight(curX);
+    ng->ng_LeftEdge   = curX;
     ng->ng_Width      = MX_WIDTH + 8 + w * 8;       /* the space it takes: knobs, labels (GTMX_Scaled is not set) */
     ng->ng_Height     = n * LINE - (LINE - MX_HEIGHT);
     ng->ng_Flags      = PLACETEXT_RIGHT;
@@ -1148,13 +1167,30 @@ struct NewGadget *ng = gd->gd_NewGadget;
     gd->gd_LastAdded  = BMCreateGadget2(gd,BUTTON_KIND);
 }
 
-/* a line above the buttons, centred, in place of the one there (NULL: none) */
+/* a line above the buttons, centred, in place of the one there (NULL: none). On a narrow screen the lowest one has room
+ * for two (their baselines 3 higher and 6 lower): a text wider than the body is broken at the last blank before its middle */
 static VOID InfoLine(struct GlobalData *gd, STRPTR text, UWORD y, UWORD pen)
 {
+BOOL  two = narrow && y == INFO_Y;
+char  t[80];
+UWORD n, k;
+
     SetAPen(&screen->RastPort,0);
-    RectFill(&screen->RastPort,0,y - 7,WIDTH - 1,y + 2);
-    if (text)
-        PutText(gd,text,0,y,WIDTH,pen);
+    RectFill(&screen->RastPort,0,y - (two ? 10 : 7),WIDTH - 1,y + (two ? 8 : 2));
+    if (!text)
+        return;
+    n = strlen(text);
+    if (two && n < sizeof(t) && TextLength(&screen->RastPort,text,n) > BODY_W)
+    {
+        strcpy(t,text);
+        for (k = n / 2; k && t[k] != ' '; k--)
+            ;
+        t[k] = 0;
+        PutText(gd,t,0,y - 3,WIDTH,pen);
+        text = t + k + 1;
+        y   += 6;
+    }
+    PutText(gd,text,0,y,WIDTH,pen);
 }
 
 
@@ -1423,7 +1459,7 @@ STRPTR            state;
 
     curY            += GAP - 4;
     Row(gd);
-    CheckAt(gd,WIDE_X);
+    CheckAt(gd,WideX(0));
     ng.ng_GadgetText = MSG_BOOT_DISABLECACHES;
     ng.ng_GadgetID   = BOOT_DISABLECACHES_ID;
     gd->gd_DisableCaches = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
@@ -1522,8 +1558,13 @@ ULONG             tag;
     tag = GTBB_Recessed;
     for (i = 0; i < 9; i++)
     {
-        DrawBevelBox(&screen->RastPort,boxes[i].MinX,boxes[i].MinY,
-                                       boxes[i].MaxX-boxes[i].MinX+1,
+        /* in the body: on a narrow screen the outer box and the first and the last column are a little narrower */
+        UWORD in = i ? 2 : 0, x0 = Max(boxes[i].MinX,BODY_X + in), x1 = boxes[i].MaxX;
+
+        if (x1 > BODY_X + BODY_W - 1 - in)
+            x1 = BODY_X + BODY_W - 1 - in;
+        DrawBevelBox(&screen->RastPort,x0,boxes[i].MinY,
+                                       x1-x0+1,
                                        boxes[i].MaxY-boxes[i].MinY+1,
                                        GT_VisualInfo,  visualInfo,
                                        tag,            TRUE,
@@ -2088,7 +2129,7 @@ char s[16], t[16];
     s[0] = 0;
     if (memLevels)
         MemSize(s, MemValue(memLevel));
-    sprintf(t,"%-14s",(ULONG)s);             /* the spaces clear the last text */
+    sprintf(t,narrow ? "%-10s" : "%-14s",(ULONG)s);             /* the spaces clear the last text */
     PutText(gd,t,memSizeX,memSizeY,-1,1);
 }
 static ULONG hwBaud(void)  { ULONG i, b = (HWINFO[48] >> 8) & 0xFF; for (i = 0; i < 12; i++) if (baudIndex[i] == b) return i; return 6; }
@@ -2471,7 +2512,8 @@ static VOID PickGhost(struct GlobalData *gd, const struct PickScope *sc)
     GT_SetGadgetAttrs(pickGad[3],window,NULL,GA_Disabled,!(sc->ps_Flags & 1),TAG_DONE);
 }
 
-#define PICK_X      402                    /* the page's Folder and Subdirectories */
+#define PICK_W      208                    /* the page's Folder and Subdirectories */
+#define PICK_X      (BODY_X + BODY_W - PAD - PICK_W)
 
 /* the picker page until Use (TRUE, the file in *out) or Cancel; the caller builds its page again */
 static BOOL FilePick(struct GlobalData *gd, const struct PickSpec *ps, struct fdfile *out)
@@ -2530,7 +2572,7 @@ UWORD                y;
 
     At(PICK_X,y + 20);
     Row(gd);
-    ng.ng_Width      = BODY_X + BODY_W - PAD - PICK_X;
+    ng.ng_Width      = PICK_W;
     ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
     ng.ng_GadgetText = MSG_PK_FOLDER;
     ng.ng_GadgetID   = PICK_FOLDER_ID;
@@ -2622,6 +2664,9 @@ static const struct PickSpec adfPick = { 0, MSG_PK_ADF, "Floppies", AdfTest };
  * Floppies drawer (floppy/adffile.c: the boot partition, the Mac's HFS boot partition); Write Protected.
  * Use changes the drives at once; the disks stay in them across the Boot ColdReboot. */
 static STRPTR         fdDriveLabels[] = { "1 Drive", "2 Drives", "3 Drives", "4 Drives", NULL };
+#define FD_LABEL 4                          /* characters of "DF0:", of "Disk 1", of "System Folder" */
+#define HD_LABEL 6
+#define HD_START 13
 #define FD_ENTRIES 12                       /* the disk in it, No Disk, 7 SCSI IDs, the file chosen, Image File..., NULL */
 #define FD_PICKED  (-4)
 #define FD_PICKER  (-3)
@@ -2664,7 +2709,7 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
         if (fd_menu_info(u,fdText[u][0],sizeof(fdText[u][0])) & 2)
             n = u;
     AutoLabels(drivesAuto,fdDriveLabels,fdDriveLabels[n],autoText[4]);
-    curX = WIDE_X;
+    curX = WideX(FD_LABEL);
     MxAt(gd,drivesAuto,NULL);
     ng.ng_GadgetText = MSG_FD_DRIVES;
     ng.ng_GadgetID   = FD_DRIVES_ID;
@@ -2700,7 +2745,7 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
             act = fdKeep[1 + u];
         fdActive[u] = act;
 
-        WideRow(gd);
+        WideRow(gd,FD_LABEL);
         ng.ng_GadgetText = (STRPTR)drv[u];
         ng.ng_GadgetID   = FD_DISK_ID + u;
         fdGad[1 + u] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -2709,7 +2754,7 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
                                       GA_Disabled,     !(fl & 1),
                                       TAG_DONE);
 
-        CheckAt(gd,EXTRA_X);
+        CheckAt(gd,EXTRA_X(FD_LABEL));
         ng.ng_GadgetText = MSG_FD_WPROT;
         ng.ng_GadgetID   = FD_WPROT_ID;
         fdGad[5 + u] = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
@@ -3174,7 +3219,7 @@ UWORD            h1 = BoxH(DRV_HDF,0,0,0), h2 = BoxH(2,0,0,0), y = PageTop(h1 + 
             act = hdKeep[u];
         hdActive[u] = act;
 
-        WideRow(gd);
+        WideRow(gd,HD_LABEL);
         ng.ng_GadgetText = hdDiskLabels[u];
         ng.ng_GadgetID   = HD_DISK_ID + u;
         hdGad[u] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3182,7 +3227,7 @@ UWORD            h1 = BoxH(DRV_HDF,0,0,0), h2 = BoxH(2,0,0,0), y = PageTop(h1 + 
                                       GTCY_Active,     act,
                                       TAG_DONE);
 
-        CheckAt(gd,EXTRA_X);
+        CheckAt(gd,EXTRA_X(HD_LABEL));
         ng.ng_GadgetText = MSG_FD_WPROT;
         ng.ng_GadgetID   = HD_WPROT_ID;
         hdGad[DRV_HDF + u] = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
@@ -3190,7 +3235,7 @@ UWORD            h1 = BoxH(DRV_HDF,0,0,0), h2 = BoxH(2,0,0,0), y = PageTop(h1 + 
                                       TAG_DONE);
     }
     Box(gd,BODY_X,y + h1 + GAP,BODY_W,h2,MSG_BOX_STARTUP);
-    WideRow(gd);
+    WideRow(gd,HD_START);
     ng.ng_GadgetText = MSG_HD_BOOTDEV;
     ng.ng_GadgetID   = HD_BOOT_ID;
     hdGad[2 * DRV_HDF] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3216,7 +3261,7 @@ UWORD            h1 = BoxH(DRV_HDF,0,0,0), h2 = BoxH(2,0,0,0), y = PageTop(h1 + 
     if (hdKept && hdKeep[HD_SYS] < n && hdSysChoice[hdKeep[HD_SYS]] != FD_PICKER)
         act = hdKeep[HD_SYS];
     hdSysActive      = act;
-    WideRow(gd);
+    WideRow(gd,HD_START);
     ng.ng_GadgetText = MSG_HD_SYSTEM;
     ng.ng_GadgetID   = HD_SYS_ID;
     hdGad[HD_SYS] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3809,7 +3854,7 @@ UWORD h1 = 20 + MEM_LIST_H + 10, h2, y;
                                       TAG_DONE);
 
     LRow(gd);
-    ng.ng_Width      = 180;
+    ng.ng_Width      = narrow ? FIELD_W - 8 - 10 * 8 : 180; /* 10 characters: "1023.75 MB" */
     memSizeX         = ng.ng_LeftEdge + ng.ng_Width + 8;    /* the size right of the slider */
     memSizeY         = ng.ng_TopEdge + 9;
     ng.ng_GadgetText = MSG_MEM_SIZE;
@@ -4100,8 +4145,9 @@ static ULONG ProfIndex(ULONG n) { ULONG i, k = 0; for (i = 0; i < n; i++) if (pr
 static ULONG ProfOfIndex(ULONG k) { ULONG n; for (n = 0; n <= PROF_N; n++) if (profUsed[n] && !k--) return n; return 0; }
 
 #define PROF_LIST_H (10 * 8 + 4)            /* 10 lines and the border */
-#define PROF_LIST_W 392
-#define PROF_BTN_X  430
+#define PROF_BTN_W  (narrow ? 124 : 180)
+#define PROF_BTN_X  (BODY_X + BODY_W - PAD - PROF_BTN_W)
+#define PROF_LIST_W (PROF_BTN_X - 8 - BODY_X - PAD)
 
 static VOID ProfPage(struct GlobalData *gd)
 {
@@ -4125,8 +4171,8 @@ UWORD h = 20 + PROF_LIST_H + 4 + ROW + 6, y = PageTop(h);
                                       GTLV_Selected,     ProfIndex(profSel),
                                       TAG_DONE);
 
-    WideRow(gd);
-    ng.ng_Width      = BODY_X + PAD + PROF_LIST_W - WIDE_X;   /* it ends with the list */
+    WideRow(gd,4);
+    ng.ng_Width      = BODY_X + PAD + PROF_LIST_W - WideX(4);   /* it ends with the list */
     ng.ng_GadgetText = MSG_PROF_NAME;
     ng.ng_GadgetID   = PROF_NAME_ID;
     profGad[1] = gd->gd_LastAdded = BMCreateGadget(gd,STRING_KIND,
@@ -4139,7 +4185,7 @@ UWORD h = 20 + PROF_LIST_H + 4 + ROW + 6, y = PageTop(h);
     {
         static STRPTR lab[] = { MSG_PROF_SAVEAS, MSG_PROF_RENAME, MSG_PROF_DELETE, MSG_PROF_DEFAULT };
         Row(gd);
-        ng.ng_Width      = BODY_X + BODY_W - PAD - PROF_BTN_X;
+        ng.ng_Width      = PROF_BTN_W;
         ng.ng_GadgetText = lab[i];
         ng.ng_GadgetID   = PROF_SAVEAS_ID + i;
         profGad[2 + i] = gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);

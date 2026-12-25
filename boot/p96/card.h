@@ -135,6 +135,7 @@ struct board {
 	u32 screen;                          /* AllocCardMem refuses fewer bytes: one screen when only the first byte can be shown, else 0 */
 	void *acm;                           /* rtg.library's AllocCardMem under cb_AllocCardMem */
 	u32 fb, row, w, h, bpp;
+	u32 wide;                            /* the bitmap calc_bpr was last asked about has longer rows than the display */
 	u32 kind, regs;                      /* colour chip (BRK_*, ../boards.h), base of its registers */
 	u32 index;
 	int clut, shadow;                    /* 8 bits; board memory in system RAM (board 0 only) */

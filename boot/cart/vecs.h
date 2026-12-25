@@ -10,6 +10,7 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 /* zeroed state behind vbr_tab's page, outside the image (cart/link.ld .hibss, $F4D000-$F4DBFF; vecs.c cart_state
  * clears it at every start): for buffers that need not lie in the image, so that they take none of its room */
 #define HIBSS __attribute__((section(".hibss")))
+extern u32 crash_sec[];                  /* crash.c */
 
 /* read a custom-chip cell: through the write window too, since the custom page itself traps reads (chip.c) */
 #define CR(off)  (*(volatile u16 *)((u32)cw + (off)))
@@ -44,7 +45,9 @@ extern u16 intena, intreq, dmacon;
 extern u32 chip_mask;
 extern u32 blits_c, wfaults_c, cmfaults_c, trfaults_c, bigblits_c, ciafaults_c, rdfaults_c, lowfaults_c, ciardfaults_c;
 void custom_write(u32 off, u16 v);
-/* the plain custom registers: custom_write only stores their cell, so a write through the alias $DFE000 is the whole
+void cpu_write(u32 off, u16 v);            /* cart.S: a trapped write of the CPU */
+extern u32 trap_fr;                 /* the exception frame of such a write (chip.c) */
+/* the plain custom registers: nothing but their cell is written and no line on the screen counts, so a write through the alias $DFE000 is the whole
  * write (chip.c cus_plain; vecs.c patch_plain rewrites Kickstart's write sites to them). off even. */
 extern const u32 cus_plain[8];
 #define CUS_PLAIN(off) ((off) < 0x200 && (cus_plain[(off) >> 6] >> (((off) >> 1) & 31) & 1))
@@ -55,6 +58,9 @@ extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 
  * (chip.c custom_write) and by the copper (vecs.c vecs_render) alike. OCS has no such register: its cell stays 0 */
 #define DIWH_ON 0x8000u
 #define DIWH(v) ((u16)(chip_ecs ? (v) | DIWH_ON : 0))
+/* BPLCON3 after a frame whose list left v in it, c the CPU's: the bits of the display are the list's; the colours' bank (bits 15-13)
+ * and LOCT (bit 9) stay the CPU's, whose colour writes go by them at their own time */
+#define CON3_KEPT(c, v) ((u16)(((c) & 0xE200u) | ((v) & 0x1DFFu)))
 extern struct sg_ops *sg, *sg_p;           /* chip.c: the SAGA module, and only while its chip set is presented */
 u32 pix24(u32 c);                          /* vecs.c: the Mac screen's pixel for a 24-bit colour */
 void row_move(u32 d, u32 s, u32 n);        /* vecs.c: n bytes into the frame buffer */
@@ -62,6 +68,7 @@ extern struct ak_ops *ak;                        /* chip.c: the Akiko module (cd
 extern int (*ak_acc)(u32 *r, u32 frame);
 void cs_load(int set);                           /* bootmenu/bm_stub.c */
 extern u8 chip_ntsc;                       /* Agnus: 0 PAL, 1 NTSC (chip.c; vecs.c agnus_live) */
+extern u32 beam_own;                       /* VIA clocks x 65536 a line of the Amiga's (vecs.c beam_set) */
 extern u32 cclk_hz, paula_k;               /* the colour clock in Hz; Paula's 16.16 step x period (chip.c) */
 /* Paula's 16.16 step (samples of the channel per output sample of the sound chip at 22254.5 Hz) times the period: the
  * colour clock x 65536 / 22254.5, PAL 3546895 Hz, NTSC 3579545 Hz (HRM hard_2) */
@@ -87,6 +94,8 @@ void ports_tick(void);              /* the VIA1 tick: both ports' lines and the 
 extern u32 pot_t0;                  /* the clock at START, 0 while the counters stand */
 void pot_tick(u32 now);             /* the paddles' counters, counted up to the VIA clock now */
 extern u32 beam_lq;                 /* vecs.c: VIA clocks a line, 16.16 */
+static inline __attribute__((unused)) u16 sr_raise(void) { u16 s; __asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(s) :: "memory"); return s; }
+static inline __attribute__((unused)) void sr_restore(u16 s) { __asm__ volatile("move.w %0,%%sr" :: "d"(s) : "memory"); }
 u32 clk_now(void);                  /* vecs.c: the VIA clock, at any IPL */
 void par_write(int b, u32 reg, u8 v);   /* a parallel port register of CIA b written */
 void joy_dat(void);                 /* JOY0DAT and JOY1DAT */
@@ -144,16 +153,22 @@ void chip_init(void);
 int mmu_enable(void);
 /* Paula's audio channels (paula.c) */
 extern u16 adkcon;
-void audio_tick(u32 via_clocks);                 /* VIA tick: manual-mode words, DMA timing before the mixer runs */
+int  paula_tick(u32 clk);                        /* tick: the channels up to clk; 1: the next interrupt has a new time */
+u32  paula_next(u32 clk);                        /* its VIA clock (vecs.c ev_next) */
+void paula_poll(int held);                       /* INTREQR is read (IPL 7), held: by a program at IPL 6 or 7 */
+void paula_sync(u32 mask);                       /* channels up to now, before a write changes what they run by */
+void paula_adk(u16 v);                           /* ADKCON becomes v */
+int  paula_short(int n);                         /* 1: the mixer is to wait with its next n samples */
+void aud_irq(u16 bit), ev_aud(int now);          /* vecs.c: INTREQ bit set; the next interrupt has a new time (now: one was raised) */
 void paula_dmacon(u16 old, u16 now);
-void paula_reg(u32 off, u16 v);                  /* AUDxPER, AUDxVOL, AUDxDAT */
+void paula_reg(u32 off, u16 v);                  /* AUDxLC, AUDxLEN, AUDxPER, AUDxVOL, AUDxDAT: the cell too */
 void paula_ack(u16 intreq_clr);
 int  paula_busy(void);
 void paula_dev_irq(int c);                       /* audio.device's channel c at a buffer's end */
-extern u8 paula_busy_tick;
-void paula_render(s16 *l, s16 *r, int n);        /* add n samples at 22254.5 Hz (l = 0: advance only) */
+extern u8 paula_busy_tick, paula_man;
+extern u32 paula_held, paula_t0, paula_spent;   /* VIA clocks: in ticks while paula_man, the tick at work; in paula_tick (audio.c) */
+void paula_render(s16 *l, s16 *r, int n);        /* the next n samples at 22254.5 Hz, filtered as on the Amiga */
 extern u8 paula_mixer, paula_level;          /* paula_level: autocfg.h PAULA_* */
-void paula_filter(s16 *l, s16 *r, int n);        /* Maximum: the Amiga's output filters */
 /* the last blit's finish (chip.c blit_start); on: 1 under way, 2 waits for its DMA, 3 its rows are being moved; hw: lines << 16 | words; try:
  * vecs.c ev_next; n: its time; fr: the frame of the program that waits for its rows; mk: the rows between two gaps, less 1;
  * go: vecs.c blit_gaps; -1 while a gap is open */
@@ -162,7 +177,7 @@ _Static_assert(__builtin_offsetof(struct blt, go) == 29, "cart.S FIRSTINSN");
 #define BLT ({ struct blt *b_; __asm__("lea blt,%0" : "=a"(b_)); b_; })          /* its address in a register: short code */
 void ir_show(void), blit_done(void), blit_step(void), blit_park(void), blit_all(void); int blit_look(void);
 u32 blit_size(u32 reg, u32 v, u32 sv), blit_cc(u32 con0, u32 con1, u32 hw);
-u32 clk_now(void), ci_clk(void); void ev_blit(void); extern u8 ci_in;           /* vecs.c */
+u32 clk_now(void), ci_clk(int b); void ev_blit(void); extern u8 ci_in;           /* vecs.c */
 u16  vecs_t2(void);                              /* vecs.c: VIA1 T2 now (783360 Hz down-counter) */
 extern u32 aud_irqs_c, paula_under_c;
 
@@ -245,7 +260,8 @@ struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
 #define SVF_LIVE 1
 #define SVF_PTR  2                               /* at: the address of a pointer to it */
 extern const struct sv_ent sv_vecs[], sv_paula[];
-void paula_mem(u16 *q);                          /* paula.c: the manual-mode word queues' memory (vecs.c rnd_alloc) */
+void paula_follow(void);                         /* a state was loaded: Paula's time goes on from now */
+void paula_mem(u16 *q);                          /* paula.c: the output ring's memory (vecs.c rnd_alloc) */
 extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the load key, + 16 * file slot */
 void sav_c2p(void), sav_follow(void);            /* vecs.c: before a save or load; after a load's cells */
 void sav_base(u32 anchor), sav_end(void);        /* vbr.c: the takeover, an address in the code that set VBR; the return */
@@ -296,8 +312,10 @@ void cc_hook(void);
 #define puts_(s) ((void)(s))
 #define hex(v, n) ((void)(v), (void)(n))
 #define dec_(v) ((void)(v))
+static inline __attribute__((unused)) void logf_(const char *f, ...) { (void)f; }
 #else
 void puts_(const char *s);
 void hex(u32 v, int n);
 void dec_(u32 v);
+void logf_(const char *f, ...);                  /* vecs.c: several of them in one call, which takes less room */
 #endif
