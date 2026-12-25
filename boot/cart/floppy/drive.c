@@ -338,7 +338,7 @@ COLD u8 *fd_eject(int u, int *kept)
  * $A00000 and from 16 MB up (memmap.h) */
 int fd_keepable(u32 b)
 {
-	return b >= chip_mask + 2 && (b + FD_ADF_SIZE <= 0x00A00000 || b >= 0x01000000);
+	return b >= chip_mask + 2 && (b + FD_BUF_SIZE <= 0x00A00000 || b >= 0x01000000);
 }
 static u32 fdi_check(int u) { return ~(FDI(u)[0] + FDI(u)[1] + (u32)u + 0x46440000u); }
 
@@ -395,12 +395,12 @@ COLD void fd_reserve(int (*mapped)(u32 lo, u32 hi), void (*res)(u32 lo, u32 hi))
 	for (u = 0; u < FD_UNITS; u++) {
 		u32 fl = fd_handoff_flags(u), b = (u32)fd_handoff_buf(u);
 		if (!(fl & 4)) continue;
-		if (u >= n || (b & 3) || !fd_keepable(b) || !mapped(b, b + FD_ADF_SIZE)) {
+		if (u >= n || (b & 3) || !fd_keepable(b) || !mapped(b, b + FD_BUF_SIZE)) {
 			puts_("[fd] DF"); dec_((u32)u); puts_(": image at $"); hex(b, 8); puts_(" not in mapped fast RAM\n");
 			FDI(u)[0] = fl & ~4u; FDI(u)[2] = fdi_check(u);
 			continue;
 		}
-		res(b, b + FD_ADF_SIZE);
+		res(b, b + FD_BUF_SIZE);
 		puts_("[fd] DF"); dec_((u32)u); puts_(": image kept at $"); hex(b, 8); puts_("\n");
 	}
 }

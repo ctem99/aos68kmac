@@ -4,7 +4,7 @@ disk. This is the command line, and the only file of the tool that is run; aos68
 
 usage: aosmac.py window
        aosmac.py build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
-                    [--kickstarts FILE...] [--media IMAGE... [--replace-media]]
+                    [--kickstarts FILE...] [--media IMAGE... [--replace-media]] [--hfs-mb MB]
                     [--mac-rom ROM [--qemu PROGRAM] [--script]] [--to IMAGE] [--replace] [--format ENDING] [--scsi-id ID]
                     [--mac q800] [--parts DIR] [--make-parts]
        aosmac.py drive (--to IMAGE | --disk DISK --identifier TEXT)
@@ -41,6 +41,8 @@ aosmac.py build makes an image with one volume:
   --size       the hard drive in MB of 1,048,576 bytes; --workbench: its Workbench partition; --work: the empty partition Work (0: none).
                With one of the three the volume is copied file by file into a partition of its own size, and what is not given
                is proposed as the installer does (../boot/layout.py). Without them the volume keeps its size and is the only partition.
+  --hfs-mb     the size of the Mac volume on the image in MB (24 to 1000, default 24): room for systems in drawers and for files copied there
+               from Mac OS (../boot/docs/drives.md "System folders").
   --kickstarts further Kickstarts for the volume's Devs/Kickstarts, where WHDLoad takes them from and the Mac can start from them
                (../boot/kickstarts.py): ROM images, their .RTB files, rom.key, drawers or LhA archives of them.
   --media      floppy images of 880 KB and one CD image, of a system's own installer or any other, in any order: what each is is read from it, and none is
@@ -98,8 +100,8 @@ aosmac.py qemu prints the command for an image, or for an install CD with a hard
 made empty with --disk-mb when it is not there (default: the CD's name with "-disk.hda"); --floppy: a floppy image for DF0:. --start runs it.
 
 aosmac.py list, export and edit work on a Kickstart alone, without building an image (../boot/romedit.py). FILE: a ROM file (its rom.key beside it), a
-disk image or install CD that these tools made, a volume image, or a disk image with volumes that have Kickstarts in Devs/Kickstarts; --name says which one
-when there are several. A file that is read is never written, one that exists is replaced with --replace only.
+disk image or install CD that these tools made, a volume image, or a disk image with volumes that have Kickstarts in Devs/Kickstarts, each also
+compressed as .gz, .zip or .xz; --name says which one when there are several. A file that is read is never written, one that exists is replaced with --replace only.
   list         the Kickstarts in FILE; for one alone, or with --name, its header, checksum and modules. --free: the free room too; --dump: bytes in
                hexadecimal and text (default 256); --search, --search-bytes: the addresses of a text or of bytes; --compare: what differs in another file.
   export       the Kickstart as a file: as it is in FILE, decrypted, or with --adapted as an image starts from it. --size: in KB; --swap: the bytes of
@@ -163,6 +165,7 @@ QEMU = 'qemu-system-m68k'
 CD_ID = media.CD_ID           # of a CD in qemu, as in test cdinstall
 WORKBENCH = 'Workbench'       # the empty partition that an installer is to fill
 DRIVE_MB = 512                # the size of the hard drive when --size does not say it
+HFS_MB, HFS_MOST = 24, 1000   # the Mac volume of the image: the size without --hfs-mb (with the save states' files), and the largest (../boot/mkimage.py HFS_MB)
 DISK_MB = 512                 # an empty hard disk for the installation in qemu: the systems of a CD and room for more
 # the qemu patch the images need (aos68kmac/README.md "qemu"): the AROS ROM reads PCR with MOVEC at its start, which
 # stock qemu 11.1.2 ends with "Unimplemented control register read 0x808"; the Kickstart image needs none
@@ -331,10 +334,10 @@ def first_mb(parts=PARTS):
     except (Refused, OSError, ValueError): return 28
 
 
-def mac_part(pd, ks):
-    """(bytes, layout) of the drive's blocks before its partitions (mkimage.build_image): maps, driver, HFS boot volume, payload"""
+def mac_part(pd, ks, hfs_mb=HFS_MB):
+    """(bytes, layout) of the drive's blocks before its partitions (mkimage.build_image): maps, driver, HFS boot volume of hfs_mb MB, payload"""
     import mkimage as MK
-    return MK.build_disk(pd, ks)
+    return MK.build_disk(pd, ks, hfs_blocks=hfs_mb * layout.MB)
 
 
 def added_blocks(kicks, p96, pd=PARTS):
@@ -403,10 +406,10 @@ def needs(parts, first):
     return sum(p.files + 2 for p in parts) + first << 20
 
 
-def size(hdf, kicks=()):
-    """the size of the raw image in MB (1,048,576 bytes), to within one: the Mac part and the volume. The volume's size does not change with what is put on it"""
+def size(hdf, kicks=(), hfs_mb=HFS_MB):
+    """the size of the raw image in MB (1,048,576 bytes), to within one: the Mac part, its HFS volume of hfs_mb MB, and the volume. The volume's size does not change with what is put on it"""
     import mkimage as MK
-    return -(-(MK.HFS_START + MK.HFS_BLOCKS) * B >> 20) + 2 + -(-os.path.getsize(hdf) >> 20)
+    return -(-(MK.HFS_START + hfs_mb * layout.MB) * B >> 20) + 2 + -(-os.path.getsize(hdf) >> 20)
 
 
 def use(out):
@@ -434,6 +437,7 @@ def build(a):
     media.free(given, out, a.replace_media, inputs)
     for o, v in (('--p96', a.p96), ('--kickstarts', a.kickstarts), ('--workbench', a.workbench and not given)):
         if v and not a.hdf: raise Refused('Not accepted: %s (without --hdf the hard drive has no Workbench partition)' % o)
+    if not HFS_MB <= a.hfs_mb <= HFS_MOST: raise Refused('Not accepted: --hfs-mb %d (%d to %d)' % (a.hfs_mb, HFS_MB, HFS_MOST))
     ks, ks_what = kickstart(a.kickstart)
     found = volumes.look(a.hdf) if a.hdf else None
     if a.mac_rom: mac_rom(a.mac_rom, a.mac)
@@ -441,7 +445,7 @@ def build(a):
     kickstarts.report(kicks)
     for l in given.lines(): print(l, flush=True)
     sized = bool(given) or any(v is not None for v in (a.size, a.workbench, a.work))
-    if not sized: hosttool.room(out, size(a.hdf) << 20 if a.hdf and not formats.packed(out) else 0)
+    if not sized: hosttool.room(out, size(a.hdf, hfs_mb=a.hfs_mb) << 20 if a.hdf and not formats.packed(out) else 0)
     if a.make_parts: hosttool.make_parts('parts', a.parts)
     pd = parts(a.parts)
     p96, display = None, 'chip set display only (no --p96)'
@@ -449,7 +453,7 @@ def build(a):
         P96I = module('p96_install', os.path.join(BOOT, 'p96', 'install.py'))
         p96 = hosttool.p96_files(a.p96, P96I.P96_FILES)
     if sized:
-        mac, lay = mac_part(pd, ks)
+        mac, lay = mac_part(pd, ks, a.hfs_mb)
         first = -(-lay['total'] // layout.MB)
         if a.hdf: pt, drive = sizes(partitions(a.hdf, kicks, p96, pd), first, a.size, a.workbench, a.work)
         else: pt, drive = empty_drive(first, a.size, a.work, a.workbench, given)
@@ -513,7 +517,8 @@ def build(a):
             for p in images: os.remove(p)
             lay = dict(total=drive * layout.MB)
         else:
-            img, lay = MK.build_disk(pd, ks, out=tmp, amiga=vol_copy if a.hdf else None, amiga_name=volumes.map_name(found.name) if found else b'')
+            img, lay = MK.build_disk(pd, ks, out=tmp, amiga=vol_copy if a.hdf else None, amiga_name=volumes.map_name(found.name) if found else b'',
+                                     hfs_blocks=a.hfs_mb * layout.MB)
             if a.hdf: os.remove(vol_copy)
         if formats.packed(out):
             print('Image: compressed (%s)' % formats.packed(out), flush=True)
@@ -717,6 +722,8 @@ def main(argv=None):
     b.add_argument('--p96', help='Picasso96 2.0: its LhA archive or a drawer of its files')
     b.add_argument('--kickstarts', nargs='+', default=[], metavar='FILE', help='Kickstart files for Devs/Kickstarts: ROM images, .RTB files, rom.key, drawers or LhA archives of them')
     b.add_argument('--media', nargs='+', default=[], metavar='IMAGE', help='floppy images and one CD image that start on the Mac as they are, with empty partitions (or beside --hdf); .cue and .ccd are taken')
+    b.add_argument('--hfs-mb', type=int, default=HFS_MB, metavar='MB', help='the size of the Mac volume on the image in MB (default %(default)s): room for systems in drawers '
+                   'and for files copied there from Mac OS')
     b.add_argument('--mac-rom', help='the Mac ROM: prints the qemu command that runs the image')
     b.add_argument('--qemu', help='the qemu program in that command (default: %s)' % QEMU)
     b.add_argument('--replace-media', action='store_true', help='with --media: replaces the floppy disk and the CD that exist beside the image')

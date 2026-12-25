@@ -20,7 +20,8 @@ DEVFLAGS=-DDEV_SELFTEST, reports card.resource and carddisk.device as not found)
 RAM (memory.md "Kickstart pages given to fast RAM").
 
 Kickstart's register writes rewritten at load time (cart/vecs.c vecs_early, before exec goes on; found again
-rewritten at a ColdReboot, the checksum refitted): its ICR reads to read-clear stubs, DISABLE and ENABLE to the stubs
+rewritten at a ColdReboot, the checksum refitted): its CIA reads to read-clear stubs (ICR) and the cells' alias pages ("The CIAs'
+registers" below), DISABLE and ENABLE to the stubs
 intena_off and intena_on (cart.S), and its writes to plain custom registers, the ones custom_write only stores
 (cart/chip.c cus_plain), to the cells' writable alias $DFE000, where they need no trap: 211 sites, all of graphics.library (blitter,
 line drawing, display setup, the vertical blank server; POTGO, BEAMCON0 and VPOSW have side effects, their sites in
@@ -120,7 +121,7 @@ table", at address 0 as on a 68000.
   address and SSW while the instruction it restarted is still traced (the instruction never completes; a fault
   repeated 256 times with no trace pending has that instruction traced once to tell a loop from a hang); such a
   fault is in the crash report with a "Fault loop" line (diag.h D_FAULT_LOOPS counts them). Every invalid
-  descriptor of the tables (the custom and CIA pages on VBR 0, empty table entries) carries the physical address
+  descriptor of the tables (the custom and CIA pages, empty table entries) carries the physical address
   $7FFFF000, which nothing maps (memmap.h MM_NEVER: MC68040 erratum 12).
 - A descriptor that the trap paths change (the custom, CIA, page-0 and vector-table pages) is flushed from the ATCs
   by its own page, PFLUSH (An) once with DFC 1 (user entries) and once with DFC 5 (supervisor entries; M68000 PRM
@@ -190,8 +191,17 @@ table", at address 0 as on a 68000.
   ln_due (beam_set), and ln_fit takes larger tables for exactly its lines from exec's fast RAM and gives the old ones back:
   at the end of the trap of the program's own write in user mode, or, where graphics' vertical blank server wrote BEAMCON0, in the first
   tick that interrupts a task or exec's idle loop with neither Forbid nor Disable in effect ("[vecs] per-line tables: n lines").
-  They stay that large until the next start. Until then, without memory, and in a program that has the machine for itself (VBR 0, its own
-  ExecBase), a frame with more lines than the tables have is drawn whole every time: the same picture, slower. Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
+  They stay that large until the next start. A program that has the machine for itself (VBR 0) gets them too, though Forbid
+  and Disable stay in effect and address 4 may be its own: at the end of the trap of its own write in user mode, else in the first tick that interrupts its
+  code in user mode, or after 256 ticks in a row that interrupt its code in supervisor mode or an interrupt's. exec's memory
+  lists are then taken as they lie behind the start's ExecBase, looked through region by region up to the first that does
+  not stand (ln_lists: every header and free piece, the pieces' sum against mh_Free): chip RAM's region, whose header a program with chip RAM
+  from address 0 writes over, comes last. The start's tables stay allocated meanwhile; they are in use again, and the larger ones back with exec, when
+  the program gives the machine back, and before a state is saved or loaded, which holds exec's lists as they were at the
+  takeover. In qemu a still picture of 480 lines on a beam of 525 or 625 lines takes 0.8 ms a render at most (101.9 ms drawn whole), and
+  the program gets every vertical blank (104 of 199 before).
+  Until it has them, without memory, or where no region of fast RAM stands, a frame with more lines than the tables have is drawn whole
+  every time: the same picture, slower. Graphics writes BEAMCON0 from the View's monitor (3.1 source graphics/c/loadview.c; the
   vertical blank server, c/misc.asm _vbasm). A screen of the default monitor in front gets pal.monitor ($0020, 313
   lines): the Workbench on the chip set display, with or without Devs/Monitors/NTSC (its modes only become
   available: workbench/monitors/addmonitor.c; the Workbench's default mode is the default monitor's, intuition
@@ -257,11 +267,14 @@ table", at address 0 as on a 68000.
 - A line's bitplane fetch takes the DMA slots of the sprites it reaches: sprite n's are at colour clocks $15 + 4n and two behind
   (WinUAE custom.cpp bprun). With DDFSTRT $28 sprites 5 to 7 have no DMA on the lines of the window (Worms' landscape
   showed freed memory as sprite 5); phase 5, lines 192 to 199.
-- Limit: the border above and below the window has one colour a frame, COLOR00 at line $20 (cart/vecs.c s_bg24). Lemmings' list sets
-  COLOR00 to $003 there and to 0 further down: the 19 rows below its window show $003 where the chips give black.
-  With the frame CLUT it is an entry with that colour, kept for it when any is free (cart/vecs.c bord_px): Shadow of the Beast
-  III changes COLOR00 within its lines, and entry 0, COLOR00 of the first display line, gave the border its sky's colour where
-  the chips give black. With one palette for all lines on a CLUT screen it is entry 0.
+- The border, above, below and beside the window and on every line without bitplanes, has COLOR00 line by line (chips/chips.c
+  The border, "The chips' module" below; HRM 3, The Background Color: COLOR00 "is also displayed outside the defined display
+  window, in the border area"). Lemmings' list sets COLOR00 to $003 at line $20 and to 0 further down: the rows below its window
+  are black. A colour set within a line (from colour clock 56 on) is the one right of the picture and of the lines below; left of
+  it the line keeps the colour it began with, and a line without bitplanes has that one from end to end.
+  On an 8-bit screen whose CLUT the cartridge loads, a border colour that the picture has not takes an entry no line shows; with
+  none free the nearest colour is shown (a picture of 256 colours with bars in the border).
+  Without the module the border has one colour a frame, COLOR00 at line $20 (cart/vecs.c s_bg24, bord_px).
 - What eight AGA games needed (2026-12-21; each in cart/vecs.c or cart/sprite.c
   at the comment that names the game):
   - A line's bitplane fetch loads the shifters on the grid of its fetch width (64 pixels with FMODE 3, from colour clock
@@ -390,8 +403,9 @@ table", at address 0 as on a 68000.
   $0081, DIWSTOP $70C1) and has the DMA on lines $2C-$12B, in play in bands from line $1E on. Test windows, "copper loop".
 - COPJMP1 written by the CPU after a new COP1LC (cart/vecs.c cop_jump): the old list's moves still to come are not made. Worms' ends
   with the bitplane DMA off, which a DMACON write right after the new list lost. Test windows, "idle" after "copper loop".
-- Border blank (cart/vecs.c s_bb): with BPLCON3 bit 5 and BPLCON0 bit 0 on an ECS or AGA chip set the border is black, not
-  COLOR00 (Rise of the Robots).
+- Border blank: with BPLCON3 bit 5 and BPLCON0 bit 0 on an ECS or AGA chip set the border is black, not
+  COLOR00 (Rise of the Robots), from the line on where the copper sets them (chips/chips.c bd_runs; without the chips' module as
+  they stand at line $20, cart/vecs.c s_bb).
 - A sprite's POS/CTL fetch falls on its own line (the vertical blank's last, or VSTOP): with the DMA off there it is lost,
   not made up for later (cart/sprite.c spr_dma; WinUAE custom.cpp generate_sprites). A list that moves POS and CTL itself,
   points SPRxPT at the data and turns SPREN on below line 25 shows its sprite so (Worms' pointer).
@@ -463,8 +477,8 @@ table", at address 0 as on a 68000.
 - Rows of a line (cart/vecs.c vecs_render, the row mapping): a non-interlaced frame's lines are as high as the
   normal display's lines, which fill the Mac screen's height (PAL lines $2C-$12B, 256 on 480 rows; NTSC $2C-$F3, 200;
   HRM "Display window", normal DIWSTRT $2C81, DIWSTOP $2CC1 or $F4C1); lines with bitplanes outside that
-  range widen it (Monkey Island's window is open on lines $05-$13F, its planes on lines $2C-$F3 alone: the normal height). A shorter window is a band at its own lines, the rest of the screen the border
-  colour, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
+  range widen it (Monkey Island's window is open on lines $05-$13F, its planes on lines $2C-$F3 alone: the normal height). A shorter window is a band at its own lines, the rest of the screen the border's
+  colours, line by line, as on the Amiga's monitor: intuition's 52-line alert (View DyOffset $2C) takes the top 97 rows (test
   lib040), a 200-line view at $2C on a PAL beam the top 375. Under a variable beam (VARBEAMEN: a programmed frame) the window is
   drawn 1:1 and centred when its lines fit the Mac screen's rows (Multiscan's 480 lines on 480 rows; 400 lines on 480:
   40 rows of border above and below; test beam, tests/ref/beam480 and beam400), else it fills the height; each line is shown on two rows where
@@ -529,6 +543,11 @@ table", at address 0 as on a 68000.
 - Writes into vbr_tab (a program that reads VBR with MOVEC and writes, for example, $6C(VBR)): the page is
   write protected; each long written goes into the same slot of the Amiga table and vbr_tab keeps its
   value. Writing back a value read from vbr_tab restores the handler the Amiga table had at start.
+  The slot itself holds that value all the time, so writing it back changes no cell: chip.c vbr_took goes by the words
+  that the access wrote for certain (a MOVE, a MOVEM's registers, a MOVE16 line, a pending write-back), and restores
+  the handler in a slot that got a value of a program's own this way before (vbr_prog). A slot that a program only
+  saved and wrote back, with the whole table for instance, keeps the handler that the Amiga table holds now, which
+  another program may have written there itself.
 - A program that moves VBR to a table of its own (MOVEC to VBR, for example 68040.library): the next VIA1
   tick adopts that table as the Amiga table and sets VBR back to vbr_tab; slots of the new table that
   hold the cartridge's values get the previous Amiga table's handlers. This needs the new table to send
@@ -574,12 +593,11 @@ table", at address 0 as on a 68000.
   frame. Such a tick still stacks its own 8-byte frame under the fault frame (M68040 UM 8.3, 8.4.6:
   no CPU mode keeps it off the active stack). Turrican 3's level 6 handler, entered at IPL 5, took
   that tick over its own fault frame and overran the mixer's 148 bytes (qemu "DOUBLE MMU FAULT" in 2
-  of 8 runs). So a program's own level 6 handler on VBR 0 runs at IPL 6 (vecs.c disp_set), where the
-  tick cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
-  (beam_live), so a raster wait in such a handler ends; on VBR 0 a CIA-page or custom-page read at
-  IPL 6 or 7 also counts the CIA timers and TODs up to now and sets ICR and INTREQ as the tick would
-  (vecs.c cia_live, on a T2 time base of their own), so a handler, or WHDLoad's kernel at IPL 7, that
-  polls a timer, ICR or INTREQR for an underflow sees it. On vbr_tab the level stays at 5.
+  of 8 runs). So a level 6 handler runs at IPL 6 (vecs.c disp_set), exec's and a program's, where the tick
+  cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
+  (beam_live), so a raster wait in such a handler ends, and at IPL 6 or 7 it also counts the CIA timers and TODs up to
+  now and sets ICR and INTREQ as the tick would (vecs.c cia_live, on a T2 time base of their own), so a handler, or
+  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below).
 - timer.device's ReadEClock and GetSysTime (LVO -60 and -66) are led by SetFunction through cart.S clk_eclock and
   clk_systime (vecs.c clk_hook, as dos.library comes): the CIAs are counted up to now first (cia_now, by a Line-A word at
   any IPL; the tick leaves out what was counted), an interrupt due by that is taken, then the original reads its timer. The
@@ -862,9 +880,8 @@ branch against the state before Akiko, chip set AGA: trapped writes and reads an
   restart: no file "CD32 NVRAM" on the boot disk)" (bootmenu.c NvramFile, the same conditions; a disk that cannot be
   written is found at the first save only); a development build's console says it too. A new boot disk has the file; the
   old one's saved games are kept by copying its file "CD32 NVRAM" over the new one's in Mac OS.
-- A program with interrupts masked (IPL 6-7) gets no tick, which counts the CIAs. After an access to Akiko at IPL 6-7 the CIA
-  pages' reads trap as on VBR 0 until the next tick (chip.c custom_rmode), so its timers run (Last Ninja 3 waits on CIA-B
-  timer A between its polls).
+- A program with interrupts masked (IPL 6-7) gets no tick, which counts the CIAs; its reads of the CIA pages do (Last Ninja 3
+  waits on CIA-B timer A between its polls of Akiko).
 - Vectors: the CD32's VBR is 0. When a program at IPL 6-7 uses Akiko and has written $6C in page 0 while the system's table is
   elsewhere (68040.library's), page 0 becomes its table as under WHDLoad (vbr.c vbr_virtual), until $6C holds the ROM's again.
 - `make AKLOG=<n> O=out/aklog`: the first n accesses to the CD registers on the console (PC, R or W with the
@@ -904,6 +921,34 @@ the module is not loaded.
 - Test saga (bench/sagatest). qemu's Quadra 800 has no 16-bit screen, and the settings choose none below 8 bits: the rows for 16, 4
   and 1 bits were compared once, with a module that wrote them into the 8-bit video RAM (2026-12-23), and are in no
   test. Not yet run on a real Mac.
+
+### The chips' module
+
+Parts of the custom chips' emulation that no trap and no tick needs stand outside the cartridge, whose 1 MB block has no room for
+them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module table), with chips/chips.h between the two.
+
+- Loaded at every cold start (cart/bootmenu/bm_stub.c dv_stub_init, after the SCSI disks are there) into fast RAM and kept
+  until the next one, in no save state (own_add). Console: "[bootmenu] chips module: <n> bytes from block <b>".
+- Without it (a boot disk that has none, a start of the cartridge without its disk, no fast RAM: "[bootmenu] Not loaded: chips module
+  (<why>)"; one of another build: "[chips] of another build: not used") the cartridge's pointer co is 0, and each part is as the
+  comment at its call says: the border has one colour a frame.
+- The cartridge calls it through struct ch_ops, which its entry ch_main returns; it reaches the cartridge's functions and
+  variables through struct ch_cart (its values in cart/vecs.c), the one entry of the call table that is its own (bm_calls.h,
+  version 12), and through that table's other entries. Both structures have a heading for each subject, and so have their values
+  and chips.c: a part is added under its own, by name; bm_calls.h, bm_stub.c, the Makefile and mkimage.py stay as they are. The
+  entry compares the sizes of both structures.
+- The border (cart/vecs.c vecs_render calls it): bd_runs, when the frame's moves were scanned (vecs_render's scan_ssig and
+  last_esig: not while the list and its colours stay), makes a list of runs of lines with one colour left and one right of the
+  picture. bd_fill, when the frame is drawn, looks at the rows that may differ and writes those whose border is not on the
+  screen yet (bd_row), rows alike in one block (move16.h m16_fill): all rows when a run changed or, with more than one run, the
+  picture lies elsewhere; else those that the picture left. An interlaced frame writes both fields' rows, as the picture's lines
+  do.
+- Its cost (HWProbe SPEED in qemu, 32 ns an instruction, 640x480 at 8 bits; three runs before, two after): an unchanged frame
+  0-2 us, one step of the timer (219 us a render before and after on lores 32 colours, 280 on hires 16); a scrolled frame, whose
+  copper list is new, 0.05 ms of 8.5; a full redraw 0.1-0.2 ms (lores 32 colours 34.09 -> 34.21 ms, HAM8 74.96 -> 75.12); with
+  COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
+  colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
+  one is searched, at most 32 times a frame.
 
 ### Interrupt stack
 
@@ -972,17 +1017,17 @@ install CD (install.md "Extras"), also after new programs have been added.
   display line that never comes. With NoVBRMove WHDLoad leaves the quit key to the Slave (20.1 Docs/en/opt.html,
   QuitKey), and a Slave without key code (Sensible World of Soccer 1.7) could not be quit. WHDLoad's own handler, which
   compares a key with QuitKey, DebugKey and RestartKey and then enters the program's handler of the level, is in memory all
-  the same: cart/vbr.c vbr_whd_patch finds it (whd_keys), and an interrupt dispatched while CIA-A's is pending
-  enters it first (cart/vecs.c disp_set; test whdload). A key is put into CIA-A's SDR with a tick that dispatches an
-  interrupt of the program, at the latest 25 ms on: read by the program's own handler, it never reached WHDLoad's (Alien
-  Breed II under qemu's -icount: none of three presses quit); it is given with SP out of CIA-A's mask too, and sets it, as WHDLoad's handler does
-  at every interrupt (Super Stardust clears the mask in play). WHDLoad's handler takes the program's stack only: cart.S
+  the same: cart/vbr.c vbr_whd_patch finds it (whd_keys), and an interrupt of the program dispatched while a key waits in
+  CIA-A (ICR's SP flag, in the mask or not) or the level 2 interrupt is requested enters it first (cart/vecs.c disp_set). It
+  writes "move.b #$88,$BFED01" itself, SP into CIA-A's mask, before it looks at INTREQR and SDR, so the quit key reaches it with
+  a program that took SP out of the mask (Super Stardust in play). When the key comes is the keyboard's matter ("The CIAs'
+  registers" below), not this handler's. WHDLoad's handler takes the program's stack only: cart.S
   .Lprog enters it with sp there, else the program's own (disp_whd). exc_hook, movec_hook and macirq_hook run at IPL 7 like
   the other handlers on the interrupt stack: at the program's IPL a tick dispatched the program's interrupts there ("Bad stack pointer on entering
   WHDLoad", Rise of the Robots), and an exception inside one wrote over the registers exc_hook keeps (test traps).
 
-The custom page is invalid instead of write protected, so reads trap as well; while VBR is 0 the two
-CIA pages are too (and while the TOD read latch holds one, below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
+The custom page is invalid instead of write protected, so reads trap as well, and so are the two
+CIA pages ("The CIAs' registers" below). A read of CIA-A ICR ($BFED01) or CIA-B ICR ($BFDD00) clears the flags it read, as an
 8520 does (WHDLoad's Kickstart emulation runs cia.resource from RAM, whose level 2 server reads ICR
 until no enabled flag is left; the Kickstart's own reads go through the read-clear stubs). An instruction that reads and
 writes ICR (Chuck Rock II acknowledges its keys by bclr #3,$BFED01) has its write to the mask made first and its read cleared
@@ -1004,17 +1049,37 @@ chunky display (about 14,000 colour moves a frame), puts each move on the line i
 10,880 moves a frame (64 KB of fast RAM, else 2048). A trapped read costs an access fault and a trace exception, as does a write into
 page 0 on qemu; on a 68040 the handler completes a write from the write-back buffer.
 
-The TOD counters have the 8520's read latch (HRM appendix F, "Time of Day Clock": a read of TODHI latches
-all three until TODLO is read; the count goes on). timer.device reads TODHI, TODMID, TODLO under
-Disable(), which does not hold the VIA1 tick that counts the TODs, and a carry between two of its reads
-gave the system time a value 256 counts (5.12 s) short. On VBR 0 every read traps, so a TODHI read
-latches the cells and a TODLO read frees them (chip.c cia_rd_regs, vecs.c tod_hi, tod_free). Elsewhere
-the cells are read as memory: a tick whose count carries into TODMID or TODHI leaves the cells as
-they were and makes the CIA's page trap reads until a TODHI read (the new count, latched), a TODLO read,
-a write to the TOD, or the third tick after it (0.77 ms; ticks inside a redraw not counted), so a
-reader that read TODHI before that tick gets the old count whole (timer.device's, under Disable(), goes on
-right after the tick). CIA-B's TOD carries every 256 lines
-(16.4 ms), CIA-A's every 5.12 s; while the page traps, a read of it costs what a trapped read costs.
+The CIAs' registers (chip.c cia_rd_regs, cia_wrote; vecs.c cia_live, cia_icr_read). Every access of a program to the two
+CIA pages traps, whatever its vector table and level:
+- A read of a timer, a TOD, ICR or a control register (TALO on) first counts the timers and TODs up to that moment, as the 8520
+  shows "the present contents of the timer counter" (HRM appendix F): 1000 reads of a running timer give 1000 values; with the cells
+  read as memory, 2 (qemu, -icount).
+- A write to one of them counts first as well, so a timer started between two ticks loses nothing of the tick before: 5000
+  clocks take 5252 to 5561, before 2311 to 5679.
+- A read of ICR returns the flags and clears them ("When you read the DATA register, its contents are cleared"). A flag that
+  has raised no interrupt yet, but is due at once at the reader's level (enabled in ICR's mask and in INTENA, the reader below
+  level 2 or 6), stays out of that read: on an Amiga the CPU has taken the interrupt before the read. A flag that no
+  read clears stays, however often its interrupt is taken: the 8520 holds its interrupt line until ICR is read, so the interrupt comes again
+  after the handler's end.
+- The keyboard (vecs.c key_wait) puts a code into CIA-A's SDR and sets ICR's SP flag whatever ICR's mask, INTENA and the
+  program are ("Any interrupt will set the corresponding bit in the DATA register", HRM appendix F). The next code comes
+  after the handshake, SPMODE of CRA set and cleared again (HRM 8, "Keyboard Communication"): 480 us, the time of its 8 bits (HRM
+  appendix G: 60 us each), and up to a tick from its end; none while SPMODE is set. A program that shakes no hands gets it 143 ms after
+  its read of ICR, the time after which the keyboard takes itself for out of sync (HRM appendix G); a code nobody has read
+  stays, for the keyboard sends the code again that was not acknowledged, and what is typed meanwhile waits in the
+  cartridge's queue. The codes $F9 (lost sync), $FA, $FD and $FE are not sent. 8 codes typed ahead with SP out of the mask, and 8 under Disable()
+  with ICR polled, arrive as 8 (before 1 and 0). A Shell line of 200 characters at a key event every 20 ms
+  arrives whole; before, a code overwritten between the program's reads of ICR and SDR lost some of them.
+- TODHI read latches the three TOD registers until TODLO is read (HRM appendix F, "Time of Day Clock"); the count goes on.
+- The address lines A11 to A8 and the odd or even byte choose the register, so an access at $BFE1FF is one to PRB.
+- Kickstart's own readers go another way, without a trap (vecs.c patch_cia_reads, found by their words): ICR reads by the
+  read-clear stubs (cart.S ICRSTUB, icr_rd_x_d1 for cia.resource's SetICR); timer.device's reads of timer B by eclk_rd, behind
+  clk_eclock's count; its ReadTOD (which under Disable() got a time 5.12 s short when the tick carried between two of its reads) from
+  the count itself; the ports and SDR through the alias pages.
+- A trapped read of a port costs 8.9 us in qemu (bench/hwprobe SPEED "CIA-A PRA read"), of another register 1.4 us more and what the
+  count up to now takes. The idle Workbench makes 2.4 a frame: graphics' vertical blank server reads CIA-B's CRB twice
+  to set the TOD, in SetPatch's copy of it in RAM. With its two writes, which count up to now first, that interrupt takes 58 us
+  longer, 0.3 % of a frame; the ticks of a frame take 22 to 31 us less.
 
 CIA-A's TOD counts 50 (NTSC 60) for every 709,379 (715,909) counts that the CIA timers take, not the clock (vecs.c cia_count).
 The timers take at most $2000 counts a tick and none in a redraw, the rest is owed to later ticks. With the TOD on the clock, a timer
@@ -1101,7 +1166,8 @@ the Mac's boot disk, from which it loads after a reboot too.
 - Left as it is at a load, being the Mac's side: the sound chip's FIFO (it plays out up to 25 ms of the sound before
   the load), an ADB transfer under way, the keys, buttons and the mouse as they are held now, the wall clock counts.
 - A record's c2p routine (bootmenu.md "Program records") is taken out of the program's code before a save and a load and
-  found again by the next ticks (cart/vecs.c sav_c2p), so that a state holds the program's own code.
+  found again by the next ticks (cart/vecs.c sav_c2p), so that a state holds the program's own code. Larger per-line tables that the
+  takeover has for a long beam ("The beam") go back to exec there as well and are taken again after it.
 - The next run: a state saved in the first takeover of a WHDLoad run stays when that run ends ("[sav] the state stays
   for the next start: <bytes> bytes at $<slot>"): the slot alone stays allocated, the kept memory around it is freed. At
   the next start of WHDLoad the memory around it is taken again at the same addresses (exec AllocAbs), so WHDLoad's and
@@ -1168,7 +1234,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $10 | the custom chip cells $DFF000-$DFF1FF: every register as last written (write-only ones included) or set by the port | 512 |
 | $11, $12 | CIA-A and CIA-B registers 0-15, as their cells hold them | 16 each |
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
-| $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt, age) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, last ICR writes, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
+| $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
 | $60-$66 | cart/paula.c sv_paula: the four channels (DMA place and fraction, period, volume, manual-mode queue indices), their manual-mode word queues, the mixer's lag behind the wall clock, its remainder, the output filters | |
 

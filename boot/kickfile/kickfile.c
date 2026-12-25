@@ -608,10 +608,10 @@ u32            i, v, eb = *(volatile u32 *)4;
         d[i] = v;
     }
     /* a floppy image kept across the ColdReboot in pages that are Kickstart's again: none is kept (cart/floppy/drive.c
-     * FDINFO: per unit flags, bit 2 kept, and the buffer) */
+     * FDINFO: per unit flags, bit 2 kept, and the buffer, fd.h FD_BUF_SIZE) */
     d = (volatile u32 *)0x00F7F400;
     for (i = 0; i < 4; i++)
-        if (d[0] == 0x4644484F && (d[4 + 32 * i] & 4) && InBlock(d[5 + 32 * i],901120))
+        if (d[0] == 0x4644484F && (d[4 + 32 * i] & 4) && InBlock(d[5 + 32 * i],901120 + 7168))
             d[0] = 0;
     if (!mm_lent(r))                            /* else goaway builds them (cart/vecs.c boot_rebuild) */
     {

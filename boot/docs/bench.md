@@ -8,6 +8,22 @@ under tests/ or out/tests/, that is the suite the figure was measured with; its 
 qemu 11.1.2 with the patches of boot/qemupatches/. `sh boot/qemupatches/build_qemu.sh` fetches, checks, patches and builds it; each patch's header
 says what it changes. boot/qemu.py holds the paths (AOS_QEMU, MAC_ROM) and starts it.
 
+Speed: qemu-tcg-code-map.patch and qemu-mutex-spin.patch. Measured on 2026-12-25 (arm64 host, -icount shift=5,sleep=off): four games side by side,
+each from its saved start, the build without and the one with the five patches from qemu-tcg-code-map.patch on in turn, three times each. The host was
+never quiet (1-minute load 54 to 263), so the processor time of qemu (user and system) is the figure to go by; the wall time swings with the load.
+
+| Program | Guest s | Processor s without | with | Median ratio | Wall s without | with |
+|---|---|---|---|---|---|---|
+| Ghouls 'n Ghosts | 43 | 49.6, 50.7, 50.6 | 14.3, 16.4, 15.7 | 3.2 | 147, 578, 537 | 38, 220, 139 |
+| Chuck Rock 2 | 126 | 77.9, 81.2, 79.4 | 31.5, 34.8, 32.4 | 2.5 | 215, 952, 725 | 105, 492, 292 |
+| Gunship | 240 | 71.5, 80.7, 75.7 | 47.5, 52.2, 52.3 | 1.5 | 196, 980, 720 | 242, 777, 490 |
+| Turrican 2 | 69 | 12.9, 14.2, 13.0 | 9.3, 11.4, 10.5 | 1.2 | 61, 183, 207 | 25, 146, 86 |
+
+Repeatability: with -icount sleep=off two runs from one saved start give the same pictures. Without qemu-icount-warp.patch a loaded host broke that now
+and then (Gunship up to its title: 2 of 13 runs differed without the speed patches, 4 of 13 with them), because the clock could be moved on before
+the instructions of a processor that had just stopped were counted. With it 8 of 8 were equal, and so were all marks of the runs in the table; with the
+moment in question stretched to 200 and 1000 us the pictures stay the same with the patch and differ without it.
+
 ## Test volume
 
 Built in a scratch folder <d> (xdftool and python of the amitools venv, one per host architecture: Makefile VENVPY):
