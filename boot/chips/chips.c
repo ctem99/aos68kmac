@@ -242,9 +242,9 @@ static void bd_fill(const int *m, int full) { if (full || bd_lo < bd_hi) bd_draw
  * 368 lores pixels at most (HRM 3, Table 3-14; taken as lying about the same middle): what reaches past the Mac screen's
  * side moves the whole picture as far as it needs, as the monitor's knob would; a picture wider than the Mac screen is
  * cropped evenly, to whole lores pixels. That shift is one for all lines, from the outermost places of the last 8 to 16
- * frames drawn, so that lists shown in turn, or a window that moves, have one; while there are other places among them the
- * next frame goes through its lines even when nothing changed. A beam of the program's own (VARBEAMEN) has no such place:
- * each line in the middle. */
+ * frames drawn, so that lists shown in turn, or a window that moves, have one; while the older of them move the picture
+ * otherwise than the last alone would, the next frame goes through its lines even when nothing changed. A beam of the
+ * program's own (VARBEAMEN) has no such place: each line in the middle. */
 #define DW_MID ((0x81 + 160) * 4)               /* in 35 ns */
 #define DW_HALF (184 * 4)
 #define DW_KEEP 8
@@ -271,20 +271,23 @@ static const int *dw_line(int at, int wd, int xs, int s)
 	return out;
 }
 static void dw_join(struct dw_ext *d, const struct dw_ext *s) { if (s->lo < d->lo) d->lo = s->lo; if (s->hi > d->hi) d->hi = s->hi; }
+static s32 dw_move(const struct dw_ext *e)
+{
+	s32 h = (s32)fbw / 2;
+	return e->hi - e->lo > 2 * h ? -(e->lo + e->hi) / 4 * 2 : e->lo < -h ? -h - e->lo : e->hi > h ? h - e->hi : 0;
+}
 /* the frame is drawn: the shift for the next one, which is drawn whole when it changed */
 static void dw_end(void)
 {
 	static const struct dw_ext none = { 9999, -9999 };
 	struct dw_ext e;
-	s32 h = (s32)fbw / 2, s = 0;
+	s32 s;
 	if (dw_now.lo >= dw_now.hi) return;
 	dw_join(&dw_new, &dw_now);
 	e = dw_new; dw_join(&e, &dw_old);
-	if (e.lo != dw_now.lo || e.hi != dw_now.hi) *cc->idl_key = 0;
+	s = dw_move(&e);
+	if (s != dw_move(&dw_now)) *cc->idl_key = 0;
 	dw_now = none;
-	if (e.hi - e.lo > 2 * h) s = -(e.lo + e.hi) / 4 * 2;
-	else if (e.lo < -h) s = -h - e.lo;
-	else if (e.hi > h) s = h - e.hi;
 	if (s != dw_shift) { dw_shift = s; *cc->last_sig = 0; }
 	if (++dw_n >= DW_KEEP) { dw_n = 0; dw_old = dw_new; dw_new = none; }
 }
