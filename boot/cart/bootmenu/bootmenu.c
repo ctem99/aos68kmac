@@ -1012,6 +1012,17 @@ static VOID At(UWORD x, UWORD y)
     curY = y;
 }
 
+static BOOL hwValid(void);
+
+/* x, or the first column in sight and two more where x lies left of it: a Mac screen (HWINFO[5] wide) narrower than
+ * the menu's shows its middle */
+static UWORD InSight(UWORD x)
+{
+ULONG w = hwValid() ? HWINFO[5] : 0;
+
+    return w && w < WIDTH ? Max(x,(WIDTH - w) / 2 + 2) : x;
+}
+
 static VOID Box(struct GlobalData *gd, UWORD x, UWORD y, UWORD w, UWORD h, STRPTR title)
 {
     DrawBevelBox(&screen->RastPort,x,y,w,h,
@@ -1020,7 +1031,7 @@ static VOID Box(struct GlobalData *gd, UWORD x, UWORD y, UWORD w, UWORD h, STRPT
                                     GTBB_FrameType, BBFT_RIDGE,
                                     TAG_DONE);
     if (title)
-        PutText(gd,title,x + PAD,y + 12,-1,2);
+        PutText(gd,title,InSight(x + PAD),y + 12,-1,2);
     LogPlace("box",-1,x,y,w,h,title);
     At(x + PAD,y + 20);
 }
@@ -1083,7 +1094,9 @@ struct NewGadget *ng = gd->gd_NewGadget;
     curY             += h + 4 - ROW;
 }
 
-/* an MX gadget with these labels: named by its box, or by a title of its own (LTITLE higher) */
+/* an MX gadget with these labels: named by its box, or by a title of its own (LTITLE higher). It and its title are kept
+ * in sight (InSight); the cursor's column stays, for the fields below. In a half column at 512 pixels a label has room
+ * for 26 characters; the longest is "Automatic (Disabled)", 20 */
 static VOID MxAt(struct GlobalData *gd, STRPTR *labels, STRPTR title)
 {
 struct NewGadget *ng = gd->gd_NewGadget;
@@ -1091,12 +1104,13 @@ UWORD             n, w = 0;
 
     if (title)
     {
-        PutText(gd,title,curX,curY + 7,-1,2);
+        PutText(gd,title,InSight(curX),curY + 7,-1,2);
         curY += LTITLE;
     }
     for (n = 0; labels[n]; n++)
         w = Max(w,strlen(labels[n]));
     Row(gd);
+    ng->ng_LeftEdge   = InSight(curX);
     ng->ng_Width      = MX_WIDTH + 8 + w * 8;       /* the space it takes: knobs, labels (GTMX_Scaled is not set) */
     ng->ng_Height     = n * LINE - (LINE - MX_HEIGHT);
     ng->ng_Flags      = PLACETEXT_RIGHT;
