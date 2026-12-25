@@ -206,11 +206,13 @@ early:
 #define DIR_OUT 2
 #define DIR_BLIND 4
 volatile u32 scsi_act;                /* bus commands started << 3 | the last one's target ID (vecs.c ovl_draw) */
+volatile u8 esp_on;                   /* a command is on the bus: a restart waits for its end (adb.c adb_tick) or resets the bus (cart.S goaway) */
 static int esp_cmd_dir(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u32 *actual, u8 *status, int dir)
 {
 	u8 st, ir;
 	u32 done = 0;
-	int i, guard = 0, blind = dir & DIR_BLIND;
+	int i, r = 0, guard = 0, blind = dir & DIR_BLIND;
+	esp_on = 1;
 	scsi_act = ((scsi_act + 8) & ~7u) | (u32)(id & 7);
 	dir &= 3;
 	*status = 0xff;
@@ -221,7 +223,7 @@ static int esp_cmd_dir(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u32 *a
 	for (i = 0; i < clen; i++) EW(FIFO, cdb[i]);
 	EW(CMD, C_SEL);
 	if (esp_wait(&st, &ir)) goto timeout;
-	if (ir & I_DC) { *actual = 0; return E_NOTARGET; }
+	if (ir & I_DC) { r = E_NOTARGET; goto out; }
 	for (;;) {
 		u8 ph = st & 7;
 		if (++guard > 2000000) goto timeout;
@@ -282,16 +284,18 @@ static int esp_cmd_dir(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u32 *a
 		}
 		goto phase;
 	}
-	*actual = done > len ? len : done;
-	return 0;
+	goto out;
 timeout:
-	esp_init();
-	*actual = done > len ? len : done;
-	return E_TIMEOUT;
+	r = E_TIMEOUT;
+	goto fail;
 phase:
+	r = E_PHASE;
+fail:
 	esp_init();
+out:
+	esp_on = 0;
 	*actual = done > len ? len : done;
-	return E_PHASE;
+	return r;
 }
 
 /* ---------------- units ---------------- */

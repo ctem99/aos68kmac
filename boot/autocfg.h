@@ -13,7 +13,7 @@
 #define AUTO_MEMORY    0x0002        /* Maximum: HWINFO[18] = all */
 #define AUTO_P96       0x0004        /* Enabled with a video chip and more than 512 KB of video RAM */
 #define AUTO_DISPLAY   0x0008        /* Mac Default: the mode the ROM chose from the monitor sense lines */
-#define AUTO_FLOPPY    0x0010        /* 2 drives */
+#define AUTO_FLOPPY    0x0010        /* as many drives as disks are given, at least 2 */
 #define AUTO_JOYLAYER  0x0020        /* Disabled */
 #define AUTO_JOYLAYOUT 0x0040        /* CD32 */
 #define AUTO_CONSOLE   0x0080        /* Enabled */

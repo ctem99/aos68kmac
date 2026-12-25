@@ -442,22 +442,14 @@ vbr_common:
 	tst.l	vbr_amiga
 	bne.s	2f
 	move.l	%d0, -(%sp)		/* the Amiga table is page 0: a guarded slot has its value in */
-	move.l	%a0, %d0		/* vbr_low[0] (VBR on vbr_tab) or vbr_low[1] (VBR 0), at the */
-	lsr.l	#2, %d0			/* index vbr_guard[slot] - 1 (vbr.c); on vbr_tab a program's */
-					/* own handler stands in the cell itself once page 0 is open */
+	move.l	%a0, %d0		/* vbr_low, at the index vbr_guard[slot] - 1 (vbr.c); a program's */
+	lsr.l	#2, %d0			/* own handler stands in the cell itself */
 	lea	vbr_guard, %a0
 	move.b	(%a0, %d0.l), %d0
 	beq.s	1f
 	and.l	#0xFF, %d0
-	lsl.l	#2, %d0
 	lea	vbr_low - 4, %a0
-	add.l	%d0, %a0
-	movec	%vbr, %d0
-	tst.l	%d0
-	bne.s	3f
-	move.l	64(%a0), 8(%sp)
-	bra.s	4f
-3:	move.l	(%a0), %d0
+	move.l	(%a0, %d0.l*4), %d0
 	move.l	8(%sp), %a0
 	move.l	%d0, 8(%sp)
 	move.l	(%a0), %a0		/* the cell: in the cartridge's range its own handler */
@@ -469,6 +461,16 @@ vbr_common:
 4:	move.l	(%sp)+, %d0
 	move.l	(%sp)+, %a0
 	rts
+/* Page 0's slot 2 (vbr.c low_cell): an access fault that comes through it comes on a VBR 0 which no search found and no
+ * tick has seen; the program's own $78 may keep the ticks away. The CPU goes back to vbr_tab, the tick does the rest */
+	.globl	acc_low
+acc_low:
+	move.l	%d0, -(%sp)
+	move.l	#vbr_tab, %d0
+	movec	%d0, %vbr
+	st	vbr_lost
+	move.l	(%sp)+, %d0
+	bra.w	acc_fault
 1:	move.l	(%sp)+, %d0
 	move.l	4(%sp), %a0		/* the slot offset (the Amiga table is at 0) */
 2:	move.l	(%a0), 4(%sp)
@@ -586,9 +588,11 @@ mmu_boot:
  * boot tables lent to fast RAM are built again first (vecs.c boot_rebuild), on istack: the stack of
  * the caller may lie in the lent pages, and nothing returns here. The Ethernet chip is put into software reset
  * before; whether the RESET instruction resets it on the Quadra is unverified, and qemu's resets nothing
- * (target/m68k/helper.c). */
+ * (target/m68k/helper.c). The VIA1 tick comes here too, for Ctrl-Amiga-Amiga (adb.c adb_tick). */
 	.globl	goaway
 	.balignw 4, 0x4E71
+	nop				/* the ROM header's start address is goaway (vecs.c vecs_early): RESET code that a program */
+	nop				/* has of its own jumps there less 2, onto the ROM's RESET (HRM, MagicResetCode) */
 goaway:
 	move.w	#0x2700, %sr
 	nop
@@ -602,6 +606,15 @@ goaway_eth:
 	move.w	#0x0080, 0x50F0A002	/* SONIC CR = RST: macether.device's receiver writes no more to the RAM */
 	nop
 goaway_eth_end:
+	tst.b	esp_on			/* a SCSI command cut off (scsi.c) left its target on the bus: "Reset SCSI Bus" ($03, NCR */
+	beq.s	3f			/* 53C96 data sheet), then 500 ms for the drives as the Mac ROM waits (SCSIMgrNew.a ResetBus): */
+	move.b	#3, 0x50F10030		/* 1536 steps of VIA1's T2C-H, each 256 of its clocks (783360 a second) */
+	move.w	#1535, %d1
+1:	move.b	0x50F01200, %d0
+2:	cmp.b	0x50F01200, %d0
+	beq.s	2b
+	dbf	%d1, 1b
+3:
 	jsr	boot_rebuild
 	move.l	0x00F7FC18, %d0		/* struct mm_rec boot_root */
 	movec	%d0, %urp
@@ -618,7 +631,10 @@ goaway_eth_end:
 	jsr	cpu_rom_reset	/* exec's AttnFlags reads as Kickstart has them (m68k.c, CPU Options); on the boot
 				 * tables: they map an exec kept in RAM, a program's own need not */
 	movea.l	0x00F80004, %a0
-	subq.l	#2, %a0
+	cmp.l	#goaway, %a0
+	bne.s	2f			/* a Kickstart image just put there (kickfile/) */
+	movea.l	cold_pc, %a0
+2:	subq.l	#2, %a0
 	.balignw 4, 0x4E71
 	reset
 	jmp	(%a0)
@@ -1196,8 +1212,8 @@ exc_hook2:
 	movem.l	m68k_regs, %d0-%d7/%a0-%a6
 	rte
 
-/* Illegal instruction (vector 4): a MOVEC to or from VBR whose control register vbr.c set to $FFF
- * (WHDLoad's, on the virtual VBR 0) is carried out by vbr_movec on the program's registers d0-d7/a0-a6;
+/* Illegal instruction (vector 4): a MOVEC whose control register vbr.c vbr_search set to $FF0-$FFF (VBR, the MMU's
+ * registers; the ROM's reset code) is carried out by vbr_movec on the program's registers d0-d7/a0-a6;
  * anything else goes on to exc_hook as it came. */
 	.globl	movec_hook
 movec_hook:
@@ -1208,8 +1224,8 @@ movec_hook:
 	cmp.w	#0x4E7A, %d0
 	bne.s	7f				/* 7: ISTACK below uses the local labels 8 and 9 */
 	move.w	2(%a0), %d0
-	and.w	#0x0FFF, %d0
-	cmp.w	#0x0FFF, %d0
+	and.w	#0x0FF0, %d0
+	cmp.w	#0x0FF0, %d0
 	bne.s	7f
 	movem.l	(%sp)+, %d0/%a0
 	movem.l	%d0-%d7/%a0-%a6, -(%sp)		/* regs, then the frame at 60 */
@@ -1265,17 +1281,49 @@ super_hook:
 	cmp.w	#0x322E, (%a5)
 	bne.s	2f
 	cmp.l	#0x4E7B1006, 28(%a5)
+	beq.s	3f
+	cmp.l	#0x4E7B1FF6, 28(%a5)	/* rerouted by a search near it (vbr.c vbr_search) */
 	bne.s	1f
-	rts
-2:	cmp.l	#0x4E7A1007, (%a5)
+3:	rts
+2:	cmp.l	#0xC23C009F, 4(%a5)
 	bne.s	1f
-	cmp.l	#0xC23C009F, 4(%a5)
+	cmp.l	#0x4E7A1007, (%a5)
+	beq.s	4f
+	cmp.l	#0x4E7A1FF7, (%a5)	/* rerouted: the library's own MOVEC to VBR is near */
 	bne.s	1f
-	addq.l	#1, super_probe_c
+4:	addq.l	#1, super_probe_c
 	moveq	#0, %d0
 	rts
-1:	move.l	super_orig, -(%sp)
+1:	cmp.w	#0x4EF9, (%a5)		/* a program's code is looked at, a library's vector not (exec's Switch at each Wait()) */
+	beq.s	5f
+	bsr.s	look
+5:	move.l	super_orig, -(%sp)
 	rts
+/* exec SuperState() (LVO -150) hook: the caller goes on in supervisor mode behind its call */
+	.globl	sstate_hook, sstate_orig
+sstate_hook:
+	move.l	%a5, -(%sp)
+	move.l	4(%sp), %a5
+	addq.l	#1, %a5			/* in line: no RTE will end it (vbr.c vbr_look) */
+	bsr.s	look
+	move.l	(%sp)+, %a5
+	move.l	sstate_orig, -(%sp)
+	rts
+/* a program goes on at a5: its MOVEC to VBR and the MMU rerouted before it runs (vbr.c); not the ROM and the cartridge */
+look:	cmp.l	#0x00F00000, %a5
+	bcs.s	2f
+	cmp.l	#0x01000000, %a5
+	bcs.s	1f
+2:	cmp.l	vbr_sa, %a5
+	beq.s	1f
+	move.l	%a5, vbr_sa
+	movem.l	%d0-%d1/%a0-%a1, -(%sp)
+	move.l	%a5, -(%sp)
+	pea	vbr_look
+	jsr	super_fn		/* through super_hook, with its own code as a5 */
+	addq.l	#8, %sp
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+1:	rts
 
 /* exec InitResident() (LVO -102) hook: a1 = the Resident, d1 = its seglist (0 for a ROM module). A
  * module loaded from disk is checked first (vecs.c ires_check: code that would take the MMU); a refused
@@ -1465,6 +1513,7 @@ remtask_orig:	.long	0
 runcmd_orig:	.long	0
 acc_orig:	.long	0
 super_orig:	.long	0
+sstate_orig:	.long	0
 ires_orig:	.long	0
 	.globl	super_probe_c
 super_probe_c:	.long	0

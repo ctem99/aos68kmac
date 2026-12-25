@@ -18,7 +18,7 @@
  *        the parallel port) and bits 14-15 that of the second keys (0 none, else the same; cart/adb.c joy_bits),
  *        bits 12-13 joystick layout (0 1 Button, 1 2 Buttons, 2 CD32),
  *        bits 16-17 source (0 built-in defaults, 1 saved on the boot disk, 2 Early Startup Control),
- *        bits 20-22 floppy drives DF0:-DF3: (0 = 2 drives, else 1-4; cart/floppy/drive.c),
+ *        bits 20-22 floppy drives DF0:-DF3: (0 = as many as disks are given, at least 2, else 1-4; cart/floppy/drive.c),
  *        CPU Options (cart/m68k.c): bits 24-26 CPU (0 the CPU equipped, 1-6 68000, 68010, 68EC020,
  *        68020, 68030, 68040), bit 27 68000 Compatibility off (CPU Caches: HWX[6], autocfg.h);
  *        bits 29-31 chip RAM size (0 = 2 MB, 1 512 KB, 2 1 MB, 3 2 MB, 4 4 MB, 5 8 MB; memmap.h);
